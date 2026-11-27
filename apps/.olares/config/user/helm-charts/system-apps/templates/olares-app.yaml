@@ -1,3 +1,4 @@
+{{- $prepareActivationMesh := or .Values.bfl.prepareAPIMesh (lookup "v1" "ConfigMap" "os-framework" "prepare-tenant-activation-mesh") -}}
 {{- $namespace := printf "%s%s" "user-system-" .Values.bfl.username -}}
 {{- $userspacenamespace := printf "%s%s" "user-space-" .Values.bfl.username -}}
 {{- $zinc_files_secret := (lookup "v1" "Secret" $namespace "zinc-files-secrets") -}}
@@ -252,6 +253,10 @@ spec:
         app: olares-app
         io.bytetrade.app: "true"
       annotations:
+{{- if $prepareActivationMesh }}
+        linkerd.io/inject: enabled
+        config.linkerd.io/proxy-enable-native-sidecar: "true"
+{{- end }}
 {{ if .Values.telemetry }}
         instrumentation.opentelemetry.io/inject-nodejs: "olares-instrumentation"
         instrumentation.opentelemetry.io/nodejs-container-names: "user-service"    
@@ -342,7 +347,7 @@ spec:
             - name: NATS_SUBJECT
               value: os.files-notify
             - name: apiServerURL
-              value: http://bfl.{{ .Release.Namespace }}:8080
+              value: http://bfl.{{ .Release.Namespace }}:80
             - name: NATS_USERNAME_USERSERVICE
               value: user-service-{{ .Values.bfl.username }}
             - name: NATS_PASSWORD_USERSESRVICE

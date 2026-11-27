@@ -167,6 +167,11 @@ spec:
     metadata:
       labels:
         tier: app-service
+{{- if .Values.prepareTenantActivationMesh }}
+      annotations:
+        linkerd.io/inject: enabled
+        config.linkerd.io/proxy-enable-native-sidecar: "true"
+{{- end }}
     spec:
       affinity:
         nodeAffinity:

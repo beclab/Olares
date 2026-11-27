@@ -1,3 +1,4 @@
+{{- $prepareActivationMesh := or .Values.bfl.prepareAPIMesh (lookup "v1" "ConfigMap" "os-framework" "prepare-tenant-activation-mesh") -}}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -18,7 +19,15 @@ spec:
     metadata:
       labels:
         app: authelia
+{{- if $prepareActivationMesh }}
+      annotations:
+        linkerd.io/inject: enabled
+        config.linkerd.io/proxy-enable-native-sidecar: "true"
+{{- end }}
     spec:
+{{- if $prepareActivationMesh }}
+      serviceAccountName: bfl-login
+{{- end }}
       priorityClassName: "system-cluster-critical"
       initContainers:
       - args:
@@ -34,6 +43,15 @@ spec:
         ports:
         - containerPort: 80
         
+{{- if $prepareActivationMesh }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: bfl-login
+  namespace: user-space-{{ .Values.bfl.username }}
+automountServiceAccountToken: false
+{{- end }}
 ---
 apiVersion: v1
 kind: Service

@@ -1,3 +1,4 @@
+{{- $prepareActivationMesh := or .Values.bfl.prepareAPIMesh (lookup "v1" "ConfigMap" "os-framework" "prepare-tenant-activation-mesh") -}}
 
 
 {{ $userspace_pv_rootpath := printf "%s%s" .Values.rootPath "/rootfs/userspace" }}
@@ -200,6 +201,10 @@ spec:
       labels:
         tier: bfl
       annotations:
+{{- if $prepareActivationMesh }}
+        linkerd.io/inject: enabled
+        config.linkerd.io/proxy-enable-native-sidecar: "true"
+{{- end }}
 {{ if .Values.telemetry }}
         instrumentation.opentelemetry.io/inject-go: "olares-instrumentation"
         instrumentation.opentelemetry.io/go-container-names: "api"    
@@ -341,6 +346,9 @@ spec:
     port: 80
     targetPort: 8080
     protocol: TCP
+{{- if $prepareActivationMesh }}
+    appProtocol: http
+{{- end }}
   - name: ingress-http
     port: 1080
     targetPort: 80

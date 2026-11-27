@@ -1,3 +1,4 @@
+{{- $prepareActivationMesh := or .Values.bfl.prepareAPIMesh (lookup "v1" "ConfigMap" "os-framework" "prepare-tenant-activation-mesh") -}}
 
 ---
 apiVersion: v1
@@ -71,6 +72,10 @@ spec:
       labels:
         app: systemserver
       annotations:
+{{- if $prepareActivationMesh }}
+        linkerd.io/inject: enabled
+        config.linkerd.io/proxy-enable-native-sidecar: "true"
+{{- end }}
 {{ if .Values.telemetry }}
         instrumentation.opentelemetry.io/go-container-names: system-server
         instrumentation.opentelemetry.io/inject-go: olares-instrumentation
@@ -86,6 +91,10 @@ spec:
         imagePullPolicy: IfNotPresent
         ports:
         - containerPort: 80
+{{- if $prepareActivationMesh }}
+        - name: provider-api
+          containerPort: 28080
+{{- end }}
         command:
         - /system-server
         - -v
@@ -110,6 +119,10 @@ spec:
           containerPort: 27017
         - name: pg-proxy
           containerPort: 5432
+{{- if $prepareActivationMesh }}
+        - name: vault-rpc
+          containerPort: 3000
+{{- end }}
         - name: auth-proxy
           containerPort: 9091
         - name: knowledge-proxy

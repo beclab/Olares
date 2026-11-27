@@ -59,6 +59,14 @@ spec:
     databases:
       - name: vault
 
+{{- if .Values.prepareTenantActivationMesh }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: bfl-vault
+  namespace: {{ .Release.Namespace }}
+{{- end }}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -79,7 +87,18 @@ spec:
     metadata:
       labels:
         app: vault-server
+{{- if .Values.enforceVaultRPCMesh }}
+        traffic.olares.io/vault-rpc-mtls: required
+{{- end }}
+{{- if .Values.prepareTenantActivationMesh }}
+      annotations:
+        linkerd.io/inject: enabled
+        config.linkerd.io/proxy-enable-native-sidecar: "true"
+{{- end }}
     spec:
+{{- if .Values.prepareTenantActivationMesh }}
+      serviceAccountName: bfl-vault
+{{- end }}
       priorityClassName: "system-cluster-critical"
       affinity:
         nodeAffinity:

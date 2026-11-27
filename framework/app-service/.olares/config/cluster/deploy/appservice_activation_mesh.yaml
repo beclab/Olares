@@ -1,0 +1,21 @@
+{{- if .Values.prepareTenantActivationMesh }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: prepare-tenant-activation-mesh
+  namespace: {{ .Release.Namespace }}
+---
+apiVersion: policy.linkerd.io/v1beta3
+kind: Server
+metadata:
+  name: app-service-api
+  namespace: {{ .Release.Namespace }}
+spec:
+  podSelector:
+    matchLabels:
+      tier: app-service
+      traffic.olares.io/app-service-api-mtls: required
+  port: 6755
+  proxyProtocol: HTTP/1
+  accessPolicy: deny
+{{- end }}

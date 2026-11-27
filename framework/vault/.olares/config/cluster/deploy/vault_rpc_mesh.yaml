@@ -1,0 +1,135 @@
+{{- if .Values.enforceVaultRPCMesh }}
+{{- if not .Values.prepareTenantActivationMesh }}
+{{- fail "Vault RPC enforcement requires tenant activation mesh preparation" }}
+{{- end }}
+{{- $binding := lookup "admissionregistration.k8s.io/v1" "ValidatingAdmissionPolicyBinding" "" "vault-rpc-linkerd-proxy" }}
+{{- if not (and $binding (not $binding.metadata.deletionTimestamp) (eq $binding.spec.policyName "vault-rpc-linkerd-proxy") (has "Deny" $binding.spec.validationActions)) }}
+{{- fail "Vault RPC admission guard must be installed before enforcement" }}
+{{- end }}
+{{- $route := lookup "gateway.networking.k8s.io/v1" "HTTPRoute" "os-framework" "vault-public-rpc" }}
+{{- if not (and $route (not $route.metadata.deletionTimestamp)) }}
+{{- fail "Vault RPC HTTPRoute must be installed before enforcement" }}
+{{- end }}
+{{- $accepted := false }}
+{{- range $parent := dig "status" "parents" (list) $route }}
+{{- if and (eq $parent.controllerName "linkerd.io/policy-controller") (eq $parent.parentRef.name "vault-public-rpc") (eq $parent.parentRef.kind "Server") (eq $parent.parentRef.group "policy.linkerd.io") }}
+{{- range $condition := $parent.conditions }}
+{{- if and (eq $condition.type "Accepted") (eq $condition.status "True") (eq (toString $condition.observedGeneration) (toString $route.metadata.generation)) }}
+{{- $accepted = true }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- if not $accepted }}
+{{- fail "Vault RPC HTTPRoute has not been accepted by Linkerd" }}
+{{- end }}
+{{- $callers := 0 }}
+{{- range $ns := (lookup "v1" "Namespace" "" "").items }}
+{{- if and (hasPrefix "user-system-" $ns.metadata.name) (not $ns.metadata.deletionTimestamp) }}
+{{- $caller := lookup "apps/v1" "Deployment" $ns.metadata.name "system-server" }}
+{{- if $caller }}
+{{- $name := printf "vault-rpc-%s" (trimPrefix "user-system-" $ns.metadata.name) }}
+{{- $policy := lookup "policy.linkerd.io/v1alpha1" "AuthorizationPolicy" "os-framework" $name }}
+{{- $auth := lookup "policy.linkerd.io/v1alpha1" "MeshTLSAuthentication" "os-framework" $name }}
+{{- $target := dict "group" "gateway.networking.k8s.io" "kind" "HTTPRoute" "name" "vault-public-rpc" }}
+{{- $ref := dict "group" "policy.linkerd.io" "kind" "MeshTLSAuthentication" "name" $name }}
+{{- $identity := dict "kind" "ServiceAccount" "name" "bytetrade-sys-ops" "namespace" $ns.metadata.name }}
+{{- if not (and $policy $auth (not $policy.metadata.deletionTimestamp) (not $auth.metadata.deletionTimestamp) (deepEqual $policy.spec.targetRef $target) (deepEqual $policy.spec.requiredAuthenticationRefs (list $ref)) (deepEqual $auth.spec.identityRefs (list $identity)) (not $auth.spec.identities)) }}
+{{- fail (printf "Vault RPC grant for %s is missing or invalid" $ns.metadata.name) }}
+{{- end }}
+{{- $ready := false }}
+{{- range $pod := (lookup "v1" "Pod" $ns.metadata.name "").items }}
+{{- if and (not $pod.metadata.deletionTimestamp) (eq (dig "metadata" "labels" "app" "" $pod) "systemserver") (eq $pod.spec.serviceAccountName "bytetrade-sys-ops") (eq (dig "metadata" "labels" "linkerd.io/control-plane-ns" "" $pod) "os-mesh") }}
+{{- range $status := concat (dig "status" "containerStatuses" (list) $pod) (dig "status" "initContainerStatuses" (list) $pod) }}
+{{- if and (eq $status.name "linkerd-proxy") $status.ready }}
+{{- $ready = true }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- if not $ready }}
+{{- fail (printf "Vault RPC caller %s/system-server has no ready Linkerd proxy" $ns.metadata.name) }}
+{{- end }}
+{{- $callers = add1 $callers }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- if eq $callers 0 }}
+{{- fail "Vault RPC enforcement requires at least one prepared tenant caller" }}
+{{- end }}
+{{- end }}
+{{- if .Values.prepareTenantActivationMesh }}
+---
+apiVersion: policy.linkerd.io/v1beta3
+kind: Server
+metadata:
+  name: vault-public-rpc
+  namespace: os-framework
+spec:
+  podSelector:
+    matchLabels:
+      app: vault-server
+      traffic.olares.io/vault-rpc-mtls: required
+  port: 3000
+  proxyProtocol: HTTP/1
+  accessPolicy: deny
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: vault-public-rpc
+  namespace: os-framework
+spec:
+  parentRefs:
+    - group: policy.linkerd.io
+      kind: Server
+      name: vault-public-rpc
+  rules:
+    - matches:
+        - path:
+            type: Exact
+            value: /server
+        - path:
+            type: Exact
+            value: /server/
+{{- end }}
+{{- if .Values.prepareTenantActivationMesh }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: vault-rpc-linkerd-proxy
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: os-framework
+    objectSelector:
+      matchLabels:
+        app: vault-server
+        traffic.olares.io/vault-rpc-mtls: required
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE"]
+        resources: ["pods"]
+  validations:
+    - expression: >-
+        has(object.metadata.labels) &&
+        'linkerd.io/control-plane-ns' in object.metadata.labels &&
+        object.metadata.labels['linkerd.io/control-plane-ns'] == 'os-mesh' &&
+        (object.spec.containers.exists(c, c.name == 'linkerd-proxy') ||
+        (has(object.spec.initContainers) &&
+        object.spec.initContainers.exists(c, c.name == 'linkerd-proxy' &&
+        has(c.restartPolicy) && c.restartPolicy == 'Always')))
+      message: A strict Vault RPC pod requires an injected Linkerd proxy.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: vault-rpc-linkerd-proxy
+spec:
+  policyName: vault-rpc-linkerd-proxy
+  validationActions: ["Deny"]
+{{- end }}
