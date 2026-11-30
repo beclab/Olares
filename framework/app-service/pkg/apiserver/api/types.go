@@ -25,7 +25,7 @@ const (
 	// deletes them so a later user stop stays StopRequested.
 	AppStopReasonKey  = "bytetrade.io/stop-reason"
 	AppStopMessageKey = "bytetrade.io/stop-message"
-	AppImagesKey                     = "bytetrade.io/images"
+	AppImagesKey      = "bytetrade.io/images"
 	// AppPreUpgradeStateKey records the steady ApplicationManager intent
 	// (Running or Stopped) right before an UpgradeOp or ApplyEnvOp begins.
 	// upgrading_app/applying_env_app read it to decide whether to scale

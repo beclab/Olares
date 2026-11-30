@@ -64,9 +64,11 @@ var (
 
 // Webhook used to implement a webhook.
 type Webhook struct {
-	kubeClient       kubernetes.Interface
-	dynamicClient    versioned.Interface
-	allocationClient dynamic.Interface
+	caFile              string
+	registrationContext context.Context
+	kubeClient          kubernetes.Interface
+	dynamicClient       versioned.Interface
+	allocationClient    dynamic.Interface
 }
 
 // New create a webhook client.
@@ -1206,4 +1208,18 @@ func (wh *Webhook) RecordMacvlanEvent(ctx context.Context, pod *corev1.Pod, ns, 
 	if _, err := wh.kubeClient.CoreV1().Events(ns).Create(ctx, event, metav1.CreateOptions{}); err != nil {
 		klog.Warningf("macvlan-event: failed to record event pod=%s/%s reason=%s err=%v", ns, podName, reason, err)
 	}
+}
+
+func (wh *Webhook) registrationCtx() context.Context {
+	if wh.registrationContext != nil {
+		return wh.registrationContext
+	}
+	return context.Background()
+}
+
+func (wh *Webhook) caPath() string {
+	if wh.caFile != "" {
+		return wh.caFile
+	}
+	return defaultCaPath
 }
