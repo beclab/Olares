@@ -13,6 +13,7 @@ import (
 
 	"github.com/beclab/Olares/framework/app-service/pkg/apiserver/api"
 	"github.com/beclab/Olares/framework/app-service/pkg/appcfg"
+	"github.com/beclab/Olares/framework/app-service/pkg/attachments"
 	"github.com/beclab/Olares/framework/app-service/pkg/client/clientset"
 	"github.com/beclab/Olares/framework/app-service/pkg/constants"
 	"github.com/beclab/Olares/framework/app-service/pkg/deviceinventory"
@@ -392,7 +393,7 @@ func (h *Handler) updateAttachments(req *restful.Request, resp *restful.Response
 		if attachment.Type != "folder" {
 			continue
 		}
-		if _, err := h.resolveAttachmentPath(req.Request.Context(), cfg, attachment); err != nil {
+		if _, err := attachments.ResolvePath(req.Request.Context(), h.ctrlClient, cfg, attachment); err != nil {
 			api.HandleUnprocessableEntity(resp, req, err)
 			return
 		}

@@ -111,7 +111,6 @@ func (qe *QueuedEventController) Enqueue(ev *QueueEvent) {
 	qe.enqueue(ev)
 }
 
-
 func (qe *QueuedEventController) publish(subject, msgID string, data interface{}) error {
 	if qe.publishOverride != nil {
 		return qe.publishOverride(subject, msgID, data)

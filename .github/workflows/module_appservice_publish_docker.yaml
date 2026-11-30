@@ -51,7 +51,6 @@ jobs:
             github_token=${{ secrets.GO_PRIVATE_TOKEN }}
           provenance: false
           sbom: false
-
   publish_manifest:
     needs:
     - publish_dockerhub_amd64
