@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"reflect"
@@ -30,6 +31,7 @@ type meshOwnershipRenderer struct {
 	namespaceFor       func(schema.GroupVersionKind) (bool, error)
 	lookup             func(schema.GroupVersionKind, meshResourceKey) (*unstructured.Unstructured, error)
 	previous           map[meshResourceKey]schema.GroupVersionKind
+	strictAuthPlanned  bool
 }
 
 // The renderer is deliberately scoped to platform and tenant mesh releases.
@@ -82,10 +84,10 @@ func newMeshOwnershipRenderer(ctx context.Context, cfg *action.Configuration, na
 	// Dropping an object that Helm tracked in its last deployed manifest can
 	// cause Helm to delete it, even after its live ownership changed.
 	rel, err := cfg.Releases.Deployed(name)
-	if err == driver.ErrNoDeployedReleases || err == driver.ErrReleaseNotFound {
+	if errors.Is(err, driver.ErrNoDeployedReleases) || errors.Is(err, driver.ErrReleaseNotFound) {
 		rel, err = cfg.Releases.Last(name)
 	}
-	if err != nil && err != driver.ErrNoDeployedReleases && err != driver.ErrReleaseNotFound {
+	if err != nil && !errors.Is(err, driver.ErrNoDeployedReleases) && !errors.Is(err, driver.ErrReleaseNotFound) {
 		return nil, fmt.Errorf("read Helm ownership baseline for %s: %w", name, err)
 	}
 	if rel != nil {
@@ -112,6 +114,10 @@ func meshRelease(name, namespace string) bool {
 }
 
 func (r *meshOwnershipRenderer) Run(in *bytes.Buffer) (*bytes.Buffer, error) {
+	// The strict Auth chart emits both the Server and an enrolled pod template.
+	// Treat either marker as a request to require the current admission guard.
+	r.strictAuthPlanned = bytes.Contains(in.Bytes(), []byte("name: auth-backend-http\n")) ||
+		bytes.Contains(in.Bytes(), []byte("traffic.olares.io/auth-backend-http: strict"))
 	return r.render(in, false)
 }
 
@@ -207,8 +213,8 @@ func (r *meshOwnershipRenderer) preserveExternal(gvk schema.GroupVersionKind, ke
 	if manager != "" && manager != "app-gateway" && manager != "app-service" {
 		return false, fmt.Errorf("resource is managed by %q", manager)
 	}
-	for _, field := range []string{"spec", "rules", "roleRef", "subjects", "data"} {
-		if !reflect.DeepEqual(current.Object[field], desired.Object[field]) {
+	for _, field := range []string{"spec", "rules", "roleRef", "subjects", "data", "webhooks"} {
+		if !meshOwnershipContractMatches(key, field, desired.Object[field], current.Object[field], r.strictAuthPlanned) {
 			return false, fmt.Errorf("externally managed resource has a different %s contract", field)
 		}
 	}
@@ -222,28 +228,42 @@ func (r *meshOwnershipRenderer) owns(current *unstructured.Unstructured) bool {
 }
 
 func (r *meshOwnershipRenderer) managedMeshResource(key meshResourceKey) bool {
+	tenant, tenantRelease := strings.CutPrefix(r.namespace, "user-space-")
 	if key.group == "policy.linkerd.io" || key.group == "gateway.networking.k8s.io" && key.kind == "HTTPRoute" {
 		if key.kind != "Server" && key.kind != "HTTPRoute" && key.kind != "MeshTLSAuthentication" && key.kind != "AuthorizationPolicy" {
 			return false
 		}
 		if key.namespace != "" && key.namespace != r.namespace &&
-			!(r.namespace == "os-framework" && (key.namespace == "os-gateway" || key.namespace == "os-mesh")) {
+			!(r.namespace == "os-framework" && (key.namespace == "os-gateway" || key.namespace == "os-mesh")) &&
+			!(tenantRelease && key.namespace == "user-system-"+tenant) &&
+			!(tenantRelease && key.namespace == "os-framework" &&
+				(key.name == "launcher-api-"+tenant || key.name == "bfl-list-"+tenant || key.name == "vault-rpc-"+tenant)) {
 			return false
 		}
-		for _, prefix := range []string{"activation-", "app-env-", "app-gateway-", "app-service-", "bfl-", "control-hub-", "market-", "nonce-", "settings-", "systemserver-", "user-apps-", "users-", "vault-"} {
+		for _, prefix := range []string{"activation-", "app-env-", "app-gateway-", "app-service-", "bfl-", "control-hub-", "launcher-api-", "market-", "nonce-", "settings-", "systemserver-", "user-apps-", "users-", "vault-"} {
 			if strings.HasPrefix(key.name, prefix) {
 				return true
 			}
 		}
 	}
 	if r.namespace != "os-framework" {
-		return false
+		return tenantRelease && key.group == "" && key.kind == "ServiceAccount" &&
+			(key.namespace == "" || key.namespace == r.namespace) && (key.name == "bfl-login" || key.name == "bfl-cert-refresh")
 	}
 	switch key.kind {
 	case "Namespace":
 		return key.group == "" && (key.name == "os-app-access" || key.name == "os-mesh" || key.name == "os-gateway" || key.name == "os-network")
 	case "ConfigMap":
 		return key.group == "" && (key.name == "app-access-runtime" || key.name == "l4-app-gateway-mtls")
+	case "Service":
+		return key.group == "" && key.namespace == "os-gateway" && key.name == "app-gateway-l4-mtls"
+	case "ClientTrafficPolicy":
+		return key.group == "gateway.envoyproxy.io" && key.namespace == "os-gateway" &&
+			(key.name == "app-gateway-l4-entry-mtls" || key.name == "app-gateway-l4-authz-mtls")
+	case "NetworkPolicy":
+		return key.group == "networking.k8s.io" && key.namespace == "os-gateway" && key.name == "app-gateway-caller-jwt-jwks-egress"
+	case "ValidatingWebhookConfiguration":
+		return key.group == "admissionregistration.k8s.io" && key.name == "olares-app-access-catalog"
 	case "ServiceAccount":
 		return key.group == "" && (key.name == "app-access-controller" || key.name == "bfl-vault")
 	case "ClusterRole", "ClusterRoleBinding", "Role", "RoleBinding":
@@ -259,4 +279,173 @@ func (r *meshOwnershipRenderer) managedMeshResource(key meshResourceKey) bool {
 				key.name == "olares-market-backend-mtls-pods" || key.name == "olares-app-service-api-mtls-pods")
 	}
 	return false
+}
+
+func meshOwnershipContractMatches(key meshResourceKey, field string, desired, live any, strictAuth bool) bool {
+	if reflect.DeepEqual(desired, live) {
+		return true
+	}
+	if field == "webhooks" && key.kind == "ValidatingWebhookConfiguration" {
+		return catalogWebhookContractMatches(desired, live)
+	}
+	if field != "spec" {
+		return false
+	}
+	wantSpec, wantOK := desired.(map[string]any)
+	liveSpec, liveOK := live.(map[string]any)
+	if !wantOK || !liveOK {
+		return false
+	}
+	wantSpec = cloneMeshSpec(wantSpec)
+	liveSpec = cloneMeshSpec(liveSpec)
+	switch key.kind {
+	case "Service":
+		for _, field := range []string{"clusterIP", "clusterIPs", "ipFamilies", "ipFamilyPolicy"} {
+			if _, explicit := wantSpec[field]; !explicit {
+				delete(liveSpec, field)
+			}
+		}
+		ignoreMeshDefault(wantSpec, liveSpec, "internalTrafficPolicy", "Cluster")
+		ignoreMeshDefault(wantSpec, liveSpec, "sessionAffinity", "None")
+	case "CustomResourceDefinition":
+		ignoreMeshDefault(wantSpec, liveSpec, "conversion", map[string]any{"strategy": "None"})
+		removeEmptyRequired(wantSpec["versions"])
+	case "ValidatingAdmissionPolicy":
+		if liveMatch, ok := liveSpec["matchConstraints"].(map[string]any); ok {
+			wantMatch, _ := wantSpec["matchConstraints"].(map[string]any)
+			ignoreMeshMatchDefaults(wantMatch, liveMatch)
+		}
+		if key.name == "olares-http-mesh-pods" && !strictAuth {
+			return reflect.DeepEqual(wantSpec, liveSpec) || legacyAuthGuardMatches(wantSpec, liveSpec)
+		}
+	case "MeshTLSAuthentication":
+		if tenant, found := strings.CutPrefix(key.name, "market-app-progress-"); found {
+			proxy := map[string]any{"kind": "ServiceAccount", "name": "bytetrade-sys-ops", "namespace": "user-system-" + tenant}
+			market := map[string]any{"kind": "ServiceAccount", "name": "market-sa", "namespace": "os-framework"}
+			if reflect.DeepEqual(wantSpec["identityRefs"], []any{proxy}) &&
+				reflect.DeepEqual(liveSpec["identityRefs"], []any{proxy, market}) {
+				liveSpec["identityRefs"] = []any{proxy}
+			}
+		}
+	case "AuthorizationPolicy":
+		if key.name == "systemserver-nonce" && strings.HasPrefix(key.namespace, "user-system-") {
+			identity := map[string]any{"group": "policy.linkerd.io", "kind": "MeshTLSAuthentication", "name": "systemserver-nonce"}
+			network := map[string]any{"group": "policy.linkerd.io", "kind": "NetworkAuthentication", "name": "systemserver-nonce-auth-pod"}
+			if reflect.DeepEqual(wantSpec["requiredAuthenticationRefs"], []any{identity}) &&
+				reflect.DeepEqual(liveSpec["requiredAuthenticationRefs"], []any{identity, network}) {
+				// Linkerd requires all refs to match. Retain the deployment's
+				// additional network constraint alongside the same workload identity.
+				liveSpec["requiredAuthenticationRefs"] = []any{identity}
+			}
+		}
+	}
+	return reflect.DeepEqual(wantSpec, liveSpec)
+}
+
+func cloneMeshSpec(spec map[string]any) map[string]any {
+	return (&unstructured.Unstructured{Object: spec}).DeepCopy().Object
+}
+
+func ignoreMeshDefault(desired, live map[string]any, key string, value any) {
+	if _, explicit := desired[key]; !explicit && reflect.DeepEqual(live[key], value) {
+		delete(live, key)
+	}
+}
+
+func ignoreMeshMatchDefaults(desired, live map[string]any) {
+	ignoreMeshDefault(desired, live, "matchPolicy", "Equivalent")
+	ignoreMeshDefault(desired, live, "objectSelector", map[string]any{})
+	ignoreMeshDefault(desired, live, "namespaceSelector", map[string]any{})
+}
+
+func removeEmptyRequired(value any) {
+	switch node := value.(type) {
+	case map[string]any:
+		if required, ok := node["required"].([]any); ok && len(required) == 0 {
+			delete(node, "required")
+		}
+		for _, child := range node {
+			removeEmptyRequired(child)
+		}
+	case []any:
+		for _, child := range node {
+			removeEmptyRequired(child)
+		}
+	}
+}
+
+func catalogWebhookContractMatches(desired, live any) bool {
+	wantHooks, wantOK := desired.([]any)
+	liveHooks, liveOK := live.([]any)
+	if !wantOK || !liveOK || len(wantHooks) != 1 || len(liveHooks) != 1 {
+		return false
+	}
+	want, wantOK := wantHooks[0].(map[string]any)
+	got, liveOK := liveHooks[0].(map[string]any)
+	if !wantOK || !liveOK || want["name"] != "catalog.access.olares.io" {
+		return false
+	}
+	got = cloneMeshSpec(got)
+	ignoreMeshMatchDefaults(want, got)
+	if cfg, ok := got["clientConfig"].(map[string]any); ok {
+		wantCfg, _ := want["clientConfig"].(map[string]any)
+		// CA is written by the webhook certificate owner.
+		if _, hasCA := wantCfg["caBundle"]; !hasCA {
+			delete(cfg, "caBundle")
+		}
+	}
+	return reflect.DeepEqual(want, got)
+}
+
+func legacyAuthGuardMatches(desired, live map[string]any) bool {
+	// Older installations lack only the optional strict Auth profile. Keep
+	// their external guard in place while its corresponding workload is off.
+	const authBranch = "\n|| (request.namespace == 'os-framework' &&"
+	matches, ok := desired["matchConditions"].([]any)
+	if !ok || len(matches) != 1 {
+		return false
+	}
+	match, ok := matches[0].(map[string]any)
+	if !ok || match["name"] != "enrolled-http-pod" {
+		return false
+	}
+	expression, _ := match["expression"].(string)
+	prefix, suffix, found := strings.Cut(expression, authBranch)
+	if !found || !strings.Contains(suffix, "traffic.olares.io/auth-backend-http") {
+		return false
+	}
+	match["expression"] = strings.TrimSpace(prefix)
+	variables, varsOK := desired["variables"].([]any)
+	validations, limitsOK := desired["validations"].([]any)
+	if !varsOK || !limitsOK {
+		return false
+	}
+	baseVars := make([]any, 0, len(variables))
+	for _, value := range variables {
+		v, ok := value.(map[string]any)
+		if !ok {
+			return false
+		}
+		if v["name"] == "strictAuthBackend" {
+			continue
+		}
+		if v["name"] == "inboundPolicy" {
+			expr, _ := v["expression"].(string)
+			v["expression"] = strings.Replace(expr, " || variables.strictAuthBackend", "", 1)
+		}
+		baseVars = append(baseVars, v)
+	}
+	baseValidations := make([]any, 0, len(validations))
+	for _, value := range validations {
+		v, ok := value.(map[string]any)
+		if !ok {
+			return false
+		}
+		if v["message"] != "Strict Authelia Pods require their registered workload identity and native proxy." {
+			baseValidations = append(baseValidations, v)
+		}
+	}
+	desired["variables"] = baseVars
+	desired["validations"] = baseValidations
+	return reflect.DeepEqual(desired, live)
 }

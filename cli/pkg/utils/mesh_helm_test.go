@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -15,6 +16,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/dynamic/fake"
+	"sigs.k8s.io/yaml"
 )
 
 func TestMeshHelmPreservesCompatibleExternalOwners(t *testing.T) {
@@ -153,5 +155,118 @@ func TestLinkerdWebhookChartRetainsLiveCAForSameService(t *testing.T) {
 	text := rendered["mesh/"+file]
 	if strings.Count(text, "caBundle: \"dGVzdC1jYQ==\"") != 1 || strings.Count(text, "caBundle: \"Cg==\"") != 2 {
 		t.Fatal("expected only the matching live webhook CA to be retained")
+	}
+}
+
+func TestMeshOwnershipContractIgnoresOnlyKnownDefaults(t *testing.T) {
+	policy := meshResourceKey{kind: "ValidatingAdmissionPolicy", name: "representative"}
+	wanted := map[string]any{"matchConstraints": map[string]any{"resourceRules": []any{map[string]any{"scope": "Namespaced"}}}}
+	live := cloneMeshSpec(wanted)
+	constraints := live["matchConstraints"].(map[string]any)
+	constraints["matchPolicy"] = "Equivalent"
+	constraints["objectSelector"] = map[string]any{}
+	constraints["namespaceSelector"] = map[string]any{}
+	if !meshOwnershipContractMatches(policy, "spec", wanted, live, true) {
+		t.Fatal("defaulted Kubernetes selectors blocked an otherwise equivalent policy")
+	}
+	constraints["objectSelector"] = map[string]any{"matchLabels": map[string]any{"custom": "scope"}}
+	if meshOwnershipContractMatches(policy, "spec", wanted, live, true) {
+		t.Fatal("accepted an existing admission policy with a different scope")
+	}
+
+	catalog := meshResourceKey{kind: "ValidatingWebhookConfiguration", name: "olares-app-access-catalog"}
+	wantedHook := map[string]any{
+		"name": "catalog.access.olares.io", "failurePolicy": "Fail",
+		"clientConfig": map[string]any{"service": map[string]any{"name": "gateway", "namespace": "os-gateway"}},
+	}
+	liveHook := cloneMeshSpec(wantedHook)
+	liveHook["clientConfig"].(map[string]any)["caBundle"] = "existing-certificate"
+	if !meshOwnershipContractMatches(catalog, "webhooks", []any{wantedHook}, []any{liveHook}, true) {
+		t.Fatal("controller-managed certificate prevented retaining the catalog webhook")
+	}
+	liveHook["failurePolicy"] = "Ignore"
+	if meshOwnershipContractMatches(catalog, "webhooks", []any{wantedHook}, []any{liveHook}, true) {
+		t.Fatal("an unavailable catalog webhook may not fail open")
+	}
+}
+
+func TestMeshHelmTenantScopesDoNotCrossTenants(t *testing.T) {
+	r := &meshOwnershipRenderer{namespace: "user-space-alice", release: "systemserver-alice"}
+	for _, tc := range []struct {
+		namespace, name string
+		want            bool
+	}{
+		{"user-system-alice", "systemserver-nonce", true},
+		{"user-system-bob", "systemserver-nonce", false},
+		{"os-framework", "launcher-api-alice", true},
+		{"os-framework", "launcher-api-bob", false},
+		{"os-framework", "market-lifecycle-alice", false},
+	} {
+		key := meshResourceKey{group: "gateway.networking.k8s.io", kind: "HTTPRoute", namespace: tc.namespace, name: tc.name}
+		if got := r.managedMeshResource(key); got != tc.want {
+			t.Errorf("preflight scope for %s/%s = %v", tc.namespace, tc.name, got)
+		}
+	}
+}
+
+func TestMeshHelmKeepsInstalledNonceNetworkConstraint(t *testing.T) {
+	key := meshResourceKey{kind: "AuthorizationPolicy", namespace: "user-system-alice", name: "systemserver-nonce"}
+	identity := map[string]any{"group": "policy.linkerd.io", "kind": "MeshTLSAuthentication", "name": "systemserver-nonce"}
+	network := map[string]any{"group": "policy.linkerd.io", "kind": "NetworkAuthentication", "name": "systemserver-nonce-auth-pod"}
+	want := map[string]any{"targetRef": map[string]any{"name": "systemserver-nonce"}, "requiredAuthenticationRefs": []any{identity}}
+	live := cloneMeshSpec(want)
+	live["requiredAuthenticationRefs"] = []any{identity, network}
+	if !meshOwnershipContractMatches(key, "spec", want, live, false) {
+		t.Fatal("the existing nonce network restriction should be retained")
+	}
+	live["requiredAuthenticationRefs"] = []any{network}
+	if meshOwnershipContractMatches(key, "spec", want, live, false) {
+		t.Fatal("the network restriction must never replace workload authentication")
+	}
+}
+
+func TestFrameworkMeshPreservesUnenrolledLegacyAuthGuard(t *testing.T) {
+	source, err := os.ReadFile("../../../framework/app-gateway/.olares/config/cluster/deploy/http-mesh-admission.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The repository can also contain the separately staged namespace
+	// convergence feature. It precedes the Auth clause and must be retained.
+	var policy unstructured.Unstructured
+	first, _, _ := strings.Cut(string(source), "\n---")
+	if err := yaml.Unmarshal([]byte(first), &policy); err != nil {
+		t.Fatal(err)
+	}
+	spec := policy.Object["spec"].(map[string]any)
+	live := cloneMeshSpec(spec)
+	matches := live["matchConditions"].([]any)
+	match := matches[0].(map[string]any)
+	expr := match["expression"].(string)
+	base, _, found := strings.Cut(expr, "\n|| (request.namespace == 'os-framework' &&")
+	if !found {
+		t.Fatal("missing strict Auth selector in candidate")
+	}
+	match["expression"] = base
+	vars := live["variables"].([]any)
+	live["variables"] = slices.DeleteFunc(vars, func(raw any) bool {
+		v := raw.(map[string]any)
+		if v["name"] == "inboundPolicy" {
+			v["expression"] = strings.Replace(v["expression"].(string), " || variables.strictAuthBackend", "", 1)
+		}
+		return v["name"] == "strictAuthBackend"
+	})
+	live["validations"] = slices.DeleteFunc(live["validations"].([]any), func(raw any) bool {
+		return raw.(map[string]any)["message"] == "Strict Authelia Pods require their registered workload identity and native proxy."
+	})
+	key := meshResourceKey{kind: "ValidatingAdmissionPolicy", name: policy.GetName()}
+	if !meshOwnershipContractMatches(key, "spec", spec, live, false) {
+		t.Fatal("the owner of the legacy guard should be retained while strict Auth is absent")
+	}
+	if meshOwnershipContractMatches(key, "spec", spec, live, true) {
+		t.Fatal("strict Auth went ahead without its admission policy")
+	}
+	live["failurePolicy"] = "Ignore"
+	if meshOwnershipContractMatches(key, "spec", spec, live, false) {
+		t.Fatal("legacy compatibility removed an existing fail-closed check")
 	}
 }
