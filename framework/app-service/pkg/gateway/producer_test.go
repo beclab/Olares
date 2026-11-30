@@ -2,14 +2,17 @@ package gateway
 
 import (
 	"context"
+	"slices"
 	"testing"
 
 	appv1alpha1 "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
+	iamv1alpha2 "github.com/beclab/api/iam/v1alpha2"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/cluster"
@@ -385,5 +388,103 @@ func registeredTestZone() *corev1.ConfigMap {
 	return &corev1.ConfigMap{
 		ObjectMeta: metav1.ObjectMeta{Namespace: "user-space-alice", Name: "zone-ssl-config"},
 		Data:       map[string]string{"zone": "frontdoor.example.net"},
+	}
+}
+
+func TestSharedRouterViewerFollowsActivationZoneAndRole(t *testing.T) {
+	cluster.PrimePlatformDomainForTest("olares.com")
+	defer cluster.ResetPlatformDomainForTest()
+	app := &appv1alpha1.Application{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "router", Namespace: "router-shared", UID: "router-uid",
+			Labels:      map[string]string{appv1alpha1.AppSharedLabel: appv1alpha1.AppSharedTrue},
+			Annotations: map[string]string{AnnotationRouteMode: AnnotationRouteModeGateway},
+		},
+		Spec: appv1alpha1.ApplicationSpec{
+			Owner: "alice", Name: "router", Namespace: "router-shared", Appid: "f3395cd5",
+			Settings: map[string]string{
+				"defaultThirdLevelDomainConfig": `[{"appName":"router","entranceName":"router-frontend","thirdLevelDomain":"router"}]`,
+			},
+			Entrances: []appv1alpha1.Entrance{{Name: "router-frontend", Host: "router-svc", Port: 80}},
+		},
+	}
+	svc := &corev1.Service{
+		ObjectMeta: metav1.ObjectMeta{Name: "router-svc", Namespace: "router-shared"},
+		Spec:       corev1.ServiceSpec{Ports: []corev1.ServicePort{{Port: 80, Protocol: corev1.ProtocolTCP}}},
+	}
+	user := &iamv1alpha2.User{ObjectMeta: metav1.ObjectMeta{Name: "bob", Annotations: map[string]string{
+		"bytetrade.io/owner-role": "admin", "bytetrade.io/wizard-status": "pending",
+	}}}
+	user.Status.State = "Created"
+	zone := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "zone-ssl-config", Namespace: "user-space-bob"},
+		Data: map[string]string{"zone": "bobs-zone.olares.com"}}
+	scheme := producerTestScheme(t)
+	if err := iamv1alpha2.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(app, registeredTestZone(), svc, user).Build()
+	r := &SharedRouteProducerReconciler{Client: c}
+	ctx := context.Background()
+	reconcile := func(wantViewer bool) {
+		t.Helper()
+		if err := r.reconcileApp(ctx, app); err != nil {
+			t.Fatal(err)
+		}
+		var list srrv1alpha1.SharedRouteRegistryList
+		if err := c.List(ctx, &list, client.InNamespace("router-shared")); err != nil {
+			t.Fatal(err)
+		}
+		wantCount := 1
+		if wantViewer {
+			wantCount = 2
+		}
+		if len(list.Items) != wantCount {
+			t.Fatalf("found %d routes, want %d", len(list.Items), wantCount)
+		}
+		if !wantViewer {
+			return
+		}
+		for _, route := range list.Items {
+			if route.Annotations[AnnotationBrowserViewer] != "bob" {
+				continue
+			}
+			if route.Annotations[AnnotationExtAuthUser] != "bob" || route.Annotations[AnnotationAuthMode] != AuthModeExtAuth ||
+				!metav1.IsControlledBy(&route, app) || route.Spec.Upstream.ServiceName != svc.Name ||
+				!slices.Equal(route.Spec.HostPatterns, []string{
+					"router.bobs-zone.olares.com", "router.bobs-zone.olares.local",
+					"f3395cd5.bobs-zone.olares.com", "f3395cd5.bobs-zone.olares.local",
+				}) {
+				t.Fatalf("unexpected viewer binding: %v", route)
+			}
+			return
+		}
+		t.Fatal("admin viewer route missing")
+	}
+	reconcile(false)
+	if err := c.Create(ctx, zone); err != nil {
+		t.Fatal(err)
+	}
+	reconcile(false)
+	user.Annotations["bytetrade.io/wizard-status"] = "completed"
+	if err := c.Update(ctx, user); err != nil {
+		t.Fatal(err)
+	}
+	reconcile(true)
+	user.Annotations["bytetrade.io/owner-role"] = "normal"
+	if err := c.Update(ctx, user); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Delete(ctx, svc); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.reconcileApp(ctx, app); err == nil {
+		t.Fatal("expected missing Router Service to prevent the owner's route update")
+	}
+	var list srrv1alpha1.SharedRouteRegistryList
+	if err := c.List(ctx, &list, client.InNamespace(app.Spec.Namespace)); err != nil {
+		t.Fatal(err)
+	}
+	if len(list.Items) != 1 || list.Items[0].Annotations[AnnotationBrowserViewer] != "" {
+		t.Fatal("a broken owner route prevented demotion of the viewer")
 	}
 }

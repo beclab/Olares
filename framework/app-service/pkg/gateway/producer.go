@@ -2,23 +2,29 @@ package gateway
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
 	appv1alpha1 "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
+	iamv1alpha2 "github.com/beclab/api/iam/v1alpha2"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/klog/v2"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/event"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/cluster"
 	srrv1alpha1 "github.com/beclab/Olares/framework/app-service/pkg/gateway/v1alpha1"
+	"github.com/beclab/Olares/framework/app-service/pkg/users/activeusers"
 )
 
 // SharedRouteProducerReconciler turns shared gateway-mode Applications into
@@ -55,6 +61,18 @@ func (r *SharedRouteProducerReconciler) reconcileApp(ctx context.Context, app *a
 	}
 	if !IsOptedIn(app) {
 		return DeleteAllForApp(ctx, r.Client, app)
+	}
+
+	var routerViewers []iamv1alpha2.User
+	if isSharedRouter(app) {
+		var users iamv1alpha2.UserList
+		if err := r.Client.List(ctx, &users); err != nil {
+			return err
+		}
+		routerViewers = users.Items
+		if err := r.revokeInactiveRouterViewers(ctx, app, routerViewers); err != nil {
+			return err
+		}
 	}
 
 	// Remove the legacy "shared-<appName>" SRR, then write one per entrance.
@@ -105,25 +123,19 @@ func (r *SharedRouteProducerReconciler) reconcileApp(ctx context.Context, app *a
 			spec.Upstream.ServiceNamespace, spec.Upstream.ServiceName, spec.Upstream.Port)
 	}
 
-	var zone string
-	if len(app.Spec.Entrances) != 0 {
-		if app.Spec.Owner == "" {
-			return PruneEntranceSRRs(ctx, r.Client, app, desired)
-		}
-		var registeredZone corev1.ConfigMap
-		if err := r.Client.Get(ctx, client.ObjectKey{Namespace: "user-space-" + app.Spec.Owner, Name: "zone-ssl-config"}, &registeredZone); err != nil {
-			if apierrors.IsNotFound(err) {
-				return PruneEntranceSRRs(ctx, r.Client, app, desired)
-			}
-			return fmt.Errorf("resolve registered zone for application %s: %w", app.Name, err)
-		}
-		zone = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(registeredZone.Data["zone"]), "."))
-		if normalized, err := NormalizeHostOrLogicalPattern(zone); err != nil || normalized != zone || strings.Contains(zone, "*") {
-			return PruneEntranceSRRs(ctx, r.Client, app, desired)
+	zone := ""
+	if len(app.Spec.Entrances) != 0 && app.Spec.Owner != "" {
+		var err error
+		zone, err = registeredApplicationZone(ctx, r.Client, app.Spec.Owner)
+		if err != nil {
+			return err
 		}
 	}
 
 	for i := range app.Spec.Entrances {
+		if zone == "" {
+			break
+		}
 		entrance := app.Spec.Entrances[i]
 		if entrance.Name == "" {
 			klog.Warningf("SRR skip: app=%s entrance#%d has empty name", app.Spec.Name, i)
@@ -142,7 +154,7 @@ func (r *SharedRouteProducerReconciler) reconcileApp(ctx context.Context, app *a
 		if err != nil {
 			return fmt.Errorf("build SRR spec for application entrance %q: %w", entrance.Name, err)
 		}
-		spec.HostPatterns, err = bindApplicationAuthorities(app, entrance.Name, zone, spec.HostPatterns)
+		spec.HostPatterns, err = bindApplicationAuthorities(app.EffectiveSettings(app.Spec.Owner), entrance.Name, zone, spec.HostPatterns)
 		if err != nil {
 			return fmt.Errorf("bind authorities for entrance %q: %w", entrance.Name, err)
 		}
@@ -161,17 +173,134 @@ func (r *SharedRouteProducerReconciler) reconcileApp(ctx context.Context, app *a
 			spec.Upstream.ServiceNamespace, spec.Upstream.ServiceName, spec.Upstream.Port)
 	}
 
+	if isSharedRouter(app) {
+		return r.reconcileRouterViewers(ctx, app, routerViewers, platformDomain, desired)
+	}
 	if err := PruneEntranceSRRs(ctx, r.Client, app, desired); err != nil {
 		return fmt.Errorf("prune stale SRRs: %w", err)
 	}
 	return nil
 }
 
+func registeredApplicationZone(ctx context.Context, c client.Client, user string) (string, error) {
+	var config corev1.ConfigMap
+	if err := c.Get(ctx, client.ObjectKey{Namespace: "user-space-" + user, Name: "zone-ssl-config"}, &config); err != nil {
+		return "", client.IgnoreNotFound(err)
+	}
+	if !config.DeletionTimestamp.IsZero() {
+		return "", nil
+	}
+	zone := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(config.Data["zone"]), "."))
+	if normalized, err := NormalizeHostOrLogicalPattern(zone); err != nil || normalized != zone || strings.Contains(zone, "*") {
+		return "", nil
+	}
+	return zone, nil
+}
+
+func isSharedRouter(app *appv1alpha1.Application) bool {
+	return app.Spec.Name == "router" && app.Spec.Namespace == "router-shared" && appv1alpha1.IsShared(app)
+}
+
+func routerViewerEligible(user *iamv1alpha2.User) bool {
+	role := user.Annotations["bytetrade.io/owner-role"]
+	return user.DeletionTimestamp.IsZero() && activeusers.IsActivated(user) && (role == "owner" || role == "admin")
+}
+
+// Revoke routes independently of the availability of Router's Services or the
+// owner's route. Those failures must not defer an administrator's demotion.
+func (r *SharedRouteProducerReconciler) revokeInactiveRouterViewers(ctx context.Context, app *appv1alpha1.Application,
+	users []iamv1alpha2.User) error {
+	eligible := make(map[string]bool, len(users))
+	for i := range users {
+		if routerViewerEligible(&users[i]) && users[i].Name != app.Spec.Owner {
+			eligible[users[i].Name] = true
+		}
+	}
+	var routes srrv1alpha1.SharedRouteRegistryList
+	if err := r.Client.List(ctx, &routes, client.InNamespace(app.Spec.Namespace),
+		client.MatchingLabels{"app.kubernetes.io/instance": app.Spec.Name}); err != nil {
+		return err
+	}
+	var deleteErr error
+	for i := range routes.Items {
+		route := &routes.Items[i]
+		viewer := route.Annotations[AnnotationBrowserViewer]
+		if viewer == "" || eligible[viewer] || !metav1.IsControlledBy(route, app) {
+			continue
+		}
+		uid := route.UID
+		deleteErr = errors.Join(deleteErr, client.IgnoreNotFound(r.Client.Delete(ctx, route, client.Preconditions{UID: &uid})))
+	}
+	return deleteErr
+}
+
+func (r *SharedRouteProducerReconciler) reconcileRouterViewers(ctx context.Context, app *appv1alpha1.Application,
+	users []iamv1alpha2.User, platformDomain string, desired map[string]struct{}) error {
+	var reconcileErr error
+	for i := range users {
+		user := &users[i]
+		if user.Name == app.Spec.Owner || !routerViewerEligible(user) {
+			continue
+		}
+		name, err := r.reconcileRouterViewer(ctx, app, user.Name, platformDomain)
+		if name != "" {
+			desired[name] = struct{}{}
+		}
+		reconcileErr = errors.Join(reconcileErr, err)
+	}
+	// Revoke non-eligible viewers even if a different viewer failed to reconcile.
+	return errors.Join(reconcileErr, PruneEntranceSRRs(ctx, r.Client, app, desired))
+}
+
+func (r *SharedRouteProducerReconciler) reconcileRouterViewer(ctx context.Context, app *appv1alpha1.Application,
+	user, platformDomain string) (string, error) {
+	hash := sha256.Sum256([]byte(user))
+	name := fmt.Sprintf("%s-v-%x", ResourceNameForEntranceApp(app.Spec.Appid, "router-frontend"), hash[:8])
+	zone, err := registeredApplicationZone(ctx, r.Client, user)
+	if err != nil {
+		return name, err
+	}
+	if zone == "" {
+		return "", nil
+	}
+	view := app.DeepCopy()
+	view.Spec.Entrances = app.EffectiveEntrances(user)
+	view.Spec.Settings = app.EffectiveSettings(user)
+	for i, entrance := range view.Spec.Entrances {
+		if entrance.Name != "router-frontend" || entrance.Host != "router-svc" || entrance.Port != 80 {
+			continue
+		}
+		svc, err := resolveApplicationEntranceService(ctx, r.Client, app, entrance.Host)
+		if err != nil {
+			return name, err
+		}
+		spec, err := BuildSpecForEntrance(view, entrance, i, len(view.Spec.Entrances), svc, platformDomain,
+			srrv1alpha1.EntranceClassApplication)
+		if err != nil {
+			return "", err
+		}
+		spec.HostPatterns, err = bindApplicationAuthorities(view.Spec.Settings, entrance.Name, zone, spec.HostPatterns)
+		if err != nil {
+			return "", err
+		}
+		for _, host := range spec.HostPatterns {
+			if err := CheckLogicalPatternUniqueness(ctx, r.Client, host, app.Spec.Namespace, name); err != nil {
+				return "", err
+			}
+		}
+		_, err = reconcileEntrance(ctx, r.Client, app, entrance.Name, name, spec, map[string]string{
+			AnnotationExtAuthUser: user, AnnotationAuthMode: AuthModeExtAuth, AnnotationBrowserViewer: user,
+		})
+		return name, err
+	}
+	return "", nil
+}
+
 // bindApplicationAuthorities materializes the tenant's registered zone and
 // per-entrance custom domains. A zone label never derives the tenant identity.
-func bindApplicationAuthorities(app *appv1alpha1.Application, entrance, zone string, logical []string) ([]string, error) {
+func bindApplicationAuthorities(settings map[string]string, entrance, zone string, logical []string) ([]string, error) {
 	var custom map[string]map[string]string
-	if raw := app.EffectiveSettings(app.Spec.Owner)["customDomain"]; raw != "" {
+	if raw := settings["customDomain"]; raw != "" {
 		if err := json.Unmarshal([]byte(raw), &custom); err != nil {
 			return nil, err
 		}
@@ -246,6 +375,18 @@ func (r *SharedRouteProducerReconciler) SetupWithManager(mgr ctrl.Manager) error
 		r.Client = mgr.GetClient()
 	}
 	const ownerIndex = "gateway.olares.io/application-owner"
+	const routerIndex = "gateway.olares.io/shared-router"
+	if err := mgr.GetFieldIndexer().IndexField(context.Background(), &appv1alpha1.Application{}, routerIndex, func(obj client.Object) []string {
+		if isSharedRouter(obj.(*appv1alpha1.Application)) {
+			return []string{"true"}
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	routerRequests := func(ctx context.Context) []reconcile.Request {
+		return r.requestsForApplications(ctx, client.MatchingFields{routerIndex: "true"})
+	}
 	if err := mgr.GetFieldIndexer().IndexField(context.Background(), &appv1alpha1.Application{}, ownerIndex, func(obj client.Object) []string {
 		return []string{obj.(*appv1alpha1.Application).Spec.Owner}
 	}); err != nil {
@@ -254,19 +395,32 @@ func (r *SharedRouteProducerReconciler) SetupWithManager(mgr ctrl.Manager) error
 	return ctrl.NewControllerManagedBy(mgr).
 		Named("shared-route-producer").
 		For(&appv1alpha1.Application{}).
+		Watches(&iamv1alpha2.User{}, handler.EnqueueRequestsFromMapFunc(func(ctx context.Context, obj client.Object) []reconcile.Request {
+			return routerRequests(ctx)
+		}), builder.WithPredicates(predicate.Funcs{
+			UpdateFunc: func(event event.UpdateEvent) bool {
+				return routerViewerEligible(event.ObjectOld.(*iamv1alpha2.User)) != routerViewerEligible(event.ObjectNew.(*iamv1alpha2.User))
+			},
+		})).
 		Watches(&corev1.ConfigMap{}, handler.EnqueueRequestsFromMapFunc(func(ctx context.Context, obj client.Object) []reconcile.Request {
-			var apps appv1alpha1.ApplicationList
-			if err := r.Client.List(ctx, &apps, client.MatchingFields{ownerIndex: strings.TrimPrefix(obj.GetNamespace(), "user-space-")}); err != nil {
-				klog.Warningf("list applications affected by registered zone change: %v", err)
-				return nil
-			}
-			var requests []reconcile.Request
-			for i := range apps.Items {
-				requests = append(requests, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(&apps.Items[i])})
-			}
-			return requests
+			return append(r.requestsForApplications(ctx, client.MatchingFields{
+				ownerIndex: strings.TrimPrefix(obj.GetNamespace(), "user-space-"),
+			}), routerRequests(ctx)...)
 		}), builder.WithPredicates(predicate.NewPredicateFuncs(func(obj client.Object) bool {
 			return obj.GetName() == "zone-ssl-config" && strings.HasPrefix(obj.GetNamespace(), "user-space-")
 		}))).
 		Complete(r)
+}
+
+func (r *SharedRouteProducerReconciler) requestsForApplications(ctx context.Context, options client.ListOption) []reconcile.Request {
+	var apps appv1alpha1.ApplicationList
+	if err := r.Client.List(ctx, &apps, options); err != nil {
+		klog.Warningf("list applications affected by tenant host change: %v", err)
+		return nil
+	}
+	requests := make([]reconcile.Request, 0, len(apps.Items))
+	for i := range apps.Items {
+		requests = append(requests, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(&apps.Items[i])})
+	}
+	return requests
 }

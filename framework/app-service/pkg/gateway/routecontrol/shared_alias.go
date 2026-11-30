@@ -38,7 +38,7 @@ func reconcileSharedAlias(ctx context.Context, c client.Client, gw GatewayRef, s
 	}
 	var prefix string
 	var err error
-	if enabled && isApplicationSRR(srr) {
+	if enabled && isApplicationSRR(srr) && srr.Annotations[gateway.AnnotationBrowserViewer] == "" {
 		prefix, err = sharedAliasPrefix(ctx, c, srr)
 		if err != nil {
 			return err
