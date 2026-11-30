@@ -3,6 +3,7 @@ package access
 import (
 	"context"
 	"maps"
+	"reflect"
 	"testing"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/security"
@@ -47,6 +48,20 @@ func TestApprovedBindingProjectsAndWithdrawsOnIdentityDrift(t *testing.T) {
 		t.Fatal(err)
 	}
 	mustObject(t, c, authzGVK(), b.policy.Namespace, plan.AuthorizationPolicyName)
+	authnGVK := schema.GroupVersionKind{Group: "policy.linkerd.io", Version: "v1alpha1", Kind: "MeshTLSAuthentication"}
+	legacyAuthn := mustObject(t, c, authnGVK, b.policy.Namespace, plan.MeshTLSAuthName)
+	legacyAuthn.Object["spec"] = map[string]any{"identities": []any{"caller.source-ns.serviceaccount.identity.linkerd.cluster.local"}}
+	if err := c.Update(ctx, legacyAuthn); err != nil {
+		t.Fatal(err)
+	}
+	if err := ReconcileAccessPolicy(ctx, c, u, true); err != nil {
+		t.Fatal(err)
+	}
+	migrated := mustObject(t, c, authnGVK, b.policy.Namespace, plan.MeshTLSAuthName)
+	want := map[string]any{"identityRefs": []any{map[string]any{"kind": "ServiceAccount", "namespace": "source-ns", "name": "caller"}}}
+	if !reflect.DeepEqual(migrated.Object["spec"], want) {
+		t.Fatalf("expected legacy identity to be replaced in the existing authentication: %v", migrated.Object["spec"])
+	}
 	sa := mustObject(t, c, corev1.SchemeGroupVersion.WithKind("ServiceAccount"), "source-ns", "caller")
 	if err := c.Delete(ctx, sa); err != nil {
 		t.Fatal(err)
@@ -92,13 +107,14 @@ func TestInternalGatewayGrantsSourceLastAndUsesSeparateIdentities(t *testing.T) 
 	if err := ReconcileAccessPolicy(ctx, c, u, true); err != nil {
 		t.Fatal(err)
 	}
-	for _, tc := range []struct{ ns, name, want string }{
-		{in.Namespace, inPlan.MeshTLSAuthName, "caller.source-ns.serviceaccount.identity.linkerd.cluster.local"},
-		{out.Namespace, outPlan.MeshTLSAuthName, internalAccount + ".os-gateway.serviceaccount.identity.linkerd.cluster.local"},
+	for _, tc := range []struct{ ns, name, identityNS, account string }{
+		{in.Namespace, inPlan.MeshTLSAuthName, "source-ns", "caller"},
+		{out.Namespace, outPlan.MeshTLSAuthName, internalNamespace, internalAccount},
 	} {
 		obj := mustObject(t, c, schema.GroupVersionKind{Group: "policy.linkerd.io", Version: "v1alpha1", Kind: "MeshTLSAuthentication"}, tc.ns, tc.name)
-		got, _, _ := unstructured.NestedStringSlice(obj.Object, "spec", "identities")
-		if len(got) != 1 || got[0] != tc.want {
+		got, _, _ := unstructured.NestedSlice(obj.Object, "spec", "identityRefs")
+		want := []any{map[string]any{"kind": "ServiceAccount", "namespace": tc.identityNS, "name": tc.account}}
+		if !reflect.DeepEqual(got, want) {
 			t.Fatalf("bound mesh identity was not enforced: %v", got)
 		}
 	}

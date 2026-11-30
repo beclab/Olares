@@ -17,7 +17,7 @@ func TestCompilePolicyDirectAndRevoke(t *testing.T) {
 		Rules: []HTTPRule{{Method: "GET", Path: "/catalog", PathType: PathTypeExact}},
 	}
 	out, err := CompilePolicy(spec, true)
-	if err != nil || out.SkipCompile || out.IdentityPrincipal == "" {
+	if err != nil || out.SkipCompile || out.IdentityServiceAccount != spec.SourceSAName || out.IdentityNamespace != spec.SourceSANamespace {
 		t.Fatalf("got %+v err=%v", out, err)
 	}
 	spec.DesiredState = DesiredRevoked

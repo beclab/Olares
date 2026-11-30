@@ -37,7 +37,8 @@ type CompiledObjects struct {
 	AuthorizationPolicyName string
 	MeshTLSAuthName         string
 	NetworkPolicyName       string
-	IdentityPrincipal       string
+	IdentityNamespace       string
+	IdentityServiceAccount  string
 	SkipCompile             bool
 	Reason                  string
 }
@@ -92,13 +93,13 @@ func CompilePolicy(p PolicySpec, compilationEnabled bool) (CompiledObjects, erro
 		if p.SourceSANamespace == "" || p.SourceSAName == "" {
 			return out, fmt.Errorf("Direct mode requires source ServiceAccount")
 		}
-		out.IdentityPrincipal = fmt.Sprintf("%s.%s.serviceaccount.identity.linkerd.cluster.local", p.SourceSAName, p.SourceSANamespace)
+		out.IdentityNamespace, out.IdentityServiceAccount = p.SourceSANamespace, p.SourceSAName
 	case RouteModeViaAppGateway:
 		if p.GatewaySAName == "" {
 			return out, fmt.Errorf("ViaAppGateway requires gateway ServiceAccount")
 		}
 		// Gateway-mode targets authorize the gateway data-plane identity.
-		out.IdentityPrincipal = fmt.Sprintf("%s.os-gateway.serviceaccount.identity.linkerd.cluster.local", p.GatewaySAName)
+		out.IdentityNamespace, out.IdentityServiceAccount = internalNamespace, p.GatewaySAName
 	}
 	// Estimate managed objects: Server + HTTPRoute + Authz + MeshTLSAuth + NP.
 	if err := ValidateManagedObjectBudget(5); err != nil {

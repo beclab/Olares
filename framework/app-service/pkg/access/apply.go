@@ -33,7 +33,8 @@ func BuildLinkerdObjects(plan CompiledObjects, p PolicySpec) ([]DesiredObject, e
 		}
 		return nil, nil
 	}
-	if plan.ServerName == "" || plan.AuthorizationPolicyName == "" || plan.HTTPRouteName == "" {
+	if plan.ServerName == "" || plan.AuthorizationPolicyName == "" || plan.HTTPRouteName == "" ||
+		plan.IdentityNamespace == "" || plan.IdentityServiceAccount == "" {
 		return nil, fmt.Errorf("incomplete compile plan")
 	}
 	if err := ValidateHTTPRules(p.Rules); err != nil {
@@ -71,7 +72,9 @@ func BuildLinkerdObjects(plan CompiledObjects, p PolicySpec) ([]DesiredObject, e
 	mtls.SetName(plan.MeshTLSAuthName)
 	mtls.SetNamespace(ns)
 	mtls.SetLabels(labels)
-	_ = unstructured.SetNestedStringSlice(mtls.Object, []string{plan.IdentityPrincipal}, "spec", "identities")
+	_ = unstructured.SetNestedSlice(mtls.Object, []any{map[string]any{
+		"kind": "ServiceAccount", "namespace": plan.IdentityNamespace, "name": plan.IdentityServiceAccount,
+	}}, "spec", "identityRefs")
 
 	authz := &unstructured.Unstructured{}
 	authz.SetGroupVersionKind(schema.GroupVersionKind{
