@@ -11,6 +11,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/utils/ptr"
@@ -18,15 +19,28 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	gatewayv1alpha1 "github.com/beclab/Olares/framework/app-service/pkg/gateway/v1alpha1"
+	"github.com/beclab/Olares/framework/app-service/pkg/security"
 )
 
 func TestCheckEgressReadiness(t *testing.T) {
 	for _, tc := range []struct {
-		name   string
-		mutate func(*egressReadiness, *corev1.Pod, *appsv1.Deployment, *gatewayv1alpha1.SharedRouteRegistry, *discoveryv1.EndpointSlice)
-		want   string
+		name         string
+		mutate       func(*egressReadiness, *corev1.Pod, *appsv1.Deployment, *gatewayv1alpha1.SharedRouteRegistry, *discoveryv1.EndpointSlice)
+		want         string
+		convergence  bool
+		serverPolicy string
 	}{
 		{name: "current workload and verified authorization"},
+		{name: "existing evidence cannot authorize convergence", convergence: true, want: "dedicated CNI attestation"},
+		{name: "cluster authentication cannot authorize convergence", convergence: true, mutate: func(e *egressReadiness, _ *corev1.Pod, _ *appsv1.Deployment, _ *gatewayv1alpha1.SharedRouteRegistry, _ *discoveryv1.EndpointSlice) {
+			e.HTTPMeshConvergence = true
+		}, want: "default-deny HTTP mesh"},
+		{name: "native exceptions cannot authorize convergence", convergence: true, mutate: func(e *egressReadiness, p *corev1.Pod, _ *appsv1.Deployment, _ *gatewayv1alpha1.SharedRouteRegistry, _ *discoveryv1.EndpointSlice) {
+			e.HTTPMeshConvergence = true
+			e.NativePods = []string{p.Name}
+		}, want: "no native workloads"},
+		{name: "strict proxies with current evidence can prepare convergence", convergence: true, serverPolicy: "deny"},
+		{name: "a permissive Server overrides the strict Pod default", convergence: true, serverPolicy: InboundPolicyClusterAuthenticated, want: "Server application does not enforce default-deny"},
 		{name: "rolled pod invalidates its inspection", mutate: func(_ *egressReadiness, p *corev1.Pod, _ *appsv1.Deployment, _ *gatewayv1alpha1.SharedRouteRegistry, _ *discoveryv1.EndpointSlice) {
 			p.UID = "replacement"
 		}, want: "unverified"},
@@ -80,6 +94,19 @@ func TestCheckEgressReadiness(t *testing.T) {
 					Kind: "SharedRouteRegistry", Namespace: ns.Name, Name: route.Name, UID: route.UID, Generation: route.Generation}},
 				Dependencies: []string{"os-platform/cache"}}
 			objs := []client.Object{ns, pod, dep, &route}
+			if tc.serverPolicy != "" {
+				plan.HTTPMeshConvergence = true
+				pod.Labels = map[string]string{"linkerd.io/control-plane-ns": LinkerdNamespace}
+				pod.Annotations[LinkerdServerTLSModeAnnotation] = MTLSModeRequired
+				pod.Annotations[LinkerdDefaultInboundPolicyAnnotation] = "deny"
+				pod.Spec.InitContainers[1].Env[0].Value = "deny"
+				objs = append(objs, &unstructured.Unstructured{Object: map[string]any{
+					"apiVersion": "policy.linkerd.io/v1beta3",
+					"kind":       "Server",
+					"metadata":   map[string]any{"namespace": ns.Name, "name": "application"},
+					"spec":       map[string]any{"accessPolicy": tc.serverPolicy},
+				}})
+			}
 			for _, key := range []client.ObjectKey{
 				{Namespace: "default", Name: "kubernetes"}, {Namespace: "kube-system", Name: "coredns"},
 				{Namespace: "os-mesh", Name: "linkerd-dst"}, {Namespace: "os-mesh", Name: "linkerd-identity"},
@@ -120,8 +147,23 @@ func TestCheckEgressReadiness(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			if tc.convergence {
+				s.AddKnownTypeWithName(schema.GroupVersionKind{Group: "policy.linkerd.io", Version: "v1beta3", Kind: "ServerList"}, &unstructured.UnstructuredList{})
+			}
 			c := fake.NewClientBuilder().WithScheme(s).WithObjects(objs...).Build()
-			got := CheckEgressReadiness(t.Context(), c, ns)
+			var got error
+			if tc.convergence {
+				np, err := PrepareHTTPMeshNetworkPolicy(t.Context(), c, ns)
+				got = err
+				if err == nil && (np == nil || np.Name != security.HTTPMeshNetworkPolicyName || np.Namespace != ns.Name) {
+					t.Fatalf("convergence prepared an unexpected policy: %+v", np)
+				}
+				if err != nil && np != nil {
+					t.Fatal("failed preflight prepared a policy")
+				}
+			} else {
+				got = CheckEgressReadiness(t.Context(), c, ns)
+			}
 			if tc.want == "" && got != nil || tc.want != "" && (got == nil || !strings.Contains(got.Error(), tc.want)) {
 				t.Fatalf("readiness = %v, want %q", got, tc.want)
 			}

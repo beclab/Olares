@@ -26,11 +26,14 @@ import (
 var EgressReadinessConfig = client.ObjectKey{Namespace: "os-framework", Name: "olares-egress-readiness"}
 
 type egressReadiness struct {
-	NamespaceUID   types.UID             `json:"namespaceUID"`
-	Pods           map[string]types.UID  `json:"pods"`
-	NativePods     []string              `json:"nativePods"`
-	Authorizations []egressAuthorization `json:"authorizations"`
-	Dependencies   []string              `json:"dependencies"`
+	// HTTPMeshConvergence is a separate attestation that the installed CNI
+	// enforces the proxy-port-only policy on both Service and Pod paths.
+	HTTPMeshConvergence bool                  `json:"httpMeshConvergence,omitempty"`
+	NamespaceUID        types.UID             `json:"namespaceUID"`
+	Pods                map[string]types.UID  `json:"pods"`
+	NativePods          []string              `json:"nativePods"`
+	Authorizations      []egressAuthorization `json:"authorizations"`
+	Dependencies        []string              `json:"dependencies"`
 }
 
 type egressAuthorization struct {
@@ -46,6 +49,10 @@ type egressAuthorization struct {
 // isolation. Validation augments the test evidence: readiness and Kubernetes
 // object status alone cannot prove CNI reachability or every app dependency.
 func CheckEgressReadiness(ctx context.Context, r client.Reader, ns *corev1.Namespace) error {
+	return checkEgressReadiness(ctx, r, ns, false)
+}
+
+func checkEgressReadiness(ctx context.Context, r client.Reader, ns *corev1.Namespace, convergence bool) error {
 	var record corev1.ConfigMap
 	if err := r.Get(ctx, EgressReadinessConfig, &record); err != nil {
 		return fmt.Errorf("read egress readiness: %w", err)
@@ -56,6 +63,9 @@ func CheckEgressReadiness(ctx context.Context, r client.Reader, ns *corev1.Names
 	}
 	if ns.UID == "" || plan.NamespaceUID != ns.UID || len(plan.Pods) == 0 {
 		return fmt.Errorf("egress readiness does not identify the current namespace and workloads")
+	}
+	if convergence && (!plan.HTTPMeshConvergence || len(plan.NativePods) != 0) {
+		return fmt.Errorf("HTTP mesh convergence requires a dedicated CNI attestation and no native workloads")
 	}
 	if err := checkEgressRollouts(ctx, r, ns.Name); err != nil {
 		return err
@@ -83,6 +93,10 @@ func CheckEgressReadiness(ctx context.Context, r client.Reader, ns *corev1.Names
 			continue
 		}
 		inbound := pod.Annotations[LinkerdDefaultInboundPolicyAnnotation]
+		if convergence && (inbound != "deny" || pod.Labels["linkerd.io/control-plane-ns"] != LinkerdNamespace ||
+			pod.Annotations[LinkerdServerTLSModeAnnotation] != MTLSModeRequired) {
+			return fmt.Errorf("Pod %s is not enrolled with default-deny HTTP mesh", pod.Name)
+		}
 		if (inbound != InboundPolicyClusterAuthenticated && inbound != "deny") ||
 			CheckHTTPMeshInterception(pod) != nil || !HasHTTPMeshInit(pod) ||
 			!LinkerdProxyReady(pod) || !ProxyHasInboundPolicy(pod, inbound) {
@@ -113,6 +127,19 @@ func CheckEgressReadiness(ctx context.Context, r client.Reader, ns *corev1.Names
 	for _, auth := range plan.Authorizations {
 		if err := checkEgressAuthorization(ctx, r, auth); err != nil {
 			return err
+		}
+	}
+	if convergence {
+		servers := &unstructured.UnstructuredList{}
+		servers.SetGroupVersionKind(schema.GroupVersionKind{Group: "policy.linkerd.io", Version: "v1beta3", Kind: "ServerList"})
+		if err := r.List(ctx, servers, client.InNamespace(ns.Name)); err != nil {
+			return fmt.Errorf("read HTTP mesh convergence Servers: %w", err)
+		}
+		for _, server := range servers.Items {
+			access, _, _ := unstructured.NestedString(server.Object, "spec", "accessPolicy")
+			if access != "deny" || !server.GetDeletionTimestamp().IsZero() {
+				return fmt.Errorf("Server %s does not enforce default-deny HTTP mesh", server.GetName())
+			}
 		}
 	}
 
