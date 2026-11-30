@@ -62,6 +62,11 @@ func InstallCharts(ctx context.Context, actionConfig *action.Configuration, sett
 	}
 	instClient.Namespace = namespace
 	instClient.Timeout = 300 * time.Second
+	var err error
+	instClient.PostRenderer, err = newMeshOwnershipRenderer(ctx, actionConfig, appName, namespace)
+	if err != nil {
+		return err
+	}
 
 	if repoURL != "" {
 		instClient.RepoURL = repoURL
@@ -102,6 +107,11 @@ func upgradeCharts(ctx context.Context, actionConfig *action.Configuration, sett
 		client.Timeout = 120 * time.Second
 	}
 	client.MaxHistory = 10
+	var err error
+	client.PostRenderer, err = newMeshOwnershipRenderer(ctx, actionConfig, appName, namespace)
+	if err != nil {
+		return err
+	}
 	if reuseValue {
 		client.ReuseValues = true
 	}
