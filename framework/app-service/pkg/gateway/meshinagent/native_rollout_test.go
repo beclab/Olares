@@ -109,7 +109,7 @@ func TestInstalledAppOwnershipAndMigrationOptOut(t *testing.T) {
 }
 
 func TestNativeMeshInRefreshesOldBootstrapAndImage(t *testing.T) {
-	t.Setenv(meshInAgentImageEnv, "beclab/mesh-in-agent:1.30.8-r1")
+	t.Setenv(meshInAgentImageEnv, DefaultImage)
 	pod := &corev1.Pod{}
 	InsertNativeMeshIn(pod, "10.42.0.1")
 	if needsNativeSidecars(pod, true) {

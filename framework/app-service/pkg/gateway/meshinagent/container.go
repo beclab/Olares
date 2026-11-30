@@ -18,7 +18,7 @@ import (
 const (
 	meshInAgentImageEnv = "MESH_IN_AGENT_IMAGE"
 	// DefaultImage is the mesh-in-agent product image (engine: nginx+njs+stream) (versioned tag; release overlays pin the digest).
-	DefaultImage        = "beclab/mesh-in-agent:1.30.8-r1"
+	DefaultImage        = "beclab/mesh-in-agent:3a7d01bf2"
 	listenPortName      = "mesh-in-http"
 	httpsListenPortName = "mesh-in-https"
 
