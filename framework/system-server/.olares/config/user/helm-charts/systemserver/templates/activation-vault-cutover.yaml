@@ -1,0 +1,63 @@
+{{- if and (hasKey .Values "fullHTTPMesh") (not .Values.fullHTTPMesh) -}}
+{{- if .Values.bfl.enforceActivationVaultMesh -}}
+{{- $space := printf "user-space-%s" .Values.bfl.username -}}
+{{- $system := printf "user-system-%s" .Values.bfl.username -}}
+{{- if not (and (eq .Release.Namespace $space) (or .Values.bfl.prepareAPIMesh (lookup "v1" "ConfigMap" "os-framework" "prepare-tenant-activation-mesh"))) -}}
+{{- fail "Tenant Vault enforcement requires tenant activation mesh preparation" -}}
+{{- end -}}
+{{- $binding := lookup "admissionregistration.k8s.io/v1" "ValidatingAdmissionPolicyBinding" "" "tenant-vault-linkerd-proxy" -}}
+{{- if not (and $binding (not $binding.metadata.deletionTimestamp) (eq $binding.spec.policyName "tenant-vault-linkerd-proxy") (has "Deny" $binding.spec.validationActions)) -}}
+{{- fail "Tenant Vault admission guard must be installed before enforcement" -}}
+{{- end -}}
+{{- $route := lookup "gateway.networking.k8s.io/v1" "HTTPRoute" $system "activation-vault" -}}
+{{- $accepted := false -}}
+{{- if and $route (not $route.metadata.deletionTimestamp) -}}
+{{- range $parent := dig "status" "parents" (list) $route -}}
+{{- if and (eq $parent.controllerName "linkerd.io/policy-controller") (eq $parent.parentRef.group "policy.linkerd.io") (eq $parent.parentRef.kind "Server") (eq $parent.parentRef.name "systemserver-existing-3000") (eq (default $system $parent.parentRef.namespace) $system) -}}
+{{- range $condition := $parent.conditions -}}
+{{- if and (eq $condition.type "Accepted") (eq $condition.status "True") (eq (toString $condition.observedGeneration) (toString $route.metadata.generation)) -}}
+{{- $accepted = true -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- if not $accepted -}}
+{{- fail "Linkerd has not accepted the tenant Vault route" -}}
+{{- end -}}
+{{- $matches := list (dict "path" (dict "type" "Exact" "value" "/server")) (dict "path" (dict "type" "Exact" "value" "/server/")) -}}
+{{- if not (deepEqual $route.spec.rules (list (dict "matches" $matches))) -}}
+{{- fail "Tenant Vault route scope is not ready" -}}
+{{- end -}}
+{{- $policy := lookup "policy.linkerd.io/v1alpha1" "AuthorizationPolicy" $system "activation-vault" -}}
+{{- $auth := lookup "policy.linkerd.io/v1alpha1" "MeshTLSAuthentication" $system "activation-vault" -}}
+{{- $target := dict "group" "gateway.networking.k8s.io" "kind" "HTTPRoute" "name" "activation-vault" -}}
+{{- $ref := dict "group" "policy.linkerd.io" "kind" "MeshTLSAuthentication" "name" "activation-vault" -}}
+{{- $wizard := dict "kind" "ServiceAccount" "name" "bfl-wizard" "namespace" $space -}}
+{{- $desktop := dict "kind" "ServiceAccount" "name" "system-frontend" "namespace" $space -}}
+{{- if not (and $policy $auth (not $policy.metadata.deletionTimestamp) (not $auth.metadata.deletionTimestamp) (deepEqual $policy.spec.targetRef $target) (deepEqual $policy.spec.requiredAuthenticationRefs (list $ref)) (deepEqual $auth.spec.identityRefs (list $wizard $desktop)) (not $auth.spec.identities)) -}}
+{{- fail "Tenant Vault authentication and authorization bindings are not ready" -}}
+{{- end -}}
+{{- $ready := dict -}}
+{{- range $pod := (lookup "v1" "Pod" $space "").items -}}
+{{- $app := dig "metadata" "labels" "app" "" $pod -}}
+{{- $account := $pod.spec.serviceAccountName -}}
+{{- $caller := or (and (eq $app "wizard") (eq $account "bfl-wizard")) (and (eq $app "olares-app") (eq $account "system-frontend")) -}}
+{{- if and $caller (not $pod.metadata.deletionTimestamp) (eq (dig "metadata" "labels" "linkerd.io/control-plane-ns" "" $pod) "os-mesh") -}}
+{{- range $status := concat (dig "status" "containerStatuses" (list) $pod) (dig "status" "initContainerStatuses" (list) $pod) -}}
+{{- if and (eq $status.name "linkerd-proxy") $status.ready -}}
+{{- range $condition := dig "status" "conditions" (list) $pod -}}
+{{- if and (eq $condition.type "Ready") (eq $condition.status "True") -}}
+{{- $_ := set $ready $account true -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- if not (and (get $ready "system-frontend") (or (not (lookup "apps/v1" "Deployment" $space "wizard")) (get $ready "bfl-wizard"))) -}}
+{{- fail "Tenant Vault caller is missing its ready Linkerd proxy" -}}
+{{- end -}}
+{{- end -}}
+
+{{- end }}

@@ -2,15 +2,21 @@ package gateway
 
 import (
 	"context"
+	"errors"
+	"slices"
 	"testing"
 
 	appv1alpha1 "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
+	iamv1alpha2 "github.com/beclab/api/iam/v1alpha2"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/cluster"
 	srrv1alpha1 "github.com/beclab/Olares/framework/app-service/pkg/gateway/v1alpha1"
@@ -86,6 +92,7 @@ func TestSharedRouteProducerReconcilerBuildsApplicationSRRs(t *testing.T) {
 			},
 		},
 		Spec: appv1alpha1.ApplicationSpec{
+			Owner:     "alice",
 			Name:      "demo",
 			Namespace: "demo-user",
 			Appid:     "demo1234",
@@ -104,7 +111,7 @@ func TestSharedRouteProducerReconcilerBuildsApplicationSRRs(t *testing.T) {
 		Spec:       corev1.ServiceSpec{Ports: []corev1.ServicePort{{Port: 9090, Protocol: corev1.ProtocolTCP}}},
 	}
 
-	c := fake.NewClientBuilder().WithScheme(producerTestScheme(t)).WithObjects(app, webSvc, apiSvc).Build()
+	c := fake.NewClientBuilder().WithScheme(producerTestScheme(t)).WithObjects(app, registeredTestZone(), webSvc, apiSvc).Build()
 	r := &SharedRouteProducerReconciler{Client: c}
 	if err := r.reconcileApp(context.Background(), app); err != nil {
 		t.Fatalf("reconcileApp: %v", err)
@@ -119,8 +126,8 @@ func TestSharedRouteProducerReconcilerBuildsApplicationSRRs(t *testing.T) {
 		if got.Spec.EntranceClass != srrv1alpha1.EntranceClassApplication {
 			t.Fatalf("%s entranceClass = %q, want %q", name, got.Spec.EntranceClass, srrv1alpha1.EntranceClassApplication)
 		}
-		wantHost := appv1alpha1.EntranceID(app.Spec.Appid, i, len(app.Spec.Entrances)) + ".*.olares.com"
-		if len(got.Spec.HostPatterns) != 1 || got.Spec.HostPatterns[0] != wantHost {
+		wantHost := appv1alpha1.EntranceID(app.Spec.Appid, i, len(app.Spec.Entrances)) + ".frontdoor.example.net"
+		if len(got.Spec.HostPatterns) != 2 || got.Spec.HostPatterns[0] != wantHost {
 			t.Fatalf("%s hostPatterns = %v, want %q", name, got.Spec.HostPatterns, wantHost)
 		}
 	}
@@ -139,6 +146,7 @@ func TestSharedRouteProducerReconcilerApplicationUsesThirdLevelOverride(t *testi
 			},
 		},
 		Spec: appv1alpha1.ApplicationSpec{
+			Owner:     "alice",
 			Name:      "router",
 			Namespace: "router-shared",
 			Appid:     "f3395cd5",
@@ -160,7 +168,7 @@ func TestSharedRouteProducerReconcilerApplicationUsesThirdLevelOverride(t *testi
 		Spec:       corev1.ServiceSpec{Ports: []corev1.ServicePort{{Port: 9090, Protocol: corev1.ProtocolTCP}}},
 	}
 
-	c := fake.NewClientBuilder().WithScheme(producerTestScheme(t)).WithObjects(app, webSvc, apiSvc).Build()
+	c := fake.NewClientBuilder().WithScheme(producerTestScheme(t)).WithObjects(app, registeredTestZone(), webSvc, apiSvc).Build()
 	r := &SharedRouteProducerReconciler{Client: c}
 	if err := r.reconcileApp(context.Background(), app); err != nil {
 		t.Fatalf("reconcileApp: %v", err)
@@ -171,10 +179,10 @@ func TestSharedRouteProducerReconcilerApplicationUsesThirdLevelOverride(t *testi
 	if err := c.Get(context.Background(), types.NamespacedName{Namespace: app.Spec.Namespace, Name: webName}, got); err != nil {
 		t.Fatalf("get web SRR: %v", err)
 	}
-	if len(got.Spec.HostPatterns) != 2 ||
-		got.Spec.HostPatterns[0] != "router.*.olares.com" ||
-		got.Spec.HostPatterns[1] != appv1alpha1.EntranceID(app.Spec.Appid, 0, len(app.Spec.Entrances))+".*.olares.com" {
-		t.Fatalf("web hostPatterns = %v, want [router.*.olares.com, hash.*.olares.com]", got.Spec.HostPatterns)
+	if len(got.Spec.HostPatterns) != 4 ||
+		got.Spec.HostPatterns[0] != "router.frontdoor.example.net" ||
+		got.Spec.HostPatterns[2] != appv1alpha1.EntranceID(app.Spec.Appid, 0, len(app.Spec.Entrances))+".frontdoor.example.net" {
+		t.Fatalf("web hostPatterns = %v, want exact registered zone and local aliases for router and hash", got.Spec.HostPatterns)
 	}
 }
 
@@ -191,9 +199,11 @@ func TestSharedRouteProducerReconcilerSingleApplicationEntranceUsesBareAppID(t *
 			},
 		},
 		Spec: appv1alpha1.ApplicationSpec{
+			Owner:     "alice",
 			Name:      "demo",
 			Namespace: "demo-user",
 			Appid:     "demo1234",
+			Settings:  map[string]string{"customDomain": `{"web":{"third_party_domain":"console.partner.example"}}`},
 			Entrances: []appv1alpha1.Entrance{
 				{Name: "web", Host: "web-svc", Port: 8080},
 			},
@@ -204,7 +214,7 @@ func TestSharedRouteProducerReconcilerSingleApplicationEntranceUsesBareAppID(t *
 		Spec:       corev1.ServiceSpec{Ports: []corev1.ServicePort{{Port: 8080, Protocol: corev1.ProtocolTCP}}},
 	}
 
-	c := fake.NewClientBuilder().WithScheme(producerTestScheme(t)).WithObjects(app, webSvc).Build()
+	c := fake.NewClientBuilder().WithScheme(producerTestScheme(t)).WithObjects(app, registeredTestZone(), webSvc).Build()
 	r := &SharedRouteProducerReconciler{Client: c}
 	if err := r.reconcileApp(context.Background(), app); err != nil {
 		t.Fatalf("reconcileApp: %v", err)
@@ -215,10 +225,21 @@ func TestSharedRouteProducerReconcilerSingleApplicationEntranceUsesBareAppID(t *
 	if err := c.Get(context.Background(), types.NamespacedName{Namespace: app.Spec.Namespace, Name: name}, got); err != nil {
 		t.Fatalf("get application SRR: %v", err)
 	}
-	wantHost := app.Spec.Appid + ".*.olares.com"
-	if len(got.Spec.HostPatterns) != 1 || got.Spec.HostPatterns[0] != wantHost {
+	wantHost := app.Spec.Appid + ".frontdoor.example.net"
+	if len(got.Spec.HostPatterns) != 3 || got.Spec.HostPatterns[0] != wantHost ||
+		got.Spec.HostPatterns[2] != "console.partner.example" || got.Annotations[AnnotationExtAuthUser] != "alice" {
 		t.Fatalf("single entrance hostPatterns = %v, want %q", got.Spec.HostPatterns, wantHost)
 	}
+	if err := c.Delete(context.Background(), registeredTestZone()); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.reconcileApp(context.Background(), app); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Get(context.Background(), types.NamespacedName{Namespace: app.Spec.Namespace, Name: name}, got); !apierrors.IsNotFound(err) {
+		t.Fatalf("deleted zone left an active entrance: %v", err)
+	}
+
 }
 
 func TestSharedRouteProducerReconcilerNotOptedInDeletesOwnedSRRs(t *testing.T) {
@@ -300,6 +321,7 @@ func TestSharedRouteProducerReconcilerPrunesSharedAndApplicationSeparately(t *te
 			},
 		},
 		Spec: appv1alpha1.ApplicationSpec{
+			Owner:     "alice",
 			Name:      "demo",
 			Namespace: "demo-user",
 			Appid:     "demo1234",
@@ -339,7 +361,7 @@ func TestSharedRouteProducerReconcilerPrunesSharedAndApplicationSeparately(t *te
 	}
 
 	c := fake.NewClientBuilder().WithScheme(producerTestScheme(t)).
-		WithObjects(app, sharedSvc, appSvc, staleShared, staleApp).Build()
+		WithObjects(app, registeredTestZone(), sharedSvc, appSvc, staleShared, staleApp).Build()
 	r := &SharedRouteProducerReconciler{Client: c}
 	if err := r.reconcileApp(context.Background(), app); err != nil {
 		t.Fatalf("reconcileApp: %v", err)
@@ -362,5 +384,239 @@ func TestSharedRouteProducerReconcilerPrunesSharedAndApplicationSeparately(t *te
 		if !apierrors.IsNotFound(err) {
 			t.Fatalf("expected stale SRR %s to be pruned, get err=%v", name, err)
 		}
+	}
+}
+
+func registeredTestZone() *corev1.ConfigMap {
+	return &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{Namespace: "user-space-alice", Name: "zone-ssl-config"},
+		Data:       map[string]string{"zone": "frontdoor.example.net"},
+	}
+}
+
+func TestSharedRouterViewerFollowsActivationAndZoneForAnyRole(t *testing.T) {
+	cluster.PrimePlatformDomainForTest("olares.com")
+	defer cluster.ResetPlatformDomainForTest()
+	app := &appv1alpha1.Application{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "router", Namespace: "router-shared", UID: "router-uid",
+			Labels:      map[string]string{appv1alpha1.AppSharedLabel: appv1alpha1.AppSharedTrue},
+			Annotations: map[string]string{AnnotationRouteMode: AnnotationRouteModeGateway},
+		},
+		Spec: appv1alpha1.ApplicationSpec{
+			Owner: "alice", Name: "router", Namespace: "router-shared", Appid: "f3395cd5",
+			Settings: map[string]string{
+				"defaultThirdLevelDomainConfig": `[{"appName":"router","entranceName":"router-frontend","thirdLevelDomain":"router"}]`,
+			},
+			Entrances: []appv1alpha1.Entrance{{Name: "router-frontend", Host: "router-svc", Port: 80}},
+		},
+	}
+	svc := &corev1.Service{
+		ObjectMeta: metav1.ObjectMeta{Name: "router-svc", Namespace: "router-shared"},
+		Spec:       corev1.ServiceSpec{Ports: []corev1.ServicePort{{Port: 80, Protocol: corev1.ProtocolTCP}}},
+	}
+	user := &iamv1alpha2.User{ObjectMeta: metav1.ObjectMeta{Name: "bob", Annotations: map[string]string{
+		"bytetrade.io/owner-role": "normal", "bytetrade.io/wizard-status": "pending",
+	}}}
+	user.Status.State = "Created"
+	zone := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "zone-ssl-config", Namespace: "user-space-bob"},
+		Data: map[string]string{"zone": "bobs-zone.olares.com"}}
+	scheme := producerTestScheme(t)
+	if err := iamv1alpha2.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(app, registeredTestZone(), svc, user).Build()
+	r := &SharedRouteProducerReconciler{Client: c}
+	ctx := context.Background()
+	reconcileRequest := reconcile.Request{NamespacedName: client.ObjectKeyFromObject(app)}
+	reconcile := func(wantViewer bool) {
+		t.Helper()
+		if _, err := r.Reconcile(ctx, reconcileRequest); err != nil {
+			t.Fatal(err)
+		}
+		var list srrv1alpha1.SharedRouteRegistryList
+		if err := c.List(ctx, &list, client.InNamespace("router-shared")); err != nil {
+			t.Fatal(err)
+		}
+		wantCount := 1
+		if wantViewer {
+			wantCount = 2
+		}
+		if len(list.Items) != wantCount {
+			t.Fatalf("found %d routes, want %d", len(list.Items), wantCount)
+		}
+		if !wantViewer {
+			return
+		}
+		for _, route := range list.Items {
+			if route.Annotations[AnnotationBrowserViewer] != "bob" {
+				continue
+			}
+			if route.Annotations[AnnotationExtAuthUser] != "bob" || route.Annotations[AnnotationAuthMode] != AuthModeExtAuth ||
+				!metav1.IsControlledBy(&route, app) || route.Spec.Upstream.ServiceName != svc.Name ||
+				!slices.Equal(route.Spec.HostPatterns, []string{
+					"router.bobs-zone.olares.com", "router.bobs-zone.olares.local",
+					"f3395cd5.bobs-zone.olares.com", "f3395cd5.bobs-zone.olares.local",
+				}) {
+				t.Fatalf("unexpected viewer binding: %v", route)
+			}
+			return
+		}
+		t.Fatal("activated user viewer route missing")
+	}
+	reconcile(false)
+	user.Annotations["bytetrade.io/wizard-status"] = "completed"
+	if err := c.Update(ctx, user); err != nil {
+		t.Fatal(err)
+	}
+	reconcile(false)
+	if err := c.Create(ctx, zone); err != nil {
+		t.Fatal(err)
+	}
+	reconcile(true)
+	zone.Data["zone"] = "*.invalid.example"
+	if err := c.Update(ctx, zone); err != nil {
+		t.Fatal(err)
+	}
+	reconcile(false)
+	zone.Data["zone"] = "bobs-zone.olares.com"
+	if err := c.Update(ctx, zone); err != nil {
+		t.Fatal(err)
+	}
+	reconcile(true)
+	user.Annotations["bytetrade.io/owner-role"] = "admin"
+	if err := c.Update(ctx, user); err != nil {
+		t.Fatal(err)
+	}
+	reconcile(true)
+	user.Annotations["bytetrade.io/owner-role"] = "normal"
+	if err := c.Update(ctx, user); err != nil {
+		t.Fatal(err)
+	}
+	reconcile(true)
+	zone.Data["zone"] = registeredTestZone().Data["zone"]
+	if err := c.Update(ctx, zone); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Reconcile(ctx, reconcileRequest); err == nil {
+		t.Fatal("accepted a viewer authority already owned by the installer's route")
+	}
+	if _, err := r.reconcileRouterViewer(ctx, app, user.Name, "invalid/domain"); err == nil {
+		t.Fatal("accepted an invalid platform domain")
+	}
+	zone.Data["zone"] = "bobs-zone.olares.com"
+	if err := c.Update(ctx, zone); err != nil {
+		t.Fatal(err)
+	}
+	reconcile(true)
+	svc.Spec.Ports = []corev1.ServicePort{{Port: 81, Protocol: corev1.ProtocolTCP}}
+	if err := c.Update(ctx, svc); err != nil {
+		t.Fatal(err)
+	}
+	if name, err := r.reconcileRouterViewer(ctx, app, user.Name, "olares.com"); name != "" || err == nil {
+		t.Fatalf("viewer accepted Router without its declared TCP port: %q, %v", name, err)
+	}
+	user.Annotations["bytetrade.io/wizard-status"] = "pending"
+	if err := c.Update(ctx, user); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Delete(ctx, svc); err != nil {
+		t.Fatal(err)
+	}
+	if name, err := r.reconcileRouterViewer(ctx, app, user.Name, "olares.com"); name == "" || err == nil {
+		t.Fatalf("viewer did not retry the unavailable Router Service: %q, %v", name, err)
+	}
+	if _, err := r.Reconcile(ctx, reconcileRequest); err == nil {
+		t.Fatal("expected missing Router Service to prevent the owner's route update")
+	}
+	var list srrv1alpha1.SharedRouteRegistryList
+	if err := c.List(ctx, &list, client.InNamespace(app.Spec.Namespace)); err != nil {
+		t.Fatal(err)
+	}
+	if len(list.Items) != 1 || list.Items[0].Annotations[AnnotationBrowserViewer] != "" {
+		t.Fatal("a broken owner route prevented revocation of the deactivated viewer")
+	}
+}
+
+func TestProducerEventLookupAndReconcileErrors(t *testing.T) {
+	ctx := context.Background()
+	app := &appv1alpha1.Application{ObjectMeta: metav1.ObjectMeta{Namespace: "router-shared", Name: "router", Labels: map[string]string{"app": "router"}}}
+	scheme := producerTestScheme(t)
+	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(app).Build()
+	r := &SharedRouteProducerReconciler{Client: c}
+	req := reconcile.Request{NamespacedName: client.ObjectKeyFromObject(app)}
+	matches := r.requestsForApplications(ctx, client.MatchingLabels{"app": "router"})
+	if !slices.Equal(matches, []reconcile.Request{req}) ||
+		len(r.requestsForApplications(ctx, client.MatchingLabels{"app": "other"})) != 0 {
+		t.Fatalf("unexpected application event requests: %v", matches)
+	}
+	if err := c.Delete(ctx, app); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Reconcile(ctx, req); err != nil {
+		t.Fatalf("deleted application should reconcile without error: %v", err)
+	}
+	unavailable := errors.New("API unavailable")
+	r.Client = fake.NewClientBuilder().WithScheme(scheme).WithInterceptorFuncs(interceptor.Funcs{
+		Get: func(context.Context, client.WithWatch, client.ObjectKey, client.Object, ...client.GetOption) error {
+			return unavailable
+		},
+		List: func(context.Context, client.WithWatch, client.ObjectList, ...client.ListOption) error {
+			return unavailable
+		},
+	}).Build()
+	if len(r.requestsForApplications(ctx, client.MatchingLabels{"app": "router"})) != 0 {
+		t.Fatal("failed application list produced requests")
+	}
+	if _, err := r.Reconcile(ctx, req); !errors.Is(err, unavailable) {
+		t.Fatalf("reconcile must retry a failed read: %v", err)
+	}
+	if _, err := registeredApplicationZone(ctx, r.Client, "bob"); !errors.Is(err, unavailable) {
+		t.Fatalf("zone lookup must preserve the read error: %v", err)
+	}
+}
+
+func TestApplicationAuthoritiesRejectMalformedOverrides(t *testing.T) {
+	for _, raw := range []string{`{`, `{"web":{"third_level_domain":"*"}}`, `{"web":{"third_party_domain":"*.example.org"}}`} {
+		if _, err := bindApplicationAuthorities(map[string]string{"customDomain": raw}, "web",
+			"alice.olares.com", []string{"router.*.olares.com"}); err == nil {
+			t.Fatalf("accepted invalid custom domain configuration %q", raw)
+		}
+	}
+}
+
+func TestRouterDoesNotPublishAnUnrelatedEntrance(t *testing.T) {
+	ctx := context.Background()
+	c := fake.NewClientBuilder().WithScheme(producerTestScheme(t)).WithObjects(registeredTestZone()).Build()
+	r := &SharedRouteProducerReconciler{Client: c}
+	app := &appv1alpha1.Application{Spec: appv1alpha1.ApplicationSpec{
+		Appid: "f3395cd5", Namespace: "router-shared", Name: "router",
+		Entrances: []appv1alpha1.Entrance{{Name: "router-frontend", Host: "other-svc", Port: 80}},
+	}}
+	if name, err := r.reconcileRouterViewer(ctx, app, "alice", "olares.com"); name != "" || err != nil {
+		t.Fatalf("published a non-Router upstream: %q, %v", name, err)
+	}
+}
+
+func TestProducerIgnoresIncompleteApplicationEntrances(t *testing.T) {
+	cluster.PrimePlatformDomainForTest("olares.com")
+	defer cluster.ResetPlatformDomainForTest()
+	ctx := context.Background()
+	app := &appv1alpha1.Application{
+		ObjectMeta: metav1.ObjectMeta{Name: "demo", Namespace: "demo-alice",
+			Annotations: map[string]string{AnnotationRouteMode: AnnotationRouteModeGateway}},
+		Spec: appv1alpha1.ApplicationSpec{
+			Name: "demo", Namespace: "demo-alice", Appid: "abc123", Owner: "alice",
+			Entrances: []appv1alpha1.Entrance{{Host: "web"}, {Name: "web"}},
+		},
+	}
+	c := fake.NewClientBuilder().WithScheme(producerTestScheme(t)).WithObjects(app, registeredTestZone()).Build()
+	r := &SharedRouteProducerReconciler{Client: c}
+	if _, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(app)}); err != nil {
+		t.Fatal(err)
+	}
+	var routes srrv1alpha1.SharedRouteRegistryList
+	if err := c.List(ctx, &routes); err != nil || len(routes.Items) != 0 {
+		t.Fatalf("incomplete entrances published routes: %v, %v", routes.Items, err)
 	}
 }

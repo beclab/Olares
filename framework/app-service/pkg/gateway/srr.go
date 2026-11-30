@@ -233,6 +233,14 @@ func ReconcileForEntrance(ctx context.Context, c client.Client, app *appv1alpha1
 		return nil, fmt.Errorf("compute SRR name for entrance %q on app %s", entrance.Name, app.Spec.Name)
 	}
 
+	return reconcileEntrance(ctx, c, app, entrance.Name, name, spec, extAuthAnnotations(app))
+}
+
+func reconcileEntrance(ctx context.Context, c client.Client, app *appv1alpha1.Application, entrance, name string,
+	spec srrv1alpha1.SharedRouteRegistrySpec, annotations map[string]string) (*srrv1alpha1.SharedRouteRegistry, error) {
+	ns := app.Spec.Namespace
+	appid := strings.ToLower(strings.TrimSpace(app.Spec.Appid))
+
 	got := &srrv1alpha1.SharedRouteRegistry{}
 	getErr := c.Get(ctx, types.NamespacedName{Namespace: ns, Name: name}, got)
 	switch {
@@ -245,8 +253,9 @@ func ReconcileForEntrance(ctx context.Context, c client.Client, app *appv1alpha1
 					"app.kubernetes.io/managed-by": "app-service",
 					"app.kubernetes.io/instance":   app.Spec.Name,
 					"gateway.olares.io/appid":      appid,
-					"gateway.olares.io/entrance":   entrance.Name,
+					"gateway.olares.io/entrance":   entrance,
 				},
+				Annotations:     annotations,
 				OwnerReferences: ownerRefs(app),
 			},
 			Spec: spec,
@@ -259,6 +268,9 @@ func ReconcileForEntrance(ctx context.Context, c client.Client, app *appv1alpha1
 		return nil, fmt.Errorf("get SRR %s/%s: %w", ns, name, getErr)
 	}
 
+	if annotations[AnnotationBrowserViewer] != "" && !ownerRefAlreadyPresent(got.OwnerReferences, app.UID) {
+		return nil, fmt.Errorf("viewer SRR %s/%s is not owned by application %s", ns, name, app.Name)
+	}
 	patched := got.DeepCopy()
 	patched.Spec = spec
 	if !ownerRefAlreadyPresent(patched.OwnerReferences, app.UID) {
@@ -270,7 +282,13 @@ func ReconcileForEntrance(ctx context.Context, c client.Client, app *appv1alpha1
 	patched.Labels["app.kubernetes.io/managed-by"] = "app-service"
 	patched.Labels["app.kubernetes.io/instance"] = app.Spec.Name
 	patched.Labels["gateway.olares.io/appid"] = appid
-	patched.Labels["gateway.olares.io/entrance"] = entrance.Name
+	patched.Labels["gateway.olares.io/entrance"] = entrance
+	if patched.Annotations == nil {
+		patched.Annotations = map[string]string{}
+	}
+	for k, v := range annotations {
+		patched.Annotations[k] = v
+	}
 
 	if err := c.Patch(ctx, patched, client.MergeFrom(got)); err != nil {
 		return nil, fmt.Errorf("patch SRR %s/%s: %w", ns, name, err)
@@ -346,6 +364,29 @@ func DeleteAllForApp(ctx context.Context, c client.Client, app *appv1alpha1.Appl
 		}
 	}
 	return nil
+}
+
+const (
+	AnnotationBrowserViewer = "gateway.olares.io/browser-viewer"
+	AnnotationExtAuthUser   = "gateway.olares.io/extauth-user"
+	AnnotationAuthMode      = "gateway.olares.io/auth-mode"
+	AnnotationStampBFLUser  = "gateway.olares.io/stamp-x-bfl-user"
+	AuthModeExtAuth         = "extauth"
+	AuthModeNone            = "none"
+	LabelSystemPlane        = "gateway.olares.io/system-plane"
+	LabelSystemPlaneValue   = "true"
+	SystemPlaneInstance     = "system-plane"
+)
+
+func extAuthAnnotations(app *appv1alpha1.Application) map[string]string {
+	if app == nil {
+		return nil
+	}
+	owner := strings.TrimSpace(app.Spec.Owner)
+	if owner == "" {
+		return nil
+	}
+	return map[string]string{AnnotationExtAuthUser: owner}
 }
 
 func ownerRefs(app *appv1alpha1.Application) []metav1.OwnerReference {

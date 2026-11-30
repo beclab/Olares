@@ -1,3 +1,11 @@
+{{- $authBackendHTTP := default dict .Values.authBackendHTTPMesh -}}
+{{- $caller := "authelia-backend" -}}
+{{- with lookup "apps/v1" "Deployment" .Release.Namespace "authelia-backend" -}}
+{{- $caller = .spec.template.spec.serviceAccountName -}}
+{{- if not (has $caller (list "authelia-backend" "os-internal")) -}}
+{{- fail "unexpected ServiceAccount for the existing Authelia backend" -}}
+{{- end -}}
+{{- end -}}
 
 
 {{ $auth_rootpath := printf "%s%s" .Values.rootPath "/rootfs/auth" }}
@@ -238,9 +246,18 @@ spec:
     metadata:
       labels:
         app: authelia-backend
+        traffic.olares.io/platform-mesh: "true"
+        {{- if $authBackendHTTP.enforce }}
+        traffic.olares.io/auth-backend-http: strict
+        {{- end }}
+      annotations:
+        linkerd.io/inject: enabled
+        config.linkerd.io/proxy-enable-native-sidecar: "true"
+        config.linkerd.io/default-inbound-policy: {{ ternary "deny" "cluster-authenticated" (default false $authBackendHTTP.enforce) }}
+        traffic.olares.io/mtls-mode: Required
     spec:
-      serviceAccountName: os-internal
-      serviceAccount: os-internal
+      serviceAccountName: {{ $caller }}
+      serviceAccount: {{ $caller }}
       priorityClassName: "system-cluster-critical"
       affinity:
         nodeAffinity:
@@ -285,7 +302,7 @@ spec:
           privileged: true
       containers:      
       - name: authelia
-        image: beclab/auth:0.2.63-1.12.8-50b54e7c
+        image: {{ .Values.autheliaBackendImage | default "beclab/auth:0.2.63-1.12.8-50b54e7c" | quote }}
         imagePullPolicy: IfNotPresent
         ports:
         - containerPort: 9091
@@ -345,3 +362,4 @@ spec:
       name: authelia
       port: 9091
       targetPort: 9091
+      appProtocol: http

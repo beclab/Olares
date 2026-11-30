@@ -2,6 +2,7 @@ package routecontrol
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"strings"
 
@@ -11,6 +12,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	"github.com/beclab/Olares/framework/app-service/pkg/gateway"
 	srrv1alpha1 "github.com/beclab/Olares/framework/app-service/pkg/gateway/v1alpha1"
 )
 
@@ -126,6 +128,22 @@ func applyJWKSReferenceGrant(ctx context.Context, c client.Client, srr *srrv1alp
 	if srr == nil {
 		return fmt.Errorf("srr is nil")
 	}
+	if isApplicationSRR(srr) {
+		if err := deleteJWKSReferenceGrantOnly(ctx, c, srr); err != nil {
+			return err
+		}
+		if srrAuthMode(srr) == gateway.AuthModeNone {
+			return deleteAutheliaReferenceGrant(ctx, c, srr)
+		}
+		return applyAutheliaReferenceGrant(ctx, c, srr)
+	}
+	if err := deleteAutheliaReferenceGrant(ctx, c, srr); err != nil {
+		return err
+	}
+	return applyJWKSReferenceGrantOnly(ctx, c, srr)
+}
+
+func applyJWKSReferenceGrantOnly(ctx context.Context, c client.Client, srr *srrv1alpha1.SharedRouteRegistry) error {
 	name := jwksReferenceGrantName(srr)
 	ns := CallerJWTJWKSServiceNamespace
 	desired := &unstructured.Unstructured{Object: map[string]any{
@@ -185,12 +203,131 @@ func deleteJWKSReferenceGrant(ctx context.Context, c client.Client, srr *srrv1al
 	if srr == nil {
 		return nil
 	}
+	if err := deleteJWKSReferenceGrantOnly(ctx, c, srr); err != nil {
+		return err
+	}
+	return deleteAutheliaReferenceGrant(ctx, c, srr)
+}
+
+func deleteJWKSReferenceGrantOnly(ctx context.Context, c client.Client, srr *srrv1alpha1.SharedRouteRegistry) error {
+	// A ReferenceGrant authorizes the source namespace. An application route
+	// or a retiring Shared route must not withdraw it from surviving routes.
+	var routes srrv1alpha1.SharedRouteRegistryList
+	if err := c.List(ctx, &routes, client.InNamespace(srr.Namespace)); err != nil {
+		return fmt.Errorf("list routes before deleting JWKS ReferenceGrant for %s: %w", srr.Namespace, err)
+	}
+	for i := range routes.Items {
+		other := &routes.Items[i]
+		if other.Name != srr.Name && other.DeletionTimestamp.IsZero() && !isApplicationSRR(other) && isGatewayModeSRR(other) {
+			return nil
+		}
+	}
 	obj := &unstructured.Unstructured{}
 	obj.SetGroupVersionKind(referenceGrantGVK)
 	obj.SetName(jwksReferenceGrantName(srr))
 	obj.SetNamespace(CallerJWTJWKSServiceNamespace)
 	if err := c.Delete(ctx, obj); err != nil && !apierrors.IsNotFound(err) {
 		return fmt.Errorf("delete JWKS ReferenceGrant %s/%s: %w", obj.GetNamespace(), obj.GetName(), err)
+	}
+	return nil
+}
+
+func autheliaNSForSRR(srr *srrv1alpha1.SharedRouteRegistry) string {
+	if srr == nil || srr.Annotations == nil {
+		return ""
+	}
+	user := strings.TrimSpace(srr.Annotations[gateway.AnnotationExtAuthUser])
+	if user == "" {
+		return ""
+	}
+	return "user-system-" + user
+}
+
+func autheliaReferenceGrantName(srr *srrv1alpha1.SharedRouteRegistry) string {
+	// The grant is per entrance: removing an unrelated no-auth route in
+	// the same namespace must not withdraw a protected route's grant.
+	key := sha256.Sum256([]byte(srr.Namespace + "/" + srr.Name))
+	return fmt.Sprintf("allow-authelia-%x", key[:16])
+}
+
+// applyAutheliaReferenceGrant allows SecurityPolicy in the app namespace to
+// reference authelia-backend in user-system-<owner> (Envoy Gateway ExtAuth).
+func applyAutheliaReferenceGrant(ctx context.Context, c client.Client, srr *srrv1alpha1.SharedRouteRegistry) error {
+	ns := autheliaNSForSRR(srr)
+	if ns == "" {
+		return fmt.Errorf("application SRR %s/%s missing %s for Authelia ReferenceGrant",
+			srr.Namespace, srr.Name, gateway.AnnotationExtAuthUser)
+	}
+	name := autheliaReferenceGrantName(srr)
+	desired := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": referenceGrantAPIVersion,
+		"kind":       "ReferenceGrant",
+		"metadata": map[string]any{
+			"name":      name,
+			"namespace": ns,
+			"labels": map[string]any{
+				ManagedByLabel: ManagedByValue,
+				InstanceLabel:  srr.Name,
+			},
+		},
+		"spec": map[string]any{
+			"from": []any{
+				map[string]any{
+					"group":     "gateway.envoyproxy.io",
+					"kind":      "SecurityPolicy",
+					"namespace": srr.Namespace,
+				},
+				map[string]any{
+					"group":     "gateway.networking.k8s.io",
+					"kind":      "HTTPRoute",
+					"namespace": srr.Namespace,
+				},
+			},
+			"to": []any{
+				map[string]any{
+					"group": "",
+					"kind":  "Service",
+					"name":  AutheliaBackendServiceName,
+				},
+			},
+		},
+	}}
+	desired.SetGroupVersionKind(referenceGrantGVK)
+
+	current := &unstructured.Unstructured{}
+	current.SetGroupVersionKind(referenceGrantGVK)
+	err := c.Get(ctx, types.NamespacedName{Namespace: ns, Name: name}, current)
+	switch {
+	case apierrors.IsNotFound(err):
+		return c.Create(ctx, desired)
+	case err != nil:
+		return err
+	}
+	if !unstructuredSpecEqual(current.Object["spec"], desired.Object["spec"]) {
+		current.Object["spec"] = desired.Object["spec"]
+		labels := current.GetLabels()
+		if labels == nil {
+			labels = map[string]string{}
+		}
+		labels[ManagedByLabel] = ManagedByValue
+		labels[InstanceLabel] = srr.Name
+		current.SetLabels(labels)
+		return c.Update(ctx, current)
+	}
+	return nil
+}
+
+func deleteAutheliaReferenceGrant(ctx context.Context, c client.Client, srr *srrv1alpha1.SharedRouteRegistry) error {
+	ns := autheliaNSForSRR(srr)
+	if ns == "" {
+		return nil
+	}
+	obj := &unstructured.Unstructured{}
+	obj.SetGroupVersionKind(referenceGrantGVK)
+	obj.SetName(autheliaReferenceGrantName(srr))
+	obj.SetNamespace(ns)
+	if err := c.Delete(ctx, obj); err != nil && !apierrors.IsNotFound(err) {
+		return fmt.Errorf("delete Authelia ReferenceGrant %s/%s: %w", obj.GetNamespace(), obj.GetName(), err)
 	}
 	return nil
 }

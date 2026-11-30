@@ -1,0 +1,350 @@
+package security
+
+import (
+	"reflect"
+	"strconv"
+	"strings"
+	"testing"
+
+	netv1 "k8s.io/api/networking/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/labels"
+)
+
+func TestTenantActivationMesh(t *testing.T) {
+	const systemserver = "../../../system-server/.olares/config/user/helm-charts/systemserver/templates/"
+	const launcher = "../../../bfl/.olares/config/launcher/templates/"
+	const vault = "../../../vault/.olares/config/cluster/deploy/vault_rpc_mesh.yaml"
+
+	for _, tenant := range []string{"alice", "bob"} {
+		t.Run(tenant, func(t *testing.T) {
+			space, system := "user-space-"+tenant, "user-system-"+tenant
+			values := map[string]any{"bfl": map[string]any{"username": tenant, "prepareAPIMesh": true}}
+			docs, err := renderMeshManifestsInNamespace(t, space, false, values,
+				systemserver+"activation-mesh.yaml", systemserver+"nonce-mesh.yaml",
+				launcher+"bfl-vault-rpc-mtls.yaml", vault)
+			if err != nil {
+				t.Fatal(err)
+			}
+			spec := func(kind, name, ns string) map[string]any {
+				t.Helper()
+				doc := docs[kind+"/"+name]
+				if doc == nil || doc["metadata"].(map[string]any)["namespace"] != ns {
+					t.Fatalf("missing %s %s/%s", kind, ns, name)
+				}
+				return doc["spec"].(map[string]any)
+			}
+			for _, port := range []int{28080, 9091, 3000} {
+				server := spec("Server", "systemserver-existing-"+strconv.Itoa(port), system)
+				if server["accessPolicy"] != "deny" || server["port"] != port {
+					t.Fatalf("listener %d is not default deny: %v", port, server)
+				}
+			}
+			if got := spec("Server", "vault-public-rpc", "os-framework"); got["port"] != 3000 || got["accessPolicy"] != "deny" {
+				t.Fatalf("Vault public RPC listener was broadened: %v", got)
+			}
+			identity := func(name, ns string) map[string]any {
+				return map[string]any{"kind": "ServiceAccount", "name": name, "namespace": ns}
+			}
+			for _, rule := range []struct {
+				name, ns, route, parent string
+				identities              []any
+			}{
+				{"activation-password", system, "activation-password", "systemserver-existing-28080", []any{identity("bytetrade-controller", space)}},
+				{"activation-login", system, "activation-login", "systemserver-existing-9091", []any{
+					identity("envoy-os-gateway-app-gateway-f5ccc039", "os-gateway"),
+					identity("bfl-login", space), identity("system-frontend", space), identity("bfl-wizard", space),
+				}},
+				{"activation-vault", system, "activation-vault", "systemserver-existing-3000", []any{
+					identity("bfl-wizard", space), identity("system-frontend", space),
+				}},
+				{"vault-rpc-" + tenant, "os-framework", "vault-public-rpc", "vault-public-rpc", []any{identity("bytetrade-sys-ops", system)}},
+			} {
+				if refs := spec("MeshTLSAuthentication", rule.name, rule.ns)["identityRefs"]; !reflect.DeepEqual(refs, rule.identities) {
+					t.Fatalf("%s granted another identity: %v", rule.name, refs)
+				}
+				target := map[string]any{"group": "gateway.networking.k8s.io", "kind": "HTTPRoute", "name": rule.route}
+				authz := spec("AuthorizationPolicy", rule.name, rule.ns)
+				if !reflect.DeepEqual(authz["targetRef"], target) || !reflect.DeepEqual(authz["requiredAuthenticationRefs"],
+					[]any{map[string]any{"group": "policy.linkerd.io", "kind": "MeshTLSAuthentication", "name": rule.name}}) {
+					t.Fatalf("unexpected route authorization: %v", authz)
+				}
+				if got := spec("HTTPRoute", rule.route, rule.ns)["parentRefs"]; !reflect.DeepEqual(got,
+					[]any{map[string]any{"group": "policy.linkerd.io", "kind": "Server", "name": rule.parent}}) {
+					t.Fatalf("invalid route parent: %v", got)
+				}
+			}
+			wantPassword := []any{map[string]any{"matches": []any{map[string]any{
+				"path": map[string]any{"type": "Exact", "value": "/api/reset/" + tenant + "/password"}, "method": "POST",
+			}}}}
+			if got := spec("HTTPRoute", "activation-password", system)["rules"]; !reflect.DeepEqual(got, wantPassword) {
+				t.Fatalf("password grant was broadened: %v", got)
+			}
+			guard := spec("HTTPRoute", "activation-password-deny", system)
+			if got := guard["rules"]; !reflect.DeepEqual(got, []any{map[string]any{"matches": []any{map[string]any{
+				"path": map[string]any{"type": "PathPrefix", "value": "/api/reset"},
+			}}}}) || docs["AuthorizationPolicy/activation-password-deny"] != nil {
+				t.Fatalf("unrecognized reset requests fall back to generic provider access: %v", got)
+			}
+			if provider := spec("MeshTLSAuthentication", "activation-provider", system)["identities"]; !reflect.DeepEqual(provider,
+				[]any{"*.serviceaccount.identity.os-mesh.cluster.local"}) {
+				t.Fatalf("provider compatibility route failed to require Linkerd mTLS: %v", provider)
+			}
+			if _, err := renderMeshManifestsInNamespace(t, "user-space-other", false, values, systemserver+"activation-mesh.yaml"); err == nil {
+				t.Fatal("a launcher can enroll another tenant's activation routes")
+			}
+		})
+	}
+}
+
+func TestWizardChartInjectsAuthenticatedInboundMeshWithoutChangingImage(t *testing.T) {
+	const template = "../../../../apps/.olares/config/user/helm-charts/wizard/templates/wizard_deploy.yaml"
+	docs, err := renderMeshManifestsInNamespace(t, "user-space-alice", false, map[string]any{
+		"bfl": map[string]any{"username": "alice"}, "userspace": map[string]any{"userData": "/olares"},
+	}, template)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pod := docs["Deployment/wizard"]["spec"].(map[string]any)["template"].(map[string]any)
+	annotations := pod["metadata"].(map[string]any)["annotations"].(map[string]any)
+	spec := pod["spec"].(map[string]any)
+	if annotations["linkerd.io/inject"] != "enabled" ||
+		annotations["config.linkerd.io/default-inbound-policy"] != "cluster-authenticated" ||
+		annotations["config.linkerd.io/proxy-enable-native-sidecar"] != "true" ||
+		spec["serviceAccountName"] != "bfl-wizard" {
+		t.Fatalf("Wizard does not declare its activation mesh posture: %v", annotations)
+	}
+	container := spec["containers"].([]any)[0].(map[string]any)
+	if container["image"] != "beclab/wizard:v1.13.1" {
+		t.Fatalf("unexpected Wizard business image: %v", container["image"])
+	}
+}
+
+func TestAuthBootstrapIngressContainsOnlyMeshCallers(t *testing.T) {
+	const auth = "../../../authelia/.olares/config/user/helm-charts/auth/templates/auth_deploy.yaml"
+	docs, err := renderMeshManifestsInNamespace(t, "user-space-alice", false, map[string]any{
+		"bfl": map[string]any{"username": "alice"},
+	}, auth)
+	if err != nil {
+		t.Fatal(err)
+	}
+	np := docs["NetworkPolicy/authelia-app-gateway"]
+	if np == nil || np["metadata"].(map[string]any)["namespace"] != "user-system-alice" {
+		t.Fatal("bootstrap ingress is missing or crossed the tenant boundary")
+	}
+	spec := np["spec"].(map[string]any)
+	want := map[string]any{
+		"podSelector": map[string]any{"matchLabels": map[string]any{"app": "systemserver"}},
+		"policyTypes": []any{"Ingress"},
+		"ingress": []any{map[string]any{
+			"ports": []any{map[string]any{"protocol": "TCP", "port": 9091}},
+			"from": []any{
+				map[string]any{
+					"namespaceSelector": map[string]any{"matchLabels": map[string]any{"kubernetes.io/metadata.name": "os-gateway"}},
+					"podSelector": map[string]any{"matchLabels": map[string]any{
+						"gateway.envoyproxy.io/owning-gateway-name":      "app-gateway",
+						"gateway.envoyproxy.io/owning-gateway-namespace": "os-gateway",
+						"app.kubernetes.io/component":                    "proxy", "app.kubernetes.io/managed-by": "envoy-gateway",
+						"linkerd.io/control-plane-ns": "os-mesh",
+					}},
+				},
+				map[string]any{
+					"namespaceSelector": map[string]any{"matchLabels": map[string]any{"kubernetes.io/metadata.name": "user-space-alice"}},
+					"podSelector": map[string]any{
+						"matchLabels":      map[string]any{"linkerd.io/control-plane-ns": "os-mesh"},
+						"matchExpressions": []any{map[string]any{"key": "app", "operator": "In", "values": []any{"authelia", "olares-app", "wizard"}}},
+					},
+				},
+			},
+		}},
+	}
+	if !reflect.DeepEqual(spec, want) {
+		t.Fatalf("bootstrap ingress must be complete before readiness and scoped to Auth peers: %v", spec)
+	}
+}
+
+func TestStrictTenantAuthProxyHTTPGrants(t *testing.T) {
+	const chart = "../../../system-server/.olares/config/user/helm-charts/systemserver/templates/activation-mesh.yaml"
+	render := func(enforce any, grants ...map[string]any) (map[string]map[string]any, error) {
+		return renderMeshManifestsInNamespace(t, "user-space-alice", false, map[string]any{
+			"bfl": map[string]any{"username": "alice", "authProxyHTTPMesh": map[string]any{"enforce": enforce, "grants": grants}},
+		}, chart)
+	}
+	docs, err := render(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := docs["Server/systemserver-existing-9091"]
+	if server["spec"].(map[string]any)["accessPolicy"] != "deny" ||
+		server["metadata"].(map[string]any)["labels"].(map[string]any)["traffic.olares.io/auth-proxy-http"] != "strict" ||
+		docs["HTTPRoute/activation-login"] != nil || docs["AuthorizationPolicy/activation-login"] != nil {
+		t.Fatal("an empty strict profile still grants tenant Auth traffic")
+	}
+	if docs["AuthorizationPolicy/activation-password"] == nil || docs["AuthorizationPolicy/activation-vault"] == nil {
+		t.Fatal("9091 enforcement changed existing activation or Vault grants")
+	}
+	verify := map[string]any{"method": "GET", "path": "/api/verify", "callers": []any{"gateway"}}
+	reset := map[string]any{"method": "POST", "path": "/api/reset/alice/password", "callers": []any{"desktop"}}
+	docs, err = render(true, verify, reset)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkExactAuthGrant(t, docs, "activation-login", "systemserver-existing-9091", "GET", "/api/verify",
+		"envoy-os-gateway-app-gateway-f5ccc039", "os-gateway")
+	found := false
+	for key, doc := range docs {
+		if strings.HasPrefix(key, "HTTPRoute/auth-proxy-http-") {
+			checkExactAuthGrant(t, docs, doc["metadata"].(map[string]any)["name"].(string),
+				"systemserver-existing-9091", "POST", "/api/reset/alice/password", "system-frontend", "user-space-alice")
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("explicit desktop grant missing")
+	}
+	for _, grants := range [][]map[string]any{
+		{verify, verify},
+		{{"path": "/api/verify", "callers": []any{"gateway"}}},
+		{{"method": "GET", "path": "/api/verify", "callers": []any{"desktop"}}},
+		{{"method": "GET", "path": "/api/state", "callers": []any{"*"}}},
+		{{"method": "GET", "path": "/api/*", "callers": []any{"gateway"}}},
+	} {
+		if _, err := render(true, grants...); err == nil {
+			t.Fatalf("invalid or ambiguous tenant grant accepted: %v", grants)
+		}
+	}
+	if _, err := render(false, verify); err == nil {
+		t.Fatal("accepted grants without enabling enforcement")
+	}
+}
+
+func TestStrictAutheliaBackendHTTPGrants(t *testing.T) {
+	const auth = "../../../authelia/.olares/config/cluster/deploy/"
+	const guard = "../../../app-gateway/.olares/config/cluster/deploy/http-mesh-admission.yaml"
+	render := func(enforce bool, grants ...map[string]any) (map[string]map[string]any, error) {
+		return renderMeshManifestsInNamespace(t, "os-framework", false, map[string]any{
+			"authBackendHTTPMesh": map[string]any{"enforce": enforce, "grants": grants},
+		}, auth+"auth_backend_deploy.yaml", auth+"auth_backend_http_mesh.yaml", guard)
+	}
+	for _, enforce := range []bool{false, true} {
+		docs, err := render(enforce)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pod := docs["Deployment/authelia-backend"]["spec"].(map[string]any)["template"].(map[string]any)
+		annotations := pod["metadata"].(map[string]any)["annotations"].(map[string]any)
+		policy := annotations["config.linkerd.io/default-inbound-policy"]
+		guard := docs["ValidatingAdmissionPolicy/olares-http-mesh-pods"]["spec"].(map[string]any)
+		variables := guard["variables"].([]any)
+		guardWantsStrict := false
+		for _, raw := range variables {
+			if raw.(map[string]any)["name"] == "strictAuthBackend" {
+				guardWantsStrict = true
+			}
+		}
+		if !enforce {
+			if policy != "cluster-authenticated" || !guardWantsStrict || docs["Server/auth-backend-http"] != nil {
+				t.Fatal("compatibility release enrolled Auth without an explicit opt-in")
+			}
+			continue
+		}
+		np := docs["NetworkPolicy/auth-backend-http-mesh"]["spec"].(map[string]any)
+		if policy != "deny" || !guardWantsStrict || len(np["ingress"].([]any)) != 0 ||
+			docs["Server/auth-backend-http"]["spec"].(map[string]any)["accessPolicy"] != "deny" ||
+			docs["AuthorizationPolicy/auth-backend-verify"] != nil {
+			t.Fatal("strict Auth with no grants must default deny")
+		}
+	}
+	verify := map[string]any{"method": "GET", "path": "/api/verify", "tenants": []any{"alice"}}
+	docs, err := render(true, verify)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkExactAuthGrant(t, docs, "auth-backend-verify", "auth-backend-http", "GET", "/api/verify",
+		"bytetrade-sys-ops", "user-system-alice")
+	np := docs["NetworkPolicy/auth-backend-http-mesh"]["spec"].(map[string]any)
+	wantIngress := []any{map[string]any{
+		"ports": []any{map[string]any{"protocol": "TCP", "port": 9091}, map[string]any{"protocol": "TCP", "port": 4143}},
+		"from": []any{map[string]any{
+			"namespaceSelector": map[string]any{"matchExpressions": []any{
+				map[string]any{"key": "kubernetes.io/metadata.name", "operator": "In", "values": []any{"user-system-alice"}},
+			}},
+			"podSelector": map[string]any{"matchLabels": map[string]any{"app": "systemserver", "linkerd.io/control-plane-ns": "os-mesh"}},
+		}},
+	}}
+	if !reflect.DeepEqual(np["ingress"], wantIngress) {
+		t.Fatalf("Auth backend transport is broader than enrolled tenant proxies: %v", np)
+	}
+	vaultDocs, err := render(true, map[string]any{"method": "GET", "path": "/api/verify", "vault": true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkExactAuthGrant(t, vaultDocs, "auth-backend-verify", "auth-backend-http", "GET", "/api/verify", "bfl-vault", "os-framework")
+	if _, err := renderMeshManifests(t, map[string]any{"fullHTTPMesh": false,
+		"authBackendHTTPMesh": map[string]any{"enforce": true}}, auth+"auth_backend_http_mesh.yaml"); err == nil {
+		t.Fatal("strict Auth backend enabled without full Mesh")
+	}
+	if _, err := render(true, verify, verify); err == nil {
+		t.Fatal("duplicate backend grant accepted")
+	}
+	if _, err := render(true, map[string]any{"method": "GET", "path": "/api/verify", "tenants": []any{"*"}}); err == nil {
+		t.Fatal("wildcard backend caller accepted")
+	}
+}
+
+func checkExactAuthGrant(t *testing.T, docs map[string]map[string]any, name, server, method, path, account, namespace string) {
+	t.Helper()
+	for _, kind := range []string{"HTTPRoute", "MeshTLSAuthentication", "AuthorizationPolicy"} {
+		if docs[kind+"/"+name] == nil {
+			t.Fatalf("missing %s/%s", kind, name)
+		}
+	}
+	route := docs["HTTPRoute/"+name]["spec"].(map[string]any)
+	wantMatch := []any{map[string]any{"matches": []any{map[string]any{
+		"method": method, "path": map[string]any{"type": "Exact", "value": path},
+	}}}}
+	wantParent := []any{map[string]any{"group": "policy.linkerd.io", "kind": "Server", "name": server}}
+	if !reflect.DeepEqual(route["rules"], wantMatch) || !reflect.DeepEqual(route["parentRefs"], wantParent) {
+		t.Fatalf("broader or unattached HTTP route: %v", route)
+	}
+	identity := docs["MeshTLSAuthentication/"+name]["spec"].(map[string]any)
+	if !reflect.DeepEqual(identity, map[string]any{"identityRefs": []any{
+		map[string]any{"kind": "ServiceAccount", "name": account, "namespace": namespace},
+	}}) {
+		t.Fatalf("unexpected caller identity: %v", identity)
+	}
+	policy := docs["AuthorizationPolicy/"+name]["spec"].(map[string]any)
+	if !reflect.DeepEqual(policy["targetRef"], map[string]any{"group": "gateway.networking.k8s.io", "kind": "HTTPRoute", "name": name}) ||
+		!reflect.DeepEqual(policy["requiredAuthenticationRefs"], []any{map[string]any{
+			"group": "policy.linkerd.io", "kind": "MeshTLSAuthentication", "name": name,
+		}}) {
+		t.Fatalf("missing route-scoped mTLS authorization: %v", policy)
+	}
+}
+
+func TestStrictAuthBackendIsOutsideBroadSystemIngress(t *testing.T) {
+	strict := labels.Set{"app": "authelia-backend", "traffic.olares.io/auth-backend-http": "strict"}
+	legacy := labels.Set{"app": "authelia-backend"}
+	policies := append([]netv1.NetworkPolicy{NPOSSystem}, BuildTrafficGroupIsolationBundle("os-framework")...)
+	for _, np := range policies {
+		if len(np.Spec.Ingress) == 0 {
+			continue
+		}
+		sel, err := metav1.LabelSelectorAsSelector(&np.Spec.PodSelector)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if sel.Matches(strict) || !sel.Matches(legacy) {
+			t.Fatalf("broad ingress policy %q does not distinguish strict and compatibility Auth", np.Name)
+		}
+	}
+	policy := netv1.NetworkPolicy{ObjectMeta: metav1.ObjectMeta{Namespace: "os-framework", Name: "auth-backend-http-mesh",
+		Labels: map[string]string{RouteControlManagedByLabel: "Helm", RouteControlComponentLabel: "auth-backend-http-mesh"}}}
+	if !IsAppServiceManagedExternalNP(&policy) {
+		t.Fatal("the security controller may sweep the Helm Auth backend policy")
+	}
+	policy.Namespace = "user-system-alice"
+	if IsAppServiceManagedExternalNP(&policy) {
+		t.Fatal("a tenant policy claimed the framework Helm exception")
+	}
+}

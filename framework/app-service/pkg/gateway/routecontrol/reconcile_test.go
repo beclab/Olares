@@ -6,16 +6,22 @@ import (
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
+	discoveryv1 "k8s.io/api/discovery/v1"
 	networkingv1 "k8s.io/api/networking/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/utils/ptr"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
+	"github.com/beclab/Olares/framework/app-service/pkg/gateway"
 	"github.com/beclab/Olares/framework/app-service/pkg/gateway/callerjwt"
 	srrv1alpha1 "github.com/beclab/Olares/framework/app-service/pkg/gateway/v1alpha1"
+	"github.com/beclab/Olares/framework/app-service/pkg/mesh"
 )
 
 func mustHTTPRouteSectionName(t *testing.T, route *unstructured.Unstructured) string {
@@ -48,12 +54,32 @@ func mustHTTPRouteParentRef(t *testing.T, route *unstructured.Unstructured) map[
 	return parentRef
 }
 
-func mustHTTPRouteSectionNameAbsent(t *testing.T, route *unstructured.Unstructured) {
+func mustHTTPRouteParentSections(t *testing.T, route *unstructured.Unstructured) []string {
 	t.Helper()
-	parentRef := mustHTTPRouteParentRef(t, route)
-	if _, exists := parentRef["sectionName"]; exists {
-		t.Fatalf("parentRefs[0].sectionName exists, want absent for application")
+	parentRefs, found, err := unstructured.NestedSlice(route.Object, "spec", "parentRefs")
+	if err != nil || !found || len(parentRefs) == 0 {
+		t.Fatalf("spec.parentRefs missing: found=%v err=%v", found, err)
 	}
+	out := make([]string, 0, len(parentRefs))
+	for i, item := range parentRefs {
+		ref, ok := item.(map[string]any)
+		if !ok {
+			t.Fatalf("parentRefs[%d] type = %T", i, item)
+		}
+		section, _ := ref["sectionName"].(string)
+		out = append(out, section)
+	}
+	return out
+}
+
+func mustIncludeParentSection(t *testing.T, route *unstructured.Unstructured, want string) {
+	t.Helper()
+	for _, s := range mustHTTPRouteParentSections(t, route) {
+		if s == want {
+			return
+		}
+	}
+	t.Fatalf("parentRefs sections = %v, want include %q", mustHTTPRouteParentSections(t, route), want)
 }
 
 func testScheme(t *testing.T) *runtime.Scheme {
@@ -63,6 +89,9 @@ func testScheme(t *testing.T) *runtime.Scheme {
 		t.Fatal(err)
 	}
 	if err := corev1.AddToScheme(s); err != nil {
+		t.Fatal(err)
+	}
+	if err := discoveryv1.AddToScheme(s); err != nil {
 		t.Fatal(err)
 	}
 	if err := networkingv1.AddToScheme(s); err != nil {
@@ -129,7 +158,7 @@ func TestReconcileSharedRouteGatewayMode(t *testing.T) {
 			Upstream:      srrv1alpha1.UpstreamRef{ServiceName: "demo-svc", Port: 8080},
 		},
 	}
-	c := fake.NewClientBuilder().WithScheme(s).WithObjects(svc, srr).Build()
+	c := fake.NewClientBuilder().WithScheme(s).WithObjects(meshedServiceObjects(svc, srr)...).Build()
 
 	res, err := ReconcileSharedRoute(context.Background(), c, GatewayRef{}, srr)
 	if err != nil {
@@ -147,9 +176,10 @@ func TestReconcileSharedRouteGatewayMode(t *testing.T) {
 	if got := mustHTTPRouteSectionName(t, route); got != "http" {
 		t.Fatalf("HTTPRoute sectionName = %q, want http", got)
 	}
+	mustIncludeParentSection(t, route, l4MTLSGatewaySectN)
 
 	np := &networkingv1.NetworkPolicy{}
-	if err := c.Get(context.Background(), types.NamespacedName{Namespace: "demo-shared", Name: NetworkPolicyName}, np); err != nil {
+	if err := c.Get(context.Background(), types.NamespacedName{Namespace: "demo-shared", Name: "olares-route-" + transportLabels(client.ObjectKeyFromObject(srr))[routeTransportLabel] + "-http-ingress"}, np); err != nil {
 		t.Fatalf("NetworkPolicy not created: %v", err)
 	}
 	// The NP must carry the route-control component label so the
@@ -169,7 +199,14 @@ func TestReconcileSharedRouteGatewayModeApplicationSection(t *testing.T) {
 		Spec:       corev1.ServiceSpec{Ports: []corev1.ServicePort{{Port: 8080, Protocol: corev1.ProtocolTCP}}},
 	}
 	srr := &srrv1alpha1.SharedRouteRegistry{
-		ObjectMeta: metav1.ObjectMeta{Name: "shared-demo-app", Namespace: "demo-shared", UID: "uid-app"},
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "shared-demo-app",
+			Namespace: "demo-shared",
+			UID:       "uid-app",
+			Annotations: map[string]string{
+				gateway.AnnotationExtAuthUser: "alice",
+			},
+		},
 		Spec: srrv1alpha1.SharedRouteRegistrySpec{
 			RouteMode:     srrv1alpha1.RouteModeGateway,
 			EntranceClass: srrv1alpha1.EntranceClassApplication,
@@ -177,7 +214,7 @@ func TestReconcileSharedRouteGatewayModeApplicationSection(t *testing.T) {
 			Upstream:      srrv1alpha1.UpstreamRef{ServiceName: "demo-svc", Port: 8080},
 		},
 	}
-	c := fake.NewClientBuilder().WithScheme(s).WithObjects(svc, srr).Build()
+	c := fake.NewClientBuilder().WithScheme(s).WithObjects(meshedServiceObjects(svc, srr)...).Build()
 
 	res, err := ReconcileSharedRoute(context.Background(), c, GatewayRef{}, srr)
 	if err != nil {
@@ -199,7 +236,18 @@ func TestReconcileSharedRouteGatewayModeApplicationSection(t *testing.T) {
 	if got := parentRef["name"]; got != "app-gateway" {
 		t.Fatalf("parentRefs[0].name = %v, want app-gateway", got)
 	}
-	mustHTTPRouteSectionNameAbsent(t, route)
+	parents, _, _ := unstructured.NestedSlice(route.Object, "spec", "parentRefs")
+	if len(parents) != 1 || mustHTTPRouteSectionName(t, route) != l4MTLSGatewaySectN {
+		t.Fatalf("protected HTTPRoute must be Entry-only, got %v", parents)
+	}
+
+	policy := &unstructured.Unstructured{}
+	policy.SetGroupVersionKind(securityPolicyGVK)
+	if err := c.Get(context.Background(), types.NamespacedName{
+		Namespace: "demo-shared", Name: "shared-demo-app-extauth",
+	}, policy); err != nil {
+		t.Fatalf("ExtAuth SecurityPolicy not created: %v", err)
+	}
 }
 
 func TestReconcileSharedRouteGatewayModeEmptyEntranceClassDefaultsToShared(t *testing.T) {
@@ -216,7 +264,7 @@ func TestReconcileSharedRouteGatewayModeEmptyEntranceClassDefaultsToShared(t *te
 			Upstream:     srrv1alpha1.UpstreamRef{ServiceName: "demo-svc", Port: 8080},
 		},
 	}
-	c := fake.NewClientBuilder().WithScheme(s).WithObjects(svc, srr).Build()
+	c := fake.NewClientBuilder().WithScheme(s).WithObjects(meshedServiceObjects(svc, srr)...).Build()
 
 	if _, err := ReconcileSharedRoute(context.Background(), c, GatewayRef{}, srr); err != nil {
 		t.Fatalf("ReconcileSharedRoute: %v", err)
@@ -230,6 +278,7 @@ func TestReconcileSharedRouteGatewayModeEmptyEntranceClassDefaultsToShared(t *te
 	if got := mustHTTPRouteSectionName(t, route); got != "http" {
 		t.Fatalf("HTTPRoute sectionName = %q, want http for empty EntranceClass", got)
 	}
+	mustIncludeParentSection(t, route, l4MTLSGatewaySectN)
 }
 
 func TestReconcileSharedRouteGatewayModeApplicationHostContracts(t *testing.T) {
@@ -238,9 +287,16 @@ func TestReconcileSharedRouteGatewayModeApplicationHostContracts(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{Name: "demo-svc", Namespace: "demo-shared"},
 		Spec:       corev1.ServiceSpec{Ports: []corev1.ServicePort{{Port: 8080, Protocol: corev1.ProtocolTCP}}},
 	}
-	const pattern = "ab12cd34.*.olares.com"
+	const pattern = "console.example.net"
 	srr := &srrv1alpha1.SharedRouteRegistry{
-		ObjectMeta: metav1.ObjectMeta{Name: "shared-demo-app-host", Namespace: "demo-shared", UID: "uid-app-host"},
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "shared-demo-app-host",
+			Namespace: "demo-shared",
+			UID:       "uid-app-host",
+			Annotations: map[string]string{
+				gateway.AnnotationExtAuthUser: "alice",
+			},
+		},
 		Spec: srrv1alpha1.SharedRouteRegistrySpec{
 			RouteMode:     srrv1alpha1.RouteModeGateway,
 			EntranceClass: srrv1alpha1.EntranceClassApplication,
@@ -248,7 +304,7 @@ func TestReconcileSharedRouteGatewayModeApplicationHostContracts(t *testing.T) {
 			Upstream:      srrv1alpha1.UpstreamRef{ServiceName: "demo-svc", Port: 8080},
 		},
 	}
-	c := fake.NewClientBuilder().WithScheme(s).WithObjects(svc, srr).Build()
+	c := fake.NewClientBuilder().WithScheme(s).WithObjects(meshedServiceObjects(svc, srr)...).Build()
 
 	if _, err := ReconcileSharedRoute(context.Background(), c, GatewayRef{}, srr); err != nil {
 		t.Fatalf("ReconcileSharedRoute: %v", err)
@@ -264,40 +320,8 @@ func TestReconcileSharedRouteGatewayModeApplicationHostContracts(t *testing.T) {
 	if err != nil || !found || len(hostnames) != 1 {
 		t.Fatalf("spec.hostnames invalid: found=%v len=%d err=%v", found, len(hostnames), err)
 	}
-	if got := hostnames[0]; got != "*.olares.com" {
-		t.Fatalf("hostname = %v, want *.olares.com", got)
-	}
-
-	rules, found, err := unstructured.NestedSlice(route.Object, "spec", "rules")
-	if err != nil || !found || len(rules) == 0 {
-		t.Fatalf("spec.rules invalid: found=%v len=%d err=%v", found, len(rules), err)
-	}
-	firstRule, ok := rules[0].(map[string]any)
-	if !ok {
-		t.Fatalf("spec.rules[0] type = %T, want map[string]any", rules[0])
-	}
-	matches, ok := firstRule["matches"].([]any)
-	if !ok || len(matches) == 0 {
-		t.Fatalf("spec.rules[0].matches invalid: %v", firstRule["matches"])
-	}
-	firstMatch, ok := matches[0].(map[string]any)
-	if !ok {
-		t.Fatalf("spec.rules[0].matches[0] type = %T, want map[string]any", matches[0])
-	}
-	headers, ok := firstMatch["headers"].([]any)
-	if !ok || len(headers) == 0 {
-		t.Fatalf("headers missing in first match: %v", firstMatch["headers"])
-	}
-	header, ok := headers[0].(map[string]any)
-	if !ok {
-		t.Fatalf("first header type = %T, want map[string]any", headers[0])
-	}
-	wantHeader, ok := HostHeaderMatch(pattern)
-	if !ok {
-		t.Fatalf("HostHeaderMatch(%q) returned !ok", pattern)
-	}
-	if got := header["value"]; got != wantHeader["value"] {
-		t.Fatalf("host header regex = %v, want %v", got, wantHeader["value"])
+	if hostnames[0] != pattern {
+		t.Fatalf("hostname = %v, want exact authority %s", hostnames[0], pattern)
 	}
 }
 
@@ -307,9 +331,16 @@ func TestReconcileSharedRouteGatewayModeApplicationMultiEntranceHostPattern(t *t
 		ObjectMeta: metav1.ObjectMeta{Name: "demo-svc", Namespace: "demo-shared"},
 		Spec:       corev1.ServiceSpec{Ports: []corev1.ServicePort{{Port: 8080, Protocol: corev1.ProtocolTCP}}},
 	}
-	const pattern = "e31111940.*.olares.cn"
+	const pattern = "console.example.net"
 	srr := &srrv1alpha1.SharedRouteRegistry{
-		ObjectMeta: metav1.ObjectMeta{Name: "app-e3111194-terminal", Namespace: "demo-shared", UID: "uid-app-multi"},
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "app-e3111194-terminal",
+			Namespace: "demo-shared",
+			UID:       "uid-app-multi",
+			Annotations: map[string]string{
+				gateway.AnnotationExtAuthUser: "alice",
+			},
+		},
 		Spec: srrv1alpha1.SharedRouteRegistrySpec{
 			RouteMode:     srrv1alpha1.RouteModeGateway,
 			EntranceClass: srrv1alpha1.EntranceClassApplication,
@@ -317,7 +348,7 @@ func TestReconcileSharedRouteGatewayModeApplicationMultiEntranceHostPattern(t *t
 			Upstream:      srrv1alpha1.UpstreamRef{ServiceName: "demo-svc", Port: 8080},
 		},
 	}
-	c := fake.NewClientBuilder().WithScheme(s).WithObjects(svc, srr).Build()
+	c := fake.NewClientBuilder().WithScheme(s).WithObjects(meshedServiceObjects(svc, srr)...).Build()
 
 	res, err := ReconcileSharedRoute(context.Background(), c, GatewayRef{}, srr)
 	if err != nil {
@@ -336,22 +367,8 @@ func TestReconcileSharedRouteGatewayModeApplicationMultiEntranceHostPattern(t *t
 	if err != nil || !found || len(hostnames) != 1 {
 		t.Fatalf("spec.hostnames invalid: found=%v len=%d err=%v", found, len(hostnames), err)
 	}
-	if got := hostnames[0]; got != "*.olares.cn" {
-		t.Fatalf("hostname = %v, want *.olares.cn", got)
-	}
-	wantHeader, ok := HostHeaderMatch(pattern)
-	if !ok {
-		t.Fatalf("HostHeaderMatch(%q) returned !ok", pattern)
-	}
-	rules, _, err := unstructured.NestedSlice(route.Object, "spec", "rules")
-	if err != nil || len(rules) == 0 {
-		t.Fatalf("spec.rules: %v err=%v", rules, err)
-	}
-	firstRule := rules[0].(map[string]any)
-	matches := firstRule["matches"].([]any)
-	header := matches[0].(map[string]any)["headers"].([]any)[0].(map[string]any)
-	if got := header["value"]; got != wantHeader["value"] {
-		t.Fatalf("host header regex = %v, want %v", got, wantHeader["value"])
+	if hostnames[0] != pattern {
+		t.Fatalf("hostname = %v, want exact authority %s", hostnames[0], pattern)
 	}
 }
 
@@ -362,15 +379,22 @@ func TestReconcileSharedRouteGatewayModeApplicationBootstrapReady(t *testing.T) 
 		Spec:       corev1.ServiceSpec{Ports: []corev1.ServicePort{{Port: 8080, Protocol: corev1.ProtocolTCP}}},
 	}
 	srr := &srrv1alpha1.SharedRouteRegistry{
-		ObjectMeta: metav1.ObjectMeta{Name: "shared-demo-app-bootstrap", Namespace: "demo-shared", UID: "uid-app-bootstrap"},
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "shared-demo-app-bootstrap",
+			Namespace: "demo-shared",
+			UID:       "uid-app-bootstrap",
+			Annotations: map[string]string{
+				gateway.AnnotationExtAuthUser: "alice",
+			},
+		},
 		Spec: srrv1alpha1.SharedRouteRegistrySpec{
 			RouteMode:     srrv1alpha1.RouteModeGateway,
 			EntranceClass: srrv1alpha1.EntranceClassApplication,
-			HostPatterns:  []string{"ab12cd34.*.olares.com"},
+			HostPatterns:  []string{"console.example.net"},
 			Upstream:      srrv1alpha1.UpstreamRef{ServiceName: "demo-svc", Port: 8080},
 		},
 	}
-	c := fake.NewClientBuilder().WithScheme(s).WithObjects(svc, srr).Build()
+	c := fake.NewClientBuilder().WithScheme(s).WithObjects(meshedServiceObjects(svc, srr)...).Build()
 
 	res, err := ReconcileSharedRoute(context.Background(), c, GatewayRef{}, srr)
 	if err != nil {
@@ -385,7 +409,10 @@ func TestReconcileSharedRouteGatewayModeApplicationBootstrapReady(t *testing.T) 
 	if err := c.Get(context.Background(), types.NamespacedName{Namespace: "demo-shared", Name: "shared-demo-app-bootstrap"}, route); err != nil {
 		t.Fatalf("HTTPRoute not created: %v", err)
 	}
-	mustHTTPRouteSectionNameAbsent(t, route)
+	parents, _, _ := unstructured.NestedSlice(route.Object, "spec", "parentRefs")
+	if len(parents) != 1 || mustHTTPRouteSectionName(t, route) != l4MTLSGatewaySectN {
+		t.Fatalf("protected HTTPRoute must be Entry-only, got %v", parents)
+	}
 }
 
 func TestReconcileSharedRouteDirectMode(t *testing.T) {
@@ -419,7 +446,7 @@ func TestApplyHTTPRouteMaterializesTimeouts(t *testing.T) {
 			Upstream:      srrv1alpha1.UpstreamRef{ServiceName: "demo-svc", Port: 8080},
 		},
 	}
-	c := fake.NewClientBuilder().WithScheme(s).WithObjects(svc, srr).Build()
+	c := fake.NewClientBuilder().WithScheme(s).WithObjects(meshedServiceObjects(svc, srr)...).Build()
 
 	if _, err := ReconcileSharedRoute(context.Background(), c, GatewayRef{}, srr); err != nil {
 		t.Fatalf("ReconcileSharedRoute: %v", err)
@@ -509,7 +536,7 @@ func TestApplyHTTPRouteProbeFailureStillWritesTimeouts(t *testing.T) {
 		},
 	}}
 	existingRoute.SetGroupVersionKind(schema.GroupVersionKind{Group: "gateway.networking.k8s.io", Version: "v1", Kind: "HTTPRoute"})
-	c := fake.NewClientBuilder().WithScheme(s).WithObjects(svc, srr, existingRoute).Build()
+	c := fake.NewClientBuilder().WithScheme(s).WithObjects(meshedServiceObjects(svc, srr, existingRoute)...).Build()
 
 	if _, err := ReconcileSharedRoute(context.Background(), c, GatewayRef{}, srr); err != nil {
 		t.Fatalf("ReconcileSharedRoute: %v", err)
@@ -589,7 +616,7 @@ func TestApplyHTTPRouteDiffOnlyTimeouts(t *testing.T) {
 		},
 	}}
 	existingRoute.SetGroupVersionKind(schema.GroupVersionKind{Group: "gateway.networking.k8s.io", Version: "v1", Kind: "HTTPRoute"})
-	c := fake.NewClientBuilder().WithScheme(s).WithObjects(svc, srr, existingRoute).Build()
+	c := fake.NewClientBuilder().WithScheme(s).WithObjects(meshedServiceObjects(svc, srr, existingRoute)...).Build()
 
 	before := &unstructured.Unstructured{}
 	before.SetGroupVersionKind(schema.GroupVersionKind{Group: "gateway.networking.k8s.io", Version: "v1", Kind: "HTTPRoute"})
@@ -698,7 +725,7 @@ func TestProbePreservesExternalFloorAcrossReconcile(t *testing.T) {
 		},
 	}}
 	existingRoute.SetGroupVersionKind(schema.GroupVersionKind{Group: "gateway.networking.k8s.io", Version: "v1", Kind: "HTTPRoute"})
-	c := fake.NewClientBuilder().WithScheme(s).WithObjects(svc, srr, existingRoute).Build()
+	c := fake.NewClientBuilder().WithScheme(s).WithObjects(meshedServiceObjects(svc, srr, existingRoute)...).Build()
 
 	for i := 0; i < 2; i++ {
 		if _, err := ReconcileSharedRoute(context.Background(), c, GatewayRef{}, srr); err != nil {
@@ -799,7 +826,7 @@ func TestProbeBTPParseErrorKeepsRouteFloor(t *testing.T) {
 		},
 	}}
 	btp.SetGroupVersionKind(schema.GroupVersionKind{Group: "gateway.envoyproxy.io", Version: "v1alpha1", Kind: "BackendTrafficPolicy"})
-	c := fake.NewClientBuilder().WithScheme(s).WithObjects(svc, srr, existingRoute, btp).Build()
+	c := fake.NewClientBuilder().WithScheme(s).WithObjects(meshedServiceObjects(svc, srr, existingRoute, btp)...).Build()
 
 	if _, err := ReconcileSharedRoute(context.Background(), c, GatewayRef{}, srr); err != nil {
 		t.Fatalf("ReconcileSharedRoute: %v", err)
@@ -881,7 +908,7 @@ func TestEffectiveRespectsAnnotationWhenManaged(t *testing.T) {
 		},
 	}}
 	existingRoute.SetGroupVersionKind(schema.GroupVersionKind{Group: "gateway.networking.k8s.io", Version: "v1", Kind: "HTTPRoute"})
-	c := fake.NewClientBuilder().WithScheme(s).WithObjects(svc, srr, existingRoute).Build()
+	c := fake.NewClientBuilder().WithScheme(s).WithObjects(meshedServiceObjects(svc, srr, existingRoute)...).Build()
 
 	if _, err := ReconcileSharedRoute(context.Background(), c, GatewayRef{}, srr); err != nil {
 		t.Fatalf("ReconcileSharedRoute: %v", err)
@@ -956,7 +983,7 @@ func TestApplyHTTPRoutePersistsFloorAnnotationWhenSpecUnchanged(t *testing.T) {
 		},
 	}}
 	existingRoute.SetGroupVersionKind(schema.GroupVersionKind{Group: "gateway.networking.k8s.io", Version: "v1", Kind: "HTTPRoute"})
-	c := fake.NewClientBuilder().WithScheme(s).WithObjects(svc, srr, existingRoute).Build()
+	c := fake.NewClientBuilder().WithScheme(s).WithObjects(meshedServiceObjects(svc, srr, existingRoute)...).Build()
 
 	if _, err := ReconcileSharedRoute(context.Background(), c, GatewayRef{}, srr); err != nil {
 		t.Fatalf("ReconcileSharedRoute: %v", err)
@@ -979,4 +1006,210 @@ func TestApplyHTTPRoutePersistsFloorAnnotationWhenSpecUnchanged(t *testing.T) {
 	if got := mustRouteRequestTimeout(t, route); got != "1800s" {
 		t.Fatalf("timeouts.request=%s, want 1800s", got)
 	}
+}
+
+func TestReconcileSharedRouteWithdrawsUnverifiedBackendAndRecovers(t *testing.T) {
+	ctx := context.Background()
+	svc := &corev1.Service{
+		ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "web-alice"},
+		Spec:       corev1.ServiceSpec{Ports: []corev1.ServicePort{{Port: 8080, Protocol: corev1.ProtocolTCP}}},
+	}
+	srr := &srrv1alpha1.SharedRouteRegistry{
+		ObjectMeta: metav1.ObjectMeta{Name: "web-app", Namespace: svc.Namespace, UID: "web-registry"},
+		Spec: srrv1alpha1.SharedRouteRegistrySpec{
+			RouteMode:    srrv1alpha1.RouteModeGateway,
+			HostPatterns: []string{"web.example.com"},
+			Upstream:     srrv1alpha1.UpstreamRef{ServiceName: svc.Name, Port: 8080},
+		},
+	}
+	objects := meshedServiceObjects(svc, srr)
+	slice := objects[2].(*discoveryv1.EndpointSlice)
+	slice.Endpoints[0].Conditions.Ready = ptr.To(false)
+	c := fake.NewClientBuilder().WithScheme(testScheme(t)).WithObjects(objects...).Build()
+	route := &unstructured.Unstructured{}
+	route.SetGroupVersionKind(schema.GroupVersionKind{Group: "gateway.networking.k8s.io", Version: "v1", Kind: "HTTPRoute"})
+	assertRoute := func(present bool) {
+		t.Helper()
+		result, err := ReconcileSharedRoute(ctx, c, GatewayRef{}, srr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = c.Get(ctx, client.ObjectKeyFromObject(srr), route)
+		if present {
+			if result.HTTPRouteName != srr.Name || err != nil {
+				t.Fatalf("ready mesh backend did not publish the route: %+v, %v", result, err)
+			}
+		} else if result.Reason != ReasonAwaitingDataPlane || !apierrors.IsNotFound(err) {
+			t.Fatalf("unverified mesh backend must not have a route: %+v, %v", result, err)
+		}
+	}
+	assertRoute(false)
+	if err := c.Get(ctx, client.ObjectKeyFromObject(slice), slice); err != nil {
+		t.Fatal(err)
+	}
+	slice.Endpoints[0].Conditions.Ready = ptr.To(true)
+	if err := c.Update(ctx, slice); err != nil {
+		t.Fatal(err)
+	}
+	assertRoute(true)
+	slice.Endpoints[0].Addresses = []string{"10.0.1.9"}
+	if err := c.Update(ctx, slice); err != nil {
+		t.Fatal(err)
+	}
+	assertRoute(false)
+}
+
+func TestExtAuthRouteWaitsForBothAutheliaMeshHops(t *testing.T) {
+	ctx := context.Background()
+	svc := &corev1.Service{
+		ObjectMeta: metav1.ObjectMeta{Namespace: "user-space-alice", Name: "edge-desktop"},
+		Spec:       corev1.ServiceSpec{Ports: []corev1.ServicePort{{Port: 80}}},
+	}
+	srr := &srrv1alpha1.SharedRouteRegistry{
+		ObjectMeta: metav1.ObjectMeta{Namespace: svc.Namespace, Name: "desktop", UID: "desktop-registry",
+			Annotations: map[string]string{gateway.AnnotationExtAuthUser: "alice"}},
+		Spec: srrv1alpha1.SharedRouteRegistrySpec{
+			RouteMode: srrv1alpha1.RouteModeGateway, EntranceClass: srrv1alpha1.EntranceClassApplication,
+			HostPatterns: []string{"desktop.alice.example.com"},
+			Upstream:     srrv1alpha1.UpstreamRef{ServiceName: svc.Name, Port: 80},
+		},
+	}
+	for _, namespace := range []string{"user-system-alice", "os-framework"} {
+		t.Run(namespace, func(t *testing.T) {
+			c := fake.NewClientBuilder().WithScheme(testScheme(t)).WithObjects(meshedServiceObjects(svc, srr)...).Build()
+			assertReconciled := func(ready bool) {
+				t.Helper()
+				result, err := ReconcileSharedRoute(ctx, c, GatewayRef{}, srr)
+				if err != nil {
+					t.Fatal(err)
+				}
+				route := &unstructured.Unstructured{}
+				route.SetGroupVersionKind(schema.GroupVersionKind{Group: "gateway.networking.k8s.io", Version: "v1", Kind: "HTTPRoute"})
+				err = c.Get(ctx, client.ObjectKeyFromObject(srr), route)
+				if ready && (result.HTTPRouteName != srr.Name || err != nil) {
+					t.Fatalf("route did not recover: %+v, %v", result, err)
+				}
+				if !ready && (result.Reason != ReasonAwaitingDataPlane || !apierrors.IsNotFound(err)) {
+					t.Fatalf("route did not fail closed: %+v, %v", result, err)
+				}
+			}
+			assertReconciled(true)
+			var pod corev1.Pod
+			if err := c.Get(ctx, client.ObjectKey{Namespace: namespace, Name: AutheliaBackendServiceName}, &pod); err != nil {
+				t.Fatal(err)
+			}
+			pod.Status.ContainerStatuses[0].Ready = false
+			if err := c.Status().Update(ctx, &pod); err != nil {
+				t.Fatal(err)
+			}
+			assertReconciled(false)
+			pod.Status.ContainerStatuses[0].Ready = true
+			if err := c.Status().Update(ctx, &pod); err != nil {
+				t.Fatal(err)
+			}
+			assertReconciled(true)
+		})
+	}
+}
+
+func TestL4AuthzUsesRegisteredAuthorityAndWithdrawsOnConflict(t *testing.T) {
+	ctx := context.Background()
+	svc := &corev1.Service{
+		ObjectMeta: metav1.ObjectMeta{Namespace: "portal-ns", Name: "web"},
+		Spec:       corev1.ServiceSpec{Ports: []corev1.ServicePort{{Port: 80}}},
+	}
+	srr := &srrv1alpha1.SharedRouteRegistry{
+		ObjectMeta: metav1.ObjectMeta{Namespace: svc.Namespace, Name: "web", UID: "portal-registry",
+			Annotations: map[string]string{gateway.AnnotationExtAuthUser: "alice"}},
+		Spec: srrv1alpha1.SharedRouteRegistrySpec{
+			RouteMode: srrv1alpha1.RouteModeGateway, EntranceClass: srrv1alpha1.EntranceClassApplication,
+			HostPatterns: []string{"console.example.net"}, Upstream: srrv1alpha1.UpstreamRef{ServiceName: svc.Name, Port: 80},
+		},
+	}
+	c := fake.NewClientBuilder().WithScheme(testScheme(t)).WithObjects(meshedServiceObjects(svc, srr)...).Build()
+	check := l4AuthzRoute(srr)
+	if _, err := ReconcileSharedRoute(ctx, c, GatewayRef{}, srr); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Get(ctx, client.ObjectKeyFromObject(check), check); err != nil {
+		t.Fatal(err)
+	}
+	hosts, _, err := unstructured.NestedStringSlice(check.Object, "spec", "hostnames")
+	if err != nil || !reflect.DeepEqual(hosts, []string{"console.example.net"}) || mustHTTPRouteSectionName(t, check) != l4AuthzSection {
+		t.Fatalf("authorization route is not isolated and host-bound: %v %v", hosts, err)
+	}
+	rules, _, _ := unstructured.NestedSlice(check.Object, "spec", "rules")
+	rule := rules[0].(map[string]any)
+	backend := rule["backendRefs"].([]any)[0].(map[string]any)
+	if backend["namespace"] != "user-system-alice" || backend["port"] != int64(9091) {
+		t.Fatalf("backend did not use the trusted entrance owner: %v", backend)
+	}
+	competing := srr.DeepCopy()
+	competing.ObjectMeta = metav1.ObjectMeta{Namespace: "other", Name: srr.Name, UID: "different-registry",
+		Annotations: map[string]string{gateway.AnnotationExtAuthUser: "bob"}}
+	if err := c.Create(ctx, competing); err != nil {
+		t.Fatal(err)
+	}
+	result, err := ReconcileSharedRoute(ctx, c, GatewayRef{}, srr)
+	if err != nil || result.Reason != ReasonAwaitingDataPlane {
+		t.Fatalf("authority conflict did not fail closed: %+v %v", result, err)
+	}
+	if err := c.Get(ctx, client.ObjectKeyFromObject(check), check); !apierrors.IsNotFound(err) {
+		t.Fatalf("conflicting authorization route is still present: %v", err)
+	}
+}
+
+func autheliaMeshServiceObjects(userNamespace string) []client.Object {
+	var objects []client.Object
+	for _, namespace := range []string{userNamespace, "os-framework"} {
+		service := &corev1.Service{
+			ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: AutheliaBackendServiceName},
+			Spec:       corev1.ServiceSpec{Ports: []corev1.ServicePort{{Port: AutheliaBackendPort, Protocol: corev1.ProtocolTCP}}},
+		}
+		objects = append(objects, meshedServiceObjects(service)...)
+	}
+	return objects
+}
+
+func meshedServiceObjects(svc *corev1.Service, extras ...client.Object) []client.Object {
+	if svc.UID == "" {
+		svc.UID = types.UID(svc.Name + "-service")
+	}
+	if len(svc.Spec.Selector) == 0 {
+		svc.Spec.Selector = map[string]string{"app": svc.Name}
+	}
+	pod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Namespace: svc.Namespace, Name: svc.Name, UID: types.UID(svc.Name + "-pod"),
+			Labels: svc.Spec.Selector, Annotations: map[string]string{mesh.LinkerdDefaultInboundPolicyAnnotation: mesh.InboundPolicyClusterAuthenticated},
+		},
+		Spec: corev1.PodSpec{
+			InitContainers: []corev1.Container{{Name: "linkerd-init"}},
+			Containers: []corev1.Container{{Name: mesh.LinkerdProxyContainer,
+				Env: []corev1.EnvVar{{Name: mesh.LinkerdProxyInboundPolicyEnv, Value: mesh.InboundPolicyClusterAuthenticated}}}},
+		},
+		Status: corev1.PodStatus{PodIP: "10.0.1.2", ContainerStatuses: []corev1.ContainerStatus{{Name: mesh.LinkerdProxyContainer, Ready: true}}},
+	}
+	var endpointPorts []discoveryv1.EndpointPort
+	for _, port := range svc.Spec.Ports {
+		endpointPorts = append(endpointPorts, discoveryv1.EndpointPort{Name: ptr.To(port.Name), Port: ptr.To(port.Port)})
+	}
+	slice := &discoveryv1.EndpointSlice{
+		ObjectMeta: metav1.ObjectMeta{Namespace: svc.Namespace, Name: svc.Name,
+			Labels:          map[string]string{discoveryv1.LabelServiceName: svc.Name},
+			OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(svc, corev1.SchemeGroupVersion.WithKind("Service"))}},
+		Ports: endpointPorts,
+		Endpoints: []discoveryv1.Endpoint{{
+			TargetRef: &corev1.ObjectReference{Kind: "Pod", Namespace: pod.Namespace, Name: pod.Name, UID: pod.UID},
+			Addresses: []string{pod.Status.PodIP}, Conditions: discoveryv1.EndpointConditions{Ready: ptr.To(true)},
+		}},
+	}
+	objects := append([]client.Object{svc, pod, slice}, extras...)
+	for _, extra := range extras {
+		if srr, ok := extra.(*srrv1alpha1.SharedRouteRegistry); ok && isApplicationSRR(srr) && srrAuthMode(srr) != gateway.AuthModeNone {
+			objects = append(objects, autheliaMeshServiceObjects(autheliaNSForSRR(srr))...)
+			break
+		}
+	}
+	return objects
 }

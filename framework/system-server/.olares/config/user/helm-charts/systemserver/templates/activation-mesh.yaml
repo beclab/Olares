@@ -1,0 +1,242 @@
+{{- $fullHTTPMesh := or (not (hasKey .Values "fullHTTPMesh")) .Values.fullHTTPMesh -}}
+{{- if $fullHTTPMesh -}}
+{{- $tenant := .Values.bfl.username -}}
+{{- $space := printf "user-space-%s" $tenant -}}
+{{- $system := printf "user-system-%s" $tenant -}}
+{{- if or (gt (len $tenant) 51) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $tenant)) (ne .Release.Namespace $space) -}}
+{{- fail "activation policies require the tenant launcher namespace" -}}
+{{- end -}}
+{{- $policy := default dict .Values.bfl.authProxyHTTPMesh -}}
+{{- if and (hasKey $policy "enforce") (not (kindIs "bool" $policy.enforce)) -}}
+{{- fail "authProxyHTTPMesh.enforce must be a boolean" -}}
+{{- end -}}
+{{- range $port := list 28080 9091 3000 }}
+---
+apiVersion: policy.linkerd.io/v1beta3
+kind: Server
+metadata:
+  name: systemserver-existing-{{ $port }}
+  namespace: {{ $system }}
+  {{- if and $policy.enforce (eq $port 9091) }}
+  labels:
+    traffic.olares.io/auth-proxy-http: strict
+  {{- end }}
+spec:
+  podSelector:
+    matchLabels:
+      app: systemserver
+  port: {{ $port }}
+  proxyProtocol: HTTP/1
+  accessPolicy: deny
+{{- end }}
+{{- /* Envoy Gateway v1.8.0 generates this account for the chart's os-gateway/app-gateway Gateway. */ -}}
+{{- $gateway := dict "name" "envoy-os-gateway-app-gateway-f5ccc039" "namespace" "os-gateway" -}}
+{{- $login := dict "name" "bfl-login" "namespace" $space -}}
+{{- $desktop := dict "name" "system-frontend" "namespace" $space -}}
+{{- $wizard := dict "name" "bfl-wizard" "namespace" $space -}}
+{{- $bfl := dict "name" "bytetrade-controller" "namespace" $space -}}
+{{- if and (not $policy.enforce) $policy.grants -}}
+{{- fail "Auth proxy grants require authProxyHTTPMesh.enforce" -}}
+{{- end -}}
+{{- /* The existing provider listener serves enrolled user apps through application-level RBAC. */ -}}
+{{- $rules := list
+    (dict "name" "activation-password" "port" 28080 "path" (printf "/api/reset/%s/password" $tenant) "type" "Exact" "method" "POST" "accounts" (list $bfl))
+    (dict "name" "activation-password-deny" "port" 28080 "path" "/api/reset")
+    (dict "name" "activation-provider" "port" 28080 "path" "/" "provider" true)
+    (dict "name" "activation-vault" "port" 3000 "path" "/server" "accounts" (list $wizard $desktop)) -}}
+{{- if $policy.enforce -}}
+{{- $callers := dict "gateway" $gateway "login" $login "desktop" $desktop "wizard" $wizard -}}
+{{- $seenMatches := dict -}}
+{{- range $grant := $policy.grants -}}
+{{- if not (has $grant.method (list "GET" "HEAD" "POST" "PUT" "PATCH" "DELETE" "OPTIONS")) -}}
+{{- fail "Auth proxy grant requires an explicit HTTP method" -}}
+{{- end -}}
+{{- if not (regexMatch "^/api(/[A-Za-z0-9_-]+)+$" (default "" $grant.path)) -}}
+{{- fail "Auth proxy grant requires an exact canonical /api path" -}}
+{{- end -}}
+{{- $match := printf "%s %s" $grant.method $grant.path -}}
+{{- if hasKey $seenMatches $match -}}
+{{- fail "duplicate Auth proxy method and path" -}}
+{{- end -}}
+{{- $_ := set $seenMatches $match true -}}
+{{- if or (not $grant.callers) (ne (len $grant.callers) (len (uniq $grant.callers))) -}}
+{{- fail "Auth proxy grant requires unique callers" -}}
+{{- end -}}
+{{- $accounts := list -}}
+{{- range $caller := $grant.callers -}}
+{{- if not (hasKey $callers $caller) -}}
+{{- fail "Auth proxy grant contains an unsupported caller" -}}
+{{- end -}}
+{{- $accounts = append $accounts (get $callers $caller) -}}
+{{- end -}}
+{{- $name := printf "auth-proxy-http-%s" (trunc 24 (sha256sum $match)) -}}
+{{- if eq $match "GET /api/verify" -}}
+{{- if not (deepEqual $grant.callers (list "gateway")) -}}
+{{- fail "canonical Auth proxy verification must use the gateway identity" -}}
+{{- end -}}
+{{- $name = "activation-login" -}}
+{{- end -}}
+{{- $rules = append $rules (dict "name" $name "port" 9091 "path" $grant.path "method" $grant.method "type" "Exact" "accounts" $accounts) -}}
+{{- end -}}
+{{- else -}}
+{{- $rules = append $rules (dict "name" "activation-login" "port" 9091 "path" "/api" "accounts" (list $gateway $login $desktop $wizard)) -}}
+{{- end -}}
+{{- range $rule := $rules }}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: {{ $rule.name }}
+  namespace: {{ $system }}
+spec:
+  parentRefs:
+    - group: policy.linkerd.io
+      kind: Server
+      name: systemserver-existing-{{ $rule.port }}
+  rules:
+    - matches:
+        - path:
+            type: {{ default "PathPrefix" $rule.type }}
+            value: {{ $rule.path | quote }}
+          {{- with $rule.method }}
+          method: {{ . }}
+          {{- end }}
+{{- if or $rule.accounts $rule.provider }}
+---
+apiVersion: policy.linkerd.io/v1alpha1
+kind: MeshTLSAuthentication
+metadata:
+  name: {{ $rule.name }}
+  namespace: {{ $system }}
+spec:
+  {{- if $rule.provider }}
+  identities: ["*.serviceaccount.identity.os-mesh.cluster.local"]
+  {{- else }}
+  identityRefs:
+    {{- range $sa := $rule.accounts }}
+    - kind: ServiceAccount
+      name: {{ $sa.name }}
+      namespace: {{ $sa.namespace }}
+    {{- end }}
+  {{- end }}
+---
+apiVersion: policy.linkerd.io/v1alpha1
+kind: AuthorizationPolicy
+metadata:
+  name: {{ $rule.name }}
+  namespace: {{ $system }}
+spec:
+  targetRef:
+    group: gateway.networking.k8s.io
+    kind: HTTPRoute
+    name: {{ $rule.name }}
+  requiredAuthenticationRefs:
+    - group: policy.linkerd.io
+      kind: MeshTLSAuthentication
+      name: {{ $rule.name }}
+{{- end }}
+{{- end }}
+
+{{- else -}}
+{{- if .Values.bfl.authProxyHTTPMesh -}}
+{{- fail "Auth proxy HTTP mesh enforcement requires fullHTTPMesh" -}}
+{{- end -}}
+{{- $prepareActivationMesh := or .Values.bfl.prepareAPIMesh (lookup "v1" "ConfigMap" "os-framework" "prepare-tenant-activation-mesh") -}}
+{{- $auditSharedPorts := .Values.bfl.auditSharedActivationMesh -}}
+{{- if and $auditSharedPorts (not $prepareActivationMesh) }}
+{{- fail "auditing shared activation ports requires tenant activation mesh preparation" }}
+{{- end }}
+{{- if $prepareActivationMesh }}
+{{- $tenant := .Values.bfl.username -}}
+{{- $space := printf "user-space-%s" $tenant -}}
+{{- $system := printf "user-system-%s" $tenant -}}
+{{- if or (gt (len $tenant) 51) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $tenant)) (ne .Release.Namespace $space) -}}
+{{- fail "activation policies require the tenant launcher namespace" -}}
+{{- end -}}
+{{- range $port := list 28080 9091 3000 }}
+---
+apiVersion: policy.linkerd.io/v1beta3
+kind: Server
+metadata:
+  name: systemserver-existing-{{ $port }}
+  namespace: {{ $system }}
+spec:
+  podSelector:
+    matchLabels:
+      app: systemserver
+{{- if eq $port 3000 }}
+      traffic.olares.io/tenant-vault-mtls: required
+{{- else }}
+      traffic.olares.io/tenant-activation-mtls: {{ ternary "audit" "required" (not (empty $auditSharedPorts)) }}
+{{- end }}
+  port: {{ $port }}
+  proxyProtocol: HTTP/1
+  accessPolicy: {{ ternary "audit" "deny" (and (ne $port 3000) (not (empty $auditSharedPorts))) }}
+{{- end }}
+{{- $login := dict "name" "bfl-login" "namespace" $space -}}
+{{- $desktop := dict "name" "system-frontend" "namespace" $space -}}
+{{- $wizard := dict "name" "bfl-wizard" "namespace" $space -}}
+{{- $bfl := dict "name" "bytetrade-controller" "namespace" $space -}}
+{{- range $rule := list
+    (dict "name" "activation-password" "port" 28080 "path" (printf "/api/reset/%s/password" $tenant) "type" "Exact" "method" "POST" "accounts" (list $bfl))
+    (dict "name" "activation-password-deny" "port" 28080 "path" "/api/reset")
+    (dict "name" "activation-bfl-app-list" "port" 28080 "path" (printf "/app-service/v1/user-apps/%s" $tenant) "type" "Exact" "method" "GET" "accounts" (list $bfl))
+    (dict "name" "activation-frontend-apps" "port" 28080 "path" "/bfl/backend/v1/myapps" "type" "Exact" "method" "POST" "accounts" (list $desktop))
+    (dict "name" "activation-login-state" "port" 9091 "paths" (list "/api/state" "/api/configuration") "type" "Exact" "method" "GET" "accounts" (list $login $desktop $wizard))
+    (dict "name" "activation-login-factors" "port" 9091 "paths" (list "/api/firstfactor" "/api/secondfactor/totp" "/api/logout") "type" "Exact" "method" "POST" "accounts" (list $login $desktop $wizard))
+    (dict "name" "activation-vault" "port" 3000 "paths" (list "/server" "/server/") "type" "Exact" "accounts" (list $wizard $desktop)) }}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: {{ $rule.name }}
+  namespace: {{ $system }}
+spec:
+  parentRefs:
+    - group: policy.linkerd.io
+      kind: Server
+      name: systemserver-existing-{{ $rule.port }}
+  rules:
+    - matches:
+        {{- range $path := ($rule.paths | default (list $rule.path)) }}
+        - path:
+            type: {{ default "PathPrefix" $rule.type }}
+            value: {{ $path | quote }}
+          {{- with $rule.method }}
+          method: {{ . }}
+          {{- end }}
+        {{- end }}
+{{- if $rule.accounts }}
+---
+apiVersion: policy.linkerd.io/v1alpha1
+kind: MeshTLSAuthentication
+metadata:
+  name: {{ $rule.name }}
+  namespace: {{ $system }}
+spec:
+  identityRefs:
+    {{- range $sa := $rule.accounts }}
+    - kind: ServiceAccount
+      name: {{ $sa.name }}
+      namespace: {{ $sa.namespace }}
+    {{- end }}
+---
+apiVersion: policy.linkerd.io/v1alpha1
+kind: AuthorizationPolicy
+metadata:
+  name: {{ $rule.name }}
+  namespace: {{ $system }}
+spec:
+  targetRef:
+    group: gateway.networking.k8s.io
+    kind: HTTPRoute
+    name: {{ $rule.name }}
+  requiredAuthenticationRefs:
+    - group: policy.linkerd.io
+      kind: MeshTLSAuthentication
+      name: {{ $rule.name }}
+{{- end }}
+{{- end }}
+{{- end }}
+
+{{- end }}
