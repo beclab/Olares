@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	appv1alpha1 "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
@@ -202,12 +203,11 @@ func isSharedRouter(app *appv1alpha1.Application) bool {
 }
 
 func routerViewerEligible(user *iamv1alpha2.User) bool {
-	role := user.Annotations["bytetrade.io/owner-role"]
-	return user.DeletionTimestamp.IsZero() && activeusers.IsActivated(user) && (role == "owner" || role == "admin")
+	return user.DeletionTimestamp.IsZero() && activeusers.IsActivated(user)
 }
 
 // Revoke routes independently of the availability of Router's Services or the
-// owner's route. Those failures must not defer an administrator's demotion.
+// owner's route. Those failures must not defer revocation after deactivation.
 func (r *SharedRouteProducerReconciler) revokeInactiveRouterViewers(ctx context.Context, app *appv1alpha1.Application,
 	users []iamv1alpha2.User) error {
 	eligible := make(map[string]bool, len(users))
@@ -273,6 +273,11 @@ func (r *SharedRouteProducerReconciler) reconcileRouterViewer(ctx context.Contex
 		svc, err := resolveApplicationEntranceService(ctx, r.Client, app, entrance.Host)
 		if err != nil {
 			return name, err
+		}
+		if !slices.ContainsFunc(svc.Spec.Ports, func(port corev1.ServicePort) bool {
+			return port.Port == 80 && (port.Protocol == "" || port.Protocol == corev1.ProtocolTCP)
+		}) {
+			return "", fmt.Errorf("Router Service %s/%s must expose TCP port 80", svc.Namespace, svc.Name)
 		}
 		spec, err := BuildSpecForEntrance(view, entrance, i, len(view.Spec.Entrances), svc, platformDomain,
 			srrv1alpha1.EntranceClassApplication)
