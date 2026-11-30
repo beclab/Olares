@@ -38,7 +38,7 @@ func TestPrepareAppServiceAPIValues(t *testing.T) {
 	wantAPI := map[string]any{"prepare": true, "activate": true, "marketLifecycle": true, "systemEnvWrites": true,
 		"marketLifecycleTenants": []string{"alice"}, "systemEnvWriterTenants": []string{"alice"},
 		"tenants": []string{"alice", "bob", "carol"}, "userProvisioners": []string{"alice", "carol"}}
-	wantMarket := map[string]any{"prepare": true, "activate": true, "tenants": []string{"alice", "bob", "carol"}}
+	wantMarket := map[string]any{"prepare": true, "activate": true, "tenants": []string{"alice"}}
 	if !reflect.DeepEqual(upgrade["appServiceAPIMesh"], wantAPI) ||
 		!reflect.DeepEqual(upgrade["marketBackendMTLS"], wantMarket) || upgrade["marketLinkerd"] != true {
 		t.Fatalf("upgrade drifted from the deployed security posture: %v", upgrade)

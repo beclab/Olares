@@ -8,7 +8,7 @@
 {{- fail "Market backend mesh policies belong in os-framework" -}}
 {{- end -}}
 {{- $tenants := default (list) $mesh.tenants -}}
-{{- if or (not $tenants) (ne (len $tenants) (len (uniq $tenants))) -}}
+{{- if ne (len $tenants) (len (uniq $tenants)) -}}
 {{- fail "Market backend mesh policies require a unique tenant inventory" -}}
 {{- end }}
 apiVersion: policy.linkerd.io/v1beta3

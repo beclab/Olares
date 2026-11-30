@@ -17,8 +17,19 @@
 {{- end -}}
 {{- end -}}
 {{- /* Enable only after the strict Market replicas are serving. The old replicas share market-sa. */ -}}
-{{- if and $mesh.marketLifecycle (or (not $marketMesh.activate) (not $marketMesh.prepare) (not .Values.marketLinkerd) (not (deepEqual (sortAlpha $mesh.tenants) (sortAlpha $marketMesh.tenants)))) -}}
-{{- fail "Market lifecycle routes require prepared Market mTLS and proxy injection for the same tenants" -}}
+{{- if $mesh.marketLifecycle -}}
+{{- if not (and $marketMesh.activate $marketMesh.prepare .Values.marketLinkerd) -}}
+{{- fail "Market lifecycle routes require prepared Market mTLS and proxy injection" -}}
+{{- end -}}
+{{- $writeTenants := $mesh.tenants -}}
+{{- if hasKey $mesh "marketLifecycleTenants" -}}
+{{- $writeTenants = default (list) $mesh.marketLifecycleTenants -}}
+{{- end -}}
+{{- range $tenant := $writeTenants -}}
+{{- if not (and (has $tenant $mesh.tenants) (has $tenant (default (list) $marketMesh.tenants))) -}}
+{{- fail "Market lifecycle write tenants must be enrolled in both policy sets" -}}
+{{- end -}}
+{{- end -}}
 {{- end -}}
 {{- $routes := list (dict "name" "market-image-info" "namespace" "os-framework" "account" "market-sa" "method" "POST" "path" "/app-service/v1/apps/image-info") -}}
 {{- range $name, $path := dict "market-status-user" "/user-info" "market-status-user-resource" "/user/resource" "market-status-cluster-resource" "/cluster/resource" "market-status-version" "/terminus/version" -}}

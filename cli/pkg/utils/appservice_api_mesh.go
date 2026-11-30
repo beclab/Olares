@@ -117,7 +117,18 @@ func prepareAppServiceAPIValues(values, previous map[string]any, tenants []AppSe
 	values["appServiceAPIMesh"] = next
 	if market, ok := previous["marketBackendMTLS"].(map[string]any); ok && market["prepare"] == true {
 		marketValues := maps.Clone(market)
-		marketValues["tenants"] = names
+		// Keep Helm's existing tenant ownership. The Market tenant
+		// controller backfills new users without overlapping those objects.
+		var staticTenants []string
+		if configuredTenants, ok := market["tenants"].([]any); ok {
+			for _, entry := range configuredTenants {
+				if name, ok := entry.(string); ok && roles[name] != "" {
+					staticTenants = append(staticTenants, name)
+				}
+			}
+		}
+		slices.Sort(staticTenants)
+		marketValues["tenants"] = slices.Compact(staticTenants)
 		values["marketBackendMTLS"] = marketValues
 		if previous["marketLinkerd"] == true {
 			values["marketLinkerd"] = true

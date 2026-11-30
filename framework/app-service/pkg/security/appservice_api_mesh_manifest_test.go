@@ -154,6 +154,17 @@ func TestAppServiceAPIMeshRolloutAndPortBoundaries(t *testing.T) {
 	if _, err := renderAppServiceMeshManifests(t, activeValues); err == nil {
 		t.Fatal("Market lifecycle routes accepted different ingress and API tenant inventories")
 	}
+	mesh := activeValues["appServiceAPIMesh"].(map[string]any)
+	mesh["marketLifecycleTenants"] = []string{"alice"}
+	scoped, err := renderAppServiceMeshManifests(t, activeValues)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if scoped["AuthorizationPolicy/market-lifecycle-alice"] == nil ||
+		scoped["AuthorizationPolicy/market-lifecycle-bob"] != nil {
+		t.Fatal("discovery of a read-only tenant changed the explicit Market write cohort")
+	}
+	delete(mesh, "marketLifecycleTenants")
 	activeValues["marketBackendMTLS"] = map[string]any{"prepare": true, "activate": true, "tenants": []string{"bob", "alice"}}
 	active, err := renderAppServiceMeshManifests(t, activeValues)
 	if err != nil {
@@ -368,7 +379,6 @@ func TestMarketMeshRequiresEnrollmentAndMatchingTenant(t *testing.T) {
 		missingReader,
 		values(false, true, true, "alice"),
 		values(true, true, false, "alice"),
-		values(true, false, true),
 		values(true, false, true, "alice", "alice"),
 		values(true, false, true, "*"),
 	} {
@@ -376,6 +386,15 @@ func TestMarketMeshRequiresEnrollmentAndMatchingTenant(t *testing.T) {
 			t.Fatalf("accepted incomplete or unsafe config %v", input)
 		}
 	}
+	dynamic, err := renderAppServiceMeshManifests(t, values(true, true, true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dynamic["Server/market-backend"] == nil || dynamic["NetworkPolicy/market-backend-mtls-ingress"] == nil ||
+		dynamic["HTTPRoute/market-provider-alice"] != nil || dynamic["AuthorizationPolicy/market-chart-read"] == nil {
+		t.Fatal("controller-only enrollment must preserve the strict listener and Chart reader")
+	}
+
 	var marketImage any
 	for _, activate := range []bool{false, true} {
 		resources, err := renderAppServiceMeshManifests(t, values(true, activate, true, "alice", "bob"))

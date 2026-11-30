@@ -21,6 +21,8 @@ const (
 	// Must match labels on NewAppGatewayMeshNP* so security-controller sweeps skip them.
 	AppGatewayMeshComponentValue  = "linkerd-mesh"
 	AccessTransportComponentValue = "access-transport"
+	MarketTenantComponentValue    = "market-tenant"
+	MarketTenantLabel             = "traffic.olares.io/market-tenant"
 )
 
 // IsRouteControlManagedNP reports whether np is owned by routecontrol and must
@@ -60,6 +62,10 @@ func IsAppServiceManagedExternalNP(np *netv1.NetworkPolicy) bool {
 		(np != nil && np.Namespace == "os-framework" && np.Name == "market-backend-mtls-ingress" &&
 			np.Labels[RouteControlManagedByLabel] == "Helm" &&
 			np.Labels[RouteControlComponentLabel] == "market-backend-mtls") ||
+		(np != nil && np.Namespace == "os-framework" &&
+			np.Labels[RouteControlManagedByLabel] == RouteControlManagedByValue &&
+			np.Labels[RouteControlComponentLabel] == MarketTenantComponentValue &&
+			np.Labels[MarketTenantLabel] != "" && np.Name == "market-backend-tenant-"+np.Labels[MarketTenantLabel]) ||
 		(np != nil && np.Labels[RouteControlManagedByLabel] == "access-policy" &&
 			np.Labels[RouteControlComponentLabel] == AccessTransportComponentValue &&
 			np.Labels["access.olares.io/policy"] != "" && strings.HasPrefix(np.Name, "grant-") &&

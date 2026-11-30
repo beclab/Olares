@@ -428,6 +428,11 @@ func main() {
 		os.Exit(1)
 	}
 
+	if err = (&controllers.MarketTenantReconciler{}).SetupWithManager(mgr); err != nil {
+		setupLog.Error(err, "Unable to create controller", "controller", "MarketTenant")
+		os.Exit(1)
+	}
+
 	if err = (&gateway.SharedRouteProducerReconciler{Client: mgr.GetClient()}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "Unable to create controller", "controller", "SharedRouteProducer")
 		os.Exit(1)
