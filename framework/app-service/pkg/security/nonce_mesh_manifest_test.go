@@ -101,7 +101,7 @@ func TestNonceMeshIdentityAndTenantBinding(t *testing.T) {
 					declared[port.(map[string]any)["containerPort"]] = true
 				}
 				if c["name"] == "system-server" {
-					if c["image"] != "beclab/system-server@sha256:b898ad3621187c2d57761f2b26987a6058e619b2e5b5c9c416ea3bcce185cc8d" {
+					if c["image"] != "beclab/system-server@sha256:6810c67889b9825f1199334df993bd575d242cfdbb1106566ae0669eb5c6118c" {
 						t.Fatalf("mesh enrollment needs the verified nonce receiver image, got %v", c["image"])
 					}
 					enrolled := false

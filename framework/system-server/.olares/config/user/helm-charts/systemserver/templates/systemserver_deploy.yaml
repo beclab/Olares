@@ -91,7 +91,7 @@ spec:
       priorityClassName: "system-cluster-critical"
       containers:
       - name: system-server
-        {{- $receiver := .Values.meshSystemServerImage | default "beclab/system-server@sha256:b898ad3621187c2d57761f2b26987a6058e619b2e5b5c9c416ea3bcce185cc8d" }}
+        {{- $receiver := .Values.meshSystemServerImage | default "beclab/system-server@sha256:6810c67889b9825f1199334df993bd575d242cfdbb1106566ae0669eb5c6118c" }}
         {{- if not (regexMatch "^[^[:space:]@]+@sha256:[0-9a-f]{64}$" $receiver) }}
         {{- fail "meshSystemServerImage must be pinned by sha256 digest" }}
         {{- end }}

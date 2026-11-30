@@ -3,5 +3,5 @@ target: prebuilt
 output:
   containers:
     - 
-      name: beclab/l4-bfl-proxy:1.12.9-2cc1e9dd0
+      name: beclab/l4-bfl-proxy:72bcd7a70
 # must have blank new line            

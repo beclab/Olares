@@ -293,7 +293,7 @@ spec:
 {{- if .Values.bfl.image }}
         image: {{ .Values.bfl.image | quote }}
 {{- else }}
-        image: beclab/bfl:v0.4.57
+        image: beclab/bfl:72bcd7a70
 {{- end }}
         imagePullPolicy: IfNotPresent
         securityContext:
@@ -677,7 +677,7 @@ spec:
 
       containers:
       - name: api
-        image: beclab/bfl:v0.4.57
+        image: beclab/bfl:72bcd7a70
         imagePullPolicy: IfNotPresent
         securityContext:
           runAsUser: 1000

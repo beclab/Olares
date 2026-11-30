@@ -11,4 +11,4 @@ output:
     - 
       name: cr.l5d.io/linkerd/controller:edge-26.9.1
     - 
-      name: beclab/linkerd-pki-guardian@sha256:50b18ca1c8ee703e157cf530be9aae48a35198974203aca54c69622af66bf556
+      name: beclab/linkerd-pki-guardian@sha256:0adc8f49dd5b7fccc03a7f0b511396a393909726f52063f05b3da5de292d1220
