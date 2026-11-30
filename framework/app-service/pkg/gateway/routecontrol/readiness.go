@@ -9,9 +9,11 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/labels"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/utils/ptr"
@@ -23,6 +25,8 @@ import (
 )
 
 const ReasonAwaitingDataPlane = "AwaitingDataPlane"
+
+const entryGatewayServiceAccount = "envoy-os-gateway-app-gateway-f5ccc039"
 
 var entryMeshService = srrv1alpha1.UpstreamRef{ServiceName: "app-gateway-l4-mtls", Port: 8443}
 
@@ -125,6 +129,14 @@ func gatewayListenerReady(gateway *unstructured.Unstructured, section string) bo
 // per-user Service selects the system-server proxy, which forwards to Authelia
 // in os-framework. Both legs must have enforced mesh endpoints.
 func httpRouteMeshDependenciesReady(ctx context.Context, c client.Client, backendNS string, srr *srrv1alpha1.SharedRouteRegistry) error {
+	var ns corev1.Namespace
+	err := c.Get(ctx, client.ObjectKey{Name: backendNS}, &ns)
+	if err != nil && !apierrors.IsNotFound(err) {
+		return err
+	}
+	if mesh.HTTPMeshNamespaceInboundPolicy(&ns) == "deny" && !needsL4Authz(srr) {
+		return fmt.Errorf("a default-deny application backend requires tenant authorization at Entry")
+	}
 	if err := meshedReadyEndpoints(ctx, c, backendNS, srr.Spec.Upstream); err != nil {
 		return err
 	}
@@ -345,6 +357,15 @@ func endpointInboundPolicyReady(ctx context.Context, c client.Client, pod *corev
 		}
 		return nil
 	}
+	if policy == "deny" && serviceName != AutheliaBackendServiceName {
+		var ns corev1.Namespace
+		if err := c.Get(ctx, client.ObjectKey{Name: pod.Namespace}, &ns); err != nil && !apierrors.IsNotFound(err) {
+			return err
+		}
+		if mesh.HTTPMeshNamespaceInboundPolicy(&ns) == "deny" {
+			return strictGatewayBackendReady(ctx, c, pod, targetPort)
+		}
+	}
 	if policy != "deny" || serviceName != AutheliaBackendServiceName || targetPort != AutheliaBackendPort {
 		return fmt.Errorf("unsupported inbound policy %q for target port %d", policy, targetPort)
 	}
@@ -396,6 +417,95 @@ func endpointInboundPolicyReady(ctx context.Context, c client.Client, pod *corev
 	return fmt.Errorf("Linkerd Server %s targets an undeclared TCP port %d", key, targetPort)
 }
 
+// strictGatewayBackendReady accepts only a declared grant for the Entry
+// gateway identity on the Server selecting this backend Pod and port.
+func strictGatewayBackendReady(ctx context.Context, c client.Client, pod *corev1.Pod, targetPort int32) error {
+	list := func(version, kind string) (*unstructured.UnstructuredList, error) {
+		objects := &unstructured.UnstructuredList{}
+		objects.SetGroupVersionKind(schema.GroupVersionKind{Group: "policy.linkerd.io", Version: version, Kind: kind + "List"})
+		return objects, c.List(ctx, objects, client.InNamespace(pod.Namespace))
+	}
+	servers, err := list("v1beta3", "Server")
+	if err != nil {
+		return err
+	}
+	var serverName string
+	for _, server := range servers.Items {
+		rawSelector, _, _ := unstructured.NestedMap(server.Object, "spec", "podSelector")
+		var podSelector metav1.LabelSelector
+		if rawSelector == nil || runtime.DefaultUnstructuredConverter.FromUnstructured(rawSelector, &podSelector) != nil {
+			continue
+		}
+		selector, err := metav1.LabelSelectorAsSelector(&podSelector)
+		if err != nil || !selector.Matches(labels.Set(pod.Labels)) || !serverSelectsPort(&server, pod, targetPort) {
+			continue
+		}
+		access, specified, err := unstructured.NestedString(server.Object, "spec", "accessPolicy")
+		if serverName != "" || err != nil || (specified && access != "deny") || !server.GetDeletionTimestamp().IsZero() {
+			return fmt.Errorf("backend port %d does not have a unique default-deny Linkerd Server", targetPort)
+		}
+		serverName = server.GetName()
+	}
+	if serverName == "" {
+		return fmt.Errorf("no default-deny Linkerd Server selects backend port %d", targetPort)
+	}
+	policies, err := list("v1alpha1", "AuthorizationPolicy")
+	if err != nil {
+		return err
+	}
+	target := map[string]any{"group": "policy.linkerd.io", "kind": "Server", "name": serverName}
+	for _, policy := range policies.Items {
+		ref, _, _ := unstructured.NestedMap(policy.Object, "spec", "targetRef")
+		if !reflect.DeepEqual(ref, target) || !policy.GetDeletionTimestamp().IsZero() {
+			continue
+		}
+		refs, _, _ := unstructured.NestedSlice(policy.Object, "spec", "requiredAuthenticationRefs")
+		if len(refs) != 1 {
+			continue
+		}
+		authRef, _ := refs[0].(map[string]any)
+		name, _ := authRef["name"].(string)
+		if name == "" || authRef["group"] != "policy.linkerd.io" || authRef["kind"] != "MeshTLSAuthentication" ||
+			(authRef["namespace"] != nil && authRef["namespace"] != pod.Namespace) {
+			continue
+		}
+		authn := &unstructured.Unstructured{}
+		authn.SetGroupVersionKind(schema.GroupVersionKind{Group: "policy.linkerd.io", Version: "v1alpha1", Kind: "MeshTLSAuthentication"})
+		if err := c.Get(ctx, client.ObjectKey{Namespace: pod.Namespace, Name: name}, authn); err != nil {
+			if client.IgnoreNotFound(err) != nil {
+				return err
+			}
+			continue
+		}
+		identities, _, _ := unstructured.NestedSlice(authn.Object, "spec", "identityRefs")
+		wildcards, _, _ := unstructured.NestedSlice(authn.Object, "spec", "identities")
+		if len(identities) == 1 && len(wildcards) == 0 && authn.GetDeletionTimestamp().IsZero() {
+			identity, _ := identities[0].(map[string]any)
+			if matchesAuthSA(identity, entryGatewayServiceAccount, defaultGatewayNS) {
+				return nil
+			}
+		}
+	}
+	return fmt.Errorf("backend port %d lacks an explicit Entry gateway mTLS grant", targetPort)
+}
+
+func serverSelectsPort(server *unstructured.Unstructured, pod *corev1.Pod, targetPort int32) bool {
+	port, _, _ := unstructured.NestedFieldNoCopy(server.Object, "spec", "port")
+	switch value := port.(type) {
+	case int64:
+		return value == int64(targetPort)
+	case string:
+		for _, container := range pod.Spec.Containers {
+			for _, port := range container.Ports {
+				if port.Name == value && port.ContainerPort == targetPort && (port.Protocol == "" || port.Protocol == corev1.ProtocolTCP) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
 // A strict listener is available only when its own Linkerd route was accepted
 // and the gateway's credential is attached to that route.
 func strictAuthProxyPolicyReady(ctx context.Context, c client.Client, server client.ObjectKey, exact bool) error {
@@ -410,11 +520,11 @@ func strictAuthProxyPolicyReady(ctx context.Context, c client.Client, server cli
 	}
 	space := "user-space-" + strings.TrimPrefix(server.Namespace, "user-system-")
 	expected := map[string]string{
-		"envoy-os-gateway-app-gateway-f5ccc039": "os-gateway",
-		"bfl-login":                             space, "system-frontend": space, "bfl-wizard": space,
+		entryGatewayServiceAccount: defaultGatewayNS,
+		"bfl-login":                space, "system-frontend": space, "bfl-wizard": space,
 	}
 	if exact {
-		expected = map[string]string{"envoy-os-gateway-app-gateway-f5ccc039": "os-gateway"}
+		expected = map[string]string{entryGatewayServiceAccount: defaultGatewayNS}
 	}
 	if len(identities) != len(expected) {
 		return fmt.Errorf("tenant Auth route has unexpected mTLS identities on Server %s", server)

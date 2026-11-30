@@ -236,23 +236,37 @@ func ProxyHasInboundPolicy(pod *corev1.Pod, policy string) bool {
 // ConfigurePodHTTPMesh applies the mesh posture before any sandbox admission
 // return, including pods that do not need a legacy application sidecar.
 func ConfigurePodHTTPMesh(pod *corev1.Pod, namespace string, wave int, opaquePorts string, eligible, injectMeshIn bool) (bool, error) {
+	return ConfigurePodHTTPMeshWithInbound(pod, namespace, wave, opaquePorts, eligible, injectMeshIn, "")
+}
+
+// ConfigurePodHTTPMeshWithInbound applies a policy selected by platform-owned enrollment.
+func ConfigurePodHTTPMeshWithInbound(pod *corev1.Pod, namespace string, wave int, opaquePorts string, eligible, injectMeshIn bool, inbound string) (bool, error) {
 	// An explicitly enrolled system workload must retain the required posture
 	// even while other workloads are still in a permissive rollout wave.
 	if pod.Annotations[LinkerdServerTLSModeAnnotation] == MTLSModeRequired && wave < 4 {
 		wave = 4
 	}
-	if !eligible || !ShouldInjectHTTPMesh(injectMeshIn, namespace, wave, pod) {
+	if inbound != "" {
+		wave = max(wave, 4)
+	} else if !eligible || !ShouldInjectHTTPMesh(injectMeshIn, namespace, wave, pod) {
 		return false, nil
 	}
 	if err := CheckHTTPMeshInterception(pod); err != nil {
 		return false, err
 	}
+	if inbound == "" && pod.Annotations[LinkerdServerTLSModeAnnotation] == MTLSModeRequired &&
+		pod.Annotations[LinkerdDefaultInboundPolicyAnnotation] == "deny" {
+		inbound = "deny"
+	}
 	AnnotatePodForHTTPMesh(pod, true, wave, opaquePorts)
+	if inbound != "" {
+		pod.Annotations[LinkerdDefaultInboundPolicyAnnotation] = inbound
+	}
 	// The injector may have run first when the Pod or namespace was already opted in.
 	if proxy := LinkerdProxy(pod); proxy != nil {
 		for i := range proxy.Env {
 			if proxy.Env[i].Name == LinkerdProxyInboundPolicyEnv {
-				proxy.Env[i].Value = DesiredInboundPolicy(wave)
+				proxy.Env[i].Value = pod.Annotations[LinkerdDefaultInboundPolicyAnnotation]
 				proxy.Env[i].ValueFrom = nil
 			}
 		}

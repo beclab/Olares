@@ -28,12 +28,18 @@ var EgressReadinessConfig = client.ObjectKey{Namespace: "os-framework", Name: "o
 type egressReadiness struct {
 	// HTTPMeshConvergence is a separate attestation that the installed CNI
 	// enforces the proxy-port-only policy on both Service and Pod paths.
-	HTTPMeshConvergence bool                  `json:"httpMeshConvergence,omitempty"`
-	NamespaceUID        types.UID             `json:"namespaceUID"`
-	Pods                map[string]types.UID  `json:"pods"`
-	NativePods          []string              `json:"nativePods"`
-	Authorizations      []egressAuthorization `json:"authorizations"`
-	Dependencies        []string              `json:"dependencies"`
+	HTTPMeshConvergence bool                                `json:"httpMeshConvergence,omitempty"`
+	LegacyHTTPPolicies  map[string]legacyHTTPPolicyRevision `json:"legacyHTTPPolicies,omitempty"`
+	NamespaceUID        types.UID                           `json:"namespaceUID"`
+	Pods                map[string]types.UID                `json:"pods"`
+	NativePods          []string                            `json:"nativePods"`
+	Authorizations      []egressAuthorization               `json:"authorizations"`
+	Dependencies        []string                            `json:"dependencies"`
+}
+
+type legacyHTTPPolicyRevision struct {
+	UID             types.UID `json:"uid"`
+	ResourceVersion string    `json:"resourceVersion"`
 }
 
 type egressAuthorization struct {
@@ -61,12 +67,17 @@ func checkEgressReadiness(ctx context.Context, r client.Reader, ns *corev1.Names
 	if err := json.Unmarshal([]byte(record.Data[ns.Name]), &plan); err != nil {
 		return fmt.Errorf("invalid or missing egress readiness for %s: %w", ns.Name, err)
 	}
+	return validateEgressReadiness(ctx, r, ns, plan, convergence)
+}
+
+func validateEgressReadiness(ctx context.Context, r client.Reader, ns *corev1.Namespace, plan egressReadiness, convergence bool) error {
 	if ns.UID == "" || plan.NamespaceUID != ns.UID || len(plan.Pods) == 0 {
 		return fmt.Errorf("egress readiness does not identify the current namespace and workloads")
 	}
 	if convergence && (!plan.HTTPMeshConvergence || len(plan.NativePods) != 0) {
 		return fmt.Errorf("HTTP mesh convergence requires a dedicated CNI attestation and no native workloads")
 	}
+	strictInbound := convergence && httpMeshRequiresDefaultDeny(ns)
 	if err := checkEgressRollouts(ctx, r, ns.Name); err != nil {
 		return err
 	}
@@ -93,9 +104,26 @@ func checkEgressReadiness(ctx context.Context, r client.Reader, ns *corev1.Names
 			continue
 		}
 		inbound := pod.Annotations[LinkerdDefaultInboundPolicyAnnotation]
-		if convergence && (inbound != "deny" || pod.Labels["linkerd.io/control-plane-ns"] != LinkerdNamespace ||
+		if convergence && (pod.Labels["linkerd.io/control-plane-ns"] != LinkerdNamespace ||
 			pod.Annotations[LinkerdServerTLSModeAnnotation] != MTLSModeRequired) {
-			return fmt.Errorf("Pod %s is not enrolled with default-deny HTTP mesh", pod.Name)
+			return fmt.Errorf("Pod %s is not enrolled in the required HTTP mesh", pod.Name)
+		}
+		if convergence {
+			proxy := LinkerdProxy(pod)
+			if proxy == nil || proxy.RestartPolicy == nil || *proxy.RestartPolicy != corev1.ContainerRestartPolicyAlways {
+				return fmt.Errorf("Pod %s must use the native Linkerd proxy", pod.Name)
+			}
+			if slices.ContainsFunc(pod.Spec.InitContainers, func(c corev1.Container) bool {
+				return c.Name == "nested-iface-bypass-iptables" || c.Name == "macvlan-bypass-iptables"
+			}) {
+				return fmt.Errorf("Pod %s uses a nested or secondary network outside dedicated mesh convergence", pod.Name)
+			}
+			if !strictInbound && inbound != InboundPolicyClusterAuthenticated {
+				return fmt.Errorf("shared Pod %s must use cluster-authenticated HTTP mesh", pod.Name)
+			}
+		}
+		if strictInbound && inbound != "deny" {
+			return fmt.Errorf("Pod %s in a strict namespace must use default-deny HTTP mesh", pod.Name)
 		}
 		if (inbound != InboundPolicyClusterAuthenticated && inbound != "deny") ||
 			CheckHTTPMeshInterception(pod) != nil || !HasHTTPMeshInit(pod) ||
@@ -104,7 +132,7 @@ func checkEgressReadiness(ctx context.Context, r client.Reader, ns *corev1.Names
 		}
 		meshCount++
 	}
-	if len(active) != len(plan.Pods) || (meshCount > 0 && len(plan.Authorizations) == 0) {
+	if len(active) != len(plan.Pods) || (!convergence && meshCount > 0 && len(plan.Authorizations) == 0) {
 		return fmt.Errorf("egress readiness lacks current workload or authorization evidence")
 	}
 	for _, pod := range active {
@@ -136,9 +164,11 @@ func checkEgressReadiness(ctx context.Context, r client.Reader, ns *corev1.Names
 			return fmt.Errorf("read HTTP mesh convergence Servers: %w", err)
 		}
 		for _, server := range servers.Items {
-			access, _, _ := unstructured.NestedString(server.Object, "spec", "accessPolicy")
-			if access != "deny" || !server.GetDeletionTimestamp().IsZero() {
-				return fmt.Errorf("Server %s does not enforce default-deny HTTP mesh", server.GetName())
+			access, specified, err := unstructured.NestedString(server.Object, "spec", "accessPolicy")
+			// An omitted accessPolicy on a Linkerd Server defaults to deny.
+			if err != nil || !server.GetDeletionTimestamp().IsZero() || (specified && access != "deny" &&
+				(strictInbound || access != InboundPolicyClusterAuthenticated)) {
+				return fmt.Errorf("Server %s has an inbound policy incompatible with HTTP mesh enrollment", server.GetName())
 			}
 		}
 	}

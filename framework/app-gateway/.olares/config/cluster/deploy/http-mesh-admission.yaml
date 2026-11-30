@@ -14,6 +14,9 @@ spec:
   matchConditions:
     - name: enrolled-http-pod
       expression: >-
+        (namespaceObject != null && has(namespaceObject.metadata.labels) &&
+         ['traffic.olares.io/http-mesh-convergence', 'traffic.olares.io/http-mesh-default-deny'].exists(
+           key, key in namespaceObject.metadata.labels && namespaceObject.metadata.labels[key] == 'required')) ||
         (request.namespace.startsWith('user-system-') &&
          ((has(object.spec.serviceAccountName) && object.spec.serviceAccountName == 'bytetrade-sys-ops') ||
           (has(object.metadata.labels) && 'app' in object.metadata.labels && object.metadata.labels['app'] == 'systemserver'))) ||
@@ -37,6 +40,19 @@ spec:
            (oldObject != null && has(oldObject.metadata.labels) && 'traffic.olares.io/auth-backend-http' in oldObject.metadata.labels &&
             oldObject.metadata.labels['traffic.olares.io/auth-backend-http'] == 'strict')))
   variables:
+    - name: meshRequiredNamespace
+      expression: >-
+        namespaceObject != null && has(namespaceObject.metadata.labels) &&
+        ['traffic.olares.io/http-mesh-convergence', 'traffic.olares.io/http-mesh-default-deny'].exists(
+          key, key in namespaceObject.metadata.labels && namespaceObject.metadata.labels[key] == 'required')
+    - name: strictNamespace
+      expression: >-
+        namespaceObject != null && has(namespaceObject.metadata.labels) &&
+        (('traffic.olares.io/http-mesh-default-deny' in namespaceObject.metadata.labels &&
+          namespaceObject.metadata.labels['traffic.olares.io/http-mesh-default-deny'] == 'required') ||
+         ('traffic.olares.io/http-mesh-convergence' in namespaceObject.metadata.labels &&
+          namespaceObject.metadata.labels['traffic.olares.io/http-mesh-convergence'] == 'required' &&
+          (!('app.bytetrade.io/app-shared' in namespaceObject.metadata.labels) || namespaceObject.metadata.labels['app.bytetrade.io/app-shared'] != 'true')))
     - name: bflAPI
       expression: >-
         has(object.metadata.labels) && 'traffic.olares.io/bfl-api-mtls' in object.metadata.labels &&
@@ -65,8 +81,16 @@ spec:
          (oldObject != null && has(oldObject.metadata.labels) && 'traffic.olares.io/auth-backend-http' in oldObject.metadata.labels &&
           oldObject.metadata.labels['traffic.olares.io/auth-backend-http'] == 'strict'))
     - name: inboundPolicy
-      expression: "variables.internalGateway || variables.bflAPI || variables.systemServer || variables.strictAuthBackend ? 'deny' : 'cluster-authenticated'"
+      expression: "variables.strictNamespace || variables.internalGateway || variables.bflAPI || variables.systemServer || variables.strictAuthBackend ? 'deny' : 'cluster-authenticated'"
   validations:
+    - expression: >-
+        !variables.meshRequiredNamespace ||
+        (variables.nativeProxy && has(object.metadata.labels) &&
+         'linkerd.io/control-plane-ns' in object.metadata.labels && object.metadata.labels['linkerd.io/control-plane-ns'] == 'os-mesh' &&
+         has(object.metadata.annotations) &&
+         'traffic.olares.io/mtls-mode' in object.metadata.annotations &&
+         object.metadata.annotations['traffic.olares.io/mtls-mode'] == 'Required')
+      message: Converged HTTP namespaces require the native Linkerd proxy and mesh enrollment on all Pods.
     - expression: >-
         !variables.systemServer ||
         (has(object.metadata.labels) && 'app' in object.metadata.labels && object.metadata.labels['app'] == 'systemserver' &&
@@ -112,6 +136,10 @@ spec:
           a, !(a in object.metadata.annotations) || object.metadata.annotations[a] == '')
       message: Enrolled HTTP Pods may not bypass Linkerd interception.
     - expression: >-
+        !variables.meshRequiredNamespace || !has(object.spec.initContainers) ||
+        object.spec.initContainers.all(c, !(c.name in ['nested-iface-bypass-iptables', 'macvlan-bypass-iptables']))
+      message: Dedicated HTTP mesh namespaces do not support nested or secondary network exceptions.
+    - expression: >-
         has(object.spec.initContainers) &&
         object.spec.initContainers.exists(c, c.name == 'linkerd-init') &&
         (
@@ -134,6 +162,45 @@ metadata:
   name: olares-http-mesh-pods
 spec:
   policyName: olares-http-mesh-pods
+  validationActions: [Deny, Audit]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: olares-http-mesh-namespace-servers
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["policy.linkerd.io"]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["servers"]
+        scope: Namespaced
+  matchConditions:
+    - name: enrolled-http-namespace
+      expression: >-
+        namespaceObject != null && has(namespaceObject.metadata.labels) &&
+        ['traffic.olares.io/http-mesh-convergence', 'traffic.olares.io/http-mesh-default-deny'].exists(
+          key, key in namespaceObject.metadata.labels && namespaceObject.metadata.labels[key] == 'required')
+  variables:
+    - name: strictNamespace
+      expression: >-
+        ('traffic.olares.io/http-mesh-default-deny' in namespaceObject.metadata.labels &&
+         namespaceObject.metadata.labels['traffic.olares.io/http-mesh-default-deny'] == 'required') ||
+        (!('app.bytetrade.io/app-shared' in namespaceObject.metadata.labels) || namespaceObject.metadata.labels['app.bytetrade.io/app-shared'] != 'true')
+  validations:
+    - expression: >-
+        !has(object.spec.accessPolicy) || object.spec.accessPolicy == 'deny' ||
+        (!variables.strictNamespace && object.spec.accessPolicy == 'cluster-authenticated')
+      message: Linkerd Servers must preserve the namespace HTTP mesh authorization posture.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: olares-http-mesh-namespace-servers
+spec:
+  policyName: olares-http-mesh-namespace-servers
   validationActions: [Deny, Audit]
 ---
 apiVersion: admissionregistration.k8s.io/v1

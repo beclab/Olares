@@ -172,7 +172,7 @@ func TestHTTPMeshAdmissionIsBoundAndFailClosed(t *testing.T) {
 			t.Fatalf("unexpected resource %v", doc["kind"])
 		}
 	}
-	want := map[string]bool{"olares-http-mesh-pods": true, "olares-entry-mtls-client-validation": true, "olares-l4-authz-route-writer": true}
+	want := map[string]bool{"olares-http-mesh-pods": true, "olares-http-mesh-namespace-servers": true, "olares-entry-mtls-client-validation": true, "olares-l4-authz-route-writer": true}
 	if !reflect.DeepEqual(policies, want) || !reflect.DeepEqual(bindings, want) {
 		t.Fatalf("missing admission policies or bindings: %v %v", policies, bindings)
 	}
@@ -213,29 +213,114 @@ func TestBFLStrictEnrollmentRequiresDenyFallback(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
-		name                                                     string
-		bflAPI, internalGateway, systemServer, strictAuthBackend bool
-		want                                                     string
+		name                                                                      string
+		bflAPI, internalGateway, systemServer, strictAuthBackend, strictNamespace bool
+		want                                                                      string
 	}{
-		{"ordinary workload", false, false, false, false, "cluster-authenticated"},
-		{"BFL API", true, false, false, false, "deny"},
-		{"internal gateway", false, true, false, false, "deny"},
-		{"system-server", false, false, true, false, "deny"},
-		{"BFL API and internal gateway", true, true, false, false, "deny"},
-		{"BFL API and system-server", true, false, true, false, "deny"},
-		{"internal gateway and system-server", false, true, true, false, "deny"},
-		{"all protected workloads", true, true, true, false, "deny"},
-		{"strict Auth backend", false, false, false, true, "deny"},
+		{"ordinary workload", false, false, false, false, false, "cluster-authenticated"},
+		{"BFL API", true, false, false, false, false, "deny"},
+		{"internal gateway", false, true, false, false, false, "deny"},
+		{"system-server", false, false, true, false, false, "deny"},
+		{"BFL API and internal gateway", true, true, false, false, false, "deny"},
+		{"BFL API and system-server", true, false, true, false, false, "deny"},
+		{"internal gateway and system-server", false, true, true, false, false, "deny"},
+		{"all protected workloads", true, true, true, false, false, "deny"},
+		{"strict Auth backend", false, false, false, true, false, "deny"},
+		{"dedicated system namespace", false, false, false, false, true, "deny"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			value, _, err := program.Eval(map[string]any{"variables": map[string]any{
 				"bflAPI": tc.bflAPI, "internalGateway": tc.internalGateway, "systemServer": tc.systemServer, "strictAuthBackend": tc.strictAuthBackend,
+				"strictNamespace": tc.strictNamespace,
 			}})
 			if err != nil {
 				t.Fatal(err)
 			}
 			if value.Value() != tc.want {
 				t.Fatalf("inbound policy = %v, want %s", value.Value(), tc.want)
+			}
+		})
+	}
+}
+
+func TestNamespaceHTTPMeshServerAdmission(t *testing.T) {
+	resources := readMeshManifest(t, "http-mesh-admission.yaml")
+	policy := resources["ValidatingAdmissionPolicy/olares-http-mesh-namespace-servers"]
+	pods := resources["ValidatingAdmissionPolicy/olares-http-mesh-pods"]
+	env, err := cel.NewEnv(cel.Variable("namespaceObject", cel.DynType),
+		cel.Variable("object", cel.DynType), cel.Variable("variables", cel.DynType))
+	if err != nil {
+		t.Fatal(err)
+	}
+	compile := func(expr any) cel.Program {
+		t.Helper()
+		ast, issues := env.Compile(expr.(string))
+		if issues.Err() != nil {
+			t.Fatal(issues.Err())
+		}
+		program, err := env.Program(ast)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return program
+	}
+	eval := func(t *testing.T, program cel.Program, activation map[string]any) bool {
+		t.Helper()
+		result, _, err := program.Eval(activation)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result.Value().(bool)
+	}
+	entry := func(resource map[string]any, field string, index int) any {
+		return meshField(t, meshField(t, resource, "spec", field).([]any)[index], "expression")
+	}
+	match := compile(entry(policy, "matchConditions", 0))
+	serverStrict := compile(entry(policy, "variables", 0))
+	serverPolicy := compile(entry(policy, "validations", 0))
+	meshRequired := compile(entry(pods, "variables", 0))
+	podStrict := compile(entry(pods, "variables", 1))
+
+	const convergence = "traffic.olares.io/http-mesh-convergence"
+	const deny = "traffic.olares.io/http-mesh-default-deny"
+	const shared = "app.bytetrade.io/app-shared"
+	for _, tc := range []struct {
+		name   string
+		labels map[string]string
+		mesh   bool
+		strict bool
+	}{
+		{"platform exception", map[string]string{}, false, false},
+		{"shared", map[string]string{convergence: "required", shared: "true"}, true, false},
+		{"private", map[string]string{convergence: "required"}, true, true},
+		{"shared with explicit deny", map[string]string{shared: "true", deny: "required"}, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			activation := map[string]any{"namespaceObject": map[string]any{
+				"metadata": map[string]any{"labels": tc.labels},
+			}}
+			if eval(t, match, activation) != tc.mesh || eval(t, meshRequired, activation) != tc.mesh ||
+				eval(t, podStrict, activation) != tc.strict {
+				t.Fatal("namespace enrollment differs from the expected transport and authorization")
+			}
+			if !tc.mesh {
+				return
+			}
+			strict := eval(t, serverStrict, activation)
+			if strict != tc.strict {
+				t.Fatal("Server and Pod authorization defaults differ")
+			}
+			activation["variables"] = map[string]any{"strictNamespace": strict}
+			for _, access := range []string{"", "deny", "cluster-authenticated", "all-unauthenticated"} {
+				spec := map[string]any{}
+				if access != "" {
+					spec["accessPolicy"] = access
+				}
+				activation["object"] = map[string]any{"spec": spec}
+				want := access == "" || access == "deny" || (access == "cluster-authenticated" && !strict)
+				if eval(t, serverPolicy, activation) != want {
+					t.Errorf("wrong admission for accessPolicy %q, want %v", access, want)
+				}
 			}
 		})
 	}

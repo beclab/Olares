@@ -4,6 +4,7 @@ import (
 	"context"
 	"slices"
 	"strings"
+	"testing"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/gateway"
 	srrv1alpha1 "github.com/beclab/Olares/framework/app-service/pkg/gateway/v1alpha1"
@@ -12,16 +13,75 @@ import (
 	discoveryv1 "k8s.io/api/discovery/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
-	"testing"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
+
+func TestPrivateBackendGatewayGrant(t *testing.T) {
+	ctx := t.Context()
+	const namespace = "app-alice"
+	ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: namespace, Labels: map[string]string{mesh.HTTPMeshConvergenceLabel: "required"}}}
+	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Labels: map[string]string{"app": "backend"},
+		Annotations: map[string]string{mesh.LinkerdDefaultInboundPolicyAnnotation: "deny"}},
+		Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: mesh.LinkerdProxyContainer, Env: []corev1.EnvVar{
+			{Name: mesh.LinkerdProxyInboundPolicyEnv, Value: "deny"},
+		}}}}}
+	resource := func(kind, version, name string, spec map[string]any) *unstructured.Unstructured {
+		return &unstructured.Unstructured{Object: map[string]any{
+			"apiVersion": "policy.linkerd.io/" + version, "kind": kind,
+			"metadata": map[string]any{"namespace": namespace, "name": name}, "spec": spec,
+		}}
+	}
+	for _, tc := range []struct {
+		name, account, fallback string
+		port                    int32
+		want                    bool
+	}{
+		{"exact gateway grant", entryGatewayServiceAccount, "deny", 8080, true},
+		{"missing grant", "", "deny", 8080, false},
+		{"ordinary App identity", "ordinary-app", "deny", 8080, false},
+		{"wrong target port", entryGatewayServiceAccount, "deny", 9090, false},
+		{"cluster-wide fallback", entryGatewayServiceAccount, "cluster-authenticated", 8080, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := resource("Server", "v1beta3", "backend", map[string]any{
+				"podSelector": map[string]any{"matchLabels": map[string]any{"app": "backend"}},
+				"port":        int64(8080), "accessPolicy": tc.fallback,
+			})
+			objs := []client.Object{ns, server}
+			if tc.account != "" {
+				objs = append(objs, resource("AuthorizationPolicy", "v1alpha1", "entry", map[string]any{
+					"targetRef":                  map[string]any{"group": "policy.linkerd.io", "kind": "Server", "name": "backend"},
+					"requiredAuthenticationRefs": []any{map[string]any{"group": "policy.linkerd.io", "kind": "MeshTLSAuthentication", "name": "entry"}},
+				}), resource("MeshTLSAuthentication", "v1alpha1", "entry", map[string]any{
+					"identityRefs": []any{map[string]any{"kind": "ServiceAccount", "namespace": defaultGatewayNS, "name": tc.account}},
+				}))
+			}
+			scheme := runtime.NewScheme()
+			if err := corev1.AddToScheme(scheme); err != nil {
+				t.Fatal(err)
+			}
+			for kind, version := range map[string]string{"Server": "v1beta3", "AuthorizationPolicy": "v1alpha1"} {
+				scheme.AddKnownTypeWithName(schema.GroupVersionKind{Group: "policy.linkerd.io", Version: version, Kind: kind + "List"}, &unstructured.UnstructuredList{})
+			}
+			c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(objs...).Build()
+			if err := endpointInboundPolicyReady(ctx, c, pod, "backend", tc.port, ""); (err == nil) != tc.want {
+				t.Fatalf("gateway policy readiness = %v, want allowed=%v", err, tc.want)
+			}
+			unprotected := &srrv1alpha1.SharedRouteRegistry{}
+			if err := httpRouteMeshDependenciesReady(ctx, c, namespace, unprotected); err == nil || !strings.Contains(err.Error(), "tenant authorization at Entry") {
+				t.Fatalf("gateway route without tenant authorization was not rejected: %v", err)
+			}
+		})
+	}
+}
 
 func TestEntryRouteReadinessRequiresCurrentEntryListenerStatus(t *testing.T) {
 	cond := func(kind string, generation int64) map[string]any {

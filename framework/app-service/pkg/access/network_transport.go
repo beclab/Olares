@@ -130,12 +130,20 @@ func (b boundPolicy) reconcileTransport(ctx context.Context, c client.Client, wi
 			}
 		}
 		for _, policy := range []*netv1.NetworkPolicy{&in, &out} {
+			remove := withdraw
+			if !remove && policy == &in {
+				var err error
+				remove, err = mesh.HTTPMeshTransportConverged(ctx, c, policy.Namespace)
+				if err != nil {
+					return err
+				}
+			}
 			obj, err := runtime.DefaultUnstructuredConverter.ToUnstructured(policy)
 			if err != nil {
 				return err
 			}
 			u := &unstructured.Unstructured{Object: obj}
-			objects = append(objects, DesiredObject{GVK: u.GroupVersionKind(), Name: policy.Name, Namespace: policy.Namespace, Object: u, Delete: withdraw})
+			objects = append(objects, DesiredObject{GVK: u.GroupVersionKind(), Name: policy.Name, Namespace: policy.Namespace, Object: u, Delete: remove})
 		}
 	}
 	return applyProjections(ctx, c, objects)

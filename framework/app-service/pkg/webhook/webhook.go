@@ -325,9 +325,20 @@ func (wh *Webhook) IsSystemHTTPBackend(ctx context.Context, pod *corev1.Pod, nam
 	return false, nil
 }
 
-func ConfigurePodHTTPMesh(pod *corev1.Pod, namespace string, eligible, injectMeshIn bool) (bool, error) {
-	return mesh.ConfigurePodHTTPMesh(pod, namespace, uniauth.EffectiveHTTPMeshWave(),
-		os.Getenv("OLARES_LINKERD_OPAQUE_PORTS"), eligible, injectMeshIn)
+func (wh *Webhook) ConfigurePodHTTPMesh(ctx context.Context, pod *corev1.Pod, namespace string, eligible, injectMeshIn bool) (bool, error) {
+	ns, err := wh.kubeClient.CoreV1().Namespaces().Get(ctx, namespace, metav1.GetOptions{})
+	if err != nil {
+		return false, err
+	}
+	inbound := mesh.HTTPMeshNamespaceInboundPolicy(ns)
+	if inbound != "" {
+		if pod.Annotations == nil {
+			pod.Annotations = make(map[string]string)
+		}
+		pod.Annotations["config.linkerd.io/proxy-enable-native-sidecar"] = "true"
+	}
+	return mesh.ConfigurePodHTTPMeshWithInbound(pod, namespace, uniauth.EffectiveHTTPMeshWave(),
+		os.Getenv("OLARES_LINKERD_OPAQUE_PORTS"), eligible, injectMeshIn, inbound)
 }
 
 // PatchMeshOnly emits mesh and probe changes for pods without other sidecar work.

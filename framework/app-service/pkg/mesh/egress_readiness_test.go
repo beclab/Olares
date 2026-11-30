@@ -8,6 +8,9 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
+	netv1 "k8s.io/api/networking/v1"
+	apiequality "k8s.io/apimachinery/pkg/api/equality"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -18,6 +21,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
+	"github.com/beclab/Olares/framework/app-service/pkg/constants"
 	gatewayv1alpha1 "github.com/beclab/Olares/framework/app-service/pkg/gateway/v1alpha1"
 	"github.com/beclab/Olares/framework/app-service/pkg/security"
 )
@@ -29,18 +33,41 @@ func TestCheckEgressReadiness(t *testing.T) {
 		want         string
 		convergence  bool
 		serverPolicy string
+		strict       bool
+		private      bool
+		staleLegacy  bool
+		mixedLegacy  bool
+		cutover      bool
+		foreignGrant bool
 	}{
 		{name: "current workload and verified authorization"},
 		{name: "existing evidence cannot authorize convergence", convergence: true, want: "dedicated CNI attestation"},
-		{name: "cluster authentication cannot authorize convergence", convergence: true, mutate: func(e *egressReadiness, _ *corev1.Pod, _ *appsv1.Deployment, _ *gatewayv1alpha1.SharedRouteRegistry, _ *discoveryv1.EndpointSlice) {
-			e.HTTPMeshConvergence = true
-		}, want: "default-deny HTTP mesh"},
+		{name: "shared App can converge with cluster-authenticated", convergence: true, serverPolicy: InboundPolicyClusterAuthenticated},
+		{name: "private App can converge before access is granted", convergence: true, private: true, serverPolicy: "deny",
+			mutate: func(e *egressReadiness, _ *corev1.Pod, _ *appsv1.Deployment, _ *gatewayv1alpha1.SharedRouteRegistry, _ *discoveryv1.EndpointSlice) {
+				e.Authorizations = nil
+			}},
+		{name: "private App cannot use a cluster-wide Server fallback", convergence: true, private: true, serverPolicy: InboundPolicyClusterAuthenticated,
+			want: "Server application has an inbound policy incompatible"},
+		{name: "missing mesh enrollment cannot converge", convergence: true, serverPolicy: InboundPolicyClusterAuthenticated,
+			mutate: func(_ *egressReadiness, p *corev1.Pod, _ *appsv1.Deployment, _ *gatewayv1alpha1.SharedRouteRegistry, _ *discoveryv1.EndpointSlice) {
+				delete(p.Labels, "linkerd.io/control-plane-ns")
+			}, want: "required HTTP mesh"},
+		{name: "plain Server cannot override ordinary mesh authentication", convergence: true, serverPolicy: "all-unauthenticated", want: "incompatible"},
+		{name: "a system Pod cannot use the ordinary default", convergence: true, strict: true, serverPolicy: "deny",
+			mutate: func(_ *egressReadiness, p *corev1.Pod, _ *appsv1.Deployment, _ *gatewayv1alpha1.SharedRouteRegistry, _ *discoveryv1.EndpointSlice) {
+				p.Annotations[LinkerdDefaultInboundPolicyAnnotation] = InboundPolicyClusterAuthenticated
+			}, want: "default-deny"},
 		{name: "native exceptions cannot authorize convergence", convergence: true, mutate: func(e *egressReadiness, p *corev1.Pod, _ *appsv1.Deployment, _ *gatewayv1alpha1.SharedRouteRegistry, _ *discoveryv1.EndpointSlice) {
 			e.HTTPMeshConvergence = true
 			e.NativePods = []string{p.Name}
 		}, want: "no native workloads"},
-		{name: "strict proxies with current evidence can prepare convergence", convergence: true, serverPolicy: "deny"},
-		{name: "a permissive Server overrides the strict Pod default", convergence: true, serverPolicy: InboundPolicyClusterAuthenticated, want: "Server application does not enforce default-deny"},
+		{name: "strict proxies with current evidence can prepare convergence", convergence: true, strict: true, serverPolicy: "deny"},
+		{name: "a permissive Server overrides the strict Pod default", convergence: true, strict: true, serverPolicy: InboundPolicyClusterAuthenticated, want: "Server application has an inbound policy incompatible"},
+		{name: "controller retires inspected HTTP policy and retains replacement on rollback", convergence: true, serverPolicy: "deny", cutover: true, strict: true},
+		{name: "controller preserves foreign policy and refuses cutover", convergence: true, serverPolicy: "deny", cutover: true, strict: true, foreignGrant: true},
+		{name: "controller preserves policy changed after attestation", convergence: true, strict: true, serverPolicy: "deny", cutover: true, staleLegacy: true},
+		{name: "controller refuses to retire mixed ingress and egress", convergence: true, strict: true, serverPolicy: "deny", cutover: true, mixedLegacy: true},
 		{name: "rolled pod invalidates its inspection", mutate: func(_ *egressReadiness, p *corev1.Pod, _ *appsv1.Deployment, _ *gatewayv1alpha1.SharedRouteRegistry, _ *discoveryv1.EndpointSlice) {
 			p.UID = "replacement"
 		}, want: "unverified"},
@@ -69,6 +96,16 @@ func TestCheckEgressReadiness(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "user-space-alice", UID: "ns"}}
+			if tc.convergence {
+				ns.Name = "app-alice"
+				ns.Labels = map[string]string{HTTPMeshConvergenceLabel: "required"}
+				if !tc.private {
+					ns.Labels[constants.AppSharedLabel] = constants.AppSharedTrue
+				}
+				if tc.strict {
+					ns.Labels[HTTPMeshDefaultDenyLabel] = "required"
+				}
+			}
 			pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "frontend", Namespace: ns.Name, UID: "pod",
 				Annotations: map[string]string{LinkerdDefaultInboundPolicyAnnotation: InboundPolicyClusterAuthenticated}},
 				Spec: corev1.PodSpec{InitContainers: []corev1.Container{
@@ -94,12 +131,37 @@ func TestCheckEgressReadiness(t *testing.T) {
 					Kind: "SharedRouteRegistry", Namespace: ns.Name, Name: route.Name, UID: route.UID, Generation: route.Generation}},
 				Dependencies: []string{"os-platform/cache"}}
 			objs := []client.Object{ns, pod, dep, &route}
+			legacy := &netv1.NetworkPolicy{ObjectMeta: metav1.ObjectMeta{Name: "app-np", Namespace: ns.Name, UID: "legacy", ResourceVersion: "7"}}
+			existingEgress := security.NPGroupDefaultDeny(ns.Name)
+			if tc.cutover {
+				if tc.mixedLegacy {
+					legacy = &existingEgress
+					legacy.UID, legacy.ResourceVersion = "legacy", "7"
+					legacy.Spec.Ingress = []netv1.NetworkPolicyIngressRule{{}}
+				}
+				existingEgress.Spec.Egress = append(existingEgress.Spec.Egress, netv1.NetworkPolicyEgressRule{
+					To: []netv1.NetworkPolicyPeer{{IPBlock: &netv1.IPBlock{CIDR: "203.0.113.0/24"}}},
+				})
+				if tc.mixedLegacy {
+					objs = append(objs, legacy)
+				} else {
+					objs = append(objs, legacy, &existingEgress)
+				}
+				if !tc.foreignGrant {
+					plan.LegacyHTTPPolicies = map[string]legacyHTTPPolicyRevision{legacy.Name: {UID: legacy.UID, ResourceVersion: legacy.ResourceVersion}}
+					if tc.staleLegacy {
+						legacy.ResourceVersion = "8"
+					}
+				}
+			}
 			if tc.serverPolicy != "" {
 				plan.HTTPMeshConvergence = true
 				pod.Labels = map[string]string{"linkerd.io/control-plane-ns": LinkerdNamespace}
 				pod.Annotations[LinkerdServerTLSModeAnnotation] = MTLSModeRequired
-				pod.Annotations[LinkerdDefaultInboundPolicyAnnotation] = "deny"
-				pod.Spec.InitContainers[1].Env[0].Value = "deny"
+				if tc.strict || tc.private {
+					pod.Annotations[LinkerdDefaultInboundPolicyAnnotation] = "deny"
+					pod.Spec.InitContainers[1].Env[0].Value = "deny"
+				}
 				objs = append(objs, &unstructured.Unstructured{Object: map[string]any{
 					"apiVersion": "policy.linkerd.io/v1beta3",
 					"kind":       "Server",
@@ -151,6 +213,15 @@ func TestCheckEgressReadiness(t *testing.T) {
 				s.AddKnownTypeWithName(schema.GroupVersionKind{Group: "policy.linkerd.io", Version: "v1beta3", Kind: "ServerList"}, &unstructured.UnstructuredList{})
 			}
 			c := fake.NewClientBuilder().WithScheme(s).WithObjects(objs...).Build()
+			if tc.cutover {
+				verifyHTTPMeshCutover(t, c, ns, legacy, tc.foreignGrant || tc.staleLegacy || tc.mixedLegacy)
+				var preserved netv1.NetworkPolicy
+				if err := c.Get(t.Context(), client.ObjectKeyFromObject(&existingEgress), &preserved); err != nil ||
+					!apiequality.Semantic.DeepEqual(existingEgress.Spec, preserved.Spec) {
+					t.Fatalf("existing outbound policy changed: %v", err)
+				}
+				return
+			}
 			var got error
 			if tc.convergence {
 				np, err := PrepareHTTPMeshNetworkPolicy(t.Context(), c, ns)
@@ -168,6 +239,52 @@ func TestCheckEgressReadiness(t *testing.T) {
 				t.Fatalf("readiness = %v, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+func verifyHTTPMeshCutover(t *testing.T, c client.Client, ns *corev1.Namespace, legacy *netv1.NetworkPolicy, foreign bool) {
+	t.Helper()
+	ctx := t.Context()
+	key := client.ObjectKey{Namespace: ns.Name, Name: security.HTTPMeshNetworkPolicyName}
+	for pass := range 3 {
+		handled, err := ReconcileHTTPMeshNetworkPolicy(ctx, c, c, ns)
+		if foreign {
+			if handled || err == nil || !apierrors.IsNotFound(c.Get(ctx, key, &netv1.NetworkPolicy{})) ||
+				c.Get(ctx, client.ObjectKeyFromObject(legacy), &netv1.NetworkPolicy{}) != nil {
+				t.Fatalf("foreign policy was not preserved before failed cutover: %v", err)
+			}
+			return
+		}
+		if !handled || err != nil {
+			t.Fatalf("reconcile convergence = %v, %v", handled, err)
+		}
+		if active, err := HTTPMeshTransportConverged(ctx, c, ns.Name); !active || err != nil {
+			t.Fatalf("expected valid transport replacement: %v, %v", active, err)
+		}
+		err = c.Get(ctx, client.ObjectKeyFromObject(legacy), &netv1.NetworkPolicy{})
+		if pass == 0 && err != nil {
+			t.Fatalf("legacy policy must remain during replacement creation: %v", err)
+		}
+		if pass > 0 && !apierrors.IsNotFound(err) {
+			t.Fatalf("reviewed legacy policy still present: %v", err)
+		}
+	}
+	var config corev1.ConfigMap
+	if err := c.Get(ctx, EgressReadinessConfig, &config); err != nil {
+		t.Fatal(err)
+	}
+	delete(config.Data, ns.Name)
+	if err := c.Update(ctx, &config); err != nil {
+		t.Fatal(err)
+	}
+	if handled, err := ReconcileHTTPMeshNetworkPolicy(ctx, c, c, ns); handled || err != nil {
+		t.Fatalf("legacy writers should resume on rollback: %v, %v", handled, err)
+	}
+	if active, err := HTTPMeshTransportConverged(ctx, c, ns.Name); active || err != nil {
+		t.Fatalf("projected writers should resume on rollback: %v, %v", active, err)
+	}
+	if err := c.Get(ctx, key, &netv1.NetworkPolicy{}); err != nil {
+		t.Fatalf("rollback removed fallback before legacy grants were restored: %v", err)
 	}
 }
 

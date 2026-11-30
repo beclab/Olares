@@ -1,18 +1,56 @@
 package security
 
 import (
-	corev1 "k8s.io/api/core/v1"
+	"slices"
+	"strings"
+
 	netv1 "k8s.io/api/networking/v1"
+	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
+
+func NetworkPolicyIsolatesEgress(np *netv1.NetworkPolicy) bool {
+	return slices.Contains(np.Spec.PolicyTypes, netv1.PolicyTypeEgress) ||
+		(len(np.Spec.PolicyTypes) == 0 && len(np.Spec.Egress) > 0)
+}
+
+func IsProjectedHTTPTransport(np *netv1.NetworkPolicy) bool {
+	if NetworkPolicyIsolatesEgress(np) {
+		return false
+	}
+	if IsRouteControlManagedNP(np) {
+		// Auth projections can contain DNS, database and xDS bootstrap rules.
+		return np.Name == SharedLinkerdMeshIngressNPName ||
+			(strings.HasPrefix(np.Name, "olares-route-") && strings.HasSuffix(np.Name, "-http-ingress"))
+	}
+	return np.Labels[RouteControlManagedByLabel] == "access-policy" &&
+		np.Labels[RouteControlComponentLabel] == AccessTransportComponentValue &&
+		IsAppServiceManagedExternalNP(np) && strings.HasSuffix(np.Name, "-ingress")
+}
+
+func IsLegacyNamespaceHTTPPolicy(np *netv1.NetworkPolicy) bool {
+	switch np.Name {
+	case "app-np", "others-np", "shared-np", SharedEntranceNetworkPolicyName:
+		return len(np.Spec.Egress) == 0 && !slices.Contains(np.Spec.PolicyTypes, netv1.PolicyTypeEgress)
+	case "olares-traffic-group-default-deny", "olares-traffic-group-same", "olares-traffic-group-from-gateway", "olares-traffic-group-from-mesh":
+		return IsTrafficGroupManagedNP(np)
+	default:
+		return false
+	}
+}
+
+// HasHTTPMeshTransport verifies the ingress contract, including the absence of egress isolation.
+func HasHTTPMeshTransport(np *netv1.NetworkPolicy) bool {
+	return apiequality.Semantic.DeepEqual(np.Spec, HTTPMeshNetworkPolicy(np.Namespace).Spec)
+}
 
 const HTTPMeshNetworkPolicyName = "olares-http-mesh"
 
 // HTTPMeshNetworkPolicy is the converged transport policy for a dedicated HTTP
 // mesh namespace. Apply only after verifying that the installed CNI observes
 // the inbound proxy port and that every listener requires Linkerd authorization.
-// Native and platform dependencies are owned by their separate policies.
-func HTTPMeshNetworkPolicy(namespace string, dns *corev1.Service) netv1.NetworkPolicy {
+// Existing egress, native and platform dependencies remain separately owned.
+func HTTPMeshNetworkPolicy(namespace string) netv1.NetworkPolicy {
 	peers := []netv1.NetworkPolicyPeer{{
 		NamespaceSelector: &metav1.LabelSelector{},
 		PodSelector: &metav1.LabelSelector{MatchLabels: map[string]string{
@@ -25,16 +63,8 @@ func HTTPMeshNetworkPolicy(namespace string, dns *corev1.Service) netv1.NetworkP
 		Spec: netv1.NetworkPolicySpec{
 			// Unknown or newly scheduled Pods are isolated by default.
 			PodSelector: metav1.LabelSelector{},
-			PolicyTypes: []netv1.PolicyType{netv1.PolicyTypeIngress, netv1.PolicyTypeEgress},
+			PolicyTypes: []netv1.PolicyType{netv1.PolicyTypeIngress},
 			Ingress:     []netv1.NetworkPolicyIngressRule{{From: peers, Ports: proxyPort}},
-			Egress: []netv1.NetworkPolicyEgressRule{
-				{To: peers, Ports: proxyPort},
-				CoreDNSEgressRule(dns),
-				{To: []netv1.NetworkPolicyPeer{platformPeer(MeshControlPlaneNamespace,
-					map[string]string{"linkerd.io/control-plane-component": "identity"})}, Ports: []netv1.NetworkPolicyPort{tcpPort(8080)}},
-				{To: []netv1.NetworkPolicyPeer{platformPeer(MeshControlPlaneNamespace,
-					map[string]string{"linkerd.io/control-plane-component": "destination"})}, Ports: []netv1.NetworkPolicyPort{tcpPort(8086), tcpPort(8090)}},
-			},
 		},
 	}
 }

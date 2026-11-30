@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -98,6 +99,19 @@ func (r *SecurityReconciler) SetupWithManager(ctx context.Context, mgr ctrl.Mana
 	}
 
 	if err := watchTrafficGroupNetworkPolicySources(c, mgr.GetCache()); err != nil {
+		return err
+	}
+	if err := c.Watch(source.Kind(mgr.GetCache(), &corev1.ConfigMap{},
+		handler.TypedEnqueueRequestsFromMapFunc(func(_ context.Context, cm *corev1.ConfigMap) []reconcile.Request {
+			if client.ObjectKeyFromObject(cm) != mesh.EgressReadinessConfig {
+				return nil
+			}
+			requests := make([]reconcile.Request, 0, len(cm.Data))
+			for namespace := range cm.Data {
+				requests = append(requests, reconcile.Request{NamespacedName: client.ObjectKey{Name: namespace}})
+			}
+			return requests
+		}))); err != nil {
 		return err
 	}
 
@@ -207,6 +221,17 @@ func (r *SecurityReconciler) Reconcile(rootCtx context.Context, req ctrl.Request
 		}
 	}
 
+	reader := r.ReadinessReader
+	if reader == nil {
+		reader = r.Client
+	}
+	converged, err := mesh.ReconcileHTTPMeshNetworkPolicy(ctx, r.Client, reader, namespace)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	if converged {
+		return ctrl.Result{RequeueAfter: 30 * time.Second}, nil
+	}
 	if err := r.reconcileNetworkPolicy(ctx, namespace); err != nil {
 		if apierrors.IsConflict(err) {
 			logger.Info("Conflict while update namespace network policy.")
@@ -486,6 +511,10 @@ func (r *SecurityReconciler) createOrUpdateNetworkPolicy(ctx context.Context,
 		return err
 	}
 
+	retainEgress := slices.ContainsFunc(nps.Items, func(np netv1.NetworkPolicy) bool {
+		return np.Name == security.HTTPMeshNetworkPolicyName && np.Annotations[mesh.HTTPMeshNamespaceUIDAnnotation] != "" &&
+			np.Labels[security.RouteControlManagedByLabel] == security.RouteControlManagedByValue
+	})
 	found := false
 	for _, np := range nps.Items {
 		if np.Name == key.Name && np.Namespace == key.Namespace {
@@ -503,7 +532,9 @@ func (r *SecurityReconciler) createOrUpdateNetworkPolicy(ctx context.Context,
 		} else {
 			if namespaceNetworkPolicies != nil && !namespaceNetworkPolicies.Contains(&np) {
 				// Separate reconcilers own these policies and their lifecycle.
-				if security.IsAppServiceManagedExternalNP(&np) ||
+				if (np.Name == security.HTTPMeshNetworkPolicyName && np.Annotations[mesh.HTTPMeshNamespaceUIDAnnotation] != "") ||
+					(retainEgress && len(np.Spec.Ingress) == 0 && security.NetworkPolicyIsolatesEgress(&np)) ||
+					security.IsAppServiceManagedExternalNP(&np) ||
 					(uniauth.TrafficGroupNPDesired() && security.IsTrafficGroupManagedNP(&np)) {
 					continue
 				}

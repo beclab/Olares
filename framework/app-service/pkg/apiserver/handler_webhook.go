@@ -122,7 +122,7 @@ func (h *Handler) mutate(ctx context.Context, req *admissionv1.AdmissionRequest,
 	if err != nil {
 		return h.sidecarWebhook.AdmissionError(req.UID, err)
 	}
-	meshConfigured, err := webhook.ConfigurePodHTTPMesh(&pod, req.Namespace,
+	meshConfigured, err := h.sidecarWebhook.ConfigurePodHTTPMesh(ctx, &pod, req.Namespace,
 		systemHTTPBackend || (appCfg != nil && !appCfg.IsMiddleware()) || !nothingToInject, injectMeshInAgent)
 	if err != nil {
 		return h.sidecarWebhook.AdmissionError(req.UID, err)

@@ -28,6 +28,37 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/source"
 )
 
+func TestHTTPMeshRollbackRestoresLegacyIngressAndPreservesEgress(t *testing.T) {
+	const namespace = "app-alice"
+	converged := security.HTTPMeshNetworkPolicy(namespace)
+	converged.Annotations = map[string]string{mesh.HTTPMeshNamespaceUIDAnnotation: "namespace-uid"}
+	egress := &netv1.NetworkPolicy{
+		ObjectMeta: metav1.ObjectMeta{Name: "existing-outbound", Namespace: namespace},
+		Spec: netv1.NetworkPolicySpec{
+			PolicyTypes: []netv1.PolicyType{netv1.PolicyTypeEgress},
+			Egress:      []netv1.NetworkPolicyEgressRule{{To: []netv1.NetworkPolicyPeer{{IPBlock: &netv1.IPBlock{CIDR: "203.0.113.0/24"}}}}},
+		},
+	}
+	legacy := &netv1.NetworkPolicy{
+		ObjectMeta: metav1.ObjectMeta{Name: "app-np", Namespace: namespace},
+		Spec: netv1.NetworkPolicySpec{
+			PolicyTypes: []netv1.PolicyType{netv1.PolicyTypeIngress},
+			Ingress:     []netv1.NetworkPolicyIngressRule{{From: []netv1.NetworkPolicyPeer{{IPBlock: &netv1.IPBlock{CIDR: "192.0.2.0/24"}}}}},
+		},
+	}
+	c := fake.NewClientBuilder().WithScheme(scheme.Scheme).WithObjects(&converged, egress).Build()
+	r := &SecurityReconciler{Client: c}
+	if err := r.createOrUpdateNetworkPolicy(t.Context(), legacy, nil, &security.NetworkPolicies{legacy}); err != nil {
+		t.Fatal(err)
+	}
+	for _, expected := range []*netv1.NetworkPolicy{legacy, &converged, egress} {
+		var current netv1.NetworkPolicy
+		if err := c.Get(t.Context(), client.ObjectKeyFromObject(expected), &current); err != nil || !reflect.DeepEqual(current.Spec, expected.Spec) {
+			t.Fatalf("rollback did not restore or preserve %s: %v", expected.Name, err)
+		}
+	}
+}
+
 func TestAutheliaBFLPolicySurvivesSweepAndRevokesDeletedService(t *testing.T) {
 	ctx := context.Background()
 	newService := func(namespace, ip string) *corev1.Service {

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/gateway"
+	"github.com/beclab/Olares/framework/app-service/pkg/mesh"
 	"github.com/beclab/Olares/framework/app-service/pkg/security"
 
 	srrv1alpha1 "github.com/beclab/Olares/framework/app-service/pkg/gateway/v1alpha1"
@@ -25,6 +26,66 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 )
+
+func TestConvergedNamespaceRetiresOnlyCoveredRouteIngress(t *testing.T) {
+	ctx := t.Context()
+	ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "app-alice", UID: "namespace-uid",
+		Labels: map[string]string{mesh.HTTPMeshConvergenceLabel: "required"}}}
+	unified := security.HTTPMeshNetworkPolicy(ns.Name)
+	unified.Annotations = map[string]string{mesh.HTTPMeshNamespaceUIDAnnotation: string(ns.UID)}
+	record := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{
+		Name: mesh.EgressReadinessConfig.Name, Namespace: mesh.EgressReadinessConfig.Namespace},
+		Data: map[string]string{ns.Name: `{"namespaceUID":"namespace-uid","httpMeshConvergence":true}`}}
+	route := client.ObjectKey{Namespace: ns.Name, Name: "route"}
+	labels := transportLabels(route)
+	source := meshTransportPeer{namespace: "os-gateway", selector: map[string]string{"app": "envoy"}}
+	target := meshTransportBackend{peer: meshTransportPeer{namespace: ns.Name, selector: map[string]string{"app": "backend"}},
+		targetPorts: []netv1.NetworkPolicyPort{meshTransportPort(4143), meshTransportPort(8080)}}
+	business := transportPair(labels, "http", source, target)
+	auth := transportPair(labels, "auth-server", source, target)
+	policies := append(business, auth...)
+	c := fake.NewClientBuilder().WithObjects(ns, &unified, record, &corev1.Service{ObjectMeta: metav1.ObjectMeta{Namespace: "kube-system", Name: security.CoreDNSServiceName}}, &business[0], &business[1], &auth[0], &auth[1]).Build()
+	reconcileTransport := func() {
+		t.Helper()
+		keep, err := upsertMeshTransports(ctx, c, route, policies)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := pruneMeshTransport(ctx, c, route, keep); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reconcileTransport()
+	for _, np := range []netv1.NetworkPolicy{business[0], auth[0], auth[1]} {
+		if err := c.Get(ctx, client.ObjectKeyFromObject(&np), &netv1.NetworkPolicy{}); err != nil {
+			t.Fatalf("lost uncovered transport or auth dependencies: %v", err)
+		}
+	}
+	key := client.ObjectKeyFromObject(&business[1])
+	if err := c.Get(ctx, key, &netv1.NetworkPolicy{}); !apierrors.IsNotFound(err) {
+		t.Fatalf("covered ingress was not retired: %v", err)
+	}
+	if err := c.Get(ctx, client.ObjectKeyFromObject(&unified), &unified); err != nil {
+		t.Fatal(err)
+	}
+	unified.Spec.Ingress = append(unified.Spec.Ingress, netv1.NetworkPolicyIngressRule{})
+	if err := c.Update(ctx, &unified); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := upsertMeshTransports(ctx, c, route, policies); err == nil {
+		t.Fatal("active convergence accepted a replacement with broader ingress")
+	}
+	if err := c.Get(ctx, key, &netv1.NetworkPolicy{}); !apierrors.IsNotFound(err) {
+		t.Fatalf("a changed replacement restored legacy ingress without explicit rollback: %v", err)
+	}
+	if err := c.Delete(ctx, record); err != nil {
+		t.Fatal(err)
+	}
+	reconcileTransport()
+	if err := c.Get(ctx, key, &netv1.NetworkPolicy{}); err != nil {
+		t.Fatalf("rollback did not restore legacy ingress: %v", err)
+	}
+}
 
 func TestGatewayTransportScopesAndWithdrawsOnBackendLoss(t *testing.T) {
 	ctx := context.Background()

@@ -5,6 +5,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/utils/ptr"
 )
 
 func TestNamespaceWaveEligible(t *testing.T) {
@@ -41,6 +42,23 @@ func TestShouldInjectHTTPMeshIgnoresDisableInSteadyState(t *testing.T) {
 	// Product steady state: HTTP mTLS is mandatory; opaque-ports cover non-HTTP.
 	if !ShouldInjectHTTPMesh(false, "os-gateway", 4, pod) {
 		t.Fatal("wave-4 must inject even when annotation says disabled")
+	}
+}
+
+func TestConfigurePodHTTPMeshEnforcesEnrolledFallback(t *testing.T) {
+	for _, fallback := range []string{"deny", InboundPolicyClusterAuthenticated} {
+		t.Run(fallback, func(t *testing.T) {
+			pod := &corev1.Pod{Spec: corev1.PodSpec{InitContainers: []corev1.Container{{
+				Name:          LinkerdProxyContainer,
+				RestartPolicy: ptr.To(corev1.ContainerRestartPolicyAlways),
+				Env:           []corev1.EnvVar{{Name: LinkerdProxyInboundPolicyEnv, Value: InboundPolicyAllUnauthenticated}},
+			}}}}
+			changed, err := ConfigurePodHTTPMeshWithInbound(pod, "app-alice", 1, "", false, false, fallback)
+			if err != nil || !changed || pod.Annotations[LinkerdServerTLSModeAnnotation] != MTLSModeRequired ||
+				pod.Annotations[LinkerdDefaultInboundPolicyAnnotation] != fallback || !ProxyHasInboundPolicy(pod, fallback) {
+				t.Fatalf("did not persist enrolled policy %q in annotations and the injected proxy: %v", fallback, err)
+			}
+		})
 	}
 }
 

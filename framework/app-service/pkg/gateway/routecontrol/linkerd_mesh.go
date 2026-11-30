@@ -42,6 +42,10 @@ func applySharedLinkerdMeshNetworkPolicy(ctx context.Context, c client.Client, s
 	if err := mesh.EnsureAppGatewayMeshNetworkPolicies(ctx, c); err != nil {
 		return err
 	}
+	converged, err := mesh.HTTPMeshTransportConverged(ctx, c, npNS)
+	if err != nil {
+		return err
+	}
 
 	desired := security.NewSharedLinkerdControlPlaneIngressNetworkPolicy(npNS, nil)
 	if desired.Labels == nil {
@@ -53,6 +57,15 @@ func applySharedLinkerdMeshNetworkPolicy(ctx context.Context, c client.Client, s
 
 	current := &networkingv1.NetworkPolicy{}
 	err = c.Get(ctx, types.NamespacedName{Namespace: npNS, Name: security.SharedLinkerdMeshIngressNPName}, current)
+	if converged {
+		if err != nil {
+			return client.IgnoreNotFound(err)
+		}
+		if !security.IsProjectedHTTPTransport(current) {
+			return nil
+		}
+		return client.IgnoreNotFound(c.Delete(ctx, current, client.Preconditions{UID: &current.UID, ResourceVersion: &current.ResourceVersion}))
+	}
 	switch {
 	case apierrors.IsNotFound(err):
 		if err := c.Create(ctx, desired); err != nil {

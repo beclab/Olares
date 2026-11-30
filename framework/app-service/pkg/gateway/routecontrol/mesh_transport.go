@@ -334,6 +334,17 @@ func upsertMeshTransports(ctx context.Context, c client.Client, key client.Objec
 	labels := transportLabels(key)
 	keep := make(map[client.ObjectKey]bool, len(policies))
 	for _, policy := range policies {
+		if security.IsProjectedHTTPTransport(&policy) {
+			converged, err := mesh.HTTPMeshTransportConverged(ctx, c, policy.Namespace)
+			if err != nil {
+				return nil, err
+			}
+			if converged {
+				// The per-route owner prunes the replaced policy using the
+				// same ownership and resource-version checks as withdrawal.
+				continue
+			}
+		}
 		policyKey := client.ObjectKeyFromObject(&policy)
 		var current netv1.NetworkPolicy
 		err := c.Get(ctx, policyKey, &current)
