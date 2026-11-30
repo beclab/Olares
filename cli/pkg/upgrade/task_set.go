@@ -537,9 +537,13 @@ func (u *upgradeL4BFLProxy) Execute(runtime connector.Runtime) error {
 
 	image := "beclab/l4-bfl-proxy:" + u.Tag
 	if u.UseBundledImage {
-		image, err = bundledL4ProxyImage(runtime.GetInstallerDir(), image)
+		image, err = bundledL4ProxyImage(runtime.GetInstallerDir())
 		if err != nil {
 			return err
+		}
+		if image == "" {
+			logger.Infof("legacy installer has no L4 image declaration; preserving the running image")
+			return nil
 		}
 	}
 	deployments := kube.AppsV1().Deployments(l4ProxyNamespace)
@@ -582,11 +586,11 @@ func updateL4ProxyImage(ctx context.Context, deployments l4ProxyDeployments, ima
 
 var l4ReleaseImagePattern = regexp.MustCompile("^beclab/l4-bfl-proxy(:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}|@sha256:[0-9a-f]{64})$")
 
-func bundledL4ProxyImage(installerDir, fallback string) (string, error) {
+func bundledL4ProxyImage(installerDir string) (string, error) {
 	file := filepath.Join(installerDir, "wizard", "config", "launcher", "l4-proxy-release.yaml")
 	data, err := os.ReadFile(file)
 	if os.IsNotExist(err) {
-		return fallback, nil
+		return "", nil
 	}
 	if err != nil {
 		return "", err

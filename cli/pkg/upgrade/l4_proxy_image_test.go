@@ -14,8 +14,7 @@ import (
 
 func TestBundledL4ProxyImageUsesReleaseArtifact(t *testing.T) {
 	dir := t.TempDir()
-	const fallback = "beclab/l4-bfl-proxy:legacy"
-	if got, err := bundledL4ProxyImage(dir, fallback); err != nil || got != fallback {
+	if got, err := bundledL4ProxyImage(dir); err != nil || got != "" {
 		t.Fatalf("older bundle image = %q, err = %v", got, err)
 	}
 	launcher := filepath.Join(dir, "wizard", "config", "launcher")
@@ -37,7 +36,7 @@ func TestBundledL4ProxyImageUsesReleaseArtifact(t *testing.T) {
 			if err := os.WriteFile(path, []byte("output:\n  containers:\n    - name: "+tc.image+"\n"), 0600); err != nil {
 				t.Fatal(err)
 			}
-			got, err := bundledL4ProxyImage(dir, fallback)
+			got, err := bundledL4ProxyImage(dir)
 			if tc.valid && (err != nil || got != tc.image) || !tc.valid && err == nil {
 				t.Fatalf("bundled image %q: got %q, err %v", tc.image, got, err)
 			}

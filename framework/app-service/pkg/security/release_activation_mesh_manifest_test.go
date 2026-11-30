@@ -240,6 +240,7 @@ func renderActivationChartWithFlags(t *testing.T, namespace, tenant string, prep
 			t.Fatal(err)
 		}
 		testChart.Templates = append(testChart.Templates, &chart.File{Name: "templates/" + filepath.Base(file), Data: data})
+		addL4ReleaseFile(t, testChart, file)
 	}
 	values := map[string]any{
 		"fullHTTPMesh":                false,
@@ -258,6 +259,18 @@ func renderActivationChartWithFlags(t *testing.T, namespace, tenant string, prep
 		return engine.RenderWithClientProvider(testChart, renderValues, provider)
 	}
 	return engine.Render(testChart, renderValues)
+}
+
+func addL4ReleaseFile(t *testing.T, c *chart.Chart, template string) {
+	t.Helper()
+	if filepath.Base(template) != "bfl_deploy.yaml" {
+		return
+	}
+	manifest, err := os.ReadFile("../../../l4-bfl-proxy/.olares/Olares.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Files = append(c.Files, &chart.File{Name: "l4-proxy-release.yaml", Data: manifest})
 }
 
 type activationClientProvider struct {

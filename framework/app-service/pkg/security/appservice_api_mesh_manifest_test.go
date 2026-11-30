@@ -40,6 +40,7 @@ func renderMeshManifestsInNamespace(t *testing.T, namespace string, onlyReleaseN
 			t.Fatal(err)
 		}
 		c.Templates = append(c.Templates, &chart.File{Name: "templates/" + filepath.Base(file), Data: data})
+		addL4ReleaseFile(t, c, file)
 	}
 	values["rootPath"] = "/olares"
 	input, err := chartutil.ToRenderValues(c, values, chartutil.ReleaseOptions{Name: "mesh-test", Namespace: namespace}, nil)
