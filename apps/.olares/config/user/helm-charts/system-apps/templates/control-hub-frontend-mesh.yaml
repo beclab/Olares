@@ -25,6 +25,7 @@ spec:
     - kind: ServiceAccount
       name: {{ . | quote }}
       namespace: os-gateway
+      
 ---
 apiVersion: policy.linkerd.io/v1alpha1
 kind: AuthorizationPolicy
