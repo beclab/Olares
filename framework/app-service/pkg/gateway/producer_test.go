@@ -28,6 +28,9 @@ func producerTestScheme(t *testing.T) *runtime.Scheme {
 	if err := appv1alpha1.AddToScheme(s); err != nil {
 		t.Fatalf("add application scheme: %v", err)
 	}
+	if err := iamv1alpha2.AddToScheme(s); err != nil {
+		t.Fatalf("add user scheme: %v", err)
+	}
 	if err := corev1.AddToScheme(s); err != nil {
 		t.Fatalf("add core scheme: %v", err)
 	}
@@ -394,6 +397,121 @@ func registeredTestZone() *corev1.ConfigMap {
 	}
 }
 
+func TestSharedAppPublishesBrowserEntranceForActivatedViewer(t *testing.T) {
+	cluster.PrimePlatformDomainForTest("olares.com")
+	defer cluster.ResetPlatformDomainForTest()
+	const ns = "llamacppllmbasev3a0246c-shared"
+	app := &appv1alpha1.Application{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "llamacppllmbasev3a0246c", Namespace: ns, UID: "llamacpp-uid",
+			Labels:      map[string]string{appv1alpha1.AppSharedLabel: appv1alpha1.AppSharedTrue},
+			Annotations: map[string]string{AnnotationRouteMode: AnnotationRouteModeGateway},
+		},
+		Spec: appv1alpha1.ApplicationSpec{
+			Owner: "alice", Name: "llamacppllmbasev3a0246c", Namespace: ns, Appid: "7345fb8d",
+			Entrances: []appv1alpha1.Entrance{{Name: "llamacppclient", Host: "download-svc", Port: 8090}},
+			UserSettings: map[string]map[string]string{
+				"vodevtet": {"customDomain": `{"llamacppclient":{"third_party_domain":"other.example.net"}}`},
+			},
+		},
+	}
+	svc := &corev1.Service{
+		ObjectMeta: metav1.ObjectMeta{Name: "download-svc", Namespace: ns},
+		Spec:       corev1.ServiceSpec{Ports: []corev1.ServicePort{{Port: 8090, Protocol: corev1.ProtocolTCP}}},
+	}
+	viewer := &iamv1alpha2.User{ObjectMeta: metav1.ObjectMeta{Name: "vodevtet", Annotations: map[string]string{
+		"bytetrade.io/owner-role": "normal", "bytetrade.io/wizard-status": "completed",
+	}}}
+	viewer.Status.State = "Created"
+	zone := &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{Name: "zone-ssl-config", Namespace: "user-space-vodevtet"},
+		Data:       map[string]string{"zone": "vodevtet.olares.com"},
+	}
+	ctx := context.Background()
+	zoneReadErr := errors.New("temporary viewer zone read failure")
+	failZoneRead := false
+	c := fake.NewClientBuilder().WithScheme(producerTestScheme(t)).WithObjects(app, svc, viewer, zone, registeredTestZone()).
+		WithInterceptorFuncs(interceptor.Funcs{
+			Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+				if failZoneRead && key == client.ObjectKeyFromObject(zone) {
+					return zoneReadErr
+				}
+				return c.Get(ctx, key, obj, opts...)
+			},
+		}).Build()
+	r := &SharedRouteProducerReconciler{Client: c}
+	req := reconcile.Request{NamespacedName: client.ObjectKeyFromObject(app)}
+	if _, err := r.Reconcile(ctx, req); err != nil {
+		t.Fatal(err)
+	}
+	var routes srrv1alpha1.SharedRouteRegistryList
+	if err := c.List(ctx, &routes, client.InNamespace(ns)); err != nil {
+		t.Fatal(err)
+	}
+	if len(routes.Items) != 2 {
+		t.Fatalf("expected owner and viewer routes, got %d", len(routes.Items))
+	}
+	viewerIndex := slices.IndexFunc(routes.Items, func(route srrv1alpha1.SharedRouteRegistry) bool {
+		return route.Annotations[AnnotationBrowserViewer] == viewer.Name
+	})
+	if viewerIndex < 0 {
+		t.Fatal("activated user's route is missing")
+	}
+	viewerRoute := routes.Items[viewerIndex]
+	if !slices.Equal(viewerRoute.Spec.HostPatterns, []string{"7345fb8d.vodevtet.olares.com", "7345fb8d.vodevtet.olares.local"}) ||
+		viewerRoute.Annotations[AnnotationExtAuthUser] != viewer.Name || viewerRoute.Annotations[AnnotationAuthMode] != AuthModeExtAuth ||
+		viewerRoute.Spec.EntranceClass != srrv1alpha1.EntranceClassApplication || viewerRoute.Spec.Upstream.ServiceNamespace != ns ||
+		viewerRoute.Spec.Upstream.ServiceName != svc.Name || viewerRoute.Spec.Upstream.Port != 8090 || !metav1.IsControlledBy(&viewerRoute, app) {
+		t.Fatalf("unexpected viewer binding: %+v", viewerRoute)
+	}
+	viewerKey := client.ObjectKeyFromObject(&viewerRoute)
+	failZoneRead = true
+	if _, err := r.Reconcile(ctx, req); !errors.Is(err, zoneReadErr) {
+		t.Fatalf("expected a retry for the viewer zone read: %v", err)
+	}
+	if err := c.Get(ctx, viewerKey, &viewerRoute); err != nil {
+		t.Fatalf("temporary zone read failure withdrew the existing route: %v", err)
+	}
+	failZoneRead = false
+	viewer.Annotations["bytetrade.io/wizard-status"] = "pending"
+	if err := c.Update(ctx, viewer); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Reconcile(ctx, req); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.List(ctx, &routes, client.InNamespace(ns)); err != nil {
+		t.Fatal(err)
+	}
+	if len(routes.Items) != 1 || routes.Items[0].Annotations[AnnotationBrowserViewer] != "" ||
+		!slices.Contains(routes.Items[0].Spec.HostPatterns, "7345fb8d.frontdoor.example.net") {
+		t.Fatalf("expected only the owner's route after viewer deactivation, got %+v", routes.Items)
+	}
+	viewer.Annotations["bytetrade.io/wizard-status"] = "completed"
+	if err := c.Update(ctx, viewer); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Reconcile(ctx, req); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Get(ctx, viewerKey, &viewerRoute); err != nil {
+		t.Fatalf("expected the reactivated viewer's route: %v", err)
+	}
+	delete(app.Labels, appv1alpha1.AppSharedLabel)
+	if err := c.Update(ctx, app); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Delete(ctx, svc); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Reconcile(ctx, req); err == nil {
+		t.Fatal("expected missing backing Service to prevent the owner's route update")
+	}
+	if err := c.Get(ctx, viewerKey, &viewerRoute); !apierrors.IsNotFound(err) {
+		t.Fatalf("expected viewer route to be revoked after unsharing: %v", err)
+	}
+}
+
 func TestSharedRouterViewerFollowsActivationAndZoneForAnyRole(t *testing.T) {
 	cluster.PrimePlatformDomainForTest("olares.com")
 	defer cluster.ResetPlatformDomainForTest()
@@ -422,9 +540,6 @@ func TestSharedRouterViewerFollowsActivationAndZoneForAnyRole(t *testing.T) {
 	zone := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "zone-ssl-config", Namespace: "user-space-bob"},
 		Data: map[string]string{"zone": "bobs-zone.olares.com"}}
 	scheme := producerTestScheme(t)
-	if err := iamv1alpha2.AddToScheme(scheme); err != nil {
-		t.Fatal(err)
-	}
 	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(app, registeredTestZone(), svc, user).Build()
 	r := &SharedRouteProducerReconciler{Client: c}
 	ctx := context.Background()
@@ -501,7 +616,7 @@ func TestSharedRouterViewerFollowsActivationAndZoneForAnyRole(t *testing.T) {
 	if _, err := r.Reconcile(ctx, reconcileRequest); err == nil {
 		t.Fatal("accepted a viewer authority already owned by the installer's route")
 	}
-	if _, err := r.reconcileRouterViewer(ctx, app, user.Name, "invalid/domain"); err == nil {
+	if _, err := r.reconcileSharedViewer(ctx, app, user.Name, "invalid/domain"); err == nil {
 		t.Fatal("accepted an invalid platform domain")
 	}
 	zone.Data["zone"] = "bobs-zone.olares.com"
@@ -513,7 +628,7 @@ func TestSharedRouterViewerFollowsActivationAndZoneForAnyRole(t *testing.T) {
 	if err := c.Update(ctx, svc); err != nil {
 		t.Fatal(err)
 	}
-	if name, err := r.reconcileRouterViewer(ctx, app, user.Name, "olares.com"); name != "" || err == nil {
+	if name, err := r.reconcileSharedViewer(ctx, app, user.Name, "olares.com"); len(name) != 0 || err == nil {
 		t.Fatalf("viewer accepted Router without its declared TCP port: %q, %v", name, err)
 	}
 	user.Annotations["bytetrade.io/wizard-status"] = "pending"
@@ -523,7 +638,7 @@ func TestSharedRouterViewerFollowsActivationAndZoneForAnyRole(t *testing.T) {
 	if err := c.Delete(ctx, svc); err != nil {
 		t.Fatal(err)
 	}
-	if name, err := r.reconcileRouterViewer(ctx, app, user.Name, "olares.com"); name == "" || err == nil {
+	if name, err := r.reconcileSharedViewer(ctx, app, user.Name, "olares.com"); len(name) == 0 || err == nil {
 		t.Fatalf("viewer did not retry the unavailable Router Service: %q, %v", name, err)
 	}
 	if _, err := r.Reconcile(ctx, reconcileRequest); err == nil {
@@ -574,6 +689,46 @@ func TestProducerEventLookupAndReconcileErrors(t *testing.T) {
 	if _, err := registeredApplicationZone(ctx, r.Client, "bob"); !errors.Is(err, unavailable) {
 		t.Fatalf("zone lookup must preserve the read error: %v", err)
 	}
+	serviceApp := &appv1alpha1.Application{
+		Spec: appv1alpha1.ApplicationSpec{Namespace: "router-shared"},
+	}
+	if _, err := resolveApplicationEntranceService(ctx, r.Client, serviceApp, "router-svc"); !errors.Is(err, unavailable) {
+		t.Fatalf("service lookup must preserve the read error: %v", err)
+	}
+	if _, err := resolveApplicationEntranceService(ctx, r.Client, serviceApp, ""); err == nil || errors.Is(err, unavailable) {
+		t.Fatalf("an empty service name must be rejected before the lookup: %v", err)
+	}
+}
+
+func TestSharedViewerReconcileRetriesFailedEligibilityLookups(t *testing.T) {
+	ctx := context.Background()
+	app := &appv1alpha1.Application{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "demo", Namespace: "demo-shared",
+			Labels:      map[string]string{appv1alpha1.AppSharedLabel: appv1alpha1.AppSharedTrue},
+			Annotations: map[string]string{AnnotationRouteMode: AnnotationRouteModeGateway},
+		},
+		Spec: appv1alpha1.ApplicationSpec{
+			Name: "demo", Namespace: "demo-shared", Appid: "demo1234", Owner: "alice",
+			Entrances: []appv1alpha1.Entrance{{Name: "web", Host: "web", Port: 80}},
+		},
+	}
+	for _, failUsers := range []bool{true, false} {
+		unavailable := errors.New("API unavailable")
+		c := fake.NewClientBuilder().WithScheme(producerTestScheme(t)).WithObjects(app).
+			WithInterceptorFuncs(interceptor.Funcs{
+				List: func(ctx context.Context, c client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
+					if _, isUsers := list.(*iamv1alpha2.UserList); isUsers == failUsers {
+						return unavailable
+					}
+					return c.List(ctx, list, opts...)
+				},
+			}).Build()
+		r := &SharedRouteProducerReconciler{Client: c}
+		if err := r.reconcileApp(ctx, app); !errors.Is(err, unavailable) {
+			t.Fatalf("viewer reconciliation must retry failed list (user list=%t): %v", failUsers, err)
+		}
+	}
 }
 
 func TestApplicationAuthoritiesRejectMalformedOverrides(t *testing.T) {
@@ -593,7 +748,7 @@ func TestRouterDoesNotPublishAnUnrelatedEntrance(t *testing.T) {
 		Appid: "f3395cd5", Namespace: "router-shared", Name: "router",
 		Entrances: []appv1alpha1.Entrance{{Name: "router-frontend", Host: "other-svc", Port: 80}},
 	}}
-	if name, err := r.reconcileRouterViewer(ctx, app, "alice", "olares.com"); name != "" || err != nil {
+	if name, err := r.reconcileSharedViewer(ctx, app, "alice", "olares.com"); len(name) != 0 || err != nil {
 		t.Fatalf("published a non-Router upstream: %q, %v", name, err)
 	}
 }
