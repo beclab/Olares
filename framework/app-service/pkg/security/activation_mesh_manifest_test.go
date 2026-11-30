@@ -114,3 +114,46 @@ func TestWizardChartInjectsAuthenticatedInboundMeshWithoutChangingImage(t *testi
 		t.Fatalf("unexpected Wizard business image: %v", container["image"])
 	}
 }
+
+func TestAuthBootstrapIngressContainsOnlyMeshCallers(t *testing.T) {
+	const auth = "../../../authelia/.olares/config/user/helm-charts/auth/templates/auth_deploy.yaml"
+	docs, err := renderMeshManifestsInNamespace(t, "user-space-alice", false, map[string]any{
+		"bfl": map[string]any{"username": "alice"},
+	}, auth)
+	if err != nil {
+		t.Fatal(err)
+	}
+	np := docs["NetworkPolicy/authelia-app-gateway"]
+	if np == nil || np["metadata"].(map[string]any)["namespace"] != "user-system-alice" {
+		t.Fatal("bootstrap ingress is missing or crossed the tenant boundary")
+	}
+	spec := np["spec"].(map[string]any)
+	want := map[string]any{
+		"podSelector": map[string]any{"matchLabels": map[string]any{"app": "systemserver"}},
+		"policyTypes": []any{"Ingress"},
+		"ingress": []any{map[string]any{
+			"ports": []any{map[string]any{"protocol": "TCP", "port": 9091}},
+			"from": []any{
+				map[string]any{
+					"namespaceSelector": map[string]any{"matchLabels": map[string]any{"kubernetes.io/metadata.name": "os-gateway"}},
+					"podSelector": map[string]any{"matchLabels": map[string]any{
+						"gateway.envoyproxy.io/owning-gateway-name":      "app-gateway",
+						"gateway.envoyproxy.io/owning-gateway-namespace": "os-gateway",
+						"app.kubernetes.io/component":                    "proxy", "app.kubernetes.io/managed-by": "envoy-gateway",
+						"linkerd.io/control-plane-ns": "os-mesh",
+					}},
+				},
+				map[string]any{
+					"namespaceSelector": map[string]any{"matchLabels": map[string]any{"kubernetes.io/metadata.name": "user-space-alice"}},
+					"podSelector": map[string]any{
+						"matchLabels":      map[string]any{"linkerd.io/control-plane-ns": "os-mesh"},
+						"matchExpressions": []any{map[string]any{"key": "app", "operator": "In", "values": []any{"authelia", "olares-app", "wizard"}}},
+					},
+				},
+			},
+		}},
+	}
+	if !reflect.DeepEqual(spec, want) {
+		t.Fatalf("bootstrap ingress must be complete before readiness and scoped to Auth peers: %v", spec)
+	}
+}

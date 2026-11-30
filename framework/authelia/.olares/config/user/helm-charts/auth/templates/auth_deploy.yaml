@@ -125,9 +125,22 @@ spec:
               gateway.envoyproxy.io/owning-gateway-namespace: os-gateway
               app.kubernetes.io/component: proxy
               app.kubernetes.io/managed-by: envoy-gateway
+              linkerd.io/control-plane-ns: os-mesh
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: user-space-{{ .Values.bfl.username }}
+          podSelector:
+            matchLabels:
+              linkerd.io/control-plane-ns: os-mesh
+            matchExpressions:
+              - key: app
+                operator: In
+                values: [authelia, olares-app, wizard]
       ports:
         - protocol: TCP
           port: 9091
+      # The shared sidecar port also serves non-Auth listeners on this Pod.
+      # CNI-specific proxy-port grants are reconciled separately.
 
 {{- else -}}
 {{- $prepareActivationMesh := or .Values.bfl.prepareAPIMesh (lookup "v1" "ConfigMap" "os-framework" "prepare-tenant-activation-mesh") -}}
