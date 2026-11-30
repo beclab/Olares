@@ -213,22 +213,23 @@ func TestBFLStrictEnrollmentRequiresDenyFallback(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
-		name                                  string
-		bflAPI, internalGateway, systemServer bool
-		want                                  string
+		name                                                     string
+		bflAPI, internalGateway, systemServer, strictAuthBackend bool
+		want                                                     string
 	}{
-		{"ordinary workload", false, false, false, "cluster-authenticated"},
-		{"BFL API", true, false, false, "deny"},
-		{"internal gateway", false, true, false, "deny"},
-		{"system-server", false, false, true, "deny"},
-		{"BFL API and internal gateway", true, true, false, "deny"},
-		{"BFL API and system-server", true, false, true, "deny"},
-		{"internal gateway and system-server", false, true, true, "deny"},
-		{"all protected workloads", true, true, true, "deny"},
+		{"ordinary workload", false, false, false, false, "cluster-authenticated"},
+		{"BFL API", true, false, false, false, "deny"},
+		{"internal gateway", false, true, false, false, "deny"},
+		{"system-server", false, false, true, false, "deny"},
+		{"BFL API and internal gateway", true, true, false, false, "deny"},
+		{"BFL API and system-server", true, false, true, false, "deny"},
+		{"internal gateway and system-server", false, true, true, false, "deny"},
+		{"all protected workloads", true, true, true, false, "deny"},
+		{"strict Auth backend", false, false, false, true, "deny"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			value, _, err := program.Eval(map[string]any{"variables": map[string]any{
-				"bflAPI": tc.bflAPI, "internalGateway": tc.internalGateway, "systemServer": tc.systemServer,
+				"bflAPI": tc.bflAPI, "internalGateway": tc.internalGateway, "systemServer": tc.systemServer, "strictAuthBackend": tc.strictAuthBackend,
 			}})
 			if err != nil {
 				t.Fatal(err)

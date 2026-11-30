@@ -13,6 +13,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -136,10 +137,10 @@ func httpRouteMeshDependenciesReady(ctx context.Context, c client.Client, backen
 		return fmt.Errorf("Authelia ExtAuth has no bound user namespace")
 	}
 	ref := srrv1alpha1.UpstreamRef{ServiceName: AutheliaBackendServiceName, Port: AutheliaBackendPort}
-	if err := checkMeshEndpoints(ctx, c, authNS, ref, wizard); err != nil {
+	if err := checkMeshEndpoints(ctx, c, authNS, ref, wizard, ""); err != nil {
 		return fmt.Errorf("Authelia proxy: %w", err)
 	}
-	if err := meshedReadyEndpoints(ctx, c, "os-framework", ref); err != nil {
+	if err := checkMeshEndpoints(ctx, c, "os-framework", ref, false, authNS); err != nil {
 		return fmt.Errorf("Authelia server: %w", err)
 	}
 	return nil
@@ -249,10 +250,10 @@ func conditionReady(conditions []any, generation int64, kind string) bool {
 }
 
 func meshedReadyEndpoints(ctx context.Context, c client.Client, ns string, upstream srrv1alpha1.UpstreamRef) error {
-	return checkMeshEndpoints(ctx, c, ns, upstream, false)
+	return checkMeshEndpoints(ctx, c, ns, upstream, false, "")
 }
 
-func checkMeshEndpoints(ctx context.Context, c client.Client, ns string, upstream srrv1alpha1.UpstreamRef, requireAuthContext bool) error {
+func checkMeshEndpoints(ctx context.Context, c client.Client, ns string, upstream srrv1alpha1.UpstreamRef, requireAuthContext bool, authCallerNamespace string) error {
 	serviceName := upstream.ServiceName
 	var service corev1.Service
 	if err := c.Get(ctx, client.ObjectKey{Namespace: ns, Name: serviceName}, &service); err != nil {
@@ -308,7 +309,7 @@ func checkMeshEndpoints(ctx context.Context, c client.Client, ns string, upstrea
 				!mesh.HasHTTPMeshInit(&pod) {
 				return fmt.Errorf("%s/%s has a serving endpoint without an enforced Linkerd mesh posture", ns, serviceName)
 			}
-			if err := endpointInboundPolicyReady(ctx, c, &pod, serviceName, targetPort); err != nil {
+			if err := endpointInboundPolicyReady(ctx, c, &pod, serviceName, targetPort, authCallerNamespace); err != nil {
 				return fmt.Errorf("%s/%s has a serving endpoint without an enforced Linkerd mesh posture: %w", ns, serviceName, err)
 			}
 			if requireAuthContext && pod.Annotations["traffic.olares.io/auth-proxy-context-version"] != "1" {
@@ -331,24 +332,33 @@ func checkMeshEndpoints(ctx context.Context, c client.Client, ns string, upstrea
 	return nil
 }
 
-// A default-deny system-server exposes the tenant Auth proxy through a
-// dedicated Server. Evaluate that exception only on the resolved endpoint
-// port, never on the Service port or the nonce API listener.
-func endpointInboundPolicyReady(ctx context.Context, c client.Client, pod *corev1.Pod, serviceName string, targetPort int32) error {
+// Default-deny Auth listeners require an explicit Server on the resolved
+// endpoint port. Service port aliases and the nonce listener do not qualify.
+func endpointInboundPolicyReady(ctx context.Context, c client.Client, pod *corev1.Pod, serviceName string, targetPort int32, authCallerNamespace string) error {
 	policy := pod.Annotations[mesh.LinkerdDefaultInboundPolicyAnnotation]
 	if !mesh.ProxyHasInboundPolicy(pod, policy) {
 		return fmt.Errorf("proxy policy does not match the Pod annotation")
 	}
 	if policy == mesh.InboundPolicyClusterAuthenticated {
+		if pod.Namespace == "os-framework" && pod.Labels["traffic.olares.io/auth-backend-http"] == "strict" {
+			return fmt.Errorf("strict Auth backend must retain its default-deny proxy")
+		}
 		return nil
 	}
-	if policy != "deny" || serviceName != AutheliaBackendServiceName || targetPort != AutheliaBackendPort ||
-		!strings.HasPrefix(pod.Namespace, "user-system-") || pod.Labels["app"] != "systemserver" {
+	if policy != "deny" || serviceName != AutheliaBackendServiceName || targetPort != AutheliaBackendPort {
 		return fmt.Errorf("unsupported inbound policy %q for target port %d", policy, targetPort)
+	}
+	app := pod.Labels["app"]
+	backend := pod.Namespace == "os-framework" && app == "authelia-backend"
+	if !backend && (!strings.HasPrefix(pod.Namespace, "user-system-") || app != "systemserver") {
+		return fmt.Errorf("unexpected Pod for the Auth listener")
 	}
 	server := &unstructured.Unstructured{}
 	server.SetGroupVersionKind(schema.GroupVersionKind{Group: "policy.linkerd.io", Version: "v1beta3", Kind: "Server"})
 	key := client.ObjectKey{Namespace: pod.Namespace, Name: fmt.Sprintf("systemserver-existing-%d", targetPort)}
+	if backend {
+		key.Name = "auth-backend-http"
+	}
 	if err := c.Get(ctx, key, server); err != nil {
 		return fmt.Errorf("get Linkerd Server %s: %w", key, err)
 	}
@@ -356,15 +366,21 @@ func endpointInboundPolicyReady(ctx context.Context, c client.Client, pod *corev
 	protocol, _, _ := unstructured.NestedString(server.Object, "spec", "proxyProtocol")
 	selector, _, _ := unstructured.NestedMap(server.Object, "spec", "podSelector")
 	port, _, _ := unstructured.NestedInt64(server.Object, "spec", "port")
-	if !server.GetDeletionTimestamp().IsZero() || (access != mesh.InboundPolicyClusterAuthenticated && access != "deny") ||
-		port != int64(targetPort) || !reflect.DeepEqual(selector, map[string]any{"matchLabels": map[string]any{"app": "systemserver"}}) {
-		return fmt.Errorf("Linkerd Server %s does not enforce the expected system-server policy on port %d", key, targetPort)
+	exact := server.GetLabels()["traffic.olares.io/auth-proxy-http"] == "strict"
+	if !server.GetDeletionTimestamp().IsZero() || port != int64(targetPort) ||
+		!reflect.DeepEqual(selector, map[string]any{"matchLabels": map[string]any{"app": app}}) ||
+		(access != "deny" && (backend || exact || access != mesh.InboundPolicyClusterAuthenticated)) {
+		return fmt.Errorf("Linkerd Server %s does not enforce the expected Auth policy on port %d", key, targetPort)
 	}
 	if access == "deny" {
 		if protocol != "HTTP/1" {
-			return fmt.Errorf("Linkerd Server %s must use HTTP/1 for tenant Auth", key)
+			return fmt.Errorf("Linkerd Server %s must use HTTP/1 for Auth", key)
 		}
-		if err := strictAuthProxyPolicyReady(ctx, c, key); err != nil {
+		if backend {
+			if err := strictAuthBackendPolicyReady(ctx, c, key, authCallerNamespace); err != nil {
+				return err
+			}
+		} else if err := strictAuthProxyPolicyReady(ctx, c, key, exact); err != nil {
 			return err
 		}
 	}
@@ -382,8 +398,74 @@ func endpointInboundPolicyReady(ctx context.Context, c client.Client, pod *corev
 
 // A strict listener is available only when its own Linkerd route was accepted
 // and the gateway's credential is attached to that route.
-func strictAuthProxyPolicyReady(ctx context.Context, c client.Client, server client.ObjectKey) error {
+func strictAuthProxyPolicyReady(ctx context.Context, c client.Client, server client.ObjectKey, exact bool) error {
 	const routeName = "activation-login"
+	match := map[string]any{"path": map[string]any{"type": "PathPrefix", "value": "/api"}}
+	if exact {
+		match = canonicalAuthVerifyMatch()
+	}
+	identities, err := acceptedAuthRouteIdentities(ctx, c, server, "activation-login", match)
+	if err != nil {
+		return err
+	}
+	space := "user-space-" + strings.TrimPrefix(server.Namespace, "user-system-")
+	expected := map[string]string{
+		"envoy-os-gateway-app-gateway-f5ccc039": "os-gateway",
+		"bfl-login":                             space, "system-frontend": space, "bfl-wizard": space,
+	}
+	if exact {
+		expected = map[string]string{"envoy-os-gateway-app-gateway-f5ccc039": "os-gateway"}
+	}
+	if len(identities) != len(expected) {
+		return fmt.Errorf("tenant Auth route has unexpected mTLS identities on Server %s", server)
+	}
+	for _, raw := range identities {
+		ref, ok := raw.(map[string]any)
+		name, _ := ref["name"].(string)
+		if !ok || expected[name] == "" || !matchesAuthSA(ref, name, expected[name]) {
+			return fmt.Errorf("tenant Auth route has unexpected mTLS identities on Server %s", server)
+		}
+		delete(expected, name)
+	}
+	return nil
+}
+
+func strictAuthBackendPolicyReady(ctx context.Context, c client.Client, server client.ObjectKey, callerNamespace string) error {
+	identities, err := acceptedAuthRouteIdentities(ctx, c, server, "auth-backend-verify", canonicalAuthVerifyMatch())
+	if err != nil {
+		return err
+	}
+	callerFound := callerNamespace == ""
+	namespaces := make(map[string]bool, len(identities))
+	for _, raw := range identities {
+		ref, ok := raw.(map[string]any)
+		ns, _ := ref["namespace"].(string)
+		vault := matchesAuthSA(ref, "bfl-vault", "os-framework")
+		tenant := strings.HasPrefix(ns, "user-system-") && ns != "user-system-" &&
+			len(validation.IsDNS1123Label(ns)) == 0 && matchesAuthSA(ref, "bytetrade-sys-ops", ns)
+		if !ok || namespaces[ns] || (!vault && !tenant) {
+			return fmt.Errorf("Auth backend verification has unexpected mTLS identities")
+		}
+		namespaces[ns] = true
+		callerFound = callerFound || (tenant && ns == callerNamespace)
+	}
+	if !callerFound {
+		return fmt.Errorf("Auth backend verification has no grant for the tenant proxy")
+	}
+	return nil
+}
+
+func canonicalAuthVerifyMatch() map[string]any {
+	return map[string]any{"path": map[string]any{"type": "Exact", "value": AutheliaVerifyPath}, "method": "GET"}
+}
+
+func matchesAuthSA(ref map[string]any, name, namespace string) bool {
+	return ref["kind"] == "ServiceAccount" && ref["name"] == name && ref["namespace"] == namespace &&
+		(ref["group"] == nil || ref["group"] == "")
+}
+
+func acceptedAuthRouteIdentities(ctx context.Context, c client.Client, server client.ObjectKey,
+	routeName string, match map[string]any) ([]any, error) {
 	get := func(group, version, kind string) (*unstructured.Unstructured, error) {
 		obj := &unstructured.Unstructured{}
 		obj.SetGroupVersionKind(schema.GroupVersionKind{Group: group, Version: version, Kind: kind})
@@ -398,13 +480,21 @@ func strictAuthProxyPolicyReady(ctx context.Context, c client.Client, server cli
 	}
 	route, err := get("gateway.networking.k8s.io", "v1", "HTTPRoute")
 	if err != nil {
-		return err
+		return nil, err
 	}
 	rules, _, _ := unstructured.NestedSlice(route.Object, "spec", "rules")
-	if !reflect.DeepEqual(rules, []any{map[string]any{"matches": []any{map[string]any{
-		"path": map[string]any{"type": "PathPrefix", "value": "/api"},
-	}}}}) {
-		return fmt.Errorf("Linkerd Auth route does not cover the expected API on Server %s", server)
+	if !reflect.DeepEqual(rules, []any{map[string]any{"matches": []any{match}}}) {
+		return nil, fmt.Errorf("Linkerd Auth route does not cover the expected API on Server %s", server)
+	}
+	if match["method"] != nil {
+		refs, _, _ := unstructured.NestedSlice(route.Object, "spec", "parentRefs")
+		if len(refs) != 1 {
+			return nil, fmt.Errorf("Linkerd Auth route must attach to exactly one Server")
+		}
+		ref, _ := refs[0].(map[string]any)
+		if !authRouteParentMatches(ref, server) || ref["port"] != nil || ref["sectionName"] != nil {
+			return nil, fmt.Errorf("Linkerd Auth route is attached to an unexpected target")
+		}
 	}
 	parents, _, _ := unstructured.NestedSlice(route.Object, "status", "parents")
 	accepted := false
@@ -414,8 +504,7 @@ func strictAuthProxyPolicyReady(ctx context.Context, c client.Client, server cli
 			continue
 		}
 		ref, _, _ := unstructured.NestedMap(parent, "parentRef")
-		if ref["group"] != "policy.linkerd.io" || ref["kind"] != "Server" || ref["name"] != server.Name ||
-			(ref["namespace"] != nil && ref["namespace"] != server.Namespace) {
+		if !authRouteParentMatches(ref, server) {
 			continue
 		}
 		conditions, _, _ := unstructured.NestedSlice(parent, "conditions")
@@ -429,42 +518,28 @@ func strictAuthProxyPolicyReady(ctx context.Context, c client.Client, server cli
 		}
 	}
 	if !accepted {
-		return fmt.Errorf("Linkerd has not accepted the tenant Auth route on Server %s", server)
+		return nil, fmt.Errorf("Linkerd has not accepted the tenant Auth route on Server %s", server)
 	}
 	policy, err := get("policy.linkerd.io", "v1alpha1", "AuthorizationPolicy")
 	if err != nil {
-		return err
+		return nil, err
 	}
 	target, _, _ := unstructured.NestedMap(policy.Object, "spec", "targetRef")
 	refs, _, _ := unstructured.NestedSlice(policy.Object, "spec", "requiredAuthenticationRefs")
 	if !reflect.DeepEqual(target, map[string]any{"group": "gateway.networking.k8s.io", "kind": "HTTPRoute", "name": routeName}) ||
 		!reflect.DeepEqual(refs, []any{map[string]any{"group": "policy.linkerd.io", "kind": "MeshTLSAuthentication", "name": routeName}}) {
-		return fmt.Errorf("tenant Auth route lacks the expected mTLS authorization on Server %s", server)
+		return nil, fmt.Errorf("tenant Auth route lacks the expected mTLS authorization on Server %s", server)
 	}
 	authn, err := get("policy.linkerd.io", "v1alpha1", "MeshTLSAuthentication")
 	if err != nil {
-		return err
-	}
-	space := "user-space-" + strings.TrimPrefix(server.Namespace, "user-system-")
-	expected := map[string]string{
-		"envoy-os-gateway-app-gateway-f5ccc039": "os-gateway",
-		"bfl-login":                             space, "system-frontend": space, "bfl-wizard": space,
+		return nil, err
 	}
 	identities, _, _ := unstructured.NestedSlice(authn.Object, "spec", "identityRefs")
 	wildcards, _, _ := unstructured.NestedSlice(authn.Object, "spec", "identities")
-	if len(wildcards) != 0 || len(identities) != len(expected) {
-		return fmt.Errorf("tenant Auth route has unexpected mTLS identities on Server %s", server)
+	if len(wildcards) != 0 || len(identities) == 0 {
+		return nil, fmt.Errorf("Auth route has no explicit mTLS identities on Server %s", server)
 	}
-	for _, raw := range identities {
-		ref, ok := raw.(map[string]any)
-		name, _ := ref["name"].(string)
-		if !ok || expected[name] == "" || ref["kind"] != "ServiceAccount" || ref["namespace"] != expected[name] ||
-			(ref["group"] != nil && ref["group"] != "") {
-			return fmt.Errorf("tenant Auth route has unexpected mTLS identities on Server %s", server)
-		}
-		delete(expected, name)
-	}
-	return nil
+	return identities, nil
 }
 
 func hasInterceptedHTTPPort(ports []discoveryv1.EndpointPort, portName string, entryPort int32) bool {
@@ -545,4 +620,9 @@ func validEntryIdentityHeaders(headers map[string]any) bool {
 		matched[prefix] = true
 	}
 	return matched["remote-"] && matched["authelia-"]
+}
+
+func authRouteParentMatches(ref map[string]any, server client.ObjectKey) bool {
+	return ref["group"] == "policy.linkerd.io" && ref["kind"] == "Server" && ref["name"] == server.Name &&
+		(ref["namespace"] == nil || ref["namespace"] == server.Namespace)
 }

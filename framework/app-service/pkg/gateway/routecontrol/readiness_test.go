@@ -541,6 +541,81 @@ func TestStrictAuthProxyRequiresAcceptedRouteAndTenantIdentity(t *testing.T) {
 			unaccepted := route.DeepCopy()
 			delete(unaccepted.Object, "status")
 			check(false, srv, unaccepted, authorization, authn)
+
+			// The strict profile retains the readiness route name but must never
+			// accept the old, broader compatibility policy.
+			srv.SetLabels(map[string]string{"traffic.olares.io/auth-proxy-http": "strict"})
+			check(false, srv, route, authorization, authn)
+			route.Object["spec"] = map[string]any{
+				"parentRefs": []any{map[string]any{"group": "policy.linkerd.io", "kind": "Server", "name": server}},
+				"rules":      []any{map[string]any{"matches": []any{canonicalAuthVerifyMatch()}}},
+			}
+			check(false, srv, route, authorization, authn)
+			authn.Object["spec"] = map[string]any{"identityRefs": []any{
+				map[string]any{"kind": "ServiceAccount", "namespace": "os-gateway", "name": "envoy-os-gateway-app-gateway-f5ccc039"},
+			}}
+			check(true, srv, route, authorization, authn)
+			broadServer := srv.DeepCopy()
+			broadServer.Object["spec"].(map[string]any)["accessPolicy"] = "cluster-authenticated"
+			check(false, broadServer, route, authorization, authn)
 		})
 	}
+}
+
+func TestStrictAuthBackendRequiresAnAcceptedGrantForTenantProxy(t *testing.T) {
+	const namespace, serverName, routeName = "os-framework", "auth-backend-http", "auth-backend-verify"
+	svc := &corev1.Service{
+		ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: AutheliaBackendServiceName},
+		Spec: corev1.ServiceSpec{Selector: map[string]string{"app": "authelia-backend"},
+			Ports: []corev1.ServicePort{{Name: "http", Port: 9091, TargetPort: intstr.FromInt32(9091)}}},
+	}
+	objects := meshedServiceObjects(svc)
+	server := defaultDenyAuthProxyFixture(objects, namespace)
+	pod := objects[1].(*corev1.Pod)
+	pod.Labels = map[string]string{"app": "authelia-backend", "traffic.olares.io/auth-backend-http": "strict"}
+	svc.Spec.Selector = map[string]string{"app": "authelia-backend"}
+	server.SetName(serverName)
+	server.Object["spec"] = map[string]any{
+		"port": int64(9091), "proxyProtocol": "HTTP/1", "accessPolicy": "deny",
+		"podSelector": map[string]any{"matchLabels": map[string]any{"app": "authelia-backend"}},
+	}
+	resource := func(version, kind string, spec map[string]any) *unstructured.Unstructured {
+		return &unstructured.Unstructured{Object: map[string]any{
+			"apiVersion": version, "kind": kind, "metadata": map[string]any{"name": routeName, "namespace": namespace}, "spec": spec,
+		}}
+	}
+	parent := map[string]any{"group": "policy.linkerd.io", "kind": "Server", "name": serverName}
+	route := resource("gateway.networking.k8s.io/v1", "HTTPRoute", map[string]any{
+		"parentRefs": []any{parent},
+		"rules":      []any{map[string]any{"matches": []any{canonicalAuthVerifyMatch()}}},
+	})
+	route.Object["status"] = map[string]any{"parents": []any{map[string]any{
+		"controllerName": "linkerd.io/policy-controller", "parentRef": parent,
+		"conditions": []any{map[string]any{"type": "Accepted", "status": "True"}},
+	}}}
+	authz := resource("policy.linkerd.io/v1alpha1", "AuthorizationPolicy", map[string]any{
+		"targetRef":                  map[string]any{"group": "gateway.networking.k8s.io", "kind": "HTTPRoute", "name": routeName},
+		"requiredAuthenticationRefs": []any{map[string]any{"group": "policy.linkerd.io", "kind": "MeshTLSAuthentication", "name": routeName}},
+	})
+	authn := resource("policy.linkerd.io/v1alpha1", "MeshTLSAuthentication", map[string]any{
+		"identityRefs": []any{
+			map[string]any{"kind": "ServiceAccount", "namespace": "user-system-alice", "name": "bytetrade-sys-ops"},
+			map[string]any{"kind": "ServiceAccount", "namespace": "os-framework", "name": "bfl-vault"},
+		},
+	})
+	check := func(tenant string, want bool, policies ...client.Object) {
+		t.Helper()
+		c := fake.NewClientBuilder().WithScheme(testScheme(t)).WithObjects(append(append([]client.Object{}, objects...), policies...)...).Build()
+		ref := srrv1alpha1.UpstreamRef{ServiceName: AutheliaBackendServiceName, Port: 9091}
+		if err := checkMeshEndpoints(t.Context(), c, namespace, ref, false, tenant); (err == nil) != want {
+			t.Fatalf("readiness for %q: %v, want ready=%v", tenant, err, want)
+		}
+	}
+	check("user-system-alice", false)
+	check("user-system-alice", false, server, route, authz)
+	check("user-system-alice", true, server, route, authz, authn)
+	check("user-system-bob", false, server, route, authz, authn)
+	wide := server.DeepCopy()
+	wide.Object["spec"].(map[string]any)["accessPolicy"] = "cluster-authenticated"
+	check("user-system-alice", false, wide, route, authz, authn)
 }

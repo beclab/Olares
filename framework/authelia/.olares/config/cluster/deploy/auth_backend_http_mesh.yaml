@@ -1,0 +1,160 @@
+{{- $policy := default dict .Values.authBackendHTTPMesh -}}
+{{- if and (hasKey $policy "enforce") (not (kindIs "bool" $policy.enforce)) -}}
+{{- fail "authBackendHTTPMesh.enforce must be a boolean" -}}
+{{- end -}}
+{{- if and (not $policy.enforce) $policy.grants -}}
+{{- fail "Auth backend grants require authBackendHTTPMesh.enforce" -}}
+{{- end -}}
+{{- if $policy.enforce -}}
+{{- if and (hasKey .Values "fullHTTPMesh") (not .Values.fullHTTPMesh) -}}
+{{- fail "Auth backend HTTP mesh enforcement requires fullHTTPMesh" -}}
+{{- end -}}
+{{- if ne .Release.Namespace "os-framework" -}}
+{{- fail "Auth backend HTTP mesh policy must be deployed in os-framework" -}}
+{{- end -}}
+{{- $seenMatches := dict -}}
+{{- $tenants := dict -}}
+{{- $allowVault := false -}}
+apiVersion: policy.linkerd.io/v1beta3
+kind: Server
+metadata:
+  name: auth-backend-http
+  namespace: os-framework
+spec:
+  podSelector:
+    matchLabels:
+      app: authelia-backend
+  port: 9091
+  proxyProtocol: HTTP/1
+  accessPolicy: deny
+{{- range $grant := $policy.grants }}
+{{- if not (has $grant.method (list "GET" "HEAD" "POST" "PUT" "PATCH" "DELETE" "OPTIONS")) -}}
+{{- fail "Auth backend grant requires an explicit HTTP method" -}}
+{{- end -}}
+{{- if not (regexMatch "^/api(/[A-Za-z0-9_-]+)+$" (default "" $grant.path)) -}}
+{{- fail "Auth backend grant requires an exact canonical /api path" -}}
+{{- end -}}
+{{- $match := printf "%s %s" $grant.method $grant.path -}}
+{{- if hasKey $seenMatches $match -}}
+{{- fail "duplicate Auth backend method and path" -}}
+{{- end -}}
+{{- $_ := set $seenMatches $match true -}}
+{{- $grantTenants := default (list) $grant.tenants -}}
+{{- if and (hasKey $grant "vault") (not (kindIs "bool" $grant.vault)) -}}
+{{- fail "Auth backend grant vault must be a boolean" -}}
+{{- end -}}
+{{- if or (not (or $grantTenants $grant.vault)) (ne (len $grantTenants) (len (uniq $grantTenants))) -}}
+{{- fail "Auth backend grant requires a supported caller and unique tenants" -}}
+{{- end -}}
+{{- if $grant.vault -}}
+{{- $allowVault = true -}}
+{{- end -}}
+{{- range $tenant := $grantTenants -}}
+{{- if or (gt (len $tenant) 51) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $tenant)) -}}
+{{- fail "invalid Auth backend grant tenant" -}}
+{{- end -}}
+{{- $_ := set $tenants $tenant true -}}
+{{- end -}}
+{{- $name := printf "auth-backend-http-%s" (trunc 24 (sha256sum $match)) -}}
+{{- if eq $match "GET /api/verify" -}}
+{{- $name = "auth-backend-verify" -}}
+{{- end }}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: {{ $name }}
+  namespace: os-framework
+spec:
+  parentRefs:
+    - group: policy.linkerd.io
+      kind: Server
+      name: auth-backend-http
+  rules:
+    - matches:
+        - path:
+            type: Exact
+            value: {{ $grant.path | quote }}
+          method: {{ $grant.method }}
+---
+apiVersion: policy.linkerd.io/v1alpha1
+kind: MeshTLSAuthentication
+metadata:
+  name: {{ $name }}
+  namespace: os-framework
+spec:
+  identityRefs:
+    {{- range $tenant := sortAlpha $grantTenants }}
+    - kind: ServiceAccount
+      name: bytetrade-sys-ops
+      namespace: user-system-{{ $tenant }}
+    {{- end }}
+    {{- if $grant.vault }}
+    - kind: ServiceAccount
+      name: bfl-vault
+      namespace: os-framework
+    {{- end }}
+---
+apiVersion: policy.linkerd.io/v1alpha1
+kind: AuthorizationPolicy
+metadata:
+  name: {{ $name }}
+  namespace: os-framework
+spec:
+  targetRef:
+    group: gateway.networking.k8s.io
+    kind: HTTPRoute
+    name: {{ $name }}
+  requiredAuthenticationRefs:
+    - group: policy.linkerd.io
+      kind: MeshTLSAuthentication
+      name: {{ $name }}
+{{- end }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: auth-backend-http-mesh
+  namespace: os-framework
+  labels:
+    app.kubernetes.io/managed-by: {{ .Release.Service | default "Helm" }}
+    app.kubernetes.io/component: auth-backend-http-mesh
+spec:
+  podSelector:
+    matchLabels:
+      app: authelia-backend
+      traffic.olares.io/auth-backend-http: strict
+  policyTypes: [Ingress]
+  {{- if or $tenants $allowVault }}
+  ingress:
+    - from:
+        {{- if $tenants }}
+        - namespaceSelector:
+            matchExpressions:
+              - key: kubernetes.io/metadata.name
+                operator: In
+                values:
+                  {{- range $tenant := keys $tenants | sortAlpha }}
+                  - user-system-{{ $tenant }}
+                  {{- end }}
+          podSelector:
+            matchLabels:
+              app: systemserver
+              linkerd.io/control-plane-ns: os-mesh
+        {{- end }}
+        {{- if $allowVault }}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: os-framework
+          podSelector:
+            matchLabels:
+              app: vault-server
+              linkerd.io/control-plane-ns: os-mesh
+        {{- end }}
+      ports:
+        - {protocol: TCP, port: 9091}
+        - {protocol: TCP, port: 4143}
+  {{- else }}
+  ingress: []
+  {{- end }}
+{{- end }}

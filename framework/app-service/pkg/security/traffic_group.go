@@ -235,7 +235,7 @@ func BuildTrafficGroupIsolationBundle(namespace string) []netv1.NetworkPolicy {
 	if namespace == "os-framework" {
 		for i := range out {
 			if len(out[i].Spec.Ingress) > 0 {
-				out[i].Spec.PodSelector.MatchExpressions = append(out[i].Spec.PodSelector.MatchExpressions, excludeStrictMarket)
+				out[i].Spec.PodSelector.MatchExpressions = append(out[i].Spec.PodSelector.MatchExpressions, excludeStrictMarket, excludeStrictAuthBackend)
 			}
 		}
 	}

@@ -47,7 +47,7 @@ func TestNonceMeshAdmissionRejectsBypass(t *testing.T) {
 		return value.Value()
 	}
 	fixture := `{"metadata":{"labels":{"app":"systemserver"},"annotations":{"traffic.olares.io/mtls-mode":"Required","linkerd.io/inject":"enabled","config.linkerd.io/default-inbound-policy":"deny","config.linkerd.io/proxy-enable-native-sidecar":"true"}},"spec":{"serviceAccountName":"bytetrade-sys-ops","containers":[{"name":"system-server","env":[{"name":"NONCE_AUTHORIZATION_MODE","value":"linkerd"}]}],"initContainers":[{"name":"linkerd-init"},{"name":"linkerd-proxy","restartPolicy":"Always","startupProbe":{},"env":[{"name":"LINKERD2_PROXY_INBOUND_DEFAULT_POLICY","value":"deny"}]}]}}`
-	for _, mode := range []string{"valid", "auth-compat", "bfl-compat", "entry-compat", "no-inject", "no-enrollment", "no-app-label", "skip-inbound", "skip-outbound", "skip-subnet", "host-network", "host-port", "missing-proxy", "proxy-not-deny", "default-not-deny", "missing-native", "nonce-mode-disabled"} {
+	for _, mode := range []string{"valid", "auth-compat", "strict-auth-valid", "strict-auth-wrong-sa", "strict-auth-no-label", "strict-auth-allows-cluster", "bfl-compat", "entry-compat", "no-inject", "no-enrollment", "no-app-label", "skip-inbound", "skip-outbound", "skip-subnet", "host-network", "host-port", "missing-proxy", "proxy-not-deny", "default-not-deny", "missing-native", "nonce-mode-disabled"} {
 		t.Run(mode, func(t *testing.T) {
 			var object map[string]any
 			if err := json.Unmarshal([]byte(fixture), &object); err != nil {
@@ -57,7 +57,20 @@ func TestNonceMeshAdmissionRejectsBypass(t *testing.T) {
 			ann := meta["annotations"].(map[string]any)
 			spec := object["spec"].(map[string]any)
 			namespace := "user-system-alice"
+			var oldObject any
+			if strings.HasPrefix(mode, "strict-auth-") {
+				namespace = "os-framework"
+				meta["labels"] = map[string]any{"app": "authelia-backend", "traffic.olares.io/auth-backend-http": "strict"}
+				spec["serviceAccountName"] = "authelia-backend"
+			}
 			switch mode {
+			case "strict-auth-wrong-sa":
+				spec["serviceAccountName"] = "default"
+			case "strict-auth-no-label":
+				oldObject = map[string]any{"metadata": map[string]any{"labels": map[string]any{"traffic.olares.io/auth-backend-http": "strict"}}}
+				delete(meta["labels"].(map[string]any), "traffic.olares.io/auth-backend-http")
+			case "strict-auth-allows-cluster":
+				ann["config.linkerd.io/default-inbound-policy"] = "cluster-authenticated"
 			case "auth-compat":
 				namespace = "os-framework"
 				meta["labels"] = map[string]any{"app": "authelia-backend"}
@@ -98,7 +111,7 @@ func TestNonceMeshAdmissionRejectsBypass(t *testing.T) {
 				spec["containers"].([]any)[0].(map[string]any)["env"] = []any{}
 			}
 			variables := map[string]any{}
-			values := map[string]any{"object": object, "oldObject": nil, "request": map[string]any{"namespace": namespace}, "variables": variables}
+			values := map[string]any{"object": object, "oldObject": oldObject, "request": map[string]any{"namespace": namespace}, "variables": variables}
 			if eval(policy.Spec.MatchConditions[0].Expression, values) != true {
 				t.Fatal("system-server escaped admission selection")
 			}
@@ -112,7 +125,7 @@ func TestNonceMeshAdmissionRejectsBypass(t *testing.T) {
 					break
 				}
 			}
-			if allowed != (mode == "valid" || strings.HasSuffix(mode, "-compat")) {
+			if allowed != (mode == "valid" || mode == "strict-auth-valid" || strings.HasSuffix(mode, "-compat")) {
 				t.Fatalf("admission boundary failed: %s", mode)
 			}
 		})

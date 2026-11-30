@@ -255,7 +255,11 @@ func systemLoginTransport(ctx context.Context, c client.Client, srr *srrv1alpha1
 		if svc.Spec.Type != corev1.ServiceTypeClusterIP || !maps.Equal(svc.Spec.Selector, target.selector) {
 			return nil, fmt.Errorf("login dependency %s/%s has an unexpected Service configuration", svc.Namespace, svc.Name)
 		}
-		if err := checkMeshEndpoints(ctx, c, target.namespace, ref, wizard && target.namespace == authNS); err != nil {
+		authCallerNamespace := ""
+		if target.namespace == "os-framework" {
+			authCallerNamespace = authNS
+		}
+		if err := checkMeshEndpoints(ctx, c, target.namespace, ref, wizard && target.namespace == authNS, authCallerNamespace); err != nil {
 			return nil, err
 		}
 		backend, err := transportBackend(ctx, c, &svc, ref.Port)

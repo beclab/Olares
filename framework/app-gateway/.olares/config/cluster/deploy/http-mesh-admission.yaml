@@ -31,6 +31,11 @@ spec:
         (request.namespace == 'os-gateway' && has(object.metadata.labels) &&
          'gateway.envoyproxy.io/owning-gateway-name' in object.metadata.labels &&
          object.metadata.labels['gateway.envoyproxy.io/owning-gateway-name'] in ['app-gateway', 'app-access-internal'])
+        || (request.namespace == 'os-framework' &&
+          ((has(object.metadata.labels) && 'traffic.olares.io/auth-backend-http' in object.metadata.labels &&
+            object.metadata.labels['traffic.olares.io/auth-backend-http'] == 'strict') ||
+           (oldObject != null && has(oldObject.metadata.labels) && 'traffic.olares.io/auth-backend-http' in oldObject.metadata.labels &&
+            oldObject.metadata.labels['traffic.olares.io/auth-backend-http'] == 'strict')))
   variables:
     - name: bflAPI
       expression: >-
@@ -52,8 +57,15 @@ spec:
         has(object.metadata.annotations) &&
         'config.linkerd.io/proxy-enable-native-sidecar' in object.metadata.annotations &&
         object.metadata.annotations['config.linkerd.io/proxy-enable-native-sidecar'] == 'true'
+    - name: strictAuthBackend
+      expression: >-
+        request.namespace == 'os-framework' &&
+        ((has(object.metadata.labels) && 'traffic.olares.io/auth-backend-http' in object.metadata.labels &&
+          object.metadata.labels['traffic.olares.io/auth-backend-http'] == 'strict') ||
+         (oldObject != null && has(oldObject.metadata.labels) && 'traffic.olares.io/auth-backend-http' in oldObject.metadata.labels &&
+          oldObject.metadata.labels['traffic.olares.io/auth-backend-http'] == 'strict'))
     - name: inboundPolicy
-      expression: "variables.internalGateway || variables.bflAPI || variables.systemServer ? 'deny' : 'cluster-authenticated'"
+      expression: "variables.internalGateway || variables.bflAPI || variables.systemServer || variables.strictAuthBackend ? 'deny' : 'cluster-authenticated'"
   validations:
     - expression: >-
         !variables.systemServer ||
@@ -64,6 +76,15 @@ spec:
          object.spec.containers.exists(c, c.name == 'system-server' && has(c.env) &&
            c.env.exists(e, e.name == 'NONCE_AUTHORIZATION_MODE' && has(e.value) && e.value == 'linkerd' && !has(e.valueFrom))))
       message: System-server nonce requires retained mesh enrollment and the native proxy.
+    - expression: >-
+        !variables.strictAuthBackend ||
+        (has(object.metadata.labels) && 'app' in object.metadata.labels && object.metadata.labels['app'] == 'authelia-backend' &&
+         'traffic.olares.io/auth-backend-http' in object.metadata.labels &&
+         object.metadata.labels['traffic.olares.io/auth-backend-http'] == 'strict' &&
+         has(object.spec.serviceAccountName) && object.spec.serviceAccountName in ['authelia-backend', 'os-internal'] &&
+         has(object.metadata.annotations) && 'traffic.olares.io/mtls-mode' in object.metadata.annotations &&
+         object.metadata.annotations['traffic.olares.io/mtls-mode'] == 'Required' && variables.nativeProxy)
+      message: Strict Authelia Pods require their registered workload identity and native proxy.
     - expression: >-
         has(object.metadata.annotations) &&
         'linkerd.io/inject' in object.metadata.annotations &&

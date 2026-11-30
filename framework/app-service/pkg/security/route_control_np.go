@@ -59,6 +59,9 @@ func IsAppGatewayMeshManagedNP(np *netv1.NetworkPolicy) bool {
 // owns the policy and the security-controller namespace sweep must preserve it.
 func IsAppServiceManagedExternalNP(np *netv1.NetworkPolicy) bool {
 	return IsRouteControlManagedNP(np) || IsCallerJWTManagedNP(np) || IsAppGatewayMeshManagedNP(np) ||
+		(np != nil && np.Namespace == "os-framework" && np.Name == "auth-backend-http-mesh" &&
+			np.Labels[RouteControlManagedByLabel] == "Helm" &&
+			np.Labels[RouteControlComponentLabel] == "auth-backend-http-mesh") ||
 		(np != nil && np.Namespace == "os-framework" && np.Name == "market-backend-mtls-ingress" &&
 			np.Labels[RouteControlManagedByLabel] == "Helm" &&
 			np.Labels[RouteControlComponentLabel] == "market-backend-mtls") ||

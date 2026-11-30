@@ -1,3 +1,4 @@
+{{- $authBackendHTTP := default dict .Values.authBackendHTTPMesh -}}
 {{- $caller := "authelia-backend" -}}
 {{- with lookup "apps/v1" "Deployment" .Release.Namespace "authelia-backend" -}}
 {{- $caller = .spec.template.spec.serviceAccountName -}}
@@ -246,10 +247,13 @@ spec:
       labels:
         app: authelia-backend
         traffic.olares.io/platform-mesh: "true"
+        {{- if $authBackendHTTP.enforce }}
+        traffic.olares.io/auth-backend-http: strict
+        {{- end }}
       annotations:
         linkerd.io/inject: enabled
         config.linkerd.io/proxy-enable-native-sidecar: "true"
-        config.linkerd.io/default-inbound-policy: cluster-authenticated
+        config.linkerd.io/default-inbound-policy: {{ ternary "deny" "cluster-authenticated" (default false $authBackendHTTP.enforce) }}
         traffic.olares.io/mtls-mode: Required
     spec:
       serviceAccountName: {{ $caller }}
