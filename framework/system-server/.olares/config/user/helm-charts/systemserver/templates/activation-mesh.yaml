@@ -7,6 +7,9 @@
 {{- fail "activation policies require the tenant launcher namespace" -}}
 {{- end -}}
 {{- $policy := default dict .Values.bfl.authProxyHTTPMesh -}}
+{{- if and (hasKey $policy "activationProfile") (not (kindIs "bool" $policy.activationProfile)) -}}
+{{- fail "authProxyHTTPMesh.activationProfile must be a boolean" -}}
+{{- end -}}
 {{- $provider := default dict .Values.bfl.providerHTTPMesh -}}
 {{- if and (hasKey $provider "enforce") (not (kindIs "bool" $provider.enforce)) -}}
 {{- fail "providerHTTPMesh.enforce must be a boolean" -}}
@@ -53,7 +56,7 @@ spec:
 {{- $wizard := dict "name" "bfl-wizard" "namespace" $space -}}
 {{- $bfl := dict "name" "bytetrade-controller" "namespace" $space -}}
 {{- $_ := set $vaultRule "accounts" (list $wizard $desktop) -}}
-{{- if and (not $policy.enforce) $policy.grants -}}
+{{- if and (not $policy.enforce) (or $policy.grants $policy.activationProfile) -}}
 {{- fail "Auth proxy grants require authProxyHTTPMesh.enforce" -}}
 {{- end -}}
 {{- /* The existing provider listener serves enrolled user apps through application-level RBAC. */ -}}
@@ -115,7 +118,20 @@ spec:
 {{- if $policy.enforce -}}
 {{- $callers := dict "gateway" $gateway "login" $login "desktop" $desktop "wizard" $wizard -}}
 {{- $seenMatches := dict -}}
-{{- range $grant := $policy.grants -}}
+{{- $authGrants := default (list) $policy.grants -}}
+{{- if $policy.activationProfile -}}
+{{- /* The profile covers the registered login, Wizard and self-service calls.
+      Add separately reviewed grants for other clients and reset targets. */ -}}
+{{- $authGrants = concat $authGrants (list
+  (dict "method" "GET" "path" "/api/verify" "callers" (list "gateway"))
+  (dict "method" "GET" "path" "/api/state" "callers" (list "login"))
+  (dict "method" "POST" "path" "/api/firstfactor" "callers" (list "login" "wizard"))
+  (dict "method" "POST" "path" "/api/secondfactor/totp" "callers" (list "login" "wizard"))
+  (dict "method" "POST" "path" "/api/refresh" "callers" (list "login" "desktop" "wizard"))
+  (dict "method" "POST" "path" "/api/logout" "callers" (list "login"))
+  (dict "method" "POST" "path" (printf "/api/reset/%s/password" $tenant) "callers" (list "desktop"))) -}}
+{{- end -}}
+{{- range $grant := $authGrants -}}
 {{- if not (has $grant.method (list "GET" "HEAD" "POST" "PUT" "PATCH" "DELETE" "OPTIONS")) -}}
 {{- fail "Auth proxy grant requires an explicit HTTP method" -}}
 {{- end -}}

@@ -2,7 +2,10 @@
 {{- if and (hasKey $policy "enforce") (not (kindIs "bool" $policy.enforce)) -}}
 {{- fail "authBackendHTTPMesh.enforce must be a boolean" -}}
 {{- end -}}
-{{- if and (not $policy.enforce) $policy.grants -}}
+{{- if and (hasKey $policy "activationTenants") (not (kindIs "slice" $policy.activationTenants)) -}}
+{{- fail "authBackendHTTPMesh.activationTenants must be a list" -}}
+{{- end -}}
+{{- if and (not $policy.enforce) (or $policy.grants $policy.activationTenants) -}}
 {{- fail "Auth backend grants require authBackendHTTPMesh.enforce" -}}
 {{- end -}}
 {{- if $policy.enforce -}}
@@ -15,6 +18,22 @@
 {{- $seenMatches := dict -}}
 {{- $tenants := dict -}}
 {{- $allowVault := false -}}
+{{- $grants := default (list) $policy.grants -}}
+{{- $activationTenants := default (list) $policy.activationTenants -}}
+{{- if $activationTenants -}}
+{{- range $route := list
+  (dict "method" "GET" "path" "/api/verify")
+  (dict "method" "GET" "path" "/api/state")
+  (dict "method" "POST" "path" "/api/firstfactor")
+  (dict "method" "POST" "path" "/api/secondfactor/totp")
+  (dict "method" "POST" "path" "/api/refresh")
+  (dict "method" "POST" "path" "/api/logout") -}}
+{{- $grants = append $grants (merge $route (dict "tenants" $activationTenants)) -}}
+{{- end -}}
+{{- range $tenant := $activationTenants -}}
+{{- $grants = append $grants (dict "method" "POST" "path" (printf "/api/reset/%s/password" $tenant) "tenants" (list $tenant)) -}}
+{{- end -}}
+{{- end -}}
 apiVersion: policy.linkerd.io/v1beta3
 kind: Server
 metadata:
@@ -27,7 +46,7 @@ spec:
   port: 9091
   proxyProtocol: HTTP/1
   accessPolicy: deny
-{{- range $grant := $policy.grants }}
+{{- range $grant := $grants }}
 {{- if not (has $grant.method (list "GET" "HEAD" "POST" "PUT" "PATCH" "DELETE" "OPTIONS")) -}}
 {{- fail "Auth backend grant requires an explicit HTTP method" -}}
 {{- end -}}
