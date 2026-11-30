@@ -23,6 +23,13 @@ import (
 
 func renderNonceManifests(t *testing.T, namespace, tenant string, paths ...string) map[string]map[string]any {
 	t.Helper()
+	return renderNonceReleaseManifests(t, chartutil.ReleaseOptions{
+		Namespace: namespace, Name: "nonce-test", Revision: 1, IsInstall: true,
+	}, tenant, paths...)
+}
+
+func renderNonceReleaseManifests(t *testing.T, release chartutil.ReleaseOptions, tenant string, paths ...string) map[string]map[string]any {
+	t.Helper()
 	c := &chart.Chart{Metadata: &chart.Metadata{Name: "nonce-contract"}}
 	for _, path := range paths {
 		data, err := os.ReadFile(path)
@@ -31,7 +38,7 @@ func renderNonceManifests(t *testing.T, namespace, tenant string, paths ...strin
 		}
 		c.Templates = append(c.Templates, &chart.File{Name: "templates/" + filepath.Base(path), Data: data})
 	}
-	values, err := chartutil.ToRenderValues(c, map[string]any{"rootPath": "/olares", "autheliaBackendImage": "beclab/auth:0.2.63-1.12.8-50b54e7c", "bfl": map[string]any{"username": tenant}}, chartutil.ReleaseOptions{Namespace: namespace, Name: "nonce-test"}, nil)
+	values, err := chartutil.ToRenderValues(c, map[string]any{"rootPath": "/olares", "autheliaBackendImage": "beclab/auth:0.2.63-1.12.8-50b54e7c", "bfl": map[string]any{"username": tenant}}, release, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -156,6 +163,7 @@ func TestNonceMeshIdentityAndTenantBinding(t *testing.T) {
 			if !reflect.DeepEqual(existing["rules"], []any{map[string]any{"matches": matches}}) {
 				t.Fatal("the registry compatibility route does not match exactly the supported POST operations")
 			}
+			checkRegistryInstallerIdentity(t, docs)
 			for _, port := range []string{"6379", "27017", "5432", "4222", "3010", "4568", "8080"} {
 				server := docs["Server/systemserver-existing-"+port]["spec"].(map[string]any)
 				if server["accessPolicy"] != "cluster-authenticated" {
@@ -339,6 +347,49 @@ func TestActivationChartsRetainOnlyTheLiveAutheliaCaller(t *testing.T) {
 	}
 }
 
+func checkRegistryInstallerIdentity(t *testing.T, docs map[string]map[string]any) {
+	t.Helper()
+	const name = "systemserver-api-existing"
+	auth, policy := docs["MeshTLSAuthentication/"+name], docs["AuthorizationPolicy/"+name]
+	if !reflect.DeepEqual(auth["spec"], map[string]any{"identityRefs": []any{
+		map[string]any{"kind": "ServiceAccount", "name": "os-internal", "namespace": "os-framework"},
+	}}) {
+		t.Fatalf("registry requires exactly the framework installer identity: %v", auth)
+	}
+	if !reflect.DeepEqual(policy["spec"], map[string]any{
+		"targetRef": map[string]any{"group": "gateway.networking.k8s.io", "kind": "HTTPRoute", "name": name},
+		"requiredAuthenticationRefs": []any{
+			map[string]any{"group": "policy.linkerd.io", "kind": "MeshTLSAuthentication", "name": name},
+		},
+	}) {
+		t.Fatalf("registry authorization must select its own route and identity: %v", policy)
+	}
+}
+
+func TestSystemServerRegistryInstallerIdentityAcrossInstallAndUpgrade(t *testing.T) {
+	const nonceTemplate = "../../../system-server/.olares/config/user/helm-charts/systemserver/templates/nonce-mesh.yaml"
+	installed := renderNonceManifests(t, "user-space-alice", "alice", nonceTemplate)
+	upgraded := renderNonceReleaseManifests(t, chartutil.ReleaseOptions{
+		Namespace: "user-space-alice", Name: "nonce-test", Revision: 2, IsUpgrade: true,
+	}, "alice", nonceTemplate)
+	checkRegistryInstallerIdentity(t, installed)
+	checkRegistryInstallerIdentity(t, upgraded)
+	if !reflect.DeepEqual(installed, upgraded) {
+		t.Fatal("the upgrade must preserve the registry resource names and the independent nonce policy")
+	}
+
+	const appServiceTemplate = "../../.olares/config/cluster/deploy/appservice_deploy.yaml"
+	framework, err := renderMeshManifests(t, map[string]any{}, appServiceTemplate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pod := framework["StatefulSet/app-service"]["spec"].(map[string]any)["template"].(map[string]any)
+	if pod["spec"].(map[string]any)["serviceAccountName"] != "os-internal" ||
+		framework["StatefulSet/app-service"]["metadata"].(map[string]any)["namespace"] != "os-framework" {
+		t.Fatal("the registry caller must match the app-service workload")
+	}
+}
+
 func TestStrictSystemServerRegistryHTTPGrants(t *testing.T) {
 	const template = "../../../system-server/.olares/config/user/helm-charts/systemserver/templates/nonce-mesh.yaml"
 	const namespace = "user-space-alice"
@@ -397,5 +448,17 @@ func TestStrictSystemServerRegistryHTTPGrants(t *testing.T) {
 	}
 	if _, err := render(namespace, true, false, provider); err == nil {
 		t.Fatal("enabled strict registration on the legacy Mesh path")
+	}
+
+	rollback, err := render(namespace, false, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkRegistryInstallerIdentity(t, rollback)
+	if rollback["AuthorizationPolicy/systemserver-registry-provider-register"] != nil ||
+		rollback["AuthorizationPolicy/systemserver-registry-permission-unregister"] != nil ||
+		!reflect.DeepEqual(rollback["Server/systemserver-api"], docs["Server/systemserver-api"]) ||
+		!reflect.DeepEqual(rollback["AuthorizationPolicy/systemserver-nonce"], docs["AuthorizationPolicy/systemserver-nonce"]) {
+		t.Fatal("returning to the installer profile must preserve default deny and nonce isolation")
 	}
 }

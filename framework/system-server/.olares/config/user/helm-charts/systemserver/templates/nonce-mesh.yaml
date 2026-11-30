@@ -112,7 +112,9 @@ spec:
 {{- $rules = append $rules (dict "name" (printf "systemserver-registry-%s" $operation) "operations" (list $operation) "callers" $grant.callers) -}}
 {{- end -}}
 {{- else -}}
-{{- $rules = list (dict "name" "systemserver-api-existing" "operations" (keys $operations | sortAlpha)) -}}
+{{- /* The framework app-service executes the built-in Helm lifecycle operations. */ -}}
+{{- $installer := dict "name" "os-internal" "namespace" "os-framework" -}}
+{{- $rules = list (dict "name" "systemserver-api-existing" "operations" (keys $operations | sortAlpha) "callers" (list $installer)) -}}
 {{- end -}}
 {{- range $rule := $rules }}
 ---
@@ -141,16 +143,12 @@ metadata:
   name: {{ $rule.name }}
   namespace: {{ $ns }}
 spec:
-  {{- if $registry.enforce }}
   identityRefs:
     {{- range $caller := $rule.callers }}
     - kind: ServiceAccount
       name: {{ $caller.name | quote }}
       namespace: {{ $caller.namespace | quote }}
     {{- end }}
-  {{- else }}
-  identities: ["*.serviceaccount.identity.linkerd.cluster.local"]
-  {{- end }}
 ---
 apiVersion: policy.linkerd.io/v1alpha1
 kind: AuthorizationPolicy
