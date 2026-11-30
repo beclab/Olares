@@ -290,9 +290,12 @@ func buildIntranetForwardedProtoFilter() *hcmv3.HttpFilter {
 // All callers use well-known Envoy types whose type URLs are always registered,
 // so a failure here indicates a programming error rather than a runtime condition.
 func mustAny(m proto.Message) *anypb.Any {
-	a, err := anypb.New(m)
-	if err != nil {
-		panic(fmt.Sprintf("anypb.New(%T): %v", m, err))
+	// xDS hashes the encoded resource, including the opaque bytes in Any.
+	// Sort nested protobuf maps before packing so a no-op translation does
+	// not publish a new version that Envoy can ACK without reloading.
+	a := &anypb.Any{}
+	if err := anypb.MarshalFrom(a, m, proto.MarshalOptions{Deterministic: true}); err != nil {
+		panic(fmt.Sprintf("pack Envoy config %T: %v", m, err))
 	}
 	return a
 }

@@ -20,9 +20,22 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/structpb"
 
 	"github.com/beclab/l4-bfl-proxy/internal/ir"
 )
+
+func TestPackedEnvoyConfigUsesStableWireVersions(t *testing.T) {
+	first, err := structpb.NewStruct(map[string]any{"z": "same", "a": "value", "second": map[string]any{"b": true, "a": false}})
+	require.NoError(t, err)
+	want, err := (proto.MarshalOptions{Deterministic: true}).Marshal(first)
+	require.NoError(t, err)
+	for range 64 {
+		require.Equal(t, want, mustAny(first).Value)
+	}
+	first.Fields["a"] = structpb.NewStringValue("changed")
+	require.NotEqual(t, want, mustAny(first).Value)
+}
 
 // ---------------------------------------------------------------------------
 // helpers
