@@ -12,6 +12,13 @@ import (
 	"helm.sh/helm/v3/pkg/chart"
 	"helm.sh/helm/v3/pkg/chartutil"
 	"helm.sh/helm/v3/pkg/engine"
+	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/client-go/dynamic"
+	dynamicfake "k8s.io/client-go/dynamic/fake"
 )
 
 func renderNonceManifests(t *testing.T, namespace, tenant string, paths ...string) map[string]map[string]any {
@@ -87,8 +94,8 @@ func TestNonceMeshIdentityAndTenantBinding(t *testing.T) {
 					declared[port.(map[string]any)["containerPort"]] = true
 				}
 				if c["name"] == "system-server" {
-					if c["image"] != "beclab/system-server:0.1.37" {
-						t.Fatalf("mesh enrollment must preserve the platform system-server image, got %v", c["image"])
+					if c["image"] != "beclab/system-server@sha256:b898ad3621187c2d57761f2b26987a6058e619b2e5b5c9c416ea3bcce185cc8d" {
+						t.Fatalf("mesh enrollment needs the verified nonce receiver image, got %v", c["image"])
 					}
 					enrolled := false
 					for _, env := range c["env"].([]any) {
@@ -229,5 +236,101 @@ func TestAutheliaDedicatedLeastPrivilegeWithoutNonceToken(t *testing.T) {
 		if v["name"] == "nonce-credential" {
 			t.Fatal("Authelia still requires a new nonce token")
 		}
+	}
+}
+
+type activationLookupClient struct {
+	dynamic.Interface
+}
+
+func (c activationLookupClient) GetClientFor(version, kind string) (dynamic.NamespaceableResourceInterface, bool, error) {
+	gv, err := schema.ParseGroupVersion(version)
+	if err != nil {
+		return nil, false, err
+	}
+	return c.Resource(gv.WithResource(strings.ToLower(kind) + "s")), true, nil
+}
+
+func TestActivationChartsRetainOnlyTheLiveAutheliaCaller(t *testing.T) {
+	files := []struct{ namespace, path string }{
+		{"os-framework", "../../../authelia/.olares/config/cluster/deploy/auth_backend_deploy.yaml"},
+		{"user-space-alice", "../../../bfl/.olares/config/launcher/templates/bfl-api-mtls.yaml"},
+		{"user-system-alice", "../../../system-server/.olares/config/user/helm-charts/systemserver/templates/nonce-mesh.yaml"},
+	}
+	for _, account := range []string{"authelia-backend", "os-internal", "other"} {
+		t.Run(account, func(t *testing.T) {
+			scheme := runtime.NewScheme()
+			for _, add := range []func(*runtime.Scheme) error{appsv1.AddToScheme, corev1.AddToScheme} {
+				if err := add(scheme); err != nil {
+					t.Fatal(err)
+				}
+			}
+			deploy := &appsv1.Deployment{
+				ObjectMeta: metav1.ObjectMeta{Name: "authelia-backend", Namespace: "os-framework"},
+				Spec:       appsv1.DeploymentSpec{Template: corev1.PodTemplateSpec{Spec: corev1.PodSpec{ServiceAccountName: account}}},
+			}
+			kube := activationLookupClient{dynamicfake.NewSimpleDynamicClient(scheme, deploy)}
+			for _, file := range files {
+				data, err := os.ReadFile(file.path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				ch := &chart.Chart{Metadata: &chart.Metadata{Name: "activation"}, Templates: []*chart.File{
+					{Name: "templates/test.yaml", Data: data},
+				}}
+				values, err := chartutil.ToRenderValues(ch, map[string]any{
+					"rootPath": "/olares", "bfl": map[string]any{"username": "alice", "prepareAPIMesh": true},
+				}, chartutil.ReleaseOptions{Name: "activation", Namespace: file.namespace}, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				rendered, err := engine.RenderWithClientProvider(ch, values, kube)
+				if account == "other" {
+					if err == nil || !strings.Contains(err.Error(), "unexpected ServiceAccount") {
+						t.Fatalf("chart %s accepted unknown identity: %v", file.path, err)
+					}
+					continue
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				decoder := yaml.NewDecoder(strings.NewReader(rendered["activation/templates/test.yaml"]))
+				found := false
+				for {
+					var obj struct {
+						Kind     string
+						Metadata struct{ Name string }
+						Spec     struct {
+							Template struct {
+								Spec struct {
+									ServiceAccountName string `yaml:"serviceAccountName"`
+								}
+							}
+							Identities []struct{ Name, Namespace string } `yaml:"identityRefs"`
+						}
+					}
+					if err := decoder.Decode(&obj); err == io.EOF {
+						break
+					} else if err != nil {
+						t.Fatal(err)
+					}
+					if obj.Kind == "Deployment" && obj.Metadata.Name == "authelia-backend" {
+						found = obj.Spec.Template.Spec.ServiceAccountName == account
+					}
+					if obj.Kind == "MeshTLSAuthentication" && (obj.Metadata.Name == "systemserver-nonce" || obj.Metadata.Name == "bfl-api-user-info") {
+						var callers []string
+						for _, ref := range obj.Spec.Identities {
+							if ref.Namespace == "os-framework" {
+								callers = append(callers, ref.Name)
+							}
+						}
+						found = reflect.DeepEqual(callers, []string{account})
+					}
+				}
+				if !found {
+					t.Fatalf("chart %s did not select exactly %s in os-framework", file.path, account)
+				}
+			}
+		})
 	}
 }

@@ -40,6 +40,32 @@ func TestValidateUserChartSourcesBeforeCopy(t *testing.T) {
 	if err := validateUserChartSources(root); err != nil {
 		t.Fatal(err)
 	}
+	writeTemplate := func(chart, name, content string) {
+		t.Helper()
+		templates := filepath.Join(root, "apps", chart, "templates")
+		if err := os.MkdirAll(templates, 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(templates, name), []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeTemplate("systemserver", "nonce-mesh.yaml", "kind: Server")
+	writeTemplate("systemserver", "systemserver_deploy.yaml", "meshSystemServerImage")
+	writeTemplate("auth", "auth_deploy.yaml", "serviceAccountName: os-internal")
+	if err := validateUserChartSources(root); err == nil {
+		t.Fatal("activation bundle with stale auth was accepted")
+	}
+	writeTemplate("auth", "auth_deploy.yaml", "serviceAccountName: bfl-login")
+	writeTemplate("systemserver", "systemserver_deploy.yaml", "image: beclab/system-server:0.1.37")
+	if err := validateUserChartSources(root); err == nil {
+		t.Fatal("activation bundle with stale nonce image was accepted")
+	}
+	writeTemplate("systemserver", "systemserver_deploy.yaml", "meshSystemServerImage")
+	if err := validateUserChartSources(root); err != nil {
+		t.Fatal(err)
+	}
+
 }
 
 func TestPublishUserChartsDoesNotSwitchOnPartialCopy(t *testing.T) {

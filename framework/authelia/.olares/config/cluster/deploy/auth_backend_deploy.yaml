@@ -1,3 +1,10 @@
+{{- $caller := "authelia-backend" -}}
+{{- with lookup "apps/v1" "Deployment" .Release.Namespace "authelia-backend" -}}
+{{- $caller = .spec.template.spec.serviceAccountName -}}
+{{- if not (has $caller (list "authelia-backend" "os-internal")) -}}
+{{- fail "unexpected ServiceAccount for the existing Authelia backend" -}}
+{{- end -}}
+{{- end -}}
 
 
 {{ $auth_rootpath := printf "%s%s" .Values.rootPath "/rootfs/auth" }}
@@ -245,8 +252,8 @@ spec:
         config.linkerd.io/default-inbound-policy: cluster-authenticated
         traffic.olares.io/mtls-mode: Required
     spec:
-      serviceAccountName: authelia-backend
-      serviceAccount: authelia-backend
+      serviceAccountName: {{ $caller }}
+      serviceAccount: {{ $caller }}
       priorityClassName: "system-cluster-critical"
       affinity:
         nodeAffinity:

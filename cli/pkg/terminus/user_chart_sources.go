@@ -39,9 +39,36 @@ func validateUserChartSources(configDir string) error {
 	if chartCount == 0 {
 		return fmt.Errorf("no user application charts in %s", appsDir)
 	}
-	for _, name := range []string{"systemserver", "wizard"} {
+	for _, name := range []string{"auth", "systemserver", "wizard"} {
 		if err := checkChart(filepath.Join(appsDir, name)); err != nil {
 			return err
+		}
+	}
+	// Bundles that contain the nonce policy must also include its compatible
+	// receiver and the dedicated frontend identity used during activation.
+	nonce := filepath.Join(appsDir, "systemserver", "templates", "nonce-mesh.yaml")
+	if _, err := os.Stat(nonce); os.IsNotExist(err) {
+		launcher, readErr := os.ReadFile(filepath.Join(configDir, "launcher", "templates", "bfl-api-mtls.yaml"))
+		if readErr != nil && !os.IsNotExist(readErr) {
+			return fmt.Errorf("inspect launcher activation policy: %w", readErr)
+		}
+		if strings.Contains(string(launcher), "$fullHTTPMesh") {
+			return fmt.Errorf("full HTTP mesh bundle is missing %s", nonce)
+		}
+		return nil
+	} else if err != nil {
+		return fmt.Errorf("inspect activation nonce policy: %w", err)
+	}
+	for _, contract := range []struct{ chart, file, marker string }{
+		{"auth", "auth_deploy.yaml", "serviceAccountName: bfl-login"},
+		{"systemserver", "systemserver_deploy.yaml", "meshSystemServerImage"},
+	} {
+		source, err := os.ReadFile(filepath.Join(appsDir, contract.chart, "templates", contract.file))
+		if err != nil {
+			return fmt.Errorf("read activation template %s: %w", contract.file, err)
+		}
+		if !strings.Contains(string(source), contract.marker) {
+			return fmt.Errorf("activation template %s is incompatible with the nonce policy", contract.file)
 		}
 	}
 	return nil
@@ -76,6 +103,7 @@ func publishUserChartBundle(configDir, pod string, run func(...string) (string, 
 test -s "$1/launcher/Chart.yaml"
 test -s "$1/apps/systemserver/Chart.yaml"
 test -s "$1/apps/wizard/Chart.yaml"
+test -s "$1/apps/auth/Chart.yaml"
 ln -s "$2" "$1/current"
 mv -Tf "$1/current" /userapps/current`
 	if _, err := exec("/busybox/sh", "-c", publish, "publish-user-charts", stage, name); err != nil {
