@@ -7,7 +7,9 @@ import (
 	"strings"
 	"testing"
 
+	listenerv3 "github.com/envoyproxy/go-control-plane/envoy/config/listener/v3"
 	discoverygrpc "github.com/envoyproxy/go-control-plane/envoy/service/discovery/v3"
+	cachetypes "github.com/envoyproxy/go-control-plane/pkg/cache/types"
 	cachev3 "github.com/envoyproxy/go-control-plane/pkg/cache/v3"
 	resourcev3 "github.com/envoyproxy/go-control-plane/pkg/resource/v3"
 	statusv1 "google.golang.org/genproto/googleapis/rpc/status"
@@ -15,12 +17,16 @@ import (
 
 func TestReadyCheckRequiresCurrentACKAndActiveHTTPS(t *testing.T) {
 	h := newHealthTracker()
-	h.expect(&cachev3.Snapshot{VersionMap: map[string]map[string]string{
+	snapshot := &cachev3.Snapshot{VersionMap: map[string]map[string]string{
 		resourcev3.ListenerType: {"https_443": "new", "https_pp_444": "pass", "stream_udp_dns_53": "optional"},
 		resourcev3.RouteType:    {"https_443_alice_routes": "route", "https_444_alice_routes": "proxy-route"},
 		resourcev3.ClusterType:  {"app_gateway_edge_forward": "entry", "authelia_backend_alice": "auth"},
 		resourcev3.SecretType:   {"l4-app-gateway-client": "cert", "l4-app-gateway-ca": "ca"},
-	}})
+	}}
+	snapshot.Resources[cachetypes.Listener] = cachev3.NewResources("listeners", []cachetypes.Resource{
+		&listenerv3.Listener{Name: "https_443", FilterChains: []*listenerv3.FilterChain{{Name: "alice"}, {Name: "bob"}}},
+	})
+	h.expect(snapshot)
 	callbacks := h.callbacks()
 	if err := callbacks.OnDeltaStreamOpen(t.Context(), 1, ""); err != nil {
 		t.Fatal(err)
@@ -36,13 +42,16 @@ func TestReadyCheckRequiresCurrentACKAndActiveHTTPS(t *testing.T) {
 		}
 	}
 	active := "old"
+	chains := []map[string]string{{"name": "alice"}}
 	useAdminHandler(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/config_dump" || r.URL.Query().Get("resource") != "dynamic_listeners" {
 			http.NotFound(w, r)
 			return
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"configs": []any{
-			map[string]any{"name": "https_443", "active_state": map[string]string{"version_info": active},
+			map[string]any{"name": "https_443", "active_state": map[string]any{"version_info": active, "listener": map[string]any{
+				"@type": "type.googleapis.com/envoy.config.listener.v3.Listener", "name": "https_443", "filter_chains": chains,
+			}},
 				"warming_state": map[string]string{"version_info": "new"}},
 			map[string]any{"name": "https_pp_444", "active_state": map[string]string{"version_info": "pass"}},
 		}})
@@ -79,6 +88,11 @@ func TestReadyCheckRequiresCurrentACKAndActiveHTTPS(t *testing.T) {
 	check("has not acknowledged")
 	send("two")
 	ack("two", nil)
+	check("not active at the current xDS version")
+	// Envoy 1.38 can keep the previous version when it adds a filter chain in place.
+	chains = append(chains, map[string]string{"name": "bob"})
+	check("")
+	chains[1]["name"] = "another-tenant"
 	check("not active at the current xDS version")
 	active = "new"
 	check("")
@@ -123,7 +137,7 @@ func TestActiveListenerVersionsRejectsBrokenAdminEndpoint(t *testing.T) {
 				w.WriteHeader(status)
 				_, _ = w.Write([]byte("broken"))
 			}))
-			if _, err := activeListenerVersions(t.Context(), envoyAdminAddr); err == nil {
+			if _, err := activeEntryListeners(t.Context(), envoyAdminAddr); err == nil {
 				t.Errorf("invalid admin response %d accepted", status)
 			}
 		})

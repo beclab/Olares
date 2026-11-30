@@ -1,18 +1,27 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 
+	listenerv3 "github.com/envoyproxy/go-control-plane/envoy/config/listener/v3"
 	discoverygrpc "github.com/envoyproxy/go-control-plane/envoy/service/discovery/v3"
 	cachev3 "github.com/envoyproxy/go-control-plane/pkg/cache/v3"
 	resourcev3 "github.com/envoyproxy/go-control-plane/pkg/resource/v3"
+	"google.golang.org/protobuf/encoding/protojson"
 )
+
+type listenerExpectation struct {
+	version string
+	config  *listenerv3.Listener
+}
 
 type resourceKey struct {
 	kind string
@@ -57,6 +66,14 @@ func (h *healthTracker) expect(snapshot *cachev3.Snapshot) {
 	}
 	h.mu.Lock()
 	h.expected = expected
+	h.listeners = make(map[string]listenerExpectation)
+	for name, resource := range snapshot.GetResources(resourcev3.ListenerType) {
+		if version := expected[resourceKey{resourcev3.ListenerType, name}]; version != "" {
+			listener, _ := resource.(*listenerv3.Listener)
+			h.listeners[name] = listenerExpectation{version: version, config: listener}
+		}
+	}
+	h.generation++
 	h.mu.Unlock()
 }
 
@@ -142,11 +159,11 @@ func (h *healthTracker) received(id int64, req *discoverygrpc.DeltaDiscoveryRequ
 	}
 }
 
-func (h *healthTracker) acceptedListenerVersions() (map[string]string, error) {
+func (h *healthTracker) acceptedEntryListeners() (map[string]listenerExpectation, uint64, error) {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 	if h.expected == nil {
-		return nil, fmt.Errorf("xDS snapshot not published")
+		return nil, 0, fmt.Errorf("xDS snapshot not published")
 	}
 	if len(h.expected) != 0 {
 		for _, key := range []resourceKey{
@@ -157,12 +174,12 @@ func (h *healthTracker) acceptedListenerVersions() (map[string]string, error) {
 			{resourcev3.SecretType, "l4-app-gateway-ca"},
 		} {
 			if h.expected[key] == "" {
-				return nil, fmt.Errorf("xDS snapshot is missing entry resource %s", key.name)
+				return nil, 0, fmt.Errorf("xDS snapshot is missing entry resource %s", key.name)
 			}
 		}
 	}
 	for _, stream := range h.streams {
-		listeners := make(map[string]string)
+		listeners := make(map[string]listenerExpectation, len(h.listeners))
 		accepted := true
 		for key, version := range h.expected {
 			if stream.applied[key] != version {
@@ -170,21 +187,29 @@ func (h *healthTracker) acceptedListenerVersions() (map[string]string, error) {
 				break
 			}
 			if key.kind == resourcev3.ListenerType {
-				listeners[key.name] = version
+				listeners[key.name] = listenerExpectation{version: version, config: h.listeners[key.name].config}
 			}
 		}
 		if accepted {
-			return listeners, nil
+			return listeners, h.generation, nil
 		}
 	}
-	return nil, fmt.Errorf("Envoy has not acknowledged the current entry xDS resources")
+	return nil, 0, fmt.Errorf("Envoy has not acknowledged the current entry xDS resources")
 }
 
-// activeListenerVersions excludes warming and draining listeners, even when an
-// earlier version of the same listener is still bound to the port.
-func activeListenerVersions(ctx context.Context, addr string) (map[string]string, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
-		"http://"+addr+"/config_dump?resource=dynamic_listeners&mask=name,active_state.version_info", nil)
+type activeListener struct {
+	Version string          `json:"version_info"`
+	Config  json.RawMessage `json:"listener"`
+}
+
+// activeEntryListeners excludes warming and draining configurations.
+func activeEntryListeners(ctx context.Context, addr string) (map[string]activeListener, error) {
+	query := url.Values{
+		"resource":   {"dynamic_listeners"},
+		"name_regex": {"^(https_443|https_pp_444)$"},
+		"mask":       {"name,active_state.version_info,active_state.listener"},
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+addr+"/config_dump?"+query.Encode(), nil)
 	if err != nil {
 		return nil, err
 	}
@@ -199,17 +224,62 @@ func activeListenerVersions(ctx context.Context, addr string) (map[string]string
 	var dump struct {
 		Configs []struct {
 			Name   string
-			Active struct {
-				Version string `json:"version_info"`
-			} `json:"active_state"`
+			Active *activeListener `json:"active_state"`
 		}
 	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&dump); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(&dump); err != nil {
 		return nil, err
 	}
-	versions := make(map[string]string)
+	listeners := make(map[string]activeListener)
 	for _, item := range dump.Configs {
-		versions[item.Name] = item.Active.Version
+		if item.Active != nil {
+			listeners[item.Name] = *item.Active
+		}
 	}
-	return versions, nil
+	return listeners, nil
+}
+
+func (active activeListener) matches(expected listenerExpectation) bool {
+	if active.Version == "" {
+		return false
+	}
+	if active.Version == expected.version {
+		return true
+	}
+	if expected.config == nil || len(active.Config) == 0 {
+		return false
+	}
+	// Envoy 1.38 retains the prior LDS version during an in-place filter-chain
+	// update. After the ACK, compare the whole active config in that case.
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(active.Config, &fields); err != nil ||
+		string(fields["@type"]) != `"type.googleapis.com/envoy.config.listener.v3.Listener"` {
+		return false
+	}
+	delete(fields, "@type")
+	raw, err := json.Marshal(fields)
+	if err != nil {
+		return false
+	}
+	actual := &listenerv3.Listener{}
+	if err := protojson.Unmarshal(raw, actual); err != nil {
+		return false
+	}
+	// Canonicalize protobuf JSON so semantically equal nested Any messages
+	// compare independently of the original protobuf map encoding.
+	canonical := func(listener *listenerv3.Listener) ([]byte, error) {
+		raw, err := protojson.Marshal(listener)
+		if err != nil {
+			return nil, err
+		}
+		var result bytes.Buffer
+		err = json.Compact(&result, raw)
+		return result.Bytes(), err
+	}
+	want, err := canonical(expected.config)
+	if err != nil {
+		return false
+	}
+	got, err := canonical(actual)
+	return err == nil && bytes.Equal(want, got)
 }

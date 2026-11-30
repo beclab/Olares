@@ -22,10 +22,12 @@ var adminClient = &http.Client{Timeout: 2 * time.Second}
 
 // healthTracker records accepted delta resources and keeps NACK details for diagnostics.
 type healthTracker struct {
-	mu       sync.RWMutex
-	nacks    map[string]string // typeURL -> last error message reported by Envoy
-	expected map[resourceKey]string
-	streams  map[int64]*deltaStream
+	mu         sync.RWMutex
+	nacks      map[string]string // typeURL -> last error message reported by Envoy
+	expected   map[resourceKey]string
+	listeners  map[string]listenerExpectation
+	generation uint64
+	streams    map[int64]*deltaStream
 }
 
 func newHealthTracker() *healthTracker {
@@ -79,24 +81,27 @@ func (h *healthTracker) observe(typeURL, nonce, errMsg string) {
 }
 
 // ReadyCheck requires the current critical xDS resources to be acknowledged and
-// the exact corresponding HTTPS listener versions to be active in Envoy.
+// the corresponding HTTPS listener configurations to be active in Envoy.
 func (s *XdsServer) ReadyCheck(req *http.Request) error {
 	ctx := context.Background()
 	if req != nil {
 		ctx = req.Context()
 	}
-	expected, err := s.health.acceptedListenerVersions()
+	expected, generation, err := s.health.acceptedEntryListeners()
 	if err != nil {
 		return err
 	}
-	active, err := activeListenerVersions(ctx, envoyAdminAddr)
+	active, err := activeEntryListeners(ctx, envoyAdminAddr)
 	if err != nil {
 		return fmt.Errorf("query Envoy active listener versions: %w", err)
 	}
-	for name, version := range expected {
-		if active[name] != version {
+	for name, listener := range expected {
+		if !active[name].matches(listener) {
 			return fmt.Errorf("Envoy listener %s is not active at the current xDS version", name)
 		}
+	}
+	if _, current, err := s.health.acceptedEntryListeners(); err != nil || current != generation {
+		return fmt.Errorf("entry xDS changed during Envoy readiness verification")
 	}
 	return nil
 }
