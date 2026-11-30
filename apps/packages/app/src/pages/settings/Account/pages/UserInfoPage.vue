@@ -139,24 +139,20 @@
 			/>
 		</bt-list>
 
-		<bt-list
-			v-if="
-				userInfo.state !== AccountStatus.Failed && !userInfo?.wizard_complete
-			"
-		>
+		<bt-list v-if="!userInfo?.wizard_complete && activationURL">
 			<AdaptiveLayout>
 				<template v-slot:pc>
 					<bt-form-item
 						:title="t('wizard_url')"
 						:width-separator="false"
-						:data="usersStore.getUrlWizardUrl(userInfo.name)"
+						:data="activationURL"
 					/>
 				</template>
 				<template v-slot:mobile>
 					<bt-form-item :title="t('wizard_url')" :width-separator="false">
 						<div
 							class="row items-center justify-end"
-							@click="setCopyInfo(usersStore.getUrlWizardUrl(userInfo.name))"
+							@click="setCopyInfo(activationURL)"
 						>
 							<div
 								style="
@@ -167,7 +163,7 @@
 								"
 								class="text-body-3 text-ink-3"
 							>
-								{{ usersStore.getUrlWizardUrl(userInfo.name) }}
+								{{ activationURL }}
 							</div>
 							<q-icon name="sym_r_content_copy" size="24px" />
 						</div>
@@ -232,7 +228,12 @@ import BtList from 'src/components/settings/base/BtList.vue';
 import { useUsersStore } from 'src/stores/settings/users';
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { copyToClipboard, Loading, useQuasar } from 'quasar';
-import { notifySuccess } from 'src/utils/settings/btNotify';
+import {
+	notifyFailed,
+	notifySuccess,
+	notifyWarning
+} from 'src/utils/settings/btNotify';
+import { isAxiosError } from 'axios';
 import { useDeviceStore } from 'src/stores/settings/device';
 import { useMeStore } from 'src/stores/settings/me';
 import { useTerminusStore } from 'src/stores/terminus';
@@ -240,13 +241,9 @@ import { getLocalTime } from 'src/utils/settings/utils';
 import { getRoleName, OLARES_ROLE } from 'src/constant';
 import { passwordAddSort } from 'src/utils/account';
 import { useRoute, useRouter } from 'vue-router';
-import { generatePasword } from '../utils';
+import { generatePasword, wizardActivationURL } from '../utils';
 import { useI18n } from 'vue-i18n';
-import {
-	AccountInfo,
-	AccountModifyStatus,
-	AccountStatus
-} from 'src/constant/global';
+import { AccountInfo, AccountStatus } from 'src/constant/global';
 import {
 	get_cluster_resource,
 	get_user_resource,
@@ -267,6 +264,12 @@ const router = useRouter();
 
 const userInfo = ref<AccountInfo | undefined>(
 	usersStore.getUserByName(Route.params.name as string)
+);
+const activationURL = computed(() =>
+	wizardActivationURL(
+		userInfo.value?.wizard_address,
+		userInfo.value?.wizard_local_address
+	)
 );
 
 console.log(userInfo.value);
@@ -324,13 +327,24 @@ const isDemo = computed(() => {
 	return !!process.env.DEMO;
 });
 
-let checkAccountDeleteProgress: any = null;
+let deletion: AbortController | undefined;
+
+const stopAccountDeletion = () => {
+	if (!deletion) {
+		return;
+	}
+	const request = deletion;
+	deletion = undefined;
+	request.abort();
+	Loading.hide();
+};
 
 const deleteUser = () => {
-	if (!userInfo.value) {
+	if (!userInfo.value || !managerPermission.value || deletion) {
 		return;
 	}
 
+	const userName = userInfo.value.name;
 	quasar
 		.dialog({
 			component: ReminderDialogComponent,
@@ -339,7 +353,7 @@ const deleteUser = () => {
 					account: userInfo.value.name
 				}),
 				message: t('delete_user_message', {
-					account: userInfo.value.name
+					account: userName
 				}),
 				useCancel: true,
 				confirmText: t('confirm'),
@@ -347,53 +361,78 @@ const deleteUser = () => {
 			}
 		})
 		.onOk(() => {
-			deleteUserSureAction();
+			void deleteUserSureAction(userName);
 		});
 };
 
-const deleteUserSureAction = async () => {
-	if (!userInfo.value) {
+const deleteUserSureAction = async (userName: string) => {
+	if (deletion || Route.params.name !== userName || !managerPermission.value) {
 		return;
 	}
-	const userName = userInfo.value.name;
+	const request = new AbortController();
+	deletion = request;
+	const timeout = setTimeout(() => request.abort(), 120_000);
+	let submitted = false;
+	let pollTimer: ReturnType<typeof setTimeout> | undefined;
+	const pause = () =>
+		new Promise<void>((resolve) => {
+			const done = () => {
+				clearTimeout(pollTimer);
+				request.signal.removeEventListener('abort', done);
+				resolve();
+			};
+			request.signal.addEventListener('abort', done, { once: true });
+			pollTimer = setTimeout(done, 4000);
+		});
+
 	Loading.show();
 	try {
-		await usersStore.delete_account(userName);
-		checkAccountDeleteProgress = setInterval(async () => {
-			checkAccountDelete(userName);
-		}, 4 * 1000);
-	} catch (error: any) {
-		console.log(error);
-		Loading.hide();
+		await usersStore.delete_account(userName, request.signal);
+		submitted = true;
+		while (deletion === request && !request.signal.aborted) {
+			const result = await usersStore.get_account_status(
+				userName,
+				request.signal
+			);
+			if (deletion !== request || request.signal.aborted) {
+				break;
+			}
+			if (result?.name !== userName || !result.status) {
+				throw new Error('Invalid account deletion status');
+			}
+			if (result.status === AccountStatus.Deleted) {
+				usersStore.removeLocalAccount(userName);
+				useWebsocketManager2Store().apply('usersUpdate', {
+					type: 'delete',
+					username: userName
+				});
+				await router.replace('/user');
+				return;
+			}
+			await pause();
+		}
+		if (deletion === request) {
+			notifyWarning(t('account_delete_status_pending'));
+		}
+	} catch (error) {
+		if (deletion !== request) {
+			return;
+		}
+		const status = isAxiosError(error) ? error.response?.status : undefined;
+		if (submitted || request.signal.aborted || !status) {
+			notifyWarning(t('account_delete_status_pending'));
+		} else {
+			notifyFailed(t('account_delete_request_failed', { status }));
+		}
+	} finally {
+		clearTimeout(timeout);
+		clearTimeout(pollTimer);
+		if (deletion === request) {
+			deletion = undefined;
+			Loading.hide();
+		}
 	}
 };
-
-async function checkAccountDelete(username: string) {
-	try {
-		const data: AccountModifyStatus = await usersStore.get_account_status(
-			username
-		);
-		if (data.status == AccountStatus.Deleted) {
-			if (checkAccountDeleteProgress) {
-				clearInterval(checkAccountDeleteProgress);
-			}
-			usersStore.removeLocalAccount(username);
-
-			const socketStore = useWebsocketManager2Store();
-			socketStore.apply('usersUpdate', {
-				type: 'delete',
-				username: username
-			});
-
-			setTimeout(() => {
-				Loading.hide();
-				router.replace('/user');
-			}, 4 * 1000);
-		}
-	} catch (e) {
-		/* empty */
-	}
-}
 
 const updatePassword = () => {
 	quasar.dialog({
@@ -506,6 +545,7 @@ watch(
 	() => Route.params.name,
 	async (val) => {
 		const username = val as string;
+		stopAccountDeletion();
 		stopUserInfoPolling();
 		await updateUserInfo(username);
 	}
@@ -517,10 +557,7 @@ onMounted(() => {
 });
 
 onUnmounted(() => {
-	if (checkAccountDeleteProgress) {
-		clearInterval(checkAccountDeleteProgress);
-		checkAccountDeleteProgress = null;
-	}
+	stopAccountDeletion();
 	stopUserInfoPolling();
 });
 

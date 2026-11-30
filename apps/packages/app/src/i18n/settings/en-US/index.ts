@@ -58,6 +58,8 @@ export default {
 		'This removes the user from this Olares and deletes all their local data. This action cannot be undone.',
 	reset_password_successfully: 'Password reset',
 	new_password_is: 'New password: {password}',
+	account_delete_request_failed: 'The delete request failed (HTTP {status}). Refresh the user list before trying again.',
+	account_delete_status_pending: 'Deletion could not be confirmed. It may still be running. Refresh the user list to check the result.',
 	resource_usage: 'Resource usage',
 	cpu_core: 'CPU core',
 	memory_gi: 'Memory GiB',

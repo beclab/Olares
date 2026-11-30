@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -15,6 +17,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
+	"github.com/beclab/Olares/framework/app-service/pkg/gateway"
 	"github.com/beclab/Olares/framework/app-service/pkg/gateway/callerjwt"
 	srrv1alpha1 "github.com/beclab/Olares/framework/app-service/pkg/gateway/v1alpha1"
 )
@@ -233,6 +236,325 @@ func walkJWTClaimPath(t *testing.T, token, claimPath string) string {
 	return got
 }
 
+func TestDesiredApplicationExtAuthSecurityPolicy(t *testing.T) {
+	srr := &srrv1alpha1.SharedRouteRegistry{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "app-blog-web",
+			Namespace: "blog-alice",
+			UID:       "blog-entrance",
+			Annotations: map[string]string{
+				"gateway.olares.io/extauth-user": "alice",
+			},
+		},
+		Spec: srrv1alpha1.SharedRouteRegistrySpec{
+			EntranceClass: srrv1alpha1.EntranceClassApplication,
+			HostPatterns:  []string{"blog.example.net"},
+			Upstream:      srrv1alpha1.UpstreamRef{ServiceName: "web"},
+		},
+	}
+	meta := ApplicationExtAuthSecurityPolicyMetaForTest(srr)
+	if meta.Name != "app-blog-web-extauth" {
+		t.Fatalf("name = %q, want app-blog-web-extauth", meta.Name)
+	}
+	spec := ApplicationExtAuthSecurityPolicySpecForTest(srr)
+	if spec == nil {
+		t.Fatal("expected ExtAuth policy")
+	}
+	if _, hasJWT := spec["jwt"]; hasJWT {
+		t.Fatal("application policy must not use JWT")
+	}
+	ext, ok := spec["extAuth"].(map[string]any)
+	if !ok {
+		t.Fatalf("extAuth missing: %#v", spec)
+	}
+	if ext["failOpen"] != false {
+		t.Fatalf("failOpen = %#v", ext["failOpen"])
+	}
+	httpCfg, ok := ext["http"].(map[string]any)
+	if !ok || httpCfg["pathOverride"] != AutheliaVerifyPath || httpCfg["path"] != nil {
+		t.Fatalf("http = %#v", ext["http"])
+	}
+	backends, ok := httpCfg["backendRefs"].([]any)
+	if !ok || len(backends) != 1 {
+		t.Fatalf("backendRefs = %#v", httpCfg["backendRefs"])
+	}
+	be := backends[0].(map[string]any)
+	if be["name"] != AutheliaBackendServiceName || be["namespace"] != "user-system-alice" {
+		t.Fatalf("backend = %#v", be)
+	}
+	if be["port"] != int64(AutheliaBackendPort) {
+		t.Fatalf("port = %#v", be["port"])
+	}
+}
+
+func TestApplyDesktopExtAuthReplacesLegacyPath(t *testing.T) {
+	ctx := t.Context()
+	srr := &srrv1alpha1.SharedRouteRegistry{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "sys-desktop", Namespace: "user-space-alice", UID: "desktop-entrance",
+			Labels: map[string]string{
+				ManagedByLabel: ManagedByValue, InstanceLabel: gateway.SystemPlaneInstance,
+				gateway.LabelSystemPlane: gateway.LabelSystemPlaneValue,
+			},
+			Annotations: map[string]string{gateway.AnnotationExtAuthUser: "alice"},
+		},
+		Spec: srrv1alpha1.SharedRouteRegistrySpec{EntranceClass: srrv1alpha1.EntranceClassApplication},
+	}
+	existing := desiredApplicationExtAuthSecurityPolicy(srr)
+	existing.SetUID("existing-policy")
+	unstructured.RemoveNestedField(existing.Object, "spec", "extAuth", "http", "pathOverride")
+	if err := unstructured.SetNestedField(existing.Object, "/api/verify", "spec", "extAuth", "http", "path"); err != nil {
+		t.Fatal(err)
+	}
+	c := fake.NewClientBuilder().WithScheme(testSchemeWithSecurityPolicy(t)).WithObjects(existing).Build()
+	if err := applySecurityPolicy(ctx, c, srr); err != nil {
+		t.Fatal(err)
+	}
+	got := existing.DeepCopy()
+	if err := c.Get(ctx, types.NamespacedName{Namespace: existing.GetNamespace(), Name: existing.GetName()}, got); err != nil {
+		t.Fatal(err)
+	}
+	path, found, err := unstructured.NestedString(got.Object, "spec", "extAuth", "http", "pathOverride")
+	if err != nil || !found || path != "/api/verify" || got.GetUID() != existing.GetUID() {
+		t.Fatalf("existing policy did not get the canonical path: %q, found=%v, err=%v", path, found, err)
+	}
+	if _, found, _ := unstructured.NestedFieldNoCopy(got.Object, "spec", "extAuth", "http", "path"); found {
+		t.Fatal("legacy path prefix remains alongside the override")
+	}
+	if failOpen, found, _ := unstructured.NestedBool(got.Object, "spec", "extAuth", "failOpen"); !found || failOpen {
+		t.Fatal("Desktop authorization must stay fail-closed")
+	}
+	headers, _, err := unstructured.NestedStringSlice(got.Object, "spec", "extAuth", "headersToExtAuth")
+	for _, header := range []string{"accept", "cookie", "x-bfl-user", "x-original-url", "x-original-method"} {
+		if err != nil || !slices.Contains(headers, header) {
+			t.Fatalf("Desktop authorization is missing header %q: %v", header, err)
+		}
+	}
+	backends, _, _ := unstructured.NestedSlice(got.Object, "spec", "extAuth", "http", "backendRefs")
+	if len(backends) != 1 || backends[0].(map[string]any)["namespace"] != "user-system-alice" {
+		t.Fatalf("Desktop authorization must use the tenant backend: %v", backends)
+	}
+	if backends[0].(map[string]any)["weight"] != int64(1) {
+		t.Fatalf("authorization policy must explicitly set the API default backend weight: %v", backends)
+	}
+	version := got.GetResourceVersion()
+	if err := applySecurityPolicy(ctx, c, srr); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Get(ctx, types.NamespacedName{Namespace: got.GetNamespace(), Name: got.GetName()}, got); err != nil {
+		t.Fatal(err)
+	}
+	if got.GetResourceVersion() != version {
+		t.Fatal("reconciling the defaulted authorization policy should not rewrite it")
+	}
+}
+
+func TestApplicationEntryMigrationWaitsForGatewayBeforeTrustingOriginalHeaders(t *testing.T) {
+	ctx := t.Context()
+	gw := GatewayRef{}
+	srr := desktopEntrance()
+	srr.SetName("app-olares-app-files")
+	route := &unstructured.Unstructured{}
+	route.SetGroupVersionKind(schema.GroupVersionKind{Group: "gateway.networking.k8s.io", Version: "v1", Kind: "HTTPRoute"})
+	route.SetNamespace(srr.Namespace)
+	route.SetName(srr.Name)
+	route.SetGeneration(1)
+	setOwnerSRR(route, srr)
+	want := parentRefsForSRR(gw, srr)
+	public := copyAnyStringMap(want[0].(map[string]any))
+	public["sectionName"] = defaultGatewaySectN
+	if err := unstructured.SetNestedSlice(route.Object, []any{public, want[0]}, "spec", "parentRefs"); err != nil {
+		t.Fatal(err)
+	}
+	legacy := desiredApplicationExtAuthSecurityPolicy(srr)
+	unstructured.RemoveNestedField(legacy.Object, "spec", "extAuth", "http", "pathOverride")
+	if err := unstructured.SetNestedField(legacy.Object, AutheliaVerifyPath, "spec", "extAuth", "http", "path"); err != nil {
+		t.Fatal(err)
+	}
+	c := fake.NewClientBuilder().WithScheme(testSchemeWithSecurityPolicy(t)).WithObjects(route, legacy).Build()
+	assertReady := func(want bool) {
+		t.Helper()
+		got, err := entryAuthMigrationReady(ctx, c, gw, srr)
+		if err != nil || got != want {
+			t.Fatalf("migration ready = %v, %v, want %v", got, err, want)
+		}
+	}
+	assertReady(false)
+	if err := c.Get(ctx, types.NamespacedName{Namespace: route.GetNamespace(), Name: route.GetName()}, route); err != nil {
+		t.Fatal(err)
+	}
+	parents, _, _ := unstructured.NestedSlice(route.Object, "spec", "parentRefs")
+	if len(parents) != 1 || !slices.ContainsFunc(parents, func(ref any) bool {
+		return ref.(map[string]any)["sectionName"] == l4MTLSGatewaySectN
+	}) {
+		t.Fatalf("old route still exposes a non-Entry listener: %v", parents)
+	}
+	observe := func(generation int64) {
+		t.Helper()
+		status := []any{map[string]any{
+			"controllerName": "gateway.envoyproxy.io/gatewayclass-controller", "parentRef": want[0],
+			"conditions": []any{
+				map[string]any{"type": "Accepted", "status": "True", "observedGeneration": generation},
+				map[string]any{"type": "ResolvedRefs", "status": "True", "observedGeneration": generation},
+			},
+		}}
+		if err := unstructured.SetNestedSlice(route.Object, status, "status", "parents"); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.Update(ctx, route); err != nil {
+			t.Fatal(err)
+		}
+	}
+	route.SetGeneration(2)
+	observe(1)
+	assertReady(false)
+	live := legacy.DeepCopy()
+	if err := c.Get(ctx, types.NamespacedName{Namespace: live.GetNamespace(), Name: live.GetName()}, live); err != nil {
+		t.Fatal(err)
+	}
+	if path, _, _ := unstructured.NestedString(live.Object, "spec", "extAuth", "http", "path"); path != AutheliaVerifyPath {
+		t.Fatal("the transition replaced the authorization policy before Entry was accepted")
+	}
+	observe(2)
+	assertReady(true)
+}
+
+func TestReconcileSharedRouteAuthModeNoneSkipsExtAuthAndStampsUser(t *testing.T) {
+	ctx := context.Background()
+	srr := &srrv1alpha1.SharedRouteRegistry{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "sys-auth",
+			Namespace: "user-space-alice",
+			Annotations: map[string]string{
+				gateway.AnnotationExtAuthUser:  "alice",
+				gateway.AnnotationAuthMode:     gateway.AuthModeNone,
+				gateway.AnnotationStampBFLUser: "alice",
+			},
+		},
+		Spec: srrv1alpha1.SharedRouteRegistrySpec{
+			RouteMode:     srrv1alpha1.RouteModeGateway,
+			EntranceClass: srrv1alpha1.EntranceClassApplication,
+			HostPatterns:  []string{"auth.alice.olares.com"},
+			Upstream:      srrv1alpha1.UpstreamRef{ServiceName: "authelia-svc", Port: 80},
+		},
+	}
+	svc := &corev1.Service{
+		ObjectMeta: metav1.ObjectMeta{Name: "authelia-svc", Namespace: "user-space-alice"},
+		Spec: corev1.ServiceSpec{
+			Ports: []corev1.ServicePort{{Port: 80, Protocol: corev1.ProtocolTCP}},
+		},
+	}
+	c := fake.NewClientBuilder().WithScheme(testSchemeWithSecurityPolicy(t)).WithObjects(meshedServiceObjects(svc, srr)...).Build()
+
+	res, err := ReconcileSharedRoute(ctx, c, GatewayRef{}, srr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Reason != ReasonReconciled {
+		t.Fatalf("reason = %q", res.Reason)
+	}
+
+	policy := &unstructured.Unstructured{}
+	policy.SetGroupVersionKind(securityPolicyGVK)
+	err = c.Get(ctx, types.NamespacedName{Namespace: "user-space-alice", Name: "sys-auth-extauth"}, policy)
+	if err == nil {
+		t.Fatal("auth-mode=none must not create ExtAuth SecurityPolicy")
+	}
+
+	route := &unstructured.Unstructured{}
+	route.SetGroupVersionKind(schema.GroupVersionKind{Group: "gateway.networking.k8s.io", Version: "v1", Kind: "HTTPRoute"})
+	if err := c.Get(ctx, types.NamespacedName{Namespace: "user-space-alice", Name: "sys-auth"}, route); err != nil {
+		t.Fatalf("HTTPRoute: %v", err)
+	}
+	mustIncludeParentSection(t, route, l4MTLSGatewaySectN)
+	rules, found, err := unstructured.NestedSlice(route.Object, "spec", "rules")
+	if err != nil || !found || len(rules) == 0 {
+		t.Fatalf("rules missing: %v", err)
+	}
+	rule, _ := rules[0].(map[string]any)
+	filters, _ := rule["filters"].([]any)
+	foundStamp := false
+	for _, f := range filters {
+		fm, _ := f.(map[string]any)
+		mod, _ := fm["requestHeaderModifier"].(map[string]any)
+		set, _ := mod["set"].([]any)
+		for _, item := range set {
+			h, _ := item.(map[string]any)
+			if h["name"] == "X-BFL-USER" && h["value"] == "alice" {
+				foundStamp = true
+			}
+		}
+	}
+	if !foundStamp {
+		t.Fatalf("filters=%#v want X-BFL-USER stamp", filters)
+	}
+}
+
+func TestReconcileSharedRouteGatewayModeCreatesApplicationExtAuth(t *testing.T) {
+	ctx := context.Background()
+	srr := &srrv1alpha1.SharedRouteRegistry{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "app-blog-web",
+			Namespace: "blog-alice",
+			Annotations: map[string]string{
+				"gateway.olares.io/extauth-user": "alice",
+			},
+		},
+		Spec: srrv1alpha1.SharedRouteRegistrySpec{
+			RouteMode:     srrv1alpha1.RouteModeGateway,
+			EntranceClass: srrv1alpha1.EntranceClassApplication,
+			HostPatterns:  []string{"blog.example.net"},
+			Upstream:      srrv1alpha1.UpstreamRef{ServiceName: "web", Port: 80},
+		},
+	}
+	svc := &corev1.Service{
+		ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "blog-alice"},
+		Spec: corev1.ServiceSpec{
+			Ports: []corev1.ServicePort{{Port: 80, Protocol: corev1.ProtocolTCP}},
+		},
+	}
+	c := fake.NewClientBuilder().WithScheme(testSchemeWithSecurityPolicy(t)).WithObjects(meshedServiceObjects(svc, srr)...).Build()
+
+	res, err := ReconcileSharedRoute(ctx, c, GatewayRef{}, srr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Reason != ReasonReconciled {
+		t.Fatalf("reason = %q", res.Reason)
+	}
+
+	got := &unstructured.Unstructured{}
+	got.SetGroupVersionKind(securityPolicyGVK)
+	if err := c.Get(ctx, types.NamespacedName{Namespace: "blog-alice", Name: "app-blog-web-extauth"}, got); err != nil {
+		t.Fatalf("get ExtAuth SecurityPolicy: %v", err)
+	}
+	if _, found, _ := unstructured.NestedMap(got.Object, "spec", "jwt"); found {
+		t.Fatal("application SecurityPolicy must not contain jwt")
+	}
+	path, found, err := unstructured.NestedString(got.Object, "spec", "extAuth", "http", "pathOverride")
+	if err != nil || !found || path != AutheliaVerifyPath {
+		t.Fatalf("extAuth path = %q found=%v err=%v", path, found, err)
+	}
+
+	grant := &unstructured.Unstructured{}
+	grant.SetGroupVersionKind(referenceGrantGVK)
+	if err := c.Get(ctx, types.NamespacedName{
+		Namespace: "user-system-alice",
+		Name:      autheliaReferenceGrantName(srr),
+	}, grant); err != nil {
+		t.Fatalf("get Authelia ReferenceGrant: %v", err)
+	}
+
+	jwks := &unstructured.Unstructured{}
+	jwks.SetGroupVersionKind(referenceGrantGVK)
+	if err := c.Get(ctx, types.NamespacedName{
+		Namespace: CallerJWTJWKSServiceNamespace,
+		Name:      jwksReferenceGrantName(srr),
+	}, jwks); err == nil {
+		t.Fatal("application SRR must not create JWKS ReferenceGrant")
+	}
+}
+
 func TestReconcileSharedRouteGatewayModeCreatesSecurityPolicy(t *testing.T) {
 	ctx := context.Background()
 	srr := &srrv1alpha1.SharedRouteRegistry{
@@ -249,7 +571,7 @@ func TestReconcileSharedRouteGatewayModeCreatesSecurityPolicy(t *testing.T) {
 			Ports: []corev1.ServicePort{{Port: 80, Protocol: corev1.ProtocolTCP}},
 		},
 	}
-	c := fake.NewClientBuilder().WithScheme(testSchemeWithSecurityPolicy(t)).WithObjects(srr, svc).Build()
+	c := fake.NewClientBuilder().WithScheme(testSchemeWithSecurityPolicy(t)).WithObjects(meshedServiceObjects(svc, srr)...).Build()
 
 	res, err := ReconcileSharedRoute(ctx, c, GatewayRef{}, srr)
 	if err != nil {
@@ -288,6 +610,61 @@ func TestReconcileSharedRouteGatewayModeCreatesSecurityPolicy(t *testing.T) {
 	to0, ok := to[0].(map[string]any)
 	if !ok || to0["kind"] != "Service" || to0["name"] != CallerJWTJWKSServiceName {
 		t.Fatalf("spec.to[0] = %#v", to0)
+	}
+}
+
+func TestJWKSReferenceGrantSurvivesReconciliationOfSiblingRoutes(t *testing.T) {
+	ctx := context.Background()
+	application := &srrv1alpha1.SharedRouteRegistry{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "app-router-console", Namespace: "router-shared",
+			Annotations: map[string]string{gateway.AnnotationExtAuthUser: "alice"},
+		},
+		Spec: srrv1alpha1.SharedRouteRegistrySpec{
+			EntranceClass: srrv1alpha1.EntranceClassApplication,
+			RouteMode:     srrv1alpha1.RouteModeGateway,
+		},
+	}
+	shared := &srrv1alpha1.SharedRouteRegistry{
+		ObjectMeta: metav1.ObjectMeta{Name: "shared-router-api", Namespace: application.Namespace},
+		Spec:       srrv1alpha1.SharedRouteRegistrySpec{RouteMode: srrv1alpha1.RouteModeGateway},
+	}
+	sibling := shared.DeepCopy()
+	sibling.Name = "shared-router-other"
+	sibling.Spec.RouteMode = srrv1alpha1.RouteModeDirect
+	otherTenant := shared.DeepCopy()
+	otherTenant.Namespace = "unrelated-shared"
+	c := fake.NewClientBuilder().WithScheme(testSchemeWithSecurityPolicy(t)).WithObjects(application, shared, sibling, otherTenant).Build()
+	grantKey := types.NamespacedName{Namespace: CallerJWTJWKSServiceNamespace, Name: jwksReferenceGrantName(shared)}
+	getGrant := func() error {
+		grant := &unstructured.Unstructured{}
+		grant.SetGroupVersionKind(referenceGrantGVK)
+		return c.Get(ctx, grantKey, grant)
+	}
+	if err := applyJWKSReferenceGrant(ctx, c, shared); err != nil {
+		t.Fatal(err)
+	}
+	if err := applyJWKSReferenceGrant(ctx, c, application); err != nil {
+		t.Fatal(err)
+	}
+	if err := getGrant(); err != nil {
+		t.Fatalf("application reconciliation withdrew the Shared grant: %v", err)
+	}
+	if err := deleteJWKSReferenceGrant(ctx, c, sibling); err != nil {
+		t.Fatal(err)
+	}
+	if err := getGrant(); err != nil {
+		t.Fatalf("direct-mode sibling withdrew the Shared grant: %v", err)
+	}
+	shared.Spec.RouteMode = srrv1alpha1.RouteModeDirect
+	if err := c.Update(ctx, shared); err != nil {
+		t.Fatal(err)
+	}
+	if err := deleteJWKSReferenceGrant(ctx, c, shared); err != nil {
+		t.Fatal(err)
+	}
+	if err := getGrant(); !apierrors.IsNotFound(err) {
+		t.Fatalf("last Shared route cleanup should withdraw its namespace grant, got %v", err)
 	}
 }
 

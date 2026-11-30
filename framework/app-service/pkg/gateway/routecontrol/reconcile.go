@@ -17,6 +17,7 @@ import (
 	"k8s.io/klog/v2"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	"github.com/beclab/Olares/framework/app-service/pkg/gateway"
 	"github.com/beclab/Olares/framework/app-service/pkg/gateway/callerjwt"
 	gatewaytimeout "github.com/beclab/Olares/framework/app-service/pkg/gateway/timeout"
 	srrv1alpha1 "github.com/beclab/Olares/framework/app-service/pkg/gateway/v1alpha1"
@@ -36,9 +37,12 @@ const (
 	ReasonGatewayMode      = "GatewayMode"
 	ReasonDirectMode       = "DirectMode"
 	ReasonReconciled       = "Reconciled"
-	ReasonBackendMissing   = "BackendServiceMissing"
-	ReasonInvalidSpec      = "InvalidSpec"
-	ReasonRouteApplyFailed = "RouteApplyFailed"
+	// The L4 cutover gate distinguishes a verified Desktop authorizer from
+	// Ready status published by controllers that used the legacy path prefix.
+	ReasonDesktopEntryAuthorizationReady = "DesktopEntryAuthorizationReady"
+	ReasonBackendMissing                 = "BackendServiceMissing"
+	ReasonInvalidSpec                    = "InvalidSpec"
+	ReasonRouteApplyFailed               = "RouteApplyFailed"
 )
 
 // GatewayRef selects the parent Gateway for every HTTPRoute written by
@@ -70,6 +74,8 @@ func (g GatewayRef) gatewaySection() string {
 	return defaultGatewaySectN
 }
 
+const l4MTLSGatewaySectN = "l4-mtls"
+
 func gatewaySectionForSRR(gw GatewayRef, srr *srrv1alpha1.SharedRouteRegistry) (string, bool) {
 	if gw.GatewaySection != "" {
 		return gw.GatewaySection, true
@@ -83,6 +89,42 @@ func gatewaySectionForSRR(gw GatewayRef, srr *srrv1alpha1.SharedRouteRegistry) (
 	default:
 		return "", false
 	}
+}
+
+// Protected browser routes trust original request metadata only from L4 Entry.
+// Shared and explicitly unauthenticated routes keep their other listeners.
+func parentRefsForSRR(gw GatewayRef, srr *srrv1alpha1.SharedRouteRegistry) []any {
+	base := map[string]any{
+		"group":     "gateway.networking.k8s.io",
+		"kind":      "Gateway",
+		"namespace": gw.gatewayNamespace(),
+		"name":      gw.gatewayName(),
+	}
+	l4Ref := copyAnyStringMap(base)
+	l4Ref["sectionName"] = l4MTLSGatewaySectN
+	if isMainSystemEntry(srr) || needsL4Authz(srr) {
+		return []any{l4Ref}
+	}
+	var refs []any
+	if section, ok := gatewaySectionForSRR(gw, srr); ok {
+		ref := copyAnyStringMap(base)
+		ref["sectionName"] = section
+		refs = append(refs, ref)
+	} else {
+		// Application class: https listener + l4-mtls for L4 edge forward.
+		httpsRef := copyAnyStringMap(base)
+		httpsRef["sectionName"] = defaultGatewaySectN
+		refs = append(refs, httpsRef)
+	}
+	return append(refs, l4Ref)
+}
+
+func copyAnyStringMap(in map[string]any) map[string]any {
+	out := make(map[string]any, len(in))
+	for k, v := range in {
+		out[k] = v
+	}
+	return out
 }
 
 // ReconcileResult is written onto SRR.status after a reconcile pass.
@@ -102,10 +144,19 @@ func ReconcileSharedRoute(ctx context.Context, c client.Client, gw GatewayRef, s
 	if srr == nil {
 		return ReconcileResult{}, fmt.Errorf("srr is nil")
 	}
+	if isSystemDesktopRoute(srr) && srr.Spec.RouteMode == srrv1alpha1.RouteModeDirect {
+		return routeUnavailable(ctx, c, gw, srr, ReasonInvalidSpec, "Desktop Entry requires gateway authorization", nil)
+	}
 	switch srr.Spec.RouteMode {
 	case srrv1alpha1.RouteModeDirect:
+		if err := reconcileL4AuthzRoute(ctx, c, gw, srr, false); err != nil {
+			return ReconcileResult{}, err
+		}
 		if err := deleteHTTPRoute(ctx, c, srr); err != nil {
 			return ReconcileResult{}, fmt.Errorf("delete HTTPRoute: %w", err)
+		}
+		if err := pruneMeshTransport(ctx, c, client.ObjectKeyFromObject(srr), nil); err != nil {
+			return ReconcileResult{}, fmt.Errorf("withdraw route transport NetworkPolicies: %w", err)
 		}
 		if err := deleteNetworkPolicy(ctx, c, srr); err != nil {
 			return ReconcileResult{}, fmt.Errorf("delete NetworkPolicy: %w", err)
@@ -137,21 +188,57 @@ func ReconcileSharedRoute(ctx context.Context, c client.Client, gw GatewayRef, s
 	case "", srrv1alpha1.RouteModeGateway:
 		return reconcileGatewayMode(ctx, c, gw, srr)
 	default:
-		return ReconcileResult{
-			Status:  metav1.ConditionFalse,
-			Reason:  ReasonInvalidSpec,
-			Message: fmt.Sprintf("unknown routeMode %q", srr.Spec.RouteMode),
-		}, nil
+		return routeUnavailable(ctx, c, gw, srr, ReasonInvalidSpec, fmt.Sprintf("unknown routeMode %q", srr.Spec.RouteMode), nil)
 	}
 }
 
+func isMainSystemEntry(srr *srrv1alpha1.SharedRouteRegistry) bool {
+	if srr == nil {
+		return false
+	}
+	owner := strings.TrimSpace(srr.Annotations[gateway.AnnotationExtAuthUser])
+	return owner != "" && srr.Namespace == "user-space-"+owner &&
+		(srr.Name == gateway.SystemPlaneSRRName("auth") || srr.Name == gateway.SystemPlaneSRRName("desktop")) &&
+		srr.Labels[ManagedByLabel] == ManagedByValue &&
+		srr.Labels[gateway.LabelSystemPlane] == gateway.LabelSystemPlaneValue &&
+		srr.Labels[InstanceLabel] == gateway.SystemPlaneInstance &&
+		isApplicationSRR(srr)
+}
+
+func isSystemLoginRoute(srr *srrv1alpha1.SharedRouteRegistry) bool {
+	return isMainSystemEntry(srr) && srr.Name == gateway.SystemPlaneSRRName("auth") &&
+		srrAuthMode(srr) == gateway.AuthModeNone && srr.Spec.Upstream.ServiceNamespace == "" &&
+		srr.Spec.Upstream.ServiceName == "authelia-svc" && srr.Spec.Upstream.Port == 80
+}
+
+func isSystemDesktopRoute(srr *srrv1alpha1.SharedRouteRegistry) bool {
+	return isMainSystemEntry(srr) && srr.Name == gateway.SystemPlaneSRRName("desktop")
+}
+
 func reconcileGatewayMode(ctx context.Context, c client.Client, gw GatewayRef, srr *srrv1alpha1.SharedRouteRegistry) (ReconcileResult, error) {
+	if isSystemDesktopRoute(srr) && srrAuthMode(srr) != gateway.AuthModeExtAuth {
+		return routeUnavailable(ctx, c, gw, srr, ReasonInvalidSpec, "Desktop Entry requires external authorization", nil)
+	}
+	if isApplicationSRR(srr) && !needsL4Authz(srr) && srrAuthMode(srr) != gateway.AuthModeNone {
+		return routeUnavailable(ctx, c, gw, srr, ReasonInvalidSpec, "unsupported application authorization mode", nil)
+	}
+	if err := validateL4AuthzAuthorities(ctx, c, srr); err != nil {
+		return waitForHTTPRouteMesh(ctx, c, gw, srr, err)
+	}
 	if len(srr.Spec.HostPatterns) == 0 || srr.Spec.Upstream.ServiceName == "" {
-		return ReconcileResult{
-			Status:  metav1.ConditionFalse,
-			Reason:  ReasonInvalidSpec,
-			Message: "hostPatterns or upstream.serviceName missing",
-		}, nil
+		return routeUnavailable(ctx, c, gw, srr, ReasonInvalidSpec, "hostPatterns or upstream.serviceName missing", nil)
+	}
+
+	bootstrap, err := systemLoginTransport(ctx, c, srr)
+	if err != nil {
+		return waitForHTTPRouteMesh(ctx, c, gw, srr, err)
+	}
+	keep, err := upsertMeshTransports(ctx, c, client.ObjectKeyFromObject(srr), bootstrap)
+	if err != nil {
+		return waitForHTTPRouteMesh(ctx, c, gw, srr, err)
+	}
+	wait := func(err error) (ReconcileResult, error) {
+		return routeUnavailable(ctx, c, gw, srr, ReasonAwaitingDataPlane, err.Error(), keep)
 	}
 
 	upstreamNS := srr.Spec.Upstream.ServiceNamespace
@@ -162,33 +249,22 @@ func reconcileGatewayMode(ctx context.Context, c client.Client, gw GatewayRef, s
 	svc := &corev1.Service{}
 	if err := c.Get(ctx, types.NamespacedName{Namespace: upstreamNS, Name: srr.Spec.Upstream.ServiceName}, svc); err != nil {
 		if apierrors.IsNotFound(err) {
-			return ReconcileResult{
-				Status:  metav1.ConditionFalse,
-				Reason:  ReasonBackendMissing,
-				Message: fmt.Sprintf("backend Service %s/%s not found", upstreamNS, srr.Spec.Upstream.ServiceName),
-			}, nil
+			if len(keep) > 0 {
+				return wait(err)
+			}
+			return routeUnavailable(ctx, c, gw, srr, ReasonBackendMissing,
+				fmt.Sprintf("backend Service %s/%s not found", upstreamNS, srr.Spec.Upstream.ServiceName), keep)
 		}
 		return ReconcileResult{}, fmt.Errorf("get backend Service: %w", err)
 	}
 
 	port, err := resolveServicePort(svc, srr.Spec.Upstream)
 	if err != nil {
-		return ReconcileResult{
-			Status:  metav1.ConditionFalse,
-			Reason:  ReasonInvalidSpec,
-			Message: err.Error(),
-		}, nil
+		return routeUnavailable(ctx, c, gw, srr, ReasonInvalidSpec, err.Error(), keep)
 	}
 
-	routeName, err := applyHTTPRoute(ctx, c, gw, srr, port)
-	if err != nil {
-		return ReconcileResult{}, fmt.Errorf("apply HTTPRoute: %w", err)
-	}
 	if err := applyReferenceGrant(ctx, c, srr, upstreamNS, srr.Spec.Upstream.ServiceName); err != nil {
 		return ReconcileResult{}, fmt.Errorf("apply ReferenceGrant: %w", err)
-	}
-	if err := applyNetworkPolicy(ctx, c, gw, srr, svc, port); err != nil {
-		return ReconcileResult{}, fmt.Errorf("apply NetworkPolicy: %w", err)
 	}
 	if err := applySharedLinkerdMeshNetworkPolicy(ctx, c, srr, svc); err != nil {
 		return ReconcileResult{}, fmt.Errorf("apply shared linkerd mesh NetworkPolicy: %w", err)
@@ -197,11 +273,38 @@ func reconcileGatewayMode(ctx context.Context, c client.Client, gw GatewayRef, s
 	if err := ensureSharedNamespaceLinkerdInject(ctx, c, injectNS, true); err != nil {
 		return ReconcileResult{}, fmt.Errorf("enable shared namespace linkerd inject: %w", err)
 	}
+	if needsL4Authz(srr) {
+		ready, err := entryAuthMigrationReady(ctx, c, gw, srr)
+		if err != nil {
+			return ReconcileResult{}, fmt.Errorf("restrict application authorization to Entry mTLS: %w", err)
+		}
+		if !ready {
+			return ReconcileResult{Status: metav1.ConditionFalse, Reason: ReasonAwaitingDataPlane,
+				Message: "HTTPRoute is moving to the Entry mTLS listener before its authorization policy is updated"}, nil
+		}
+	}
 	if err := applySecurityPolicy(ctx, c, srr); err != nil {
 		return ReconcileResult{}, fmt.Errorf("apply SecurityPolicy: %w", err)
 	}
 	if err := applyJWKSReferenceGrant(ctx, c, srr); err != nil {
 		return ReconcileResult{}, fmt.Errorf("apply JWKS ReferenceGrant: %w", err)
+	}
+	if err := httpRouteMeshDependenciesReady(ctx, c, upstreamNS, srr); err != nil {
+		return wait(err)
+	}
+	if err := applyMeshTransport(ctx, c, gw, srr, svc, port, keep); err != nil {
+		return wait(err)
+	}
+	if err := removeLegacyGatewayIngress(ctx, c, upstreamNS); err != nil {
+		return wait(fmt.Errorf("remove legacy gateway ingress: %w", err))
+	}
+	if err := reconcileL4AuthzRoute(ctx, c, gw, srr, needsL4Authz(srr)); err != nil {
+		return ReconcileResult{}, fmt.Errorf("reconcile L4 authorization route: %w", err)
+	}
+	// Attach dependencies before making the route available to the data plane.
+	routeName, err := applyHTTPRoute(ctx, c, gw, srr, port)
+	if err != nil {
+		return ReconcileResult{}, fmt.Errorf("apply HTTPRoute: %w", err)
 	}
 	return ReconcileResult{
 		Status:        metav1.ConditionTrue,
@@ -209,6 +312,54 @@ func reconcileGatewayMode(ctx context.Context, c client.Client, gw GatewayRef, s
 		Message:       "HTTPRoute and NetworkPolicy reconciled",
 		HTTPRouteName: routeName,
 	}, nil
+}
+
+// Move an existing route while its old policy is still in effect. Only trust
+// L4 metadata after the gateway has observed the Entry-only route generation.
+func entryAuthMigrationReady(ctx context.Context, c client.Client, gw GatewayRef, srr *srrv1alpha1.SharedRouteRegistry) (bool, error) {
+	route := &unstructured.Unstructured{}
+	route.SetGroupVersionKind(schema.GroupVersionKind{Group: "gateway.networking.k8s.io", Version: "v1", Kind: "HTTPRoute"})
+	if err := c.Get(ctx, client.ObjectKey{Namespace: srr.Namespace, Name: httpRouteName(srr)}, route); err != nil {
+		return apierrors.IsNotFound(err), client.IgnoreNotFound(err)
+	}
+	parents, _, err := unstructured.NestedSlice(route.Object, "spec", "parentRefs")
+	if err != nil {
+		return false, err
+	}
+	if desired := parentRefsForSRR(gw, srr); !reflect.DeepEqual(parents, desired) {
+		owner := metav1.GetControllerOf(route)
+		if owner == nil || owner.Kind != "SharedRouteRegistry" || owner.UID != srr.UID {
+			return false, fmt.Errorf("HTTPRoute %s/%s is not owned by SharedRouteRegistry %s", route.GetNamespace(), route.GetName(), srr.Name)
+		}
+		if err := unstructured.SetNestedSlice(route.Object, desired, "spec", "parentRefs"); err != nil {
+			return false, err
+		}
+		return false, c.Update(ctx, route)
+	}
+	policy := &unstructured.Unstructured{}
+	policy.SetGroupVersionKind(securityPolicyGVK)
+	if err := c.Get(ctx, client.ObjectKey{Namespace: srr.Namespace, Name: securityPolicyName(srr)}, policy); client.IgnoreNotFound(err) != nil {
+		return false, err
+	}
+	path, _, err := unstructured.NestedString(policy.Object, "spec", "extAuth", "http", "pathOverride")
+	return err == nil && (path == AutheliaVerifyPath || entryParentReady(route, gw)), err
+}
+
+func waitForHTTPRouteMesh(ctx context.Context, c client.Client, gw GatewayRef, srr *srrv1alpha1.SharedRouteRegistry, cause error) (ReconcileResult, error) {
+	return routeUnavailable(ctx, c, gw, srr, ReasonAwaitingDataPlane, cause.Error(), nil)
+}
+
+func routeUnavailable(ctx context.Context, c client.Client, gw GatewayRef, srr *srrv1alpha1.SharedRouteRegistry, reason, message string, keep map[client.ObjectKey]bool) (ReconcileResult, error) {
+	if err := reconcileL4AuthzRoute(ctx, c, gw, srr, false); err != nil {
+		return ReconcileResult{}, fmt.Errorf("withdraw L4 authorization route: %w", err)
+	}
+	if err := withdrawUnreadyHTTPRoute(ctx, c, srr); err != nil {
+		return ReconcileResult{}, fmt.Errorf("withdraw HTTPRoute for unverified mesh endpoints: %w", err)
+	}
+	if err := pruneMeshTransport(ctx, c, client.ObjectKeyFromObject(srr), keep); err != nil {
+		return ReconcileResult{}, fmt.Errorf("withdraw route transport NetworkPolicies: %w", err)
+	}
+	return ReconcileResult{Status: metav1.ConditionFalse, Reason: reason, Message: message}, nil
 }
 
 func resolveServicePort(svc *corev1.Service, ref srrv1alpha1.UpstreamRef) (int32, error) {
@@ -253,15 +404,7 @@ func applyHTTPRoute(ctx context.Context, c client.Client, gw GatewayRef, srr *sr
 		klog.Warningf("effective timeout fell back to %q for srr=%s/%s: %v", effective, srr.Namespace, srr.Name, err)
 	}
 
-	parentRef := map[string]any{
-		"group":     "gateway.networking.k8s.io",
-		"kind":      "Gateway",
-		"namespace": gw.gatewayNamespace(),
-		"name":      gw.gatewayName(),
-	}
-	if section, ok := gatewaySectionForSRR(gw, srr); ok {
-		parentRef["sectionName"] = section
-	}
+	parentRefs := parentRefsForSRR(gw, srr)
 	backendRef := map[string]any{
 		"group":     "",
 		"kind":      "Service",
@@ -287,6 +430,14 @@ func applyHTTPRoute(ctx context.Context, c client.Client, gw GatewayRef, srr *sr
 			})
 		}
 	}
+	headerMod := map[string]any{
+		"remove": []any{callerjwt.CallerJWTHeaderName},
+	}
+	if stamp := stampedBFLUser(srr); stamp != "" {
+		headerMod["set"] = []any{
+			map[string]any{"name": "X-BFL-USER", "value": stamp},
+		}
+	}
 	rule := map[string]any{
 		"matches":     matches,
 		"backendRefs": []any{backendRef},
@@ -296,10 +447,8 @@ func applyHTTPRoute(ctx context.Context, c client.Client, gw GatewayRef, srr *sr
 		},
 		"filters": []any{
 			map[string]any{
-				"type": "RequestHeaderModifier",
-				"requestHeaderModifier": map[string]any{
-					"remove": []any{callerjwt.CallerJWTHeaderName},
-				},
+				"type":                  "RequestHeaderModifier",
+				"requestHeaderModifier": headerMod,
 			},
 		},
 	}
@@ -315,7 +464,7 @@ func applyHTTPRoute(ctx context.Context, c client.Client, gw GatewayRef, srr *sr
 			},
 		},
 		"spec": map[string]any{
-			"parentRefs": []any{parentRef},
+			"parentRefs": parentRefs,
 			"hostnames":  hosts,
 			"rules":      []any{rule},
 		},
@@ -541,6 +690,21 @@ func extractRouteTimeoutFloor(route *unstructured.Unstructured) (time.Duration, 
 	return floor, nil
 }
 
+// withdrawUnreadyHTTPRoute only removes the route owned by this registry.
+func withdrawUnreadyHTTPRoute(ctx context.Context, c client.Client, srr *srrv1alpha1.SharedRouteRegistry) error {
+	obj := &unstructured.Unstructured{}
+	obj.SetGroupVersionKind(schema.GroupVersionKind{Group: "gateway.networking.k8s.io", Version: "v1", Kind: "HTTPRoute"})
+	if err := c.Get(ctx, types.NamespacedName{Namespace: srr.Namespace, Name: httpRouteName(srr)}, obj); err != nil {
+		return client.IgnoreNotFound(err)
+	}
+	owner := metav1.GetControllerOf(obj)
+	if owner == nil || owner.Kind != "SharedRouteRegistry" || owner.UID != srr.UID {
+		return fmt.Errorf("HTTPRoute %s/%s is not owned by SharedRouteRegistry %s", obj.GetNamespace(), obj.GetName(), srr.Name)
+	}
+	uid, version := obj.GetUID(), obj.GetResourceVersion()
+	return client.IgnoreNotFound(c.Delete(ctx, obj, client.Preconditions{UID: &uid, ResourceVersion: &version}))
+}
+
 func deleteHTTPRoute(ctx context.Context, c client.Client, srr *srrv1alpha1.SharedRouteRegistry) error {
 	obj := &unstructured.Unstructured{}
 	obj.SetGroupVersionKind(schema.GroupVersionKind{Group: "gateway.networking.k8s.io", Version: "v1", Kind: "HTTPRoute"})
@@ -577,56 +741,19 @@ func networkPolicyNamespacesToClean(srr *srrv1alpha1.SharedRouteRegistry) []stri
 	return []string{upstream, srr.Namespace}
 }
 
-// applyNetworkPolicy reconciles a single ingress NetworkPolicy per upstream
-// namespace that admits app-gateway traffic into the shared workload namespace.
-// PodSelector and Ports are intentionally empty so any pod/port in the upstream
-// namespace is reachable from the gateway namespace.
-func applyNetworkPolicy(ctx context.Context, c client.Client, gw GatewayRef, srr *srrv1alpha1.SharedRouteRegistry, svc *corev1.Service, port int32) error {
-	npNS := networkPolicyNamespace(srr, svc)
-	desired := &networkingv1.NetworkPolicy{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      NetworkPolicyName,
-			Namespace: npNS,
-			Labels: map[string]string{
-				ManagedByLabel:             ManagedByValue,
-				RouteControlComponentLabel: RouteControlComponentValue,
-			},
-		},
-		Spec: networkingv1.NetworkPolicySpec{
-			PolicyTypes: []networkingv1.PolicyType{networkingv1.PolicyTypeIngress},
-			PodSelector: metav1.LabelSelector{},
-			Ingress: []networkingv1.NetworkPolicyIngressRule{
-				{
-					From: []networkingv1.NetworkPolicyPeer{
-						{
-							NamespaceSelector: &metav1.LabelSelector{
-								MatchLabels: map[string]string{
-									"kubernetes.io/metadata.name": gw.gatewayNamespace(),
-								},
-							},
-						},
-					},
-				},
-			},
-		},
+// removeLegacyGatewayIngress retires the old namespace-wide gateway grant
+// once a verified route has projected scoped transport policies.
+func removeLegacyGatewayIngress(ctx context.Context, c client.Client, namespace string) error {
+	var policy networkingv1.NetworkPolicy
+	key := client.ObjectKey{Namespace: namespace, Name: NetworkPolicyName}
+	if err := c.Get(ctx, key, &policy); err != nil {
+		return client.IgnoreNotFound(err)
 	}
-
-	current := &networkingv1.NetworkPolicy{}
-	err := c.Get(ctx, types.NamespacedName{Namespace: npNS, Name: NetworkPolicyName}, current)
-	switch {
-	case apierrors.IsNotFound(err):
-		return c.Create(ctx, desired)
-	case err != nil:
-		return err
+	if policy.Labels[ManagedByLabel] != ManagedByValue ||
+		policy.Labels[RouteControlComponentLabel] != RouteControlComponentValue {
+		return fmt.Errorf("legacy gateway NetworkPolicy %s has another owner", key)
 	}
-	current.Spec = desired.Spec
-	if current.Labels == nil {
-		current.Labels = map[string]string{}
-	}
-	current.Labels[ManagedByLabel] = ManagedByValue
-	delete(current.Labels, InstanceLabel)
-	current.SetOwnerReferences(nil)
-	return c.Update(ctx, current)
+	return client.IgnoreNotFound(c.Delete(ctx, &policy, client.Preconditions{UID: &policy.UID, ResourceVersion: &policy.ResourceVersion}))
 }
 
 // deleteNetworkPolicy removes the per-NS shared ingress NP only when no other
@@ -734,6 +861,18 @@ func statusEqual(a, b srrv1alpha1.SharedRouteRegistryStatus) bool {
 		}
 	}
 	return true
+}
+
+func stampedBFLUser(srr *srrv1alpha1.SharedRouteRegistry) string {
+	if srr == nil || srr.Annotations == nil {
+		return ""
+	}
+	// A late route mutation must never replace the authenticated session user.
+	// Legacy owner stamps are valid only on explicitly unauthenticated apps.
+	if isApplicationSRR(srr) && srrAuthMode(srr) != gateway.AuthModeNone {
+		return ""
+	}
+	return strings.TrimSpace(srr.Annotations[gateway.AnnotationStampBFLUser])
 }
 
 func httpRouteName(srr *srrv1alpha1.SharedRouteRegistry) string {

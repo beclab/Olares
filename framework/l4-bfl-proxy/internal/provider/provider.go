@@ -16,7 +16,6 @@ import (
 	iamv1alpha2 "github.com/beclab/api/iam/v1alpha2"
 	"github.com/beclab/l4-bfl-proxy/internal/message"
 	"github.com/beclab/l4-bfl-proxy/internal/tlsutil"
-	toolscache "k8s.io/client-go/tools/cache"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	corev1 "k8s.io/api/core/v1"
@@ -62,6 +61,7 @@ type Config struct {
 
 type Provider struct {
 	cache      ctrlcache.Cache
+	api        client.Reader
 	resources  *message.ProviderResources
 	cfg        *Config
 	synced     atomic.Bool
@@ -75,6 +75,12 @@ func New(c ctrlcache.Cache, resources *message.ProviderResources, cfg *Config) *
 		cfg:        cfg,
 		debounceCh: make(chan struct{}, 1),
 	}
+}
+
+// WithAPIReader sets a reader used for Entry mTLS Secret gets (avoids listing all Secrets).
+func (p *Provider) WithAPIReader(r client.Reader) *Provider {
+	p.api = r
+	return p
 }
 
 func (p *Provider) Name() string { return "provider" }
@@ -120,7 +126,7 @@ func (p *Provider) SetupWithManager(ctx context.Context) error {
 		DeleteFunc: func(_ interface{}) { p.notifyChanged() },
 	}
 
-	if _, err = cmInformer.AddEventHandler(toolscache.FilteringResourceEventHandler{
+	if _, err = cmInformer.AddEventHandler(cache.FilteringResourceEventHandler{
 		FilterFunc: func(obj interface{}) bool {
 			cm, ok := obj.(*corev1.ConfigMap)
 			if !ok {
@@ -133,7 +139,7 @@ func (p *Provider) SetupWithManager(ctx context.Context) error {
 		return fmt.Errorf("add configmap event handler: %w", err)
 	}
 
-	if _, err := appInformer.AddEventHandler(toolscache.FilteringResourceEventHandler{
+	if _, err := appInformer.AddEventHandler(cache.FilteringResourceEventHandler{
 		FilterFunc: func(obj interface{}) bool {
 			_, ok := obj.(*appv1alpha1.Application)
 			return ok
@@ -143,7 +149,7 @@ func (p *Provider) SetupWithManager(ctx context.Context) error {
 		return fmt.Errorf("add application event handler failed: %w", err)
 	}
 
-	if _, err = userInformer.AddEventHandler(toolscache.FilteringResourceEventHandler{
+	if _, err = userInformer.AddEventHandler(cache.FilteringResourceEventHandler{
 		FilterFunc: func(obj interface{}) bool {
 			user, ok := obj.(*iamv1alpha2.User)
 			if !ok {
@@ -159,7 +165,7 @@ func (p *Provider) SetupWithManager(ctx context.Context) error {
 		return fmt.Errorf("add user event handler: %w", err)
 	}
 
-	if _, err = podInformer.AddEventHandler(toolscache.FilteringResourceEventHandler{
+	if _, err = podInformer.AddEventHandler(cache.FilteringResourceEventHandler{
 		FilterFunc: func(obj interface{}) bool {
 			pod, ok := obj.(*corev1.Pod)
 			if !ok {
@@ -172,7 +178,7 @@ func (p *Provider) SetupWithManager(ctx context.Context) error {
 		return fmt.Errorf("add pod event handler: %w", err)
 	}
 
-	if _, err = svcInformer.AddEventHandler(toolscache.FilteringResourceEventHandler{
+	if _, err = svcInformer.AddEventHandler(cache.FilteringResourceEventHandler{
 		FilterFunc: func(obj interface{}) bool {
 			_, ok := obj.(*corev1.Service)
 			return ok
@@ -182,7 +188,7 @@ func (p *Provider) SetupWithManager(ctx context.Context) error {
 		return fmt.Errorf("add service event handler: %w", err)
 	}
 
-	if _, err = userEnvInformer.AddEventHandler(toolscache.FilteringResourceEventHandler{
+	if _, err = userEnvInformer.AddEventHandler(cache.FilteringResourceEventHandler{
 		FilterFunc: func(obj interface{}) bool {
 			userEnv, ok := obj.(*sysv1alpha1.UserEnv)
 			if !ok {
@@ -209,9 +215,25 @@ func (p *Provider) Start(ctx context.Context) error {
 		p.scheduleRetry(ctx)
 	}
 
+	// Entry mTLS Secret is fetched by name (no cluster-wide secret informer).
+	go p.entryMTLSPollLoop(ctx)
+
 	p.debounceLoop(ctx)
 	klog.Info("provider: stopped...")
 	return nil
+}
+
+func (p *Provider) entryMTLSPollLoop(ctx context.Context) {
+	ticker := time.NewTicker(30 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			p.notifyChanged()
+		}
+	}
 }
 
 func (p *Provider) notifyChanged() {
@@ -310,8 +332,38 @@ func (p *Provider) buildResources(ctx context.Context) (*message.Resources, erro
 		return nil, err
 	}
 	res.Users = users
+	res.EntryMTLS = p.loadEntryMTLS(ctx)
 
 	return res, nil
+}
+
+const (
+	entryMTLSNamespace  = "os-gateway"
+	entryMTLSSecretName = "olares-l4-agw-client"
+)
+
+func (p *Provider) loadEntryMTLS(ctx context.Context) *message.EntryMTLSMaterial {
+	reader := p.api
+	if reader == nil {
+		reader = p.cache
+	}
+	var sec corev1.Secret
+	if err := reader.Get(ctx, client.ObjectKey{Namespace: entryMTLSNamespace, Name: entryMTLSSecretName}, &sec); err != nil {
+		if !apierrors.IsNotFound(err) {
+			klog.Errorf("provider: get entry mTLS secret failed: %v", err)
+		}
+		return nil
+	}
+	mat := &message.EntryMTLSMaterial{
+		ClientCert: string(sec.Data["client.crt"]),
+		ClientKey:  string(sec.Data["client.key"]),
+		CA:         string(sec.Data["ca.crt"]),
+	}
+	if !mat.Ready() {
+		klog.Warning("provider: entry mTLS secret present but incomplete")
+		return nil
+	}
+	return mat
 }
 
 // fanOutSharedApps mutates the per-owner apps map so v3 / shared apps

@@ -1,3 +1,86 @@
+{{- $fullHTTPMesh := or (not (hasKey .Values "fullHTTPMesh")) .Values.fullHTTPMesh -}}
+{{- if $fullHTTPMesh -}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: wizard
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app: wizard
+    applications.app.bytetrade.io/author: bytetrade.io
+  annotations:
+    applications.app.bytetrade.io/version: '0.0.1'
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: wizard
+  template:
+    metadata:
+      labels:
+        app: wizard
+        traffic.olares.io/platform-mesh: "true"
+      annotations:
+        linkerd.io/inject: enabled
+        config.linkerd.io/proxy-enable-native-sidecar: "true"
+        config.linkerd.io/default-inbound-policy: cluster-authenticated
+    spec:
+      serviceAccountName: bfl-wizard
+      initContainers:
+      - args:
+        - -it
+        - authelia-backend.user-system-{{ .Values.bfl.username }}:9091
+        image: owncloudci/wait-for:latest
+        imagePullPolicy: IfNotPresent
+        name: check-auth
+
+      containers:
+      - name: wizard
+        image: beclab/wizard:v1.13.1
+        imagePullPolicy: IfNotPresent
+        ports:
+        - containerPort: 80
+        readinessProbe:
+          httpGet:
+            path: /
+            port: 80
+        env:
+          - name: apiServerURL
+            value: http://bfl.{{ .Release.Namespace }}:80
+      volumes:
+      - name: userspace-dir
+        hostPath:
+          type: Directory
+          path: "{{ .Values.userspace.userData }}"
+
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: bfl-wizard
+  namespace: {{ .Release.Namespace }}
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: wizard
+  namespace: {{ .Release.Namespace }}
+spec:
+  type: NodePort
+  selector:
+    app: wizard
+  ports:
+    - protocol: TCP
+      port: 80
+      targetPort: 80
+      {{ if and .Values.desktop .Values.desktop.nodeport }}
+      nodePort: {{ .Values.desktop.nodeport }}
+      {{ end }}
+
+
+{{- else -}}
 {{- $prepareActivationMesh := or .Values.bfl.prepareAPIMesh (lookup "v1" "ConfigMap" "os-framework" "prepare-tenant-activation-mesh") -}}
 ---
 apiVersion: apps/v1
@@ -78,3 +161,5 @@ spec:
       nodePort: {{ .Values.desktop.nodeport }}
       {{ end }}
 
+
+{{- end }}

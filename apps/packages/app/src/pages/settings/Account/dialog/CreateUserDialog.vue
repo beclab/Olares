@@ -75,7 +75,7 @@ import EditNumberRightSlot from 'src/components/settings/EditNumberRightSlot.vue
 import { notifyFailed, notifySuccess } from 'src/utils/settings/btNotify';
 import { useDeviceStore } from 'src/stores/settings/device';
 import { AccountModifyStatus, AccountStatus } from 'src/constant/global';
-import { generatePasword } from '../utils';
+import { generatePasword, wizardActivationURL } from '../utils';
 import { useI18n } from 'vue-i18n';
 import { passwordAddSort } from 'src/utils/account';
 import { useMeStore } from 'src/stores/settings/me';
@@ -250,7 +250,11 @@ async function checkAccountCreate(username: string) {
 			username
 		);
 
-		if (data.status == AccountStatus.Created) {
+		const wizardURL = wizardActivationURL(
+			data.address?.wizard,
+			data.address?.wizard_local
+		);
+		if (data.status === AccountStatus.Created && wizardURL) {
 			Loading.hide();
 			refreshUserListAsync();
 			const socketStore = useWebsocketManager2Store();
@@ -268,7 +272,7 @@ async function checkAccountCreate(username: string) {
 			const message = t('user_had_been_created_message', {
 				olaresID: userName.value,
 				password,
-				wizard: `https://${data.address.wizard}`
+				wizard: wizardURL
 			});
 
 			quasar

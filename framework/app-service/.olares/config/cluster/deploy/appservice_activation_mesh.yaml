@@ -1,3 +1,8 @@
+{{- if and (hasKey .Values "fullHTTPMesh") (not .Values.fullHTTPMesh) -}}
+{{- $mesh := default dict .Values.tenantActivationAPI -}}
+{{- if and $mesh.audit (not .Values.prepareTenantActivationMesh) }}
+{{- fail "auditing app-service requires tenant activation mesh preparation" }}
+{{- end }}
 {{- if .Values.prepareTenantActivationMesh }}
 apiVersion: v1
 kind: ConfigMap
@@ -14,8 +19,54 @@ spec:
   podSelector:
     matchLabels:
       tier: app-service
-      traffic.olares.io/app-service-api-mtls: required
+      traffic.olares.io/app-service-api-mtls: {{ ternary "audit" "required" (not (empty $mesh.audit)) }}
   port: 6755
   proxyProtocol: HTTP/1
-  accessPolicy: deny
+  accessPolicy: {{ ternary "audit" "deny" (not (empty $mesh.audit)) }}
+{{- end }}
+{{- if .Values.prepareTenantActivationMesh }}
+{{- range $guard := list
+  (dict "name" "bfl-api-linkerd-proxy" "namespacePrefix" "user-space-" "workloadKey" "tier" "workload" "bfl" "modeKey" "traffic.olares.io/bfl-api-mtls")
+  (dict "name" "tenant-vault-linkerd-proxy" "namespacePrefix" "user-system-" "workloadKey" "app" "workload" "systemserver" "modeKey" "traffic.olares.io/tenant-vault-mtls") }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ $guard.name }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    objectSelector:
+      matchLabels:
+        {{ $guard.workloadKey }}: {{ $guard.workload }}
+        {{ $guard.modeKey }}: required
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE"]
+        resources: ["pods"]
+  matchConditions:
+    - name: tenant-namespace
+      expression: request.namespace.startsWith('{{ $guard.namespacePrefix }}')
+  validations:
+    - expression: >-
+        has(object.metadata.labels) &&
+        'linkerd.io/control-plane-ns' in object.metadata.labels &&
+        object.metadata.labels['linkerd.io/control-plane-ns'] == 'os-mesh' &&
+        (object.spec.containers.exists(c, c.name == 'linkerd-proxy') ||
+        (has(object.spec.initContainers) &&
+        object.spec.initContainers.exists(c, c.name == 'linkerd-proxy' &&
+        has(c.restartPolicy) && c.restartPolicy == 'Always')))
+      message: A pod selected by a strict tenant mesh policy requires an injected Linkerd proxy.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ $guard.name }}
+spec:
+  policyName: {{ $guard.name }}
+  validationActions: ["Deny"]
+{{- end }}
+{{- end }}
+
 {{- end }}

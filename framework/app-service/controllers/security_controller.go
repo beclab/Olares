@@ -2,13 +2,18 @@ package controllers
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/appcfg"
 	"github.com/beclab/Olares/framework/app-service/pkg/constants"
+	"github.com/beclab/Olares/framework/app-service/pkg/gateway/meshinagent"
 	"github.com/beclab/Olares/framework/app-service/pkg/kubesphere"
+	"github.com/beclab/Olares/framework/app-service/pkg/mesh"
 	"github.com/beclab/Olares/framework/app-service/pkg/security"
+	"github.com/beclab/Olares/framework/app-service/pkg/uniauth"
 	"github.com/beclab/Olares/framework/app-service/pkg/utils"
 	apputils "github.com/beclab/Olares/framework/app-service/pkg/utils/app"
 	"github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
@@ -18,6 +23,7 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	netv1 "k8s.io/api/networking/v1"
+	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	unstructuredv1 "k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -25,6 +31,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/kubernetes"
 	"k8s.io/klog/v2"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -40,12 +47,16 @@ const (
 	controllerName = "security-controller"
 )
 
+var errTrafficGroupPending = errors.New("traffic-group egress isolation is awaiting readiness")
+
 // SecurityReconciler represents a reconciler for managing security
 type SecurityReconciler struct {
 	client.Client
-	Scheme        *runtime.Scheme
-	Logger        *logr.Logger
-	DynamicClient dynamic.Interface
+	ReadinessReader client.Reader
+	Scheme          *runtime.Scheme
+	Logger          *logr.Logger
+	DynamicClient   dynamic.Interface
+	KubeClient      kubernetes.Interface
 }
 
 var loggerKey struct{}
@@ -54,6 +65,9 @@ var loggerKey struct{}
 func (r *SecurityReconciler) SetupWithManager(ctx context.Context, mgr ctrl.Manager) error {
 	if r.Client == nil {
 		r.Client = mgr.GetClient()
+	}
+	if r.ReadinessReader == nil {
+		r.ReadinessReader = mgr.GetAPIReader()
 	}
 	if r.Logger == nil {
 		l := ctrl.Log.WithName("controllers").WithName(controllerName)
@@ -80,6 +94,10 @@ func (r *SecurityReconciler) SetupWithManager(ctx context.Context, mgr ctrl.Mana
 			})))
 
 	if err != nil {
+		return err
+	}
+
+	if err := watchTrafficGroupNetworkPolicySources(c, mgr.GetCache()); err != nil {
 		return err
 	}
 
@@ -192,6 +210,18 @@ func (r *SecurityReconciler) Reconcile(rootCtx context.Context, req ctrl.Request
 	if err := r.reconcileNetworkPolicy(ctx, namespace); err != nil {
 		if apierrors.IsConflict(err) {
 			logger.Info("Conflict while update namespace network policy.")
+			return ctrl.Result{Requeue: true}, nil
+		}
+		return ctrl.Result{}, err
+	}
+
+	if err := r.reconcileTrafficGroupNetworkPolicies(ctx, namespace); err != nil {
+		if errors.Is(err, errTrafficGroupPending) {
+			logger.V(1).Info("Waiting for traffic-group readiness", "reason", err.Error())
+			return ctrl.Result{RequeueAfter: 30 * time.Second}, nil
+		}
+		if apierrors.IsConflict(err) {
+			logger.Info("Conflict while update traffic-group network policy.")
 			return ctrl.Result{Requeue: true}, nil
 		}
 		return ctrl.Result{}, err
@@ -338,6 +368,12 @@ func (r *SecurityReconciler) reconcileNamespaceLabels(ctx context.Context, ns *c
 		}
 
 	}
+	// Soft traffic-group label for uniauth isolation (idempotent).
+	if _, ok := ns.Labels[security.TrafficGroupLabel]; !ok {
+		security.LabelNamespaceTrafficGroup(ns)
+		updated = true
+	}
+
 	if updated {
 		logger.Info("Update labels of namespace")
 		err := r.Update(ctx, ns)
@@ -347,6 +383,92 @@ func (r *SecurityReconciler) reconcileNamespaceLabels(ctx context.Context, ns *c
 	}
 
 	return nil
+}
+
+// Reconcile an existing isolation policy even during an outage. For first
+// activation, dependency egress policies themselves isolate selected Pods, so
+// gate those writes as well as the namespace-wide baseline.
+func (r *SecurityReconciler) reconcileTrafficGroupNetworkPolicies(ctx context.Context, ns *corev1.Namespace) error {
+	if !uniauth.TrafficGroupNPDesired() {
+		return nil
+	}
+	if ns == nil || !ns.DeletionTimestamp.IsZero() {
+		return nil
+	}
+	reader := r.ReadinessReader
+	if reader == nil {
+		reader = r.Client
+	}
+	baseline := security.NPGroupDefaultDeny(ns.Name)
+	var existing netv1.NetworkPolicy
+	err := reader.Get(ctx, client.ObjectKeyFromObject(&baseline), &existing)
+	if err != nil && !apierrors.IsNotFound(err) {
+		return err
+	}
+	if err == nil {
+		if !security.IsTrafficGroupManagedNP(&existing) {
+			return nil
+		}
+		if r.KubeClient != nil && !meshinagent.IsMeshControlPlaneReady(ctx, r.KubeClient) {
+			return r.reconcileTrafficGroupDependencies(ctx, ns.Name)
+		}
+	} else {
+		if r.KubeClient == nil || !meshinagent.IsMeshControlPlaneReady(ctx, r.KubeClient) {
+			return fmt.Errorf("%w: Linkerd control plane is not ready", errTrafficGroupPending)
+		}
+		if err := mesh.CheckEgressReadiness(ctx, reader, ns); err != nil {
+			return fmt.Errorf("%w: %v", errTrafficGroupPending, err)
+		}
+	}
+	if err := r.reconcileTrafficGroupDependencies(ctx, ns.Name); err != nil {
+		return err
+	}
+	logger := ctx.Value(loggerKey).(logr.Logger)
+	for _, np := range security.BuildTrafficGroupIsolationBundle(ns.Name) {
+		if np.Name == baseline.Name {
+			continue
+		}
+		policy := np
+		if err := r.upsertNetworkPolicy(ctx, &policy); err != nil {
+			logger.Error(err, "upsert traffic-group network policy", "name", policy.Name)
+			return err
+		}
+	}
+	return r.upsertNetworkPolicy(ctx, &baseline)
+}
+
+func (r *SecurityReconciler) upsertNetworkPolicy(ctx context.Context, desired *netv1.NetworkPolicy) error {
+	var existing netv1.NetworkPolicy
+	err := r.Get(ctx, types.NamespacedName{Namespace: desired.Namespace, Name: desired.Name}, &existing)
+	if apierrors.IsNotFound(err) {
+		return r.Create(ctx, desired)
+	}
+	if err != nil {
+		return err
+	}
+	if !security.IsTrafficGroupManagedNP(&existing) {
+		return fmt.Errorf("refusing to change NetworkPolicy %s/%s owned by another writer", existing.Namespace, existing.Name)
+	}
+	if apiequality.Semantic.DeepEqual(existing.Spec, desired.Spec) {
+		labelsMatch := true
+		for k, v := range desired.Labels {
+			if existing.Labels[k] != v {
+				labelsMatch = false
+				break
+			}
+		}
+		if labelsMatch {
+			return nil
+		}
+	}
+	existing.Spec = *desired.Spec.DeepCopy()
+	if existing.Labels == nil {
+		existing.Labels = map[string]string{}
+	}
+	for k, v := range desired.Labels {
+		existing.Labels[k] = v
+	}
+	return r.Update(ctx, &existing)
 }
 
 func (r *SecurityReconciler) createOrUpdateNetworkPolicy(ctx context.Context,
@@ -367,18 +489,22 @@ func (r *SecurityReconciler) createOrUpdateNetworkPolicy(ctx context.Context,
 	found := false
 	for _, np := range nps.Items {
 		if np.Name == key.Name && np.Namespace == key.Namespace {
+			previousSpec := np.Spec
 			np.Spec = *networkPolicy.Spec.DeepCopy()
 			if networkPolicyFix != nil {
 				networkPolicyFix(&np)
 			}
-			if err := r.Update(ctx, &np); err != nil {
-				return err
+			if !apiequality.Semantic.DeepEqual(previousSpec, np.Spec) {
+				if err := r.Update(ctx, &np); err != nil {
+					return err
+				}
 			}
 			found = true
 		} else {
 			if namespaceNetworkPolicies != nil && !namespaceNetworkPolicies.Contains(&np) {
-				// Keep NetworkPolicies owned by routecontrol or callerjwt.
-				if security.IsAppServiceManagedExternalNP(&np) {
+				// Separate reconcilers own these policies and their lifecycle.
+				if security.IsAppServiceManagedExternalNP(&np) ||
+					(uniauth.TrafficGroupNPDesired() && security.IsTrafficGroupManagedNP(&np)) {
 					continue
 				}
 				if err := r.Delete(ctx, &np); err != nil {

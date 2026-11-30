@@ -281,6 +281,24 @@ func (n *NodeTerminaler) getNSEnterPod() (*v1.Pod, error) {
 								Type: &hostPathFile,
 							},
 						},
+						VolumeMounts: []v1.VolumeMount{
+							{
+								Name:      hostPasswdVolume,
+								MountPath: hostPasswdPath,
+								ReadOnly:  true,
+							},
+						},
+					},
+				},
+				Volumes: []v1.Volume{
+					{
+						Name: hostPasswdVolume,
+						VolumeSource: v1.VolumeSource{
+							HostPath: &v1.HostPathVolumeSource{
+								Path: "/etc/passwd",
+								Type: &hostPathFile,
+							},
+						},
 					},
 				},
 			},

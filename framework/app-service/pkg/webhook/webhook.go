@@ -24,6 +24,7 @@ import (
 	"github.com/beclab/Olares/framework/app-service/pkg/provider"
 	"github.com/beclab/Olares/framework/app-service/pkg/sandbox/sidecar"
 	"github.com/beclab/Olares/framework/app-service/pkg/security"
+	"github.com/beclab/Olares/framework/app-service/pkg/uniauth"
 	"github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
 	"github.com/beclab/api/pkg/generated/clientset/versioned"
 
@@ -98,7 +99,8 @@ func (wh *Webhook) GetAppConfig(namespace string) (appMgr *v1alpha1.ApplicationM
 
 // GetAppConfigForNamespace resolves the application that owns namespace,
 // returning api.ErrApplicationManagerNotFound when the namespace belongs
-// to no application.
+// to no application. If a matched manager has invalid config, it is returned
+// along with the decoding error so callers can distinguish that case.
 //
 // Both reads go straight to the API server rather than through an
 // informer cache. Admission decides what a pod becomes at the moment it
@@ -113,6 +115,11 @@ func (wh *Webhook) GetAppConfig(namespace string) (appMgr *v1alpha1.ApplicationM
 // client interfaces rather than the concrete clientsets so tests can
 // inject the generated fakes.
 func GetAppConfigForNamespace(ctx context.Context, appClient versioned.Interface, kubeClient kubernetes.Interface, namespace string) (
+	appMgr *v1alpha1.ApplicationManager, appConfig *appcfg.ApplicationConfig, isShared, isSharedApp bool, err error) {
+	return getAppConfigForNamespace(ctx, appClient, kubeClient, namespace, false)
+}
+
+func getAppConfigForNamespace(ctx context.Context, appClient versioned.Interface, kubeClient kubernetes.Interface, namespace string, includeSubcharts bool) (
 	appMgr *v1alpha1.ApplicationManager, appConfig *appcfg.ApplicationConfig, isShared, isSharedApp bool, err error) {
 	list, err := appClient.AppV1alpha1().ApplicationManagers().List(ctx, metav1.ListOptions{})
 	if err != nil {
@@ -130,7 +137,6 @@ func GetAppConfigForNamespace(ctx context.Context, appClient versioned.Interface
 	}
 
 	refAppName := ns.Labels[constants.ApplicationNameLabel]
-	sharedNamespace := ns.Labels["bytetrade.io/ns-shared"]
 	installedUser := ns.Labels[constants.ApplicationInstallUserLabel]
 
 	var appconfig appcfg.ApplicationConfig
@@ -139,11 +145,12 @@ func GetAppConfigForNamespace(ctx context.Context, appClient versioned.Interface
 		switch {
 		case a.Spec.AppNamespace == namespace && (a.Spec.Type == v1alpha1.App || a.Spec.Type == v1alpha1.Middleware),
 			// shared server namespace
-			sharedNamespace == "true" && a.Spec.AppName == refAppName && a.Spec.AppOwner == installedUser &&
-				(a.Spec.Type == v1alpha1.App || a.Spec.Type == v1alpha1.Middleware):
+			ns.Labels["bytetrade.io/ns-shared"] == "true" && a.Spec.AppName == refAppName && a.Spec.AppOwner == installedUser &&
+				(a.Spec.Type == v1alpha1.App || a.Spec.Type == v1alpha1.Middleware),
+			includeSubcharts && meshinagent.InstalledAppOwnsNamespace(ns, &a):
 			err = json.Unmarshal([]byte(a.Spec.Config), &appconfig)
 			if err != nil {
-				return nil, nil, false, false, err
+				return &a, nil, false, false, err
 			}
 			// isShared keeps the legacy heuristic (ws/upload/oes/mesh-out/appkey).
 			// isSharedApp is the union source for mesh-in only (v2 heuristic + v3 labels).
@@ -212,7 +219,30 @@ func (wh *Webhook) CreatePatch(
 ) ([]byte, error) {
 	isInjected, prevUUID := isInjectedPod(pod)
 
-	if isInjected {
+	alreadyHasMeshIn := meshinagent.HasNativeMeshIn(pod)
+
+	if injectMeshInAgent && !alreadyHasMeshIn {
+		// Conf is materialized at sidecar start (base64 → /tmp/mesh-in); do not
+		// mount an emptyDir over /etc/nginx (would hide image modules path).
+		viewer := ""
+		if appConfig != nil {
+			viewer = appConfig.OwnerName
+		}
+		pod.Spec.Volumes = append(pod.Spec.Volumes,
+			meshinagent.JWTSecretVolume(),
+			meshinagent.CertsVolumeForViewer(viewer),
+			meshinagent.SharedHostsVolume(),
+		)
+		gatewayIPs := wh.lookupMeshInGatewayIPs(ctx)
+		meshinagent.InsertNativeMeshIn(pod, gatewayIPs)
+		// ARCH S6: mesh-in and linkerd-proxy share the same admission predicate.
+		if mesh.ShouldInjectLinkerdProxy(injectMeshInAgent) {
+			mesh.AnnotatePodForLinkerdInject(pod, true)
+			klog.Infof("mesh-xport: annotate pod=%s/%s linkerd.io/inject=enabled", req.Namespace, pod.Name)
+		}
+	}
+
+	if isInjected || alreadyHasMeshIn {
 		// TODO: force mutate
 		klog.Infof("Pod is injected with uuid=%s namespace=%s", prevUUID, req.Namespace)
 		mesh.HardenLinkerdProxyAdminProbes(pod)
@@ -230,27 +260,6 @@ func (wh *Webhook) CreatePatch(
 			pod.Spec.Volumes = []corev1.Volume{}
 		}
 
-		if injectMeshInAgent {
-			// Conf is materialized at sidecar start (base64 → /tmp/mesh-in); do not
-			// mount an emptyDir over /etc/nginx (would hide image modules path).
-			viewer := ""
-			if appConfig != nil {
-				viewer = appConfig.OwnerName
-			}
-			pod.Spec.Volumes = append(pod.Spec.Volumes,
-				meshinagent.JWTSecretVolume(),
-				meshinagent.CertsVolumeForViewer(viewer),
-				meshinagent.SharedHostsVolume(),
-			)
-			gatewayIPs := wh.lookupMeshInGatewayIPs(ctx)
-			pod.Spec.InitContainers = append(pod.Spec.InitContainers, meshinagent.InitContainerSpecWithGatewayIPs(gatewayIPs))
-			pod.Spec.Containers = append(pod.Spec.Containers, meshinagent.ContainerSpec())
-			// ARCH S6: mesh-in and linkerd-proxy share the same admission predicate.
-			if mesh.ShouldInjectLinkerdProxy(injectMeshInAgent) {
-				mesh.AnnotatePodForLinkerdInject(pod, true)
-				klog.Infof("mesh-xport: annotate pod=%s/%s linkerd.io/inject=enabled", req.Namespace, pod.Name)
-			}
-		}
 		if injectMeshOutAgent {
 			pod.Spec.Volumes = append(pod.Spec.Volumes, meshoutagent.SATokenVolume(), meshoutagent.ConfVolume())
 			pod.Spec.InitContainers = append(pod.Spec.InitContainers, meshoutagent.InitContainerSpec())
@@ -302,14 +311,33 @@ func (wh *Webhook) CreatePatch(
 	return makePatches(req, pod)
 }
 
-// PatchLinkerdAdminProbesOnly hardens linkerd-proxy admin probes when no other
-// sidecar work is required. Returns patched=false when nothing changed.
-func (wh *Webhook) PatchLinkerdAdminProbesOnly(
+// IsSystemHTTPBackend uses the same Services as the per-user gateway routes.
+func (wh *Webhook) IsSystemHTTPBackend(ctx context.Context, pod *corev1.Pod, namespace string) (bool, error) {
+	if !security.IsUserSpaceNamespaces(namespace) {
+		return false, nil
+	}
+	for _, backend := range gateway.SystemPlaneServices {
+		matches, err := wh.isAppEntrancePod(ctx, "system plane", backend.Service, pod, namespace)
+		if err != nil || matches {
+			return matches, err
+		}
+	}
+	return false, nil
+}
+
+func ConfigurePodHTTPMesh(pod *corev1.Pod, namespace string, eligible, injectMeshIn bool) (bool, error) {
+	return mesh.ConfigurePodHTTPMesh(pod, namespace, uniauth.EffectiveHTTPMeshWave(),
+		os.Getenv("OLARES_LINKERD_OPAQUE_PORTS"), eligible, injectMeshIn)
+}
+
+// PatchMeshOnly emits mesh and probe changes for pods without other sidecar work.
+func (wh *Webhook) PatchMeshOnly(
 	ctx context.Context,
 	req *admissionv1.AdmissionRequest,
 	pod *corev1.Pod,
+	meshConfigured bool,
 ) (patchBytes []byte, patched bool, err error) {
-	changed := mesh.HardenLinkerdProxyAdminProbes(pod)
+	changed := mesh.HardenLinkerdProxyAdminProbes(pod) || meshConfigured
 	if sidecar.ApplyNestedIfaceBypass(pod) {
 		changed = true
 		klog.Infof("nested-iface-bypass: inject (probe-only) pod=%s/%s", req.Namespace, pod.Name)
@@ -317,9 +345,11 @@ func (wh *Webhook) PatchLinkerdAdminProbesOnly(
 	if !changed {
 		return nil, false, nil
 	}
-	if err := wh.patchProbeHeaders(ctx, pod); err != nil {
-		klog.Errorf("Failed to patch probe headers after linkerd harden pod=%s/%s err=%v", pod.Namespace, pod.Name, err)
-		return nil, false, err
+	if pod.Annotations[UUIDAnnotation] != "" {
+		if err := wh.patchProbeHeaders(ctx, pod); err != nil {
+			klog.Errorf("Failed to patch probe headers after Linkerd hardening for pod=%s/%s err=%v", pod.Namespace, pod.Name, err)
+			return nil, false, err
+		}
 	}
 	patchBytes, err = makePatches(req, pod)
 	if err != nil {
@@ -454,14 +484,14 @@ func (wh *Webhook) MustInject(ctx context.Context, pod *corev1.Pod, namespace st
 	// TODO: uninject annotation
 
 	// get appLabel from namespace
-	_, err = wh.kubeClient.CoreV1().Namespaces().Get(ctx, namespace, metav1.GetOptions{})
+	ns, err := wh.kubeClient.CoreV1().Namespaces().Get(ctx, namespace, metav1.GetOptions{})
 	if err != nil {
 		klog.Errorf("Failed to get namespace=%s err=%v", namespace, err)
 		return
 	}
 
 	var isSharedApp bool
-	appMgr, appConfig, isShared, isSharedApp, err = wh.GetAppConfig(namespace)
+	appMgr, appConfig, isShared, isSharedApp, err = getAppConfigForNamespace(ctx, wh.dynamicClient, wh.kubeClient, namespace, true)
 	if err != nil {
 		if errors.Is(err, api.ErrApplicationManagerNotFound) {
 			err = nil
@@ -473,6 +503,11 @@ func (wh *Webhook) MustInject(ctx context.Context, pod *corev1.Pod, namespace st
 
 	if appConfig == nil {
 		klog.Infof("Unknown namespace=%s, do not inject", namespace)
+		return
+	}
+	installedApp := meshinagent.InstalledAppOwnsNamespace(ns, appMgr)
+	if namespace != appMgr.Spec.AppNamespace {
+		injectMeshInAgent = installedApp
 		return
 	}
 	if appConfig.IsMiddleware() {
@@ -545,13 +580,17 @@ func (wh *Webhook) MustInject(ctx context.Context, pod *corev1.Pod, namespace st
 		}
 	}
 
-	var declaresSharedCaller bool
-	injectMeshInAgent, declaresSharedCaller, err = wh.shouldInjectMeshInAgent(ctx, appConfig, namespace, isSharedApp)
-	if err != nil {
-		return false, false, false, nil, perms, nil, nil, err
+	if installedApp {
+		injectMeshInAgent = true
+	} else {
+		var declaresSharedCaller bool
+		injectMeshInAgent, declaresSharedCaller, err = wh.shouldInjectMeshInAgent(ctx, appConfig, namespace, isSharedApp)
+		if err != nil {
+			return false, false, false, nil, perms, nil, nil, err
+		}
+		isEntrancePod := isSharedEntranceWorkload(injectSharedPod, pod.GetLabels())
+		injectMeshInAgent = applyOutboundMeshInGate(injectMeshInAgent, isEntrancePod, declaresSharedCaller, pod.GetLabels())
 	}
-	isEntrancePod := isSharedEntranceWorkload(injectSharedPod, pod.GetLabels())
-	injectMeshInAgent = applyOutboundMeshInGate(injectMeshInAgent, isEntrancePod, declaresSharedCaller, pod.GetLabels())
 	injectMeshOutAgent = meshoutagent.ShouldInject(isShared, perms)
 	return
 }
@@ -632,6 +671,10 @@ func (wh *Webhook) isAppEntrancePod(ctx context.Context, appname, host string, p
 			return false, nil
 		}
 		return false, err
+	}
+
+	if len(service.Spec.Selector) == 0 {
+		return false, nil
 	}
 
 	selector, err := labels.ValidatedSelectorFromSet(service.Spec.Selector)
@@ -838,6 +881,7 @@ func addGpuResourceLimits(tpl *corev1.PodTemplateSpec, injectAll bool, injectCon
 	if count == "" {
 		count = "1"
 	}
+	injectMemory := gpu.MemoryResource != "" && gpu.Memory != nil && *gpu.Memory != ""
 
 	for i := range tpl.Spec.Containers {
 		container := tpl.Spec.Containers[i]

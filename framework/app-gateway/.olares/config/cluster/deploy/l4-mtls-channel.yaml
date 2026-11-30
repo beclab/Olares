@@ -1,0 +1,207 @@
+# L4 → app-gateway Entry mTLS channel (product steady state: always on).
+# Entry CA is separate from Linkerd identity CA. Client certs from olares-l4-agw-client.
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: app-gateway-l4-mtls
+  namespace: os-gateway
+  labels:
+    app.kubernetes.io/name: app-gateway-l4-mtls
+    app.kubernetes.io/part-of: app-gateway
+    olares.io/uniauth-posture: "true"
+spec:
+  type: ClusterIP
+  selector:
+    gateway.envoyproxy.io/owning-gateway-name: app-gateway
+    gateway.envoyproxy.io/owning-gateway-namespace: os-gateway
+    app.kubernetes.io/component: proxy
+    app.kubernetes.io/managed-by: envoy-gateway
+    app.kubernetes.io/name: envoy
+  ports:
+    - name: mtls
+      port: 8443
+      # Envoy Gateway keeps unprivileged listener ports unchanged.
+      targetPort: 8443
+      protocol: TCP
+    - name: authz
+      port: 9444
+      targetPort: 9444
+      protocol: TCP
+---
+# Linkerd passes the Entry listeners through to Envoy for Entry TLS authentication.
+apiVersion: policy.linkerd.io/v1beta3
+kind: Server
+metadata:
+  name: app-gateway-entry-mtls
+  namespace: os-gateway
+spec:
+  podSelector:
+    matchLabels:
+      gateway.envoyproxy.io/owning-gateway-name: app-gateway
+      gateway.envoyproxy.io/owning-gateway-namespace: os-gateway
+      app.kubernetes.io/component: proxy
+      app.kubernetes.io/managed-by: envoy-gateway
+      app.kubernetes.io/name: envoy
+  port: 8443
+  proxyProtocol: TLS
+  accessPolicy: all-unauthenticated
+---
+apiVersion: policy.linkerd.io/v1beta3
+kind: Server
+metadata:
+  name: app-gateway-entry-authz
+  namespace: os-gateway
+spec:
+  podSelector:
+    matchLabels:
+      gateway.envoyproxy.io/owning-gateway-name: app-gateway
+      gateway.envoyproxy.io/owning-gateway-namespace: os-gateway
+      app.kubernetes.io/component: proxy
+      app.kubernetes.io/managed-by: envoy-gateway
+      app.kubernetes.io/name: envoy
+  port: 9444
+  proxyProtocol: TLS
+  accessPolicy: all-unauthenticated
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: l4-app-gateway-mtls
+  namespace: os-gateway
+  labels:
+    app.kubernetes.io/name: app-gateway-l4-mtls
+    olares.io/uniauth-posture: "true"
+  annotations:
+    olares.io/config-integrity: "release-controlled"
+data:
+  enabled: "true"
+  sni: "app-gateway-l4-mtls.os-gateway.svc.cluster.local"
+  httpMeshPolicy: "entry-mtls"
+  rotationMode: "same-ca-leaf-rotation"
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: ClientTrafficPolicy
+metadata:
+  name: app-gateway-l4-entry-mtls
+  namespace: os-gateway
+  labels:
+    app.kubernetes.io/name: app-gateway
+    app.kubernetes.io/component: entry-mtls
+spec:
+  targetRef:
+    group: gateway.networking.k8s.io
+    kind: Gateway
+    name: app-gateway
+    sectionName: l4-mtls
+  # L4 supplies trusted forwarding context. Strip claimed user identities
+  # before authentication, including internal-only caller JWTs. This listener
+  # must not apply its JWT removal to the east-west injection path.
+  headers:
+    earlyRequestHeaders:
+      remove: [x-bfl-user, x-caller-user, x-caller-appid, x-olares-caller-jwt, remote-user, remote-groups, remote-name, remote-email, remote-access-token, authelia-nonce]
+      removeOnMatch:
+        - {type: Prefix, value: remote-}
+        - {type: Prefix, value: authelia-}
+  tls:
+    # The L4 upstream clusters currently use HTTP/1.1. Do not negotiate h2
+    # until their HTTP codec is configured for it.
+    alpnProtocols: [http/1.1]
+    clientValidation:
+      mode: RequireAndVerify
+      subjectAltNames:
+        dnsNames:
+          - type: Exact
+            value: l4-bfl-proxy.entry.client
+      caCertificateRefs:
+        - kind: Secret
+          group: ""
+          name: olares-l4-agw-mtls
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: ClientTrafficPolicy
+metadata:
+  name: app-gateway-l4-authz-mtls
+  namespace: os-gateway
+  labels:
+    app.kubernetes.io/name: app-gateway
+    app.kubernetes.io/component: entry-mtls
+spec:
+  targetRef:
+    group: gateway.networking.k8s.io
+    kind: Gateway
+    name: app-gateway
+    sectionName: l4-authz
+  # L4 supplies trusted forwarding context. Strip claimed user identities
+  # before authentication, including internal-only caller JWTs. This listener
+  # must not apply its JWT removal to the east-west injection path.
+  headers:
+    earlyRequestHeaders:
+      remove: [x-bfl-user, x-caller-user, x-caller-appid, x-olares-caller-jwt, remote-user, remote-groups, remote-name, remote-email, remote-access-token, authelia-nonce]
+      removeOnMatch:
+        - {type: Prefix, value: remote-}
+        - {type: Prefix, value: authelia-}
+  tls:
+    # The L4 upstream clusters currently use HTTP/1.1. Do not negotiate h2
+    # until their HTTP codec is configured for it.
+    alpnProtocols: [http/1.1]
+    clientValidation:
+      mode: RequireAndVerify
+      subjectAltNames:
+        dnsNames:
+          - type: Exact
+            value: l4-bfl-proxy.entry.client
+      caCertificateRefs:
+        - kind: Secret
+          group: ""
+          name: olares-l4-agw-mtls
+---
+# Bind the L4 ServiceAccount with a RoleBinding in os-gateway to read only the client credential.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: olares-entry-mtls-reader
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    resourceNames: ["olares-l4-agw-client"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: olares-entry-mtls-reader
+  namespace: os-gateway
+subjects:
+  - kind: ServiceAccount
+    name: os-network-internal
+    namespace: os-network
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: olares-entry-mtls-reader
+
+---
+# L4 reads only the login and Desktop readiness contracts across user namespaces.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: olares-l4-system-entry-readiness
+rules:
+  - apiGroups: ["gateway.olares.io"]
+    resources: ["sharedrouteregistries"]
+    resourceNames: ["sys-auth", "sys-desktop"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: olares-l4-system-entry-readiness
+subjects:
+  - kind: ServiceAccount
+    name: os-network-internal
+    namespace: os-network
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: olares-l4-system-entry-readiness

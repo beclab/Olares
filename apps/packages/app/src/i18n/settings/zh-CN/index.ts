@@ -54,6 +54,8 @@ export default {
 		'删除后会从当前 Olares 移除该用户，并删除其所有本地数据。此操作无法撤销。',
 	reset_password_successfully: '密码已重置',
 	new_password_is: '新密码：{password}',
+	account_delete_request_failed: '删除请求失败（HTTP {status}）。请先刷新用户列表，再决定是否重试。',
+	account_delete_status_pending: '暂时无法确认删除结果。删除可能仍在进行，请刷新用户列表查看。',
 	resource_usage: '资源使用',
 	cpu_core: 'CPU 核心',
 	memory_gi: '内存 (GiB)',

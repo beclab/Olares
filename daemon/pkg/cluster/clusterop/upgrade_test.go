@@ -1077,8 +1077,15 @@ func TestUpgradeGivesUpWhenDispatchNeverAnswers(t *testing.T) {
 	h.startAlwaysFails["worker-1"] = true
 
 	now := time.Now()
-	h.deps.Now = func() time.Time { return now }
+	var clockMu sync.Mutex
+	h.deps.Now = func() time.Time {
+		clockMu.Lock()
+		defer clockMu.Unlock()
+		return now
+	}
 	h.deps.Sleep = func(context.Context, time.Duration) error {
+		clockMu.Lock()
+		defer clockMu.Unlock()
 		now = now.Add(24 * time.Hour)
 		return nil
 	}

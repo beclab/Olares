@@ -228,6 +228,11 @@ func renderReleaseActivationChart(t *testing.T, namespace, tenant string, prepar
 
 func renderActivationChart(t *testing.T, namespace, tenant string, prepare, enforceVault bool, provider engine.ClientProvider, files ...string) (map[string]string, error) {
 	t.Helper()
+	return renderActivationChartWithFlags(t, namespace, tenant, prepare, enforceVault, false, provider, files...)
+}
+
+func renderActivationChartWithFlags(t *testing.T, namespace, tenant string, prepare, enforceVault, enforceBFL bool, provider engine.ClientProvider, files ...string) (map[string]string, error) {
+	t.Helper()
 	testChart := &chart.Chart{Metadata: &chart.Metadata{Name: "activation-mesh", Version: "0.1.0"}}
 	for _, file := range files {
 		data, err := os.ReadFile(file)
@@ -237,9 +242,10 @@ func renderActivationChart(t *testing.T, namespace, tenant string, prepare, enfo
 		testChart.Templates = append(testChart.Templates, &chart.File{Name: "templates/" + filepath.Base(file), Data: data})
 	}
 	values := map[string]any{
+		"fullHTTPMesh":                false,
 		"prepareTenantActivationMesh": prepare,
 		"enforceVaultRPCMesh":         enforceVault,
-		"bfl":                         map[string]any{"username": tenant, "prepareAPIMesh": prepare},
+		"bfl":                         map[string]any{"username": tenant, "prepareAPIMesh": prepare, "enforceAPIMesh": enforceBFL, "enforceActivationVaultMesh": enforceVault},
 		"userspace":                   map[string]any{"userData": "/olares"},
 		"os":                          map[string]any{"dashboard": map[string]any{}},
 		"cluster":                     map[string]any{"arch": "arm64"},
@@ -264,7 +270,7 @@ func (p activationClientProvider) GetClientFor(apiVersion, kind string) (dynamic
 		return nil, false, err
 	}
 	switch kind {
-	case "ConfigMap", "Namespace", "Pod", "Deployment", "HTTPRoute", "AuthorizationPolicy", "MeshTLSAuthentication", "ValidatingAdmissionPolicyBinding", "Secret":
+	case "ConfigMap", "StatefulSet", "Namespace", "Pod", "Deployment", "HTTPRoute", "AuthorizationPolicy", "MeshTLSAuthentication", "ValidatingAdmissionPolicyBinding", "Secret":
 		plural := strings.ToLower(kind) + "s"
 		if kind == "AuthorizationPolicy" {
 			plural = "authorizationpolicies"
@@ -384,5 +390,174 @@ func TestReleaseLauncherInheritsMeshPreparationFromSharedChart(t *testing.T) {
 		if (proxy == "enabled") != rootPrepared || grant != rootPrepared || activationLabel {
 			t.Fatalf("launcher did not follow preparation marker: proxy=%s grant=%t strict=%t", proxy, grant, activationLabel)
 		}
+	}
+}
+
+func TestReleaseBFLAPICutover(t *testing.T) {
+	const space = "user-space-alice"
+	const system = "user-system-alice"
+	files := []string{launcherCharts + "_helpers.tpl", launcherCharts + "bfl-api-mtls.yaml", launcherCharts + "bfl_deploy.yaml"}
+	docs := renderReleaseActivation(t, space, "alice", true, files...)
+	for _, scenario := range []struct{ name, errorText string }{
+		{"ready", ""},
+		{"prepare required", "requires tenant activation mesh preparation"},
+		{"missing guard", "admission guard must be installed"},
+		{"stale route", "has not accepted BFL route"},
+		{"missing TAPR", "tapr-images has no ready meshed pod"},
+		{"wrong identity", "is not ready"},
+		{"wrong scope", "scope is not ready"},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			var objects []runtime.Object
+			for _, obj := range docs {
+				copy := obj.DeepCopy()
+				switch copy.GetKind() {
+				case "HTTPRoute":
+					copy.SetGeneration(2)
+					if scenario.name == "stale route" && copy.GetName() == "bfl-api-frontend-apps" {
+						copy.SetGeneration(3)
+					}
+					if scenario.name == "wrong scope" && copy.GetName() == "bfl-api-tapr-policy-write" {
+						copy.Object["spec"].(map[string]any)["rules"] = []any{map[string]any{"matches": []any{}}}
+					}
+					copy.Object["status"] = map[string]any{"parents": []any{map[string]any{
+						"controllerName": "linkerd.io/policy-controller",
+						"parentRef":      map[string]any{"name": "bfl-api", "group": "policy.linkerd.io", "kind": "Server"},
+						"conditions":     []any{map[string]any{"type": "Accepted", "status": "True", "observedGeneration": int64(2)}},
+					}}}
+				case "MeshTLSAuthentication":
+					if scenario.name == "wrong identity" && copy.GetName() == "bfl-api-cert-refresh" {
+						copy.Object["spec"] = map[string]any{"identityRefs": []any{
+							map[string]any{"kind": "ServiceAccount", "name": "default", "namespace": space},
+						}}
+					}
+				case "AuthorizationPolicy", "StatefulSet":
+				default:
+					continue
+				}
+				objects = append(objects, copy)
+			}
+			if scenario.name != "missing guard" {
+				objects = append(objects, activationFixture("admissionregistration.k8s.io/v1", "ValidatingAdmissionPolicyBinding", "", "bfl-api-linkerd-proxy",
+					map[string]any{"spec": map[string]any{"policyName": "bfl-api-linkerd-proxy", "validationActions": []any{"Deny"}}}))
+			}
+			for _, caller := range []struct{ namespace, label, workload, account string }{
+				{space, "tier", "bfl", "bytetrade-controller"},
+				{space, "app", "olares-app", "system-frontend"},
+				{space, "app", "authelia", "bfl-login"},
+				{system, "app", "systemserver", "bytetrade-sys-ops"},
+				{system, "app", "tapr-images", "tapr-images"},
+				{"os-framework", "app", "vault-server", "bfl-vault"},
+			} {
+				if scenario.name == "missing TAPR" && caller.workload == "tapr-images" {
+					continue
+				}
+				pod := activationFixture("v1", "Pod", caller.namespace, caller.workload+"-0", map[string]any{
+					"spec": map[string]any{"serviceAccountName": caller.account},
+					"status": map[string]any{
+						"conditions":            []any{map[string]any{"type": "Ready", "status": "True"}},
+						"initContainerStatuses": []any{map[string]any{"name": "linkerd-proxy", "ready": true}},
+					},
+				})
+				pod.SetLabels(map[string]string{caller.label: caller.workload, "linkerd.io/control-plane-ns": "os-mesh"})
+				objects = append(objects, pod)
+			}
+			listKinds := map[schema.GroupVersionResource]string{{Version: "v1", Resource: "pods"}: "PodList"}
+			provider := activationClientProvider{fake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), listKinds, objects...)}
+			rendered, err := renderActivationChartWithFlags(t, space, "alice", scenario.name != "prepare required", false, true, provider, files...)
+			if scenario.errorText != "" {
+				if err == nil || !strings.Contains(err.Error(), scenario.errorText) {
+					t.Fatalf("cutover did not require %q: %v", scenario.errorText, err)
+				}
+				return
+			}
+			strict := decodeActivationObjects(t, rendered, err)
+			key := space + "/StatefulSet/bfl"
+			before, after := docs[key], strict[key]
+			if !reflect.DeepEqual(before.GetAnnotations(), after.GetAnnotations()) {
+				t.Fatal("cutover changed persisted launcher storage allocations")
+			}
+			labels, _, _ := unstructured.NestedStringMap(after.Object, "spec", "template", "metadata", "labels")
+			if labels["traffic.olares.io/bfl-api-mtls"] != "required" {
+				t.Fatal("strict BFL pod does not select the default-deny Server")
+			}
+			rollback, err := renderActivationChartWithFlags(t, space, "alice", true, false, false, provider, files...)
+			rolledBack := decodeActivationObjects(t, rollback, err)[key]
+			labels, _, _ = unstructured.NestedStringMap(rolledBack.Object, "spec", "template", "metadata", "labels")
+			if labels["traffic.olares.io/bfl-api-mtls"] != "" || !reflect.DeepEqual(before.GetAnnotations(), rolledBack.GetAnnotations()) {
+				t.Fatal("rollback should leave policies staged and retain storage")
+			}
+		})
+	}
+}
+
+func TestReleaseTenantVaultCutoverDoesNotSelectOtherSystemServerPorts(t *testing.T) {
+	const space = "user-space-alice"
+	const system = "user-system-alice"
+	files := []string{systemCharts + "activation-mesh.yaml", systemCharts + "activation-vault-cutover.yaml", systemCharts + "systemserver_deploy.yaml"}
+	prepared := renderReleaseActivation(t, space, "alice", true, files...)
+	for _, name := range []string{"HTTPRoute", "MeshTLSAuthentication", "AuthorizationPolicy"} {
+		releaseActivationObject(t, prepared, system, name, "activation-vault")
+	}
+	for _, fixture := range []struct{ name, expectedError string }{
+		{"ready", ""},
+		{"unmeshed caller", "missing its ready Linkerd proxy"},
+		{"stale route", "has not accepted the tenant Vault route"},
+	} {
+		t.Run(fixture.name, func(t *testing.T) {
+			route := prepared[system+"/HTTPRoute/activation-vault"]
+			route = *route.DeepCopy()
+			route.SetGeneration(2)
+			if fixture.name == "stale route" {
+				route.SetGeneration(3)
+			}
+			route.Object["status"] = map[string]any{"parents": []any{map[string]any{
+				"controllerName": "linkerd.io/policy-controller",
+				"parentRef":      map[string]any{"name": "systemserver-existing-3000", "group": "policy.linkerd.io", "kind": "Server"},
+				"conditions":     []any{map[string]any{"type": "Accepted", "status": "True", "observedGeneration": int64(2)}},
+			}}}
+			auth := prepared[system+"/MeshTLSAuthentication/activation-vault"]
+			policy := prepared[system+"/AuthorizationPolicy/activation-vault"]
+			binding := activationFixture("admissionregistration.k8s.io/v1", "ValidatingAdmissionPolicyBinding", "", "tenant-vault-linkerd-proxy",
+				map[string]any{"spec": map[string]any{"policyName": "tenant-vault-linkerd-proxy", "validationActions": []any{"Deny"}}})
+			pod := activationFixture("v1", "Pod", space, "olares-app-0", map[string]any{
+				"spec": map[string]any{"serviceAccountName": "system-frontend"},
+				"status": map[string]any{
+					"conditions":            []any{map[string]any{"type": "Ready", "status": "True"}},
+					"initContainerStatuses": []any{map[string]any{"name": "linkerd-proxy", "ready": fixture.name != "unmeshed caller"}},
+				},
+			})
+			pod.SetLabels(map[string]string{"app": "olares-app", "linkerd.io/control-plane-ns": "os-mesh"})
+			listKinds := map[schema.GroupVersionResource]string{{Version: "v1", Resource: "pods"}: "PodList"}
+			provider := activationClientProvider{fake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), listKinds, &route, &auth, &policy, binding, pod)}
+			rendered, err := renderActivationChart(t, space, "alice", true, true, provider, files...)
+			if fixture.expectedError != "" {
+				if err == nil || !strings.Contains(err.Error(), fixture.expectedError) {
+					t.Fatalf("cutover did not require %q: %v", fixture.expectedError, err)
+				}
+				return
+			}
+			docs := decodeActivationObjects(t, rendered, err)
+			spec := releaseActivationObject(t, docs, system, "Deployment", "system-server")
+			labels, _, _ := unstructured.NestedStringMap(spec, "template", "metadata", "labels")
+			for _, selected := range []struct {
+				name string
+				want bool
+			}{
+				{"systemserver-existing-3000", true},
+				{"systemserver-existing-28080", false},
+				{"systemserver-existing-9091", false},
+			} {
+				server := releaseActivationObject(t, docs, system, "Server", selected.name)
+				selector := server["podSelector"].(map[string]any)["matchLabels"].(map[string]any)
+				match := true
+				for key, value := range selector {
+					match = match && labels[key] == value
+				}
+				if match != selected.want {
+					t.Fatalf("unexpected policy activation for %s: %t", selected.name, match)
+				}
+			}
+		})
 	}
 }

@@ -1,3 +1,278 @@
+{{- $fullHTTPMesh := or (not (hasKey .Values "fullHTTPMesh")) .Values.fullHTTPMesh -}}
+{{- if $fullHTTPMesh -}}
+
+
+
+{{ $vault_rootpath := printf "%s%s" .Values.rootPath "/rootfs/vault" }}
+{{- $namespace := printf "%s" "os-framework" -}}
+{{- $vault_secret := (lookup "v1" "Secret" $namespace "vault-secrets") -}}
+{{- $pg_password := "" -}}
+{{ if $vault_secret -}}
+{{ $pg_password = (index $vault_secret "data" "pg_password") }}
+{{ else -}}
+{{ $pg_password = randAlphaNum 16 | b64enc }}
+{{- end -}}
+
+{{- $vault_server_nats_secret := (lookup "v1" "Secret" $namespace "vault-server-nats-secret") -}}
+{{- $nats_password := "" -}}
+{{ if $vault_server_nats_secret -}}
+{{ $nats_password = (index $vault_server_nats_secret "data" "nats_password") }}
+{{ else -}}
+{{ $nats_password = randAlphaNum 16 | b64enc }}
+{{- end -}}
+
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: vault-server-nats-secret
+  namespace: {{ .Release.Namespace }}
+type: Opaque
+data:
+  nats_password: {{ $nats_password }}
+
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: vault-secrets
+  namespace: {{ .Release.Namespace }}
+type: Opaque
+data:
+  pg_password: {{ $pg_password }}
+
+---
+apiVersion: apr.bytetrade.io/v1alpha1
+kind: MiddlewareRequest
+metadata:
+  name: vault-pg
+  namespace: {{ .Release.Namespace }}
+spec:
+  app: vault
+  appNamespace: {{ .Release.Namespace }}
+  middleware: postgres
+  postgreSQL:
+    user: vault_os_framework
+    password:
+      valueFrom:
+        secretKeyRef:
+          key: pg_password
+          name: vault-secrets
+    databases:
+      - name: vault
+
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: bfl-vault
+  namespace: {{ .Release.Namespace }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: vault-server
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app: vault-server
+    applications.app.bytetrade.io/author: bytetrade.io
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: vault-server
+  template:
+    metadata:
+      labels:
+        app: vault-server
+      annotations:
+        linkerd.io/inject: enabled
+        config.linkerd.io/proxy-enable-native-sidecar: "true"
+    spec:
+      serviceAccountName: bfl-vault
+      priorityClassName: "system-cluster-critical"
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: node-role.kubernetes.io/control-plane
+                    operator: Exists
+      initContainers:
+      - name: init-container
+        image: 'postgres:16.0-alpine3.18'
+        command:
+          - sh
+          - '-c'
+          - >-
+            echo -e "Checking for the availability of PostgreSQL Server deployment"; until psql -h $PGHOST -p $PGPORT -U $PGUSER -d $PGDB1 -c "SELECT 1"; do sleep 1; printf "-"; done; sleep 5; echo -e " >> PostgreSQL DB Server has started";
+        env:
+          - name: PGHOST
+            value: citus-0.citus-headless.os-platform.svc.cluster.local
+          - name: PGPORT
+            value: "5432"
+          - name: PGUSER
+            value: vault_os_framework
+          - name: PGPASSWORD
+            value: {{ $pg_password | b64dec }}
+          - name: PGDB1
+            value: os_framework_vault
+      containers:
+      - name: vault-server
+        image: beclab/vault-server:v1.13.6
+        imagePullPolicy: IfNotPresent
+        ports:
+        - containerPort: 3000
+        env:
+        - name: AUTH_URL
+          value: http://authelia-backend:9091
+        - name: PL_DATA_BACKEND
+          value: postgres
+        - name: PL_DATA_POSTGRES_HOST
+          value: citus-0.citus-headless.os-platform
+        - name: PL_DATA_POSTGRES_PORT
+          value: "5432"
+        - name: PL_DATA_POSTGRES_DATABASE
+          value: os_framework_vault
+        - name: PL_DATA_POSTGRES_USER
+          value: vault_os_framework
+        - name: PL_DATA_POSTGRES_PASSWORD
+          value: {{ $pg_password | b64dec }}
+        - name: PL_ATTACHMENTS_FS_DIR
+          value: /padloc/packages/server/attachments
+        - name: NATS_HOST
+          value: nats.os-platform
+        - name: NATS_PORT
+          value: "4222"
+        - name: NATS_USERNAME
+          value: os-vault-server
+        - name: NATS_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              key: nats_password
+              name: vault-server-nats-secret
+        - name: NATS_SUBJECT_SYSTEM_VAULT
+          value: "os.vault"
+        - name: NODE_IP
+          valueFrom:
+            fieldRef:
+              apiVersion: v1
+              fieldPath: status.hostIP
+        - name: TERMINUSD_HOST
+          value: master-node:18088
+        volumeMounts:
+        - name: vault-data
+          mountPath: /padloc/packages/server/data
+        - name: vault-attach
+          mountPath: /padloc/packages/server/attachments
+      - name: vault-admin
+        image: beclab/vault-admin:v1.13.1
+        imagePullPolicy: IfNotPresent
+        ports:
+        - containerPort: 3010
+        env:
+        - name: PL_DATA_BACKEND
+          value: postgres
+        - name: PL_DATA_POSTGRES_HOST
+          value: citus-0.citus-headless.os-platform
+        - name: PL_DATA_POSTGRES_PORT
+          value: "5432"
+        - name: PL_DATA_POSTGRES_DATABASE
+          value: os_framework_vault
+        - name: PL_DATA_POSTGRES_USER
+          value: vault_os_framework
+        - name: PL_DATA_POSTGRES_PASSWORD
+          value: {{ $pg_password | b64dec }}
+      dnsConfig:
+        options:
+          - name: single-request-reopen
+      volumes:
+      - name: vault-data
+        hostPath:
+          type: DirectoryOrCreate
+          path: '{{ $vault_rootpath }}/data'
+      - name: vault-attach
+        hostPath:
+          type: DirectoryOrCreate
+          path: '{{ $vault_rootpath }}/attachments'
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: vault-server
+  namespace: {{ .Release.Namespace }}
+spec:
+  type: ClusterIP
+  selector:
+    app: vault-server
+  ports:
+    - name: server
+      protocol: TCP
+      port: 3000
+      targetPort: 3000
+    - name: admin
+      protocol: TCP
+      port: 3010
+      targetPort: 3010
+
+---
+apiVersion: apr.bytetrade.io/v1alpha1
+kind: SysEventRegistry
+metadata:
+  name: vault-user-delete-cb
+  namespace: {{ .Release.Namespace }}
+spec:
+  type: subscriber
+  event: user.delete
+  callback: http://vault-server.{{ .Release.Namespace }}:3010/callback/delete
+
+---
+apiVersion: apr.bytetrade.io/v1alpha1
+kind: MiddlewareRequest
+metadata:
+  name: vault-server-nats
+  namespace: {{ .Release.Namespace }}
+spec:
+  app: vault-server
+  appNamespace: os
+  middleware: nats
+  nats:
+    password:
+      valueFrom:
+        secretKeyRef:
+          key: nats_password
+          name: vault-server-nats-secret
+    subjects:
+      - name: "vault.*"
+        permission:
+          pub: allow
+          sub: allow
+      - name: vault
+        permission:
+          pub: allow
+          sub: allow
+      - name: "users.*"
+        permission:
+          pub: allow
+          sub: deny
+      - name: users
+        permission:
+          pub: allow
+          sub: deny
+      - name: "groups.*"
+        permission:
+          pub: allow
+          sub: deny
+      - name: groups
+        permission:
+          pub: allow
+          sub: deny
+    user: os-vault-server
+
+
+{{- else -}}
 
 
 
@@ -192,7 +467,7 @@ spec:
           value: vault_os_framework
         - name: PL_DATA_POSTGRES_PASSWORD
           value: {{ $pg_password | b64dec }}
-      dnsConfig:  
+      dnsConfig:
         options:
           - name: single-request-reopen
       volumes:
@@ -278,3 +553,5 @@ spec:
           sub: deny
     user: os-vault-server
 
+
+{{- end }}

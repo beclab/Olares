@@ -52,6 +52,9 @@ spec:
               value: os-mesh
             - name: GUARDIAN_HTTP_ADDR
               value: ":8080"
+            # Entry mTLS PKI is always maintained (product steady state).
+            - name: OLARES_ENTRY_MTLS_NS
+              value: os-gateway
             - name: GOMEMLIMIT
               value: "32MiB"
             - name: GOGC
