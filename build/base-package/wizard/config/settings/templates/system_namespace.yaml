@@ -7,6 +7,7 @@ metadata:
     kubesphere.io/creator: '{{ .Values.user.name }}'
   labels:
     kubesphere.io/workspace: system-workspace
+    traffic.olares.io/group: l4
   name: os-network
 
 ---
@@ -50,6 +51,7 @@ metadata:
   labels:
     app.kubernetes.io/name: app-gateway
     applications.app.bytetrade.io/author: bytetrade.io
+    traffic.olares.io/group: gateway
   annotations:
     bytetrade.io/ns-type: platform
 
@@ -62,5 +64,6 @@ metadata:
     linkerd.io/is-control-plane: "true"
     config.linkerd.io/admission-webhooks: disabled
     linkerd.io/control-plane-ns: os-mesh
+    traffic.olares.io/group: mesh
   annotations:
     bytetrade.io/ns-type: platform

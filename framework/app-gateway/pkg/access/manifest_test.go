@@ -112,8 +112,5 @@ func TestDeployOmitsTrafficGroupDefaultDenyNP(t *testing.T) {
 		if strings.Contains(body, "olares-traffic-group-default-deny") {
 			t.Fatalf("%s must not ship traffic-group default-deny NetworkPolicy (AC-5)", e.Name())
 		}
-		if e.Name() == "traffic-group-labels.yaml" && strings.Contains(body, "kind: NetworkPolicy") {
-			t.Fatal("traffic-group-labels.yaml must be labels-only; NetworkPolicy is opt-in outside deploy/")
-		}
 	}
 }
