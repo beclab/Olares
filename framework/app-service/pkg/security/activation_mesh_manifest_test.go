@@ -398,3 +398,133 @@ func TestVaultHTTPGrantBoundariesAtBothHops(t *testing.T) {
 		}
 	}
 }
+
+func TestProviderHTTPMeshRequiresTheCanonicalRouteAndNamedCaller(t *testing.T) {
+	const chart = "../../../system-server/.olares/config/user/helm-charts/systemserver/templates/"
+	const prefix = "HTTPRoute/systemserver-provider-"
+	image := "beclab/system-server@sha256:" + strings.Repeat("a", 64)
+	render := func(scope, receiver string, enforce, full bool, grants ...map[string]any) (map[string]map[string]any, error) {
+		return renderMeshManifestsInNamespace(t, scope, false, map[string]any{
+			"fullHTTPMesh": full, "meshSystemServerImage": receiver,
+			"bfl": map[string]any{"username": "alice", "providerHTTPMesh": map[string]any{"enforce": enforce, "grants": grants}},
+		}, chart+"activation-mesh.yaml", chart+"systemserver_deploy.yaml")
+	}
+	compat, err := render("user-space-alice", "", false, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	closed, err := render("user-space-alice", image, true, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkExactAuthGrant(t, closed, "activation-password", "systemserver-existing-28080", "POST",
+		"/api/reset/alice/password", "bytetrade-controller", "user-space-alice")
+	for _, name := range []string{"HTTPRoute/activation-password-deny", "MeshTLSAuthentication/activation-password", "AuthorizationPolicy/activation-password"} {
+		if !reflect.DeepEqual(compat[name], closed[name]) {
+			t.Fatalf("Provider cutover changed the reserved BFL activation rule %s", name)
+		}
+	}
+	guard := closed["HTTPRoute/activation-provider"]
+	server := closed["Server/systemserver-existing-28080"]["spec"].(map[string]any)
+	if server["accessPolicy"] != "deny" || server["port"] != 28080 ||
+		guard["metadata"].(map[string]any)["labels"].(map[string]any)["traffic.olares.io/provider-http"] != "strict" ||
+		closed["AuthorizationPolicy/activation-provider"] != nil || closed["MeshTLSAuthentication/activation-provider"] != nil {
+		t.Fatal("strict mode retained the compatibility wildcard or an open listener")
+	}
+	if compat["AuthorizationPolicy/activation-provider"] == nil || compat["MeshTLSAuthentication/activation-provider"] == nil {
+		t.Fatal("compatibility mode lost its legacy providers")
+	}
+	for _, docs := range []map[string]map[string]any{closed, compat} {
+		for key := range docs {
+			if strings.HasPrefix(key, prefix) {
+				t.Fatalf("empty Provider inventory created a grant: %s", key)
+			}
+		}
+	}
+	pod := closed["Deployment/system-server"]["spec"].(map[string]any)["template"].(map[string]any)
+	container := pod["spec"].(map[string]any)["containers"].([]any)[0].(map[string]any)
+	if container["image"] != image || !reflect.DeepEqual(container["command"], []any{"/system-server", "-v", "6", "--provider-http-mesh-tenant=alice"}) {
+		t.Fatalf("strict route can start without the matching Provider dispatcher: %v", container["command"])
+	}
+
+	caller := map[string]any{"name": "system-frontend", "namespace": "user-space-alice"}
+	grant := map[string]any{"provider": "os-framework/appstore-svc", "method": "GET", "path": "/api/status", "callers": []any{caller}}
+	docs, err := render("user-space-alice", image, true, true, grant)
+	if err != nil {
+		t.Fatal(err)
+	}
+	routes := 0
+	for key, doc := range docs {
+		if !strings.HasPrefix(key, prefix) {
+			continue
+		}
+		routes++
+		name := strings.TrimPrefix(key, "HTTPRoute/")
+		spec := doc["spec"].(map[string]any)
+		wantMatch := map[string]any{
+			"path": map[string]any{"type": "Exact", "value": "/api/status"}, "method": "GET",
+			"headers": []any{map[string]any{"name": "X-Provider-Proxy", "type": "Exact", "value": "ref:v1/os-framework/appstore-svc"}},
+		}
+		if !reflect.DeepEqual(spec["rules"], []any{map[string]any{"matches": []any{wantMatch}}}) ||
+			!reflect.DeepEqual(docs["MeshTLSAuthentication/"+name]["spec"], map[string]any{"identityRefs": []any{
+				map[string]any{"kind": "ServiceAccount", "name": caller["name"], "namespace": caller["namespace"]},
+			}}) {
+			t.Fatalf("Provider route or authentication has the wrong scope: %v", spec)
+		}
+		policy := docs["AuthorizationPolicy/"+name]["spec"].(map[string]any)
+		if !reflect.DeepEqual(policy["targetRef"], map[string]any{"group": "gateway.networking.k8s.io", "kind": "HTTPRoute", "name": name}) ||
+			!reflect.DeepEqual(policy["requiredAuthenticationRefs"], []any{
+				map[string]any{"group": "policy.linkerd.io", "kind": "MeshTLSAuthentication", "name": name},
+			}) {
+			t.Fatal("Provider permission must only authorize its own route")
+		}
+	}
+	if routes != 1 {
+		t.Fatalf("got %d Provider routes, want one", routes)
+	}
+	rollback, err := render("user-space-alice", image, false, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for key, before := range compat {
+		if key != "Deployment/system-server" && !reflect.DeepEqual(rollback[key], before) {
+			t.Fatalf("compatibility policy was not restored: %s", key)
+		}
+	}
+	if len(rollback) != len(compat) {
+		t.Fatal("rollback retained strict Provider policy objects")
+	}
+	rollbackPod := rollback["Deployment/system-server"]["spec"].(map[string]any)["template"].(map[string]any)
+	rollbackContainer := rollbackPod["spec"].(map[string]any)["containers"].([]any)[0].(map[string]any)
+	if rollbackContainer["image"] != image || !reflect.DeepEqual(rollbackContainer["command"], []any{"/system-server", "-v", "6"}) {
+		t.Fatal("rollback should disable strict dispatch without changing the receiver image")
+	}
+	for field, value := range map[string]any{
+		"provider": "appstore-svc", "path": "/api/reset/alice/password",
+		"method": "", "callers": []any{map[string]any{"name": "*", "namespace": "user-space-alice"}},
+	} {
+		invalid := make(map[string]any, len(grant))
+		for k, v := range grant {
+			invalid[k] = v
+		}
+		invalid[field] = value
+		if _, err := render("user-space-alice", image, true, true, invalid); err == nil {
+			t.Fatalf("accepted invalid Provider field %s", field)
+		}
+	}
+	if _, err := render("user-space-alice", image, true, true, grant, grant); err == nil {
+		t.Fatal("accepted two policies for the same Provider match")
+	}
+	if _, err := render("user-space-alice", "", true, true, grant); err == nil {
+		t.Fatal("enforced Provider profile accepted the default receiver")
+	}
+	if _, err := render("user-space-alice", image, false, true, grant); err == nil {
+		t.Fatal("accepted unused Provider grants in compatibility mode")
+	}
+	if _, err := render("user-space-bob", image, true, true, grant); err == nil {
+		t.Fatal("another tenant can render Alice's Provider policy")
+	}
+	if _, err := render("user-space-alice", image, true, false, grant); err == nil {
+		t.Fatal("enabled the strict Provider policy on a legacy deployment")
+	}
+}

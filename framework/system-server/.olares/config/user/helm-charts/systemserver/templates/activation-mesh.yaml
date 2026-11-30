@@ -7,6 +7,16 @@
 {{- fail "activation policies require the tenant launcher namespace" -}}
 {{- end -}}
 {{- $policy := default dict .Values.bfl.authProxyHTTPMesh -}}
+{{- $provider := default dict .Values.bfl.providerHTTPMesh -}}
+{{- if and (hasKey $provider "enforce") (not (kindIs "bool" $provider.enforce)) -}}
+{{- fail "providerHTTPMesh.enforce must be a boolean" -}}
+{{- end -}}
+{{- if and (not $provider.enforce) $provider.grants -}}
+{{- fail "Provider grants require providerHTTPMesh.enforce" -}}
+{{- end -}}
+{{- if and $provider.enforce (not .Values.meshSystemServerImage) -}}
+{{- fail "Provider HTTP mesh requires an explicitly pinned compatible system-server image" -}}
+{{- end -}}
 {{- if and (hasKey .Values.bfl "vaultRPCPostOnly") (not (kindIs "bool" .Values.bfl.vaultRPCPostOnly)) -}}
 {{- fail "bfl.vaultRPCPostOnly must be a boolean" -}}
 {{- end -}}
@@ -50,8 +60,58 @@ spec:
 {{- $rules := list
     (dict "name" "activation-password" "port" 28080 "path" (printf "/api/reset/%s/password" $tenant) "type" "Exact" "method" "POST" "accounts" (list $bfl))
     (dict "name" "activation-password-deny" "port" 28080 "path" "/api/reset")
-    (dict "name" "activation-provider" "port" 28080 "path" "/" "provider" true)
     $vaultRule -}}
+{{- if $provider.enforce -}}
+{{- /* Keep a stable, ungranted anchor for launcher readiness. */ -}}
+{{- $rules = append $rules (dict "name" "activation-provider" "port" 28080 "path" "/" "type" "Exact" "providerGuard" true) -}}
+{{- $seen := dict -}}
+{{- $dnsLabel := "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" -}}
+{{- range $grant := $provider.grants -}}
+{{- $ref := splitList "/" (default "" $grant.provider) -}}
+{{- if ne (len $ref) 2 -}}
+{{- fail "Provider grant requires a canonical namespace/name reference" -}}
+{{- end -}}
+{{- range $part := $ref -}}
+{{- if or (gt (len $part) 63) (not (regexMatch $dnsLabel $part)) -}}
+{{- fail "Provider grant reference must contain two DNS labels" -}}
+{{- end -}}
+{{- end -}}
+{{- if not (has $grant.method (list "GET" "HEAD" "POST" "PUT" "PATCH" "DELETE" "OPTIONS")) -}}
+{{- fail "Provider grant requires an explicit HTTP method" -}}
+{{- end -}}
+{{- $path := default "" $grant.path -}}
+{{- if or (not (regexMatch "^/[A-Za-z0-9_~-]+(/[A-Za-z0-9_~-]+)*$" $path)) (eq $path "/api/reset") (hasPrefix "/api/reset/" $path) -}}
+{{- fail "Provider grant requires an exact canonical path outside the reserved activation reset scope" -}}
+{{- end -}}
+{{- $match := printf "%s %s %s" $grant.provider $grant.method $path -}}
+{{- if hasKey $seen $match -}}
+{{- fail "duplicate Provider reference, method and path" -}}
+{{- end -}}
+{{- $_ := set $seen $match true -}}
+{{- if not $grant.callers -}}
+{{- fail "Provider grant requires at least one explicit caller" -}}
+{{- end -}}
+{{- $callers := dict -}}
+{{- range $caller := $grant.callers -}}
+{{- if or (gt (len (default "" $caller.name)) 253)
+  (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$" (default "" $caller.name)))
+  (gt (len (default "" $caller.namespace)) 63)
+  (not (regexMatch $dnsLabel (default "" $caller.namespace))) -}}
+{{- fail "Provider grant requires a named ServiceAccount in an exact namespace" -}}
+{{- end -}}
+{{- $key := printf "%s/%s" $caller.namespace $caller.name -}}
+{{- if hasKey $callers $key -}}
+{{- fail "duplicate Provider caller" -}}
+{{- end -}}
+{{- $_ := set $callers $key true -}}
+{{- end -}}
+{{- $name := printf "systemserver-provider-%s" (trunc 24 (sha256sum $match)) -}}
+{{- $rules = append $rules (dict "name" $name "port" 28080 "path" $path "method" $grant.method "type" "Exact"
+  "selector" (printf "ref:v1/%s" $grant.provider) "accounts" $grant.callers) -}}
+{{- end -}}
+{{- else -}}
+{{- $rules = append $rules (dict "name" "activation-provider" "port" 28080 "path" "/" "provider" true) -}}
+{{- end -}}
 {{- if $policy.enforce -}}
 {{- $callers := dict "gateway" $gateway "login" $login "desktop" $desktop "wizard" $wizard -}}
 {{- $seenMatches := dict -}}
@@ -96,6 +156,10 @@ kind: HTTPRoute
 metadata:
   name: {{ $rule.name }}
   namespace: {{ $system }}
+  {{- if $rule.providerGuard }}
+  labels:
+    traffic.olares.io/provider-http: strict
+  {{- end }}
 spec:
   parentRefs:
     - group: policy.linkerd.io
@@ -110,6 +174,12 @@ spec:
             value: {{ $path | quote }}
           {{- with $rule.method }}
           method: {{ . }}
+          {{- end }}
+          {{- with $rule.selector }}
+          headers:
+            - name: X-Provider-Proxy
+              type: Exact
+              value: {{ . | quote }}
           {{- end }}
         {{- end }}
 {{- if or $rule.accounts $rule.provider }}
@@ -126,8 +196,8 @@ spec:
   identityRefs:
     {{- range $sa := $rule.accounts }}
     - kind: ServiceAccount
-      name: {{ $sa.name }}
-      namespace: {{ $sa.namespace }}
+      name: {{ $sa.name | quote }}
+      namespace: {{ $sa.namespace | quote }}
     {{- end }}
   {{- end }}
 ---
@@ -149,6 +219,9 @@ spec:
 {{- end }}
 
 {{- else -}}
+{{- if .Values.bfl.providerHTTPMesh -}}
+{{- fail "Provider HTTP mesh enforcement requires fullHTTPMesh" -}}
+{{- end -}}
 {{- if .Values.bfl.vaultRPCPostOnly -}}
 {{- fail "bfl.vaultRPCPostOnly requires fullHTTPMesh" -}}
 {{- end -}}

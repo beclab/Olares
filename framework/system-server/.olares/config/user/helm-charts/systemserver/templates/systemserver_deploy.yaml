@@ -105,6 +105,12 @@ spec:
         - /system-server
         - -v
         - "6"
+        {{- if (default dict .Values.bfl.providerHTTPMesh).enforce }}
+        {{- if not .Values.meshSystemServerImage }}
+        {{- fail "Provider HTTP mesh requires an explicitly pinned compatible system-server image" }}
+        {{- end }}
+        - {{ printf "--provider-http-mesh-tenant=%s" .Values.bfl.username | quote }}
+        {{- end }}
         env:
         - name: NONCE_AUTHORIZATION_MODE
           value: linkerd

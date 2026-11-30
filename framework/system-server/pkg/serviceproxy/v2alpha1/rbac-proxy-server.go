@@ -110,7 +110,7 @@ func NewRBACProxyServer(ctx context.Context) *server {
 	return s
 }
 
-func (s *server) Init(cfg *completedProxyRunOptions) error {
+func (s *server) Init(cfg *completedProxyRunOptions, tenant string) error {
 	var err error
 	authnCfg := &permv2alpha1.AuthnConfig{
 		AuthnConfig: *cfg.auth.Authentication,
@@ -132,7 +132,7 @@ func (s *server) Init(cfg *completedProxyRunOptions) error {
 		return err
 	}
 
-	s.proxy.Use(s.rbac(cfg))
+	s.proxy.Use(s.rbac(cfg, tenant))
 
 	config := middleware.DefaultProxyConfig
 	config.Balancer = s
@@ -183,7 +183,7 @@ func (s *server) Start(cfg *completedProxyRunOptions) error {
 	return s.proxy.Start(cfg.insecureListenAddress)
 }
 
-func (s *server) rbac(cfg *completedProxyRunOptions) func(next echo.HandlerFunc) echo.HandlerFunc {
+func (s *server) rbac(cfg *completedProxyRunOptions, tenant string) func(next echo.HandlerFunc) echo.HandlerFunc {
 	namespaceLister := cfg.informerFactory.Core().V1().Namespaces().Lister()
 
 	return func(next echo.HandlerFunc) echo.HandlerFunc {
@@ -205,6 +205,9 @@ func (s *server) rbac(cfg *completedProxyRunOptions) func(next echo.HandlerFunc)
 			handlerFunc = filters.WithAuthHeaders(cfg.auth.Authentication.Header, handlerFunc)
 			handlerFunc = permv2alpha1.WithAuthorization(s.authorizer, cfg.auth.Authorization, handlerFunc)
 			handlerFunc = permv2alpha1.WithAuthentication(s.authenticator, cfg.auth.Authentication.Token.Audiences, handlerFunc)
+			if tenant != "" {
+				handlerFunc = permv2alpha1.BindProviderHTTPMesh(tenant, handlerFunc)
+			}
 
 			handlerFunc(c.Response(), c.Request())
 			return err

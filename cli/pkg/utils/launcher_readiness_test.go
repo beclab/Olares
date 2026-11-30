@@ -146,3 +146,47 @@ func TestLauncherWaitsForResetAuthorizationAndAuthentication(t *testing.T) {
 		})
 	}
 }
+
+func TestProviderReadinessRequiresAnUnboundRootRoute(t *testing.T) {
+	const namespace, name, serverName = "user-system-alice", "activation-provider", "systemserver-existing-28080"
+	route := launcherRoute{namespace, name, serverName, name}
+	guard := &unstructured.Unstructured{Object: map[string]any{"spec": map[string]any{
+		"rules": []any{map[string]any{"matches": []any{
+			map[string]any{"path": map[string]any{"type": "Exact", "value": "/"}},
+		}}},
+	}}}
+	server := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "policy.linkerd.io/v1beta3", "kind": "Server",
+		"metadata": map[string]any{"namespace": namespace, "name": serverName},
+		"spec": map[string]any{
+			"accessPolicy": "deny", "proxyProtocol": "HTTP/1", "port": int64(28080),
+			"podSelector": map[string]any{"matchLabels": map[string]any{"app": "systemserver"}},
+		},
+	}}
+	oldGrant := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "policy.linkerd.io/v1alpha1", "kind": "AuthorizationPolicy",
+		"metadata": map[string]any{"namespace": namespace, "name": name},
+	}}
+	check := func(guard *unstructured.Unstructured, want bool, resources ...runtime.Object) {
+		t.Helper()
+		client := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), resources...)
+		ready, err := strictProviderGuardReady(t.Context(), client, guard, route)
+		if err != nil || ready != want {
+			t.Fatalf("guard ready=%v err=%v, want %v", ready, err, want)
+		}
+	}
+	check(guard, true, server)
+	check(guard, false, server, oldGrant)
+	check(guard, false)
+	broad := server.DeepCopy()
+	broad.Object["spec"].(map[string]any)["accessPolicy"] = "cluster-authenticated"
+	check(guard, false, broad)
+	wrongTarget := server.DeepCopy()
+	if err := unstructured.SetNestedField(wrongTarget.Object, "other", "spec", "podSelector", "matchLabels", "app"); err != nil {
+		t.Fatal(err)
+	}
+	check(guard, false, wrongTarget)
+	legacy := guard.DeepCopy()
+	legacy.Object["spec"].(map[string]any)["rules"].([]any)[0].(map[string]any)["matches"].([]any)[0].(map[string]any)["path"].(map[string]any)["type"] = "PathPrefix"
+	check(legacy, false, server)
+}

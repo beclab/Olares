@@ -84,6 +84,13 @@ func waitForLauncherRoutes(ctx context.Context, client dynamic.Interface, routes
 			if !launcherRouteAccepted(obj, route.server) {
 				return false, nil
 			}
+			if route.name == "activation-provider" && obj.GetLabels()["traffic.olares.io/provider-http"] == "strict" {
+				ready, err := strictProviderGuardReady(ctx, client, obj, route)
+				if err != nil || !ready {
+					return false, err
+				}
+				continue
+			}
 			if route.authorization != "" {
 				pending = route.namespace + "/" + route.authorization
 				ready, err := launcherAuthorizationReady(ctx, client, route)
@@ -101,6 +108,39 @@ func waitForLauncherRoutes(ctx context.Context, client dynamic.Interface, routes
 		return fmt.Errorf("waiting for Linkerd attachment %s: %w", pending, err)
 	}
 	return nil
+}
+
+// The Provider readiness anchor requires a root route with no attached
+// authorization.
+func strictProviderGuardReady(ctx context.Context, client dynamic.Interface, guard *unstructured.Unstructured, route launcherRoute) (bool, error) {
+	rules, _, _ := unstructured.NestedSlice(guard.Object, "spec", "rules")
+	if !reflect.DeepEqual(rules, []any{map[string]any{"matches": []any{
+		map[string]any{"path": map[string]any{"type": "Exact", "value": "/"}},
+	}}}) {
+		return false, nil
+	}
+	servers := schema.GroupVersionResource{Group: "policy.linkerd.io", Version: "v1beta3", Resource: "servers"}
+	server, err := client.Resource(servers).Namespace(route.namespace).Get(ctx, route.server, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	access, _, _ := unstructured.NestedString(server.Object, "spec", "accessPolicy")
+	port, _, _ := unstructured.NestedInt64(server.Object, "spec", "port")
+	protocol, _, _ := unstructured.NestedString(server.Object, "spec", "proxyProtocol")
+	selector, _, _ := unstructured.NestedMap(server.Object, "spec", "podSelector")
+	if server.GetDeletionTimestamp() != nil || access != "deny" || port != 28080 || protocol != "HTTP/1" ||
+		!reflect.DeepEqual(selector, map[string]any{"matchLabels": map[string]any{"app": "systemserver"}}) {
+		return false, nil
+	}
+	policies := schema.GroupVersionResource{Group: "policy.linkerd.io", Version: "v1alpha1", Resource: "authorizationpolicies"}
+	_, err = client.Resource(policies).Namespace(route.namespace).Get(ctx, route.authorization, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return true, nil
+	}
+	return false, err
 }
 
 // An Accepted HTTPRoute can exist before its authentication and authorization

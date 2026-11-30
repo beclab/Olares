@@ -175,44 +175,55 @@ func (a providerAuthorizer) Authorize(context.Context, authorizer.Attributes) (s
 	return a.service, a.decision, "fixture", a.err
 }
 func TestProviderRBACBoundary(t *testing.T) {
-	for _, tc := range []struct {
-		name          string
-		authenticated bool
-		decision      authorizer.Decision
-		service       string
-		want          int
-	}{
-		{"anonymous", false, authorizer.DecisionAllow, "http://provider", 401},
-		{"denied", true, authorizer.DecisionDeny, "http://provider", 403},
-		{"no-service", true, authorizer.DecisionAllow, "", 400},
-		{"allowed", true, authorizer.DecisionAllow, "http://provider", 204},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			cfg := completedFixture(t)
-			ctx, cancel := context.WithCancel(t.Context())
-			defer cancel()
-			s := NewRBACProxyServer(ctx)
-			s.authenticator = authenticator.RequestFunc(func(*http.Request) (*authenticator.Response, bool, error) {
-				return &authenticator.Response{User: &user.DefaultInfo{Name: "alice"}}, tc.authenticated, nil
-			})
-			s.authorizer = providerAuthorizer{service: tc.service, decision: tc.decision}
-			s.proxy.Use(s.rbac(cfg))
-			s.proxy.Any("/*", func(c echo.Context) error {
-				if c.Get(serviceKey) != tc.service || c.Request().Header.Get(constants.BflUserKey) != "alice" || c.Request().Header.Get("Authorization") != "fixture-upstream-auth" {
-					t.Fatal("verified context not passed to provider")
-				}
-				return c.NoContent(204)
-			})
-			req := httptest.NewRequest("GET", "/read", nil)
-			req.Header.Set("X-BFL-USER", "forged")
-			req.Header.Set("Temp-Authorization", "fixture-upstream-auth")
-			res := httptest.NewRecorder()
-			s.proxy.ServeHTTP(res, req)
-			if res.Code != tc.want {
-				t.Fatalf("status=%d want=%d", res.Code, tc.want)
-			}
-			if s.Authenticator() == nil {
-				t.Fatal("authenticator accessor changed")
+	for _, mode := range []string{"compatibility", "strict"} {
+		t.Run(mode, func(t *testing.T) {
+			for _, tc := range []struct {
+				name          string
+				authenticated bool
+				decision      authorizer.Decision
+				service       string
+				want          int
+			}{
+				{"anonymous", false, authorizer.DecisionAllow, "http://provider", 401},
+				{"denied", true, authorizer.DecisionDeny, "http://provider", 403},
+				{"no-service", true, authorizer.DecisionAllow, "", 400},
+				{"allowed", true, authorizer.DecisionAllow, "http://provider", 204},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					cfg := completedFixture(t)
+					ctx, cancel := context.WithCancel(t.Context())
+					defer cancel()
+					s := NewRBACProxyServer(ctx)
+					s.authenticator = authenticator.RequestFunc(func(*http.Request) (*authenticator.Response, bool, error) {
+						return &authenticator.Response{User: &user.DefaultInfo{Name: "alice"}}, tc.authenticated, nil
+					})
+					s.authorizer = providerAuthorizer{service: tc.service, decision: tc.decision}
+					tenant := ""
+					if mode == "strict" {
+						tenant = "alice"
+					}
+					s.proxy.Use(s.rbac(cfg, tenant))
+					s.proxy.Any("/*", func(c echo.Context) error {
+						if c.Get(serviceKey) != tc.service || c.Request().Header.Get(constants.BflUserKey) != "alice" || c.Request().Header.Get("Authorization") != "fixture-upstream-auth" {
+							t.Fatal("verified context not passed to provider")
+						}
+						return c.NoContent(204)
+					})
+					req := httptest.NewRequest("GET", "/read", nil)
+					if mode == "strict" {
+						req.Header.Set("X-Provider-Proxy", "ref:v1/user-system-alice/example")
+					}
+					req.Header.Set("X-BFL-USER", "forged")
+					req.Header.Set("Temp-Authorization", "fixture-upstream-auth")
+					res := httptest.NewRecorder()
+					s.proxy.ServeHTTP(res, req)
+					if res.Code != tc.want {
+						t.Fatalf("status=%d want=%d", res.Code, tc.want)
+					}
+					if s.Authenticator() == nil {
+						t.Fatal("authenticator accessor changed")
+					}
+				})
 			}
 		})
 	}
@@ -222,7 +233,7 @@ func TestProxyInitializationAndShutdown(t *testing.T) {
 	cfg := completedFixture(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	s := NewRBACProxyServer(ctx)
-	if err := s.Init(cfg); err != nil {
+	if err := s.Init(cfg, ""); err != nil {
 		cancel()
 		t.Fatal(err)
 	}
@@ -248,7 +259,7 @@ func TestProxyInitializationAndShutdown(t *testing.T) {
 				cfg.tls.UpstreamClientCertFile = "missing-cert"
 				cfg.tls.UpstreamClientKeyFile = "missing-key"
 			}
-			if err := NewRBACProxyServer(ctx).Init(cfg); err == nil {
+			if err := NewRBACProxyServer(ctx).Init(cfg, ""); err == nil {
 				t.Fatal("invalid security setup accepted")
 			}
 		})
