@@ -42,6 +42,8 @@ Olares 版本需为 1.12.7 或更高版本。使用 1.12.6 时，请切换到页
 
 根据模型文件格式和使用需求选择引擎基座。
 
+<div class="engine-comparison">
+
 | 模型来源或需求 | 选择的基座 |
 | --- | --- |
 | Hugging Face 上的 GGUF 文件。Olares One 推荐使用该引擎 | llama.cpp 引擎基座 |
@@ -50,6 +52,8 @@ Olares 版本需为 1.12.7 或更高版本。使用 1.12.6 时，请切换到页
 | Hugging Face 上的 `.safetensors` 权重，需要结构化生成或推理优化 | SGLang 引擎基座 |
 | 结合系统内存、SSD 和显存，在消费级显卡上运行 Hy4-Flash 等大型 MoE 模型 | Strata 引擎基座 |
 
+</div>
+
 :::info 选择 vLLM 或 SGLang
 这两种引擎加载模型时，需要支持模型的架构和量化方式。可查看 Hugging Face 模型页的部署说明，选择其中推荐的引擎及版本。例如，AWQ 模型需要引擎支持该模型的 AWQ 量化实现。
 :::
@@ -57,7 +61,9 @@ Olares 版本需为 1.12.7 或更高版本。使用 1.12.6 时，请切换到页
 1. 打开 Market，搜索“引擎基座”。
 2. 在搜索结果中找到所选引擎。
 
+   <!-- TODO: Replace with an updated Market screenshot.
    ![Market 中的引擎基座应用](/images/manual/olares/llm-base-apps1.png#bordered)
+   -->
 
 ## 步骤 2：创建并配置本地模型 {#创建新的模型实例}
 
@@ -87,6 +93,8 @@ Olares 版本需为 1.12.7 或更高版本。使用 1.12.6 时，请切换到页
 <a id="推荐模型与参数"></a>
 
 按所选引擎填写下面的字段。展开示例可查看一套完整配置。
+
+快速跳转：[llama.cpp](#llama-cpp) / [Ollama](#ollama) / [SGLang](#sglang) / [vLLM](#vllm) / [Strata](#strata)
 
 ### 使用 llama.cpp 配置 GGUF 模型 {#llama-cpp}
 

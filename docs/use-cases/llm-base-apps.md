@@ -38,6 +38,8 @@ Use Olares 1.12.7 or later. For Olares 1.12.6, select the older guide at the top
 
 Choose an Engine Base app based on the model's file format and your workload.
 
+<div class="engine-comparison">
+
 | Model source or need | Engine Base app |
 | --- | --- |
 | GGUF files from Hugging Face. Recommended for Olares One | llama.cpp Engine Base |
@@ -46,6 +48,8 @@ Choose an Engine Base app based on the model's file format and your workload.
 | Hugging Face `.safetensors` weights, structured generation or reasoning optimizations | SGLang Engine Base |
 | Run large MoE models such as Hy4-Flash on a consumer GPU by using system RAM and SSD storage alongside GPU memory | Strata Engine Base |
 
+</div>
+
 :::info Choosing vLLM or SGLang
 The engine needs to support the model architecture and quantization method. Check the deployment instructions on the Hugging Face model page for a recommended engine and version. For example, an AWQ model requires support for that model's AWQ implementation.
 :::
@@ -53,7 +57,9 @@ The engine needs to support the model architecture and quantization method. Chec
 1. Open Market and search for "Engine Base".
 2. Find your chosen engine in the results.
 
+   <!-- TODO: Replace with an updated Market screenshot.
    ![Engine Base apps in Market](/images/manual/olares/llm-base-apps1.png#bordered)
+   -->
 
 ## Step 2: Create and configure a local model {#create-a-new-model-instance}
 
@@ -83,6 +89,8 @@ Market prompts you to choose when several hardware acceleration modes are availa
 <a id="recommended-models-and-parameters"></a>
 
 Fill in the fields for your chosen engine below. Expand an example to see a complete configuration.
+
+Jump to: [llama.cpp](#llama-cpp) / [Ollama](#ollama) / [SGLang](#sglang) / [vLLM](#vllm) / [Strata](#strata)
 
 ### Configure llama.cpp for GGUF models {#llama-cpp}
 

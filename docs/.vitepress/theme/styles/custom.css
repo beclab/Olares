@@ -60,3 +60,19 @@
     padding: 10px 12px;
   }
 }
+
+/* Allocate more space to workload descriptions than engine names. */
+.vp-doc .engine-comparison table {
+  table-layout: fixed;
+  min-width: 32rem;
+}
+
+.vp-doc .engine-comparison th:first-child,
+.vp-doc .engine-comparison td:first-child {
+  width: 60%;
+}
+
+.vp-doc .engine-comparison th:last-child,
+.vp-doc .engine-comparison td:last-child {
+  width: 40%;
+}
