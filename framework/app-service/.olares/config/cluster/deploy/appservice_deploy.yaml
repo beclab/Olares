@@ -273,6 +273,8 @@ spec:
           name: configtoml
         - mountPath: /Cache
           name: app-cache
+        - mountPath: /studio-assets
+          name: studio-assets
       initContainers:
       - name: generate-certs
         image: beclab/openssl:v3
@@ -299,6 +301,10 @@ spec:
       - name: app-cache
         hostPath:
           path: '{{ .Values.rootPath }}/userdata/Cache'
+          type: DirectoryOrCreate
+      - name: studio-assets
+        hostPath:
+          path: '{{ .Values.rootPath }}/rootfs/Common/Studio'
           type: DirectoryOrCreate
       - name: configtoml
         hostPath:

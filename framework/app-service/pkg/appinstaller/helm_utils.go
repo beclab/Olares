@@ -229,6 +229,14 @@ func buildWorkloadsValues(wr *appcfg.WorkloadReplicas, override int32) map[strin
 	return out
 }
 
+func appCommonHostPath() string {
+	rootPath := os.Getenv(userspacev1.OlaresRootPath)
+	if rootPath == "" {
+		rootPath = userspacev1.DefaultRootPath
+	}
+	return fmt.Sprintf("%s/rootfs/Common", rootPath)
+}
+
 func (h *HelmOps) SetValues(isInstallOp bool) (values map[string]interface{}, err error) {
 	ctx := context.TODO()
 
@@ -322,11 +330,7 @@ func (h *HelmOps) SetValues(isInstallOp bool) (values map[string]interface{}, er
 				userspace["appData"] = filepath.Join(appData, h.app.AppName)
 			}
 			if perm == appcfg.AppCommonRW {
-				rootPath := userspacev1.DefaultRootPath
-				if os.Getenv(userspacev1.OlaresRootPath) != "" {
-					rootPath = os.Getenv(userspacev1.OlaresRootPath)
-				}
-				userspace["appCommon"] = fmt.Sprintf("%s/rootfs/Common", rootPath)
+				userspace["appCommon"] = appCommonHostPath()
 			}
 
 		case []appcfg.ProviderPermission:

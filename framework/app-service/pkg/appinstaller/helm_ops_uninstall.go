@@ -7,12 +7,14 @@ import (
 	"net/http/httputil"
 	"time"
 
+	"github.com/beclab/Olares/framework/app-service/pkg/apiserver/api"
 	"github.com/beclab/Olares/framework/app-service/pkg/appcfg"
 	"github.com/beclab/Olares/framework/app-service/pkg/constants"
 	"github.com/beclab/Olares/framework/app-service/pkg/helm"
 	"github.com/beclab/Olares/framework/app-service/pkg/tapr"
 	apputils "github.com/beclab/Olares/framework/app-service/pkg/utils/app"
 
+	appv1 "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
 	"github.com/emicklei/go-restful/v3"
 	"github.com/go-resty/resty/v2"
 	"helm.sh/helm/v3/pkg/action"
@@ -39,7 +41,11 @@ func (h *HelmOps) UninstallAll() error {
 	if err != nil {
 		return err
 	}
-	deleteData := appmgr.Annotations["bytetrade.io/delete-data"] == "true"
+	deleteData := appmgr.Annotations[api.AppDeleteDataKey] == "true"
+	clearStudioAssets, err := prepareStudioAssetsCleanup(h.ctx, client, h.app, deleteData && appmgr.Status.State == appv1.Uninstalling)
+	if err != nil {
+		return fmt.Errorf("prepare Studio asset cleanup for %s: %w", h.app.AppName, err)
+	}
 
 	appCacheDirs, appDataDirs, err := apputils.TryToGetAppdataDirFromDeployment(h.ctx, h.app.Namespace, h.app.AppName, h.app.OwnerName, deleteData)
 	if err != nil {
@@ -54,12 +60,11 @@ func (h *HelmOps) UninstallAll() error {
 
 	h.ClearMiddlewareRequests(fmt.Sprintf("%s-%s", "user-system", h.app.OwnerName))
 
-	// Host-path cache/data is shared with pod mounts; wait for the release's
+	// Host-path storage is shared with pod mounts; wait for the release's
 	// pods to fully terminate before deleting their backing directories.
-	if len(appCacheDirs) > 0 || (deleteData && len(appDataDirs) > 0) {
+	if clearStudioAssets || len(appCacheDirs) > 0 || (deleteData && len(appDataDirs) > 0) {
 		if err := h.WaitForPodsDeleted(client, h.app.Namespace); err != nil {
-			err = fmt.Errorf("wait for pods in namespace %s to be deleted failed, proceeding with cleanup: %v", h.app.Namespace, err)
-			return err
+			return fmt.Errorf("wait for pods in namespace %s to terminate before cleanup: %w", h.app.Namespace, err)
 		}
 	}
 
@@ -72,6 +77,11 @@ func (h *HelmOps) UninstallAll() error {
 		// not block namespace teardown.
 		if err := h.ClearData(client, appDataDirs); err != nil {
 			klog.Errorf("Failed to clear app data dirs %v err=%v", appDataDirs, err)
+		}
+	}
+	if clearStudioAssets {
+		if err := removeStudioAssets(studioAssetsMount, h.app.AppName); err != nil {
+			return fmt.Errorf("delete Studio assets for %s: %w", h.app.AppName, err)
 		}
 	}
 
