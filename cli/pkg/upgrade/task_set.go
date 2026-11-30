@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -61,6 +62,7 @@ import (
 	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/yaml"
 )
 
 const cacheRebootNeeded = "reboot.needed"
@@ -512,7 +514,8 @@ func regenerateKubeFilesOnControlNode() []task.Interface {
 
 type upgradeL4BFLProxy struct {
 	common.KubeAction
-	Tag string
+	Tag             string
+	UseBundledImage bool
 }
 
 func (u *upgradeL4BFLProxy) Execute(runtime connector.Runtime) error {
@@ -532,13 +535,78 @@ func (u *upgradeL4BFLProxy) Execute(runtime connector.Runtime) error {
 		return nil
 	}
 
-	if _, err := runtime.GetRunner().SudoCmd(fmt.Sprintf(
-		"/usr/local/bin/kubectl set image deployment/l4-bfl-proxy proxy=beclab/l4-bfl-proxy:%s -n os-network", u.Tag), false, true); err != nil {
-		return errors.Wrapf(errors.WithStack(err), "failed to upgrade L4 network proxy to version %s", u.Tag)
+	image := "beclab/l4-bfl-proxy:" + u.Tag
+	if u.UseBundledImage {
+		image, err = bundledL4ProxyImage(runtime.GetInstallerDir(), image)
+		if err != nil {
+			return err
+		}
 	}
+	deployments := kube.AppsV1().Deployments(l4ProxyNamespace)
+	return updateL4ProxyImage(ctx, deployments, image)
+}
 
-	logger.Infof("L4 upgrade to version %s completed successfully", u.Tag)
-	return nil
+type l4ProxyDeployments interface {
+	Get(context.Context, string, metav1.GetOptions) (*appsv1.Deployment, error)
+	Patch(context.Context, string, types.PatchType, []byte, metav1.PatchOptions, ...string) (*appsv1.Deployment, error)
+}
+
+func updateL4ProxyImage(ctx context.Context, deployments l4ProxyDeployments, image string) error {
+	current, err := deployments.Get(ctx, l4ProxyDeploymentName, metav1.GetOptions{})
+	if err != nil {
+		return err
+	}
+	for index, container := range current.Spec.Template.Spec.Containers {
+		if container.Name != "proxy" {
+			continue
+		}
+		if container.Image == image {
+			return nil
+		}
+		imagePath := fmt.Sprintf("/spec/template/spec/containers/%d/image", index)
+		patch, err := json.Marshal([]map[string]any{
+			{"op": "test", "path": "/metadata/resourceVersion", "value": current.ResourceVersion},
+			{"op": "replace", "path": imagePath, "value": image},
+		})
+		if err != nil {
+			return err
+		}
+		if _, err := deployments.Patch(ctx, l4ProxyDeploymentName, types.JSONPatchType, patch, metav1.PatchOptions{}); err != nil {
+			return fmt.Errorf("update L4 proxy image: %w", err)
+		}
+		logger.Infof("L4 rollout requested for image %s", image)
+		return nil
+	}
+	return fmt.Errorf("L4 deployment has no proxy container")
+}
+
+var l4ReleaseImagePattern = regexp.MustCompile("^beclab/l4-bfl-proxy(:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}|@sha256:[0-9a-f]{64})$")
+
+func bundledL4ProxyImage(installerDir, fallback string) (string, error) {
+	file := filepath.Join(installerDir, "wizard", "config", "launcher", "l4-proxy-release.yaml")
+	data, err := os.ReadFile(file)
+	if os.IsNotExist(err) {
+		return fallback, nil
+	}
+	if err != nil {
+		return "", err
+	}
+	var manifest struct {
+		Output struct {
+			Containers []struct{ Name string }
+		}
+	}
+	if err := yaml.Unmarshal(data, &manifest); err != nil {
+		return "", fmt.Errorf("read bundled L4 release manifest: %w", err)
+	}
+	if len(manifest.Output.Containers) != 1 {
+		return "", fmt.Errorf("bundled L4 release manifest must declare exactly one image")
+	}
+	image := manifest.Output.Containers[0].Name
+	if !l4ReleaseImagePattern.MatchString(image) || strings.HasSuffix(image, ":latest") {
+		return "", fmt.Errorf("invalid bundled L4 image reference")
+	}
+	return image, nil
 }
 
 func l4ProxyDeploymentExists(ctx context.Context, kube kkubernetes.Interface) (bool, error) {

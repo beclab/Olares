@@ -1,3 +1,15 @@
+{{- $l4Image := "beclab/l4-bfl-proxy:1.12.9-2cc1e9dd0" -}}
+{{- if .Files.Glob "l4-proxy-release.yaml" -}}
+{{- $containers := dig "output" "containers" (list) (fromYaml (.Files.Get "l4-proxy-release.yaml")) -}}
+{{- if ne (len $containers) 1 -}}
+{{- fail "the L4 release manifest must declare exactly one container" -}}
+{{- end -}}
+{{- $l4Image = (index $containers 0).name -}}
+{{- if or (not (regexMatch "^beclab/l4-bfl-proxy(:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}|@sha256:[0-9a-f]{64})$" $l4Image)) (hasSuffix ":latest" $l4Image) -}}
+{{- fail "invalid L4 image in the release manifest" -}}
+{{- end -}}
+{{- end -}}
+{{- $l4Tag := trimPrefix "beclab/l4-bfl-proxy:" $l4Image -}}
 {{- $fullHTTPMesh := or (not (hasKey .Values "fullHTTPMesh")) .Values.fullHTTPMesh -}}
 {{- if $fullHTTPMesh -}}
 {{- $prepareActivationMesh := or .Values.bfl.prepareAPIMesh (lookup "v1" "ConfigMap" "os-framework" "prepare-tenant-activation-mesh") -}}
@@ -327,8 +339,12 @@ spec:
               fieldPath: metadata.namespace
         - name: BACKUP_SERVER
           value: backup-server.os-framework:8082
+        - name: L4_PROXY_IMAGE
+          value: {{ $l4Image | quote }}
+        {{- if not (contains "@" $l4Image) }}
         - name: L4_PROXY_IMAGE_VERSION
-          value: 1.12.9-2cc1e9dd0
+          value: {{ $l4Tag | quote }}
+        {{- end }}
         - name: L4_PROXY_SERVICE_ACCOUNT
           value: os-network-internal
         - name: L4_PROXY_NAMESPACE
@@ -706,8 +722,12 @@ spec:
               fieldPath: metadata.namespace
         - name: BACKUP_SERVER
           value: backup-server.os-framework:8082
+        - name: L4_PROXY_IMAGE
+          value: {{ $l4Image | quote }}
+        {{- if not (contains "@" $l4Image) }}
         - name: L4_PROXY_IMAGE_VERSION
-          value: 1.12.9-2cc1e9dd0
+          value: {{ $l4Tag | quote }}
+        {{- end }}
         - name: L4_PROXY_SERVICE_ACCOUNT
           value: os-network-internal
         - name: L4_PROXY_NAMESPACE

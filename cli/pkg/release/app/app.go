@@ -117,10 +117,14 @@ func (m *Manager) packageModule(mod string) error {
 
 func (m *Manager) packageLauncher() error {
 	fmt.Println("packaging launcher ...")
-	return util.CopyDirectory(
+	launcher := filepath.Join(m.distPath, "wizard/config/launcher")
+	if err := util.CopyDirectory(
 		filepath.Join(m.olaresRepoRoot, "framework/bfl/.olares/config/launcher"),
-		filepath.Join(m.distPath, "wizard/config/launcher"),
-	)
+		launcher,
+	); err != nil {
+		return err
+	}
+	return util.CopyFile(filepath.Join(m.olaresRepoRoot, "framework/l4-bfl-proxy/.olares/Olares.yaml"), filepath.Join(launcher, "l4-proxy-release.yaml"))
 }
 
 func (m *Manager) packageGPU() error {

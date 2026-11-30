@@ -72,6 +72,7 @@ done
 
 echo "packaging launcher ..."
 run_cmd "cp -rf framework/bfl/.olares/config/launcher ${DIST}/wizard/config/"
+cp framework/l4-bfl-proxy/.olares/Olares.yaml "${DIST}/wizard/config/launcher/l4-proxy-release.yaml"
 
 echo "packaging gpu ..."
 run_cmd "cp -rf infrastructure/gpu/.olares/config/gpu ${DIST}/wizard/config/"

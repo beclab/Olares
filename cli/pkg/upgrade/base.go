@@ -176,7 +176,7 @@ func (u upgraderBase) UpgradeSystemComponents() []task.Interface {
 		},
 		&task.LocalTask{
 			Name:   "UpgradeL4BFLProxy",
-			Action: &upgradeL4BFLProxy{Tag: "1.12.9-2cc1e9dd0"},
+			Action: &upgradeL4BFLProxy{Tag: "1.12.9-2cc1e9dd0", UseBundledImage: true},
 			Retry:  6,
 			Delay:  15 * time.Second,
 		},
