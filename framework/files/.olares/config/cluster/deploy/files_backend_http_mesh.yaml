@@ -1,0 +1,101 @@
+{{- $mesh := default dict .Values.filesBackendHTTPMesh -}}
+{{- if and (hasKey $mesh "enforce") (not (kindIs "bool" $mesh.enforce)) -}}
+{{- fail "filesBackendHTTPMesh.enforce must be a boolean" -}}
+{{- end -}}
+{{- if and (not $mesh.enforce) $mesh.grants -}}
+{{- fail "Files backend grants require filesBackendHTTPMesh.enforce" -}}
+{{- end -}}
+{{- if $mesh.enforce -}}
+{{- if or (ne .Release.Namespace "os-framework") (and (hasKey .Values "fullHTTPMesh") (not .Values.fullHTTPMesh)) -}}
+{{- fail "Files backend HTTP enforcement requires fullHTTPMesh in os-framework" -}}
+{{- end -}}
+{{- $seen := dict -}}
+apiVersion: policy.linkerd.io/v1beta3
+kind: Server
+metadata:
+  name: files-backend-http
+  namespace: os-framework
+spec:
+  podSelector:
+    matchLabels:
+      app: files
+  port: 80
+  proxyProtocol: HTTP/1
+  accessPolicy: deny
+{{- range $grant := $mesh.grants }}
+{{- $matchType := default "Exact" $grant.pathType -}}
+{{- if not (has $grant.method (list "GET" "HEAD" "POST" "PUT" "PATCH" "DELETE" "OPTIONS")) -}}
+{{- fail "Files backend grant requires an explicit HTTP method" -}}
+{{- end -}}
+{{- if or (not (has $matchType (list "Exact" "PathPrefix"))) (not (regexMatch "^/[A-Za-z0-9_~-]+(/[A-Za-z0-9_~-]+)*$" (default "" $grant.path))) -}}
+{{- fail "Files backend grant requires a canonical non-root path and Exact or PathPrefix matching" -}}
+{{- end -}}
+{{- $match := printf "%s %s %s" $grant.method $matchType $grant.path -}}
+{{- if hasKey $seen $match -}}
+{{- fail "duplicate Files backend method and path match" -}}
+{{- end -}}
+{{- $_ := set $seen $match true -}}
+{{- if not $grant.callers -}}
+{{- fail "Files backend grant requires an explicit ServiceAccount" -}}
+{{- end -}}
+{{- $callers := dict -}}
+{{- range $caller := $grant.callers -}}
+{{- if or (gt (len (default "" $caller.namespace)) 63) (gt (len (default "" $caller.name)) 63)
+    (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" (default "" $caller.namespace)))
+    (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" (default "" $caller.name))) -}}
+{{- fail "Files backend grant requires a named ServiceAccount in an exact namespace" -}}
+{{- end -}}
+{{- $identity := printf "%s/%s" $caller.namespace $caller.name -}}
+{{- if hasKey $callers $identity -}}
+{{- fail "duplicate Files backend caller" -}}
+{{- end -}}
+{{- $_ := set $callers $identity true -}}
+{{- end -}}
+{{- $name := printf "files-http-%s" (trunc 24 (sha256sum $match)) }}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: {{ $name }}
+  namespace: os-framework
+spec:
+  parentRefs:
+    - group: policy.linkerd.io
+      kind: Server
+      name: files-backend-http
+  rules:
+    - matches:
+        - method: {{ $grant.method }}
+          path:
+            type: {{ $matchType }}
+            value: {{ $grant.path | quote }}
+---
+apiVersion: policy.linkerd.io/v1alpha1
+kind: MeshTLSAuthentication
+metadata:
+  name: {{ $name }}
+  namespace: os-framework
+spec:
+  identityRefs:
+    {{- range $caller := $grant.callers }}
+    - kind: ServiceAccount
+      name: {{ $caller.name | quote }}
+      namespace: {{ $caller.namespace | quote }}
+    {{- end }}
+---
+apiVersion: policy.linkerd.io/v1alpha1
+kind: AuthorizationPolicy
+metadata:
+  name: {{ $name }}
+  namespace: os-framework
+spec:
+  targetRef:
+    group: gateway.networking.k8s.io
+    kind: HTTPRoute
+    name: {{ $name }}
+  requiredAuthenticationRefs:
+    - group: policy.linkerd.io
+      kind: MeshTLSAuthentication
+      name: {{ $name }}
+{{- end }}
+{{- end }}

@@ -362,6 +362,94 @@ func TestControlHubMeshProtectsServiceTargetPort(t *testing.T) {
 	}
 }
 
+func TestFilesMeshProtectsServiceTargetPort(t *testing.T) {
+	const chart = "../../../../apps/.olares/config/user/helm-charts/system-apps/templates/"
+	values := map[string]any{
+		"bfl":       map[string]any{"username": "alice"},
+		"userspace": map[string]any{"appCache": "/cache", "appData": "/app", "userData": "/user"},
+	}
+	render := func() (map[string]map[string]any, error) {
+		return renderMeshManifestsInNamespace(t, "user-space-alice", true, values, chart+"olares-app.yaml", chart+"files-frontend-mesh.yaml")
+	}
+	baseline, err := render()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if baseline["Server/files-frontend"] != nil {
+		t.Fatal("Files policy needs the verified gateway identity")
+	}
+	values["filesFrontendGatewayServiceAccount"] = "*"
+	if _, err := render(); err == nil {
+		t.Fatal("Files accepted a wildcard gateway identity")
+	}
+	values["filesFrontendGatewayServiceAccount"] = "expected-entry"
+	secured, err := render()
+	if err != nil {
+		t.Fatal(err)
+	}
+	service := secured["Service/files-fe-service"]["spec"].(map[string]any)
+	port := service["ports"].([]any)[0].(map[string]any)
+	server := secured["Server/files-frontend"]["spec"].(map[string]any)
+	if port["port"] != 80 || server["port"] != port["targetPort"] || server["port"] != 88 ||
+		server["accessPolicy"] != "deny" || server["proxyProtocol"] != "HTTP/1" ||
+		!reflect.DeepEqual(server["podSelector"], map[string]any{"matchLabels": service["selector"]}) {
+		t.Fatalf("Files policy does not protect the existing service target: %v / %v", service, server)
+	}
+	authn := secured["MeshTLSAuthentication/files-frontend-entry"]["spec"].(map[string]any)
+	authz := secured["AuthorizationPolicy/files-frontend-entry"]["spec"].(map[string]any)
+	if !reflect.DeepEqual(authn["identityRefs"], []any{map[string]any{"kind": "ServiceAccount", "namespace": "os-gateway", "name": "expected-entry"}}) ||
+		!reflect.DeepEqual(authz["targetRef"], map[string]any{"group": "policy.linkerd.io", "kind": "Server", "name": "files-frontend"}) ||
+		!reflect.DeepEqual(authz["requiredAuthenticationRefs"], []any{map[string]any{"group": "policy.linkerd.io", "kind": "MeshTLSAuthentication", "name": "files-frontend-entry"}}) {
+		t.Fatalf("wrong Files gateway authorization: %v / %v", authn, authz)
+	}
+}
+
+func TestFilesBackendHTTPMeshRequiresRegisteredMethodPathAndCaller(t *testing.T) {
+	const chart = "../../../files/.olares/config/cluster/deploy/files_backend_http_mesh.yaml"
+	caller := map[string]any{"namespace": "user-system-alice", "name": "bytetrade-sys-ops"}
+	grant := map[string]any{"method": "GET", "path": "/api/resources", "callers": []any{caller}}
+	render := func(ns string, enforce bool, grants ...map[string]any) (map[string]map[string]any, error) {
+		return renderMeshManifestsInNamespace(t, ns, false, map[string]any{
+			"filesBackendHTTPMesh": map[string]any{"enforce": enforce, "grants": grants},
+		}, chart)
+	}
+	docs, err := render("os-framework", true, grant)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec := docs["Server/files-backend-http"]["spec"].(map[string]any)
+	if spec["port"] != 80 || spec["accessPolicy"] != "deny" {
+		t.Fatalf("Files strict Server changed scope: %v", spec)
+	}
+	name := profileRuleName("files-http-", "GET Exact /api/resources")
+	checkExactAuthGrant(t, docs, name, "files-backend-http", "GET", "/api/resources", "bytetrade-sys-ops", "user-system-alice")
+	closed, err := render("os-framework", true)
+	if err != nil || len(closed) != 1 || closed["Server/files-backend-http"] == nil {
+		t.Fatalf("empty strict Files configuration must have no grants: %v, %v", closed, err)
+	}
+	for _, invalid := range []map[string]any{
+		{"method": "GET", "path": "/", "pathType": "PathPrefix", "callers": []any{caller}},
+		{"path": "/api/resources", "callers": []any{caller}},
+		{"method": "GET", "path": "/api/*", "callers": []any{caller}},
+		{"method": "GET", "path": "/api/resources", "callers": []any{map[string]any{"namespace": "*", "name": "bytetrade-sys-ops"}}},
+		{"method": "GET", "path": "/api/resources", "callers": []any{caller, caller}},
+	} {
+		if _, err := render("os-framework", true, invalid); err == nil {
+			t.Fatalf("invalid Files grant was accepted: %v", invalid)
+		}
+	}
+	for _, tc := range []struct {
+		ns      string
+		enforce bool
+		grants  []map[string]any
+	}{{"os-framework", false, []map[string]any{grant}}, {"user-space-alice", true, []map[string]any{grant}},
+		{"os-framework", true, []map[string]any{grant, grant}}} {
+		if _, err := render(tc.ns, tc.enforce, tc.grants...); err == nil {
+			t.Fatal("accepted disabled, cross-namespace or duplicate strict Files grant")
+		}
+	}
+}
+
 func TestMarketMeshRequiresEnrollmentAndMatchingTenant(t *testing.T) {
 	values := func(prepare, activate, inject bool, tenants ...string) map[string]any {
 		return map[string]any{
