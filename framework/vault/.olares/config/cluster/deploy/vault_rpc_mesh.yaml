@@ -1,4 +1,10 @@
 {{- $fullHTTPMesh := or (not (hasKey .Values "fullHTTPMesh")) .Values.fullHTTPMesh -}}
+{{- if and (hasKey .Values "vaultRPCPostOnly") (not (kindIs "bool" .Values.vaultRPCPostOnly)) -}}
+{{- fail "vaultRPCPostOnly must be a boolean" -}}
+{{- end -}}
+{{- if and .Values.vaultRPCPostOnly (not $fullHTTPMesh) -}}
+{{- fail "vaultRPCPostOnly requires fullHTTPMesh" -}}
+{{- end -}}
 {{- if $fullHTTPMesh -}}
 ---
 apiVersion: policy.linkerd.io/v1beta3
@@ -29,9 +35,15 @@ spec:
         - path:
             type: Exact
             value: /server
+          {{- if .Values.vaultRPCPostOnly }}
+          method: POST
+          {{- end }}
         - path:
             type: Exact
             value: /server/
+          {{- if .Values.vaultRPCPostOnly }}
+          method: POST
+          {{- end }}
 # Keep access for existing tenant proxies when os-framework upgrades before the launchers.
 # New tenants receive the same capability from their launcher release.
 {{- range $ns := (lookup "v1" "Namespace" "" "").items }}

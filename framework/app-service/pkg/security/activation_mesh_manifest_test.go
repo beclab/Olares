@@ -348,3 +348,53 @@ func TestStrictAuthBackendIsOutsideBroadSystemIngress(t *testing.T) {
 		t.Fatal("a tenant policy claimed the framework Helm exception")
 	}
 }
+
+func TestVaultHTTPGrantBoundariesAtBothHops(t *testing.T) {
+	const tenant = "../../../system-server/.olares/config/user/helm-charts/systemserver/templates/activation-mesh.yaml"
+	const framework = "../../../vault/.olares/config/cluster/deploy/vault_rpc_mesh.yaml"
+	const launcher = "../../../bfl/.olares/config/launcher/templates/bfl-vault-rpc-mtls.yaml"
+	for _, postOnly := range []bool{false, true} {
+		docs, err := renderMeshManifestsInNamespace(t, "user-space-alice", false, map[string]any{
+			"bfl":              map[string]any{"username": "alice", "prepareAPIMesh": true, "vaultRPCPostOnly": postOnly},
+			"vaultRPCPostOnly": postOnly,
+		}, tenant, framework, launcher)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for routeName, serverName := range map[string]string{"activation-vault": "systemserver-existing-3000", "vault-public-rpc": "vault-public-rpc"} {
+			route := docs["HTTPRoute/"+routeName]["spec"].(map[string]any)
+			matches := []any{}
+			for _, path := range []string{"/server", "/server/"} {
+				match := map[string]any{"path": map[string]any{"type": "Exact", "value": path}}
+				if postOnly {
+					match["method"] = "POST"
+				}
+				matches = append(matches, match)
+			}
+			if !reflect.DeepEqual(route["rules"], []any{map[string]any{"matches": matches}}) {
+				t.Fatalf("Vault route has an unexpected path or method: %v", route)
+			}
+			if docs["Server/"+serverName]["spec"].(map[string]any)["accessPolicy"] != "deny" ||
+				!reflect.DeepEqual(route["parentRefs"], []any{map[string]any{
+					"group": "policy.linkerd.io", "kind": "Server", "name": serverName,
+				}}) {
+				t.Fatalf("Vault route does not use its default-deny Server: %v", route)
+			}
+		}
+		if docs["AuthorizationPolicy/activation-password"] == nil || docs["AuthorizationPolicy/vault-rpc-alice"] == nil {
+			t.Fatal("Vault rollout removed the activation or tenant Vault trust binding")
+		}
+	}
+
+	for _, tc := range []struct {
+		ns, template string
+		values       map[string]any
+	}{
+		{"user-space-alice", tenant, map[string]any{"fullHTTPMesh": false, "bfl": map[string]any{"username": "alice", "vaultRPCPostOnly": true}}},
+		{"os-framework", framework, map[string]any{"fullHTTPMesh": false, "vaultRPCPostOnly": true}},
+	} {
+		if _, err := renderMeshManifestsInNamespace(t, tc.ns, false, tc.values, tc.template); err == nil {
+			t.Fatal("legacy rollout accepted full Mesh Vault HTTP enforcement")
+		}
+	}
+}

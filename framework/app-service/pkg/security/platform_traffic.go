@@ -202,6 +202,7 @@ func platformTrafficFlows(namespace string) []platformServiceFlow {
 		{"desktop-auth", frontend("olares-app"), auth, systemProxy, 9091, 9091, "auth-proxy"},
 		{"wizard-auth", frontend("wizard"), auth, systemProxy, 9091, 9091, "auth-proxy"},
 		{"wizard-vault", frontend("wizard"), types.NamespacedName{Namespace: system, Name: "vault-server"}, systemProxy, 3000, 3000, ""},
+		{"desktop-vault", frontend("olares-app"), types.NamespacedName{Namespace: system, Name: "vault-server"}, systemProxy, 3000, 3000, ""},
 		{"desktop-logout", frontend("olares-app"), types.NamespacedName{Namespace: space, Name: "authelia-svc"}, map[string]string{"app": "authelia"}, 80, 80, ""},
 		{"login-bfl", frontend("authelia"), bfl, bflPods, 80, 8080, ""},
 		{"desktop-bfl", frontend("olares-app"), bfl, bflPods, 80, 8080, ""},

@@ -7,6 +7,13 @@
 {{- fail "activation policies require the tenant launcher namespace" -}}
 {{- end -}}
 {{- $policy := default dict .Values.bfl.authProxyHTTPMesh -}}
+{{- if and (hasKey .Values.bfl "vaultRPCPostOnly") (not (kindIs "bool" .Values.bfl.vaultRPCPostOnly)) -}}
+{{- fail "bfl.vaultRPCPostOnly must be a boolean" -}}
+{{- end -}}
+{{- $vaultRule := dict "name" "activation-vault" "port" 3000 "paths" (list "/server" "/server/") "type" "Exact" -}}
+{{- if .Values.bfl.vaultRPCPostOnly -}}
+{{- $_ := set $vaultRule "method" "POST" -}}
+{{- end -}}
 {{- if and (hasKey $policy "enforce") (not (kindIs "bool" $policy.enforce)) -}}
 {{- fail "authProxyHTTPMesh.enforce must be a boolean" -}}
 {{- end -}}
@@ -35,6 +42,7 @@ spec:
 {{- $desktop := dict "name" "system-frontend" "namespace" $space -}}
 {{- $wizard := dict "name" "bfl-wizard" "namespace" $space -}}
 {{- $bfl := dict "name" "bytetrade-controller" "namespace" $space -}}
+{{- $_ := set $vaultRule "accounts" (list $wizard $desktop) -}}
 {{- if and (not $policy.enforce) $policy.grants -}}
 {{- fail "Auth proxy grants require authProxyHTTPMesh.enforce" -}}
 {{- end -}}
@@ -43,7 +51,7 @@ spec:
     (dict "name" "activation-password" "port" 28080 "path" (printf "/api/reset/%s/password" $tenant) "type" "Exact" "method" "POST" "accounts" (list $bfl))
     (dict "name" "activation-password-deny" "port" 28080 "path" "/api/reset")
     (dict "name" "activation-provider" "port" 28080 "path" "/" "provider" true)
-    (dict "name" "activation-vault" "port" 3000 "path" "/server" "accounts" (list $wizard $desktop)) -}}
+    $vaultRule -}}
 {{- if $policy.enforce -}}
 {{- $callers := dict "gateway" $gateway "login" $login "desktop" $desktop "wizard" $wizard -}}
 {{- $seenMatches := dict -}}
@@ -95,12 +103,15 @@ spec:
       name: systemserver-existing-{{ $rule.port }}
   rules:
     - matches:
+        {{- $paths := $rule.paths | default (list $rule.path) }}
+        {{- range $path := $paths }}
         - path:
             type: {{ default "PathPrefix" $rule.type }}
-            value: {{ $rule.path | quote }}
+            value: {{ $path | quote }}
           {{- with $rule.method }}
           method: {{ . }}
           {{- end }}
+        {{- end }}
 {{- if or $rule.accounts $rule.provider }}
 ---
 apiVersion: policy.linkerd.io/v1alpha1
@@ -138,6 +149,9 @@ spec:
 {{- end }}
 
 {{- else -}}
+{{- if .Values.bfl.vaultRPCPostOnly -}}
+{{- fail "bfl.vaultRPCPostOnly requires fullHTTPMesh" -}}
+{{- end -}}
 {{- if .Values.bfl.authProxyHTTPMesh -}}
 {{- fail "Auth proxy HTTP mesh enforcement requires fullHTTPMesh" -}}
 {{- end -}}
