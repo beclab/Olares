@@ -62,12 +62,64 @@ spec:
     - group: policy.linkerd.io
       kind: MeshTLSAuthentication
       name: systemserver-nonce
+{{- $registry := default dict .Values.bfl.systemServerRegistryHTTPMesh -}}
+{{- if and (hasKey $registry "enforce") (not (kindIs "bool" $registry.enforce)) -}}
+{{- fail "systemServerRegistryHTTPMesh.enforce must be a boolean" -}}
+{{- end -}}
+{{- if and $registry.enforce (or (gt (len .Values.bfl.username) 51)
+  (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" .Values.bfl.username))
+  (ne .Release.Namespace (printf "user-space-%s" .Values.bfl.username))) -}}
+{{- fail "systemServerRegistryHTTPMesh requires the owning tenant launcher namespace" -}}
+{{- end -}}
+{{- if and $registry.enforce (hasKey .Values "fullHTTPMesh") (not .Values.fullHTTPMesh) -}}
+{{- fail "systemServerRegistryHTTPMesh requires fullHTTPMesh" -}}
+{{- end -}}
+{{- if and (not $registry.enforce) $registry.grants -}}
+{{- fail "system-server registration grants require systemServerRegistryHTTPMesh.enforce" -}}
+{{- end -}}
+{{- $operations := dict
+  "permission-register" "/permission/v2alpha1/register"
+  "permission-unregister" "/permission/v2alpha1/unregister"
+  "provider-register" "/provider/v2alpha1/register"
+  "provider-unregister" "/provider/v2alpha1/unregister" -}}
+{{- $rules := list -}}
+{{- if $registry.enforce -}}
+{{- $seenOperations := dict -}}
+{{- range $grant := $registry.grants -}}
+{{- $operation := default "" $grant.operation -}}
+{{- if not (hasKey $operations $operation) -}}
+{{- fail "unknown system-server registration operation" -}}
+{{- end -}}
+{{- if hasKey $seenOperations $operation -}}
+{{- fail "duplicate system-server registration operation" -}}
+{{- end -}}
+{{- $_ := set $seenOperations $operation true -}}
+{{- if not $grant.callers -}}
+{{- fail "system-server registration grant requires at least one explicit caller" -}}
+{{- end -}}
+{{- $seenCallers := dict -}}
+{{- range $caller := $grant.callers -}}
+{{- if or (gt (len (default "" $caller.name)) 253) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$" (default "" $caller.name)))
+          (gt (len (default "" $caller.namespace)) 63) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" (default "" $caller.namespace))) -}}
+{{- fail "system-server registration grant requires a named ServiceAccount in an exact namespace" -}}
+{{- end -}}
+{{- $key := printf "%s/%s" $caller.namespace $caller.name -}}
+{{- if hasKey $seenCallers $key -}}
+{{- fail "duplicate system-server registration caller" -}}
+{{- end -}}
+{{- $_ := set $seenCallers $key true -}}
+{{- end -}}
+{{- $rules = append $rules (dict "name" (printf "systemserver-registry-%s" $operation) "operations" (list $operation) "callers" $grant.callers) -}}
+{{- end -}}
+{{- else -}}
+{{- $rules = list (dict "name" "systemserver-api-existing" "operations" (keys $operations | sortAlpha)) -}}
+{{- end -}}
+{{- range $rule := $rules }}
 ---
-# Preserve the registered API modules without granting the nonce prefix.
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
 metadata:
-  name: systemserver-api-existing
+  name: {{ $rule.name }}
   namespace: {{ $ns }}
 spec:
   parentRefs:
@@ -76,35 +128,45 @@ spec:
       name: systemserver-api
   rules:
     - matches:
+        {{- range $operation := $rule.operations }}
         - path:
-            type: PathPrefix
-            value: /permission/v2alpha1
-        - path:
-            type: PathPrefix
-            value: /provider/v2alpha1
+            type: Exact
+            value: {{ get $operations $operation }}
+          method: POST
+        {{- end }}
 ---
 apiVersion: policy.linkerd.io/v1alpha1
 kind: MeshTLSAuthentication
 metadata:
-  name: systemserver-api-existing
+  name: {{ $rule.name }}
   namespace: {{ $ns }}
 spec:
+  {{- if $registry.enforce }}
+  identityRefs:
+    {{- range $caller := $rule.callers }}
+    - kind: ServiceAccount
+      name: {{ $caller.name | quote }}
+      namespace: {{ $caller.namespace | quote }}
+    {{- end }}
+  {{- else }}
   identities: ["*.serviceaccount.identity.linkerd.cluster.local"]
+  {{- end }}
 ---
 apiVersion: policy.linkerd.io/v1alpha1
 kind: AuthorizationPolicy
 metadata:
-  name: systemserver-api-existing
+  name: {{ $rule.name }}
   namespace: {{ $ns }}
 spec:
   targetRef:
     group: gateway.networking.k8s.io
     kind: HTTPRoute
-    name: systemserver-api-existing
+    name: {{ $rule.name }}
   requiredAuthenticationRefs:
     - group: policy.linkerd.io
       kind: MeshTLSAuthentication
-      name: systemserver-api-existing
+      name: {{ $rule.name }}
+{{- end }}
 {{- range $port := list 6379 27017 5432 4222 3010 4568 8080 }}
 ---
 # The remaining listeners use the cluster-authenticated transport profile.

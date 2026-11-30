@@ -146,11 +146,15 @@ func TestNonceMeshIdentityAndTenantBinding(t *testing.T) {
 				t.Fatal("obsolete TokenReview permission retained")
 			}
 			existing := docs["HTTPRoute/systemserver-api-existing"]["spec"].(map[string]any)
-			if !reflect.DeepEqual(existing["rules"], []any{map[string]any{"matches": []any{
-				map[string]any{"path": map[string]any{"type": "PathPrefix", "value": "/permission/v2alpha1"}},
-				map[string]any{"path": map[string]any{"type": "PathPrefix", "value": "/provider/v2alpha1"}},
-			}}}) {
-				t.Fatal("a fallback route can authorize nonce when its policy is missing")
+			var matches []any
+			for _, path := range []string{
+				"/permission/v2alpha1/register", "/permission/v2alpha1/unregister",
+				"/provider/v2alpha1/register", "/provider/v2alpha1/unregister",
+			} {
+				matches = append(matches, map[string]any{"path": map[string]any{"type": "Exact", "value": path}, "method": "POST"})
+			}
+			if !reflect.DeepEqual(existing["rules"], []any{map[string]any{"matches": matches}}) {
+				t.Fatal("the registry compatibility route does not match exactly the supported POST operations")
 			}
 			for _, port := range []string{"6379", "27017", "5432", "4222", "3010", "4568", "8080"} {
 				server := docs["Server/systemserver-existing-"+port]["spec"].(map[string]any)
@@ -332,5 +336,66 @@ func TestActivationChartsRetainOnlyTheLiveAutheliaCaller(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestStrictSystemServerRegistryHTTPGrants(t *testing.T) {
+	const template = "../../../system-server/.olares/config/user/helm-charts/systemserver/templates/nonce-mesh.yaml"
+	const namespace = "user-space-alice"
+	render := func(ns string, enforce, full bool, grants ...map[string]any) (map[string]map[string]any, error) {
+		return renderMeshManifestsInNamespace(t, ns, false, map[string]any{
+			"fullHTTPMesh": full,
+			"bfl": map[string]any{"username": "alice",
+				"systemServerRegistryHTTPMesh": map[string]any{"enforce": enforce, "grants": grants}},
+		}, template)
+	}
+	closed, err := render(namespace, true, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if closed["Server/systemserver-api"]["spec"].(map[string]any)["accessPolicy"] != "deny" ||
+		closed["HTTPRoute/systemserver-api-existing"] != nil || closed["AuthorizationPolicy/systemserver-api-existing"] != nil ||
+		closed["AuthorizationPolicy/systemserver-nonce"] == nil {
+		t.Fatal("empty registry inventory must close the registry while preserving nonce")
+	}
+
+	appService := map[string]any{"name": "os-internal", "namespace": "os-framework"}
+	provider := map[string]any{"operation": "provider-register", "callers": []any{appService}}
+	permission := map[string]any{"operation": "permission-unregister", "callers": []any{
+		map[string]any{"name": "installer.example", "namespace": "user-system-alice"},
+	}}
+	docs, err := render(namespace, true, true, provider, permission)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkExactAuthGrant(t, docs, "systemserver-registry-provider-register", "systemserver-api",
+		"POST", "/provider/v2alpha1/register", "os-internal", "os-framework")
+	checkExactAuthGrant(t, docs, "systemserver-registry-permission-unregister", "systemserver-api",
+		"POST", "/permission/v2alpha1/unregister", "installer.example", "user-system-alice")
+	if docs["AuthorizationPolicy/systemserver-registry-provider-unregister"] != nil ||
+		docs["AuthorizationPolicy/systemserver-registry-permission-register"] != nil ||
+		!reflect.DeepEqual(closed["MeshTLSAuthentication/systemserver-nonce"], docs["MeshTLSAuthentication/systemserver-nonce"]) {
+		t.Fatal("a registry grant expanded to another operation or changed the nonce identity")
+	}
+	for _, grants := range [][]map[string]any{
+		{provider, provider},
+		{{"operation": "nonce", "callers": []any{appService}}},
+		{{"operation": "permission-register"}},
+		{{"operation": "permission-register", "callers": []any{appService, appService}}},
+		{{"operation": "permission-register", "callers": []any{map[string]any{"name": "*", "namespace": "os-framework"}}}},
+		{{"operation": "permission-register", "callers": []any{map[string]any{"name": "installer", "namespace": "*"}}}},
+	} {
+		if _, err := render(namespace, true, true, grants...); err == nil {
+			t.Fatalf("accepted an ambiguous or broad registration grant: %v", grants)
+		}
+	}
+	if _, err := render("user-space-bob", true, true, provider); err == nil {
+		t.Fatal("a different namespace could configure the tenant registry")
+	}
+	if _, err := render(namespace, false, true, provider); err == nil {
+		t.Fatal("accepted registration grants without enabling enforcement")
+	}
+	if _, err := render(namespace, true, false, provider); err == nil {
+		t.Fatal("enabled strict registration on the legacy Mesh path")
 	}
 }
