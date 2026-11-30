@@ -5,7 +5,7 @@
 {{- end -}}
 {{- $name := printf "launcher-api-%s" $tenant -}}
 {{- $app := "[a-z0-9]([a-z0-9-]*[a-z0-9])?" -}}
-{{- $paths := list "/apps" "/users" "/compute-resources" "/systemenvs" "/userenvs" "/control-hub/apps" "/perms" (printf "/users/%s/metrics" $tenant) -}}
+{{- $paths := list "/apps" "/users" "/compute-resources" "/systemenvs" "/userenvs" "/control-hub/apps" "/terminus/nodes" "/perms" (printf "/users/%s/metrics" $tenant) -}}
 {{- if ne $tenant "admins" -}}
 {{- $paths = append $paths (printf "/users/%s" $tenant) -}}
 {{- end -}}

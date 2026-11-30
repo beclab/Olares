@@ -60,6 +60,8 @@ func TestLauncherAppServiceCapabilitiesFollowTenant(t *testing.T) {
 				want         bool
 			}{
 				{"GET", "/apps", true}, {"GET", "/control-hub/apps", true},
+				{"GET", "/terminus/nodes", true}, {"POST", "/terminus/nodes", false},
+				{"GET", "/terminus/nodes/foreign", false}, {"GET", "/terminus/version", false},
 				{"GET", "/apps/router/env", true}, {"GET", "/apps/router/subject", true},
 				{"GET", "/applications/router/api/setup", true}, {"GET", "/users/" + tenant + "/metrics", true},
 				{"GET", "/users/" + tenant, tenant != "admins"},
