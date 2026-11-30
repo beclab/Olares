@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io/ioutil"
 	"net/http"
+	"os"
 	"slices"
 	"sort"
 	"strconv"
@@ -880,7 +881,6 @@ func addGpuResourceLimits(tpl *corev1.PodTemplateSpec, injectAll bool, injectCon
 	if count == "" {
 		count = "1"
 	}
-	injectMemory := gpu.MemoryResource != "" && gpu.Memory != nil && *gpu.Memory != ""
 
 	for i := range tpl.Spec.Containers {
 		container := tpl.Spec.Containers[i]
