@@ -72,7 +72,8 @@ func appServiceLegacyIngress(np *netv1.NetworkPolicy) bool {
 		return false
 	}
 	switch np.Name {
-	case "os-system-np", "system-provider-np", "system-middleware-np":
+	case "os-system-np", "system-provider-np", "system-middleware-np",
+		"olares-namespace-os-system-ingress", "olares-namespace-system-provider-ingress", "olares-namespace-system-middleware-ingress":
 		return true
 	}
 	return security.IsTrafficGroupManagedNP(np)

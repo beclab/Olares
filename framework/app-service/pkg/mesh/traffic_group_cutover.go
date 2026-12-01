@@ -52,8 +52,11 @@ func RetireTrafficGroupLegacyPolicies(ctx context.Context, c client.Client, r cl
 
 	retired := sets.New[string]()
 	for _, policy := range legacy {
-		if _, ok := cutover.LegacyPolicies[policy.Name]; ok && !security.NetworkPolicyIsolatesEgress(policy) {
-			retired.Insert(policy.Name)
+		name := security.NamespaceIngressPolicyName(policy.Name)
+		_, oldRecord := cutover.LegacyPolicies[policy.Name]
+		_, currentRecord := cutover.LegacyPolicies[name]
+		if (oldRecord || currentRecord) && !security.NetworkPolicyIsolatesEgress(policy) {
+			retired.Insert(name)
 		}
 	}
 	if retired.Len() != len(cutover.LegacyPolicies) {
@@ -68,7 +71,7 @@ func RetireTrafficGroupLegacyPolicies(ctx context.Context, c client.Client, r cl
 	replacements := make(map[string]*netv1.NetworkPolicy, len(policies.Items))
 	for i := range policies.Items {
 		policy := &policies.Items[i]
-		if !retired.Has(policy.Name) {
+		if !retired.Has(security.NamespaceIngressPolicyName(policy.Name)) {
 			replacements[policy.Name] = policy
 			continue
 		}

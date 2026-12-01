@@ -468,8 +468,8 @@ func verifyTrafficGroupLegacyRetirement(t *testing.T, ctx context.Context, r *Se
 		}
 		return policy
 	}
-	legacy := get("os-system-np")
-	files := get("files-np")
+	legacy := get("olares-namespace-os-system-ingress")
+	files := get("olares-namespace-files-ingress")
 	native := &netv1.NetworkPolicy{
 		ObjectMeta: metav1.ObjectMeta{
 			Namespace: ns.Name, Name: "auth-backend-http-mesh",
@@ -553,8 +553,8 @@ func verifyTrafficGroupLegacyRetirement(t *testing.T, ctx context.Context, r *Se
 		t.Fatal("partial cutover changed a policy outside the legacy set")
 	}
 	for _, name := range []string{"files-np", "system-provider-np", "system-middleware-np", "opentelemetry-collector-np"} {
-		policy := get(name)
-		legacyRevisions[name] = revision{policy.UID, policy.ResourceVersion}
+		policy := get(security.NamespaceIngressPolicyName(name))
+		legacyRevisions[policy.Name] = revision{policy.UID, policy.ResourceVersion}
 	}
 	updateRecord()
 	for range 2 {
@@ -609,7 +609,7 @@ func TestAppServiceScopePreservesOtherSystemIngressAndRestoresLegacy(t *testing.
 	r := &SecurityReconciler{Client: c}
 	ctx := context.WithValue(t.Context(), loggerKey, logr.Discard())
 	target := labels.Set{"tier": "app-service", "traffic.olares.io/app-service-api-mtls": "required"}
-	key := client.ObjectKey{Namespace: ns.Name, Name: "os-system-np"}
+	key := client.ObjectKey{Namespace: ns.Name, Name: "olares-namespace-os-system-ingress"}
 	for _, scope := range []bool{false, true, true, false} {
 		if err := r.reconcileNetworkPolicy(ctx, ns, scope); err != nil {
 			t.Fatal(err)

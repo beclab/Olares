@@ -30,7 +30,7 @@ func IsProjectedHTTPTransport(np *netv1.NetworkPolicy) bool {
 
 func IsLegacyNamespaceHTTPPolicy(np *netv1.NetworkPolicy) bool {
 	switch np.Name {
-	case "app-np", "others-np", "shared-np", SharedEntranceNetworkPolicyName:
+	case "app-np", "others-np", "olares-namespace-others-ingress", "shared-np", SharedEntranceNetworkPolicyName:
 		return len(np.Spec.Egress) == 0 && !slices.Contains(np.Spec.PolicyTypes, netv1.PolicyTypeEgress)
 	case "olares-traffic-group-default-deny", "olares-traffic-group-same", "olares-traffic-group-from-gateway", "olares-traffic-group-from-mesh":
 		return IsTrafficGroupManagedNP(np)

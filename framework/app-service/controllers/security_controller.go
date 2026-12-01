@@ -582,7 +582,12 @@ func (r *SecurityReconciler) pruneNetworkPolicies(ctx context.Context, policies 
 			(uniauth.TrafficGroupNPDesired() && security.IsTrafficGroupManagedNP(&np)) {
 			continue
 		}
-		if err := r.Delete(ctx, &np); err != nil {
+		if security.NamespaceIngressPolicyName(np.Name) != np.Name &&
+			(security.NetworkPolicyIsolatesEgress(&np) || len(np.OwnerReferences) != 0 ||
+				np.Labels[security.RouteControlManagedByLabel] != "" || np.Annotations["helm.sh/hook"] != "" || np.Annotations["meta.helm.sh/release-name"] != "") {
+			continue
+		}
+		if err := r.Delete(ctx, &np, client.Preconditions{UID: &np.UID, ResourceVersion: &np.ResourceVersion}); client.IgnoreNotFound(err) != nil {
 			return err
 		}
 	}
@@ -613,9 +618,7 @@ func (r *SecurityReconciler) reconcileNetworkPolicy(ctx context.Context, ns *cor
 			networkPolicy.SetName("underlayer-system-np")
 			networkPolicy.SetNamespace(ns.Name)
 			npFix = func(np *netv1.NetworkPolicy) {
-				np.Spec.Ingress = append(np.Spec.Ingress, netv1.NetworkPolicyIngressRule{
-					From: security.NodeTunnelRule(),
-				})
+				security.AppendNodeTunnelIngressRule(np, security.NodeTunnelRule())
 			}
 		} else if security.IsOSSystemNamespace(ns.Name) {
 			networkPolicy = security.NetworkPolicies{
@@ -628,9 +631,7 @@ func (r *SecurityReconciler) reconcileNetworkPolicy(ctx context.Context, ns *cor
 			networkPolicy.SetName("os-system-np")
 			networkPolicy.SetNamespace(ns.Name)
 			npFix = func(np *netv1.NetworkPolicy) {
-				np.Spec.Ingress = append(np.Spec.Ingress, netv1.NetworkPolicyIngressRule{
-					From: security.NodeTunnelRule(),
-				})
+				security.AppendNodeTunnelIngressRule(np, security.NodeTunnelRule())
 			}
 		} else if security.IsOSProtectedNamespace(ns.Name) {
 			networkPolicy = security.NetworkPolicies{security.NPOSProtected.DeepCopy(), security.NPSystemProvider.DeepCopy()}
@@ -642,9 +643,7 @@ func (r *SecurityReconciler) reconcileNetworkPolicy(ctx context.Context, ns *cor
 			networkPolicy.SetName("os-network-np")
 			networkPolicy.SetNamespace(ns.Name)
 			npFix = func(np *netv1.NetworkPolicy) {
-				np.Spec.Ingress = append(np.Spec.Ingress, netv1.NetworkPolicyIngressRule{
-					From: security.NodeTunnelRule(),
-				})
+				security.AppendNodeTunnelIngressRule(np, security.NodeTunnelRule())
 			}
 		} else if security.IsUserSystemNamespaces(ns.Name) {
 			networkPolicy = security.NetworkPolicies{security.NPUserSystem.DeepCopy()}
@@ -657,9 +656,7 @@ func (r *SecurityReconciler) reconcileNetworkPolicy(ctx context.Context, ns *cor
 				// hostNetwork l4-bfl-proxy (os-network) sources from the node
 				// tunnel/IP, not a pod IP. Same NodeTunnelRule as user-space-np; pinning
 				// user pods to the gateway node only works on a single node.
-				np.Spec.Ingress = append(np.Spec.Ingress, netv1.NetworkPolicyIngressRule{
-					From: security.NodeTunnelRule(),
-				})
+				security.AppendNodeTunnelIngressRule(np, security.NodeTunnelRule())
 			}
 		} else if security.IsUserSpaceNamespaces(ns.Name) {
 			networkPolicy = security.NetworkPolicies{security.NPUserSpace.DeepCopy()}
@@ -669,9 +666,7 @@ func (r *SecurityReconciler) reconcileNetworkPolicy(ctx context.Context, ns *cor
 				owner := ns.Labels[security.NamespaceOwnerLabel]
 				logger.Info("update network policy", "name", networkPolicy.Name(), "owner", owner)
 				np.Spec.Ingress[0].From[0].NamespaceSelector.MatchLabels[security.NamespaceOwnerLabel] = owner
-				np.Spec.Ingress = append(np.Spec.Ingress, netv1.NetworkPolicyIngressRule{
-					From: security.NodeTunnelRule(),
-				})
+				security.AppendNodeTunnelIngressRule(np, security.NodeTunnelRule())
 			}
 		} else if isMiddleware, ok := ns.Labels[security.NamespaceMiddlewareLabel]; ok && isMiddleware == "true" {
 			networkPolicy = security.NetworkPolicies{security.NPAllowAll.DeepCopy()}
@@ -896,18 +891,13 @@ func (r *SecurityReconciler) reconcileNetworkPolicy(ctx context.Context, ns *cor
 		if err != nil {
 			return fmt.Errorf("%w: %w", errTrafficGroupCutover, err)
 		}
-		protectedPolicies := append(slices.Clone(networkPolicy), retirement.Replacements...)
-		if retirement.Retired.Len() == len(networkPolicy) {
-			var policies netv1.NetworkPolicyList
-			if err := reader.List(ctx, &policies, client.InNamespace(ns.Name)); err != nil {
-				return err
-			}
-			return r.pruneNetworkPolicies(ctx, policies.Items, protectedPolicies)
-		}
+		protectedPolicies := slices.Clone(retirement.Replacements)
 		for i, np := range networkPolicy {
-			if retirement.Retired.Has(np.Name) {
+			if retirement.Retired.Has(security.NamespaceIngressPolicyName(np.Name)) {
 				continue
 			}
+			np.Name = security.NamespaceIngressPolicyName(np.Name)
+			protectedPolicies = append(protectedPolicies, np)
 			var fix func(np *netv1.NetworkPolicy)
 			if i == 0 {
 				fix = npFix
@@ -916,10 +906,31 @@ func (r *SecurityReconciler) reconcileNetworkPolicy(ctx context.Context, ns *cor
 					security.AppendNodeTunnelIngressRule(np, security.NodeTunnelRule())
 				}
 			}
-			if err := r.createOrUpdateNetworkPolicy(ctx, np, fix, &protectedPolicies); err != nil {
+			if fix != nil {
+				fix(np)
+			}
+			if len(np.Spec.PolicyTypes) == 0 {
+				np.Spec.PolicyTypes = []netv1.PolicyType{netv1.PolicyTypeIngress}
+			}
+			if err := r.createOrUpdateNetworkPolicy(ctx, np, nil, nil); err != nil {
 				return err
 			}
 		}
+		// Finish every replacement write before deleting the previous generation.
+		var live netv1.NetworkPolicyList
+		if err := reader.List(ctx, &live, client.InNamespace(ns.Name)); err != nil {
+			return err
+		}
+		for _, desired := range protectedPolicies {
+			found := slices.ContainsFunc(live.Items, func(policy netv1.NetworkPolicy) bool {
+				return policy.Name == desired.Name && policy.DeletionTimestamp.IsZero() &&
+					apiequality.Semantic.DeepEqual(policy.Spec, desired.Spec)
+			})
+			if !found {
+				return fmt.Errorf("namespace policy %s/%s is not current", ns.Name, desired.Name)
+			}
+		}
+		return r.pruneNetworkPolicies(ctx, live.Items, protectedPolicies)
 
 	} else {
 		// delete network policy
