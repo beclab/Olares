@@ -1,12 +1,8 @@
-{{- with .Values.marketFrontendGatewayServiceAccount -}}
-{{- if or (gt (len .) 63) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" .)) -}}
-{{- fail "invalid Market Entry gateway ServiceAccount" -}}
-{{- end }}
 apiVersion: policy.linkerd.io/v1beta3
 kind: Server
 metadata:
   name: market-frontend
-  namespace: user-space-{{ $.Values.bfl.username }}
+  namespace: user-space-{{ .Values.bfl.username }}
 spec:
   podSelector:
     matchLabels:
@@ -19,18 +15,18 @@ apiVersion: policy.linkerd.io/v1alpha1
 kind: MeshTLSAuthentication
 metadata:
   name: market-frontend-entry
-  namespace: user-space-{{ $.Values.bfl.username }}
+  namespace: user-space-{{ .Values.bfl.username }}
 spec:
   identityRefs:
     - kind: ServiceAccount
-      name: {{ . | quote }}
+      name: envoy-os-gateway-app-gateway-f5ccc039
       namespace: os-gateway
 ---
 apiVersion: policy.linkerd.io/v1alpha1
 kind: AuthorizationPolicy
 metadata:
   name: market-frontend-entry
-  namespace: user-space-{{ $.Values.bfl.username }}
+  namespace: user-space-{{ .Values.bfl.username }}
 spec:
   targetRef:
     group: policy.linkerd.io
@@ -40,4 +36,3 @@ spec:
     - group: policy.linkerd.io
       kind: MeshTLSAuthentication
       name: market-frontend-entry
-{{- end }}

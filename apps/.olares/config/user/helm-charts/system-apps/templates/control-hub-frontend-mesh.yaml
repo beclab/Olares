@@ -1,12 +1,8 @@
-{{- with .Values.controlHubFrontendGatewayServiceAccount -}}
-{{- if or (gt (len .) 63) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" .)) -}}
-{{- fail "invalid Control Hub Entry gateway ServiceAccount" -}}
-{{- end }}
 apiVersion: policy.linkerd.io/v1beta3
 kind: Server
 metadata:
   name: control-hub-frontend
-  namespace: {{ $.Release.Namespace }}
+  namespace: {{ .Release.Namespace }}
 spec:
   podSelector:
     matchLabels:
@@ -19,18 +15,18 @@ apiVersion: policy.linkerd.io/v1alpha1
 kind: MeshTLSAuthentication
 metadata:
   name: control-hub-frontend-entry
-  namespace: {{ $.Release.Namespace }}
+  namespace: {{ .Release.Namespace }}
 spec:
   identityRefs:
     - kind: ServiceAccount
-      name: {{ . | quote }}
+      name: envoy-os-gateway-app-gateway-f5ccc039
       namespace: os-gateway
 ---
 apiVersion: policy.linkerd.io/v1alpha1
 kind: AuthorizationPolicy
 metadata:
   name: control-hub-frontend-entry
-  namespace: {{ $.Release.Namespace }}
+  namespace: {{ .Release.Namespace }}
 spec:
   targetRef:
     group: policy.linkerd.io
@@ -40,4 +36,3 @@ spec:
     - group: policy.linkerd.io
       kind: MeshTLSAuthentication
       name: control-hub-frontend-entry
-{{- end }}

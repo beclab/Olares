@@ -22,7 +22,6 @@ func renderAppServiceMeshManifests(t *testing.T, values map[string]any) (map[str
 		"../../.olares/config/cluster/deploy/appservice_api_mesh.yaml",
 		"../../../market/.olares/config/cluster/deploy/market_deploy.yaml",
 		"../../../market/.olares/config/cluster/deploy/market_backend_mesh.yaml",
-		"../../../../apps/.olares/config/user/helm-charts/system-apps/templates/market-frontend-mesh.yaml",
 	)
 }
 
@@ -342,87 +341,54 @@ func TestAppServiceMeshRequiresExplicitValidTenants(t *testing.T) {
 	}
 }
 
-func TestControlHubMeshProtectsServiceTargetPort(t *testing.T) {
+func TestSystemAppFrontendsRequireEntryMeshOnFreshInstall(t *testing.T) {
 	const chart = "../../../../apps/.olares/config/user/helm-charts/system-apps/templates/"
+	const namespace = "user-space-alice"
 	values := map[string]any{
 		"bfl":       map[string]any{"username": "alice"},
 		"userspace": map[string]any{"appCache": "/cache", "appData": "/app", "userData": "/user"},
 	}
-	render := func() (map[string]map[string]any, error) {
-		return renderMeshManifestsInNamespace(t, "user-space-alice", true, values, chart+"olares-app.yaml", chart+"control-hub-frontend-mesh.yaml")
-	}
-	baseline, err := render()
+	resources, err := renderMeshManifestsInNamespace(t, namespace, true, values,
+		chart+"olares-app.yaml", chart+"control-hub-frontend-mesh.yaml",
+		chart+"files-frontend-mesh.yaml", chart+"market-frontend-mesh.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if baseline["Server/control-hub-frontend"] != nil {
-		t.Fatal("Control Hub policy needs the verified gateway identity")
-	}
-	values["controlHubFrontendGatewayServiceAccount"] = "*"
-	if _, err := render(); err == nil {
-		t.Fatal("Control Hub accepted a wildcard gateway identity")
-	}
-	values["controlHubFrontendGatewayServiceAccount"] = "expected-entry"
-	secured, err := render()
-	if err != nil {
-		t.Fatal(err)
-	}
-	service := secured["Service/control-hub-service"]["spec"].(map[string]any)
-	port := service["ports"].([]any)[0].(map[string]any)
-	server := secured["Server/control-hub-frontend"]["spec"].(map[string]any)
-	if port["port"] != 80 || server["port"] != port["targetPort"] || server["port"] != 82 ||
-		server["accessPolicy"] != "deny" || server["proxyProtocol"] != "HTTP/1" ||
-		!reflect.DeepEqual(server["podSelector"], map[string]any{"matchLabels": service["selector"]}) {
-		t.Fatalf("Control Hub policy does not protect the existing service target: %v / %v", service, server)
-	}
-	authn := secured["MeshTLSAuthentication/control-hub-frontend-entry"]["spec"].(map[string]any)
-	authz := secured["AuthorizationPolicy/control-hub-frontend-entry"]["spec"].(map[string]any)
-	if !reflect.DeepEqual(authn["identityRefs"], []any{map[string]any{"kind": "ServiceAccount", "namespace": "os-gateway", "name": "expected-entry"}}) ||
-		!reflect.DeepEqual(authz["targetRef"], map[string]any{"group": "policy.linkerd.io", "kind": "Server", "name": "control-hub-frontend"}) ||
-		!reflect.DeepEqual(authz["requiredAuthenticationRefs"], []any{map[string]any{"group": "policy.linkerd.io", "kind": "MeshTLSAuthentication", "name": "control-hub-frontend-entry"}}) {
-		t.Fatalf("wrong Control Hub gateway authorization: %v / %v", authn, authz)
-	}
-}
-
-func TestFilesMeshProtectsServiceTargetPort(t *testing.T) {
-	const chart = "../../../../apps/.olares/config/user/helm-charts/system-apps/templates/"
-	values := map[string]any{
-		"bfl":       map[string]any{"username": "alice"},
-		"userspace": map[string]any{"appCache": "/cache", "appData": "/app", "userData": "/user"},
-	}
-	render := func() (map[string]map[string]any, error) {
-		return renderMeshManifestsInNamespace(t, "user-space-alice", true, values, chart+"olares-app.yaml", chart+"files-frontend-mesh.yaml")
-	}
-	baseline, err := render()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if baseline["Server/files-frontend"] != nil {
-		t.Fatal("Files policy needs the verified gateway identity")
-	}
-	values["filesFrontendGatewayServiceAccount"] = "*"
-	if _, err := render(); err == nil {
-		t.Fatal("Files accepted a wildcard gateway identity")
-	}
-	values["filesFrontendGatewayServiceAccount"] = "expected-entry"
-	secured, err := render()
-	if err != nil {
-		t.Fatal(err)
-	}
-	service := secured["Service/files-fe-service"]["spec"].(map[string]any)
-	port := service["ports"].([]any)[0].(map[string]any)
-	server := secured["Server/files-frontend"]["spec"].(map[string]any)
-	if port["port"] != 80 || server["port"] != port["targetPort"] || server["port"] != 88 ||
-		server["accessPolicy"] != "deny" || server["proxyProtocol"] != "HTTP/1" ||
-		!reflect.DeepEqual(server["podSelector"], map[string]any{"matchLabels": service["selector"]}) {
-		t.Fatalf("Files policy does not protect the existing service target: %v / %v", service, server)
-	}
-	authn := secured["MeshTLSAuthentication/files-frontend-entry"]["spec"].(map[string]any)
-	authz := secured["AuthorizationPolicy/files-frontend-entry"]["spec"].(map[string]any)
-	if !reflect.DeepEqual(authn["identityRefs"], []any{map[string]any{"kind": "ServiceAccount", "namespace": "os-gateway", "name": "expected-entry"}}) ||
-		!reflect.DeepEqual(authz["targetRef"], map[string]any{"group": "policy.linkerd.io", "kind": "Server", "name": "files-frontend"}) ||
-		!reflect.DeepEqual(authz["requiredAuthenticationRefs"], []any{map[string]any{"group": "policy.linkerd.io", "kind": "MeshTLSAuthentication", "name": "files-frontend-entry"}}) {
-		t.Fatalf("wrong Files gateway authorization: %v / %v", authn, authz)
+	for _, frontend := range []struct {
+		name, service string
+		targetPort    int
+	}{
+		{"control-hub", "control-hub-service", 82},
+		{"files", "files-fe-service", 88},
+		{"market", "appstore-fe-service", 90},
+	} {
+		t.Run(frontend.name, func(t *testing.T) {
+			serverName := frontend.name + "-frontend"
+			grantName := serverName + "-entry"
+			for _, key := range []string{"Service/" + frontend.service, "Server/" + serverName, "MeshTLSAuthentication/" + grantName, "AuthorizationPolicy/" + grantName} {
+				if resources[key] == nil {
+					t.Fatalf("fresh install did not render %s in %s", key, namespace)
+				}
+			}
+			service := resources["Service/"+frontend.service]["spec"].(map[string]any)
+			port := service["ports"].([]any)[0].(map[string]any)
+			server := resources["Server/"+serverName]["spec"].(map[string]any)
+			if port["port"] != 80 || server["port"] != port["targetPort"] || server["port"] != frontend.targetPort ||
+				server["accessPolicy"] != "deny" || server["proxyProtocol"] != "HTTP/1" ||
+				!reflect.DeepEqual(server["podSelector"], map[string]any{"matchLabels": service["selector"]}) {
+				t.Fatalf("Linkerd policy does not protect the service target: %v / %v", service, server)
+			}
+			authn := resources["MeshTLSAuthentication/"+grantName]["spec"].(map[string]any)
+			authz := resources["AuthorizationPolicy/"+grantName]["spec"].(map[string]any)
+			if !reflect.DeepEqual(authn, map[string]any{"identityRefs": []any{map[string]any{
+				"kind": "ServiceAccount", "namespace": "os-gateway", "name": "envoy-os-gateway-app-gateway-f5ccc039",
+			}}}) || !reflect.DeepEqual(authz, map[string]any{
+				"targetRef":                  map[string]any{"group": "policy.linkerd.io", "kind": "Server", "name": serverName},
+				"requiredAuthenticationRefs": []any{map[string]any{"group": "policy.linkerd.io", "kind": "MeshTLSAuthentication", "name": grantName}},
+			}) {
+				t.Fatalf("wrong Entry gateway authorization: %v / %v", authn, authz)
+			}
+		})
 	}
 }
 
@@ -479,9 +445,8 @@ func TestMarketMeshRequiresEnrollmentAndMatchingTenant(t *testing.T) {
 			"marketBackendMTLS": map[string]any{
 				"prepare": prepare, "activate": activate, "tenants": tenants,
 			},
-			"appServiceAPI":                       map[string]any{"strict": true, "tenants": []string{"alice", "bob"}},
-			"bfl":                                 map[string]any{"username": "alice"},
-			"marketFrontendGatewayServiceAccount": "expected-entry",
+			"appServiceAPI": map[string]any{"strict": true, "tenants": []string{"alice", "bob"}},
+			"bfl":           map[string]any{"username": "alice"},
 		}
 	}
 	missingReader := values(true, true, true, "alice")
@@ -604,13 +569,6 @@ func TestMarketMeshRequiresEnrollmentAndMatchingTenant(t *testing.T) {
 			}) {
 				t.Fatalf("wrong model directory authorization: %v", directoryAuthz)
 			}
-		}
-		if frontend := resources["Server/market-frontend"]["spec"].(map[string]any); frontend["port"] != 90 || frontend["accessPolicy"] != "deny" {
-			t.Fatalf("incorrect frontend boundary: %v", frontend)
-		}
-		authn := resources["MeshTLSAuthentication/market-frontend-entry"]["spec"].(map[string]any)
-		if !reflect.DeepEqual(authn["identityRefs"], []any{map[string]any{"kind": "ServiceAccount", "name": "expected-entry", "namespace": "os-gateway"}}) {
-			t.Fatalf("incorrect Entry identity: %v", authn)
 		}
 	}
 }
