@@ -8,8 +8,8 @@ head:
   - - meta
     - name: keywords
       content: Olares, Router, Engine Base, 本地大模型, Ollama, vLLM, llama.cpp, SGLang, Strata, 模型部署
-doc_version: "2.0"
-doc_updated: "2026-11-27"
+doc_version: "2.1"
+doc_updated: "2026-12-01"
 ---
 
 :::warning
@@ -105,10 +105,8 @@ Olares 版本需为 1.12.7 或更高版本。使用 1.12.6 时，请切换到页
 | **MODEL_SOURCE** | `hf://<repo> --include <file>.gguf` |
 | **MODEL_NAME** | `<repo>:<quantization>` |
 | **ENGINE_ARGS** | 包含 `-c <tokens>`，设置上下文 token 数。多个参数用空格分隔 |
-| **MODEL_MODE** | 聊天模型选 **Chat**，嵌入模型选 **Embedding** |
 | **MODEL_SUPPORTS** | 按模型能力选择 **Vision**（图片理解）、**Tools**（工具调用）或 **Thinking**（推理）。嵌入模型选 **None** |
 | **LLAMACPP_REQUIRED_GPU_MEMORY** | 实例启动所需的最小 GPU 显存，单位为 MB 或 Gi，例如 `23Gi` |
-| **LOG_LEVEL** | 日志级别，例如 `Info` |
 
 下载多个 GGUF 文件时，用逗号分隔完整的 `hf://... --include ...` 条目。
 
@@ -135,7 +133,6 @@ hf://unsloth/Qwen3.6-27B-MTP-GGUF --include Qwen3.6-27B-UD-Q4_K_XL.gguf,hf://uns
 unsloth/Qwen3.6-27B-MTP-GGUF:UD-Q4_K_XL
 ```
 
-- **MODEL_MODE**：`Chat`
 - **MODEL_SUPPORTS**：`Thinking`, `Tools`
 
 **ENGINE_ARGS**
@@ -146,7 +143,6 @@ unsloth/Qwen3.6-27B-MTP-GGUF:UD-Q4_K_XL
 
 此模型使用 MTP 权重。`--spec-type draft-mtp` 启用 MTP 推测解码，`--spec-draft-n-max 2` 将每轮草稿长度设为最多 2 个 token。
 
-- **LOG_LEVEL**：`Info`
 - **LLAMACPP_REQUIRED_GPU_MEMORY**：`23Gi`
 
 </details>
@@ -174,7 +170,6 @@ hf://Jackrong/Qwopus3.6-27B-v2-MTP-GGUF --include Qwopus3.6-27B-v2-MTP-Q4_K_M.gg
 Jackrong/Qwopus3.6-27B-v2-MTP-GGUF:Q4_K_M
 ```
 
-- **MODEL_MODE**：`Chat`
 - **MODEL_SUPPORTS**：`Thinking`, `Tools`
 
 **ENGINE_ARGS**
@@ -185,7 +180,6 @@ Jackrong/Qwopus3.6-27B-v2-MTP-GGUF:Q4_K_M
 
 此模型使用 MTP 权重。`--spec-type draft-mtp` 启用 MTP 推测解码，`--spec-draft-n-max 2` 将每轮草稿长度设为最多 2 个 token。
 
-- **LOG_LEVEL**：`Info`
 - **LLAMACPP_REQUIRED_GPU_MEMORY**：`23Gi`
 
 </details>
@@ -199,10 +193,8 @@ Jackrong/Qwopus3.6-27B-v2-MTP-GGUF:Q4_K_M
 | **MODEL_SOURCE** | `ollama://<model>:<tag>` |
 | **MODEL_NAME** | `<model>:<tag>` |
 | **ENGINE_ARGS** | 包含 `OLLAMA_CONTEXT_LENGTH=<tokens>`，设置上下文 token 数。多个参数用空格分隔 |
-| **MODEL_MODE** | 聊天模型选 **Chat**，嵌入模型选 **Embedding** |
 | **MODEL_SUPPORTS** | 按模型能力选择 **Vision**（图片理解）、**Tools**（工具调用）或 **Thinking**（推理）。嵌入模型选 **None** |
 | **OLLAMA_REQUIRED_GPU_MEMORY** | 实例启动所需的最小 GPU 显存，单位为 MB 或 Gi，例如 `23Gi` |
-| **LOG_LEVEL** | 日志级别，例如 `Info` |
 
 <details>
 <summary>示例：Gemma 4 26B</summary>
@@ -221,7 +213,6 @@ ollama://gemma4:26b
 gemma4:26b
 ```
 
-- **MODEL_MODE**：`Chat`
 - **MODEL_SUPPORTS**：Thinking, Tools, Vision
 
 **ENGINE_ARGS**
@@ -243,10 +234,8 @@ OLLAMA_KEEP_ALIVE=-1 OLLAMA_CONTEXT_LENGTH=131072 OLLAMA_FLASH_ATTENTION=1 OLLAM
 | **MODEL_SOURCE** | `hf://<repo>` |
 | **MODEL_NAME** | `<repo>` |
 | **ENGINE_ARGS** | 包含 `--context-length <tokens>`，设置上下文 token 数。多个参数用空格分隔 |
-| **MODEL_MODE** | 聊天模型选 **Chat**，嵌入模型选 **Embedding** |
 | **MODEL_SUPPORTS** | 按模型能力选择 **Vision**（图片理解）、**Tools**（工具调用）或 **Thinking**（推理）。嵌入模型选 **None** |
 | **SGLANG_REQUIRED_GPU_MEMORY** | 实例启动所需的最小 GPU 显存，单位为 MB 或 Gi，例如 `23Gi` |
-| **LOG_LEVEL** | 日志级别，例如 `Info` |
 
 <details>
 <summary>示例：Qwen3.5-9B AWQ</summary>
@@ -265,7 +254,6 @@ hf://cyankiwi/Qwen3.5-9B-AWQ-4bit
 cyankiwi/Qwen3.5-9B-AWQ-4bit
 ```
 
-- **MODEL_MODE**：`Chat`
 - **MODEL_SUPPORTS**：`Thinking`、`Tools`、`Vision`
 
 **ENGINE_ARGS**
@@ -276,7 +264,6 @@ cyankiwi/Qwen3.5-9B-AWQ-4bit
 
 此示例使用 `--reasoning-parser qwen3` 提取推理内容，使用 `--tool-call-parser qwen3_coder` 解析工具调用。更换模型家族时，按新模型的部署说明选择解析器。
 
-- **LOG_LEVEL**：`Info`
 - **SGLANG_REQUIRED_GPU_MEMORY**：`23Gi`
 
 </details>
@@ -290,10 +277,8 @@ cyankiwi/Qwen3.5-9B-AWQ-4bit
 | **MODEL_SOURCE** | `hf://<repo>` |
 | **MODEL_NAME** | `<repo>` |
 | **ENGINE_ARGS** | 包含 `--max-model-len <tokens>`，设置上下文 token 数。多个参数用空格分隔 |
-| **MODEL_MODE** | 聊天模型选 **Chat**，嵌入模型选 **Embedding** |
 | **MODEL_SUPPORTS** | 按模型能力选择 **Vision**（图片理解）、**Tools**（工具调用）或 **Thinking**（推理）。嵌入模型选 **None** |
 | **VLLM_REQUIRED_GPU_MEMORY** | 实例启动所需的最小 GPU 显存，单位为 MB 或 Gi，例如 `23Gi` |
-| **LOG_LEVEL** | 日志级别，例如 `Info` |
 
 <details>
 <summary>示例：Gemma-4-12B AWQ</summary>
@@ -312,7 +297,6 @@ hf://cyankiwi/gemma-4-12B-it-AWQ-INT4
 cyankiwi/gemma-4-12B-it-AWQ-INT4
 ```
 
-- **MODEL_MODE**：`Chat`
 - **MODEL_SUPPORTS**：`Thinking`、`Tools`、`Vision`
 
 **ENGINE_ARGS**
@@ -323,7 +307,6 @@ cyankiwi/gemma-4-12B-it-AWQ-INT4
 
 此示例的推理和工具调用解析器均使用 `gemma4`。`--enable-auto-tool-choice` 允许模型自行选择工具调用。更换模型家族时，按新模型的部署说明调整解析器。
 
-- **LOG_LEVEL**：`Info`
 - **VLLM_REQUIRED_GPU_MEMORY**：`23Gi`
 
 </details>
@@ -341,12 +324,10 @@ cyankiwi/gemma-4-12B-it-AWQ-INT4
 | **MODEL_SOURCE** | `hf://<repo> --include <file>`。包含主模型及其必需的附加文件 |
 | **MODEL_NAME** | `<model-name>`，用于标识模型服务 |
 | **ENGINE_ARGS** | 包含 `--context <tokens>`，设置上下文 token 数。多个参数用空格分隔。常用调优项见 [Strata 启动参数](#strata-tuning) |
-| **MODEL_MODE** | 选择 **Chat** |
 | **MODEL_SUPPORTS** | 按模型能力选择 **Vision**（图片理解）、**Tools**（工具调用）或 **Thinking**（推理）。无额外能力时选 **None** |
 | **STRATA_CPU_LIMIT** | 容器最多可使用的 CPU 核数，例如 `19` |
 | **STRATA_MEMORY_LIMIT** | 容器的系统内存上限，例如 `56Gi`。超过上限可能导致容器因内存不足被终止并重启 |
 | **STRATA_REQUIRED_GPU_MEMORY** | 实例启动所需的最小 GPU 显存，单位为 MB 或 Gi，例如 `23Gi` |
-| **LOG_LEVEL** | 日志级别，例如 `Info` |
 
 多个下载项用逗号分隔，每项填写完整的 `hf://... --include ...`。模型包和配套文件应属于同一模型版本。
 

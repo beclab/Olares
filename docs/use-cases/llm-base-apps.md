@@ -8,8 +8,8 @@ head:
   - - meta
     - name: keywords
       content: Olares, Router, Engine Base, self-hosted LLM, Ollama, vLLM, llama.cpp, SGLang, Strata, run LLM locally
-doc_version: "2.0"
-doc_updated: "2026-11-27"
+doc_version: "2.1"
+doc_updated: "2026-12-01"
 ---
 
 # Run local LLMs with Ollama, llama.cpp, vLLM, SGLang, and Strata
@@ -101,10 +101,8 @@ Choose a GGUF file from Hugging Face. `<repo>` includes the user or organization
 | **MODEL_SOURCE** | `hf://<repo> --include <file>.gguf` |
 | **MODEL_NAME** | `<repo>:<quantization>` |
 | **ENGINE_ARGS** | Include `-c <tokens>` for context length in tokens. Separate arguments with spaces |
-| **MODEL_MODE** | **Chat** for chat models or **Embedding** for embedding models |
 | **MODEL_SUPPORTS** | Select supported capabilities: **Vision** for images, **Tools** for tool calling, or **Thinking** for reasoning. Use **None** for embedding models |
 | **LLAMACPP_REQUIRED_GPU_MEMORY** | Minimum GPU memory needed to start, in MB or Gi, such as `23Gi` |
-| **LOG_LEVEL** | Logging level, such as `Info` |
 
 For multiple GGUF files, separate complete `hf://... --include ...` entries with commas.
 
@@ -131,7 +129,6 @@ hf://unsloth/Qwen3.6-27B-MTP-GGUF --include Qwen3.6-27B-UD-Q4_K_XL.gguf,hf://uns
 unsloth/Qwen3.6-27B-MTP-GGUF:UD-Q4_K_XL
 ```
 
-- **MODEL_MODE**: `Chat`
 - **MODEL_SUPPORTS**: `Thinking`, `Tools`
 
 **ENGINE_ARGS**
@@ -142,7 +139,6 @@ unsloth/Qwen3.6-27B-MTP-GGUF:UD-Q4_K_XL
 
 This model includes MTP weights. `--spec-type draft-mtp` enables MTP speculative decoding, and `--spec-draft-n-max 2` caps each draft at two tokens.
 
-- **LOG_LEVEL**: `Info`
 - **LLAMACPP_REQUIRED_GPU_MEMORY**: `23Gi`
 
 </details>
@@ -170,7 +166,6 @@ hf://Jackrong/Qwopus3.6-27B-v2-MTP-GGUF --include Qwopus3.6-27B-v2-MTP-Q4_K_M.gg
 Jackrong/Qwopus3.6-27B-v2-MTP-GGUF:Q4_K_M
 ```
 
-- **MODEL_MODE**: `Chat`
 - **MODEL_SUPPORTS**: `Thinking`, `Tools`
 
 **ENGINE_ARGS**
@@ -181,7 +176,6 @@ Jackrong/Qwopus3.6-27B-v2-MTP-GGUF:Q4_K_M
 
 This model includes MTP weights. `--spec-type draft-mtp` enables MTP speculative decoding, and `--spec-draft-n-max 2` caps each draft at two tokens.
 
-- **LOG_LEVEL**: `Info`
 - **LLAMACPP_REQUIRED_GPU_MEMORY**: `23Gi`
 
 </details>
@@ -195,10 +189,8 @@ Choose a model and tag from the Ollama library. `<model>` is the model name, and
 | **MODEL_SOURCE** | `ollama://<model>:<tag>` |
 | **MODEL_NAME** | `<model>:<tag>` |
 | **ENGINE_ARGS** | Include `OLLAMA_CONTEXT_LENGTH=<tokens>` for context length in tokens. Separate arguments with spaces |
-| **MODEL_MODE** | **Chat** for chat models or **Embedding** for embedding models |
 | **MODEL_SUPPORTS** | Select supported capabilities: **Vision** for images, **Tools** for tool calling, or **Thinking** for reasoning. Use **None** for embedding models |
 | **OLLAMA_REQUIRED_GPU_MEMORY** | Minimum GPU memory needed to start, in MB or Gi, such as `23Gi` |
-| **LOG_LEVEL** | Logging level, such as `Info` |
 
 <details>
 <summary>Example: Gemma 4 26B</summary>
@@ -217,7 +209,6 @@ ollama://gemma4:26b
 gemma4:26b
 ```
 
-- **MODEL_MODE**: `Chat`
 - **MODEL_SUPPORTS**: Thinking, Tools, Vision
 
 **ENGINE_ARGS**
@@ -239,10 +230,8 @@ Choose a Hugging Face repository with `.safetensors` weights supported by SGLang
 | **MODEL_SOURCE** | `hf://<repo>` |
 | **MODEL_NAME** | `<repo>` |
 | **ENGINE_ARGS** | Include `--context-length <tokens>` for context length in tokens. Separate arguments with spaces |
-| **MODEL_MODE** | **Chat** for chat models or **Embedding** for embedding models |
 | **MODEL_SUPPORTS** | Select supported capabilities: **Vision** for images, **Tools** for tool calling, or **Thinking** for reasoning. Use **None** for embedding models |
 | **SGLANG_REQUIRED_GPU_MEMORY** | Minimum GPU memory needed to start, in MB or Gi, such as `23Gi` |
-| **LOG_LEVEL** | Logging level, such as `Info` |
 
 <details>
 <summary>Example: Qwen3.5-9B AWQ</summary>
@@ -261,7 +250,6 @@ hf://cyankiwi/Qwen3.5-9B-AWQ-4bit
 cyankiwi/Qwen3.5-9B-AWQ-4bit
 ```
 
-- **MODEL_MODE**: `Chat`
 - **MODEL_SUPPORTS**: `Thinking`, `Tools`, `Vision`
 
 **ENGINE_ARGS**
@@ -272,7 +260,6 @@ cyankiwi/Qwen3.5-9B-AWQ-4bit
 
 This example uses `--reasoning-parser qwen3` to extract reasoning and `--tool-call-parser qwen3_coder` to parse tool calls. When changing model families, choose parsers from the new model's deployment instructions.
 
-- **LOG_LEVEL**: `Info`
 - **SGLANG_REQUIRED_GPU_MEMORY**: `23Gi`
 
 </details>
@@ -286,10 +273,8 @@ Choose a Hugging Face repository with `.safetensors` weights supported by vLLM. 
 | **MODEL_SOURCE** | `hf://<repo>` |
 | **MODEL_NAME** | `<repo>` |
 | **ENGINE_ARGS** | Include `--max-model-len <tokens>` for context length in tokens. Separate arguments with spaces |
-| **MODEL_MODE** | **Chat** for chat models or **Embedding** for embedding models |
 | **MODEL_SUPPORTS** | Select supported capabilities: **Vision** for images, **Tools** for tool calling, or **Thinking** for reasoning. Use **None** for embedding models |
 | **VLLM_REQUIRED_GPU_MEMORY** | Minimum GPU memory needed to start, in MB or Gi, such as `23Gi` |
-| **LOG_LEVEL** | Logging level, such as `Info` |
 
 <details>
 <summary>Example: Gemma-4-12B AWQ</summary>
@@ -308,7 +293,6 @@ hf://cyankiwi/gemma-4-12B-it-AWQ-INT4
 cyankiwi/gemma-4-12B-it-AWQ-INT4
 ```
 
-- **MODEL_MODE**: `Chat`
 - **MODEL_SUPPORTS**: `Thinking`, `Tools`, `Vision`
 
 **ENGINE_ARGS**
@@ -319,7 +303,6 @@ cyankiwi/gemma-4-12B-it-AWQ-INT4
 
 This example uses `gemma4` for both reasoning and tool-call parsing. `--enable-auto-tool-choice` lets the model choose tool calls. When changing model families, update the parsers using the new model's deployment instructions.
 
-- **LOG_LEVEL**: `Info`
 - **VLLM_REQUIRED_GPU_MEMORY**: `23Gi`
 
 </details>
@@ -337,12 +320,10 @@ Use `MODEL_SOURCE`, `MODEL_NAME`, and `MODEL_SUPPORTS` to configure the model an
 | **MODEL_SOURCE** | `hf://<repo> --include <file>`. Include the model pack and its required companion files |
 | **MODEL_NAME** | `<model-name>`, which identifies the model service |
 | **ENGINE_ARGS** | Include `--context <tokens>` for context length in tokens. Separate arguments with spaces. See [Strata startup parameters](#strata-tuning) for common options |
-| **MODEL_MODE** | Select **Chat** |
 | **MODEL_SUPPORTS** | Select supported capabilities: **Vision** for images, **Tools** for tool calling, or **Thinking** for reasoning. Use **None** for a model with no additional capabilities |
 | **STRATA_CPU_LIMIT** | Maximum CPU cores the container can use, such as `19` |
 | **STRATA_MEMORY_LIMIT** | Container system memory limit, such as `56Gi`. Exceeding it can terminate and restart the container due to an out-of-memory error |
 | **STRATA_REQUIRED_GPU_MEMORY** | Minimum GPU memory needed to start, in MB or Gi, such as `23Gi` |
-| **LOG_LEVEL** | Logging level, such as `Info` |
 
 Separate complete `hf://... --include ...` entries with commas. Include the model pack and companion files for the same model version.
 
