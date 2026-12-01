@@ -105,6 +105,7 @@ Olares 版本需为 1.12.7 或更高版本。使用 1.12.6 时，请切换到页
 | **MODEL_SOURCE** | `hf://<repo> --include <file>.gguf` |
 | **MODEL_NAME** | `<repo>:<quantization>` |
 | **ENGINE_ARGS** | 包含 `-c <tokens>`，设置上下文 token 数。多个参数用空格分隔 |
+| **MODEL_MODE** | 聊天模型选 **Chat**，嵌入模型选 **Embedding** |
 | **MODEL_SUPPORTS** | 按模型能力选择 **Vision**（图片理解）、**Tools**（工具调用）或 **Thinking**（推理）。嵌入模型选 **None** |
 | **LLAMACPP_REQUIRED_GPU_MEMORY** | 实例启动所需的最小 GPU 显存，单位为 MB 或 Gi，例如 `23Gi` |
 
@@ -133,6 +134,7 @@ hf://unsloth/Qwen3.6-27B-MTP-GGUF --include Qwen3.6-27B-UD-Q4_K_XL.gguf,hf://uns
 unsloth/Qwen3.6-27B-MTP-GGUF:UD-Q4_K_XL
 ```
 
+- **MODEL_MODE**：`Chat`
 - **MODEL_SUPPORTS**：`Thinking`, `Tools`
 
 **ENGINE_ARGS**
@@ -170,6 +172,7 @@ hf://Jackrong/Qwopus3.6-27B-v2-MTP-GGUF --include Qwopus3.6-27B-v2-MTP-Q4_K_M.gg
 Jackrong/Qwopus3.6-27B-v2-MTP-GGUF:Q4_K_M
 ```
 
+- **MODEL_MODE**：`Chat`
 - **MODEL_SUPPORTS**：`Thinking`, `Tools`
 
 **ENGINE_ARGS**
@@ -193,6 +196,7 @@ Jackrong/Qwopus3.6-27B-v2-MTP-GGUF:Q4_K_M
 | **MODEL_SOURCE** | `ollama://<model>:<tag>` |
 | **MODEL_NAME** | `<model>:<tag>` |
 | **ENGINE_ARGS** | 包含 `OLLAMA_CONTEXT_LENGTH=<tokens>`，设置上下文 token 数。多个参数用空格分隔 |
+| **MODEL_MODE** | 聊天模型选 **Chat**，嵌入模型选 **Embedding** |
 | **MODEL_SUPPORTS** | 按模型能力选择 **Vision**（图片理解）、**Tools**（工具调用）或 **Thinking**（推理）。嵌入模型选 **None** |
 | **OLLAMA_REQUIRED_GPU_MEMORY** | 实例启动所需的最小 GPU 显存，单位为 MB 或 Gi，例如 `23Gi` |
 
@@ -213,6 +217,7 @@ ollama://gemma4:26b
 gemma4:26b
 ```
 
+- **MODEL_MODE**：`Chat`
 - **MODEL_SUPPORTS**：Thinking, Tools, Vision
 
 **ENGINE_ARGS**
@@ -234,6 +239,7 @@ OLLAMA_KEEP_ALIVE=-1 OLLAMA_CONTEXT_LENGTH=131072 OLLAMA_FLASH_ATTENTION=1 OLLAM
 | **MODEL_SOURCE** | `hf://<repo>` |
 | **MODEL_NAME** | `<repo>` |
 | **ENGINE_ARGS** | 包含 `--context-length <tokens>`，设置上下文 token 数。多个参数用空格分隔 |
+| **MODEL_MODE** | 聊天模型选 **Chat**，嵌入模型选 **Embedding** |
 | **MODEL_SUPPORTS** | 按模型能力选择 **Vision**（图片理解）、**Tools**（工具调用）或 **Thinking**（推理）。嵌入模型选 **None** |
 | **SGLANG_REQUIRED_GPU_MEMORY** | 实例启动所需的最小 GPU 显存，单位为 MB 或 Gi，例如 `23Gi` |
 
@@ -254,6 +260,7 @@ hf://cyankiwi/Qwen3.5-9B-AWQ-4bit
 cyankiwi/Qwen3.5-9B-AWQ-4bit
 ```
 
+- **MODEL_MODE**：`Chat`
 - **MODEL_SUPPORTS**：`Thinking`、`Tools`、`Vision`
 
 **ENGINE_ARGS**
@@ -277,6 +284,7 @@ cyankiwi/Qwen3.5-9B-AWQ-4bit
 | **MODEL_SOURCE** | `hf://<repo>` |
 | **MODEL_NAME** | `<repo>` |
 | **ENGINE_ARGS** | 包含 `--max-model-len <tokens>`，设置上下文 token 数。多个参数用空格分隔 |
+| **MODEL_MODE** | 聊天模型选 **Chat**，嵌入模型选 **Embedding** |
 | **MODEL_SUPPORTS** | 按模型能力选择 **Vision**（图片理解）、**Tools**（工具调用）或 **Thinking**（推理）。嵌入模型选 **None** |
 | **VLLM_REQUIRED_GPU_MEMORY** | 实例启动所需的最小 GPU 显存，单位为 MB 或 Gi，例如 `23Gi` |
 
@@ -297,6 +305,7 @@ hf://cyankiwi/gemma-4-12B-it-AWQ-INT4
 cyankiwi/gemma-4-12B-it-AWQ-INT4
 ```
 
+- **MODEL_MODE**：`Chat`
 - **MODEL_SUPPORTS**：`Thinking`、`Tools`、`Vision`
 
 **ENGINE_ARGS**

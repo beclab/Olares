@@ -101,6 +101,7 @@ Choose a GGUF file from Hugging Face. `<repo>` includes the user or organization
 | **MODEL_SOURCE** | `hf://<repo> --include <file>.gguf` |
 | **MODEL_NAME** | `<repo>:<quantization>` |
 | **ENGINE_ARGS** | Include `-c <tokens>` for context length in tokens. Separate arguments with spaces |
+| **MODEL_MODE** | **Chat** for chat models or **Embedding** for embedding models |
 | **MODEL_SUPPORTS** | Select supported capabilities: **Vision** for images, **Tools** for tool calling, or **Thinking** for reasoning. Use **None** for embedding models |
 | **LLAMACPP_REQUIRED_GPU_MEMORY** | Minimum GPU memory needed to start, in MB or Gi, such as `23Gi` |
 
@@ -129,6 +130,7 @@ hf://unsloth/Qwen3.6-27B-MTP-GGUF --include Qwen3.6-27B-UD-Q4_K_XL.gguf,hf://uns
 unsloth/Qwen3.6-27B-MTP-GGUF:UD-Q4_K_XL
 ```
 
+- **MODEL_MODE**: `Chat`
 - **MODEL_SUPPORTS**: `Thinking`, `Tools`
 
 **ENGINE_ARGS**
@@ -166,6 +168,7 @@ hf://Jackrong/Qwopus3.6-27B-v2-MTP-GGUF --include Qwopus3.6-27B-v2-MTP-Q4_K_M.gg
 Jackrong/Qwopus3.6-27B-v2-MTP-GGUF:Q4_K_M
 ```
 
+- **MODEL_MODE**: `Chat`
 - **MODEL_SUPPORTS**: `Thinking`, `Tools`
 
 **ENGINE_ARGS**
@@ -189,6 +192,7 @@ Choose a model and tag from the Ollama library. `<model>` is the model name, and
 | **MODEL_SOURCE** | `ollama://<model>:<tag>` |
 | **MODEL_NAME** | `<model>:<tag>` |
 | **ENGINE_ARGS** | Include `OLLAMA_CONTEXT_LENGTH=<tokens>` for context length in tokens. Separate arguments with spaces |
+| **MODEL_MODE** | **Chat** for chat models or **Embedding** for embedding models |
 | **MODEL_SUPPORTS** | Select supported capabilities: **Vision** for images, **Tools** for tool calling, or **Thinking** for reasoning. Use **None** for embedding models |
 | **OLLAMA_REQUIRED_GPU_MEMORY** | Minimum GPU memory needed to start, in MB or Gi, such as `23Gi` |
 
@@ -209,6 +213,7 @@ ollama://gemma4:26b
 gemma4:26b
 ```
 
+- **MODEL_MODE**: `Chat`
 - **MODEL_SUPPORTS**: Thinking, Tools, Vision
 
 **ENGINE_ARGS**
@@ -230,6 +235,7 @@ Choose a Hugging Face repository with `.safetensors` weights supported by SGLang
 | **MODEL_SOURCE** | `hf://<repo>` |
 | **MODEL_NAME** | `<repo>` |
 | **ENGINE_ARGS** | Include `--context-length <tokens>` for context length in tokens. Separate arguments with spaces |
+| **MODEL_MODE** | **Chat** for chat models or **Embedding** for embedding models |
 | **MODEL_SUPPORTS** | Select supported capabilities: **Vision** for images, **Tools** for tool calling, or **Thinking** for reasoning. Use **None** for embedding models |
 | **SGLANG_REQUIRED_GPU_MEMORY** | Minimum GPU memory needed to start, in MB or Gi, such as `23Gi` |
 
@@ -250,6 +256,7 @@ hf://cyankiwi/Qwen3.5-9B-AWQ-4bit
 cyankiwi/Qwen3.5-9B-AWQ-4bit
 ```
 
+- **MODEL_MODE**: `Chat`
 - **MODEL_SUPPORTS**: `Thinking`, `Tools`, `Vision`
 
 **ENGINE_ARGS**
@@ -273,6 +280,7 @@ Choose a Hugging Face repository with `.safetensors` weights supported by vLLM. 
 | **MODEL_SOURCE** | `hf://<repo>` |
 | **MODEL_NAME** | `<repo>` |
 | **ENGINE_ARGS** | Include `--max-model-len <tokens>` for context length in tokens. Separate arguments with spaces |
+| **MODEL_MODE** | **Chat** for chat models or **Embedding** for embedding models |
 | **MODEL_SUPPORTS** | Select supported capabilities: **Vision** for images, **Tools** for tool calling, or **Thinking** for reasoning. Use **None** for embedding models |
 | **VLLM_REQUIRED_GPU_MEMORY** | Minimum GPU memory needed to start, in MB or Gi, such as `23Gi` |
 
@@ -293,6 +301,7 @@ hf://cyankiwi/gemma-4-12B-it-AWQ-INT4
 cyankiwi/gemma-4-12B-it-AWQ-INT4
 ```
 
+- **MODEL_MODE**: `Chat`
 - **MODEL_SUPPORTS**: `Thinking`, `Tools`, `Vision`
 
 **ENGINE_ARGS**
