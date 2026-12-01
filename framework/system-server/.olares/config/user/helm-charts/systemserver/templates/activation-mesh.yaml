@@ -47,8 +47,8 @@ spec:
   proxyProtocol: HTTP/1
   accessPolicy: deny
 {{- end }}
-{{- /* Envoy Gateway v1.8.0 generates this account for the chart's os-gateway/app-gateway Gateway. */ -}}
-{{- $gateway := dict "name" "envoy-os-gateway-app-gateway-f5ccc039" "namespace" "os-gateway" -}}
+{{- /* Match the explicit ServiceAccount in app-gateway-envoy-proxy. */ -}}
+{{- $gateway := dict "name" "app-gateway-proxy" "namespace" "os-gateway" -}}
 {{- $login := dict "name" "bfl-login" "namespace" $space -}}
 {{- $desktop := dict "name" "system-frontend" "namespace" $space -}}
 {{- $wizard := dict "name" "bfl-wizard" "namespace" $space -}}

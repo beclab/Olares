@@ -11,6 +11,8 @@ spec:
   provider:
     type: Kubernetes
     kubernetes:
+      envoyServiceAccount:
+        name: app-gateway-proxy
       envoyService:
         type: ClusterIP
       envoyDeployment:

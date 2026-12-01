@@ -26,7 +26,7 @@ import (
 
 const ReasonAwaitingDataPlane = "AwaitingDataPlane"
 
-const entryGatewayServiceAccount = "envoy-os-gateway-app-gateway-f5ccc039"
+const entryGatewayServiceAccount = "app-gateway-proxy"
 
 var entryMeshService = srrv1alpha1.UpstreamRef{ServiceName: "app-gateway-l4-mtls", Port: 8443}
 

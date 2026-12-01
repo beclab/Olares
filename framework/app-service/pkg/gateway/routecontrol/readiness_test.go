@@ -577,7 +577,7 @@ func TestStrictAuthProxyRequiresAcceptedRouteAndTenantIdentity(t *testing.T) {
 			})
 			authn := newResource("policy.linkerd.io/v1alpha1", "MeshTLSAuthentication", map[string]any{
 				"identityRefs": []any{
-					map[string]any{"kind": "ServiceAccount", "namespace": "os-gateway", "name": "envoy-os-gateway-app-gateway-f5ccc039"},
+					map[string]any{"kind": "ServiceAccount", "namespace": "os-gateway", "name": entryGatewayServiceAccount},
 					map[string]any{"kind": "ServiceAccount", "namespace": space, "name": "bfl-login"},
 					map[string]any{"kind": "ServiceAccount", "namespace": space, "name": "system-frontend"},
 					map[string]any{"kind": "ServiceAccount", "namespace": space, "name": "bfl-wizard"},
@@ -612,7 +612,7 @@ func TestStrictAuthProxyRequiresAcceptedRouteAndTenantIdentity(t *testing.T) {
 			}
 			check(false, srv, route, authorization, authn)
 			authn.Object["spec"] = map[string]any{"identityRefs": []any{
-				map[string]any{"kind": "ServiceAccount", "namespace": "os-gateway", "name": "envoy-os-gateway-app-gateway-f5ccc039"},
+				map[string]any{"kind": "ServiceAccount", "namespace": "os-gateway", "name": entryGatewayServiceAccount},
 			}}
 			check(true, srv, route, authorization, authn)
 			broadServer := srv.DeepCopy()

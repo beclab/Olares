@@ -31,7 +31,7 @@ func TestActivationProfileKeepsBothAuthHopsScoped(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkExactAuthGrant(t, tenant, "activation-login", "systemserver-existing-9091", "GET", "/api/verify",
-		"envoy-os-gateway-app-gateway-f5ccc039", "os-gateway")
+		"app-gateway-proxy", "os-gateway")
 	reset := "/api/reset/alice/password"
 	checkExactAuthGrant(t, tenant, profileRuleName("auth-proxy-http-", "POST "+reset), "systemserver-existing-9091",
 		"POST", reset, "system-frontend", "user-space-alice")

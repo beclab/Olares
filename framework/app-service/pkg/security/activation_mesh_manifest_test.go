@@ -53,7 +53,7 @@ func TestTenantActivationMesh(t *testing.T) {
 			}{
 				{"activation-password", system, "activation-password", "systemserver-existing-28080", []any{identity("bytetrade-controller", space)}},
 				{"activation-login", system, "activation-login", "systemserver-existing-9091", []any{
-					identity("envoy-os-gateway-app-gateway-f5ccc039", "os-gateway"),
+					identity("app-gateway-proxy", "os-gateway"),
 					identity("bfl-login", space), identity("system-frontend", space), identity("bfl-wizard", space),
 				}},
 				{"activation-vault", system, "activation-vault", "systemserver-existing-3000", []any{
@@ -191,7 +191,7 @@ func TestStrictTenantAuthProxyHTTPGrants(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkExactAuthGrant(t, docs, "activation-login", "systemserver-existing-9091", "GET", "/api/verify",
-		"envoy-os-gateway-app-gateway-f5ccc039", "os-gateway")
+		"app-gateway-proxy", "os-gateway")
 	found := false
 	for key, doc := range docs {
 		if strings.HasPrefix(key, "HTTPRoute/auth-proxy-http-") {

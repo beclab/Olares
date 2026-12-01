@@ -381,7 +381,7 @@ func TestSystemAppFrontendsRequireEntryMeshOnFreshInstall(t *testing.T) {
 			authn := resources["MeshTLSAuthentication/"+grantName]["spec"].(map[string]any)
 			authz := resources["AuthorizationPolicy/"+grantName]["spec"].(map[string]any)
 			if !reflect.DeepEqual(authn, map[string]any{"identityRefs": []any{map[string]any{
-				"kind": "ServiceAccount", "namespace": "os-gateway", "name": "envoy-os-gateway-app-gateway-f5ccc039",
+				"kind": "ServiceAccount", "namespace": "os-gateway", "name": "app-gateway-proxy",
 			}}}) || !reflect.DeepEqual(authz, map[string]any{
 				"targetRef":                  map[string]any{"group": "policy.linkerd.io", "kind": "Server", "name": serverName},
 				"requiredAuthenticationRefs": []any{map[string]any{"group": "policy.linkerd.io", "kind": "MeshTLSAuthentication", "name": grantName}},

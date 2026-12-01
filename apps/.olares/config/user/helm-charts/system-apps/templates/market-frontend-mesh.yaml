@@ -19,7 +19,7 @@ metadata:
 spec:
   identityRefs:
     - kind: ServiceAccount
-      name: envoy-os-gateway-app-gateway-f5ccc039
+      name: app-gateway-proxy
       namespace: os-gateway
 ---
 apiVersion: policy.linkerd.io/v1alpha1

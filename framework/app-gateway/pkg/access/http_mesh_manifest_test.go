@@ -79,6 +79,9 @@ func TestAutheliaStartupWaitsForTCPAfterLinkerd(t *testing.T) {
 func TestEntryMTLSIsScopedToTheDedicatedListener(t *testing.T) {
 	channel := readMeshManifest(t, "l4-mtls-channel.yaml")
 	proxy := readMeshManifest(t, "envoyproxy.yaml")["EnvoyProxy"]
+	if got := meshField(t, proxy, "spec", "provider", "kubernetes", "envoyServiceAccount", "name"); got != "app-gateway-proxy" {
+		t.Fatalf("unexpected Entry proxy ServiceAccount: %v", got)
+	}
 	service := channel["Service"]
 	ports := meshField(t, service, "spec", "ports").([]any)
 	if len(ports) != 2 {
