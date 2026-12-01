@@ -32,7 +32,7 @@ When you install a new app that requires GPU resources, Olares automatically bin
 
 Olares can display the following accelerator resource types:
 
-<div class="doc-table">
+<div class="gpu-resource-table">
 
 | Resource type | Description |
 | -- | -- |
@@ -52,7 +52,7 @@ AMD GPU and AMD APU devices are not covered in this version.
 
 For supported GPU resources, the mode controls how apps share the GPU. Not every accelerator supports all three modes. The mode dropdown only shows the modes available for that specific resource.
 
-<div class="doc-table doc-table--comparison">
+<div class="gpu-resource-table doc-table--comparison">
 
 | Mode | Description | Usage & notes |
 | -- | -- | -- |
