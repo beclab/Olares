@@ -182,6 +182,9 @@ func OnInstallingWorkloadReady(_ context.Context, w domain.World) domain.Result 
 		// The release exists. For a two-phase app it is deployed at
 		// replicas=0, which is exactly the state the post-helm check
 		// needs to measure.
+		if w.AwaitGPUSelection && w.HasWorkloadReplicas {
+			return awaitGPUSelection(w)
+		}
 		if w.HasWorkloadReplicas {
 			return startPostValidate(w)
 		}
@@ -200,7 +203,7 @@ func OnInstallingWorkloadReady(_ context.Context, w domain.World) domain.Result 
 		return startWaitStartUp(w)
 
 	case PhaseInstallingWaitStartUp:
-		return finishInstall(w)
+		return finishInstalled(w, appv1.Initializing, installingReasonSucceeded, fmt.Sprintf(constants.InstallOperationCompletedTpl, w.AM.Spec.Type, w.AM.Spec.AppName))
 
 	case PhaseInstallingWaitLaunch:
 		return finishMiddlewareInstall(w)
@@ -280,6 +283,8 @@ func OnInstallingWorkloadFailed(_ context.Context, w domain.World) domain.Result
 	wf, _ := w.Action.(domain.WorkloadFailed)
 
 	switch {
+	case phase == PhaseInstallingPostValidate && reason == constants.GPUSelectionRequired:
+		return awaitGPUSelection(w)
 	case wf.LandedState == appv1.Stopping:
 		// Unschedulable pods during helm install. The operation
 		// stays an install (legacy does not rewrite Spec.OpType on
@@ -659,20 +664,21 @@ func installWaitLaunchWorkload() domain.CallWorkload {
 	}
 }
 
-// finishInstall is the non-middleware terminal branch: pods are
-// ready, so hand off to Initializing, which runs its own
-// WaitForLaunch before declaring the app Running.
-func finishInstall(w domain.World) domain.Result {
-	successMsg := fmt.Sprintf(constants.InstallOperationCompletedTpl, w.AM.Spec.Type, w.AM.Spec.AppName)
+func awaitGPUSelection(w domain.World) domain.Result {
+	return finishInstalled(w, appv1.Stopped, constants.GPUSelectionRequired, "Select GPU devices to start the application")
+}
+
+// finishInstalled records a successful install, including a release waiting for cards.
+func finishInstalled(w domain.World, state appv1.ApplicationManagerState, reason, message string) domain.Result {
 	now := metav1.NewTime(w.Now)
 	// See OnInstallingWorkloadFailed for the note on why Version is
 	// left empty at the handler layer.
 	opRecord := appv1.OpRecord{
 		OpID:      w.AM.Status.OpID,
 		OpType:    w.AM.Status.OpType,
-		Message:   successMsg,
+		Message:   message,
 		Source:    w.AM.Spec.Source,
-		Status:    appv1.Initializing,
+		Status:    state,
 		StateTime: &now,
 	}
 
@@ -681,19 +687,19 @@ func finishInstall(w domain.World) domain.Result {
 	// note in OnInstallingWorkloadFailed for the RV-conflict
 	// hazard when the order is swapped.
 	return domain.Result{
-		Next: appv1.Initializing,
+		Next: state,
 		Effects: []domain.Effect{
 			domain.AppendOpRecord{Record: opRecord},
 			domain.PatchAM{Status: appv1.ApplicationManagerStatus{
-				State:   appv1.Initializing,
-				Message: successMsg,
-				Reason:  installingReasonSucceeded,
+				State:   state,
+				Message: message,
+				Reason:  reason,
 				Payload: map[string]string{}, // clear phase; leaving Installing
 			}},
 			domain.EmitEvent{
 				Type:    "Normal",
-				Reason:  installingReasonSucceeded,
-				Message: successMsg,
+				Reason:  reason,
+				Message: message,
 			},
 		},
 	}

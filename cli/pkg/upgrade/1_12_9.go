@@ -36,6 +36,10 @@ func (u upgrader_1_12_9) PreUpgradeNode() []task.Interface {
 	return append(tasks, u.upgraderBase.PreUpgradeNode()...)
 }
 
+func (u upgrader_1_12_9) PrepareForUpgrade() []task.Interface {
+	return append(u.upgraderBase.PrepareForUpgrade(), applyGPUBindingCRDTask())
+}
+
 func (u upgrader_1_12_9) UpgradeSystemComponents() []task.Interface {
 	tasks := []task.Interface{terminus.GenericDevicePluginTask()}
 	tasks = append(tasks, upgradePrometheus()...)
