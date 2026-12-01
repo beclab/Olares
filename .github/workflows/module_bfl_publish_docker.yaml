@@ -33,4 +33,5 @@ jobs:
                   file: framework/bfl/Dockerfile.api
                   context: framework/bfl
                   platforms: linux/amd64,linux/arm64
-
+                  secrets: |
+                      github_token=${{ secrets.GO_PRIVATE_TOKEN }}
