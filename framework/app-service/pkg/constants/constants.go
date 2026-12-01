@@ -369,6 +369,7 @@ const (
 	// path uses this to land the app in `stopped` with
 	// AppUnschedulable as the user-facing reason.
 	ComputeAllocationFailed ResourceConditionType = "ComputeAllocationFailed"
+	GPUSelectionRequired                          = "GPUSelectionRequired"
 	// ComputeModeUnavailable is emitted by computeModeValidator when the
 	// app's selected GPU/compute mode has no runnable placement on the
 	// cluster (compute.AppInstallable returned false).

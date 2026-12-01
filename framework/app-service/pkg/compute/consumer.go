@@ -21,7 +21,8 @@ var (
 	ErrUnknownConsumer  = errors.New("the app declares no such GPU consumer")
 	// ErrConsumerUnplaceable is wrapped by every failure to find cards for a
 	// consumer; the message names the consumer and why.
-	ErrConsumerUnplaceable = errors.New("no available compute resource for GPU consumer")
+	ErrConsumerUnplaceable   = errors.New("no available compute resource for GPU consumer")
+	ErrCrossNodeGPUSelection = errors.New("GPU workloads require cards on different nodes")
 )
 
 // ConsumerRequirement is the requirement of one consumer in its chosen mode.
@@ -171,6 +172,14 @@ func consumersInstallable(ctx context.Context, c client.Client, appConfig *appcf
 	reqs, err := ConsumerRequirements(appConfig)
 	if err != nil {
 		return err
+	}
+	if appConfig.NeedsGPUSelectionAtInstall() {
+		// Read hardware and card sharing modes without loading live bindings.
+		nodes, err := loadSchedulableNodeResources(ctx, c)
+		if err != nil {
+			return err
+		}
+		return checkManualInstallCapacity(ctx, appConfig, reqs, nodes)
 	}
 	nodes, err := FetchNodeComputeAllocationsExcludingApp(ctx, c, appConfig.AppName, appConfig.OwnerName)
 	if err != nil {
@@ -519,16 +528,36 @@ func placeConsumersOn(appConfig *appcfg.ApplicationConfig, reqs []Requirement, m
 			}
 			return nil, nil, &consumerPlacementError{consumer: req.Consumer, reason: validation.Code}
 		}
-		attachBindings(nodes, rows)
-		for node, pods := range podsOnNode(req, rows) {
-			pressure = pressure.withAdded(node, AddedResources{
-				CPU:    req.RequiredCPU * pods,
-				Memory: req.RequiredMemory * pods,
-			})
-		}
+		pressure = accountConsumerPlacement(nodes, pressure, req, rows)
 		out = append(out, rows...)
 	}
 	return out, nil, nil
+}
+
+func accountConsumerPlacement(nodes []Node, pressure PressureSnapshot, req Requirement, rows []Allocation) PressureSnapshot {
+	attachBindings(nodes, rows)
+	for node, pods := range podsOnNode(req, rows) {
+		pressure = pressure.withAdded(node, AddedResources{
+			CPU:    req.RequiredCPU * pods,
+			Memory: req.RequiredMemory * pods,
+		})
+	}
+	return pressure
+}
+
+// Only commit automatic install bindings when the entire app fits one node.
+// Cross-node placements remain valid choices for a manual resume.
+func planAutomaticInstall(cfg *appcfg.ApplicationConfig, reqs []Requirement, nodes []Node, pressure PressureSnapshot) ([]Allocation, error) {
+	rows, _, err := placeConsumers(cfg, reqs, nil, nodes, pressure)
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		if row.NodeName != rows[0].NodeName {
+			return nil, ErrCrossNodeGPUSelection
+		}
+	}
+	return rows, nil
 }
 
 func allocateConsumersForInstall(ctx context.Context, c client.Client, appConfig *appcfg.ApplicationConfig) (*Allocation, error) {
@@ -546,7 +575,7 @@ func allocateConsumersForInstall(ctx context.Context, c client.Client, appConfig
 	var placed []Allocation
 	first, err := mutateAllocations(ctx, c, func(nodes []Node, allocations []Allocation) ([]Allocation, *Allocation, error) {
 		attachBindings(nodes, withoutAppAllocations(allocations, appConfig.AppName, appConfig.OwnerName))
-		rows, _, err := placeConsumers(appConfig, reqs, nil, nodes, pressure)
+		rows, err := planAutomaticInstall(appConfig, reqs, nodes, pressure)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -567,10 +596,58 @@ func allocateConsumersForInstall(ctx context.Context, c client.Client, appConfig
 	return first, nil
 }
 
-// applyConsumerBindings is ApplyBindingSelection for apps declaring workload
-// accelerators: consumers named in manual keep the user's pick, every other
-// consumer is placed automatically.
-func applyConsumerBindings(ctx context.Context, c client.Client, appConfig *appcfg.ApplicationConfig, manual map[string][]BindingSelection, dryRun bool) (*BindingApplyResult, error) {
+// A planner returns a prompt instead of rows when the entire binding cannot commit.
+type consumerBindingPlanner func(*appcfg.ApplicationConfig, []Requirement, map[string][]BindingSelection, []Node, PressureSnapshot) ([]Allocation, *BindingApplyResult, error)
+
+// Resume validates only explicit selections. Compute the first missing consumer's
+// choices after accounting for every supplied selection, even later names.
+func planConsumerResume(cfg *appcfg.ApplicationConfig, reqs []Requirement, manual map[string][]BindingSelection, nodes []Node, pressure PressureSnapshot) ([]Allocation, *BindingApplyResult, error) {
+	var pending *Requirement
+	var placed []Allocation
+	for _, req := range reqs {
+		if req.Mode == utils.CPUType {
+			continue
+		}
+		selections := manual[req.Consumer]
+		if len(selections) == 0 {
+			if pending == nil {
+				pending = &req
+			}
+			continue
+		}
+		rows, check := bindAllocations(cfg, req, selections, nodes, pressure)
+		if !check.OK {
+			check.Consumer = req.Consumer
+			prompt := unavailableBindingApplyResult(req, nodes, pressure, check)
+			prompt.Consumer = req.Consumer
+			return nil, prompt, nil
+		}
+		pressure = accountConsumerPlacement(nodes, pressure, req, rows)
+		placed = append(placed, rows...)
+	}
+	if pending != nil {
+		return nil, &BindingApplyResult{
+			Status: BindingApplyStatusRequired, Consumer: pending.Consumer,
+			Availability: listAvailableForLaunch(*pending, nodes, pressure),
+		}, nil
+	}
+	return placed, nil, nil
+}
+
+// Upgrades carry forward existing choices and place newly added consumers.
+func planConsumerUpgrade(cfg *appcfg.ApplicationConfig, reqs []Requirement, manual map[string][]BindingSelection, nodes []Node, pressure PressureSnapshot) ([]Allocation, *BindingApplyResult, error) {
+	rows, validation, err := placeConsumers(cfg, reqs, manual, nodes, pressure)
+	var placement *consumerPlacementError
+	if errors.As(err, &placement) {
+		return nil, &BindingApplyResult{Status: BindingApplyStatusUnavailable, Consumer: placement.consumer, Validation: invalidBinding("consumer-unplaceable:" + placement.consumer)}, nil
+	}
+	if validation != nil {
+		return nil, &BindingApplyResult{Status: BindingApplyStatusUnavailable, Consumer: validation.Consumer, Validation: validation}, nil
+	}
+	return rows, nil, err
+}
+
+func applyConsumerBindings(ctx context.Context, c client.Client, appConfig *appcfg.ApplicationConfig, manual map[string][]BindingSelection, dryRun bool, plan consumerBindingPlanner) (*BindingApplyResult, error) {
 	if err := RequireConsumerAwareHAMI(ctx, c); err != nil {
 		return nil, err
 	}
@@ -591,21 +668,13 @@ func applyConsumerBindings(ctx context.Context, c client.Client, appConfig *appc
 	var placed []Allocation
 	place := func(nodes []Node, allocations []Allocation) ([]Allocation, error) {
 		attachBindings(nodes, withoutAppAllocations(allocations, appConfig.AppName, appConfig.OwnerName))
-		rows, validation, err := placeConsumers(appConfig, reqs, manual, nodes, pressure)
+		rows, prompt, err := plan(appConfig, reqs, manual, nodes, pressure)
 		if err != nil {
-			var placement *consumerPlacementError
-			if errors.As(err, &placement) {
-				result.Status = BindingApplyStatusUnavailable
-				result.Validation = invalidBinding("consumer-unplaceable:" + placement.consumer)
-				result.Consumer = placement.consumer
-				return nil, errBindingUnavailable
-			}
 			return nil, err
 		}
-		if validation != nil {
-			result.Status = BindingApplyStatusUnavailable
-			result.Validation = validation
-			result.Consumer = validation.Consumer
+		if prompt != nil {
+			prompt.TargetApp, prompt.TargetOwner = appConfig.AppName, appConfig.OwnerName
+			result = prompt
 			return nil, errBindingUnavailable
 		}
 		placed = rows
@@ -663,13 +732,13 @@ func applyConsumerBindings(ctx context.Context, c client.Client, appConfig *appc
 // ApplyConsumerBindings applies a resume-time binding for an app declaring
 // workload accelerators.
 func ApplyConsumerBindings(ctx context.Context, c client.Client, appConfig *appcfg.ApplicationConfig, manual map[string][]BindingSelection) (*BindingApplyResult, error) {
-	return applyConsumerBindings(ctx, c, appConfig, manual, false)
+	return applyConsumerBindings(ctx, c, appConfig, manual, false, planConsumerResume)
 }
 
 // ValidateConsumerBindings is the write-free counterpart of
 // ApplyConsumerBindings.
 func ValidateConsumerBindings(ctx context.Context, c client.Client, appConfig *appcfg.ApplicationConfig, manual map[string][]BindingSelection) (*BindingApplyResult, error) {
-	return applyConsumerBindings(ctx, c, appConfig, manual, true)
+	return applyConsumerBindings(ctx, c, appConfig, manual, true, planConsumerResume)
 }
 
 // ConsumerAvailability lists the placement options of one consumer, counting
@@ -811,7 +880,7 @@ func PrepareConsumerUpgrade(ctx context.Context, c client.Client, prev, next *ap
 	if len(manual) == len(gpuReqs) && len(rows) == countSelections(manual) {
 		return nil
 	}
-	result, err := ApplyConsumerBindings(ctx, c, next, manual)
+	result, err := applyConsumerBindings(ctx, c, next, manual, false, planConsumerUpgrade)
 	if err != nil {
 		return err
 	}

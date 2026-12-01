@@ -10,6 +10,7 @@ import (
 	"github.com/beclab/Olares/cli/pkg/common"
 	"github.com/beclab/Olares/cli/pkg/core/connector"
 	"github.com/beclab/Olares/cli/pkg/core/logger"
+	"github.com/beclab/Olares/cli/pkg/core/task"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	apixclientset "k8s.io/apiextensions-apiserver/pkg/client/clientset/clientset"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -33,6 +34,15 @@ type applyGPUBindingCRD struct {
 }
 
 const gpuBindingCRDRelPath = "wizard/config/gpu/hami/crds/gpu.bytetrade.io_gpubindings.yaml"
+
+func applyGPUBindingCRDTask() *task.LocalTask {
+	return &task.LocalTask{
+		Name:   "ApplyGPUBindingCRD",
+		Action: new(applyGPUBindingCRD),
+		Retry:  3,
+		Delay:  5 * time.Second,
+	}
+}
 
 func (a *applyGPUBindingCRD) Execute(runtime connector.Runtime) error {
 	crdPath := filepath.Join(runtime.GetInstallerDir(), gpuBindingCRDRelPath)

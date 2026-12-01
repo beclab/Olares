@@ -233,6 +233,7 @@ func registerEdges(t *TransitionTable) {
 		{appsv1.Installing, appsv1.InstallFailed},
 		{appsv1.Installing, appsv1.InstallingCanceling},
 		{appsv1.Installing, appsv1.Stopping},
+		{appsv1.Installing, appsv1.Stopped}, // installed at zero replicas, awaiting GPU selection
 		{appsv1.Installing, appsv1.Running}, // middleware fast-path
 
 		// Initializing

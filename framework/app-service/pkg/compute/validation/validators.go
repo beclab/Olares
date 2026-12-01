@@ -574,6 +574,9 @@ func (computeAllocationValidator) AppliesTo(op Op) bool {
 
 func (computeAllocationValidator) Validate(ctx context.Context, in Input) (Decision, error) {
 	if _, err := computeAllocationProvider(ctx, in.Client, in.AppConfig); err != nil {
+		if errors.Is(err, compute.ErrCrossNodeGPUSelection) {
+			return Decision{Resource: constants.Compute, Reason: constants.GPUSelectionRequired, Message: err.Error()}, nil
+		}
 		// Surface the raw scheduler error through Decision.Message so
 		// the install-time call site can synthesize an error from it
 		// (it preserves the legacy

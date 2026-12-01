@@ -215,18 +215,8 @@ func (h *Handler) resumeBinding(ctx context.Context, appCfg *appcfg.ApplicationC
 	if len(request.ComputeBinding) > 0 {
 		return nil, fmt.Errorf("send either computeBinding or computeBindings, not both")
 	}
-	var result *compute.BindingApplyResult
-	var err error
 	if dryRun {
-		result, err = compute.ValidateConsumerBindings(ctx, h.ctrlClient, appCfg, request.ComputeBindings)
-	} else {
-		result, err = compute.ApplyConsumerBindings(ctx, h.ctrlClient, appCfg, request.ComputeBindings)
+		return compute.ValidateConsumerBindings(ctx, h.ctrlClient, appCfg, request.ComputeBindings)
 	}
-	if err != nil || result.Status != compute.BindingApplyStatusUnavailable || result.Consumer == "" {
-		return result, err
-	}
-	if result.Availability, err = compute.ConsumerAvailability(ctx, h.ctrlClient, appCfg, result.Consumer); err != nil {
-		return nil, err
-	}
-	return result, nil
+	return compute.ApplyConsumerBindings(ctx, h.ctrlClient, appCfg, request.ComputeBindings)
 }
