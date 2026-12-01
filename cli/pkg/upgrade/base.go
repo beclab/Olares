@@ -142,6 +142,7 @@ func (u upgraderBase) UpgradeSystemComponents() []task.Interface {
 	// so put this at last to make the whole pipeline
 	// reentrant
 	tasks := []task.Interface{
+		terminus.GenericDevicePluginTask(),
 		&task.LocalTask{
 			Name:   "UpgradeGPUPlugin",
 			Action: new(gpu.InstallPlugin),
