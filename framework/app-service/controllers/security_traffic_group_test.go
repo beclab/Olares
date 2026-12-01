@@ -2,6 +2,7 @@ package controllers
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"reflect"
 	"testing"
@@ -16,6 +17,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/client-go/kubernetes"
 	kubefake "k8s.io/client-go/kubernetes/fake"
@@ -351,6 +353,7 @@ func TestTrafficGroupAppliesNoEgressBeforeReadinessAndKeepsExistingIsolation(t *
 			WithInterceptorFuncs(interceptor.Funcs{Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
 				if _, isNetworkPolicy := obj.(*netv1.NetworkPolicy); isNetworkPolicy {
 					writes = append(writes, obj.GetName())
+					obj.SetUID(types.UID(obj.GetName() + "-uid"))
 				}
 				return c.Create(ctx, obj, opts...)
 			}}).Build()}
@@ -372,6 +375,9 @@ func TestTrafficGroupAppliesNoEgressBeforeReadinessAndKeepsExistingIsolation(t *
 	if len(writes) <= 1 || writes[len(writes)-1] != baseline.Name {
 		t.Fatalf("the default deny must follow dependency and ingress policies: %v", writes)
 	}
+	t.Run("legacy cutover and rollback", func(t *testing.T) {
+		verifyTrafficGroupLegacyRetirement(t, ctx, r, namespace, record)
+	})
 	if err := r.Delete(ctx, record); err != nil {
 		t.Fatal(err)
 	}
@@ -383,6 +389,130 @@ func TestTrafficGroupAppliesNoEgressBeforeReadinessAndKeepsExistingIsolation(t *
 	if err := r.Get(ctx, client.ObjectKeyFromObject(&baseline), &live); err != nil ||
 		!reflect.DeepEqual(live.Spec.PolicyTypes, baseline.Spec.PolicyTypes) {
 		t.Fatalf("existing egress isolation was removed during an outage: %v, %v", err, live.Spec.PolicyTypes)
+	}
+}
+
+func verifyTrafficGroupLegacyRetirement(t *testing.T, ctx context.Context, r *SecurityReconciler, ns *corev1.Namespace, record *corev1.ConfigMap) {
+	t.Helper()
+	reconcile := func() error { return r.reconcileNetworkPolicy(ctx, ns, false) }
+	if err := reconcile(); err != nil {
+		t.Fatal(err)
+	}
+	get := func(name string) netv1.NetworkPolicy {
+		t.Helper()
+		var policy netv1.NetworkPolicy
+		if err := r.Get(ctx, client.ObjectKey{Namespace: ns.Name, Name: name}, &policy); err != nil {
+			t.Fatal(err)
+		}
+		return policy
+	}
+	legacy := get("os-system-np")
+	files := get("files-np")
+	native := &netv1.NetworkPolicy{
+		ObjectMeta: metav1.ObjectMeta{
+			Namespace: ns.Name, Name: "auth-backend-http-mesh",
+			Labels: map[string]string{security.RouteControlManagedByLabel: "Helm", security.RouteControlComponentLabel: "auth-backend-http-mesh"},
+		},
+	}
+	if err := r.Create(ctx, native); err != nil {
+		t.Fatal(err)
+	}
+
+	type revision struct {
+		UID             types.UID `json:"uid"`
+		ResourceVersion string    `json:"resourceVersion"`
+	}
+	original := record.Data[ns.Name]
+	readiness := original
+	legacyRevisions := map[string]revision{legacy.Name: {legacy.UID, legacy.ResourceVersion}}
+	replacements := map[string]revision{}
+	for _, expected := range security.BuildTrafficGroupIsolationBundle(ns.Name) {
+		replacement := get(expected.Name)
+		replacements[replacement.Name] = revision{replacement.UID, replacement.ResourceVersion}
+	}
+	replacements[native.Name] = revision{native.UID, native.ResourceVersion}
+	updateRecord := func() {
+		t.Helper()
+		var plan map[string]any
+		if err := json.Unmarshal([]byte(readiness), &plan); err != nil {
+			t.Fatal(err)
+		}
+		plan["trafficGroupCutover"] = map[string]any{"legacyPolicies": legacyRevisions, "replacementPolicies": replacements}
+		data, err := json.Marshal(plan)
+		if err != nil {
+			t.Fatal(err)
+		}
+		record.Data[ns.Name] = string(data)
+		if err := r.Update(ctx, record); err != nil {
+			t.Fatal(err)
+		}
+	}
+	legacyRevisions[native.Name] = revision{native.UID, native.ResourceVersion}
+	updateRecord()
+	if err := reconcile(); !errors.Is(err, errTrafficGroupCutover) || get(legacy.Name).UID != legacy.UID {
+		t.Fatalf("a chart-owned policy must block the cutover: %v", err)
+	}
+	delete(legacyRevisions, native.Name)
+	baseline := security.NPGroupDefaultDeny(ns.Name)
+	baselineRevision := replacements[baseline.Name]
+	replacements[baseline.Name] = revision{baselineRevision.UID, "stale"}
+	updateRecord()
+	if err := reconcile(); !errors.Is(err, errTrafficGroupCutover) || get(legacy.Name).UID != legacy.UID {
+		t.Fatalf("stale replacement evidence must preserve legacy ingress: %v", err)
+	}
+	replacements[baseline.Name] = baselineRevision
+	legacyRevisions[legacy.Name] = revision{legacy.UID, "stale"}
+	updateRecord()
+	if err := reconcile(); !errors.Is(err, errTrafficGroupCutover) || get(legacy.Name).UID != legacy.UID {
+		t.Fatalf("a different legacy revision must survive: %v", err)
+	}
+	legacyRevisions[legacy.Name] = revision{legacy.UID, legacy.ResourceVersion}
+	readiness = `{"namespaceUID":"namespace-uid","pods":{"native":"stale-pod-uid"},"nativePods":["native"]}`
+	updateRecord()
+	if err := reconcile(); !errors.Is(err, errTrafficGroupCutover) || get(legacy.Name).UID != legacy.UID {
+		t.Fatalf("outdated workload evidence must preserve legacy ingress: %v", err)
+	}
+	readiness = original
+	updateRecord()
+	assertRetirement := func() {
+		t.Helper()
+		if err := reconcile(); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.Get(ctx, client.ObjectKeyFromObject(&legacy), &netv1.NetworkPolicy{}); !apierrors.IsNotFound(err) {
+			t.Fatalf("the old writer must stop recreating the retired policy: %v", err)
+		}
+		if get(native.Name).ResourceVersion != native.ResourceVersion {
+			t.Fatal("cutover changed a Helm-owned policy")
+		}
+	}
+	assertRetirement()
+	if get(files.Name).ResourceVersion != files.ResourceVersion {
+		t.Fatal("partial cutover changed a policy outside the legacy set")
+	}
+	for _, name := range []string{"files-np", "system-provider-np", "system-middleware-np", "opentelemetry-collector-np"} {
+		policy := get(name)
+		legacyRevisions[name] = revision{policy.UID, policy.ResourceVersion}
+	}
+	updateRecord()
+	for range 2 {
+		assertRetirement()
+		for name := range legacyRevisions {
+			key := client.ObjectKey{Namespace: ns.Name, Name: name}
+			if err := r.Get(ctx, key, &netv1.NetworkPolicy{}); !apierrors.IsNotFound(err) {
+				t.Fatalf("legacy policy %s survived full retirement: %v", name, err)
+			}
+		}
+	}
+	record.Data[ns.Name] = original
+	if err := r.Update(ctx, record); err != nil {
+		t.Fatal(err)
+	}
+	if err := reconcile(); err != nil {
+		t.Fatal(err)
+	}
+	if got := get(legacy.Name); !reflect.DeepEqual(got.Spec, legacy.Spec) || get(baseline.Name).ResourceVersion != baselineRevision.ResourceVersion {
+		t.Fatal("rollback must restore legacy ingress and preserve the replacement")
 	}
 }
 

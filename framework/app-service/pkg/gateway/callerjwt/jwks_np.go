@@ -6,6 +6,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
+	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -38,13 +39,13 @@ func (r *IssuerReconciler) reconcileJWKSIngressNP(ctx context.Context) error {
 			JWKSServiceNamespace, JWKSIngressNPName, err)
 		return fmt.Errorf("get JWKS ingress NetworkPolicy: %w", err)
 	default:
+		if current.Labels[managedByLabel] != managedByValue || current.Labels[managedByComponentLabel] != JWKSIngressNPComponentValue {
+			return fmt.Errorf("unexpected owner of NetworkPolicy %s", key)
+		}
+		if apiequality.Semantic.DeepEqual(current.Spec, desired.Spec) {
+			return nil
+		}
 		current.Spec = desired.Spec
-		if current.Labels == nil {
-			current.Labels = map[string]string{}
-		}
-		for k, v := range desired.Labels {
-			current.Labels[k] = v
-		}
 		if err := r.Client.Update(ctx, current); err != nil {
 			klog.Errorf("callerjwt: update JWKS ingress NetworkPolicy %s/%s failed: %v",
 				JWKSServiceNamespace, JWKSIngressNPName, err)

@@ -49,6 +49,7 @@ const (
 )
 
 var errTrafficGroupPending = errors.New("traffic-group egress isolation is awaiting readiness")
+var errTrafficGroupCutover = errors.New("traffic-group legacy policy cutover")
 
 // SecurityReconciler represents a reconciler for managing security
 type SecurityReconciler struct {
@@ -225,6 +226,11 @@ func (r *SecurityReconciler) Reconcile(rootCtx context.Context, req ctrl.Request
 	if reader == nil {
 		reader = r.Client
 	}
+	if namespace.DeletionTimestamp.IsZero() {
+		if err := retirePlatformPolicies(ctx, r.Client, reader, namespace.Name); err != nil {
+			return ctrl.Result{}, err
+		}
+	}
 	converged, err := mesh.ReconcileHTTPMeshNetworkPolicy(ctx, r.Client, reader, namespace)
 	if err != nil {
 		return ctrl.Result{}, err
@@ -237,6 +243,14 @@ func (r *SecurityReconciler) Reconcile(rootCtx context.Context, req ctrl.Request
 		return ctrl.Result{}, err
 	}
 	if err := r.reconcileNetworkPolicy(ctx, namespace, appServiceScoped); err != nil {
+		if errors.Is(err, errTrafficGroupCutover) {
+			// Keep dependency policies up to date even if new observations
+			// are needed before the old policies can be retired.
+			dependencyErr := r.reconcileTrafficGroupNetworkPolicies(ctx, namespace, appServiceScoped)
+			if dependencyErr != nil && !errors.Is(dependencyErr, errTrafficGroupPending) {
+				err = errors.Join(err, dependencyErr)
+			}
+		}
 		if apierrors.IsConflict(err) {
 			logger.Info("Conflict while update namespace network policy.")
 			return ctrl.Result{Requeue: true}, nil
@@ -521,11 +535,11 @@ func (r *SecurityReconciler) createOrUpdateNetworkPolicy(ctx context.Context,
 		return err
 	}
 
-	retainEgress := slices.ContainsFunc(nps.Items, func(np netv1.NetworkPolicy) bool {
-		return (np.Name == security.HTTPMeshNetworkPolicyName || np.Name == mesh.AppServiceHTTPPolicyName) &&
-			np.Annotations[mesh.HTTPMeshNamespaceUIDAnnotation] != "" &&
-			np.Labels[security.RouteControlManagedByLabel] == security.RouteControlManagedByValue
-	})
+	if namespaceNetworkPolicies != nil {
+		if err := r.pruneNetworkPolicies(ctx, nps.Items, *namespaceNetworkPolicies); err != nil {
+			return err
+		}
+	}
 	found := false
 	for _, np := range nps.Items {
 		if np.Name == key.Name && np.Namespace == key.Namespace {
@@ -540,19 +554,6 @@ func (r *SecurityReconciler) createOrUpdateNetworkPolicy(ctx context.Context,
 				}
 			}
 			found = true
-		} else {
-			if namespaceNetworkPolicies != nil && !namespaceNetworkPolicies.Contains(&np) {
-				// Separate reconcilers own these policies and their lifecycle.
-				if ((np.Name == security.HTTPMeshNetworkPolicyName || np.Name == mesh.AppServiceHTTPPolicyName) && np.Annotations[mesh.HTTPMeshNamespaceUIDAnnotation] != "") ||
-					(retainEgress && len(np.Spec.Ingress) == 0 && security.NetworkPolicyIsolatesEgress(&np)) ||
-					security.IsAppServiceManagedExternalNP(&np) ||
-					(uniauth.TrafficGroupNPDesired() && security.IsTrafficGroupManagedNP(&np)) {
-					continue
-				}
-				if err := r.Delete(ctx, &np); err != nil {
-					return err
-				}
-			}
 		}
 	}
 
@@ -567,6 +568,28 @@ func (r *SecurityReconciler) createOrUpdateNetworkPolicy(ctx context.Context,
 		}
 	}
 
+	return nil
+}
+
+func (r *SecurityReconciler) pruneNetworkPolicies(ctx context.Context, policies []netv1.NetworkPolicy, desired security.NetworkPolicies) error {
+	retainEgress := slices.ContainsFunc(policies, func(np netv1.NetworkPolicy) bool {
+		return (np.Name == security.HTTPMeshNetworkPolicyName || np.Name == mesh.AppServiceHTTPPolicyName) &&
+			np.Annotations[mesh.HTTPMeshNamespaceUIDAnnotation] != "" &&
+			np.Labels[security.RouteControlManagedByLabel] == security.RouteControlManagedByValue
+	})
+	for _, np := range policies {
+		// Separate reconcilers own these policies and their lifecycle.
+		if desired.Contains(&np) || isPlatformUpgradePolicy(&np) ||
+			((np.Name == security.HTTPMeshNetworkPolicyName || np.Name == mesh.AppServiceHTTPPolicyName) && np.Annotations[mesh.HTTPMeshNamespaceUIDAnnotation] != "") ||
+			(retainEgress && len(np.Spec.Ingress) == 0 && security.NetworkPolicyIsolatesEgress(&np)) ||
+			security.IsAppServiceManagedExternalNP(&np) ||
+			(uniauth.TrafficGroupNPDesired() && security.IsTrafficGroupManagedNP(&np)) {
+			continue
+		}
+		if err := r.Delete(ctx, &np); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -869,28 +892,35 @@ func (r *SecurityReconciler) reconcileNetworkPolicy(ctx context.Context, ns *cor
 			}
 		}
 
-		if err := r.createOrUpdateNetworkPolicy(
-			ctx,
-			networkPolicy.Main(),
-			npFix,
-			&networkPolicy,
-		); err != nil {
-			return err
+		reader := r.ReadinessReader
+		if reader == nil {
+			reader = r.Client
 		}
-
-		for _, np := range networkPolicy.Additional() {
-			var additionalNPFix func(np *netv1.NetworkPolicy)
-			if np.Name == security.SharedEntranceNetworkPolicyName {
-				additionalNPFix = func(np *netv1.NetworkPolicy) {
+		retirement, err := mesh.RetireTrafficGroupLegacyPolicies(ctx, r.Client, reader, ns, networkPolicy, appServiceScoped)
+		if err != nil {
+			return fmt.Errorf("%w: %w", errTrafficGroupCutover, err)
+		}
+		protectedPolicies := append(slices.Clone(networkPolicy), retirement.Replacements...)
+		if retirement.Retired.Len() == len(networkPolicy) {
+			var policies netv1.NetworkPolicyList
+			if err := reader.List(ctx, &policies, client.InNamespace(ns.Name)); err != nil {
+				return err
+			}
+			return r.pruneNetworkPolicies(ctx, policies.Items, protectedPolicies)
+		}
+		for i, np := range networkPolicy {
+			if retirement.Retired.Has(np.Name) {
+				continue
+			}
+			var fix func(np *netv1.NetworkPolicy)
+			if i == 0 {
+				fix = npFix
+			} else if np.Name == security.SharedEntranceNetworkPolicyName {
+				fix = func(np *netv1.NetworkPolicy) {
 					security.AppendNodeTunnelIngressRule(np, security.NodeTunnelRule())
 				}
 			}
-			if err := r.createOrUpdateNetworkPolicy(
-				ctx,
-				np,
-				additionalNPFix,
-				&networkPolicy,
-			); err != nil {
+			if err := r.createOrUpdateNetworkPolicy(ctx, np, fix, &protectedPolicies); err != nil {
 				return err
 			}
 		}

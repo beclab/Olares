@@ -106,7 +106,7 @@ func TestGatewayInClusterIngressNPReconciler_reconcile(t *testing.T) {
 	for _, ns := range []string{"os-mesh", "os-gateway"} {
 		meshNP := &networkingv1.NetworkPolicy{}
 		if err := c.Get(context.Background(), types.NamespacedName{
-			Namespace: ns, Name: "app-gateway-mesh-np",
+			Namespace: ns, Name: "olares-platform-linkerd-ingress",
 		}, meshNP); err != nil {
 			t.Fatalf("mesh NP %s/app-gateway-mesh-np: %v", ns, err)
 		}

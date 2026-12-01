@@ -39,6 +39,7 @@ type egressReadiness struct {
 	NativePods           []string                            `json:"nativePods"`
 	Authorizations       []egressAuthorization               `json:"authorizations"`
 	Dependencies         []string                            `json:"dependencies"`
+	TrafficGroupCutover  *trafficGroupCutover                `json:"trafficGroupCutover,omitempty"`
 }
 
 type legacyHTTPPolicyRevision struct {

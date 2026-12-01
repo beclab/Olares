@@ -5,7 +5,7 @@ metadata:
     app.kubernetes.io/component: linkerd-mesh
     app.kubernetes.io/managed-by: app-service
     app.kubernetes.io/name: app-gateway
-  name: app-gateway-mesh-np
+  name: olares-platform-linkerd-ingress
   namespace: os-mesh
 spec:
   ingress:

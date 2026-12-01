@@ -261,7 +261,16 @@ func (r *meshOwnershipRenderer) managedMeshResource(key meshResourceKey) bool {
 		return key.group == "gateway.envoyproxy.io" && key.namespace == "os-gateway" &&
 			(key.name == "app-gateway-l4-entry-mtls" || key.name == "app-gateway-l4-authz-mtls")
 	case "NetworkPolicy":
-		return key.group == "networking.k8s.io" && key.namespace == "os-gateway" && key.name == "app-gateway-caller-jwt-jwks-egress"
+		if key.group != "networking.k8s.io" {
+			return false
+		}
+		switch key.name {
+		case "olares-platform-gateway-jwks-egress", "app-gateway-caller-jwt-jwks-egress":
+			return key.namespace == "os-gateway"
+		case "olares-platform-linkerd-ingress":
+			return key.namespace == "os-gateway" || key.namespace == "os-mesh"
+		}
+		return false
 	case "ValidatingWebhookConfiguration":
 		return key.group == "admissionregistration.k8s.io" && key.name == "olares-app-access-catalog"
 	case "ServiceAccount":

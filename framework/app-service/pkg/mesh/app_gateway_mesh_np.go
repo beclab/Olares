@@ -2,8 +2,10 @@ package mesh
 
 import (
 	"context"
+	"fmt"
 
 	networkingv1 "k8s.io/api/networking/v1"
+	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/klog/v2"
@@ -57,6 +59,21 @@ func ensureNetworkPolicy(ctx context.Context, c client.Client, desired *networki
 	case err != nil:
 		klog.Errorf("mesh-xport: get NP %s/%s failed: %v", desired.Namespace, desired.Name, err)
 		return err
+	}
+	// The chart can create the policy before this reconciler starts.
+	if current.Labels[security.RouteControlManagedByLabel] == "Helm" &&
+		current.Annotations["meta.helm.sh/release-name"] != "" &&
+		current.Labels[security.RouteControlComponentLabel] == security.AppGatewayMeshComponentValue {
+		if !apiequality.Semantic.DeepEqual(current.Spec, desired.Spec) {
+			return fmt.Errorf("Helm-owned mesh NetworkPolicy %s has a different spec", key)
+		}
+		return nil
+	}
+	if !security.IsAppGatewayMeshManagedNP(current) {
+		return fmt.Errorf("unexpected owner of mesh NetworkPolicy %s", key)
+	}
+	if apiequality.Semantic.DeepEqual(current.Spec, desired.Spec) && current.Labels["app.kubernetes.io/name"] == desired.Labels["app.kubernetes.io/name"] {
+		return nil
 	}
 	current.Spec = desired.Spec
 	if current.Labels == nil {

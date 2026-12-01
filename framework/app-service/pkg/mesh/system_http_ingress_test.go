@@ -55,7 +55,7 @@ func TestAppServiceHTTPIngressCutover(t *testing.T) {
 				Spec:       netv1.NetworkPolicySpec{Ingress: []netv1.NetworkPolicyIngressRule{{}}},
 			}
 			jwks := &netv1.NetworkPolicy{
-				ObjectMeta: metav1.ObjectMeta{Name: "allow-app-gateway-caller-jwt-jwks", Namespace: ns.Name,
+				ObjectMeta: metav1.ObjectMeta{Name: "olares-platform-gateway-jwks-ingress", Namespace: ns.Name,
 					Labels: map[string]string{security.RouteControlManagedByLabel: security.RouteControlManagedByValue,
 						security.RouteControlComponentLabel: security.CallerJWTComponentValue}},
 				Spec: netv1.NetworkPolicySpec{Ingress: []netv1.NetworkPolicyIngressRule{{

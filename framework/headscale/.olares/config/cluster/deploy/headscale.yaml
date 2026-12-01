@@ -345,7 +345,7 @@ data:
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: headscale-ingress
+  name: olares-platform-headscale-ingress
   namespace: os-network
   annotations:
     helm.sh/hook: pre-install,pre-upgrade
@@ -416,7 +416,7 @@ spec:
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: headscale-postgres-ingress
+  name: olares-platform-headscale-postgres-ingress
   namespace: os-platform
   annotations:
     helm.sh/hook: pre-install,pre-upgrade
@@ -448,7 +448,7 @@ spec:
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: headscale-nats-ingress
+  name: olares-platform-headscale-nats-ingress
   namespace: os-platform
   annotations:
     helm.sh/hook: pre-install,pre-upgrade
@@ -481,7 +481,7 @@ spec:
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: headscale-lldap-ingress
+  name: olares-platform-headscale-lldap-ingress
   namespace: os-platform
   annotations:
     helm.sh/hook: pre-install,pre-upgrade

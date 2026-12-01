@@ -10,6 +10,7 @@ import (
 	"github.com/beclab/Olares/framework/app-service/pkg/utils"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
+	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -25,7 +26,7 @@ const (
 	// InClusterCallerIngressNPName admits in-cluster user namespaces to the
 	// app-gateway data plane. Lite line: always reconciled when the Gateway
 	// exists; Full caller opt-in gating is a separate future WI.
-	InClusterCallerIngressNPName = "app-gateway-incluster-caller-ingress-np"
+	InClusterCallerIngressNPName = "olares-platform-gateway-caller-ingress"
 	RouteControlComponentLabel   = "app.kubernetes.io/component"
 	RouteControlComponentValue   = "route-control"
 	NamespaceOwnerLabel          = "bytetrade.io/ns-owner"
@@ -76,12 +77,13 @@ func EnsureInClusterCallerIngressNP(ctx context.Context, c client.Client) error 
 	case err != nil:
 		return err
 	}
-	current.Spec = desired.Spec
-	if current.Labels == nil {
-		current.Labels = map[string]string{}
+	if current.Labels[ManagedByLabel] != ManagedByValue || current.Labels[RouteControlComponentLabel] != RouteControlComponentValue {
+		return fmt.Errorf("unexpected owner of NetworkPolicy %s", key)
 	}
-	current.Labels[ManagedByLabel] = ManagedByValue
-	current.Labels[RouteControlComponentLabel] = RouteControlComponentValue
+	if apiequality.Semantic.DeepEqual(current.Spec, desired.Spec) {
+		return nil
+	}
+	current.Spec = desired.Spec
 	return c.Update(ctx, current)
 }
 

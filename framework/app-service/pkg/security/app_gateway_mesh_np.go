@@ -12,7 +12,7 @@ const (
 	// AppGatewayMeshNPName admits mesh peers to Linkerd CP (os-mesh) and
 	// admits os-mesh into os-gateway. Chart twin:
 	// framework/app-gateway/.olares/config/cluster/deploy/app-gateway-mesh-np-*.yaml
-	AppGatewayMeshNPName = "app-gateway-mesh-np"
+	AppGatewayMeshNPName = "olares-platform-linkerd-ingress"
 
 	// MeshControlPlaneNamespace is where Linkerd identity/destination run.
 	MeshControlPlaneNamespace = "os-mesh"
