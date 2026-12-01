@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -869,10 +868,7 @@ func (h *Handler) oamValues(req *restful.Request, resp *restful.Response) {
 	// declare spec.resources[] for multiple modes still validate fine because
 	// the matrix is consumed by app-service post-install, not by helm render.
 
-	values["GPU"] = map[string]interface{}{
-		"Type": gpuType,
-		"Cuda": os.Getenv("OLARES_SYSTEM_CUDA_VERSION"),
-	}
+	values["GPU"] = appinstaller.GPUValues(gpuType, nil)
 	values["user"] = map[string]interface{}{
 		"zone": "user-zone",
 	}

@@ -56,10 +56,7 @@ func BuildBaseHelmValues(ctx context.Context, kubeConfig *rest.Config, appConfig
 	}
 	values["admin"] = admin
 
-	values["GPU"] = map[string]interface{}{
-		"Type": appConfig.SelectedGpuType,
-		"Cuda": os.Getenv("OLARES_SYSTEM_CUDA_VERSION"),
-	}
+	values["GPU"] = GPUValues(appConfig.SelectedGpuType, appConfig.SelectedGpuTypes)
 	values["gpu"] = appConfig.SelectedGpuType
 
 	terminus, err := utils.GetTerminusVersion(ctx, kubeConfig)
@@ -194,6 +191,24 @@ func BuildBaseHelmValues(ctx context.Context, kubeConfig *rest.Config, appConfig
 // Install and upgrade allocate before rendering, so the value is final
 // there. The image-download dry-run renders before allocation and sees 0
 // for any port the manifest did not pin.
+// GPUValues is the chart's .Values.GPU. Types holds the mode chosen for each
+// workload GPU consumer, keyed by workload name, so a chart declaring
+// workloadOptions accelerators can pick per-mode images and flags at render
+// time; Type stays the single app-wide mode legacy charts read. Types is
+// always a map so `.Values.GPU.Types.<workload>` renders empty instead of
+// failing when nothing was chosen.
+func GPUValues(selected string, perConsumer map[string]string) map[string]interface{} {
+	types := make(map[string]interface{}, len(perConsumer))
+	for consumer, mode := range perConsumer {
+		types[consumer] = mode
+	}
+	return map[string]interface{}{
+		"Type":  selected,
+		"Types": types,
+		"Cuda":  os.Getenv("OLARES_SYSTEM_CUDA_VERSION"),
+	}
+}
+
 func buildExposePortsValues(ports []appcfg.ServicePort) map[string]interface{} {
 	out := make(map[string]interface{}, len(ports))
 	for _, p := range ports {
