@@ -3,6 +3,7 @@ package mesh
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -152,6 +153,10 @@ func CheckHTTPMeshInterception(pod *corev1.Pod) error {
 // HasHTTPMeshInit checks the interception configuration of a live Pod.
 // Init configuration is applied at Pod creation.
 func HasHTTPMeshInit(pod *corev1.Pod) bool {
+	return hasHTTPMeshInit(pod)
+}
+
+func hasHTTPMeshInit(pod *corev1.Pod, nativeInboundPorts ...string) bool {
 	for _, container := range pod.Spec.InitContainers {
 		if container.Name != "linkerd-init" {
 			continue
@@ -168,7 +173,11 @@ func HasHTTPMeshInit(pod *corev1.Pod) bool {
 				ports = container.Args[i+1]
 			}
 			for _, port := range strings.Split(ports, ",") {
-				switch strings.TrimSpace(port) {
+				port = strings.TrimSpace(port)
+				if flag == "--inbound-ports-to-ignore" && slices.Contains(nativeInboundPorts, port) {
+					continue
+				}
+				switch port {
 				case "":
 				case "3389", "4190", "4191":
 					if flag != "--inbound-ports-to-ignore" {

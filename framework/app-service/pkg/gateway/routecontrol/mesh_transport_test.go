@@ -32,10 +32,11 @@ func TestConvergedNamespaceRetiresOnlyCoveredRouteIngress(t *testing.T) {
 	ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "app-alice", UID: "namespace-uid",
 		Labels: map[string]string{mesh.HTTPMeshConvergenceLabel: "required"}}}
 	unified := security.HTTPMeshNetworkPolicy(ns.Name)
+	unified.UID = "replacement-uid"
 	unified.Annotations = map[string]string{mesh.HTTPMeshNamespaceUIDAnnotation: string(ns.UID)}
 	record := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{
 		Name: mesh.EgressReadinessConfig.Name, Namespace: mesh.EgressReadinessConfig.Namespace},
-		Data: map[string]string{ns.Name: `{"namespaceUID":"namespace-uid","httpMeshConvergence":true}`}}
+		Data: map[string]string{ns.Name: `{"namespaceUID":"namespace-uid","httpMeshConvergence":true,"replacementPolicyUID":"replacement-uid"}`}}
 	route := client.ObjectKey{Namespace: ns.Name, Name: "route"}
 	labels := transportLabels(route)
 	source := meshTransportPeer{namespace: "os-gateway", selector: map[string]string{"app": "envoy"}}

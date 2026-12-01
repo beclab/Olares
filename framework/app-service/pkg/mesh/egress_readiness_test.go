@@ -246,28 +246,96 @@ func verifyHTTPMeshCutover(t *testing.T, c client.Client, ns *corev1.Namespace, 
 	t.Helper()
 	ctx := t.Context()
 	key := client.ObjectKey{Namespace: ns.Name, Name: security.HTTPMeshNetworkPolicyName}
-	for pass := range 3 {
-		handled, err := ReconcileHTTPMeshNetworkPolicy(ctx, c, c, ns)
-		if foreign {
-			if handled || err == nil || !apierrors.IsNotFound(c.Get(ctx, key, &netv1.NetworkPolicy{})) ||
-				c.Get(ctx, client.ObjectKeyFromObject(legacy), &netv1.NetworkPolicy{}) != nil {
-				t.Fatalf("foreign policy was not preserved before failed cutover: %v", err)
-			}
-			return
+	handled, err := ReconcileHTTPMeshNetworkPolicy(ctx, c, c, ns)
+	if foreign {
+		if handled || err == nil || !apierrors.IsNotFound(c.Get(ctx, key, &netv1.NetworkPolicy{})) ||
+			c.Get(ctx, client.ObjectKeyFromObject(legacy), &netv1.NetworkPolicy{}) != nil {
+			t.Fatalf("foreign policy was not preserved before failed cutover: %v", err)
 		}
-		if !handled || err != nil {
-			t.Fatalf("reconcile convergence = %v, %v", handled, err)
-		}
-		if active, err := HTTPMeshTransportConverged(ctx, c, ns.Name); !active || err != nil {
-			t.Fatalf("expected valid transport replacement: %v, %v", active, err)
-		}
-		err = c.Get(ctx, client.ObjectKeyFromObject(legacy), &netv1.NetworkPolicy{})
-		if pass == 0 && err != nil {
-			t.Fatalf("legacy policy must remain during replacement creation: %v", err)
-		}
-		if pass > 0 && !apierrors.IsNotFound(err) {
-			t.Fatalf("reviewed legacy policy still present: %v", err)
-		}
+		return
+	}
+	if !handled || err != nil {
+		t.Fatalf("prepare convergence = %v, %v", handled, err)
+	}
+	if active, err := HTTPMeshTransportConverged(ctx, c, ns.Name); active || err != nil {
+		t.Fatalf("an API object without dataplane evidence must not retire projections: %v, %v", active, err)
+	}
+	if handled, err := ReconcileHTTPMeshNetworkPolicy(ctx, c, c, ns); !handled || err != nil {
+		t.Fatalf("namespace policies must remain in their preparation phase: %v, %v", handled, err)
+	}
+	if err := c.Get(ctx, client.ObjectKeyFromObject(legacy), &netv1.NetworkPolicy{}); err != nil {
+		t.Fatalf("legacy policy was retired before dataplane evidence: %v", err)
+	}
+	var replacement netv1.NetworkPolicy
+	if err := c.Get(ctx, key, &replacement); err != nil {
+		t.Fatal(err)
+	}
+	// The API server normally assigns the UID when it creates a policy.
+	replacement.UID = "replacement-uid"
+	if err := c.Update(ctx, &replacement); err != nil {
+		t.Fatal(err)
+	}
+	var attestation corev1.ConfigMap
+	if err := c.Get(ctx, EgressReadinessConfig, &attestation); err != nil {
+		t.Fatal(err)
+	}
+	var evidence egressReadiness
+	if err := json.Unmarshal([]byte(attestation.Data[ns.Name]), &evidence); err != nil {
+		t.Fatal(err)
+	}
+	evidence.ReplacementPolicyUID = replacement.UID
+	data, err := json.Marshal(evidence)
+	if err != nil {
+		t.Fatal(err)
+	}
+	attestation.Data[ns.Name] = string(data)
+	if err := c.Update(ctx, &attestation); err != nil {
+		t.Fatal(err)
+	}
+	if handled, err := ReconcileHTTPMeshNetworkPolicy(ctx, c, c, ns); !handled || err != nil {
+		t.Fatalf("activate convergence = %v, %v", handled, err)
+	}
+	if active, err := HTTPMeshTransportConverged(ctx, c, ns.Name); !active || err != nil {
+		t.Fatalf("expected valid transport replacement: %v, %v", active, err)
+	}
+	if err := c.Get(ctx, client.ObjectKeyFromObject(legacy), &netv1.NetworkPolicy{}); !apierrors.IsNotFound(err) {
+		t.Fatalf("reviewed legacy policy still present: %v", err)
+	}
+	// Losing just the UID must not silently restore ingress for a policy that
+	// has already completed staging, including a policy from an older release.
+	oldRecord := attestation.Data[ns.Name]
+	evidence.ReplacementPolicyUID = ""
+	data, err = json.Marshal(evidence)
+	if err != nil {
+		t.Fatal(err)
+	}
+	attestation.Data[ns.Name] = string(data)
+	if err := c.Update(ctx, &attestation); err != nil {
+		t.Fatal(err)
+	}
+	if active, err := HTTPMeshTransportConverged(ctx, c, ns.Name); active || err == nil {
+		t.Fatalf("missing evidence on a previously active policy silently restored ingress: %v, %v", active, err)
+	}
+	if handled, err := ReconcileHTTPMeshNetworkPolicy(ctx, c, c, ns); !handled || err == nil {
+		t.Fatalf("invalid evidence resumed legacy namespace reconciliation: %v, %v", handled, err)
+	}
+	attestation.Data[ns.Name] = oldRecord
+	if err := c.Update(ctx, &attestation); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Delete(ctx, &replacement); err != nil {
+		t.Fatal(err)
+	}
+	if active, err := HTTPMeshTransportConverged(ctx, c, ns.Name); active || err == nil {
+		t.Fatalf("loss of an attested policy would silently restore legacy projections: %v, %v", active, err)
+	}
+	replacement.ResourceVersion = ""
+	replacement.UID = "new-uid"
+	if err := c.Create(ctx, &replacement); err != nil {
+		t.Fatal(err)
+	}
+	if active, err := HTTPMeshTransportConverged(ctx, c, ns.Name); active || err == nil {
+		t.Fatalf("recreated policy accepted the previous object's attestation: %v, %v", active, err)
 	}
 	var config corev1.ConfigMap
 	if err := c.Get(ctx, EgressReadinessConfig, &config); err != nil {

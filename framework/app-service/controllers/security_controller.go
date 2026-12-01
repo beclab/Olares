@@ -232,7 +232,11 @@ func (r *SecurityReconciler) Reconcile(rootCtx context.Context, req ctrl.Request
 	if converged {
 		return ctrl.Result{RequeueAfter: 30 * time.Second}, nil
 	}
-	if err := r.reconcileNetworkPolicy(ctx, namespace); err != nil {
+	appServiceScoped, err := mesh.ReconcileAppServiceHTTPIngress(ctx, r.Client, reader, namespace)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	if err := r.reconcileNetworkPolicy(ctx, namespace, appServiceScoped); err != nil {
 		if apierrors.IsConflict(err) {
 			logger.Info("Conflict while update namespace network policy.")
 			return ctrl.Result{Requeue: true}, nil
@@ -240,7 +244,7 @@ func (r *SecurityReconciler) Reconcile(rootCtx context.Context, req ctrl.Request
 		return ctrl.Result{}, err
 	}
 
-	if err := r.reconcileTrafficGroupNetworkPolicies(ctx, namespace); err != nil {
+	if err := r.reconcileTrafficGroupNetworkPolicies(ctx, namespace, appServiceScoped); err != nil {
 		if errors.Is(err, errTrafficGroupPending) {
 			logger.V(1).Info("Waiting for traffic-group readiness", "reason", err.Error())
 			return ctrl.Result{RequeueAfter: 30 * time.Second}, nil
@@ -252,6 +256,9 @@ func (r *SecurityReconciler) Reconcile(rootCtx context.Context, req ctrl.Request
 		return ctrl.Result{}, err
 	}
 
+	if appServiceScoped {
+		return ctrl.Result{RequeueAfter: 30 * time.Second}, nil
+	}
 	return ctrl.Result{}, nil
 }
 
@@ -413,7 +420,7 @@ func (r *SecurityReconciler) reconcileNamespaceLabels(ctx context.Context, ns *c
 // Reconcile an existing isolation policy even during an outage. For first
 // activation, dependency egress policies themselves isolate selected Pods, so
 // gate those writes as well as the namespace-wide baseline.
-func (r *SecurityReconciler) reconcileTrafficGroupNetworkPolicies(ctx context.Context, ns *corev1.Namespace) error {
+func (r *SecurityReconciler) reconcileTrafficGroupNetworkPolicies(ctx context.Context, ns *corev1.Namespace, appServiceScoped bool) error {
 	if !uniauth.TrafficGroupNPDesired() {
 		return nil
 	}
@@ -454,6 +461,9 @@ func (r *SecurityReconciler) reconcileTrafficGroupNetworkPolicies(ctx context.Co
 			continue
 		}
 		policy := np
+		if appServiceScoped {
+			mesh.ExcludeAppServiceHTTPPods(&policy)
+		}
 		if err := r.upsertNetworkPolicy(ctx, &policy); err != nil {
 			logger.Error(err, "upsert traffic-group network policy", "name", policy.Name)
 			return err
@@ -512,7 +522,8 @@ func (r *SecurityReconciler) createOrUpdateNetworkPolicy(ctx context.Context,
 	}
 
 	retainEgress := slices.ContainsFunc(nps.Items, func(np netv1.NetworkPolicy) bool {
-		return np.Name == security.HTTPMeshNetworkPolicyName && np.Annotations[mesh.HTTPMeshNamespaceUIDAnnotation] != "" &&
+		return (np.Name == security.HTTPMeshNetworkPolicyName || np.Name == mesh.AppServiceHTTPPolicyName) &&
+			np.Annotations[mesh.HTTPMeshNamespaceUIDAnnotation] != "" &&
 			np.Labels[security.RouteControlManagedByLabel] == security.RouteControlManagedByValue
 	})
 	found := false
@@ -532,7 +543,7 @@ func (r *SecurityReconciler) createOrUpdateNetworkPolicy(ctx context.Context,
 		} else {
 			if namespaceNetworkPolicies != nil && !namespaceNetworkPolicies.Contains(&np) {
 				// Separate reconcilers own these policies and their lifecycle.
-				if (np.Name == security.HTTPMeshNetworkPolicyName && np.Annotations[mesh.HTTPMeshNamespaceUIDAnnotation] != "") ||
+				if ((np.Name == security.HTTPMeshNetworkPolicyName || np.Name == mesh.AppServiceHTTPPolicyName) && np.Annotations[mesh.HTTPMeshNamespaceUIDAnnotation] != "") ||
 					(retainEgress && len(np.Spec.Ingress) == 0 && security.NetworkPolicyIsolatesEgress(&np)) ||
 					security.IsAppServiceManagedExternalNP(&np) ||
 					(uniauth.TrafficGroupNPDesired() && security.IsTrafficGroupManagedNP(&np)) {
@@ -559,7 +570,7 @@ func (r *SecurityReconciler) createOrUpdateNetworkPolicy(ctx context.Context,
 	return nil
 }
 
-func (r *SecurityReconciler) reconcileNetworkPolicy(ctx context.Context, ns *corev1.Namespace) error {
+func (r *SecurityReconciler) reconcileNetworkPolicy(ctx context.Context, ns *corev1.Namespace, appServiceScoped bool) error {
 	logger := ctx.Value(loggerKey).(logr.Logger)
 	finalizer := "finalizers.bytetrade.io/namespaces"
 
@@ -850,6 +861,12 @@ func (r *SecurityReconciler) reconcileNetworkPolicy(ctx context.Context, ns *cor
 				},
 			},
 			)
+		}
+
+		if appServiceScoped {
+			for _, np := range networkPolicy {
+				mesh.ExcludeAppServiceHTTPPods(np)
+			}
 		}
 
 		if err := r.createOrUpdateNetworkPolicy(

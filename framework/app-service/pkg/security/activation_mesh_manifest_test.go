@@ -2,6 +2,7 @@ package security
 
 import (
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -526,5 +527,30 @@ func TestProviderHTTPMeshRequiresTheCanonicalRouteAndNamedCaller(t *testing.T) {
 	}
 	if _, err := render("user-space-alice", image, true, false, grant); err == nil {
 		t.Fatal("enabled the strict Provider policy on a legacy deployment")
+	}
+}
+
+func TestHTTPMeshNetworkPolicyWriterGuardIsScopedToEnrolledIngress(t *testing.T) {
+	const guard = "../../../app-gateway/.olares/config/cluster/deploy/http-mesh-admission.yaml"
+	docs, err := renderMeshManifestsInNamespace(t, "os-framework", false, map[string]any{}, guard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const name = "olares-http-mesh-networkpolicy-writer"
+	policy := docs["ValidatingAdmissionPolicy/"+name]["spec"].(map[string]any)
+	binding := docs["ValidatingAdmissionPolicyBinding/"+name]["spec"].(map[string]any)
+	const label = "traffic.olares.io/http-mesh-convergence"
+	match := policy["matchConditions"].([]any)[0].(map[string]any)["expression"].(string)
+	rules := policy["matchConstraints"].(map[string]any)["resourceRules"].([]any)[0].(map[string]any)
+	allow := policy["validations"].([]any)[0].(map[string]any)["expression"].(string)
+	if policy["failurePolicy"] != "Fail" || binding["policyName"] != name ||
+		binding["validationActions"].([]any)[0] != "Deny" ||
+		rules["resources"].([]any)[0] != "networkpolicies" ||
+		!slices.Contains(rules["operations"].([]any), any("DELETE")) ||
+		!strings.Contains(match, label) || !strings.Contains(match, "object.spec.ingress") ||
+		!strings.Contains(match, "oldObject.metadata.name == 'olares-http-mesh'") ||
+		!strings.Contains(allow, "system:serviceaccount:os-framework:os-internal") ||
+		!strings.Contains(allow, "authentication.kubernetes.io/pod-name") {
+		t.Fatal("expected scoped ingress and replacement protection with a bound platform writer")
 	}
 }

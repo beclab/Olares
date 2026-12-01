@@ -15,6 +15,7 @@ import (
 	netv1 "k8s.io/api/networking/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/client-go/kubernetes"
 	kubefake "k8s.io/client-go/kubernetes/fake"
@@ -169,7 +170,7 @@ func TestTrafficGroupCleanupPreservesManagedPolicies(t *testing.T) {
 				if err := r.createOrUpdateNetworkPolicy(ctx, legacy, nil, &legacyPolicies); err != nil {
 					t.Fatal(err)
 				}
-				if err := r.reconcileTrafficGroupNetworkPolicies(ctx, namespace); err != nil {
+				if err := r.reconcileTrafficGroupNetworkPolicies(ctx, namespace, false); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -236,7 +237,7 @@ func TestTrafficGroupAPIDestinationsRotateWhileMeshIsUnready(t *testing.T) {
 		KubeClient: kubefake.NewSimpleClientset(),
 	}
 	key := client.ObjectKey{Namespace: namespace.Name, Name: "olares-traffic-group-kube-api-egress"}
-	if err := r.reconcileTrafficGroupNetworkPolicies(ctx, namespace); !errors.Is(err, errTrafficGroupPending) {
+	if err := r.reconcileTrafficGroupNetworkPolicies(ctx, namespace, false); !errors.Is(err, errTrafficGroupPending) {
 		t.Fatal(err)
 	}
 	if err := r.Get(ctx, key, &netv1.NetworkPolicy{}); !apierrors.IsNotFound(err) {
@@ -247,7 +248,7 @@ func TestTrafficGroupAPIDestinationsRotateWhileMeshIsUnready(t *testing.T) {
 	if err := r.Create(ctx, foreign); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.reconcileTrafficGroupNetworkPolicies(ctx, namespace); err != nil {
+	if err := r.reconcileTrafficGroupNetworkPolicies(ctx, namespace, false); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.Get(ctx, key, &netv1.NetworkPolicy{}); !apierrors.IsNotFound(err) {
@@ -261,7 +262,7 @@ func TestTrafficGroupAPIDestinationsRotateWhileMeshIsUnready(t *testing.T) {
 	}
 	check := func(want ...string) {
 		t.Helper()
-		if err := r.reconcileTrafficGroupNetworkPolicies(ctx, namespace); err != nil {
+		if err := r.reconcileTrafficGroupNetworkPolicies(ctx, namespace, false); err != nil {
 			t.Fatal(err)
 		}
 		var policy netv1.NetworkPolicy
@@ -283,7 +284,7 @@ func TestTrafficGroupAPIDestinationsRotateWhileMeshIsUnready(t *testing.T) {
 			t.Fatal(err)
 		}
 		failSource = obj
-		if err := r.reconcileTrafficGroupNetworkPolicies(ctx, namespace); !errors.Is(err, readError) {
+		if err := r.reconcileTrafficGroupNetworkPolicies(ctx, namespace, false); !errors.Is(err, readError) {
 			t.Fatalf("failed source read was not returned: %v", err)
 		}
 		failSource = nil
@@ -356,7 +357,7 @@ func TestTrafficGroupAppliesNoEgressBeforeReadinessAndKeepsExistingIsolation(t *
 	meshinagent.SetMeshControlPlaneReadyCheck(func(context.Context, kubernetes.Interface) bool { return true })
 	t.Cleanup(func() { meshinagent.SetMeshControlPlaneReadyCheck(nil) })
 
-	if err := r.reconcileTrafficGroupNetworkPolicies(ctx, namespace); !errors.Is(err, errTrafficGroupPending) || len(writes) != 0 {
+	if err := r.reconcileTrafficGroupNetworkPolicies(ctx, namespace, false); !errors.Is(err, errTrafficGroupPending) || len(writes) != 0 {
 		t.Fatalf("control plane readiness alone must not write any egress policies: %v, writes %v", err, writes)
 	}
 	record := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: mesh.EgressReadinessConfig.Namespace, Name: mesh.EgressReadinessConfig.Name},
@@ -364,7 +365,7 @@ func TestTrafficGroupAppliesNoEgressBeforeReadinessAndKeepsExistingIsolation(t *
 	if err := r.Create(ctx, record); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.reconcileTrafficGroupNetworkPolicies(ctx, namespace); err != nil {
+	if err := r.reconcileTrafficGroupNetworkPolicies(ctx, namespace, false); err != nil {
 		t.Fatal(err)
 	}
 	baseline := security.NPGroupDefaultDeny(namespace.Name)
@@ -375,7 +376,7 @@ func TestTrafficGroupAppliesNoEgressBeforeReadinessAndKeepsExistingIsolation(t *
 		t.Fatal(err)
 	}
 	meshinagent.SetMeshControlPlaneReadyCheck(nil)
-	if err := r.reconcileTrafficGroupNetworkPolicies(ctx, namespace); err != nil {
+	if err := r.reconcileTrafficGroupNetworkPolicies(ctx, namespace, false); err != nil {
 		t.Fatal(err)
 	}
 	var live netv1.NetworkPolicy
@@ -404,5 +405,33 @@ func TestTrafficGroupWatchesRegisterBothAPISources(t *testing.T) {
 	c.err = errors.New("watch registration failed")
 	if err := watchTrafficGroupNetworkPolicySources(c, nil); !errors.Is(err, c.err) || c.watches != 4 {
 		t.Fatalf("watch registration continued after failure: %v", err)
+	}
+}
+
+func TestAppServiceScopePreservesOtherSystemIngressAndRestoresLegacy(t *testing.T) {
+	ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "os-framework", UID: "framework-uid"}}
+	replacement := security.HTTPMeshNetworkPolicy(ns.Name)
+	replacement.Name = mesh.AppServiceHTTPPolicyName
+	replacement.Annotations = map[string]string{mesh.HTTPMeshNamespaceUIDAnnotation: string(ns.UID)}
+	c := fake.NewClientBuilder().WithScheme(scheme.Scheme).WithObjects(ns, &replacement).Build()
+	r := &SecurityReconciler{Client: c}
+	ctx := context.WithValue(t.Context(), loggerKey, logr.Discard())
+	target := labels.Set{"tier": "app-service", "traffic.olares.io/app-service-api-mtls": "required"}
+	key := client.ObjectKey{Namespace: ns.Name, Name: "os-system-np"}
+	for _, scope := range []bool{false, true, true, false} {
+		if err := r.reconcileNetworkPolicy(ctx, ns, scope); err != nil {
+			t.Fatal(err)
+		}
+		var legacy netv1.NetworkPolicy
+		if err := c.Get(ctx, key, &legacy); err != nil {
+			t.Fatal(err)
+		}
+		selected, err := metav1.LabelSelectorAsSelector(&legacy.Spec.PodSelector)
+		if err != nil || selected.Matches(target) == scope || !selected.Matches(labels.Set{"tier": "other-system-app"}) {
+			t.Fatalf("scope %v produced unexpected selectors for protected and unrelated Pods: %v, %v", scope, selected, err)
+		}
+		if err := c.Get(ctx, client.ObjectKeyFromObject(&replacement), &netv1.NetworkPolicy{}); err != nil {
+			t.Fatalf("existing replacement was removed by the namespace sweep: %v", err)
+		}
 	}
 }

@@ -28,13 +28,17 @@ var EgressReadinessConfig = client.ObjectKey{Namespace: "os-framework", Name: "o
 type egressReadiness struct {
 	// HTTPMeshConvergence is a separate attestation that the installed CNI
 	// enforces the proxy-port-only policy on both Service and Pod paths.
-	HTTPMeshConvergence bool                                `json:"httpMeshConvergence,omitempty"`
-	LegacyHTTPPolicies  map[string]legacyHTTPPolicyRevision `json:"legacyHTTPPolicies,omitempty"`
-	NamespaceUID        types.UID                           `json:"namespaceUID"`
-	Pods                map[string]types.UID                `json:"pods"`
-	NativePods          []string                            `json:"nativePods"`
-	Authorizations      []egressAuthorization               `json:"authorizations"`
-	Dependencies        []string                            `json:"dependencies"`
+	HTTPMeshConvergence bool `json:"httpMeshConvergence,omitempty"`
+	// ReplacementPolicyUID is recorded after validating the installed policy on
+	// Service and Pod paths. A recreated object needs fresh dataplane evidence.
+	ReplacementPolicyUID types.UID                           `json:"replacementPolicyUID,omitempty"`
+	AppServiceIngress    *appServiceIngressEvidence          `json:"appServiceIngress,omitempty"`
+	LegacyHTTPPolicies   map[string]legacyHTTPPolicyRevision `json:"legacyHTTPPolicies,omitempty"`
+	NamespaceUID         types.UID                           `json:"namespaceUID"`
+	Pods                 map[string]types.UID                `json:"pods"`
+	NativePods           []string                            `json:"nativePods"`
+	Authorizations       []egressAuthorization               `json:"authorizations"`
+	Dependencies         []string                            `json:"dependencies"`
 }
 
 type legacyHTTPPolicyRevision struct {

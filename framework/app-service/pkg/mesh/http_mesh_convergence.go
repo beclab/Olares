@@ -15,6 +15,7 @@ import (
 )
 
 const HTTPMeshNamespaceUIDAnnotation = "traffic.olares.io/http-mesh-namespace-uid"
+const httpMeshStagedAnnotation = "traffic.olares.io/http-mesh-staged"
 const HTTPMeshConvergenceLabel = "traffic.olares.io/http-mesh-convergence"
 const HTTPMeshDefaultDenyLabel = "traffic.olares.io/http-mesh-default-deny"
 
@@ -77,10 +78,6 @@ func OwnsHTTPMeshNetworkPolicy(np *netv1.NetworkPolicy, ns *corev1.Namespace) bo
 // HTTPMeshTransportConverged is used by writers before withdrawing a projected
 // transport leg. Loss of the attestation restores the projection for rollback.
 func HTTPMeshTransportConverged(ctx context.Context, r client.Reader, namespace string) (bool, error) {
-	var np netv1.NetworkPolicy
-	if err := r.Get(ctx, client.ObjectKey{Namespace: namespace, Name: security.HTTPMeshNetworkPolicyName}, &np); err != nil {
-		return false, client.IgnoreNotFound(err)
-	}
 	var ns corev1.Namespace
 	if err := r.Get(ctx, client.ObjectKey{Name: namespace}, &ns); err != nil {
 		if apierrors.IsNotFound(err) {
@@ -95,8 +92,21 @@ func HTTPMeshTransportConverged(ctx context.Context, r client.Reader, namespace 
 	if err != nil || plan == nil {
 		return false, err
 	}
+	var np netv1.NetworkPolicy
+	if err := r.Get(ctx, client.ObjectKey{Namespace: namespace, Name: security.HTTPMeshNetworkPolicyName}, &np); err != nil {
+		if plan.ReplacementPolicyUID == "" && apierrors.IsNotFound(err) {
+			return false, nil
+		}
+		return false, fmt.Errorf("read HTTP mesh NetworkPolicy: %w", err)
+	}
 	if !OwnsHTTPMeshNetworkPolicy(&np, &ns) {
 		return false, fmt.Errorf("HTTP mesh NetworkPolicy %s/%s has unexpected ownership", np.Namespace, np.Name)
+	}
+	if plan.ReplacementPolicyUID == "" {
+		return false, checkHTTPMeshStaging(&np)
+	}
+	if np.UID != plan.ReplacementPolicyUID {
+		return false, fmt.Errorf("HTTP mesh NetworkPolicy %s/%s no longer matches the attested UID", np.Namespace, np.Name)
 	}
 	if !security.HasHTTPMeshTransport(&np) {
 		return false, fmt.Errorf("HTTP mesh NetworkPolicy %s/%s differs from the required transport", np.Namespace, np.Name)
@@ -116,7 +126,10 @@ func PrepareHTTPMeshNetworkPolicy(ctx context.Context, r client.Reader, ns *core
 
 func httpMeshPolicyForNamespace(ns *corev1.Namespace) *netv1.NetworkPolicy {
 	policy := security.HTTPMeshNetworkPolicy(ns.Name)
-	policy.Annotations = map[string]string{HTTPMeshNamespaceUIDAnnotation: string(ns.UID)}
+	policy.Annotations = map[string]string{
+		HTTPMeshNamespaceUIDAnnotation: string(ns.UID),
+		httpMeshStagedAnnotation:       "true",
+	}
 	return &policy
 }
 
@@ -183,10 +196,34 @@ func ReconcileHTTPMeshNetworkPolicy(ctx context.Context, c client.Client, r clie
 		}
 		return true, nil
 	}
+	// The API read above establishes the desired object, but does not prove
+	// that the CNI has applied the transport policy. Leave the existing
+	// namespace policies in place until the platform records that proof.
+	if plan.ReplacementPolicyUID == "" {
+		return true, checkHTTPMeshStaging(&current)
+	}
+	if plan.ReplacementPolicyUID != current.UID {
+		return true, fmt.Errorf("HTTP mesh NetworkPolicy %s no longer matches the attested UID", key)
+	}
+	if current.Annotations[httpMeshStagedAnnotation] == "true" {
+		delete(current.Annotations, httpMeshStagedAnnotation)
+		if err := c.Update(ctx, &current); err != nil {
+			return true, err
+		}
+	}
 	for _, np := range retire {
 		if err := c.Delete(ctx, &np, client.Preconditions{UID: &np.UID, ResourceVersion: &np.ResourceVersion}); client.IgnoreNotFound(err) != nil {
 			return true, err
 		}
 	}
 	return true, nil
+}
+
+// Policies predating staged cutover might already have retired the legacy
+// writers. Missing evidence on upgrade must not reintroduce their grants.
+func checkHTTPMeshStaging(np *netv1.NetworkPolicy) error {
+	if np.Annotations[httpMeshStagedAnnotation] != "true" {
+		return fmt.Errorf("existing HTTP mesh NetworkPolicy %s/%s requires cutover verification", np.Namespace, np.Name)
+	}
+	return nil
 }
