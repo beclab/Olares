@@ -174,7 +174,7 @@ Open a generated image to access the actions below it.
 
 | **Action** | **Use** |
 | --- | --- |
-| **Use as source image** | Add the result as an input to another composition. |
+| **Use as reference** | Add the result as an input to another composition. |
 | **Edit** | Make a described change to this image. |
 | **Inpaint**, **Extend**, **Remove background** | Start the corresponding tool with this image, the same as on the Apps page. |
 | **Generate variations** | Generate alternatives from the same prompt and settings with new random seeds. |

@@ -157,7 +157,7 @@ H3 Image 提供 W4A8 和 INT8 两种模型精度。默认使用 W4A8，首次下
 
 | 操作 | 用途 |
 | --- | --- |
-| **Use as source image** | 将当前图片添加为参考图，用于下一次合成。 |
+| **Use as reference** | 将当前图片添加为参考图，用于下一次合成。 |
 | **Edit** | 根据文字描述修改当前图片。 |
 | **Inpaint**、**Extend**、**Remove background** | 将当前图片直接带入局部重绘、扩图或去背景工具。这些工具也可以从 **Apps** 页面打开。 |
 | **Generate variations** | 沿用提示词和生成设置，换用新的随机种子，生成其他版本。 |
