@@ -110,8 +110,12 @@ func (t *InstallOsSystem) Execute(runtime connector.Runtime) error {
 		return err
 	}
 
-	if err := (&CheckSystemComponentsReady{Components: systemcomponents.Mesh(agwconfig.LinkerdNamespace())}).Execute(runtime); err != nil {
-		return err
+	linkerdReady := &CheckSystemComponentsReady{
+		Components:   systemcomponents.Mesh(agwconfig.LinkerdNamespace()),
+		WaitInterval: 2 * time.Second,
+	}
+	if err := linkerdReady.Execute(runtime); err != nil {
+		return fmt.Errorf("wait for Linkerd before enabling TAPR: %w", err)
 	}
 	taprCtx, stopTAPR := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer stopTAPR()

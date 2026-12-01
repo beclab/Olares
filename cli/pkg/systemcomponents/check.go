@@ -6,11 +6,13 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
+	"k8s.io/apimachinery/pkg/util/wait"
 )
 
 // maxReportedFailures caps how many components a single error message names, so
@@ -93,6 +95,25 @@ func (c *Checker) Check(ctx context.Context, components []Component) error {
 		return nil
 	}
 	return &NotReadyError{Failures: failures}
+}
+
+// Wait retries readiness checks until they succeed or the context ends.
+// The check must take a fresh snapshot each time. Cluster read errors exit immediately.
+func Wait(ctx context.Context, interval time.Duration, check func(context.Context) error) error {
+	var lastNotReady *NotReadyError
+	err := wait.PollUntilContextCancel(ctx, interval, true, func(ctx context.Context) (bool, error) {
+		err := check(ctx)
+		var notReady *NotReadyError
+		if errors.As(err, &notReady) {
+			lastNotReady = notReady
+			return false, nil
+		}
+		return err == nil, err
+	})
+	if err != nil && lastNotReady != nil && errors.Is(err, ctx.Err()) {
+		return fmt.Errorf("%w: %w", err, lastNotReady)
+	}
+	return err
 }
 
 // Resolve expands the per user components in the list once for every user, and

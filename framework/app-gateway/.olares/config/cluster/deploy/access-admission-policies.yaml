@@ -152,6 +152,12 @@ metadata:
     helm.sh/resource-policy: keep
 spec:
   policyName: olares-access-projection-writer
+  # Match before the API server looks up the writer Lease. A missing Lease
+  # must deny managed projections without blocking unrelated policies.
+  matchResources:
+    objectSelector:
+      matchLabels:
+        app.kubernetes.io/managed-by: access-policy
   paramRef:
     name: app-service-access-policy-writer
     namespace: os-app-access

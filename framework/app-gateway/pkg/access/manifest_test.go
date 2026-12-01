@@ -1,11 +1,16 @@
 package access
 
 import (
+	"bytes"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+
+	admissionv1 "k8s.io/api/admissionregistration/v1"
+	"k8s.io/apimachinery/pkg/util/yaml"
 )
 
 func TestAccessCRDsAndRBACPresent(t *testing.T) {
@@ -65,6 +70,27 @@ func TestAccessAdmissionPoliciesRemainFailClosed(t *testing.T) {
 	}
 	if strings.Contains(body, "failurePolicy: Ignore") {
 		t.Fatal("access guards must fail closed even on bootstrap")
+	}
+	dec := yaml.NewYAMLOrJSONDecoder(bytes.NewReader(raw), 4096)
+	for {
+		var binding admissionv1.ValidatingAdmissionPolicyBinding
+		if err := dec.Decode(&binding); err == io.EOF {
+			t.Fatal("missing projection writer binding")
+		} else if err != nil {
+			t.Fatal(err)
+		}
+		if binding.Kind != "ValidatingAdmissionPolicyBinding" || binding.Name != "olares-access-projection-writer" {
+			continue
+		}
+		match := binding.Spec.MatchResources
+		if match == nil || match.ObjectSelector == nil || match.ObjectSelector.MatchLabels["app.kubernetes.io/managed-by"] != "access-policy" {
+			t.Fatal("writer Lease lookup must only apply to managed projections")
+		}
+		ref := binding.Spec.ParamRef
+		if ref == nil || ref.ParameterNotFoundAction == nil || *ref.ParameterNotFoundAction != admissionv1.DenyAction {
+			t.Fatal("a missing writer Lease must deny managed projections")
+		}
+		break
 	}
 }
 

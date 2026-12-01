@@ -102,6 +102,9 @@ type CheckSystemComponentsReady struct {
 	// restarting or re-addressing one node, when the rest of the cluster is not
 	// the concern.
 	Node string
+
+	// WaitInterval enables polling within the same three-minute check budget.
+	WaitInterval time.Duration
 }
 
 func (t *CheckSystemComponentsReady) Execute(_ connector.Runtime) error {
@@ -112,18 +115,27 @@ func (t *CheckSystemComponentsReady) Execute(_ connector.Runtime) error {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
+	return t.check(ctx, kubeClient.CtrlRuntime())
+}
 
+func (t *CheckSystemComponentsReady) check(ctx context.Context, kubeClient client.Client) error {
 	components := t.Components
 	if len(components) == 0 {
 		components = systemcomponents.All(systemComponentsConfig())
 	}
 
-	checker := systemcomponents.NewChecker(systemcomponents.NewClientSource(kubeClient.CtrlRuntime()))
-	if t.Node != "" {
-		checker.OnNode(t.Node)
+	check := func(ctx context.Context) error {
+		checker := systemcomponents.NewChecker(systemcomponents.NewClientSource(kubeClient))
+		if t.Node != "" {
+			checker.OnNode(t.Node)
+		}
+		return checker.Check(ctx, components)
 	}
 
-	return checker.Check(ctx, components)
+	if t.WaitInterval > 0 {
+		return systemcomponents.Wait(ctx, t.WaitInterval, check)
+	}
+	return check(ctx)
 }
 
 type Download struct {
