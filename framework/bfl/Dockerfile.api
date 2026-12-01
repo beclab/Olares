@@ -7,8 +7,18 @@ WORKDIR /workspace
 COPY go.mod bytetrade.io/web3os/bfl/go.mod
 COPY go.sum bytetrade.io/web3os/bfl/go.sum
 
+ENV GOPRIVATE=github.com/beclab/lldap-client \
+    GONOSUMDB=github.com/beclab/lldap-client \
+    GONOPROXY=github.com/beclab/lldap-client
 
-RUN cd bytetrade.io/web3os/bfl && \
+# Prefer GIT_CONFIG_* over `git config --global` so the PAT never lands in
+# /root/.gitconfig (and thus never in builder image layers / cache).
+RUN --mount=type=secret,id=github_token \
+    TOKEN="$(cat /run/secrets/github_token)" && \
+    cd bytetrade.io/web3os/bfl && \
+    GIT_CONFIG_COUNT=1 \
+    GIT_CONFIG_KEY_0="url.https://x-access-token:${TOKEN}@github.com/beclab/.insteadof" \
+    GIT_CONFIG_VALUE_0="https://github.com/beclab/" \
     go mod download
 
 # Copy the go source
