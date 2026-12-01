@@ -193,9 +193,15 @@ func main() {
 		Client:        mgr.GetClient(),
 		Scheme:        mgr.GetScheme(),
 		DynamicClient: dynamic.NewForConfigOrDie(config),
-		KubeClient:    kubeClient,
 	}).SetupWithManager(ictx, mgr); err != nil {
 		setupLog.Error(err, "Unable to create controller", "controller", "Security")
+		os.Exit(1)
+	}
+	if err = (&controllers.NetworkPolicyReconciler{
+		DynamicClient: dynamic.NewForConfigOrDie(config),
+		KubeClient:    kubeClient,
+	}).SetupWithManager(mgr); err != nil {
+		setupLog.Error(err, "Unable to create controller", "controller", "NetworkPolicy")
 		os.Exit(1)
 	}
 	appEventQueue := appevent.NewAppEventQueue(ictx, nil)
@@ -214,7 +220,6 @@ func main() {
 		setupLog.Error(err, "Unable to create controller", "controller", "DeviceInventory")
 		os.Exit(1)
 	}
-
 
 	// ---------------------------------------------------------------
 	// applifecycle Runner wiring — LIVE MODE (cutover complete).
@@ -460,11 +465,6 @@ func main() {
 
 	if err = (&routecontrol.CustomDomainTLSReconciler{Client: mgr.GetClient()}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "Unable to create controller", "controller", "CustomDomainTLS")
-		os.Exit(1)
-	}
-
-	if err = (&routecontrol.GatewayInClusterIngressNPReconciler{Client: mgr.GetClient()}).SetupWithManager(mgr); err != nil {
-		setupLog.Error(err, "Unable to create controller", "controller", "GatewayInClusterIngressNP")
 		os.Exit(1)
 	}
 

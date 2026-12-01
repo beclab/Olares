@@ -112,6 +112,9 @@ func IsTrafficGroupManagedNP(np *netv1.NetworkPolicy) bool {
 	if np.Namespace == "os-gateway" && np.Name == l4HostIngressName {
 		return true
 	}
+	if np.Namespace == "os-network" && np.Name == HeadscaleHostIngressName {
+		return true
+	}
 	return false
 }
 
@@ -133,15 +136,7 @@ func NPGroupDefaultDeny(namespace string) netv1.NetworkPolicy {
 			PodSelector: metav1.LabelSelector{},
 			PolicyTypes: []netv1.PolicyType{netv1.PolicyTypeIngress, netv1.PolicyTypeEgress},
 			Ingress:     []netv1.NetworkPolicyIngressRule{},
-			Egress: []netv1.NetworkPolicyEgressRule{
-				{
-					To:    []netv1.NetworkPolicyPeer{nsPeer(TrafficGroupMesh)},
-					Ports: []netv1.NetworkPolicyPort{tcpPort(8080), tcpPort(8086), tcpPort(8090)},
-				},
-				{
-					Ports: []netv1.NetworkPolicyPort{tcpPort(53), udpPort(53)},
-				},
-			},
+			Egress:      append(LinkerdBootstrapEgressRules(), CoreDNSEgressRule(nil)),
 		},
 	}
 }

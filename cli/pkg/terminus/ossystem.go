@@ -52,6 +52,10 @@ func (t *InstallOsSystem) Execute(runtime connector.Runtime) error {
 	var ctx, cancel = context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 
+	if err := utils.InstallNetworkBootstrap(ctx, config, runtime.GetInstallerDir()); err != nil {
+		return err
+	}
+
 	vals := map[string]interface{}{
 		"backup": map[string]interface{}{
 			"bucket":           t.KubeConf.Arg.Storage.BackupClusterBucket,

@@ -24,19 +24,21 @@ import (
 )
 
 const (
-	ManagedByLabel         = "app.kubernetes.io/managed-by"
-	ManagedByValue         = "app-service"
-	InstanceLabel          = "app.kubernetes.io/instance"
-	TimeoutFloorAnnotation = "app-service.olares.com/timeout-floor"
-	NetworkPolicyName      = "app-gateway-shared-ingress-np"
-	defaultGatewayNS       = "os-gateway"
-	defaultGatewayName     = "app-gateway"
-	defaultGatewaySectN    = "https"
-	sharedGatewaySectN     = "http"
-	ConditionReady         = "Ready"
-	ReasonGatewayMode      = "GatewayMode"
-	ReasonDirectMode       = "DirectMode"
-	ReasonReconciled       = "Reconciled"
+	ManagedByLabel             = "app.kubernetes.io/managed-by"
+	ManagedByValue             = "app-service"
+	RouteControlComponentLabel = "app.kubernetes.io/component"
+	RouteControlComponentValue = "route-control"
+	InstanceLabel              = "app.kubernetes.io/instance"
+	TimeoutFloorAnnotation     = "app-service.olares.com/timeout-floor"
+	NetworkPolicyName          = "app-gateway-shared-ingress-np"
+	defaultGatewayNS           = "os-gateway"
+	defaultGatewayName         = "app-gateway"
+	defaultGatewaySectN        = "https"
+	sharedGatewaySectN         = "http"
+	ConditionReady             = "Ready"
+	ReasonGatewayMode          = "GatewayMode"
+	ReasonDirectMode           = "DirectMode"
+	ReasonReconciled           = "Reconciled"
 	// L4 uses this reason to identify a verified Desktop authorizer.
 	ReasonDesktopEntryAuthorizationReady = "DesktopEntryAuthorizationReady"
 	ReasonBackendMissing                 = "BackendServiceMissing"
@@ -160,9 +162,6 @@ func ReconcileSharedRoute(ctx context.Context, c client.Client, gw GatewayRef, s
 		if err := deleteNetworkPolicy(ctx, c, srr); err != nil {
 			return ReconcileResult{}, fmt.Errorf("delete NetworkPolicy: %w", err)
 		}
-		if err := deleteSharedLinkerdMeshNetworkPolicy(ctx, c, srr); err != nil {
-			return ReconcileResult{}, fmt.Errorf("delete shared linkerd mesh NetworkPolicy: %w", err)
-		}
 		if err := deleteReferenceGrant(ctx, c, srr); err != nil {
 			return ReconcileResult{}, fmt.Errorf("delete ReferenceGrant: %w", err)
 		}
@@ -264,9 +263,6 @@ func reconcileGatewayMode(ctx context.Context, c client.Client, gw GatewayRef, s
 
 	if err := applyReferenceGrant(ctx, c, srr, upstreamNS, srr.Spec.Upstream.ServiceName); err != nil {
 		return ReconcileResult{}, fmt.Errorf("apply ReferenceGrant: %w", err)
-	}
-	if err := applySharedLinkerdMeshNetworkPolicy(ctx, c, srr, svc); err != nil {
-		return ReconcileResult{}, fmt.Errorf("apply shared linkerd mesh NetworkPolicy: %w", err)
 	}
 	injectNS := networkPolicyNamespace(srr, svc)
 	if err := ensureSharedNamespaceLinkerdInject(ctx, c, injectNS, true); err != nil {

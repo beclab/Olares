@@ -441,6 +441,12 @@ func (u *upgradeSystemComponents) Execute(runtime connector.Runtime) error {
 		return fmt.Errorf("failed to get rest config: %s", configErr)
 	}
 
+	bootstrapCtx, cancelBootstrap := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancelBootstrap()
+	if err := utils.InstallNetworkBootstrap(bootstrapCtx, config, runtime.GetInstallerDir()); err != nil {
+		return err
+	}
+
 	actionConfig, settings, err := utils.InitConfig(config, common.NamespaceOsPlatform)
 	if err != nil {
 		return err

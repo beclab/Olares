@@ -24,6 +24,9 @@ func trafficGroupNetworkPolicyRequests(_ context.Context, obj client.Object) []r
 		if security.IsL4HostNetworkPod(pod) {
 			return []reconcile.Request{{NamespacedName: client.ObjectKey{Name: "os-gateway"}}}
 		}
+		if security.IsHeadscaleBootstrapPod(pod) {
+			return []reconcile.Request{{NamespacedName: client.ObjectKey{Name: "os-network"}}}
+		}
 		return nil
 	}
 	var namespaces []string
@@ -67,7 +70,11 @@ func watchTrafficGroupNetworkPolicySources(c controller.Controller, sourceCache 
 	return nil
 }
 
-func (r *SecurityReconciler) reconcileTrafficGroupDependencies(ctx context.Context, namespace string) error {
+func (r *NetworkPolicyReconciler) reconcileTrafficGroupDependencies(ctx context.Context, namespace string) error {
+	return r.reconcilePlatformDependencies(ctx, namespace, false, false)
+}
+
+func (r *NetworkPolicyReconciler) reconcilePlatformDependencies(ctx context.Context, namespace string, ingressOnly, meshHTTP bool) error {
 	if security.UsesKubernetesAPIPolicy(namespace) {
 		var service corev1.Service
 		if err := r.Get(ctx, kubernetesAPIKey, &service); err != nil && !apierrors.IsNotFound(err) {
@@ -78,6 +85,9 @@ func (r *SecurityReconciler) reconcileTrafficGroupDependencies(ctx context.Conte
 			return fmt.Errorf("read Kubernetes API Endpoints: %w", err)
 		}
 		for _, policy := range security.BuildTrafficGroupDependencyPolicies(namespace, &service, &endpoints) {
+			if ingressOnly && security.NetworkPolicyIsolatesEgress(&policy) {
+				continue
+			}
 			if err := r.upsertNetworkPolicy(ctx, &policy); err != nil {
 				return fmt.Errorf("reconcile NetworkPolicy %s/%s: %w", namespace, policy.Name, err)
 			}
@@ -112,7 +122,20 @@ func (r *SecurityReconciler) reconcileTrafficGroupDependencies(ctx context.Conte
 		}
 		policies = append(policies, security.L4HostNetworkIngressPolicy(l4Pods.Items))
 	}
+	if namespace == "os-network" {
+		var tailscalePods corev1.PodList
+		if err := r.List(ctx, &tailscalePods, client.InNamespace(namespace), client.MatchingLabels{"app": "tailscale"}); err != nil {
+			return fmt.Errorf("list Tailscale bootstrap Pods: %w", err)
+		}
+		policies = append(policies, security.HeadscaleHostIngress(tailscalePods.Items))
+	}
 	for _, policy := range policies {
+		if meshHTTP {
+			security.RestrictPlatformHTTPIngress(&policy)
+		}
+		if ingressOnly && security.NetworkPolicyIsolatesEgress(&policy) {
+			continue
+		}
 		if err := r.upsertNetworkPolicy(ctx, &policy); err != nil {
 			return fmt.Errorf("reconcile NetworkPolicy %s/%s: %w", namespace, policy.Name, err)
 		}

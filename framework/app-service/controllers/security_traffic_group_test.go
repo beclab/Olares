@@ -16,7 +16,7 @@ import (
 	netv1 "k8s.io/api/networking/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/labels"
+
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
@@ -112,7 +112,7 @@ func TestHTTPMeshRollbackRestoresLegacyIngressAndPreservesEgress(t *testing.T) {
 		},
 	}
 	c := fake.NewClientBuilder().WithScheme(scheme.Scheme).WithObjects(&converged, egress).Build()
-	r := &SecurityReconciler{Client: c}
+	r := &NetworkPolicyReconciler{Client: c}
 	if err := r.createOrUpdateNetworkPolicy(t.Context(), legacy, nil, &security.NetworkPolicies{legacy}); err != nil {
 		t.Fatal(err)
 	}
@@ -140,7 +140,7 @@ func TestAutheliaBFLPolicySurvivesSweepAndRevokesDeletedService(t *testing.T) {
 	foreign := newService("user-system-alice", "10.233.1.13")
 	wrongSelector := newService("user-space-other", "10.233.1.14")
 	wrongSelector.Spec.Selector["tier"] = "other"
-	r := &SecurityReconciler{Client: fake.NewClientBuilder().WithScheme(scheme.Scheme).
+	r := &NetworkPolicyReconciler{Client: fake.NewClientBuilder().WithScheme(scheme.Scheme).
 		WithObjects(alice, bob, foreign, wrongSelector).Build()}
 	namespaces := []string{"os-framework", alice.Namespace, bob.Namespace}
 	wantRequests := []reconcile.Request{
@@ -225,7 +225,7 @@ func TestTrafficGroupCleanupPreservesManagedPolicies(t *testing.T) {
 			legacy := &netv1.NetworkPolicy{ObjectMeta: metav1.ObjectMeta{Name: "legacy", Namespace: ns}}
 			obsolete := baseline.DeepCopy()
 			obsolete.Name = "obsolete"
-			r := &SecurityReconciler{Client: fake.NewClientBuilder().WithScheme(scheme.Scheme).
+			r := &NetworkPolicyReconciler{Client: fake.NewClientBuilder().WithScheme(scheme.Scheme).
 				WithObjects(namespace, &baseline, obsolete).Build()}
 			legacyPolicies := security.NetworkPolicies{legacy}
 
@@ -251,6 +251,12 @@ func TestTrafficGroupCleanupPreservesManagedPolicies(t *testing.T) {
 			expected = append(expected, security.BuildTrafficGroupDependencyPolicies(ns, nil, nil)...)
 			expected = append(expected, security.BuildPlatformTrafficPolicies(ns, nil)...)
 			for _, policy := range expected {
+				if broadTrafficGroupIngress(policy.Name) {
+					if _, ok := versions[policy.Name]; ok {
+						t.Fatalf("broad grant %s was recreated", policy.Name)
+					}
+					continue
+				}
 				if _, ok := versions[policy.Name]; !ok {
 					t.Fatalf("missing policy %s", policy.Name)
 				}
@@ -287,7 +293,7 @@ func TestTrafficGroupAPIDestinationsRotateWhileMeshIsUnready(t *testing.T) {
 	}}}
 	readError := errors.New("API source unavailable")
 	var failSource client.Object
-	r := &SecurityReconciler{
+	r := &NetworkPolicyReconciler{
 		Client: fake.NewClientBuilder().WithScheme(scheme.Scheme).
 			WithObjects(namespace, service, endpoints).
 			WithInterceptorFuncs(interceptor.Funcs{
@@ -410,7 +416,7 @@ func TestTrafficGroupAppliesNoEgressBeforeReadinessAndKeepsExistingIsolation(t *
 		Ports:     []corev1.EndpointPort{{Name: "https", Protocol: corev1.ProtocolTCP, Port: 443}},
 	}}})
 	var writes []string
-	r := &SecurityReconciler{KubeClient: kubefake.NewSimpleClientset(),
+	r := &NetworkPolicyReconciler{KubeClient: kubefake.NewSimpleClientset(),
 		Client: fake.NewClientBuilder().WithScheme(scheme.Scheme).WithObjects(objs...).
 			WithInterceptorFuncs(interceptor.Funcs{Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
 				if _, isNetworkPolicy := obj.(*netv1.NetworkPolicy); isNetworkPolicy {
@@ -454,9 +460,34 @@ func TestTrafficGroupAppliesNoEgressBeforeReadinessAndKeepsExistingIsolation(t *
 	}
 }
 
-func verifyTrafficGroupLegacyRetirement(t *testing.T, ctx context.Context, r *SecurityReconciler, ns *corev1.Namespace, record *corev1.ConfigMap) {
+func verifyTrafficGroupLegacyRetirement(t *testing.T, ctx context.Context, r *NetworkPolicyReconciler, ns *corev1.Namespace, record *corev1.ConfigMap) {
 	t.Helper()
-	reconcile := func() error { return r.reconcileNetworkPolicy(ctx, ns, false) }
+	// Reproduce a stored cutover record from a previous installation.
+	for _, p := range security.BuildTrafficGroupIsolationBundle(ns.Name) {
+		if broadTrafficGroupIngress(p.Name) {
+			if err := r.Create(ctx, &p); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	templates := security.NetworkPolicies{}
+	for _, role := range []string{"os-system", "files", "system-provider", "system-middleware", "opentelemetry-collector"} {
+		templates = append(templates, &netv1.NetworkPolicy{ObjectMeta: metav1.ObjectMeta{Namespace: ns.Name, Name: "olares-namespace-" + role + "-ingress"}, Spec: netv1.NetworkPolicySpec{PolicyTypes: []netv1.PolicyType{netv1.PolicyTypeIngress}}})
+	}
+	reconcile := func() error {
+		retirement, err := mesh.RetireTrafficGroupLegacyPolicies(ctx, r.Client, r.Client, ns, templates, false)
+		if err != nil {
+			return errors.Join(errTrafficGroupCutover, err)
+		}
+		for _, np := range templates {
+			if !retirement.Retired.Has(np.Name) {
+				if err := r.createOrUpdateNetworkPolicy(ctx, np, nil, nil); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}
 	if err := reconcile(); err != nil {
 		t.Fatal(err)
 	}
@@ -600,16 +631,15 @@ func TestTrafficGroupWatchesRegisterBothAPISources(t *testing.T) {
 	}
 }
 
-func TestAppServiceScopePreservesOtherSystemIngressAndRestoresLegacy(t *testing.T) {
+func TestAppServiceScopePreservesIsolationAndDedicatedPolicy(t *testing.T) {
 	ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "os-framework", UID: "framework-uid"}}
 	replacement := security.HTTPMeshNetworkPolicy(ns.Name)
 	replacement.Name = mesh.AppServiceHTTPPolicyName
 	replacement.Annotations = map[string]string{mesh.HTTPMeshNamespaceUIDAnnotation: string(ns.UID)}
 	c := fake.NewClientBuilder().WithScheme(scheme.Scheme).WithObjects(ns, &replacement).Build()
-	r := &SecurityReconciler{Client: c}
+	r := &NetworkPolicyReconciler{Client: c}
 	ctx := context.WithValue(t.Context(), loggerKey, logr.Discard())
-	target := labels.Set{"tier": "app-service", "traffic.olares.io/app-service-api-mtls": "required"}
-	key := client.ObjectKey{Namespace: ns.Name, Name: "olares-namespace-os-system-ingress"}
+	key := client.ObjectKey{Namespace: ns.Name, Name: namespaceDenyIngress}
 	for _, scope := range []bool{false, true, true, false} {
 		if err := r.reconcileNetworkPolicy(ctx, ns, scope); err != nil {
 			t.Fatal(err)
@@ -618,9 +648,8 @@ func TestAppServiceScopePreservesOtherSystemIngressAndRestoresLegacy(t *testing.
 		if err := c.Get(ctx, key, &legacy); err != nil {
 			t.Fatal(err)
 		}
-		selected, err := metav1.LabelSelectorAsSelector(&legacy.Spec.PodSelector)
-		if err != nil || selected.Matches(target) == scope || !selected.Matches(labels.Set{"tier": "other-system-app"}) {
-			t.Fatalf("scope %v produced unexpected selectors for protected and unrelated Pods: %v, %v", scope, selected, err)
+		if len(legacy.Spec.Ingress) != 0 {
+			t.Fatal("app-service enrollment changes must not restore namespace ingress")
 		}
 		if err := c.Get(ctx, client.ObjectKeyFromObject(&replacement), &netv1.NetworkPolicy{}); err != nil {
 			t.Fatalf("existing replacement was removed by the namespace sweep: %v", err)

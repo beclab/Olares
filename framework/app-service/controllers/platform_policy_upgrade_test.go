@@ -50,8 +50,33 @@ func TestPlatformPolicyUpgrade(t *testing.T) {
 				}
 				run(true)
 				next.Labels[security.RouteControlManagedByLabel] = "app-service"
+				var desired *netv1.NetworkPolicy
+				switch migration.replacement {
+				case security.AppGatewayMeshCallerNPName:
+					desired = security.NewAppGatewayMeshNPOsGateway()
+				case security.LinkerdIdentityIngressNPName:
+					desired = security.LinkerdBootstrapIngressPolicies()[0]
+				}
+				if desired != nil {
+					// Matching the old, unrestricted spec must not authorize retirement.
+					if err := c.Update(t.Context(), next); err != nil {
+						t.Fatal(err)
+					}
+					run(true)
+					next.Labels, next.Spec = desired.Labels, desired.Spec
+					markHelmBootstrapPolicy(next)
+				}
 				if err := c.Update(t.Context(), next); err != nil {
 					t.Fatal(err)
+				}
+				if migration.replacement == security.LinkerdIdentityIngressNPName {
+					run(true)
+					discovery := security.LinkerdBootstrapIngressPolicies()[1]
+					discovery.UID = "discovery"
+					markHelmBootstrapPolicy(discovery)
+					if err := c.Create(t.Context(), discovery); err != nil {
+						t.Fatal(err)
+					}
 				}
 				run(false)
 				run(false)
@@ -63,11 +88,47 @@ func TestPlatformPolicyUpgrade(t *testing.T) {
 	}
 }
 
+func markHelmBootstrapPolicy(np *netv1.NetworkPolicy) {
+	np.Labels[security.RouteControlManagedByLabel] = "Helm"
+	np.Annotations = map[string]string{
+		"meta.helm.sh/release-name":      "olares-network-bootstrap",
+		"meta.helm.sh/release-namespace": security.MeshControlPlaneNamespace,
+	}
+}
+
+func TestRetireLegacySharedControlPlaneGrant(t *testing.T) {
+	for _, managed := range []bool{false, true} {
+		old := &netv1.NetworkPolicy{
+			ObjectMeta: metav1.ObjectMeta{
+				Name: security.SharedLinkerdMeshIngressNPName, Namespace: "example-shared", UID: "original",
+			},
+			Spec: netv1.NetworkPolicySpec{Ingress: []netv1.NetworkPolicyIngressRule{{}}},
+		}
+		if managed {
+			old.Labels = map[string]string{
+				security.RouteControlManagedByLabel: security.RouteControlManagedByValue,
+				security.RouteControlComponentLabel: security.RouteControlComponentValue,
+			}
+		}
+		c := fake.NewClientBuilder().WithScheme(scheme.Scheme).WithObjects(old).Build()
+		for range 2 {
+			if err := retirePlatformPolicies(t.Context(), c, c, old.Namespace); err != nil {
+				t.Fatal(err)
+			}
+			err := c.Get(t.Context(), client.ObjectKeyFromObject(old), &netv1.NetworkPolicy{})
+			if managed && !apierrors.IsNotFound(err) || !managed && err != nil {
+				t.Fatalf("managed=%v, unexpected policy lookup: %v", managed, err)
+			}
+		}
+	}
+}
+
 func TestPlatformPolicyInstallManifests(t *testing.T) {
 	files := []string{
 		"../../headscale/.olares/config/cluster/deploy/headscale.yaml",
-		"../../app-gateway/.olares/config/cluster/deploy/app-gateway-mesh-np-os-mesh.yaml",
-		"../../app-gateway/.olares/config/cluster/deploy/app-gateway-mesh-np-os-gateway.yaml",
+		"../../../build/base-package/wizard/config/network-bootstrap/templates/linkerd-identity.yaml",
+		"../../../build/base-package/wizard/config/network-bootstrap/templates/linkerd-discovery.yaml",
+		"../../../build/base-package/wizard/config/network-bootstrap/templates/gateway-callers.yaml",
 		"../../app-gateway/.olares/config/cluster/deploy/app-gateway-jwks-egress.yaml",
 	}
 	installed := map[client.ObjectKey]netv1.NetworkPolicy{}
@@ -101,7 +162,7 @@ func TestPlatformPolicyInstallManifests(t *testing.T) {
 			}
 		}
 	}
-	for _, desired := range []*netv1.NetworkPolicy{security.NewAppGatewayMeshNPOsMesh(), security.NewAppGatewayMeshNPOsGateway()} {
+	for _, desired := range append(security.LinkerdBootstrapIngressPolicies(), security.NewAppGatewayMeshNPOsGateway()) {
 		if !apiequality.Semantic.DeepEqual(installed[client.ObjectKeyFromObject(desired)].Spec, desired.Spec) {
 			t.Fatalf("bootstrap and controller mesh policies disagree in %s", desired.Namespace)
 		}

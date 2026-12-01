@@ -168,9 +168,8 @@ func ReconcileHTTPMeshNetworkPolicy(ctx context.Context, c client.Client, r clie
 	for _, np := range policies.Items {
 		switch {
 		case np.Name == key.Name:
-		case len(np.Spec.Ingress) == 0 && security.NetworkPolicyIsolatesEgress(&np):
-			// An egress policy with no ingress grants cannot bypass mesh. Keep
-			// it in place even when it also isolates ingress.
+		case len(np.Spec.Ingress) == 0 && (security.NetworkPolicyIsolatesEgress(&np) || !security.IsLegacyNamespaceHTTPPolicy(&np)):
+			// Preserve egress and independent deny-only policies. Neither grants inbound access.
 		case security.IsProjectedHTTPTransport(&np):
 			// The projection's own writer validates and retires this leg.
 		case security.IsLegacyNamespaceHTTPPolicy(&np) && np.UID != "" && np.ResourceVersion != "" &&

@@ -34,9 +34,9 @@ func TestGatewayBootstrapScopesDiscoveryAndValidatesControllerVIP(t *testing.T) 
 				svc.DeletionTimestamp = &now
 			}
 			rules := GatewayBootstrapEgressRules(nil, svc)
-			wantCount := 3
+			wantCount := 4
 			if mode == "valid" {
-				wantCount = 4
+				wantCount = 5
 			}
 			if len(rules) != wantCount {
 				t.Fatalf("unexpected bootstrap grants: %+v", rules)
@@ -47,20 +47,29 @@ func TestGatewayBootstrapScopesDiscoveryAndValidatesControllerVIP(t *testing.T) 
 				!reflect.DeepEqual(dns.Ports, []netv1.NetworkPolicyPort{tcpPort(53), udpPort(53)}) {
 				t.Fatalf("DNS grant escaped CoreDNS: %+v", dns)
 			}
-			mesh := rules[1]
-			if len(mesh.To) != 1 || mesh.To[0].NamespaceSelector.MatchLabels["kubernetes.io/metadata.name"] != "os-mesh" ||
-				!reflect.DeepEqual(mesh.Ports, []netv1.NetworkPolicyPort{tcpPort(8080), tcpPort(8086), tcpPort(8090)}) {
-				t.Fatalf("unexpected mesh control-plane grant: %+v", mesh)
+			for i, target := range []struct {
+				component string
+				ports     []netv1.NetworkPolicyPort
+			}{
+				{"identity", []netv1.NetworkPolicyPort{tcpPort(8080)}},
+				{"destination", []netv1.NetworkPolicyPort{tcpPort(8086), tcpPort(8090)}},
+			} {
+				mesh := rules[i+1]
+				if len(mesh.To) != 1 || mesh.To[0].NamespaceSelector.MatchLabels["kubernetes.io/metadata.name"] != "os-mesh" ||
+					mesh.To[0].PodSelector == nil || mesh.To[0].PodSelector.MatchLabels["linkerd.io/control-plane-component"] != target.component ||
+					!reflect.DeepEqual(mesh.Ports, target.ports) {
+					t.Fatalf("unexpected mesh control-plane grant: %+v", mesh)
+				}
 			}
-			xds := rules[2]
+			xds := rules[3]
 			if len(xds.To) != 1 || xds.To[0].NamespaceSelector.MatchLabels["kubernetes.io/metadata.name"] != "os-gateway" ||
 				!reflect.DeepEqual(xds.To[0].PodSelector.MatchLabels, envoyControllerPods) ||
 				!reflect.DeepEqual(xds.Ports, []netv1.NetworkPolicyPort{tcpPort(18000)}) {
 				t.Fatalf("xDS grant escaped its native controller: %+v", xds)
 			}
-			if mode == "valid" && (rules[3].To[0].IPBlock.CIDR != "10.96.0.24/32" ||
-				!reflect.DeepEqual(rules[3].Ports, []netv1.NetworkPolicyPort{tcpPort(18000)})) {
-				t.Fatalf("controller VIP grant widened: %+v", rules[3])
+			if mode == "valid" && (rules[4].To[0].IPBlock.CIDR != "10.96.0.24/32" ||
+				!reflect.DeepEqual(rules[4].Ports, []netv1.NetworkPolicyPort{tcpPort(18000)})) {
+				t.Fatalf("controller VIP grant widened: %+v", rules[4])
 			}
 		})
 	}
@@ -877,5 +886,21 @@ func TestPasswordResetTransportDoesNotDependOnAppService(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestRestrictPlatformHTTPIngress(t *testing.T) {
+	flow := autheliaBFLMeshFlow("user-space-alice")
+	dst, ports := flow.destination()
+	policy := netv1.NetworkPolicy{ObjectMeta: npMeta("olares-platform-authelia-bfl-mesh-ingress", flow.service.Namespace), Spec: netv1.NetworkPolicySpec{
+		PodSelector: metav1.LabelSelector{MatchLabels: dst}, Ingress: []netv1.NetworkPolicyIngressRule{{Ports: ports, From: []netv1.NetworkPolicyPeer{platformPeer(flow.from.namespace, flow.from.selector), {NamespaceSelector: &metav1.LabelSelector{}}}}}}}
+	RestrictPlatformHTTPIngress(&policy)
+	if len(policy.Spec.Ingress) != 1 || len(policy.Spec.Ingress[0].From) != 1 || !reflect.DeepEqual(policy.Spec.Ingress[0].Ports, []netv1.NetworkPolicyPort{tcpPort(4143)}) {
+		t.Fatalf("unexpected mesh grant: %v", policy.Spec)
+	}
+	delete(policy.Spec.PodSelector.MatchLabels, platformMeshControlPlaneLabel)
+	RestrictPlatformHTTPIngress(&policy)
+	if len(policy.Spec.Ingress) != 0 {
+		t.Fatal("unenrolled target received HTTP ingress")
 	}
 }

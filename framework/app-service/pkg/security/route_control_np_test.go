@@ -89,7 +89,7 @@ func TestIsCallerJWTManagedNPAndExternal(t *testing.T) {
 	if IsCallerJWTManagedNP(routeControl) {
 		t.Fatal("route-control must not match caller-jwt")
 	}
-	meshNP := NewAppGatewayMeshNPOsMesh()
+	meshNP := LinkerdBootstrapIngressPolicies()[0]
 	if !IsAppGatewayMeshManagedNP(meshNP) {
 		t.Fatal("expected app-gateway-mesh NP")
 	}

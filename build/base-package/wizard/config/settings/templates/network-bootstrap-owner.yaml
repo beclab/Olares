@@ -1,0 +1,32 @@
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: olares-network-bootstrap-owner
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["networking.k8s.io"]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE", "DELETE"]
+        resources: ["networkpolicies"]
+        scope: Namespaced
+  matchConditions:
+    - name: app-service-platform-bootstrap
+      expression: >-
+        request.userInfo.username == 'system:serviceaccount:os-framework:os-internal' &&
+        ((request.namespace == 'os-mesh' && (object == null ? request.name : object.metadata.name) in [
+          'olares-platform-linkerd-identity', 'olares-platform-linkerd-discovery',
+          'olares-bootstrap-linkerd-certificate-api']) ||
+         (request.namespace == 'os-gateway' && (object == null ? request.name : object.metadata.name) == 'olares-platform-gateway-mesh-callers'))
+  validations:
+    - expression: 'false'
+      message: Platform bootstrap NetworkPolicies are managed by the installer release.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: olares-network-bootstrap-owner
+spec:
+  policyName: olares-network-bootstrap-owner
+  validationActions: [Deny, Audit]

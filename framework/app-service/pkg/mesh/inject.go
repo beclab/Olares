@@ -137,9 +137,6 @@ func EnsureCallerNamespaceMeshAccess(ctx context.Context, c client.Client, names
 		}
 	}
 	if !changed {
-		if enable {
-			return EnsureAppGatewayMeshNetworkPolicies(ctx, c)
-		}
 		return nil
 	}
 	if err := c.Update(ctx, &ns); err != nil {
@@ -148,11 +145,6 @@ func EnsureCallerNamespaceMeshAccess(ctx context.Context, c client.Client, names
 	}
 	klog.Infof("mesh-xport: caller ns=%s in-cluster-caller=%v sharedNS=%v (ns inject not written)",
 		namespace, enable, isSharedNS)
-	if enable {
-		if err := EnsureAppGatewayMeshNetworkPolicies(ctx, c); err != nil {
-			return err
-		}
-	}
 	return nil
 }
 

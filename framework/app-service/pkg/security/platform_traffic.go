@@ -57,15 +57,7 @@ func gatewayDataPlanePods(gateway string) map[string]string {
 // readiness can be established. Keep DNS, mesh discovery and xDS reachable in
 // that same write so configuration updates can finish without that readiness.
 func GatewayBootstrapEgressRules(dns, controller *corev1.Service) []netv1.NetworkPolicyEgressRule {
-	rules := []netv1.NetworkPolicyEgressRule{
-		CoreDNSEgressRule(dns),
-		{
-			To: []netv1.NetworkPolicyPeer{{NamespaceSelector: &metav1.LabelSelector{
-				MatchLabels: map[string]string{"kubernetes.io/metadata.name": "os-mesh"},
-			}}},
-			Ports: []netv1.NetworkPolicyPort{tcpPort(8080), tcpPort(8086), tcpPort(8090)},
-		},
-	}
+	rules := append([]netv1.NetworkPolicyEgressRule{CoreDNSEgressRule(dns)}, LinkerdBootstrapEgressRules()...)
 	flow := platformServiceFlow{service: types.NamespacedName{Namespace: "os-gateway", Name: "envoy-gateway"},
 		to: envoyControllerPods, servicePort: 18000, targetPort: 18000}
 	if verified := flow.egressRules(controller); len(verified) > 0 {
@@ -304,6 +296,9 @@ func PlatformTrafficNamespaces(service types.NamespacedName) []string {
 
 func BuildPlatformTrafficPolicies(namespace string, services map[types.NamespacedName]*corev1.Service) []netv1.NetworkPolicy {
 	var policies []netv1.NetworkPolicy
+	if namespace == lldapServiceKey.Namespace {
+		policies = append(policies, lldapExistingCallersPolicy(services[lldapServiceKey]))
+	}
 	if namespace == appServiceChartRepository.from.namespace {
 		// The Market Helm chart owns ingress so this optional dependency
 		// doesn't isolate Market before its strict rollout.
@@ -628,16 +623,22 @@ func IsL4HostNetworkPod(pod *corev1.Pod) bool {
 // A hostNetwork Pod can present its node IP to the CNI. On this path the
 // listener's Entry client certificate is the workload authentication boundary.
 func L4HostNetworkIngressPolicy(pods []corev1.Pod) netv1.NetworkPolicy {
+	return hostNetworkIngressPolicy(l4HostIngressName, "os-gateway", gatewayDataPlanePods("app-gateway"),
+		pods, IsL4HostNetworkPod, 8443, 9444)
+}
+
+func hostNetworkIngressPolicy(name, namespace string, selector map[string]string, pods []corev1.Pod,
+	matches func(*corev1.Pod) bool, ports ...int32) netv1.NetworkPolicy {
 	policy := netv1.NetworkPolicy{
-		ObjectMeta: npMeta(l4HostIngressName, "os-gateway"),
+		ObjectMeta: npMeta(name, namespace),
 		Spec: netv1.NetworkPolicySpec{
-			PodSelector: metav1.LabelSelector{MatchLabels: gatewayDataPlanePods("app-gateway")},
+			PodSelector: metav1.LabelSelector{MatchLabels: selector},
 			PolicyTypes: []netv1.PolicyType{netv1.PolicyTypeIngress},
 		},
 	}
 	cidrs := make(map[string]struct{})
 	for _, pod := range pods {
-		if !IsL4HostNetworkPod(&pod) || !pod.DeletionTimestamp.IsZero() || pod.Spec.NodeName == "" {
+		if !matches(&pod) || !pod.DeletionTimestamp.IsZero() || pod.Spec.NodeName == "" {
 			continue
 		}
 		for _, address := range append(slices.Clone(pod.Status.HostIPs), corev1.HostIP{IP: pod.Status.HostIP}) {
@@ -651,9 +652,55 @@ func L4HostNetworkIngressPolicy(pods []corev1.Pod) netv1.NetworkPolicy {
 		peers = append(peers, netv1.NetworkPolicyPeer{IPBlock: &netv1.IPBlock{CIDR: cidr}})
 	}
 	if len(peers) > 0 {
-		policy.Spec.Ingress = []netv1.NetworkPolicyIngressRule{{
-			From: peers, Ports: []netv1.NetworkPolicyPort{tcpPort(8443), tcpPort(9444)},
-		}}
+		rule := netv1.NetworkPolicyIngressRule{From: peers}
+		for _, port := range ports {
+			rule.Ports = append(rule.Ports, tcpPort(port))
+		}
+		policy.Spec.Ingress = []netv1.NetworkPolicyIngressRule{rule}
 	}
 	return policy
+}
+
+// RestrictPlatformHTTPIngress applies to the per-workload transport inventory.
+// DNS and apiserver webhooks use the separate control-plane dependency writer.
+func RestrictPlatformHTTPIngress(policy *netv1.NetworkPolicy) {
+	if len(policy.Spec.Ingress) == 0 {
+		return
+	}
+	// Native protocols and the independent Entry mTLS and xDS channels.
+	switch policy.Name {
+	case "olares-platform-authelia-lldap-token-ingress", lldapExistingCallersIngress, HeadscaleHostIngressName:
+		// These existing direct paths remain independent of mesh enrollment.
+		return
+	case "olares-platform-app-service-nats-ingress", "olares-platform-backup-nats-ingress",
+		"olares-platform-authelia-nats-ingress", "olares-platform-lldap-nats-ingress", "olares-platform-vault-nats-ingress",
+		"olares-platform-desktop-nats-ingress", "olares-platform-desktop-redis-ingress", "olares-platform-authelia-ldap-ingress",
+		"olares-platform-lldap-citus-ingress", "olares-platform-authelia-citus-ingress", "olares-platform-infisical-citus-ingress", "olares-platform-vault-citus-ingress",
+		"olares-platform-infisical-kvrocks-ingress", "olares-platform-files-kvrocks-ingress",
+		"olares-platform-entry-gateway-xds-ingress", "olares-platform-internal-gateway-xds-ingress",
+		"olares-platform-l4-entry-ingress", "olares-platform-l4-authz-ingress", l4HostIngressName,
+		"olares-platform-app-service-entry-readiness-ingress", "olares-platform-app-service-authz-readiness-ingress":
+		return
+	}
+	var allowed []netv1.NetworkPolicyIngressRule
+	if policy.Spec.PodSelector.MatchLabels[platformMeshControlPlaneLabel] == MeshControlPlaneNamespace {
+		for _, rule := range policy.Spec.Ingress {
+			proxy := slices.ContainsFunc(rule.Ports, func(p netv1.NetworkPolicyPort) bool {
+				return p.Protocol != nil && *p.Protocol == corev1.ProtocolTCP && p.Port != nil && *p.Port == intstr.FromInt32(4143) && p.EndPort == nil
+			})
+			if !proxy {
+				continue
+			}
+			var callers []netv1.NetworkPolicyPeer
+			for _, peer := range rule.From {
+				if peer.NamespaceSelector != nil && peer.PodSelector != nil && peer.PodSelector.MatchLabels[platformMeshControlPlaneLabel] == MeshControlPlaneNamespace {
+					callers = append(callers, peer)
+				}
+			}
+			if len(callers) > 0 {
+				allowed = append(allowed, netv1.NetworkPolicyIngressRule{From: callers, Ports: []netv1.NetworkPolicyPort{tcpPort(4143)}})
+			}
+		}
+	}
+	policy.Spec.Ingress = allowed
 }

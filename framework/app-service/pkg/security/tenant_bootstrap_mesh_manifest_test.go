@@ -2,6 +2,7 @@ package security
 
 import (
 	"os"
+	"reflect"
 	"testing"
 
 	netv1 "k8s.io/api/networking/v1"
@@ -11,7 +12,7 @@ import (
 )
 
 func TestTenantBootstrapWorkloadsCanReachMeshIdentity(t *testing.T) {
-	raw, err := os.ReadFile("../../../app-gateway/.olares/config/cluster/deploy/app-gateway-mesh-np-os-mesh.yaml")
+	raw, err := os.ReadFile("../../../../build/base-package/wizard/config/network-bootstrap/templates/linkerd-identity.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,6 +82,57 @@ func TestTenantBootstrapWorkloadsCanReachMeshIdentity(t *testing.T) {
 						t.Fatalf("Wizard readiness does not exercise the web server: %v", probe)
 					}
 				}
+			}
+		})
+	}
+}
+
+func TestTenantTaprImagesCanReachOnlyLinkerdProxyControlPorts(t *testing.T) {
+	policies := LinkerdBootstrapIngressPolicies()
+
+	const injected = "linkerd.io/control-plane-ns"
+	for _, tc := range []struct {
+		name, namespaceType, app, controlPlane string
+		ports                                  []int
+	}{
+		{"injected tenant TAPR", Internal, "tapr-images", "os-mesh", []int{8080, 8086, 8090}},
+		{"uninjected tenant TAPR", Internal, "tapr-images", "", nil},
+		{"other control plane", Internal, "tapr-images", "other-mesh", nil},
+		{"unenrolled tenant workload", Internal, "other-app", "", nil},
+		{"unenrolled outside tenant system namespace", UserSpace, "tapr-images", "", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var ports []int
+			for _, policy := range policies {
+				for _, rule := range policy.Spec.Ingress {
+					for _, peer := range rule.From {
+						ns, err := metav1.LabelSelectorAsSelector(peer.NamespaceSelector)
+						if err != nil {
+							t.Fatal(err)
+						}
+						pod, err := metav1.LabelSelectorAsSelector(peer.PodSelector)
+						if err != nil {
+							t.Fatal(err)
+						}
+						if !ns.Matches(labels.Set{NamespaceTypeLabel: tc.namespaceType}) ||
+							(peer.PodSelector != nil && !pod.Matches(labels.Set{"app": tc.app, injected: tc.controlPlane})) {
+							continue
+						}
+						if len(rule.Ports) == 0 {
+							t.Fatal("matched a grant with unrestricted ports")
+						}
+						for _, port := range rule.Ports {
+							if port.Port == nil || port.EndPort != nil || port.Protocol == nil || *port.Protocol != "TCP" {
+								t.Fatalf("unexpected control-plane port: %+v", port)
+							}
+							ports = append(ports, port.Port.IntValue())
+						}
+						break
+					}
+				}
+			}
+			if !reflect.DeepEqual(ports, tc.ports) {
+				t.Fatalf("allowed ports = %v, want %v", ports, tc.ports)
 			}
 		})
 	}

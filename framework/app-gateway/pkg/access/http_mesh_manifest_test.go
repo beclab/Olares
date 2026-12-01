@@ -172,7 +172,13 @@ func TestHTTPMeshAdmissionIsBoundAndFailClosed(t *testing.T) {
 			t.Fatalf("unexpected resource %v", doc["kind"])
 		}
 	}
-	want := map[string]bool{"olares-http-mesh-pods": true, "olares-http-mesh-namespace-servers": true, "olares-entry-mtls-client-validation": true, "olares-l4-authz-route-writer": true}
+	want := map[string]bool{
+		"olares-http-mesh-pods":                 true,
+		"olares-http-mesh-namespace-servers":    true,
+		"olares-http-mesh-networkpolicy-writer": true,
+		"olares-entry-mtls-client-validation":   true,
+		"olares-l4-authz-route-writer":          true,
+	}
 	if !reflect.DeepEqual(policies, want) || !reflect.DeepEqual(bindings, want) {
 		t.Fatalf("missing admission policies or bindings: %v %v", policies, bindings)
 	}

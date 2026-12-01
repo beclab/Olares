@@ -198,22 +198,7 @@ func authTransportPair(ctx context.Context, c client.Client, labels map[string]s
 	policies[0].Spec.Egress = append(policies[0].Spec.Egress, security.SystemServerDependencyEgressRules(dependencies)...)
 	// Route egress isolates this Pod before the namespace readiness gate. Its
 	// proxy must acquire identity/policy, and the business server needs API discovery.
-	for _, dependency := range []struct {
-		component string
-		ports     []int32
-	}{
-		{"identity", []int32{8080}}, {"destination", []int32{8086, 8090}},
-	} {
-		rule := netv1.NetworkPolicyEgressRule{To: []netv1.NetworkPolicyPeer{
-			(meshTransportPeer{mesh.LinkerdNamespace, map[string]string{
-				"linkerd.io/control-plane-component": dependency.component,
-			}}).networkPolicyPeer(),
-		}}
-		for _, port := range dependency.ports {
-			rule.Ports = append(rule.Ports, meshTransportPort(port))
-		}
-		policies[0].Spec.Egress = append(policies[0].Spec.Egress, rule)
-	}
+	policies[0].Spec.Egress = append(policies[0].Spec.Egress, security.LinkerdBootstrapEgressRules()...)
 	apiService, apiEndpoints := &corev1.Service{}, &corev1.Endpoints{}
 	apiKey := client.ObjectKey{Namespace: security.KubernetesAPINamespace, Name: security.KubernetesAPIName}
 	if err := c.Get(ctx, apiKey, apiService); client.IgnoreNotFound(err) != nil {
