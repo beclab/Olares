@@ -82,9 +82,11 @@ func TestConvergedNamespaceRetiresOnlyCoveredRouteIngress(t *testing.T) {
 	if err := c.Delete(ctx, record); err != nil {
 		t.Fatal(err)
 	}
-	reconcileTransport()
-	if err := c.Get(ctx, key, &netv1.NetworkPolicy{}); err != nil {
-		t.Fatalf("rollback did not restore legacy ingress: %v", err)
+	if _, err := upsertMeshTransports(ctx, c, route, policies); err == nil {
+		t.Fatal("missing evidence after retirement should block transport reconciliation")
+	}
+	if err := c.Get(ctx, key, &netv1.NetworkPolicy{}); !apierrors.IsNotFound(err) {
+		t.Fatalf("missing evidence restored legacy ingress: %v", err)
 	}
 }
 

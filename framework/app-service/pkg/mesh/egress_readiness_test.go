@@ -323,6 +323,9 @@ func verifyHTTPMeshCutover(t *testing.T, c client.Client, ns *corev1.Namespace, 
 	if err := c.Update(ctx, &attestation); err != nil {
 		t.Fatal(err)
 	}
+	if err := c.Get(ctx, key, &replacement); err != nil {
+		t.Fatal(err)
+	}
 	if err := c.Delete(ctx, &replacement); err != nil {
 		t.Fatal(err)
 	}
@@ -345,14 +348,14 @@ func verifyHTTPMeshCutover(t *testing.T, c client.Client, ns *corev1.Namespace, 
 	if err := c.Update(ctx, &config); err != nil {
 		t.Fatal(err)
 	}
-	if handled, err := ReconcileHTTPMeshNetworkPolicy(ctx, c, c, ns); handled || err != nil {
-		t.Fatalf("legacy writers should resume on rollback: %v, %v", handled, err)
+	if handled, err := ReconcileHTTPMeshNetworkPolicy(ctx, c, c, ns); !handled || err == nil {
+		t.Fatalf("missing evidence after cutover must block legacy writes: %v, %v", handled, err)
 	}
-	if active, err := HTTPMeshTransportConverged(ctx, c, ns.Name); active || err != nil {
-		t.Fatalf("projected writers should resume on rollback: %v, %v", active, err)
+	if active, err := HTTPMeshTransportConverged(ctx, c, ns.Name); active || err == nil {
+		t.Fatalf("missing evidence after cutover must block projected writes: %v, %v", active, err)
 	}
 	if err := c.Get(ctx, key, &netv1.NetworkPolicy{}); err != nil {
-		t.Fatalf("rollback removed fallback before legacy grants were restored: %v", err)
+		t.Fatalf("missing evidence removed the installed replacement: %v", err)
 	}
 }
 

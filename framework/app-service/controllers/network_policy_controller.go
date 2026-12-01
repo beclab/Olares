@@ -420,9 +420,7 @@ func (r *NetworkPolicyReconciler) reconcileNetworkPolicy(ctx context.Context, ns
 						sel.MatchLabels[security.NamespaceOwnerLabel] = owner
 					}
 				}
-				np.Spec.Ingress = append(np.Spec.Ingress, netv1.NetworkPolicyIngressRule{
-					From: security.NodeTunnelRule(),
-				})
+				security.AppendNodeTunnelIngressRule(np, security.NodeTunnelRule())
 			}
 		} else if owner, ok := ns.Labels[security.NamespaceOwnerLabel]; ok && owner != "" {
 			// app namespace networkpolicy
@@ -475,9 +473,7 @@ func (r *NetworkPolicyReconciler) reconcileNetworkPolicy(ctx context.Context, ns
 					}
 				}
 
-				np.Spec.Ingress = append(np.Spec.Ingress, netv1.NetworkPolicyIngressRule{
-					From: security.NodeTunnelRule(),
-				})
+				security.AppendNodeTunnelIngressRule(np, security.NodeTunnelRule())
 			}
 		} else if shared, ok := ns.Labels[security.NamespaceSharedLabel]; ok && shared != "false" {
 			// shared namespace networkpolicy
@@ -541,9 +537,7 @@ func (r *NetworkPolicyReconciler) reconcileNetworkPolicy(ctx context.Context, ns
 					}
 				}
 
-				np.Spec.Ingress = append(np.Spec.Ingress, netv1.NetworkPolicyIngressRule{
-					From: security.NodeTunnelRule(),
-				})
+				security.AppendNodeTunnelIngressRule(np, security.NodeTunnelRule())
 
 			} // end of func npFix
 

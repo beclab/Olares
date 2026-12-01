@@ -76,7 +76,7 @@ func OwnsHTTPMeshNetworkPolicy(np *netv1.NetworkPolicy, ns *corev1.Namespace) bo
 }
 
 // HTTPMeshTransportConverged is used by writers before withdrawing a projected
-// transport leg. Loss of the attestation restores the projection for rollback.
+// transport leg. A completed cutover requires renewed evidence if its record is lost.
 func HTTPMeshTransportConverged(ctx context.Context, r client.Reader, namespace string) (bool, error) {
 	var ns corev1.Namespace
 	if err := r.Get(ctx, client.ObjectKey{Name: namespace}, &ns); err != nil {
@@ -89,15 +89,21 @@ func HTTPMeshTransportConverged(ctx context.Context, r client.Reader, namespace 
 		return false, nil
 	}
 	plan, err := httpMeshConvergenceIntent(ctx, r, &ns)
-	if err != nil || plan == nil {
+	if err != nil {
 		return false, err
 	}
 	var np netv1.NetworkPolicy
 	if err := r.Get(ctx, client.ObjectKey{Namespace: namespace, Name: security.HTTPMeshNetworkPolicyName}, &np); err != nil {
-		if plan.ReplacementPolicyUID == "" && apierrors.IsNotFound(err) {
+		if apierrors.IsNotFound(err) && (plan == nil || plan.ReplacementPolicyUID == "") {
 			return false, nil
 		}
 		return false, fmt.Errorf("read HTTP mesh NetworkPolicy: %w", err)
+	}
+	if plan == nil {
+		if OwnsHTTPMeshNetworkPolicy(&np, &ns) {
+			return false, checkHTTPMeshStaging(&np)
+		}
+		return false, nil
 	}
 	if !OwnsHTTPMeshNetworkPolicy(&np, &ns) {
 		return false, fmt.Errorf("HTTP mesh NetworkPolicy %s/%s has unexpected ownership", np.Namespace, np.Name)
@@ -148,10 +154,16 @@ func ReconcileHTTPMeshNetworkPolicy(ctx context.Context, c client.Client, r clie
 	}
 	exists := err == nil
 	plan, err := httpMeshConvergenceIntent(ctx, r, ns)
-	if err != nil || plan == nil {
-		// On rollback the old writers resume while the replacement stays in
-		// place. Removing it requires separate confirmation of restored grants.
+	if err != nil {
 		return false, err
+	}
+	if plan == nil {
+		if exists && OwnsHTTPMeshNetworkPolicy(&current, ns) {
+			if err := checkHTTPMeshStaging(&current); err != nil {
+				return true, err
+			}
+		}
+		return false, nil
 	}
 	if exists && !OwnsHTTPMeshNetworkPolicy(&current, ns) {
 		return false, fmt.Errorf("HTTP mesh NetworkPolicy %s is not owned by this namespace reconciliation", key)
