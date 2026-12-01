@@ -76,3 +76,21 @@
 .vp-doc .engine-comparison td:last-child {
   width: 40%;
 }
+
+/* GPU resource tables keep labels together and allow room for comparisons. */
+.gpu-resource-table th:first-child,
+.gpu-resource-table td:first-child {
+  white-space: nowrap;
+}
+
+.doc-table--comparison table {
+  min-width: 36rem;
+}
+
+.doc-table--comparison th:nth-child(2) {
+  width: 32%;
+}
+
+.gpu-resource-table td ul {
+  margin: 0;
+}
