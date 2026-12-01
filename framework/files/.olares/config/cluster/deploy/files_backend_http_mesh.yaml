@@ -6,8 +6,8 @@
 {{- fail "Files backend grants require filesBackendHTTPMesh.enforce" -}}
 {{- end -}}
 {{- if $mesh.enforce -}}
-{{- if or (ne .Release.Namespace "os-framework") (and (hasKey .Values "fullHTTPMesh") (not .Values.fullHTTPMesh)) -}}
-{{- fail "Files backend HTTP enforcement requires fullHTTPMesh in os-framework" -}}
+{{- if ne .Release.Namespace "os-framework" -}}
+{{- fail "Files backend HTTP enforcement belongs in os-framework" -}}
 {{- end -}}
 {{- $seen := dict -}}
 apiVersion: policy.linkerd.io/v1beta3

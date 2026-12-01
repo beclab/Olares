@@ -9,9 +9,6 @@
 {{- fail "Auth backend grants require authBackendHTTPMesh.enforce" -}}
 {{- end -}}
 {{- if $policy.enforce -}}
-{{- if and (hasKey .Values "fullHTTPMesh") (not .Values.fullHTTPMesh) -}}
-{{- fail "Auth backend HTTP mesh enforcement requires fullHTTPMesh" -}}
-{{- end -}}
 {{- if ne .Release.Namespace "os-framework" -}}
 {{- fail "Auth backend HTTP mesh policy must be deployed in os-framework" -}}
 {{- end -}}

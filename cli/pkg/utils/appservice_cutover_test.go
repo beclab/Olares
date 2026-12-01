@@ -1,0 +1,171 @@
+package utils
+
+import (
+	"context"
+	"errors"
+	"io"
+	"os"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"helm.sh/helm/v3/pkg/action"
+	"helm.sh/helm/v3/pkg/chart"
+	"helm.sh/helm/v3/pkg/chartutil"
+	"helm.sh/helm/v3/pkg/kube"
+	"helm.sh/helm/v3/pkg/kube/fake"
+	"helm.sh/helm/v3/pkg/release"
+	"helm.sh/helm/v3/pkg/storage"
+	"helm.sh/helm/v3/pkg/storage/driver"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/util/yaml"
+	dynamicfake "k8s.io/client-go/dynamic/fake"
+)
+
+func TestFreshInstallActivatesAppService6755(t *testing.T) {
+	workload, err := os.ReadFile("../../../framework/app-service/.olares/config/cluster/deploy/appservice_deploy.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, failure := range []string{"none", "traffic", "rollout"} {
+		probeFails := failure == "traffic"
+		client := &failFirstAppServiceRollout{PrintingKubeClient: fake.PrintingKubeClient{Out: io.Discard}, fail: failure == "rollout"}
+		cfg := &action.Configuration{Capabilities: chartutil.DefaultCapabilities, Releases: storage.Init(driver.NewMemory()), KubeClient: client, Log: t.Logf}
+		c := &chart.Chart{Metadata: &chart.Metadata{Name: frameworkRelease, Version: "1.0.0", APIVersion: "v2"}, Templates: []*chart.File{{Name: "templates/appservice_deploy.yaml", Data: workload}}}
+		values := map[string]any{"rootPath": "/olares"}
+		if err := PrepareAppServiceAPIValues(cfg, frameworkRelease, values, []AppServiceAPITenant{{Name: "alice", Role: "owner"}}); err != nil {
+			t.Fatal(err)
+		}
+		prepared := &release.Release{Name: frameworkRelease, Namespace: frameworkRelease, Version: 1, Chart: c, Info: &release.Info{Status: release.StatusDeployed}, Config: values}
+		if err := cfg.Releases.Create(prepared); err != nil {
+			t.Fatal(err)
+		}
+		called := false
+		err := activatePreparedFramework(t.Context(), cfg, prepared, nil, func() error {
+			active, err := cfg.Releases.Deployed(frameworkRelease)
+			if err != nil {
+				return err
+			}
+			api := active.Config["appServiceAPI"].(map[string]any)
+			if active.Version != 2 || api["strict"] != true || !reflect.DeepEqual(api["tenants"], values["appServiceAPI"].(map[string]any)["tenants"]) || !strings.Contains(active.Manifest, "traffic.olares.io/app-service-api-mtls: required") || !strings.Contains(active.Manifest, "config.linkerd.io/default-inbound-policy: deny") || !strings.Contains(active.Manifest, "linkerd.io/inject: enabled") {
+				t.Fatal("strict revision lost enrollment or did not render")
+			}
+			called = true
+			if probeFails {
+				return errors.New("probe failed")
+			}
+			return nil
+		})
+		if called == (failure == "rollout") || (err != nil) != (failure != "none") {
+			t.Fatalf("activation: %v", err)
+		}
+		end, err := cfg.Releases.Last(frameworkRelease)
+		if err != nil || end.Version != 2 || end.Config["appServiceAPI"].(map[string]any)["strict"] != true || end.Config["marketBackendMTLS"] != nil || end.Config["authBackendHTTPMesh"] != nil {
+			t.Fatal("strict target lost after verification", err)
+		}
+		if (end.Info.Status == release.StatusFailed) != (failure == "rollout") {
+			t.Fatal("unexpected rollout status", end.Info.Status)
+		}
+
+	}
+}
+
+type failFirstAppServiceRollout struct {
+	fake.PrintingKubeClient
+	fail bool
+}
+
+func (c *failFirstAppServiceRollout) Wait(resources kube.ResourceList, timeout time.Duration) error {
+	if c.fail {
+		c.fail = false
+		return errors.New("strict rollout did not become ready")
+	}
+	return c.PrintingKubeClient.Wait(resources, timeout)
+}
+
+func TestActual6755ChartReadiness(t *testing.T) {
+	data, err := os.ReadFile("../../../framework/app-service/.olares/config/cluster/deploy/appservice_api_mesh.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := &chart.Chart{Metadata: &chart.Metadata{Name: frameworkRelease, Version: "1.0.0"}, Templates: []*chart.File{{Name: "templates/deploy/appservice_api_mesh.yaml", Data: data}}}
+	rev := &release.Release{Name: frameworkRelease, Namespace: frameworkRelease, Chart: c, Config: map[string]any{"appServiceAPI": map[string]any{"tenants": []any{"alice"}, "userProvisioners": []any{"alice"}}}}
+	manifest, err := appServicePolicyManifest(rev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := yaml.NewYAMLOrJSONDecoder(strings.NewReader(manifest), 4096)
+	var objs []runtime.Object
+	for {
+		var obj unstructured.Unstructured
+		err := d.Decode(&obj)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if obj.GetKind() == "HTTPRoute" {
+			parents, _, _ := unstructured.NestedSlice(obj.Object, "spec", "parentRefs")
+			obj.Object["status"] = map[string]any{"parents": []any{map[string]any{"controllerName": "linkerd.io/policy-controller", "parentRef": parents[0], "conditions": []any{map[string]any{"type": "Accepted", "status": "True"}}}}}
+		}
+		if obj.GetName() != "" {
+			objs = append(objs, &obj)
+		}
+	}
+	client := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), objs...)
+	if err := waitForFrameworkAppServiceRoutes(t.Context(), client, manifest); err != nil {
+		t.Fatal(err)
+	}
+	// Retry over a deployed strict revision must recheck the complete policy
+	// and workload readiness without creating another revision or relaxing the listener.
+	rev.Version = 1
+	rev.Info = &release.Info{Status: release.StatusDeployed}
+	rev.Config["appServiceAPI"].(map[string]any)["strict"] = true
+	cfg := &action.Configuration{Releases: storage.Init(driver.NewMemory())}
+	if err := cfg.Releases.Create(rev); err != nil {
+		t.Fatal(err)
+	}
+	probed := false
+	if err := finishAppServiceAPI(t.Context(), cfg, client, func() error { probed = true; return nil }); err != nil || !probed {
+		t.Fatal("strict retry did not verify", err)
+	}
+	latest, err := cfg.Releases.Last(frameworkRelease)
+	if err != nil || latest.Version != 1 {
+		t.Fatal("strict retry changed release history", err)
+	}
+	res := client.Resource(schema.GroupVersionResource{Group: "policy.linkerd.io", Version: "v1alpha1", Resource: "meshtlsauthentications"}).Namespace(frameworkRelease)
+	authn, err := res.Get(t.Context(), "market-status-version", metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	authn.Object["spec"] = map[string]any{"identities": []any{"*"}}
+	if _, err := res.Update(t.Context(), authn, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Millisecond)
+	defer cancel()
+	if err := waitForFrameworkAppServiceRoutes(ctx, client, manifest); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("incorrect identity passed readiness: %v", err)
+	}
+	err = finishAppServiceAPI(ctx, cfg, client, func() error { t.Fatal("probed before policy was ready"); return nil })
+	if err == nil {
+		t.Fatal("unready policy did not stop strict retry")
+	}
+	latest, err = cfg.Releases.Last(frameworkRelease)
+	if err != nil || latest.Version != 1 {
+		t.Fatal("unready policies changed release", err)
+	}
+	if _, err := appServicePolicyManifest(&release.Release{Chart: &chart.Chart{}}); err == nil {
+		t.Fatal("accepted missing 6755 template")
+	}
+	if err := waitForFrameworkAppServiceRoutes(t.Context(), client, ""); err == nil {
+		t.Fatal("accepted empty 6755 route inventory")
+	}
+
+}

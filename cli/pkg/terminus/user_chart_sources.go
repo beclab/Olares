@@ -52,7 +52,7 @@ func validateUserChartSources(configDir string) error {
 		if readErr != nil && !os.IsNotExist(readErr) {
 			return fmt.Errorf("inspect launcher activation policy: %w", readErr)
 		}
-		if strings.Contains(string(launcher), "$fullHTTPMesh") {
+		if strings.Contains(string(launcher), `"frontend-modules"`) {
 			return fmt.Errorf("full HTTP mesh bundle is missing %s", nonce)
 		}
 		return nil

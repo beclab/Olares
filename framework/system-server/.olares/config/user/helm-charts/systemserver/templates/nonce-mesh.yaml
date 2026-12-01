@@ -71,9 +71,6 @@ spec:
   (ne .Release.Namespace (printf "user-space-%s" .Values.bfl.username))) -}}
 {{- fail "systemServerRegistryHTTPMesh requires the owning tenant launcher namespace" -}}
 {{- end -}}
-{{- if and $registry.enforce (hasKey .Values "fullHTTPMesh") (not .Values.fullHTTPMesh) -}}
-{{- fail "systemServerRegistryHTTPMesh requires fullHTTPMesh" -}}
-{{- end -}}
 {{- if and (not $registry.enforce) $registry.grants -}}
 {{- fail "system-server registration grants require systemServerRegistryHTTPMesh.enforce" -}}
 {{- end -}}

@@ -428,8 +428,7 @@ func (t *CheckAppServiceAPIPolicies) Execute(runtime connector.Runtime) error {
 	if err != nil {
 		return err
 	}
-	return utils.WaitForPreparedAppServiceAPI(context.Background(), config,
-		[]utils.AppServiceAPITenant{{Name: t.KubeConf.Arg.User.UserName, Role: "owner"}})
+	return utils.ActivateAppServiceAPI(context.Background(), config)
 }
 
 func getGpuType(gpuEnable bool) (gpuType string) {

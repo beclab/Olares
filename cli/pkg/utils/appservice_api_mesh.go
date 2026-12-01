@@ -66,7 +66,14 @@ func prepareAppServiceAPIValues(values, previous map[string]any, tenants []AppSe
 	if len(names) == 0 {
 		return fmt.Errorf("no eligible app-service API tenants")
 	}
-	configured, _ := previous["appServiceAPIMesh"].(map[string]any)
+	configured, current := previous["appServiceAPI"].(map[string]any)
+	strict := configured["strict"] == true
+	if !current {
+		// Import the cutover state from releases that used the old mesh values.
+		configured, _ = previous["appServiceAPIMesh"].(map[string]any)
+		// The legacy template omitted enrollment when full mesh was disabled.
+		strict = configured["activate"] == true && previous["fullHTTPMesh"] != false
+	}
 	// The owner is enrolled on a fresh installation. Existing explicitly
 	// delegated provisioners survive upgrades only while still administrators.
 	provisioners := map[string]bool{}
@@ -84,24 +91,22 @@ func prepareAppServiceAPIValues(values, previous map[string]any, tenants []AppSe
 			provisioners[name] = true
 		}
 	}
-	next := map[string]any{"prepare": true, "tenants": names, "userProvisioners": slices.Sorted(maps.Keys(provisioners))}
-	for _, flag := range []string{"activate", "marketLifecycle", "systemEnvWrites"} {
-		if configured[flag] == true {
-			next[flag] = true
-		}
-	}
-	// Existing opt-ins apply to the cohort the operator enrolled. Discovery of
-	// a new tenant must not expand system configuration or Market write access.
-	for _, feature := range []struct{ flag, scope string }{
+	next := map[string]any{"strict": strict, "tenants": names, "userProvisioners": slices.Sorted(maps.Keys(provisioners))}
+	// Discovery must not expand previously enrolled write cohorts.
+	for _, feature := range []struct{ legacyFlag, scope string }{
 		{"systemEnvWrites", "systemEnvWriterTenants"},
 		{"marketLifecycle", "marketLifecycleTenants"},
 	} {
-		if next[feature.flag] != true {
-			continue
-		}
 		configuredTenants, exists := configured[feature.scope]
-		if !exists {
-			configuredTenants = configured["tenants"]
+		if !current {
+			if configured[feature.legacyFlag] != true {
+				continue
+			}
+			if !exists {
+				configuredTenants = configured["tenants"]
+			}
+		} else if !exists {
+			continue
 		}
 		scoped := []string{}
 		if previousTenants, ok := configuredTenants.([]any); ok {
@@ -114,7 +119,7 @@ func prepareAppServiceAPIValues(values, previous map[string]any, tenants []AppSe
 		slices.Sort(scoped)
 		next[feature.scope] = slices.Compact(scoped)
 	}
-	values["appServiceAPIMesh"] = next
+	values["appServiceAPI"] = next
 	if market, ok := previous["marketBackendMTLS"].(map[string]any); ok && market["prepare"] == true {
 		marketValues := maps.Clone(market)
 		// Keep Helm's existing tenant ownership. The Market tenant
@@ -158,21 +163,12 @@ func waitForPreparedAppServiceAPI(ctx context.Context, client dynamic.Interface,
 			routes = append(routes, launcherRoute{"os-framework", "settings-user-create-" + tenant.Name, "app-service-api", ""})
 		}
 	}
-	server := client.Resource(schema.GroupVersionResource{Group: "policy.linkerd.io", Version: "v1beta3", Resource: "servers"}).Namespace("os-framework")
-	obj, err := server.Get(ctx, "app-service-api", metav1.GetOptions{})
-	if err != nil {
+	if err := checkAppServiceAPIServer(ctx, client); err != nil {
 		return err
-	}
-	port, _, _ := unstructured.NestedInt64(obj.Object, "spec", "port")
-	policy, _, _ := unstructured.NestedString(obj.Object, "spec", "accessPolicy")
-	selector, _, _ := unstructured.NestedStringMap(obj.Object, "spec", "podSelector", "matchLabels")
-	if obj.GetDeletionTimestamp() != nil || port != 6755 || policy != "deny" ||
-		selector["tier"] != "app-service" || selector["traffic.olares.io/app-service-api-mtls"] != "required" {
-		return fmt.Errorf("app-service-api Server does not protect the expected listener")
 	}
 	gvr := schema.GroupVersionResource{Group: "policy.linkerd.io", Version: "v1alpha1"}
 	var missing string
-	err = wait.PollUntilContextTimeout(ctx, time.Second, 90*time.Second, true, func(ctx context.Context) (bool, error) {
+	err := wait.PollUntilContextTimeout(ctx, time.Second, 90*time.Second, true, func(ctx context.Context) (bool, error) {
 		for _, kind := range []string{"authorizationpolicies", "meshtlsauthentications"} {
 			gvr.Resource = kind
 			for _, route := range routes {
@@ -195,4 +191,22 @@ func waitForPreparedAppServiceAPI(ctx context.Context, client dynamic.Interface,
 		return fmt.Errorf("waiting for app-service API authorization %s: %w", missing, err)
 	}
 	return waitForLauncherRoutes(ctx, client, routes)
+}
+
+func checkAppServiceAPIServer(ctx context.Context, client dynamic.Interface) error {
+	server := client.Resource(schema.GroupVersionResource{Group: "policy.linkerd.io", Version: "v1beta3", Resource: "servers"}).Namespace("os-framework")
+	obj, err := server.Get(ctx, "app-service-api", metav1.GetOptions{})
+	if err != nil {
+		return err
+	}
+	port, _, _ := unstructured.NestedInt64(obj.Object, "spec", "port")
+	policy, _, _ := unstructured.NestedString(obj.Object, "spec", "accessPolicy")
+	protocol, _, _ := unstructured.NestedString(obj.Object, "spec", "proxyProtocol")
+	expressions, _, _ := unstructured.NestedSlice(obj.Object, "spec", "podSelector", "matchExpressions")
+	selector, _, _ := unstructured.NestedStringMap(obj.Object, "spec", "podSelector", "matchLabels")
+	if obj.GetDeletionTimestamp() != nil || port != 6755 || policy != "deny" || protocol != "HTTP/1" || len(selector) != 2 || len(expressions) != 0 ||
+		selector["tier"] != "app-service" || selector["traffic.olares.io/app-service-api-mtls"] != "required" {
+		return fmt.Errorf("app-service-api Server does not protect the expected listener")
+	}
+	return nil
 }

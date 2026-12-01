@@ -78,10 +78,24 @@ func renderMeshManifestsInNamespace(t *testing.T, namespace string, onlyReleaseN
 	return resources, nil
 }
 
+const appServiceCharts = "../../.olares/config/cluster/deploy/"
+
+func addL4ReleaseFile(t *testing.T, c *chart.Chart, template string) {
+	t.Helper()
+	if filepath.Base(template) != "bfl_deploy.yaml" {
+		return
+	}
+	manifest, err := os.ReadFile("../../../l4-bfl-proxy/.olares/Olares.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Files = append(c.Files, &chart.File{Name: "l4-proxy-release.yaml", Data: manifest})
+}
+
 func TestAppServiceAPIMeshRolloutAndPortBoundaries(t *testing.T) {
-	meshValues := func(prepare, activate bool) map[string]any {
-		return map[string]any{"appServiceAPIMesh": map[string]any{
-			"prepare": prepare, "activate": activate, "tenants": []string{"alice", "bob"},
+	meshValues := func(strict bool) map[string]any {
+		return map[string]any{"appServiceAPI": map[string]any{
+			"strict": strict, "tenants": []string{"alice", "bob"},
 		}}
 	}
 	podMetadata := func(docs map[string]map[string]any, key string) map[string]any {
@@ -94,12 +108,12 @@ func TestAppServiceAPIMeshRolloutAndPortBoundaries(t *testing.T) {
 		t.Fatal(err)
 	}
 	if baseline["Server/app-service-api"] != nil {
-		t.Fatal("API mesh must be opt-in")
+		t.Fatal("API policies require installer-supplied tenant inventory")
 	}
-	if _, err := renderAppServiceMeshManifests(t, meshValues(false, true)); err == nil {
+	if _, err := renderAppServiceMeshManifests(t, map[string]any{"appServiceAPI": map[string]any{"strict": true}}); err == nil {
 		t.Fatal("activated API workload without prepared policies")
 	}
-	preparing := meshValues(true, false)
+	preparing := meshValues(false)
 	preparing["marketLinkerd"] = true
 	prepared, err := renderAppServiceMeshManifests(t, preparing)
 	if err != nil {
@@ -107,6 +121,14 @@ func TestAppServiceAPIMeshRolloutAndPortBoundaries(t *testing.T) {
 	}
 	const app = "StatefulSet/app-service"
 	const market = "Deployment/market-deployment"
+	if prepared["Server/app-service-api"] == nil {
+		t.Fatal("installer inventory must prepare the API policies")
+	}
+	metadataBefore := podMetadata(prepared, app)
+	annotationsBefore := metadataBefore["annotations"].(map[string]any)
+	if annotationsBefore["linkerd.io/inject"] != "enabled" || annotationsBefore["config.linkerd.io/proxy-enable-native-sidecar"] != "true" || annotationsBefore["config.linkerd.io/skip-inbound-ports"] != "8433,8444" || metadataBefore["labels"].(map[string]any)["traffic.olares.io/app-service-api-mtls"] != nil {
+		t.Fatal("fresh installation must inject the proxy before enrolling port 6755")
+	}
 	if !reflect.DeepEqual(podMetadata(prepared, app), podMetadata(baseline, app)) {
 		t.Fatal("policy preparation changes the receiving workload")
 	}
@@ -115,7 +137,7 @@ func TestAppServiceAPIMeshRolloutAndPortBoundaries(t *testing.T) {
 		t.Fatal("Market needs its proxy before its existing init checks")
 	}
 
-	activeValues := meshValues(true, true)
+	activeValues := meshValues(true)
 	withoutMarketStrict, err := renderAppServiceMeshManifests(t, activeValues)
 	if err != nil {
 		t.Fatal(err)
@@ -130,7 +152,7 @@ func TestAppServiceAPIMeshRolloutAndPortBoundaries(t *testing.T) {
 			t.Fatalf("user provisioning must be opt-in: %s", name)
 		}
 	}
-	activeValues["appServiceAPIMesh"].(map[string]any)["userProvisioners"] = []string{"alice"}
+	activeValues["appServiceAPI"].(map[string]any)["userProvisioners"] = []string{"alice"}
 	activeValues["marketLinkerd"] = true
 	activeValues["marketBackendMTLS"] = map[string]any{"prepare": true, "activate": true, "tenants": []string{"alice", "bob"}}
 	rollout, err := renderAppServiceMeshManifests(t, activeValues)
@@ -146,7 +168,8 @@ func TestAppServiceAPIMeshRolloutAndPortBoundaries(t *testing.T) {
 			t.Fatalf("Market rollout must not grant lifecycle access: %s", name)
 		}
 	}
-	activeValues["appServiceAPIMesh"].(map[string]any)["marketLifecycle"] = true
+	mesh := activeValues["appServiceAPI"].(map[string]any)
+	mesh["marketLifecycleTenants"] = []string{"alice", "bob"}
 	activeValues["marketBackendMTLS"] = map[string]any{"prepare": true, "activate": false, "tenants": []string{"alice", "bob"}}
 	if _, err := renderAppServiceMeshManifests(t, activeValues); err == nil {
 		t.Fatal("Market lifecycle routes accepted unactivated Market ingress")
@@ -155,7 +178,6 @@ func TestAppServiceAPIMeshRolloutAndPortBoundaries(t *testing.T) {
 	if _, err := renderAppServiceMeshManifests(t, activeValues); err == nil {
 		t.Fatal("Market lifecycle routes accepted different ingress and API tenant inventories")
 	}
-	mesh := activeValues["appServiceAPIMesh"].(map[string]any)
 	mesh["marketLifecycleTenants"] = []string{"alice"}
 	scoped, err := renderAppServiceMeshManifests(t, activeValues)
 	if err != nil {
@@ -165,7 +187,7 @@ func TestAppServiceAPIMeshRolloutAndPortBoundaries(t *testing.T) {
 		scoped["AuthorizationPolicy/market-lifecycle-bob"] != nil {
 		t.Fatal("discovery of a read-only tenant changed the explicit Market write cohort")
 	}
-	delete(mesh, "marketLifecycleTenants")
+	mesh["marketLifecycleTenants"] = []string{"alice", "bob"}
 	activeValues["marketBackendMTLS"] = map[string]any{"prepare": true, "activate": true, "tenants": []string{"bob", "alice"}}
 	active, err := renderAppServiceMeshManifests(t, activeValues)
 	if err != nil {
@@ -303,16 +325,16 @@ func TestAppServiceAPIMeshRolloutAndPortBoundaries(t *testing.T) {
 
 func TestAppServiceMeshRequiresExplicitValidTenants(t *testing.T) {
 	for _, tenants := range [][]string{nil, {"other/tenant"}, {"tenant", "tenant"}} {
-		_, err := renderAppServiceMeshManifests(t, map[string]any{"appServiceAPIMesh": map[string]any{
-			"prepare": true, "tenants": tenants,
+		_, err := renderAppServiceMeshManifests(t, map[string]any{"appServiceAPI": map[string]any{
+			"tenants": tenants,
 		}})
 		if err == nil {
 			t.Fatalf("accepted invalid tenant inventory %v", tenants)
 		}
 	}
 	for _, provisioners := range [][]string{{"outside"}, {"alice", "alice"}} {
-		_, err := renderAppServiceMeshManifests(t, map[string]any{"appServiceAPIMesh": map[string]any{
-			"prepare": true, "tenants": []string{"alice", "bob"}, "userProvisioners": provisioners,
+		_, err := renderAppServiceMeshManifests(t, map[string]any{"appServiceAPI": map[string]any{
+			"tenants": []string{"alice", "bob"}, "userProvisioners": provisioners,
 		}})
 		if err == nil {
 			t.Fatalf("accepted invalid user provisioners %v", provisioners)
@@ -457,13 +479,13 @@ func TestMarketMeshRequiresEnrollmentAndMatchingTenant(t *testing.T) {
 			"marketBackendMTLS": map[string]any{
 				"prepare": prepare, "activate": activate, "tenants": tenants,
 			},
-			"appServiceAPIMesh":                   map[string]any{"prepare": true, "activate": true, "tenants": []string{"alice", "bob"}},
+			"appServiceAPI":                       map[string]any{"strict": true, "tenants": []string{"alice", "bob"}},
 			"bfl":                                 map[string]any{"username": "alice"},
 			"marketFrontendGatewayServiceAccount": "expected-entry",
 		}
 	}
 	missingReader := values(true, true, true, "alice")
-	delete(missingReader, "appServiceAPIMesh")
+	delete(missingReader, "appServiceAPI")
 	for _, input := range []map[string]any{
 		missingReader,
 		values(false, true, true, "alice"),

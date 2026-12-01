@@ -9,14 +9,21 @@ import (
 func TestAppServiceMeshScopedWrites(t *testing.T) {
 	tenants := []string{"alice", "bob"}
 	values := map[string]any{
-		"appServiceAPIMesh": map[string]any{"prepare": true, "activate": true, "tenants": tenants},
+		"appServiceAPI":     map[string]any{"strict": true, "tenants": tenants},
 		"marketBackendMTLS": map[string]any{"prepare": true, "activate": true, "tenants": tenants},
 		"marketLinkerd":     true,
 	}
 	render := func(lifecycle, systemEnvWrites bool) map[string]map[string]any {
 		t.Helper()
-		values["appServiceAPIMesh"].(map[string]any)["marketLifecycle"] = lifecycle
-		values["appServiceAPIMesh"].(map[string]any)["systemEnvWrites"] = systemEnvWrites
+		mesh := values["appServiceAPI"].(map[string]any)
+		delete(mesh, "marketLifecycleTenants")
+		delete(mesh, "systemEnvWriterTenants")
+		if lifecycle {
+			mesh["marketLifecycleTenants"] = tenants
+		}
+		if systemEnvWrites {
+			mesh["systemEnvWriterTenants"] = tenants
+		}
 		resources, err := renderAppServiceMeshManifests(t, values)
 		if err != nil {
 			t.Fatal(err)
@@ -105,7 +112,7 @@ func TestAppServiceMeshScopedWrites(t *testing.T) {
 
 func TestAppServiceRemoteOptionsRequiresSameTenantProxy(t *testing.T) {
 	resources, err := renderAppServiceMeshManifests(t, map[string]any{
-		"appServiceAPIMesh": map[string]any{"prepare": true, "tenants": []string{"alice", "bob"}},
+		"appServiceAPI": map[string]any{"tenants": []string{"alice", "bob"}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -163,8 +170,12 @@ func TestAppServiceAppStatusMeshAccess(t *testing.T) {
 	} {
 		t.Run(mode.name, func(t *testing.T) {
 			tenants := []string{"alice", "bob"}
+			mesh := map[string]any{"strict": true, "tenants": tenants}
+			if mode.marketLifecycle {
+				mesh["marketLifecycleTenants"] = tenants
+			}
 			resources, err := renderAppServiceMeshManifests(t, map[string]any{
-				"appServiceAPIMesh": map[string]any{"prepare": true, "activate": true, "tenants": tenants, "marketLifecycle": mode.marketLifecycle},
+				"appServiceAPI":     mesh,
 				"marketBackendMTLS": map[string]any{"prepare": mode.marketLifecycle, "activate": mode.marketLifecycle, "tenants": tenants},
 				"marketLinkerd":     mode.marketLifecycle,
 			})
@@ -244,9 +255,9 @@ func checkAppServiceCapability(t *testing.T, resources map[string]map[string]any
 func TestAppServiceEnrollmentDoesNotExpandExistingWrites(t *testing.T) {
 	tenants := []string{"alice", "bob"}
 	docs, err := renderAppServiceMeshManifests(t, map[string]any{
-		"appServiceAPIMesh": map[string]any{"prepare": true, "activate": true, "tenants": tenants,
-			"marketLifecycle": true, "marketLifecycleTenants": []string{"alice"},
-			"systemEnvWrites": true, "systemEnvWriterTenants": []string{"alice"},
+		"appServiceAPI": map[string]any{"strict": true, "tenants": tenants,
+			"marketLifecycleTenants": []string{"alice"},
+			"systemEnvWriterTenants": []string{"alice"},
 		},
 		"marketBackendMTLS": map[string]any{"prepare": true, "activate": true, "tenants": tenants},
 		"marketLinkerd":     true,

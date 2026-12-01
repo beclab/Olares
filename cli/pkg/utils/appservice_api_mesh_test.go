@@ -25,9 +25,9 @@ func TestPrepareAppServiceAPIValues(t *testing.T) {
 	if err := prepareAppServiceAPIValues(fresh, nil, tenants); err != nil {
 		t.Fatal(err)
 	}
-	wantFresh := map[string]any{"prepare": true,
+	wantFresh := map[string]any{"strict": false,
 		"tenants": []string{"alice", "bob", "carol"}, "userProvisioners": []string{"alice"}}
-	if !reflect.DeepEqual(fresh["appServiceAPIMesh"], wantFresh) || fresh["marketBackendMTLS"] != nil {
+	if !reflect.DeepEqual(fresh["appServiceAPI"], wantFresh) || fresh["marketBackendMTLS"] != nil {
 		t.Fatalf("preparation activated a listener or promoted a tenant: %v", fresh)
 	}
 
@@ -35,16 +35,53 @@ func TestPrepareAppServiceAPIValues(t *testing.T) {
 	if err := prepareAppServiceAPIValues(upgrade, previous, tenants); err != nil {
 		t.Fatal(err)
 	}
-	wantAPI := map[string]any{"prepare": true, "activate": true, "marketLifecycle": true, "systemEnvWrites": true,
+	wantAPI := map[string]any{"strict": true,
 		"marketLifecycleTenants": []string{"alice"}, "systemEnvWriterTenants": []string{"alice"},
 		"tenants": []string{"alice", "bob", "carol"}, "userProvisioners": []string{"alice", "carol"}}
 	wantMarket := map[string]any{"prepare": true, "activate": true, "tenants": []string{"alice"}}
-	if !reflect.DeepEqual(upgrade["appServiceAPIMesh"], wantAPI) ||
+	if !reflect.DeepEqual(upgrade["appServiceAPI"], wantAPI) ||
 		!reflect.DeepEqual(upgrade["marketBackendMTLS"], wantMarket) || upgrade["marketLinkerd"] != true {
 		t.Fatalf("upgrade drifted from the deployed security posture: %v", upgrade)
 	}
 	if old := previous["marketBackendMTLS"].(map[string]any)["tenants"]; !reflect.DeepEqual(old, []any{"alice"}) {
 		t.Fatal("preparation mutated the deployed release values")
+	}
+
+	legacy := map[string]any{
+		"fullHTTPMesh": false, "appServiceAPIMesh": map[string]any{"activate": true},
+	}
+	fromLegacy := map[string]any{}
+	if err := prepareAppServiceAPIValues(fromLegacy, legacy, tenants); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(fromLegacy["appServiceAPI"], wantFresh) {
+		t.Fatalf("migration enrolled a listener that was inactive in the legacy chart: %v", fromLegacy)
+	}
+
+	previous["appServiceAPI"] = map[string]any{
+		"strict": true, "tenants": []any{"alice", "bob", "carol"},
+		"userProvisioners":       []any{"alice", "carol"},
+		"marketLifecycleTenants": []any{"alice"}, "systemEnvWriterTenants": []any{"alice"},
+	}
+	repeated := map[string]any{}
+	if err := prepareAppServiceAPIValues(repeated, previous, tenants); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(repeated, upgrade) {
+		t.Fatalf("repeated upgrade changed the migrated policy: %v", repeated)
+	}
+
+	// Helm ReuseValues can retain the legacy key. Once migrated, the current
+	// state takes precedence over that historical configuration.
+	previous["appServiceAPI"] = map[string]any{
+		"strict": false, "tenants": []any{"alice"}, "userProvisioners": []any{"alice"},
+	}
+	retry := map[string]any{}
+	if err := prepareAppServiceAPIValues(retry, previous, tenants); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(retry["appServiceAPI"], wantFresh) {
+		t.Fatalf("historical values overrode current security posture: %v", retry)
 	}
 }
 
@@ -77,7 +114,7 @@ func TestAppServicePolicyPreparationRetriesMissingAuthorization(t *testing.T) {
 		return obj
 	}
 	server := object("policy.linkerd.io/v1beta3", "Server", "app-service-api", map[string]any{
-		"spec": map[string]any{"port": int64(6755), "accessPolicy": "deny",
+		"spec": map[string]any{"port": int64(6755), "accessPolicy": "deny", "proxyProtocol": "HTTP/1",
 			"podSelector": map[string]any{"matchLabels": map[string]any{
 				"tier": "app-service", "traffic.olares.io/app-service-api-mtls": "required",
 			}},

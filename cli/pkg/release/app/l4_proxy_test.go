@@ -31,9 +31,9 @@ func TestPackagedLauncherRendersReleaseL4ProxyImage(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, mesh := range []bool{false, true} {
+		for _, staleMeshValue := range []bool{false, true} {
 			values, err := chartutil.ToRenderValues(ch, map[string]any{
-				"fullHTTPMesh": mesh,
+				"fullHTTPMesh": staleMeshValue,
 				"bfl":          map[string]any{"username": "alice"},
 				"rootPath":     "/olares", "cluster": map[string]any{"arch": "amd64"},
 			}, chartutil.ReleaseOptions{Name: "launcher-alice", Namespace: "user-space-alice"}, nil)
@@ -52,7 +52,7 @@ func TestPackagedLauncherRendersReleaseL4ProxyImage(t *testing.T) {
 			}
 			got := out[ch.Name()+"/templates/bfl_deploy.yaml"]
 			if !strings.Contains(got, "name: L4_PROXY_IMAGE\n          value: \""+candidate.image+"\"") {
-				t.Fatalf("candidate image not rendered (mesh=%t): %q", mesh, candidate.image)
+				t.Fatalf("candidate image not rendered (legacy mesh value=%t): %q", staleMeshValue, candidate.image)
 			}
 		}
 	}

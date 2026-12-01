@@ -1,7 +1,7 @@
 {{- $mesh := default dict .Values.marketBackendMTLS -}}
 {{- if $mesh.prepare -}}
-{{- $appService := default dict .Values.appServiceAPIMesh -}}
-{{- if and $mesh.activate (not (and $appService.prepare $appService.activate)) -}}
+{{- $appService := default dict .Values.appServiceAPI -}}
+{{- if and $mesh.activate (not (and $appService.tenants $appService.strict)) -}}
 {{- fail "strict Market requires the enrolled app-service Chart reader" -}}
 {{- end -}}
 {{- if ne .Release.Namespace "os-framework" -}}

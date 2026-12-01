@@ -1,6 +1,6 @@
-{{- $mesh := default dict .Values.appServiceAPIMesh -}}
+{{- $mesh := default dict .Values.appServiceAPI -}}
 {{- $marketMesh := default dict .Values.marketBackendMTLS -}}
-{{- if $mesh.prepare -}}
+{{- if hasKey .Values "appServiceAPI" -}}
 {{- if ne .Release.Namespace "os-framework" -}}
 {{- fail "app-service API mesh policies belong in os-framework" -}}
 {{- end -}}
@@ -17,15 +17,11 @@
 {{- end -}}
 {{- end -}}
 {{- /* Enable only after the strict Market replicas are serving. The old replicas share market-sa. */ -}}
-{{- if $mesh.marketLifecycle -}}
+{{- if hasKey $mesh "marketLifecycleTenants" -}}
 {{- if not (and $marketMesh.activate $marketMesh.prepare .Values.marketLinkerd) -}}
 {{- fail "Market lifecycle routes require prepared Market mTLS and proxy injection" -}}
 {{- end -}}
-{{- $writeTenants := $mesh.tenants -}}
-{{- if hasKey $mesh "marketLifecycleTenants" -}}
-{{- $writeTenants = default (list) $mesh.marketLifecycleTenants -}}
-{{- end -}}
-{{- range $tenant := $writeTenants -}}
+{{- range $tenant := $mesh.marketLifecycleTenants -}}
 {{- if not (and (has $tenant $mesh.tenants) (has $tenant (default (list) $marketMesh.tenants))) -}}
 {{- fail "Market lifecycle write tenants must be enrolled in both policy sets" -}}
 {{- end -}}
@@ -35,7 +31,7 @@
 {{- range $name, $path := dict "market-status-user" "/user-info" "market-status-user-resource" "/user/resource" "market-status-cluster-resource" "/cluster/resource" "market-status-version" "/terminus/version" -}}
 {{- $routes = append $routes (dict "name" $name "namespace" "os-framework" "account" "market-sa" "method" "GET" "path" (printf "/app-service/v1%s" $path)) -}}
 {{- end -}}
-{{- if $mesh.marketLifecycle -}}
+{{- if hasKey $mesh "marketLifecycleTenants" -}}
 {{- /* Chart upload and status correction read device-wide data without a tenant header. */ -}}
 {{- $routes = append $routes (dict "name" "market-chart-admins" "namespace" "os-framework" "account" "market-sa" "method" "GET" "path" "/app-service/v1/users/admins") -}}
 {{- $routes = append $routes (dict "name" "market-cluster-apps" "namespace" "os-framework" "account" "market-sa" "method" "GET" "path" "/app-service/v1/all/apps") -}}
@@ -46,8 +42,8 @@
 {{- fail "invalid app-service API mTLS tenant" -}}
 {{- end -}}
 {{- $appPath := "^/app-service/v1/apps/[a-z0-9]([a-z0-9-]*[a-z0-9])?" -}}
-{{- $marketTenant := and $mesh.marketLifecycle (or (not (hasKey $mesh "marketLifecycleTenants")) (has $tenant (default (list) $mesh.marketLifecycleTenants))) -}}
-{{- $systemEnvWriter := and $mesh.systemEnvWrites (or (not (hasKey $mesh "systemEnvWriterTenants")) (has $tenant (default (list) $mesh.systemEnvWriterTenants))) -}}
+{{- $marketTenant := has $tenant (default (list) $mesh.marketLifecycleTenants) -}}
+{{- $systemEnvWriter := has $tenant (default (list) $mesh.systemEnvWriterTenants) -}}
 {{- /* Keep the existing progress route name and share its read-only match with the tenant proxy. */ -}}
 {{- $routes = append $routes (dict "name" (printf "market-app-progress-%s" $tenant) "namespace" (printf "user-system-%s" $tenant) "account" "bytetrade-sys-ops" "userHeader" $tenant "method" "GET" "path" (printf "%s/status$" $appPath) "pathType" "RegularExpression" "allowMarket" $marketTenant) -}}
 {{- if $marketTenant -}}

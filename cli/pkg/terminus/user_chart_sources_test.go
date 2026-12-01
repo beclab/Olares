@@ -42,7 +42,7 @@ func TestValidateUserChartSourcesBeforeCopy(t *testing.T) {
 	}
 	writeTemplate := func(chart, name, content string) {
 		t.Helper()
-		templates := filepath.Join(root, "apps", chart, "templates")
+		templates := filepath.Join(root, chart, "templates")
 		if err := os.MkdirAll(templates, 0755); err != nil {
 			t.Fatal(err)
 		}
@@ -50,18 +50,22 @@ func TestValidateUserChartSourcesBeforeCopy(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	writeTemplate("systemserver", "nonce-mesh.yaml", "kind: Server")
-	writeTemplate("systemserver", "systemserver_deploy.yaml", "meshSystemServerImage")
-	writeTemplate("auth", "auth_deploy.yaml", "serviceAccountName: os-internal")
+	writeTemplate("launcher", "bfl-api-mtls.yaml", `"frontend-modules"`)
+	if err := validateUserChartSources(root); err == nil {
+		t.Fatal("full Mesh bundle without nonce policy was accepted")
+	}
+	writeTemplate("apps/systemserver", "nonce-mesh.yaml", "kind: Server")
+	writeTemplate("apps/systemserver", "systemserver_deploy.yaml", "meshSystemServerImage")
+	writeTemplate("apps/auth", "auth_deploy.yaml", "serviceAccountName: os-internal")
 	if err := validateUserChartSources(root); err == nil {
 		t.Fatal("activation bundle with stale auth was accepted")
 	}
-	writeTemplate("auth", "auth_deploy.yaml", "serviceAccountName: bfl-login")
-	writeTemplate("systemserver", "systemserver_deploy.yaml", "image: beclab/system-server:0.1.37")
+	writeTemplate("apps/auth", "auth_deploy.yaml", "serviceAccountName: bfl-login")
+	writeTemplate("apps/systemserver", "systemserver_deploy.yaml", "image: beclab/system-server:0.1.37")
 	if err := validateUserChartSources(root); err == nil {
 		t.Fatal("activation bundle with stale nonce image was accepted")
 	}
-	writeTemplate("systemserver", "systemserver_deploy.yaml", "meshSystemServerImage")
+	writeTemplate("apps/systemserver", "systemserver_deploy.yaml", "meshSystemServerImage")
 	if err := validateUserChartSources(root); err != nil {
 		t.Fatal(err)
 	}

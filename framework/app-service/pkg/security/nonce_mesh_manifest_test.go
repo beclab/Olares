@@ -393,14 +393,13 @@ func TestSystemServerRegistryInstallerIdentityAcrossInstallAndUpgrade(t *testing
 func TestStrictSystemServerRegistryHTTPGrants(t *testing.T) {
 	const template = "../../../system-server/.olares/config/user/helm-charts/systemserver/templates/nonce-mesh.yaml"
 	const namespace = "user-space-alice"
-	render := func(ns string, enforce, full bool, grants ...map[string]any) (map[string]map[string]any, error) {
+	render := func(ns string, enforce bool, grants ...map[string]any) (map[string]map[string]any, error) {
 		return renderMeshManifestsInNamespace(t, ns, false, map[string]any{
-			"fullHTTPMesh": full,
 			"bfl": map[string]any{"username": "alice",
 				"systemServerRegistryHTTPMesh": map[string]any{"enforce": enforce, "grants": grants}},
 		}, template)
 	}
-	closed, err := render(namespace, true, true)
+	closed, err := render(namespace, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -415,7 +414,7 @@ func TestStrictSystemServerRegistryHTTPGrants(t *testing.T) {
 	permission := map[string]any{"operation": "permission-unregister", "callers": []any{
 		map[string]any{"name": "installer.example", "namespace": "user-system-alice"},
 	}}
-	docs, err := render(namespace, true, true, provider, permission)
+	docs, err := render(namespace, true, provider, permission)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -436,21 +435,18 @@ func TestStrictSystemServerRegistryHTTPGrants(t *testing.T) {
 		{{"operation": "permission-register", "callers": []any{map[string]any{"name": "*", "namespace": "os-framework"}}}},
 		{{"operation": "permission-register", "callers": []any{map[string]any{"name": "installer", "namespace": "*"}}}},
 	} {
-		if _, err := render(namespace, true, true, grants...); err == nil {
+		if _, err := render(namespace, true, grants...); err == nil {
 			t.Fatalf("accepted an ambiguous or broad registration grant: %v", grants)
 		}
 	}
-	if _, err := render("user-space-bob", true, true, provider); err == nil {
+	if _, err := render("user-space-bob", true, provider); err == nil {
 		t.Fatal("a different namespace could configure the tenant registry")
 	}
-	if _, err := render(namespace, false, true, provider); err == nil {
+	if _, err := render(namespace, false, provider); err == nil {
 		t.Fatal("accepted registration grants without enabling enforcement")
 	}
-	if _, err := render(namespace, true, false, provider); err == nil {
-		t.Fatal("enabled strict registration on the legacy Mesh path")
-	}
 
-	rollback, err := render(namespace, false, true)
+	rollback, err := render(namespace, false)
 	if err != nil {
 		t.Fatal(err)
 	}

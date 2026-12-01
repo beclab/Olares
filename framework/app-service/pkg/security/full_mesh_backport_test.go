@@ -5,37 +5,31 @@ import (
 	"testing"
 )
 
-func TestFullMeshDoesNotRenderCompetingStagedAPIPolicies(t *testing.T) {
-	for _, explicit := range []bool{false, true} {
-		values := map[string]any{
-			"prepareTenantActivationMesh": true,
-			"appServiceAPIMesh": map[string]any{
-				"prepare": true, "tenants": []string{"alice"},
-			},
-		}
-		if explicit {
-			values["fullHTTPMesh"] = true
-		}
-		docs, err := renderMeshManifests(t, values,
-			appServiceCharts+"appservice_activation_mesh.yaml",
-			appServiceCharts+"appservice_activation_grants.yaml",
-			appServiceCharts+"appservice_api_mesh.yaml",
-		)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if docs["Server/app-service-api"] == nil {
-			t.Fatal("missing full API policy")
-		}
-		if docs["ConfigMap/prepare-tenant-activation-mesh"] != nil {
-			t.Fatal("full mesh must not activate the staged preparation controller")
-		}
+func TestFullMeshIgnoresLegacyHelmValues(t *testing.T) {
+	values := map[string]any{"appServiceAPI": map[string]any{"tenants": []string{"alice"}}}
+	files := []string{appServiceCharts + "appservice_deploy.yaml", appServiceCharts + "appservice_api_mesh.yaml"}
+	fresh, err := renderMeshManifests(t, values, files...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	values["fullHTTPMesh"] = false
+	values["prepareTenantActivationMesh"] = true
+	values["appServiceAPIMesh"] = map[string]any{"prepare": true, "activate": true}
+	upgraded, err := renderMeshManifests(t, values, files...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The offline renderer generates a fresh NATS password for each render.
+	delete(fresh, "Secret/app-service-nats-secret")
+	delete(upgraded, "Secret/app-service-nats-secret")
+	if fresh["Server/app-service-api"] == nil || !reflect.DeepEqual(fresh, upgraded) {
+		t.Fatal("legacy Helm options changed the fixed policy preparation behavior")
 	}
 }
 
 func TestFullMeshPreservesReleaseDeviceInventoryRead(t *testing.T) {
 	docs, err := renderMeshManifests(t, map[string]any{
-		"appServiceAPIMesh": map[string]any{"prepare": true, "tenants": []string{"alice", "bob"}},
+		"appServiceAPI": map[string]any{"tenants": []string{"alice", "bob"}},
 	}, appServiceCharts+"appservice_api_mesh.yaml")
 	if err != nil {
 		t.Fatal(err)

@@ -281,10 +281,6 @@ func TestStrictAutheliaBackendHTTPGrants(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkExactAuthGrant(t, vaultDocs, "auth-backend-verify", "auth-backend-http", "GET", "/api/verify", "bfl-vault", "os-framework")
-	if _, err := renderMeshManifests(t, map[string]any{"fullHTTPMesh": false,
-		"authBackendHTTPMesh": map[string]any{"enforce": true}}, auth+"auth_backend_http_mesh.yaml"); err == nil {
-		t.Fatal("strict Auth backend enabled without full Mesh")
-	}
 	if _, err := render(true, verify, verify); err == nil {
 		t.Fatal("duplicate backend grant accepted")
 	}
@@ -386,35 +382,23 @@ func TestVaultHTTPGrantBoundariesAtBothHops(t *testing.T) {
 			t.Fatal("Vault rollout removed the activation or tenant Vault trust binding")
 		}
 	}
-
-	for _, tc := range []struct {
-		ns, template string
-		values       map[string]any
-	}{
-		{"user-space-alice", tenant, map[string]any{"fullHTTPMesh": false, "bfl": map[string]any{"username": "alice", "vaultRPCPostOnly": true}}},
-		{"os-framework", framework, map[string]any{"fullHTTPMesh": false, "vaultRPCPostOnly": true}},
-	} {
-		if _, err := renderMeshManifestsInNamespace(t, tc.ns, false, tc.values, tc.template); err == nil {
-			t.Fatal("legacy rollout accepted full Mesh Vault HTTP enforcement")
-		}
-	}
 }
 
 func TestProviderHTTPMeshRequiresTheCanonicalRouteAndNamedCaller(t *testing.T) {
 	const chart = "../../../system-server/.olares/config/user/helm-charts/systemserver/templates/"
 	const prefix = "HTTPRoute/systemserver-provider-"
 	image := "beclab/system-server@sha256:" + strings.Repeat("a", 64)
-	render := func(scope, receiver string, enforce, full bool, grants ...map[string]any) (map[string]map[string]any, error) {
+	render := func(scope, receiver string, enforce bool, grants ...map[string]any) (map[string]map[string]any, error) {
 		return renderMeshManifestsInNamespace(t, scope, false, map[string]any{
-			"fullHTTPMesh": full, "meshSystemServerImage": receiver,
-			"bfl": map[string]any{"username": "alice", "providerHTTPMesh": map[string]any{"enforce": enforce, "grants": grants}},
+			"meshSystemServerImage": receiver,
+			"bfl":                   map[string]any{"username": "alice", "providerHTTPMesh": map[string]any{"enforce": enforce, "grants": grants}},
 		}, chart+"activation-mesh.yaml", chart+"systemserver_deploy.yaml")
 	}
-	compat, err := render("user-space-alice", "", false, true)
+	compat, err := render("user-space-alice", "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	closed, err := render("user-space-alice", image, true, true)
+	closed, err := render("user-space-alice", image, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -450,7 +434,7 @@ func TestProviderHTTPMeshRequiresTheCanonicalRouteAndNamedCaller(t *testing.T) {
 
 	caller := map[string]any{"name": "system-frontend", "namespace": "user-space-alice"}
 	grant := map[string]any{"provider": "os-framework/appstore-svc", "method": "GET", "path": "/api/status", "callers": []any{caller}}
-	docs, err := render("user-space-alice", image, true, true, grant)
+	docs, err := render("user-space-alice", image, true, grant)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -483,7 +467,7 @@ func TestProviderHTTPMeshRequiresTheCanonicalRouteAndNamedCaller(t *testing.T) {
 	if routes != 1 {
 		t.Fatalf("got %d Provider routes, want one", routes)
 	}
-	rollback, err := render("user-space-alice", image, false, true)
+	rollback, err := render("user-space-alice", image, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -509,24 +493,21 @@ func TestProviderHTTPMeshRequiresTheCanonicalRouteAndNamedCaller(t *testing.T) {
 			invalid[k] = v
 		}
 		invalid[field] = value
-		if _, err := render("user-space-alice", image, true, true, invalid); err == nil {
+		if _, err := render("user-space-alice", image, true, invalid); err == nil {
 			t.Fatalf("accepted invalid Provider field %s", field)
 		}
 	}
-	if _, err := render("user-space-alice", image, true, true, grant, grant); err == nil {
+	if _, err := render("user-space-alice", image, true, grant, grant); err == nil {
 		t.Fatal("accepted two policies for the same Provider match")
 	}
-	if _, err := render("user-space-alice", "", true, true, grant); err == nil {
+	if _, err := render("user-space-alice", "", true, grant); err == nil {
 		t.Fatal("enforced Provider profile accepted the default receiver")
 	}
-	if _, err := render("user-space-alice", image, false, true, grant); err == nil {
+	if _, err := render("user-space-alice", image, false, grant); err == nil {
 		t.Fatal("accepted unused Provider grants in compatibility mode")
 	}
-	if _, err := render("user-space-bob", image, true, true, grant); err == nil {
+	if _, err := render("user-space-bob", image, true, grant); err == nil {
 		t.Fatal("another tenant can render Alice's Provider policy")
-	}
-	if _, err := render("user-space-alice", image, true, false, grant); err == nil {
-		t.Fatal("enabled the strict Provider policy on a legacy deployment")
 	}
 }
 
