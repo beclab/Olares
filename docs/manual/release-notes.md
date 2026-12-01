@@ -46,7 +46,7 @@ For release highlights and walkthroughs, see the [Olares 1.12.8 blog post](https
 ### Updated docs
 
 - Reworked [Share files](/manual/olares/files/share-files) with the sharing methods supported in each directory in 1.12.8. Updated storage guides to use **Access settings** for member access to Common and External, replacing unsupported internal shares.
-- Reorganized [Wise](/manual/olares/wise/index) around [saving web pages and files](/manual/olares/wise/collect), [subscribing to feeds](/manual/olares/wise/subscribe), and [reading and organizing your library](/manual/olares/wise/basics), with updated filtering and cookie management instructions.
+- Reorganized [Wise](/manual/olares/wise/) around [saving web pages and files](/manual/olares/wise/collect), [subscribing to feeds](/manual/olares/wise/subscribe), and [reading and organizing your library](/manual/olares/wise/basics), with updated filtering and cookie management instructions.
 - Updated [accelerator resource guidance](/manual/olares/settings/gpu-resource) for the current GPU mode labels and interface. The upgrade guide explains when to restart existing GPU time-slicing apps after updating.
 - Updated [password and device management](/manual/password-and-devices) to explain that changing your password signs out all devices, including the current device.
 - Reworked [Olares CLI onboarding](/developer/cli-install) around the setup wizard, login, Agent Skills, and CLI updates. Consolidated the separate login guide into the onboarding guide.
@@ -61,7 +61,7 @@ For release highlights and walkthroughs, see the [Olares 1.12.8 blog post](https
 - Retired the Control Hub host terminal guides after the **Terminal > Olares** entry was removed. Previous links redirect to [SSH access instructions](/manual/access-olares-terminal); container terminals remain available.
 - Removed custom-domain setup instructions from [Customize application URLs](/manual/olares/settings/custom-app-domain). The guide now covers custom route IDs.
 - Retired outdated Olares ID contract, DID implementation, and verifiable credential development guides. Previous URLs redirect to the relevant [Olares ID](/developer/concepts/olares-id), [DID](/developer/concepts/did), [reputation](/developer/concepts/reputation), or [verifiable credential](/developer/concepts/vc) concepts.
-- Retired the Wise recommendation guide. Previous links redirect to the [Wise overview](/manual/olares/wise/index).
+- Retired the Wise recommendation guide. Previous links redirect to the [Wise overview](/manual/olares/wise/).
 
 ## Olares 1.12.7
 

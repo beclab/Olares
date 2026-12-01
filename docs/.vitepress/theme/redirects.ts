@@ -1,4 +1,8 @@
 export const redirects = {
+    // Normalize Wise index aliases to the canonical directory URLs.
+    '/manual/olares/wise/index': '/manual/olares/wise/',
+    '/zh/manual/olares/wise/index': '/zh/manual/olares/wise/',
+
     // Retired AI app connection guides, including the 1.12.6 versions.
     '/manual/best-practices/connect-ai-apps': '/use-cases/olares-router',
     '/manual/best-practices/connect-ai-apps-1.12.6': '/use-cases/olares-router',
