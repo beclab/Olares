@@ -8,8 +8,8 @@ head:
   - - meta
     - name: keywords
       content: Olares, Router, Engine Base, self-hosted LLM, Ollama, vLLM, llama.cpp, SGLang, Strata, run LLM locally
-doc_version: "2.0"
-doc_updated: "2026-11-27"
+doc_version: "2.1"
+doc_updated: "2026-12-01"
 ---
 
 # Run local LLMs with Ollama, llama.cpp, vLLM, SGLang, and Strata
@@ -57,9 +57,7 @@ The engine needs to support the model architecture and quantization method. Chec
 1. Open Market and search for "Engine Base".
 2. Find your chosen engine in the results.
 
-   <!-- TODO: Replace with an updated Market screenshot.
-   ![Engine Base apps in Market](/images/manual/olares/llm-base-apps1.png#bordered)
-   -->
+   ![Engine Base apps in Market](/images/manual/use-cases/llm-engine-base.png#bordered)
 
 ## Step 2: Create and configure a local model {#create-a-new-model-instance}
 
@@ -104,7 +102,6 @@ Choose a GGUF file from Hugging Face. `<repo>` includes the user or organization
 | **MODEL_MODE** | **Chat** for chat models or **Embedding** for embedding models |
 | **MODEL_SUPPORTS** | Select supported capabilities: **Vision** for images, **Tools** for tool calling, or **Thinking** for reasoning. Use **None** for embedding models |
 | **LLAMACPP_REQUIRED_GPU_MEMORY** | Minimum GPU memory needed to start, in MB or Gi, such as `23Gi` |
-| **LOG_LEVEL** | Logging level, such as `Info` |
 
 For multiple GGUF files, separate complete `hf://... --include ...` entries with commas.
 
@@ -142,7 +139,6 @@ unsloth/Qwen3.6-27B-MTP-GGUF:UD-Q4_K_XL
 
 This model includes MTP weights. `--spec-type draft-mtp` enables MTP speculative decoding, and `--spec-draft-n-max 2` caps each draft at two tokens.
 
-- **LOG_LEVEL**: `Info`
 - **LLAMACPP_REQUIRED_GPU_MEMORY**: `23Gi`
 
 </details>
@@ -181,7 +177,6 @@ Jackrong/Qwopus3.6-27B-v2-MTP-GGUF:Q4_K_M
 
 This model includes MTP weights. `--spec-type draft-mtp` enables MTP speculative decoding, and `--spec-draft-n-max 2` caps each draft at two tokens.
 
-- **LOG_LEVEL**: `Info`
 - **LLAMACPP_REQUIRED_GPU_MEMORY**: `23Gi`
 
 </details>
@@ -198,7 +193,6 @@ Choose a model and tag from the Ollama library. `<model>` is the model name, and
 | **MODEL_MODE** | **Chat** for chat models or **Embedding** for embedding models |
 | **MODEL_SUPPORTS** | Select supported capabilities: **Vision** for images, **Tools** for tool calling, or **Thinking** for reasoning. Use **None** for embedding models |
 | **OLLAMA_REQUIRED_GPU_MEMORY** | Minimum GPU memory needed to start, in MB or Gi, such as `23Gi` |
-| **LOG_LEVEL** | Logging level, such as `Info` |
 
 <details>
 <summary>Example: Gemma 4 26B</summary>
@@ -242,7 +236,6 @@ Choose a Hugging Face repository with `.safetensors` weights supported by SGLang
 | **MODEL_MODE** | **Chat** for chat models or **Embedding** for embedding models |
 | **MODEL_SUPPORTS** | Select supported capabilities: **Vision** for images, **Tools** for tool calling, or **Thinking** for reasoning. Use **None** for embedding models |
 | **SGLANG_REQUIRED_GPU_MEMORY** | Minimum GPU memory needed to start, in MB or Gi, such as `23Gi` |
-| **LOG_LEVEL** | Logging level, such as `Info` |
 
 <details>
 <summary>Example: Qwen3.5-9B AWQ</summary>
@@ -272,7 +265,6 @@ cyankiwi/Qwen3.5-9B-AWQ-4bit
 
 This example uses `--reasoning-parser qwen3` to extract reasoning and `--tool-call-parser qwen3_coder` to parse tool calls. When changing model families, choose parsers from the new model's deployment instructions.
 
-- **LOG_LEVEL**: `Info`
 - **SGLANG_REQUIRED_GPU_MEMORY**: `23Gi`
 
 </details>
@@ -289,7 +281,6 @@ Choose a Hugging Face repository with `.safetensors` weights supported by vLLM. 
 | **MODEL_MODE** | **Chat** for chat models or **Embedding** for embedding models |
 | **MODEL_SUPPORTS** | Select supported capabilities: **Vision** for images, **Tools** for tool calling, or **Thinking** for reasoning. Use **None** for embedding models |
 | **VLLM_REQUIRED_GPU_MEMORY** | Minimum GPU memory needed to start, in MB or Gi, such as `23Gi` |
-| **LOG_LEVEL** | Logging level, such as `Info` |
 
 <details>
 <summary>Example: Gemma-4-12B AWQ</summary>
@@ -319,7 +310,6 @@ cyankiwi/gemma-4-12B-it-AWQ-INT4
 
 This example uses `gemma4` for both reasoning and tool-call parsing. `--enable-auto-tool-choice` lets the model choose tool calls. When changing model families, update the parsers using the new model's deployment instructions.
 
-- **LOG_LEVEL**: `Info`
 - **VLLM_REQUIRED_GPU_MEMORY**: `23Gi`
 
 </details>
@@ -337,12 +327,10 @@ Use `MODEL_SOURCE`, `MODEL_NAME`, and `MODEL_SUPPORTS` to configure the model an
 | **MODEL_SOURCE** | `hf://<repo> --include <file>`. Include the model pack and its required companion files |
 | **MODEL_NAME** | `<model-name>`, which identifies the model service |
 | **ENGINE_ARGS** | Include `--context <tokens>` for context length in tokens. Separate arguments with spaces. See [Strata startup parameters](#strata-tuning) for common options |
-| **MODEL_MODE** | Select **Chat** |
 | **MODEL_SUPPORTS** | Select supported capabilities: **Vision** for images, **Tools** for tool calling, or **Thinking** for reasoning. Use **None** for a model with no additional capabilities |
 | **STRATA_CPU_LIMIT** | Maximum CPU cores the container can use, such as `19` |
 | **STRATA_MEMORY_LIMIT** | Container system memory limit, such as `56Gi`. Exceeding it can terminate and restart the container due to an out-of-memory error |
 | **STRATA_REQUIRED_GPU_MEMORY** | Minimum GPU memory needed to start, in MB or Gi, such as `23Gi` |
-| **LOG_LEVEL** | Logging level, such as `Info` |
 
 Separate complete `hf://... --include ...` entries with commas. Include the model pack and companion files for the same model version.
 
