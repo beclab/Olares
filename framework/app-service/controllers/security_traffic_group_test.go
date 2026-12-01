@@ -17,8 +17,10 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
+	dynamicfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/kubernetes"
 	kubefake "k8s.io/client-go/kubernetes/fake"
 	"k8s.io/client-go/kubernetes/scheme"
@@ -30,6 +32,66 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 	"sigs.k8s.io/controller-runtime/pkg/source"
 )
+
+func TestReconcileNamespaceTrafficGroupLabels(t *testing.T) {
+	tests := []struct {
+		namespace string
+		from      string
+		want      string
+	}{
+		{namespace: "os-network", from: security.TrafficGroupApp, want: security.TrafficGroupL4},
+		{namespace: "os-gateway", want: security.TrafficGroupGateway},
+		{namespace: "os-mesh", want: security.TrafficGroupMesh},
+		{namespace: "os-app-access", from: security.TrafficGroupOSFramework, want: security.TrafficGroupMesh},
+		{namespace: "user-space-alice", from: security.TrafficGroupMesh, want: security.TrafficGroupUserSpace},
+	}
+	for _, tt := range tests {
+		t.Run(tt.namespace, func(t *testing.T) {
+			ctx := context.WithValue(t.Context(), loggerKey, logr.Discard())
+			ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{
+				Name:   tt.namespace,
+				Labels: map[string]string{"example.com/keep": "true"},
+			}}
+			if tt.from != "" {
+				ns.Labels[security.TrafficGroupLabel] = tt.from
+			}
+			c := fake.NewClientBuilder().WithScheme(scheme.Scheme).WithObjects(ns).Build()
+			r := &SecurityReconciler{
+				Client: c,
+				DynamicClient: dynamicfake.NewSimpleDynamicClientWithCustomListKinds(scheme.Scheme, map[schema.GroupVersionResource]string{
+					{Group: "argoproj.io", Version: "v1alpha1", Resource: "cronworkflows"}: "CronWorkflowList",
+					{Group: "apps.kubeblocks.io", Version: "v1", Resource: "clusters"}:     "ClusterList",
+				}),
+			}
+			key := client.ObjectKeyFromObject(ns)
+			if err := c.Get(ctx, key, ns); err != nil {
+				t.Fatal(err)
+			}
+			if err := r.reconcileNamespaceLabels(ctx, ns); err != nil {
+				t.Fatal(err)
+			}
+			if err := c.Get(ctx, key, ns); err != nil {
+				t.Fatal(err)
+			}
+			if got := ns.Labels[security.TrafficGroupLabel]; got != tt.want {
+				t.Fatalf("stored group = %q, want %q", got, tt.want)
+			}
+			if ns.Labels["example.com/keep"] != "true" {
+				t.Fatal("lost unrelated label")
+			}
+			version := ns.ResourceVersion
+			if err := r.reconcileNamespaceLabels(ctx, ns); err != nil {
+				t.Fatal(err)
+			}
+			if err := c.Get(ctx, key, ns); err != nil {
+				t.Fatal(err)
+			}
+			if ns.ResourceVersion != version {
+				t.Fatal("reconcile rewrote an already-correct namespace")
+			}
+		})
+	}
+}
 
 func TestHTTPMeshRollbackRestoresLegacyIngressAndPreservesEgress(t *testing.T) {
 	const namespace = "app-alice"

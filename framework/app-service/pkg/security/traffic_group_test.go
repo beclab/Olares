@@ -11,6 +11,7 @@ import (
 func TestInferTrafficGroup(t *testing.T) {
 	cases := map[string]string{
 		"os-mesh":           TrafficGroupMesh,
+		"os-app-access":     TrafficGroupMesh,
 		"os-gateway":        TrafficGroupGateway,
 		"os-network":        TrafficGroupL4,
 		"os-platform":       TrafficGroupOSSystem,
@@ -28,8 +29,9 @@ func TestInferTrafficGroup(t *testing.T) {
 
 func TestLabelNamespaceTrafficGroupIdempotent(t *testing.T) {
 	ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "os-gateway"}}
-	LabelNamespaceTrafficGroup(ns)
-	LabelNamespaceTrafficGroup(ns)
+	if !LabelNamespaceTrafficGroup(ns) || LabelNamespaceTrafficGroup(ns) {
+		t.Fatal("expected only the first call to change the group")
+	}
 	if ns.Labels[TrafficGroupLabel] != TrafficGroupGateway {
 		t.Fatalf("label=%v", ns.Labels)
 	}

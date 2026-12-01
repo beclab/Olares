@@ -7,7 +7,6 @@ metadata:
   labels:
     app.kubernetes.io/name: app-access
     app.kubernetes.io/managed-by: app-gateway
-    traffic.olares.io/group: mesh
 ---
 apiVersion: v1
 kind: ServiceAccount

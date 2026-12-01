@@ -16,6 +16,7 @@ import (
 	"helm.sh/helm/v3/pkg/cli"
 	"helm.sh/helm/v3/pkg/downloader"
 	"helm.sh/helm/v3/pkg/getter"
+	"helm.sh/helm/v3/pkg/kube"
 	"helm.sh/helm/v3/pkg/release"
 	"k8s.io/client-go/rest"
 )
@@ -47,6 +48,7 @@ func InitConfig(kubeConfig *rest.Config, namespace string) (*action.Configuratio
 		return nil, nil, err
 	}
 
+	actionConfig.KubeClient = &trafficGroupHelmClient{Client: actionConfig.KubeClient.(*kube.Client)}
 	return actionConfig, settings, nil
 }
 

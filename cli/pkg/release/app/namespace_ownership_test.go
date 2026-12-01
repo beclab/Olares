@@ -43,7 +43,6 @@ func TestFreshInstallMeshNamespacesBelongToSettings(t *testing.T) {
 	}
 
 	owners := make(map[string]string)
-	settingsLabels := make(map[string]string)
 	addNamespaces := func(chartName, manifest string) {
 		t.Helper()
 		decoder := yaml.NewYAMLOrJSONDecoder(strings.NewReader(manifest), 4096)
@@ -64,8 +63,8 @@ func TestFreshInstallMeshNamespacesBelongToSettings(t *testing.T) {
 				t.Fatalf("namespace %s is declared by both %s and %s", name, owner, chartName)
 			}
 			owners[name] = chartName
-			if chartName == "settings" {
-				settingsLabels[name] = obj.GetLabels()["traffic.olares.io/group"]
+			if _, exists := obj.GetLabels()["traffic.olares.io/group"]; exists {
+				t.Errorf("namespace %s in %s declares a controller-managed traffic group", name, chartName)
 			}
 		}
 	}
@@ -91,9 +90,9 @@ func TestFreshInstallMeshNamespacesBelongToSettings(t *testing.T) {
 			}
 		}
 	}
-	for name, group := range map[string]string{"os-network": "l4", "os-gateway": "gateway", "os-mesh": "mesh"} {
-		if owners[name] != "settings" || settingsLabels[name] != group {
-			t.Errorf("namespace %s must be declared by settings with traffic group %q", name, group)
+	for _, name := range []string{"os-network", "os-gateway", "os-mesh"} {
+		if owners[name] != "settings" {
+			t.Errorf("namespace %s must be declared by settings", name)
 		}
 	}
 }

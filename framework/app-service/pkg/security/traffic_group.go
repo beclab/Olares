@@ -26,7 +26,7 @@ const (
 // InferTrafficGroup maps legacy namespace naming onto traffic groups.
 func InferTrafficGroup(ns string) string {
 	switch {
-	case ns == "os-mesh" || ns == "linkerd":
+	case ns == "os-mesh" || ns == "linkerd" || ns == "os-app-access":
 		return TrafficGroupMesh
 	case ns == "os-gateway":
 		return TrafficGroupGateway
@@ -44,15 +44,18 @@ func InferTrafficGroup(ns string) string {
 	}
 }
 
-// LabelNamespaceTrafficGroup sets traffic.olares.io/group without removing other labels.
-func LabelNamespaceTrafficGroup(ns *corev1.Namespace) {
+// LabelNamespaceTrafficGroup reconciles the group derived from the namespace name.
+// It reports whether the namespace labels changed.
+func LabelNamespaceTrafficGroup(ns *corev1.Namespace) bool {
+	group := InferTrafficGroup(ns.Name)
+	if ns.Labels[TrafficGroupLabel] == group {
+		return false
+	}
 	if ns.Labels == nil {
 		ns.Labels = map[string]string{}
 	}
-	if _, ok := ns.Labels[TrafficGroupLabel]; ok {
-		return
-	}
-	ns.Labels[TrafficGroupLabel] = InferTrafficGroup(ns.Name)
+	ns.Labels[TrafficGroupLabel] = group
+	return true
 }
 
 // TrafficGroupNPEnabled reports whether operators opted into applying NP bundles.

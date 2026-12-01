@@ -210,9 +210,7 @@ func (r *SecurityReconciler) Reconcile(rootCtx context.Context, req ctrl.Request
 	logger.Info("namespace reconcile request")
 
 	if namespace.ObjectMeta.DeletionTimestamp.IsZero() {
-		// When a new namespace that's not a specific one (system, user internal) was created,
-		// we don't give it any labels until the app installer deploys the pods.
-		// non-labels namespace can't access any other namespace's network
+		// Reconcile the traffic group and workload-derived ownership labels before policies.
 		if err := r.reconcileNamespaceLabels(ctx, namespace); err != nil {
 			if apierrors.IsConflict(err) {
 				logger.Info("Conflict while update namespace labels.")
@@ -414,9 +412,7 @@ func (r *SecurityReconciler) reconcileNamespaceLabels(ctx context.Context, ns *c
 		}
 
 	}
-	// Soft traffic-group label for uniauth isolation (idempotent).
-	if _, ok := ns.Labels[security.TrafficGroupLabel]; !ok {
-		security.LabelNamespaceTrafficGroup(ns)
+	if security.LabelNamespaceTrafficGroup(ns) {
 		updated = true
 	}
 
