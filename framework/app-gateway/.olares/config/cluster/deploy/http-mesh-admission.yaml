@@ -38,7 +38,13 @@ spec:
           ((has(object.metadata.labels) && 'traffic.olares.io/auth-backend-http' in object.metadata.labels &&
             object.metadata.labels['traffic.olares.io/auth-backend-http'] == 'strict') ||
            (oldObject != null && has(oldObject.metadata.labels) && 'traffic.olares.io/auth-backend-http' in oldObject.metadata.labels &&
-            oldObject.metadata.labels['traffic.olares.io/auth-backend-http'] == 'strict')))
+            oldObject.metadata.labels['traffic.olares.io/auth-backend-http'] == 'strict'))) ||
+        (request.namespace == 'os-platform' &&
+         ((has(object.metadata.labels) && 'traffic.olares.io/tapr-http-mesh' in object.metadata.labels &&
+           object.metadata.labels['traffic.olares.io/tapr-http-mesh'] == 'required') ||
+          (oldObject != null && has(oldObject.metadata.labels) &&
+           'traffic.olares.io/tapr-http-mesh' in oldObject.metadata.labels &&
+           oldObject.metadata.labels['traffic.olares.io/tapr-http-mesh'] == 'required')))
   variables:
     - name: meshRequiredNamespace
       expression: >-
@@ -80,8 +86,16 @@ spec:
           object.metadata.labels['traffic.olares.io/auth-backend-http'] == 'strict') ||
          (oldObject != null && has(oldObject.metadata.labels) && 'traffic.olares.io/auth-backend-http' in oldObject.metadata.labels &&
           oldObject.metadata.labels['traffic.olares.io/auth-backend-http'] == 'strict'))
+    - name: strictTAPR
+      expression: >-
+        request.namespace == 'os-platform' &&
+        ((has(object.metadata.labels) && 'traffic.olares.io/tapr-http-mesh' in object.metadata.labels &&
+          object.metadata.labels['traffic.olares.io/tapr-http-mesh'] == 'required') ||
+         (oldObject != null && has(oldObject.metadata.labels) &&
+          'traffic.olares.io/tapr-http-mesh' in oldObject.metadata.labels &&
+          oldObject.metadata.labels['traffic.olares.io/tapr-http-mesh'] == 'required'))
     - name: inboundPolicy
-      expression: "variables.strictNamespace || variables.internalGateway || variables.bflAPI || variables.systemServer || variables.strictAuthBackend ? 'deny' : 'cluster-authenticated'"
+      expression: "variables.strictNamespace || variables.internalGateway || variables.bflAPI || variables.systemServer || variables.strictAuthBackend || variables.strictTAPR ? 'deny' : 'cluster-authenticated'"
   validations:
     - expression: >-
         !variables.meshRequiredNamespace ||
@@ -109,6 +123,15 @@ spec:
          has(object.metadata.annotations) && 'traffic.olares.io/mtls-mode' in object.metadata.annotations &&
          object.metadata.annotations['traffic.olares.io/mtls-mode'] == 'Required' && variables.nativeProxy)
       message: Strict Authelia Pods require their registered workload identity and native proxy.
+    - expression: >-
+        !variables.strictTAPR ||
+        (has(object.metadata.labels) && 'app' in object.metadata.labels && object.metadata.labels['app'] == 'tapr-middleware' &&
+         'traffic.olares.io/tapr-http-mesh' in object.metadata.labels &&
+         object.metadata.labels['traffic.olares.io/tapr-http-mesh'] == 'required' &&
+         has(object.spec.serviceAccountName) && object.spec.serviceAccountName == 'os-internal' &&
+         has(object.metadata.annotations) && 'traffic.olares.io/mtls-mode' in object.metadata.annotations &&
+         object.metadata.annotations['traffic.olares.io/mtls-mode'] == 'Required' && variables.nativeProxy)
+      message: Enrolled TAPR Pods require their workload identity and the native Linkerd proxy.
     - expression: >-
         has(object.metadata.annotations) &&
         'linkerd.io/inject' in object.metadata.annotations &&

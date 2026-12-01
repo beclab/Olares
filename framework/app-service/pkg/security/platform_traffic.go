@@ -134,6 +134,15 @@ var appServiceChartRepository = platformServiceFlow{
 	targetPort:  82,
 }
 
+var taprHTTP = platformServiceFlow{
+	name:        "tapr-http",
+	from:        entryProbeCaller,
+	service:     types.NamespacedName{Namespace: "os-platform", Name: "middleware-service"},
+	to:          map[string]string{"app": "tapr-middleware", "traffic.olares.io/tapr-http-mesh": "required"},
+	servicePort: 80,
+	targetPort:  9080,
+}
+
 // These HTTP providers still use native transport. Their absence must not
 // prevent the tenant system-server from starting or being isolated.
 var systemServerOptionalNativeFlows = []platformServiceFlow{
@@ -227,13 +236,16 @@ func (flow platformServiceFlow) destination() (map[string]string, []netv1.Networ
 	}
 	selector := maps.Clone(flow.to)
 	selector[platformMeshControlPlaneLabel] = flow.from.selector[platformMeshControlPlaneLabel]
+	if flow.name == taprHTTP.name {
+		return selector, []netv1.NetworkPolicyPort{tcpPort(4143)}
+	}
 	return selector, append(ports, tcpPort(4143))
 }
 
 func PlatformTrafficServices(namespace string) []types.NamespacedName {
 	var keys []types.NamespacedName
 	if namespace == appServiceChartRepository.from.namespace {
-		keys = append(keys, appServiceChartRepository.service)
+		keys = append(keys, appServiceChartRepository.service, taprHTTP.service)
 	}
 	for _, flow := range platformTrafficFlows(namespace) {
 		if (flow.from.namespace == namespace || flow.service.Namespace == namespace) && !slices.Contains(keys, flow.service) {
@@ -280,6 +292,9 @@ func PlatformTrafficNamespaces(service types.NamespacedName) []string {
 	if service == appServiceChartRepository.service {
 		return []string{appServiceChartRepository.from.namespace}
 	}
+	if service == taprHTTP.service {
+		return []string{taprHTTP.from.namespace}
+	}
 	var namespaces []string
 	for _, flow := range platformTrafficFlows(service.Namespace) {
 		if flow.service != service {
@@ -303,6 +318,7 @@ func BuildPlatformTrafficPolicies(namespace string, services map[types.Namespace
 		// The Market Helm chart owns ingress so this optional dependency
 		// doesn't isolate Market before its strict rollout.
 		policies = append(policies, appServiceChartRepository.egressPolicy(services[appServiceChartRepository.service]))
+		policies = append(policies, taprHTTP.egressPolicy(services[taprHTTP.service]))
 	}
 	if namespace == platformAuthelia.namespace {
 		// Platform callers use BFL in multiple tenants. Rebuild the source
@@ -407,7 +423,7 @@ func SystemServerCitusEgressRule() netv1.NetworkPolicyEgressRule {
 // SystemServerDependencyServices lists the Services read when generating route egress.
 func SystemServerDependencyServices() []types.NamespacedName {
 	keys := make([]types.NamespacedName, 0, 1+len(systemServerNativeFlows)+len(systemServerMeshedProviderFlows)+len(systemServerOptionalNativeFlows)+len(systemServerEnrollingFlows))
-	keys = append(keys, systemServerVaultFlow.service)
+	keys = append(keys, systemServerVaultFlow.service, taprHTTP.service)
 	for _, flow := range systemServerNativeFlows {
 		keys = append(keys, flow.service)
 	}
@@ -426,7 +442,7 @@ func SystemServerDependencyServices() []types.NamespacedName {
 // SystemServerDependencyEgressRules scopes the verified native dependencies and
 // the enrolled endpoints used by the system-server provider proxy.
 func SystemServerDependencyEgressRules(services map[types.NamespacedName]*corev1.Service) []netv1.NetworkPolicyEgressRule {
-	var rules []netv1.NetworkPolicyEgressRule
+	rules := taprHTTP.egressRules(services[taprHTTP.service])
 	for _, flow := range systemServerNativeFlows {
 		rules = append(rules, flow.egressRules(services[flow.service])...)
 	}

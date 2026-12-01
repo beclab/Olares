@@ -27,6 +27,7 @@ import (
 	"github.com/beclab/Olares/cli/pkg/utils"
 	"github.com/pkg/errors"
 	"gopkg.in/yaml.v3"
+	"helm.sh/helm/v3/pkg/storage/driver"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	kruntime "k8s.io/apimachinery/pkg/runtime"
@@ -40,6 +41,10 @@ type InstallOsSystem struct {
 }
 
 func (t *InstallOsSystem) Execute(runtime connector.Runtime) error {
+	platformPath := path.Join(runtime.GetInstallerDir(), "wizard", "config", "os-platform")
+	if _, err := os.Stat(path.Join(platformPath, "templates", "deploy", "middleware_http_mesh.yaml")); err != nil {
+		return fmt.Errorf("wizard is missing the staged TAPR HTTP mesh chart: %w", err)
+	}
 	config, err := ctrl.GetConfig()
 	if err != nil {
 		return err
@@ -70,12 +75,19 @@ func (t *InstallOsSystem) Execute(runtime connector.Runtime) error {
 		"sharedlib":                          storage.OlaresSharedLibDir,
 	}
 
-	var platformPath = path.Join(runtime.GetInstallerDir(), "wizard", "config", "os-platform")
+	platformConfig, platformSettings := actionConfig, settings
+	taprPhase := "prepare"
+	deployedPlatform, err := platformConfig.Releases.Deployed(common.ChartNameOSPlatform)
+	if err == nil && deployedPlatform.Config["taprHTTPMesh"] == "enabled" {
+		taprPhase = "enabled"
+	} else if err != nil && !errors.Is(err, driver.ErrNoDeployedReleases) && !errors.Is(err, driver.ErrReleaseNotFound) {
+		return fmt.Errorf("read previous TAPR mesh installation phase: %w", err)
+	}
+	vals["taprHTTPMesh"] = taprPhase
 	if err := utils.UpgradeCharts(ctx, actionConfig, settings, common.ChartNameOSPlatform, platformPath, "", common.NamespaceOsPlatform, vals, false); err != nil {
 		return err
 	}
-
-	// TODO: wait for the platform to be ready
+	delete(vals, "taprHTTPMesh")
 
 	actionConfig, settings, err = utils.InitConfig(config, common.NamespaceOsFramework)
 	if err != nil {
@@ -98,7 +110,18 @@ func (t *InstallOsSystem) Execute(runtime connector.Runtime) error {
 		return err
 	}
 
-	return nil
+	if err := (&CheckSystemComponentsReady{Components: systemcomponents.Mesh(agwconfig.LinkerdNamespace())}).Execute(runtime); err != nil {
+		return err
+	}
+	taprCtx, stopTAPR := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer stopTAPR()
+	if taprPhase == "prepare" {
+		if err := utils.UpgradeCharts(taprCtx, platformConfig, platformSettings, common.ChartNameOSPlatform, platformPath, "",
+			common.NamespaceOsPlatform, map[string]interface{}{"taprHTTPMesh": "enabled"}, true); err != nil {
+			return fmt.Errorf("start the meshed TAPR operator: %w", err)
+		}
+	}
+	return utils.WaitForTAPRMesh(taprCtx, config)
 }
 
 type CreateBackupConfigMap struct {
