@@ -9,6 +9,7 @@ import (
 
 	"github.com/beclab/Olares/framework/app-service/pkg/applifecycle/adapters/fake"
 	"github.com/beclab/Olares/framework/app-service/pkg/applifecycle/domain"
+	"github.com/beclab/Olares/framework/app-service/pkg/applifecycle/handlers"
 	"github.com/beclab/Olares/framework/app-service/pkg/applifecycle/ports"
 	"github.com/beclab/Olares/framework/app-service/pkg/applifecycle/runner"
 )
@@ -370,4 +371,66 @@ func equalStrings(a, b []string) bool {
 		}
 	}
 	return true
+}
+
+func TestCrossNodeAutomaticPlacementFinishesStopped(t *testing.T) {
+	table := domain.NewDefaultTable()
+	handlers.Register(table)
+	h := newHarnessWithTable(t, table)
+	ctx := context.Background()
+	h.seedAMWith("app1", string(appv1.Installing), "{}", appv1.ApplicationManagerStatus{
+		OpType: appv1.InstallOp, Payload: map[string]string{handlers.PayloadInstallingPhase: handlers.PhaseInstallingPostValidate},
+	})
+	h.runner.Pending().Deliver("app1", domain.WorkloadFailed{Reason: "GPUSelectionRequired"})
+	if _, err := h.runner.Reconcile(ctx, runner.Request{Name: "app1"}); err != nil {
+		t.Fatal(err)
+	}
+	am, err := h.amStore.Get(ctx, "app1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if am.Status.State != appv1.Stopped || am.Status.Reason != "GPUSelectionRequired" || len(am.Status.OpRecords) != 1 || am.Status.OpRecords[0].Status != appv1.Stopped {
+		t.Fatalf("expected a completed install waiting for cards: %+v", am.Status)
+	}
+}
+
+func TestGPUInstallAfterHelm(t *testing.T) {
+	const legacyAll = `{"SelectedGpuType":"nvidia","PodGPUConsumePolicy":"all","Accelerator":[{"mode":"nvidia","supportMultiCards":true}],"WorkloadOptions":{"server":{"replicas":1}}}`
+	const newAll = `{"WorkloadOptions":{"server":{"replicas":1,"accelerator":{"perPod":"all","modes":[{"mode":"nvidia","supportMultiCards":true}]}}}}`
+	const mixed = `{"WorkloadOptions":{"a":{"replicas":1,"accelerator":{"perPod":"one","modes":[{"mode":"nvidia"}]}},"z":{"replicas":1,"accelerator":{"perPod":"split","modes":[{"mode":"nvidia","supportMultiCards":true}]}}}}`
+	const crossNode = `{"WorkloadOptions":{"server":{"replicas":1,"accelerator":{"perPod":"one","modes":[{"mode":"nvidia","supportMultiNodes":true}]}}}}`
+	const singles = `{"WorkloadOptions":{"a":{"replicas":1,"accelerator":{"perPod":"one","modes":[{"mode":"intel"}]}},"b":{"replicas":1,"accelerator":{"perPod":"one","modes":[{"mode":"nvidia"}]}}}}`
+	const cpu = `{"SelectedGpuTypes":{"server":"cpu"},"WorkloadOptions":{"server":{"replicas":1,"accelerator":{"perPod":"all","modes":[{"mode":"cpu"},{"mode":"nvidia","supportMultiNodes":true}]}}}}`
+	for _, tc := range []struct {
+		name, config string
+		stopped      bool
+	}{
+		{"legacy all", legacyAll, false}, {"workload all", newAll, true},
+		{"one and split", mixed, true}, {"one cross-node", crossNode, true},
+		{"independent singles", singles, false}, {"selected CPU", cpu, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			table := domain.NewDefaultTable()
+			handlers.Register(table)
+			h := newHarnessWithTable(t, table)
+			ctx := context.Background()
+			h.seedAMWith("app1", string(appv1.Installing), tc.config, appv1.ApplicationManagerStatus{OpType: appv1.InstallOp,
+				Payload: map[string]string{handlers.PayloadInstallingPhase: handlers.PhaseInstallingHelmInstall}})
+			h.runner.Pending().Deliver("app1", domain.WorkloadReady{})
+			if _, err := h.runner.Reconcile(ctx, runner.Request{Name: "app1"}); err != nil {
+				t.Fatal(err)
+			}
+			am, err := h.amStore.Get(ctx, "app1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.stopped {
+				if am.Status.State != appv1.Stopped || am.Status.Reason != "GPUSelectionRequired" || len(am.Status.OpRecords) != 1 || am.Status.OpRecords[0].OpType != appv1.InstallOp || am.Status.OpRecords[0].Status != appv1.Stopped {
+					t.Fatalf("manual install was not completed in Stopped: %+v", am.Status)
+				}
+			} else if am.Status.State != appv1.Installing || am.Status.Payload[handlers.PayloadInstallingPhase] != handlers.PhaseInstallingPostValidate {
+				t.Fatalf("automatic install skipped validation and allocation: %+v", am.Status)
+			}
+		})
+	}
 }

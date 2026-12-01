@@ -201,7 +201,6 @@ data:
 
     prefixes:
       v4: 100.64.0.0/10
-      v6: fd7a:115c:a1e0::/48
       allocation: sequential
 
     derp:
@@ -688,7 +687,7 @@ spec:
               mountPath: /var/run/headscale
       containers:
         - name: headscale
-          image: beclab/headscale:v0.29.7-olares.1-debug
+          image: beclab/headscale:v0.29.7-olares.2-debug
           imagePullPolicy: IfNotPresent
           command: [/busybox/sh, -ec]
           args:
@@ -790,22 +789,12 @@ spec:
                           "action": "accept",
                           "src": ["group:exit-users"],
                           "dst": ["autogroup:internet:*"]
-                        },
-                        {
-                          // Existing LarePass clients identify the shared
-                          // Olares node through this PrimaryRoutes marker.
-                          "action": "accept",
-                          "src": ["autogroup:member"],
-                          "dst": ["10.255.255.254/32:*"]
                         }
                       ],
                       "tagOwners": {
                         "tag:olares": ["group:admins"]
                       },
                       "autoApprovers": {
-                        "routes": {
-                          "10.255.255.254/32": ["tag:olares"]
-                        },
                         "exitNode": ["tag:olares"]
                       }
                     }
@@ -899,7 +888,7 @@ spec:
               mountPath: /etc/nginx/conf.d
               readOnly: true
         - name: headscale-api-wrapper
-          image: beclab/headscale-api-wrapper:v0.2.7
+          image: beclab/headscale-api-wrapper:v0.2.8
           imagePullPolicy: IfNotPresent
           command: [/bin/sh, -ec]
           args:
@@ -1089,7 +1078,7 @@ spec:
         # startup probe passes.
         - name: tailscale
           restartPolicy: Always
-          image: tailscale/tailscale:v1.104.4
+          image: tailscale/tailscale:v1.104.7
           imagePullPolicy: IfNotPresent
           command: [/bin/sh, -ec]
           args:
@@ -1205,7 +1194,7 @@ spec:
         # dns-runtime starts empty in every Pod.
         - name: tailscale-sync
           restartPolicy: Always
-          image: tailscale/tailscale:v1.104.4
+          image: tailscale/tailscale:v1.104.7
           imagePullPolicy: IfNotPresent
           command: [/bin/sh, -ec]
           args:
@@ -1378,11 +1367,7 @@ spec:
                 fi
                 read_failures=0
                 configured="$(printf '%s' "${configured}" | tr -d '[:space:]')"
-                # Compatibility marker for existing LarePass clients.
-                desired="10.255.255.254/32"
-                if test -n "${configured}"; then
-                  desired="${desired},${configured}"
-                fi
+                desired="${configured}"
                 if prefs="$(timeout 5 tailscale debug prefs 2>/dev/null)" &&
                   actual="$(printf '%s\n' "${prefs}" | actual_routes)"; then
                   prefs_failures=0

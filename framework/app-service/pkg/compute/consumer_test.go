@@ -138,6 +138,27 @@ func TestManualConsumerSelectionIsValidated(t *testing.T) {
 	}
 }
 
+func TestAutomaticInstallRequiresOneNodeForAllConsumers(t *testing.T) {
+	app := &appcfg.ApplicationConfig{AppName: "llm", OwnerName: "alice"}
+	first := consumerReq("asr", appcfg.PerPodOne, 1, 8*gi)
+	first.SupportMultiCards = false
+	first.SupportMultiNodes = false
+	second := first
+	second.Consumer = "llm"
+	reqs := []Requirement{first, second}
+	a := nvidiaNode("a", exclusiveCard("a0"))
+	b := nvidiaNode("b", exclusiveCard("b0"))
+	rows, err := planAutomaticInstall(app, reqs, []Node{a, b}, PressureSnapshot{})
+	if rows != nil || !errors.Is(err, ErrCrossNodeGPUSelection) {
+		t.Fatalf("split across nodes: got rows=%v err=%v", rows, err)
+	}
+	b = nvidiaNode("b", exclusiveCard("b0"), exclusiveCard("b1"))
+	rows, err = planAutomaticInstall(app, reqs, []Node{a, b}, PressureSnapshot{})
+	if err != nil || len(rows) != 2 || rows[0].NodeName != "b" || rows[1].NodeName != "b" {
+		t.Fatalf("both fit on b: got rows=%v err=%v", rows, err)
+	}
+}
+
 func TestBindingNameKeepsLegacyRows(t *testing.T) {
 	legacy := Allocation{AppName: "llm", Owner: "alice", DeviceID: "GPU-1"}
 	withConsumer := legacy
@@ -225,5 +246,42 @@ func TestConsumerPressureReasonNamesEveryCandidateNode(t *testing.T) {
 		if !strings.Contains(placement.reason, want) {
 			t.Fatalf("reason %q should contain %q", placement.reason, want)
 		}
+	}
+}
+
+func TestManualConsumerResume(t *testing.T) {
+	cfg := &appcfg.ApplicationConfig{AppName: "demo", OwnerName: "alice"}
+	reqs := []Requirement{consumerReq("first", appcfg.PerPodAll, 1, 2*gi), consumerReq("second", appcfg.PerPodOne, 1, 2*gi)}
+	manual := map[string][]BindingSelection{}
+	plan := func() ([]Allocation, *BindingApplyResult) {
+		t.Helper()
+		nodes := []Node{nvidiaNode("a", exclusiveCard("card0"), exclusiveCard("card1"))}
+		rows, prompt, err := planConsumerResume(cfg, reqs, manual, nodes, PressureSnapshot{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rows, prompt
+	}
+	rows, prompt := plan()
+	if len(rows) != 0 || prompt == nil || prompt.Status != BindingApplyStatusRequired || prompt.Consumer != "first" || !prompt.Availability.Schedulable {
+		t.Fatalf("empty resume: %v %+v", rows, prompt)
+	}
+	manual["second"] = []BindingSelection{{NodeName: "a", DeviceID: "card1"}}
+	rows, prompt = plan()
+	if len(rows) != 0 || prompt == nil || prompt.Consumer != "first" || prompt.Status != BindingApplyStatusRequired {
+		t.Fatalf("partial resume: %v %+v", rows, prompt)
+	}
+	for _, device := range prompt.Availability.Nodes[0].Devices {
+		if device.DeviceID == "card1" && device.Operable {
+			t.Fatal("the second consumer's exclusive card is offered to the first")
+		}
+	}
+	manual["first"] = []BindingSelection{{NodeName: "a", DeviceID: "card1"}}
+	if rows, prompt = plan(); len(rows) != 0 || prompt == nil || prompt.Status != BindingApplyStatusUnavailable || prompt.Availability == nil {
+		t.Fatalf("conflicting choices: %v %+v", rows, prompt)
+	}
+	manual["first"] = []BindingSelection{{NodeName: "a", DeviceID: "card0"}}
+	if rows, prompt = plan(); len(rows) != 2 || prompt != nil || rows[0].DeviceID != "card0" || rows[1].DeviceID != "card1" {
+		t.Fatalf("complete manual resume: %v %+v", rows, prompt)
 	}
 }
