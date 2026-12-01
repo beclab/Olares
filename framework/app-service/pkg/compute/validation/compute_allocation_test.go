@@ -78,6 +78,16 @@ func TestComputeAllocationValidatorFailsOnSchedulerError(t *testing.T) {
 	}
 }
 
+func TestCrossNodeInstallRequestsGPUSelection(t *testing.T) {
+	withComputeAllocationProvider(t, func(context.Context, client.Client, *appcfg.ApplicationConfig) (*compute.Allocation, error) {
+		return nil, compute.ErrCrossNodeGPUSelection
+	})
+	d, err := computeAllocationValidator{}.Validate(context.Background(), Input{Op: v1alpha1.InstallOp})
+	if err != nil || d.OK || d.Reason != constants.GPUSelectionRequired {
+		t.Fatalf("expected manual selection for a cross-node install: decision=%+v err=%v", d, err)
+	}
+}
+
 func TestComputeAllocationValidatorAppliesTo(t *testing.T) {
 	// Pin the install-only contract. Upgrade does not use validation.
 	// whole package; resume reuses the placement chosen at install so

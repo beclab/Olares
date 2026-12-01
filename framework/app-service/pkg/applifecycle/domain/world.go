@@ -82,6 +82,8 @@ type World struct {
 	// fallback the legacy controllers use (see
 	// appenv_controller.appMgrHasWorkloadReplicas).
 	HasWorkloadReplicas bool
+	// AwaitGPUSelection keeps a freshly installed release at zero replicas.
+	AwaitGPUSelection bool
 
 	// Action carries the Action that fired the transition currently
 	// being dispatched. Runner populates it just before calling
