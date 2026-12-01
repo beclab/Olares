@@ -14,7 +14,7 @@ spec:
   policyTypes:
     - Egress
   egress:
-    {{- range required "Kubernetes API targets must be discovered before installation" .Values.apiTargets }}
+    {{- range (required "Kubernetes API targets must be discovered before installation" .Values.apiTargets | default (list)) }}
     - to:
         - ipBlock:
             cidr: {{ .cidr | quote }}
