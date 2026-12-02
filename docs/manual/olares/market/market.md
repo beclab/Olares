@@ -165,7 +165,8 @@ For a symptom-based checklist and the operation logs to collect, see [App fails 
 ### Why was my application stopped?
 
 An application is usually stopped due to one of the following reasons:
-* **System auto stop**: To ensure Olares's stability, the Olares system monitors resource usage. If an application consumes excessive resources (such as CPU or memory) causing a high system load, the system might automatically pause it to prevent the entire device from freezing or crashing.
+
+* **Memory protection**: When available memory runs low, Olares can stop apps to free RAM and keep the system running. See [Memory protection and automatic app stops](../../memory-protection.md).
 * **Manual stop**: You or an administrator might have manually stopped the application previously, and the application has not been resumed yet.
 
 ### Why can't I resume my application?

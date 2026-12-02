@@ -219,6 +219,8 @@ Olares One has two separate memory pools: 24 GB of GPU memory (VRAM) and 96 GB o
 
 Quantization reduces the memory needed for model weights by storing them at lower precision. Leave room for the context cache as well, which grows with longer conversations and more concurrent requests. See [Run local LLMs](../use-cases/llm-base-apps.md) for model and memory settings.
 
+Olares reserves part of RAM for the system and keeps a safety margin for stable operation. When available memory runs low, it can stop apps to free RAM. See [Memory protection and automatic app stops](../manual/memory-protection.md) for an illustrated example on a device with 96 GiB of RAM.
+
 ### Can I use coding agents with local models?
 
 Yes. Install [OpenCode](../use-cases/opencode.md), [Claude Code](../use-cases/claude-code.md), or [Codex CLI](../use-cases/codex-cli.md) from Market and connect it to a local model through Router. The model generates responses and tool calls. The agent edits files and runs commands and tests in its development environment.
