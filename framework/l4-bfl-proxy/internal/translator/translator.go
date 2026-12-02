@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -189,7 +190,12 @@ func (t *Translator) handleUpdate(key string, resources *message.Resources) {
 func (t *Translator) Translate(resources *message.Resources) *ir.Xds {
 	xds := &ir.Xds{}
 	clusterSet := make(map[string]*ir.ClusterIR)
-	if resources != nil && t.cfg != nil && t.cfg.AppGatewayMTLS {
+	// A first-user bootstrap has no Entry HTTPS routes consuming shared SDS.
+	// Keep the normal fail-closed xDS requirements for any serving obligation.
+	if t.cfg != nil && t.cfg.AppGatewayMTLS && (len(resources.UnavailableEntryUsers) != 0 ||
+		slices.ContainsFunc(resources.Users, func(user *message.UserInfo) bool {
+			return !user.IsEphemeral && user.SSL != nil && user.SSL.CertData != ""
+		})) {
 		appendEntryMTLSSDS(xds, resources.EntryMTLS)
 	}
 

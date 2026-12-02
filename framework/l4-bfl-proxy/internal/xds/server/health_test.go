@@ -115,6 +115,36 @@ func TestEntryReadinessRejectsMissingTLSMaterial(t *testing.T) {
 	}
 }
 
+func TestEntryReadinessBeforeFirstUserHTTPS(t *testing.T) {
+	h := newHealthTracker()
+	h.expect(&cachev3.Snapshot{VersionMap: map[string]map[string]string{
+		resourcev3.ListenerType: {"http_81": "redirect"},
+	}})
+	s := &XdsServer{health: h}
+	if err := s.ReadyCheck(nil); err == nil || !strings.Contains(err.Error(), "has not acknowledged") {
+		t.Fatalf("bootstrap without an Envoy ADS stream passed: %v", err)
+	}
+	if err := h.callbacks().OnDeltaStreamOpen(t.Context(), 1, ""); err != nil {
+		t.Fatal(err)
+	}
+	status := http.StatusServiceUnavailable
+	useAdminHandler(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/config_dump" || r.URL.Query().Get("resource") != "dynamic_listeners" {
+			http.NotFound(w, r)
+			return
+		}
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	if err := s.ReadyCheck(nil); err == nil || !strings.Contains(err.Error(), "unexpected admin status 503") {
+		t.Fatalf("bootstrap without a healthy Envoy admin endpoint passed: %v", err)
+	}
+	status = http.StatusOK
+	if err := s.ReadyCheck(nil); err != nil {
+		t.Fatalf("bootstrap with Envoy connected and no HTTPS obligation: %v", err)
+	}
+}
+
 type adminRoundTripper func(*http.Request) (*http.Response, error)
 
 func (f adminRoundTripper) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }

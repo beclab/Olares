@@ -91,15 +91,16 @@ func (m *EntryMTLSMaterial) Ready() bool {
 }
 
 type Resources struct {
-	Users     []*UserInfo
-	EntryMTLS *EntryMTLSMaterial
+	Users                 []*UserInfo
+	EntryMTLS             *EntryMTLSMaterial
+	UnavailableEntryUsers []string
 }
 
 func (r *Resources) DeepCopy() *Resources {
 	if r == nil {
 		return nil
 	}
-	out := &Resources{}
+	out := &Resources{UnavailableEntryUsers: append([]string(nil), r.UnavailableEntryUsers...)}
 	if r.EntryMTLS != nil {
 		cp := *r.EntryMTLS
 		out.EntryMTLS = &cp
@@ -142,6 +143,7 @@ func (r *Resources) DeepCopy() *Resources {
 
 // Sort sorts all list fields for deterministic comparison and stable xDS output.
 func (r *Resources) Sort() {
+	sort.Strings(r.UnavailableEntryUsers)
 	sort.Slice(r.Users, func(i, j int) bool {
 		return r.Users[i].Name < r.Users[j].Name
 	})

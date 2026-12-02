@@ -30,6 +30,40 @@ func TestBuildZoneWildcardSNI_Single(t *testing.T) {
 	assert.Equal(t, []string{"*.alice.example.com", "alice.example.com"}, got)
 }
 
+func TestTranslateKeepsSharedEntrySDSWithServingObligationsOnly(t *testing.T) {
+	tr := &Translator{cfg: &Config{SSLServerPort: 443, SSLProxyServerPort: 444, AppGatewayMTLS: true}}
+	material := &message.EntryMTLSMaterial{ClientCert: "client-cert", ClientKey: "client-key", CA: "ca"}
+	ssl := &message.SSLConfig{Zone: "alice.example.test", CertData: "cert", KeyData: "key"}
+	for _, tc := range []struct {
+		name             string
+		users            []*message.UserInfo
+		unavailableUsers []string
+		wantSDS          bool
+	}{
+		{name: "first-user bootstrap"},
+		{name: "invite only", users: []*message.UserInfo{{Name: "invite", IsEphemeral: true, SSL: ssl}}},
+		{name: "lost user certificate", unavailableUsers: []string{"alice"}, wantSDS: true},
+		{name: "regular user with TLS", users: []*message.UserInfo{{Name: "alice", Namespace: "user-space-alice",
+			SSL: ssl, ServerNameDomains: []string{ssl.Zone}}}, wantSDS: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			xds := tr.Translate(&message.Resources{Users: tc.users, EntryMTLS: material, UnavailableEntryUsers: tc.unavailableUsers})
+			entries := 0
+			for _, secret := range xds.Secrets {
+				if secret.Name == appGatewayClientCertSDS || secret.Name == appGatewayTrustedCASDS {
+					entries++
+				}
+			}
+			if tc.wantSDS && entries != 2 || !tc.wantSDS && entries != 0 {
+				t.Fatalf("unexpected shared Entry SDS count %d", entries)
+			}
+			if !tc.wantSDS && (len(xds.HTTPListeners) != 0 || len(xds.Listeners) != 1 || xds.Listeners[0].Port != 81) {
+				t.Fatal("bootstrap must retain its HTTP redirect and avoid partial HTTPS listeners")
+			}
+		})
+	}
+}
+
 // ---------------------------------------------------------------------------
 // collectAppIDs
 // ---------------------------------------------------------------------------

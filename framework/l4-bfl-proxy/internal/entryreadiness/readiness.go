@@ -46,6 +46,9 @@ func checker(resources *message.ProviderResources, reader client.Reader, newClie
 }
 
 func checkSnapshot(ctx context.Context, reader client.Reader, snapshot *message.Resources, newClient entryClient) error {
+	if len(snapshot.UnavailableEntryUsers) != 0 {
+		return fmt.Errorf("HTTPS configuration is unavailable for %d Entry users", len(snapshot.UnavailableEntryUsers))
+	}
 	var verify verifyEntry
 	for _, user := range snapshot.Users {
 		if user == nil || user.IsEphemeral || user.SSL == nil || user.SSL.Zone == "" {

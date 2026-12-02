@@ -32,6 +32,7 @@ const (
 
 	userAnnotationDid         = "bytetrade.io/did"
 	userAnnotationZone        = "bytetrade.io/zone"
+	userAnnotationWizard      = "bytetrade.io/wizard-status"
 	userAnnotationOwnerRole   = "bytetrade.io/owner-role"
 	userLauncherAccessLevel   = "bytetrade.io/launcher-access-level"
 	userLauncherAllowCIDR     = "bytetrade.io/launcher-allow-cidr"
@@ -333,8 +334,32 @@ func (p *Provider) buildResources(ctx context.Context) (*message.Resources, erro
 	}
 	res.Users = users
 	res.EntryMTLS = p.loadEntryMTLS(ctx)
+	res.UnavailableEntryUsers = unavailableEntryUsers(userList, users)
 
 	return res, nil
+}
+
+// An active owner's missing TLS configuration must not look like first-user
+// bootstrap. The input inventory includes users omitted by listUsers.
+func unavailableEntryUsers(users []iamv1alpha2.User, serving []*message.UserInfo) []string {
+	ready := make(map[string]bool, len(serving))
+	for _, user := range serving {
+		ready[user.Name] = !user.IsEphemeral && user.SSL != nil
+	}
+	var unavailable []string
+	for _, user := range users {
+		ephemeral, _ := strconv.ParseBool(getAnnotation(&user, userAnnotationIsEphemeral))
+		if ready[user.Name] || ephemeral || !user.DeletionTimestamp.IsZero() {
+			continue
+		}
+		status := getAnnotation(&user, userAnnotationWizard)
+		// BFL may have staged a ConfigMap but must still be able to retry
+		// the User update that publishes the Zone and starts serving.
+		if getAnnotation(&user, userAnnotationZone) != "" || status == "wait_reset_password" || status == "completed" {
+			unavailable = append(unavailable, user.Name)
+		}
+	}
+	return unavailable
 }
 
 const (
@@ -701,6 +726,10 @@ func (p *Provider) listUsers(ctx context.Context, userList []iamv1alpha2.User, r
 			}
 			return nil, err
 		}
+		if sslConfig.Zone == "" {
+			klog.Warningf("provider: user %s SSL config has no zone, skipping HTTPS", user.Name)
+			continue
+		}
 		if err := tlsutil.ValidateKeyPair(sslConfig.CertData, sslConfig.KeyData); err != nil {
 			klog.Warningf("provider: user %s SSL cert/key invalid, skipping HTTPS: %v", user.Name, err)
 			continue
@@ -798,15 +827,8 @@ func (p *Provider) getSSLConfig(ctx context.Context, username string) (*message.
 		return nil, fmt.Errorf("get ssl configmap: %w", err)
 	}
 
-	if cm.Data == nil {
-		return nil, fmt.Errorf("ssl configmap with empty data")
-	}
-	zone := cm.Data["zone"]
-	if zone == "" {
-		return nil, fmt.Errorf("ssl configmap with empty zone")
-	}
 	cfg := &message.SSLConfig{
-		Zone:     zone,
+		Zone:     cm.Data["zone"],
 		CertData: cm.Data["cert"],
 		KeyData:  cm.Data["key"],
 	}

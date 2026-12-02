@@ -107,6 +107,20 @@ func TestEntryGateAllowsBootstrapWithoutRegularTenants(t *testing.T) {
 	}
 }
 
+func TestEntryGateRejectsActiveUserMissingTLS(t *testing.T) {
+	snapshot := &message.ProviderResources{}
+	for _, serving := range [][]*message.UserInfo{
+		nil,
+		{{Name: "bob", Namespace: "user-space-bob", SSL: &message.SSLConfig{Zone: "bob.example.test"}}},
+	} {
+		snapshot.Store("test", &message.Resources{Users: serving, UnavailableEntryUsers: []string{"alice"}})
+		err := Checker(snapshot, nil, Gateway{})(httptest.NewRequest(http.MethodGet, "/readyz", nil))
+		if err == nil || err.Error() != "HTTPS configuration is unavailable for 1 Entry users" {
+			t.Fatalf("missing TLS on an existing Entry user did not fail readiness: %v", err)
+		}
+	}
+}
+
 func readyGateway(*message.EntryMTLSMaterial) (verifyEntry, func(), error) {
 	return func(context.Context, string) error { return nil }, func() {}, nil
 }
