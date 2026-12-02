@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="200" viewBox="0 0 800 200" role="img" aria-labelledby="title desc">
+<title id="title">System reservation on a 96 GiB device</title>
+<desc id="desc">5.17 GiB reserved, leaving 90.83 GiB shared by Olares apps and components. The widths are proportional to RAM capacity.</desc>
+<rect width="800" height="200" rx="8" fill="#ffffff"/>
+<g font-family="Arial, Helvetica, sans-serif" fill="#263344">
+<text x="48.000" y="34" font-size="20" text-anchor="start" fill="#263344" font-weight="600">System reservation</text>
+<text x="752.000" y="34" font-size="17" text-anchor="end" fill="#263344" font-weight="400">96 GiB total RAM</text>
+<rect x="48.000" y="66" width="37.913" height="54" fill="#aab4c3"/>
+<rect x="85.913" y="66" width="666.087" height="54" fill="#e2ebf6"/>
+<text x="418.957" y="99" font-size="20" text-anchor="middle" fill="#263344" font-weight="400">90.83 GiB shared budget</text>
+<path d="M 66.957 120 V 143 H 48" fill="none" stroke="#7a8798" stroke-width="1.5"/>
+<text x="48.000" y="169" font-size="18" text-anchor="start" fill="#263344" font-weight="400">5.17 GiB reserved</text>
+</g>
+</svg>
