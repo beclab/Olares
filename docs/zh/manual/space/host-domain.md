@@ -11,10 +11,6 @@ head:
 
 无论你是希望团队成员使用公司域名的组织用户，还是想使用个人域名，Olares Space 都支持为 Olares 系统配置自定义域名。
 
-:::tip 第一次设置自定义域名？
-如需从域名设置到 Olares 安装的完整流程，请参阅[为 Olares 设置自定义域名](../best-practices/set-custom-domain.md)。
-:::
-
 ## 前提条件
 
 请确保：

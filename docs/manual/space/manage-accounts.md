@@ -24,11 +24,7 @@ Log in with an Olares ID to create and manage your Olares directly.
 
 ### Log in with a DID
 
-Log in with a DID if you haven't created an Olares ID yet. This allows you to [set up a custom domain](host-domain.md) for your organization.
-
-:::tip First time setting up a custom domain?
-See [Set up a custom domain for your Olares](../best-practices/set-custom-domain.md) for a complete end-to-end walkthrough.
-:::
+Log in with a DID if you haven't created an Olares ID yet.
 
 1. In the LarePass app, create a DID or select a DID from your account list.
    ![LarePass account list showing a DID](/images/manual/tutorials/did-stage1.png)

@@ -326,7 +326,7 @@ KubeSphere is installed on top of Kubernetes to enhance system management and ob
 
 ### Configure account
 The Olares ID is created in the LarePass app. During this step, the installation script prompts you to enter the following info, so you can use LarePass to activate Olares later:
-- **Olares domain name**: Olares provides default names `olares.com` and `olares.cn`. This can be customized if the custom domain has been added to Olares Space.
+- **Olares domain name**: Olares provides default names `olares.com` and `olares.cn`.
 - **Olares ID**: Enter the username part of your Olares ID. 
 
 This creates a system account for logging in to Olares and completes several background access and permission configurations.

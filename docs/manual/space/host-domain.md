@@ -11,10 +11,6 @@ head:
 
 Whether you're an organizational user wanting employees to use a company-specific domain, or you simply want to use a domain that you own, Olares Space allows you to set up a custom domain for your Olares system.
 
-:::tip First time setting up a custom domain?
-For a complete end-to-end walkthrough including DID creation, Olares installation, and member onboarding, see [Set up a custom domain for your Olares](../best-practices/set-custom-domain.md).
-:::
-
 ## Prerequisites
 
 Make sure you have:

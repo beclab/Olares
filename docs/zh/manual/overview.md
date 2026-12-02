@@ -16,7 +16,7 @@ Olares 是一款可以用自然语言操作的开源个人云操作系统，让�
 
 ## Olares OS、LarePass 与 Olares Space
 
-**Olares OS** 运行在你的设备上，用于托管应用、文件和 AI 服务。**LarePass** 是用于创建和保护 Olares ID、激活 Olares，以及从不同设备安全访问 Olares 的客户端。**Olares Space** 是用于管理 Olares 设备，以及自定义域名、云端备份空间和账单等可选云端服务的网页端服务。
+**Olares OS** 运行在你的设备上，用于托管应用、文件和 AI 服务。**LarePass** 是用于创建和保护 Olares ID、激活 Olares，以及从不同设备安全访问 Olares 的客户端。**Olares Space** 是用于管理 Olares 设备，以及云端备份空间和账单等可选云端服务的网页端服务。
 
 ## 开始使用 Olares
 
@@ -63,7 +63,7 @@ Olares 是一款可以用自然语言操作的开源个人云操作系统，让�
   <a class="doc-map-card" href="./space/manage-accounts">
     <span class="doc-map-icon"><span class="material-symbols-outlined">cloud</span></span>
     <span class="doc-map-title">Olares Space</span>
-    <span class="doc-map-desc">登录 Olares Space，管理账号、设备和自定义域名</span>
+    <span class="doc-map-desc">登录 Olares Space，管理账号和设备</span>
   </a>
 </div>
 

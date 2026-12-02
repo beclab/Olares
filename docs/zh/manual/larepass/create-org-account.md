@@ -9,10 +9,6 @@ head:
 
 # 使用自定义域名创建 Olares ID
 
-:::tip
-如需从域名设置到 Olares 安装的完整流程，请参阅[为 Olares 设置自定义域名](../best-practices/set-custom-domain.md)。
-:::
-
 在 Olares 中，自定义域名通过组织进行管理。域名所有者先创建组织，然后添加成员，成员即可在该域名下创建自己的 Olares ID。
 
 ## 创建 DID

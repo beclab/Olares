@@ -9,10 +9,6 @@ head:
 
 # Create an Olares ID with a custom domain
 
-:::tip
-For a complete end-to-end walkthrough including domain setup, Olares installation, and member onboarding, see [Set up a custom domain for your Olares](../best-practices/set-custom-domain.md).
-:::
-
 In Olares, custom domains are managed through organizations. To use a custom domain, the domain owner first creates an organization, then adds members who can create their own Olares IDs under that domain.
 
 ## Create a DID
