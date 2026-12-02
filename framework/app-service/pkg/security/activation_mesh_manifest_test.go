@@ -98,11 +98,12 @@ func TestTenantActivationMesh(t *testing.T) {
 	}
 }
 
+const wizardTemplates = "../../../../apps/.olares/config/user/helm-charts/wizard/templates/"
+
 func TestWizardChartInjectsAuthenticatedInboundMeshWithoutChangingImage(t *testing.T) {
-	const template = "../../../../apps/.olares/config/user/helm-charts/wizard/templates/wizard_deploy.yaml"
 	docs, err := renderMeshManifestsInNamespace(t, "user-space-alice", false, map[string]any{
 		"bfl": map[string]any{"username": "alice"}, "userspace": map[string]any{"userData": "/olares"},
-	}, template)
+	}, wizardTemplates+"wizard_deploy.yaml", wizardTemplates+"wizard_ingress.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,6 +119,167 @@ func TestWizardChartInjectsAuthenticatedInboundMeshWithoutChangingImage(t *testi
 	container := spec["containers"].([]any)[0].(map[string]any)
 	if container["image"] != "beclab/wizard:v1.13.1" {
 		t.Fatalf("unexpected Wizard business image: %v", container["image"])
+	}
+	for key := range docs {
+		switch key {
+		case "Deployment/wizard", "Service/wizard", "ServiceAccount/bfl-wizard":
+		default:
+			t.Fatalf("a Wizard without an assigned activation NodePort rendered %s", key)
+		}
+	}
+	docs, err = renderMeshManifestsInNamespace(t, "user-space-alice", false, map[string]any{
+		"bfl":       map[string]any{"username": "alice"},
+		"desktop":   map[string]any{"nodeport": 30181},
+		"userspace": map[string]any{"userData": "/olares"},
+	}, wizardTemplates+"wizard_deploy.yaml", wizardTemplates+"wizard_ingress.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(docs) != 3 {
+		t.Fatalf("a Wizard on another NodePort rendered activation policies: %v", docs)
+	}
+}
+
+func TestWizardNodePortPreservesTheActivationBoundary(t *testing.T) {
+	const namespace = "user-space-alice"
+	values := map[string]any{
+		"bfl":       map[string]any{"username": "alice"},
+		"desktop":   map[string]any{"nodeport": 30180},
+		"userspace": map[string]any{"userData": "/olares"},
+	}
+	render := func(ns string) (map[string]map[string]any, error) {
+		t.Helper()
+		return renderMeshManifestsInNamespace(t, ns, false, values,
+			wizardTemplates+"wizard_deploy.yaml", wizardTemplates+"wizard_ingress.yaml")
+	}
+	docs, err := render(namespace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec := func(kind, name string) map[string]any {
+		t.Helper()
+		doc := docs[kind+"/"+name]
+		if doc == nil || doc["metadata"].(map[string]any)["namespace"] != namespace {
+			t.Fatalf("missing tenant resource %s/%s", kind, name)
+		}
+		return doc["spec"].(map[string]any)
+	}
+	service := spec("Service", "wizard")
+	if service["type"] != "NodePort" || service["externalTrafficPolicy"] != nil ||
+		!reflect.DeepEqual(service["selector"], map[string]any{"app": "wizard"}) ||
+		!reflect.DeepEqual(service["ports"], []any{map[string]any{"protocol": "TCP", "port": 80, "targetPort": 80, "nodePort": 30180}}) {
+		t.Fatalf("existing Wizard NodePort changed: %v", service)
+	}
+	pod := spec("Deployment", "wizard")["template"].(map[string]any)
+	podSpec := pod["spec"].(map[string]any)
+	if podSpec["serviceAccountName"] != "bfl-wizard" || pod["metadata"].(map[string]any)["annotations"].(map[string]any)["linkerd.io/inject"] != "enabled" {
+		t.Fatal("external browser access removed Wizard's mesh identity")
+	}
+	wizardSelector := map[string]any{"matchLabels": map[string]any{"app": "wizard"}}
+	wantIngress := map[string]any{
+		"podSelector": wizardSelector,
+		"policyTypes": []any{"Ingress"},
+		"ingress": []any{map[string]any{
+			"ports": []any{map[string]any{"protocol": "TCP", "port": 80}},
+		}},
+	}
+	if actual := spec("NetworkPolicy", "wizard-browser-ingress"); !reflect.DeepEqual(actual, wantIngress) {
+		t.Fatalf("browser access escaped the Wizard transport boundary: %v", actual)
+	}
+	if actual := spec("Server", "wizard-http"); !reflect.DeepEqual(actual, map[string]any{
+		"podSelector": wizardSelector, "port": 80, "proxyProtocol": "HTTP/1", "accessPolicy": "deny",
+	}) {
+		t.Fatalf("Wizard must have a dedicated default-deny HTTP listener: %v", actual)
+	}
+	if actual := spec("MeshTLSAuthentication", "wizard-gateway")["identityRefs"]; !reflect.DeepEqual(actual, []any{map[string]any{
+		"kind": "ServiceAccount", "name": "app-gateway-proxy", "namespace": "os-gateway",
+	}}) {
+		t.Fatalf("existing gateway access must require its exact mesh identity: %v", actual)
+	}
+	for _, check := range []struct {
+		name, targetGroup, targetKind, target string
+		authRefs                              []any
+	}{
+		{"wizard-browser", "gateway.networking.k8s.io", "HTTPRoute", "wizard-browser", []any{}},
+		{"wizard-gateway", "policy.linkerd.io", "Server", "wizard-http", []any{map[string]any{
+			"group": "policy.linkerd.io", "kind": "MeshTLSAuthentication", "name": "wizard-gateway",
+		}}},
+	} {
+		actual := spec("AuthorizationPolicy", check.name)
+		if !reflect.DeepEqual(actual["targetRef"], map[string]any{"group": check.targetGroup, "kind": check.targetKind, "name": check.target}) ||
+			!reflect.DeepEqual(actual["requiredAuthenticationRefs"], check.authRefs) {
+			t.Fatalf("unexpected %s authorization: %v", check.name, actual)
+		}
+	}
+	route := spec("HTTPRoute", "wizard-browser")
+	if !reflect.DeepEqual(route["parentRefs"], []any{map[string]any{
+		"group": "policy.linkerd.io", "kind": "Server", "name": "wizard-http",
+	}}) {
+		t.Fatalf("browser routes attach outside the Wizard listener: %v", route["parentRefs"])
+	}
+	allows := func(method, requestPath string) bool {
+		t.Helper()
+		for _, rule := range route["rules"].([]any) {
+			for _, raw := range rule.(map[string]any)["matches"].([]any) {
+				match := raw.(map[string]any)
+				if match["method"] == nil || match["path"] == nil {
+					t.Fatalf("browser rule must opt in to an HTTP method and path: %v", match)
+				}
+				if match["method"] != method {
+					continue
+				}
+				path := match["path"].(map[string]any)
+				value := path["value"].(string)
+				if value == requestPath || (path["type"] == "PathPrefix" && strings.HasPrefix(requestPath, strings.TrimSuffix(value, "/")+"/")) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	for _, request := range []struct{ method, path string }{
+		{"GET", "/"},
+		{"HEAD", "/"},
+		{"HEAD", "/js/app.f1bc0683.js"},
+		{"GET", "/css/app.35b661ae.css"},
+		{"GET", "/fonts/MaterialSymbolsRounded.9b48f5bd.woff2"},
+		{"GET", "/auth/os.svg"},
+		{"GET", "/auth/icons/favicon.ico"},
+		{"GET", "/bfl/info/v1/olares-info"},
+		{"GET", "/bfl/info/v1/terminus-info"},
+		{"POST", "/api/firstfactor"},
+		{"POST", "/server"},
+		{"POST", "/bfl/settings/v1alpha1/activate"},
+		{"POST", "/bfl/settings/v1alpha1/config-system"},
+		{"POST", "/bfl/settings/v1alpha1/ssl/enable"},
+		{"GET", "/bfl/settings/v1alpha1/ssl/task-state"},
+		{"PUT", "/bfl/iam/v1alpha1/users/alice/password"},
+	} {
+		if !allows(request.method, request.path) {
+			t.Errorf("activation route missing %s %s", request.method, request.path)
+		}
+	}
+	for _, request := range []struct{ method, path string }{
+		{"GET", "/bfl/backend/v1/re-download-cert"},
+		{"GET", "/api/apps"},
+		{"GET", "/api/system/status"},
+		{"GET", "/admin"},
+		{"POST", "/api/reset/alice/password"},
+		{"POST", "/server/admin"},
+		{"POST", "/js/app.f1bc0683.js"},
+		{"DELETE", "/bfl/settings/v1alpha1/activate"},
+		{"PUT", "/bfl/iam/v1alpha1/users/bob/password"},
+	} {
+		if allows(request.method, request.path) {
+			t.Errorf("unrelated route was allowed: %s %s", request.method, request.path)
+		}
+	}
+	if _, err := render("user-space-bob"); err == nil {
+		t.Fatal("Wizard browser ingress accepted another tenant's namespace")
+	}
+	values["desktop"].(map[string]any)["nodeport"] = "30180"
+	if docs, err := render(namespace); err != nil || docs["NetworkPolicy/wizard-browser-ingress"] == nil {
+		t.Fatalf("a string-valued Wizard NodePort did not render the activation policy: %v", err)
 	}
 }
 
