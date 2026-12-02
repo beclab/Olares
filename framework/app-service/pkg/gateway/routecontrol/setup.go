@@ -2,6 +2,7 @@ package routecontrol
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -41,7 +42,9 @@ func (r *SharedRouteReconciler) Reconcile(ctx context.Context, req reconcile.Req
 	if err := r.Client.Get(ctx, req.NamespacedName, srr); err != nil {
 		if apierrors.IsNotFound(err) {
 			// Owner references cannot cover transport policies in another namespace.
-			return reconcile.Result{}, pruneMeshTransport(ctx, r.Client, req.NamespacedName, nil)
+			return reconcile.Result{}, errors.Join(
+				pruneMeshTransport(ctx, r.Client, req.NamespacedName, nil),
+				reconcileSettingsSaveGrant(ctx, r.Client, req.NamespacedName, false))
 		}
 		return reconcile.Result{}, err
 	}

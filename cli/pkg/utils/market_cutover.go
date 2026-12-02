@@ -8,11 +8,15 @@ import (
 	"strings"
 	"time"
 
+	iamv1alpha2 "github.com/beclab/api/iam/v1alpha2"
 	"helm.sh/helm/v3/pkg/action"
 	"helm.sh/helm/v3/pkg/chartutil"
 	"helm.sh/helm/v3/pkg/release"
 	kubeerrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
@@ -58,6 +62,7 @@ func ActivateMarketBackend(ctx context.Context, config *rest.Config) error {
 		appServiceRoutes: func(manifest string) error {
 			return waitForFrameworkPolicy(ctx, policy, manifest, "market-cluster-apps", "app-service-api", true)
 		},
+		lifecycle: func() error { return waitForMarketLifecycle(ctx, policy) },
 	}
 	return finishMarketBackend(cfg, checks, func(current *release.Release, values map[string]any) error {
 		renderer, err := newMeshOwnershipRenderer(ctx, cfg, frameworkRelease, frameworkRelease)
@@ -73,6 +78,7 @@ type marketCutoverChecks struct {
 	policies         func(string) error
 	market           func() error
 	appServiceRoutes func(string) error
+	lifecycle        func() error
 }
 
 func finishMarketBackend(cfg *action.Configuration, checks marketCutoverChecks, upgrade func(*release.Release, map[string]any) error) error {
@@ -175,6 +181,9 @@ func finishMarketBackend(cfg *action.Configuration, checks marketCutoverChecks, 
 	if err := checks.market(); err != nil {
 		return err
 	}
+	if err := checks.lifecycle(); err != nil {
+		return err
+	}
 	latest, err = cfg.Releases.Last(frameworkRelease)
 	if err != nil {
 		return err
@@ -183,6 +192,102 @@ func finishMarketBackend(cfg *action.Configuration, checks marketCutoverChecks, 
 		return fmt.Errorf("framework changed during Market rollout verification")
 	}
 	return nil
+}
+
+func waitForMarketLifecycle(ctx context.Context, policy dynamic.Interface) error {
+	// The tenant reconciler can wait up to two minutes before revisiting
+	// a user observed before the strict Market replicas became ready.
+	pending := ""
+	err := wait.PollUntilContextTimeout(ctx, time.Second, 3*time.Minute, true, func(ctx context.Context) (bool, error) {
+		var err error
+		pending, err = pendingMarketLifecycle(ctx, policy)
+		return pending == "", err
+	})
+	if err != nil {
+		return fmt.Errorf("verify active tenants' Market lifecycle policy (pending %q): %w", pending, err)
+	}
+	return nil
+}
+
+func pendingMarketLifecycle(ctx context.Context, policy dynamic.Interface) (string, error) {
+	tenants, err := policy.Resource(iamv1alpha2.SchemeGroupVersion.WithResource("users")).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return "", fmt.Errorf("list Market tenants: %w", err)
+	}
+	for i := range tenants.Items {
+		user := &tenants.Items[i]
+		tenant := user.GetName()
+		state, _, _ := unstructured.NestedString(user.Object, "status", "state")
+		// Match MarketTenantReconciler's name and activation requirements.
+		if len(tenant) > 51 || len(validation.IsDNS1123Label(tenant)) != 0 ||
+			user.GetDeletionTimestamp() != nil || state != "Created" ||
+			user.GetAnnotations()["bytetrade.io/wizard-status"] != "completed" {
+			continue
+		}
+		name := "market-lifecycle-" + tenant
+		for _, contract := range marketLifecycleContracts(tenant, name) {
+			pending := contract.resource.Resource + "/" + name
+			obj, err := policy.Resource(contract.resource).Namespace(frameworkRelease).Get(ctx, name, metav1.GetOptions{})
+			if kubeerrors.IsNotFound(err) {
+				return pending, nil
+			}
+			if err != nil {
+				return pending, err
+			}
+			if obj.GetDeletionTimestamp() != nil || !reflect.DeepEqual(obj.Object["spec"], contract.spec) ||
+				(contract.resource.Resource == "httproutes" && !launcherRouteAccepted(obj, "app-service-api")) {
+				return pending, nil
+			}
+		}
+	}
+	return "", nil
+}
+
+type marketLifecycleContract struct {
+	resource schema.GroupVersionResource
+	spec     map[string]any
+}
+
+func marketLifecycleContracts(tenant, name string) []marketLifecycleContract {
+	const appPath = "^/app-service/v1/apps/[a-z0-9]([a-z0-9-]*[a-z0-9])?"
+	var matches []any
+	for _, operation := range []string{"install", "upgrade", "uninstall", "cancel"} {
+		match := map[string]any{
+			"method": "POST",
+			"path": map[string]any{
+				"type": "RegularExpression", "value": appPath + "/" + operation + "$",
+			},
+			"headers": []any{map[string]any{"type": "Exact", "name": "X-Bfl-User", "value": tenant}},
+		}
+		if operation == "cancel" {
+			match["queryParams"] = []any{map[string]any{"type": "Exact", "name": "type", "value": "operate"}}
+		}
+		matches = append(matches, match)
+	}
+	return []marketLifecycleContract{
+		{
+			resource: schema.GroupVersionResource{Group: "gateway.networking.k8s.io", Version: "v1", Resource: "httproutes"},
+			spec: map[string]any{
+				"parentRefs": []any{map[string]any{"group": "policy.linkerd.io", "kind": "Server", "name": "app-service-api"}},
+				"rules":      []any{map[string]any{"matches": matches}},
+			},
+		},
+		{
+			resource: schema.GroupVersionResource{Group: "policy.linkerd.io", Version: "v1alpha1", Resource: "meshtlsauthentications"},
+			spec: map[string]any{
+				"identityRefs": []any{map[string]any{"kind": "ServiceAccount", "name": "market-sa", "namespace": frameworkRelease}},
+			},
+		},
+		{
+			resource: schema.GroupVersionResource{Group: "policy.linkerd.io", Version: "v1alpha1", Resource: "authorizationpolicies"},
+			spec: map[string]any{
+				"targetRef": map[string]any{"group": "gateway.networking.k8s.io", "kind": "HTTPRoute", "name": name},
+				"requiredAuthenticationRefs": []any{
+					map[string]any{"group": "policy.linkerd.io", "kind": "MeshTLSAuthentication", "name": name},
+				},
+			},
+		},
+	}
 }
 
 func marketRevisionCanRetry(deployed, latest *release.Release, patch map[string]any) bool {

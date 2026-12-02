@@ -60,7 +60,7 @@ func callerJWTEnvoyContract(t *testing.T) (string, map[string]any, map[string]an
 		"rules":     []any{map[string]any{"match": map[string]any{"prefix": "/shared"}, "requires": map[string]any{"provider_name": "caller"}}},
 	}}
 	c := fake.NewClientBuilder().WithScheme(testScheme(t)).Build()
-	if _, err = applyHTTPRoute(context.Background(), c, GatewayRef{}, srr, 80); err != nil {
+	if _, err = applyHTTPRoute(context.Background(), c, GatewayRef{}, srr, 80, false); err != nil {
 		t.Fatal(err)
 	}
 	route := &unstructured.Unstructured{}

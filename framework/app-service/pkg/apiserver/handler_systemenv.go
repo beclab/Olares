@@ -2,7 +2,9 @@ package apiserver
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net/http"
 
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -20,6 +22,12 @@ import (
 
 type SystemEnvUpdateRequest struct {
 	Value string `json:"value"`
+}
+
+type settingsSystemEnvSaveResponse struct {
+	Code    int                      `json:"code"`
+	Message *string                  `json:"message"`
+	Data    []sysv1alpha1.EnvVarSpec `json:"data"`
 }
 
 // SystemEnvDetail extends SystemEnv with reference information
@@ -72,7 +80,7 @@ func (h *Handler) ensureAdmin(req *restful.Request, resp *restful.Response) (str
 	owner := getCurrentUser(req)
 	isAdmin, err := kubesphere.IsAdmin(req.Request.Context(), h.kubeConfig, owner)
 	if err != nil {
-		api.HandleError(resp, req, err)
+		api.HandleError(resp, req, systemEnvBackendError(err, "failed to verify system environment administrator role"))
 		return "", false
 	}
 	if !isAdmin {
@@ -315,19 +323,28 @@ func (h *Handler) getSystemEnvDetail(req *restful.Request, resp *restful.Respons
 }
 
 func (h *Handler) batchUpdateSystemEnvs(req *restful.Request, resp *restful.Response) {
+	if results, ok := h.saveSystemEnvs(req, resp); ok {
+		resp.WriteAsJson(results)
+	}
+}
+
+func (h *Handler) saveSettingsSystemEnvs(req *restful.Request, resp *restful.Response) {
+	resp.Header().Set("Cache-Control", "no-store")
+	if results, ok := h.saveSystemEnvs(req, resp); ok {
+		resp.WriteAsJson(settingsSystemEnvSaveResponse{Data: results})
+	}
+}
+
+func (h *Handler) saveSystemEnvs(req *restful.Request, resp *restful.Response) ([]sysv1alpha1.EnvVarSpec, bool) {
 	owner, ok := h.ensureAdmin(req, resp)
 	if !ok {
-		return
+		return nil, false
 	}
 
 	var items []sysv1alpha1.EnvVarSpec
 	if err := req.ReadEntity(&items); err != nil {
 		api.HandleBadRequest(resp, req, fmt.Errorf("invalid system environment update payload"))
-		return
-	}
-	if len(items) == 0 {
-		resp.WriteAsJson([]sysv1alpha1.EnvVarSpec{})
-		return
+		return nil, false
 	}
 
 	ctx := req.Request.Context()
@@ -336,35 +353,35 @@ func (h *Handler) batchUpdateSystemEnvs(req *restful.Request, resp *restful.Resp
 	for _, it := range items {
 		if it.EnvName == "" {
 			api.HandleBadRequest(resp, req, fmt.Errorf("systemenv name is required"))
-			return
+			return nil, false
 		}
 
 		resourceName, err := utils.EnvNameToResourceName(it.EnvName)
 		if err != nil {
 			api.HandleBadRequest(resp, req, err)
-			return
+			return nil, false
 		}
 
 		var current sysv1alpha1.SystemEnv
 		if err := h.ctrlClient.Get(ctx, types.NamespacedName{Name: resourceName}, &current); err != nil {
-			api.HandleError(resp, req, err)
-			return
+			api.HandleError(resp, req, systemEnvBackendError(err, fmt.Sprintf("failed to load system environment variable %s", resourceName)))
+			return nil, false
 		}
 
 		if !current.Editable {
 			api.HandleBadRequest(resp, req, fmt.Errorf("systemenv '%s' is not editable", current.EnvName))
-			return
+			return nil, false
 		}
 
 		if current.Required && current.Default == "" && it.Value == "" {
 			api.HandleBadRequest(resp, req, fmt.Errorf("systemenv '%s' is required", current.EnvName))
-			return
+			return nil, false
 		}
 
 		if current.Value != it.Value {
 			if err := current.ValidateValue(it.Value); err != nil {
 				api.HandleBadRequest(resp, req, fmt.Errorf("invalid value for system environment variable %s", resourceName))
-				return
+				return nil, false
 			}
 			original := current.DeepCopy()
 			current.Value = it.Value
@@ -376,7 +393,7 @@ func (h *Handler) batchUpdateSystemEnvs(req *restful.Request, resp *restful.Resp
 				} else {
 					api.HandleInternalError(resp, req, fmt.Errorf("failed to save system environment variable %s", resourceName))
 				}
-				return
+				return nil, false
 			}
 			klog.Infof("Updated SystemEnv %s by %s", resourceName, owner)
 		}
@@ -384,5 +401,16 @@ func (h *Handler) batchUpdateSystemEnvs(req *restful.Request, resp *restful.Resp
 		results = append(results, current.EnvVarSpec)
 	}
 
-	resp.WriteAsJson(results)
+	return results, true
+}
+
+func systemEnvBackendError(err error, message string) error {
+	code := http.StatusInternalServerError
+	var status apierrors.APIStatus
+	if errors.As(err, &status) {
+		if statusCode := int(status.Status().Code); statusCode >= 400 && statusCode <= 599 {
+			code = statusCode
+		}
+	}
+	return restful.NewError(code, message)
 }

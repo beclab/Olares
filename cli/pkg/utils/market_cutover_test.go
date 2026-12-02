@@ -1,12 +1,15 @@
 package utils
 
 import (
+	"context"
 	"errors"
 	"io"
 	"os"
 	"strings"
 	"testing"
+	"time"
 
+	iamv1alpha2 "github.com/beclab/api/iam/v1alpha2"
 	"helm.sh/helm/v3/pkg/action"
 	"helm.sh/helm/v3/pkg/chart"
 	"helm.sh/helm/v3/pkg/chartutil"
@@ -17,6 +20,11 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/util/yaml"
+	dynamicfake "k8s.io/client-go/dynamic/fake"
 	kubefake "k8s.io/client-go/kubernetes/fake"
 	"k8s.io/utils/ptr"
 )
@@ -64,7 +72,9 @@ func TestMarketCutoverWaitsForReadPolicyAndResumesStrictRollout(t *testing.T) {
 	unattached := errors.New("Market HTTPRoute is not accepted")
 	missingRead := errors.New("Market bootstrap read is not accepted")
 	unready := errors.New("Market deployment did not become ready")
+	missingLifecycle := errors.New("Market lifecycle route has not been accepted")
 	policyErr, readErr, rolloutErr := unattached, missingRead, unready
+	lifecycleErr := missingLifecycle
 	checks := marketCutoverChecks{
 		appService: func() error { return nil },
 		policies: func(manifest string) error {
@@ -92,6 +102,12 @@ func TestMarketCutoverWaitsForReadPolicyAndResumesStrictRollout(t *testing.T) {
 			}
 			return readErr
 		},
+		lifecycle: func() error {
+			if rolloutErr != nil {
+				t.Fatal("lifecycle check ran before the strict Market was ready")
+			}
+			return lifecycleErr
+		},
 	}
 	if err := finishMarketBackend(cfg, checks, upgrade); !errors.Is(err, unattached) || deployed().Version != 2 {
 		t.Fatalf("unready policies did not stop strict deployment: %v", err)
@@ -114,6 +130,10 @@ func TestMarketCutoverWaitsForReadPolicyAndResumesStrictRollout(t *testing.T) {
 		t.Fatalf("unready deployment did not fail activation verification: %v", err)
 	}
 	rolloutErr = nil
+	if err := finishMarketBackend(cfg, checks, upgrade); !errors.Is(err, missingLifecycle) || deployed().Version != 4 {
+		t.Fatalf("missing lifecycle policy did not fail verification of the current strict release: %v", err)
+	}
+	lifecycleErr = nil
 	for range 2 {
 		if err := finishMarketBackend(cfg, checks, upgrade); err != nil || deployed().Version != 4 {
 			t.Fatalf("Market cutover did not converge on retry: %v", err)
@@ -128,6 +148,171 @@ func TestMarketCutoverWaitsForReadPolicyAndResumesStrictRollout(t *testing.T) {
 	if err := finishMarketBackend(cfg, marketCutoverChecks{}, nil); err == nil || !strings.Contains(err.Error(), "pending-upgrade") {
 		t.Fatalf("existing strict Market accepted an in-flight Helm revision: %v", err)
 	}
+}
+
+func TestMarketLifecycleWaitSkipsInactiveTenants(t *testing.T) {
+	deleted := marketLifecycleUser("removed", "Created", "completed")
+	now := metav1.Now()
+	deleted.SetDeletionTimestamp(&now)
+	for _, users := range [][]runtime.Object{
+		nil,
+		{
+			marketLifecycleUser("fresh", "Created", "pending"),
+			marketLifecycleUser("initializing", "Pending", "completed"),
+			marketLifecycleUser(strings.Repeat("a", 52), "Created", "completed"),
+			marketLifecycleUser("invalid.name", "Created", "completed"),
+			deleted,
+		},
+	} {
+		client := marketLifecycleFake(users...)
+		if err := waitForMarketLifecycle(t.Context(), client); err != nil {
+			t.Fatal(err)
+		}
+		for _, action := range client.Actions() {
+			if action.GetResource().Resource != "users" {
+				t.Fatalf("checked policies for inactive tenant: %v", action)
+			}
+		}
+	}
+}
+
+func TestMarketLifecycleWaitRequiresAcceptedRouteAndExactGrants(t *testing.T) {
+	policies := marketLifecycleChartObjects(t)
+	for _, tc := range []struct {
+		name, kind, pending string
+		drop                bool
+		change              func(*unstructured.Unstructured)
+	}{
+		{name: "ready"},
+		{name: "Linkerd acceptance without generation", kind: "HTTPRoute", change: func(obj *unstructured.Unstructured) {
+			status := obj.Object["status"].(map[string]any)
+			parent := status["parents"].([]any)[0].(map[string]any)
+			delete(parent["conditions"].([]any)[0].(map[string]any), "observedGeneration")
+		}},
+		{name: "missing route", kind: "HTTPRoute", drop: true, pending: "httproutes"},
+		{name: "unaccepted route", kind: "HTTPRoute", pending: "httproutes", change: func(obj *unstructured.Unstructured) {
+			delete(obj.Object, "status")
+		}},
+		{name: "stale acceptance", kind: "HTTPRoute", pending: "httproutes", change: func(obj *unstructured.Unstructured) {
+			obj.SetGeneration(obj.GetGeneration() + 1)
+		}},
+		{name: "wrong parent", kind: "HTTPRoute", pending: "httproutes", change: func(obj *unstructured.Unstructured) {
+			spec := obj.Object["spec"].(map[string]any)
+			spec["parentRefs"].([]any)[0].(map[string]any)["name"] = "another-server"
+		}},
+		{name: "broader route", kind: "HTTPRoute", pending: "httproutes", change: func(obj *unstructured.Unstructured) {
+			spec := obj.Object["spec"].(map[string]any)
+			matches := spec["rules"].([]any)[0].(map[string]any)["matches"].([]any)
+			delete(matches[0].(map[string]any), "headers")
+		}},
+		{name: "broader identity", kind: "MeshTLSAuthentication", pending: "meshtlsauthentications", change: func(obj *unstructured.Unstructured) {
+			obj.Object["spec"] = map[string]any{"identities": []any{"*"}}
+		}},
+		{name: "wrong authorization target", kind: "AuthorizationPolicy", pending: "authorizationpolicies", change: func(obj *unstructured.Unstructured) {
+			spec := obj.Object["spec"].(map[string]any)
+			spec["targetRef"].(map[string]any)["name"] = "market-lifecycle-another-tenant"
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			objects := []runtime.Object{
+				marketLifecycleUser("alice", "Created", "completed"),
+				marketLifecycleUser("fresh", "Created", ""),
+			}
+			for _, policy := range policies {
+				obj := policy.DeepCopy()
+				if tc.kind == obj.GetKind() {
+					if tc.drop {
+						continue
+					}
+					tc.change(obj)
+				}
+				objects = append(objects, obj)
+			}
+			client := marketLifecycleFake(objects...)
+			if tc.pending == "" {
+				if err := waitForMarketLifecycle(t.Context(), client); err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Millisecond)
+			defer cancel()
+			err := waitForMarketLifecycle(ctx, client)
+			if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), tc.pending+"/market-lifecycle-alice") {
+				t.Fatalf("incomplete lifecycle was accepted or did not identify the pending resource: %v", err)
+			}
+		})
+	}
+}
+
+func marketLifecycleUser(name, state, wizard string) *unstructured.Unstructured {
+	return &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": iamv1alpha2.SchemeGroupVersion.String(),
+		"kind":       "User",
+		"metadata": map[string]any{
+			"name": name,
+			"annotations": map[string]any{
+				"bytetrade.io/wizard-status": wizard,
+			},
+		},
+		"status": map[string]any{"state": state},
+	}}
+}
+
+func marketLifecycleFake(objects ...runtime.Object) *dynamicfake.FakeDynamicClient {
+	return dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
+		iamv1alpha2.SchemeGroupVersion.WithResource("users"): "UserList",
+	}, objects...)
+}
+
+func marketLifecycleChartObjects(t *testing.T) []*unstructured.Unstructured {
+	t.Helper()
+	data, err := os.ReadFile("../../../framework/app-service/.olares/config/cluster/deploy/appservice_api_mesh.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	template := &chart.File{Name: "templates/appservice_api_mesh.yaml", Data: data}
+	rev := &release.Release{
+		Name: frameworkRelease, Namespace: frameworkRelease,
+		Chart: &chart.Chart{Metadata: &chart.Metadata{Name: frameworkRelease, Version: "1.0.0"}, Templates: []*chart.File{template}},
+		Config: map[string]any{
+			"appServiceAPI":     map[string]any{"strict": true, "tenants": []any{"alice"}, "marketLifecycleTenants": []any{"alice"}},
+			"marketBackendMTLS": map[string]any{"prepare": true, "activate": true, "tenants": []any{"alice"}},
+		},
+	}
+	manifest, err := appServicePolicyManifest(rev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoder := yaml.NewYAMLOrJSONDecoder(strings.NewReader(manifest), 4096)
+	var objects []*unstructured.Unstructured
+	for {
+		var obj unstructured.Unstructured
+		if err := decoder.Decode(&obj); err == io.EOF {
+			break
+		} else if err != nil {
+			t.Fatal(err)
+		}
+		if obj.GetName() != "market-lifecycle-alice" {
+			continue
+		}
+		if obj.GetKind() == "HTTPRoute" {
+			obj.SetGeneration(3)
+			parents, _, _ := unstructured.NestedSlice(obj.Object, "spec", "parentRefs")
+			obj.Object["status"] = map[string]any{"parents": []any{map[string]any{
+				"controllerName": "linkerd.io/policy-controller",
+				"parentRef":      parents[0],
+				"conditions": []any{map[string]any{
+					"type": "Accepted", "status": "True", "observedGeneration": int64(3),
+				}},
+			}}}
+		}
+		objects = append(objects, &obj)
+	}
+	if len(objects) != 3 {
+		t.Fatalf("expected three Market lifecycle policy objects, got %d", len(objects))
+	}
+	return objects
 }
 
 func TestMarketCutoverSkipsOlderBundleWithoutBootstrapReads(t *testing.T) {

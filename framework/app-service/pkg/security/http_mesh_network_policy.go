@@ -54,6 +54,8 @@ const MarketAppServiceIngressName = "olares-platform-market-app-service-ingress"
 
 const SystemServerAppServiceIngressName = "olares-platform-systemserver-app-service-ingress"
 
+const SettingsGatewayAppServiceIngressName = "olares-platform-settings-gateway-app-service-ingress"
+
 const (
 	tenantSystemServerAppServiceComponent = "tenant-systemserver-app-service"
 	TenantSystemServerAppServiceLabel     = "traffic.olares.io/app-service-tenant"
@@ -117,7 +119,7 @@ func tenantSystemServerAppServiceIngressSpec(tenant string) netv1.NetworkPolicyS
 	peer := systemServerAppServicePeer(userSystemNamespacePrefix + tenant)
 	peer.NamespaceSelector.MatchLabels[NamespaceTypeLabel] = Internal
 	peer.NamespaceSelector.MatchLabels[NamespaceOwnerLabel] = tenant
-	return systemServerAppServiceIngressSpec([]netv1.NetworkPolicyPeer{peer})
+	return appServiceAPIIngressSpec([]netv1.NetworkPolicyPeer{peer})
 }
 
 func systemServerAppServicePeer(namespace string) netv1.NetworkPolicyPeer {
@@ -126,7 +128,7 @@ func systemServerAppServicePeer(namespace string) netv1.NetworkPolicyPeer {
 	})
 }
 
-func systemServerAppServiceIngressSpec(peers []netv1.NetworkPolicyPeer) netv1.NetworkPolicySpec {
+func appServiceAPIIngressSpec(peers []netv1.NetworkPolicyPeer) netv1.NetworkPolicySpec {
 	return netv1.NetworkPolicySpec{
 		PodSelector: metav1.LabelSelector{MatchLabels: map[string]string{
 			"tier": "app-service", "traffic.olares.io/app-service-api-mtls": "required",
@@ -134,6 +136,20 @@ func systemServerAppServiceIngressSpec(peers []netv1.NetworkPolicyPeer) netv1.Ne
 		PolicyTypes: []netv1.PolicyType{netv1.PolicyTypeIngress},
 		Ingress:     []netv1.NetworkPolicyIngressRule{{From: peers, Ports: []netv1.NetworkPolicyPort{tcpPort(4143)}}},
 	}
+}
+
+// IsSettingsGatewayAppServiceIngress verifies the Helm-owned Settings transport.
+func IsSettingsGatewayAppServiceIngress(np *netv1.NetworkPolicy) bool {
+	if np == nil || np.Name != SettingsGatewayAppServiceIngressName || np.Namespace != "os-framework" ||
+		!np.DeletionTimestamp.IsZero() ||
+		np.Annotations["meta.helm.sh/release-name"] != "os-framework" ||
+		np.Annotations["meta.helm.sh/release-namespace"] != "os-framework" {
+		return false
+	}
+	gatewayPods := gatewayDataPlanePods("app-gateway")
+	gatewayPods[platformMeshControlPlaneLabel] = MeshControlPlaneNamespace
+	peer := platformPeer("os-gateway", gatewayPods)
+	return apiequality.Semantic.DeepEqual(np.Spec, appServiceAPIIngressSpec([]netv1.NetworkPolicyPeer{peer}))
 }
 
 // IsMarketAppServiceIngress verifies the Helm-owned transport for the Market API caller.
@@ -186,7 +202,7 @@ func IsSystemServerAppServiceIngress(np *netv1.NetworkPolicy) bool {
 		seen[namespace] = true
 		peers = append(peers, systemServerAppServicePeer(namespace))
 	}
-	return apiequality.Semantic.DeepEqual(np.Spec, systemServerAppServiceIngressSpec(peers))
+	return apiequality.Semantic.DeepEqual(np.Spec, appServiceAPIIngressSpec(peers))
 }
 
 // HasSystemServerAppServiceIngressForTenant accepts a matching Helm peer or a

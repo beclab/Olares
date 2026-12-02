@@ -165,6 +165,9 @@ func ReconcileSharedRoute(ctx context.Context, c client.Client, gw GatewayRef, s
 		if err := deleteReferenceGrant(ctx, c, srr); err != nil {
 			return ReconcileResult{}, fmt.Errorf("delete ReferenceGrant: %w", err)
 		}
+		if err := reconcileSettingsSaveGrant(ctx, c, client.ObjectKeyFromObject(srr), false); err != nil {
+			return ReconcileResult{}, fmt.Errorf("withdraw Settings save ReferenceGrant: %w", err)
+		}
 		if err := deleteSecurityPolicy(ctx, c, srr); err != nil {
 			return ReconcileResult{}, fmt.Errorf("delete SecurityPolicy: %w", err)
 		}
@@ -287,7 +290,18 @@ func reconcileGatewayMode(ctx context.Context, c client.Client, gw GatewayRef, s
 	if err := httpRouteMeshDependenciesReady(ctx, c, upstreamNS, srr); err != nil {
 		return wait(err)
 	}
-	if err := applyMeshTransport(ctx, c, gw, srr, svc, port, keep); err != nil {
+	var settingsBackend *meshTransportBackend
+	if isSettingsSaveEntrance(gw, srr) {
+		settingsBackend, err = readySettingsSaveBackend(ctx, c)
+		if err != nil {
+			klog.Warningf("Settings save backend is not ready: %v", err)
+		}
+	}
+	if err := reconcileSettingsSaveGrant(ctx, c, client.ObjectKeyFromObject(srr), settingsBackend != nil); err != nil {
+		klog.Warningf("Could not reconcile Settings save ReferenceGrant: %v", err)
+		settingsBackend = nil
+	}
+	if err := applyMeshTransport(ctx, c, gw, srr, svc, port, keep, settingsBackend); err != nil {
 		return wait(err)
 	}
 	if err := removeLegacyGatewayIngress(ctx, c, upstreamNS); err != nil {
@@ -297,7 +311,7 @@ func reconcileGatewayMode(ctx context.Context, c client.Client, gw GatewayRef, s
 		return ReconcileResult{}, fmt.Errorf("reconcile L4 authorization route: %w", err)
 	}
 	// Attach dependencies before making the route available to the data plane.
-	routeName, err := applyHTTPRoute(ctx, c, gw, srr, port)
+	routeName, err := applyHTTPRoute(ctx, c, gw, srr, port, settingsBackend != nil)
 	if err != nil {
 		return ReconcileResult{}, fmt.Errorf("apply HTTPRoute: %w", err)
 	}
@@ -354,6 +368,9 @@ func routeUnavailable(ctx context.Context, c client.Client, gw GatewayRef, srr *
 	if err := pruneMeshTransport(ctx, c, client.ObjectKeyFromObject(srr), keep); err != nil {
 		return ReconcileResult{}, fmt.Errorf("withdraw route transport NetworkPolicies: %w", err)
 	}
+	if err := reconcileSettingsSaveGrant(ctx, c, client.ObjectKeyFromObject(srr), false); err != nil {
+		return ReconcileResult{}, fmt.Errorf("withdraw Settings save ReferenceGrant: %w", err)
+	}
 	return ReconcileResult{Status: metav1.ConditionFalse, Reason: reason, Message: message}, nil
 }
 
@@ -382,7 +399,7 @@ func resolveServicePort(svc *corev1.Service, ref srrv1alpha1.UpstreamRef) (int32
 	return 0, fmt.Errorf("service %s/%s has no usable TCP port", svc.Namespace, svc.Name)
 }
 
-func applyHTTPRoute(ctx context.Context, c client.Client, gw GatewayRef, srr *srrv1alpha1.SharedRouteRegistry, port int32) (string, error) {
+func applyHTTPRoute(ctx context.Context, c client.Client, gw GatewayRef, srr *srrv1alpha1.SharedRouteRegistry, port int32, settingsSaveReady bool) (string, error) {
 	name := httpRouteName(srr)
 	hosts := HTTPRouteHostnames(srr.Spec.HostPatterns)
 	headerMatches := HTTPRouteHostHeaderMatches(srr.Spec.HostPatterns)
@@ -447,6 +464,10 @@ func applyHTTPRoute(ctx context.Context, c client.Client, gw GatewayRef, srr *sr
 			},
 		},
 	}
+	rules := []any{rule}
+	if isSettingsSaveEntrance(gw, srr) {
+		rules = append([]any{settingsSaveRule(rule, settingsSaveReady)}, rules...)
+	}
 	desired := &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": "gateway.networking.k8s.io/v1",
 		"kind":       "HTTPRoute",
@@ -461,7 +482,7 @@ func applyHTTPRoute(ctx context.Context, c client.Client, gw GatewayRef, srr *sr
 		"spec": map[string]any{
 			"parentRefs": parentRefs,
 			"hostnames":  hosts,
-			"rules":      []any{rule},
+			"rules":      rules,
 		},
 	}}
 	setOwnerSRR(desired, srr)

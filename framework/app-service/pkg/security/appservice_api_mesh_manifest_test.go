@@ -98,6 +98,91 @@ func addL4ReleaseFile(t *testing.T, c *chart.Chart, template string) {
 	c.Files = append(c.Files, &chart.File{Name: "l4-proxy-release.yaml", Data: manifest})
 }
 
+func TestStrictSettingsGatewayAppServiceWrite(t *testing.T) {
+	const route = "settings-system-envs-gateway-save"
+	const service = "Service/app-service-settings"
+	ingress := "NetworkPolicy/" + SettingsGatewayAppServiceIngressName
+	render := func(strict bool) map[string]map[string]any {
+		t.Helper()
+		resources, err := renderAppServiceMeshManifests(t, map[string]any{"appServiceAPI": map[string]any{
+			"strict": strict, "tenants": []string{"alice", "bob"},
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resources
+	}
+	prepared := render(false)
+	for _, key := range []string{service, ingress, "HTTPRoute/" + route, "MeshTLSAuthentication/" + route, "AuthorizationPolicy/" + route} {
+		if prepared[key] != nil {
+			t.Fatalf("preparatory app-service exposed Settings write resource %s", key)
+		}
+	}
+
+	active := render(true)
+	checkExactAuthGrant(t, active, route, "app-service-api", "PUT", "/app-service/v1/settings/systemenvs", "app-gateway-proxy", "os-gateway")
+	if active[service] == nil {
+		t.Fatal("strict app-service did not expose its dedicated Settings Service")
+	}
+	if spec := active[service]["spec"]; !reflect.DeepEqual(spec, map[string]any{
+		"type": "ClusterIP",
+		"selector": map[string]any{
+			"tier": "app-service", "traffic.olares.io/app-service-api-mtls": "required",
+		},
+		"ports": []any{map[string]any{
+			"name": "http", "appProtocol": "http", "protocol": "TCP", "port": 6755, "targetPort": 6755,
+		}},
+	}) {
+		t.Fatalf("Settings Service exposed the wrong app-service instances or ports: %v", spec)
+	}
+	if ns := active[service]["metadata"].(map[string]any)["namespace"]; ns != "os-framework" {
+		t.Fatalf("Settings Service is in the wrong namespace: %v", ns)
+	}
+	server := active["Server/app-service-api"]["spec"].(map[string]any)
+	if server["accessPolicy"] != "deny" || server["port"] != 6755 {
+		t.Fatalf("Settings Service does not target the default-deny listener: %v", server)
+	}
+
+	payload, err := json.Marshal(active[ingress])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var policy netv1.NetworkPolicy
+	if err := json.Unmarshal(payload, &policy); err != nil {
+		t.Fatal(err)
+	}
+	policy.Annotations = map[string]string{"meta.helm.sh/release-name": "os-framework", "meta.helm.sh/release-namespace": "os-framework"}
+	if !IsSettingsGatewayAppServiceIngress(&policy) {
+		t.Fatalf("rendered Settings ingress differs from the controller contract: %+v", policy.Spec)
+	}
+	for name, drift := range map[string]func(*netv1.NetworkPolicy){
+		"source namespace": func(np *netv1.NetworkPolicy) { np.Spec.Ingress[0].From[0].NamespaceSelector = nil },
+		"gateway selector": func(np *netv1.NetworkPolicy) {
+			delete(np.Spec.Ingress[0].From[0].PodSelector.MatchLabels, "gateway.envoyproxy.io/owning-gateway-name")
+		},
+		"Linkerd selector": func(np *netv1.NetworkPolicy) {
+			delete(np.Spec.Ingress[0].From[0].PodSelector.MatchLabels, "linkerd.io/control-plane-ns")
+		},
+		"destination enrollment": func(np *netv1.NetworkPolicy) {
+			delete(np.Spec.PodSelector.MatchLabels, "traffic.olares.io/app-service-api-mtls")
+		},
+		"additional listener": func(np *netv1.NetworkPolicy) {
+			np.Spec.Ingress[0].Ports = append(np.Spec.Ingress[0].Ports, tcpPort(6755))
+		},
+		"Helm owner": func(np *netv1.NetworkPolicy) {
+			delete(np.Annotations, "meta.helm.sh/release-name")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			changed := policy.DeepCopy()
+			drift(changed)
+			if IsSettingsGatewayAppServiceIngress(changed) {
+				t.Fatal("controller accepted a changed Settings ingress grant")
+			}
+		})
+	}
+}
+
 func TestAppServiceAPIIngressScopesTenantSystemServers(t *testing.T) {
 	resources, err := renderAppServiceMeshManifests(t, map[string]any{"appServiceAPI": map[string]any{
 		"strict": true, "tenants": []string{"alice", "bob"},

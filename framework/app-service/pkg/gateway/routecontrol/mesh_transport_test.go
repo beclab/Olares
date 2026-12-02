@@ -234,7 +234,7 @@ func TestGatewayBootstrapPrecedesIsolationAndRepairsOldRoutePolicy(t *testing.T)
 		}
 		return c.Get(ctx, key, obj, opts...)
 	}})
-	if err := applyMeshTransport(ctx, broken, GatewayRef{}, srr, svc, 80, nil); !errors.Is(err, readError) {
+	if err := applyMeshTransport(ctx, broken, GatewayRef{}, srr, svc, 80, nil, nil); !errors.Is(err, readError) {
 		t.Fatalf("bootstrap read failure ignored: %v", err)
 	}
 	var after netv1.NetworkPolicy

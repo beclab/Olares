@@ -566,6 +566,14 @@ func addServiceToContainer(c *restful.Container, handler *Handler) error {
 		Consumes(restful.MIME_JSON).
 		Returns(http.StatusOK, "Success to batch update system envs", nil))
 
+	ws.Route(ws.PUT("/settings/systemenvs").
+		To(handler.saveSettingsSystemEnvs).
+		Doc("batch update system environment variable values for Settings (admin only)").
+		Metadata(restfulspec.KeyOpenAPITags, MODULE_TAGS).
+		Reads([]sysv1alpha1.EnvVarSpec{}).
+		Consumes(restful.MIME_JSON).
+		Returns(http.StatusOK, "Success to save Settings system envs", settingsSystemEnvSaveResponse{}))
+
 	ws.Route(ws.PUT("/systemenvs/{"+ParamAppName+"}").
 		To(handler.updateSystemEnv).
 		Doc("update a system environment variable value (admin only)").

@@ -28,6 +28,9 @@
 {{- end -}}
 {{- end -}}
 {{- $routes := list (dict "name" "market-image-info" "namespace" "os-framework" "account" "market-sa" "method" "POST" "path" "/app-service/v1/apps/image-info") -}}
+{{- if $mesh.strict -}}
+{{- $routes = append $routes (dict "name" "settings-system-envs-gateway-save" "namespace" "os-gateway" "account" "app-gateway-proxy" "method" "PUT" "path" "/app-service/v1/settings/systemenvs") -}}
+{{- end -}}
 {{- range $name, $path := dict "market-status-user" "/user-info" "market-status-user-resource" "/user/resource" "market-status-cluster-resource" "/cluster/resource" "market-status-version" "/terminus/version" -}}
 {{- $routes = append $routes (dict "name" $name "namespace" "os-framework" "account" "market-sa" "method" "GET" "path" (printf "/app-service/v1%s" $path)) -}}
 {{- end -}}
@@ -151,6 +154,53 @@ spec:
       ports:
         - port: 4143
           protocol: TCP
+{{- if $mesh.strict }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: app-service-settings
+  namespace: os-framework
+spec:
+  type: ClusterIP
+  selector:
+    tier: app-service
+    traffic.olares.io/app-service-api-mtls: required
+  ports:
+    - name: http
+      appProtocol: http
+      protocol: TCP
+      port: 6755
+      targetPort: 6755
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: olares-platform-settings-gateway-app-service-ingress
+  namespace: os-framework
+spec:
+  podSelector:
+    matchLabels:
+      tier: app-service
+      traffic.olares.io/app-service-api-mtls: required
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: os-gateway
+          podSelector:
+            matchLabels:
+              gateway.envoyproxy.io/owning-gateway-name: app-gateway
+              gateway.envoyproxy.io/owning-gateway-namespace: os-gateway
+              app.kubernetes.io/component: proxy
+              app.kubernetes.io/managed-by: envoy-gateway
+              app.kubernetes.io/name: envoy
+              linkerd.io/control-plane-ns: os-mesh
+      ports:
+        - port: 4143
+          protocol: TCP
+{{- end }}
 {{- range $route := $routes }}
 ---
 apiVersion: gateway.networking.k8s.io/v1

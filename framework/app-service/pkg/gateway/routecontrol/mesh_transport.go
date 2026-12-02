@@ -261,7 +261,7 @@ func systemLoginTransport(ctx context.Context, c client.Client, srr *srrv1alpha1
 	return authTransportPair(ctx, c, transportLabels(client.ObjectKeyFromObject(srr)), "login-backend", backends[0].peer, backends[1])
 }
 
-func applyMeshTransport(ctx context.Context, c client.Client, gw GatewayRef, srr *srrv1alpha1.SharedRouteRegistry, service *corev1.Service, port int32, bootstrap map[client.ObjectKey]bool) error {
+func applyMeshTransport(ctx context.Context, c client.Client, gw GatewayRef, srr *srrv1alpha1.SharedRouteRegistry, service *corev1.Service, port int32, bootstrap map[client.ObjectKey]bool, settingsSave *meshTransportBackend) error {
 	key := client.ObjectKeyFromObject(srr)
 	labels := transportLabels(key)
 	gatewayPeer := meshTransportPeer{namespace: gw.gatewayNamespace(), selector: map[string]string{
@@ -286,6 +286,12 @@ func applyMeshTransport(ctx context.Context, c client.Client, gw GatewayRef, srr
 		}
 	}
 	policies[0].Spec.Egress = append(policies[0].Spec.Egress, security.GatewayBootstrapEgressRules(&dns, &controller)...)
+	if settingsSave != nil {
+		// The App Service Helm chart owns ingress. Route control grants only
+		// the outbound leg before attaching the Settings write rule.
+		outbound := transportPair(labels, "settings-save", gatewayPeer, *settingsSave)[0]
+		policies[0].Spec.Egress = append(policies[0].Spec.Egress, outbound.Spec.Egress...)
+	}
 	if isApplicationSRR(srr) && srrAuthMode(srr) != gateway.AuthModeNone {
 		auth := make([]meshTransportBackend, 0, 2)
 		for _, namespace := range []string{autheliaNSForSRR(srr), "os-framework"} {

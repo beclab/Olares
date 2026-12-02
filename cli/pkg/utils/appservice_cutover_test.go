@@ -104,7 +104,7 @@ func TestActual6755ChartReadiness(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := &chart.Chart{Metadata: &chart.Metadata{Name: frameworkRelease, Version: "1.0.0"}, Templates: []*chart.File{{Name: "templates/deploy/appservice_api_mesh.yaml", Data: data}}}
-	rev := &release.Release{Name: frameworkRelease, Namespace: frameworkRelease, Chart: c, Config: map[string]any{"appServiceAPI": map[string]any{"tenants": []any{"alice"}, "userProvisioners": []any{"alice"}}}}
+	rev := &release.Release{Name: frameworkRelease, Namespace: frameworkRelease, Chart: c, Config: map[string]any{"appServiceAPI": map[string]any{"strict": true, "tenants": []any{"alice"}, "userProvisioners": []any{"alice"}}}}
 	manifest, err := appServicePolicyManifest(rev)
 	if err != nil {
 		t.Fatal(err)
@@ -136,7 +136,6 @@ func TestActual6755ChartReadiness(t *testing.T) {
 	// and workload readiness without creating another revision or relaxing the listener.
 	rev.Version = 1
 	rev.Info = &release.Info{Status: release.StatusDeployed}
-	rev.Config["appServiceAPI"].(map[string]any)["strict"] = true
 	cfg := &action.Configuration{Releases: storage.Init(driver.NewMemory())}
 	if err := cfg.Releases.Create(rev); err != nil {
 		t.Fatal(err)
