@@ -83,9 +83,9 @@ Suppose Olares apps and components use 72 GiB again, below their own thresholds.
 
 ![Olares apps and components use 72 GiB and Linux services and programs outside Olares use 20 GiB. Total RAM usage is 92 GiB, crossing the 91.20 GiB whole-device hard eviction line, with 4 GiB remaining.](/images/manual/memory-protection-device.svg)
 
-## How Olares chooses apps to stop
+## What happens to running apps
 
-Olares chooses which apps to stop based on their memory usage and the system's protection rules. An increase in one app's memory use can cause another app on the same device to stop. Stopped apps release RAM, and their running tasks are interrupted.
+Olares protects the memory needed to keep the system running and can stop other apps to free RAM. From a user's perspective, these app stops can appear random. Running tasks in the stopped apps are interrupted.
 
 ## Why Dashboard can still show room available
 
