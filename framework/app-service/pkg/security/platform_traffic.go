@@ -37,6 +37,7 @@ var (
 	platformVault       = platformWorkload{"os-framework", map[string]string{"app": "vault-server", platformMeshControlPlaneLabel: "os-mesh"}}
 	platformFiles       = platformWorkload{"os-framework", map[string]string{"app": "files", "traffic.olares.io/platform-mesh": "true", platformMeshControlPlaneLabel: MeshControlPlaneNamespace}}
 	platformIntegration = platformWorkload{"os-protected", map[string]string{"app": "integration", "traffic.olares.io/platform-mesh": "true", platformMeshControlPlaneLabel: MeshControlPlaneNamespace}}
+	platformMonitoring  = platformWorkload{"os-framework", map[string]string{"app": "monitoring-server", "traffic.olares.io/platform-mesh": "true", platformMeshControlPlaneLabel: MeshControlPlaneNamespace}}
 	entryProbeCaller    = platformWorkload{"os-framework", map[string]string{"tier": "app-service", platformMeshControlPlaneLabel: "os-mesh"}}
 	bflPods             = map[string]string{"tier": "bfl"}
 )
@@ -102,6 +103,14 @@ var platformServiceFlows = []platformServiceFlow{
 	{"vault-nats", workload("os-framework", "app", "vault-server"), types.NamespacedName{Namespace: "os-platform", Name: "nats"}, natsPods, 4222, 4222, "nats"},
 	// Notifications reads the platform user directory during module initialization.
 	{"notifications-directory", workload("os-framework", "app", "notifications-server"), types.NamespacedName{Namespace: "kubesphere-system", Name: "ks-apiserver"}, map[string]string{"app": "ks-apiserver", "tier": "backend"}, 80, 9090, ""},
+	// KubeSphere and Prometheus start before Linkerd. Preserve their internal
+	// monitoring transport separately from the tenant-facing mesh route.
+	{monitoringKubeSphereFlowName, platformMonitoring, kubeSphereAPI, kubeSphereAPIPods, 80, 9090, ""},
+	{appServiceKubeSphereFlowName, entryProbeCaller, kubeSphereAPI, kubeSphereAPIPods, 80, 9090, ""},
+	{kubeSpherePrometheusFlowName, platformWorkload{kubeSphereAPI.Namespace, kubeSphereAPIPods}, prometheusService, prometheusPods, 9090, 9090, "web"},
+	{appServicePrometheusFlowName, entryProbeCaller, prometheusService, prometheusPods, 9090, 9090, "web"},
+	{prometheusKubeStateMainFlowName, platformWorkload{prometheusService.Namespace, prometheusPods}, kubeStateMetricsService, kubeStateMetricsPods, 8443, 8443, "https-main"},
+	{prometheusKubeStateSelfFlowName, platformWorkload{prometheusService.Namespace, prometheusPods}, kubeStateMetricsService, kubeStateMetricsPods, 9443, 9443, "https-self"},
 	{"vault-authelia", platformVault, types.NamespacedName{Namespace: "os-framework", Name: "authelia-backend"}, map[string]string{"app": "authelia-backend"}, 9091, 9091, ""},
 	{"authelia-ldap", workload("os-framework", "app", "authelia-backend"), types.NamespacedName{Namespace: "os-platform", Name: "lldap-service"}, map[string]string{"app": "lldap"}, 3890, 3890, ""},
 	// Token cache initialization still uses the LLDAP HTTP API during mesh migration.
@@ -157,6 +166,24 @@ var systemServerMonitoringFlow = platformServiceFlow{
 	servicePort: 80,
 	targetPort:  8000,
 }
+
+var (
+	kubeSphereAPI           = types.NamespacedName{Namespace: "kubesphere-system", Name: "ks-apiserver"}
+	kubeSphereAPIPods       = map[string]string{"app": "ks-apiserver", "tier": "backend"}
+	prometheusService       = types.NamespacedName{Namespace: "kubesphere-monitoring-system", Name: "prometheus-operated"}
+	prometheusPods          = map[string]string{"app.kubernetes.io/component": "prometheus", "app.kubernetes.io/instance": "k8s", "app.kubernetes.io/name": "prometheus", "app.kubernetes.io/part-of": "kube-prometheus"}
+	kubeStateMetricsService = types.NamespacedName{Namespace: prometheusService.Namespace, Name: "kube-state-metrics"}
+	kubeStateMetricsPods    = map[string]string{"app.kubernetes.io/component": "exporter", "app.kubernetes.io/name": "kube-state-metrics", "app.kubernetes.io/part-of": "kube-prometheus"}
+)
+
+const (
+	monitoringKubeSphereFlowName    = "monitoring-kubesphere"
+	appServiceKubeSphereFlowName    = "app-service-kubesphere"
+	kubeSpherePrometheusFlowName    = "kubesphere-prometheus"
+	appServicePrometheusFlowName    = "app-service-prometheus"
+	prometheusKubeStateMainFlowName = "prometheus-kube-state-main"
+	prometheusKubeStateSelfFlowName = "prometheus-kube-state-self"
+)
 
 var systemServerMeshedProviderFlows = []platformServiceFlow{
 	systemServerMarketFlow,
@@ -315,7 +342,8 @@ func platformTrafficFlows(namespace string) []platformServiceFlow {
 
 func (flow platformServiceFlow) destination() (map[string]string, []netv1.NetworkPolicyPort) {
 	ports := []netv1.NetworkPolicyPort{tcpPort(flow.targetPort)}
-	if flow.from.selector[platformMeshControlPlaneLabel] == "" || flow.name == filesFSNotifyFlowName {
+	if flow.from.selector[platformMeshControlPlaneLabel] == "" || flow.name == filesFSNotifyFlowName ||
+		flow.name == monitoringKubeSphereFlowName || flow.name == appServiceKubeSphereFlowName || flow.name == appServicePrometheusFlowName {
 		return flow.to, ports
 	}
 	selector := maps.Clone(flow.to)
@@ -335,8 +363,12 @@ func (flow platformServiceFlow) destination() (map[string]string, []netv1.Networ
 
 func (flow platformServiceFlow) destinationSelector(labels map[string]string) metav1.LabelSelector {
 	selector := metav1.LabelSelector{MatchLabels: labels}
-	if flow.name == filesFSNotifyFlowName {
+	switch flow.name {
+	case filesFSNotifyFlowName:
 		// The optional JuiceFS multicast proxy uses framed TCP on its native listener.
+		selector.MatchExpressions = []metav1.LabelSelectorRequirement{{Key: platformMeshControlPlaneLabel, Operator: metav1.LabelSelectorOpDoesNotExist}}
+	case monitoringKubeSphereFlowName, appServiceKubeSphereFlowName, kubeSpherePrometheusFlowName,
+		appServicePrometheusFlowName, prometheusKubeStateMainFlowName, prometheusKubeStateSelfFlowName:
 		selector.MatchExpressions = []metav1.LabelSelectorRequirement{{Key: platformMeshControlPlaneLabel, Operator: metav1.LabelSelectorOpDoesNotExist}}
 	}
 	return selector
@@ -452,7 +484,7 @@ func BuildPlatformTrafficPolicies(namespace string, services map[types.Namespace
 				MatchExpressions: []metav1.LabelSelectorRequirement{excludeStrictMarket},
 			}),
 			tenantSystemServerMeshIngress(systemServerMonitoringIngressName, systemServerMonitoringFlow, services[systemServerMonitoringFlow.service], metav1.LabelSelector{
-				MatchLabels: map[string]string{"app": "monitoring-server", platformMeshControlPlaneLabel: MeshControlPlaneNamespace, "traffic.olares.io/platform-mesh": "true"},
+				MatchLabels: maps.Clone(platformMonitoring.selector),
 			}),
 		)
 		// Platform callers use BFL in multiple tenants. Rebuild the source
@@ -772,9 +804,18 @@ func (flow platformServiceFlow) egressRules(service *corev1.Service) []netv1.Net
 }
 
 func (flow platformServiceFlow) matchesService(service *corev1.Service) bool {
+	serviceSelector := flow.to
+	if flow.service == prometheusService {
+		// The operator's headless discovery Service has a shared selector.
+		// Policies still target only the bundled k8s Prometheus instance.
+		if service == nil || service.Spec.ClusterIP != corev1.ClusterIPNone {
+			return false
+		}
+		serviceSelector = map[string]string{"app.kubernetes.io/name": "prometheus"}
+	}
 	if service == nil || service.Name != flow.service.Name || service.Namespace != flow.service.Namespace ||
 		!service.DeletionTimestamp.IsZero() || service.Spec.Type != corev1.ServiceTypeClusterIP ||
-		!maps.Equal(service.Spec.Selector, flow.to) {
+		!maps.Equal(service.Spec.Selector, serviceSelector) {
 		return false
 	}
 	switch flow.name {
@@ -891,6 +932,11 @@ func RestrictPlatformHTTPIngress(policy *netv1.NetworkPolicy) {
 	switch policy.Name {
 	case "olares-platform-authelia-lldap-token-ingress", "olares-platform-notifications-directory-ingress", lldapExistingCallersIngress, HeadscaleHostIngressName:
 		// These existing direct paths remain independent of mesh enrollment.
+		return
+	case "olares-platform-" + monitoringKubeSphereFlowName + "-ingress", "olares-platform-" + appServiceKubeSphereFlowName + "-ingress",
+		"olares-platform-" + kubeSpherePrometheusFlowName + "-ingress", "olares-platform-" + appServicePrometheusFlowName + "-ingress",
+		"olares-platform-" + prometheusKubeStateMainFlowName + "-ingress", "olares-platform-" + prometheusKubeStateSelfFlowName + "-ingress":
+		// These bootstrap-installed monitoring workloads have no mesh listener.
 		return
 	case "olares-platform-app-service-nats-ingress", "olares-platform-backup-nats-ingress",
 		"olares-platform-authelia-nats-ingress", "olares-platform-lldap-nats-ingress", "olares-platform-vault-nats-ingress",

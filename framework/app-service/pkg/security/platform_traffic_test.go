@@ -259,6 +259,89 @@ func TestFilesFSNotifyUsesOnlyVerifiedNativeTCP(t *testing.T) {
 	}
 }
 
+func TestMonitoringFlowsKeepOnlyVerifiedInfrastructurePorts(t *testing.T) {
+	tests := []struct {
+		name                 string
+		source               platformWorkload
+		key                  types.NamespacedName
+		target, serviceMatch map[string]string
+		servicePort, podPort int32
+		targetPort           intstr.IntOrString
+		headless             bool
+	}{
+		{monitoringKubeSphereFlowName, platformMonitoring, kubeSphereAPI, kubeSphereAPIPods, kubeSphereAPIPods, 80, 9090, intstr.FromInt(9090), false},
+		{appServiceKubeSphereFlowName, entryProbeCaller, kubeSphereAPI, kubeSphereAPIPods, kubeSphereAPIPods, 80, 9090, intstr.FromInt(9090), false},
+		{kubeSpherePrometheusFlowName, platformWorkload{kubeSphereAPI.Namespace, kubeSphereAPIPods}, prometheusService, prometheusPods,
+			map[string]string{"app.kubernetes.io/name": "prometheus"}, 9090, 9090, intstr.FromString("web"), true},
+		{appServicePrometheusFlowName, entryProbeCaller, prometheusService, prometheusPods,
+			map[string]string{"app.kubernetes.io/name": "prometheus"}, 9090, 9090, intstr.FromString("web"), true},
+		{prometheusKubeStateMainFlowName, platformWorkload{prometheusService.Namespace, prometheusPods}, kubeStateMetricsService,
+			kubeStateMetricsPods, kubeStateMetricsPods, 8443, 8443, intstr.FromString("https-main"), true},
+		{prometheusKubeStateSelfFlowName, platformWorkload{prometheusService.Namespace, prometheusPods}, kubeStateMetricsService,
+			kubeStateMetricsPods, kubeStateMetricsPods, 9443, 9443, intstr.FromString("https-self"), true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			service := &corev1.Service{
+				ObjectMeta: metav1.ObjectMeta{Namespace: tt.key.Namespace, Name: tt.key.Name},
+				Spec: corev1.ServiceSpec{Type: corev1.ServiceTypeClusterIP, ClusterIP: "10.233.1.52", Selector: maps.Clone(tt.serviceMatch),
+					Ports: []corev1.ServicePort{{Port: tt.servicePort, Protocol: corev1.ProtocolTCP, TargetPort: tt.targetPort}}},
+			}
+			if tt.headless {
+				service.Spec.ClusterIP = corev1.ClusterIPNone
+			}
+			namespaces := PlatformTrafficNamespaces(tt.key)
+			if !slices.Contains(namespaces, tt.key.Namespace) || !slices.Contains(namespaces, tt.source.namespace) {
+				t.Fatalf("Service drift will not refresh both sides: %v", namespaces)
+			}
+			find := func(namespace, suffix string, svc *corev1.Service) netv1.NetworkPolicy {
+				t.Helper()
+				prefix := "olares-platform-" + tt.name
+				for _, p := range BuildPlatformTrafficPolicies(namespace, map[types.NamespacedName]*corev1.Service{tt.key: svc}) {
+					if p.Name == prefix+suffix {
+						RestrictPlatformHTTPIngress(&p)
+						return p
+					}
+				}
+				t.Fatalf("missing %s/%s%s", namespace, prefix, suffix)
+				return netv1.NetworkPolicy{}
+			}
+			ingress := find(tt.key.Namespace, "-ingress", service)
+			egress := find(tt.source.namespace, "-egress", service)
+			target := metav1.LabelSelector{MatchLabels: tt.target, MatchExpressions: []metav1.LabelSelectorRequirement{
+				{Key: platformMeshControlPlaneLabel, Operator: metav1.LabelSelectorOpDoesNotExist},
+			}}
+			port := []netv1.NetworkPolicyPort{tcpPort(tt.podPort)}
+			wantIngress := []netv1.NetworkPolicyIngressRule{{
+				From: []netv1.NetworkPolicyPeer{platformPeer(tt.source.namespace, tt.source.selector)}, Ports: port,
+			}}
+			peer := platformPeer(tt.key.Namespace, tt.target)
+			peer.PodSelector = &target
+			wantEgress := []netv1.NetworkPolicyEgressRule{{To: []netv1.NetworkPolicyPeer{peer}, Ports: port}}
+			if !tt.headless {
+				wantEgress = append(wantEgress, netv1.NetworkPolicyEgressRule{
+					To: []netv1.NetworkPolicyPeer{{IPBlock: &netv1.IPBlock{CIDR: "10.233.1.52/32"}}}, Ports: []netv1.NetworkPolicyPort{tcpPort(tt.servicePort)},
+				})
+			}
+			if !IsTrafficGroupManagedNP(&ingress) || !IsTrafficGroupManagedNP(&egress) ||
+				!reflect.DeepEqual(ingress.Spec.PodSelector, target) || !reflect.DeepEqual(ingress.Spec.Ingress, wantIngress) ||
+				!reflect.DeepEqual(egress.Spec.PodSelector.MatchLabels, tt.source.selector) || !reflect.DeepEqual(egress.Spec.Egress, wantEgress) {
+				t.Fatalf("monitoring permissions widened: ingress=%+v egress=%+v", ingress.Spec, egress.Spec)
+			}
+			wrongPort := service.DeepCopy()
+			wrongPort.Spec.Ports[0].TargetPort = intstr.FromString("unrelated")
+			wrongSelector := service.DeepCopy()
+			wrongSelector.Spec.Selector["app"] = "unrelated"
+			for _, invalid := range []*corev1.Service{nil, wrongPort, wrongSelector} {
+				if len(find(tt.key.Namespace, "-ingress", invalid).Spec.Ingress) != 0 ||
+					len(find(tt.source.namespace, "-egress", invalid).Spec.Egress) != 0 {
+					t.Fatalf("invalid Service granted monitoring access: %+v", invalid)
+				}
+			}
+		})
+	}
+}
+
 func TestSystemServerBFLAllowsOnlySameTenantMeshEndpoints(t *testing.T) {
 	const space, system = "user-space-alice", "user-system-alice"
 	key := types.NamespacedName{Namespace: space, Name: "bfl"}
