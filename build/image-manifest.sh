@@ -7,7 +7,7 @@ contains_element() {
   return 1
 }
 
-BASE_DIR=$(dirname $(realpath -s $0))
+BASE_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd) || exit 1
 
 PACKAGE_MODULE=("apps" "framework" "daemon" "infrastructure" "platform" "vendor")
 IMAGE_MANIFEST="$BASE_DIR/../.manifest/images.mf"
@@ -19,10 +19,20 @@ IGNORE_IMAGES=(
     "jaegertracing/jaeger:2.3.0"
 )
 
-rm -rf $BASE_DIR/../.manifest
-mkdir -p $BASE_DIR/../.manifest
+# The YAML scan skips Helm expressions. The system-server chart keeps its
+# default digest in an expression so that deployments can override it.
+system_server_template="$BASE_DIR/../framework/system-server/.olares/config/user/helm-charts/systemserver/templates/systemserver_deploy.yaml"
+system_server_image=$(sed -nE 's/.*\.Values\.meshSystemServerImage[[:space:]]*\|[[:space:]]*default[[:space:]]+"([^"[:space:]]+)".*/\1/p' "$system_server_template")
+if [[ ! "$system_server_image" =~ ^[^@[:space:]]+@sha256:[0-9a-f]{64}$ ]]; then
+    printf 'Expected one digest-pinned default image in %s\n' "$system_server_template" >&2
+    exit 1
+fi
+
+rm -rf "$BASE_DIR/../.manifest"
+mkdir -p "$BASE_DIR/../.manifest"
 
 TMP_MANIFEST=$(mktemp)
+printf 'system-server.image = %s\n' "$system_server_image" >> "$TMP_MANIFEST"
 for mod in "${PACKAGE_MODULE[@]}";do
     echo "find images in ${mod} ..."
     ls -A ${mod} | while read app; do
