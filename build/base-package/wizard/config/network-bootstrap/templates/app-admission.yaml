@@ -36,3 +36,30 @@ spec:
       ports:
         - port: 8433
           protocol: TCP
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: olares-bootstrap-app-admission-api-ingress
+  namespace: os-framework
+spec:
+  podSelector:
+    matchLabels:
+      tier: app-admission
+  policyTypes: [Ingress]
+  ingress:
+    - ports:
+        - port: 8433
+          protocol: TCP
+      from:
+        {{- $peers := dict }}
+        {{- range .Values.apiTargets }}
+        {{- if and .controlPlane (not (hasKey $peers .cidr)) }}
+        {{- $_ := set $peers .cidr true }}
+        - ipBlock:
+            cidr: {{ .cidr | quote }}
+        {{- end }}
+        {{- end }}
+        {{- if not $peers }}
+        {{- fail "API server sources must be discovered before starting app-admission" }}
+        {{- end }}

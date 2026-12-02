@@ -102,7 +102,11 @@ func networkBootstrapAPITargets(service *corev1.Service, endpoints *corev1.Endpo
 	})
 	values := make([]map[string]any, 0, len(keys))
 	for _, key := range keys {
-		values = append(values, map[string]any{"cidr": key.cidr, "port": key.port})
+		value := map[string]any{"cidr": key.cidr, "port": key.port}
+		if peers[key] {
+			value["controlPlane"] = true
+		}
+		values = append(values, value)
 	}
 	return values, nil
 }
