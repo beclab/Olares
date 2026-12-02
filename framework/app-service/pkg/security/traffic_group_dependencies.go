@@ -24,6 +24,7 @@ var platformAPIClients = []struct {
 	pods platformWorkload
 }{
 	{"app-service", workload("os-framework", "tier", "app-service")},
+	{"app-admission", workload("os-framework", "tier", "app-admission")},
 	{"backup", workload("os-framework", "tier", "backup")},
 	{"envoy-controller", platformWorkload{"os-gateway", envoyControllerPods}},
 	{"linkerd-identity", workload("os-mesh", "linkerd.io/control-plane-component", "identity")},
@@ -91,6 +92,13 @@ func BuildTrafficGroupDependencyPolicies(namespace string, service *corev1.Servi
 		if client.pods.namespace == namespace {
 			policies = append(policies, apiEgressPolicy(namespace, kubernetesAPIEgressName+"-"+client.name, client.pods.selector, rules))
 		}
+	}
+	if namespace == "os-framework" {
+		policies = append(policies, apiEgressPolicy(namespace, "olares-platform-app-service-catalog-probe-egress",
+			map[string]string{"tier": "app-service"}, []netv1.NetworkPolicyEgressRule{{
+				To:    []netv1.NetworkPolicyPeer{platformPeer(namespace, map[string]string{"tier": "app-admission"})},
+				Ports: []netv1.NetworkPolicyPort{tcpPort(8433)},
+			}}))
 	}
 	return append(policies, platformWebhookPolicies(namespace, service, rules)...)
 }
@@ -207,7 +215,8 @@ var platformWebhooks = []struct {
 	pods platformWorkload
 	port int32
 }{
-	{"app-service", workload("os-framework", "tier", "app-service"), 8433},
+	{"app-service", workload("os-framework", "tier", "app-service"), 8433}, // legacy upgrades
+	{"app-admission", workload("os-framework", "tier", "app-admission"), 8433},
 	{"search3-validation", workload("os-framework", "app", "search3-validation"), 8443},
 	{"opa", workload("os-platform", "app", "opa"), 8443},
 	{"otel", platformWorkload{"os-platform", map[string]string{"app.kubernetes.io/name": "opentelemetry-operator", "app.kubernetes.io/component": "controller-manager"}}, 9443},

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"os"
 	"slices"
 	"time"
 
@@ -15,8 +16,26 @@ import (
 	admissionregv1 "k8s.io/api/admissionregistration/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/util/wait"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
+
+const catalogAdmissionService = "app-admission"
+
+func RunCatalogWebhookRegistration(ctx context.Context, c client.Client, caPath string) error {
+	ca, err := os.ReadFile(caPath)
+	if err != nil {
+		return err
+	}
+	// The Service only routes after the admission server becomes ready. The
+	// Catalog configuration can also be installed after the pod starts.
+	return wait.PollUntilContextCancel(ctx, 2*time.Second, true, func(ctx context.Context) (bool, error) {
+		if err := ensureCatalogWebhook(ctx, c, ca, probeCatalogWebhook); err != nil {
+			return false, nil
+		}
+		return true, nil
+	})
+}
 
 func ensureCatalogWebhook(ctx context.Context, c client.Client, ca []byte, probe func(context.Context, []byte) error) error {
 	hook, err := catalogWebhook(ctx, c)
@@ -26,10 +45,11 @@ func ensureCatalogWebhook(ctx context.Context, c client.Client, ca []byte, probe
 	if err := probe(ctx, ca); err != nil {
 		return err
 	}
-	if bytes.Equal(hook.Webhooks[0].ClientConfig.CABundle, ca) {
+	if cfg := hook.Webhooks[0].ClientConfig; cfg.Service.Name == catalogAdmissionService && bytes.Equal(cfg.CABundle, ca) {
 		return nil
 	}
 	original := hook.DeepCopy()
+	hook.Webhooks[0].ClientConfig.Service.Name = catalogAdmissionService
 	hook.Webhooks[0].ClientConfig.CABundle = ca
 	return c.Patch(ctx, hook, client.MergeFromWithOptions(original, client.MergeFromWithOptimisticLock{}))
 }
@@ -47,15 +67,15 @@ func catalogWebhook(ctx context.Context, c client.Client) (*admissionregv1.Valid
 	// The API server defaults an omitted object selector to an empty selector.
 	selector := w.ObjectSelector
 	hasObjectFilter := selector != nil && (len(selector.MatchLabels) != 0 || len(selector.MatchExpressions) != 0)
-	if w.FailurePolicy == nil || *w.FailurePolicy != admissionregv1.Fail ||
-		s == nil || s.Name != "app-service" || s.Namespace != "os-framework" ||
+	if w.Name != "catalog.access.olares.io" || w.FailurePolicy == nil || *w.FailurePolicy != admissionregv1.Fail ||
+		s == nil || (s.Name != catalogAdmissionService && s.Name != "app-service") || s.Namespace != "os-framework" ||
 		s.Port == nil || *s.Port != 8433 || s.Path == nil || *s.Path != CatalogWebhookPath ||
 		w.ClientConfig.URL != nil || w.NamespaceSelector == nil ||
 		w.NamespaceSelector.MatchLabels["kubernetes.io/metadata.name"] != PolicyNamespace ||
 		len(w.NamespaceSelector.MatchLabels) != 1 || len(w.NamespaceSelector.MatchExpressions) != 0 ||
 		len(w.MatchConditions) != 0 || hasObjectFilter ||
 		len(w.Rules) != 1 {
-		return nil, fmt.Errorf("catalog webhook must use the fail-closed app-service endpoint")
+		return nil, fmt.Errorf("catalog webhook must use the fail-closed platform admission endpoint")
 	}
 	r := w.Rules[0]
 	if !slices.Equal(r.APIGroups, []string{"access.olares.io"}) || !slices.Equal(r.APIVersions, []string{"v1alpha1"}) ||
@@ -66,18 +86,30 @@ func catalogWebhook(ctx context.Context, c client.Client) (*admissionregv1.Valid
 	return &hook, nil
 }
 
+func checkCatalogWebhook(ctx context.Context, c client.Client) error {
+	hook, err := catalogWebhook(ctx, c)
+	if err != nil {
+		return err
+	}
+	cfg := hook.Webhooks[0].ClientConfig
+	if cfg.Service.Name != catalogAdmissionService {
+		return fmt.Errorf("catalog webhook has not switched to app-admission")
+	}
+	return probeCatalogWebhook(ctx, cfg.CABundle)
+}
+
 // This probe exercises the same Service, TLS trust and handler that the API
 // server uses. It sends an AdmissionReview without creating any API object.
 func probeCatalogWebhook(ctx context.Context, ca []byte) error {
 	roots := x509.NewCertPool()
 	if !roots.AppendCertsFromPEM(ca) {
-		return fmt.Errorf("invalid app-service webhook CA")
+		return fmt.Errorf("invalid app-admission webhook CA")
 	}
 	transport := &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}}
 	defer transport.CloseIdleConnections()
 	httpClient := &http.Client{Transport: transport, Timeout: 3 * time.Second,
 		CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }}
-	return checkCatalogEndpoint(ctx, httpClient, "https://app-service.os-framework.svc:8433"+CatalogWebhookPath)
+	return checkCatalogEndpoint(ctx, httpClient, "https://app-admission.os-framework.svc:8433"+CatalogWebhookPath)
 }
 
 func checkCatalogEndpoint(ctx context.Context, httpClient *http.Client, endpoint string) error {

@@ -1,0 +1,38 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: olares-bootstrap-app-admission-egress
+  namespace: os-framework
+spec:
+  podSelector:
+    matchLabels:
+      tier: app-admission
+  policyTypes: [Egress]
+  egress:
+    {{- range (required "Kubernetes API targets must be discovered before installation" .Values.apiTargets | default (list)) }}
+    - to:
+        - ipBlock:
+            cidr: {{ .cidr | quote }}
+      ports:
+        - port: {{ .port }}
+          protocol: TCP
+    {{- end }}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - port: 53
+          protocol: TCP
+        - port: 53
+          protocol: UDP
+    - to:
+        - podSelector:
+            matchLabels:
+              tier: app-admission
+      ports:
+        - port: 8433
+          protocol: TCP

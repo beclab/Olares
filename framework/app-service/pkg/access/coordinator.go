@@ -3,7 +3,6 @@ package access
 import (
 	"context"
 	"fmt"
-	"os"
 	"slices"
 	"sync"
 	"time"
@@ -93,11 +92,7 @@ func runProjectionLoop(ctx context.Context, c client.Client) {
 		if err := guardsReady(ctx, c); err != nil {
 			gateErr = err
 		} else {
-			ca, err := os.ReadFile("/etc/certs/ca.crt")
-			if err == nil {
-				err = ensureCatalogWebhook(ctx, c, ca, probeCatalogWebhook)
-			}
-			gateErr = err
+			gateErr = checkCatalogWebhook(ctx, c)
 		}
 		if gateErr != nil {
 			klog.Warningf("access policy writer is withholding grants: %v", gateErr)

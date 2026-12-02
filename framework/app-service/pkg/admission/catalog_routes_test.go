@@ -1,4 +1,4 @@
-package apiserver
+package admission
 
 import (
 	"bytes"
@@ -12,20 +12,10 @@ import (
 	admissionv1 "k8s.io/api/admission/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/client-go/rest"
 )
 
-func TestAPIServerAdmissionListener(t *testing.T) {
-	server, err := New(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := server.configureHandlers(&Handler{
-		kubeConfig:     &rest.Config{Host: "https://kubernetes.example"},
-		sidecarWebhook: &webhook.Webhook{},
-	}); err != nil {
-		t.Fatal(err)
-	}
+func TestAdmissionListenerRouting(t *testing.T) {
+	handler := Routes(&Handler{sidecarWebhook: &webhook.Webhook{}})
 
 	const namespaceValidation = "/app-service/v1/appns/validate"
 	for _, tc := range []struct {
@@ -75,7 +65,7 @@ func TestAPIServerAdmissionListener(t *testing.T) {
 			req := httptest.NewRequest(http.MethodPost, tc.path, bytes.NewReader(body))
 			req.Header.Set("Content-Type", "application/json")
 			response := httptest.NewRecorder()
-			server.SSLServer.Handler.ServeHTTP(response, req)
+			handler.ServeHTTP(response, req)
 			if response.Code != http.StatusOK {
 				t.Fatalf("admission request returned %d: %s", response.Code, response.Body)
 			}
@@ -96,12 +86,11 @@ func TestAPIServerAdmissionListener(t *testing.T) {
 		path    string
 		status  int
 	}{
-		{"business listener still handles API", server.Server.Handler, http.MethodGet, "/app-service/v1/users", http.StatusUnauthorized},
-		{"webhook listener rejects business read", server.SSLServer.Handler, http.MethodGet, "/app-service/v1/users", http.StatusNotFound},
-		{"webhook listener rejects business write", server.SSLServer.Handler, http.MethodPost, "/app-service/v1/users", http.StatusNotFound},
-		{"webhook listener rejects API docs", server.SSLServer.Handler, http.MethodGet, "/app-service/v1/apidocs.json", http.StatusNotFound},
-		{"webhook path is exact", server.SSLServer.Handler, http.MethodPost, namespaceValidation + "/other", http.StatusNotFound},
-		{"webhook listener rejects wrong method", server.SSLServer.Handler, http.MethodGet, namespaceValidation, http.StatusMethodNotAllowed},
+		{"webhook listener rejects business read", handler, http.MethodGet, "/app-service/v1/users", http.StatusNotFound},
+		{"webhook listener rejects business write", handler, http.MethodPost, "/app-service/v1/users", http.StatusNotFound},
+		{"webhook listener rejects API docs", handler, http.MethodGet, "/app-service/v1/apidocs.json", http.StatusNotFound},
+		{"webhook path is exact", handler, http.MethodPost, namespaceValidation + "/other", http.StatusNotFound},
+		{"webhook listener rejects wrong method", handler, http.MethodGet, namespaceValidation, http.StatusMethodNotAllowed},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			response := httptest.NewRecorder()

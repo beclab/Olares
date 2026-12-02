@@ -136,6 +136,7 @@ func osPlatform() []Component {
 func osFramework() []Component {
 	return []Component{
 		{Namespace: NamespaceOsFramework, Kind: StatefulSet, Name: AppServiceName},
+		{Namespace: NamespaceOsFramework, Kind: Deployment, Name: "app-admission"},
 		{Namespace: NamespaceOsFramework, Kind: Deployment, Name: "authelia-backend"},
 		{Namespace: NamespaceOsFramework, Kind: Deployment, Name: "backup"},
 		{Namespace: NamespaceOsFramework, Kind: Deployment, Name: "market-deployment"},
@@ -237,9 +238,12 @@ const (
 	LauncherName = "bfl"
 )
 
-// AppService returns the app-service component on its own.
+// AppService returns the API/controller workload and its independent admission service.
 func AppService() []Component {
-	return []Component{{Namespace: NamespaceOsFramework, Kind: StatefulSet, Name: AppServiceName}}
+	return []Component{
+		{Namespace: NamespaceOsFramework, Kind: StatefulSet, Name: AppServiceName},
+		{Namespace: NamespaceOsFramework, Kind: Deployment, Name: "app-admission"},
+	}
 }
 
 // Mesh returns the Linkerd control plane components on their own.

@@ -92,7 +92,7 @@ webhooks:
     clientConfig:
       service:
         namespace: os-framework
-        name: app-service
+        name: app-admission
         port: 8433
         path: /app-service/v1/access/catalog/validate
     namespaceSelector:

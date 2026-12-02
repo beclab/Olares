@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -180,6 +181,12 @@ func (r *meshOwnershipRenderer) render(in *bytes.Buffer, baseline bool) (*bytes.
 			}
 		}
 		if !baseline && !preserve {
+			if key.kind == "ValidatingWebhookConfiguration" && key.name == "olares-app-access-catalog" {
+				doc, err = json.Marshal(object.Object)
+				if err != nil {
+					return nil, fmt.Errorf("encode Catalog webhook: %w", err)
+				}
+			}
 			out.WriteString("---\n")
 			out.Write(doc)
 			out.WriteByte('\n')
@@ -194,6 +201,9 @@ func (r *meshOwnershipRenderer) preserveExternal(gvk schema.GroupVersionKind, ke
 	}
 	if err != nil {
 		return false, err
+	}
+	if key.kind == "ValidatingWebhookConfiguration" && key.name == "olares-app-access-catalog" {
+		retainLegacyCatalogEndpoint(desired, current)
 	}
 	if r.owns(current) {
 		return false, nil
@@ -380,6 +390,31 @@ func removeEmptyRequired(value any) {
 		for _, child := range node {
 			removeEmptyRequired(child)
 		}
+	}
+}
+
+// app-admission switches the destination and CA together after a verified probe.
+// Helm must leave a compatible legacy destination alone until that switch.
+func retainLegacyCatalogEndpoint(desired, live *unstructured.Unstructured) {
+	webhooks, _, _ := unstructured.NestedSlice(desired.Object, "webhooks")
+	if len(webhooks) != 1 {
+		return
+	}
+	hook, ok := webhooks[0].(map[string]any)
+	if !ok {
+		return
+	}
+	service, found, err := unstructured.NestedMap(hook, "clientConfig", "service")
+	if err != nil || !found || service["name"] != "app-admission" || service["namespace"] != "os-framework" ||
+		service["path"] != "/app-service/v1/access/catalog/validate" || service["port"] != int64(8433) {
+		return
+	}
+	service["name"] = "app-service"
+	if err := unstructured.SetNestedMap(hook, service, "clientConfig", "service"); err != nil {
+		return
+	}
+	if catalogWebhookContractMatches(webhooks, live.Object["webhooks"]) {
+		desired.Object["webhooks"] = webhooks
 	}
 }
 

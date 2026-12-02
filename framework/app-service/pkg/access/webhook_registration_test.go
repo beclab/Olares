@@ -20,7 +20,7 @@ func catalogWebhookFixture() *admissionregv1.ValidatingWebhookConfiguration {
 	return &admissionregv1.ValidatingWebhookConfiguration{
 		ObjectMeta: metav1.ObjectMeta{Name: catalogConfig},
 		Webhooks: []admissionregv1.ValidatingWebhook{{
-			FailurePolicy: ptr.To(admissionregv1.Fail),
+			Name: "catalog.access.olares.io", FailurePolicy: ptr.To(admissionregv1.Fail),
 			ClientConfig: admissionregv1.WebhookClientConfig{Service: &admissionregv1.ServiceReference{
 				Namespace: "os-framework", Name: "app-service", Port: ptr.To(int32(8433)), Path: ptr.To(CatalogWebhookPath),
 			}},
@@ -47,7 +47,7 @@ func TestCatalogTrustChangesOnlyAfterAuthenticatedProbe(t *testing.T) {
 	if err := c.Get(ctx, client.ObjectKey{Name: catalogConfig}, hook); err != nil {
 		t.Fatal(err)
 	}
-	if len(hook.Webhooks[0].ClientConfig.CABundle) != 0 {
+	if cfg := hook.Webhooks[0].ClientConfig; len(cfg.CABundle) != 0 || cfg.Service.Name != "app-service" {
 		t.Fatal("failed probe published a CA bundle")
 	}
 	verified := func(_ context.Context, bundle []byte) error {
@@ -65,7 +65,7 @@ func TestCatalogTrustChangesOnlyAfterAuthenticatedProbe(t *testing.T) {
 	if err := c.Get(ctx, client.ObjectKey{Name: catalogConfig}, hook); err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Equal(hook.Webhooks[0].ClientConfig.CABundle, ca) || *hook.Webhooks[0].FailurePolicy != admissionregv1.Fail {
+	if cfg := hook.Webhooks[0].ClientConfig; cfg.Service.Name != catalogAdmissionService || !bytes.Equal(cfg.CABundle, ca) || *hook.Webhooks[0].FailurePolicy != admissionregv1.Fail {
 		t.Fatal("verified trust was not published with fail-closed admission")
 	}
 	hook.Webhooks[0].FailurePolicy = ptr.To(admissionregv1.Ignore)

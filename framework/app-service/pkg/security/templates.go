@@ -34,6 +34,10 @@ var excludeStrictMarket = metav1.LabelSelectorRequirement{
 	Values:   []string{"required"},
 }
 
+var excludeAppAdmission = metav1.LabelSelectorRequirement{
+	Key: "tier", Operator: metav1.LabelSelectorOpNotIn, Values: []string{"app-admission"},
+}
+
 var excludeStrictAuthBackend = metav1.LabelSelectorRequirement{
 	Key:      "traffic.olares.io/auth-backend-http",
 	Operator: metav1.LabelSelectorOpNotIn,
@@ -132,7 +136,7 @@ var (
 	NPOSSystem = netv1.NetworkPolicy{
 		ObjectMeta: metav1.ObjectMeta{},
 		Spec: netv1.NetworkPolicySpec{
-			PodSelector: metav1.LabelSelector{MatchExpressions: []metav1.LabelSelectorRequirement{excludeStrictMarket, excludeStrictAuthBackend}},
+			PodSelector: metav1.LabelSelector{MatchExpressions: []metav1.LabelSelectorRequirement{excludeStrictMarket, excludeStrictAuthBackend, excludeAppAdmission}},
 			Ingress: []netv1.NetworkPolicyIngressRule{
 				{
 					From: []netv1.NetworkPolicyPeer{

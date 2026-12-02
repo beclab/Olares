@@ -270,3 +270,53 @@ func TestFrameworkMeshPreservesUnenrolledLegacyAuthGuard(t *testing.T) {
 		t.Fatal("legacy compatibility removed an existing fail-closed check")
 	}
 }
+
+func TestMeshHelmKeepsCatalogTargetUntilAdmissionSwitches(t *testing.T) {
+	const manifest = `apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingWebhookConfiguration
+metadata:
+  name: olares-app-access-catalog
+webhooks:
+- name: catalog.access.olares.io
+  failurePolicy: Fail
+  clientConfig:
+    service:
+      name: app-admission
+      namespace: os-framework
+      port: 8433
+      path: /app-service/v1/access/catalog/validate
+`
+	var live unstructured.Unstructured
+	if err := yaml.Unmarshal([]byte(strings.Replace(manifest, "name: app-admission", "name: app-service", 1)), &live); err != nil {
+		t.Fatal(err)
+	}
+	live.SetLabels(map[string]string{"app.kubernetes.io/managed-by": "Helm"})
+	live.SetAnnotations(map[string]string{"meta.helm.sh/release-name": "os-framework", "meta.helm.sh/release-namespace": "os-framework"})
+	hooks, _, _ := unstructured.NestedSlice(live.Object, "webhooks")
+	hook := hooks[0].(map[string]any)
+	hook["clientConfig"].(map[string]any)["caBundle"] = "retained-ca"
+	live.Object["webhooks"] = hooks
+	r := &meshOwnershipRenderer{
+		release: "os-framework", namespace: "os-framework",
+		namespaceFor: func(schema.GroupVersionKind) (bool, error) { return false, nil },
+		lookup: func(schema.GroupVersionKind, meshResourceKey) (*unstructured.Unstructured, error) {
+			return live.DeepCopy(), nil
+		},
+	}
+	for _, want := range []string{"app-service", "app-admission"} {
+		out, err := r.Run(bytes.NewBufferString(manifest))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var rendered unstructured.Unstructured
+		if err := yaml.Unmarshal(out.Bytes(), &rendered); err != nil {
+			t.Fatal(err)
+		}
+		result, _, _ := unstructured.NestedSlice(rendered.Object, "webhooks")
+		got, _, _ := unstructured.NestedString(result[0].(map[string]any), "clientConfig", "service", "name")
+		if got != want || bytes.Contains(out.Bytes(), []byte("retained-ca")) {
+			t.Fatalf("unexpected Catalog target or Helm-owned CA: %s", out)
+		}
+		hook["clientConfig"].(map[string]any)["service"].(map[string]any)["name"] = "app-admission"
+	}
+}
