@@ -279,6 +279,7 @@ func (h *Handler) resumeV2(req *restful.Request, resp *restful.Response) {
 		api.HandleFailedCheck(resp, api.CheckTypeComputeBindingRequired, ComputeBindingFailedCheck{
 			Availability: bindingResult.Availability,
 			Validation:   bindingResult.Validation,
+			Consumer:     bindingResult.Consumer,
 		})
 		return
 	case compute.BindingApplyStatusUnavailable:

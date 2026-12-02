@@ -4,6 +4,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/beclab/Olares/framework/app-service/pkg/utils"
 	"github.com/beclab/api/manifest"
 )
 
@@ -13,10 +14,7 @@ const (
 	PerPodSplit = manifest.PerPodSplit
 )
 
-// GPUConsumer is one workload that holds GPU cards. A legacy manifest
-// (spec.accelerator) yields a single consumer with an empty Name; a manifest
-// using workloadOptions.<workload>.accelerator yields one consumer per such
-// workload, named after it.
+// GPUConsumer is a workload declaring its own accelerator in workloadOptions.
 type GPUConsumer struct {
 	Name       string
 	Containers []string
@@ -81,6 +79,18 @@ func (c *ApplicationConfig) SelectedConsumerMode(consumer GPUConsumer) (Resource
 		return consumer.Modes[0], true
 	}
 	return ResourceMode{}, false
+}
+
+// NeedsGPUSelectionAtInstall applies only to workload accelerators. Legacy Pod
+// consume-policy labels control scheduling and never gate an installation.
+func (c *ApplicationConfig) NeedsGPUSelectionAtInstall() bool {
+	for _, consumer := range c.GPUConsumers() {
+		mode, ok := c.SelectedConsumerMode(consumer)
+		if ok && mode.Mode != utils.CPUType && (consumer.PerPod != PerPodOne || mode.SupportMultiNodes) {
+			return true
+		}
+	}
+	return false
 }
 
 func normalizePerPod(perPod string) string {
