@@ -2,6 +2,7 @@ package security
 
 import (
 	"reflect"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -230,8 +231,25 @@ func TestWizardNodePortPreservesTheActivationBoundary(t *testing.T) {
 				}
 				path := match["path"].(map[string]any)
 				value := path["value"].(string)
-				if value == requestPath || (path["type"] == "PathPrefix" && strings.HasPrefix(requestPath, strings.TrimSuffix(value, "/")+"/")) {
-					return true
+				switch path["type"] {
+				case "Exact":
+					if value == requestPath {
+						return true
+					}
+				case "PathPrefix":
+					if value == requestPath || strings.HasPrefix(requestPath, strings.TrimSuffix(value, "/")+"/") {
+						return true
+					}
+				case "RegularExpression":
+					match, err := regexp.MatchString(value, requestPath)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if match {
+						return true
+					}
+				default:
+					t.Fatalf("unexpected path match type: %v", path)
 				}
 			}
 		}
@@ -254,6 +272,8 @@ func TestWizardNodePortPreservesTheActivationBoundary(t *testing.T) {
 		{"POST", "/bfl/settings/v1alpha1/ssl/enable"},
 		{"GET", "/bfl/settings/v1alpha1/ssl/task-state"},
 		{"PUT", "/bfl/iam/v1alpha1/users/alice/password"},
+		{"PUT", "/bfl/iam/v1alpha1/users/bob/password"},
+		{"OPTIONS", "/bfl/iam/v1alpha1/users/owner-1/password"},
 	} {
 		if !allows(request.method, request.path) {
 			t.Errorf("activation route missing %s %s", request.method, request.path)
@@ -268,18 +288,30 @@ func TestWizardNodePortPreservesTheActivationBoundary(t *testing.T) {
 		{"POST", "/server/admin"},
 		{"POST", "/js/app.f1bc0683.js"},
 		{"DELETE", "/bfl/settings/v1alpha1/activate"},
-		{"PUT", "/bfl/iam/v1alpha1/users/bob/password"},
+		{"GET", "/bfl/iam/v1alpha1/users/bob/password"},
+		{"PUT", "/bfl/iam/v1alpha1/users/bob/metrics"},
+		{"PUT", "/bfl/iam/v1alpha1/users//password"},
+		{"PUT", "/bfl/iam/v1alpha1/users/bob/alice/password"},
+		{"PUT", "/bfl/iam/v1alpha1/users/bob/password/other"},
+		{"PUT", "/other/bfl/iam/v1alpha1/users/bob/password"},
 	} {
 		if allows(request.method, request.path) {
 			t.Errorf("unrelated route was allowed: %s %s", request.method, request.path)
 		}
 	}
-	if _, err := render("user-space-bob"); err == nil {
-		t.Fatal("Wizard browser ingress accepted another tenant's namespace")
-	}
 	values["desktop"].(map[string]any)["nodeport"] = "30180"
-	if docs, err := render(namespace); err != nil || docs["NetworkPolicy/wizard-browser-ingress"] == nil {
-		t.Fatalf("a string-valued Wizard NodePort did not render the activation policy: %v", err)
+	const otherNamespace = "user-space-bob"
+	policies, err := renderMeshManifestsInNamespace(t, otherNamespace, false,
+		map[string]any{"desktop": values["desktop"]}, wizardTemplates+"wizard_ingress.yaml")
+	if err != nil || len(policies) != len(docs)-3 {
+		t.Fatalf("the activation policies require username values: %v", err)
+	}
+	for key, policy := range policies {
+		original := docs[key]
+		if original == nil || policy["metadata"].(map[string]any)["namespace"] != otherNamespace ||
+			!reflect.DeepEqual(policy["spec"], original["spec"]) {
+			t.Errorf("activation policy %s differs by tenant: %v", key, policy)
+		}
 	}
 }
 

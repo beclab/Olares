@@ -103,8 +103,8 @@ func TestBFLAPIMTLSActivatesOnlyForItsTenantAndDefaultsToDeny(t *testing.T) {
 		docs[key] = m["spec"].(map[string]any)
 	}
 	server := docs["Server/bfl-api"]
-	if len(docs) != 31 {
-		t.Fatalf("expected one Server and ten scoped API routes with their authorizations, got %d resources", len(docs))
+	if len(docs) != 34 {
+		t.Fatalf("expected one Server and eleven scoped API routes with their authorizations, got %d resources", len(docs))
 	}
 	wantSelector := map[string]any{"matchLabels": map[string]any{"tier": "bfl", "traffic.olares.io/bfl-api-mtls": "required"}}
 	if server["port"] != 8080 || server["accessPolicy"] != "deny" ||
@@ -116,6 +116,7 @@ func TestBFLAPIMTLSActivatesOnlyForItsTenantAndDefaultsToDeny(t *testing.T) {
 		callers            []string
 	}{
 		{"frontend-modules", "/bfl/settings/v1alpha1", "", []string{ns + "/system-frontend", ns + "/bfl-wizard"}},
+		{"frontend-iam-read", "/bfl/iam/v1alpha1", "GET", []string{ns + "/system-frontend", ns + "/bfl-wizard"}},
 		{"frontend-backend", "/bfl/backend/v1/terminus-info", "GET", []string{ns + "/system-frontend", ns + "/bfl-wizard"}},
 		{"frontend-apps", "/bfl/backend/v1/myapps", "POST", []string{ns + "/system-frontend", ns + "/bfl-wizard", "user-system-example/bytetrade-sys-ops"}},
 		{"user-info", "/bfl/backend/v1/user-info", "GET", []string{ns + "/system-frontend", ns + "/bfl-wizard", "os-framework/os-internal"}},
@@ -147,8 +148,12 @@ func TestBFLAPIMTLSActivatesOnlyForItsTenantAndDefaultsToDeny(t *testing.T) {
 			for _, match := range rule.(map[string]any)["matches"].([]any) {
 				m := match.(map[string]any)
 				path := m["path"].(map[string]any)
+				value := path["value"].(string)
 				method, _ := m["method"].(string)
 				matched = matched || (path["value"] == tc.path && method == tc.method)
+				if tc.name != "login-password" && strings.HasPrefix(value, "/bfl/iam/v1alpha1") && method != "GET" && method != "OPTIONS" {
+					t.Fatalf("IAM route %s grants a password write outside the exact login-password route: %v", name, m)
+				}
 				if (tc.name == "frontend-apps" || tc.name == "login-password") && (path["value"] != tc.path || path["type"] != "Exact" ||
 					(method != tc.method && method != "OPTIONS")) {
 					t.Fatalf("system-server identity would cover an unrelated request: %v", m)
