@@ -1,8 +1,5 @@
 {{- $desktop := default dict .Values.desktop -}}
 {{- if eq (toString $desktop.nodeport) "30180" -}}
-{{- $reads := list "/" "/favicon.ico" "/auth/os.svg" "/bfl/info/v1/olares-info" "/bfl/info/v1/terminus-info" "/bfl/backend/v1/ip" "/bfl/backend/v1/terminus-info" "/bfl/settings/v1alpha1/ssl/task-state" "/api/state" "/api/verify" -}}
-{{- $assets := list "/js" "/css" "/fonts" "/img" "/auth/icons" -}}
-{{- $posts := list "/api/firstfactor" "/api/secondfactor/totp" "/api/refresh" "/api/logout" "/bfl/settings/v1alpha1/activate" "/bfl/settings/v1alpha1/config-system" "/bfl/settings/v1alpha1/ssl/enable" "/server" -}}
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -43,30 +40,9 @@ spec:
       name: wizard-http
   rules:
     - matches:
-        {{- range $path := $reads }}
-        - path: {type: Exact, value: {{ $path | quote }}}
-          method: GET
-        {{- end }}
-        {{- range $path := $assets }}
-        - path: {type: PathPrefix, value: {{ $path | quote }}}
-          method: GET
-        - path: {type: PathPrefix, value: {{ $path | quote }}}
-          method: HEAD
-        {{- end }}
-        - path: {type: Exact, value: "/"}
-          method: HEAD
-    - matches:
-        {{- range $path := $posts }}
-        - path: {type: Exact, value: {{ $path | quote }}}
-          method: POST
-        - path: {type: Exact, value: {{ $path | quote }}}
-          method: OPTIONS
-        {{- end }}
-        # The BFL login-password route authorizes the target account.
-        - path: {type: RegularExpression, value: "^/bfl/iam/v1alpha1/users/[a-z0-9]([a-z0-9-]*[a-z0-9])?/password$"}
-          method: PUT
-        - path: {type: RegularExpression, value: "^/bfl/iam/v1alpha1/users/[a-z0-9]([a-z0-9-]*[a-z0-9])?/password$"}
-          method: OPTIONS
+        - path:
+            type: PathPrefix
+            value: /
 ---
 apiVersion: policy.linkerd.io/v1alpha1
 kind: AuthorizationPolicy
@@ -78,32 +54,6 @@ spec:
     group: gateway.networking.k8s.io
     kind: HTTPRoute
     name: wizard-browser
-  # The Wizard validates activation credentials itself.
+  # Authentication stays with the Wizard and its activation services.
   requiredAuthenticationRefs: []
----
-apiVersion: policy.linkerd.io/v1alpha1
-kind: MeshTLSAuthentication
-metadata:
-  name: wizard-gateway
-  namespace: {{ .Release.Namespace }}
-spec:
-  identityRefs:
-    - kind: ServiceAccount
-      name: app-gateway-proxy
-      namespace: os-gateway
----
-apiVersion: policy.linkerd.io/v1alpha1
-kind: AuthorizationPolicy
-metadata:
-  name: wizard-gateway
-  namespace: {{ .Release.Namespace }}
-spec:
-  targetRef:
-    group: policy.linkerd.io
-    kind: Server
-    name: wizard-http
-  requiredAuthenticationRefs:
-    - group: policy.linkerd.io
-      kind: MeshTLSAuthentication
-      name: wizard-gateway
 {{- end }}

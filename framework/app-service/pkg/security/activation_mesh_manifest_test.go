@@ -1,16 +1,23 @@
 package security
 
 import (
+	"os"
 	"reflect"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
 
+	"helm.sh/helm/v3/pkg/chart"
+	"helm.sh/helm/v3/pkg/chartutil"
+	"helm.sh/helm/v3/pkg/engine"
+	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
 	netv1 "k8s.io/api/networking/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
+	"k8s.io/apimachinery/pkg/runtime"
+	dynamicfake "k8s.io/client-go/dynamic/fake"
 )
 
 func TestTenantActivationMesh(t *testing.T) {
@@ -192,112 +199,26 @@ func TestWizardNodePortPreservesTheActivationBoundary(t *testing.T) {
 	}) {
 		t.Fatalf("Wizard must have a dedicated default-deny HTTP listener: %v", actual)
 	}
-	if actual := spec("MeshTLSAuthentication", "wizard-gateway")["identityRefs"]; !reflect.DeepEqual(actual, []any{map[string]any{
-		"kind": "ServiceAccount", "name": "app-gateway-proxy", "namespace": "os-gateway",
-	}}) {
-		t.Fatalf("existing gateway access must require its exact mesh identity: %v", actual)
-	}
-	for _, check := range []struct {
-		name, targetGroup, targetKind, target string
-		authRefs                              []any
-	}{
-		{"wizard-browser", "gateway.networking.k8s.io", "HTTPRoute", "wizard-browser", []any{}},
-		{"wizard-gateway", "policy.linkerd.io", "Server", "wizard-http", []any{map[string]any{
-			"group": "policy.linkerd.io", "kind": "MeshTLSAuthentication", "name": "wizard-gateway",
-		}}},
-	} {
-		actual := spec("AuthorizationPolicy", check.name)
-		if !reflect.DeepEqual(actual["targetRef"], map[string]any{"group": check.targetGroup, "kind": check.targetKind, "name": check.target}) ||
-			!reflect.DeepEqual(actual["requiredAuthenticationRefs"], check.authRefs) {
-			t.Fatalf("unexpected %s authorization: %v", check.name, actual)
-		}
+	authorization := spec("AuthorizationPolicy", "wizard-browser")
+	if !reflect.DeepEqual(authorization["targetRef"], map[string]any{
+		"group": "gateway.networking.k8s.io", "kind": "HTTPRoute", "name": "wizard-browser",
+	}) || !reflect.DeepEqual(authorization["requiredAuthenticationRefs"], []any{}) {
+		t.Fatalf("browser access must be authorized only through the Wizard HTTP route: %v", authorization)
 	}
 	route := spec("HTTPRoute", "wizard-browser")
 	if !reflect.DeepEqual(route["parentRefs"], []any{map[string]any{
 		"group": "policy.linkerd.io", "kind": "Server", "name": "wizard-http",
 	}}) {
-		t.Fatalf("browser routes attach outside the Wizard listener: %v", route["parentRefs"])
+		t.Fatalf("browser route attaches outside the Wizard listener: %v", route["parentRefs"])
 	}
-	allows := func(method, requestPath string) bool {
-		t.Helper()
-		for _, rule := range route["rules"].([]any) {
-			for _, raw := range rule.(map[string]any)["matches"].([]any) {
-				match := raw.(map[string]any)
-				if match["method"] == nil || match["path"] == nil {
-					t.Fatalf("browser rule must opt in to an HTTP method and path: %v", match)
-				}
-				if match["method"] != method {
-					continue
-				}
-				path := match["path"].(map[string]any)
-				value := path["value"].(string)
-				switch path["type"] {
-				case "Exact":
-					if value == requestPath {
-						return true
-					}
-				case "PathPrefix":
-					if value == requestPath || strings.HasPrefix(requestPath, strings.TrimSuffix(value, "/")+"/") {
-						return true
-					}
-				case "RegularExpression":
-					match, err := regexp.MatchString(value, requestPath)
-					if err != nil {
-						t.Fatal(err)
-					}
-					if match {
-						return true
-					}
-				default:
-					t.Fatalf("unexpected path match type: %v", path)
-				}
-			}
-		}
-		return false
+	wantRules := []any{map[string]any{"matches": []any{map[string]any{
+		"path": map[string]any{"type": "PathPrefix", "value": "/"},
+	}}}}
+	if !reflect.DeepEqual(route["rules"], wantRules) {
+		t.Fatalf("Wizard HTTP requests must use one rule with no per-method or path authorization: %v", route["rules"])
 	}
-	for _, request := range []struct{ method, path string }{
-		{"GET", "/"},
-		{"HEAD", "/"},
-		{"HEAD", "/js/app.f1bc0683.js"},
-		{"GET", "/css/app.35b661ae.css"},
-		{"GET", "/fonts/MaterialSymbolsRounded.9b48f5bd.woff2"},
-		{"GET", "/auth/os.svg"},
-		{"GET", "/auth/icons/favicon.ico"},
-		{"GET", "/bfl/info/v1/olares-info"},
-		{"GET", "/bfl/info/v1/terminus-info"},
-		{"POST", "/api/firstfactor"},
-		{"POST", "/server"},
-		{"POST", "/bfl/settings/v1alpha1/activate"},
-		{"POST", "/bfl/settings/v1alpha1/config-system"},
-		{"POST", "/bfl/settings/v1alpha1/ssl/enable"},
-		{"GET", "/bfl/settings/v1alpha1/ssl/task-state"},
-		{"PUT", "/bfl/iam/v1alpha1/users/alice/password"},
-		{"PUT", "/bfl/iam/v1alpha1/users/bob/password"},
-		{"OPTIONS", "/bfl/iam/v1alpha1/users/owner-1/password"},
-	} {
-		if !allows(request.method, request.path) {
-			t.Errorf("activation route missing %s %s", request.method, request.path)
-		}
-	}
-	for _, request := range []struct{ method, path string }{
-		{"GET", "/bfl/backend/v1/re-download-cert"},
-		{"GET", "/api/apps"},
-		{"GET", "/api/system/status"},
-		{"GET", "/admin"},
-		{"POST", "/api/reset/alice/password"},
-		{"POST", "/server/admin"},
-		{"POST", "/js/app.f1bc0683.js"},
-		{"DELETE", "/bfl/settings/v1alpha1/activate"},
-		{"GET", "/bfl/iam/v1alpha1/users/bob/password"},
-		{"PUT", "/bfl/iam/v1alpha1/users/bob/metrics"},
-		{"PUT", "/bfl/iam/v1alpha1/users//password"},
-		{"PUT", "/bfl/iam/v1alpha1/users/bob/alice/password"},
-		{"PUT", "/bfl/iam/v1alpha1/users/bob/password/other"},
-		{"PUT", "/other/bfl/iam/v1alpha1/users/bob/password"},
-	} {
-		if allows(request.method, request.path) {
-			t.Errorf("unrelated route was allowed: %s %s", request.method, request.path)
-		}
+	if len(docs) != 7 {
+		t.Fatalf("Wizard chart must render only its workload and dedicated HTTP ingress policies: %v", docs)
 	}
 	values["desktop"].(map[string]any)["nodeport"] = "30180"
 	const otherNamespace = "user-space-bob"
@@ -575,6 +496,76 @@ func TestVaultHTTPGrantBoundariesAtBothHops(t *testing.T) {
 		if docs["AuthorizationPolicy/activation-password"] == nil || docs["AuthorizationPolicy/vault-rpc-alice"] == nil {
 			t.Fatal("Vault rollout removed the activation or tenant Vault trust binding")
 		}
+	}
+}
+
+func TestVaultDeploymentRollsAfterFrameworkMeshActivation(t *testing.T) {
+	const vault = "../../../vault/.olares/config/cluster/deploy/vault_server_deploy.yaml"
+	var previous map[string]any
+	for _, strict := range []bool{false, true} {
+		docs, err := renderMeshManifests(t, map[string]any{"appServiceAPI": map[string]any{"strict": strict}}, vault)
+		if err != nil {
+			t.Fatal(err)
+		}
+		template := docs["Deployment/vault-server"]["spec"].(map[string]any)["template"].(map[string]any)
+		annotations := template["metadata"].(map[string]any)["annotations"].(map[string]any)
+		if (annotations["traffic.olares.io/mesh-ready"] == "true") != strict ||
+			annotations["linkerd.io/inject"] != "enabled" || annotations["config.linkerd.io/proxy-enable-native-sidecar"] != "true" {
+			t.Fatalf("unexpected Vault mesh stage strict=%t: %v", strict, annotations)
+		}
+		pod := template["spec"].(map[string]any)
+		storage := map[string]any{"volumes": pod["volumes"], "serviceAccountName": pod["serviceAccountName"], "service": docs["Service/vault-server"]["spec"]}
+		if storage["serviceAccountName"] != "bfl-vault" || (strict && !reflect.DeepEqual(previous, storage)) {
+			t.Fatalf("Vault mesh stage changed identity, storage or service: %v", storage)
+		}
+		previous = storage
+	}
+}
+
+func TestVaultLegacyUpgradeUsesTheObservedInjectorAndRetainsEnrollment(t *testing.T) {
+	const marker = `traffic.olares.io/mesh-ready: "true"`
+	const file = "templates/vault_server_deploy.yaml"
+	data, err := os.ReadFile("../../../vault/.olares/config/cluster/deploy/vault_server_deploy.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	chart := &chart.Chart{Metadata: &chart.Metadata{Name: "vault"}, Templates: []*chart.File{{Name: file, Data: data}}}
+	values, err := chartutil.ToRenderValues(chart, map[string]any{"rootPath": "/olares"},
+		chartutil.ReleaseOptions{Name: "vault", Namespace: "os-framework", IsUpgrade: true}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scheme := runtime.NewScheme()
+	for _, add := range []func(*runtime.Scheme) error{appsv1.AddToScheme, corev1.AddToScheme} {
+		if err := add(scheme); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, phase := range []string{"ready", "stale", "unavailable", "already enrolled"} {
+		t.Run(phase, func(t *testing.T) {
+			injector := &appsv1.Deployment{
+				ObjectMeta: metav1.ObjectMeta{Name: "linkerd-proxy-injector", Namespace: "os-mesh", Generation: 2},
+				Status:     appsv1.DeploymentStatus{ObservedGeneration: 2, ReadyReplicas: 1, UpdatedReplicas: 1},
+			}
+			vault := &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: "vault-server", Namespace: "os-framework"}}
+			switch phase {
+			case "stale":
+				injector.Status.ObservedGeneration--
+			case "unavailable", "already enrolled":
+				injector.Status.ReadyReplicas = 0
+			}
+			if phase == "already enrolled" {
+				vault.Spec.Template.Annotations = map[string]string{"traffic.olares.io/mesh-ready": "true"}
+			}
+			kube := activationLookupClient{dynamicfake.NewSimpleDynamicClient(scheme, injector, vault)}
+			rendered, err := engine.RenderWithClientProvider(chart, values, kube)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.Contains(rendered["vault/"+file], marker); got != (phase == "ready" || phase == "already enrolled") {
+				t.Fatalf("incorrect rollout marker: %t", got)
+			}
+		})
 	}
 }
 

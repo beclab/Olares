@@ -216,6 +216,74 @@ func TestAutheliaBFLPolicySurvivesSweepAndRevokesDeletedService(t *testing.T) {
 	}
 }
 
+func TestTenantFSNotifyKvrocksReconcilesExactCallers(t *testing.T) {
+	ctx := t.Context()
+	kvrocks := &corev1.Service{
+		ObjectMeta: metav1.ObjectMeta{Name: security.KvrocksBackendService.Name, Namespace: security.KvrocksBackendService.Namespace},
+		Spec: corev1.ServiceSpec{
+			Type: corev1.ServiceTypeClusterIP, ClusterIP: "10.233.1.11",
+			Selector: map[string]string{"app": "kvrocks", "app.kubernetes.io/name": "kvrocks"},
+			Ports:    []corev1.ServicePort{{Port: 6379, TargetPort: intstr.FromInt(6666), Protocol: corev1.ProtocolTCP}},
+		},
+	}
+	newFSNotify := func(namespace string, port int) *corev1.Service {
+		return &corev1.Service{
+			ObjectMeta: metav1.ObjectMeta{Name: "fsnotify-svc", Namespace: namespace},
+			Spec: corev1.ServiceSpec{
+				Type: corev1.ServiceTypeClusterIP, Selector: map[string]string{"app": "jfsnotify-proxy"},
+				Ports: []corev1.ServicePort{{Port: 5079, TargetPort: intstr.FromInt(port), Protocol: corev1.ProtocolTCP}},
+			},
+		}
+	}
+	alice := newFSNotify("user-system-alice", 5079)
+	bob := newFSNotify("user-system-bob", 5080)
+	foreign := newFSNotify("user-space-alice", 5079)
+	r := &NetworkPolicyReconciler{Client: fake.NewClientBuilder().WithScheme(scheme.Scheme).WithObjects(kvrocks, alice, bob, foreign).Build()}
+	requests := trafficGroupNetworkPolicyRequests(ctx, alice)
+	if len(requests) != 1 || requests[0].Name != kvrocks.Namespace || len(trafficGroupNetworkPolicyRequests(ctx, foreign)) != 0 {
+		t.Fatalf("tenant FSNotify Service change must enqueue Kvrocks ingress: %v", requests)
+	}
+	readIngress := func() netv1.NetworkPolicy {
+		t.Helper()
+		if err := r.reconcilePlatformDependencies(ctx, kvrocks.Namespace, true, true); err != nil {
+			t.Fatal(err)
+		}
+		var policy netv1.NetworkPolicy
+		if err := r.Get(ctx, client.ObjectKey{Namespace: kvrocks.Namespace, Name: "olares-platform-tenant-fsnotify-kvrocks-ingress"}, &policy); err != nil {
+			t.Fatal(err)
+		}
+		return policy
+	}
+	ingress := readIngress()
+	if !security.IsTrafficGroupManagedNP(&ingress) || !reflect.DeepEqual(ingress.Spec.PodSelector.MatchLabels, kvrocks.Spec.Selector) || len(ingress.Spec.Ingress) != 1 {
+		t.Fatalf("unexpected tenant FSNotify ingress: %+v", ingress.Spec)
+	}
+	rule := ingress.Spec.Ingress[0]
+	if len(rule.Ports) != 1 || rule.Ports[0].Port.IntValue() != 6666 || *rule.Ports[0].Protocol != corev1.ProtocolTCP || len(rule.From) != 1 ||
+		!reflect.DeepEqual(rule.From[0].NamespaceSelector.MatchLabels, map[string]string{
+			"kubernetes.io/metadata.name": alice.Namespace, security.NamespaceTypeLabel: security.Internal, security.NamespaceOwnerLabel: "alice",
+		}) || !reflect.DeepEqual(rule.From[0].PodSelector.MatchLabels, alice.Spec.Selector) {
+		t.Fatalf("unexpected tenant FSNotify caller or port: %+v", rule)
+	}
+	if err := r.reconcileTrafficGroupDependencies(ctx, alice.Namespace); err != nil {
+		t.Fatal(err)
+	}
+	var egress netv1.NetworkPolicy
+	if err := r.Get(ctx, client.ObjectKey{Namespace: alice.Namespace, Name: "olares-platform-tenant-fsnotify-kvrocks-egress"}, &egress); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(egress.Spec.PodSelector.MatchLabels, alice.Spec.Selector) || len(egress.Spec.Egress) != 2 ||
+		egress.Spec.Egress[0].Ports[0].Port.IntValue() != 6666 || egress.Spec.Egress[1].Ports[0].Port.IntValue() != 6379 {
+		t.Fatalf("unexpected tenant FSNotify egress: %+v", egress.Spec)
+	}
+	if err := r.Delete(ctx, alice); err != nil {
+		t.Fatal(err)
+	}
+	if policy := readIngress(); len(policy.Spec.Ingress) != 0 {
+		t.Fatalf("deleted FSNotify Service left its Kvrocks grant: %v", policy.Spec.Ingress)
+	}
+}
+
 func TestTrafficGroupCleanupPreservesManagedPolicies(t *testing.T) {
 	ctx := context.WithValue(context.Background(), loggerKey, logr.Discard())
 	for _, ns := range []string{"kube-system", "os-framework", "user-system-alice", "user-space-alice"} {

@@ -489,7 +489,10 @@ func (u *upgradeSystemComponents) Execute(runtime connector.Runtime) error {
 		return err
 	}
 
-	return utils.WaitForPreparedAppServiceAPI(ctx, config, tenants)
+	if err := utils.WaitForPreparedAppServiceAPI(ctx, config, tenants); err != nil {
+		return err
+	}
+	return utils.WaitForVaultMesh(context.Background(), config, frameworkChartPath)
 }
 
 type updateOlaresVersion struct {

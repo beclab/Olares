@@ -3,6 +3,19 @@
 
 {{ $vault_rootpath := printf "%s%s" .Values.rootPath "/rootfs/vault" }}
 {{- $namespace := printf "%s" "os-framework" -}}
+{{- $appServiceAPI := default dict .Values.appServiceAPI -}}
+{{- $meshReady := default false $appServiceAPI.strict -}}
+{{- if and .Release.IsUpgrade (not $meshReady) -}}
+{{- with lookup "apps/v1" "Deployment" $namespace "vault-server" -}}
+{{- $meshReady = eq (dig "spec" "template" "metadata" "annotations" "traffic.olares.io/mesh-ready" "" .) "true" -}}
+{{- end -}}
+{{- if not $meshReady -}}
+{{- with lookup "apps/v1" "Deployment" "os-mesh" "linkerd-proxy-injector" -}}
+{{- $replicas := int (dig "spec" "replicas" 1 .) -}}
+{{- $meshReady = and (gt $replicas 0) (ge (int (dig "status" "updatedReplicas" 0 .)) $replicas) (ge (int (dig "status" "readyReplicas" 0 .)) $replicas) (eq (int64 (dig "status" "observedGeneration" 0 .)) (int64 (dig "metadata" "generation" 0 .))) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
 {{- $vault_secret := (lookup "v1" "Secret" $namespace "vault-secrets") -}}
 {{- $pg_password := "" -}}
 {{ if $vault_secret -}}
@@ -86,6 +99,10 @@ spec:
       labels:
         app: vault-server
       annotations:
+        {{- if $meshReady }}
+        # Recreate Pods admitted before the Linkerd injector was ready.
+        traffic.olares.io/mesh-ready: "true"
+        {{- end }}
         linkerd.io/inject: enabled
         config.linkerd.io/proxy-enable-native-sidecar: "true"
     spec:

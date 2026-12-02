@@ -152,6 +152,29 @@ func TestPlatformTrafficUsesPairedServiceAndTargetPorts(t *testing.T) {
 	if !IsTrafficGroupManagedNP(&out) || !IsTrafficGroupManagedNP(&in) {
 		t.Fatal("legacy sweep would prune platform policies")
 	}
+	fsnotifyCallers := map[string]string{
+		"fsnotify-kvrocks":        "jfsnotify-proxy",
+		"fsnotify-daemon-kvrocks": "jfsnotify-daemon",
+	}
+	for flow, app := range fsnotifyCallers {
+		caller := map[string]string{"app": app}
+		out := lookup(key.Namespace, "olares-platform-"+flow+"-egress")
+		in := lookup(key.Namespace, "olares-platform-"+flow+"-ingress")
+		RestrictPlatformHTTPIngress(&in)
+		wantEgress := []netv1.NetworkPolicyEgressRule{
+			{To: []netv1.NetworkPolicyPeer{platformPeer(key.Namespace, svc.Spec.Selector)}, Ports: []netv1.NetworkPolicyPort{tcpPort(6666)}},
+			{To: []netv1.NetworkPolicyPeer{{IPBlock: &netv1.IPBlock{CIDR: "10.96.0.23/32"}}}, Ports: []netv1.NetworkPolicyPort{tcpPort(6379)}},
+		}
+		wantIngress := []netv1.NetworkPolicyIngressRule{{
+			From:  []netv1.NetworkPolicyPeer{platformPeer(key.Namespace, caller)},
+			Ports: []netv1.NetworkPolicyPort{tcpPort(6666)},
+		}}
+		if !IsTrafficGroupManagedNP(&out) || !IsTrafficGroupManagedNP(&in) ||
+			!reflect.DeepEqual(out.Spec.PodSelector, metav1.LabelSelector{MatchLabels: caller}) || !reflect.DeepEqual(out.Spec.Egress, wantEgress) ||
+			!reflect.DeepEqual(in.Spec.PodSelector, metav1.LabelSelector{MatchLabels: svc.Spec.Selector}) || !reflect.DeepEqual(in.Spec.Ingress, wantIngress) {
+			t.Fatalf("%s Redis policy is not restricted to the verified Kvrocks mapping: egress=%+v ingress=%+v", app, out.Spec, in.Spec)
+		}
+	}
 	if got := PlatformTrafficNamespaces(key); !reflect.DeepEqual(got, []string{"os-protected", "os-platform", "os-framework"}) {
 		t.Fatalf("service changes enqueue %v", got)
 	}
@@ -165,6 +188,73 @@ func TestPlatformTrafficUsesPairedServiceAndTargetPorts(t *testing.T) {
 		services[key] = changed
 		if len(lookup("os-protected", out.Name).Spec.Egress) != 0 || len(lookup("os-platform", in.Name).Spec.Ingress) != 0 {
 			t.Fatal("missing or changed Service generated a grant")
+		}
+		for flow := range fsnotifyCallers {
+			if len(lookup(key.Namespace, "olares-platform-"+flow+"-egress").Spec.Egress) != 0 ||
+				len(lookup(key.Namespace, "olares-platform-"+flow+"-ingress").Spec.Ingress) != 0 {
+				t.Fatalf("missing or changed Service generated a grant for %s", flow)
+			}
+		}
+	}
+}
+
+func TestFilesFSNotifyUsesOnlyVerifiedNativeTCP(t *testing.T) {
+	const sourceNS, targetNS = "os-framework", "os-platform"
+	key := types.NamespacedName{Namespace: targetNS, Name: "fsnotify-svc"}
+	source := map[string]string{"app": "files", "traffic.olares.io/platform-mesh": "true", platformMeshControlPlaneLabel: MeshControlPlaneNamespace}
+	target := map[string]string{"app": "jfsnotify-proxy"}
+	service := &corev1.Service{
+		ObjectMeta: metav1.ObjectMeta{Namespace: key.Namespace, Name: key.Name},
+		Spec: corev1.ServiceSpec{Type: corev1.ServiceTypeClusterIP, ClusterIP: "10.233.1.13", Selector: target,
+			Ports: []corev1.ServicePort{{Port: 5079, Protocol: corev1.ProtocolTCP, TargetPort: intstr.FromInt(5079)}}},
+	}
+	active := []corev1.Pod{{ObjectMeta: metav1.ObjectMeta{Namespace: sourceNS, Labels: source}}}
+	if !slices.Contains(PlatformTrafficServices(sourceNS), key) || !slices.Contains(PlatformTrafficServices(targetNS), key) ||
+		!reflect.DeepEqual(PlatformTrafficNamespaces(key), []string{sourceNS, targetNS}) ||
+		slices.Contains(ActivePlatformTrafficServices(sourceNS, active), key) {
+		t.Fatal("FSNotify Service drift must refresh both sides without gating non-JuiceFS installations")
+	}
+	find := func(namespace, name string, svc *corev1.Service) netv1.NetworkPolicy {
+		t.Helper()
+		for _, policy := range BuildPlatformTrafficPolicies(namespace, map[types.NamespacedName]*corev1.Service{key: svc}) {
+			if policy.Name == name {
+				return policy
+			}
+		}
+		t.Fatalf("missing policy %s/%s", namespace, name)
+		return netv1.NetworkPolicy{}
+	}
+	ingress := find(targetNS, "olares-platform-files-fsnotify-ingress", service)
+	RestrictPlatformHTTPIngress(&ingress)
+	egress := find(sourceNS, "olares-platform-files-fsnotify-egress", service)
+	if !IsTrafficGroupManagedNP(&ingress) || !IsTrafficGroupManagedNP(&egress) {
+		t.Fatal("Files notification rules must survive the legacy sweep")
+	}
+	destination := metav1.LabelSelector{MatchLabels: target, MatchExpressions: []metav1.LabelSelectorRequirement{
+		{Key: platformMeshControlPlaneLabel, Operator: metav1.LabelSelectorOpDoesNotExist},
+	}}
+	to := platformPeer(targetNS, target)
+	to.PodSelector = &destination
+	if !reflect.DeepEqual(ingress.Spec.PodSelector, destination) || !reflect.DeepEqual(ingress.Spec.Ingress, []netv1.NetworkPolicyIngressRule{{
+		From: []netv1.NetworkPolicyPeer{platformPeer(sourceNS, source)}, Ports: []netv1.NetworkPolicyPort{tcpPort(5079)},
+	}}) || !reflect.DeepEqual(egress.Spec.PodSelector.MatchLabels, source) || !reflect.DeepEqual(egress.Spec.Egress, []netv1.NetworkPolicyEgressRule{{
+		To: []netv1.NetworkPolicyPeer{to}, Ports: []netv1.NetworkPolicyPort{tcpPort(5079)},
+	}}) {
+		t.Fatalf("Files notification rule grants another path: ingress=%+v egress=%+v", ingress.Spec, egress.Spec)
+	}
+	for name, mutate := range map[string]func(*corev1.Service){
+		"headless": func(s *corev1.Service) { s.Spec.ClusterIP = corev1.ClusterIPNone },
+		"foreign":  func(s *corev1.Service) { s.Spec.Selector["app"] = "other" },
+		"port":     func(s *corev1.Service) { s.Spec.Ports[0].TargetPort = intstr.FromInt(5080) },
+		"protocol": func(s *corev1.Service) {
+			http := "http"
+			s.Spec.Ports[0].AppProtocol = &http
+		},
+	} {
+		changed := service.DeepCopy()
+		mutate(changed)
+		if len(find(targetNS, ingress.Name, changed).Spec.Ingress) != 0 || len(find(sourceNS, egress.Name, changed).Spec.Egress) != 0 {
+			t.Errorf("%s Service drift retained a Files notification grant", name)
 		}
 	}
 }

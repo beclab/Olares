@@ -82,9 +82,13 @@ func taprMeshRolloutReady(ctx context.Context, client kubernetes.Interface) (boo
 }
 
 func readyTAPRProxy(pod corev1.Pod) bool {
+	return pod.Labels["traffic.olares.io/tapr-http-mesh"] == "required" &&
+		pod.Annotations["config.linkerd.io/default-inbound-policy"] == "deny" && readyNativeLinkerdProxy(pod)
+}
+
+func readyNativeLinkerdProxy(pod corev1.Pod) bool {
 	return pod.DeletionTimestamp == nil && !pod.Spec.HostNetwork &&
-		pod.Labels["traffic.olares.io/tapr-http-mesh"] == "required" && pod.Labels["linkerd.io/control-plane-ns"] == "os-mesh" &&
-		pod.Annotations["config.linkerd.io/default-inbound-policy"] == "deny" &&
+		pod.Labels["linkerd.io/control-plane-ns"] == "os-mesh" &&
 		slices.ContainsFunc(pod.Spec.InitContainers, func(container corev1.Container) bool {
 			return container.Name == "linkerd-init"
 		}) &&
