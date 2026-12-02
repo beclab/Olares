@@ -129,6 +129,7 @@ func TestPlatformPolicyInstallManifests(t *testing.T) {
 		"../../../build/base-package/wizard/config/network-bootstrap/templates/linkerd-identity.yaml",
 		"../../../build/base-package/wizard/config/network-bootstrap/templates/linkerd-discovery.yaml",
 		"../../../build/base-package/wizard/config/network-bootstrap/templates/gateway-callers.yaml",
+		"../../../build/base-package/wizard/config/network-bootstrap/templates/gateway-egress.yaml",
 		"../../app-gateway/.olares/config/cluster/deploy/app-gateway-jwks-egress.yaml",
 	}
 	installed := map[client.ObjectKey]netv1.NetworkPolicy{}
@@ -166,5 +167,13 @@ func TestPlatformPolicyInstallManifests(t *testing.T) {
 		if !apiequality.Semantic.DeepEqual(installed[client.ObjectKeyFromObject(desired)].Spec, desired.Spec) {
 			t.Fatalf("bootstrap and controller mesh policies disagree in %s", desired.Namespace)
 		}
+	}
+	bootstrap := installed[client.ObjectKey{Namespace: "os-gateway", Name: "olares-platform-gateway-bootstrap-egress"}]
+	if !apiequality.Semantic.DeepEqual(bootstrap.Spec, netv1.NetworkPolicySpec{
+		PodSelector: security.NewAppGatewayMeshNPOsGateway().Spec.PodSelector,
+		PolicyTypes: []netv1.PolicyType{netv1.PolicyTypeEgress},
+		Egress:      security.GatewayBootstrapEgressRules(nil, nil),
+	}) {
+		t.Fatalf("Gateway cold-start egress is missing or differs from the route controller: %+v", bootstrap.Spec)
 	}
 }

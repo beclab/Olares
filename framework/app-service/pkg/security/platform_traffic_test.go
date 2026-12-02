@@ -135,7 +135,7 @@ func TestPlatformTrafficUsesPairedServiceAndTargetPorts(t *testing.T) {
 		t.Fatalf("missing %s/%s", namespace, name)
 		return netv1.NetworkPolicy{}
 	}
-	out := lookup("os-framework", "olares-platform-infisical-kvrocks-egress")
+	out := lookup("os-protected", "olares-platform-infisical-kvrocks-egress")
 	in := lookup("os-platform", "olares-platform-infisical-kvrocks-ingress")
 	if len(out.Spec.Egress) != 2 || !reflect.DeepEqual(out.Spec.PodSelector.MatchLabels, map[string]string{"app": "infisical"}) ||
 		!reflect.DeepEqual(out.Spec.Egress[0].To, []netv1.NetworkPolicyPeer{platformPeer("os-platform", svc.Spec.Selector)}) ||
@@ -145,14 +145,14 @@ func TestPlatformTrafficUsesPairedServiceAndTargetPorts(t *testing.T) {
 		t.Fatalf("unexpected Redis egress: %+v", out.Spec)
 	}
 	if len(in.Spec.Ingress) != 1 || !reflect.DeepEqual(in.Spec.PodSelector.MatchLabels, svc.Spec.Selector) ||
-		!reflect.DeepEqual(in.Spec.Ingress[0].From, []netv1.NetworkPolicyPeer{platformPeer("os-framework", map[string]string{"app": "infisical"})}) ||
+		!reflect.DeepEqual(in.Spec.Ingress[0].From, []netv1.NetworkPolicyPeer{platformPeer("os-protected", map[string]string{"app": "infisical"})}) ||
 		!reflect.DeepEqual(in.Spec.Ingress[0].Ports, []netv1.NetworkPolicyPort{tcpPort(6666)}) {
 		t.Fatalf("unexpected Redis ingress: %+v", in.Spec)
 	}
 	if !IsTrafficGroupManagedNP(&out) || !IsTrafficGroupManagedNP(&in) {
 		t.Fatal("legacy sweep would prune platform policies")
 	}
-	if got := PlatformTrafficNamespaces(key); !reflect.DeepEqual(got, []string{"os-framework", "os-platform"}) {
+	if got := PlatformTrafficNamespaces(key); !reflect.DeepEqual(got, []string{"os-protected", "os-platform", "os-framework"}) {
 		t.Fatalf("service changes enqueue %v", got)
 	}
 	wrongPort := svc.DeepCopy()
@@ -163,9 +163,53 @@ func TestPlatformTrafficUsesPairedServiceAndTargetPorts(t *testing.T) {
 	external.Spec.Type = corev1.ServiceTypeExternalName
 	for _, changed := range []*corev1.Service{nil, wrongPort, wrongSelector, external} {
 		services[key] = changed
-		if len(lookup("os-framework", out.Name).Spec.Egress) != 0 || len(lookup("os-platform", in.Name).Spec.Ingress) != 0 {
+		if len(lookup("os-protected", out.Name).Spec.Egress) != 0 || len(lookup("os-platform", in.Name).Spec.Ingress) != 0 {
 			t.Fatal("missing or changed Service generated a grant")
 		}
+	}
+}
+
+func TestSystemServerBFLAllowsOnlySameTenantMeshEndpoints(t *testing.T) {
+	const space, system = "user-space-alice", "user-system-alice"
+	key := types.NamespacedName{Namespace: space, Name: "bfl"}
+	service := &corev1.Service{
+		ObjectMeta: metav1.ObjectMeta{Namespace: space, Name: key.Name},
+		Spec: corev1.ServiceSpec{
+			Type: corev1.ServiceTypeClusterIP, ClusterIP: "10.96.0.23",
+			Selector: map[string]string{"tier": "bfl"},
+			Ports:    []corev1.ServicePort{{Port: 80, Protocol: corev1.ProtocolTCP, TargetPort: intstr.FromInt(8080)}},
+		},
+	}
+	caller := map[string]string{"app": "systemserver", platformMeshControlPlaneLabel: "os-mesh"}
+	target := map[string]string{"tier": "bfl", platformMeshControlPlaneLabel: "os-mesh", "traffic.olares.io/bfl-api-mtls": "required"}
+	ports := []netv1.NetworkPolicyPort{tcpPort(4143)}
+	services := map[types.NamespacedName]*corev1.Service{key: service}
+	for _, namespace := range []string{space, system} {
+		var found bool
+		for _, policy := range BuildPlatformTrafficPolicies(namespace, services) {
+			switch policy.Name {
+			case "olares-platform-systemserver-bfl-apps-ingress":
+				RestrictPlatformHTTPIngress(&policy)
+				want := []netv1.NetworkPolicyIngressRule{{From: []netv1.NetworkPolicyPeer{platformPeer(system, caller)}, Ports: ports}}
+				if !reflect.DeepEqual(policy.Spec.PodSelector.MatchLabels, target) || !reflect.DeepEqual(policy.Spec.Ingress, want) {
+					t.Fatalf("unexpected BFL ingress: %+v", policy.Spec)
+				}
+				found = true
+			case "olares-platform-systemserver-bfl-apps-egress":
+				want := []netv1.NetworkPolicyEgressRule{{To: []netv1.NetworkPolicyPeer{platformPeer(space, target)}, Ports: ports}}
+				if !reflect.DeepEqual(policy.Spec.PodSelector.MatchLabels, caller) || !reflect.DeepEqual(policy.Spec.Egress, want) {
+					t.Fatalf("unexpected BFL egress: %+v", policy.Spec)
+				}
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("no same-tenant BFL policy for %s", namespace)
+		}
+	}
+	service.Spec.Ports[0].TargetPort = intstr.FromInt(8081)
+	if got := SystemServerProviderEgressRules("alice", nil, service, nil); len(got) != 0 {
+		t.Fatalf("changed BFL Service retained its egress grant: %+v", got)
 	}
 }
 
@@ -886,6 +930,57 @@ func TestPasswordResetTransportDoesNotDependOnAppService(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestNotificationsDirectoryBootstrapIsScoped(t *testing.T) {
+	destination := map[string]string{"app": "ks-apiserver", "tier": "backend"}
+	key := types.NamespacedName{Namespace: "kubesphere-system", Name: "ks-apiserver"}
+	service := &corev1.Service{
+		ObjectMeta: metav1.ObjectMeta{Namespace: key.Namespace, Name: key.Name},
+		Spec: corev1.ServiceSpec{
+			Type:      corev1.ServiceTypeClusterIP,
+			ClusterIP: "10.96.0.24",
+			Selector:  destination,
+			Ports: []corev1.ServicePort{{
+				Port: 80, Protocol: corev1.ProtocolTCP, TargetPort: intstr.FromInt(9090),
+			}},
+		},
+	}
+	services := map[types.NamespacedName]*corev1.Service{key: service}
+	find := func(namespace, direction string) netv1.NetworkPolicy {
+		t.Helper()
+		for _, policy := range BuildPlatformTrafficPolicies(namespace, services) {
+			if policy.Name == "olares-platform-notifications-directory-"+direction {
+				return policy
+			}
+		}
+		t.Fatalf("missing notifications directory %s policy in %s", direction, namespace)
+		return netv1.NetworkPolicy{}
+	}
+	caller := map[string]string{"app": "notifications-server"}
+	ingress := find(key.Namespace, "ingress")
+	RestrictPlatformHTTPIngress(&ingress)
+	if !reflect.DeepEqual(ingress.Spec.PodSelector.MatchLabels, destination) ||
+		!reflect.DeepEqual(ingress.Spec.Ingress, []netv1.NetworkPolicyIngressRule{{
+			From:  []netv1.NetworkPolicyPeer{platformPeer("os-framework", caller)},
+			Ports: []netv1.NetworkPolicyPort{tcpPort(9090)},
+		}}) {
+		t.Fatalf("unexpected directory bootstrap ingress: %+v", ingress.Spec)
+	}
+	egress := find("os-framework", "egress")
+	if !reflect.DeepEqual(egress.Spec.PodSelector.MatchLabels, caller) ||
+		!reflect.DeepEqual(egress.Spec.Egress, []netv1.NetworkPolicyEgressRule{
+			{To: []netv1.NetworkPolicyPeer{platformPeer(key.Namespace, destination)}, Ports: []netv1.NetworkPolicyPort{tcpPort(9090)}},
+			{To: []netv1.NetworkPolicyPeer{{IPBlock: &netv1.IPBlock{CIDR: "10.96.0.24/32"}}}, Ports: []netv1.NetworkPolicyPort{tcpPort(80)}},
+		}) {
+		t.Fatalf("unexpected directory bootstrap egress: %+v", egress.Spec)
+	}
+	service.Spec.Ports[0].TargetPort = intstr.FromInt(9091)
+	ingress = find(key.Namespace, "ingress")
+	RestrictPlatformHTTPIngress(&ingress)
+	if len(ingress.Spec.Ingress) != 0 || len(find("os-framework", "egress").Spec.Egress) != 0 {
+		t.Fatal("directory bootstrap allowed an unexpected service target port")
 	}
 }
 

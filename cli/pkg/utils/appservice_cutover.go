@@ -72,7 +72,8 @@ func finishAppServiceAPI(ctx context.Context, cfg *action.Configuration, client 
 func activatePreparedFramework(ctx context.Context, cfg *action.Configuration, prepared *release.Release, renderer postrender.PostRenderer, verify func() error) error {
 	upgrade := action.NewUpgrade(cfg)
 	upgrade.Namespace = frameworkRelease
-	upgrade.Wait = true
+	// Other framework workloads can be waiting for components installed later.
+	// After applying the chart, verify only the strict app-service rollout below.
 	upgrade.ReuseValues = true
 	upgrade.Timeout = 5 * time.Minute
 	upgrade.MaxHistory = 10

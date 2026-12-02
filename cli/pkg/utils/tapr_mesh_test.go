@@ -1,8 +1,11 @@
 package utils
 
 import (
+	"errors"
+	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -10,13 +13,16 @@ import (
 	"helm.sh/helm/v3/pkg/chartutil"
 	"helm.sh/helm/v3/pkg/engine"
 	corev1 "k8s.io/api/core/v1"
+	netv1 "k8s.io/api/networking/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/intstr"
+	"k8s.io/apimachinery/pkg/util/yaml"
 	"k8s.io/utils/ptr"
 )
 
 func TestTAPRChartStagesLinkerdPoliciesBeforeStartingTheOperator(t *testing.T) {
 	c := &chart.Chart{Metadata: &chart.Metadata{Name: "tapr", Version: "0.1.0", APIVersion: chart.APIVersionV2}}
-	for _, file := range []string{"middleware_deploy.yaml", "middleware_http_mesh.yaml"} {
+	for _, file := range []string{"middleware_deploy.yaml", "middleware_http_mesh.yaml", "middleware_native_ingress.yaml"} {
 		data, err := os.ReadFile(filepath.Join("..", "..", "..", "platform", "tapr", ".olares", "config", "cluster", "deploy", file))
 		if err != nil {
 			t.Fatal(err)
@@ -43,6 +49,7 @@ func TestTAPRChartStagesLinkerdPoliciesBeforeStartingTheOperator(t *testing.T) {
 			}
 			deploy := rendered["tapr/templates/middleware_deploy.yaml"]
 			policy := rendered["tapr/templates/middleware_http_mesh.yaml"]
+			assertTAPRBackendIngress(t, rendered["tapr/templates/middleware_native_ingress.yaml"])
 			if !strings.Contains(deploy, "replicas: "+phase.replicas) ||
 				strings.Contains(deploy, "traffic.olares.io/mtls-mode: Required") != (phase.value != "") {
 				t.Fatal("wrong deployment mode")
@@ -67,6 +74,77 @@ func TestTAPRChartStagesLinkerdPoliciesBeforeStartingTheOperator(t *testing.T) {
 				t.Fatal("TAPR NetworkPolicy must admit only the inbound proxy port")
 			}
 		})
+	}
+}
+
+func assertTAPRBackendIngress(t *testing.T, manifest string) {
+	t.Helper()
+	sameNamespace := func(app string) netv1.NetworkPolicyPeer {
+		return netv1.NetworkPolicyPeer{PodSelector: &metav1.LabelSelector{MatchLabels: map[string]string{"app": app}}}
+	}
+	fromNamespace := func(namespace string, selector metav1.LabelSelector) netv1.NetworkPolicyPeer {
+		return netv1.NetworkPolicyPeer{
+			NamespaceSelector: &metav1.LabelSelector{MatchLabels: map[string]string{"kubernetes.io/metadata.name": namespace}},
+			PodSelector:       &selector,
+		}
+	}
+	tapr := sameNamespace("tapr-middleware")
+	citus := map[string]string{"app": "citus", "app.kubernetes.io/name": "citus"}
+	coordinator := map[string]string{"app": "citus", "app.kubernetes.io/name": "citus", "statefulset.kubernetes.io/pod-name": "citus-0"}
+	kvrocks := map[string]string{"app": "kvrocks", "app.kubernetes.io/name": "kvrocks"}
+	nats := map[string]string{"app.kubernetes.io/name": "nats", "app.kubernetes.io/component": "nats", "app.kubernetes.io/instance": "nats"}
+	builtins := fromNamespace("os-framework", metav1.LabelSelector{MatchExpressions: []metav1.LabelSelectorRequirement{{
+		Key: "app", Operator: metav1.LabelSelectorOpIn,
+		Values: []string{"appstore", "download", "files", "notifications-server", "search3", "search3monitor"},
+	}}})
+	seafile := fromNamespace("os-framework", metav1.LabelSelector{MatchLabels: map[string]string{"tier": "seafile"}})
+	infisical := fromNamespace("os-protected", metav1.LabelSelector{MatchLabels: map[string]string{"app": "infisical"}})
+	systemServer := netv1.NetworkPolicyPeer{
+		NamespaceSelector: &metav1.LabelSelector{MatchLabels: map[string]string{"bytetrade.io/ns-type": "user-internal"}},
+		PodSelector: &metav1.LabelSelector{MatchLabels: map[string]string{
+			"app": "systemserver", "linkerd.io/control-plane-ns": "os-mesh",
+		}},
+	}
+	want := map[string]struct {
+		labels  map[string]string
+		callers []netv1.NetworkPolicyPeer
+		port    int
+	}{
+		"olares-platform-tapr-citus-ingress":         {citus, []netv1.NetworkPolicyPeer{tapr}, 5432},
+		"olares-platform-tapr-kvrocks-ingress":       {kvrocks, []netv1.NetworkPolicyPeer{tapr}, 6666},
+		"olares-platform-tapr-nats-ingress":          {nats, []netv1.NetworkPolicyPeer{tapr}, 4222},
+		"olares-platform-builtin-citus-ingress":      {citus, []netv1.NetworkPolicyPeer{builtins, seafile, infisical}, 5432},
+		"olares-platform-builtin-nats-ingress":       {nats, []netv1.NetworkPolicyPeer{builtins, seafile, systemServer}, 4222},
+		"olares-platform-builtin-kvrocks-ingress":    {kvrocks, []netv1.NetworkPolicyPeer{infisical, systemServer}, 6666},
+		"olares-platform-systemserver-citus-ingress": {coordinator, []netv1.NetworkPolicyPeer{systemServer}, 5432},
+		"olares-platform-argo-citus-ingress": {
+			coordinator, []netv1.NetworkPolicyPeer{sameNamespace("argo-server"), sameNamespace("workflow-controller")}, 5432,
+		},
+	}
+	decoder := yaml.NewYAMLOrJSONDecoder(strings.NewReader(manifest), 4096)
+	for {
+		var policy netv1.NetworkPolicy
+		if err := decoder.Decode(&policy); errors.Is(err, io.EOF) {
+			break
+		} else if err != nil {
+			t.Fatal(err)
+		}
+		expected, exists := want[policy.Name]
+		if policy.Kind != "NetworkPolicy" || !exists {
+			t.Fatalf("unexpected resource in native dependencies: %s/%s", policy.Kind, policy.Name)
+		}
+		ports := []netv1.NetworkPolicyPort{{Protocol: ptr.To(corev1.ProtocolTCP), Port: ptr.To(intstr.FromInt(expected.port))}}
+		if policy.Namespace != "os-platform" || !reflect.DeepEqual(policy.Spec, netv1.NetworkPolicySpec{
+			PodSelector: metav1.LabelSelector{MatchLabels: expected.labels},
+			PolicyTypes: []netv1.PolicyType{netv1.PolicyTypeIngress},
+			Ingress:     []netv1.NetworkPolicyIngressRule{{From: expected.callers, Ports: ports}},
+		}) {
+			t.Fatalf("%s has incorrect backend access: %+v", policy.Name, policy.Spec)
+		}
+		delete(want, policy.Name)
+	}
+	if len(want) != 0 {
+		t.Fatalf("missing backend rules: %v", want)
 	}
 }
 

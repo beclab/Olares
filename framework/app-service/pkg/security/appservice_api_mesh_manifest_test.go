@@ -1,6 +1,7 @@
 package security
 
 import (
+	"encoding/json"
 	"io"
 	"os"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 	"helm.sh/helm/v3/pkg/chart"
 	"helm.sh/helm/v3/pkg/chartutil"
 	"helm.sh/helm/v3/pkg/engine"
+	netv1 "k8s.io/api/networking/v1"
 )
 
 func renderAppServiceMeshManifests(t *testing.T, values map[string]any) (map[string]map[string]any, error) {
@@ -91,6 +93,49 @@ func addL4ReleaseFile(t *testing.T, c *chart.Chart, template string) {
 	c.Files = append(c.Files, &chart.File{Name: "l4-proxy-release.yaml", Data: manifest})
 }
 
+func TestAppServiceAPIIngressScopesTenantSystemServers(t *testing.T) {
+	resources, err := renderAppServiceMeshManifests(t, map[string]any{"appServiceAPI": map[string]any{
+		"strict": true, "tenants": []string{"alice", "bob"},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload, err := json.Marshal(resources["NetworkPolicy/"+SystemServerAppServiceIngressName])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var policy netv1.NetworkPolicy
+	if err := json.Unmarshal(payload, &policy); err != nil {
+		t.Fatal(err)
+	}
+	policy.Annotations = map[string]string{"meta.helm.sh/release-name": "os-framework", "meta.helm.sh/release-namespace": "os-framework"}
+	selector := map[string]string{"app": "systemserver", platformMeshControlPlaneLabel: "os-mesh"}
+	want := []netv1.NetworkPolicyIngressRule{{
+		From:  []netv1.NetworkPolicyPeer{platformPeer("user-system-alice", selector), platformPeer("user-system-bob", selector)},
+		Ports: []netv1.NetworkPolicyPort{tcpPort(4143)},
+	}}
+	if !IsSystemServerAppServiceIngress(&policy) || !reflect.DeepEqual(policy.Spec.Ingress, want) {
+		t.Fatalf("unexpected App Service ingress for tenant system-servers: %+v", policy.Spec)
+	}
+	for name, drift := range map[string]func(*netv1.NetworkPolicy){
+		"source namespace": func(np *netv1.NetworkPolicy) {
+			np.Spec.Ingress[0].From[0].NamespaceSelector.MatchLabels["kubernetes.io/metadata.name"] = "os-framework"
+		},
+		"source pod selector": func(np *netv1.NetworkPolicy) { np.Spec.Ingress[0].From[0].PodSelector = nil },
+		"direct HTTP port": func(np *netv1.NetworkPolicy) {
+			np.Spec.Ingress[0].Ports = append(np.Spec.Ingress[0].Ports, tcpPort(6755))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			changed := policy.DeepCopy()
+			drift(changed)
+			if IsSystemServerAppServiceIngress(changed) {
+				t.Fatal("controller accepted a changed tenant ingress grant")
+			}
+		})
+	}
+}
+
 func TestAppServiceAPIMeshRolloutAndPortBoundaries(t *testing.T) {
 	meshValues := func(strict bool) map[string]any {
 		return map[string]any{"appServiceAPI": map[string]any{
@@ -145,6 +190,33 @@ func TestAppServiceAPIMeshRolloutAndPortBoundaries(t *testing.T) {
 		withoutMarketStrict["AuthorizationPolicy/market-cluster-apps"] != nil ||
 		withoutMarketStrict["AuthorizationPolicy/market-status-user"] == nil {
 		t.Fatal("Market without strict ingress may use the existing status aggregation routes only")
+	}
+	marketPod := podMetadata(withoutMarketStrict, market)
+	if a := marketPod["annotations"].(map[string]any); a["linkerd.io/inject"] != "enabled" ||
+		a["config.linkerd.io/proxy-enable-native-sidecar"] != "true" || a["traffic.olares.io/app-service-api-client"] != "required" {
+		t.Fatal("the strict app-service API must enroll the Market caller without a separate value")
+	}
+	marketSpec := withoutMarketStrict[market]["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)
+	init := marketSpec["initContainers"].([]any)
+	if len(init) != 1 || !strings.Contains(init[0].(map[string]any)["command"].([]any)[2].(string), "/app-service/v1/terminus/version") {
+		t.Fatal("Market must verify the authorized version endpoint through its proxy")
+	}
+	bootstrap := withoutMarketStrict["NetworkPolicy/"+MarketAppServiceIngressName]
+	policyJSON, err := json.Marshal(bootstrap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var policy netv1.NetworkPolicy
+	if err := json.Unmarshal(policyJSON, &policy); err != nil {
+		t.Fatal(err)
+	}
+	policy.Annotations = map[string]string{"meta.helm.sh/release-name": "os-framework", "meta.helm.sh/release-namespace": "os-framework"}
+	if !IsMarketAppServiceIngress(&policy) {
+		t.Fatal("rendered Market bootstrap differs from the controller contract")
+	}
+	policy.Spec.Ingress[0].From = nil
+	if IsMarketAppServiceIngress(&policy) {
+		t.Fatal("controller accepted a Market bootstrap with unrestricted callers")
 	}
 	for _, name := range []string{"settings-user-create-alice", "settings-user-create-status-alice", "settings-user-delete-alice"} {
 		if withoutMarketStrict["HTTPRoute/"+name] != nil {

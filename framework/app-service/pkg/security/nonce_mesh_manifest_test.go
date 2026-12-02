@@ -38,7 +38,7 @@ func renderNonceReleaseManifests(t *testing.T, release chartutil.ReleaseOptions,
 		}
 		c.Templates = append(c.Templates, &chart.File{Name: "templates/" + filepath.Base(path), Data: data})
 	}
-	values, err := chartutil.ToRenderValues(c, map[string]any{"rootPath": "/olares", "autheliaBackendImage": "beclab/auth:0.2.63-1.12.8-50b54e7c", "bfl": map[string]any{"username": tenant}}, release, nil)
+	values, err := chartutil.ToRenderValues(c, map[string]any{"rootPath": "/olares", "bfl": map[string]any{"username": tenant}}, release, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -125,6 +125,23 @@ func TestNonceMeshIdentityAndTenantBinding(t *testing.T) {
 			if server["accessPolicy"] != "deny" || server["port"] != 80 || server["proxyProtocol"] != "HTTP/1" {
 				t.Fatal("nonce port does not fail closed")
 			}
+			policy := docs["NetworkPolicy/olares-systemserver-bootstrap-mesh-ingress"]["spec"].(map[string]any)
+			peer := func(namespace, app string) map[string]any {
+				return map[string]any{
+					"namespaceSelector": map[string]any{"matchLabels": map[string]any{"kubernetes.io/metadata.name": namespace}},
+					"podSelector":       map[string]any{"matchLabels": map[string]any{"app": app, "linkerd.io/control-plane-ns": "os-mesh"}},
+				}
+			}
+			if !reflect.DeepEqual(policy, map[string]any{
+				"podSelector": map[string]any{"matchLabels": map[string]any{"app": "systemserver", "linkerd.io/control-plane-ns": "os-mesh"}},
+				"policyTypes": []any{"Ingress"},
+				"ingress": []any{map[string]any{
+					"from":  []any{peer("os-framework", "authelia-backend"), peer("user-space-"+tenant, "olares-app")},
+					"ports": []any{map[string]any{"port": 4143, "protocol": "TCP"}},
+				}},
+			}) {
+				t.Fatal("bootstrap transport must admit only the meshed callers for this tenant")
+			}
 			if !reflect.DeepEqual(server["podSelector"], map[string]any{"matchLabels": map[string]any{"app": "systemserver"}}) {
 				t.Fatal("wrong protected workload")
 			}
@@ -146,8 +163,8 @@ func TestNonceMeshIdentityAndTenantBinding(t *testing.T) {
 				t.Fatal("nonce variants may fall through to generic route")
 			}
 			identity := docs["MeshTLSAuthentication/systemserver-nonce"]["spec"].(map[string]any)
-			if !reflect.DeepEqual(identity, map[string]any{"identityRefs": []any{map[string]any{"kind": "ServiceAccount", "name": "authelia-backend", "namespace": "os-framework"}}}) {
-				t.Fatal("shared or cross-tenant identity can obtain nonce")
+			if !reflect.DeepEqual(identity, map[string]any{"identityRefs": []any{map[string]any{"kind": "ServiceAccount", "name": "os-internal", "namespace": "os-framework"}}}) {
+				t.Fatal("nonce authorization must match the installed Authelia account")
 			}
 			if docs["ClusterRoleBinding/systemserver-nonce-reviewer-"+tenant] != nil {
 				t.Fatal("obsolete TokenReview permission retained")
@@ -201,7 +218,7 @@ func TestTenantNATSMeshKeepsServerFirstTrafficIntercepted(t *testing.T) {
 	}
 }
 
-func TestAutheliaUsesDedicatedMeshIdentity(t *testing.T) {
+func TestAutheliaColdStartUsesCompatibleLLDAPIdentity(t *testing.T) {
 	docs := renderNonceManifests(t, "os-framework", "alice",
 		"../../../authelia/.olares/config/cluster/deploy/auth_backend_identity.yaml",
 		"../../../authelia/.olares/config/cluster/deploy/auth_backend_deploy.yaml")
@@ -217,8 +234,8 @@ func TestAutheliaUsesDedicatedMeshIdentity(t *testing.T) {
 		}
 	}
 
-	if spec["serviceAccountName"] != "authelia-backend" || spec["serviceAccount"] != "authelia-backend" {
-		t.Fatal("Authelia retains shared administrator identity")
+	if spec["serviceAccountName"] != "os-internal" || spec["serviceAccount"] != "os-internal" {
+		t.Fatal("fresh Authelia must use the identity supported by the bundled LLDAP")
 	}
 	role := docs["ClusterRole/authelia-backend"]
 	want := []any{
@@ -292,6 +309,7 @@ func TestActivationChartsRetainOnlyTheLiveAutheliaCaller(t *testing.T) {
 				}}
 				values, err := chartutil.ToRenderValues(ch, map[string]any{
 					"rootPath": "/olares", "bfl": map[string]any{"username": "alice", "prepareAPIMesh": true},
+					"appServiceAPI": map[string]any{"strict": true},
 				}, chartutil.ReleaseOptions{Name: "activation", Namespace: file.namespace}, nil)
 				if err != nil {
 					t.Fatal(err)
@@ -314,7 +332,8 @@ func TestActivationChartsRetainOnlyTheLiveAutheliaCaller(t *testing.T) {
 						Metadata struct{ Name string }
 						Spec     struct {
 							Template struct {
-								Spec struct {
+								Metadata struct{ Annotations map[string]string }
+								Spec     struct {
 									ServiceAccountName string `yaml:"serviceAccountName"`
 								}
 							}
@@ -328,6 +347,9 @@ func TestActivationChartsRetainOnlyTheLiveAutheliaCaller(t *testing.T) {
 					}
 					if obj.Kind == "Deployment" && obj.Metadata.Name == "authelia-backend" {
 						found = obj.Spec.Template.Spec.ServiceAccountName == account
+						if obj.Spec.Template.Metadata.Annotations["traffic.olares.io/mesh-ready"] != "true" {
+							t.Fatal("Authelia must roll once the Linkerd injector is ready")
+						}
 					}
 					if obj.Kind == "MeshTLSAuthentication" && (obj.Metadata.Name == "systemserver-nonce" || obj.Metadata.Name == "bfl-api-user-info") {
 						var callers []string

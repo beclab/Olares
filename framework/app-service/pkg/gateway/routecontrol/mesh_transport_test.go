@@ -504,25 +504,23 @@ func TestSystemLoginStartsBackendTransportBeforeFrontend(t *testing.T) {
 					},
 				},
 				{
-					To:    []netv1.NetworkPolicyPeer{(meshTransportPeer{"os-protected", map[string]string{"app": "infisical"}}).networkPolicyPeer()},
-					Ports: []netv1.NetworkPolicyPort{meshTransportPort(8080)},
-				},
-				{
-					To:    []netv1.NetworkPolicyPeer{{IPBlock: &netv1.IPBlock{CIDR: "10.96.0.11/32"}}},
-					Ports: []netv1.NetworkPolicyPort{meshTransportPort(8080)},
+					To: []netv1.NetworkPolicyPeer{(meshTransportPeer{"os-protected", map[string]string{
+						"app": "infisical", "linkerd.io/control-plane-ns": "os-mesh",
+					}}).networkPolicyPeer()},
+					Ports: []netv1.NetworkPolicyPort{meshTransportPort(4143)},
 				},
 				{
 					To: []netv1.NetworkPolicyPeer{(meshTransportPeer{"user-space-alice", map[string]string{
 						"tier": "bfl", "linkerd.io/control-plane-ns": "os-mesh", "traffic.olares.io/bfl-api-mtls": "required",
 					}}).networkPolicyPeer()},
-					Ports: []netv1.NetworkPolicyPort{meshTransportPort(8080), meshTransportPort(4143)},
+					Ports: []netv1.NetworkPolicyPort{meshTransportPort(4143)},
 				},
 				{
 					To: []netv1.NetworkPolicyPeer{(meshTransportPeer{"os-framework", map[string]string{
 						"tier": "app-service", "linkerd.io/control-plane-ns": "os-mesh",
 						"traffic.olares.io/app-service-api-mtls": "required",
 					}}).networkPolicyPeer()},
-					Ports: []netv1.NetworkPolicyPort{meshTransportPort(6755), meshTransportPort(4143)},
+					Ports: []netv1.NetworkPolicyPort{meshTransportPort(4143)},
 				},
 				{
 					To: []netv1.NetworkPolicyPeer{(meshTransportPeer{"os-platform", map[string]string{
@@ -703,7 +701,7 @@ func TestSystemLoginStartsBackendTransportBeforeFrontend(t *testing.T) {
 	if err := c.Get(ctx, client.ObjectKeyFromObject(systemEgress), systemEgress); err != nil {
 		t.Fatal(err)
 	}
-	wantRestored := append(slices.Clone(wantEgress[:3]), wantEgress[7:]...)
+	wantRestored := append(slices.Clone(wantEgress[:3]), wantEgress[6:]...)
 	if !reflect.DeepEqual(systemEgress.Spec.Egress, wantRestored) {
 		t.Fatalf("restored native Services did not recover their grants: %+v", systemEgress.Spec.Egress)
 	}

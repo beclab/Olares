@@ -380,7 +380,8 @@ func TestTrafficGroupAPIDestinationsRotateWhileMeshIsUnready(t *testing.T) {
 	check()
 	for _, obj := range []client.Object{service, endpoints} {
 		requests := trafficGroupNetworkPolicyRequests(ctx, obj)
-		if len(requests) != 5 || requests[0].Name != "kube-system" || requests[1].Name != "os-framework" || requests[2].Name != "os-gateway" || requests[3].Name != "os-mesh" || requests[4].Name != "os-platform" {
+		if len(requests) != 6 || requests[0].Name != "kube-system" || requests[1].Name != "os-framework" ||
+			requests[2].Name != "os-gateway" || requests[3].Name != "os-mesh" || requests[4].Name != "os-platform" || requests[5].Name != "os-protected" {
 			t.Fatalf("API source event did not enqueue both policy namespaces: %+v", requests)
 		}
 	}

@@ -1,0 +1,224 @@
+# TAPR provisions database roles and messaging accounts over native protocols.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: olares-platform-tapr-citus-ingress
+  namespace: os-platform
+spec:
+  podSelector:
+    matchLabels:
+      app: citus
+      app.kubernetes.io/name: citus
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: tapr-middleware
+      ports:
+        - port: 5432
+          protocol: TCP
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: olares-platform-builtin-citus-ingress
+  namespace: os-platform
+spec:
+  podSelector:
+    matchLabels:
+      app: citus
+      app.kubernetes.io/name: citus
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: os-framework
+          podSelector:
+            matchExpressions:
+              - key: app
+                operator: In
+                values: [appstore, download, files, notifications-server, search3, search3monitor]
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: os-framework
+          podSelector:
+            matchLabels:
+              tier: seafile
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: os-protected
+          podSelector:
+            matchLabels:
+              app: infisical
+      ports:
+        - port: 5432
+          protocol: TCP
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: olares-platform-builtin-nats-ingress
+  namespace: os-platform
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/component: nats
+      app.kubernetes.io/instance: nats
+      app.kubernetes.io/name: nats
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: os-framework
+          podSelector:
+            matchExpressions:
+              - key: app
+                operator: In
+                values: [appstore, download, files, notifications-server, search3, search3monitor]
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: os-framework
+          podSelector:
+            matchLabels:
+              tier: seafile
+        - namespaceSelector:
+            matchLabels:
+              bytetrade.io/ns-type: user-internal
+          podSelector:
+            matchLabels:
+              app: systemserver
+              linkerd.io/control-plane-ns: os-mesh
+      ports:
+        - port: 4222
+          protocol: TCP
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: olares-platform-systemserver-citus-ingress
+  namespace: os-platform
+spec:
+  podSelector:
+    matchLabels:
+      app: citus
+      app.kubernetes.io/name: citus
+      statefulset.kubernetes.io/pod-name: citus-0
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              bytetrade.io/ns-type: user-internal
+          podSelector:
+            matchLabels:
+              app: systemserver
+              linkerd.io/control-plane-ns: os-mesh
+      ports:
+        - port: 5432
+          protocol: TCP
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: olares-platform-builtin-kvrocks-ingress
+  namespace: os-platform
+spec:
+  podSelector:
+    matchLabels:
+      app: kvrocks
+      app.kubernetes.io/name: kvrocks
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: os-protected
+          podSelector:
+            matchLabels:
+              app: infisical
+        - namespaceSelector:
+            matchLabels:
+              bytetrade.io/ns-type: user-internal
+          podSelector:
+            matchLabels:
+              app: systemserver
+              linkerd.io/control-plane-ns: os-mesh
+      ports:
+        - port: 6666
+          protocol: TCP
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: olares-platform-tapr-kvrocks-ingress
+  namespace: os-platform
+spec:
+  podSelector:
+    matchLabels:
+      app: kvrocks
+      app.kubernetes.io/name: kvrocks
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: tapr-middleware
+      ports:
+        - port: 6666
+          protocol: TCP
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: olares-platform-tapr-nats-ingress
+  namespace: os-platform
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/component: nats
+      app.kubernetes.io/instance: nats
+      app.kubernetes.io/name: nats
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: tapr-middleware
+      ports:
+        - port: 4222
+          protocol: TCP
+---
+# The Argo persistence service uses the Citus coordinator.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: olares-platform-argo-citus-ingress
+  namespace: os-platform
+spec:
+  podSelector:
+    matchLabels:
+      app: citus
+      app.kubernetes.io/name: citus
+      statefulset.kubernetes.io/pod-name: citus-0
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: argo-server
+        - podSelector:
+            matchLabels:
+              app: workflow-controller
+      ports:
+        - port: 5432
+          protocol: TCP

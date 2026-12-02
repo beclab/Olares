@@ -32,9 +32,15 @@ func TestFreshInstallActivatesAppService6755(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	for _, failure := range []string{"none", "traffic", "rollout"} {
-		probeFails := failure == "traffic"
-		client := &failFirstAppServiceRollout{PrintingKubeClient: fake.PrintingKubeClient{Out: io.Discard}, fail: failure == "rollout"}
+	for _, failure := range []string{"none", "app-service rollout", "apply"} {
+		var applyErr, verifyErr error
+		switch failure {
+		case "app-service rollout":
+			verifyErr = errors.New("strict app-service did not become ready")
+		case "apply":
+			applyErr = errors.New("framework update failed")
+		}
+		client := &appServiceCutoverKubeClient{PrintingKubeClient: fake.PrintingKubeClient{Out: io.Discard}, applyErr: applyErr}
 		cfg := &action.Configuration{Capabilities: chartutil.DefaultCapabilities, Releases: storage.Init(driver.NewMemory()), KubeClient: client, Log: t.Logf}
 		c := &chart.Chart{Metadata: &chart.Metadata{Name: frameworkRelease, Version: "1.0.0", APIVersion: "v2"}, Templates: []*chart.File{{Name: "templates/appservice_deploy.yaml", Data: workload}}}
 		values := map[string]any{"rootPath": "/olares"}
@@ -56,36 +62,40 @@ func TestFreshInstallActivatesAppService6755(t *testing.T) {
 				t.Fatal("strict revision lost enrollment or did not render")
 			}
 			called = true
-			if probeFails {
-				return errors.New("probe failed")
-			}
-			return nil
+			return verifyErr
 		})
-		if called == (failure == "rollout") || (err != nil) != (failure != "none") {
-			t.Fatalf("activation: %v", err)
+		wantErr := verifyErr
+		if applyErr != nil {
+			wantErr = applyErr
+		}
+		if called != (applyErr == nil) || !errors.Is(err, wantErr) {
+			t.Fatalf("%s: activation verification called=%t, error=%v", failure, called, err)
 		}
 		end, err := cfg.Releases.Last(frameworkRelease)
 		if err != nil || end.Version != 2 || end.Config["appServiceAPI"].(map[string]any)["strict"] != true || end.Config["marketBackendMTLS"] != nil || end.Config["authBackendHTTPMesh"] != nil {
 			t.Fatal("strict target lost after verification", err)
 		}
-		if (end.Info.Status == release.StatusFailed) != (failure == "rollout") {
+		if (end.Info.Status == release.StatusFailed) != (applyErr != nil) {
 			t.Fatal("unexpected rollout status", end.Info.Status)
 		}
 
 	}
 }
 
-type failFirstAppServiceRollout struct {
+type appServiceCutoverKubeClient struct {
 	fake.PrintingKubeClient
-	fail bool
+	applyErr error
 }
 
-func (c *failFirstAppServiceRollout) Wait(resources kube.ResourceList, timeout time.Duration) error {
-	if c.fail {
-		c.fail = false
-		return errors.New("strict rollout did not become ready")
+func (c *appServiceCutoverKubeClient) Wait(kube.ResourceList, time.Duration) error {
+	return errors.New("an unrelated os-framework workload is not ready")
+}
+
+func (c *appServiceCutoverKubeClient) Update(original, modified kube.ResourceList, force bool) (*kube.Result, error) {
+	if c.applyErr != nil {
+		return &kube.Result{}, c.applyErr
 	}
-	return c.PrintingKubeClient.Wait(resources, timeout)
+	return c.PrintingKubeClient.Update(original, modified, force)
 }
 
 func TestActual6755ChartReadiness(t *testing.T) {
@@ -130,6 +140,10 @@ func TestActual6755ChartReadiness(t *testing.T) {
 	cfg := &action.Configuration{Releases: storage.Init(driver.NewMemory())}
 	if err := cfg.Releases.Create(rev); err != nil {
 		t.Fatal(err)
+	}
+	rolloutErr := errors.New("strict app-service did not become ready")
+	if err := finishAppServiceAPI(t.Context(), cfg, client, func() error { return rolloutErr }); !errors.Is(err, rolloutErr) {
+		t.Fatalf("strict retry accepted an unready app-service: %v", err)
 	}
 	probed := false
 	if err := finishAppServiceAPI(t.Context(), cfg, client, func() error { probed = true; return nil }); err != nil || !probed {

@@ -132,6 +132,14 @@ spec:
       labels:
         app: infisical
         io.bytetrade.app: "true"
+        traffic.olares.io/platform-mesh: "true"
+      annotations:
+        linkerd.io/inject: enabled
+        config.linkerd.io/default-inbound-policy: deny
+        config.linkerd.io/proxy-enable-native-sidecar: "true"
+        {{- if (default dict .Values.appServiceAPI).strict }}
+        traffic.olares.io/mesh-ready: "true"
+        {{- end }}
     spec:
       serviceAccountName: infisical-sa
       priorityClassName: "system-cluster-critical"

@@ -323,7 +323,7 @@ func packageImageChart(t *testing.T, outputDir string, app imageApp) string {
 			t.Fatal(err)
 		}
 	}
-	archive, err := pkgchart.Package(source, outputDir)
+	archive, err := pkgchart.Package(source, outputDir, false)
 	if err != nil {
 		t.Fatal(err)
 	}

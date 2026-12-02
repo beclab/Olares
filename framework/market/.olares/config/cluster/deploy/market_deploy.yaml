@@ -1,4 +1,6 @@
 {{- $marketMesh := default dict .Values.marketBackendMTLS -}}
+{{- $appServiceAPI := default dict .Values.appServiceAPI -}}
+{{- $usesMeshAPI := hasKey .Values "appServiceAPI" -}}
 {{- if and $marketMesh.activate (or (not $marketMesh.prepare) (not .Values.marketLinkerd)) -}}
 {{- fail "Market mTLS activation requires prepared policy and the native Linkerd proxy" -}}
 {{- end -}}
@@ -130,13 +132,16 @@ spec:
         {{- if $marketMesh.activate }}
         traffic.olares.io/market-backend-mtls: required
         {{- end }}
-        {{- if .Values.marketLinkerd }}
+        {{- if or $usesMeshAPI .Values.marketLinkerd }}
         traffic.olares.io/platform-mesh: "true"
         {{- end }}
       annotations:
-        {{- if .Values.marketLinkerd }}
+        {{- if or $usesMeshAPI .Values.marketLinkerd }}
         linkerd.io/inject: enabled
         config.linkerd.io/proxy-enable-native-sidecar: "true"
+        {{- if $appServiceAPI.strict }}
+        traffic.olares.io/app-service-api-client: required
+        {{- end }}
         {{- if $marketMesh.activate }}
         config.linkerd.io/default-inbound-policy: deny
         {{- end }}
@@ -158,6 +163,18 @@ spec:
                   - key: node-role.kubernetes.io/control-plane
                     operator: Exists
       initContainers:
+        {{- if $usesMeshAPI }}
+        - name: check-appservice
+          image: busybox:1.28
+          imagePullPolicy: IfNotPresent
+          command:
+            - /bin/sh
+            - -c
+            - |
+              until wget -q -T 2 -O - http://app-service.os-framework.svc.cluster.local:6755/app-service/v1/terminus/version | grep -Eq '"version"[[:space:]]*:[[:space:]]*"[^"]+"'; do
+                sleep 2
+              done
+        {{- else }}
         - args:
           - -it
           - authelia-backend.os-framework.svc.cluster.local:9091
@@ -170,6 +187,7 @@ spec:
           image: owncloudci/wait-for:latest
           imagePullPolicy: IfNotPresent
           name: check-appservice
+        {{- end }}
       containers:
       - name: appstore-backend
         image: beclab/market-backend:v0.6.141

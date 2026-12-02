@@ -1,5 +1,7 @@
 {{- $authBackendHTTP := default dict .Values.authBackendHTTPMesh -}}
-{{- $caller := "authelia-backend" -}}
+{{- $appServiceAPI := default dict .Values.appServiceAPI -}}
+{{- /* The bundled LLDAP authorizes the existing os-framework identity during cold start. */ -}}
+{{- $caller := "os-internal" -}}
 {{- with lookup "apps/v1" "Deployment" .Release.Namespace "authelia-backend" -}}
 {{- $caller = .spec.template.spec.serviceAccountName -}}
 {{- if not (has $caller (list "authelia-backend" "os-internal")) -}}
@@ -251,6 +253,10 @@ spec:
         traffic.olares.io/auth-backend-http: strict
         {{- end }}
       annotations:
+        {{- if $appServiceAPI.strict }}
+        # Recreate Pods admitted before the installer had a ready Linkerd injector.
+        traffic.olares.io/mesh-ready: "true"
+        {{- end }}
         linkerd.io/inject: enabled
         config.linkerd.io/proxy-enable-native-sidecar: "true"
         config.linkerd.io/default-inbound-policy: {{ ternary "deny" "cluster-authenticated" (default false $authBackendHTTP.enforce) }}
@@ -302,7 +308,7 @@ spec:
           privileged: true
       containers:      
       - name: authelia
-        image: {{ .Values.autheliaBackendImage | default "beclab/auth:0.2.63-1.12.8-50b54e7c" | quote }}
+        image: beclab/auth:0.2.63-1.12.8-50b54e7c
         imagePullPolicy: IfNotPresent
         ports:
         - containerPort: 9091

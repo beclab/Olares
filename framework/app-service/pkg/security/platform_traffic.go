@@ -84,11 +84,13 @@ var platformServiceFlows = []platformServiceFlow{
 	{"lldap-nats", workload("os-platform", "app", "lldap"), types.NamespacedName{Namespace: "os-platform", Name: "nats"}, natsPods, 4222, 4222, "nats"},
 	{"lldap-citus", workload("os-platform", "app", "lldap"), types.NamespacedName{Namespace: "os-platform", Name: "citus-headless"}, citusPods, 5432, 5432, ""},
 	{"authelia-citus", workload("os-framework", "app", "authelia-backend"), types.NamespacedName{Namespace: "os-platform", Name: "citus-headless"}, citusPods, 5432, 5432, ""},
-	{"infisical-citus", workload("os-framework", "app", "infisical"), types.NamespacedName{Namespace: "os-platform", Name: "citus-headless"}, citusPods, 5432, 5432, ""},
-	{"infisical-kvrocks", workload("os-framework", "app", "infisical"), types.NamespacedName{Namespace: "os-platform", Name: "redis-cluster-proxy"}, kvrocksPods, 6379, 6666, ""},
+	{"infisical-citus", workload("os-protected", "app", "infisical"), types.NamespacedName{Namespace: "os-platform", Name: "citus-headless"}, citusPods, 5432, 5432, ""},
+	{"infisical-kvrocks", workload("os-protected", "app", "infisical"), types.NamespacedName{Namespace: "os-platform", Name: "redis-cluster-proxy"}, kvrocksPods, 6379, 6666, ""},
 	{"files-kvrocks", workload("os-framework", "app", "files"), types.NamespacedName{Namespace: "os-platform", Name: "redis-cluster-proxy"}, kvrocksPods, 6379, 6666, ""},
 	{"vault-citus", workload("os-framework", "app", "vault-server"), types.NamespacedName{Namespace: "os-platform", Name: "citus-headless"}, citusPods, 5432, 5432, ""},
 	{"vault-nats", workload("os-framework", "app", "vault-server"), types.NamespacedName{Namespace: "os-platform", Name: "nats"}, natsPods, 4222, 4222, "nats"},
+	// Notifications reads the platform user directory during module initialization.
+	{"notifications-directory", workload("os-framework", "app", "notifications-server"), types.NamespacedName{Namespace: "kubesphere-system", Name: "ks-apiserver"}, map[string]string{"app": "ks-apiserver", "tier": "backend"}, 80, 9090, ""},
 	{"vault-authelia", platformVault, types.NamespacedName{Namespace: "os-framework", Name: "authelia-backend"}, map[string]string{"app": "authelia-backend"}, 9091, 9091, ""},
 	{"authelia-ldap", workload("os-framework", "app", "authelia-backend"), types.NamespacedName{Namespace: "os-platform", Name: "lldap-service"}, map[string]string{"app": "lldap"}, 3890, 3890, ""},
 	// Token cache initialization still uses the LLDAP HTTP API during mesh migration.
@@ -141,6 +143,29 @@ var taprHTTP = platformServiceFlow{
 	to:          map[string]string{"app": "tapr-middleware", "traffic.olares.io/tapr-http-mesh": "required"},
 	servicePort: 80,
 	targetPort:  9080,
+}
+
+const systemServerBFLFlowName = "systemserver-bfl-apps"
+
+var infisicalVault = platformServiceFlow{
+	name:        "infisical-user-events",
+	from:        platformWorkload{"os-framework", map[string]string{"app": "tapr-sysevent", platformMeshControlPlaneLabel: "os-mesh"}},
+	service:     types.NamespacedName{Namespace: "os-protected", Name: "infisical-service"},
+	to:          map[string]string{"app": "infisical"},
+	servicePort: 8080,
+	targetPort:  8080,
+	targetName:  "sidecar",
+}
+
+func systemServerBFL(tenant string) platformServiceFlow {
+	return platformServiceFlow{
+		name:        systemServerBFLFlowName,
+		from:        platformWorkload{"user-system-" + tenant, map[string]string{"app": "systemserver", platformMeshControlPlaneLabel: "os-mesh"}},
+		service:     types.NamespacedName{Namespace: "user-space-" + tenant, Name: "bfl"},
+		to:          bflPods,
+		servicePort: 80,
+		targetPort:  8080,
+	}
 }
 
 // These HTTP providers still use native transport. Their absence must not
@@ -208,6 +233,7 @@ func platformTrafficFlows(namespace string) []platformServiceFlow {
 		{"login-bfl", frontend("authelia"), bfl, bflPods, 80, 8080, ""},
 		{"desktop-bfl", frontend("olares-app"), bfl, bflPods, 80, 8080, ""},
 		{"wizard-bfl", frontend("wizard"), bfl, bflPods, 80, 8080, ""},
+		systemServerBFL(tenant),
 		{"tapr-images-bfl", platformWorkload{system, map[string]string{
 			"app": "tapr-images", platformMeshControlPlaneLabel: "os-mesh",
 		}}, bfl, bflPods, 80, 8080, ""},
@@ -218,6 +244,7 @@ func platformTrafficFlows(namespace string) []platformServiceFlow {
 			"tier": "bfl", platformMeshControlPlaneLabel: "os-mesh",
 		}}, BackupBackendService, map[string]string{"tier": "backup"}, 8082, 8082, ""},
 		{"desktop-app-service", frontend("olares-app"), types.NamespacedName{Namespace: system, Name: "app-service"}, systemProxy, 28080, 28080, ""},
+		{"desktop-secrets", frontend("olares-app"), types.NamespacedName{Namespace: system, Name: "secret"}, systemProxy, 28080, 28080, ""},
 		{"desktop-nats", frontend("olares-app"), types.NamespacedName{Namespace: system, Name: "nats"}, systemProxy, 4222, 4222, ""},
 		{"desktop-redis", frontend("olares-app"), types.NamespacedName{Namespace: system, Name: "redis-cluster-proxy"}, systemProxy, 6379, 6379, ""},
 		{"bfl-cert-refresh", platformWorkload{space, map[string]string{
@@ -236,7 +263,11 @@ func (flow platformServiceFlow) destination() (map[string]string, []netv1.Networ
 	}
 	selector := maps.Clone(flow.to)
 	selector[platformMeshControlPlaneLabel] = flow.from.selector[platformMeshControlPlaneLabel]
-	if flow.name == taprHTTP.name {
+	switch flow.name {
+	case systemServerBFLFlowName:
+		selector["traffic.olares.io/bfl-api-mtls"] = "required"
+		return selector, []netv1.NetworkPolicyPort{tcpPort(4143)}
+	case taprHTTP.name, infisicalVault.name:
 		return selector, []netv1.NetworkPolicyPort{tcpPort(4143)}
 	}
 	return selector, append(ports, tcpPort(4143))
@@ -245,7 +276,7 @@ func (flow platformServiceFlow) destination() (map[string]string, []netv1.Networ
 func PlatformTrafficServices(namespace string) []types.NamespacedName {
 	var keys []types.NamespacedName
 	if namespace == appServiceChartRepository.from.namespace {
-		keys = append(keys, appServiceChartRepository.service, taprHTTP.service)
+		keys = append(keys, appServiceChartRepository.service, taprHTTP.service, infisicalVault.service)
 	}
 	for _, flow := range platformTrafficFlows(namespace) {
 		if (flow.from.namespace == namespace || flow.service.Namespace == namespace) && !slices.Contains(keys, flow.service) {
@@ -259,7 +290,7 @@ func PlatformTrafficServices(namespace string) []types.NamespacedName {
 // running workload snapshot being evaluated for first egress isolation.
 func ActivePlatformTrafficServices(namespace string, pods []corev1.Pod) []types.NamespacedName {
 	var keys []types.NamespacedName
-	for _, flow := range platformTrafficFlows(namespace) {
+	for _, flow := range append(platformTrafficFlows(namespace), infisicalVault) {
 		// Backup is optional for tenant bootstrap. Its egress grant still
 		// reconciles when the verified Service appears.
 		if flow.service == BackupBackendService {
@@ -280,7 +311,7 @@ func ActivePlatformTrafficServices(namespace string, pods []corev1.Pod) []types.
 	if IsUserSystemNamespaces(namespace) && slices.ContainsFunc(pods, func(pod corev1.Pod) bool {
 		return pod.Labels["app"] == "systemserver" && pod.Labels["traffic.olares.io/platform-mesh"] == "true"
 	}) {
-		keys = append(keys, types.NamespacedName{Namespace: "os-platform", Name: "citus-headless"})
+		keys = append(keys, types.NamespacedName{Namespace: "os-platform", Name: "citus-headless"}, infisicalVault.service)
 		for _, flow := range systemServerNativeFlows {
 			keys = append(keys, flow.service)
 		}
@@ -294,6 +325,9 @@ func PlatformTrafficNamespaces(service types.NamespacedName) []string {
 	}
 	if service == taprHTTP.service {
 		return []string{taprHTTP.from.namespace}
+	}
+	if service == infisicalVault.service {
+		return []string{infisicalVault.from.namespace}
 	}
 	var namespaces []string
 	for _, flow := range platformTrafficFlows(service.Namespace) {
@@ -319,6 +353,7 @@ func BuildPlatformTrafficPolicies(namespace string, services map[types.Namespace
 		// doesn't isolate Market before its strict rollout.
 		policies = append(policies, appServiceChartRepository.egressPolicy(services[appServiceChartRepository.service]))
 		policies = append(policies, taprHTTP.egressPolicy(services[taprHTTP.service]))
+		policies = append(policies, infisicalVault.egressPolicy(services[infisicalVault.service]))
 	}
 	if namespace == platformAuthelia.namespace {
 		// Platform callers use BFL in multiple tenants. Rebuild the source
@@ -492,31 +527,9 @@ func SystemServerProviderEgressRules(tenant string, infisical, bfl, appService *
 	if tenant == "" {
 		return nil
 	}
-	infisicalFlow := platformServiceFlow{
-		service:     types.NamespacedName{Namespace: "os-protected", Name: "infisical-service"},
-		to:          map[string]string{"app": "infisical"},
-		servicePort: 8080,
-		targetPort:  8080,
-	}
-	rules := infisicalFlow.egressRules(infisical)
-	bflFlow := platformServiceFlow{
-		service:     types.NamespacedName{Namespace: "user-space-" + tenant, Name: "bfl"},
-		to:          bflPods,
-		servicePort: 80,
-		targetPort:  8080,
-	}
-	if bflFlow.matchesService(bfl) {
-		// The meshed source uses Pod endpoints. A VIP grant could also reach
-		// an unenrolled BFL Pod while the Service still selects both revisions.
-		target := map[string]string{
-			"tier": "bfl", platformMeshControlPlaneLabel: "os-mesh",
-			"traffic.olares.io/bfl-api-mtls": "required",
-		}
-		rules = append(rules, netv1.NetworkPolicyEgressRule{
-			To:    []netv1.NetworkPolicyPeer{platformPeer(bflFlow.service.Namespace, target)},
-			Ports: []netv1.NetworkPolicyPort{tcpPort(8080), tcpPort(4143)},
-		})
-	}
+	// The tenant and event clients both reach the vault through Linkerd.
+	rules := infisicalVault.egressRules(infisical)
+	rules = append(rules, systemServerBFL(tenant).egressRules(bfl)...)
 	appServiceFlow := platformServiceFlow{
 		service:     types.NamespacedName{Namespace: "os-framework", Name: "app-service"},
 		to:          map[string]string{"tier": "app-service"},
@@ -531,7 +544,7 @@ func SystemServerProviderEgressRules(tenant string, infisical, bfl, appService *
 		}
 		rules = append(rules, netv1.NetworkPolicyEgressRule{
 			To:    []netv1.NetworkPolicyPeer{platformPeer(appServiceFlow.service.Namespace, target)},
-			Ports: []netv1.NetworkPolicyPort{tcpPort(6755), tcpPort(4143)},
+			Ports: []netv1.NetworkPolicyPort{tcpPort(4143)},
 		})
 	}
 	return rules
@@ -569,6 +582,9 @@ func (flow platformServiceFlow) egressRules(service *corev1.Service) []netv1.Net
 		To:    []netv1.NetworkPolicyPeer{platformPeer(flow.service.Namespace, destination)},
 		Ports: ports,
 	}}
+	if flow.name == infisicalVault.name || flow.name == systemServerBFLFlowName {
+		return rules
+	}
 	for _, addr := range serviceClusterIPs(service) {
 		if cidr := exactIPCIDR(addr); cidr != "" {
 			rules = append(rules, netv1.NetworkPolicyEgressRule{
@@ -685,7 +701,7 @@ func RestrictPlatformHTTPIngress(policy *netv1.NetworkPolicy) {
 	}
 	// Native protocols and the independent Entry mTLS and xDS channels.
 	switch policy.Name {
-	case "olares-platform-authelia-lldap-token-ingress", lldapExistingCallersIngress, HeadscaleHostIngressName:
+	case "olares-platform-authelia-lldap-token-ingress", "olares-platform-notifications-directory-ingress", lldapExistingCallersIngress, HeadscaleHostIngressName:
 		// These existing direct paths remain independent of mesh enrollment.
 		return
 	case "olares-platform-app-service-nats-ingress", "olares-platform-backup-nats-ingress",

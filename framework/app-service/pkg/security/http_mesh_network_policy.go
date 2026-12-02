@@ -7,6 +7,7 @@ import (
 	netv1 "k8s.io/api/networking/v1"
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/validation"
 )
 
 func NetworkPolicyIsolatesEgress(np *netv1.NetworkPolicy) bool {
@@ -45,6 +46,65 @@ func HasHTTPMeshTransport(np *netv1.NetworkPolicy) bool {
 }
 
 const HTTPMeshNetworkPolicyName = "olares-http-mesh"
+
+const MarketAppServiceIngressName = "olares-platform-market-app-service-ingress"
+
+const SystemServerAppServiceIngressName = "olares-platform-systemserver-app-service-ingress"
+
+// IsMarketAppServiceIngress verifies the Helm-owned transport for the Market API caller.
+func IsMarketAppServiceIngress(np *netv1.NetworkPolicy) bool {
+	if np.Name != MarketAppServiceIngressName || np.Namespace != "os-framework" ||
+		np.Annotations["meta.helm.sh/release-name"] != "os-framework" ||
+		np.Annotations["meta.helm.sh/release-namespace"] != "os-framework" {
+		return false
+	}
+	return apiequality.Semantic.DeepEqual(np.Spec, netv1.NetworkPolicySpec{
+		PodSelector: metav1.LabelSelector{MatchLabels: map[string]string{
+			"tier": "app-service", "traffic.olares.io/app-service-api-mtls": "required",
+		}},
+		PolicyTypes: []netv1.PolicyType{netv1.PolicyTypeIngress},
+		Ingress: []netv1.NetworkPolicyIngressRule{{
+			From: []netv1.NetworkPolicyPeer{{PodSelector: &metav1.LabelSelector{MatchLabels: map[string]string{
+				"app": "appstore", "linkerd.io/control-plane-ns": MeshControlPlaneNamespace,
+			}}}},
+			Ports: []netv1.NetworkPolicyPort{tcpPort(4143)},
+		}},
+	})
+}
+
+// IsSystemServerAppServiceIngress checks the transport grant. Linkerd still
+// authenticates the system-server identity and authorizes the tenant's routes.
+func IsSystemServerAppServiceIngress(np *netv1.NetworkPolicy) bool {
+	if np.Name != SystemServerAppServiceIngressName || np.Namespace != "os-framework" ||
+		np.Annotations["meta.helm.sh/release-name"] != "os-framework" ||
+		np.Annotations["meta.helm.sh/release-namespace"] != "os-framework" ||
+		!np.DeletionTimestamp.IsZero() || len(np.Spec.Ingress) != 1 || len(np.Spec.Ingress[0].From) == 0 {
+		return false
+	}
+	var peers []netv1.NetworkPolicyPeer
+	seen := make(map[string]bool)
+	for _, peer := range np.Spec.Ingress[0].From {
+		if peer.NamespaceSelector == nil {
+			return false
+		}
+		namespace := peer.NamespaceSelector.MatchLabels["kubernetes.io/metadata.name"]
+		tenant, ok := strings.CutPrefix(namespace, "user-system-")
+		if !ok || len(namespace) > 63 || len(validation.IsDNS1123Label(tenant)) != 0 || seen[namespace] {
+			return false
+		}
+		seen[namespace] = true
+		peers = append(peers, platformPeer(namespace, map[string]string{
+			"app": "systemserver", platformMeshControlPlaneLabel: MeshControlPlaneNamespace,
+		}))
+	}
+	return apiequality.Semantic.DeepEqual(np.Spec, netv1.NetworkPolicySpec{
+		PodSelector: metav1.LabelSelector{MatchLabels: map[string]string{
+			"tier": "app-service", "traffic.olares.io/app-service-api-mtls": "required",
+		}},
+		PolicyTypes: []netv1.PolicyType{netv1.PolicyTypeIngress},
+		Ingress:     []netv1.NetworkPolicyIngressRule{{From: peers, Ports: []netv1.NetworkPolicyPort{tcpPort(4143)}}},
+	})
+}
 
 // HTTPMeshNetworkPolicy is the converged transport policy for a dedicated HTTP
 // mesh namespace. Apply only after verifying that the installed CNI observes

@@ -1,4 +1,4 @@
-{{- $autheliaSA := "authelia-backend" -}}
+{{- $autheliaSA := "os-internal" -}}
 {{- with lookup "apps/v1" "Deployment" "os-framework" "authelia-backend" -}}
 {{- $autheliaSA = .spec.template.spec.serviceAccountName -}}
 {{- if not (has $autheliaSA (list "authelia-backend" "os-internal")) -}}
@@ -6,6 +6,37 @@
 {{- end -}}
 {{- end -}}
 {{- $ns := printf "user-system-%s" .Values.bfl.username -}}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: olares-systemserver-bootstrap-mesh-ingress
+  namespace: {{ $ns }}
+spec:
+  podSelector:
+    matchLabels:
+      app: systemserver
+      linkerd.io/control-plane-ns: os-mesh
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: os-framework
+          podSelector:
+            matchLabels:
+              app: authelia-backend
+              linkerd.io/control-plane-ns: os-mesh
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: user-space-{{ .Values.bfl.username }}
+          podSelector:
+            matchLabels:
+              app: olares-app
+              linkerd.io/control-plane-ns: os-mesh
+      ports:
+        - port: 4143
+          protocol: TCP
+---
 apiVersion: policy.linkerd.io/v1beta3
 kind: Server
 metadata:

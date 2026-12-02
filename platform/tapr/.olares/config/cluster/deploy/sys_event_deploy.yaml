@@ -86,6 +86,14 @@ spec:
     metadata:
       labels:
         app: tapr-sysevent
+        traffic.olares.io/platform-mesh: "true"
+      annotations:
+        linkerd.io/inject: enabled
+        config.linkerd.io/default-inbound-policy: deny
+        config.linkerd.io/proxy-enable-native-sidecar: "true"
+        {{- if eq (default "" .Values.taprHTTPMesh) "enabled" }}
+        traffic.olares.io/mesh-ready: "true"
+        {{- end }}
     spec:
       serviceAccountName: tapr-sysevent
       serviceAccount: tapr-sysevent

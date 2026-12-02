@@ -31,6 +31,8 @@ var platformAPIClients = []struct {
 	{"linkerd-injector", workload("os-mesh", "linkerd.io/control-plane-component", "proxy-injector")},
 	{"linkerd-pki-guardian", workload("os-mesh", "app.kubernetes.io/component", "linkerd-pki-guardian")},
 	{"middleware-operator", workload("os-platform", "app", "tapr-middleware")},
+	{"tapr-sysevent", workload("os-framework", "app", "tapr-sysevent")},
+	{"infisical", workload("os-protected", "app", "infisical")},
 	{"hami-scheduler", workload("kube-system", "app.kubernetes.io/component", "hami-scheduler")},
 	{"opa", workload("os-platform", "app", "opa")},
 	{"otel", platformWorkload{"os-platform", map[string]string{"app.kubernetes.io/name": "opentelemetry-operator", "app.kubernetes.io/component": "controller-manager"}}},

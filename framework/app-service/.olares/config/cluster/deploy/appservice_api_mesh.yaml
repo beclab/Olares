@@ -104,6 +104,53 @@ spec:
   port: 6755
   proxyProtocol: HTTP/1
   accessPolicy: deny
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: olares-platform-market-app-service-ingress
+  namespace: os-framework
+spec:
+  podSelector:
+    matchLabels:
+      tier: app-service
+      traffic.olares.io/app-service-api-mtls: required
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: appstore
+              linkerd.io/control-plane-ns: os-mesh
+      ports:
+        - port: 4143
+          protocol: TCP
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: olares-platform-systemserver-app-service-ingress
+  namespace: os-framework
+spec:
+  podSelector:
+    matchLabels:
+      tier: app-service
+      traffic.olares.io/app-service-api-mtls: required
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        {{- range $tenant := $mesh.tenants }}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ printf "user-system-%s" $tenant }}
+          podSelector:
+            matchLabels:
+              app: systemserver
+              linkerd.io/control-plane-ns: os-mesh
+        {{- end }}
+      ports:
+        - port: 4143
+          protocol: TCP
 {{- range $route := $routes }}
 ---
 apiVersion: gateway.networking.k8s.io/v1

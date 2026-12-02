@@ -96,6 +96,9 @@ func verifyAppServicePolicyOverlap(policies []netv1.NetworkPolicy, pods []corev1
 		if !selected {
 			continue
 		}
+		if security.IsMarketAppServiceIngress(&np) || security.IsSystemServerAppServiceIngress(&np) {
+			continue
+		}
 		if security.IsCallerJWTManagedNP(&np) && np.Name == "olares-platform-gateway-jwks-ingress" {
 			for _, rule := range np.Spec.Ingress {
 				if len(rule.Ports) != 1 || rule.Ports[0].Port == nil ||

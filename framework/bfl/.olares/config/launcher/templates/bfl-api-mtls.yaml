@@ -7,7 +7,7 @@
 {{- $desktop := dict "name" "system-frontend" "namespace" $ns -}}
 {{- $wizard := dict "name" "bfl-wizard" "namespace" $ns -}}
 {{- $login := dict "name" "bfl-login" "namespace" $ns -}}
-{{- $autheliaSA := "authelia-backend" -}}
+{{- $autheliaSA := "os-internal" -}}
 {{- with lookup "apps/v1" "Deployment" "os-framework" "authelia-backend" -}}
 {{- $autheliaSA = .spec.template.spec.serviceAccountName -}}
 {{- if not (has $autheliaSA (list "authelia-backend" "os-internal")) -}}
