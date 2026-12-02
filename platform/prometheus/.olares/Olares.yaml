@@ -7,7 +7,7 @@ output:
     - 
       name: kubesphere/prometheus-operator:v0.55.1
     - 
-      name: beclab/node-exporter:0.0.12
+      name: beclab/node-exporter:0.0.13
     - 
       name: prom/prometheus:v2.54.0
 
