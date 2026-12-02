@@ -306,7 +306,7 @@ spec:
         - -u
         - '{{ .Values.bfl.username }}'
         - --log-level
-        - debug
+        - info
         ports:
         - containerPort: 8080
           protocol: TCP

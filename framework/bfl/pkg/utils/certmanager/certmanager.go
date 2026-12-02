@@ -167,7 +167,7 @@ func (c *certManager) request(ctx context.Context, method, url string, body, to 
 		req.Header.Set("Authorization", fmt.Sprintf("Bearer %s", jws))
 	}
 
-	klog.Infof("requesting api: %s, method: %s, headers: '%s', payload: '%s'", url, method, utils.ToJSON(req.Header), string(reqBytes))
+	klog.Infof("requesting api: %s, method: %s, headers: '%s', payload: '%s'", url, method, utils.RedactHeader(req.Header), utils.RedactJSON(reqBytes))
 
 	var resp *http.Response
 	resp, err = (&http.Client{Timeout: c.httpClientTimeout}).Do(req)
@@ -184,7 +184,7 @@ func (c *certManager) request(ctx context.Context, method, url string, body, to 
 	}
 	defer resp.Body.Close()
 
-	klog.Infof("request response code: %v, body: %v", resp.StatusCode, string(respBytes))
+	klog.Infof("request response code: %v, body: %v", resp.StatusCode, utils.RedactJSON(respBytes))
 
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("unexpected response code: %v", resp.StatusCode)

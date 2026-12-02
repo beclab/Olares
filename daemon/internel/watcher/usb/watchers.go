@@ -27,28 +27,37 @@ func WithSerial(ctx context.Context, serial string) context.Context {
 }
 
 func (w *usbWatcher) Watch(ctx context.Context) {
-	retry := 3
+	serial, _ := ctx.Value(UsbSerialKey).(string)
+	matchesSerial := utils.FilterBySerial(serial)
+	const maxRetries = 3
+
 	devs, err := utils.DetectdUsbDevices(ctx)
-	for {
+	for retry := 0; ; retry++ {
 		if err != nil {
 			klog.Error("list usb devices error, ", err)
 			return
 		}
 
 		klog.Info("get usb device, ", devs)
-
-		if len(devs) == 0 {
-			if retry > 0 {
-				delay := time.NewTimer(5 * time.Second)
-				<-delay.C
-
-				retry--
-				devs, err = utils.DetectdUsbDevices(ctx)
-				continue
-			}
+		if serial != "" {
+			devs = utils.FilterArray(devs, matchesSerial)
+		}
+		if len(devs) > 0 {
+			break
+		}
+		if retry == maxRetries {
+			klog.Infof("no USB storage device found after %d retries (serial: %q)", maxRetries, serial)
+			return
 		}
 
-		break
+		delay := time.NewTimer(5 * time.Second)
+		select {
+		case <-ctx.Done():
+			delay.Stop()
+			return
+		case <-delay.C:
+		}
+		devs, err = utils.DetectdUsbDevices(ctx)
 	}
 
 	if _, err := os.Stat(commands.MOUNT_BASE_DIR); err != nil {
@@ -61,14 +70,8 @@ func (w *usbWatcher) Watch(ctx context.Context) {
 		return
 	}
 
-	serial := ctx.Value(UsbSerialKey).(string)
 	if serial != "" {
 		klog.Info("mount usb device with serial, ", serial)
-		devs = utils.FilterArray(devs, utils.FilterBySerial(serial))
-		if len(devs) == 0 {
-			klog.Info("no usb device found with serial, ", serial)
-			return
-		}
 	}
 
 	mountedPath, err := utils.MountUsbDevice(ctx, commands.MOUNT_BASE_DIR, devs)
