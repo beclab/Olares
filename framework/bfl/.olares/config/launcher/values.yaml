@@ -1,5 +1,4 @@
 bfl:
-  prepareCertRefreshMesh: false
   prepareAPIMesh: false
   enforceAPIMesh: false
   nodeport: 30883

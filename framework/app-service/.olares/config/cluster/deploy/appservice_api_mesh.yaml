@@ -18,7 +18,7 @@
 {{- end -}}
 {{- /* Enable only after the strict Market replicas are serving. The old replicas share market-sa. */ -}}
 {{- if hasKey $mesh "marketLifecycleTenants" -}}
-{{- if not (and $marketMesh.activate $marketMesh.prepare .Values.marketLinkerd) -}}
+{{- if not (and $mesh.strict $marketMesh.activate $marketMesh.prepare) -}}
 {{- fail "Market lifecycle routes require prepared Market mTLS and proxy injection" -}}
 {{- end -}}
 {{- range $tenant := $mesh.marketLifecycleTenants -}}
@@ -31,7 +31,7 @@
 {{- range $name, $path := dict "market-status-user" "/user-info" "market-status-user-resource" "/user/resource" "market-status-cluster-resource" "/cluster/resource" "market-status-version" "/terminus/version" -}}
 {{- $routes = append $routes (dict "name" $name "namespace" "os-framework" "account" "market-sa" "method" "GET" "path" (printf "/app-service/v1%s" $path)) -}}
 {{- end -}}
-{{- if and $marketMesh.prepare .Values.marketLinkerd -}}
+{{- if $marketMesh.prepare -}}
 {{- /* These Market reads are needed during bootstrap, before tenant writes are enrolled. */ -}}
 {{- $routes = append $routes (dict "name" "market-chart-admins" "namespace" "os-framework" "account" "market-sa" "method" "GET" "path" "/app-service/v1/users/admins") -}}
 {{- $routes = append $routes (dict "name" "market-cluster-apps" "namespace" "os-framework" "account" "market-sa" "method" "GET" "path" "/app-service/v1/all/apps") -}}

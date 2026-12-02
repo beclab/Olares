@@ -43,9 +43,6 @@ func (t *InstallBFL) Execute(runtime connector.Runtime) error {
 		return err
 	}
 
-	var ctx, cancel = context.WithTimeout(context.Background(), 5*time.Minute)
-	defer cancel()
-
 	var r = utils.Random()
 	var key = fmt.Sprintf("bytetrade_bfl_%d", r)
 	var secret, _ = utils.GeneratePassword(16)
@@ -64,7 +61,7 @@ func (t *InstallBFL) Execute(runtime connector.Runtime) error {
 	}
 	vals[common.HelmValuesKeyOlaresRootFSPath] = storage.OlaresRootDir
 
-	if err := utils.UpgradeBFLLauncher(ctx, config, actionConfig, settings, launchName, launchPath, ns, vals, false); err != nil {
+	if err := utils.UpgradeBFLLauncher(context.Background(), config, actionConfig, settings, launchName, launchPath, ns, vals, false); err != nil {
 		return err
 	}
 

@@ -1,5 +1,4 @@
-{{- $desktop := default dict .Values.desktop -}}
-{{- if eq (toString $desktop.nodeport) "30180" -}}
+{{- if eq .Release.Name "wizard" -}}
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:

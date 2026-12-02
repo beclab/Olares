@@ -1,7 +1,7 @@
 {{- $marketMesh := default dict .Values.marketBackendMTLS -}}
 {{- $appServiceAPI := default dict .Values.appServiceAPI -}}
 {{- $usesMeshAPI := hasKey .Values "appServiceAPI" -}}
-{{- if and $marketMesh.activate (or (not $marketMesh.prepare) (not .Values.marketLinkerd)) -}}
+{{- if and $marketMesh.activate (not (and $marketMesh.prepare $usesMeshAPI)) -}}
 {{- fail "Market mTLS activation requires prepared policy and the native Linkerd proxy" -}}
 {{- end -}}
 {{- $market_backend_nats_secret := (lookup "v1" "Secret" .Release.Namespace "market-backend-nats-secret") -}}
@@ -132,11 +132,11 @@ spec:
         {{- if $marketMesh.activate }}
         traffic.olares.io/market-backend-mtls: required
         {{- end }}
-        {{- if or $usesMeshAPI .Values.marketLinkerd }}
+        {{- if $usesMeshAPI }}
         traffic.olares.io/platform-mesh: "true"
         {{- end }}
       annotations:
-        {{- if or $usesMeshAPI .Values.marketLinkerd }}
+        {{- if $usesMeshAPI }}
         linkerd.io/inject: enabled
         config.linkerd.io/proxy-enable-native-sidecar: "true"
         {{- if $appServiceAPI.strict }}

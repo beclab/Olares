@@ -109,7 +109,7 @@ func TestTenantActivationMesh(t *testing.T) {
 const wizardTemplates = "../../../../apps/.olares/config/user/helm-charts/wizard/templates/"
 
 func TestWizardChartInjectsAuthenticatedInboundMeshWithoutChangingImage(t *testing.T) {
-	docs, err := renderMeshManifestsInNamespace(t, "user-space-alice", false, map[string]any{
+	docs, err := renderMeshRelease(t, "wizard-alice", "user-space-alice", false, map[string]any{
 		"bfl": map[string]any{"username": "alice"}, "userspace": map[string]any{"userData": "/olares"},
 	}, wizardTemplates+"wizard_deploy.yaml", wizardTemplates+"wizard_ingress.yaml")
 	if err != nil {
@@ -128,6 +128,10 @@ func TestWizardChartInjectsAuthenticatedInboundMeshWithoutChangingImage(t *testi
 	if container["image"] != "beclab/wizard:v1.13.1" {
 		t.Fatalf("unexpected Wizard business image: %v", container["image"])
 	}
+	service := docs["Service/wizard"]["spec"].(map[string]any)
+	if service["type"] != "ClusterIP" || service["ports"].([]any)[0].(map[string]any)["nodePort"] != nil {
+		t.Fatalf("tenant Wizard exposed a node port: %v", service)
+	}
 	for key := range docs {
 		switch key {
 		case "Deployment/wizard", "Service/wizard", "ServiceAccount/bfl-wizard":
@@ -135,16 +139,16 @@ func TestWizardChartInjectsAuthenticatedInboundMeshWithoutChangingImage(t *testi
 			t.Fatalf("a Wizard without an assigned activation NodePort rendered %s", key)
 		}
 	}
-	docs, err = renderMeshManifestsInNamespace(t, "user-space-alice", false, map[string]any{
+	docs, err = renderMeshRelease(t, "wizard-alice", "user-space-alice", false, map[string]any{
 		"bfl":       map[string]any{"username": "alice"},
-		"desktop":   map[string]any{"nodeport": 30181},
+		"desktop":   map[string]any{"nodeport": 30180},
 		"userspace": map[string]any{"userData": "/olares"},
 	}, wizardTemplates+"wizard_deploy.yaml", wizardTemplates+"wizard_ingress.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(docs) != 3 {
-		t.Fatalf("a Wizard on another NodePort rendered activation policies: %v", docs)
+		t.Fatalf("legacy values exposed the tenant Wizard: %v", docs)
 	}
 }
 
@@ -152,12 +156,11 @@ func TestWizardNodePortPreservesTheActivationBoundary(t *testing.T) {
 	const namespace = "user-space-alice"
 	values := map[string]any{
 		"bfl":       map[string]any{"username": "alice"},
-		"desktop":   map[string]any{"nodeport": 30180},
 		"userspace": map[string]any{"userData": "/olares"},
 	}
 	render := func(ns string) (map[string]map[string]any, error) {
 		t.Helper()
-		return renderMeshManifestsInNamespace(t, ns, false, values,
+		return renderMeshRelease(t, "wizard", ns, false, values,
 			wizardTemplates+"wizard_deploy.yaml", wizardTemplates+"wizard_ingress.yaml")
 	}
 	docs, err := render(namespace)
@@ -220,10 +223,9 @@ func TestWizardNodePortPreservesTheActivationBoundary(t *testing.T) {
 	if len(docs) != 7 {
 		t.Fatalf("Wizard chart must render only its workload and dedicated HTTP ingress policies: %v", docs)
 	}
-	values["desktop"].(map[string]any)["nodeport"] = "30180"
 	const otherNamespace = "user-space-bob"
-	policies, err := renderMeshManifestsInNamespace(t, otherNamespace, false,
-		map[string]any{"desktop": values["desktop"]}, wizardTemplates+"wizard_ingress.yaml")
+	policies, err := renderMeshRelease(t, "wizard", otherNamespace, false,
+		map[string]any{}, wizardTemplates+"wizard_ingress.yaml")
 	if err != nil || len(policies) != len(docs)-3 {
 		t.Fatalf("the activation policies require username values: %v", err)
 	}

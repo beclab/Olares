@@ -12,8 +12,10 @@ import (
 	"github.com/beclab/Olares/cli/pkg/core/logger"
 	"github.com/beclab/Olares/cli/pkg/core/task"
 	"github.com/beclab/Olares/cli/pkg/gpu"
+	"github.com/beclab/Olares/cli/pkg/systemcomponents"
 	"github.com/beclab/Olares/cli/pkg/terminus"
 	"github.com/beclab/Olares/cli/pkg/utils"
+	agwconfig "github.com/beclab/Olares/framework/app-gateway/pkg/config"
 	iamv1alpha2 "github.com/beclab/api/iam/v1alpha2"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -340,9 +342,9 @@ func (u *upgradeUserComponents) Execute(runtime connector.Runtime) error {
 	for _, user := range users {
 		logger.Infof("upgrading for user: %s", user.Name)
 		ns := fmt.Sprintf("user-space-%s", user.Name)
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
-		defer cancel()
-		sts, err := client.AppsV1().StatefulSets(ns).Get(ctx, "bfl", metav1.GetOptions{})
+		readCtx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+		sts, err := client.AppsV1().StatefulSets(ns).Get(readCtx, "bfl", metav1.GetOptions{})
+		cancel()
 		if err != nil {
 			return fmt.Errorf("failed to get bfl statefulset for user %s: %v", user.Name, err)
 		}
@@ -374,7 +376,7 @@ func (u *upgradeUserComponents) Execute(runtime connector.Runtime) error {
 			return err
 		}
 		var bflReleaseName = fmt.Sprintf("launcher-%s", user.Name)
-		if err := utils.UpgradeBFLLauncher(ctx, config, actionConfig, settings, bflReleaseName, bflChartPath, ns, bflVals, true); err != nil {
+		if err := utils.UpgradeBFLLauncher(context.Background(), config, actionConfig, settings, bflReleaseName, bflChartPath, ns, bflVals, true); err != nil {
 			return fmt.Errorf("failed to upgrade launcher: %v", err)
 		}
 
@@ -393,14 +395,15 @@ func (u *upgradeUserComponents) Execute(runtime connector.Runtime) error {
 				releaseName = fmt.Sprintf("%s-%s", app, user.Name)
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
-			defer cancel()
-			if err := utils.UpgradeCharts(ctx, actionConfig, settings, releaseName, path.Join(appsChartDir, app), "", ns, nil, true); err != nil {
+			err := utils.UpgradeCharts(ctx, actionConfig, settings, releaseName, path.Join(appsChartDir, app), "", ns, nil, true)
+			cancel()
+			if err != nil {
 				return fmt.Errorf("failed to upgrade app %s: %v", app, err)
 			}
 		}
 
 		if _, err := os.Stat(path.Join(appsChartDir, "systemserver", "templates", "activation-mesh.yaml")); err == nil {
-			if err := utils.WaitForTenantActivationPolicies(ctx, config, ns); err != nil {
+			if err := utils.WaitForTenantActivationPolicies(context.Background(), config, ns); err != nil {
 				return fmt.Errorf("wait for %s activation policies: %w", user.Name, err)
 			}
 		} else if !os.IsNotExist(err) {
@@ -489,7 +492,17 @@ func (u *upgradeSystemComponents) Execute(runtime connector.Runtime) error {
 		return err
 	}
 
-	if err := utils.WaitForPreparedAppServiceAPI(ctx, config, tenants); err != nil {
+	linkerd := &terminus.CheckSystemComponentsReady{
+		Components:   systemcomponents.Mesh(agwconfig.LinkerdNamespace()),
+		WaitInterval: 2 * time.Second,
+	}
+	if err := linkerd.Execute(runtime); err != nil {
+		return fmt.Errorf("wait for Linkerd before activating App Service API: %w", err)
+	}
+	if err := utils.WaitForPreparedAppServiceAPI(context.Background(), config, tenants); err != nil {
+		return err
+	}
+	if err := utils.ActivateAppServiceAPI(context.Background(), config); err != nil {
 		return err
 	}
 	if err := utils.WaitForVaultMesh(context.Background(), config, frameworkChartPath); err != nil {

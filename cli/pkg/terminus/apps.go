@@ -117,9 +117,6 @@ func (u *PrepareAppValues) Execute(runtime connector.Runtime) error {
 			"appCache": bflAnnotations["appcache_hostpath"],
 			"dbdata":   bflAnnotations["dbdata_hostpath"],
 		},
-		"desktop": map[string]interface{}{
-			"nodeport": 30180,
-		},
 		"global": map[string]interface{}{
 			"bfl": map[string]interface{}{
 				"username": u.KubeConf.Arg.User.UserName,
@@ -181,7 +178,8 @@ func (i *InstallApps) Execute(runtime connector.Runtime) error {
 	}
 
 	if _, err := os.Stat(path.Join(appPath, "systemserver", "templates", "activation-mesh.yaml")); err == nil {
-		return utils.WaitForTenantActivationPolicies(ctx, config, ns)
+		// Linkerd gets its full readiness window after the charts have applied.
+		return utils.WaitForTenantActivationPolicies(context.Background(), config, ns)
 	} else if !os.IsNotExist(err) {
 		return err
 	}

@@ -11,7 +11,6 @@ func TestAppServiceMeshScopedWrites(t *testing.T) {
 	values := map[string]any{
 		"appServiceAPI":     map[string]any{"strict": true, "tenants": tenants},
 		"marketBackendMTLS": map[string]any{"prepare": true, "tenants": tenants},
-		"marketLinkerd":     true,
 	}
 	render := func(lifecycle, systemEnvWrites bool) map[string]map[string]any {
 		t.Helper()
@@ -174,7 +173,6 @@ func TestAppServiceAppStatusMeshAccess(t *testing.T) {
 			resources, err := renderAppServiceMeshManifests(t, map[string]any{
 				"appServiceAPI":     mesh,
 				"marketBackendMTLS": map[string]any{"prepare": mode.marketLifecycle, "activate": mode.marketLifecycle, "tenants": tenants},
-				"marketLinkerd":     mode.marketLifecycle,
 			})
 			if err != nil {
 				t.Fatal(err)
@@ -257,7 +255,6 @@ func TestAppServiceEnrollmentDoesNotExpandExistingWrites(t *testing.T) {
 			"systemEnvWriterTenants": []string{"alice"},
 		},
 		"marketBackendMTLS": map[string]any{"prepare": true, "activate": true, "tenants": tenants},
-		"marketLinkerd":     true,
 	})
 	if err != nil {
 		t.Fatal(err)

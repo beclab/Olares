@@ -21,6 +21,8 @@ import (
 	"k8s.io/client-go/rest"
 )
 
+const helmOperationTimeout = 5 * time.Minute
+
 // Config helm client config.
 type Config struct {
 	ActionCfg *action.Configuration
@@ -63,7 +65,7 @@ func InstallCharts(ctx context.Context, actionConfig *action.Configuration, sett
 		instClient.CreateNamespace = true
 	}
 	instClient.Namespace = namespace
-	instClient.Timeout = 300 * time.Second
+	instClient.Timeout = helmOperationTimeout
 	var err error
 	instClient.PostRenderer, err = newMeshOwnershipRenderer(ctx, actionConfig, appName, namespace)
 	if err != nil {
@@ -104,10 +106,7 @@ func upgradeCharts(ctx context.Context, actionConfig *action.Configuration, sett
 	client := action.NewUpgrade(actionConfig)
 	client.Wait = waitReady
 	client.Namespace = namespace
-	client.Timeout = 300 * time.Second
-	if waitReady {
-		client.Timeout = 120 * time.Second
-	}
+	client.Timeout = helmOperationTimeout
 	client.MaxHistory = 10
 	var err error
 	client.PostRenderer, err = newMeshOwnershipRenderer(ctx, actionConfig, appName, namespace)
@@ -135,6 +134,10 @@ func upgradeCharts(ctx context.Context, actionConfig *action.Configuration, sett
 // before rolling the BFL workload onto the strict Server selector.
 func UpgradeBFLLauncher(ctx context.Context, config *rest.Config, cfg *action.Configuration, settings *cli.EnvSettings,
 	name, path, namespace string, values map[string]interface{}, reuseValues bool) error {
+	// Allow both Helm revisions their operation timeout, plus policy readiness
+	// and recovery. The caller can still cancel the launcher upgrade.
+	ctx, cancel := context.WithTimeout(ctx, 2*helmOperationTimeout+3*time.Minute)
+	defer cancel()
 	bfl, ok := values["bfl"].(map[string]interface{})
 	if !ok {
 		return fmt.Errorf("launcher values are missing bfl settings")

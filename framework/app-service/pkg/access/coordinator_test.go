@@ -2,13 +2,19 @@ package access
 
 import (
 	"context"
+	"errors"
+	"io"
+	"os"
+	"strings"
 	"testing"
 	"time"
 
 	admissionregv1 "k8s.io/api/admissionregistration/v1"
 	coordinationv1 "k8s.io/api/coordination/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/util/yaml"
 	"k8s.io/client-go/kubernetes/fake"
 	"k8s.io/client-go/tools/leaderelection/resourcelock"
 	"k8s.io/utils/ptr"
@@ -39,39 +45,166 @@ func TestLeaseContenderCannotStartWriter(t *testing.T) {
 
 func TestAdmittedGuardsAreRequiredForProjection(t *testing.T) {
 	ctx := context.Background()
-	scheme := runtime.NewScheme()
-	_ = admissionregv1.AddToScheme(scheme)
-	var objects []client.Object
-	for _, name := range requiredGuards {
-		policy := &admissionregv1.ValidatingAdmissionPolicy{
-			ObjectMeta: metav1.ObjectMeta{Name: name, Generation: 2},
-			Spec:       admissionregv1.ValidatingAdmissionPolicySpec{FailurePolicy: ptr.To(admissionregv1.Fail)},
-			Status:     admissionregv1.ValidatingAdmissionPolicyStatus{ObservedGeneration: 2, TypeChecking: &admissionregv1.TypeChecking{}},
-		}
-		binding := &admissionregv1.ValidatingAdmissionPolicyBinding{ObjectMeta: metav1.ObjectMeta{Name: name},
-			Spec: admissionregv1.ValidatingAdmissionPolicyBindingSpec{PolicyName: name, ValidationActions: []admissionregv1.ValidationAction{admissionregv1.Deny}}}
-		if name == writerGuard {
-			policy.Spec.ParamKind = &admissionregv1.ParamKind{APIVersion: "coordination.k8s.io/v1", Kind: "Lease"}
-			binding.Spec.ParamRef = &admissionregv1.ParamRef{Name: writerLease, Namespace: PolicyNamespace,
-				ParameterNotFoundAction: ptr.To(admissionregv1.DenyAction)}
-		}
-		objects = append(objects, policy, binding)
-	}
-	c := ctrlfake.NewClientBuilder().WithScheme(scheme).WithObjects(objects...).Build()
+	c := admissionGuardFixture(t)
 	if err := guardsReady(ctx, c); err != nil {
 		t.Fatal(err)
 	}
-	binding := &admissionregv1.ValidatingAdmissionPolicyBinding{}
-	if err := c.Get(ctx, client.ObjectKey{Name: requiredGuards[0]}, binding); err != nil {
+	for _, tc := range []struct {
+		name   string
+		change func(*admissionregv1.ValidatingAdmissionPolicyBindingSpec)
+	}{
+		{name: "non-blocking binding", change: func(spec *admissionregv1.ValidatingAdmissionPolicyBindingSpec) {
+			spec.ValidationActions = []admissionregv1.ValidationAction{admissionregv1.Audit}
+		}},
+		{name: "restricted binding", change: func(spec *admissionregv1.ValidatingAdmissionPolicyBindingSpec) {
+			spec.MatchResources = &admissionregv1.MatchResources{NamespaceSelector: &metav1.LabelSelector{
+				MatchLabels: map[string]string{"kubernetes.io/metadata.name": PolicyNamespace},
+			}}
+		}},
+		{name: "unexpected parameter", change: func(spec *admissionregv1.ValidatingAdmissionPolicyBindingSpec) {
+			spec.ParamRef = &admissionregv1.ParamRef{Name: "other-guard-parameter", ParameterNotFoundAction: ptr.To(admissionregv1.DenyAction)}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := admissionGuardFixture(t)
+			var binding admissionregv1.ValidatingAdmissionPolicyBinding
+			if err := c.Get(ctx, client.ObjectKey{Name: requiredGuards[0]}, &binding); err != nil {
+				t.Fatal(err)
+			}
+			tc.change(&binding.Spec)
+			if err := c.Update(ctx, &binding); err != nil {
+				t.Fatal(err)
+			}
+			if err := guardsReady(ctx, c); err == nil {
+				t.Fatal("invalid admission policy binding approved projection")
+			}
+		})
+	}
+}
+
+func TestProjectionWriterGuardBindsOnlyManagedObjects(t *testing.T) {
+	const badMatch = "must match exactly the managed projections"
+	const badLease = "is not bound to the writer Lease"
+	for _, tc := range []struct {
+		name   string
+		change func(*admissionregv1.ValidatingAdmissionPolicyBindingSpec)
+		want   string
+	}{
+		{name: "API server defaults", change: func(spec *admissionregv1.ValidatingAdmissionPolicyBindingSpec) {
+			spec.MatchResources.MatchPolicy = ptr.To(admissionregv1.Equivalent)
+			spec.MatchResources.NamespaceSelector = &metav1.LabelSelector{}
+		}},
+		{name: "missing matching rules", change: func(spec *admissionregv1.ValidatingAdmissionPolicyBindingSpec) {
+			spec.MatchResources = nil
+		}, want: badMatch},
+		{name: "missing selector", change: func(spec *admissionregv1.ValidatingAdmissionPolicyBindingSpec) {
+			spec.MatchResources.ObjectSelector = nil
+		}, want: badMatch},
+		{name: "empty selector matches unrelated objects", change: func(spec *admissionregv1.ValidatingAdmissionPolicyBindingSpec) {
+			spec.MatchResources.ObjectSelector = &metav1.LabelSelector{}
+		}, want: badMatch},
+		{name: "other owner", change: func(spec *admissionregv1.ValidatingAdmissionPolicyBindingSpec) {
+			spec.MatchResources.ObjectSelector.MatchLabels[ManagedByLabel] = "another-writer"
+		}, want: badMatch},
+		{name: "additional object label", change: func(spec *admissionregv1.ValidatingAdmissionPolicyBindingSpec) {
+			spec.MatchResources.ObjectSelector.MatchLabels["example.org/tenant"] = "alice"
+		}, want: badMatch},
+		{name: "object match expression", change: func(spec *admissionregv1.ValidatingAdmissionPolicyBindingSpec) {
+			spec.MatchResources.ObjectSelector.MatchExpressions = []metav1.LabelSelectorRequirement{{Key: "example.org/tenant", Operator: metav1.LabelSelectorOpExists}}
+		}, want: badMatch},
+		{name: "namespace filter", change: func(spec *admissionregv1.ValidatingAdmissionPolicyBindingSpec) {
+			spec.MatchResources.NamespaceSelector = &metav1.LabelSelector{MatchLabels: map[string]string{"kubernetes.io/metadata.name": PolicyNamespace}}
+		}, want: badMatch},
+		{name: "namespace match expression", change: func(spec *admissionregv1.ValidatingAdmissionPolicyBindingSpec) {
+			spec.MatchResources.NamespaceSelector = &metav1.LabelSelector{MatchExpressions: []metav1.LabelSelectorRequirement{{Key: "example.org/skip", Operator: metav1.LabelSelectorOpDoesNotExist}}}
+		}, want: badMatch},
+		{name: "include resource filter", change: func(spec *admissionregv1.ValidatingAdmissionPolicyBindingSpec) {
+			spec.MatchResources.ResourceRules = []admissionregv1.NamedRuleWithOperations{{ResourceNames: []string{"one-grant"}}}
+		}, want: badMatch},
+		{name: "exclude resource bypass", change: func(spec *admissionregv1.ValidatingAdmissionPolicyBindingSpec) {
+			spec.MatchResources.ExcludeResourceRules = []admissionregv1.NamedRuleWithOperations{{ResourceNames: []string{"one-grant"}}}
+		}, want: badMatch},
+		{name: "nondefault match policy", change: func(spec *admissionregv1.ValidatingAdmissionPolicyBindingSpec) {
+			spec.MatchResources.MatchPolicy = ptr.To(admissionregv1.Exact)
+		}, want: badMatch},
+		{name: "binding name collision", change: func(spec *admissionregv1.ValidatingAdmissionPolicyBindingSpec) {
+			spec.PolicyName = requiredGuards[0]
+		}, want: "has no deny binding"},
+		{name: "lease name collision", change: func(spec *admissionregv1.ValidatingAdmissionPolicyBindingSpec) {
+			spec.ParamRef.Name = "another-writer"
+		}, want: badLease},
+		{name: "lease namespace collision", change: func(spec *admissionregv1.ValidatingAdmissionPolicyBindingSpec) {
+			spec.ParamRef.Namespace = "another-namespace"
+		}, want: badLease},
+		{name: "lease selector", change: func(spec *admissionregv1.ValidatingAdmissionPolicyBindingSpec) {
+			spec.ParamRef.Selector = &metav1.LabelSelector{}
+		}, want: badLease},
+		{name: "missing lease allowed", change: func(spec *admissionregv1.ValidatingAdmissionPolicyBindingSpec) {
+			spec.ParamRef.ParameterNotFoundAction = ptr.To(admissionregv1.AllowAction)
+		}, want: badLease},
+		{name: "missing lease action", change: func(spec *admissionregv1.ValidatingAdmissionPolicyBindingSpec) {
+			spec.ParamRef.ParameterNotFoundAction = nil
+		}, want: badLease},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			c := admissionGuardFixture(t)
+			var binding admissionregv1.ValidatingAdmissionPolicyBinding
+			if err := c.Get(ctx, client.ObjectKey{Name: writerGuard}, &binding); err != nil {
+				t.Fatal(err)
+			}
+			tc.change(&binding.Spec)
+			if err := c.Update(ctx, &binding); err != nil {
+				t.Fatal(err)
+			}
+			err := guardsReady(ctx, c)
+			if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
+				t.Fatalf("guardsReady() = %v, want %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func admissionGuardFixture(t *testing.T) client.Client {
+	t.Helper()
+	manifest, err := os.Open("../../../app-gateway/.olares/config/cluster/deploy/access-admission-policies.yaml")
+	if err != nil {
 		t.Fatal(err)
 	}
-	binding.Spec.ValidationActions = []admissionregv1.ValidationAction{admissionregv1.Audit}
-	if err := c.Update(ctx, binding); err != nil {
+	defer manifest.Close()
+	scheme := runtime.NewScheme()
+	if err := admissionregv1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
 	}
-	if err := guardsReady(ctx, c); err == nil {
-		t.Fatal("a non-blocking admission policy approved projection")
+	decoder := yaml.NewYAMLOrJSONDecoder(manifest, 4096)
+	var objects []client.Object
+	for {
+		var object unstructured.Unstructured
+		if err := decoder.Decode(&object); errors.Is(err, io.EOF) {
+			break
+		} else if err != nil {
+			t.Fatal(err)
+		}
+		switch object.GetKind() {
+		case "ValidatingAdmissionPolicy":
+			var policy admissionregv1.ValidatingAdmissionPolicy
+			if err := runtime.DefaultUnstructuredConverter.FromUnstructured(object.Object, &policy); err != nil {
+				t.Fatal(err)
+			}
+			policy.Generation = 2
+			policy.Status = admissionregv1.ValidatingAdmissionPolicyStatus{
+				ObservedGeneration: policy.Generation, TypeChecking: &admissionregv1.TypeChecking{},
+			}
+			objects = append(objects, &policy)
+		case "ValidatingAdmissionPolicyBinding":
+			var binding admissionregv1.ValidatingAdmissionPolicyBinding
+			if err := runtime.DefaultUnstructuredConverter.FromUnstructured(object.Object, &binding); err != nil {
+				t.Fatal(err)
+			}
+			objects = append(objects, &binding)
+		}
 	}
+	return ctrlfake.NewClientBuilder().WithScheme(scheme).WithObjects(objects...).Build()
 }
 
 func TestLeaseHolderStopsItsWriterBeforeReturning(t *testing.T) {

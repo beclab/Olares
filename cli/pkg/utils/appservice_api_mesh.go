@@ -135,9 +135,6 @@ func prepareAppServiceAPIValues(values, previous map[string]any, tenants []AppSe
 		slices.Sort(staticTenants)
 		marketValues["tenants"] = slices.Compact(staticTenants)
 		values["marketBackendMTLS"] = marketValues
-		if previous["marketLinkerd"] == true {
-			values["marketLinkerd"] = true
-		}
 	}
 	return nil
 }

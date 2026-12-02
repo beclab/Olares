@@ -89,7 +89,7 @@ func finishMarketBackend(cfg *action.Configuration, checks marketCutoverChecks, 
 		return err
 	}
 	market, _ := current.Config["marketBackendMTLS"].(map[string]any)
-	needsPreparation := market["prepare"] != true || current.Config["marketLinkerd"] != true
+	needsPreparation := market["prepare"] != true
 	prepared := *current
 	if needsPreparation {
 		if market == nil {
@@ -97,15 +97,12 @@ func finishMarketBackend(cfg *action.Configuration, checks marketCutoverChecks, 
 		} else {
 			market = maps.Clone(market)
 		}
-		if market["prepare"] != true {
-			// Keep existing static ownership on later upgrades. The tenant
-			// reconciler enrolls users added after this first preparation.
-			market["tenants"] = api["tenants"]
-		}
+		// Keep existing static ownership on later upgrades. The tenant
+		// reconciler enrolls users added after this first preparation.
+		market["tenants"] = api["tenants"]
 		market["prepare"] = true
 		prepared.Config = maps.Clone(current.Config)
 		prepared.Config["marketBackendMTLS"] = market
-		prepared.Config["marketLinkerd"] = true
 	}
 	bootstrap, err := appServicePolicyManifest(&prepared)
 	if err != nil {
@@ -151,7 +148,6 @@ func finishMarketBackend(cfg *action.Configuration, checks marketCutoverChecks, 
 	if needsPreparation {
 		if err := advance(map[string]any{
 			"marketBackendMTLS": market,
-			"marketLinkerd":     true,
 		}); err != nil {
 			return fmt.Errorf("prepare Market mesh policy: %w", err)
 		}

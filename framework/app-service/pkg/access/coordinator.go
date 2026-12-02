@@ -128,22 +128,43 @@ func guardsReady(ctx context.Context, c client.Client) error {
 		if err := c.Get(ctx, client.ObjectKey{Name: name}, &binding); err != nil {
 			return err
 		}
-		if binding.Spec.PolicyName != name || binding.Spec.MatchResources != nil ||
-			!slices.Contains(binding.Spec.ValidationActions, admissionregv1.Deny) {
-			return fmt.Errorf("admission policy %s has no unrestricted deny binding", name)
+		if binding.Spec.PolicyName != name || !slices.Contains(binding.Spec.ValidationActions, admissionregv1.Deny) {
+			return fmt.Errorf("admission policy %s has no deny binding", name)
 		}
 		if name == writerGuard {
+			if !matchesWriterProjections(binding.Spec.MatchResources) {
+				return fmt.Errorf("projection writer guard must match exactly the managed projections")
+			}
 			kind, ref := policy.Spec.ParamKind, binding.Spec.ParamRef
 			if kind == nil || kind.APIVersion != "coordination.k8s.io/v1" || kind.Kind != "Lease" ||
 				ref == nil || ref.Name != writerLease || ref.Namespace != PolicyNamespace || ref.Selector != nil ||
 				ref.ParameterNotFoundAction == nil || *ref.ParameterNotFoundAction != admissionregv1.DenyAction {
 				return fmt.Errorf("projection writer guard is not bound to the writer Lease")
 			}
-		} else if policy.Spec.ParamKind != nil || binding.Spec.ParamRef != nil {
-			return fmt.Errorf("unexpected parameter for %s", name)
+		} else {
+			if binding.Spec.MatchResources != nil {
+				return fmt.Errorf("admission policy %s has a restricted deny binding", name)
+			}
+			if policy.Spec.ParamKind != nil || binding.Spec.ParamRef != nil {
+				return fmt.Errorf("unexpected parameter for %s", name)
+			}
 		}
 	}
 	return nil
+}
+
+func matchesWriterProjections(match *admissionregv1.MatchResources) bool {
+	if match == nil || (match.MatchPolicy != nil && *match.MatchPolicy != admissionregv1.Equivalent) ||
+		len(match.ResourceRules) != 0 || len(match.ExcludeResourceRules) != 0 {
+		return false
+	}
+	// The API server defaults an omitted namespace selector to an empty selector.
+	if selector := match.NamespaceSelector; selector != nil && (len(selector.MatchLabels) != 0 || len(selector.MatchExpressions) != 0) {
+		return false
+	}
+	selector := match.ObjectSelector
+	return selector != nil && len(selector.MatchLabels) == 1 && selector.MatchLabels[ManagedByLabel] == ManagedByAccessPolicy &&
+		len(selector.MatchExpressions) == 0
 }
 
 func reconcilePolicyPass(ctx context.Context, c client.Client, ready bool) error {

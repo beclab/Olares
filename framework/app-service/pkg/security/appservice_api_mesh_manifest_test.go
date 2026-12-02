@@ -34,6 +34,11 @@ func renderMeshManifests(t *testing.T, values map[string]any, templates ...strin
 
 func renderMeshManifestsInNamespace(t *testing.T, namespace string, onlyReleaseNamespace bool, values map[string]any, templates ...string) (map[string]map[string]any, error) {
 	t.Helper()
+	return renderMeshRelease(t, "mesh-test", namespace, onlyReleaseNamespace, values, templates...)
+}
+
+func renderMeshRelease(t *testing.T, release, namespace string, onlyReleaseNamespace bool, values map[string]any, templates ...string) (map[string]map[string]any, error) {
+	t.Helper()
 	c := &chart.Chart{Metadata: &chart.Metadata{Name: "app-service-mesh-test"}}
 	for _, file := range templates {
 		data, err := os.ReadFile(file)
@@ -44,7 +49,7 @@ func renderMeshManifestsInNamespace(t *testing.T, namespace string, onlyReleaseN
 		addL4ReleaseFile(t, c, file)
 	}
 	values["rootPath"] = "/olares"
-	input, err := chartutil.ToRenderValues(c, values, chartutil.ReleaseOptions{Name: "mesh-test", Namespace: namespace}, nil)
+	input, err := chartutil.ToRenderValues(c, values, chartutil.ReleaseOptions{Name: release, Namespace: namespace}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -163,7 +168,6 @@ func TestAppServiceAPIMeshRolloutAndPortBoundaries(t *testing.T) {
 		t.Fatal("activated API workload without prepared policies")
 	}
 	preparing := meshValues(false)
-	preparing["marketLinkerd"] = true
 	prepared, err := renderAppServiceMeshManifests(t, preparing)
 	if err != nil {
 		t.Fatal(err)
@@ -229,7 +233,6 @@ func TestAppServiceAPIMeshRolloutAndPortBoundaries(t *testing.T) {
 		}
 	}
 	activeValues["appServiceAPI"].(map[string]any)["userProvisioners"] = []string{"alice"}
-	activeValues["marketLinkerd"] = true
 	activeValues["marketBackendMTLS"] = map[string]any{"prepare": true, "activate": true, "tenants": []string{"alice", "bob"}}
 	rollout, err := renderAppServiceMeshManifests(t, activeValues)
 	if err != nil {
@@ -535,9 +538,8 @@ func TestFilesBackendHTTPMeshRequiresRegisteredMethodPathAndCaller(t *testing.T)
 }
 
 func TestMarketMeshRequiresEnrollmentAndMatchingTenant(t *testing.T) {
-	values := func(prepare, activate, inject bool, tenants ...string) map[string]any {
+	values := func(prepare, activate bool, tenants ...string) map[string]any {
 		return map[string]any{
-			"marketLinkerd": inject,
 			"marketBackendMTLS": map[string]any{
 				"prepare": prepare, "activate": activate, "tenants": tenants,
 			},
@@ -545,20 +547,19 @@ func TestMarketMeshRequiresEnrollmentAndMatchingTenant(t *testing.T) {
 			"bfl":           map[string]any{"username": "alice"},
 		}
 	}
-	missingReader := values(true, true, true, "alice")
+	missingReader := values(true, true, "alice")
 	delete(missingReader, "appServiceAPI")
 	for _, input := range []map[string]any{
 		missingReader,
-		values(false, true, true, "alice"),
-		values(true, true, false, "alice"),
-		values(true, false, true, "alice", "alice"),
-		values(true, false, true, "*"),
+		values(false, true, "alice"),
+		values(true, false, "alice", "alice"),
+		values(true, false, "*"),
 	} {
 		if _, err := renderAppServiceMeshManifests(t, input); err == nil {
 			t.Fatalf("accepted incomplete or unsafe config %v", input)
 		}
 	}
-	dynamic, err := renderAppServiceMeshManifests(t, values(true, true, true))
+	dynamic, err := renderAppServiceMeshManifests(t, values(true, true))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -569,7 +570,7 @@ func TestMarketMeshRequiresEnrollmentAndMatchingTenant(t *testing.T) {
 
 	var marketImage any
 	for _, activate := range []bool{false, true} {
-		resources, err := renderAppServiceMeshManifests(t, values(true, activate, true, "alice", "bob"))
+		resources, err := renderAppServiceMeshManifests(t, values(true, activate, "alice", "bob"))
 		if err != nil {
 			t.Fatal(err)
 		}

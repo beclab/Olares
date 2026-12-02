@@ -66,13 +66,17 @@ metadata:
   name: wizard
   namespace: {{ .Release.Namespace }}
 spec:
+  {{- if eq .Release.Name "wizard" }}
   type: NodePort
+  {{- else }}
+  type: ClusterIP
+  {{- end }}
   selector:
     app: wizard
   ports:
     - protocol: TCP
       port: 80
       targetPort: 80
-      {{ if and .Values.desktop .Values.desktop.nodeport }}
-      nodePort: {{ .Values.desktop.nodeport }}
-      {{ end }}
+      {{- if eq .Release.Name "wizard" }}
+      nodePort: 30180
+      {{- end }}
