@@ -11,7 +11,9 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
+	"reflect"
 	"strings"
+	"sync"
 	"time"
 
 	"bytetrade.io/web3os/bfl/pkg/apis/iam/v1alpha1/operator"
@@ -41,6 +43,31 @@ type Subscriber struct {
 	*watchers.Subscriber
 	client        clientset.ClientInterface
 	dynamicClient *dynamic_client.ResourceClient[appv1.Application]
+
+	// latest holds the most recent Application seen by this watcher, keyed by
+	// name.  Queued checks read from it instead of a separate informer cache,
+	// which may lag behind the event that scheduled the check.
+	latestMu sync.Mutex
+	latest   map[string]*appv1.Application
+}
+
+// queueKey is deliberately value-based.  The shared watcher queue deduplicates
+// equal items, while informer callbacks provide a new *Application on every
+// update.  Queuing those pointers directly therefore lets one application
+// build an unbounded number of independent retry chains.
+type queueKey struct {
+	Namespace string
+	Name      string
+}
+
+// customDomainCheckInput is the subset of a custom domain configuration that
+// can change the result of checkcname.  cname_status is intentionally absent:
+// it is output written by this controller and must not trigger another check.
+type customDomainCheckInput struct {
+	ThirdPartyDomain  string
+	CnameTarget       string
+	CnameTargetStatus string
+	ReverseProxyType  string
 }
 
 func (s *Subscriber) WithKubeConfig(config *rest.Config) *Subscriber {
@@ -67,14 +94,11 @@ func (s *Subscriber) HandleEvent() cache.ResourceEventHandler {
 
 		Handler: cache.ResourceEventHandlerFuncs{
 			AddFunc: func(obj interface{}) {
-				eobj := watchers.EnqueueObj{
-					Subscribe: s,
-					Obj:       obj,
-					Action:    watchers.ADD,
-				}
-				s.Watchers.Enqueue(eobj)
+				s.setLatest(obj)
+				s.enqueue(obj)
 			},
 			DeleteFunc: func(obj interface{}) {
+				s.deleteLatest(obj)
 				eobj := watchers.EnqueueObj{
 					Subscribe: s,
 					Obj:       obj,
@@ -83,25 +107,136 @@ func (s *Subscriber) HandleEvent() cache.ResourceEventHandler {
 				s.Watchers.Enqueue(eobj)
 			},
 			UpdateFunc: func(oldObj, newObj interface{}) {
-				eobj := watchers.EnqueueObj{
-					Subscribe: s,
-					Obj:       newObj,
-					Action:    watchers.UPDATE,
+				s.setLatest(newObj)
+				if !customDomainCheckInputChanged(oldObj, newObj) {
+					return
 				}
-				s.Watchers.Enqueue(eobj)
+				s.enqueue(newObj)
 			},
 		},
 	}
 }
 
-func (s *Subscriber) Do(ctx context.Context, obj interface{}, action watchers.Action) error {
-	var err error
-	var request, ok = obj.(*appv1.Application)
+// customDomainCheckInputChanged prevents unrelated Application updates and
+// this controller's cname_status write-back from scheduling a DNS check.
+// If either object cannot be decoded, enqueue conservatively rather than
+// risking a missed reconciliation.
+func customDomainCheckInputChanged(oldObj, newObj interface{}) bool {
+	oldApp, ok := oldObj.(*appv1.Application)
 	if !ok {
-		return errors.New("invalid object")
+		return true
+	}
+	newApp, ok := newObj.(*appv1.Application)
+	if !ok {
+		return true
 	}
 
-	if ok = s.isOwnerApp(request); !ok {
+	oldInput, ok := customDomainCheckInputs(oldApp)
+	if !ok {
+		return true
+	}
+	newInput, ok := customDomainCheckInputs(newApp)
+	if !ok {
+		return true
+	}
+	return !reflect.DeepEqual(oldInput, newInput)
+}
+
+func customDomainCheckInputs(app *appv1.Application) (map[string]customDomainCheckInput, bool) {
+	customDomains := app.EffectiveSettings(constants.Username)[constants.ApplicationCustomDomain]
+	if customDomains == "" {
+		return map[string]customDomainCheckInput{}, true
+	}
+
+	var domains map[string]map[string]string
+	if err := json.Unmarshal([]byte(customDomains), &domains); err != nil {
+		return nil, false
+	}
+
+	inputs := make(map[string]customDomainCheckInput, len(domains))
+	for entrance, domain := range domains {
+		inputs[entrance] = customDomainCheckInput{
+			ThirdPartyDomain:  domain[constants.ApplicationThirdPartyDomain],
+			CnameTarget:       domain[constants.ApplicationCustomDomainCnameTarget],
+			CnameTargetStatus: domain[constants.ApplicationCustomDomainCnameTargetStatus],
+			ReverseProxyType:  domain[constants.ApplicationReverseProxyType],
+		}
+	}
+	return inputs, true
+}
+
+func (s *Subscriber) setLatest(obj interface{}) {
+	app, ok := obj.(*appv1.Application)
+	if !ok {
+		return
+	}
+	s.latestMu.Lock()
+	defer s.latestMu.Unlock()
+	if s.latest == nil {
+		s.latest = make(map[string]*appv1.Application)
+	}
+	s.latest[app.Name] = app
+}
+
+func (s *Subscriber) deleteLatest(obj interface{}) {
+	app, ok := obj.(*appv1.Application)
+	if !ok {
+		return
+	}
+	s.latestMu.Lock()
+	defer s.latestMu.Unlock()
+	delete(s.latest, app.Name)
+}
+
+// getLatest returns a copy because checkCustomDomainStatus mutates the
+// Application before writing it back.
+func (s *Subscriber) getLatest(name string) (*appv1.Application, bool) {
+	s.latestMu.Lock()
+	defer s.latestMu.Unlock()
+	app, ok := s.latest[name]
+	if !ok {
+		return nil, false
+	}
+	return app.DeepCopy(), true
+}
+
+// enqueue normalizes ADD and UPDATE to the same stable queue item.  Both
+// actions run the same reconciliation path, and the latest Application seen
+// by this watcher is used when the item is processed.
+func (s *Subscriber) enqueue(obj interface{}) {
+	app, ok := obj.(*appv1.Application)
+	if !ok {
+		klog.Error("not application resource, invalid obj")
+		return
+	}
+	s.Watchers.Enqueue(watchers.EnqueueObj{
+		Subscribe: s,
+		Obj: queueKey{
+			Namespace: app.Namespace,
+			Name:      app.Name,
+		},
+		Action: watchers.UPDATE,
+	})
+}
+
+func (s *Subscriber) Do(ctx context.Context, obj interface{}, action watchers.Action) error {
+	var request *appv1.Application
+
+	if key, ok := obj.(queueKey); ok {
+		// A queued update may outlive its Application.  The desired state is
+		// already reached, so do not create a permanent retry loop.
+		if request, ok = s.getLatest(key.Name); !ok {
+			return nil
+		}
+	} else {
+		var ok bool
+		request, ok = obj.(*appv1.Application)
+		if !ok {
+			return errors.New("invalid object")
+		}
+	}
+
+	if !s.isOwnerApp(request) {
 		return nil
 	}
 
@@ -109,11 +244,6 @@ func (s *Subscriber) Do(ctx context.Context, obj interface{}, action watchers.Ac
 
 	switch action {
 	case watchers.ADD, watchers.UPDATE:
-		request, err = s.getObj(request.GetName())
-		if err != nil {
-			return err
-		}
-		obj = request
 		if err := s.checkCustomDomainStatus(request); err != nil {
 			return fmt.Errorf("%s, app: %s-%s", err.Error(), request.Spec.Name, request.Spec.Namespace)
 		}
@@ -476,10 +606,6 @@ func (s *Subscriber) getReverseProxyType() (string, error) {
 		return "", err
 	}
 	return op.GetReverseProxyType()
-}
-
-func (s *Subscriber) getObj(appName string) (*appv1.Application, error) {
-	return s.dynamicClient.Get(context.Background(), appName, metav1.GetOptions{})
 }
 
 // isOwnerApp reports whether this BFL instance should react to the given
