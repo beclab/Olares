@@ -463,7 +463,10 @@ func (t *CheckAppServiceAPIPolicies) Execute(runtime connector.Runtime) error {
 	if err := utils.ActivateAppServiceAPI(ctx, config); err != nil {
 		return err
 	}
-	return utils.WaitForVaultMesh(ctx, config, chart)
+	if err := utils.WaitForVaultMesh(ctx, config, chart); err != nil {
+		return err
+	}
+	return utils.ActivateMarketBackend(ctx, config)
 }
 
 func getGpuType(gpuEnable bool) (gpuType string) {

@@ -10,7 +10,7 @@ func TestAppServiceMeshScopedWrites(t *testing.T) {
 	tenants := []string{"alice", "bob"}
 	values := map[string]any{
 		"appServiceAPI":     map[string]any{"strict": true, "tenants": tenants},
-		"marketBackendMTLS": map[string]any{"prepare": true, "activate": true, "tenants": tenants},
+		"marketBackendMTLS": map[string]any{"prepare": true, "tenants": tenants},
 		"marketLinkerd":     true,
 	}
 	render := func(lifecycle, systemEnvWrites bool) map[string]map[string]any {
@@ -18,6 +18,7 @@ func TestAppServiceMeshScopedWrites(t *testing.T) {
 		mesh := values["appServiceAPI"].(map[string]any)
 		delete(mesh, "marketLifecycleTenants")
 		delete(mesh, "systemEnvWriterTenants")
+		values["marketBackendMTLS"].(map[string]any)["activate"] = lifecycle
 		if lifecycle {
 			mesh["marketLifecycleTenants"] = tenants
 		}
@@ -33,21 +34,17 @@ func TestAppServiceMeshScopedWrites(t *testing.T) {
 	prepared, active := render(false, false), render(true, true)
 	lifecycleOnly := render(true, false)
 	envOnly := render(false, true)
-	for _, kind := range []string{"HTTPRoute", "AuthorizationPolicy", "MeshTLSAuthentication"} {
-		if name := kind + "/market-chart-admins"; prepared[name] != nil || envOnly[name] != nil {
-			t.Fatalf("owner/admin list authorization was generated before Market lifecycle activation: %s", name)
+	for name, path := range map[string]string{
+		"market-chart-admins": "/app-service/v1/users/admins",
+		"market-chart-values": "/app-service/v1/apps/oamvalues",
+		"market-cluster-apps": "/app-service/v1/all/apps",
+	} {
+		for _, stage := range []map[string]map[string]any{prepared, active} {
+			checkAppServiceCapability(t, stage, name, "os-framework", "market-sa", []any{map[string]any{
+				"method": "GET",
+				"path":   map[string]any{"type": "Exact", "value": path},
+			}})
 		}
-	}
-	checkAppServiceCapability(t, active, "market-chart-admins", "os-framework", "market-sa", []any{map[string]any{
-		"method": "GET",
-		"path":   map[string]any{"type": "Exact", "value": "/app-service/v1/users/admins"},
-	}})
-	checkAppServiceCapability(t, active, "market-chart-values", "os-framework", "market-sa", []any{map[string]any{
-		"method": "GET",
-		"path":   map[string]any{"type": "Exact", "value": "/app-service/v1/apps/oamvalues"},
-	}})
-	if prepared["AuthorizationPolicy/market-chart-values"] != nil {
-		t.Fatal("preparation granted Market its chart-values capability")
 	}
 	for _, tenant := range tenants {
 		t.Run(tenant, func(t *testing.T) {

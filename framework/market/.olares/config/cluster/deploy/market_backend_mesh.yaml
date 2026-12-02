@@ -118,6 +118,19 @@ spec:
           protocol: TCP
         - port: 4143
           protocol: TCP
+    # The model directory routes authorize the provider's two read-only requests.
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: os-framework
+          podSelector:
+            matchLabels:
+              app: system-provider
+              traffic.olares.io/platform-mesh: "true"
+              linkerd.io/control-plane-ns: os-mesh
+      ports:
+        - port: 4143
+          protocol: TCP
 {{- range $tenant := $tenants }}
     - from:
         - namespaceSelector:

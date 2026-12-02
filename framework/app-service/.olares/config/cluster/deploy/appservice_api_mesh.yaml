@@ -31,8 +31,8 @@
 {{- range $name, $path := dict "market-status-user" "/user-info" "market-status-user-resource" "/user/resource" "market-status-cluster-resource" "/cluster/resource" "market-status-version" "/terminus/version" -}}
 {{- $routes = append $routes (dict "name" $name "namespace" "os-framework" "account" "market-sa" "method" "GET" "path" (printf "/app-service/v1%s" $path)) -}}
 {{- end -}}
-{{- if hasKey $mesh "marketLifecycleTenants" -}}
-{{- /* Chart upload and status correction read device-wide data without a tenant header. */ -}}
+{{- if and $marketMesh.prepare .Values.marketLinkerd -}}
+{{- /* These Market reads are needed during bootstrap, before tenant writes are enrolled. */ -}}
 {{- $routes = append $routes (dict "name" "market-chart-admins" "namespace" "os-framework" "account" "market-sa" "method" "GET" "path" "/app-service/v1/users/admins") -}}
 {{- $routes = append $routes (dict "name" "market-cluster-apps" "namespace" "os-framework" "account" "market-sa" "method" "GET" "path" "/app-service/v1/all/apps") -}}
 {{- $routes = append $routes (dict "name" "market-chart-values" "namespace" "os-framework" "account" "market-sa" "method" "GET" "path" "/app-service/v1/apps/oamvalues") -}}

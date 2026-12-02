@@ -89,6 +89,12 @@ func TestMarketChartMeshAuthorizesOnlyInstallerReads(t *testing.T) {
 			"app": "appstore", "traffic.olares.io/market-backend-mtls": "required",
 		}) || !reflect.DeepEqual(policy.Spec.Ingress, []netv1.NetworkPolicyIngressRule{
 		{From: []netv1.NetworkPolicyPeer{platformPeer("os-framework", appServiceChartRepository.from.selector)}, Ports: []netv1.NetworkPolicyPort{tcpPort(82), tcpPort(4143)}},
+		{
+			From: []netv1.NetworkPolicyPeer{platformPeer("os-framework", map[string]string{
+				"app": "system-provider", "traffic.olares.io/platform-mesh": "true", platformMeshControlPlaneLabel: "os-mesh",
+			})},
+			Ports: []netv1.NetworkPolicyPort{tcpPort(4143)},
+		},
 		{From: []netv1.NetworkPolicyPeer{platformPeer("user-system-alice", map[string]string{"app": "systemserver", platformMeshControlPlaneLabel: "os-mesh"})}, Ports: []netv1.NetworkPolicyPort{tcpPort(8080), tcpPort(4143)}},
 		{From: []netv1.NetworkPolicyPeer{platformPeer("user-system-bob", map[string]string{"app": "systemserver", platformMeshControlPlaneLabel: "os-mesh"})}, Ports: []netv1.NetworkPolicyPort{tcpPort(8080), tcpPort(4143)}},
 	}) {
