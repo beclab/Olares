@@ -42,6 +42,9 @@ var (
 // BackupBackendService identifies the optional Backup API watched for BFL egress.
 var BackupBackendService = types.NamespacedName{Namespace: "os-framework", Name: "backup-server"}
 
+// KvrocksBackendService serves both platform and per-tenant FSNotify clients.
+var KvrocksBackendService = types.NamespacedName{Namespace: "os-platform", Name: "redis-cluster-proxy"}
+
 func gatewayDataPlanePods(gateway string) map[string]string {
 	return map[string]string{
 		"gateway.envoyproxy.io/owning-gateway-name":      gateway,
@@ -86,6 +89,8 @@ var platformServiceFlows = []platformServiceFlow{
 	{"authelia-citus", workload("os-framework", "app", "authelia-backend"), types.NamespacedName{Namespace: "os-platform", Name: "citus-headless"}, citusPods, 5432, 5432, ""},
 	{"infisical-citus", workload("os-protected", "app", "infisical"), types.NamespacedName{Namespace: "os-platform", Name: "citus-headless"}, citusPods, 5432, 5432, ""},
 	{"infisical-kvrocks", workload("os-protected", "app", "infisical"), types.NamespacedName{Namespace: "os-platform", Name: "redis-cluster-proxy"}, kvrocksPods, 6379, 6666, ""},
+	{"fsnotify-kvrocks", workload("os-platform", "app", "jfsnotify-proxy"), types.NamespacedName{Namespace: "os-platform", Name: "redis-cluster-proxy"}, kvrocksPods, 6379, 6666, ""},
+	{"fsnotify-daemon-kvrocks", workload("os-platform", "app", "jfsnotify-daemon"), types.NamespacedName{Namespace: "os-platform", Name: "redis-cluster-proxy"}, kvrocksPods, 6379, 6666, ""},
 	{"files-kvrocks", workload("os-framework", "app", "files"), types.NamespacedName{Namespace: "os-platform", Name: "redis-cluster-proxy"}, kvrocksPods, 6379, 6666, ""},
 	{"vault-citus", workload("os-framework", "app", "vault-server"), types.NamespacedName{Namespace: "os-platform", Name: "citus-headless"}, citusPods, 5432, 5432, ""},
 	{"vault-nats", workload("os-framework", "app", "vault-server"), types.NamespacedName{Namespace: "os-platform", Name: "nats"}, natsPods, 4222, 4222, "nats"},
@@ -117,6 +122,13 @@ var systemServerVaultFlow = platformServiceFlow{
 	to:          map[string]string{"app": "vault-server"},
 	servicePort: 3000,
 	targetPort:  3000,
+}
+
+var systemServerAutheliaFlow = platformServiceFlow{
+	service:     types.NamespacedName{Namespace: "os-framework", Name: "authelia-backend"},
+	to:          map[string]string{"app": "authelia-backend"},
+	servicePort: 9091,
+	targetPort:  9091,
 }
 
 var systemServerMeshedProviderFlows = []platformServiceFlow{
@@ -184,9 +196,20 @@ var systemServerEnrollingFlows = []platformServiceFlow{
 }
 
 const (
-	platformMeshControlPlaneLabel = "linkerd.io/control-plane-ns"
-	autheliaBFLFlowName           = "authelia-bfl"
+	platformMeshControlPlaneLabel    = "linkerd.io/control-plane-ns"
+	autheliaBFLFlowName              = "authelia-bfl"
+	systemServerAutheliaIngressName  = "olares-platform-systemserver-authelia-ingress"
+	tenantFSNotifyKvrocksIngressName = "olares-platform-tenant-fsnotify-kvrocks-ingress"
 )
+
+// IsTenantFSNotifyService identifies the Service shipped with the optional tenant FSNotify chart.
+func IsTenantFSNotifyService(key types.NamespacedName) bool {
+	return IsUserSystemNamespaces(key.Namespace) && key.Name == "fsnotify-svc"
+}
+
+func tenantFSNotifyKvrocksFlow(namespace string) platformServiceFlow {
+	return platformServiceFlow{"tenant-fsnotify-kvrocks", workload(namespace, "app", "jfsnotify-proxy"), KvrocksBackendService, kvrocksPods, 6379, 6666, ""}
+}
 
 func autheliaBFLFlow(space string) platformServiceFlow {
 	return platformServiceFlow{autheliaBFLFlowName, platformAuthelia, types.NamespacedName{Namespace: space, Name: "bfl"}, bflPods, 80, 8080, ""}
@@ -247,6 +270,7 @@ func platformTrafficFlows(namespace string) []platformServiceFlow {
 		{"desktop-secrets", frontend("olares-app"), types.NamespacedName{Namespace: system, Name: "secret"}, systemProxy, 28080, 28080, ""},
 		{"desktop-nats", frontend("olares-app"), types.NamespacedName{Namespace: system, Name: "nats"}, systemProxy, 4222, 4222, ""},
 		{"desktop-redis", frontend("olares-app"), types.NamespacedName{Namespace: system, Name: "redis-cluster-proxy"}, systemProxy, 6379, 6379, ""},
+		tenantFSNotifyKvrocksFlow(system),
 		{"bfl-cert-refresh", platformWorkload{space, map[string]string{
 			"app.kubernetes.io/name": "bfl-cert-refresh", platformMeshControlPlaneLabel: "os-mesh",
 		}}, bfl, bflPods, 80, 8080, ""},
@@ -320,6 +344,9 @@ func ActivePlatformTrafficServices(namespace string, pods []corev1.Pod) []types.
 }
 
 func PlatformTrafficNamespaces(service types.NamespacedName) []string {
+	if IsTenantFSNotifyService(service) {
+		return []string{KvrocksBackendService.Namespace}
+	}
 	if service == appServiceChartRepository.service {
 		return []string{appServiceChartRepository.from.namespace}
 	}
@@ -348,6 +375,9 @@ func BuildPlatformTrafficPolicies(namespace string, services map[types.Namespace
 	if namespace == lldapServiceKey.Namespace {
 		policies = append(policies, lldapExistingCallersPolicy(services[lldapServiceKey]))
 	}
+	if namespace == KvrocksBackendService.Namespace {
+		policies = append(policies, tenantFSNotifyKvrocksIngress(services))
+	}
 	if namespace == appServiceChartRepository.from.namespace {
 		// The Market Helm chart owns ingress so this optional dependency
 		// doesn't isolate Market before its strict rollout.
@@ -356,6 +386,7 @@ func BuildPlatformTrafficPolicies(namespace string, services map[types.Namespace
 		policies = append(policies, infisicalVault.egressPolicy(services[infisicalVault.service]))
 	}
 	if namespace == platformAuthelia.namespace {
+		policies = append(policies, systemServerAutheliaIngress(services[systemServerAutheliaFlow.service]))
 		// Platform callers use BFL in multiple tenants. Rebuild the source
 		// policies from the Service inventory so stale grants are withdrawn.
 		var spaces []string
@@ -404,6 +435,73 @@ func BuildPlatformTrafficPolicies(namespace string, services map[types.Namespace
 		policies = append(policies, systemServerCitusEgress(namespace))
 	}
 	return policies
+}
+
+func tenantFSNotifyKvrocksIngress(services map[types.NamespacedName]*corev1.Service) netv1.NetworkPolicy {
+	flow := tenantFSNotifyKvrocksFlow("")
+	policy := netv1.NetworkPolicy{
+		ObjectMeta: npMeta(tenantFSNotifyKvrocksIngressName, flow.service.Namespace),
+		Spec: netv1.NetworkPolicySpec{
+			PodSelector: metav1.LabelSelector{MatchLabels: flow.to},
+			PolicyTypes: []netv1.PolicyType{netv1.PolicyTypeIngress},
+		},
+	}
+	if !flow.matchesService(services[flow.service]) {
+		return policy
+	}
+	var namespaces []string
+	for key, service := range services {
+		if !IsTenantFSNotifyService(key) {
+			continue
+		}
+		caller := platformServiceFlow{service: key, to: flow.from.selector, servicePort: 5079, targetPort: 5079}
+		if caller.matchesService(service) {
+			namespaces = append(namespaces, key.Namespace)
+		}
+	}
+	if len(namespaces) == 0 {
+		return policy
+	}
+	slices.Sort(namespaces)
+	from := make([]netv1.NetworkPolicyPeer, 0, len(namespaces))
+	for _, namespace := range namespaces {
+		peer := platformPeer(namespace, flow.from.selector)
+		peer.NamespaceSelector.MatchLabels[NamespaceTypeLabel] = Internal
+		peer.NamespaceSelector.MatchLabels[NamespaceOwnerLabel] = strings.TrimPrefix(namespace, "user-system-")
+		from = append(from, peer)
+	}
+	policy.Spec.Ingress = []netv1.NetworkPolicyIngressRule{{From: from, Ports: []netv1.NetworkPolicyPort{tcpPort(flow.targetPort)}}}
+	return policy
+}
+
+func systemServerAutheliaIngress(service *corev1.Service) netv1.NetworkPolicy {
+	pods := maps.Clone(platformAuthelia.selector)
+	pods[platformMeshControlPlaneLabel] = MeshControlPlaneNamespace
+	policy := netv1.NetworkPolicy{
+		ObjectMeta: npMeta(systemServerAutheliaIngressName, systemServerAutheliaFlow.service.Namespace),
+		Spec: netv1.NetworkPolicySpec{
+			PodSelector: metav1.LabelSelector{
+				MatchLabels:      pods,
+				MatchExpressions: []metav1.LabelSelectorRequirement{excludeStrictAuthBackend},
+			},
+			PolicyTypes: []netv1.PolicyType{netv1.PolicyTypeIngress},
+		},
+	}
+	if systemServerAutheliaFlow.matchesService(service) {
+		policy.Spec.Ingress = []netv1.NetworkPolicyIngressRule{{
+			From: []netv1.NetworkPolicyPeer{{
+				NamespaceSelector: &metav1.LabelSelector{
+					MatchLabels:      map[string]string{NamespaceTypeLabel: Internal},
+					MatchExpressions: []metav1.LabelSelectorRequirement{{Key: NamespaceOwnerLabel, Operator: metav1.LabelSelectorOpExists}},
+				},
+				PodSelector: &metav1.LabelSelector{MatchLabels: map[string]string{
+					"app": "systemserver", "traffic.olares.io/platform-mesh": "true", platformMeshControlPlaneLabel: MeshControlPlaneNamespace,
+				}},
+			}},
+			Ports: []netv1.NetworkPolicyPort{tcpPort(4143)},
+		}}
+	}
+	return policy
 }
 
 // Desktop still uses the BFL API on installations where BFL has not enrolled
@@ -709,6 +807,8 @@ func RestrictPlatformHTTPIngress(policy *netv1.NetworkPolicy) {
 		"olares-platform-desktop-nats-ingress", "olares-platform-desktop-redis-ingress", "olares-platform-authelia-ldap-ingress",
 		"olares-platform-lldap-citus-ingress", "olares-platform-authelia-citus-ingress", "olares-platform-infisical-citus-ingress", "olares-platform-vault-citus-ingress",
 		"olares-platform-infisical-kvrocks-ingress", "olares-platform-files-kvrocks-ingress",
+		"olares-platform-fsnotify-kvrocks-ingress", "olares-platform-fsnotify-daemon-kvrocks-ingress",
+		tenantFSNotifyKvrocksIngressName,
 		"olares-platform-entry-gateway-xds-ingress", "olares-platform-internal-gateway-xds-ingress",
 		"olares-platform-l4-entry-ingress", "olares-platform-l4-authz-ingress", l4HostIngressName,
 		"olares-platform-app-service-entry-readiness-ingress", "olares-platform-app-service-authz-readiness-ingress":

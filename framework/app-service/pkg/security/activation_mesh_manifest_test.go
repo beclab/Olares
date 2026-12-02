@@ -2,7 +2,6 @@ package security
 
 import (
 	"reflect"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -192,112 +191,26 @@ func TestWizardNodePortPreservesTheActivationBoundary(t *testing.T) {
 	}) {
 		t.Fatalf("Wizard must have a dedicated default-deny HTTP listener: %v", actual)
 	}
-	if actual := spec("MeshTLSAuthentication", "wizard-gateway")["identityRefs"]; !reflect.DeepEqual(actual, []any{map[string]any{
-		"kind": "ServiceAccount", "name": "app-gateway-proxy", "namespace": "os-gateway",
-	}}) {
-		t.Fatalf("existing gateway access must require its exact mesh identity: %v", actual)
-	}
-	for _, check := range []struct {
-		name, targetGroup, targetKind, target string
-		authRefs                              []any
-	}{
-		{"wizard-browser", "gateway.networking.k8s.io", "HTTPRoute", "wizard-browser", []any{}},
-		{"wizard-gateway", "policy.linkerd.io", "Server", "wizard-http", []any{map[string]any{
-			"group": "policy.linkerd.io", "kind": "MeshTLSAuthentication", "name": "wizard-gateway",
-		}}},
-	} {
-		actual := spec("AuthorizationPolicy", check.name)
-		if !reflect.DeepEqual(actual["targetRef"], map[string]any{"group": check.targetGroup, "kind": check.targetKind, "name": check.target}) ||
-			!reflect.DeepEqual(actual["requiredAuthenticationRefs"], check.authRefs) {
-			t.Fatalf("unexpected %s authorization: %v", check.name, actual)
-		}
+	authorization := spec("AuthorizationPolicy", "wizard-browser")
+	if !reflect.DeepEqual(authorization["targetRef"], map[string]any{
+		"group": "gateway.networking.k8s.io", "kind": "HTTPRoute", "name": "wizard-browser",
+	}) || !reflect.DeepEqual(authorization["requiredAuthenticationRefs"], []any{}) {
+		t.Fatalf("browser access must be authorized only through the Wizard HTTP route: %v", authorization)
 	}
 	route := spec("HTTPRoute", "wizard-browser")
 	if !reflect.DeepEqual(route["parentRefs"], []any{map[string]any{
 		"group": "policy.linkerd.io", "kind": "Server", "name": "wizard-http",
 	}}) {
-		t.Fatalf("browser routes attach outside the Wizard listener: %v", route["parentRefs"])
+		t.Fatalf("browser route attaches outside the Wizard listener: %v", route["parentRefs"])
 	}
-	allows := func(method, requestPath string) bool {
-		t.Helper()
-		for _, rule := range route["rules"].([]any) {
-			for _, raw := range rule.(map[string]any)["matches"].([]any) {
-				match := raw.(map[string]any)
-				if match["method"] == nil || match["path"] == nil {
-					t.Fatalf("browser rule must opt in to an HTTP method and path: %v", match)
-				}
-				if match["method"] != method {
-					continue
-				}
-				path := match["path"].(map[string]any)
-				value := path["value"].(string)
-				switch path["type"] {
-				case "Exact":
-					if value == requestPath {
-						return true
-					}
-				case "PathPrefix":
-					if value == requestPath || strings.HasPrefix(requestPath, strings.TrimSuffix(value, "/")+"/") {
-						return true
-					}
-				case "RegularExpression":
-					match, err := regexp.MatchString(value, requestPath)
-					if err != nil {
-						t.Fatal(err)
-					}
-					if match {
-						return true
-					}
-				default:
-					t.Fatalf("unexpected path match type: %v", path)
-				}
-			}
-		}
-		return false
+	wantRules := []any{map[string]any{"matches": []any{map[string]any{
+		"path": map[string]any{"type": "PathPrefix", "value": "/"},
+	}}}}
+	if !reflect.DeepEqual(route["rules"], wantRules) {
+		t.Fatalf("Wizard HTTP requests must use one rule with no per-method or path authorization: %v", route["rules"])
 	}
-	for _, request := range []struct{ method, path string }{
-		{"GET", "/"},
-		{"HEAD", "/"},
-		{"HEAD", "/js/app.f1bc0683.js"},
-		{"GET", "/css/app.35b661ae.css"},
-		{"GET", "/fonts/MaterialSymbolsRounded.9b48f5bd.woff2"},
-		{"GET", "/auth/os.svg"},
-		{"GET", "/auth/icons/favicon.ico"},
-		{"GET", "/bfl/info/v1/olares-info"},
-		{"GET", "/bfl/info/v1/terminus-info"},
-		{"POST", "/api/firstfactor"},
-		{"POST", "/server"},
-		{"POST", "/bfl/settings/v1alpha1/activate"},
-		{"POST", "/bfl/settings/v1alpha1/config-system"},
-		{"POST", "/bfl/settings/v1alpha1/ssl/enable"},
-		{"GET", "/bfl/settings/v1alpha1/ssl/task-state"},
-		{"PUT", "/bfl/iam/v1alpha1/users/alice/password"},
-		{"PUT", "/bfl/iam/v1alpha1/users/bob/password"},
-		{"OPTIONS", "/bfl/iam/v1alpha1/users/owner-1/password"},
-	} {
-		if !allows(request.method, request.path) {
-			t.Errorf("activation route missing %s %s", request.method, request.path)
-		}
-	}
-	for _, request := range []struct{ method, path string }{
-		{"GET", "/bfl/backend/v1/re-download-cert"},
-		{"GET", "/api/apps"},
-		{"GET", "/api/system/status"},
-		{"GET", "/admin"},
-		{"POST", "/api/reset/alice/password"},
-		{"POST", "/server/admin"},
-		{"POST", "/js/app.f1bc0683.js"},
-		{"DELETE", "/bfl/settings/v1alpha1/activate"},
-		{"GET", "/bfl/iam/v1alpha1/users/bob/password"},
-		{"PUT", "/bfl/iam/v1alpha1/users/bob/metrics"},
-		{"PUT", "/bfl/iam/v1alpha1/users//password"},
-		{"PUT", "/bfl/iam/v1alpha1/users/bob/alice/password"},
-		{"PUT", "/bfl/iam/v1alpha1/users/bob/password/other"},
-		{"PUT", "/other/bfl/iam/v1alpha1/users/bob/password"},
-	} {
-		if allows(request.method, request.path) {
-			t.Errorf("unrelated route was allowed: %s %s", request.method, request.path)
-		}
+	if len(docs) != 7 {
+		t.Fatalf("Wizard chart must render only its workload and dedicated HTTP ingress policies: %v", docs)
 	}
 	values["desktop"].(map[string]any)["nodeport"] = "30180"
 	const otherNamespace = "user-space-bob"

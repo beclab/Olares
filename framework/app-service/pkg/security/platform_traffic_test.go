@@ -152,6 +152,29 @@ func TestPlatformTrafficUsesPairedServiceAndTargetPorts(t *testing.T) {
 	if !IsTrafficGroupManagedNP(&out) || !IsTrafficGroupManagedNP(&in) {
 		t.Fatal("legacy sweep would prune platform policies")
 	}
+	fsnotifyCallers := map[string]string{
+		"fsnotify-kvrocks":        "jfsnotify-proxy",
+		"fsnotify-daemon-kvrocks": "jfsnotify-daemon",
+	}
+	for flow, app := range fsnotifyCallers {
+		caller := map[string]string{"app": app}
+		out := lookup(key.Namespace, "olares-platform-"+flow+"-egress")
+		in := lookup(key.Namespace, "olares-platform-"+flow+"-ingress")
+		RestrictPlatformHTTPIngress(&in)
+		wantEgress := []netv1.NetworkPolicyEgressRule{
+			{To: []netv1.NetworkPolicyPeer{platformPeer(key.Namespace, svc.Spec.Selector)}, Ports: []netv1.NetworkPolicyPort{tcpPort(6666)}},
+			{To: []netv1.NetworkPolicyPeer{{IPBlock: &netv1.IPBlock{CIDR: "10.96.0.23/32"}}}, Ports: []netv1.NetworkPolicyPort{tcpPort(6379)}},
+		}
+		wantIngress := []netv1.NetworkPolicyIngressRule{{
+			From:  []netv1.NetworkPolicyPeer{platformPeer(key.Namespace, caller)},
+			Ports: []netv1.NetworkPolicyPort{tcpPort(6666)},
+		}}
+		if !IsTrafficGroupManagedNP(&out) || !IsTrafficGroupManagedNP(&in) ||
+			!reflect.DeepEqual(out.Spec.PodSelector, metav1.LabelSelector{MatchLabels: caller}) || !reflect.DeepEqual(out.Spec.Egress, wantEgress) ||
+			!reflect.DeepEqual(in.Spec.PodSelector, metav1.LabelSelector{MatchLabels: svc.Spec.Selector}) || !reflect.DeepEqual(in.Spec.Ingress, wantIngress) {
+			t.Fatalf("%s Redis policy is not restricted to the verified Kvrocks mapping: egress=%+v ingress=%+v", app, out.Spec, in.Spec)
+		}
+	}
 	if got := PlatformTrafficNamespaces(key); !reflect.DeepEqual(got, []string{"os-protected", "os-platform", "os-framework"}) {
 		t.Fatalf("service changes enqueue %v", got)
 	}
@@ -165,6 +188,12 @@ func TestPlatformTrafficUsesPairedServiceAndTargetPorts(t *testing.T) {
 		services[key] = changed
 		if len(lookup("os-protected", out.Name).Spec.Egress) != 0 || len(lookup("os-platform", in.Name).Spec.Ingress) != 0 {
 			t.Fatal("missing or changed Service generated a grant")
+		}
+		for flow := range fsnotifyCallers {
+			if len(lookup(key.Namespace, "olares-platform-"+flow+"-egress").Spec.Egress) != 0 ||
+				len(lookup(key.Namespace, "olares-platform-"+flow+"-ingress").Spec.Ingress) != 0 {
+				t.Fatalf("missing or changed Service generated a grant for %s", flow)
+			}
 		}
 	}
 }

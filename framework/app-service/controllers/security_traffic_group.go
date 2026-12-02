@@ -46,7 +46,7 @@ func watchTrafficGroupNetworkPolicySources(c controller.Controller, sourceCache 
 	requestsFor := func(ctx context.Context, obj client.Object) []reconcile.Request {
 		requests := trafficGroupNetworkPolicyRequests(ctx, obj)
 		key := client.ObjectKeyFromObject(obj)
-		if key != kubernetesAPIKey && key != security.BackupBackendService {
+		if key != kubernetesAPIKey && key != security.BackupBackendService && key != security.KvrocksBackendService {
 			return requests
 		}
 		var namespaces corev1.NamespaceList
@@ -55,10 +55,14 @@ func watchTrafficGroupNetworkPolicySources(c controller.Controller, sourceCache 
 			return requests
 		}
 		for _, ns := range namespaces.Items {
-			if tenant, _ := security.IsUserInternalNamespaces(ns.Name); tenant && ns.DeletionTimestamp.IsZero() &&
-				(key != security.BackupBackendService || security.IsUserSpaceNamespaces(ns.Name)) {
-				requests = append(requests, reconcile.Request{NamespacedName: client.ObjectKey{Name: ns.Name}})
+			if tenant, _ := security.IsUserInternalNamespaces(ns.Name); !tenant || !ns.DeletionTimestamp.IsZero() {
+				continue
 			}
+			if (key == security.BackupBackendService && !security.IsUserSpaceNamespaces(ns.Name)) ||
+				(key == security.KvrocksBackendService && !security.IsUserSystemNamespaces(ns.Name)) {
+				continue
+			}
+			requests = append(requests, reconcile.Request{NamespacedName: client.ObjectKey{Name: ns.Name}})
 		}
 		return requests
 	}
@@ -101,15 +105,17 @@ func (r *NetworkPolicyReconciler) reconcilePlatformDependencies(ctx context.Cont
 		}
 		services[key] = &service
 	}
-	if namespace == "os-framework" {
+	if namespace == "os-framework" || namespace == security.KvrocksBackendService.Namespace {
 		var tenantServices corev1.ServiceList
 		if err := r.List(ctx, &tenantServices); err != nil {
-			return fmt.Errorf("list Services for Authelia BFL dependencies: %w", err)
+			return fmt.Errorf("list Services for %s tenant dependencies: %w", namespace, err)
 		}
 		for i := range tenantServices.Items {
 			service := &tenantServices.Items[i]
-			if service.Name == "bfl" && security.IsUserSpaceNamespaces(service.Namespace) {
-				services[client.ObjectKeyFromObject(service)] = service
+			key := client.ObjectKeyFromObject(service)
+			if (namespace == "os-framework" && service.Name == "bfl" && security.IsUserSpaceNamespaces(service.Namespace)) ||
+				(namespace == security.KvrocksBackendService.Namespace && security.IsTenantFSNotifyService(key)) {
+				services[key] = service
 			}
 		}
 	}
