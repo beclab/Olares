@@ -7,37 +7,29 @@ description: Install H3 Image on Olares and use it to generate, edit, and downlo
 
 H3 Image is an image creation app maintained by Olares. It runs MiniMax H3 Image locally on Olares to generate images from text and edit existing images. In the visual workspace, you can combine reference images, repaint selected areas, extend the canvas, and remove backgrounds.
 
-**AI prompt enhancement** uses a chat model available through Router to refine your prompts.
+AI prompt enhancement uses a chat model available through Router to refine your prompts.
 
 ## Learning objectives
 
 - Install the app and download its image models.
-
 - Configure a chat model for AI prompt enhancement.
-
 - Generate a product photo, then recolor the product, combine reference images, and remove the background.
-
 - Find, reuse, and download your results.
 
 ## Prerequisites
 
 - Olares 1.12.8 or later and an administrator account for installation and model configuration.
-
 - An NVIDIA GPU supported by the app. The package requests 22 GiB of GPU memory and 8 GiB of system memory.
-
 - Space for the app, generated images, and model weights. The default W4A8 weights and supporting files require approximately 29 GB of downloads.
 
 ## Install the app and prepare the image models
 
-1. Open **Market** and search for `H3 Image`.
-
+1. Open Market and search for "H3 Image".
 2. Click **Get**, then **Install**, and wait for installation to complete.
-
-3. Open **H3 Image** from Launchpad. On first launch, the app automatically downloads the default W4A8 model and supporting files. The workspace opens when the download is complete.
-
+3. Open H3 Image from Launchpad. On first launch, the app automatically downloads the default W4A8 model and supporting files. The workspace opens when the download is complete.
 4. Go to **Settings** > **Models** and confirm that W4A8 shows **Installed**. Click **Open the Model Console** to view the download progress for each file. Once the model files are downloaded and the generation service is ready, you can submit your first task.
 
-The examples below use W4A8. To try INT8, download it under **Model sets** in **Model Console**. When generating an image, go to **Advanced settings** > **Precision** and select **INT8**.
+The examples below use W4A8. To try INT8, download it under **Model sets** in Model Console. When generating an image, go to **Advanced settings** > **Precision** and select **INT8**.
 
 :::tip W4A8 and INT8
 
@@ -49,26 +41,25 @@ W4A8 and INT8 are the two model precision options in H3 Image. W4A8 is the defau
 
 You can enter your own prompts to generate or edit images. To refine a prompt with **AI enhance**, connect a chat model through Router.
 
-1. If you need a local chat model, install **Qwen3.8-27B (llama.cpp)** from **Market**. Open its **Model Console** and wait for **Model** to show **Ready** and **Engine** to show **Running**.
+This guide uses Qwen3.8-27B (llama.cpp) as an example. If you already have a chat model available in Router, skip to step 2.
 
-   To use a different model, install its packaged app from **Market** or follow [Run local LLMs with Engine Base apps](./llm-base-apps.md).
+1. To use the example model, install "Qwen3.8-27B (llama.cpp)" from Market. Open its Model Console and wait for **Model** to show **Ready** and **Engine** to show **Running**.
 
-2. Open **Router** from Launchpad. Under **Default models**, select the chat model for `default-chat`.
+   To use a different model, install its packaged app from Market or follow [Run local LLMs with Engine Base apps](./llm-base-apps.md).
 
-3. In **H3 Image**, go to **Settings** > **AI optimize** and click **Refresh** to reload the models from Router.
-
+2. Open Router from Launchpad. Under **Default models**, select the chat model for `default-chat`.
+3. In H3 Image, go to **Settings** > **AI optimize** and click **Refresh** to reload the models from Router.
 4. Under **Chat model**, keep **Router default (default-chat)** to use Router’s default model, or select a specific model for H3 Image. Check that the selected model is available.
 
    A model marked **sees images** can use your reference images when rewriting a prompt. A text-only model uses the prompt text alone. If you select a specific model, H3 Image uses that selection independently of Router’s default.
 
 ## Create and edit images
 
-The examples below start with a product photo of a table lamp, then create a second color option and place the lamp in a desk scene.
+Start by generating a product photo of a table lamp. Use that photo to try two edits. Recolor the lampshade, then use the original photo to place the lamp on a desk.
 
-### Generate a product photo
+### Generate an image from text
 
-1. In the **Generate image** panel, leave **Reference images** empty.
-
+1. In the H3 Image sidebar, click **Apps**, then select **Generate image**. Leave **Reference images** empty.
 2. Enter the following description in **Prompt**.
 
    ```text
@@ -76,40 +67,42 @@ The examples below start with a product photo of a table lamp, then create a sec
    ```
 
 3. Optionally, click **AI enhance** to refine your description. Review the rewritten prompt and edit any details you do not want before generating.
+4. Below the **Prompt** field, set **Aspect** to **Auto · 1:1** and **Images** to **1**.
+5. Expand **Advanced settings** and use the settings below.
 
-4. Set **Aspect** to **Auto · 1:1** and **Images** to **1**. Under **Advanced settings**, use the settings below.
+   | Setting | This tutorial | How to choose |
+   | --- | --- | --- |
+   | **Resolution** | 2K | Fixed at 2K in H3 Image. |
+   | **Precision** | W4A8 · smaller | Keep the default. To use INT8, download the INT8 model first. |
+   | **Speed** | Quality priority | Fixed when generating from text. |
+   | **Seed** | Random | Lock a seed to compare prompt changes from the same starting point. |
 
-   |   Setting|   This tutorial|   How to choose|
-   |---|---|---|
-   |   Resolution|   2K   |   Fixed at 2K in H3 Image.|
-   |   Precision|   W4A8 · smaller|   Keep the default. To use INT8, download the INT8 model first.|
-   |   Speed|   Quality priority|   Fixed when generating from text.|
-   |   Seed|   Random|   Lock a seed to compare prompt changes from the same starting point.|
+6. Click **Generate** and wait for the task to complete. You can check progress in **View queue**.
+7. On the **Image** page, click the result thumbnail. Check that the whole lamp fits in the frame.
 
-5. Click **Generate**. Open **View queue** to check progress. When the thumbnail appears under **Image**, open it. Check that the whole lamp fits in the frame and that the shade and base have distinct colors.
+   ![Generated green table lamp](/images/manual/use-cases/h3-image-green-lamp.png#bordered)
 
-![Generated green table lamp](/images/manual/use-cases/h3-image-green-lamp.png#bordered)
+### Edit an existing image
 
-### Create a second color option
+Change the lampshade from forest green to brick red while keeping the original framing and lighting.
 
-1. From the open lamp photo, click **Edit**. The **Generate image** panel opens with the lamp in the first reference slot. **Aspect** switches to **Image 1**, which uses the source image’s proportions.
-
+1. Open the lamp photo and click **Edit**. The photo appears as the first reference image in the **Generate image** panel.
 2. Describe the change in **Prompt**. Name both the part to recolor and the details you want to preserve.
 
    ```text
    Change only the forest-green lampshade to matte brick red. Preserve the shade shape and highlights, brass stem and base, tabletop, framing, background and shadow direction.
    ```
 
-3. Keep **Aspect** set to **Image 1** and **Images** to **1**. Click **Generate**, then open the new **Edit** result. Compare the shade outline, the brass base, and the shadow with the first photo.
+3. Leave **Aspect** set to **Image 1** to keep the photo’s original aspect ratio. Set **Images** to **1** and click **Generate**.
+4. Open the result and compare it with the original. Check that the shade has changed color and that its outline and shadow are preserved.
 
-![Table lamp with a brick-red shade](/images/manual/use-cases/h3-image-recolor-lamp.png#bordered)
+   ![Table lamp with a brick-red shade](/images/manual/use-cases/h3-image-recolor-lamp.png#bordered)
 
-### Compose a new scene from reference images
+### Create a new composition from references
 
 Place the green lamp from the first example into a separate desk photo.
 
 1. Under **Reference images** in **Generate image**, add the green lamp first and the desk photo second. You can add up to 10 images, each up to 512 MB.
-
 2. Use the example prompt below. Type `@` and select the corresponding image to replace each bracketed placeholder.
 
    ```text
@@ -117,78 +110,66 @@ Place the green lamp from the first example into a separate desk photo.
    ```
 
 3. Set **Aspect** to **Image 1** to use the aspect ratio of the first reference image.
-
 4. Set **Images** to **1** and click **Generate**.
+5. Open the result. Compare the shade outline with the reference and check that the base rests flat on the desk.
 
-5. Open the result and check that the shade silhouette and the proportions of the stem and base match the reference. Make sure the base rests flat on the desktop.
-
-![Table lamp placed on a wooden desk](/images/manual/use-cases/h3-image-reference-composition.png#bordered)
+   ![Table lamp placed on a wooden desk](/images/manual/use-cases/h3-image-reference-composition.png#bordered)
 
 ### Change a selected area
 
 Use **Inpaint** to change the finish of the lampshade.
 
 1. Open the lamp image and click **Inpaint**.
-
 2. Click **Paint mask**. Use the brush to cover the lampshade, leaving the brass stem and background outside the mask.
-
 3. Click **Done** to confirm the mask.
-
 4. Under **What should change?**, enter the following prompt.
 
    ```text
    Give the selected shade a brushed copper finish.
    ```
 
-5. Click **Apply edit** to submit the task.
+5. Click **Apply edit**. Open the result and inspect the rim of the shade to check that the copper finish stays within the selected area.
 
-6. Open the result and compare it with the original. Check that the copper finish covers the shade and that the rim blends naturally with the surrounding image.
-
-![Selected lampshade edited with Inpaint](/images/manual/use-cases/h3-image-inpaint-shade.png#bordered)
+   ![Selected lampshade edited with Inpaint](/images/manual/use-cases/h3-image-inpaint-shade.png#bordered)
 
 ### Extend the composition
 
-1. Open the desk composite and click **Extend**.
+Use **Extend** to add space around an image. In this example, extend the wall to the left of the lamp to leave room for a headline.
 
-2. Adjust the source image's position and size on the canvas. To extend the wall on the left, move the image to the right to leave room on the left. Check the preview dimensions.
-
+1. Open the image of the green lamp on the desk and click **Extend**.
+2. Resize the source image on the canvas and drag it to the right to leave room for more wall on the left. Check the preview dimensions.
 3. Click **Extend** to submit the task. This action requires no prompt.
-
 4. Open the result. Check that the new area is filled and that the wall and shadows blend across the original edge. If the exported image contains a gray border, start again from the source image and try extending a smaller area.
 
-![Extended desk scene](/images/manual/use-cases/h3-image-extend-desk.png#bordered)
+   ![Extended desk scene](/images/manual/use-cases/h3-image-extend-desk.png#bordered)
 
-### Remove the background
+### Remove a background
 
 1. Open the image and click **Remove background**.
-
 2. Check the source image, then click **Remove background** in the input panel.
-
 3. Preview the result and check that the slim stem and the base are intact. Click **Download** to save it.
 
-![Table lamp after background removal](/images/manual/use-cases/h3-image-remove-background.png#bordered)
+   ![Table lamp after background removal](/images/manual/use-cases/h3-image-remove-background.png#bordered)
 
 ### Continue from a result
 
 Open a generated image to access the actions below it.
 
-| **Action** | **Use** |
+| Action | Use |
 | --- | --- |
 | **Use as reference** | Add the result as an input to another composition. |
 | **Edit** | Make a described change to this image. |
-| **Inpaint**, **Extend**, **Remove background** | Start the corresponding tool with this image, the same as on the Apps page. |
+| **Inpaint**, **Extend**, **Remove background** | Start the corresponding tool with this image, the same as on the **Apps** page. |
 | **Generate variations** | Generate alternatives from the same prompt and settings with new random seeds. |
 | **Reuse settings** | Return the prompt and generation settings to the input panel so you can change them before submitting another task. |
 
-## Find and download your images
+## Find and download your work
 
-The **Image** page groups generated images by task. **Library** stores uploaded images and generated results so you can find and reuse them.
+The **Image** page groups results by generation task. **Library** keeps your uploads and generated images together.
 
-- **Find a generation task.** On the **Image** page, click **Search prompts** and enter a word or phrase from the prompt. Use **Filters** to narrow the results.
-
-- **Find an asset.** Open **Library** to browse your uploaded images and generated results. Select an image to preview it or use it for another task.
-
-- **Download the result.** On the **Image** page, open a result and click **Download**, or use the download button on its thumbnail. To download all images from a generation task, click **Download** on the task card.
+- On **Image**, use **Search prompts** to find a task by its prompt. Use **Filters** to narrow the results.
+- In **Library**, browse your images and select one to preview or reuse.
+- To download one image, click the download button on its thumbnail or open the image and click **Download**. To download all results from one task, click **Download** on its task card on the **Image** page.
 
 ## Common issues
 
@@ -200,6 +181,11 @@ For text-to-image generation, enter a description in **Prompt**. On first launch
 
 If the task says that ComfyUI restarted before it finished, click **Retry** on that task once the service is available. Select **Edit and retry** to adjust the inputs first.
 
-### Why does the edited image have different framing?
+### How do I preserve the composition when editing an image?
 
-Open the original image and click **Edit** again. Check that it occupies the first reference slot and **Aspect** is **Image 1**. In the prompt, specify the single change and the framing details to preserve. For a change confined to a small area, use **Inpaint**.
+Place the original image in the first reference slot and set **Aspect** to **Image 1**. In the prompt, describe the framing you want to preserve. For a change confined to a small area, use **Inpaint**.
+
+## Learn more
+
+- [Run local LLMs with Engine Base apps](llm-base-apps.md): Prepare another local chat model for prompt enhancement.
+- [Olares Router](olares-router.md): Manage the models available to Olares apps.

@@ -34,7 +34,7 @@ H3 Image 是 Olares 维护的图片创作应用。它在本地运行 MiniMax H3 
 
 ## 安装应用并准备图片模型
 
-1. 打开应用市场，搜索 `H3 Image`。
+1. 打开应用市场，搜索“H3 Image”。
 2. 点击**获取**，再点击**安装**，等待安装完成。
 3. 从启动台打开 H3 Image。首次启动时，应用会自动下载默认的 W4A8 模型及配套文件。下载完成后即可进入创作界面。
 4. 进入 **Settings** > **Models**，确认 W4A8 显示 **Installed**。点击 **Open the Model Console** 可查看各个文件的下载进度。模型下载完成、生成服务就绪后，即可提交任务。
@@ -49,7 +49,9 @@ H3 Image 提供 W4A8 和 INT8 两种模型精度。默认使用 W4A8，首次下
 
 你可以直接输入提示词来生成或编辑图片。如果想使用 **AI enhance** 润色提示词，请先通过 Router 接入对话模型。
 
-1. 如需本地对话模型，可在应用市场安装 Qwen3.8-27B (llama.cpp)。打开该应用的模型控制台，等待 **Model** 显示 **Ready**、**Engine** 显示 **Running**。
+本教程以 Qwen3.8-27B (llama.cpp) 为例。如果 Router 中已有可用的对话模型，可直接从第 2 步开始。
+
+1. 如需使用示例模型，请在应用市场安装 Qwen3.8-27B (llama.cpp)。打开该应用的模型控制台，等待 **Model** 显示 **Ready**、**Engine** 显示 **Running**。
 
    如需其他模型，可在应用市场安装对应的模型应用，或参考[通过引擎基座应用运行本地大模型](./llm-base-apps.md)。
 
@@ -61,11 +63,11 @@ H3 Image 提供 W4A8 和 INT8 两种模型精度。默认使用 W4A8，首次下
 
 ## 生成和编辑图片
 
-先生成一张绿色台灯的产品图，再用这张图给灯罩换色，或将台灯放到另一张照片的书桌上。
+先生成一张台灯产品图，再用它练习两种编辑操作：先给灯罩换色，再用原图将台灯放到另一张照片的书桌上。
 
-### 生成台灯产品图
+### 根据文字生成图片
 
-1. 在 **Generate image** 面板中，将 **Reference images** 留空。
+1. 在 H3 Image 左侧栏点击 **Apps**，选择 **Generate image**。将 **Reference images** 留空。
 2. 在 **Prompt** 中输入下面的提示词，生成一张完整呈现台灯的产品图。
 
    ```text
@@ -73,33 +75,38 @@ H3 Image 提供 W4A8 和 INT8 两种模型精度。默认使用 W4A8，首次下
    ```
 
 3. 如需润色，点击 **AI enhance**。生成图片前，先检查改写后的描述，调整不符合预期的细节。
-4. 将 **Aspect** 设为 **Auto · 1:1**，将 **Images** 设为 **1**。在 **Advanced settings** 中使用以下设置。
+4. 在 **Prompt** 输入框下方，将 **Aspect** 设为 **Auto · 1:1**，将 **Images** 设为 **1**。
+5. 展开 **Advanced settings**，使用以下设置。
 
    | 设置 | 本例取值 | 说明 |
    | --- | --- | --- |
-   | Resolution | 2K | H3 Image 的分辨率固定为 2K。 |
-   | Precision | W4A8 · smaller | 保留默认值。如需使用 INT8，请先下载对应模型。 |
-   | Speed | Quality priority | 根据文字生成图片时，此项固定为画质优先。 |
-   | Seed | Random | 如需比较不同提示词的效果，可固定随机种子，让每次生成使用相同的起点。 |
+   | **Resolution** | 2K | H3 Image 的分辨率固定为 2K。 |
+   | **Precision** | W4A8 · smaller | 保留默认值。如需使用 INT8，请先下载对应模型。 |
+   | **Speed** | Quality priority | 根据文字生成图片时，此项固定为画质优先。 |
+   | **Seed** | Random | 如需比较不同提示词的效果，可固定随机种子，让每次生成使用相同的起点。 |
 
-5. 点击 **Generate**。打开 **View queue** 可查看进度。缩略图出现在 **Image** 页面后，点击打开，检查整盏灯是否都在画面内，以及绿色灯罩和黄铜底座的颜色是否清晰可辨。
+6. 点击 **Generate**，等待生成完成。可在 **View queue** 中查看进度。
+7. 在 **Image** 页面点击结果缩略图，确认整盏台灯都在画面内。
 
-![生成的绿色台灯产品图](/images/manual/use-cases/h3-image-green-lamp.png#bordered)
+   ![生成的绿色台灯产品图](/images/manual/use-cases/h3-image-green-lamp.png#bordered)
 
-### 给灯罩换色
+### 用文字修改已有图片
 
-1. 打开刚生成的台灯图片，点击 **Edit**。在 **Generate image** 面板中，台灯图会出现在第一个参考图位置，**Aspect** 会切换为 **Image 1**，沿用原图的宽高比。
+将灯罩从深绿色改为砖红色，保留原图的构图和光照。
+
+1. 打开刚生成的台灯图片，点击 **Edit**。这张照片会成为 **Generate image** 面板中的第一张参考图。
 2. 在 **Prompt** 中写明要修改的部分和需要保留的细节。下面的提示词只将灯罩改为砖红色。
 
    ```text
    Change only the forest-green lampshade to matte brick red. Preserve the shade shape and highlights, brass stem and base, tabletop, framing, background and shadow direction.
    ```
 
-3. 保持 **Aspect** 为 **Image 1**、**Images** 为 **1**。点击 **Generate**，打开新生成的 **Edit** 结果。对照原图，检查灯罩轮廓、黄铜底座和阴影是否保持一致。
+3. 保留 **Aspect** 的 **Image 1** 设置，沿用原图的宽高比。将 **Images** 设为 **1**，点击 **Generate**。
+4. 打开结果，对照原图检查灯罩颜色是否已改变、轮廓和阴影是否保留。
 
-![灯罩改为砖红色后的台灯](/images/manual/use-cases/h3-image-recolor-lamp.png#bordered)
+   ![灯罩改为砖红色后的台灯](/images/manual/use-cases/h3-image-recolor-lamp.png#bordered)
 
-### 用参考图合成桌面场景
+### 结合参考图创作新画面
 
 准备一张书桌照片，将第一个示例中的绿色台灯放到这张照片的桌面上。
 
@@ -112,11 +119,11 @@ H3 Image 提供 W4A8 和 INT8 两种模型精度。默认使用 W4A8，首次下
 
 3. 将 **Aspect** 设为 **Image 1**，沿用第一张参考图的宽高比。
 4. 将 **Images** 设为 **1**，点击 **Generate**。
-5. 打开结果，对照参考图检查灯罩的轮廓、灯杆与底座的比例。确认底座平放在桌面上。
+5. 打开结果，对照参考图检查灯罩的轮廓，并确认底座平放在桌面上。
 
-![绿色台灯与木质书桌合成后的场景](/images/manual/use-cases/h3-image-reference-composition.png#bordered)
+   ![绿色台灯与木质书桌合成后的场景](/images/manual/use-cases/h3-image-reference-composition.png#bordered)
 
-### 重绘选定区域
+### 局部重绘图片
 
 使用 **Inpaint** 局部重绘，将灯罩表面改为拉丝铜材质。
 
@@ -129,29 +136,30 @@ H3 Image 提供 W4A8 和 INT8 两种模型精度。默认使用 W4A8，首次下
    Give the selected shade a brushed copper finish.
    ```
 
-5. 点击 **Apply edit** 提交任务。
-6. 打开结果并与原图对比，检查拉丝铜材质是否覆盖整个灯罩，以及灯罩边缘与周围画面的衔接是否自然。
+5. 点击 **Apply edit**。打开结果，检查灯罩边缘，确认铜质效果只覆盖选定区域。
 
-![局部重绘后呈拉丝铜质感的灯罩](/images/manual/use-cases/h3-image-inpaint-shade.png#bordered)
+   ![局部重绘后呈拉丝铜质感的灯罩](/images/manual/use-cases/h3-image-inpaint-shade.png#bordered)
 
-### 扩展画面
+### 扩展图片画幅
 
-1. 打开合成的桌面场景，点击 **Extend**。
-2. 在画布上调整原图的位置和大小。例如，要向左延伸墙面，就把原图向右移，在左侧留出空间。查看预览尺寸，确认扩展范围。
+使用 **Extend** 可以向画面外延伸背景。本例向左延伸台灯旁的墙面，为标题留出空间。
+
+1. 打开绿色台灯放在书桌上的那张图，点击 **Extend**。
+2. 在画布上调整原图大小，并向右拖动原图，为左侧墙面留出空间。查看预览尺寸，确认扩展范围。
 3. 点击 **Extend** 提交任务。扩图无需输入提示词。
 4. 打开结果，检查新增区域是否已填满，以及墙面和阴影能否与原图边缘自然衔接。如果导出的图片出现灰边，请重新打开原图，缩小扩展范围后再试。
 
-![向左扩展后的桌面场景](/images/manual/use-cases/h3-image-extend-desk.png#bordered)
+   ![向左扩展后的桌面场景](/images/manual/use-cases/h3-image-extend-desk.png#bordered)
 
-### 去除背景
+### 去除图片背景
 
 1. 打开图片，点击 **Remove background**。
 2. 在输入面板中确认原图，再点击 **Remove background**。
 3. 预览结果，检查细长的灯杆和底座是否保留完整。点击 **Download** 保存图片。
 
-![去除背景后的台灯](/images/manual/use-cases/h3-image-remove-background.png#bordered)
+   ![去除背景后的台灯](/images/manual/use-cases/h3-image-remove-background.png#bordered)
 
-### 基于生成结果继续创作
+### 基于结果继续创作
 
 打开一张已生成的图片，即可使用图片下方的操作。
 
@@ -163,13 +171,13 @@ H3 Image 提供 W4A8 和 INT8 两种模型精度。默认使用 W4A8，首次下
 | **Generate variations** | 沿用提示词和生成设置，换用新的随机种子，生成其他版本。 |
 | **Reuse settings** | 将提示词和生成设置带回输入面板，调整后再提交新任务。 |
 
-## 查找和下载图片
+## 查找和下载作品
 
-**Image** 页面按任务展示生成的图片。**Library** 同时保存上传的图片和生成结果，方便你查找和复用。
+**Image** 页面按任务展示生成结果。**Library** 集中保存你上传和生成的图片。
 
-- **查找生成任务**。在 **Image** 页面点击 **Search prompts**，输入提示词中的词语或短句。使用 **Filters** 可以缩小范围。
-- **查找素材**。打开 **Library**，浏览上传的图片和生成结果。选择一张图片即可预览，也可以将它用于其他任务。
-- **下载图片**。在 **Image** 页面打开结果，点击 **Download**，或直接使用缩略图上的下载按钮。要一次下载某个任务生成的全部图片，点击任务卡片上的 **Download**。
+- 在 **Image** 页面，使用 **Search prompts** 按提示词查找任务。使用 **Filters** 可缩小查找范围。
+- 在 **Library** 中浏览图片，选择一张即可预览或用于其他任务。
+- 下载单张图片时，点击缩略图上的下载按钮，或打开图片后点击 **Download**。要下载某个任务的全部结果，在 **Image** 页面找到该任务卡片，点击卡片上的 **Download**。
 
 ## 常见问题
 
@@ -177,10 +185,15 @@ H3 Image 提供 W4A8 和 INT8 两种模型精度。默认使用 W4A8，首次下
 
 根据文字生成图片时，需要先在 **Prompt** 中输入描述。如果是首次启动，请等待模型下载完成并进入创作界面。
 
-### 任务显示 Interrupted 怎么办？
+### 任务显示 **Interrupted** 怎么办？
 
 如果任务提示 ComfyUI 在任务完成前重启，请等待服务恢复，然后在该任务上点击 **Retry**。如需先调整输入内容，选择 **Edit and retry**。
 
-### 为什么编辑后的构图和原图不同？
+### 编辑图片时如何保留原有构图？
 
-重新打开原图，点击 **Edit**，确认原图位于第一个参考图位置，且 **Aspect** 为 **Image 1**。在提示词中写清楚这次只改哪一处，以及要保留哪些构图细节。如果只需修改一小块区域，可以使用 **Inpaint**。
+将原图放在第一个参考图位置，把 **Aspect** 设为 **Image 1**。在提示词中说明要保留的构图细节。如果只需修改一小块区域，可以使用 **Inpaint**。
+
+## 了解更多
+
+- [通过引擎基座应用运行本地大模型](llm-base-apps.md)：准备用于润色提示词的其他本地对话模型。
+- [Olares Router](olares-router.md)：管理 Olares 应用可用的模型。
