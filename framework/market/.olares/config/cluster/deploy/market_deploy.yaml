@@ -144,6 +144,8 @@ spec:
         {{- end }}
         {{- if $marketMesh.activate }}
         config.linkerd.io/default-inbound-policy: deny
+        {{- else }}
+        config.linkerd.io/default-inbound-policy: cluster-authenticated
         {{- end }}
         {{- end }}
 {{ if .Values.telemetry }}

@@ -340,7 +340,15 @@ func TestSystemServerCitusEgressScopesCoordinatorTraffic(t *testing.T) {
 
 func TestPlatformTrafficInventoryOnlyAddsVerifiedPorts(t *testing.T) {
 	for _, flow := range platformServiceFlows {
-		blocked := []int32{8080, 17171, 18001, 18002, 8222}
+		blocked := []int32{17171, 18001, 18002, 8222}
+		if flow.name == integrationInfisicalFlowName {
+			_, ports := flow.destination()
+			if !reflect.DeepEqual(ports, []netv1.NetworkPolicyPort{tcpPort(4143)}) {
+				t.Fatal("the Infisical reader Service must only emit a mesh transport grant")
+			}
+		} else {
+			blocked = append(blocked, 8080)
+		}
 		if flow.name != "authelia-lldap-token" {
 			blocked = append(blocked, 17170)
 		}
@@ -509,8 +517,8 @@ func TestSystemServerDesktopDependenciesRequireVerifiedServices(t *testing.T) {
 		{lldapKey, map[string]string{"app": "lldap"}, 17170, 17170, 2},
 		{marketKey, map[string]string{"app": "appstore"}, 81, 8080, 1},
 		{searchKey, map[string]string{"app": "search3"}, 80, 8080, 1},
-		{monitorKey, map[string]string{"app": "monitoring-server"}, 80, 8000, 2},
-		{filesKey, map[string]string{"app": "files"}, 80, 80, 3},
+		{monitorKey, map[string]string{"app": "monitoring-server"}, 80, 8000, 1},
+		{filesKey, map[string]string{"app": "files"}, 80, 80, 1},
 		{backupKey, map[string]string{"tier": "backup"}, 8082, 8082, 3},
 	} {
 		t.Run(tc.key.Name, func(t *testing.T) {
@@ -530,22 +538,26 @@ func TestSystemServerDesktopDependenciesRequireVerifiedServices(t *testing.T) {
 			if len(got) != tc.wantRules {
 				t.Fatalf("verified Service yielded %d rules, want %d", len(got), tc.wantRules)
 			}
-			if tc.key == searchKey {
+			if tc.key == searchKey || tc.key == filesKey || tc.key == marketKey || tc.key == monitorKey {
 				peer := platformPeer("os-framework", map[string]string{
-					"app": "search3", platformMeshControlPlaneLabel: "os-mesh", "traffic.olares.io/platform-mesh": "true",
+					"app": tc.selector["app"], platformMeshControlPlaneLabel: "os-mesh", "traffic.olares.io/platform-mesh": "true",
 				})
+				ports := []netv1.NetworkPolicyPort{tcpPort(4143)}
+				if tc.key == searchKey {
+					ports = append([]netv1.NetworkPolicyPort{tcpPort(tc.targetPort)}, ports...)
+				}
 				if !reflect.DeepEqual(got, []netv1.NetworkPolicyEgressRule{{
-					To: []netv1.NetworkPolicyPeer{peer}, Ports: []netv1.NetworkPolicyPort{tcpPort(8080), tcpPort(4143)},
+					To: []netv1.NetworkPolicyPeer{peer}, Ports: ports,
 				}}) {
-					t.Fatalf("Search3 egress must use enrolled endpoints only: %+v", got)
+					t.Fatalf("%s egress must use enrolled endpoints only: %+v", tc.key.Name, got)
 				}
 				service.Spec.Selector = map[string]string{"app": "unrelated"}
 				if got := SystemServerDependencyEgressRules(services); len(got) != 0 {
-					t.Fatalf("mismatched Search3 selector retained egress: %+v", got)
+					t.Fatalf("mismatched %s selector retained egress: %+v", tc.key.Name, got)
 				}
 				service.Spec.Selector = tc.selector
 			}
-			if tc.key == filesKey || tc.key == backupKey {
+			if tc.key == backupKey {
 				proxyRule := got[len(got)-1]
 				peer := proxyRule.To[0]
 				if len(proxyRule.To) != 1 || peer.IPBlock != nil ||

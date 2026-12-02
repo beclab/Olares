@@ -5,11 +5,10 @@
 {{- if and (not $mesh.enforce) $mesh.grants -}}
 {{- fail "Files backend grants require filesBackendHTTPMesh.enforce" -}}
 {{- end -}}
-{{- if $mesh.enforce -}}
-{{- if ne .Release.Namespace "os-framework" -}}
+{{- if and $mesh.enforce (ne .Release.Namespace "os-framework") -}}
 {{- fail "Files backend HTTP enforcement belongs in os-framework" -}}
 {{- end -}}
-{{- $seen := dict -}}
+{{- if eq .Release.Namespace "os-framework" -}}
 apiVersion: policy.linkerd.io/v1beta3
 kind: Server
 metadata:
@@ -21,7 +20,8 @@ spec:
       app: files
   port: 80
   proxyProtocol: HTTP/1
-  accessPolicy: deny
+  accessPolicy: {{ if $mesh.enforce }}deny{{ else }}cluster-authenticated{{ end }}
+{{- $seen := dict -}}
 {{- range $grant := $mesh.grants }}
 {{- $matchType := default "Exact" $grant.pathType -}}
 {{- if not (has $grant.method (list "GET" "HEAD" "POST" "PUT" "PATCH" "DELETE" "OPTIONS")) -}}

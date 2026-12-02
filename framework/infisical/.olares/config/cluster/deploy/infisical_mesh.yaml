@@ -101,3 +101,69 @@ spec:
             type: Exact
             value: {{ $path }}
         {{- end }}
+---
+# A distinct authority keeps the Integration grant separate from tenant providers.
+apiVersion: v1
+kind: Service
+metadata:
+  name: infisical-integration-reader
+  namespace: os-protected
+spec:
+  type: ClusterIP
+  selector:
+    app: infisical
+  ports:
+    - name: sidecar
+      protocol: TCP
+      port: 8080
+      targetPort: 8080
+      appProtocol: http
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: infisical-integration-secrets
+  namespace: os-protected
+spec:
+  parentRefs:
+    - group: policy.linkerd.io
+      kind: Server
+      name: infisical-vault
+  hostnames:
+    - infisical-integration-reader.os-protected
+  rules:
+    - matches:
+        - method: POST
+          path:
+            type: Exact
+            value: /ListSecret
+        - method: POST
+          path:
+            type: Exact
+            value: /RetrieveSecret
+---
+apiVersion: policy.linkerd.io/v1alpha1
+kind: MeshTLSAuthentication
+metadata:
+  name: infisical-integration-secrets
+  namespace: os-protected
+spec:
+  identityRefs:
+    - kind: ServiceAccount
+      name: integration
+      namespace: os-protected
+---
+apiVersion: policy.linkerd.io/v1alpha1
+kind: AuthorizationPolicy
+metadata:
+  name: infisical-integration-secrets
+  namespace: os-protected
+spec:
+  targetRef:
+    group: gateway.networking.k8s.io
+    kind: HTTPRoute
+    name: infisical-integration-secrets
+  requiredAuthenticationRefs:
+    - group: policy.linkerd.io
+      kind: MeshTLSAuthentication
+      name: infisical-integration-secrets

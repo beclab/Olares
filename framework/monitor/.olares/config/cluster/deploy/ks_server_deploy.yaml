@@ -1,5 +1,4 @@
-
-
+{{- $appServiceAPI := default dict .Values.appServiceAPI -}}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -19,6 +18,14 @@ spec:
     metadata:
       labels:
         app: monitoring-server
+        traffic.olares.io/platform-mesh: "true"
+      annotations:
+        linkerd.io/inject: enabled
+        config.linkerd.io/proxy-enable-native-sidecar: "true"
+        config.linkerd.io/default-inbound-policy: cluster-authenticated
+        {{- if $appServiceAPI.strict }}
+        traffic.olares.io/mesh-ready: "true"
+        {{- end }}
     spec:
       priorityClassName: "system-cluster-critical"
       affinity:
@@ -58,3 +65,4 @@ spec:
       name: monitoring-server
       port: 80
       targetPort: 8000
+      appProtocol: http

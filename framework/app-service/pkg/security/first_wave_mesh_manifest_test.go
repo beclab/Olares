@@ -29,6 +29,30 @@ func TestFilesDeploymentRollsAfterFrameworkMeshActivation(t *testing.T) {
 	}
 }
 
+func TestMonitoringHTTPEnrollsAfterFrameworkMeshActivation(t *testing.T) {
+	const monitor = "../../../monitor/.olares/config/cluster/deploy/ks_server_deploy.yaml"
+	const marker = "traffic.olares.io/mesh-ready"
+	for _, strict := range []bool{false, true} {
+		docs, err := renderMeshManifests(t, map[string]any{"appServiceAPI": map[string]any{"strict": strict}}, monitor)
+		if err != nil {
+			t.Fatal(err)
+		}
+		deployment := docs["Deployment/monitoring-server-deployment"]["spec"].(map[string]any)
+		template := deployment["template"].(map[string]any)["metadata"].(map[string]any)
+		annotations := template["annotations"].(map[string]any)
+		if (annotations[marker] == "true") != strict || annotations["linkerd.io/inject"] != "enabled" ||
+			annotations["config.linkerd.io/proxy-enable-native-sidecar"] != "true" ||
+			annotations["config.linkerd.io/default-inbound-policy"] != "cluster-authenticated" {
+			t.Fatalf("unexpected monitoring mesh stage strict=%t: %v", strict, annotations)
+		}
+		service := docs["Service/monitoring-server"]["spec"].(map[string]any)
+		port := service["ports"].([]any)[0].(map[string]any)
+		if port["port"] != 80 || port["targetPort"] != 8000 || port["appProtocol"] != "http" {
+			t.Fatalf("unexpected monitoring HTTP Service: %v", port)
+		}
+	}
+}
+
 func TestSystemWorkloadsRenderNativeLinkerdWithoutTrafficExclusions(t *testing.T) {
 	for _, tc := range []struct {
 		template    string

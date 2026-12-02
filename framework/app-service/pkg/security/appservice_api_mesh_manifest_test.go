@@ -466,12 +466,31 @@ func TestSystemAppFrontendsRequireEntryMeshOnFreshInstall(t *testing.T) {
 
 func TestFilesBackendHTTPMeshRequiresRegisteredMethodPathAndCaller(t *testing.T) {
 	const chart = "../../../files/.olares/config/cluster/deploy/files_backend_http_mesh.yaml"
+	const deploy = "../../../files/.olares/config/cluster/deploy/files_deploy.yaml"
 	caller := map[string]any{"namespace": "user-system-alice", "name": "bytetrade-sys-ops"}
 	grant := map[string]any{"method": "GET", "path": "/api/resources", "callers": []any{caller}}
 	render := func(ns string, enforce bool, grants ...map[string]any) (map[string]map[string]any, error) {
 		return renderMeshManifestsInNamespace(t, ns, false, map[string]any{
 			"filesBackendHTTPMesh": map[string]any{"enforce": enforce, "grants": grants},
 		}, chart)
+	}
+	defaults, err := renderMeshManifests(t, map[string]any{"fs_type": "local"}, chart, deploy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	service := defaults["Service/files-service"]["spec"].(map[string]any)
+	port := service["ports"].([]any)[0].(map[string]any)
+	server := defaults["Server/files-backend-http"]["spec"].(map[string]any)
+	if port["port"] != 80 || port["targetPort"] != 80 || port["appProtocol"] != "http" ||
+		server["port"] != port["targetPort"] || server["proxyProtocol"] != "HTTP/1" ||
+		server["accessPolicy"] != "cluster-authenticated" ||
+		!reflect.DeepEqual(server["podSelector"], map[string]any{"matchLabels": service["selector"]}) {
+		t.Fatalf("Files HTTP Service and mTLS Server do not agree: %v / %v", service, server)
+	}
+	samba := defaults["Service/files-samba"]["spec"].(map[string]any)
+	sambaPort := samba["ports"].([]any)[0].(map[string]any)
+	if samba["type"] != "NodePort" || sambaPort["port"] != 445 || sambaPort["targetPort"] != 445 {
+		t.Fatalf("mesh Server must leave the SMB listener unchanged: %v", samba)
 	}
 	docs, err := render("os-framework", true, grant)
 	if err != nil {

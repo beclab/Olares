@@ -24,6 +24,14 @@ spec:
         app: integration
         io.bytetrade.app: "true"
         provider: "true"
+        traffic.olares.io/platform-mesh: "true"
+      annotations:
+        linkerd.io/inject: enabled
+        config.linkerd.io/proxy-enable-native-sidecar: "true"
+        config.linkerd.io/default-inbound-policy: deny
+        {{- if (default dict .Values.appServiceAPI).strict }}
+        traffic.olares.io/mesh-ready: "true"
+        {{- end }}
     spec:
       containers:
         - name: provider-proxy
@@ -48,6 +56,9 @@ spec:
           ports:
             - containerPort: 8090
               protocol: TCP
+          env:
+            - name: INFISICAL_URL
+              value: http://infisical-integration-reader.os-protected
           readinessProbe:
             failureThreshold: 3
             httpGet:
@@ -73,8 +84,7 @@ spec:
       restartPolicy: Always
       schedulerName: default-scheduler
       securityContext: {}
-      serviceAccount: infisical-sa
-      serviceAccountName: infisical-sa
+      serviceAccountName: integration
       terminationGracePeriodSeconds: 30
 
 ---
@@ -92,6 +102,14 @@ spec:
       protocol: TCP
       port: 28080
       targetPort: 28080
+      appProtocol: http
+
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: integration
+  namespace: {{ $namespace }}
 
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -128,7 +146,7 @@ roleRef:
   name: backend:protected:integration-provider
 subjects:
   - kind: ServiceAccount
-    name: infisical-sa
+    name: integration
     namespace: {{ $namespace }}
 
 ---

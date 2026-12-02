@@ -84,7 +84,7 @@ func TestTrafficGroupDependencyPolicies(t *testing.T) {
 	dns := BuildTrafficGroupDependencyPolicies("kube-system", service, endpoints)
 	auth := BuildTrafficGroupDependencyPolicies("os-framework", service, endpoints)
 	protected := BuildTrafficGroupDependencyPolicies("os-protected", service, endpoints)
-	if len(dns) != 4 || len(auth) != 6 || len(protected) != 1 || len(BuildTrafficGroupDependencyPolicies("wordpress-test", service, endpoints)) != 0 {
+	if len(dns) != 4 || len(auth) != 7 || len(protected) != 2 || len(BuildTrafficGroupDependencyPolicies("wordpress-test", service, endpoints)) != 0 {
 		t.Fatal("unexpected dependency policy scope")
 	}
 	dnsSelector := map[string]string{"k8s-app": "kube-dns"}
@@ -106,7 +106,9 @@ func TestTrafficGroupDependencyPolicies(t *testing.T) {
 		{dns[1], dnsSelector},
 		{auth[0], map[string]string{"app": "authelia-backend", "traffic.olares.io/platform-mesh": "true"}},
 		{auth[3], map[string]string{"app": "tapr-sysevent"}},
+		{auth[4], map[string]string{"app": "files", "traffic.olares.io/platform-mesh": "true", "linkerd.io/control-plane-ns": "os-mesh"}},
 		{protected[0], map[string]string{"app": "infisical"}},
+		{protected[1], map[string]string{"app": "integration", "traffic.olares.io/platform-mesh": "true", "linkerd.io/control-plane-ns": "os-mesh"}},
 	} {
 		spec := item.policy.Spec
 		got := make(map[string]int32)

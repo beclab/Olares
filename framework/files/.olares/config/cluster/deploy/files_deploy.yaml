@@ -553,6 +553,7 @@ spec:
       name: files
       port: 80
       targetPort: 80
+      appProtocol: http
 
 ---
 apiVersion: v1

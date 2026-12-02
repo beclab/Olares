@@ -13,21 +13,24 @@ import (
 	"k8s.io/apimachinery/pkg/util/intstr"
 )
 
-func TestSystemServerAuthAndVaultUseVerifiedMeshedEndpoints(t *testing.T) {
+func TestSystemServerUsesVerifiedMeshedEndpoints(t *testing.T) {
 	for _, tc := range []struct {
-		name, service string
-		port          int32
+		name, service, app string
+		port, targetPort   int32
 	}{
-		{name: "authelia", service: "authelia-backend", port: 9091},
-		{name: "vault", service: "vault-server", port: 3000},
+		{name: "authelia", service: "authelia-backend", app: "authelia-backend", port: 9091, targetPort: 9091},
+		{name: "vault", service: "vault-server", app: "vault-server", port: 3000, targetPort: 3000},
+		{name: "files", service: "files-service", app: "files", port: 80, targetPort: 80},
+		{name: "market", service: "appstore-svc", app: "appstore", port: 81, targetPort: 8080},
+		{name: "monitoring", service: "monitoring-server", app: "monitoring-server", port: 80, targetPort: 8000},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			checkSystemServerMeshIngress(t, tc.name, tc.service, tc.port)
+			checkSystemServerMeshIngress(t, tc.name, tc.service, tc.app, tc.port, tc.targetPort)
 		})
 	}
 }
 
-func checkSystemServerMeshIngress(t *testing.T, name, serviceName string, port int32) {
+func checkSystemServerMeshIngress(t *testing.T, name, serviceName, app string, port, targetPort int32) {
 	t.Helper()
 	key := types.NamespacedName{Namespace: "os-framework", Name: serviceName}
 	svc := &corev1.Service{
@@ -35,19 +38,19 @@ func checkSystemServerMeshIngress(t *testing.T, name, serviceName string, port i
 		Spec: corev1.ServiceSpec{
 			Type:      corev1.ServiceTypeClusterIP,
 			ClusterIP: "10.96.0.63",
-			Selector:  map[string]string{"app": serviceName},
-			Ports:     []corev1.ServicePort{{Protocol: corev1.ProtocolTCP, Port: port, TargetPort: intstr.FromInt32(port)}},
+			Selector:  map[string]string{"app": app},
+			Ports:     []corev1.ServicePort{{Protocol: corev1.ProtocolTCP, Port: port, TargetPort: intstr.FromInt32(targetPort)}},
 		},
 	}
 	backend := map[string]string{
-		"app": serviceName, "linkerd.io/control-plane-ns": "os-mesh",
+		"app": app, "linkerd.io/control-plane-ns": "os-mesh",
 	}
-	if name == "authelia" {
-		backend["traffic.olares.io/platform-mesh"] = "true"
-	} else {
+	if name == "vault" {
 		svc.Spec.Ports = append(svc.Spec.Ports, corev1.ServicePort{
 			Name: "admin", Protocol: corev1.ProtocolTCP, Port: 3010, TargetPort: intstr.FromInt32(3010),
 		})
+	} else {
+		backend["traffic.olares.io/platform-mesh"] = "true"
 	}
 	caller := map[string]string{
 		"app": "systemserver", "traffic.olares.io/platform-mesh": "true", "linkerd.io/control-plane-ns": "os-mesh",
@@ -63,7 +66,7 @@ func checkSystemServerMeshIngress(t *testing.T, name, serviceName string, port i
 			case "missing":
 				service = nil
 			case "retargeted":
-				service.Spec.Ports[0].TargetPort = intstr.FromInt32(8080)
+				service.Spec.Ports[0].TargetPort = intstr.FromInt32(targetPort + 1)
 			case "different-selector":
 				service.Spec.Selector = map[string]string{"app": "other"}
 			case "external-name":
@@ -106,11 +109,14 @@ func checkSystemServerMeshIngress(t *testing.T, name, serviceName string, port i
 				t.Fatal(err)
 			}
 			strict := labels.Set{
-				"app": "authelia-backend", "traffic.olares.io/platform-mesh": "true", "linkerd.io/control-plane-ns": "os-mesh",
-				"traffic.olares.io/auth-backend-http": "strict",
+				"app": app, "traffic.olares.io/platform-mesh": "true", "linkerd.io/control-plane-ns": "os-mesh",
+				"traffic.olares.io/auth-backend-http": "strict", "traffic.olares.io/market-backend-mtls": "required",
 			}
-			if !selector.Matches(labels.Set(backend)) || name == "authelia" && selector.Matches(strict) {
+			if !selector.Matches(labels.Set(backend)) || (name == "authelia" || name == "market") && selector.Matches(strict) {
 				t.Fatal("compatibility ingress overlapped the strict Helm-owned profile")
+			}
+			if selector.Matches(labels.Set{"app": app, "traffic.olares.io/platform-mesh": "true"}) {
+				t.Fatal("ingress selected an unenrolled backend")
 			}
 		})
 	}

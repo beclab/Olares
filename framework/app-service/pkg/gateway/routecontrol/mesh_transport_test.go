@@ -554,7 +554,13 @@ func TestSystemLoginStartsBackendTransportBeforeFrontend(t *testing.T) {
 					To: []netv1.NetworkPolicyPeer{(meshTransportPeer{"os-framework", map[string]string{
 						"app": "appstore", "linkerd.io/control-plane-ns": "os-mesh", "traffic.olares.io/platform-mesh": "true",
 					}}).networkPolicyPeer()},
-					Ports: []netv1.NetworkPolicyPort{meshTransportPort(8080), meshTransportPort(4143)},
+					Ports: []netv1.NetworkPolicyPort{meshTransportPort(4143)},
+				},
+				{
+					To: []netv1.NetworkPolicyPeer{(meshTransportPeer{"os-framework", map[string]string{
+						"app": "monitoring-server", "linkerd.io/control-plane-ns": "os-mesh", "traffic.olares.io/platform-mesh": "true",
+					}}).networkPolicyPeer()},
+					Ports: []netv1.NetworkPolicyPort{meshTransportPort(4143)},
 				},
 				{
 					To: []netv1.NetworkPolicyPeer{(meshTransportPeer{"os-framework", map[string]string{
@@ -569,14 +575,6 @@ func TestSystemLoginStartsBackendTransportBeforeFrontend(t *testing.T) {
 				{
 					To:    []netv1.NetworkPolicyPeer{{IPBlock: &netv1.IPBlock{CIDR: "10.96.0.23/32"}}},
 					Ports: []netv1.NetworkPolicyPort{meshTransportPort(8000)},
-				},
-				{
-					To:    []netv1.NetworkPolicyPeer{(meshTransportPeer{"os-framework", map[string]string{"app": "monitoring-server"}}).networkPolicyPeer()},
-					Ports: []netv1.NetworkPolicyPort{meshTransportPort(8000)},
-				},
-				{
-					To:    []netv1.NetworkPolicyPeer{{IPBlock: &netv1.IPBlock{CIDR: "10.96.0.18/32"}}},
-					Ports: []netv1.NetworkPolicyPort{meshTransportPort(80)},
 				},
 				{
 					To:    []netv1.NetworkPolicyPeer{(meshTransportPeer{"os-mesh", map[string]string{"linkerd.io/control-plane-component": "identity"}}).networkPolicyPeer()},
