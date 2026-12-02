@@ -1,7 +1,6 @@
 package webhook
 
 import (
-	"context"
 	"fmt"
 	"io/ioutil"
 	"strconv"
@@ -35,7 +34,7 @@ const (
 	mutatingWebhookAppLabelName           = "app-label-inject-webhook.bytetrade.io"
 	userValidatingWebhookName             = "user-validating-webhook"
 	userValidatingWebhookFullName         = "user-validating-webhook.bytetrade.io"
-	webhookServiceName                    = "app-service"
+	webhookServiceName                    = "app-admission"
 	webhookServiceNamespace               = "os-framework"
 	defaultCaPath                         = "/etc/certs/ca.crt"
 	evictionWebhookName                   = "kubelet-eviction-webhook"
@@ -72,7 +71,7 @@ func (wh *Webhook) CreateOrUpdateSandboxMutatingWebhook() error {
 
 	mwhcLabels := map[string]string{"velero.io/exclude-from-backup": "true"}
 
-	caBundle, err := ioutil.ReadFile(defaultCaPath)
+	caBundle, err := ioutil.ReadFile(wh.caPath())
 	if err != nil {
 		return err
 	}
@@ -153,17 +152,17 @@ func (wh *Webhook) CreateOrUpdateSandboxMutatingWebhook() error {
 				AdmissionReviewVersions: []string{"v1"}}},
 	}
 
-	if _, err := wh.kubeClient.AdmissionregistrationV1().MutatingWebhookConfigurations().Create(context.Background(), &mwhc, metav1.CreateOptions{}); err != nil {
+	if _, err := wh.kubeClient.AdmissionregistrationV1().MutatingWebhookConfigurations().Create(wh.registrationCtx(), &mwhc, metav1.CreateOptions{}); err != nil {
 		// Webhook already exists, update the webhook in this scenario
 		if apierrors.IsAlreadyExists(err) {
-			existing, err := wh.kubeClient.AdmissionregistrationV1().MutatingWebhookConfigurations().Get(context.Background(), mwhc.Name, metav1.GetOptions{})
+			existing, err := wh.kubeClient.AdmissionregistrationV1().MutatingWebhookConfigurations().Get(wh.registrationCtx(), mwhc.Name, metav1.GetOptions{})
 			if err != nil {
 				klog.Errorf("Failed to get MutatingWebhookConfiguration name=%s err=%v", mwhc.Name, err)
 				return err
 			}
 
 			mwhc.ObjectMeta.ResourceVersion = existing.ObjectMeta.ResourceVersion
-			if _, err = wh.kubeClient.AdmissionregistrationV1().MutatingWebhookConfigurations().Update(context.Background(), &mwhc, metav1.UpdateOptions{}); err != nil {
+			if _, err = wh.kubeClient.AdmissionregistrationV1().MutatingWebhookConfigurations().Update(wh.registrationCtx(), &mwhc, metav1.UpdateOptions{}); err != nil {
 				if !apierrors.IsConflict(err) {
 					klog.Errorf("Failed to update MutatingWebhookConfiguration name=%s err=%v", mwhc.Name, err)
 					return err
@@ -193,7 +192,7 @@ func (wh *Webhook) CreateOrUpdateAppNamespaceValidatingWebhook() error {
 	webhookTimeout := int32(30)
 	mwcLabels := map[string]string{}
 
-	caBundle, err := ioutil.ReadFile(defaultCaPath)
+	caBundle, err := ioutil.ReadFile(wh.caPath())
 	if err != nil {
 		return err
 	}
@@ -258,17 +257,17 @@ func (wh *Webhook) CreateOrUpdateAppNamespaceValidatingWebhook() error {
 				AdmissionReviewVersions: []string{"v1"}}},
 	}
 	if _, err = wh.kubeClient.AdmissionregistrationV1().ValidatingWebhookConfigurations().
-		Create(context.Background(), &mwc, metav1.CreateOptions{}); err != nil {
+		Create(wh.registrationCtx(), &mwc, metav1.CreateOptions{}); err != nil {
 		if apierrors.IsAlreadyExists(err) {
 			existing, err := wh.kubeClient.AdmissionregistrationV1().ValidatingWebhookConfigurations().
-				Get(context.Background(), mwc.Name, metav1.GetOptions{})
+				Get(wh.registrationCtx(), mwc.Name, metav1.GetOptions{})
 			if err != nil {
 				klog.Errorf("Failed to get ValidatingWebhookConfiguration name=%s err=%v", mwc.Name, err)
 				return err
 			}
 			mwc.ObjectMeta = existing.ObjectMeta
 			if _, err := wh.kubeClient.AdmissionregistrationV1().ValidatingWebhookConfigurations().
-				Update(context.Background(), &mwc, metav1.UpdateOptions{}); err != nil {
+				Update(wh.registrationCtx(), &mwc, metav1.UpdateOptions{}); err != nil {
 				if !apierrors.IsConflict(err) {
 					klog.Errorf("Failed to update ValidatingWebhookConfiguration name=%s err=%v", mwc.Name, err)
 					return err
@@ -301,7 +300,7 @@ func (wh *Webhook) CreateOrUpdateTLSReplicaMountValidatingWebhook() error {
 	matchPolicy := admissionregv1.Equivalent
 	webhookTimeout := int32(10)
 
-	caBundle, err := ioutil.ReadFile(defaultCaPath)
+	caBundle, err := ioutil.ReadFile(wh.caPath())
 	if err != nil {
 		return err
 	}
@@ -349,17 +348,17 @@ func (wh *Webhook) CreateOrUpdateTLSReplicaMountValidatingWebhook() error {
 		},
 	}
 	if _, err = wh.kubeClient.AdmissionregistrationV1().ValidatingWebhookConfigurations().
-		Create(context.Background(), &vwc, metav1.CreateOptions{}); err != nil {
+		Create(wh.registrationCtx(), &vwc, metav1.CreateOptions{}); err != nil {
 		if apierrors.IsAlreadyExists(err) {
 			existing, err := wh.kubeClient.AdmissionregistrationV1().ValidatingWebhookConfigurations().
-				Get(context.Background(), vwc.Name, metav1.GetOptions{})
+				Get(wh.registrationCtx(), vwc.Name, metav1.GetOptions{})
 			if err != nil {
 				klog.Errorf("Failed to get ValidatingWebhookConfiguration name=%s err=%v", vwc.Name, err)
 				return err
 			}
 			vwc.ObjectMeta = existing.ObjectMeta
 			if _, err := wh.kubeClient.AdmissionregistrationV1().ValidatingWebhookConfigurations().
-				Update(context.Background(), &vwc, metav1.UpdateOptions{}); err != nil {
+				Update(wh.registrationCtx(), &vwc, metav1.UpdateOptions{}); err != nil {
 				if !apierrors.IsConflict(err) {
 					klog.Errorf("Failed to update ValidatingWebhookConfiguration name=%s err=%v", vwc.Name, err)
 					return err
@@ -388,7 +387,7 @@ func (wh *Webhook) CreateOrUpdateGpuLimitMutatingWebhook() error {
 	webhookTimeout := int32(30)
 
 	mwhLabels := map[string]string{"velero.io/exclude-from-backup": "true"}
-	caBundle, err := ioutil.ReadFile(defaultCaPath)
+	caBundle, err := ioutil.ReadFile(wh.caPath())
 	if err != nil {
 		return err
 	}
@@ -476,16 +475,16 @@ func (wh *Webhook) CreateOrUpdateGpuLimitMutatingWebhook() error {
 				TimeoutSeconds:          &webhookTimeout,
 				AdmissionReviewVersions: []string{"v1"}}},
 	}
-	if _, err = wh.kubeClient.AdmissionregistrationV1().MutatingWebhookConfigurations().Create(context.Background(), &mwh, metav1.CreateOptions{}); err != nil {
+	if _, err = wh.kubeClient.AdmissionregistrationV1().MutatingWebhookConfigurations().Create(wh.registrationCtx(), &mwh, metav1.CreateOptions{}); err != nil {
 		// Webhook already exists, update the webhook in this scenario
 		if apierrors.IsAlreadyExists(err) {
-			existing, err := wh.kubeClient.AdmissionregistrationV1().MutatingWebhookConfigurations().Get(context.Background(), mwh.Name, metav1.GetOptions{})
+			existing, err := wh.kubeClient.AdmissionregistrationV1().MutatingWebhookConfigurations().Get(wh.registrationCtx(), mwh.Name, metav1.GetOptions{})
 			if err != nil {
 				klog.Errorf("Failed to get MutatingWebhookConfiguration name=%s err=%v", mwh.Name, err)
 				return err
 			}
 			mwh.ObjectMeta.ResourceVersion = existing.ObjectMeta.ResourceVersion
-			if _, err = wh.kubeClient.AdmissionregistrationV1().MutatingWebhookConfigurations().Update(context.Background(), &mwh, metav1.UpdateOptions{}); err != nil {
+			if _, err = wh.kubeClient.AdmissionregistrationV1().MutatingWebhookConfigurations().Update(wh.registrationCtx(), &mwh, metav1.UpdateOptions{}); err != nil {
 				if !apierrors.IsConflict(err) {
 					klog.Errorf("Failed to update MutatingWebhookConfiguration name=%s err=%v", mwh.Name, err)
 					return err
@@ -512,7 +511,7 @@ func (wh *Webhook) CreateOrUpdateProviderRegistryValidatingWebhook() error {
 	webhookTimeout := int32(30)
 	vwcLabels := map[string]string{}
 
-	caBundle, err := ioutil.ReadFile(defaultCaPath)
+	caBundle, err := ioutil.ReadFile(wh.caPath())
 	if err != nil {
 		return err
 	}
@@ -557,17 +556,17 @@ func (wh *Webhook) CreateOrUpdateProviderRegistryValidatingWebhook() error {
 		},
 	}
 	if _, err = wh.kubeClient.AdmissionregistrationV1().ValidatingWebhookConfigurations().
-		Create(context.TODO(), &vwc, metav1.CreateOptions{}); err != nil {
+		Create(wh.registrationCtx(), &vwc, metav1.CreateOptions{}); err != nil {
 		if apierrors.IsAlreadyExists(err) {
 			existing, err := wh.kubeClient.AdmissionregistrationV1().ValidatingWebhookConfigurations().
-				Get(context.TODO(), vwc.Name, metav1.GetOptions{})
+				Get(wh.registrationCtx(), vwc.Name, metav1.GetOptions{})
 			if err != nil {
 				klog.Errorf("Failed to get ValidatingWebhookConfiguration name=%s err=%v", vwc.Name, err)
 				return err
 			}
 			vwc.ObjectMeta = existing.ObjectMeta
 			if _, err = wh.kubeClient.AdmissionregistrationV1().ValidatingWebhookConfigurations().
-				Update(context.TODO(), &vwc, metav1.UpdateOptions{}); err != nil {
+				Update(wh.registrationCtx(), &vwc, metav1.UpdateOptions{}); err != nil {
 				if !apierrors.IsConflict(err) {
 					klog.Errorf("Failed to update ValidatingWebhookConfiguration name=%s err=%v", vwc.Name, err)
 					return err
@@ -583,7 +582,7 @@ func (wh *Webhook) CreateOrUpdateProviderRegistryValidatingWebhook() error {
 }
 
 func (wh *Webhook) DeleteKubeletEvictionValidatingWebhook() error {
-	err := wh.kubeClient.AdmissionregistrationV1().ValidatingWebhookConfigurations().Delete(context.TODO(), evictionWebhookName, metav1.DeleteOptions{})
+	err := wh.kubeClient.AdmissionregistrationV1().ValidatingWebhookConfigurations().Delete(wh.registrationCtx(), evictionWebhookName, metav1.DeleteOptions{})
 	if err != nil && !apierrors.IsNotFound(err) {
 		klog.Errorf("Failed to delete ValidatingWebhookConfiguration name=%s", evictionWebhookName)
 		return err
@@ -592,7 +591,7 @@ func (wh *Webhook) DeleteKubeletEvictionValidatingWebhook() error {
 }
 
 func (wh *Webhook) DeleteAppManagerMutatingWebhook() error {
-	err := wh.kubeClient.AdmissionregistrationV1().MutatingWebhookConfigurations().Delete(context.TODO(), applicationManagerMutatingWebhookName, metav1.DeleteOptions{})
+	err := wh.kubeClient.AdmissionregistrationV1().MutatingWebhookConfigurations().Delete(wh.registrationCtx(), applicationManagerMutatingWebhookName, metav1.DeleteOptions{})
 	if err != nil && !apierrors.IsNotFound(err) {
 		klog.Errorf("Failed to delete MutatingWebhookConfiguration name=%s", applicationManagerMutatingWebhookName)
 		return err
@@ -613,7 +612,7 @@ func (wh *Webhook) CreateOrUpdateCronWorkflowMutatingWebhook() error {
 
 	mwhcLabels := map[string]string{"velero.io/exclude-from-backup": "true"}
 
-	caBundle, err := ioutil.ReadFile(defaultCaPath)
+	caBundle, err := ioutil.ReadFile(wh.caPath())
 	if err != nil {
 		return err
 	}
@@ -657,17 +656,17 @@ func (wh *Webhook) CreateOrUpdateCronWorkflowMutatingWebhook() error {
 		},
 	}
 	if _, err = wh.kubeClient.AdmissionregistrationV1().MutatingWebhookConfigurations().
-		Create(context.TODO(), &mwc, metav1.CreateOptions{}); err != nil {
+		Create(wh.registrationCtx(), &mwc, metav1.CreateOptions{}); err != nil {
 		if apierrors.IsAlreadyExists(err) {
 			existing, err := wh.kubeClient.AdmissionregistrationV1().MutatingWebhookConfigurations().
-				Get(context.Background(), mwc.Name, metav1.GetOptions{})
+				Get(wh.registrationCtx(), mwc.Name, metav1.GetOptions{})
 			if err != nil {
 				klog.Errorf("Failed to get MutatingWebhookConfiguration name=%s err=%v", mwc.Name, err)
 				return err
 			}
 			mwc.ObjectMeta = existing.ObjectMeta
 			if _, err = wh.kubeClient.AdmissionregistrationV1().MutatingWebhookConfigurations().
-				Update(context.TODO(), &mwc, metav1.UpdateOptions{}); err != nil {
+				Update(wh.registrationCtx(), &mwc, metav1.UpdateOptions{}); err != nil {
 				if !apierrors.IsConflict(err) {
 					klog.Errorf("Failed to update MutatingWebhookConfiguration name=%s err=%v", mwc.Name, err)
 					return err
@@ -695,7 +694,7 @@ func (wh *Webhook) CreateOrUpdateRunAsUserMutatingWebhook() error {
 	webhookTimeout := int32(30)
 
 	mwhLabels := map[string]string{"velero.io/exclude-from-backup": "true"}
-	caBundle, err := ioutil.ReadFile(defaultCaPath)
+	caBundle, err := ioutil.ReadFile(wh.caPath())
 	if err != nil {
 		return err
 	}
@@ -764,16 +763,16 @@ func (wh *Webhook) CreateOrUpdateRunAsUserMutatingWebhook() error {
 				TimeoutSeconds:          &webhookTimeout,
 				AdmissionReviewVersions: []string{"v1"}}},
 	}
-	if _, err = wh.kubeClient.AdmissionregistrationV1().MutatingWebhookConfigurations().Create(context.Background(), &mwh, metav1.CreateOptions{}); err != nil {
+	if _, err = wh.kubeClient.AdmissionregistrationV1().MutatingWebhookConfigurations().Create(wh.registrationCtx(), &mwh, metav1.CreateOptions{}); err != nil {
 		// Webhook already exists, update the webhook in this scenario
 		if apierrors.IsAlreadyExists(err) {
-			existing, err := wh.kubeClient.AdmissionregistrationV1().MutatingWebhookConfigurations().Get(context.Background(), mwh.Name, metav1.GetOptions{})
+			existing, err := wh.kubeClient.AdmissionregistrationV1().MutatingWebhookConfigurations().Get(wh.registrationCtx(), mwh.Name, metav1.GetOptions{})
 			if err != nil {
 				klog.Errorf("Failed to get MutatingWebhookConfiguration name=%s err=%v", mwh.Name, err)
 				return err
 			}
 			mwh.ObjectMeta.ResourceVersion = existing.ObjectMeta.ResourceVersion
-			if _, err = wh.kubeClient.AdmissionregistrationV1().MutatingWebhookConfigurations().Update(context.Background(), &mwh, metav1.UpdateOptions{}); err != nil {
+			if _, err = wh.kubeClient.AdmissionregistrationV1().MutatingWebhookConfigurations().Update(wh.registrationCtx(), &mwh, metav1.UpdateOptions{}); err != nil {
 				if !apierrors.IsConflict(err) {
 					klog.Errorf("Failed to update MutatingWebhookConfiguration name=%s err=%v", mwh.Name, err)
 					return err
@@ -804,7 +803,7 @@ func (wh *Webhook) CreateOrUpdateCliCredentialMutatingWebhook() error {
 	webhookTimeout := int32(30)
 
 	mwhLabels := map[string]string{"velero.io/exclude-from-backup": "true"}
-	caBundle, err := ioutil.ReadFile(defaultCaPath)
+	caBundle, err := ioutil.ReadFile(wh.caPath())
 	if err != nil {
 		return err
 	}
@@ -873,15 +872,15 @@ func (wh *Webhook) CreateOrUpdateCliCredentialMutatingWebhook() error {
 				TimeoutSeconds:          &webhookTimeout,
 				AdmissionReviewVersions: []string{"v1"}}},
 	}
-	if _, err = wh.kubeClient.AdmissionregistrationV1().MutatingWebhookConfigurations().Create(context.Background(), &mwh, metav1.CreateOptions{}); err != nil {
+	if _, err = wh.kubeClient.AdmissionregistrationV1().MutatingWebhookConfigurations().Create(wh.registrationCtx(), &mwh, metav1.CreateOptions{}); err != nil {
 		if apierrors.IsAlreadyExists(err) {
-			existing, err := wh.kubeClient.AdmissionregistrationV1().MutatingWebhookConfigurations().Get(context.Background(), mwh.Name, metav1.GetOptions{})
+			existing, err := wh.kubeClient.AdmissionregistrationV1().MutatingWebhookConfigurations().Get(wh.registrationCtx(), mwh.Name, metav1.GetOptions{})
 			if err != nil {
 				klog.Errorf("Failed to get MutatingWebhookConfiguration name=%s err=%v", mwh.Name, err)
 				return err
 			}
 			mwh.ObjectMeta.ResourceVersion = existing.ObjectMeta.ResourceVersion
-			if _, err = wh.kubeClient.AdmissionregistrationV1().MutatingWebhookConfigurations().Update(context.Background(), &mwh, metav1.UpdateOptions{}); err != nil {
+			if _, err = wh.kubeClient.AdmissionregistrationV1().MutatingWebhookConfigurations().Update(wh.registrationCtx(), &mwh, metav1.UpdateOptions{}); err != nil {
 				if !apierrors.IsConflict(err) {
 					klog.Errorf("Failed to update MutatingWebhookConfiguration name=%s err=%v", mwh.Name, err)
 					return err
@@ -909,7 +908,7 @@ func (wh *Webhook) CreateOrUpdateAppLabelMutatingWebhook() error {
 	webhookTimeout := int32(30)
 
 	mwhLabels := map[string]string{"velero.io/exclude-from-backup": "true"}
-	caBundle, err := ioutil.ReadFile(defaultCaPath)
+	caBundle, err := ioutil.ReadFile(wh.caPath())
 	if err != nil {
 		return err
 	}
@@ -992,16 +991,16 @@ func (wh *Webhook) CreateOrUpdateAppLabelMutatingWebhook() error {
 				TimeoutSeconds:          &webhookTimeout,
 				AdmissionReviewVersions: []string{"v1"}}},
 	}
-	if _, err = wh.kubeClient.AdmissionregistrationV1().MutatingWebhookConfigurations().Create(context.Background(), &mwh, metav1.CreateOptions{}); err != nil {
+	if _, err = wh.kubeClient.AdmissionregistrationV1().MutatingWebhookConfigurations().Create(wh.registrationCtx(), &mwh, metav1.CreateOptions{}); err != nil {
 		// Webhook already exists, update the webhook in this scenario
 		if apierrors.IsAlreadyExists(err) {
-			existing, err := wh.kubeClient.AdmissionregistrationV1().MutatingWebhookConfigurations().Get(context.Background(), mwh.Name, metav1.GetOptions{})
+			existing, err := wh.kubeClient.AdmissionregistrationV1().MutatingWebhookConfigurations().Get(wh.registrationCtx(), mwh.Name, metav1.GetOptions{})
 			if err != nil {
 				klog.Errorf("Failed to get MutatingWebhookConfiguration name=%s err=%v", mwh.Name, err)
 				return err
 			}
 			mwh.ObjectMeta.ResourceVersion = existing.ObjectMeta.ResourceVersion
-			if _, err = wh.kubeClient.AdmissionregistrationV1().MutatingWebhookConfigurations().Update(context.Background(), &mwh, metav1.UpdateOptions{}); err != nil {
+			if _, err = wh.kubeClient.AdmissionregistrationV1().MutatingWebhookConfigurations().Update(wh.registrationCtx(), &mwh, metav1.UpdateOptions{}); err != nil {
 				if !apierrors.IsConflict(err) {
 					klog.Errorf("Failed to update MutatingWebhookConfiguration name=%s err=%v", mwh.Name, err)
 					return err
@@ -1029,7 +1028,7 @@ func (wh *Webhook) CreateOrUpdateUserValidatingWebhook() error {
 	webhookTimeout := int32(30)
 	vwcLabels := map[string]string{"velero.io/exclude-from-backup": "true"}
 
-	caBundle, err := ioutil.ReadFile(defaultCaPath)
+	caBundle, err := ioutil.ReadFile(wh.caPath())
 	if err != nil {
 		return err
 	}
@@ -1073,17 +1072,17 @@ func (wh *Webhook) CreateOrUpdateUserValidatingWebhook() error {
 				AdmissionReviewVersions: []string{"v1"}}},
 	}
 	if _, err = wh.kubeClient.AdmissionregistrationV1().ValidatingWebhookConfigurations().
-		Create(context.Background(), &vwc, metav1.CreateOptions{}); err != nil {
+		Create(wh.registrationCtx(), &vwc, metav1.CreateOptions{}); err != nil {
 		if apierrors.IsAlreadyExists(err) {
 			existing, err := wh.kubeClient.AdmissionregistrationV1().ValidatingWebhookConfigurations().
-				Get(context.Background(), vwc.Name, metav1.GetOptions{})
+				Get(wh.registrationCtx(), vwc.Name, metav1.GetOptions{})
 			if err != nil {
 				klog.Errorf("Failed to get ValidatingWebhookConfiguration name=%s err=%v", vwc.Name, err)
 				return err
 			}
 			vwc.ObjectMeta = existing.ObjectMeta
 			if _, err := wh.kubeClient.AdmissionregistrationV1().ValidatingWebhookConfigurations().
-				Update(context.Background(), &vwc, metav1.UpdateOptions{}); err != nil {
+				Update(wh.registrationCtx(), &vwc, metav1.UpdateOptions{}); err != nil {
 				if !apierrors.IsConflict(err) {
 					klog.Errorf("Failed to update ValidatingWebhookConfiguration name=%s err=%v", vwc.Name, err)
 					return err
@@ -1113,7 +1112,7 @@ func (wh *Webhook) CreateOrUpdateApplicationManagerValidatingWebhook() error {
 	webhookTimeout := int32(30)
 	vwcLabels := map[string]string{}
 
-	caBundle, err := ioutil.ReadFile(defaultCaPath)
+	caBundle, err := ioutil.ReadFile(wh.caPath())
 	if err != nil {
 		return err
 	}
@@ -1159,15 +1158,15 @@ func (wh *Webhook) CreateOrUpdateApplicationManagerValidatingWebhook() error {
 		},
 	}
 
-	if _, err = wh.kubeClient.AdmissionregistrationV1().ValidatingWebhookConfigurations().Create(context.Background(), &vwc, metav1.CreateOptions{}); err != nil {
+	if _, err = wh.kubeClient.AdmissionregistrationV1().ValidatingWebhookConfigurations().Create(wh.registrationCtx(), &vwc, metav1.CreateOptions{}); err != nil {
 		if apierrors.IsAlreadyExists(err) {
-			existing, err := wh.kubeClient.AdmissionregistrationV1().ValidatingWebhookConfigurations().Get(context.Background(), vwc.Name, metav1.GetOptions{})
+			existing, err := wh.kubeClient.AdmissionregistrationV1().ValidatingWebhookConfigurations().Get(wh.registrationCtx(), vwc.Name, metav1.GetOptions{})
 			if err != nil {
 				klog.Errorf("Failed to get ValidatingWebhookConfiguration name=%s err=%v", vwc.Name, err)
 				return err
 			}
 			vwc.ObjectMeta = existing.ObjectMeta
-			if _, err := wh.kubeClient.AdmissionregistrationV1().ValidatingWebhookConfigurations().Update(context.Background(), &vwc, metav1.UpdateOptions{}); err != nil {
+			if _, err := wh.kubeClient.AdmissionregistrationV1().ValidatingWebhookConfigurations().Update(wh.registrationCtx(), &vwc, metav1.UpdateOptions{}); err != nil {
 				if !apierrors.IsConflict(err) {
 					klog.Errorf("Failed to update ValidatingWebhookConfiguration name=%s err=%v", vwc.Name, err)
 					return err
@@ -1196,7 +1195,7 @@ func (wh *Webhook) CreateOrUpdateArgoResourceValidatingWebhook() error {
 	webhookTimeout := int32(30)
 	vwcLabels := map[string]string{}
 
-	caBundle, err := ioutil.ReadFile(defaultCaPath)
+	caBundle, err := ioutil.ReadFile(wh.caPath())
 	if err != nil {
 		return err
 	}
@@ -1243,15 +1242,15 @@ func (wh *Webhook) CreateOrUpdateArgoResourceValidatingWebhook() error {
 		},
 	}
 
-	if _, err = wh.kubeClient.AdmissionregistrationV1().ValidatingWebhookConfigurations().Create(context.Background(), &vwc, metav1.CreateOptions{}); err != nil {
+	if _, err = wh.kubeClient.AdmissionregistrationV1().ValidatingWebhookConfigurations().Create(wh.registrationCtx(), &vwc, metav1.CreateOptions{}); err != nil {
 		if apierrors.IsAlreadyExists(err) {
-			existing, err := wh.kubeClient.AdmissionregistrationV1().ValidatingWebhookConfigurations().Get(context.Background(), vwc.Name, metav1.GetOptions{})
+			existing, err := wh.kubeClient.AdmissionregistrationV1().ValidatingWebhookConfigurations().Get(wh.registrationCtx(), vwc.Name, metav1.GetOptions{})
 			if err != nil {
 				klog.Errorf("Failed to get ValidatingWebhookConfiguration name=%s err=%v", vwc.Name, err)
 				return err
 			}
 			vwc.ObjectMeta = existing.ObjectMeta
-			if _, err := wh.kubeClient.AdmissionregistrationV1().ValidatingWebhookConfigurations().Update(context.Background(), &vwc, metav1.UpdateOptions{}); err != nil {
+			if _, err := wh.kubeClient.AdmissionregistrationV1().ValidatingWebhookConfigurations().Update(wh.registrationCtx(), &vwc, metav1.UpdateOptions{}); err != nil {
 				if !apierrors.IsConflict(err) {
 					klog.Errorf("Failed to update ValidatingWebhookConfiguration name=%s err=%v", vwc.Name, err)
 					return err
@@ -1286,7 +1285,7 @@ func (wh *Webhook) CreateOrUpdateMacvlanInitMutatingWebhook() error {
 	webhookTimeout := int32(30)
 
 	mwhLabels := map[string]string{"velero.io/exclude-from-backup": "true"}
-	caBundle, err := ioutil.ReadFile(defaultCaPath)
+	caBundle, err := ioutil.ReadFile(wh.caPath())
 	if err != nil {
 		return err
 	}
@@ -1365,18 +1364,18 @@ func (wh *Webhook) CreateOrUpdateMacvlanInitMutatingWebhook() error {
 			},
 		},
 	}
-	if _, err = wh.kubeClient.AdmissionregistrationV1().MutatingWebhookConfigurations().Create(context.Background(), &mwh, metav1.CreateOptions{}); err != nil {
+	if _, err = wh.kubeClient.AdmissionregistrationV1().MutatingWebhookConfigurations().Create(wh.registrationCtx(), &mwh, metav1.CreateOptions{}); err != nil {
 		if apierrors.IsAlreadyExists(err) {
-			existing, err := wh.kubeClient.AdmissionregistrationV1().MutatingWebhookConfigurations().Get(context.Background(), mwh.Name, metav1.GetOptions{})
+			existing, err := wh.kubeClient.AdmissionregistrationV1().MutatingWebhookConfigurations().Get(wh.registrationCtx(), mwh.Name, metav1.GetOptions{})
 			if err != nil {
 				klog.Errorf("Failed to get MutatingWebhookConfiguration name=%s err=%v", mwh.Name, err)
 				return err
 			}
 			err = retry.RetryOnConflict(retry.DefaultRetry, func() error {
 				mwh.ObjectMeta.ResourceVersion = existing.ObjectMeta.ResourceVersion
-				_, updateErr := wh.kubeClient.AdmissionregistrationV1().MutatingWebhookConfigurations().Update(context.Background(), &mwh, metav1.UpdateOptions{})
+				_, updateErr := wh.kubeClient.AdmissionregistrationV1().MutatingWebhookConfigurations().Update(wh.registrationCtx(), &mwh, metav1.UpdateOptions{})
 				if apierrors.IsConflict(updateErr) {
-					existing, updateErr = wh.kubeClient.AdmissionregistrationV1().MutatingWebhookConfigurations().Get(context.Background(), mwh.Name, metav1.GetOptions{})
+					existing, updateErr = wh.kubeClient.AdmissionregistrationV1().MutatingWebhookConfigurations().Get(wh.registrationCtx(), mwh.Name, metav1.GetOptions{})
 					if updateErr == nil {
 						mwh.ObjectMeta.ResourceVersion = existing.ObjectMeta.ResourceVersion
 					}
@@ -1421,7 +1420,7 @@ func (wh *Webhook) CreateOrUpdateMacvlanAnnotationValidatingWebhook() error {
 	failurePolicy := admissionregv1.Fail
 	matchPolicy := admissionregv1.Exact
 	webhookTimeout := int32(30)
-	caBundle, err := ioutil.ReadFile(defaultCaPath)
+	caBundle, err := ioutil.ReadFile(wh.caPath())
 	if err != nil {
 		return err
 	}
@@ -1502,18 +1501,18 @@ func (wh *Webhook) CreateOrUpdateMacvlanAnnotationValidatingWebhook() error {
 			},
 		},
 	}
-	if _, err = wh.kubeClient.AdmissionregistrationV1().ValidatingWebhookConfigurations().Create(context.Background(), &vwc, metav1.CreateOptions{}); err != nil {
+	if _, err = wh.kubeClient.AdmissionregistrationV1().ValidatingWebhookConfigurations().Create(wh.registrationCtx(), &vwc, metav1.CreateOptions{}); err != nil {
 		if !apierrors.IsAlreadyExists(err) {
 			klog.Errorf("Failed to create ValidatingWebhookConfiguration name=%s err=%v", vwc.Name, err)
 			return err
 		}
 		err = retry.RetryOnConflict(retry.DefaultRetry, func() error {
-			existing, getErr := wh.kubeClient.AdmissionregistrationV1().ValidatingWebhookConfigurations().Get(context.Background(), vwc.Name, metav1.GetOptions{})
+			existing, getErr := wh.kubeClient.AdmissionregistrationV1().ValidatingWebhookConfigurations().Get(wh.registrationCtx(), vwc.Name, metav1.GetOptions{})
 			if getErr != nil {
 				return getErr
 			}
 			vwc.ResourceVersion = existing.ResourceVersion
-			_, updateErr := wh.kubeClient.AdmissionregistrationV1().ValidatingWebhookConfigurations().Update(context.Background(), &vwc, metav1.UpdateOptions{})
+			_, updateErr := wh.kubeClient.AdmissionregistrationV1().ValidatingWebhookConfigurations().Update(wh.registrationCtx(), &vwc, metav1.UpdateOptions{})
 			return updateErr
 		})
 		if err != nil {
@@ -1543,7 +1542,7 @@ func (wh *Webhook) CreateOrUpdatePodArchNodeSelectorMutatingWebhook() error {
 	webhookTimeout := int32(30)
 
 	mwhLabels := map[string]string{"velero.io/exclude-from-backup": "true"}
-	caBundle, err := ioutil.ReadFile(defaultCaPath)
+	caBundle, err := ioutil.ReadFile(wh.caPath())
 	if err != nil {
 		return err
 	}
@@ -1619,16 +1618,16 @@ func (wh *Webhook) CreateOrUpdatePodArchNodeSelectorMutatingWebhook() error {
 			},
 		},
 	}
-	if _, err = wh.kubeClient.AdmissionregistrationV1().MutatingWebhookConfigurations().Create(context.Background(), &mwh, metav1.CreateOptions{}); err != nil {
+	if _, err = wh.kubeClient.AdmissionregistrationV1().MutatingWebhookConfigurations().Create(wh.registrationCtx(), &mwh, metav1.CreateOptions{}); err != nil {
 		// Webhook already exists, update the webhook in this scenario
 		if apierrors.IsAlreadyExists(err) {
-			existing, err := wh.kubeClient.AdmissionregistrationV1().MutatingWebhookConfigurations().Get(context.Background(), mwh.Name, metav1.GetOptions{})
+			existing, err := wh.kubeClient.AdmissionregistrationV1().MutatingWebhookConfigurations().Get(wh.registrationCtx(), mwh.Name, metav1.GetOptions{})
 			if err != nil {
 				klog.Errorf("Failed to get MutatingWebhookConfiguration name=%s err=%v", mwh.Name, err)
 				return err
 			}
 			mwh.ObjectMeta.ResourceVersion = existing.ObjectMeta.ResourceVersion
-			if _, err = wh.kubeClient.AdmissionregistrationV1().MutatingWebhookConfigurations().Update(context.Background(), &mwh, metav1.UpdateOptions{}); err != nil {
+			if _, err = wh.kubeClient.AdmissionregistrationV1().MutatingWebhookConfigurations().Update(wh.registrationCtx(), &mwh, metav1.UpdateOptions{}); err != nil {
 				if !apierrors.IsConflict(err) {
 					klog.Errorf("Failed to update MutatingWebhookConfiguration name=%s err=%v", mwh.Name, err)
 					return err
