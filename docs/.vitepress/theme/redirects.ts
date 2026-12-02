@@ -4,13 +4,11 @@ export const redirects = {
     '/zh/manual/olares/wise/index': '/zh/manual/olares/wise/',
 
     // Hidden custom-domain guides and legacy Space URLs.
-    '/manual/best-practices/set-custom-domain': '/manual/overview',
     '/manual/larepass/create-org-account': '/manual/overview',
     '/manual/space/host-domain': '/manual/overview',
     '/manual/space/manage-domain': '/manual/overview',
     '/space/host-domain': '/manual/overview',
     '/space/manage-domain': '/manual/overview',
-    '/zh/manual/best-practices/set-custom-domain': '/zh/manual/overview',
     '/zh/manual/larepass/create-org-account': '/zh/manual/overview',
     '/zh/manual/space/host-domain': '/zh/manual/overview',
     '/zh/manual/space/manage-domain': '/zh/manual/overview',
