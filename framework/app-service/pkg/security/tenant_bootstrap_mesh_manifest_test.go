@@ -5,11 +5,58 @@ import (
 	"reflect"
 	"testing"
 
+	"helm.sh/helm/v3/pkg/chartutil"
 	netv1 "k8s.io/api/networking/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
 	"sigs.k8s.io/yaml"
 )
+
+func TestTenantFSNotifyHasDedicatedNamespaceBoundIdentity(t *testing.T) {
+	const template = "../../../../platform/fs-lib/.olares/config/user/helm-charts/fsnotify/templates/fsnotify_deploy.yaml"
+	const name = "jfsnotify-proxy"
+	for _, tenant := range []string{"alice", "bob"} {
+		t.Run(tenant, func(t *testing.T) {
+			space, system := "user-space-"+tenant, "user-system-"+tenant
+			release := chartutil.ReleaseOptions{Name: "fsnotify", Namespace: space, IsInstall: true}
+			values := map[string]any{"fs_type": "jfs", "bfl": map[string]any{"username": tenant}}
+			docs := renderNamespacedChartManifests(t, release, values, template)
+			if len(docs) != 9 || docs["ServiceAccount/"+name] == nil || docs["Deployment/"+name] == nil {
+				t.Fatal("tenant FSNotify must render only its workload, Redis configuration, and scoped identity resources")
+			}
+			if docs["ServiceAccount/"+name]["metadata"].(map[string]any)["namespace"] != system {
+				t.Fatal("FSNotify ServiceAccount belongs to a different tenant")
+			}
+			deployment := docs["Deployment/"+name]
+			pod := deployment["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)
+			if deployment["metadata"].(map[string]any)["namespace"] != system || pod["serviceAccountName"] != name ||
+				pod["serviceAccount"] != nil || pod["automountServiceAccountToken"] != true {
+				t.Fatal("FSNotify must use its own Kubernetes client identity")
+			}
+			if pod["containers"].([]any)[0].(map[string]any)["image"] != "beclab/fsnotify-proxy:0.1.12" {
+				t.Fatal("unexpected FSNotify image")
+			}
+			for _, namespace := range []string{space, system} {
+				role := docs["Role/"+namespace+"/"+name]
+				binding := docs["RoleBinding/"+namespace+"/"+name]
+				wantRules := []any{
+					map[string]any{"apiGroups": []any{""}, "resources": []any{"pods"}, "verbs": []any{"get"}},
+					map[string]any{"apiGroups": []any{"sys.bytetrade.io"}, "resources": []any{"fswatchers"}, "verbs": []any{"get", "create", "update", "delete"}},
+				}
+				wantSubject := []any{map[string]any{"kind": "ServiceAccount", "name": name, "namespace": system}}
+				wantRoleRef := map[string]any{"apiGroup": "rbac.authorization.k8s.io", "kind": "Role", "name": name}
+				if !reflect.DeepEqual(role["rules"], wantRules) || !reflect.DeepEqual(binding["subjects"], wantSubject) ||
+					!reflect.DeepEqual(binding["roleRef"], wantRoleRef) {
+					t.Fatalf("FSNotify privileges escaped the SDK's API inventory in %s", namespace)
+				}
+			}
+			values["fs_type"] = "fs"
+			if docs := renderNamespacedChartManifests(t, release, values, template); len(docs) != 0 {
+				t.Fatal("FSNotify must remain optional on local filesystems")
+			}
+		})
+	}
+}
 
 func TestTenantBootstrapWorkloadsCanReachMeshIdentity(t *testing.T) {
 	raw, err := os.ReadFile("../../../../build/base-package/wizard/config/network-bootstrap/templates/linkerd-identity.yaml")

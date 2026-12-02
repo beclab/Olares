@@ -522,16 +522,23 @@ func TestVaultDeploymentRollsAfterFrameworkMeshActivation(t *testing.T) {
 	}
 }
 
-func TestVaultLegacyUpgradeUsesTheObservedInjectorAndRetainsEnrollment(t *testing.T) {
+func TestVaultAndFilesLegacyUpgradeUsesTheObservedInjectorAndRetainsEnrollment(t *testing.T) {
 	const marker = `traffic.olares.io/mesh-ready: "true"`
-	const file = "templates/vault_server_deploy.yaml"
-	data, err := os.ReadFile("../../../vault/.olares/config/cluster/deploy/vault_server_deploy.yaml")
-	if err != nil {
-		t.Fatal(err)
+	const vaultFile = "templates/vault_server_deploy.yaml"
+	const filesFile = "templates/files_deploy.yaml"
+	bundle := &chart.Chart{Metadata: &chart.Metadata{Name: "mesh-rollout"}}
+	for file, path := range map[string]string{
+		vaultFile: "../../../vault/.olares/config/cluster/deploy/vault_server_deploy.yaml",
+		filesFile: "../../../files/.olares/config/cluster/deploy/files_deploy.yaml",
+	} {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		bundle.Templates = append(bundle.Templates, &chart.File{Name: file, Data: data})
 	}
-	chart := &chart.Chart{Metadata: &chart.Metadata{Name: "vault"}, Templates: []*chart.File{{Name: file, Data: data}}}
-	values, err := chartutil.ToRenderValues(chart, map[string]any{"rootPath": "/olares"},
-		chartutil.ReleaseOptions{Name: "vault", Namespace: "os-framework", IsUpgrade: true}, nil)
+	values, err := chartutil.ToRenderValues(bundle, map[string]any{"rootPath": "/olares"},
+		chartutil.ReleaseOptions{Name: "os-framework", Namespace: "os-framework", IsUpgrade: true}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -548,6 +555,7 @@ func TestVaultLegacyUpgradeUsesTheObservedInjectorAndRetainsEnrollment(t *testin
 				Status:     appsv1.DeploymentStatus{ObservedGeneration: 2, ReadyReplicas: 1, UpdatedReplicas: 1},
 			}
 			vault := &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: "vault-server", Namespace: "os-framework"}}
+			files := &appsv1.DaemonSet{ObjectMeta: metav1.ObjectMeta{Name: "files", Namespace: "os-framework"}}
 			switch phase {
 			case "stale":
 				injector.Status.ObservedGeneration--
@@ -556,14 +564,17 @@ func TestVaultLegacyUpgradeUsesTheObservedInjectorAndRetainsEnrollment(t *testin
 			}
 			if phase == "already enrolled" {
 				vault.Spec.Template.Annotations = map[string]string{"traffic.olares.io/mesh-ready": "true"}
+				files.Spec.Template.Annotations = map[string]string{"traffic.olares.io/mesh-ready": "true"}
 			}
-			kube := activationLookupClient{dynamicfake.NewSimpleDynamicClient(scheme, injector, vault)}
-			rendered, err := engine.RenderWithClientProvider(chart, values, kube)
+			kube := activationLookupClient{dynamicfake.NewSimpleDynamicClient(scheme, injector, vault, files)}
+			rendered, err := engine.RenderWithClientProvider(bundle, values, kube)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got := strings.Contains(rendered["vault/"+file], marker); got != (phase == "ready" || phase == "already enrolled") {
-				t.Fatalf("incorrect rollout marker: %t", got)
+			for _, file := range []string{vaultFile, filesFile} {
+				if got := strings.Contains(rendered[bundle.Name()+"/"+file], marker); got != (phase == "ready" || phase == "already enrolled") {
+					t.Errorf("incorrect rollout marker in %s: %t", file, got)
+				}
 			}
 		})
 	}

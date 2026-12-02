@@ -1,6 +1,33 @@
 package security
 
-import "testing"
+import (
+	"reflect"
+	"testing"
+)
+
+func TestFilesDeploymentRollsAfterFrameworkMeshActivation(t *testing.T) {
+	const files = "../../../files/.olares/config/cluster/deploy/files_deploy.yaml"
+	const marker = "traffic.olares.io/mesh-ready"
+	var initial map[string]any
+	for _, strict := range []bool{false, true} {
+		docs, err := renderMeshManifests(t, map[string]any{"appServiceAPI": map[string]any{"strict": strict}, "fs_type": "jfs"}, files)
+		if err != nil {
+			t.Fatal(err)
+		}
+		daemon := docs["DaemonSet/files"]
+		template := daemon["spec"].(map[string]any)["template"].(map[string]any)
+		annotations := template["metadata"].(map[string]any)["annotations"].(map[string]any)
+		if (annotations[marker] == "true") != strict || annotations["linkerd.io/inject"] != "enabled" ||
+			annotations["config.linkerd.io/proxy-enable-native-sidecar"] != "true" {
+			t.Fatalf("unexpected Files mesh stage strict=%t: %v", strict, annotations)
+		}
+		delete(annotations, marker)
+		if strict && !reflect.DeepEqual(initial, daemon) {
+			t.Fatal("Files mesh rollout changed the DaemonSet beyond its enrollment marker")
+		}
+		initial = daemon
+	}
+}
 
 func TestSystemWorkloadsRenderNativeLinkerdWithoutTrafficExclusions(t *testing.T) {
 	for _, tc := range []struct {

@@ -1,5 +1,18 @@
 
 {{- $namespace := printf "%s" "os-framework" -}}
+{{- $appServiceAPI := default dict .Values.appServiceAPI -}}
+{{- $meshReady := default false $appServiceAPI.strict -}}
+{{- if and .Release.IsUpgrade (not $meshReady) -}}
+{{- with lookup "apps/v1" "DaemonSet" $namespace "files" -}}
+{{- $meshReady = eq (dig "spec" "template" "metadata" "annotations" "traffic.olares.io/mesh-ready" "" .) "true" -}}
+{{- end -}}
+{{- if not $meshReady -}}
+{{- with lookup "apps/v1" "Deployment" "os-mesh" "linkerd-proxy-injector" -}}
+{{- $replicas := int (dig "spec" "replicas" 1 .) -}}
+{{- $meshReady = and (gt $replicas 0) (ge (int (dig "status" "updatedReplicas" 0 .)) $replicas) (ge (int (dig "status" "readyReplicas" 0 .)) $replicas) (eq (int64 (dig "status" "observedGeneration" 0 .)) (int64 (dig "metadata" "generation" 0 .))) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
 {{- $files_secret := (lookup "v1" "Secret" $namespace "files-secrets") -}}
 
 {{- $files_postgres_password := "" -}}
@@ -51,6 +64,10 @@ spec:
         app: files
         traffic.olares.io/platform-mesh: "true"
       annotations:
+        {{- if $meshReady }}
+        # Recreate Pods admitted before the Linkerd injector was ready.
+        traffic.olares.io/mesh-ready: "true"
+        {{- end }}
         linkerd.io/inject: enabled
         config.linkerd.io/proxy-enable-native-sidecar: "true"
         config.linkerd.io/opaque-ports: "445"

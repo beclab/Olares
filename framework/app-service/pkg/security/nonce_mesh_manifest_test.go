@@ -30,6 +30,11 @@ func renderNonceManifests(t *testing.T, namespace, tenant string, paths ...strin
 
 func renderNonceReleaseManifests(t *testing.T, release chartutil.ReleaseOptions, tenant string, paths ...string) map[string]map[string]any {
 	t.Helper()
+	return renderNamespacedChartManifests(t, release, map[string]any{"rootPath": "/olares", "bfl": map[string]any{"username": tenant}}, paths...)
+}
+
+func renderNamespacedChartManifests(t *testing.T, release chartutil.ReleaseOptions, input map[string]any, paths ...string) map[string]map[string]any {
+	t.Helper()
 	c := &chart.Chart{Metadata: &chart.Metadata{Name: "nonce-contract"}}
 	for _, path := range paths {
 		data, err := os.ReadFile(path)
@@ -38,7 +43,7 @@ func renderNonceReleaseManifests(t *testing.T, release chartutil.ReleaseOptions,
 		}
 		c.Templates = append(c.Templates, &chart.File{Name: "templates/" + filepath.Base(path), Data: data})
 	}
-	values, err := chartutil.ToRenderValues(c, map[string]any{"rootPath": "/olares", "bfl": map[string]any{"username": tenant}}, release, nil)
+	values, err := chartutil.ToRenderValues(c, input, release, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
