@@ -40,9 +40,10 @@ Through a visual interface, you can create and refine videos without building Co
 
 ## Prepare the models
 
-Open FastH3 from Launchpad. On first startup, the app automatically downloads the required NVFP4 model weights by default.
-
-To check the model download progress, open **Settings** > **Models** in FastH3 and click **Open the Model Console**. Wait until the console shows **Ready** and the generation service is ready before submitting a task.
+1. Open FastH3 from Launchpad. On first startup, the app automatically downloads the required NVFP4 model weights by default.
+2. In FastH3, go to **Settings** > **Models**.
+3. Click **Open the Model Console** to check the model download progress.
+4. Wait until the console shows **Ready** and the generation service is ready before submitting a task.
 
 FastH3 shares model files with other ComfyUI apps and FlowStudio on your Olares, allowing existing model files to be reused.
 
@@ -125,7 +126,10 @@ Use **Frames** mode to animate an existing image. In this example, reuse a frame
 
 You can also upload your own image as the start frame. Each frame supports one image of up to 512 MB in JPG, PNG, WebP, still GIF, or HEIC/HEIF format.
 
-To guide how the video ends, add an optional **End frame** and describe the transition between the start and end frames in your prompt.
+To guide how the video ends:
+
+1. Add an optional **End frame**.
+2. In **Prompt**, describe the transition between the start and end frames.
 
 ### Generate a video from references
 
@@ -168,37 +172,46 @@ You can add up to seven reference files, with a maximum size of 512 MB per file.
   Your browser does not support embedded video. <a :href="withBase('/images/manual/use-cases/fasth3-references.mp4')">Download the example video</a>.
 </video>
 
-You can also add video or audio clips as references to guide the visual content, movement, or sound of a new video. Describe how each reference should be used in your prompt.
+To guide the visual content, movement, or sound of a new video with video or audio references:
+
+1. Add a video or audio clip under **Add media**.
+2. In **Prompt**, describe how each reference should be used.
 
 ## Manage your videos and assets
 
 ### Reuse and extend videos
 
-Open a completed video to access the following actions:
+1. Open a completed video.
+2. Choose an action:
 
-- **Reuse**: Restore the inputs and generation settings of a previous task. Modify them as needed and generate again.
-- **Continue**: Use the last frame of a generated video as the start frame for a new video.
-- **Grab frame**: Extract the selected frame and choose how to use it:
-  - **Use as first frame**: Use it as a start frame.
-  - **Use as last frame**: Use it as an end frame.
-  - **Use as reference image**: Use it as a reference image.
-  - **Library only**: Save it to Library for later use.
-- **Download**: Save the generated video.
+   - **Reuse**: Restore the inputs and generation settings of a previous task.
+   - **Continue**: Use the last frame of a generated video as the start frame for a new video.
+   - **Grab frame**: Extract the selected frame and choose how to use it:
+     - **Use as first frame**: Use it as a start frame.
+     - **Use as last frame**: Use it as an end frame.
+     - **Use as reference image**: Use it as a reference image.
+     - **Library only**: Save it to Library for later use.
+   - **Download**: Save the generated video.
+
+3. If you selected **Reuse**, modify the restored inputs and settings as needed, then click **Generate**.
 
 ### Browse and download media
 
-The **Results** panel displays generation tasks and their outputs. Use search or **Filters** to find tasks by generation mode, resolution, or status.
+The **Results** panel displays generation tasks and their outputs.
 
-Go to **Library** to browse uploaded media and generated content. You can filter assets by media type and source.
+1. In **Results**, use search or **Filters** to find tasks by generation mode, resolution, or status.
+2. Go to **Library** to browse uploaded media and generated content.
+3. Filter assets by media type and source.
 
 Your generation queue, uploaded media, and results are stored on your Olares and remain accessible across devices. Uploaded media and generated videos are retained across app restarts.
 
 ### Use personal and project spaces
 
-Use the workspace selector to switch between personal and project spaces.
+1. Open the workspace selector.
+2. Select a space or create a project:
 
-- **My space**: A private workspace containing your personal generation queue, uploads, and results.
-- **New project**: Create a project and share its content with selected users or everyone on your Olares.
+   - **My space**: A private workspace containing your personal generation queue, uploads, and results.
+   - **New project**: Create a project and share its content with selected users or everyone on your Olares.
 
 FastH3 stores files under `Common/Studio`, with a separate folder for each user.
 
@@ -211,15 +224,21 @@ FastH3 provides two model weight formats:
 | NVFP4 | Approximately 47 GB | The default model set, optimized for faster generation. |
 | INT8 | Approximately 63 GB | An alternative model weight format. |
 
-In FastH3, go to **Settings** > **Models** to check the installation status of each model set.
-
-You can download additional model weights to switch between available precisions or delete unused model sets to free up disk space.
-
 Before deleting a model set, check whether other ComfyUI apps or FlowStudio need its weights. Deleting the set removes its weights from the shared model folder even if another app uses them.
+
+1. In FastH3, go to **Settings** > **Models**.
+2. Check the installation status of each model set.
+3. Choose the action you need:
+
+   - Download additional model weights to switch between available precisions.
+   - Delete unused model sets to free up disk space.
 
 ## Open workflows in ComfyUI
 
-For advanced customization, go to **Settings** > **Open in ComfyUI** in FastH3 and select **Text**, **Frames**, or **References** to open the corresponding workflow in the node editor.
+For advanced customization:
+
+1. In FastH3, go to **Settings** > **Open in ComfyUI**.
+2. Select **Text**, **Frames**, or **References** to open the corresponding workflow in the node editor.
 
 For more information, see [Run ComfyUI locally for AI image generation](comfyui.md).
 
@@ -227,10 +246,17 @@ For more information, see [Run ComfyUI locally for AI image generation](comfyui.
 
 ### Why can't I generate videos after opening the app?
 
-The required models might still be downloading. In FastH3, go to **Settings** > **Models** and click **Open the Model Console** to check the download status. Wait until the console shows **Ready** before generating videos.
+The required models might still be downloading.
+
+1. In FastH3, go to **Settings** > **Models**.
+2. Click **Open the Model Console** to check the download status.
+3. Wait until the console shows **Ready** before generating videos.
 
 ### Why is AI optimize unavailable?
 
-Make sure a chat model is available in [Router](olares-router.md). In FastH3, go to **Settings** > **AI optimize**, click **Refresh**, and select an available chat model.
+1. Make sure a chat model is available in [Router](olares-router.md).
+2. In FastH3, go to **Settings** > **AI optimize**.
+3. Click **Refresh**.
+4. Select an available chat model.
 
 You can still generate videos using your own prompts without AI optimization.

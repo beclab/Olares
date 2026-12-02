@@ -44,9 +44,10 @@ FastH3 是 Olares 上的一款本地视频生成应用，使用 MiniMax H3 的 8
 
 ## 准备模型
 
-从 Launchpad 打开 FastH3。首次启动时，应用默认自动下载所需的 NVFP4 模型权重。
-
-如需查看下载进度，在 FastH3 中打开 **Settings** > **Models**，点击 **Open the Model Console**。等待控制台显示 **Ready**，且生成服务准备就绪后，再提交任务。
+1. 从 Launchpad 打开 FastH3。首次启动时，应用默认自动下载所需的 NVFP4 模型权重。
+2. 在 FastH3 中，前往 **Settings** > **Models**。
+3. 点击 **Open the Model Console**，查看模型下载进度。
+4. 等待控制台显示 **Ready**，且生成服务准备就绪后，再提交任务。
 
 FastH3 与 Olares 上的其他 ComfyUI 应用及 FlowStudio 共享模型文件，可以复用已有的模型文件。
 
@@ -129,7 +130,10 @@ FastH3 支持三种视频生成模式：
 
 你也可以上传自己的图片作为起始帧。每个帧位置支持一张不超过 512 MB 的图片，格式支持 JPG、PNG、WebP、静态 GIF 和 HEIC/HEIF。
 
-如需引导视频的结束画面，可以添加可选的 **End frame**，并在提示词中描述起始帧与结束帧之间的过渡。
+如需引导视频的结束画面：
+
+1. 添加可选的 **End frame**。
+2. 在 **Prompt** 中描述起始帧与结束帧之间的过渡。
 
 ### 根据参考素材生成视频
 
@@ -172,37 +176,46 @@ References 模式支持以下媒体素材：
   你的浏览器不支持嵌入式视频。<a :href="withBase('/images/manual/use-cases/fasth3-references.mp4')">下载示例视频</a>。
 </video>
 
-你也可以添加视频或音频片段作为参考素材，引导新视频的画面内容、动作或声音。在提示词中说明各个参考素材的用途。
+如需使用视频或音频参考素材，引导新视频的画面内容、动作或声音：
+
+1. 在 **Add media** 中添加视频或音频片段。
+2. 在 **Prompt** 中说明各个参考素材的用途。
 
 ## 管理视频和媒体素材
 
 ### 复用和延续视频创作
 
-打开已完成的视频，可以执行以下操作：
+1. 打开已完成的视频。
+2. 选择所需操作：
 
-- **Reuse**：恢复之前任务的输入素材和生成参数，按需调整后重新生成。
-- **Continue**：使用已生成视频的最后一帧作为新视频的起始帧。
-- **Grab frame**：提取选中的视频帧，并选择用途：
-  - **Use as first frame**：用作起始帧。
-  - **Use as last frame**：用作结束帧。
-  - **Use as reference image**：用作参考图片。
-  - **Library only**：保存到 Library，供后续使用。
-- **Download**：下载生成的视频。
+   - **Reuse**：恢复之前任务的输入素材和生成参数。
+   - **Continue**：使用已生成视频的最后一帧作为新视频的起始帧。
+   - **Grab frame**：提取选中的视频帧，并选择用途：
+     - **Use as first frame**：用作起始帧。
+     - **Use as last frame**：用作结束帧。
+     - **Use as reference image**：用作参考图片。
+     - **Library only**：保存到 Library，供后续使用。
+   - **Download**：下载生成的视频。
+
+3. 如果选择了 **Reuse**，按需调整恢复的输入素材和参数，再点击 **Generate**。
 
 ### 浏览和下载媒体素材
 
-**Results** 面板显示生成任务及其结果。你可以通过搜索或 **Filters**，根据生成模式、分辨率或任务状态查找任务。
+**Results** 面板显示生成任务及其结果。
 
-前往 **Library** 浏览已上传的媒体素材和生成内容。你可以根据媒体类型和素材来源筛选。
+1. 在 **Results** 中，通过搜索或 **Filters**，根据生成模式、分辨率或任务状态查找任务。
+2. 前往 **Library**，浏览已上传的媒体素材和生成内容。
+3. 根据媒体类型和素材来源筛选素材。
 
 生成队列、上传素材和生成结果均存储在你的 Olares 上，可在不同设备间访问。重启应用后，已上传的素材和生成的视频仍会保留。
 
 ### 使用个人空间和项目空间
 
-通过工作空间选择器，在个人空间和项目空间之间切换。
+1. 打开工作空间选择器。
+2. 选择空间或创建项目：
 
-- **My space**：个人工作空间，包含仅自己可见的生成队列、上传素材和生成结果。
-- **New project**：创建项目，将项目内容共享给指定用户或 Olares 上的所有用户。
+   - **My space**：个人工作空间，包含仅自己可见的生成队列、上传素材和生成结果。
+   - **New project**：创建项目，将项目内容共享给指定用户或 Olares 上的所有用户。
 
 FastH3 将文件存储在 `Common/Studio` 下，每位用户拥有独立的文件夹。
 
@@ -215,15 +228,21 @@ FastH3 提供两种模型权重格式：
 | NVFP4 | 约 47 GB | 默认模型集，针对更快的生成速度进行了优化。 |
 | INT8 | 约 63 GB | 另一种可选的模型权重格式。 |
 
-在 FastH3 中，前往 **Settings** > **Models**，查看各模型集的安装状态。
-
-你可以下载其他模型权重，在可用精度之间切换，也可以删除不再使用的模型集，释放磁盘空间。
-
 删除模型集前，先检查其他 ComfyUI 应用或 FlowStudio 是否需要这些权重。删除模型集会移除共享模型文件夹中的权重，即使其他应用正在使用这些文件，也会受到影响。
+
+1. 在 FastH3 中，前往 **Settings** > **Models**。
+2. 查看各模型集的安装状态。
+3. 选择所需操作：
+
+   - 下载其他模型权重，在可用精度之间切换。
+   - 删除不再使用的模型集，释放磁盘空间。
 
 ## 在 ComfyUI 中打开工作流
 
-如需进一步自定义视频生成流程，在 FastH3 中前往 **Settings** > **Open in ComfyUI**，选择 **Text**、**Frames** 或 **References**，在节点编辑器中打开对应工作流。
+如需进一步自定义视频生成流程：
+
+1. 在 FastH3 中，前往 **Settings** > **Open in ComfyUI**。
+2. 选择 **Text**、**Frames** 或 **References**，在节点编辑器中打开对应工作流。
 
 更多信息，请参阅[本地运行 ComfyUI 进行 AI 图像生成](comfyui.md)。
 
@@ -231,10 +250,17 @@ FastH3 提供两种模型权重格式：
 
 ### 为什么打开应用后无法生成视频？
 
-所需模型可能仍在下载。在 FastH3 中前往 **Settings** > **Models**，点击 **Open the Model Console** 查看下载状态。等待控制台显示 **Ready** 后，再开始生成视频。
+所需模型可能仍在下载。
+
+1. 在 FastH3 中，前往 **Settings** > **Models**。
+2. 点击 **Open the Model Console**，查看下载状态。
+3. 等待控制台显示 **Ready** 后，再开始生成视频。
 
 ### 为什么无法使用 AI optimize？
 
-确保 [Router](olares-router.md) 中有可用的对话模型。在 FastH3 中前往 **Settings** > **AI optimize**，点击 **Refresh**，选择可用的对话模型。
+1. 确保 [Router](olares-router.md) 中有可用的对话模型。
+2. 在 FastH3 中，前往 **Settings** > **AI optimize**。
+3. 点击 **Refresh**。
+4. 选择可用的对话模型。
 
 未启用 AI 优化时，你仍可以直接输入提示词生成视频。
