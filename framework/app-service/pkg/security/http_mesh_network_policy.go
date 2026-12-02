@@ -4,10 +4,13 @@ import (
 	"slices"
 	"strings"
 
+	corev1 "k8s.io/api/core/v1"
 	netv1 "k8s.io/api/networking/v1"
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/validation"
+	"k8s.io/utils/ptr"
 )
 
 func NetworkPolicyIsolatesEgress(np *netv1.NetworkPolicy) bool {
@@ -51,6 +54,88 @@ const MarketAppServiceIngressName = "olares-platform-market-app-service-ingress"
 
 const SystemServerAppServiceIngressName = "olares-platform-systemserver-app-service-ingress"
 
+const (
+	tenantSystemServerAppServiceComponent = "tenant-systemserver-app-service"
+	TenantSystemServerAppServiceLabel     = "traffic.olares.io/app-service-tenant"
+	userSystemNamespacePrefix             = "user-system-"
+)
+
+// TenantSystemServerAppServiceIngressName identifies the separately owned tenant transport policy.
+func TenantSystemServerAppServiceIngressName(tenant string) string {
+	if !validSystemServerTenant(tenant) {
+		return ""
+	}
+	return SystemServerAppServiceIngressName + "-" + tenant
+}
+
+func validSystemServerTenant(tenant string) bool {
+	return len(userSystemNamespacePrefix)+len(tenant) <= 63 && len(validation.IsDNS1123Label(tenant)) == 0
+}
+
+// TenantSystemServerAppServiceIngress returns no policy for an unverified source namespace.
+// The cluster-scoped owner reference lets Kubernetes remove the policy when the source disappears.
+func TenantSystemServerAppServiceIngress(tenant string, owner *corev1.Namespace) netv1.NetworkPolicy {
+	name := TenantSystemServerAppServiceIngressName(tenant)
+	if name == "" || owner == nil || owner.UID == "" || !owner.DeletionTimestamp.IsZero() || owner.Status.Phase == corev1.NamespaceTerminating ||
+		owner.Name != userSystemNamespacePrefix+tenant || owner.Labels[NamespaceTypeLabel] != Internal ||
+		owner.Labels[NamespaceOwnerLabel] != tenant {
+		return netv1.NetworkPolicy{}
+	}
+	return netv1.NetworkPolicy{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: name, Namespace: "os-framework",
+			Labels: map[string]string{
+				RouteControlManagedByLabel:        RouteControlManagedByValue,
+				RouteControlComponentLabel:        tenantSystemServerAppServiceComponent,
+				TenantSystemServerAppServiceLabel: tenant,
+			},
+			OwnerReferences: []metav1.OwnerReference{{
+				APIVersion: "v1", Kind: "Namespace", Name: owner.Name, UID: owner.UID, Controller: ptr.To(true),
+			}},
+		},
+		Spec: tenantSystemServerAppServiceIngressSpec(tenant),
+	}
+}
+
+// IsTenantSystemServerAppServiceIngressOwned recognizes controller metadata even if the rules drift.
+func IsTenantSystemServerAppServiceIngressOwned(np *netv1.NetworkPolicy) bool {
+	if np == nil || np.Name == "" || np.Namespace != "os-framework" ||
+		np.Labels[RouteControlManagedByLabel] != RouteControlManagedByValue ||
+		np.Labels[RouteControlComponentLabel] != tenantSystemServerAppServiceComponent ||
+		np.Annotations["meta.helm.sh/release-name"] != "" || np.Annotations["meta.helm.sh/release-namespace"] != "" ||
+		np.Annotations["helm.sh/hook"] != "" || len(np.OwnerReferences) != 1 {
+		return false
+	}
+	tenant := np.Labels[TenantSystemServerAppServiceLabel]
+	owner := np.OwnerReferences[0]
+	return np.Name == TenantSystemServerAppServiceIngressName(tenant) &&
+		owner.APIVersion == "v1" && owner.Kind == "Namespace" && owner.Name == userSystemNamespacePrefix+tenant &&
+		owner.UID != "" && ptr.Deref(owner.Controller, false) && !ptr.Deref(owner.BlockOwnerDeletion, false)
+}
+
+func tenantSystemServerAppServiceIngressSpec(tenant string) netv1.NetworkPolicySpec {
+	peer := systemServerAppServicePeer(userSystemNamespacePrefix + tenant)
+	peer.NamespaceSelector.MatchLabels[NamespaceTypeLabel] = Internal
+	peer.NamespaceSelector.MatchLabels[NamespaceOwnerLabel] = tenant
+	return systemServerAppServiceIngressSpec([]netv1.NetworkPolicyPeer{peer})
+}
+
+func systemServerAppServicePeer(namespace string) netv1.NetworkPolicyPeer {
+	return platformPeer(namespace, map[string]string{
+		"app": "systemserver", platformMeshControlPlaneLabel: MeshControlPlaneNamespace,
+	})
+}
+
+func systemServerAppServiceIngressSpec(peers []netv1.NetworkPolicyPeer) netv1.NetworkPolicySpec {
+	return netv1.NetworkPolicySpec{
+		PodSelector: metav1.LabelSelector{MatchLabels: map[string]string{
+			"tier": "app-service", "traffic.olares.io/app-service-api-mtls": "required",
+		}},
+		PolicyTypes: []netv1.PolicyType{netv1.PolicyTypeIngress},
+		Ingress:     []netv1.NetworkPolicyIngressRule{{From: peers, Ports: []netv1.NetworkPolicyPort{tcpPort(4143)}}},
+	}
+}
+
 // IsMarketAppServiceIngress verifies the Helm-owned transport for the Market API caller.
 func IsMarketAppServiceIngress(np *netv1.NetworkPolicy) bool {
 	if np.Name != MarketAppServiceIngressName || np.Namespace != "os-framework" ||
@@ -75,10 +160,16 @@ func IsMarketAppServiceIngress(np *netv1.NetworkPolicy) bool {
 // IsSystemServerAppServiceIngress checks the transport grant. Linkerd still
 // authenticates the system-server identity and authorizes the tenant's routes.
 func IsSystemServerAppServiceIngress(np *netv1.NetworkPolicy) bool {
-	if np.Name != SystemServerAppServiceIngressName || np.Namespace != "os-framework" ||
-		np.Annotations["meta.helm.sh/release-name"] != "os-framework" ||
+	if np == nil || np.Namespace != "os-framework" || !np.DeletionTimestamp.IsZero() {
+		return false
+	}
+	if np.Name != SystemServerAppServiceIngressName {
+		return IsTenantSystemServerAppServiceIngressOwned(np) &&
+			apiequality.Semantic.DeepEqual(np.Spec, tenantSystemServerAppServiceIngressSpec(np.Labels[TenantSystemServerAppServiceLabel]))
+	}
+	if np.Annotations["meta.helm.sh/release-name"] != "os-framework" ||
 		np.Annotations["meta.helm.sh/release-namespace"] != "os-framework" ||
-		!np.DeletionTimestamp.IsZero() || len(np.Spec.Ingress) != 1 || len(np.Spec.Ingress[0].From) == 0 {
+		len(np.Spec.Ingress) != 1 || len(np.Spec.Ingress[0].From) == 0 {
 		return false
 	}
 	var peers []netv1.NetworkPolicyPeer
@@ -88,21 +179,28 @@ func IsSystemServerAppServiceIngress(np *netv1.NetworkPolicy) bool {
 			return false
 		}
 		namespace := peer.NamespaceSelector.MatchLabels["kubernetes.io/metadata.name"]
-		tenant, ok := strings.CutPrefix(namespace, "user-system-")
-		if !ok || len(namespace) > 63 || len(validation.IsDNS1123Label(tenant)) != 0 || seen[namespace] {
+		tenant, ok := strings.CutPrefix(namespace, userSystemNamespacePrefix)
+		if !ok || !validSystemServerTenant(tenant) || seen[namespace] {
 			return false
 		}
 		seen[namespace] = true
-		peers = append(peers, platformPeer(namespace, map[string]string{
-			"app": "systemserver", platformMeshControlPlaneLabel: MeshControlPlaneNamespace,
-		}))
+		peers = append(peers, systemServerAppServicePeer(namespace))
 	}
-	return apiequality.Semantic.DeepEqual(np.Spec, netv1.NetworkPolicySpec{
-		PodSelector: metav1.LabelSelector{MatchLabels: map[string]string{
-			"tier": "app-service", "traffic.olares.io/app-service-api-mtls": "required",
-		}},
-		PolicyTypes: []netv1.PolicyType{netv1.PolicyTypeIngress},
-		Ingress:     []netv1.NetworkPolicyIngressRule{{From: peers, Ports: []netv1.NetworkPolicyPort{tcpPort(4143)}}},
+	return apiequality.Semantic.DeepEqual(np.Spec, systemServerAppServiceIngressSpec(peers))
+}
+
+// HasSystemServerAppServiceIngressForTenant accepts a matching Helm peer or a
+// supplemental policy owned by the current source namespace instance.
+func HasSystemServerAppServiceIngressForTenant(np *netv1.NetworkPolicy, tenant string, namespaceUID types.UID) bool {
+	if !validSystemServerTenant(tenant) || !IsSystemServerAppServiceIngress(np) {
+		return false
+	}
+	if np.Name != SystemServerAppServiceIngressName {
+		return np.Labels[TenantSystemServerAppServiceLabel] == tenant && np.OwnerReferences[0].UID == namespaceUID
+	}
+	namespace := userSystemNamespacePrefix + tenant
+	return slices.ContainsFunc(np.Spec.Ingress[0].From, func(peer netv1.NetworkPolicyPeer) bool {
+		return peer.NamespaceSelector.MatchLabels["kubernetes.io/metadata.name"] == namespace
 	})
 }
 

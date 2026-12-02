@@ -132,6 +132,9 @@ func (c *Creator) CreateUserApps(ctx context.Context) (int32, int32, error) {
 		klog.Errorf("failed to install launcher in ns %s, %v", userspaceNs, err)
 		return 0, 0, err
 	}
+	if err := c.waitForAppServiceAppList(ctx); err != nil {
+		return 0, 0, err
+	}
 
 	var bfl *corev1.Pod
 	if bfl, err = c.checkLauncher(ctx, userspaceNs, checkLauncherRunning); err != nil {

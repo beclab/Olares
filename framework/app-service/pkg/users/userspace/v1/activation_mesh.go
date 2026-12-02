@@ -4,11 +4,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
+	"strings"
 	"time"
 
+	"github.com/beclab/Olares/framework/app-service/pkg/security"
 	corev1 "k8s.io/api/core/v1"
+	netv1 "k8s.io/api/networking/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/wait"
@@ -20,6 +25,68 @@ var ErrTenantActivationPending = errors.New("tenant activation is still pending"
 type activationRoute struct {
 	namespace, name, parent, grant string
 	identities                     []string
+}
+
+func (c *Creator) waitForAppServiceAppList(ctx context.Context) error {
+	const namespace, serverName = "os-framework", "app-service-api"
+	server := &unstructured.Unstructured{}
+	server.SetGroupVersionKind(security.AppServiceAPIServerGVK)
+	err := c.Get(ctx, client.ObjectKey{Namespace: namespace, Name: serverName}, server)
+	if apierrors.IsNotFound(err) || meta.IsNoMatchError(err) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("%w: read App Service API Server: %w", ErrTenantActivationPending, err)
+	}
+	if !security.IsStrictAppServiceAPIServer(server) {
+		return fmt.Errorf("%w: App Service API Server must deny unapproved HTTP on port 6755", ErrTenantActivationPending)
+	}
+
+	name := "bfl-list-" + c.user
+	system := "user-system-" + c.user
+	check := activationRoute{namespace, name, serverName, name, []string{system + "/bytetrade-sys-ops"}}
+	routeDescription := "Linkerd route " + namespace + "/" + name
+	pending := routeDescription
+	err = wait.PollUntilContextTimeout(ctx, time.Second, 90*time.Second, true, func(ctx context.Context) (bool, error) {
+		pending = routeDescription
+		ok, err := activationRouteReady(ctx, c.Client, check)
+		if err != nil || !ok {
+			return false, err
+		}
+		pending = "App Service proxy ingress for " + system
+		return tenantAppServiceIngressReady(ctx, c.Client, c.user)
+	})
+	if err != nil {
+		return fmt.Errorf("%w: waiting for %s: %w", ErrTenantActivationPending, pending, err)
+	}
+	return nil
+}
+
+func tenantAppServiceIngressReady(ctx context.Context, reader client.Reader, tenant string) (bool, error) {
+	var namespace corev1.Namespace
+	if err := reader.Get(ctx, client.ObjectKey{Name: "user-system-" + tenant}, &namespace); err != nil {
+		return false, client.IgnoreNotFound(err)
+	}
+	if namespace.UID == "" || !namespace.DeletionTimestamp.IsZero() {
+		return false, nil
+	}
+	for _, name := range []string{security.TenantSystemServerAppServiceIngressName(tenant), security.SystemServerAppServiceIngressName} {
+		var policy netv1.NetworkPolicy
+		err := reader.Get(ctx, client.ObjectKey{Namespace: "os-framework", Name: name}, &policy)
+		if apierrors.IsNotFound(err) {
+			continue
+		}
+		if err != nil {
+			return false, err
+		}
+		if security.HasSystemServerAppServiceIngressForTenant(&policy, tenant, namespace.UID) {
+			return true, nil
+		}
+		if !security.IsSystemServerAppServiceIngress(&policy) {
+			return false, nil
+		}
+	}
+	return false, nil
 }
 
 func (c *Creator) waitForActivationMesh(ctx context.Context) error {
@@ -107,8 +174,12 @@ func activationRouteReady(ctx context.Context, kube client.Reader, check activat
 	const gateway = "gateway.networking.k8s.io"
 	const policy = "policy.linkerd.io"
 	route, err := get(gateway, "v1", "HTTPRoute", check.name)
-	if err != nil || route == nil || !acceptedActivationParent(route, check.parent) {
+	appList := check.parent == "app-service-api" && strings.HasPrefix(check.name, "bfl-list-")
+	if err != nil || route == nil || !acceptedActivationParent(route, check.parent, appList) {
 		return false, err
+	}
+	if appList && !exactAppListRoute(route, check) {
+		return false, nil
 	}
 	grant, err := get(policy, "v1alpha1", "AuthorizationPolicy", check.grant)
 	if err != nil || grant == nil {
@@ -147,7 +218,17 @@ func activationRouteReady(ctx context.Context, kube client.Reader, check activat
 	return slices.Equal(actual, want), nil
 }
 
-func acceptedActivationParent(route *unstructured.Unstructured, server string) bool {
+func exactAppListRoute(route *unstructured.Unstructured, check activationRoute) bool {
+	tenant := strings.TrimPrefix(check.name, "bfl-list-")
+	return reflect.DeepEqual(route.Object["spec"], map[string]any{
+		"parentRefs": []any{map[string]any{"group": "policy.linkerd.io", "kind": "Server", "name": check.parent}},
+		"rules": []any{map[string]any{"matches": []any{map[string]any{
+			"method": "GET", "path": map[string]any{"type": "Exact", "value": "/app-service/v1/user-apps/" + tenant},
+		}}}},
+	})
+}
+
+func acceptedActivationParent(route *unstructured.Unstructured, server string, allowUnobservedGeneration bool) bool {
 	parents, _, _ := unstructured.NestedSlice(route.Object, "status", "parents")
 	for _, value := range parents {
 		parent, ok := value.(map[string]any)
@@ -162,8 +243,10 @@ func acceptedActivationParent(route *unstructured.Unstructured, server string) b
 		conditions, _, _ := unstructured.NestedSlice(parent, "conditions")
 		for _, value := range conditions {
 			cond, ok := value.(map[string]any)
+			// The existing launcher accepts older Linkerd status objects that omit
+			// this field. The App Service app-list route still verifies its exact spec.
 			if ok && cond["type"] == "Accepted" && cond["status"] == "True" &&
-				cond["observedGeneration"] == route.GetGeneration() {
+				(cond["observedGeneration"] == route.GetGeneration() || allowUnobservedGeneration && cond["observedGeneration"] == nil) {
 				return true
 			}
 		}

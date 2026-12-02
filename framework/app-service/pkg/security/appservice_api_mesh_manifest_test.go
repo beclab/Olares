@@ -117,6 +117,11 @@ func TestAppServiceAPIIngressScopesTenantSystemServers(t *testing.T) {
 	if !IsSystemServerAppServiceIngress(&policy) || !reflect.DeepEqual(policy.Spec.Ingress, want) {
 		t.Fatalf("unexpected App Service ingress for tenant system-servers: %+v", policy.Spec)
 	}
+	if !HasSystemServerAppServiceIngressForTenant(&policy, "alice", "namespace-alice") ||
+		!HasSystemServerAppServiceIngressForTenant(&policy, "bob", "namespace-bob") ||
+		HasSystemServerAppServiceIngressForTenant(&policy, "carol", "namespace-carol") {
+		t.Fatal("legacy Helm grant must satisfy only its listed tenant peers")
+	}
 	for name, drift := range map[string]func(*netv1.NetworkPolicy){
 		"source namespace": func(np *netv1.NetworkPolicy) {
 			np.Spec.Ingress[0].From[0].NamespaceSelector.MatchLabels["kubernetes.io/metadata.name"] = "os-framework"

@@ -16,6 +16,7 @@ import (
 	"github.com/beclab/Olares/framework/app-service/pkg/uniauth"
 	"github.com/beclab/Olares/framework/app-service/pkg/utils"
 	"github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
+	iamv1alpha2 "github.com/beclab/api/iam/v1alpha2"
 
 	"github.com/go-logr/logr"
 	"github.com/thoas/go-funk"
@@ -69,14 +70,17 @@ func (r *NetworkPolicyReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	err = c.Watch(source.Kind(
 		mgr.GetCache(),
 		&netv1.NetworkPolicy{},
-		handler.TypedEnqueueRequestsFromMapFunc(
-			func(ctx context.Context, np *netv1.NetworkPolicy) []reconcile.Request {
-				return []reconcile.Request{{NamespacedName: types.NamespacedName{
-					Name: np.GetNamespace(),
-				}}}
-			})))
+		handler.TypedEnqueueRequestsFromMapFunc(func(_ context.Context, np *netv1.NetworkPolicy) []reconcile.Request {
+			return networkPolicyReconcileRequests(np)
+		})))
 
 	if err != nil {
+		return err
+	}
+	if err := c.Watch(source.Kind(mgr.GetCache(), &iamv1alpha2.User{},
+		handler.TypedEnqueueRequestsFromMapFunc(func(_ context.Context, user *iamv1alpha2.User) []reconcile.Request {
+			return tenantAppServiceIngressRequest(user.Name)
+		}))); err != nil {
 		return err
 	}
 
@@ -116,6 +120,10 @@ func (r *NetworkPolicyReconciler) SetupWithManager(mgr ctrl.Manager) error {
 func (r *NetworkPolicyReconciler) Reconcile(rootCtx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	logger := r.Logger.WithValues("namespace", req.NamespacedName)
 	ctx := context.WithValue(rootCtx, loggerKey, logger)
+	tenantIngress, err := r.reconcileTenantAppServiceIngress(ctx, req.Name)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
 	namespace := &corev1.Namespace{}
 	if err := r.Get(ctx, req.NamespacedName, namespace); err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
@@ -174,7 +182,7 @@ func (r *NetworkPolicyReconciler) Reconcile(rootCtx context.Context, req ctrl.Re
 		return ctrl.Result{}, err
 	}
 
-	if appServiceScoped {
+	if appServiceScoped || tenantIngress {
 		return ctrl.Result{RequeueAfter: 30 * time.Second}, nil
 	}
 	return ctrl.Result{}, nil

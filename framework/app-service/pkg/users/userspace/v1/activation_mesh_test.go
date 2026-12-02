@@ -7,10 +7,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/beclab/Olares/framework/app-service/pkg/security"
 	corev1 "k8s.io/api/core/v1"
+	netv1 "k8s.io/api/networking/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/util/intstr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 )
@@ -126,6 +129,120 @@ func TestActivationMeshSupportsCompatibilityProfile(t *testing.T) {
 	if err := creator.waitForActivationMesh(context.Background()); err != nil {
 		t.Fatal(err)
 	}
+	if err := creator.waitForAppServiceAppList(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestWaitForAppServiceAppList(t *testing.T) {
+	const namespace, tenant, system = "os-framework", "alice", "user-system-alice"
+	const gateway, policyAPI = "gateway.networking.k8s.io", "policy.linkerd.io"
+	const routeName = "bfl-list-alice"
+	for _, tc := range []struct {
+		name    string
+		pending string
+	}{
+		{name: "supplemental before tenant pods exist"},
+		{name: "existing Helm peer"},
+		{name: "other Helm peer", pending: "App Service proxy ingress"},
+		{name: "missing ingress", pending: "App Service proxy ingress"},
+		{name: "stale namespace UID", pending: "App Service proxy ingress"},
+		{name: "direct app port", pending: "App Service proxy ingress"},
+		{name: "foreign route", pending: "Linkerd route"},
+		{name: "wrong identity", pending: "Linkerd route"},
+		{name: "stale route generation", pending: "Linkerd route"},
+		{name: "unrestricted Server", pending: "App Service API Server"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := activationObject(policyAPI+"/v1beta3", "Server", namespace, "app-service-api")
+			server.Object["spec"] = map[string]any{
+				"port": int64(6755), "proxyProtocol": "HTTP/1", "accessPolicy": "deny",
+				"podSelector": map[string]any{"matchLabels": map[string]any{
+					"tier": "app-service", "traffic.olares.io/app-service-api-mtls": "required",
+				}},
+			}
+			route := activationObject(gateway+"/v1", "HTTPRoute", namespace, routeName)
+			route.SetGeneration(2)
+			setAppListRouteSpec(route, tenant)
+			condition := map[string]any{"type": "Accepted", "status": "True"}
+			route.Object["status"] = map[string]any{"parents": []any{map[string]any{
+				"controllerName": "linkerd.io/policy-controller",
+				"parentRef":      map[string]any{"group": policyAPI, "kind": "Server", "name": "app-service-api"},
+				"conditions":     []any{condition},
+			}}}
+			grant := activationObject(policyAPI+"/v1alpha1", "AuthorizationPolicy", namespace, routeName)
+			grant.Object["spec"] = map[string]any{
+				"targetRef":                  map[string]any{"group": gateway, "kind": "HTTPRoute", "name": routeName},
+				"requiredAuthenticationRefs": []any{map[string]any{"group": policyAPI, "kind": "MeshTLSAuthentication", "name": routeName}},
+			}
+			identity := map[string]any{"kind": "ServiceAccount", "name": "bytetrade-sys-ops", "namespace": system}
+			auth := activationObject(policyAPI+"/v1alpha1", "MeshTLSAuthentication", namespace, routeName)
+			auth.Object["spec"] = map[string]any{"identityRefs": []any{identity}}
+			owner := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{
+				Name: system, UID: "current-uid", Labels: map[string]string{
+					security.NamespaceTypeLabel: security.Internal, security.NamespaceOwnerLabel: tenant,
+				},
+			}}
+			policy := security.TenantSystemServerAppServiceIngress(tenant, owner)
+			switch tc.name {
+			case "existing Helm peer", "other Helm peer":
+				policy.Name = security.SystemServerAppServiceIngressName
+				policy.OwnerReferences, policy.Labels = nil, nil
+				policy.Annotations = map[string]string{"meta.helm.sh/release-name": namespace, "meta.helm.sh/release-namespace": namespace}
+				peer := policy.Spec.Ingress[0].From[0].NamespaceSelector.MatchLabels
+				delete(peer, security.NamespaceTypeLabel)
+				delete(peer, security.NamespaceOwnerLabel)
+				if tc.name == "other Helm peer" {
+					peer["kubernetes.io/metadata.name"] = "user-system-bob"
+				}
+			case "stale namespace UID":
+				policy.OwnerReferences[0].UID = "old-uid"
+			case "direct app port":
+				port := intstr.FromInt32(6755)
+				policy.Spec.Ingress[0].Ports[0].Port = &port
+			case "foreign route":
+				setAppListRouteSpec(route, "bob")
+			case "wrong identity":
+				identity["namespace"] = "user-system-bob"
+			case "stale route generation":
+				condition["observedGeneration"] = int64(1)
+			case "unrestricted Server":
+				server.Object["spec"].(map[string]any)["accessPolicy"] = "all-authenticated"
+			}
+			objects := []client.Object{server, route, grant, auth, owner}
+			if tc.name != "missing ingress" {
+				objects = append(objects, &policy)
+			}
+			scheme := runtime.NewScheme()
+			for _, add := range []func(*runtime.Scheme) error{corev1.AddToScheme, netv1.AddToScheme} {
+				if err := add(scheme); err != nil {
+					t.Fatal(err)
+				}
+			}
+			reader := fake.NewClientBuilder().WithScheme(scheme).WithObjects(objects...).Build()
+			ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+			defer cancel()
+			err := NewCreator(reader, nil, tenant).waitForAppServiceAppList(ctx)
+			if tc.pending == "" {
+				if err != nil {
+					t.Fatalf("verified tenant transport did not release provisioning: %v", err)
+				}
+				return
+			}
+			if !errors.Is(err, ErrTenantActivationPending) || !strings.Contains(err.Error(), tc.pending) {
+				t.Fatalf("waitForAppServiceAppList() = %v, want retriable %s", err, tc.pending)
+			}
+		})
+	}
+}
+
+func setAppListRouteSpec(route *unstructured.Unstructured, tenant string) {
+	route.Object["spec"] = map[string]any{
+		"parentRefs": []any{map[string]any{"group": "policy.linkerd.io", "kind": "Server", "name": "app-service-api"}},
+		"rules": []any{map[string]any{"matches": []any{map[string]any{
+			"method": "GET", "path": map[string]any{"type": "Exact", "value": "/app-service/v1/user-apps/" + tenant},
+		}}}},
+	}
 }
 
 func activationObject(apiVersion, kind, namespace, name string) *unstructured.Unstructured {
@@ -159,6 +276,9 @@ func TestActivationMeshWaitsForAllTenantWorkloads(t *testing.T) {
 	} {
 		route := activationObject(gateway+"/v1", "HTTPRoute", item.ns, item.name)
 		route.SetGeneration(1)
+		if item.name == "bfl-list-alice" {
+			setAppListRouteSpec(route, "alice")
+		}
 		route.Object["status"] = map[string]any{"parents": []any{map[string]any{
 			"controllerName": "linkerd.io/policy-controller",
 			"parentRef":      map[string]any{"group": policy, "kind": "Server", "name": item.parent},

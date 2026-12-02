@@ -15,7 +15,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/labels"
-	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -217,17 +216,11 @@ func ReconcileAppServiceHTTPIngress(ctx context.Context, c client.Client, r clie
 // The Server overrides the proxy default for this port.
 func verifyAppServiceHTTPServer(ctx context.Context, r client.Reader, namespace string) error {
 	var server unstructured.Unstructured
-	server.SetGroupVersionKind(schema.GroupVersionKind{Group: "policy.linkerd.io", Version: "v1beta3", Kind: "Server"})
+	server.SetGroupVersionKind(security.AppServiceAPIServerGVK)
 	if err := r.Get(ctx, client.ObjectKey{Namespace: namespace, Name: "app-service-api"}, &server); err != nil {
 		return fmt.Errorf("read strict App Service Server: %w", err)
 	}
-	port, _, _ := unstructured.NestedInt64(server.Object, "spec", "port")
-	access, _, _ := unstructured.NestedString(server.Object, "spec", "accessPolicy")
-	protocol, _, _ := unstructured.NestedString(server.Object, "spec", "proxyProtocol")
-	selector, _, _ := unstructured.NestedMap(server.Object, "spec", "podSelector")
-	expected := map[string]any{"matchLabels": map[string]any{"tier": "app-service", appServiceAPIEnrollment: "required"}}
-	if port != 6755 || access != "deny" || protocol != "HTTP/1" ||
-		!apiequality.Semantic.DeepEqual(selector, expected) || !server.GetDeletionTimestamp().IsZero() {
+	if !security.IsStrictAppServiceAPIServer(&server) {
 		return fmt.Errorf("App Service API Server must enforce the strict HTTP policy on port 6755")
 	}
 	return nil
