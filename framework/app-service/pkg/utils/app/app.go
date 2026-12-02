@@ -25,8 +25,8 @@ import (
 	"github.com/beclab/Olares/framework/app-service/pkg/kubesphere"
 	"github.com/beclab/Olares/framework/app-service/pkg/users/userspace"
 	"github.com/beclab/Olares/framework/app-service/pkg/utils"
-	"github.com/beclab/oac"
 	"github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
+	"github.com/beclab/oac"
 
 	"github.com/Masterminds/semver/v3"
 	"github.com/go-resty/resty/v2"
