@@ -28,7 +28,7 @@ CapabilityBoundingSet=CAP_MKNOD
 ProtectHome=true
 ProtectSystem=strict
 DeviceAllow=/dev/uinput rw
-DeviceAllow=/dev/input/* r
+DeviceAllow=char-input rwm
 
 [Install]
 WantedBy=multi-user.target
