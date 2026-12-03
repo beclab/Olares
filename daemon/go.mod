@@ -7,6 +7,7 @@ replace (
 	bytetrade.io/web3os/bfl => ../framework/bfl
 	github.com/beclab/Olares/cli => ../cli
 	github.com/beclab/Olares/framework/app-service => ../framework/app-service
+	github.com/beclab/Olares/framework/app-service/networkpolicy => ../framework/app-service/networkpolicy
 	github.com/labstack/echo/v4 => github.com/eball/echo/v4 v4.13.4-patch
 	k8s.io/api => k8s.io/api v0.34.0
 	k8s.io/apimachinery => k8s.io/apimachinery v0.34.0
@@ -93,6 +94,7 @@ require (
 	github.com/alecthomas/units v0.0.0-20240927000941-0f3dac36c52b // indirect
 	github.com/andybalholm/brotli v1.1.0 // indirect
 	github.com/beevik/ntp v1.5.0 // indirect
+	github.com/beclab/Olares/framework/app-service/networkpolicy v0.0.0 // indirect
 	github.com/beorn7/perks v1.0.1 // indirect
 	github.com/blang/semver/v4 v4.0.0 // indirect
 	github.com/cenkalti/backoff v2.2.1+incompatible // indirect
