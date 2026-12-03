@@ -81,7 +81,7 @@ func (a *ReconcileAudioBroker) Execute(runtime connector.Runtime) error {
 	if err := runtime.GetRunner().Scp(source, archive); err != nil {
 		return errors.Wrap(err, "sync audio broker archive failed")
 	}
-	install := fmt.Sprintf("mkdir -p %q && tar -xzf %q -C %q %s && install -m 0755 %q /usr/local/bin/%s",
+	install := fmt.Sprintf("mkdir -p %q && tar -xzf %q -C %q %s && (systemctl stop olares-audio-broker 2>/dev/null || true) && install -m 0755 %q /usr/local/bin/%s",
 		common.TmpDir, archive, common.TmpDir, audioBrokerBinaryID,
 		filepath.Join(common.TmpDir, audioBrokerBinaryID), audioBrokerBinaryID)
 	if _, err := runtime.GetRunner().SudoCmd(install, false, false); err != nil {
