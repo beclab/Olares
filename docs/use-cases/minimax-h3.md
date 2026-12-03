@@ -17,7 +17,7 @@ MiniMax H3 is a video creation app maintained by Olares. It runs MiniMax H3 mode
 ## Learning objectives
 
 - Install the app and check that its video models are ready.
-- Refine a text prompt with AI optimization and use it to generate a video.
+- Generate a video from a text prompt, optionally rewriting it with AI optimization.
 - Animate an image, and continue a video from its last frame.
 - Guide a new video with reference media.
 - Find and download your videos.
@@ -40,9 +40,9 @@ MiniMax H3 is a video creation app maintained by Olares. It runs MiniMax H3 mode
 The first generation can take longer while the models load into memory. Follow its progress in **Results**.
 :::
 
-## Configure a chat model for AI optimization
+## (Optional) Configure a chat model for AI optimization
 
-You can generate videos with your own prompts. To have **AI optimize** structure and refine them, connect a chat model through Router. This guide uses Qwen3.8-27B (llama.cpp).
+Write prompts yourself, or let **AI optimize** rewrite them with AI, structured and translated to English. To use **AI optimize**, you need a chat model connected through Router. The steps below use Qwen3.8-27B (llama.cpp).
 
 1. Install "Qwen3.8-27B (llama.cpp)" from Market. When the installation completes, open its Model Console and wait for **Model** to show **Ready** and **Engine** to show **Running**.
 
@@ -51,7 +51,7 @@ You can generate videos with your own prompts. To have **AI optimize** structure
 3. In MiniMax H3, go to **Settings** > **AI optimize**, and click **Refresh** to reload the chat models from Router.
 4. In **Chat model**, keep **Router default (default-chat)** to follow Router's default, or select a model from the list. Confirm that the status shows **Ready**.
 
-   Models marked **sees images** can use your reference images when rewriting the prompt. With a text-only model, enhancement uses the text alone. Selecting a model overrides Router's default for AI optimization.
+   Models marked **sees images** can use your reference images when rewriting the prompt. With a text-only model, optimization uses the text alone. Selecting a model overrides Router's default for AI optimization.
 
 ## Generate a video from text
 
@@ -70,9 +70,8 @@ Use **Text** to start with a description alone. This example creates a five-seco
    Sound: soft breeze and delicate silk rustling. No dialogue, no music, no text, no logos.
    ```
 
-3. Optionally, click **AI optimize** to refine and structure your description. Review and edit the rewritten prompt before generating.
-4. Optionally, to keep the original language or translate only, click the arrow beside **AI optimize** and select **Structure, keep the language** or **Translate to English only**.
-5. Set the basic generation options:
+3. Optionally, click **AI optimize** to rewrite and structure your description in English. Review and edit the result before generating.
+4. Set the basic generation options:
 
    | Setting | <nobr>This example</nobr> | How to choose |
    | --- | --- | --- |
@@ -81,22 +80,22 @@ Use **Text** to start with a description alone. This example creates a five-seco
    | **Quality** | **720p** | Use **480p** for a smaller preview. |
    | **Video count** | **×1** | Generate one clip while refining your idea. |
 
-6. Optionally, expand **Advanced settings** to adjust generation speed or the seed. You can keep the defaults for this example:
+5. Optionally, expand **Advanced settings** to adjust generation speed or the seed. You can keep the defaults for this example:
 
    | Setting | <nobr>This example</nobr> | How to choose |
    | --- | --- | --- |
    | **Speed** | **Quality priority** | MiniMax H3 offers two speed settings:<ul><li>**Quality priority**: 20 generation steps for all three input modes.</li><li>**Fast**: Fewer steps for quicker results, 8 for **Text** and **Frames**, or 4 for **References**.</li></ul> |
    | **Seed** | **Random** | Keep the default for your first generation. |
 
-7. Click **Generate** and wait for the task to complete.
-8. Play the result and check the face, fabric, camera movement, and sound.
+6. Click **Generate** and wait for the task to complete.
+7. Play the result and check the face, fabric, camera movement, and sound.
 
    <video controls playsinline preload="metadata" style="display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: contain; background: #000;" aria-label="Generated courtyard fashion video">
    <source src="/images/manual/use-cases/minimax-h3-text-result.mp4" type="video/mp4" />
    Your browser does not support embedded video. <a href="/images/manual/use-cases/minimax-h3-text-result.mp4">Download the example video</a>.
    </video>
 
-9. Optionally, click **Reuse** to make another version. The prompt and settings return to the input panel. Adjust them, then click **Generate** again.
+8. Optionally, click **Reuse** to make another version. The prompt and settings return to the input panel. Adjust them, then click **Generate** again.
 
 ## Animate images with Frames
 
@@ -253,6 +252,9 @@ FastH3 is a separate app that uses eight-step distilled models. Choose MiniMax H
 ## Learn more
 
 - [Generate and edit images with Qwen Image 2.1](qwen-image-2.1.md): Prepare images to animate or use as visual references.
+<!-- Uncomment after https://github.com/beclab/Olares/pull/4519 is merged.
+- [Generate videos with FastH3](fasth3.md): Try more prompts and movements quickly with eight-step distilled models.
+-->
 - [Olares Router](olares-router.md): Manage the chat model used for prompt optimization.
 - [MiniMax H3 time and VRAM calculator](https://www.olares.com/benchmarks/tools/minimax-h3-estimator): Select a model variant to estimate video generation time and GPU memory requirements on Olares One.
 - [Local AI benchmarks](https://www.olares.com/benchmarks/): Compare measured performance and explore output samples across models and hardware.
