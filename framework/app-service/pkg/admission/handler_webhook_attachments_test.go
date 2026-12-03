@@ -234,6 +234,7 @@ func TestInjectBluetoothHidesHostBusFromApplication(t *testing.T) {
 		"server": {Allow: []appcfg.WorkloadCapability{
 			{Type: "device.bluetooth", Containers: []string{"app"}},
 			{Type: "device.audio", Containers: []string{"app"}},
+			{Type: "device.gamepad", Containers: []string{"app"}},
 		}},
 	}}
 	application := &appv1alpha1.Application{Spec: appv1alpha1.ApplicationSpec{Attachments: []appv1alpha1.Attachment{{
@@ -259,8 +260,8 @@ func TestInjectBluetoothHidesHostBusFromApplication(t *testing.T) {
 		t.Fatal("bluetooth socket leaked to non-target container")
 	}
 	proxy := tpl.Spec.Containers[2]
-	if len(tpl.Spec.Containers[0].Resources.Limits) != 0 {
-		t.Fatalf("Bluetooth attachment injected an extended resource: %#v", tpl.Spec.Containers[0].Resources.Limits)
+	if len(tpl.Spec.Containers[0].Resources.Limits) != 1 {
+		t.Fatalf("Bluetooth attachment injected unexpected extended resources: %#v", tpl.Spec.Containers[0].Resources.Limits)
 	}
 	proxyEnv := map[string]string{}
 	for _, env := range proxy.Env {
@@ -271,6 +272,10 @@ func TestInjectBluetoothHidesHostBusFromApplication(t *testing.T) {
 	}
 	if proxyEnv["OLARES_BLUETOOTH_PERMISSIONS"] != "audio.capture,gamepad.input" {
 		t.Fatalf("Bluetooth permissions=%q", proxyEnv["OLARES_BLUETOOTH_PERMISSIONS"])
+	}
+	gamepadQuantity := tpl.Spec.Containers[0].Resources.Limits[corev1.ResourceName(gamepadProxyResourceName)]
+	if gamepadQuantity.Value() != 1 {
+		t.Fatalf("gamepad proxy limit=%s, want 1", gamepadQuantity.String())
 	}
 	if proxyEnv["OLARES_BLUETOOTH_TOKEN_FILE"] != "/var/run/secrets/olares-bluetooth/token" {
 		t.Fatalf("Bluetooth token path=%q", proxyEnv["OLARES_BLUETOOTH_TOKEN_FILE"])

@@ -36,6 +36,7 @@ const (
 	audioVolumeName                      = attachmentVolumePrefix + "audio"
 	audioBrokerVolumeName                = attachmentVolumePrefix + "audio-broker"
 	audioProxyTmpVolumeName              = attachmentVolumePrefix + "audio-proxy-tmp"
+	gamepadProxyResourceName             = "devices.bytetrade.io/gamepad-proxy"
 )
 
 const deviceInventoryAnnotation = deviceinventory.Annotation
@@ -336,6 +337,11 @@ func (h *Handler) injectAttachments(ctx context.Context, tpl *corev1.PodTemplate
 				return err
 			}
 		}
+		if containsString(permissions, appv1alpha1.AttachmentPermissionGamepadInput) {
+			if err := injectBluetoothGamepadProxy(tpl, capabilities["device.gamepad"]); err != nil {
+				return err
+			}
+		}
 	}
 	if deviceAttached {
 		if tpl.Spec.SecurityContext == nil {
@@ -365,6 +371,28 @@ func (h *Handler) injectAttachments(ctx context.Context, tpl *corev1.PodTemplate
 			tpl.Annotations = map[string]string{}
 		}
 		tpl.Annotations[attachmentInjectedAnnotation] = "true"
+	}
+	return nil
+}
+
+func injectBluetoothGamepadProxy(tpl *corev1.PodTemplateSpec, targets []string) error {
+	if len(targets) == 0 {
+		return fmt.Errorf("Bluetooth gamepad permission requires device.gamepad target containers")
+	}
+	quantity := resource.MustParse("1")
+	for _, target := range targets {
+		container := findContainer(tpl, target)
+		if container == nil {
+			return fmt.Errorf("target container %s not found", target)
+		}
+		if container.Resources.Requests == nil {
+			container.Resources.Requests = corev1.ResourceList{}
+		}
+		if container.Resources.Limits == nil {
+			container.Resources.Limits = corev1.ResourceList{}
+		}
+		container.Resources.Requests[corev1.ResourceName(gamepadProxyResourceName)] = quantity
+		container.Resources.Limits[corev1.ResourceName(gamepadProxyResourceName)] = quantity
 	}
 	return nil
 }
