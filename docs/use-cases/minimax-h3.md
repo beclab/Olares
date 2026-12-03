@@ -6,7 +6,7 @@ head:
     - name: keywords
       content: Olares, MiniMax H3, local video generation, image to video, reference video, AI audio, ComfyUI
 app_version: "0.1.7"
-doc_version: "1.1"
+doc_version: "1.2"
 doc_updated: "2026-12-03"
 ---
 
@@ -22,7 +22,8 @@ AI prompt optimization uses a chat model connected through Router to refine and 
 - Refine a text prompt with AI optimization and use it to generate a video.
 - Animate an image, and continue a video from its last frame.
 - Guide a new video with reference media.
-- Find and download your videos.
+- Organize videos into projects and share them with other users.
+- Find and download your work.
 
 ## Prerequisites
 
@@ -167,7 +168,7 @@ When combining inputs, mention each one where you describe its purpose, such as 
 
 ### Find videos
 
-Choose where to search based on what you remember:
+First select **My space** or the project containing your video. Then choose where to search based on what you remember:
 
 - By prompt: Go to **Create** and use **Search prompts** in **Results**. Use **Filters** to narrow the results.
 - By name: Go to **Library**, select **Videos**, and use **Search names**. Use the source filter to narrow the results.
@@ -176,6 +177,57 @@ Choose where to search based on what you remember:
 
 - A single video: Open it from **Results** or **Library**, then click **Download** below the player.
 - Multiple videos: Go to **Library**, select **Videos**, select the checkboxes for the videos you want, and click **Download**.
+
+## Organize and share your work
+
+Everything you create starts in **My space**, visible only to you. Projects let you group related videos and reference media, share them with collaborators, and archive finished work.
+
+### Create a project
+
+Projects keep related videos and reference media organized, and let you share a specific set with the people who need it. This example creates one for the courtyard fashion videos.
+
+1. Open the space selector at the top of the sidebar and click **New project**.
+2. Enter a name, such as `Courtyard fashion`.
+3. Under **Who can open it**, keep **Invited people** to control who can access the project.
+4. Click **Create**. The app switches to the new project, where new work will be saved.
+
+### Move existing videos into a project
+
+Move videos you created earlier into a project to organize them. A moved video leaves **My space** and appears in the project's **Library**. This example moves the courtyard video from **My space**.
+
+1. Switch to **My space** and open **Library**.
+2. On the video card, open **More** > **Share to project…**.
+3. Select the destination project.
+4. Switch to that project and open **Library** to find the video.
+
+### Share a project
+
+The collaborator must be a user on the same Olares. If they are not listed in Olares **Settings** > **Users**, ask an administrator to add their existing Olares ID and have them complete account setup before opening the app.
+
+1. Switch to the project and click **Share** in the sidebar.
+2. Keep **Invited people** selected.
+3. Enter the part of the collaborator's Olares ID before `@`, and select a role:
+
+   | Role | When to use it |
+   | --- | --- |
+   | **View** | The collaborator can view and download the project's media without adding work. |
+   | **Edit** | The collaborator can also create and add work to the project, but cannot manage access. |
+   | **Manage** | The collaborator can also manage project settings and access. |
+
+4. Click **Invite**. Check that the user appears in the people list with the selected role.
+5. Have the collaborator open MiniMax H3 with their own account, select the project from the space selector, and open **Library** to view its media. Refresh the page if the project has not appeared yet.
+6. To change a collaborator's role or stop sharing with them, open **Share** and use the role menu or **Remove** beside their name. Project creators and users with **Manage** access can do this.
+
+### Rename or archive a project
+
+Rename a project when its focus changes. Archive a finished project to keep it out of the way. These actions require creator or **Manage** access.
+
+1. Switch to the project, then open the space selector and choose **Project settings**.
+2. Do one of the following:
+
+   - To rename it, edit **Name** and click **Save**.
+   - To archive it, click **Archive**. The project becomes read only, and its media remains available to view and download.
+   - To resume an archived project, expand **Archived** in the space selector, open the project, and choose **Project settings** > **Unarchive**.
 
 ## FAQs
 
