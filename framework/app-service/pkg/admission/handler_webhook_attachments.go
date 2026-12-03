@@ -342,7 +342,11 @@ func (h *Handler) injectAttachments(ctx context.Context, tpl *corev1.PodTemplate
 			}
 		}
 		if containsString(permissions, appv1alpha1.AttachmentPermissionGamepadInput) {
-			if err := injectBluetoothGamepadProxy(tpl, capabilities["device.gamepad"]); err != nil {
+			gamepadTargets := capabilities["device.gamepad"]
+			if len(gamepadTargets) == 0 {
+				gamepadTargets = capabilities["device.bluetooth"]
+			}
+			if err := injectBluetoothGamepadProxy(tpl, gamepadTargets); err != nil {
 				return err
 			}
 		}
@@ -381,7 +385,7 @@ func (h *Handler) injectAttachments(ctx context.Context, tpl *corev1.PodTemplate
 
 func injectBluetoothGamepadProxy(tpl *corev1.PodTemplateSpec, targets []string) error {
 	if len(targets) == 0 {
-		return fmt.Errorf("Bluetooth gamepad permission requires device.gamepad target containers")
+		return fmt.Errorf("Bluetooth gamepad permission requires device.bluetooth target containers")
 	}
 	quantity := resource.MustParse("1")
 	for _, target := range targets {

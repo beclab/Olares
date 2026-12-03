@@ -546,9 +546,8 @@ func validateAttachmentPermissions(attachment appv1alpha1.Attachment, option app
 			// Bluetooth audio uses the device.bluetooth target containers by
 			// default. A device.audio declaration can override those targets.
 		case appv1alpha1.AttachmentPermissionGamepadInput:
-			if !allowsCapability(option, "device.gamepad") {
-				return fmt.Errorf("Bluetooth permission %q requires device.gamepad in the same workload", permission)
-			}
+			// Bluetooth gamepads use the device.bluetooth target containers by
+			// default. A device.gamepad declaration can override those targets.
 		default:
 			return fmt.Errorf("unsupported Bluetooth permission %q", permission)
 		}

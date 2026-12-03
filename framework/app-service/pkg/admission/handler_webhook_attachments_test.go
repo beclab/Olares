@@ -233,7 +233,6 @@ func TestInjectBluetoothHidesHostBusFromApplication(t *testing.T) {
 	cfg := &appcfg.ApplicationConfig{WorkloadOptions: appcfg.WorkloadOptions{
 		"server": {Allow: []appcfg.WorkloadCapability{
 			{Type: "device.bluetooth", Containers: []string{"app"}},
-			{Type: "device.gamepad", Containers: []string{"app"}},
 		}},
 	}}
 	application := &appv1alpha1.Application{Spec: appv1alpha1.ApplicationSpec{Attachments: []appv1alpha1.Attachment{{
@@ -364,6 +363,33 @@ func TestInjectBluetoothAudioUsesExplicitAudioTargets(t *testing.T) {
 	}
 	if audioEnv["PULSE_SERVER"] != "unix:/run/olares-audio/pulse/native" || audioEnv["DBUS_SYSTEM_BUS_ADDRESS"] != "" {
 		t.Fatalf("audio target environment=%#v", audioEnv)
+	}
+}
+
+func TestInjectBluetoothGamepadUsesExplicitGamepadTargets(t *testing.T) {
+	t.Setenv("BLUEZ_DBUS_PROXY_IMAGE", "example/bluez-proxy:test")
+	handler := attachmentWebhookHandler(t)
+	tpl := &corev1.PodTemplateSpec{Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "bluetooth-app"}, {Name: "gamepad-app"}}}}
+	cfg := &appcfg.ApplicationConfig{WorkloadOptions: appcfg.WorkloadOptions{
+		"server": {Allow: []appcfg.WorkloadCapability{
+			{Type: "device.bluetooth", Containers: []string{"bluetooth-app"}},
+			{Type: "device.gamepad", Containers: []string{"gamepad-app"}},
+		}},
+	}}
+	application := &appv1alpha1.Application{Spec: appv1alpha1.ApplicationSpec{Attachments: []appv1alpha1.Attachment{{
+		Workload: "server", Type: "device.bluetooth", Ref: "devices.bytetrade.io/bluetooth-p-1", Node: "node-a",
+		Permissions: []string{appv1alpha1.AttachmentPermissionGamepadInput},
+	}}}}
+	if err := handler.injectAttachments(context.Background(), tpl, "server", cfg, application); err != nil {
+		t.Fatal(err)
+	}
+	resourceName := corev1.ResourceName(gamepadProxyResourceName)
+	if _, exists := tpl.Spec.Containers[0].Resources.Limits[resourceName]; exists {
+		t.Fatalf("gamepad resource leaked to Bluetooth target: %#v", tpl.Spec.Containers[0].Resources.Limits)
+	}
+	quantity, exists := tpl.Spec.Containers[1].Resources.Limits[resourceName]
+	if !exists || quantity.Value() != 1 {
+		t.Fatalf("gamepad target resource=%s exists=%t", quantity.String(), exists)
 	}
 }
 

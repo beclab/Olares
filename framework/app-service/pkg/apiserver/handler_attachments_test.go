@@ -67,11 +67,6 @@ func TestValidateBluetoothAttachment(t *testing.T) {
 
 func TestValidateBluetoothAttachmentPermissions(t *testing.T) {
 	cfg := attachmentTestConfig()
-	option := cfg.WorkloadOptions["server"]
-	option.Allow = append(option.Allow,
-		appcfg.WorkloadCapability{Type: "device.gamepad", Containers: []string{"server"}},
-	)
-	cfg.WorkloadOptions["server"] = option
 	inventory := []DeviceInventoryItem{{
 		Node: "node-a", Type: "device.bluetooth", ResourceName: "devices.bytetrade.io/bluetooth-p-1",
 		AccessMode: "shared", Online: true, Selectable: true,
@@ -103,14 +98,6 @@ func TestValidateBluetoothAttachmentPermissionsRejectInvalidGrants(t *testing.T)
 				Permissions: []string{appv1alpha1.AttachmentPermissionAudioCapture},
 			},
 			want: "only supported for device.bluetooth",
-		},
-		{
-			name: "missing gamepad capability",
-			attachment: appv1alpha1.Attachment{
-				Workload: "server", Type: "device.bluetooth", Ref: "devices.bytetrade.io/bluetooth-p-1", Node: "node-a",
-				Permissions: []string{appv1alpha1.AttachmentPermissionGamepadInput},
-			},
-			want: "requires device.gamepad",
 		},
 		{
 			name: "unknown permission",
