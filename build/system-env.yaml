@@ -15,6 +15,16 @@ systemEnvs:
     type: url
     editable: true
     required: true
+  # overrides OLARES_SYSTEM_REMOTE_SERVICE for DID resolution in olaresd
+  - envName: OLARES_SYSTEM_DID_SERVICE
+    type: url
+    editable: true
+    required: false
+  # overrides OLARES_SYSTEM_REMOTE_SERVICE for the certificate API in BFL
+  - envName: OLARES_SYSTEM_CERT_SERVICE
+    type: url
+    editable: true
+    required: false
   # the legacy DOWNLOAD_CDN_URL
   - envName: OLARES_SYSTEM_CDN_SERVICE
     default: "https://cdn.olares.com"
