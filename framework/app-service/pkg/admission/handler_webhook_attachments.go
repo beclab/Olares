@@ -333,7 +333,11 @@ func (h *Handler) injectAttachments(ctx context.Context, tpl *corev1.PodTemplate
 			return err
 		}
 		if containsString(permissions, appv1alpha1.AttachmentPermissionAudioCapture) || containsString(permissions, appv1alpha1.AttachmentPermissionAudioPlayback) {
-			if err := injectBluetoothAudio(tpl, capabilities["device.audio"]); err != nil {
+			audioTargets := capabilities["device.audio"]
+			if len(audioTargets) == 0 {
+				audioTargets = capabilities["device.bluetooth"]
+			}
+			if err := injectBluetoothAudio(tpl, audioTargets); err != nil {
 				return err
 			}
 		}
@@ -615,7 +619,7 @@ func injectBluetooth(tpl *corev1.PodTemplateSpec, targets, resources, adapters, 
 
 func injectBluetoothAudio(tpl *corev1.PodTemplateSpec, targets []string) error {
 	if len(targets) == 0 {
-		return fmt.Errorf("Bluetooth audio permission requires device.audio target containers")
+		return fmt.Errorf("Bluetooth audio permission requires device.bluetooth target containers")
 	}
 	image := os.Getenv("BLUETOOTH_AUDIO_PROXY_IMAGE")
 	if image == "" {

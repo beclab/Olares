@@ -233,7 +233,6 @@ func TestInjectBluetoothHidesHostBusFromApplication(t *testing.T) {
 	cfg := &appcfg.ApplicationConfig{WorkloadOptions: appcfg.WorkloadOptions{
 		"server": {Allow: []appcfg.WorkloadCapability{
 			{Type: "device.bluetooth", Containers: []string{"app"}},
-			{Type: "device.audio", Containers: []string{"app"}},
 			{Type: "device.gamepad", Containers: []string{"app"}},
 		}},
 	}}
@@ -330,6 +329,41 @@ func TestInjectBluetoothHidesHostBusFromApplication(t *testing.T) {
 	}
 	if len(tpl.Spec.Containers) != 4 || len(tpl.Spec.InitContainers) != 1 || len(tpl.Spec.Volumes) != 6 || len(tpl.Spec.Containers[0].VolumeMounts) != 2 {
 		t.Fatalf("repeated Bluetooth injection was not idempotent: %#v", tpl.Spec)
+	}
+}
+
+func TestInjectBluetoothAudioUsesExplicitAudioTargets(t *testing.T) {
+	t.Setenv("BLUEZ_DBUS_PROXY_IMAGE", "example/bluez-proxy:test")
+	t.Setenv("BLUETOOTH_AUDIO_PROXY_IMAGE", "example/audio-proxy:test")
+	handler := attachmentWebhookHandler(t)
+	tpl := &corev1.PodTemplateSpec{Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "bluetooth-app"}, {Name: "audio-app"}}}}
+	cfg := &appcfg.ApplicationConfig{WorkloadOptions: appcfg.WorkloadOptions{
+		"server": {Allow: []appcfg.WorkloadCapability{
+			{Type: "device.bluetooth", Containers: []string{"bluetooth-app"}},
+			{Type: "device.audio", Containers: []string{"audio-app"}},
+		}},
+	}}
+	application := &appv1alpha1.Application{Spec: appv1alpha1.ApplicationSpec{Attachments: []appv1alpha1.Attachment{{
+		Workload: "server", Type: "device.bluetooth", Ref: "devices.bytetrade.io/bluetooth-p-1", Node: "node-a",
+		Permissions: []string{appv1alpha1.AttachmentPermissionAudioPlayback},
+	}}}}
+	if err := handler.injectAttachments(context.Background(), tpl, "server", cfg, application); err != nil {
+		t.Fatal(err)
+	}
+	environment := func(container corev1.Container) map[string]string {
+		result := make(map[string]string, len(container.Env))
+		for _, variable := range container.Env {
+			result[variable.Name] = variable.Value
+		}
+		return result
+	}
+	bluetoothEnv := environment(tpl.Spec.Containers[0])
+	audioEnv := environment(tpl.Spec.Containers[1])
+	if bluetoothEnv["DBUS_SYSTEM_BUS_ADDRESS"] == "" || bluetoothEnv["PULSE_SERVER"] != "" {
+		t.Fatalf("Bluetooth target environment=%#v", bluetoothEnv)
+	}
+	if audioEnv["PULSE_SERVER"] != "unix:/run/olares-audio/pulse/native" || audioEnv["DBUS_SYSTEM_BUS_ADDRESS"] != "" {
+		t.Fatalf("audio target environment=%#v", audioEnv)
 	}
 }
 
