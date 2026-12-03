@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createSocialImages } from './og/generate.mjs';
 import { createContentDates } from './lastmod/content-dates.mjs';
+import { analyticsHead } from './analytics.mjs';
 
 const socialImages = createSocialImages(path.resolve(__dirname, 'og'));
 
@@ -510,21 +511,7 @@ export default defineVersionedConfig2(withMermaid({
         ],
       }),
     ],
-    [
-      "script",
-      {
-        async: "",
-        src: "https://www.googletagmanager.com/gtag/js?id=G-GMCVWRBP24",
-      },
-    ],
-    [
-      "script",
-      {},
-      `window.dataLayer = window.dataLayer || [];
-      function gtag(){dataLayer.push(arguments);}
-      gtag('js', new Date());
-      gtag('config', 'G-GMCVWRBP24');`,
-    ],
+    ...analyticsHead,
     [
       "meta",
       {
