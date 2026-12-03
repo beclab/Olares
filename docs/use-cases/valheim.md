@@ -1,0 +1,92 @@
+---
+outline: [2, 3]
+description: Host a persistent Valheim world on Olares, invite friends over a local network, VPN, or crossplay, and schedule world backups.
+head:
+  - - meta
+    - name: keywords
+      content: "Olares, Valheim, dedicated server, multiplayer, crossplay, world backups"
+app_version: "1.0.6"
+doc_version: "1.0"
+doc_updated: "2026-12-03"
+---
+
+# Host a Valheim world for friends on Olares
+
+With Valheim Server running on Olares, friends can play in the same world even when the person who set it up is offline. Players join from Valheim. The host uses the Valheim Console in Launchpad to manage the server. A standard server supports up to 10 players at once.
+
+## Learning objectives
+
+- Create a password-protected world and find the address or join code to share.
+- Schedule world backups and restarts around your group's play times.
+- Give a player permission to moderate the server.
+
+## Prerequisites
+
+- An amd64 Olares device running Olares 1.12.7 or later, with internet access to download the dedicated server from Steam.
+- A copy of Valheim on each player's device.
+
+## Install the server
+
+1. Open Market and search for **Valheim Server**.
+2. Click **Get**, then **Install**. For a private Steam world, keep **SERVER_PUBLIC** and **CROSSPLAY** set to `false`. Set these fields before confirming installation:
+
+   | Field | What to enter |
+   | --- | --- |
+   | **SERVER_NAME** | A name players will recognize. |
+   | **WORLD_NAME** | Keep `Dedicated` or choose a save name. This field is set at installation. |
+   | **SERVER_PASS** | A password of at least five characters. Avoid whitespace and double quotes. The password must not appear in the server name. Share it privately with your players. |
+
+3. Allow the first Steam download and world generation to finish. In Control Hub, open the Valheim workload's `valheim` container logs. Wait for `Game server connected` before inviting players.
+
+## Invite players
+
+Keep Valheim Console private. Olares sign-in protects the terminal where you manage the server. Friends join from the game using the server address or join code, then enter the Valheim server password.
+
+Keep Crossplay off for direct Steam connections. To invite Xbox or Microsoft Store players, use the join-code method.
+
+### Join from the same LAN
+
+1. On a native Linux Olares device connected by Ethernet, go to **Settings** > **Network** > **Overlay gateway**. Have a super admin turn on the gateway, then enable it for Valheim Server and wait for the app to restart. See [Manage overlay gateway](../manual/olares/settings/overlay-gateway.md).
+2. Copy the address next to **Valheim**, including port `2456`. **Valheim Query** on `2457` is for Steam server queries.
+3. In Valheim, open **Join Game**, choose the option to add a server by IP, and enter the address, for example `192.168.1.100:2456`. Enter the server password when prompted.
+
+### Join remotely with LarePass VPN
+
+1. Enable [LarePass VPN](../manual/get-started/local-access.md) on the computer running Valheim.
+2. Go to **Settings** > **Applications** > **Valheim Server** > **Export ports**. Share the server address and the exported game port, `48456`. For example, a player with access to `alex.olares.com` would enter `alex.olares.com:48456`.
+3. Add that address by IP in **Join Game** and enter the server password.
+
+### Join with a crossplay code
+
+1. In **Settings** > **Applications** > **Valheim Server**, open **Environment variables** and set **CROSSPLAY** to `true`. Wait for the server to restart and register with PlayFab.
+2. Open Valheim Console from Launchpad. Run `cat /config/join-code.txt` and share the current code and server password with your friends.
+3. Ask your friends to open **Join Game** > **Add server** in Valheim, enter the join code, then enter the server password when prompted. Use the code even on the same LAN.
+
+Players connect through the PlayFab relay. They can join without an Olares account or LarePass VPN. You can leave **SERVER_PUBLIC** set to `false` and leave your router’s port forwarding unchanged.
+
+## Manage the world
+
+### Schedule backups and restarts
+
+In **Settings** > **Applications** > **Valheim Server** > **Environment variables**, choose a schedule that fits your group. Saving changes restarts the game server. If an open console tab disconnects, open a new tab in Valheim Console.
+
+| Setting | Default | Other choices |
+| --- | --- | --- |
+| **BACKUPS_MAX_AGE** | Keep backups for 3 days | Enter a positive whole number of days. |
+| **BACKUPS_CRON** | Every hour at 5 minutes past the hour | Every 6 hours or daily at 00:05. |
+| **RESTART_CRON** | Daily at 05:10, when no players are online | Daily at 03:10, Mondays at 05:10, or disabled. |
+
+Schedules follow the Olares user's time zone. Run `date` in Valheim Console to check the server clock. After a scheduled backup, open **Files** > **Data** > **valheim** > **backups** and look for a timestamped `worlds-*.zip`. The live world is under `Data/valheim/worlds_local`.
+
+### Add a game administrator
+
+1. Ask the player to press **F2** in Valheim and copy their full platform user ID, including the prefix and its original letter case.
+2. In Valheim Console, append the ID to `/config/adminlist.txt`, one ID per line. This command prompts for the ID and preserves existing entries:
+
+   ```sh
+   if printf 'Platform user ID: ' && read -r player_id && [ -n "$player_id" ]; then
+     grep -Fxq -- "$player_id" /config/adminlist.txt || printf '%s\n' "$player_id" >> /config/adminlist.txt
+   fi
+   ```
+
+3. Wait 10–15 seconds before checking permissions. The server reads changes while running. The player can use the in-game console command `banned` to check access without changing anyone's status. See the [Valheim dedicated server guide](https://www.valheimgame.com/support/a-guide-to-dedicated-servers/) for the available moderation commands.
