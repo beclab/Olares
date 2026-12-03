@@ -47,15 +47,29 @@ const (
 // remain on DeviceInventoryChange so previous/current only contain mutable
 // state.
 type DeviceState struct {
-	DisplayName  string   `json:"displayName,omitempty"`
-	Online       bool     `json:"online"`
-	Selectable   bool     `json:"selectable"`
-	KernelPaths  []string `json:"kernelPaths,omitempty"`
-	PortUnstable bool     `json:"portUnstable,omitempty"`
-	Reason       string   `json:"reason,omitempty"`
-	Adapter      string   `json:"adapter,omitempty"`
-	Address      string   `json:"address,omitempty"`
-	AccessMode   string   `json:"accessMode,omitempty"`
+	DisplayName      string   `json:"displayName,omitempty"`
+	Online           bool     `json:"online"`
+	Selectable       bool     `json:"selectable"`
+	KernelPaths      []string `json:"kernelPaths,omitempty"`
+	PortUnstable     bool     `json:"portUnstable,omitempty"`
+	IdentityUnstable bool     `json:"identityUnstable,omitempty"`
+	Reason           string   `json:"reason,omitempty"`
+	Adapter          string   `json:"adapter,omitempty"`
+	Address          string   `json:"address,omitempty"`
+	AccessMode       string   `json:"accessMode,omitempty"`
+	Transport        string   `json:"transport,omitempty"`
+	Backend          string   `json:"backend,omitempty"`
+	SessionManager   string   `json:"sessionManager,omitempty"`
+	ClientProtocols  []string `json:"clientProtocols,omitempty"`
+	ParentRef        string   `json:"parentRef,omitempty"`
+	AdapterRef       string   `json:"adapterRef,omitempty"`
+	Directions       []string `json:"directions,omitempty"`
+	Profiles         []string `json:"profiles,omitempty"`
+	Paired           bool     `json:"paired,omitempty"`
+	Connected        bool     `json:"connected,omitempty"`
+	Trusted          bool     `json:"trusted,omitempty"`
+	ServicesResolved bool     `json:"servicesResolved,omitempty"`
+	UUIDs            []string `json:"uuids,omitempty"`
 }
 
 type DeviceBinding struct {
@@ -561,6 +575,8 @@ func parseNodeInventory(node *corev1.Node) (nodeDeviceSnapshot, error) {
 		{"device.audio", inventory.Audio},
 		{"device.hid", inventory.HID},
 		{"device.bluetooth", inventory.Bluetooth},
+		{"bluetooth.device", inventory.BluetoothDevices},
+		{"device.gamepad", inventory.Gamepad},
 	}
 	for _, group := range byType {
 		for _, item := range group.items {
@@ -572,12 +588,24 @@ func parseNodeInventory(node *corev1.Node) (nodeDeviceSnapshot, error) {
 			}
 			paths := append([]string(nil), item.KernelPaths...)
 			sort.Strings(paths)
+			clientProtocols := append([]string(nil), item.ClientProtocols...)
+			sort.Strings(clientProtocols)
+			directions := append([]string(nil), item.Directions...)
+			sort.Strings(directions)
+			profiles := append([]string(nil), item.Profiles...)
+			sort.Strings(profiles)
+			uuids := append([]string(nil), item.UUIDs...)
+			sort.Strings(uuids)
 			result.Devices[item.ResourceName] = deviceSnapshot{
 				Type: group.typeName, UID: item.UID, ResourceName: item.ResourceName,
 				State: DeviceState{
 					DisplayName: item.DisplayName, Online: item.Online, Selectable: item.Selectable,
-					KernelPaths: paths, PortUnstable: item.PortUnstable, Reason: item.Reason,
+					KernelPaths: paths, PortUnstable: item.PortUnstable, IdentityUnstable: item.IdentityUnstable, Reason: item.Reason,
 					Adapter: item.Adapter, Address: item.Address, AccessMode: item.AccessMode,
+					Transport: item.Transport, Backend: item.Backend, SessionManager: item.SessionManager,
+					ClientProtocols: clientProtocols, ParentRef: item.ParentRef, AdapterRef: item.AdapterRef,
+					Directions: directions, Profiles: profiles, Paired: item.Paired, Connected: item.Connected,
+					Trusted: item.Trusted, ServicesResolved: item.ServicesResolved, UUIDs: uuids,
 				},
 			}
 		}

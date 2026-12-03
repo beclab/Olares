@@ -65,13 +65,19 @@ func TestValidateBluetoothAttachment(t *testing.T) {
 }
 
 func TestBluetoothInventoryJSONAndSharedReservation(t *testing.T) {
-	raw := `{"schemaVersion":1,"bluetooth":[{"uid":"p-1","resourceName":"devices.bytetrade.io/bluetooth-p-1","online":true,"selectable":true,"adapter":"hci1","address":"00:1A:7D:DA:71:13","accessMode":"shared"}]}`
+	raw := `{"schemaVersion":1,"bluetooth":[{"uid":"p-1","resourceName":"devices.bytetrade.io/bluetooth-p-1","online":true,"selectable":true,"adapter":"hci1","address":"00:1A:7D:DA:71:13","accessMode":"shared"}],"bluetoothDevices":[{"uid":"s-parent","resourceName":"devices.bytetrade.io/bluetooth-device-s-parent","online":true,"selectable":false,"adapterRef":"devices.bytetrade.io/bluetooth-p-1","connected":true,"servicesResolved":true}],"gamepad":[{"uid":"s-pad","resourceName":"devices.bytetrade.io/gamepad-bt-s-pad","online":true,"selectable":true,"transport":"bluetooth","parentRef":"devices.bytetrade.io/bluetooth-device-s-parent","kernelPaths":["/dev/input/event12"]}]}`
 	var inventory nodeDeviceInventory
 	if err := json.Unmarshal([]byte(raw), &inventory); err != nil {
 		t.Fatal(err)
 	}
 	if len(inventory.Bluetooth) != 1 {
 		t.Fatalf("Bluetooth inventory=%#v", inventory.Bluetooth)
+	}
+	if len(inventory.BluetoothDevices) != 1 || !inventory.BluetoothDevices[0].Connected || !inventory.BluetoothDevices[0].ServicesResolved {
+		t.Fatalf("Bluetooth peripheral inventory=%#v", inventory.BluetoothDevices)
+	}
+	if len(inventory.Gamepad) != 1 || inventory.Gamepad[0].Transport != "bluetooth" || inventory.Gamepad[0].ParentRef == "" {
+		t.Fatalf("gamepad inventory=%#v", inventory.Gamepad)
 	}
 	item := inventory.Bluetooth[0]
 	item.Node = "node-a"

@@ -271,10 +271,18 @@ func collectDeviceInventory(ctx context.Context, client *clientset.ClientSet, al
 			"device.audio":     inventory.Audio,
 			"device.hid":       inventory.HID,
 			"device.bluetooth": inventory.Bluetooth,
+			"bluetooth.device": inventory.BluetoothDevices,
+			"device.gamepad":   inventory.Gamepad,
 		}
 		for capability, devices := range byType {
-			if _, ok := allowed[capability]; allowed != nil && !ok {
-				continue
+			if allowed != nil {
+				allowedCapability := capability
+				if capability == "bluetooth.device" {
+					allowedCapability = "device.bluetooth"
+				}
+				if _, ok := allowed[allowedCapability]; !ok {
+					continue
+				}
 			}
 			for _, item := range devices {
 				item.Node = node.Name

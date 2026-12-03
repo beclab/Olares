@@ -38,6 +38,26 @@ func TestParseNodeInventoryNormalizesOrdering(t *testing.T) {
 	}
 }
 
+func TestParseNodeInventoryIncludesBluetoothParentsAndCapabilities(t *testing.T) {
+	node := nodeWithInventory("node-a", `{"schemaVersion":1,"bluetoothDevices":[{"uid":"s-parent","resourceName":"devices.bytetrade.io/bluetooth-device-s-parent","online":true,"selectable":false,"adapter":"hci0","address":"80:E4:02:15:90:D0","paired":true,"connected":true,"servicesResolved":true,"uuids":["b","a"]}],"audio":[{"uid":"s-audio","resourceName":"devices.bytetrade.io/audio-bt-s-audio","online":true,"selectable":true,"transport":"bluetooth","backend":"pipewire","sessionManager":"wireplumber","clientProtocols":["pulse","pipewire"],"parentRef":"devices.bytetrade.io/bluetooth-device-s-parent","adapterRef":"devices.bytetrade.io/bluetooth-s-adapter","directions":["capture"],"profiles":["headset-head-unit"]}],"gamepad":[{"uid":"s-pad","resourceName":"devices.bytetrade.io/gamepad-bt-s-pad","online":true,"selectable":true,"transport":"bluetooth","parentRef":"devices.bytetrade.io/bluetooth-device-s-parent"}]}`)
+	snapshot, err := parseNodeInventory(node)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parent := snapshot.Devices["devices.bytetrade.io/bluetooth-device-s-parent"]
+	if parent.Type != "bluetooth.device" || !parent.State.Paired || !parent.State.Connected || !parent.State.ServicesResolved || len(parent.State.UUIDs) != 2 || parent.State.UUIDs[0] != "a" {
+		t.Fatalf("Bluetooth parent = %#v", parent)
+	}
+	audio := snapshot.Devices["devices.bytetrade.io/audio-bt-s-audio"]
+	if audio.Type != "device.audio" || audio.State.Transport != "bluetooth" || audio.State.Backend != "pipewire" || audio.State.ParentRef != parent.ResourceName {
+		t.Fatalf("Bluetooth audio = %#v", audio)
+	}
+	gamepad := snapshot.Devices["devices.bytetrade.io/gamepad-bt-s-pad"]
+	if gamepad.Type != "device.gamepad" || gamepad.State.ParentRef != parent.ResourceName {
+		t.Fatalf("Bluetooth gamepad = %#v", gamepad)
+	}
+}
+
 func TestDiffSnapshotsAddedRemovedAndUpdated(t *testing.T) {
 	previous := snapshotForTest(true,
 		deviceForTest("device.serial", "s-removed", "/dev/ttyUSB0"),
