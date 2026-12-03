@@ -1,6 +1,7 @@
 project_name: olaresd
 builds:
-- env:
+- id: olaresd
+  env:
   - CGO_ENABLED=1
   # - CC=aarch64-linux-gnu-gcc
   # - CXX=aarch64-linux-gnu-g++
@@ -33,6 +34,19 @@ builds:
       {{- if index .Env "OLARES_VENDOR_TYPE" }}
       -X github.com/beclab/Olares/daemon/cmd/terminusd/version.VENDOR={{ .Env.OLARES_VENDOR_TYPE }}
       {{- end }}
+- id: olares-audio-broker
+  env:
+    - CGO_ENABLED=0
+  main: ./cmd/olares-audio-broker/main.go
+  binary: olares-audio-broker
+  goarch:
+    - amd64
+    - arm64
+  goos:
+    - linux
+  ldflags:
+    - -w
+    - -s
 dist: output
 archives:
 - id: without-release-id

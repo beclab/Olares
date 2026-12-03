@@ -32,7 +32,11 @@ func main() {
 	if err != nil || interval <= 0 {
 		log.Fatalf("invalid AUDIO_BROKER_INTERVAL %q", os.Getenv("AUDIO_BROKER_INTERVAL"))
 	}
-	cfg := config{RuntimeDir: "/run/user/" + uid, Output: envOrDefault("AUDIO_BROKER_OUTPUT", "/run/olares-audio-broker/endpoints.json"), Interval: interval}
+	cfg := config{
+		RuntimeDir: "/run/user/" + uid,
+		Output:     envOrDefault("AUDIO_BROKER_OUTPUT", "/run/olares-audio-broker/endpoints.json"),
+		Interval:   interval,
+	}
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()
 	if err := run(ctx, cfg); err != nil && !errors.Is(err, context.Canceled) {
@@ -92,10 +96,7 @@ func reconcile(ctx context.Context, cfg config) error {
 	if err := os.WriteFile(temporary, append(data, '\n'), 0644); err != nil {
 		return err
 	}
-	if err := os.Rename(temporary, cfg.Output); err != nil {
-		return err
-	}
-	return nil
+	return os.Rename(temporary, cfg.Output)
 }
 
 func command(ctx context.Context, environment []string, name string, args ...string) ([]byte, error) {

@@ -90,6 +90,10 @@ func (l *linuxInstallPhaseBuilder) installGpuPlugin() phase {
 func (l *linuxInstallPhaseBuilder) installTerminus() phase {
 	return []module.Module{
 		&terminus.GetNATGatewayIPModule{},
+		&terminus.InstallAudioBrokerModule{ManifestModule: manifest.ManifestModule{
+			Manifest: l.manifestMap,
+			BaseDir:  l.runtime.GetBaseDir(),
+		}},
 		&terminus.InstallGenericDevicePluginModule{},
 		&terminus.InstallAccountModule{},
 		&terminus.InstallSettingsModule{},
