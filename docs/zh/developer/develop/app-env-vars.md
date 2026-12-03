@@ -148,6 +148,8 @@ envs:
 | 变量 | 类型 | 默认值 | 可编辑 | 必填 | 描述 |
 | --- | --- | --- | --- | --- | --- |
 | `OLARES_SYSTEM_REMOTE_SERVICE` | `url` | `https://api.olares.com` | 是 | 是 | Olares 远程服务端点，例如应用商店与 Olares Space。 |
+| `OLARES_SYSTEM_DID_SERVICE` | `url` | 无 | 是 | 否 | olaresd 使用的 DID 解析端点。为空时使用 `OLARES_SYSTEM_REMOTE_SERVICE`。 |
+| `OLARES_SYSTEM_CERT_SERVICE` | `url` | 无 | 是 | 否 | BFL 使用的证书服务端点。为空时使用 `OLARES_SYSTEM_REMOTE_SERVICE`。 |
 | `OLARES_SYSTEM_CDN_SERVICE` | `url` | `https://cdn.olares.com` | 是 | 是 | 系统资源 CDN 端点。 |
 | `OLARES_SYSTEM_DOCKERHUB_SERVICE` | `url` | 无 | 是 | 否 | Docker Hub 镜像或加速端点。 |
 | `OLARES_SYSTEM_ROOT_PATH` | `string` | `/olares` | 否 | 是 | Olares 根目录路径。 |
