@@ -103,6 +103,9 @@ rules:
   - apiGroups: ["iam.kubesphere.io"]
     resources: ["users"]
     verbs: ["get", "list", "watch"]
+  - apiGroups: ["app.bytetrade.io"]
+    resources: ["applications"]
+    verbs: ["list", "watch"]
   # The API wrapper authenticates Tailscale bootstrap requests with TokenReview.
   - apiGroups: ["authentication.k8s.io"]
     resources: ["tokenreviews"]
@@ -118,6 +121,40 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
   name: headscale-dns-renderer
+subjects:
+  - kind: ServiceAccount
+    name: headscale-dns-renderer
+    namespace: os-network
+
+---
+# ConfigMap create cannot be scoped by name; Pod patch is namespace-wide.
+# These permissions are shared by all containers in the Headscale Pod.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: headscale-split-dns
+  namespace: os-network
+rules:
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    resourceNames: ["headscale-split-dns"]
+    verbs: ["get", "patch"]
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["create"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: headscale-split-dns
+  namespace: os-network
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: headscale-split-dns
 subjects:
   - kind: ServiceAccount
     name: headscale-dns-renderer
@@ -255,8 +292,7 @@ data:
     policy:
       mode: database
 
-    # The wrapper publishes User zones and the shared-node IPv4 as JSON.
-    # The Headscale fork hot-loads it without restarting the container.
+    # Wrapper maps User and Application domains to the shared-node IPv4.
     dns:
       magic_dns: false
       base_domain: olares.internal
@@ -266,9 +302,8 @@ data:
         split: {}
       search_domains: []
       extra_records: []
-      # Requires the Headscale fork with split DNS file watching. This must
-      # match the API wrapper's SPLIT_DNS_RESOLVERS_FILE below.
-      split_resolvers_path: /var/lib/headscale/bootstrap/split-resolvers.json
+      # Mount the parent directory without subPath to receive ConfigMap updates.
+      split_resolvers_path: /etc/headscale-split-dns/split-resolvers.json
 
     unix_socket: /var/run/headscale/headscale.sock
     unix_socket_permission: "0770"
@@ -687,7 +722,7 @@ spec:
               mountPath: /var/run/headscale
       containers:
         - name: headscale
-          image: beclab/headscale:v0.29.7-olares.2-debug
+          image: beclab/headscale:v0.29.7-olares.3-debug
           imagePullPolicy: IfNotPresent
           command: [/busybox/sh, -ec]
           args:
@@ -857,6 +892,9 @@ spec:
           volumeMounts:
             - name: config-runtime
               mountPath: /etc/headscale
+            - name: split-dns
+              mountPath: /etc/headscale-split-dns
+              readOnly: true
             - name: headscale-data
               mountPath: /var/lib/headscale
             - name: headscale-run
@@ -888,7 +926,7 @@ spec:
               mountPath: /etc/nginx/conf.d
               readOnly: true
         - name: headscale-api-wrapper
-          image: beclab/headscale-api-wrapper:v0.2.8
+          image: beclab/headscale-api-wrapper:v0.2.10
           imagePullPolicy: IfNotPresent
           command: [/bin/sh, -ec]
           args:
@@ -936,10 +974,16 @@ spec:
               value: headscale-users
             - name: SUBNET_ROUTES_FILE
               value: /var/lib/headscale/bootstrap/subnet-routes
-            # Requires the wrapper image with JSON split DNS publication.
-            # Both containers map this directory to the same hostPath.
-            - name: SPLIT_DNS_RESOLVERS_FILE
-              value: /var/lib/headscale/bootstrap/split-resolvers.json
+            - name: SPLIT_DNS_CONFIGMAP_NAME
+              value: headscale-split-dns
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
             - name: TAILSCALE_IP_FILE
               value: /var/lib/headscale/bootstrap/tailscale.ip
             # Keep these aligned with the fixed Linux installation defaults.
@@ -959,6 +1003,14 @@ spec:
             - name: headscale-bootstrap
               mountPath: /var/lib/headscale/bootstrap
       volumes:
+        # Created by wrapper, not Helm; optional avoids blocking its first startup.
+        - name: split-dns
+          configMap:
+            name: headscale-split-dns
+            optional: true
+            items:
+              - key: split-resolvers.json
+                path: split-resolvers.json
         - name: config
           configMap:
             name: headscale-config
