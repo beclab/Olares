@@ -205,11 +205,13 @@ The collaborator must be a user on the same Olares. If they are not listed in Ol
 2. Keep **Invited people** selected.
 3. Enter the part of the collaborator's Olares ID before `@`, and select a role:
 
-   | Role | When to use it |
+   | Role | Permissions |
    | --- | --- |
-   | **View** | The collaborator can view and download the project's media without adding work. |
-   | **Edit** | The collaborator can also create and add work to the project, but cannot manage access. |
-   | **Manage** | The collaborator can also manage project settings and access. |
+   | **View** | View and download project media. Cannot add, delete, or move work. |
+   | **Edit** | View and download project media, create and add work, and delete or move their own work. Cannot delete or move others' work, or manage project settings or access. |
+   | **Manage** | View, download, create, and add work. Delete or move anyone's work in the project, and manage project settings and access. |
+
+   Moving work to another project requires **Edit** or **Manage** access to the destination. Archived projects do not allow adding, deleting, or moving work, regardless of role.
 
 4. Click **Invite**. Check that the user appears in the people list with the selected role.
 5. Have the collaborator open MiniMax H3 with their own account, select the project from the space selector, and open **Library** to view its media. Refresh the page if the project has not appeared yet.
