@@ -146,26 +146,3 @@ func KubernetesAPIDestinationsReady(service *corev1.Service, endpoints *corev1.E
 	}
 	return false
 }
-
-// ControlPlaneBootstrapPolicies uses individual API addresses before Linkerd
-// or Olares CRDs exist. RBAC still authorizes each request at the API server.
-func ControlPlaneBootstrapPolicies(namespace string, service *corev1.Service, endpoints *corev1.Endpoints) []netv1.NetworkPolicy {
-	apiEgressPolicy := func(name string, selector map[string]string, rules []netv1.NetworkPolicyEgressRule) netv1.NetworkPolicy {
-		return netv1.NetworkPolicy{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace, Labels: map[string]string{OwnerLabel: Owner}},
-			Spec: netv1.NetworkPolicySpec{PolicyTypes: []netv1.PolicyType{netv1.PolicyTypeEgress}, PodSelector: metav1.LabelSelector{MatchLabels: selector}, Egress: rules}}
-	}
-	rules := KubernetesAPIEgress(service, endpoints)
-	switch namespace {
-	case "kube-system":
-		return []netv1.NetworkPolicy{apiEgressPolicy("controller-api", map[string]string{"app.kubernetes.io/name": "olares-network-policy"}, rules)}
-	case "os-mesh":
-		p := apiEgressPolicy("linkerd-certificate-api", map[string]string{"app.kubernetes.io/name": "app-gateway"}, rules)
-		p.Spec.PodSelector.MatchExpressions = []metav1.LabelSelectorRequirement{{Key: "app.kubernetes.io/component", Operator: metav1.LabelSelectorOpIn, Values: []string{"linkerd-pki-init", "linkerd-webhook-certgen"}}}
-		return []netv1.NetworkPolicy{p}
-	case "os-framework":
-		dns := CoreDNSEgressRule(nil)
-		self := netv1.NetworkPolicyEgressRule{To: []netv1.NetworkPolicyPeer{{PodSelector: &metav1.LabelSelector{MatchLabels: map[string]string{"tier": "app-admission"}}}}, Ports: []netv1.NetworkPolicyPort{TCP(8433)}}
-		return []netv1.NetworkPolicy{apiEgressPolicy("admission-api", map[string]string{"tier": "app-admission"}, append(rules, dns, self))}
-	}
-	return nil
-}

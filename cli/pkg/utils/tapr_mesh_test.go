@@ -1,12 +1,6 @@
 package utils
 
 import (
-	fm "github.com/beclab/Olares/framework/app-service/networkpolicy/frameworkmesh"
-	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/client-go/dynamic"
-	dynamicfake "k8s.io/client-go/dynamic/fake"
-	syaml "sigs.k8s.io/yaml"
-
 	"errors"
 	"io"
 	"os"
@@ -15,15 +9,23 @@ import (
 	"strings"
 	"testing"
 
+	catalog "github.com/beclab/Olares/framework/app-service/networkpolicy"
+	fm "github.com/beclab/Olares/framework/app-service/networkpolicy/frameworkmesh"
 	"helm.sh/helm/v3/pkg/chart"
 	"helm.sh/helm/v3/pkg/chartutil"
 	"helm.sh/helm/v3/pkg/engine"
+	apps "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	netv1 "k8s.io/api/networking/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/apimachinery/pkg/util/yaml"
+	"k8s.io/client-go/dynamic"
+	dynamicfake "k8s.io/client-go/dynamic/fake"
+	"k8s.io/client-go/kubernetes/fake"
 	"k8s.io/utils/ptr"
+	syaml "sigs.k8s.io/yaml"
 )
 
 type policyLookupClient struct{ webhookCAClient }
@@ -225,4 +227,31 @@ func TestReadyTAPRProxyRequiresInjectedNativeSidecar(t *testing.T) {
 	if readyTAPRProxy(pod) {
 		t.Fatal("hostNetwork TAPR must not pass")
 	}
+}
+
+func TestTAPRRolloutRequiresCurrentReceiverWithoutOutboundIsolation(t *testing.T) {
+	ctx := t.Context()
+	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "tapr", Namespace: "os-platform", Labels: map[string]string{"app": "tapr-middleware", "traffic.olares.io/tapr-http-mesh": "required", "linkerd.io/control-plane-ns": "os-mesh"}, Annotations: map[string]string{"config.linkerd.io/default-inbound-policy": "deny"}}, Spec: corev1.PodSpec{InitContainers: []corev1.Container{{Name: "linkerd-init"}, {Name: "linkerd-proxy", RestartPolicy: ptr.To(corev1.ContainerRestartPolicyAlways)}}}, Status: corev1.PodStatus{InitContainerStatuses: []corev1.ContainerStatus{{Name: "linkerd-proxy", Ready: true}}}}
+	deploy := &apps.Deployment{ObjectMeta: metav1.ObjectMeta{Name: "tapr-middleware", Namespace: pod.Namespace, Generation: 1}, Spec: apps.DeploymentSpec{Replicas: ptr.To(int32(1)), Template: corev1.PodTemplateSpec{ObjectMeta: metav1.ObjectMeta{Labels: pod.Labels}}}, Status: apps.DeploymentStatus{ObservedGeneration: 1, ReadyReplicas: 1, UpdatedReplicas: 1, Replicas: 1}}
+	kube := fake.NewSimpleClientset(pod, deploy)
+	check := func(want bool) {
+		t.Helper()
+		got, err := taprMeshRolloutReady(ctx, kube)
+		if err != nil || got != want {
+			t.Fatalf("ready=%t want=%t err=%v", got, want, err)
+		}
+	}
+	check(false)
+	p := catalog.TAPRIngress()
+	p.Name = catalog.Prefix + p.Name
+	policies := kube.NetworkingV1().NetworkPolicies(p.Namespace)
+	if _, err := policies.Create(ctx, p, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	check(true)
+	p.Spec.Ingress[0].From = nil
+	if _, err := policies.Update(ctx, p, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	check(false)
 }

@@ -11,7 +11,6 @@ import (
 	"github.com/go-logr/logr"
 	corev1 "k8s.io/api/core/v1"
 	netv1 "k8s.io/api/networking/v1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
@@ -155,63 +154,44 @@ func testKubernetesAPI() []client.Object {
 	}
 }
 
-func TestControllerKeepsLastAPIGrantWhileEndpointsRecover(t *testing.T) {
+func TestColdStartWithNoAPIEndpointsInstallsOnlyIngress(t *testing.T) {
 	ctx := t.Context()
 	ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "kube-system"}}
 	sources := testKubernetesAPI()
 	ep := sources[1].(*corev1.Endpoints)
-	saved := ep.DeepCopy()
+	saved := ep.Subsets
 	ep.Subsets = nil
 	c := fake.NewClientBuilder().WithScheme(scheme.Scheme).WithObjects(append(sources, ns)...).Build()
-	r := &NetworkPolicyReconciler{Client: c, ReadinessReader: c}
-	check := func(wantErr bool) {
-		t.Helper()
-		err := r.reconcileExplicitNamespaceIngress(ctx, ns)
-		if (err != nil) != wantErr {
-			t.Fatalf("reconcile: %v", err)
-		}
-	}
-	key := client.ObjectKey{Namespace: ns.Name, Name: catalog.Prefix + "controller-api"}
-	check(true)
-	var policy netv1.NetworkPolicy
-	if err := c.Get(ctx, key, &policy); !apierrors.IsNotFound(err) {
-		t.Fatalf("isolated controller before ready API endpoint: %v", err)
-	}
-	setEndpoints := func(subsets []corev1.EndpointSubset) {
-		t.Helper()
-		var e corev1.Endpoints
-		if err := c.Get(ctx, client.ObjectKeyFromObject(saved), &e); err != nil {
+	r := &NetworkPolicyReconciler{Client: c}
+	for _, subsets := range [][]corev1.EndpointSubset{nil, saved, nil} {
+		ep.Subsets = subsets
+		if err := c.Update(ctx, ep); err != nil {
 			t.Fatal(err)
 		}
-		e.Subsets = subsets
-		if err := c.Update(ctx, &e); err != nil {
+		if err := r.reconcileExplicitNamespaceIngress(ctx, ns); err != nil {
 			t.Fatal(err)
 		}
-	}
-	setEndpoints(saved.Subsets)
-	check(false)
-	if err := c.Get(ctx, key, &policy); err != nil {
-		t.Fatal(err)
-	}
-	rv := policy.ResourceVersion
-	setEndpoints(nil)
-	check(true)
-	if err := c.Get(ctx, key, &policy); err != nil || policy.ResourceVersion != rv {
-		t.Fatalf("lost last working policy during discovery outage: %v", err)
-	}
-	saved.Subsets[0].Addresses[0].IP = "192.0.2.2"
-	setEndpoints(saved.Subsets)
-	check(false)
-	if err := c.Get(ctx, key, &policy); err != nil {
-		t.Fatal(err)
-	}
-	seen := map[string]bool{}
-	for _, rule := range policy.Spec.Egress {
-		for _, peer := range rule.To {
-			seen[peer.IPBlock.CIDR] = true
+		var all netv1.NetworkPolicyList
+		if err := c.List(ctx, &all); err != nil {
+			t.Fatal(err)
 		}
-	}
-	if !seen["192.0.2.2/32"] || seen["192.0.2.1/32"] {
-		t.Fatalf("API destinations not rotated: %v", seen)
+		var deny, hook bool
+		for _, p := range all.Items {
+			if len(p.Spec.PolicyTypes) != 1 || p.Spec.PolicyTypes[0] != netv1.PolicyTypeIngress || len(p.Spec.Egress) != 0 {
+				t.Fatal(p.Name)
+			}
+			if p.Name == namespaceDenyIngress {
+				deny = catalog.IsDeny(&p)
+			}
+			if p.Name == "olares-platform-webhook-hami-scheduler" {
+				hook = true
+				if (len(p.Spec.Ingress) > 0) != (len(subsets) > 0) {
+					t.Fatal("webhook source did not follow control plane endpoints")
+				}
+			}
+		}
+		if !deny || !hook {
+			t.Fatal("missing cold start policies")
+		}
 	}
 }

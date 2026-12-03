@@ -6,10 +6,10 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	catalog "github.com/beclab/Olares/framework/app-service/networkpolicy"
-	corev1 "k8s.io/api/core/v1"
 	netv1 "k8s.io/api/networking/v1"
 	equality "k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -141,8 +141,6 @@ func pendingNetworkController(ctx context.Context, kube kubernetes.Interface) (s
 	if err != nil {
 		return "", err
 	}
-	var svc *corev1.Service
-	var endpoints *corev1.Endpoints
 	for _, ns := range namespaces.Items {
 		if ns.DeletionTimestamp != nil {
 			continue
@@ -154,6 +152,12 @@ func pendingNetworkController(ctx context.Context, kube kubernetes.Interface) (s
 		policies := make(map[string]*netv1.NetworkPolicy, len(list.Items))
 		for i := range list.Items {
 			p := &list.Items[i]
+			switch p.Labels[catalog.OwnerLabel] {
+			case catalog.Owner, "app-service", "access-policy":
+				if slices.Contains(p.Spec.PolicyTypes, netv1.PolicyTypeEgress) || len(p.Spec.Egress) > 0 || p.Labels["gateway.olares.io/transport-route"] != "" {
+					return ns.Name + "/" + p.Name + " to retire before ingress-only installation", nil
+				}
+			}
 			if catalog.LegacyIngressName(p.Name) && len(p.Spec.Ingress) > 0 {
 				return ns.Name + "/" + p.Name + " to retire", nil
 			}
@@ -163,29 +167,6 @@ func pendingNetworkController(ctx context.Context, kube kubernetes.Interface) (s
 			return ns.Name + "/olares-namespace-default-deny-ingress", nil
 		}
 		expectedPolicies := append(catalog.Static(ns.Name), catalog.InternalIngress(&ns)...)
-		switch ns.Name {
-		case "kube-system", "os-framework", "os-mesh":
-			if svc == nil {
-				svc, err = kube.CoreV1().Services("default").Get(ctx, "kubernetes", meta.GetOptions{})
-				if err != nil {
-					if apierrors.IsNotFound(err) {
-						return "default/kubernetes Service", nil
-					}
-					return "", err
-				}
-				endpoints, err = kube.CoreV1().Endpoints("default").Get(ctx, "kubernetes", meta.GetOptions{})
-				if err != nil {
-					if apierrors.IsNotFound(err) {
-						return "default/kubernetes Endpoints", nil
-					}
-					return "", err
-				}
-				if !catalog.KubernetesAPIDestinationsReady(svc, endpoints) {
-					return "ready Kubernetes HTTPS endpoints", nil
-				}
-			}
-			expectedPolicies = append(expectedPolicies, catalog.ControlPlaneBootstrapPolicies(ns.Name, svc, endpoints)...)
-		}
 		for _, expected := range expectedPolicies {
 			p := policies[catalog.Prefix+expected.Name]
 			if p == nil {

@@ -466,6 +466,14 @@ func PlatformTrafficNamespaces(service types.NamespacedName) []string {
 }
 
 func BuildPlatformTrafficPolicies(namespace string, services map[types.NamespacedName]*corev1.Service) []netv1.NetworkPolicy {
+	return platformTrafficPolicies(namespace, services, true)
+}
+
+func PlatformIngress(namespace string, services map[types.NamespacedName]*corev1.Service) []netv1.NetworkPolicy {
+	return platformTrafficPolicies(namespace, services, false)
+}
+
+func platformTrafficPolicies(namespace string, services map[types.NamespacedName]*corev1.Service, includeEgress bool) []netv1.NetworkPolicy {
 	var policies []netv1.NetworkPolicy
 	if namespace == lldapServiceKey.Namespace {
 		policies = append(policies, lldapExistingCallersPolicy(services[lldapServiceKey]))
@@ -473,7 +481,7 @@ func BuildPlatformTrafficPolicies(namespace string, services map[types.Namespace
 	if namespace == KvrocksBackendService.Namespace {
 		policies = append(policies, tenantFSNotifyKvrocksIngress(services))
 	}
-	if namespace == appServiceChartRepository.from.namespace {
+	if includeEgress && namespace == appServiceChartRepository.from.namespace {
 		// The Market Helm chart owns ingress so this optional dependency
 		// doesn't isolate Market before its strict rollout.
 		policies = append(policies, appServiceChartRepository.egressPolicy(services[appServiceChartRepository.service]))
@@ -501,6 +509,8 @@ func BuildPlatformTrafficPolicies(namespace string, services map[types.Namespace
 				MatchLabels: maps.Clone(platformMonitoring.selector),
 			}),
 		)
+	}
+	if includeEgress && namespace == platformAuthelia.namespace {
 		// Platform callers use BFL in multiple tenants. Rebuild the source
 		// policies from the Service inventory so stale grants are withdrawn.
 		var spaces []string
@@ -521,7 +531,7 @@ func BuildPlatformTrafficPolicies(namespace string, services map[types.Namespace
 	}
 	for _, flow := range platformTrafficFlows(namespace) {
 		service := services[flow.service]
-		if namespace == flow.from.namespace {
+		if includeEgress && namespace == flow.from.namespace {
 			policies = append(policies, flow.egressPolicy(service))
 		}
 		if namespace == flow.service.Namespace {
@@ -542,10 +552,14 @@ func BuildPlatformTrafficPolicies(namespace string, services map[types.Namespace
 			policies = append(policies, policy)
 		}
 		if flow.name == "desktop-bfl" && namespace == flow.from.namespace {
-			policies = append(policies, unmeshedDesktopBFLPolicies(flow, service)...)
+			out, in := unmeshedDesktopBFLPolicies(flow, service)
+			if includeEgress {
+				policies = append(policies, out)
+			}
+			policies = append(policies, in)
 		}
 	}
-	if tenant, ok := strings.CutPrefix(namespace, "user-system-"); ok && tenant != "" {
+	if tenant, ok := strings.CutPrefix(namespace, "user-system-"); includeEgress && ok && tenant != "" {
 		policies = append(policies, systemServerCitusEgress(namespace))
 	}
 	return policies
@@ -615,7 +629,7 @@ func tenantSystemServerMeshIngress(name string, flow platformServiceFlow, servic
 
 // Desktop still uses the BFL API on installations where BFL has not enrolled
 // in Linkerd. Only allow the verified API target port on those BFL Pods.
-func unmeshedDesktopBFLPolicies(flow platformServiceFlow, service *corev1.Service) []netv1.NetworkPolicy {
+func unmeshedDesktopBFLPolicies(flow platformServiceFlow, service *corev1.Service) (netv1.NetworkPolicy, netv1.NetworkPolicy) {
 	name, namespace := "olares-platform-desktop-bfl-unmeshed", flow.from.namespace
 	source := metav1.LabelSelector{MatchLabels: flow.from.selector}
 	target := metav1.LabelSelector{
@@ -647,7 +661,7 @@ func unmeshedDesktopBFLPolicies(flow platformServiceFlow, service *corev1.Servic
 			From: []netv1.NetworkPolicyPeer{platformPeer(namespace, flow.from.selector)}, Ports: ports,
 		}}
 	}
-	return []netv1.NetworkPolicy{egress, ingress}
+	return egress, ingress
 }
 
 // SystemServerCitusEgressRule permits native PostgreSQL traffic to the coordinator.

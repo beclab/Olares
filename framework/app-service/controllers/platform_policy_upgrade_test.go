@@ -130,8 +130,7 @@ func TestPlatformPolicyInstallManifests(t *testing.T) {
 		"../networkpolicy/policies/linkerd-identity.yaml",
 		"../networkpolicy/policies/linkerd-discovery.yaml",
 		"../networkpolicy/policies/gateway-callers.yaml",
-		"../networkpolicy/policies/gateway-egress.yaml",
-		"../networkpolicy/policies/gateway-jwks.yaml",
+		"../networkpolicy/policies/gateway-jwks-ingress.yaml",
 	}
 	installed := map[client.ObjectKey]netv1.NetworkPolicy{}
 	for _, file := range files {
@@ -155,7 +154,7 @@ func TestPlatformPolicyInstallManifests(t *testing.T) {
 			if _, found := installed[client.ObjectKey{Namespace: namespace, Name: migration.old}]; found {
 				t.Fatalf("install manifest creates retired policy %s/%s", namespace, migration.old)
 			}
-			if migration.component == security.CallerJWTComponentValue || migration.old == "app-gateway-incluster-caller-ingress-np" {
+			if strings.HasSuffix(migration.old, "-egress") || migration.component == security.CallerJWTComponentValue || migration.old == "app-gateway-incluster-caller-ingress-np" {
 				continue
 			}
 			key := client.ObjectKey{Namespace: namespace, Name: migration.replacement}
@@ -169,12 +168,9 @@ func TestPlatformPolicyInstallManifests(t *testing.T) {
 			t.Fatalf("bootstrap and controller mesh policies disagree in %s", desired.Namespace)
 		}
 	}
-	bootstrap := installed[client.ObjectKey{Namespace: "os-gateway", Name: "olares-platform-gateway-bootstrap-egress"}]
-	if !apiequality.Semantic.DeepEqual(bootstrap.Spec, netv1.NetworkPolicySpec{
-		PodSelector: catalog.GatewayCallerIngress().Spec.PodSelector,
-		PolicyTypes: []netv1.PolicyType{netv1.PolicyTypeEgress},
-		Egress:      security.GatewayBootstrapEgressRules(nil, nil),
-	}) {
-		t.Fatalf("Gateway cold-start egress is missing or differs from the route controller: %+v", bootstrap.Spec)
+	for _, p := range installed {
+		if len(p.Spec.PolicyTypes) != 1 || p.Spec.PolicyTypes[0] != netv1.PolicyTypeIngress || len(p.Spec.Egress) != 0 {
+			t.Fatalf("unexpected bootstrap isolation %s/%s", p.Namespace, p.Name)
+		}
 	}
 }

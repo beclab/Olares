@@ -60,17 +60,7 @@ func BuildTrafficGroupDependencyPolicies(namespace string, service *corev1.Servi
 	switch namespace {
 	case metav1.NamespaceSystem:
 		selector = map[string]string{"k8s-app": "kube-dns"}
-		policies = append(policies, netv1.NetworkPolicy{
-			ObjectMeta: npMeta(coreDNSIngressName, namespace),
-			Spec: netv1.NetworkPolicySpec{
-				PodSelector: metav1.LabelSelector{MatchLabels: selector},
-				PolicyTypes: []netv1.PolicyType{netv1.PolicyTypeIngress},
-				Ingress: []netv1.NetworkPolicyIngressRule{{
-					From:  []netv1.NetworkPolicyPeer{catalog.ClusterPodPeer()},
-					Ports: []netv1.NetworkPolicyPort{tcpPort(53), udpPort(53)},
-				}},
-			},
-		})
+		policies = append(policies, coreDNSIngress(namespace))
 	case "os-framework":
 		selector = platformAuthelia.selector
 	}
@@ -99,6 +89,29 @@ func BuildTrafficGroupDependencyPolicies(namespace string, service *corev1.Servi
 			}}))
 	}
 	return append(policies, platformWebhookPolicies(namespace, service, rules)...)
+}
+
+func coreDNSIngress(namespace string) netv1.NetworkPolicy {
+	return netv1.NetworkPolicy{
+		ObjectMeta: npMeta(coreDNSIngressName, namespace),
+		Spec: netv1.NetworkPolicySpec{
+			PodSelector: metav1.LabelSelector{MatchLabels: map[string]string{"k8s-app": "kube-dns"}},
+			PolicyTypes: []netv1.PolicyType{netv1.PolicyTypeIngress},
+			Ingress: []netv1.NetworkPolicyIngressRule{{
+				From:  []netv1.NetworkPolicyPeer{catalog.ClusterPodPeer()},
+				Ports: []netv1.NetworkPolicyPort{tcpPort(53), udpPort(53)},
+			}},
+		},
+	}
+}
+
+// ControlPlaneIngress limits webhook callers to the API server's addresses.
+func ControlPlaneIngress(namespace string, service *corev1.Service, endpoints *corev1.Endpoints) []netv1.NetworkPolicy {
+	policies := platformWebhookPolicies(namespace, service, catalog.KubernetesAPIEgress(service, endpoints))
+	if namespace == metav1.NamespaceSystem {
+		policies = append(policies, coreDNSIngress(namespace))
+	}
+	return policies
 }
 
 func CoreDNSEgressRule(service *corev1.Service) netv1.NetworkPolicyEgressRule {

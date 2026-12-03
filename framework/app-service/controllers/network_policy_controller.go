@@ -6,8 +6,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/beclab/Olares/framework/app-service/pkg/gateway/meshinagent"
-	"github.com/beclab/Olares/framework/app-service/pkg/mesh"
 	"github.com/beclab/Olares/framework/app-service/pkg/security"
 	"github.com/go-logr/logr"
 	corev1 "k8s.io/api/core/v1"
@@ -27,7 +25,6 @@ import (
 
 const networkPolicyControllerName = "network-policy"
 
-var errTrafficGroupPending = errors.New("traffic-group egress isolation is awaiting readiness")
 var errTrafficGroupCutover = errors.New("traffic-group legacy policy cutover")
 
 // NetworkPolicyReconciler owns the namespace baseline and its platform dependencies.
@@ -98,18 +95,7 @@ func (r *NetworkPolicyReconciler) Reconcile(rootCtx context.Context, req ctrl.Re
 			return ctrl.Result{}, err
 		}
 	}
-	converged, err := mesh.ReconcileHTTPMeshNetworkPolicy(ctx, r.Client, reader, &ns)
-	if err != nil || converged {
-		return ctrl.Result{RequeueAfter: 30 * time.Second}, err
-	}
-	if ns.Labels[mesh.HTTPMeshConvergenceLabel] == "required" {
-		return ctrl.Result{RequeueAfter: 30 * time.Second}, nil
-	}
-	scoped, err := mesh.ReconcileAppServiceHTTPIngress(ctx, r.Client, reader, &ns)
-	if err != nil {
-		return ctrl.Result{}, err
-	}
-	if err := r.pruneLegacyIngress(ctx, reader, &ns, scoped); err != nil {
+	if err := r.pruneLegacyIngress(ctx, reader, &ns, false); err != nil {
 		return ctrl.Result{}, err
 	}
 	if err := retirePlatformPolicies(ctx, r.Client, reader, ns.Name); err != nil {
@@ -118,63 +104,8 @@ func (r *NetworkPolicyReconciler) Reconcile(rootCtx context.Context, req ctrl.Re
 	if _, err := r.reconcileTenantAppServiceIngress(ctx, ns.Name); err != nil && !meta.IsNoMatchError(err) {
 		return ctrl.Result{}, err
 	}
-	if err := r.reconcileTrafficGroupNetworkPolicies(ctx, &ns, scoped); err != nil && !errors.Is(err, errTrafficGroupPending) {
-		return ctrl.Result{}, err
-	}
 	// Optional Linkerd APIs can appear after the controller starts.
 	return ctrl.Result{RequeueAfter: 30 * time.Second}, nil
-}
-
-// Reconcile an existing isolation policy even during an outage. For first
-// activation, dependency egress policies themselves isolate selected Pods, so
-// gate those writes as well as the namespace-wide baseline.
-func (r *NetworkPolicyReconciler) reconcileTrafficGroupNetworkPolicies(ctx context.Context, ns *corev1.Namespace, appServiceScoped bool) error {
-	if ns == nil || !ns.DeletionTimestamp.IsZero() {
-		return nil
-	}
-	reader := r.ReadinessReader
-	if reader == nil {
-		reader = r.Client
-	}
-	baseline := security.NPGroupDefaultDeny(ns.Name)
-	var existing netv1.NetworkPolicy
-	err := reader.Get(ctx, client.ObjectKeyFromObject(&baseline), &existing)
-	if err != nil && !apierrors.IsNotFound(err) {
-		return err
-	}
-	if err == nil {
-		if !security.IsTrafficGroupManagedNP(&existing) {
-			return nil
-		}
-		if r.KubeClient != nil && !meshinagent.IsMeshControlPlaneReady(ctx, r.KubeClient) {
-			return r.reconcilePlatformDependencies(ctx, ns.Name, false, true)
-		}
-	} else {
-		if r.KubeClient == nil || !meshinagent.IsMeshControlPlaneReady(ctx, r.KubeClient) {
-			return fmt.Errorf("%w: Linkerd control plane is not ready", errTrafficGroupPending)
-		}
-		if err := mesh.CheckEgressReadiness(ctx, reader, ns); err != nil {
-			return fmt.Errorf("%w: %v", errTrafficGroupPending, err)
-		}
-	}
-	if err := r.reconcilePlatformDependencies(ctx, ns.Name, false, true); err != nil {
-		return err
-	}
-	logger := ctx.Value(loggerKey).(logr.Logger)
-	for _, np := range security.BuildTrafficGroupIsolationBundle(ns.Name) {
-		if np.Name == baseline.Name {
-			continue
-		}
-		policy := np
-		if appServiceScoped {
-			mesh.ExcludeAppServiceHTTPPods(&policy)
-		}
-		if err := r.upsertNetworkPolicy(ctx, &policy); err != nil {
-			logger.Error(err, "upsert traffic-group network policy", "name", policy.Name)
-			return err
-		}
-	}
-	return r.upsertNetworkPolicy(ctx, &baseline)
 }
 
 func (r *NetworkPolicyReconciler) upsertNetworkPolicy(ctx context.Context, desired *netv1.NetworkPolicy) error {

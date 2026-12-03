@@ -73,6 +73,19 @@ func TestNetworkControllerGateRequiresLiveIsolation(t *testing.T) {
 		}
 	}
 	check(true)
+	for _, old := range []netv1.NetworkPolicy{
+		{ObjectMeta: meta.ObjectMeta{Name: "legacy-egress", Namespace: ns.Name, Labels: map[string]string{catalog.OwnerLabel: catalog.Owner}}, Spec: netv1.NetworkPolicySpec{PolicyTypes: []netv1.PolicyType{netv1.PolicyTypeEgress}}},
+		{ObjectMeta: meta.ObjectMeta{Name: "legacy-route", Namespace: ns.Name, Labels: map[string]string{catalog.OwnerLabel: "app-service", "gateway.olares.io/transport-route": "old"}}, Spec: netv1.NetworkPolicySpec{PolicyTypes: []netv1.PolicyType{netv1.PolicyTypeIngress}}},
+	} {
+		if _, err := policies.Create(t.Context(), &old, meta.CreateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		check(false)
+		if err := policies.Delete(t.Context(), old.Name, meta.DeleteOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		check(true)
+	}
 	deny.Spec.Ingress = []netv1.NetworkPolicyIngressRule{{}}
 	if _, err := policies.Update(t.Context(), deny, meta.UpdateOptions{}); err != nil {
 		t.Fatal(err)

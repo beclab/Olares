@@ -3,11 +3,12 @@ package controllers
 import (
 	"context"
 	"fmt"
+	"k8s.io/klog/v2"
+	"slices"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/security"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	"k8s.io/klog/v2"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller"
@@ -74,12 +75,8 @@ func watchTrafficGroupNetworkPolicySources(c controller.Controller, sourceCache 
 	return nil
 }
 
-func (r *NetworkPolicyReconciler) reconcileTrafficGroupDependencies(ctx context.Context, namespace string) error {
-	return r.reconcilePlatformDependencies(ctx, namespace, false, false)
-}
-
-func (r *NetworkPolicyReconciler) reconcilePlatformDependencies(ctx context.Context, namespace string, ingressOnly, meshHTTP bool) error {
-	if security.UsesKubernetesAPIPolicy(namespace) {
+func (r *NetworkPolicyReconciler) reconcilePlatformDependencies(ctx context.Context, namespace string) error {
+	if slices.Contains(security.KubernetesAPIPolicyNamespaces(), namespace) {
 		var service corev1.Service
 		if err := r.Get(ctx, kubernetesAPIKey, &service); err != nil && !apierrors.IsNotFound(err) {
 			return fmt.Errorf("read Kubernetes API Service: %w", err)
@@ -88,10 +85,7 @@ func (r *NetworkPolicyReconciler) reconcilePlatformDependencies(ctx context.Cont
 		if err := r.Get(ctx, kubernetesAPIKey, &endpoints); err != nil && !apierrors.IsNotFound(err) {
 			return fmt.Errorf("read Kubernetes API Endpoints: %w", err)
 		}
-		for _, policy := range security.BuildTrafficGroupDependencyPolicies(namespace, &service, &endpoints) {
-			if ingressOnly && security.NetworkPolicyIsolatesEgress(&policy) {
-				continue
-			}
+		for _, policy := range security.ControlPlaneIngress(namespace, &service, &endpoints) {
 			if err := r.upsertNetworkPolicy(ctx, &policy); err != nil {
 				return fmt.Errorf("reconcile NetworkPolicy %s/%s: %w", namespace, policy.Name, err)
 			}
@@ -105,7 +99,7 @@ func (r *NetworkPolicyReconciler) reconcilePlatformDependencies(ctx context.Cont
 		}
 		services[key] = &service
 	}
-	if namespace == "os-framework" || namespace == security.KvrocksBackendService.Namespace {
+	if namespace == security.KvrocksBackendService.Namespace {
 		var tenantServices corev1.ServiceList
 		if err := r.List(ctx, &tenantServices); err != nil {
 			return fmt.Errorf("list Services for %s tenant dependencies: %w", namespace, err)
@@ -113,13 +107,12 @@ func (r *NetworkPolicyReconciler) reconcilePlatformDependencies(ctx context.Cont
 		for i := range tenantServices.Items {
 			service := &tenantServices.Items[i]
 			key := client.ObjectKeyFromObject(service)
-			if (namespace == "os-framework" && service.Name == "bfl" && security.IsUserSpaceNamespaces(service.Namespace)) ||
-				(namespace == security.KvrocksBackendService.Namespace && security.IsTenantFSNotifyService(key)) {
+			if security.IsTenantFSNotifyService(key) {
 				services[key] = service
 			}
 		}
 	}
-	policies := security.BuildPlatformTrafficPolicies(namespace, services)
+	policies := security.PlatformIngress(namespace, services)
 	if namespace == "os-gateway" {
 		var l4Pods corev1.PodList
 		if err := r.List(ctx, &l4Pods, client.InNamespace("os-network"),
@@ -136,12 +129,7 @@ func (r *NetworkPolicyReconciler) reconcilePlatformDependencies(ctx context.Cont
 		policies = append(policies, security.HeadscaleHostIngress(tailscalePods.Items))
 	}
 	for _, policy := range policies {
-		if meshHTTP {
-			security.RestrictPlatformHTTPIngress(&policy)
-		}
-		if ingressOnly && security.NetworkPolicyIsolatesEgress(&policy) {
-			continue
-		}
+		security.RestrictPlatformHTTPIngress(&policy)
 		if err := r.upsertNetworkPolicy(ctx, &policy); err != nil {
 			return fmt.Errorf("reconcile NetworkPolicy %s/%s: %w", namespace, policy.Name, err)
 		}

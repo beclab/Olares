@@ -6,11 +6,11 @@ import (
 	"slices"
 	"time"
 
+	catalog "github.com/beclab/Olares/framework/app-service/networkpolicy"
 	corev1 "k8s.io/api/core/v1"
-	netv1 "k8s.io/api/networking/v1"
+	equality "k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
@@ -63,22 +63,15 @@ func taprMeshRolloutReady(ctx context.Context, client kubernetes.Interface) (boo
 			return false, nil
 		}
 	}
-	egress, err := client.NetworkingV1().NetworkPolicies("os-framework").Get(ctx, "olares-platform-tapr-http-egress", metav1.GetOptions{})
+	want := catalog.TAPRIngress()
+	policy, err := client.NetworkingV1().NetworkPolicies(want.Namespace).Get(ctx, catalog.Prefix+want.Name, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
-		// On a clean install the controller can still be waiting for evidence
-		// before enabling namespace egress isolation.
-		_, err = client.NetworkingV1().NetworkPolicies("os-framework").Get(ctx, "olares-traffic-group-default-deny", metav1.GetOptions{})
-		if apierrors.IsNotFound(err) {
-			return true, nil
-		}
-		return false, err
+		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	return slices.ContainsFunc(egress.Spec.Egress, func(rule netv1.NetworkPolicyEgressRule) bool {
-		return len(rule.Ports) == 1 && rule.Ports[0].Port != nil && *rule.Ports[0].Port == intstr.FromInt32(4143)
-	}), nil
+	return policy.DeletionTimestamp == nil && policy.Labels[catalog.OwnerLabel] == catalog.Owner && equality.Semantic.DeepEqual(policy.Spec, want.Spec), nil
 }
 
 func readyTAPRProxy(pod corev1.Pod) bool {

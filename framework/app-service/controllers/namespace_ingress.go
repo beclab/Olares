@@ -51,7 +51,7 @@ func (r *NetworkPolicyReconciler) reconcileExplicitNamespaceIngress(ctx context.
 	if err := r.reconcileCatalog(ctx, reader, ns); err != nil {
 		return err
 	}
-	if err := r.reconcilePlatformDependencies(ctx, ns.Name, true, true); err != nil {
+	if err := r.reconcilePlatformDependencies(ctx, ns.Name); err != nil {
 		return err
 	}
 	if ns.Name == "os-framework" {

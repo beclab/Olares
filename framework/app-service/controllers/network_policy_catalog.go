@@ -72,20 +72,6 @@ func (r *NetworkPolicyReconciler) reconcileCatalog(ctx context.Context, reader c
 	policies := catalog.Static(ns.Name)
 	policies = append(policies, catalog.MeshPolicies(ns.Name, objects)...)
 	policies = append(policies, catalog.InternalIngress(ns)...)
-	if ns.Name == "os-framework" || ns.Name == "os-mesh" || ns.Name == "kube-system" {
-		var service core.Service
-		var endpoints core.Endpoints
-		if err := reader.Get(ctx, kubernetesAPIKey, &service); client.IgnoreNotFound(err) != nil {
-			return err
-		}
-		if err := reader.Get(ctx, kubernetesAPIKey, &endpoints); client.IgnoreNotFound(err) != nil {
-			return err
-		}
-		if !catalog.KubernetesAPIDestinationsReady(&service, &endpoints) {
-			return fmt.Errorf("waiting for the Kubernetes HTTPS Service and ready backend addresses")
-		}
-		policies = append(policies, catalog.ControlPlaneBootstrapPolicies(ns.Name, &service, &endpoints)...)
-	}
 	var list netv1.NetworkPolicyList
 	if err := reader.List(ctx, &list, client.InNamespace(ns.Name)); err != nil {
 		return err
@@ -104,12 +90,6 @@ func (r *NetworkPolicyReconciler) reconcileCatalog(ctx context.Context, reader c
 			return err
 		}
 		legacy := strings.TrimPrefix(p.Name, catalog.Prefix)
-		switch legacy {
-		case "linkerd-certificate-api":
-			legacy = "olares-bootstrap-linkerd-certificate-api"
-		case "admission-api":
-			legacy = "olares-bootstrap-app-admission-egress"
-		}
 		if err := r.retireHelmTransport(ctx, reader, live[legacy], p); err != nil {
 			return err
 		}

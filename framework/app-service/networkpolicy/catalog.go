@@ -64,7 +64,7 @@ func loadCatalog() map[string][]netv1.NetworkPolicy {
 
 func Static(namespace string) []netv1.NetworkPolicy {
 	var out []netv1.NetworkPolicy
-	for _, key := range []string{"gateway-callers", "linkerd-identity", "linkerd-discovery", "gateway-egress", "gateway-jwks", "gateway-jwks-ingress", "catalog-probe", "headscale", "middleware-native", "tapr-http"} {
+	for _, key := range []string{"gateway-callers", "linkerd-identity", "linkerd-discovery", "gateway-jwks-ingress", "catalog-probe", "headscale", "middleware-native", "tapr-http"} {
 		for _, p := range catalog[key] {
 			if p.Namespace == namespace {
 				out = append(out, *p.DeepCopy())
@@ -78,6 +78,9 @@ func template(key string) *netv1.NetworkPolicy { return catalog[key][0].DeepCopy
 
 // GatewayCallerIngress returns the transport contract checked during gateway migration.
 func GatewayCallerIngress() *netv1.NetworkPolicy { return template("gateway-callers") }
+
+// TAPRIngress identifies the platform middleware receiver used during installation.
+func TAPRIngress() *netv1.NetworkPolicy { return template("tapr-http") }
 
 // LinkerdControlPlaneIngress returns both grants required before retiring the legacy mesh policy.
 func LinkerdControlPlaneIngress() []*netv1.NetworkPolicy {
@@ -310,9 +313,6 @@ func ClusterPodPeer() netv1.NetworkPolicyPeer {
 func InternalIngress(ns *core.Namespace) []netv1.NetworkPolicy {
 	namespace := ns.Name
 	peers := []netv1.NetworkPolicyPeer{ClusterPodPeer()}
-	if ns.Labels["traffic.olares.io/http-mesh-convergence"] == "required" {
-		return nil
-	}
 	// Only Kubernetes' immutable namespace name establishes the system/space
 	// pair. Application namespaces receive their same-namespace grant until
 	// their explicit route or access grants are installed.
@@ -342,6 +342,14 @@ func InternalIngress(ns *core.Namespace) []netv1.NetworkPolicy {
 	target := meta.LabelSelector{MatchLabels: map[string]string{"linkerd.io/control-plane-ns": "os-mesh"}, MatchExpressions: []meta.LabelSelectorRequirement{
 		skip("tier", "app-admission", "app-service"), skip("app", "systemserver", "infisical", "tapr-middleware", "appstore", "authelia-backend"), skip("app.kubernetes.io/managed-by", "envoy-gateway"),
 	}}
+	// Limit the common listener to meshed peers in the same tenant or namespace.
+	peers = slices.Clone(peers)
+	if tenant == "" {
+		peers = []netv1.NetworkPolicyPeer{{}}
+	}
+	for i := range peers {
+		peers[i].PodSelector = &meta.LabelSelector{MatchLabels: map[string]string{"linkerd.io/control-plane-ns": "os-mesh"}}
+	}
 	result = append(result, build("internal-mesh", target, []netv1.NetworkPolicyPort{TCP(4143)}))
 	return result
 }

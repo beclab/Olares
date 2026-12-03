@@ -2,6 +2,7 @@ package networkpolicy
 
 import (
 	"maps"
+	"reflect"
 	"slices"
 	"testing"
 
@@ -82,8 +83,8 @@ func TestTenantTransportNeverTrustsAPeerOwnerLabel(t *testing.T) {
 			}
 		}
 		ns.Labels["traffic.olares.io/http-mesh-convergence"] = "required"
-		if got := InternalIngress(ns); len(got) != 0 {
-			t.Fatal("overlapping permissions on attested cohort")
+		if got := InternalIngress(ns); !reflect.DeepEqual(got, policies) {
+			t.Fatal("legacy convergence label changed tenant ingress")
 		}
 	}
 	for _, ns := range []string{"app-alice", "os-unregistered"} {
@@ -197,26 +198,12 @@ func TestBootstrapAPIPolicyTracksReadyIPv4AndIPv6Backends(t *testing.T) {
 	ready(false)
 	eps.Subsets[0].Addresses = []core.EndpointAddress{{IP: "192.0.2.5"}, {IP: "fd00::2"}}
 	ready(true)
-	for _, ns := range []string{"kube-system", "os-framework", "os-mesh"} {
-		ps := ControlPlaneBootstrapPolicies(ns, svc, eps)
-		if len(ps) != 1 || len(ps[0].Spec.PodSelector.MatchLabels) != 1 {
-			t.Fatal(ps)
-		}
-		got := map[string]int32{}
-		for _, rule := range ps[0].Spec.Egress {
-			for _, peer := range rule.To {
-				if peer.IPBlock == nil {
-					continue
-				}
-				if len(rule.Ports) != 1 || *rule.Ports[0].Protocol != core.ProtocolTCP || rule.Ports[0].Port == nil {
-					t.Fatal(rule)
-				}
-				got[peer.IPBlock.CIDR] = rule.Ports[0].Port.IntVal
-			}
-		}
-		if !maps.Equal(got, map[string]int32{"10.43.0.1/32": 443, "fd00::1/128": 443, "192.0.2.5/32": 6443, "fd00::2/128": 6443}) {
-			t.Fatalf("%s: unexpected API destinations %v", ns, got)
-		}
+	got := map[string]int32{}
+	for _, rule := range KubernetesAPIEgress(svc, eps) {
+		got[rule.To[0].IPBlock.CIDR] = rule.Ports[0].Port.IntVal
+	}
+	if !maps.Equal(got, map[string]int32{"10.43.0.1/32": 443, "fd00::1/128": 443, "192.0.2.5/32": 6443, "fd00::2/128": 6443}) {
+		t.Fatal(got)
 	}
 	eps.Subsets[0].Addresses = []core.EndpointAddress{{IP: "127.0.0.1"}, {IP: "bad"}}
 	ready(false)
@@ -227,9 +214,7 @@ func TestBootstrapAPIPolicyTracksReadyIPv4AndIPv6Backends(t *testing.T) {
 	if len(KubernetesAPIEgress(svc, eps)) != 0 {
 		t.Fatal("untrusted API Service")
 	}
-	if got := ControlPlaneBootstrapPolicies("user-system-alice", svc, eps); len(got) != 0 {
-		t.Fatal(got)
-	}
+
 }
 
 func TestBootstrapListenersAndTenantSources(t *testing.T) {
