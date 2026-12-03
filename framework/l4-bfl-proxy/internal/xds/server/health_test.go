@@ -145,6 +145,46 @@ func TestEntryReadinessBeforeFirstUserHTTPS(t *testing.T) {
 	}
 }
 
+func TestEntryReadinessAllowsBootstrapWithEntryMTLSOnly(t *testing.T) {
+	h := newHealthTracker()
+	h.expect(&cachev3.Snapshot{VersionMap: map[string]map[string]string{
+		resourcev3.ListenerType: {"http_81": "redirect"},
+		resourcev3.SecretType:   {"l4-app-gateway-client": "cert", "l4-app-gateway-ca": "ca"},
+	}})
+	s := &XdsServer{health: h}
+	callbacks := h.callbacks()
+	if err := callbacks.OnDeltaStreamOpen(t.Context(), 1, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := callbacks.OnStreamDeltaRequest(1, &discoverygrpc.DeltaDiscoveryRequest{
+		TypeUrl: resourcev3.SecretType,
+		InitialResourceVersions: map[string]string{
+			"l4-app-gateway-client": "cert",
+			"l4-app-gateway-ca":     "ca",
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	useAdminHandler(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/config_dump" || r.URL.Query().Get("resource") != "dynamic_listeners" {
+			http.NotFound(w, r)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"configs": []any{}})
+	}))
+	if err := s.ReadyCheck(nil); err != nil {
+		t.Fatalf("first-owner bootstrap with Entry mTLS staged before zone certs: %v", err)
+	}
+
+	h.expect(&cachev3.Snapshot{VersionMap: map[string]map[string]string{
+		resourcev3.ListenerType: {"https_443": "http"},
+		resourcev3.SecretType:   {"l4-app-gateway-client": "cert", "l4-app-gateway-ca": "ca"},
+	}})
+	if err := s.ReadyCheck(nil); err == nil || !strings.Contains(err.Error(), "https_pp_444") {
+		t.Fatalf("partial HTTPS obligation must stay fail-closed: %v", err)
+	}
+}
+
 type adminRoundTripper func(*http.Request) (*http.Response, error)
 
 func (f adminRoundTripper) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
