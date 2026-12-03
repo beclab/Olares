@@ -5,6 +5,7 @@ import (
 
 	aprv1 "bytetrade.io/web3os/tapr/pkg/apis/apr/v1alpha1"
 	"bytetrade.io/web3os/tapr/pkg/postgres"
+	"bytetrade.io/web3os/tapr/pkg/sqlident"
 	"bytetrade.io/web3os/tapr/pkg/workload/citus"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -42,6 +43,9 @@ func (c *controller) createOrUpdatePGRequest(req *aprv1.MiddlewareRequest) error
 			}
 
 			for _, db := range req.Spec.PostgreSQL.Databases {
+				if err := sqlident.CheckIdent(db.Name); err != nil {
+					return err
+				}
 
 				klog.Info("create db for user, ", db.Name, ", ", db.IsDistributed(), ", ", req.Spec.PostgreSQL.User)
 				dbRealName := citus.GetDatabaseName(req.Spec.AppNamespace, db.Name)
@@ -142,6 +146,10 @@ func (c *controller) PGClusterRecreated(cluster *aprv1.PGCluster) {
 
 	for _, r := range reqs.Items {
 		klog.Info("reconcil middleware request, ", r.Namespace, "/", r.Name, ",", r.Spec.Middleware)
+		if err := validateRequest(&r); err != nil {
+			klog.Error("invalid middleware request, ", err, ", ", r.Namespace, "/", r.Name)
+			continue
+		}
 		err := c.createOrUpdatePGRequest(&r)
 		if err != nil {
 			klog.Error("create middleware request by cluster error, ", err, ",", r.Namespace)

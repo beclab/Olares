@@ -5,8 +5,12 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"net"
+	"net/url"
+	"strconv"
 	"strings"
 
+	"bytetrade.io/web3os/tapr/pkg/sqlident"
 	"bytetrade.io/web3os/tapr/pkg/utils"
 
 	"github.com/jmoiron/sqlx"
@@ -93,7 +97,14 @@ func (cb *clientBuilder) Build() (*client, error) {
 }
 
 func DSN(user, password, host string, port int, database string) string {
-	return fmt.Sprintf("postgres://%s:%s@%s:%d/%s?sslmode=disable", user, password, host, port, database)
+	u := url.URL{
+		Scheme:   "postgres",
+		User:     url.UserPassword(user, password),
+		Host:     net.JoinHostPort(host, strconv.Itoa(port)),
+		Path:     "/" + database,
+		RawQuery: "sslmode=disable",
+	}
+	return u.String()
 }
 
 func newClient(dsn string, builder *clientBuilder) (*client, error) {
@@ -138,15 +149,11 @@ func (c *client) CreateDatabaseIfNotExists(ctx context.Context, db, owner string
 		return nil
 	}
 
-	// FIXME: sql inject
-	sql := fmt.Sprintf("create database %s", db)
-	if owner != "" {
-		sql += " owner "
-		sql += owner
+	stmt, err := createDatabaseStmt(db, owner)
+	if err != nil {
+		return err
 	}
-
-	_, err = c.DB.ExecContext(ctx, sql)
-
+	_, err = c.DB.ExecContext(ctx, stmt)
 	return err
 }
 
@@ -186,14 +193,17 @@ func (c *client) CreateCitus(ctx context.Context) error {
 }
 
 func (c *client) CreateExtensions(ctx context.Context, extensions []string) error {
-	errs := make([]error, 0)
+	stmts := make([]string, 0, len(extensions))
 	for _, e := range extensions {
-		extension, ok := extensionMap[e]
-		if !ok {
-			extension = e
-		}
-		_, err := c.DB.ExecContext(ctx, fmt.Sprintf("create extension if not exists %s cascade;", extension))
+		stmt, err := extensionStatement(e)
 		if err != nil {
+			return err
+		}
+		stmts = append(stmts, stmt)
+	}
+	errs := make([]error, 0)
+	for _, stmt := range stmts {
+		if _, err := c.DB.ExecContext(ctx, stmt); err != nil {
 			errs = append(errs, err)
 		}
 	}
@@ -201,6 +211,12 @@ func (c *client) CreateExtensions(ctx context.Context, extensions []string) erro
 }
 
 func (c *client) ExecuteScript(ctx context.Context, databaseName, dbUsername string, scripts []string) error {
+	if err := sqlident.CheckSQLIdent(databaseName); err != nil {
+		return err
+	}
+	if err := sqlident.CheckSQLIdent(dbUsername); err != nil {
+		return err
+	}
 	var sb strings.Builder
 	for _, cmd := range scripts {
 		// replace databasename, dbusername with real database name and username in postgres
@@ -270,10 +286,13 @@ func (c *client) ChangeAdminUser(ctx context.Context, olduser, newuser, newpwd s
 	found := roles.Next()
 	if !found {
 		klog.Info("create a new pg cluster admin user")
-		sql = fmt.Sprintf("create role %s with superuser login password '%s'", newuser, newpwd)
+		sql, err = roleWithPasswordStmt("create", newuser, "with superuser login", newpwd)
 	} else {
 		klog.Info("update pg cluster admin user password")
-		sql = fmt.Sprintf("alter role %s with superuser password '%s'", newuser, newpwd)
+		sql, err = roleWithPasswordStmt("alter", newuser, "with superuser", newpwd)
+	}
+	if err != nil {
+		return err
 	}
 	_, err = c.DB.ExecContext(ctx, sql)
 
@@ -282,7 +301,10 @@ func (c *client) ChangeAdminUser(ctx context.Context, olduser, newuser, newpwd s
 	}
 
 	if olduser != newuser {
-		sql = fmt.Sprintf("alter role %s with nosuperuser", olduser)
+		sql, err = alterRoleStmt(olduser, "with nosuperuser")
+		if err != nil {
+			return err
+		}
 		_, err = c.DB.ExecContext(ctx, sql)
 
 		if err != nil {
@@ -307,9 +329,12 @@ func (c *client) CreateOrUpdateUser(ctx context.Context, user, pwd string) error
 	defer res.Close()
 	exists := res.Next()
 	if exists {
-		sql = fmt.Sprintf("alter role %s with password '%s'", user, pwd)
+		sql, err = roleWithPasswordStmt("alter", user, "with", pwd)
 	} else {
-		sql = fmt.Sprintf("create role %s with login password '%s'", user, pwd)
+		sql, err = roleWithPasswordStmt("create", user, "with login", pwd)
+	}
+	if err != nil {
+		return err
 	}
 
 	_, err = c.DB.ExecContext(ctx, sql)
@@ -319,21 +344,15 @@ func (c *client) CreateOrUpdateUser(ctx context.Context, user, pwd string) error
 		return err
 	}
 
-	sql = fmt.Sprintf("alter role %s connection limit 30", user)
+	sql, err = alterRoleStmt(user, "connection limit 30")
+	if err != nil {
+		return err
+	}
 
 	_, err = c.DB.ExecContext(ctx, sql)
 
 	if err != nil {
 		klog.Error("update user connection limit error, ", err, ", ", user)
-		return err
-	}
-
-	sql = fmt.Sprintf("grant pg_write_server_files, pg_read_server_files to %s", user)
-
-	_, err = c.DB.ExecContext(ctx, sql)
-
-	if err != nil {
-		klog.Error("grant role to user error, ", err, ", ", user)
 		return err
 	}
 
@@ -366,6 +385,11 @@ func (c *client) ListDatabaseByOwner(ctx context.Context, owner string) ([]strin
 }
 
 func (c *client) DropDatabase(ctx context.Context, db string) error {
+	dropStmt, err := dropDatabaseStmt(db)
+	if err != nil {
+		klog.Errorf("skip dropping database %q: %v", db, err)
+		return nil
+	}
 
 	// terminate backend process first
 	sql := "SELECT pid from pg_stat_activity where datname=:db"
@@ -393,20 +417,86 @@ func (c *client) DropDatabase(ctx context.Context, db string) error {
 
 	}
 
-	sql = fmt.Sprintf("drop database if exists %s", db)
-	_, err = c.DB.ExecContext(ctx, sql)
+	_, err = c.DB.ExecContext(ctx, dropStmt)
 
 	return err
 }
 
 func (c *client) DeleteUser(ctx context.Context, user string) error {
-	sql := fmt.Sprintf("drop role if exists %s", user)
+	sql, err := dropRoleStmt(user)
+	if err != nil {
+		klog.Errorf("skip dropping role %q: %v", user, err)
+		return nil
+	}
 
-	_, err := c.DB.QueryContext(ctx, sql)
+	_, err = c.DB.QueryContext(ctx, sql)
 
 	if err != nil {
 		return err
 	}
 
 	return nil
+}
+
+func createDatabaseStmt(db, owner string) (string, error) {
+	dbIdent, err := sqlident.QuotePostgresIdent(db)
+	if err != nil {
+		return "", err
+	}
+	stmt := "create database " + dbIdent
+	if owner != "" {
+		ownerIdent, err := sqlident.QuotePostgresIdent(owner)
+		if err != nil {
+			return "", err
+		}
+		stmt += " owner " + ownerIdent
+	}
+	return stmt, nil
+}
+
+func roleWithPasswordStmt(verb, user, options, pwd string) (string, error) {
+	ident, err := sqlident.QuotePostgresIdent(user)
+	if err != nil {
+		return "", err
+	}
+	lit, err := sqlident.QuotePostgresLiteral(pwd)
+	if err != nil {
+		return "", err
+	}
+	return verb + " role " + ident + " " + options + " password " + strings.TrimPrefix(lit, " "), nil
+}
+
+func alterRoleStmt(user, clause string) (string, error) {
+	ident, err := sqlident.QuotePostgresIdent(user)
+	if err != nil {
+		return "", err
+	}
+	return "alter role " + ident + " " + clause, nil
+}
+
+func dropDatabaseStmt(db string) (string, error) {
+	ident, err := sqlident.QuotePostgresIdentForDrop(db)
+	if err != nil {
+		return "", err
+	}
+	return "drop database if exists " + ident, nil
+}
+
+func dropRoleStmt(user string) (string, error) {
+	ident, err := sqlident.QuotePostgresIdentForDrop(user)
+	if err != nil {
+		return "", err
+	}
+	return "drop role if exists " + ident, nil
+}
+
+func extensionStatement(name string) (string, error) {
+	if mapped, ok := extensionMap[name]; ok {
+		name = mapped
+	}
+	ident, err := sqlident.QuotePostgresExtension(name)
+	if err != nil {
+		return "", fmt.Errorf("postgres extension %q: %w", name, err)
+	}
+	return "create extension if not exists " + ident + " cascade", nil
 }

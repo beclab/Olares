@@ -3,6 +3,7 @@ package elasticsearch
 import (
 	"context"
 	"fmt"
+	"regexp"
 
 	"bytetrade.io/web3os/tapr/pkg/constants"
 	kbappsv1 "github.com/apecloud/kubeblocks/apis/apps/v1"
@@ -36,4 +37,16 @@ func FindElasticsearchAdminUser(ctx context.Context, k8sClient *kubernetes.Clien
 
 func GetIndexName(appNamespace, name string) string {
 	return fmt.Sprintf("%s-%s", appNamespace, name)
+}
+
+// indexNamePattern keeps the chart index name to characters that are neither
+// index separators nor wildcards nor URL-encodable. The client puts the name
+// into the request path unescaped, so "a,b" or "a%2Cb" would hit two indexes.
+var indexNamePattern = regexp.MustCompile(`^[a-z0-9_.-]{1,200}$`)
+
+func CheckIndexName(name string) error {
+	if !indexNamePattern.MatchString(name) {
+		return fmt.Errorf("index name must match %s", indexNamePattern.String())
+	}
+	return nil
 }

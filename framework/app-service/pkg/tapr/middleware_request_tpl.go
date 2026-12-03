@@ -2,68 +2,71 @@ package tapr
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
+	"strings"
 	"text/template"
+	"unicode/utf8"
 )
 
 const postgresRequest = `apiVersion: apr.bytetrade.io/v1alpha1
 kind: MiddlewareRequest
 metadata:
-  name: {{ .AppName }}-postgres
-  namespace: {{ .Namespace }}
+  name: {{ yamlQuote (print .AppName "-postgres") }}
+  namespace: {{ yamlQuote .Namespace }}
 spec:
-  app: {{ .AppName }}
-  appNamespace: {{ .AppNamespace }}
+  app: {{ yamlQuote .AppName }}
+  appNamespace: {{ yamlQuote .AppNamespace }}
   middleware: postgres
   postgreSQL:
     databases:
     {{- range $k, $v := .Middleware.Databases }}
     - distributed: {{ $v.Distributed }}
-      name: {{ $v.Name }}
+      name: {{ yamlQuote $v.Name }}
       {{- if gt (len $v.Extensions) 0 }}
       extensions:
       {{- range $i, $ext := $v.Extensions }}
-      - {{ $ext }}
+      - {{ yamlQuote $ext }}
       {{- end }}
       {{- end }}
       {{- if gt (len $v.Scripts) 0 }}
       scripts:
       {{- range $i, $s := $v.Scripts }}
-      - '{{ $s }}'
+      - {{ yamlQuote $s }}
       {{- end }}
       {{- end }}
       
     {{- end }}
     password:
      {{- if not (eq .Middleware.Password "") }}
-      value: {{ .Middleware.Password }}
+      value: {{ yamlQuote .Middleware.Password }}
      {{- else }}
       valueFrom:
         secretKeyRef:
-          name: {{ .AppName }}-{{ .Namespace }}-postgres-password
+          name: {{ yamlQuote (print .AppName "-" .Namespace "-postgres-password") }}
           key: "password"
 	 {{- end }}
-    user: {{ .Middleware.Username }}
+    user: {{ yamlQuote .Middleware.Username }}
 `
 
 const redisRequest = `apiVersion: apr.bytetrade.io/v1alpha1
 kind: MiddlewareRequest
 metadata:
-  name: {{ .AppName }}-redis
-  namespace: {{ .Namespace }}
+  name: {{ yamlQuote (print .AppName "-redis") }}
+  namespace: {{ yamlQuote .Namespace }}
 spec:
-  app: {{ .AppName }}
-  appNamespace: {{ .AppNamespace }}
+  app: {{ yamlQuote .AppName }}
+  appNamespace: {{ yamlQuote .AppNamespace }}
   middleware: redis
   redis:
-    namespace: {{ .Middleware.Namespace }}
+    namespace: {{ yamlQuote .Middleware.Namespace }}
     password:
      {{- if not (eq .Middleware.Password "") }}
-      value: {{ .Middleware.Password }}
+      value: {{ yamlQuote .Middleware.Password }}
      {{- else }}
       valueFrom:
         secretKeyRef:
-          name: {{ .AppName }}-{{ .Namespace }}-redis-password
+          name: {{ yamlQuote (print .AppName "-" .Namespace "-redis-password") }}
           key: "password"
 	 {{- end }}
 `
@@ -71,120 +74,120 @@ spec:
 const mongodbRequest = `apiVersion: apr.bytetrade.io/v1alpha1
 kind: MiddlewareRequest
 metadata:
-  name: {{ .AppName }}-mongodb
-  namespace: {{ .Namespace }}
+  name: {{ yamlQuote (print .AppName "-mongodb") }}
+  namespace: {{ yamlQuote .Namespace }}
 spec:
-  app: {{ .AppName }}
-  appNamespace: {{ .AppNamespace }}
+  app: {{ yamlQuote .AppName }}
+  appNamespace: {{ yamlQuote .AppNamespace }}
   middleware: mongodb
   mongodb:
     databases:
     {{- range $k, $v := .Middleware.Databases }}
-    - name: {{ $v.Name }}
+    - name: {{ yamlQuote $v.Name }}
 	{{- if gt (len $v.Scripts) 0 }}
       scripts:
       {{- range $i, $s := $v.Scripts }}
-      - '{{ $s }}'
+      - {{ yamlQuote $s }}
       {{- end }}
     {{- end }}
     {{- end }}
     password:
      {{- if not (eq .Middleware.Password "") }}
-      value: {{ .Middleware.Password }}
+      value: {{ yamlQuote .Middleware.Password }}
      {{- else }}
       valueFrom:
         secretKeyRef:
-          name: {{ .AppName }}-{{ .Namespace }}-mongodb-password
+          name: {{ yamlQuote (print .AppName "-" .Namespace "-mongodb-password") }}
           key: "password"
 	 {{- end }}
-    user: {{ .Middleware.Username }}
+    user: {{ yamlQuote .Middleware.Username }}
 `
 
 const mariadbRequest = `apiVersion: apr.bytetrade.io/v1alpha1
 kind: MiddlewareRequest
 metadata:
-  name: {{ .AppName }}-mariadb
-  namespace: {{ .Namespace }}
+  name: {{ yamlQuote (print .AppName "-mariadb") }}
+  namespace: {{ yamlQuote .Namespace }}
 spec:
-  app: {{ .AppName }}
-  appNamespace: {{ .AppNamespace }}
+  app: {{ yamlQuote .AppName }}
+  appNamespace: {{ yamlQuote .AppNamespace }}
   middleware: mariadb
   mariadb:
     databases:
     {{- range $k, $v := .Middleware.Databases }}
-    - name: {{ $v.Name }}
+    - name: {{ yamlQuote $v.Name }}
     {{- end }}
     password:
      {{- if not (eq .Middleware.Password "") }}
-      value: {{ .Middleware.Password }}
+      value: {{ yamlQuote .Middleware.Password }}
      {{- else }}
       valueFrom:
         secretKeyRef:
-          name: {{ .AppName }}-{{ .Namespace }}-mariadb-password
+          name: {{ yamlQuote (print .AppName "-" .Namespace "-mariadb-password") }}
           key: "password"
      {{- end }}
-    user: {{ .Middleware.Username }}
+    user: {{ yamlQuote .Middleware.Username }}
 `
 
 const mysqlRequest = `apiVersion: apr.bytetrade.io/v1alpha1
 kind: MiddlewareRequest
 metadata:
-  name: {{ .AppName }}-mysql
-  namespace: {{ .Namespace }}
+  name: {{ yamlQuote (print .AppName "-mysql") }}
+  namespace: {{ yamlQuote .Namespace }}
 spec:
-  app: {{ .AppName }}
-  appNamespace: {{ .AppNamespace }}
+  app: {{ yamlQuote .AppName }}
+  appNamespace: {{ yamlQuote .AppNamespace }}
   middleware: mysql
   mysql:
     databases:
     {{- range $k, $v := .Middleware.Databases }}
-    - name: {{ $v.Name }}
+    - name: {{ yamlQuote $v.Name }}
     {{- end }}
     password:
      {{- if not (eq .Middleware.Password "") }}
-      value: {{ .Middleware.Password }}
+      value: {{ yamlQuote .Middleware.Password }}
      {{- else }}
       valueFrom:
         secretKeyRef:
-          name: {{ .AppName }}-{{ .Namespace }}-mysql-password
+          name: {{ yamlQuote (print .AppName "-" .Namespace "-mysql-password") }}
           key: "password"
      {{- end }}
-    user: {{ .Middleware.Username }}
+    user: {{ yamlQuote .Middleware.Username }}
 `
 
 const natsRequest = `apiVersion: apr.bytetrade.io/v1alpha1
 kind: MiddlewareRequest
 metadata:
-  name: {{ .AppName }}-nats
-  namespace: {{ .Namespace }}
+  name: {{ yamlQuote (print .AppName "-nats") }}
+  namespace: {{ yamlQuote .Namespace }}
 spec:
-  app: {{ .AppName }}
-  appNamespace: {{ .AppNamespace }}
+  app: {{ yamlQuote .AppName }}
+  appNamespace: {{ yamlQuote .AppNamespace }}
   middleware: nats
   nats:
-    user: {{ .Middleware.Username }}
+    user: {{ yamlQuote .Middleware.Username }}
     password:
      {{- if not (eq .Middleware.Password "") }}
-      value: {{ .Middleware.Password }}
+      value: {{ yamlQuote .Middleware.Password }}
      {{- else }}
       valueFrom:
         secretKeyRef:
-          name: {{ .AppName }}-{{ .Namespace }}-nats-password
+          name: {{ yamlQuote (print .AppName "-" .Namespace "-nats-password") }}
           key: "password"
      {{- end }}
     {{- if gt (len .Middleware.Subjects) 0 }}
     subjects: 
       {{- range $k, $v := .Middleware.Subjects }}
-      - name: {{ $v.Name }}
+      - name: {{ yamlQuote $v.Name }}
         permission:
-          pub: {{ $v.Permission.Pub }}
-          sub: {{ $v.Permission.Sub }}
+          pub: {{ yamlQuote $v.Permission.Pub }}
+          sub: {{ yamlQuote $v.Permission.Sub }}
         {{- if gt (len $v.Export) 0 }}
         export:
           {{- range $ek, $ev := $v.Export }}
-        - appName: {{ $ev.AppName }}
-          pub: {{ $ev.Pub }}
-          sub: {{ $ev.Sub }}
+        - appName: {{ yamlQuote $ev.AppName }}
+          pub: {{ yamlQuote $ev.Pub }}
+          sub: {{ yamlQuote $ev.Sub }}
           {{- end }}
         {{- end }}
       {{- end }}
@@ -192,13 +195,13 @@ spec:
     {{- if gt (len .Middleware.Refs) 0 }}
     refs: 
       {{- range $k, $v := .Middleware.Refs }}
-      - appName: {{ $v.AppName }}
-        appNamespace: {{ $v.AppNamespace }}
+      - appName: {{ yamlQuote $v.AppName }}
+        appNamespace: {{ yamlQuote $v.AppNamespace }}
         subjects:
           {{- range $sk, $sv := $v.Subjects }}
-          - name: {{ $sv.Name }}
-            pub: {{ $sv.Pub }}
-            sub: {{ $sv.Sub }}
+          - name: {{ yamlQuote $sv.Name }}
+            pub: {{ yamlQuote $sv.Pub }}
+            sub: {{ yamlQuote $sv.Sub }}
           {{- end }}
       {{- end }}
     {{- else }}
@@ -209,107 +212,107 @@ spec:
 const minioRequest = `apiVersion: apr.bytetrade.io/v1alpha1
 kind: MiddlewareRequest
 metadata:
-  name: {{ .AppName }}-minio
-  namespace: {{ .Namespace }}
+  name: {{ yamlQuote (print .AppName "-minio") }}
+  namespace: {{ yamlQuote .Namespace }}
 spec:
-  app: {{ .AppName }}
-  appNamespace: {{ .AppNamespace }}
+  app: {{ yamlQuote .AppName }}
+  appNamespace: {{ yamlQuote .AppNamespace }}
   middleware: minio
   minio:
     allowNamespaceBuckets: {{ .Middleware.AllowNamespaceBuckets }}
     buckets:
     {{- range $k, $v := .Middleware.Buckets }}
-    - name: {{ $v.Name }}
+    - name: {{ yamlQuote $v.Name }}
     {{- end }}
     password:
      {{- if not (eq .Middleware.Password "") }}
-      value: {{ .Middleware.Password }}
+      value: {{ yamlQuote .Middleware.Password }}
      {{- else }}
       valueFrom:
         secretKeyRef:
-          name: {{ .AppName }}-{{ .Namespace }}-minio-password
+          name: {{ yamlQuote (print .AppName "-" .Namespace "-minio-password") }}
           key: "password"
 	 {{- end }}
-    user: {{ .Middleware.Username }}
+    user: {{ yamlQuote .Middleware.Username }}
 `
 
 const rabbitmqRequest = `apiVersion: apr.bytetrade.io/v1alpha1
 kind: MiddlewareRequest
 metadata:
-  name: {{ .AppName }}-rabbitmq
-  namespace: {{ .Namespace }}
+  name: {{ yamlQuote (print .AppName "-rabbitmq") }}
+  namespace: {{ yamlQuote .Namespace }}
 spec:
-  app: {{ .AppName }}
-  appNamespace: {{ .AppNamespace }}
+  app: {{ yamlQuote .AppName }}
+  appNamespace: {{ yamlQuote .AppNamespace }}
   middleware: rabbitmq
   rabbitmq:
     vhosts:
     {{- range $k, $v := .Middleware.VHosts }}
-    - name: {{ $v.Name }}
+    - name: {{ yamlQuote $v.Name }}
     {{- end }}
     password:
      {{- if not (eq .Middleware.Password "") }}
-      value: {{ .Middleware.Password }}
+      value: {{ yamlQuote .Middleware.Password }}
      {{- else }}
       valueFrom:
         secretKeyRef:
-          name: {{ .AppName }}-{{ .Namespace }}-rabbitmq-password
+          name: {{ yamlQuote (print .AppName "-" .Namespace "-rabbitmq-password") }}
           key: "password"
      {{- end }}
-    user: {{ .Middleware.Username }}
+    user: {{ yamlQuote .Middleware.Username }}
 `
 
 const elasticsearchRequest = `apiVersion: apr.bytetrade.io/v1alpha1
 kind: MiddlewareRequest
 metadata:
-  name: {{ .AppName }}-elasticsearch
-  namespace: {{ .Namespace }}
+  name: {{ yamlQuote (print .AppName "-elasticsearch") }}
+  namespace: {{ yamlQuote .Namespace }}
 spec:
-  app: {{ .AppName }}
-  appNamespace: {{ .AppNamespace }}
+  app: {{ yamlQuote .AppName }}
+  appNamespace: {{ yamlQuote .AppNamespace }}
   middleware: elasticsearch
   elasticsearch:
     allowNamespaceIndexes: {{ .Middleware.AllowNamespaceIndexes }}
     indexes:
     {{- range $k, $v := .Middleware.Indexes }}
-    - name: {{ $v.Name }}
+    - name: {{ yamlQuote $v.Name }}
     {{- end }}
     password:
      {{- if not (eq .Middleware.Password "") }}
-      value: {{ .Middleware.Password }}
+      value: {{ yamlQuote .Middleware.Password }}
      {{- else }}
       valueFrom:
         secretKeyRef:
-          name: {{ .AppName }}-{{ .Namespace }}-elasticsearch-password
+          name: {{ yamlQuote (print .AppName "-" .Namespace "-elasticsearch-password") }}
           key: "password"
      {{- end }}
-    user: {{ .Middleware.Username }}
+    user: {{ yamlQuote .Middleware.Username }}
 `
 
 const clickHouseRequest = `apiVersion: apr.bytetrade.io/v1alpha1
 kind: MiddlewareRequest
 metadata:
-  name: {{ .AppName }}-clickhouse
-  namespace: {{ .Namespace }}
+  name: {{ yamlQuote (print .AppName "-clickhouse") }}
+  namespace: {{ yamlQuote .Namespace }}
 spec:
-  app: {{ .AppName }}
-  appNamespace: {{ .AppNamespace }}
+  app: {{ yamlQuote .AppName }}
+  appNamespace: {{ yamlQuote .AppNamespace }}
   middleware: clickhouse
   clickhouse:
     databases:
     {{- range $k, $v := .Middleware.Databases }}
-    - name: {{ $v.Name }}
+    - name: {{ yamlQuote $v.Name }}
     {{- end }}
     password:
      {{- if not (eq .Middleware.Password "") }}
-      value: {{ .Middleware.Password }}
+      value: {{ yamlQuote .Middleware.Password }}
      {{- else }}
       valueFrom:
         secretKeyRef:
-          name: {{ .AppName }}-{{ .Namespace }}-clickhouse-password
+          name: {{ yamlQuote (print .AppName "-" .Namespace "-clickhouse-password") }}
           key: "password"
      {{- end }}
-    user: {{ .Middleware.Username }}
+    user: {{ yamlQuote .Middleware.Username }}
 `
 
 type RequestParams struct {
@@ -350,8 +353,34 @@ func GenMiddleRequest(p RequestParams) ([]byte, error) {
 	}
 }
 
+// yamlQuote renders s as a JSON string, which is also a valid YAML
+// double-quoted scalar. JSON leaves DEL, C1 controls, BOM and U+FFFE/U+FFFF
+// unescaped, but YAML parsers reject or fold them, so they are escaped too.
+func yamlQuote(s string) (string, error) {
+	if !utf8.ValidString(s) {
+		return "", fmt.Errorf("value is not valid UTF-8")
+	}
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(s); err != nil {
+		return "", err
+	}
+	var b strings.Builder
+	for _, r := range strings.TrimSuffix(buf.String(), "\n") {
+		if r == 0x7f || (r >= 0x80 && r <= 0x9f) || r == 0xfeff || r == 0xfffe || r == 0xffff {
+			fmt.Fprintf(&b, `\u%04x`, r)
+		} else {
+			b.WriteRune(r)
+		}
+	}
+	return b.String(), nil
+}
+
 func renderTemplate(tplStr string, data interface{}) ([]byte, error) {
-	tpl, err := template.New("tpl").Parse(tplStr)
+	tpl, err := template.New("tpl").Funcs(template.FuncMap{
+		"yamlQuote": yamlQuote,
+	}).Parse(tplStr)
 	if err != nil {
 		return []byte{}, err
 	}
