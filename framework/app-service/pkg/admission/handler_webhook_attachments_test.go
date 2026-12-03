@@ -227,10 +227,14 @@ func TestInjectAttachmentsUsesDeviceClassSupplementalGroups(t *testing.T) {
 
 func TestInjectBluetoothHidesHostBusFromApplication(t *testing.T) {
 	t.Setenv("BLUEZ_DBUS_PROXY_IMAGE", "example/bluez-proxy:test")
+	t.Setenv("BLUETOOTH_AUDIO_PROXY_IMAGE", "example/audio-proxy:test")
 	handler := attachmentWebhookHandler(t)
 	tpl := &corev1.PodTemplateSpec{Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "app"}, {Name: "other"}}}}
 	cfg := &appcfg.ApplicationConfig{WorkloadOptions: appcfg.WorkloadOptions{
-		"server": {Allow: []appcfg.WorkloadCapability{{Type: "device.bluetooth", Containers: []string{"app"}}}},
+		"server": {Allow: []appcfg.WorkloadCapability{
+			{Type: "device.bluetooth", Containers: []string{"app"}},
+			{Type: "device.audio", Containers: []string{"app"}},
+		}},
 	}}
 	application := &appv1alpha1.Application{Spec: appv1alpha1.ApplicationSpec{Attachments: []appv1alpha1.Attachment{{
 		Workload: "server", Type: "device.bluetooth", Ref: "devices.bytetrade.io/bluetooth-p-1", Node: "node-a",
@@ -242,14 +246,14 @@ func TestInjectBluetoothHidesHostBusFromApplication(t *testing.T) {
 	if got := tpl.Spec.NodeSelector[corev1.LabelHostname]; got != "node-a" {
 		t.Fatalf("hostname selector=%q, want node-a", got)
 	}
-	if len(tpl.Spec.Containers) != 3 || tpl.Spec.Containers[2].Name != bluezProxyContainerName {
+	if len(tpl.Spec.Containers) != 4 || tpl.Spec.Containers[2].Name != bluezProxyContainerName || tpl.Spec.Containers[3].Name != audioProxyContainerName {
 		t.Fatalf("bluez proxy not injected: %#v", tpl.Spec.Containers)
 	}
-	if len(tpl.Spec.InitContainers) != 0 {
-		t.Fatalf("bluetooth injection added unexpected init containers: %#v", tpl.Spec.InitContainers)
+	if len(tpl.Spec.InitContainers) != 1 || tpl.Spec.InitContainers[0].Name != audioProxyPrepareContainerName {
+		t.Fatalf("Bluetooth audio preparation contract=%#v", tpl.Spec.InitContainers)
 	}
-	if len(tpl.Spec.Containers[0].VolumeMounts) != 1 || tpl.Spec.Containers[0].VolumeMounts[0].Name != bluezVolumeName {
-		t.Fatal("target container did not receive filtered socket")
+	if len(tpl.Spec.Containers[0].VolumeMounts) != 2 || tpl.Spec.Containers[0].VolumeMounts[0].Name != bluezVolumeName || tpl.Spec.Containers[0].VolumeMounts[1].Name != audioVolumeName {
+		t.Fatal("target container did not receive filtered Bluetooth sockets")
 	}
 	if len(tpl.Spec.Containers[1].VolumeMounts) != 0 {
 		t.Fatal("bluetooth socket leaked to non-target container")
@@ -283,6 +287,20 @@ func TestInjectBluetoothHidesHostBusFromApplication(t *testing.T) {
 	if proxy.StartupProbe == nil || proxy.ReadinessProbe == nil {
 		t.Fatal("bluez proxy must have startup and readiness probes")
 	}
+	audioProxy := tpl.Spec.Containers[3]
+	if audioProxy.SecurityContext == nil || audioProxy.SecurityContext.RunAsNonRoot == nil || !*audioProxy.SecurityContext.RunAsNonRoot {
+		t.Fatalf("audio proxy must be non-root: %#v", audioProxy.SecurityContext)
+	}
+	if audioProxy.StartupProbe == nil || audioProxy.ReadinessProbe == nil || len(audioProxy.VolumeMounts) != 4 {
+		t.Fatalf("audio proxy runtime contract=%#v", audioProxy)
+	}
+	appEnv := map[string]string{}
+	for _, env := range tpl.Spec.Containers[0].Env {
+		appEnv[env.Name] = env.Value
+	}
+	if appEnv["PULSE_SERVER"] != "unix:/run/olares-audio/pulse/native" {
+		t.Fatalf("PULSE_SERVER=%q", appEnv["PULSE_SERVER"])
+	}
 	if len(proxy.VolumeMounts) != 3 || proxy.VolumeMounts[0].Name != attachmentVolumePrefix+"bluez-host" {
 		t.Fatal("raw system bus must only be mounted into the bluez proxy")
 	}
@@ -302,7 +320,7 @@ func TestInjectBluetoothHidesHostBusFromApplication(t *testing.T) {
 	if err := handler.injectAttachments(context.Background(), tpl, "server", cfg, application); err != nil {
 		t.Fatal(err)
 	}
-	if len(tpl.Spec.Containers) != 3 || len(tpl.Spec.Volumes) != 3 || len(tpl.Spec.Containers[0].VolumeMounts) != 1 {
+	if len(tpl.Spec.Containers) != 4 || len(tpl.Spec.InitContainers) != 1 || len(tpl.Spec.Volumes) != 6 || len(tpl.Spec.Containers[0].VolumeMounts) != 2 {
 		t.Fatalf("repeated Bluetooth injection was not idempotent: %#v", tpl.Spec)
 	}
 }
