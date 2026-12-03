@@ -64,7 +64,7 @@ Keep Crossplay off for direct Steam connections. To invite Xbox or Microsoft Sto
 
 Players connect through the PlayFab relay. They can join without an Olares account or LarePass VPN. You can leave **SERVER_PUBLIC** set to `false` and leave your router’s port forwarding unchanged.
 
-Crossplay uses the Olares device’s internet connection for game traffic, even when players are on the same LAN. In this setup, that traffic goes through PlayFab and does not count toward the [Olares Space reverse-proxy traffic quota](../manual/space/manage-olares.md).
+When players use a join code, the server connects to the PlayFab relay over the internet. This uses the host’s internet bandwidth even when everyone is on the same LAN. The [Olares Space traffic quota](../manual/space/manage-olares.md) applies only to traffic through its reverse proxy, so joining this way does not use that quota.
 
 ## Manage the world
 
