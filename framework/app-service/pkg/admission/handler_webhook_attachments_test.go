@@ -316,12 +316,38 @@ func TestInjectBluetoothHidesHostBusFromApplication(t *testing.T) {
 	if got := tokenVolume.Projected.Sources[0].ServiceAccountToken.Audience; got != "olares-bluetooth-gateway" {
 		t.Fatalf("gateway token audience=%q", got)
 	}
+	if tokenVolume.Projected.DefaultMode == nil || *tokenVolume.Projected.DefaultMode != 0444 {
+		t.Fatalf("gateway token mode=%v, want 0444 for the non-root audio proxy", tokenVolume.Projected.DefaultMode)
+	}
 	cleanupManagedAttachments(tpl, true)
 	if err := handler.injectAttachments(context.Background(), tpl, "server", cfg, application); err != nil {
 		t.Fatal(err)
 	}
 	if len(tpl.Spec.Containers) != 4 || len(tpl.Spec.InitContainers) != 1 || len(tpl.Spec.Volumes) != 6 || len(tpl.Spec.Containers[0].VolumeMounts) != 2 {
 		t.Fatalf("repeated Bluetooth injection was not idempotent: %#v", tpl.Spec)
+	}
+}
+
+func TestInjectBluetoothWithoutAudioPermissionOmitsAudioProxy(t *testing.T) {
+	t.Setenv("BLUEZ_DBUS_PROXY_IMAGE", "example/bluez-proxy:test")
+	handler := attachmentWebhookHandler(t)
+	tpl := &corev1.PodTemplateSpec{Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "app"}}}}
+	cfg := &appcfg.ApplicationConfig{WorkloadOptions: appcfg.WorkloadOptions{
+		"server": {Allow: []appcfg.WorkloadCapability{{Type: "device.bluetooth", Containers: []string{"app"}}}},
+	}}
+	application := &appv1alpha1.Application{Spec: appv1alpha1.ApplicationSpec{Attachments: []appv1alpha1.Attachment{{
+		Workload: "server", Type: "device.bluetooth", Ref: "devices.bytetrade.io/bluetooth-p-1", Node: "node-a",
+	}}}}
+	if err := handler.injectAttachments(context.Background(), tpl, "server", cfg, application); err != nil {
+		t.Fatal(err)
+	}
+	if len(tpl.Spec.InitContainers) != 0 || len(tpl.Spec.Containers) != 2 || len(tpl.Spec.Volumes) != 3 {
+		t.Fatalf("audio runtime leaked into adapter-only grant: %#v", tpl.Spec)
+	}
+	for _, env := range tpl.Spec.Containers[0].Env {
+		if env.Name == "PULSE_SERVER" {
+			t.Fatal("PULSE_SERVER was injected without audio permission")
+		}
 	}
 }
 

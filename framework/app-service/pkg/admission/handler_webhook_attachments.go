@@ -529,7 +529,7 @@ func injectBluetooth(tpl *corev1.PodTemplateSpec, targets, resources, adapters, 
 	}
 	socketType := corev1.HostPathSocket
 	tokenExpirationSeconds := int64(600)
-	tokenDefaultMode := int32(0400)
+	tokenDefaultMode := int32(0444)
 	tpl.Spec.Volumes = append(tpl.Spec.Volumes,
 		corev1.Volume{Name: bluezVolumeName, VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}},
 		corev1.Volume{Name: attachmentVolumePrefix + "bluez-host", VolumeSource: corev1.VolumeSource{HostPath: &corev1.HostPathVolumeSource{Path: "/run/dbus/system_bus_socket", Type: &socketType}}},
@@ -540,22 +540,6 @@ func injectBluetooth(tpl *corev1.PodTemplateSpec, targets, resources, adapters, 
 			}}},
 		}}},
 	)
-	tpl.Spec.InitContainers = append(tpl.Spec.InitContainers, corev1.Container{
-		Name:    audioProxyPrepareContainerName,
-		Image:   image,
-		Command: []string{"sh", "-ec"},
-		Args:    []string{"chown 65532:65532 /tmp && chmod 0700 /tmp && chmod 0777 /run/olares-audio"},
-		SecurityContext: &corev1.SecurityContext{
-			AllowPrivilegeEscalation: ptr.To(false),
-			ReadOnlyRootFilesystem:   ptr.To(true),
-			RunAsNonRoot:             ptr.To(false),
-			RunAsUser:                ptr.To(int64(0)),
-		},
-		VolumeMounts: []corev1.VolumeMount{
-			{Name: audioVolumeName, MountPath: "/run/olares-audio"},
-			{Name: audioProxyTmpVolumeName, MountPath: "/tmp"},
-		},
-	})
 	tpl.Spec.Containers = append(tpl.Spec.Containers, corev1.Container{
 		Name: bluezProxyContainerName, Image: image,
 		Command: []string{"sh", "-ec"},
@@ -615,6 +599,22 @@ func injectBluetoothAudio(tpl *corev1.PodTemplateSpec, targets []string) error {
 		corev1.Volume{Name: audioBrokerVolumeName, VolumeSource: corev1.VolumeSource{HostPath: &corev1.HostPathVolumeSource{Path: "/run/olares-audio-broker", Type: &hostPathType}}},
 		corev1.Volume{Name: audioProxyTmpVolumeName, VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}},
 	)
+	tpl.Spec.InitContainers = append(tpl.Spec.InitContainers, corev1.Container{
+		Name:    audioProxyPrepareContainerName,
+		Image:   image,
+		Command: []string{"sh", "-ec"},
+		Args:    []string{"chown 65532:65532 /tmp && chmod 0700 /tmp && chmod 0777 /run/olares-audio"},
+		SecurityContext: &corev1.SecurityContext{
+			AllowPrivilegeEscalation: ptr.To(false),
+			ReadOnlyRootFilesystem:   ptr.To(true),
+			RunAsNonRoot:             ptr.To(false),
+			RunAsUser:                ptr.To(int64(0)),
+		},
+		VolumeMounts: []corev1.VolumeMount{
+			{Name: audioVolumeName, MountPath: "/run/olares-audio"},
+			{Name: audioProxyTmpVolumeName, MountPath: "/tmp"},
+		},
+	})
 	tpl.Spec.Containers = append(tpl.Spec.Containers, corev1.Container{
 		Name:  audioProxyContainerName,
 		Image: image,
