@@ -34,3 +34,13 @@ func TestPipeWireEndpointsRequireWirePlumber(t *testing.T) {
 		t.Fatalf("supported=%#v err=%v", supported, err)
 	}
 }
+
+func TestSelectablePulseAudioEndpointWinsOverUnsupportedPipeWireEndpoint(t *testing.T) {
+	pulse := Endpoint{ID: "pulse:headset", Adapter: "hci0", Address: "80:E4:02:15:90:D0", Backend: "pulseaudio", Selectable: true}
+	pipewire := Endpoint{ID: "pipewire:headset", Adapter: "hci0", Address: "80:E4:02:15:90:D0", Backend: "pipewire", Selectable: false, Reason: "unsupportedSessionManager"}
+
+	selected := SelectEndpoints([]Endpoint{pipewire}, []Endpoint{pulse})
+	if len(selected) != 1 || selected[0].Backend != "pulseaudio" || !selected[0].Selectable {
+		t.Fatalf("selected=%#v", selected)
+	}
+}

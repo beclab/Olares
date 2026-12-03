@@ -167,7 +167,11 @@ func SelectEndpoints(pipewire, pulse []Endpoint) []Endpoint {
 		selected[endpoint.Adapter+"\x00"+endpoint.Address] = endpoint
 	}
 	for _, endpoint := range pipewire {
-		selected[endpoint.Adapter+"\x00"+endpoint.Address] = endpoint
+		key := endpoint.Adapter + "\x00" + endpoint.Address
+		current, exists := selected[key]
+		if !exists || endpoint.Selectable || !current.Selectable {
+			selected[key] = endpoint
+		}
 	}
 	result := make([]Endpoint, 0, len(selected))
 	for _, endpoint := range selected {
