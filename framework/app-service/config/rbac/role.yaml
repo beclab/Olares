@@ -71,8 +71,11 @@ rules:
   resources:
   - bluetoothsessions
   verbs:
+  - create
   - get
   - list
+  - patch
+  - update
   - watch
 - apiGroups:
   - app.bytetrade.io
@@ -146,3 +149,9 @@ rules:
   - create
   - update
   - delete
+- apiGroups:
+  - authentication.k8s.io
+  resources:
+  - tokenreviews
+  verbs:
+  - create

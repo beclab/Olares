@@ -12,3 +12,11 @@ func newWebService() *restful.WebService {
 
 	return &webservice
 }
+
+func newInternalWebService() *restful.WebService {
+	webservice := restful.WebService{}
+	webservice.Path("/app-service/internal/v1").
+		Produces(restful.MIME_JSON)
+
+	return &webservice
+}

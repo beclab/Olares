@@ -662,5 +662,14 @@ func addServiceToContainer(c *restful.Container, handler *Handler) error {
 
 	c.Add(ws)
 
+	internal := newInternalWebService()
+	internal.Route(internal.POST("/bluetooth/session-events").
+		To(handler.handleBluetoothSessionEvent).
+		Doc("accept an authenticated Bluetooth gateway session event").
+		Reads(BluetoothSessionEventRequest{}).
+		Consumes(restful.MIME_JSON).
+		Returns(http.StatusOK, "Bluetooth session event accepted", &BluetoothSessionEventResponse{}))
+	c.Add(internal)
+
 	return nil
 }
