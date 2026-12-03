@@ -47,6 +47,19 @@ builds:
   ldflags:
     - -w
     - -s
+- id: olares-input-broker
+  env:
+    - CGO_ENABLED=0
+  main: ./cmd/olares-input-broker/main.go
+  binary: olares-input-broker
+  goarch:
+    - amd64
+    - arm64
+  goos:
+    - linux
+  ldflags:
+    - -w
+    - -s
 dist: output
 archives:
 - id: without-release-id
