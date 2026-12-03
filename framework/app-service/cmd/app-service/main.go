@@ -211,6 +211,13 @@ func main() {
 		os.Exit(1)
 	}
 
+	if err = (&controllers.BluetoothSessionReconciler{
+		Client: mgr.GetClient(),
+	}).SetupWithManager(mgr); err != nil {
+		setupLog.Error(err, "Unable to create controller", "controller", "BluetoothSession")
+		os.Exit(1)
+	}
+
 	// ---------------------------------------------------------------
 	// applifecycle Runner wiring — LIVE MODE (cutover complete).
 	//

@@ -69,6 +69,22 @@ rules:
 - apiGroups:
   - app.bytetrade.io
   resources:
+  - bluetoothsessions
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - app.bytetrade.io
+  resources:
+  - bluetoothsessions/status
+  verbs:
+  - get
+  - patch
+  - update
+- apiGroups:
+  - app.bytetrade.io
+  resources:
   - overlaymacallocations
   verbs:
   - create
