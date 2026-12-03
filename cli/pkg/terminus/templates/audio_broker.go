@@ -23,6 +23,7 @@ Environment=AUDIO_BROKER_AUTHORIZATION_URL={{ .AuthorizationURL }}
 ExecStart=/usr/local/bin/olares-audio-broker
 RuntimeDirectory=olares-audio-broker
 RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=yes
 Restart=always
 RestartSec=5s
 NoNewPrivileges=true

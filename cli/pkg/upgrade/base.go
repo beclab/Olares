@@ -143,6 +143,7 @@ func (u upgraderBase) UpgradeSystemComponents() []task.Interface {
 	// reentrant
 	tasks := []task.Interface{
 		terminus.AudioBrokerTask(),
+		terminus.InputBrokerTask(),
 		terminus.GenericDevicePluginTask(),
 		&task.LocalTask{
 			Name:   "UpgradeGPUPlugin",

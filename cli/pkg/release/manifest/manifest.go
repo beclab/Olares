@@ -357,7 +357,7 @@ func (m *Manager) patchImage(image string) (string, error) {
 }
 
 func (m *Manager) patchComponent(component BinaryOutput) (BinaryOutput, error) {
-	if component.ID != "olaresd" && component.ID != "olares-audio-broker" {
+	if component.ID != "olaresd" && component.ID != "olares-audio-broker" && component.ID != "olares-input-broker" {
 		return component, nil
 	}
 

@@ -94,6 +94,10 @@ func (l *linuxInstallPhaseBuilder) installTerminus() phase {
 			Manifest: l.manifestMap,
 			BaseDir:  l.runtime.GetBaseDir(),
 		}},
+		&terminus.InstallInputBrokerModule{ManifestModule: manifest.ManifestModule{
+			Manifest: l.manifestMap,
+			BaseDir:  l.runtime.GetBaseDir(),
+		}},
 		&terminus.InstallGenericDevicePluginModule{},
 		&terminus.InstallAccountModule{},
 		&terminus.InstallSettingsModule{},
