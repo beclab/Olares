@@ -207,13 +207,49 @@ Your generation queue, uploaded media, and results are stored on your Olares and
 
 ### Use personal and project spaces
 
-1. Open the workspace selector.
-2. Select a space or create a project:
+Select **My space** from the workspace selector to access your private generation queue, uploads, and results. FastH3 stores files under `Common/Studio`, with a separate folder for each user.
 
-   - **My space**: A private workspace containing your personal generation queue, uploads, and results.
-   - **New project**: Create a project and share its content with selected users or everyone on your Olares.
+Use a project to keep related videos and reference media together. You can share a project with invited collaborators or everyone on your Olares. In this example, create a project for the perfume ad you generated earlier.
 
-FastH3 stores files under `Common/Studio`, with a separate folder for each user.
+#### Create a project
+
+1. Open the workspace selector at the top of the sidebar and click **New project**.
+2. Enter a name, such as `Perfume ad`.
+3. Under **Who can open it**, select **Invited people**.
+4. Click **Create**. FastH3 switches to the new project, where new work will be saved.
+
+#### Move a video into the project
+
+1. Switch to **My space** and open **Library**.
+2. On the perfume video card, open **More** > **Share to project…** and select the project you just created.
+3. Switch to the project and open **Library**. The video moves out of **My space** and appears in the project's **Library**.
+
+#### Invite collaborators
+
+Collaborators need an account on the same Olares. If they are missing from Olares **Settings** > **Users**, ask an administrator to add their Olares ID. Have them complete account setup before opening FastH3.
+
+1. Switch to the project and click **Share** in the sidebar.
+2. Keep **Invited people** selected.
+3. Enter the part of your collaborator's Olares ID before `@` and select a role.
+4. Click **Invite** and check that the collaborator appears in the people list with the selected role.
+5. Ask the collaborator to open FastH3 with their own account, select the project from the workspace selector, and open **Library**. If the project is missing, ask them to refresh the page.
+
+| Role | Permissions |
+| --- | --- |
+| **View** | View and download project media only. |
+| **Edit** | View, download, and add media. Move or delete only their own media. |
+| **Manage** | View, download, and add media. Move or delete anyone's media. Manage project settings and access. |
+
+Project creators and collaborators with **Manage** access can use **Share** to change someone's role or click **Remove** beside their name.
+
+#### Rename or archive the project
+
+Project creators and collaborators with **Manage** access can rename or archive a project.
+
+1. Switch to the project. Open the workspace selector and choose **Project settings**.
+2. To rename the project, edit **Name** and click **Save**. To archive it, click **Archive**.
+
+An archived project becomes read-only. Its media remains available to view and download.
 
 ## Manage model weights
 
