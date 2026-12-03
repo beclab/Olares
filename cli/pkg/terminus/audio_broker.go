@@ -2,6 +2,7 @@ package terminus
 
 import (
 	"fmt"
+	"net"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -91,11 +92,12 @@ func (a *ReconcileAudioBroker) Execute(runtime connector.Runtime) error {
 	if err != nil {
 		return err
 	}
+	authorizationURL := audioBrokerAuthorizationURL(runtime)
 	service := action.Template{
 		Name:         "AudioBrokerService",
 		Template:     templates.AudioBrokerService,
 		Dst:          filepath.Join("/etc/systemd/system", templates.AudioBrokerService.Name()),
-		Data:         util.Data{"User": user, "UID": uid},
+		Data:         util.Data{"User": user, "UID": uid, "AuthorizationURL": authorizationURL},
 		PrintContent: true,
 	}
 	service.Init(a.ModuleCache, a.PipelineCache)
@@ -106,6 +108,24 @@ func (a *ReconcileAudioBroker) Execute(runtime connector.Runtime) error {
 		return errors.Wrap(err, "enable audio broker service failed")
 	}
 	return nil
+}
+
+func audioBrokerAuthorizationURL(runtime connector.Runtime) string {
+	const fallback = "http://app-service.os-framework.svc:6755/app-service/internal/v1/bluetooth/audio-authorizations"
+	command := `ip=$(getent ahostsv4 app-service.os-framework.svc 2>/dev/null | awk 'NR==1 {print $1}')
+if [ -z "$ip" ]; then
+  for config in /etc/rancher/k3s/k3s.yaml /etc/kubernetes/admin.conf; do
+    [ -r "$config" ] || continue
+    ip=$(KUBECONFIG="$config" kubectl -n os-framework get service app-service -o jsonpath='{.spec.clusterIP}' 2>/dev/null) && [ -n "$ip" ] && break
+  done
+fi
+printf '%s' "$ip"`
+	output, err := runtime.GetRunner().SudoCmd(command, false, false)
+	ip := strings.TrimSpace(output)
+	if err != nil || net.ParseIP(ip) == nil {
+		return fallback
+	}
+	return "http://" + net.JoinHostPort(ip, "6755") + "/app-service/internal/v1/bluetooth/audio-authorizations"
 }
 
 func audioRuntimeIdentity(runtime connector.Runtime) (string, uint64, error) {

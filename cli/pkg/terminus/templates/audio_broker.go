@@ -19,6 +19,7 @@ User={{ .User }}
 Environment=XDG_RUNTIME_DIR=/run/user/{{ .UID }}
 Environment=PULSE_SERVER=unix:/run/user/{{ .UID }}/pulse/native
 Environment=AUDIO_HOST_UID={{ .UID }}
+Environment=AUDIO_BROKER_AUTHORIZATION_URL={{ .AuthorizationURL }}
 ExecStart=/usr/local/bin/olares-audio-broker
 RuntimeDirectory=olares-audio-broker
 RuntimeDirectoryMode=0755
