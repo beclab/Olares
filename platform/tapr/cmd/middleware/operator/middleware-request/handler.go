@@ -14,6 +14,13 @@ func (c *controller) handler(action Action, obj interface{}) error {
 		return errors.New("invalid object")
 	}
 
+	if action != DELETE {
+		if err := validateRequest(request); err != nil {
+			klog.Errorf("invalid middleware request %s/%s: %v", request.Namespace, request.Name, err)
+			return err
+		}
+	}
+
 	switch request.Spec.Middleware {
 	case aprv1.TypePostgreSQL:
 		switch action {

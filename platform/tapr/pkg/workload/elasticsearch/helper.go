@@ -3,6 +3,8 @@ package elasticsearch
 import (
 	"context"
 	"fmt"
+	"net/url"
+	"strings"
 
 	"bytetrade.io/web3os/tapr/pkg/constants"
 	kbappsv1 "github.com/apecloud/kubeblocks/apis/apps/v1"
@@ -36,4 +38,22 @@ func FindElasticsearchAdminUser(ctx context.Context, k8sClient *kubernetes.Clien
 
 func GetIndexName(appNamespace, name string) string {
 	return fmt.Sprintf("%s-%s", appNamespace, name)
+}
+
+// CheckIndexName rejects characters that Elasticsearch does not allow in
+// index names and that would change which indexes a request addresses. The
+// client parses the name as part of the request URL, so percent escapes are
+// decoded and "a,b", "a*" or "a%2Cb" would hit other indexes. Anything else
+// is left for Elasticsearch to judge, as before.
+func CheckIndexName(name string) error {
+	decoded, err := url.PathUnescape(name)
+	if err != nil {
+		return fmt.Errorf("index name: %w", err)
+	}
+	for i := 0; i < len(decoded); i++ {
+		if c := decoded[i]; c < 0x20 || c == 0x7f || strings.IndexByte(`\/*?"<>| ,#:`, c) >= 0 {
+			return fmt.Errorf("index name contains %q", c)
+		}
+	}
+	return nil
 }
