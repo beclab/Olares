@@ -76,6 +76,10 @@ spec:
                       type: string
                     node:
                       type: string
+                    permissions:
+                      items:
+                        type: string
+                      type: array
                     ref:
                       type: string
                     type:
@@ -108,6 +112,11 @@ spec:
                       type: string
                     invisible:
                       type: boolean
+                    maxBodySize:
+                      description: |-
+                        MaxBodySize is an optional upload size limit (Kubernetes quantity, e.g. "100Mi").
+                        Consumers enforce the platform ceiling.
+                      type: string
                     name:
                       type: string
                     openMethod:
@@ -120,6 +129,22 @@ spec:
                       type: integer
                     skip:
                       type: boolean
+                    timeouts:
+                      description: |-
+                        Timeouts are optional idle/total overrides for this entrance.
+                        When omitted, consumers use the platform catalog defaults.
+                        Do not reuse options.apiTimeout.
+                      properties:
+                        idle:
+                          description: 'Idle is the no-byte idle limit (e.g. "900s").
+                            Suggested bounds: [30s, 3600s].'
+                          type: string
+                        total:
+                          description: |-
+                            Total is the end-to-end response / stream deadline (e.g. "3600s").
+                            Suggested bounds: [30s, 24h].
+                          type: string
+                      type: object
                     title:
                       description: Optional. if invisible=true.
                       type: string
@@ -209,6 +234,11 @@ spec:
                       type: string
                     invisible:
                       type: boolean
+                    maxBodySize:
+                      description: |-
+                        MaxBodySize is an optional upload size limit (Kubernetes quantity, e.g. "100Mi").
+                        Consumers enforce the platform ceiling.
+                      type: string
                     name:
                       type: string
                     openMethod:
@@ -221,6 +251,22 @@ spec:
                       type: integer
                     skip:
                       type: boolean
+                    timeouts:
+                      description: |-
+                        Timeouts are optional idle/total overrides for this entrance.
+                        When omitted, consumers use the platform catalog defaults.
+                        Do not reuse options.apiTimeout.
+                      properties:
+                        idle:
+                          description: 'Idle is the no-byte idle limit (e.g. "900s").
+                            Suggested bounds: [30s, 3600s].'
+                          type: string
+                        total:
+                          description: |-
+                            Total is the end-to-end response / stream deadline (e.g. "3600s").
+                            Suggested bounds: [30s, 24h].
+                          type: string
+                      type: object
                     title:
                       description: Optional. if invisible=true.
                       type: string

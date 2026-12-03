@@ -1,0 +1,169 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.19.0
+  name: bluetoothsessions.app.bytetrade.io
+spec:
+  group: app.bytetrade.io
+  names:
+    categories:
+    - all
+    kind: BluetoothSession
+    listKind: BluetoothSessionList
+    plural: bluetoothsessions
+    shortNames:
+    - btsession
+    singular: bluetoothsession
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.appName
+      name: application
+      type: string
+    - jsonPath: .spec.workload
+      name: workload
+      type: string
+    - jsonPath: .status.phase
+      name: phase
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: age
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          BluetoothSession records one durable peripheral session owned by an
+          application workload. Its current Pod holder is reported in status.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: |-
+              BluetoothSessionSpec identifies the durable application/workload session
+              for one Bluetooth peripheral. Runtime Pod ownership lives in status.holder
+              so the session survives workload rollouts without a physical reconnect.
+            properties:
+              adapter:
+                type: string
+              adapterRef:
+                type: string
+              address:
+                type: string
+              appName:
+                type: string
+              owner:
+                type: string
+              workload:
+                type: string
+            required:
+            - adapter
+            - adapterRef
+            - address
+            - appName
+            - owner
+            - workload
+            type: object
+          status:
+            description: BluetoothSessionStatus is written by the node Bluetooth session
+              controller.
+            properties:
+              capabilities:
+                items:
+                  description: |-
+                    BluetoothCapabilityStatus is one capability exported by the connected
+                    peripheral. Ref points to the concrete inventory resource when one exists.
+                  properties:
+                    direction:
+                      type: string
+                    ref:
+                      type: string
+                    state:
+                      description: |-
+                        BluetoothCapabilityState describes whether a capability discovered for a
+                        Bluetooth peripheral can currently be consumed by the granted workload.
+                      type: string
+                    type:
+                      type: string
+                  required:
+                  - state
+                  - type
+                  type: object
+                type: array
+              connected:
+                type: boolean
+              holder:
+                description: |-
+                  BluetoothSessionHolderStatus identifies the ephemeral workload Pod that may
+                  consume this session. Epoch increases whenever ownership moves to another
+                  Pod and is embedded in derived grants and short-lived broker tickets.
+                properties:
+                  acquiredAt:
+                    format: date-time
+                    type: string
+                  grantRef:
+                    type: string
+                  node:
+                    type: string
+                  podName:
+                    type: string
+                  podUID:
+                    description: |-
+                      UID is a type that holds unique ID values, including UUIDs.  Because we
+                      don't ONLY use UUIDs, this is an alias to string.  Being a type captures
+                      intent and helps make sure that UIDs and names do not get conflated.
+                    type: string
+                required:
+                - grantRef
+                - node
+                - podName
+                - podUID
+                type: object
+              holderEpoch:
+                description: |-
+                  HolderEpoch is monotonic across holder release/reacquisition and binds
+                  grants and tickets to one ownership generation.
+                format: int64
+                type: integer
+              lastTransitionTime:
+                format: date-time
+                type: string
+              message:
+                type: string
+              observedGeneration:
+                format: int64
+                type: integer
+              paired:
+                type: boolean
+              peripheralRef:
+                type: string
+              phase:
+                description: |-
+                  BluetoothSessionPhase describes the lifecycle of one application-owned
+                  Bluetooth peripheral session.
+                type: string
+              servicesResolved:
+                type: boolean
+            type: object
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}

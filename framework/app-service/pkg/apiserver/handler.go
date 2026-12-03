@@ -29,6 +29,7 @@ type Handler struct {
 	kubeConfig         *rest.Config // helm's kubeConfig. TODO: insecure
 	sidecarWebhook     *webhook.Webhook
 	ctrlClient         client.Client
+	kubeClient         kubernetes.Interface
 	informer           externalversions.SharedInformerFactory
 	appLister          lister_v1alpha1.ApplicationLister
 	appmgrLister       lister_v1alpha1.ApplicationManagerLister
@@ -90,6 +91,10 @@ func (b *handlerBuilder) Build() (*Handler, error) {
 	if err != nil {
 		return nil, err
 	}
+	kubeClient, err := kubernetes.NewForConfig(b.kubeConfig)
+	if err != nil {
+		return nil, fmt.Errorf("create Kubernetes client: %w", err)
+	}
 
 	return &Handler{
 		kubeHost:           b.ksHost,
@@ -98,6 +103,7 @@ func (b *handlerBuilder) Build() (*Handler, error) {
 		userspaceManager:   userspace.NewManager(b.ctx),
 		sidecarWebhook:     wh,
 		ctrlClient:         b.ctrlClient,
+		kubeClient:         kubeClient,
 		informer:           b.informer,
 		appLister:          b.informer.App().V1alpha1().Applications().Lister(),
 		appmgrLister:       b.informer.App().V1alpha1().ApplicationManagers().Lister(),
