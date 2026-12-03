@@ -11,12 +11,10 @@ Example (the next versions after the 2026-12-03 validation):
   ./build/update-bluetooth-test-stack.sh v0.0.4 v0.0.6 v0.0.5
 
 Environment variables:
-  TARGET_HOST       SSH destination (default: olares@192.168.31.197)
-  TARGET_PORT       SSH port (default: 22)
   ALLOW_REUSE_TAG   Set to 1 to restart workloads using an already deployed tag
 
-The script does not build images. These images must already be available to the
-target node through its configured registry or container runtime:
+Run this script directly on the target host. It does not build images. These
+images must already be available through the host's registry or container runtime:
   hys2023/generic-device-plugin:<gdp-version>
   hys2023/app-service-options:<app-service-version>
   beclab/app-admission-options:<app-admission-version>
@@ -40,18 +38,7 @@ fi
 GDP_VERSION=$1
 APP_SERVICE_VERSION=$2
 APP_ADMISSION_VERSION=$3
-TARGET_HOST=${TARGET_HOST:-olares@192.168.31.197}
-TARGET_PORT=${TARGET_PORT:-22}
 ALLOW_REUSE_TAG=${ALLOW_REUSE_TAG:-0}
-
-SSH=(ssh -p "$TARGET_PORT" "$TARGET_HOST")
-
-for command in ssh; do
-  command -v "$command" >/dev/null || {
-    echo "missing required command: $command" >&2
-    exit 1
-  }
-done
 
 for version in "$GDP_VERSION" "$APP_SERVICE_VERSION" "$APP_ADMISSION_VERSION"; do
   [[ "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
@@ -61,17 +48,6 @@ for version in "$GDP_VERSION" "$APP_SERVICE_VERSION" "$APP_ADMISSION_VERSION"; d
 done
 
 echo "==> Replacing workload images and installing prebuilt host brokers"
-"${SSH[@]}" bash -s -- \
-  "$GDP_VERSION" \
-  "$APP_SERVICE_VERSION" \
-  "$APP_ADMISSION_VERSION" \
-  "$ALLOW_REUSE_TAG" <<'REMOTE'
-set -Eeuo pipefail
-
-GDP_VERSION=$1
-APP_SERVICE_VERSION=$2
-APP_ADMISSION_VERSION=$3
-ALLOW_REUSE_TAG=$4
 export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
 
 GDP_IMAGE="hys2023/generic-device-plugin:$GDP_VERSION"
@@ -218,6 +194,5 @@ printf 'app-service:          %s\n' "$(kubectl -n os-framework get sts app-servi
 printf 'app-admission:        %s\n' "$(kubectl -n os-framework get deploy app-admission -o jsonpath='{.spec.template.spec.containers[0].image}')"
 kubectl get node -o json | jq -r '.items[] | [.metadata.name, .status.capacity["devices.bytetrade.io/gamepad-proxy"], .status.allocatable["devices.bytetrade.io/gamepad-proxy"]] | @tsv'
 systemctl --no-pager --full status olares-audio-broker olares-input-broker | sed -n '1,40p'
-REMOTE
 
 echo "==> Bluetooth test stack update completed"
