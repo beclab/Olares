@@ -54,12 +54,6 @@ func TestNetworkBootstrapAdmissionProtectsInstallerOwnership(t *testing.T) {
 		}
 		return program
 	}
-	var programs []cel.Program
-	var names []string
-	for _, item := range meshField(t, policy, "spec", "variables").([]any) {
-		names = append(names, meshField(t, item, "name").(string))
-		programs = append(programs, compile(item))
-	}
 	var validations []cel.Program
 	for _, item := range meshField(t, policy, "spec", "validations").([]any) {
 		validations = append(validations, compile(item))
@@ -74,15 +68,15 @@ func TestNetworkBootstrapAdmissionProtectsInstallerOwnership(t *testing.T) {
 		{runtimeUser, "os-mesh", "olares-bootstrap-linkerd-certificate-api", true},
 		{runtimeUser, "os-gateway", "olares-platform-gateway-mesh-callers", true},
 		{runtimeUser, "os-gateway", "olares-namespace-default-deny-ingress", true},
-		{runtimeUser, "os-framework", "olares-platform-linkerd-identity", false},
+		{runtimeUser, "os-framework", "olares-platform-linkerd-identity", true},
 		{runtimeUser, "user-system-alice", "app-np", true},
 		{runtimeUser, "user-space-alice", "transport-internal-udp", true},
 		{runtimeUser, "os-framework", "market-backend-tenant-alice", true},
-		{runtimeUser, "user-system-alice", "olares-route-tenant-ingress", false},
+		{runtimeUser, "user-system-alice", "olares-route-tenant-ingress", true},
 		{"system:serviceaccount:kube-system:olares-network-policy", "user-system-alice", "transport-internal-udp", false},
 		{"system:serviceaccount:user-space-alice:default", "user-space-alice", "transport-internal-udp", true},
 		{"system:serviceaccount:user-space-alice:default", "user-space-alice", "olares-namespace-default-deny-ingress", true},
-		{"installation-admin", "os-mesh", "olares-platform-linkerd-identity", false},
+		{"installation-admin", "os-mesh", "olares-platform-linkerd-identity", true},
 	} {
 		for _, create := range []bool{false, true} {
 			request := map[string]any{
@@ -100,15 +94,6 @@ func TestNetworkBootstrapAdmissionProtectsInstallerOwnership(t *testing.T) {
 				oldObj = map[string]any{"metadata": map[string]any{"name": tc.name}}
 			}
 			values := map[string]any{"request": request, "object": object, "oldObject": oldObj, "namespaceObject": map[string]any{"metadata": map[string]any{}}}
-			vars := map[string]any{}
-			values["variables"] = vars
-			for i, program := range programs {
-				result, _, err := program.Eval(values)
-				if err != nil {
-					t.Fatal(err)
-				}
-				vars[names[i]] = result.Value()
-			}
 			blocked := false
 			for _, validation := range validations {
 				allow, _, err := validation.Eval(values)

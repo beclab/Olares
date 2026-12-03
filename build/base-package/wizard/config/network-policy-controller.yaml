@@ -32,11 +32,29 @@ rules:
     resources: [networkpolicies]
     verbs: [get, list, watch, create, update, delete]
   - apiGroups: [gateway.networking.k8s.io]
-    resources: [httproutes]
-    verbs: [list]
+    resources: [httproutes, referencegrants]
+    verbs: [get, list]
+  - apiGroups: [gateway.networking.k8s.io]
+    resources: [gateways]
+    verbs: [get]
+  - apiGroups: [gateway.envoyproxy.io]
+    resources: [securitypolicies]
+    verbs: [get]
+  - apiGroups: [access.olares.io]
+    resources: [appaccesspolicies]
+    verbs: [get, list]
+  - apiGroups: [access.olares.io]
+    resources: [appaccessrequests, appcapabilitysets]
+    verbs: [get]
+  - apiGroups: [app.bytetrade.io]
+    resources: [applications]
+    verbs: [get]
+  - apiGroups: [""]
+    resources: [serviceaccounts]
+    verbs: [get]
   - apiGroups: [gateway.olares.io]
     resources: [sharedrouteregistries]
-    verbs: [get]
+    verbs: [get, list]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
@@ -63,49 +81,15 @@ spec:
         apiVersions: ["v1"]
         operations: ["CREATE", "UPDATE", "DELETE"]
         resources: ["networkpolicies"]
-  variables:
-    - name: reservedPolicyOrLegacyWriter
-      expression: >-
-        request.userInfo.username == 'system:serviceaccount:os-framework:os-internal' ||
-        (request.operation == 'DELETE' ? oldObject.metadata.name : object.metadata.name).startsWith('transport-') ||
-        (request.operation == 'DELETE' ? oldObject.metadata.name : object.metadata.name) == 'olares-namespace-default-deny-ingress'
-    - name: policyName
-      expression: "request.operation == 'DELETE' ? oldObject.metadata.name : object.metadata.name"
-    - name: enrolledIngress
-      expression: >-
-        namespaceObject != null && has(namespaceObject.metadata.labels) &&
-        'traffic.olares.io/http-mesh-convergence' in namespaceObject.metadata.labels &&
-        namespaceObject.metadata.labels['traffic.olares.io/http-mesh-convergence'] == 'required' &&
-        ((object != null && (object.metadata.name == 'olares-http-mesh' ||
-          (has(object.spec.ingress) && object.spec.ingress.size() > 0))) ||
-         (oldObject != null && oldObject.metadata.name == 'olares-http-mesh'))
   validations:
     - expression: >-
-        !variables.reservedPolicyOrLegacyWriter ||
-        (request.userInfo.username != 'system:serviceaccount:os-framework:os-internal' &&
-          (request.userInfo.username == 'system:serviceaccount:kube-system:olares-network-policy' ||
-           'system:masters' in request.userInfo.groups ||
-           (request.operation == 'DELETE' && namespaceObject != null && has(namespaceObject.metadata.deletionTimestamp)))) ||
-        (!(request.namespace == 'os-mesh' && variables.policyName in [
-          'olares-platform-linkerd-identity', 'olares-platform-linkerd-discovery', 'olares-bootstrap-linkerd-certificate-api']) &&
-        !(request.namespace == 'os-gateway' && variables.policyName == 'olares-platform-gateway-mesh-callers') &&
-        !variables.policyName.startsWith('transport-') &&
-        !variables.policyName.startsWith('olares-namespace-') &&
-        !(request.namespace == 'os-framework' && (variables.policyName.startsWith('market-backend-tenant-') || variables.policyName == 'olares-platform-gateway-jwks-ingress')) &&
-        !(variables.policyName in [
-          'olares-traffic-group-same', 'olares-traffic-group-from-mesh', 'olares-traffic-group-from-gateway',
-          'app-np', 'shared-np', 'middleware-np', 'shared-entrance-np', 'underlayer-system-np',
-          'others-np', 'os-system-np', 'files-np', 'system-provider-np', 'system-middleware-np',
-          'opentelemetry-collector-np', 'os-network-np', 'os-protected-np', 'user-space-np', 'user-system-np']))
-      message: The network policy controller owns the namespace transport baseline.
-    - expression: >-
-        !variables.enrolledIngress ||
-        'system:masters' in request.userInfo.groups ||
         request.userInfo.username == 'system:serviceaccount:kube-system:olares-network-policy' ||
-        (request.userInfo.username == 'system:serviceaccount:os-framework:os-internal' &&
-         has(request.userInfo.extra) && 'authentication.kubernetes.io/pod-name' in request.userInfo.extra &&
-         request.userInfo.extra['authentication.kubernetes.io/pod-name'].exists(n, n.startsWith('app-service-')))
-      message: Only authorized platform writers may change enrolled HTTP ingress.
+        (request.operation == 'DELETE' && namespaceObject != null &&
+         has(namespaceObject.metadata.deletionTimestamp) &&
+         request.userInfo.username in ['system:kube-controller-manager',
+           'system:serviceaccount:kube-system:namespace-controller',
+           'system:serviceaccount:kube-system:generic-garbage-collector'])
+      message: The dedicated network policy controller owns all native NetworkPolicy writes.
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding

@@ -25,7 +25,7 @@ func TestDesktopReadyTracksLiveProbeFailureAndRecovery(t *testing.T) {
 		Spec: corev1.ServiceSpec{Ports: []corev1.ServicePort{{Name: "mtls", Port: 8443}, {Name: "authz", Port: 9444}}}}
 	objects = append(objects, meshedServiceObjects(entry)...)
 	c := fake.NewClientBuilder().WithScheme(testScheme(t)).WithStatusSubresource(srr).WithObjects(objects...).Build()
-	if res, err := ReconcileSharedRoute(ctx, c, GatewayRef{}, srr); err != nil || res.Status != metav1.ConditionTrue {
+	if res, err := reconcileRouteFixture(ctx, c, GatewayRef{}, srr); err != nil || res.Status != metav1.ConditionTrue {
 		t.Fatalf("fixture route failed: %+v %v", res, err)
 	}
 	conditions := func(types ...string) []any {
@@ -139,7 +139,7 @@ func TestDesktopReadyTracksLiveProbeFailureAndRecovery(t *testing.T) {
 	// Direct mode must not advertise the managed Desktop as ready after it
 	// removes the protected Entry route.
 	srr.Spec.RouteMode = srrv1alpha1.RouteModeDirect
-	res, err := ReconcileSharedRoute(ctx, c, GatewayRef{}, srr)
+	res, err := reconcileRouteFixture(ctx, c, GatewayRef{}, srr)
 	if err != nil || res.Status != metav1.ConditionFalse || res.Reason != ReasonInvalidSpec {
 		t.Fatalf("Desktop direct mode was accepted: %+v %v", res, err)
 	}

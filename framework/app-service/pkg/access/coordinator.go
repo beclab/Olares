@@ -179,9 +179,14 @@ func reconcilePolicyPass(ctx context.Context, c client.Client, ready bool) error
 		if ready && state == DesiredActive && u.GetDeletionTimestamp().IsZero() {
 			continue
 		}
-		b, err := readBinding(u)
-		if err == nil {
-			err = b.withdraw(ctx, c)
+		var err error
+		if !u.GetDeletionTimestamp().IsZero() || state == DesiredRevoked {
+			err = ReconcileAccessPolicy(ctx, c, u, true)
+		} else {
+			var b boundPolicy
+			if b, err = readBinding(u); err == nil {
+				err = b.withdraw(ctx, c)
+			}
 		}
 		if err != nil {
 			klog.Warningf("withdraw access policy %s: %v", u.GetName(), err)

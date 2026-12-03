@@ -48,6 +48,16 @@ func TestApprovedBindingProjectsAndWithdrawsOnIdentityDrift(t *testing.T) {
 		t.Fatal(err)
 	}
 	mustObject(t, c, authzGVK(), b.policy.Namespace, plan.AuthorizationPolicyName)
+	// The application publisher can finish L7 authorization without writing a
+	// native policy. Only the independent worker opens the bound path.
+	assertAccessTransport(t, c, b, false)
+	if err := SyncAccessTransports(ctx, c); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.resolve(ctx, c); err != nil {
+		t.Fatal(err)
+	}
+	assertAccessTransport(t, c, b, true)
 	authnGVK := schema.GroupVersionKind{Group: "policy.linkerd.io", Version: "v1alpha1", Kind: "MeshTLSAuthentication"}
 	legacyAuthn := mustObject(t, c, authnGVK, b.policy.Namespace, plan.MeshTLSAuthName)
 	legacyAuthn.Object["spec"] = map[string]any{"identities": []any{"caller.source-ns.serviceaccount.identity.linkerd.cluster.local"}}
@@ -74,6 +84,11 @@ func TestApprovedBindingProjectsAndWithdrawsOnIdentityDrift(t *testing.T) {
 	if err := ReconcileAccessPolicy(ctx, c, u, true); err == nil {
 		t.Fatal("recreated caller account was accepted")
 	}
+	assertAccessTransport(t, c, b, true)
+	if err := SyncAccessTransports(ctx, c); err == nil {
+		t.Fatal("transport worker accepted a replacement caller account")
+	}
+	assertAccessTransport(t, c, b, false)
 	mustAbsent(t, c, plan.AuthorizationPolicyName, b.policy.Namespace)
 	mustObject(t, c, schema.GroupVersionKind{Group: "policy.linkerd.io", Version: "v1beta3", Kind: "Server"}, b.policy.Namespace, plan.ServerName)
 }
@@ -99,6 +114,9 @@ func TestInternalGatewayGrantsSourceLastAndUsesSeparateIdentities(t *testing.T) 
 	}
 	mustAbsent(t, c, inPlan.AuthorizationPolicyName, in.Namespace)
 	mustAbsent(t, c, outPlan.AuthorizationPolicyName, out.Namespace)
+	if err := SyncAccessTransports(ctx, c); err == nil {
+		t.Fatal("unaccepted routes were considered ready for transport")
+	}
 	assertAccessTransport(t, c, b, false)
 	route := b.gatewayRoute()
 	observeRoute(t, c, route.Namespace, route.Name, policyRouteGroup, "Gateway", internalNamespace, internalGateway, internalListener)
@@ -119,8 +137,14 @@ func TestInternalGatewayGrantsSourceLastAndUsesSeparateIdentities(t *testing.T) 
 		}
 	}
 	mustObject(t, c, authzGVK(), in.Namespace, inPlan.AuthorizationPolicyName)
+	if err := SyncAccessTransports(ctx, c); err != nil {
+		t.Fatal(err)
+	}
 	assertAccessTransport(t, c, b, true)
 	if err := unstructured.SetNestedField(u.Object, DesiredRevoked, "spec", "desiredState"); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Update(ctx, u); err != nil {
 		t.Fatal(err)
 	}
 	if err := ReconcileAccessPolicy(ctx, c, u, true); err != nil {
@@ -128,7 +152,48 @@ func TestInternalGatewayGrantsSourceLastAndUsesSeparateIdentities(t *testing.T) 
 	}
 	mustAbsent(t, c, inPlan.AuthorizationPolicyName, in.Namespace)
 	mustAbsent(t, c, outPlan.AuthorizationPolicyName, out.Namespace)
+	if err := SyncAccessTransports(ctx, c); err != nil {
+		t.Fatal(err)
+	}
 	assertAccessTransport(t, c, b, false)
+}
+
+func TestDeletionWaitsForStandaloneTransportWithdrawal(t *testing.T) {
+	c, u := bindingFixture(t, RouteModeDirect)
+	ctx := t.Context()
+	b, err := readBinding(u)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ReconcileAccessPolicy(ctx, c, u, true); err != nil {
+		t.Fatal(err)
+	}
+	p := b.transportPolicy(b.policy.SourceSANamespace, "target-egress")
+	if err := c.Create(ctx, &p); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Delete(ctx, u); err != nil {
+		t.Fatal(err)
+	}
+	key := client.ObjectKeyFromObject(u)
+	if err := c.Get(ctx, key, u); err != nil {
+		t.Fatal(err)
+	}
+	if err := ReconcileAccessPolicy(ctx, c, u, true); err == nil {
+		t.Fatal("grant finalizer released before transport withdrawal")
+	}
+	if err := c.Get(ctx, client.ObjectKeyFromObject(&p), &p); err != nil {
+		t.Fatalf("application publisher removed transport: %v", err)
+	}
+	if err := SyncAccessTransports(ctx, c); err != nil {
+		t.Fatal(err)
+	}
+	if err := ReconcileAccessPolicy(ctx, c, u, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Get(ctx, key, u); !apierrors.IsNotFound(err) {
+		t.Fatalf("grant remained after transport withdrawal: %v", err)
+	}
 }
 
 func assertAccessTransport(t *testing.T, c client.Client, b boundPolicy, present bool) {

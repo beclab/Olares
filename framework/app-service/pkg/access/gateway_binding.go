@@ -95,17 +95,7 @@ func (b boundPolicy) reconcileGateway(ctx context.Context, c client.Client) erro
 		return errors.Join(readyErr, b.withdrawGateway(ctx, c))
 	}
 
-	source := b.gatewayPolicy()
-	// Share a deny Server across grants on this one reserved HTTP listener.
-	source.ServerID = internalGateway
-	target := b.policy
-	target.GatewaySAName = internalAccount
-
-	in, err := buildHostProjections(source, b.host())
-	if err != nil {
-		return err
-	}
-	out, err := buildHostProjections(target, b.host())
+	in, out, err := b.gatewayProjections()
 	if err != nil {
 		return err
 	}
@@ -115,23 +105,7 @@ func (b boundPolicy) reconcileGateway(ctx context.Context, c client.Client) erro
 	if err := applyProjections(ctx, c, append(append(append([]DesiredObject{grant}, out[:3]...), in[1:3]...), route)); err != nil {
 		return errors.Join(err, b.withdrawAllows(ctx, c))
 	}
-	for _, ref := range []struct {
-		route                          DesiredObject
-		group, kind, ns, name, section string
-	}{
-		{route, policyRouteGroup, "Gateway", internalNamespace, internalGateway, internalListener},
-		{in[2], "policy.linkerd.io", "Server", internalNamespace, internalGateway + "-server", ""},
-		{out[2], "policy.linkerd.io", "Server", b.policy.Namespace, out[0].Name, ""},
-	} {
-		ok, err := routeReady(ctx, c, ref.route, ref.group, ref.kind, ref.ns, ref.name, ref.section)
-		if err != nil || !ok {
-			return errors.Join(err, fmt.Errorf("route %s is not accepted for its current generation", ref.route.Name), b.withdrawAllows(ctx, c))
-		}
-	}
-	if err := b.stillActive(ctx, c); err != nil {
-		return errors.Join(err, b.withdrawAllows(ctx, c))
-	}
-	if err := b.reconcileTransport(ctx, c, false); err != nil {
+	if err := b.gatewayRoutesReady(ctx, c, route, in, out); err != nil {
 		return errors.Join(err, b.withdrawAllows(ctx, c))
 	}
 	if err := b.stillActive(ctx, c); err != nil {
@@ -180,7 +154,7 @@ func (b boundPolicy) withdrawAllows(ctx context.Context, c client.Client) error 
 			}
 		}
 	}
-	return errors.Join(result, b.reconcileTransport(ctx, c, true))
+	return result
 }
 
 func (b boundPolicy) withdrawGateway(ctx context.Context, c client.Client) error {
@@ -347,4 +321,39 @@ func routeReady(ctx context.Context, c client.Client, d DesiredObject, group, ki
 		}
 	}
 	return false, nil
+}
+
+func (b boundPolicy) gatewayRoutesReady(ctx context.Context, c client.Client, route DesiredObject, in, out []DesiredObject) error {
+	for _, ref := range []struct {
+		route                          DesiredObject
+		group, kind, ns, name, section string
+	}{
+		{route, policyRouteGroup, "Gateway", internalNamespace, internalGateway, internalListener},
+		{in[2], "policy.linkerd.io", "Server", internalNamespace, internalGateway + "-server", ""},
+		{out[2], "policy.linkerd.io", "Server", b.policy.Namespace, out[0].Name, ""},
+	} {
+		ok, err := routeReady(ctx, c, ref.route, ref.group, ref.kind, ref.ns, ref.name, ref.section)
+		if err != nil || !ok {
+			return errors.Join(err, fmt.Errorf("route %s is not accepted for its current generation", ref.route.Name))
+		}
+	}
+	return nil
+}
+
+func (b boundPolicy) gatewayProjections() ([]DesiredObject, []DesiredObject, error) {
+	source := b.gatewayPolicy()
+	// Share a deny Server across grants on this one reserved HTTP listener.
+	source.ServerID = internalGateway
+	target := b.policy
+	target.GatewaySAName = internalAccount
+
+	in, err := buildHostProjections(source, b.host())
+	if err != nil {
+		return nil, nil, err
+	}
+	out, err := buildHostProjections(target, b.host())
+	if err != nil {
+		return nil, nil, err
+	}
+	return in, out, nil
 }

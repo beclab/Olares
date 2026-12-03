@@ -6,7 +6,6 @@ import (
 	"k8s.io/utils/ptr"
 	"os"
 	"reflect"
-	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -763,7 +762,7 @@ func TestProviderHTTPMeshRequiresTheCanonicalRouteAndNamedCaller(t *testing.T) {
 	}
 }
 
-func TestHTTPMeshNetworkPolicyWriterGuardIsScopedToEnrolledIngress(t *testing.T) {
+func TestNetworkPolicyWriterGuardCoversEveryNamespaceAndOperation(t *testing.T) {
 	const guard = "../../../../build/base-package/wizard/config/network-policy-controller.yaml"
 	docs, err := renderMeshManifestsInNamespace(t, "os-framework", false, map[string]any{}, guard)
 	if err != nil {
@@ -772,29 +771,15 @@ func TestHTTPMeshNetworkPolicyWriterGuardIsScopedToEnrolledIngress(t *testing.T)
 	const name = "olares-network-policy"
 	policy := docs["ValidatingAdmissionPolicy/"+name]["spec"].(map[string]any)
 	binding := docs["ValidatingAdmissionPolicyBinding/"+name]["spec"].(map[string]any)
-	const label = "traffic.olares.io/http-mesh-convergence"
-	var match, allow string
-	for _, raw := range policy["variables"].([]any) {
-		v := raw.(map[string]any)
-		if v["name"] == "enrolledIngress" {
-			match = v["expression"].(string)
-		}
-	}
-	for _, raw := range policy["validations"].([]any) {
-		expression := raw.(map[string]any)["expression"].(string)
-		if strings.HasPrefix(expression, "!variables.enrolledIngress ||") {
-			allow = expression
-		}
-	}
+	allow := policy["validations"].([]any)[0].(map[string]any)["expression"].(string)
 	rules := policy["matchConstraints"].(map[string]any)["resourceRules"].([]any)[0].(map[string]any)
 	if policy["failurePolicy"] != "Fail" || binding["policyName"] != name ||
 		!reflect.DeepEqual(binding["validationActions"], []any{"Deny", "Audit"}) ||
 		rules["resources"].([]any)[0] != "networkpolicies" ||
-		!slices.Contains(rules["operations"].([]any), any("DELETE")) ||
-		!strings.Contains(match, label) || !strings.Contains(match, "object.spec.ingress") ||
-		!strings.Contains(match, "oldObject.metadata.name == 'olares-http-mesh'") ||
-		!strings.Contains(allow, "system:serviceaccount:os-framework:os-internal") ||
-		!strings.Contains(allow, "authentication.kubernetes.io/pod-name") {
-		t.Fatal("expected scoped ingress and replacement protection with a bound platform writer")
+		!reflect.DeepEqual(rules["operations"], []any{"CREATE", "UPDATE", "DELETE"}) ||
+		policy["matchConditions"] != nil || !strings.Contains(allow, "system:serviceaccount:kube-system:olares-network-policy") ||
+		strings.Contains(allow, "os-internal") {
+		t.Fatal("every native NetworkPolicy write must pass the dedicated writer guard")
+
 	}
 }

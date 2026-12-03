@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"reflect"
 
+	"github.com/beclab/Olares/framework/app-service/pkg/security"
+
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
@@ -31,6 +33,9 @@ func ReconcileAccessPolicy(ctx context.Context, c client.Client, u *unstructured
 			return err
 		}
 		if deleting && controllerutil.ContainsFinalizer(u, bindingFinalizer) {
+			if err := b.transportWithdrawn(ctx, c); err != nil {
+				return err
+			}
 			original := u.DeepCopy()
 			controllerutil.RemoveFinalizer(u, bindingFinalizer)
 			return c.Patch(ctx, u, client.MergeFromWithOptions(original, client.MergeFromWithOptimisticLock{}))
@@ -68,12 +73,6 @@ func ReconcileAccessPolicy(ctx context.Context, c client.Client, u *unstructured
 	if err := b.stillActive(ctx, c); err != nil {
 		return errors.Join(err, b.withdrawAllows(ctx, c))
 	}
-	if err := b.reconcileTransport(ctx, c, false); err != nil {
-		return errors.Join(err, b.withdrawAllows(ctx, c))
-	}
-	if err := b.stillActive(ctx, c); err != nil {
-		return errors.Join(err, b.withdrawAllows(ctx, c))
-	}
 	if err := applyProjections(ctx, c, objects[3:]); err != nil {
 		return errors.Join(err, b.withdrawAllows(ctx, c))
 	}
@@ -85,7 +84,7 @@ func (b boundPolicy) withdraw(ctx context.Context, c client.Client) error {
 	if b.policy.RouteMode == RouteModeViaAppGateway {
 		return b.withdrawGateway(ctx, c)
 	}
-	return errors.Join(reconcileProjectedPolicy(ctx, c, b.policy), b.reconcileTransport(ctx, c, true))
+	return reconcileProjectedPolicy(ctx, c, b.policy)
 }
 
 func reconcileProjectedPolicy(ctx context.Context, c client.Client, p PolicySpec) error {
@@ -120,7 +119,8 @@ func applyProjections(ctx context.Context, c client.Client, desired []DesiredObj
 			return err
 		}
 		labels := existing.GetLabels()
-		if labels[ManagedByLabel] != ManagedByAccessPolicy || labels[PolicyNameLabel] != d.Object.GetLabels()[PolicyNameLabel] {
+		if labels[ManagedByLabel] != ManagedByAccessPolicy || labels[PolicyNameLabel] != d.Object.GetLabels()[PolicyNameLabel] ||
+			(d.GVK.Kind == "NetworkPolicy" && labels[security.RouteControlComponentLabel] != security.AccessTransportComponentValue) {
 			return fmt.Errorf("refusing to change %s %s/%s owned by another controller", d.GVK.Kind, d.Namespace, d.Name)
 		}
 		if d.Delete {

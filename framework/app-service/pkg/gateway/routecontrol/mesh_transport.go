@@ -261,7 +261,7 @@ func systemLoginTransport(ctx context.Context, c client.Client, srr *srrv1alpha1
 	return authTransportPair(ctx, c, transportLabels(client.ObjectKeyFromObject(srr)), "login-backend", backends[0].peer, backends[1])
 }
 
-func applyMeshTransport(ctx context.Context, c client.Client, gw GatewayRef, srr *srrv1alpha1.SharedRouteRegistry, service *corev1.Service, port int32, bootstrap map[client.ObjectKey]bool, settingsSave *meshTransportBackend) error {
+func routeTransportPolicies(ctx context.Context, c client.Client, gw GatewayRef, srr *srrv1alpha1.SharedRouteRegistry, service *corev1.Service, port int32, settingsSave *meshTransportBackend) ([]netv1.NetworkPolicy, error) {
 	key := client.ObjectKeyFromObject(srr)
 	labels := transportLabels(key)
 	gatewayPeer := meshTransportPeer{namespace: gw.gatewayNamespace(), selector: map[string]string{
@@ -271,7 +271,7 @@ func applyMeshTransport(ctx context.Context, c client.Client, gw GatewayRef, srr
 	}}
 	backend, err := transportBackend(ctx, c, service, port)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	policies := transportPair(labels, "http", gatewayPeer, backend)
 	// Every route egress write must carry the data plane's bootstrap grants.
@@ -282,13 +282,13 @@ func applyMeshTransport(ctx context.Context, c client.Client, gw GatewayRef, srr
 		{Namespace: "os-gateway", Name: "envoy-gateway"}:                       &controller,
 	} {
 		if err := c.Get(ctx, key, dependency); client.IgnoreNotFound(err) != nil {
-			return fmt.Errorf("read gateway bootstrap Service %s: %w", key, err)
+			return nil, fmt.Errorf("read gateway bootstrap Service %s: %w", key, err)
 		}
 	}
 	policies[0].Spec.Egress = append(policies[0].Spec.Egress, security.GatewayBootstrapEgressRules(&dns, &controller)...)
 	if settingsSave != nil {
-		// The App Service Helm chart owns ingress. Route control grants only
-		// the outbound leg before attaching the Settings write rule.
+		// The framework baseline covers ingress. This route adds only the
+		// outbound leg for the Settings write rule.
 		outbound := transportPair(labels, "settings-save", gatewayPeer, *settingsSave)[0]
 		policies[0].Spec.Egress = append(policies[0].Spec.Egress, outbound.Spec.Egress...)
 	}
@@ -297,28 +297,23 @@ func applyMeshTransport(ctx context.Context, c client.Client, gw GatewayRef, srr
 		for _, namespace := range []string{autheliaNSForSRR(srr), "os-framework"} {
 			var svc corev1.Service
 			if err := c.Get(ctx, client.ObjectKey{Namespace: namespace, Name: AutheliaBackendServiceName}, &svc); err != nil {
-				return err
+				return nil, err
 			}
 			b, err := transportBackend(ctx, c, &svc, AutheliaBackendPort)
 			if err != nil {
-				return err
+				return nil, err
 			}
 			auth = append(auth, b)
 		}
 		policies = append(policies, transportPair(labels, "auth-proxy", gatewayPeer, auth[0])...)
 		authServer, err := authTransportPair(ctx, c, labels, "auth-server", auth[0].peer, auth[1])
 		if err != nil {
-			return err
+			return nil, err
 		}
 		policies = append(policies, authServer...)
 	}
 
-	keep, err := upsertMeshTransports(ctx, c, key, policies)
-	if err != nil {
-		return err
-	}
-	maps.Copy(keep, bootstrap)
-	return pruneMeshTransport(ctx, c, key, keep)
+	return policies, nil
 }
 
 func upsertMeshTransports(ctx context.Context, c client.Client, key client.ObjectKey, policies []netv1.NetworkPolicy) (map[client.ObjectKey]bool, error) {
@@ -374,7 +369,7 @@ func pruneMeshTransport(ctx context.Context, c client.Client, key client.ObjectK
 		return err
 	}
 	for _, policy := range policies.Items {
-		if !keep[client.ObjectKeyFromObject(&policy)] {
+		if !keep[client.ObjectKeyFromObject(&policy)] && strings.HasPrefix(policy.Name, "olares-route-"+policy.Labels[routeTransportLabel]+"-") {
 			if err := c.Delete(ctx, &policy, client.Preconditions{UID: &policy.UID, ResourceVersion: &policy.ResourceVersion}); client.IgnoreNotFound(err) != nil {
 				return err
 			}

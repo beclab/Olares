@@ -7,11 +7,16 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	catalog "github.com/beclab/Olares/framework/app-service/networkpolicy"
+	"github.com/beclab/Olares/framework/app-service/pkg/gateway"
+	srr "github.com/beclab/Olares/framework/app-service/pkg/gateway/v1alpha1"
+	"github.com/beclab/Olares/framework/app-service/pkg/mesh"
 	core "k8s.io/api/core/v1"
+	discovery "k8s.io/api/discovery/v1"
 	netv1 "k8s.io/api/networking/v1"
 	rbac "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -23,12 +28,31 @@ import (
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 	kubeconfig "k8s.io/client-go/tools/clientcmd/api"
+	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
 )
 
-// The fixture has no Olares or Linkerd CRDs, scheduler, CNI or existing
+// A broken kubeconfig must stop the process before it can serve readiness.
+func TestControllerRejectsInvalidKubeconfig(t *testing.T) {
+	if os.Getenv("OLARES_TEST_NP_BAD_CONFIG") == "1" {
+		main()
+		return
+	}
+	path := filepath.Join(t.TempDir(), "invalid-kubeconfig")
+	if err := os.WriteFile(path, []byte("apiVersion: ["), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestControllerRejectsInvalidKubeconfig$")
+	cmd.Env = append(os.Environ(), "KUBECONFIG="+path, "OLARES_TEST_NP_BAD_CONFIG=1")
+	out, err := cmd.CombinedOutput()
+	if err == nil || !bytes.Contains(out, []byte("invalid-kubeconfig")) {
+		t.Fatalf("expected a startup error identifying the configuration: %v %s", err, out)
+	}
+}
+
+// The fixture starts without Olares or Linkerd CRDs, scheduler, CNI or existing
 // kubeconfig. Real API admission and RBAC apply to each reconciliation.
 func TestStandaloneColdStartUpgradeAndRestart(t *testing.T) {
 	if os.Getenv("OLARES_TEST_NP_CHILD") == "1" {
@@ -59,8 +83,16 @@ func TestStandaloneColdStartUpgradeAndRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, finish := context.WithTimeout(t.Context(), 70*time.Second)
+	ctx, finish := context.WithTimeout(t.Context(), 120*time.Second)
 	defer finish()
+	ns := &core.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "user-space-alice"}}
+	if err := admin.Create(ctx, ns); err != nil {
+		t.Fatal(err)
+	}
+	legacy := &netv1.NetworkPolicy{ObjectMeta: metav1.ObjectMeta{Namespace: ns.Name, Name: "app-np"}, Spec: netv1.NetworkPolicySpec{PolicyTypes: []netv1.PolicyType{netv1.PolicyTypeIngress}, Ingress: []netv1.NetworkPolicyIngressRule{{}}}}
+	if err := admin.Create(ctx, legacy); err != nil {
+		t.Fatal(err)
+	}
 	file, err := os.Open("../../../../build/base-package/wizard/config/network-policy-controller.yaml")
 	if err != nil {
 		t.Fatal(err)
@@ -79,14 +111,6 @@ func TestStandaloneColdStartUpgradeAndRestart(t *testing.T) {
 		if err := admin.Create(ctx, obj); err != nil {
 			t.Fatalf("bootstrap %s: %v", obj.GetKind(), err)
 		}
-	}
-	ns := &core.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "user-space-alice"}}
-	if err := admin.Create(ctx, ns); err != nil {
-		t.Fatal(err)
-	}
-	legacy := &netv1.NetworkPolicy{ObjectMeta: metav1.ObjectMeta{Namespace: ns.Name, Name: "app-np"}, Spec: netv1.NetworkPolicySpec{PolicyTypes: []netv1.PolicyType{netv1.PolicyTypeIngress}, Ingress: []netv1.NetworkPolicyIngressRule{{}}}}
-	if err := admin.Create(ctx, legacy); err != nil {
-		t.Fatal(err)
 	}
 	controller := rest.CopyConfig(cfg)
 	controller.Impersonate.UserName = "system:serviceaccount:kube-system:olares-network-policy"
@@ -112,6 +136,11 @@ func TestStandaloneColdStartUpgradeAndRestart(t *testing.T) {
 	start := func() func() {
 		t.Helper()
 		cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestStandaloneColdStartUpgradeAndRestart$")
+		// go test passes its coverage directory as a flag. Forward it so
+		// the parent includes the real controller process in its profile.
+		if dir := os.Getenv("GOCOVERDIR"); testing.CoverMode() != "" && dir != "" {
+			cmd.Args = append(cmd.Args, "-test.gocoverdir="+dir)
+		}
 		cmd.Env = append(os.Environ(), "OLARES_TEST_NP_CHILD=1", "KUBECONFIG="+path)
 		var output bytes.Buffer
 		cmd.Stdout, cmd.Stderr = &output, &output
@@ -155,71 +184,154 @@ func TestStandaloneColdStartUpgradeAndRestart(t *testing.T) {
 		}
 	}
 	stop := start()
-	verify()
-	stop()
+	func() {
+		defer stop()
+		verify()
+		verifyLateRouteAPI(t, ctx, cfg, admin)
+	}()
 	var drift netv1.NetworkPolicy
 	if err := admin.Get(ctx, denyKey, &drift); err != nil {
 		t.Fatal(err)
 	}
 	drift.Spec.Ingress = legacy.Spec.Ingress
-	if err := admin.Update(ctx, &drift); err != nil {
+	if err := restricted.Update(ctx, &drift); err != nil {
 		t.Fatal(err)
 	}
 	stop = start()
 	defer stop()
 	verify()
 
-	// Give the old writer real permission on this namespace; its request
-	// must still be denied by admission during version overlap.
-	role := &rbac.Role{ObjectMeta: metav1.ObjectMeta{Name: "legacy-writer", Namespace: ns.Name}, Rules: []rbac.PolicyRule{{APIGroups: []string{"networking.k8s.io"}, Resources: []string{"networkpolicies"}, Verbs: []string{"create"}}}}
+	// Give both principals real RBAC access. Match the admission policy name in
+	// every denial to distinguish enforcement from a missing RBAC permission.
+	role := &rbac.Role{ObjectMeta: metav1.ObjectMeta{Name: "legacy-writer", Namespace: ns.Name}, Rules: []rbac.PolicyRule{{APIGroups: []string{netv1.GroupName}, Resources: []string{"networkpolicies"}, Verbs: []string{"create", "update", "delete"}}}}
 	if err := admin.Create(ctx, role); err != nil {
 		t.Fatal(err)
 	}
-	binding := &rbac.RoleBinding{ObjectMeta: role.ObjectMeta, RoleRef: rbac.RoleRef{APIGroup: rbac.GroupName, Kind: "Role", Name: role.Name}, Subjects: []rbac.Subject{{Kind: "ServiceAccount", Name: "os-internal", Namespace: "os-framework"}}}
-	binding.ResourceVersion = ""
-	binding.UID = ""
+	subjects := []rbac.Subject{
+		{Kind: "ServiceAccount", Name: "os-internal", Namespace: "os-framework"},
+		{Kind: "ServiceAccount", Name: "namespace-controller", Namespace: "kube-system"},
+	}
+	binding := &rbac.RoleBinding{ObjectMeta: metav1.ObjectMeta{Name: role.Name, Namespace: ns.Name}, RoleRef: rbac.RoleRef{APIGroup: rbac.GroupName, Kind: "Role", Name: role.Name}, Subjects: subjects}
 	if err := admin.Create(ctx, binding); err != nil {
 		t.Fatal(err)
 	}
-	old := rest.CopyConfig(cfg)
-	old.Impersonate.UserName = "system:serviceaccount:os-framework:os-internal"
-	oldClient, err := client.New(old, client.Options{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	probe := &netv1.NetworkPolicy{ObjectMeta: metav1.ObjectMeta{Name: "rbac-probe", Namespace: ns.Name}, Spec: netv1.NetworkPolicySpec{PolicyTypes: []netv1.PolicyType{netv1.PolicyTypeIngress}}}
-	if err := oldClient.Create(ctx, probe); err != nil {
-		t.Fatalf("old writer control request: %v", err)
-	}
-	probe.ObjectMeta = metav1.ObjectMeta{Name: "app-np", Namespace: ns.Name}
-	if err := oldClient.Create(ctx, probe); !apierrors.IsForbidden(err) && !apierrors.IsInvalid(err) {
-		t.Fatalf("old writer could recreate retired policy: %v", err)
-	}
-	// A grant in an enrolled namespace must hit the bootstrap admission guard
-	// even before Helm installs the framework.
-	probe.ObjectMeta = metav1.ObjectMeta{Name: "test-mesh-grant", Namespace: ns.Name}
-	probe.Spec.Ingress = []netv1.NetworkPolicyIngressRule{{From: []netv1.NetworkPolicyPeer{{PodSelector: &metav1.LabelSelector{MatchLabels: map[string]string{"app": "test-client"}}}}}}
-	if err := oldClient.Create(ctx, probe.DeepCopy(), client.DryRunAll); err != nil {
-		t.Fatalf("unenrolled control request: %v", err)
-	}
-	if err := admin.Get(ctx, client.ObjectKey{Name: ns.Name}, ns); err != nil {
-		t.Fatal(err)
-	}
-	ns.Labels["traffic.olares.io/http-mesh-convergence"] = "required"
-	if err := admin.Update(ctx, ns); err != nil {
-		t.Fatal(err)
-	}
-	if err := wait.PollUntilContextCancel(ctx, 100*time.Millisecond, true, func(ctx context.Context) (bool, error) {
-		err := oldClient.Create(ctx, probe.DeepCopy(), client.DryRunAll)
-		if apierrors.IsForbidden(err) || apierrors.IsInvalid(err) {
-			return true, nil
+	as := func(name string) client.Client {
+		cfg := rest.CopyConfig(cfg)
+		cfg.Impersonate.UserName = name
+		c, err := client.New(cfg, client.Options{})
+		if err != nil {
+			t.Fatal(err)
 		}
-		return false, err
+		return c
+	}
+	old := as("system:serviceaccount:os-framework:os-internal")
+	gc := as("system:serviceaccount:kube-system:namespace-controller")
+	denied := func(err error) {
+		t.Helper()
+		if !(apierrors.IsForbidden(err) || apierrors.IsInvalid(err)) || !strings.Contains(err.Error(), "dedicated network policy controller") {
+			t.Fatalf("expected rejection by the NetworkPolicy admission policy, got %v", err)
+		}
+	}
+	for _, name := range []string{"app-np", "olares-route-old-http-egress", "grant-old-transport-target-ingress", "third-party-policy"} {
+		p := &netv1.NetworkPolicy{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns.Name}, Spec: netv1.NetworkPolicySpec{PolicyTypes: []netv1.PolicyType{netv1.PolicyTypeIngress}}}
+		denied(old.Create(ctx, p.DeepCopy(), client.DryRunAll))
+	}
+	probe := &netv1.NetworkPolicy{ObjectMeta: metav1.ObjectMeta{Name: "transport-probe", Namespace: ns.Name}, Spec: netv1.NetworkPolicySpec{PolicyTypes: []netv1.PolicyType{netv1.PolicyTypeIngress}}}
+	if err := restricted.Create(ctx, probe); err != nil {
+		t.Fatal(err)
+	}
+	denied(old.Update(ctx, probe.DeepCopy(), client.DryRunAll))
+	denied(old.Delete(ctx, probe.DeepCopy(), client.DryRunAll))
+	denied(gc.Delete(ctx, probe.DeepCopy(), client.DryRunAll))
+	if err := admin.Delete(ctx, ns); err != nil {
+		t.Fatal(err)
+	}
+	denied(old.Delete(ctx, probe.DeepCopy(), client.DryRunAll))
+	if err := wait.PollUntilContextCancel(ctx, 100*time.Millisecond, true, func(ctx context.Context) (bool, error) {
+		err := gc.Delete(ctx, probe.DeepCopy(), client.DryRunAll)
+		if err != nil && strings.Contains(err.Error(), "dedicated network policy controller") {
+			return false, nil // admission's namespace informer may still be catching up
+		}
+		return err == nil, err
 	}); err != nil {
-		t.Fatalf("unbound identity retained enrolled mesh access: %v", err)
+		t.Fatalf("namespace controller could not clean up a terminating namespace: %v", err)
 	}
-	if err := restricted.Create(ctx, probe.DeepCopy(), client.DryRunAll); err != nil {
-		t.Fatalf("controller cannot maintain enrolled ingress: %v", err)
-	}
+}
 
+// Bring up the shipped source API after the production controller is running.
+// Endpoint readiness is supplied by the fixture in place of a scheduler/CNI.
+func verifyLateRouteAPI(t *testing.T, ctx context.Context, cfg *rest.Config, c client.Client) {
+	t.Helper()
+	if _, err := envtest.InstallCRDs(cfg, envtest.CRDInstallOptions{Paths: []string{"../../.olares/config/cluster/crds/gateway.olares.io_sharedrouteregistries.yaml"}, ErrorIfPathMissing: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := srr.AddToScheme(c.Scheme()); err != nil {
+		t.Fatal(err)
+	}
+	create := func(obj client.Object) {
+		t.Helper()
+		if err := c.Create(ctx, obj); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const namespace = "user-space-bob"
+	create(&core.Namespace{ObjectMeta: metav1.ObjectMeta{Name: namespace}})
+	create(&core.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "os-gateway"}})
+	create(&core.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: "fixture"}})
+	label := map[string]string{"app": "fixture"}
+	svc := &core.Service{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: "fixture"}, Spec: core.ServiceSpec{Selector: label, Ports: []core.ServicePort{{Name: "http", Port: 8080}}}}
+	create(svc)
+	pod := &core.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: "fixture", Labels: label, Annotations: map[string]string{mesh.LinkerdDefaultInboundPolicyAnnotation: mesh.InboundPolicyClusterAuthenticated}}, Spec: core.PodSpec{
+		ServiceAccountName: "fixture", InitContainers: []core.Container{{Name: "linkerd-init", Image: "fixture"}},
+		Containers: []core.Container{{Name: mesh.LinkerdProxyContainer, Image: "fixture", Env: []core.EnvVar{{Name: mesh.LinkerdProxyInboundPolicyEnv, Value: mesh.InboundPolicyClusterAuthenticated}}}},
+	}}
+	create(pod)
+	pod.Status = core.PodStatus{Phase: core.PodRunning, PodIP: "10.0.1.2", ContainerStatuses: []core.ContainerStatus{{Name: mesh.LinkerdProxyContainer, Ready: true, Image: "fixture", ImageID: "fixture"}}}
+	if err := c.Status().Update(ctx, pod); err != nil {
+		t.Fatal(err)
+	}
+	create(&discovery.EndpointSlice{
+		ObjectMeta:  metav1.ObjectMeta{Namespace: namespace, Name: "fixture", Labels: map[string]string{discovery.LabelServiceName: svc.Name}, OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(svc, core.SchemeGroupVersion.WithKind("Service"))}},
+		AddressType: discovery.AddressTypeIPv4, Ports: []discovery.EndpointPort{{Name: ptr.To("http"), Port: ptr.To(int32(8080))}},
+		Endpoints: []discovery.Endpoint{{Addresses: []string{pod.Status.PodIP}, Conditions: discovery.EndpointConditions{Ready: ptr.To(true)}, TargetRef: &core.ObjectReference{Kind: "Pod", Namespace: namespace, Name: pod.Name, UID: pod.UID}}},
+	})
+	route := &srr.SharedRouteRegistry{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: "fixture", Annotations: map[string]string{gateway.AnnotationAuthMode: gateway.AuthModeNone}}, Spec: srr.SharedRouteRegistrySpec{
+		EntranceClass: srr.EntranceClassApplication, HostPatterns: []string{"fixture.example.org"}, Upstream: srr.UpstreamRef{ServiceName: svc.Name, Port: 8080},
+	}}
+	create(route)
+	waitForPair := func(expected int) {
+		t.Helper()
+		var last int
+		if err := wait.PollUntilContextCancel(ctx, 200*time.Millisecond, true, func(ctx context.Context) (bool, error) {
+			var rules netv1.NetworkPolicyList
+			err := c.List(ctx, &rules, client.HasLabels{"gateway.olares.io/transport-route"})
+			if err != nil {
+				return false, err
+			}
+			last = len(rules.Items)
+			for _, rule := range rules.Items {
+				switch rule.Namespace {
+				case namespace:
+					if len(rule.Spec.Ingress) != 1 || rule.Spec.PodSelector.MatchLabels["app"] != "fixture" {
+						t.Fatalf("unexpected tenant ingress %s", rule.Name)
+					}
+				case "os-gateway":
+					if len(rule.Spec.Egress) == 0 || len(rule.Spec.Egress[0].To) != 1 || rule.Spec.Egress[0].To[0].NamespaceSelector == nil ||
+						rule.Spec.Egress[0].To[0].NamespaceSelector.MatchLabels["kubernetes.io/metadata.name"] != namespace {
+						t.Fatalf("unexpected gateway destination %s", rule.Name)
+					}
+				default:
+					t.Fatalf("route created a grant in unrelated namespace %s", rule.Namespace)
+				}
+			}
+			return last == expected, nil
+		}); err != nil {
+			t.Fatalf("wanted %d route policies, last observed %d: %v", expected, last, err)
+		}
+	}
+	waitForPair(2)
+	if err := c.Delete(ctx, route); err != nil {
+		t.Fatal(err)
+	}
+	waitForPair(0)
 }

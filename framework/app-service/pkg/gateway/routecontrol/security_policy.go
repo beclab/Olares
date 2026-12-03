@@ -117,7 +117,8 @@ func desiredSharedRouteSecurityPolicy(srr *srrv1alpha1.SharedRouteRegistry) *uns
 							},
 						},
 						"remoteJWKS": map[string]any{
-							"uri": CallerJWTJWKSURI,
+							"uri":           CallerJWTJWKSURI,
+							"cacheDuration": "300s",
 							"backendRefs": []any{
 								map[string]any{
 									"group":     "",
@@ -125,6 +126,7 @@ func desiredSharedRouteSecurityPolicy(srr *srrv1alpha1.SharedRouteRegistry) *uns
 									"name":      CallerJWTJWKSServiceName,
 									"namespace": CallerJWTJWKSServiceNamespace,
 									"port":      int64(CallerJWTJWKSServicePort),
+									"weight":    int64(1),
 								},
 							},
 						},

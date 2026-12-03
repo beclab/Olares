@@ -6,7 +6,9 @@ import (
 	"os"
 
 	"github.com/beclab/Olares/framework/app-service/controllers"
+	"github.com/beclab/Olares/framework/app-service/pkg/access"
 	"github.com/beclab/Olares/framework/app-service/pkg/gateway/meshinagent"
+	"github.com/beclab/Olares/framework/app-service/pkg/gateway/routecontrol"
 	srr "github.com/beclab/Olares/framework/app-service/pkg/gateway/v1alpha1"
 	"github.com/beclab/Olares/framework/app-service/pkg/mesh"
 	iam "github.com/beclab/api/iam/v1alpha2"
@@ -15,6 +17,7 @@ import (
 	"k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 	metrics "sigs.k8s.io/controller-runtime/pkg/metrics/server"
@@ -42,6 +45,18 @@ func run(ctx context.Context, cfg *rest.Config, probes string) error {
 	meshinagent.SetMeshControlPlaneReadyCheck(mesh.IsControlPlaneReady)
 	controller := &controllers.NetworkPolicyReconciler{KubeClient: kube, DynamicClient: dc}
 	if err := controller.SetupWithManager(mgr); err != nil {
+		return err
+	}
+	// Use direct reads for optional APIs and authorization decisions. Waiting
+	// for a CRD informer here would stall the namespace baseline on cold start.
+	direct, err := client.New(cfg, client.Options{Scheme: scheme.Scheme, Mapper: mgr.GetRESTMapper()})
+	if err != nil {
+		return err
+	}
+	if err := mgr.Add(transportWorker("route-transport", direct, routecontrol.SyncRouteTransports)); err != nil {
+		return err
+	}
+	if err := mgr.Add(transportWorker("access-transport", direct, access.SyncAccessTransports)); err != nil {
 		return err
 	}
 	if err := mgr.AddReadyzCheck("ready", healthz.Ping); err != nil {

@@ -112,6 +112,17 @@ func TestGatewayTransportScopesAndWithdrawsOnBackendLoss(t *testing.T) {
 	objs[2].(*discoveryv1.EndpointSlice).Ports[0].Port = ptr.To(int32(8080))
 	c := fake.NewClientBuilder().WithScheme(testScheme(t)).WithObjects(objs...).Build()
 	res, err := ReconcileSharedRoute(ctx, c, GatewayRef{}, srr)
+	if err != nil || res.Reason != ReasonAwaitingDataPlane {
+		t.Fatalf("route was published before transport: %+v %v", res, err)
+	}
+	var before netv1.NetworkPolicyList
+	if err := c.List(ctx, &before); err != nil || len(before.Items) != 1 || before.Items[0].Name != legacy.Name {
+		t.Fatalf("application publisher modified the native policies: %+v %v", before.Items, err)
+	}
+	if err := SyncRouteTransports(ctx, c); err != nil {
+		t.Fatal(err)
+	}
+	res, err = ReconcileSharedRoute(ctx, c, GatewayRef{}, srr)
 	if err != nil || res.Status != metav1.ConditionTrue {
 		t.Fatalf("route did not reconcile: %+v %v", res, err)
 	}
@@ -155,7 +166,7 @@ func TestGatewayTransportScopesAndWithdrawsOnBackendLoss(t *testing.T) {
 	if err := c.Delete(ctx, svc); err != nil {
 		t.Fatal(err)
 	}
-	res, err = ReconcileSharedRoute(ctx, c, GatewayRef{}, srr)
+	res, err = reconcileRouteFixture(ctx, c, GatewayRef{}, srr)
 	if err != nil || res.Reason != ReasonBackendMissing {
 		t.Fatalf("missing backend not withdrawn: %+v %v", res, err)
 	}
@@ -207,7 +218,7 @@ func TestGatewayBootstrapPrecedesIsolationAndRepairsOldRoutePolicy(t *testing.T)
 			checkWrite(obj)
 			return c.Create(ctx, obj, opts...)
 		}}).Build()
-	if result, err := ReconcileSharedRoute(ctx, c, GatewayRef{}, srr); err != nil || result.Status != metav1.ConditionTrue || writes == 0 {
+	if result, err := reconcileRouteFixture(ctx, c, GatewayRef{}, srr); err != nil || result.Status != metav1.ConditionTrue || writes == 0 {
 		t.Fatalf("route bootstrap failed without namespace readiness: %+v %v, writes %d", result, err, writes)
 	}
 	key := client.ObjectKey{Namespace: "os-gateway", Name: "olares-route-" + transportLabels(client.ObjectKeyFromObject(srr))[routeTransportLabel] + "-http-egress"}
@@ -220,7 +231,7 @@ func TestGatewayBootstrapPrecedesIsolationAndRepairsOldRoutePolicy(t *testing.T)
 	if err := c.Update(ctx, &old); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ReconcileSharedRoute(ctx, c, GatewayRef{}, srr); err != nil {
+	if _, err := reconcileRouteFixture(ctx, c, GatewayRef{}, srr); err != nil {
 		t.Fatal(err)
 	}
 	var repaired netv1.NetworkPolicy
@@ -234,7 +245,7 @@ func TestGatewayBootstrapPrecedesIsolationAndRepairsOldRoutePolicy(t *testing.T)
 		}
 		return c.Get(ctx, key, obj, opts...)
 	}})
-	if err := applyMeshTransport(ctx, broken, GatewayRef{}, srr, svc, 80, nil, nil); !errors.Is(err, readError) {
+	if _, err := routeTransportPolicies(ctx, broken, GatewayRef{}, srr, svc, 80, nil); !errors.Is(err, readError) {
 		t.Fatalf("bootstrap read failure ignored: %v", err)
 	}
 	var after netv1.NetworkPolicy
@@ -256,7 +267,7 @@ func TestGatewayTransportRejectsForeignWriterAndPrunesDeletedRegistry(t *testing
 	foreign := &netv1.NetworkPolicy{ObjectMeta: metav1.ObjectMeta{Namespace: "os-gateway",
 		Name: "olares-route-" + transportLabels(key)[routeTransportLabel] + "-http-egress"}}
 	c := fake.NewClientBuilder().WithScheme(testScheme(t)).WithObjects(meshedServiceObjects(svc, srr, foreign)...).Build()
-	res, err := ReconcileSharedRoute(ctx, c, GatewayRef{}, srr)
+	res, err := reconcileRouteFixture(ctx, c, GatewayRef{}, srr)
 	if err != nil || res.Reason != ReasonAwaitingDataPlane {
 		t.Fatalf("foreign policy was adopted: %+v %v", res, err)
 	}
@@ -266,7 +277,7 @@ func TestGatewayTransportRejectsForeignWriterAndPrunesDeletedRegistry(t *testing
 	if err := c.Delete(ctx, foreign); err != nil {
 		t.Fatal(err)
 	}
-	res, err = ReconcileSharedRoute(ctx, c, GatewayRef{}, srr)
+	res, err = reconcileRouteFixture(ctx, c, GatewayRef{}, srr)
 	if err != nil || res.Status != metav1.ConditionTrue {
 		t.Fatalf("route did not recover after collision: %+v %v", res, err)
 	}
@@ -274,6 +285,9 @@ func TestGatewayTransportRejectsForeignWriterAndPrunesDeletedRegistry(t *testing
 		t.Fatal(err)
 	}
 	if _, err := (&SharedRouteReconciler{Client: c}).Reconcile(ctx, reconcile.Request{NamespacedName: key}); err != nil {
+		t.Fatal(err)
+	}
+	if err := SyncRouteTransports(ctx, c); err != nil {
 		t.Fatal(err)
 	}
 	var policies netv1.NetworkPolicyList
@@ -461,7 +475,7 @@ func TestSystemLoginStartsBackendTransportBeforeFrontend(t *testing.T) {
 	}
 	checkRoute := func(want string) {
 		t.Helper()
-		result, err := ReconcileSharedRoute(ctx, c, GatewayRef{}, srr)
+		result, err := reconcileRouteFixture(ctx, c, GatewayRef{}, srr)
 		if err != nil || result.Reason != want {
 			t.Fatalf("login reconcile = %+v, %v; want %q", result, err, want)
 		}
@@ -731,7 +745,7 @@ func TestSystemLoginStartsBackendTransportBeforeFrontend(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	result, err := ReconcileSharedRoute(ctx, c, GatewayRef{}, desktop)
+	result, err := reconcileRouteFixture(ctx, c, GatewayRef{}, desktop)
 	if err != nil || result.Reason != ReasonReconciled {
 		t.Fatalf("desktop reconcile = %+v, %v", result, err)
 	}
@@ -796,7 +810,7 @@ func TestSystemLoginStartsBackendTransportBeforeFrontend(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, entry := range []*srrv1alpha1.SharedRouteRegistry{srr, desktop} {
-		result, err := ReconcileSharedRoute(ctx, c, GatewayRef{}, entry)
+		result, err := reconcileRouteFixture(ctx, c, GatewayRef{}, entry)
 		if err != nil || result.Reason != ReasonAwaitingDataPlane ||
 			!strings.Contains(result.Message, "systemserver-existing-9091") {
 			t.Fatalf("%s without Auth proxy policy: %+v, %v", entry.Name, result, err)
@@ -812,7 +826,7 @@ func TestSystemLoginStartsBackendTransportBeforeFrontend(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, entry := range []*srrv1alpha1.SharedRouteRegistry{srr, desktop} {
-		result, err := ReconcileSharedRoute(ctx, c, GatewayRef{}, entry)
+		result, err := reconcileRouteFixture(ctx, c, GatewayRef{}, entry)
 		if err != nil || result.Reason != ReasonReconciled || result.HTTPRouteName != entry.Name {
 			t.Fatalf("%s did not recover: %+v, %v", entry.Name, result, err)
 		}
@@ -874,4 +888,18 @@ func TestSharedRouteReconcilesServiceCreatedAfterRegistry(t *testing.T) {
 	if got := reconcileOnce(); got.RequeueAfter <= 0 || srr.Status.Conditions[0].Reason != ReasonAwaitingDataPlane || srr.Status.HTTPRouteName != "" {
 		t.Fatalf("Service creation either stuck or published an unready backend: %+v, %+v", got, srr.Status)
 	}
+}
+
+// Drive the independent publishers in the same order as their work queues:
+// stage the L7 prerequisites, let the NP controller reconcile, then observe.
+func reconcileRouteFixture(ctx context.Context, c client.Client, gw GatewayRef, r *srrv1alpha1.SharedRouteRegistry) (ReconcileResult, error) {
+	if _, err := ReconcileSharedRoute(ctx, c, gw, r); err != nil {
+		return ReconcileResult{}, err
+	}
+	writeErr := reconcileRouteTransport(ctx, c, gw, r)
+	result, err := ReconcileSharedRoute(ctx, c, gw, r)
+	if result.Status == metav1.ConditionTrue {
+		err = errors.Join(err, writeErr)
+	}
+	return result, err
 }

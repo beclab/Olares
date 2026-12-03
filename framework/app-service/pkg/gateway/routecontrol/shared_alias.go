@@ -80,11 +80,6 @@ func desiredSharedAliasPolicy(srr *srrv1alpha1.SharedRouteRegistry) *unstructure
 	policy.SetName(srr.Name + sharedAliasSuffix)
 	spec := policy.Object["spec"].(map[string]any)
 	spec["targetRef"].(map[string]any)["name"] = policy.GetName()
-	// Declare API defaults so policy readback can stabilize after admission.
-	provider := spec["jwt"].(map[string]any)["providers"].([]any)[0].(map[string]any)
-	jwks := provider["remoteJWKS"].(map[string]any)
-	jwks["cacheDuration"] = "300s"
-	jwks["backendRefs"].([]any)[0].(map[string]any)["weight"] = int64(1)
 	spec["authorization"] = map[string]any{
 		"defaultAction": "Deny",
 		"rules": []any{map[string]any{

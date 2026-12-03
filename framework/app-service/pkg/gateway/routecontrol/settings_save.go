@@ -160,10 +160,7 @@ func reconcileSettingsSaveGrant(ctx context.Context, c client.Client, key client
 		}
 		return nil
 	}
-	spec := map[string]any{
-		"from": []any{map[string]any{"group": "gateway.networking.k8s.io", "kind": "HTTPRoute", "namespace": key.Namespace}},
-		"to":   []any{map[string]any{"group": "", "kind": "Service", "name": settingsSaveService}},
-	}
+	spec := settingsSaveGrantSpec(key)
 	if apierrors.IsNotFound(err) {
 		current.SetName(name)
 		current.SetNamespace(settingsSaveNamespace)
@@ -176,4 +173,11 @@ func reconcileSettingsSaveGrant(ctx context.Context, c client.Client, key client
 		return c.Update(ctx, current)
 	}
 	return nil
+}
+
+func settingsSaveGrantSpec(key client.ObjectKey) map[string]any {
+	return map[string]any{
+		"from": []any{map[string]any{"group": "gateway.networking.k8s.io", "kind": "HTTPRoute", "namespace": key.Namespace}},
+		"to":   []any{map[string]any{"group": "", "kind": "Service", "name": settingsSaveService}},
+	}
 }

@@ -160,7 +160,7 @@ func TestReconcileSharedRouteGatewayMode(t *testing.T) {
 	}
 	c := fake.NewClientBuilder().WithScheme(s).WithObjects(meshedServiceObjects(svc, srr)...).Build()
 
-	res, err := ReconcileSharedRoute(context.Background(), c, GatewayRef{}, srr)
+	res, err := reconcileRouteFixture(context.Background(), c, GatewayRef{}, srr)
 	if err != nil {
 		t.Fatalf("ReconcileSharedRoute: %v", err)
 	}
@@ -216,7 +216,7 @@ func TestReconcileSharedRouteGatewayModeApplicationSection(t *testing.T) {
 	}
 	c := fake.NewClientBuilder().WithScheme(s).WithObjects(meshedServiceObjects(svc, srr)...).Build()
 
-	res, err := ReconcileSharedRoute(context.Background(), c, GatewayRef{}, srr)
+	res, err := reconcileRouteFixture(context.Background(), c, GatewayRef{}, srr)
 	if err != nil {
 		t.Fatalf("ReconcileSharedRoute: %v", err)
 	}
@@ -266,7 +266,7 @@ func TestReconcileSharedRouteGatewayModeEmptyEntranceClassDefaultsToShared(t *te
 	}
 	c := fake.NewClientBuilder().WithScheme(s).WithObjects(meshedServiceObjects(svc, srr)...).Build()
 
-	if _, err := ReconcileSharedRoute(context.Background(), c, GatewayRef{}, srr); err != nil {
+	if _, err := reconcileRouteFixture(context.Background(), c, GatewayRef{}, srr); err != nil {
 		t.Fatalf("ReconcileSharedRoute: %v", err)
 	}
 
@@ -306,7 +306,7 @@ func TestReconcileSharedRouteGatewayModeApplicationHostContracts(t *testing.T) {
 	}
 	c := fake.NewClientBuilder().WithScheme(s).WithObjects(meshedServiceObjects(svc, srr)...).Build()
 
-	if _, err := ReconcileSharedRoute(context.Background(), c, GatewayRef{}, srr); err != nil {
+	if _, err := reconcileRouteFixture(context.Background(), c, GatewayRef{}, srr); err != nil {
 		t.Fatalf("ReconcileSharedRoute: %v", err)
 	}
 
@@ -350,7 +350,7 @@ func TestReconcileSharedRouteGatewayModeApplicationMultiEntranceHostPattern(t *t
 	}
 	c := fake.NewClientBuilder().WithScheme(s).WithObjects(meshedServiceObjects(svc, srr)...).Build()
 
-	res, err := ReconcileSharedRoute(context.Background(), c, GatewayRef{}, srr)
+	res, err := reconcileRouteFixture(context.Background(), c, GatewayRef{}, srr)
 	if err != nil {
 		t.Fatalf("ReconcileSharedRoute: %v", err)
 	}
@@ -396,7 +396,7 @@ func TestReconcileSharedRouteGatewayModeApplicationBootstrapReady(t *testing.T) 
 	}
 	c := fake.NewClientBuilder().WithScheme(s).WithObjects(meshedServiceObjects(svc, srr)...).Build()
 
-	res, err := ReconcileSharedRoute(context.Background(), c, GatewayRef{}, srr)
+	res, err := reconcileRouteFixture(context.Background(), c, GatewayRef{}, srr)
 	if err != nil {
 		t.Fatalf("ReconcileSharedRoute: %v", err)
 	}
@@ -422,7 +422,7 @@ func TestReconcileSharedRouteDirectMode(t *testing.T) {
 		Spec:       srrv1alpha1.SharedRouteRegistrySpec{RouteMode: srrv1alpha1.RouteModeDirect},
 	}
 	c := fake.NewClientBuilder().WithScheme(s).WithObjects(srr).Build()
-	res, err := ReconcileSharedRoute(context.Background(), c, GatewayRef{}, srr)
+	res, err := reconcileRouteFixture(context.Background(), c, GatewayRef{}, srr)
 	if err != nil {
 		t.Fatalf("ReconcileSharedRoute direct: %v", err)
 	}
@@ -448,7 +448,7 @@ func TestApplyHTTPRouteMaterializesTimeouts(t *testing.T) {
 	}
 	c := fake.NewClientBuilder().WithScheme(s).WithObjects(meshedServiceObjects(svc, srr)...).Build()
 
-	if _, err := ReconcileSharedRoute(context.Background(), c, GatewayRef{}, srr); err != nil {
+	if _, err := reconcileRouteFixture(context.Background(), c, GatewayRef{}, srr); err != nil {
 		t.Fatalf("ReconcileSharedRoute: %v", err)
 	}
 
@@ -538,7 +538,7 @@ func TestApplyHTTPRouteProbeFailureStillWritesTimeouts(t *testing.T) {
 	existingRoute.SetGroupVersionKind(schema.GroupVersionKind{Group: "gateway.networking.k8s.io", Version: "v1", Kind: "HTTPRoute"})
 	c := fake.NewClientBuilder().WithScheme(s).WithObjects(meshedServiceObjects(svc, srr, existingRoute)...).Build()
 
-	if _, err := ReconcileSharedRoute(context.Background(), c, GatewayRef{}, srr); err != nil {
+	if _, err := reconcileRouteFixture(context.Background(), c, GatewayRef{}, srr); err != nil {
 		t.Fatalf("ReconcileSharedRoute: %v", err)
 	}
 
@@ -627,7 +627,7 @@ func TestApplyHTTPRouteDiffOnlyTimeouts(t *testing.T) {
 	beforeMatches := beforeRule["matches"]
 	beforeBackendRefs := beforeRule["backendRefs"]
 
-	if _, err := ReconcileSharedRoute(context.Background(), c, GatewayRef{}, srr); err != nil {
+	if _, err := reconcileRouteFixture(context.Background(), c, GatewayRef{}, srr); err != nil {
 		t.Fatalf("ReconcileSharedRoute: %v", err)
 	}
 
@@ -728,7 +728,7 @@ func TestProbePreservesExternalFloorAcrossReconcile(t *testing.T) {
 	c := fake.NewClientBuilder().WithScheme(s).WithObjects(meshedServiceObjects(svc, srr, existingRoute)...).Build()
 
 	for i := 0; i < 2; i++ {
-		if _, err := ReconcileSharedRoute(context.Background(), c, GatewayRef{}, srr); err != nil {
+		if _, err := reconcileRouteFixture(context.Background(), c, GatewayRef{}, srr); err != nil {
 			t.Fatalf("ReconcileSharedRoute run=%d: %v", i+1, err)
 		}
 	}
@@ -828,7 +828,7 @@ func TestProbeBTPParseErrorKeepsRouteFloor(t *testing.T) {
 	btp.SetGroupVersionKind(schema.GroupVersionKind{Group: "gateway.envoyproxy.io", Version: "v1alpha1", Kind: "BackendTrafficPolicy"})
 	c := fake.NewClientBuilder().WithScheme(s).WithObjects(meshedServiceObjects(svc, srr, existingRoute, btp)...).Build()
 
-	if _, err := ReconcileSharedRoute(context.Background(), c, GatewayRef{}, srr); err != nil {
+	if _, err := reconcileRouteFixture(context.Background(), c, GatewayRef{}, srr); err != nil {
 		t.Fatalf("ReconcileSharedRoute: %v", err)
 	}
 
@@ -910,7 +910,7 @@ func TestEffectiveRespectsAnnotationWhenManaged(t *testing.T) {
 	existingRoute.SetGroupVersionKind(schema.GroupVersionKind{Group: "gateway.networking.k8s.io", Version: "v1", Kind: "HTTPRoute"})
 	c := fake.NewClientBuilder().WithScheme(s).WithObjects(meshedServiceObjects(svc, srr, existingRoute)...).Build()
 
-	if _, err := ReconcileSharedRoute(context.Background(), c, GatewayRef{}, srr); err != nil {
+	if _, err := reconcileRouteFixture(context.Background(), c, GatewayRef{}, srr); err != nil {
 		t.Fatalf("ReconcileSharedRoute: %v", err)
 	}
 
@@ -985,7 +985,7 @@ func TestApplyHTTPRoutePersistsFloorAnnotationWhenSpecUnchanged(t *testing.T) {
 	existingRoute.SetGroupVersionKind(schema.GroupVersionKind{Group: "gateway.networking.k8s.io", Version: "v1", Kind: "HTTPRoute"})
 	c := fake.NewClientBuilder().WithScheme(s).WithObjects(meshedServiceObjects(svc, srr, existingRoute)...).Build()
 
-	if _, err := ReconcileSharedRoute(context.Background(), c, GatewayRef{}, srr); err != nil {
+	if _, err := reconcileRouteFixture(context.Background(), c, GatewayRef{}, srr); err != nil {
 		t.Fatalf("ReconcileSharedRoute: %v", err)
 	}
 
@@ -1030,7 +1030,7 @@ func TestReconcileSharedRouteWithdrawsUnverifiedBackendAndRecovers(t *testing.T)
 	route.SetGroupVersionKind(schema.GroupVersionKind{Group: "gateway.networking.k8s.io", Version: "v1", Kind: "HTTPRoute"})
 	assertRoute := func(present bool) {
 		t.Helper()
-		result, err := ReconcileSharedRoute(ctx, c, GatewayRef{}, srr)
+		result, err := reconcileRouteFixture(ctx, c, GatewayRef{}, srr)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1079,7 +1079,7 @@ func TestExtAuthRouteWaitsForBothAutheliaMeshHops(t *testing.T) {
 			c := fake.NewClientBuilder().WithScheme(testScheme(t)).WithObjects(meshedServiceObjects(svc, srr)...).Build()
 			assertReconciled := func(ready bool) {
 				t.Helper()
-				result, err := ReconcileSharedRoute(ctx, c, GatewayRef{}, srr)
+				result, err := reconcileRouteFixture(ctx, c, GatewayRef{}, srr)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -1128,7 +1128,7 @@ func TestL4AuthzUsesRegisteredAuthorityAndWithdrawsOnConflict(t *testing.T) {
 	}
 	c := fake.NewClientBuilder().WithScheme(testScheme(t)).WithObjects(meshedServiceObjects(svc, srr)...).Build()
 	check := l4AuthzRoute(srr)
-	if _, err := ReconcileSharedRoute(ctx, c, GatewayRef{}, srr); err != nil {
+	if _, err := reconcileRouteFixture(ctx, c, GatewayRef{}, srr); err != nil {
 		t.Fatal(err)
 	}
 	if err := c.Get(ctx, client.ObjectKeyFromObject(check), check); err != nil {
@@ -1150,7 +1150,7 @@ func TestL4AuthzUsesRegisteredAuthorityAndWithdrawsOnConflict(t *testing.T) {
 	if err := c.Create(ctx, competing); err != nil {
 		t.Fatal(err)
 	}
-	result, err := ReconcileSharedRoute(ctx, c, GatewayRef{}, srr)
+	result, err := reconcileRouteFixture(ctx, c, GatewayRef{}, srr)
 	if err != nil || result.Reason != ReasonAwaitingDataPlane {
 		t.Fatalf("authority conflict did not fail closed: %+v %v", result, err)
 	}

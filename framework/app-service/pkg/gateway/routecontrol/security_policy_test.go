@@ -446,7 +446,7 @@ func TestReconcileSharedRouteAuthModeNoneSkipsExtAuthAndStampsUser(t *testing.T)
 	}
 	c := fake.NewClientBuilder().WithScheme(testSchemeWithSecurityPolicy(t)).WithObjects(meshedServiceObjects(svc, srr)...).Build()
 
-	res, err := ReconcileSharedRoute(ctx, c, GatewayRef{}, srr)
+	res, err := reconcileRouteFixture(ctx, c, GatewayRef{}, srr)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -515,7 +515,7 @@ func TestReconcileSharedRouteGatewayModeCreatesApplicationExtAuth(t *testing.T) 
 	}
 	c := fake.NewClientBuilder().WithScheme(testSchemeWithSecurityPolicy(t)).WithObjects(meshedServiceObjects(svc, srr)...).Build()
 
-	res, err := ReconcileSharedRoute(ctx, c, GatewayRef{}, srr)
+	res, err := reconcileRouteFixture(ctx, c, GatewayRef{}, srr)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -573,7 +573,7 @@ func TestReconcileSharedRouteGatewayModeCreatesSecurityPolicy(t *testing.T) {
 	}
 	c := fake.NewClientBuilder().WithScheme(testSchemeWithSecurityPolicy(t)).WithObjects(meshedServiceObjects(svc, srr)...).Build()
 
-	res, err := ReconcileSharedRoute(ctx, c, GatewayRef{}, srr)
+	res, err := reconcileRouteFixture(ctx, c, GatewayRef{}, srr)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -690,7 +690,7 @@ func TestReconcileSharedRouteDirectModeDeletesSecurityPolicy(t *testing.T) {
 	grant.SetGroupVersionKind(referenceGrantGVK)
 	c := fake.NewClientBuilder().WithScheme(testSchemeWithSecurityPolicy(t)).WithObjects(srr, policy, grant).Build()
 
-	res, err := ReconcileSharedRoute(ctx, c, GatewayRef{}, srr)
+	res, err := reconcileRouteFixture(ctx, c, GatewayRef{}, srr)
 	if err != nil {
 		t.Fatal(err)
 	}

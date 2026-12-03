@@ -40,6 +40,31 @@ func applyReferenceGrant(ctx context.Context, c client.Client, srr *srrv1alpha1.
 	if upstreamNS == "" || upstreamNS == srr.Namespace || serviceName == "" {
 		return deleteReferenceGrant(ctx, c, srr)
 	}
+	desired := backendReferenceGrant(srr, upstreamNS, serviceName)
+	current := &unstructured.Unstructured{}
+	current.SetGroupVersionKind(referenceGrantGVK)
+	err := c.Get(ctx, types.NamespacedName{Namespace: upstreamNS, Name: desired.GetName()}, current)
+	switch {
+	case apierrors.IsNotFound(err):
+		return c.Create(ctx, desired)
+	case err != nil:
+		return err
+	}
+	if !unstructuredSpecEqual(current.Object["spec"], desired.Object["spec"]) {
+		current.Object["spec"] = desired.Object["spec"]
+		labels := current.GetLabels()
+		if labels == nil {
+			labels = map[string]string{}
+		}
+		labels[ManagedByLabel] = ManagedByValue
+		labels[InstanceLabel] = srr.Name
+		current.SetLabels(labels)
+		return c.Update(ctx, current)
+	}
+	return nil
+}
+
+func backendReferenceGrant(srr *srrv1alpha1.SharedRouteRegistry, upstreamNS, serviceName string) *unstructured.Unstructured {
 	name := referenceGrantName(srr)
 	desired := &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": referenceGrantAPIVersion,
@@ -70,28 +95,7 @@ func applyReferenceGrant(ctx context.Context, c client.Client, srr *srrv1alpha1.
 		},
 	}}
 	desired.SetGroupVersionKind(referenceGrantGVK)
-
-	current := &unstructured.Unstructured{}
-	current.SetGroupVersionKind(referenceGrantGVK)
-	err := c.Get(ctx, types.NamespacedName{Namespace: upstreamNS, Name: name}, current)
-	switch {
-	case apierrors.IsNotFound(err):
-		return c.Create(ctx, desired)
-	case err != nil:
-		return err
-	}
-	if !unstructuredSpecEqual(current.Object["spec"], desired.Object["spec"]) {
-		current.Object["spec"] = desired.Object["spec"]
-		labels := current.GetLabels()
-		if labels == nil {
-			labels = map[string]string{}
-		}
-		labels[ManagedByLabel] = ManagedByValue
-		labels[InstanceLabel] = srr.Name
-		current.SetLabels(labels)
-		return c.Update(ctx, current)
-	}
-	return nil
+	return desired
 }
 
 func deleteReferenceGrant(ctx context.Context, c client.Client, srr *srrv1alpha1.SharedRouteRegistry) error {

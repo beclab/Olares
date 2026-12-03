@@ -59,7 +59,7 @@ func TestReconcileSharedRoute_GatewayMode_EnablesInjectWithoutControlPlaneGrant(
 	c := fake.NewClientBuilder().WithScheme(testScheme(t)).
 		WithObjects(meshedServiceObjects(meshGatewaySvc(), srr, meshSharedNamespace())...).Build()
 
-	if _, err := ReconcileSharedRoute(context.Background(), c, GatewayRef{}, srr); err != nil {
+	if _, err := reconcileRouteFixture(context.Background(), c, GatewayRef{}, srr); err != nil {
 		t.Fatalf("ReconcileSharedRoute: %v", err)
 	}
 
@@ -82,7 +82,7 @@ func TestReconcileSharedRoute_DirectMode_DisablesInject(t *testing.T) {
 	srr := meshGatewaySRR()
 	c := fake.NewClientBuilder().WithScheme(testScheme(t)).
 		WithObjects(meshedServiceObjects(meshGatewaySvc(), srr, meshSharedNamespace())...).Build()
-	if _, err := ReconcileSharedRoute(context.Background(), c, GatewayRef{}, srr); err != nil {
+	if _, err := reconcileRouteFixture(context.Background(), c, GatewayRef{}, srr); err != nil {
 		t.Fatalf("seed gateway mode: %v", err)
 	}
 
@@ -90,7 +90,7 @@ func TestReconcileSharedRoute_DirectMode_DisablesInject(t *testing.T) {
 	if err := c.Update(context.Background(), srr); err != nil {
 		t.Fatalf("update srr to direct: %v", err)
 	}
-	if _, err := ReconcileSharedRoute(context.Background(), c, GatewayRef{}, srr); err != nil {
+	if _, err := reconcileRouteFixture(context.Background(), c, GatewayRef{}, srr); err != nil {
 		t.Fatalf("reconcile direct: %v", err)
 	}
 

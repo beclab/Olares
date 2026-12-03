@@ -8,15 +8,13 @@ import (
 )
 
 const (
-	// RouteControlManagedByLabel marks NetworkPolicies owned by app-service
-	// routecontrol reconcilers (not security-controller templates).
+	// Preserve the original projection labels across controller restarts and releases.
 	RouteControlManagedByLabel = "app.kubernetes.io/managed-by"
 	RouteControlManagedByValue = "app-service"
-	// RouteControlComponentLabel distinguishes routecontrol NP from other
-	// app-service writers (webhooks, etc.).
+	// RouteControlComponentLabel identifies the policy family.
 	RouteControlComponentLabel = "app.kubernetes.io/component"
 	RouteControlComponentValue = "route-control"
-	// CallerJWTComponentValue marks NetworkPolicies owned by the caller JWT issuer.
+	// CallerJWTComponentValue identifies the caller JWT ingress policy.
 	CallerJWTComponentValue = "caller-jwt"
 	// AppGatewayMeshComponentValue identifies mesh policies from older installations.
 	AppGatewayMeshComponentValue  = "linkerd-mesh"
@@ -25,8 +23,7 @@ const (
 	MarketTenantLabel             = "traffic.olares.io/market-tenant"
 )
 
-// IsRouteControlManagedNP reports whether np is owned by routecontrol and must
-// not be deleted by security-controller namespace sweeps.
+// IsRouteControlManagedNP identifies the route projection family.
 func IsRouteControlManagedNP(np *netv1.NetworkPolicy) bool {
 	if np == nil || np.Labels == nil {
 		return false
@@ -55,8 +52,8 @@ func IsAppGatewayMeshManagedNP(np *netv1.NetworkPolicy) bool {
 		np.Labels[RouteControlComponentLabel] == AppGatewayMeshComponentValue
 }
 
-// IsAppServiceManagedExternalNP reports whether a different controller or Helm
-// owns the policy and the security-controller namespace sweep must preserve it.
+// IsAppServiceManagedExternalNP recognizes projections outside the legacy
+// namespace sweep, including their historical Helm ownership labels.
 func IsAppServiceManagedExternalNP(np *netv1.NetworkPolicy) bool {
 	return (np != nil && np.Labels[catalog.OwnerLabel] == catalog.Owner && strings.HasPrefix(np.Name, catalog.Prefix)) || IsRouteControlManagedNP(np) || IsCallerJWTManagedNP(np) || IsAppGatewayMeshManagedNP(np) ||
 		IsTenantSystemServerAppServiceIngressOwned(np) ||
