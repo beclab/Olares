@@ -165,7 +165,10 @@ func (h *healthTracker) acceptedEntryListeners() (map[string]listenerExpectation
 	if h.expected == nil {
 		return nil, 0, fmt.Errorf("xDS snapshot not published")
 	}
-	if len(h.expected) != 0 {
+	// First-owner activation publishes Entry mTLS SDS before zone certificates
+	// exist. Require the full HTTPS listener set only once that obligation is
+	// present; otherwise wait only for whatever critical resources are staged.
+	if httpsEntryObligated(h.expected) {
 		for _, key := range []resourceKey{
 			{resourcev3.ListenerType, "https_443"},
 			{resourcev3.ListenerType, "https_pp_444"},
@@ -195,6 +198,11 @@ func (h *healthTracker) acceptedEntryListeners() (map[string]listenerExpectation
 		}
 	}
 	return nil, 0, fmt.Errorf("Envoy has not acknowledged the current entry xDS resources")
+}
+
+func httpsEntryObligated(expected map[resourceKey]string) bool {
+	return expected[resourceKey{resourcev3.ListenerType, "https_443"}] != "" ||
+		expected[resourceKey{resourcev3.ListenerType, "https_pp_444"}] != ""
 }
 
 type activeListener struct {
