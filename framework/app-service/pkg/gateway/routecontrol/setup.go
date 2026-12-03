@@ -2,24 +2,22 @@ package routecontrol
 
 import (
 	"context"
+	"k8s.io/klog/v2"
 	"time"
 
-	corev1 "k8s.io/api/core/v1"
 	netv1 "k8s.io/api/networking/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
-	"k8s.io/klog/v2"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
+	catalog "github.com/beclab/Olares/framework/app-service/networkpolicy"
 	"github.com/beclab/Olares/framework/app-service/pkg/gateway"
 	srrv1alpha1 "github.com/beclab/Olares/framework/app-service/pkg/gateway/v1alpha1"
-	"github.com/beclab/Olares/framework/app-service/pkg/mesh"
-	"github.com/beclab/Olares/framework/app-service/pkg/security"
 )
 
 // SharedRouteReconciler turns each SharedRouteRegistry into an HTTPRoute (plus
@@ -123,16 +121,10 @@ func (r *SharedRouteReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		For(&srrv1alpha1.SharedRouteRegistry{}).
 		Owns(ownedRoute).
 		Watches(&netv1.NetworkPolicy{}, handler.EnqueueRequestsFromMapFunc(func(ctx context.Context, obj client.Object) []reconcile.Request {
-			if obj.GetName() != security.HTTPMeshNetworkPolicyName {
+			if obj.GetLabels()[catalog.ComponentLabel] != catalog.ReceiverComponent && obj.GetName() != "olares-namespace-default-deny-ingress" {
 				return nil
 			}
 			return r.transportReconcileRequests(ctx, map[string]string{obj.GetNamespace(): ""})
-		})).
-		Watches(&corev1.ConfigMap{}, handler.EnqueueRequestsFromMapFunc(func(ctx context.Context, obj client.Object) []reconcile.Request {
-			if client.ObjectKeyFromObject(obj) != mesh.EgressReadinessConfig {
-				return nil
-			}
-			return r.transportReconcileRequests(ctx, obj.(*corev1.ConfigMap).Data)
 		})).
 		Complete(r)
 }
@@ -149,7 +141,10 @@ func (r *SharedRouteReconciler) transportReconcileRequests(ctx context.Context, 
 	var requests []reconcile.Request
 	for i := range routes.Items {
 		route := &routes.Items[i]
-		if _, ok := namespaces[networkPolicyNamespace(route, nil)]; ok {
+		_, backend := namespaces[backendNamespace(route)]
+		_, proxy := namespaces[autheliaNSForSRR(route)]
+		_, auth := namespaces["os-framework"]
+		if backend || proxy || auth {
 			requests = append(requests, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(route)})
 		}
 	}

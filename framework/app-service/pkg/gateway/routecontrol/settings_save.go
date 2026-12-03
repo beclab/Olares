@@ -2,15 +2,18 @@ package routecontrol
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"reflect"
+	"slices"
 
 	corev1 "k8s.io/api/core/v1"
-	netv1 "k8s.io/api/networking/v1"
+	discoveryv1 "k8s.io/api/discovery/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/gateway"
@@ -71,7 +74,7 @@ func settingsSaveRule(base map[string]any, ready bool) map[string]any {
 	return rule
 }
 
-func readySettingsSaveBackend(ctx context.Context, c client.Client) (*meshTransportBackend, error) {
+func readySettingsSaveBackend(ctx context.Context, c client.Client) (*corev1.Service, error) {
 	var svc corev1.Service
 	if err := c.Get(ctx, client.ObjectKey{Namespace: settingsSaveNamespace, Name: settingsSaveService}, &svc); err != nil {
 		return nil, client.IgnoreNotFound(err)
@@ -94,14 +97,30 @@ func readySettingsSaveBackend(ctx context.Context, c client.Client) (*meshTransp
 	if !settingsSavePolicyAccepted(route) {
 		return nil, nil
 	}
-	backend, err := transportBackend(ctx, c, &svc, settingsSavePort)
-	if err != nil {
+	var endpoints discoveryv1.EndpointSliceList
+	if err := c.List(ctx, &endpoints, client.InNamespace(svc.Namespace), client.MatchingLabels{discoveryv1.LabelServiceName: svc.Name}); err != nil {
 		return nil, err
 	}
-	if !reflect.DeepEqual(backend.targetPorts, []netv1.NetworkPolicyPort{meshTransportPort(4143), meshTransportPort(settingsSavePort)}) {
-		return nil, fmt.Errorf("unexpected Settings save endpoint ports")
+	ready := false
+	for _, slice := range endpoints.Items {
+		owner := metav1.GetControllerOf(&slice)
+		if owner == nil || owner.Kind != "Service" || owner.Name != svc.Name || owner.UID != svc.UID {
+			return nil, fmt.Errorf("unexpected Settings endpoint owner")
+		}
+		if !slices.ContainsFunc(slice.Endpoints, func(e discoveryv1.Endpoint) bool {
+			return ptr.Deref(e.Conditions.Ready, false) && !ptr.Deref(e.Conditions.Terminating, false)
+		}) {
+			continue
+		}
+		if interceptedHTTPPort(slice.Ports, port.Name, 0) != settingsSavePort {
+			return nil, fmt.Errorf("unexpected Settings save endpoint port")
+		}
+		ready = true
 	}
-	return &backend, nil
+	if !ready {
+		return nil, fmt.Errorf("waiting for Settings save endpoints")
+	}
+	return &svc, nil
 }
 
 func settingsSavePolicyAccepted(route *unstructured.Unstructured) bool {
@@ -179,5 +198,16 @@ func settingsSaveGrantSpec(key client.ObjectKey) map[string]any {
 	return map[string]any{
 		"from": []any{map[string]any{"group": "gateway.networking.k8s.io", "kind": "HTTPRoute", "namespace": key.Namespace}},
 		"to":   []any{map[string]any{"group": "", "kind": "Service", "name": settingsSaveService}},
+	}
+}
+
+// Preserve the ownership key of Settings ReferenceGrants across reinstalls.
+const routeTransportLabel = "gateway.olares.io/transport-route"
+
+func transportLabels(key client.ObjectKey) map[string]string {
+	digest := sha256.Sum256([]byte(key.Namespace + "/" + key.Name))
+	return map[string]string{
+		ManagedByLabel: ManagedByValue, RouteControlComponentLabel: RouteControlComponentValue,
+		routeTransportLabel: fmt.Sprintf("%x", digest[:16]),
 	}
 }

@@ -14,9 +14,8 @@ import (
 	catalog "github.com/beclab/Olares/framework/app-service/networkpolicy"
 	"github.com/beclab/Olares/framework/app-service/pkg/gateway"
 	srr "github.com/beclab/Olares/framework/app-service/pkg/gateway/v1alpha1"
-	"github.com/beclab/Olares/framework/app-service/pkg/mesh"
+	app "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
 	core "k8s.io/api/core/v1"
-	discovery "k8s.io/api/discovery/v1"
 	netv1 "k8s.io/api/networking/v1"
 	rbac "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -28,7 +27,6 @@ import (
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 	kubeconfig "k8s.io/client-go/tools/clientcmd/api"
-	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
@@ -258,11 +256,15 @@ func TestStandaloneColdStartUpgradeAndRestart(t *testing.T) {
 	}
 }
 
-// Bring up the shipped source API after the production controller is running.
-// Endpoint readiness is supplied by the fixture in place of a scheduler/CNI.
+// The controller starts with core resources only. Installing the application
+// CRD later must admit its receiver without requiring an SRR or a scheduled Pod.
 func verifyLateRouteAPI(t *testing.T, ctx context.Context, cfg *rest.Config, c client.Client) {
 	t.Helper()
-	if _, err := envtest.InstallCRDs(cfg, envtest.CRDInstallOptions{Paths: []string{"../../.olares/config/cluster/crds/gateway.olares.io_sharedrouteregistries.yaml"}, ErrorIfPathMissing: true}); err != nil {
+	root := "../../.olares/config/cluster/crds/"
+	if _, err := envtest.InstallCRDs(cfg, envtest.CRDInstallOptions{Paths: []string{root + "app.bytetrade.io_applications.yaml", root + "gateway.olares.io_sharedrouteregistries.yaml"}, ErrorIfPathMissing: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.AddToScheme(c.Scheme()); err != nil {
 		t.Fatal(err)
 	}
 	if err := srr.AddToScheme(c.Scheme()); err != nil {
@@ -274,64 +276,48 @@ func verifyLateRouteAPI(t *testing.T, ctx context.Context, cfg *rest.Config, c c
 			t.Fatal(err)
 		}
 	}
-	const namespace = "user-space-bob"
-	create(&core.Namespace{ObjectMeta: metav1.ObjectMeta{Name: namespace}})
-	create(&core.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "os-gateway"}})
-	create(&core.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: "fixture"}})
-	label := map[string]string{"app": "fixture"}
-	svc := &core.Service{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: "fixture"}, Spec: core.ServiceSpec{Selector: label, Ports: []core.ServicePort{{Name: "http", Port: 8080}}}}
+	const ns = "user-space-bob"
+	create(&core.Namespace{ObjectMeta: metav1.ObjectMeta{Name: ns}})
+	svc := &core.Service{ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: "fixture"}, Spec: core.ServiceSpec{Selector: map[string]string{"app": "fixture"}, Ports: []core.ServicePort{{Name: "http", Port: 8080}}}}
 	create(svc)
-	pod := &core.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: "fixture", Labels: label, Annotations: map[string]string{mesh.LinkerdDefaultInboundPolicyAnnotation: mesh.InboundPolicyClusterAuthenticated}}, Spec: core.PodSpec{
-		ServiceAccountName: "fixture", InitContainers: []core.Container{{Name: "linkerd-init", Image: "fixture"}},
-		Containers: []core.Container{{Name: mesh.LinkerdProxyContainer, Image: "fixture", Env: []core.EnvVar{{Name: mesh.LinkerdProxyInboundPolicyEnv, Value: mesh.InboundPolicyClusterAuthenticated}}}},
-	}}
-	create(pod)
-	pod.Status = core.PodStatus{Phase: core.PodRunning, PodIP: "10.0.1.2", ContainerStatuses: []core.ContainerStatus{{Name: mesh.LinkerdProxyContainer, Ready: true, Image: "fixture", ImageID: "fixture"}}}
-	if err := c.Status().Update(ctx, pod); err != nil {
+	a := &app.Application{ObjectMeta: metav1.ObjectMeta{Name: "fixture", Annotations: map[string]string{gateway.AnnotationRouteMode: "gateway"}}, Spec: app.ApplicationSpec{Name: "fixture", Appid: "fixture", Namespace: ns, Owner: "bob", Entrances: []app.Entrance{{Name: "web", Host: "fixture", Port: 8080}}}}
+	create(a)
+	key := client.ObjectKey{Namespace: ns, Name: "mesh-entry-fixture-8080"}
+	var current netv1.NetworkPolicy
+	if err := wait.PollUntilContextCancel(ctx, 100*time.Millisecond, true, func(ctx context.Context) (bool, error) {
+		err := c.Get(ctx, key, &current)
+		return err == nil, client.IgnoreNotFound(err)
+	}); err != nil {
 		t.Fatal(err)
 	}
-	create(&discovery.EndpointSlice{
-		ObjectMeta:  metav1.ObjectMeta{Namespace: namespace, Name: "fixture", Labels: map[string]string{discovery.LabelServiceName: svc.Name}, OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(svc, core.SchemeGroupVersion.WithKind("Service"))}},
-		AddressType: discovery.AddressTypeIPv4, Ports: []discovery.EndpointPort{{Name: ptr.To("http"), Port: ptr.To(int32(8080))}},
-		Endpoints: []discovery.Endpoint{{Addresses: []string{pod.Status.PodIP}, Conditions: discovery.EndpointConditions{Ready: ptr.To(true)}, TargetRef: &core.ObjectReference{Kind: "Pod", Namespace: namespace, Name: pod.Name, UID: pod.UID}}},
-	})
-	route := &srr.SharedRouteRegistry{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: "fixture", Annotations: map[string]string{gateway.AnnotationAuthMode: gateway.AuthModeNone}}, Spec: srr.SharedRouteRegistrySpec{
-		EntranceClass: srr.EntranceClassApplication, HostPatterns: []string{"fixture.example.org"}, Upstream: srr.UpstreamRef{ServiceName: svc.Name, Port: 8080},
-	}}
-	create(route)
-	waitForPair := func(expected int) {
-		t.Helper()
-		var last int
-		if err := wait.PollUntilContextCancel(ctx, 200*time.Millisecond, true, func(ctx context.Context) (bool, error) {
-			var rules netv1.NetworkPolicyList
-			err := c.List(ctx, &rules, client.HasLabels{"gateway.olares.io/transport-route"})
-			if err != nil {
-				return false, err
-			}
-			last = len(rules.Items)
-			for _, rule := range rules.Items {
-				switch rule.Namespace {
-				case namespace:
-					if len(rule.Spec.Ingress) != 1 || rule.Spec.PodSelector.MatchLabels["app"] != "fixture" {
-						t.Fatalf("unexpected tenant ingress %s", rule.Name)
-					}
-				case "os-gateway":
-					if len(rule.Spec.Egress) == 0 || len(rule.Spec.Egress[0].To) != 1 || rule.Spec.Egress[0].To[0].NamespaceSelector == nil ||
-						rule.Spec.Egress[0].To[0].NamespaceSelector.MatchLabels["kubernetes.io/metadata.name"] != namespace {
-						t.Fatalf("unexpected gateway destination %s", rule.Name)
-					}
-				default:
-					t.Fatalf("route created a grant in unrelated namespace %s", rule.Namespace)
-				}
-			}
-			return last == expected, nil
-		}); err != nil {
-			t.Fatalf("wanted %d route policies, last observed %d: %v", expected, last, err)
-		}
+	if owner := metav1.GetControllerOf(&current); owner == nil || owner.UID != svc.UID || len(current.Spec.Ingress) != 1 || len(current.Spec.Egress) != 0 || len(current.Spec.PolicyTypes) != 1 || current.Spec.PolicyTypes[0] != netv1.PolicyTypeIngress {
+		t.Fatal("missing service-owned ingress contract")
 	}
-	waitForPair(2)
+	rev := current.ResourceVersion
+	route := &srr.SharedRouteRegistry{ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: "fixture"}, Spec: srr.SharedRouteRegistrySpec{EntranceClass: srr.EntranceClassApplication, HostPatterns: []string{"fixture.example.org"}, Upstream: srr.UpstreamRef{ServiceName: "fixture", Port: 8080}}}
+	create(route)
 	if err := c.Delete(ctx, route); err != nil {
 		t.Fatal(err)
 	}
-	waitForPair(0)
+	if err := c.Get(ctx, key, &current); err != nil || current.ResourceVersion != rev {
+		t.Fatal("route withdrawal modified shared ingress", err)
+	}
+	if err := c.Delete(ctx, a); err != nil {
+		t.Fatal(err)
+	}
+	if err := wait.PollUntilContextCancel(ctx, 100*time.Millisecond, true, func(ctx context.Context) (bool, error) {
+		err := c.Get(ctx, key, &current)
+		return apierrors.IsNotFound(err), client.IgnoreNotFound(err)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var all netv1.NetworkPolicyList
+	if err := c.List(ctx, &all); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range all.Items {
+		if len(p.Spec.PolicyTypes) != 1 || p.Spec.PolicyTypes[0] != netv1.PolicyTypeIngress || len(p.Spec.Egress) > 0 || p.Labels["gateway.olares.io/transport-route"] != "" {
+			t.Fatalf("unexpected native policy %s/%s", p.Namespace, p.Name)
+		}
+	}
 }

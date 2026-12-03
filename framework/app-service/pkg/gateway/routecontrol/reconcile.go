@@ -3,6 +3,7 @@ package routecontrol
 import (
 	"context"
 	"fmt"
+	"k8s.io/klog/v2"
 	"reflect"
 	"strings"
 	"time"
@@ -13,7 +14,6 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
-	"k8s.io/klog/v2"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/gateway"
@@ -29,7 +29,6 @@ const (
 	RouteControlComponentValue = "route-control"
 	InstanceLabel              = "app.kubernetes.io/instance"
 	TimeoutFloorAnnotation     = "app-service.olares.com/timeout-floor"
-	NetworkPolicyName          = "app-gateway-shared-ingress-np"
 	defaultGatewayNS           = "os-gateway"
 	defaultGatewayName         = "app-gateway"
 	defaultGatewaySectN        = "https"
@@ -171,13 +170,10 @@ func ReconcileSharedRoute(ctx context.Context, c client.Client, gw GatewayRef, s
 		if err := ensureSharedNamespaceLinkerdInject(ctx, c, disableNS, false); err != nil {
 			return ReconcileResult{}, fmt.Errorf("disable shared namespace linkerd inject: %w", err)
 		}
-		if err := observeRouteTransport(ctx, c, srr, nil); err != nil {
-			return ReconcileResult{Status: metav1.ConditionFalse, Reason: ReasonAwaitingDataPlane, Message: err.Error()}, nil
-		}
 		return ReconcileResult{
 			Status:  metav1.ConditionTrue,
 			Reason:  ReasonDirectMode,
-			Message: "Direct mode: HTTPRoute and NetworkPolicy removed.",
+			Message: "Direct mode: gateway route withdrawn.",
 		}, nil
 	case "", srrv1alpha1.RouteModeGateway:
 		return reconcileGatewayMode(ctx, c, gw, srr)
@@ -223,23 +219,16 @@ func reconcileGatewayMode(ctx context.Context, c client.Client, gw GatewayRef, s
 		return routeUnavailable(ctx, c, gw, srr, ReasonInvalidSpec, "hostPatterns or upstream.serviceName missing")
 	}
 
-	bootstrap, err := systemLoginTransport(ctx, c, srr)
-	if err != nil {
-		return waitForHTTPRouteMesh(ctx, c, gw, srr, err)
-	}
 	wait := func(err error) (ReconcileResult, error) {
 		return routeUnavailable(ctx, c, gw, srr, ReasonAwaitingDataPlane, err.Error())
 	}
 
-	upstreamNS := srr.Spec.Upstream.ServiceNamespace
-	if upstreamNS == "" {
-		upstreamNS = srr.Namespace
-	}
+	upstreamNS := backendNamespace(srr)
 
 	svc := &corev1.Service{}
 	if err := c.Get(ctx, types.NamespacedName{Namespace: upstreamNS, Name: srr.Spec.Upstream.ServiceName}, svc); err != nil {
 		if apierrors.IsNotFound(err) {
-			if len(bootstrap) > 0 {
+			if gateway.IsSystemWizardRoute(srr) || isSystemLoginRoute(srr) {
 				return wait(err)
 			}
 			return routeUnavailable(ctx, c, gw, srr, ReasonBackendMissing,
@@ -253,11 +242,15 @@ func reconcileGatewayMode(ctx context.Context, c client.Client, gw GatewayRef, s
 		return routeUnavailable(ctx, c, gw, srr, ReasonInvalidSpec, err.Error())
 	}
 
+	if upstreamNS != srr.Namespace {
+		if err := checkSharedBackendBinding(ctx, c, srr, svc, port); err != nil {
+			return wait(err)
+		}
+	}
 	if err := applyReferenceGrant(ctx, c, srr, upstreamNS, srr.Spec.Upstream.ServiceName); err != nil {
 		return ReconcileResult{}, fmt.Errorf("apply ReferenceGrant: %w", err)
 	}
-	injectNS := networkPolicyNamespace(srr, svc)
-	if err := ensureSharedNamespaceLinkerdInject(ctx, c, injectNS, true); err != nil {
+	if err := ensureSharedNamespaceLinkerdInject(ctx, c, upstreamNS, true); err != nil {
 		return ReconcileResult{}, fmt.Errorf("enable shared namespace linkerd inject: %w", err)
 	}
 	if needsL4Authz(srr) {
@@ -279,7 +272,7 @@ func reconcileGatewayMode(ctx context.Context, c client.Client, gw GatewayRef, s
 	if err := httpRouteMeshDependenciesReady(ctx, c, upstreamNS, srr); err != nil {
 		return wait(err)
 	}
-	var settingsBackend *meshTransportBackend
+	var settingsBackend *corev1.Service
 	if isSettingsSaveEntrance(gw, srr) {
 		settingsBackend, err = readySettingsSaveBackend(ctx, c)
 		if err != nil {
@@ -290,13 +283,7 @@ func reconcileGatewayMode(ctx context.Context, c client.Client, gw GatewayRef, s
 		klog.Warningf("Could not reconcile Settings save ReferenceGrant: %v", err)
 		settingsBackend = nil
 	}
-	policies, err := routeTransportPolicies(ctx, c, gw, srr, svc, port, settingsBackend)
-	if err != nil {
-		return wait(err)
-	}
-	if err := observeRouteTransport(ctx, c, srr, append(bootstrap, policies...)); err != nil {
-		// Keep the staged grants for the independent writer. Its next pass
-		// needs them before we can attach or update the route.
+	if err := routeReceiversReady(ctx, c, gw, srr, svc, port); err != nil {
 		if err := reconcileL4AuthzRoute(ctx, c, gw, srr, false); err != nil {
 			return ReconcileResult{}, err
 		}
@@ -316,7 +303,7 @@ func reconcileGatewayMode(ctx context.Context, c client.Client, gw GatewayRef, s
 	return ReconcileResult{
 		Status:        metav1.ConditionTrue,
 		Reason:        ReasonReconciled,
-		Message:       "HTTPRoute and NetworkPolicy reconciled",
+		Message:       "HTTPRoute reconciled with verified mesh receivers",
 		HTTPRouteName: routeName,
 	}, nil
 }
@@ -730,12 +717,7 @@ func deleteHTTPRoute(ctx context.Context, c client.Client, srr *srrv1alpha1.Shar
 	return nil
 }
 
-// networkPolicyNamespace is the namespace where the ingress NetworkPolicy must
-// live. It follows the backend Service (upstream).
-func networkPolicyNamespace(srr *srrv1alpha1.SharedRouteRegistry, svc *corev1.Service) string {
-	if svc != nil && svc.Namespace != "" {
-		return svc.Namespace
-	}
+func backendNamespace(srr *srrv1alpha1.SharedRouteRegistry) string {
 	if ns := srr.Spec.Upstream.ServiceNamespace; ns != "" {
 		return ns
 	}

@@ -15,6 +15,7 @@ import (
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -278,10 +279,10 @@ func checkMeshEndpoints(ctx context.Context, c client.Client, ns string, upstrea
 	if err != nil {
 		return err
 	}
-	var portName string
+	var boundPort corev1.ServicePort
 	for _, servicePort := range service.Spec.Ports {
 		if servicePort.Port == port && (servicePort.Protocol == "" || servicePort.Protocol == corev1.ProtocolTCP) {
-			portName = servicePort.Name
+			boundPort = servicePort
 			break
 		}
 	}
@@ -304,7 +305,7 @@ func checkMeshEndpoints(ctx context.Context, c client.Client, ns string, upstrea
 			if endpoint.Conditions.Ready != nil && !*endpoint.Conditions.Ready {
 				continue
 			}
-			targetPort := interceptedHTTPPort(sl.Ports, portName, entryPort)
+			targetPort := interceptedHTTPPort(sl.Ports, boundPort.Name, entryPort)
 			if targetPort == 0 {
 				return fmt.Errorf("%s/%s has a serving endpoint without an intercepted HTTP target port", ns, serviceName)
 			}
@@ -316,10 +317,13 @@ func checkMeshEndpoints(ctx context.Context, c client.Client, ns string, upstrea
 			if err := c.Get(ctx, client.ObjectKey{Namespace: ns, Name: ref.Name}, &pod); err != nil {
 				return err
 			}
-			if pod.UID != ref.UID || !selector.Matches(labels.Set(pod.Labels)) || !pod.DeletionTimestamp.IsZero() ||
+			if pod.Labels["linkerd.io/control-plane-ns"] != mesh.LinkerdNamespace || pod.Spec.HostNetwork || pod.UID != ref.UID || !selector.Matches(labels.Set(pod.Labels)) || !pod.DeletionTimestamp.IsZero() ||
 				mesh.CheckHTTPMeshInterception(&pod) != nil || !mesh.LinkerdProxyReady(&pod) ||
 				!mesh.HasHTTPMeshInit(&pod) {
 				return fmt.Errorf("%s/%s has a serving endpoint without an enforced Linkerd mesh posture", ns, serviceName)
+			}
+			if !serviceTargetMatches(boundPort, &pod, targetPort) {
+				return fmt.Errorf("%s/%s endpoint port is outside the Service target", ns, serviceName)
 			}
 			if err := endpointInboundPolicyReady(ctx, c, &pod, serviceName, targetPort, authCallerNamespace); err != nil {
 				return fmt.Errorf("%s/%s has a serving endpoint without an enforced Linkerd mesh posture: %w", ns, serviceName, err)
@@ -342,6 +346,31 @@ func checkMeshEndpoints(ctx context.Context, c client.Client, ns string, upstrea
 		return fmt.Errorf("%s/%s has no ready mesh endpoints", ns, serviceName)
 	}
 	return nil
+}
+
+// A receiver grant uses the Service targetPort. A stale EndpointSlice or
+// a reused port name must not make a different listener appear reachable.
+func serviceTargetMatches(port corev1.ServicePort, pod *corev1.Pod, target int32) bool {
+	dst := port.TargetPort
+	if dst == (intstr.IntOrString{}) {
+		return target == port.Port
+	}
+	if dst.Type == intstr.Int {
+		return dst.IntVal == target
+	}
+	for _, containers := range [][]corev1.Container{pod.Spec.Containers, pod.Spec.InitContainers} {
+		for _, c := range containers {
+			if c.Name == mesh.LinkerdProxyContainer {
+				continue
+			}
+			for _, p := range c.Ports {
+				if p.Name == dst.StrVal && p.ContainerPort == target && (p.Protocol == "" || p.Protocol == corev1.ProtocolTCP) {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 // Default-deny Auth listeners require an explicit Server on the resolved

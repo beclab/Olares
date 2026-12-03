@@ -1,0 +1,153 @@
+package controllers
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"maps"
+	"reflect"
+	"strings"
+
+	catalog "github.com/beclab/Olares/framework/app-service/networkpolicy"
+	"github.com/beclab/Olares/framework/app-service/pkg/constants"
+	"github.com/beclab/Olares/framework/app-service/pkg/gateway"
+	app "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
+	core "k8s.io/api/core/v1"
+	netv1 "k8s.io/api/networking/v1"
+	equality "k8s.io/apimachinery/pkg/api/equality"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+)
+
+// SyncMeshReceivers reconciles transport from installed entrances and the
+// platform's login contracts. A route or hostname is never a policy owner.
+func SyncMeshReceivers(ctx context.Context, c client.Client) error {
+	var services core.ServiceList
+	if err := c.List(ctx, &services); err != nil {
+		return err
+	}
+	var apps app.ApplicationList
+	if err := c.List(ctx, &apps); err != nil && !meta.IsNoMatchError(err) && !apierrors.IsNotFound(err) {
+		return err
+	}
+	var namespaces core.NamespaceList
+	if err := c.List(ctx, &namespaces); err != nil {
+		return err
+	}
+	var policies netv1.NetworkPolicyList
+	if err := c.List(ctx, &policies, client.MatchingLabels{catalog.OwnerLabel: catalog.Owner, catalog.ComponentLabel: catalog.ReceiverComponent}); err != nil {
+		return err
+	}
+	desired := desiredMeshReceivers(&namespaces, &services, &apps)
+	var result error
+	for i := range policies.Items {
+		live := &policies.Items[i]
+		key := client.ObjectKeyFromObject(live)
+		want := desired[key]
+		delete(desired, key)
+		owner := metav1.GetControllerOf(live)
+		if owner == nil || owner.APIVersion != "v1" || owner.Kind != "Service" || len(live.OwnerReferences) != 1 || live.Annotations["meta.helm.sh/release-name"] != "" {
+			result = errors.Join(result, fmt.Errorf("unexpected mesh receiver owner at %s", key))
+			continue
+		}
+		if want == nil || !reflect.DeepEqual(want.OwnerReferences, live.OwnerReferences) {
+			result = errors.Join(result, client.IgnoreNotFound(c.Delete(ctx, live, client.Preconditions{UID: &live.UID, ResourceVersion: &live.ResourceVersion})))
+			continue
+		}
+		if live.DeletionTimestamp == nil && (!equality.Semantic.DeepEqual(live.Spec, want.Spec) || !maps.Equal(live.Labels, want.Labels)) {
+			live.Spec = want.Spec
+			live.Labels = want.Labels
+			result = errors.Join(result, c.Update(ctx, live))
+		}
+	}
+	for _, p := range desired {
+		result = errors.Join(result, c.Create(ctx, p))
+	}
+	return result
+}
+
+func desiredMeshReceivers(namespaces *core.NamespaceList, services *core.ServiceList, apps *app.ApplicationList) map[client.ObjectKey]*netv1.NetworkPolicy {
+	sharedNamespaces := map[string]bool{}
+	registered := make(map[string]map[string]string, len(namespaces.Items))
+	for i := range namespaces.Items {
+		ns := &namespaces.Items[i]
+		if ns.DeletionTimestamp == nil {
+			registered[ns.Name] = ns.Labels
+			sharedNamespaces[ns.Name] = gateway.IsSharedReceiverNamespace(ns)
+		}
+	}
+	index := map[client.ObjectKey]*core.Service{}
+	sharedServices := map[string]*core.Service{}
+	for i := range services.Items {
+		s := &services.Items[i]
+		if _, exists := registered[s.Namespace]; exists && s.DeletionTimestamp == nil {
+			index[client.ObjectKeyFromObject(s)] = s
+			if sharedNamespaces[s.Namespace] {
+				if _, exists := sharedServices[s.Name]; exists {
+					sharedServices[s.Name] = nil
+				} else {
+					sharedServices[s.Name] = s
+				}
+			}
+		}
+	}
+	desired := map[client.ObjectKey]*netv1.NetworkPolicy{}
+	add := func(p *netv1.NetworkPolicy) {
+		if p != nil {
+			desired[client.ObjectKeyFromObject(p)] = p
+		}
+	}
+	auth := index[client.ObjectKey{Namespace: "os-framework", Name: "authelia-backend"}]
+	for key, svc := range index {
+		if catalog.IsTenantAuthProxy(svc) {
+			add(catalog.GatewayReceiver(svc, 9091))
+			if auth != nil {
+				add(catalog.AuthReceiver(auth, svc.Namespace))
+			}
+		}
+		if strings.HasPrefix(key.Namespace, "user-space-") {
+			for _, entry := range gateway.SystemPlaneServices {
+				if entry.Service == key.Name {
+					add(catalog.GatewayReceiver(svc, entry.Port))
+				}
+			}
+		}
+	}
+	for i := range apps.Items {
+		a := &apps.Items[i]
+		if a.DeletionTimestamp != nil || !gateway.IsOptedIn(a) || a.Spec.Name == "" || a.Spec.Owner == "" {
+			continue
+		}
+		ns := a.Spec.Namespace
+		labels, exists := registered[ns]
+		if !exists {
+			continue
+		}
+		// Tenant system charts share user-space. Other charts can install in
+		// a custom namespace with the installer's recorded application and owner.
+		if strings.HasPrefix(ns, "user-space-") || strings.HasPrefix(ns, "user-system-") {
+			if ns != "user-space-"+a.Spec.Owner && ns != "user-system-"+a.Spec.Owner {
+				continue
+			}
+		} else if labels[constants.ApplicationNameLabel] != a.Spec.Name || labels[constants.ApplicationInstallUserLabel] != a.Spec.Owner {
+			continue
+		}
+		for _, sets := range []struct {
+			entries []app.Entrance
+			shared  bool
+		}{{a.Spec.Entrances, false}, {a.Spec.SharedEntrances, true}} {
+			for _, entry := range sets.entries {
+				s := index[client.ObjectKey{Namespace: ns, Name: entry.Host}]
+				if s == nil && sets.shared {
+					s = sharedServices[entry.Host]
+				}
+				if s != nil && entry.Name != "" {
+					add(catalog.GatewayReceiver(s, gateway.EntranceServicePort(s, entry.Port)))
+				}
+			}
+		}
+	}
+	return desired
+}

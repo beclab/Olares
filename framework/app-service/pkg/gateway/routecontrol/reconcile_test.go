@@ -2,9 +2,15 @@ package routecontrol
 
 import (
 	"context"
+	"maps"
 	"reflect"
 	"testing"
 
+	"github.com/beclab/Olares/framework/app-service/pkg/gateway"
+	"github.com/beclab/Olares/framework/app-service/pkg/gateway/callerjwt"
+	srrv1alpha1 "github.com/beclab/Olares/framework/app-service/pkg/gateway/v1alpha1"
+	"github.com/beclab/Olares/framework/app-service/pkg/mesh"
+	app "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
 	networkingv1 "k8s.io/api/networking/v1"
@@ -14,14 +20,10 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
-
-	"github.com/beclab/Olares/framework/app-service/pkg/gateway"
-	"github.com/beclab/Olares/framework/app-service/pkg/gateway/callerjwt"
-	srrv1alpha1 "github.com/beclab/Olares/framework/app-service/pkg/gateway/v1alpha1"
-	"github.com/beclab/Olares/framework/app-service/pkg/mesh"
 )
 
 func mustHTTPRouteSectionName(t *testing.T, route *unstructured.Unstructured) string {
@@ -85,6 +87,9 @@ func mustIncludeParentSection(t *testing.T, route *unstructured.Unstructured, wa
 func testScheme(t *testing.T) *runtime.Scheme {
 	t.Helper()
 	s := runtime.NewScheme()
+	if err := app.AddToScheme(s); err != nil {
+		t.Fatal(err)
+	}
 	if err := srrv1alpha1.AddToScheme(s); err != nil {
 		t.Fatal(err)
 	}
@@ -178,18 +183,11 @@ func TestReconcileSharedRouteGatewayMode(t *testing.T) {
 	}
 	mustIncludeParentSection(t, route, l4MTLSGatewaySectN)
 
-	np := &networkingv1.NetworkPolicy{}
-	if err := c.Get(context.Background(), types.NamespacedName{Namespace: "demo-shared", Name: "olares-route-" + transportLabels(client.ObjectKeyFromObject(srr))[routeTransportLabel] + "-http-ingress"}, np); err != nil {
-		t.Fatalf("NetworkPolicy not created: %v", err)
+	var policies networkingv1.NetworkPolicyList
+	if err := c.List(context.Background(), &policies, client.MatchingLabels{routeTransportLabel: transportLabels(client.ObjectKeyFromObject(srr))[routeTransportLabel]}); err != nil || len(policies.Items) != 0 {
+		t.Fatalf("route acquired its own transport: %v %v", policies.Items, err)
 	}
-	// The NP must carry the route-control component label so the
-	// security-controller namespace sweep does not delete it.
-	if np.Labels[ManagedByLabel] != ManagedByValue {
-		t.Fatalf("NetworkPolicy managed-by = %q, want %q", np.Labels[ManagedByLabel], ManagedByValue)
-	}
-	if np.Labels[RouteControlComponentLabel] != RouteControlComponentValue {
-		t.Fatalf("NetworkPolicy component = %q, want %q", np.Labels[RouteControlComponentLabel], RouteControlComponentValue)
-	}
+
 }
 
 func TestReconcileSharedRouteGatewayModeApplicationSection(t *testing.T) {
@@ -1164,7 +1162,10 @@ func autheliaMeshServiceObjects(userNamespace string) []client.Object {
 	for _, namespace := range []string{userNamespace, "os-framework"} {
 		service := &corev1.Service{
 			ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: AutheliaBackendServiceName},
-			Spec:       corev1.ServiceSpec{Ports: []corev1.ServicePort{{Port: AutheliaBackendPort, Protocol: corev1.ProtocolTCP}}},
+			Spec:       corev1.ServiceSpec{Type: corev1.ServiceTypeClusterIP, Selector: map[string]string{"app": "authelia-backend"}, Ports: []corev1.ServicePort{{Port: AutheliaBackendPort, TargetPort: intstr.FromInt32(AutheliaBackendPort), Protocol: corev1.ProtocolTCP}}},
+		}
+		if namespace == userNamespace {
+			service.Spec.Selector["app"] = "systemserver"
 		}
 		objects = append(objects, meshedServiceObjects(service)...)
 	}
@@ -1181,7 +1182,7 @@ func meshedServiceObjects(svc *corev1.Service, extras ...client.Object) []client
 	pod := &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{
 			Namespace: svc.Namespace, Name: svc.Name, UID: types.UID(svc.Name + "-pod"),
-			Labels: svc.Spec.Selector, Annotations: map[string]string{mesh.LinkerdDefaultInboundPolicyAnnotation: mesh.InboundPolicyClusterAuthenticated},
+			Labels: maps.Clone(svc.Spec.Selector), Annotations: map[string]string{mesh.LinkerdDefaultInboundPolicyAnnotation: mesh.InboundPolicyClusterAuthenticated},
 		},
 		Spec: corev1.PodSpec{
 			InitContainers: []corev1.Container{{Name: "linkerd-init"}},
@@ -1190,9 +1191,14 @@ func meshedServiceObjects(svc *corev1.Service, extras ...client.Object) []client
 		},
 		Status: corev1.PodStatus{PodIP: "10.0.1.2", ContainerStatuses: []corev1.ContainerStatus{{Name: mesh.LinkerdProxyContainer, Ready: true}}},
 	}
+	pod.Labels["linkerd.io/control-plane-ns"] = mesh.LinkerdNamespace
 	var endpointPorts []discoveryv1.EndpointPort
 	for _, port := range svc.Spec.Ports {
-		endpointPorts = append(endpointPorts, discoveryv1.EndpointPort{Name: ptr.To(port.Name), Port: ptr.To(port.Port)})
+		target := port.Port
+		if port.TargetPort.IntVal > 0 {
+			target = port.TargetPort.IntVal
+		}
+		endpointPorts = append(endpointPorts, discoveryv1.EndpointPort{Name: ptr.To(port.Name), Port: ptr.To(target)})
 	}
 	slice := &discoveryv1.EndpointSlice{
 		ObjectMeta: metav1.ObjectMeta{Namespace: svc.Namespace, Name: svc.Name,

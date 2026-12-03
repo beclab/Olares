@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"k8s.io/klog/v2"
 	"strings"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/appcfg"
@@ -13,7 +14,6 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
-	"k8s.io/klog/v2"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	srrv1alpha1 "github.com/beclab/Olares/framework/app-service/pkg/gateway/v1alpha1"
@@ -134,7 +134,7 @@ func BuildSpecForEntrance(app *appv1alpha1.Application, entrance appv1alpha1.Ent
 		ServiceName:      svc.Name,
 		ServiceNamespace: svc.Namespace,
 	}
-	if port := pickHTTPPort(svc, entrance.Port); port > 0 {
+	if port := EntranceServicePort(svc, entrance.Port); port > 0 {
 		upstream.Port = port
 	} else {
 		return srrv1alpha1.SharedRouteRegistrySpec{}, fmt.Errorf("service %s/%s has no usable TCP port", svc.Namespace, svc.Name)
@@ -191,9 +191,9 @@ func applicationEntranceHostPrefix(app *appv1alpha1.Application, entranceIndex i
 	return appv1alpha1.ResolveEntranceIDWithDefaultThirdLevelDomainOverride(ptrs, entranceIndex, appid, cfgs)
 }
 
-// pickHTTPPort prefers the entrance-declared port; otherwise the first TCP port
+// EntranceServicePort prefers the entrance-declared port; otherwise the first TCP port
 // on the service. Returns 0 when nothing matches.
-func pickHTTPPort(svc *corev1.Service, preferred int32) int32 {
+func EntranceServicePort(svc *corev1.Service, preferred int32) int32 {
 	if svc == nil {
 		return 0
 	}

@@ -4,6 +4,11 @@ import (
 	"context"
 	"testing"
 
+	"github.com/beclab/Olares/framework/app-service/pkg/gateway"
+	srrv1alpha1 "github.com/beclab/Olares/framework/app-service/pkg/gateway/v1alpha1"
+	"github.com/beclab/Olares/framework/app-service/pkg/mesh"
+	"github.com/beclab/Olares/framework/app-service/pkg/security"
+	app "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -11,17 +16,17 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
-
-	srrv1alpha1 "github.com/beclab/Olares/framework/app-service/pkg/gateway/v1alpha1"
-	"github.com/beclab/Olares/framework/app-service/pkg/mesh"
-	"github.com/beclab/Olares/framework/app-service/pkg/security"
 )
 
 const sharedNS = "ollamaserver-shared"
 
+func meshGatewayApp() *app.Application {
+	return &app.Application{ObjectMeta: metav1.ObjectMeta{Name: "demo", UID: "app-uid", Annotations: map[string]string{gateway.AnnotationRouteMode: "gateway"}}, Spec: app.ApplicationSpec{Namespace: "user-alice", SharedEntrances: []app.Entrance{{Name: "ollama", Host: "sharedentrances-ollama", Port: 8080}}}}
+}
+
 func meshGatewaySRR() *srrv1alpha1.SharedRouteRegistry {
 	return &srrv1alpha1.SharedRouteRegistry{
-		ObjectMeta: metav1.ObjectMeta{Name: "shared-ollama", Namespace: "user-alice", UID: "uid-mesh-1"},
+		ObjectMeta: metav1.ObjectMeta{Name: "shared-ollama", Namespace: "user-alice", UID: "uid-mesh-1", OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(meshGatewayApp(), app.SchemeGroupVersion.WithKind("Application"))}},
 		Spec: srrv1alpha1.SharedRouteRegistrySpec{
 			RouteMode:     srrv1alpha1.RouteModeGateway,
 			EntranceClass: srrv1alpha1.EntranceClassShared,
@@ -57,7 +62,7 @@ func meshSharedNamespace() *corev1.Namespace {
 func TestReconcileSharedRoute_GatewayMode_EnablesInjectWithoutControlPlaneGrant(t *testing.T) {
 	srr := meshGatewaySRR()
 	c := fake.NewClientBuilder().WithScheme(testScheme(t)).
-		WithObjects(meshedServiceObjects(meshGatewaySvc(), srr, meshSharedNamespace())...).Build()
+		WithObjects(meshedServiceObjects(meshGatewaySvc(), srr, meshSharedNamespace(), meshGatewayApp())...).Build()
 
 	if _, err := reconcileRouteFixture(context.Background(), c, GatewayRef{}, srr); err != nil {
 		t.Fatalf("ReconcileSharedRoute: %v", err)
@@ -81,7 +86,7 @@ func TestReconcileSharedRoute_GatewayMode_EnablesInjectWithoutControlPlaneGrant(
 func TestReconcileSharedRoute_DirectMode_DisablesInject(t *testing.T) {
 	srr := meshGatewaySRR()
 	c := fake.NewClientBuilder().WithScheme(testScheme(t)).
-		WithObjects(meshedServiceObjects(meshGatewaySvc(), srr, meshSharedNamespace())...).Build()
+		WithObjects(meshedServiceObjects(meshGatewaySvc(), srr, meshSharedNamespace(), meshGatewayApp())...).Build()
 	if _, err := reconcileRouteFixture(context.Background(), c, GatewayRef{}, srr); err != nil {
 		t.Fatalf("seed gateway mode: %v", err)
 	}
@@ -156,3 +161,57 @@ func TestEnsureSharedNamespaceLinkerdInject_NoOpWhenAlreadyAtDesired(t *testing.
 
 // silence unused client import in case helpers evolve
 var _ client.Client
+
+func TestSharedBackendCannotReuseAnotherTenantsEntryReceiver(t *testing.T) {
+	ctx := t.Context()
+	r := meshGatewaySRR()
+	application := meshGatewayApp()
+	svc := meshGatewaySvc()
+	svc.UID = "backend"
+	objects := []client.Object{application, svc, meshSharedNamespace()}
+	c := fake.NewClientBuilder().WithScheme(testScheme(t)).WithObjects(objects...).Build()
+	check := func(want bool) {
+		t.Helper()
+		err := checkSharedBackendBinding(ctx, c, r, svc, 8080)
+		if (err == nil) != want {
+			t.Fatalf("allowed=%t err=%v", want, err)
+		}
+	}
+	check(true)
+	r.OwnerReferences[0].UID = "replaced"
+	check(false)
+	r.OwnerReferences[0].UID = application.UID
+	r.Namespace = "user-space-bob"
+	check(false)
+	r.Namespace = application.Spec.Namespace
+	private := meshSharedNamespace()
+	private.Name = "user-space-bob"
+	foreign := svc.DeepCopy()
+	foreign.ResourceVersion = ""
+	foreign.Namespace = private.Name
+	foreign.UID = "foreign"
+	for _, o := range []client.Object{private, foreign} {
+		if err := c.Create(ctx, o); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := checkSharedBackendBinding(ctx, c, r, foreign, 8080); err == nil {
+		t.Fatal("a private backend became reachable via a shared label")
+	}
+	duplicate := meshSharedNamespace()
+	duplicate.Name = "another-shared"
+	other := svc.DeepCopy()
+	other.ResourceVersion = ""
+	other.Namespace = duplicate.Name
+	other.UID = "duplicate"
+	for _, o := range []client.Object{duplicate, other} {
+		if err := c.Create(ctx, o); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check(false)
+	if err := c.Delete(ctx, other); err != nil {
+		t.Fatal(err)
+	}
+	check(true)
+}

@@ -2,6 +2,7 @@ package routecontrol
 
 import (
 	"context"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -170,7 +171,7 @@ func TestServingReadinessWaitsForPolicyAndMeshedEndpoints(t *testing.T) {
 		}
 		service := &corev1.Service{ObjectMeta: metav1.ObjectMeta{Namespace: ep.ns, Name: ep.svc, UID: uid + "-service"},
 			Spec: corev1.ServiceSpec{Selector: selector, Ports: []corev1.ServicePort{{Port: port}}}}
-		pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: ep.ns, Name: ep.svc, UID: uid, Labels: selector,
+		pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: ep.ns, Name: ep.svc, UID: uid, Labels: maps.Clone(selector),
 			Annotations: map[string]string{mesh.LinkerdDefaultInboundPolicyAnnotation: mesh.InboundPolicyClusterAuthenticated}},
 			Spec: corev1.PodSpec{
 				InitContainers: []corev1.Container{{Name: "linkerd-init", Args: []string{"--inbound-ports-to-ignore", "3389,4190,4191"}}},
@@ -178,6 +179,7 @@ func TestServingReadinessWaitsForPolicyAndMeshedEndpoints(t *testing.T) {
 					Env: []corev1.EnvVar{{Name: mesh.LinkerdProxyInboundPolicyEnv, Value: mesh.InboundPolicyClusterAuthenticated}}}}},
 			Status: corev1.PodStatus{PodIP: "10.0.1.2",
 				ContainerStatuses: []corev1.ContainerStatus{{Name: mesh.LinkerdProxyContainer, Ready: true}}}}
+		pod.Labels["linkerd.io/control-plane-ns"] = mesh.LinkerdNamespace
 		slice := &discoveryv1.EndpointSlice{ObjectMeta: metav1.ObjectMeta{Namespace: ep.ns, Name: ep.svc,
 			Labels:          map[string]string{discoveryv1.LabelServiceName: ep.svc},
 			OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(service, corev1.SchemeGroupVersion.WithKind("Service"))}},
@@ -446,7 +448,7 @@ func TestAuthProxyMeshReadinessChecksEndpointPort(t *testing.T) {
 		{name: "Service port differs from protected target"},
 		{name: "wrong target", change: func(_ *corev1.Pod, ep *discoveryv1.EndpointSlice, _ *unstructured.Unstructured) {
 			ep.Ports[0].Port = ptr.To(int32(80))
-		}, want: "unsupported inbound policy"},
+		}, want: "outside the Service target"},
 		{name: "invalid endpoint port", change: func(_ *corev1.Pod, ep *discoveryv1.EndpointSlice, _ *unstructured.Unstructured) {
 			ep.Ports[0].Port = ptr.To(int32(65536))
 		}, want: "without an intercepted HTTP target port"},
@@ -632,7 +634,7 @@ func TestStrictAuthBackendRequiresAnAcceptedGrantForTenantProxy(t *testing.T) {
 	objects := meshedServiceObjects(svc)
 	server := defaultDenyAuthProxyFixture(objects, namespace)
 	pod := objects[1].(*corev1.Pod)
-	pod.Labels = map[string]string{"app": "authelia-backend", "traffic.olares.io/auth-backend-http": "strict"}
+	pod.Labels = map[string]string{"linkerd.io/control-plane-ns": mesh.LinkerdNamespace, "app": "authelia-backend", "traffic.olares.io/auth-backend-http": "strict"}
 	svc.Spec.Selector = map[string]string{"app": "authelia-backend"}
 	server.SetName(serverName)
 	server.Object["spec"] = map[string]any{

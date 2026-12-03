@@ -8,9 +8,9 @@ import (
 	"github.com/beclab/Olares/framework/app-service/controllers"
 	"github.com/beclab/Olares/framework/app-service/pkg/access"
 	"github.com/beclab/Olares/framework/app-service/pkg/gateway/meshinagent"
-	"github.com/beclab/Olares/framework/app-service/pkg/gateway/routecontrol"
-	srr "github.com/beclab/Olares/framework/app-service/pkg/gateway/v1alpha1"
+
 	"github.com/beclab/Olares/framework/app-service/pkg/mesh"
+	app "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
 	iam "github.com/beclab/api/iam/v1alpha2"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
@@ -27,7 +27,7 @@ func run(ctx context.Context, cfg *rest.Config, probes string) error {
 	if err := iam.AddToScheme(scheme.Scheme); err != nil {
 		return err
 	}
-	if err := srr.AddToScheme(scheme.Scheme); err != nil {
+	if err := app.AddToScheme(scheme.Scheme); err != nil {
 		return err
 	}
 	mgr, err := ctrl.NewManager(cfg, ctrl.Options{Scheme: scheme.Scheme, Metrics: metrics.Options{BindAddress: "0"}, HealthProbeBindAddress: probes})
@@ -53,7 +53,7 @@ func run(ctx context.Context, cfg *rest.Config, probes string) error {
 	if err != nil {
 		return err
 	}
-	if err := mgr.Add(transportWorker("route-transport", direct, routecontrol.SyncRouteTransports)); err != nil {
+	if err := mgr.Add(transportWorker("mesh-receivers", direct, controllers.SyncMeshReceivers)); err != nil {
 		return err
 	}
 	if err := mgr.Add(transportWorker("access-transport", direct, access.SyncAccessTransports)); err != nil {
