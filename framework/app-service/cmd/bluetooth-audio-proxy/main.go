@@ -108,6 +108,7 @@ func (p *proxy) reconcile(ctx context.Context) error {
 	}
 	authorization, err := listAuthorizations(ctx, p.config.BrokerSocket, token)
 	if err != nil {
+		p.revokeAll()
 		return err
 	}
 	desired := make(map[string]audiobroker.BluetoothAudioCapabilityAuthorization)
@@ -189,6 +190,15 @@ func (p *proxy) forwardOnce(ctx context.Context, capability audiobroker.Bluetoot
 		return err
 	}
 	defer connection.Close()
+	streamDone := make(chan struct{})
+	defer close(streamDone)
+	go func() {
+		select {
+		case <-ctx.Done():
+			_ = connection.Close()
+		case <-streamDone:
+		}
+	}()
 	operation := audiobroker.OperationCapture
 	if capability.Direction == "playback" {
 		operation = audiobroker.OperationPlayback
@@ -237,6 +247,10 @@ func listAuthorizations(ctx context.Context, socket, token string) (audiobroker.
 }
 
 func (p *proxy) stopAll() {
+	p.revokeAll()
+}
+
+func (p *proxy) revokeAll() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	for key, module := range p.modules {
