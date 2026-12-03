@@ -15,6 +15,12 @@ rules:
   - apiGroups: ["coordination.k8s.io"]
     resources: ["leases"]
     verbs: ["get", "create", "update", "patch"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get"]
+  - apiGroups: ["app.bytetrade.io"]
+    resources: ["bluetoothsessions"]
+    verbs: ["get", "list", "watch"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
@@ -58,6 +64,24 @@ spec:
           imagePullPolicy: IfNotPresent
           args:
             - --platform-devices
+            - --domain=devices.bytetrade.io
+            - --input-broker-routes=/run/olares-input-broker/routes.json
+            - --device
+            - |
+              name: gamepad-proxy
+              groups:
+                - paths:
+                    - path: /run/olares-input-broker/devices/slot-0
+                      mountPath: /dev/input/event240
+                - paths:
+                    - path: /run/olares-input-broker/devices/slot-1
+                      mountPath: /dev/input/event241
+                - paths:
+                    - path: /run/olares-input-broker/devices/slot-2
+                      mountPath: /dev/input/event242
+                - paths:
+                    - path: /run/olares-input-broker/devices/slot-3
+                      mountPath: /dev/input/event243
           env:
             - name: NODE_NAME
               valueFrom:
@@ -92,6 +116,11 @@ spec:
             - name: audio-broker
               mountPath: /run/olares-audio-broker
               readOnly: true
+            - name: input-broker
+              mountPath: /run/olares-input-broker
+            - name: pod-resources
+              mountPath: /var/lib/kubelet/pod-resources
+              readOnly: true
       volumes:
         - name: device-plugin
           hostPath:
@@ -112,5 +141,13 @@ spec:
           hostPath:
             path: /run/olares-audio-broker
             type: DirectoryOrCreate
+        - name: input-broker
+          hostPath:
+            path: /run/olares-input-broker
+            type: DirectoryOrCreate
+        - name: pod-resources
+          hostPath:
+            path: /var/lib/kubelet/pod-resources
+            type: Directory
   updateStrategy:
     type: RollingUpdate
