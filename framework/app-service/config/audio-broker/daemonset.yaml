@@ -13,6 +13,16 @@ spec:
         app: olares-audio-broker
     spec:
       hostPID: true
+      initContainers:
+        - name: prepare-output
+          image: olares-audio-broker:latest
+          command: ["chown", "1000:1000", "/run/olares-audio-broker"]
+          securityContext:
+            runAsUser: 0
+            allowPrivilegeEscalation: false
+          volumeMounts:
+            - name: output
+              mountPath: /run/olares-audio-broker
       containers:
         - name: audio-broker
           image: olares-audio-broker:latest
@@ -20,7 +30,8 @@ spec:
             - name: AUDIO_HOST_UID
               value: "1000"
           securityContext:
-            runAsUser: 0
+            runAsUser: 1000
+            runAsGroup: 1000
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
           volumeMounts:
