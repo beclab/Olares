@@ -69,7 +69,11 @@ func routeReceiversReady(ctx context.Context, c client.Reader, gw GatewayRef, r 
 			return err
 		}
 	}
-	if err := requireReceiver(ctx, c, catalog.GatewayReceiver(svc, port)); err != nil {
+	receiver, err := gateway.EntryReceiver(ctx, c, svc, port)
+	if err != nil {
+		return err
+	}
+	if err := requireReceiver(ctx, c, receiver); err != nil {
 		return err
 	}
 	if !gateway.IsSystemWizardRoute(r) && !isSystemLoginRoute(r) && (!isApplicationSRR(r) || srrAuthMode(r) == gateway.AuthModeNone) {

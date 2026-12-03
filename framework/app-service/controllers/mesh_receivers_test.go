@@ -135,7 +135,10 @@ func TestSharedReceiversBelongToTheirInstalledApplication(t *testing.T) {
 	foreign := add("files-api-shared", "files")
 	check := func(want ...client.ObjectKey) {
 		t.Helper()
-		got := desiredMeshReceivers(&namespaces, &services, &apps)
+		got, err := desiredMeshReceivers(t.Context(), fake.NewClientBuilder().Build(), &namespaces, &services, &apps)
+		if err != nil {
+			t.Fatal(err)
+		}
 		if len(got) != len(want) || got[foreign] != nil {
 			t.Fatalf("unexpected receiver set: %v", got)
 		}
@@ -148,4 +151,60 @@ func TestSharedReceiversBelongToTheirInstalledApplication(t *testing.T) {
 	check(notes, photos)
 	add("notes-other-shared", "notes")
 	check(photos)
+}
+
+func TestNamedReceiverRevokesAndRecoversWithoutARoute(t *testing.T) {
+	ctx := t.Context()
+	ns := &core.Namespace{ObjectMeta: meta.ObjectMeta{Name: "user-space-alice"}}
+	svc := &core.Service{ObjectMeta: meta.ObjectMeta{Namespace: ns.Name, Name: "wizard", UID: "wizard-svc"}, Spec: core.ServiceSpec{Selector: map[string]string{"app": "wizard"}, Ports: []core.ServicePort{{Port: 80, TargetPort: intstr.FromString("web"), Protocol: core.ProtocolTCP}}}}
+	pod := &core.Pod{ObjectMeta: meta.ObjectMeta{Name: "wizard", Namespace: ns.Name, UID: "wizard-pod", Labels: map[string]string{"app": "wizard", "linkerd.io/control-plane-ns": "os-mesh"}}, Spec: core.PodSpec{Containers: []core.Container{{Name: "wizard", Ports: []core.ContainerPort{{Name: "web", Protocol: core.ProtocolTCP, ContainerPort: 8080}}}}}}
+	scheme := runtime.NewScheme()
+	for _, add := range []func(*runtime.Scheme) error{core.AddToScheme, netv1.AddToScheme, app.AddToScheme} {
+		if err := add(scheme); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(ns, svc).Build()
+	check := func(port int32) {
+		t.Helper()
+		if err := SyncMeshReceivers(ctx, c); err != nil {
+			t.Fatal(err)
+		}
+		var policy netv1.NetworkPolicy
+		err := c.Get(ctx, client.ObjectKey{Namespace: ns.Name, Name: "mesh-entry-wizard-80"}, &policy)
+		if port == 0 {
+			if !apierrors.IsNotFound(err) {
+				t.Fatalf("stale policy: err=%v spec=%+v", err, policy.Spec)
+			}
+			return
+		}
+		if err != nil || len(policy.Spec.Ingress) != 1 || *policy.Spec.Ingress[0].Ports[1].Port != intstr.FromInt32(port) {
+			t.Fatalf("port %d: %+v, %v", port, policy.Spec, err)
+		}
+	}
+	check(0)
+	if err := c.Create(ctx, pod); err != nil {
+		t.Fatal(err)
+	}
+	check(8080)
+	if err := c.Delete(ctx, pod); err != nil {
+		t.Fatal(err)
+	}
+	pod.ResourceVersion = ""
+	pod.UID = "replacement"
+	pod.Spec.Containers[0].Ports[0].ContainerPort = 4191
+	if err := c.Create(ctx, pod); err != nil {
+		t.Fatal(err)
+	}
+	check(0)
+	if err := c.Delete(ctx, pod); err != nil {
+		t.Fatal(err)
+	}
+	pod.ResourceVersion = ""
+	pod.UID = "restored"
+	pod.Spec.Containers[0].Ports[0].ContainerPort = 8090
+	if err := c.Create(ctx, pod); err != nil {
+		t.Fatal(err)
+	}
+	check(8090)
 }

@@ -20,6 +20,7 @@ import (
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	catalog "github.com/beclab/Olares/framework/app-service/networkpolicy"
 	"github.com/beclab/Olares/framework/app-service/pkg/gateway"
 	srrv1alpha1 "github.com/beclab/Olares/framework/app-service/pkg/gateway/v1alpha1"
 	"github.com/beclab/Olares/framework/app-service/pkg/mesh"
@@ -358,19 +359,7 @@ func serviceTargetMatches(port corev1.ServicePort, pod *corev1.Pod, target int32
 	if dst.Type == intstr.Int {
 		return dst.IntVal == target
 	}
-	for _, containers := range [][]corev1.Container{pod.Spec.Containers, pod.Spec.InitContainers} {
-		for _, c := range containers {
-			if c.Name == mesh.LinkerdProxyContainer {
-				continue
-			}
-			for _, p := range c.Ports {
-				if p.Name == dst.StrVal && p.ContainerPort == target && (p.Protocol == "" || p.Protocol == corev1.ProtocolTCP) {
-					return true
-				}
-			}
-		}
-	}
-	return false
+	return target > 0 && catalog.PodWorkloadTCPPort(pod, dst.StrVal) == target
 }
 
 // Default-deny Auth listeners require an explicit Server on the resolved
@@ -696,15 +685,10 @@ func interceptedHTTPPort(ports []discoveryv1.EndpointPort, portName string, entr
 			}
 			return 0
 		}
-		switch *port.Port {
-		case 3389, 4140, 4143, 4190, 4191:
-			return 0
-		default:
-			if *port.Port > 0 && *port.Port <= 65535 {
-				return *port.Port
-			}
-			return 0
+		if catalog.IsWorkloadTCPPort(*port.Port) {
+			return *port.Port
 		}
+		return 0
 	}
 	return 0
 }

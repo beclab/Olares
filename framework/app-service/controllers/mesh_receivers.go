@@ -40,8 +40,7 @@ func SyncMeshReceivers(ctx context.Context, c client.Client) error {
 	if err := c.List(ctx, &policies, client.MatchingLabels{catalog.OwnerLabel: catalog.Owner, catalog.ComponentLabel: catalog.ReceiverComponent}); err != nil {
 		return err
 	}
-	desired := desiredMeshReceivers(&namespaces, &services, &apps)
-	var result error
+	desired, result := desiredMeshReceivers(ctx, c, &namespaces, &services, &apps)
 	for i := range policies.Items {
 		live := &policies.Items[i]
 		key := client.ObjectKeyFromObject(live)
@@ -68,7 +67,7 @@ func SyncMeshReceivers(ctx context.Context, c client.Client) error {
 	return result
 }
 
-func desiredMeshReceivers(namespaces *core.NamespaceList, services *core.ServiceList, apps *app.ApplicationList) map[client.ObjectKey]*netv1.NetworkPolicy {
+func desiredMeshReceivers(ctx context.Context, reader client.Reader, namespaces *core.NamespaceList, services *core.ServiceList, apps *app.ApplicationList) (map[client.ObjectKey]*netv1.NetworkPolicy, error) {
 	sharedNamespaces := map[string]string{}
 	registered := make(map[string]map[string]string, len(namespaces.Items))
 	for i := range namespaces.Items {
@@ -101,10 +100,30 @@ func desiredMeshReceivers(namespaces *core.NamespaceList, services *core.Service
 			desired[client.ObjectKeyFromObject(p)] = p
 		}
 	}
+	// Multiple hosts and entrances can share the same receiver.
+	type entryKey struct {
+		service client.ObjectKey
+		port    int32
+	}
+	seen := map[entryKey]bool{}
+	var result error
+	addEntry := func(svc *core.Service, port int32) {
+		key := entryKey{client.ObjectKeyFromObject(svc), port}
+		if seen[key] {
+			return
+		}
+		seen[key] = true
+		p, err := gateway.EntryReceiver(ctx, reader, svc, port)
+		if err != nil {
+			result = errors.Join(result, fmt.Errorf("read receiver %s port %d: %w", key.service, port, err))
+			return
+		}
+		add(p)
+	}
 	auth := index[client.ObjectKey{Namespace: "os-framework", Name: "authelia-backend"}]
 	for key, svc := range index {
 		if catalog.IsTenantAuthProxy(svc) {
-			add(catalog.GatewayReceiver(svc, 9091))
+			addEntry(svc, 9091)
 			if auth != nil {
 				add(catalog.AuthReceiver(auth, svc.Namespace))
 			}
@@ -112,7 +131,7 @@ func desiredMeshReceivers(namespaces *core.NamespaceList, services *core.Service
 		if strings.HasPrefix(key.Namespace, "user-space-") {
 			for _, entry := range gateway.SystemPlaneServices {
 				if entry.Service == key.Name {
-					add(catalog.GatewayReceiver(svc, entry.Port))
+					addEntry(svc, entry.Port)
 				}
 			}
 		}
@@ -146,10 +165,10 @@ func desiredMeshReceivers(namespaces *core.NamespaceList, services *core.Service
 					s = sharedServices[sharedKey{a.Spec.Name, entry.Host}]
 				}
 				if s != nil && entry.Name != "" {
-					add(catalog.GatewayReceiver(s, gateway.EntranceServicePort(s, entry.Port)))
+					addEntry(s, gateway.EntranceServicePort(s, entry.Port))
 				}
 			}
 		}
 	}
-	return desired
+	return desired, result
 }

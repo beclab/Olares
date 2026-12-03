@@ -17,7 +17,7 @@ func TestEntryReceiverValidatesServiceAndDestination(t *testing.T) {
 	}{
 		{"valid", func(*core.Service) {}, true},
 		{"defaulted target", func(s *core.Service) { s.Spec.Ports[0].TargetPort = intstr.IntOrString{} }, true},
-		{"named target", func(s *core.Service) { s.Spec.Ports[0].TargetPort = intstr.FromString("web") }, true},
+		{"unresolved named target", func(s *core.Service) { s.Spec.Ports[0].TargetPort = intstr.FromString("web") }, false},
 		{"terminating", func(s *core.Service) { now := meta.Now(); s.DeletionTimestamp = &now }, false},
 		{"missing UID", func(s *core.Service) { s.UID = "" }, false},
 		{"external name", func(s *core.Service) { s.Spec.Type = core.ServiceTypeExternalName }, false},
@@ -71,4 +71,53 @@ func TestAuthReceiverBindsOnlyTheTenantProxyAndLoginPort(t *testing.T) {
 	if AuthReceiver(auth, proxy.Namespace) != nil {
 		t.Fatal("native port admitted")
 	}
+}
+
+func TestNamedReceiverPinsOnlyAnUnambiguousWorkloadPort(t *testing.T) {
+	s := &core.Service{ObjectMeta: meta.ObjectMeta{Name: "web", Namespace: "notes", UID: "service"}, Spec: core.ServiceSpec{Selector: map[string]string{"app": "notes"}, Ports: []core.ServicePort{{Port: 80, TargetPort: intstr.FromString("web"), Protocol: core.ProtocolTCP}}}}
+	pod := func(name string, port int32) core.Pod {
+		return core.Pod{ObjectMeta: meta.ObjectMeta{Name: name, UID: "pod", Namespace: s.Namespace, Labels: map[string]string{"app": "notes", "linkerd.io/control-plane-ns": "os-mesh"}}, Spec: core.PodSpec{Containers: []core.Container{{Name: "notes", Ports: []core.ContainerPort{{Name: "web", ContainerPort: port, Protocol: core.ProtocolTCP}}}}}}
+	}
+	check := func(want int32, pods ...core.Pod) {
+		t.Helper()
+		p := GatewayReceiver(s, 80, pods...)
+		if want == 0 {
+			if p != nil {
+				t.Fatalf("invalid named port projected: %+v", p.Spec)
+			}
+			return
+		}
+		if p == nil || p.Spec.Ingress[0].Ports[1].Port == nil || *p.Spec.Ingress[0].Ports[1].Port != intstr.FromInt32(want) {
+			t.Fatalf("expected numeric workload port %d, got %+v", want, p)
+		}
+	}
+	good := pod("good", 8080)
+	check(0)
+	check(8080, good, pod("second", 8080))
+	check(0, good, pod("different", 8090))
+	for _, n := range []int32{3389, 4140, 4143, 4190, 4191, 0, 65536} {
+		check(0, good, pod("reserved", n))
+	}
+	foreign := pod("foreign", 4191)
+	foreign.Namespace = "other"
+	check(8080, good, foreign)
+	different := pod("different-app", 4191)
+	different.Labels["app"] = "other"
+	check(8080, good, different)
+	proxy := pod("proxy", 8080)
+	proxy.Spec.Containers[0].Name = "linkerd-proxy"
+	check(0, proxy)
+	host := pod("host", 8080)
+	host.Spec.HostNetwork = true
+	check(0, host)
+	udp := pod("udp", 8080)
+	udp.Spec.Containers[0].Ports[0].Protocol = core.ProtocolUDP
+	check(0, udp)
+	init := pod("init", 8080)
+	init.Spec.InitContainers = init.Spec.Containers
+	init.Spec.Containers = nil
+	check(0, init)
+	always := core.ContainerRestartPolicyAlways
+	init.Spec.InitContainers[0].RestartPolicy = &always
+	check(8080, init)
 }
