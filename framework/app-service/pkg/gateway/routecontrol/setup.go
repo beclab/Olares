@@ -2,6 +2,7 @@ package routecontrol
 
 import (
 	"context"
+	"errors"
 	"k8s.io/klog/v2"
 	"time"
 
@@ -21,7 +22,7 @@ import (
 )
 
 // SharedRouteReconciler turns each SharedRouteRegistry into an HTTPRoute (plus
-// NetworkPolicy + ReferenceGrant) on the app-gateway, and records the outcome
+// ReferenceGrant) on the app-gateway, and records the outcome
 // on SRR.status. The generated HTTPRoute is owned by the SRR so deleting the
 // SRR garbage-collects the route and re-creates it on drift.
 type SharedRouteReconciler struct {
@@ -38,8 +39,8 @@ func (r *SharedRouteReconciler) Reconcile(ctx context.Context, req reconcile.Req
 	srr := &srrv1alpha1.SharedRouteRegistry{}
 	if err := r.Client.Get(ctx, req.NamespacedName, srr); err != nil {
 		if apierrors.IsNotFound(err) {
-			// The settings ReferenceGrant lives in a different namespace.
-			return reconcile.Result{}, reconcileSettingsSaveGrant(ctx, r.Client, req.NamespacedName, false)
+			// Cross-namespace ReferenceGrants outlive their source route.
+			return reconcile.Result{}, errors.Join(pruneBackendGrants(ctx, r.Client, req.NamespacedName, ""), reconcileSettingsSaveGrant(ctx, r.Client, req.NamespacedName, false))
 		}
 		return reconcile.Result{}, err
 	}
@@ -58,7 +59,7 @@ func (r *SharedRouteReconciler) Reconcile(ctx context.Context, req reconcile.Req
 		switch res.Reason {
 		case ReasonAwaitingDataPlane:
 			retry = 5 * time.Second
-		case ReasonBackendMissing:
+		case ReasonBackendMissing, ReasonInvalidSpec:
 			// A newly provisioned tenant may publish the registry before its
 			// Service exists. There is no owned HTTPRoute to wake this controller.
 			retry = 30 * time.Second

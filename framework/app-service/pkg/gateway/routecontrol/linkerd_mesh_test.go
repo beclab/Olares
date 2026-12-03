@@ -18,6 +18,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 )
 
 const sharedNS = "ollamaserver-shared"
@@ -216,4 +217,52 @@ func TestSharedBackendCannotReuseAnotherTenantsEntryReceiver(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(true)
+}
+
+func TestSharedBackendGrantRevokedOnRebindingAndRouteDeletion(t *testing.T) {
+	ctx := t.Context()
+	route := meshGatewaySRR()
+	appObj := meshGatewayApp()
+	ns := meshSharedNamespace()
+	svc := meshGatewaySvc()
+	c := fake.NewClientBuilder().WithScheme(testScheme(t)).WithObjects(meshedServiceObjects(svc, route, ns, appObj)...).Build()
+	check := func(srr *srrv1alpha1.SharedRouteRegistry, namespace string, present bool) {
+		t.Helper()
+		p := backendReferenceGrant(srr, namespace, svc.Name)
+		err := c.Get(ctx, client.ObjectKeyFromObject(p), p)
+		if (present && err != nil) || (!present && !apierrors.IsNotFound(err)) {
+			t.Fatalf("expected grant for %s in %s present=%v: %v", srr.Name, namespace, present, err)
+		}
+	}
+	other := route.DeepCopy()
+	other.Name = "other-entrance"
+	for _, r := range []*srrv1alpha1.SharedRouteRegistry{route, other} {
+		if err := applyReferenceGrant(ctx, c, r, ns.Name, svc.Name); err != nil {
+			t.Fatal(err)
+		}
+		check(r, ns.Name, true)
+	}
+	if err := c.Get(ctx, client.ObjectKeyFromObject(ns), ns); err != nil {
+		t.Fatal(err)
+	}
+	ns.Labels[constants.ApplicationNameLabel] = "unrelated"
+	if err := c.Update(ctx, ns); err != nil {
+		t.Fatal(err)
+	}
+	res, err := ReconcileSharedRoute(ctx, c, GatewayRef{}, route)
+	if err != nil || res.Status != metav1.ConditionFalse {
+		t.Fatal(res, err)
+	}
+	check(route, ns.Name, false)
+	check(other, ns.Name, true)
+	if err := applyReferenceGrant(ctx, c, other, "another-shared", "other-web"); err != nil {
+		t.Fatal(err)
+	}
+	check(other, ns.Name, false)
+	check(other, "another-shared", true)
+	reconciler := SharedRouteReconciler{Client: c}
+	if _, err := reconciler.Reconcile(ctx, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(other)}); err != nil {
+		t.Fatal(err)
+	}
+	check(other, "another-shared", false)
 }

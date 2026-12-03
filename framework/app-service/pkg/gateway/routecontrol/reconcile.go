@@ -151,7 +151,7 @@ func ReconcileSharedRoute(ctx context.Context, c client.Client, gw GatewayRef, s
 		if err := deleteHTTPRoute(ctx, c, srr); err != nil {
 			return ReconcileResult{}, fmt.Errorf("delete HTTPRoute: %w", err)
 		}
-		if err := deleteReferenceGrant(ctx, c, srr); err != nil {
+		if err := pruneBackendGrants(ctx, c, client.ObjectKeyFromObject(srr), ""); err != nil {
 			return ReconcileResult{}, fmt.Errorf("delete ReferenceGrant: %w", err)
 		}
 		if err := reconcileSettingsSaveGrant(ctx, c, client.ObjectKeyFromObject(srr), false); err != nil {
@@ -244,7 +244,7 @@ func reconcileGatewayMode(ctx context.Context, c client.Client, gw GatewayRef, s
 
 	if upstreamNS != srr.Namespace {
 		if err := checkSharedBackendBinding(ctx, c, srr, svc, port); err != nil {
-			return wait(err)
+			return routeUnavailable(ctx, c, gw, srr, ReasonInvalidSpec, err.Error())
 		}
 	}
 	if err := applyReferenceGrant(ctx, c, srr, upstreamNS, srr.Spec.Upstream.ServiceName); err != nil {
@@ -352,6 +352,11 @@ func routeUnavailable(ctx context.Context, c client.Client, gw GatewayRef, srr *
 	}
 	if err := reconcileSettingsSaveGrant(ctx, c, client.ObjectKeyFromObject(srr), false); err != nil {
 		return ReconcileResult{}, fmt.Errorf("withdraw Settings save ReferenceGrant: %w", err)
+	}
+	if reason == ReasonInvalidSpec || reason == ReasonBackendMissing {
+		if err := pruneBackendGrants(ctx, c, client.ObjectKeyFromObject(srr), ""); err != nil {
+			return ReconcileResult{}, fmt.Errorf("withdraw backend ReferenceGrant: %w", err)
+		}
 	}
 	return ReconcileResult{Status: metav1.ConditionFalse, Reason: reason, Message: message}, nil
 }

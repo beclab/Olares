@@ -3,10 +3,12 @@ package routecontrol
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"strings"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
@@ -24,48 +26,46 @@ var referenceGrantGVK = schema.GroupVersionKind{
 	Kind:    "ReferenceGrant",
 }
 
-// referenceGrantName derives a stable ReferenceGrant name for HTTPRoute in
-// srr.Namespace referencing a Service in upstreamNS.
-func referenceGrantName(srr *srrv1alpha1.SharedRouteRegistry) string {
-	const prefix = "allow-httproute-"
-	raw := prefix + srr.Namespace
-	if len(raw) <= 63 {
-		return raw
-	}
-	trim := raw[:63]
-	return strings.TrimRight(trim, "-")
+const backendRouteLabel = "gateway.olares.io/backend-route"
+
+func backendRouteID(key client.ObjectKey) string {
+	digest := sha256.Sum256([]byte(key.Namespace + "/" + key.Name))
+	return fmt.Sprintf("%x", digest[:16])
 }
 
+// Each route owns a separate cross-namespace grant, including when several
+// routes have the same source namespace and reference different Services.
 func applyReferenceGrant(ctx context.Context, c client.Client, srr *srrv1alpha1.SharedRouteRegistry, upstreamNS, serviceName string) error {
-	if upstreamNS == "" || upstreamNS == srr.Namespace || serviceName == "" {
-		return deleteReferenceGrant(ctx, c, srr)
+	key := client.ObjectKeyFromObject(srr)
+	if upstreamNS == srr.Namespace || serviceName == "" {
+		upstreamNS = ""
+	}
+	if err := pruneBackendGrants(ctx, c, key, upstreamNS); err != nil || upstreamNS == "" {
+		return err
 	}
 	desired := backendReferenceGrant(srr, upstreamNS, serviceName)
 	current := &unstructured.Unstructured{}
 	current.SetGroupVersionKind(referenceGrantGVK)
-	err := c.Get(ctx, types.NamespacedName{Namespace: upstreamNS, Name: desired.GetName()}, current)
-	switch {
-	case apierrors.IsNotFound(err):
+	err := c.Get(ctx, client.ObjectKeyFromObject(desired), current)
+	if apierrors.IsNotFound(err) {
 		return c.Create(ctx, desired)
-	case err != nil:
+	}
+	if err != nil {
 		return err
+	}
+	if current.GetLabels()[ManagedByLabel] != ManagedByValue || current.GetLabels()[backendRouteLabel] != backendRouteID(key) || current.GetLabels()[InstanceLabel] != srr.Name {
+		return fmt.Errorf("unexpected owner of backend ReferenceGrant %s", client.ObjectKeyFromObject(current))
 	}
 	if !unstructuredSpecEqual(current.Object["spec"], desired.Object["spec"]) {
 		current.Object["spec"] = desired.Object["spec"]
-		labels := current.GetLabels()
-		if labels == nil {
-			labels = map[string]string{}
-		}
-		labels[ManagedByLabel] = ManagedByValue
-		labels[InstanceLabel] = srr.Name
-		current.SetLabels(labels)
 		return c.Update(ctx, current)
 	}
 	return nil
 }
 
 func backendReferenceGrant(srr *srrv1alpha1.SharedRouteRegistry, upstreamNS, serviceName string) *unstructured.Unstructured {
-	name := referenceGrantName(srr)
+	id := backendRouteID(client.ObjectKeyFromObject(srr))
+	name := "allow-httproute-" + id
 	desired := &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": referenceGrantAPIVersion,
 		"kind":       "ReferenceGrant",
@@ -73,8 +73,9 @@ func backendReferenceGrant(srr *srrv1alpha1.SharedRouteRegistry, upstreamNS, ser
 			"name":      name,
 			"namespace": upstreamNS,
 			"labels": map[string]any{
-				ManagedByLabel: ManagedByValue,
-				InstanceLabel:  srr.Name,
+				ManagedByLabel:    ManagedByValue,
+				backendRouteLabel: id,
+				InstanceLabel:     srr.Name,
 			},
 		},
 		"spec": map[string]any{
@@ -98,22 +99,28 @@ func backendReferenceGrant(srr *srrv1alpha1.SharedRouteRegistry, upstreamNS, ser
 	return desired
 }
 
-func deleteReferenceGrant(ctx context.Context, c client.Client, srr *srrv1alpha1.SharedRouteRegistry) error {
-	upstream := srr.Spec.Upstream.ServiceNamespace
-	if upstream == "" {
-		upstream = srr.Namespace
+// A ReferenceGrant lives outside its route's namespace, so Kubernetes cannot
+// garbage-collect it with an owner reference. Withdraw only this route's grants.
+func pruneBackendGrants(ctx context.Context, c client.Client, key client.ObjectKey, keepNamespace string) error {
+	id := backendRouteID(key)
+	list := &unstructured.UnstructuredList{}
+	list.SetGroupVersionKind(referenceGrantGVK.GroupVersion().WithKind("ReferenceGrantList"))
+	if err := c.List(ctx, list, client.MatchingLabels{ManagedByLabel: ManagedByValue, backendRouteLabel: id}); err != nil {
+		if meta.IsNoMatchError(err) || apierrors.IsNotFound(err) {
+			return nil
+		}
+		return err
 	}
-	if upstream == srr.Namespace {
-		return nil
+	var result error
+	for i := range list.Items {
+		grant := &list.Items[i]
+		if grant.GetNamespace() == keepNamespace || grant.GetName() != "allow-httproute-"+id || grant.GetLabels()[InstanceLabel] != key.Name {
+			continue
+		}
+		uid, rv := grant.GetUID(), grant.GetResourceVersion()
+		result = errors.Join(result, client.IgnoreNotFound(c.Delete(ctx, grant, client.Preconditions{UID: &uid, ResourceVersion: &rv})))
 	}
-	obj := &unstructured.Unstructured{}
-	obj.SetGroupVersionKind(referenceGrantGVK)
-	obj.SetName(referenceGrantName(srr))
-	obj.SetNamespace(upstream)
-	if err := c.Delete(ctx, obj); err != nil && !apierrors.IsNotFound(err) {
-		return fmt.Errorf("delete ReferenceGrant %s/%s: %w", upstream, obj.GetName(), err)
-	}
-	return nil
+	return result
 }
 
 // jwksReferenceGrantName derives a stable ReferenceGrant name in
