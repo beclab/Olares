@@ -200,34 +200,30 @@ func assertAccessTransport(t *testing.T, c client.Client, b boundPolicy, present
 	t.Helper()
 	for _, leg := range b.transportLegs() {
 		out := b.transportPolicy(leg.from.namespace, leg.name+"-egress")
+		var got netv1.NetworkPolicy
+		if err := c.Get(context.Background(), client.ObjectKeyFromObject(&out), &got); !apierrors.IsNotFound(err) {
+			t.Fatalf("unexpected egress policy %s: %v", out.Name, err)
+		}
 		in := b.transportPolicy(leg.to.namespace, leg.name+"-ingress")
-		for _, want := range []*netv1.NetworkPolicy{&out, &in} {
-			var got netv1.NetworkPolicy
-			err := c.Get(context.Background(), client.ObjectKeyFromObject(want), &got)
-			if !present {
-				if !apierrors.IsNotFound(err) {
-					t.Fatalf("unexpected retained transport policy %s: %v", want.Name, err)
-				}
-				continue
+		err := c.Get(context.Background(), client.ObjectKeyFromObject(&in), &got)
+		if !present {
+			if !apierrors.IsNotFound(err) {
+				t.Fatalf("unexpected retained ingress policy %s: %v", in.Name, err)
 			}
-			if err != nil || !security.IsAppServiceManagedExternalNP(&got) {
-				t.Fatalf("missing or unrecognizable transport policy %s: %v", want.Name, err)
-			}
-			var peers []netv1.NetworkPolicyPeer
-			var namespace string
-			var selector map[string]string
-			if want.Name == out.Name {
-				peers = got.Spec.Egress[0].To
-				namespace, selector = leg.to.namespace, accessTransportSelector(leg.from.selector).MatchLabels
-			} else {
-				peers = got.Spec.Ingress[0].From
-				namespace, selector = leg.from.namespace, accessTransportSelector(leg.to.selector).MatchLabels
-			}
-			if len(peers) != 1 || peers[0].PodSelector == nil || peers[0].NamespaceSelector == nil ||
-				peers[0].NamespaceSelector.MatchLabels["kubernetes.io/metadata.name"] != namespace ||
-				!maps.Equal(got.Spec.PodSelector.MatchLabels, selector) {
-				t.Fatalf("transport policy %s is not restricted to the bound workloads: %+v", want.Name, got.Spec)
-			}
+			continue
+		}
+		if err != nil || !security.IsAppServiceManagedExternalNP(&got) {
+			t.Fatalf("missing or unrecognizable ingress policy %s: %v", in.Name, err)
+		}
+		if len(got.Spec.PolicyTypes) != 1 || got.Spec.PolicyTypes[0] != netv1.PolicyTypeIngress || len(got.Spec.Egress) != 0 || len(got.Spec.Ingress) != 1 {
+			t.Fatalf("unexpected policy directions for %s: %+v", in.Name, got.Spec)
+		}
+		peers := got.Spec.Ingress[0].From
+		if len(peers) != 1 || peers[0].PodSelector == nil || peers[0].NamespaceSelector == nil ||
+			peers[0].NamespaceSelector.MatchLabels["kubernetes.io/metadata.name"] != leg.from.namespace ||
+			!maps.Equal(peers[0].PodSelector.MatchLabels, accessTransportSelector(leg.from.selector).MatchLabels) ||
+			!maps.Equal(got.Spec.PodSelector.MatchLabels, accessTransportSelector(leg.to.selector).MatchLabels) {
+			t.Fatalf("transport policy %s is not restricted to the bound workloads: %+v", in.Name, got.Spec)
 		}
 	}
 }

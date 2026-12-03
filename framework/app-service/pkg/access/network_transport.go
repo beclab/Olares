@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"net/netip"
 	"reflect"
 	"strings"
 
@@ -76,7 +75,6 @@ func (b boundPolicy) applyTransport(ctx context.Context, c client.Client) error 
 			leg.backendPort < 1 || leg.backendPort > 65535 || leg.servicePort < 1 || leg.servicePort > 65535 {
 			return fmt.Errorf("invalid mesh transport binding")
 		}
-		out := b.transportPolicy(leg.from.namespace, leg.name+"-egress")
 		in := b.transportPolicy(leg.to.namespace, leg.name+"-ingress")
 		ports := []netv1.NetworkPolicyPort{
 			{Protocol: ptr.To(corev1.ProtocolTCP), Port: ptr.To(intstr.FromInt32(leg.backendPort))},
@@ -86,11 +84,6 @@ func (b boundPolicy) applyTransport(ctx context.Context, c client.Client) error 
 			PodSelector: accessTransportSelector(leg.to.selector),
 			PolicyTypes: []netv1.PolicyType{netv1.PolicyTypeIngress},
 			Ingress:     []netv1.NetworkPolicyIngressRule{{From: []netv1.NetworkPolicyPeer{leg.from.policyPeer()}, Ports: ports}},
-		}
-		out.Spec = netv1.NetworkPolicySpec{
-			PodSelector: accessTransportSelector(leg.from.selector),
-			PolicyTypes: []netv1.PolicyType{netv1.PolicyTypeEgress},
-			Egress:      []netv1.NetworkPolicyEgressRule{{To: []netv1.NetworkPolicyPeer{leg.to.policyPeer()}, Ports: ports}},
 		}
 		var service corev1.Service
 		if err := c.Get(ctx, client.ObjectKey{Namespace: leg.to.namespace, Name: leg.service}, &service); err != nil {
@@ -118,35 +111,13 @@ func (b boundPolicy) applyTransport(ctx context.Context, c client.Client) error 
 				return err
 			}
 		}
-		addresses := service.Spec.ClusterIPs
-		if len(addresses) == 0 {
-			addresses = []string{service.Spec.ClusterIP}
+
+		obj, err := runtime.DefaultUnstructuredConverter.ToUnstructured(&in)
+		if err != nil {
+			return err
 		}
-		for _, address := range addresses {
-			if ip, err := netip.ParseAddr(address); err == nil && ip.IsGlobalUnicast() {
-				ip = ip.Unmap()
-				out.Spec.Egress = append(out.Spec.Egress, netv1.NetworkPolicyEgressRule{
-					To:    []netv1.NetworkPolicyPeer{{IPBlock: &netv1.IPBlock{CIDR: netip.PrefixFrom(ip, ip.BitLen()).String()}}},
-					Ports: []netv1.NetworkPolicyPort{{Protocol: ptr.To(corev1.ProtocolTCP), Port: ptr.To(intstr.FromInt32(leg.servicePort))}},
-				})
-			}
-		}
-		for _, policy := range []*netv1.NetworkPolicy{&in, &out} {
-			remove := false
-			if policy == &in {
-				var err error
-				remove, err = mesh.HTTPMeshTransportConverged(ctx, c, policy.Namespace)
-				if err != nil {
-					return err
-				}
-			}
-			obj, err := runtime.DefaultUnstructuredConverter.ToUnstructured(policy)
-			if err != nil {
-				return err
-			}
-			u := &unstructured.Unstructured{Object: obj}
-			objects = append(objects, DesiredObject{GVK: u.GroupVersionKind(), Name: policy.Name, Namespace: policy.Namespace, Object: u, Delete: remove})
-		}
+		u := &unstructured.Unstructured{Object: obj}
+		objects = append(objects, DesiredObject{GVK: u.GroupVersionKind(), Name: in.Name, Namespace: in.Namespace, Object: u})
 	}
 	return applyProjections(ctx, c, objects)
 }
