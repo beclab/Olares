@@ -1,10 +1,10 @@
 ---
 outline: [2, 3]
-description: Create videos with sound locally using MiniMax H3 on Olares, animate images, continue a video, and guide new clips with reference media.
+description: Create videos with sound locally using the MiniMax H3 AI video generator on Olares, animate images, continue a video, and guide new clips with reference media.
 head:
   - - meta
     - name: keywords
-      content: Olares, MiniMax H3, local video generation, image to video, reference video, AI audio, ComfyUI
+      content: Olares, MiniMax H3, AI video generator, local video generation, image to video, reference video, AI audio, ComfyUI
 app_version: "0.1.7"
 doc_version: "1.2"
 doc_updated: "2026-12-03"
@@ -14,16 +14,14 @@ doc_updated: "2026-12-03"
 
 MiniMax H3 is a video creation app maintained by Olares. It runs MiniMax H3 models locally to generate video and sound together. Start with a text description, animate an image, or use reference media to guide a new clip.
 
-AI prompt optimization uses a chat model connected through Router to refine and structure your descriptions before video generation.
-
 ## Learning objectives
 
 - Install the app and check that its video models are ready.
 - Refine a text prompt with AI optimization and use it to generate a video.
 - Animate an image, and continue a video from its last frame.
 - Guide a new video with reference media.
+- Find and download your videos.
 - Organize videos into projects and share them with other users.
-- Find and download your work.
 
 ## Prerequisites
 
