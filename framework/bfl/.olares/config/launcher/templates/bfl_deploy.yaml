@@ -291,7 +291,7 @@ spec:
 {{- if .Values.bfl.image }}
         image: {{ .Values.bfl.image | quote }}
 {{- else }}
-        image: beclab/bfl:2113c4130
+        image: beclab/bfl:16a141774
 {{- end }}
         imagePullPolicy: IfNotPresent
         securityContext:

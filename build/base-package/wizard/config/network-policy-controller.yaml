@@ -131,7 +131,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: controller
-          image: beclab/app-service:37b8b93eb
+          image: beclab/app-service:16a141774
           imagePullPolicy: IfNotPresent
           command: [/network-policy-controller]
           readinessProbe:
