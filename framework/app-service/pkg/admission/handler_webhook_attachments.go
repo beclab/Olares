@@ -315,7 +315,8 @@ func (h *Handler) injectAttachments(ctx context.Context, tpl *corev1.PodTemplate
 	}
 	if len(bluetoothAttachments) > 0 {
 		resources, adapters := h.bluetoothSelectionMetadata(ctx, bluetoothAttachments)
-		if err := injectBluetooth(tpl, capabilities["device.bluetooth"], resources, adapters); err != nil {
+		permissions := bluetoothAttachmentPermissions(bluetoothAttachments)
+		if err := injectBluetooth(tpl, capabilities["device.bluetooth"], resources, adapters, permissions); err != nil {
 			return err
 		}
 	}
@@ -489,15 +490,38 @@ func findContainer(tpl *corev1.PodTemplateSpec, name string) *corev1.Container {
 	return nil
 }
 
-func injectBluetooth(tpl *corev1.PodTemplateSpec, targets, resources, adapters []string) error {
+func bluetoothAttachmentPermissions(attachments []appv1alpha1.Attachment) []string {
+	unique := make(map[string]struct{})
+	for _, attachment := range attachments {
+		for _, permission := range attachment.Permissions {
+			unique[permission] = struct{}{}
+		}
+	}
+	result := make([]string, 0, len(unique))
+	for permission := range unique {
+		result = append(result, permission)
+	}
+	sort.Strings(result)
+	return result
+}
+
+func injectBluetooth(tpl *corev1.PodTemplateSpec, targets, resources, adapters, permissions []string) error {
 	image := os.Getenv("BLUEZ_DBUS_PROXY_IMAGE")
 	if image == "" {
 		return fmt.Errorf("BLUEZ_DBUS_PROXY_IMAGE is required when bluetooth is enabled")
 	}
 	socketType := corev1.HostPathSocket
+	tokenExpirationSeconds := int64(600)
+	tokenDefaultMode := int32(0400)
 	tpl.Spec.Volumes = append(tpl.Spec.Volumes,
 		corev1.Volume{Name: bluezVolumeName, VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}},
 		corev1.Volume{Name: attachmentVolumePrefix + "bluez-host", VolumeSource: corev1.VolumeSource{HostPath: &corev1.HostPathVolumeSource{Path: "/run/dbus/system_bus_socket", Type: &socketType}}},
+		corev1.Volume{Name: attachmentVolumePrefix + "bluetooth-token", VolumeSource: corev1.VolumeSource{Projected: &corev1.ProjectedVolumeSource{
+			DefaultMode: &tokenDefaultMode,
+			Sources: []corev1.VolumeProjection{{ServiceAccountToken: &corev1.ServiceAccountTokenProjection{
+				Audience: "olares-bluetooth-gateway", ExpirationSeconds: &tokenExpirationSeconds, Path: "token",
+			}}},
+		}}},
 	)
 	tpl.Spec.Containers = append(tpl.Spec.Containers, corev1.Container{
 		Name: bluezProxyContainerName, Image: image,
@@ -513,10 +537,14 @@ func injectBluetooth(tpl *corev1.PodTemplateSpec, targets, resources, adapters [
 		Env: []corev1.EnvVar{
 			{Name: "OLARES_BLUETOOTH_RESOURCES", Value: strings.Join(resources, ",")},
 			{Name: "OLARES_BLUETOOTH_ADAPTERS", Value: strings.Join(adapters, ",")},
+			{Name: "OLARES_BLUETOOTH_PERMISSIONS", Value: strings.Join(permissions, ",")},
+			{Name: "OLARES_BLUETOOTH_EVENT_URL", Value: "http://app-service.os-framework.svc:6755/app-service/internal/v1/bluetooth/session-events"},
+			{Name: "OLARES_BLUETOOTH_TOKEN_FILE", Value: "/var/run/secrets/olares-bluetooth/token"},
 		},
 		VolumeMounts: []corev1.VolumeMount{
 			{Name: attachmentVolumePrefix + "bluez-host", MountPath: "/run/dbus/system_bus_socket", ReadOnly: true},
 			{Name: bluezVolumeName, MountPath: "/run/olares-bluez"},
+			{Name: attachmentVolumePrefix + "bluetooth-token", MountPath: "/var/run/secrets/olares-bluetooth", ReadOnly: true},
 		},
 		StartupProbe: &corev1.Probe{
 			ProbeHandler:     corev1.ProbeHandler{Exec: &corev1.ExecAction{Command: []string{"test", "-S", "/run/olares-bluez/system_bus_socket"}}},

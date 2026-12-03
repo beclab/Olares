@@ -234,6 +234,7 @@ func TestInjectBluetoothHidesHostBusFromApplication(t *testing.T) {
 	}}
 	application := &appv1alpha1.Application{Spec: appv1alpha1.ApplicationSpec{Attachments: []appv1alpha1.Attachment{{
 		Workload: "server", Type: "device.bluetooth", Ref: "devices.bytetrade.io/bluetooth-p-1", Node: "node-a",
+		Permissions: []string{appv1alpha1.AttachmentPermissionGamepadInput, appv1alpha1.AttachmentPermissionAudioCapture},
 	}}}}
 	if err := handler.injectAttachments(context.Background(), tpl, "server", cfg, application); err != nil {
 		t.Fatal(err)
@@ -264,6 +265,12 @@ func TestInjectBluetoothHidesHostBusFromApplication(t *testing.T) {
 	if proxyEnv["OLARES_BLUETOOTH_RESOURCES"] != "devices.bytetrade.io/bluetooth-p-1" || proxyEnv["OLARES_BLUETOOTH_ADAPTERS"] != "hci1" {
 		t.Fatalf("Bluetooth selection metadata=%#v", proxyEnv)
 	}
+	if proxyEnv["OLARES_BLUETOOTH_PERMISSIONS"] != "audio.capture,gamepad.input" {
+		t.Fatalf("Bluetooth permissions=%q", proxyEnv["OLARES_BLUETOOTH_PERMISSIONS"])
+	}
+	if proxyEnv["OLARES_BLUETOOTH_TOKEN_FILE"] != "/var/run/secrets/olares-bluetooth/token" {
+		t.Fatalf("Bluetooth token path=%q", proxyEnv["OLARES_BLUETOOTH_TOKEN_FILE"])
+	}
 	if proxy.SecurityContext == nil || proxy.SecurityContext.RunAsUser == nil || *proxy.SecurityContext.RunAsUser != 0 {
 		t.Fatalf("bluez proxy must run as uid 0 for system D-Bus EXTERNAL authentication: %#v", proxy.SecurityContext)
 	}
@@ -276,14 +283,26 @@ func TestInjectBluetoothHidesHostBusFromApplication(t *testing.T) {
 	if proxy.StartupProbe == nil || proxy.ReadinessProbe == nil {
 		t.Fatal("bluez proxy must have startup and readiness probes")
 	}
-	if len(proxy.VolumeMounts) != 2 || proxy.VolumeMounts[0].Name != attachmentVolumePrefix+"bluez-host" {
+	if len(proxy.VolumeMounts) != 3 || proxy.VolumeMounts[0].Name != attachmentVolumePrefix+"bluez-host" {
 		t.Fatal("raw system bus must only be mounted into the bluez proxy")
+	}
+	var tokenVolume *corev1.Volume
+	for i := range tpl.Spec.Volumes {
+		if tpl.Spec.Volumes[i].Name == attachmentVolumePrefix+"bluetooth-token" {
+			tokenVolume = &tpl.Spec.Volumes[i]
+		}
+	}
+	if tokenVolume == nil || tokenVolume.Projected == nil || len(tokenVolume.Projected.Sources) != 1 || tokenVolume.Projected.Sources[0].ServiceAccountToken == nil {
+		t.Fatalf("projected Bluetooth gateway token was not injected: %#v", tokenVolume)
+	}
+	if got := tokenVolume.Projected.Sources[0].ServiceAccountToken.Audience; got != "olares-bluetooth-gateway" {
+		t.Fatalf("gateway token audience=%q", got)
 	}
 	cleanupManagedAttachments(tpl, true)
 	if err := handler.injectAttachments(context.Background(), tpl, "server", cfg, application); err != nil {
 		t.Fatal(err)
 	}
-	if len(tpl.Spec.Containers) != 3 || len(tpl.Spec.Volumes) != 2 || len(tpl.Spec.Containers[0].VolumeMounts) != 1 {
+	if len(tpl.Spec.Containers) != 3 || len(tpl.Spec.Volumes) != 3 || len(tpl.Spec.Containers[0].VolumeMounts) != 1 {
 		t.Fatalf("repeated Bluetooth injection was not idempotent: %#v", tpl.Spec)
 	}
 }
