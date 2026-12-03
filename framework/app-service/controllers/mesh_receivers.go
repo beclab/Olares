@@ -69,26 +69,28 @@ func SyncMeshReceivers(ctx context.Context, c client.Client) error {
 }
 
 func desiredMeshReceivers(namespaces *core.NamespaceList, services *core.ServiceList, apps *app.ApplicationList) map[client.ObjectKey]*netv1.NetworkPolicy {
-	sharedNamespaces := map[string]bool{}
+	sharedNamespaces := map[string]string{}
 	registered := make(map[string]map[string]string, len(namespaces.Items))
 	for i := range namespaces.Items {
 		ns := &namespaces.Items[i]
 		if ns.DeletionTimestamp == nil {
 			registered[ns.Name] = ns.Labels
-			sharedNamespaces[ns.Name] = gateway.IsSharedReceiverNamespace(ns)
+			sharedNamespaces[ns.Name] = gateway.SharedReceiverApplication(ns)
 		}
 	}
 	index := map[client.ObjectKey]*core.Service{}
-	sharedServices := map[string]*core.Service{}
+	type sharedKey struct{ application, service string }
+	sharedServices := map[sharedKey]*core.Service{}
 	for i := range services.Items {
 		s := &services.Items[i]
 		if _, exists := registered[s.Namespace]; exists && s.DeletionTimestamp == nil {
 			index[client.ObjectKeyFromObject(s)] = s
-			if sharedNamespaces[s.Namespace] {
-				if _, exists := sharedServices[s.Name]; exists {
-					sharedServices[s.Name] = nil
+			if owner := sharedNamespaces[s.Namespace]; owner != "" {
+				key := sharedKey{owner, s.Name}
+				if _, exists := sharedServices[key]; exists {
+					sharedServices[key] = nil
 				} else {
-					sharedServices[s.Name] = s
+					sharedServices[key] = s
 				}
 			}
 		}
@@ -141,7 +143,7 @@ func desiredMeshReceivers(namespaces *core.NamespaceList, services *core.Service
 			for _, entry := range sets.entries {
 				s := index[client.ObjectKey{Namespace: ns, Name: entry.Host}]
 				if s == nil && sets.shared {
-					s = sharedServices[entry.Host]
+					s = sharedServices[sharedKey{a.Spec.Name, entry.Host}]
 				}
 				if s != nil && entry.Name != "" {
 					add(catalog.GatewayReceiver(s, gateway.EntranceServicePort(s, entry.Port)))

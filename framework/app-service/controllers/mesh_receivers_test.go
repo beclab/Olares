@@ -115,3 +115,37 @@ func TestMeshReceiversFollowServicesAndEntrancesWithoutRouteAPI(t *testing.T) {
 		t.Fatal("unrelated wizard grant changed")
 	}
 }
+
+func TestSharedReceiversBelongToTheirInstalledApplication(t *testing.T) {
+	namespaces := core.NamespaceList{}
+	services := core.ServiceList{}
+	apps := app.ApplicationList{}
+	for _, name := range []string{"notes", "photos"} {
+		ns := name + "-alice"
+		namespaces.Items = append(namespaces.Items, core.Namespace{ObjectMeta: meta.ObjectMeta{Name: ns, Labels: map[string]string{constants.ApplicationNameLabel: name, constants.ApplicationInstallUserLabel: "alice"}}})
+		apps.Items = append(apps.Items, app.Application{ObjectMeta: meta.ObjectMeta{Annotations: map[string]string{gateway.AnnotationRouteMode: "gateway"}}, Spec: app.ApplicationSpec{Name: name, Owner: "alice", Namespace: ns, SharedEntrances: []app.Entrance{{Name: "web", Host: "web", Port: 80}}}})
+	}
+	add := func(ns, appName string) client.ObjectKey {
+		namespaces.Items = append(namespaces.Items, core.Namespace{ObjectMeta: meta.ObjectMeta{Name: ns, Labels: map[string]string{constants.NamespaceSharedLabel: "true", constants.ApplicationNameLabel: appName}}})
+		services.Items = append(services.Items, core.Service{ObjectMeta: meta.ObjectMeta{Name: "web", Namespace: ns, UID: types.UID(ns)}, Spec: core.ServiceSpec{Selector: map[string]string{"app": appName}, Ports: []core.ServicePort{{Protocol: core.ProtocolTCP, Port: 80}}}})
+		return client.ObjectKey{Namespace: ns, Name: "mesh-entry-web-80"}
+	}
+	notes := add("notes-api-shared", "notes")
+	photos := add("photos-api-shared", "photos")
+	foreign := add("files-api-shared", "files")
+	check := func(want ...client.ObjectKey) {
+		t.Helper()
+		got := desiredMeshReceivers(&namespaces, &services, &apps)
+		if len(got) != len(want) || got[foreign] != nil {
+			t.Fatalf("unexpected receiver set: %v", got)
+		}
+		for _, k := range want {
+			if got[k] == nil {
+				t.Fatalf("missing %s", k)
+			}
+		}
+	}
+	check(notes, photos)
+	add("notes-other-shared", "notes")
+	check(photos)
+}

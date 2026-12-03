@@ -4,6 +4,8 @@ import (
 	"context"
 	"testing"
 
+	"github.com/beclab/Olares/framework/app-service/pkg/constants"
+
 	"github.com/beclab/Olares/framework/app-service/pkg/gateway"
 	srrv1alpha1 "github.com/beclab/Olares/framework/app-service/pkg/gateway/v1alpha1"
 	"github.com/beclab/Olares/framework/app-service/pkg/mesh"
@@ -21,7 +23,7 @@ import (
 const sharedNS = "ollamaserver-shared"
 
 func meshGatewayApp() *app.Application {
-	return &app.Application{ObjectMeta: metav1.ObjectMeta{Name: "demo", UID: "app-uid", Annotations: map[string]string{gateway.AnnotationRouteMode: "gateway"}}, Spec: app.ApplicationSpec{Namespace: "user-alice", SharedEntrances: []app.Entrance{{Name: "ollama", Host: "sharedentrances-ollama", Port: 8080}}}}
+	return &app.Application{ObjectMeta: metav1.ObjectMeta{Name: "demo", UID: "app-uid", Annotations: map[string]string{gateway.AnnotationRouteMode: "gateway"}}, Spec: app.ApplicationSpec{Name: "demo", Owner: "alice", Namespace: "user-alice", SharedEntrances: []app.Entrance{{Name: "ollama", Host: "sharedentrances-ollama", Port: 8080}}}}
 }
 
 func meshGatewaySRR() *srrv1alpha1.SharedRouteRegistry {
@@ -54,7 +56,7 @@ func meshSharedNamespace() *corev1.Namespace {
 	return &corev1.Namespace{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:   sharedNS,
-			Labels: map[string]string{security.NamespaceSharedLabel: "true"},
+			Labels: map[string]string{security.NamespaceSharedLabel: "true", constants.ApplicationNameLabel: "demo"},
 		},
 	}
 }
