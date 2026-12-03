@@ -21,7 +21,12 @@ The script updates three images:
   hys2023/app-service-options:<app-service-version>
   beclab/app-admission-options:<app-admission-version>
 
-It also builds, installs, enables, and restarts two host binaries:
+It installs, enables, and restarts two prebuilt host binaries. Before running,
+place these AMD64 files on the target host:
+  /tmp/olares-audio-broker
+  /tmp/olares-input-broker
+
+They are installed as:
   /usr/local/bin/olares-audio-broker
   /usr/local/bin/olares-input-broker
 
@@ -56,7 +61,7 @@ SSH=(ssh -p "$TARGET_PORT" "$TARGET_HOST")
 RSYNC_RSH="ssh -p $TARGET_PORT"
 RSYNC_COMMON=(-zarv --delete -e "$RSYNC_RSH" --exclude=.git --exclude=.DS_Store --exclude=.idea)
 
-for command in git go rsync ssh; do
+for command in git rsync ssh; do
   command -v "$command" >/dev/null || {
     echo "missing required command: $command" >&2
     exit 1
@@ -84,14 +89,11 @@ for version in "$GDP_VERSION" "$APP_SERVICE_VERSION" "$APP_ADMISSION_VERSION"; d
 done
 
 echo "==> Synchronizing source trees to $TARGET_HOST"
-"${SSH[@]}" "mkdir -p '$REMOTE_CODE_ROOT/terminus/framework/app-service' '$REMOTE_CODE_ROOT/terminus/daemon' '$REMOTE_CODE_ROOT/terminus/infrastructure/generic-device-plugin/.olares' '$REMOTE_CODE_ROOT/generic-device-plugin' '$REMOTE_CODE_ROOT/api' /tmp/oac-test"
+"${SSH[@]}" "mkdir -p '$REMOTE_CODE_ROOT/terminus/framework/app-service' '$REMOTE_CODE_ROOT/terminus/infrastructure/generic-device-plugin/.olares' '$REMOTE_CODE_ROOT/generic-device-plugin' '$REMOTE_CODE_ROOT/api' /tmp/oac-test"
 
 rsync "${RSYNC_COMMON[@]}" \
   "$TERMINUS_DIR/framework/app-service/" \
   "$TARGET_HOST:$REMOTE_CODE_ROOT/terminus/framework/app-service/"
-rsync "${RSYNC_COMMON[@]}" \
-  "$TERMINUS_DIR/daemon/" \
-  "$TARGET_HOST:$REMOTE_CODE_ROOT/terminus/daemon/"
 rsync "${RSYNC_COMMON[@]}" \
   "$TERMINUS_DIR/infrastructure/generic-device-plugin/.olares/" \
   "$TARGET_HOST:$REMOTE_CODE_ROOT/terminus/infrastructure/generic-device-plugin/.olares/"
@@ -105,7 +107,7 @@ rsync "${RSYNC_COMMON[@]}" \
   "$OAC_DIR/" \
   "$TARGET_HOST:/tmp/oac-test/"
 
-echo "==> Building images and host brokers"
+echo "==> Building images and installing prebuilt host brokers"
 "${SSH[@]}" bash -s -- \
   "$GDP_VERSION" \
   "$APP_SERVICE_VERSION" \
@@ -124,6 +126,19 @@ export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
 GDP_IMAGE="hys2023/generic-device-plugin:$GDP_VERSION"
 APP_SERVICE_IMAGE="hys2023/app-service-options:$APP_SERVICE_VERSION"
 APP_ADMISSION_IMAGE="beclab/app-admission-options:$APP_ADMISSION_VERSION"
+
+command -v file >/dev/null || { echo "file command is required on the target host" >&2; exit 1; }
+for binary in /tmp/olares-audio-broker /tmp/olares-input-broker; do
+  [[ -s "$binary" ]] || {
+    echo "required prebuilt binary is missing or empty: $binary" >&2
+    exit 1
+  }
+  file "$binary" | grep -q 'ELF 64-bit.*x86-64' || {
+    echo "prebuilt binary is not a Linux AMD64 executable: $binary" >&2
+    file "$binary" >&2
+    exit 1
+  }
+done
 
 current_gdp=$(kubectl -n kube-system get ds generic-device-plugin -o jsonpath='{.spec.template.spec.containers[0].image}')
 current_app_service=$(kubectl -n os-framework get sts app-service -o jsonpath='{.spec.template.spec.containers[0].image}')
@@ -156,7 +171,6 @@ go 1.26.0
 
 use (
   $REMOTE_CODE_ROOT/terminus/framework/app-service
-  $REMOTE_CODE_ROOT/terminus/daemon
 )
 
 replace github.com/beclab/api => $REMOTE_CODE_ROOT/api
@@ -164,8 +178,7 @@ replace github.com/beclab/oac => /tmp/oac-test
 EOF
 
 APP_SERVICE_DIR="$REMOTE_CODE_ROOT/terminus/framework/app-service"
-DAEMON_DIR="$REMOTE_CODE_ROOT/terminus/daemon"
-mkdir -p "$APP_SERVICE_DIR/.testbin" /tmp/olares-bluetooth-binaries
+mkdir -p "$APP_SERVICE_DIR/.testbin"
 
 (
   cd "$APP_SERVICE_DIR"
@@ -173,13 +186,6 @@ mkdir -p "$APP_SERVICE_DIR/.testbin" /tmp/olares-bluetooth-binaries
     go build -ldflags='-s -w' -o .testbin/app-service ./cmd/app-service
   GOWORK=/tmp/appservice-bluetooth-test.work GOCACHE=/tmp/appservice-bluetooth-go-cache CGO_ENABLED=0 \
     go build -ldflags='-s -w' -o .testbin/app-admission ./cmd/app-admission
-)
-(
-  cd "$DAEMON_DIR"
-  GOWORK=/tmp/appservice-bluetooth-test.work GOCACHE=/tmp/appservice-bluetooth-go-cache CGO_ENABLED=0 \
-    go build -ldflags='-s -w' -o /tmp/olares-bluetooth-binaries/olares-audio-broker ./cmd/olares-audio-broker
-  GOWORK=/tmp/appservice-bluetooth-test.work GOCACHE=/tmp/appservice-bluetooth-go-cache CGO_ENABLED=0 \
-    go build -ldflags='-s -w' -o /tmp/olares-bluetooth-binaries/olares-input-broker ./cmd/olares-input-broker
 )
 
 cat >"$APP_SERVICE_DIR/Dockerfile.test-runtime" <<'EOF'
@@ -205,9 +211,9 @@ sudo -n env PATH="$BUILDER_PATH" "$NERDCTL_PATH" -n k8s.io build \
   -f Dockerfile.test-runtime --build-arg BINARY=.testbin/app-admission \
   -t "$APP_ADMISSION_IMAGE" .
 
-echo "==> Installing host broker binaries"
-sudo -n install -m 0755 /tmp/olares-bluetooth-binaries/olares-audio-broker /usr/local/bin/olares-audio-broker
-sudo -n install -m 0755 /tmp/olares-bluetooth-binaries/olares-input-broker /usr/local/bin/olares-input-broker
+echo "==> Installing prebuilt host broker binaries"
+sudo -n install -m 0755 /tmp/olares-audio-broker /usr/local/bin/olares-audio-broker
+sudo -n install -m 0755 /tmp/olares-input-broker /usr/local/bin/olares-input-broker
 
 audio_user=''
 audio_uid=''
