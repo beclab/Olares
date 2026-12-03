@@ -26,6 +26,8 @@ type Endpoint struct {
 	Online          bool     `json:"online"`
 	Selectable      bool     `json:"selectable"`
 	Reason          string   `json:"reason,omitempty"`
+	CaptureTargets  []string `json:"-"`
+	PlaybackTargets []string `json:"-"`
 }
 
 type pulseCard struct {
@@ -100,12 +102,32 @@ func PulseAudioEndpoints(cardsJSON, sourcesJSON, sinksJSON []byte, adapters map[
 			DisplayName: card.Properties["device.description"], Backend: "pulseaudio", SessionManager: "pulseaudio",
 			ClientProtocols: []string{"pulse"}, Directions: directions, Profiles: profiles,
 			Online: true, Selectable: true,
+			CaptureTargets: pulseObjectNames(address, sources), PlaybackTargets: pulseObjectNames(address, sinks),
 		})
 		if !online {
 			result[len(result)-1].Reason = "profileAvailable"
 		}
 	}
 	return normalizeEndpoints(result), nil
+}
+
+func AttachPulseTargets(endpoints []Endpoint, sourcesJSON, sinksJSON []byte) ([]Endpoint, error) {
+	var sources, sinks []pulseObject
+	if len(sourcesJSON) > 0 {
+		if err := json.Unmarshal(sourcesJSON, &sources); err != nil {
+			return nil, fmt.Errorf("decode PulseAudio sources: %w", err)
+		}
+	}
+	if len(sinksJSON) > 0 {
+		if err := json.Unmarshal(sinksJSON, &sinks); err != nil {
+			return nil, fmt.Errorf("decode PulseAudio sinks: %w", err)
+		}
+	}
+	for i := range endpoints {
+		endpoints[i].CaptureTargets = pulseObjectNames(endpoints[i].Address, sources)
+		endpoints[i].PlaybackTargets = pulseObjectNames(endpoints[i].Address, sinks)
+	}
+	return endpoints, nil
 }
 
 func PipeWireEndpoints(dump []byte, adapters map[string]string, wirePlumber bool) ([]Endpoint, error) {
@@ -214,6 +236,18 @@ func pulseEndpointPresent(address string, groups ...[]pulseObject) bool {
 		}
 	}
 	return false
+}
+
+func pulseObjectNames(address string, objects []pulseObject) []string {
+	needle := strings.ReplaceAll(normalizeAddress(address), ":", "_")
+	result := make([]string, 0)
+	for _, object := range objects {
+		if strings.Contains(strings.ToUpper(object.Name), needle) || normalizeAddress(object.Properties["device.string"]) == normalizeAddress(address) {
+			result = append(result, object.Name)
+		}
+	}
+	sort.Strings(result)
+	return result
 }
 
 func addressFrom(values ...string) string {

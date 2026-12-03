@@ -44,3 +44,13 @@ func TestSelectablePulseAudioEndpointWinsOverUnsupportedPipeWireEndpoint(t *test
 		t.Fatalf("selected=%#v", selected)
 	}
 }
+
+func TestAttachPulseTargetsKeepsBackendNamesInternal(t *testing.T) {
+	endpoints := []Endpoint{{Adapter: "hci0", Address: "80:E4:02:15:90:D0"}}
+	result, err := AttachPulseTargets(endpoints,
+		[]byte(`[{"name":"bluez_source.80_E4_02_15_90_D0.headset","properties":{"device.string":"80:E4:02:15:90:D0"}}]`),
+		[]byte(`[{"name":"bluez_sink.80_E4_02_15_90_D0.a2dp","properties":{"device.string":"80:E4:02:15:90:D0"}}]`))
+	if err != nil || len(result[0].CaptureTargets) != 1 || len(result[0].PlaybackTargets) != 1 {
+		t.Fatalf("targets=%#v err=%v", result, err)
+	}
+}

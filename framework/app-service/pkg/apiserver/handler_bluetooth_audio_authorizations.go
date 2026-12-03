@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/beclab/Olares/framework/app-service/pkg/audiobroker"
 	"github.com/beclab/Olares/framework/app-service/pkg/deviceinventory"
 	appv1alpha1 "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
 	"github.com/emicklei/go-restful/v3"
@@ -16,30 +17,9 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
-type BluetoothAudioAdapterAuthorization struct {
-	Ref         string   `json:"ref"`
-	Adapter     string   `json:"adapter"`
-	Permissions []string `json:"permissions"`
-}
-
-type BluetoothAudioCapabilityAuthorization struct {
-	Ref            string   `json:"ref"`
-	AdapterRef     string   `json:"adapterRef"`
-	Adapter        string   `json:"adapter"`
-	Address        string   `json:"address"`
-	Direction      string   `json:"direction"`
-	Backend        string   `json:"backend"`
-	SessionManager string   `json:"sessionManager"`
-	Profiles       []string `json:"profiles,omitempty"`
-}
-
-type BluetoothAudioAuthorizationsResponse struct {
-	Node         string                                  `json:"node"`
-	PodUID       types.UID                               `json:"podUID"`
-	Workload     string                                  `json:"workload"`
-	Adapters     []BluetoothAudioAdapterAuthorization    `json:"adapters"`
-	Capabilities []BluetoothAudioCapabilityAuthorization `json:"capabilities"`
-}
+type BluetoothAudioAdapterAuthorization = audiobroker.BluetoothAudioAdapterAuthorization
+type BluetoothAudioCapabilityAuthorization = audiobroker.BluetoothAudioCapabilityAuthorization
+type BluetoothAudioAuthorizationsResponse = audiobroker.BluetoothAudioAuthorizationsResponse
 
 func (h *Handler) getBluetoothAudioAuthorizations(req *restful.Request, resp *restful.Response) {
 	ctx := req.Request.Context()
@@ -126,7 +106,7 @@ func bluetoothAudioAttachments(applications []appv1alpha1.Application, namespace
 
 func buildBluetoothAudioAuthorizations(pod *corev1.Pod, workload string, application *appv1alpha1.Application, attachments []appv1alpha1.Attachment, sessions []appv1alpha1.BluetoothSession, inventory deviceinventory.Inventory) BluetoothAudioAuthorizationsResponse {
 	result := BluetoothAudioAuthorizationsResponse{
-		Node: pod.Spec.NodeName, PodUID: pod.UID, Workload: workload,
+		Node: pod.Spec.NodeName, PodUID: string(pod.UID), Workload: workload,
 		Adapters: []BluetoothAudioAdapterAuthorization{}, Capabilities: []BluetoothAudioCapabilityAuthorization{},
 	}
 	adapterNames := make(map[string]string, len(inventory.Bluetooth))
