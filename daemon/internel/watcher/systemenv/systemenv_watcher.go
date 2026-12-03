@@ -64,56 +64,83 @@ func (w *systemEnvWatcher) Watch(ctx context.Context) {
 		}()
 
 		startSystemEnvWatch(execCtx, func(eventType watch.EventType, obj map[string]any) {
-			klog.V(5).Infof("systemenv event: %s", eventType)
-
-			if eventType != watch.Added && eventType != watch.Modified {
-				return
-			}
-
-			envName, _ := obj["envName"].(string)
-			if envName != "OLARES_SYSTEM_CDN_SERVICE" && envName != "OLARES_SYSTEM_REMOTE_SERVICE" && envName != "OLARES_SYSTEM_DOCKERHUB_SERVICE" {
-				return
-			}
-
-			val, _ := obj["value"].(string)
-			if val == "" {
-				if def, ok := obj["default"].(string); ok && def != "" {
-					val = def
-				}
-			}
-			if val == "" {
-				return
-			}
-
-			switch envName {
-			case "OLARES_SYSTEM_CDN_SERVICE":
-				if commands.OLARES_CDN_SERVICE != val {
-					old := commands.OLARES_CDN_SERVICE
-					commands.OLARES_CDN_SERVICE = val
-					klog.Infof("updated OLARES_CDN_SERVICE: %s -> %s", old, val)
-				}
-			case "OLARES_SYSTEM_REMOTE_SERVICE":
-				if commands.OLARES_REMOTE_SERVICE != val {
-					old := commands.OLARES_REMOTE_SERVICE
-					commands.OLARES_REMOTE_SERVICE = val
-					klog.Infof("updated OLARES_REMOTE_SERVICE: %s -> %s", old, val)
-				}
-			case "OLARES_SYSTEM_DOCKERHUB_SERVICE":
-				if val != "" {
-					go func(endpoint string) {
-						if updated, err := containerd.EnsureRegistryMirror(execCtx, containerd.DefaultRegistryName, endpoint); err != nil {
-							klog.Errorf("failed to ensure docker.io mirror endpoint %s: %v", endpoint, err)
-							return
-						} else if updated {
-							klog.Infof("ensured docker.io mirror endpoint: %s", endpoint)
-						} else {
-							klog.V(5).Infof("docker.io mirror endpoint already present: %s", endpoint)
-						}
-					}(val)
-				}
-			}
+			handleSystemEnvEvent(execCtx, eventType, obj)
 		})
 	}()
+}
+
+const didServiceEnv = "OLARES_SYSTEM_DID_SERVICE"
+
+func envValue(obj map[string]any) string {
+	val, _ := obj["value"].(string)
+	if val == "" {
+		val, _ = obj["default"].(string)
+	}
+	return val
+}
+
+func handleSystemEnvEvent(ctx context.Context, eventType watch.EventType, obj map[string]any) {
+	klog.V(5).Infof("systemenv event: %s", eventType)
+
+	envName, _ := obj["envName"].(string)
+
+	// Unlike the other entries, an empty or deleted DID override must take
+	// effect, otherwise it could never be switched back to the remote service.
+	if envName == didServiceEnv {
+		val := ""
+		switch eventType {
+		case watch.Added, watch.Modified:
+			val = envValue(obj)
+		case watch.Deleted:
+		default:
+			return
+		}
+		if commands.OLARES_DID_SERVICE != val {
+			old := commands.OLARES_DID_SERVICE
+			commands.OLARES_DID_SERVICE = val
+			klog.Infof("updated OLARES_DID_SERVICE: %s -> %s", old, val)
+		}
+		return
+	}
+
+	if eventType != watch.Added && eventType != watch.Modified {
+		return
+	}
+
+	if envName != "OLARES_SYSTEM_CDN_SERVICE" && envName != "OLARES_SYSTEM_REMOTE_SERVICE" && envName != "OLARES_SYSTEM_DOCKERHUB_SERVICE" {
+		return
+	}
+
+	val := envValue(obj)
+	if val == "" {
+		return
+	}
+
+	switch envName {
+	case "OLARES_SYSTEM_CDN_SERVICE":
+		if commands.OLARES_CDN_SERVICE != val {
+			old := commands.OLARES_CDN_SERVICE
+			commands.OLARES_CDN_SERVICE = val
+			klog.Infof("updated OLARES_CDN_SERVICE: %s -> %s", old, val)
+		}
+	case "OLARES_SYSTEM_REMOTE_SERVICE":
+		if commands.OLARES_REMOTE_SERVICE != val {
+			old := commands.OLARES_REMOTE_SERVICE
+			commands.OLARES_REMOTE_SERVICE = val
+			klog.Infof("updated OLARES_REMOTE_SERVICE: %s -> %s", old, val)
+		}
+	case "OLARES_SYSTEM_DOCKERHUB_SERVICE":
+		go func(endpoint string) {
+			if updated, err := containerd.EnsureRegistryMirror(ctx, containerd.DefaultRegistryName, endpoint); err != nil {
+				klog.Errorf("failed to ensure docker.io mirror endpoint %s: %v", endpoint, err)
+				return
+			} else if updated {
+				klog.Infof("ensured docker.io mirror endpoint: %s", endpoint)
+			} else {
+				klog.V(5).Infof("docker.io mirror endpoint already present: %s", endpoint)
+			}
+		}(val)
+	}
 }
 
 var systemEnvGVR = schema.GroupVersionResource{
@@ -141,8 +168,17 @@ func startSystemEnvWatch(ctx context.Context, handle func(watch.EventType, map[s
 			}
 		}
 
+		didListed := false
 		for i := range list.Items {
-			handle(watch.Added, list.Items[i].UnstructuredContent())
+			obj := list.Items[i].UnstructuredContent()
+			if name, _ := obj["envName"].(string); name == didServiceEnv {
+				didListed = true
+			}
+			handle(watch.Added, obj)
+		}
+		// A delete missed while the watch was down only shows up as absence.
+		if !didListed {
+			handle(watch.Deleted, map[string]any{"envName": didServiceEnv})
 		}
 
 		rv := list.GetResourceVersion()
