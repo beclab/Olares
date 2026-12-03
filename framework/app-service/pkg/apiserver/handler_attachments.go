@@ -417,11 +417,11 @@ func (h *Handler) updateAttachments(req *restful.Request, resp *restful.Response
 		api.HandleError(resp, req, err)
 		return
 	}
-	//workloads := affectedWorkloads(app.Spec.Attachments, body.Attachments)
-	//if err := restartAttachmentWorkloads(req.Request.Context(), client, app.Spec.Namespace, workloads); err != nil {
-	//	api.HandleError(resp, req, err)
-	//	return
-	//}
+	workloads := affectedWorkloads(app.Spec.Attachments, body.Attachments)
+	if err := restartAttachmentWorkloads(req.Request.Context(), client, app.Spec.Namespace, workloads); err != nil {
+		api.HandleError(resp, req, err)
+		return
+	}
 	result := attachmentsResponse(updated)
 	if err := resp.WriteAsJson(&result); err != nil {
 		api.HandleInternalError(resp, req, err)
