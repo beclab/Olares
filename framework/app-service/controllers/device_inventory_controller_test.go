@@ -186,6 +186,47 @@ func TestEnrichDeviceBindingsIncludesApplicationsWorkloadsAndContainers(t *testi
 	}
 }
 
+func TestEnrichDeviceBindingsUsesBluetoothSessionCapabilities(t *testing.T) {
+	scheme := runtime.NewScheme()
+	if err := appv1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	adapterRef := "devices.bytetrade.io/bluetooth-p-1"
+	audioRef := "devices.bytetrade.io/audio-bt-s-headset"
+	application, manager := boundApplicationForTest(t, "homeassistant", "homeassistant-alice", "alice", "homeassistant", "device.bluetooth", adapterRef, []string{"homeassistant"})
+	managerConfig := appcfg.ApplicationConfig{WorkloadOptions: appcfg.WorkloadOptions{
+		"homeassistant": {Allow: []appcfg.WorkloadCapability{
+			{Type: "device.bluetooth", Containers: []string{"homeassistant"}},
+			{Type: "device.audio", Containers: []string{"homeassistant"}},
+		}},
+	}}
+	configData, err := json.Marshal(managerConfig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manager.Spec.Config = string(configData)
+	session := &appv1alpha1.BluetoothSession{
+		ObjectMeta: metav1.ObjectMeta{Name: "bt-session", Namespace: application.Spec.Namespace},
+		Spec: appv1alpha1.BluetoothSessionSpec{
+			Owner: application.Spec.Owner, AppName: application.Spec.Name, Workload: "homeassistant", AdapterRef: adapterRef,
+		},
+		Status: appv1alpha1.BluetoothSessionStatus{Capabilities: []appv1alpha1.BluetoothCapabilityStatus{{
+			Type: "device.audio", Direction: "capture", Ref: audioRef, State: appv1alpha1.BluetoothCapabilityStateReady,
+		}}},
+	}
+	r := &DeviceInventoryController{Client: fake.NewClientBuilder().WithScheme(scheme).WithObjects(application, manager, session).Build()}
+	changes := []DeviceInventoryChange{{
+		Kind: "device", Action: "updated", Type: "device.audio", ResourceName: audioRef,
+		Previous: &DeviceState{Online: false}, Current: &DeviceState{Online: true},
+	}}
+	if err := r.enrichDeviceBindings(context.Background(), "node-a", changes); err != nil {
+		t.Fatal(err)
+	}
+	if len(changes[0].Bindings) != 1 || changes[0].Bindings[0].AppOwner != "alice" || len(changes[0].Bindings[0].Containers) != 1 || changes[0].Bindings[0].Containers[0] != "homeassistant" {
+		t.Fatalf("dynamic Bluetooth audio binding = %#v", changes[0].Bindings)
+	}
+}
+
 func TestEnrichDeviceBindingsKeepsBindingWhenConfigUnavailable(t *testing.T) {
 	scheme := runtime.NewScheme()
 	if err := appv1alpha1.AddToScheme(scheme); err != nil {

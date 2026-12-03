@@ -112,6 +112,13 @@ type deviceEventRecipient struct {
 	DeviceKeys       map[string]struct{}
 }
 
+type bluetoothCapabilityGrant struct {
+	Application *appv1alpha1.Application
+	Workload    string
+	Type        string
+	Ref         string
+}
+
 type deviceSnapshot struct {
 	Type         string
 	UID          string
@@ -288,6 +295,35 @@ func (r *DeviceInventoryController) enrichDeviceBindings(ctx context.Context, no
 			}
 		}
 	}
+	dynamicGrants, err := r.bluetoothCapabilityGrants(ctx, nodeName, &applications)
+	if err != nil {
+		return err
+	}
+	for _, grant := range dynamicGrants {
+		indexes := affected[changeBindingKey(grant.Type, grant.Ref)]
+		if len(indexes) == 0 {
+			continue
+		}
+		manager := managerByName[grant.Application.Name]
+		if manager == nil {
+			manager = managerByApp[applicationIdentity(grant.Application.Spec.Name, grant.Application.Spec.Namespace, grant.Application.Spec.Owner)]
+		}
+		containers := append([]string(nil), workloadContainers(manager)[grant.Workload+"\x00"+grant.Type]...)
+		if containers == nil {
+			containers = []string{}
+		}
+		binding := DeviceBinding{
+			AppName: grant.Application.Spec.Name, AppNamespace: grant.Application.Spec.Namespace,
+			AppOwner: grant.Application.Spec.Owner, Workload: grant.Workload, Containers: containers,
+		}
+		bindingKey := strings.Join([]string{binding.AppNamespace, binding.AppName, binding.AppOwner, binding.Workload, strings.Join(binding.Containers, ",")}, "\x00")
+		for _, index := range indexes {
+			if bindingsByChange[index] == nil {
+				bindingsByChange[index] = make(map[string]DeviceBinding)
+			}
+			bindingsByChange[index][bindingKey] = binding
+		}
+	}
 	for index, bindings := range bindingsByChange {
 		ordered := make([]DeviceBinding, 0, len(bindings))
 		for _, binding := range bindings {
@@ -323,6 +359,43 @@ func changeBindingKey(deviceType, resourceName string) string {
 
 func applicationIdentity(name, namespace, owner string) string {
 	return strings.Join([]string{name, namespace, owner}, "\x00")
+}
+
+func (r *DeviceInventoryController) bluetoothCapabilityGrants(ctx context.Context, nodeName string, applications *appv1alpha1.ApplicationList) ([]bluetoothCapabilityGrant, error) {
+	applicationByIdentity := make(map[string]*appv1alpha1.Application, len(applications.Items))
+	for i := range applications.Items {
+		application := &applications.Items[i]
+		applicationByIdentity[applicationIdentity(application.Spec.Name, application.Spec.Namespace, application.Spec.Owner)] = application
+	}
+	var sessions appv1alpha1.BluetoothSessionList
+	if err := r.List(ctx, &sessions); err != nil {
+		return nil, fmt.Errorf("list Bluetooth sessions for device bindings: %w", err)
+	}
+	var result []bluetoothCapabilityGrant
+	for i := range sessions.Items {
+		session := &sessions.Items[i]
+		application := applicationByIdentity[applicationIdentity(session.Spec.AppName, session.Namespace, session.Spec.Owner)]
+		if application == nil || session.Spec.Workload == "" {
+			continue
+		}
+		adapterGrantedOnNode := false
+		for _, attachment := range application.Spec.Attachments {
+			if attachment.Type == "device.bluetooth" && attachment.Workload == session.Spec.Workload && attachment.Ref == session.Spec.AdapterRef && attachment.Node == nodeName {
+				adapterGrantedOnNode = true
+				break
+			}
+		}
+		if !adapterGrantedOnNode {
+			continue
+		}
+		for _, capability := range session.Status.Capabilities {
+			if capability.Ref == "" || (capability.Type != "device.audio" && capability.Type != "device.gamepad") {
+				continue
+			}
+			result = append(result, bluetoothCapabilityGrant{Application: application, Workload: session.Spec.Workload, Type: capability.Type, Ref: capability.Ref})
+		}
+	}
+	return result, nil
 }
 
 func workloadContainers(manager *appv1alpha1.ApplicationManager) map[string][]string {
@@ -490,6 +563,20 @@ func (r *DeviceInventoryController) eventRecipients(ctx context.Context, nodeNam
 			if deviceAffected {
 				recipient.DeviceKeys[key] = struct{}{}
 			}
+		}
+	}
+	dynamicGrants, err := r.bluetoothCapabilityGrants(ctx, nodeName, &applications)
+	if err != nil {
+		return nil, err
+	}
+	for _, grant := range dynamicGrants {
+		key := changeBindingKey(grant.Type, grant.Ref)
+		if _, affected := deviceKeys[key]; !affected {
+			continue
+		}
+		recipient := ensureDeviceEventRecipient(recipients, grant.Application.Spec.Owner)
+		if recipient != nil {
+			recipient.DeviceKeys[key] = struct{}{}
 		}
 	}
 	return sortedDeviceEventRecipients(recipients), nil
