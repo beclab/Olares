@@ -6,6 +6,7 @@ import (
 
 	"github.com/beclab/Olares/framework/app-service/pkg/appcfg"
 	appv1alpha1 "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
+	"github.com/beclab/api/manifest"
 )
 
 func int32Ptr(value int32) *int32 { return &value }
@@ -47,6 +48,60 @@ func TestAttachmentCapabilitiesResponse(t *testing.T) {
 	}
 	if len(server.Capabilities[0].Containers) != 1 || server.Capabilities[0].Containers[0] != "server" {
 		t.Fatalf("folder containers=%#v", server.Capabilities[0].Containers)
+	}
+}
+
+func TestAttachmentCapabilitiesResponseGPURequirement(t *testing.T) {
+	gpu := appcfg.ResourceMode{Mode: "nvidia"}
+	cpu := appcfg.ResourceMode{Mode: "cpu"}
+	cases := []struct {
+		name     string
+		modes    []appcfg.ResourceMode
+		selected string
+		wantGPU  bool
+	}{
+		{name: "single GPU mode", modes: []appcfg.ResourceMode{gpu}, wantGPU: true},
+		{name: "selected GPU mode", modes: []appcfg.ResourceMode{cpu, gpu}, selected: gpu.Mode, wantGPU: true},
+		{name: "selected CPU mode", modes: []appcfg.ResourceMode{cpu, gpu}, selected: cpu.Mode},
+		{name: "ambiguous mode", modes: []appcfg.ResourceMode{cpu, gpu}},
+		{name: "unknown mode", modes: []appcfg.ResourceMode{gpu}, selected: "unknown"},
+		{name: "empty mode", modes: []appcfg.ResourceMode{{}}},
+		{name: "no accelerator declaration"},
+	}
+	for _, tt := range cases {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := attachmentTestConfig()
+			worker := appcfg.WorkloadOption{Replicas: int32Ptr(0)}
+			if tt.modes != nil {
+				worker.Accelerator = &manifest.WorkloadAccelerator{Modes: tt.modes}
+			}
+			cfg.WorkloadOptions["worker"] = worker
+			cfg.SelectedGpuTypes = map[string]string{"worker": tt.selected}
+
+			response, err := json.Marshal(attachmentCapabilitiesResponse(cfg))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var result struct {
+				Workloads []struct {
+					Name        string `json:"name"`
+					RequiresGPU *bool  `json:"requiresGpu"`
+				} `json:"workloads"`
+			}
+			if err := json.Unmarshal(response, &result); err != nil {
+				t.Fatal(err)
+			}
+			if len(result.Workloads) != 2 || result.Workloads[1].Name != "worker" {
+				t.Fatalf("unexpected workloads in %s", response)
+			}
+			if result.Workloads[0].RequiresGPU != nil {
+				t.Fatalf("unrelated server workload has requiresGpu in %s", response)
+			}
+			got := result.Workloads[1].RequiresGPU
+			if tt.wantGPU && (got == nil || !*got) || !tt.wantGPU && got != nil {
+				t.Fatalf("requiresGpu should be true or omitted (want true: %v), got %s", tt.wantGPU, response)
+			}
+		})
 	}
 }
 
