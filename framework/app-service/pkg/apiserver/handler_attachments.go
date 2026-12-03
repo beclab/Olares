@@ -469,6 +469,9 @@ func validateAttachments(next, current []appv1alpha1.Attachment, cfg *appcfg.App
 		if !allowsCapability(option, attachment.Type) {
 			return fmt.Errorf("attachments[%d]: workload %q does not allow %q", i, attachment.Workload, attachment.Type)
 		}
+		if err := validateAttachmentPermissions(attachment, option); err != nil {
+			return fmt.Errorf("attachments[%d]: %w", i, err)
+		}
 		countKey := attachment.Workload + "/" + attachment.Type
 		counts[countKey]++
 		if counts[countKey] > 8 {
@@ -518,6 +521,37 @@ func validateAttachments(next, current []appv1alpha1.Attachment, cfg *appcfg.App
 			workloadNodes[attachment.Workload] = attachment.Node
 		default:
 			return fmt.Errorf("attachments[%d]: unsupported type %q", i, attachment.Type)
+		}
+	}
+	return nil
+}
+
+func validateAttachmentPermissions(attachment appv1alpha1.Attachment, option appcfg.WorkloadOption) error {
+	if len(attachment.Permissions) == 0 {
+		return nil
+	}
+	if attachment.Type != "device.bluetooth" {
+		return fmt.Errorf("permissions are only supported for device.bluetooth attachments")
+	}
+	seen := make(map[string]struct{}, len(attachment.Permissions))
+	for _, permission := range attachment.Permissions {
+		if _, duplicate := seen[permission]; duplicate {
+			return fmt.Errorf("duplicate Bluetooth permission %q", permission)
+		}
+		seen[permission] = struct{}{}
+	}
+	for _, permission := range attachment.Permissions {
+		switch permission {
+		case appv1alpha1.AttachmentPermissionAudioCapture, appv1alpha1.AttachmentPermissionAudioPlayback:
+			if !allowsCapability(option, "device.audio") {
+				return fmt.Errorf("Bluetooth permission %q requires device.audio in the same workload", permission)
+			}
+		case appv1alpha1.AttachmentPermissionGamepadInput:
+			if !allowsCapability(option, "device.gamepad") {
+				return fmt.Errorf("Bluetooth permission %q requires device.gamepad in the same workload", permission)
+			}
+		default:
+			return fmt.Errorf("unsupported Bluetooth permission %q", permission)
 		}
 	}
 	return nil

@@ -2,6 +2,7 @@ package apiserver
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/appcfg"
@@ -61,6 +62,93 @@ func TestValidateBluetoothAttachment(t *testing.T) {
 	}
 	if err := validateAttachments([]appv1alpha1.Attachment{attachment}, nil, cfg, inventory); err != nil {
 		t.Fatalf("valid Bluetooth attachment rejected: %v", err)
+	}
+}
+
+func TestValidateBluetoothAttachmentPermissions(t *testing.T) {
+	cfg := attachmentTestConfig()
+	option := cfg.WorkloadOptions["server"]
+	option.Allow = append(option.Allow,
+		appcfg.WorkloadCapability{Type: "device.audio", Containers: []string{"server"}},
+		appcfg.WorkloadCapability{Type: "device.gamepad", Containers: []string{"server"}},
+	)
+	cfg.WorkloadOptions["server"] = option
+	inventory := []DeviceInventoryItem{{
+		Node: "node-a", Type: "device.bluetooth", ResourceName: "devices.bytetrade.io/bluetooth-p-1",
+		AccessMode: "shared", Online: true, Selectable: true,
+	}}
+	attachment := appv1alpha1.Attachment{
+		Workload: "server", Type: "device.bluetooth", Ref: "devices.bytetrade.io/bluetooth-p-1", Node: "node-a",
+		Permissions: []string{
+			appv1alpha1.AttachmentPermissionAudioCapture,
+			appv1alpha1.AttachmentPermissionAudioPlayback,
+			appv1alpha1.AttachmentPermissionGamepadInput,
+		},
+	}
+	if err := validateAttachments([]appv1alpha1.Attachment{attachment}, nil, cfg, inventory); err != nil {
+		t.Fatalf("valid Bluetooth permissions rejected: %v", err)
+	}
+}
+
+func TestValidateBluetoothAttachmentPermissionsRejectInvalidGrants(t *testing.T) {
+	cfg := attachmentTestConfig()
+	tests := []struct {
+		name       string
+		attachment appv1alpha1.Attachment
+		want       string
+	}{
+		{
+			name: "permission on non-Bluetooth attachment",
+			attachment: appv1alpha1.Attachment{
+				Workload: "server", Type: "device.video", Ref: "devices.bytetrade.io/video-p-1", Node: "node-a",
+				Permissions: []string{appv1alpha1.AttachmentPermissionAudioCapture},
+			},
+			want: "only supported for device.bluetooth",
+		},
+		{
+			name: "missing audio capability",
+			attachment: appv1alpha1.Attachment{
+				Workload: "server", Type: "device.bluetooth", Ref: "devices.bytetrade.io/bluetooth-p-1", Node: "node-a",
+				Permissions: []string{appv1alpha1.AttachmentPermissionAudioCapture},
+			},
+			want: "requires device.audio",
+		},
+		{
+			name: "missing gamepad capability",
+			attachment: appv1alpha1.Attachment{
+				Workload: "server", Type: "device.bluetooth", Ref: "devices.bytetrade.io/bluetooth-p-1", Node: "node-a",
+				Permissions: []string{appv1alpha1.AttachmentPermissionGamepadInput},
+			},
+			want: "requires device.gamepad",
+		},
+		{
+			name: "unknown permission",
+			attachment: appv1alpha1.Attachment{
+				Workload: "server", Type: "device.bluetooth", Ref: "devices.bytetrade.io/bluetooth-p-1", Node: "node-a",
+				Permissions: []string{"bluetooth.admin"},
+			},
+			want: "unsupported Bluetooth permission",
+		},
+		{
+			name: "duplicate permission",
+			attachment: appv1alpha1.Attachment{
+				Workload: "server", Type: "device.bluetooth", Ref: "devices.bytetrade.io/bluetooth-p-1", Node: "node-a",
+				Permissions: []string{appv1alpha1.AttachmentPermissionAudioCapture, appv1alpha1.AttachmentPermissionAudioCapture},
+			},
+			want: "duplicate Bluetooth permission",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			inventory := []DeviceInventoryItem{{
+				Node: tt.attachment.Node, Type: tt.attachment.Type, ResourceName: tt.attachment.Ref,
+				Online: true, Selectable: true,
+			}}
+			err := validateAttachments([]appv1alpha1.Attachment{tt.attachment}, nil, cfg, inventory)
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("error = %v, want substring %q", err, tt.want)
+			}
+		})
 	}
 }
 
