@@ -17,7 +17,7 @@ Run this script directly on the target host. It does not build images. These
 images must already be available through the host's registry or container runtime:
   hys2023/generic-device-plugin:<gdp-version>
   hys2023/app-service-options:<app-service-version>
-  beclab/app-admission-options:<app-admission-version>
+  hys2023/app-admission-options:<app-admission-version>
 
 It installs, enables, and restarts two prebuilt host binaries. Before running,
 place these AMD64 files on the target host:
@@ -52,7 +52,7 @@ export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
 
 GDP_IMAGE="hys2023/generic-device-plugin:$GDP_VERSION"
 APP_SERVICE_IMAGE="hys2023/app-service-options:$APP_SERVICE_VERSION"
-APP_ADMISSION_IMAGE="beclab/app-admission-options:$APP_ADMISSION_VERSION"
+APP_ADMISSION_IMAGE="hys2023/app-admission-options:$APP_ADMISSION_VERSION"
 
 command -v file >/dev/null || { echo "file command is required on the target host" >&2; exit 1; }
 for binary in /tmp/olares-audio-broker /tmp/olares-input-broker; do
