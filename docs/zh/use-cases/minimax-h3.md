@@ -6,8 +6,8 @@ head:
     - name: keywords
       content: Olares, MiniMax H3, 本地视频生成, 图生视频, 参考视频, AI 音频, ComfyUI
 app_version: "0.1.7"
-doc_version: "1.0"
-doc_updated: "2026-11-25"
+doc_version: "1.1"
+doc_updated: "2026-12-03"
 ---
 
 :::warning
@@ -16,7 +16,7 @@ doc_updated: "2026-11-25"
 
 # 使用 MiniMax H3 生成有声视频
 
-MiniMax H3 是 Olares 维护的视频创作应用，通过本地运行的 MiniMax H3 模型同时生成视频和声音。你可以从一段文字描述开始，让静态图片动起来，或用参考素材引导新片段。
+MiniMax H3 是 Olares 维护的视频创作应用，通过本地运行的 MiniMax H3 模型同时生成视频和声音。你可以从一段文字描述开始，让图片动起来，或用参考素材引导新片段。
 
 AI 提示词优化通过 Router 连接的文本模型，在生成视频前完善和组织你的描述。
 
@@ -32,7 +32,7 @@ AI 提示词优化通过 Router 连接的文本模型，在生成视频前完善
 
 - Olares 1.12.8 或更高版本，以及用于安装的管理员账号。
 - 应用支持的 NVIDIA GPU。安装包申请 22 GiB 显存和 32 GiB 系统内存。
-- 用于存放应用、生成视频和约 65 GB 模型文件的空间。共享模型存储中已有的模型可以直接复用。
+- 用于存放应用、生成视频和约 65 GB 模型文件的空间。共享存储中的模型可以复用。
 
 ## 安装 MiniMax H3 并准备模型
 
@@ -47,16 +47,16 @@ AI 提示词优化通过 Router 连接的文本模型，在生成视频前完善
 
 ## 配置用于 AI 优化的文本模型
 
-你可以直接用自己的提示词生成视频。如需 **AI optimize** 帮你组织和完善描述，通过 Router 连接一个文本模型。本教程使用 Qwen3.8-27B (llama.cpp)，一个在本地运行的文本模型。
+你可以直接用自己的提示词生成视频。如需 **AI optimize** 帮你组织和完善描述，通过 Router 连接一个文本模型。本教程使用 Qwen3.8-27B (llama.cpp)。
 
 1. 在应用市场安装“Qwen3.8-27B (llama.cpp)”。安装完成后，打开它的模型控制台，等待 **Model** 显示 **Ready**、**Engine** 显示 **Running**。
 
    如需其他模型，可安装对应的模型应用，或参考[通过引擎基座应用运行本地大模型](llm-base-apps.md)。
 2. 从启动台打开 Router，进入 **Default models**，为 `default-chat` 选择 Qwen3.8-27B 模型。等待该行显示 **Callable**。
 3. 在 MiniMax H3 中进入**设置** > **AI optimize**，点击**刷新**，重新加载 Router 中的文本模型。
-4. 在**对话模型**中，保留 **Router 默认（default-chat）**以跟随 Router 的默认设置，或从列表中选择具体模型。确认状态显示**可用**。
+4. 在**对话模型**中，保留 **Router 默认（default-chat）**以跟随 Router 的默认设置，或从列表中选择模型。确认状态显示**可用**。
 
-   标有 **sees images** 的模型会结合参考图片改写提示词。纯文本模型只根据文字优化。选择具体模型后，该选择独立于 Router 的默认模型。
+   标有 **sees images** 的模型会结合参考图片改写提示词。纯文本模型只根据文字优化。选择模型后，AI 优化会使用该模型，而非 Router 的默认模型。
 
 ## 根据文字生成视频
 
@@ -75,13 +75,13 @@ AI 提示词优化通过 Router 连接的文本模型，在生成视频前完善
    声音：轻柔的微风和细腻的丝绸摩擦声。无对白，无音乐，无文字，无标志。
    ```
 
-3. 可选地，点击 **AI 优化**完善和组织描述。生成前检查改写后的提示词，调整不需要的细节。
+3. 可选地，点击 **AI 优化**完善和组织描述。生成前检查并编辑改写后的提示词。
 4. 可选地，如需优化但不翻译，或只翻译，点击 **AI 优化**旁的箭头，选择**优化，保留原语言**或**只翻译成英文**。
 5. 设置基本生成选项：
 
    | 设置项 | <nobr>本示例</nobr> | 如何选择 |
    | --- | --- | --- |
-   | **时长** | **5 s** | 先用短镜头调整动作。可以输入精确时长或使用预设。 |
+   | **时长** | **5 s** | 先用短镜头调整动作。输入时长或使用预设。 |
    | **比例** | **16:9** | 宽幅构图适合主体和飘动的织物。 |
    | **清晰度** | **720p** | 需要更小的预览时选择 **480p**。 |
    | **视频数** | **×1** | 调整创意阶段一次生成一段。 |
@@ -94,9 +94,12 @@ AI 提示词优化通过 Router 连接的文本模型，在生成视频前完善
    | **种子** | **Random** | 首次生成保持默认。 |
 
 7. 点击**生成**，等待任务完成。
-8. 打开结果，确认面部、织物、镜头运动和声音符合预期，再使用或继续创作。
+8. 播放结果，检查面部、织物、镜头运动和声音。
 
-   ![预览生成的时尚视频，以及播放、抓帧和续拍控制](/images/manual/use-cases/minimax-h3-text-result.jpg#bordered)
+   <video controls playsinline preload="metadata" style="display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: contain; background: #000;" aria-label="庭院时尚视频生成示例">
+   <source src="/images/manual/use-cases/minimax-h3-text-result.mp4" type="video/mp4" />
+   你的浏览器不支持嵌入视频。<a href="/images/manual/use-cases/minimax-h3-text-result.mp4">下载示例视频</a>。
+   </video>
 
 9. 可选地，点击**复用**再做一个版本。提示词和设置会回到输入区，调整后再次点击**生成**。
 
@@ -105,7 +108,7 @@ AI 提示词优化通过 Router 连接的文本模型，在生成视频前完善
 使用 **Frames** 让照片或插画动起来，也可以用已生成视频中的一帧。起始帧决定画面开端，可选的结束帧引导视频的结束位置。
 
 1. 进入 **Create**，选择 **Frames**。
-2. 通过以下来源之一添加必需的起始帧：
+2. 通过以下来源之一添加起始帧：
 
    - 图片：点击**起始帧**，上传图片或从素材库选择。
    - 已生成的视频：打开视频并暂停在想要的时刻，用**上一帧**和**下一帧**微调，然后选择**抓取帧** > **用作首帧**。
@@ -113,7 +116,7 @@ AI 提示词优化通过 Router 连接的文本模型，在生成视频前完善
 3. 可选地，添加结束帧。使用已生成视频中的帧时，选择**抓取帧** > **用作尾帧**。结束帧的主体和构图要与起始帧兼容。
 4. 在**提示词**中描述主体和镜头如何运动、哪些内容保持不变，例如人物外观、服装和光线。
 5. 选择时长和清晰度，点击**生成**。**比例**跟随起始帧。
-6. 等待任务完成，打开结果播放。
+6. 生成完成后，播放结果。
 
 ### 从最后一帧继续
 
@@ -130,7 +133,10 @@ AI 提示词优化通过 Router 连接的文本模型，在生成视频前完善
 4. 将**时长**设为 **5 s**，**清晰度**设为 **720p**。如需更快的动作预览，在**高级设置** > **速度**中选择 **Fast**，然后点击**生成**。
 5. 播放新结果，比较它的开头与上一段的结尾。续拍是一段独立的视频，可以下载后在视频编辑器中与第一段拼接。
 
-   ![以庭院视频的最后一帧作为起始帧续拍](/images/manual/use-cases/minimax-h3-frames-result.jpg#bordered)
+   <video controls playsinline preload="metadata" style="display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: contain; background: #000;" aria-label="庭院时尚视频续拍示例">
+   <source src="/images/manual/use-cases/minimax-h3-frames-result.mp4" type="video/mp4" />
+   你的浏览器不支持嵌入视频。<a href="/images/manual/use-cases/minimax-h3-frames-result.mp4">下载示例视频</a>。
+   </video>
 
 ## 使用 References 生成视频
 
@@ -139,7 +145,7 @@ AI 提示词优化通过 Router 连接的文本模型，在生成视频前完善
 ::: tip 参考素材限制与多输入
 参考区最多接受五张图片、一个视频和一段音频，单个文件最大 512 MB。参考视频和音频的时长须为 2–15 秒。点击**添加媒体**旁的**文件格式**可查看支持的格式。
 
-组合多个输入时，在描述其用途的位置分别提及，例如用人物图片确定外观、用视频提供动作。至少需要一个图片或视频输入，仅有音频无法进行 **References** 生成。
+组合多个输入时，在描述其用途的位置分别提及，例如用人物图片确定外观、用视频提供动作。至少添加一张图片或一段视频，不能仅使用音频。
 :::
 
 1. 打开文字小节的庭院视频，暂停在人物清晰的画面，选择**抓取帧** > **仅存入素材库**。
@@ -154,7 +160,10 @@ AI 提示词优化通过 Router 连接的文本模型，在生成视频前完善
 5. 将**比例**设为 **16:9**，**时长**设为 **5 s**，**清晰度**设为 **720p**。可选地，在**高级设置**中将**速度**设为 **Fast** 以加快预览。
 6. 点击**生成**并等待任务完成。打开结果，对照参考图检查人物面部、服装和丝巾。
 
-   ![以庭院视频的一帧为参考，在海边露台生成新的时尚视频](/images/manual/use-cases/minimax-h3-reference-result.jpg#bordered)
+   <video controls playsinline preload="metadata" style="display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: contain; background: #000;" aria-label="使用参考图片生成的海边露台时尚视频">
+   <source src="/images/manual/use-cases/minimax-h3-reference-result.mp4" type="video/mp4" />
+   你的浏览器不支持嵌入视频。<a href="/images/manual/use-cases/minimax-h3-reference-result.mp4">下载示例视频</a>。
+   </video>
 
 ## 查找和下载视频
 
@@ -169,7 +178,7 @@ AI 提示词优化通过 Router 连接的文本模型，在生成视频前完善
 
 ### 下载视频
 
-- 单个视频：从**结果**或**素材库**打开，点击播放器下方的**下载**，保存到电脑。
+- 单个视频：从**结果**或**素材库**打开，点击播放器下方的**下载**。
 - 多个视频：进入**素材库**，选择**视频**，勾选需要的视频，点击**下载**。
 
 ## 常见问题
@@ -197,5 +206,7 @@ FastH3 是另一个使用八步蒸馏模型的应用。想快速尝试创意、�
 
 ## 了解更多
 
-- [使用 Qwen Image 2.1 生成和编辑图片](qwen-image-2.1.md)：准备用于动画或视觉参考的静态图片。
+- [使用 Qwen Image 2.1 生成和编辑图片](qwen-image-2.1.md)：准备用于动画或视觉参考的图片。
 - [Olares Router](olares-router.md)：管理用于提示词优化的文本模型。
+- [MiniMax H3 耗时与显存计算器](https://www.olares.com/benchmarks/tools/minimax-h3-estimator)：选择模型版本，估算在 Olares One 上生成视频的耗时与显存需求。
+- [本地 AI 基准测试](https://www.olares.com/benchmarks/)：比较不同模型和硬件的实测性能，查看生成样例。

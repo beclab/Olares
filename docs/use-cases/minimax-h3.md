@@ -6,13 +6,13 @@ head:
     - name: keywords
       content: Olares, MiniMax H3, local video generation, image to video, reference video, AI audio, ComfyUI
 app_version: "0.1.7"
-doc_version: "1.0"
-doc_updated: "2026-11-25"
+doc_version: "1.1"
+doc_updated: "2026-12-03"
 ---
 
 # Create videos with sound using MiniMax H3
 
-MiniMax H3 is a video creation app maintained by Olares. It runs MiniMax H3 models locally to generate video and sound together. Start with a text description, animate a still image, or use reference media to guide a new clip.
+MiniMax H3 is a video creation app maintained by Olares. It runs MiniMax H3 models locally to generate video and sound together. Start with a text description, animate an image, or use reference media to guide a new clip.
 
 AI prompt optimization uses a chat model connected through Router to refine and structure your descriptions before video generation.
 
@@ -28,7 +28,7 @@ AI prompt optimization uses a chat model connected through Router to refine and 
 
 - Olares 1.12.8 or later and an administrator account for installation.
 - A supported NVIDIA GPU. The package requests 22 GiB of GPU memory and 32 GiB of system memory.
-- Space for the app, generated videos, and approximately 65 GB of model files. Models already available in the shared model storage can be reused.
+- Space for the app, generated videos, and approximately 65 GB of model files. Models in shared storage can be reused.
 
 ## Install MiniMax H3 and prepare the models
 
@@ -43,20 +43,20 @@ The first generation can take longer while the models load into memory. Follow i
 
 ## Configure a chat model for AI optimization
 
-You can generate videos with your own prompts. To have **AI optimize** structure and refine them, connect a chat model through Router. This guide uses Qwen3.8-27B (llama.cpp), a local chat model.
+You can generate videos with your own prompts. To have **AI optimize** structure and refine them, connect a chat model through Router. This guide uses Qwen3.8-27B (llama.cpp).
 
 1. Install "Qwen3.8-27B (llama.cpp)" from Market. When the installation completes, open its Model Console and wait for **Model** to show **Ready** and **Engine** to show **Running**.
 
    For another model, install its packaged app or follow [Run local LLMs with Engine Base apps](llm-base-apps.md).
 2. Open Router from Launchpad, go to **Default models**, and select the Qwen3.8-27B model for `default-chat`. Wait until its row shows **Callable**.
 3. In MiniMax H3, go to **Settings** > **AI optimize**, and click **Refresh** to reload the chat models from Router.
-4. In **Chat model**, keep **Router default (default-chat)** to follow Router's default, or select a specific model from the list. Confirm that the status shows **Ready**.
+4. In **Chat model**, keep **Router default (default-chat)** to follow Router's default, or select a model from the list. Confirm that the status shows **Ready**.
 
-   Models marked **sees images** can use your reference images when rewriting the prompt. With a text-only model, enhancement uses the text alone. A specific model selection applies independently of Router's default.
+   Models marked **sees images** can use your reference images when rewriting the prompt. With a text-only model, enhancement uses the text alone. Selecting a model overrides Router's default for AI optimization.
 
 ## Generate a video from text
 
-Use **Text** to start with a description alone. This example creates a five-second fashion shot with an ivory outfit, flowing orange silk, and a sunlit sandstone courtyard. The following sections reuse its frames to continue the shot and create a new scene. Substitute your own subject, setting, and desired movement.
+Use **Text** to start with a description alone. This example creates a five-second fashion shot with an ivory outfit, flowing orange silk, and a sunlit sandstone courtyard. The following sections reuse its frames to continue the shot and create a new scene. Substitute your own subject, setting, and movement.
 
 1. Go to **Create** and select **Text**.
 2. In **Prompt**, describe the subject, movement, camera, lighting, and sound. For example:
@@ -71,13 +71,13 @@ Use **Text** to start with a description alone. This example creates a five-seco
    Sound: soft breeze and delicate silk rustling. No dialogue, no music, no text, no logos.
    ```
 
-3. Optionally, click **AI optimize** to refine and structure your description. Review the rewritten prompt and edit any details you do not want before generating.
+3. Optionally, click **AI optimize** to refine and structure your description. Review and edit the rewritten prompt before generating.
 4. Optionally, to keep the original language or translate only, click the arrow beside **AI optimize** and select **Structure, keep the language** or **Translate to English only**.
 5. Set the basic generation options:
 
    | Setting | <nobr>This example</nobr> | How to choose |
    | --- | --- | --- |
-   | **Duration** | **5 s** | Start with a short shot to refine the motion. You can type an exact duration or use a preset. |
+   | **Duration** | **5 s** | Start with a short shot to refine the motion. Enter a duration or use a preset. |
    | **Aspect** | **16:9** | Use a wide composition for the subject and flowing fabric. |
    | **Quality** | **720p** | Use **480p** for a smaller preview. |
    | **Video count** | **×1** | Generate one clip while refining your idea. |
@@ -90,18 +90,21 @@ Use **Text** to start with a description alone. This example creates a five-seco
    | **Seed** | **Random** | Keep the default for your first generation. |
 
 7. Click **Generate** and wait for the task to complete.
-8. Open the result and check that the face, fabric, camera movement, and sound are as expected before using the clip or continuing from it.
+8. Play the result and check the face, fabric, camera movement, and sound.
 
-   ![Preview the generated fashion video and its playback, frame capture, and continuation controls](/images/manual/use-cases/minimax-h3-text-result.jpg#bordered)
+   <video controls playsinline preload="metadata" style="display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: contain; background: #000;" aria-label="Generated courtyard fashion video">
+   <source src="/images/manual/use-cases/minimax-h3-text-result.mp4" type="video/mp4" />
+   Your browser does not support embedded video. <a href="/images/manual/use-cases/minimax-h3-text-result.mp4">Download the example video</a>.
+   </video>
 
 9. Optionally, click **Reuse** to make another version. The prompt and settings return to the input panel. Adjust them, then click **Generate** again.
 
 ## Animate images with Frames
 
-Use **Frames** to animate a photograph or illustration, or a frame from a generated video. A start frame sets the opening image, and an optional end frame guides where the shot ends.
+Use **Frames** to animate a photograph, illustration, or frame from a generated video. A start frame sets the opening image, and an optional end frame guides where the shot ends.
 
 1. Go to **Create** and select **Frames**.
-2. Add the required start frame using either source:
+2. Add a start frame using either source:
 
    - An image: Click **Start frame** and upload an image or choose one from the library.
    - A generated video: Open the video and pause at the desired moment. Use **Previous frame** and **Next frame** to select the exact frame, then choose **Grab frame** > **Use as first frame**.
@@ -109,7 +112,7 @@ Use **Frames** to animate a photograph or illustration, or a frame from a genera
 3. Optionally, add an end frame. To use a frame from a generated video, choose **Grab frame** > **Use as last frame**. Keep its subject and composition compatible with the start frame.
 4. In **Prompt**, describe how the subject and camera should move and what should stay the same, such as the person's appearance, outfit, and lighting.
 5. Choose the duration and quality, then click **Generate**. **Aspect** follows the start frame.
-6. Wait for the task to complete, then open the result and play it.
+6. When generation finishes, play the result.
 
 ### Continue from the last frame
 
@@ -126,7 +129,10 @@ Use **Continue** to load a video's last frame as the start frame of the next cli
 4. Set **Duration** to **5 s** and **Quality** to **720p**. For a quicker motion preview, select **Fast** under **Advanced settings** > **Speed**, then click **Generate**.
 5. Play the new result and compare its opening with the previous clip's ending. The continuation is a separate video that you can download and join to the first clip in a video editor.
 
-   ![Continue the courtyard shot with its last frame as the start image](/images/manual/use-cases/minimax-h3-frames-result.jpg#bordered)
+   <video controls playsinline preload="metadata" style="display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: contain; background: #000;" aria-label="Continuation of the courtyard fashion video">
+   <source src="/images/manual/use-cases/minimax-h3-frames-result.mp4" type="video/mp4" />
+   Your browser does not support embedded video. <a href="/images/manual/use-cases/minimax-h3-frames-result.mp4">Download the example video</a>.
+   </video>
 
 ## Create a video with References
 
@@ -135,7 +141,7 @@ Use **References** to carry the subject or visual style into a different scene. 
 ::: tip Reference limits and multiple inputs
 The reference tray accepts up to five images, one video, and one audio clip, with a maximum of 512 MB per file. Reference video and audio clips must be 2–15 seconds long. Click **File formats** beside **Add media** to check supported formats.
 
-When combining inputs, mention each one where you describe its purpose, such as a person image for appearance or a video for motion. Include at least an image or a video. An audio clip alone is not enough for **References**.
+When combining inputs, mention each one where you describe its purpose, such as a person image for appearance or a video for motion. Include at least one image or video. Audio alone is not enough.
 :::
 
 1. Open the courtyard video from the text section, pause at a clear view of the person, and choose **Grab frame** > **Library only**.
@@ -150,7 +156,10 @@ When combining inputs, mention each one where you describe its purpose, such as 
 5. Set **Aspect** to **16:9**, **Duration** to **5 s**, and **Quality** to **720p**. Optionally, set **Speed** to **Fast** under **Advanced settings** for a quicker preview.
 6. Click **Generate** and wait for the task to complete. Open the result and compare the person's face, outfit, and scarf with the reference.
 
-   ![Use a courtyard frame as a reference for a new fashion video on a seaside terrace](/images/manual/use-cases/minimax-h3-reference-result.jpg#bordered)
+   <video controls playsinline preload="metadata" style="display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: contain; background: #000;" aria-label="Fashion video on a seaside terrace generated from a reference image">
+   <source src="/images/manual/use-cases/minimax-h3-reference-result.mp4" type="video/mp4" />
+   Your browser does not support embedded video. <a href="/images/manual/use-cases/minimax-h3-reference-result.mp4">Download the example video</a>.
+   </video>
 
 ## Find and download your videos
 
@@ -165,7 +174,7 @@ Choose where to search based on what you remember:
 
 ### Download videos
 
-- A single video: Open it from **Results** or **Library**, then click **Download** below the player to save it to your computer.
+- A single video: Open it from **Results** or **Library**, then click **Download** below the player.
 - Multiple videos: Go to **Library**, select **Videos**, select the checkboxes for the videos you want, and click **Download**.
 
 ## FAQs
@@ -193,5 +202,7 @@ FastH3 is a separate app that uses eight-step distilled models. Choose MiniMax H
 
 ## Learn more
 
-- [Generate and edit images with Qwen Image 2.1](qwen-image-2.1.md): Prepare still images to animate or use as visual references.
+- [Generate and edit images with Qwen Image 2.1](qwen-image-2.1.md): Prepare images to animate or use as visual references.
 - [Olares Router](olares-router.md): Manage the chat model used for prompt optimization.
+- [MiniMax H3 time and VRAM calculator](https://www.olares.com/benchmarks/tools/minimax-h3-estimator): Select a model variant to estimate video generation time and GPU memory requirements on Olares One.
+- [Local AI benchmarks](https://www.olares.com/benchmarks/): Compare measured performance and explore output samples across models and hardware.
