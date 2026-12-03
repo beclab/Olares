@@ -256,6 +256,12 @@ func (h *Handler) persistBluetoothSessionEvent(ctx context.Context, grant *bluet
 		if err != nil {
 			return err
 		}
+		if session.Spec.PodUID != grant.Pod.UID {
+			session.Spec.PodUID = grant.Pod.UID
+			session.Spec.Adapter = event.Adapter
+			setBluetoothEventAnnotations(&session, event)
+			return h.ctrlClient.Update(ctx, &session)
+		}
 		accepted, _ := strconv.ParseInt(session.Annotations[bluetoothSessionSequenceAnnotation], 10, 64)
 		if event.Sequence < accepted {
 			return errStaleBluetoothSequence

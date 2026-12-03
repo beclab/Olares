@@ -70,6 +70,13 @@ func TestPersistBluetoothSessionEventSequence(t *testing.T) {
 	if _, err := handler.persistBluetoothSessionEvent(context.Background(), grant, event); !errors.Is(err, errConflictingBluetoothSequence) {
 		t.Fatalf("expected conflicting sequence error, got %v", err)
 	}
+
+	grant.Pod.UID = types.UID("replacement-pod-uid")
+	event.Sequence = 1
+	event.Operation = "connect"
+	if result, err := handler.persistBluetoothSessionEvent(context.Background(), grant, event); err != nil || result.Idempotent {
+		t.Fatalf("replacement pod must start a new sequence epoch: result=%#v err=%v", result, err)
+	}
 }
 
 func objectMetaWithUID(namespace, name, uid string) metav1.ObjectMeta {

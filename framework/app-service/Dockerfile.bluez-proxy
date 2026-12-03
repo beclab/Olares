@@ -1,7 +1,18 @@
+FROM golang:1.26.0 AS builder
+
+WORKDIR /src
+COPY go.mod go.sum ./
+COPY cmd/bluez-access-gateway/ ./cmd/bluez-access-gateway/
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /bluez-access-gateway ./cmd/bluez-access-gateway
+
 FROM debian:bookworm-slim
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends xdg-dbus-proxy \
     && rm -rf /var/lib/apt/lists/*
 
+COPY --from=builder /bluez-access-gateway /usr/local/bin/bluez-access-gateway
+
 USER 65532:65532
+
+ENTRYPOINT ["/usr/local/bin/bluez-access-gateway"]
