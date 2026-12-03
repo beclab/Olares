@@ -68,6 +68,8 @@ Steam 玩家通过 IP 直连时，请关闭跨平台联机（Crossplay）。如�
 
 玩家通过 PlayFab 中继进入世界，无需 Olares 账号或 LarePass 专用网络。**SERVER_PUBLIC** 可以保持为 `false`，路由器也无需配置端口转发。
 
+即使玩家和服务器在同一局域网，通过加入码联机也会占用 Olares 设备所在网络的外网带宽。在本教程的配置下，游戏流量经由 PlayFab 中继，不计入 [Olares Space 的反向代理流量配额](../manual/space/manage-olares.md)。
+
 ## 管理世界存档和玩家
 
 ### 安排备份和重启
