@@ -97,6 +97,7 @@ func (h *Handler) authenticate(req *restful.Request, resp *restful.Response, cha
 		"/app-service/v1/all/appmanagers",
 		"/app-service/v1/cluster/node_info",
 		"/app-service/internal/v1/bluetooth/session-events",
+		"/app-service/internal/v1/bluetooth/audio-authorizations",
 	}
 
 	needAuth := true

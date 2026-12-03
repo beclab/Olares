@@ -669,6 +669,10 @@ func addServiceToContainer(c *restful.Container, handler *Handler) error {
 		Reads(BluetoothSessionEventRequest{}).
 		Consumes(restful.MIME_JSON).
 		Returns(http.StatusOK, "Bluetooth session event accepted", &BluetoothSessionEventResponse{}))
+	internal.Route(internal.GET("/bluetooth/audio-authorizations").
+		To(handler.getBluetoothAudioAuthorizations).
+		Doc("return Pod-bound Bluetooth audio authorizations").
+		Returns(http.StatusOK, "Bluetooth audio authorizations", &BluetoothAudioAuthorizationsResponse{}))
 	c.Add(internal)
 
 	return nil
