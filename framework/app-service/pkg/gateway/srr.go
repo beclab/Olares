@@ -134,7 +134,11 @@ func BuildSpecForEntrance(app *appv1alpha1.Application, entrance appv1alpha1.Ent
 		ServiceName:      svc.Name,
 		ServiceNamespace: svc.Namespace,
 	}
-	if port := EntranceServicePort(svc, entrance.Port); port > 0 {
+	// Keep an explicit backend reference when the Service has not exposed it yet.
+	// The route reconciler withdraws the old route and reports it as unready.
+	if entrance.Port > 0 && entrance.Port <= 65535 {
+		upstream.Port = entrance.Port
+	} else if port := EntranceServicePort(svc, entrance.Port); port > 0 {
 		upstream.Port = port
 	} else {
 		return srrv1alpha1.SharedRouteRegistrySpec{}, fmt.Errorf("service %s/%s has no usable TCP port", svc.Namespace, svc.Name)
@@ -191,27 +195,16 @@ func applicationEntranceHostPrefix(app *appv1alpha1.Application, entranceIndex i
 	return appv1alpha1.ResolveEntranceIDWithDefaultThirdLevelDomainOverride(ptrs, entranceIndex, appid, cfgs)
 }
 
-// EntranceServicePort prefers the entrance-declared port; otherwise the first TCP port
-// on the service. Returns 0 when nothing matches.
+// EntranceServicePort returns the declared TCP port. An omitted port uses the
+// first TCP service port, preserving the existing default for such entrances.
 func EntranceServicePort(svc *corev1.Service, preferred int32) int32 {
 	if svc == nil {
 		return 0
 	}
 	for _, p := range svc.Spec.Ports {
-		if p.Protocol != "" && p.Protocol != corev1.ProtocolTCP {
-			continue
-		}
-		if preferred > 0 && p.Port == preferred {
+		if (p.Protocol == "" || p.Protocol == corev1.ProtocolTCP) && (preferred == 0 || p.Port == preferred) {
 			return p.Port
 		}
-	}
-	for _, p := range svc.Spec.Ports {
-		if p.Protocol == "" || p.Protocol == corev1.ProtocolTCP {
-			return p.Port
-		}
-	}
-	if preferred > 0 {
-		return preferred
 	}
 	return 0
 }

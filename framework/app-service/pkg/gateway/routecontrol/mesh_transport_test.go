@@ -127,6 +127,12 @@ func TestRouteWaitsForCurrentReceiverAndRecovers(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(true)
+	route.Spec.Upstream.Port = 81
+	if result, err := ReconcileSharedRoute(ctx, c, GatewayRef{}, route); err != nil || result.Status != metav1.ConditionFalse || result.Reason != ReasonInvalidSpec {
+		t.Fatalf("absent declared port retained a ready route: %+v, %v", result, err)
+	}
+	route.Spec.Upstream.Port = 80
+	check(true)
 	spec := grant.Spec.DeepCopy()
 	grant.Spec.Ingress[0].From = nil
 	if err := c.Update(ctx, grant); err != nil {

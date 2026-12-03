@@ -357,26 +357,19 @@ func routeUnavailable(ctx context.Context, c client.Client, gw GatewayRef, srr *
 }
 
 func resolveServicePort(svc *corev1.Service, ref srrv1alpha1.UpstreamRef) (int32, error) {
-	if ref.Port > 0 {
+	if ref.Port == 0 && ref.PortName != "" {
 		for _, p := range svc.Spec.Ports {
-			if p.Port == ref.Port {
+			if p.Name == ref.PortName && (p.Protocol == "" || p.Protocol == corev1.ProtocolTCP) {
 				return p.Port, nil
 			}
 		}
-		return 0, fmt.Errorf("service %s/%s has no port %d", svc.Namespace, svc.Name, ref.Port)
+		return 0, fmt.Errorf("service %s/%s has no TCP port named %q", svc.Namespace, svc.Name, ref.PortName)
 	}
-	if ref.PortName != "" {
-		for _, p := range svc.Spec.Ports {
-			if p.Name == ref.PortName {
-				return p.Port, nil
-			}
-		}
-		return 0, fmt.Errorf("service %s/%s has no portName %q", svc.Namespace, svc.Name, ref.PortName)
+	if port := gateway.EntranceServicePort(svc, ref.Port); port != 0 {
+		return port, nil
 	}
-	for _, p := range svc.Spec.Ports {
-		if p.Protocol == "" || p.Protocol == corev1.ProtocolTCP {
-			return p.Port, nil
-		}
+	if ref.Port != 0 {
+		return 0, fmt.Errorf("service %s/%s has no TCP port %d", svc.Namespace, svc.Name, ref.Port)
 	}
 	return 0, fmt.Errorf("service %s/%s has no usable TCP port", svc.Namespace, svc.Name)
 }
