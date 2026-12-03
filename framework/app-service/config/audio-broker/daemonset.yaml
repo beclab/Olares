@@ -1,0 +1,46 @@
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: olares-audio-broker
+  namespace: kube-system
+spec:
+  selector:
+    matchLabels:
+      app: olares-audio-broker
+  template:
+    metadata:
+      labels:
+        app: olares-audio-broker
+    spec:
+      hostPID: true
+      containers:
+        - name: audio-broker
+          image: olares-audio-broker:latest
+          env:
+            - name: AUDIO_HOST_UID
+              value: "1000"
+          securityContext:
+            runAsUser: 0
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+          volumeMounts:
+            - name: user-runtime
+              mountPath: /run/user
+            - name: system-bus
+              mountPath: /run/dbus
+              readOnly: true
+            - name: output
+              mountPath: /run/olares-audio-broker
+      volumes:
+        - name: user-runtime
+          hostPath:
+            path: /run/user
+            type: Directory
+        - name: system-bus
+          hostPath:
+            path: /run/dbus
+            type: Directory
+        - name: output
+          hostPath:
+            path: /run/olares-audio-broker
+            type: DirectoryOrCreate
