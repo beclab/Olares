@@ -15,7 +15,7 @@ import (
 )
 
 func TestPrepareAppServiceAPIValues(t *testing.T) {
-	tenants := []AppServiceAPITenant{{"bob", "normal"}, {"alice", "owner"}, {"carol", "admin"}}
+	tenants := []AppServiceAPITenant{{Name: "bob", Role: "normal"}, {Name: "alice", Role: "owner"}, {Name: "carol", Role: "admin"}}
 	previous := map[string]any{
 		"appServiceAPIMesh": map[string]any{"activate": true, "marketLifecycle": true, "systemEnvWrites": true, "tenants": []any{"alice"}, "userProvisioners": []any{"bob", "carol", "deleted"}},
 		"marketBackendMTLS": map[string]any{"prepare": true, "activate": true, "tenants": []any{"alice"}},
@@ -87,8 +87,8 @@ func TestPrepareAppServiceAPIValues(t *testing.T) {
 
 func TestInvalidAppServiceRolloutLeavesValuesUntouchedAndCanRetry(t *testing.T) {
 	for _, tenants := range [][]AppServiceAPITenant{
-		nil, {{"bob", "normal"}}, {{"alice", "owner"}, {"alice", "normal"}},
-		{{"alice", "owner"}, {"../mallory", "normal"}}, {{"alice", "owner"}, {"bob", "owner"}},
+		nil, {{Name: "bob", Role: "normal"}}, {{Name: "alice", Role: "owner"}, {Name: "alice", Role: "normal"}},
+		{{Name: "alice", Role: "owner"}, {Name: "../mallory", Role: "normal"}}, {{Name: "alice", Role: "owner"}, {Name: "bob", Role: "owner"}},
 	} {
 		values := map[string]any{"unrelated": true}
 		if err := prepareAppServiceAPIValues(values, nil, tenants); err == nil {
@@ -97,7 +97,7 @@ func TestInvalidAppServiceRolloutLeavesValuesUntouchedAndCanRetry(t *testing.T) 
 		if !reflect.DeepEqual(values, map[string]any{"unrelated": true}) {
 			t.Fatalf("failed preparation partially applied values: %v", values)
 		}
-		if err := prepareAppServiceAPIValues(values, nil, []AppServiceAPITenant{{"alice", "owner"}, {"bob", "normal"}}); err != nil {
+		if err := prepareAppServiceAPIValues(values, nil, []AppServiceAPITenant{{Name: "alice", Role: "owner"}, {Name: "bob", Role: "normal"}}); err != nil {
 			t.Fatalf("valid retry failed: %v", err)
 		}
 	}
@@ -122,7 +122,7 @@ func TestAppServicePolicyPreparationRetriesMissingAuthorization(t *testing.T) {
 	})
 	objects := []runtime.Object{server}
 	var delayed *unstructured.Unstructured
-	tenants := []AppServiceAPITenant{{"alice", "owner"}, {"bob", "normal"}}
+	tenants := []AppServiceAPITenant{{Name: "alice", Role: "owner"}, {Name: "bob", Role: "normal"}}
 	for _, name := range []string{"market-image-info", "users-alice", "user-apps-alice", "settings-user-create-alice", "users-bob", "user-apps-bob"} {
 		objects = append(objects, object("gateway.networking.k8s.io/v1", "HTTPRoute", name, map[string]any{
 			"status": map[string]any{"parents": []any{map[string]any{

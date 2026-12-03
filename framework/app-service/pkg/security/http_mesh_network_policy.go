@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 
+	catalog "github.com/beclab/Olares/framework/app-service/networkpolicy"
 	corev1 "k8s.io/api/core/v1"
 	netv1 "k8s.io/api/networking/v1"
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
@@ -138,12 +139,19 @@ func appServiceAPIIngressSpec(peers []netv1.NetworkPolicyPeer) netv1.NetworkPoli
 	}
 }
 
+func frameworkTransportOwner(np *netv1.NetworkPolicy, name string) bool {
+	if np == nil || np.Namespace != "os-framework" || np.DeletionTimestamp != nil {
+		return false
+	}
+	if np.Name == catalog.Prefix+name {
+		return np.Labels[catalog.OwnerLabel] == catalog.Owner && len(np.OwnerReferences) == 0 && np.Annotations["meta.helm.sh/release-name"] == ""
+	}
+	return np.Name == name && np.Annotations["meta.helm.sh/release-name"] == "os-framework" && np.Annotations["meta.helm.sh/release-namespace"] == "os-framework"
+}
+
 // IsSettingsGatewayAppServiceIngress verifies the Helm-owned Settings transport.
 func IsSettingsGatewayAppServiceIngress(np *netv1.NetworkPolicy) bool {
-	if np == nil || np.Name != SettingsGatewayAppServiceIngressName || np.Namespace != "os-framework" ||
-		!np.DeletionTimestamp.IsZero() ||
-		np.Annotations["meta.helm.sh/release-name"] != "os-framework" ||
-		np.Annotations["meta.helm.sh/release-namespace"] != "os-framework" {
+	if !frameworkTransportOwner(np, SettingsGatewayAppServiceIngressName) {
 		return false
 	}
 	gatewayPods := gatewayDataPlanePods("app-gateway")
@@ -154,9 +162,7 @@ func IsSettingsGatewayAppServiceIngress(np *netv1.NetworkPolicy) bool {
 
 // IsMarketAppServiceIngress verifies the Helm-owned transport for the Market API caller.
 func IsMarketAppServiceIngress(np *netv1.NetworkPolicy) bool {
-	if np.Name != MarketAppServiceIngressName || np.Namespace != "os-framework" ||
-		np.Annotations["meta.helm.sh/release-name"] != "os-framework" ||
-		np.Annotations["meta.helm.sh/release-namespace"] != "os-framework" {
+	if !frameworkTransportOwner(np, MarketAppServiceIngressName) {
 		return false
 	}
 	return apiequality.Semantic.DeepEqual(np.Spec, netv1.NetworkPolicySpec{
@@ -179,12 +185,11 @@ func IsSystemServerAppServiceIngress(np *netv1.NetworkPolicy) bool {
 	if np == nil || np.Namespace != "os-framework" || !np.DeletionTimestamp.IsZero() {
 		return false
 	}
-	if np.Name != SystemServerAppServiceIngressName {
+	if np.Name != SystemServerAppServiceIngressName && np.Name != catalog.Prefix+SystemServerAppServiceIngressName {
 		return IsTenantSystemServerAppServiceIngressOwned(np) &&
 			apiequality.Semantic.DeepEqual(np.Spec, tenantSystemServerAppServiceIngressSpec(np.Labels[TenantSystemServerAppServiceLabel]))
 	}
-	if np.Annotations["meta.helm.sh/release-name"] != "os-framework" ||
-		np.Annotations["meta.helm.sh/release-namespace"] != "os-framework" ||
+	if !frameworkTransportOwner(np, SystemServerAppServiceIngressName) ||
 		len(np.Spec.Ingress) != 1 || len(np.Spec.Ingress[0].From) == 0 {
 		return false
 	}
@@ -211,7 +216,7 @@ func HasSystemServerAppServiceIngressForTenant(np *netv1.NetworkPolicy, tenant s
 	if !validSystemServerTenant(tenant) || !IsSystemServerAppServiceIngress(np) {
 		return false
 	}
-	if np.Name != SystemServerAppServiceIngressName {
+	if np.Name != SystemServerAppServiceIngressName && np.Name != catalog.Prefix+SystemServerAppServiceIngressName {
 		return np.Labels[TenantSystemServerAppServiceLabel] == tenant && np.OwnerReferences[0].UID == namespaceUID
 	}
 	namespace := userSystemNamespacePrefix + tenant

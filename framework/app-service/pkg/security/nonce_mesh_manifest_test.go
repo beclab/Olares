@@ -77,6 +77,7 @@ func renderNamespacedChartManifests(t *testing.T, release chartutil.ReleaseOptio
 			docs[key] = doc
 		}
 	}
+	addControllerMeshPolicies(t, docs)
 	return docs
 }
 
@@ -303,7 +304,7 @@ func TestActivationChartsRetainOnlyTheLiveAutheliaCaller(t *testing.T) {
 				ObjectMeta: metav1.ObjectMeta{Name: "authelia-backend", Namespace: "os-framework"},
 				Spec:       appsv1.DeploymentSpec{Template: corev1.PodTemplateSpec{Spec: corev1.PodSpec{ServiceAccountName: account}}},
 			}
-			kube := activationLookupClient{dynamicfake.NewSimpleDynamicClient(scheme, deploy)}
+			kube := activationLookupClient{dynamicfake.NewSimpleDynamicClient(scheme, deploy, &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: "os-framework", Name: "olares-framework-policy"}, Data: map[string]string{"phase": "strict-api"}})}
 			for _, file := range files {
 				data, err := os.ReadFile(file.path)
 				if err != nil {

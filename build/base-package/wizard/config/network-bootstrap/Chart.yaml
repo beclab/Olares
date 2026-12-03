@@ -1,5 +1,0 @@
-apiVersion: v2
-name: olares-network-bootstrap
-description: Olares mesh control-plane and gateway network bootstrap policies
-type: application
-version: 0.1.0

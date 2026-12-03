@@ -1,6 +1,7 @@
 package security
 
 import (
+	catalog "github.com/beclab/Olares/framework/app-service/networkpolicy"
 	"reflect"
 	"testing"
 
@@ -91,7 +92,9 @@ func TestTrafficGroupDependencyPolicies(t *testing.T) {
 	if spec := dns[0].Spec; !reflect.DeepEqual(spec.PodSelector.MatchLabels, dnsSelector) ||
 		!reflect.DeepEqual(spec.PolicyTypes, []netv1.PolicyType{netv1.PolicyTypeIngress}) ||
 		len(spec.Ingress) != 1 || len(spec.Ingress[0].From) != 1 ||
-		!reflect.DeepEqual(spec.Ingress[0].From[0], netv1.NetworkPolicyPeer{NamespaceSelector: &metav1.LabelSelector{}}) ||
+		!reflect.DeepEqual(spec.Ingress[0].From[0], netv1.NetworkPolicyPeer{NamespaceSelector: &metav1.LabelSelector{
+			MatchExpressions: []metav1.LabelSelectorRequirement{{Key: corev1.LabelMetadataName, Operator: metav1.LabelSelectorOpExists}},
+		}}) ||
 		!reflect.DeepEqual(spec.Ingress[0].Ports, []netv1.NetworkPolicyPort{
 			{Protocol: ptr.To(corev1.ProtocolTCP), Port: ptr.To(intstr.FromInt(53))},
 			{Protocol: ptr.To(corev1.ProtocolUDP), Port: ptr.To(intstr.FromInt(53))},
@@ -201,7 +204,7 @@ func TestTenantControlPlaneAllowsOnlySystemWorkloads(t *testing.T) {
 		policies := BuildTrafficGroupDependencyPolicies(tc.namespace, service, nil)
 		if len(policies) != 1 || !UsesKubernetesAPIPolicy(tc.namespace) ||
 			!reflect.DeepEqual(policies[0].Spec.PodSelector.MatchLabels, map[string]string{tc.key: tc.value}) ||
-			!reflect.DeepEqual(policies[0].Spec.Egress, kubernetesAPIEgress(service, nil)) ||
+			!reflect.DeepEqual(policies[0].Spec.Egress, catalog.KubernetesAPIEgress(service, nil)) ||
 			!IsTrafficGroupManagedNP(&policies[0]) {
 			t.Fatalf("unexpected tenant Kubernetes API permit in %s: %+v", tc.namespace, policies)
 		}

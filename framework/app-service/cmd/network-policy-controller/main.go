@@ -1,0 +1,63 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"os"
+
+	"github.com/beclab/Olares/framework/app-service/controllers"
+	"github.com/beclab/Olares/framework/app-service/pkg/gateway/meshinagent"
+	srr "github.com/beclab/Olares/framework/app-service/pkg/gateway/v1alpha1"
+	"github.com/beclab/Olares/framework/app-service/pkg/mesh"
+	iam "github.com/beclab/api/iam/v1alpha2"
+	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/kubernetes/scheme"
+	"k8s.io/client-go/rest"
+	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/healthz"
+	"sigs.k8s.io/controller-runtime/pkg/log/zap"
+	metrics "sigs.k8s.io/controller-runtime/pkg/metrics/server"
+)
+
+func run(ctx context.Context, cfg *rest.Config, probes string) error {
+	if err := iam.AddToScheme(scheme.Scheme); err != nil {
+		return err
+	}
+	if err := srr.AddToScheme(scheme.Scheme); err != nil {
+		return err
+	}
+	mgr, err := ctrl.NewManager(cfg, ctrl.Options{Scheme: scheme.Scheme, Metrics: metrics.Options{BindAddress: "0"}, HealthProbeBindAddress: probes})
+	if err != nil {
+		return err
+	}
+	kube, err := kubernetes.NewForConfig(cfg)
+	if err != nil {
+		return err
+	}
+	dc, err := dynamic.NewForConfig(cfg)
+	if err != nil {
+		return err
+	}
+	meshinagent.SetMeshControlPlaneReadyCheck(mesh.IsControlPlaneReady)
+	controller := &controllers.NetworkPolicyReconciler{KubeClient: kube, DynamicClient: dc}
+	if err := controller.SetupWithManager(mgr); err != nil {
+		return err
+	}
+	if err := mgr.AddReadyzCheck("ready", healthz.Ping); err != nil {
+		return err
+	}
+	return mgr.Start(ctx)
+}
+
+func main() {
+	ctrl.SetLogger(zap.New())
+	cfg, err := ctrl.GetConfig()
+	if err == nil {
+		err = run(ctrl.SetupSignalHandler(), cfg, ":8081")
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}

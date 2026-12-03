@@ -1,6 +1,9 @@
 package security
 
 import (
+	"encoding/json"
+	"github.com/beclab/Olares/framework/app-service/networkpolicy/frameworkmesh"
+	"k8s.io/utils/ptr"
 	"os"
 	"reflect"
 	"slices"
@@ -23,7 +26,7 @@ import (
 func TestTenantActivationMesh(t *testing.T) {
 	const systemserver = "../../../system-server/.olares/config/user/helm-charts/systemserver/templates/"
 	const launcher = "../../../bfl/.olares/config/launcher/templates/"
-	const vault = "../../../vault/.olares/config/cluster/deploy/vault_rpc_mesh.yaml"
+	const vault = vaultControllerPolicies
 
 	for _, tenant := range []string{"alice", "bob"} {
 		t.Run(tenant, func(t *testing.T) {
@@ -336,13 +339,53 @@ func TestStrictTenantAuthProxyHTTPGrants(t *testing.T) {
 	}
 }
 
+func authControllerDocs(t *testing.T, scope frameworkmesh.LegacyAuth) (map[string]map[string]any, error) {
+	t.Helper()
+	objs, err := scope.Objects()
+	if err != nil {
+		return nil, err
+	}
+	docs := map[string]map[string]any{}
+	for _, o := range objs {
+		docs[o.GetKind()+"/"+o.GetName()] = o.Object
+	}
+	addControllerMeshPolicies(t, docs)
+	return docs, nil
+}
+
 func TestStrictAutheliaBackendHTTPGrants(t *testing.T) {
 	const auth = "../../../authelia/.olares/config/cluster/deploy/"
 	const guard = "../../../app-gateway/.olares/config/cluster/deploy/http-mesh-admission.yaml"
 	render := func(enforce bool, grants ...map[string]any) (map[string]map[string]any, error) {
-		return renderMeshManifestsInNamespace(t, "os-framework", false, map[string]any{
-			"authBackendHTTPMesh": map[string]any{"enforce": enforce, "grants": grants},
-		}, auth+"auth_backend_deploy.yaml", auth+"auth_backend_http_mesh.yaml", guard)
+		var enrollment frameworkmesh.LegacyAuth
+		data, err := json.Marshal(map[string]any{"enforce": enforce, "grants": grants})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = json.Unmarshal(data, &enrollment); err != nil {
+			t.Fatal(err)
+		}
+		docs, err := authControllerDocs(t, enrollment)
+		if err != nil {
+			return nil, err
+		}
+		scheme := runtime.NewScheme()
+		if err := corev1.AddToScheme(scheme); err != nil {
+			t.Fatal(err)
+		}
+		var inputs []runtime.Object
+		if enforce {
+			inputs = append(inputs, &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: frameworkmesh.AuthEnrollmentName, Namespace: "os-framework", Labels: map[string]string{"app.kubernetes.io/managed-by": "olares-network-policy"}}, Immutable: ptr.To(true)})
+		}
+		cluster := activationLookupClient{dynamicfake.NewSimpleDynamicClient(scheme, inputs...)}
+		workloads, err := renderMeshWithCluster(t, "test", "os-framework", false, map[string]any{"authBackendHTTPMesh": map[string]any{"enforce": !enforce}}, cluster, auth+"auth_backend_deploy.yaml", guard)
+		if err != nil {
+			return nil, err
+		}
+		for k, obj := range workloads {
+			docs[k] = obj
+		}
+		return docs, nil
 	}
 	for _, enforce := range []bool{false, true} {
 		docs, err := render(enforce)
@@ -367,7 +410,7 @@ func TestStrictAutheliaBackendHTTPGrants(t *testing.T) {
 			continue
 		}
 		np := docs["NetworkPolicy/auth-backend-http-mesh"]["spec"].(map[string]any)
-		if policy != "deny" || !guardWantsStrict || len(np["ingress"].([]any)) != 0 ||
+		if policy != "deny" || !guardWantsStrict || np["ingress"] != nil ||
 			docs["Server/auth-backend-http"]["spec"].(map[string]any)["accessPolicy"] != "deny" ||
 			docs["AuthorizationPolicy/auth-backend-verify"] != nil {
 			t.Fatal("strict Auth with no grants must default deny")
@@ -437,20 +480,31 @@ func checkExactAuthGrant(t *testing.T, docs map[string]map[string]any, name, ser
 }
 
 func TestStrictAuthBackendIsOutsideBroadSystemIngress(t *testing.T) {
-	strict := labels.Set{"app": "authelia-backend", "traffic.olares.io/auth-backend-http": "strict"}
-	legacy := labels.Set{"app": "authelia-backend"}
-	policies := append([]netv1.NetworkPolicy{NPOSSystem}, BuildTrafficGroupIsolationBundle("os-framework")...)
+	legacy := labels.Set{"app": "authelia-backend", platformMeshControlPlaneLabel: MeshControlPlaneNamespace, "traffic.olares.io/platform-mesh": "true"}
+	strict := labels.Set{}
+	for k, v := range legacy {
+		strict[k] = v
+	}
+	strict["traffic.olares.io/auth-backend-http"] = "strict"
+	policies := BuildPlatformTrafficPolicies("os-framework", nil)
+	checked := false
 	for _, np := range policies {
-		if len(np.Spec.Ingress) == 0 {
+		if np.Name != systemServerAutheliaIngressName {
 			continue
 		}
 		sel, err := metav1.LabelSelectorAsSelector(&np.Spec.PodSelector)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if sel.Matches(strict) || !sel.Matches(legacy) {
-			t.Fatalf("broad ingress policy %q does not distinguish strict and compatibility Auth", np.Name)
+		if sel.Matches(legacy) {
+			checked = true
+			if sel.Matches(strict) {
+				t.Fatalf("legacy Auth policy %s selects the strict workload", np.Name)
+			}
 		}
+	}
+	if !checked {
+		t.Fatal("missing compatibility workload policy")
 	}
 	policy := netv1.NetworkPolicy{ObjectMeta: metav1.ObjectMeta{Namespace: "os-framework", Name: "auth-backend-http-mesh",
 		Labels: map[string]string{RouteControlManagedByLabel: "Helm", RouteControlComponentLabel: "auth-backend-http-mesh"}}}
@@ -465,7 +519,7 @@ func TestStrictAuthBackendIsOutsideBroadSystemIngress(t *testing.T) {
 
 func TestVaultHTTPGrantBoundariesAtBothHops(t *testing.T) {
 	const tenant = "../../../system-server/.olares/config/user/helm-charts/systemserver/templates/activation-mesh.yaml"
-	const framework = "../../../vault/.olares/config/cluster/deploy/vault_rpc_mesh.yaml"
+	const framework = vaultControllerPolicies
 	const launcher = "../../../bfl/.olares/config/launcher/templates/bfl-vault-rpc-mtls.yaml"
 	for _, postOnly := range []bool{false, true} {
 		docs, err := renderMeshManifestsInNamespace(t, "user-space-alice", false, map[string]any{
@@ -710,20 +764,31 @@ func TestProviderHTTPMeshRequiresTheCanonicalRouteAndNamedCaller(t *testing.T) {
 }
 
 func TestHTTPMeshNetworkPolicyWriterGuardIsScopedToEnrolledIngress(t *testing.T) {
-	const guard = "../../../app-gateway/.olares/config/cluster/deploy/http-mesh-admission.yaml"
+	const guard = "../../../../build/base-package/wizard/config/network-policy-controller.yaml"
 	docs, err := renderMeshManifestsInNamespace(t, "os-framework", false, map[string]any{}, guard)
 	if err != nil {
 		t.Fatal(err)
 	}
-	const name = "olares-http-mesh-networkpolicy-writer"
+	const name = "olares-network-policy"
 	policy := docs["ValidatingAdmissionPolicy/"+name]["spec"].(map[string]any)
 	binding := docs["ValidatingAdmissionPolicyBinding/"+name]["spec"].(map[string]any)
 	const label = "traffic.olares.io/http-mesh-convergence"
-	match := policy["matchConditions"].([]any)[0].(map[string]any)["expression"].(string)
+	var match, allow string
+	for _, raw := range policy["variables"].([]any) {
+		v := raw.(map[string]any)
+		if v["name"] == "enrolledIngress" {
+			match = v["expression"].(string)
+		}
+	}
+	for _, raw := range policy["validations"].([]any) {
+		expression := raw.(map[string]any)["expression"].(string)
+		if strings.HasPrefix(expression, "!variables.enrolledIngress ||") {
+			allow = expression
+		}
+	}
 	rules := policy["matchConstraints"].(map[string]any)["resourceRules"].([]any)[0].(map[string]any)
-	allow := policy["validations"].([]any)[0].(map[string]any)["expression"].(string)
 	if policy["failurePolicy"] != "Fail" || binding["policyName"] != name ||
-		binding["validationActions"].([]any)[0] != "Deny" ||
+		!reflect.DeepEqual(binding["validationActions"], []any{"Deny", "Audit"}) ||
 		rules["resources"].([]any)[0] != "networkpolicies" ||
 		!slices.Contains(rules["operations"].([]any), any("DELETE")) ||
 		!strings.Contains(match, label) || !strings.Contains(match, "object.spec.ingress") ||

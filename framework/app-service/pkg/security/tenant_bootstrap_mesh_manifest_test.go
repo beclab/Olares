@@ -5,6 +5,7 @@ import (
 	"reflect"
 	"testing"
 
+	catalog "github.com/beclab/Olares/framework/app-service/networkpolicy"
 	"helm.sh/helm/v3/pkg/chartutil"
 	netv1 "k8s.io/api/networking/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -59,7 +60,7 @@ func TestTenantFSNotifyHasDedicatedNamespaceBoundIdentity(t *testing.T) {
 }
 
 func TestTenantBootstrapWorkloadsCanReachMeshIdentity(t *testing.T) {
-	raw, err := os.ReadFile("../../../../build/base-package/wizard/config/network-bootstrap/templates/linkerd-identity.yaml")
+	raw, err := os.ReadFile("../../networkpolicy/policies/linkerd-identity.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -135,7 +136,7 @@ func TestTenantBootstrapWorkloadsCanReachMeshIdentity(t *testing.T) {
 }
 
 func TestTenantTaprImagesCanReachOnlyLinkerdProxyControlPorts(t *testing.T) {
-	policies := LinkerdBootstrapIngressPolicies()
+	policies := catalog.LinkerdControlPlaneIngress()
 
 	const injected = "linkerd.io/control-plane-ns"
 	for _, tc := range []struct {

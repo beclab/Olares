@@ -26,8 +26,8 @@ import (
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 )
 
-func TestFreshInstallActivatesAppService6755(t *testing.T) {
-	workload, err := os.ReadFile("../../../framework/app-service/.olares/config/cluster/deploy/appservice_deploy.yaml")
+func TestLegacyChartActivatesAppService6755(t *testing.T) {
+	workload, err := os.ReadFile("testdata/legacy-framework/appservice_deploy.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,8 +98,8 @@ func (c *appServiceCutoverKubeClient) Update(original, modified kube.ResourceLis
 	return c.PrintingKubeClient.Update(original, modified, force)
 }
 
-func TestActual6755ChartReadiness(t *testing.T) {
-	data, err := os.ReadFile("../../../framework/app-service/.olares/config/cluster/deploy/appservice_api_mesh.yaml")
+func TestLegacy6755ChartReadiness(t *testing.T) {
+	data, err := os.ReadFile("testdata/legacy-framework/appservice_api_mesh.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}

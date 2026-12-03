@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	catalog "github.com/beclab/Olares/framework/app-service/networkpolicy"
 	"github.com/beclab/Olares/framework/app-service/pkg/security"
 	corev1 "k8s.io/api/core/v1"
 	netv1 "k8s.io/api/networking/v1"
@@ -70,7 +71,7 @@ func tenantAppServiceIngressReady(ctx context.Context, reader client.Reader, ten
 	if namespace.UID == "" || !namespace.DeletionTimestamp.IsZero() {
 		return false, nil
 	}
-	for _, name := range []string{security.TenantSystemServerAppServiceIngressName(tenant), security.SystemServerAppServiceIngressName} {
+	for _, name := range []string{security.TenantSystemServerAppServiceIngressName(tenant), catalog.Prefix + security.SystemServerAppServiceIngressName, security.SystemServerAppServiceIngressName} {
 		var policy netv1.NetworkPolicy
 		err := reader.Get(ctx, client.ObjectKey{Namespace: "os-framework", Name: name}, &policy)
 		if apierrors.IsNotFound(err) {

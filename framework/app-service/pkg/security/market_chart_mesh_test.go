@@ -6,6 +6,7 @@ import (
 	"slices"
 	"testing"
 
+	catalog "github.com/beclab/Olares/framework/app-service/networkpolicy"
 	corev1 "k8s.io/api/core/v1"
 	netv1 "k8s.io/api/networking/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -17,6 +18,7 @@ import (
 
 func TestMarketChartMeshAuthorizesOnlyInstallerReads(t *testing.T) {
 	resources, err := renderAppServiceMeshManifests(t, map[string]any{
+		"appServiceAPI":     map[string]any{"tenants": []string{"alice", "bob"}},
 		"marketBackendMTLS": map[string]any{"prepare": true, "tenants": []string{"alice", "bob"}},
 	})
 	if err != nil {
@@ -84,6 +86,7 @@ func TestMarketChartMeshAuthorizesOnlyInstallerReads(t *testing.T) {
 	if err := yaml.UnmarshalStrict(encoded, &policy); err != nil {
 		t.Fatal(err)
 	}
+	policy.Name = catalog.Prefix + policy.Name
 	if !IsAppServiceManagedExternalNP(&policy) || !reflect.DeepEqual(policy.Spec.PolicyTypes, []netv1.PolicyType{netv1.PolicyTypeIngress}) ||
 		!reflect.DeepEqual(policy.Spec.PodSelector.MatchLabels, map[string]string{
 			"app": "appstore", "traffic.olares.io/market-backend-mtls": "required",
@@ -100,27 +103,38 @@ func TestMarketChartMeshAuthorizesOnlyInstallerReads(t *testing.T) {
 	}) {
 		t.Fatalf("invalid Market CNI guard or Helm ownership: %+v", policy)
 	}
-	policy.Namespace = "user-system-alice"
+	policy.Labels[catalog.OwnerLabel] = "foreign"
 	if IsAppServiceManagedExternalNP(&policy) {
-		t.Fatal("another namespace cannot claim the Market policy's ownership exemption")
+		t.Fatal("foreign owners cannot claim the controller policy")
 	}
 }
 
 func TestStrictMarketIsExcludedFromAdditiveSystemIngressAllows(t *testing.T) {
-	strict := labels.Set{"app": "appstore", "traffic.olares.io/market-backend-mtls": "required"}
-	legacy := labels.Set{"app": "appstore"}
-	policies := append([]netv1.NetworkPolicy{NPOSSystem}, BuildTrafficGroupIsolationBundle("os-framework")...)
+	legacy := labels.Set{"app": "appstore", platformMeshControlPlaneLabel: MeshControlPlaneNamespace, "traffic.olares.io/platform-mesh": "true"}
+	strict := labels.Set{}
+	for k, v := range legacy {
+		strict[k] = v
+	}
+	strict["traffic.olares.io/market-backend-mtls"] = "required"
+	policies := BuildPlatformTrafficPolicies("os-framework", nil)
+	checked := false
 	for _, policy := range policies {
-		if len(policy.Spec.Ingress) == 0 {
+		if policy.Name != systemServerMarketIngressName {
 			continue
 		}
 		selector, err := metav1.LabelSelectorAsSelector(&policy.Spec.PodSelector)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if selector.Matches(strict) || !selector.Matches(legacy) {
-			t.Errorf("policy %q must exclude strict Market and retain legacy Market", policy.Name)
+		if selector.Matches(legacy) {
+			checked = true
+			if selector.Matches(strict) {
+				t.Fatalf("legacy Market policy %s selects the strict workload", policy.Name)
+			}
 		}
+	}
+	if !checked {
+		t.Fatal("missing compatibility workload policy")
 	}
 }
 

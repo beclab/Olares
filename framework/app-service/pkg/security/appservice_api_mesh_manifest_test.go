@@ -2,7 +2,13 @@ package security
 
 import (
 	"encoding/json"
+	"fmt"
+	fm "github.com/beclab/Olares/framework/app-service/networkpolicy/frameworkmesh"
 	"io"
+	core "k8s.io/api/core/v1"
+	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	dynamicfake "k8s.io/client-go/dynamic/fake"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -10,20 +16,23 @@ import (
 	"strings"
 	"testing"
 
+	catalog "github.com/beclab/Olares/framework/app-service/networkpolicy"
 	"gopkg.in/yaml.v3"
 	"helm.sh/helm/v3/pkg/chart"
 	"helm.sh/helm/v3/pkg/chartutil"
 	"helm.sh/helm/v3/pkg/engine"
 	netv1 "k8s.io/api/networking/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	syaml "sigs.k8s.io/yaml"
 )
 
 func renderAppServiceMeshManifests(t *testing.T, values map[string]any) (map[string]map[string]any, error) {
 	t.Helper()
 	return renderMeshManifests(t, values,
 		"../../.olares/config/cluster/deploy/appservice_deploy.yaml",
-		"../../.olares/config/cluster/deploy/appservice_api_mesh.yaml",
+		"../../.olares/config/cluster/deploy/appservice_api_guard.yaml",
 		"../../../market/.olares/config/cluster/deploy/market_deploy.yaml",
-		"../../../market/.olares/config/cluster/deploy/market_backend_mesh.yaml",
+		"../../../market/.olares/config/cluster/deploy/market_backend_guard.yaml",
 	)
 }
 
@@ -38,9 +47,84 @@ func renderMeshManifestsInNamespace(t *testing.T, namespace string, onlyReleaseN
 }
 
 func renderMeshRelease(t *testing.T, release, namespace string, onlyReleaseNamespace bool, values map[string]any, templates ...string) (map[string]map[string]any, error) {
+	var inputs []runtime.Object
+	if api, ok := values["appServiceAPI"].(map[string]any); ok {
+		phase := fm.Prepared
+		if api["strict"] == true {
+			phase = fm.StrictAPI
+		}
+		if market, ok := values["marketBackendMTLS"].(map[string]any); ok {
+			if market["prepare"] == true {
+				phase = fm.PreparedMarket
+			}
+			if market["activate"] == true {
+				phase = fm.StrictMarket
+			}
+		}
+		inputs = append(inputs, &core.ConfigMap{ObjectMeta: meta.ObjectMeta{Name: fm.FrameworkRecord, Namespace: fm.Namespace}, Data: map[string]string{"phase": phase}})
+	}
+	var cluster engine.ClientProvider
+	if len(inputs) > 0 {
+		scheme := runtime.NewScheme()
+		if err := core.AddToScheme(scheme); err != nil {
+			t.Fatal(err)
+		}
+		cluster = activationLookupClient{dynamicfake.NewSimpleDynamicClient(scheme, inputs...)}
+	}
+	return renderMeshWithCluster(t, release, namespace, onlyReleaseNamespace, values, cluster, templates...)
+}
+
+const filesControllerPolicies = "@controller/files"
+const vaultControllerPolicies = "@controller/vault"
+
+func renderMeshWithCluster(t *testing.T, release, namespace string, onlyReleaseNamespace bool, values map[string]any, cluster engine.ClientProvider, templates ...string) (map[string]map[string]any, error) {
 	t.Helper()
 	c := &chart.Chart{Metadata: &chart.Metadata{Name: "app-service-mesh-test"}}
+	var projected []unstructured.Unstructured
 	for _, file := range templates {
+		var objs []unstructured.Unstructured
+		var err error
+		switch filepath.Base(file) {
+		case "appservice_api_guard.yaml", "market_backend_guard.yaml":
+			if values["appServiceAPI"] != nil || values["marketBackendMTLS"] != nil {
+				state, e := fm.ImportFramework(values["appServiceAPI"], values["marketBackendMTLS"])
+				if e != nil {
+					return nil, e
+				}
+				if filepath.Base(file) == "appservice_api_guard.yaml" {
+					objs, err = state.AppObjects()
+				} else {
+					objs, err = state.MarketObjects()
+				}
+			}
+		}
+		if file == filesControllerPolicies {
+			var scope fm.FilesProfile
+			b, e := json.Marshal(values["filesBackendHTTPMesh"])
+			if e != nil {
+				return nil, e
+			}
+			if e = json.Unmarshal(b, &scope); e != nil {
+				return nil, e
+			}
+			if namespace != fm.Namespace && scope.Enforce {
+				return nil, fmt.Errorf("Files grants require os-framework")
+			}
+			if namespace == fm.Namespace {
+				objs, err = scope.Objects()
+			}
+		}
+		if file == vaultControllerPolicies {
+			post, _ := values["vaultRPCPostOnly"].(bool)
+			objs, err = fm.VaultObjects(post, nil)
+		}
+		if err != nil {
+			return nil, err
+		}
+		projected = append(projected, objs...)
+		if file == filesControllerPolicies || file == vaultControllerPolicies {
+			continue
+		}
 		data, err := os.ReadFile(file)
 		if err != nil {
 			t.Fatal(err)
@@ -53,7 +137,12 @@ func renderMeshRelease(t *testing.T, release, namespace string, onlyReleaseNames
 	if err != nil {
 		t.Fatal(err)
 	}
-	files, err := engine.Render(c, input)
+	var files map[string]string
+	if cluster == nil {
+		files, err = engine.Render(c, input)
+	} else {
+		files, err = engine.RenderWithClientProvider(c, input, cluster)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -81,6 +170,22 @@ func renderMeshRelease(t *testing.T, release, namespace string, onlyReleaseNames
 			resources[key] = item
 		}
 	}
+	for _, o := range projected {
+		key := o.GetKind() + "/" + o.GetName()
+		if resources[key] != nil {
+			t.Fatalf("Helm also emitted controller policy %s", key)
+		}
+		data, err := syaml.Marshal(o.Object)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var obj map[string]any
+		if err := yaml.Unmarshal(data, &obj); err != nil {
+			t.Fatal(err)
+		}
+		resources[key] = obj
+	}
+	addControllerMeshPolicies(t, resources)
 	return resources, nil
 }
 
@@ -558,7 +663,7 @@ func TestSystemAppFrontendsRequireEntryMeshOnFreshInstall(t *testing.T) {
 }
 
 func TestFilesBackendHTTPMeshRequiresRegisteredMethodPathAndCaller(t *testing.T) {
-	const chart = "../../../files/.olares/config/cluster/deploy/files_backend_http_mesh.yaml"
+	const chart = filesControllerPolicies
 	const deploy = "../../../files/.olares/config/cluster/deploy/files_deploy.yaml"
 	caller := map[string]any{"namespace": "user-system-alice", "name": "bytetrade-sys-ops"}
 	grant := map[string]any{"method": "GET", "path": "/api/resources", "callers": []any{caller}}
@@ -751,6 +856,33 @@ func TestMarketMeshRequiresEnrollmentAndMatchingTenant(t *testing.T) {
 			}) {
 				t.Fatalf("wrong model directory authorization: %v", directoryAuthz)
 			}
+		}
+	}
+}
+
+func addControllerMeshPolicies(t *testing.T, docs map[string]map[string]any) {
+	t.Helper()
+	var objects []unstructured.Unstructured
+	namespaces := map[string]bool{}
+	for _, doc := range docs {
+		o := unstructured.Unstructured{Object: doc}
+		if o.GetKind() == "NetworkPolicy" {
+			t.Fatal("Helm chart still writes NetworkPolicy", o.GetName())
+		}
+		namespaces[o.GetNamespace()] = true
+		objects = append(objects, o)
+	}
+	for ns := range namespaces {
+		for _, p := range catalog.MeshPolicies(ns, objects) {
+			data, err := syaml.Marshal(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var doc map[string]any
+			if err := yaml.Unmarshal(data, &doc); err != nil {
+				t.Fatal(err)
+			}
+			docs["NetworkPolicy/"+p.Name] = doc
 		}
 	}
 }

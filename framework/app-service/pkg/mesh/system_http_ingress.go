@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"slices"
 
+	catalog "github.com/beclab/Olares/framework/app-service/networkpolicy"
 	"github.com/beclab/Olares/framework/app-service/pkg/security"
 	corev1 "k8s.io/api/core/v1"
 	netv1 "k8s.io/api/networking/v1"
@@ -97,6 +98,12 @@ func verifyAppServicePolicyOverlap(policies []netv1.NetworkPolicy, pods []corev1
 		}
 		if security.IsMarketAppServiceIngress(&np) || security.IsSystemServerAppServiceIngress(&np) ||
 			security.IsSettingsGatewayAppServiceIngress(&np) {
+			continue
+		}
+		expected := catalog.JWKSIngress()
+		if np.Name == expected.Name && np.Labels[catalog.OwnerLabel] == catalog.Owner &&
+			np.DeletionTimestamp == nil && apiequality.Semantic.DeepEqual(np.Spec, expected.Spec) {
+			jwks = true
 			continue
 		}
 		if security.IsCallerJWTManagedNP(&np) && np.Name == "olares-platform-gateway-jwks-ingress" {

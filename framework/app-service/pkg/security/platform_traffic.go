@@ -2,16 +2,30 @@ package security
 
 import (
 	"maps"
-	"net/netip"
 	"slices"
 	"strings"
 
+	catalog "github.com/beclab/Olares/framework/app-service/networkpolicy"
 	corev1 "k8s.io/api/core/v1"
 	netv1 "k8s.io/api/networking/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
 )
+
+// An additive namespace allow would let other os-internal Pods reach the
+// Chart repository with the same Linkerd identity as app-service.
+var excludeStrictMarket = metav1.LabelSelectorRequirement{
+	Key:      "traffic.olares.io/market-backend-mtls",
+	Operator: metav1.LabelSelectorOpNotIn,
+	Values:   []string{"required"},
+}
+
+var excludeStrictAuthBackend = metav1.LabelSelectorRequirement{
+	Key:      "traffic.olares.io/auth-backend-http",
+	Operator: metav1.LabelSelectorOpNotIn,
+	Values:   []string{"strict"},
+}
 
 type platformWorkload struct {
 	namespace string
@@ -857,21 +871,8 @@ func platformPeer(namespace string, selector map[string]string) netv1.NetworkPol
 	}
 }
 
-func serviceClusterIPs(service *corev1.Service) []string {
-	if len(service.Spec.ClusterIPs) > 0 {
-		return service.Spec.ClusterIPs
-	}
-	return []string{service.Spec.ClusterIP}
-}
-
-func exactIPCIDR(address string) string {
-	ip, err := netip.ParseAddr(address)
-	if err != nil || ip.Zone() != "" || !ip.IsGlobalUnicast() {
-		return ""
-	}
-	ip = ip.Unmap()
-	return netip.PrefixFrom(ip, ip.BitLen()).String()
-}
+func serviceClusterIPs(service *corev1.Service) []string { return catalog.ClusterIPs(service) }
+func exactIPCIDR(address string) string                  { return catalog.ExactIPCIDR(address) }
 
 const l4HostIngressName = "olares-platform-l4-host-ingress"
 

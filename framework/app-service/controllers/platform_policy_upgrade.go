@@ -3,6 +3,7 @@ package controllers
 import (
 	"context"
 
+	catalog "github.com/beclab/Olares/framework/app-service/networkpolicy"
 	"github.com/beclab/Olares/framework/app-service/pkg/security"
 	netv1 "k8s.io/api/networking/v1"
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
@@ -65,6 +66,9 @@ func retirePlatformPolicies(ctx context.Context, c client.Client, reader client.
 	}
 	for _, upgrade := range upgrades {
 		old, replacement := byName[upgrade.old], byName[upgrade.replacement]
+		if managed := byName[catalog.Prefix+upgrade.replacement]; managed != nil && managed.Labels[catalog.OwnerLabel] == catalog.Owner {
+			replacement = managed
+		}
 		if old == nil || replacement == nil || old.UID == "" || replacement.UID == "" ||
 			old.ResourceVersion == "" || !old.DeletionTimestamp.IsZero() || !replacement.DeletionTimestamp.IsZero() {
 			continue
@@ -88,10 +92,13 @@ func platformPolicyReplacementMatches(old, replacement *netv1.NetworkPolicy, upg
 	var desired []*netv1.NetworkPolicy
 	switch upgrade.replacement {
 	case security.AppGatewayMeshCallerNPName:
-		desired = []*netv1.NetworkPolicy{security.NewAppGatewayMeshNPOsGateway()}
+		desired = []*netv1.NetworkPolicy{catalog.GatewayCallerIngress()}
 	case security.LinkerdIdentityIngressNPName:
-		desired = security.LinkerdBootstrapIngressPolicies()
+		desired = catalog.LinkerdControlPlaneIngress()
 	default:
+		if replacement.Name == catalog.Prefix+upgrade.replacement && replacement.Labels[catalog.OwnerLabel] == catalog.Owner && len(replacement.OwnerReferences) == 0 {
+			return apiequality.Semantic.DeepEqual(old.Spec, replacement.Spec) && platformPolicyOwnerMatches(old, old, upgrade.component)
+		}
 		return apiequality.Semantic.DeepEqual(old.Spec, replacement.Spec) &&
 			platformPolicyOwnerMatches(old, replacement, upgrade.component)
 	}
@@ -102,7 +109,7 @@ func platformPolicyReplacementMatches(old, replacement *netv1.NetworkPolicy, upg
 	// replacement objects against the same specs used by the mesh writer.
 	for _, spec := range desired {
 		live := byName[spec.Name]
-		if !platformBootstrapPolicyMatches(live, spec) {
+		if !platformBootstrapPolicyMatches(live, spec) && !platformBootstrapPolicyMatches(byName[catalog.Prefix+spec.Name], spec) {
 			return false
 		}
 	}
@@ -110,23 +117,15 @@ func platformPolicyReplacementMatches(old, replacement *netv1.NetworkPolicy, upg
 }
 
 func platformBootstrapPolicyMatches(live, desired *netv1.NetworkPolicy) bool {
+	if live != nil && live.Name == catalog.Prefix+desired.Name && live.Namespace == desired.Namespace && live.Labels[catalog.OwnerLabel] == catalog.Owner && live.UID != "" && live.DeletionTimestamp.IsZero() && len(live.OwnerReferences) == 0 {
+		return apiequality.Semantic.DeepEqual(live.Spec, desired.Spec)
+	}
 	return live != nil && live.UID != "" && live.DeletionTimestamp.IsZero() &&
 		live.Labels[security.RouteControlManagedByLabel] == "Helm" &&
 		live.Labels[security.RouteControlComponentLabel] == security.AppGatewayMeshComponentValue &&
 		live.Annotations["meta.helm.sh/release-name"] == "olares-network-bootstrap" &&
 		live.Annotations["meta.helm.sh/release-namespace"] == security.MeshControlPlaneNamespace &&
 		apiequality.Semantic.DeepEqual(live.Spec, desired.Spec)
-}
-
-// Keep the namespace sweep from racing Helm or deleting an older revision
-// before its verified replacement is present.
-func isPlatformUpgradePolicy(np *netv1.NetworkPolicy) bool {
-	for _, upgrade := range platformPolicyUpgrades[np.Namespace] {
-		if np.Name == upgrade.old || np.Name == upgrade.replacement {
-			return platformPolicyOwnerMatches(np, np, upgrade.component)
-		}
-	}
-	return false
 }
 
 func platformPolicyOwnerMatches(old, replacement *netv1.NetworkPolicy, component string) bool {

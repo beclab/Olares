@@ -1,3 +1,4 @@
+{{- $phase := default "" (default dict (lookup "v1" "ConfigMap" "os-framework" "olares-framework-policy").data).phase -}}
 {{ $charts_rootpath := printf "%s%s" .Values.rootPath "/rootfs/charts" }}
 {{ $usertmpl_rootpath := printf "%s%s" .Values.rootPath "/rootfs/usertemplate" }}
 {{ $charts_pv := "pv-charts" }}
@@ -168,14 +169,14 @@ spec:
       labels:
         tier: app-service
         traffic.olares.io/platform-mesh: "true"
-        {{- if (default dict .Values.appServiceAPI).strict }}
+        {{- if (has $phase (list "strict-api" "prepared-market" "strict-market")) }}
         traffic.olares.io/app-service-api-mtls: required
         {{- end }}
       annotations:
         linkerd.io/inject: enabled
         config.linkerd.io/proxy-enable-native-sidecar: "true"
         config.linkerd.io/skip-inbound-ports: "8433,8444"
-        {{- if (default dict .Values.appServiceAPI).strict }}
+        {{- if (has $phase (list "strict-api" "prepared-market" "strict-market")) }}
         config.linkerd.io/default-inbound-policy: deny
         {{- end }}
     spec:
@@ -191,7 +192,7 @@ spec:
       priorityClassName: "system-cluster-critical"
       containers:
       - name: app-service
-        image: beclab/app-service:126d6b048
+        image: beclab/app-service:6721da9ae
         imagePullPolicy: IfNotPresent
         ports:
         - containerPort: 6755

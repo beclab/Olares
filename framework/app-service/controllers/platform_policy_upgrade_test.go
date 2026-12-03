@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	catalog "github.com/beclab/Olares/framework/app-service/networkpolicy"
 	"github.com/beclab/Olares/framework/app-service/pkg/security"
 	netv1 "k8s.io/api/networking/v1"
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
@@ -53,9 +54,9 @@ func TestPlatformPolicyUpgrade(t *testing.T) {
 				var desired *netv1.NetworkPolicy
 				switch migration.replacement {
 				case security.AppGatewayMeshCallerNPName:
-					desired = security.NewAppGatewayMeshNPOsGateway()
+					desired = catalog.GatewayCallerIngress()
 				case security.LinkerdIdentityIngressNPName:
-					desired = security.LinkerdBootstrapIngressPolicies()[0]
+					desired = catalog.LinkerdControlPlaneIngress()[0]
 				}
 				if desired != nil {
 					// Matching the old, unrestricted spec must not authorize retirement.
@@ -71,7 +72,7 @@ func TestPlatformPolicyUpgrade(t *testing.T) {
 				}
 				if migration.replacement == security.LinkerdIdentityIngressNPName {
 					run(true)
-					discovery := security.LinkerdBootstrapIngressPolicies()[1]
+					discovery := catalog.LinkerdControlPlaneIngress()[1]
 					discovery.UID = "discovery"
 					markHelmBootstrapPolicy(discovery)
 					if err := c.Create(t.Context(), discovery); err != nil {
@@ -125,12 +126,12 @@ func TestRetireLegacySharedControlPlaneGrant(t *testing.T) {
 
 func TestPlatformPolicyInstallManifests(t *testing.T) {
 	files := []string{
-		"../../headscale/.olares/config/cluster/deploy/headscale.yaml",
-		"../../../build/base-package/wizard/config/network-bootstrap/templates/linkerd-identity.yaml",
-		"../../../build/base-package/wizard/config/network-bootstrap/templates/linkerd-discovery.yaml",
-		"../../../build/base-package/wizard/config/network-bootstrap/templates/gateway-callers.yaml",
-		"../../../build/base-package/wizard/config/network-bootstrap/templates/gateway-egress.yaml",
-		"../../app-gateway/.olares/config/cluster/deploy/app-gateway-jwks-egress.yaml",
+		"../networkpolicy/policies/headscale.yaml",
+		"../networkpolicy/policies/linkerd-identity.yaml",
+		"../networkpolicy/policies/linkerd-discovery.yaml",
+		"../networkpolicy/policies/gateway-callers.yaml",
+		"../networkpolicy/policies/gateway-egress.yaml",
+		"../networkpolicy/policies/gateway-jwks.yaml",
 	}
 	installed := map[client.ObjectKey]netv1.NetworkPolicy{}
 	for _, file := range files {
@@ -163,14 +164,14 @@ func TestPlatformPolicyInstallManifests(t *testing.T) {
 			}
 		}
 	}
-	for _, desired := range append(security.LinkerdBootstrapIngressPolicies(), security.NewAppGatewayMeshNPOsGateway()) {
+	for _, desired := range append(catalog.LinkerdControlPlaneIngress(), catalog.GatewayCallerIngress()) {
 		if !apiequality.Semantic.DeepEqual(installed[client.ObjectKeyFromObject(desired)].Spec, desired.Spec) {
 			t.Fatalf("bootstrap and controller mesh policies disagree in %s", desired.Namespace)
 		}
 	}
 	bootstrap := installed[client.ObjectKey{Namespace: "os-gateway", Name: "olares-platform-gateway-bootstrap-egress"}]
 	if !apiequality.Semantic.DeepEqual(bootstrap.Spec, netv1.NetworkPolicySpec{
-		PodSelector: security.NewAppGatewayMeshNPOsGateway().Spec.PodSelector,
+		PodSelector: catalog.GatewayCallerIngress().Spec.PodSelector,
 		PolicyTypes: []netv1.PolicyType{netv1.PolicyTypeEgress},
 		Egress:      security.GatewayBootstrapEgressRules(nil, nil),
 	}) {

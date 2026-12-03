@@ -27,10 +27,14 @@ import (
 type AppServiceAPITenant struct {
 	Name string
 	Role string
+	UID  string
 }
 
 // AppServiceAPIPolicyChartExists keeps older installation bundles usable.
 func AppServiceAPIPolicyChartExists(frameworkChart string) (bool, error) {
+	if ok, err := ControllerFrameworkChart(frameworkChart); ok || err != nil {
+		return ok, err
+	}
 	_, err := os.Stat(filepath.Join(frameworkChart, "templates", "deploy", "appservice_api_mesh.yaml"))
 	if os.IsNotExist(err) {
 		return false, nil

@@ -1,4 +1,4 @@
-{{- $appServiceAPI := default dict .Values.appServiceAPI -}}
+{{- $phase := default "" (default dict (lookup "v1" "ConfigMap" "os-framework" "olares-framework-policy").data).phase -}}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -23,7 +23,7 @@ spec:
         linkerd.io/inject: enabled
         config.linkerd.io/proxy-enable-native-sidecar: "true"
         config.linkerd.io/default-inbound-policy: cluster-authenticated
-        {{- if $appServiceAPI.strict }}
+        {{- if (has $phase (list "strict-api" "prepared-market" "strict-market")) }}
         traffic.olares.io/mesh-ready: "true"
         {{- end }}
     spec:

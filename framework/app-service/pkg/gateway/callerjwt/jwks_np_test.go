@@ -3,9 +3,9 @@ package callerjwt
 import (
 	"context"
 	"maps"
-	"os"
 	"testing"
 
+	catalog "github.com/beclab/Olares/framework/app-service/networkpolicy"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -14,7 +14,6 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
-	"sigs.k8s.io/yaml"
 )
 
 func testSchemeWithNetworking(t *testing.T) *runtime.Scheme {
@@ -39,6 +38,12 @@ func TestReconcileJWKSIngressNP_AC_NP_1(t *testing.T) {
 
 	c := fake.NewClientBuilder().WithScheme(scheme).Build()
 	r := &IssuerReconciler{Client: c, Scheme: scheme, issuer: issuer}
+	if err := r.reconcileJWKSIngressNP(context.Background()); err == nil {
+		t.Fatal("issuer accepted missing transport")
+	}
+	if err := c.Create(t.Context(), catalog.JWKSIngress()); err != nil {
+		t.Fatal(err)
+	}
 	if err := r.reconcileJWKSSurface(context.Background()); err != nil {
 		t.Fatalf("reconcileJWKSSurface: %v", err)
 	}
@@ -54,12 +59,12 @@ func TestReconcileJWKSIngressNP_AC_NP_1(t *testing.T) {
 	np := &networkingv1.NetworkPolicy{}
 	if err := c.Get(context.Background(), types.NamespacedName{
 		Namespace: JWKSServiceNamespace,
-		Name:      JWKSIngressNPName,
+		Name:      catalog.Prefix + JWKSIngressNPName,
 	}, np); err != nil {
 		t.Fatalf("get JWKS NetworkPolicy: %v", err)
 	}
-	if np.Labels[managedByLabel] != managedByValue {
-		t.Fatalf("managed-by = %q, want %q", np.Labels[managedByLabel], managedByValue)
+	if np.Labels[managedByLabel] != catalog.Owner {
+		t.Fatalf("managed-by = %q, want %q", np.Labels[managedByLabel], catalog.Owner)
 	}
 	if np.Labels[managedByComponentLabel] != JWKSIngressNPComponentValue {
 		t.Fatalf("component = %q, want %q", np.Labels[managedByComponentLabel], JWKSIngressNPComponentValue)
@@ -80,7 +85,7 @@ func TestReconcileJWKSIngressNP_AC_NP_1(t *testing.T) {
 	if len(rule.Ports) != 1 || rule.Ports[0].Port == nil {
 		t.Fatalf("ports = %#v", rule.Ports)
 	}
-	wantPort := intstr.FromInt(8444)
+	wantPort := intstr.FromString("jwks")
 	if *rule.Ports[0].Port != wantPort {
 		t.Fatalf("port = %v, want %v", *rule.Ports[0].Port, wantPort)
 	}
@@ -92,8 +97,8 @@ func TestReconcileJWKSIngressNP_AC_NP_1(t *testing.T) {
 }
 
 func TestDesiredJWKSIngressNPShape(t *testing.T) {
-	np := desiredJWKSIngressNP(8444)
-	if np.Name != JWKSIngressNPName || np.Namespace != JWKSServiceNamespace {
+	np := catalog.JWKSIngress()
+	if np.Name != catalog.Prefix+JWKSIngressNPName || np.Namespace != JWKSServiceNamespace {
 		t.Fatalf("meta = %s/%s", np.Namespace, np.Name)
 	}
 	if len(np.Spec.PolicyTypes) != 1 || np.Spec.PolicyTypes[0] != networkingv1.PolicyTypeIngress {
@@ -102,19 +107,16 @@ func TestDesiredJWKSIngressNPShape(t *testing.T) {
 }
 
 func TestJWKSPoliciesAllowOnlyMeshedAppGatewayOnBackendPort(t *testing.T) {
-	data, err := os.ReadFile("../../../../app-gateway/.olares/config/cluster/deploy/app-gateway-jwks-egress.yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
 	var egress networkingv1.NetworkPolicy
-	if err := yaml.UnmarshalStrict(data, &egress); err != nil {
-		t.Fatal(err)
+	for _, policy := range catalog.Static("os-gateway") {
+		if policy.Name == "olares-platform-gateway-jwks-egress" {
+			egress = policy
+		}
 	}
-	if egress.Labels["app.kubernetes.io/managed-by"] != "app-service" ||
-		egress.Labels["app.kubernetes.io/component"] != "linkerd-mesh" {
+	if egress.Labels[catalog.OwnerLabel] != catalog.Owner || egress.Labels["app.kubernetes.io/component"] != "linkerd-mesh" {
 		t.Fatal("namespace policy cleanup would remove the JWKS egress policy")
 	}
-	ingress := desiredJWKSIngressNP(8444)
+	ingress := catalog.JWKSIngress()
 	if len(egress.Spec.PolicyTypes) != 1 || egress.Spec.PolicyTypes[0] != networkingv1.PolicyTypeEgress ||
 		len(egress.Spec.Egress) != 1 || len(egress.Spec.Egress[0].To) != 1 ||
 		len(egress.Spec.Egress[0].Ports) != 1 || len(ingress.Spec.Ingress[0].From) != 1 {

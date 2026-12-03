@@ -1,6 +1,12 @@
 package utils
 
 import (
+	fm "github.com/beclab/Olares/framework/app-service/networkpolicy/frameworkmesh"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/dynamic"
+	dynamicfake "k8s.io/client-go/dynamic/fake"
+	syaml "sigs.k8s.io/yaml"
+
 	"errors"
 	"io"
 	"os"
@@ -20,9 +26,16 @@ import (
 	"k8s.io/utils/ptr"
 )
 
+type policyLookupClient struct{ webhookCAClient }
+
+func (p policyLookupClient) GetClientFor(version, kind string) (dynamic.NamespaceableResourceInterface, bool, error) {
+	resource, _, err := p.webhookCAClient.GetClientFor(version, kind)
+	return resource, true, err
+}
+
 func TestTAPRChartStagesLinkerdPoliciesBeforeStartingTheOperator(t *testing.T) {
 	c := &chart.Chart{Metadata: &chart.Metadata{Name: "tapr", Version: "0.1.0", APIVersion: chart.APIVersionV2}}
-	for _, file := range []string{"middleware_deploy.yaml", "middleware_http_mesh.yaml", "middleware_native_ingress.yaml"} {
+	for _, file := range []string{"middleware_deploy.yaml", "sys_event_deploy.yaml"} {
 		data, err := os.ReadFile(filepath.Join("..", "..", "..", "platform", "tapr", ".olares", "config", "cluster", "deploy", file))
 		if err != nil {
 			t.Fatal(err)
@@ -38,18 +51,38 @@ func TestTAPRChartStagesLinkerdPoliciesBeforeStartingTheOperator(t *testing.T) {
 		{"enabled", "1"},
 	} {
 		t.Run(phase.value, func(t *testing.T) {
-			vals, err := chartutil.ToRenderValues(c, map[string]interface{}{"rootPath": "/olares", "taprHTTPMesh": phase.value},
+			vals, err := chartutil.ToRenderValues(c, map[string]interface{}{"rootPath": "/olares", "taprHTTPMesh": "ignored"},
 				chartutil.ReleaseOptions{Name: "os-platform", Namespace: "os-platform"}, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
-			rendered, err := engine.Render(c, vals)
+			scheme := runtime.NewScheme()
+			if err := corev1.AddToScheme(scheme); err != nil {
+				t.Fatal(err)
+			}
+			var inputs []runtime.Object
+			policy := ""
+			if phase.value != "" {
+				inputs = append(inputs, &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: "os-platform", Name: fm.PlatformRecord}, Data: map[string]string{"phase": phase.value}})
+				for _, o := range fm.TAPRObjects() {
+					b, err := syaml.Marshal(o.Object)
+					if err != nil {
+						t.Fatal(err)
+					}
+					policy += string(b)
+				}
+			}
+			dc := dynamicfake.NewSimpleDynamicClient(scheme, inputs...)
+			rendered, err := engine.RenderWithClientProvider(c, vals, policyLookupClient{webhookCAClient{dc}})
 			if err != nil {
 				t.Fatal(err)
 			}
 			deploy := rendered["tapr/templates/middleware_deploy.yaml"]
-			policy := rendered["tapr/templates/middleware_http_mesh.yaml"]
-			assertTAPRBackendIngress(t, rendered["tapr/templates/middleware_native_ingress.yaml"])
+			raw, err := os.ReadFile("../../../framework/app-service/networkpolicy/policies/middleware-native.yaml")
+			if err != nil {
+				t.Fatal(err)
+			}
+			assertTAPRBackendIngress(t, string(raw))
 			if !strings.Contains(deploy, "replicas: "+phase.replicas) ||
 				strings.Contains(deploy, "traffic.olares.io/mtls-mode: Required") != (phase.value != "") {
 				t.Fatal("wrong deployment mode")
@@ -70,7 +103,11 @@ func TestTAPRChartStagesLinkerdPoliciesBeforeStartingTheOperator(t *testing.T) {
 					t.Fatalf("TAPR chart lacks %q", check)
 				}
 			}
-			if !strings.Contains(policy, "- port: 4143") || strings.Contains(policy, "- port: 9080") {
+			raw, err = os.ReadFile("../../../framework/app-service/networkpolicy/policies/tapr-http.yaml")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(policy, "kind: NetworkPolicy") || !strings.Contains(string(raw), "- port: 4143") || strings.Contains(string(raw), "- port: 9080") {
 				t.Fatal("TAPR NetworkPolicy must admit only the inbound proxy port")
 			}
 		})

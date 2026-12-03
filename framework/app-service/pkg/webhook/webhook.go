@@ -339,7 +339,7 @@ func (wh *Webhook) ConfigurePodHTTPMesh(ctx context.Context, pod *corev1.Pod, na
 		}
 		pod.Annotations["config.linkerd.io/proxy-enable-native-sidecar"] = "true"
 	}
-	return mesh.ConfigurePodHTTPMeshWithInbound(pod, namespace, uniauth.EffectiveHTTPMeshWave(),
+	return mesh.ConfigurePodHTTPMeshWithInbound(pod, namespace, uniauth.HTTPMeshWave,
 		os.Getenv("OLARES_LINKERD_OPAQUE_PORTS"), eligible, injectMeshIn, inbound)
 }
 

@@ -2,6 +2,8 @@ package security
 
 import "strings"
 
+const SharedEntranceNetworkPolicyName = "shared-entrance-np"
+
 // NamespaceIngressPolicyName maps the pre-upgrade identities used in stored
 // cutover evidence to the policies emitted by the namespace ingress writer.
 func NamespaceIngressPolicyName(name string) string {

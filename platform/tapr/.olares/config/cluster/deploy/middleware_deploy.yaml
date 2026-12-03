@@ -1,10 +1,7 @@
 
 {{ $dbdata_pv_rootpath := printf "%s%s" .Values.rootPath "/userdata/dbdata" }}
 {{ $dbbackup_rootpath := printf "%s%s" .Values.rootPath "/rootfs/middleware-backup" }}
-{{- $mesh := default "" .Values.taprHTTPMesh }}
-{{- if not (has $mesh (list "" "prepare" "enabled")) }}
-{{- fail "taprHTTPMesh must be prepare or enabled" }}
-{{- end }}
+{{- $phase := default "" (default dict (lookup "v1" "ConfigMap" "os-platform" "olares-platform-policy").data).phase }}
 
 ---
 apiVersion: v1
@@ -19,7 +16,7 @@ spec:
     protocol: TCP
   selector:
     app: tapr-middleware
-    {{- if $mesh }}
+    {{- if $phase }}
     traffic.olares.io/tapr-http-mesh: required
     {{- end }}
   type: ClusterIP
@@ -33,7 +30,7 @@ metadata:
   labels:
     applications.app.bytetrade.io/author: bytetrade.io
 spec:
-  replicas: {{ ternary 0 1 (eq $mesh "prepare") }}
+  replicas: {{ ternary 0 1 (eq $phase "prepare") }}
   selector:
     matchLabels:
       app: tapr-middleware
@@ -42,7 +39,7 @@ spec:
     metadata:
       labels:
         app: tapr-middleware
-        {{- if $mesh }}
+        {{- if $phase }}
         traffic.olares.io/tapr-http-mesh: required
         traffic.olares.io/platform-mesh: "true"
       annotations:

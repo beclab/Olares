@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 
+	catalog "github.com/beclab/Olares/framework/app-service/networkpolicy"
 	"github.com/beclab/Olares/framework/app-service/pkg/security"
 	corev1 "k8s.io/api/core/v1"
 	netv1 "k8s.io/api/networking/v1"
@@ -20,52 +21,46 @@ type trafficGroupCutover struct {
 	ReplacementPolicies map[string]legacyHTTPPolicyRevision  `json:"replacementPolicies"`
 }
 
-type TrafficGroupRetirement struct {
-	Retired      sets.Set[string]
-	Replacements security.NetworkPolicies
-}
-
 // RetireTrafficGroupLegacyPolicies stops the namespace writer for the named
 // policies after testing traffic with the replacement set alone. The platform
 // records both sides in the same ConfigMap used for first egress isolation.
-func RetireTrafficGroupLegacyPolicies(ctx context.Context, c client.Client, r client.Reader, ns *corev1.Namespace, legacy security.NetworkPolicies, appServiceScoped bool) (TrafficGroupRetirement, error) {
-	var retirement TrafficGroupRetirement
+func RetireTrafficGroupLegacyPolicies(ctx context.Context, c client.Client, r client.Reader, ns *corev1.Namespace, appServiceScoped bool) (sets.Set[string], error) {
 	var record corev1.ConfigMap
 	if err := r.Get(ctx, EgressReadinessConfig, &record); err != nil {
-		return retirement, client.IgnoreNotFound(err)
+		return nil, client.IgnoreNotFound(err)
 	}
 	raw := record.Data[ns.Name]
 	if raw == "" {
-		return retirement, nil
+		return nil, nil
 	}
 	var plan egressReadiness
 	if err := json.Unmarshal([]byte(raw), &plan); err != nil {
-		return retirement, fmt.Errorf("decode traffic-group cutover evidence: %w", err)
+		return nil, fmt.Errorf("decode traffic-group cutover evidence: %w", err)
 	}
 	cutover := plan.TrafficGroupCutover
 	if cutover == nil {
-		return retirement, nil
+		return nil, nil
 	}
 	if ns.UID == "" || ns.UID != plan.NamespaceUID || len(cutover.LegacyPolicies) == 0 {
-		return retirement, fmt.Errorf("traffic-group cutover must identify the namespace and its legacy policies")
+		return nil, fmt.Errorf("traffic-group cutover must identify the namespace and its legacy policies")
 	}
 
 	retired := sets.New[string]()
-	for _, policy := range legacy {
-		name := security.NamespaceIngressPolicyName(policy.Name)
-		_, oldRecord := cutover.LegacyPolicies[policy.Name]
+	for _, legacyName := range catalog.LegacyNamespaceGrants() {
+		name := security.NamespaceIngressPolicyName(legacyName)
+		_, oldRecord := cutover.LegacyPolicies[legacyName]
 		_, currentRecord := cutover.LegacyPolicies[name]
-		if (oldRecord || currentRecord) && !security.NetworkPolicyIsolatesEgress(policy) {
+		if oldRecord || currentRecord {
 			retired.Insert(name)
 		}
 	}
 	if retired.Len() != len(cutover.LegacyPolicies) {
-		return retirement, fmt.Errorf("traffic-group cutover includes policies outside the current namespace ingress writer")
+		return nil, fmt.Errorf("traffic-group cutover includes policies outside the current namespace ingress writer")
 	}
 
 	var policies netv1.NetworkPolicyList
 	if err := r.List(ctx, &policies, client.InNamespace(ns.Name)); err != nil {
-		return retirement, err
+		return nil, err
 	}
 	var remove []netv1.NetworkPolicy
 	replacements := make(map[string]*netv1.NetworkPolicy, len(policies.Items))
@@ -81,41 +76,39 @@ func RetireTrafficGroupLegacyPolicies(ctx context.Context, c client.Client, r cl
 			policy.Labels[security.RouteControlManagedByLabel] != "" ||
 			len(policy.OwnerReferences) != 0 || policy.Annotations["meta.helm.sh/release-name"] != "" ||
 			policy.Annotations["helm.sh/hook"] != "" {
-			return retirement, fmt.Errorf("legacy NetworkPolicy %s has changed or belongs to another writer", policy.Name)
+			return nil, fmt.Errorf("legacy NetworkPolicy %s has changed or belongs to another writer", policy.Name)
 		}
 		remove = append(remove, *policy)
 	}
 	for _, policy := range security.BuildTrafficGroupIsolationBundle(ns.Name) {
 		if _, ok := cutover.ReplacementPolicies[policy.Name]; !ok {
-			return retirement, fmt.Errorf("traffic-group cutover lacks replacement NetworkPolicy %s", policy.Name)
+			return nil, fmt.Errorf("traffic-group cutover lacks replacement NetworkPolicy %s", policy.Name)
 		}
 		if appServiceScoped {
 			ExcludeAppServiceHTTPPods(&policy)
 		}
 		live := replacements[policy.Name]
 		if !security.IsTrafficGroupManagedNP(live) || !apiequality.Semantic.DeepEqual(live.Spec, policy.Spec) {
-			return retirement, fmt.Errorf("replacement NetworkPolicy %s does not match the managed traffic-group bundle", policy.Name)
+			return nil, fmt.Errorf("replacement NetworkPolicy %s does not match the managed traffic-group bundle", policy.Name)
 		}
 	}
 	for name, revision := range cutover.ReplacementPolicies {
 		policy := replacements[name]
 		if policy == nil || !matchesPolicyRevision(policy, revision) {
-			return retirement, fmt.Errorf("replacement NetworkPolicy %s is missing or has changed", name)
+			return nil, fmt.Errorf("replacement NetworkPolicy %s is missing or has changed", name)
 		}
-		retirement.Replacements = append(retirement.Replacements, policy)
 	}
 	if len(remove) > 0 {
 		if err := validateEgressReadiness(ctx, r, ns, plan, false); err != nil {
-			return retirement, err
+			return nil, err
 		}
 	}
 	for _, policy := range remove {
 		if err := c.Delete(ctx, &policy, client.Preconditions{UID: &policy.UID, ResourceVersion: &policy.ResourceVersion}); client.IgnoreNotFound(err) != nil {
-			return retirement, fmt.Errorf("retire legacy NetworkPolicy %s: %w", policy.Name, err)
+			return nil, fmt.Errorf("retire legacy NetworkPolicy %s: %w", policy.Name, err)
 		}
 	}
-	retirement.Retired = retired
-	return retirement, nil
+	return retired, nil
 }
 
 func matchesPolicyRevision(policy *netv1.NetworkPolicy, revision legacyHTTPPolicyRevision) bool {

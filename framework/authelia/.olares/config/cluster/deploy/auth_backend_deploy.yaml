@@ -1,9 +1,17 @@
-{{- $authBackendHTTP := default dict .Values.authBackendHTTPMesh -}}
-{{- $appServiceAPI := default dict .Values.appServiceAPI -}}
+{{- $enrollment := lookup "v1" "ConfigMap" .Release.Namespace "olares-auth-backend-enrollment" -}}
+{{- $strictAuth := false -}}
+{{- with $enrollment -}}
+{{- if not (and .immutable (eq (index (default dict .metadata.labels) "app.kubernetes.io/managed-by") "olares-network-policy")) -}}
+{{- fail "unexpected Auth enrollment owner or mutable migration record" -}}
+{{- end -}}
+{{- $strictAuth = true -}}
+{{- end -}}
+{{- $phase := default "" (default dict (lookup "v1" "ConfigMap" "os-framework" "olares-framework-policy").data).phase -}}
 {{- /* The bundled LLDAP authorizes the existing os-framework identity during cold start. */ -}}
 {{- $caller := "os-internal" -}}
 {{- with lookup "apps/v1" "Deployment" .Release.Namespace "authelia-backend" -}}
 {{- $caller = .spec.template.spec.serviceAccountName -}}
+{{- $strictAuth = or $strictAuth (eq (index (default dict .spec.template.metadata.labels) "traffic.olares.io/auth-backend-http") "strict") -}}
 {{- if not (has $caller (list "authelia-backend" "os-internal")) -}}
 {{- fail "unexpected ServiceAccount for the existing Authelia backend" -}}
 {{- end -}}
@@ -249,17 +257,17 @@ spec:
       labels:
         app: authelia-backend
         traffic.olares.io/platform-mesh: "true"
-        {{- if $authBackendHTTP.enforce }}
+        {{- if $strictAuth }}
         traffic.olares.io/auth-backend-http: strict
         {{- end }}
       annotations:
-        {{- if $appServiceAPI.strict }}
+        {{- if (has $phase (list "strict-api" "prepared-market" "strict-market")) }}
         # Recreate Pods admitted before the installer had a ready Linkerd injector.
         traffic.olares.io/mesh-ready: "true"
         {{- end }}
         linkerd.io/inject: enabled
         config.linkerd.io/proxy-enable-native-sidecar: "true"
-        config.linkerd.io/default-inbound-policy: {{ ternary "deny" "cluster-authenticated" (default false $authBackendHTTP.enforce) }}
+        config.linkerd.io/default-inbound-policy: {{ ternary "deny" "cluster-authenticated" (default false $strictAuth) }}
         traffic.olares.io/mtls-mode: Required
     spec:
       serviceAccountName: {{ $caller }}

@@ -58,12 +58,6 @@ func LabelNamespaceTrafficGroup(ns *corev1.Namespace) bool {
 	return true
 }
 
-// TrafficGroupNPEnabled reports whether operators opted into applying NP bundles.
-func TrafficGroupNPEnabled(raw string) bool {
-	v := strings.TrimSpace(raw)
-	return v == "1" || strings.EqualFold(v, "true") || strings.EqualFold(v, "yes")
-}
-
 func tcpPort(p int32) netv1.NetworkPolicyPort {
 	proto := corev1.ProtocolTCP
 	port := intstr.FromInt(int(p))
@@ -94,6 +88,10 @@ func IsTrafficGroupManagedNP(np *netv1.NetworkPolicy) bool {
 		np.Labels["app.kubernetes.io/name"] != "traffic-group" {
 		return false
 	}
+	switch np.Name {
+	case "olares-traffic-group-same", "olares-traffic-group-from-gateway", "olares-traffic-group-from-mesh":
+		return true // Recognize historical grants for removal only.
+	}
 	for _, policy := range BuildTrafficGroupIsolationBundle(np.Namespace) {
 		if policy.Name == np.Name {
 			return true
@@ -118,14 +116,6 @@ func IsTrafficGroupManagedNP(np *netv1.NetworkPolicy) bool {
 	return false
 }
 
-func nsPeer(group string) netv1.NetworkPolicyPeer {
-	return netv1.NetworkPolicyPeer{
-		NamespaceSelector: &metav1.LabelSelector{MatchLabels: map[string]string{
-			TrafficGroupLabel: group,
-		}},
-	}
-}
-
 // NPGroupDefaultDeny returns ingress+egress deny-all baseline, retaining DNS and
 // Linkerd control-plane egress so sidecars can start. Callers MUST also apply
 // peer allow policies (same-group / gateway / L4) before relying on this object.
@@ -137,50 +127,6 @@ func NPGroupDefaultDeny(namespace string) netv1.NetworkPolicy {
 			PolicyTypes: []netv1.PolicyType{netv1.PolicyTypeIngress, netv1.PolicyTypeEgress},
 			Ingress:     []netv1.NetworkPolicyIngressRule{},
 			Egress:      append(LinkerdBootstrapEgressRules(), CoreDNSEgressRule(nil)),
-		},
-	}
-}
-
-// NPAllowSameTrafficGroup keeps tenant namespaces scoped to their own system
-// and space namespaces. Cross-tenant access requires a separate policy.
-func NPAllowSameTrafficGroup(namespace, group string) netv1.NetworkPolicy {
-	peer := nsPeer(group)
-	if group == TrafficGroupUserSpace {
-		names := []string{namespace}
-		if tenant, ok := strings.CutPrefix(namespace, "user-system-"); ok && tenant != "" {
-			names = append(names, "user-space-"+tenant)
-		}
-		if tenant, ok := strings.CutPrefix(namespace, "user-space-"); ok && tenant != "" {
-			names = append(names, "user-system-"+tenant)
-		}
-		peer.NamespaceSelector.MatchExpressions = []metav1.LabelSelectorRequirement{{
-			Key:      "kubernetes.io/metadata.name",
-			Operator: metav1.LabelSelectorOpIn,
-			Values:   names,
-		}}
-	}
-	return netv1.NetworkPolicy{
-		ObjectMeta: npMeta("olares-traffic-group-same", namespace),
-		Spec: netv1.NetworkPolicySpec{
-			PodSelector: metav1.LabelSelector{},
-			PolicyTypes: []netv1.PolicyType{netv1.PolicyTypeIngress},
-			Ingress: []netv1.NetworkPolicyIngressRule{{
-				From: []netv1.NetworkPolicyPeer{peer},
-			}},
-		},
-	}
-}
-
-// NPAllowFromGateway permits ingress from the gateway traffic group (ViaAppGateway / N-S).
-func NPAllowFromGateway(namespace string) netv1.NetworkPolicy {
-	return netv1.NetworkPolicy{
-		ObjectMeta: npMeta("olares-traffic-group-from-gateway", namespace),
-		Spec: netv1.NetworkPolicySpec{
-			PodSelector: metav1.LabelSelector{},
-			PolicyTypes: []netv1.PolicyType{netv1.PolicyTypeIngress},
-			Ingress: []netv1.NetworkPolicyIngressRule{{
-				From: []netv1.NetworkPolicyPeer{nsPeer(TrafficGroupGateway)},
-			}},
 		},
 	}
 }
@@ -200,55 +146,12 @@ func NPAllowFromL4(namespace string) netv1.NetworkPolicy {
 	}
 }
 
-// NPAllowFromMesh permits ingress from the mesh control-plane group (probes / tap as needed).
-func NPAllowFromMesh(namespace string) netv1.NetworkPolicy {
-	return netv1.NetworkPolicy{
-		ObjectMeta: npMeta("olares-traffic-group-from-mesh", namespace),
-		Spec: netv1.NetworkPolicySpec{
-			PodSelector: metav1.LabelSelector{},
-			PolicyTypes: []netv1.PolicyType{netv1.PolicyTypeIngress},
-			Ingress: []netv1.NetworkPolicyIngressRule{{
-				From: []netv1.NetworkPolicyPeer{nsPeer(TrafficGroupMesh)},
-			}},
-		},
-	}
-}
-
-// BuildTrafficGroupIsolationBundle returns the safe NP set for a namespace.
-// Cross-group east-west is denied at L3 except via gateway (and L4→gateway for N-S).
-// Mesh identity authorization remains a separate layer (Server / AuthorizationPolicy).
+// BuildTrafficGroupIsolationBundle retains only the default deny and the
+// gateway's two northbound listeners. Other transport belongs to explicit grants.
 func BuildTrafficGroupIsolationBundle(namespace string) []netv1.NetworkPolicy {
-	group := InferTrafficGroup(namespace)
-	out := []netv1.NetworkPolicy{
-		NPGroupDefaultDeny(namespace),
-		NPAllowSameTrafficGroup(namespace, group),
-		NPAllowFromMesh(namespace),
+	policies := []netv1.NetworkPolicy{NPGroupDefaultDeny(namespace)}
+	if namespace == "os-gateway" {
+		policies = append(policies, NPAllowFromL4(namespace))
 	}
-	switch group {
-	case TrafficGroupGateway:
-		out = append(out, NPAllowFromL4(namespace))
-	case TrafficGroupApp, TrafficGroupUserSpace, TrafficGroupOSFramework, TrafficGroupOSSystem:
-		out = append(out, NPAllowFromGateway(namespace))
-	}
-	if namespace == "os-framework" {
-		for i := range out {
-			if len(out[i].Spec.Ingress) > 0 {
-				out[i].Spec.PodSelector.MatchExpressions = append(out[i].Spec.PodSelector.MatchExpressions, excludeStrictMarket, excludeStrictAuthBackend, excludeAppAdmission)
-			}
-		}
-	}
-	return out
-}
-
-// BundleHasInboundAllow reports whether the bundle includes at least one ingress allow
-// besides the empty default-deny (guards against shipping deny-only policies).
-func BundleHasInboundAllow(policies []netv1.NetworkPolicy) bool {
-	for _, p := range policies {
-		for _, rule := range p.Spec.Ingress {
-			if len(rule.From) > 0 || len(rule.Ports) > 0 {
-				return true
-			}
-		}
-	}
-	return false
+	return policies
 }

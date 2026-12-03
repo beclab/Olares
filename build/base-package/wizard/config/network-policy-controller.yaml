@@ -1,0 +1,168 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: olares-network-policy
+  namespace: kube-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: olares-network-policy
+rules:
+  - apiGroups: [""]
+    resources: [namespaces, services, endpoints, pods]
+    verbs: [get, list, watch]
+  - apiGroups: [""]
+    resources: [configmaps]
+    verbs: [get]
+    resourceNames: [olares-egress-readiness, olares-auth-backend-enrollment, olares-framework-policy, olares-platform-policy]
+  - apiGroups: [apps]
+    resources: [deployments, statefulsets, daemonsets]
+    verbs: [get, list]
+  - apiGroups: [discovery.k8s.io]
+    resources: [endpointslices]
+    verbs: [list]
+  - apiGroups: [iam.kubesphere.io]
+    resources: [users]
+    verbs: [get]
+  - apiGroups: [policy.linkerd.io]
+    resources: [servers, meshtlsauthentications, authorizationpolicies]
+    verbs: [get, list]
+  - apiGroups: [networking.k8s.io]
+    resources: [networkpolicies]
+    verbs: [get, list, watch, create, update, delete]
+  - apiGroups: [gateway.networking.k8s.io]
+    resources: [httproutes]
+    verbs: [list]
+  - apiGroups: [gateway.olares.io]
+    resources: [sharedrouteregistries]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: olares-network-policy
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: olares-network-policy
+subjects:
+  - kind: ServiceAccount
+    name: olares-network-policy
+    namespace: kube-system
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: olares-network-policy
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["networking.k8s.io"]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE", "DELETE"]
+        resources: ["networkpolicies"]
+  variables:
+    - name: reservedPolicyOrLegacyWriter
+      expression: >-
+        request.userInfo.username == 'system:serviceaccount:os-framework:os-internal' ||
+        (request.operation == 'DELETE' ? oldObject.metadata.name : object.metadata.name).startsWith('transport-') ||
+        (request.operation == 'DELETE' ? oldObject.metadata.name : object.metadata.name) == 'olares-namespace-default-deny-ingress'
+    - name: policyName
+      expression: "request.operation == 'DELETE' ? oldObject.metadata.name : object.metadata.name"
+    - name: enrolledIngress
+      expression: >-
+        namespaceObject != null && has(namespaceObject.metadata.labels) &&
+        'traffic.olares.io/http-mesh-convergence' in namespaceObject.metadata.labels &&
+        namespaceObject.metadata.labels['traffic.olares.io/http-mesh-convergence'] == 'required' &&
+        ((object != null && (object.metadata.name == 'olares-http-mesh' ||
+          (has(object.spec.ingress) && object.spec.ingress.size() > 0))) ||
+         (oldObject != null && oldObject.metadata.name == 'olares-http-mesh'))
+  validations:
+    - expression: >-
+        !variables.reservedPolicyOrLegacyWriter ||
+        (request.userInfo.username != 'system:serviceaccount:os-framework:os-internal' &&
+          (request.userInfo.username == 'system:serviceaccount:kube-system:olares-network-policy' ||
+           'system:masters' in request.userInfo.groups ||
+           (request.operation == 'DELETE' && namespaceObject != null && has(namespaceObject.metadata.deletionTimestamp)))) ||
+        (!(request.namespace == 'os-mesh' && variables.policyName in [
+          'olares-platform-linkerd-identity', 'olares-platform-linkerd-discovery', 'olares-bootstrap-linkerd-certificate-api']) &&
+        !(request.namespace == 'os-gateway' && variables.policyName == 'olares-platform-gateway-mesh-callers') &&
+        !variables.policyName.startsWith('transport-') &&
+        !variables.policyName.startsWith('olares-namespace-') &&
+        !(request.namespace == 'os-framework' && (variables.policyName.startsWith('market-backend-tenant-') || variables.policyName == 'olares-platform-gateway-jwks-ingress')) &&
+        !(variables.policyName in [
+          'olares-traffic-group-same', 'olares-traffic-group-from-mesh', 'olares-traffic-group-from-gateway',
+          'app-np', 'shared-np', 'middleware-np', 'shared-entrance-np', 'underlayer-system-np',
+          'others-np', 'os-system-np', 'files-np', 'system-provider-np', 'system-middleware-np',
+          'opentelemetry-collector-np', 'os-network-np', 'os-protected-np', 'user-space-np', 'user-system-np']))
+      message: The network policy controller owns the namespace transport baseline.
+    - expression: >-
+        !variables.enrolledIngress ||
+        'system:masters' in request.userInfo.groups ||
+        request.userInfo.username == 'system:serviceaccount:kube-system:olares-network-policy' ||
+        (request.userInfo.username == 'system:serviceaccount:os-framework:os-internal' &&
+         has(request.userInfo.extra) && 'authentication.kubernetes.io/pod-name' in request.userInfo.extra &&
+         request.userInfo.extra['authentication.kubernetes.io/pod-name'].exists(n, n.startsWith('app-service-')))
+      message: Only authorized platform writers may change enrolled HTTP ingress.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: olares-network-policy
+spec:
+  policyName: olares-network-policy
+  validationActions: [Deny, Audit]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: olares-network-policy
+  namespace: kube-system
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: olares-network-policy
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: olares-network-policy
+      annotations:
+        linkerd.io/inject: disabled
+    spec:
+      serviceAccountName: olares-network-policy
+      priorityClassName: system-cluster-critical
+      tolerations:
+        - key: node-role.kubernetes.io/control-plane
+          operator: Exists
+          effect: NoSchedule
+        - key: node-role.kubernetes.io/master
+          operator: Exists
+          effect: NoSchedule
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: controller
+          image: beclab/app-service:6721da9ae
+          imagePullPolicy: IfNotPresent
+          command: [/network-policy-controller]
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: 8081
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests:
+              cpu: 25m
+              memory: 64Mi

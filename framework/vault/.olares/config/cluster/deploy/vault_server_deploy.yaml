@@ -3,8 +3,8 @@
 
 {{ $vault_rootpath := printf "%s%s" .Values.rootPath "/rootfs/vault" }}
 {{- $namespace := printf "%s" "os-framework" -}}
-{{- $appServiceAPI := default dict .Values.appServiceAPI -}}
-{{- $meshReady := default false $appServiceAPI.strict -}}
+{{- $phase := default "" (default dict (lookup "v1" "ConfigMap" "os-framework" "olares-framework-policy").data).phase -}}
+{{- $meshReady := (has $phase (list "strict-api" "prepared-market" "strict-market")) -}}
 {{- if and .Release.IsUpgrade (not $meshReady) -}}
 {{- with lookup "apps/v1" "Deployment" $namespace "vault-server" -}}
 {{- $meshReady = eq (dig "spec" "template" "metadata" "annotations" "traffic.olares.io/mesh-ready" "" .) "true" -}}

@@ -5,7 +5,6 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/labels"
 )
 
 func TestInferTrafficGroup(t *testing.T) {
@@ -37,85 +36,18 @@ func TestLabelNamespaceTrafficGroupIdempotent(t *testing.T) {
 	}
 }
 
-func TestTrafficGroupNPEnabled(t *testing.T) {
-	if TrafficGroupNPEnabled("") || TrafficGroupNPEnabled("false") {
-		t.Fatal("default off")
-	}
-	if !TrafficGroupNPEnabled("true") || !TrafficGroupNPEnabled("1") {
-		t.Fatal("opt-in")
-	}
-}
-
 func TestBuildTrafficGroupIsolationBundleSafe(t *testing.T) {
 	for _, ns := range []string{"os-gateway", "wordpress-alice", "user-space-bob"} {
 		bundle := BuildTrafficGroupIsolationBundle(ns)
-		if len(bundle) < 3 {
-			t.Fatalf("%s: short bundle %d", ns, len(bundle))
+		if len(bundle) == 0 || bundle[0].Name != "olares-traffic-group-default-deny" || len(bundle[0].Spec.Ingress) != 0 {
+			t.Fatalf("%s: missing default deny", ns)
 		}
-		if !BundleHasInboundAllow(bundle) {
-			t.Fatalf("%s: bundle must include inbound allow (AC-W3)", ns)
-		}
-		var hasDeny, hasSame bool
-		for _, p := range bundle {
-			switch p.Name {
-			case "olares-traffic-group-default-deny":
-				hasDeny = true
-				if len(p.Spec.Ingress) != 0 {
-					t.Fatalf("%s: default-deny must keep empty ingress list", ns)
-				}
-			case "olares-traffic-group-same":
-				hasSame = true
+		if ns == "os-gateway" {
+			if len(bundle) != 2 || bundle[1].Name != "olares-traffic-group-from-l4" || len(bundle[1].Spec.Ingress[0].From) != 1 || len(bundle[1].Spec.Ingress[0].Ports) != 2 {
+				t.Fatal("gateway must allow only its explicit L4 listeners")
 			}
-		}
-		if !hasDeny || !hasSame {
-			t.Fatalf("%s: missing deny/same policies", ns)
-		}
-	}
-	gw := BuildTrafficGroupIsolationBundle("os-gateway")
-	var fromL4 bool
-	for _, p := range gw {
-		if p.Name == "olares-traffic-group-from-l4" {
-			fromL4 = true
-		}
-	}
-	if !fromL4 {
-		t.Fatal("gateway bundle must allow L4 ingress")
-	}
-	app := BuildTrafficGroupIsolationBundle("wordpress-alice")
-	var fromGW bool
-	for _, p := range app {
-		if p.Name == "olares-traffic-group-from-gateway" {
-			fromGW = true
-		}
-	}
-	if !fromGW {
-		t.Fatal("app bundle must allow gateway ingress")
-	}
-}
-
-func TestSameTrafficGroupKeepsTenantNamespacesSeparate(t *testing.T) {
-	for _, target := range []string{"user-space-alice", "user-system-alice"} {
-		policy := NPAllowSameTrafficGroup(target, TrafficGroupUserSpace)
-		selector, err := metav1.LabelSelectorAsSelector(policy.Spec.Ingress[0].From[0].NamespaceSelector)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, tc := range []struct {
-			namespace, group string
-			allowed          bool
-		}{
-			{"user-space-alice", TrafficGroupUserSpace, true},
-			{"user-system-alice", TrafficGroupUserSpace, true},
-			{"user-space-bob", TrafficGroupUserSpace, false},
-			{"user-system-bob", TrafficGroupUserSpace, false},
-			{"user-space-alice", TrafficGroupApp, false},
-		} {
-			if matched := selector.Matches(labels.Set{
-				"kubernetes.io/metadata.name": tc.namespace,
-				TrafficGroupLabel:             tc.group,
-			}); matched != tc.allowed {
-				t.Fatalf("%s receiving from %s (%s): matched=%v, want %v", target, tc.namespace, tc.group, matched, tc.allowed)
-			}
+		} else if len(bundle) != 1 {
+			t.Fatalf("%s: unexpected default inbound grant", ns)
 		}
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	catalog "github.com/beclab/Olares/framework/app-service/networkpolicy"
 	"helm.sh/helm/v3/pkg/action"
 	"helm.sh/helm/v3/pkg/chart"
 	"helm.sh/helm/v3/pkg/chartutil"
@@ -18,6 +19,7 @@ import (
 	"helm.sh/helm/v3/pkg/release"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/apimachinery/pkg/util/yaml"
@@ -37,6 +39,13 @@ func ActivateAppServiceAPI(ctx context.Context, config *rest.Config) error {
 	client, err := dynamic.NewForConfig(config)
 	if err != nil {
 		return err
+	}
+	current, err := cfg.Releases.Last(frameworkRelease)
+	if err != nil {
+		return err
+	}
+	if releaseHasTemplate(current, "appservice_api_guard.yaml") {
+		return finishControllerAPI(ctx, config, cfg, current, client)
 	}
 	return finishAppServiceAPI(ctx, cfg, client, func() error { return waitForStrictAppService(ctx, client) })
 }
@@ -171,6 +180,7 @@ func waitForFrameworkPolicy(ctx context.Context, client dynamic.Interface, manif
 		groups["NetworkPolicy"] = schema.GroupVersionResource{Group: "networking.k8s.io", Version: "v1", Resource: "networkpolicies"}
 		groups["Server"] = schema.GroupVersionResource{Group: "policy.linkerd.io", Version: "v1beta3", Resource: "servers"}
 	}
+	var transportSources []unstructured.Unstructured
 	expected := map[string]map[string]*unstructured.Unstructured{}
 	for kind := range groups {
 		expected[kind] = map[string]*unstructured.Unstructured{}
@@ -188,6 +198,7 @@ func waitForFrameworkPolicy(ctx context.Context, client dynamic.Interface, manif
 		if _, ok := groups[kind]; !ok || obj.GetNamespace() != frameworkRelease {
 			continue
 		}
+		transportSources = append(transportSources, obj)
 		expected[kind][obj.GetName()] = &obj
 		if kind == "HTTPRoute" {
 			parents, _, _ := unstructured.NestedSlice(obj.Object, "spec", "parentRefs")
@@ -197,6 +208,12 @@ func waitForFrameworkPolicy(ctx context.Context, client dynamic.Interface, manif
 					routes[obj.GetName()] = name
 				}
 			}
+		}
+	}
+	derived := includeTransport && len(expected["NetworkPolicy"]) == 0
+	if derived {
+		for _, p := range catalog.MeshPolicies(frameworkRelease, transportSources) {
+			expected["NetworkPolicy"][catalog.Prefix+p.Name] = nil
 		}
 	}
 	if routes[routeName] != serverName {
@@ -214,19 +231,49 @@ func waitForFrameworkPolicy(ctx context.Context, client dynamic.Interface, manif
 	}
 	pending := ""
 	err := wait.PollUntilContextTimeout(ctx, time.Second, 90*time.Second, true, func(ctx context.Context) (bool, error) {
+		live := make(map[string][]unstructured.Unstructured, len(groups))
+		var sources []unstructured.Unstructured
 		for kind, resource := range groups {
-			if len(expected[kind]) == 0 {
+			if !derived && len(expected[kind]) == 0 {
 				continue
 			}
 			list, err := client.Resource(resource).Namespace(frameworkRelease).List(ctx, metav1.ListOptions{})
 			if err != nil {
 				return false, err
 			}
+			live[kind] = list.Items
+			if derived && kind != "NetworkPolicy" {
+				sources = append(sources, list.Items...)
+			}
+		}
+		// Runtime enrollment can add other tenants after Helm rendered this
+		// release. Verify the entire live policy against the same compiler, then
+		// independently verify each required Helm route and identity below.
+		if derived {
+			for name := range expected["NetworkPolicy"] {
+				expected["NetworkPolicy"][name] = nil
+			}
+			for _, p := range catalog.MeshPolicies(frameworkRelease, sources) {
+				name := catalog.Prefix + p.Name
+				if _, required := expected["NetworkPolicy"][name]; !required {
+					continue
+				}
+				fields, err := runtime.DefaultUnstructuredConverter.ToUnstructured(&p)
+				if err != nil {
+					return false, err
+				}
+				expected["NetworkPolicy"][name] = &unstructured.Unstructured{Object: fields}
+			}
+		}
+		for kind, items := range live {
 			found := map[string]bool{}
-			for i := range list.Items {
-				obj := &list.Items[i]
+			for i := range items {
+				obj := &items[i]
 				name := obj.GetName()
 				if expected[kind][name] == nil || obj.GetDeletionTimestamp() != nil {
+					continue
+				}
+				if kind == "NetworkPolicy" && strings.HasPrefix(name, catalog.Prefix) && obj.GetLabels()[catalog.OwnerLabel] != catalog.Owner {
 					continue
 				}
 				found[name] = reflect.DeepEqual(expected[kind][name].Object["spec"], obj.Object["spec"]) &&

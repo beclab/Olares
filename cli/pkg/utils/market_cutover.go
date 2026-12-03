@@ -64,6 +64,13 @@ func ActivateMarketBackend(ctx context.Context, config *rest.Config) error {
 		},
 		lifecycle: func() error { return waitForMarketLifecycle(ctx, policy) },
 	}
+	rev, err := cfg.Releases.Last(frameworkRelease)
+	if err != nil {
+		return err
+	}
+	if releaseHasTemplate(rev, "appservice_api_guard.yaml") {
+		return finishControllerMarket(ctx, cfg, kube, policy, checks)
+	}
 	return finishMarketBackend(cfg, checks, func(current *release.Release, values map[string]any) error {
 		renderer, err := newMeshOwnershipRenderer(ctx, cfg, frameworkRelease, frameworkRelease)
 		if err != nil {

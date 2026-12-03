@@ -2,7 +2,10 @@ module github.com/beclab/Olares/framework/app-service
 
 go 1.26.0
 
+replace github.com/beclab/Olares/framework/app-service/networkpolicy => ./networkpolicy
+
 require (
+	github.com/beclab/Olares/framework/app-service/networkpolicy v0.0.0
 	dario.cat/mergo v1.0.2
 	github.com/Masterminds/semver/v3 v3.4.0
 	github.com/apecloud/kubeblocks v1.0.0

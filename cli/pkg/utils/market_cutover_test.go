@@ -42,7 +42,7 @@ func TestMarketCutoverWaitsForReadPolicyAndResumesStrictRollout(t *testing.T) {
 		{marketPolicyTemplate, "market"},
 		{"appservice_api_mesh.yaml", "app-service"},
 	} {
-		data, err := os.ReadFile("../../../framework/" + file.packagePath + "/.olares/config/cluster/deploy/" + file.name)
+		data, err := os.ReadFile("testdata/legacy-framework/" + file.name)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -267,7 +267,7 @@ func marketLifecycleFake(objects ...runtime.Object) *dynamicfake.FakeDynamicClie
 
 func marketLifecycleChartObjects(t *testing.T) []*unstructured.Unstructured {
 	t.Helper()
-	data, err := os.ReadFile("../../../framework/app-service/.olares/config/cluster/deploy/appservice_api_mesh.yaml")
+	data, err := os.ReadFile("testdata/legacy-framework/appservice_api_mesh.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}

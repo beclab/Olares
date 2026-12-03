@@ -1,0 +1,264 @@
+package controllers
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"maps"
+	"slices"
+
+	catalog "github.com/beclab/Olares/framework/app-service/networkpolicy"
+	"github.com/beclab/Olares/framework/app-service/networkpolicy/frameworkmesh"
+	"github.com/beclab/Olares/framework/app-service/pkg/security"
+	iam "github.com/beclab/api/iam/v1alpha2"
+	corev1 "k8s.io/api/core/v1"
+	apiequality "k8s.io/apimachinery/pkg/api/equality"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	apimeta "k8s.io/apimachinery/pkg/api/meta"
+	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/client-go/dynamic"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+)
+
+func (r *NetworkPolicyReconciler) reconcileAuthEnrollment(ctx context.Context, reader client.Reader) error {
+	var cm corev1.ConfigMap
+	if err := reader.Get(ctx, client.ObjectKey{Namespace: frameworkmesh.Namespace, Name: frameworkmesh.AuthEnrollmentName}, &cm); err != nil {
+		return client.IgnoreNotFound(err)
+	}
+	if cm.Labels[catalog.OwnerLabel] != catalog.Owner || cm.Immutable == nil || !*cm.Immutable || cm.DeletionTimestamp != nil || len(cm.OwnerReferences) != 0 {
+		return fmt.Errorf("unexpected owner or mutable Auth enrollment")
+	}
+	var scope frameworkmesh.LegacyAuth
+	if err := json.Unmarshal([]byte(cm.Data["enrollment"]), &scope); err != nil {
+		return err
+	}
+	if !scope.Enforce {
+		return fmt.Errorf("strict Auth enrollment requires a deny listener")
+	}
+	wanted, err := scope.Objects()
+	if err != nil {
+		return err
+	}
+	for i := range wanted {
+		if err := reconcilePolicyObject(ctx, r.DynamicClient, "auth-backend", &wanted[i], nil, false, nil); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Keep the live UID throughout adoption. Helm reads the keep annotation from
+// the API server before deleting resources omitted by the next chart revision.
+func reconcilePolicyObject(ctx context.Context, dc dynamic.Interface, scope string, desired, current *unstructured.Unstructured, listed bool, tenantUIDs map[string]string) error {
+	gvr, err := frameworkmesh.Resource(desired.GetKind())
+	if err != nil {
+		return err
+	}
+	api := dc.Resource(gvr).Namespace(desired.GetNamespace())
+	if !listed {
+		current, err = api.Get(ctx, desired.GetName(), meta.GetOptions{})
+		if err != nil && !apierrors.IsNotFound(err) {
+			return err
+		}
+	}
+	labels := map[string]string{catalog.OwnerLabel: catalog.Owner, frameworkmesh.MigratedLabel: scope}
+	if current == nil || apierrors.IsNotFound(err) {
+		desired.SetLabels(labels)
+		desired.SetAnnotations(map[string]string{"helm.sh/resource-policy": "keep"})
+		_, err = api.Create(ctx, desired, meta.CreateOptions{})
+		return err
+	}
+	if err != nil {
+		return err
+	}
+	ann := current.GetAnnotations()
+	owned := current.GetLabels()[catalog.OwnerLabel] == catalog.Owner && current.GetLabels()[frameworkmesh.MigratedLabel] == scope
+	legacy := current.GetLabels()[catalog.OwnerLabel] == "Helm" && ann["meta.helm.sh/release-name"] == desired.GetNamespace() && ann["meta.helm.sh/release-namespace"] == desired.GetNamespace()
+	tenantOwned := scope == frameworkmesh.FrameworkRecord && transferableMarketGrant(current, tenantUIDs)
+	if (!owned && !legacy && !tenantOwned) || current.GetDeletionTimestamp() != nil || len(current.GetOwnerReferences()) != 0 && !tenantOwned {
+		return fmt.Errorf("unexpected owner of %s %s/%s", desired.GetKind(), desired.GetNamespace(), desired.GetName())
+	}
+	if (legacy || tenantOwned) && !frameworkPolicySpecMatches(desired, current) {
+		return fmt.Errorf("policy %s changed during ownership transfer", desired.GetName())
+	}
+	if owned && ann["helm.sh/resource-policy"] == "keep" && frameworkPolicySpecMatches(desired, current) {
+		return nil
+	}
+	updatedLabels := maps.Clone(current.GetLabels())
+	maps.Copy(updatedLabels, labels)
+	if tenantOwned {
+		current.SetOwnerReferences(nil)
+		delete(updatedLabels, marketTenantKey)
+		delete(updatedLabels, security.RouteControlComponentLabel)
+	}
+	current.SetLabels(updatedLabels)
+	if ann == nil {
+		ann = map[string]string{}
+	}
+	ann["helm.sh/resource-policy"] = "keep"
+	delete(ann, "meta.helm.sh/release-name")
+	delete(ann, "meta.helm.sh/release-namespace")
+	current.SetAnnotations(ann)
+	if !frameworkPolicySpecMatches(desired, current) {
+		current.Object["spec"] = desired.Object["spec"]
+	}
+	_, err = api.Update(ctx, current, meta.UpdateOptions{})
+	return err
+}
+
+// Adopt only a known dynamic Market projection for the same IAM account.
+func transferableMarketGrant(o *unstructured.Unstructured, tenantUIDs map[string]string) bool {
+	tenant := o.GetLabels()[marketTenantKey]
+	owner := meta.GetControllerOf(o)
+	if tenant == "" || tenantUIDs[tenant] == "" || o.GetNamespace() != marketNamespace || o.GetLabels()[catalog.OwnerLabel] != security.RouteControlManagedByValue ||
+		o.GetLabels()[security.RouteControlComponentLabel] != security.MarketTenantComponentValue || len(o.GetOwnerReferences()) != 1 ||
+		owner == nil || owner.Kind != "User" || owner.APIVersion != iam.SchemeGroupVersion.String() || owner.Name != tenant || string(owner.UID) != tenantUIDs[tenant] ||
+		o.GetAnnotations()["meta.helm.sh/release-name"] != "" || o.GetAnnotations()["meta.helm.sh/release-namespace"] != "" {
+		return false
+	}
+	return slices.Contains([]string{"HTTPRoute", "AuthorizationPolicy", "MeshTLSAuthentication"}, o.GetKind()) &&
+		slices.Contains([]string{"market-provider-" + tenant, "market-model-directory-" + tenant, "market-app-progress-" + tenant, "market-lifecycle-" + tenant, "market-runtime-" + tenant}, o.GetName())
+}
+
+func frameworkPolicySpecMatches(want, live *unstructured.Unstructured) bool {
+	return apiequality.Semantic.DeepEqual(want.Object["spec"], live.Object["spec"])
+}
+
+// Reconcile named release scopes only after their installer has staged the
+// inventory. On cold boot the namespaced Linkerd APIs can still be absent.
+func (r *NetworkPolicyReconciler) reconcileReleaseMesh(ctx context.Context, reader client.Reader, namespace string) error {
+	record := frameworkmesh.FrameworkRecord
+	if namespace == "os-platform" {
+		record = frameworkmesh.PlatformRecord
+	}
+	var cm corev1.ConfigMap
+	if err := reader.Get(ctx, client.ObjectKey{Namespace: namespace, Name: record}, &cm); err != nil {
+		return client.IgnoreNotFound(err)
+	}
+	if cm.Labels[catalog.OwnerLabel] != catalog.Owner || cm.Annotations["meta.helm.sh/release-name"] != "" || cm.DeletionTimestamp != nil || len(cm.OwnerReferences) != 0 {
+		return fmt.Errorf("unexpected owner of policy inventory %s/%s", namespace, record)
+	}
+	var objects []unstructured.Unstructured
+	var tenantUIDs map[string]string
+	if namespace == "os-platform" {
+		if phase := cm.Data["phase"]; phase != "prepare" && phase != "enabled" {
+			return fmt.Errorf("invalid TAPR enrollment phase")
+		}
+		objects = frameworkmesh.TAPRObjects()
+	} else {
+		var desired frameworkmesh.Framework
+		if err := json.Unmarshal([]byte(cm.Data["inventory"]), &desired); err != nil {
+			return err
+		}
+		if desired.Phase != cm.Data["phase"] {
+			return fmt.Errorf("inconsistent framework enrollment phase")
+		}
+		var err error
+		objects, err = r.frameworkTenantPolicies(ctx, reader, &cm, desired)
+		tenantUIDs = make(map[string]string, len(desired.Tenants))
+		for _, t := range desired.Tenants {
+			tenantUIDs[t.Name] = t.UserUID
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return reconcileReleaseObjects(ctx, r.DynamicClient, namespace, record, objects, tenantUIDs)
+}
+
+func (r *NetworkPolicyReconciler) frameworkTenantPolicies(ctx context.Context, reader client.Reader, record *corev1.ConfigMap, desired frameworkmesh.Framework) ([]unstructured.Unstructured, error) {
+	if err := desired.Validate(); err != nil {
+		return nil, err
+	}
+	users := make(map[string]frameworkmesh.Principal, len(desired.Tenants))
+	for _, tenant := range desired.Tenants {
+		var user meta.PartialObjectMetadata
+		user.SetGroupVersionKind(iam.SchemeGroupVersion.WithKind("User"))
+		err := reader.Get(ctx, client.ObjectKey{Name: tenant.Name}, &user)
+		if apierrors.IsNotFound(err) || apimeta.IsNoMatchError(err) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if user.DeletionTimestamp != nil {
+			users[tenant.Name] = frameworkmesh.Principal{}
+			continue
+		}
+		users[tenant.Name] = frameworkmesh.Principal{UID: string(user.UID), Role: user.Annotations["bytetrade.io/owner-role"]}
+	}
+	objects, err := desired.LiveObjects(users)
+	if err != nil {
+		return nil, err
+	}
+	if len(desired.Tenants) == 1 {
+		t := &desired.Tenants[0]
+		if u := users[t.Name]; t.UserUID == "" && u.UID != "" && u.Role == "owner" {
+			t.UserUID = u.UID
+			raw, err := json.Marshal(desired)
+			if err != nil {
+				return nil, err
+			}
+			pinned := record.DeepCopy()
+			pinned.Data["inventory"] = string(raw)
+			if _, err = r.KubeClient.CoreV1().ConfigMaps(record.Namespace).Update(ctx, pinned, meta.UpdateOptions{}); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return objects, nil
+}
+
+func reconcileReleaseObjects(ctx context.Context, dc dynamic.Interface, namespace, scope string, desired []unstructured.Unstructured, tenantUIDs map[string]string) error {
+	type key struct{ kind, name string }
+	live := map[key]*unstructured.Unstructured{}
+	for _, kind := range []string{"Server", "HTTPRoute", "MeshTLSAuthentication", "AuthorizationPolicy"} {
+		gvr, err := frameworkmesh.Resource(kind)
+		if err != nil {
+			return err
+		}
+		list, err := dc.Resource(gvr).Namespace(namespace).List(ctx, meta.ListOptions{})
+		if apierrors.IsNotFound(err) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		for i := range list.Items {
+			o := &list.Items[i]
+			live[key{kind, o.GetName()}] = o
+		}
+	}
+	wanted := map[key]bool{}
+	for i := range desired {
+		o := &desired[i]
+		wanted[key{o.GetKind(), o.GetName()}] = true
+	}
+	// Withdraw grants missing from the new inventory before publishing additions.
+	for k, o := range live {
+		if wanted[k] || o.GetLabels()[catalog.OwnerLabel] != catalog.Owner || o.GetLabels()[frameworkmesh.MigratedLabel] != scope {
+			continue
+		}
+		if len(o.GetOwnerReferences()) != 0 || o.GetAnnotations()["meta.helm.sh/release-name"] != "" {
+			return fmt.Errorf("unexpected owner of obsolete %s/%s", k.kind, k.name)
+		}
+		gvr, err := frameworkmesh.Resource(k.kind)
+		if err != nil {
+			return err
+		}
+		uid, rv := o.GetUID(), o.GetResourceVersion()
+		err = dc.Resource(gvr).Namespace(namespace).Delete(ctx, k.name, meta.DeleteOptions{Preconditions: &meta.Preconditions{UID: &uid, ResourceVersion: &rv}})
+		if err != nil && !apierrors.IsNotFound(err) {
+			return err
+		}
+	}
+	for i := range desired {
+		obj := &desired[i]
+		current := live[key{obj.GetKind(), obj.GetName()}]
+		if err := reconcilePolicyObject(ctx, dc, scope, obj, current, true, tenantUIDs); err != nil {
+			return err
+		}
+	}
+	return nil
+}

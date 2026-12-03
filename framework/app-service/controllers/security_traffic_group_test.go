@@ -16,7 +16,6 @@ import (
 	netv1 "k8s.io/api/networking/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
@@ -93,7 +92,7 @@ func TestReconcileNamespaceTrafficGroupLabels(t *testing.T) {
 	}
 }
 
-func TestHTTPMeshRollbackRestoresLegacyIngressAndPreservesEgress(t *testing.T) {
+func TestRestartPreservesMeshAndEgressWithoutRestoringLegacyIngress(t *testing.T) {
 	const namespace = "app-alice"
 	converged := security.HTTPMeshNetworkPolicy(namespace)
 	converged.Annotations = map[string]string{mesh.HTTPMeshNamespaceUIDAnnotation: "namespace-uid"}
@@ -111,12 +110,18 @@ func TestHTTPMeshRollbackRestoresLegacyIngressAndPreservesEgress(t *testing.T) {
 			Ingress:     []netv1.NetworkPolicyIngressRule{{From: []netv1.NetworkPolicyPeer{{IPBlock: &netv1.IPBlock{CIDR: "192.0.2.0/24"}}}}},
 		},
 	}
-	c := fake.NewClientBuilder().WithScheme(scheme.Scheme).WithObjects(&converged, egress).Build()
+	c := fake.NewClientBuilder().WithScheme(scheme.Scheme).WithObjects(&converged, egress, legacy).Build()
 	r := &NetworkPolicyReconciler{Client: c}
-	if err := r.createOrUpdateNetworkPolicy(t.Context(), legacy, nil, &security.NetworkPolicies{legacy}); err != nil {
+	if err := r.reconcileExplicitNamespaceIngress(t.Context(), &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: namespace}}); err != nil {
 		t.Fatal(err)
 	}
-	for _, expected := range []*netv1.NetworkPolicy{legacy, &converged, egress} {
+	if err := r.pruneLegacyIngress(t.Context(), c, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: namespace}}, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Get(t.Context(), client.ObjectKeyFromObject(legacy), &netv1.NetworkPolicy{}); !apierrors.IsNotFound(err) {
+		t.Fatalf("legacy policy survived restart: %v", err)
+	}
+	for _, expected := range []*netv1.NetworkPolicy{&converged, egress} {
 		var current netv1.NetworkPolicy
 		if err := c.Get(t.Context(), client.ObjectKeyFromObject(expected), &current); err != nil || !reflect.DeepEqual(current.Spec, expected.Spec) {
 			t.Fatalf("rollback did not restore or preserve %s: %v", expected.Name, err)
@@ -192,8 +197,7 @@ func TestAutheliaBFLPolicySurvivesSweepAndRevokesDeletedService(t *testing.T) {
 		}
 	}
 	for _, policy := range []netv1.NetworkPolicy{out, aliceIn, bobIn} {
-		legacy := &netv1.NetworkPolicy{ObjectMeta: metav1.ObjectMeta{Name: "legacy", Namespace: policy.Namespace}}
-		if err := r.createOrUpdateNetworkPolicy(ctx, legacy, nil, &security.NetworkPolicies{legacy}); err != nil {
+		if err := r.pruneLegacyIngress(ctx, r.Client, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: policy.Namespace}}, false); err != nil {
 			t.Fatal(err)
 		}
 		var current netv1.NetworkPolicy
@@ -290,16 +294,16 @@ func TestTrafficGroupCleanupPreservesManagedPolicies(t *testing.T) {
 		t.Run(ns, func(t *testing.T) {
 			namespace := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: ns}}
 			baseline := security.NPGroupDefaultDeny(ns)
-			legacy := &netv1.NetworkPolicy{ObjectMeta: metav1.ObjectMeta{Name: "legacy", Namespace: ns}}
+
 			obsolete := baseline.DeepCopy()
-			obsolete.Name = "obsolete"
+			obsolete.Name = "olares-traffic-group-same"
+			obsolete.Spec = netv1.NetworkPolicySpec{PolicyTypes: []netv1.PolicyType{netv1.PolicyTypeIngress}, Ingress: []netv1.NetworkPolicyIngressRule{{}}}
 			r := &NetworkPolicyReconciler{Client: fake.NewClientBuilder().WithScheme(scheme.Scheme).
 				WithObjects(namespace, &baseline, obsolete).Build()}
-			legacyPolicies := security.NetworkPolicies{legacy}
 
 			reconcile := func() {
 				t.Helper()
-				if err := r.createOrUpdateNetworkPolicy(ctx, legacy, nil, &legacyPolicies); err != nil {
+				if err := r.pruneLegacyIngress(ctx, r.Client, namespace, false); err != nil {
 					t.Fatal(err)
 				}
 				if err := r.reconcileTrafficGroupNetworkPolicies(ctx, namespace, false); err != nil {
@@ -532,25 +536,18 @@ func TestTrafficGroupAppliesNoEgressBeforeReadinessAndKeepsExistingIsolation(t *
 func verifyTrafficGroupLegacyRetirement(t *testing.T, ctx context.Context, r *NetworkPolicyReconciler, ns *corev1.Namespace, record *corev1.ConfigMap) {
 	t.Helper()
 	// Reproduce a stored cutover record from a previous installation.
-	for _, p := range security.BuildTrafficGroupIsolationBundle(ns.Name) {
-		if broadTrafficGroupIngress(p.Name) {
-			if err := r.Create(ctx, &p); err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
-	templates := security.NetworkPolicies{}
+	var templates []*netv1.NetworkPolicy
 	for _, role := range []string{"os-system", "files", "system-provider", "system-middleware", "opentelemetry-collector"} {
 		templates = append(templates, &netv1.NetworkPolicy{ObjectMeta: metav1.ObjectMeta{Namespace: ns.Name, Name: "olares-namespace-" + role + "-ingress"}, Spec: netv1.NetworkPolicySpec{PolicyTypes: []netv1.PolicyType{netv1.PolicyTypeIngress}}})
 	}
 	reconcile := func() error {
-		retirement, err := mesh.RetireTrafficGroupLegacyPolicies(ctx, r.Client, r.Client, ns, templates, false)
+		retired, err := mesh.RetireTrafficGroupLegacyPolicies(ctx, r.Client, r.Client, ns, false)
 		if err != nil {
 			return errors.Join(errTrafficGroupCutover, err)
 		}
 		for _, np := range templates {
-			if !retirement.Retired.Has(np.Name) {
-				if err := r.createOrUpdateNetworkPolicy(ctx, np, nil, nil); err != nil {
+			if !retired.Has(np.Name) {
+				if err := r.Create(ctx, np.DeepCopy()); err != nil && !apierrors.IsAlreadyExists(err) {
 					return err
 				}
 			}
@@ -705,12 +702,12 @@ func TestAppServiceScopePreservesIsolationAndDedicatedPolicy(t *testing.T) {
 	replacement := security.HTTPMeshNetworkPolicy(ns.Name)
 	replacement.Name = mesh.AppServiceHTTPPolicyName
 	replacement.Annotations = map[string]string{mesh.HTTPMeshNamespaceUIDAnnotation: string(ns.UID)}
-	c := fake.NewClientBuilder().WithScheme(scheme.Scheme).WithObjects(ns, &replacement).Build()
+	c := fake.NewClientBuilder().WithScheme(scheme.Scheme).WithObjects(append(testKubernetesAPI(), ns, &replacement)...).Build()
 	r := &NetworkPolicyReconciler{Client: c}
 	ctx := context.WithValue(t.Context(), loggerKey, logr.Discard())
 	key := client.ObjectKey{Namespace: ns.Name, Name: namespaceDenyIngress}
-	for _, scope := range []bool{false, true, true, false} {
-		if err := r.reconcileNetworkPolicy(ctx, ns, scope); err != nil {
+	for range 4 {
+		if err := r.reconcileExplicitNamespaceIngress(ctx, ns); err != nil {
 			t.Fatal(err)
 		}
 		var legacy netv1.NetworkPolicy

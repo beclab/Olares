@@ -3,6 +3,7 @@ FROM golang:1.26.0 as builder
 
 WORKDIR /workspace
 # Copy the Go Modules manifests
+COPY networkpolicy/ github.com/beclab/Olares/framework/app-service/networkpolicy/
 COPY go.mod github.com/beclab/Olares/framework/app-service/go.mod
 COPY go.sum github.com/beclab/Olares/framework/app-service/go.sum
 
@@ -27,13 +28,16 @@ COPY pkg/ github.com/beclab/Olares/framework/app-service/pkg/
 
 # Build
 RUN cd github.com/beclab/Olares/framework/app-service && \
-    CGO_ENABLED=0 go build -ldflags="-s -w" -a -o app-service cmd/app-service/main.go
+    CGO_ENABLED=0 go build -ldflags="-s -w" -a -o app-service cmd/app-service/main.go && \
+    CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o network-policy-controller ./cmd/network-policy-controller
 
 # Use distroless as minimal base image to package the manager binary
 # Refer to https://github.com/GoogleContainerTools/distroless for more details
 FROM beclab/distroless-static:debug
 WORKDIR /
 COPY --from=builder /workspace/github.com/beclab/Olares/framework/app-service/app-service .
+
+COPY --from=builder /workspace/github.com/beclab/Olares/framework/app-service/network-policy-controller .
 
 ENTRYPOINT ["/app-service"]
 USER 65532:65532

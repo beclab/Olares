@@ -144,6 +144,11 @@ func (u upgraderBase) UpgradeSystemComponents() []task.Interface {
 	// so put this at last to make the whole pipeline
 	// reentrant
 	tasks := []task.Interface{
+		&task.LocalTask{
+			Name:   "EnsureNetworkPolicyController",
+			Action: new(ensureNetworkPolicyController),
+			Retry:  10, Delay: 15 * time.Second,
+		},
 		terminus.GenericDevicePluginTask(),
 		&task.LocalTask{
 			Name:   "UpgradeGPUPlugin",
@@ -413,6 +418,18 @@ func (u *upgradeUserComponents) Execute(runtime connector.Runtime) error {
 	return nil
 }
 
+type ensureNetworkPolicyController struct{ common.KubeAction }
+
+func (*ensureNetworkPolicyController) Execute(runtime connector.Runtime) error {
+	config, err := ctrl.GetConfig()
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	return utils.EnsureNetworkController(ctx, config, runtime.GetInstallerDir())
+}
+
 type upgradeSettings struct {
 	common.KubeAction
 }
@@ -445,12 +462,6 @@ func (u *upgradeSystemComponents) Execute(runtime connector.Runtime) error {
 		return fmt.Errorf("failed to get rest config: %s", configErr)
 	}
 
-	bootstrapCtx, cancelBootstrap := context.WithTimeout(context.Background(), 3*time.Minute)
-	defer cancelBootstrap()
-	if err := utils.InstallNetworkBootstrap(bootstrapCtx, config, runtime.GetInstallerDir()); err != nil {
-		return err
-	}
-
 	actionConfig, settings, err := utils.InitConfig(config, common.NamespaceOsPlatform)
 	if err != nil {
 		return err
@@ -458,6 +469,18 @@ func (u *upgradeSystemComponents) Execute(runtime connector.Runtime) error {
 	ctx, cancelPlatform := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancelPlatform()
 	platformChartPath := path.Join(runtime.GetInstallerDir(), "wizard", "config", "os-platform")
+	platformCfg, platformSettings := actionConfig, settings
+	controllerPlatform, err := utils.ControllerPlatformChart(platformChartPath)
+	if err != nil {
+		return err
+	}
+	platformEnrolled := false
+	if controllerPlatform {
+		platformEnrolled, err = utils.PreparePlatformController(ctx, config, platformCfg, false)
+		if err != nil {
+			return err
+		}
+	}
 	if err := utils.UpgradeCharts(ctx, actionConfig, settings, common.ChartNameOSPlatform, platformChartPath, "", common.NamespaceOsPlatform, nil, true); err != nil {
 		return err
 	}
@@ -469,6 +492,9 @@ func (u *upgradeSystemComponents) Execute(runtime connector.Runtime) error {
 	ctx, cancelFramework := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancelFramework()
 	frameworkChartPath := path.Join(runtime.GetInstallerDir(), "wizard", "config", "os-framework")
+	if err := utils.MigrateAuthBackend(ctx, config, actionConfig, frameworkChartPath); err != nil {
+		return err
+	}
 	staged, err := utils.AppServiceAPIPolicyChartExists(frameworkChartPath)
 	if err != nil {
 		return err
@@ -482,10 +508,10 @@ func (u *upgradeSystemComponents) Execute(runtime connector.Runtime) error {
 	}
 	tenants := make([]utils.AppServiceAPITenant, 0, len(users))
 	for _, user := range users {
-		tenants = append(tenants, utils.AppServiceAPITenant{Name: user.Name, Role: user.Annotations["bytetrade.io/owner-role"]})
+		tenants = append(tenants, utils.AppServiceAPITenant{Name: user.Name, UID: string(user.UID), Role: user.Annotations["bytetrade.io/owner-role"]})
 	}
 	values := map[string]any{}
-	if err := utils.PrepareAppServiceAPIValues(actionConfig, common.ChartNameOSFramework, values, tenants); err != nil {
+	if err := utils.PrepareFrameworkPolicies(ctx, config, actionConfig, frameworkChartPath, values, tenants); err != nil {
 		return err
 	}
 	if err := utils.UpgradeCharts(ctx, actionConfig, settings, common.ChartNameOSFramework, frameworkChartPath, "", common.NamespaceOsFramework, values, true); err != nil {
@@ -498,6 +524,19 @@ func (u *upgradeSystemComponents) Execute(runtime connector.Runtime) error {
 	}
 	if err := linkerd.Execute(runtime); err != nil {
 		return fmt.Errorf("wait for Linkerd before activating App Service API: %w", err)
+	}
+	if platformEnrolled {
+		stageCtx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+		defer cancel()
+		if _, err := utils.PreparePlatformController(stageCtx, config, platformCfg, true); err != nil {
+			return err
+		}
+		if err := utils.UpgradeCharts(stageCtx, platformCfg, platformSettings, common.ChartNameOSPlatform, platformChartPath, "", common.NamespaceOsPlatform, nil, true); err != nil {
+			return err
+		}
+		if err := utils.WaitForTAPRMesh(stageCtx, config); err != nil {
+			return err
+		}
 	}
 	if err := utils.WaitForPreparedAppServiceAPI(context.Background(), config, tenants); err != nil {
 		return err

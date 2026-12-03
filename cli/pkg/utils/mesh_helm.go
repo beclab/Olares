@@ -11,6 +11,8 @@ import (
 	"reflect"
 	"strings"
 
+	catalog "github.com/beclab/Olares/framework/app-service/networkpolicy"
+	fm "github.com/beclab/Olares/framework/app-service/networkpolicy/frameworkmesh"
 	"helm.sh/helm/v3/pkg/action"
 	"helm.sh/helm/v3/pkg/postrender"
 	"helm.sh/helm/v3/pkg/storage/driver"
@@ -133,6 +135,13 @@ func (r *meshOwnershipRenderer) checkRemovedOwnership(rendered map[meshResourceK
 		}
 		if err != nil {
 			return fmt.Errorf("inspect previous mesh resource %s %s/%s: %w", key.kind, key.namespace, key.name, err)
+		}
+		// The installer waits for the replacement's spec and live keep annotation
+		// before submitting a revision that omits controller-owned Linkerd resources.
+		if _, err := fm.Resource(key.kind); err == nil && key.namespace == frameworkRelease && r.release == frameworkRelease &&
+			current.GetLabels()[catalog.OwnerLabel] == catalog.Owner && current.GetLabels()[fm.MigratedLabel] == fm.FrameworkRecord &&
+			current.GetDeletionTimestamp() == nil && len(current.GetOwnerReferences()) == 0 && current.GetAnnotations()["helm.sh/resource-policy"] == "keep" {
+			continue
 		}
 		if !r.owns(current) {
 			return fmt.Errorf("release ownership changed for %s %s/%s", key.kind, key.namespace, key.name)

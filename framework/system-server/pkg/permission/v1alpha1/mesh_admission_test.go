@@ -26,7 +26,7 @@ func TestNonceMeshAdmissionRequiresEnrolledPod(t *testing.T) {
 	if err := yaml.Unmarshal([]byte(strings.SplitN(string(data), "\n---", 2)[0]), &policy); err != nil {
 		t.Fatal(err)
 	}
-	env, err := cel.NewEnv(cel.Variable("object", cel.DynType), cel.Variable("oldObject", cel.DynType), cel.Variable("request", cel.DynType), cel.Variable("variables", cel.DynType))
+	env, err := cel.NewEnv(cel.Variable("namespaceObject", cel.DynType), cel.Variable("object", cel.DynType), cel.Variable("oldObject", cel.DynType), cel.Variable("request", cel.DynType), cel.Variable("variables", cel.DynType))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,7 +111,7 @@ func TestNonceMeshAdmissionRequiresEnrolledPod(t *testing.T) {
 				spec["containers"].([]any)[0].(map[string]any)["env"] = []any{}
 			}
 			variables := map[string]any{}
-			values := map[string]any{"object": object, "oldObject": oldObject, "request": map[string]any{"namespace": namespace}, "variables": variables}
+			values := map[string]any{"namespaceObject": map[string]any{"metadata": map[string]any{"name": namespace, "labels": map[string]any{}}}, "object": object, "oldObject": oldObject, "request": map[string]any{"namespace": namespace}, "variables": variables}
 			if eval(policy.Spec.MatchConditions[0].Expression, values) != true {
 				t.Fatal("system-server escaped admission selection")
 			}

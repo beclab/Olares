@@ -3,6 +3,7 @@ package security
 import (
 	"crypto/sha256"
 	"fmt"
+	"github.com/beclab/Olares/framework/app-service/networkpolicy/frameworkmesh"
 	"reflect"
 	"strings"
 	"testing"
@@ -10,7 +11,6 @@ import (
 
 func TestActivationProfileKeepsBothAuthHopsScoped(t *testing.T) {
 	const proxy = "../../../system-server/.olares/config/user/helm-charts/systemserver/templates/activation-mesh.yaml"
-	const backend = "../../../authelia/.olares/config/cluster/deploy/auth_backend_http_mesh.yaml"
 
 	tenant, err := renderMeshManifestsInNamespace(t, "user-space-alice", false, map[string]any{
 		"meshSystemServerImage": "beclab/system-server@sha256:" + strings.Repeat("a", 64),
@@ -24,9 +24,7 @@ func TestActivationProfileKeepsBothAuthHopsScoped(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	global, err := renderMeshManifestsInNamespace(t, "os-framework", false, map[string]any{
-		"authBackendHTTPMesh": map[string]any{"enforce": true, "activationTenants": []any{"alice", "bob"}},
-	}, backend)
+	global, err := authControllerDocs(t, frameworkmesh.LegacyAuth{Enforce: true, ActivationTenants: []string{"alice", "bob"}})
 	if err != nil {
 		t.Fatal(err)
 	}

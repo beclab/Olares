@@ -1,18 +1,4 @@
 {{- if eq .Release.Name "wizard" -}}
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
-  name: wizard-browser-ingress
-  namespace: {{ .Release.Namespace }}
-spec:
-  podSelector:
-    matchLabels:
-      app: wizard
-  policyTypes: [Ingress]
-  ingress:
-    - ports:
-        - protocol: TCP
-          port: 80
 ---
 apiVersion: policy.linkerd.io/v1beta3
 kind: Server

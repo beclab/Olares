@@ -197,13 +197,6 @@ func main() {
 		setupLog.Error(err, "Unable to create controller", "controller", "Security")
 		os.Exit(1)
 	}
-	if err = (&controllers.NetworkPolicyReconciler{
-		DynamicClient: dynamic.NewForConfigOrDie(config),
-		KubeClient:    kubeClient,
-	}).SetupWithManager(mgr); err != nil {
-		setupLog.Error(err, "Unable to create controller", "controller", "NetworkPolicy")
-		os.Exit(1)
-	}
 	appEventQueue := appevent.NewAppEventQueue(ictx, nil)
 	appevent.SetAppEventQueue(appEventQueue)
 	go appEventQueue.Run()

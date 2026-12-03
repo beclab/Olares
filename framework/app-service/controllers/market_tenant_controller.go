@@ -11,7 +11,6 @@ import (
 	"github.com/beclab/Olares/framework/app-service/pkg/users/activeusers"
 	iamv1alpha2 "github.com/beclab/api/iam/v1alpha2"
 	appsv1 "k8s.io/api/apps/v1"
-	networkingv1 "k8s.io/api/networking/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -87,20 +86,8 @@ func (r *MarketTenantReconciler) Reconcile(ctx context.Context, req ctrl.Request
 }
 
 func (r *MarketTenantReconciler) reconcileTenant(ctx context.Context, user *iamv1alpha2.User, active bool) error {
-	tenant := user.Name
-	var ingress networkingv1.NetworkPolicy
-	err := r.Reader.Get(ctx, client.ObjectKey{Namespace: marketNamespace, Name: "market-backend-mtls-ingress"}, &ingress)
-	if client.IgnoreNotFound(err) != nil {
-		return err
-	}
-	// A supplemental policy must never be the first policy to isolate Market.
-	// It only extends the framework policy once that policy owns the baseline
-	// Chart reader and existing tenant ingress.
-	extendIngress := active && err == nil && ingress.DeletionTimestamp.IsZero() &&
-		ingress.Spec.PodSelector.MatchLabels[marketMeshLabel] == "required" && ingress.Spec.PodSelector.MatchLabels["app"] == "appstore"
-	for _, desired := range marketTenantResources(tenant) {
-		keep := active && (desired.GetKind() != "NetworkPolicy" || extendIngress)
-		if err := r.reconcileMarketResource(ctx, user, desired, keep); err != nil {
+	for _, desired := range marketTenantResources(user.Name) {
+		if err := r.reconcileMarketResource(ctx, user, desired, active); err != nil {
 			return err
 		}
 	}
@@ -176,18 +163,7 @@ func marketTenantResources(tenant string) []*unstructured.Unstructured {
 		resources = append(resources, marketRoute(tenant, marketServer, grant.name, grant.matches))
 		resources = append(resources, marketRouteAccess(tenant, grant.name, grant.name, grant.identities)...)
 	}
-	selector := func(labels map[string]any) map[string]any { return map[string]any{"matchLabels": labels} }
-	return append(resources, marketResource(tenant, "networking.k8s.io/v1", "NetworkPolicy", "market-backend-tenant-"+tenant, map[string]any{
-		"podSelector": selector(map[string]any{"app": "appstore", marketMeshLabel: "required"}),
-		"policyTypes": []any{"Ingress"},
-		"ingress": []any{map[string]any{
-			"from": []any{map[string]any{
-				"namespaceSelector": selector(map[string]any{"kubernetes.io/metadata.name": namespace}),
-				"podSelector":       selector(map[string]any{"app": "systemserver", "linkerd.io/control-plane-ns": "os-mesh"}),
-			}},
-			"ports": []any{map[string]any{"port": int64(8080), "protocol": "TCP"}, map[string]any{"port": int64(4143), "protocol": "TCP"}},
-		}},
-	}))
+	return resources
 }
 
 const marketLifecycleServer = "app-service-api"

@@ -1,88 +1,137 @@
 package utils
 
 import (
-	"io"
-	"reflect"
+	"os"
 	"strings"
 	"testing"
 
-	"helm.sh/helm/v3/pkg/chart/loader"
-	"helm.sh/helm/v3/pkg/chartutil"
-	"helm.sh/helm/v3/pkg/engine"
-	corev1 "k8s.io/api/core/v1"
+	catalog "github.com/beclab/Olares/framework/app-service/networkpolicy"
+	apps "k8s.io/api/apps/v1"
+	core "k8s.io/api/core/v1"
 	netv1 "k8s.io/api/networking/v1"
-	"k8s.io/apimachinery/pkg/util/yaml"
+	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/client-go/dynamic"
+	dynamicfake "k8s.io/client-go/dynamic/fake"
+	"k8s.io/client-go/kubernetes/fake"
+	"sigs.k8s.io/controller-runtime/pkg/envtest"
 )
 
-func TestNetworkBootstrapAPITargets(t *testing.T) {
-	service := &corev1.Service{Spec: corev1.ServiceSpec{
-		Type:       corev1.ServiceTypeClusterIP,
-		ClusterIP:  "10.43.0.1",
-		ClusterIPs: []string{"10.43.0.1", "fd00::1"},
-		Ports:      []corev1.ServicePort{{Name: "https", Protocol: corev1.ProtocolTCP, Port: 443}},
-	}}
-	endpoints := &corev1.Endpoints{Subsets: []corev1.EndpointSubset{{
-		Addresses:         []corev1.EndpointAddress{{IP: "192.0.2.10"}, {IP: "192.0.2.10"}, {IP: "bad"}},
-		NotReadyAddresses: []corev1.EndpointAddress{{IP: "192.0.2.11"}},
-		Ports:             []corev1.EndpointPort{{Name: "https", Protocol: corev1.ProtocolTCP, Port: 6443}},
-	}}}
-	targets, err := networkBootstrapAPITargets(service, endpoints)
-	want := []map[string]any{
-		{"cidr": "10.43.0.1/32", "port": int32(443)},
-		{"cidr": "192.0.2.10/32", "port": int32(6443), "controlPlane": true},
-		{"cidr": "fd00::1/128", "port": int32(443)},
-	}
-	if err != nil || !reflect.DeepEqual(targets, want) {
-		t.Fatalf("API destinations = %v, %v; want %v", targets, err, want)
-	}
-	endpoints.Subsets[0].Addresses = nil
-	if _, err := networkBootstrapAPITargets(service, endpoints); err == nil {
-		t.Fatal("configured certificate Job egress without a ready control plane")
-	}
-}
-
-func TestAdmissionBootstrapIngressUsesControlPlaneOnly(t *testing.T) {
-	chart, err := loader.Load("../../../build/base-package/wizard/config/network-bootstrap")
-	if err != nil {
-		t.Fatal(err)
-	}
-	render := func(targets []map[string]any) (string, error) {
-		values, err := chartutil.ToRenderValues(chart, map[string]any{"apiTargets": targets}, chartutil.ReleaseOptions{}, nil)
+func TestInstallControllerBeforeCNI(t *testing.T) {
+	const file = "../../../build/base-package/wizard/config/network-policy-controller.yaml"
+	dc := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme())
+	apply := func() error {
+		f, err := os.Open(file)
 		if err != nil {
-			return "", err
-		}
-		manifests, err := engine.Render(chart, values)
-		return manifests[chart.Name()+"/templates/app-admission.yaml"], err
-	}
-	vip := map[string]any{"cidr": "10.43.0.1/32", "port": 443}
-	peer := map[string]any{"cidr": "192.0.2.10/32", "port": 6443, "controlPlane": true}
-	manifest, err := render([]map[string]any{vip, peer, peer})
-	if err != nil {
-		t.Fatal(err)
-	}
-	decoder := yaml.NewYAMLOrJSONDecoder(strings.NewReader(manifest), 4096)
-	for {
-		var policy netv1.NetworkPolicy
-		if err := decoder.Decode(&policy); err != nil {
-			if err == io.EOF {
-				t.Fatal("missing admission ingress policy")
-			}
 			t.Fatal(err)
 		}
-		if policy.Name != "olares-bootstrap-app-admission-api-ingress" {
-			continue
-		}
-		rules := policy.Spec.Ingress
-		if len(rules) != 1 || len(rules[0].From) != 1 || rules[0].From[0].IPBlock == nil ||
-			rules[0].From[0].IPBlock.CIDR != "192.0.2.10/32" || len(rules[0].Ports) != 1 ||
-			rules[0].Ports[0].Port == nil || rules[0].Ports[0].Port.IntValue() != 8433 ||
-			rules[0].Ports[0].Protocol == nil || *rules[0].Ports[0].Protocol != corev1.ProtocolTCP ||
-			policy.Namespace != "os-framework" || policy.Spec.PodSelector.MatchLabels["tier"] != "app-admission" {
-			t.Fatalf("unexpected bootstrap webhook policy: %+v", policy)
-		}
-		break
+		defer f.Close()
+		return applyNetworkController(t.Context(), dc, f)
 	}
-	if _, err := render([]map[string]any{vip}); err == nil || !strings.Contains(err.Error(), "API server sources must be discovered") {
-		t.Fatalf("render accepted an admission ingress without a control-plane source: %v", err)
+	if err := apply(); err != nil {
+		t.Fatal(err)
+	}
+	gvr := schema.GroupVersionResource{Group: "apps", Version: "v1", Resource: "deployments"}
+	client := dc.Resource(gvr).Namespace("kube-system")
+	dep, err := client.Get(t.Context(), controllerName, meta.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sa, _, _ := unstructured.NestedString(dep.Object, "spec", "template", "spec", "serviceAccountName")
+	if sa != controllerName || dep.GetLabels()[catalog.OwnerLabel] != controllerName {
+		t.Fatal("deployment did not use the dedicated identity")
+	}
+
+}
+
+func TestNetworkControllerGateRequiresLiveIsolation(t *testing.T) {
+	ns := &core.Namespace{ObjectMeta: meta.ObjectMeta{Name: "user-space-alice"}}
+	dep := &apps.Deployment{ObjectMeta: meta.ObjectMeta{Name: controllerName, Namespace: "kube-system", Generation: 2}, Status: apps.DeploymentStatus{ObservedGeneration: 1, UpdatedReplicas: 1, ReadyReplicas: 1}}
+	deny := &netv1.NetworkPolicy{ObjectMeta: meta.ObjectMeta{Name: "olares-namespace-default-deny-ingress", Namespace: ns.Name, Labels: map[string]string{catalog.OwnerLabel: catalog.Owner}}, Spec: netv1.NetworkPolicySpec{PolicyTypes: []netv1.PolicyType{netv1.PolicyTypeIngress}}}
+	kube := fake.NewSimpleClientset(ns, dep, deny)
+	check := func(want bool) {
+		t.Helper()
+		pending, err := pendingNetworkController(t.Context(), kube)
+		ready := pending == ""
+		if err != nil || ready != want {
+			t.Fatalf("ready=%t want %t err=%v", ready, want, err)
+		}
+	}
+	check(false)
+	dep.Status.ObservedGeneration = 2
+	if _, err := kube.AppsV1().Deployments(dep.Namespace).UpdateStatus(t.Context(), dep, meta.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	check(false)
+	policies := kube.NetworkingV1().NetworkPolicies(ns.Name)
+	for _, p := range catalog.InternalIngress(ns) {
+		p.Name = catalog.Prefix + p.Name
+		if _, err := policies.Create(t.Context(), &p, meta.CreateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check(true)
+	deny.Spec.Ingress = []netv1.NetworkPolicyIngressRule{{}}
+	if _, err := policies.Update(t.Context(), deny, meta.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	check(false)
+}
+
+func TestBootstrapManifestRetryOnAPIServer(t *testing.T) {
+	assets := os.Getenv("OLARES_NP_ENVTEST_ASSETS")
+	if assets == "" {
+		t.Skip("set OLARES_NP_ENVTEST_ASSETS to Kubernetes 1.33 envtest binaries")
+	}
+	fixture := &envtest.Environment{BinaryAssetsDirectory: assets}
+	cfg, err := fixture.Start()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := fixture.Stop(); err != nil {
+			t.Error(err)
+		}
+	})
+	dc, err := dynamic.NewForConfig(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile("../../../build/base-package/wizard/config/network-policy-controller.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	docs := strings.Split(string(data), "\n---\n")
+	if err := applyNetworkController(ctx, dc, strings.NewReader(strings.Join(docs[:2], "\n---\n"))); err == nil {
+		t.Fatal("accepted incomplete bootstrap")
+	}
+	apply := func() error { return applyNetworkController(ctx, dc, strings.NewReader(string(data))) }
+	if err := apply(); err != nil {
+		t.Fatalf("resume interrupted bootstrap: %v", err)
+	}
+	kube := dc.Resource(schema.GroupVersionResource{Group: "apps", Version: "v1", Resource: "deployments"}).Namespace("kube-system")
+	original, err := kube.Get(ctx, controllerName, meta.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := apply(); err != nil {
+		t.Fatal(err)
+	}
+	live, err := kube.Get(ctx, controllerName, meta.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if original.GetUID() != live.GetUID() || original.GetGeneration() != live.GetGeneration() {
+		t.Fatal("retry restarted a healthy controller")
+	}
+	live.SetLabels(map[string]string{catalog.OwnerLabel: "another-installer"})
+	if _, err := kube.Update(ctx, live, meta.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := apply(); err == nil || !strings.Contains(err.Error(), "unexpected owner of Deployment") {
+		t.Fatalf("foreign controller: %v", err)
 	}
 }

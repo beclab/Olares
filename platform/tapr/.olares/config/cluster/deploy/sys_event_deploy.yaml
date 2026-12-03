@@ -1,3 +1,4 @@
+{{- $phase := default "" (default dict (lookup "v1" "ConfigMap" "os-platform" "olares-platform-policy").data).phase }}
 
 
 ---
@@ -91,7 +92,7 @@ spec:
         linkerd.io/inject: enabled
         config.linkerd.io/default-inbound-policy: deny
         config.linkerd.io/proxy-enable-native-sidecar: "true"
-        {{- if eq (default "" .Values.taprHTTPMesh) "enabled" }}
+        {{- if eq $phase "enabled" }}
         traffic.olares.io/mesh-ready: "true"
         {{- end }}
     spec:

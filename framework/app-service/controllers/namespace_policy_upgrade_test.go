@@ -6,12 +6,15 @@ import (
 	"strings"
 	"testing"
 
+	catalog "github.com/beclab/Olares/framework/app-service/networkpolicy"
 	"github.com/beclab/Olares/framework/app-service/pkg/security"
 	"github.com/go-logr/logr"
 	corev1 "k8s.io/api/core/v1"
 	netv1 "k8s.io/api/networking/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/kubernetes/scheme"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -37,9 +40,9 @@ func TestNamespacePolicyInstallUpgradeAndRestart(t *testing.T) {
 				if strings.HasPrefix(ns, "user-") {
 					namespace.Labels = map[string]string{"bytetrade.io/ns-owner": "alice"}
 				}
-				objects := []client.Object{namespace}
+				objects := append(testKubernetesAPI(), namespace)
 				if ns == security.AppGatewayNamespace {
-					bootstrap := security.NewAppGatewayMeshNPOsGateway()
+					bootstrap := catalog.GatewayCallerIngress()
 					bootstrap.UID = "helm-bootstrap"
 					markHelmBootstrapPolicy(bootstrap)
 					objects = append(objects, bootstrap)
@@ -52,15 +55,17 @@ func TestNamespacePolicyInstallUpgradeAndRestart(t *testing.T) {
 					}
 				}
 				if upgrade {
-					for _, policy := range security.BuildTrafficGroupIsolationBundle(ns) {
-						if broadTrafficGroupIngress(policy.Name) {
-							objects = append(objects, policy.DeepCopy())
-						}
+					for _, name := range []string{"olares-traffic-group-same", "olares-traffic-group-from-mesh", "olares-traffic-group-from-gateway"} {
+						policy := security.NPGroupDefaultDeny(ns)
+						policy.Name = name
+						policy.Spec = netv1.NetworkPolicySpec{PolicyTypes: []netv1.PolicyType{netv1.PolicyTypeIngress}, Ingress: []netv1.NetworkPolicyIngressRule{{}}}
+						objects = append(objects, &policy)
 					}
 				}
 				block := upgrade
 				c := fake.NewClientBuilder().WithScheme(scheme.Scheme).WithObjects(objects...).WithInterceptorFuncs(interceptor.Funcs{Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
 					if _, ok := obj.(*netv1.NetworkPolicy); ok {
+						obj.SetUID(types.UID("np-" + obj.GetName()))
 						if strings.HasSuffix(obj.GetName(), "-np") || strings.HasPrefix(obj.GetName(), "olares-namespace-") && obj.GetName() != namespaceDenyIngress {
 							t.Fatalf("recreated %s", obj.GetName())
 						}
@@ -114,7 +119,15 @@ func TestNamespacePolicyInstallUpgradeAndRestart(t *testing.T) {
 							}
 							continue
 						}
-						if ns == security.AppGatewayNamespace && platformBootstrapPolicyMatches(&np, security.NewAppGatewayMeshNPOsGateway()) {
+						if ns == security.AppGatewayNamespace && platformBootstrapPolicyMatches(&np, catalog.GatewayCallerIngress()) {
+							continue
+						}
+						if np.Labels[catalog.OwnerLabel] == catalog.Owner && strings.HasPrefix(np.Name, catalog.Prefix) {
+							if np.Name == catalog.Prefix+"internal-udp" {
+								if len(np.Spec.Ingress) != 1 || len(np.Spec.Ingress[0].Ports) != 1 || *np.Spec.Ingress[0].Ports[0].Protocol != corev1.ProtocolUDP || len(np.Spec.Ingress[0].From) == 0 {
+									t.Fatal("unexpected datagram transport")
+								}
+							}
 							continue
 						}
 						if !security.IsTrafficGroupManagedNP(&np) || broadTrafficGroupIngress(np.Name) || security.NetworkPolicyIsolatesEgress(&np) {
@@ -132,5 +145,73 @@ func TestNamespacePolicyInstallUpgradeAndRestart(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func testKubernetesAPI() []client.Object {
+	return []client.Object{
+		&corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: "kubernetes", Namespace: "default"}, Spec: corev1.ServiceSpec{Type: corev1.ServiceTypeClusterIP, ClusterIP: "10.43.0.1", Ports: []corev1.ServicePort{{Name: "https", Protocol: corev1.ProtocolTCP, Port: 443}}}},
+		&corev1.Endpoints{ObjectMeta: metav1.ObjectMeta{Name: "kubernetes", Namespace: "default"}, Subsets: []corev1.EndpointSubset{{Addresses: []corev1.EndpointAddress{{IP: "192.0.2.1"}}, Ports: []corev1.EndpointPort{{Name: "https", Protocol: corev1.ProtocolTCP, Port: 6443}}}}},
+	}
+}
+
+func TestControllerKeepsLastAPIGrantWhileEndpointsRecover(t *testing.T) {
+	ctx := t.Context()
+	ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "kube-system"}}
+	sources := testKubernetesAPI()
+	ep := sources[1].(*corev1.Endpoints)
+	saved := ep.DeepCopy()
+	ep.Subsets = nil
+	c := fake.NewClientBuilder().WithScheme(scheme.Scheme).WithObjects(append(sources, ns)...).Build()
+	r := &NetworkPolicyReconciler{Client: c, ReadinessReader: c}
+	check := func(wantErr bool) {
+		t.Helper()
+		err := r.reconcileExplicitNamespaceIngress(ctx, ns)
+		if (err != nil) != wantErr {
+			t.Fatalf("reconcile: %v", err)
+		}
+	}
+	key := client.ObjectKey{Namespace: ns.Name, Name: catalog.Prefix + "controller-api"}
+	check(true)
+	var policy netv1.NetworkPolicy
+	if err := c.Get(ctx, key, &policy); !apierrors.IsNotFound(err) {
+		t.Fatalf("isolated controller before ready API endpoint: %v", err)
+	}
+	setEndpoints := func(subsets []corev1.EndpointSubset) {
+		t.Helper()
+		var e corev1.Endpoints
+		if err := c.Get(ctx, client.ObjectKeyFromObject(saved), &e); err != nil {
+			t.Fatal(err)
+		}
+		e.Subsets = subsets
+		if err := c.Update(ctx, &e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setEndpoints(saved.Subsets)
+	check(false)
+	if err := c.Get(ctx, key, &policy); err != nil {
+		t.Fatal(err)
+	}
+	rv := policy.ResourceVersion
+	setEndpoints(nil)
+	check(true)
+	if err := c.Get(ctx, key, &policy); err != nil || policy.ResourceVersion != rv {
+		t.Fatalf("lost last working policy during discovery outage: %v", err)
+	}
+	saved.Subsets[0].Addresses[0].IP = "192.0.2.2"
+	setEndpoints(saved.Subsets)
+	check(false)
+	if err := c.Get(ctx, key, &policy); err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	for _, rule := range policy.Spec.Egress {
+		for _, peer := range rule.To {
+			seen[peer.IPBlock.CIDR] = true
+		}
+	}
+	if !seen["192.0.2.2/32"] || seen["192.0.2.1/32"] {
+		t.Fatalf("API destinations not rotated: %v", seen)
 	}
 }

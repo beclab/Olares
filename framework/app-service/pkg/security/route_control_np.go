@@ -3,6 +3,7 @@ package security
 import (
 	"strings"
 
+	catalog "github.com/beclab/Olares/framework/app-service/networkpolicy"
 	netv1 "k8s.io/api/networking/v1"
 )
 
@@ -17,8 +18,7 @@ const (
 	RouteControlComponentValue = "route-control"
 	// CallerJWTComponentValue marks NetworkPolicies owned by the caller JWT issuer.
 	CallerJWTComponentValue = "caller-jwt"
-	// AppGatewayMeshComponentValue marks app-gateway-mesh-np (os-mesh / os-gateway).
-	// Must match labels on NewAppGatewayMeshNP* so security-controller sweeps skip them.
+	// AppGatewayMeshComponentValue identifies mesh policies from older installations.
 	AppGatewayMeshComponentValue  = "linkerd-mesh"
 	AccessTransportComponentValue = "access-transport"
 	MarketTenantComponentValue    = "market-tenant"
@@ -58,7 +58,7 @@ func IsAppGatewayMeshManagedNP(np *netv1.NetworkPolicy) bool {
 // IsAppServiceManagedExternalNP reports whether a different controller or Helm
 // owns the policy and the security-controller namespace sweep must preserve it.
 func IsAppServiceManagedExternalNP(np *netv1.NetworkPolicy) bool {
-	return IsRouteControlManagedNP(np) || IsCallerJWTManagedNP(np) || IsAppGatewayMeshManagedNP(np) ||
+	return (np != nil && np.Labels[catalog.OwnerLabel] == catalog.Owner && strings.HasPrefix(np.Name, catalog.Prefix)) || IsRouteControlManagedNP(np) || IsCallerJWTManagedNP(np) || IsAppGatewayMeshManagedNP(np) ||
 		IsTenantSystemServerAppServiceIngressOwned(np) ||
 		(np != nil && np.Namespace == "os-framework" && np.Name == "auth-backend-http-mesh" &&
 			np.Labels[RouteControlManagedByLabel] == "Helm" &&

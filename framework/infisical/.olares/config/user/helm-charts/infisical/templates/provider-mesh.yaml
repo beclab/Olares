@@ -4,30 +4,6 @@
 {{- end -}}
 {{- $system := printf "user-system-%s" $tenant -}}
 {{- $name := printf "infisical-%s" $tenant -}}
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
-  name: {{ $name }}
-  namespace: os-protected
-spec:
-  podSelector:
-    matchLabels:
-      app: infisical
-      linkerd.io/control-plane-ns: os-mesh
-  policyTypes:
-    - Ingress
-  ingress:
-    - from:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: {{ $system }}
-          podSelector:
-            matchLabels:
-              app: systemserver
-              linkerd.io/control-plane-ns: os-mesh
-      ports:
-        - protocol: TCP
-          port: 4143
 ---
 apiVersion: policy.linkerd.io/v1alpha1
 kind: MeshTLSAuthentication

@@ -4,7 +4,6 @@ metadata:
   name: olares-platform-gateway-jwks-egress
   namespace: os-gateway
   labels:
-    app.kubernetes.io/managed-by: app-service
     app.kubernetes.io/component: linkerd-mesh
     app.kubernetes.io/name: app-gateway
 spec:

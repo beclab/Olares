@@ -1,0 +1,24 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: infisical-user-events
+  namespace: os-protected
+spec:
+  podSelector:
+    matchLabels:
+      app: infisical
+      linkerd.io/control-plane-ns: os-mesh
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: os-framework
+          podSelector:
+            matchLabels:
+              app: tapr-sysevent
+              linkerd.io/control-plane-ns: os-mesh
+      ports:
+        - protocol: TCP
+          port: 4143

@@ -84,16 +84,11 @@ func TestMarketTenantEnrollmentReconcilesOwnedPolicies(t *testing.T) {
 		match["path"].(map[string]any)["value"] != "/app-store/api/v2" {
 		t.Fatalf("provider route missing its tenant or API scope: %v", match)
 	}
-	ingress := &networkingv1.NetworkPolicy{
-		ObjectMeta: metav1.ObjectMeta{Name: "market-backend-mtls-ingress", Namespace: marketNamespace},
-		Spec:       networkingv1.NetworkPolicySpec{PodSelector: metav1.LabelSelector{MatchLabels: map[string]string{"app": "appstore", marketMeshLabel: "required"}}},
+	var policies networkingv1.NetworkPolicyList
+	if err := c.List(ctx, &policies); err != nil || len(policies.Items) != 0 {
+		t.Fatalf("Market tenant enrollment wrote a transport grant: %v", err)
 	}
-	if err := c.Create(ctx, ingress); err != nil {
-		t.Fatal(err)
-	}
-	reconcile()
-	find(resources[len(resources)-1], true)
-	find(legacy, true)
+
 	user.Annotations["bytetrade.io/wizard-status"] = "pending"
 	if err := c.Update(ctx, user); err != nil {
 		t.Fatal(err)

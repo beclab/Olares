@@ -63,8 +63,15 @@ test: manifests generate fmt vet envtest ## Run tests.
 # pre-existing environment-dependent test, so they are excluded from CI.
 TEST_UNIT_PKGS ?= ./controllers/... ./pkg/access/... ./pkg/apiserver/... ./pkg/admission/... ./pkg/systemenv/... ./pkg/webhook/... ./pkg/attachments/... ./pkg/appcfg/... ./pkg/appinstaller/... ./pkg/compute/... ./pkg/security/... ./pkg/tapr/... ./pkg/users/userspace/v1/... ./pkg/utils/app/...
 
+.PHONY: test-network-policy
+test-network-policy: envtest
+	cd networkpolicy && go test -race ./...
+	@assets="$$($(ENVTEST) use 1.33.0 -p path)" && test -n "$$assets" && \
+		OLARES_NP_ENVTEST_ASSETS="$$assets" go test -race ./cmd/network-policy-controller && \
+		cd ../../cli && OLARES_NP_ENVTEST_ASSETS="$$assets" go test -race ./pkg/utils -run '^TestBootstrapManifestRetryOnAPIServer$$'
+
 .PHONY: test-unit
-test-unit: envtest handler-contract-check ## Run the curated unit + integration suite with the race detector (skips manifests/generate/fmt/vet regeneration).
+test-unit: envtest handler-contract-check test-network-policy ## Run the curated unit + integration suite with the race detector (skips manifests/generate/fmt/vet regeneration).
 	KUBEBUILDER_ASSETS="$(shell $(ENVTEST) use $(ENVTEST_K8S_VERSION) -p path)" go test -race $(TEST_UNIT_PKGS) ./pkg/applifecycle/... -coverprofile cover.out
 
 ##@ Handler contract enforcement (see pkg/applifecycle/CONTRACT.md)
@@ -103,6 +110,7 @@ lint: handler-contract-check ## Full lint pass. Delegates to golangci-lint when 
 .PHONY: build
 build: generate fmt vet ## Build app-service and app-admission binaries.
 	go build -o bin/app-service ./cmd/app-service
+	go build -o bin/network-policy-controller ./cmd/network-policy-controller
 	go build -o bin/app-admission ./cmd/app-admission
 
 .PHONY: run

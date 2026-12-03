@@ -3,9 +3,10 @@ package controllers
 import (
 	"context"
 	"fmt"
-	"strings"
+	"slices"
 
-	"github.com/beclab/Olares/framework/app-service/pkg/constants"
+	catalog "github.com/beclab/Olares/framework/app-service/networkpolicy"
+	"github.com/beclab/Olares/framework/app-service/pkg/mesh"
 	"github.com/beclab/Olares/framework/app-service/pkg/security"
 	corev1 "k8s.io/api/core/v1"
 	netv1 "k8s.io/api/networking/v1"
@@ -15,14 +16,6 @@ import (
 )
 
 const namespaceDenyIngress = "olares-namespace-default-deny-ingress"
-
-func usesExplicitNamespaceIngress(ns *corev1.Namespace) bool {
-	if security.IsUnderLayerNamespace(ns.Name) || security.IsOSSystemNamespace(ns.Name) || security.IsOSNetworkNamespace(ns.Name) || security.IsOSProtectedNamespace(ns.Name) || security.IsUserSpaceNamespaces(ns.Name) || security.IsUserSystemNamespaces(ns.Name) {
-		return true
-	}
-	shared, exists := ns.Labels[security.NamespaceSharedLabel]
-	return ns.Labels[security.NamespaceMiddlewareLabel] != "true" && ns.Labels[constants.AppSharedLabel] != constants.AppSharedTrue && ns.Labels[security.NamespaceOwnerLabel] == "" && (!exists || shared == "false")
-}
 
 func broadTrafficGroupIngress(name string) bool {
 	switch name {
@@ -37,27 +30,56 @@ func (r *NetworkPolicyReconciler) reconcileExplicitNamespaceIngress(ctx context.
 	if reader == nil {
 		reader = r.Client
 	}
-	var bootstrap []*netv1.NetworkPolicy
-	switch ns.Name {
-	case security.MeshControlPlaneNamespace:
-		bootstrap = security.LinkerdBootstrapIngressPolicies()
-	case security.AppGatewayNamespace:
-		bootstrap = []*netv1.NetworkPolicy{security.NewAppGatewayMeshNPOsGateway()}
+	deny := &netv1.NetworkPolicy{ObjectMeta: metav1.ObjectMeta{Name: namespaceDenyIngress, Namespace: ns.Name, Labels: map[string]string{security.RouteControlManagedByLabel: catalog.Owner}}, Spec: netv1.NetworkPolicySpec{PolicyTypes: []netv1.PolicyType{netv1.PolicyTypeIngress}}}
+	// Protect newly created namespaces even when optional policy sources are
+	// temporarily unavailable. On upgrade, stage grants for existing workloads
+	// before a previously unisolated namespace receives its first baseline.
+	var existing netv1.NetworkPolicy
+	if err := reader.Get(ctx, client.ObjectKeyFromObject(deny), &existing); client.IgnoreNotFound(err) != nil {
+		return err
+	} else if err != nil {
+		var pods corev1.PodList
+		if err := reader.List(ctx, &pods, client.InNamespace(ns.Name), client.Limit(1)); err != nil {
+			return err
+		}
+		if len(pods.Items) == 0 {
+			if err := r.ensureIngressDeny(ctx, reader, deny); err != nil {
+				return err
+			}
+		}
 	}
-	for _, desired := range bootstrap {
-		var live netv1.NetworkPolicy
-		key := client.ObjectKeyFromObject(desired)
-		if err := reader.Get(ctx, key, &live); err != nil {
-			return fmt.Errorf("verify installer-owned NetworkPolicy %s: %w", key, err)
-		}
-		if !platformBootstrapPolicyMatches(&live, desired) {
-			return fmt.Errorf("installer-owned NetworkPolicy %s differs from the bootstrap contract", key)
-		}
+	if err := r.reconcileCatalog(ctx, reader, ns); err != nil {
+		return err
 	}
 	if err := r.reconcilePlatformDependencies(ctx, ns.Name, true, true); err != nil {
 		return err
 	}
-	deny := &netv1.NetworkPolicy{ObjectMeta: metav1.ObjectMeta{Name: namespaceDenyIngress, Namespace: ns.Name, Labels: map[string]string{security.RouteControlManagedByLabel: security.RouteControlManagedByValue}}, Spec: netv1.NetworkPolicySpec{PolicyTypes: []netv1.PolicyType{netv1.PolicyTypeIngress}}}
+	if ns.Name == "os-framework" {
+		// The legacy chart used a separate control-plane webhook ingress.
+		// Its replacement references addresses discovered from Kubernetes.
+		var old, replacement netv1.NetworkPolicy
+		key := client.ObjectKey{Namespace: ns.Name, Name: "olares-bootstrap-app-admission-api-ingress"}
+		if err := reader.Get(ctx, key, &old); client.IgnoreNotFound(err) != nil {
+			return err
+		} else if err == nil && old.UID != "" &&
+			old.Labels[catalog.OwnerLabel] == "Helm" && old.Annotations["meta.helm.sh/release-name"] == "olares-network-bootstrap" &&
+			old.Annotations["meta.helm.sh/release-namespace"] == "os-mesh" && len(old.OwnerReferences) == 0 {
+			key.Name = "olares-platform-webhook-app-admission"
+			if err := reader.Get(ctx, key, &replacement); err != nil {
+				return err
+			}
+			if !security.IsTrafficGroupManagedNP(&replacement) || len(replacement.Spec.Ingress) == 0 || replacement.DeletionTimestamp != nil {
+				return fmt.Errorf("waiting for verified app-admission webhook sources")
+			}
+			if err := r.Delete(ctx, &old, client.Preconditions{UID: &old.UID, ResourceVersion: &old.ResourceVersion}); client.IgnoreNotFound(err) != nil {
+				return err
+			}
+		}
+	}
+	return r.ensureIngressDeny(ctx, reader, deny)
+}
+
+func (r *NetworkPolicyReconciler) ensureIngressDeny(ctx context.Context, reader client.Reader, deny *netv1.NetworkPolicy) error {
 	var current netv1.NetworkPolicy
 	key := client.ObjectKeyFromObject(deny)
 	if err := reader.Get(ctx, key, &current); client.IgnoreNotFound(err) != nil {
@@ -67,10 +89,11 @@ func (r *NetworkPolicyReconciler) reconcileExplicitNamespaceIngress(ctx context.
 			return err
 		}
 	} else {
-		if current.Labels[security.RouteControlManagedByLabel] != security.RouteControlManagedByValue || !current.DeletionTimestamp.IsZero() {
+		if (current.Labels[security.RouteControlManagedByLabel] != security.RouteControlManagedByValue && current.Labels[security.RouteControlManagedByLabel] != catalog.Owner) || len(current.OwnerReferences) != 0 || current.Annotations["meta.helm.sh/release-name"] != "" || !current.DeletionTimestamp.IsZero() {
 			return fmt.Errorf("unexpected owner or terminating namespace ingress policy %s", key)
 		}
-		if !apiequality.Semantic.DeepEqual(current.Spec, deny.Spec) {
+		if !apiequality.Semantic.DeepEqual(current.Spec, deny.Spec) || current.Labels[security.RouteControlManagedByLabel] != catalog.Owner {
+			current.Labels[security.RouteControlManagedByLabel] = catalog.Owner
 			current.Spec = deny.Spec
 			if err := r.Update(ctx, &current); err != nil {
 				return err
@@ -83,16 +106,24 @@ func (r *NetworkPolicyReconciler) reconcileExplicitNamespaceIngress(ctx context.
 	if !current.DeletionTimestamp.IsZero() || !apiequality.Semantic.DeepEqual(current.Spec, deny.Spec) {
 		return fmt.Errorf("namespace ingress baseline %s is not current", key)
 	}
+	return nil
+}
+
+func (r *NetworkPolicyReconciler) pruneLegacyIngress(ctx context.Context, reader client.Reader, ns *corev1.Namespace, scoped bool) error {
+	namespace := ns.Name
 	var live netv1.NetworkPolicyList
-	if err := reader.List(ctx, &live, client.InNamespace(ns.Name)); err != nil {
+	if err := reader.List(ctx, &live, client.InNamespace(namespace)); err != nil {
 		return err
 	}
-	for _, np := range live.Items {
-		legacy := np.Name
-		if role, ok := strings.CutPrefix(np.Name, "olares-namespace-"); ok && strings.HasSuffix(role, "-ingress") {
-			legacy = strings.TrimSuffix(role, "-ingress") + "-np"
+	if slices.ContainsFunc(live.Items, func(p netv1.NetworkPolicy) bool { return catalog.LegacyIngressName(p.Name) }) {
+		// Older installations may have recorded specific legacy and replacement
+		// UIDs during cutover. Honor that proof before deleting either side.
+		if _, err := mesh.RetireTrafficGroupLegacyPolicies(ctx, r.Client, reader, ns, scoped); err != nil {
+			return fmt.Errorf("%w: %w", errTrafficGroupCutover, err)
 		}
-		ownedLegacy := security.NamespaceIngressPolicyName(legacy) != legacy && np.Labels[security.RouteControlManagedByLabel] == "" && len(np.OwnerReferences) == 0 && np.Annotations["helm.sh/hook"] == "" && np.Annotations["meta.helm.sh/release-name"] == ""
+	}
+	for _, np := range live.Items {
+		ownedLegacy := catalog.LegacyIngressName(np.Name) && !broadTrafficGroupIngress(np.Name) && np.Labels[security.RouteControlManagedByLabel] == "" && len(np.OwnerReferences) == 0 && np.Annotations["helm.sh/hook"] == "" && np.Annotations["meta.helm.sh/release-name"] == ""
 		if !ownedLegacy && !(broadTrafficGroupIngress(np.Name) && security.IsTrafficGroupManagedNP(&np)) {
 			continue
 		}

@@ -1,4 +1,3 @@
-# TAPR provisions database roles and messaging accounts over native protocols.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:

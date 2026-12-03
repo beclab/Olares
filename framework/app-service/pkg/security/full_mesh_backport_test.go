@@ -1,13 +1,16 @@
 package security
 
 import (
+	"os"
+	"path/filepath"
 	"reflect"
+	"regexp"
 	"testing"
 )
 
 func TestFullMeshIgnoresLegacyHelmValues(t *testing.T) {
 	values := map[string]any{"appServiceAPI": map[string]any{"tenants": []string{"alice"}}}
-	files := []string{appServiceCharts + "appservice_deploy.yaml", appServiceCharts + "appservice_api_mesh.yaml"}
+	files := []string{appServiceCharts + "appservice_deploy.yaml", appServiceCharts + "appservice_api_guard.yaml"}
 	fresh, err := renderMeshManifests(t, values, files...)
 	if err != nil {
 		t.Fatal(err)
@@ -30,7 +33,7 @@ func TestFullMeshIgnoresLegacyHelmValues(t *testing.T) {
 func TestFullMeshPreservesReleaseDeviceInventoryRead(t *testing.T) {
 	docs, err := renderMeshManifests(t, map[string]any{
 		"appServiceAPI": map[string]any{"tenants": []string{"alice", "bob"}},
-	}, appServiceCharts+"appservice_api_mesh.yaml")
+	}, appServiceCharts+"appservice_api_guard.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,6 +54,28 @@ func TestFullMeshPreservesReleaseDeviceInventoryRead(t *testing.T) {
 		}}
 		if !reflect.DeepEqual(auth["identityRefs"], identities) || auth["identities"] != nil {
 			t.Fatalf("device inventory read grants another tenant: %v", auth)
+		}
+	}
+}
+
+func TestClusterDeployTemplatesLeavePolicyInputsToTheController(t *testing.T) {
+	root := filepath.Join("..", "..", "..", "..")
+	oldInputs := regexp.MustCompile(`\b(appServiceAPI|appServiceAPIMesh|marketBackendMTLS|filesBackendHTTPMesh|vaultRPCPostOnly|taprHTTPMesh|authBackendHTTPMesh|fullHTTPMesh|prepareTenantActivationMesh)\b`)
+	npKind := regexp.MustCompile(`(?m)^\s*kind:\s*NetworkPolicy\s*$`)
+	templates, err := filepath.Glob(filepath.Join(root, "*", "*", ".olares", "config", "cluster", "deploy", "*.yaml"))
+	if err != nil || len(templates) == 0 {
+		t.Fatal("no deploy templates inspected", err)
+	}
+	for _, file := range templates {
+		data, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if npKind.Match(data) {
+			t.Errorf("Helm deployment declares a transport policy: %s", file)
+		}
+		if oldInputs.Match(data) {
+			t.Errorf("retired policy input in %s", file)
 		}
 	}
 }
