@@ -31,7 +31,7 @@ audio.playback
 3. **当前仍存在的蓝牙控制面隔离缺口**。
 
 ## 2. 要解决的问题
-
+蓝牙音频的使用：
 蓝牙音频和 USB 音频有一个关键差异：蓝牙适配器和附近的蓝牙设备可以在连接前被 BlueZ 发现，但可供应用使用的音频端点通常要等到耳机连接并完成 Profile 协商后才会出现。
 
 ```mermaid
@@ -46,25 +46,27 @@ flowchart LR
 
 连接可以由应用、宿主机或其他已授权组件发起，并不要求所有蓝牙耳机都由应用配对。这里关注的是容器内配对场景：耳机可能在应用 Pod 启动后才完成配对和连接，而在连接和 Profile 协商完成前，平台还没有可以选择和注入的音频 source/sink。
 
-如果沿用传统 Kubernetes Device Plugin 的静态模型，平台必须先看到音频设备资源，才能把它写进 Pod。这样就会形成依赖闭环：Pod 需要先运行才能让应用连接耳机，但静态音频资源又要在 Pod 创建前存在。
+如果沿用传统 Kubernetes Device Plugin 的静态模型，平台必须先看到音频设备资源，才能把它写进 Pod。
+在容器内配对场景中，蓝牙耳机可能在应用 Pod 启动后才完成配对和连接。无论连接由应用还是宿主机发起，在耳机连接并完成 A2DP、HFP 或 HSP Profile 协商之前，PipeWire/PulseAudio 都不会产生对应的音频 source/sink。如果平台必须先发现音频端点，才能把音频资源注入 Pod，就会形成“Pod 必须先运行才能连接耳机，而音频端点必须先存在才能创建 Pod”的依赖闭环。
 
 ```mermaid
 flowchart TD
-    A[应用需要使用蓝牙音频] --> B[Pod 先获得 BlueZ 访问和休眠音频代理]
-    B --> C[应用、宿主机或其他授权组件连接耳机]
-    C --> D[完成 A2DP/HFP/HSP Profile 协商]
-    D --> E[宿主音频系统产生 source/sink]
-    E --> F{是否采用静态音频资源注入}
-    F -- 是 --> G[修改 Pod 模板并重启]
-    G --> B
-    F -- 否 --> H[broker 将端点动态接入现有 Pod]
+    A[应用需要使用蓝牙音频] --> B[绑定适配器并授予 audio.capture 或 audio.playback]
+    B --> C[Pod 获得 BlueZ 访问和休眠音频代理]
+    C --> D[应用、宿主机或其他授权组件连接耳机]
+    D --> E[完成 A2DP/HFP/HSP Profile 协商]
+    E --> F[宿主音频系统产生 source/sink]
+    F --> G{是否采用静态音频资源注入}
+    G -- 是 --> H[再次修改 Pod 模板并重启]
+    H --> C
+    G -- 否 --> I[broker 将端点动态接入现有 Pod]
 ```
 
 本设计通过预先提供控制面和休眠数据面来打破这个循环：
 
 - 用户绑定的是提前存在的 `device.bluetooth` 适配器；
 - BlueZ proxy 让应用可以在 Pod 内发起发现、配对和连接；
-- Pod 第一次启动时就注入一个休眠的音频代理和稳定的 Pulse socket；
+- `device.bluetooth` attachment 首次获得 `audio.capture` 或 `audio.playback` 权限时，平台通过一次 workload rollout 注入休眠的音频代理和稳定的 Pulse socket；
 - 宿主机 broker 持续发现后来出现的蓝牙音频端点；
 - 耳机连接后，代理在原 Pod 内动态增加 source/sink；
 - 耳机断开后，代理动态撤销 source/sink；
@@ -160,7 +162,7 @@ flowchart TB
     subgraph POD[应用 Pod]
         BUSINESS[业务容器]
         BLUEZPROXY[BlueZ D-Bus proxy/gateway]
-        AUDIOPROXY[bluetooth-audio-proxy<br/>UID 65532]
+        AUDIOPROXY[bluetooth-audio-proxy<br/>]
         PULSE([Pod-local Pulse socket])
         TOKEN[Projected ServiceAccount Token]
         BUSINESS <--> PULSE
@@ -273,19 +275,21 @@ broker 是节点级能力，生命周期应与节点音频会话一致，而不�
 ```mermaid
 stateDiagram-v2
     [*] --> AdapterGranted: 绑定 device.bluetooth
-    AdapterGranted --> Dormant: Pod 启动并注入休眠 audio proxy
+    AdapterGranted --> ControlReady: Pod 获得 BlueZ 访问
+    ControlReady --> Dormant: 授予 audio.capture/playback 并注入休眠 audio proxy
     Dormant --> Pairing: 应用发起 Pair
     Pairing --> Connected: BlueZ Connect + ServicesResolved
     Connected --> EndpointDiscovered: PipeWire/PulseAudio 创建端点
     EndpointDiscovered --> Authorized: Session + inventory + permission 匹配
     Authorized --> Streaming: 动态创建 Pulse source/sink
-    Streaming --> Dormant: 断开、掉线或撤销 permission
+    Streaming --> Dormant: 断开或掉线
     Dormant --> Pairing: 再次连接
+    Dormant --> ControlReady: 撤销最后一个音频权限并 rollout
 ```
 
-### 6.2 第一次绑定会重启一次
+### 6.2 第一次授予音频权限会重启一次
 
-attachment 从无到有时，app-service 会更新 Deployment/StatefulSet Pod template，以注入 sidecar 和 volume，因此需要一次 rollout：
+`device.bluetooth` attachment 第一次获得 `audio.capture` 或 `audio.playback` 权限时，app-service 会更新 Deployment/StatefulSet Pod template，以注入 audio sidecar、socket、token 和 volume，因此需要一次 rollout。仅绑定蓝牙适配器而未授予这两个权限时，只注入 BlueZ 访问，不注入 `bluetooth-audio-proxy`：
 
 ```mermaid
 sequenceDiagram
@@ -295,7 +299,7 @@ sequenceDiagram
     participant K as Kubernetes
     participant P as 新应用 Pod
 
-    U->>A: PUT attachments + audio permissions
+    U->>A: PUT attachments，授予 audio.capture/playback
     A->>K: 更新 workload revision
     K->>W: admission
     W-->>K: 注入 BlueZ/audio proxy、token、volume
