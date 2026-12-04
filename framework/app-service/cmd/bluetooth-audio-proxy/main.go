@@ -145,9 +145,6 @@ func (p *proxy) startModule(parent context.Context, capability audiobroker.Bluet
 	key := moduleKey(capability)
 	fifo := filepath.Join(p.config.RuntimeDir, "streams", key+".fifo")
 	_ = os.Remove(fifo)
-	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
-		return activeModule{}, err
-	}
 	name := "olares_bt_" + capability.Direction + "." + key
 	moduleName := "module-pipe-source"
 	arguments := []string{"source_name=" + name, "file=" + fifo, "format=s16le", "rate=48000", "channels=1"}
