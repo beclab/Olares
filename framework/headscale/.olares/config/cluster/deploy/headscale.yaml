@@ -37,6 +37,17 @@
 {{- else }}
 {{- $pgPassword = randAlphaNum 32 | b64enc }}
 {{- end }}
+{{- $identityMode := "uuid" }}
+{{- if $existingSecret }}
+{{- $identityMode = "user-id" }}
+{{- $secretData := default dict (index $existingSecret "data") }}
+{{- if hasKey $secretData "identity-mode" }}
+{{- $identityMode = index $secretData "identity-mode" | b64dec }}
+{{- if not (or (eq $identityMode "user-id") (eq $identityMode "uuid")) }}
+{{- fail "headscale-postgres-secret identity-mode must be user-id or uuid" }}
+{{- end }}
+{{- end }}
+{{- end }}
 {{- $natsSecretName := "headscale-user-sync-nats-secret" }}
 {{- $existingNatsSecret := lookup "v1" "Secret" $resourceNamespace $natsSecretName }}
 {{- $natsPassword := "" }}
@@ -57,6 +68,7 @@ metadata:
 type: Opaque
 data:
   pg_password: {{ $pgPassword | quote }}
+  identity-mode: {{ $identityMode | b64enc | quote }}
 
 ---
 apiVersion: v1
@@ -926,7 +938,7 @@ spec:
               mountPath: /etc/nginx/conf.d
               readOnly: true
         - name: headscale-api-wrapper
-          image: beclab/headscale-api-wrapper:v0.2.10
+          image: beclab/headscale-api-wrapper:v0.2.11
           imagePullPolicy: IfNotPresent
           command: [/bin/sh, -ec]
           args:
@@ -959,6 +971,11 @@ spec:
               value: http://lldap-service.os-platform:17171
             - name: HEADSCALE_USER_SYNC_INTERVAL
               value: 30s
+            - name: HEADSCALE_IDENTITY_MODE
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secretName }}
+                  key: identity-mode
             - name: NATS_URL
               value: nats://nats.os-platform:4222
             - name: NATS_USERNAME
