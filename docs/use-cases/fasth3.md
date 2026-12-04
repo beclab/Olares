@@ -299,4 +299,7 @@ You can still generate videos using your own prompts without AI optimization.
 
 ## Learn more
 
+- [Generate and edit images with Qwen Image 2.1](qwen-image-2.1.md): Prepare images to animate or use as visual references.
 - [Generate videos with MiniMax H3](minimax-h3.md): Create videos from text, frames, and references with a choice of two speed settings.
+- [MiniMax H3 time and VRAM calculator](https://www.olares.com/benchmarks/tools/minimax-h3-estimator): Select a FastH3 model variant to estimate video generation time and GPU memory requirements on Olares One.
+- [Local AI benchmarks](https://www.olares.com/benchmarks/): Compare measured performance and explore output samples across models and hardware.
