@@ -171,6 +171,54 @@ The **Image** page groups results by generation task. **Library** keeps your upl
 - In **Library**, browse your images and select one to preview or reuse.
 - To download one image, click the download button on its thumbnail or open the image and click **Download**. To download all results from one task, click **Download** on its task card on the **Image** page.
 
+## Organize and share your work
+
+Use projects to keep related generated images and reference images together. You can invite users on the same Olares instance to view or edit project assets, then archive the project when the work is complete. In this example, move the brick-red lamp image you generated earlier into a project for product images.
+
+### Create a project
+
+1. Open the space selector at the top of the sidebar and click **New project**.
+2. Enter a project name, such as `Desk lamp product images`.
+3. Under **Who can open it**, keep **Invited people** selected to restrict access to invited members.
+4. Click **Create**. H3 Image switches to the new project. Images you generate in that project are saved there.
+
+### Move an existing image into a project
+
+1. Switch to **My space**, open **Library**, and find the brick-red lamp image you generated earlier.
+2. On the image card, click **More** > **Share to project…**.
+3. Select `Desk lamp product images`.
+4. Switch to the project and open **Library** to confirm the image is there. After the move, the image no longer appears in the **Library** in **My space**.
+
+### Share a project
+
+Collaborators must have an active account on the same Olares instance. If a collaborator does not appear under **Settings** > **Users** in Olares, ask an administrator to add the collaborator’s existing Olares ID, then have the collaborator activate their account.
+
+1. Switch to the project you want to share and click **Share** in the sidebar.
+2. Keep **Invited people** selected.
+3. Enter the part of the collaborator’s Olares ID before `@`, then select a role:
+
+   | Role | Permissions |
+   | --- | --- |
+   | **View** | View and download project assets. |
+   | **Edit** | View, download, and add project assets. Move or delete only the assets they added. |
+   | **Manage** | View, download, and add project assets. Move or delete assets added by any member and manage project settings and access. |
+
+4. Click **Invite**. Confirm that the collaborator appears in the member list with the correct role.
+5. Ask the collaborator to open **H3 Image** with their own account, select the project from the space selector, and open **Library** to view the images. If the project does not appear, ask them to refresh the page.
+
+The project creator and collaborators with the **Manage** role can change a member’s role in **Share** or click **Remove** next to the member’s name to revoke access.
+
+### Rename or archive a project
+
+The project creator and collaborators with the **Manage** role can rename, archive, or restore a project.
+
+1. Switch to the project, open the space selector, and select **Project settings**.
+2. Choose an action:
+
+   - **Rename**: Update **Name**, then click **Save**.
+   - **Archive**: Click **Archive**. The project becomes read-only, but you can still view and download its images.
+   - **Restore**: Expand **Archived** in the space selector, open the project, and select **Project settings** > **Unarchive**.
+
 ## Common issues
 
 ### Why is Generate unavailable?
