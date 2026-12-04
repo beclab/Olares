@@ -1,9 +1,10 @@
 FROM golang:1.26.3-trixie AS go-build
 WORKDIR /src
 COPY go.mod go.sum ./
-RUN go mod download
-COPY . .
-RUN CGO_ENABLED=0 go build -trimpath -o /out/bluetooth-audiod ./cmd/bluetooth-audiod
+COPY cmd/bluetooth-audiod ./cmd/bluetooth-audiod
+COPY pkg/bluetoothaudio ./pkg/bluetoothaudio
+COPY pkg/deviceinventory ./pkg/deviceinventory
+RUN CGO_ENABLED=0 go build -mod=readonly -trimpath -o /out/bluetooth-audiod ./cmd/bluetooth-audiod
 
 FROM debian:trixie-slim AS native-build
 RUN apt-get update \
