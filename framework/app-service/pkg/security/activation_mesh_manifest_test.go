@@ -280,7 +280,7 @@ func TestFixedAuthProxyGrants(t *testing.T) {
 				t.Fatalf("unexpected scope for %s %s", rule.method, rule.path)
 			}
 		}
-		checkExactAuthGrant(t, docs, "activation-login", "systemserver-existing-9091", "GET", "/api/verify", "app-gateway-proxy", "os-gateway")
+		checkGatewayVerifyGrant(t, docs)
 	}
 }
 
@@ -394,7 +394,13 @@ func TestStrictAutheliaBackendHTTPGrants(t *testing.T) {
 	}
 }
 
-func checkExactAuthGrant(t *testing.T, docs map[string]map[string]any, name, server, method, path, account, namespace string) {
+func checkGatewayVerifyGrant(t *testing.T, docs map[string]map[string]any) {
+	t.Helper()
+	checkExactAuthGrant(t, docs, "activation-login", "systemserver-existing-9091", "GET", "/api/verify",
+		"app-gateway-proxy", "os-gateway", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")
+}
+
+func checkExactAuthGrant(t *testing.T, docs map[string]map[string]any, name, server, method, path, account, namespace string, otherMethods ...string) {
 	t.Helper()
 	for _, kind := range []string{"HTTPRoute", "MeshTLSAuthentication", "AuthorizationPolicy"} {
 		if docs[kind+"/"+name] == nil {
@@ -402,9 +408,11 @@ func checkExactAuthGrant(t *testing.T, docs map[string]map[string]any, name, ser
 		}
 	}
 	route := docs["HTTPRoute/"+name]["spec"].(map[string]any)
-	wantMatch := []any{map[string]any{"matches": []any{map[string]any{
-		"method": method, "path": map[string]any{"type": "Exact", "value": path},
-	}}}}
+	var matches []any
+	for _, m := range append([]string{method}, otherMethods...) {
+		matches = append(matches, map[string]any{"method": m, "path": map[string]any{"type": "Exact", "value": path}})
+	}
+	wantMatch := []any{map[string]any{"matches": matches}}
 	wantParent := []any{map[string]any{"group": "policy.linkerd.io", "kind": "Server", "name": server}}
 	if !reflect.DeepEqual(route["rules"], wantMatch) || !reflect.DeepEqual(route["parentRefs"], wantParent) {
 		t.Fatalf("broader or unattached HTTP route: %v", route)

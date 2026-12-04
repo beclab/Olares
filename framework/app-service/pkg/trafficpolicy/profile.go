@@ -10,6 +10,7 @@ import (
 	"text/template"
 
 	"github.com/Masterminds/sprig/v3"
+	"github.com/beclab/Olares/framework/app-service/networkpolicy/frameworkmesh"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/util/yaml"
 )
@@ -17,7 +18,8 @@ import (
 //go:embed policies/*.tmpl policies/*.yaml
 var sources embed.FS
 
-var policies = template.Must(template.New("policies").Funcs(sprig.HermeticTxtFuncMap()).ParseFS(sources, "policies/*.tmpl"))
+var policies = template.Must(template.New("policies").Funcs(sprig.HermeticTxtFuncMap()).
+	Funcs(template.FuncMap{"gatewayVerifyMethods": frameworkmesh.GatewayVerifyMethods}).ParseFS(sources, "policies/*.tmpl"))
 
 type Inputs struct {
 	Namespace, Tenant, AutheliaAccount string

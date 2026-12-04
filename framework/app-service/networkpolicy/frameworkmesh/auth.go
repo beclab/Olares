@@ -14,6 +14,11 @@ import (
 const Namespace = "os-framework"
 const AuthServer = "auth-backend-http"
 
+// GatewayVerifyMethods returns the supported business methods for Envoy's /api/verify check.
+func GatewayVerifyMethods() []string {
+	return []string{"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"}
+}
+
 type AuthGrant struct {
 	Method  string   `json:"method"`
 	Path    string   `json:"path"`

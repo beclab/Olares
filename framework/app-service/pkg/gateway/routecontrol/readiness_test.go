@@ -610,13 +610,16 @@ func TestStrictAuthProxyRequiresAcceptedRouteAndTenantIdentity(t *testing.T) {
 			check(false, srv, route, authorization, authn)
 			route.Object["spec"] = map[string]any{
 				"parentRefs": []any{map[string]any{"group": "policy.linkerd.io", "kind": "Server", "name": server}},
-				"rules":      []any{map[string]any{"matches": []any{canonicalAuthVerifyMatch()}}},
+				"rules":      []any{map[string]any{"matches": canonicalAuthVerifyMatches("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")}},
 			}
 			check(false, srv, route, authorization, authn)
 			authn.Object["spec"] = map[string]any{"identityRefs": []any{
 				map[string]any{"kind": "ServiceAccount", "namespace": "os-gateway", "name": entryGatewayServiceAccount},
 			}}
 			check(true, srv, route, authorization, authn)
+			getOnly := route.DeepCopy()
+			getOnly.Object["spec"].(map[string]any)["rules"] = []any{map[string]any{"matches": canonicalAuthVerifyMatches("GET")}}
+			check(false, srv, getOnly, authorization, authn)
 			broadServer := srv.DeepCopy()
 			broadServer.Object["spec"].(map[string]any)["accessPolicy"] = "cluster-authenticated"
 			check(false, broadServer, route, authorization, authn)
@@ -649,7 +652,7 @@ func TestStrictAuthBackendRequiresAnAcceptedGrantForTenantProxy(t *testing.T) {
 	parent := map[string]any{"group": "policy.linkerd.io", "kind": "Server", "name": serverName}
 	route := resource("gateway.networking.k8s.io/v1", "HTTPRoute", map[string]any{
 		"parentRefs": []any{parent},
-		"rules":      []any{map[string]any{"matches": []any{canonicalAuthVerifyMatch()}}},
+		"rules":      []any{map[string]any{"matches": canonicalAuthVerifyMatches("GET")}},
 	})
 	route.Object["status"] = map[string]any{"parents": []any{map[string]any{
 		"controllerName": "linkerd.io/policy-controller", "parentRef": parent,

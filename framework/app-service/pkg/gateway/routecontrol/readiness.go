@@ -21,6 +21,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	catalog "github.com/beclab/Olares/framework/app-service/networkpolicy"
+	"github.com/beclab/Olares/framework/app-service/networkpolicy/frameworkmesh"
 	"github.com/beclab/Olares/framework/app-service/pkg/gateway"
 	srrv1alpha1 "github.com/beclab/Olares/framework/app-service/pkg/gateway/v1alpha1"
 	"github.com/beclab/Olares/framework/app-service/pkg/mesh"
@@ -527,12 +528,11 @@ func serverSelectsPort(server *unstructured.Unstructured, pod *corev1.Pod, targe
 // A strict listener is available only when its own Linkerd route was accepted
 // and the gateway's credential is attached to that route.
 func strictAuthProxyPolicyReady(ctx context.Context, c client.Client, server client.ObjectKey, exact bool) error {
-	const routeName = "activation-login"
-	match := map[string]any{"path": map[string]any{"type": "PathPrefix", "value": "/api"}}
+	matches := []any{map[string]any{"path": map[string]any{"type": "PathPrefix", "value": "/api"}}}
 	if exact {
-		match = canonicalAuthVerifyMatch()
+		matches = canonicalAuthVerifyMatches(frameworkmesh.GatewayVerifyMethods()...)
 	}
-	identities, err := acceptedAuthRouteIdentities(ctx, c, server, "activation-login", match)
+	identities, err := acceptedAuthRouteIdentities(ctx, c, server, "activation-login", matches, exact)
 	if err != nil {
 		return err
 	}
@@ -559,7 +559,7 @@ func strictAuthProxyPolicyReady(ctx context.Context, c client.Client, server cli
 }
 
 func strictAuthBackendPolicyReady(ctx context.Context, c client.Client, server client.ObjectKey, callerNamespace string) error {
-	identities, err := acceptedAuthRouteIdentities(ctx, c, server, "auth-backend-verify", canonicalAuthVerifyMatch())
+	identities, err := acceptedAuthRouteIdentities(ctx, c, server, "auth-backend-verify", canonicalAuthVerifyMatches("GET"), true)
 	if err != nil {
 		return err
 	}
@@ -583,8 +583,12 @@ func strictAuthBackendPolicyReady(ctx context.Context, c client.Client, server c
 	return nil
 }
 
-func canonicalAuthVerifyMatch() map[string]any {
-	return map[string]any{"path": map[string]any{"type": "Exact", "value": AutheliaVerifyPath}, "method": "GET"}
+func canonicalAuthVerifyMatches(methods ...string) []any {
+	var matches []any
+	for _, method := range methods {
+		matches = append(matches, map[string]any{"path": map[string]any{"type": "Exact", "value": AutheliaVerifyPath}, "method": method})
+	}
+	return matches
 }
 
 func matchesAuthSA(ref map[string]any, name, namespace string) bool {
@@ -593,7 +597,7 @@ func matchesAuthSA(ref map[string]any, name, namespace string) bool {
 }
 
 func acceptedAuthRouteIdentities(ctx context.Context, c client.Client, server client.ObjectKey,
-	routeName string, match map[string]any) ([]any, error) {
+	routeName string, matches []any, exact bool) ([]any, error) {
 	get := func(group, version, kind string) (*unstructured.Unstructured, error) {
 		obj := &unstructured.Unstructured{}
 		obj.SetGroupVersionKind(schema.GroupVersionKind{Group: group, Version: version, Kind: kind})
@@ -611,10 +615,10 @@ func acceptedAuthRouteIdentities(ctx context.Context, c client.Client, server cl
 		return nil, err
 	}
 	rules, _, _ := unstructured.NestedSlice(route.Object, "spec", "rules")
-	if !reflect.DeepEqual(rules, []any{map[string]any{"matches": []any{match}}}) {
+	if !reflect.DeepEqual(rules, []any{map[string]any{"matches": matches}}) {
 		return nil, fmt.Errorf("Linkerd Auth route does not cover the expected API on Server %s", server)
 	}
-	if match["method"] != nil {
+	if exact {
 		refs, _, _ := unstructured.NestedSlice(route.Object, "spec", "parentRefs")
 		if len(refs) != 1 {
 			return nil, fmt.Errorf("Linkerd Auth route must attach to exactly one Server")

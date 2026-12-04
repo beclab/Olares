@@ -181,6 +181,18 @@ func verifyReleaseMesh(t *testing.T, ctx context.Context, cfg *rest.Config, c cl
 					return false, err
 				}
 				if entry[2] == "activation-login" {
+					route, err := check("HTTPRoute", system, "activation-login")
+					if err != nil {
+						return false, client.IgnoreNotFound(err)
+					}
+					var matches []any
+					for _, method := range []string{"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"} {
+						matches = append(matches, map[string]any{"method": method, "path": map[string]any{"type": "Exact", "value": "/api/verify"}})
+					}
+					rules, _, _ := unstructured.NestedSlice(route.Object, "spec", "rules")
+					if !reflect.DeepEqual(rules, []any{map[string]any{"matches": matches}}) {
+						return false, fmt.Errorf("incorrect gateway verification route in %s: %v", system, rules)
+					}
 					auth, err := check("MeshTLSAuthentication", system, "activation-login")
 					if apierrors.IsNotFound(err) {
 						return false, nil
