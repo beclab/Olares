@@ -1,10 +1,14 @@
-package utils
+package trafficpolicy
 
 import (
+	"context"
+	"errors"
 	"os"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/beclab/Olares/cli/pkg/utils"
 	catalog "github.com/beclab/Olares/framework/app-service/networkpolicy"
 	apps "k8s.io/api/apps/v1"
 	core "k8s.io/api/core/v1"
@@ -17,22 +21,15 @@ import (
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/client-go/dynamic"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
+	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/fake"
+	"k8s.io/client-go/rest"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
 )
 
 func TestInstallControllerBeforeCNI(t *testing.T) {
-	const file = "olares-traffic-policy-controller.yaml"
 	dc := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme())
-	apply := func() error {
-		f, err := os.Open(file)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer f.Close()
-		return applyNetworkController(t.Context(), dc, f)
-	}
-	if err := apply(); err != nil {
+	if err := applyNetworkController(t.Context(), dc, strings.NewReader(trafficControllerManifest)); err != nil {
 		t.Fatal(err)
 	}
 	gvr := schema.GroupVersionResource{Group: "apps", Version: "v1", Resource: "deployments"}
@@ -45,7 +42,6 @@ func TestInstallControllerBeforeCNI(t *testing.T) {
 	if sa != controllerName || dep.GetLabels()[catalog.OwnerLabel] != controllerName {
 		t.Fatal("deployment did not use the dedicated identity")
 	}
-
 }
 
 func TestNetworkControllerGateRequiresLiveIsolation(t *testing.T) {
@@ -145,16 +141,12 @@ func TestBootstrapManifestRetryOnAPIServer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	data, err := os.ReadFile("olares-traffic-policy-controller.yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
 	ctx := t.Context()
-	docs := strings.Split(string(data), "\n---\n")
+	docs := strings.Split(trafficControllerManifest, "\n---\n")
 	if err := applyNetworkController(ctx, dc, strings.NewReader(strings.Join(docs[:2], "\n---\n"))); err == nil {
 		t.Fatal("accepted incomplete bootstrap")
 	}
-	apply := func() error { return InstallNetworkController(ctx, cfg, t.TempDir()) }
+	apply := func() error { return Install(ctx, cfg) }
 	bindings := dc.Resource(schema.GroupVersionResource{Group: "admissionregistration.k8s.io", Version: "v1", Resource: "validatingadmissionpolicybindings"})
 	old := &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": "admissionregistration.k8s.io/v1", "kind": "ValidatingAdmissionPolicyBinding",
@@ -181,6 +173,13 @@ func TestBootstrapManifestRetryOnAPIServer(t *testing.T) {
 	if err := apply(); err != nil {
 		t.Fatal(err)
 	}
+	t.Run("resume waits for the controller replica", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), 1500*time.Millisecond)
+		defer cancel()
+		if err := Ensure(ctx, cfg); !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "current controller replica") {
+			t.Fatalf("resume before the controller is ready: %v", err)
+		}
+	})
 	live, err := kube.Get(ctx, controllerName, meta.GetOptions{})
 	if err != nil {
 		t.Fatal(err)
@@ -265,4 +264,33 @@ func TestNetworkControllerGateChecksCurrentMiddlewarePermissions(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("")
+}
+
+func testFirstWizardInstallerOnAPIServer(t *testing.T, cfg *rest.Config) {
+	t.Helper()
+	ctx := t.Context()
+	kube, err := kubernetes.NewForConfig(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ns := range []string{"user-space-first", "user-space-member"} {
+		if _, err := kube.CoreV1().Namespaces().Create(ctx, &core.Namespace{ObjectMeta: meta.ObjectMeta{Name: ns}}, meta.CreateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := utils.EnrollFirstWizard(ctx, cfg, "user-space-first"); err != nil {
+		t.Fatal(err)
+	}
+	if err := utils.EnrollFirstWizard(ctx, cfg, "user-space-member"); err == nil {
+		t.Fatal("tenant acquired an existing installer enrollment")
+	}
+	if err := utils.WaitForFirstWizard(ctx, cfg, "user-space-member"); err == nil {
+		t.Fatal("readiness accepted another namespace")
+	}
+	// Expire between one-second polls while the Wizard Service is still absent.
+	deadline, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
+	defer cancel()
+	if err := utils.WaitForFirstWizard(deadline, cfg, "user-space-first"); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("readiness before Helm creates the Service: %v", err)
+	}
 }

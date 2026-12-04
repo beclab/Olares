@@ -7,6 +7,7 @@ import (
 	"path"
 	"time"
 
+	"github.com/beclab/Olares/cli/pkg/bootstrap/trafficpolicy"
 	"github.com/beclab/Olares/cli/pkg/common"
 	"github.com/beclab/Olares/cli/pkg/core/connector"
 	"github.com/beclab/Olares/cli/pkg/core/logger"
@@ -420,14 +421,14 @@ func (u *upgradeUserComponents) Execute(runtime connector.Runtime) error {
 
 type ensureNetworkPolicyController struct{ common.KubeAction }
 
-func (*ensureNetworkPolicyController) Execute(runtime connector.Runtime) error {
+func (*ensureNetworkPolicyController) Execute(_ connector.Runtime) error {
 	config, err := ctrl.GetConfig()
 	if err != nil {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	return utils.EnsureNetworkController(ctx, config, runtime.GetInstallerDir())
+	return trafficpolicy.Ensure(ctx, config)
 }
 
 type upgradeSettings struct {

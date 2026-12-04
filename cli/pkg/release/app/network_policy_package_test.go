@@ -35,7 +35,7 @@ func TestPackageRetiresLegacyNetworkPoliciesOnReuse(t *testing.T) {
 		}
 		// The CLI embeds the active bootstrap. Both installation phases must
 		// select the same app-service image in a clean or reused bundle.
-		manifest, err := os.ReadFile(filepath.Join(root, "cli/pkg/utils/olares-traffic-policy-controller.yaml"))
+		manifest, err := os.ReadFile(filepath.Join(root, "cli/pkg/bootstrap/trafficpolicy/olares-traffic-policy-controller.yaml"))
 		if err != nil {
 			t.Fatal(err)
 		}

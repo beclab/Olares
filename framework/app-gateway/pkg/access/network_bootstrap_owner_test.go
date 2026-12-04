@@ -10,7 +10,7 @@ import (
 )
 
 func TestNetworkBootstrapAdmissionProtectsInstallerOwnership(t *testing.T) {
-	file, err := os.Open("../../../../cli/pkg/utils/olares-traffic-policy-controller.yaml")
+	file, err := os.Open("../../../../cli/pkg/bootstrap/trafficpolicy/olares-traffic-policy-controller.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}

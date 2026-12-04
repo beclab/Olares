@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/beclab/Olares/cli/pkg/bootstrap/trafficpolicy"
 	"github.com/beclab/Olares/cli/pkg/common"
 	cc "github.com/beclab/Olares/cli/pkg/core/common"
 	"github.com/beclab/Olares/cli/pkg/core/connector"
@@ -66,7 +67,7 @@ func (t *InstallOsSystem) Execute(runtime connector.Runtime) error {
 	var ctx, cancel = context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 
-	if err := utils.EnsureNetworkController(ctx, config, runtime.GetInstallerDir()); err != nil {
+	if err := trafficpolicy.Ensure(ctx, config); err != nil {
 		return err
 	}
 

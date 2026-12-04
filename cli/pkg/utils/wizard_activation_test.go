@@ -1,10 +1,7 @@
 package utils
 
 import (
-	"context"
-	"errors"
 	"testing"
-	"time"
 
 	catalog "github.com/beclab/Olares/framework/app-service/networkpolicy"
 	fm "github.com/beclab/Olares/framework/app-service/networkpolicy/frameworkmesh"
@@ -14,9 +11,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
-	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/fake"
-	"k8s.io/client-go/rest"
 )
 
 func TestFirstWizardEnrollmentAndReadiness(t *testing.T) {
@@ -109,32 +104,4 @@ func TestFirstWizardEnrollmentAndReadiness(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(false)
-}
-
-func testFirstWizardInstallerOnAPIServer(t *testing.T, cfg *rest.Config) {
-	t.Helper()
-	ctx := t.Context()
-	kube, err := kubernetes.NewForConfig(cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, ns := range []string{"user-space-first", "user-space-member"} {
-		if _, err := kube.CoreV1().Namespaces().Create(ctx, &core.Namespace{ObjectMeta: meta.ObjectMeta{Name: ns}}, meta.CreateOptions{}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := EnrollFirstWizard(ctx, cfg, "user-space-first"); err != nil {
-		t.Fatal(err)
-	}
-	if err := EnrollFirstWizard(ctx, cfg, "user-space-member"); err == nil {
-		t.Fatal("tenant acquired an existing installer enrollment")
-	}
-	if err := WaitForFirstWizard(ctx, cfg, "user-space-member"); err == nil {
-		t.Fatal("readiness accepted another namespace")
-	}
-	deadline, cancel := context.WithTimeout(ctx, time.Second)
-	defer cancel()
-	if err := WaitForFirstWizard(deadline, cfg, "user-space-first"); !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("readiness before Helm creates the Service: %v", err)
-	}
 }

@@ -619,7 +619,7 @@ func TestSystemServerAlwaysStartsWithTheFixedPolicy(t *testing.T) {
 }
 
 func TestNetworkPolicyWriterGuardCoversEveryNamespaceAndOperation(t *testing.T) {
-	const guard = "../../../../cli/pkg/utils/olares-traffic-policy-controller.yaml"
+	const guard = "../../../../cli/pkg/bootstrap/trafficpolicy/olares-traffic-policy-controller.yaml"
 	docs, err := renderMeshManifestsInNamespace(t, "os-framework", false, map[string]any{}, guard)
 	if err != nil {
 		t.Fatal(err)

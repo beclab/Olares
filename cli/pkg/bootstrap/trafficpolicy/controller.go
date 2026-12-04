@@ -1,4 +1,4 @@
-package utils
+package trafficpolicy
 
 import (
 	"context"
@@ -31,7 +31,8 @@ const controllerName = catalog.Owner
 //go:embed olares-traffic-policy-controller.yaml
 var trafficControllerManifest string
 
-func InstallNetworkController(ctx context.Context, config *rest.Config, _ string) error {
+// Install applies the embedded controller manifest after the Kubernetes API is available.
+func Install(ctx context.Context, config *rest.Config) error {
 	dc, err := dynamic.NewForConfig(config)
 	if err != nil {
 		return err
@@ -107,16 +108,16 @@ func applyNetworkController(ctx context.Context, dc dynamic.Interface, manifest 
 	return nil
 }
 
-// EnsureNetworkController recovers interrupted installs that resume directly
-// at the platform phase, as well as clusters upgrading from the Helm writer.
-func EnsureNetworkController(ctx context.Context, config *rest.Config, installerDir string) error {
-	if err := InstallNetworkController(ctx, config, installerDir); err != nil {
+// Ensure installs the controller and waits for its policies on platform setup or upgrade.
+func Ensure(ctx context.Context, config *rest.Config) error {
+	if err := Install(ctx, config); err != nil {
 		return err
 	}
-	return WaitForNetworkController(ctx, config)
+	return WaitForReady(ctx, config)
 }
 
-func WaitForNetworkController(ctx context.Context, config *rest.Config) error {
+// WaitForReady waits for the current controller replica and its namespace ingress policies.
+func WaitForReady(ctx context.Context, config *rest.Config) error {
 	kube, err := kubernetes.NewForConfig(config)
 	if err != nil {
 		return err
