@@ -1022,8 +1022,10 @@ func TestTranslate_HTTPSListeners(t *testing.T) {
 	require.NoError(t, hcm.GetHttpFilters()[0].GetTypedConfig().UnmarshalTo(stripFilter))
 	assert.Equal(t, []string{"x-bfl-user", "x-caller-appid"},
 		headerMutationRemoves(t, stripFilter.GetMutations().GetRequestMutations()))
-	assert.Equal(t, "envoy.filters.http.ext_authz", hcm.GetHttpFilters()[1].GetName(),
-		"ExtAuth must run after client identity strip")
+	assert.Equal(t, "envoy.filters.http.rbac", hcm.GetHttpFilters()[1].GetName(),
+		"RBAC must run before ExtAuth")
+	assert.Equal(t, "envoy.filters.http.ext_authz", hcm.GetHttpFilters()[2].GetName(),
+		"ExtAuth must run after RBAC")
 
 	// 1 route config
 	require.Len(t, snap.Routes, 1)
@@ -1169,7 +1171,8 @@ func TestNorthSouthClientIdentityStripBeforeExtAuth(t *testing.T) {
 
 	require.Equal(t, []string{"x-caller-appid"}, rc.GetRequestHeadersToRemove())
 	require.Equal(t, "envoy.filters.http.header_mutation", hcm.GetHttpFilters()[0].GetName())
-	require.Equal(t, "envoy.filters.http.ext_authz", hcm.GetHttpFilters()[1].GetName())
+	require.Equal(t, "envoy.filters.http.rbac", hcm.GetHttpFilters()[1].GetName())
+	require.Equal(t, "envoy.filters.http.ext_authz", hcm.GetHttpFilters()[2].GetName())
 
 	// Simulate: client forge present → early/filter strip → Authelia allow sets session user.
 	afterStrip := map[string]string{
