@@ -271,6 +271,7 @@ func TestActivationMeshWaitsForAllTenantWorkloads(t *testing.T) {
 		{space, "bfl-api-frontend-apps", "bfl-api", "bfl-api-frontend-apps", []string{space + "/system-frontend", space + "/bfl-wizard", system + "/bytetrade-sys-ops"}},
 		{system, "activation-password", "systemserver-existing-28080", "activation-password", []string{space + "/bytetrade-controller"}},
 		{system, "activation-vault", "systemserver-existing-3000", "activation-vault", []string{space + "/bfl-wizard", space + "/system-frontend"}},
+		{system, "activation-vault-preflight", "systemserver-existing-3000", "activation-vault-preflight", []string{space + "/bfl-wizard"}},
 		{"os-framework", "bfl-list-alice", "app-service-api", "bfl-list-alice", []string{system + "/bytetrade-sys-ops"}},
 		{"os-framework", "vault-public-rpc", "vault-public-rpc", "vault-rpc-alice", []string{system + "/bytetrade-sys-ops"}},
 	} {
@@ -321,6 +322,16 @@ func TestActivationMeshWaitsForAllTenantWorkloads(t *testing.T) {
 	defer cancelReady()
 	if err := NewCreator(withWizard, nil, "alice").waitForActivationMesh(ctx); err != nil {
 		t.Fatalf("completed mesh rollout did not release activation: %v", err)
+	}
+	preflight := activationObject(policy+"/v1alpha1", "AuthorizationPolicy", system, "activation-vault-preflight")
+	if err := withWizard.Delete(ctx, preflight); err != nil {
+		t.Fatal(err)
+	}
+	pending, cancelPending := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancelPending()
+	if err := NewCreator(withWizard, nil, "alice").waitForActivationMesh(pending); !errors.Is(err, ErrTenantActivationPending) ||
+		!strings.Contains(err.Error(), system+"/activation-vault-preflight") {
+		t.Fatalf("Wizard without a Vault preflight grant passed readiness: %v", err)
 	}
 }
 

@@ -68,6 +68,7 @@ func TestTenantActivationMesh(t *testing.T) {
 				{"activation-vault", system, "activation-vault", "systemserver-existing-3000", []any{
 					identity("bfl-wizard", space), identity("system-frontend", space),
 				}},
+				{"activation-vault-preflight", system, "activation-vault-preflight", "systemserver-existing-3000", []any{identity("bfl-wizard", space)}},
 				{"vault-rpc-" + tenant, "os-framework", "vault-public-rpc", "vault-public-rpc", []any{identity("bytetrade-sys-ops", system)}},
 			} {
 				if refs := spec("MeshTLSAuthentication", rule.name, rule.ns)["identityRefs"]; !reflect.DeepEqual(refs, rule.identities) {
@@ -473,22 +474,34 @@ func TestVaultHTTPGrantBoundariesAtBothHops(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for routeName, serverName := range map[string]string{"activation-vault": "systemserver-existing-3000", "vault-public-rpc": "vault-public-rpc"} {
-			route := docs["HTTPRoute/"+routeName]["spec"].(map[string]any)
+		publicMethod := ""
+		if postOnly {
+			publicMethod = "POST"
+		}
+		for _, want := range []struct{ route, server, method string }{
+			{"activation-vault", "systemserver-existing-3000", "POST"},
+			{"activation-vault-preflight", "systemserver-existing-3000", "OPTIONS"},
+			{"vault-public-rpc", "vault-public-rpc", publicMethod},
+		} {
+			doc := docs["HTTPRoute/"+want.route]
+			if doc == nil {
+				t.Fatalf("missing Vault route %s", want.route)
+			}
+			route := doc["spec"].(map[string]any)
 			matches := []any{}
 			for _, path := range []string{"/server", "/server/"} {
 				match := map[string]any{"path": map[string]any{"type": "Exact", "value": path}}
-				if routeName == "activation-vault" || postOnly {
-					match["method"] = "POST"
+				if want.method != "" {
+					match["method"] = want.method
 				}
 				matches = append(matches, match)
 			}
 			if !reflect.DeepEqual(route["rules"], []any{map[string]any{"matches": matches}}) {
-				t.Fatalf("Vault route has an unexpected path or method: %v", route)
+				t.Fatalf("%s has an unexpected path or method: %v", want.route, route)
 			}
-			if docs["Server/"+serverName]["spec"].(map[string]any)["accessPolicy"] != "deny" ||
+			if docs["Server/"+want.server]["spec"].(map[string]any)["accessPolicy"] != "deny" ||
 				!reflect.DeepEqual(route["parentRefs"], []any{map[string]any{
-					"group": "policy.linkerd.io", "kind": "Server", "name": serverName,
+					"group": "policy.linkerd.io", "kind": "Server", "name": want.server,
 				}}) {
 				t.Fatalf("Vault route does not use its default-deny Server: %v", route)
 			}

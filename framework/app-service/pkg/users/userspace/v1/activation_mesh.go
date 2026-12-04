@@ -107,6 +107,7 @@ func (c *Creator) waitForActivationMesh(ctx context.Context) error {
 		{space, "bfl-api-frontend-apps", "bfl-api", "bfl-api-frontend-apps", []string{frontend, wizard, systemServer}},
 		{system, "activation-password", "systemserver-existing-28080", "activation-password", []string{space + "/bytetrade-controller"}},
 		{system, "activation-vault", "systemserver-existing-3000", "activation-vault", []string{wizard, frontend}},
+		{system, "activation-vault-preflight", "systemserver-existing-3000", "activation-vault-preflight", []string{wizard}},
 		{"os-framework", "bfl-list-" + c.user, "app-service-api", "bfl-list-" + c.user, []string{systemServer}},
 		{"os-framework", "vault-public-rpc", "vault-public-rpc", "vault-rpc-" + c.user, []string{systemServer}},
 	}

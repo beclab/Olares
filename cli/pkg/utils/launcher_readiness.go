@@ -36,6 +36,7 @@ func WaitForTenantActivationPolicies(ctx context.Context, config *rest.Config, s
 		{system, "activation-provider", "systemserver-existing-28080", "activation-provider"},
 		{system, "activation-login", "systemserver-existing-9091", "activation-login"},
 		{system, "activation-vault", "systemserver-existing-3000", "activation-vault"},
+		{system, "activation-vault-preflight", "systemserver-existing-3000", "activation-vault-preflight"},
 	})
 }
 

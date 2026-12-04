@@ -170,6 +170,7 @@ func verifyReleaseMesh(t *testing.T, ctx context.Context, cfg *rest.Config, c cl
 				{"AuthorizationPolicy", "user-space-" + tenant, "bfl-api-user-info"}, {"AuthorizationPolicy", "os-framework", "bfl-list-" + tenant},
 				{"MeshTLSAuthentication", "os-protected", "infisical-" + tenant},
 				{"HTTPRoute", system, "activation-provider"},
+				{"HTTPRoute", system, "activation-vault-preflight"}, {"AuthorizationPolicy", system, "activation-vault-preflight"},
 			} {
 				pending = strings.Join(entry[:], "/")
 				o, err := check(entry[0], entry[1], entry[2])

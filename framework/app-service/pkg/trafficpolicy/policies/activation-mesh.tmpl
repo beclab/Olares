@@ -30,12 +30,14 @@ spec:
 {{- $wizard := dict "name" "bfl-wizard" "namespace" $space -}}
 {{- $bfl := dict "name" "bytetrade-controller" "namespace" $space -}}
 {{- $reset := printf "/api/reset/%s/password" $tenant -}}
+{{- $vaultPaths := list "/server" "/server/" -}}
 {{- $market := printf "%s/market" $space -}}
 {{- $marketPath := "/app-store/api/v2/market/data" -}}
 {{- $rules := list
     (dict "name" "activation-password" "port" 28080 "path" $reset "type" "Exact" "method" "POST" "accounts" (list $bfl))
     (dict "name" "activation-password-deny" "port" 28080 "path" "/api/reset" "type" "PathPrefix")
-    (dict "name" "activation-vault" "port" 3000 "paths" (list "/server" "/server/") "type" "Exact" "method" "POST" "accounts" (list $wizard $desktop))
+    (dict "name" "activation-vault" "port" 3000 "paths" $vaultPaths "type" "Exact" "method" "POST" "accounts" (list $wizard $desktop))
+    (dict "name" "activation-vault-preflight" "port" 3000 "paths" $vaultPaths "type" "Exact" "method" "OPTIONS" "accounts" (list $wizard))
     (dict "name" "activation-login" "port" 9091 "path" "/api/verify" "type" "Exact" "method" "GET" "accounts" (list $gateway)) -}}
 {{- if .ProviderCompatibility -}}
 {{- /* Ordinary Provider requests are authorized by system-server's application RBAC. */ -}}
