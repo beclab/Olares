@@ -137,6 +137,11 @@ spec:
           image: beclab/app-service:de65017c5
           imagePullPolicy: IfNotPresent
           command: [/olares-traffic-policy-controller]
+          env:
+            - name: OLARES_SYSTEM_RULE_CATALOG
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.annotations['access.olares.io/system-rule-catalog']
           readinessProbe:
             httpGet:
               path: /readyz

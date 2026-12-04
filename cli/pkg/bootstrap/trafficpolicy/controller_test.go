@@ -3,6 +3,7 @@ package trafficpolicy
 import (
 	"context"
 	"errors"
+	"github.com/beclab/Olares/framework/app-service/networkpolicy/systemrules"
 	"os"
 	"strings"
 	"testing"
@@ -39,6 +40,11 @@ func TestInstallControllerBeforeCNI(t *testing.T) {
 		t.Fatal(err)
 	}
 	sa, _, _ := unstructured.NestedString(dep.Object, "spec", "template", "spec", "serviceAccountName")
+	raw, _, _ := unstructured.NestedString(dep.Object, "spec", "template", "metadata", "annotations", "access.olares.io/system-rule-catalog")
+	catalogConfig, err := systemrules.Decode(raw)
+	if err != nil || len(catalogConfig.Routes) != 3 {
+		t.Fatalf("missing offline activation catalog: %v", err)
+	}
 	if sa != controllerName || dep.GetLabels()[catalog.OwnerLabel] != controllerName {
 		t.Fatal("deployment did not use the dedicated identity")
 	}

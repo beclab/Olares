@@ -10,6 +10,7 @@ import (
 	"time"
 
 	catalog "github.com/beclab/Olares/framework/app-service/networkpolicy"
+	"github.com/beclab/Olares/framework/app-service/networkpolicy/systemrules"
 	core "k8s.io/api/core/v1"
 	netv1 "k8s.io/api/networking/v1"
 	equality "k8s.io/apimachinery/pkg/api/equality"
@@ -77,6 +78,11 @@ func applyNetworkController(ctx context.Context, dc dynamic.Interface, manifest 
 				return fmt.Errorf("invalid controller namespace")
 			}
 			client = dc.Resource(gvr).Namespace(obj.GetNamespace())
+		}
+		if obj.GetKind() == "Deployment" {
+			if err := unstructured.SetNestedField(obj.Object, systemrules.Release, "spec", "template", "metadata", "annotations", "access.olares.io/system-rule-catalog"); err != nil {
+				return err
+			}
 		}
 		obj.SetLabels(map[string]string{catalog.OwnerLabel: controllerName})
 		current, err := client.Get(ctx, obj.GetName(), meta.GetOptions{})
