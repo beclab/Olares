@@ -102,7 +102,6 @@ spec:
         - /system-server
         - -v
         - "6"
-        - "--provider-http-mesh-tenant=$(OWNER)"
         env:
         - name: NONCE_AUTHORIZATION_MODE
           value: linkerd

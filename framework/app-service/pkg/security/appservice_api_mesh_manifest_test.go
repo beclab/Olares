@@ -87,7 +87,7 @@ func projectedReleasePolicy(file, namespace, account string, values map[string]a
 		"control-hub-frontend-mesh", "files-frontend-mesh", "market-frontend-mesh":
 		options, _ := values["bfl"].(map[string]any)
 		tenant, _ := options["username"].(string)
-		return trafficpolicy.Objects(name, trafficpolicy.Inputs{Namespace: namespace, Tenant: tenant, AutheliaAccount: account})
+		return trafficpolicy.Objects(name, trafficpolicy.Inputs{Namespace: namespace, Tenant: tenant, AutheliaAccount: account, ProviderCompatibility: true})
 	}
 	return nil, nil
 }

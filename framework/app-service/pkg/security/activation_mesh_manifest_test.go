@@ -96,8 +96,23 @@ func TestTenantActivationMesh(t *testing.T) {
 			}}}}) || docs["AuthorizationPolicy/activation-password-deny"] != nil {
 				t.Fatalf("unrecognized reset requests fall back to generic provider access: %v", got)
 			}
-			if docs["MeshTLSAuthentication/activation-provider"] != nil || docs["AuthorizationPolicy/activation-provider"] != nil {
-				t.Fatal("Provider guard must not grant access")
+			provider := spec("HTTPRoute", "activation-provider", system)
+			routeLabels, _ := docs["HTTPRoute/activation-provider"]["metadata"].(map[string]any)["labels"].(map[string]any)
+			if routeLabels["traffic.olares.io/provider-http"] == "strict" {
+				t.Fatal("launcher would wait for an ungranted route on a compatibility receiver")
+			}
+			if !reflect.DeepEqual(provider["parentRefs"], []any{map[string]any{"group": "policy.linkerd.io", "kind": "Server", "name": "systemserver-existing-28080"}}) ||
+				!reflect.DeepEqual(provider["rules"], []any{map[string]any{"matches": []any{map[string]any{"path": map[string]any{"type": "PathPrefix", "value": "/"}}}}}) {
+				t.Fatalf("ordinary Provider requests must reach the tenant's application RBAC: %v", provider)
+			}
+			authn := spec("MeshTLSAuthentication", "activation-provider", system)
+			authz := spec("AuthorizationPolicy", "activation-provider", system)
+			if !reflect.DeepEqual(authn, map[string]any{"identities": []any{"*.serviceaccount.identity.os-mesh.cluster.local"}}) ||
+				!reflect.DeepEqual(authz, map[string]any{
+					"targetRef":                  map[string]any{"group": "gateway.networking.k8s.io", "kind": "HTTPRoute", "name": "activation-provider"},
+					"requiredAuthenticationRefs": []any{map[string]any{"group": "policy.linkerd.io", "kind": "MeshTLSAuthentication", "name": "activation-provider"}},
+				}) {
+				t.Fatalf("ordinary Provider access must require mesh identity on its own route: %v, %v", authn, authz)
 			}
 			if _, err := renderMeshManifestsInNamespace(t, "user-space-other", false, values, systemserver+"activation-mesh.yaml"); err == nil {
 				t.Fatal("a launcher can enroll another tenant's activation routes")
@@ -565,7 +580,7 @@ func TestVaultAndFilesLegacyUpgradeUsesTheObservedInjectorAndRetainsEnrollment(t
 	}
 }
 
-func TestSystemServerAlwaysStartsWithTheFixedPolicy(t *testing.T) {
+func TestSystemServerFreshInstallUsesApplicationRBAC(t *testing.T) {
 	const chart = "../../../system-server/.olares/config/user/helm-charts/systemserver/templates/"
 	source, err := os.ReadFile(chart + "systemserver_deploy.yaml")
 	if err != nil {
@@ -586,7 +601,7 @@ func TestSystemServerAlwaysStartsWithTheFixedPolicy(t *testing.T) {
 		pod := docs["Deployment/system-server"]["spec"].(map[string]any)["template"].(map[string]any)
 		container := pod["spec"].(map[string]any)["containers"].([]any)[0].(map[string]any)
 		const image = "beclab/system-server@sha256:6810c67889b9825f1199334df993bd575d242cfdbb1106566ae0669eb5c6118c"
-		if container["image"] != image || !reflect.DeepEqual(container["command"], []any{"/system-server", "-v", "6", "--provider-http-mesh-tenant=$(OWNER)"}) {
+		if container["image"] != image || !reflect.DeepEqual(container["command"], []any{"/system-server", "-v", "6"}) || container["args"] != nil {
 			t.Fatal("incorrect receiver or dispatcher")
 		}
 		var owner string
@@ -603,14 +618,9 @@ func TestSystemServerAlwaysStartsWithTheFixedPolicy(t *testing.T) {
 		if strings.Count(string(source), `.Values.meshSystemServerImage | default "`+image+`"`) != 1 {
 			t.Fatal("offline image marker differs from the deployed digest")
 		}
-		guard := docs["HTTPRoute/activation-provider"]
-		if guard["metadata"].(map[string]any)["labels"].(map[string]any)["traffic.olares.io/provider-http"] != "strict" ||
-			docs["AuthorizationPolicy/activation-provider"] != nil || docs["MeshTLSAuthentication/activation-provider"] != nil {
-			t.Fatal("Provider guard must be closed")
-		}
 		checkExactAuthGrant(t, docs, "activation-password", "systemserver-existing-28080", "POST", "/api/reset/"+tenant+"/password", "bytetrade-controller", ns)
 		grant := map[string]any{"enforce": false, "grants": []any{map[string]any{"method": "POST", "path": "/api/reset", "callers": []any{"*"}}}}
-		bfl["authProxyHTTPMesh"], bfl["providerHTTPMesh"], bfl["vaultRPCPostOnly"] = grant, grant, false
+		bfl["authProxyHTTPMesh"], bfl["providerHTTPMesh"], bfl["vaultRPCPostOnly"] = grant, map[string]any{"enforce": true}, false
 		values["meshSystemServerImage"] = "unused:latest"
 		if !reflect.DeepEqual(docs, render()) {
 			t.Fatal("stored Helm values changed the receiver or tenant policies")

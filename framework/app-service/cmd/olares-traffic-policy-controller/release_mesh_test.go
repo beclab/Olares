@@ -15,6 +15,7 @@ import (
 	"helm.sh/helm/v3/pkg/chart"
 	"helm.sh/helm/v3/pkg/chartutil"
 	"helm.sh/helm/v3/pkg/engine"
+	apps "k8s.io/api/apps/v1"
 	core "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -117,15 +118,34 @@ func verifyReleaseMesh(t *testing.T, ctx context.Context, cfg *rest.Config, c cl
 			}
 			enroll(p.dir, release, "user-space-"+tenant)
 		}
+		command := []string{"/system-server", "-v", "6"}
+		if tenant == "bob" {
+			// A receiver that still requires canonical Provider references.
+			command = append(command, "--provider-http-mesh-tenant=$(OWNER)")
+		}
+		labels := map[string]string{"app": "systemserver"}
+		receiver := &apps.Deployment{
+			ObjectMeta: meta.ObjectMeta{Name: "system-server", Namespace: "user-system-" + tenant},
+			Spec: apps.DeploymentSpec{
+				Selector: &meta.LabelSelector{MatchLabels: labels},
+				Template: core.PodTemplateSpec{ObjectMeta: meta.ObjectMeta{Labels: labels},
+					Spec: core.PodSpec{Containers: []core.Container{{Name: "system-server", Image: "fixture", Command: command}}}},
+			},
+		}
+		if err := c.Create(ctx, receiver); err != nil {
+			t.Fatal(err)
+		}
 	}
 	read := func(kind, ns, name string) (*unstructured.Unstructured, error) {
 		t.Helper()
-		version := "v1alpha1"
+		group, version := "policy.linkerd.io", "v1alpha1"
 		if kind == "Server" {
 			version = "v1beta3"
+		} else if kind == "HTTPRoute" {
+			group, version = "gateway.networking.k8s.io", "v1"
 		}
 		o := &unstructured.Unstructured{}
-		o.SetGroupVersionKind(schema.GroupVersionKind{Group: "policy.linkerd.io", Version: version, Kind: kind})
+		o.SetGroupVersionKind(schema.GroupVersionKind{Group: group, Version: version, Kind: kind})
 		err := c.Get(ctx, client.ObjectKey{Namespace: ns, Name: name}, o)
 		return o, err
 	}
@@ -149,6 +169,7 @@ func verifyReleaseMesh(t *testing.T, ctx context.Context, cfg *rest.Config, c cl
 				{"AuthorizationPolicy", "user-space-" + tenant, "files-frontend-entry"}, {"AuthorizationPolicy", system, "activation-login"},
 				{"AuthorizationPolicy", "user-space-" + tenant, "bfl-api-user-info"}, {"AuthorizationPolicy", "os-framework", "bfl-list-" + tenant},
 				{"MeshTLSAuthentication", "os-protected", "infisical-" + tenant},
+				{"HTTPRoute", system, "activation-provider"},
 			} {
 				pending = strings.Join(entry[:], "/")
 				o, err := check(entry[0], entry[1], entry[2])
@@ -170,12 +191,26 @@ func verifyReleaseMesh(t *testing.T, ctx context.Context, cfg *rest.Config, c cl
 					if !reflect.DeepEqual(refs, []any{map[string]any{"kind": "ServiceAccount", "name": "app-gateway-proxy", "namespace": "os-gateway"}}) {
 						return false, fmt.Errorf("incorrect gateway identity for %s", system)
 					}
-					_, err = read("AuthorizationPolicy", system, "activation-provider")
-					if err == nil {
-						return false, fmt.Errorf("unexpected wildcard Provider grant in %s", system)
+				}
+				if entry[2] == "activation-provider" {
+					pathType := "PathPrefix"
+					if tenant == "bob" {
+						pathType = "Exact"
 					}
-					if !apierrors.IsNotFound(err) {
-						return false, err
+					rules, _, _ := unstructured.NestedSlice(o.Object, "spec", "rules")
+					want := []any{map[string]any{"matches": []any{map[string]any{"path": map[string]any{"type": pathType, "value": "/"}}}}}
+					if !reflect.DeepEqual(rules, want) {
+						return false, fmt.Errorf("unexpected Provider route in %s: %v", system, rules)
+					}
+					for _, kind := range []string{"AuthorizationPolicy", "MeshTLSAuthentication"} {
+						_, err := check(kind, system, entry[2])
+						if tenant == "bob" {
+							if !apierrors.IsNotFound(err) {
+								return false, fmt.Errorf("expected no %s on strict Provider root, got %v", kind, err)
+							}
+						} else if err != nil {
+							return false, client.IgnoreNotFound(err)
+						}
 					}
 				}
 				if entry[0] == "MeshTLSAuthentication" {

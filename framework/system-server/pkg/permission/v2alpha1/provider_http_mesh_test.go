@@ -14,12 +14,57 @@ import (
 	"k8s.io/apiserver/pkg/authentication/user"
 	"k8s.io/apiserver/pkg/authorization/authorizer"
 	"k8s.io/apiserver/pkg/endpoints/request"
+	"k8s.io/client-go/informers"
 )
 
 type testProviderAuthorizer func(authorizer.Attributes) authorizer.Decision
 
 func (f testProviderAuthorizer) Authorize(_ context.Context, a authorizer.Attributes) (string, authorizer.Decision, string, error) {
 	return "fixture-backend", f(a), "", nil
+}
+
+func TestDesktopListSecretUsesTenantProviderRBAC(t *testing.T) {
+	const target = "secret.user-system-alice:28080"
+	const path = "/ListSecret?workspace=settings"
+	factory := informers.NewSharedInformerFactory(nil, 0)
+	roles := factory.Rbac().V1()
+	role := &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: "desktop-read", Annotations: map[string]string{
+		provider.ProviderRefAnnotation: "user-system-alice/secret", provider.ProviderServiceAnnotation: target,
+	}}, Rules: []rbacv1.PolicyRule{{Verbs: []string{"create"}, NonResourceURLs: []string{path}}}}
+	if err := roles.ClusterRoles().Informer().GetStore().Add(role); err != nil {
+		t.Fatal(err)
+	}
+	binding := &rbacv1.ClusterRoleBinding{ObjectMeta: metav1.ObjectMeta{Name: "desktop-read"},
+		RoleRef:  rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: role.Name},
+		Subjects: []rbacv1.Subject{{Kind: "ServiceAccount", Namespace: "user-space-alice", Name: "system-frontend"}}}
+	if err := roles.ClusterRoleBindings().Informer().GetStore().Add(binding); err != nil {
+		t.Fatal(err)
+	}
+	handler := WithAuthorization(newNonResourceWithServiceRBACAuthorizor(factory, nil), &authz.Config{},
+		func(w http.ResponseWriter, r *http.Request) {
+			if service, _ := ProviderServiceFrom(r.Context()); service != target {
+				t.Fatalf("unexpected authorized backend %q", service)
+			}
+			w.WriteHeader(http.StatusNoContent)
+		})
+	for _, tc := range []struct {
+		tenant, method, uri string
+		status              int
+	}{
+		{"alice", "POST", path, http.StatusNoContent},
+		{"bob", "POST", path, http.StatusForbidden},
+		{"alice", "GET", path, http.StatusForbidden},
+		{"alice", "POST", "/ListSecret?workspace=other", http.StatusForbidden},
+	} {
+		r := httptest.NewRequest(tc.method, tc.uri, nil)
+		r.Host = target
+		principal := &user.DefaultInfo{Name: "system:serviceaccount:user-space-" + tc.tenant + ":system-frontend"}
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r.WithContext(request.WithUser(r.Context(), principal)))
+		if w.Code != tc.status {
+			t.Errorf("%s %s %s: status %d, want %d", tc.tenant, tc.method, tc.uri, w.Code, tc.status)
+		}
+	}
 }
 
 func TestProviderHTTPMeshSelectsTheCanonicalProviderForRBAC(t *testing.T) {

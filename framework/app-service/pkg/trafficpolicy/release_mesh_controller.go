@@ -89,6 +89,18 @@ func (r *releaseMeshReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 		}
 	}
 	input := Inputs{Namespace: source, Tenant: tenant}
+	if profile == "systemserver" {
+		var receiver apps.Deployment
+		err := r.reader.Get(ctx, client.ObjectKey{Namespace: b.Namespace, Name: "system-server"}, &receiver)
+		if apierrors.IsNotFound(err) || (err == nil && receiver.DeletionTimestamp != nil) {
+			// Helm can create the enrollment before the receiver, or replace it.
+			return ctrl.Result{RequeueAfter: time.Second}, r.withdrawGrants(ctx, &b)
+		}
+		if err != nil {
+			return ctrl.Result{}, err
+		}
+		input.ProviderCompatibility = compatibleProviderReceiver(&receiver)
+	}
 	if slices.Contains(names, "nonce-mesh") || slices.Contains(names, "bfl-api-mtls") {
 		var deploy apps.Deployment
 		err := r.reader.Get(ctx, client.ObjectKey{Namespace: "os-framework", Name: "authelia-backend"}, &deploy)
@@ -121,6 +133,21 @@ func (r *releaseMeshReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 }
 
 type releaseObjectKey struct{ kind, name string }
+
+// Only the direct system-server entrypoint without the strict receiver flag
+// can use the legacy Provider route. Unknown entrypoints stay restricted.
+func compatibleProviderReceiver(deploy *apps.Deployment) bool {
+	strictFlag := func(arg string) bool {
+		name, _, _ := strings.Cut(arg, "=")
+		return name == "--provider-http-mesh-tenant"
+	}
+	for _, c := range deploy.Spec.Template.Spec.Containers {
+		if c.Name == "system-server" && len(c.Command) > 0 && c.Command[0] == "/system-server" {
+			return !slices.ContainsFunc(c.Command, strictFlag) && !slices.ContainsFunc(c.Args, strictFlag)
+		}
+	}
+	return false
+}
 
 func (r *releaseMeshReconciler) apply(ctx context.Context, b *rbac.RoleBinding, desired []unstructured.Unstructured) error {
 	wanted := map[releaseObjectKey]bool{}

@@ -21,6 +21,7 @@ var policies = template.Must(template.New("policies").Funcs(sprig.HermeticTxtFun
 
 type Inputs struct {
 	Namespace, Tenant, AutheliaAccount string
+	ProviderCompatibility              bool
 }
 
 // Templates returns only the policies a release can enroll in the receiving namespace.

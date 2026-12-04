@@ -1,12 +1,12 @@
 package trafficpolicy
 
 import (
-	"context"
 	"reflect"
 	"testing"
 
 	catalog "github.com/beclab/Olares/framework/app-service/networkpolicy"
 	"github.com/beclab/Olares/framework/app-service/networkpolicy/frameworkmesh"
+	apps "k8s.io/api/apps/v1"
 	core "k8s.io/api/core/v1"
 	rbac "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -20,13 +20,13 @@ import (
 	clientfake "sigs.k8s.io/controller-runtime/pkg/client/fake"
 )
 
-func TestReleaseMeshTenantGrantLifecycle(t *testing.T) {
-	ctx := context.Background()
+func tenantMeshFixture(t *testing.T, profile, target string) (*releaseMeshReconciler, *rbac.RoleBinding, client.Client) {
+	t.Helper()
 	ns := &core.Namespace{ObjectMeta: meta.ObjectMeta{Name: "user-space-alice", UID: "first"}}
 	b := &rbac.RoleBinding{ObjectMeta: meta.ObjectMeta{
-		Namespace: "os-protected", Name: "olares-mesh-infisical-alice", UID: "enrollment",
-		Labels:          map[string]string{catalog.OwnerLabel: "Helm", releaseMeshLabel: "infisical"},
-		Annotations:     map[string]string{"meta.helm.sh/release-name": "infisical-alice", "meta.helm.sh/release-namespace": ns.Name},
+		Namespace: target, Name: "olares-mesh-" + profile + "-alice", UID: "enrollment",
+		Labels:          map[string]string{catalog.OwnerLabel: "Helm", releaseMeshLabel: profile},
+		Annotations:     map[string]string{"meta.helm.sh/release-name": profile + "-alice", "meta.helm.sh/release-namespace": ns.Name},
 		OwnerReferences: []meta.OwnerReference{{APIVersion: "v1", Kind: "Namespace", Name: ns.Name, UID: ns.UID}},
 	}, RoleRef: rbac.RoleRef{APIGroup: rbac.GroupName, Kind: "ClusterRole", Name: meshWriter},
 		Subjects: []rbac.Subject{{Kind: "ServiceAccount", Name: catalog.Owner, Namespace: "kube-system"}}}
@@ -37,7 +37,13 @@ func TestReleaseMeshTenantGrantLifecycle(t *testing.T) {
 	}
 	dc := fake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), lists)
 	reader := clientfake.NewClientBuilder().WithScheme(kubescheme.Scheme).WithObjects(ns, b).Build()
-	r := releaseMeshReconciler{reader: reader, api: dc}
+	return &releaseMeshReconciler{reader: reader, api: dc}, b, reader
+}
+
+func TestReleaseMeshTenantGrantLifecycle(t *testing.T) {
+	ctx := t.Context()
+	r, b, reader := tenantMeshFixture(t, "infisical", "os-protected")
+	dc := r.api.(*fake.FakeDynamicClient)
 	req := ctrl.Request{NamespacedName: client.ObjectKeyFromObject(b)}
 	run := func() error { _, err := r.Reconcile(ctx, req); return err }
 	gvr, _ := frameworkmesh.Resource("AuthorizationPolicy")
@@ -80,7 +86,7 @@ func TestReleaseMeshTenantGrantLifecycle(t *testing.T) {
 	if _, err := api.Get(ctx, o.GetName(), meta.GetOptions{}); !apierrors.IsNotFound(err) {
 		t.Fatalf("stale grant survived tenant replacement: %v", err)
 	}
-	b.OwnerReferences[0].UID = ns.UID
+	b.OwnerReferences[0].UID = "first"
 	if err := reader.Update(ctx, b); err != nil {
 		t.Fatal(err)
 	}
@@ -106,4 +112,43 @@ func TestReleaseMeshTenantGrantLifecycle(t *testing.T) {
 	if err := run(); err == nil || len(dc.Actions()) != 0 {
 		t.Fatal("wrong controller principal was accepted")
 	}
+}
+
+func TestProviderEnrollmentFollowsReceiverLifecycle(t *testing.T) {
+	ctx := t.Context()
+	r, binding, workloads := tenantMeshFixture(t, "systemserver", "user-system-alice")
+	req := ctrl.Request{NamespacedName: client.ObjectKeyFromObject(binding)}
+	gvr, _ := frameworkmesh.Resource("AuthorizationPolicy")
+	grants := r.api.Resource(gvr).Namespace(binding.Namespace)
+	check := func(wantGrant bool) {
+		t.Helper()
+		if _, err := r.Reconcile(ctx, req); err != nil {
+			t.Fatal(err)
+		}
+		_, err := grants.Get(ctx, "activation-provider", meta.GetOptions{})
+		if (wantGrant && err != nil) || (!wantGrant && !apierrors.IsNotFound(err)) {
+			t.Fatalf("compatibility grant wanted=%t, read error=%v", wantGrant, err)
+		}
+	}
+	check(false)
+	receiver := &apps.Deployment{ObjectMeta: meta.ObjectMeta{Namespace: binding.Namespace, Name: "system-server"}}
+	receiver.Spec.Template.Spec.Containers = []core.Container{{Name: "system-server", Command: []string{"/system-server"}}}
+	if err := workloads.Create(ctx, receiver); err != nil {
+		t.Fatal(err)
+	}
+	check(true)
+	receiver.Spec.Template.Spec.Containers[0].Args = []string{"--provider-http-mesh-tenant", "alice"}
+	if err := workloads.Update(ctx, receiver); err != nil {
+		t.Fatal(err)
+	}
+	check(false)
+	receiver.Spec.Template.Spec.Containers[0].Args = nil
+	if err := workloads.Update(ctx, receiver); err != nil {
+		t.Fatal(err)
+	}
+	check(true)
+	if err := workloads.Delete(ctx, receiver); err != nil {
+		t.Fatal(err)
+	}
+	check(false)
 }

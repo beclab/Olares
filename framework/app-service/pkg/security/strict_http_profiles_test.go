@@ -3,10 +3,12 @@ package security
 import (
 	"crypto/sha256"
 	"fmt"
-	"github.com/beclab/Olares/framework/app-service/networkpolicy/frameworkmesh"
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/beclab/Olares/framework/app-service/networkpolicy/frameworkmesh"
+	"github.com/beclab/Olares/framework/app-service/pkg/trafficpolicy"
 )
 
 func TestActivationProfileKeepsBothAuthHopsScoped(t *testing.T) {
@@ -34,10 +36,6 @@ func TestActivationProfileKeepsBothAuthHopsScoped(t *testing.T) {
 	checkExactAuthGrant(t, global, profileRuleName("auth-backend-http-", "POST /api/reset/bob/password"), "auth-backend-http",
 		"POST", "/api/reset/bob/password", "bytetrade-sys-ops", "user-system-bob")
 
-	if tenant["AuthorizationPolicy/activation-provider"] != nil ||
-		tenant["MeshTLSAuthentication/activation-provider"] != nil {
-		t.Fatal("strict provider retained a wildcard authorization")
-	}
 	for _, tc := range []struct {
 		docs   map[string]map[string]any
 		prefix string
@@ -65,14 +63,19 @@ func profileRuleName(prefix, match string) string {
 }
 
 func TestStrictMarketProviderReadUsesRegisteredTenantReference(t *testing.T) {
-	const chart = "../../../system-server/.olares/config/user/helm-charts/systemserver/templates/activation-mesh.yaml"
 	const path = "/app-store/api/v2/market/data"
 	const provider = "user-space-alice/market"
-	docs, err := renderMeshManifestsInNamespace(t, "user-space-alice", false, map[string]any{
-		"bfl": map[string]any{"username": "alice"},
-	}, chart)
+	objects, err := trafficpolicy.Objects("activation-mesh", trafficpolicy.Inputs{Namespace: "user-space-alice", Tenant: "alice"})
 	if err != nil {
 		t.Fatal(err)
+	}
+	docs := map[string]map[string]any{}
+	for _, o := range objects {
+		docs[o.GetKind()+"/"+o.GetName()] = o.Object
+	}
+	guard := docs["HTTPRoute/activation-provider"]["metadata"].(map[string]any)
+	if labels, _ := guard["labels"].(map[string]any); labels["traffic.olares.io/provider-http"] != "strict" {
+		t.Fatal("strict receiver lost its launcher readiness guard")
 	}
 	name := profileRuleName("systemserver-provider-", provider+" GET "+path)
 	rule := docs["HTTPRoute/"+name]["spec"].(map[string]any)["rules"]
@@ -82,7 +85,7 @@ func TestStrictMarketProviderReadUsesRegisteredTenantReference(t *testing.T) {
 		"headers": []any{map[string]any{"name": "X-Provider-Proxy", "type": "Exact", "value": "ref:v1/" + provider}},
 	}}}}
 	if !reflect.DeepEqual(rule, want) || docs["AuthorizationPolicy/"+name] == nil ||
-		docs["AuthorizationPolicy/activation-provider"] != nil {
+		docs["AuthorizationPolicy/activation-provider"] != nil || docs["MeshTLSAuthentication/activation-provider"] != nil {
 		t.Fatalf("Market read is not bound exclusively to its canonical route: %v", rule)
 	}
 	wantCaller := []any{map[string]any{"kind": "ServiceAccount", "name": "system-frontend", "namespace": "user-space-alice"}}
