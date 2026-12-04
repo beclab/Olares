@@ -9,92 +9,105 @@ head:
 
 # Memory protection and automatic app stops
 
-Olares can stop apps to free RAM when available memory runs low. This protects the services that keep your device running. The system leaves a safety margin, so an app can appear as **Stopped** while some memory is still available.
+Olares stops apps to free RAM when available memory runs low. This protects the services that keep your device running. Because the system keeps a safety margin, an app can stop before memory is full.
 
-This page explains how much memory is available to apps, when Olares stops apps to free memory, and how to read the memory usage shown in Dashboard. The examples use a device with 96 GiB of RAM.
+This page explains how Olares reserves memory for the system, when memory protection stops apps, and why Dashboard can still show available memory.
 
 ## How memory protection works
 
-Olares sets aside memory for Linux and the underlying services. Its apps and components share the remaining budget. Protection rules watch both this shared budget and the whole device, leaving a safety margin before either runs out.
+Olares reserves part of RAM for Linux and core system services. Olares apps and the services that support them share the remaining memory budget.
 
-When a protection threshold is reached, the underlying system stops a running component to release memory. This is called eviction. If that component belongs to an app, Olares stops the app and its running tasks.
+Memory protection watches both this shared budget and total RAM usage across the device. When it needs to free memory, it uses a process called eviction. An affected app shows **Stopped**, and its running tasks are interrupted.
 
-Three rules cover memory pressure within the shared budget and across the whole device:
+The examples below illustrate three protection rules. Each rule can trigger eviction on its own. Eviction begins when any one of the following conditions is met:
 
-| Protection rule | Memory it watches | When eviction can begin |
+| Protection rule | What it watches | When it triggers eviction |
 |---|---|---|
-| Soft eviction | The shared budget for Olares apps and components | Less than 10% remains for one minute. |
-| Hard eviction | The shared budget for Olares apps and components | Less than 5% remains. Eviction can begin immediately. |
-| Whole-device protection | All RAM, including Linux services and programs outside Olares | Less than 5% remains. This is also hard eviction and can begin immediately. |
+| Soft eviction | Memory used within the shared budget | Usage stays above the soft threshold for one continuous minute. |
+| Hard eviction | Memory used within the shared budget | Usage crosses the hard threshold. Eviction begins immediately. |
+| Whole-device protection | Total RAM usage, including Linux and programs outside Olares | Total RAM usage crosses the whole-device threshold. Hard eviction begins immediately. |
 
-## Example: A device with 96 GiB of memory
+## Example: A device with 96 GiB of RAM
 
-The following examples show how Olares calculates memory thresholds on a device with 96 GiB of system-recognized RAM.
+The following situations use a 96 GiB device to show each protection rule separately.
 
-### System reservation: 5.17 GiB in this example
+### System reservation
 
-Olares calculates the reservation from the services the device runs, its total RAM, and its configuration. In this single-device example, the service and kernel allowances make up the reservation:
+Olares calculates the reservation from the device’s RAM and system configuration. In this example, it reserves about 5.17 GiB:
 
-| Part of the reservation | Calculation |
+| Reserved for | Amount |
 |---|---|
-| Underlying services | 3.25 GiB |
-| Linux kernel allowance | 2% of 96 GiB = 1.92 GiB |
-| Total reservation | 3.25 + 1.92 = 5.17 GiB |
+| Core system services | 3.25 GiB |
+| Linux kernel | 2% of 96 GiB = 1.92 GiB |
+| Total | 3.25 + 1.92 = 5.17 GiB |
 
-Subtracting the reservation leaves a shared budget of 96 − 5.17 = 90.83 GiB for Olares apps and components.
+This leaves a shared memory budget of 96 − 5.17 = 90.83 GiB for Olares apps and services.
 
-![Of 96 GiB of RAM, 5.17 GiB is reserved for the underlying system, leaving a shared budget of 90.83 GiB for Olares apps and components.](/images/manual/memory-protection-reservation.svg)
+The reservation determines the size of this budget. Whole-device protection separately monitors how much RAM the system and apps actually use.
+
+![System reservation on a 96 GiB device](/images/manual/memory-protection-reservation.svg)
 
 ### Normal usage: Running a large model
 
-Running a large model uses RAM for model weights, caches, and other working data. In this example, running the model uses 60 GiB of RAM.
+In this example, a large model runs across the CPU and GPU, with some model weights held in RAM. Running the model uses 60 GiB of RAM for those weights, caches, and other working data.
 
-Other Olares apps and components use another 12 GiB. Their combined usage is 72 GiB, leaving 18.83 GiB in the shared budget. This is below both eviction thresholds for that budget.
+Other Olares apps and services use 12 GiB. Together, they use 72 GiB of the 90.83 GiB shared budget. This leaves 18.83 GiB available and keeps usage below both eviction thresholds.
 
-![Running the model uses 60 GiB of RAM and other Olares apps and components use 12 GiB. Of their 90.83 GiB shared budget, 18.83 GiB remains.](/images/manual/memory-protection-normal.svg)
+![Normal usage with 72 GiB used and 18.83 GiB remaining](/images/manual/memory-protection-normal.svg)
 
-### Soft eviction: Less than 10% remains for one minute
+### Soft eviction: High usage continues for one minute
 
-The soft rule keeps a 10% safety margin in the shared budget. The usage threshold is therefore 90% of 90.83 GiB:
+Soft eviction keeps a 10% safety margin within the shared budget. That puts the usage threshold at 90%:
 
 90.83 × 90% ≈ 81.75 GiB.
 
-Suppose running the model still uses 60 GiB of RAM, while other apps and components now use 24 GiB. Their combined usage is 84 GiB, above the 81.75 GiB threshold. If it stays above that threshold for one minute, soft eviction can stop an app to release memory.
+Suppose the model uses 60 GiB and other apps and services use 24 GiB. Their total usage is 84 GiB, above the soft threshold.
 
-![Running the model uses 60 GiB of RAM and other apps and components use 24 GiB, for a total of 84 GiB. This crosses the 81.75 GiB soft eviction line, leaving 6.83 GiB in the shared budget.](/images/manual/memory-protection-soft.svg)
+![Soft eviction threshold crossed at 84 GiB of usage](/images/manual/memory-protection-soft.svg)
 
-### Hard eviction: Less than 5% remains in the shared budget
+If usage stays above 81.75 GiB for one minute, soft eviction starts to free memory by stopping apps. A brief rise above the threshold gives usage time to fall again.
 
-The hard rule uses a smaller safety margin of 5%. Its usage threshold is 95% of the same shared budget:
+### Hard eviction: Memory runs critically low
+
+Hard eviction uses a smaller safety margin of 5%. Its usage threshold is 95% of the same shared budget:
 
 90.83 × 95% ≈ 86.29 GiB.
 
-If running the model uses 60 GiB of RAM and other apps and components use 28 GiB, their total reaches 88 GiB. This crosses the hard threshold, allowing eviction to begin immediately.
+Suppose usage rises quickly. The model uses 60 GiB and other apps and services use 28 GiB, bringing the total to 88 GiB.
 
-![Running the model uses 60 GiB of RAM and other apps and components use 28 GiB, for a total of 88 GiB. This crosses the 86.29 GiB hard eviction line, leaving 2.83 GiB in the shared budget.](/images/manual/memory-protection-hard.svg)
+![Hard eviction threshold crossed at 88 GiB of usage](/images/manual/memory-protection-hard.svg)
 
-### Whole-device protection: Less than 5% of total RAM remains
+Usage has crossed the hard threshold. Olares starts hard eviction immediately, without waiting for the soft rule’s one-minute period to finish.
 
-A separate hard rule watches all RAM on the device, including Linux services and programs started outside Olares. Its threshold is 95% of the full 96 GiB:
+### Whole-device protection: Total RAM usage is too high
+
+Linux and programs running outside Olares can use more RAM than the system reservation. Whole-device protection therefore checks their actual usage together with the memory used by Olares apps and services.
+
+This rule keeps a 5% safety margin across the full 96 GiB of RAM:
 
 96 × 95% = 91.20 GiB.
 
-Suppose Olares apps and components use 72 GiB again, below their own thresholds. Linux services and programs running directly on Ubuntu use another 20 GiB. The whole device now uses 92 GiB, above the 91.20 GiB threshold. This triggers whole-device protection, which can stop an Olares app to release memory.
+Consider a different situation. Olares apps and services use 72 GiB, while Linux and programs outside Olares use 20 GiB. Total usage is 72 + 20 = 92 GiB.
 
-![Olares apps and components use 72 GiB and Linux services and programs outside Olares use 20 GiB. Total RAM usage is 92 GiB, crossing the 91.20 GiB whole-device hard eviction line, with 4 GiB remaining.](/images/manual/memory-protection-device.svg)
+![Whole-device protection triggered at 92 GiB of total usage](/images/manual/memory-protection-device.svg)
+
+The apps are within their shared budget, but total usage has crossed the whole-device threshold. Olares starts hard eviction to free RAM.
 
 ## Why Dashboard can still show room available
 
-[Dashboard](olares/resources-usage.md) shows how much memory your device and apps are using. Use it to find apps using a lot of RAM and see how their usage changes. If you have several devices, check the device where the app stopped.
+[Dashboard](olares/resources-usage.md) shows memory usage for your device and apps. You can use it to see which apps use the most RAM and how usage changes over time.
 
-You may see available memory in Dashboard even when an app has stopped because of memory pressure. Dashboard and the protection mechanism calculate usage differently, especially for cached files.
+An app can show **Stopped** while Dashboard still shows available memory. Two things explain this:
 
-Linux keeps recently read files in RAM so it can read them faster next time. Dashboard leaves more of this file cache out of its usage figure. Memory protection includes some of it, so it can reach a stopping threshold while Dashboard still shows available memory. A sudden rise in usage may also happen between Dashboard updates.
+- **Protection starts before memory is full.** The safety margins in the examples above leave RAM available so the system can keep running.
+- **Dashboard and memory protection count cached data differently.** Linux keeps recently read files in RAM to speed up access. Dashboard treats this cache as available memory, while memory protection counts some of it as still in use.
+
+As a result, the usage shown in Dashboard can be lower than the usage that triggers memory protection.
 
 ## If an app has stopped
 
-Stop unused apps or reduce the workload to free memory, then resume the affected app.
+Free RAM by stopping unused apps or reducing the work running on your device, then resume the affected app.
 
 - [Stop unused apps and resume an app](olares/market/market.md#how-to-resume-my-application).
 - [Release memory that remains in use after stopping a shared app](help/ts-free-memory.md).
-- [Get technical support](help/request-technical-support.md) if the cause is unclear or stops continue. Include your Olares version, the app or model, and the time it stopped.
+- [Get technical support](help/request-technical-support.md) if apps keep stopping. Include your Olares version, the app or model, and the time it stopped.
