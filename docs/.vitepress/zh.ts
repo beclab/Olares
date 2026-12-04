@@ -198,10 +198,12 @@ const side = {
               text: "修改密码并管理已登录设备",
               link: "/zh/manual/password-and-devices",
             },
+            /*
             {
               text: "设置自定义域名 Olares ID",
               link: "/zh/manual/best-practices/set-custom-domain",
             },
+            */
             {
               text: "管理 Olares Space 账户与计费",
               link: "/zh/manual/space/manage-accounts",

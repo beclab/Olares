@@ -732,7 +732,7 @@ func (r *Runner) dispatchValidateInstall(ctx context.Context, req ports.Workload
 		}
 	}
 	if !decision.OK {
-		if decision.Validator == validation.NameComputeAllocation {
+		if decision.Validator == validation.NameComputeAllocation && decision.Reason != constants.GPUSelectionRequired {
 			if nerr := r.validator.NotifyInsufficientCompute(ctx, req.AppCfg, errors.New(decision.Message)); nerr != nil {
 				klog.Warningf("runner: NotifyInsufficientCompute: %v", nerr)
 			}

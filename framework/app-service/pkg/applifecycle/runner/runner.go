@@ -486,8 +486,18 @@ func (r *Runner) Reconcile(ctx context.Context, req Request) (ReconcileOutcome, 
 	world.InFlightKind = r.workloads.kind(req.Name)
 	klog.Infof("Reconcile: resultConsumed: %v", resultConsumed)
 	action := popped
-	if action == nil {
+	switch action.(type) {
+	case nil:
 		action = r.actionWithoutPending(world)
+	case domain.WorkloadReady, domain.WorkloadFailed:
+		// A stop accepted during scale-up must be consumed before the Helm
+		// result moves the app out of Resuming. Use its request ID and reason.
+		if world.Current() == appv1.Resuming && domain.OperationRequestPending(world.AM, appv1.StopOp) {
+			action = domain.TriggerOp{Op: appv1.StopOp}
+			// Discard the superseded callback. On retry the AM's request ID
+			// tells us whether to enter Stopping or continue the stop.
+			popped = nil
+		}
 	}
 	// Thread the Action into World so handlers can inspect
 	// Action-specific fields (WorkloadFailed.Reason etc.) without
@@ -497,12 +507,9 @@ func (r *Runner) Reconcile(ctx context.Context, req Request) (ReconcileOutcome, 
 	world.Action = action
 
 	timedOut, deadlineAfter := r.deadlineState(world)
-	// A workloadResultQueued claim means the workload already returned and
-	// its result is sitting in popped. Consuming that result wins over
-	// this Reconcile happening after the deadline. A still-running
-	// workload, a Tick, or a user operation does not: those are replaced
-	// with TimeoutFired and the in-flight claim is preempted so a late
-	// result is discarded.
+	// A completed workload takes precedence over the deadline when Reconcile
+	// consumes its queued result. For other actions, fire the timeout and
+	// preempt any in-flight claim so a late result is discarded.
 	if timedOut && !resultConsumed {
 		r.workloads.preemptClaim(req.Name)
 		action = domain.TimeoutFired{}
@@ -672,6 +679,7 @@ func (r *Runner) buildWorld(ctx context.Context, name string) (domain.World, boo
 		return domain.World{}, false, err
 	}
 
+	replicas, awaitGPU := installPolicy(am)
 	return domain.World{
 		AM:                  am,
 		Now:                 r.clock.Now(),
@@ -679,12 +687,12 @@ func (r *Runner) buildWorld(ctx context.Context, name string) (domain.World, boo
 		WorkloadInFlight:    r.workloads.outstanding(name),
 		InFlightKind:        r.workloads.kind(name),
 		ClusterStats:        stats,
-		HasWorkloadReplicas: hasWorkloadReplicas(am),
+		HasWorkloadReplicas: replicas,
+		AwaitGPUSelection:   awaitGPU,
 	}, true, nil
 }
 
-// hasWorkloadReplicas materialises domain.World.HasWorkloadReplicas
-// from the AM's Spec.Config blob.
+// installPolicy reads replica and accelerator settings from the same persisted config.
 //
 // A parse failure degrades to false rather than aborting the
 // Reconcile: false selects the single-phase install, which is the
@@ -694,16 +702,16 @@ func (r *Runner) buildWorld(ctx context.Context, name string) (domain.World, boo
 // port — with a real error message attached. Failing here instead
 // would report the parse error as a world-build failure and hide it
 // behind controller-runtime's backoff.
-func hasWorkloadReplicas(am *appv1.ApplicationManager) bool {
+func installPolicy(am *appv1.ApplicationManager) (hasReplicas, awaitGPU bool) {
 	if am == nil || am.Spec.Config == "" {
-		return false
+		return false, false
 	}
 	var cfg appcfg.ApplicationConfig
 	if err := json.Unmarshal([]byte(am.Spec.Config), &cfg); err != nil {
 		klog.Warningf("runner: unmarshal Spec.Config for %s: %v; treating as single-phase install", am.Name, err)
-		return false
+		return false, false
 	}
-	return cfg.HasWorkloadReplicas()
+	return cfg.HasWorkloadReplicas(), cfg.NeedsGPUSelectionAtInstall()
 }
 
 // computeClusterStats folds AMStore.List into the aggregates

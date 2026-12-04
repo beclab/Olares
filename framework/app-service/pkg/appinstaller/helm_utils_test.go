@@ -42,6 +42,51 @@ func TestBuildExposePortsValues(t *testing.T) {
 	}
 }
 
+func TestGPUValues(t *testing.T) {
+	t.Setenv("OLARES_SYSTEM_CUDA_VERSION", "12.8")
+	chosen := map[string]string{"moss": "nvidia", "aligner": "intel-gpu"}
+	got := GPUValues("", chosen)
+	want := map[string]interface{}{
+		"Type":  "",
+		"Types": map[string]interface{}{"moss": "nvidia", "aligner": "intel-gpu"},
+		"Cuda":  "12.8",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("GPUValues() = %#v, want %#v", got, want)
+	}
+	chosen["moss"] = "cpu"
+	if got["Types"].(map[string]interface{})["moss"] != "nvidia" {
+		t.Fatal("GPUValues must copy the selection, not alias it")
+	}
+
+	legacy := GPUValues("nvidia", nil)
+	if legacy["Type"] != "nvidia" || !reflect.DeepEqual(legacy["Types"], map[string]interface{}{}) {
+		t.Fatalf("legacy GPUValues() = %#v", legacy)
+	}
+}
+
+// A chart reads a consumer's mode by workload name, and one that is not in
+// the selection renders empty so the chart can fall back to GPU.Type.
+func TestGPUTypesRenderInTemplate(t *testing.T) {
+	tpl := template.Must(template.New("t").Parse(
+		`{{ or .Values.GPU.Types.moss "" }}|{{ or .Values.GPU.Types.vad .Values.GPU.Type "cpu" }}`))
+	for _, tc := range []struct {
+		gpu  map[string]interface{}
+		want string
+	}{
+		{GPUValues("", map[string]string{"moss": "intel-gpu"}), "intel-gpu|cpu"},
+		{GPUValues("nvidia", nil), "|nvidia"},
+	} {
+		var out strings.Builder
+		if err := tpl.Execute(&out, map[string]interface{}{"Values": map[string]interface{}{"GPU": tc.gpu}}); err != nil {
+			t.Fatal(err)
+		}
+		if out.String() != tc.want {
+			t.Fatalf("rendered %q, want %q", out.String(), tc.want)
+		}
+	}
+}
+
 // The value must render as a plain number so a chart can pass it straight
 // into a container argument or env var.
 func TestExposePortsValuesRenderInTemplate(t *testing.T) {

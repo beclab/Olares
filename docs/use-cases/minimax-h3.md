@@ -252,9 +252,7 @@ FastH3 is a separate app that uses eight-step distilled models. Choose MiniMax H
 ## Learn more
 
 - [Generate and edit images with Qwen Image 2.1](qwen-image-2.1.md): Prepare images to animate or use as visual references.
-<!-- Uncomment after https://github.com/beclab/Olares/pull/4519 is merged.
 - [Generate videos with FastH3](fasth3.md): Try more prompts and movements quickly with eight-step distilled models.
--->
 - [Olares Router](olares-router.md): Manage the chat model used for prompt optimization.
 - [MiniMax H3 time and VRAM calculator](https://www.olares.com/benchmarks/tools/minimax-h3-estimator): Select a model variant to estimate video generation time and GPU memory requirements on Olares One.
 - [Local AI benchmarks](https://www.olares.com/benchmarks/): Compare measured performance and explore output samples across models and hardware.

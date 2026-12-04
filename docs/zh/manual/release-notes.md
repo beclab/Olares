@@ -50,7 +50,7 @@ head:
 ### 更新文档
 
 - 重写[共享文件](/zh/manual/olares/files/share-files)，列出 1.12.8 中各目录支持的共享方式。更新存储指南，说明如何通过**访问设置**授予成员 Common 和 External 的访问权限，替代已不支持的内部共享方式。
-- 按[保存网页与文件](/zh/manual/olares/wise/collect)、[订阅信息源](/zh/manual/olares/wise/subscribe)、[阅读与整理资料库](/zh/manual/olares/wise/basics)重新组织 [Wise 文档](/zh/manual/olares/wise/index)，并更新过滤规则与 Cookie 管理说明。
+- 按[保存网页与文件](/zh/manual/olares/wise/collect)、[订阅信息源](/zh/manual/olares/wise/subscribe)、[阅读与整理资料库](/zh/manual/olares/wise/basics)重新组织 [Wise 文档](/zh/manual/olares/wise/)，并更新过滤规则与 Cookie 管理说明。
 - 更新[加速器资源管理](/zh/manual/olares/settings/gpu-resource)，使用当前的 GPU 模式名称与界面。升级指南补充了已有 GPU 分时共享应用在升级后需要重启的情况。
 - 更新[密码与设备管理](/zh/manual/password-and-devices)，说明修改密码会退出所有设备的登录，包括当前设备。
 - 重写 [Olares CLI 入门指南](/zh/developer/cli-install)，围绕设置向导、登录、Agent Skills 和 CLI 更新组织内容，并将独立的登录指南合并至此。
@@ -63,9 +63,9 @@ head:
 - 下架 NemoClaw 指南，包括 1.12.6 历史版、Google Workspace 集成、Olares CLI 工作流和故障排查。旧地址会分别跳转至 [OpenClaw](/zh/use-cases/openclaw)、[技能与插件](/zh/use-cases/openclaw-skills)、[Olares 管理](/zh/use-cases/openclaw-olares-skills)和[故障排查](/zh/use-cases/openclaw-common-issues)指南。
 - 下架 AI 应用连接指南及其 1.12.6 历史版。当前连接方式请参阅[使用 Olares Router 作为 AI 网关](/zh/use-cases/olares-router)。旧指南地址会跳转至 Router 指南。
 - 随着 **Terminal > Olares** 入口移除，下架 Control Hub 主机终端指南。旧链接会跳转至 [SSH 访问说明](/zh/manual/access-olares-terminal)；容器终端仍可使用。
-- 从[自定义应用 URL](/zh/manual/olares/settings/custom-app-domain) 中移除自定义域名配置说明。该指南现在介绍自定义路由 ID。
+- [自定义应用 URL](/zh/manual/olares/settings/custom-app-domain) 介绍了如何修改应用的路由 ID。
 - 下架过时的 Olares ID 合约、DID 实现和可验证凭证开发指南。旧链接会跳转至 [Olares ID](/zh/developer/concepts/olares-id)、[DID](/zh/developer/concepts/did)、[声誉](/zh/developer/concepts/reputation)或[可验证凭证](/zh/developer/concepts/vc)概念文档。
-- 下架 Wise 推荐指南。旧链接会跳转至 [Wise 概览](/zh/manual/olares/wise/index)。
+- 下架 Wise 推荐指南。旧链接会跳转至 [Wise 概览](/zh/manual/olares/wise/)。
 
 ## Olares 1.12.7
 

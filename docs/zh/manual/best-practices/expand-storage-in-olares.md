@@ -39,9 +39,9 @@ NAME        MAJ:MIN RM   SIZE RO TYPE MOUNTPOINTS
 sda           8:0    0 931.5G  0 disk
 ├─sda1        8:1    0   512M  0 part /boot
 └─sda2        8:2    0   931G  0 part /
-nvme1n1     259:3    0 931.5G  0 disk
+nvme0n1     259:3    0 931.5G  0 disk
 ```
-示例中的 `sda` 是系统盘，挂载点为 `/` 和 `/boot`， `nvme1n1` 是新连接的磁盘。
+示例中的 `sda` 是系统盘，挂载点为 `/` 和 `/boot`， `nvme0n1` 是新连接的磁盘。
 
 ## 扩展系统存储
 
@@ -56,7 +56,7 @@ nvme1n1     259:3    0 931.5G  0 disk
     ```bash
     sudo olares-cli disk extend
     ```
-3. 当命令行提示确认时，输入 `YES` 继续。
+3. 示例盘号仅供参考。确认前，请核对提示中的设备路径是否与本机识别出的新盘路径一致。
 
     ```text
     WARNING: This will DESTROY all data on /dev/<device>

@@ -180,13 +180,11 @@ spec:
       priorityClassName: "system-cluster-critical"
       containers:
       - name: app-service
-        image: beclab/app-service:0.7.2
+        image: beclab/app-service:1.12.9-e4dee2512
         imagePullPolicy: IfNotPresent
         ports:
         - containerPort: 6755
           name: api
-        - containerPort: 8433
-          name: webhook
         - containerPort: 8444
           name: jwks
         securityContext:
@@ -219,10 +217,6 @@ spec:
           value: "beclab/bluez-dbus-proxy:0.1.0"
         - name: JOB_IMAGE
           value: "beclab/upgrade-job:0.1.7"
-        - name: MESH_IN_AGENT_IMAGE
-          value: "beclab/mesh-in-agent:1.30.0-r5"
-        - name: MESH_OUT_AGENT_IMAGE
-          value: "beclab/mesh-out-agent:1.30.0-r4"
         - name: SHARED_LIB_PATH
           value: {{ .Values.sharedlib }}
         - name: CLUSTER_CPU_THRESHOLD
@@ -331,10 +325,6 @@ spec:
     port: 6755
     targetPort: 6755
     protocol: TCP
-  - name: webhook
-    port: 8433
-    protocol: TCP
-    targetPort: 8433
   - name: jwks
     port: 8444
     protocol: TCP

@@ -269,7 +269,7 @@ func (h *Handler) resumeV2(req *restful.Request, resp *restful.Response) {
 	// downstream-failure via defer + bindingAccepted bool; we
 	// preserve that shape in the outer shell so
 	// deliverResumeV2 stays a straightforward translator.
-	bindingResult, err := compute.ApplyBindingSelection(req.Request.Context(), h.ctrlClient, appCfg, request.ComputeBinding, includeSharedServer)
+	bindingResult, err := h.resumeBinding(req.Request.Context(), appCfg, request, includeSharedServer, false)
 	if err != nil {
 		api.HandleError(resp, req, err)
 		return
@@ -279,12 +279,14 @@ func (h *Handler) resumeV2(req *restful.Request, resp *restful.Response) {
 		api.HandleFailedCheck(resp, api.CheckTypeComputeBindingRequired, ComputeBindingFailedCheck{
 			Availability: bindingResult.Availability,
 			Validation:   bindingResult.Validation,
+			Consumer:     bindingResult.Consumer,
 		})
 		return
 	case compute.BindingApplyStatusUnavailable:
 		api.HandleFailedCheck(resp, api.CheckTypeComputeBindingUnavailable, ComputeBindingFailedCheck{
 			Availability: bindingResult.Availability,
 			Validation:   bindingResult.Validation,
+			Consumer:     bindingResult.Consumer,
 		})
 		return
 	case compute.BindingApplyStatusApplied, compute.BindingApplyStatusNotRequired:
@@ -360,6 +362,8 @@ func (h *Handler) deliverResumeV2(
 	if patched.Annotations == nil {
 		patched.Annotations = make(map[string]string)
 	}
+	// Retire the stop marker left on existing apps by older controllers.
+	delete(patched.Annotations, api.AppStopByControllerDuePendingPod)
 	patched.Annotations[api.AppResumeAllKey] = fmt.Sprintf("%t", includeSharedServer)
 	var opID string
 	patched.Annotations, opID = stampDurableOperationRequest(patched.Annotations)

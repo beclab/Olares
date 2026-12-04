@@ -10,9 +10,6 @@ head:
 
   Used by:
   - manual/best-practices/set-custom-domain.md
-  - manual/larepass/create-org-account.md
-  - manual/space/host-domain.md
-  - manual/space/manage-domain.md
 -->
 
 <!-- #region custom-domain-create-did -->

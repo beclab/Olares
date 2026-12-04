@@ -105,6 +105,14 @@ head:
 - **在与管理员相同的设备上**：从管理员处获取激活向导地址和一次性密码，然后在 LarePass 中扫描向导二维码完成激活。详见[激活 Olares](../get-started/join-olares.md)。
 
 
+## 移除用户
+
+只能移除尚未在你的域名下创建 Olares ID 的用户。
+
+1. 在 Olares Space 中，进入**域名管理**，点击域名旁边的**查看**。
+2. 找到要移除的用户名，点击**删除**。
+3. 在弹出的对话框中点击**确认**。
+
 ## 了解更多
 
 - [Olares 账户](../../developer/concepts/account.md)：DID、Olares ID 和组织的工作原理。

@@ -256,9 +256,7 @@ FastH3 是另一个使用八步蒸馏模型的应用。想快速尝试创意、�
 ## 了解更多
 
 - [使用 Qwen Image 2.1 生成和编辑图片](qwen-image-2.1.md)：准备用于动画或视觉参考的图片。
-<!-- https://github.com/beclab/Olares/pull/4519 合并后取消注释。
 - [使用 FastH3 生成视频](fasth3.md)：使用八步蒸馏模型，快速尝试更多提示词和动作。
--->
 - [Olares Router](olares-router.md)：管理用于提示词优化的文本模型。
 - [MiniMax H3 耗时与显存计算器](https://www.olares.com/benchmarks/tools/minimax-h3-estimator)：选择模型版本，估算在 Olares One 上生成视频的耗时与显存需求。
 - [本地 AI 基准测试](https://www.olares.com/benchmarks/)：比较不同模型和硬件的实测性能，查看生成样例。
