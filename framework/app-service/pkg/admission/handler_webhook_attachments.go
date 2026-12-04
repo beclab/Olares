@@ -78,6 +78,9 @@ func (h *Handler) createAttachmentPatch(ctx context.Context, req *admissionv1.Ad
 		return nil, nil
 	}
 	before := append([]byte(nil), req.Object.Raw...)
+	if err := restoreAttachmentOwnership(req, tpl); err != nil {
+		return nil, err
+	}
 	managedBefore := tpl.Annotations != nil && tpl.Annotations[attachmentInjectedAnnotation] == "true"
 	cleanupManagedAttachments(tpl, managedBefore)
 	if err := h.injectAttachments(ctx, tpl, req.Name, cfg, application); err != nil {
@@ -108,6 +111,39 @@ func (h *Handler) createAttachmentPatch(ctx context.Context, req *admissionv1.Ad
 	}
 	patch := admission.PatchResponseFromRaw(before, current)
 	return json.Marshal(patch.Patches)
+}
+
+func restoreAttachmentOwnership(req *admissionv1.AdmissionRequest, tpl *corev1.PodTemplateSpec) error {
+	if req.Operation != admissionv1.Update || len(req.OldObject.Raw) == 0 || tpl.Annotations[attachmentInjectedAnnotation] == "true" {
+		return nil
+	}
+	var previous struct {
+		Spec struct {
+			Template struct {
+				Metadata struct {
+					Annotations map[string]string `json:"annotations"`
+				} `json:"metadata"`
+			} `json:"template"`
+		} `json:"spec"`
+	}
+	if err := json.Unmarshal(req.OldObject.Raw, &previous); err != nil {
+		return fmt.Errorf("decode previous attachment ownership of %s: %w", req.Name, err)
+	}
+	annotations := previous.Spec.Template.Metadata.Annotations
+	if annotations[attachmentInjectedAnnotation] != "true" {
+		return nil
+	}
+	// An update can replace the annotation map while preserving injected lists.
+	// Use the last admitted ownership records to clean and reconcile those lists.
+	if tpl.Annotations == nil {
+		tpl.Annotations = make(map[string]string)
+	}
+	for _, key := range []string{attachmentInjectedAnnotation, attachmentGroupsAnnotation, attachmentHostnameSelectorAnnotation} {
+		if value, exists := annotations[key]; exists {
+			tpl.Annotations[key] = value
+		}
+	}
+	return nil
 }
 
 func cleanupManagedAttachments(tpl *corev1.PodTemplateSpec, managedBefore bool) {

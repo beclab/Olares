@@ -10,6 +10,9 @@ import (
 	"github.com/beclab/Olares/framework/app-service/pkg/bluetoothaudio"
 	"github.com/beclab/Olares/framework/app-service/pkg/constants"
 	appv1alpha1 "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
+	jsonpatch "github.com/evanphx/json-patch/v5"
+	"github.com/stretchr/testify/require"
+	admissionv1 "k8s.io/api/admission/v1"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -27,6 +30,9 @@ func attachmentWebhookHandler(t *testing.T) *Handler {
 	if err := corev1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
 	}
+	if err := appv1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
 	bfl := &appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{
 		Name: "bfl", Namespace: "user-space-alice", Annotations: map[string]string{constants.UserSpaceDirKey: "/olares/userspace/alice"},
 	}}
@@ -35,6 +41,81 @@ func attachmentWebhookHandler(t *testing.T) *Handler {
 		Annotations: map[string]string{deviceInventoryAnnotation: `{"schemaVersion":1,"bluetooth":[{"uid":"p-1","resourceName":"devices.bytetrade.io/bluetooth-p-1","displayName":"USB Bluetooth Adapter","online":true,"selectable":true,"adapter":"hci1","address":"00:1A:7D:DA:71:13","accessMode":"shared"}]}`},
 	}}
 	return &Handler{ctrlClient: fake.NewClientBuilder().WithScheme(scheme).WithObjects(bfl, node).Build()}
+}
+
+func TestAttachmentUpdateRestoresOwnershipFromOldObject(t *testing.T) {
+	t.Setenv("BLUEZ_DBUS_PROXY_IMAGE", "example/bluez-proxy:test")
+	for _, test := range []struct {
+		name   string
+		revoke bool
+	}{
+		{name: "reapply attachments"},
+		{name: "remove revoked attachments", revoke: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			ctx := context.Background()
+			handler := attachmentWebhookHandler(t)
+			const namespace = "test-ns"
+			const name = "server"
+			cfg := &appcfg.ApplicationConfig{WorkloadOptions: appcfg.WorkloadOptions{
+				name: {Allow: []appcfg.WorkloadCapability{
+					{Type: "device.bluetooth", Containers: []string{"app"}},
+					{Type: "device.audio", Containers: []string{"app"}},
+					{Type: "device.serial", Containers: []string{"app"}},
+				}},
+			}}
+			application := &appv1alpha1.Application{
+				ObjectMeta: metav1.ObjectMeta{Name: "test-app", UID: "test-app-uid"},
+				Spec: appv1alpha1.ApplicationSpec{Namespace: namespace, Attachments: []appv1alpha1.Attachment{
+					{Workload: name, Type: "device.bluetooth", Ref: "devices.bytetrade.io/bluetooth-p-1", Node: "node-a"},
+					{Workload: name, Type: bluetoothaudio.Playback, Ref: "headset-one", Node: "node-a"},
+					{Workload: name, Type: "device.serial", Ref: "devices.bytetrade.io/serial-s-1", Node: "node-a"},
+				}},
+			}
+			original := &appsv1.Deployment{Spec: appsv1.DeploymentSpec{Template: corev1.PodTemplateSpec{
+				ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{"checksum/config": "old"}},
+				Spec: corev1.PodSpec{
+					Containers:      []corev1.Container{{Name: "app", Image: "example/app:old"}},
+					SecurityContext: &corev1.PodSecurityContext{SupplementalGroups: []int64{1234}},
+				},
+			}}}
+			live := original.DeepCopy()
+			require.NoError(t, handler.injectAttachments(ctx, &live.Spec.Template, name, cfg, application))
+			incoming := live.DeepCopy()
+			incoming.Spec.Template.Annotations = map[string]string{"deployment-note": "updated"}
+			incoming.Spec.Template.Spec.Containers[0].Image = "example/app:new"
+
+			if test.revoke {
+				application.Spec.Attachments = nil
+			}
+			require.NoError(t, handler.ctrlClient.Create(ctx, application))
+			oldRaw, err := json.Marshal(live)
+			require.NoError(t, err)
+			incomingRaw, err := json.Marshal(incoming)
+			require.NoError(t, err)
+			req := &admissionv1.AdmissionRequest{
+				Operation: admissionv1.Update,
+				Kind:      metav1.GroupVersionKind{Kind: deployment},
+				Name:      name,
+				Namespace: namespace,
+				OldObject: runtime.RawExtension{Raw: oldRaw},
+				Object:    runtime.RawExtension{Raw: incomingRaw},
+			}
+			patch, err := handler.createAttachmentPatch(ctx, req, &incoming.Spec.Template, cfg)
+			require.NoError(t, err)
+			operations, err := jsonpatch.DecodePatch(patch)
+			require.NoError(t, err)
+			result, err := operations.Apply(incomingRaw)
+			require.NoError(t, err)
+
+			original.Spec.Template.Annotations = map[string]string{"deployment-note": "updated"}
+			original.Spec.Template.Spec.Containers[0].Image = "example/app:new"
+			require.NoError(t, handler.injectAttachments(ctx, &original.Spec.Template, name, cfg, application))
+			expected, err := json.Marshal(original)
+			require.NoError(t, err)
+			require.JSONEq(t, string(expected), string(result))
+		})
+	}
 }
 
 func TestInjectAttachmentsTargetsDeclaredContainer(t *testing.T) {
