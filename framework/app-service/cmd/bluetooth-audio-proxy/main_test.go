@@ -1,7 +1,10 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,6 +12,59 @@ import (
 
 	"github.com/beclab/Olares/framework/app-service/pkg/audiobroker"
 )
+
+type fragmentedReader struct {
+	chunks [][]byte
+}
+
+func (r *fragmentedReader) Read(data []byte) (int, error) {
+	if len(r.chunks) == 0 {
+		return 0, io.EOF
+	}
+	chunk := r.chunks[0]
+	r.chunks = r.chunks[1:]
+	return copy(data, chunk), nil
+}
+
+type frameRecordingWriter struct {
+	bytes.Buffer
+	frameSize int
+	writes    []int
+}
+
+func (w *frameRecordingWriter) Write(data []byte) (int, error) {
+	w.writes = append(w.writes, len(data))
+	if len(data)%w.frameSize != 0 {
+		return 0, errors.New("unaligned write")
+	}
+	return w.Buffer.Write(data)
+}
+
+func TestCopyAudioFramesAlignsFragmentedReads(t *testing.T) {
+	source := &fragmentedReader{chunks: [][]byte{{0}, {1, 2, 3}, {4, 5}, {6}, {7, 8, 9, 10, 11}}}
+	destination := &frameRecordingWriter{frameSize: 4}
+	written, err := copyAudioFrames(destination, source, 4)
+	if err != nil {
+		t.Fatalf("copy audio frames: %v", err)
+	}
+	want := []byte{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11}
+	if written != int64(len(want)) || !bytes.Equal(destination.Bytes(), want) {
+		t.Fatalf("written=%d data=%v", written, destination.Bytes())
+	}
+	for _, size := range destination.writes {
+		if size%4 != 0 {
+			t.Fatalf("unaligned write size %d", size)
+		}
+	}
+}
+
+func TestCopyAudioFramesRejectsTrailingPartialFrame(t *testing.T) {
+	destination := &frameRecordingWriter{frameSize: 2}
+	_, err := copyAudioFrames(destination, bytes.NewReader([]byte{0, 1, 2}), 2)
+	if !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Fatalf("error=%v, want unexpected EOF", err)
+	}
+}
 
 func TestStartModuleLetsPulseAudioCreateFIFO(t *testing.T) {
 	runtimeDir := t.TempDir()

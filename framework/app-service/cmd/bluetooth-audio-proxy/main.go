@@ -217,11 +217,65 @@ func (p *proxy) forwardOnce(ctx context.Context, capability audiobroker.Bluetoot
 	}
 	defer pipe.Close()
 	if operation == audiobroker.OperationCapture {
-		_, err = io.Copy(pipe, io.MultiReader(decoder.Buffered(), connection))
+		_, err = copyAudioFrames(pipe, io.MultiReader(decoder.Buffered(), connection), 2)
 		return err
 	}
-	_, err = io.Copy(connection, pipe)
+	_, err = copyAudioFrames(connection, pipe, 4)
 	return err
+}
+
+// copyAudioFrames preserves PCM frame boundaries across stream reads. Unix
+// sockets and io.MultiReader may return partial frames even when the producer
+// writes aligned audio. PulseAudio's pipe modules require each FIFO write to
+// contain whole frames.
+func copyAudioFrames(dst io.Writer, src io.Reader, frameSize int) (int64, error) {
+	if frameSize <= 0 {
+		return 0, fmt.Errorf("invalid audio frame size %d", frameSize)
+	}
+	buffer := make([]byte, 32*1024+frameSize-1)
+	pending := 0
+	var written int64
+	for {
+		n, readErr := src.Read(buffer[pending:])
+		total := pending + n
+		aligned := total - total%frameSize
+		if aligned > 0 {
+			nw, writeErr := writeFull(dst, buffer[:aligned])
+			written += int64(nw)
+			if writeErr != nil {
+				return written, writeErr
+			}
+		}
+		pending = copy(buffer, buffer[aligned:total])
+		if readErr != nil {
+			if errors.Is(readErr, io.EOF) {
+				if pending != 0 {
+					return written, io.ErrUnexpectedEOF
+				}
+				return written, nil
+			}
+			return written, readErr
+		}
+		if n == 0 {
+			return written, io.ErrNoProgress
+		}
+	}
+}
+
+func writeFull(dst io.Writer, data []byte) (int, error) {
+	written := 0
+	for len(data) > 0 {
+		n, err := dst.Write(data)
+		written += n
+		data = data[n:]
+		if err != nil {
+			return written, err
+		}
+		if n == 0 {
+			return written, io.ErrShortWrite
+		}
+	}
+	return written, nil
 }
 
 func listAuthorizations(ctx context.Context, socket, token string) (audiobroker.BluetoothAudioAuthorizationsResponse, error) {
