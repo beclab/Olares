@@ -345,6 +345,10 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
               text: "Qwen Image 2.1",
               link: "/use-cases/qwen-image-2.1",
             },
+            {
+              text: "MOSS Image",
+              link: "/use-cases/moss-image",
+            },
             /*{
               text: "Duix.Avatar",
               link: "/use-cases/duix-avatar",
