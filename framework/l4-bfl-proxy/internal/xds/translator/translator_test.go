@@ -1031,15 +1031,17 @@ func TestTranslate_HTTPSListeners(t *testing.T) {
 	assert.Equal(t, clientSpoofableIdentityHeaders(), headerMutationRemoves(t, early.GetMutations()),
 		"early mutation must strip forged client identity before any HTTP filter")
 
-	require.GreaterOrEqual(t, len(hcm.GetHttpFilters()), 2)
+	require.GreaterOrEqual(t, len(hcm.GetHttpFilters()), 3)
 	assert.Equal(t, "envoy.filters.http.header_mutation", hcm.GetHttpFilters()[0].GetName(),
 		"HeaderMutation must be the first HTTP filter (before ExtAuth)")
 	stripFilter := &headermutationv3.HeaderMutation{}
 	require.NoError(t, hcm.GetHttpFilters()[0].GetTypedConfig().UnmarshalTo(stripFilter))
 	assert.Equal(t, clientSpoofableIdentityHeaders(),
 		headerMutationRemoves(t, stripFilter.GetMutations().GetRequestMutations()))
-	assert.Equal(t, "envoy.filters.http.ext_authz", hcm.GetHttpFilters()[1].GetName(),
-		"ExtAuth must run after client identity strip")
+	assert.Equal(t, "envoy.filters.http.rbac", hcm.GetHttpFilters()[1].GetName(),
+		"RBAC must run before ExtAuth")
+	assert.Equal(t, "envoy.filters.http.ext_authz", hcm.GetHttpFilters()[2].GetName(),
+		"ExtAuth must run after RBAC")
 
 	// 1 route config
 	require.Len(t, snap.Routes, 1)
@@ -1187,7 +1189,23 @@ func TestNorthSouthClientIdentityStripBeforeExtAuth(t *testing.T) {
 
 	require.Equal(t, []string{"x-caller-appid"}, rc.GetRequestHeadersToRemove())
 	require.Equal(t, "envoy.filters.http.header_mutation", hcm.GetHttpFilters()[0].GetName())
-	require.Equal(t, "envoy.filters.http.ext_authz", hcm.GetHttpFilters()[1].GetName())
+	require.Equal(t, "envoy.filters.http.rbac", hcm.GetHttpFilters()[1].GetName())
+	require.Equal(t, "envoy.filters.http.ext_authz", hcm.GetHttpFilters()[2].GetName())
+
+	t.Run("PROXY protocol listener", func(t *testing.T) {
+		proxyListener := *xdsIR.HTTPListeners[0]
+		proxyListener.ProxyProtocol = true
+		proxyIR := &ir.Xds{HTTPListeners: []*ir.HTTPListenerIR{&proxyListener}, Clusters: xdsIR.Clusters}
+		proxySnap := (&XdsTranslator{}).Translate(proxyIR)
+		proxyHCM := hcmFromListener(t, asListener(t, proxySnap.Listeners[0]))
+		filters := proxyHCM.GetHttpFilters()
+		require.GreaterOrEqual(t, len(filters), 4)
+		require.Equal(t, "envoy.filters.http.header_mutation", filters[0].GetName())
+		require.True(t, proto.Equal(buildIntranetForwardedProtoFilter(), filters[1]),
+			"restore the trusted intranet scheme after stripping client headers")
+		require.Equal(t, "envoy.filters.http.rbac", filters[2].GetName())
+		require.Equal(t, "envoy.filters.http.ext_authz", filters[3].GetName())
+	})
 
 	// Simulate: client forge present → early/filter strip → Authelia allow sets session user.
 	afterStrip := map[string]string{
