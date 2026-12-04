@@ -3,17 +3,17 @@ export const redirects = {
     '/manual/olares/wise/index': '/manual/olares/wise/',
     '/zh/manual/olares/wise/index': '/zh/manual/olares/wise/',
 
-    // Hidden custom-domain guides and legacy Space URLs.
-    '/manual/larepass/create-org-account': '/manual/overview',
-    '/manual/space/host-domain': '/manual/overview',
-    '/manual/space/manage-domain': '/manual/overview',
-    '/space/host-domain': '/manual/overview',
-    '/space/manage-domain': '/manual/overview',
-    '/zh/manual/larepass/create-org-account': '/zh/manual/overview',
-    '/zh/manual/space/host-domain': '/zh/manual/overview',
-    '/zh/manual/space/manage-domain': '/zh/manual/overview',
-    '/zh/space/host-domain': '/zh/manual/overview',
-    '/zh/space/manage-domain': '/zh/manual/overview',
+    // Retired custom-domain guides and legacy Space URLs point to the full tutorial.
+    '/manual/larepass/create-org-account': '/manual/best-practices/set-custom-domain',
+    '/manual/space/host-domain': '/manual/best-practices/set-custom-domain',
+    '/manual/space/manage-domain': '/manual/best-practices/set-custom-domain',
+    '/space/host-domain': '/manual/best-practices/set-custom-domain',
+    '/space/manage-domain': '/manual/best-practices/set-custom-domain',
+    '/zh/manual/larepass/create-org-account': '/zh/manual/best-practices/set-custom-domain',
+    '/zh/manual/space/host-domain': '/zh/manual/best-practices/set-custom-domain',
+    '/zh/manual/space/manage-domain': '/zh/manual/best-practices/set-custom-domain',
+    '/zh/space/host-domain': '/zh/manual/best-practices/set-custom-domain',
+    '/zh/space/manage-domain': '/zh/manual/best-practices/set-custom-domain',
 
     // Retired AI app connection guides, including the 1.12.6 versions.
     '/manual/best-practices/connect-ai-apps': '/use-cases/olares-router',
