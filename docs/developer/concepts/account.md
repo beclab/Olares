@@ -25,7 +25,7 @@ Each account has three stages.
 ### Not bound to an Olares ID (DID stage)
 An unbound account represents the initial stage where you have basic credentials created locally. This includes your mnemonic phrase, private key, and DID, but no Olares ID yet. 
 
-During this stage, you can export and back up your mnemonic phrase and access Olares Space to request an organization domain name. 
+During this stage, you can export and back up your mnemonic phrase.
 
 However, importing to other LarePass clients isn't possible at this point.
 :::tip

@@ -74,13 +74,6 @@ LarePass 是 Olares 的官方客户端。它作为一个安全桥梁，实现无
 * **CLI 激活**：使用 `olares-cli` 工具直接从终端激活 Olares，无需在激活步骤中使用 LarePass 应用。但注意，在运行 `olares-cli` 工具之前，仍需使用 LarePass 应用创建你的 Olares ID。详细步骤参见[使用 Olares CLI 激活 Olares 设备](/zh/manual/best-practices/activate-olares-using-cli.md)。
 * **独立组件**：我们计划在未来的更新中，为反向代理、DID 服务、市场仓库等组件提供独立的部署选项。
 
-<!-- #region custom-domain -->
-### 可以使用自定义域名吗？
-
-可以。你可以使用自己的自定义域名，替代默认的 `olares.com` 域名。当前设置此项需要 LarePass 应用。
-<!-- #endregion custom-domain -->
-
-详细步骤参见[为 Olares 设置自定义域名](../best-practices/set-custom-domain.md)。
 
 ### 使用 Olares 需要付费吗？
 
