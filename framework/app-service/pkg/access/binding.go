@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"time"
 
+	"github.com/beclab/Olares/framework/app-service/pkg/constants"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -270,20 +271,25 @@ func boundApplication(ctx context.Context, c client.Client, side, release, profi
 		obj.GetAnnotations()["access.olares.io/publisher-id"] != value(release, "publisherId") {
 		return nil, fmt.Errorf("bound Application does not match its namespace or reviewed release")
 	}
-	if value(profile, "ownership") == "User" && (value(profile, "ownerUserId") == "" || value(obj.Object, "spec", "owner") != value(profile, "ownerUserId")) {
-		return nil, fmt.Errorf("bound Application does not match approved owner")
+	system, _, err := unstructured.NestedBool(obj.Object, "spec", "isSysApp")
+	if err != nil {
+		return nil, err
 	}
+	shared := obj.GetLabels()[constants.AppSharedLabel] == constants.AppSharedTrue || obj.GetLabels()["app.bytetrade.io/scope"] == "shared"
 	switch value(profile, "ownership") {
 	case "Platform":
-		system, _, _ := unstructured.NestedBool(obj.Object, "spec", "isSysApp")
 		if !system {
 			return nil, fmt.Errorf("bound Application is not platform-owned")
 		}
 	case "Shared":
-		if obj.GetLabels()["app.bytetrade.io/scope"] != "shared" {
+		if !shared || system {
 			return nil, fmt.Errorf("bound Application is not shared")
 		}
 	case "User":
+		if system || shared || value(obj.Object, "spec", "settings", "clusterScoped") == "true" ||
+			value(profile, "ownerUserId") == "" || value(obj.Object, "spec", "owner") != value(profile, "ownerUserId") {
+			return nil, fmt.Errorf("bound Application is not a private instance of the approved owner")
+		}
 	default:
 		return nil, fmt.Errorf("unsupported Application ownership")
 	}

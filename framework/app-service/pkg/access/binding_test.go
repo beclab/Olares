@@ -429,6 +429,89 @@ func TestGrantCannotBeRenamedToReuseItsApproval(t *testing.T) {
 	}
 }
 
+func TestSameTenantGrantWithdrawnOnOwnershipChange(t *testing.T) {
+	for _, side := range []string{"source", "target"} {
+		for _, change := range []string{"other-owner", "system", "shared", "legacy-shared", "cluster-scoped"} {
+			t.Run(side+"/"+change, func(t *testing.T) {
+				ctx := context.Background()
+				c, policy := bindingFixture(t, RouteModeDirect)
+				b, err := readBinding(policy)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := ReconcileAccessPolicy(ctx, c, policy, true); err != nil {
+					t.Fatal(err)
+				}
+				plan, err := CompilePolicy(revoked(b.policy), true)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := ReconcileAccessPolicy(ctx, c, policy, true); err == nil {
+					t.Fatal("unobserved route was considered ready")
+				}
+				observeRoute(t, c, b.policy.Namespace, plan.HTTPRouteName, "policy.linkerd.io", "Server", b.policy.Namespace, plan.ServerName, "")
+				if err := ReconcileAccessPolicy(ctx, c, policy, true); err != nil {
+					t.Fatal(err)
+				}
+				mustObject(t, c, authzGVK(), b.policy.Namespace, plan.AuthorizationPolicyName)
+				app := mustObject(t, c, schema.GroupVersionKind{Group: "app.bytetrade.io", Version: "v1alpha1", Kind: "Application"}, "", side)
+				spec := app.Object["spec"].(map[string]any)
+				switch change {
+				case "other-owner":
+					spec["owner"] = "bob"
+				case "system":
+					spec["isSysApp"] = true
+				case "shared":
+					app.SetLabels(map[string]string{"app.bytetrade.io/app-shared": "true"})
+				case "legacy-shared":
+					app.SetLabels(map[string]string{"app.bytetrade.io/scope": "shared"})
+				case "cluster-scoped":
+					spec["settings"] = map[string]any{"clusterScoped": "true"}
+				}
+				if err := c.Update(ctx, app); err != nil {
+					t.Fatal(err)
+				}
+				if err := ReconcileAccessPolicy(ctx, c, policy, true); err == nil {
+					t.Fatal("expected ownership change to invalidate the grant")
+				}
+				mustAbsent(t, c, plan.AuthorizationPolicyName, b.policy.Namespace)
+			})
+		}
+	}
+}
+
+func TestBoundApplicationOwnership(t *testing.T) {
+	ctx := context.Background()
+	c, policy := bindingFixture(t, RouteModeDirect)
+	side := objectMap(policy.Object, "spec", "binding", "source")
+	release := objectMap(side, "release")
+	app := mustObject(t, c, schema.GroupVersionKind{Group: "app.bytetrade.io", Version: "v1alpha1", Kind: "Application"}, "", "source")
+	for _, tc := range []struct {
+		profile string
+		system  any
+		shared  string
+		want    bool
+	}{
+		{"Platform", true, "", true},
+		{"Platform", false, "", false},
+		{"Shared", false, "true", true},
+		{"Shared", false, "", false},
+		{"Shared", true, "true", false},
+		{"User", "invalid", "", false},
+		{"Unknown", false, "", false},
+	} {
+		app.Object["spec"].(map[string]any)["isSysApp"] = tc.system
+		app.SetLabels(map[string]string{"app.bytetrade.io/app-shared": tc.shared})
+		if err := c.Update(ctx, app); err != nil {
+			t.Fatal(err)
+		}
+		_, err := boundApplication(ctx, c, side, release, map[string]any{"ownership": tc.profile})
+		if (err == nil) != tc.want {
+			t.Errorf("profile %s, system %v, shared %q: %v", tc.profile, tc.system, tc.shared, err)
+		}
+	}
+}
+
 func TestAdmissionOutageWithdrawsExistingAllowAndPreservesRevocation(t *testing.T) {
 	ctx := context.Background()
 	c, u := bindingFixture(t, RouteModeDirect)
