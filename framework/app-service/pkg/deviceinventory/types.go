@@ -1,5 +1,7 @@
 package deviceinventory
 
+import "time"
+
 // Annotation is the Node annotation populated by generic-device-plugin.
 const Annotation = "bytetrade.io/devices"
 
@@ -31,4 +33,13 @@ type Inventory struct {
 	HID           []Item `json:"hid,omitempty"`
 	Bluetooth     []Item `json:"bluetooth,omitempty"`
 	Truncated     bool   `json:"truncated,omitempty"`
+}
+
+// BluetoothAudioInventory is published by the node's audio provider. It is
+// refreshed independently of generic-device-plugin, which discovers adapters.
+type BluetoothAudioInventory struct {
+	SchemaVersion int       `json:"schemaVersion"`
+	ReportedAt    time.Time `json:"reportedAt"`
+	Capture       []Item    `json:"capture,omitempty"`
+	Playback      []Item    `json:"playback,omitempty"`
 }

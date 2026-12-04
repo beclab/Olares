@@ -96,6 +96,10 @@ func (h *Handler) mutate(ctx context.Context, req *admissionv1.AdmissionRequest,
 		return h.sidecarWebhook.AdmissionError(req.UID, err)
 	}
 
+	if err := h.validateLegacyBluetoothPod(ctx, &pod.Spec); err != nil {
+		return h.sidecarWebhook.AdmissionError(req.UID, err)
+	}
+
 	// Start building the response
 	resp := &admissionv1.AdmissionResponse{
 		Allowed: true,

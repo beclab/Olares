@@ -3,8 +3,10 @@ package apiserver
 import (
 	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/appcfg"
+	"github.com/beclab/Olares/framework/app-service/pkg/bluetoothaudio"
 	appv1alpha1 "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
 	"github.com/beclab/api/manifest"
 )
@@ -219,5 +221,47 @@ func TestAffectedWorkloadsSortedAndDeduplicated(t *testing.T) {
 		if got[i] != want[i] {
 			t.Fatalf("affectedWorkloads=%v, want %v", got, want)
 		}
+	}
+}
+
+func TestBluetoothAudioCapabilitiesAndInventory(t *testing.T) {
+	cfg := &appcfg.ApplicationConfig{WorkloadOptions: appcfg.WorkloadOptions{
+		"audio":   {Allow: []appcfg.WorkloadCapability{{Type: "device.audio", Containers: []string{"app"}}}},
+		"adapter": {Allow: []appcfg.WorkloadCapability{{Type: "device.bluetooth", Containers: []string{"app"}}}},
+	}}
+	allowed, err := deviceTypesForWorkload(cfg, "audio")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := allowed[bluetoothaudio.Capture]; !ok {
+		t.Fatal("audio receiver is missing Bluetooth capture")
+	}
+	if _, ok := allowed[bluetoothaudio.Playback]; !ok {
+		t.Fatal("audio receiver is missing Bluetooth playback")
+	}
+	adapter, err := deviceTypesForWorkload(cfg, "adapter")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 12, 4, 8, 0, 0, 0, time.UTC)
+	raw := `{"schemaVersion":1,"reportedAt":"2026-12-04T08:00:00Z","capture":[{"resourceName":"headset-one","online":true,"selectable":true}]}`
+	if items := appendBluetoothAudioInventory(nil, "node-one", raw, adapter, now); len(items) != 0 {
+		t.Fatalf("adapter declaration made audio visible: %#v", items)
+	}
+	items := appendBluetoothAudioInventory(nil, "node-one", raw, allowed, now)
+	if len(items) != 1 || items[0].Type != bluetoothaudio.Capture || !items[0].Selectable {
+		t.Fatalf("unexpected Bluetooth audio inventory: %#v", items)
+	}
+	binding := appv1alpha1.Attachment{Workload: "audio", Node: "node-one", Type: bluetoothaudio.Capture, Ref: "headset-one"}
+	if err := validateAttachments([]appv1alpha1.Attachment{binding}, nil, cfg, items); err != nil {
+		t.Fatalf("selectable Bluetooth endpoint was rejected: %v", err)
+	}
+	binding.Type = bluetoothaudio.Playback
+	if err := validateAttachments([]appv1alpha1.Attachment{binding}, nil, cfg, items); err == nil {
+		t.Fatal("capture inventory was accepted for playback")
+	}
+	items = appendBluetoothAudioInventory(nil, "node-one", raw, allowed, now.Add(time.Minute))
+	if len(items) != 1 || items[0].Selectable || items[0].Online {
+		t.Fatalf("stale provider remained selectable: %#v", items)
 	}
 }

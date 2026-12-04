@@ -2,15 +2,19 @@ package admission
 
 import (
 	"context"
+	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/appcfg"
+	"github.com/beclab/Olares/framework/app-service/pkg/bluetoothaudio"
 	"github.com/beclab/Olares/framework/app-service/pkg/constants"
 	appv1alpha1 "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 )
 
@@ -294,5 +298,123 @@ func TestRequiredAffinityAllowsHostname(t *testing.T) {
 	}}}}
 	if !requiredAffinityAllowsHostname(affinity, "node-a") || requiredAffinityAllowsHostname(affinity, "node-b") {
 		t.Fatal("hostname affinity compatibility was evaluated incorrectly")
+	}
+}
+
+func TestInjectBluetoothAudioScopedEndpoint(t *testing.T) {
+	t.Setenv("BLUEZ_DBUS_PROXY_IMAGE", "example/bluez-proxy:test")
+	handler := attachmentWebhookHandler(t)
+	tpl := &corev1.PodTemplateSpec{Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "app"}, {Name: "other"}}}}
+	cfg := &appcfg.ApplicationConfig{WorkloadOptions: appcfg.WorkloadOptions{
+		"server": {Allow: []appcfg.WorkloadCapability{
+			{Type: "device.bluetooth", Containers: []string{"app"}}, {Type: "device.audio", Containers: []string{"app"}},
+		}},
+	}}
+	application := &appv1alpha1.Application{ObjectMeta: metav1.ObjectMeta{UID: "test-app-uid"}, Spec: appv1alpha1.ApplicationSpec{
+		Attachments: []appv1alpha1.Attachment{
+			{Workload: "server", Type: "device.bluetooth", Ref: "devices.bytetrade.io/bluetooth-p-1", Node: "node-a"},
+			{Workload: "server", Type: bluetoothaudio.Playback, Ref: "headset-one", Node: "node-a"},
+		},
+	}}
+	if err := handler.injectAttachments(context.Background(), tpl, "server", cfg, application); err != nil {
+		t.Fatal(err)
+	}
+	if got := tpl.Spec.NodeSelector[corev1.LabelHostname]; got != "node-a" {
+		t.Fatalf("hostname selector=%q, want node-a", got)
+	}
+	var grants []bluetoothaudio.Grant
+	if err := json.Unmarshal([]byte(tpl.Annotations[bluetoothaudio.GrantsKey]), &grants); err != nil || len(grants) != 1 {
+		t.Fatalf("expected one admitted grant: %#v, %v", grants, err)
+	}
+	grant := grants[0]
+	if grant.ApplicationUID != "test-app-uid" || grant.Container != "app" || len(grant.Access) != 1 || grant.Access[0].Type != bluetoothaudio.Playback {
+		t.Fatalf("unexpected Bluetooth audio scope: %#v", grant)
+	}
+	directory, err := grant.SocketDirectory()
+	if err != nil || tpl.Spec.Volumes[0].HostPath.Path != directory {
+		t.Fatalf("unexpected host path: %#v, %v", tpl.Spec.Volumes, err)
+	}
+	if len(tpl.Spec.Containers[0].VolumeMounts) != 2 || !tpl.Spec.Containers[0].VolumeMounts[0].ReadOnly || tpl.Spec.Containers[0].VolumeMounts[0].MountPath != bluetoothaudio.MountPath {
+		t.Fatalf("app did not receive isolated mount: %#v", tpl.Spec.Containers[0].VolumeMounts)
+	}
+	if len(tpl.Spec.Containers[1].VolumeMounts) != 0 {
+		t.Fatal("Bluetooth audio mount reached undeclared container")
+	}
+	vars := make(map[string]string)
+	for _, env := range tpl.Spec.Containers[0].Env {
+		vars[env.Name] = env.Value
+	}
+	if vars["PIPEWIRE_RUNTIME_DIR"] != bluetoothaudio.MountPath || vars["PIPEWIRE_REMOTE"] != bluetoothaudio.Remote || vars[bluezControlAdaptersEnv] != "hci1" {
+		t.Fatalf("app did not receive scoped audio and control discovery environment: %#v", vars)
+	}
+	args := strings.Join(tpl.Spec.Containers[2].Args, " ")
+	if !strings.Contains(args, "org.bluez.GattCharacteristic1.ReadValue@/org/bluez/hci1/*") || strings.Contains(args, "--talk=org.bluez") || strings.Contains(args, "MediaTransport1") {
+		t.Fatalf("unexpected D-Bus grant policy: %s", args)
+	}
+	cleanupManagedAttachments(tpl, true)
+	if len(tpl.Spec.Volumes) != 0 || len(tpl.Spec.Containers[0].Env) != 0 || len(tpl.Spec.Containers[0].VolumeMounts) != 0 || tpl.Annotations[bluetoothaudio.GrantsKey] != "" {
+		t.Fatalf("cleanup retained Bluetooth audio grant metadata or mounts: %#v", tpl)
+	}
+}
+
+func TestInjectBluetoothAudioRejectsUndeclaredReuse(t *testing.T) {
+	tpl := &corev1.PodTemplateSpec{Spec: corev1.PodSpec{Containers: []corev1.Container{
+		{Name: "app"}, {Name: "sibling", VolumeMounts: []corev1.VolumeMount{{Name: bluetoothAudioVolumeName, MountPath: "/tmp/audio"}}},
+	}}}
+	grant := bluetoothaudio.Grant{
+		ApplicationUID: "test-app-uid", Container: "app", Node: "node-a", Workload: "server",
+		Access: []bluetoothaudio.Access{{Type: bluetoothaudio.Capture, Ref: "headset-one"}},
+	}
+	if err := injectBluetoothAudio(tpl, grant); err == nil {
+		t.Fatal("unexpected reuse of the scoped audio volume by an undeclared container")
+	}
+}
+
+func TestBluetoothAudioNodeRestrictsLegacyWorkloads(t *testing.T) {
+	t.Setenv("BLUEZ_DBUS_PROXY_IMAGE", "example/bluez-proxy:test")
+	ctx := context.Background()
+	handler := attachmentWebhookHandler(t)
+	tpl := &corev1.PodTemplateSpec{Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "app"}}}}
+	cfg := &appcfg.ApplicationConfig{WorkloadOptions: appcfg.WorkloadOptions{
+		"server": {Allow: []appcfg.WorkloadCapability{{Type: "device.bluetooth", Containers: []string{"app"}}}},
+	}}
+	application := &appv1alpha1.Application{Spec: appv1alpha1.ApplicationSpec{
+		Attachments: []appv1alpha1.Attachment{
+			{Workload: "server", Type: "device.bluetooth", Ref: "devices.bytetrade.io/bluetooth-p-1", Node: "node-a"},
+		},
+	}}
+	if err := handler.injectAttachments(ctx, tpl, "server", cfg, application); err != nil {
+		t.Fatal(err)
+	}
+	if !bluetoothaudio.HasUnscopedBlueZProxy(&tpl.Spec) {
+		t.Fatal("opting out should preserve legacy Bluetooth behavior")
+	}
+	if err := handler.validateLegacyBluetoothPod(ctx, &tpl.Spec); err != nil {
+		t.Fatalf("legacy pod was rejected before node opt-in: %v", err)
+	}
+	var node corev1.Node
+	if err := handler.ctrlClient.Get(ctx, types.NamespacedName{Name: "node-a"}, &node); err != nil {
+		t.Fatal(err)
+	}
+	node.Labels = map[string]string{bluetoothaudio.EnabledNodeLabel: bluetoothaudio.EnabledNodeValue}
+	if err := handler.ctrlClient.Update(ctx, &node); err != nil {
+		t.Fatal(err)
+	}
+	if err := handler.validateLegacyBluetoothPod(ctx, &tpl.Spec); err == nil {
+		t.Fatal("pod recreation from a legacy template was accepted after node opt-in")
+	}
+	cleanupManagedAttachments(tpl, true)
+	if err := handler.injectAttachments(ctx, tpl, "server", cfg, application); err != nil {
+		t.Fatal(err)
+	}
+	if bluetoothaudio.HasUnscopedBlueZProxy(&tpl.Spec) {
+		t.Fatal("legacy Workload received unscoped BlueZ access after node opt-in")
+	}
+	args := strings.Join(tpl.Spec.Containers[1].Args, " ")
+	if !strings.Contains(args, "org.bluez.Device1.Connect@/org/bluez/hci1/*") || strings.Contains(args, "MediaTransport1") {
+		t.Fatalf("updated Workload did not receive GATT-only BlueZ policy: %s", args)
+	}
+	if err := handler.validateLegacyBluetoothPod(ctx, &tpl.Spec); err != nil {
+		t.Fatalf("filtered pod was rejected after node opt-in: %v", err)
 	}
 }

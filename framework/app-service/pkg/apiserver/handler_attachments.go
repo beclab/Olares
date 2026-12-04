@@ -14,6 +14,7 @@ import (
 	"github.com/beclab/Olares/framework/app-service/pkg/apiserver/api"
 	"github.com/beclab/Olares/framework/app-service/pkg/appcfg"
 	"github.com/beclab/Olares/framework/app-service/pkg/attachments"
+	"github.com/beclab/Olares/framework/app-service/pkg/bluetoothaudio"
 	"github.com/beclab/Olares/framework/app-service/pkg/client/clientset"
 	"github.com/beclab/Olares/framework/app-service/pkg/constants"
 	"github.com/beclab/Olares/framework/app-service/pkg/deviceinventory"
@@ -115,8 +116,9 @@ func attachmentCapabilitiesResponse(cfg *appcfg.ApplicationConfig) AttachmentCap
 	workloads := make([]AttachmentCapabilityWorkload, 0, len(names))
 	for _, name := range names {
 		option := cfg.WorkloadOptions[name]
-		capabilities := make([]AttachmentCapability, 0, len(option.Allow))
-		for _, capability := range option.Allow {
+		declared := appcfg.AttachmentCapabilities(option)
+		capabilities := make([]AttachmentCapability, 0, len(declared))
+		for _, capability := range declared {
 			capabilities = append(capabilities, AttachmentCapability{
 				Type:       capability.Type,
 				Containers: append([]string(nil), capability.Containers...),
@@ -249,7 +251,7 @@ func deviceTypesForWorkload(cfg *appcfg.ApplicationConfig, workload string) (map
 		return nil, fmt.Errorf("workload %q is not declared in workloadOptions", workload)
 	}
 	allowed := make(map[string]struct{})
-	for _, capability := range option.Allow {
+	for _, capability := range appcfg.AttachmentCapabilities(option) {
 		if strings.HasPrefix(capability.Type, "device.") {
 			allowed[capability.Type] = struct{}{}
 		}
@@ -265,6 +267,7 @@ func collectDeviceInventory(ctx context.Context, client *clientset.ClientSet, al
 	items := make([]DeviceInventoryItem, 0)
 	for i := range nodes.Items {
 		node := &nodes.Items[i]
+		items = appendBluetoothAudioInventory(items, node.Name, node.Annotations[bluetoothaudio.InventoryKey], allowed, time.Now())
 		raw := node.Annotations[deviceInventoryAnnotation]
 		if raw == "" {
 			continue
@@ -303,6 +306,37 @@ func collectDeviceInventory(ctx context.Context, client *clientset.ClientSet, al
 	}
 	sortDeviceInventory(items)
 	return items, nil
+}
+
+func appendBluetoothAudioInventory(items []DeviceInventoryItem, node, raw string, allowed map[string]struct{}, now time.Time) []DeviceInventoryItem {
+	var inventory deviceinventory.BluetoothAudioInventory
+	if raw == "" || json.Unmarshal([]byte(raw), &inventory) != nil || inventory.SchemaVersion != 1 {
+		return items
+	}
+	healthy := !inventory.ReportedAt.IsZero() && !inventory.ReportedAt.After(now) && now.Sub(inventory.ReportedAt) <= deviceLeaseTimeout
+	for _, group := range []struct {
+		capability string
+		devices    []DeviceInventoryItem
+	}{
+		{bluetoothaudio.Capture, inventory.Capture},
+		{bluetoothaudio.Playback, inventory.Playback},
+	} {
+		if _, ok := allowed[group.capability]; allowed != nil && !ok {
+			continue
+		}
+		for _, item := range group.devices {
+			if item.ResourceName == "" {
+				continue
+			}
+			item.Node, item.Type = node, group.capability
+			if !healthy {
+				item.Online, item.Selectable = false, false
+				item.Reason = "Bluetooth audio provider is offline"
+			}
+			items = append(items, item)
+		}
+	}
+	return items
 }
 
 func sortDeviceInventory(items []DeviceInventoryItem) {
@@ -433,7 +467,7 @@ func (h *Handler) updateAttachments(req *restful.Request, resp *restful.Response
 func allDeviceTypes(cfg *appcfg.ApplicationConfig) map[string]struct{} {
 	result := make(map[string]struct{})
 	for _, option := range cfg.WorkloadOptions {
-		for _, capability := range option.Allow {
+		for _, capability := range appcfg.AttachmentCapabilities(option) {
 			if strings.HasPrefix(capability.Type, "device.") {
 				result[capability.Type] = struct{}{}
 			}
@@ -526,7 +560,7 @@ func validateAttachments(next, current []appv1alpha1.Attachment, cfg *appcfg.App
 }
 
 func allowsCapability(option appcfg.WorkloadOption, capabilityType string) bool {
-	for _, capability := range option.Allow {
+	for _, capability := range appcfg.AttachmentCapabilities(option) {
 		if capability.Type == capabilityType {
 			return true
 		}

@@ -1,0 +1,23 @@
+FROM golang:1.26.3-trixie AS go-build
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY . .
+RUN CGO_ENABLED=0 go build -trimpath -o /out/bluetooth-audiod ./cmd/bluetooth-audiod
+
+FROM debian:trixie-slim AS native-build
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends gcc libc6-dev libpipewire-0.3-dev pkg-config \
+    && rm -rf /var/lib/apt/lists/*
+COPY bluetooth-audio/native/security-context.c /src/security-context.c
+RUN cc -D_GNU_SOURCE -Wall -Wextra -Werror -O2 \
+    /src/security-context.c $(pkg-config --cflags --libs libpipewire-0.3) \
+    -o /bluetooth-audio-security-context
+
+FROM debian:trixie-slim
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates pipewire-bin \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=go-build /out/bluetooth-audiod /usr/local/bin/
+COPY --from=native-build /bluetooth-audio-security-context /usr/local/bin/
+ENTRYPOINT ["/usr/local/bin/bluetooth-audiod"]

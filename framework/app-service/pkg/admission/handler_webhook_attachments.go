@@ -4,14 +4,16 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/beclab/Olares/framework/app-service/pkg/attachments"
-	"github.com/beclab/Olares/framework/app-service/pkg/deviceinventory"
 	"os"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/appcfg"
+	"github.com/beclab/Olares/framework/app-service/pkg/attachments"
+	"github.com/beclab/Olares/framework/app-service/pkg/bluetoothaudio"
+	"github.com/beclab/Olares/framework/app-service/pkg/deviceinventory"
 	appv1alpha1 "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
 
 	admissionv1 "k8s.io/api/admission/v1"
@@ -29,8 +31,10 @@ const (
 	attachmentHostnameSelectorAnnotation = "app.bytetrade.io/attachment-hostname-selector-state"
 	attachmentVolumePrefix               = "olares-attachment-"
 	deviceResourcePrefix                 = "devices.bytetrade.io/"
+	bluetoothAudioVolumeName             = attachmentVolumePrefix + "bt-audio"
 	bluezVolumeName                      = "olares-bluez"
-	bluezProxyContainerName              = "bluez-dbus-proxy"
+	bluezProxyContainerName              = bluetoothaudio.BlueZProxyName
+	bluezControlAdaptersEnv              = "OLARES_BLUETOOTH_CONTROL_ADAPTERS"
 )
 
 const deviceInventoryAnnotation = deviceinventory.Annotation
@@ -108,6 +112,7 @@ func (h *Handler) createAttachmentPatch(ctx context.Context, req *admissionv1.Ad
 
 func cleanupManagedAttachments(tpl *corev1.PodTemplateSpec, managedBefore bool) {
 	restoreManagedHostnameSelector(tpl)
+	delete(tpl.Annotations, bluetoothaudio.GrantsKey)
 	if !managedBefore {
 		return
 	}
@@ -125,7 +130,10 @@ func cleanupManagedAttachments(tpl *corev1.PodTemplateSpec, managedBefore bool) 
 			continue
 		}
 		mounts := container.VolumeMounts[:0]
+		hadAudio, hadBluez := false, false
 		for _, mount := range container.VolumeMounts {
+			hadAudio = hadAudio || mount.Name == bluetoothAudioVolumeName
+			hadBluez = hadBluez || mount.Name == bluezVolumeName
 			if strings.HasPrefix(mount.Name, attachmentVolumePrefix) || mount.Name == bluezVolumeName {
 				continue
 			}
@@ -134,9 +142,10 @@ func cleanupManagedAttachments(tpl *corev1.PodTemplateSpec, managedBefore bool) 
 		container.VolumeMounts = mounts
 		envs := container.Env[:0]
 		for _, env := range container.Env {
-			if env.Name != "DBUS_SYSTEM_BUS_ADDRESS" {
-				envs = append(envs, env)
+			if env.Name == "DBUS_SYSTEM_BUS_ADDRESS" || (hadAudio && bluetoothAudioEnv(env.Name)) || (hadBluez && env.Name == bluezControlAdaptersEnv) {
+				continue
 			}
+			envs = append(envs, env)
 		}
 		container.Env = envs
 		if managedBefore {
@@ -239,13 +248,14 @@ func (h *Handler) injectAttachments(ctx context.Context, tpl *corev1.PodTemplate
 		return nil
 	}
 	capabilities := make(map[string][]string)
-	for _, capability := range option.Allow {
+	for _, capability := range appcfg.AttachmentCapabilities(option) {
 		capabilities[capability.Type] = capability.Containers
 	}
 	var nodeName string
 	deviceAttached := false
 	deviceGroups := make(map[int64]struct{})
 	var bluetoothAttachments []appv1alpha1.Attachment
+	var bluetoothAudioAccess []bluetoothaudio.Access
 	injected := false
 	for _, attachment := range application.Spec.Attachments {
 		if attachment.Workload != workload {
@@ -273,6 +283,10 @@ func (h *Handler) injectAttachments(ctx context.Context, tpl *corev1.PodTemplate
 			if err := addMountToContainers(tpl, targets, corev1.VolumeMount{Name: volumeName, MountPath: "/olares/attachments/" + attachment.Name}); err != nil {
 				return err
 			}
+			continue
+		}
+		if bluetoothaudio.IsCapability(attachment.Type) {
+			bluetoothAudioAccess = append(bluetoothAudioAccess, bluetoothaudio.Access{Type: attachment.Type, Ref: attachment.Ref})
 			continue
 		}
 		if attachment.Type == "device.bluetooth" {
@@ -313,9 +327,27 @@ func (h *Handler) injectAttachments(ctx context.Context, tpl *corev1.PodTemplate
 			return err
 		}
 	}
+	if len(bluetoothAudioAccess) > 0 {
+		targets := capabilities["device.audio"]
+		if len(targets) != 1 {
+			return fmt.Errorf("Bluetooth audio must target exactly one container")
+		}
+		if err := injectBluetoothAudio(tpl, bluetoothaudio.Grant{
+			ApplicationUID: string(application.UID), Workload: workload, Container: targets[0],
+			Node: nodeName, Access: bluetoothAudioAccess,
+		}); err != nil {
+			return err
+		}
+	}
 	if len(bluetoothAttachments) > 0 {
-		resources, adapters := h.bluetoothSelectionMetadata(ctx, bluetoothAttachments)
-		if err := injectBluetooth(tpl, capabilities["device.bluetooth"], resources, adapters); err != nil {
+		node, err := h.attachmentNode(ctx, nodeName)
+		if err != nil {
+			return err
+		}
+		resources, adapters := bluetoothSelectionMetadata(node, bluetoothAttachments)
+		_, audioWorkload := capabilities[bluetoothaudio.Capture]
+		controlsOnly := audioWorkload || node.Labels[bluetoothaudio.EnabledNodeLabel] == bluetoothaudio.EnabledNodeValue
+		if err := injectBluetooth(tpl, capabilities["device.bluetooth"], resources, adapters, controlsOnly); err != nil {
 			return err
 		}
 	}
@@ -351,49 +383,29 @@ func (h *Handler) injectAttachments(ctx context.Context, tpl *corev1.PodTemplate
 	return nil
 }
 
-func (h *Handler) bluetoothSelectionMetadata(ctx context.Context, attachments []appv1alpha1.Attachment) (resources, adapters []string) {
-	adapterByResource := make(map[string]string)
+func (h *Handler) attachmentNode(ctx context.Context, nodeName string) (*corev1.Node, error) {
+	if nodeName == "" || h.ctrlClient == nil {
+		return nil, fmt.Errorf("cannot verify Bluetooth policy without an attachment node")
+	}
+	var node corev1.Node
+	if err := h.ctrlClient.Get(ctx, types.NamespacedName{Name: nodeName}, &node); err != nil {
+		return nil, fmt.Errorf("verify Bluetooth policy for node %s: %w", nodeName, err)
+	}
+	return &node, nil
+}
+
+func bluetoothSelectionMetadata(node *corev1.Node, attachments []appv1alpha1.Attachment) (resources, adapters []string) {
+	var inventory nodeDeviceInventory
+	_ = json.Unmarshal([]byte(node.Annotations[deviceInventoryAnnotation]), &inventory)
+	adapterByResource := make(map[string]string, len(inventory.Bluetooth))
+	for _, item := range inventory.Bluetooth {
+		adapterByResource[item.ResourceName] = item.Adapter
+	}
+	selectedResources := make(map[string]struct{}, len(attachments))
 	for _, attachment := range attachments {
-		adapterByResource[attachment.Ref] = ""
+		selectedResources[attachment.Ref] = struct{}{}
 	}
-	if h.ctrlClient == nil {
-		for resource := range adapterByResource {
-			resources = append(resources, resource)
-		}
-		sort.Strings(resources)
-		return resources, nil
-	}
-	nodeInventories := make(map[string]nodeDeviceInventory)
-	loadedNodes := make(map[string]struct{})
-	for _, attachment := range attachments {
-		if _, loaded := loadedNodes[attachment.Node]; loaded {
-			continue
-		}
-		loadedNodes[attachment.Node] = struct{}{}
-		var node corev1.Node
-		if err := h.ctrlClient.Get(ctx, types.NamespacedName{Name: attachment.Node}, &node); err != nil {
-			continue
-		}
-		var inventory nodeDeviceInventory
-		if err := json.Unmarshal([]byte(node.Annotations[deviceInventoryAnnotation]), &inventory); err != nil {
-			continue
-		}
-		nodeInventories[attachment.Node] = inventory
-	}
-	for _, attachment := range attachments {
-		inventory, ok := nodeInventories[attachment.Node]
-		if !ok {
-			continue
-		}
-		for _, item := range inventory.Bluetooth {
-			if item.ResourceName == attachment.Ref {
-				adapterByResource[attachment.Ref] = item.Adapter
-				break
-			}
-		}
-	}
-	resources = make([]string, 0, len(adapterByResource))
-	for resource := range adapterByResource {
+	for resource := range selectedResources {
 		resources = append(resources, resource)
 	}
 	sort.Strings(resources)
@@ -403,6 +415,26 @@ func (h *Handler) bluetoothSelectionMetadata(ctx context.Context, attachments []
 		}
 	}
 	return resources, adapters
+}
+
+// A controller can recreate a Pod from a template admitted before node opt-in.
+// Deny that stale broad proxy when the current template policy would restrict it.
+func (h *Handler) validateLegacyBluetoothPod(ctx context.Context, spec *corev1.PodSpec) error {
+	if !bluetoothaudio.HasUnscopedBlueZProxy(spec) {
+		return nil
+	}
+	nodeName := spec.NodeName
+	if nodeName == "" {
+		nodeName = spec.NodeSelector[corev1.LabelHostname]
+	}
+	node, err := h.attachmentNode(ctx, nodeName)
+	if err != nil {
+		return err
+	}
+	if node.Labels[bluetoothaudio.EnabledNodeLabel] == bluetoothaudio.EnabledNodeValue {
+		return fmt.Errorf("unscoped BlueZ proxy is disabled on node %s with isolated Bluetooth audio; reapply the Bluetooth workload attachment", nodeName)
+	}
+	return nil
 }
 
 func previouslyInjectedDeviceGroups(annotations map[string]string) map[int64]struct{} {
@@ -489,7 +521,102 @@ func findContainer(tpl *corev1.PodTemplateSpec, name string) *corev1.Container {
 	return nil
 }
 
-func injectBluetooth(tpl *corev1.PodTemplateSpec, targets, resources, adapters []string) error {
+func bluetoothAudioEnv(name string) bool {
+	return name == "PIPEWIRE_RUNTIME_DIR" || name == "PIPEWIRE_REMOTE"
+}
+
+func injectBluetoothAudio(tpl *corev1.PodTemplateSpec, grant bluetoothaudio.Grant) error {
+	container := findContainer(tpl, grant.Container)
+	if container == nil {
+		return fmt.Errorf("target container %s not found", grant.Container)
+	}
+	if tpl.Spec.HostNetwork || tpl.Spec.HostPID || ptr.Deref(tpl.Spec.ShareProcessNamespace, false) {
+		return fmt.Errorf("Bluetooth audio requires isolated network and process namespaces")
+	}
+	for _, group := range [][]corev1.Container{tpl.Spec.Containers, tpl.Spec.InitContainers} {
+		for _, c := range group {
+			if c.SecurityContext != nil && ptr.Deref(c.SecurityContext.Privileged, false) {
+				return fmt.Errorf("container %s cannot use privileged mode with isolated Bluetooth audio", c.Name)
+			}
+			for _, mount := range c.VolumeMounts {
+				if mount.Name == bluetoothAudioVolumeName || mount.MountPath == bluetoothaudio.MountPath {
+					return fmt.Errorf("container %s already uses the Bluetooth audio volume or mount path", c.Name)
+				}
+			}
+		}
+	}
+	for _, env := range container.Env {
+		if bluetoothAudioEnv(env.Name) {
+			return fmt.Errorf("container %s already sets reserved Bluetooth audio variable %s", container.Name, env.Name)
+		}
+	}
+	for _, volume := range tpl.Spec.Volumes {
+		if volume.Name == bluetoothAudioVolumeName {
+			return fmt.Errorf("Bluetooth audio volume name is reserved")
+		}
+	}
+	directory, err := grant.SocketDirectory()
+	if err != nil {
+		return err
+	}
+	encoded, err := json.Marshal([]bluetoothaudio.Grant{grant})
+	if err != nil {
+		return err
+	}
+	// The node provider must create the grant directory. A missing provider
+	// leaves the pod's volume unavailable rather than exposing the host graph.
+	tpl.Spec.Volumes = append(tpl.Spec.Volumes, corev1.Volume{
+		Name: bluetoothAudioVolumeName,
+		VolumeSource: corev1.VolumeSource{HostPath: &corev1.HostPathVolumeSource{
+			Path: directory, Type: ptr.To(corev1.HostPathDirectory),
+		}},
+	})
+	container.VolumeMounts = append(container.VolumeMounts, corev1.VolumeMount{
+		Name: bluetoothAudioVolumeName, MountPath: bluetoothaudio.MountPath, ReadOnly: true,
+	})
+	container.Env = append(container.Env,
+		corev1.EnvVar{Name: "PIPEWIRE_RUNTIME_DIR", Value: bluetoothaudio.MountPath},
+		corev1.EnvVar{Name: "PIPEWIRE_REMOTE", Value: bluetoothaudio.Remote},
+	)
+	if tpl.Annotations == nil {
+		tpl.Annotations = map[string]string{}
+	}
+	tpl.Annotations[bluetoothaudio.GrantsKey] = string(encoded)
+	return nil
+}
+
+var adapterNamePattern = regexp.MustCompile(`^hci[0-9]+$`)
+
+func bluezProxyArgs(adapters []string, controlsOnly bool) []string {
+	args := []string{"umask 0000; exec xdg-dbus-proxy unix:path=/run/dbus/system_bus_socket /run/olares-bluez/system_bus_socket --filter \"$@\"", bluezProxyContainerName}
+	if !controlsOnly {
+		return append(args, "--talk=org.bluez", "--talk=org.freedesktop.DBus")
+	}
+	// Methods returning transport descriptors and profile registrations stay
+	// out of the allowlist. Associate radio controls with the selected adapter.
+	args = append(args,
+		"--call=org.bluez=org.freedesktop.DBus.ObjectManager.GetManagedObjects@/",
+		"--call=org.bluez=org.bluez.AgentManager1.RegisterAgent@/org/bluez",
+		"--call=org.bluez=org.bluez.AgentManager1.UnregisterAgent@/org/bluez",
+		"--broadcast=org.bluez=org.freedesktop.DBus.ObjectManager.*@/",
+	)
+	for _, adapter := range adapters {
+		if !adapterNamePattern.MatchString(adapter) {
+			continue
+		}
+		path := "/org/bluez/" + adapter
+		for _, method := range []string{"StartDiscovery", "SetDiscoveryFilter", "StopDiscovery"} {
+			args = append(args, "--call=org.bluez=org.bluez.Adapter1."+method+"@"+path)
+		}
+		for _, method := range []string{"org.bluez.Device1.Pair", "org.bluez.Device1.Connect", "org.bluez.GattCharacteristic1.ReadValue", "org.freedesktop.DBus.Properties.Get", "org.freedesktop.DBus.Properties.GetAll"} {
+			args = append(args, "--call=org.bluez="+method+"@"+path+"/*")
+		}
+		args = append(args, "--broadcast=org.bluez=org.freedesktop.DBus.Properties.PropertiesChanged@"+path+"/*")
+	}
+	return args
+}
+
+func injectBluetooth(tpl *corev1.PodTemplateSpec, targets, resources, adapters []string, controlsOnly bool) error {
 	image := os.Getenv("BLUEZ_DBUS_PROXY_IMAGE")
 	if image == "" {
 		return fmt.Errorf("BLUEZ_DBUS_PROXY_IMAGE is required when bluetooth is enabled")
@@ -502,7 +629,7 @@ func injectBluetooth(tpl *corev1.PodTemplateSpec, targets, resources, adapters [
 	tpl.Spec.Containers = append(tpl.Spec.Containers, corev1.Container{
 		Name: bluezProxyContainerName, Image: image,
 		Command: []string{"sh", "-ec"},
-		Args:    []string{"umask 0000; exec xdg-dbus-proxy unix:path=/run/dbus/system_bus_socket /run/olares-bluez/system_bus_socket --filter --talk=org.bluez --talk=org.freedesktop.DBus"},
+		Args:    bluezProxyArgs(adapters, controlsOnly),
 		SecurityContext: &corev1.SecurityContext{
 			AllowPrivilegeEscalation: ptr.To(false),
 			AppArmorProfile:          &corev1.AppArmorProfile{Type: corev1.AppArmorProfileTypeUnconfined},
@@ -536,6 +663,9 @@ func injectBluetooth(tpl *corev1.PodTemplateSpec, targets, resources, adapters [
 		}
 		container.VolumeMounts = append(container.VolumeMounts, corev1.VolumeMount{Name: bluezVolumeName, MountPath: "/run/olares-bluez"})
 		container.Env = append(container.Env, corev1.EnvVar{Name: "DBUS_SYSTEM_BUS_ADDRESS", Value: "unix:path=/run/olares-bluez/system_bus_socket"})
+		if controlsOnly {
+			container.Env = append(container.Env, corev1.EnvVar{Name: bluezControlAdaptersEnv, Value: strings.Join(adapters, ",")})
+		}
 	}
 	return nil
 }

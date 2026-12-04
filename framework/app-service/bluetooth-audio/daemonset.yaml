@@ -1,0 +1,97 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: bluetooth-audiod
+  namespace: os-system
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: bluetooth-audiod
+rules:
+  - apiGroups: [""]
+    resources: ["nodes"]
+    verbs: ["get", "patch"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["list"]
+  - apiGroups: ["apps"]
+    resources: ["deployments", "replicasets", "statefulsets"]
+    verbs: ["get"]
+  - apiGroups: ["app.bytetrade.io"]
+    resources: ["applications"]
+    verbs: ["list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: bluetooth-audiod
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: bluetooth-audiod
+subjects:
+  - kind: ServiceAccount
+    name: bluetooth-audiod
+    namespace: os-system
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: bluetooth-audiod
+  namespace: os-system
+spec:
+  selector:
+    matchLabels:
+      app: bluetooth-audiod
+  template:
+    metadata:
+      labels:
+        app: bluetooth-audiod
+    spec:
+      serviceAccountName: bluetooth-audiod
+      automountServiceAccountToken: true
+      nodeSelector:
+        app.bytetrade.io/bluetooth-audio: "enabled"
+      containers:
+        - name: audio
+          image: olares-local/bluetooth-audiod:dev
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+            - name: OLARES_PIPEWIRE_MANAGER
+              value: /run/host-sound/pipewire-0-manager
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsUser: 0
+            capabilities:
+              drop: ["ALL"]
+              add: ["DAC_OVERRIDE"]
+            seccompProfile:
+              type: RuntimeDefault
+          resources:
+            requests:
+              cpu: 20m
+              memory: 32Mi
+            limits:
+              memory: 128Mi
+          volumeMounts:
+            - name: host-sound
+              mountPath: /run/host-sound
+              readOnly: true
+            - name: scopes
+              mountPath: /run/olares/bluetooth-audio
+      volumes:
+        - name: host-sound
+          hostPath:
+            path: /run/user/1000
+            type: Directory
+        - name: scopes
+          hostPath:
+            path: /run/olares/bluetooth-audio
+            type: DirectoryOrCreate
