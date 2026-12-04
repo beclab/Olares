@@ -32,32 +32,38 @@ audio.playback
 
 ## 2. 要解决的问题
 
-蓝牙音频和 USB 音频有一个关键差异：蓝牙耳机在连接之前，不存在可供系统使用的音频端点。
+蓝牙音频和 USB 音频有一个关键差异：蓝牙适配器和附近的蓝牙设备可以在连接前被 BlueZ 发现，但可供应用使用的音频端点通常要等到耳机连接并完成 Profile 协商后才会出现。
 
 ```mermaid
 flowchart LR
     A[蓝牙适配器存在] --> B{耳机是否已连接}
-    B -- 否 --> C[只能发现 hci0 和附近设备]
+    B -- 否 --> C[可发现 hci0 和 BlueZ Device1 对象]
     C --> D[没有 PipeWire/PulseAudio source 或 sink]
-    B -- 是 --> E[BlueZ 完成 profile 协商]
+    B -- 是 --> E[BlueZ 完成 A2DP/HFP/HSP Profile 协商]
     E --> F[PipeWire/PulseAudio 创建音频端点]
     F --> G[出现 capture/playback 能力]
 ```
 
-如果沿用传统 Kubernetes Device Plugin 的静态模型，就必须先看到一个设备资源，再把资源写进 Pod。蓝牙耳机在应用启动后才由应用配对和连接，因此会形成循环依赖：
+连接可以由应用、宿主机或其他已授权组件发起，并不要求所有蓝牙耳机都由应用配对。这里关注的是容器内配对场景：耳机可能在应用 Pod 启动后才完成配对和连接，而在连接和 Profile 协商完成前，平台还没有可以选择和注入的音频 source/sink。
+
+如果沿用传统 Kubernetes Device Plugin 的静态模型，平台必须先看到音频设备资源，才能把它写进 Pod。这样就会形成依赖闭环：Pod 需要先运行才能让应用连接耳机，但静态音频资源又要在 Pod 创建前存在。
 
 ```mermaid
 flowchart TD
-    A[应用需要在容器内配对耳机] --> B[应用 Pod 必须先运行]
-    B --> C[耳机连接后才出现音频端点]
-    C --> D[传统做法要求修改 Pod 资源]
-    D --> E[Pod 必须重启]
-    E --> B
+    A[应用需要使用蓝牙音频] --> B[Pod 先获得 BlueZ 访问和休眠音频代理]
+    B --> C[应用、宿主机或其他授权组件连接耳机]
+    C --> D[完成 A2DP/HFP/HSP Profile 协商]
+    D --> E[宿主音频系统产生 source/sink]
+    E --> F{是否采用静态音频资源注入}
+    F -- 是 --> G[修改 Pod 模板并重启]
+    G --> B
+    F -- 否 --> H[broker 将端点动态接入现有 Pod]
 ```
 
-本设计打破这个循环：
+本设计通过预先提供控制面和休眠数据面来打破这个循环：
 
 - 用户绑定的是提前存在的 `device.bluetooth` 适配器；
+- BlueZ proxy 让应用可以在 Pod 内发起发现、配对和连接；
 - Pod 第一次启动时就注入一个休眠的音频代理和稳定的 Pulse socket；
 - 宿主机 broker 持续发现后来出现的蓝牙音频端点；
 - 耳机连接后，代理在原 Pod 内动态增加 source/sink；
