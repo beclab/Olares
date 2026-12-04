@@ -258,6 +258,9 @@ func TestInjectBluetoothHidesHostBusFromApplication(t *testing.T) {
 		t.Fatal("bluetooth socket leaked to non-target container")
 	}
 	proxy := tpl.Spec.Containers[2]
+	if len(proxy.Command) != 0 || len(proxy.Args) != 0 {
+		t.Fatalf("bluez proxy must use the image entrypoint: command=%v args=%v", proxy.Command, proxy.Args)
+	}
 	if len(tpl.Spec.Containers[0].Resources.Limits) != 1 {
 		t.Fatalf("Bluetooth attachment injected unexpected extended resources: %#v", tpl.Spec.Containers[0].Resources.Limits)
 	}

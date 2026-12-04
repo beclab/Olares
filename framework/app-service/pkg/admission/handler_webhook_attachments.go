@@ -578,8 +578,6 @@ func injectBluetooth(tpl *corev1.PodTemplateSpec, targets, resources, adapters, 
 	)
 	tpl.Spec.Containers = append(tpl.Spec.Containers, corev1.Container{
 		Name: bluezProxyContainerName, Image: image,
-		Command: []string{"sh", "-ec"},
-		Args:    []string{"umask 0000; exec xdg-dbus-proxy unix:path=/run/dbus/system_bus_socket /run/olares-bluez/system_bus_socket --filter --talk=org.bluez --talk=org.freedesktop.DBus"},
 		SecurityContext: &corev1.SecurityContext{
 			AllowPrivilegeEscalation: ptr.To(false),
 			AppArmorProfile:          &corev1.AppArmorProfile{Type: corev1.AppArmorProfileTypeUnconfined},
