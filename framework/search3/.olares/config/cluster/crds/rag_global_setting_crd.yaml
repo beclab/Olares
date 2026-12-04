@@ -22,7 +22,7 @@ spec:
             description: |-
               The one system-wide RAG policy selected from Search3's controlled catalog.
 
-              The five catalog selections are required on the wire. Values are stable keys, not free-form endpoints. `retrieval_parameters` is the only optional object: it is required for `hybrid-weighted-v1`, forbidden for the default profile, and contains only the bounded query-time values accepted by ADR-0008.
+              The five catalog selections are required on the wire. Values are stable keys, not free-form endpoints. `retrieval_parameters` is required for `hybrid-weighted-v1` and forbidden for the default profile. The optional minimum similarity is an owner-managed query-time fallback and never changes persisted index identity.
             properties:
               chunkPolicy:
                 enum:
@@ -33,6 +33,13 @@ spec:
                 enum:
                 - embedding-gemma-2-v1
                 type: string
+              minimumVectorSimilarityPercent:
+                description: Owner-managed fallback for vector/hybrid requests that do not provide a per-request floor. `None` preserves the historical no-floor behavior.
+                format: uint8
+                maximum: 100.0
+                minimum: 0.0
+                nullable: true
+                type: integer
               parserProfile:
                 enum:
                 - text-family-v1
