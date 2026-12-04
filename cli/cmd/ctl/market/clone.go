@@ -19,9 +19,11 @@ func NewCmdMarketClone(f *cmdutil.Factory) *cobra.Command {
 		Use:   "clone {app-name}",
 		Short: "Clone a multi-instance app under a new desktop title",
 		Long: `Clone a catalog application to create a new instance with a
-different title (POST /apps/{name}/clone). The source app does not need
-to be installed. An app is cloneable when allowMultipleInstall or
-templateOnly is true; pre-flight check the source app first if unsure.
+different title (POST /apps/{name}/clone). An app is cloneable when
+allowMultipleInstall or templateOnly is true; pre-flight check the source
+app first if unsure. A templateOnly app can be cloned without installing
+it; any other app is cloned from your own running instance, so install it
+(and make sure it is running) first.
 
 --title is REQUIRED and feeds the cloned app's desktop shortcut title.
 For apps that expose multiple entrances, use --entrance-title NAME=TITLE
@@ -129,9 +131,13 @@ func runClone(opts *MarketOptions, appName string) error {
 	if err := checkDeclaredComputeMode(appInfo, appName, computeMode); err != nil {
 		return opts.failOp("clone", appName, err)
 	}
-	selected := ""
+	consumerModes, err := parseConsumerModeFlags(opts.ConsumerModes)
+	if err != nil {
+		return opts.failOp("clone", appName, err)
+	}
+	selected := computeSelection{Consumers: consumerModes}
 	if atLeast126 {
-		selected = computeMode
+		selected.Mode = computeMode
 	}
 
 	// Template bodies (templateOnly) are cloned to create instances even
@@ -151,12 +157,12 @@ func runClone(opts *MarketOptions, appName string) error {
 	// branch even when the probe was skipped or failed (atLeast126 false).
 	if err != nil {
 		if checkType, raw := parseFailedCheck(resp); isComputeModeSelect(checkType) {
-			mode, merr := resolveComputeMode(raw, appName, computeMode, opts.isInteractive())
+			next, merr := resolveComputeSelection(raw, appName, computeMode, consumerModes, opts.isInteractive())
 			if merr != nil {
 				return opts.failOp("clone", appName, merr)
 			}
-			opts.info("Selected compute mode: %s", mode)
-			resp, err = mc.CloneApp(ctx, appName, source, title, mode, envs, entrances, templateClone)
+			opts.info("Selected compute mode: %s", next)
+			resp, err = mc.CloneApp(ctx, appName, source, title, next, envs, entrances, templateClone)
 		}
 	}
 	if err != nil {

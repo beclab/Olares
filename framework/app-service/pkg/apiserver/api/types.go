@@ -7,9 +7,15 @@ import (
 )
 
 const (
-	AppTokenKey                      = "bytetrade.io/token"
-	AppRepoURLKey                    = "bytetrade.io/repo-url"
+	AppTokenKey   = "bytetrade.io/token"
+	AppRepoURLKey = "bytetrade.io/repo-url"
+	// AppChartURLKey / AppChartDigestKey record the exact chart reference
+	// market sent with the last install or upgrade, when it sent one.
+	AppChartURLKey                   = "bytetrade.io/chart-url"
+	AppChartDigestKey                = "bytetrade.io/chart-digest"
 	AppVersionKey                    = "bytetrade.io/chart-version"
+	AppTargetChartVersionKey         = "bytetrade.io/target-chart-version"
+	AppPreUpgradeConfigKey           = "bytetrade.io/pre-upgrade-config"
 	AppMarketSourceKey               = constants.AppMarketSourceKey
 	AppInstallSourceKey              = "bytetrade.io/install-source"
 	AppUninstallAllKey               = "bytetrade.io/uninstall-all"
@@ -17,7 +23,13 @@ const (
 	AppStopAllKey                    = "bytetrade.io/stop-all"
 	AppResumeAllKey                  = "bytetrade.io/resume-all"
 	AppStopByControllerDuePendingPod = "bytetrade.io/pending-pod"
-	AppImagesKey                     = "bytetrade.io/images"
+	// AppStopReasonKey and AppStopMessageKey carry a pod-abnormal
+	// suspend's reason onto the StopOp entry handler. The handler
+	// copies them onto Status and the state-change event, then
+	// deletes them so a later user stop stays StopRequested.
+	AppStopReasonKey  = "bytetrade.io/stop-reason"
+	AppStopMessageKey = "bytetrade.io/stop-message"
+	AppImagesKey      = "bytetrade.io/images"
 	// AppPreUpgradeStateKey records the steady ApplicationManager intent
 	// (Running or Stopped) right before an UpgradeOp or ApplyEnvOp begins.
 	// upgrading_app/applying_env_app read it to decide whether to scale
@@ -136,6 +148,10 @@ type UpgradeRequest struct {
 	RepoURL string    `json:"repoURL"`
 	Version string    `json:"version"`
 	Source  AppSource `json:"source"`
+	// ChartURL (relative to RepoURL) and ChartDigest ("sha256:<hex>") name
+	// the exact package to install; sent by market builds that know them.
+	ChartURL    string `json:"chartUrl,omitempty"`
+	ChartDigest string `json:"chartDigest,omitempty"`
 }
 
 // InstallRequest represents a request to install an application.
@@ -150,7 +166,22 @@ type InstallRequest struct {
 	Title           string                  `json:"title"`
 	Entrances       []EntranceClone         `json:"entrances"`
 	SelectedGpuType string                  `json:"selectedGpuType"`
-	TemplateClone   bool                    `json:"templateClone"`
+	// SelectedGpuTypes chooses a mode per GPU consumer, keyed by workload,
+	// for apps declaring workload accelerators.
+	SelectedGpuTypes map[string]string `json:"selectedGpuTypes,omitempty"`
+	TemplateClone    bool              `json:"templateClone"`
+	// Version, ChartURL and ChartDigest name the exact package market
+	// rendered. They are honoured only together and only for non-clone
+	// installs; otherwise the chart is resolved from RepoURL's index.
+	Version     string `json:"version,omitempty"`
+	ChartURL    string `json:"chartUrl,omitempty"`
+	ChartDigest string `json:"chartDigest,omitempty"`
+}
+
+// HasChartRef reports whether the request carries a usable exact chart
+// reference.
+func (r *InstallRequest) HasChartRef() bool {
+	return r.RawAppName == "" && r.Version != "" && r.ChartURL != "" && r.ChartDigest != ""
 }
 
 type Image struct {
@@ -162,10 +193,6 @@ type Image struct {
 type UninstallRequest struct {
 	All        bool `json:"all"`
 	DeleteData bool `json:"deleteData"`
-	// Force bypasses the operation-state gate so an app stuck in a
-	// transitional state (e.g. initializing) can still be uninstalled. The
-	// controller cleans up any in-progress operation before uninstalling.
-	Force bool `json:"force"`
 }
 
 // StopRequest represents a request to stop an application.

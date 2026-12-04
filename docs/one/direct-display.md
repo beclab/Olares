@@ -49,7 +49,7 @@ This feature is currently in the **Alpha** stage and is not recommended for prod
 3. Enter the host login password you prepared above, and then press **Enter**. For security, characters will not appear on the screen as you type.
 
 :::tip
-If you prefer to prepare Olares One remotely, you can use SSH or Control Hub to download and install the package before connecting the display. See [Access Olares One terminal](https://www.olares.com/docs/one/access-overview) for the available methods.
+If you prefer to prepare Olares One remotely, you can use SSH to download and install the package before connecting the display. See [Access Olares One terminal](./access-overview.md) for the available methods.
 :::
 
 ## Step 2: Download and install the Olares Desktop preview package
@@ -63,16 +63,12 @@ If you prefer to prepare Olares One remotely, you can use SSH or Control Hub to 
 2. After the download finishes, install the package:
 
    ```bash
-   sudo bash -c 'apt update && DEBIAN_FRONTEND=noninteractive apt-get install -y -f ./olares-desktop_0.1.0_20260928_amd64.deb'
+   sudo bash -c 'apt update && DEBIAN_FRONTEND=noninteractive apt-get install -y -f -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" ./olares-desktop_0.1.0_20260928_amd64.deb'
    ```
 
-3. If prompted about the configuration file `/etc/default/apport`, press **Enter** to accept the default option `N` and keep the existing configuration.
+   The `--force-confdef` and `--force-confold` options handle configuration file conflicts automatically: use the default action when available, or keep the existing configuration when no default is available.
 
-   ```text
-   *** apport (Y/I/N/O/D/Z) [default=N] ?
-   ```
-
-4. Wait for the installation to finish and the terminal prompt to return.
+3. Wait for the installation to finish and the terminal prompt to return.
 
    ```text
    olares@olares:/tmp$

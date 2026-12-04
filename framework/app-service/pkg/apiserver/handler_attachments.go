@@ -8,14 +8,16 @@ import (
 	"path"
 	"regexp"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/apiserver/api"
 	"github.com/beclab/Olares/framework/app-service/pkg/appcfg"
+	"github.com/beclab/Olares/framework/app-service/pkg/attachments"
 	"github.com/beclab/Olares/framework/app-service/pkg/client/clientset"
 	"github.com/beclab/Olares/framework/app-service/pkg/constants"
+	"github.com/beclab/Olares/framework/app-service/pkg/deviceinventory"
+	"github.com/beclab/Olares/framework/app-service/pkg/utils"
 	appv1alpha1 "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
 
 	"github.com/emicklei/go-restful/v3"
@@ -25,40 +27,29 @@ import (
 )
 
 const (
-	deviceInventoryAnnotation = "bytetrade.io/devices"
+	deviceInventoryAnnotation = deviceinventory.Annotation
 	deviceLeaseNamespace      = "kube-node-lease"
 	deviceLeasePrefix         = "generic-device-plugin-"
 	attachmentsRevision       = "app.bytetrade.io/attachments-revision"
-	bluetoothNodeLabel        = "devices.bytetrade.io/bluetooth-capable"
 	deviceLeaseTimeout        = 30 * time.Second
 )
 
 var attachmentNamePattern = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
 
-type DeviceInventoryItem struct {
-	UID          string   `json:"uid"`
-	ResourceName string   `json:"resourceName"`
-	DisplayName  string   `json:"displayName,omitempty"`
-	Online       bool     `json:"online"`
-	Selectable   bool     `json:"selectable"`
-	KernelPaths  []string `json:"kernelPaths,omitempty"`
-	PortUnstable bool     `json:"portUnstable,omitempty"`
-	Node         string   `json:"node"`
-	Type         string   `json:"type"`
-	Reason       string   `json:"reason,omitempty"`
-}
-
-type nodeDeviceInventory struct {
-	SchemaVersion int                   `json:"schemaVersion"`
-	Serial        []DeviceInventoryItem `json:"serial,omitempty"`
-	Video         []DeviceInventoryItem `json:"video,omitempty"`
-	Audio         []DeviceInventoryItem `json:"audio,omitempty"`
-	HID           []DeviceInventoryItem `json:"hid,omitempty"`
-	Truncated     bool                  `json:"truncated,omitempty"`
-}
+type DeviceInventoryItem = deviceinventory.Item
+type nodeDeviceInventory = deviceinventory.Inventory
 
 type DeviceInventoryResponse struct {
 	Devices []DeviceInventoryItem `json:"devices"`
+}
+
+type ClusterDeviceInventoryItem struct {
+	DeviceInventoryItem
+	Reserved bool `json:"reserved,omitempty"`
+}
+
+type ClusterDeviceInventoryResponse struct {
+	Devices []ClusterDeviceInventoryItem `json:"devices"`
 }
 
 type AttachmentCapability struct {
@@ -70,6 +61,7 @@ type AttachmentCapabilityWorkload struct {
 	Name         string                 `json:"name"`
 	Replicas     *int32                 `json:"replicas"`
 	Capabilities []AttachmentCapability `json:"capabilities"`
+	RequiresGPU  bool                   `json:"requiresGpu,omitempty"`
 }
 
 type AttachmentCapabilitiesResponse struct {
@@ -79,7 +71,6 @@ type AttachmentCapabilitiesResponse struct {
 type AttachmentsResponse struct {
 	ResourceVersion string                   `json:"resourceVersion"`
 	Attachments     []appv1alpha1.Attachment `json:"attachments"`
-	Bluetooth       bool                     `json:"bluetooth"`
 }
 
 type UpdateAttachmentsRequest struct {
@@ -108,6 +99,13 @@ func (h *Handler) getAttachmentCapabilities(req *restful.Request, resp *restful.
 }
 
 func attachmentCapabilitiesResponse(cfg *appcfg.ApplicationConfig) AttachmentCapabilitiesResponse {
+	gpuWorkloads := make(map[string]bool)
+	for _, consumer := range cfg.GPUConsumers() {
+		if mode, ok := cfg.SelectedConsumerMode(consumer); ok && mode.Mode != "" && mode.Mode != utils.CPUType {
+			gpuWorkloads[consumer.Name] = true
+		}
+	}
+
 	names := make([]string, 0, len(cfg.WorkloadOptions))
 	for name := range cfg.WorkloadOptions {
 		names = append(names, name)
@@ -128,6 +126,7 @@ func attachmentCapabilitiesResponse(cfg *appcfg.ApplicationConfig) AttachmentCap
 			Name:         name,
 			Replicas:     option.Replicas,
 			Capabilities: capabilities,
+			RequiresGPU:  gpuWorkloads[name],
 		})
 	}
 	return AttachmentCapabilitiesResponse{Workloads: workloads}
@@ -149,8 +148,38 @@ func attachmentsResponse(app *appv1alpha1.Application) AttachmentsResponse {
 	if attachments == nil {
 		attachments = []appv1alpha1.Attachment{}
 	}
-	bluetooth, _ := strconv.ParseBool(app.Spec.Settings["bluetooth"])
-	return AttachmentsResponse{ResourceVersion: app.ResourceVersion, Attachments: attachments, Bluetooth: bluetooth}
+	return AttachmentsResponse{ResourceVersion: app.ResourceVersion, Attachments: attachments}
+}
+
+func (h *Handler) getClusterDeviceInventory(req *restful.Request, resp *restful.Response) {
+	ctx := req.Request.Context()
+	client := req.Attribute(constants.KubeSphereClientAttribute).(*clientset.ClientSet)
+	items, err := collectDeviceInventory(ctx, client, nil)
+	if err != nil {
+		api.HandleError(resp, req, err)
+		return
+	}
+
+	reservations, err := deviceReservations(ctx, client, "")
+	if err != nil {
+		api.HandleError(resp, req, err)
+		return
+	}
+
+	devices := make([]ClusterDeviceInventoryItem, 0, len(items))
+	for _, item := range items {
+		key := item.Node + "/" + item.Type + "/" + item.ResourceName
+		_, reserved := reservations[key]
+		devices = append(devices, ClusterDeviceInventoryItem{
+			DeviceInventoryItem: item,
+			// Keep physical selectability separate from exclusive reservations so
+			// callers can offer transfers for bindings they are allowed to manage.
+			Reserved: reserved && item.AccessMode != "shared",
+		})
+	}
+	if err := resp.WriteAsJson(&ClusterDeviceInventoryResponse{Devices: devices}); err != nil {
+		api.HandleInternalError(resp, req, err)
+	}
 }
 
 func (h *Handler) getDeviceInventory(req *restful.Request, resp *restful.Response) {
@@ -247,13 +276,14 @@ func collectDeviceInventory(ctx context.Context, client *clientset.ClientSet, al
 		lease, leaseErr := client.KubeClient.Kubernetes().CoordinationV1().Leases(deviceLeaseNamespace).Get(ctx, deviceLeasePrefix+node.Name, metav1.GetOptions{})
 		leaseHealthy := leaseErr == nil && lease.Spec.RenewTime != nil && time.Since(lease.Spec.RenewTime.Time) <= deviceLeaseTimeout
 		byType := map[string][]DeviceInventoryItem{
-			"device.serial": inventory.Serial,
-			"device.video":  inventory.Video,
-			"device.audio":  inventory.Audio,
-			"device.hid":    inventory.HID,
+			"device.serial":    inventory.Serial,
+			"device.video":     inventory.Video,
+			"device.audio":     inventory.Audio,
+			"device.hid":       inventory.HID,
+			"device.bluetooth": inventory.Bluetooth,
 		}
 		for capability, devices := range byType {
-			if _, ok := allowed[capability]; !ok {
+			if _, ok := allowed[capability]; allowed != nil && !ok {
 				continue
 			}
 			for _, item := range devices {
@@ -291,14 +321,25 @@ func sortDeviceInventory(items []DeviceInventoryItem) {
 }
 
 func applyDeviceReservations(ctx context.Context, client *clientset.ClientSet, current *appv1alpha1.Application, items []DeviceInventoryItem) error {
-	applications, err := client.AppClient.AppV1alpha1().Applications().List(ctx, metav1.ListOptions{})
+	reserved, err := deviceReservations(ctx, client, current.Name)
 	if err != nil {
 		return err
+	}
+	for i := range items {
+		applyDeviceReservation(&items[i], reserved)
+	}
+	return nil
+}
+
+func deviceReservations(ctx context.Context, client *clientset.ClientSet, exceptApp string) (map[string]string, error) {
+	applications, err := client.AppClient.AppV1alpha1().Applications().List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return nil, err
 	}
 	reserved := make(map[string]string)
 	for i := range applications.Items {
 		application := &applications.Items[i]
-		if application.Name == current.Name {
+		if application.Name == exceptApp {
 			continue
 		}
 		for _, attachment := range application.Spec.Attachments {
@@ -307,14 +348,18 @@ func applyDeviceReservations(ctx context.Context, client *clientset.ClientSet, c
 			}
 		}
 	}
-	for i := range items {
-		key := items[i].Node + "/" + items[i].Type + "/" + items[i].ResourceName
-		if appName, exists := reserved[key]; exists {
-			items[i].Selectable = false
-			items[i].Reason = fmt.Sprintf("device is attached to application %s", appName)
-		}
+	return reserved, nil
+}
+
+func applyDeviceReservation(item *DeviceInventoryItem, reserved map[string]string) {
+	if item.AccessMode == "shared" {
+		return
 	}
-	return nil
+	key := item.Node + "/" + item.Type + "/" + item.ResourceName
+	if appName, exists := reserved[key]; exists {
+		item.Selectable = false
+		item.Reason = fmt.Sprintf("device is attached to application %s", appName)
+	}
 }
 
 func (h *Handler) updateAttachments(req *restful.Request, resp *restful.Response) {
@@ -358,20 +403,11 @@ func (h *Handler) updateAttachments(req *restful.Request, resp *restful.Response
 		if attachment.Type != "folder" {
 			continue
 		}
-		if _, err := h.resolveAttachmentPath(req.Request.Context(), cfg, attachment); err != nil {
+		if _, err := attachments.ResolvePath(req.Request.Context(), h.ctrlClient, cfg, attachment); err != nil {
 			api.HandleUnprocessableEntity(resp, req, err)
 			return
 		}
 	}
-	bluetoothEnabled, _ := strconv.ParseBool(app.Spec.Settings["bluetooth"])
-	if bluetoothEnabled {
-		workloads := bluetoothWorkloadSet(cfg)
-		if err := validateBluetoothAttachmentNodes(req.Request.Context(), client, body.Attachments, workloads); err != nil {
-			api.HandleUnprocessableEntity(resp, req, err)
-			return
-		}
-	}
-
 	updated := app.DeepCopy()
 	updated.Spec.Attachments = append([]appv1alpha1.Attachment(nil), body.Attachments...)
 	updated, err = client.AppClient.AppV1alpha1().Applications().Update(req.Request.Context(), updated, metav1.UpdateOptions{})
@@ -383,49 +419,15 @@ func (h *Handler) updateAttachments(req *restful.Request, resp *restful.Response
 		api.HandleError(resp, req, err)
 		return
 	}
-	workloads := affectedWorkloads(app.Spec.Attachments, body.Attachments)
-	if err := restartAttachmentWorkloads(req.Request.Context(), client, app.Spec.Namespace, workloads); err != nil {
-		api.HandleError(resp, req, err)
-		return
-	}
+	//workloads := affectedWorkloads(app.Spec.Attachments, body.Attachments)
+	//if err := restartAttachmentWorkloads(req.Request.Context(), client, app.Spec.Namespace, workloads); err != nil {
+	//	api.HandleError(resp, req, err)
+	//	return
+	//}
 	result := attachmentsResponse(updated)
 	if err := resp.WriteAsJson(&result); err != nil {
 		api.HandleInternalError(resp, req, err)
 	}
-}
-
-func bluetoothWorkloadSet(cfg *appcfg.ApplicationConfig) map[string]struct{} {
-	result := make(map[string]struct{})
-	if cfg == nil {
-		return result
-	}
-	for workload, option := range cfg.WorkloadOptions {
-		if allowsCapability(option, "bluetooth") {
-			result[workload] = struct{}{}
-		}
-	}
-	return result
-}
-
-func validateBluetoothAttachmentNodes(ctx context.Context, client *clientset.ClientSet, attachments []appv1alpha1.Attachment, workloads map[string]struct{}) error {
-	checked := make(map[string]struct{})
-	for _, attachment := range attachments {
-		if _, enabled := workloads[attachment.Workload]; !enabled || attachment.Node == "" {
-			continue
-		}
-		if _, ok := checked[attachment.Node]; ok {
-			continue
-		}
-		node, err := client.KubeClient.Kubernetes().CoreV1().Nodes().Get(ctx, attachment.Node, metav1.GetOptions{})
-		if err != nil {
-			return fmt.Errorf("check bluetooth node %s: %w", attachment.Node, err)
-		}
-		if node.Labels[bluetoothNodeLabel] != "true" {
-			return fmt.Errorf("workload %q is pinned to node %q, which is not bluetooth capable", attachment.Workload, attachment.Node)
-		}
-		checked[attachment.Node] = struct{}{}
-	}
-	return nil
 }
 
 func allDeviceTypes(cfg *appcfg.ApplicationConfig) map[string]struct{} {

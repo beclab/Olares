@@ -103,7 +103,7 @@ spec:
           valueFrom:
             fieldRef:
               fieldPath: status.hostIP
-        image: beclab/intel-device-plugin:1.2.0
+        image: beclab/intel-device-plugin:1.2.1
         imagePullPolicy: IfNotPresent
         name: intel-gpu-plugin
         resources:

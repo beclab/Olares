@@ -17,21 +17,29 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
             {
               text: "Lares",
               link: "/use-cases/lares",
+              collapsed: true,
+              items: [
+                {
+                  text: "Research the web",
+                  link: "/use-cases/lares-web-research",
+                },
+                {
+                  text: "Use Blender",
+                  link: "/use-cases/blender-lares",
+                },
+                {
+                  text: "Use FlowStudio",
+                  link: "/use-cases/flowstudio-lares",
+                },
+                {
+                  text: "Use YuE2 Studio",
+                  link: "/use-cases/yue2-studio-lares",
+                },
+              ],
             },
             {
               text: "FlowStudio",
               link: "/use-cases/flowstudio",
-              collapsed: false,
-              items: [
-                {
-                  text: "Create in FlowStudio",
-                  link: "/use-cases/flowstudio-create",
-                },
-                {
-                  text: "Use through Lares",
-                  link: "/use-cases/flowstudio-lares",
-                },
-              ],
             },
           ],
         },
@@ -92,25 +100,6 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
                   ]
                 },
                 {
-                  text: "NemoClaw",
-                  link: "/use-cases/nemoclaw",
-                  collapsed: true,
-                  items: [
-                    {
-                      text: "Integrate with Google Workspace",
-                      link: "/use-cases/nemoclaw-google-workspace",
-                    },
-                    {
-                      text: "Manage Olares with Olares CLI",
-                      link: "/use-cases/nemoclaw-olares-cli",
-                    },
-                    {
-                      text: "Common issues",
-                      link: "/use-cases/nemoclaw-common-issues",
-                    },
-                  ]
-                },
-                {
                   text: "Hermes Agent",
                   link: "/use-cases/hermes",
                   collapsed: true,
@@ -120,6 +109,10 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
                       link: "/use-cases/hermes-ssh",
                     },
                   ],
+                },
+                {
+                  text: "MemPalace",
+                  link: "/use-cases/mempalace",
                 },
                 {
                   text: "OpenCode",
@@ -191,6 +184,10 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
               collapsed: true,
               items: [
                 {
+                  text: "Hermes Workspace",
+                  link: "/use-cases/hermes-workspace",
+                },
+                {
                   text: "Open WebUI",
                   link: "/use-cases/openwebui",
                   collapsed: true,
@@ -226,6 +223,10 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
                   link: "/use-cases/anythingllm",
                 },
                 {
+                  text: "Cognee",
+                  link: "/use-cases/cognee",
+                },
+                {
                   text: "Local Deep Research",
                   link: "/use-cases/local-deep-research",
                 },
@@ -252,81 +253,16 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
               ],
             },
             {
-              text: "Creative media",
-              collapsed: true,
-              items: [
-                {
-                  text: "Blender",
-                  link: "/use-cases/blender",
-                },
-                {
-                  text: "ComfyUI",
-                  link: "/use-cases/comfyui",
-                  collapsed: true,
-                  items: [
-                    {
-                      text: "Manage ComfyUI",
-                      link: "/use-cases/comfyui-launcher",
-                    },
-                    {
-                      text: "Use ComfyUI in Krita",
-                      link: "/use-cases/comfyui-for-krita",
-                    },
-                    {
-                      text: "Common issues",
-                      link: "/use-cases/comfyui-common-issues",
-                    },
-                  ]
-                },
-                {
-                  text: "Concat",
-                  link: "/use-cases/concat",
-                },
-                {
-                  text: "Open Design",
-                  link: "/use-cases/open-design",
-                },
-                {
-                  text: "ACE-Step 1.5",
-                  link: "/use-cases/ace-step-1.5",
-                },
-                /*{
-                  text: "ACE-Step",
-                  link: "/use-cases/ace-step",
-                },*/
-                /*{
-                  text: "Duix.Avatar",
-                  link: "/use-cases/duix-avatar",
-                },*/
-                // {
-                //   text: "Stable Diffusion",
-                //   link: "/use-cases/stable-diffusion",
-                // },
-                {
-                  text: "Whisper-WebUI",
-                  link: "/use-cases/whisper-webui",
-                },
-                {
-                  text: "Presenton",
-                  link: "/use-cases/presenton",
-                },
-                {
-                  text: "Speaches",
-                  link: "/use-cases/speaches",
-                },
-                {
-                  text: "IndexTTS2",
-                  link: "/use-cases/indextts2",
-                },
-              ],
-            },
-            {
               text: "Model services",
               collapsed: true,
               items: [
                 {
                   text: "Bifrost",
                   link: "/use-cases/bifrost",
+                },
+                {
+                  text: "Colibri",
+                  link: "/use-cases/colibri",
                 },
                 {
                   text: "LiteLLM",
@@ -357,6 +293,86 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
                 {
                   text: "Isaac Lab",
                   link: "/use-cases/isaac-lab",
+                },
+              ],
+            },
+          ],
+        },
+        {
+          text: "Creative media",
+          collapsed: false,
+          items: [
+            {
+              text: "Blender",
+              link: "/use-cases/blender",
+            },
+            {
+              text: "ComfyUI",
+              link: "/use-cases/comfyui",
+              collapsed: true,
+              items: [
+                {
+                  text: "Manage ComfyUI",
+                  link: "/use-cases/comfyui-launcher",
+                },
+                {
+                  text: "Use ComfyUI in Krita",
+                  link: "/use-cases/comfyui-for-krita",
+                },
+                {
+                  text: "Common issues",
+                  link: "/use-cases/comfyui-common-issues",
+                },
+              ]
+            },
+            {
+              text: "Concat",
+              link: "/use-cases/concat",
+            },
+            {
+              text: "Music Studio",
+              link: "/use-cases/music-studio",
+            },
+            {
+              text: "Open Design",
+              link: "/use-cases/open-design",
+            },
+            {
+              text: "Presenton",
+              link: "/use-cases/presenton",
+            },
+            {
+              text: "Qwen Image 2.1",
+              link: "/use-cases/qwen-image-2.1",
+            },
+            /*{
+              text: "Duix.Avatar",
+              link: "/use-cases/duix-avatar",
+            },*/
+            // {
+            //   text: "Stable Diffusion",
+            //   link: "/use-cases/stable-diffusion",
+            // },
+            {
+              text: "Whisper-WebUI",
+              link: "/use-cases/whisper-webui",
+            },
+            {
+              text: "Speaches",
+              link: "/use-cases/speaches",
+            },
+            {
+              text: "IndexTTS2",
+              link: "/use-cases/indextts2",
+            },
+            {
+              text: "YuE2 Studio",
+              link: "/use-cases/yue2-studio",
+              collapsed: true,
+              items: [
+                {
+                  text: "Protect the MCP connection",
+                  link: "/use-cases/yue2-studio-mcp-auth",
                 },
               ],
             },
@@ -425,6 +441,10 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
             {
               text: "Navidrome",
               link: "/use-cases/navidrome",
+            },
+            {
+              text: "Plex",
+              link: "/use-cases/plex",
             },
             {
               text: "TREK (NOMAD)",
@@ -503,6 +523,10 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
               link: "/use-cases/karakeep",
             },
             {
+              text: "Linkwarden",
+              link: "/use-cases/linkwarden",
+            },
+            {
               text: "n8n",
               link: "/use-cases/n8n",
             },
@@ -537,6 +561,10 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
                 },
               ],
             },
+            {
+              text: "wger",
+              link: "/use-cases/wger",
+            },
             // {
             //   text: "Stirling PDF",
             //   link: "/use-cases/stirling-pdf",
@@ -550,6 +578,10 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
             {
               text: "JupyterHub",
               link: "/use-cases/jupyterhub",
+            },
+            {
+              text: "Supabase",
+              link: "/use-cases/supabase",
             },
           ]
         },
@@ -580,6 +612,10 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
             {
               text: "FlareSolverr",
               link: "/use-cases/flaresolverr",
+            },
+            {
+              text: "RustDesk Server",
+              link: "/use-cases/rustdesk",
             },
             {
               text: "SearXNG",

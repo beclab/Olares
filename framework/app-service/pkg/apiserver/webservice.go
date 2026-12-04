@@ -207,6 +207,12 @@ func addServiceToContainer(c *restful.Container, handler *Handler) error {
 		Param(ws.PathParameter(ParamAppName, "the name of a application")).
 		Returns(http.StatusOK, "Success to get the application settings", nil))
 
+	ws.Route(ws.GET("/hardware/device-inventory").
+		To(handler.getClusterDeviceInventory).
+		Doc("List physical devices and exclusive reservation status for all nodes").
+		Metadata(restfulspec.KeyOpenAPITags, MODULE_TAGS).
+		Returns(http.StatusOK, "Cluster device inventory", &ClusterDeviceInventoryResponse{}))
+
 	ws.Route(ws.GET("/applications/{"+ParamAppName+"}/device-inventory").
 		To(handler.getDeviceInventory).
 		Doc("list selectable physical devices for an application workload").
@@ -306,106 +312,6 @@ func addServiceToContainer(c *restful.Container, handler *Handler) error {
 		Reads(UpdateDeviceSupportTypeRequest{}).
 		Returns(http.StatusOK, "Success to switch compute device support type", &DeviceSupportTypeSwitchResponse{}))
 
-	// handler_webhook
-	ws.Route(ws.POST("/sandbox/inject").
-		To(handler.sandboxInject).
-		Doc("mutating webhook for sandbox sidecar injection ").
-		Metadata(restfulspec.KeyOpenAPITags, MODULE_TAGS).
-		Returns(http.StatusOK, "Success to inject", nil)).
-		Consumes(restful.MIME_JSON)
-
-	// handler application namespace validate
-	ws.Route(ws.POST("/appns/validate").
-		To(handler.appNamespaceValidate).
-		Doc("validating webhook for validate app install namespace").
-		Metadata(restfulspec.KeyOpenAPITags, MODULE_TAGS).
-		Returns(http.StatusOK, "App namespace validated success", nil)).
-		Consumes(restful.MIME_JSON)
-
-	ws.Route(ws.POST("/tls-replica-mount/validate").
-		To(handler.tlsReplicaMountValidate).
-		Doc("validating webhook denying cross-tenant tls-replica private-key bypass mounts").
-		Metadata(restfulspec.KeyOpenAPITags, MODULE_TAGS).
-		Returns(http.StatusOK, "Pod tls-replica mount validated success", nil)).
-		Consumes(restful.MIME_JSON)
-
-	ws.Route(ws.POST("/runasuser/inject").
-		To(handler.handleRunAsUser).
-		Doc("mutating webhook for inject runasuser 1000 for third party app's pod").
-		Metadata(restfulspec.KeyOpenAPITags, MODULE_TAGS).
-		Returns(http.StatusOK, "inject runasuser success", nil)).
-		Consumes(restful.MIME_JSON)
-
-	ws.Route(ws.POST("/clicredential/inject").
-		To(handler.handleCliCredential).
-		Doc("mutating webhook for mounting the olares-cli credential into an app pod").
-		Metadata(restfulspec.KeyOpenAPITags, MODULE_TAGS).
-		Returns(http.StatusOK, "inject olares-cli credential success", nil)).
-		Consumes(restful.MIME_JSON)
-
-	ws.Route(ws.POST("/workflow/inject").
-		To(handler.cronWorkflowInject).
-		Doc("mutating webhook for cron workflow").
-		Metadata(restfulspec.KeyOpenAPITags, MODULE_TAGS).
-		Returns(http.StatusOK, "cron workflow inject success", nil)).
-		Consumes(restful.MIME_JSON)
-
-	ws.Route(ws.POST("/workflow/validate").
-		To(handler.argoResourcesValidate).
-		Doc("validating webhook for argo workflow resources namespace").
-		Metadata(restfulspec.KeyOpenAPITags, MODULE_TAGS).
-		Returns(http.StatusOK, "argo workflow resources validate success", nil)).
-		Consumes(restful.MIME_JSON)
-
-	ws.Route(ws.POST("/gpulimit/inject").
-		To(handler.gpuLimitInject).
-		Doc("add resources limits for deployment/statefulset").
-		Metadata(restfulspec.KeyOpenAPITags, MODULE_TAGS).
-		Returns(http.StatusOK, "add limit success", nil)).
-		Consumes(restful.MIME_JSON)
-
-	ws.Route(ws.POST("/app-label/inject").
-		To(handler.appLabelInject).
-		Doc("add resources limits for deployment/statefulset").
-		Metadata(restfulspec.KeyOpenAPITags, MODULE_TAGS).
-		Returns(http.StatusOK, "add limit success", nil)).
-		Consumes(restful.MIME_JSON)
-
-	ws.Route(ws.POST("/macvlan-init/inject").
-		To(handler.macvlanInitInject).
-		Doc("mutating webhook to inject macvlan reply-via-eth0 init container").
-		Metadata(restfulspec.KeyOpenAPITags, MODULE_TAGS).
-		Returns(http.StatusOK, "Success to inject", nil)).
-		Consumes(restful.MIME_JSON)
-
-	ws.Route(ws.POST("/macvlan-init/validate").
-		To(handler.macvlanAnnotationValidate).
-		Doc("validating webhook to prevent direct underlay macvlan annotations").
-		Metadata(restfulspec.KeyOpenAPITags, MODULE_TAGS).
-		Returns(http.StatusOK, "Success to validate", nil)).
-		Consumes(restful.MIME_JSON)
-
-	ws.Route(ws.POST("/podarch/inject").
-		To(handler.podArchInject).
-		Doc("mutating webhook to inject kubernetes.io/arch nodeSelector for single-arch apps").
-		Metadata(restfulspec.KeyOpenAPITags, MODULE_TAGS).
-		Returns(http.StatusOK, "Success to inject", nil)).
-		Consumes(restful.MIME_JSON)
-
-	ws.Route(ws.POST("/provider-registry/validate").
-		To(handler.providerRegistryValidate).
-		Doc("validating webhook for validate app install namespace").
-		Metadata(restfulspec.KeyOpenAPITags, MODULE_TAGS).
-		Returns(http.StatusOK, "provider registry validated success", nil)).
-		Consumes(restful.MIME_JSON)
-
-	ws.Route(ws.POST("/user/validate").
-		To(handler.userValidate).
-		Doc("validating webhook for validate user creation").
-		Metadata(restfulspec.KeyOpenAPITags, MODULE_TAGS).
-		Returns(http.StatusOK, "user validated success", nil)).
-		Consumes(restful.MIME_JSON)
-
 	ws.Route(ws.POST("/metrics/highload").
 		To(handler.highload).
 		Doc("Provide system resources high load event to callback").
@@ -418,9 +324,12 @@ func addServiceToContainer(c *restful.Container, handler *Handler) error {
 		Metadata(restfulspec.KeyOpenAPITags, MODULE_TAGS).
 		Returns(http.StatusOK, "Success", nil))
 
-	// app operate
+	// app operate — routed to v2 handlers backed by the app-lifecycle
+	// Runner. handler.queued serialises per-app HTTP work so the v2
+	// handlers patch AM.Spec one operation at a time. The
+	// ApplicationManager watch enqueues the Runner.
 	ws.Route(ws.POST("/apps/{"+ParamAppName+"}/install").
-		To(handler.queued(handler.install)).
+		To(handler.queued(handler.installV2)).
 		Doc("Install the application").
 		Metadata(restfulspec.KeyOpenAPITags, MODULE_TAGS).
 		Param(ws.PathParameter(ParamAppName, "the name of a application")).
@@ -441,35 +350,35 @@ func addServiceToContainer(c *restful.Container, handler *Handler) error {
 		Returns(http.StatusOK, "Success to validate the compute resource binding", &ComputeBindingValidationResponse{}))
 
 	ws.Route(ws.DELETE("/apps/{"+ParamAppName+"}/compute-resources/bindings").
-		To(handler.queued(handler.suspend)).
+		To(handler.queued(handler.suspendV2)).
 		Doc("Suspend the application to release compute resource bindings").
 		Metadata(restfulspec.KeyOpenAPITags, MODULE_TAGS).
 		Param(ws.PathParameter(ParamAppName, "the name of a application")).
 		Returns(http.StatusOK, "Success to suspend the application", &api.InstallationResponse{}))
 
 	ws.Route(ws.POST("/apps/{"+ParamAppName+"}/uninstall").
-		To(handler.queued(handler.uninstall)).
+		To(handler.queued(handler.uninstallV2)).
 		Doc("Uninstall the application").
 		Metadata(restfulspec.KeyOpenAPITags, MODULE_TAGS).
 		Param(ws.PathParameter(ParamAppName, "the name of a application")).
 		Returns(http.StatusOK, "Success to begin a uninstallation of the application", &api.InstallationResponse{}))
 
 	ws.Route(ws.POST("/apps/{"+ParamAppName+"}/suspend").
-		To(handler.queued(handler.suspend)).
+		To(handler.queued(handler.suspendV2)).
 		Doc("suspend the application").
 		Metadata(restfulspec.KeyOpenAPITags, MODULE_TAGS).
 		Param(ws.PathParameter(ParamAppName, "the name of a application")).
 		Returns(http.StatusOK, "Success to suspend of the application", &api.InstallationResponseData{}))
 
 	ws.Route(ws.POST("/apps/{"+ParamAppName+"}/resume").
-		To(handler.queued(handler.resume)).
+		To(handler.queued(handler.resumeV2)).
 		Doc("resume the application").
 		Metadata(restfulspec.KeyOpenAPITags, MODULE_TAGS).
 		Param(ws.PathParameter(ParamAppName, "the name of a application")).
 		Returns(http.StatusOK, "Success to begin to resume the application", &api.InstallationResponseData{}))
 
 	ws.Route(ws.POST("/apps/{"+ParamAppName+"}/upgrade").
-		To(handler.queued(handler.appUpgrade)).
+		To(handler.queued(handler.appUpgradeV2)).
 		Reads(api.UpgradeRequest{}).
 		Doc("Upgrade the application").
 		Metadata(restfulspec.KeyOpenAPITags, MODULE_TAGS).
@@ -477,14 +386,14 @@ func addServiceToContainer(c *restful.Container, handler *Handler) error {
 		Returns(http.StatusOK, "Success to begin upgrade of the application", &api.ReleaseUpgradeResponse{}))
 
 	ws.Route(ws.POST("/apps/{"+ParamAppName+"}/applyenv").
-		To(handler.queued(handler.appApplyEnv)).
+		To(handler.queued(handler.appApplyEnvV2)).
 		Doc("Apply the application environment variables").
 		Metadata(restfulspec.KeyOpenAPITags, MODULE_TAGS).
 		Param(ws.PathParameter(ParamAppName, "the name of a application")).
 		Returns(http.StatusOK, "Success to begin apply of the application environment variables", &api.Response{}))
 
 	ws.Route(ws.POST("/apps/{"+ParamAppName+"}/cancel").
-		To(handler.queued(handler.cancel)).
+		To(handler.queued(handler.cancelV2)).
 		Doc("cancel pending or installing app").
 		Metadata(restfulspec.KeyOpenAPITags, MODULE_TAGS).
 		Param(ws.PathParameter(ParamInstallationID, "the id of a installation or uninstallation")).
@@ -625,107 +534,6 @@ func addServiceToContainer(c *restful.Container, handler *Handler) error {
 		Metadata(restfulspec.KeyOpenAPITags, MODULE_TAGS).
 		Returns(http.StatusOK, "get nodes of terminus", nil))
 
-	ws.Route(ws.POST("/recommends/{"+ParamWorkflowName+"}/install").
-		To(handler.installRecommend).
-		Doc("Install the recommend workflow").
-		Metadata(restfulspec.KeyOpenAPITags, MODULE_TAGS).
-		Param(ws.PathParameter(ParamWorkflowName, "the name of a workflow")).
-		Returns(http.StatusOK, "Success to install the workflow", &api.InstallationResponse{}))
-
-	ws.Route(ws.POST("/recommends/{"+ParamWorkflowName+"}/uninstall").
-		To(handler.uninstallRecommend).
-		Doc("Uninstall the recommend workflow").
-		Metadata(restfulspec.KeyOpenAPITags, MODULE_TAGS).
-		Param(ws.PathParameter(ParamWorkflowName, "the name of a recommend")).
-		Returns(http.StatusOK, "Success to uninstall the recommend", &api.InstallationResponse{}))
-
-	ws.Route(ws.POST("/recommends/{"+ParamWorkflowName+"}/upgrade").
-		To(handler.upgradeRecommend).
-		Doc("upgrade the recommend workflow").
-		Metadata(restfulspec.KeyOpenAPITags, MODULE_TAGS).
-		Param(ws.PathParameter(ParamWorkflowName, "the name of a recommend")).
-		Returns(http.StatusOK, "Success to upgrade the recommend", &api.InstallationResponse{}))
-
-	ws.Route(ws.GET("/recommends/{"+ParamWorkflowName+"}/status").
-		To(handler.statusRecommend).
-		Doc("get the recommend workflow status").
-		Metadata(restfulspec.KeyOpenAPITags, MODULE_TAGS).
-		Param(ws.PathParameter(ParamWorkflowName, "the name of a recommend")).
-		Returns(http.StatusOK, "Success to get the recommend status", &api.InstallationResponse{}))
-
-	ws.Route(ws.GET("/recommends/status").
-		To(handler.statusRecommendList).
-		Doc("get the recommend workflow status list").
-		Metadata(restfulspec.KeyOpenAPITags, MODULE_TAGS).
-		Returns(http.StatusOK, "Success to get the recommend status list", &api.InstallationResponse{}))
-
-	ws.Route(ws.GET("/recommenddev/{"+UserName+"}/status").
-		To(handler.statusListDev).
-		Doc("get the recommend workflow status list dev").
-		Metadata(restfulspec.KeyOpenAPITags, MODULE_TAGS).
-		Returns(http.StatusOK, "Success to get the recommend status list", &api.InstallationResponse{}))
-
-	ws.Route(ws.GET("/recommends/{"+ParamWorkflowName+"}/operate").
-		To(handler.operateRecommend).
-		Doc("get specified recommend operate").
-		Metadata(restfulspec.KeyOpenAPITags, MODULE_TAGS).
-		Param(ws.PathParameter(ParamWorkflowName, "the name of recommend")).
-		Returns(http.StatusOK, "Success to get a workflow operate", nil))
-
-	ws.Route(ws.GET("/recommends/operate").
-		To(handler.operateRecommendList).
-		Doc("get recommends operate list").
-		Metadata(restfulspec.KeyOpenAPITags, MODULE_TAGS).
-		Returns(http.StatusOK, "get recommends operate list", nil))
-
-	// middleware route
-	ws.Route(ws.POST("/middlewares/{"+ParamAppName+"}/install").
-		To(handler.installMiddleware).
-		Doc("Install the middleware").
-		Metadata(restfulspec.KeyOpenAPITags, MODULE_TAGS).
-		Param(ws.PathParameter(ParamWorkflowName, "the name of a middleware")).
-		Returns(http.StatusOK, "Success to install the middleware", &api.InstallationResponse{}))
-
-	ws.Route(ws.POST("/middlewares/{"+ParamAppName+"}/uninstall").
-		To(handler.uninstallMiddleware).
-		Doc("Uninstall the middleware").
-		Metadata(restfulspec.KeyOpenAPITags, MODULE_TAGS).
-		Param(ws.PathParameter(ParamWorkflowName, "the name of a recommend")).
-		Returns(http.StatusOK, "Success to uninstall the middleware", &api.InstallationResponse{}))
-
-	ws.Route(ws.GET("/middlewares/{"+ParamAppName+"}/status").
-		To(handler.statusMiddleware).
-		Doc("get the middleware status").
-		Metadata(restfulspec.KeyOpenAPITags, MODULE_TAGS).
-		Param(ws.PathParameter(ParamWorkflowName, "the name of a middleware")).
-		Returns(http.StatusOK, "Success to get the middleware status", &api.InstallationResponse{}))
-
-	ws.Route(ws.GET("/middlewares/status").
-		To(handler.statusMiddlewareList).
-		Doc("get the middleware status list").
-		Metadata(restfulspec.KeyOpenAPITags, MODULE_TAGS).
-		Returns(http.StatusOK, "Success to get the recommend status list", &api.InstallationResponse{}))
-
-	ws.Route(ws.GET("/middlewares/{"+ParamAppName+"}/operate").
-		To(handler.operateMiddleware).
-		Doc("get specified middleware operate").
-		Metadata(restfulspec.KeyOpenAPITags, MODULE_TAGS).
-		Param(ws.PathParameter(ParamWorkflowName, "the name of middleware")).
-		Returns(http.StatusOK, "Success to get a middleware operate", nil))
-
-	ws.Route(ws.GET("/middlewares/operate").
-		To(handler.operateMiddlewareList).
-		Doc("get middlewares operate list").
-		Metadata(restfulspec.KeyOpenAPITags, MODULE_TAGS).
-		Returns(http.StatusOK, "get middleware operate list", nil))
-
-	ws.Route(ws.POST("/middlewares/{"+ParamAppName+"}/cancel").
-		To(handler.cancelMiddleware).
-		Doc("cancel installing middleware").
-		Metadata(restfulspec.KeyOpenAPITags, MODULE_TAGS).
-		Param(ws.PathParameter(ParamInstallationID, "the id of a installation or uninstallation")).
-		Returns(http.StatusOK, "Success to cancel app install", &api.InstallationResponse{}))
-
 	ws.Route(ws.POST("/systemenvs").
 		To(handler.createSystemEnv).
 		Doc("create a system environment variable (admin only)").
@@ -844,13 +652,6 @@ func addServiceToContainer(c *restful.Container, handler *Handler) error {
 		Doc("return admin list").
 		Metadata(restfulspec.KeyOpenAPITags, MODULE_TAGS).
 		Returns(http.StatusOK, "Success to get admin username", nil))
-
-	ws.Route(ws.POST("/applicationmanager/validate").
-		To(handler.applicationManagerValidate).
-		Doc("validating webhook for validate user creation").
-		Metadata(restfulspec.KeyOpenAPITags, MODULE_TAGS).
-		Returns(http.StatusOK, "user validated success", nil)).
-		Consumes(restful.MIME_JSON)
 
 	c.Add(ws)
 

@@ -46,15 +46,6 @@ func (u upgraderBase) NeedRestart() bool {
 	return false
 }
 
-// ReplaceBinaries and ImportImages are empty in the base: swapping the
-// binaries and loading the images are carried out by olaresd before it hands
-// a stage to olares-cli, so no olares-cli task implements them today. They
-// exist as stages because the flow has those points, and a version that needs
-// to do something extra there now has somewhere to put it.
-func (u upgraderBase) ReplaceBinaries() []task.Interface { return nil }
-
-func (u upgraderBase) ImportImages() []task.Interface { return nil }
-
 // PreUpgradeNode is what every machine does to itself before the cluster is
 // upgraded. /etc/hosts is the machine's own file, and the entries it manages
 // are how this node resolves the others.
@@ -151,6 +142,7 @@ func (u upgraderBase) UpgradeSystemComponents() []task.Interface {
 	// so put this at last to make the whole pipeline
 	// reentrant
 	tasks := []task.Interface{
+		terminus.GenericDevicePluginTask(),
 		&task.LocalTask{
 			Name:   "UpgradeGPUPlugin",
 			Action: new(gpu.InstallPlugin),
@@ -185,7 +177,7 @@ func (u upgraderBase) UpgradeSystemComponents() []task.Interface {
 		},
 		&task.LocalTask{
 			Name:   "UpgradeL4BFLProxy",
-			Action: &upgradeL4BFLProxy{Tag: "v0.3.48"},
+			Action: &upgradeL4BFLProxy{Tag: "v0.4.1"},
 			Retry:  6,
 			Delay:  15 * time.Second,
 		},

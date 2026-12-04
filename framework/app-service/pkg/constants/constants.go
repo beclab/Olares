@@ -14,6 +14,9 @@ const (
 	ApplicationDefaultThirdLevelDomain = "applications.app.bytetrade.io/default-thirdlevel-domains"
 	ApplicationNameLabel               = "applications.app.bytetrade.io/name"
 	ApplicationMacvlanInitLabel        = "applications.app.bytetrade.io/macvlan-init"
+	MacvlanReplyInitContainerName      = "macvlan-reply-via-eth0"
+	OverlayMacvlanNetworkName          = "underlay-macvlan"
+	OverlayMacvlanNetworkNamespace     = "kube-system"
 	ApplicationRawAppNameLabel         = "applications.app.bytetrade.io/raw-app-name"
 	ApplicationAppGroupLabel           = "applications.app.bytetrade.io/group"
 	ApplicationAuthorLabel             = "applications.app.bytetrade.io/author"
@@ -44,6 +47,7 @@ const (
 	ApplicationTailScaleKey           = "applications.app.bytetrade.io/tailscale"
 	ApplicationRequiredGPU            = "applications.app.bytetrade.io/required_gpu"
 	AppPodGPUConsumePolicy            = "gpu.bytetrade.io/app-pod-consume-policy"
+	AppGPUConsumerLabel               = "gpu.bytetrade.io/consumer"
 	ApplicationPolicies               = "applications.app.bytetrade.io/policies"
 	ApplicationMobileSupported        = "applications.app.bytetrade.io/mobile_supported"
 	ApplicationClusterDep             = "applications.app.bytetrade.io/need_cluster_scoped_app"
@@ -319,7 +323,7 @@ func IsRemoteOptionsHostAllowed(host string) bool {
 
 // AppMgrTerminalRetention bounds how long an ApplicationManager is allowed to
 // linger in a safely-deletable terminal state (Uninstalled / InstallingCanceled
-// / PendingCanceled / DownloadingCanceled / DownloadFailed / InstallFailed)
+// / PendingCanceled / DownloadingCanceled / DownloadFailed)
 // before the GC controller reclaims it. The retention gives operators a window
 // to inspect the failure reason / op record and gives the install-failure
 // cleanup helper plenty of time to converge the rare NS-finalizer-stuck case
@@ -365,6 +369,7 @@ const (
 	// path uses this to land the app in `stopped` with
 	// AppUnschedulable as the user-facing reason.
 	ComputeAllocationFailed ResourceConditionType = "ComputeAllocationFailed"
+	GPUSelectionRequired                          = "GPUSelectionRequired"
 	// ComputeModeUnavailable is emitted by computeModeValidator when the
 	// app's selected GPU/compute mode has no runnable placement on the
 	// cluster (compute.AppInstallable returned false).

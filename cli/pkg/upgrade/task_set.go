@@ -93,7 +93,7 @@ type upgradeContainerdAction struct {
 }
 
 func (u *upgradeContainerdAction) Execute(runtime connector.Runtime) error {
-	m, err := manifest.ReadAll(u.KubeConf.Arg.Manifest)
+	m, err := manifest.FromCache(u.PipelineCache)
 	if err != nil {
 		return err
 	}
@@ -171,6 +171,18 @@ func (a *migrateContainerdConfigV3Action) Execute(runtime connector.Runtime) err
 
 	// On GPU nodes the old inline nvidia runtime was just overwritten; re-apply it
 	// as a conf.d drop-in via the (drop-in aware) nvidia-container-toolkit.
+	return a.migrateNvidiaContainerRuntime(runtime)
+}
+
+func (a *migrateContainerdConfigV3Action) migrateNvidiaContainerRuntime(runtime connector.Runtime) error {
+	return (&migrateNvidiaContainerToolkitAction{KubeAction: a.KubeAction}).Execute(runtime)
+}
+
+type migrateNvidiaContainerToolkitAction struct {
+	common.KubeAction
+}
+
+func (a *migrateNvidiaContainerToolkitAction) Execute(runtime connector.Runtime) error {
 	model, _, err := utils.DetectNvidiaModelAndArch(runtime)
 	if err != nil {
 		// A detection error means the probe command itself could not run (infra /
@@ -178,19 +190,37 @@ func (a *migrateContainerdConfigV3Action) Execute(runtime connector.Runtime) err
 		// Since the v2->v3 rewrite just removed any inline nvidia runtime, silently
 		// skipping on error would leave a GPU node without a default runtime, so
 		// fail loudly and let the upgrade be retried.
-		return errors.Wrap(errors.WithStack(err), "detect nvidia gpu for containerd v3 migration failed")
+		return errors.Wrap(errors.WithStack(err), "detect nvidia gpu for toolkit migration failed")
 	}
 	if strings.TrimSpace(model) == "" {
 		return nil
 	}
 	logger.Infof("nvidia gpu detected (%s), migrating nvidia container runtime to a conf.d drop-in", model)
-	if err := (&gpu.InstallNvidiaContainerToolkit{}).Execute(runtime); err != nil {
+	if err := (&gpu.InstallNvidiaContainerToolkit{KubeAction: a.KubeAction}).Execute(runtime); err != nil {
 		return errors.Wrap(errors.WithStack(err), "install nvidia-container-toolkit failed")
 	}
 	if err := (&gpu.ConfigureContainerdRuntime{}).Execute(runtime); err != nil {
 		return errors.Wrap(errors.WithStack(err), "configure nvidia containerd runtime failed")
 	}
 	return nil
+}
+
+func migrateNvidiaContainerToolkit() []task.Interface {
+	return []task.Interface{
+		&task.LocalTask{
+			Name:   "MigrateNvidiaContainerToolkit",
+			Action: new(migrateNvidiaContainerToolkitAction),
+			Retry:  3,
+			Delay:  10 * time.Second,
+		},
+		&task.LocalTask{
+			Name:    "RestartNvidiaContainerd",
+			Prepare: new(gpu.NvidiaGraphicsCard),
+			Action:  new(container.RestartContainerd),
+			Retry:   3,
+			Delay:   10 * time.Second,
+		},
+	}
 }
 
 const (
@@ -486,6 +516,22 @@ type upgradeL4BFLProxy struct {
 }
 
 func (u *upgradeL4BFLProxy) Execute(runtime connector.Runtime) error {
+	kube, err := kubeClientFromRuntime()
+	if err != nil {
+		return errors.Wrap(errors.WithStack(err), "failed to create kubernetes client")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	exists, err := l4ProxyDeploymentExists(ctx, kube)
+	if err != nil {
+		return err
+	}
+	if !exists {
+		logger.Infof("%s deployment not found in namespace %s, skipping L4 upgrade to version %s",
+			l4ProxyDeploymentName, l4ProxyNamespace, u.Tag)
+		return nil
+	}
+
 	if _, err := runtime.GetRunner().SudoCmd(fmt.Sprintf(
 		"/usr/local/bin/kubectl set image deployment/l4-bfl-proxy proxy=beclab/l4-bfl-proxy:%s -n os-network", u.Tag), false, true); err != nil {
 		return errors.Wrapf(errors.WithStack(err), "failed to upgrade L4 network proxy to version %s", u.Tag)
@@ -493,6 +539,18 @@ func (u *upgradeL4BFLProxy) Execute(runtime connector.Runtime) error {
 
 	logger.Infof("L4 upgrade to version %s completed successfully", u.Tag)
 	return nil
+}
+
+func l4ProxyDeploymentExists(ctx context.Context, kube kkubernetes.Interface) (bool, error) {
+	_, err := kube.AppsV1().Deployments(l4ProxyNamespace).Get(ctx, l4ProxyDeploymentName, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, errors.Wrapf(errors.WithStack(err), "failed to get deployment %s/%s",
+			l4ProxyNamespace, l4ProxyDeploymentName)
+	}
+	return true, nil
 }
 
 type upgradeGPUDriverIfNeeded struct {
@@ -590,7 +648,7 @@ func (a *upgradeGPUDriverIfNeeded) Execute(runtime connector.Runtime) error {
 		return nil
 	}
 
-	m, err := manifest.ReadAll(a.KubeConf.Arg.Manifest)
+	m, err := manifest.FromCache(a.PipelineCache)
 	if err != nil {
 		return err
 	}
@@ -837,6 +895,21 @@ func (a *applyPrometheusAction) Execute(runtime connector.Runtime) error {
 		return errors.Wrap(errors.WithStack(err), "apply prometheus failed")
 	}
 	return nil
+}
+
+func upgradePrometheus() []task.Interface {
+	return []task.Interface{
+		&task.LocalTask{
+			Name:   "CopyEmbeddedKSManifests",
+			Action: new(plugins.CopyEmbedFiles),
+		},
+		&task.LocalTask{
+			Name:   "ApplyPrometheus",
+			Action: new(applyPrometheusAction),
+			Retry:  5,
+			Delay:  5 * time.Second,
+		},
+	}
 }
 
 // upgradeIntelGPUPlugin reuses the install-time Intel GPU stack tasks

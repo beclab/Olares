@@ -7,8 +7,15 @@ import { redirects, temporaryRedirects } from "./theme/redirects";
 import fs from 'node:fs';
 import path from 'node:path';
 import { createSocialImages } from './og/generate.mjs';
+import { createContentDates } from './lastmod/content-dates.mjs';
 
 const socialImages = createSocialImages(path.resolve(__dirname, 'og'));
+
+// "Last updated" from content changes (snippets included, metadata-only
+// commits ignored); see lastmod/content-dates.mjs. Kept per route so the
+// sitemap's <lastmod> uses the same date as the page footer.
+const contentDates = createContentDates({ srcDir: path.resolve(__dirname, '..') });
+const contentDateByRoute = new Map<string, number>();
 //import defaultConfig from 'vitepress-versioning-plugin';
 
 // Paths collected during transformPageData so sitemap.transformItems can
@@ -26,13 +33,6 @@ const normalizeRoute = (p: string) =>
 const redirectSources = new Set<string>(
   [...Object.keys(redirects), ...Object.keys(temporaryRedirects)].map(normalizeRoute)
 );
-
-// Deep, low-value reference pages that inflate "Discovered – currently not
-// indexed" without real search demand. noindex them in both locales so crawl
-// budget concentrates on the pages users actually search for. Matched against
-// the locale-stripped route (so it covers /docs/... and /docs/zh/... alike).
-const noindexRoutePattern =
-  /^developer\/contribute\/olares-id\/(contract|verifiable-credential)\//;
 
 // Archived (non-latest) versioned doc builds deploy under /docs/<version>/
 // (e.g. /docs/1.12.4/...) and duplicate the latest docs almost verbatim,
@@ -174,6 +174,14 @@ export default defineVersionedConfig2(withMermaid({
   titleTemplate: ":title | Olares Docs",
   description: "Let people own their data again",
   lang: "en",
+  markdown: {
+    config(md) {
+      // Keep the table's native column sizing and scroll its outer container.
+      md.renderer.rules.table_open = (tokens, idx, options, env, self) =>
+        '<div class="doc-table" tabindex="0">\n' + self.renderToken(tokens, idx, options);
+      md.renderer.rules.table_close = () => '</table>\n</div>\n';
+    },
+  },
   locales: {
     root: {
       label: "English",
@@ -248,14 +256,24 @@ export default defineVersionedConfig2(withMermaid({
   },
 
   transformPageData(pageData) {
+    // A `lastUpdated` set in frontmatter (a date, or false) still wins, as in VitePress.
+    if (pageData.frontmatter?.lastUpdated === undefined) {
+      const updated = contentDates.forPage(pageData.relativePath);
+      if (updated) {
+        pageData.lastUpdated = updated;
+        contentDateByRoute.set(
+          pageData.relativePath.replace(/(^|\/)index\.md$/, '$1').replace(/\.md$/, ''),
+          updated
+        );
+      }
+    }
+
     // Opt a page out of Google/Bing/Algolia indexing by adding `noindex: true`
     // to its frontmatter. Implemented here (rather than per-file `head`) so
     // we don't shift source line numbers, which would break `@include` ranges
     // in files that embed this one as a snippet.
     // Archived versioned builds noindex every page (see isArchivedVersionBuild).
-    const localeStrippedRoute = pageData.relativePath.replace(/^zh\//, "");
-    const noindexByPath = noindexRoutePattern.test(localeStrippedRoute);
-    if (isArchivedVersionBuild || pageData.frontmatter?.noindex || noindexByPath) {
+    if (isArchivedVersionBuild || pageData.frontmatter?.noindex) {
       pageData.frontmatter.head ??= [];
       pageData.frontmatter.head.push([
         'meta',
@@ -334,10 +352,15 @@ export default defineVersionedConfig2(withMermaid({
   sitemap: isArchivedVersionBuild ? undefined : {
     hostname: SITEMAP_HOSTNAME,
     transformItems: (items) =>
+      items.map((item) => {
+        // VitePress re-reads the page file's own git date here; use the content date instead.
+        const updated = contentDateByRoute.get(item.url.replace(/^\/+/, '').replace(/\.html$/, ''));
+        return updated ? { ...item, lastmod: updated } : item;
+      })
       // Drop noindex pages from sitemap.xml so crawlers don't even discover
       // them via the sitemap. The meta tag above is what ultimately removes
       // them from search engine indexes; this just avoids the extra hit.
-      items.filter((item) => {
+      .filter((item) => {
         // Normalize to the extensionless route so the comparison holds whether
         // or not cleanUrls is enabled.
         const p = item.url.replace(/^\/+/, '').replace(/\.html$/, '');

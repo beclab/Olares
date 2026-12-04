@@ -1,6 +1,6 @@
 ---
 outline: [2, 3]
-description: 在 NVIDIA DGX Spark 上通过命令行安装脚本快速部署 Olares。
+description: 了解如何在 NVIDIA DGX Spark 上通过脚本安装 Olares，以及如何停止、重新启动和安全卸载 Olares。
 head:
   - - meta
     - name: keywords
@@ -9,7 +9,7 @@ head:
 
 # 在 Spark 上使用命令行安装 Olares
 
-本文介绍如何在 NVIDIA DGX Spark 上通过命令行安装脚本安装 Olares。
+本文介绍如何在 NVIDIA DGX Spark 上通过脚本安装 Olares。如果你已通过脚本完成安装，也可以直接查看[停止和启动 Olares](#停止和启动-olares) 或[卸载 Olares](#卸载-olares)。
 
 ## 前提条件
 
@@ -93,17 +93,61 @@ sudo nft flush ruleset
 
 DGX Spark 采用统一内存架构，CPU 和 GPU 共享 128 GB 的 LPDDR5x 内存。与传统 GPU 拥有独立显存不同，DGX Spark 不区分系统内存和 GPU 显存。
 
-在 DGX Spark 上，Olares 默认使用**容量分片**模式进行 GPU 资源管理。当你安装 AI 应用时，Olares 会自动分配最低所需的内存，以确保应用能够正常启动和运行。
+在 DGX Spark 上，Olares 默认使用**容量切分**模式管理 GPU 资源。安装 AI 应用时，Olares 会自动分配启动应用所需的最低内存。
 
-如需调整某个应用的内存分配，可以手动修改：
+如果要调整已运行 AI 应用的内存配额，先移除其 GPU 资源分配，再在恢复应用时设置新配额。移除资源分配会停止应用。
 
-1. 从 Olares 打开**设置**，然后进入 **GPU** 页面。
-2. 在**分配显存**区域，找到目标应用。
+1. 前往**设置** > **AI 算力**，点击 DGX Spark GPU 资源卡片上的**管理**。
+2. 在**已分配的应用**中找到目标应用，点击**移除**并确认。应用将停止，已分配的 GPU 资源会释放。
+3. 前往**设置** > **应用**，找到已停止的应用，点击**恢复**。
+4. 在**选择 GPU**下选择 DGX Spark GPU。在**容量切分**模式下，于**当前应用配额**中输入所需的内存大小。配额不能超过可用容量。
 
-   ![显存切片](/images/zh/manual/get-started/install-spark-memory-slicing.png#bordered){width=70%}
+5. 点击**启动**。
 
-3. 点击显存值旁边的 <i class="material-symbols-outlined">edit_square</i>。
-4. 在**编辑显存分配**对话框中，输入所需的显存大小（GB），然后点击**确认**。
+如需了解资源分配和模式切换，参阅[管理 AI 算力资源](../olares/settings/gpu-resource.md)。
+
+## 停止和启动 Olares
+
+如果想暂时停止 Olares 的服务和应用，同时保留数据，可以使用 `stop` 命令。停止后，DGX Spark 仍保持开机，但 Olares 桌面和应用暂时无法访问，需要重新启动 Olares 后才能使用。
+
+在 DGX Spark 上打开终端，或通过 SSH 连接后执行以下命令。
+
+1. 保存当前工作，等待模型训练、文件传输等任务完成。
+2. 停止 Olares：
+
+   ```bash
+   sudo olares-cli stop
+   ```
+
+   等待命令执行完毕，确认输出包含 `StopOlares execute successfully` 且没有报错。停止不会删除已安装的应用、配置或用户数据，也不会禁用 DGX Spark 重启后的自动启动。
+
+3. 需要继续使用时，启动 Olares：
+
+   ```bash
+   sudo olares-cli start
+   ```
+
+   等待命令执行完毕，然后打开 Olares 桌面，确认可以登录并访问应用。
+
+## 卸载 Olares
+
+如果不再需要在 DGX Spark 上运行 Olares，可以将其卸载。加上 `--all` 选项还会移除安装准备阶段安装的依赖，包括 Olares 使用的容器运行时。
+
+:::warning 卸载前先备份
+卸载会删除 Olares 的配置、已安装的应用和用户数据。即使不加 `--all`，`uninstall` 也会删除这些数据。
+
+请在 Olares 仍在运行时，将[文件和支持备份的应用数据](../olares/settings/backup.md)备份到外部存储或云存储。其他应用的数据请使用各自的备份工具导出，并确认备份已成功完成。如果 Olares 已停止，请先启动。若要保留安装和数据，请改用 `stop`。
+:::
+
+1. 在 DGX Spark 上打开终端，或通过 SSH 连接后运行：
+
+   ```bash
+   sudo olares-cli uninstall --all
+   ```
+
+2. 等待命令执行完毕，确认输出包含 `Uninstall Olares execute successfully`，并检查是否有报错。
+
+卸载不会恢复[准备 DGX Spark](#准备-dgx-spark) 时移除的 Docker 或原有 containerd 环境。如需继续使用，请单独重新安装和配置。
 
 <!--@include: ./reusables.md#protect-olares-id-->
 

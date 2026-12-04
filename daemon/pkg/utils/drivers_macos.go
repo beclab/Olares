@@ -75,7 +75,7 @@ func MountedPath(ctx context.Context) ([]mountedPath, error) {
 
 func FilterBySerial(serial string) func(dev storageDevice) bool {
 	return func(dev storageDevice) bool {
-		return dev.IDSerial == serial || dev.IDSerialShort == serial
+		return serial != "" && (dev.IDSerial == serial || dev.IDSerialShort == serial)
 	}
 }
 

@@ -3,9 +3,7 @@ package apiserver
 import (
 	"context"
 	"errors"
-	"net"
 	"net/http"
-	"os"
 	"time"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/constants"
@@ -14,23 +12,14 @@ import (
 	"github.com/emicklei/go-restful/v3"
 	"github.com/go-openapi/spec"
 	"k8s.io/client-go/rest"
-	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-)
-
-const (
-	defaultCertPath = "/etc/certs/server.crt"
-	defaultKeyPath  = "/etc/certs/server.key"
-	tlsCertEnv      = "WEBHOOK_TLS_CERT"
-	tlsKeyEnv       = "WEBHOOK_TLS_KEY"
 )
 
 var apiHandler *Handler
 
 // APIServer represents an API server for system.
 type APIServer struct {
-	Server    *http.Server
-	SSLServer *http.Server
+	Server *http.Server
 
 	// RESTful Server
 	container *restful.Container
@@ -43,13 +32,9 @@ func New(ctx context.Context) (*APIServer, error) {
 	server := &http.Server{
 		Addr: constants.APIServerListenAddress,
 	}
-	sslServer := &http.Server{
-		Addr: constants.WebhookServerListenAddress,
-	}
 
 	return &APIServer{
 		Server:    server,
-		SSLServer: sslServer,
 		container: restful.NewContainer(),
 		serverCtx: ctx,
 	}, nil
@@ -88,47 +73,23 @@ func (s *APIServer) PrepareRun(ksHost string, kubeConfig *rest.Config, client cl
 	s.installAPIDocs()
 
 	s.Server.Handler = s.container
-	s.SSLServer.Handler = s.container
 
 	return nil
 }
 
-// Run starts the webhook TLS listener first, signals webhookReady, then serves the API.
-func (s *APIServer) Run(webhookReady chan<- struct{}) error {
-	shutdownCtx, cancel := context.WithTimeout(s.serverCtx, 2*time.Minute)
-	defer cancel()
-
+// Run serves the application API independently of admission.
+func (s *APIServer) Run() error {
 	go func() {
 		<-s.serverCtx.Done()
-		_ = s.Server.Shutdown(shutdownCtx)
-		_ = s.SSLServer.Shutdown(shutdownCtx)
-		ctrl.Log.Info("Shutdown apiserver for app-service")
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		_ = s.Server.Shutdown(ctx)
 	}()
-
-	tlsCert, tlsKey := defaultCertPath, defaultKeyPath
-	if os.Getenv(tlsCertEnv) != "" && os.Getenv(tlsKeyEnv) != "" {
-		tlsCert, tlsKey = os.Getenv(tlsCertEnv), os.Getenv(tlsKeyEnv)
+	err := s.Server.ListenAndServe()
+	if errors.Is(err, http.ErrServerClosed) {
+		return nil
 	}
-
-	ln, err := net.Listen("tcp", constants.WebhookServerListenAddress)
-	if err != nil {
-		return err
-	}
-	ctrl.Log.Info("Starting webhook server for app-service", "listen", constants.WebhookServerListenAddress)
-
-	go func() {
-		if err := s.SSLServer.ServeTLS(ln, tlsCert, tlsKey); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			ctrl.Log.Error(err, "Failed to start webhook server for app-service")
-		}
-	}()
-	time.Sleep(time.Second)
-	if webhookReady != nil {
-		close(webhookReady)
-	}
-
-	ctrl.Log.Info("Starting server for app-service", "listen", constants.APIServerListenAddress)
-
-	return s.Server.ListenAndServe()
+	return err
 }
 
 func (s *APIServer) installAPIDocs() {
