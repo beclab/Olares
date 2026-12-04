@@ -72,62 +72,7 @@ flowchart TD
 - 耳机断开后，代理动态撤销 source/sink；
 - 上述变化不修改 Deployment/StatefulSet，也不重启 Pod。
 
-## 3. 使用模型
-
-### 3.1 Manifest 声明
-
-当前简化后的模型中，蓝牙音频默认复用 `device.bluetooth.containers`，应用不需要额外声明 `device.audio`：
-
-```yaml
-workloadOptions:
-  homeassistant:
-    allow:
-      - type: device.bluetooth
-        containers:
-          - homeassistant
-```
-
-只有需要把 BlueZ 控制和音频客户端放入不同容器时，才显式增加覆盖目标：
-
-```yaml
-workloadOptions:
-  homeassistant:
-    allow:
-      - type: device.bluetooth
-        containers:
-          - bluetooth-manager
-      - type: device.audio
-        containers:
-          - audio-application
-```
-
-### 3.2 运行时绑定
-
-用户选择节点上的蓝牙适配器，并把音频权限写在同一条 `device.bluetooth` attachment 中：
-
-```json
-{
-  "workload": "homeassistant",
-  "type": "device.bluetooth",
-  "ref": "devices.bytetrade.io/bluetooth-p-00c4e212827953697f07c2bc88515590",
-  "node": "olares",
-  "permissions": [
-    "audio.capture",
-    "audio.playback"
-  ]
-}
-```
-
-权限含义：
-
-| permission | 作用 | 代理中的方向 |
-| --- | --- | --- |
-| `audio.capture` | 从蓝牙耳机麦克风读取 PCM | 创建 Pulse source |
-| `audio.playback` | 向蓝牙耳机写入 PCM | 创建 Pulse sink |
-
-用户不需要在耳机连接后再次选择一个 `device.audio` attachment。连接后产生的 `device.audio` 只是平台内部能力和 inventory 记录。
-
-## 4. 总体架构
+## 3. 总体架构
 
 ```mermaid
 flowchart TB
@@ -179,7 +124,7 @@ flowchart TB
     BLUEZPROXY -->|Pair/Connect/Disconnect 事件| AS
 ```
 
-### 4.1 组件职责
+### 3.1 组件职责
 
 | 组件 | 运行位置 | 主要职责 |
 | --- | --- | --- |
@@ -190,6 +135,61 @@ flowchart TB
 | `bluetooth-audio-proxy` | 应用 Pod sidecar | 创建 Pod-local Pulse server；轮询授权；动态加载/卸载 source/sink；通过 broker 转发 PCM |
 | generic-device-plugin | 节点 DaemonSet | 合并 BlueZ 外设和 broker snapshot，发布蓝牙 `device.audio` inventory |
 | `BluetoothSession` | Kubernetes CR | 记录哪个应用、workload、Pod、适配器和蓝牙地址组成一个会话，以及当前已授权能力 |
+
+## 4. 使用模型
+
+### 4.1 Manifest 声明
+
+当前简化后的模型中，蓝牙音频默认复用 `device.bluetooth.containers`，应用不需要额外声明 `device.audio`：
+
+```yaml
+workloadOptions:
+  homeassistant:
+    allow:
+      - type: device.bluetooth
+        containers:
+          - homeassistant
+```
+
+只有需要把 BlueZ 控制和音频客户端放入不同容器时，才显式增加覆盖目标：
+
+```yaml
+workloadOptions:
+  homeassistant:
+    allow:
+      - type: device.bluetooth
+        containers:
+          - bluetooth-manager
+      - type: device.audio
+        containers:
+          - audio-application
+```
+
+### 4.2 运行时绑定
+
+用户选择节点上的蓝牙适配器，并把音频权限写在同一条 `device.bluetooth` attachment 中：
+
+```json
+{
+  "workload": "homeassistant",
+  "type": "device.bluetooth",
+  "ref": "devices.bytetrade.io/bluetooth-p-00c4e212827953697f07c2bc88515590",
+  "node": "olares",
+  "permissions": [
+    "audio.capture",
+    "audio.playback"
+  ]
+}
+```
+
+权限含义：
+
+| permission | 作用 | 代理中的方向 |
+| --- | --- | --- |
+| `audio.capture` | 从蓝牙耳机麦克风读取 PCM | 创建 Pulse source |
+| `audio.playback` | 向蓝牙耳机写入 PCM | 创建 Pulse sink |
+
+用户不需要在耳机连接后再次选择一个 `device.audio` attachment。连接后产生的 `device.audio` 只是平台内部能力和 inventory 记录。
 
 ## 5. 为什么 broker 必须直接运行在宿主机
 
