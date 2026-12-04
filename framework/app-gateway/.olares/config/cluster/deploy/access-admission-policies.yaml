@@ -61,9 +61,14 @@ spec:
       message: Revoke grants through desiredState to retain the revocation record.
     - expression: >-
         request.operation == 'DELETE' ||
-        (has(object.spec.binding.requestRef) &&
+        (has(object.spec.binding.systemRuleRef) ?
+         (object.metadata.name == 'system-' + object.spec.binding.target.namespaceRef.uid + '.' +
+          object.spec.binding.systemRuleRef.ruleId + '.' + object.spec.binding.source.serviceAccount.name &&
+          (request.operation != 'CREATE' || request.userInfo.username ==
+           'system:serviceaccount:kube-system:olares-traffic-policy-controller')) :
+         has(object.spec.binding.requestRef) &&
         object.metadata.name == 'request-' + object.spec.binding.requestRef.uid)
-      message: Each user approval request has exactly one durable grant name.
+      message: Each request or system rule has one durable grant per bound identity.
     - expression: "request.operation != 'UPDATE' || oldObject.spec.desiredState != 'Revoked' || object.spec.desiredState == 'Revoked'"
       message: Revoked grants cannot be reactivated.
     - expression: "request.operation != 'UPDATE' || object.spec.binding == oldObject.spec.binding"

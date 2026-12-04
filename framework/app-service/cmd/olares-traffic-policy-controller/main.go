@@ -38,7 +38,14 @@ func run(ctx context.Context, cfg *rest.Config, probes string) error {
 	if err != nil {
 		return err
 	}
-	dc, err := dynamic.NewForConfig(cfg)
+	// One dynamic client inventories and publishes all enrolled mesh profiles.
+	// Match the manager's bounded client budget during the initial tenant install.
+	meshConfig := rest.CopyConfig(cfg)
+	if meshConfig.QPS == 0 && meshConfig.RateLimiter == nil {
+		meshConfig.QPS = 20
+		meshConfig.Burst = 30
+	}
+	dc, err := dynamic.NewForConfig(meshConfig)
 	if err != nil {
 		return err
 	}

@@ -175,6 +175,9 @@ func reconcilePolicyPass(ctx context.Context, c client.Client, ready bool) error
 			return ctx.Err()
 		}
 		u := &list.Items[i]
+		if objectMap(u.Object, "spec", "binding", "systemRuleRef") != nil {
+			continue
+		}
 		state := value(u.Object, "spec", "desiredState")
 		if ready && state == DesiredActive && u.GetDeletionTimestamp().IsZero() {
 			continue
@@ -200,6 +203,9 @@ func reconcilePolicyPass(ctx context.Context, c client.Client, ready bool) error
 			return ctx.Err()
 		}
 		u := &list.Items[i]
+		if objectMap(u.Object, "spec", "binding", "systemRuleRef") != nil {
+			continue
+		}
 		if value(u.Object, "spec", "desiredState") != DesiredActive || !u.GetDeletionTimestamp().IsZero() {
 			continue
 		}

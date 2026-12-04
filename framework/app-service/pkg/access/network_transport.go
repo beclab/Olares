@@ -149,6 +149,9 @@ func SyncAccessTransports(ctx context.Context, c client.Client) error {
 	var result error
 	for i := range policies.Items {
 		u := &policies.Items[i]
+		if objectMap(u.Object, "spec", "binding", "systemRuleRef") != nil {
+			continue
+		}
 		b, err := readBinding(u)
 		if err != nil {
 			result = errors.Join(result, err)

@@ -2,8 +2,13 @@ package main
 
 import (
 	"context"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/pem"
 	"fmt"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -12,6 +17,7 @@ import (
 	"time"
 
 	catalog "github.com/beclab/Olares/framework/app-service/networkpolicy"
+	"github.com/beclab/Olares/framework/app-service/pkg/access"
 	"helm.sh/helm/v3/pkg/chart"
 	"helm.sh/helm/v3/pkg/chartutil"
 	"helm.sh/helm/v3/pkg/engine"
@@ -33,7 +39,7 @@ import (
 func verifyReleaseMesh(t *testing.T, ctx context.Context, cfg *rest.Config, c client.Client) {
 	t.Helper()
 	crd := "../../../app-gateway/.olares/config/cluster/crds/meshtlsauthentications.policy.linkerd.io.yaml"
-	if _, err := envtest.InstallCRDs(cfg, envtest.CRDInstallOptions{Paths: []string{crd}, ErrorIfPathMissing: true}); err != nil {
+	if _, err := envtest.InstallCRDs(cfg, envtest.CRDInstallOptions{Paths: []string{crd, "../../../app-gateway/.olares/config/cluster/deploy/access-crds.yaml"}, ErrorIfPathMissing: true}); err != nil {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"os-framework", "os-gateway", "os-protected", "user-space-bob", "user-system-alice", "user-system-bob"} {
@@ -42,6 +48,7 @@ func verifyReleaseMesh(t *testing.T, ctx context.Context, cfg *rest.Config, c cl
 			t.Fatal(err)
 		}
 	}
+	installFixtureAccessAPI(t, ctx, c)
 	enroll := func(dir, release, namespace string) {
 		t.Helper()
 		raw, err := os.ReadFile(filepath.Join(dir, "traffic-policy-enrollment.yaml"))
@@ -118,6 +125,29 @@ func verifyReleaseMesh(t *testing.T, ctx context.Context, cfg *rest.Config, c cl
 			}
 			enroll(p.dir, release, "user-space-"+tenant)
 		}
+		system, space := "user-system-"+tenant, "user-space-"+tenant
+		for _, id := range [][2]string{{system, "bytetrade-sys-ops"}, {space, "bfl-wizard"}, {space, "system-frontend"}} {
+			if err := c.Create(ctx, &core.ServiceAccount{ObjectMeta: meta.ObjectMeta{Name: id[1], Namespace: id[0]}}); err != nil && !apierrors.IsAlreadyExists(err) {
+				t.Fatal(err)
+			}
+		}
+		for _, src := range [][2]string{{"wizard", "bfl-wizard"}, {"olares-app-deployment", "system-frontend"}} {
+			createSource(t, ctx, c, space, src[0], src[1], map[string]string{"app": src[0]})
+		}
+		if tenant == "alice" {
+			if err := c.Create(ctx, &core.ServiceAccount{ObjectMeta: meta.ObjectMeta{Name: "app-gateway-proxy", Namespace: "os-gateway"}}); err != nil {
+				t.Fatal(err)
+			}
+			createSource(t, ctx, c, "os-gateway", "generated-proxy", "app-gateway-proxy", map[string]string{"gateway.envoyproxy.io/owning-gateway-name": "app-gateway", "gateway.envoyproxy.io/owning-gateway-namespace": "os-gateway"})
+		}
+		for _, svc := range []struct {
+			name string
+			port int32
+		}{{"authelia-backend", 9091}, {"vault-server", 3000}} {
+			if err := c.Create(ctx, &core.Service{ObjectMeta: meta.ObjectMeta{Name: svc.name, Namespace: system}, Spec: core.ServiceSpec{Selector: map[string]string{"app": "systemserver"}, Ports: []core.ServicePort{{Port: svc.port}}}}); err != nil {
+				t.Fatal(err)
+			}
+		}
 		command := []string{"/system-server", "-v", "6"}
 		if tenant == "bob" {
 			// A receiver that still requires canonical Provider references.
@@ -129,7 +159,7 @@ func verifyReleaseMesh(t *testing.T, ctx context.Context, cfg *rest.Config, c cl
 			Spec: apps.DeploymentSpec{
 				Selector: &meta.LabelSelector{MatchLabels: labels},
 				Template: core.PodTemplateSpec{ObjectMeta: meta.ObjectMeta{Labels: labels},
-					Spec: core.PodSpec{Containers: []core.Container{{Name: "system-server", Image: "fixture", Command: command}}}},
+					Spec: core.PodSpec{ServiceAccountName: "bytetrade-sys-ops", Containers: []core.Container{{Name: "system-server", Image: "fixture", Command: command, Ports: []core.ContainerPort{{Name: "bfl-proxy", ContainerPort: 3000}, {Name: "auth-proxy", ContainerPort: 9091}}}}}},
 			},
 		}
 		if err := c.Create(ctx, receiver); err != nil {
@@ -238,5 +268,115 @@ func verifyReleaseMesh(t *testing.T, ctx context.Context, cfg *rest.Config, c cl
 	})
 	if err != nil {
 		t.Fatalf("waiting for release mesh %s: %v", pending, err)
+	}
+	verifySystemRevocation(t, ctx, c)
+
+}
+
+func createSource(t *testing.T, ctx context.Context, c client.Client, ns, name, sa string, labels map[string]string) {
+	t.Helper()
+	d := &apps.Deployment{ObjectMeta: meta.ObjectMeta{Name: name, Namespace: ns, Labels: labels}, Spec: apps.DeploymentSpec{Selector: &meta.LabelSelector{MatchLabels: labels}, Template: core.PodTemplateSpec{ObjectMeta: meta.ObjectMeta{Labels: labels}, Spec: core.PodSpec{ServiceAccountName: sa, Containers: []core.Container{{Name: "fixture", Image: "fixture"}}}}}}
+	if err := c.Create(ctx, d); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func installFixtureAccessAPI(t *testing.T, ctx context.Context, c client.Client) {
+	t.Helper()
+	srv := httptest.NewTLSServer(http.HandlerFunc(access.CatalogAdmissionHandler))
+	t.Cleanup(srv.Close)
+	cert, err := x509.ParseCertificate(srv.TLS.Certificates[0].Certificate[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range []string{"access-rbac.yaml", "access-admission-policies.yaml"} {
+		data, err := os.ReadFile("../../../app-gateway/.olares/config/cluster/deploy/" + file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		d := yaml.NewYAMLOrJSONDecoder(strings.NewReader(string(data)), 4096)
+		for {
+			var o unstructured.Unstructured
+			err := d.Decode(&o)
+			if err == io.EOF {
+				break
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(o.Object) == 0 {
+				continue
+			}
+			if o.GetKind() == "ValidatingWebhookConfiguration" {
+				hook := o.Object["webhooks"].([]any)[0].(map[string]any)
+				hook["clientConfig"] = map[string]any{"url": srv.URL, "caBundle": base64.StdEncoding.EncodeToString(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.Raw}))}
+			}
+			if err := c.Create(ctx, &o); err != nil {
+				t.Fatalf("%s/%s: %v", o.GetKind(), o.GetName(), err)
+			}
+		}
+	}
+}
+
+func verifySystemRevocation(t *testing.T, ctx context.Context, c client.Client) {
+	t.Helper()
+	var ns core.Namespace
+	if err := c.Get(ctx, client.ObjectKey{Name: "user-system-alice"}, &ns); err != nil {
+		t.Fatal(err)
+	}
+	grant := &unstructured.Unstructured{}
+	grant.SetGroupVersionKind(schema.GroupVersionKind{Group: "access.olares.io", Version: "v1alpha1", Kind: "AppAccessPolicy"})
+	name := "system-" + string(ns.UID) + ".activation-vault.bfl-wizard"
+	key := client.ObjectKey{Namespace: "os-app-access", Name: name}
+	// The status writer can race revocation; retry only optimistic conflicts.
+	if err := wait.PollUntilContextTimeout(ctx, 100*time.Millisecond, 5*time.Second, true, func(ctx context.Context) (bool, error) {
+		if err := c.Get(ctx, key, grant); err != nil {
+			return false, err
+		}
+		if err := unstructured.SetNestedField(grant.Object, "Revoked", "spec", "desiredState"); err != nil {
+			return false, err
+		}
+		err := c.Update(ctx, grant)
+		if apierrors.IsConflict(err) {
+			return false, nil
+		}
+		return err == nil, err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	getIdentity := func(ctx context.Context, tenant string) ([]any, error) {
+		u := &unstructured.Unstructured{}
+		u.SetGroupVersionKind(schema.GroupVersionKind{Group: "policy.linkerd.io", Version: "v1alpha1", Kind: "MeshTLSAuthentication"})
+		if err := c.Get(ctx, client.ObjectKey{Namespace: "user-system-" + tenant, Name: "activation-vault"}, u); err != nil {
+			return nil, err
+		}
+		refs, _, err := unstructured.NestedSlice(u.Object, "spec", "identityRefs")
+		return refs, err
+	}
+	if err := wait.PollUntilContextTimeout(ctx, 250*time.Millisecond, 20*time.Second, true, func(ctx context.Context) (bool, error) {
+		refs, err := getIdentity(ctx, "alice")
+		if err != nil {
+			return false, err
+		}
+		if !reflect.DeepEqual(refs, []any{map[string]any{"kind": "ServiceAccount", "name": "system-frontend", "namespace": "user-space-alice"}}) {
+			return false, nil
+		}
+		if err := c.Get(ctx, key, grant); err != nil {
+			return false, err
+		}
+		cs, _, _ := unstructured.NestedSlice(grant.Object, "status", "conditions")
+		return len(cs) == 1 && cs[0].(map[string]any)["reason"] == "Revoked", nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	refs, err := getIdentity(ctx, "bob")
+	if err != nil || !reflect.DeepEqual(refs, []any{map[string]any{"kind": "ServiceAccount", "name": "bfl-wizard", "namespace": "user-space-bob"}, map[string]any{"kind": "ServiceAccount", "name": "system-frontend", "namespace": "user-space-bob"}}) {
+		t.Fatalf("other tenant changed after revocation: %v %v", refs, err)
+	}
+	if err := unstructured.SetNestedField(grant.Object, "Active", "spec", "desiredState"); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Update(ctx, grant); !apierrors.IsInvalid(err) && !apierrors.IsForbidden(err) {
+		t.Fatalf("reactivated terminal system grant: %v", err)
 	}
 }

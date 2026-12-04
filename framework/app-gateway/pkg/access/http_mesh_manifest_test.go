@@ -343,7 +343,7 @@ func readMeshManifest(t *testing.T, name string) map[string]map[string]any {
 		t.Fatal(err)
 	}
 	if name == "access-internal-gateway.yaml" || name == "l4-mtls-channel.yaml" {
-		policy, err := os.ReadFile(filepath.Join(filepath.Dir(file), "../../../app-service/pkg/trafficpolicy/policies", strings.TrimSuffix(name, ".yaml")+".tmpl"))
+		policy, err := os.ReadFile(filepath.Join(filepath.Dir(file), "../../../app-service/pkg/trafficpolicy/policies", name))
 		if err != nil {
 			t.Fatal(err)
 		}

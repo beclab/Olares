@@ -663,7 +663,6 @@ spec:
                     - namespaceRef
                     - workload
                     - serviceAccount
-                    - release
                     properties:
                       instanceRef:
                         type: object
@@ -671,6 +670,9 @@ spec:
                         - name
                         - uid
                         properties:
+                          kind:
+                            type: string
+                            enum: [Deployment]
                           name:
                             type: string
                             minLength: 1
@@ -785,6 +787,9 @@ spec:
                         - name
                         - uid
                         properties:
+                          kind:
+                            type: string
+                            enum: [Deployment]
                           name:
                             type: string
                             minLength: 1
@@ -949,7 +954,9 @@ spec:
                 - rule: >-
                     has(self.systemRuleRef) ?
                     has(self.accessScope) && self.accessScope.relation == 'SystemDefault' &&
-                    !has(self.requestRef) && !has(self.consent) && !has(self.source.requestDigest) :
+                    !has(self.requestRef) && !has(self.consent) && !has(self.source.requestDigest) &&
+                    (has(self.source.release) || (has(self.source.instanceRef.kind) && has(self.target.instanceRef.kind))) :
+                    !has(self.source.instanceRef.kind) && !has(self.target.instanceRef.kind) && has(self.source.release) &&
                     has(self.requestRef) && has(self.consent) && has(self.source.requestDigest) &&
                     (!has(self.accessScope) || (self.accessScope.relation != 'SystemDefault' &&
                     has(self.consent.intentDigestVersion) && self.consent.intentDigestVersion in ['v3', 'v4']))

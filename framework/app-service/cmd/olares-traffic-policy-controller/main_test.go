@@ -12,6 +12,7 @@ import (
 	"time"
 
 	catalog "github.com/beclab/Olares/framework/app-service/networkpolicy"
+	"github.com/beclab/Olares/framework/app-service/networkpolicy/systemrules"
 	"github.com/beclab/Olares/framework/app-service/pkg/gateway"
 	srr "github.com/beclab/Olares/framework/app-service/pkg/gateway/v1alpha1"
 	app "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
@@ -153,7 +154,7 @@ func TestStandaloneColdStartUpgradeAndRestart(t *testing.T) {
 		if dir := os.Getenv("GOCOVERDIR"); testing.CoverMode() != "" && dir != "" {
 			cmd.Args = append(cmd.Args, "-test.gocoverdir="+dir)
 		}
-		cmd.Env = append(os.Environ(), "OLARES_TEST_NP_CHILD=1", "KUBECONFIG="+path)
+		cmd.Env = append(os.Environ(), "OLARES_TEST_NP_CHILD=1", "KUBECONFIG="+path, systemrules.Env+"="+systemrules.Release)
 		var output bytes.Buffer
 		cmd.Stdout, cmd.Stderr = &output, &output
 		if err := cmd.Start(); err != nil {

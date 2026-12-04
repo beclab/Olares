@@ -13,6 +13,7 @@ import (
 
 	catalog "github.com/beclab/Olares/framework/app-service/networkpolicy"
 	fm "github.com/beclab/Olares/framework/app-service/networkpolicy/frameworkmesh"
+	"github.com/beclab/Olares/framework/app-service/networkpolicy/systemrules"
 	"github.com/beclab/Olares/framework/app-service/pkg/trafficpolicy"
 	"gopkg.in/yaml.v3"
 	"helm.sh/helm/v3/pkg/chart"
@@ -87,7 +88,22 @@ func projectedReleasePolicy(file, namespace, account string, values map[string]a
 		"control-hub-frontend-mesh", "files-frontend-mesh", "market-frontend-mesh":
 		options, _ := values["bfl"].(map[string]any)
 		tenant, _ := options["username"].(string)
-		return trafficpolicy.Objects(name, trafficpolicy.Inputs{Namespace: namespace, Tenant: tenant, AutheliaAccount: account, ProviderCompatibility: true})
+		input := trafficpolicy.Inputs{Namespace: namespace, Tenant: tenant, AutheliaAccount: account, ProviderCompatibility: true}
+		if name == "activation-mesh" {
+			catalog, err := systemrules.Decode(systemrules.Release)
+			if err != nil {
+				return nil, err
+			}
+			for _, route := range catalog.Routes {
+				var accounts []map[string]string
+				for _, id := range route.Sources {
+					s := catalog.Sources[id]
+					accounts = append(accounts, map[string]string{"name": s.Account, "namespace": s.SourceNamespace(namespace)})
+				}
+				input.SystemRoutes = append(input.SystemRoutes, route.MeshRoute(accounts))
+			}
+		}
+		return trafficpolicy.Objects(name, input)
 	}
 	return nil, nil
 }

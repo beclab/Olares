@@ -82,3 +82,30 @@ data:
   policyCompilation: "on"
   l4AppGatewayMTLS: "on"
   entryMTLSPki: "on"
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: olares-system-rule-publisher
+  namespace: os-app-access
+rules:
+  - apiGroups: ["access.olares.io"]
+    resources: ["appcapabilitysets", "appaccesspolicies"]
+    verbs: ["get", "create"]
+  - apiGroups: ["access.olares.io"]
+    resources: ["appaccesspolicies/status"]
+    verbs: ["update"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: olares-system-rule-publisher
+  namespace: os-app-access
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: olares-system-rule-publisher
+subjects:
+  - kind: ServiceAccount
+    name: olares-traffic-policy-controller
+    namespace: kube-system

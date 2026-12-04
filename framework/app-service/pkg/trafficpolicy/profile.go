@@ -10,7 +10,7 @@ import (
 	"text/template"
 
 	"github.com/Masterminds/sprig/v3"
-	"github.com/beclab/Olares/framework/app-service/networkpolicy/frameworkmesh"
+
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/util/yaml"
 )
@@ -19,11 +19,12 @@ import (
 var sources embed.FS
 
 var policies = template.Must(template.New("policies").Funcs(sprig.HermeticTxtFuncMap()).
-	Funcs(template.FuncMap{"gatewayVerifyMethods": frameworkmesh.GatewayVerifyMethods}).ParseFS(sources, "policies/*.tmpl"))
+	ParseFS(sources, "policies/*.tmpl"))
 
 type Inputs struct {
 	Namespace, Tenant, AutheliaAccount string
 	ProviderCompatibility              bool
+	SystemRoutes                       []map[string]any
 }
 
 // Templates returns only the policies a release can enroll in the receiving namespace.

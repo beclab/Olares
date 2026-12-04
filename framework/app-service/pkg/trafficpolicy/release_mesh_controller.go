@@ -5,12 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"os"
 	"slices"
 	"strings"
 	"time"
 
 	catalog "github.com/beclab/Olares/framework/app-service/networkpolicy"
 	"github.com/beclab/Olares/framework/app-service/networkpolicy/frameworkmesh"
+	"github.com/beclab/Olares/framework/app-service/networkpolicy/systemrules"
 	apps "k8s.io/api/apps/v1"
 	core "k8s.io/api/core/v1"
 	rbac "k8s.io/api/rbac/v1"
@@ -34,15 +36,22 @@ const meshWriter = "olares-release-mesh-writer"
 type releaseMeshReconciler struct {
 	reader client.Reader
 	api    dynamic.Interface
+	system *systemrules.Catalog
 }
 
 // SetupWithManager starts the namespaced release enrollment controller.
 func SetupWithManager(mgr ctrl.Manager, api dynamic.Interface) error {
+	system, err := systemrules.Decode(os.Getenv(systemrules.Env))
+	if err != nil {
+		// Keep namespace isolation and deny listeners available on a damaged install.
+		ctrl.Log.WithName("release-mesh").Error(err, "Invalid installer catalog; withholding system grants")
+		system = &systemrules.Catalog{}
+	}
 	return ctrl.NewControllerManagedBy(mgr).Named("release-mesh").
 		For(&rbac.RoleBinding{}).
 		WithOptions(controller.Options{MaxConcurrentReconciles: 2}).
 		WithEventFilter(predicate.NewPredicateFuncs(func(o client.Object) bool { return strings.HasPrefix(o.GetName(), "olares-mesh-") })).
-		Complete(&releaseMeshReconciler{mgr.GetAPIReader(), api})
+		Complete(&releaseMeshReconciler{mgr.GetAPIReader(), api, system})
 }
 
 // Treat the binding as a namespaced delegation. Kubernetes checks bind rights
@@ -89,6 +98,8 @@ func (r *releaseMeshReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 		}
 	}
 	input := Inputs{Namespace: source, Tenant: tenant}
+	var states []systemObservation
+	var systemErr error
 	if profile == "systemserver" {
 		var receiver apps.Deployment
 		err := r.reader.Get(ctx, client.ObjectKey{Namespace: b.Namespace, Name: "system-server"}, &receiver)
@@ -100,6 +111,7 @@ func (r *releaseMeshReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 			return ctrl.Result{}, err
 		}
 		input.ProviderCompatibility = compatibleProviderReceiver(&receiver)
+		input.SystemRoutes, states, systemErr = r.systemRouteInputs(ctx, source, b.Namespace)
 	}
 	if slices.Contains(names, "nonce-mesh") || slices.Contains(names, "bfl-api-mtls") {
 		var deploy apps.Deployment
@@ -128,6 +140,16 @@ func (r *releaseMeshReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 	}
 	if err := r.apply(ctx, &b, desired); err != nil {
 		return ctrl.Result{}, err
+	}
+	if err := r.observeSystem(ctx, states); err != nil {
+		return ctrl.Result{}, err
+	}
+	if systemErr != nil {
+		ctrl.LoggerFrom(ctx).Error(systemErr, "Waiting for system grant dependencies")
+		return ctrl.Result{RequeueAfter: 5 * time.Second}, nil
+	}
+	if profile == "systemserver" {
+		return ctrl.Result{RequeueAfter: 5 * time.Second}, nil
 	}
 	return ctrl.Result{RequeueAfter: 30 * time.Second}, nil
 }
@@ -202,7 +224,17 @@ func bindingOwner(b *rbac.RoleBinding) meta.OwnerReference {
 // Preserve deny listeners on invalid enrollment or identity rotation. Grants
 // are restored only after the release once again names a valid source.
 func (r *releaseMeshReconciler) withdrawGrants(ctx context.Context, b *rbac.RoleBinding) error {
-	return r.collect(ctx, b, "AuthorizationPolicy", nil, nil)
+	if err := r.collect(ctx, b, "AuthorizationPolicy", nil, nil); err != nil {
+		return err
+	}
+	if b.Labels[releaseMeshLabel] != "systemserver" || r.system == nil {
+		return nil
+	}
+	states, err := r.unresolvedSystem(ctx, b.Namespace, nil)
+	if err != nil {
+		return err
+	}
+	return r.observeSystem(ctx, states)
 }
 
 func (r *releaseMeshReconciler) collect(ctx context.Context, b *rbac.RoleBinding, kind string, wanted map[releaseObjectKey]bool, liveObjects map[releaseObjectKey]*unstructured.Unstructured) error {
