@@ -300,3 +300,10 @@ FastH3 提供两种模型权重格式：
 4. 选择可用的对话模型。
 
 未启用 AI 优化时，你仍可以直接输入提示词生成视频。
+
+## 了解更多
+
+- [使用 Qwen Image 2.1 生成和编辑图片](qwen-image-2.1.md)：准备用于动画或视觉参考的图片。
+- [使用 MiniMax H3 生成视频](minimax-h3.md)：通过文字、首尾帧和参考素材生成视频，并按需选择两种速度设置。
+- [MiniMax H3 耗时与显存计算器](https://www.olares.com/benchmarks/tools/minimax-h3-estimator)：选择 FastH3 模型版本，估算在 Olares One 上生成视频的耗时与显存需求。
+- [本地 AI 基准测试](https://www.olares.com/benchmarks/)：比较不同模型和硬件的实测性能，查看生成样例。

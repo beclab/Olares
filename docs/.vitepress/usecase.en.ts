@@ -334,6 +334,10 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
               link: "/use-cases/fasth3",
             },
             {
+              text: "MiniMax H3",
+              link: "/use-cases/minimax-h3",
+            },
+            {
               text: "Music Studio",
               link: "/use-cases/music-studio",
             },
@@ -633,4 +637,3 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
         },
       ],
     }
-
