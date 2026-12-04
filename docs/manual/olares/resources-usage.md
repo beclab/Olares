@@ -91,6 +91,8 @@ This panel allows you to switch between **Physical memory** and **Swap** views u
   - Numerical swap in/out rates.
   - Swap space summary (Total, Used, and Utilization rate).
 
+An app can stop while Dashboard still shows available memory. Olares keeps a safety margin and calculates memory pressure differently from Dashboard. See [Why Dashboard can still show room available](../memory-protection.md#why-dashboard-can-still-show-room-available).
+
 #### Disk panel 
 
 The Disk panel offers a comprehensive view of your storage devices. Use this panel to monitor disk health, track storage consumption, and analyze space allocation in your Olares cluster.

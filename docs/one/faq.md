@@ -1,6 +1,6 @@
 ---
 outline: [2,3]
-description: Find answers about Olares One hardware, SSD requirements, local AI, gaming, and operating systems.
+description: Find answers about Olares One hardware, local AI, gaming, operating systems, and everyday use.
 head:
   - - meta
     - name: keywords
@@ -8,7 +8,7 @@ head:
 ---
 # Olares One FAQs
 
-Find answers to frequently asked questions about Olares One and system capabilities.
+Find answers about Olares One capabilities, compatibility, and everyday use.
 
 :::tip Olares One support
 If you can’t find the answer to your question below, email hi@olares.com for pre-sales inquiries. For after-sales support, [submit a ticket](../manual/help/request-technical-support.md#submit-a-ticket).
@@ -123,12 +123,6 @@ See [Connect an eGPU to Olares One](egpu.md) for known compatibility, current li
 Currently, the HDMI output displays an Ubuntu shell or Steam Headless output for gaming, rather than a full desktop UI like a traditional PC. 
 
 We plan to introduce the ability to run a lightweight browser or ChromeOS instance directly via HDMI in future updates.
-
-### Can I update or configure the BIOS?
-
-Yes. You can update the BIOS and Embedded Controller (EC) firmware as new versions release. While the system hides advanced BIOS options by default to maintain stability, you can also unlock them to perform deep hardware configurations according to your needs.
-
-For detailed instructions, see [Manage BIOS](../one/update-firmware.md).
 
 ### Is Olares One designed for "always-on" operation?
 
@@ -312,18 +306,6 @@ Windows VMs utilize the integrated Intel graphics, which handle lightweight task
 
 Yes. You have full ownership of the hardware. You can wipe the pre-installed OS to install Windows or any Linux distribution. In this configuration, Olares One functions as a standard high-performance workstation equipped with an NVIDIA RTX 5090 Mobile GPU, allowing you to use a monitor, keyboard, and mouse like a standard desktop computer.
 
-### How to set up a dual-boot system?
-
-We recommend installing a second NVMe SSD in the available slot to keep the operating systems on separate drives.
-
-For a clean installation, install Windows first, followed by Olares OS.
-
-Since Olares OS is based on Ubuntu 24.04, it follows standard Linux dual-boot procedures.
-
-### Does the system support switching between Olares OS and Windows?
-
-Yes. Both the UEFI Boot Manager and GRUB support this configuration. You can set Olares OS as the persistent default boot option in the BIOS. To boot into Windows for specific tasks like gaming, select the Windows Boot Manager during the startup sequence.
-
 ## Clustering
 
 ### Is it possible to connect two Olares One units together?
@@ -402,6 +384,38 @@ The [Warranty Policy](https://shop.olares.com/pages/warranty-policy) explains co
 
 For a hardware issue, contact hi@olares.com with your order number, device serial number, and a description of the problem. The support team can help diagnose the issue and provide return instructions if service is needed.
 
+## Using Olares One
+
+### Why do apps stop automatically?
+
+When memory runs low, Olares automatically stops apps to free RAM and keep the system running. This protection takes effect before RAM is completely used up, so Dashboard can still show available memory when an app stops.
+
+See [Memory protection and automatic app stops](../manual/memory-protection.md) for illustrated examples and what to do when an app has stopped.
+
+### Is there a way to access the device without the internet?
+
+Yes. Olares provides a fully local access option using a `.local` domain.
+
+If the device resides on a LAN but lacks public access, use the `.local` domain to access all features normally. Without internet connectivity, features relying on external services, such as the Olares Market, remain unavailable.
+
+### Can I update or configure the BIOS?
+
+Yes. You can update the BIOS and Embedded Controller (EC) firmware as new versions release. While the system hides advanced BIOS options by default to maintain stability, you can also unlock them to perform deep hardware configurations according to your needs.
+
+For detailed instructions, see [Manage BIOS](../one/update-firmware.md).
+
+### How to set up a dual-boot system?
+
+We recommend installing a second NVMe SSD in the available slot to keep the operating systems on separate drives.
+
+For a clean installation, install Windows first, followed by Olares OS.
+
+Since Olares OS is based on Ubuntu 24.04, it follows standard Linux dual-boot procedures.
+
+### Does the system support switching between Olares OS and Windows?
+
+Yes. Both the UEFI Boot Manager and GRUB support this configuration. You can set Olares OS as the persistent default boot option in the BIOS. To boot into Windows for specific tasks like gaming, select the Windows Boot Manager during the startup sequence.
+
 ## Advanced usage and configuration
 
 ### Does Olares support multiple users with their own accounts?
@@ -434,12 +448,6 @@ Yes. You can host Olares One using your own domain name.
 Currently, you must point the NS records of your subdomain to Olares' name servers to set up the reverse proxy. 
 
 We plan to introduce updates for users who wish to manage their own reverse proxy or do not require public internet access.
-
-### Is there a way to access the device without the internet?
-
-Yes. Olares provides a fully local access option using a `.local` domain.
-
-If the device resides on a LAN but lacks public access, use the `.local` domain to access all features normally. Without internet connectivity, features relying on external services, such as the Olares Market, remain unavailable.
 
 ### Can Olares One function as a media server?
 
