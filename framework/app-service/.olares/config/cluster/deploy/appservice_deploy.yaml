@@ -1,3 +1,4 @@
+{{- $phase := default "" (default dict (lookup "v1" "ConfigMap" "os-framework" "olares-framework-policy").data).phase -}}
 {{ $charts_rootpath := printf "%s%s" .Values.rootPath "/rootfs/charts" }}
 {{ $usertmpl_rootpath := printf "%s%s" .Values.rootPath "/rootfs/usertemplate" }}
 {{ $charts_pv := "pv-charts" }}
@@ -167,6 +168,17 @@ spec:
     metadata:
       labels:
         tier: app-service
+        traffic.olares.io/platform-mesh: "true"
+        {{- if (has $phase (list "strict-api" "prepared-market" "strict-market")) }}
+        traffic.olares.io/app-service-api-mtls: required
+        {{- end }}
+      annotations:
+        linkerd.io/inject: enabled
+        config.linkerd.io/proxy-enable-native-sidecar: "true"
+        config.linkerd.io/skip-inbound-ports: "8433,8444"
+        {{- if (has $phase (list "strict-api" "prepared-market" "strict-market")) }}
+        config.linkerd.io/default-inbound-policy: deny
+        {{- end }}
     spec:
       affinity:
         nodeAffinity:
@@ -180,7 +192,7 @@ spec:
       priorityClassName: "system-cluster-critical"
       containers:
       - name: app-service
-        image: beclab/app-service:1.12.9-cb275097a
+        image: beclab/app-service:456a21e09
         imagePullPolicy: IfNotPresent
         ports:
         - containerPort: 6755
@@ -197,6 +209,10 @@ spec:
         - name: {{ $key }}
           value: {{ $val | quote }}
         {{- end }}
+        - name: APP_SERVICE_POD_UID
+          valueFrom:
+            fieldRef:
+              fieldPath: metadata.uid
         - name: KS_APISERVER_SERVICE_HOST
           value: 'ks-apiserver.kubesphere-system'
         - name: KS_APISERVER_SERVICE_PORT

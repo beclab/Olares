@@ -1,0 +1,34 @@
+# StatefulSet rollout fields from the f0a17aee2 release chart.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: app-service
+  namespace: {{ .Release.Namespace }}
+  labels:
+    tier: app-service
+    applications.app.bytetrade.io/author: bytetrade.io
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      tier: app-service
+  serviceName: "app-service"
+  template:
+    metadata:
+      labels:
+        tier: app-service
+        traffic.olares.io/platform-mesh: "true"
+        {{- if (default dict .Values.appServiceAPI).strict }}
+        traffic.olares.io/app-service-api-mtls: required
+        {{- end }}
+      annotations:
+        linkerd.io/inject: enabled
+        config.linkerd.io/proxy-enable-native-sidecar: "true"
+        config.linkerd.io/skip-inbound-ports: "8433,8444"
+        {{- if (default dict .Values.appServiceAPI).strict }}
+        config.linkerd.io/default-inbound-policy: deny
+        {{- end }}
+    spec:
+      containers:
+        - name: app-service
+          image: app-service:test

@@ -1,0 +1,157 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: olares-traffic-policy-controller
+  namespace: kube-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: olares-traffic-policy-controller
+rules:
+  - apiGroups: [""]
+    resources: [namespaces, services, endpoints, pods]
+    verbs: [get, list, watch]
+  - apiGroups: [""]
+    resources: [configmaps]
+    verbs: [get]
+    resourceNames: [olares-wizard-activation, olares-egress-readiness, olares-auth-backend-enrollment, olares-framework-policy, olares-platform-policy]
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [rolebindings]
+    verbs: [get, list, watch]
+  - apiGroups: [apps]
+    resources: [deployments, statefulsets, daemonsets]
+    verbs: [get, list]
+  - apiGroups: [discovery.k8s.io]
+    resources: [endpointslices]
+    verbs: [list]
+  - apiGroups: [iam.kubesphere.io]
+    resources: [users]
+    verbs: [get]
+  - apiGroups: [policy.linkerd.io]
+    resources: [servers, meshtlsauthentications, authorizationpolicies]
+    verbs: [get, list]
+  - apiGroups: [networking.k8s.io]
+    resources: [networkpolicies]
+    verbs: [get, list, watch, create, update, delete]
+  - apiGroups: [gateway.networking.k8s.io]
+    resources: [httproutes, referencegrants]
+    verbs: [get, list]
+  - apiGroups: [gateway.networking.k8s.io]
+    resources: [gateways]
+    verbs: [get]
+  - apiGroups: [gateway.envoyproxy.io]
+    resources: [securitypolicies]
+    verbs: [get]
+  - apiGroups: [access.olares.io]
+    resources: [appaccesspolicies]
+    verbs: [get, list]
+  - apiGroups: [access.olares.io]
+    resources: [appaccessrequests, appcapabilitysets]
+    verbs: [get]
+  - apiGroups: [app.bytetrade.io]
+    resources: [applications]
+    verbs: [get, list]
+  - apiGroups: [""]
+    resources: [serviceaccounts]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: olares-traffic-policy-controller
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: olares-traffic-policy-controller
+subjects:
+  - kind: ServiceAccount
+    name: olares-traffic-policy-controller
+    namespace: kube-system
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: olares-traffic-policy-controller
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["networking.k8s.io"]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE", "DELETE"]
+        resources: ["networkpolicies"]
+  validations:
+    - expression: >-
+        request.userInfo.username == 'system:serviceaccount:kube-system:olares-traffic-policy-controller' ||
+        (request.operation == 'DELETE' && namespaceObject != null &&
+         has(namespaceObject.metadata.deletionTimestamp) &&
+         request.userInfo.username in ['system:kube-controller-manager',
+           'system:serviceaccount:kube-system:namespace-controller',
+           'system:serviceaccount:kube-system:generic-garbage-collector'])
+      message: The dedicated network policy controller owns all native NetworkPolicy writes.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: olares-traffic-policy-controller
+spec:
+  policyName: olares-traffic-policy-controller
+  validationActions: [Deny, Audit]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: olares-traffic-policy-controller
+  namespace: kube-system
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: olares-traffic-policy-controller
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: olares-traffic-policy-controller
+      annotations:
+        linkerd.io/inject: disabled
+    spec:
+      serviceAccountName: olares-traffic-policy-controller
+      priorityClassName: system-cluster-critical
+      tolerations:
+        - key: node-role.kubernetes.io/control-plane
+          operator: Exists
+          effect: NoSchedule
+        - key: node-role.kubernetes.io/master
+          operator: Exists
+          effect: NoSchedule
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: controller
+          image: beclab/app-service:456a21e09
+          imagePullPolicy: IfNotPresent
+          command: [/olares-traffic-policy-controller]
+          env:
+            - name: OLARES_SYSTEM_RULE_CATALOG
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.annotations['access.olares.io/system-rule-catalog']
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: 8081
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests:
+              cpu: 25m
+              memory: 64Mi

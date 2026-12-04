@@ -10,12 +10,14 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/beclab/Olares/framework/app-service/pkg/access"
 	"github.com/beclab/Olares/framework/app-service/pkg/admission"
 	"github.com/beclab/Olares/framework/app-service/pkg/utils"
 	"github.com/beclab/Olares/framework/app-service/pkg/webhook"
 	appv1alpha1 "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
 	sysv1alpha1 "github.com/beclab/api/api/sys.bytetrade.io/v1alpha1"
 	iamv1alpha2 "github.com/beclab/api/iam/v1alpha2"
+	admissionregv1 "k8s.io/api/admissionregistration/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	_ "k8s.io/client-go/plugin/pkg/client/auth"
@@ -51,7 +53,7 @@ func run(ctx context.Context) error {
 	ctx, stopProcess := context.WithCancel(ctx)
 	defer stopProcess()
 	scheme := runtime.NewScheme()
-	for _, add := range []func(*runtime.Scheme) error{clientgoscheme.AddToScheme, appv1alpha1.AddToScheme, sysv1alpha1.AddToScheme, iamv1alpha2.AddToScheme} {
+	for _, add := range []func(*runtime.Scheme) error{clientgoscheme.AddToScheme, admissionregv1.AddToScheme, appv1alpha1.AddToScheme, sysv1alpha1.AddToScheme, iamv1alpha2.AddToScheme} {
 		if err := add(scheme); err != nil {
 			return err
 		}
@@ -86,7 +88,15 @@ func run(ctx context.Context) error {
 		return err
 	}
 	s.OnStarted = func(ctx context.Context) error {
-		return admission.RegisterOnStart(ctx, wh.Register)
+		if err := admission.RegisterOnStart(ctx, wh.Register); err != nil {
+			return err
+		}
+		go func() {
+			if err := access.RunCatalogWebhookRegistration(ctx, c, "/etc/certs/ca.crt"); err != nil && ctx.Err() == nil {
+				klog.ErrorS(err, "Catalog webhook registration failed")
+			}
+		}()
+		return nil
 	}
 	serverErr := make(chan error, 1)
 	go func() { serverErr <- s.Run(ctx) }()

@@ -5,8 +5,10 @@ import (
 	"log/slog"
 	"math/rand"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/beclab/Olares/framework/app-gateway/pkg/entrypki"
 	"k8s.io/client-go/util/workqueue"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
@@ -14,7 +16,8 @@ import (
 const (
 	// heartbeatInterval keeps /healthz fresh while idling between reconciles;
 	// it must be well below livenessHeartbeatThreshold.
-	heartbeatInterval = 30 * time.Second
+	heartbeatInterval      = 30 * time.Second
+	entryReconcileInterval = 6 * time.Hour
 
 	// backoffBaseDelay / backoffMaxDelay bound transient-failure retries
 	// (detailed design §4: 5s initial, 5min cap, plus ±20% jitter).
@@ -22,6 +25,7 @@ const (
 	backoffMaxDelay  = 5 * time.Minute
 
 	backoffJitterFraction = 0.2
+	reconcileTimeout      = time.Minute
 
 	reconcileKey = "reconcile"
 )
@@ -30,12 +34,13 @@ const (
 // then one pass per interval, with exponential backoff on transient failures.
 // It never calls os.Exit; the process exits only when ctx is cancelled.
 type Controller struct {
-	client   client.Client
-	ns       string
-	interval time.Duration
-	probes   *ProbeState
-	metrics  *Metrics
-	limiter  workqueue.TypedRateLimiter[string]
+	client           client.Client
+	ns               string
+	interval         time.Duration
+	probes           *ProbeState
+	metrics          *Metrics
+	entryMTLSEnabled bool
+	entryNamespace   string
 }
 
 // NewController wires the reconcile loop to its client, probes and metrics.
@@ -46,34 +51,37 @@ func NewController(c client.Client, ns string, interval time.Duration, probes *P
 		interval: interval,
 		probes:   probes,
 		metrics:  metrics,
-		limiter:  workqueue.NewTypedItemExponentialFailureRateLimiter[string](backoffBaseDelay, backoffMaxDelay),
 	}
+}
+
+// WithEntryMTLS enables the optional L4→AGW Entry PKI maintain loop (separate CA).
+func (c *Controller) WithEntryMTLS(enabled bool, entryNamespace string) *Controller {
+	c.entryMTLSEnabled = enabled
+	c.entryNamespace = entryNamespace
+	return c
 }
 
 // Run drives reconciliation until ctx is cancelled, returning on graceful
 // shutdown. Transient failures are retried with backoff and never terminate.
 func (c *Controller) Run(ctx context.Context) {
-	reconcileTicker := time.NewTicker(c.interval)
-	defer reconcileTicker.Stop()
 	heartbeatTicker := time.NewTicker(heartbeatInterval)
 	defer heartbeatTicker.Stop()
+	c.probes.Heartbeat()
 
-	var retry <-chan time.Time
-
-	runOnce := func() {
-		c.probes.Heartbeat()
-		if err := c.reconcileOnce(ctx); err != nil {
-			delay := withJitter(c.limiter.When(reconcileKey))
-			slog.Warn("reconcile failed; backing off",
-				"reason", classifyReason(err), "error", err, "retry_in", delay.String())
-			retry = time.After(delay)
-			return
-		}
-		c.limiter.Forget(reconcileKey)
-		retry = nil
+	var workers sync.WaitGroup
+	start := func(domain string, interval time.Duration, reconcile func(context.Context) error) {
+		workers.Add(1)
+		go func() {
+			defer workers.Done()
+			c.runReconciler(ctx, domain, interval, reconcile)
+		}()
 	}
+	start("linkerd", c.interval, c.reconcileOnce)
+	if c.entryMTLSEnabled {
+		start("entry", entryReconcileInterval, c.reconcileEntry)
+	}
+	defer workers.Wait()
 
-	runOnce()
 	for {
 		select {
 		case <-ctx.Done():
@@ -81,12 +89,44 @@ func (c *Controller) Run(ctx context.Context) {
 			return
 		case <-heartbeatTicker.C:
 			c.probes.Heartbeat()
-		case <-reconcileTicker.C:
-			runOnce()
-		case <-retry:
-			runOnce()
 		}
 	}
+}
+
+func (c *Controller) runReconciler(ctx context.Context, domain string, interval time.Duration, reconcile func(context.Context) error) {
+	limiter := workqueue.NewTypedItemExponentialFailureRateLimiter[string](backoffBaseDelay, backoffMaxDelay)
+	for ctx.Err() == nil {
+		attempt, cancel := context.WithTimeout(ctx, reconcileTimeout)
+		err := reconcile(attempt)
+		cancel()
+		if ctx.Err() != nil {
+			return
+		}
+		delay := interval
+		if err != nil {
+			delay = min(withJitter(limiter.When(reconcileKey)), backoffMaxDelay)
+			slog.Warn("PKI reconcile failed; backing off",
+				"domain", domain, "reason", classifyReason(err), "error", err, "retry_in", delay.String())
+		} else {
+			limiter.Forget(reconcileKey)
+		}
+		timer := time.NewTimer(delay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
+	}
+}
+
+func (c *Controller) reconcileEntry(ctx context.Context) error {
+	err := entrypki.MaintainEntryMTLS(ctx, c.client, c.entryNamespace, true, time.Now().UTC())
+	if ctx.Err() == context.Canceled {
+		return err
+	}
+	c.metrics.recordEntryResult(time.Now(), err)
+	return err
 }
 
 func (c *Controller) reconcileOnce(ctx context.Context) error {

@@ -3,6 +3,7 @@ package v2
 import (
 	"context"
 	"errors"
+	"fmt"
 	"github.com/beclab/Olares/framework/app-service/pkg/appcfg"
 	appv1alpha1 "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
 
@@ -246,17 +247,8 @@ func (h *HelmOpsV2) prepareNamespaces() error {
 			}
 		}
 
-		if ns.Labels == nil {
-			ns.Labels = make(map[string]string)
-		}
-		ns.Labels[constants.ApplicationNameLabel] = h.App().AppName
-
-		if ns.Labels[constants.ApplicationInstallUserLabel] == "" {
-			ns.Labels[constants.ApplicationInstallUserLabel] = h.App().OwnerName
-		}
-
-		if chart.Shared {
-			ns.Labels["bytetrade.io/ns-shared"] = "true"
+		if err := bindSubchartNamespace(ns, h.App().AppName, h.App().OwnerName, chart.Shared, create); err != nil {
+			return err
 		}
 
 		if create {
@@ -272,5 +264,25 @@ func (h *HelmOpsV2) prepareNamespaces() error {
 		}
 	}
 
+	return nil
+}
+
+// A pre-existing shared chart can serve additional installations of its own
+// application. A different application may never adopt its namespace.
+func bindSubchartNamespace(ns *corev1.Namespace, application, owner string, shared, creating bool) error {
+	wasShared := ns.Labels[constants.NamespaceSharedLabel] == "true"
+	if !creating && (shared || wasShared) && (wasShared != shared || ns.Labels[constants.ApplicationNameLabel] != application) {
+		return fmt.Errorf("namespace %s is not a shared chart of %s", ns.Name, application)
+	}
+	if ns.Labels == nil {
+		ns.Labels = make(map[string]string)
+	}
+	ns.Labels[constants.ApplicationNameLabel] = application
+	if ns.Labels[constants.ApplicationInstallUserLabel] == "" {
+		ns.Labels[constants.ApplicationInstallUserLabel] = owner
+	}
+	if shared {
+		ns.Labels[constants.NamespaceSharedLabel] = "true"
+	}
 	return nil
 }

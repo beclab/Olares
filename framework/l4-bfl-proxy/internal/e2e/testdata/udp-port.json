@@ -55,33 +55,6 @@
       }
     },
     {
-      "name": "app_alice_wireguard_wg",
-      "type": "STRICT_DNS",
-      "connectTimeout": "5s",
-      "loadAssignment": {
-        "clusterName": "app_alice_wireguard_wg",
-        "endpoints": [
-          {
-            "lbEndpoints": [
-              {
-                "endpoint": {
-                  "address": {
-                    "socketAddress": {
-                      "address": "wireguard-svc.wireguard-alice.svc.cluster.local",
-                      "portValue": 51820
-                    }
-                  }
-                }
-              }
-            ]
-          }
-        ]
-      },
-      "commonHttpProtocolOptions": {
-        "idleTimeout": "10s"
-      }
-    },
-    {
       "name": "nonapp_auth_alice",
       "type": "STRICT_DNS",
       "connectTimeout": "5s",
@@ -150,6 +123,33 @@
                     "socketAddress": {
                       "address": "wizard.user-space-alice.svc.cluster.local",
                       "portValue": 80
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "commonHttpProtocolOptions": {
+        "idleTimeout": "10s"
+      }
+    },
+    {
+      "name": "app_alice_wireguard_wg",
+      "type": "STRICT_DNS",
+      "connectTimeout": "5s",
+      "loadAssignment": {
+        "clusterName": "app_alice_wireguard_wg",
+        "endpoints": [
+          {
+            "lbEndpoints": [
+              {
+                "endpoint": {
+                  "address": {
+                    "socketAddress": {
+                      "address": "wireguard-svc.wireguard-alice.svc.cluster.local",
+                      "portValue": 51820
                     }
                   }
                 }
@@ -285,6 +285,82 @@
                           },
                           {
                             "remove": "x-caller-appid"
+                          },
+                          {
+                            "remove": "x-caller-user"
+                          },
+                          {
+                            "remove": "x-olares-caller-jwt"
+                          },
+                          {
+                            "remove": "remote-user"
+                          },
+                          {
+                            "remove": "remote-groups"
+                          },
+                          {
+                            "remove": "remote-name"
+                          },
+                          {
+                            "remove": "remote-email"
+                          },
+                          {
+                            "remove": "remote-access-token"
+                          },
+                          {
+                            "remove": "authelia-nonce"
+                          },
+                          {
+                            "remove": "forwarded"
+                          },
+                          {
+                            "remove": "x-forwarded-for"
+                          },
+                          {
+                            "remove": "x-real-ip"
+                          },
+                          {
+                            "remove": "x-original-forwarded-for"
+                          },
+                          {
+                            "remove": "x-envoy-external-address"
+                          },
+                          {
+                            "remove": "x-forwarded-host"
+                          },
+                          {
+                            "remove": "x-forwarded-proto"
+                          },
+                          {
+                            "remove": "x-forwarded-port"
+                          },
+                          {
+                            "remove": "x-forwarded-uri"
+                          },
+                          {
+                            "remove": "x-forwarded-method"
+                          },
+                          {
+                            "remove": "x-original-url"
+                          },
+                          {
+                            "remove": "x-original-method"
+                          },
+                          {
+                            "removeOnMatch": {
+                              "keyMatcher": {
+                                "prefix": "remote-",
+                                "ignoreCase": true
+                              }
+                            }
+                          },
+                          {
+                            "removeOnMatch": {
+                              "keyMatcher": {
+                                "prefix": "authelia-",
+                                "ignoreCase": true
+                              }
+                            }
                           }
                         ]
                       }
@@ -312,6 +388,14 @@
                             {
                               "key": "X-Forwarded-Proto",
                               "value": "%REQ(x-forwarded-proto?:SCHEME)%"
+                            },
+                            {
+                              "key": "X-Forwarded-For",
+                              "value": "%DOWNSTREAM_REMOTE_ADDRESS_WITHOUT_PORT%"
+                            },
+                            {
+                              "key": "X-Real-IP",
+                              "value": "%DOWNSTREAM_REMOTE_ADDRESS_WITHOUT_PORT%"
                             },
                             {
                               "key": "X-Original-URL",
@@ -459,6 +543,82 @@
                         },
                         {
                           "remove": "x-caller-appid"
+                        },
+                        {
+                          "remove": "x-caller-user"
+                        },
+                        {
+                          "remove": "x-olares-caller-jwt"
+                        },
+                        {
+                          "remove": "remote-user"
+                        },
+                        {
+                          "remove": "remote-groups"
+                        },
+                        {
+                          "remove": "remote-name"
+                        },
+                        {
+                          "remove": "remote-email"
+                        },
+                        {
+                          "remove": "remote-access-token"
+                        },
+                        {
+                          "remove": "authelia-nonce"
+                        },
+                        {
+                          "remove": "forwarded"
+                        },
+                        {
+                          "remove": "x-forwarded-for"
+                        },
+                        {
+                          "remove": "x-real-ip"
+                        },
+                        {
+                          "remove": "x-original-forwarded-for"
+                        },
+                        {
+                          "remove": "x-envoy-external-address"
+                        },
+                        {
+                          "remove": "x-forwarded-host"
+                        },
+                        {
+                          "remove": "x-forwarded-proto"
+                        },
+                        {
+                          "remove": "x-forwarded-port"
+                        },
+                        {
+                          "remove": "x-forwarded-uri"
+                        },
+                        {
+                          "remove": "x-forwarded-method"
+                        },
+                        {
+                          "remove": "x-original-url"
+                        },
+                        {
+                          "remove": "x-original-method"
+                        },
+                        {
+                          "removeOnMatch": {
+                            "keyMatcher": {
+                              "prefix": "remote-",
+                              "ignoreCase": true
+                            }
+                          }
+                        },
+                        {
+                          "removeOnMatch": {
+                            "keyMatcher": {
+                              "prefix": "authelia-",
+                              "ignoreCase": true
+                            }
+                          }
                         }
                       ]
                     }
@@ -551,8 +711,93 @@
                           },
                           {
                             "remove": "x-caller-appid"
+                          },
+                          {
+                            "remove": "x-caller-user"
+                          },
+                          {
+                            "remove": "x-olares-caller-jwt"
+                          },
+                          {
+                            "remove": "remote-user"
+                          },
+                          {
+                            "remove": "remote-groups"
+                          },
+                          {
+                            "remove": "remote-name"
+                          },
+                          {
+                            "remove": "remote-email"
+                          },
+                          {
+                            "remove": "remote-access-token"
+                          },
+                          {
+                            "remove": "authelia-nonce"
+                          },
+                          {
+                            "remove": "forwarded"
+                          },
+                          {
+                            "remove": "x-forwarded-for"
+                          },
+                          {
+                            "remove": "x-real-ip"
+                          },
+                          {
+                            "remove": "x-original-forwarded-for"
+                          },
+                          {
+                            "remove": "x-envoy-external-address"
+                          },
+                          {
+                            "remove": "x-forwarded-host"
+                          },
+                          {
+                            "remove": "x-forwarded-proto"
+                          },
+                          {
+                            "remove": "x-forwarded-port"
+                          },
+                          {
+                            "remove": "x-forwarded-uri"
+                          },
+                          {
+                            "remove": "x-forwarded-method"
+                          },
+                          {
+                            "remove": "x-original-url"
+                          },
+                          {
+                            "remove": "x-original-method"
+                          },
+                          {
+                            "removeOnMatch": {
+                              "keyMatcher": {
+                                "prefix": "remote-",
+                                "ignoreCase": true
+                              }
+                            }
+                          },
+                          {
+                            "removeOnMatch": {
+                              "keyMatcher": {
+                                "prefix": "authelia-",
+                                "ignoreCase": true
+                              }
+                            }
                           }
                         ]
+                      }
+                    }
+                  },
+                  {
+                    "name": "envoy.filters.http.lua",
+                    "typedConfig": {
+                      "@type": "type.googleapis.com/envoy.extensions.filters.http.lua.v3.Lua",
+                      "defaultSourceCode": {
+                        "inlineString": "function envoy_on_request(handle)\n  local host = (handle:headers():get(\":authority\") or \"\"):lower()\n  if not host:match(\"^[%w.-]+%.olares%.local$\") then\n    return\n  end\n\n  local stream = handle:streamInfo()\n  local remote = stream:downstreamDirectRemoteAddress():match(\"^(.+):%d+$\")\n  local local_address = stream:downstreamDirectLocalAddress():match(\"^(.+):%d+$\")\n  if remote and remote == local_address then\n    handle:headers():replace(\"x-forwarded-proto\", \"http\")\n  end\nend\n"
                       }
                     }
                   },
@@ -578,6 +823,14 @@
                             {
                               "key": "X-Forwarded-Proto",
                               "value": "%REQ(x-forwarded-proto?:SCHEME)%"
+                            },
+                            {
+                              "key": "X-Forwarded-For",
+                              "value": "%DOWNSTREAM_REMOTE_ADDRESS_WITHOUT_PORT%"
+                            },
+                            {
+                              "key": "X-Real-IP",
+                              "value": "%DOWNSTREAM_REMOTE_ADDRESS_WITHOUT_PORT%"
                             },
                             {
                               "key": "X-Original-URL",
@@ -725,6 +978,82 @@
                         },
                         {
                           "remove": "x-caller-appid"
+                        },
+                        {
+                          "remove": "x-caller-user"
+                        },
+                        {
+                          "remove": "x-olares-caller-jwt"
+                        },
+                        {
+                          "remove": "remote-user"
+                        },
+                        {
+                          "remove": "remote-groups"
+                        },
+                        {
+                          "remove": "remote-name"
+                        },
+                        {
+                          "remove": "remote-email"
+                        },
+                        {
+                          "remove": "remote-access-token"
+                        },
+                        {
+                          "remove": "authelia-nonce"
+                        },
+                        {
+                          "remove": "forwarded"
+                        },
+                        {
+                          "remove": "x-forwarded-for"
+                        },
+                        {
+                          "remove": "x-real-ip"
+                        },
+                        {
+                          "remove": "x-original-forwarded-for"
+                        },
+                        {
+                          "remove": "x-envoy-external-address"
+                        },
+                        {
+                          "remove": "x-forwarded-host"
+                        },
+                        {
+                          "remove": "x-forwarded-proto"
+                        },
+                        {
+                          "remove": "x-forwarded-port"
+                        },
+                        {
+                          "remove": "x-forwarded-uri"
+                        },
+                        {
+                          "remove": "x-forwarded-method"
+                        },
+                        {
+                          "remove": "x-original-url"
+                        },
+                        {
+                          "remove": "x-original-method"
+                        },
+                        {
+                          "removeOnMatch": {
+                            "keyMatcher": {
+                              "prefix": "remote-",
+                              "ignoreCase": true
+                            }
+                          }
+                        },
+                        {
+                          "removeOnMatch": {
+                            "keyMatcher": {
+                              "prefix": "authelia-",
+                              "ignoreCase": true
+                            }
+                          }
                         }
                       ]
                     }
@@ -840,45 +1169,6 @@
           }
         },
         {
-          "name": "app_alice_wireguard_wg",
-          "domains": [
-            "wireguard.alice.snowinning.com",
-            "wireguard.alice.olares.local"
-          ],
-          "routes": [
-            {
-              "name": "default_alice_wireguard_wg",
-              "match": {
-                "prefix": "/"
-              },
-              "route": {
-                "cluster": "app_alice_wireguard_wg",
-                "timeout": "300s",
-                "upgradeConfigs": [
-                  {
-                    "upgradeType": "websocket"
-                  },
-                  {
-                    "upgradeType": "tailscale-control-protocol"
-                  }
-                ]
-              },
-              "typedPerFilterConfig": {
-                "envoy.filters.http.ext_authz": {
-                  "@type": "type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthzPerRoute",
-                  "checkSettings": {}
-                }
-              }
-            }
-          ],
-          "typedPerFilterConfig": {
-            "envoy.filters.http.ext_authz": {
-              "@type": "type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthzPerRoute",
-              "disabled": true
-            }
-          }
-        },
-        {
           "name": "nonapp_auth_alice",
           "domains": [
             "auth.alice.snowinning.com",
@@ -992,6 +1282,45 @@
                   "appendAction": "OVERWRITE_IF_EXISTS_OR_ADD"
                 }
               ]
+            }
+          ],
+          "typedPerFilterConfig": {
+            "envoy.filters.http.ext_authz": {
+              "@type": "type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthzPerRoute",
+              "disabled": true
+            }
+          }
+        },
+        {
+          "name": "app_alice_wireguard_wg",
+          "domains": [
+            "wireguard.alice.snowinning.com",
+            "wireguard.alice.olares.local"
+          ],
+          "routes": [
+            {
+              "name": "default_alice_wireguard_wg",
+              "match": {
+                "prefix": "/"
+              },
+              "route": {
+                "cluster": "app_alice_wireguard_wg",
+                "timeout": "300s",
+                "upgradeConfigs": [
+                  {
+                    "upgradeType": "websocket"
+                  },
+                  {
+                    "upgradeType": "tailscale-control-protocol"
+                  }
+                ]
+              },
+              "typedPerFilterConfig": {
+                "envoy.filters.http.ext_authz": {
+                  "@type": "type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthzPerRoute",
+                  "checkSettings": {}
+                }
+              }
             }
           ],
           "typedPerFilterConfig": {
@@ -1104,8 +1433,8 @@
         },
         {
           "header": {
-            "key": "X-Original-Forwarded-For",
-            "value": "%REQ(X-FORWARDED-FOR)%"
+            "key": "X-Forwarded-For",
+            "value": "%DOWNSTREAM_REMOTE_ADDRESS_WITHOUT_PORT%"
           },
           "appendAction": "OVERWRITE_IF_EXISTS_OR_ADD"
         }
@@ -1133,45 +1462,6 @@
               "route": {
                 "cluster": "profile_service_alice",
                 "timeout": "300s"
-              },
-              "typedPerFilterConfig": {
-                "envoy.filters.http.ext_authz": {
-                  "@type": "type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthzPerRoute",
-                  "checkSettings": {}
-                }
-              }
-            }
-          ],
-          "typedPerFilterConfig": {
-            "envoy.filters.http.ext_authz": {
-              "@type": "type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthzPerRoute",
-              "disabled": true
-            }
-          }
-        },
-        {
-          "name": "app_alice_wireguard_wg",
-          "domains": [
-            "wireguard.alice.snowinning.com",
-            "wireguard.alice.olares.local"
-          ],
-          "routes": [
-            {
-              "name": "default_alice_wireguard_wg",
-              "match": {
-                "prefix": "/"
-              },
-              "route": {
-                "cluster": "app_alice_wireguard_wg",
-                "timeout": "300s",
-                "upgradeConfigs": [
-                  {
-                    "upgradeType": "websocket"
-                  },
-                  {
-                    "upgradeType": "tailscale-control-protocol"
-                  }
-                ]
               },
               "typedPerFilterConfig": {
                 "envoy.filters.http.ext_authz": {
@@ -1312,6 +1602,45 @@
           }
         },
         {
+          "name": "app_alice_wireguard_wg",
+          "domains": [
+            "wireguard.alice.snowinning.com",
+            "wireguard.alice.olares.local"
+          ],
+          "routes": [
+            {
+              "name": "default_alice_wireguard_wg",
+              "match": {
+                "prefix": "/"
+              },
+              "route": {
+                "cluster": "app_alice_wireguard_wg",
+                "timeout": "300s",
+                "upgradeConfigs": [
+                  {
+                    "upgradeType": "websocket"
+                  },
+                  {
+                    "upgradeType": "tailscale-control-protocol"
+                  }
+                ]
+              },
+              "typedPerFilterConfig": {
+                "envoy.filters.http.ext_authz": {
+                  "@type": "type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthzPerRoute",
+                  "checkSettings": {}
+                }
+              }
+            }
+          ],
+          "typedPerFilterConfig": {
+            "envoy.filters.http.ext_authz": {
+              "@type": "type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthzPerRoute",
+              "disabled": true
+            }
+          }
+        },
+        {
           "name": "default_https_444_alice_alice_snowinning_com",
           "domains": [
             "*"
@@ -1414,8 +1743,8 @@
         },
         {
           "header": {
-            "key": "X-Original-Forwarded-For",
-            "value": "%REQ(X-FORWARDED-FOR)%"
+            "key": "X-Forwarded-For",
+            "value": "%DOWNSTREAM_REMOTE_ADDRESS_WITHOUT_PORT%"
           },
           "appendAction": "OVERWRITE_IF_EXISTS_OR_ADD"
         }

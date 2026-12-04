@@ -1,3 +1,6 @@
+{{- if ne .Release.Namespace (printf "user-space-%s" .Values.bfl.username) -}}
+{{- fail "workload requires the owning tenant namespace" -}}
+{{- end -}}
 {{- $namespace := printf "%s%s" "user-system-" .Values.bfl.username -}}
 {{- $userspacenamespace := printf "%s%s" "user-space-" .Values.bfl.username -}}
 {{- $zinc_files_secret := (lookup "v1" "Secret" $namespace "zinc-files-secrets") -}}
@@ -208,6 +211,7 @@ spec:
     - protocol: TCP
       port: 80
       targetPort: 91
+      appProtocol: http
 ---
 apiVersion: v1
 kind: Service
@@ -251,13 +255,18 @@ spec:
       labels:
         app: olares-app
         io.bytetrade.app: "true"
+        traffic.olares.io/platform-mesh: "true"
       annotations:
+        linkerd.io/inject: enabled
+        config.linkerd.io/proxy-enable-native-sidecar: "true"
+        config.linkerd.io/default-inbound-policy: cluster-authenticated
+        traffic.olares.io/mtls-mode: Required
 {{ if .Values.telemetry }}
         instrumentation.opentelemetry.io/inject-nodejs: "olares-instrumentation"
-        instrumentation.opentelemetry.io/nodejs-container-names: "user-service"    
+        instrumentation.opentelemetry.io/nodejs-container-names: "user-service"
         instrumentation.opentelemetry.io/inject-nginx: "olares-instrumentation"
         instrumentation.opentelemetry.io/inject-nginx-container-names: "olares-app"
-{{ end }}        
+{{ end }}
     spec:
       priorityClassName: "system-cluster-critical"
       serviceAccountName: system-frontend
@@ -279,7 +288,7 @@ spec:
           volumeMounts:
             - mountPath: /www
               name: www-dir
-       
+
       containers:
         - name: olares-app
           image: beclab/docker-nginx-headers-more:ubuntu-v0.1.0
@@ -342,7 +351,7 @@ spec:
             - name: NATS_SUBJECT
               value: os.files-notify
             - name: apiServerURL
-              value: http://bfl.{{ .Release.Namespace }}:8080
+              value: http://bfl.{{ .Release.Namespace }}:80
             - name: NATS_USERNAME_USERSERVICE
               value: user-service-{{ .Values.bfl.username }}
             - name: NATS_PASSWORD_USERSESRVICE
@@ -451,7 +460,7 @@ spec:
           hostPath:
             type: Directory
             path: '{{ .Values.userspace.userData }}'
-        
+
         - name: uploads-temp
           hostPath:
             type: DirectoryOrCreate

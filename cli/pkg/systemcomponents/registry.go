@@ -166,9 +166,7 @@ func osProtected() []Component {
 }
 
 // gateway covers the Envoy Gateway control plane and the data plane it creates.
-// The data plane Deployment is named after a hash of the Gateway resource
-// (envoy-os-gateway-app-gateway-f5ccc039 on one cluster), so it is matched by
-// label instead of by name.
+// The data plane Deployment has a generated name, so it is matched by label.
 func gateway(namespace string) []Component {
 	return []Component{
 		{Namespace: namespace, Kind: Deployment, Name: "envoy-gateway"},

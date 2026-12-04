@@ -8,7 +8,10 @@ replace (
 	olares.com/backups-sdk => github.com/Above-Os/backups-sdk v0.1.40
 )
 
+replace github.com/beclab/Olares/framework/app-service/networkpolicy => ../framework/app-service/networkpolicy
+
 require (
+	github.com/beclab/Olares/framework/app-service/networkpolicy v0.0.0
 	github.com/Masterminds/semver/v3 v3.4.0
 	github.com/PaesslerAG/jsonpath v0.1.1
 	github.com/alecthomas/assert/v2 v2.11.0

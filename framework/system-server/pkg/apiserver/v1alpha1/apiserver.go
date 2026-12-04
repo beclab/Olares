@@ -49,11 +49,12 @@ func (s *APIServer) PrepareRun(
 	sysclientset *sysclientset.Clientset,
 	permissionLister v1alpha1.ApplicationPermissionLister,
 	providerLister v1alpha1.ProviderRegistryLister,
+	providerMeshTenant string,
 ) error {
 
 	proxyCfg := proxyv2alpha1.ServerOptions(constants.ProxyServerListenAddress)
 	proxy := proxyv2alpha1.NewRBACProxyServer(s.serverCtx)
-	if err := proxy.Init(proxyCfg); err != nil {
+	if err := proxy.Init(proxyCfg, providerMeshTenant); err != nil {
 		klog.Errorf("failed to initialize proxy: %v", err)
 		return err
 	}

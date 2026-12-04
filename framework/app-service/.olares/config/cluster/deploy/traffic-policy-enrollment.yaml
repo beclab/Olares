@@ -1,0 +1,31 @@
+{{- $space := .Release.Namespace -}}
+{{- if ne $space "os-framework" -}}{{- fail "framework mesh enrollment requires os-framework" -}}{{- end -}}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: olares-release-mesh-writer
+rules:
+  - apiGroups: ["policy.linkerd.io"]
+    resources: ["servers", "authorizationpolicies", "meshtlsauthentications"]
+    verbs: ["create", "update", "delete"]
+  - apiGroups: ["gateway.networking.k8s.io"]
+    resources: ["httproutes"]
+    verbs: ["create", "update", "delete"]
+{{- range $target := list "os-protected" "os-gateway" }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: olares-mesh-os-framework
+  namespace: {{ $target }}
+  labels:
+    traffic.olares.io/release-mesh: os-framework
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: olares-release-mesh-writer
+subjects:
+  - kind: ServiceAccount
+    name: olares-traffic-policy-controller
+    namespace: kube-system
+{{- end }}

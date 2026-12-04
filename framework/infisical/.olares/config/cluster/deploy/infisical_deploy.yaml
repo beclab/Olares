@@ -1,3 +1,4 @@
+{{- $phase := default "" (default dict (lookup "v1" "ConfigMap" "os-framework" "olares-framework-policy").data).phase -}}
 
 {{- $namespace := "os-protected" -}}
 {{- $postgres_secret := (lookup "v1" "Secret" $namespace "infisical-postgres") -}}
@@ -132,6 +133,14 @@ spec:
       labels:
         app: infisical
         io.bytetrade.app: "true"
+        traffic.olares.io/platform-mesh: "true"
+      annotations:
+        linkerd.io/inject: enabled
+        config.linkerd.io/default-inbound-policy: deny
+        config.linkerd.io/proxy-enable-native-sidecar: "true"
+        {{- if (has $phase (list "strict-api" "prepared-market" "strict-market")) }}
+        traffic.olares.io/mesh-ready: "true"
+        {{- end }}
     spec:
       serviceAccountName: infisical-sa
       priorityClassName: "system-cluster-critical"

@@ -18,7 +18,14 @@ spec:
     metadata:
       labels:
         app: authelia
+        traffic.olares.io/platform-mesh: "true"
+      annotations:
+        linkerd.io/inject: enabled
+        config.linkerd.io/proxy-enable-native-sidecar: "true"
+        config.linkerd.io/default-inbound-policy: cluster-authenticated
+        traffic.olares.io/mtls-mode: Required
     spec:
+      serviceAccountName: bfl-login
       priorityClassName: "system-cluster-critical"
       initContainers:
       - args:
@@ -33,7 +40,14 @@ spec:
         imagePullPolicy: IfNotPresent
         ports:
         - containerPort: 80
-        
+
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: bfl-login
+  namespace: user-space-{{ .Values.bfl.username }}
+automountServiceAccountToken: false
 ---
 apiVersion: v1
 kind: Service
@@ -49,7 +63,8 @@ spec:
       name: authelia
       port: 80
       targetPort: 80
-    
+      appProtocol: http
+
 
 ---
 apiVersion: v1
@@ -80,4 +95,5 @@ spec:
     - protocol: TCP
       name: authelia-bakcend
       port: 9091
-      targetPort: 9091      
+      targetPort: 9091
+      appProtocol: http

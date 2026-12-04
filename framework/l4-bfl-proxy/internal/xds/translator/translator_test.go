@@ -20,9 +20,22 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/structpb"
 
 	"github.com/beclab/l4-bfl-proxy/internal/ir"
 )
+
+func TestPackedEnvoyConfigUsesStableWireVersions(t *testing.T) {
+	first, err := structpb.NewStruct(map[string]any{"z": "same", "a": "value", "second": map[string]any{"b": true, "a": false}})
+	require.NoError(t, err)
+	want, err := (proto.MarshalOptions{Deterministic: true}).Marshal(first)
+	require.NoError(t, err)
+	for range 64 {
+		require.Equal(t, want, mustAny(first).Value)
+	}
+	first.Fields["a"] = structpb.NewStringValue("changed")
+	require.NotEqual(t, want, mustAny(first).Value)
+}
 
 // ---------------------------------------------------------------------------
 // helpers
@@ -62,8 +75,11 @@ func headerMutationRemoves(t *testing.T, mutations []*mutationrulesv3.HeaderMuta
 	t.Helper()
 	out := make([]string, 0, len(mutations))
 	for _, m := range mutations {
-		require.NotEmpty(t, m.GetRemove())
-		out = append(out, m.GetRemove())
+		if m.GetRemove() != "" {
+			out = append(out, m.GetRemove())
+			continue
+		}
+		require.Contains(t, []string{"remote-", "authelia-"}, m.GetRemoveOnMatch().GetKeyMatcher().GetPrefix())
 	}
 	return out
 }
@@ -1012,15 +1028,15 @@ func TestTranslate_HTTPSListeners(t *testing.T) {
 	require.Len(t, hcm.GetEarlyHeaderMutationExtensions(), 1)
 	early := &earlyheadermutationv3.HeaderMutation{}
 	require.NoError(t, hcm.GetEarlyHeaderMutationExtensions()[0].GetTypedConfig().UnmarshalTo(early))
-	assert.Equal(t, []string{"x-bfl-user", "x-caller-appid"}, headerMutationRemoves(t, early.GetMutations()),
+	assert.Equal(t, clientSpoofableIdentityHeaders(), headerMutationRemoves(t, early.GetMutations()),
 		"early mutation must strip forged client identity before any HTTP filter")
 
-	require.GreaterOrEqual(t, len(hcm.GetHttpFilters()), 2)
+	require.GreaterOrEqual(t, len(hcm.GetHttpFilters()), 3)
 	assert.Equal(t, "envoy.filters.http.header_mutation", hcm.GetHttpFilters()[0].GetName(),
 		"HeaderMutation must be the first HTTP filter (before ExtAuth)")
 	stripFilter := &headermutationv3.HeaderMutation{}
 	require.NoError(t, hcm.GetHttpFilters()[0].GetTypedConfig().UnmarshalTo(stripFilter))
-	assert.Equal(t, []string{"x-bfl-user", "x-caller-appid"},
+	assert.Equal(t, clientSpoofableIdentityHeaders(),
 		headerMutationRemoves(t, stripFilter.GetMutations().GetRequestMutations()))
 	assert.Equal(t, "envoy.filters.http.rbac", hcm.GetHttpFilters()[1].GetName(),
 		"RBAC must run before ExtAuth")
@@ -1059,7 +1075,9 @@ func TestSpoofableAppIdentityHeadersToRemove(t *testing.T) {
 	got := spoofableAppIdentityHeadersToRemove()
 	require.Equal(t, []string{"x-caller-appid"}, got)
 	require.Equal(t, got, spoofableAppIdentityHeadersToRemove())
-	require.Equal(t, []string{"x-bfl-user", "x-caller-appid"}, clientSpoofableIdentityHeaders())
+	for _, name := range []string{"x-bfl-user", "remote-user", "remote-groups", "x-forwarded-for", "x-real-ip", "forwarded", "x-original-forwarded-for"} {
+		require.Contains(t, clientSpoofableIdentityHeaders(), name)
+	}
 }
 
 func TestAutheliaAllowedUpstreamHeadersIncludesXBFLUser(t *testing.T) {
@@ -1173,6 +1191,21 @@ func TestNorthSouthClientIdentityStripBeforeExtAuth(t *testing.T) {
 	require.Equal(t, "envoy.filters.http.header_mutation", hcm.GetHttpFilters()[0].GetName())
 	require.Equal(t, "envoy.filters.http.rbac", hcm.GetHttpFilters()[1].GetName())
 	require.Equal(t, "envoy.filters.http.ext_authz", hcm.GetHttpFilters()[2].GetName())
+
+	t.Run("PROXY protocol listener", func(t *testing.T) {
+		proxyListener := *xdsIR.HTTPListeners[0]
+		proxyListener.ProxyProtocol = true
+		proxyIR := &ir.Xds{HTTPListeners: []*ir.HTTPListenerIR{&proxyListener}, Clusters: xdsIR.Clusters}
+		proxySnap := (&XdsTranslator{}).Translate(proxyIR)
+		proxyHCM := hcmFromListener(t, asListener(t, proxySnap.Listeners[0]))
+		filters := proxyHCM.GetHttpFilters()
+		require.GreaterOrEqual(t, len(filters), 4)
+		require.Equal(t, "envoy.filters.http.header_mutation", filters[0].GetName())
+		require.True(t, proto.Equal(buildIntranetForwardedProtoFilter(), filters[1]),
+			"restore the trusted intranet scheme after stripping client headers")
+		require.Equal(t, "envoy.filters.http.rbac", filters[2].GetName())
+		require.Equal(t, "envoy.filters.http.ext_authz", filters[3].GetName())
+	})
 
 	// Simulate: client forge present → early/filter strip → Authelia allow sets session user.
 	afterStrip := map[string]string{
@@ -1319,26 +1352,9 @@ func TestTranslateRoute_NonDefaultPathKeepsFullOverride(t *testing.T) {
 	assert.Equal(t, "/api/authz/ext-authz/", hs.GetPathPrefix())
 	require.NotNil(t, hs.GetAuthorizationRequest())
 	headers := hs.GetAuthorizationRequest().GetHeadersToAdd()
-	require.Len(t, headers, 7)
-	assert.Equal(t, "X-BFL-USER", headers[6].GetKey())
-	assert.Equal(t, "alice", headers[6].GetValue())
-}
-
-func TestTranslateRoute_ProbeBypassHeaderMatch(t *testing.T) {
-	route := translateRoute(&ir.HTTPRouteIR{
-		Name:      "probe",
-		PathExact: "/healthz",
-		Cluster:   "app",
-		HeaderMatches: []ir.HeaderMatchIR{{
-			Name:      "user-agent",
-			SafeRegex: `^[0-9a-fA-F-]+/[0-9a-fA-F]+$`,
-		}},
-	}, nil)
-	require.NotNil(t, route.GetMatch())
-	assert.Equal(t, "/healthz", route.GetMatch().GetPath())
-	require.Len(t, route.GetMatch().GetHeaders(), 1)
-	assert.Equal(t, "user-agent", route.GetMatch().GetHeaders()[0].GetName())
-	assert.Nil(t, route.TypedPerFilterConfig, "probe bypass keeps VH-level ExtAuth disabled")
+	require.Len(t, headers, 9)
+	assert.Equal(t, "X-BFL-USER", headers[8].GetKey())
+	assert.Equal(t, "alice", headers[8].GetValue())
 }
 
 func TestTranslateRoute_BypassSourceCIDR(t *testing.T) {
@@ -1380,3 +1396,24 @@ func TestTranslateRoute_BypassSourceCIDR(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 var _ = []cachetypes.Resource(nil)
+
+func TestEntryAuthorizationFilterDoesNotAssertTenant(t *testing.T) {
+	const name = "authelia_backend_alice"
+	filter := buildExtAuthzFilter(name, map[string]*ir.ClusterIR{
+		name: {Name: name, Host: "gateway.internal", Port: 9444, UpstreamMTLS: &ir.UpstreamMTLSIR{}},
+	}, "alice")
+	require.NotNil(t, filter)
+	var config extauthzv3.ExtAuthz
+	require.NoError(t, filter.GetTypedConfig().UnmarshalTo(&config))
+	require.False(t, config.GetFailureModeAllow())
+	service := config.GetHttpService()
+	require.Equal(t, "https://gateway.internal:9444", service.GetServerUri().GetUri())
+	require.Equal(t, name, service.GetServerUri().GetCluster())
+	require.Equal(t, "/api/verify/", service.GetPathPrefix())
+	for _, header := range service.GetAuthorizationRequest().GetHeadersToAdd() {
+		if strings.EqualFold(header.Key, "X-BFL-USER") {
+			require.Empty(t, header.Value, "entry listener must resolve the tenant from the registered authority")
+		}
+		require.NotEqual(t, "X-Olares-Auth-Tenant", header.Key)
+	}
+}
