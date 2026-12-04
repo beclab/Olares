@@ -659,16 +659,17 @@ func buildMultiUserHTTPSListener(port uint32, proxyProtocol bool, httpListeners 
 		// toggles deny_all, only the per-VH RBAC overrides in the RDS route
 		// config change — the filter chain itself is byte-identical → no
 		// Envoy listener drain on deny_all policy switch.
+		//
+		// RBAC runs before ext_authz so a source-CIDR deny does not call Authelia.
 		httpFilters := []*hcmv3.HttpFilter{buildClientIdentityStripFilter()}
-		extAuthzFilter := buildExtAuthzFilter(autheliaClusterName, clusterMap, httpIR.UserName)
-		if extAuthzFilter != nil {
-			httpFilters = append(httpFilters, extAuthzFilter)
-		}
-
 		httpFilters = append(httpFilters, &hcmv3.HttpFilter{
 			Name:       "envoy.filters.http.rbac",
 			ConfigType: &hcmv3.HttpFilter_TypedConfig{TypedConfig: mustAny(&rbac_filterv3.RBAC{})},
 		})
+		extAuthzFilter := buildExtAuthzFilter(autheliaClusterName, clusterMap, httpIR.UserName)
+		if extAuthzFilter != nil {
+			httpFilters = append(httpFilters, extAuthzFilter)
+		}
 
 		httpFilters = append(httpFilters, &hcmv3.HttpFilter{
 			Name: "envoy.filters.http.lua",
