@@ -123,6 +123,10 @@ func (b *boundPolicy) resolve(ctx context.Context, c client.Client) error {
 		return err
 	}
 
+	return b.resolveEndpoints(ctx, c)
+}
+
+func (b *boundPolicy) resolveEndpoints(ctx context.Context, c client.Client) error {
 	catalog, err := boundObject(ctx, c, PolicyNamespace, accessGVK("AppCapabilitySet"), bindingRef(b.target, "capabilitySetRef"))
 	if err != nil {
 		return err
@@ -146,6 +150,24 @@ func (b *boundPolicy) resolve(ctx context.Context, c client.Client) error {
 	targetApp, err := boundApplication(ctx, c, b.target, objectMap(catalog.Object, "spec", "release"), objectMap(b.scope, "targetProfile"))
 	if err != nil {
 		return err
+	}
+	if _, automatic := b.binding["defaultApprovalDigest"]; automatic {
+		for _, instance := range []struct {
+			app  *unstructured.Unstructured
+			side map[string]any
+		}{{sourceApp, b.source}, {targetApp, b.target}} {
+			var ns corev1.Namespace
+			ref := bindingRef(instance.side, "namespaceRef")
+			if err := c.Get(ctx, client.ObjectKey{Name: ref.Name}, &ns); err != nil {
+				return err
+			}
+			if string(ns.UID) != ref.UID || value(instance.app.Object, "spec", "deployment") != bindingRef(instance.side, "workload").Name {
+				return fmt.Errorf("installed instance has a different workload or namespace")
+			}
+			if err := privateNamespace(instance.app, &ns); err != nil {
+				return err
+			}
+		}
 	}
 	if sourceApp.GetUID() == targetApp.GetUID() {
 		return fmt.Errorf("source and target must be distinct")
@@ -182,6 +204,9 @@ func (b *boundPolicy) resolve(ctx context.Context, c client.Client) error {
 	if err != nil {
 		return err
 	}
+	if _, automatic := b.binding["defaultApprovalDigest"]; automatic && value(capability, "approval") == "PlatformReview" {
+		return fmt.Errorf("capability requires platform review")
+	}
 	if value(capability, "serviceKey") != ref.Name {
 		return fmt.Errorf("capability service key does not resolve to the bound Service")
 	}
@@ -197,6 +222,9 @@ func (b *boundPolicy) resolve(ctx context.Context, c client.Client) error {
 
 func (b boundPolicy) checkApproval(req map[string]any) error {
 	spec, decision := objectMap(req, "spec"), objectMap(req, "status", "decision")
+	if value(decision, "approvalMode") == sameTenantDefault || value(b.binding, "defaultApprovalDigest") != "" {
+		return checkDefaultDecision(req, b.binding)
+	}
 	consent := objectMap(b.binding, "consent")
 	if value(decision, "outcome") != "Approved" ||
 		!sameFields(decision, consent, "receiptId", "intentDigest", "intentDigestVersion") ||
@@ -259,16 +287,21 @@ func validRelease(m map[string]any) bool {
 	return sameFields(m, m, "applicationId", "publisherId", "version", "artifactDigest")
 }
 
+func matchesInstalledRelease(app *unstructured.Unstructured, release map[string]any) bool {
+	annotations := app.GetAnnotations()
+	return validRelease(release) && value(app.Object, "spec", "appid") == value(release, "applicationId") &&
+		annotations["access.olares.io/release-version"] == value(release, "version") &&
+		annotations["access.olares.io/artifact-digest"] == value(release, "artifactDigest") &&
+		annotations["access.olares.io/publisher-id"] == value(release, "publisherId")
+}
+
 func boundApplication(ctx context.Context, c client.Client, side, release, profile map[string]any) (*unstructured.Unstructured, error) {
 	obj, err := boundObject(ctx, c, "", schema.GroupVersionKind{Group: "app.bytetrade.io", Version: "v1alpha1", Kind: "Application"}, bindingRef(side, "instanceRef"))
 	if err != nil {
 		return nil, err
 	}
 	if value(obj.Object, "spec", "namespace") != bindingRef(side, "namespaceRef").Name ||
-		value(obj.Object, "spec", "appid") != value(release, "applicationId") ||
-		obj.GetAnnotations()["access.olares.io/release-version"] != value(release, "version") ||
-		obj.GetAnnotations()["access.olares.io/artifact-digest"] != value(release, "artifactDigest") ||
-		obj.GetAnnotations()["access.olares.io/publisher-id"] != value(release, "publisherId") {
+		!matchesInstalledRelease(obj, release) {
 		return nil, fmt.Errorf("bound Application does not match its namespace or reviewed release")
 	}
 	system, _, err := unstructured.NestedBool(obj.Object, "spec", "isSysApp")

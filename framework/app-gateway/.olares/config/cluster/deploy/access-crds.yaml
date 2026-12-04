@@ -105,6 +105,10 @@ spec:
                       type: string
                       minLength: 1
                       maxLength: 512
+                    approval:
+                      type: string
+                      description: PlatformReview reserves the capability for explicit review.
+                      enum: [PlatformReview]
                     enforcement:
                       type: string
                       description: Omission means HTTPRoute. DedicatedPort requires platform approval of the entire listener.
@@ -339,7 +343,7 @@ spec:
                       message: Only user-owned instances have an ownerUserId
                   relation:
                     type: string
-                    enum: [SameUser, PlatformCapability, SharedCapability]
+                    enum: [SameUser, CrossTenant, PlatformCapability, SharedCapability]
                   userContext:
                     type: string
                     enum: [WorkloadOnly, VerifiedUser]
@@ -369,6 +373,9 @@ spec:
                     self.relation == 'SameUser' ?
                     self.sourceProfile.ownership == 'User' && self.targetProfile.ownership == 'User' &&
                     self.sourceProfile.ownerUserId == self.targetProfile.ownerUserId :
+                    self.relation == 'CrossTenant' ?
+                    self.sourceProfile.ownership == 'User' && self.targetProfile.ownership == 'User' &&
+                    self.sourceProfile.ownerUserId != self.targetProfile.ownerUserId :
                     self.relation == 'PlatformCapability' ? self.targetProfile.ownership == 'Platform' :
                     self.relation == 'SharedCapability' ? self.targetProfile.ownership == 'Shared' :
                     self.sourceProfile.workloadClass == 'System' && self.targetProfile.workloadClass == 'System' &&
@@ -462,6 +469,9 @@ spec:
                 - outcome
                 - decidedAt
                 properties:
+                  approvalMode:
+                    type: string
+                    enum: [SameTenantDefault]
                   outcome:
                     type: string
                     enum:
@@ -495,8 +505,8 @@ spec:
                     maxLength: 71
                     pattern: "^sha256:[a-f0-9]{64}$"
                 x-kubernetes-validations:
-                - rule: "(self.outcome == 'Expired') == !has(self.actorUserId)"
-                  message: Only expiry is recorded without a user actor
+                - rule: "(self.outcome == 'Expired' || has(self.approvalMode)) == !has(self.actorUserId) && (!has(self.approvalMode) || self.outcome == 'Approved')"
+                  message: Automatic approval and expiry are recorded without a user actor
                 - rule: "(self.outcome == 'Approved') == (has(self.receiptId) && has(self.intentDigest))
                     && (has(self.receiptId) == has(self.intentDigest))"
                   message: Approval must include both receiptId and intentDigest
@@ -917,6 +927,10 @@ spec:
                         minLength: 1
                         maxLength: 36
                         pattern: "^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$"
+                  defaultApprovalDigest:
+                    type: string
+                    pattern: "^sha256:[a-f0-9]{64}$"
+                    maxLength: 71
                   consent:
                     type: object
                     required:
@@ -954,12 +968,14 @@ spec:
                 - rule: >-
                     has(self.systemRuleRef) ?
                     has(self.accessScope) && self.accessScope.relation == 'SystemDefault' &&
-                    !has(self.requestRef) && !has(self.consent) && !has(self.source.requestDigest) &&
+                    !has(self.requestRef) && !has(self.consent) && !has(self.defaultApprovalDigest) && !has(self.source.requestDigest) &&
                     (has(self.source.release) || (has(self.source.instanceRef.kind) && has(self.target.instanceRef.kind))) :
                     !has(self.source.instanceRef.kind) && !has(self.target.instanceRef.kind) && has(self.source.release) &&
-                    has(self.requestRef) && has(self.consent) && has(self.source.requestDigest) &&
-                    (!has(self.accessScope) || (self.accessScope.relation != 'SystemDefault' &&
-                    has(self.consent.intentDigestVersion) && self.consent.intentDigestVersion in ['v3', 'v4']))
+                    has(self.requestRef) && has(self.source.requestDigest) &&
+                    (has(self.defaultApprovalDigest) ?
+                    !has(self.consent) && has(self.accessScope) && self.accessScope.relation == 'SameUser' :
+                    has(self.consent) && (!has(self.accessScope) || (self.accessScope.relation != 'SystemDefault' &&
+                    has(self.consent.intentDigestVersion) && self.consent.intentDigestVersion in ['v3', 'v4'])))
                   message: Grant must have exactly one valid authorization provenance
                 - rule: self == oldSelf
                   message: The published material is immutable

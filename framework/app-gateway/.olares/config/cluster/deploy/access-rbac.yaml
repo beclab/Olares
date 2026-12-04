@@ -90,6 +90,12 @@ metadata:
   namespace: os-app-access
 rules:
   - apiGroups: ["access.olares.io"]
+    resources: ["appaccessrequests"]
+    verbs: ["list"]
+  - apiGroups: ["access.olares.io"]
+    resources: ["appaccessrequests/status"]
+    verbs: ["update"]
+  - apiGroups: ["access.olares.io"]
     resources: ["appcapabilitysets", "appaccesspolicies"]
     verbs: ["get", "create"]
   - apiGroups: ["access.olares.io"]

@@ -168,3 +168,40 @@ spec:
     namespace: os-app-access
     parameterNotFoundAction: Deny
   validationActions: [Deny, Audit]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: olares-access-default-approval
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["access.olares.io"]
+        apiVersions: ["v1alpha1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["appaccessrequests", "appaccessrequests/status"]
+  matchConditions:
+    - name: approval-namespace
+      expression: request.namespace == 'os-app-access'
+  validations:
+    - expression: >-
+        request.operation != 'CREATE' || !has(object.spec.accessScope) ||
+        object.spec.accessScope.relation != 'SameUser' ||
+        request.userInfo.groups.exists(g, g == 'system:masters') ||
+        request.userInfo.username in ['system:serviceaccount:os-app-access:app-access-controller',
+          'system:serviceaccount:os-framework:os-internal']
+      message: Same-tenant requests must originate from the trusted installation service.
+    - expression: >-
+        request.subResource != 'status' || !has(object.status) ||
+        !has(object.status.decision) || !has(object.status.decision.approvalMode) ||
+        request.userInfo.username == 'system:serviceaccount:kube-system:olares-traffic-policy-controller'
+      message: Only the traffic policy controller can record a default approval.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: olares-access-default-approval
+spec:
+  policyName: olares-access-default-approval
+  validationActions: [Deny, Audit]

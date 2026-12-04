@@ -228,7 +228,7 @@ func assertAccessTransport(t *testing.T, c client.Client, b boundPolicy, present
 	}
 }
 
-func bindingFixture(t *testing.T, mode string) (client.Client, *unstructured.Unstructured) {
+func bindingFixture(t *testing.T, mode string, configure ...func(*fake.ClientBuilder)) (client.Client, *unstructured.Unstructured) {
 	t.Helper()
 	s := runtime.NewScheme()
 	_ = corev1.AddToScheme(s)
@@ -314,7 +314,11 @@ func bindingFixture(t *testing.T, mode string) (client.Client, *unstructured.Uns
 		_ = unstructured.SetNestedStringMap(server.Object, internalSelector(), "spec", "podSelector", "matchLabels")
 		objs = append(objs, gw, server)
 	}
-	c := fake.NewClientBuilder().WithScheme(s).WithObjects(objs...).Build()
+	builder := fake.NewClientBuilder().WithScheme(s).WithObjects(objs...)
+	for _, opt := range configure {
+		opt(builder)
+	}
+	c := builder.Build()
 	u := mustObject(t, c, accessGVK("AppAccessPolicy"), PolicyNamespace, "request-request-uid")
 	return c, u
 }

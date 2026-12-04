@@ -69,6 +69,9 @@ func run(ctx context.Context, cfg *rest.Config, probes string) error {
 	if err := mgr.Add(transportWorker("access-transport", direct, access.SyncAccessTransports)); err != nil {
 		return err
 	}
+	if err := mgr.Add(transportWorker("access-default-approval", direct, access.SyncDefaultApprovals)); err != nil {
+		return err
+	}
 	if err := mgr.AddReadyzCheck("ready", healthz.Ping); err != nil {
 		return err
 	}

@@ -207,6 +207,7 @@ func TestStandaloneColdStartUpgradeAndRestart(t *testing.T) {
 		verifyLateRouteAPI(t, ctx, cfg, admin)
 		verifyWizardCutover(t, ctx, cfg, admin, ns)
 		verifyReleaseMesh(t, ctx, cfg, admin)
+		verifyDefaultApprovals(t, ctx, admin)
 	}()
 	var drift netv1.NetworkPolicy
 	if err := admin.Get(ctx, denyKey, &drift); err != nil {
