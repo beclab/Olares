@@ -81,7 +81,7 @@ func TestStandaloneColdStartUpgradeAndRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, finish := context.WithTimeout(t.Context(), 120*time.Second)
+	ctx, finish := context.WithTimeout(t.Context(), 210*time.Second)
 	defer finish()
 	ns := &core.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "user-space-alice"}}
 	if err := admin.Create(ctx, ns); err != nil {
@@ -91,7 +91,21 @@ func TestStandaloneColdStartUpgradeAndRestart(t *testing.T) {
 	if err := admin.Create(ctx, legacy); err != nil {
 		t.Fatal(err)
 	}
-	file, err := os.Open("../../../../build/base-package/wizard/config/network-policy-controller.yaml")
+	gpu := &core.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "os-gpu"}}
+	if err := admin.Create(ctx, gpu); err != nil {
+		t.Fatal(err)
+	}
+	gpuPolicy := func(name, owner string) *netv1.NetworkPolicy {
+		return &netv1.NetworkPolicy{ObjectMeta: metav1.ObjectMeta{Namespace: gpu.Name, Name: name, Labels: map[string]string{catalog.OwnerLabel: owner}}, Spec: netv1.NetworkPolicySpec{PolicyTypes: []netv1.PolicyType{netv1.PolicyTypeIngress}}}
+	}
+	custom := gpuPolicy("gpu-private-ingress", "gpu-operator")
+	custom.Spec.PodSelector.MatchLabels = map[string]string{"app": "gpu-private"}
+	for _, p := range []*netv1.NetworkPolicy{custom, gpuPolicy("olares-namespace-default-deny-ingress", "olares-network-policy"), gpuPolicy("transport-internal-mesh", catalog.Owner), gpuPolicy("transport-internal-udp", catalog.Owner)} {
+		if err := admin.Create(ctx, p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	file, err := os.Open("../../../../cli/pkg/utils/olares-traffic-policy-controller.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,7 +125,7 @@ func TestStandaloneColdStartUpgradeAndRestart(t *testing.T) {
 		}
 	}
 	controller := rest.CopyConfig(cfg)
-	controller.Impersonate.UserName = "system:serviceaccount:kube-system:olares-network-policy"
+	controller.Impersonate.UserName = "system:serviceaccount:kube-system:olares-traffic-policy-controller"
 	restricted, err := client.New(controller, client.Options{})
 	if err != nil {
 		t.Fatal(err)
@@ -175,7 +189,11 @@ func TestStandaloneColdStartUpgradeAndRestart(t *testing.T) {
 			if err := admin.Get(ctx, client.ObjectKeyFromObject(legacy), &p); !apierrors.IsNotFound(err) {
 				return false, err
 			}
-			return true, nil
+			var gpuPolicies netv1.NetworkPolicyList
+			if err := admin.List(ctx, &gpuPolicies, client.InNamespace(gpu.Name)); err != nil {
+				return false, err
+			}
+			return len(gpuPolicies.Items) == 1 && gpuPolicies.Items[0].UID == custom.UID && gpuPolicies.Items[0].ResourceVersion == custom.ResourceVersion, nil
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -186,6 +204,8 @@ func TestStandaloneColdStartUpgradeAndRestart(t *testing.T) {
 		defer stop()
 		verify()
 		verifyLateRouteAPI(t, ctx, cfg, admin)
+		verifyWizardCutover(t, ctx, cfg, admin, ns)
+		verifyReleaseMesh(t, ctx, cfg, admin)
 	}()
 	var drift netv1.NetworkPolicy
 	if err := admin.Get(ctx, denyKey, &drift); err != nil {

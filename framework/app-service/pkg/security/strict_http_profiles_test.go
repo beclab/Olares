@@ -13,13 +13,7 @@ func TestActivationProfileKeepsBothAuthHopsScoped(t *testing.T) {
 	const proxy = "../../../system-server/.olares/config/user/helm-charts/systemserver/templates/activation-mesh.yaml"
 
 	tenant, err := renderMeshManifestsInNamespace(t, "user-space-alice", false, map[string]any{
-		"meshSystemServerImage": "beclab/system-server@sha256:" + strings.Repeat("a", 64),
-		"bfl": map[string]any{
-			"username":          "alice",
-			"authProxyHTTPMesh": map[string]any{"enforce": true, "activationProfile": true},
-			"providerHTTPMesh":  map[string]any{"enforce": true},
-			"vaultRPCPostOnly":  true,
-		},
+		"bfl": map[string]any{"username": "alice"},
 	}, proxy)
 	if err != nil {
 		t.Fatal(err)
@@ -74,17 +68,9 @@ func TestStrictMarketProviderReadUsesRegisteredTenantReference(t *testing.T) {
 	const chart = "../../../system-server/.olares/config/user/helm-charts/systemserver/templates/activation-mesh.yaml"
 	const path = "/app-store/api/v2/market/data"
 	const provider = "user-space-alice/market"
-	caller := map[string]any{"namespace": "user-space-alice", "name": "system-frontend"}
-	grant := map[string]any{"provider": provider, "method": "GET", "path": path, "callers": []any{caller}}
-	render := func(grant map[string]any) (map[string]map[string]any, error) {
-		return renderMeshManifestsInNamespace(t, "user-space-alice", false, map[string]any{
-			"meshSystemServerImage": "beclab/system-server@sha256:" + strings.Repeat("a", 64),
-			"bfl": map[string]any{"username": "alice", "providerHTTPMesh": map[string]any{
-				"enforce": true, "grants": []any{grant},
-			}},
-		}, chart)
-	}
-	docs, err := render(grant)
+	docs, err := renderMeshManifestsInNamespace(t, "user-space-alice", false, map[string]any{
+		"bfl": map[string]any{"username": "alice"},
+	}, chart)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,8 +85,8 @@ func TestStrictMarketProviderReadUsesRegisteredTenantReference(t *testing.T) {
 		docs["AuthorizationPolicy/activation-provider"] != nil {
 		t.Fatalf("Market read is not bound exclusively to its canonical route: %v", rule)
 	}
-	caller["name"] = "*"
-	if _, err := render(grant); err == nil {
-		t.Fatal("Market Provider accepted an unregistered wildcard caller")
+	wantCaller := []any{map[string]any{"kind": "ServiceAccount", "name": "system-frontend", "namespace": "user-space-alice"}}
+	if !reflect.DeepEqual(docs["MeshTLSAuthentication/"+name]["spec"], map[string]any{"identityRefs": wantCaller}) {
+		t.Fatal("Market read must be bound to the tenant desktop")
 	}
 }

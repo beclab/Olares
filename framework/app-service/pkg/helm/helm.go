@@ -132,11 +132,22 @@ func UpgradeCharts(ctx context.Context, actionConfig *action.Configuration, sett
 // after the policy preparation stage.
 func UpgradeLauncher(ctx context.Context, cfg *action.Configuration, settings *cli.EnvSettings,
 	name, path, namespace string, values map[string]interface{}, ready bool) error {
+	return upgradeLauncher(ctx, cfg, settings, name, path, namespace, values, ReuseValues, ready)
+}
+
+// StartEnrolledLauncher uses the full chart's defaults after the RBAC-only revision.
+func StartEnrolledLauncher(ctx context.Context, cfg *action.Configuration, settings *cli.EnvSettings,
+	name, path, namespace string, values map[string]interface{}) error {
+	return upgradeLauncher(ctx, cfg, settings, name, path, namespace, values, NoReuseValues, true)
+}
+
+func upgradeLauncher(ctx context.Context, cfg *action.Configuration, settings *cli.EnvSettings,
+	name, path, namespace string, values map[string]interface{}, mode ValuesReuseMode, ready bool) error {
 	client := action.NewUpgrade(cfg)
 	client.Namespace = namespace
 	client.Timeout = 120 * time.Second
 	client.MaxHistory = 10
-	client.ReuseValues = true
+	client.ReuseValues = mode == ReuseValues
 	client.Wait = ready
 	r, err := runUpgrade(ctx, []string{name, path}, client, settings, values)
 	if err != nil {

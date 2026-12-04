@@ -32,6 +32,39 @@ func TestClusterPodPeerRequiresTheKubernetesNamespaceLabel(t *testing.T) {
 	}
 }
 
+func TestRetiredGPUIngressOnlyMatchesPlatformDefaults(t *testing.T) {
+	if got := InternalIngress(&core.Namespace{ObjectMeta: meta.ObjectMeta{Name: "os-gpu"}}); len(got) != 0 {
+		t.Fatal("namespace transport would isolate GPU Pods", got)
+	}
+	for _, tt := range []struct {
+		name, owner string
+		want        bool
+	}{
+		{NamespaceDenyIngress, Owner, true}, {"transport-internal-mesh", Owner, true},
+		{"transport-internal-udp", "olares-network-policy", true}, {NamespaceDenyIngress, "app-service", true},
+		{"transport-internal-mesh", "app-service", false}, {NamespaceDenyIngress, "gpu-operator", false},
+		{"gpu-admin-only", Owner, false},
+	} {
+		p := &netv1.NetworkPolicy{ObjectMeta: meta.ObjectMeta{Name: tt.name, Namespace: "os-gpu", Labels: map[string]string{OwnerLabel: tt.owner}}, Spec: netv1.NetworkPolicySpec{PolicyTypes: []netv1.PolicyType{netv1.PolicyTypeIngress}}}
+		if got := RetiredGPUIngress(p); got != tt.want {
+			t.Fatalf("%s/%s: retired=%t, want %t", tt.owner, tt.name, got, tt.want)
+		}
+		for _, protect := range []func(*netv1.NetworkPolicy){
+			func(p *netv1.NetworkPolicy) { p.Namespace = "os-gpu-test" },
+			func(p *netv1.NetworkPolicy) { p.OwnerReferences = []meta.OwnerReference{{Name: "gpu-operator"}} },
+			func(p *netv1.NetworkPolicy) { p.Annotations = map[string]string{"meta.helm.sh/release-name": "gpu"} },
+			func(p *netv1.NetworkPolicy) { p.Annotations = map[string]string{"helm.sh/hook": "pre-install"} },
+			func(p *netv1.NetworkPolicy) { p.Spec.PolicyTypes = append(p.Spec.PolicyTypes, netv1.PolicyTypeEgress) },
+		} {
+			other := p.DeepCopy()
+			protect(other)
+			if RetiredGPUIngress(other) {
+				t.Fatalf("matched independent policy: %+v", other)
+			}
+		}
+	}
+}
+
 func TestTenantTransportNeverTrustsAPeerOwnerLabel(t *testing.T) {
 	for _, target := range []string{"user-space-alice", "user-system-alice"} {
 		ns := &core.Namespace{ObjectMeta: meta.ObjectMeta{Name: target, Labels: map[string]string{"bytetrade.io/ns-owner": "bob"}}}
@@ -254,7 +287,7 @@ func TestBootstrapListenersAndTenantSources(t *testing.T) {
 		t.Fatal(got)
 	}
 	wizard := listener("user-space-alice", "wizard-http", 80, map[string]any{"app": "wizard"})
-	if got := MeshPolicies("user-space-alice", []unstructured.Unstructured{wizard}); len(got) != 1 || got[0].Spec.Ingress[0].Ports[0].Port.IntVal != 80 {
+	if got := MeshPolicies("user-space-alice", []unstructured.Unstructured{wizard}); len(got) != 0 {
 		t.Fatal(got)
 	}
 	wizard.SetAPIVersion("example.org/v1")

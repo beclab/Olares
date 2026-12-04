@@ -97,24 +97,11 @@ func workload(namespace, key, value string) platformWorkload {
 
 // This inventory describes existing platform call sites. It does not infer
 // permissions from an open port or from labels supplied by tenant workloads.
-var platformServiceFlows = []platformServiceFlow{
-	{"app-service-nats", workload("os-framework", "tier", "app-service"), types.NamespacedName{Namespace: "os-platform", Name: "nats"}, natsPods, 4222, 4222, "nats"},
-	{"backup-nats", workload("os-framework", "tier", "backup"), types.NamespacedName{Namespace: "os-platform", Name: "nats"}, natsPods, 4222, 4222, "nats"},
-	{"authelia-nats", workload("os-framework", "app", "authelia-backend"), types.NamespacedName{Namespace: "os-platform", Name: "nats"}, natsPods, 4222, 4222, "nats"},
-	{"lldap-nats", workload("os-platform", "app", "lldap"), types.NamespacedName{Namespace: "os-platform", Name: "nats"}, natsPods, 4222, 4222, "nats"},
-	{"lldap-citus", workload("os-platform", "app", "lldap"), types.NamespacedName{Namespace: "os-platform", Name: "citus-headless"}, citusPods, 5432, 5432, ""},
-	{"authelia-citus", workload("os-framework", "app", "authelia-backend"), types.NamespacedName{Namespace: "os-platform", Name: "citus-headless"}, citusPods, 5432, 5432, ""},
-	{"infisical-citus", workload("os-protected", "app", "infisical"), types.NamespacedName{Namespace: "os-platform", Name: "citus-headless"}, citusPods, 5432, 5432, ""},
-	{"infisical-kvrocks", workload("os-protected", "app", "infisical"), types.NamespacedName{Namespace: "os-platform", Name: "redis-cluster-proxy"}, kvrocksPods, 6379, 6666, ""},
-	{"fsnotify-kvrocks", workload("os-platform", "app", "jfsnotify-proxy"), types.NamespacedName{Namespace: "os-platform", Name: "redis-cluster-proxy"}, kvrocksPods, 6379, 6666, ""},
-	{"fsnotify-daemon-kvrocks", workload("os-platform", "app", "jfsnotify-daemon"), types.NamespacedName{Namespace: "os-platform", Name: "redis-cluster-proxy"}, kvrocksPods, 6379, 6666, ""},
+var platformServiceFlows = append(middlewareClientFlows(), []platformServiceFlow{
 	{filesFSNotifyFlowName, platformFiles,
 		types.NamespacedName{Namespace: "os-platform", Name: "fsnotify-svc"}, map[string]string{"app": "jfsnotify-proxy"}, 5079, 5079, ""},
-	{"files-kvrocks", workload("os-framework", "app", "files"), types.NamespacedName{Namespace: "os-platform", Name: "redis-cluster-proxy"}, kvrocksPods, 6379, 6666, ""},
 	{filesIntegrationFlowName, platformFiles, types.NamespacedName{Namespace: "os-protected", Name: "integration-provider-svc"}, map[string]string{"app": "integration"}, 28080, 28080, ""},
 	{integrationInfisicalFlowName, platformIntegration, types.NamespacedName{Namespace: "os-protected", Name: "infisical-integration-reader"}, map[string]string{"app": "infisical"}, 8080, 8080, ""},
-	{"vault-citus", workload("os-framework", "app", "vault-server"), types.NamespacedName{Namespace: "os-platform", Name: "citus-headless"}, citusPods, 5432, 5432, ""},
-	{"vault-nats", workload("os-framework", "app", "vault-server"), types.NamespacedName{Namespace: "os-platform", Name: "nats"}, natsPods, 4222, 4222, "nats"},
 	// Notifications reads the platform user directory during module initialization.
 	{"notifications-directory", workload("os-framework", "app", "notifications-server"), types.NamespacedName{Namespace: "kubesphere-system", Name: "ks-apiserver"}, map[string]string{"app": "ks-apiserver", "tier": "backend"}, 80, 9090, ""},
 	// KubeSphere and Prometheus start before Linkerd. Preserve their internal
@@ -135,6 +122,18 @@ var platformServiceFlows = []platformServiceFlow{
 	{"app-service-authz-readiness", entryProbeCaller, types.NamespacedName{Namespace: "os-gateway", Name: "app-gateway-l4-mtls"}, gatewayDataPlanePods("app-gateway"), 9444, 9444, ""},
 	{"l4-entry", platformWorkload{"os-network", map[string]string{"app": "l4-bfl-proxy", "tier": "bfl"}}, types.NamespacedName{Namespace: "os-gateway", Name: "app-gateway-l4-mtls"}, gatewayDataPlanePods("app-gateway"), 8443, 8443, ""},
 	{"l4-authz", platformWorkload{"os-network", map[string]string{"app": "l4-bfl-proxy", "tier": "bfl"}}, types.NamespacedName{Namespace: "os-gateway", Name: "app-gateway-l4-mtls"}, gatewayDataPlanePods("app-gateway"), 9444, 9444, ""},
+}...)
+
+func middlewareClientFlows() []platformServiceFlow {
+	selectors := map[string]map[string]string{"nats": natsPods, "citus-headless": citusPods, "redis-cluster-proxy": kvrocksPods}
+	var flows []platformServiceFlow
+	for _, b := range catalog.MiddlewareServices() {
+		for _, c := range b.Callers {
+			flows = append(flows, platformServiceFlow{c.Flow, workload(c.Namespace, c.Label, c.Value),
+				types.NamespacedName{Namespace: "os-platform", Name: b.Service}, selectors[b.Service], b.Port, b.TargetPort, b.NamedTarget})
+		}
+	}
+	return flows
 }
 
 // These system-server dependencies still use native transport.
@@ -534,10 +533,11 @@ func platformTrafficPolicies(namespace string, services map[types.NamespacedName
 		if includeEgress && namespace == flow.from.namespace {
 			policies = append(policies, flow.egressPolicy(service))
 		}
-		if namespace == flow.service.Namespace {
+		ingressName := "olares-platform-" + flow.name + "-ingress"
+		if namespace == flow.service.Namespace && (includeEgress || !catalog.IsRetiredMiddlewareName(ingressName)) {
 			destination, ports := flow.destination()
 			policy := netv1.NetworkPolicy{
-				ObjectMeta: npMeta("olares-platform-"+flow.name+"-ingress", namespace),
+				ObjectMeta: npMeta(ingressName, namespace),
 				Spec: netv1.NetworkPolicySpec{
 					PodSelector: flow.destinationSelector(destination),
 					PolicyTypes: []netv1.PolicyType{netv1.PolicyTypeIngress},
@@ -863,16 +863,8 @@ func (flow platformServiceFlow) matchesService(service *corev1.Service) bool {
 			(port.AppProtocol == nil || *port.AppProtocol != "http") {
 			continue
 		}
-		switch port.TargetPort.Type {
-		case intstr.Int:
-			if port.TargetPort.IntVal == flow.targetPort ||
-				(port.TargetPort.IntVal == 0 && flow.targetPort == flow.servicePort) {
-				return true
-			}
-		case intstr.String:
-			if flow.targetName != "" && port.TargetPort.StrVal == flow.targetName {
-				return true
-			}
+		if catalog.MatchesTargetPort(port.TargetPort, flow.servicePort, flow.targetPort, flow.targetName) {
+			return true
 		}
 	}
 	return false

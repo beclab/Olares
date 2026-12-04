@@ -11,10 +11,9 @@ import (
 	"time"
 
 	catalog "github.com/beclab/Olares/framework/app-service/networkpolicy"
+	fm "github.com/beclab/Olares/framework/app-service/networkpolicy/frameworkmesh"
 	"helm.sh/helm/v3/pkg/action"
-	"helm.sh/helm/v3/pkg/chart"
 	"helm.sh/helm/v3/pkg/chartutil"
-	"helm.sh/helm/v3/pkg/engine"
 	"helm.sh/helm/v3/pkg/postrender"
 	"helm.sh/helm/v3/pkg/release"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -25,6 +24,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/yaml"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/rest"
+	syaml "sigs.k8s.io/yaml"
 )
 
 const frameworkRelease = "os-framework"
@@ -135,28 +135,72 @@ func (r frameworkRevisionRenderer) Run(manifests *bytes.Buffer) (*bytes.Buffer, 
 // The ownership renderer may omit matching controller-owned policies from
 // release.Manifest. They still participate in readiness without changing owner.
 func appServicePolicyManifest(rev *release.Release) (string, error) {
-	manifest, found, err := renderFrameworkPolicy(rev, "appservice_api_mesh.yaml")
+	manifest, found, err := frameworkPolicyInventory(rev, "appservice_api_mesh.yaml")
 	if err == nil && !found {
 		return "", fmt.Errorf("prepared framework has no app-service policy template")
 	}
 	return manifest, err
 }
 
-func renderFrameworkPolicy(rev *release.Release, template string) (string, bool, error) {
+// The activation gate compares against the controller's expected inventory. Older
+// chart variants are read from the stored release without executing chart code.
+func frameworkPolicyInventory(rev *release.Release, fileName string) (string, bool, error) {
+	if rev == nil || rev.Chart == nil {
+		return "", false, nil
+	}
 	for _, file := range rev.Chart.Templates {
-		if path.Base(file.Name) != template {
+		if path.Base(file.Name) != fileName {
 			continue
 		}
-		policies := &chart.Chart{Metadata: rev.Chart.Metadata, Values: rev.Chart.Values, Templates: []*chart.File{file}}
-		values, err := chartutil.ToRenderValues(policies, rev.Config, chartutil.ReleaseOptions{Name: rev.Name, Namespace: rev.Namespace, Revision: rev.Version, IsUpgrade: true}, nil)
+		marker := "market-cluster-apps"
+		if fileName == marketPolicyTemplate {
+			marker = "market-chart-read"
+		}
+		if !bytes.Contains(file.Data, []byte(marker)) {
+			// A historical release can contain a smaller route inventory.
+			tag := "# Source: " + rev.Chart.Name() + "/" + file.Name
+			var out strings.Builder
+			for _, doc := range strings.Split(rev.Manifest, "\n---") {
+				doc = strings.TrimPrefix(strings.TrimSpace(doc), "---\n")
+				if strings.HasPrefix(doc, tag+"\n") {
+					out.WriteString("---\n" + doc + "\n")
+				}
+			}
+			return out.String(), true, nil
+		}
+		if rev.Namespace != frameworkRelease {
+			return "", true, fmt.Errorf("framework policy requires os-framework")
+		}
+		values, err := chartutil.CoalesceValues(rev.Chart, rev.Config)
 		if err != nil {
 			return "", true, err
 		}
-		files, err := engine.Render(policies, values)
+		state, err := fm.ImportFramework(values["appServiceAPI"], values["marketBackendMTLS"])
 		if err != nil {
 			return "", true, err
 		}
-		return files[path.Join(policies.Name(), file.Name)], true, nil
+		var objects []unstructured.Unstructured
+		switch fileName {
+		case marketPolicyTemplate:
+			objects, err = state.MarketObjects()
+		case "appservice_api_mesh.yaml":
+			objects, err = state.AppObjects()
+		default:
+			return "", true, fmt.Errorf("unknown framework policy %q", fileName)
+		}
+		if err != nil {
+			return "", true, err
+		}
+		var out bytes.Buffer
+		for i := range objects {
+			raw, err := syaml.Marshal(objects[i].Object)
+			if err != nil {
+				return "", true, err
+			}
+			out.WriteString("---\n")
+			out.Write(raw)
+		}
+		return out.String(), true, nil
 	}
 	return "", false, nil
 }

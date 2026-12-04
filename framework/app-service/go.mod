@@ -5,6 +5,7 @@ go 1.26.0
 replace github.com/beclab/Olares/framework/app-service/networkpolicy => ./networkpolicy
 
 require (
+	github.com/Masterminds/sprig/v3 v3.3.0
 	github.com/beclab/Olares/framework/app-service/networkpolicy v0.0.0
 	dario.cat/mergo v1.0.2
 	github.com/Masterminds/semver/v3 v3.4.0
@@ -66,7 +67,6 @@ require (
 	github.com/Khan/genqlient v0.7.0 // indirect
 	github.com/MakeNowJust/heredoc v1.0.0 // indirect
 	github.com/Masterminds/goutils v1.1.1 // indirect
-	github.com/Masterminds/sprig/v3 v3.3.0 // indirect
 	github.com/Masterminds/squirrel v1.5.4 // indirect
 	github.com/Microsoft/go-winio v0.6.2 // indirect
 	github.com/Microsoft/hcsshim v0.13.0 // indirect

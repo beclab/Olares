@@ -69,9 +69,29 @@ func (r *NetworkPolicyReconciler) reconcileCatalog(ctx context.Context, reader c
 	if err != nil {
 		return err
 	}
-	policies := catalog.Static(ns.Name)
-	policies = append(policies, catalog.MeshPolicies(ns.Name, objects)...)
-	policies = append(policies, catalog.InternalIngress(ns)...)
+	var policies []netv1.NetworkPolicy
+	add := func(class string, group []netv1.NetworkPolicy) {
+		for i := range group {
+			group[i].Labels[catalog.PolicyClassLabel] = class
+		}
+		policies = append(policies, group...)
+	}
+	middleware, err := catalog.MiddlewareIngress(ns.Name, func(name string) (*core.Service, error) {
+		var svc core.Service
+		err := reader.Get(ctx, client.ObjectKey{Namespace: ns.Name, Name: name}, &svc)
+		return &svc, err
+	})
+	if err != nil {
+		return err
+	}
+	// A missing or conflicting mesh grant must withdraw the browser transport.
+	// Finish the catalog reconciliation before retrying the mesh error.
+	wizard, wizardErr := r.reconcileWizard(ctx, reader, ns)
+	add("mesh-authorization", wizard)
+	add("middleware", middleware)
+	add("platform-fixed", catalog.Static(ns.Name))
+	add("mesh-authorization", catalog.MeshPolicies(ns.Name, objects))
+	add("namespace-transport", catalog.InternalIngress(ns))
 	var list netv1.NetworkPolicyList
 	if err := reader.List(ctx, &list, client.InNamespace(ns.Name)); err != nil {
 		return err
@@ -80,12 +100,12 @@ func (r *NetworkPolicyReconciler) reconcileCatalog(ctx context.Context, reader c
 	for i := range list.Items {
 		live[list.Items[i].Name] = &list.Items[i]
 	}
-	wanted := map[string]bool{}
+	wanted := map[string]*netv1.NetworkPolicy{}
 	for i := range policies {
 		p := &policies[i]
 		p.Name = catalog.Prefix + p.Name
 		p.Labels[catalog.OwnerLabel] = catalog.Owner
-		wanted[p.Name] = true
+		wanted[p.Name] = p
 		if err := r.writeCatalogPolicy(ctx, live[p.Name], p); err != nil {
 			return err
 		}
@@ -95,6 +115,20 @@ func (r *NetworkPolicyReconciler) reconcileCatalog(ctx context.Context, reader c
 		}
 	}
 	for _, p := range live {
+		if ns.Name == "os-platform" && catalog.IsRetiredMiddlewareName(p.Name) {
+			replacement := catalog.SupersededMiddlewareIngress(p)
+			if replacement == "" || p.DeletionTimestamp != nil {
+				continue
+			}
+			desired := wanted[replacement]
+			if desired == nil {
+				return fmt.Errorf("missing middleware replacement %s/%s", ns.Name, replacement)
+			}
+			if err := r.deleteAfterReplacement(ctx, reader, p, desired); err != nil {
+				return err
+			}
+			continue
+		}
 		if ns.Name == "os-framework" && retiredMarketGrant(p) {
 			// The aggregate Market policy was applied above. Revoke the
 			// per-User grants even if the tenant was disabled while offline.
@@ -106,14 +140,14 @@ func (r *NetworkPolicyReconciler) reconcileCatalog(ctx context.Context, reader c
 		if p.Labels[catalog.OwnerLabel] != catalog.Owner {
 			continue
 		}
-		if wanted[p.Name] || !strings.HasPrefix(p.Name, catalog.Prefix) || len(p.OwnerReferences) > 0 || p.Annotations["meta.helm.sh/release-name"] != "" {
+		if wanted[p.Name] != nil || !strings.HasPrefix(p.Name, catalog.Prefix) || len(p.OwnerReferences) > 0 || p.Annotations["meta.helm.sh/release-name"] != "" {
 			continue
 		}
 		if err := r.Delete(ctx, p, client.Preconditions{UID: &p.UID, ResourceVersion: &p.ResourceVersion}); client.IgnoreNotFound(err) != nil {
 			return err
 		}
 	}
-	return nil
+	return wizardErr
 }
 
 func retiredMarketGrant(p *netv1.NetworkPolicy) bool {
@@ -147,7 +181,6 @@ func (r *NetworkPolicyReconciler) retireHelmTransport(ctx context.Context, reade
 	if old == nil {
 		return nil
 	}
-	key := client.ObjectKeyFromObject(old)
 	release := old.Annotations["meta.helm.sh/release-name"]
 	ownerNS := old.Annotations["meta.helm.sh/release-namespace"]
 	bootstrap := release == "olares-network-bootstrap" && ownerNS == "os-mesh"
@@ -159,13 +192,18 @@ func (r *NetworkPolicyReconciler) retireHelmTransport(ctx context.Context, reade
 	if (!(old.Labels[catalog.OwnerLabel] == "Helm" && (bootstrap || hook)) && !headscale && !jwks) || len(old.OwnerReferences) != 0 || old.UID == "" || !old.DeletionTimestamp.IsZero() {
 		return nil
 	}
+	return r.deleteAfterReplacement(ctx, reader, old, desired)
+}
+
+func (r *NetworkPolicyReconciler) deleteAfterReplacement(ctx context.Context, reader client.Reader, old, desired *netv1.NetworkPolicy) error {
 	var replacement netv1.NetworkPolicy
 	if err := reader.Get(ctx, client.ObjectKeyFromObject(desired), &replacement); err != nil {
 		return err
 	}
-	if replacement.UID == "" || replacement.DeletionTimestamp != nil || replacement.Labels[catalog.OwnerLabel] != catalog.Owner ||
+	if old.UID == "" || old.ResourceVersion == "" || replacement.UID == "" || replacement.DeletionTimestamp != nil || replacement.Labels[catalog.OwnerLabel] != catalog.Owner ||
+		len(replacement.OwnerReferences) != 0 || replacement.Annotations["meta.helm.sh/release-name"] != "" ||
 		!equality.Semantic.DeepEqual(replacement.Spec, desired.Spec) {
-		return fmt.Errorf("replacement for %s is pending", key)
+		return fmt.Errorf("replacement for %s is pending", client.ObjectKeyFromObject(old))
 	}
 	return client.IgnoreNotFound(r.Delete(ctx, old, client.Preconditions{UID: &old.UID, ResourceVersion: &old.ResourceVersion}))
 }

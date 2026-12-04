@@ -5,6 +5,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	fm "github.com/beclab/Olares/framework/app-service/networkpolicy/frameworkmesh"
+	"helm.sh/helm/v3/pkg/chartutil"
 )
 
 func validateUserChartSources(configDir string) error {
@@ -44,15 +47,41 @@ func validateUserChartSources(configDir string) error {
 			return err
 		}
 	}
+	// The controller bundle must carry the enrollment inputs for both the
+	// first activation and future tenants copied onto the app-service PVC.
+	launcherTemplates := filepath.Join(configDir, "launcher", "templates")
+	launcher, enrollmentErr := os.ReadFile(filepath.Join(launcherTemplates, "bfl-api-mtls.yaml"))
+	if enrollmentErr != nil && !os.IsNotExist(enrollmentErr) {
+		return enrollmentErr
+	}
+	if strings.Contains(string(launcher), "olares-traffic-policy-controller") {
+		launcherChart, err := chartutil.LoadChartfile(filepath.Join(configDir, "launcher", "Chart.yaml"))
+		if err != nil {
+			return err
+		}
+		for _, dep := range launcherChart.Dependencies {
+			if dep.Name != fm.LauncherEnrollmentChart {
+				continue
+			}
+			child := filepath.Join(configDir, "launcher", "charts", dep.Name)
+			if err := checkChart(child); err != nil {
+				return err
+			}
+			if _, err := os.Stat(filepath.Join(child, "templates", "traffic-policy-enrollment.yaml")); err != nil {
+				return err
+			}
+		}
+		for _, templates := range []string{launcherTemplates, filepath.Join(appsDir, "systemserver", "templates"), filepath.Join(appsDir, "infisical", "templates"), filepath.Join(appsDir, "system-apps", "templates")} {
+			if _, err := os.Stat(filepath.Join(templates, "traffic-policy-enrollment.yaml")); err != nil {
+				return fmt.Errorf("incomplete controller mesh bundle: %w", err)
+			}
+		}
+	}
 	// Bundles that contain the nonce policy must also include its compatible
 	// receiver and the dedicated frontend identity used during activation.
 	nonce := filepath.Join(appsDir, "systemserver", "templates", "nonce-mesh.yaml")
 	if _, err := os.Stat(nonce); os.IsNotExist(err) {
-		launcher, readErr := os.ReadFile(filepath.Join(configDir, "launcher", "templates", "bfl-api-mtls.yaml"))
-		if readErr != nil && !os.IsNotExist(readErr) {
-			return fmt.Errorf("inspect launcher activation policy: %w", readErr)
-		}
-		if strings.Contains(string(launcher), `"frontend-modules"`) {
+		if strings.Contains(string(launcher), `"frontend-modules"`) || strings.Contains(string(launcher), "olares-traffic-policy-controller") {
 			return fmt.Errorf("full HTTP mesh bundle is missing %s", nonce)
 		}
 		return nil
@@ -61,7 +90,7 @@ func validateUserChartSources(configDir string) error {
 	}
 	for _, contract := range []struct{ chart, file, marker string }{
 		{"auth", "auth_deploy.yaml", "serviceAccountName: bfl-login"},
-		{"systemserver", "systemserver_deploy.yaml", "meshSystemServerImage"},
+		{"systemserver", "systemserver_deploy.yaml", "name: NONCE_AUTHORIZATION_MODE"},
 	} {
 		source, err := os.ReadFile(filepath.Join(appsDir, contract.chart, "templates", contract.file))
 		if err != nil {

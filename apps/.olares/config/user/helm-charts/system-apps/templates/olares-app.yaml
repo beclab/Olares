@@ -1,3 +1,6 @@
+{{- if ne .Release.Namespace (printf "user-space-%s" .Values.bfl.username) -}}
+{{- fail "workload requires the owning tenant namespace" -}}
+{{- end -}}
 {{- $namespace := printf "%s%s" "user-system-" .Values.bfl.username -}}
 {{- $userspacenamespace := printf "%s%s" "user-space-" .Values.bfl.username -}}
 {{- $zinc_files_secret := (lookup "v1" "Secret" $namespace "zinc-files-secrets") -}}

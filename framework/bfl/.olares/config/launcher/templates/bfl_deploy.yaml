@@ -7,7 +7,9 @@
 {{- fail "invalid L4 image in the release manifest" -}}
 {{- end -}}
 {{- $l4Tag := trimPrefix "beclab/l4-bfl-proxy:" $l4Image -}}
-{{- $prepareActivationMesh := or .Values.bfl.prepareAPIMesh (lookup "v1" "ConfigMap" "os-framework" "prepare-tenant-activation-mesh") -}}
+{{- if ne .Release.Namespace (printf "user-space-%s" .Values.bfl.username) -}}
+{{- fail "BFL requires the owning tenant namespace" -}}
+{{- end -}}
 
 
 {{ $userspace_pv_rootpath := printf "%s%s" .Values.rootPath "/rootfs/userspace" }}
@@ -214,15 +216,11 @@ spec:
       labels:
         tier: bfl
         traffic.olares.io/platform-mesh: "true"
-{{- if .Values.bfl.enforceAPIMesh }}
         traffic.olares.io/bfl-api-mtls: required
-{{- end }}
       annotations:
         linkerd.io/inject: enabled
-{{- if .Values.bfl.enforceAPIMesh }}
         traffic.olares.io/mtls-mode: Required
         config.linkerd.io/default-inbound-policy: deny
-{{- end }}
 {{ if .Values.telemetry }}
         instrumentation.opentelemetry.io/inject-go: "olares-instrumentation"
         instrumentation.opentelemetry.io/go-container-names: "api"
@@ -312,13 +310,8 @@ spec:
           protocol: TCP
         livenessProbe:
           initialDelaySeconds: 3
-{{- if .Values.bfl.enforceAPIMesh }}
           exec:
             command: ["/busybox/sh", "-ec", "/busybox/nc -w 2 127.0.0.1 8080 </dev/null"]
-{{- else }}
-          tcpSocket:
-            port: 8080
-{{- end }}
         env:
         - name: APP_SERVICE_SERVICE_HOST
           value: app-service.user-system-{{ .Values.bfl.username }}

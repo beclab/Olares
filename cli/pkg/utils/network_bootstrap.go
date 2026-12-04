@@ -2,14 +2,15 @@ package utils
 
 import (
 	"context"
+	_ "embed"
 	"fmt"
 	"io"
-	"os"
-	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	catalog "github.com/beclab/Olares/framework/app-service/networkpolicy"
+	core "k8s.io/api/core/v1"
 	netv1 "k8s.io/api/networking/v1"
 	equality "k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -25,19 +26,25 @@ import (
 	"k8s.io/utils/ptr"
 )
 
-const controllerName = "olares-network-policy"
+const controllerName = catalog.Owner
 
-func InstallNetworkController(ctx context.Context, config *rest.Config, installerDir string) error {
-	file, err := os.Open(filepath.Join(installerDir, "wizard", "config", "network-policy-controller.yaml"))
-	if err != nil {
-		return err
-	}
-	defer file.Close()
+//go:embed olares-traffic-policy-controller.yaml
+var trafficControllerManifest string
+
+func InstallNetworkController(ctx context.Context, config *rest.Config, _ string) error {
 	dc, err := dynamic.NewForConfig(config)
 	if err != nil {
 		return err
 	}
-	return applyNetworkController(ctx, dc, file)
+	// This rollout targets fresh installs. Two fail-closed admission bindings
+	// with different writer identities would prevent either controller writing.
+	bindings := dc.Resource(schema.GroupVersionResource{Group: "admissionregistration.k8s.io", Version: "v1", Resource: "validatingadmissionpolicybindings"})
+	if _, err := bindings.Get(ctx, "olares-network-policy", meta.GetOptions{}); err == nil {
+		return fmt.Errorf("existing network-policy writer requires a separate identity migration")
+	} else if !apierrors.IsNotFound(err) {
+		return err
+	}
+	return applyNetworkController(ctx, dc, strings.NewReader(trafficControllerManifest))
 }
 
 func applyNetworkController(ctx context.Context, dc dynamic.Interface, manifest io.Reader) error {
@@ -152,22 +159,31 @@ func pendingNetworkController(ctx context.Context, kube kubernetes.Interface) (s
 		policies := make(map[string]*netv1.NetworkPolicy, len(list.Items))
 		for i := range list.Items {
 			p := &list.Items[i]
+			if catalog.RetiredGPUIngress(p) {
+				return ns.Name + "/" + p.Name + " to retire", nil
+			}
 			switch p.Labels[catalog.OwnerLabel] {
 			case catalog.Owner, "app-service", "access-policy":
 				if slices.Contains(p.Spec.PolicyTypes, netv1.PolicyTypeEgress) || len(p.Spec.Egress) > 0 || p.Labels["gateway.olares.io/transport-route"] != "" {
 					return ns.Name + "/" + p.Name + " to retire before ingress-only installation", nil
 				}
 			}
-			if catalog.LegacyIngressName(p.Name) && len(p.Spec.Ingress) > 0 {
+			if catalog.SupersededMiddlewareIngress(p) != "" || (catalog.LegacyIngressName(p.Name) && len(p.Spec.Ingress) > 0) {
 				return ns.Name + "/" + p.Name + " to retire", nil
 			}
 			policies[p.Name] = p
 		}
-		if !catalog.IsDeny(policies["olares-namespace-default-deny-ingress"]) {
-			return ns.Name + "/olares-namespace-default-deny-ingress", nil
+		if ns.Name != catalog.GPUNamespace && !catalog.IsDeny(policies[catalog.NamespaceDenyIngress]) {
+			return ns.Name + "/" + catalog.NamespaceDenyIngress, nil
 		}
 		expectedPolicies := append(catalog.Static(ns.Name), catalog.InternalIngress(&ns)...)
-		for _, expected := range expectedPolicies {
+		middleware, err := catalog.MiddlewareIngress(ns.Name, func(name string) (*core.Service, error) {
+			return kube.CoreV1().Services(ns.Name).Get(ctx, name, meta.GetOptions{})
+		})
+		if err != nil {
+			return "", err
+		}
+		for _, expected := range append(expectedPolicies, middleware...) {
 			p := policies[catalog.Prefix+expected.Name]
 			if p == nil {
 				return ns.Name + "/" + catalog.Prefix + expected.Name, nil

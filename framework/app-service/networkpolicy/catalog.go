@@ -20,9 +20,14 @@ import (
 	"k8s.io/apimachinery/pkg/util/yaml"
 )
 
-const Owner = "olares-network-policy"
+const Owner = "olares-traffic-policy-controller"
+
+// PolicyClassLabel identifies the source of the ingress decision for operators.
+const PolicyClassLabel = "traffic.olares.io/policy-class"
 const OwnerLabel = "app.kubernetes.io/managed-by"
 const Prefix = "transport-"
+const GPUNamespace = "os-gpu"
+const NamespaceDenyIngress = "olares-namespace-default-deny-ingress"
 
 //go:embed policies/*.yaml
 var files embed.FS
@@ -64,7 +69,7 @@ func loadCatalog() map[string][]netv1.NetworkPolicy {
 
 func Static(namespace string) []netv1.NetworkPolicy {
 	var out []netv1.NetworkPolicy
-	for _, key := range []string{"gateway-callers", "linkerd-identity", "linkerd-discovery", "gateway-jwks-ingress", "catalog-probe", "headscale", "middleware-native", "tapr-http"} {
+	for _, key := range []string{"gateway-callers", "linkerd-identity", "linkerd-discovery", "gateway-jwks-ingress", "catalog-probe", "headscale", "tapr-http"} {
 		for _, p := range catalog[key] {
 			if p.Namespace == namespace {
 				out = append(out, *p.DeepCopy())
@@ -145,9 +150,7 @@ func MeshPolicies(namespace string, objects []unstructured.Unstructured) []netv1
 			out = append(out, systemServerIngress(namespace, "user-space-"+t))
 		}
 	}
-	if space, ok := strings.CutPrefix(namespace, "user-space-"); ok && tenantName("user-system-"+space) != "" && server("wizard-http", "app", "wizard", 80) {
-		out = append(out, tenantIngress("wizard-browser-ingress", namespace, map[string]string{"app": "wizard"}, netv1.NetworkPolicyIngressRule{Ports: []netv1.NetworkPolicyPort{TCP(80)}}))
-	}
+
 	if namespace != "os-framework" && namespace != "os-protected" {
 		return out
 	}
@@ -312,6 +315,10 @@ func ClusterPodPeer() netv1.NetworkPolicyPeer {
 // namespaces never inherit another tenant's mesh or datagram access.
 func InternalIngress(ns *core.Namespace) []netv1.NetworkPolicy {
 	namespace := ns.Name
+	// Even an allowlist alone isolates the selected Pods under Kubernetes NP.
+	if namespace == GPUNamespace {
+		return nil
+	}
 	peers := []netv1.NetworkPolicyPeer{ClusterPodPeer()}
 	// Only Kubernetes' immutable namespace name establishes the system/space
 	// pair. Application namespaces receive their same-namespace grant until
@@ -326,7 +333,7 @@ func InternalIngress(ns *core.Namespace) []netv1.NetworkPolicy {
 		}}}}}
 	} else {
 		switch namespace {
-		case "kube-system", "kubesphere-system", "kubesphere-monitoring-system", "os-framework", "os-platform", "os-network", "os-gateway", "os-mesh", "os-protected", "os-gpu":
+		case "kube-system", "kubesphere-system", "kubesphere-monitoring-system", "os-framework", "os-platform", "os-network", "os-gateway", "os-mesh", "os-protected":
 		default:
 			peers = []netv1.NetworkPolicyPeer{{PodSelector: &meta.LabelSelector{}}}
 		}
@@ -356,6 +363,26 @@ func InternalIngress(ns *core.Namespace) []netv1.NetworkPolicy {
 
 func IsDeny(p *netv1.NetworkPolicy) bool {
 	return p != nil && p.DeletionTimestamp == nil && p.Labels[OwnerLabel] == Owner && len(p.Spec.PodSelector.MatchExpressions) == 0 && len(p.Spec.PodSelector.MatchLabels) == 0 && slices.Equal(p.Spec.PolicyTypes, []netv1.PolicyType{netv1.PolicyTypeIngress}) && len(p.Spec.Ingress) == 0
+}
+
+// RetiredGPUIngress identifies the three namespace defaults written by Olares.
+// Independently scoped policies remain authoritative in the GPU namespace.
+func RetiredGPUIngress(p *netv1.NetworkPolicy) bool {
+	if p.Namespace != GPUNamespace || len(p.OwnerReferences) != 0 || p.Annotations["meta.helm.sh/release-name"] != "" || p.Annotations["helm.sh/hook"] != "" ||
+		!slices.Equal(p.Spec.PolicyTypes, []netv1.PolicyType{netv1.PolicyTypeIngress}) || len(p.Spec.Egress) != 0 {
+		return false
+	}
+	owner := p.Labels[OwnerLabel]
+	switch p.Name {
+	case NamespaceDenyIngress:
+		if owner == "app-service" {
+			return len(p.Spec.PodSelector.MatchLabels) == 0 && len(p.Spec.PodSelector.MatchExpressions) == 0 && len(p.Spec.Ingress) == 0
+		}
+	case Prefix + "internal-mesh", Prefix + "internal-udp":
+	default:
+		return false
+	}
+	return owner == Owner || owner == "olares-network-policy"
 }
 
 var legacyNamespaceGrants = []string{

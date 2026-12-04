@@ -67,7 +67,7 @@ TEST_UNIT_PKGS ?= ./controllers/... ./pkg/access/... ./pkg/apiserver/... ./pkg/a
 test-network-policy: envtest
 	cd networkpolicy && go test -race ./...
 	@assets="$$($(ENVTEST) use 1.33.0 -p path)" && test -n "$$assets" && \
-		OLARES_NP_ENVTEST_ASSETS="$$assets" go test -race ./cmd/network-policy-controller && \
+		OLARES_NP_ENVTEST_ASSETS="$$assets" go test -race ./cmd/olares-traffic-policy-controller && \
 		cd ../../cli && OLARES_NP_ENVTEST_ASSETS="$$assets" go test -race ./pkg/utils -run '^TestBootstrapManifestRetryOnAPIServer$$'
 
 .PHONY: test-unit
@@ -110,7 +110,7 @@ lint: handler-contract-check ## Full lint pass. Delegates to golangci-lint when 
 .PHONY: build
 build: generate fmt vet ## Build app-service and app-admission binaries.
 	go build -o bin/app-service ./cmd/app-service
-	go build -o bin/network-policy-controller ./cmd/network-policy-controller
+	go build -o bin/olares-traffic-policy-controller ./cmd/olares-traffic-policy-controller
 	go build -o bin/app-admission ./cmd/app-admission
 
 .PHONY: run

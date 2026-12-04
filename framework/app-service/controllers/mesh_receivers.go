@@ -97,6 +97,7 @@ func desiredMeshReceivers(ctx context.Context, reader client.Reader, namespaces 
 	desired := map[client.ObjectKey]*netv1.NetworkPolicy{}
 	add := func(p *netv1.NetworkPolicy) {
 		if p != nil {
+			p.Labels[catalog.PolicyClassLabel] = catalog.ReceiverComponent
 			desired[client.ObjectKeyFromObject(p)] = p
 		}
 	}

@@ -97,7 +97,7 @@ func finishMarketBackend(cfg *action.Configuration, checks marketCutoverChecks, 
 	if api["strict"] != true {
 		return nil
 	}
-	manifest, supported, err := renderFrameworkPolicy(current, marketPolicyTemplate)
+	manifest, supported, err := frameworkPolicyInventory(current, marketPolicyTemplate)
 	if err != nil || !supported {
 		return err
 	}
@@ -164,7 +164,7 @@ func finishMarketBackend(cfg *action.Configuration, checks marketCutoverChecks, 
 		}); err != nil {
 			return fmt.Errorf("prepare Market mesh policy: %w", err)
 		}
-		manifest, _, err = renderFrameworkPolicy(current, marketPolicyTemplate)
+		manifest, _, err = frameworkPolicyInventory(current, marketPolicyTemplate)
 		if err != nil {
 			return err
 		}

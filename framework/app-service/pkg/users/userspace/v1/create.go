@@ -13,7 +13,10 @@ import (
 	"strings"
 	"time"
 
+	fm "github.com/beclab/Olares/framework/app-service/networkpolicy/frameworkmesh"
+	"helm.sh/helm/v3/pkg/action"
 	"helm.sh/helm/v3/pkg/chart/loader"
+	"helm.sh/helm/v3/pkg/chartutil"
 	"helm.sh/helm/v3/pkg/release"
 	"helm.sh/helm/v3/pkg/storage/driver"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -360,6 +363,36 @@ func (c *Creator) installLauncher(ctx context.Context, userspace, chartRoot stri
 	if err != nil && !errors.Is(err, driver.ErrReleaseNotFound) {
 		return "", fmt.Errorf("read release %s: %w", name, err)
 	}
+	for _, dep := range chart.Metadata.Dependencies {
+		if dep.Name != fm.LauncherEnrollmentChart {
+			continue
+		}
+		if err := action.CheckDependencies(chart, chart.Metadata.Dependencies); err != nil {
+			return "", err
+		}
+		var previousChart string
+		if last != nil {
+			if last.Chart == nil || last.Chart.Name() == "" {
+				return "", fmt.Errorf("launcher release %s is missing chart metadata", name)
+			}
+			previousChart = last.Chart.Name()
+			// A resumed tenant must retain its originally issued credentials and overrides.
+			vals = chartutil.MergeTables(last.Config, vals)
+		}
+		err := fm.InstallLauncher(previousChart, func() error {
+			enrollment := filepath.Join(chartPath, "charts", fm.LauncherEnrollmentChart)
+			if last == nil {
+				return helm.InstallCharts(ctx, cfg, settings, name, enrollment, "", userspace, nil)
+			}
+			return helm.UpgradeCharts(ctx, cfg, settings, name, enrollment, "", userspace, nil, helm.NoReuseValues)
+		}, func() error {
+			return helm.WaitForLauncherPolicies(ctx, c.k8sConfig, userspace, true)
+		}, func() error {
+			return helm.StartEnrolledLauncher(ctx, cfg, settings, name, chartPath, userspace, vals)
+		})
+		return name, err
+	}
+	// Keep the provisioning contract of older tenant bundles.
 	staged := chart.Metadata.Annotations["traffic.olares.io/staged-bfl-api-mesh"] == "true"
 	var enforced bool
 	flags := map[string]interface{}{"prepareAPIMesh": true}

@@ -8,8 +8,8 @@ import (
 	"github.com/beclab/Olares/framework/app-service/controllers"
 	"github.com/beclab/Olares/framework/app-service/pkg/access"
 	"github.com/beclab/Olares/framework/app-service/pkg/gateway/meshinagent"
-
 	"github.com/beclab/Olares/framework/app-service/pkg/mesh"
+	"github.com/beclab/Olares/framework/app-service/pkg/trafficpolicy"
 	app "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
 	iam "github.com/beclab/api/iam/v1alpha2"
 	"k8s.io/client-go/dynamic"
@@ -45,6 +45,9 @@ func run(ctx context.Context, cfg *rest.Config, probes string) error {
 	meshinagent.SetMeshControlPlaneReadyCheck(mesh.IsControlPlaneReady)
 	controller := &controllers.NetworkPolicyReconciler{KubeClient: kube, DynamicClient: dc}
 	if err := controller.SetupWithManager(mgr); err != nil {
+		return err
+	}
+	if err := trafficpolicy.SetupWithManager(mgr, dc); err != nil {
 		return err
 	}
 	// Use direct reads for optional APIs and authorization decisions. Waiting

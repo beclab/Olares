@@ -171,12 +171,18 @@ func (i *InstallApps) Execute(runtime connector.Runtime) error {
 	var ctx, cancel = context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
 
+	if err := utils.EnrollFirstWizard(ctx, config, ns); err != nil {
+		return err
+	}
 	for _, app := range apps {
 		if err := utils.UpgradeCharts(ctx, actionConfig, settings, app, path.Join(appPath, app), "", ns, vals, false); err != nil {
 			return fmt.Errorf("install app %s failed: %v", app, err)
 		}
 	}
 
+	if err := utils.WaitForFirstWizard(ctx, config, ns); err != nil {
+		return err
+	}
 	if _, err := os.Stat(path.Join(appPath, "systemserver", "templates", "activation-mesh.yaml")); err == nil {
 		// Linkerd gets its full readiness window after the charts have applied.
 		return utils.WaitForTenantActivationPolicies(context.Background(), config, ns)

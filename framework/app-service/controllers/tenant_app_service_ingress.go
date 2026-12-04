@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	catalog "github.com/beclab/Olares/framework/app-service/networkpolicy"
 	"github.com/beclab/Olares/framework/app-service/pkg/security"
 	iamv1alpha2 "github.com/beclab/api/iam/v1alpha2"
 	corev1 "k8s.io/api/core/v1"
@@ -85,6 +86,7 @@ func (r *NetworkPolicyReconciler) reconcileTenantAppServiceIngress(ctx context.C
 	if err == nil && security.HasSystemServerAppServiceIngressForTenant(&bootstrap, tenant, owner.UID) {
 		return true, r.updateTenantAppServiceIngress(ctx, reader, name, nil)
 	}
+	desired.Labels[catalog.PolicyClassLabel] = "mesh-authorization"
 	return true, r.updateTenantAppServiceIngress(ctx, reader, name, &desired)
 }
 
@@ -110,9 +112,10 @@ func (r *NetworkPolicyReconciler) updateTenantAppServiceIngress(ctx context.Cont
 	if desired == nil || current.OwnerReferences[0].UID != desired.OwnerReferences[0].UID {
 		return client.IgnoreNotFound(r.Delete(ctx, &current, client.Preconditions{UID: &current.UID, ResourceVersion: &current.ResourceVersion}))
 	}
-	if apiequality.Semantic.DeepEqual(current.Spec, desired.Spec) {
+	if apiequality.Semantic.DeepEqual(current.Spec, desired.Spec) && current.Labels[catalog.PolicyClassLabel] == desired.Labels[catalog.PolicyClassLabel] {
 		return nil
 	}
+	current.Labels[catalog.PolicyClassLabel] = desired.Labels[catalog.PolicyClassLabel]
 	current.Spec = desired.Spec
 	return r.Update(ctx, &current)
 }

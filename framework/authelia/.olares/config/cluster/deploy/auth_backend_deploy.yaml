@@ -1,7 +1,7 @@
 {{- $enrollment := lookup "v1" "ConfigMap" .Release.Namespace "olares-auth-backend-enrollment" -}}
 {{- $strictAuth := false -}}
 {{- with $enrollment -}}
-{{- if not (and .immutable (eq (index (default dict .metadata.labels) "app.kubernetes.io/managed-by") "olares-network-policy")) -}}
+{{- if not (and .immutable (eq (index (default dict .metadata.labels) "app.kubernetes.io/managed-by") "olares-traffic-policy-controller")) -}}
 {{- fail "unexpected Auth enrollment owner or mutable migration record" -}}
 {{- end -}}
 {{- $strictAuth = true -}}

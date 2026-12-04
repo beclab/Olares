@@ -78,8 +78,8 @@ func TestLauncherAppServiceCapabilitiesFollowTenant(t *testing.T) {
 			if _, err := render("user-space-foreign", true); err == nil {
 				t.Fatal("wrong tenant namespace rendered an authorization")
 			}
-			if unprepared, err := render(ns, false); err != nil || len(unprepared) != 0 {
-				t.Fatalf("unprepared launcher rendered authorizations: %v, %v", unprepared, err)
+			if unprepared, err := render(ns, false); err != nil || !reflect.DeepEqual(unprepared, docs) {
+				t.Fatalf("obsolete flag changed authorizations: %v, %v", unprepared, err)
 			}
 		})
 	}

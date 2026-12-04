@@ -15,7 +15,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
-const namespaceDenyIngress = "olares-namespace-default-deny-ingress"
+const namespaceDenyIngress = catalog.NamespaceDenyIngress
 
 func broadTrafficGroupIngress(name string) bool {
 	switch name {
@@ -30,7 +30,22 @@ func (r *NetworkPolicyReconciler) reconcileExplicitNamespaceIngress(ctx context.
 	if reader == nil {
 		reader = r.Client
 	}
-	deny := &netv1.NetworkPolicy{ObjectMeta: metav1.ObjectMeta{Name: namespaceDenyIngress, Namespace: ns.Name, Labels: map[string]string{security.RouteControlManagedByLabel: catalog.Owner}}, Spec: netv1.NetworkPolicySpec{PolicyTypes: []netv1.PolicyType{netv1.PolicyTypeIngress}}}
+	if ns.Name == catalog.GPUNamespace {
+		var policies netv1.NetworkPolicyList
+		if err := reader.List(ctx, &policies, client.InNamespace(ns.Name)); err != nil {
+			return err
+		}
+		for i := range policies.Items {
+			p := &policies.Items[i]
+			if catalog.RetiredGPUIngress(p) && p.DeletionTimestamp == nil {
+				if err := r.Delete(ctx, p, client.Preconditions{UID: &p.UID, ResourceVersion: &p.ResourceVersion}); client.IgnoreNotFound(err) != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}
+	deny := &netv1.NetworkPolicy{ObjectMeta: metav1.ObjectMeta{Name: namespaceDenyIngress, Namespace: ns.Name, Labels: map[string]string{security.RouteControlManagedByLabel: catalog.Owner, catalog.PolicyClassLabel: "default-deny"}}, Spec: netv1.NetworkPolicySpec{PolicyTypes: []netv1.PolicyType{netv1.PolicyTypeIngress}}}
 	// Protect newly created namespaces even when optional policy sources are
 	// temporarily unavailable. On upgrade, stage grants for existing workloads
 	// before a previously unisolated namespace receives its first baseline.
@@ -92,8 +107,9 @@ func (r *NetworkPolicyReconciler) ensureIngressDeny(ctx context.Context, reader 
 		if (current.Labels[security.RouteControlManagedByLabel] != security.RouteControlManagedByValue && current.Labels[security.RouteControlManagedByLabel] != catalog.Owner) || len(current.OwnerReferences) != 0 || current.Annotations["meta.helm.sh/release-name"] != "" || !current.DeletionTimestamp.IsZero() {
 			return fmt.Errorf("unexpected owner or terminating namespace ingress policy %s", key)
 		}
-		if !apiequality.Semantic.DeepEqual(current.Spec, deny.Spec) || current.Labels[security.RouteControlManagedByLabel] != catalog.Owner {
+		if !apiequality.Semantic.DeepEqual(current.Spec, deny.Spec) || current.Labels[security.RouteControlManagedByLabel] != catalog.Owner || current.Labels[catalog.PolicyClassLabel] != deny.Labels[catalog.PolicyClassLabel] {
 			current.Labels[security.RouteControlManagedByLabel] = catalog.Owner
+			current.Labels[catalog.PolicyClassLabel] = deny.Labels[catalog.PolicyClassLabel]
 			current.Spec = deny.Spec
 			if err := r.Update(ctx, &current); err != nil {
 				return err

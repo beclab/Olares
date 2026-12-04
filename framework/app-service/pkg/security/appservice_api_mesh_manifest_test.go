@@ -3,12 +3,7 @@ package security
 import (
 	"encoding/json"
 	"fmt"
-	fm "github.com/beclab/Olares/framework/app-service/networkpolicy/frameworkmesh"
 	"io"
-	core "k8s.io/api/core/v1"
-	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/runtime"
-	dynamicfake "k8s.io/client-go/dynamic/fake"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -17,12 +12,18 @@ import (
 	"testing"
 
 	catalog "github.com/beclab/Olares/framework/app-service/networkpolicy"
+	fm "github.com/beclab/Olares/framework/app-service/networkpolicy/frameworkmesh"
+	"github.com/beclab/Olares/framework/app-service/pkg/trafficpolicy"
 	"gopkg.in/yaml.v3"
 	"helm.sh/helm/v3/pkg/chart"
 	"helm.sh/helm/v3/pkg/chartutil"
 	"helm.sh/helm/v3/pkg/engine"
+	core "k8s.io/api/core/v1"
 	netv1 "k8s.io/api/networking/v1"
+	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
+	dynamicfake "k8s.io/client-go/dynamic/fake"
 	syaml "sigs.k8s.io/yaml"
 )
 
@@ -77,6 +78,36 @@ func renderMeshRelease(t *testing.T, release, namespace string, onlyReleaseNames
 const filesControllerPolicies = "@controller/files"
 const vaultControllerPolicies = "@controller/vault"
 
+// Exercise the controller compiler and the workload chart at their real ownership boundary.
+func projectedReleasePolicy(file, namespace, account string, values map[string]any) ([]unstructured.Unstructured, error) {
+	name := strings.TrimSuffix(filepath.Base(file), ".yaml")
+	switch name {
+	case "access-internal-gateway", "l4-mtls-channel", "infisical_mesh", "integration_mesh", "provider-mesh",
+		"activation-mesh", "nonce-mesh", "bfl-api-mtls", "bfl-app-list-mtls", "bfl-tenant-api-mtls", "bfl-vault-rpc-mtls",
+		"control-hub-frontend-mesh", "files-frontend-mesh", "market-frontend-mesh":
+		options, _ := values["bfl"].(map[string]any)
+		tenant, _ := options["username"].(string)
+		return trafficpolicy.Objects(name, trafficpolicy.Inputs{Namespace: namespace, Tenant: tenant, AutheliaAccount: account})
+	}
+	return nil, nil
+}
+
+func projectedYAML(file, namespace, account string, values map[string]any) (string, error) {
+	objects, err := projectedReleasePolicy(file, namespace, account, values)
+	if err != nil {
+		return "", err
+	}
+	var documents []string
+	for i := range objects {
+		data, err := syaml.Marshal(objects[i].Object)
+		if err != nil {
+			return "", err
+		}
+		documents = append(documents, string(data))
+	}
+	return strings.Join(documents, "---\n"), nil
+}
+
 func renderMeshWithCluster(t *testing.T, release, namespace string, onlyReleaseNamespace bool, values map[string]any, cluster engine.ClientProvider, templates ...string) (map[string]map[string]any, error) {
 	t.Helper()
 	c := &chart.Chart{Metadata: &chart.Metadata{Name: "app-service-mesh-test"}}
@@ -122,6 +153,15 @@ func renderMeshWithCluster(t *testing.T, release, namespace string, onlyReleaseN
 			return nil, err
 		}
 		projected = append(projected, objs...)
+		profile, err := projectedReleasePolicy(file, namespace, "os-internal", values)
+		if err != nil {
+			return nil, err
+		}
+		for _, o := range profile {
+			if !onlyReleaseNamespace || o.GetNamespace() == namespace {
+				projected = append(projected, o)
+			}
+		}
 		if file == filesControllerPolicies || file == vaultControllerPolicies {
 			continue
 		}

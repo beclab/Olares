@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -15,6 +16,8 @@ import (
 	catalog "github.com/beclab/Olares/framework/app-service/networkpolicy"
 	fm "github.com/beclab/Olares/framework/app-service/networkpolicy/frameworkmesh"
 	"helm.sh/helm/v3/pkg/chart"
+	"helm.sh/helm/v3/pkg/chartutil"
+	"helm.sh/helm/v3/pkg/engine"
 	"helm.sh/helm/v3/pkg/release"
 	core "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -68,7 +71,7 @@ func TestControllerInheritsDeployedAppServiceAndMarketContracts(t *testing.T) {
 				specs[key] = o.Object["spec"]
 			}
 			for _, f := range c.Templates {
-				rendered, _, err := renderFrameworkPolicy(rev, strings.TrimPrefix(f.Name, "templates/"))
+				rendered, _, err := renderLegacyFixture(rev, strings.TrimPrefix(f.Name, "templates/"))
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -182,4 +185,24 @@ func TestPlatformControllerRequiresAnEnrollmentAwareWorkload(t *testing.T) {
 			t.Fatal("unexpected platform chart detection", got, err)
 		}
 	}
+}
+
+// Independent oracle for manifests shipped by the previous installer.
+func renderLegacyFixture(rev *release.Release, template string) (string, bool, error) {
+	for _, file := range rev.Chart.Templates {
+		if path.Base(file.Name) != template {
+			continue
+		}
+		policies := &chart.Chart{Metadata: rev.Chart.Metadata, Values: rev.Chart.Values, Templates: []*chart.File{file}}
+		values, err := chartutil.ToRenderValues(policies, rev.Config, chartutil.ReleaseOptions{Name: rev.Name, Namespace: rev.Namespace, Revision: rev.Version, IsUpgrade: true}, nil)
+		if err != nil {
+			return "", true, err
+		}
+		files, err := engine.Render(policies, values)
+		if err != nil {
+			return "", true, err
+		}
+		return files[path.Join(policies.Name(), file.Name)], true, nil
+	}
+	return "", false, nil
 }

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	catalog "github.com/beclab/Olares/framework/app-service/networkpolicy"
 	"github.com/beclab/Olares/framework/app-service/pkg/security"
 	"github.com/go-logr/logr"
 	corev1 "k8s.io/api/core/v1"
@@ -23,7 +24,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/source"
 )
 
-const networkPolicyControllerName = "network-policy"
+const networkPolicyControllerName = catalog.Owner
 
 var errTrafficGroupCutover = errors.New("traffic-group legacy policy cutover")
 

@@ -182,3 +182,13 @@ func TestLegacy6755ChartReadiness(t *testing.T) {
 	}
 
 }
+
+func TestStoredFrameworkInventoryScopesHistoricalChart(t *testing.T) {
+	f := &chart.File{Name: "templates/deploy/appservice_api_mesh.yaml", Data: []byte("{{ fail \"never execute stored chart instructions\" }}")}
+	rev := &release.Release{Chart: &chart.Chart{Metadata: &chart.Metadata{Name: frameworkRelease}, Templates: []*chart.File{f}},
+		Manifest: "---\n# Source: os-framework/templates/deploy/appservice_api_mesh.yaml\nkind: Server\nmetadata:\n  name: retained\n---\n# Source: os-framework/templates/unrelated.yaml\nkind: Service\nmetadata:\n  name: other\n"}
+	manifest, err := appServicePolicyManifest(rev)
+	if err != nil || !strings.Contains(manifest, "name: retained") || strings.Contains(manifest, "name: other") {
+		t.Fatalf("incorrect historical inventory: %v %s", err, manifest)
+	}
+}

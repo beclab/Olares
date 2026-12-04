@@ -64,7 +64,6 @@ func TestTenantActivationMesh(t *testing.T) {
 				{"activation-password", system, "activation-password", "systemserver-existing-28080", []any{identity("bytetrade-controller", space)}},
 				{"activation-login", system, "activation-login", "systemserver-existing-9091", []any{
 					identity("app-gateway-proxy", "os-gateway"),
-					identity("bfl-login", space), identity("system-frontend", space), identity("bfl-wizard", space),
 				}},
 				{"activation-vault", system, "activation-vault", "systemserver-existing-3000", []any{
 					identity("bfl-wizard", space), identity("system-frontend", space),
@@ -97,9 +96,8 @@ func TestTenantActivationMesh(t *testing.T) {
 			}}}}) || docs["AuthorizationPolicy/activation-password-deny"] != nil {
 				t.Fatalf("unrecognized reset requests fall back to generic provider access: %v", got)
 			}
-			if provider := spec("MeshTLSAuthentication", "activation-provider", system)["identities"]; !reflect.DeepEqual(provider,
-				[]any{"*.serviceaccount.identity.os-mesh.cluster.local"}) {
-				t.Fatalf("provider compatibility route failed to require Linkerd mTLS: %v", provider)
+			if docs["MeshTLSAuthentication/activation-provider"] != nil || docs["AuthorizationPolicy/activation-provider"] != nil {
+				t.Fatal("Provider guard must not grant access")
 			}
 			if _, err := renderMeshManifestsInNamespace(t, "user-space-other", false, values, systemserver+"activation-mesh.yaml"); err == nil {
 				t.Fatal("a launcher can enroll another tenant's activation routes")
@@ -188,55 +186,8 @@ func TestWizardNodePortPreservesTheActivationBoundary(t *testing.T) {
 	if podSpec["serviceAccountName"] != "bfl-wizard" || pod["metadata"].(map[string]any)["annotations"].(map[string]any)["linkerd.io/inject"] != "enabled" {
 		t.Fatal("external browser access removed Wizard's mesh identity")
 	}
-	wizardSelector := map[string]any{"matchLabels": map[string]any{"app": "wizard"}}
-	wantIngress := map[string]any{
-		"podSelector": wizardSelector,
-		"policyTypes": []any{"Ingress"},
-		"ingress": []any{map[string]any{
-			"ports": []any{map[string]any{"protocol": "TCP", "port": 80}},
-		}},
-	}
-	if actual := spec("NetworkPolicy", "wizard-browser-ingress"); !reflect.DeepEqual(actual, wantIngress) {
-		t.Fatalf("browser access escaped the Wizard transport boundary: %v", actual)
-	}
-	if actual := spec("Server", "wizard-http"); !reflect.DeepEqual(actual, map[string]any{
-		"podSelector": wizardSelector, "port": 80, "proxyProtocol": "HTTP/1", "accessPolicy": "deny",
-	}) {
-		t.Fatalf("Wizard must have a dedicated default-deny HTTP listener: %v", actual)
-	}
-	authorization := spec("AuthorizationPolicy", "wizard-browser")
-	if !reflect.DeepEqual(authorization["targetRef"], map[string]any{
-		"group": "gateway.networking.k8s.io", "kind": "HTTPRoute", "name": "wizard-browser",
-	}) || !reflect.DeepEqual(authorization["requiredAuthenticationRefs"], []any{}) {
-		t.Fatalf("browser access must be authorized only through the Wizard HTTP route: %v", authorization)
-	}
-	route := spec("HTTPRoute", "wizard-browser")
-	if !reflect.DeepEqual(route["parentRefs"], []any{map[string]any{
-		"group": "policy.linkerd.io", "kind": "Server", "name": "wizard-http",
-	}}) {
-		t.Fatalf("browser route attaches outside the Wizard listener: %v", route["parentRefs"])
-	}
-	wantRules := []any{map[string]any{"matches": []any{map[string]any{
-		"path": map[string]any{"type": "PathPrefix", "value": "/"},
-	}}}}
-	if !reflect.DeepEqual(route["rules"], wantRules) {
-		t.Fatalf("Wizard HTTP requests must use one rule with no per-method or path authorization: %v", route["rules"])
-	}
-	if len(docs) != 7 {
-		t.Fatalf("Wizard chart must render only its workload and dedicated HTTP ingress policies: %v", docs)
-	}
-	const otherNamespace = "user-space-bob"
-	policies, err := renderMeshRelease(t, "wizard", otherNamespace, false,
-		map[string]any{}, wizardTemplates+"wizard_ingress.yaml")
-	if err != nil || len(policies) != len(docs)-3 {
-		t.Fatalf("the activation policies require username values: %v", err)
-	}
-	for key, policy := range policies {
-		original := docs[key]
-		if original == nil || policy["metadata"].(map[string]any)["namespace"] != otherNamespace ||
-			!reflect.DeepEqual(policy["spec"], original["spec"]) {
-			t.Errorf("activation policy %s differs by tenant: %v", key, policy)
-		}
+	if len(docs) != 3 {
+		t.Fatalf("the chart may publish only the first Wizard workload, identity and Service: %v", docs)
 	}
 }
 
@@ -283,58 +234,37 @@ func TestAuthBootstrapIngressContainsOnlyMeshCallers(t *testing.T) {
 	}
 }
 
-func TestStrictTenantAuthProxyHTTPGrants(t *testing.T) {
+func TestFixedAuthProxyGrants(t *testing.T) {
 	const chart = "../../../system-server/.olares/config/user/helm-charts/systemserver/templates/activation-mesh.yaml"
-	render := func(enforce any, grants ...map[string]any) (map[string]map[string]any, error) {
-		return renderMeshManifestsInNamespace(t, "user-space-alice", false, map[string]any{
-			"bfl": map[string]any{"username": "alice", "authProxyHTTPMesh": map[string]any{"enforce": enforce, "grants": grants}},
-		}, chart)
-	}
-	docs, err := render(true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	server := docs["Server/systemserver-existing-9091"]
-	if server["spec"].(map[string]any)["accessPolicy"] != "deny" ||
-		server["metadata"].(map[string]any)["labels"].(map[string]any)["traffic.olares.io/auth-proxy-http"] != "strict" ||
-		docs["HTTPRoute/activation-login"] != nil || docs["AuthorizationPolicy/activation-login"] != nil {
-		t.Fatal("an empty strict profile still grants tenant Auth traffic")
-	}
-	if docs["AuthorizationPolicy/activation-password"] == nil || docs["AuthorizationPolicy/activation-vault"] == nil {
-		t.Fatal("9091 enforcement changed existing activation or Vault grants")
-	}
-	verify := map[string]any{"method": "GET", "path": "/api/verify", "callers": []any{"gateway"}}
-	reset := map[string]any{"method": "POST", "path": "/api/reset/alice/password", "callers": []any{"desktop"}}
-	docs, err = render(true, verify, reset)
-	if err != nil {
-		t.Fatal(err)
-	}
-	checkExactAuthGrant(t, docs, "activation-login", "systemserver-existing-9091", "GET", "/api/verify",
-		"app-gateway-proxy", "os-gateway")
-	found := false
-	for key, doc := range docs {
-		if strings.HasPrefix(key, "HTTPRoute/auth-proxy-http-") {
-			checkExactAuthGrant(t, docs, doc["metadata"].(map[string]any)["name"].(string),
-				"systemserver-existing-9091", "POST", "/api/reset/alice/password", "system-frontend", "user-space-alice")
-			found = true
+	for _, tenant := range []string{"alice", "bob"} {
+		ns := "user-space-" + tenant
+		docs, err := renderMeshManifestsInNamespace(t, ns, false, map[string]any{"bfl": map[string]any{"username": tenant}}, chart)
+		if err != nil {
+			t.Fatal(err)
 		}
-	}
-	if !found {
-		t.Fatal("explicit desktop grant missing")
-	}
-	for _, grants := range [][]map[string]any{
-		{verify, verify},
-		{{"path": "/api/verify", "callers": []any{"gateway"}}},
-		{{"method": "GET", "path": "/api/verify", "callers": []any{"desktop"}}},
-		{{"method": "GET", "path": "/api/state", "callers": []any{"*"}}},
-		{{"method": "GET", "path": "/api/*", "callers": []any{"gateway"}}},
-	} {
-		if _, err := render(true, grants...); err == nil {
-			t.Fatalf("invalid or ambiguous tenant grant accepted: %v", grants)
+		for _, rule := range []struct {
+			method, path string
+			callers      []string
+		}{
+			{"GET", "/api/state", []string{"bfl-login"}},
+			{"POST", "/api/firstfactor", []string{"bfl-login", "bfl-wizard"}},
+			{"POST", "/api/secondfactor/totp", []string{"bfl-login", "bfl-wizard"}},
+			{"POST", "/api/refresh", []string{"bfl-login", "system-frontend", "bfl-wizard"}},
+			{"POST", "/api/logout", []string{"bfl-login"}},
+			{"POST", "/api/reset/" + tenant + "/password", []string{"system-frontend"}},
+		} {
+			name := profileRuleName("auth-proxy-http-", rule.method+" "+rule.path)
+			wantMatch := []any{map[string]any{"matches": []any{map[string]any{"method": rule.method, "path": map[string]any{"type": "Exact", "value": rule.path}}}}}
+			var wantRefs []any
+			for _, sa := range rule.callers {
+				wantRefs = append(wantRefs, map[string]any{"kind": "ServiceAccount", "name": sa, "namespace": ns})
+			}
+			if !reflect.DeepEqual(docs["HTTPRoute/"+name]["spec"].(map[string]any)["rules"], wantMatch) ||
+				!reflect.DeepEqual(docs["MeshTLSAuthentication/"+name]["spec"], map[string]any{"identityRefs": wantRefs}) || docs["AuthorizationPolicy/"+name] == nil {
+				t.Fatalf("unexpected scope for %s %s", rule.method, rule.path)
+			}
 		}
-	}
-	if _, err := render(false, verify); err == nil {
-		t.Fatal("accepted grants without enabling enforcement")
+		checkExactAuthGrant(t, docs, "activation-login", "systemserver-existing-9091", "GET", "/api/verify", "app-gateway-proxy", "os-gateway")
 	}
 }
 
@@ -374,7 +304,7 @@ func TestStrictAutheliaBackendHTTPGrants(t *testing.T) {
 		}
 		var inputs []runtime.Object
 		if enforce {
-			inputs = append(inputs, &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: frameworkmesh.AuthEnrollmentName, Namespace: "os-framework", Labels: map[string]string{"app.kubernetes.io/managed-by": "olares-network-policy"}}, Immutable: ptr.To(true)})
+			inputs = append(inputs, &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: frameworkmesh.AuthEnrollmentName, Namespace: "os-framework", Labels: map[string]string{"app.kubernetes.io/managed-by": "olares-traffic-policy-controller"}}, Immutable: ptr.To(true)})
 		}
 		cluster := activationLookupClient{dynamicfake.NewSimpleDynamicClient(scheme, inputs...)}
 		workloads, err := renderMeshWithCluster(t, "test", "os-framework", false, map[string]any{"authBackendHTTPMesh": map[string]any{"enforce": !enforce}}, cluster, auth+"auth_backend_deploy.yaml", guard)
@@ -533,7 +463,7 @@ func TestVaultHTTPGrantBoundariesAtBothHops(t *testing.T) {
 			matches := []any{}
 			for _, path := range []string{"/server", "/server/"} {
 				match := map[string]any{"path": map[string]any{"type": "Exact", "value": path}}
-				if postOnly {
+				if routeName == "activation-vault" || postOnly {
 					match["method"] = "POST"
 				}
 				matches = append(matches, match)
@@ -635,140 +565,66 @@ func TestVaultAndFilesLegacyUpgradeUsesTheObservedInjectorAndRetainsEnrollment(t
 	}
 }
 
-func TestProviderHTTPMeshRequiresTheCanonicalRouteAndNamedCaller(t *testing.T) {
+func TestSystemServerAlwaysStartsWithTheFixedPolicy(t *testing.T) {
 	const chart = "../../../system-server/.olares/config/user/helm-charts/systemserver/templates/"
-	const prefix = "HTTPRoute/systemserver-provider-"
-	image := "beclab/system-server@sha256:" + strings.Repeat("a", 64)
-	render := func(scope, receiver string, enforce bool, grants ...map[string]any) (map[string]map[string]any, error) {
-		return renderMeshManifestsInNamespace(t, scope, false, map[string]any{
-			"meshSystemServerImage": receiver,
-			"bfl":                   map[string]any{"username": "alice", "providerHTTPMesh": map[string]any{"enforce": enforce, "grants": grants}},
-		}, chart+"activation-mesh.yaml", chart+"systemserver_deploy.yaml")
-	}
-	compat, err := render("user-space-alice", "", false)
+	source, err := os.ReadFile(chart + "systemserver_deploy.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
-	closed, err := render("user-space-alice", image, true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	checkExactAuthGrant(t, closed, "activation-password", "systemserver-existing-28080", "POST",
-		"/api/reset/alice/password", "bytetrade-controller", "user-space-alice")
-	for _, name := range []string{"HTTPRoute/activation-password-deny", "MeshTLSAuthentication/activation-password", "AuthorizationPolicy/activation-password"} {
-		if !reflect.DeepEqual(compat[name], closed[name]) {
-			t.Fatalf("Provider cutover changed the reserved BFL activation rule %s", name)
+	for _, tenant := range []string{"alice", "bob"} {
+		ns := "user-space-" + tenant
+		bfl := map[string]any{"username": tenant}
+		values := map[string]any{"bfl": bfl}
+		render := func() map[string]map[string]any {
+			docs, err := renderMeshManifestsInNamespace(t, ns, false, values, chart+"activation-mesh.yaml", chart+"systemserver_deploy.yaml")
+			if err != nil {
+				t.Fatal(err)
+			}
+			return docs
 		}
-	}
-	guard := closed["HTTPRoute/activation-provider"]
-	server := closed["Server/systemserver-existing-28080"]["spec"].(map[string]any)
-	if server["accessPolicy"] != "deny" || server["port"] != 28080 ||
-		guard["metadata"].(map[string]any)["labels"].(map[string]any)["traffic.olares.io/provider-http"] != "strict" ||
-		closed["AuthorizationPolicy/activation-provider"] != nil || closed["MeshTLSAuthentication/activation-provider"] != nil {
-		t.Fatal("strict mode retained the compatibility wildcard or an open listener")
-	}
-	if compat["AuthorizationPolicy/activation-provider"] == nil || compat["MeshTLSAuthentication/activation-provider"] == nil {
-		t.Fatal("compatibility mode lost its legacy providers")
-	}
-	for _, docs := range []map[string]map[string]any{closed, compat} {
-		for key := range docs {
-			if strings.HasPrefix(key, prefix) {
-				t.Fatalf("empty Provider inventory created a grant: %s", key)
+		docs := render()
+		pod := docs["Deployment/system-server"]["spec"].(map[string]any)["template"].(map[string]any)
+		container := pod["spec"].(map[string]any)["containers"].([]any)[0].(map[string]any)
+		const image = "beclab/system-server@sha256:6810c67889b9825f1199334df993bd575d242cfdbb1106566ae0669eb5c6118c"
+		if container["image"] != image || !reflect.DeepEqual(container["command"], []any{"/system-server", "-v", "6", "--provider-http-mesh-tenant=$(OWNER)"}) {
+			t.Fatal("incorrect receiver or dispatcher")
+		}
+		var owner string
+		for _, raw := range container["env"].([]any) {
+			env := raw.(map[string]any)
+			if env["name"] == "OWNER" {
+				owner, _ = env["value"].(string)
 			}
 		}
-	}
-	pod := closed["Deployment/system-server"]["spec"].(map[string]any)["template"].(map[string]any)
-	container := pod["spec"].(map[string]any)["containers"].([]any)[0].(map[string]any)
-	if container["image"] != image || !reflect.DeepEqual(container["command"], []any{"/system-server", "-v", "6", "--provider-http-mesh-tenant=alice"}) {
-		t.Fatalf("strict route can start without the matching Provider dispatcher: %v", container["command"])
-	}
-
-	caller := map[string]any{"name": "system-frontend", "namespace": "user-space-alice"}
-	grant := map[string]any{"provider": "os-framework/appstore-svc", "method": "GET", "path": "/api/status", "callers": []any{caller}}
-	docs, err := render("user-space-alice", image, true, grant)
-	if err != nil {
-		t.Fatal(err)
-	}
-	routes := 0
-	for key, doc := range docs {
-		if !strings.HasPrefix(key, prefix) {
-			continue
+		if owner != tenant {
+			t.Fatalf("receiver would use owner %q for tenant %s", owner, tenant)
 		}
-		routes++
-		name := strings.TrimPrefix(key, "HTTPRoute/")
-		spec := doc["spec"].(map[string]any)
-		wantMatch := map[string]any{
-			"path": map[string]any{"type": "Exact", "value": "/api/status"}, "method": "GET",
-			"headers": []any{map[string]any{"name": "X-Provider-Proxy", "type": "Exact", "value": "ref:v1/os-framework/appstore-svc"}},
+		// The offline manifest extractor and the Deployment must ship the same binary.
+		if strings.Count(string(source), `.Values.meshSystemServerImage | default "`+image+`"`) != 1 {
+			t.Fatal("offline image marker differs from the deployed digest")
 		}
-		if !reflect.DeepEqual(spec["rules"], []any{map[string]any{"matches": []any{wantMatch}}}) ||
-			!reflect.DeepEqual(docs["MeshTLSAuthentication/"+name]["spec"], map[string]any{"identityRefs": []any{
-				map[string]any{"kind": "ServiceAccount", "name": caller["name"], "namespace": caller["namespace"]},
-			}}) {
-			t.Fatalf("Provider route or authentication has the wrong scope: %v", spec)
+		guard := docs["HTTPRoute/activation-provider"]
+		if guard["metadata"].(map[string]any)["labels"].(map[string]any)["traffic.olares.io/provider-http"] != "strict" ||
+			docs["AuthorizationPolicy/activation-provider"] != nil || docs["MeshTLSAuthentication/activation-provider"] != nil {
+			t.Fatal("Provider guard must be closed")
 		}
-		policy := docs["AuthorizationPolicy/"+name]["spec"].(map[string]any)
-		if !reflect.DeepEqual(policy["targetRef"], map[string]any{"group": "gateway.networking.k8s.io", "kind": "HTTPRoute", "name": name}) ||
-			!reflect.DeepEqual(policy["requiredAuthenticationRefs"], []any{
-				map[string]any{"group": "policy.linkerd.io", "kind": "MeshTLSAuthentication", "name": name},
-			}) {
-			t.Fatal("Provider permission must only authorize its own route")
+		checkExactAuthGrant(t, docs, "activation-password", "systemserver-existing-28080", "POST", "/api/reset/"+tenant+"/password", "bytetrade-controller", ns)
+		grant := map[string]any{"enforce": false, "grants": []any{map[string]any{"method": "POST", "path": "/api/reset", "callers": []any{"*"}}}}
+		bfl["authProxyHTTPMesh"], bfl["providerHTTPMesh"], bfl["vaultRPCPostOnly"] = grant, grant, false
+		values["meshSystemServerImage"] = "unused:latest"
+		if !reflect.DeepEqual(docs, render()) {
+			t.Fatal("stored Helm values changed the receiver or tenant policies")
 		}
-	}
-	if routes != 1 {
-		t.Fatalf("got %d Provider routes, want one", routes)
-	}
-	rollback, err := render("user-space-alice", image, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for key, before := range compat {
-		if key != "Deployment/system-server" && !reflect.DeepEqual(rollback[key], before) {
-			t.Fatalf("compatibility policy was not restored: %s", key)
-		}
-	}
-	if len(rollback) != len(compat) {
-		t.Fatal("rollback retained strict Provider policy objects")
-	}
-	rollbackPod := rollback["Deployment/system-server"]["spec"].(map[string]any)["template"].(map[string]any)
-	rollbackContainer := rollbackPod["spec"].(map[string]any)["containers"].([]any)[0].(map[string]any)
-	if rollbackContainer["image"] != image || !reflect.DeepEqual(rollbackContainer["command"], []any{"/system-server", "-v", "6"}) {
-		t.Fatal("rollback should disable strict dispatch without changing the receiver image")
-	}
-	for field, value := range map[string]any{
-		"provider": "appstore-svc", "path": "/api/reset/alice/password",
-		"method": "", "callers": []any{map[string]any{"name": "*", "namespace": "user-space-alice"}},
-	} {
-		invalid := make(map[string]any, len(grant))
-		for k, v := range grant {
-			invalid[k] = v
-		}
-		invalid[field] = value
-		if _, err := render("user-space-alice", image, true, invalid); err == nil {
-			t.Fatalf("accepted invalid Provider field %s", field)
-		}
-	}
-	if _, err := render("user-space-alice", image, true, grant, grant); err == nil {
-		t.Fatal("accepted two policies for the same Provider match")
-	}
-	if _, err := render("user-space-alice", "", true, grant); err == nil {
-		t.Fatal("enforced Provider profile accepted the default receiver")
-	}
-	if _, err := render("user-space-alice", image, false, grant); err == nil {
-		t.Fatal("accepted unused Provider grants in compatibility mode")
-	}
-	if _, err := render("user-space-bob", image, true, grant); err == nil {
-		t.Fatal("another tenant can render Alice's Provider policy")
 	}
 }
 
 func TestNetworkPolicyWriterGuardCoversEveryNamespaceAndOperation(t *testing.T) {
-	const guard = "../../../../build/base-package/wizard/config/network-policy-controller.yaml"
+	const guard = "../../../../cli/pkg/utils/olares-traffic-policy-controller.yaml"
 	docs, err := renderMeshManifestsInNamespace(t, "os-framework", false, map[string]any{}, guard)
 	if err != nil {
 		t.Fatal(err)
 	}
-	const name = "olares-network-policy"
+	const name = "olares-traffic-policy-controller"
 	policy := docs["ValidatingAdmissionPolicy/"+name]["spec"].(map[string]any)
 	binding := docs["ValidatingAdmissionPolicyBinding/"+name]["spec"].(map[string]any)
 	allow := policy["validations"].([]any)[0].(map[string]any)["expression"].(string)
@@ -777,7 +633,7 @@ func TestNetworkPolicyWriterGuardCoversEveryNamespaceAndOperation(t *testing.T) 
 		!reflect.DeepEqual(binding["validationActions"], []any{"Deny", "Audit"}) ||
 		rules["resources"].([]any)[0] != "networkpolicies" ||
 		!reflect.DeepEqual(rules["operations"], []any{"CREATE", "UPDATE", "DELETE"}) ||
-		policy["matchConditions"] != nil || !strings.Contains(allow, "system:serviceaccount:kube-system:olares-network-policy") ||
+		policy["matchConditions"] != nil || !strings.Contains(allow, "system:serviceaccount:kube-system:olares-traffic-policy-controller") ||
 		strings.Contains(allow, "os-internal") {
 		t.Fatal("every native NetworkPolicy write must pass the dedicated writer guard")
 

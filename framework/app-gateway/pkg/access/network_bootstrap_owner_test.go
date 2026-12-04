@@ -10,7 +10,7 @@ import (
 )
 
 func TestNetworkBootstrapAdmissionProtectsInstallerOwnership(t *testing.T) {
-	file, err := os.Open("../../../../build/base-package/wizard/config/network-policy-controller.yaml")
+	file, err := os.Open("../../../../cli/pkg/utils/olares-traffic-policy-controller.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,7 +73,7 @@ func TestNetworkBootstrapAdmissionProtectsInstallerOwnership(t *testing.T) {
 		{runtimeUser, "user-space-alice", "transport-internal-udp", true},
 		{runtimeUser, "os-framework", "market-backend-tenant-alice", true},
 		{runtimeUser, "user-system-alice", "olares-route-tenant-ingress", true},
-		{"system:serviceaccount:kube-system:olares-network-policy", "user-system-alice", "transport-internal-udp", false},
+		{"system:serviceaccount:kube-system:olares-traffic-policy-controller", "user-system-alice", "transport-internal-udp", false},
 		{"system:serviceaccount:user-space-alice:default", "user-space-alice", "transport-internal-udp", true},
 		{"system:serviceaccount:user-space-alice:default", "user-space-alice", "olares-namespace-default-deny-ingress", true},
 		{"installation-admin", "os-mesh", "olares-platform-linkerd-identity", true},

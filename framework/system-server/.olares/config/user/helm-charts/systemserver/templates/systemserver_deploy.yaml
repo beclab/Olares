@@ -1,4 +1,6 @@
-
+{{- if ne .Release.Namespace (printf "user-space-%s" .Values.bfl.username) -}}
+{{- fail "system-server requires the owning tenant namespace" -}}
+{{- end -}}
 ---
 apiVersion: v1
 kind: ServiceAccount
@@ -89,11 +91,8 @@ spec:
       priorityClassName: "system-cluster-critical"
       containers:
       - name: system-server
-        {{- $receiver := .Values.meshSystemServerImage | default "beclab/system-server@sha256:6810c67889b9825f1199334df993bd575d242cfdbb1106566ae0669eb5c6118c" }}
-        {{- if not (regexMatch "^[^[:space:]@]+@sha256:[0-9a-f]{64}$" $receiver) }}
-        {{- fail "meshSystemServerImage must be pinned by sha256 digest" }}
-        {{- end }}
-        image: {{ $receiver | quote }}
+        {{/* Offline image-manifest.sh marker: .Values.meshSystemServerImage | default "beclab/system-server@sha256:6810c67889b9825f1199334df993bd575d242cfdbb1106566ae0669eb5c6118c" */}}
+        image: beclab/system-server@sha256:6810c67889b9825f1199334df993bd575d242cfdbb1106566ae0669eb5c6118c
         imagePullPolicy: IfNotPresent
         ports:
         - containerPort: 80
@@ -103,12 +102,7 @@ spec:
         - /system-server
         - -v
         - "6"
-        {{- if (default dict .Values.bfl.providerHTTPMesh).enforce }}
-        {{- if not .Values.meshSystemServerImage }}
-        {{- fail "Provider HTTP mesh requires an explicitly pinned compatible system-server image" }}
-        {{- end }}
-        - {{ printf "--provider-http-mesh-tenant=%s" .Values.bfl.username | quote }}
-        {{- end }}
+        - "--provider-http-mesh-tenant=$(OWNER)"
         env:
         - name: NONCE_AUTHORIZATION_MODE
           value: linkerd

@@ -29,41 +29,6 @@ spec:
       targetPort: 9444
       protocol: TCP
 ---
-# Linkerd passes the Entry listeners through to Envoy for Entry TLS authentication.
-apiVersion: policy.linkerd.io/v1beta3
-kind: Server
-metadata:
-  name: app-gateway-entry-mtls
-  namespace: os-gateway
-spec:
-  podSelector:
-    matchLabels:
-      gateway.envoyproxy.io/owning-gateway-name: app-gateway
-      gateway.envoyproxy.io/owning-gateway-namespace: os-gateway
-      app.kubernetes.io/component: proxy
-      app.kubernetes.io/managed-by: envoy-gateway
-      app.kubernetes.io/name: envoy
-  port: 8443
-  proxyProtocol: TLS
-  accessPolicy: all-unauthenticated
----
-apiVersion: policy.linkerd.io/v1beta3
-kind: Server
-metadata:
-  name: app-gateway-entry-authz
-  namespace: os-gateway
-spec:
-  podSelector:
-    matchLabels:
-      gateway.envoyproxy.io/owning-gateway-name: app-gateway
-      gateway.envoyproxy.io/owning-gateway-namespace: os-gateway
-      app.kubernetes.io/component: proxy
-      app.kubernetes.io/managed-by: envoy-gateway
-      app.kubernetes.io/name: envoy
-  port: 9444
-  proxyProtocol: TLS
-  accessPolicy: all-unauthenticated
----
 apiVersion: v1
 kind: ConfigMap
 metadata:

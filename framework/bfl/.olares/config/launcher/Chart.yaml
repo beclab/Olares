@@ -1,8 +1,8 @@
 apiVersion: v2
 name: launcher
-annotations:
-  traffic.olares.io/staged-bfl-api-mesh: "true"
-  traffic.olares.io/app-service-tenant-api-mesh: "true"
+dependencies:
+  - name: launcher-policy
+    version: 0.1.0
 description: A Helm chart for Kubernetes
 maintainers:
 - name: bytetrade

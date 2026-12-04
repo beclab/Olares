@@ -128,29 +128,16 @@ func assertTAPRBackendIngress(t *testing.T, manifest string) {
 		}
 	}
 	tapr := sameNamespace("tapr-middleware")
-	lldap := sameNamespace("lldap")
 	citus := map[string]string{"app": "citus", "app.kubernetes.io/name": "citus"}
 	coordinator := map[string]string{"app": "citus", "app.kubernetes.io/name": "citus", "statefulset.kubernetes.io/pod-name": "citus-0"}
 	kvrocks := map[string]string{"app": "kvrocks", "app.kubernetes.io/name": "kvrocks"}
 	nats := map[string]string{"app.kubernetes.io/name": "nats", "app.kubernetes.io/component": "nats", "app.kubernetes.io/instance": "nats"}
-	citusApps := fromNamespace("os-framework", metav1.LabelSelector{MatchExpressions: []metav1.LabelSelectorRequirement{{
+	frameworkApps := fromNamespace("os-framework", metav1.LabelSelector{MatchExpressions: []metav1.LabelSelectorRequirement{{
 		Key: "app", Operator: metav1.LabelSelectorOpIn,
-		Values: []string{"appstore", "authelia-backend", "download", "files", "notifications-server", "search3", "search3monitor"},
-	}}})
-	natsApps := fromNamespace("os-framework", metav1.LabelSelector{MatchExpressions: []metav1.LabelSelectorRequirement{{
-		Key: "app", Operator: metav1.LabelSelectorOpIn,
-		Values: []string{"appstore", "authelia-backend", "download", "files", "notifications-server", "search3", "search3monitor", "vault-server"},
-	}}})
-	natsTiers := fromNamespace("os-framework", metav1.LabelSelector{MatchExpressions: []metav1.LabelSelectorRequirement{{
-		Key: "tier", Operator: metav1.LabelSelectorOpIn, Values: []string{"app-service", "backup"},
+		Values: []string{"appstore", "download", "files", "notifications-server", "search3", "search3monitor"},
 	}}})
 	seafile := fromNamespace("os-framework", metav1.LabelSelector{MatchLabels: map[string]string{"tier": "seafile"}})
 	vault := fromNamespace("os-framework", metav1.LabelSelector{MatchLabels: map[string]string{"app": "vault-server"}})
-	files := fromNamespace("os-framework", metav1.LabelSelector{MatchLabels: map[string]string{"app": "files"}})
-	fsnotify := netv1.NetworkPolicyPeer{PodSelector: &metav1.LabelSelector{MatchExpressions: []metav1.LabelSelectorRequirement{{
-		Key: "app", Operator: metav1.LabelSelectorOpIn, Values: []string{"jfsnotify-daemon", "jfsnotify-proxy"},
-	}}}}
-	infisical := fromNamespace("os-protected", metav1.LabelSelector{MatchLabels: map[string]string{"app": "infisical"}})
 	systemServer := netv1.NetworkPolicyPeer{
 		NamespaceSelector: &metav1.LabelSelector{MatchLabels: map[string]string{"bytetrade.io/ns-type": "user-internal"}},
 		PodSelector: &metav1.LabelSelector{MatchLabels: map[string]string{
@@ -162,19 +149,12 @@ func assertTAPRBackendIngress(t *testing.T, manifest string) {
 		callers []netv1.NetworkPolicyPeer
 		port    int
 	}{
-		"olares-platform-tapr-citus-ingress":         {citus, []netv1.NetworkPolicyPeer{tapr}, 5432},
-		"olares-platform-tapr-kvrocks-ingress":       {kvrocks, []netv1.NetworkPolicyPeer{tapr}, 6666},
-		"olares-platform-tapr-nats-ingress":          {nats, []netv1.NetworkPolicyPeer{tapr}, 4222},
-		"olares-platform-builtin-citus-ingress":      {citus, []netv1.NetworkPolicyPeer{citusApps, seafile, infisical, lldap}, 5432},
-		"olares-platform-builtin-nats-ingress":       {nats, []netv1.NetworkPolicyPeer{natsApps, seafile, systemServer, natsTiers, lldap}, 4222},
-		"olares-platform-builtin-kvrocks-ingress":    {kvrocks, []netv1.NetworkPolicyPeer{infisical, systemServer, files, fsnotify}, 6666},
-		"olares-platform-systemserver-citus-ingress": {coordinator, []netv1.NetworkPolicyPeer{systemServer}, 5432},
-		"olares-platform-vault-citus-bootstrap-ingress": {
-			coordinator, []netv1.NetworkPolicyPeer{vault}, 5432,
-		},
-		"olares-platform-argo-citus-ingress": {
-			coordinator, []netv1.NetworkPolicyPeer{sameNamespace("argo-server"), sameNamespace("workflow-controller")}, 5432,
-		},
+		"allow-citus-tcp-5432":   {citus, []netv1.NetworkPolicyPeer{frameworkApps, seafile, tapr}, 5432},
+		"allow-nats-tcp-4222":    {nats, []netv1.NetworkPolicyPeer{frameworkApps, seafile, systemServer, tapr}, 4222},
+		"allow-kvrocks-tcp-6666": {kvrocks, []netv1.NetworkPolicyPeer{systemServer, tapr}, 6666},
+		"allow-citus-coordinator-tcp-5432": {coordinator, []netv1.NetworkPolicyPeer{
+			systemServer, vault, sameNamespace("argo-server"), sameNamespace("workflow-controller"),
+		}, 5432},
 	}
 	decoder := yaml.NewYAMLOrJSONDecoder(strings.NewReader(manifest), 4096)
 	for {

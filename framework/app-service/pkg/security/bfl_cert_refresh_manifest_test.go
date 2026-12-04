@@ -46,23 +46,9 @@ func TestBFLRefreshIdentityIsAlwaysCreatedWithoutAPICredentials(t *testing.T) {
 func TestBFLAPIMTLSActivatesOnlyForItsTenantAndDefaultsToDeny(t *testing.T) {
 	const ns = "user-space-example"
 	const file = "templates/bfl-api-mtls.yaml"
-	data, err := os.ReadFile(filepath.Join("../../..", "bfl/.olares/config/launcher", file))
-	if err != nil {
-		t.Fatal(err)
-	}
-	c := &chart.Chart{Metadata: &chart.Metadata{Name: "launcher"}, Templates: []*chart.File{{Name: file, Data: data}}}
 	render := func(namespace string, prepare, enforce bool) (string, error) {
-		values, err := chartutil.ToRenderValues(c,
-			map[string]any{"bfl": map[string]any{"username": "example", "prepareAPIMesh": prepare, "enforceAPIMesh": enforce}},
-			chartutil.ReleaseOptions{Name: "launcher", Namespace: namespace}, nil)
-		if err != nil {
-			return "", err
-		}
-		files, err := engine.Render(c, values)
-		return strings.TrimSpace(files["launcher/"+file]), err
-	}
-	if doc, err := render(ns, false, false); err != nil || doc != "" {
-		t.Fatalf("BFL policy must be opt-in: %s %v", doc, err)
+		return projectedYAML(file, namespace, "os-internal", map[string]any{"bfl": map[string]any{
+			"username": "example", "prepareAPIMesh": prepare, "enforceAPIMesh": enforce}})
 	}
 	if _, err := render("user-space-other", true, false); err == nil {
 		t.Fatal("refusing to pair a BFL API with another tenant's identities")
@@ -71,9 +57,9 @@ func TestBFLAPIMTLSActivatesOnlyForItsTenantAndDefaultsToDeny(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	prepared, err := render(ns, true, false)
+	prepared, err := render(ns, false, false)
 	if err != nil || doc != prepared {
-		t.Fatalf("prepare phase must install the final policy set: %v", err)
+		t.Fatalf("obsolete flags must not change the final policy set: %v", err)
 	}
 	docs := make(map[string]map[string]any)
 	decoder := yaml.NewDecoder(strings.NewReader(doc))
@@ -168,7 +154,7 @@ func TestBFLAPIMTLSActivatesOnlyForItsTenantAndDefaultsToDeny(t *testing.T) {
 	}
 }
 
-func TestBFLPrepareAndEnforceRenderSameStorageAndImage(t *testing.T) {
+func TestBFLAlwaysUsesStrictPolicyAndPreservesStorageAndImage(t *testing.T) {
 	const namespace = "user-space-example"
 	const chartDir = "../../../bfl/.olares/config/launcher/templates/"
 	render := func(enforce bool) map[string]map[string]any {
@@ -196,7 +182,7 @@ func TestBFLPrepareAndEnforceRenderSameStorageAndImage(t *testing.T) {
 	bflTemplate := func(docs map[string]map[string]any) map[string]any {
 		return docs["StatefulSet/bfl"]["spec"].(map[string]any)["template"].(map[string]any)
 	}
-	for i, docs := range []map[string]map[string]any{prepared, enforced} {
+	for _, docs := range []map[string]map[string]any{prepared, enforced} {
 		template := bflTemplate(docs)
 		meta := template["metadata"].(map[string]any)
 		labels := meta["labels"].(map[string]any)
@@ -204,14 +190,18 @@ func TestBFLPrepareAndEnforceRenderSameStorageAndImage(t *testing.T) {
 		if labels["traffic.olares.io/platform-mesh"] != "true" || annotations["linkerd.io/inject"] != "enabled" {
 			t.Fatal("BFL must be able to bootstrap Linkerd in both phases")
 		}
-		if (labels["traffic.olares.io/bfl-api-mtls"] == "required") != (i == 1) {
-			t.Fatal("only the activation phase may select the strict Server")
+		if labels["traffic.olares.io/bfl-api-mtls"] != "required" || annotations["config.linkerd.io/default-inbound-policy"] != "deny" || annotations["traffic.olares.io/mtls-mode"] != "Required" {
+			t.Fatal("BFL must always select the strict Server and default deny")
 		}
 		apiFound := false
 		for _, raw := range template["spec"].(map[string]any)["containers"].([]any) {
 			c := raw.(map[string]any)
 			if c["name"] == "api" {
 				apiFound = true
+				probe := c["livenessProbe"].(map[string]any)
+				if probe["exec"] == nil || probe["tcpSocket"] != nil {
+					t.Fatal("strict BFL must probe through loopback")
+				}
 				if c["image"] != "beclab/bfl:v0.4.56" {
 					t.Fatalf("BFL image override lost: %v", c["image"])
 				}
@@ -284,7 +274,7 @@ func TestBFLLauncherEnrollsExactTenantAppList(t *testing.T) {
 	if _, err := render("alice", "user-space-bob", true); err == nil {
 		t.Fatal("launcher could grant another tenant's identity")
 	}
-	if docs, err := render("alice", "user-space-alice", false); err != nil || len(docs) != 0 {
-		t.Fatalf("an unprepared launcher must not grant app-service access: %v, %v", docs, err)
+	if docs, err := render("alice", "user-space-alice", false); err != nil || len(docs) != 3 {
+		t.Fatalf("a legacy false flag must not disable app-service grants: %v, %v", docs, err)
 	}
 }

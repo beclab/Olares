@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"strings"
 
+	catalog "github.com/beclab/Olares/framework/app-service/networkpolicy"
 	"github.com/beclab/Olares/framework/app-service/pkg/mesh"
 	"github.com/beclab/Olares/framework/app-service/pkg/security"
 	corev1 "k8s.io/api/core/v1"
@@ -130,6 +131,7 @@ func (b boundPolicy) transportPolicy(namespace, suffix string) netv1.NetworkPoli
 			Labels: map[string]string{
 				ManagedByLabel: ManagedByAccessPolicy, PolicyNameLabel: projectionOwner(b.policy),
 				security.RouteControlComponentLabel: security.AccessTransportComponentValue,
+				catalog.PolicyClassLabel:            "app-access",
 			},
 		},
 	}

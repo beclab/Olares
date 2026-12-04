@@ -6,6 +6,7 @@ import (
 	"k8s.io/klog/v2"
 	"slices"
 
+	catalog "github.com/beclab/Olares/framework/app-service/networkpolicy"
 	"github.com/beclab/Olares/framework/app-service/pkg/security"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -35,6 +36,9 @@ func trafficGroupNetworkPolicyRequests(_ context.Context, obj client.Object) []r
 		namespaces = security.KubernetesAPIPolicyNamespaces()
 	} else if _, ok := obj.(*corev1.Service); ok {
 		namespaces = security.PlatformTrafficNamespaces(key)
+		if key.Name == "wizard" && catalog.WizardNamespace(key.Namespace) && !slices.Contains(namespaces, key.Namespace) {
+			namespaces = append(namespaces, key.Namespace)
+		}
 	}
 	requests := make([]reconcile.Request, 0, len(namespaces))
 	for _, namespace := range namespaces {
@@ -86,6 +90,7 @@ func (r *NetworkPolicyReconciler) reconcilePlatformDependencies(ctx context.Cont
 			return fmt.Errorf("read Kubernetes API Endpoints: %w", err)
 		}
 		for _, policy := range security.ControlPlaneIngress(namespace, &service, &endpoints) {
+			policy.Labels[catalog.PolicyClassLabel] = "control-plane"
 			if err := r.upsertNetworkPolicy(ctx, &policy); err != nil {
 				return fmt.Errorf("reconcile NetworkPolicy %s/%s: %w", namespace, policy.Name, err)
 			}
@@ -129,6 +134,7 @@ func (r *NetworkPolicyReconciler) reconcilePlatformDependencies(ctx context.Cont
 		policies = append(policies, security.HeadscaleHostIngress(tailscalePods.Items))
 	}
 	for _, policy := range policies {
+		policy.Labels[catalog.PolicyClassLabel] = "platform-dependency"
 		security.RestrictPlatformHTTPIngress(&policy)
 		if err := r.upsertNetworkPolicy(ctx, &policy); err != nil {
 			return fmt.Errorf("reconcile NetworkPolicy %s/%s: %w", namespace, policy.Name, err)
