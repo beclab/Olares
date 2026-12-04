@@ -95,6 +95,7 @@ export const useCases: UseCase[] = [
   { title: "Steam", link: "/use-cases/steam-direct-play", category: "Games", description: "Play Steam games locally or stream them", descriptionZh: "本地游玩 Steam 游戏或串流到其他设备" },
   { title: "Komga", link: "/use-cases/komga", category: "Entertainment", description: "Self-hosted comic and manga library", descriptionZh: "自托管的漫画书库" },
   { title: "Minecraft", link: "/use-cases/minecraft", category: "Games", description: "Host Vanilla or modded Minecraft Java servers for friends", descriptionZh: "搭建原版或模组 Minecraft Java 服务器，与好友联机" },
+  { title: "Valheim", link: "/use-cases/valheim", category: "Games", description: "Host a persistent Valheim world for friends", descriptionZh: "搭建英灵神殿专用服务器，与好友共建世界" },
   { title: "Navidrome", link: "/use-cases/navidrome", category: "Entertainment", description: "Private music streaming server", descriptionZh: "私人音乐流媒体服务器" },
   { title: "Plex", link: "/use-cases/plex", category: "Entertainment", description: "Organize and stream your personal videos and music", descriptionZh: "整理并串流播放个人视频和音乐" },
   { title: "Palworld", link: "/use-cases/palworld", category: "Games", description: "Play Palworld with friends on Olares", descriptionZh: "与好友在 Olares 上联机游玩 Palworld" },
