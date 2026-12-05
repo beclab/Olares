@@ -13,6 +13,10 @@ const side = {
           collapsed: true,
           items: [
             {
+              text: "Olares 1.12.8",
+              link: "/zh/manual/update-guides/1.12.8",
+            },
+            {
               text: "Olares 1.12.7",
               link: "/zh/manual/update-guides/1.12.7",
             },
@@ -164,6 +168,10 @@ const side = {
           text: "使用 LarePass 私密翻译网页",
           link: "/zh/manual/tutorial/translate-webpages-with-larepass",
         },
+        {
+          text: "使用 Wise 打造知识中枢",
+          link: "/zh/manual/best-practices/organize-content",
+        },
       ],
     },
     {
@@ -190,10 +198,12 @@ const side = {
               text: "修改密码并管理已登录设备",
               link: "/zh/manual/password-and-devices",
             },
+            /*
             {
               text: "设置自定义域名 Olares ID",
               link: "/zh/manual/best-practices/set-custom-domain",
             },
+            */
             {
               text: "管理 Olares Space 账户与计费",
               link: "/zh/manual/space/manage-accounts",
@@ -284,6 +294,10 @@ const side = {
           link: "/zh/manual/olares/market/market",
         },
         {
+          text: "使用 LarePass 管理应用",
+          link: "/zh/manual/larepass/manage-apps-with-larepass",
+        },
+        {
           text: "手动更新应用镜像",
           link: "/zh/manual/update-app-image",
         },
@@ -314,10 +328,6 @@ const side = {
         {
           text: "控制应用访问权限",
           link: "/zh/manual/olares/settings/manage-entrance",
-        },
-        {
-          text: "AI 应用连接方式",
-          link: "/zh/manual/best-practices/connect-ai-apps",
         },
         {
           text: "迁移旧版共享应用",
@@ -353,6 +363,10 @@ const side = {
             {
               text: "分享文件",
               link: "/zh/manual/olares/files/share-files",
+            },
+            {
+              text: "管理公共目录和外部存储的访问权限",
+              link: "/zh/manual/olares/files/manage-common-external-access",
             },
             {
               text: "与电脑同步文件",
@@ -393,6 +407,29 @@ const side = {
               link: "/zh/manual/olares/files/mount-cloud-storage",
             },
           ],
+        },
+      ],
+    },
+    {
+      text: "阅读与知识管理",
+      link: "/zh/manual/olares/wise/",
+      collapsed: false,
+      items: [
+        {
+          text: "收藏网页和文件",
+          link: "/zh/manual/olares/wise/collect",
+        },
+        {
+          text: "订阅和管理订阅源",
+          link: "/zh/manual/olares/wise/subscribe",
+        },
+        {
+          text: "阅读和整理",
+          link: "/zh/manual/olares/wise/basics",
+        },
+        {
+          text: "管理 Cookie",
+          link: "/zh/manual/olares/wise/manage-cookies",
         },
       ],
     },
@@ -468,10 +505,6 @@ const side = {
             {
               text: "管理中间件",
               link: "/zh/manual/olares/controlhub/manage-middleware",
-            },
-            {
-              text: "在控制面板终端中执行命令",
-              link: "/zh/manual/olares/controlhub/terminal",
             },
             {
               text: "配置 Olares 内主机名解析",
@@ -609,6 +642,22 @@ export const zh = defineConfig({
   lang: "zh",
   titleTemplate: ":title | Olares 中文文档",
   themeConfig: {
+    docFooter: { prev: "上一页", next: "下一页" },
+    outline: { label: "本页目录" },
+    lastUpdated: { text: "最后更新" },
+    langMenuLabel: "切换语言",
+    returnToTopLabel: "返回顶部",
+    sidebarMenuLabel: "菜单",
+    darkModeSwitchLabel: "外观",
+    darkModeSwitchTitle: "切换到深色主题",
+    lightModeSwitchTitle: "切换到浅色主题",
+    skipToContentLabel: "跳转到正文",
+    notFound: {
+      title: "找不到页面",
+      quote: "链接可能已失效，或页面已移至其他位置。",
+      linkLabel: "返回首页",
+      linkText: "返回首页",
+    },
     editLink: {
       pattern: "https://github.com/beclab/Olares/edit/main/docs/:path",
       text: "在 GitHub 上编辑此页面",

@@ -43,7 +43,7 @@ Olares One 主板包含两个 PCIe SSD 插槽：
 
 ## 步骤 1：识别未挂载的硬盘
 
-1. 通过 SSH 或 Control Hub 连接到 Olares One 终端。
+1. [通过 SSH 连接到 Olares One](access-terminal-ssh.md)。
 
 2. 列出主机上的块设备：
 
@@ -60,9 +60,9 @@ Olares One 主板包含两个 PCIe SSD 插槽：
    sda           8:0    0 931.5G  0 disk
    ├─sda1        8:1    0   512M  0 part /boot
    └─sda2        8:2    0   931G  0 part /
-   nvme1n1     259:3    0 931.5G  0 disk
+   nvme0n1     259:3    0 931.5G  0 disk
    ```
-在本示例中，`sda` 是挂载在 `/` 和 `/boot` 的系统盘，而 `nvme1n1` 是新的、未挂载的 SSD。
+在本示例中，`sda` 是挂载在 `/` 和 `/boot` 的系统盘，而 `nvme0n1` 是新的、未挂载的 SSD。
 
 ## 步骤 2：扩展系统存储
 
@@ -78,7 +78,7 @@ Olares One 主板包含两个 PCIe SSD 插槽：
    sudo olares-cli disk extend
    ```
 
-3. 当命令提示确认时，输入 `YES` 继续。
+3. 示例盘号仅供参考。确认前，请核对提示中的设备路径是否与本机识别出的新盘路径一致。
    ```bash
    WARNING: This will DESTROY all data on /dev/<device>
    Type 'YES' to continue, CTRL+C to abort:

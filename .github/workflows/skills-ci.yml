@@ -56,8 +56,19 @@ jobs:
       # that it exports whole, that a script arrives executable, that a symlink
       # is refused. It sits beside ./cmd, so `./cmd/ctl/...` never reached it
       # and those assertions ran nowhere.
+      # Prefer GIT_CONFIG_* over `git config --global` so the PAT is never
+      # written to ~/.gitconfig on the runner.
       - name: Probe skill-owned command paths and the embedded suite
         working-directory: cli
+        env:
+          GOPRIVATE: github.com/beclab/oac,github.com/Above-Os/backups-sdk
+          GONOSUMDB: github.com/beclab/oac,github.com/Above-Os/backups-sdk
+          GONOPROXY: github.com/beclab/oac,github.com/Above-Os/backups-sdk
+          GIT_CONFIG_COUNT: "2"
+          GIT_CONFIG_KEY_0: "url.https://x-access-token:${{ secrets.GO_PRIVATE_TOKEN }}@github.com/beclab/.insteadof"
+          GIT_CONFIG_VALUE_0: "https://github.com/beclab/"
+          GIT_CONFIG_KEY_1: "url.https://x-access-token:${{ secrets.GO_ABOVEOS_TOKEN }}@github.com/Above-Os/.insteadof"
+          GIT_CONFIG_VALUE_1: "https://github.com/Above-Os/"
         run: |
           go build -o /tmp/olares-cli ./cmd
           go test ./cmd/ctl -run '^TestSkillCommandPathsExist$|^TestEveryCommandTheSkillsDocumentResolves$'

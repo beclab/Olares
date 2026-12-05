@@ -104,6 +104,14 @@ Your custom Olares ID is now created. Next, to activate Olares:
 - **On the same device as the admin**: Get the activation wizard URL and one-time password from the admin, then scan the wizard QR code in LarePass to activate. See [Activate Olares](../get-started/join-olares.md) for details. 
 
 
+## Remove a user
+
+You can only remove a user if they have not yet created an Olares ID under your domain.
+
+1. In Olares Space, go to **Domain management**, and click **View** next to your domain.
+2. Find the username you want to remove, and click **Delete**.
+3. Click **Confirm** in the pop-up dialog.
+
 ## Learn more
 
 - [Olares account](../../developer/concepts/account.md): How DIDs, Olares IDs, and organizations work.

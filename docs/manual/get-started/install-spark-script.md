@@ -1,6 +1,6 @@
 ---
 outline: [2, 3]
-description: Install Olares on NVIDIA DGX Spark using the command-line installation script for quick deployment.
+description: Install Olares on NVIDIA DGX Spark using the installation script, stop and restart it, or uninstall it safely.
 head:
   - - meta
     - name: keywords
@@ -9,7 +9,7 @@ head:
 
 # Install Olares on DGX Spark via script
 
-This guide explains how to install Olares on NVIDIA DGX Spark using the command-line installation script.
+This guide explains how to install Olares on NVIDIA DGX Spark using the command-line installation script. If you already installed Olares this way, you can also [stop and restart it](#stop-and-start-olares) or [uninstall it](#uninstall-olares).
 
 ## Prerequisites
 
@@ -93,17 +93,61 @@ After setup is complete, the LarePass app returns to the home screen, and the Wi
 
 DGX Spark features a unified memory architecture where the CPU and GPU share 128 GB of LPDDR5x memory. Unlike traditional GPUs with dedicated VRAM, DGX Spark does not distinguish between system memory and GPU memory.
 
-On DGX Spark, Olares uses **Memory slicing** mode by default for GPU resource management. When you install an AI application, Olares automatically allocates the minimum required memory to ensure the app can start and run properly.
+On DGX Spark, Olares uses **Memory slice** mode by default for GPU resource management. When you install an AI application, Olares automatically allocates the minimum memory required to start it.
 
-If needed, you can manually adjust the memory allocation for each AI application:
+To change the memory quota for an AI app that is already running, remove its GPU assignment and set a new quota when you resume it. Removing the assignment stops the app.
 
-1. Open Settings from Olares, and then navigate to **GPU**.
-2. In the **Allocate VRAM** section, find the target app.
+1. Go to **Settings** > **Accelerator** and click **Manage** on the DGX Spark GPU resource card.
+2. Under **Assigned apps**, find the app, click **Remove**, and confirm. The app stops and its GPU allocation is released.
+3. Go to **Settings** > **Applications**, find the stopped app, and click **Resume**.
+4. Under **Select GPUs**, select the DGX Spark GPU. In **Memory slice** mode, enter the desired amount in **Quota for current app**. The quota cannot exceed the available capacity.
 
-    ![Memory slicing](/images/manual/get-started/install-spark-memory-slicing.png#bordered){width=70%}
+5. Click **Launch**.
 
-3. Click <i class="material-symbols-outlined">edit_square</i> next to the VRAM value.
-4. In the **Edit VRAM allocation** dialog, enter the desired VRAM amount in GB and click **Confirm**.
+For details about assigning resources and changing GPU modes, see [Manage accelerator resources](../olares/settings/gpu-resource.md).
+
+## Stop and start Olares
+
+Stop Olares when you want to pause its services and apps while keeping your data. DGX Spark stays powered on, but Olares Desktop and its apps are unavailable until you start Olares again.
+
+Run the following commands in a terminal on DGX Spark, either directly or through SSH.
+
+1. Save your work and wait for running tasks, such as model training or file transfers, to finish.
+2. Stop Olares:
+
+   ```bash
+   sudo olares-cli stop
+   ```
+
+   Wait for the command to finish and report `StopOlares execute successfully` without errors. Stopping does not delete installed apps, configuration, or user data, and does not disable automatic startup when DGX Spark reboots.
+
+3. When you want to use Olares again, start it:
+
+   ```bash
+   sudo olares-cli start
+   ```
+
+   Wait for the command to finish, then open Olares Desktop and check that you can sign in and access your apps.
+
+## Uninstall Olares
+
+Uninstall Olares when you want to remove it from DGX Spark. The `--all` option also removes dependencies installed during the preparation phase, including the Olares container runtime.
+
+:::warning Back up before uninstalling
+Uninstalling deletes Olares configuration, installed apps, and user data. This also applies to `uninstall` without `--all`; omitting that option does not preserve your data.
+
+While Olares is still running, [back up your files and supported app data](../olares/settings/backup.md) to external storage or cloud storage. Export other app data using each app's own backup tools, and check that your backups completed successfully. If Olares is stopped, start it first. To keep your installation and data, use `stop` instead.
+:::
+
+1. Open a terminal on DGX Spark, either directly or through SSH, and run:
+
+   ```bash
+   sudo olares-cli uninstall --all
+   ```
+
+2. Wait for the command to finish and report `Uninstall Olares execute successfully`. Check the output for errors before considering the uninstall complete.
+
+Uninstalling does not restore Docker or the previous containerd setup removed in [Prepare DGX Spark](#prepare-dgx-spark). If you need them again, reinstall and configure them separately.
 
 <!--@include: ./reusables.md#protect-olares-id-->
 

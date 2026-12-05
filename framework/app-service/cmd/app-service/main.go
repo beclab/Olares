@@ -12,8 +12,23 @@ import (
 	iamv1alpha2 "github.com/beclab/api/iam/v1alpha2"
 
 	"github.com/beclab/Olares/framework/app-service/controllers"
+	"github.com/beclab/Olares/framework/app-service/pkg/admission/bootstrap"
 	"github.com/beclab/Olares/framework/app-service/pkg/apiserver"
-	"github.com/beclab/Olares/framework/app-service/pkg/appstate"
+	"github.com/beclab/Olares/framework/app-service/pkg/appcfg"
+	"github.com/beclab/Olares/framework/app-service/pkg/appinstaller"
+	"github.com/beclab/Olares/framework/app-service/pkg/applifecycle/adapters/computeops"
+	"github.com/beclab/Olares/framework/app-service/pkg/applifecycle/adapters/computevalidator"
+	"github.com/beclab/Olares/framework/app-service/pkg/applifecycle/adapters/ctrlrequeue"
+	"github.com/beclab/Olares/framework/app-service/pkg/applifecycle/adapters/helmops"
+	"github.com/beclab/Olares/framework/app-service/pkg/applifecycle/adapters/imgpull"
+	"github.com/beclab/Olares/framework/app-service/pkg/applifecycle/adapters/k8sstore"
+	"github.com/beclab/Olares/framework/app-service/pkg/applifecycle/adapters/mwops"
+	"github.com/beclab/Olares/framework/app-service/pkg/applifecycle/adapters/natsrecorder"
+	"github.com/beclab/Olares/framework/app-service/pkg/applifecycle/adapters/realclock"
+	"github.com/beclab/Olares/framework/app-service/pkg/applifecycle/domain"
+	"github.com/beclab/Olares/framework/app-service/pkg/applifecycle/handlers"
+	"github.com/beclab/Olares/framework/app-service/pkg/applifecycle/runner"
+	"github.com/beclab/Olares/framework/app-service/pkg/applifecycle/runner/ctrladapter"
 	appevent "github.com/beclab/Olares/framework/app-service/pkg/event"
 	"github.com/beclab/Olares/framework/app-service/pkg/gateway"
 	"github.com/beclab/Olares/framework/app-service/pkg/gateway/callerjwt"
@@ -22,7 +37,7 @@ import (
 	srrv1alpha1 "github.com/beclab/Olares/framework/app-service/pkg/gateway/v1alpha1"
 	"github.com/beclab/Olares/framework/app-service/pkg/images"
 	"github.com/beclab/Olares/framework/app-service/pkg/mesh"
-	"github.com/beclab/Olares/framework/app-service/pkg/webhook"
+	"github.com/beclab/Olares/framework/app-service/pkg/middlewareinstaller"
 	appv1alpha1 "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
 	sysv1alpha1 "github.com/beclab/api/api/sys.bytetrade.io/v1alpha1"
 	"github.com/beclab/api/pkg/generated/clientset/versioned"
@@ -188,15 +203,118 @@ func main() {
 			nc.Drain()
 		}
 	}()
-
-	if err = (&controllers.ApplicationManagerController{
-		Client:      mgr.GetClient(),
-		KubeConfig:  config,
-		ImageClient: images.NewImageManager(mgr.GetClient()),
-		Deps:        appstate.DefaultDeps(mgr.GetClient()),
-		//Manager:    make(map[string]context.CancelFunc),
+	if err = (&controllers.DeviceInventoryController{
+		Client:  mgr.GetClient(),
+		Publish: appevent.PublishToQueueWithID,
 	}).SetupWithManager(mgr); err != nil {
-		setupLog.Error(err, "Unable to create controller", "controller", "Application Manager")
+		setupLog.Error(err, "Unable to create controller", "controller", "DeviceInventory")
+		os.Exit(1)
+	}
+
+	// ---------------------------------------------------------------
+	// applifecycle Runner wiring — LIVE MODE (cutover complete).
+	//
+	// After this block the Runner is the AUTHORITATIVE writer of
+	// every ApplicationManager.Status field. State-change events
+	// reach bfl only through EmitEvent → natsrecorder. The retired
+	// ApplicationManager controller no longer publishes them.
+	//
+	// Ports wiring (all REAL adapters):
+	//
+	//   * AMStore   → k8sstore(live)   — Runner reads AND writes AM.
+	//                 Shadow mode is off; Runner-emitted PatchStatus
+	//                 effects now persist to real k8s.
+	//   * Clock     → realclock         — time.Now / time.After.
+	//   * Requeuer  → runnerRequeuer    — CallWorkload callbacks
+	//                 re-enter the same workqueue after delivering
+	//                 an in-memory result.
+	//   * WorkloadOps → helmops         — thin passthrough over the
+	//                 legacy versioned.NewHelmOps pipeline. All 9
+	//                 write methods + WaitForNamespaceDeleted come
+	//                 through this adapter now.
+	//   * Validator → computevalidator  — wraps pkg/compute/validation
+	//                 chain; NotifyInsufficientCompute uses the
+	//                 recorder below via a small closure so payload
+	//                 shape is byte-identical to legacy.
+	//   * ImagePuller → imgpull         — wraps images.ImageManagerClient
+	//                 for CreateJob/CancelJob/UpdateJobStatus and
+	//                 provides a pure Progress reader. The RefResolver
+	//                 closure runs a helm dry-run through
+	//                 appinstaller.BuildBaseHelmValues +
+	//                 appstate.GetRefsForImageManager (matches
+	//                 defaultResolveImageRefs in pkg/appstate/deps.go
+	//                 verbatim).
+	//   * Recorder  → natsrecorder      — publishes AppLifecycleEvent
+	//                 and generic notifications on the SAME
+	//                 QueuedEventController the legacy
+	//                 publishStateChangeEvent enqueues into. bfl sees
+	//                 no schema change; only the origin of the events
+	//                 shifts as legacy handlers stop firing.
+	//
+	// The transition table is populated end-to-end: NewDefaultTable
+	// seeds every legacy edge with PlaceholderHandler so the topology
+	// is dispatch-complete on day one; handlers.Register overwrites
+	// each of those edges, including the InitialState "" → Pending
+	// install bootstrap.
+	// ---------------------------------------------------------------
+	runnerRequeuer := ctrlrequeue.New()
+	runnerTable := domain.DefaultTable
+	handlers.Register(runnerTable)
+	runnerEngine := domain.NewEngine(runnerTable)
+
+	// Recorder is constructed FIRST so computevalidator can borrow
+	// its RecordNotification method for the "insufficient compute"
+	// notification — one publisher, one queue, one NATS subject
+	// contract.
+	runnerRecorder := natsrecorder.New(appEventQueue)
+
+	// notify is the seam computevalidator's NotifyInsufficientCompute
+	// delegates to. Sends the pkg/compute.BuildInsufficientPayload
+	// output to NATS via the recorder's generic notification path.
+	notify := func(ctx context.Context, subject string, payload any) error {
+		return runnerRecorder.RecordNotification(ctx, subject, payload)
+	}
+
+	// refResolver is the seam imgpull's ResolveRefs delegates to.
+	// Byte-identical to pkg/appstate/deps.go's defaultResolveImageRefs
+	// — factored inline here so the imgpull adapter can be wired
+	// without a hard dependency on pkg/appstate (which is being
+	// deleted in the follow-up cleanup pass).
+	refResolver := func(ctx context.Context, am *appv1alpha1.ApplicationManager, cfg *appcfg.ApplicationConfig) ([]appv1alpha1.Ref, error) {
+		values, err := appinstaller.BuildBaseHelmValues(ctx, config, cfg, am.Spec.AppOwner, true)
+		if err != nil {
+			return nil, err
+		}
+		return images.GetRefsForImageManager(cfg, values)
+	}
+
+	mongoUninstall := func(ctx context.Context, cfg *middlewareinstaller.MiddlewareConfig) error {
+		return middlewareinstaller.Uninstall(ctx, config, cfg)
+	}
+
+	appRunner, err := runner.New(runner.Config{
+		Engine: runnerEngine,
+		// LIVE k8sstore. Runner is the sole writer of AM.Status.
+		AMStore:       k8sstore.New(mgr.GetClient()),
+		WorkloadOps:   helmops.New(mgr.GetClient(), config),
+		Validator:     computevalidator.New(mgr.GetClient(), notify),
+		ImagePuller:   imgpull.New(mgr.GetClient(), refResolver),
+		Recorder:      runnerRecorder,
+		Clock:         realclock.New(),
+		Requeuer:      runnerRequeuer,
+		ComputeOps:    computeops.New(mgr.GetClient()),
+		MiddlewareOps: mwops.New(mgr.GetClient(), mongoUninstall),
+	})
+	if err != nil {
+		setupLog.Error(err, "Unable to construct app-lifecycle Runner")
+		os.Exit(1)
+	}
+	// Stop drains in-flight CallWorkload goroutines (helm installs,
+	// image pulls, namespace waits).
+	defer appRunner.Stop()
+
+	if err = ctrladapter.Setup(mgr, appRunner, runnerRequeuer); err != nil {
+		setupLog.Error(err, "Unable to register app-lifecycle-runner reconciler")
 		os.Exit(1)
 	}
 
@@ -385,40 +503,22 @@ func main() {
 		os.Exit(1)
 	}
 
-	// start api server and wait for webhook listener before controllers reconcile
-	webhookReady := make(chan struct{})
-	func(ctx context.Context, errCh chan error, ksHost string, kubeConfig *rest.Config) {
-		go func() {
-			if err := runAPIServer(ctx, webhookReady, ksHost, kubeConfig, mgr.GetClient()); err != nil {
-				errCh <- err
-			}
-		}()
-	}(ictx, errCh, fmt.Sprintf("%s:%s", ksHost, ksPort), config)
+	// The API may start independently; controllers must wait for admission endpoints.
+	go func() {
+		if err := runAPIServer(ictx, fmt.Sprintf("%s:%s", ksHost, ksPort), config, mgr.GetClient()); err != nil {
+			errCh <- err
+		}
+	}()
 
-	select {
-	case <-webhookReady:
-		setupLog.Info("Webhook server is listening, starting controllers")
-	case <-ictx.Done():
+	waitCtx, stopWaiting := context.WithTimeout(ictx, 3*time.Minute)
+	setupLog.Info("Waiting for admission service endpoints", "service", "os-framework/app-admission")
+	waitErr := bootstrap.WaitForServiceEndpoints(waitCtx, kubeClient, "os-framework", "app-admission", 8433)
+	stopWaiting()
+	if waitErr != nil {
+		cancelFunc()
+		setupLog.Error(waitErr, "Admission service did not become ready")
 		os.Exit(1)
 	}
-
-	// Wait until Service Endpoints/EndpointSlice point at this pod before
-	// reconciling stop/scale paths that must pass admission webhooks.
-	epTimeout, epInterval := webhook.ParseServiceEndpointWaitConfig()
-	if err := webhook.WaitForServiceEndpointReady(
-		ictx,
-		kubeClient,
-		"os-framework",
-		"app-service",
-		webhook.ResolvePodIP(),
-		8433,
-		epTimeout,
-		epInterval,
-	); err != nil {
-		setupLog.Error(err, "Waiting for webhook service endpoint interrupted")
-		os.Exit(1)
-	}
-
 	setupLog.Info("Starting manager")
 	if err := mgr.Start(ictx); err != nil {
 		cancelFunc()
@@ -429,7 +529,7 @@ func main() {
 	cancelFunc()
 }
 
-func runAPIServer(ctx context.Context, webhookReady chan struct{}, ksHost string, kubeConfig *rest.Config, client client.Client) error {
+func runAPIServer(ctx context.Context, ksHost string, kubeConfig *rest.Config, client client.Client) error {
 	server, err := apiserver.New(ctx)
 	if err != nil {
 		return err
@@ -443,6 +543,6 @@ func runAPIServer(ctx context.Context, webhookReady chan struct{}, ksHost string
 		return err
 	}
 
-	err = server.Run(webhookReady)
+	err = server.Run()
 	return err
 }

@@ -4,7 +4,6 @@ go 1.25.0
 
 replace (
 	github.com/beclab/Olares/framework/app-gateway => ../framework/app-gateway
-	github.com/beclab/Olares/framework/oac => ../framework/oac
 	github.com/estesp/manifest-tool/v2 => github.com/estesp/manifest-tool/v2 v2.0.3
 	olares.com/backups-sdk => github.com/Above-Os/backups-sdk v0.1.40
 )
@@ -15,8 +14,8 @@ require (
 	github.com/alecthomas/assert/v2 v2.11.0
 	github.com/beclab/Olares/framework/app-gateway v0.0.0-20260726095421-227ff69bef01
 	github.com/beclab/Olares/framework/app-service v0.0.0-20260311124303-23a6533bc2ad
-	github.com/beclab/Olares/framework/oac v0.0.0-00010101000000-000000000000
 	github.com/beclab/api v0.0.27-0.20260929062526-d281261cdff4
+	github.com/beclab/oac v0.0.1
 	github.com/cavaliergopher/grab/v3 v3.0.1
 	github.com/containerd/containerd v1.7.29
 	github.com/decentralized-identity/web5-go v0.25.0
@@ -213,6 +212,7 @@ require (
 	github.com/russross/blackfriday/v2 v2.1.0 // indirect
 	github.com/sagikazarmark/locafero v0.11.0 // indirect
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.2 // indirect
+	github.com/shurcooL/vfsgen v0.0.0-20230704071429-0000e147ea92 // indirect
 	github.com/sirupsen/logrus v1.9.3 // indirect
 	github.com/sourcegraph/conc v0.3.1-0.20240121214520-5f936abd7ae8 // indirect
 	github.com/spf13/afero v1.15.0 // indirect

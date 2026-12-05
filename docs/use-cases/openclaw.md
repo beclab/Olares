@@ -8,9 +8,9 @@ head:
   - - meta
     - name: keywords
       content: Olares, OpenClaw, self-hosted ai agent, personal ai agent, local ai agent, openclaw on olares
-app_version: "1.0.44"
-doc_version: "3.0"
-doc_updated: "2026-09-24"
+app_version: "1.0.57"
+doc_version: "3.2"
+doc_updated: "2026-11-18"
 ---
 
 # Run OpenClaw as your self-hosted personal AI agent
@@ -35,7 +35,6 @@ In this guide, you will learn how to:
 
 Before you begin, you need:
 
-<!--@include: ../reusables/ai-service-connections.md#router-prerequisite-->
 - Discord account: Required to create the bot application.
 - Discord server: A server where you have permissions to add bots.
 - The following model:
@@ -47,8 +46,6 @@ Before you begin, you need:
   :::tip Model provider
   This tutorial uses Qwen3.8-27B (llama.cpp) through Router's OpenAI-compatible API. If you use a different provider or local proxy, see the [OpenClaw documentation on custom providers](https://docs.openclaw.ai/concepts/model-providers#providers-via-models-providers-custom%2Fbase-url).
   :::
-
-<!--@include: ../reusables/ai-service-connections.md#use-different-model-->
 
 ## Upgrade notes
 
@@ -82,9 +79,8 @@ This tutorial uses Qwen3.8-27B (llama.cpp), a tool-capable model available from 
 OpenClaw requires a large "context window" (that is the AI's short-term memory) to handle complex tasks without forgetting your previous instructions. If you are using local models, it is recommended to select a model that natively supports a context window of at least 64K tokens.
 :::
 
-<!--@include: ../reusables/ai-service-connections.md#model-connection-overview-->
-
-<!--@include: ../reusables/ai-service-connections.md#get-model-connection-details-->
+1. Open Router from Launchpad. On **Default models**, set Qwen3.8-27B (llama.cpp) as the default chat model and wait until `default-chat` shows **Callable**.
+2. <!--@include: ../reusables/ai-service-connections.md#router-openai-base-url-->
 
 ### Step 2: Run onboarding wizard
 
@@ -109,6 +105,12 @@ Set up OpenClaw using the step-by-step interactive wizard.
     To get you started quickly, this tutorial skips several advanced settings in the wizard. You can configure or modify them later.
     :::
 
+    :::info API key required by OpenClaw
+    Enter `olares` in the API key field, even though the prompt says it can be left blank. OpenClaw 2026.11.3 requires a non-empty value for this connection.
+
+    If the live completion test reports `No API key found for provider "router"`, select **Fix model/auth setup**, enter `olares`, and retry.
+    :::
+
     | Settings   | Option   |
     |:-----------|:---------|
     | Personal-by-default acknowledgment | Select **Yes**.  |
@@ -117,7 +119,7 @@ Set up OpenClaw using the step-by-step interactive wizard.
     | Model/auth provider | Select **Custom Provider**. |
     | API Base URL | Paste the Router Base URL from Step 1, including `/v1`. |
     | How do you want to provide this API key? | Select **Paste API key now** if this prompt appears. |
-    | API Key (leave blank if not required) | Leave blank for this app in Olares. |
+    | API Key (leave blank if not required) | Enter `olares`. |
     | Endpoint compatibility | Select **OpenAI-compatible**. |
     | Model ID | Enter `default-chat`. The wizard may verify the endpoint before continuing. |
     | Endpoint ID | Enter `router`. The model reference is `router/default-chat`. |
@@ -262,7 +264,7 @@ This process establishes the agent's identity, behavioral boundaries, and long-t
 6. (Optional) If the agent fails to update the persona files, explicitly instruct it to do so in the chat. 
 
     If the issue persists, resolve it using one of the following methods:
-    - **Check the context window**: [Read the configured context size in Router](/manual/best-practices/connect-ai-apps.md#check-context-window). In Files, open **Data** > **clawdbot** > **config** > **openclaw.json** and set `contextWindow` to a value supported by the engine. For example, if **Engine args** shows `-c 104448`, use no more than `104448`.
+    - **Check the context window**: [Read the configured context size in Router](/use-cases/llm-base-apps.md#view-model-details-in-router). In Files, open **Data** > **clawdbot** > **config** > **openclaw.json** and set `contextWindow` to a value supported by the engine. For example, if **Engine args** shows `-c 104448`, use no more than `104448`.
     
         :::tip
         Changing `contextWindow` in OpenClaw does not increase the engine's context capacity. If you need a larger context, first configure the engine in Router for a value that the model and hardware support, then update the client.

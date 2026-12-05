@@ -27,6 +27,7 @@ import (
 	"github.com/beclab/Olares/daemon/pkg/cluster/clusterop"
 	"github.com/beclab/Olares/daemon/pkg/cluster/state"
 	"github.com/beclab/Olares/daemon/pkg/commands"
+	upgradecmd "github.com/beclab/Olares/daemon/pkg/commands/upgrade"
 	"github.com/beclab/Olares/daemon/pkg/utils"
 	"github.com/spf13/pflag"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -82,7 +83,39 @@ func main() {
 	// half against these modules, and a node carries that half out against
 	// the same ones.
 	handlers.InstallNodeOperations(clusterop.DefaultRegistry())
-	if err := handlers.InitClusterOperations(commands.CLUSTER_OPERATIONS_DIR, clusterop.NewDeps()); err != nil {
+
+	// The upgrade's node-local half is assembled here for the same reason the
+	// power one is a field of Deps: it acts on this machine, so the only place
+	// it should be built is the one binary that is allowed to. A test never
+	// reaches this file, and so never holds a runner that can execute
+	// olares-cli against the host it is running on.
+	//
+	// Every node builds one, control node or not. A compute node serves the
+	// node-local upgrade routes and never builds a manager at all, and the
+	// control node reaches its own stages through the same runner it reaches
+	// a compute node's through.
+	deps := clusterop.NewDeps()
+	stageRunner, err := clusterop.NewLocalUpgradeStageRunner(
+		commands.CLUSTER_OPERATIONS_DIR, runUpgradeStage)
+	if err != nil {
+		// Logged, not Fatal. Hardware, mDNS, the API and status reporting do
+		// not need this directory writable, and a full disk — the usual
+		// reason settleInterrupted cannot record — is exactly when the rest
+		// of the daemon has to stay up. The upgrade routes refuse while the
+		// runner is missing; see InstallUpgradeStageRunner.
+		klog.Error("upgrades are unavailable, ", err)
+	} else {
+		handlers.InstallUpgradeStageRunner(stageRunner)
+		deps.Upgrade = clusterop.NewUpgradeDeps(stageRunner)
+		deps.Upgrade.LocalVersions = upgradecmd.LocalVersions
+	}
+
+	if err := handlers.InitClusterOperations(commands.CLUSTER_OPERATIONS_DIR, deps); err != nil {
+		// Logged, not Fatal: the same directory being unwritable used to
+		// disable cluster operations and leave everything else running. That
+		// is still the right trade. A missing orchestrator is refused when
+		// an upgrade is asked for — see upgradeOrchestrator — rather than
+		// by taking the whole daemon down before anyone can ask.
 		klog.Error("cluster operations are unavailable, ", err)
 	}
 
@@ -254,4 +287,17 @@ func main() {
 	if err = apis.Shutdown(); err != nil {
 		klog.Error("shutdown error, ", err)
 	}
+}
+
+// runUpgradeStage is this node's whole ability to be told to upgrade itself.
+//
+// Both kinds of work arrive through the same route and are recorded the same
+// way, so they are dispatched here by stage name rather than by two endpoints
+// with two sets of state: the stages before notify-start are olaresd's own,
+// and the rest are resolved by olares-cli against its plan.
+func runUpgradeStage(ctx context.Context, req clusterop.UpgradeStageRequest) error {
+	if handled, err := upgradecmd.RunOlaresdStage(ctx, req); handled {
+		return err
+	}
+	return clusterop.RunUpgradeStage(ctx, req)
 }

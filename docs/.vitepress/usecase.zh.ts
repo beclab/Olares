@@ -17,21 +17,29 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
             {
               text: "Lares",
               link: "/zh/use-cases/lares",
+              collapsed: true,
+              items: [
+                {
+                  text: "开展联网研究",
+                  link: "/zh/use-cases/lares-web-research",
+                },
+                {
+                  text: "使用 Blender",
+                  link: "/zh/use-cases/blender-lares",
+                },
+                {
+                  text: "使用 FlowStudio",
+                  link: "/zh/use-cases/flowstudio-lares",
+                },
+                {
+                  text: "使用 YuE2 Studio",
+                  link: "/zh/use-cases/yue2-studio-lares",
+                },
+              ],
             },
             {
               text: "FlowStudio",
               link: "/zh/use-cases/flowstudio",
-              collapsed: false,
-              items: [
-                {
-                  text: "在 FlowStudio 中创作",
-                  link: "/zh/use-cases/flowstudio-create",
-                },
-                {
-                  text: "通过 Lares 使用",
-                  link: "/zh/use-cases/flowstudio-lares",
-                },
-              ],
             },
           ],
         },
@@ -92,25 +100,6 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
                   ]
                 },
                 {
-                  text: "NemoClaw",
-                  link: "/zh/use-cases/nemoclaw",
-                  collapsed: true,
-                  items: [
-                    {
-                      text: "集成 Google Workspace",
-                      link: "/zh/use-cases/nemoclaw-google-workspace",
-                    },
-                    {
-                      text: "使用 Olares CLI 管理 Olares",
-                      link: "/zh/use-cases/nemoclaw-olares-cli",
-                    },
-                    {
-                      text: "常见问题",
-                      link: "/zh/use-cases/nemoclaw-common-issues",
-                    },
-                  ]
-                },
-                {
                   text: "Hermes Agent",
                   link: "/zh/use-cases/hermes",
                   collapsed: true,
@@ -120,6 +109,10 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
                       link: "/zh/use-cases/hermes-ssh",
                     },
                   ],
+                },
+                {
+                  text: "MemPalace",
+                  link: "/zh/use-cases/mempalace",
                 },
                 {
                   text: "OpenCode",
@@ -191,6 +184,10 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
               collapsed: true,
               items: [
                 {
+                  text: "Hermes Workspace",
+                  link: "/zh/use-cases/hermes-workspace",
+                },
+                {
                   text: "Open WebUI",
                   collapsed: true,
                   link: "/zh/use-cases/openwebui",
@@ -226,6 +223,10 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
                   link: "/zh/use-cases/anythingllm",
                 },
                 {
+                  text: "Cognee",
+                  link: "/zh/use-cases/cognee",
+                },
+                {
                   text: "Local Deep Research",
                   link: "/zh/use-cases/local-deep-research",
                 },
@@ -252,77 +253,16 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
               ],
             },
             {
-              text: "创意媒体",
-              collapsed: true,
-              items: [
-                {
-                  text: "Blender",
-                  link: "/zh/use-cases/blender",
-                },
-                {
-                  text: "ComfyUI",
-                  link: "/zh/use-cases/comfyui",
-                  collapsed: true,
-                  items: [
-                    {
-                      text: "管理 ComfyUI",
-                      link: "/zh/use-cases/comfyui-launcher",
-                    },
-                    {
-                      text: "在 Krita 中使用 ComfyUI",
-                      link: "/zh/use-cases/comfyui-for-krita",
-                    },
-                    {
-                      text: "常见问题",
-                      link: "/zh/use-cases/comfyui-common-issues",
-                    },
-                  ]
-                },
-                {
-                  text: "Concat",
-                  link: "/zh/use-cases/concat",
-                },
-                {
-                  text: "Open Design",
-                  link: "/zh/use-cases/open-design",
-                },
-                {
-                  text: "ACE-Step 1.5",
-                  link: "/zh/use-cases/ace-step-1.5",
-                },
-                /*{
-                  text: "ACE-Step",
-                  link: "/zh/use-cases/ace-step",
-                },*/
-                /*{
-                  text: "Duix.Avatar",
-                  link: "/zh/use-cases/duix-avatar",
-                },*/
-                // {
-                //   text: "Stable Diffusion",
-                //   link: "/zh/use-cases/stable-diffusion",
-                // },
-                {
-                  text: "Whisper-WebUI",
-                  link: "/zh/use-cases/whisper-webui",
-                },
-                {
-                  text: "Speaches",
-                  link: "/zh/use-cases/speaches",
-                },
-                {
-                  text: "IndexTTS2",
-                  link: "/zh/use-cases/indextts2",
-                },
-              ],
-            },
-            {
               text: "模型服务",
               collapsed: true,
               items: [
                 {
                   text: "Bifrost",
                   link: "/zh/use-cases/bifrost",
+                },
+                {
+                  text: "Colibri",
+                  link: "/zh/use-cases/colibri",
                 },
                 {
                   text: "LiteLLM",
@@ -359,6 +299,94 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
           ],
         },
         {
+          text: "创意媒体",
+          collapsed: false,
+          items: [
+            {
+              text: "Blender",
+              link: "/zh/use-cases/blender",
+            },
+            {
+              text: "ComfyUI",
+              link: "/zh/use-cases/comfyui",
+              collapsed: true,
+              items: [
+                {
+                  text: "管理 ComfyUI",
+                  link: "/zh/use-cases/comfyui-launcher",
+                },
+                {
+                  text: "在 Krita 中使用 ComfyUI",
+                  link: "/zh/use-cases/comfyui-for-krita",
+                },
+                {
+                  text: "常见问题",
+                  link: "/zh/use-cases/comfyui-common-issues",
+                },
+              ]
+            },
+            {
+              text: "Concat",
+              link: "/zh/use-cases/concat",
+            },
+            {
+              text: "FastH3",
+              link: "/zh/use-cases/fasth3",
+            },
+            {
+              text: "MiniMax H3",
+              link: "/zh/use-cases/minimax-h3",
+            },
+            {
+              text: "Music Studio",
+              link: "/zh/use-cases/music-studio",
+            },
+            {
+              text: "Open Design",
+              link: "/zh/use-cases/open-design",
+            },
+            {
+              text: "Presenton",
+              link: "/zh/use-cases/presenton",
+            },
+            {
+              text: "Qwen Image 2.1",
+              link: "/zh/use-cases/qwen-image-2.1",
+            },
+            /*{
+              text: "Duix.Avatar",
+              link: "/zh/use-cases/duix-avatar",
+            },*/
+            // {
+            //   text: "Stable Diffusion",
+            //   link: "/zh/use-cases/stable-diffusion",
+            // },
+            {
+              text: "Whisper-WebUI",
+              link: "/zh/use-cases/whisper-webui",
+            },
+            {
+              text: "Speaches",
+              link: "/zh/use-cases/speaches",
+            },
+            {
+              text: "IndexTTS2",
+              link: "/zh/use-cases/indextts2",
+            },
+            {
+              text: "YuE2 Studio",
+              link: "/zh/use-cases/yue2-studio",
+              collapsed: true,
+              items: [
+                {
+                  text: "启用 MCP 令牌认证",
+                  link: "/zh/use-cases/yue2-studio-mcp-auth",
+                },
+              ],
+            },
+          ],
+        },
+        {
           text: "虚拟机",
           collapsed: false,
           items: [
@@ -376,11 +404,11 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
               collapsed: true,
               items:[
                 {
-                  text: "Enable Intel integrated GPU passthrough",
+                  text: "启用 Intel 集成显卡直通",
                   link: "/zh/use-cases/windows-intel-gpu-passthrough",
                 },
                 {
-                  text: "Known issues",
+                  text: "已知问题",
                   link: "/zh/use-cases/windows-issues",
                 },
               ]
@@ -401,8 +429,12 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
               collapsed: true,
               items: [
                 {
-                  text: "Import photos from NAS",
+                  text: "从 NAS 导入照片",
                   link: "/zh/use-cases/immich-import-from-nas",
+                },
+                {
+                  text: "将上传媒体存储到 NAS",
+                  link: "/zh/use-cases/immich-store-uploads-on-nas",
                 },
               ]
             },
@@ -419,12 +451,16 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
               link: "/zh/use-cases/navidrome",
             },
             {
+              text: "Plex",
+              link: "/zh/use-cases/plex",
+            },
+            {
               text: "TREK (NOMAD)",
               link: "/zh/use-cases/trek",
               collapsed: true,
               items: [
                 {
-                  text: "Advanced settings",
+                  text: "高级设置",
                   link: "/zh/use-cases/trek-advanced-settings",
                 }
               ]
@@ -499,6 +535,10 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
               link: "/zh/use-cases/karakeep",
             },
             {
+              text: "Linkwarden",
+              link: "/zh/use-cases/linkwarden",
+            },
+            {
               text: "n8n",
               link: "/zh/use-cases/n8n",
             },
@@ -529,6 +569,10 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
                 },
               ],
             },
+            {
+              text: "wger",
+              link: "/zh/use-cases/wger",
+            },
             // {
             //   text: "Stirling PDF",
             //   link: "/zh/use-cases/stirling-pdf",
@@ -542,6 +586,10 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
             {
               text: "JupyterHub",
               link: "/zh/use-cases/jupyterhub",
+            },
+            {
+              text: "Supabase",
+              link: "/zh/use-cases/supabase",
             },
           ],
         },
@@ -572,6 +620,10 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
             {
               text: "FlareSolverr",
               link: "/zh/use-cases/flaresolverr",
+            },
+            {
+              text: "RustDesk Server",
+              link: "/zh/use-cases/rustdesk",
             },
             {
               text: "SearXNG",

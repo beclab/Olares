@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"encoding/json"
 	"fmt"
 	"io/fs"
 	"os"
@@ -221,20 +222,37 @@ func (t *UnMountCOS) Execute(runtime connector.Runtime) error {
 	return nil
 }
 
-type StopJuiceFS struct {
+type UninstallJuiceFS struct {
 	common.KubeAction
 }
 
-func (t *StopJuiceFS) Execute(runtime connector.Runtime) error {
-	_, _ = runtime.GetRunner().SudoCmd("systemctl stop juicefs; systemctl disable juicefs", false, false)
+func (t *UninstallJuiceFS) Execute(runtime connector.Runtime) error {
+	runner := runtime.GetRunner()
+	installed, err := runner.FileExist(JuiceFsServiceFile)
+	if err != nil {
+		return errors.Wrap(err, "check JuiceFS service file")
+	}
+	if installed {
+		if _, err := runner.SudoCmd("systemctl stop juicefs && systemctl disable juicefs", false, false); err != nil {
+			return errors.Wrap(err, "stop and disable JuiceFS")
+		}
+	}
 
-	_, _ = runtime.GetRunner().SudoCmd(fmt.Sprintf("rm -rf /var/jfsCache %s", JuiceFsCacheDir), false, false)
+	if err := new(CleanupStaleJuiceFSMount).Execute(runtime); err != nil {
+		return err
+	}
 
-	_, _ = runtime.GetRunner().SudoCmd(fmt.Sprintf("umount %s", OlaresJuiceFSRootDir), false, false)
+	// Only remove the rootfs directory after its mount has been detached.
+	mounted, err := isMounted(OlaresJuiceFSRootDir, "")
+	if err != nil {
+		return errors.Wrap(err, "verify the JuiceFS mount point is detached")
+	}
+	if mounted {
+		return errors.Errorf("refusing to remove %s while it is still mounted", OlaresJuiceFSRootDir)
+	}
 
-	_, _ = runtime.GetRunner().SudoCmd(fmt.Sprintf("rm -rf %s", OlaresJuiceFSRootDir), false, false)
-
-	return nil
+	_, err = runner.SudoCmd(fmt.Sprintf("rm -rf -- /var/jfsCache %s %s", JuiceFsCacheDir, OlaresJuiceFSRootDir), false, false)
+	return errors.Wrap(err, "remove JuiceFS cache and mount point")
 }
 
 type StopMinio struct {
@@ -370,18 +388,8 @@ func (t *DeleteTerminusUserData) Execute(runtime connector.Runtime) error {
 		logger.Errorf("remove %s failed %v", OlaresUserDataDir, err)
 	}
 
-	userdataDirs := []string{JuiceFsCacheDir}
-
-	if util.IsExist(RedisServiceFile) {
-		userdataDirs = append(userdataDirs, OlaresJuiceFSRootDir)
-	}
-
-	for _, d := range userdataDirs {
-		if util.IsExist(d) {
-			if err := util.RemoveDir(d); err != nil {
-				logger.Errorf("remove %s failed %v", d, err)
-			}
-		}
+	if err := util.RemoveDir(JuiceFsCacheDir); err != nil {
+		logger.Errorf("remove %s failed %v", JuiceFsCacheDir, err)
 	}
 
 	return nil
@@ -428,6 +436,51 @@ func (t *DeleteTerminusData) Execute(runtime connector.Runtime) error {
 		runtime.GetRunner().SudoCmd(fmt.Sprintf("umount %s", StorageDataDir), false, true)
 		if err := util.RemoveDir(StorageDataDir); err != nil {
 			logger.Errorf("remove %s failed %v", StorageDataDir, err)
+		}
+	}
+
+	return nil
+}
+
+type UmountNetworkDrives struct {
+	common.KubeAction
+}
+
+func (t *UmountNetworkDrives) Execute(runtime connector.Runtime) error {
+	data, err := os.ReadFile(MountRecordsFile)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return errors.Wrapf(err, "read %s failed", MountRecordsFile)
+	}
+
+	var records []struct {
+		Type       string `json:"type"`
+		MountPoint string `json:"mountPoint"`
+	}
+	if len(strings.TrimSpace(string(data))) > 0 {
+		if err := json.Unmarshal(data, &records); err != nil {
+			logger.Errorf("parse %s failed: %v", MountRecordsFile, err)
+		}
+	}
+
+	// remove the records first, so olaresd will not remount them while uninstalling
+	if err := os.Remove(MountRecordsFile); err != nil && !os.IsNotExist(err) {
+		logger.Errorf("remove %s failed: %v", MountRecordsFile, err)
+	}
+
+	for _, r := range records {
+		if (r.Type != "smb" && r.Type != "nfs") || r.MountPoint == "" {
+			continue
+		}
+
+		logger.Infof("umount %s %s", r.Type, r.MountPoint)
+		if out, err := exec.Command("umount", r.MountPoint).CombinedOutput(); err != nil {
+			logger.Warnf("umount %s failed: %v, %s, retry with lazy umount", r.MountPoint, err, strings.TrimSpace(string(out)))
+			if out, err := exec.Command("umount", "-l", r.MountPoint).CombinedOutput(); err != nil {
+				logger.Errorf("lazy umount %s failed: %v, %s", r.MountPoint, err, strings.TrimSpace(string(out)))
+			}
 		}
 	}
 

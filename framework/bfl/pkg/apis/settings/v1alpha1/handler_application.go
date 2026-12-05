@@ -92,7 +92,7 @@ func (h *Handler) getAppPolicy(req *restful.Request, resp *restful.Response) {
 func (h *Handler) handleCertConfig(ctx context.Context, customDomain map[string]interface{}) error {
 	cert, key, thirdPartyDomain := customDomain[constants.AppEntranceCertConfigMapCertKey], customDomain[constants.AppEntranceCertConfigMapKeyKey], customDomain[constants.ApplicationThirdPartyDomain]
 	if cert == nil || key == nil || thirdPartyDomain == nil {
-		log.Infof("skip storing empty cert config, cert: %s, key: %s, thirdPartyDomain: %s", cert, key, thirdPartyDomain)
+		log.Infof("skip storing empty cert config, hasCert: %v, hasKey: %v, thirdPartyDomain: %v", cert != nil, key != nil, thirdPartyDomain)
 		return nil
 	}
 	var certData, keyData, zoneData string
@@ -109,7 +109,7 @@ func (h *Handler) handleCertConfig(ctx context.Context, customDomain map[string]
 		return nil
 	}
 	if len(certData) == 0 || len(keyData) == 0 || len(zoneData) == 0 {
-		log.Infof("skip storing empty cert config, cert: %s, key: %s, thirdPartyDomain: %s", cert, key, thirdPartyDomain)
+		log.Infof("skip storing empty cert config, hasCert: %v, hasKey: %v, thirdPartyDomain: %s", certData != "", keyData != "", zoneData)
 		return nil
 	}
 	configMapName := fmt.Sprintf(constants.AppEntranceCertConfigMapNameTpl, zoneData)
@@ -225,7 +225,7 @@ func (h *Handler) setupAppCustomDomain(req *restful.Request, resp *restful.Respo
 
 	var operate = h.getCustomDomainOperation(reqCustomDomain, existsAppCustomDomain)
 	log.Infof("setAppCustomDomain: app: %s-%s, reqDomain: %s, existsDomain: %s, operate: %d, req: %s",
-		appName, entranceName, reqCustomDomain, existsAppCustomDomain, operate, utils.ToJSON(customDomain))
+		appName, entranceName, reqCustomDomain, existsAppCustomDomain, operate, utils.RedactJSON(customDomain))
 
 	switch operate {
 	case constants.CustomDomainIgnore, constants.CustomDomainCheck:
@@ -289,7 +289,7 @@ func (h *Handler) setupAppCustomDomain(req *restful.Request, resp *restful.Respo
 		app_service.ApplicationSettingsDomainKey: customDomain,
 	}
 	ret, err := appServiceClient.SetupAppCustomDomain(appName, entranceName, token, settings)
-	log.Infof("setAppCustomDomain: app: %s-%s, ret: %s", appName, entranceName, utils.ToJSON(ret))
+	log.Infof("setAppCustomDomain: app: %s-%s, ret: %s", appName, entranceName, utils.RedactJSON(ret))
 	if err != nil {
 		response.HandleError(resp, err)
 		return
@@ -413,7 +413,7 @@ func (h *Handler) finishAppCustomDomainCnameTarget(req *restful.Request, resp *r
 		app_service.ApplicationSettingsDomainKey: entranceCustomDomainMap,
 	}
 	r, err := appServiceClient.SetupAppCustomDomain(appName, entranceName, token, settings)
-	log.Infof("finishAppCustomDomainCnameTarget: app: %s-%s, ret: %s", appName, entranceName, utils.ToJSON(r))
+	log.Infof("finishAppCustomDomainCnameTarget: app: %s-%s, ret: %s", appName, entranceName, utils.RedactJSON(r))
 	if err != nil {
 		response.HandleError(resp, err)
 		return

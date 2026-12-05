@@ -326,8 +326,34 @@ func (c *MarketClient) executeRequest(hc *http.Client, req *http.Request) (*APIR
 	return &apiResp, nil
 }
 
+// reformatMarketAuthErr turns an auth-class status into the error the user
+// sees. A 403 that Market itself wrote (its JSON envelope with success=false)
+// is a business refusal, such as "shared apps can only be operated by
+// administrators": its sentence is the answer, so it is passed on as an
+// APIError. Any other 401/403/459 comes from the edge proxy and gets the
+// generic identity hint.
 func reformatMarketAuthErr(status int, respBody []byte, olaresID string) error {
+	if status == http.StatusForbidden {
+		if msg, ok := marketRefusalMessage(respBody); ok {
+			return &APIError{StatusCode: status, Message: msg}
+		}
+	}
 	return credential.FormatHTTPAuthError(status, respBody, olaresID)
+}
+
+// marketRefusalMessage reports the message of a Market error envelope. The
+// envelope is recognised by an explicit "success": false, which the edge
+// proxy's own error pages never carry.
+func marketRefusalMessage(body []byte) (string, bool) {
+	var envelope struct {
+		Success *bool  `json:"success"`
+		Message string `json:"message"`
+	}
+	if err := json.Unmarshal(body, &envelope); err != nil || envelope.Success == nil || *envelope.Success {
+		return "", false
+	}
+	msg := strings.TrimSpace(envelope.Message)
+	return msg, msg != ""
 }
 
 func (c *MarketClient) GetMarketData(ctx context.Context) (*APIResponse, error) {
@@ -374,43 +400,46 @@ func (c *MarketClient) DeleteLocalApp(ctx context.Context, appName, appVersion, 
 	})
 }
 
-// InstallApp issues POST /apps/{name}/install. selectedGpuType pins the
+// InstallApp issues POST /apps/{name}/install. sel.Mode pins the
 // compute mode on Olares 1.12.6+ (InstallRequest.SelectedGpuType, omitempty):
 // callers pass "" on 1.12.5 so the wire stays byte-identical to before the
 // field existed, and the 1.12.6 path passes either the --compute-mode value or
-// the mode resolved from a computeModeSelect 422 retry.
-func (c *MarketClient) InstallApp(ctx context.Context, appName, version, source, selectedGpuType string, envs []AppEnvVar) (*APIResponse, error) {
+// the mode resolved from a computeModeSelect 422 retry. sel.Consumers picks a
+// mode per GPU consumer instead, for apps declaring workload accelerators.
+func (c *MarketClient) InstallApp(ctx context.Context, appName, version, source string, sel computeSelection, envs []AppEnvVar) (*APIResponse, error) {
 	if source == "" {
 		source = c.source
 	}
 	return c.doRequest(ctx, http.MethodPost, "/apps/"+appName+"/install", InstallRequest{
-		Source:          source,
-		AppName:         appName,
-		Version:         version,
-		Sync:            true,
-		Envs:            envs,
-		SelectedGpuType: selectedGpuType,
+		Source:           source,
+		AppName:          appName,
+		Version:          version,
+		Sync:             true,
+		Envs:             envs,
+		SelectedGpuType:  sel.Mode,
+		SelectedGpuTypes: sel.Consumers,
 	})
 }
 
-// CloneApp issues POST /apps/{name}/clone. selectedGpuType pins the compute
+// CloneApp issues POST /apps/{name}/clone. sel.Mode pins the compute
 // mode on Olares 1.12.6+ (CloneRequest.SelectedGpuType, omitempty), mirroring
 // InstallApp: callers pass "" on 1.12.5 so the wire stays byte-identical, and
 // the 1.12.6 path passes either the --compute-mode value or the mode resolved
 // from a computeModeSelect 422 retry.
-func (c *MarketClient) CloneApp(ctx context.Context, appName, source, title, selectedGpuType string, envs []AppEnvVar, entrances []AppEntrance, templateClone bool) (*APIResponse, error) {
+func (c *MarketClient) CloneApp(ctx context.Context, appName, source, title string, sel computeSelection, envs []AppEnvVar, entrances []AppEntrance, templateClone bool) (*APIResponse, error) {
 	if source == "" {
 		source = c.source
 	}
 	return c.doRequest(ctx, http.MethodPost, "/apps/"+appName+"/clone", CloneRequest{
-		Source:          source,
-		AppName:         appName,
-		Title:           title,
-		Sync:            true,
-		Envs:            envs,
-		Entrances:       entrances,
-		SelectedGpuType: selectedGpuType,
-		TemplateClone:   templateClone,
+		Source:           source,
+		AppName:          appName,
+		Title:            title,
+		Sync:             true,
+		Envs:             envs,
+		Entrances:        entrances,
+		SelectedGpuType:  sel.Mode,
+		SelectedGpuTypes: sel.Consumers,
+		TemplateClone:    templateClone,
 	})
 }
 

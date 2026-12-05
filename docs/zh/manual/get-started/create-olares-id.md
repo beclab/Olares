@@ -26,10 +26,6 @@ Olares ID 由本地名称和域名两部分组成。以 `alice123@olares.cn` 为
    如果手机系统语言为英文，请在高级创建选项中选择 `.cn` 域名。
    :::
 
-::: tip 高级创建
-如需使用自定义域名或为团队设置身份，请参阅[设置自定义域名 Olares ID](../best-practices/set-custom-domain.md)。
-:::
-
 ## 后续步骤
 
 请保持 LarePass 可用。激活和访问 Olares 时会用到它。

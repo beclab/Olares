@@ -28,14 +28,11 @@ By the end of this tutorial, you are able to:
 
 Before you begin, you need:
 
-<!--@include: ../reusables/ai-service-connections.md#router-prerequisite-->
 - The following model:
 
   | Used for | Model | How to get it |
   | :--- | :--- | :--- |
   | Translation | Qwen3.8-27B (llama.cpp) | Install from Market |
-
-<!--@include: ../reusables/ai-service-connections.md#use-different-model-->
 
 ## Install PDFMathTranslate
 
@@ -69,19 +66,14 @@ In the **File** area, select your input **Type**:
 
 PDFMathTranslate connects to Qwen3.8-27B through its OpenAI-compatible API.
 
-<!--@include: ../reusables/ai-service-connections.md#model-connection-overview-->
-
-For Qwen3.8-27B (llama.cpp):
-
-<!--@include: ../reusables/ai-service-connections.md#get-model-connection-details-->
-
-Use the **OpenAI-Compatible** API format. The model name is `default-chat`.
+1. Open Router from Launchpad. On **Default models**, set Qwen3.8-27B (llama.cpp) as the default chat model and wait until `default-chat` shows **Callable**.
+2. <!--@include: ../reusables/ai-service-connections.md#router-openai-base-url-->
 
 ### Configure the translation service
 
 1. In PDFMathTranslate, select **OpenAI** from the **Service** list.
 2. In the **OPENAI_BASE_URL** field, enter the Base URL copied from Router.
-3. In the **OPENAI_API_KEY** field, enter any non-empty value, such as `none`. The local model endpoint does not require an API key.
+3. In the **OPENAI_API_KEY** field, enter `olares`.
 4. In the **OPENAI_MODEL** field, enter `default-chat`.
 
 ### Select languages and scope

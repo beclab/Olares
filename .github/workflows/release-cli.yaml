@@ -84,7 +84,7 @@ jobs:
             fi
           elif [ -z "$bin_ver" ]; then
             # Non-publish callers (daily/check/release) build from their own
-            # version forms (1.12.8-<date>, 1.12.8-<random>, a release tag);
+            # version forms (1.12.10-<date>, 1.12.10-<random>, a release tag);
             # keep the previous behavior and reuse the npm version as-is.
             if echo "$npm_ver" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+-cli\.[0-9]+$'; then
               bin_ver=$(echo "$npm_ver" | sed -E 's/^([0-9]+\.[0-9]+\.[0-9]+)-cli\.[0-9]+$/\1/')
@@ -171,6 +171,8 @@ jobs:
       # in the log above, and the tag GoReleaser reads was created by this job
       # at this commit — so the two checks being skipped are ones this job has
       # already made for itself.
+      # Prefer GIT_CONFIG_* over `git config --global` so the PAT is never
+      # written to ~/.gitconfig on the runner.
       - name: Run GoReleaser
         uses: goreleaser/goreleaser-action@v3.1.0
         with:
@@ -183,6 +185,14 @@ jobs:
           OLARES_RELEASE_ID: ${{ inputs.release-id }}
           BINARY_VERSION: ${{ needs.resolve-versions.outputs.binary_version }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GOPRIVATE: github.com/beclab/oac,github.com/Above-Os/backups-sdk
+          GONOSUMDB: github.com/beclab/oac,github.com/Above-Os/backups-sdk
+          GONOPROXY: github.com/beclab/oac,github.com/Above-Os/backups-sdk
+          GIT_CONFIG_COUNT: "2"
+          GIT_CONFIG_KEY_0: "url.https://x-access-token:${{ secrets.GO_PRIVATE_TOKEN }}@github.com/beclab/.insteadof"
+          GIT_CONFIG_VALUE_0: "https://github.com/beclab/"
+          GIT_CONFIG_KEY_1: "url.https://x-access-token:${{ secrets.GO_ABOVEOS_TOKEN }}@github.com/Above-Os/.insteadof"
+          GIT_CONFIG_VALUE_1: "https://github.com/Above-Os/"
 
       - name: Assert binary version was injected
         working-directory: cli
@@ -265,7 +275,7 @@ jobs:
       #
       # It runs on every path, because every path stamps. Only the X.Y.Z
       # prefixes are compared: the two lines number differently past that
-      # (1.12.8 and 1.12.8-cli.4 are the same release).
+      # (1.12.10 and 1.12.10-cli.4 are the same release).
       - name: Assert the embedded skills name the release being built
         working-directory: cli
         env:

@@ -51,7 +51,7 @@ The change applies immediately.
 
 ## Set up your account
 
-- On mobile devices, you can [create an Olares ID](../get-started/create-olares-id.md) directly in LarePass. To use a custom domain, see [Create an Olares ID with a custom domain](create-org-account.md).
+- On mobile devices, you can [create an Olares ID](../get-started/create-olares-id.md) directly in LarePass.
 - On the desktop client, [import an existing account](manage-accounts.md#import-an-account).
 - In the Chrome browser extension, [import an existing account](manage-accounts.md#chrome-extension).
 

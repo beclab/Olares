@@ -11,7 +11,6 @@ import (
 	"github.com/beclab/api/pkg/generated/informers/externalversions"
 	lister_v1alpha1 "github.com/beclab/api/pkg/generated/listers/app.bytetrade.io/v1alpha1"
 
-	// upgrade removed from direct usage in handlers
 	"github.com/beclab/Olares/framework/app-service/pkg/users/userspace/v1"
 	"github.com/beclab/Olares/framework/app-service/pkg/utils"
 	"github.com/beclab/Olares/framework/app-service/pkg/webhook"
@@ -88,75 +87,6 @@ func (b *handlerBuilder) Build() (*Handler, error) {
 		return nil, b.err
 	}
 	wh, err := webhook.New(b.kubeConfig)
-	if err != nil {
-		return nil, err
-	}
-
-	err = wh.CreateOrUpdateSandboxMutatingWebhook()
-	if err != nil {
-		return nil, err
-	}
-	err = wh.CreateOrUpdateAppNamespaceValidatingWebhook()
-	if err != nil {
-		return nil, err
-	}
-	err = wh.CreateOrUpdateTLSReplicaMountValidatingWebhook()
-	if err != nil {
-		return nil, err
-	}
-	err = wh.CreateOrUpdateGpuLimitMutatingWebhook()
-	if err != nil {
-		return nil, err
-	}
-	err = wh.CreateOrUpdateProviderRegistryValidatingWebhook()
-	if err != nil {
-		return nil, err
-	}
-	err = wh.DeleteKubeletEvictionValidatingWebhook()
-	if err != nil {
-		return nil, err
-	}
-	err = wh.CreateOrUpdateCronWorkflowMutatingWebhook()
-	if err != nil {
-		return nil, err
-	}
-	err = wh.CreateOrUpdateRunAsUserMutatingWebhook()
-	if err != nil {
-		return nil, err
-	}
-	err = wh.CreateOrUpdateCliCredentialMutatingWebhook()
-	if err != nil {
-		return nil, err
-	}
-	err = wh.CreateOrUpdateAppLabelMutatingWebhook()
-	if err != nil {
-		return nil, err
-	}
-	err = wh.CreateOrUpdateUserValidatingWebhook()
-	if err != nil {
-		return nil, err
-	}
-	err = wh.DeleteAppManagerMutatingWebhook()
-	if err != nil {
-		return nil, err
-	}
-	err = wh.CreateOrUpdateApplicationManagerValidatingWebhook()
-	if err != nil {
-		return nil, err
-	}
-	err = wh.CreateOrUpdateArgoResourceValidatingWebhook()
-	if err != nil {
-		return nil, err
-	}
-	err = wh.CreateOrUpdateMacvlanInitMutatingWebhook()
-	if err != nil {
-		return nil, err
-	}
-	err = wh.CreateOrUpdateMacvlanAnnotationValidatingWebhook()
-	if err != nil {
-		return nil, err
-	}
-	err = wh.CreateOrUpdatePodArchNodeSelectorMutatingWebhook()
 	if err != nil {
 		return nil, err
 	}

@@ -1,0 +1,38 @@
+# Build the manager binary
+FROM golang:1.26.0 as builder
+
+WORKDIR /workspace
+# Copy the Go Modules manifests
+COPY go.mod github.com/beclab/Olares/framework/app-service/go.mod
+COPY go.sum github.com/beclab/Olares/framework/app-service/go.sum
+
+ENV GOPRIVATE=github.com/beclab/oac \
+    GONOSUMDB=github.com/beclab/oac \
+    GONOPROXY=github.com/beclab/oac
+
+# Prefer GIT_CONFIG_* over `git config --global` so the PAT never lands in
+# /root/.gitconfig (and thus never in builder image layers / cache).
+RUN --mount=type=secret,id=github_token \
+    TOKEN="$(cat /run/secrets/github_token)" && \
+    cd github.com/beclab/Olares/framework/app-service && \
+    GIT_CONFIG_COUNT=1 \
+    GIT_CONFIG_KEY_0="url.https://x-access-token:${TOKEN}@github.com/.insteadof" \
+    GIT_CONFIG_VALUE_0="https://github.com/" \
+    go mod download
+
+# Copy the go source
+COPY cmd/ github.com/beclab/Olares/framework/app-service/cmd/
+COPY pkg/ github.com/beclab/Olares/framework/app-service/pkg/
+
+# Build
+RUN cd github.com/beclab/Olares/framework/app-service && \
+    CGO_ENABLED=0 go build -ldflags="-s -w" -a -o app-admission ./cmd/app-admission
+
+# Use distroless as minimal base image to package the manager binary
+# Refer to https://github.com/GoogleContainerTools/distroless for more details
+FROM beclab/distroless-static:debug
+WORKDIR /
+COPY --from=builder /workspace/github.com/beclab/Olares/framework/app-service/app-admission .
+
+ENTRYPOINT ["/app-admission"]
+USER 65532:65532

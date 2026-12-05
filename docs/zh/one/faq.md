@@ -1,6 +1,6 @@
 ---
 outline: [2,3]
-description: 关于 Olares One 的常见问题解答
+description: 查看 Olares One 常见问题解答，了解硬件规格、SSD 选型要求、本地 AI、游戏和操作系统支持。
 head:
   - - meta
     - name: keywords
@@ -15,8 +15,8 @@ head:
 
 查找关于 Olares One 和系统功能的常见问题解答。
 
-:::tip Olares One 用户支持
-如果你需要产品功能、硬件保修或特定使用场景方面的帮助，请通过 WhatsApp 或电子邮件 hi@olares.com 直接联系技术支持。我们将在两个工作日内回复。
+:::tip Olares One 咨询与支持
+如果以下常见问题未能解答你的疑问，售前咨询请发送邮件至 hi@olares.com。售后支持请[提交工单](../manual/help/request-technical-support.md#提交工单)。
 :::
 
 ## 产品与规格
@@ -37,6 +37,29 @@ Olares One 是一款专为本地 AI 设计的个人云设备。它将工作站�
 * **存储**：2TB NVMe SSD
 
 详细信息请参阅 [Olares One 规格](spec)。
+
+### Olares One 的 RTX 5090 Mobile 与桌面版 RTX 5090 有什么区别？
+
+RTX 5090 Mobile 配备 24 GB GDDR7 显存，采用 NVIDIA Blackwell 架构并支持 CUDA，同时兼顾较低功耗和紧凑机身。这些特点很适合在家中全天运行本地 AI：
+
+- **功耗更低，散热需求更小**：Olares One 在性能模式下的 GPU 功耗最高为 175 W，桌面版 RTX 5090 的额定整卡功耗则为 575 W。较低的功耗让紧凑机身更容易散热，适合长期保持开机。
+- **24 GB 独立显存**：显存容量与[桌面版 RTX 4090](https://www.nvidia.com/en-us/geforce/graphics-cards/40-series/rtx-4090/) 相同。相比 8 GB 或 16 GB 显存，它能为更大的量化模型和更长的对话上下文提供空间。
+- **已有丰富的本地 AI 生态可供参考**：社区已有面向 24 GB 显卡的量化模型和部署指南，可以帮助你选择模型和显存配置。
+
+两款 RTX 5090 的具体规格如下：
+
+| 规格 | Olares One 的 RTX 5090 Mobile | 桌面版 RTX 5090 公版规格 |
+| --- | --- | --- |
+| CUDA 核心数 | 10,496 | 21,760 |
+| 显存 | 24 GB GDDR7 | 32 GB GDDR7 |
+| 显存位宽 | 256 位 | 512 位 |
+| GPU 功耗 | 性能模式下最高 175 W | 整卡功耗 575 W |
+
+桌面版 RTX 5090 能容纳更大的模型，并提供更多并行计算资源。移动版则在本地 AI 能力、功耗和体积之间取得平衡，适合家中常开的设备。
+
+显卡规格来自 NVIDIA 的[移动版 GPU 对比](https://www.nvidia.com/en-us/geforce/laptops/compare/)和[桌面版 RTX 5090 规格](https://www.nvidia.com/en-us/geforce/graphics-cards/50-series/rtx-5090/)。Olares One 的功耗模式请参阅[功耗是多少](#功耗是多少)。
+
+大语言模型性能、图像和视频生成耗时及测试配置，请参阅 [Olares One AI 性能测试](https://www.olares.com/benchmarks/hardware/olares-one)。
 
 ### 设备噪音有多大？
 
@@ -60,21 +83,39 @@ Olares One 即使在负载下也能安静运行。在实验室测试中，设备
 
 ### Olares One 与 DGX Spark、AI Max+ 395 和其他 AI PC 有何不同？
 
-Olares One 作为个人云解决方案运行，而非传统的个人电脑。
+Olares One 将 x86 处理器、支持 CUDA 的 NVIDIA GPU 与 Olares OS 结合，用于托管本地 AI 模型、Agent 和应用。Market 负责安装和更新应用，Router 将应用连接到模型，LarePass 则让你从手机或电脑访问这些服务。
 
-个人云作为稳定的外部服务运行，可随时从任何设备访问。PC 是作为客户端软件设计的，通过显示器和键盘直接交互。
+如果想比较 Olares One、Mac Studio、DGX Spark 和 AI Max+ 395 设备的大语言模型性能及图像、视频生成耗时，请查看[本地 AI 性能测试](https://www.olares.com/benchmarks/)。各项结果都附有测试使用的模型和软件配置。
 
-Olares One 在 x86 架构上利用 NVIDIA CUDA 技术栈。这确保了对标准开源 AI 应用的广泛兼容性，避免了基于 ARM 的 AI PC 或没有 CUDA 支持的设备中常见的适配挑战。
+### 购买 Olares One 和自己组装 AI 电脑有什么区别？
 
-Olares OS 通过一键部署和工作流集成简化了本地 AI，这与标准 PC 典型的手动软件管理不同。
+自己装机可以按预算、GPU 需求和升级计划选择组件，也需要自己完成硬件组装、操作系统安装和 AI 软件配置。
+
+Olares One 提供适合持续运行的紧凑整机。你可以[通过手机完成首次设置](first-boot.md)，从 Market 安装模型和应用，再通过 LarePass 远程访问。
+
+Olares OS 免费开源，也可以[安装在自己组装或已有的兼容硬件上](../manual/get-started/install-olares.md)。比较成本时，可以一起考虑显存容量、功耗、散热，以及自己愿意投入多少设置和维护时间。
 
 ### 是否可以升级或扩展硬件？
 
 可以。你可以通过多个内部插槽和扩展端口修改硬件：
-* **存储**：主板包含两个 PCIe SSD 插槽，一个 PCIe 4.0 和一个 PCIe 5.0。预装的 2TB SSD 占用 PCIe 5.0 插槽。空闲的 PCIe 4.0 插槽可用于通过 LVM 扩展系统存储，或用于双启动配置。
+* **存储**：主板包含两个 M.2 2280 SSD 插槽，一个 PCIe 5.0 x4 和一个 PCIe 4.0 x4。预装的 2TB SSD 占用 PCIe 5.0 插槽。空闲的 PCIe 4.0 插槽可用于通过 LVM 扩展系统存储，或用于双启动配置。操作步骤请参阅[使用内置 SSD 扩展存储](expand-storage-internal-ssd.md)。
 * **内存**：RAM 容量可升级至最大 128GB。
 * **外接显卡**：可以连接兼容的雷电外置显卡设备。详情请参阅[可以给 Olares One 连接 eGPU 吗？](#可以给-olares-one-连接-egpu-吗)
 * **外接显示器**：Thunderbolt 5 端口支持通过扩展坞同时连接最多两台外接显示器，最高支持 8K 分辨率。视频输出由内置 RTX 5090 Mobile 处理。
+
+### Olares One 可以安装什么 SSD？
+
+选购内置 SSD 时，需要满足以下要求：
+
+- **尺寸与接口**：M.2 2280（宽 22 mm、长 80 mm），采用 Key M 接口，使用 NVMe 协议。
+- **芯片布局与厚度**：选择芯片仅分布在一面的单面 SSD，总厚度不超过 2.38 mm。双面 SSD 的背面芯片会碰到盘位下方的元器件，无法安装。
+- **散热片**：选择不带预装散热片的版本。带散热片的版本超出盘位高度限制，无法安装。
+
+同一系列 SSD 的不同容量或版本，芯片布局和厚度也可能不同。选购时，请按具体型号核对上述要求。
+
+目前仅原装出厂 SSD 经过 Olares One 整机验证，其他型号的散热表现和兼容性尚未验证。
+
+插槽配置请参阅[是否可以升级或扩展硬件](#是否可以升级或扩展硬件)。安装后如需将 SSD 加入 Olares OS 系统存储，请参阅[使用内置 SSD 扩展存储](expand-storage-internal-ssd.md)。
 
 ### 可以给 Olares One 连接 eGPU 吗？
 
@@ -103,15 +144,24 @@ Olares OS 通过一键部署和工作流集成简化了本地 AI，这与标准 
 Olares One 对常见带外管理功能的支持情况如下：
 
 - **自动开机**：支持。接通电源或停电后恢复供电时，Olares One 可以自动开机。
-  - 使用 Olares OS 时，需要 Olares OS 1.12.6 或更高版本以及 EC 固件 1.03 或更高版本。操作方法请参阅[管理硬件设置](hardware-settings.md#设置自动开机)。
+  - 使用 Olares OS 时，需要 Olares OS 1.12.6 或更高版本以及 EC 固件 1.03 或更高版本。操作方法请参阅[查看设备状态与硬件设置](hardware-settings.md#设置自动开机)。
   - 使用 Ubuntu 时，需要通过命令行完成配置。操作方法请参阅 [Ubuntu Server](install-ubuntu-server.md#配置自动开机) 或 [Ubuntu Desktop](install-ubuntu-desktop.md#配置自动开机) 安装指南中的**配置自动开机**章节。
 - **网络唤醒（WOL）**：运行 Olares OS、Ubuntu 或 Windows 的 Olares One 支持此功能，需要 EC 固件不低于 1.01，并使用有线网络连接。同一局域网内的配置和唤醒方法，请参阅[为 Olares One 设置网络唤醒](wake-on-lan.md)。其中 Windows 步骤适用于从睡眠状态唤醒。
 - **远程 KVM**：不支持。
 - **IPMI**：不支持。
 
-### 使用 Olares One 是否有额外费用？
+### 使用 Olares One 是否需要订阅或支付其他持续费用？
 
-没有。Olares OS 和系统更新完全免费。
+Olares One 只需一次性购买硬件，无需订阅。Olares OS、系统更新、Olares Market 中的应用和本地 AI 推理均可免费使用。
+
+日常运行成本是电费和网络费。如果你选择接入 OpenAI、Anthropic 等云端模型 API，调用费用由该提供方收取。
+
+Olares Space 提供可选的付费计划，包含两类服务：
+
+- **云备份**：提供集成的云端备份存储。你也可以将数据备份到自己的外置硬盘或兼容 S3 的存储。
+- **远程访问（FRP）**：通过 Olares 托管的中转服务器，提供更高的流量额度和连接速度。你也可以通过 [LarePass VPN](access-olares-via-vpn.md) 或自建 FRP 服务器远程访问 Olares。
+
+购买 Olares One 均附赠 2 年 Olares Space Basic 会员。到期后，账号会恢复为 Free 计划，无需续订也可以继续使用 Olares One 和本地 AI。会员权益及激活步骤请参阅[兑换 Olares Space 会员](redeem-membership.md)。
 
 ### 我可以在没有互联网连接的情况下使用该设备吗？
 
@@ -131,42 +181,94 @@ Olares OS 还包含内置的自动备份机制，用于定期将加密备份到�
 
 ## AI 与游戏
 
-### Olares One 是否支持 Kimi K2 模型？
+### 可以用本地 AI 替代付费 AI 订阅吗？
 
-Kimi K2 约有 1 万亿参数，需要大约 1024 GB 显存，因此无法在 Olares Market 中使用。
+可以。你可以用本地模型完成对话、写作、编程、研究和媒体创作，按订阅的实际用途选择方案：
 
-我们预计，随着 AI 模型尺寸持续缩小，未来可能会在 Olares One 上运行 Kimi-K2 级别的模型。
+| 用途 | 本地模型或工作流 | 应用示例 |
+| --- | --- | --- |
+| 对话和写作 | 由 Qwen 等本地大语言模型回答问题、起草文字 | 使用 [LobeHub](../use-cases/lobechat.md) 或 [Open WebUI](../use-cases/openwebui.md) 作为聊天界面 |
+| 文档问答 | 从知识库检索文档，再由本地大语言模型回答 | [LobeHub](../use-cases/lobechat.md) |
+| 带引用的研究报告 | 通过 SearXNG 检索资料，再由本地大语言模型分析 | [Local Deep Research](../use-cases/local-deep-research.md) |
+| 编写和测试代码 | 本地模型配合 Agent 修改文件、运行测试 | [OpenCode](../use-cases/opencode.md)、[Claude Code](../use-cases/claude-code.md) 或 [Codex CLI](../use-cases/codex-cli.md) |
+| 图片和视频创作 | 工作流调用本地模型，生成或编辑图片和视频 | [FlowStudio](../use-cases/flowstudio.md) 或 [ComfyUI](../use-cases/comfyui.md) |
+| 音乐创作 | 本地音乐模型根据歌词和风格提示生成歌曲 | [YuE2 Studio](../use-cases/yue2-studio.md) 或 [Music Studio](../use-cases/music-studio.md) |
+
+更多应用和模型请浏览 [Olares Market](https://market.olares.com)。
+
+### 可以在 Olares One 上托管全天运行的 AI Agent 吗？
+
+可以。Agent 托管在 Olares One 上后，可以全天运行，无需保持笔记本或手机在线。从 Market 安装 Agent 并连接本地模型后便可使用，例如：
+
+- **[Lares](../use-cases/lares.md)**：Olares 原生 Agent，可以管理文件、应用和设备设置，也可以连接工具完成研究和创作任务。
+- **[OpenClaw](../use-cases/openclaw.md)**：可以通过聊天应用交互的个人 Agent，结合工具和技能处理文档、浏览网页。
+- **[Hermes Agent](../use-cases/hermes.md)**：支持跨会话记忆和可复用技能，可以管理文件、应用和处理编程任务。
+
+### 可以运行哪些本地大语言模型？
+
+Olares Market 提供可直接安装的大语言模型应用，其中的模型与推理引擎组合已在 Olares 上验证。应用已配置好引擎，并会在安装设置时下载所需模型文件。
+
+你可以按对话、编程、图片理解或工具调用等用途选择模型，并检查其内存需求。当前可用模型及能力请查看 [Olares Market](https://market.olares.com)，使用方法请参阅[运行本地大语言模型](../use-cases/llm-base-apps.md)。
+
+### 可以安装新模型或 Market 中没有的模型吗？
+
+可以。Market 上架新模型应用后，你可以直接安装。如果想运行 Hugging Face 或 Ollama 模型库中的模型，可以通过 Engine Base 应用创建实例。Olares 提供 llama.cpp、Ollama、vLLM 和 SGLang 四种 Engine Base 应用。
+
+选择支持该模型架构和文件格式的引擎，再按设备资源设置内存和上下文上限。[本地模型指南](../use-cases/llm-base-apps.md)介绍了引擎选择和配置方法。
+
+对于已在 Olares One 上测试的模型，[性能测试页面](https://www.olares.com/benchmarks/hardware/olares-one)列出了量化方式、推理引擎和测试配置，方便你在选择方案前比较实测表现。
+
+### 显存和系统内存会怎样影响模型选择？
+
+Olares One 配备 24 GB 显存（VRAM）和 96 GB 系统内存（RAM），两者独立。显存存放 GPU 推理所需的模型权重和上下文缓存。系统内存用于运行操作系统和应用。使用支持 CPU 与 GPU 协同推理的引擎时，也可以把较大模型的一部分放入系统内存，由 CPU 处理。
+
+量化通过降低模型权重的存储精度来减少内存占用。除了模型权重，还需要为上下文缓存预留空间，更长的对话和更多并发请求都会增加这部分开销。模型和内存设置请参阅[运行本地大语言模型](../use-cases/llm-base-apps.md)。
+
+### 可以让编程 Agent 使用本地模型吗？
+
+可以。从 Market 安装 [OpenCode](../use-cases/opencode.md)、[Claude Code](../use-cases/claude-code.md) 或 [Codex CLI](../use-cases/codex-cli.md)，通过 Router 连接本地模型。模型生成回复和工具调用，Agent 在自己的开发环境中修改文件、运行命令和测试。
+
+你也可以在自己的电脑上运行 OpenCode CLI，连接 Olares 上的模型。此时，文件和代码执行都留在自己的电脑上，模型推理由 Olares One 完成。请参阅 [使用 Olares Router 作为你的 AI 网关](../use-cases/olares-router.md)。
+
+### Olares One 支持哪些语言？
+
+语言支持取决于你使用的功能：
+
+- **Olares 和 LarePass 界面**：支持英语、简体中文、德语、西班牙语、意大利语、法语和日语。请参阅 [Olares 语言设置](../manual/olares/settings/language-appearance.md)和 [LarePass 语言设置](../manual/larepass/index.md#更改语言)。
+- **第三方应用**：由各应用提供自己的语言选项。
+- **AI 模型**：对话、语音识别和语音生成模型各有自己的语言支持范围，可以按目标语言选择模型。
+
+### 本地 AI 模型可以理解图片吗？
+
+可以。支持视觉的模型能够分析上传的图片，并回答有关图片内容的问题。请在 Market 中选择支持图片输入的模型。
+
+将模型连接到支持图片附件的聊天应用，再上传图片并提问。模型设置请参阅[运行本地大语言模型](../use-cases/llm-base-apps.md)。
 
 ### 本地 AI 模型能否访问互联网进行研究？
 
-可以。Olares 支持多个支持互联网访问的应用：
-* **Vane**（前身为 Perplexica）：Perplexity 的开源替代品。它使用 SearxNG 检索最新信息，并使用本地 LLM 进行分析。
-* **DeerFlow**：OpenResearch 的开源替代品。它使用 RAGFlow 配置本地知识库，集成 Tavily 进行网络搜索，并使用本地 LLM 进行分析。
+可以。Agent 可以调用搜索和网页读取工具，再用本地模型分析结果。Olares Market 提供这两类工具：
+
+- **[SearXNG](../use-cases/searxng.md)**：搜索网页，返回链接和摘要。
+- **[Firecrawl](../use-cases/firecrawl.md)**：读取网页，将内容转成模型可以处理的文本。
+
+将这些工具连接到 Agent 后，就可以组成研究工作流。使用 Lares 和 Router 的设置方法请参阅[使用 Lares 研究网络资料](../use-cases/lares-web-research.md)。
 
 ### 我可以将 NAS 用于存储，将 Olares 用于 AI 处理吗？
 
 是的，我们强烈推荐这种工作流。你可以将 NAS 作为 SMB 共享挂载到 Olares One 上。然后 Olares 可以通过 Immich 等应用对 NAS 上存储的照片和视频进行索引、排序和处理。
 
-### 我可以在 iPhone 或 Mac 上使用 Olares AI 功能吗？
+### 可以在手机上使用本地 AI 吗？
 
-可以。Olares 支持安全远程访问。你可以使用 iPhone 或 Mac 从任何地方查询在 Olares One 上运行的 AI 模型。
+可以。对于支持移动端的 AI 应用，你可以通过手机浏览器或 [LarePass 的 Apps 标签页](../manual/larepass/manage-apps-with-larepass.md)打开并使用。模型推理在 Olares One 上完成，你在手机上与应用交互。
 
-### 120B 模型在 Olares One 上的表现如何？
-
-我们测试了 `gpt-oss:120b` 模型。由于模型大小超过了专用 GPU 显存，系统会将部分模型加载到 96GB 的系统内存中进行 CPU 处理。
-
-在我们的测试中，`gpt-oss:120b` 达到约 36.16 tokens/s。
-
-为了获得更好的效率，我们推荐 `qwen3-30b-a3b`。它在保持显著更小体积的同时提供了更优的结果，最高速度可达 157 tokens/s，或在 8 个并发请求下约 81 tokens/s。
-
-详细的测试方法请参阅[本地 AI 硬件性能基准测试](https://blog.olares.com/local-ai-hardware-performance-benchmarking/)。
+外出访问时，保持 Olares One 开机并连接互联网，然后在手机上开启 [LarePass VPN](access-olares-via-vpn.md)。
 
 ### 我可以使用 LM Studio 管理 Olares 上的模型吗？
 
 LM Studio 是一个客户端桌面应用，而非服务器端服务，因此无法直接安装在 Olares One 上。
 
 但是，你有两个替代方案：
-* 使用原生应用，如 OpenWebUI 或 LobeHub（前身为 LobeChat），它们提供类似的功能。
+* 使用 [LobeHub](../use-cases/lobechat.md) 与 Olares 托管的模型对话。
 * 在你的电脑上运行 LM Studio 的本地实例，并将其配置为通过 API 访问托管在 Olares One 上的 AI 模型。
 
 ### 如果同时加载多个模型，性能会下降吗？
@@ -203,6 +305,8 @@ Olares One 支持通过 Moonlight 作为 Steam 服务器进行串流游戏，或
 
 或者，你可以安装第二个内部驱动器用于双启动设置，或将 Olares OS 替换为原生 Windows 安装。
 
+操作步骤请参阅[运行 Windows 虚拟机](../use-cases/windows.md)、[使用第二块硬盘配置双系统](dual-boot-dual-drive.md)或[在 Olares One 上安装 Windows](install-windows-primary-drive.md)。
+
 ### Windows 虚拟机可以使用 GPU 吗？
 
 目前不支持 GPU 直通。NVIDIA RTX 5090 Mobile 作为 Olares OS 的主 GPU，为本地 AI 应用提供支持。将其分配给虚拟机会使其脱离主机操作系统，并禁用这些功能。
@@ -232,6 +336,8 @@ Windows 虚拟机使用集成的 Intel 显卡，可有效处理轻量级任务�
 可以。Olares OS 基于 Kubernetes 构建，允许多台 Olares 设备组成集群。系统会自动在集群内调度应用，并在多个设备间加载模型。
 
 目前组建集群需要命令行操作。我们计划在未来的更新中引入完全基于 UI 的体验来管理此过程。
+
+准备条件和操作步骤请参阅[连接两台 Olares One 设备](connect-two-olares-one.md)。
 
 ### 集群化能让单个游戏或 AI 任务运行得更快吗？
 
@@ -287,6 +393,20 @@ Olares 目前处于第 3 阶段，即集群化多台运行相同操作系统和�
 
 我们理解 10Gbps 更适合集群以最大化节点间的数据传输。但是，包含 2.5Gbps 以太网端口是硬件平台供应商施加的严格限制。
 
+## 购买与售后
+
+### 在哪里查看价格、运费和税费？
+
+当前价格、配置和优惠活动请查看 [Olares One 商店页面](https://shop.olares.com/products/olares-one)。选择收货地区后，在结账时查看运费和税费。是否包含关税和税费取决于目的地，详情请参阅[配送政策](https://shop.olares.com/policies/shipping-policy)。
+
+如果需要购买多台设备，或结账时找不到收货地区，可以联系 hi@olares.com。
+
+### 在哪里查看质保和退货信息？
+
+[质保政策](https://shop.olares.com/pages/warranty-policy)说明保修范围、维修、换货和运输安排。[退货与退款政策](https://shop.olares.com/policies/refund-policy)说明退货条件和地区条款。
+
+遇到硬件问题时，请联系 hi@olares.com，提供订单号、设备序列号和问题描述。支持团队会协助排查，如需返修，会提供寄回说明。
+
 ## 高级使用与配置
 
 ### Olares 是否支持多个用户拥有各自独立的账户？
@@ -311,14 +431,6 @@ Olares 支持 Mail-in-a-Box、Mailserver 和 Mailcow 等开源解决方案。但
 ### 我需要静态 IP 才能将 Olares One 作为服务器托管吗？
 
 不需要。Olares 提供两种外部访问选项：反向代理和 VPN。这些解决方案允许你在没有静态 IP 的情况下从任何地方安全访问你的设备。
-
-### 我可以使用自己的域名访问 Olares One 吗？
-
-可以。你可以使用自己的域名托管 Olares One。
-
-目前，你必须将子域的 NS 记录指向 Olares 的名称服务器以设置反向代理。
-
-我们计划为希望管理自己的反向代理或不需要公共互联网访问的用户引入更新。
 
 ### 有没有办法在没有互联网的情况下访问设备？
 

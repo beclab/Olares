@@ -6,8 +6,8 @@ head:
     - name: keywords
       content: Olares, ComfyUI, Krita, AI art, digital painting, Krita AI Diffusion, image generation
 app_version: "1.0.21"
-doc_version: "1.1"
-doc_updated: "2026-07-28"
+doc_version: "1.2"
+doc_updated: "2026-11-18"
 ---
 
 :::warning
@@ -41,8 +41,6 @@ ComfyUI 提供强大的 AI 图像生成能力，但要让它真正有用，你�
 :::
 
 ## 获取 ComfyUI 连接信息
-
-<!--@include: ../reusables/ai-service-connections.md#app-endpoint-overview-->
 
 对于 ComfyUI：
 
@@ -274,9 +272,9 @@ Krita AI Diffusion 插件需要以下自定义节点：
 
 5. 选择一个首选结果，然后点击 **Apply** 将其添加到图层中。
 
-## Inpaint
+## 局部重绘 {#inpaint}
 
-要完善生成图像的特定区域，请使用 inpainting。这允许你在保持其余部分完整的同时修改图像的某些部分。
+要完善生成图像的特定区域，请使用局部重绘。这允许你在保持其余部分完整的同时修改图像的某些部分。
 
 1. 选择自由手选择工具并在要修改的区域周围绘制。
    ![使用自由手选择工具](/images/manual/use-cases/krita-use-selection-tool.png#bordered)
