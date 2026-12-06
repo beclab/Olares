@@ -312,7 +312,11 @@ func (c *MarketClient) executeRequest(hc *http.Client, req *http.Request) (*APIR
 		return nil, fmt.Errorf("failed to parse response: %w", err)
 	}
 
-	if resp.StatusCode != http.StatusOK || !apiResp.Success {
+	// A synchronous install/clone/upgrade answers 202 with success=true and
+	// data.task_id when its wait ends before the task does: the operation was
+	// accepted and is still running, which the caller's watch follows.
+	accepted := resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusAccepted
+	if !accepted || !apiResp.Success {
 		message := strings.TrimSpace(apiResp.Message)
 		if message == "" {
 			message = strings.TrimSpace(string(respBody))
