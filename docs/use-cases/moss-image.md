@@ -5,14 +5,14 @@ head:
   - - meta
     - name: keywords
       content: Olares, MOSS Image, OpenMOSS, local AI image generation, poster design, text rendering, inpainting, project sharing
-app_version: "0.1.27"
+app_version: "0.1.14"
 doc_version: "1.0"
-doc_updated: "2026-12-04"
+doc_updated: "2026-12-07"
 ---
 
 # Generate and edit images with MOSS Image
 
-MOSS Image is an image creation app maintained by Olares. It runs the MOSS-Image model from OpenMOSS locally on your device. You can generate images from text prompts or use reference images to guide the result. In the visual workspace, you can adjust text and layout, repaint a selected area, extend the canvas, or remove the background.
+MOSS Image is an image creation app maintained by Olares. It runs OpenMOSS’s MOSS-Image model locally on your device. The model is designed to render readable text in images and follow layout instructions. You can generate images from text or use reference images to guide the result. In the visual workspace, you can revise a design, repaint a selected area, extend the canvas, or remove the background.
 
 To refine a prompt with **AI enhance**, connect a chat model through Router.
 
@@ -25,7 +25,7 @@ To refine a prompt with **AI enhance**, connect a chat model through Router.
 
 ## Prerequisites
 
-- An amd64 system running Olares 1.12.8-0 or later and a cluster administrator account to install the shared app.
+- Olares 1.12.8 or later and an administrator account for installation.
 - A supported NVIDIA GPU. The app package requests 2 CPU cores, 16 GiB of system memory, and 19 GiB of GPU memory.
 - Space for the app, generated images, and model weights. Market lists 2 GiB of disk space for the app. The default INT8 model and supporting files require a separate 13.30 GB download.
 
@@ -36,8 +36,10 @@ To refine a prompt with **AI enhance**, connect a chat model through Router.
 3. Open MOSS Image from Launchpad. On first launch, the app downloads the default INT8 model and supporting files.
 4. Go to **Settings** > **Models** and click **Open the Model Console** to check download progress. When the download finishes, confirm that **INT8 · official** shows **Installed** on the **Models** page. Start generating when the console shows **Ready** and ComfyUI is running.
 
+The examples below use **INT8 · official**. To try NVFP4, download its weights under **Settings** > **Models**, then select **NVFP4 · third-party** under **Advanced settings** > **Precision**.
+
 ::: tip INT8 and NVFP4
-The examples use the default **INT8 · official** weights. To try **NVFP4 · third-party**, download it under **Settings** > **Models**. Then select it under **Advanced settings** > **Precision**. The model console lists the full NVFP4 download at approximately 12 GB. If the shared files are already present, the console lists the NVFP4 model set separately at 4.49 GB.
+**INT8 · official** is the default and uses 8-bit integer weights. **NVFP4 · third-party** uses a third-party conversion to NVIDIA’s 4-bit floating-point format. Its model files are smaller.
 :::
 
 ## Configure a chat model for AI enhancement
@@ -188,5 +190,6 @@ Put each line in quotation marks and specify its placement. Generate another pos
 
 ## Learn more
 
+- [Generate and edit images with Qwen Image 2.1](qwen-image-2.1.md): Explore another local image app with reference-based editing.
 - [Run local LLMs with Engine Base apps](llm-base-apps.md): Prepare another local chat model for prompt enhancement.
 - [Olares Router](olares-router.md): Manage the models available to Olares apps.
