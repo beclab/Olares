@@ -16,6 +16,7 @@ pageClass: troubleshooting-guide
 
 | 你看到的现象 | 排障指南 |
 |---|---|
+| 应用自行停止，但仪表盘仍显示有可用内存 | [内存保护与应用自动停止](../memory-protection.md) |
 | 应用市场中缺少预期的应用 | [应用市场中缺少应用](./ts-missing-apps.md) |
 | 应用独占模式下无法移除已暂停的应用 | [无法在应用独占模式移除已暂停应用](./ts-cs-app-reappears.md) |
 | 应用市场和控制面板显示的应用状态不一致 | [控制面板启停应用后状态不一致](./ts-inconsistent-app-status.md) |
