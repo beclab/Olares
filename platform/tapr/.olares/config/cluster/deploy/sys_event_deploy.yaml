@@ -14,7 +14,6 @@ rules:
   - syseventregistries
   - applications
   - loginrecords
-  - applicationpermissions
   - namespaces
   - cronworkflows
   - pods
