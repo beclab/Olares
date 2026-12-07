@@ -18,7 +18,7 @@ head:
 
 ## 下载扩展
 
-1. 打开 [LarePass 官网](https://www.olares.cn/larepass)。
+1. 打开 [LarePass 官网](https://www.olares.com/larepass)。
 2. 找到 **LarePass Chrome 浏览器扩展**，点击**下载**。
 3. 将下载的 ZIP 安装包移到准备长期保留的位置，再继续安装。
 

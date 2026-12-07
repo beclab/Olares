@@ -143,7 +143,7 @@ TXT 和 NS 记录验证通过后，可以在 LarePass 中创建组织。
 
    ![ISO Activate-2](/images/manual/larepass/iso-activate-4.png#bordered)
 
-激活完成后，LarePass 将显示带有自定义域名的 Olares 桌面地址，如 `https://desktop.alex.space.n1.monster`。
+激活完成后，LarePass 将显示带有自定义域名的 Olares 桌面地址，如 `https://desktop.alex1234.space.n1.monster`。
 <!-- #endregion custom-domain-install-and-activate-olares -->
 
 <!-- #region custom-domain-add-user -->
@@ -152,7 +152,7 @@ TXT 和 NS 记录验证通过后，可以在 LarePass 中创建组织。
 
 2. 在**操作**列中点击**查看**。
 
-3. 点击**添加新用户**，输入成员的用户名（自定义域名前面的部分）。例如 `alice`。
+3. 点击**添加新用户**，输入成员的用户名（自定义域名前面的部分）。例如 `alice123`。
 
    ![添加新用户对话框](/images/manual/tutorials/custom-domain-add-user.png#bordered)
 
@@ -176,7 +176,7 @@ TXT 和 NS 记录验证通过后，可以在 LarePass 中创建组织。
 2. 前往**组织 Olares ID** > **加入已有组织**。
    ![加入已有组织](/images/manual/tutorials/custom-domain-join-org.png)
 
-3. 输入带域名的用户名（如 `alice@space.n1.monster`）和管理员提供的密码。
+3. 输入带域名的用户名（如 `alice123@space.n1.monster`）和管理员提供的密码。
 
    :::tip 一次性密码
    此密码为一次性密码，用于创建 Olares ID 时验证你的身份。

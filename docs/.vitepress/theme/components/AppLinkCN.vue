@@ -1,5 +1,5 @@
 <script setup lang="ts">
-const targetUrl = 'https://www.olares.cn/larepass'
+const targetUrl = 'https://www.olares.com/larepass'
 </script>
 
 <template>

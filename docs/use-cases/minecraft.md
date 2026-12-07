@@ -155,7 +155,7 @@ Use LarePass VPN to connect from another network. You can keep overlay gateway e
    ![Enable LarePass VPN on your computer](/images/manual/get-started/larepass-vpn-desktop.png#bordered)
 
 2. Open **Settings** > **Applications**, select the Minecraft instance, and open **Export ports**. Note its **Exported port** for Minecraft. Use this value instead of the internal **Port** value.
-3. Use the Olares domain and the exported port as the server address. For example, for the Olares ID `alex@olares.com`, use `alex.olares.com:<exported-port>`. Replace `<exported-port>` with the value from the previous step.
+3. Use the Olares domain and the exported port as the server address. For example, for the Olares ID `alex1234@olares.com`, use `alex1234.olares.com:<exported-port>`. Replace `<exported-port>` with the value from the previous step.
 
 Each instance can have a different exported port. Use the port shown for the instance you want to join.
 

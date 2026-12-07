@@ -79,7 +79,7 @@ Penpot MCP 端点现在默认使用 internal 认证级别。要从 Cursor 连接
 4. 生成访问令牌（access token），并复制 MCP 连接 URL。该 URL 包含你的访问令牌，格式如下：
 
    ```text
-   https://2550d96f0.alice.olares.com/mcp/stream?userToken=<your-access-token>
+   https://2550d96f0.alice123.olares.com/mcp/stream?userToken=<your-access-token>
    ```
 
 :::warning 妥善保管连接 URL

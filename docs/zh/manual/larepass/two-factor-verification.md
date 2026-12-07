@@ -16,7 +16,7 @@ Vault 可以作为身份验证应用使用。它会自动生成基于时间的�
 
 ## 前提条件
 
-- 你已经在设备上安装了 LarePass。访问[官方页面](https://olares.cn/larepass)下载。
+- 你已经在设备上安装了 LarePass。访问[官方页面](https://www.olares.com/larepass)下载。
 - 你可以访问目标在线服务的安全设置页面。
 
 ## 准备目标服务
