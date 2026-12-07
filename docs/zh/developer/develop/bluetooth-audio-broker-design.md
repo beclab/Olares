@@ -70,8 +70,7 @@ flowchart TD
 - 宿主机 broker 持续发现后来出现的蓝牙音频端点；
 - 耳机连接后，代理在原 Pod 内动态增加 source/sink；
 - 耳机断开后，代理动态撤销 source/sink；
-- 上述变化不修改 Deployment/StatefulSet，也不重启 Pod。
-
+  
 ## 3. 总体架构
 
 ```mermaid

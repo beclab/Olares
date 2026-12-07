@@ -46,6 +46,8 @@ github.com/asaskevich/govalidator v0.0.0-20230301143203-a9d515a09cc2 h1:DklsrG3d
 github.com/asaskevich/govalidator v0.0.0-20230301143203-a9d515a09cc2/go.mod h1:WaHUgvxTVq04UNunO+XhnAqY/wQc+bxr74GqbsZ/Jqw=
 github.com/beclab/api v0.0.27 h1:rkPDECyMsck48jyaNuvzJxt8JIWpqQBjV/RynzGMmP8=
 github.com/beclab/api v0.0.27/go.mod h1:dkmA/71p/GxiHjFCV9nAxp3PdEegP6d2zzs/7hygj/A=
+github.com/beclab/api v0.0.28-0.20261203065358-8b65307b72d5 h1:TbOoFnXsl/nAZNk1d6a0XvCOMNWdKHESrwvv3v+ZHPk=
+github.com/beclab/api v0.0.28-0.20261203065358-8b65307b72d5/go.mod h1:dkmA/71p/GxiHjFCV9nAxp3PdEegP6d2zzs/7hygj/A=
 github.com/beclab/lldap-client v0.0.11 h1:/XWzEd2pAFS7nwOtapyr7ClQViyGIUsMiyQ2d8t8sEo=
 github.com/beclab/lldap-client v0.0.11/go.mod h1:Y74tcKzyNL73a9pFAvImwXgzqp7S7Jb8RY1mMY90e/4=
 github.com/beclab/oac v0.0.6 h1:9ud/Zm+MEQyMew8PoKXWG0VqA/Ed4nttoOtqudjIWLw=
