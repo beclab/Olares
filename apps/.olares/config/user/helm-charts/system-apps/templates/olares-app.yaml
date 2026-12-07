@@ -282,9 +282,29 @@ spec:
           imagePullPolicy: IfNotPresent
           command:
             - /bin/sh
-            - -c
+            - -ec
             - |
-              cp -r /apps/* /www/
+              cp -R ./* "$1/"
+              # The bundled Vault site and Settings share the old Provider address.
+              # Redirect only the Vault site's public RPC to its authorized receiver.
+              awk '
+                $1 == "location" { rpc = ($2 == "/server" && $3 == "{") }
+                $1 == "}" { rpc = 0 }
+                rpc && $1 == "proxy_pass" && $2 == "http://vault:28080;" {
+                  print "        if ($uri !~ ^/server/?$) { return 404; }"
+                  print "        limit_except POST { deny all; }"
+                  print "        proxy_pass_request_headers off;"
+                  print "        proxy_set_header Content-Type $content_type;"
+                  print "        proxy_pass http://vault-server.os-framework.svc.cluster.local:3000;"
+                  changed++
+                  next
+                }
+                { print }
+                END { if (changed != 1) { print "Unexpected Vault frontend RPC configuration" > "/dev/stderr"; exit 1 } }
+              ' nginxs/vault.conf > "$1/nginxs/vault.conf"
+            - olares-app-init
+            - /www
+          workingDir: /apps
           volumeMounts:
             - mountPath: /www
               name: www-dir
