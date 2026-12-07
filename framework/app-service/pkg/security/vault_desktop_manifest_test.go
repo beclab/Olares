@@ -13,7 +13,8 @@ import (
 	syaml "sigs.k8s.io/yaml"
 )
 
-func TestDesktopStagesOnlyTheVaultPublicRPC(t *testing.T) {
+func desktopAssetInit(t *testing.T) corev1.Container {
+	t.Helper()
 	const chart = "../../../../apps/.olares/config/user/helm-charts/system-apps/templates/olares-app.yaml"
 	values := map[string]any{
 		"bfl":       map[string]any{"username": "alice"},
@@ -42,6 +43,15 @@ func TestDesktopStagesOnlyTheVaultPublicRPC(t *testing.T) {
 		t.Fatal("desktop asset staging must use the image assets and the shared frontend volume")
 	}
 
+	return init
+}
+
+const settingsBackup = "    location /apis/backup {\n        proxy_pass http://BackupServer;\n    }\n"
+const controlMiddleware = "    location /middleware {\n        proxy_pass http://Middleware;\n    }\n"
+
+func TestDesktopStagesOnlyTheVaultPublicRPC(t *testing.T) {
+	init := desktopAssetInit(t)
+
 	const provider = "proxy_pass http://vault:28080;"
 	const rpc = "    location /server {\n        " + provider + "\n    }\n"
 	const admin = "    location /vault {\n        " + provider + "\n    }\n"
@@ -60,7 +70,7 @@ func TestDesktopStagesOnlyTheVaultPublicRPC(t *testing.T) {
 			if err := os.Mkdir(filepath.Join(source, "nginxs"), 0755); err != nil {
 				t.Fatal(err)
 			}
-			for name, block := range map[string]string{"vault.conf": tc.block, "settings.conf": admin} {
+			for name, block := range map[string]string{"vault.conf": tc.block, "settings.conf": admin + settingsBackup, "dashboard-control-hub.conf": controlMiddleware} {
 				if err := os.WriteFile(filepath.Join(source, "nginxs", name), []byte(block), 0644); err != nil {
 					t.Fatal(err)
 				}
@@ -90,8 +100,57 @@ func TestDesktopStagesOnlyTheVaultPublicRPC(t *testing.T) {
 				t.Fatalf("unexpected public RPC site: %s", site)
 			}
 			settings, err := os.ReadFile(filepath.Join(dest, "nginxs", "settings.conf"))
-			if err != nil || string(settings) != admin {
+			if err != nil || string(settings) != admin+"    location ^~ /apis/backup { return 403; }\n" {
 				t.Fatalf("Settings admin upstream changed: %q, %v", settings, err)
+			}
+		})
+	}
+}
+
+func TestDesktopWithholdsLegacyAdministration(t *testing.T) {
+	init := desktopAssetInit(t)
+	for _, tc := range []struct {
+		name, backup, middleware string
+		valid                    bool
+	}{
+		{"expected image", settingsBackup, controlMiddleware, true},
+		{"changed backup backend", strings.ReplaceAll(settingsBackup, "BackupServer", "Other"), controlMiddleware, false},
+		{"duplicate middleware", settingsBackup, controlMiddleware + controlMiddleware, false},
+		{"missing middleware", settingsBackup, "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src, dest := t.TempDir(), t.TempDir()
+			if err := os.Mkdir(filepath.Join(src, "nginxs"), 0755); err != nil {
+				t.Fatal(err)
+			}
+			sites := map[string]string{
+				"vault.conf":    "location /server {\nproxy_pass http://vault:28080;\n}\n",
+				"settings.conf": tc.backup, "dashboard-control-hub.conf": tc.middleware,
+			}
+			for name, body := range sites {
+				if err := os.WriteFile(filepath.Join(src, "nginxs", name), []byte(body), 0644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			args := slices.Clone(init.Command)
+			args[len(args)-1] = dest
+			cmd := exec.Command(args[0], args[1:]...)
+			cmd.Dir = src
+			out, err := cmd.CombinedOutput()
+			if !tc.valid {
+				if err == nil || !strings.Contains(string(out), "Unexpected frontend location") {
+					t.Fatalf("unexpected result %v: %s", err, out)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("staging: %v %s", err, out)
+			}
+			for file, path := range map[string]string{"settings.conf": "/apis/backup", "dashboard-control-hub.conf": "/middleware"} {
+				out, err := os.ReadFile(filepath.Join(dest, "nginxs", file))
+				if err != nil || strings.TrimSpace(string(out)) != "location ^~ "+path+" { return 403; }" {
+					t.Fatalf("unexpected %s: %s, %v", file, out, err)
+				}
 			}
 		})
 	}
