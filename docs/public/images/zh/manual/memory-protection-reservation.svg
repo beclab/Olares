@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="200" viewBox="0 0 800 200" role="img" aria-labelledby="title desc">
+<title id="title">96 GiB 设备的系统预留内存</title>
+<desc id="desc">系统预留 5.17 GiB，剩余 90.83 GiB 由 Olares 应用和服务共用。条形宽度按内存容量比例绘制。</desc>
+<rect width="800" height="200" rx="8" fill="#ffffff"/>
+<g font-family="Arial, PingFang SC, Microsoft YaHei, sans-serif" fill="#263344">
+<text x="48.000" y="34" font-size="20" text-anchor="start" fill="#263344" font-weight="600">系统预留</text>
+<text x="752.000" y="34" font-size="17" text-anchor="end" fill="#263344" font-weight="400">总内存 96 GiB</text>
+<rect x="48.000" y="66" width="37.913" height="54" fill="#aab4c3"/>
+<rect x="85.913" y="66" width="666.087" height="54" fill="#e2ebf6"/>
+<text x="418.957" y="99" font-size="20" text-anchor="middle" fill="#263344" font-weight="400">共享额度 90.83 GiB</text>
+<path d="M 66.957 120 V 143 H 48" fill="none" stroke="#7a8798" stroke-width="1.5"/>
+<text x="48.000" y="169" font-size="18" text-anchor="start" fill="#263344" font-weight="400">系统预留 5.17 GiB</text>
+</g>
+</svg>

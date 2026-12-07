@@ -442,6 +442,10 @@ const side = {
           link: "/zh/manual/olares/resources-usage",
         },
         {
+          text: "内存保护与应用自动停止",
+          link: "/zh/manual/memory-protection",
+        },
+        {
           text: "查看 Olares 状态与 Olares Space 用量",
           link: "/zh/manual/space/manage-olares",
         },
