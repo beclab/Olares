@@ -327,7 +327,7 @@ spec:
         {{- end }}
         image: {{ .Values.directAuthImage | quote }}
         {{- else }}
-        image: beclab/auth:1.12.9-083f09cb
+        image: beclab/auth:1.12.9-7bec365a
         {{- end }}
         imagePullPolicy: IfNotPresent
         ports:
