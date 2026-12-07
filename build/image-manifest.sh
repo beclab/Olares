@@ -19,27 +19,20 @@ IGNORE_IMAGES=(
     "jaegertracing/jaeger:2.3.0"
 )
 
-# The YAML scan skips Helm expressions. The system-server chart keeps its
-# default digest in an expression so that deployments can override it.
-system_server_template="$BASE_DIR/../framework/system-server/.olares/config/user/helm-charts/systemserver/templates/systemserver_deploy.yaml"
-system_server_image=$(sed -nE 's/.*\.Values\.meshSystemServerImage[[:space:]]*\|[[:space:]]*default[[:space:]]+"([^"[:space:]]+)".*/\1/p' "$system_server_template")
-if [[ ! "$system_server_image" =~ ^[^@[:space:]]+@sha256:[0-9a-f]{64}$ ]]; then
-    printf 'Expected one digest-pinned default image in %s\n' "$system_server_template" >&2
-    exit 1
-fi
+python3 "$BASE_DIR/direct-auth-images.py" validate || exit 1
 
 rm -rf "$BASE_DIR/../.manifest"
 mkdir -p "$BASE_DIR/../.manifest"
 
 TMP_MANIFEST=$(mktemp)
-printf 'system-server.image = %s\n' "$system_server_image" >> "$TMP_MANIFEST"
+
 for mod in "${PACKAGE_MODULE[@]}";do
     echo "find images in ${mod} ..."
     ls -A ${mod} | while read app; do
         chart_path="${mod}/${app}"
 
         if [ -d $chart_path ]; then
-            find $chart_path -type f -path '*/.olares/*.yaml' | while read p; do
+            find "$chart_path" -type d -path '*/config/user/helm-charts/systemserver' -prune -o -type f -path '*/.olares/*.yaml' -print | while read p; do
                 bash ${BASE_DIR}/yaml2prop.sh -f $p | while read l;do 
                     if [[ "$l" == *".image = "* || "$l" == "output.containers."*".name"* ]]; then 
                         echo "$l"
@@ -70,3 +63,5 @@ if [[ "$OSTYPE" == "darwin"* ]]; then
 else
     bash -c "sed -i 's/backup-server:vvalue/backup-server:v$backup_version/' ${IMAGE_MANIFEST}"
 fi
+
+python3 "$BASE_DIR/direct-auth-images.py" manifest "$IMAGE_MANIFEST"

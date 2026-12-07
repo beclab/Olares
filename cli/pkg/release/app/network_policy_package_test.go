@@ -16,10 +16,16 @@ func TestPackageRetiresLegacyNetworkPoliciesOnReuse(t *testing.T) {
 	dist := filepath.Join(t.TempDir(), "dist")
 	config := filepath.Join(dist, "wizard/config")
 	const manifest = "network-policy-controller.yaml"
-	want, err := os.ReadFile(filepath.Join(root, "build/base-package/wizard/config", manifest))
+	pins := map[string]string{}
+	for i, name := range []string{"auth", "envoy-gateway", "app-service", "bfl", "l4-bfl-proxy"} {
+		pins[name] = "beclab/" + name + "@sha256:" + strings.Repeat(string("abcde"[i]), 64)
+		t.Setenv("OLARES_"+strings.ToUpper(strings.ReplaceAll(name, "-", "_"))+"_IMAGE", pins[name])
+	}
+	want, err := os.ReadFile(filepath.Join(root, "cli/pkg/bootstrap/trafficpolicy/olares-traffic-policy-controller.yaml"))
 	if err != nil {
 		t.Fatal(err)
 	}
+	want = regexp.MustCompile(`beclab/app-service:[\w.-]+`).ReplaceAll(want, []byte(pins["app-service"]))
 	run := func() {
 		t.Helper()
 		cmd := exec.Command("bash", "build/package.sh")
@@ -35,28 +41,15 @@ func TestPackageRetiresLegacyNetworkPoliciesOnReuse(t *testing.T) {
 		}
 		// The CLI embeds the active bootstrap. Both installation phases must
 		// select the same app-service image in a clean or reused bundle.
-		manifest, err := os.ReadFile(filepath.Join(root, "cli/pkg/bootstrap/trafficpolicy/olares-traffic-policy-controller.yaml"))
-		if err != nil {
-			t.Fatal(err)
-		}
 		stateful, err := os.ReadFile(filepath.Join(config, "os-framework/templates/deploy/appservice_deploy.yaml"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		var pin []byte
-		for _, line := range bytes.Split(manifest, []byte("\n")) {
-			if bytes.HasPrefix(bytes.TrimSpace(line), []byte("image: beclab/app-service:")) {
-				pin = bytes.TrimSpace(line)
-			}
-		}
-		if len(pin) == 0 || !bytes.Contains(stateful, pin) {
-			t.Fatal("bootstrap controller image differs from packaged app-service")
+		if err != nil || !bytes.Contains(stateful, []byte(pins["app-service"])) || !bytes.Contains(got, []byte(pins["app-service"])) {
+			t.Fatalf("bootstrap and app-service must share the packaged image digest: %v", err)
 		}
 		wizard, err := os.ReadFile(filepath.Join(config, "apps/wizard/templates/wizard_ingress.yaml"))
 		if err != nil || bytes.Contains(wizard, []byte("kind:")) {
 			t.Fatal("packaged Wizard still writes mesh policy", err)
 		}
-		if _, err := os.Stat(filepath.Join(config, "apps/systemserver/templates/activation-mesh.yaml")); err != nil {
+		if _, err := os.Lstat(filepath.Join(config, "apps/systemserver")); !os.IsNotExist(err) {
 			t.Fatal(err)
 		}
 	}
@@ -65,11 +58,17 @@ func TestPackageRetiresLegacyNetworkPoliciesOnReuse(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, file := range []string{"apps/systemserver/templates/activation-mesh.yaml", "launcher/templates/bfl-api-mtls.yaml", "os-framework/templates/deploy/l4-mtls-channel.yaml"} {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(config, file)), 0755); err != nil {
+			t.Fatal(err)
+		}
 		if err := os.WriteFile(filepath.Join(config, file), []byte("apiVersion: policy.linkerd.io/v1beta3\nkind: Server\n"), 0600); err != nil {
 			t.Fatal(err)
 		}
 	}
 	stale := []string{
+		"apps/systemserver/Chart.yaml",
+		"apps/infisical/templates/provider-mesh.yaml",
+		"apps/infisical/templates/traffic-policy-enrollment.yaml",
 		"network-bootstrap/Chart.yaml",
 		"settings/templates/network-bootstrap-owner.yaml",
 		"os-framework/templates/deploy/app-gateway-mesh-np-os-gateway.yaml",
@@ -101,6 +100,32 @@ func TestPackageRetiresLegacyNetworkPoliciesOnReuse(t *testing.T) {
 	}
 	if got, err := os.ReadFile(filepath.Join(config, keep)); err != nil || string(got) != "previous build" {
 		t.Fatalf("unrelated staged content changed: %v", err)
+	}
+	native := t.TempDir()
+	if err := NewManager(root, native).Package(); err != nil {
+		t.Fatal(err)
+	}
+	for path, component := range map[string]string{
+		manifest: "app-service",
+		"os-framework/templates/deploy/appservice_deploy.yaml": "app-service",
+		"os-framework/templates/deploy/eg-control-plane.yaml":  "envoy-gateway",
+		"os-framework/values.yaml":                             "auth",
+		"launcher/l4-proxy-release.yaml":                       "l4-bfl-proxy",
+		"launcher/templates/bfl_deploy.yaml":                   "bfl",
+	} {
+		shell, err := os.ReadFile(filepath.Join(config, path))
+		if err != nil {
+			t.Fatal(err)
+		}
+		goBundle, err := os.ReadFile(filepath.Join(native, "wizard/config", path))
+		if err != nil || !bytes.Equal(shell, goBundle) || !bytes.Contains(goBundle, []byte(pins[component])) {
+			t.Errorf("inconsistent %s in %s: %v", component, path, err)
+		}
+	}
+	for _, path := range stale {
+		if _, err := os.Stat(filepath.Join(native, "wizard/config", path)); !os.IsNotExist(err) {
+			t.Errorf("Go bundle retained %s: %v", path, err)
+		}
 	}
 }
 

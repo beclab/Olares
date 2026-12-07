@@ -5,6 +5,7 @@ import (
 	"errors"
 	"github.com/beclab/Olares/framework/app-service/networkpolicy/systemrules"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -152,7 +153,8 @@ func TestBootstrapManifestRetryOnAPIServer(t *testing.T) {
 	if err := applyNetworkController(ctx, dc, strings.NewReader(strings.Join(docs[:2], "\n---\n"))); err == nil {
 		t.Fatal("accepted incomplete bootstrap")
 	}
-	apply := func() error { return Install(ctx, cfg) }
+	dir := writePinnedFixture(t)
+	apply := func() error { return Install(ctx, cfg, dir) }
 	bindings := dc.Resource(schema.GroupVersionResource{Group: "admissionregistration.k8s.io", Version: "v1", Resource: "validatingadmissionpolicybindings"})
 	old := &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": "admissionregistration.k8s.io/v1", "kind": "ValidatingAdmissionPolicyBinding",
@@ -182,7 +184,7 @@ func TestBootstrapManifestRetryOnAPIServer(t *testing.T) {
 	t.Run("resume waits for the controller replica", func(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), 1500*time.Millisecond)
 		defer cancel()
-		if err := Ensure(ctx, cfg); !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "current controller replica") {
+		if err := Ensure(ctx, cfg, dir); !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "current controller replica") {
 			t.Fatalf("resume before the controller is ready: %v", err)
 		}
 	})
@@ -298,5 +300,36 @@ func testFirstWizardInstallerOnAPIServer(t *testing.T, cfg *rest.Config) {
 	defer cancel()
 	if err := utils.WaitForFirstWizard(deadline, cfg, "user-space-first"); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("readiness before Helm creates the Service: %v", err)
+	}
+}
+
+func writePinnedFixture(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	target := filepath.Join(dir, "wizard", "config")
+	if err := os.MkdirAll(target, 0755); err != nil {
+		t.Fatal(err)
+	}
+	manifest := sourceImageLine.ReplaceAllString(trafficControllerManifest, "          image: beclab/app-service@sha256:"+strings.Repeat("a", 64))
+	if err := os.WriteFile(filepath.Join(target, "network-policy-controller.yaml"), []byte(manifest), 0600); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+func TestReleaseDigestCannotChangeBootstrapAuthority(t *testing.T) {
+	dir := writePinnedFixture(t)
+	manifest, err := pinnedManifest(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	modified := strings.Replace(manifest, "  failurePolicy: Fail", "  failurePolicy: Ignore", 1)
+	if modified == manifest {
+		t.Fatal("missing admission guard")
+	}
+	if err = os.WriteFile(filepath.Join(dir, "wizard", "config", "network-policy-controller.yaml"), []byte(modified), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = pinnedManifest(dir); err == nil {
+		t.Fatal("accepted altered admission policy")
 	}
 }

@@ -7,6 +7,13 @@ on:
   workflow_dispatch:
 
 
+env:
+  OLARES_AUTH_IMAGE: ${{ vars.OLARES_AUTH_IMAGE }}
+  OLARES_ENVOY_GATEWAY_IMAGE: ${{ vars.OLARES_ENVOY_GATEWAY_IMAGE }}
+  OLARES_APP_SERVICE_IMAGE: ${{ vars.OLARES_APP_SERVICE_IMAGE }}
+  OLARES_BFL_IMAGE: ${{ vars.OLARES_BFL_IMAGE }}
+  OLARES_L4_BFL_PROXY_IMAGE: ${{ vars.OLARES_L4_BFL_PROXY_IMAGE }}
+
 jobs:
   lint-test:
     runs-on: ubuntu-24.04

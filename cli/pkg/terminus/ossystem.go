@@ -67,7 +67,7 @@ func (t *InstallOsSystem) Execute(runtime connector.Runtime) error {
 	var ctx, cancel = context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 
-	if err := trafficpolicy.Ensure(ctx, config); err != nil {
+	if err := trafficpolicy.Ensure(ctx, config, runtime.GetInstallerDir()); err != nil {
 		return err
 	}
 

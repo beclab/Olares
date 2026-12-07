@@ -421,14 +421,14 @@ func (u *upgradeUserComponents) Execute(runtime connector.Runtime) error {
 
 type ensureNetworkPolicyController struct{ common.KubeAction }
 
-func (*ensureNetworkPolicyController) Execute(_ connector.Runtime) error {
+func (*ensureNetworkPolicyController) Execute(runtime connector.Runtime) error {
 	config, err := ctrl.GetConfig()
 	if err != nil {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	return trafficpolicy.Ensure(ctx, config)
+	return trafficpolicy.Ensure(ctx, config, runtime.GetInstallerDir())
 }
 
 type upgradeSettings struct {

@@ -17,6 +17,8 @@ echo ${DIST}
 set -o pipefail
 set -e
 
+python3 build/direct-auth-images.py validate
+
 if [ ! -d ${DIST} ]; then
     mkdir -p ${DIST}
     cp -rf ${BUILD_TEMPLATE}/* ${DIST}/.
@@ -29,7 +31,6 @@ fi
 # Release staging can be reused across checkouts. Refresh the early controller
 # and retire the generated chart files that are no longer copied from source.
 wizard_config="${DIST}/wizard/config"
-cp "${BUILD_TEMPLATE}/wizard/config/network-policy-controller.yaml" "${wizard_config}/network-policy-controller.yaml"
 rm -rf -- "${wizard_config}/network-bootstrap"
 rm -f -- "${wizard_config}/settings/templates/network-bootstrap-owner.yaml" \
     "${wizard_config}/os-framework/templates/deploy/app-gateway-mesh-np-os-gateway.yaml" \
@@ -47,6 +48,7 @@ APP_DIST=${DIST}/wizard/config/apps
 SETTINGS_DIST=${DIST}/wizard/config/settings/templates
 CRD_DIST=${SETTINGS_DIST}/crds
 mkdir -p ${APP_DIST}
+rm -rf -- "${APP_DIST}/systemserver"
 mkdir -p ${CRD_DIST}
 
 for mod in "${PACKAGE_MODULE[@]}";do
@@ -64,6 +66,7 @@ for mod in "${PACKAGE_MODULE[@]}";do
         chart_path="${app}/config/user/helm-charts"
         if [ -d ${chart_path} ]; then
             ls ${chart_path} | while read chart; do
+                [ "$chart" = systemserver ] && continue
                 run_cmd "cp -rf ${chart_path}/${chart} ${APP_DIST}"
             done
         fi
@@ -87,6 +90,9 @@ for mod in "${PACKAGE_MODULE[@]}";do
     done
 done
 
+# The retired tenant proxy had exclusive access through this identity.
+rm -f -- "${APP_DIST}/infisical/templates/provider-mesh.yaml" "${APP_DIST}/infisical/templates/traffic-policy-enrollment.yaml"
+
 echo "packaging launcher ..."
 run_cmd "cp -rf framework/bfl/.olares/config/launcher ${DIST}/wizard/config/"
 cp framework/l4-bfl-proxy/.olares/Olares.yaml "${DIST}/wizard/config/launcher/l4-proxy-release.yaml"
@@ -101,5 +107,7 @@ run_cmd "cp -rf infrastructure/generic-device-plugin/.olares/generic-device-plug
 echo "packaging env config ..."
 run_cmd "cp -rf build/system-env.yaml ${DIST}/system-env.yaml"
 run_cmd "cp -rf build/user-env.yaml ${DIST}/user-env.yaml"
+
+python3 build/direct-auth-images.py stage "${wizard_config}"
 
 echo "packaging completed"

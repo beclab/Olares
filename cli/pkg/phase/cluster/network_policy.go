@@ -30,7 +30,7 @@ type networkPolicyAction struct {
 	wait bool
 }
 
-func (a *networkPolicyAction) Execute(_ connector.Runtime) error {
+func (a *networkPolicyAction) Execute(runtime connector.Runtime) error {
 	cfg, err := ctrl.GetConfig()
 	if err != nil {
 		return err
@@ -40,5 +40,5 @@ func (a *networkPolicyAction) Execute(_ connector.Runtime) error {
 	if a.wait {
 		return trafficpolicy.WaitForReady(ctx, cfg)
 	}
-	return trafficpolicy.Install(ctx, cfg)
+	return trafficpolicy.Install(ctx, cfg, runtime.GetInstallerDir())
 }

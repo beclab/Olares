@@ -5,6 +5,9 @@ import (
 	_ "embed"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -32,8 +35,29 @@ const controllerName = catalog.Owner
 //go:embed olares-traffic-policy-controller.yaml
 var trafficControllerManifest string
 
-// Install applies the embedded controller manifest after the Kubernetes API is available.
-func Install(ctx context.Context, config *rest.Config) error {
+var digestLine = regexp.MustCompile(`(?m)^          image: beclab/app-service@sha256:[0-9a-f]{64}$`)
+var sourceImageLine = regexp.MustCompile(`(?m)^          image: beclab/app-service:[a-zA-Z0-9._-]+$`)
+
+// pinnedManifest imports the package's image digest. The CLI defines all RBAC,
+// admission and system-rule authority in its embedded release manifest.
+func pinnedManifest(dir string) (string, error) {
+	data, err := os.ReadFile(filepath.Join(dir, "wizard", "config", "network-policy-controller.yaml"))
+	if err != nil {
+		return "", err
+	}
+	image := digestLine.Find(data)
+	if image == nil || string(data) != sourceImageLine.ReplaceAllString(trafficControllerManifest, string(image)) {
+		return "", fmt.Errorf("invalid release manifest for %s", controllerName)
+	}
+	return string(data), nil
+}
+
+// Install applies the release-pinned controller after the Kubernetes API is available.
+func Install(ctx context.Context, config *rest.Config, installerDir string) error {
+	manifest, err := pinnedManifest(installerDir)
+	if err != nil {
+		return err
+	}
 	dc, err := dynamic.NewForConfig(config)
 	if err != nil {
 		return err
@@ -46,7 +70,7 @@ func Install(ctx context.Context, config *rest.Config) error {
 	} else if !apierrors.IsNotFound(err) {
 		return err
 	}
-	return applyNetworkController(ctx, dc, strings.NewReader(trafficControllerManifest))
+	return applyNetworkController(ctx, dc, strings.NewReader(manifest))
 }
 
 func applyNetworkController(ctx context.Context, dc dynamic.Interface, manifest io.Reader) error {
@@ -115,8 +139,8 @@ func applyNetworkController(ctx context.Context, dc dynamic.Interface, manifest 
 }
 
 // Ensure installs the controller and waits for its policies on platform setup or upgrade.
-func Ensure(ctx context.Context, config *rest.Config) error {
-	if err := Install(ctx, config); err != nil {
+func Ensure(ctx context.Context, config *rest.Config, installerDir string) error {
+	if err := Install(ctx, config, installerDir); err != nil {
 		return err
 	}
 	return WaitForReady(ctx, config)
@@ -191,6 +215,9 @@ func pendingNetworkController(ctx context.Context, kube kubernetes.Interface) (s
 			return "", err
 		}
 		for _, expected := range append(expectedPolicies, middleware...) {
+			if deploy.Spec.Template.Annotations[catalog.TenantProxyAnnotation] == "retired" {
+				catalog.WithdrawTenantProxy(&expected)
+			}
 			p := policies[catalog.Prefix+expected.Name]
 			if p == nil {
 				return ns.Name + "/" + catalog.Prefix + expected.Name, nil
