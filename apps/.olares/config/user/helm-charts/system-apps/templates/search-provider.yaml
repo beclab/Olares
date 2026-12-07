@@ -17,6 +17,10 @@ rules:
   # Settings reaches the Search3 RAG control plane through the same trusted
   # user-service/provider path; Search3 still enforces user/Owner semantics.
   - "/rag/*"
+  # Search3-owned option catalogs are read by Settings when it renders the
+  # shared OCR capability. Keep this narrower than granting every Search3
+  # route through the provider.
+  - "/search3/config/options"
   - "/monitorsetting/*"
   - "/file/*"
   verbs: ["*"]
