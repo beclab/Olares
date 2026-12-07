@@ -159,7 +159,7 @@ Overlay gateway 会为服务器分配专用的本地 IP 地址。此方式要求
    ![在电脑上启用 LarePass VPN](/images/manual/get-started/larepass-vpn-desktop.png#bordered)
 
 2. 打开 **Settings** > **Applications**，选择 Minecraft 实例，再打开 **Export ports**。记下 Minecraft 的 **Exported port**，使用此值而非内部的 **Port** 值。
-3. 使用 Olares 域名和导出端口组成服务器地址。例如，Olares ID 为 `alex@olares.com` 时，使用 `alex.olares.com:<exported-port>`。将 `<exported-port>` 替换为上一步的值。
+3. 使用 Olares 域名和导出端口组成服务器地址。例如，Olares ID 为 `alex1234@olares.com` 时，使用 `alex1234.olares.com:<exported-port>`。将 `<exported-port>` 替换为上一步的值。
 
 每个实例的导出端口可能不同。请使用目标实例显示的端口。
 

@@ -143,7 +143,7 @@ To avoid activation failures, ensure that both your phone and the Olares device 
 
    ![ISO Activate-2](/images/manual/larepass/iso-activate-4.png#bordered)
 
-Once activation is complete, LarePass will display the desktop address of your Olares device with the custom domain, such as `https://desktop.alex.space.n1.monster`.
+Once activation is complete, LarePass will display the desktop address of your Olares device with the custom domain, such as `https://desktop.alex1234.space.n1.monster`.
 <!-- #endregion custom-domain-install-and-activate-olares -->
 
 <!-- #region custom-domain-add-user -->
@@ -152,7 +152,7 @@ Once activation is complete, LarePass will display the desktop address of your O
 
 2. Click **View** in the **Action** column.
 
-3. Click **Add New User** and enter the username (the part before your custom domain) for the member. For example, `alice`.
+3. Click **Add New User** and enter the username (the part before your custom domain) for the member. For example, `alice123`.
 
    ![Add a new user dialog in Olares Space](/images/manual/tutorials/custom-domain-add-user.png#bordered)
 
@@ -176,7 +176,7 @@ As an organization admin, you can manage your organization's member list at any 
 2. Go to **Organization Olares ID** > **Join an existing organization**.
    ![Join an exisitng organization](/images/manual/tutorials/custom-domain-join-org.png)
 
-3. Enter the username with the domain part (e.g., `alice@space.n1.monster`) and the password provided by the admin.
+3. Enter the username with the domain part (e.g., `alice123@space.n1.monster`) and the password provided by the admin.
    
    :::tip One-time password
    This password verifies your identity when you create your Olares ID, and is for one-time use only.

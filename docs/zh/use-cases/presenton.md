@@ -106,7 +106,7 @@ Presenton 使用 Olares Router 中配置的默认对话模型，将提示词或�
 
 1. 打开 Lares，点击左下角的 **Settings**，选择 **MCP**，再点击 **Add server**。
 2. 在 **Server name** 中输入 `presenton`，在 **Transport** 中选择 **Streamable HTTP**。
-3. 在 **MCP URL** 中粘贴刚才复制的 **Presenton Agent API** 端点地址，并在末尾加上 `/mcp`。例如，如果复制的地址为 `https://api.example.olares.com`，则填写 `https://api.example.olares.com/mcp`。
+3. 在 **MCP URL** 中粘贴刚才复制的 **Presenton Agent API** 端点地址，并在末尾加上 `/mcp`。例如，如果复制的地址为 `https://api.alice123.olares.com`，则填写 `https://api.alice123.olares.com/mcp`。
 4. 将以下 JSON 粘贴到 **Headers**，把 `<your-presenton-api-key>` 替换为从 Presenton 复制的密钥。保留 `Bearer` 后面的空格。
 
    ```json

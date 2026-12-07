@@ -102,7 +102,7 @@ In this example, you'll connect Lares to Presenton and ask it to create a presen
 
 1. Open Lares. Click **Settings** in the lower-left corner, select **MCP**, then click **Add server**.
 2. Enter `presenton` in **Server name** and select **Streamable HTTP** for **Transport**.
-3. In **MCP URL**, enter the **Presenton Agent API** endpoint with `/mcp` at the end. For example, if you copied `https://api.example.olares.com`, enter `https://api.example.olares.com/mcp`.
+3. In **MCP URL**, enter the **Presenton Agent API** endpoint with `/mcp` at the end. For example, if you copied `https://api.alice123.olares.com`, enter `https://api.alice123.olares.com/mcp`.
 4. In **Headers**, paste the following JSON and replace `<your-presenton-api-key>` with the key you copied from Presenton. Keep the space after `Bearer`.
 
    ```json

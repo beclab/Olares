@@ -59,7 +59,7 @@ olares-cli status --endpoint http://127.0.0.1:18088 --timeout 10s
 |------------------|--------------------|--------------------------------------------------------------------------------------------|
 | State            | `terminusState`    | 系统的高层状态，详见 [状态值列表](#状态值列表)。                                            |
 | Olaresd state    | `terminusdState`   | olaresd 守护进程自身的生命周期：启动初始化时为 `initialize`，初始化完成后为 `running`。 |
-| Name             | `terminusName`     | 管理员的 Olares ID，例如 `alice@olares.cn`。                                              |
+| Name             | `terminusName`     | 管理员的 Olares ID，例如 `alice123@olares.cn`。                                              |
 | Version          | `terminusVersion`  | 已安装的 Olares 版本（语义化版本号）。                                                    |
 | Olaresd version  | `olaresdVersion`   | 当前运行的 olaresd 二进制版本。可用于排查升级后的版本漂移。                              |
 | Installed at     | `installedTime`    | Olares 安装完成时间（Unix 时间戳，单位秒）。                                              |

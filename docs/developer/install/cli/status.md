@@ -59,7 +59,7 @@ The table below lists the fields returned by `olaresd` (the `data` object of the
 |-------------------|--------------------|----------------------------------------------------------------------------------------------------------|
 | State             | `terminusState`    | High-level system state. See [State values](#state-values).                                              |
 | Olaresd state     | `terminusdState`   | Lifecycle of the olaresd daemon itself: `initialize` while bootstrapping, `running` once ready.          |
-| Name              | `terminusName`     | Olares ID of the admin user, e.g. `alice@olares.cn`.                                                     |
+| Name              | `terminusName`     | Olares ID of the admin user, e.g. `alice123@olares.cn`.                                                     |
 | Version           | `terminusVersion`  | Installed Olares version (semver).                                                                       |
 | Olaresd version   | `olaresdVersion`   | Running olaresd binary version. Useful for spotting drift after partial upgrades.                        |
 | Installed at      | `installedTime`    | Unix epoch (seconds) when Olares finished installing on this node.                                       |
