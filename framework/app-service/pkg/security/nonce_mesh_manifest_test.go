@@ -287,6 +287,50 @@ func TestAutheliaColdStartUsesCompatibleLLDAPIdentity(t *testing.T) {
 	}
 }
 
+func TestDirectAuthPublishesGatewayVerificationPort(t *testing.T) {
+	const namespace = "os-framework"
+	scheme := runtime.NewScheme()
+	if err := corev1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	record := &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{Name: "olares-framework-policy", Namespace: namespace},
+		Data:       map[string]string{"inventory": `{"directAuth":true}`},
+	}
+	cluster := activationLookupClient{dynamicfake.NewSimpleDynamicClient(scheme, record)}
+	image := "beclab/auth@sha256:" + strings.Repeat("a", 64)
+	docs, err := renderMeshWithCluster(t, "auth", namespace, true, map[string]any{"directAuthImage": image}, cluster,
+		"../../../authelia/.olares/config/cluster/deploy/auth_backend_deploy.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	template := docs["Deployment/authelia-backend"]["spec"].(map[string]any)["template"].(map[string]any)
+	for _, container := range template["spec"].(map[string]any)["containers"].([]any) {
+		c := container.(map[string]any)
+		if c["name"] != "authelia" {
+			continue
+		}
+		want := map[string]any{"name": "verify", "containerPort": 9092}
+		found := false
+		for _, port := range c["ports"].([]any) {
+			found = found || reflect.DeepEqual(port, want)
+		}
+		if !found || c["image"] != image {
+			t.Fatalf("Authelia image %v, ports %v; want release digest and verify on 9092", c["image"], c["ports"])
+		}
+		ports := docs["Service/authelia-entry-verify"]["spec"].(map[string]any)["ports"].([]any)
+		if len(ports) != 1 {
+			t.Fatalf("unexpected verification Service ports: %v", ports)
+		}
+		port := ports[0].(map[string]any)
+		if port["name"] != "verify" || port["port"] != 9092 || port["targetPort"] != 9092 {
+			t.Fatalf("verification Service does not match the receiver: %v", port)
+		}
+		return
+	}
+	t.Fatal("Authelia container missing")
+}
+
 type activationLookupClient struct {
 	dynamic.Interface
 }

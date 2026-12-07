@@ -335,7 +335,6 @@ spec:
         {{- if $direct }}
         - name: verify
           containerPort: 9092
-          name: entry-verify
         readinessProbe:
           exec:
             command: ["/bin/sh", "-ec", "wget -T 2 -S -O /dev/null http://127.0.0.1:9092/api/verify 2>&1 | grep -q 'HTTP/1.1 403 '"]
