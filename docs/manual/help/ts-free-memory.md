@@ -12,6 +12,8 @@ head:
 
 Use this guide when you stop an app (for example in Settings) but system memory is not freed, or when installation or restore fails because of insufficient memory.
 
+If an app stops on its own while it is running, see [Memory protection and automatic app stops](../memory-protection.md).
+
 ## Condition
 - Market reports that there is not enough memory to install or restore an app.
 - You stop an application manually in Settings, but memory usage does not drop.

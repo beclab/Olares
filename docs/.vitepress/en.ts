@@ -438,6 +438,10 @@ const side = {
           link: "/manual/olares/resources-usage",
         },
         {
+          text: "Memory protection and automatic app stops",
+          link: "/manual/memory-protection",
+        },
+        {
           text: "Check Olares status and Olares Space usage",
           link: "/manual/space/manage-olares",
         },
