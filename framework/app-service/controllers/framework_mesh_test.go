@@ -15,6 +15,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	kubefake "k8s.io/client-go/kubernetes/fake"
 	"k8s.io/utils/ptr"
@@ -236,4 +237,91 @@ func TestMarketHandoffRequiresTheEnrolledUserUIDAndOriginalContract(t *testing.T
 	if err != nil || len(result.GetOwnerReferences()) != 0 || result.GetLabels()[catalog.OwnerLabel] != catalog.Owner || result.GetUID() != live.GetUID() {
 		t.Fatal(result, err)
 	}
+}
+
+func TestFreshMarketDesktopRequiresEnrolledActiveIAMUser(t *testing.T) {
+	scheme := runtime.NewScheme()
+	if err := iam.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	if err := core.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	state := frameworkmesh.Framework{DirectAuth: true, Phase: frameworkmesh.StrictMarket, Tenants: []frameworkmesh.Tenant{
+		{Name: "alice", UserUID: "uid-alice", MarketReader: true}, {Name: "bob", UserUID: "uid-bob", MarketReader: true, MarketWriter: true},
+	}}
+	users := []string{"alice", "bob", "charlie"}
+	var initial []client.Object
+	for _, name := range users {
+		u := &iam.User{ObjectMeta: meta.ObjectMeta{Name: name, UID: types.UID("uid-" + name), Annotations: map[string]string{"bytetrade.io/wizard-status": "completed"}}}
+		u.Status.State = "Created"
+		ns := &core.Namespace{ObjectMeta: meta.ObjectMeta{Name: "user-space-" + name, UID: types.UID("namespace-" + name), Labels: map[string]string{"bytetrade.io/ns-owner": name, "bytetrade.io/ns-type": "user-space"}}}
+		initial = append(initial, u, ns)
+	}
+	reader := fake.NewClientBuilder().WithScheme(scheme).WithObjects(initial...).Build()
+	r := &NetworkPolicyReconciler{}
+	check := func(wantAlice, wantAliceInstall bool) {
+		t.Helper()
+		objects, err := r.frameworkTenantPolicies(t.Context(), reader, &core.ConfigMap{}, state)
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := map[string]bool{}
+		for _, o := range objects {
+			name, desktop := strings.CutPrefix(o.GetName(), "market-desktop-")
+			if !desktop || o.GetKind() != "HTTPRoute" {
+				continue
+			}
+			rules, _, _ := unstructured.NestedSlice(o.Object, "spec", "rules")
+			install := false
+			for _, raw := range rules[0].(map[string]any)["matches"].([]any) {
+				m := raw.(map[string]any)
+				if m["headers"].([]any)[0].(map[string]any)["value"] != name {
+					t.Fatal("tenant mismatch", m)
+				}
+				if strings.HasSuffix(m["path"].(map[string]any)["value"].(string), "/install$") {
+					install = true
+				}
+			}
+			found[name] = install
+		}
+		alice, ok := found["alice"]
+		if ok != wantAlice || alice != wantAliceInstall || !found["bob"] {
+			t.Fatal("wrong grants", found)
+		}
+		if _, ok := found["charlie"]; ok {
+			t.Fatal("unregistered tenant granted")
+		}
+	}
+	check(true, false)
+	alice := initial[0].(*iam.User)
+	var authz *unstructured.Unstructured
+	for _, o := range marketLifecycleResources("alice") {
+		if o.GetName() != "market-lifecycle-alice" {
+			continue
+		}
+		o.SetOwnerReferences([]meta.OwnerReference{*meta.NewControllerRef(alice, iam.SchemeGroupVersion.WithKind("User"))})
+		if err := reader.Create(t.Context(), o); err != nil {
+			t.Fatal(err)
+		}
+		if o.GetKind() == "AuthorizationPolicy" {
+			authz = o
+		}
+	}
+	check(true, true)
+	if err := reader.Delete(t.Context(), authz); err != nil {
+		t.Fatal(err)
+	}
+	check(true, false)
+	state.Tenants[0].MarketReader = false
+	check(false, false)
+	state.Tenants[0].MarketReader = true
+	state.Tenants[0].UserUID = "old-alice"
+	check(false, false)
+	state.Tenants[0].UserUID = "uid-alice"
+	alice.Annotations["bytetrade.io/wizard-status"] = "pending"
+	if err := reader.Update(t.Context(), alice); err != nil {
+		t.Fatal(err)
+	}
+	check(false, false)
 }

@@ -207,12 +207,49 @@ func (f Framework) marketObjects() []unstructured.Unstructured {
 			continue
 		}
 		sa := serviceAccount("user-system-"+t.Name, "bytetrade-sys-ops")
-		if f.DirectAuth {
-			sa = serviceAccount("user-space-"+t.Name, "system-frontend")
+		directory := []any{serviceAccount(Namespace, "provider-sa")}
+		if !f.DirectAuth {
+			out = append(out, routeObjects("market-backend", "market-provider-"+t.Name, []any{httpMatch("", "/app-store/api/v2", "PathPrefix", t.Name)}, []any{sa})...)
+			directory = append(directory, sa)
 		}
-		out = append(out, routeObjects("market-backend", "market-provider-"+t.Name, []any{httpMatch("", "/app-store/api/v2", "PathPrefix", t.Name)}, []any{sa})...)
-		out = append(out, routeObjects("market-backend", "market-model-directory-"+t.Name, []any{httpMatch("GET", "/app-store/api/v2/llm-providers", "Exact", t.Name), httpMatch("GET", "/app-store/api/v2/installed-apps", "Exact", t.Name)}, []any{serviceAccount(Namespace, "provider-sa"), sa})...)
+		// In direct mode the desktop grant belongs to the activated IAM User.
+		out = append(out, routeObjects("market-backend", "market-model-directory-"+t.Name, []any{httpMatch("GET", "/app-store/api/v2/llm-providers", "Exact", t.Name), httpMatch("GET", "/app-store/api/v2/installed-apps", "Exact", t.Name)}, directory)...)
 	}
 	selector := map[string]any{"app": "appstore", "traffic.olares.io/market-backend-mtls": "required"}
 	return append(out, server("market-backend", 8080, selector), server("market-chart-repository", 82, selector))
+}
+
+// desktopMarketMatches is the browser contract on the active tenant's Market route.
+func desktopMarketMatches(tenant string, writer bool) []any {
+	const base = "/app-store/api/v2"
+	var matches []any
+	for _, path := range []string{"/market/data", "/market/state", "/market/statesimple", "/market/pages", "/market/categories", "/market/search"} {
+		matches = append(matches, httpMatch("GET", base+path, "Exact", tenant))
+	}
+	matches = append(matches, httpMatch("POST", base+"/apps", "Exact", tenant))
+	if writer {
+		matches = append(matches, httpMatch("POST", "^"+base+"/apps/[a-z0-9][a-z0-9-]*/install$", "RegularExpression", tenant))
+	}
+	return matches
+}
+
+// DesktopMarketGrant binds the reviewed routes to one tenant frontend.
+func DesktopMarketGrant(tenant string, writer bool) []unstructured.Unstructured {
+	return routeObjects("market-backend", "market-desktop-"+tenant, desktopMarketMatches(tenant, writer), []any{serviceAccount("user-space-"+tenant, "system-frontend")})
+}
+
+// DesktopMarketReceiver verifies the deny listener, accepted route and exact tenant identity
+// before adding cross-namespace transport. Withdrawal of any component closes transport.
+func DesktopMarketReceiver(tenant string, read func(kind, name string) (*unstructured.Unstructured, error)) bool {
+	if !validTenant(tenant) {
+		return false
+	}
+	const parent = "market-backend"
+	listener := server(parent, 8080, map[string]any{"app": "appstore", "traffic.olares.io/market-backend-mtls": "required"})
+	for _, writer := range []bool{false, true} {
+		if checkReceiver(parent, append(DesktopMarketGrant(tenant, writer), listener), read) == nil {
+			return true
+		}
+	}
+	return false
 }

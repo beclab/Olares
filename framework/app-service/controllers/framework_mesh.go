@@ -10,6 +10,7 @@ import (
 	catalog "github.com/beclab/Olares/framework/app-service/networkpolicy"
 	"github.com/beclab/Olares/framework/app-service/networkpolicy/frameworkmesh"
 	"github.com/beclab/Olares/framework/app-service/pkg/security"
+	"github.com/beclab/Olares/framework/app-service/pkg/users/activeusers"
 	iam "github.com/beclab/api/iam/v1alpha2"
 	corev1 "k8s.io/api/core/v1"
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
@@ -217,8 +218,7 @@ func (r *NetworkPolicyReconciler) frameworkTenantPolicies(ctx context.Context, r
 			if tenant == "" || ns.Name != "user-space-"+tenant || ns.UID == "" || ns.DeletionTimestamp != nil {
 				continue
 			}
-			var user meta.PartialObjectMetadata
-			user.SetGroupVersionKind(iam.SchemeGroupVersion.WithKind("User"))
+			var user iam.User
 			err := reader.Get(ctx, client.ObjectKey{Name: tenant}, &user)
 			if apierrors.IsNotFound(err) || apimeta.IsNoMatchError(err) {
 				continue
@@ -228,6 +228,18 @@ func (r *NetworkPolicyReconciler) frameworkTenantPolicies(ctx context.Context, r
 			}
 			if user.UID == "" || user.DeletionTimestamp != nil {
 				continue
+			}
+			if desired.Phase == frameworkmesh.StrictMarket && activeusers.IsActivated(&user) {
+				enrollment := slices.IndexFunc(desired.Tenants, func(t frameworkmesh.Tenant) bool {
+					return t.Name == tenant && t.MarketReader && t.UserUID == string(user.UID)
+				})
+				if enrollment >= 0 {
+					writer := desired.Tenants[enrollment].MarketWriter
+					if !writer {
+						writer = hasUserMarketInstallGrant(ctx, reader, &user)
+					}
+					objects = append(objects, frameworkmesh.DesktopMarketGrant(tenant, writer)...)
+				}
 			}
 			grants, err := frameworkmesh.DirectTenantGrants(tenant)
 			if err != nil {
@@ -244,6 +256,26 @@ func (r *NetworkPolicyReconciler) frameworkTenantPolicies(ctx context.Context, r
 		}
 	}
 	return objects, nil
+}
+
+// Fresh installations enroll Market lifecycle separately after activation. A browser
+// install may use that permission only while its full user-owned contract exists.
+func hasUserMarketInstallGrant(ctx context.Context, reader client.Reader, user *iam.User) bool {
+	verified := 0
+	for _, want := range marketLifecycleResources(user.Name) {
+		if want.GetName() != "market-lifecycle-"+user.Name {
+			continue
+		}
+		current := &unstructured.Unstructured{}
+		current.SetGroupVersionKind(want.GroupVersionKind())
+		if err := reader.Get(ctx, client.ObjectKeyFromObject(want), current); err != nil ||
+			current.GetDeletionTimestamp() != nil || !meta.IsControlledBy(current, user) ||
+			current.GetLabels()[marketTenantKey] != user.Name || !frameworkPolicySpecMatches(want, current) {
+			return false
+		}
+		verified++
+	}
+	return verified == 3
 }
 
 func reconcileReleaseObjects(ctx context.Context, dc dynamic.Interface, namespace, scope string, desired []unstructured.Unstructured, tenantUIDs map[string]string) error {

@@ -50,6 +50,9 @@ func TestMarketTenantEnrollmentReconcilesOwnedPolicies(t *testing.T) {
 		}
 	}
 	resources := marketTenantGrants(user.Name, true)
+	if len(resources) != 3 || resources[0].GetName() != "market-model-directory-bob" {
+		t.Fatal("app-service must only enroll the shared provider directory")
+	}
 	find := func(desired *unstructured.Unstructured, want bool) *unstructured.Unstructured {
 		t.Helper()
 		got := &unstructured.Unstructured{}
@@ -74,14 +77,14 @@ func TestMarketTenantEnrollmentReconcilesOwnedPolicies(t *testing.T) {
 	identity := find(resources[1], true)
 	refs, _, _ := unstructured.NestedSlice(identity.Object, "spec", "identityRefs")
 	ref := refs[0].(map[string]any)
-	if len(refs) != 1 || ref["name"] != "system-frontend" || ref["namespace"] != "user-space-bob" {
+	if len(refs) != 1 || ref["name"] != "provider-sa" || ref["namespace"] != "os-framework" {
 		t.Fatalf("unexpected provider caller identities: %v", refs)
 	}
 	route := find(resources[0], true)
 	rules, _, _ := unstructured.NestedSlice(route.Object, "spec", "rules")
 	match := rules[0].(map[string]any)["matches"].([]any)[0].(map[string]any)
 	if match["headers"].([]any)[0].(map[string]any)["value"] != "bob" ||
-		match["path"].(map[string]any)["value"] != "/app-store/api/v2" {
+		match["path"].(map[string]any)["value"] != "/app-store/api/v2/llm-providers" || match["method"] != "GET" || match["path"].(map[string]any)["type"] != "Exact" {
 		t.Fatalf("provider route missing its tenant or API scope: %v", match)
 	}
 	var policies networkingv1.NetworkPolicyList

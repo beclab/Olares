@@ -452,3 +452,54 @@ func TestRetireProxyWithdrawsLastPeerWithoutOpeningRule(t *testing.T) {
 		t.Fatal("retired workload retained a grant")
 	}
 }
+
+func TestMarketDesktopTransportFollowsTheAcceptedTenantGrant(t *testing.T) {
+	f := frameworkmesh.Framework{DirectAuth: true, Phase: frameworkmesh.StrictMarket, Tenants: []frameworkmesh.Tenant{{Name: "alice", MarketReader: true}}}
+	objects, err := f.MarketObjects()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, o := range objects {
+		if o.GetName() == "market-provider-alice" || o.GetName() == "market-desktop-alice" {
+			t.Fatal("installer inventory recreated a desktop grant")
+		}
+	}
+	for _, tenant := range []string{"alice", "bob"} {
+		group := frameworkmesh.DesktopMarketGrant(tenant, tenant == "alice")
+		route := &group[0]
+		route.SetGeneration(2)
+		parents, _, _ := unstructured.NestedSlice(route.Object, "spec", "parentRefs")
+		route.Object["status"] = map[string]any{"parents": []any{map[string]any{"parentRef": parents[0], "controllerName": "linkerd.io/policy-controller", "conditions": []any{map[string]any{"type": "Accepted", "status": "True", "observedGeneration": int64(2)}}}}}
+		objects = append(objects, group...)
+	}
+	check := func(alice bool) {
+		t.Helper()
+		found := map[string]bool{}
+		for _, p := range MeshPolicies("os-framework", objects) {
+			tenant := p.Labels[TenantSourceLabel]
+			if tenant == "" {
+				continue
+			}
+			found[tenant] = true
+			wantPeer := namespacedPeer("user-space-"+tenant, meshedApp("olares-app"))
+			if p.Name != "market-desktop-"+tenant || !reflect.DeepEqual(p.Spec.Ingress, []netv1.NetworkPolicyIngressRule{{Ports: []netv1.NetworkPolicyPort{TCP(4143)}, From: []netv1.NetworkPolicyPeer{wantPeer}}}) {
+				t.Fatal("unexpected transport", p)
+			}
+		}
+		if found["alice"] != alice || !found["bob"] {
+			t.Fatal("unexpected tenant permissions", found)
+		}
+	}
+	check(true)
+	for i := range objects {
+		if objects[i].GetName() == "market-desktop-alice" && objects[i].GetKind() == "HTTPRoute" {
+			objects[i].SetGeneration(3)
+			check(false)
+			objects[i].SetGeneration(2)
+		}
+	}
+	objects = slices.DeleteFunc(objects, func(o unstructured.Unstructured) bool {
+		return o.GetName() == "market-desktop-alice" && o.GetKind() == "AuthorizationPolicy"
+	})
+	check(false)
+}

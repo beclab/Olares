@@ -214,6 +214,12 @@ func MeshPolicies(namespace string, objects []unstructured.Unstructured) []netv1
 		return o, nil
 	}
 	for key := range resources {
+		if tenant, ok := strings.CutPrefix(key, "HTTPRoute/market-desktop-"); ok && frameworkmesh.DesktopMarketReceiver(tenant, read) {
+			p := tenantIngress("market-desktop-"+tenant, namespace, map[string]string{"app": "appstore", "traffic.olares.io/market-backend-mtls": "required", "linkerd.io/control-plane-ns": "os-mesh"},
+				netv1.NetworkPolicyIngressRule{Ports: []netv1.NetworkPolicyPort{TCP(4143)}, From: []netv1.NetworkPolicyPeer{namespacedPeer("user-space-"+tenant, meshedApp("olares-app"))}})
+			p.Labels[TenantSourceLabel] = tenant
+			out = append(out, p)
+		}
 		tenant, ok := strings.CutPrefix(key, "HTTPRoute/auth-reset-")
 		if !ok {
 			continue

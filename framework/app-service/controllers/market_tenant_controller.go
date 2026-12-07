@@ -151,22 +151,17 @@ func (r *MarketTenantReconciler) reconcileMarketResource(ctx context.Context, us
 
 func marketTenantGrants(tenant string, direct bool) []*unstructured.Unstructured {
 	caller := marketServiceAccount("bytetrade-sys-ops", "user-system-"+tenant)
-	if direct {
-		caller = marketServiceAccount("system-frontend", "user-space-"+tenant)
-	}
+	directory := []any{marketServiceAccount("provider-sa", marketNamespace)}
 	var resources []*unstructured.Unstructured
-	for _, grant := range []struct {
-		name       string
-		matches    []any
-		identities []any
-	}{
-		{"market-provider-" + tenant, []any{marketTenantMatch(tenant, "/app-store/api/v2", "PathPrefix", "")}, []any{caller}},
-		{"market-model-directory-" + tenant, []any{marketTenantMatch(tenant, "/app-store/api/v2/llm-providers", "Exact", "GET"), marketTenantMatch(tenant, "/app-store/api/v2/installed-apps", "Exact", "GET")},
-			[]any{marketServiceAccount("provider-sa", marketNamespace), caller}},
-	} {
-		resources = append(resources, marketRoute(tenant, marketServer, grant.name, grant.matches))
-		resources = append(resources, marketRouteAccess(tenant, grant.name, grant.name, grant.identities)...)
+	if !direct {
+		name := "market-provider-" + tenant
+		resources = append(resources, marketRoute(tenant, marketServer, name, []any{marketTenantMatch(tenant, "/app-store/api/v2", "PathPrefix", "")}))
+		resources = append(resources, marketRouteAccess(tenant, name, name, []any{caller})...)
+		directory = append(directory, caller)
 	}
+	name := "market-model-directory-" + tenant
+	resources = append(resources, marketRoute(tenant, marketServer, name, []any{marketTenantMatch(tenant, "/app-store/api/v2/llm-providers", "Exact", "GET"), marketTenantMatch(tenant, "/app-store/api/v2/installed-apps", "Exact", "GET")}))
+	resources = append(resources, marketRouteAccess(tenant, name, name, directory)...)
 	return resources
 }
 
