@@ -1,5 +1,6 @@
 ---
 outline: [2, 3]
+noindex: true
 description: 使用 Wise 构建知识库的完整教程，学习如何收集网页内容、管理文档、订阅 RSS 和搜索资料，打造个人信息中心。
 head:
   - - meta

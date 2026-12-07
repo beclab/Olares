@@ -168,10 +168,6 @@ const side = {
           text: "使用 LarePass 私密翻译网页",
           link: "/zh/manual/tutorial/translate-webpages-with-larepass",
         },
-        {
-          text: "使用 Wise 打造知识中枢",
-          link: "/zh/manual/best-practices/organize-content",
-        },
       ],
     },
     {
