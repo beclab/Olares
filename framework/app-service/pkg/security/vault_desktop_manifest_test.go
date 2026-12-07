@@ -46,6 +46,7 @@ func desktopAssetInit(t *testing.T) corev1.Container {
 	return init
 }
 
+const marketProvider = "    location /app-store/ {\n        proxy_pass http://AppstoreBackendServer;\n    }\n"
 const settingsBackup = "    location /apis/backup {\n        proxy_pass http://BackupServer;\n    }\n"
 const controlMiddleware = "    location /middleware {\n        proxy_pass http://Middleware;\n    }\n"
 
@@ -70,7 +71,7 @@ func TestDesktopStagesOnlyTheVaultPublicRPC(t *testing.T) {
 			if err := os.Mkdir(filepath.Join(source, "nginxs"), 0755); err != nil {
 				t.Fatal(err)
 			}
-			for name, block := range map[string]string{"vault.conf": tc.block, "settings.conf": admin + settingsBackup, "dashboard-control-hub.conf": controlMiddleware} {
+			for name, block := range map[string]string{"market.conf": marketProvider, "vault.conf": tc.block, "settings.conf": admin + settingsBackup, "dashboard-control-hub.conf": controlMiddleware} {
 				if err := os.WriteFile(filepath.Join(source, "nginxs", name), []byte(block), 0644); err != nil {
 					t.Fatal(err)
 				}
@@ -124,8 +125,8 @@ func TestDesktopWithholdsLegacyAdministration(t *testing.T) {
 				t.Fatal(err)
 			}
 			sites := map[string]string{
-				"vault.conf":    "location /server {\nproxy_pass http://vault:28080;\n}\n",
-				"settings.conf": tc.backup, "dashboard-control-hub.conf": tc.middleware,
+				"vault.conf":  "location /server {\nproxy_pass http://vault:28080;\n}\n",
+				"market.conf": marketProvider, "settings.conf": tc.backup, "dashboard-control-hub.conf": tc.middleware,
 			}
 			for name, body := range sites {
 				if err := os.WriteFile(filepath.Join(src, "nginxs", name), []byte(body), 0644); err != nil {
@@ -153,5 +154,29 @@ func TestDesktopWithholdsLegacyAdministration(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestMarketDesktopBindsTheGatewaySessionToTheTenant(t *testing.T) {
+	const chart = "../../../../apps/.olares/config/user/helm-charts/system-apps/templates/olares-app.yaml"
+	for _, tenant := range []string{"alice", "bob"} {
+		values := map[string]any{"bfl": map[string]any{"username": tenant}, "userspace": map[string]any{"appCache": "/cache", "appData": "/app", "userData": "/user"}}
+		objs, err := renderMeshManifestsInNamespace(t, "user-space-"+tenant, true, values, chart)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m := objs["ConfigMap/olares-app-nginx-config"]["data"].(map[string]any)
+		location := m["market-desktop.inc"].(string)
+		for _, line := range []string{
+			"if ($http_l5d_client_id != \"app-gateway-proxy.os-gateway.serviceaccount.identity.os-mesh.cluster.local\") { return 403; }",
+			"if ($http_remote_user != \"" + tenant + "\") { return 403; }",
+			"if ($market_desktop_allowed = 0) { return 403; }", "if ($market_desktop_json = 0) { return 415; }",
+			"proxy_pass_request_headers off;", "proxy_set_header X-Bfl-User $http_remote_user;",
+			"proxy_pass http://market-desktop.os-framework.svc.cluster.local:81/app-store/;",
+		} {
+			if !strings.Contains(location, line) {
+				t.Fatalf("missing Market identity or routing condition %q", line)
+			}
+		}
 	}
 }

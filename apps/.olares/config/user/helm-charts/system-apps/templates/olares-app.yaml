@@ -326,6 +326,7 @@ spec:
               dest=$1
               replace_location settings.conf /apis/backup 'http://BackupServer;' 'return 403;'
               replace_location dashboard-control-hub.conf /middleware 'http://Middleware;' 'return 403;'
+              replace_location market.conf /app-store/ 'http://AppstoreBackendServer;' 'include /etc/nginx/market-desktop.inc;'
             - olares-app-init
             - /www
           workingDir: /apps
@@ -364,6 +365,9 @@ spec:
             - name: olares-app-nginx-config
               mountPath: /etc/nginx/nginx.conf
               subPath: nginx.conf
+            - name: olares-app-nginx-config
+              mountPath: /etc/nginx/market-desktop.inc
+              subPath: market-desktop.inc
             - name: olares-app-nginx-config
               mountPath: /etc/nginx/conf.d/headscale.conf
               subPath: headscale.conf
@@ -535,6 +539,8 @@ spec:
             items:
               - key: nginx.conf
                 path: nginx.conf
+              - key: market-desktop.inc
+                path: market-desktop.inc
               - key: headscale.conf
                 path: headscale.conf
 
@@ -744,8 +750,29 @@ data:
         ''      close;
         }
 
+        map "$request_method:$uri" $market_desktop_allowed {
+            default 0;
+            ~^GET:/app-store/api/v2/market/(data|state|statesimple|pages|categories|search)$ 1;
+            ~^POST:/app-store/api/v2/apps$ 1;
+            ~^POST:/app-store/api/v2/apps/[a-z0-9][a-z0-9-]*/install$ 1;
+        }
+        map "$request_method:$http_content_type" $market_desktop_json {
+            default 0;
+            ~^GET: 1;
+            "~*^POST:application/json( *;.*)?$" 1;
+        }
         include /etc/nginx/conf.d/*.conf;
     }
+  market-desktop.inc: |-
+    # Linkerd supplies the gateway peer. Authelia supplies the session principal.
+    if ($http_l5d_client_id != "app-gateway-proxy.os-gateway.serviceaccount.identity.os-mesh.cluster.local") { return 403; }
+    if ($http_remote_user != {{ .Values.bfl.username | quote }}) { return 403; }
+    if ($market_desktop_allowed = 0) { return 403; }
+    if ($market_desktop_json = 0) { return 415; }
+    proxy_pass_request_headers off;
+    proxy_set_header X-Bfl-User $http_remote_user;
+    proxy_set_header Content-Type $content_type;
+    proxy_pass http://market-desktop.os-framework.svc.cluster.local:81/app-store/;
   headscale.conf: |-
     server {
         listen 85;

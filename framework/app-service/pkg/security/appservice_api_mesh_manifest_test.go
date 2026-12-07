@@ -870,6 +870,12 @@ func TestMarketMeshRequiresEnrollmentAndMatchingTenant(t *testing.T) {
 			(pod["annotations"].(map[string]any)["config.linkerd.io/default-inbound-policy"] == "deny") != activate {
 			t.Fatalf("incorrect workload activation: %v", pod)
 		}
+		desktop := resources["Service/market-desktop"]["spec"].(map[string]any)
+		wantDesktopSelector := map[string]any{"app": "appstore", enrollment: "required", "linkerd.io/control-plane-ns": "os-mesh"}
+		wantDesktopPorts := []any{map[string]any{"name": "http", "port": 81, "targetPort": 8080, "protocol": "TCP"}}
+		if !reflect.DeepEqual(desktop["selector"], wantDesktopSelector) || !reflect.DeepEqual(desktop["ports"], wantDesktopPorts) {
+			t.Fatalf("desktop Service can select a receiver outside strict Market: %v", desktop)
+		}
 		ports := resources["Service/appstore-svc"]["spec"].(map[string]any)["ports"].([]any)
 		wantPorts := []any{map[string]any{"name": "appstore-backend", "protocol": "TCP", "port": 81, "targetPort": 8080}}
 		if !activate {

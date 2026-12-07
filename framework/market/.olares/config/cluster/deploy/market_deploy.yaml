@@ -333,6 +333,23 @@ spec:
 apiVersion: v1
 kind: Service
 metadata:
+  name: market-desktop
+  namespace: {{ .Release.Namespace }}
+spec:
+  selector:
+    app: appstore
+    traffic.olares.io/market-backend-mtls: required
+    linkerd.io/control-plane-ns: os-mesh
+  ports:
+    - name: http
+      port: 81
+      targetPort: 8080
+      protocol: TCP
+
+---
+apiVersion: v1
+kind: Service
+metadata:
   name: appstore-svc
   namespace: {{ .Release.Namespace }}
 spec:
