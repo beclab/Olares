@@ -6,8 +6,8 @@ head:
     - name: keywords
       content: "Olares, Valheim, 英灵神殿, 专用服务器, 多人联机, 跨平台, 世界存档备份"
 app_version: "1.0.6"
-doc_version: "1.0"
-doc_updated: "2026-12-03"
+doc_version: "1.1"
+doc_updated: "2026-12-07"
 ---
 
 :::warning
@@ -31,7 +31,7 @@ doc_updated: "2026-12-03"
 
 ## 安装服务器
 
-1. 打开应用市场，搜索 **Valheim Server**。
+1. 打开应用市场，搜索“Valheim Server”。
 2. 点击**获取**，然后点击**安装**。搭建 Steam 私人服务器时，将 **SERVER_PUBLIC** 和 **CROSSPLAY** 保持为 `false`。确认安装前，填写以下字段。
 
    | 字段 | 填写内容 |
@@ -56,15 +56,18 @@ Steam 玩家通过 IP 直连时，请关闭跨平台联机（Crossplay）。如�
 
 ### 通过 LarePass 专用网络远程加入
 
-1. 在运行游戏的电脑上开启 [LarePass 专用网络](../manual/get-started/local-access.md)。
-2. 打开**设置** > **应用** > **Valheim Server** > **导出端口**，找到服务器地址和游戏的导出端口 `48456`。例如，有权访问 `alex.olares.com` 的玩家应填写 `alex.olares.com:48456`。
+此方式仅适用于玩家电脑已获准通过专用网络访问服主 Olares 的情况。开启连接到其他 Olares 的 LarePass 专用网络，并不会获得这台服务器的访问权限。没有该权限的好友可以[通过跨平台加入码加入](#通过跨平台加入码加入)。
+
+1. 在运行游戏的电脑上，使用有权访问服主 Olares 的账号登录 LarePass，再开启 [LarePass 专用网络](../manual/get-started/local-access.md)。
+2. 服主打开**设置** > **应用** > **Valheim Server** > **导出端口**，找到游戏的导出端口 `48456`，将自己的 Olares 域名和该端口一起发给玩家。例如，服主的 Olares ID 为 `alice123@olares.com` 时，服务器地址为 `alice123.olares.com:48456`。
 3. 在游戏的**加入游戏**页面通过 IP 添加这个地址，并输入服务器密码。
 
 ### 通过跨平台加入码加入
 
-1. 打开**设置** > **应用** > **Valheim Server** > **环境变量**，将 **CROSSPLAY** 设为 `true`。等待服务器重启并向 PlayFab 注册。
-2. 从启动台打开 Valheim Console，运行 `cat /config/join-code.txt` 查看当前加入码，再把加入码和服务器密码发给好友。
-3. 让好友在《英灵神殿》中选择**加入游戏** > **添加服务器**，输入加入码，再按提示输入服务器密码。同一局域网内的玩家也使用加入码。
+1. 打开**设置** > **应用** > **Valheim Server**，在**环境变量**下点击**管理环境变量**。
+2. 点击 **CROSSPLAY** 右侧的编辑图标，选择 `true`，然后点击**确认**。再点击**应用**，等待服务器重启并向 PlayFab 注册。
+3. 从启动台打开 Valheim Console，运行 `cat /config/join-code.txt` 查看当前加入码，再把加入码和服务器密码发给好友。
+4. 让好友在《英灵神殿》中选择**加入游戏** > **添加服务器**，输入加入码，再按提示输入服务器密码。同一局域网内的玩家也使用加入码。
 
 玩家通过 PlayFab 中继进入世界，无需 Olares 账号或 LarePass 专用网络。**SERVER_PUBLIC** 可以保持为 `false`，路由器也无需配置端口转发。
 
@@ -74,13 +77,17 @@ Steam 玩家通过 IP 直连时，请关闭跨平台联机（Crossplay）。如�
 
 ### 安排备份和重启
 
-打开**设置** > **应用** > **Valheim Server** > **环境变量**，选择适合大家游戏时间的计划。保存修改会重启游戏服务器。如果原有终端标签页断开，在 Valheim Console 中新建标签页即可。
+选择适合大家游戏时间的备份和重启计划：
 
 | 设置 | 默认值 | 其他选项 |
 | --- | --- | --- |
 | **BACKUPS_MAX_AGE** | 保留最近 3 天的备份 | 输入正整数，单位为天。 |
 | **BACKUPS_CRON** | 每小时第 05 分钟备份 | 每 6 小时一次，或每天 00:05。 |
 | **RESTART_CRON** | 每天 05:10 在无人在线时重启 | 每天 03:10、每周一 05:10，或关闭定时重启。 |
+
+1. 打开**设置** > **应用** > **Valheim Server**，在**环境变量**下点击**管理环境变量**。
+2. 点击设置项右侧的编辑图标，修改值后点击**确认**。如需修改其他设置项，重复此操作。
+3. 点击**应用**，等待游戏服务器重启。如果原有终端标签页断开，在 Valheim Console 中新建标签页即可。
 
 计划使用 Olares 用户时区。可在 Valheim Console 中运行 `date` 核对服务器时间。到了备份时间，打开**文件管理器** > **Data** > **valheim** > **backups**，查看带时间戳的 `worlds-*.zip`。当前世界存档位于 `Data/valheim/worlds_local`。
 
@@ -89,10 +96,13 @@ Steam 玩家通过 IP 直连时，请关闭跨平台联机（Crossplay）。如�
 1. 让玩家在游戏中按 **F2**，复制完整的平台用户 ID，保留前缀和大小写。
 2. 在 Valheim Console 中将 ID 添加到 `/config/adminlist.txt`，每行一个。运行以下命令，按提示粘贴 ID。已有条目会保留。
 
-   ```sh
+   ```bash
    if printf 'Platform user ID: ' && read -r player_id && [ -n "$player_id" ]; then
      grep -Fxq -- "$player_id" /config/adminlist.txt || printf '%s\n' "$player_id" >> /config/adminlist.txt
    fi
    ```
 
-3. 保存后等待 10–15 秒，再检查权限。服务器会在运行中读取名单，无需重启。玩家可在游戏控制台运行 `banned` 查看封禁名单，验证权限时不会改变其他玩家的状态。更多管理命令见 [Valheim 官方专用服务器指南](https://www.valheimgame.com/support/a-guide-to-dedicated-servers/)。
+3. 等待 10–15 秒，让服务器读取更新后的名单，无需重启服务器。
+4. 让玩家在《英灵神殿》的游戏设置中启用开发者控制台，进入世界后按 **F5** 打开它。在这个游戏内控制台运行 `banned`，即可检查管理员权限，不会改变其他玩家的状态。如果无法打开控制台，请参阅[官方控制台设置说明](https://www.valheimgame.com/support/how-to-enable-developer-mode/)，了解如何在不同平台使用 `-console` 启动参数。
+
+更多管理命令见 [Valheim 官方专用服务器指南](https://www.valheimgame.com/support/a-guide-to-dedicated-servers/)。

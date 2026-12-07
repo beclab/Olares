@@ -6,8 +6,8 @@ head:
     - name: keywords
       content: "Olares, Valheim, dedicated server, multiplayer, crossplay, world backups"
 app_version: "1.0.6"
-doc_version: "1.0"
-doc_updated: "2026-12-03"
+doc_version: "1.1"
+doc_updated: "2026-12-07"
 ---
 
 # Host a Valheim world for friends on Olares
@@ -27,7 +27,7 @@ With Valheim Server running on Olares, friends can play in the same world even w
 
 ## Install the server
 
-1. Open Market and search for **Valheim Server**.
+1. Open Market and search for "Valheim Server".
 2. Click **Get**, then **Install**. For a private Steam world, keep **SERVER_PUBLIC** and **CROSSPLAY** set to `false`. Set these fields before confirming installation:
 
    | Field | What to enter |
@@ -52,15 +52,18 @@ Keep Crossplay off for direct Steam connections. To invite Xbox or Microsoft Sto
 
 ### Join remotely with LarePass VPN
 
-1. Enable [LarePass VPN](../manual/get-started/local-access.md) on the computer running Valheim.
-2. Go to **Settings** > **Applications** > **Valheim Server** > **Export ports**. Share the server address and the exported game port, `48456`. For example, a player with access to `alex.olares.com` would enter `alex.olares.com:48456`.
+Use this method only when the player's computer already has authorized VPN access to the Olares hosting the server. Enabling LarePass VPN for another Olares does not grant access to this server. Friends without that access can [join with a crossplay code](#join-with-a-crossplay-code).
+
+1. On the computer running Valheim, sign in to LarePass with the account authorized to access the host's Olares, then enable [LarePass VPN](../manual/get-started/local-access.md#using-larepass-vpn).
+2. As the host, go to **Settings** > **Applications** > **Valheim Server** > **Export ports** and find the game's **Exported port**, `48456`. Share your Olares domain with this port. For example, if the host's Olares ID is `alice123@olares.com`, the server address is `alice123.olares.com:48456`.
 3. Add that address by IP in **Join Game** and enter the server password.
 
 ### Join with a crossplay code
 
-1. In **Settings** > **Applications** > **Valheim Server**, open **Environment variables** and set **CROSSPLAY** to `true`. Wait for the server to restart and register with PlayFab.
-2. Open Valheim Console from Launchpad. Run `cat /config/join-code.txt` and share the current code and server password with your friends.
-3. Ask your friends to open **Join Game** > **Add server** in Valheim, enter the join code, then enter the server password when prompted. Use the code even on the same LAN.
+1. Go to **Settings** > **Applications** > **Valheim Server**. Under **Environment variables**, click **Manage environment variables**.
+2. Click the edit icon next to **CROSSPLAY**, select `true`, and click **Confirm**. Click **Apply**, then wait for the server to restart and register with PlayFab.
+3. Open Valheim Console from Launchpad. Run `cat /config/join-code.txt` and share the current code and server password with your friends.
+4. Ask your friends to open **Join Game** > **Add server** in Valheim, enter the join code, then enter the server password when prompted. Use the code even on the same LAN.
 
 Players connect through the PlayFab relay. They can join without an Olares account or LarePass VPN. You can leave **SERVER_PUBLIC** set to `false` and leave your router’s port forwarding unchanged.
 
@@ -70,13 +73,17 @@ When players use a join code, the server connects to the PlayFab relay over the 
 
 ### Schedule backups and restarts
 
-In **Settings** > **Applications** > **Valheim Server** > **Environment variables**, choose a schedule that fits your group. Saving changes restarts the game server. If an open console tab disconnects, open a new tab in Valheim Console.
+Choose a backup and restart schedule that fits your group:
 
 | Setting | Default | Other choices |
 | --- | --- | --- |
 | **BACKUPS_MAX_AGE** | Keep backups for 3 days | Enter a positive whole number of days. |
 | **BACKUPS_CRON** | Every hour at 5 minutes past the hour | Every 6 hours or daily at 00:05. |
 | **RESTART_CRON** | Daily at 05:10, when no players are online | Daily at 03:10, Mondays at 05:10, or disabled. |
+
+1. Go to **Settings** > **Applications** > **Valheim Server**. Under **Environment variables**, click **Manage environment variables**.
+2. Click the edit icon next to a setting, update its value, and click **Confirm**. Repeat for any other settings you want to change.
+3. Click **Apply** and wait for the game server to restart. If an open console tab disconnects, open a new tab in Valheim Console.
 
 Schedules follow the Olares user's time zone. Run `date` in Valheim Console to check the server clock. After a scheduled backup, open **Files** > **Data** > **valheim** > **backups** and look for a timestamped `worlds-*.zip`. The live world is under `Data/valheim/worlds_local`.
 
@@ -85,10 +92,13 @@ Schedules follow the Olares user's time zone. Run `date` in Valheim Console to c
 1. Ask the player to press **F2** in Valheim and copy their full platform user ID, including the prefix and its original letter case.
 2. In Valheim Console, append the ID to `/config/adminlist.txt`, one ID per line. This command prompts for the ID and preserves existing entries:
 
-   ```sh
+   ```bash
    if printf 'Platform user ID: ' && read -r player_id && [ -n "$player_id" ]; then
      grep -Fxq -- "$player_id" /config/adminlist.txt || printf '%s\n' "$player_id" >> /config/adminlist.txt
    fi
    ```
 
-3. Wait 10–15 seconds before checking permissions. The server reads changes while running. The player can use the in-game console command `banned` to check access without changing anyone's status. See the [Valheim dedicated server guide](https://www.valheimgame.com/support/a-guide-to-dedicated-servers/) for the available moderation commands.
+3. Wait 10–15 seconds for the server to read the updated list. No server restart is needed.
+4. Ask the player to enable the developer console in Valheim's game settings, then press **F5** while in the world to open it. Run `banned` in this in-game console to check administrator access without changing anyone's status. If the console does not open, see the [official console setup instructions](https://www.valheimgame.com/support/how-to-enable-developer-mode/), which cover the `-console` launch option for different platforms.
+
+See the [Valheim dedicated server guide](https://www.valheimgame.com/support/a-guide-to-dedicated-servers/) for the available moderation commands.
