@@ -251,7 +251,7 @@ func defaultBinding(ctx context.Context, c client.Client, req *unstructured.Unst
 	source["requestDigest"] = spec["requestDigest"]
 	scope := objectMap(spec, "accessScope")
 	b := boundPolicy{policy: PolicySpec{Namespace: bindingRef(target, "namespaceRef").Name}, source: source, target: target, scope: scope}
-	if err := b.resolveEndpoints(ctx, c); err != nil {
+	if err := b.resolveEndpoints(ctx, c, req); err != nil {
 		return nil, err
 	}
 	return map[string]any{"source": source, "target": target, "accessScope": scope, "requestRef": approvalRef(req)}, nil

@@ -26,7 +26,7 @@ spec:
         properties:
           spec:
             type: object
-            description: Immutable directory of reviewed capabilities for a provider artifact.
+            description: Immutable release review and exported HTTP capabilities.
             required:
             - release
             - reviewRef
@@ -65,9 +65,11 @@ spec:
                 minLength: 1
                 maxLength: 128
                 pattern: "^[A-Za-z0-9][A-Za-z0-9._:-]*$"
+              callerOnly:
+                type: boolean
+                description: A reviewed consumer artifact with no exported capabilities.
               capabilities:
                 type: array
-                minItems: 1
                 maxItems: 32
                 items:
                   type: object
@@ -162,6 +164,8 @@ spec:
                 x-kubernetes-list-map-keys:
                 - id
             x-kubernetes-validations:
+            - rule: "(has(self.callerOnly) && self.callerOnly) == (size(self.capabilities) == 0)"
+              message: A provider must export a capability and a caller-only review must export none.
             - rule: self == oldSelf
               message: The published material is immutable
           status:

@@ -25,7 +25,7 @@ const (
 	writerGuard   = "olares-access-projection-writer"
 )
 
-var requiredGuards = []string{"olares-access-posture", "olares-access-grant-lifecycle", writerGuard}
+var requiredGuards = []string{"olares-access-posture", "olares-access-grant-lifecycle", "olares-access-instance-registration", "olares-access-reviewed-authority", writerGuard}
 
 // RunCoordinator acquires its own Lease even when other app-service
 // controllers run without leader election. Only the holder can project grants.
@@ -211,6 +211,16 @@ func reconcilePolicyPass(ctx context.Context, c client.Client, ready bool) error
 		}
 		if err := ReconcileAccessPolicy(ctx, c, u, true); err != nil {
 			klog.Warningf("reconcile access policy %s: %v", u.GetName(), err)
+		}
+	}
+	var requests unstructured.UnstructuredList
+	requests.SetGroupVersionKind(accessGVK("AppAccessRequestList"))
+	if err := c.List(ctx, &requests, client.InNamespace(PolicyNamespace)); err != nil {
+		return err
+	}
+	for i := range requests.Items {
+		if err := issueInstallGrant(ctx, c, &requests.Items[i]); err != nil {
+			klog.Warningf("resolve approved install request %s: %v", requests.Items[i].GetName(), err)
 		}
 	}
 	return nil

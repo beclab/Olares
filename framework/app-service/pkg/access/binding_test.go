@@ -491,19 +491,23 @@ func TestBoundApplicationOwnership(t *testing.T) {
 	release := objectMap(side, "release")
 	app := mustObject(t, c, schema.GroupVersionKind{Group: "app.bytetrade.io", Version: "v1alpha1", Kind: "Application"}, "", "source")
 	for _, tc := range []struct {
-		profile string
-		system  any
-		shared  string
-		want    bool
+		profile, namespace string
+		system             any
+		shared             string
+		want               bool
 	}{
-		{"Platform", true, "", true},
-		{"Platform", false, "", false},
-		{"Shared", false, "true", true},
-		{"Shared", false, "", false},
-		{"Shared", true, "true", false},
-		{"User", "invalid", "", false},
-		{"Unknown", false, "", false},
+		{"Platform", "os-framework", true, "", true},
+		{"Platform", "user-space-alice", true, "", false},
+		{"Shared", "user-space-alice", false, "true", false},
+		{"Platform", "os-framework", false, "", false},
+		{"Shared", "editor-shared", false, "true", true},
+		{"Shared", "editor-shared", false, "", false},
+		{"Shared", "editor-shared", true, "true", false},
+		{"User", "editor-alice", "invalid", "", false},
+		{"Unknown", "editor-alice", false, "", false},
 	} {
+		side["namespaceRef"].(map[string]any)["name"] = tc.namespace
+		app.Object["spec"].(map[string]any)["namespace"] = tc.namespace
 		app.Object["spec"].(map[string]any)["isSysApp"] = tc.system
 		app.SetLabels(map[string]string{"app.bytetrade.io/app-shared": tc.shared})
 		if err := c.Update(ctx, app); err != nil {

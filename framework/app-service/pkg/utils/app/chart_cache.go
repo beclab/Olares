@@ -379,3 +379,45 @@ func pruneChartVersions(appDir, current string, keep int, maxAge time.Duration, 
 		}
 	}
 }
+
+// InstalledChartDigest reads the installer's completion marker outside the
+// extracted chart. A chart cannot supply its own release identity.
+func InstalledChartDigest(chart string) (string, error) {
+	root, err := filepath.Abs(appcfg.ChartsPath)
+	if err != nil {
+		return "", err
+	}
+	absolute, err := filepath.Abs(chart)
+	if err != nil {
+		return "", err
+	}
+	actual, err := filepath.EvalSymlinks(absolute)
+	if err != nil {
+		return "", err
+	}
+	root, err = filepath.EvalSymlinks(root)
+	if err != nil {
+		return "", err
+	}
+	rel, err := filepath.Rel(root, actual)
+	if err != nil {
+		return "", err
+	}
+	parts := strings.Split(rel, string(filepath.Separator))
+	if !filepath.IsLocal(rel) || len(parts) != 5 {
+		return "", fmt.Errorf("provider registration requires a verified cached chart")
+	}
+	marker, err := readLimited(filepath.Join(filepath.Dir(actual), chartCompleteMarker))
+	if err != nil {
+		return "", err
+	}
+	hexDigest := strings.TrimSpace(string(marker))
+	if len(hexDigest) != sha256.Size*2 || hexDigest != strings.ToLower(hexDigest) || !strings.HasSuffix(parts[3], "-"+hexDigest[:12]) {
+		return "", fmt.Errorf("invalid installed chart marker")
+	}
+	digest := "sha256:" + hexDigest
+	if _, err := parseSHA256Digest(digest); err != nil {
+		return "", err
+	}
+	return digest, nil
+}

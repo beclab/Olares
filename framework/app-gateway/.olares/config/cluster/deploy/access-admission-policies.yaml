@@ -205,3 +205,73 @@ metadata:
 spec:
   policyName: olares-access-default-approval
   validationActions: [Deny, Audit]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: olares-access-instance-registration
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["app.bytetrade.io"]
+        apiVersions: ["v1alpha1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["applications"]
+  variables:
+    - name: before
+      expression: "oldObject != null && has(oldObject.metadata.annotations) ? oldObject.metadata.annotations : {}"
+    - name: after
+      expression: "has(object.metadata.annotations) ? object.metadata.annotations : {}"
+  validations:
+    - expression: >-
+        ['access.olares.io/catalog-uid', 'access.olares.io/provider-capabilities', 'access.olares.io/artifact-digest',
+         'access.olares.io/publisher-id', 'access.olares.io/release-version'].all(k,
+          (k in variables.before) == (k in variables.after) &&
+          (!(k in variables.before) || variables.before[k] == variables.after[k])) ||
+        (request.userInfo.username == 'system:serviceaccount:os-framework:os-internal' &&
+         has(request.userInfo.extra) && 'authentication.kubernetes.io/pod-name' in request.userInfo.extra &&
+         request.userInfo.extra['authentication.kubernetes.io/pod-name'].exists(n,n.startsWith('app-service-')))
+      message: Only the application installer may bind an installed instance to a reviewed release.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: olares-access-instance-registration
+spec:
+  policyName: olares-access-instance-registration
+  validationActions: [Deny, Audit]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: olares-access-reviewed-authority
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["access.olares.io"]
+        apiVersions: ["v1alpha1"]
+        operations: ["CREATE", "UPDATE", "DELETE"]
+        resources: ["appcapabilitysets", "appaccessrequests/status"]
+  validations:
+    - expression: >-
+        request.namespace == 'os-app-access' &&
+        (request.userInfo.groups.exists(g, g == 'system:masters') ||
+         request.userInfo.username == 'system:serviceaccount:os-app-access:app-access-controller' ||
+         (request.userInfo.username == 'system:serviceaccount:kube-system:olares-traffic-policy-controller' &&
+          ((request.resource.resource == 'appcapabilitysets' && request.operation == 'CREATE' &&
+            object.metadata.name.startsWith('system-activation-') && object.spec.reviewRef == 'olares-offline-release' &&
+            object.spec.release.applicationId == 'olares-activation' && object.spec.release.publisherId == 'olares') ||
+           (request.subResource == 'status' && request.operation == 'UPDATE' &&
+            has(object.status.decision) && has(object.status.decision.approvalMode) &&
+            object.status.decision.approvalMode == 'SameTenantDefault' && object.spec.accessScope.relation == 'SameUser'))))
+      message: Only the trusted review authority may record artifact reviews or user approval receipts.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: olares-access-reviewed-authority
+spec:
+  policyName: olares-access-reviewed-authority
+  validationActions: [Deny, Audit]

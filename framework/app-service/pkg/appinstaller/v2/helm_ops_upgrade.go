@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"github.com/beclab/Olares/framework/app-service/pkg/appcfg"
-	v1 "github.com/beclab/Olares/framework/app-service/pkg/appinstaller"
 	"github.com/beclab/Olares/framework/app-service/pkg/errcode"
 	"github.com/beclab/Olares/framework/app-service/pkg/helm"
 	"github.com/beclab/Olares/framework/app-service/pkg/kubesphere"
@@ -84,7 +83,7 @@ func (h *HelmOpsV2) Upgrade() error {
 		return err
 	}
 
-	if err = h.RegisterOrUnregisterAppProvider(v1.Register); err != nil {
+	if err = h.RegisterProviderAccess(); err != nil {
 		klog.Errorf("Failed to register app provider err=%v", err)
 		return err
 	}

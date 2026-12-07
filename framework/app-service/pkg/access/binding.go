@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"maps"
 	"reflect"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/constants"
@@ -123,10 +125,10 @@ func (b *boundPolicy) resolve(ctx context.Context, c client.Client) error {
 		return err
 	}
 
-	return b.resolveEndpoints(ctx, c)
+	return b.resolveEndpoints(ctx, c, req)
 }
 
-func (b *boundPolicy) resolveEndpoints(ctx context.Context, c client.Client) error {
+func (b *boundPolicy) resolveEndpoints(ctx context.Context, c client.Client, req *unstructured.Unstructured) error {
 	catalog, err := boundObject(ctx, c, PolicyNamespace, accessGVK("AppCapabilitySet"), bindingRef(b.target, "capabilitySetRef"))
 	if err != nil {
 		return err
@@ -167,6 +169,14 @@ func (b *boundPolicy) resolveEndpoints(ctx context.Context, c client.Client) err
 			if err := privateNamespace(instance.app, &ns); err != nil {
 				return err
 			}
+		}
+	}
+	if strings.HasPrefix(req.GetName(), "install-") {
+		if value(req.Object, "spec", "installTransactionId") != string(sourceApp.GetUID()) ||
+			sourceApp.GetAnnotations()[catalogAnnotation] == "" ||
+			targetApp.GetAnnotations()[catalogAnnotation] != string(catalog.GetUID()) ||
+			!slices.Contains(strings.Split(targetApp.GetAnnotations()[capabilitiesAnnotation], ","), value(b.target, "capabilityId")) {
+			return fmt.Errorf("install request no longer matches registered instances")
 		}
 	}
 	if sourceApp.GetUID() == targetApp.GetUID() {
@@ -295,6 +305,16 @@ func matchesInstalledRelease(app *unstructured.Unstructured, release map[string]
 		annotations["access.olares.io/publisher-id"] == value(release, "publisherId")
 }
 
+func platformNamespace(name string) bool {
+	return name == "os-framework" || name == "os-platform" || name == "os-protected"
+}
+
+func sharedApplication(obj *unstructured.Unstructured) bool {
+	ns := value(obj.Object, "spec", "namespace")
+	return strings.HasSuffix(ns, "-shared") && !strings.HasPrefix(ns, "user-space-") && !strings.HasPrefix(ns, "user-system-") &&
+		(obj.GetLabels()[constants.AppSharedLabel] == constants.AppSharedTrue || obj.GetLabels()["app.bytetrade.io/scope"] == "shared")
+}
+
 func boundApplication(ctx context.Context, c client.Client, side, release, profile map[string]any) (*unstructured.Unstructured, error) {
 	obj, err := boundObject(ctx, c, "", schema.GroupVersionKind{Group: "app.bytetrade.io", Version: "v1alpha1", Kind: "Application"}, bindingRef(side, "instanceRef"))
 	if err != nil {
@@ -311,11 +331,11 @@ func boundApplication(ctx context.Context, c client.Client, side, release, profi
 	shared := obj.GetLabels()[constants.AppSharedLabel] == constants.AppSharedTrue || obj.GetLabels()["app.bytetrade.io/scope"] == "shared"
 	switch value(profile, "ownership") {
 	case "Platform":
-		if !system {
+		if !system || !platformNamespace(value(obj.Object, "spec", "namespace")) {
 			return nil, fmt.Errorf("bound Application is not platform-owned")
 		}
 	case "Shared":
-		if !shared || system {
+		if !sharedApplication(obj) || system {
 			return nil, fmt.Errorf("bound Application is not shared")
 		}
 	case "User":

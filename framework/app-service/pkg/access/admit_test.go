@@ -68,3 +68,22 @@ func TestCatalogWebhookUsesFormalRulesAndRejectsInvalidRegex(t *testing.T) {
 		})
 	}
 }
+
+func TestCatalogCallerOnly(t *testing.T) {
+	for _, tc := range []struct {
+		spec string
+		want bool
+	}{
+		{`{"callerOnly":true,"capabilities":[]}`, true},
+		{`{"callerOnly":true,"capabilities":[{"rules":[{"method":"GET","path":"/records"}]}]}`, false},
+		{`{"capabilities":[]}`, false},
+	} {
+		body := fmt.Sprintf(`{"apiVersion":"admission.k8s.io/v1","kind":"AdmissionReview","request":{"uid":"review","operation":"CREATE","namespace":"os-app-access","resource":{"group":"access.olares.io","version":"v1alpha1","resource":"appcapabilitysets"},"object":{"spec":%s}}}`, tc.spec)
+		res := httptest.NewRecorder()
+		CatalogAdmissionHandler(res, httptest.NewRequest(http.MethodPost, CatalogWebhookPath, strings.NewReader(body)))
+		var got admissionv1.AdmissionReview
+		if err := json.Unmarshal(res.Body.Bytes(), &got); err != nil || got.Response == nil || got.Response.Allowed != tc.want {
+			t.Fatalf("catalog %s, response %s", tc.spec, res.Body.String())
+		}
+	}
+}

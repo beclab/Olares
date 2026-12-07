@@ -71,6 +71,7 @@ func validateCatalogRequest(req *admissionv1.AdmissionRequest) error {
 	}
 	var catalog struct {
 		Spec struct {
+			CallerOnly   bool `json:"callerOnly"`
 			Capabilities []struct {
 				Rules []HTTPRule `json:"rules"`
 			} `json:"capabilities"`
@@ -78,6 +79,12 @@ func validateCatalogRequest(req *admissionv1.AdmissionRequest) error {
 	}
 	if err := json.Unmarshal(req.Object.Raw, &catalog); err != nil {
 		return fmt.Errorf("invalid capability catalog")
+	}
+	if catalog.Spec.CallerOnly {
+		if len(catalog.Spec.Capabilities) != 0 {
+			return fmt.Errorf("a caller-only review cannot export capabilities")
+		}
+		return nil
 	}
 	if len(catalog.Spec.Capabilities) == 0 {
 		return fmt.Errorf("at least one capability is required")
