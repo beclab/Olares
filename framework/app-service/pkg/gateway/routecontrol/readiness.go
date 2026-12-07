@@ -97,6 +97,13 @@ func servingReadiness(ctx context.Context, c client.Client, gw GatewayRef, srr *
 		if !entryParentReadyForSection(check, gw, l4AuthzSection) {
 			return fmt.Errorf("authorization route is not accepted for its current generation")
 		}
+		expected, err := desiredL4AuthzRoute(gw, srr)
+		if err != nil {
+			return err
+		}
+		if !reflect.DeepEqual(check.Object["spec"], expected.Object["spec"]) {
+			return fmt.Errorf("authorization route does not enforce the registered entrance tenant and backend")
+		}
 		service := entryMeshService
 		service.Port = l4AuthzPort
 		if err := meshedReadyEndpoints(ctx, c, gw.gatewayNamespace(), service); err != nil {

@@ -224,6 +224,7 @@ func TestServingReadinessWaitsForPolicyAndMeshedEndpoints(t *testing.T) {
 	}
 	t.Run("protected entry requires the separate authorization channel", func(t *testing.T) {
 		protected := srr.DeepCopy()
+		protected.Spec.HostPatterns = []string{"desktop.alice.example.org"}
 		protected.Spec.EntranceClass = srrv1alpha1.EntranceClassApplication
 		protected.Annotations = map[string]string{gateway.AnnotationAuthMode: gateway.AuthModeExtAuth, gateway.AnnotationExtAuthUser: "alice"}
 		fixtures := make([]client.Object, 0, len(objects))
@@ -283,6 +284,24 @@ func TestServingReadinessWaitsForPolicyAndMeshedEndpoints(t *testing.T) {
 			"status", "parents"); err != nil {
 			t.Fatal(err)
 		}
+		check("does not enforce the registered entrance")
+		desired, err := desiredL4AuthzRoute(GatewayRef{}, protected)
+		if err != nil {
+			t.Fatal(err)
+		}
+		authRoute.Object["spec"] = desired.DeepCopy().Object["spec"]
+		rules, _, err := unstructured.NestedSlice(authRoute.Object, "spec", "rules")
+		if err != nil {
+			t.Fatal(err)
+		}
+		filters := rules[0].(map[string]any)["filters"].([]any)
+		headers := filters[1].(map[string]any)["requestHeaderModifier"].(map[string]any)["set"].([]any)
+		headers[0].(map[string]any)["value"] = "bob"
+		if err := unstructured.SetNestedSlice(authRoute.Object, rules, "spec", "rules"); err != nil {
+			t.Fatal(err)
+		}
+		check("does not enforce the registered entrance")
+		authRoute.Object["spec"] = desired.Object["spec"]
 		check("9444")
 	})
 	t.Run("ready native proxy permits cutover", func(t *testing.T) {

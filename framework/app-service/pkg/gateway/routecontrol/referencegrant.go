@@ -12,6 +12,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/validation"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/gateway"
@@ -248,10 +249,11 @@ func autheliaNSForSRR(srr *srrv1alpha1.SharedRouteRegistry) string {
 		return ""
 	}
 	user := strings.TrimSpace(srr.Annotations[gateway.AnnotationExtAuthUser])
-	if user == "" {
+	ns := "user-system-" + user
+	if len(validation.IsDNS1123Label(user)) != 0 || len(validation.IsDNS1123Label(ns)) != 0 {
 		return ""
 	}
-	return "user-system-" + user
+	return ns
 }
 
 func autheliaReferenceGrantName(srr *srrv1alpha1.SharedRouteRegistry) string {

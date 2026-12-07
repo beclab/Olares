@@ -205,19 +205,17 @@ func desiredApplicationExtAuthSecurityPolicy(srr *srrv1alpha1.SharedRouteRegistr
 	if !needsL4Authz(srr) {
 		return nil
 	}
-	user := ""
-	if srr.Annotations != nil {
-		user = strings.TrimSpace(srr.Annotations[gateway.AnnotationExtAuthUser])
-	}
-	if user == "" {
+	autheliaNS := autheliaNSForSRR(srr)
+	if autheliaNS == "" {
 		return nil
 	}
+	user := strings.TrimPrefix(autheliaNS, "user-system-")
 	routeName := httpRouteName(srr)
-	autheliaNS := "user-system-" + user
 	authHTTP := map[string]any{
 		// Forward the verified browser resource to the fixed Authelia endpoint
 		// without appending the business path to the authorization URI.
-		"pathOverride": AutheliaVerifyPath,
+		"pathOverride":  AutheliaVerifyPath,
+		"tenantContext": user,
 		// Only authenticated response headers may establish upstream identity.
 		"headersToBackend": []any{"authorization", "proxy-authorization", "x-bfl-user", "remote-user", "remote-groups", "remote-name", "remote-email", "remote-access-token", "authelia-nonce"},
 		"backendRefs": []any{
@@ -232,7 +230,7 @@ func desiredApplicationExtAuthSecurityPolicy(srr *srrv1alpha1.SharedRouteRegistr
 			},
 		},
 	}
-	headers := []any{"authorization", "cookie", "x-forwarded-for", "x-authorization", "x-bfl-user", "accept", "x-original-url", "x-original-method"}
+	headers := []any{"authorization", "cookie", "x-forwarded-for", "x-authorization", "accept", "x-original-url", "x-original-method"}
 	return &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": "gateway.envoyproxy.io/v1alpha1",
 		"kind":       "SecurityPolicy",

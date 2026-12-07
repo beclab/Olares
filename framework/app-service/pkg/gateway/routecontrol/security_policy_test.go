@@ -271,7 +271,7 @@ func TestDesiredApplicationExtAuthSecurityPolicy(t *testing.T) {
 		t.Fatalf("failOpen = %#v", ext["failOpen"])
 	}
 	httpCfg, ok := ext["http"].(map[string]any)
-	if !ok || httpCfg["pathOverride"] != AutheliaVerifyPath || httpCfg["path"] != nil {
+	if !ok || httpCfg["pathOverride"] != AutheliaVerifyPath || httpCfg["tenantContext"] != "alice" || httpCfg["path"] != nil {
 		t.Fatalf("http = %#v", ext["http"])
 	}
 	backends, ok := httpCfg["backendRefs"].([]any)
@@ -325,7 +325,10 @@ func TestApplyDesktopExtAuthUsesCanonicalVerificationPath(t *testing.T) {
 		t.Fatal("Desktop authorization must stay fail-closed")
 	}
 	headers, _, err := unstructured.NestedStringSlice(got.Object, "spec", "extAuth", "headersToExtAuth")
-	for _, header := range []string{"accept", "cookie", "x-bfl-user", "x-original-url", "x-original-method"} {
+	if slices.Contains(headers, "x-bfl-user") {
+		t.Fatal("Desktop authorization must bind the tenant independently of request headers")
+	}
+	for _, header := range []string{"accept", "cookie", "x-original-url", "x-original-method"} {
 		if err != nil || !slices.Contains(headers, header) {
 			t.Fatalf("Desktop authorization is missing header %q: %v", header, err)
 		}
@@ -346,6 +349,24 @@ func TestApplyDesktopExtAuthUsesCanonicalVerificationPath(t *testing.T) {
 	}
 	if got.GetResourceVersion() != version {
 		t.Fatal("reconciling the defaulted authorization policy should not rewrite it")
+	}
+}
+
+func TestAuthorizationPolicyRequiresLiteralTenant(t *testing.T) {
+	for _, owner := range []string{"alice", "bob", "", "-bad", "%REQ(:AUTHORITY)%"} {
+		srr := desktopEntrance()
+		srr.Annotations[gateway.AnnotationExtAuthUser] = owner
+		policy := desiredApplicationExtAuthSecurityPolicy(srr)
+		if owner != "alice" && owner != "bob" {
+			if _, routeErr := desiredL4AuthzRoute(GatewayRef{}, srr); policy != nil || routeErr == nil || autheliaNSForSRR(srr) != "" {
+				t.Fatalf("accepted invalid tenant %q", owner)
+			}
+			continue
+		}
+		got, _, _ := unstructured.NestedString(policy.Object, "spec", "extAuth", "http", "tenantContext")
+		if got != owner {
+			t.Fatalf("check for tenant %q has context %q", owner, got)
+		}
 	}
 }
 

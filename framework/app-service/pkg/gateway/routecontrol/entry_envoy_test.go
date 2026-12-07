@@ -22,7 +22,7 @@ import (
 )
 
 // This opt-in test is required by the app-service CI workflow. It uses the
-// shipped tenant auth proxy and generated SecurityPolicy response allowlist in
+// shipped L4 authorization proxy and the Entry SecurityPolicy contract in
 // a real, digest-pinned Envoy. The authorizer is an explicit policy fixture,
 // not a claim that production Authelia sessions have been tested.
 const entryEnvoyImage = "envoyproxy/envoy@sha256:a7a56545102f7a682e0cafea2c9b8448af1b09ebb710eab688dfb931e3ec7ff6"
@@ -80,6 +80,7 @@ func TestEntryIdentityRealEnvoy(t *testing.T) {
 	app.SetName("app-olares-app-files")
 	policy := desiredApplicationExtAuthSecurityPolicy(app)
 	checkPath, _, _ := unstructured.NestedString(policy.Object, "spec", "extAuth", "http", "pathOverride")
+	tenant, _, _ := unstructured.NestedString(policy.Object, "spec", "extAuth", "http", "tenantContext")
 	backendHeaders, _, _ := unstructured.NestedStringSlice(policy.Object, "spec", "extAuth", "http", "headersToBackend")
 	requestHeaders, _, _ := unstructured.NestedStringSlice(policy.Object, "spec", "extAuth", "headersToExtAuth")
 	patterns := func(names []string) []any {
@@ -92,7 +93,14 @@ func TestEntryIdentityRealEnvoy(t *testing.T) {
 	authFilter := map[string]any{"name": "envoy.filters.http.ext_authz", "typed_config": typ("envoy.extensions.filters.http.ext_authz.v3.ExtAuthz", map[string]any{
 		"transport_api_version": "V3", "failure_mode_allow": false, "status_on_error": map[string]any{"code": "ServiceUnavailable"},
 		"allowed_headers": map[string]any{"patterns": patterns(requestHeaders)},
-		"http_service":    map[string]any{"server_uri": map[string]any{"uri": "http://tenant-auth:9091", "cluster": "tenant-auth", "timeout": "2s"}, "path_override": checkPath, "authorization_response": map[string]any{"allowed_upstream_headers": map[string]any{"patterns": patterns(backendHeaders)}}},
+		"http_service": map[string]any{
+			// Send the Entry check straight to the fixture so the legacy proxy
+			// cannot mask a missing tenant binding in this authorization leg.
+			"server_uri":             map[string]any{"uri": "http://authorizer:9091", "cluster": "cluster_auth_backend_proxy", "timeout": "2s"},
+			"path_override":          checkPath,
+			"authorization_request":  map[string]any{"headers_to_add": []any{map[string]any{"key": "X-BFL-USER", "value": tenant}}},
+			"authorization_response": map[string]any{"allowed_upstream_headers": map[string]any{"patterns": patterns(backendHeaders)}},
+		},
 	})}
 	token, jwtFilter, sharedRoute := callerJWTEnvoyContract(t)
 	northSharedRoute := map[string]any{}

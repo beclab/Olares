@@ -38,7 +38,7 @@ func validateL4AuthzAuthorities(ctx context.Context, c client.Client, srr *srrv1
 	if !needsL4Authz(srr) {
 		return nil
 	}
-	if ns := autheliaNSForSRR(srr); ns == "" || len(validation.IsDNS1123Label(ns)) != 0 {
+	if autheliaNSForSRR(srr) == "" {
 		return fmt.Errorf("L4 authorization requires a valid entrance owner")
 	}
 	if len(srr.Spec.HostPatterns) == 0 {
@@ -73,7 +73,7 @@ func validateL4AuthzAuthorities(ctx context.Context, c client.Client, srr *srrv1
 func desiredL4AuthzRoute(gw GatewayRef, srr *srrv1alpha1.SharedRouteRegistry) (*unstructured.Unstructured, error) {
 	authNS := autheliaNSForSRR(srr)
 	owner := strings.TrimPrefix(authNS, "user-system-")
-	if authNS == "" || len(validation.IsDNS1123Label(authNS)) != 0 {
+	if authNS == "" {
 		return nil, fmt.Errorf("L4 authorization requires a valid entrance owner")
 	}
 	hosts := HTTPRouteHostnames(srr.Spec.HostPatterns)
@@ -90,7 +90,8 @@ func desiredL4AuthzRoute(gw GatewayRef, srr *srrv1alpha1.SharedRouteRegistry) (*
 			"path": map[string]any{"type": "PathPrefix", "value": AutheliaVerifyPath},
 		}},
 		"backendRefs": []any{map[string]any{
-			"name": AutheliaBackendServiceName, "namespace": authNS, "port": int64(AutheliaBackendPort),
+			"group": "", "kind": "Service", "name": AutheliaBackendServiceName,
+			"namespace": authNS, "port": int64(AutheliaBackendPort), "weight": int64(1),
 		}},
 		"filters": []any{
 			map[string]any{"type": "URLRewrite", "urlRewrite": map[string]any{
