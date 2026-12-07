@@ -35,8 +35,9 @@ var marketServerGVK = schema.GroupVersionKind{Group: "policy.linkerd.io", Versio
 // Server exists. The framework release continues to own the listener,
 // Chart reader and the pre-existing static tenant policies.
 type MarketTenantReconciler struct {
-	Client client.Client
-	Reader client.Reader
+	DirectAuth bool
+	Client     client.Client
+	Reader     client.Reader
 }
 
 func (r *MarketTenantReconciler) SetupWithManager(mgr ctrl.Manager) error {
@@ -86,7 +87,7 @@ func (r *MarketTenantReconciler) Reconcile(ctx context.Context, req ctrl.Request
 }
 
 func (r *MarketTenantReconciler) reconcileTenant(ctx context.Context, user *iamv1alpha2.User, active bool) error {
-	for _, desired := range marketTenantResources(user.Name) {
+	for _, desired := range marketTenantGrants(user.Name, r.DirectAuth) {
 		if err := r.reconcileMarketResource(ctx, user, desired, active); err != nil {
 			return err
 		}
@@ -148,17 +149,20 @@ func (r *MarketTenantReconciler) reconcileMarketResource(ctx context.Context, us
 	return nil
 }
 
-func marketTenantResources(tenant string) []*unstructured.Unstructured {
-	namespace := "user-system-" + tenant
+func marketTenantGrants(tenant string, direct bool) []*unstructured.Unstructured {
+	caller := marketServiceAccount("bytetrade-sys-ops", "user-system-"+tenant)
+	if direct {
+		caller = marketServiceAccount("system-frontend", "user-space-"+tenant)
+	}
 	var resources []*unstructured.Unstructured
 	for _, grant := range []struct {
 		name       string
 		matches    []any
 		identities []any
 	}{
-		{"market-provider-" + tenant, []any{marketTenantMatch(tenant, "/app-store/api/v2", "PathPrefix", "")}, []any{marketServiceAccount("bytetrade-sys-ops", namespace)}},
+		{"market-provider-" + tenant, []any{marketTenantMatch(tenant, "/app-store/api/v2", "PathPrefix", "")}, []any{caller}},
 		{"market-model-directory-" + tenant, []any{marketTenantMatch(tenant, "/app-store/api/v2/llm-providers", "Exact", "GET"), marketTenantMatch(tenant, "/app-store/api/v2/installed-apps", "Exact", "GET")},
-			[]any{marketServiceAccount("provider-sa", marketNamespace), marketServiceAccount("bytetrade-sys-ops", namespace)}},
+			[]any{marketServiceAccount("provider-sa", marketNamespace), caller}},
 	} {
 		resources = append(resources, marketRoute(tenant, marketServer, grant.name, grant.matches))
 		resources = append(resources, marketRouteAccess(tenant, grant.name, grant.name, grant.identities)...)

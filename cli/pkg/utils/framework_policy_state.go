@@ -233,6 +233,10 @@ func PrepareFrameworkController(ctx context.Context, config *rest.Config, cfg *a
 			values = prev.Config
 		}
 		state, err = migrateFramework(values, users)
+		state.DirectAuth = prev == nil
+		if state.DirectAuth {
+			state.VaultPostOnly = true
+		}
 		if err == nil {
 			state.VaultClients, err = existingVaultClients(prev)
 		}
@@ -245,21 +249,23 @@ func PrepareFrameworkController(ctx context.Context, config *rest.Config, cfg *a
 	}
 	// Backfill a proxy already present on older installations only when no
 	// launcher owns its normal Vault grant.
-	for _, t := range state.Tenants {
-		proxy, e := kube.AppsV1().Deployments("user-system-"+t.Name).Get(ctx, "system-server", meta.GetOptions{})
-		if e != nil && !apierrors.IsNotFound(e) {
-			return e
-		}
-		if e != nil || proxy.DeletionTimestamp != nil || proxy.Spec.Template.Spec.ServiceAccountName != "bytetrade-sys-ops" {
-			continue
-		}
-		gvr, _ := fm.Resource("AuthorizationPolicy")
-		_, e = dc.Resource(gvr).Namespace(frameworkRelease).Get(ctx, "vault-rpc-"+t.Name, meta.GetOptions{})
-		if e != nil && !apierrors.IsNotFound(e) {
-			return e
-		}
-		if apierrors.IsNotFound(e) {
-			state.VaultClients = append(state.VaultClients, t.Name)
+	if !state.DirectAuth {
+		for _, t := range state.Tenants {
+			proxy, e := kube.AppsV1().Deployments("user-system-"+t.Name).Get(ctx, "system-server", meta.GetOptions{})
+			if e != nil && !apierrors.IsNotFound(e) {
+				return e
+			}
+			if e != nil || proxy.DeletionTimestamp != nil || proxy.Spec.Template.Spec.ServiceAccountName != "bytetrade-sys-ops" {
+				continue
+			}
+			gvr, _ := fm.Resource("AuthorizationPolicy")
+			_, e = dc.Resource(gvr).Namespace(frameworkRelease).Get(ctx, "vault-rpc-"+t.Name, meta.GetOptions{})
+			if e != nil && !apierrors.IsNotFound(e) {
+				return e
+			}
+			if apierrors.IsNotFound(e) {
+				state.VaultClients = append(state.VaultClients, t.Name)
+			}
 		}
 	}
 	slices.Sort(state.VaultClients)

@@ -13,6 +13,38 @@ import (
 
 const Namespace = "os-framework"
 const AuthServer = "auth-backend-http"
+const EntryVerify = "authelia-entry-verify"
+const EntryVerifyPort = 9092
+
+// EntryVerifyMatches describes the methods supported by the native Auth listener.
+func EntryVerifyMatches() []any {
+	var matches []any
+	for _, method := range []string{"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"} {
+		matches = append(matches, httpMatch(method, "/api/verify", "Exact", ""))
+	}
+	return matches
+}
+
+// The controller binds each active tenant’s role identities to these shared routes.
+// Each password reset has its own tenant-specific path and authorization.
+func tenantAuthListeners() []unstructured.Unstructured {
+	objects := []unstructured.Unstructured{server(AuthServer, 9091, map[string]any{"app": "authelia-backend"})}
+	for _, api := range []struct{ name, method, path string }{
+		{"state", "GET", "/api/state"},
+		{"firstfactor", "POST", "/api/firstfactor"},
+		{"totp", "POST", "/api/secondfactor/totp"},
+		{"refresh", "POST", "/api/refresh"},
+		{"logout", "POST", "/api/logout"},
+	} {
+		r := routeObjects(AuthServer, "auth-frontend-"+api.name, []any{httpMatch(api.method, api.path, "Exact", "")}, nil)
+		objects = append(objects, r[0])
+	}
+	objects = append(objects, routeObjects(AuthServer, "auth-cli-password",
+		[]any{httpMatch("POST", "^/cli/api/reset/[a-z0-9]([-a-z0-9]*[a-z0-9])?/password$", "RegularExpression", "")},
+		[]any{serviceAccount(Namespace, "provider-sa")})...)
+	return append(objects, routeObjects(AuthServer, "auth-vault-verify", []any{httpMatch("GET", "/api/verify", "Exact", "")},
+		[]any{serviceAccount(Namespace, "bfl-vault")})...)
+}
 
 // GatewayVerifyMethods returns the supported business methods for Envoy's /api/verify check.
 func GatewayVerifyMethods() []string {
@@ -90,4 +122,8 @@ func (a LegacyAuth) Objects() ([]unstructured.Unstructured, error) {
 	// Publish the deny listener last so a previously unenrolled target cannot
 	// be made strict before its route, identity and authorization objects exist.
 	return append(objects, server(AuthServer, 9091, map[string]any{"app": "authelia-backend"})), nil
+}
+
+func VerificationServer() unstructured.Unstructured {
+	return server(EntryVerify, EntryVerifyPort, map[string]any{"app": "authelia-backend"})
 }

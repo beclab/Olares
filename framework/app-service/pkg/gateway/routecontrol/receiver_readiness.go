@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"reflect"
+	"strings"
 
 	catalog "github.com/beclab/Olares/framework/app-service/networkpolicy"
 	"github.com/beclab/Olares/framework/app-service/pkg/gateway"
@@ -14,6 +15,7 @@ import (
 	equality "k8s.io/apimachinery/pkg/api/equality"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/labels"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
@@ -76,10 +78,36 @@ func routeReceiversReady(ctx context.Context, c client.Reader, gw GatewayRef, r 
 	if err := requireReceiver(ctx, c, receiver); err != nil {
 		return err
 	}
-	if !gateway.IsSystemWizardRoute(r) && !isSystemLoginRoute(r) && (!isApplicationSRR(r) || srrAuthMode(r) == gateway.AuthModeNone) {
-		return nil
+	if !gateway.IsSystemWizardRoute(r) && !isSystemLoginRoute(r) {
+		if !isApplicationSRR(r) || srrAuthMode(r) == gateway.AuthModeNone {
+			return nil
+		}
+		var verify core.Service
+		if err := c.Get(ctx, client.ObjectKey{Namespace: EntryVerifyNamespace, Name: EntryVerifyService}, &verify); err != nil {
+			return err
+		}
+		return requireReceiver(ctx, c, catalog.EntryVerifyReceiver(&verify))
 	}
 	ns := autheliaNSForSRR(r)
+	direct, err := usesDirectTenantAuth(ctx, c, r.Namespace)
+	if err != nil {
+		return err
+	}
+	if direct {
+		tenant := strings.TrimPrefix(ns, "user-system-")
+		var space core.Namespace
+		if err := c.Get(ctx, client.ObjectKey{Name: r.Namespace}, &space); err != nil {
+			return err
+		}
+		if space.Name != "user-space-"+tenant {
+			return fmt.Errorf("direct Auth has no current tenant namespace")
+		}
+		var auth core.Service
+		if err := c.Get(ctx, client.ObjectKey{Namespace: EntryVerifyNamespace, Name: AutheliaBackendServiceName}, &auth); err != nil {
+			return err
+		}
+		return requireReceiver(ctx, c, catalog.DirectLoginReceiver(&auth, &space))
+	}
 	var proxy, auth core.Service
 	if err := c.Get(ctx, client.ObjectKey{Namespace: ns, Name: AutheliaBackendServiceName}, &proxy); err != nil {
 		return err
@@ -111,7 +139,7 @@ func requireReceiver(ctx context.Context, c client.Reader, want *netv1.NetworkPo
 	if err := c.Get(ctx, key, &live); err != nil {
 		return err
 	}
-	if live.DeletionTimestamp != nil || live.Labels[catalog.OwnerLabel] != catalog.Owner || live.Labels[catalog.ComponentLabel] != catalog.ReceiverComponent || !equality.Semantic.DeepEqual(live.Spec, want.Spec) || live.Annotations["meta.helm.sh/release-name"] != "" || !equality.Semantic.DeepEqual(live.OwnerReferences, want.OwnerReferences) {
+	if live.DeletionTimestamp != nil || !labels.SelectorFromSet(want.Labels).Matches(labels.Set(live.Labels)) || !equality.Semantic.DeepEqual(live.Spec, want.Spec) || live.Annotations["meta.helm.sh/release-name"] != "" || !equality.Semantic.DeepEqual(live.OwnerReferences, want.OwnerReferences) {
 		return fmt.Errorf("mesh receiver %s is not current", key)
 	}
 	return nil

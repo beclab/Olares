@@ -22,14 +22,13 @@ func TestAutheliaStartupWaitsForTCPAfterLinkerd(t *testing.T) {
 		{
 			path:       "framework/authelia/.olares/config/user/helm-charts/auth/templates/auth_deploy.yaml",
 			deployment: "authelia-deployment",
-			targets:    "authelia-backend.user-system-{{ .Values.bfl.username }}:9091",
+			targets:    "authelia-backend.os-framework:9091",
 		},
 		{
 			path:       "apps/.olares/config/user/helm-charts/system-apps/templates/olares-app.yaml",
 			deployment: "olares-app-deployment",
-			targets: "authelia-backend.user-system-{{ .Values.bfl.username }}:9091," +
-				"infisical-service.user-system-{{ .Values.bfl.username }}:8080," +
-				"system-server.user-system-{{ .Values.bfl.username }}:80,nats.user-system-{{ .Values.bfl.username }}:4222",
+			targets: "authelia-backend.os-framework:9091," +
+				"nats.os-platform:4222",
 		},
 	} {
 		t.Run(tc.deployment, func(t *testing.T) {
@@ -180,6 +179,7 @@ func TestHTTPMeshAdmissionIsBoundAndFailClosed(t *testing.T) {
 		"olares-http-mesh-namespace-servers":  true,
 		"olares-entry-mtls-client-validation": true,
 		"olares-l4-authz-route-writer":        true,
+		"olares-entry-mtls-tenant-context":    true,
 	}
 	if !reflect.DeepEqual(policies, want) || !reflect.DeepEqual(bindings, want) {
 		t.Fatalf("missing admission policies or bindings: %v %v", policies, bindings)

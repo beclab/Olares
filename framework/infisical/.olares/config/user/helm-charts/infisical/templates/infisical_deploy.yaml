@@ -8,9 +8,8 @@ metadata:
   name: infisical-service
   namespace: user-system-{{ .Values.bfl.username }}
 spec:
-  type: ClusterIP
-  selector:
-    app: systemserver
+  type: ExternalName
+  externalName: infisical-service.os-protected.svc.cluster.local
   ports:
     - name: http
       port: 8080

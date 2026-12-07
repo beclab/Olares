@@ -42,62 +42,48 @@ func validateUserChartSources(configDir string) error {
 	if chartCount == 0 {
 		return fmt.Errorf("no user application charts in %s", appsDir)
 	}
-	for _, name := range []string{"auth", "systemserver", "wizard"} {
+	for _, name := range []string{"auth", "wizard"} {
 		if err := checkChart(filepath.Join(appsDir, name)); err != nil {
 			return err
 		}
 	}
-	// The controller bundle must carry the enrollment inputs for both the
-	// first activation and future tenants copied onto the app-service PVC.
-	launcherTemplates := filepath.Join(configDir, "launcher", "templates")
-	launcher, enrollmentErr := os.ReadFile(filepath.Join(launcherTemplates, "bfl-api-mtls.yaml"))
-	if enrollmentErr != nil && !os.IsNotExist(enrollmentErr) {
-		return enrollmentErr
+	if err := fm.CheckFreshTenantCharts(configDir); err != nil {
+		return err
 	}
-	if strings.Contains(string(launcher), "olares-traffic-policy-controller") {
-		launcherChart, err := chartutil.LoadChartfile(filepath.Join(configDir, "launcher", "Chart.yaml"))
+	source, err := os.ReadFile(filepath.Join(appsDir, "auth", "templates", "auth_deploy.yaml"))
+	if err != nil {
+		return err
+	}
+	if !strings.Contains(string(source), "authelia-backend.os-framework.svc.cluster.local") {
+		return fmt.Errorf("tenant Auth template lacks the direct receiver contract")
+	}
+
+	launcherDir := filepath.Join(configDir, "launcher")
+	chart, err := chartutil.LoadChartfile(filepath.Join(launcherDir, "Chart.yaml"))
+	if err != nil {
+		return err
+	}
+	enrolled := false
+	for _, dependency := range chart.Dependencies {
+		if dependency.Name == fm.LauncherEnrollmentChart {
+			enrolled = true
+		}
+	}
+	if !enrolled {
+		return fmt.Errorf("launcher chart is missing the %s dependency", fm.LauncherEnrollmentChart)
+	}
+	child := filepath.Join(launcherDir, "charts", fm.LauncherEnrollmentChart)
+	if err := checkChart(child); err != nil {
+		return err
+	}
+	for _, dir := range []string{child, filepath.Join(appsDir, "system-apps")} {
+		path := filepath.Join(dir, "templates", "traffic-policy-enrollment.yaml")
+		info, err := os.Stat(path)
 		if err != nil {
 			return err
 		}
-		for _, dep := range launcherChart.Dependencies {
-			if dep.Name != fm.LauncherEnrollmentChart {
-				continue
-			}
-			child := filepath.Join(configDir, "launcher", "charts", dep.Name)
-			if err := checkChart(child); err != nil {
-				return err
-			}
-			if _, err := os.Stat(filepath.Join(child, "templates", "traffic-policy-enrollment.yaml")); err != nil {
-				return err
-			}
-		}
-		for _, templates := range []string{launcherTemplates, filepath.Join(appsDir, "systemserver", "templates"), filepath.Join(appsDir, "infisical", "templates"), filepath.Join(appsDir, "system-apps", "templates")} {
-			if _, err := os.Stat(filepath.Join(templates, "traffic-policy-enrollment.yaml")); err != nil {
-				return fmt.Errorf("incomplete controller mesh bundle: %w", err)
-			}
-		}
-	}
-	// Bundles that contain the nonce policy must also include its compatible
-	// receiver and the dedicated frontend identity used during activation.
-	nonce := filepath.Join(appsDir, "systemserver", "templates", "nonce-mesh.yaml")
-	if _, err := os.Stat(nonce); os.IsNotExist(err) {
-		if strings.Contains(string(launcher), `"frontend-modules"`) || strings.Contains(string(launcher), "olares-traffic-policy-controller") {
-			return fmt.Errorf("full HTTP mesh bundle is missing %s", nonce)
-		}
-		return nil
-	} else if err != nil {
-		return fmt.Errorf("inspect activation nonce policy: %w", err)
-	}
-	for _, contract := range []struct{ chart, file, marker string }{
-		{"auth", "auth_deploy.yaml", "serviceAccountName: bfl-login"},
-		{"systemserver", "systemserver_deploy.yaml", "name: NONCE_AUTHORIZATION_MODE"},
-	} {
-		source, err := os.ReadFile(filepath.Join(appsDir, contract.chart, "templates", contract.file))
-		if err != nil {
-			return fmt.Errorf("read activation template %s: %w", contract.file, err)
-		}
-		if !strings.Contains(string(source), contract.marker) {
-			return fmt.Errorf("activation template %s is incompatible with the nonce policy", contract.file)
+		if !info.Mode().IsRegular() || info.Size() == 0 {
+			return fmt.Errorf("invalid release mesh enrollment in %s", dir)
 		}
 	}
 	return nil
@@ -130,7 +116,8 @@ func publishUserChartBundle(configDir, pod string, run func(...string) (string, 
 	}
 	const publish = `set -eu
 test -s "$1/launcher/Chart.yaml"
-test -s "$1/apps/systemserver/Chart.yaml"
+test ! -e "$1/apps/systemserver"
+test -s "$1/apps/auth/templates/auth_deploy.yaml"
 test -s "$1/apps/wizard/Chart.yaml"
 test -s "$1/apps/auth/Chart.yaml"
 ln -s "$2" "$1/current"

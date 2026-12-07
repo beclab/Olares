@@ -28,6 +28,12 @@ func TestPolicyInventory(t *testing.T) {
 					t.Fatalf("duplicate owner for %s", name)
 				}
 				found[name] = true
+				if name == "direct-activation" {
+					if profile != "os-framework" || ns != "os-framework" {
+						t.Fatal("native rules delegated outside the framework")
+					}
+					continue
+				}
 				objects, err := Objects(name, input)
 				if err != nil || len(objects) == 0 {
 					t.Fatalf("%s: %v", name, err)

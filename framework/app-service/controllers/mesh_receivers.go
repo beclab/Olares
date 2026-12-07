@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	catalog "github.com/beclab/Olares/framework/app-service/networkpolicy"
+	"github.com/beclab/Olares/framework/app-service/networkpolicy/frameworkmesh"
 	"github.com/beclab/Olares/framework/app-service/pkg/constants"
 	"github.com/beclab/Olares/framework/app-service/pkg/gateway"
 	app "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
@@ -23,7 +24,7 @@ import (
 
 // SyncMeshReceivers reconciles transport from installed entrances and the
 // platform's login contracts. A route or hostname is never a policy owner.
-func SyncMeshReceivers(ctx context.Context, c client.Client) error {
+func (r *NetworkPolicyReconciler) SyncMeshReceivers(ctx context.Context, c client.Client) error {
 	var services core.ServiceList
 	if err := c.List(ctx, &services); err != nil {
 		return err
@@ -40,7 +41,7 @@ func SyncMeshReceivers(ctx context.Context, c client.Client) error {
 	if err := c.List(ctx, &policies, client.MatchingLabels{catalog.OwnerLabel: catalog.Owner, catalog.ComponentLabel: catalog.ReceiverComponent}); err != nil {
 		return err
 	}
-	desired, result := desiredMeshReceivers(ctx, c, &namespaces, &services, &apps)
+	desired, result := desiredMeshReceivers(ctx, c, &namespaces, &services, &apps, r.RetireTenantProxy)
 	for i := range policies.Items {
 		live := &policies.Items[i]
 		key := client.ObjectKeyFromObject(live)
@@ -67,13 +68,13 @@ func SyncMeshReceivers(ctx context.Context, c client.Client) error {
 	return result
 }
 
-func desiredMeshReceivers(ctx context.Context, reader client.Reader, namespaces *core.NamespaceList, services *core.ServiceList, apps *app.ApplicationList) (map[client.ObjectKey]*netv1.NetworkPolicy, error) {
+func desiredMeshReceivers(ctx context.Context, reader client.Reader, namespaces *core.NamespaceList, services *core.ServiceList, apps *app.ApplicationList, retireTenantProxy bool) (map[client.ObjectKey]*netv1.NetworkPolicy, error) {
 	sharedNamespaces := map[string]string{}
-	registered := make(map[string]map[string]string, len(namespaces.Items))
+	registered := make(map[string]*core.Namespace, len(namespaces.Items))
 	for i := range namespaces.Items {
 		ns := &namespaces.Items[i]
 		if ns.DeletionTimestamp == nil {
-			registered[ns.Name] = ns.Labels
+			registered[ns.Name] = ns
 			sharedNamespaces[ns.Name] = gateway.SharedReceiverApplication(ns)
 		}
 	}
@@ -122,14 +123,20 @@ func desiredMeshReceivers(ctx context.Context, reader client.Reader, namespaces 
 		add(p)
 	}
 	auth := index[client.ObjectKey{Namespace: "os-framework", Name: "authelia-backend"}]
+	add(catalog.EntryVerifyReceiver(index[client.ObjectKey{Namespace: frameworkmesh.Namespace, Name: frameworkmesh.EntryVerify}]))
 	for key, svc := range index {
-		if catalog.IsTenantAuthProxy(svc) {
+		if !retireTenantProxy && catalog.IsTenantAuthProxy(svc) {
 			addEntry(svc, 9091)
 			if auth != nil {
 				add(catalog.AuthReceiver(auth, svc.Namespace))
 			}
 		}
 		if strings.HasPrefix(key.Namespace, "user-space-") {
+			if key.Name == "authelia-backend-svc" {
+				if direct, _ := catalog.DirectTenantAuthAlias(svc); direct {
+					add(catalog.DirectLoginReceiver(auth, registered[key.Namespace]))
+				}
+			}
 			for _, entry := range gateway.SystemPlaneServices {
 				if entry.Service == key.Name {
 					addEntry(svc, entry.Port)
@@ -143,7 +150,7 @@ func desiredMeshReceivers(ctx context.Context, reader client.Reader, namespaces 
 			continue
 		}
 		ns := a.Spec.Namespace
-		labels, exists := registered[ns]
+		namespace, exists := registered[ns]
 		if !exists {
 			continue
 		}
@@ -153,7 +160,7 @@ func desiredMeshReceivers(ctx context.Context, reader client.Reader, namespaces 
 			if ns != "user-space-"+a.Spec.Owner && ns != "user-system-"+a.Spec.Owner {
 				continue
 			}
-		} else if labels[constants.ApplicationNameLabel] != a.Spec.Name || labels[constants.ApplicationInstallUserLabel] != a.Spec.Owner {
+		} else if namespace.Labels[constants.ApplicationNameLabel] != a.Spec.Name || namespace.Labels[constants.ApplicationInstallUserLabel] != a.Spec.Owner {
 			continue
 		}
 		for _, sets := range []struct {

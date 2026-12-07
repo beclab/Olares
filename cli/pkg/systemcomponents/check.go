@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	catalog "github.com/beclab/Olares/framework/app-service/networkpolicy"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -86,7 +87,28 @@ func (c *Checker) Check(ctx context.Context, components []Component) error {
 	}
 
 	var failures []string
+	direct := DirectAuthEnabled(idx.deployments[objectKey(NamespaceOsFramework, "authelia-backend")])
 	for _, component := range Resolve(components, users) {
+		if component.Presence == legacyTenantProxy && direct {
+			if idx.deployments[objectKey(component.Namespace, component.Name)] != nil {
+				failures = append(failures, component.ID()+": retired tenant proxy is still installed")
+			}
+			continue
+		}
+		if component.Presence == directAuthController {
+			controller := idx.deployments[objectKey(component.Namespace, component.Name)]
+			retired := controller != nil && controller.Spec.Template.Annotations[catalog.TenantProxyAnnotation] == "retired"
+			if !direct {
+				if retired {
+					failures = append(failures, component.ID()+": tenant proxy retired without direct Auth listener")
+				}
+				continue
+			}
+			if controller != nil && !retired {
+				failures = append(failures, component.ID()+": tenant proxy retirement is not enabled")
+				continue
+			}
+		}
 		if err := c.checkOne(ctx, component, idx); err != nil {
 			failures = append(failures, fmt.Sprintf("%s: %s", component.ID(), err))
 		}
@@ -95,6 +117,25 @@ func (c *Checker) Check(ctx context.Context, components []Component) error {
 		return nil
 	}
 	return &NotReadyError{Failures: failures}
+}
+
+// DirectAuthEnabled reads the installer's selected mode from the same Deployment
+// template that starts the native verification listener. An absent legacy proxy
+// alone cannot select this mode.
+func DirectAuthEnabled(auth *appsv1.Deployment) bool {
+	if auth == nil || auth.Namespace != NamespaceOsFramework || auth.Name != "authelia-backend" {
+		return false
+	}
+	for _, container := range auth.Spec.Template.Spec.Containers {
+		if container.Name == "authelia" {
+			for _, env := range container.Env {
+				if env.Name == "OLARES_ENTRY_VERIFY" {
+					return env.Value == "true" && env.ValueFrom == nil
+				}
+			}
+		}
+	}
+	return false
 }
 
 // Wait retries readiness checks until they succeed or the context ends.

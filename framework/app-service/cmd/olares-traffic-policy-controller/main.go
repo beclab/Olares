@@ -50,7 +50,7 @@ func run(ctx context.Context, cfg *rest.Config, probes string) error {
 		return err
 	}
 	meshinagent.SetMeshControlPlaneReadyCheck(mesh.IsControlPlaneReady)
-	controller := &controllers.NetworkPolicyReconciler{KubeClient: kube, DynamicClient: dc}
+	controller := &controllers.NetworkPolicyReconciler{KubeClient: kube, DynamicClient: dc, RetireTenantProxy: os.Getenv("OLARES_TENANT_PROXY") == "retired"}
 	if err := controller.SetupWithManager(mgr); err != nil {
 		return err
 	}
@@ -63,7 +63,7 @@ func run(ctx context.Context, cfg *rest.Config, probes string) error {
 	if err != nil {
 		return err
 	}
-	if err := mgr.Add(transportWorker("mesh-receivers", direct, controllers.SyncMeshReceivers)); err != nil {
+	if err := mgr.Add(transportWorker("mesh-receivers", direct, controller.SyncMeshReceivers)); err != nil {
 		return err
 	}
 	if err := mgr.Add(transportWorker("access-transport", direct, access.SyncAccessTransports)); err != nil {

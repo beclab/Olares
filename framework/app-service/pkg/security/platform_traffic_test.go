@@ -814,10 +814,10 @@ func TestAutheliaFrontendTransportStaysWithinTenant(t *testing.T) {
 }
 
 func TestSystemFrontendGrantsUseOnlyVerifiedServicePorts(t *testing.T) {
-	space, system := "user-space-alice", "user-system-alice"
+	space := "user-space-alice"
 	bflKey := types.NamespacedName{Namespace: space, Name: "bfl"}
-	natsKey := types.NamespacedName{Namespace: system, Name: "nats"}
-	redisKey := types.NamespacedName{Namespace: system, Name: "redis-cluster-proxy"}
+	natsKey := NATSBackendService
+	redisKey := KvrocksBackendService
 	services := map[types.NamespacedName]*corev1.Service{
 		bflKey: {
 			ObjectMeta: metav1.ObjectMeta{Namespace: space, Name: bflKey.Name},
@@ -828,17 +828,22 @@ func TestSystemFrontendGrantsUseOnlyVerifiedServicePorts(t *testing.T) {
 					{Port: 443, TargetPort: intstr.FromInt(443), Protocol: corev1.ProtocolTCP},
 				}},
 		},
+		CitusBackendService: {
+			ObjectMeta: metav1.ObjectMeta{Namespace: CitusBackendService.Namespace, Name: CitusBackendService.Name},
+			Spec: corev1.ServiceSpec{Type: corev1.ServiceTypeClusterIP, ClusterIP: corev1.ClusterIPNone, Selector: citusPods,
+				Ports: []corev1.ServicePort{{Port: 5432, TargetPort: intstr.FromInt(5432), Protocol: corev1.ProtocolTCP}}},
+		},
 		natsKey: {
-			ObjectMeta: metav1.ObjectMeta{Namespace: system, Name: natsKey.Name},
+			ObjectMeta: metav1.ObjectMeta{Namespace: natsKey.Namespace, Name: natsKey.Name},
 			Spec: corev1.ServiceSpec{Type: corev1.ServiceTypeClusterIP,
-				Selector: map[string]string{"app": "systemserver"},
+				Selector: natsPods,
 				Ports:    []corev1.ServicePort{{Port: 4222, TargetPort: intstr.FromInt(4222), Protocol: corev1.ProtocolTCP}}},
 		},
 		redisKey: {
-			ObjectMeta: metav1.ObjectMeta{Namespace: system, Name: redisKey.Name},
+			ObjectMeta: metav1.ObjectMeta{Namespace: redisKey.Namespace, Name: redisKey.Name},
 			Spec: corev1.ServiceSpec{Type: corev1.ServiceTypeClusterIP,
-				Selector: map[string]string{"app": "systemserver"}, ClusterIP: "10.96.0.20",
-				Ports: []corev1.ServicePort{{Port: 6379, TargetPort: intstr.FromInt(6379), Protocol: corev1.ProtocolTCP}}},
+				Selector: kvrocksPods, ClusterIP: "10.96.0.20",
+				Ports: []corev1.ServicePort{{Port: 6379, TargetPort: intstr.FromInt(6666), Protocol: corev1.ProtocolTCP}}},
 		},
 	}
 	policies := map[string]netv1.NetworkPolicy{}
@@ -847,18 +852,23 @@ func TestSystemFrontendGrantsUseOnlyVerifiedServicePorts(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		name, app, namespace string
-		servicePort, target  int32
+		servicePort          int32
+		target               []netv1.NetworkPolicyPort
 	}{
-		{"login-bfl", "authelia", space, 80, 8080},
-		{"desktop-bfl", "olares-app", space, 80, 8080},
-		{"desktop-nats", "olares-app", system, 0, 4222},
-		{"desktop-redis", "olares-app", system, 6379, 6379},
+		{"login-bfl", "authelia", space, 80, []netv1.NetworkPolicyPort{tcpPort(8080), tcpPort(4143)}},
+		{"desktop-bfl", "olares-app", space, 80, []netv1.NetworkPolicyPort{tcpPort(8080), tcpPort(4143)}},
+		{"desktop-citus", "olares-app", CitusBackendService.Namespace, 0, []netv1.NetworkPolicyPort{tcpPort(5432)}},
+		{"desktop-nats", "olares-app", natsKey.Namespace, 0, []netv1.NetworkPolicyPort{tcpPort(4222)}},
+		{"desktop-redis", "olares-app", redisKey.Namespace, 6379, []netv1.NetworkPolicyPort{tcpPort(6666)}},
 	} {
 		p := policies["olares-platform-"+tc.name+"-egress"]
 		if p.Spec.PodSelector.MatchLabels["app"] != tc.app || len(p.Spec.Egress) == 0 ||
 			p.Spec.Egress[0].To[0].NamespaceSelector.MatchLabels["kubernetes.io/metadata.name"] != tc.namespace ||
-			!reflect.DeepEqual(p.Spec.Egress[0].Ports, []netv1.NetworkPolicyPort{tcpPort(tc.target), tcpPort(4143)}) {
+			!reflect.DeepEqual(p.Spec.Egress[0].Ports, tc.target) {
 			t.Fatalf("unexpected transport for %s: %+v", tc.name, p.Spec)
+		}
+		if tc.name == "desktop-citus" && (len(p.Spec.Egress) != 1 || p.Spec.Egress[0].To[0].PodSelector.MatchLabels["statefulset.kubernetes.io/pod-name"] != "citus-0") {
+			t.Fatal("frontend PostgreSQL traffic must be restricted to the coordinator")
 		}
 		if tc.servicePort != 0 &&
 			(len(p.Spec.Egress) != 2 || !reflect.DeepEqual(p.Spec.Egress[1].Ports, []netv1.NetworkPolicyPort{tcpPort(tc.servicePort)})) {
@@ -1182,5 +1192,35 @@ func TestRestrictPlatformHTTPIngress(t *testing.T) {
 	RestrictPlatformHTTPIngress(&policy)
 	if len(policy.Spec.Ingress) != 0 {
 		t.Fatal("unenrolled target received HTTP ingress")
+	}
+}
+
+func TestNativeDesktopEgressResolvesOnlyMeshReceivers(t *testing.T) {
+	const ns = "user-space-alice"
+	alias := &corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: DirectTenantAuthService(ns).Name, Namespace: ns}, Spec: corev1.ServiceSpec{Type: corev1.ServiceTypeExternalName, ExternalName: "authelia-backend.os-framework.svc.cluster.local"}}
+	pods := []corev1.Pod{{ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{"app": "olares-app", platformMeshControlPlaneLabel: "os-mesh"}}}}
+	services := ActiveTenantTrafficServices(ns, pods, alias)
+	for _, name := range []string{"app-service", "authelia-backend", "vault-server"} {
+		if !slices.Contains(services, types.NamespacedName{Namespace: "os-framework", Name: name}) {
+			t.Fatalf("missing %s: %v", name, services)
+		}
+	}
+	for _, s := range services {
+		if s.Namespace == "user-system-alice" {
+			t.Fatalf("desktop still awaits retired proxy: %v", s)
+		}
+	}
+	for _, f := range directPlatformFlows(ns) {
+		if f.name != "direct-desktop-auth" {
+			continue
+		}
+		dst, ports := f.destination()
+		if dst[platformMeshControlPlaneLabel] != "os-mesh" || len(ports) != 1 || ports[0].Port.IntVal != 4143 {
+			t.Fatal(dst, ports)
+		}
+	}
+	alias.Spec.ExternalName = "authelia-backend.os-framework.example"
+	if UsesDirectTenantAuth(alias) {
+		t.Fatal("unrecognized receiver accepted")
 	}
 }

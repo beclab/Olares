@@ -264,10 +264,10 @@ func autheliaReferenceGrantName(srr *srrv1alpha1.SharedRouteRegistry) string {
 }
 
 // applyAutheliaReferenceGrant allows SecurityPolicy in the app namespace to
-// reference authelia-backend in user-system-<owner> (Envoy Gateway ExtAuth).
+// reference only the dedicated verification Service in os-framework.
 func applyAutheliaReferenceGrant(ctx context.Context, c client.Client, srr *srrv1alpha1.SharedRouteRegistry) error {
-	ns := autheliaNSForSRR(srr)
-	if ns == "" {
+	ns := EntryVerifyNamespace
+	if autheliaNSForSRR(srr) == "" {
 		return fmt.Errorf("application SRR %s/%s missing %s for Authelia ReferenceGrant",
 			srr.Namespace, srr.Name, gateway.AnnotationExtAuthUser)
 	}
@@ -300,7 +300,7 @@ func applyAutheliaReferenceGrant(ctx context.Context, c client.Client, srr *srrv
 				map[string]any{
 					"group": "",
 					"kind":  "Service",
-					"name":  AutheliaBackendServiceName,
+					"name":  EntryVerifyService,
 				},
 			},
 		},
@@ -331,10 +331,7 @@ func applyAutheliaReferenceGrant(ctx context.Context, c client.Client, srr *srrv
 }
 
 func deleteAutheliaReferenceGrant(ctx context.Context, c client.Client, srr *srrv1alpha1.SharedRouteRegistry) error {
-	ns := autheliaNSForSRR(srr)
-	if ns == "" {
-		return nil
-	}
+	ns := EntryVerifyNamespace
 	obj := &unstructured.Unstructured{}
 	obj.SetGroupVersionKind(referenceGrantGVK)
 	obj.SetName(autheliaReferenceGrantName(srr))

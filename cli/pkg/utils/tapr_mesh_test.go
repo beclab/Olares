@@ -144,16 +144,22 @@ func assertTAPRBackendIngress(t *testing.T, manifest string) {
 			"app": "systemserver", "linkerd.io/control-plane-ns": "os-mesh",
 		}},
 	}
+	frontend := netv1.NetworkPolicyPeer{
+		NamespaceSelector: &metav1.LabelSelector{MatchLabels: map[string]string{"bytetrade.io/ns-type": "user-space"}},
+		PodSelector: &metav1.LabelSelector{MatchLabels: map[string]string{
+			"app": "olares-app", "linkerd.io/control-plane-ns": "os-mesh", "traffic.olares.io/platform-mesh": "true",
+		}},
+	}
 	want := map[string]struct {
 		labels  map[string]string
 		callers []netv1.NetworkPolicyPeer
 		port    int
 	}{
 		"allow-citus-tcp-5432":   {citus, []netv1.NetworkPolicyPeer{frameworkApps, seafile, tapr}, 5432},
-		"allow-nats-tcp-4222":    {nats, []netv1.NetworkPolicyPeer{frameworkApps, seafile, systemServer, tapr}, 4222},
-		"allow-kvrocks-tcp-6666": {kvrocks, []netv1.NetworkPolicyPeer{systemServer, tapr}, 6666},
+		"allow-nats-tcp-4222":    {nats, []netv1.NetworkPolicyPeer{frontend, frameworkApps, seafile, systemServer, tapr}, 4222},
+		"allow-kvrocks-tcp-6666": {kvrocks, []netv1.NetworkPolicyPeer{frontend, systemServer, tapr}, 6666},
 		"allow-citus-coordinator-tcp-5432": {coordinator, []netv1.NetworkPolicyPeer{
-			systemServer, vault, sameNamespace("argo-server"), sameNamespace("workflow-controller"),
+			frontend, systemServer, vault, sameNamespace("argo-server"), sameNamespace("workflow-controller"),
 		}, 5432},
 	}
 	decoder := yaml.NewYAMLOrJSONDecoder(strings.NewReader(manifest), 4096)

@@ -62,6 +62,10 @@ var BackupBackendService = types.NamespacedName{Namespace: "os-framework", Name:
 // KvrocksBackendService serves both platform and per-tenant FSNotify clients.
 var KvrocksBackendService = types.NamespacedName{Namespace: "os-platform", Name: "redis-cluster-proxy"}
 
+// NATSBackendService and CitusBackendService are shared dependencies of tenant frontends.
+var CitusBackendService = types.NamespacedName{Namespace: "os-platform", Name: "citus-headless"}
+var NATSBackendService = types.NamespacedName{Namespace: "os-platform", Name: "nats"}
+
 func gatewayDataPlanePods(gateway string) map[string]string {
 	return map[string]string{
 		"gateway.envoyproxy.io/owning-gateway-name":      gateway,
@@ -341,8 +345,9 @@ func platformTrafficFlows(namespace string) []platformServiceFlow {
 		}}, BackupBackendService, map[string]string{"tier": "backup"}, 8082, 8082, ""},
 		{"desktop-app-service", frontend("olares-app"), types.NamespacedName{Namespace: system, Name: "app-service"}, systemProxy, 28080, 28080, ""},
 		{"desktop-secrets", frontend("olares-app"), types.NamespacedName{Namespace: system, Name: "secret"}, systemProxy, 28080, 28080, ""},
-		{"desktop-nats", frontend("olares-app"), types.NamespacedName{Namespace: system, Name: "nats"}, systemProxy, 4222, 4222, ""},
-		{"desktop-redis", frontend("olares-app"), types.NamespacedName{Namespace: system, Name: "redis-cluster-proxy"}, systemProxy, 6379, 6379, ""},
+		{"desktop-citus", frontend("olares-app"), CitusBackendService, citusPods, 5432, 5432, ""},
+		{"desktop-nats", frontend("olares-app"), NATSBackendService, natsPods, 4222, 4222, "nats"},
+		{"desktop-redis", frontend("olares-app"), KvrocksBackendService, kvrocksPods, 6379, 6666, ""},
 		tenantFSNotifyKvrocksFlow(system),
 		{"bfl-cert-refresh", platformWorkload{space, map[string]string{
 			"app.kubernetes.io/name": "bfl-cert-refresh", platformMeshControlPlaneLabel: "os-mesh",
@@ -353,14 +358,64 @@ func platformTrafficFlows(namespace string) []platformServiceFlow {
 	}
 }
 
+// DirectTenantAuthService is the tenant login alias installed with the native receiver.
+func DirectTenantAuthService(namespace string) types.NamespacedName {
+	return types.NamespacedName{Namespace: namespace, Name: "authelia-backend-svc"}
+}
+func UsesDirectTenantAuth(svc *corev1.Service) bool {
+	return svc != nil && IsUserSpaceNamespaces(svc.Namespace) && svc.Name == "authelia-backend-svc" && svc.DeletionTimestamp == nil &&
+		svc.Spec.Type == corev1.ServiceTypeExternalName && svc.Spec.ExternalName == "authelia-backend.os-framework.svc.cluster.local"
+}
+
+func directPlatformFlows(namespace string) []platformServiceFlow {
+	flows := platformTrafficFlows(namespace)
+	if !IsUserSpaceNamespaces(namespace) {
+		return flows
+	}
+	result := make([]platformServiceFlow, 0, len(flows))
+	for _, f := range flows {
+		switch f.name {
+		case "authelia-frontend-auth", "desktop-auth", "wizard-auth", "bfl-auth-reset":
+			f.service = types.NamespacedName{Namespace: "os-framework", Name: "authelia-backend"}
+			f.to = map[string]string{"app": "authelia-backend"}
+			f.servicePort, f.targetPort, f.targetName = 9091, 9091, "authelia"
+		case "wizard-vault", "desktop-vault":
+			f.service = types.NamespacedName{Namespace: "os-framework", Name: "vault-server"}
+			f.to = map[string]string{"app": "vault-server"}
+			f.servicePort, f.targetPort, f.targetName = 3000, 3000, "server"
+		case "bfl-app-service", "desktop-app-service":
+			f.service = types.NamespacedName{Namespace: "os-framework", Name: "app-service"}
+			f.to = map[string]string{"tier": "app-service"}
+			f.servicePort, f.targetPort, f.targetName = 6755, 6755, "api"
+		case "desktop-secrets":
+			continue // No receiver-side grant for the legacy secret proxy.
+		default:
+			result = append(result, f)
+			continue
+		}
+		f.name = "direct-" + f.name
+		result = append(result, f)
+	}
+	return result
+}
+
 func (flow platformServiceFlow) destination() (map[string]string, []netv1.NetworkPolicyPort) {
 	ports := []netv1.NetworkPolicyPort{tcpPort(flow.targetPort)}
+	if flow.name == "desktop-citus" {
+		return citusCoordinatorPods(), ports
+	}
+	if flow.name == "desktop-nats" || flow.name == "desktop-redis" {
+		return flow.to, ports
+	}
 	if flow.from.selector[platformMeshControlPlaneLabel] == "" || flow.name == filesFSNotifyFlowName ||
 		flow.name == monitoringKubeSphereFlowName || flow.name == appServiceKubeSphereFlowName || flow.name == appServicePrometheusFlowName {
 		return flow.to, ports
 	}
 	selector := maps.Clone(flow.to)
 	selector[platformMeshControlPlaneLabel] = flow.from.selector[platformMeshControlPlaneLabel]
+	if strings.HasPrefix(flow.name, "direct-") {
+		return selector, []netv1.NetworkPolicyPort{tcpPort(4143)}
+	}
 	switch flow.name {
 	case systemServerBFLFlowName:
 		selector["traffic.olares.io/bfl-api-mtls"] = "required"
@@ -392,7 +447,12 @@ func PlatformTrafficServices(namespace string) []types.NamespacedName {
 	if namespace == appServiceChartRepository.from.namespace {
 		keys = append(keys, appServiceChartRepository.service, taprHTTP.service, infisicalVault.service, systemServerVaultFlow.service, systemServerFilesFlow.service, systemServerMarketFlow.service, systemServerMonitoringFlow.service)
 	}
-	for _, flow := range platformTrafficFlows(namespace) {
+	flows := platformTrafficFlows(namespace)
+	if IsUserSpaceNamespaces(namespace) {
+		keys = append(keys, DirectTenantAuthService(namespace))
+		flows = append(flows, directPlatformFlows(namespace)...)
+	}
+	for _, flow := range flows {
 		if (flow.from.namespace == namespace || flow.service.Namespace == namespace) && !slices.Contains(keys, flow.service) {
 			keys = append(keys, flow.service)
 		}
@@ -403,8 +463,15 @@ func PlatformTrafficServices(namespace string) []types.NamespacedName {
 // ActivePlatformTrafficServices lists the known upstream dependencies of the
 // running workload snapshot being evaluated for first egress isolation.
 func ActivePlatformTrafficServices(namespace string, pods []corev1.Pod) []types.NamespacedName {
+	return ActiveTenantTrafficServices(namespace, pods, nil)
+}
+func ActiveTenantTrafficServices(namespace string, pods []corev1.Pod, alias *corev1.Service) []types.NamespacedName {
 	var keys []types.NamespacedName
-	for _, flow := range append(platformTrafficFlows(namespace), infisicalVault) {
+	flows := platformTrafficFlows(namespace)
+	if UsesDirectTenantAuth(alias) {
+		flows = directPlatformFlows(namespace)
+	}
+	for _, flow := range append(flows, infisicalVault) {
 		// Backup and JuiceFS notifications are optional. Their egress grants
 		// still reconcile when their verified Services appear.
 		if flow.service == BackupBackendService || flow.name == filesFSNotifyFlowName {
@@ -528,7 +595,11 @@ func platformTrafficPolicies(namespace string, services map[types.NamespacedName
 			policies = append(policies, out)
 		}
 	}
-	for _, flow := range platformTrafficFlows(namespace) {
+	flows := platformTrafficFlows(namespace)
+	if UsesDirectTenantAuth(services[DirectTenantAuthService(namespace)]) {
+		flows = directPlatformFlows(namespace)
+	}
+	for _, flow := range flows {
 		service := services[flow.service]
 		if includeEgress && namespace == flow.from.namespace {
 			policies = append(policies, flow.egressPolicy(service))
@@ -664,14 +735,16 @@ func unmeshedDesktopBFLPolicies(flow platformServiceFlow, service *corev1.Servic
 	return egress, ingress
 }
 
-// SystemServerCitusEgressRule permits native PostgreSQL traffic to the coordinator.
-func SystemServerCitusEgressRule() netv1.NetworkPolicyEgressRule {
-	// The system-server Envoy connects to the coordinator's headless DNS
-	// record, so select the coordinator Pod without using a Service VIP.
+func citusCoordinatorPods() map[string]string {
 	coordinator := maps.Clone(citusPods)
 	coordinator["statefulset.kubernetes.io/pod-name"] = "citus-0"
+	return coordinator
+}
+
+// SystemServerCitusEgressRule permits native PostgreSQL traffic to the coordinator.
+func SystemServerCitusEgressRule() netv1.NetworkPolicyEgressRule {
 	return netv1.NetworkPolicyEgressRule{
-		To:    []netv1.NetworkPolicyPeer{platformPeer("os-platform", coordinator)},
+		To:    []netv1.NetworkPolicyPeer{platformPeer("os-platform", citusCoordinatorPods())},
 		Ports: []netv1.NetworkPolicyPort{tcpPort(5432)},
 	}
 }
@@ -833,6 +906,9 @@ func (flow platformServiceFlow) egressRules(service *corev1.Service) []netv1.Net
 
 func (flow platformServiceFlow) matchesService(service *corev1.Service) bool {
 	serviceSelector := flow.to
+	if flow.name == "desktop-citus" && (service == nil || service.Spec.ClusterIP != corev1.ClusterIPNone) {
+		return false
+	}
 	if flow.service == prometheusService {
 		// The operator's headless discovery Service has a shared selector.
 		// Policies still target only the bundled k8s Prometheus instance.

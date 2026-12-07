@@ -32,10 +32,11 @@ var errTrafficGroupCutover = errors.New("traffic-group legacy policy cutover")
 // SecurityReconciler supplies the namespace classification used to build the policies.
 type NetworkPolicyReconciler struct {
 	client.Client
-	ReadinessReader client.Reader
-	Logger          *logr.Logger
-	DynamicClient   dynamic.Interface
-	KubeClient      kubernetes.Interface
+	RetireTenantProxy bool
+	ReadinessReader   client.Reader
+	Logger            *logr.Logger
+	DynamicClient     dynamic.Interface
+	KubeClient        kubernetes.Interface
 }
 
 func (r *NetworkPolicyReconciler) SetupWithManager(mgr ctrl.Manager) error {
@@ -110,6 +111,9 @@ func (r *NetworkPolicyReconciler) Reconcile(rootCtx context.Context, req ctrl.Re
 }
 
 func (r *NetworkPolicyReconciler) upsertNetworkPolicy(ctx context.Context, desired *netv1.NetworkPolicy) error {
+	if r.RetireTenantProxy {
+		catalog.WithdrawTenantProxy(desired)
+	}
 	var existing netv1.NetworkPolicy
 	err := r.Get(ctx, types.NamespacedName{Namespace: desired.Namespace, Name: desired.Name}, &existing)
 	if apierrors.IsNotFound(err) {

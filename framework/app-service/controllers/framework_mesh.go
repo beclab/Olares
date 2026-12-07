@@ -207,6 +207,42 @@ func (r *NetworkPolicyReconciler) frameworkTenantPolicies(ctx context.Context, r
 			}
 		}
 	}
+	if desired.DirectAuth {
+		var spaces corev1.NamespaceList
+		if err := reader.List(ctx, &spaces, client.MatchingLabels{security.NamespaceTypeLabel: security.UserSpace}); err != nil {
+			return nil, err
+		}
+		for _, ns := range spaces.Items {
+			tenant := ns.Labels[security.NamespaceOwnerLabel]
+			if tenant == "" || ns.Name != "user-space-"+tenant || ns.UID == "" || ns.DeletionTimestamp != nil {
+				continue
+			}
+			var user meta.PartialObjectMetadata
+			user.SetGroupVersionKind(iam.SchemeGroupVersion.WithKind("User"))
+			err := reader.Get(ctx, client.ObjectKey{Name: tenant}, &user)
+			if apierrors.IsNotFound(err) || apimeta.IsNoMatchError(err) {
+				continue
+			}
+			if err != nil {
+				return nil, err
+			}
+			if user.UID == "" || user.DeletionTimestamp != nil {
+				continue
+			}
+			grants, err := frameworkmesh.DirectTenantGrants(tenant)
+			if err != nil {
+				return nil, err
+			}
+			objects = append(objects, grants...)
+			if !slices.ContainsFunc(desired.Tenants, func(t frameworkmesh.Tenant) bool { return t.Name == tenant }) {
+				settings, err := frameworkmesh.DirectTenantSettings(tenant)
+				if err != nil {
+					return nil, err
+				}
+				objects = append(objects, settings...)
+			}
+		}
+	}
 	return objects, nil
 }
 

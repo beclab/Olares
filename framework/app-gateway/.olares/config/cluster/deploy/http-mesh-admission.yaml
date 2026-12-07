@@ -294,8 +294,9 @@ spec:
           (!has(p.namespace) ? request.namespace == 'os-gateway' : p.namespace == 'os-gateway') &&
           (has(p.sectionName) ? p.sectionName == 'l4-authz' : (!has(p.port) || p.port == 9444)))) ||
         (has(object.spec.rules) && object.spec.rules.exists(r, has(r.backendRefs) &&
-          r.backendRefs.exists(b, b.name == 'authelia-backend' &&
-            (has(b.namespace) ? b.namespace : request.namespace).startsWith('user-system-'))))
+          r.backendRefs.exists(b, (b.name == 'authelia-backend' &&
+            (has(b.namespace) ? b.namespace : request.namespace).startsWith('user-system-')) ||
+            (b.name == 'authelia-entry-verify' && (has(b.namespace) ? b.namespace : request.namespace) == 'os-framework'))))
   validations:
     - expression: >-
         request.userInfo.username == 'system:serviceaccount:os-framework:os-internal' &&
@@ -312,4 +313,51 @@ metadata:
   name: olares-l4-authz-route-writer
 spec:
   policyName: olares-l4-authz-route-writer
+  validationActions: [Deny, Audit]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: olares-entry-mtls-tenant-context
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["gateway.envoyproxy.io"]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE", "DELETE"]
+        resources: ["securitypolicies"]
+      - apiGroups: ["gateway.olares.io"]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE", "DELETE"]
+        resources: ["sharedrouteregistries"]
+      - apiGroups: ["gateway.networking.k8s.io"]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE", "DELETE"]
+        resources: ["httproutes"]
+  matchConditions:
+    - name: controls-entry-authority
+      expression: >-
+        request.resource.resource == 'sharedrouteregistries' ||
+        [object, oldObject].exists(o, o != null &&
+          ((request.resource.resource == 'securitypolicies' && has(o.spec.extAuth)) ||
+           (request.resource.resource == 'httproutes' && has(o.spec.parentRefs) &&
+            o.spec.parentRefs.exists(p, p.name == 'app-gateway' &&
+              (!has(p.kind) || p.kind == 'Gateway') &&
+              (has(p.namespace) ? p.namespace : request.namespace) == 'os-gateway'))))
+  validations:
+    - expression: >-
+        (request.userInfo.username == 'system:serviceaccount:os-framework:os-internal' &&
+         has(request.userInfo.extra) && 'authentication.kubernetes.io/pod-name' in request.userInfo.extra &&
+         request.userInfo.extra['authentication.kubernetes.io/pod-name'].exists(n, n.startsWith('app-service-'))) ||
+        (request.operation == 'DELETE' && request.userInfo.username in ['system:kube-controller-manager',
+          'system:serviceaccount:kube-system:namespace-controller', 'system:serviceaccount:kube-system:generic-garbage-collector'])
+      message: The Entry controller owns the entrance authority, its route and its authorization policy.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: olares-entry-mtls-tenant-context
+spec:
+  policyName: olares-entry-mtls-tenant-context
   validationActions: [Deny, Audit]

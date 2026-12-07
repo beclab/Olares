@@ -139,7 +139,8 @@ spec:
         image: beclab/vault-server:v1.13.13
         imagePullPolicy: IfNotPresent
         ports:
-        - containerPort: 3000
+        - name: server
+          containerPort: 3000
         env:
         - name: AUTH_URL
           value: http://authelia-backend:9091

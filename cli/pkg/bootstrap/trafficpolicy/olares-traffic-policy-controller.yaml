@@ -116,6 +116,7 @@ spec:
       labels:
         app.kubernetes.io/name: olares-traffic-policy-controller
       annotations:
+        traffic.olares.io/tenant-proxy: retired
         linkerd.io/inject: disabled
     spec:
       serviceAccountName: olares-traffic-policy-controller
@@ -138,6 +139,10 @@ spec:
           imagePullPolicy: IfNotPresent
           command: [/olares-traffic-policy-controller]
           env:
+            - name: OLARES_TENANT_PROXY
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.annotations['traffic.olares.io/tenant-proxy']
             - name: OLARES_SYSTEM_RULE_CATALOG
               valueFrom:
                 fieldRef:

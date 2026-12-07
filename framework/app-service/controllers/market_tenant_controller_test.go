@@ -37,11 +37,11 @@ func TestMarketTenantEnrollmentReconcilesOwnedPolicies(t *testing.T) {
 			"port":        int64(8080), "proxyProtocol": "HTTP/1", "accessPolicy": "deny",
 		},
 	}}
-	legacy := marketTenantResources("alice")[0]
+	legacy := marketTenantGrants("alice", false)[0]
 	legacy.SetLabels(map[string]string{"app.kubernetes.io/managed-by": "Helm"})
 	legacy.SetAnnotations(map[string]string{"meta.helm.sh/release-namespace": marketNamespace})
 	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(user, server, legacy).Build()
-	r := &MarketTenantReconciler{Client: c, Reader: c}
+	r := &MarketTenantReconciler{Client: c, Reader: c, DirectAuth: true}
 	req := ctrl.Request{NamespacedName: client.ObjectKeyFromObject(user)}
 	reconcile := func() {
 		t.Helper()
@@ -49,7 +49,7 @@ func TestMarketTenantEnrollmentReconcilesOwnedPolicies(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	resources := marketTenantResources(user.Name)
+	resources := marketTenantGrants(user.Name, true)
 	find := func(desired *unstructured.Unstructured, want bool) *unstructured.Unstructured {
 		t.Helper()
 		got := &unstructured.Unstructured{}
@@ -74,7 +74,7 @@ func TestMarketTenantEnrollmentReconcilesOwnedPolicies(t *testing.T) {
 	identity := find(resources[1], true)
 	refs, _, _ := unstructured.NestedSlice(identity.Object, "spec", "identityRefs")
 	ref := refs[0].(map[string]any)
-	if len(refs) != 1 || ref["name"] != "bytetrade-sys-ops" || ref["namespace"] != "user-system-bob" {
+	if len(refs) != 1 || ref["name"] != "system-frontend" || ref["namespace"] != "user-space-bob" {
 		t.Fatalf("unexpected provider caller identities: %v", refs)
 	}
 	route := find(resources[0], true)

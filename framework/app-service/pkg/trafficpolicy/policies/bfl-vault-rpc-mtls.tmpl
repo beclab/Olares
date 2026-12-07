@@ -10,8 +10,11 @@ metadata:
 spec:
   identityRefs:
     - kind: ServiceAccount
-      name: bytetrade-sys-ops
-      namespace: {{ printf "user-system-%s" $tenant }}
+      name: bfl-wizard
+      namespace: {{ .Namespace }}
+    - kind: ServiceAccount
+      name: system-frontend
+      namespace: {{ .Namespace }}
 ---
 apiVersion: policy.linkerd.io/v1alpha1
 kind: AuthorizationPolicy

@@ -44,8 +44,8 @@ func (c *Creator) waitForAppServiceAppList(ctx context.Context) error {
 	}
 
 	name := "bfl-list-" + c.user
-	system := "user-system-" + c.user
-	check := activationRoute{namespace, name, serverName, name, []string{system + "/bytetrade-sys-ops"}}
+	space := "user-space-" + c.user
+	check := activationRoute{namespace, name, serverName, name, []string{space + "/bytetrade-controller"}}
 	routeDescription := "Linkerd route " + namespace + "/" + name
 	pending := routeDescription
 	err = wait.PollUntilContextTimeout(ctx, time.Second, 90*time.Second, true, func(ctx context.Context) (bool, error) {
@@ -54,8 +54,19 @@ func (c *Creator) waitForAppServiceAppList(ctx context.Context) error {
 		if err != nil || !ok {
 			return false, err
 		}
-		pending = "App Service proxy ingress for " + system
-		return tenantAppServiceIngressReady(ctx, c.Client, c.user)
+		pending = "BFL ingress for App Service"
+		var p netv1.NetworkPolicy
+		err = c.Get(ctx, client.ObjectKey{Namespace: namespace, Name: catalog.Prefix + "olares-bfl-list-" + c.user}, &p)
+		if err != nil {
+			return false, client.IgnoreNotFound(err)
+		}
+		want := catalog.BFLAppListIngress(c.user)
+		var namespace corev1.Namespace
+		if err := c.Get(ctx, client.ObjectKey{Name: space}, &namespace); err != nil {
+			return false, client.IgnoreNotFound(err)
+		}
+		return namespace.UID != "" && namespace.DeletionTimestamp.IsZero() && p.Labels[catalog.OwnerLabel] == catalog.Owner &&
+			p.Labels[catalog.BFLNamespaceUIDLabel] == string(namespace.UID) && p.DeletionTimestamp.IsZero() && reflect.DeepEqual(p.Spec, want.Spec), nil
 	})
 	if err != nil {
 		return fmt.Errorf("%w: waiting for %s: %w", ErrTenantActivationPending, pending, err)
@@ -99,17 +110,15 @@ func (c *Creator) waitForActivationMesh(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	space, system := "user-space-"+c.user, "user-system-"+c.user
+	space := "user-space-" + c.user
 	frontend := space + "/system-frontend"
 	wizard := space + "/bfl-wizard"
-	systemServer := system + "/bytetrade-sys-ops"
 	routes := []activationRoute{
-		{space, "bfl-api-frontend-apps", "bfl-api", "bfl-api-frontend-apps", []string{frontend, wizard, systemServer}},
-		{system, "activation-password", "systemserver-existing-28080", "activation-password", []string{space + "/bytetrade-controller"}},
-		{system, "activation-vault", "systemserver-existing-3000", "activation-vault", []string{wizard, frontend}},
-		{system, "activation-vault-preflight", "systemserver-existing-3000", "activation-vault-preflight", []string{wizard}},
-		{"os-framework", "bfl-list-" + c.user, "app-service-api", "bfl-list-" + c.user, []string{systemServer}},
-		{"os-framework", "vault-public-rpc", "vault-public-rpc", "vault-rpc-" + c.user, []string{systemServer}},
+		{space, "bfl-api-frontend-apps", "bfl-api", "bfl-api-frontend-apps", []string{frontend, wizard}},
+		{"os-framework", "auth-reset-" + c.user, "auth-backend-http", "auth-reset-" + c.user, []string{space + "/bytetrade-controller", frontend}},
+		{"os-framework", "bfl-list-" + c.user, "app-service-api", "bfl-list-" + c.user, []string{space + "/bytetrade-controller"}},
+		{"os-framework", "vault-public-rpc", "vault-public-rpc", "vault-rpc-" + c.user, []string{wizard, frontend}},
+		{"os-framework", "vault-public-rpc-preflight", "vault-public-rpc", "vault-preflight-" + c.user, []string{wizard}},
 	}
 	pending := ""
 	err = wait.PollUntilContextTimeout(ctx, time.Second, 90*time.Second, true, func(ctx context.Context) (bool, error) {
@@ -124,7 +133,6 @@ func (c *Creator) waitForActivationMesh(ctx context.Context) error {
 			{space, "tier", "bfl", "bytetrade-controller"},
 			{space, "app", "wizard", "bfl-wizard"},
 			{space, "app", "olares-app", "system-frontend"},
-			{system, "app", "systemserver", "bytetrade-sys-ops"},
 		} {
 			pending = workload.namespace + "/" + workload.value
 			var pods corev1.PodList

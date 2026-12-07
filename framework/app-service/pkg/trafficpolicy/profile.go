@@ -32,6 +32,8 @@ func Templates(profile, source, target string) []string {
 	tenant, tenantScope := strings.CutPrefix(source, "user-space-")
 	if profile == "os-framework" && source == profile {
 		switch target {
+		case "os-framework":
+			return []string{"direct-activation"}
 		case "os-protected":
 			return []string{"integration_mesh", "infisical_mesh"}
 		case "os-gateway":

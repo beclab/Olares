@@ -42,6 +42,10 @@ const (
 	// when the workload exists, so a cluster that legitimately does not have
 	// them passes, while a broken one still fails.
 	Optional
+
+	// Each installation requires the authentication workloads for its deployed mode.
+	legacyTenantProxy
+	directAuthController
 )
 
 // Component is a single Olares system workload.

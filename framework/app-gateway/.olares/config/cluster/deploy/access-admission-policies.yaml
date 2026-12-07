@@ -62,7 +62,9 @@ spec:
     - expression: >-
         request.operation == 'DELETE' ||
         (has(object.spec.binding.systemRuleRef) ?
-         (object.metadata.name == 'system-' + object.spec.binding.target.namespaceRef.uid + '.' +
+         (object.metadata.name == 'system-' +
+          (object.spec.binding.target.namespaceRef.name == 'os-framework' ?
+           object.spec.binding.source.namespaceRef.uid : object.spec.binding.target.namespaceRef.uid) + '.' +
           object.spec.binding.systemRuleRef.ruleId + '.' + object.spec.binding.source.serviceAccount.name &&
           (request.operation != 'CREATE' || request.userInfo.username ==
            'system:serviceaccount:kube-system:olares-traffic-policy-controller')) :

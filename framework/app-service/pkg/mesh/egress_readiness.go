@@ -182,7 +182,14 @@ func validateEgressReadiness(ctx context.Context, r client.Reader, ns *corev1.Na
 	if meshCount > 0 {
 		dependencies = append(dependencies, "os-mesh/linkerd-identity", "os-mesh/linkerd-dst", "os-mesh/linkerd-policy")
 	}
-	for _, dep := range security.ActivePlatformTrafficServices(ns.Name, active) {
+	var authAlias corev1.Service
+	if security.IsUserSpaceNamespaces(ns.Name) {
+		err := r.Get(ctx, security.DirectTenantAuthService(ns.Name), &authAlias)
+		if client.IgnoreNotFound(err) != nil {
+			return err
+		}
+	}
+	for _, dep := range security.ActiveTenantTrafficServices(ns.Name, active, &authAlias) {
 		dependencies = append(dependencies, dep.String())
 	}
 	for _, dep := range append(dependencies, plan.Dependencies...) {

@@ -158,9 +158,20 @@ func (f Framework) compile() ([]unstructured.Unstructured, error) {
 	if err != nil {
 		return nil, err
 	}
-	vault, err := VaultObjects(f.VaultPostOnly, f.VaultClients)
-	if err != nil {
-		return nil, err
+	var vault []unstructured.Unstructured
+	if f.DirectAuth {
+		// Native activation HTTP routes and grants are projected from the release catalog.
+		vault = []unstructured.Unstructured{server("vault-public-rpc", 3000, map[string]any{"app": "vault-server"})}
+	} else {
+		vault, err = VaultObjects(f.VaultPostOnly, f.VaultClients)
+		if err != nil {
+			return nil, err
+		}
 	}
-	return slices.Concat(f.appObjects(), f.marketObjects(), files, vault), nil
+	objects := slices.Concat(f.appObjects(), f.marketObjects(), files, vault)
+	if f.DirectAuth {
+		objects = append(objects, VerificationServer())
+		objects = append(objects, tenantAuthListeners()...)
+	}
+	return objects, nil
 }

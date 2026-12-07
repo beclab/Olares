@@ -8,17 +8,22 @@ import (
 
 	app "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
 	apps "k8s.io/api/apps/v1"
+	auth "k8s.io/api/authentication/v1"
 	core "k8s.io/api/core/v1"
+	rbac "k8s.io/api/rbac/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/wait"
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/rest"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 // Exercise the production CRD, admission policies, restricted status writer,
 // and crash-safe publication on a real API server with installed, reviewed instances.
-func verifyDefaultApprovals(t *testing.T, ctx context.Context, c client.Client) {
+func verifyDefaultApprovals(t *testing.T, ctx context.Context, cfg *rest.Config, c client.Client) {
 	t.Helper()
 	gv := schema.GroupVersion{Group: "access.olares.io", Version: "v1alpha1"}
 	newCR := func(kind, name string, spec map[string]any) *unstructured.Unstructured {
@@ -45,6 +50,32 @@ func verifyDefaultApprovals(t *testing.T, ctx context.Context, c client.Client) 
 		namespace *core.Namespace
 		app       *app.Application
 	}
+	// The production admission policy binds registration to the installer's Pod.
+	// Use a real pod-bound token from this temporary API server.
+	const installNS = "os-framework"
+	sa := &core.ServiceAccount{ObjectMeta: meta.ObjectMeta{Name: "os-internal", Namespace: installNS}}
+	if err := c.Create(ctx, sa); err != nil && !apierrors.IsAlreadyExists(err) {
+		t.Fatal(err)
+	}
+	role := &rbac.ClusterRole{ObjectMeta: meta.ObjectMeta{Name: "fixture-app-registration"}, Rules: []rbac.PolicyRule{{APIGroups: []string{"app.bytetrade.io"}, Resources: []string{"applications"}, Verbs: []string{"create"}}}}
+	create(role)
+	create(&rbac.ClusterRoleBinding{ObjectMeta: meta.ObjectMeta{Name: role.Name}, RoleRef: rbac.RoleRef{APIGroup: rbac.GroupName, Kind: "ClusterRole", Name: role.Name}, Subjects: []rbac.Subject{{Kind: "ServiceAccount", Name: sa.Name, Namespace: installNS}}})
+	pod := &core.Pod{ObjectMeta: meta.ObjectMeta{Name: "app-service-fixture", Namespace: installNS}, Spec: core.PodSpec{ServiceAccountName: sa.Name, Containers: []core.Container{{Name: "fixture", Image: "fixture"}}}}
+	create(pod)
+	kube, err := kubernetes.NewForConfig(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, err := kube.CoreV1().ServiceAccounts(installNS).CreateToken(ctx, sa.Name, &auth.TokenRequest{Spec: auth.TokenRequestSpec{BoundObjectRef: &auth.BoundObjectReference{APIVersion: "v1", Kind: "Pod", Name: pod.Name, UID: pod.UID}}}, meta.CreateOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	podConfig := rest.AnonymousClientConfig(cfg)
+	podConfig.BearerToken = token.Status.Token
+	installer, err := client.New(podConfig, client.Options{Scheme: c.Scheme()})
+	if err != nil {
+		t.Fatal(err)
+	}
 	providers := map[string]endpoint{}
 	for _, instance := range [][2]string{{"fixture-caller", "alice"}, {"fixture-provider", "alice"}, {"fixture-provider", "bob"}} {
 		name, owner := instance[0], instance[1]
@@ -54,7 +85,12 @@ func verifyDefaultApprovals(t *testing.T, ctx context.Context, c client.Client) 
 		d := &apps.Deployment{ObjectMeta: meta.ObjectMeta{Name: name, Namespace: ns.Name}, Spec: apps.DeploymentSpec{Selector: &meta.LabelSelector{MatchLabels: map[string]string{"app": name}}, Template: core.PodTemplateSpec{ObjectMeta: meta.ObjectMeta{Labels: map[string]string{"app": name}}, Spec: core.PodSpec{ServiceAccountName: name, Containers: []core.Container{{Name: "web", Image: "fixture", Ports: []core.ContainerPort{{Name: "http", ContainerPort: 8080}}}}}}}}
 		create(d)
 		a := &app.Application{ObjectMeta: meta.ObjectMeta{Name: ns.Name + "-" + name, Annotations: map[string]string{"access.olares.io/artifact-digest": digest, "access.olares.io/publisher-id": "fixture", "access.olares.io/release-version": "1.0"}}, Spec: app.ApplicationSpec{Name: name, Appid: name, Owner: owner, Namespace: ns.Name, DeploymentName: name}}
-		create(a)
+		if err := c.Create(ctx, a.DeepCopy()); !apierrors.IsForbidden(err) && !apierrors.IsInvalid(err) {
+			t.Fatalf("registered instance outside the installer: %v", err)
+		}
+		if err := installer.Create(ctx, a); err != nil {
+			t.Fatalf("installer registration: %v", err)
+		}
 		if name == "fixture-provider" {
 			providers[owner] = endpoint{ns, a}
 			create(&core.Service{ObjectMeta: meta.ObjectMeta{Name: "backend", Namespace: ns.Name}, Spec: core.ServiceSpec{Selector: map[string]string{"app": name}, Ports: []core.ServicePort{{Name: "http", Port: 8080}}}})

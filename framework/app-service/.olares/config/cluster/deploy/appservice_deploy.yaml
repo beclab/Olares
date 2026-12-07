@@ -205,6 +205,10 @@ spec:
         - configMapRef:
             name: login-olares-cli-allow-list
         env:
+        {{- if .Values.directAuthImage }}
+        - name: OLARES_TENANT_PROXY
+          value: retired
+        {{- end }}
         {{- range $key, $val := .Values.terminusGlobalEnvs }}
         - name: {{ $key }}
           value: {{ $val | quote }}

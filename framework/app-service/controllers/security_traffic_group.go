@@ -51,7 +51,7 @@ func watchTrafficGroupNetworkPolicySources(c controller.Controller, sourceCache 
 	requestsFor := func(ctx context.Context, obj client.Object) []reconcile.Request {
 		requests := trafficGroupNetworkPolicyRequests(ctx, obj)
 		key := client.ObjectKeyFromObject(obj)
-		if key != kubernetesAPIKey && key != security.BackupBackendService && key != security.KvrocksBackendService {
+		if key != kubernetesAPIKey && key != security.BackupBackendService && key != security.KvrocksBackendService && key != security.NATSBackendService && key != security.CitusBackendService {
 			return requests
 		}
 		var namespaces corev1.NamespaceList
@@ -63,8 +63,7 @@ func watchTrafficGroupNetworkPolicySources(c controller.Controller, sourceCache 
 			if tenant, _ := security.IsUserInternalNamespaces(ns.Name); !tenant || !ns.DeletionTimestamp.IsZero() {
 				continue
 			}
-			if (key == security.BackupBackendService && !security.IsUserSpaceNamespaces(ns.Name)) ||
-				(key == security.KvrocksBackendService && !security.IsUserSystemNamespaces(ns.Name)) {
+			if (key == security.BackupBackendService || key == security.NATSBackendService || key == security.CitusBackendService) && !security.IsUserSpaceNamespaces(ns.Name) {
 				continue
 			}
 			requests = append(requests, reconcile.Request{NamespacedName: client.ObjectKey{Name: ns.Name}})

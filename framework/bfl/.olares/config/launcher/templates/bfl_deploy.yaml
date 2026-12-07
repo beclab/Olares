@@ -314,9 +314,9 @@ spec:
             command: ["/busybox/sh", "-ec", "/busybox/nc -w 2 127.0.0.1 8080 </dev/null"]
         env:
         - name: APP_SERVICE_SERVICE_HOST
-          value: app-service.user-system-{{ .Values.bfl.username }}
+          value: app-service.os-framework
         - name: APP_SERVICE_SERVICE_PORT
-          value: '28080'
+          value: '6755'
         - name: USER_DEFAULT_MEMORY_LIMIT
           value: '3G'
         - name: USER_DEFAULT_CPU_LIMIT

@@ -96,7 +96,7 @@ func TestBFLAPIMTLSActivatesOnlyForItsTenantAndDefaultsToDeny(t *testing.T) {
 		{"frontend-modules", "/bfl/settings/v1alpha1", "", []string{ns + "/system-frontend", ns + "/bfl-wizard"}},
 		{"frontend-iam-read", "/bfl/iam/v1alpha1", "GET", []string{ns + "/system-frontend", ns + "/bfl-wizard"}},
 		{"frontend-backend", "/bfl/backend/v1/terminus-info", "GET", []string{ns + "/system-frontend", ns + "/bfl-wizard"}},
-		{"frontend-apps", "/bfl/backend/v1/myapps", "POST", []string{ns + "/system-frontend", ns + "/bfl-wizard", "user-system-example/bytetrade-sys-ops"}},
+		{"frontend-apps", "/bfl/backend/v1/myapps", "POST", []string{ns + "/system-frontend", ns + "/bfl-wizard"}},
 		{"user-info", "/bfl/backend/v1/user-info", "GET", []string{ns + "/system-frontend", ns + "/bfl-wizard", "os-framework/os-internal"}},
 		{"public-info", "/bfl/info/v1/olares-info", "OPTIONS", []string{ns + "/system-frontend", ns + "/bfl-wizard", ns + "/bfl-login", "os-framework/bfl-vault"}},
 		{"login-cluster", "/bfl/monitor/v1alpha1/cluster", "GET", []string{ns + "/system-frontend", ns + "/bfl-wizard", ns + "/bfl-login"}},
@@ -258,7 +258,7 @@ func TestBFLLauncherEnrollsExactTenantAppList(t *testing.T) {
 			t.Fatalf("app list route was broadened: %v", route)
 		}
 		if got := spec("MeshTLSAuthentication")["identityRefs"]; !reflect.DeepEqual(got, []any{map[string]any{
-			"kind": "ServiceAccount", "name": "bytetrade-sys-ops", "namespace": "user-system-" + tenant,
+			"kind": "ServiceAccount", "name": "bytetrade-controller", "namespace": "user-space-" + tenant,
 		}}) {
 			t.Fatalf("app list grant includes a foreign or unauthenticated caller: %v", got)
 		}

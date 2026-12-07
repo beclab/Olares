@@ -103,6 +103,20 @@ func (r *NetworkPolicyReconciler) reconcileCatalog(ctx context.Context, reader c
 	wanted := map[string]*netv1.NetworkPolicy{}
 	for i := range policies {
 		p := &policies[i]
+		if r.RetireTenantProxy {
+			catalog.WithdrawTenantProxy(p)
+		}
+		if tenant := p.Labels[catalog.TenantSourceLabel]; tenant != "" {
+			var space core.Namespace
+			err := reader.Get(ctx, client.ObjectKey{Name: "user-space-" + tenant}, &space)
+			if client.IgnoreNotFound(err) != nil {
+				return err
+			}
+			if err != nil || space.UID == "" || !space.DeletionTimestamp.IsZero() || space.Labels[security.NamespaceOwnerLabel] != tenant || space.Labels[security.NamespaceTypeLabel] != security.UserSpace {
+				continue
+			}
+			p.Labels[catalog.BFLNamespaceUIDLabel] = string(space.UID)
+		}
 		p.Name = catalog.Prefix + p.Name
 		p.Labels[catalog.OwnerLabel] = catalog.Owner
 		wanted[p.Name] = p

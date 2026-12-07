@@ -269,7 +269,7 @@ func verifyReleaseMesh(t *testing.T, ctx context.Context, cfg *rest.Config, c cl
 	if err != nil {
 		t.Fatalf("waiting for release mesh %s: %v", pending, err)
 	}
-	verifySystemRevocation(t, ctx, c)
+	verifySystemRevocation(t, ctx, c, false)
 
 }
 
@@ -318,10 +318,14 @@ func installFixtureAccessAPI(t *testing.T, ctx context.Context, c client.Client)
 	}
 }
 
-func verifySystemRevocation(t *testing.T, ctx context.Context, c client.Client) {
+func verifySystemRevocation(t *testing.T, ctx context.Context, c client.Client, direct bool) {
 	t.Helper()
 	var ns core.Namespace
-	if err := c.Get(ctx, client.ObjectKey{Name: "user-system-alice"}, &ns); err != nil {
+	nsName := "user-system-alice"
+	if direct {
+		nsName = "user-space-alice"
+	}
+	if err := c.Get(ctx, client.ObjectKey{Name: nsName}, &ns); err != nil {
 		t.Fatal(err)
 	}
 	grant := &unstructured.Unstructured{}
@@ -347,7 +351,11 @@ func verifySystemRevocation(t *testing.T, ctx context.Context, c client.Client) 
 	getIdentity := func(ctx context.Context, tenant string) ([]any, error) {
 		u := &unstructured.Unstructured{}
 		u.SetGroupVersionKind(schema.GroupVersionKind{Group: "policy.linkerd.io", Version: "v1alpha1", Kind: "MeshTLSAuthentication"})
-		if err := c.Get(ctx, client.ObjectKey{Namespace: "user-system-" + tenant, Name: "activation-vault"}, u); err != nil {
+		key := client.ObjectKey{Namespace: "user-system-" + tenant, Name: "activation-vault"}
+		if direct {
+			key = client.ObjectKey{Namespace: "os-framework", Name: "vault-rpc-" + tenant}
+		}
+		if err := c.Get(ctx, key, u); err != nil {
 			return nil, err
 		}
 		refs, _, err := unstructured.NestedSlice(u.Object, "spec", "identityRefs")
@@ -378,5 +386,64 @@ func verifySystemRevocation(t *testing.T, ctx context.Context, c client.Client) 
 	}
 	if err := c.Update(ctx, grant); !apierrors.IsInvalid(err) && !apierrors.IsForbidden(err) {
 		t.Fatalf("reactivated terminal system grant: %v", err)
+	}
+}
+
+// The second controller process uses the native release catalog and the same
+// restricted ServiceAccount, real admission policies and per-tenant enrollments.
+func verifyNativeActivation(t *testing.T, ctx context.Context, c client.Client) {
+	t.Helper()
+	const ns = "os-framework"
+	for _, tenant := range []string{"alice", "bob"} {
+		old := &apps.Deployment{ObjectMeta: meta.ObjectMeta{Namespace: "user-system-" + tenant, Name: "system-server"}}
+		if err := c.Delete(ctx, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, e := range []struct {
+		name, service, account, portName string
+		port                             int32
+	}{
+		{"authelia-backend", "authelia-entry-verify", "os-internal", "verify", 9092}, {"vault-server", "vault-server", "bfl-vault", "server", 3000},
+	} {
+		sa := &core.ServiceAccount{ObjectMeta: meta.ObjectMeta{Namespace: ns, Name: e.account}}
+		if err := c.Create(ctx, sa); err != nil && !apierrors.IsAlreadyExists(err) {
+			t.Fatal(err)
+		}
+		labels := map[string]string{"app": e.name}
+		d := &apps.Deployment{ObjectMeta: meta.ObjectMeta{Namespace: ns, Name: e.name}, Spec: apps.DeploymentSpec{Selector: &meta.LabelSelector{MatchLabels: labels}, Template: core.PodTemplateSpec{ObjectMeta: meta.ObjectMeta{Labels: labels}, Spec: core.PodSpec{ServiceAccountName: e.account, Containers: []core.Container{{Name: "fixture", Image: "fixture", Ports: []core.ContainerPort{{Name: e.portName, ContainerPort: e.port}}}}}}}}
+		if err := c.Create(ctx, d); err != nil {
+			t.Fatal(err)
+		}
+		svc := &core.Service{ObjectMeta: meta.ObjectMeta{Namespace: ns, Name: e.service}, Spec: core.ServiceSpec{Selector: labels, Ports: []core.ServicePort{{Name: e.portName, Port: e.port}}}}
+		if err := c.Create(ctx, svc); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var pending string
+	if err := wait.PollUntilContextTimeout(ctx, 250*time.Millisecond, 60*time.Second, true, func(ctx context.Context) (bool, error) {
+		for _, name := range []string{"authelia-entry-verify", "vault-preflight-alice", "vault-rpc-alice", "vault-rpc-bob", "vault-preflight-bob"} {
+			pending = name
+			o := &unstructured.Unstructured{}
+			o.SetGroupVersionKind(schema.GroupVersionKind{Group: "policy.linkerd.io", Version: "v1alpha1", Kind: "AuthorizationPolicy"})
+			if err := c.Get(ctx, client.ObjectKey{Namespace: ns, Name: name}, o); err != nil {
+				return false, client.IgnoreNotFound(err)
+			}
+		}
+		return true, nil
+	}); err != nil {
+		t.Fatalf("native grant %s: %v", pending, err)
+	}
+	verifySystemRevocation(t, ctx, c, true)
+	for _, tenant := range []string{"alice", "bob"} {
+		o := &unstructured.Unstructured{}
+		o.SetGroupVersionKind(schema.GroupVersionKind{Group: "policy.linkerd.io", Version: "v1alpha1", Kind: "AuthorizationPolicy"})
+		key := client.ObjectKey{Namespace: "os-protected", Name: "infisical-" + tenant}
+		if err := wait.PollUntilContextTimeout(ctx, 250*time.Millisecond, 15*time.Second, true, func(ctx context.Context) (bool, error) {
+			err := c.Get(ctx, key, o)
+			return apierrors.IsNotFound(err), client.IgnoreNotFound(err)
+		}); err != nil {
+			t.Fatalf("retired Infisical caller grant %s: %v", tenant, err)
+		}
 	}
 }

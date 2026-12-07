@@ -23,6 +23,7 @@ type Tenant struct {
 }
 
 type Framework struct {
+	DirectAuth    bool         `json:"directAuth,omitempty"`
 	Files         FilesProfile `json:"files"`
 	VaultPostOnly bool         `json:"vaultPostOnly,omitempty"`
 	VaultClients  []string     `json:"vaultClients,omitempty"`
@@ -113,14 +114,17 @@ func (f Framework) appObjects() []unstructured.Unstructured {
 		}
 	}
 	for _, t := range f.Tenants {
-		out = append(out, tenantAPI(t)...)
+		out = append(out, tenantAPI(t, f.DirectAuth)...)
 	}
 	return append(out, server(apiServer, 6755, map[string]any{"tier": "app-service", "traffic.olares.io/app-service-api-mtls": "required"}))
 }
 
-func tenantAPI(t Tenant) []unstructured.Unstructured {
+func tenantAPI(t Tenant, direct bool) []unstructured.Unstructured {
 	var out []unstructured.Unstructured
 	proxy := []any{serviceAccount("user-system-"+t.Name, "bytetrade-sys-ops")}
+	if direct {
+		proxy = []any{serviceAccount("user-space-"+t.Name, "system-frontend")}
+	}
 	market := serviceAccount(Namespace, "market-sa")
 	add := func(name string, matches []any, identities []any) {
 		out = append(out, routeObjects(apiServer, name+"-"+t.Name, matches, identities)...)
@@ -146,13 +150,10 @@ func tenantAPI(t Tenant) []unstructured.Unstructured {
 			add(group.name, matches, []any{market})
 		}
 	}
-	add("user-apps", []any{httpMatch("GET", apiPath+"/user-apps/"+t.Name, "Exact", "")}, proxy)
-	for _, e := range tenantSettings {
-		add(e.name, []any{httpMatch(e.method, e.path, e.pathType, t.Name)}, proxy)
+	if !direct {
+		add("user-apps", []any{httpMatch("GET", apiPath+"/user-apps/"+t.Name, "Exact", "")}, proxy)
 	}
-	if t.Name != "admins" {
-		add("settings-user", []any{httpMatch("GET", apiPath+"/users/"+t.Name, "Exact", t.Name)}, proxy)
-	}
+	out = append(out, tenantSettingsObjects(t.Name, proxy)...)
 	if t.EnvironmentWriter {
 		add("settings-system-envs-save", []any{httpMatch("PUT", apiPath+"/systemenvs", "Exact", t.Name)}, proxy)
 	}
@@ -161,6 +162,28 @@ func tenantAPI(t Tenant) []unstructured.Unstructured {
 		for _, e := range []endpoint{{"settings-user-create", "POST", apiPath + "/users", "Exact"}, {"settings-user-create-status", "GET", user + "/status$", "RegularExpression"}, {"settings-user-delete", "DELETE", user + "$", "RegularExpression"}} {
 			add(e.name, []any{httpMatch(e.method, e.path, e.pathType, t.Name)}, proxy)
 		}
+	}
+	return out
+}
+
+// DirectTenantSettings is the baseline desktop API contract for a live tenant.
+func DirectTenantSettings(tenant string) ([]unstructured.Unstructured, error) {
+	if !validTenant(tenant) {
+		return nil, fmt.Errorf("invalid tenant for desktop settings")
+	}
+	return tenantSettingsObjects(tenant, []any{serviceAccount("user-space-"+tenant, "system-frontend")}), nil
+}
+
+func tenantSettingsObjects(tenant string, callers []any) []unstructured.Unstructured {
+	var out []unstructured.Unstructured
+	add := func(e endpoint) {
+		out = append(out, routeObjects(apiServer, e.name+"-"+tenant, []any{httpMatch(e.method, e.path, e.pathType, tenant)}, callers)...)
+	}
+	for _, e := range tenantSettings {
+		add(e)
+	}
+	if tenant != "admins" {
+		add(endpoint{"settings-user", "GET", apiPath + "/users/" + tenant, "Exact"})
 	}
 	return out
 }
@@ -184,6 +207,9 @@ func (f Framework) marketObjects() []unstructured.Unstructured {
 			continue
 		}
 		sa := serviceAccount("user-system-"+t.Name, "bytetrade-sys-ops")
+		if f.DirectAuth {
+			sa = serviceAccount("user-space-"+t.Name, "system-frontend")
+		}
 		out = append(out, routeObjects("market-backend", "market-provider-"+t.Name, []any{httpMatch("", "/app-store/api/v2", "PathPrefix", t.Name)}, []any{sa})...)
 		out = append(out, routeObjects("market-backend", "market-model-directory-"+t.Name, []any{httpMatch("GET", "/app-store/api/v2/llm-providers", "Exact", t.Name), httpMatch("GET", "/app-store/api/v2/installed-apps", "Exact", t.Name)}, []any{serviceAccount(Namespace, "provider-sa"), sa})...)
 	}

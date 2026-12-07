@@ -123,6 +123,9 @@ func (c *Creator) CreateUserApps(ctx context.Context) (int32, int32, error) {
 	if err != nil {
 		return 0, 0, err
 	}
+	if err := fm.CheckFreshTenantCharts(chartRoot); err != nil {
+		return 0, 0, err
+	}
 	actionCfg, settings, err := helm.InitConfig(c.k8sConfig, userspaceNs)
 	if err != nil {
 		return 0, 0, err
@@ -154,11 +157,7 @@ func (c *Creator) CreateUserApps(ctx context.Context) (int32, int32, error) {
 		return 0, 0, err
 	}
 
-	if _, err := os.Stat(filepath.Join(chartRoot, "apps", "systemserver", "templates", "activation-mesh.yaml")); err == nil {
-		if err := helm.WaitForTenantActivationPolicies(ctx, c.k8sConfig, userspaceNs); err != nil {
-			return 0, 0, err
-		}
-	} else if !os.IsNotExist(err) {
+	if err := helm.WaitForDirectAuth(ctx, c.k8sConfig, userspaceNs); err != nil {
 		return 0, 0, err
 	}
 	err = wait.PollUntilContextTimeout(ctx, time.Second, 5*time.Minute, true, func(ctx context.Context) (bool, error) {

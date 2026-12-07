@@ -11,7 +11,7 @@ rules:
   - apiGroups: ["gateway.networking.k8s.io"]
     resources: ["httproutes"]
     verbs: ["create", "update", "delete"]
-{{- range $target := list "os-protected" "os-gateway" }}
+{{- range $target := list "os-protected" "os-gateway" "os-framework" }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding

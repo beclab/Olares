@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/beclab/Olares/framework/app-service/networkpolicy/frameworkmesh"
+
 	core "k8s.io/api/core/v1"
 	netv1 "k8s.io/api/networking/v1"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -77,6 +79,45 @@ func Static(namespace string) []netv1.NetworkPolicy {
 		}
 	}
 	return out
+}
+
+const TenantProxyAnnotation = "traffic.olares.io/tenant-proxy"
+
+// WithdrawTenantProxy removes the retired workload from an existing policy
+// definition without converting a last removed peer into an unrestricted rule.
+func WithdrawTenantProxy(p *netv1.NetworkPolicy) {
+	if p.Spec.PodSelector.MatchLabels["app"] == "systemserver" {
+		p.Spec.Ingress = nil
+		p.Spec.Egress = nil
+		return
+	}
+	retired := func(peer netv1.NetworkPolicyPeer) bool {
+		return peer.PodSelector != nil && peer.PodSelector.MatchLabels["app"] == "systemserver"
+	}
+	ingress := p.Spec.Ingress[:0]
+	for _, rule := range p.Spec.Ingress {
+		before := len(rule.From)
+		rule.From = slices.DeleteFunc(rule.From, retired)
+		if before == 0 || len(rule.From) > 0 {
+			ingress = append(ingress, rule)
+		}
+	}
+	if len(ingress) == 0 {
+		ingress = nil
+	}
+	p.Spec.Ingress = ingress
+	egress := p.Spec.Egress[:0]
+	for _, rule := range p.Spec.Egress {
+		before := len(rule.To)
+		rule.To = slices.DeleteFunc(rule.To, retired)
+		if before == 0 || len(rule.To) > 0 {
+			egress = append(egress, rule)
+		}
+	}
+	if len(egress) == 0 {
+		egress = nil
+	}
+	p.Spec.Egress = egress
 }
 
 func template(key string) *netv1.NetworkPolicy { return catalog[key][0].DeepCopy() }
@@ -165,8 +206,60 @@ func MeshPolicies(namespace string, objects []unstructured.Unstructured) []netv1
 		}
 		return out
 	}
+	read := func(kind, name string) (*unstructured.Unstructured, error) {
+		o := resources[kind+"/"+name]
+		if o == nil {
+			return nil, fmt.Errorf("missing %s/%s", kind, name)
+		}
+		return o, nil
+	}
+	for key := range resources {
+		tenant, ok := strings.CutPrefix(key, "HTTPRoute/auth-reset-")
+		if !ok {
+			continue
+		}
+		space := "user-space-" + tenant
+		addTransport := func(name string, selector map[string]string, peers ...netv1.NetworkPolicyPeer) {
+			p := tenantIngress(name+"-"+tenant, namespace, selector, netv1.NetworkPolicyIngressRule{Ports: []netv1.NetworkPolicyPort{TCP(4143)}, From: peers})
+			p.Labels[TenantSourceLabel] = tenant
+			out = append(out, p)
+		}
+		settings, wizardVault, desktopVault := frameworkmesh.DesktopReceivers(tenant, read)
+		if settings {
+			addTransport("settings-api", map[string]string{"tier": "app-service", "traffic.olares.io/app-service-api-mtls": "required", "linkerd.io/control-plane-ns": "os-mesh"}, namespacedPeer(space, meshedApp("olares-app")))
+		}
+		var vaultPeers []netv1.NetworkPolicyPeer
+		if wizardVault {
+			vaultPeers = append(vaultPeers, namespacedPeer(space, meshedApp("wizard")))
+		}
+		if desktopVault {
+			vaultPeers = append(vaultPeers, namespacedPeer(space, meshedApp("olares-app")))
+		}
+		if len(vaultPeers) > 0 {
+			addTransport("vault-rpc", meshedApp("vault-server"), vaultPeers...)
+		}
+		if frameworkmesh.CheckTenantAuth(tenant, read) != nil {
+			continue
+		}
+		addTransport("auth-login", map[string]string{"app": "authelia-backend", "traffic.olares.io/auth-backend-http": "strict", "linkerd.io/control-plane-ns": "os-mesh"},
+			namespacedPeer(space, meshedApp("authelia")), namespacedPeer(space, meshedApp("wizard")), namespacedPeer(space, meshedApp("olares-app")), namespacedPeer(space, map[string]string{"tier": "bfl", "linkerd.io/control-plane-ns": "os-mesh"}))
+	}
 	if server("app-service-api", "tier", "app-service", 6755) {
 		out = append(out, *template("app-service-market"))
+		for key := range resources {
+			tenant, ok := strings.CutPrefix(key, "MeshTLSAuthentication/bfl-list-")
+			if !ok || len(tenant) > 51 || len(validation.IsDNS1123Label(tenant)) != 0 || tenant == "" || !resources.routeTargets("bfl-list-"+tenant, "app-service-api") || !has("AuthorizationPolicy", "bfl-list-"+tenant) {
+				continue
+			}
+			refs, _, _ := unstructured.NestedSlice(resources[key].Object, "spec", "identityRefs")
+			if len(refs) != 1 {
+				continue
+			}
+			id, _ := refs[0].(map[string]any)
+			if id["kind"] == "ServiceAccount" && id["name"] == "bytetrade-controller" && id["namespace"] == "user-space-"+tenant && (id["group"] == nil || id["group"] == "") {
+				out = append(out, BFLAppListIngress(tenant))
+			}
+		}
 		if has("AuthorizationPolicy", "settings-system-envs-gateway-save") && resources.routeTargets("settings-system-envs-gateway-save", "app-service-api") {
 			out = append(out, *template("app-service-settings"))
 		}
@@ -209,9 +302,32 @@ func MeshPolicies(namespace string, objects []unstructured.Unstructured) []netv1
 		if len(peers) > 0 {
 			p.Spec.Ingress = []netv1.NetworkPolicyIngressRule{{From: peers, Ports: []netv1.NetworkPolicyPort{TCP(9091), TCP(4143)}}}
 		}
+		vaultDirect, cliDirect := frameworkmesh.AuthPlatformCallers(read)
+		var native []netv1.NetworkPolicyPeer
+		if vaultDirect {
+			native = append(native, namespacedPeer(namespace, meshedApp("vault-server")))
+		}
+		if cliDirect {
+			native = append(native, namespacedPeer(namespace, meshedApp("system-provider")))
+		}
+		if len(native) > 0 {
+			p.Spec.Ingress = append(p.Spec.Ingress, netv1.NetworkPolicyIngressRule{From: native, Ports: []netv1.NetworkPolicyPort{TCP(4143)}})
+		}
 		out = append(out, p)
 	}
 	return out
+}
+
+const TenantSourceLabel = "traffic.olares.io/source-tenant"
+const BFLNamespaceUIDLabel = "traffic.olares.io/bfl-namespace-uid"
+
+func BFLAppListIngress(tenant string) netv1.NetworkPolicy {
+	p := tenantIngress("olares-bfl-list-"+tenant, "os-framework", map[string]string{"tier": "app-service", "traffic.olares.io/app-service-api-mtls": "required"}, netv1.NetworkPolicyIngressRule{
+		From:  []netv1.NetworkPolicyPeer{namespacedPeer("user-space-"+tenant, map[string]string{"tier": "bfl", "linkerd.io/control-plane-ns": "os-mesh"})},
+		Ports: []netv1.NetworkPolicyPort{TCP(4143)},
+	})
+	p.Labels[TenantSourceLabel] = tenant
+	return p
 }
 
 func authProxyService(obj *unstructured.Unstructured) bool {

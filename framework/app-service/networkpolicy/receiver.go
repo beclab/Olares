@@ -5,6 +5,7 @@ import (
 	"maps"
 	"strings"
 
+	"github.com/beclab/Olares/framework/app-service/networkpolicy/frameworkmesh"
 	core "k8s.io/api/core/v1"
 	netv1 "k8s.io/api/networking/v1"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -28,6 +29,20 @@ func GatewayReceiver(svc *core.Service, port int32, pods ...core.Pod) *netv1.Net
 	return receiver(svc, port, fmt.Sprintf("mesh-entry-%s-%d", svc.Name, port), source, pods)
 }
 
+// EntryVerifyReceiver is bound to the gateway-only verification listener.
+func EntryVerifyReceiver(svc *core.Service) *netv1.NetworkPolicy {
+	if svc == nil || svc.Namespace != frameworkmesh.Namespace || svc.Name != frameworkmesh.EntryVerify ||
+		svc.Spec.Type != core.ServiceTypeClusterIP || !maps.Equal(svc.Spec.Selector, map[string]string{"app": "authelia-backend"}) ||
+		len(svc.Spec.Ports) != 1 {
+		return nil
+	}
+	port := svc.Spec.Ports[0]
+	if port.Port != frameworkmesh.EntryVerifyPort || port.TargetPort != intstr.FromInt32(frameworkmesh.EntryVerifyPort) || port.Protocol != core.ProtocolTCP {
+		return nil
+	}
+	return GatewayReceiver(svc, frameworkmesh.EntryVerifyPort)
+}
+
 // AuthReceiver admits the tenant proxy on the shared Authelia login listener.
 // The caller namespace is an immutable Kubernetes name. A tenant's other Pods
 // and the API's native nonce port are outside this contract.
@@ -36,6 +51,41 @@ func AuthReceiver(svc *core.Service, proxyNamespace string) *netv1.NetworkPolicy
 		return nil
 	}
 	return receiver(svc, 9091, "mesh-auth-from-"+proxyNamespace, namespacedPeer(proxyNamespace, meshedApp("systemserver")), nil)
+}
+
+// DirectTenantAuthAlias distinguishes the two supported tenant login contracts.
+func DirectTenantAuthAlias(alias *core.Service) (bool, error) {
+	tenant, ok := strings.CutPrefix(alias.Namespace, "user-space-")
+	if !ok || tenantName("user-system-"+tenant) == "" || alias.Name != "authelia-backend-svc" ||
+		alias.DeletionTimestamp != nil || alias.Spec.Type != core.ServiceTypeExternalName {
+		return false, fmt.Errorf("invalid tenant Auth Service alias")
+	}
+	switch alias.Spec.ExternalName {
+	case "authelia-backend.os-framework.svc.cluster.local":
+		return true, nil
+	case "authelia-backend.user-system-" + tenant + ".svc.cluster.local":
+		return false, nil
+	default:
+		return false, fmt.Errorf("unexpected tenant Auth Service target")
+	}
+}
+
+// DirectLoginReceiver admits the two meshed login frontends before they become ready.
+func DirectLoginReceiver(svc *core.Service, space *core.Namespace) *netv1.NetworkPolicy {
+	tenant, ok := strings.CutPrefix(space.Name, "user-space-")
+	if !ok || tenantName("user-system-"+tenant) == "" || space.UID == "" || space.DeletionTimestamp != nil ||
+		space.Labels["bytetrade.io/ns-owner"] != tenant || space.Labels["bytetrade.io/ns-type"] != "user-space" ||
+		svc == nil || svc.Namespace != frameworkmesh.Namespace || !authService(svc, "authelia-backend") {
+		return nil
+	}
+	source := namespacedPeer(space.Name, map[string]string{"linkerd.io/control-plane-ns": "os-mesh"})
+	source.PodSelector.MatchExpressions = []meta.LabelSelectorRequirement{{Key: "app", Operator: meta.LabelSelectorOpIn, Values: []string{"authelia", "wizard"}}}
+	p := receiver(svc, 9091, "mesh-auth-from-"+space.Name, source, nil)
+	if p != nil {
+		p.Spec.PodSelector.MatchLabels["traffic.olares.io/auth-backend-http"] = "strict"
+		p.Labels[BFLNamespaceUIDLabel] = string(space.UID)
+	}
+	return p
 }
 
 func IsTenantAuthProxy(svc *core.Service) bool {

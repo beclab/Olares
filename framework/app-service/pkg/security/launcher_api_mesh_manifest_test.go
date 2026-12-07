@@ -24,7 +24,7 @@ func TestLauncherAppServiceCapabilitiesFollowTenant(t *testing.T) {
 			}
 			route := docs["HTTPRoute/"+name]["spec"].(map[string]any)
 			matches := route["rules"].([]any)[0].(map[string]any)["matches"].([]any)
-			checkAppServiceCapability(t, docs, name, "user-system-"+tenant, "bytetrade-sys-ops", matches)
+			checkAppServiceCapability(t, docs, name, ns, "system-frontend", matches)
 			for _, raw := range matches {
 				match := raw.(map[string]any)
 				want := appServiceTenantMatch(tenant, match["method"].(string), match["path"].(map[string]any)["type"].(string), match["path"].(map[string]any)["value"].(string))

@@ -48,3 +48,23 @@ func routeObjects(parent, name string, matches, identities []any) []unstructured
 		}),
 	}
 }
+
+// ActivationObjects gives the framework binding sole ownership of shared routes.
+// Each tenant's binding owns only the authentications and grants for its accounts.
+func ActivationObjects(parent, route, grant string, matches []any, accounts []map[string]string, publishRoute bool) []unstructured.Unstructured {
+	var identities []any
+	for _, account := range accounts {
+		identities = append(identities, serviceAccount(account["namespace"], account["name"]))
+	}
+	objects := routeObjects(parent, grant, matches, identities)
+	objects[0].SetName(route)
+	objects[2].Object["spec"].(map[string]any)["targetRef"].(map[string]any)["name"] = route
+	var result []unstructured.Unstructured
+	if publishRoute {
+		result = append(result, objects[0])
+	}
+	if len(identities) > 0 {
+		result = append(result, objects[1:]...)
+	}
+	return result
+}

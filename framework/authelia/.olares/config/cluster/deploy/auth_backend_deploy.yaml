@@ -1,5 +1,10 @@
 {{- $enrollment := lookup "v1" "ConfigMap" .Release.Namespace "olares-auth-backend-enrollment" -}}
-{{- $strictAuth := false -}}
+{{- $record := lookup "v1" "ConfigMap" .Release.Namespace "olares-framework-policy" -}}
+{{- $direct := false -}}
+{{- with $record -}}
+{{- $direct = default false (mustFromJson (default "{}" .data.inventory)).directAuth -}}
+{{- end -}}
+{{- $strictAuth := $direct -}}
 {{- with $enrollment -}}
 {{- if not (and .immutable (eq (index (default dict .metadata.labels) "app.kubernetes.io/managed-by") "olares-traffic-policy-controller")) -}}
 {{- fail "unexpected Auth enrollment owner or mutable migration record" -}}
@@ -316,11 +321,35 @@ spec:
           privileged: true
       containers:      
       - name: authelia
+        {{- if $direct }}
+        {{- if not (regexMatch "^([a-zA-Z0-9._:/-]+)@sha256:[0-9a-f]{64}$" (default "" .Values.directAuthImage)) }}
+        {{- fail "direct Auth requires directAuthImage pinned to a verification-capable image digest" }}
+        {{- end }}
+        image: {{ .Values.directAuthImage | quote }}
+        {{- else }}
         image: beclab/auth:1.12.9-083f09cb
+        {{- end }}
         imagePullPolicy: IfNotPresent
         ports:
         - containerPort: 9091
+        {{- if $direct }}
+        - name: verify
+          containerPort: 9092
+          name: entry-verify
+        readinessProbe:
+          exec:
+            command: ["/bin/sh", "-ec", "wget -T 2 -S -O /dev/null http://127.0.0.1:9092/api/verify 2>&1 | grep -q 'HTTP/1.1 403 '"]
+          timeoutSeconds: 3
+        {{- end }}
         env:
+        {{- if $direct }}
+        - name: OLARES_ENTRY_VERIFY
+          value: "true"
+        - name: OLARES_MESH_NAMESPACE
+          valueFrom:
+            fieldRef:
+              fieldPath: metadata.labels['linkerd.io/control-plane-ns']
+        {{- end }}
         - name: TZ
           value: UTC
         - name: NATS_HOST
@@ -377,3 +406,22 @@ spec:
       port: 9091
       targetPort: 9091
       appProtocol: http
+
+{{- if $direct }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: authelia-entry-verify
+  namespace: os-framework
+spec:
+  type: ClusterIP
+  selector:
+    app: authelia-backend
+  ports:
+    - name: verify
+      port: 9092
+      targetPort: 9092
+      protocol: TCP
+      appProtocol: http
+{{- end }}

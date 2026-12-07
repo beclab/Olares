@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/beclab/Olares/framework/app-service/networkpolicy/frameworkmesh"
+
 	"helm.sh/helm/v3/pkg/action"
 	"helm.sh/helm/v3/pkg/release"
 	"helm.sh/helm/v3/pkg/storage/driver"
@@ -23,6 +25,45 @@ import (
 var ErrLauncherPending = errors.New("launcher provisioning is still pending")
 
 type launcherRoute struct{ namespace, name, server, authorization string }
+
+// WaitForDirectAuth waits for the receiver and the tenant's mTLS grants.
+func WaitForDirectAuth(ctx context.Context, config *rest.Config, space string) error {
+	tenant, ok := strings.CutPrefix(space, "user-space-")
+	if !ok {
+		return fmt.Errorf("invalid tenant namespace %q", space)
+	}
+	dc, err := dynamic.NewForConfig(config)
+	if err != nil {
+		return err
+	}
+	var pending error
+	err = wait.PollUntilContextTimeout(ctx, time.Second, 90*time.Second, true, func(ctx context.Context) (bool, error) {
+		var failure error
+		pending = frameworkmesh.CheckTenantAuth(tenant, func(kind, name string) (*unstructured.Unstructured, error) {
+			resource, err := frameworkmesh.Resource(kind)
+			if err != nil {
+				failure = err
+				return nil, err
+			}
+			obj, err := dc.Resource(resource).Namespace(frameworkmesh.Namespace).Get(ctx, name, metav1.GetOptions{})
+			if err != nil && !apierrors.IsNotFound(err) {
+				failure = err
+			}
+			return obj, err
+		})
+		return pending == nil, failure
+	})
+	if err != nil {
+		return fmt.Errorf("wait for tenant Auth policies (%v): %w", pending, err)
+	}
+	// The catalog binds these grants to the live Wizard and desktop Deployments.
+	// Wait after installing their charts, so launcher enrollment cannot deadlock.
+	return waitForLauncherRoutes(ctx, dc, []launcherRoute{
+		{"os-framework", "authelia-entry-verify", "authelia-entry-verify", "authelia-entry-verify"},
+		{"os-framework", "vault-public-rpc", "vault-public-rpc", "vault-rpc-" + tenant},
+		{"os-framework", "vault-public-rpc-preflight", "vault-public-rpc", "vault-preflight-" + tenant},
+	})
+}
 
 // WaitForTenantActivationPolicies checks the port-specific routes before the
 // installer or tenant controller reports provisioning complete.
@@ -53,7 +94,6 @@ func WaitForLauncherPolicies(ctx context.Context, config *rest.Config, space str
 	routes := []launcherRoute{
 		{space, "bfl-api-frontend-apps", "bfl-api", "bfl-api-frontend-apps"},
 		{space, "bfl-api-login-password", "bfl-api", "bfl-api-login-password"},
-		{"os-framework", "vault-public-rpc", "vault-public-rpc", "vault-rpc-" + tenant},
 	}
 	// Full app-service API enforcement has its own enrollment prerequisites.
 	// Keep compatibility for installers that have not enabled that profile.

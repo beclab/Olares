@@ -1,6 +1,7 @@
 package controllers
 
 import (
+	"reflect"
 	"testing"
 
 	catalog "github.com/beclab/Olares/framework/app-service/networkpolicy"
@@ -42,7 +43,7 @@ func TestMeshReceiversFollowServicesAndEntrancesWithoutRouteAPI(t *testing.T) {
 	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(namespace(web.Namespace), namespace(bob.Namespace), namespace(proxy.Namespace), namespace(auth.Namespace), namespace(wizard.Namespace), proxy, auth, wizard, web, bob).Build()
 	sync := func(count int) {
 		t.Helper()
-		if err := SyncMeshReceivers(ctx, c); err != nil {
+		if err := (&NetworkPolicyReconciler{}).SyncMeshReceivers(ctx, c); err != nil {
 			t.Fatal(err)
 		}
 		var all netv1.NetworkPolicyList
@@ -135,7 +136,7 @@ func TestSharedReceiversBelongToTheirInstalledApplication(t *testing.T) {
 	foreign := add("files-api-shared", "files")
 	check := func(want ...client.ObjectKey) {
 		t.Helper()
-		got, err := desiredMeshReceivers(t.Context(), fake.NewClientBuilder().Build(), &namespaces, &services, &apps)
+		got, err := desiredMeshReceivers(t.Context(), fake.NewClientBuilder().Build(), &namespaces, &services, &apps, false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -153,6 +154,70 @@ func TestSharedReceiversBelongToTheirInstalledApplication(t *testing.T) {
 	check(photos)
 }
 
+func TestRetiredAuthReceiversFollowTheNativeServices(t *testing.T) {
+	const tenant = "user-space-alice"
+	scheme := runtime.NewScheme()
+	for _, register := range []func(*runtime.Scheme) error{core.AddToScheme, netv1.AddToScheme, app.AddToScheme} {
+		if err := register(scheme); err != nil {
+			t.Fatal(err)
+		}
+	}
+	space := &core.Namespace{ObjectMeta: meta.ObjectMeta{Name: tenant, UID: "alice-space", Labels: map[string]string{"bytetrade.io/ns-owner": "alice", "bytetrade.io/ns-type": "user-space"}}}
+	framework := &core.Namespace{ObjectMeta: meta.ObjectMeta{Name: "os-framework"}}
+	system := &core.Namespace{ObjectMeta: meta.ObjectMeta{Name: "user-system-alice"}}
+	service := func(ns, name, target string, port int32) *core.Service {
+		return &core.Service{ObjectMeta: meta.ObjectMeta{Name: name, Namespace: ns, UID: types.UID(ns + name)},
+			Spec: core.ServiceSpec{Type: core.ServiceTypeClusterIP, Selector: map[string]string{"app": target},
+				Ports: []core.ServicePort{{Protocol: core.ProtocolTCP, Port: port, TargetPort: intstr.FromInt32(port)}}}}
+	}
+	proxy := service(system.Name, "authelia-backend", "systemserver", 9091)
+	auth := service(framework.Name, "authelia-backend", "authelia-backend", 9091)
+	verify := service(framework.Name, "authelia-entry-verify", "authelia-backend", 9092)
+	alias := &core.Service{ObjectMeta: meta.ObjectMeta{Name: "authelia-backend-svc", Namespace: tenant},
+		Spec: core.ServiceSpec{Type: core.ServiceTypeExternalName, ExternalName: "authelia-backend.os-framework.svc.cluster.local"}}
+	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(space, framework, system, alias, auth, verify, proxy).Build()
+	controller := NetworkPolicyReconciler{RetireTenantProxy: true}
+	check := func(wantLogin, wantVerify bool) {
+		t.Helper()
+		if err := controller.SyncMeshReceivers(t.Context(), c); err != nil {
+			t.Fatal(err)
+		}
+		for name, want := range map[string]bool{"mesh-auth-from-user-space-alice": wantLogin,
+			"mesh-entry-authelia-entry-verify-9092": wantVerify, "mesh-auth-from-user-system-alice": false} {
+			var p netv1.NetworkPolicy
+			err := c.Get(t.Context(), client.ObjectKey{Namespace: framework.Name, Name: name}, &p)
+			if (want && err != nil) || (!want && !apierrors.IsNotFound(err)) {
+				t.Fatalf("receiver %s present=%t: %v", name, want, err)
+			}
+			if want && name == "mesh-auth-from-user-space-alice" {
+				rule := p.Spec.Ingress[0]
+				peer := rule.From[0]
+				if len(rule.From) != 1 || peer.NamespaceSelector.MatchLabels[core.LabelMetadataName] != tenant ||
+					peer.PodSelector.MatchLabels["linkerd.io/control-plane-ns"] != "os-mesh" ||
+					!reflect.DeepEqual(peer.PodSelector.MatchExpressions, []meta.LabelSelectorRequirement{{Key: "app", Operator: meta.LabelSelectorOpIn, Values: []string{"authelia", "wizard"}}}) ||
+					len(rule.Ports) != 2 || rule.Ports[0].Port.IntVal != 4143 || rule.Ports[1].Port.IntVal != 9091 || p.Labels[catalog.BFLNamespaceUIDLabel] != string(space.UID) {
+					t.Fatalf("unexpected login grant: %+v", p.Spec)
+				}
+			}
+		}
+	}
+	check(true, true)
+	alias.Spec.ExternalName = "authelia-backend.user-system-bob.svc.cluster.local"
+	if err := c.Update(t.Context(), alias); err != nil {
+		t.Fatal(err)
+	}
+	check(false, true)
+	alias.Spec.ExternalName = "authelia-backend.os-framework.svc.cluster.local"
+	if err := c.Update(t.Context(), alias); err != nil {
+		t.Fatal(err)
+	}
+	verify.Spec.Ports[0].TargetPort = intstr.FromInt32(9091)
+	if err := c.Update(t.Context(), verify); err != nil {
+		t.Fatal(err)
+	}
+	check(true, false)
+}
+
 func TestNamedReceiverRevokesAndRecoversWithoutARoute(t *testing.T) {
 	ctx := t.Context()
 	ns := &core.Namespace{ObjectMeta: meta.ObjectMeta{Name: "user-space-alice"}}
@@ -167,7 +232,7 @@ func TestNamedReceiverRevokesAndRecoversWithoutARoute(t *testing.T) {
 	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(ns, svc).Build()
 	check := func(port int32) {
 		t.Helper()
-		if err := SyncMeshReceivers(ctx, c); err != nil {
+		if err := (&NetworkPolicyReconciler{}).SyncMeshReceivers(ctx, c); err != nil {
 			t.Fatal(err)
 		}
 		var policy netv1.NetworkPolicy

@@ -107,29 +107,25 @@ func TestDesiredJWKSIngressNPShape(t *testing.T) {
 }
 
 func TestJWKSPoliciesAllowOnlyMeshedAppGatewayOnBackendPort(t *testing.T) {
-	var egress networkingv1.NetworkPolicy
+	t.Setenv(jwksListenEnv, "")
 	for _, policy := range catalog.Static("os-gateway") {
 		if policy.Name == "olares-platform-gateway-jwks-egress" {
-			egress = policy
+			t.Fatal("JWKS unexpectedly isolated gateway egress")
 		}
 	}
-	if egress.Labels[catalog.OwnerLabel] != catalog.Owner || egress.Labels["app.kubernetes.io/component"] != "linkerd-mesh" {
-		t.Fatal("namespace policy cleanup would remove the JWKS egress policy")
-	}
 	ingress := catalog.JWKSIngress()
-	if len(egress.Spec.PolicyTypes) != 1 || egress.Spec.PolicyTypes[0] != networkingv1.PolicyTypeEgress ||
-		len(egress.Spec.Egress) != 1 || len(egress.Spec.Egress[0].To) != 1 ||
-		len(egress.Spec.Egress[0].Ports) != 1 || len(ingress.Spec.Ingress[0].From) != 1 {
-		t.Fatalf("unexpected JWKS policy shape: %+v", egress.Spec)
+	if ingress.Namespace != JWKSServiceNamespace || ingress.Labels[catalog.OwnerLabel] != catalog.Owner ||
+		!maps.Equal(ingress.Spec.PodSelector.MatchLabels, map[string]string{jwksAppServiceSelectorKey: jwksAppServiceSelectorValue}) ||
+		len(ingress.Spec.Ingress) != 1 || len(ingress.Spec.Ingress[0].From) != 1 || len(ingress.Spec.Ingress[0].Ports) != 1 {
+		t.Fatalf("unexpected JWKS receiver: %+v", ingress)
 	}
-	dst, src := egress.Spec.Egress[0].To[0], ingress.Spec.Ingress[0].From[0]
-	port := egress.Spec.Egress[0].Ports[0]
-	if egress.Namespace != "os-gateway" || port.Port == nil || *port.Port != intstr.FromInt(8444) ||
-		port.Protocol == nil || *port.Protocol != corev1.ProtocolTCP ||
-		dst.NamespaceSelector == nil || !maps.Equal(dst.NamespaceSelector.MatchLabels, map[string]string{corev1.LabelMetadataName: "os-framework"}) ||
-		dst.PodSelector == nil || !maps.Equal(dst.PodSelector.MatchLabels, ingress.Spec.PodSelector.MatchLabels) ||
-		src.PodSelector == nil || !maps.Equal(src.PodSelector.MatchLabels, egress.Spec.PodSelector.MatchLabels) {
-		t.Fatal("JWKS policies disagree on the TLS endpoint or caller boundary")
+	rule := ingress.Spec.Ingress[0]
+	src, port := rule.From[0], rule.Ports[0]
+	portName, targetPort := JWKSListenPort()
+	if src.NamespaceSelector == nil || !maps.Equal(src.NamespaceSelector.MatchLabels, map[string]string{corev1.LabelMetadataName: JWKSIngressNPFromNamespace}) ||
+		src.PodSelector == nil || port.Protocol == nil || *port.Protocol != corev1.ProtocolTCP ||
+		port.Port == nil || *port.Port != intstr.FromString(portName) || targetPort != 8444 {
+		t.Fatal("JWKS receiver does not enforce its gateway namespace and TLS listener")
 	}
 	selector, err := metav1.LabelSelectorAsSelector(src.PodSelector)
 	if err != nil {

@@ -37,11 +37,16 @@ type releaseMeshReconciler struct {
 	reader client.Reader
 	api    dynamic.Interface
 	system *systemrules.Catalog
+	direct bool
 }
 
 // SetupWithManager starts the namespaced release enrollment controller.
 func SetupWithManager(mgr ctrl.Manager, api dynamic.Interface) error {
 	system, err := systemrules.Decode(os.Getenv(systemrules.Env))
+	direct := os.Getenv("OLARES_TENANT_PROXY") == "retired"
+	if err == nil && direct && len(system.Receivers) == 0 {
+		err = fmt.Errorf("direct installation requires a native receiver catalog")
+	}
 	if err != nil {
 		// Keep namespace isolation and deny listeners available on a damaged install.
 		ctrl.Log.WithName("release-mesh").Error(err, "Invalid installer catalog; withholding system grants")
@@ -51,7 +56,11 @@ func SetupWithManager(mgr ctrl.Manager, api dynamic.Interface) error {
 		For(&rbac.RoleBinding{}).
 		WithOptions(controller.Options{MaxConcurrentReconciles: 2}).
 		WithEventFilter(predicate.NewPredicateFuncs(func(o client.Object) bool { return strings.HasPrefix(o.GetName(), "olares-mesh-") })).
-		Complete(&releaseMeshReconciler{mgr.GetAPIReader(), api, system})
+		Complete(&releaseMeshReconciler{reader: mgr.GetAPIReader(), api: api, system: system, direct: direct})
+}
+
+func (r *releaseMeshReconciler) nativeMode() bool {
+	return r.direct || (r.system != nil && len(r.system.Receivers) > 0)
 }
 
 // Treat the binding as a namespaced delegation. Kubernetes checks bind rights
@@ -79,7 +88,11 @@ func (r *releaseMeshReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 		b.RoleRef != (rbac.RoleRef{APIGroup: rbac.GroupName, Kind: "ClusterRole", Name: meshWriter}) ||
 		!slices.Equal(b.Subjects, []rbac.Subject{subject}) ||
 		(release != profile && (profile == "os-framework" || release != profile+"-"+tenant)) {
-		return ctrl.Result{}, fmt.Errorf("invalid release mesh delegation %s", req.NamespacedName)
+		err := fmt.Errorf("invalid release mesh delegation %s", req.NamespacedName)
+		if b.UID != "" && b.Namespace == "os-framework" && r.nativeMode() {
+			return ctrl.Result{}, errors.Join(err, r.withdrawGrants(ctx, &b))
+		}
+		return ctrl.Result{}, err
 	}
 	if profile != "os-framework" {
 		if len(tenant) > 51 || len(validation.IsDNS1123Label(tenant)) != 0 {
@@ -97,10 +110,21 @@ func (r *releaseMeshReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 			}
 		}
 	}
+	if profile == "infisical" && r.nativeMode() {
+		// This enrollment was exclusively for the retired tenant proxy identity.
+		return ctrl.Result{}, r.apply(ctx, &b, nil)
+	}
 	input := Inputs{Namespace: source, Tenant: tenant}
 	var states []systemObservation
 	var systemErr error
+	native := r.nativeMode() && b.Namespace == "os-framework" && (profile == "launcher" || profile == "os-framework")
+	if native {
+		input.SystemRoutes, states, systemErr = r.systemRouteInputs(ctx, source, b.Namespace)
+	}
 	if profile == "systemserver" {
+		if r.nativeMode() {
+			return ctrl.Result{}, r.withdrawGrants(ctx, &b)
+		}
 		var receiver apps.Deployment
 		err := r.reader.Get(ctx, client.ObjectKey{Namespace: b.Namespace, Name: "system-server"}, &receiver)
 		if apierrors.IsNotFound(err) || (err == nil && receiver.DeletionTimestamp != nil) {
@@ -127,6 +151,12 @@ func (r *releaseMeshReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 	}
 	var desired []unstructured.Unstructured
 	for _, name := range names {
+		if name == "direct-activation" || (native && name == "bfl-vault-rpc-mtls") {
+			if native {
+				desired = append(desired, nativeActivationObjects(r.system.Routes, input.SystemRoutes, tenant, profile == "os-framework")...)
+			}
+			continue
+		}
 		objects, err := Objects(name, input)
 		if err != nil {
 			return ctrl.Result{}, errors.Join(err, r.withdrawGrants(ctx, &b))
@@ -148,7 +178,7 @@ func (r *releaseMeshReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 		ctrl.LoggerFrom(ctx).Error(systemErr, "Waiting for system grant dependencies")
 		return ctrl.Result{RequeueAfter: 5 * time.Second}, nil
 	}
-	if profile == "systemserver" {
+	if native || profile == "systemserver" {
 		return ctrl.Result{RequeueAfter: 5 * time.Second}, nil
 	}
 	return ctrl.Result{RequeueAfter: 30 * time.Second}, nil
@@ -227,10 +257,22 @@ func (r *releaseMeshReconciler) withdrawGrants(ctx context.Context, b *rbac.Role
 	if err := r.collect(ctx, b, "AuthorizationPolicy", nil, nil); err != nil {
 		return err
 	}
-	if b.Labels[releaseMeshLabel] != "systemserver" || r.system == nil {
+	if r.system == nil {
 		return nil
 	}
-	states, err := r.unresolvedSystem(ctx, b.Namespace, nil)
+	scope := b.Namespace
+	switch {
+	case b.Namespace == "os-framework" && b.Name == "olares-mesh-os-framework":
+	case b.Namespace == "os-framework" && strings.HasPrefix(b.Name, "olares-mesh-launcher-"):
+		tenant := strings.TrimPrefix(b.Name, "olares-mesh-launcher-")
+		if len(tenant) > 51 || len(validation.IsDNS1123Label(tenant)) != 0 {
+			return nil
+		}
+		scope = "user-space-" + tenant
+	case b.Labels[releaseMeshLabel] != "systemserver":
+		return nil
+	}
+	states, err := r.unresolvedSystem(ctx, scope, nil)
 	if err != nil {
 		return err
 	}

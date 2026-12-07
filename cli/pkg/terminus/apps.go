@@ -138,14 +138,18 @@ type InstallApps struct {
 }
 
 func (i *InstallApps) Execute(runtime connector.Runtime) error {
-	var appPath = path.Join(runtime.GetInstallerDir(), "wizard", "config", "apps")
+	configDir := path.Join(runtime.GetInstallerDir(), "wizard", "config")
+	if err := validateUserChartSources(configDir); err != nil {
+		return err
+	}
+	appPath := path.Join(configDir, "apps")
 	appsDirEntries, err := os.ReadDir(appPath)
 	if err != nil {
 		return errors.Wrapf(err, "failed to list %s", appPath)
 	}
 	var apps []string
 	for _, entry := range appsDirEntries {
-		if entry.IsDir() {
+		if entry.IsDir() && !strings.HasPrefix(entry.Name(), ".") {
 			apps = append(apps, entry.Name())
 		}
 	}
@@ -183,13 +187,7 @@ func (i *InstallApps) Execute(runtime connector.Runtime) error {
 	if err := utils.WaitForFirstWizard(ctx, config, ns); err != nil {
 		return err
 	}
-	if _, err := os.Stat(path.Join(appPath, "systemserver", "templates", "activation-mesh.yaml")); err == nil {
-		// Linkerd gets its full readiness window after the charts have applied.
-		return utils.WaitForTenantActivationPolicies(context.Background(), config, ns)
-	} else if !os.IsNotExist(err) {
-		return err
-	}
-	return nil
+	return utils.WaitForDirectAuth(ctx, config, ns)
 }
 
 type ClearAppValues struct {

@@ -63,6 +63,7 @@ var middlewareReplacements = func() map[string]string {
 		"transport-olares-platform-tapr-nats-ingress":             "allow-nats-tcp-4222",
 		"transport-olares-platform-builtin-kvrocks-ingress":       "allow-kvrocks-tcp-6666",
 		"transport-olares-platform-tapr-kvrocks-ingress":          "allow-kvrocks-tcp-6666",
+		"transport-olares-platform-frontend-citus-ingress":        "allow-citus-coordinator-tcp-5432",
 		"transport-olares-platform-systemserver-citus-ingress":    "allow-citus-coordinator-tcp-5432",
 		"transport-olares-platform-vault-citus-bootstrap-ingress": "allow-citus-coordinator-tcp-5432",
 		"transport-olares-platform-argo-citus-ingress":            "allow-citus-coordinator-tcp-5432",

@@ -33,13 +33,6 @@ func TestValidateUserChartSourcesBeforeCopy(t *testing.T) {
 		t.Fatal("incomplete chart directory was accepted")
 	}
 	createChart("apps/system-apps")
-	if err := validateUserChartSources(root); err == nil {
-		t.Fatal("bundle missing systemserver was accepted")
-	}
-	createChart("apps/systemserver")
-	if err := validateUserChartSources(root); err != nil {
-		t.Fatal(err)
-	}
 	writeTemplate := func(chart, name, content string) {
 		t.Helper()
 		templates := filepath.Join(root, chart, "templates")
@@ -50,40 +43,30 @@ func TestValidateUserChartSourcesBeforeCopy(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	writeTemplate("launcher", "bfl-api-mtls.yaml", `"frontend-modules"`)
+	writeTemplate("apps/auth", "auth_deploy.yaml", "authelia-backend.user-system-alice")
 	if err := validateUserChartSources(root); err == nil {
-		t.Fatal("full Mesh bundle without nonce policy was accepted")
+		t.Fatal("tenant chart pointing to the retired proxy was accepted")
 	}
-	writeTemplate("apps/systemserver", "nonce-mesh.yaml", "kind: Server")
-	writeTemplate("apps/systemserver", "systemserver_deploy.yaml", "name: NONCE_AUTHORIZATION_MODE")
-	writeTemplate("apps/auth", "auth_deploy.yaml", "serviceAccountName: os-internal")
+	writeTemplate("apps/auth", "auth_deploy.yaml", "authelia-backend.os-framework.svc.cluster.local")
 	if err := validateUserChartSources(root); err == nil {
-		t.Fatal("activation bundle with stale auth was accepted")
+		t.Fatal("accepted a launcher without its policy enrollment dependency")
 	}
-	writeTemplate("apps/auth", "auth_deploy.yaml", "serviceAccountName: bfl-login")
-	writeTemplate("apps/systemserver", "systemserver_deploy.yaml", "image: beclab/system-server:0.1.37")
-	if err := validateUserChartSources(root); err == nil {
-		t.Fatal("activation bundle with stale nonce image was accepted")
-	}
-	writeTemplate("apps/systemserver", "systemserver_deploy.yaml", "name: NONCE_AUTHORIZATION_MODE")
-	if err := validateUserChartSources(root); err != nil {
-		t.Fatal(err)
-	}
-	writeTemplate("launcher", "bfl-api-mtls.yaml", "olares-traffic-policy-controller")
-	for _, dir := range []string{"launcher", "apps/systemserver", "apps/system-apps", "apps/infisical"} {
-		writeTemplate(dir, "traffic-policy-enrollment.yaml", "fixture")
-	}
-	createChart("apps/infisical")
-	if err := os.WriteFile(filepath.Join(root, "launcher/Chart.yaml"), []byte("name: launcher\nversion: 0.1.0\ndependencies:\n  - name: launcher-policy\n    version: 0.1.0\n"), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(root, "launcher", "Chart.yaml"), []byte("apiVersion: v2\nname: launcher\nversion: 0.1.0\ndependencies:\n- name: launcher-policy\n  version: 0.1.0\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	createChart("launcher/charts/launcher-policy")
-	if err := validateUserChartSources(root); err == nil {
-		t.Fatal("tenant bundle missing its policy delegation was accepted")
+	for _, dir := range []string{"apps/system-apps", "launcher/charts/launcher-policy"} {
+		if err := validateUserChartSources(root); err == nil {
+			t.Fatalf("accepted bundle without enrollment in %s", dir)
+		}
+		writeTemplate(dir, "traffic-policy-enrollment.yaml", "kind: RoleBinding")
 	}
-	writeTemplate("launcher/charts/launcher-policy", "traffic-policy-enrollment.yaml", "fixture")
 	if err := validateUserChartSources(root); err != nil {
 		t.Fatal(err)
+	}
+	createChart("apps/systemserver")
+	if err := validateUserChartSources(root); err == nil {
+		t.Fatal("obsolete mixed bundle was accepted")
 	}
 
 }

@@ -2,6 +2,7 @@ package trafficpolicy
 
 import (
 	"fmt"
+	"os"
 	"reflect"
 	"testing"
 
@@ -9,6 +10,7 @@ import (
 	"github.com/beclab/Olares/framework/app-service/networkpolicy/systemrules"
 	apps "k8s.io/api/apps/v1"
 	core "k8s.io/api/core/v1"
+	rbac "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -21,9 +23,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
-func TestSystemDefaultProjection(t *testing.T) {
-	ctx := t.Context()
-	r, enrollment, c := tenantMeshFixture(t, "systemserver", "user-system-alice")
+func systemPolicyAPI() *dynamicfake.FakeDynamicClient {
 	listKinds := map[schema.GroupVersionResource]string{}
 	for _, kind := range []string{"Server", "HTTPRoute", "MeshTLSAuthentication", "AuthorizationPolicy"} {
 		gvr, _ := frameworkmesh.Resource(kind)
@@ -39,9 +39,20 @@ func TestSystemDefaultProjection(t *testing.T) {
 		o.SetGeneration(1)
 		return false, nil, nil
 	})
+	return dc
+}
+
+func TestSystemDefaultProjection(t *testing.T) {
+	ctx := t.Context()
+	r, enrollment, c := tenantMeshFixture(t, "systemserver", "user-system-alice")
+	dc := systemPolicyAPI()
 	r.api = dc
 	var err error
-	r.system, err = systemrules.Decode(systemrules.Release)
+	legacy, err := os.ReadFile("../../networkpolicy/systemrules/testdata/legacy-activation.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.system, err = systemrules.Decode(string(legacy))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -177,4 +188,154 @@ func TestSystemDefaultProjection(t *testing.T) {
 	sync(false)
 	check("AuthorizationPolicy", "activation-vault", false)
 	check("AuthorizationPolicy", "activation-provider", true)
+}
+
+// Exercise the installed release catalog against two live tenant identities and a
+// single shared receiver. A RoleBinding controls only grants bearing its own UID.
+func TestDirectActivationEnrollmentAndRevocation(t *testing.T) {
+	ctx := t.Context()
+	const framework = "os-framework"
+	r, alice, workloads := tenantMeshFixture(t, "launcher", framework)
+	r.direct = true
+	var err error
+	r.system, err = systemrules.Decode(systemrules.Release)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.api = systemPolicyAPI()
+	create := func(o client.Object) {
+		t.Helper()
+		o.SetUID(types.UID("uid-" + o.GetNamespace() + "-" + o.GetName()))
+		if err := workloads.Create(ctx, o); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, ns := range []string{framework, "os-gateway", "user-space-bob"} {
+		create(&core.Namespace{ObjectMeta: meta.ObjectMeta{Name: ns}})
+	}
+	bob := alice.DeepCopy()
+	bob.Name = "olares-mesh-launcher-bob"
+	bob.ResourceVersion = ""
+	bob.OwnerReferences[0].Name = "user-space-bob"
+	bob.OwnerReferences[0].UID = "uid--user-space-bob"
+	bob.Annotations["meta.helm.sh/release-namespace"] = "user-space-bob"
+	bob.Annotations["meta.helm.sh/release-name"] = "launcher-bob"
+	create(bob)
+	global := alice.DeepCopy()
+	global.Name = "olares-mesh-os-framework"
+	global.ResourceVersion = ""
+	global.OwnerReferences = nil
+	global.Labels[releaseMeshLabel] = framework
+	global.Annotations["meta.helm.sh/release-name"] = framework
+	global.Annotations["meta.helm.sh/release-namespace"] = framework
+	create(global)
+	sync := func(b *rbac.RoleBinding) {
+		t.Helper()
+		_, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKeyFromObject(b)})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	get := func(kind, name string, exists bool) *unstructured.Unstructured {
+		t.Helper()
+		gvr, _ := frameworkmesh.Resource(kind)
+		o, err := r.api.Resource(gvr).Namespace(framework).Get(ctx, name, meta.GetOptions{})
+		if exists && err != nil || !exists && !apierrors.IsNotFound(err) {
+			t.Fatalf("%s/%s exists=%t, err=%v", kind, name, exists, err)
+		}
+		return o
+	}
+	sync(global)
+	sync(alice)
+	get("AuthorizationPolicy", "authelia-entry-verify", false)
+	get("AuthorizationPolicy", "vault-rpc-alice", false)
+	deploy := func(ns, name string, e systemrules.Endpoint, ports []core.ContainerPort) {
+		create(&core.ServiceAccount{ObjectMeta: meta.ObjectMeta{Namespace: ns, Name: e.Account}})
+		create(&apps.Deployment{ObjectMeta: meta.ObjectMeta{Namespace: ns, Name: name, Labels: e.Selector}, Spec: apps.DeploymentSpec{Selector: &meta.LabelSelector{MatchLabels: e.Selector}, Template: core.PodTemplateSpec{ObjectMeta: meta.ObjectMeta{Labels: e.Selector}, Spec: core.PodSpec{ServiceAccountName: e.Account, Containers: []core.Container{{Name: "receiver", Ports: ports}}}}}})
+	}
+	for _, tc := range []struct {
+		endpoint, service, portName string
+		port                        int32
+	}{{"auth", "authelia-entry-verify", "verify", 9092}, {"vault", "vault-server", "server", 3000}} {
+		e := r.system.Receivers[tc.endpoint]
+		deploy(framework, e.Deployment, e, []core.ContainerPort{{Name: tc.portName, ContainerPort: tc.port}})
+		create(&core.Service{ObjectMeta: meta.ObjectMeta{Namespace: framework, Name: tc.service}, Spec: core.ServiceSpec{Type: core.ServiceTypeClusterIP, Selector: e.Selector, Ports: []core.ServicePort{{Name: tc.portName, Port: tc.port}}}})
+	}
+	deploy("os-gateway", "generated-gateway", r.system.Sources["gateway"], nil)
+	for _, ns := range []string{"user-space-alice", "user-space-bob"} {
+		for _, id := range []string{"wizard", "desktop"} {
+			e := r.system.Sources[id]
+			deploy(ns, e.Deployment, e, nil)
+		}
+	}
+	sync(global)
+	sync(alice)
+	sync(bob)
+	get("AuthorizationPolicy", "authelia-entry-verify", true)
+	policies := r.api.Resource(accessAPI.WithResource("appaccesspolicies")).Namespace(accessNamespace)
+	all, err := policies.List(ctx, meta.ListOptions{})
+	if err != nil || len(all.Items) != 7 {
+		t.Fatalf("want 1 gateway and 3 grants per tenant, got %d: %v", len(all.Items), err)
+	}
+	identities := func(grant, ns string, names ...string) {
+		t.Helper()
+		o := get("MeshTLSAuthentication", grant, true)
+		get("AuthorizationPolicy", grant, true)
+		refs, _, _ := unstructured.NestedSlice(o.Object, "spec", "identityRefs")
+		var want []any
+		for _, name := range names {
+			want = append(want, map[string]any{"kind": "ServiceAccount", "namespace": ns, "name": name})
+		}
+		if !reflect.DeepEqual(refs, want) {
+			t.Fatalf("%s identityRefs %v, want %v", grant, refs, want)
+		}
+	}
+	identities("vault-rpc-alice", "user-space-alice", "bfl-wizard", "system-frontend")
+	identities("vault-preflight-alice", "user-space-alice", "bfl-wizard")
+	revoke := func(name string) {
+		t.Helper()
+		o, err := policies.Get(ctx, name, meta.GetOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		o.Object["spec"].(map[string]any)["desiredState"] = "Revoked"
+		if _, err := policies.Update(ctx, o, meta.UpdateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	revoke("system-first.activation-vault.bfl-wizard")
+	revoke("system-first.activation-vault-preflight.bfl-wizard")
+	revoke("system-uid--os-gateway.activation-login.app-gateway-proxy")
+	for i := 0; i < 2; i++ {
+		sync(global)
+		sync(alice)
+		sync(bob)
+	}
+	identities("vault-rpc-alice", "user-space-alice", "system-frontend")
+	identities("vault-rpc-bob", "user-space-bob", "bfl-wizard", "system-frontend")
+	identities("vault-preflight-bob", "user-space-bob", "bfl-wizard")
+	get("AuthorizationPolicy", "vault-preflight-alice", false)
+	get("AuthorizationPolicy", "authelia-entry-verify", false)
+	get("HTTPRoute", "authelia-entry-verify", true)
+	alice.OwnerReferences[0].UID = "replaced"
+	if err := workloads.Update(ctx, alice); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKeyFromObject(alice)}); err == nil {
+		t.Fatal("accepted a replaced tenant namespace")
+	}
+	get("AuthorizationPolicy", "vault-rpc-alice", false)
+	identities("vault-rpc-bob", "user-space-bob", "bfl-wizard", "system-frontend")
+	o, err := policies.Get(ctx, "system-first.activation-vault.system-frontend", meta.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cond, _, _ := unstructured.NestedSlice(o.Object, "status", "conditions")
+	if len(cond) != 1 || cond[0].(map[string]any)["reason"] != "Unresolved" {
+		t.Fatalf("stale tenant projection status: %v", cond)
+	}
+	r.system = &systemrules.Catalog{}
+	sync(bob)
+	get("AuthorizationPolicy", "vault-rpc-bob", false)
+	get("AuthorizationPolicy", "vault-preflight-bob", false)
 }

@@ -22,7 +22,7 @@ func TestReleaseCatalog(t *testing.T) {
 			t.Fatal("projection changed methods")
 		}
 	}
-	for _, tc := range [][2]string{{"9091", "65536"}, {"POST", "INVALID"}, {"/api/verify", "/*"}, {"activation-login", "activation-vault"}, {"os-gateway", "user-space-bob"}, {"app-gateway-proxy", "default"}, {`"sources": ["gateway"]`, `"sources": ["missing"]`}, {"revision", "extra"}} {
+	for _, tc := range [][2]string{{"9092", "65536"}, {"POST", "INVALID"}, {"/api/verify", "/*"}, {"activation-login", "activation-vault"}, {"os-gateway", "user-space-bob"}, {"app-gateway-proxy", "default"}, {`"gateway"`, `"missing"`}, {"revision", "extra"}} {
 		if _, err := Decode(strings.Replace(Release, tc[0], tc[1], 1)); err == nil {
 			t.Errorf("accepted %v", tc)
 		}

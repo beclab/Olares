@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	catalog "github.com/beclab/Olares/framework/app-service/networkpolicy"
+	"github.com/beclab/Olares/framework/app-service/pkg/gateway"
 	srrv1alpha1 "github.com/beclab/Olares/framework/app-service/pkg/gateway/v1alpha1"
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
@@ -32,6 +33,57 @@ func TestTransportRejectsReservedProxyPortsAndInvalidService(t *testing.T) {
 			t.Fatalf("invalid selector or non-TCP service enabled: %+v", svc.Spec)
 		}
 	}
+}
+
+func TestLoginRouteRequiresCurrentDirectReceiver(t *testing.T) {
+	ctx := t.Context()
+	space := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "user-space-alice", UID: "space", Labels: map[string]string{"bytetrade.io/ns-owner": "alice", "bytetrade.io/ns-type": "user-space"}}}
+	alias := &corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: "authelia-backend-svc", Namespace: space.Name},
+		Spec: corev1.ServiceSpec{Type: corev1.ServiceTypeExternalName, ExternalName: "authelia-backend.os-framework.svc.cluster.local"}}
+	login := &corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: "authelia-svc", Namespace: space.Name, UID: "login"},
+		Spec: corev1.ServiceSpec{Type: corev1.ServiceTypeClusterIP, Selector: map[string]string{"app": "authelia"}, Ports: []corev1.ServicePort{{Protocol: corev1.ProtocolTCP, Port: 80}}}}
+	auth := &corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: AutheliaBackendServiceName, Namespace: EntryVerifyNamespace, UID: "auth"},
+		Spec: corev1.ServiceSpec{Type: corev1.ServiceTypeClusterIP, Selector: map[string]string{"app": AutheliaBackendServiceName},
+			Ports: []corev1.ServicePort{{Protocol: corev1.ProtocolTCP, Port: 9091, TargetPort: intstr.FromInt32(9091)}}}}
+	deny := func(ns string) *netv1.NetworkPolicy {
+		return &netv1.NetworkPolicy{ObjectMeta: metav1.ObjectMeta{Name: "olares-namespace-default-deny-ingress", Namespace: ns, Labels: map[string]string{catalog.OwnerLabel: catalog.Owner}},
+			Spec: netv1.NetworkPolicySpec{PolicyTypes: []netv1.PolicyType{netv1.PolicyTypeIngress}}}
+	}
+	c := fake.NewClientBuilder().WithScheme(testScheme(t)).WithObjects(space, alias, login, auth, deny(space.Name), deny(auth.Namespace), catalog.GatewayReceiver(login, 80)).Build()
+	if err := gateway.EnsureSystemPlaneRoutes(ctx, c, "alice", "alice.example.org", space.Name, false); err != nil {
+		t.Fatal(err)
+	}
+	var r srrv1alpha1.SharedRouteRegistry
+	if err := c.Get(ctx, client.ObjectKey{Namespace: space.Name, Name: gateway.SystemPlaneSRRName("auth")}, &r); err != nil {
+		t.Fatal(err)
+	}
+	check := func(ready bool) {
+		t.Helper()
+		if err := routeReceiversReady(ctx, c, GatewayRef{}, &r, login, 80); (err == nil) != ready {
+			t.Fatalf("direct login ready=%t: %v", ready, err)
+		}
+	}
+	check(false)
+	p := catalog.DirectLoginReceiver(auth, space)
+	if err := c.Create(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	check(true)
+	p.Labels[catalog.BFLNamespaceUIDLabel] = "previous-space"
+	if err := c.Update(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	check(false)
+	p.Labels[catalog.BFLNamespaceUIDLabel] = string(space.UID)
+	if err := c.Update(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	check(true)
+	alias.Spec.ExternalName = "authelia-backend.user-system-bob.svc.cluster.local"
+	if err := c.Update(ctx, alias); err != nil {
+		t.Fatal(err)
+	}
+	check(false)
 }
 
 func TestSharedRouteReconcilesServiceCreatedAfterRegistry(t *testing.T) {

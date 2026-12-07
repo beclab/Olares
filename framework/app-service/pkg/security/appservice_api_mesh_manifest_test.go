@@ -90,7 +90,11 @@ func projectedReleasePolicy(file, namespace, account string, values map[string]a
 		tenant, _ := options["username"].(string)
 		input := trafficpolicy.Inputs{Namespace: namespace, Tenant: tenant, AutheliaAccount: account, ProviderCompatibility: true}
 		if name == "activation-mesh" {
-			catalog, err := systemrules.Decode(systemrules.Release)
+			legacy, err := os.ReadFile("../../networkpolicy/systemrules/testdata/legacy-activation.json")
+			if err != nil {
+				return nil, err
+			}
+			catalog, err := systemrules.Decode(string(legacy))
 			if err != nil {
 				return nil, err
 			}

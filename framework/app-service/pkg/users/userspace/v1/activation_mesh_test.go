@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	catalog "github.com/beclab/Olares/framework/app-service/networkpolicy"
 	"github.com/beclab/Olares/framework/app-service/pkg/security"
 	corev1 "k8s.io/api/core/v1"
 	netv1 "k8s.io/api/networking/v1"
@@ -135,7 +136,7 @@ func TestActivationMeshSupportsCompatibilityProfile(t *testing.T) {
 }
 
 func TestWaitForAppServiceAppList(t *testing.T) {
-	const namespace, tenant, system = "os-framework", "alice", "user-system-alice"
+	const namespace, tenant, system = "os-framework", "alice", "user-space-alice"
 	const gateway, policyAPI = "gateway.networking.k8s.io", "policy.linkerd.io"
 	const routeName = "bfl-list-alice"
 	for _, tc := range []struct {
@@ -143,11 +144,11 @@ func TestWaitForAppServiceAppList(t *testing.T) {
 		pending string
 	}{
 		{name: "supplemental before tenant pods exist"},
-		{name: "existing Helm peer"},
-		{name: "other Helm peer", pending: "App Service proxy ingress"},
-		{name: "missing ingress", pending: "App Service proxy ingress"},
-		{name: "stale namespace UID", pending: "App Service proxy ingress"},
-		{name: "direct app port", pending: "App Service proxy ingress"},
+		{name: "exact tenant peer"},
+		{name: "other tenant peer", pending: "BFL ingress for App Service"},
+		{name: "missing ingress", pending: "BFL ingress for App Service"},
+		{name: "stale namespace UID", pending: "BFL ingress for App Service"},
+		{name: "direct app port", pending: "BFL ingress for App Service"},
 		{name: "foreign route", pending: "Linkerd route"},
 		{name: "wrong identity", pending: "Linkerd route"},
 		{name: "stale route generation", pending: "Linkerd route"},
@@ -175,28 +176,22 @@ func TestWaitForAppServiceAppList(t *testing.T) {
 				"targetRef":                  map[string]any{"group": gateway, "kind": "HTTPRoute", "name": routeName},
 				"requiredAuthenticationRefs": []any{map[string]any{"group": policyAPI, "kind": "MeshTLSAuthentication", "name": routeName}},
 			}
-			identity := map[string]any{"kind": "ServiceAccount", "name": "bytetrade-sys-ops", "namespace": system}
+			identity := map[string]any{"kind": "ServiceAccount", "name": "bytetrade-controller", "namespace": system}
 			auth := activationObject(policyAPI+"/v1alpha1", "MeshTLSAuthentication", namespace, routeName)
 			auth.Object["spec"] = map[string]any{"identityRefs": []any{identity}}
 			owner := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{
 				Name: system, UID: "current-uid", Labels: map[string]string{
-					security.NamespaceTypeLabel: security.Internal, security.NamespaceOwnerLabel: tenant,
+					security.NamespaceTypeLabel: security.UserSpace, security.NamespaceOwnerLabel: tenant,
 				},
 			}}
-			policy := security.TenantSystemServerAppServiceIngress(tenant, owner)
+			policy := catalog.BFLAppListIngress(tenant)
+			policy.Name = catalog.Prefix + policy.Name
+			policy.Labels[catalog.BFLNamespaceUIDLabel] = string(owner.UID)
 			switch tc.name {
-			case "existing Helm peer", "other Helm peer":
-				policy.Name = security.SystemServerAppServiceIngressName
-				policy.OwnerReferences, policy.Labels = nil, nil
-				policy.Annotations = map[string]string{"meta.helm.sh/release-name": namespace, "meta.helm.sh/release-namespace": namespace}
-				peer := policy.Spec.Ingress[0].From[0].NamespaceSelector.MatchLabels
-				delete(peer, security.NamespaceTypeLabel)
-				delete(peer, security.NamespaceOwnerLabel)
-				if tc.name == "other Helm peer" {
-					peer["kubernetes.io/metadata.name"] = "user-system-bob"
-				}
+			case "other tenant peer":
+				policy.Spec.Ingress[0].From[0].NamespaceSelector.MatchLabels["kubernetes.io/metadata.name"] = "user-space-bob"
 			case "stale namespace UID":
-				policy.OwnerReferences[0].UID = "old-uid"
+				policy.Labels[catalog.BFLNamespaceUIDLabel] = "old-uid"
 			case "direct app port":
 				port := intstr.FromInt32(6755)
 				policy.Spec.Ingress[0].Ports[0].Port = &port
@@ -268,12 +263,11 @@ func TestActivationMeshWaitsForAllTenantWorkloads(t *testing.T) {
 		ns, name, parent, grant string
 		accounts                []string
 	}{
-		{space, "bfl-api-frontend-apps", "bfl-api", "bfl-api-frontend-apps", []string{space + "/system-frontend", space + "/bfl-wizard", system + "/bytetrade-sys-ops"}},
-		{system, "activation-password", "systemserver-existing-28080", "activation-password", []string{space + "/bytetrade-controller"}},
-		{system, "activation-vault", "systemserver-existing-3000", "activation-vault", []string{space + "/bfl-wizard", space + "/system-frontend"}},
-		{system, "activation-vault-preflight", "systemserver-existing-3000", "activation-vault-preflight", []string{space + "/bfl-wizard"}},
-		{"os-framework", "bfl-list-alice", "app-service-api", "bfl-list-alice", []string{system + "/bytetrade-sys-ops"}},
-		{"os-framework", "vault-public-rpc", "vault-public-rpc", "vault-rpc-alice", []string{system + "/bytetrade-sys-ops"}},
+		{space, "bfl-api-frontend-apps", "bfl-api", "bfl-api-frontend-apps", []string{space + "/system-frontend", space + "/bfl-wizard"}},
+		{"os-framework", "auth-reset-alice", "auth-backend-http", "auth-reset-alice", []string{space + "/bytetrade-controller", space + "/system-frontend"}},
+		{"os-framework", "bfl-list-alice", "app-service-api", "bfl-list-alice", []string{space + "/bytetrade-controller"}},
+		{"os-framework", "vault-public-rpc", "vault-public-rpc", "vault-rpc-alice", []string{space + "/bfl-wizard", space + "/system-frontend"}},
+		{"os-framework", "vault-public-rpc-preflight", "vault-public-rpc", "vault-preflight-alice", []string{space + "/bfl-wizard"}},
 	} {
 		route := activationObject(gateway+"/v1", "HTTPRoute", item.ns, item.name)
 		route.SetGeneration(1)
@@ -303,7 +297,6 @@ func TestActivationMeshWaitsForAllTenantWorkloads(t *testing.T) {
 	for _, item := range []struct{ ns, label, workload, account string }{
 		{space, "tier", "bfl", "bytetrade-controller"},
 		{space, "app", "olares-app", "system-frontend"},
-		{system, "app", "systemserver", "bytetrade-sys-ops"},
 		{"user-space-bob", "app", "wizard", "bfl-wizard"},
 	} {
 		objects = append(objects, readyMeshPod(item.ns, item.label, item.workload, item.account))
@@ -323,14 +316,14 @@ func TestActivationMeshWaitsForAllTenantWorkloads(t *testing.T) {
 	if err := NewCreator(withWizard, nil, "alice").waitForActivationMesh(ctx); err != nil {
 		t.Fatalf("completed mesh rollout did not release activation: %v", err)
 	}
-	preflight := activationObject(policy+"/v1alpha1", "AuthorizationPolicy", system, "activation-vault-preflight")
+	preflight := activationObject(policy+"/v1alpha1", "AuthorizationPolicy", "os-framework", "vault-preflight-alice")
 	if err := withWizard.Delete(ctx, preflight); err != nil {
 		t.Fatal(err)
 	}
 	pending, cancelPending := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancelPending()
 	if err := NewCreator(withWizard, nil, "alice").waitForActivationMesh(pending); !errors.Is(err, ErrTenantActivationPending) ||
-		!strings.Contains(err.Error(), system+"/activation-vault-preflight") {
+		!strings.Contains(err.Error(), "os-framework/vault-public-rpc-preflight") {
 		t.Fatalf("Wizard without a Vault preflight grant passed readiness: %v", err)
 	}
 }

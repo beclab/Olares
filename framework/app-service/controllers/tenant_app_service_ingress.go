@@ -48,6 +48,9 @@ func (r *NetworkPolicyReconciler) reconcileTenantAppServiceIngress(ctx context.C
 	if reader == nil {
 		reader = r.Client
 	}
+	if r.RetireTenantProxy {
+		return false, r.updateTenantAppServiceIngress(ctx, reader, name, nil)
+	}
 	var owner corev1.Namespace
 	if err := reader.Get(ctx, client.ObjectKey{Name: namespace}, &owner); client.IgnoreNotFound(err) != nil {
 		return false, err

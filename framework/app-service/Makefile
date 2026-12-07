@@ -68,7 +68,7 @@ test-network-policy: envtest
 	cd networkpolicy && go test -race ./...
 	@assets="$$($(ENVTEST) use 1.33.0 -p path)" && test -n "$$assets" && \
 		OLARES_NP_ENVTEST_ASSETS="$$assets" go test -race ./cmd/olares-traffic-policy-controller && \
-		cd ../../cli && OLARES_NP_ENVTEST_ASSETS="$$assets" go test -race ./pkg/utils -run '^TestBootstrapManifestRetryOnAPIServer$$'
+		cd ../../cli && OLARES_NP_ENVTEST_ASSETS="$$assets" go test -race ./pkg/bootstrap/trafficpolicy -run '^TestBootstrapManifestRetryOnAPIServer$$'
 
 .PHONY: test-unit
 test-unit: envtest handler-contract-check test-network-policy ## Run the curated unit + integration suite with the race detector (skips manifests/generate/fmt/vet regeneration).

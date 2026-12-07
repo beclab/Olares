@@ -6,6 +6,8 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/beclab/Olares/framework/app-service/networkpolicy/frameworkmesh"
+
 	core "k8s.io/api/core/v1"
 	netv1 "k8s.io/api/networking/v1"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -331,5 +333,122 @@ func TestBootstrapListenersAndTenantSources(t *testing.T) {
 	}
 	if LegacyIngressName("olares-namespace-default-deny-ingress") || LegacyIngressName("user-policy") {
 		t.Fatal("retiring unrelated policy")
+	}
+}
+
+func TestDirectMeshTransportRequiresLiveTenantGrants(t *testing.T) {
+	f := frameworkmesh.Framework{DirectAuth: true, Phase: frameworkmesh.StrictAPI, VaultPostOnly: true, Tenants: []frameworkmesh.Tenant{{Name: "alice"}}}
+	objects, err := f.Objects()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tenant := range []string{"alice", "bob"} {
+		grants, err := frameworkmesh.DirectTenantGrants(tenant)
+		if err != nil {
+			t.Fatal(err)
+		}
+		objects = append(objects, grants...)
+	}
+	settings, err := frameworkmesh.DirectTenantSettings("bob")
+	if err != nil {
+		t.Fatal(err)
+	}
+	objects = append(objects, settings...)
+	const rpc = "vault-public-rpc"
+	for _, tenant := range []string{"alice", "bob"} {
+		ns := "user-space-" + tenant
+		for _, method := range []string{"POST", "OPTIONS"} {
+			route, grant := rpc, "vault-rpc-"+tenant
+			accounts := []map[string]string{{"namespace": ns, "name": "bfl-wizard"}}
+			if method == "POST" {
+				accounts = append(accounts, map[string]string{"namespace": ns, "name": "system-frontend"})
+			} else {
+				route, grant = rpc+"-preflight", "vault-preflight-"+tenant
+			}
+			var matches []any
+			for _, p := range []string{"/server", "/server/"} {
+				matches = append(matches, map[string]any{"method": method, "path": map[string]any{"type": "Exact", "value": p}})
+			}
+			objects = append(objects, frameworkmesh.ActivationObjects(rpc, route, grant, matches, accounts, tenant == "alice")...)
+		}
+	}
+	for i := range objects {
+		o := &objects[i]
+		if o.GetKind() != "HTTPRoute" {
+			continue
+		}
+		parents, _, _ := unstructured.NestedSlice(o.Object, "spec", "parentRefs")
+		o.SetGeneration(2)
+		o.Object["status"] = map[string]any{"parents": []any{map[string]any{"parentRef": parents[0], "controllerName": "linkerd.io/policy-controller", "conditions": []any{map[string]any{"type": "Accepted", "status": "True", "observedGeneration": int64(2)}}}}}
+	}
+	policies := func() map[string]netv1.NetworkPolicy {
+		p := map[string]netv1.NetworkPolicy{}
+		for _, n := range MeshPolicies("os-framework", objects) {
+			p[n.Name] = n
+		}
+		return p
+	}
+	got := policies()
+	for _, tenant := range []string{"alice", "bob"} {
+		for _, prefix := range []string{"auth-login-", "settings-api-", "vault-rpc-"} {
+			p := got[prefix+tenant]
+			if p.Labels[TenantSourceLabel] != tenant || len(p.Spec.Ingress) != 1 {
+				t.Fatalf("missing tenant transport: %s%s", prefix, tenant)
+			}
+			rule := p.Spec.Ingress[0]
+			if len(rule.Ports) != 1 || rule.Ports[0].Port.IntVal != 4143 {
+				t.Fatal(rule)
+			}
+			for _, peer := range rule.From {
+				if peer.NamespaceSelector.MatchLabels[core.LabelMetadataName] != "user-space-"+tenant || peer.PodSelector.MatchLabels["linkerd.io/control-plane-ns"] != "os-mesh" {
+					t.Fatal(peer)
+				}
+			}
+		}
+	}
+	for i := range objects {
+		o := &objects[i]
+		if o.GetKind() == "HTTPRoute" && o.GetName() == "auth-reset-alice" {
+			o.SetGeneration(3)
+		}
+		if o.GetKind() == "MeshTLSAuthentication" && o.GetName() == "settings-apps-bob" {
+			o.Object["spec"] = map[string]any{"identities": []any{"*"}}
+		}
+	}
+	// Only the desktop retains POST. The Wizard preflight identity is invalid.
+	for i := range objects {
+		o := &objects[i]
+		if o.GetKind() != "MeshTLSAuthentication" {
+			continue
+		}
+		switch o.GetName() {
+		case "vault-rpc-alice":
+			o.Object["spec"] = map[string]any{"identityRefs": []any{map[string]any{"kind": "ServiceAccount", "namespace": "user-space-alice", "name": "system-frontend"}}}
+		case "vault-preflight-alice":
+			o.Object["spec"] = map[string]any{"identityRefs": []any{map[string]any{"kind": "ServiceAccount", "namespace": "user-space-bob", "name": "bfl-wizard"}}}
+		}
+	}
+	got = policies()
+	if got["auth-login-alice"].Name != "" || got["settings-api-bob"].Name != "" || got["auth-login-bob"].Name == "" || got["settings-api-alice"].Name == "" {
+		t.Fatal("stale or foreign permission affected another contract")
+	}
+	alice, bob := got["vault-rpc-alice"], got["vault-rpc-bob"]
+	if len(alice.Spec.Ingress) != 1 || len(alice.Spec.Ingress[0].From) != 1 || alice.Spec.Ingress[0].From[0].PodSelector.MatchLabels["app"] != "olares-app" || len(bob.Spec.Ingress) != 1 || len(bob.Spec.Ingress[0].From) != 2 {
+		t.Fatalf("incorrect surviving Vault transport: alice=%v, bob=%v", alice.Spec, bob.Spec)
+	}
+}
+
+func TestRetireProxyWithdrawsLastPeerWithoutOpeningRule(t *testing.T) {
+	proxy := namespacedPeer("user-system-alice", meshedApp("systemserver"))
+	native := namespacedPeer("user-space-alice", meshedApp("olares-app"))
+	p := netv1.NetworkPolicy{Spec: netv1.NetworkPolicySpec{Ingress: []netv1.NetworkPolicyIngressRule{{From: []netv1.NetworkPolicyPeer{proxy}}, {From: []netv1.NetworkPolicyPeer{native, proxy}}}, Egress: []netv1.NetworkPolicyEgressRule{{To: []netv1.NetworkPolicyPeer{proxy}}}}}
+	WithdrawTenantProxy(&p)
+	if len(p.Spec.Egress) != 0 || len(p.Spec.Ingress) != 1 || len(p.Spec.Ingress[0].From) != 1 || p.Spec.Ingress[0].From[0].PodSelector.MatchLabels["app"] != "olares-app" {
+		t.Fatal(p.Spec)
+	}
+	p.Spec.PodSelector.MatchLabels = map[string]string{"app": "systemserver"}
+	WithdrawTenantProxy(&p)
+	if len(p.Spec.Ingress)+len(p.Spec.Egress) != 0 {
+		t.Fatal("retired workload retained a grant")
 	}
 }

@@ -50,6 +50,14 @@ spec:
     - from:
         - namespaceSelector:
             matchLabels:
+              bytetrade.io/ns-type: user-space
+          podSelector:
+            matchLabels:
+              app: olares-app
+              traffic.olares.io/platform-mesh: "true"
+              linkerd.io/control-plane-ns: os-mesh
+        - namespaceSelector:
+            matchLabels:
               bytetrade.io/ns-type: user-internal
           podSelector:
             matchLabels:
@@ -86,6 +94,14 @@ spec:
     - Ingress
   ingress:
     - from:
+        - namespaceSelector:
+            matchLabels:
+              bytetrade.io/ns-type: user-space
+          podSelector:
+            matchLabels:
+              app: olares-app
+              traffic.olares.io/platform-mesh: "true"
+              linkerd.io/control-plane-ns: os-mesh
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: os-framework
@@ -128,6 +144,14 @@ spec:
     - Ingress
   ingress:
     - from:
+        - namespaceSelector:
+            matchLabels:
+              bytetrade.io/ns-type: user-space
+          podSelector:
+            matchLabels:
+              app: olares-app
+              traffic.olares.io/platform-mesh: "true"
+              linkerd.io/control-plane-ns: os-mesh
         - namespaceSelector:
             matchLabels:
               bytetrade.io/ns-type: user-internal

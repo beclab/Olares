@@ -182,12 +182,33 @@ func (h *Handler) handleResetUserPassword(req *restful.Request, resp *restful.Re
 		return
 	}
 
-	// Reset Password
-	//user.Spec.EncryptedPassword = passwordReset.Password
+	url := fmt.Sprintf("http://authelia-backend.os-framework:9091/api/reset/%s/password", userName)
+	client := resty.New().SetTimeout(10 * time.Second)
+	res, err := client.R().
+		SetContext(req.Request.Context()).
+		SetHeader("Content-Type", "application/json").
+		SetHeader(constants.UserAuthorizationTokenKey, token).
+		SetHeader(constants.HeaderBflUserKey, userName).
+		SetBody(&passwordReset).
+		Post(url)
+	if err != nil {
+		response.HandleError(resp, errors.Errorf("reset password: request authelia failed %v", err))
+		return
+	}
+	if res.StatusCode() != http.StatusOK {
+		response.HandleError(resp, errors.New(res.String()))
+		return
+	}
+
 	if user.Annotations[constants.UserTerminusWizardStatus] != string(constants.Completed) {
 		// only initializing in progress
 		user.Annotations[constants.UserTerminusWizardStatus] = string(constants.Completed)
 
+		err = h.ctrlClient.Update(req.Request.Context(), &user)
+		if err != nil {
+			response.HandleError(resp, errors.Errorf("reset password: update user err, %v", err))
+			return
+		}
 		// init completed, user's wizard will be closed
 		go func() {
 			kubeClient, err := runtime.NewKubeClientWithToken(token)
@@ -211,28 +232,7 @@ func (h *Handler) handleResetUserPassword(req *restful.Request, resp *restful.Re
 
 			klog.Info("success to delete wizard")
 		}()
-		err = h.ctrlClient.Update(req.Request.Context(), &user)
-		if err != nil {
-			response.HandleError(resp, errors.Errorf("reset password: update user err, %v", err))
-			return
-		}
 
-	}
-	url := fmt.Sprintf("http://authelia-backend-provider.user-system-%s:28080/api/reset/%s/password", userName, userName)
-	client := resty.New()
-	res, err := client.R().
-		SetHeader("Content-Type", "application/json").
-		SetHeader(constants.UserAuthorizationTokenKey, token).
-		SetHeader(constants.HeaderBflUserKey, userName).
-		SetBody(&passwordReset).
-		Post(url)
-	if err != nil {
-		response.HandleError(resp, errors.Errorf("reset password: request authelia failed %v", err))
-		return
-	}
-	if res.StatusCode() != http.StatusOK {
-		response.HandleError(resp, errors.New(res.String()))
-		return
 	}
 
 	response.SuccessNoData(resp)

@@ -32,7 +32,7 @@ func TestMiddlewareReplacementAndRetry(t *testing.T) {
 	if len(previous) != 13 {
 		t.Fatalf("expected 13 old per-caller grants, got %d", len(previous))
 	}
-	for _, name := range []string{"builtin-citus", "tapr-citus", "builtin-nats", "tapr-nats", "builtin-kvrocks", "tapr-kvrocks", "systemserver-citus", "vault-citus-bootstrap", "argo-citus"} {
+	for _, name := range []string{"builtin-citus", "tapr-citus", "builtin-nats", "tapr-nats", "builtin-kvrocks", "tapr-kvrocks", "systemserver-citus", "frontend-citus", "vault-citus-bootstrap", "argo-citus"} {
 		p := &netv1.NetworkPolicy{ObjectMeta: meta.ObjectMeta{Name: "transport-olares-platform-" + name + "-ingress", Namespace: ns.Name, UID: types.UID(name), Labels: map[string]string{catalog.OwnerLabel: catalog.Owner}}, Spec: netv1.NetworkPolicySpec{PolicyTypes: []netv1.PolicyType{netv1.PolicyTypeIngress}}}
 		if catalog.SupersededMiddlewareIngress(p) == "" {
 			t.Fatal(p.Name)
@@ -50,7 +50,7 @@ func TestMiddlewareReplacementAndRetry(t *testing.T) {
 			return c.Create(ctx, obj, opts...)
 		},
 	}).Build()
-	r := &NetworkPolicyReconciler{Client: c}
+	r := &NetworkPolicyReconciler{Client: c, RetireTenantProxy: true}
 	if err := r.reconcileExplicitNamespaceIngress(ctx, ns); err == nil {
 		t.Fatal("failed replacement went undetected")
 	}
@@ -80,22 +80,12 @@ func TestMiddlewareReplacementAndRetry(t *testing.T) {
 		if err := c.Get(ctx, client.ObjectKeyFromObject(&p), &live); err != nil || live.ResourceVersion != p.ResourceVersion || !strings.HasPrefix(p.Name, "transport-allow-") {
 			t.Fatal(p.Name, err)
 		}
-		proxy := false
 		for _, rule := range live.Spec.Ingress {
 			for _, peer := range rule.From {
-				if peer.PodSelector == nil || peer.PodSelector.MatchLabels["app"] == "olares-app" {
-					t.Fatal("unexpected peer", p.Name)
-				}
-				if peer.PodSelector.MatchLabels["app"] == "systemserver" {
-					proxy = true
-					if peer.NamespaceSelector.MatchLabels["bytetrade.io/ns-type"] != "user-internal" || peer.PodSelector.MatchLabels["linkerd.io/control-plane-ns"] != "os-mesh" {
-						t.Fatal("unscoped proxy", p.Name)
-					}
+				if peer.PodSelector == nil || peer.PodSelector.MatchLabels["app"] == "systemserver" {
+					t.Fatal("retired or unrestricted peer", p.Name)
 				}
 			}
-		}
-		if proxy != (p.Name != "transport-allow-citus-tcp-5432") {
-			t.Fatal("incorrect proxy scope", p.Name)
 		}
 	}
 	foreign := previous[0].(*netv1.NetworkPolicy).DeepCopy()

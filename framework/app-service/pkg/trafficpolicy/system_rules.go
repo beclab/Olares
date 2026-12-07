@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/beclab/Olares/framework/app-service/networkpolicy/frameworkmesh"
 	"github.com/beclab/Olares/framework/app-service/networkpolicy/systemrules"
 	apps "k8s.io/api/apps/v1"
 	core "k8s.io/api/core/v1"
@@ -103,7 +104,13 @@ func (r *releaseMeshReconciler) nativeEndpoint(ctx context.Context, nsName strin
 }
 
 func (r *releaseMeshReconciler) systemTarget(ctx context.Context, ns string, route systemrules.Route, caps *unstructured.Unstructured) (map[string]any, error) {
-	target, d, err := r.nativeEndpoint(ctx, ns, r.system.Receiver)
+	receiver := r.system.Receiver
+	selector := map[string]string{"app": "systemserver"}
+	if route.Receiver != "" {
+		receiver = r.system.Receivers[route.Receiver]
+		selector = receiver.Selector
+	}
+	target, d, err := r.nativeEndpoint(ctx, ns, receiver)
 	if err != nil {
 		return nil, err
 	}
@@ -111,8 +118,11 @@ func (r *releaseMeshReconciler) systemTarget(ctx context.Context, ns string, rou
 	if err := r.reader.Get(ctx, client.ObjectKey{Namespace: ns, Name: route.Service}, &svc); err != nil {
 		return nil, err
 	}
-	if svc.UID == "" || svc.DeletionTimestamp != nil || svc.Spec.Type == core.ServiceTypeExternalName || len(svc.Spec.Selector) == 0 || d.Spec.Selector == nil || len(d.Spec.Selector.MatchExpressions) != 0 || !maps.Equal(svc.Spec.Selector, d.Spec.Selector.MatchLabels) || !maps.Equal(svc.Spec.Selector, map[string]string{"app": "systemserver"}) {
+	if svc.UID == "" || svc.DeletionTimestamp != nil || svc.Spec.Type == core.ServiceTypeExternalName || len(svc.Spec.Selector) == 0 || d.Spec.Selector == nil || len(d.Spec.Selector.MatchExpressions) != 0 || !maps.Equal(svc.Spec.Selector, d.Spec.Selector.MatchLabels) || !maps.Equal(svc.Spec.Selector, selector) {
 		return nil, fmt.Errorf("unexpected receiver for %s/%s", ns, svc.Name)
+	}
+	if route.Receiver != "" && (svc.Spec.Type != core.ServiceTypeClusterIP || len(svc.Spec.ExternalIPs) != 0) {
+		return nil, fmt.Errorf("native receiver %s/%s must be an internal ClusterIP", ns, svc.Name)
 	}
 	declared := false
 	for _, ct := range d.Spec.Template.Spec.Containers {
@@ -123,7 +133,7 @@ func (r *releaseMeshReconciler) systemTarget(ctx context.Context, ns string, rou
 		}
 	}
 	portOK := slices.ContainsFunc(svc.Spec.Ports, func(p core.ServicePort) bool {
-		return int64(p.Port) == route.Port && (p.Protocol == "" || p.Protocol == core.ProtocolTCP) && ((p.TargetPort.Type == intstr.Int && (int64(p.TargetPort.IntVal) == route.Port || p.TargetPort.IntVal == 0)) || (p.TargetPort.Type == intstr.String && p.TargetPort.StrVal == route.PortName))
+		return (route.Receiver == "" || p.Name == route.PortName) && int64(p.Port) == route.Port && (p.Protocol == "" || p.Protocol == core.ProtocolTCP) && ((p.TargetPort.Type == intstr.Int && (int64(p.TargetPort.IntVal) == route.Port || p.TargetPort.IntVal == 0)) || (p.TargetPort.Type == intstr.String && p.TargetPort.StrVal == route.PortName))
 	})
 	if !declared || !portOK {
 		return nil, fmt.Errorf("system listener differs from reviewed port %s/%s", ns, route.PortName)
@@ -151,6 +161,10 @@ func (r *releaseMeshReconciler) systemGrant(ctx context.Context, ns string, rout
 	ref := map[string]any{"ruleId": route.Name, "revision": r.system.Revision, "catalogDigest": r.system.Digest}
 	binding := map[string]any{"systemRuleRef": ref, "accessScope": scope, "source": source, "target": target}
 	uid, _, _ := unstructured.NestedString(target, "namespaceRef", "uid")
+	if route.Receiver != "" {
+		// Native receivers are shared. Bind one durable grant per source namespace incarnation.
+		uid, _, _ = unstructured.NestedString(source, "namespaceRef", "uid")
+	}
 	name := "system-" + uid + "." + route.Name + "." + src.Account
 	want := systemObject("AppAccessPolicy", name, map[string]any{"desiredState": "Active", "binding": binding})
 	want.SetLabels(map[string]string{systemTargetLabel: ns})
@@ -175,8 +189,13 @@ func (r *releaseMeshReconciler) systemRouteInputs(ctx context.Context, space, ns
 	if r.system == nil {
 		return nil, nil, nil
 	}
+	scope := ns
+	native := r.nativeMode()
+	if native {
+		scope = space
+	}
 	if r.system.Digest == "" {
-		states, err := r.unresolvedSystem(ctx, ns, nil)
+		states, err := r.unresolvedSystem(ctx, scope, nil)
 		return nil, states, err
 	}
 	caps, catalogErr := r.systemCapabilities(ctx)
@@ -186,6 +205,10 @@ func (r *releaseMeshReconciler) systemRouteInputs(ctx context.Context, space, ns
 	sources := map[string]map[string]any{}
 	result := catalogErr
 	for _, route := range r.system.Routes {
+		global := space == "os-framework"
+		if native && !slices.ContainsFunc(route.Sources, func(id string) bool { return global == (r.system.Sources[id].Namespace != "tenant") }) {
+			continue
+		}
 		var accounts []map[string]string
 		if catalogErr == nil {
 			target, err := r.systemTarget(ctx, ns, route, caps)
@@ -194,6 +217,9 @@ func (r *releaseMeshReconciler) systemRouteInputs(ctx context.Context, space, ns
 			} else {
 				for _, id := range route.Sources {
 					src := r.system.Sources[id]
+					if native && global != (src.Namespace != "tenant") {
+						continue
+					}
 					source := sources[id]
 					if source == nil {
 						var err error
@@ -204,7 +230,7 @@ func (r *releaseMeshReconciler) systemRouteInputs(ctx context.Context, space, ns
 						}
 						sources[id] = source
 					}
-					s, err := r.systemGrant(ctx, ns, route, src, source, target)
+					s, err := r.systemGrant(ctx, scope, route, src, source, target)
 					if err != nil {
 						result = errors.Join(result, err)
 						continue
@@ -219,7 +245,7 @@ func (r *releaseMeshReconciler) systemRouteInputs(ctx context.Context, space, ns
 		}
 		routes = append(routes, route.MeshRoute(accounts))
 	}
-	missing, err := r.unresolvedSystem(ctx, ns, observed)
+	missing, err := r.unresolvedSystem(ctx, scope, observed)
 	return routes, append(states, missing...), errors.Join(result, err)
 }
 
@@ -234,7 +260,7 @@ func (r *releaseMeshReconciler) unresolvedSystem(ctx context.Context, ns string,
 		p := &prior.Items[i]
 		bound, _, _ := unstructured.NestedString(p.Object, "spec", "binding", "target", "namespaceRef", "name")
 		_, system, _ := unstructured.NestedMap(p.Object, "spec", "binding", "systemRuleRef")
-		if !observed[p.GetName()] && system && bound == ns {
+		if !observed[p.GetName()] && system && (bound == ns || (r.nativeMode() && bound == "os-framework")) {
 			reason := "Unresolved"
 			if state, _, _ := unstructured.NestedString(p.Object, "spec", "desiredState"); state == "Revoked" {
 				reason = "Revoked"
@@ -267,4 +293,21 @@ func (r *releaseMeshReconciler) observeSystem(ctx context.Context, states []syst
 		result = errors.Join(result, err)
 	}
 	return result
+}
+
+func nativeActivationObjects(rules []systemrules.Route, resolved []map[string]any, tenant string, global bool) []unstructured.Unstructured {
+	accountsByRule := map[string][]map[string]string{}
+	for _, item := range resolved {
+		name, _ := item["name"].(string)
+		accountsByRule[name], _ = item["accounts"].([]map[string]string)
+	}
+	var out []unstructured.Unstructured
+	for _, rule := range rules {
+		grant := rule.Grant
+		if !global {
+			grant += "-" + tenant
+		}
+		out = append(out, frameworkmesh.ActivationObjects(rule.Parent, rule.MeshName, grant, rule.Matches(), accountsByRule[rule.Name], global)...)
+	}
+	return out
 }

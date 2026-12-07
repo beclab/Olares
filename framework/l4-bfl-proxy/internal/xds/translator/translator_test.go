@@ -1075,7 +1075,7 @@ func TestSpoofableAppIdentityHeadersToRemove(t *testing.T) {
 	got := spoofableAppIdentityHeadersToRemove()
 	require.Equal(t, []string{"x-caller-appid"}, got)
 	require.Equal(t, got, spoofableAppIdentityHeadersToRemove())
-	for _, name := range []string{"x-bfl-user", "remote-user", "remote-groups", "x-forwarded-for", "x-real-ip", "forwarded", "x-original-forwarded-for"} {
+	for _, name := range []string{"x-bfl-user", "remote-user", "remote-groups", "authelia-nonce", "x-forwarded-for", "x-real-ip", "forwarded", "x-original-forwarded-for"} {
 		require.Contains(t, clientSpoofableIdentityHeaders(), name)
 	}
 }

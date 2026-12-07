@@ -4,9 +4,8 @@ metadata:
   name: nats
   namespace: user-system-{{ .Values.bfl.username }}
 spec:
-  type: ClusterIP
-  selector:
-    app: systemserver
+  type: ExternalName
+  externalName: nats.os-platform.svc.cluster.local
   ports:
     - protocol: TCP
       name: nats

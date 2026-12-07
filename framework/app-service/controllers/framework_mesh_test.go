@@ -211,7 +211,7 @@ func TestMarketHandoffRequiresTheEnrolledUserUIDAndOriginalContract(t *testing.T
 		t.Fatal("missing desired route")
 	}
 	var live *unstructured.Unstructured
-	for _, o := range marketTenantResources("alice") {
+	for _, o := range marketTenantGrants("alice", false) {
 		if o.GetKind() == want.GetKind() && o.GetName() == want.GetName() {
 			live = o
 		}

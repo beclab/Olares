@@ -146,7 +146,11 @@ func TestStandaloneColdStartUpgradeAndRestart(t *testing.T) {
 	if err := clientcmd.WriteToFile(*kc, path); err != nil {
 		t.Fatal(err)
 	}
-	start := func() func() {
+	legacyCatalog, err := os.ReadFile("../../networkpolicy/systemrules/testdata/legacy-activation.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := func(raw, mode string) func() {
 		t.Helper()
 		cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestStandaloneColdStartUpgradeAndRestart$")
 		// go test passes its coverage directory as a flag. Forward it so
@@ -154,7 +158,7 @@ func TestStandaloneColdStartUpgradeAndRestart(t *testing.T) {
 		if dir := os.Getenv("GOCOVERDIR"); testing.CoverMode() != "" && dir != "" {
 			cmd.Args = append(cmd.Args, "-test.gocoverdir="+dir)
 		}
-		cmd.Env = append(os.Environ(), "OLARES_TEST_NP_CHILD=1", "KUBECONFIG="+path, systemrules.Env+"="+systemrules.Release)
+		cmd.Env = append(os.Environ(), "OLARES_TEST_NP_CHILD=1", "KUBECONFIG="+path, systemrules.Env+"="+raw, "OLARES_TENANT_PROXY="+mode)
 		var output bytes.Buffer
 		cmd.Stdout, cmd.Stderr = &output, &output
 		if err := cmd.Start(); err != nil {
@@ -200,14 +204,14 @@ func TestStandaloneColdStartUpgradeAndRestart(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	stop := start()
+	stop := start(string(legacyCatalog), "")
 	func() {
 		defer stop()
 		verify()
 		verifyLateRouteAPI(t, ctx, cfg, admin)
 		verifyWizardCutover(t, ctx, cfg, admin, ns)
 		verifyReleaseMesh(t, ctx, cfg, admin)
-		verifyDefaultApprovals(t, ctx, admin)
+		verifyDefaultApprovals(t, ctx, cfg, admin)
 	}()
 	var drift netv1.NetworkPolicy
 	if err := admin.Get(ctx, denyKey, &drift); err != nil {
@@ -217,9 +221,10 @@ func TestStandaloneColdStartUpgradeAndRestart(t *testing.T) {
 	if err := restricted.Update(ctx, &drift); err != nil {
 		t.Fatal(err)
 	}
-	stop = start()
+	stop = start(systemrules.Release, "retired")
 	defer stop()
 	verify()
+	verifyNativeActivation(t, ctx, admin)
 
 	// Give both principals real RBAC access. Match the admission policy name in
 	// every denial to distinguish enforcement from a missing RBAC permission.

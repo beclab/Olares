@@ -64,6 +64,7 @@ func All(cfg Config) []Component {
 // no installer flag can select them.
 func clusterInfrastructure() []Component {
 	return []Component{
+		{Namespace: NamespaceKubeSystem, Kind: Deployment, Name: "olares-traffic-policy-controller", Presence: directAuthController},
 		{Namespace: NamespaceKubeSystem, Kind: Deployment, Name: "coredns"},
 		{Namespace: NamespaceKubeSystem, Kind: Deployment, Name: "openebs-localpv-provisioner", Presence: Optional},
 		{Namespace: NamespaceKubeSystem, Kind: Deployment, Name: "calico-kube-controllers", Presence: Optional},
@@ -222,7 +223,7 @@ func perUser() []Component {
 		{Namespace: space, Kind: Deployment, Name: "wizard", Presence: Optional},
 		{Namespace: space, Kind: Deployment, Name: "reverse-proxy-agent", Presence: Optional},
 
-		{Namespace: system, Kind: Deployment, Name: "system-server"},
+		{Namespace: system, Kind: Deployment, Name: "system-server", Presence: legacyTenantProxy},
 		{Namespace: system, Kind: Deployment, Name: "tapr-images"},
 		{Namespace: system, Kind: Deployment, Name: "jfsnotify-proxy", Presence: Optional},
 	}
