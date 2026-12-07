@@ -57,7 +57,7 @@ func Templates(profile, source, target string) []string {
 		}
 	case "system-apps":
 		if target == source {
-			return []string{"control-hub-frontend-mesh", "files-frontend-mesh", "market-frontend-mesh"}
+			return []string{"system-app-frontends"}
 		}
 	case "infisical":
 		if target == "os-protected" {

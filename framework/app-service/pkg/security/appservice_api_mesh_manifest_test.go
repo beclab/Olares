@@ -84,8 +84,7 @@ func projectedReleasePolicy(file, namespace, account string, values map[string]a
 	name := strings.TrimSuffix(filepath.Base(file), ".yaml")
 	switch name {
 	case "access-internal-gateway", "l4-mtls-channel", "infisical_mesh", "integration_mesh", "provider-mesh",
-		"activation-mesh", "nonce-mesh", "bfl-api-mtls", "bfl-app-list-mtls", "bfl-tenant-api-mtls", "bfl-vault-rpc-mtls",
-		"control-hub-frontend-mesh", "files-frontend-mesh", "market-frontend-mesh":
+		"activation-mesh", "nonce-mesh", "bfl-api-mtls", "bfl-app-list-mtls", "bfl-tenant-api-mtls", "bfl-vault-rpc-mtls":
 		options, _ := values["bfl"].(map[string]any)
 		tenant, _ := options["username"].(string)
 		input := trafficpolicy.Inputs{Namespace: namespace, Tenant: tenant, AutheliaAccount: account, ProviderCompatibility: true}
@@ -678,11 +677,23 @@ func TestSystemAppFrontendsRequireEntryMeshOnFreshInstall(t *testing.T) {
 		"bfl":       map[string]any{"username": "alice"},
 		"userspace": map[string]any{"appCache": "/cache", "appData": "/app", "userData": "/user"},
 	}
-	resources, err := renderMeshManifestsInNamespace(t, namespace, true, values,
-		chart+"olares-app.yaml", chart+"control-hub-frontend-mesh.yaml",
-		chart+"files-frontend-mesh.yaml", chart+"market-frontend-mesh.yaml")
+	resources, err := renderMeshManifestsInNamespace(t, namespace, true, values, chart+"olares-app.yaml", chart+"traffic-policy-enrollment.yaml")
 	if err != nil {
 		t.Fatal(err)
+	}
+	enrollment := resources["RoleBinding/olares-mesh-system-apps-alice"]
+	profile := enrollment["metadata"].(map[string]any)["labels"].(map[string]any)["traffic.olares.io/release-mesh"].(string)
+	for _, name := range trafficpolicy.Templates(profile, namespace, namespace) {
+		objects, err := trafficpolicy.Objects(name, trafficpolicy.Inputs{Namespace: namespace, Tenant: "alice"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, o := range objects {
+			if o.GetNamespace() != namespace {
+				t.Fatalf("frontend policy targets another tenant: %s", o.GetNamespace())
+			}
+			resources[o.GetKind()+"/"+o.GetName()] = o.Object
+		}
 	}
 	for _, frontend := range []struct {
 		name, service string
@@ -690,6 +701,7 @@ func TestSystemAppFrontendsRequireEntryMeshOnFreshInstall(t *testing.T) {
 	}{
 		{"control-hub", "control-hub-service", 82},
 		{"files", "files-fe-service", 88},
+		{"vault", "vault-service", 89},
 		{"market", "appstore-fe-service", 90},
 	} {
 		t.Run(frontend.name, func(t *testing.T) {
@@ -703,7 +715,7 @@ func TestSystemAppFrontendsRequireEntryMeshOnFreshInstall(t *testing.T) {
 			service := resources["Service/"+frontend.service]["spec"].(map[string]any)
 			port := service["ports"].([]any)[0].(map[string]any)
 			server := resources["Server/"+serverName]["spec"].(map[string]any)
-			if port["port"] != 80 || server["port"] != port["targetPort"] || server["port"] != frontend.targetPort ||
+			if port["port"] != 80 || port["targetPort"] != frontend.targetPort || server["port"] != int64(frontend.targetPort) ||
 				server["accessPolicy"] != "deny" || server["proxyProtocol"] != "HTTP/1" ||
 				!reflect.DeepEqual(server["podSelector"], map[string]any{"matchLabels": service["selector"]}) {
 				t.Fatalf("Linkerd policy does not protect the service target: %v / %v", service, server)
