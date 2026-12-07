@@ -194,10 +194,12 @@ const side = {
               text: "Change your password and manage signed-in devices",
               link: "/manual/password-and-devices",
             },
+            /*
             {
               text: "Set up a custom-domain Olares ID",
               link: "/manual/best-practices/set-custom-domain",
             },
+            */
             {
               text: "Manage your Olares Space account and billing",
               link: "/manual/space/manage-accounts",

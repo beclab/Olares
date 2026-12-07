@@ -441,14 +441,6 @@ Yes. Olares provides built-in support for Tailscale and Headscale. Configure and
 
 No. Olares provides two external access options: reverse proxy and VPN. These solutions allow you to securely access your device from anywhere without a static IP.
 
-### Can I use my own domain to access Olares One?
-
-Yes. You can host Olares One using your own domain name.
-
-Currently, you must point the NS records of your subdomain to Olares' name servers to set up the reverse proxy. 
-
-We plan to introduce updates for users who wish to manage their own reverse proxy or do not require public internet access.
-
 ### Can Olares One function as a media server?
 
 Yes. Olares One can function as a Plex server. It supports hardware-accelerated transcoding and utilizes both the CPU and GPU for efficient decoding.

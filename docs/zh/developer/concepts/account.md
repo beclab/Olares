@@ -25,7 +25,7 @@ LarePass、Olares 和 Olares Space 之间的账户同步机制如下：
 ### 未绑定 Olares ID（DID 阶段）
 已在本地创建 DID、助记词和私钥，但尚未关联 Olares ID。
 
-在这个阶段，你可以导出助记词，也可以访问 Olares Space 配置自定义域名或申请组织域名。
+在这个阶段，你可以导出助记词。
 
 但此时无法将账户导入到其他 LarePass 客户端。
 :::tip 提示

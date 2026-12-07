@@ -24,11 +24,7 @@ head:
 
 ### 使用 DID 登录
 
-如果你还没有创建 Olares ID，可以先使用 DID 登录。使用 DID 登录后可以[设置自定义域名](host-domain.md)。
-
-:::tip 第一次设置自定义域名？
-从域名设置到 Olares 安装的完整流程，请参阅[为 Olares 设置自定义域名](../best-practices/set-custom-domain.md)。
-:::
+如果你还没有创建 Olares ID，可以先使用 DID 登录。
 
 1. 在 LarePass 应用中，创建一个 DID 或从账户列表中选择已有的 DID。
    ![LarePass 账户列表中的 DID](/images/manual/tutorials/did-stage1.png)

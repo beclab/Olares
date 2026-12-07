@@ -22,10 +22,6 @@ For details about its structure and technical design, see [Olares ID](../../deve
 1. [Install LarePass](/manual/larepass/) on your phone and open it.
 2. Tap **Create an account**, choose an ID, and tap **Continue**.
 
-::: tip
-For advanced use cases, such as using a custom domain or setting up identities for a team, see [Set up a custom-domain Olares ID](../best-practices/set-custom-domain.md).
-:::
-
 ## Next step
 
 Keep LarePass available. You will use it to activate and access Olares.

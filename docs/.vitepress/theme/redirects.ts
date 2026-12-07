@@ -3,6 +3,18 @@ export const redirects = {
     '/manual/olares/wise/index': '/manual/olares/wise/',
     '/zh/manual/olares/wise/index': '/zh/manual/olares/wise/',
 
+    // Retired custom-domain guides and legacy Space URLs point to the full tutorial.
+    '/manual/larepass/create-org-account': '/manual/best-practices/set-custom-domain',
+    '/manual/space/host-domain': '/manual/best-practices/set-custom-domain',
+    '/manual/space/manage-domain': '/manual/best-practices/set-custom-domain',
+    '/space/host-domain': '/manual/best-practices/set-custom-domain',
+    '/space/manage-domain': '/manual/best-practices/set-custom-domain',
+    '/zh/manual/larepass/create-org-account': '/zh/manual/best-practices/set-custom-domain',
+    '/zh/manual/space/host-domain': '/zh/manual/best-practices/set-custom-domain',
+    '/zh/manual/space/manage-domain': '/zh/manual/best-practices/set-custom-domain',
+    '/zh/space/host-domain': '/zh/manual/best-practices/set-custom-domain',
+    '/zh/space/manage-domain': '/zh/manual/best-practices/set-custom-domain',
+
     // Retired AI app connection guides, including the 1.12.6 versions.
     '/manual/best-practices/connect-ai-apps': '/use-cases/olares-router',
     '/manual/best-practices/connect-ai-apps-1.12.6': '/use-cases/olares-router',
@@ -79,23 +91,19 @@ export const redirects = {
     // manage-accounts is the section entry point)
     '/space/': '/manual/space/manage-accounts',
     '/space/billing': '/manual/space/billing',
-    '/space/manage-domain': '/manual/space/manage-domain',
     '/space/manage-accounts': '/manual/space/manage-accounts',
     '/space/backup-restore': '/manual/olares/settings/backup',
     '/space/create-olares': '/manual/space/create-olares',
     '/space/manage-olares': '/manual/space/manage-olares',
-    '/space/host-domain': '/manual/space/host-domain',
     '/manual/space/': '/manual/space/manage-accounts',
 
     // Refactor: /zh/space/** → /zh/manual/space/**
     '/zh/space/': '/zh/manual/space/manage-accounts',
     '/zh/space/billing': '/zh/manual/space/billing',
-    '/zh/space/manage-domain': '/zh/manual/space/manage-domain',
     '/zh/space/manage-accounts': '/zh/manual/space/manage-accounts',
     '/zh/space/backup-restore': '/zh/manual/olares/settings/backup',
     '/zh/space/create-olares': '/zh/manual/space/create-olares',
     '/zh/space/manage-olares': '/zh/manual/space/manage-olares',
-    '/zh/space/host-domain': '/zh/manual/space/host-domain',
     '/zh/manual/space/': '/zh/manual/space/manage-accounts',
 
     // Rename: deerflow → deerflow2 (permanent: old name is retired)

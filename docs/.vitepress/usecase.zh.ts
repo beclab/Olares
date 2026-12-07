@@ -330,12 +330,24 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
               link: "/zh/use-cases/concat",
             },
             {
+              text: "FastH3",
+              link: "/zh/use-cases/fasth3",
+            },
+            {
+              text: "MiniMax H3",
+              link: "/zh/use-cases/minimax-h3",
+            },
+            {
               text: "Music Studio",
               link: "/zh/use-cases/music-studio",
             },
             {
               text: "Open Design",
               link: "/zh/use-cases/open-design",
+            },
+            {
+              text: "Presenton",
+              link: "/zh/use-cases/presenton",
             },
             {
               text: "Qwen Image 2.1",
