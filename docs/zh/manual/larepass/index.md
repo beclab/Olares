@@ -21,11 +21,11 @@ LarePass 是用于创建和管理 Olares ID、激活 Olares，以及在手机和
 
 ### Android
 
-请前往 [Google Play 产品页面](https://play.google.com/store/apps/details?id=com.terminus.termipass)，或直接从 [LarePass 官网](https://www.olares.cn/larepass)下载最新 APK。
+请前往 [Google Play 产品页面](https://play.google.com/store/apps/details?id=com.terminus.termipass)，或直接从 [LarePass 官网](https://www.olares.com/larepass)下载最新 APK。
 
 ### macOS 和 Windows
 
-请从 [LarePass 官网](https://www.olares.cn/larepass)下载最新桌面客户端。
+请从 [LarePass 官网](https://www.olares.com/larepass)下载最新桌面客户端。
 
 ### Linux <Badge type="tip" text="Beta" />
 
@@ -34,11 +34,11 @@ LarePass 是用于创建和管理 Olares ID、激活 Olares，以及在手机和
 - **环境**：在 Linux 上使用 LarePass 需要图形桌面环境。
 :::
 
-请从 [LarePass 官网](https://www.olares.cn/larepass)下载最新 Linux 桌面客户端。
+请从 [LarePass 官网](https://www.olares.com/larepass)下载最新 Linux 桌面客户端。
 
 ### Chrome 浏览器扩展
 
-从 [LarePass 官网](https://www.olares.cn/larepass)下载 ZIP 安装包。该扩展需要在 Chrome 中手动安装，具体操作请参阅[安装 LarePass 浏览器扩展](../install-larepass-browser-extension.md)。
+从 [LarePass 官网](https://www.olares.com/larepass)下载 ZIP 安装包。该扩展需要在 Chrome 中手动安装，具体操作请参阅[安装 LarePass 浏览器扩展](../install-larepass-browser-extension.md)。
 
 ## 更改语言
 

@@ -19,7 +19,7 @@ head:
 
 ### 通过 LarePass 浏览器扩展上传
 
-登录目标网站后，可以用 [LarePass 浏览器扩展](https://www.olares.cn/larepass)上传该网站的 Cookie。
+登录目标网站后，可以用 [LarePass 浏览器扩展](https://www.olares.com/larepass)上传该网站的 Cookie。
 
 1. 打开目标网站，确认已登录。
 2. 打开 LarePass 浏览器扩展，点击“收集”图标。
