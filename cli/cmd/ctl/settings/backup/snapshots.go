@@ -81,9 +81,8 @@ Examples:
 //
 // Wire note: `size` is a *decimal string* on the wire even though the
 // SPA's BackupSnapshot interface declares `size: number` — backup-server
-// formats it via handlers.ParseSnapshotSize (`fmt.Sprintf("%d", *size)`,
-// see framework/backup-server/pkg/handlers/helper.go), so we decode as
-// string and humanize at render time. The same shape applies to
+// sends the byte count as a decimal string, so we decode as string and
+// humanize at render time. The same shape applies to
 // `backupPlan.Size` in plans.go.
 //
 // `progress` is an integer in *basis points* (0–10000 where 10000 =
