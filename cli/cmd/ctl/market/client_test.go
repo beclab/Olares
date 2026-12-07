@@ -98,3 +98,37 @@ func TestDoRequestPassesMarketRefusalThrough(t *testing.T) {
 		})
 	}
 }
+
+func TestDoRequestAcceptsStillRunningSyncTask(t *testing.T) {
+	cases := []struct {
+		name    string
+		status  int
+		body    string
+		wantErr bool
+	}{
+		{"accepted running", http.StatusAccepted, `{"success":true,"message":"Task is still running, query task status for result","data":{"task_id":"t1"}}`, false},
+		{"accepted refused", http.StatusAccepted, `{"success":false,"message":"nope"}`, true},
+		{"created", http.StatusCreated, `{"success":true}`, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			t.Cleanup(server.Close)
+			client := NewMarketClient(server.Client(), server.Client(), &credential.ResolvedProfile{
+				MarketURL: server.URL,
+				OlaresID:  "alice@olares.com",
+			}, "")
+			resp, err := client.doRequest(context.Background(), http.MethodPost, "/apps/demo/install", nil)
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("err = %v, wantErr %v", err, tc.wantErr)
+			}
+			if !tc.wantErr && (resp == nil || !resp.Success) {
+				t.Fatalf("resp = %+v", resp)
+			}
+		})
+	}
+}

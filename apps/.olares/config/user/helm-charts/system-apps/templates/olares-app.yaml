@@ -278,7 +278,7 @@ spec:
           imagePullPolicy: IfNotPresent
           name: check-auth
         - name: olares-app-init
-          image: beclab/system-frontend:v1.13.15
+          image: beclab/system-frontend:v1.13.17
           imagePullPolicy: IfNotPresent
           command:
             - /bin/sh
@@ -374,7 +374,7 @@ spec:
             - name: NATS_SUBJECT_VAULT
               value: os.vault.{{ .Values.bfl.username}}
         - name: user-service
-          image: beclab/user-service:v0.2.7
+          image: beclab/user-service:v0.2.8
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 3000

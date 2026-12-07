@@ -240,11 +240,17 @@ func TestAutheliaColdStartUsesCompatibleLLDAPIdentity(t *testing.T) {
 	if pod["metadata"].(map[string]any)["annotations"].(map[string]any)["config.linkerd.io/proxy-enable-native-sidecar"] != "true" {
 		t.Fatal("database init can start before its mesh proxy")
 	}
+	const releaseImage = "beclab/auth:1.12.9-083f09cb"
+	var authImage string
 	for _, container := range spec["containers"].([]any) {
 		c := container.(map[string]any)
-		if c["name"] == "authelia" && c["image"] != "beclab/auth:0.2.63-1.12.8-50b54e7c" {
-			t.Fatal("identity migration changed the retained auth image")
+		if c["name"] == "authelia" {
+			authImage, _ = c["image"].(string)
+			break
 		}
+	}
+	if authImage != releaseImage {
+		t.Fatalf("cold-start Authelia image = %q, want %q", authImage, releaseImage)
 	}
 
 	if spec["serviceAccountName"] != "os-internal" || spec["serviceAccount"] != "os-internal" {
