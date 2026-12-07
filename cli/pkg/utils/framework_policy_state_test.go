@@ -103,7 +103,7 @@ func TestControllerInheritsDeployedAppServiceAndMarketContracts(t *testing.T) {
 }
 
 func TestPreMeshUpgradeWaitsOnlyForTrackedPolicies(t *testing.T) {
-	policies := fm.TAPRObjects()
+	policies := fm.TAPRObjects(false)
 	old := policies[len(policies)-1].DeepCopy()
 	ns := old.GetNamespace()
 	gvr, _ := fm.Resource(old.GetKind())

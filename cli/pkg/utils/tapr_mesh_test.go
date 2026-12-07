@@ -1,6 +1,7 @@
 package utils
 
 import (
+	"context"
 	"errors"
 	"io"
 	"os"
@@ -8,12 +9,16 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	catalog "github.com/beclab/Olares/framework/app-service/networkpolicy"
 	fm "github.com/beclab/Olares/framework/app-service/networkpolicy/frameworkmesh"
+	"helm.sh/helm/v3/pkg/action"
 	"helm.sh/helm/v3/pkg/chart"
 	"helm.sh/helm/v3/pkg/chartutil"
 	"helm.sh/helm/v3/pkg/engine"
+	"helm.sh/helm/v3/pkg/storage"
+	"helm.sh/helm/v3/pkg/storage/driver"
 	apps "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	netv1 "k8s.io/api/networking/v1"
@@ -23,8 +28,10 @@ import (
 	"k8s.io/apimachinery/pkg/util/yaml"
 	"k8s.io/client-go/dynamic"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
+	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/fake"
 	"k8s.io/utils/ptr"
+	"sigs.k8s.io/controller-runtime/pkg/envtest"
 	syaml "sigs.k8s.io/yaml"
 )
 
@@ -66,7 +73,7 @@ func TestTAPRChartStagesLinkerdPoliciesBeforeStartingTheOperator(t *testing.T) {
 			policy := ""
 			if phase.value != "" {
 				inputs = append(inputs, &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: "os-platform", Name: fm.PlatformRecord}, Data: map[string]string{"phase": phase.value}})
-				for _, o := range fm.TAPRObjects() {
+				for _, o := range fm.TAPRObjects(false) {
 					b, err := syaml.Marshal(o.Object)
 					if err != nil {
 						t.Fatal(err)
@@ -222,7 +229,7 @@ func TestTAPRRolloutRequiresCurrentReceiverWithoutOutboundIsolation(t *testing.T
 	kube := fake.NewSimpleClientset(pod, deploy)
 	check := func(want bool) {
 		t.Helper()
-		got, err := taprMeshRolloutReady(ctx, kube)
+		got, err := taprMeshRolloutReady(ctx, kube, false)
 		if err != nil || got != want {
 			t.Fatalf("ready=%t want=%t err=%v", got, want, err)
 		}
@@ -235,9 +242,86 @@ func TestTAPRRolloutRequiresCurrentReceiverWithoutOutboundIsolation(t *testing.T
 		t.Fatal(err)
 	}
 	check(true)
+	if got, err := taprMeshRolloutReady(ctx, kube, true); err != nil || got {
+		t.Fatalf("retired mode accepted the old proxy peer: %v, %v", got, err)
+	}
+	catalog.WithdrawTenantProxy(p)
+	if _, err := policies.Update(ctx, p, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := taprMeshRolloutReady(ctx, kube, true); err != nil || !got {
+		t.Fatalf("cold install must accept the reduced ingress: %v, %v", got, err)
+	}
+	check(false)
 	p.Spec.Ingress[0].From = nil
 	if _, err := policies.Update(ctx, p, metav1.UpdateOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	check(false)
+}
+
+func TestTAPRReadinessUsesInstalledProxyMode(t *testing.T) {
+	kube := fake.NewSimpleClientset()
+	ctx := t.Context()
+	retired, err := tenantProxyRetired(ctx, kube)
+	if err != nil || retired || len(taprRequiredRoutes(retired)) != 2 {
+		t.Fatal("legacy readiness contract changed", err)
+	}
+	controller := &apps.Deployment{ObjectMeta: metav1.ObjectMeta{Name: catalog.Owner, Namespace: "kube-system"}}
+	controller.Spec.Template.Annotations = map[string]string{catalog.TenantProxyAnnotation: "retired"}
+	if _, err := kube.AppsV1().Deployments("kube-system").Create(ctx, controller, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	retired, err = tenantProxyRetired(ctx, kube)
+	routes := taprRequiredRoutes(retired)
+	if err != nil || !retired || len(routes) != 1 || routes[0].name != "tapr-request-info" {
+		t.Fatal("fresh installation should wait for the installer route only", routes, err)
+	}
+}
+
+// Exercise the CLI's actual clients before the TAPR or Linkerd CRDs exist.
+func TestFreshPlatformPreparesBeforeTheMiddlewareWorkload(t *testing.T) {
+	assets := os.Getenv("OLARES_NP_ENVTEST_ASSETS")
+	if assets == "" {
+		t.Skip("set OLARES_NP_ENVTEST_ASSETS to run the isolated Kubernetes control plane")
+	}
+	env := &envtest.Environment{BinaryAssetsDirectory: assets}
+	cfg, err := env.Start()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := env.Stop(); err != nil {
+			t.Error(err)
+		}
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	kube, err := kubernetes.NewForConfig(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := kube.CoreV1().Namespaces().Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "os-platform"}}, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	ctrl := &apps.Deployment{ObjectMeta: metav1.ObjectMeta{Namespace: "kube-system", Name: catalog.Owner}, Spec: apps.DeploymentSpec{
+		Selector: &metav1.LabelSelector{MatchLabels: map[string]string{"app": catalog.Owner}},
+		Template: corev1.PodTemplateSpec{ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{"app": catalog.Owner}, Annotations: map[string]string{catalog.TenantProxyAnnotation: "retired"}}, Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "controller", Image: "fixture.invalid/controller"}}}},
+	}}
+	if _, err := kube.AppsV1().Deployments(ctrl.Namespace).Create(ctx, ctrl, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	releases := &action.Configuration{Releases: storage.Init(driver.NewMemory())}
+	for i := 0; i < 2; i++ {
+		if ready, err := PreparePlatformController(ctx, cfg, releases, false); err != nil || !ready {
+			t.Fatal("cannot stage middleware on a cold install", ready, err)
+		}
+		cm, err := readInventory(ctx, kube, "os-platform", fm.PlatformRecord)
+		if err != nil || cm == nil || cm.Data["phase"] != "prepare" {
+			t.Fatal("unexpected enrollment", cm, err)
+		}
+	}
+	if err := WaitForTAPRMesh(ctx, cfg); err == nil || !strings.Contains(err.Error(), "tapr-middleware") {
+		t.Fatal("accepted a missing middleware deployment", err)
+	}
 }

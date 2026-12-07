@@ -145,7 +145,7 @@ func (r *NetworkPolicyReconciler) reconcileReleaseMesh(ctx context.Context, read
 		if phase := cm.Data["phase"]; phase != "prepare" && phase != "enabled" {
 			return fmt.Errorf("invalid TAPR enrollment phase")
 		}
-		objects = frameworkmesh.TAPRObjects()
+		objects = frameworkmesh.TAPRObjects(r.RetireTenantProxy)
 	} else {
 		var desired frameworkmesh.Framework
 		if err := json.Unmarshal([]byte(cm.Data["inventory"]), &desired); err != nil {

@@ -1,6 +1,7 @@
 package frameworkmesh
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 
@@ -73,7 +74,7 @@ func TestFrameworkRejectsAmbiguousEnrollment(t *testing.T) {
 			t.Fatal("accepted invalid Files grant")
 		}
 	}
-	for _, object := range TAPRObjects() {
+	for _, object := range TAPRObjects(false) {
 		if object.GetNamespace() != "os-platform" {
 			t.Fatalf("TAPR policy %s outside platform namespace", object.GetName())
 		}
@@ -121,5 +122,20 @@ func TestRecreatedAndDemotedUsersLoseEnrolledPermissions(t *testing.T) {
 	_, err := (Framework{Phase: StrictMarket, Tenants: []Tenant{{Name: "bob", Provisioner: true, MarketReader: true, MarketWriter: true}}}).LiveObjects(nil)
 	if err == nil {
 		t.Fatal("cold bootstrap accepted a delegated writer without a UID")
+	}
+}
+
+func TestFreshTAPRServesOnlyTheInstaller(t *testing.T) {
+	objects := TAPRObjects(true)
+	if len(objects) != 4 {
+		t.Fatalf("unexpected TAPR object count: %d", len(objects))
+	}
+	want := routeObjects("tapr-http", "tapr-request-info", []any{httpMatch("POST", "/middleware/v1/request/info", "Exact", "")}, []any{serviceAccount(Namespace, "os-internal")})
+	want = append(want, server("tapr-http", 9080, map[string]any{"app": "tapr-middleware", "traffic.olares.io/tapr-http-mesh": "required"}))
+	for i := range want {
+		want[i].SetNamespace("os-platform")
+		if !reflect.DeepEqual(objects[i].Object, want[i].Object) {
+			t.Fatalf("unexpected TAPR %s/%s", objects[i].GetKind(), objects[i].GetName())
+		}
 	}
 }

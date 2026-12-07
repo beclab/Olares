@@ -87,18 +87,20 @@ func VaultObjects(postOnly bool, legacyTenants []string) ([]unstructured.Unstruc
 	return append(out, server(name, 3000, map[string]any{"app": "vault-server"})), nil
 }
 
-func TAPRObjects() []unstructured.Unstructured {
+func TAPRObjects(retired bool) []unstructured.Unstructured {
 	const listener = "tapr-http"
-	matches := []any{httpMatch("GET", "/middleware/v1", "PathPrefix", "")}
-	for _, db := range []string{"postgres", "mongodb", "redis", "zinc", "nats", "minio", "rabbitmq", "elasticsearch", "mariadb", "mysql", "clickhouse"} {
-		for _, op := range []string{"scale", "password"} {
-			matches = append(matches, httpMatch("POST", "/middleware/v1/"+db+"/"+op, "Exact", ""))
-		}
-	}
-	control := routeObjects(listener, "tapr-control-hub", matches, nil)
-	control[1].Object["spec"] = map[string]any{"identities": []any{"*.serviceaccount.identity.linkerd.cluster.local"}}
 	out := routeObjects(listener, "tapr-request-info", []any{httpMatch("POST", "/middleware/v1/request/info", "Exact", "")}, []any{serviceAccount(Namespace, "os-internal")})
-	out = append(out, control...)
+	if !retired {
+		matches := []any{httpMatch("GET", "/middleware/v1", "PathPrefix", "")}
+		for _, db := range []string{"postgres", "mongodb", "redis", "zinc", "nats", "minio", "rabbitmq", "elasticsearch", "mariadb", "mysql", "clickhouse"} {
+			for _, op := range []string{"scale", "password"} {
+				matches = append(matches, httpMatch("POST", "/middleware/v1/"+db+"/"+op, "Exact", ""))
+			}
+		}
+		control := routeObjects(listener, "tapr-control-hub", matches, nil)
+		control[1].Object["spec"] = map[string]any{"identities": []any{"*.serviceaccount.identity.linkerd.cluster.local"}}
+		out = append(out, control...)
+	}
 	out = append(out, server(listener, 9080, map[string]any{"app": "tapr-middleware", "traffic.olares.io/tapr-http-mesh": "required"}))
 	for i := range out {
 		out[i].SetNamespace("os-platform")

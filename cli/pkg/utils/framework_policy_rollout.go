@@ -195,14 +195,19 @@ func PreparePlatformController(ctx context.Context, config *rest.Config, cfg *ac
 	if err := ensurePolicyRole(ctx, kube, ns); err != nil {
 		return false, err
 	}
+	retired, err := tenantProxyRetired(ctx, kube)
+	if err != nil {
+		return false, err
+	}
+	objects := fm.TAPRObjects(retired)
 	// Stage the policies while the workload is still on its previous phase.
 	if err := saveInventory(ctx, kube, ns, fm.PlatformRecord, cm, map[string]string{"phase": phase}); err != nil {
 		return false, err
 	}
 	if !enable {
-		return true, waitForReleaseHandoff(ctx, dc, current, ns, fm.PlatformRecord, fm.TAPRObjects())
+		return true, waitForReleaseHandoff(ctx, dc, current, ns, fm.PlatformRecord, objects)
 	}
-	if err := waitControllerObjects(ctx, dc, ns, fm.PlatformRecord, fm.TAPRObjects()); err != nil {
+	if err := waitControllerObjects(ctx, dc, ns, fm.PlatformRecord, objects); err != nil {
 		return false, err
 	}
 	if phase != "enabled" {

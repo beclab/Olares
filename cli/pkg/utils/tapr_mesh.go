@@ -26,18 +26,38 @@ func WaitForTAPRMesh(ctx context.Context, config *rest.Config) error {
 	if err != nil {
 		return err
 	}
+	retired, err := tenantProxyRetired(ctx, client)
+	if err != nil {
+		return err
+	}
 	if err := wait.PollUntilContextCancel(ctx, time.Second, true, func(ctx context.Context) (bool, error) {
-		return taprMeshRolloutReady(ctx, client)
+		return taprMeshRolloutReady(ctx, client, retired)
 	}); err != nil {
 		return fmt.Errorf("wait for TAPR mesh rollout: %w", err)
 	}
-	return waitForLauncherRoutes(ctx, policy, []launcherRoute{
-		{namespace: "os-platform", name: "tapr-request-info", server: "tapr-http", authorization: "tapr-request-info"},
-		{namespace: "os-platform", name: "tapr-control-hub", server: "tapr-http", authorization: "tapr-control-hub"},
-	})
+	return waitForLauncherRoutes(ctx, policy, taprRequiredRoutes(retired))
 }
 
-func taprMeshRolloutReady(ctx context.Context, client kubernetes.Interface) (bool, error) {
+func taprRequiredRoutes(retired bool) []launcherRoute {
+	routes := []launcherRoute{{namespace: "os-platform", name: "tapr-request-info", server: "tapr-http", authorization: "tapr-request-info"}}
+	if !retired {
+		routes = append(routes, launcherRoute{namespace: "os-platform", name: "tapr-control-hub", server: "tapr-http", authorization: "tapr-control-hub"})
+	}
+	return routes
+}
+
+func tenantProxyRetired(ctx context.Context, kube kubernetes.Interface) (bool, error) {
+	controller, err := kube.AppsV1().Deployments("kube-system").Get(ctx, catalog.Owner, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return controller.Spec.Template.Annotations[catalog.TenantProxyAnnotation] == "retired", nil
+}
+
+func taprMeshRolloutReady(ctx context.Context, client kubernetes.Interface, retired bool) (bool, error) {
 	deploy, err := client.AppsV1().Deployments("os-platform").Get(ctx, "tapr-middleware", metav1.GetOptions{})
 	if err != nil {
 		return false, err
@@ -64,6 +84,9 @@ func taprMeshRolloutReady(ctx context.Context, client kubernetes.Interface) (boo
 		}
 	}
 	want := catalog.TAPRIngress()
+	if retired {
+		catalog.WithdrawTenantProxy(want)
+	}
 	policy, err := client.NetworkingV1().NetworkPolicies(want.Namespace).Get(ctx, catalog.Prefix+want.Name, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
 		return false, nil
