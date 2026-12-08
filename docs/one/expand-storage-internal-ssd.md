@@ -17,7 +17,6 @@ To use the second SSD for Windows instead, follow the [dual-boot guide](./dual-b
 
 ## Before you begin
 :::warning One-time irreversible operation
-- All data on the secondary SSD will be erased. Back up any files on it before continuing.
 - This is a one-time operation. The SSD becomes an integral part of the system volume and cannot be easily separated later.
 - If you physically uninstall this SSD after extension, the Olares file system will be incomplete, causing the OS to crash or fail to boot. You will need to manually reinstall Olares OS.
   :::
@@ -43,124 +42,111 @@ You can use the PCIe 4.0 slot to expand your current system storage.
 
 1. [Connect to your Olares One via SSH](access-terminal-ssh.md).
 
-2. List the disks, logical volumes, and mount points:
+2. List block devices on the host:
 
-   ```bash
-   lsblk -o NAME,SIZE,TYPE,MOUNTPOINTS | grep -v loop
-   ```
+    ```bash
+    lsblk | grep -v loop
+    ```
 
-3. Identify the new SSD by its size and lack of mount points.
+3. Check the size and mount points to identify the new disk.
 
-   The examples below use a system disk with separate `root`, `swap`, and `data` logical volumes in `olares-vg`, plus a blank second SSD. Device names and capacities are illustrative and may differ on your device.
-
+   Example output:
+   
    ```text
-   NAME                  SIZE TYPE MOUNTPOINTS
-   nvme0n1               1.9T disk
-   nvme1n1               1.9T disk
-   ├─nvme1n1p1           512M part /boot/efi
-   └─nvme1n1p2           1.9T part
-     ├─olares--vg-root   100G lvm  /
-     ├─olares--vg-swap     1G lvm  [SWAP]
-     └─olares--vg-data   1.8T lvm  /olares
-                                 /var
+   NAME        MAJ:MIN RM   SIZE RO TYPE MOUNTPOINTS
+   sda           8:0    0 931.5G  0 disk
+   ├─sda1        8:1    0   512M  0 part /boot
+   └─sda2        8:2    0   931G  0 part /
+   nvme0n1     259:3    0 931.5G  0 disk
    ```
-
-   Here, `nvme1n1` is the system disk. Its `root` volume is mounted at `/`, and its `data` volume supplies `/olares` and `/var`. `nvme0n1` is the new SSD with no partitions or mount points.
+In this example, `sda` is the system drive which is mounted at `/` and `/boot`, while `nvme0n1` is the new, unmounted SSD.
 
 ## Step 2: Extend system storage
 
-1. Check that Olares recognizes the new SSD as unmounted:
+1. Verify that Olares recognizes the unmounted disk:
 
-   ```bash
-   olares-cli disk list-unmounted
-   ```
+    ```bash
+    olares-cli disk list-unmounted
+    ```
 
 2. Run the extension command:
 
-   ```bash
-   sudo olares-cli disk extend
-   ```
+    ```bash
+    sudo olares-cli disk extend
+    ```
 
-3. Check the selected device path and logical volume before typing `YES`. Confirm that the device path matches the new SSD identified in Step 1.
+3. The device name below is an example. Before confirming, check that the path in the prompt matches the new disk you identified.
+    ```bash
+    WARNING: This will DESTROY all data on /dev/<device>
+    Type 'YES' to continue, CTRL+C to abort:
+    ```
 
-   In `olares-vg`, the command selects `data` when that logical volume exists. If `data` is absent, it falls back to `root`. For the layout shown here, the selected logical volume should be `data`.
+   Example output:
+    ```bash
+    Selected volume group to extend: olares-vg
+    Selected logical volume to extend: data
+    Selected unmounted device to use: /dev/nvme0n1
+    Extending logical volume data in volume group olares-vg using device /dev/nvme0n1
+    WARNING: This will DESTROY all data on /dev/nvme0n1
+    Type 'YES' to continue, CTRL+C to abort: YES
+    Selected device /dev/nvme0n1 has existing partitions. Cleaning up...
+    Deleting existing partitions on device /dev/nvme0n1...
+    Creating partition on device /dev/nvme0n1...
+    Creating physical volume on device /dev/nvme0n1...
+    Extending volume group olares-vg with logic volume data on device /dev/nvme0n1...
+    Disk extension completed successfully.
 
-   An SSD with no partitions produces a `NOTICE` prompt. If the SSD has existing partitions, the prompt warns that all data will be destroyed before those partitions are removed.
-
-   Example output for the blank SSD shown above, with timestamps omitted:
-
-   ```text
-   Selected volume group to extend: olares-vg
-   Selected logical volume to extend: data
-   Selected unmounted device to use: /dev/nvme0n1
-   Extending logical volume data in volume group olares-vg using device /dev/nvme0n1
-   NOTICE: Extending LVM will begin on device /dev/nvme0n1
-   Type 'YES' to continue, CTRL+C to abort: YES
-   Creating partition on device /dev/nvme0n1...
-   Creating physical volume on device /dev/nvme0n1...
-   Extending volume group olares-vg with logic volume data on  device /dev/nvme0n1...
-   Disk extension completed successfully.
-
-   id  LV    VG         LSize    Mountpoints
-   1   data  olares-vg  <3.63t   /var,/olares
-   2   root  olares-vg  100.00g  /
-   3   swap  olares-vg  1.00g
-   ```
-
+    id  LV    VG         LSize    Mountpoints
+    1   data  olares-vg  <3.63t   /var,/olares
+    2   root  olares-vg  100.00g  /
+    3   swap  olares-vg  1.00g
+    ...
+    ```
 ## Step 3: Verify the extension
 
-Check the increased storage capacity in Dashboard or from the command line.
+You can verify the storage increase from Control Hub (UI), or via the command line.
 
 <tabs>
 <template #Via-Dashboard-(UI)>
 
 1. Open Dashboard.
-2. Check the Disk section to confirm that storage capacity has increased.
+2. Check the Disk section to confirm the total system storage capacity has increased.
 
    ![Check disk volume in Dashboard](/images/manual/tutorials/expand-dashboard-disk.png#bordered)
 </template>
 
 <template #Via-command-line>
 
-1. Check the filesystem that supplies `/olares`:
+1. Check the total size of the `/olares` directory:
 
-   ```bash
-   df -h --output=source,size,target /olares
-   ```
+    ```bash
+    df -h /olares
+    ```
 
-   Illustrative output for the expanded `data` volume in this example:
-
-   ```text
-   Filesystem                 Size Mounted on
-   /dev/mapper/olares--vg-data  3.6T /olares
-   ```
-
-   `Size` should have increased from the original filesystem capacity. The exact value depends on the SSD capacities and filesystem overhead.
-
-2. Check how the logical volume spans the disks:
-
-   ```bash
-   lsblk -o NAME,SIZE,TYPE,MOUNTPOINTS | grep -v loop
-   ```
-
+    Example output:
+    ```text
+    Filesystem                  Size   Used  Avail Use% Mounted on
+    /dev/mapper/olares--vg-root 1.8T   285G   1.4T  17% /olares
+    ```
+   The **Size** column should now reflect the combined capacity.
+2. Confirm the disk structure:
+    ```bash
+    lsblk | grep -v loop
+    ```
    Example output:
 
-   ```text
-   NAME                  SIZE TYPE MOUNTPOINTS
-   nvme0n1               1.9T disk
-   └─nvme0n1p1           1.9T part
-     └─olares--vg-data   3.6T lvm  /olares
-                                 /var
-   nvme1n1               1.9T disk
-   ├─nvme1n1p1           512M part /boot/efi
-   └─nvme1n1p2           1.9T part
-     ├─olares--vg-root   100G lvm  /
-     ├─olares--vg-swap     1G lvm  [SWAP]
-     └─olares--vg-data   3.6T lvm  /olares
-                                 /var
-   ```
-
-   `olares--vg-data` appears under both SSDs because one logical volume now spans both disks. Both entries show the same volume and capacity. The `root` and `swap` volumes remain on the original system disk.
+    ```bash
+    NAME                MAJ:MIN RM  SIZE RO TYPE MOUNTPOINTS
+    nvme0n1             259:0    0  1.9T  0 disk
+    └─nvme0n1p1         259:2    0  1.9T  0 part
+      └─olares--vg-data 252:2    0  3.6T  0 lvm  /olares /var
+    nvme1n1             259:3    0  1.9T  0 disk
+    ├─nvme1n1p1         259:4    0  512M  0 part /boot/efi
+    └─nvme1n1p2         259:5    0  1.9T  0 part
+      ├─olares--vg-root 252:1    0  100G  0 lvm  /
+      └─olares--vg-swap 252:0    0    1G  0 lvm  [SWAP]
+    ```
+You should see your new disk (e.g., `nvme0n1`) listed under the `olares--vg-data` group, sharing the same mount point as your primary data partition.
 
 </template>
 </tabs>
