@@ -12,38 +12,32 @@ head:
 
 # 首次启动
 
-本指南将引导你完成 Olares One 的首次设置。
-
-## 设置概览
-- 将 Olares One 接通电源和网络，然后用手机上的 LarePass 安装并激活 Olares OS。设置过程无需给 Olares One 连接显示器、键盘或鼠标。
-- 激活后，在电脑或平板的浏览器中打开 Olares 桌面地址，启动应用、管理文件和调整设置。应用运行在 Olares One 上。
-- 保留手机上的 LarePass，用于确认登录请求和管理 Olares ID。
+用手机上的 LarePass 完成 Olares One 的初始设置，然后在电脑或平板的浏览器中登录 Olares 桌面。
 
 ## 前提条件
 
-开始前，请准备好：
-
-- 已接通电源的 Olares One。
-- 一部 iOS 或 Android 手机，用于通过 LarePass 完成设置。
-- 一台带浏览器的电脑或平板，用于访问 Olares 桌面。
-- 一个可以访问互联网的局域网，并将手机连接到该网络。
-
-设置时，建议用网线将 Olares One 连接到路由器。如果使用 Wi-Fi，可以通过 LarePass 的蓝牙配网功能连接。
+- 一部 iOS 或 Android 手机，用于安装 LarePass。
+- 一台带浏览器的电脑或平板。
+- 一个可以访问互联网的局域网，用于安装和激活系统。
+- 如果选择有线连接，还需准备一根网线。
 
 ## 步骤 1：开机并安装 LarePass
-1. 打开 Olares One 电源。状态 LED 变为白色常亮，表示设备已开机。
-2. 在 Apple App Store 或 Google Play Store 中搜索 "LarePass"。在你的移动设备上安装并打开应用。
-3. 按照屏幕上的指示创建你的 Olares ID。这个唯一标识符在整个 Olares 生态系统中充当你的用户名。
+
+1. 为 Olares One 接通电源并开机。状态灯变为白色常亮。
+2. 将手机连接到准备供 Olares One 使用的网络。
+3. 在 Apple App Store 或 Google Play Store 中搜索 "LarePass"，在手机上安装并打开应用。
+4. 按照屏幕提示创建 Olares ID。
+
    ![创建 Olares ID](/images/one/create-olares-id.png#bordered){width=90%}
 
 ## 步骤 2：连接 Olares One
 
-当你的 ID 准备好后，你需要发现并关联你的 Olares One。
+将 Olares One 接入手机所在的局域网。可以选择有线连接（推荐）或 Wi-Fi，具体步骤如下。
 
 <tabs>
 <template #通过有线局域网设置>
 
-1. 确保你的 Olares One 通过以太网连接到路由器。
+1. 用网线将 Olares One 连接到路由器。
 2. 在 LarePass 应用中，点击 **发现附近的 Olares**。
    ![发现附近的 Olares](/images/one/discover-nearby-olares.png#bordered){width=90%}
 
@@ -51,7 +45,7 @@ head:
 </template>
 
 <template #通过 Wi-Fi 设置（蓝牙）>
-如果无法使用有线连接，可以使用蓝牙配置 Wi-Fi 凭据。
+LarePass 通过蓝牙为 Olares One 配置 Wi-Fi 连接。
 
 1. 在 LarePass 应用中，点击 **发现附近的 Olares**。
 2. 点击底部的 **蓝牙网络设置**。
@@ -79,7 +73,7 @@ head:
 7. 点击 **知道了** 关闭提示。
 
 ## 步骤 4：登录 Olares Desktop
-1. 在计算机上打开 Web 浏览器，访问你的桌面 URL。
+1. 在电脑或平板上打开浏览器，访问步骤 3 中保存的桌面地址。
 2. 在登录页面，输入你的登录密码。
 3. 系统会提示你完成双重验证。打开 LarePass 批准登录请求，或手动输入应用中显示的 6 位验证码。
    ::: info
@@ -87,7 +81,7 @@ head:
    :::
 
 ## 后续步骤
-恭喜！你的 Olares One 已设置完成并激活。强烈建议完成以下步骤以保护你的账户并优化体验。
+设置完成后，请备份助记词并重置 SSH 密码。如需远程访问，还可以启用 LarePass 专用网络。
 
 ### 备份助记词
 :::warning 安全警告

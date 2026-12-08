@@ -121,11 +121,9 @@ See [Connect an eGPU to Olares One](egpu.md) for known compatibility, current li
 
 ### Can I connect a monitor and use Olares OS directly?
 
-You currently access [Olares Desktop](../manual/olares/desktop.md) through a browser on another device. With the standard Olares OS setup, a monitor connected via HDMI displays the host's text-based system console.
+[Olares Desktop](../manual/olares/desktop.md) currently opens in a browser on another device. A monitor connected via HDMI provides a text-based terminal for system maintenance. You can also play games on a connected monitor after [installing and setting up Steam Headless](../use-cases/steam-direct-play.md).
 
-Direct graphical access to Olares OS from a connected monitor is on our roadmap.
-
-To play games on a connected monitor, install Steam Headless from Olares Market and complete its initial setup. See [Play Steam games locally on Olares](../use-cases/steam-direct-play.md) for the steps.
+We plan to support using Olares Desktop directly on a connected monitor.
 
 ### Is Olares One designed for "always-on" operation?
 

@@ -126,11 +126,9 @@ Olares OS 免费开源，也可以[安装在自己组装或已有的兼容硬件
 
 ### 我可以连接显示器直接使用 Olares OS 吗？
 
-目前，[Olares 桌面](../manual/olares/desktop.md)通过另一台设备的浏览器访问。在标准 Olares OS 配置下，通过 HDMI 连接的显示器会显示主机的文本控制台。
+目前需要在另一台设备的浏览器中打开 [Olares 桌面](../manual/olares/desktop.md)。通过 HDMI 连接显示器后，可以使用文本终端维护系统。你也可以在[安装并设置好 Steam Headless](../use-cases/steam-direct-play.md) 后，通过连接的显示器玩游戏。
 
-通过连接的显示器直接使用 Olares OS 图形界面，已纳入我们的产品规划。
-
-如需在连接的显示器上玩游戏，请从 Olares Market 安装 Steam Headless 并完成初始设置。操作步骤请参阅[在 Olares 上本地玩 Steam 游戏](../use-cases/steam-direct-play.md)。
+我们计划支持直接在连接的显示器上使用 Olares 桌面。
 
 ### Olares One 是否设计为"始终在线"运行？
 
