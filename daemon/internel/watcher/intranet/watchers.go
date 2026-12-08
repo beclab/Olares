@@ -15,6 +15,10 @@ import (
 	"github.com/beclab/Olares/daemon/pkg/nets"
 	"github.com/beclab/Olares/daemon/pkg/utils"
 	"github.com/miekg/dns"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/client-go/kubernetes"
 	"k8s.io/klog/v2"
 )
 
@@ -91,7 +95,7 @@ func (w *applicationWatcher) Watch(ctx context.Context) {
 			w.lastAppliedSig = ""
 		}
 
-		o, err := w.loadServerConfig(ctx, nodeIp)
+		o, err := w.loadServerConfig(ctx, client, nodeIp)
 		if err != nil {
 			klog.Error("load intranet server config error, ", err)
 			return
@@ -128,7 +132,7 @@ func (w *applicationWatcher) Watch(ctx context.Context) {
 	}
 }
 
-func (w *applicationWatcher) loadServerConfig(ctx context.Context, nodeIp string) (*intranet.ServerOptions, error) {
+func (w *applicationWatcher) loadServerConfig(ctx context.Context, client kubernetes.Interface, nodeIp string) (*intranet.ServerOptions, error) {
 	if w.intranetServer == nil {
 		klog.Warning("intranet server is nil")
 		return nil, nil
@@ -159,6 +163,12 @@ func (w *applicationWatcher) loadServerConfig(ctx context.Context, nodeIp string
 		return nil, err
 	}
 
+	_, err = client.CoreV1().Services("os-platform").Get(ctx, "zot", metav1.GetOptions{})
+	if err != nil && !apierrors.IsNotFound(err) {
+		return nil, fmt.Errorf("get registry service: %w", err)
+	}
+	registryAvailable := err == nil
+
 	adminUser, err := utils.GetAdminUser(ctx)
 	if err != nil {
 		err = fmt.Errorf("failed to get admin user: %v", err)
@@ -181,6 +191,12 @@ func (w *applicationWatcher) loadServerConfig(ctx context.Context, nodeIp string
 		hosts = append(hosts, intranet.DNSConfig{
 			Domain: domain,
 		})
+
+		if registryAvailable {
+			if domain := registryMDNSDomain(user); domain != "" {
+				hosts = append(hosts, intranet.DNSConfig{Domain: domain})
+			}
+		}
 
 		if user.GetAnnotations()["bytetrade.io/is-ephemeral"] == "true" {
 			domain = fmt.Sprintf("wizard-%s.%s.olares", user.GetName(), adminUser.GetName())
@@ -210,6 +226,19 @@ func (w *applicationWatcher) loadServerConfig(ctx context.Context, nodeIp string
 
 	// reload intranet server config
 	return options, nil
+}
+
+// registryMDNSDomain uses the same per-user suffix as the local gateway.
+// The mDNS server appends .local when it registers the alias.
+func registryMDNSDomain(user *unstructured.Unstructured) string {
+	state, _, _ := unstructured.NestedString(user.Object, "status", "state")
+	annotations := user.GetAnnotations()
+	if state != "Created" || user.GetDeletionTimestamp() != nil ||
+		annotations["bytetrade.io/is-ephemeral"] == "true" ||
+		annotations["bytetrade.io/zone"] == "" {
+		return ""
+	}
+	return "registry." + user.GetName() + ".olares"
 }
 
 var adguardDnsPodIp string

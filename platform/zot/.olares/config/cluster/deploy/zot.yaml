@@ -1,0 +1,255 @@
+{{- $path := printf "%s%s" (trimSuffix "/" (.Values.rootPath | default "/olares")) "/userdata/registry" -}}
+{{- $service := "olares-registry" -}}
+{{- $config := dict "storage" (dict "rootDirectory" "/var/lib/zot" "gc" true "dedupe" false) "http" (dict "address" "0.0.0.0" "port" "5000" "compat" (list "docker2s2") "auth" (dict "bearer" (dict "realm" "/token" "service" $service "issuer" $service "cert" "/etc/zot-signing/signing.crt"))) -}}
+{{- $secret := lookup "v1" "Secret" "os-platform" "zot-signing" -}}
+{{- if or (not $secret) (eq (dig "metadata" "annotations" "meta.helm.sh/release-name" "" ($secret | default dict)) "os-platform") }}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: zot-signing
+  namespace: os-platform
+  annotations:
+    helm.sh/resource-policy: keep
+type: Opaque
+data:
+{{- if $secret }}
+  signing.key: {{ required "zot-signing is missing signing.key" (index $secret.data "signing.key") | quote }}
+  signing.crt: {{ required "zot-signing is missing signing.crt" (index $secret.data "signing.crt") | quote }}
+{{- else }}
+{{- $signer := genSelfSignedCert $service nil nil 3650 }}
+  signing.key: {{ $signer.Key | b64enc | quote }}
+  signing.crt: {{ $signer.Cert | b64enc | quote }}
+{{- end }}
+---
+{{- end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: zot-config
+  namespace: os-platform
+data:
+  config.json: |
+    {{ $config | toJson }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: zauth
+  namespace: os-platform
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: zauth-get-olares-user
+rules:
+  - apiGroups: [iam.kubesphere.io]
+    resources: [users]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: zauth-get-olares-user
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: zauth-get-olares-user
+subjects:
+  - kind: ServiceAccount
+    name: zauth
+    namespace: os-platform
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: zot
+  namespace: os-platform
+spec:
+  type: ClusterIP
+  selector:
+    app: zot
+  ports:
+    - name: registry
+      port: 5000
+      targetPort: registry
+    - name: token
+      port: 8080
+      targetPort: token
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: zot-from-l4-gateway
+  namespace: os-platform
+spec:
+  podSelector:
+    matchLabels:
+      app: zot
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: os-network
+          podSelector:
+            matchLabels:
+              app: l4-bfl-proxy
+      ports:
+        - port: 5000
+        - port: 8080
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: zot
+  namespace: os-platform
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: zot
+  template:
+    metadata:
+      labels:
+        app: zot
+        mesh-inject: disabled
+      annotations:
+        linkerd.io/inject: disabled
+        checksum/zot-config: {{ $config | toJson | sha256sum | quote }}
+    spec:
+      serviceAccountName: zauth
+      automountServiceAccountToken: false
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: node-role.kubernetes.io/control-plane
+                    operator: Exists
+      tolerations:
+        - key: node-role.kubernetes.io/control-plane
+          operator: Exists
+          effect: NoSchedule
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        - name: init-registry-storage
+          image: busybox:1.28
+          command:
+            - sh
+            - -ec
+            - |
+              test ! -L /registry/images
+              test ! -L /registry/credentials
+              mkdir -p /registry/images /registry/credentials
+              chmod 0700 /registry/images /registry/credentials
+              chown 65532:65532 /registry/images /registry/credentials
+          volumeMounts:
+            - name: data
+              mountPath: /registry
+          securityContext:
+            runAsNonRoot: false
+            runAsUser: 0
+            runAsGroup: 0
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+              add: [CHOWN, FOWNER]
+      containers:
+        - name: zot
+          image: ghcr.io/project-zot/zot:v2.1.24-nonroot
+          args: ["serve", "/etc/zot/config.json"]
+          ports:
+            - name: registry
+              containerPort: 5000
+          readinessProbe:
+            tcpSocket:
+              port: registry
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/zot
+              subPath: images
+            - name: config
+              mountPath: /etc/zot
+              readOnly: true
+            - name: verification-key
+              mountPath: /etc/zot-signing
+              readOnly: true
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+        - name: zauth
+          image: ghcr.io/above-os/zauth:v0.1.0
+          env:
+            - name: ZAUTH_ISSUER
+              value: {{ $service | quote }}
+            - name: ZAUTH_SERVICE
+              value: {{ $service | quote }}
+            - name: ZAUTH_SESSION_VERIFY_URL
+              value: http://lldap-service.os-platform.svc.cluster.local:17170/auth/token/verify
+          ports:
+            - name: token
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: token
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/zauth
+              subPath: credentials
+            - name: signing-key
+              mountPath: /etc/zauth
+              readOnly: true
+            - name: kube-api
+              mountPath: /var/run/secrets/kubernetes.io/serviceaccount
+              readOnly: true
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+      volumes:
+        - name: data
+          hostPath:
+            path: {{ $path | quote }}
+            type: DirectoryOrCreate
+        - name: config
+          configMap:
+            name: zot-config
+        - name: verification-key
+          secret:
+            secretName: zot-signing
+            items:
+              - key: signing.crt
+                path: signing.crt
+        - name: signing-key
+          secret:
+            secretName: zot-signing
+            defaultMode: 0440
+            items:
+              - key: signing.key
+                path: signing.key
+              - key: signing.crt
+                path: signing.crt
+        - name: kube-api
+          projected:
+            sources:
+              - serviceAccountToken:
+                  path: token
+                  expirationSeconds: 3600
+              - configMap:
+                  name: kube-root-ca.crt
+                  items:
+                    - key: ca.crt
+                      path: ca.crt
