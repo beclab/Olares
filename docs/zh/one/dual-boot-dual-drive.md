@@ -17,7 +17,7 @@ head:
 
 此方案将 Olares OS 和 Windows 安装在不同硬盘上，开机时选择要运行的系统。Windows 原生运行，安装 [Olares One Windows 驱动](./install-nvidia-driver.md)后可使用 RTX 5090 Mobile。运行 Windows 期间，Olares OS 上的应用和服务处于离线状态。
 
-如果希望在使用 Windows 应用的同时保持 Olares 服务运行，请参阅[运行 Windows 虚拟机](../use-cases/windows.md)。
+如果 Windows 应用不需要使用 NVIDIA 显卡，且你希望保持 Olares 服务运行，请参阅[运行 Windows 虚拟机](../use-cases/windows.md)。
 
 ## 学习目标
 

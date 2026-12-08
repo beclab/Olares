@@ -13,7 +13,7 @@ When your computer is on the same local network as Olares One, you can open Olar
 
 ## Before you begin
 
-- Complete [initial setup and activation](./first-boot.md) with an internet connection. Before using Olares One offline, download the apps and models you need and configure local access.
+- Complete [initial setup and activation](./first-boot.md) with an internet connection. Before using Olares One offline, download the apps and models you need.
 - Make sure Olares One and your computer are on the same local network.
 - To use LarePass host mappings, install LarePass Desktop on Windows or macOS and import your Olares ID.
 

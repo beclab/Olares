@@ -297,14 +297,14 @@ In direct play scenarios, testing shows Cyberpunk 2077 achieves approximately 90
 
 Yes. Choose a setup based on how you want to use Windows:
 
-- **Alongside Olares OS**: Install the Windows app from Market and connect to the virtual machine from another computer using Remote Desktop (RDP). Your Olares services keep running. The VM uses Intel integrated graphics on Olares One. NVIDIA GPU passthrough is not supported. See [Run Windows in a virtual machine](../use-cases/windows.md).
+- **Alongside Olares OS**: Install the Windows app from Market and access the virtual machine through your browser or Remote Desktop (RDP). Your Olares services keep running. See [Run Windows in a virtual machine](../use-cases/windows.md).
 - **As a native operating system**: [Install Windows on a second SSD](dual-boot-dual-drive.md) for dual boot, or [replace Olares OS on the primary drive](install-windows-primary-drive.md). Use a connected monitor, keyboard, and mouse, and install the [Olares One Windows drivers](install-nvidia-driver.md) to use the RTX 5090 Mobile. With dual boot, you choose one OS at startup. Olares services are offline while Windows is running.
 
 ### Can the Windows VM use the GPU?
 
-Currently, GPU passthrough is not supported. The NVIDIA RTX 5090 Mobile functions as the primary GPU for Olares OS to power local AI applications. Assigning it to a virtual machine would detach it from the host OS and disable these features.
+On Olares One, the Windows VM can use Intel integrated graphics. The NVIDIA RTX 5090 Mobile remains available to Olares OS for local AI apps. Passing the NVIDIA GPU through to the VM is not currently supported.
 
-Windows VMs utilize the integrated Intel graphics, which handle lightweight tasks effectively. For GPU-intensive workloads like gaming, we recommend setting up a dual-boot configuration.
+To use the RTX 5090 Mobile in Windows for gaming or other GPU-intensive work, [install Windows natively on a second SSD](dual-boot-dual-drive.md).
 
 ### Can I wipe Olares OS and install Linux or Windows natively?
 

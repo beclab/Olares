@@ -13,7 +13,7 @@ For competitive gaming or Windows-exclusive software, configure a secondary NVMe
 
 This setup keeps Olares OS and Windows on separate drives. Choose which operating system to start when you boot Olares One. Windows runs natively and can use the RTX 5090 Mobile after you install the [Olares One Windows drivers](./install-nvidia-driver.md). While Windows is running, your Olares OS apps and services are offline.
 
-For Windows apps that you want to use alongside your running Olares services, see [Run Windows in a virtual machine](../use-cases/windows.md).
+For Windows apps that do not require the NVIDIA GPU and that you want to use alongside your Olares services, see [Run Windows in a virtual machine](../use-cases/windows.md).
 
 ## Learning objectives
 

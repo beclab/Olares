@@ -302,14 +302,14 @@ Olares One 支持通过 Moonlight 作为 Steam 服务器进行串流游戏，或
 
 可以，根据使用需求选择：
 
-- **与 Olares OS 同时运行**：从 Market 安装 Windows 应用，在另一台电脑上通过远程桌面（RDP）连接虚拟机，Olares 服务可以继续运行。在 Olares One 上，虚拟机使用 Intel 集成显卡，目前不支持 NVIDIA GPU 直通。请参阅[运行 Windows 虚拟机](../use-cases/windows.md)。
+- **与 Olares OS 同时运行**：从 Market 安装 Windows 应用，通过浏览器或远程桌面（RDP）访问虚拟机，Olares 服务可以继续运行。请参阅[运行 Windows 虚拟机](../use-cases/windows.md)。
 - **原生运行 Windows**：在[第二块 SSD 上安装 Windows](dual-boot-dual-drive.md)组成双系统，或[替换主硬盘上的 Olares OS](install-windows-primary-drive.md)。连接显示器、键盘和鼠标后使用，安装 [Olares One Windows 驱动](install-nvidia-driver.md)后可使用 RTX 5090 Mobile。双系统需要在开机时选择其中一个系统，运行 Windows 期间 Olares 服务处于离线状态。
 
 ### Windows 虚拟机可以使用 GPU 吗？
 
-目前不支持 GPU 直通。NVIDIA RTX 5090 Mobile 作为 Olares OS 的主 GPU，为本地 AI 应用提供支持。将其分配给虚拟机会使其脱离主机操作系统，并禁用这些功能。
+在 Olares One 上，Windows 虚拟机可以使用 Intel 集成显卡。NVIDIA RTX 5090 Mobile 继续供 Olares OS 上的本地 AI 应用使用，目前不支持将其直通给虚拟机。
 
-Windows 虚拟机使用集成的 Intel 显卡，可有效处理轻量级任务。对于游戏等 GPU 密集型工作负载，我们建议设置双启动配置。
+如果需要在 Windows 中使用 RTX 5090 Mobile 玩游戏或运行其他 GPU 密集型任务，可以[在第二块 SSD 上原生安装 Windows](dual-boot-dual-drive.md)。
 
 ### 我可以抹掉 Olares OS 并原生安装 Linux 或 Windows 吗？
 

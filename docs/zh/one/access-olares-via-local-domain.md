@@ -13,7 +13,7 @@ head:
 
 ## 开始前准备
 
-- 联网完成[初始设置和激活](./first-boot.md)。离线使用前，下载所需应用和模型，并配置好局域网访问。
+- 联网完成[初始设置和激活](./first-boot.md)。离线使用前，下载所需应用和模型。
 - 确保 Olares One 与电脑位于同一局域网。
 - 如需使用 LarePass hosts 映射，请在 Windows 或 macOS 上安装 LarePass 桌面端，并导入 Olares ID。
 
