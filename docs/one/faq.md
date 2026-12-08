@@ -117,9 +117,13 @@ Yes. You can connect a Thunderbolt external graphics device with a GPU already i
 
 See [Connect an eGPU to Olares One](egpu.md) for known compatibility, current limitations, and setup instructions.
 
-### Is there a way to view the Olares OS UI via HDMI?
+<span id="is-there-a-way-to-view-the-olares-os-ui-via-hdmi"></span>
 
-With the standard Olares OS setup, HDMI displays the host's text-based system console. Access [Olares Desktop](../manual/olares/desktop.md) through a browser on another device.
+### Can I connect a monitor and use Olares OS directly?
+
+You currently access [Olares Desktop](../manual/olares/desktop.md) through a browser on another device. With the standard Olares OS setup, a monitor connected via HDMI displays the host's text-based system console.
+
+Direct graphical access to Olares OS from a connected monitor is on our roadmap.
 
 To play games on a connected monitor, install Steam Headless from Olares Market and complete its initial setup. See [Play Steam games locally on Olares](../use-cases/steam-direct-play.md) for the steps.
 
@@ -295,8 +299,8 @@ In direct play scenarios, testing shows Cyberpunk 2077 achieves approximately 90
 
 Yes. Choose a setup based on how you want to use Windows:
 
-- **Alongside Olares OS**: Install the Windows app from Market and connect to the virtual machine from another computer using Remote Desktop (RDP). Your Olares services keep running. The VM uses Intel integrated graphics on Olares One; NVIDIA GPU passthrough is not supported. See [Run Windows in a virtual machine](../use-cases/windows.md).
-- **As a native operating system**: [Install Windows on a second SSD](dual-boot-dual-drive.md) for dual boot, or [replace Olares OS on the primary drive](install-windows-primary-drive.md). Use a connected monitor, keyboard, and mouse, and install the [Olares One Windows drivers](install-nvidia-driver.md) to use the RTX 5090 Mobile. With dual boot, you choose one OS at startup; Olares services are offline while Windows is running.
+- **Alongside Olares OS**: Install the Windows app from Market and connect to the virtual machine from another computer using Remote Desktop (RDP). Your Olares services keep running. The VM uses Intel integrated graphics on Olares One. NVIDIA GPU passthrough is not supported. See [Run Windows in a virtual machine](../use-cases/windows.md).
+- **As a native operating system**: [Install Windows on a second SSD](dual-boot-dual-drive.md) for dual boot, or [replace Olares OS on the primary drive](install-windows-primary-drive.md). Use a connected monitor, keyboard, and mouse, and install the [Olares One Windows drivers](install-nvidia-driver.md) to use the RTX 5090 Mobile. With dual boot, you choose one OS at startup. Olares services are offline while Windows is running.
 
 ### Can the Windows VM use the GPU?
 

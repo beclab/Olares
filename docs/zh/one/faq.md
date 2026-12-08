@@ -122,9 +122,13 @@ Olares OS 免费开源，也可以[安装在自己组装或已有的兼容硬件
 
 请参阅[将 eGPU 连接到 Olares One](egpu.md)，查看已知兼容状态、当前限制和设置方法。
 
-### 有没有办法通过 HDMI 查看 Olares OS 界面？
+<span id="有没有办法通过-hdmi-查看-olares-os-界面"></span>
 
-在标准 Olares OS 配置下，HDMI 显示主机的文本控制台。[Olares 桌面](../manual/olares/desktop.md)通过另一台设备的浏览器访问。
+### 我可以连接显示器直接使用 Olares OS 吗？
+
+目前，[Olares 桌面](../manual/olares/desktop.md)通过另一台设备的浏览器访问。在标准 Olares OS 配置下，通过 HDMI 连接的显示器会显示主机的文本控制台。
+
+通过连接的显示器直接使用 Olares OS 图形界面，已纳入我们的产品规划。
 
 如需在连接的显示器上玩游戏，请从 Olares Market 安装 Steam Headless 并完成初始设置。操作步骤请参阅[在 Olares 上本地玩 Steam 游戏](../use-cases/steam-direct-play.md)。
 

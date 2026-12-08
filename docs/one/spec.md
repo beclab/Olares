@@ -24,7 +24,7 @@ Refer to the following table to identify the buttons, ports, and interfaces on O
 | 1   | Power button/status LED | Turns the device on or off. The LED light indicates the current operational status.  |
 | 2   | Power port              | Connects the power adapter to supply power to the device.                            |
 | 3   | Thunderbolt 5 (USB-C)   | Transfers data at ultra-fast speeds and charges compatible devices.                  |
-| 4   | HDMI 2.1 port           | Connects a monitor for video and audio output. With Olares OS, use it for the system console or configured Steam Headless gaming. See [HDMI usage](./faq.md#is-there-a-way-to-view-the-olares-os-ui-via-hdmi). |
+| 4   | HDMI 2.1 port           | Connects a monitor for video and audio output. With Olares OS, use it for the system console or configured Steam Headless gaming. See [HDMI usage](./faq.md#can-i-connect-a-monitor-and-use-olares-os-directly). |
 | 5   | USB 3.2 port (Type-A)   | Connects peripherals (such as a keyboard or mouse) or transfers data.                |
 | 6   | 2.5G Ethernet port      | Connects to a wired LAN for high-speed internet access (up to 2.5 Gbps).             |
 
