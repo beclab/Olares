@@ -45,12 +45,15 @@ var defaultGlobalRoles = []string{
 type Handler struct {
 	userCreatingCount *atomic.Int32
 	ctrlClient        client.Client
+	auth              *resty.Client
 }
 
 func New(ctrlClient client.Client) *Handler {
 	return &Handler{
 		userCreatingCount: &atomic.Int32{},
 		ctrlClient:        ctrlClient,
+		auth: resty.New().SetBaseURL("http://authelia-backend.os-framework:9091").
+			SetCookieJar(nil).SetTimeout(10 * time.Second).SetRedirectPolicy(resty.NoRedirectPolicy()),
 	}
 }
 
@@ -182,15 +185,13 @@ func (h *Handler) handleResetUserPassword(req *restful.Request, resp *restful.Re
 		return
 	}
 
-	url := fmt.Sprintf("http://authelia-backend.os-framework:9091/api/reset/%s/password", userName)
-	client := resty.New().SetTimeout(10 * time.Second)
-	res, err := client.R().
+	res, err := h.auth.R().
 		SetContext(req.Request.Context()).
 		SetHeader("Content-Type", "application/json").
 		SetHeader(constants.UserAuthorizationTokenKey, token).
 		SetHeader(constants.HeaderBflUserKey, userName).
 		SetBody(&passwordReset).
-		Post(url)
+		Post(fmt.Sprintf("/api/reset/%s/password", userName))
 	if err != nil {
 		response.HandleError(resp, errors.Errorf("reset password: request authelia failed %v", err))
 		return
@@ -201,7 +202,9 @@ func (h *Handler) handleResetUserPassword(req *restful.Request, resp *restful.Re
 	}
 
 	if user.Annotations[constants.UserTerminusWizardStatus] != string(constants.Completed) {
-		// only initializing in progress
+		if user.Annotations == nil {
+			user.Annotations = make(map[string]string)
+		}
 		user.Annotations[constants.UserTerminusWizardStatus] = string(constants.Completed)
 
 		err = h.ctrlClient.Update(req.Request.Context(), &user)
