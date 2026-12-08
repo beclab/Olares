@@ -15,8 +15,9 @@ head:
 
 如果你在 Olares One 中安装了第二块内置 NVMe SSD，可以使用 `olares-cli` 将其合并到主系统存储中。
 
-与作为独立文件夹挂载的外接硬盘不同，此方法使用逻辑卷管理 (LVM) 来无缝扩展你的根文件系统。
+外接硬盘通常挂载为独立文件夹，本指南则使用逻辑卷管理（LVM）将第二块 SSD 加入 Olares OS 的存储空间。
 
+如果你想在第二块 SSD 上安装 Windows，请参阅[双系统安装指南](./dual-boot-dual-drive.md)。
 
 ## 开始之前
 :::warning 一次性不可逆操作

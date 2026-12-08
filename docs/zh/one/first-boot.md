@@ -12,35 +12,37 @@ head:
 
 # 首次启动
 
-本指南将引导你完成 Olares One 的首次设置。
+用手机上的 LarePass 完成 Olares One 的初始设置，然后在电脑或平板的浏览器中登录 Olares 桌面。
 
 ## 设置概览
-- 你无需将显示器、键盘或鼠标连接到 Olares One。整个配置通过手机完成。
-- LarePass 应用是你进行初始设置、认证和远程访问管理的主要工具。
+
+- 初始设置通过手机完成，无需为 Olares One 连接显示器、键盘或鼠标。
+- LarePass 用于初始设置、身份验证和远程访问管理。
 
 ## 前提条件
-**硬件**
-- Olares One 已连接电源。
-- （推荐）一根以太网线将 Olares One 连接到路由器。
 
-**网络**
-- 可靠的互联网连接。
-- 你的手机（iOS 或 Android）连接到同一网络。
+- 一部 iOS 或 Android 手机，用于安装 LarePass。
+- 一台带浏览器的电脑或平板。
+- 一个可以访问互联网的局域网，用于安装和激活系统。
+- 如果选择有线连接，还需准备一根网线。
 
 ## 步骤 1：开机并安装 LarePass
-1. 打开 Olares One 电源。状态 LED 变为白色常亮，表示设备已开机。
-2. 在 Apple App Store 或 Google Play Store 中搜索 "LarePass"。在你的移动设备上安装并打开应用。
-3. 按照屏幕上的指示创建你的 Olares ID。这个唯一标识符在整个 Olares 生态系统中充当你的用户名。
+
+1. 为 Olares One 接通电源并开机。状态灯变为白色常亮。
+2. 将手机连接到准备供 Olares One 使用的网络。
+3. 在 Apple App Store 或 Google Play Store 中搜索 "LarePass"，在手机上安装并打开应用。
+4. 按照屏幕提示创建 Olares ID。
+
    ![创建 Olares ID](/images/one/create-olares-id.png#bordered){width=90%}
 
 ## 步骤 2：连接 Olares One
 
-当你的 ID 准备好后，你需要发现并关联你的 Olares One。
+将 Olares One 接入手机所在的局域网。可以选择有线连接（推荐）或 Wi-Fi，具体步骤如下。
 
 <tabs>
 <template #通过有线局域网设置>
 
-1. 确保你的 Olares One 通过以太网连接到路由器。
+1. 用网线将 Olares One 连接到路由器。
 2. 在 LarePass 应用中，点击 **发现附近的 Olares**。
    ![发现附近的 Olares](/images/one/discover-nearby-olares.png#bordered){width=90%}
 
@@ -48,7 +50,7 @@ head:
 </template>
 
 <template #通过 Wi-Fi 设置（蓝牙）>
-如果无法使用有线连接，可以使用蓝牙配置 Wi-Fi 凭据。
+LarePass 通过蓝牙为 Olares One 配置 Wi-Fi 连接。
 
 1. 在 LarePass 应用中，点击 **发现附近的 Olares**。
 2. 点击底部的 **蓝牙网络设置**。
@@ -76,7 +78,7 @@ head:
 7. 点击 **知道了** 关闭提示。
 
 ## 步骤 4：登录 Olares Desktop
-1. 在计算机上打开 Web 浏览器，访问你的桌面 URL。
+1. 在电脑或平板上打开浏览器，访问步骤 3 中保存的桌面地址。
 2. 在登录页面，输入你的登录密码。
 3. 系统会提示你完成双重验证。打开 LarePass 批准登录请求，或手动输入应用中显示的 6 位验证码。
    ::: info
@@ -84,7 +86,7 @@ head:
    :::
 
 ## 后续步骤
-恭喜！你的 Olares One 已设置完成并激活。强烈建议完成以下步骤以保护你的账户并优化体验。
+设置完成后，请备份助记词并重置 SSH 密码。如需远程访问，还可以启用 LarePass 专用网络。
 
 ### 备份助记词
 :::warning 安全警告
@@ -119,6 +121,6 @@ Olares OS 预装了系统应用。你还可以浏览 **Market** 下载最适合�
 <!--@include: ../manual/help/olares.md#faq-why-olares-id-->
 
 ## 资源
-- [使用本地网络访问 Olares](access-olares-via-vpn.md)
+- [在局域网内访问 Olares](access-olares-via-local-domain.md)
 - [Olares ID](../developer/concepts/olares-id.md)
 - [备份助记词](../manual/larepass/back-up-mnemonics.md)

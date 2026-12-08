@@ -15,7 +15,7 @@ head:
 
 如果希望将 Olares One 用作专门运行 Windows 的电脑，可以在主硬盘上安装 Windows。
 
-此操作会替换 Olares OS。如果希望在同一台设备上保留 Olares OS 和 Windows，请使用双系统方案。
+此操作会替换 Olares OS。如果希望在同一台设备上保留 Olares OS 和 Windows，请使用[双系统方案](./dual-boot-dual-drive.md)。
 
 :::danger 这会清除 Olares OS
 在主盘上安装 Windows 将永久删除 Olares OS、本地账户、已安装的应用、设置以及该硬盘上存储的数据。继续前，请备份需要保留的内容。

@@ -13,8 +13,8 @@ head:
 
 # 访问 Olares One 终端
 
-连接到 Olares One 终端是执行系统任务（如集群设置、系统配置和维护）所必需的。
+配置集群或维护系统等命令行任务需要使用 Olares One 主机终端。日常管理应用、文件和设置时，在浏览器中打开 [Olares 桌面](../manual/olares/desktop.md)。
 
 根据你的当前任务、网络环境和可用工具选择最适合的方法：
 - [通过网络访问（SSH）](access-terminal-ssh.md)：使用标准的安全外壳（SSH）协议从本地网络或远程网络连接。
-- [直接在设备上访问](access-physical-console.md)：使用连接的显示器和键盘在设备本身上登录。当 SSH 访问不可用时，此方法很有用。
+- [本地终端访问](access-physical-console.md)：连接显示器和键盘，登录主机的文本控制台。SSH 不可用时，可以使用此方式。

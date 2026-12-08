@@ -9,11 +9,13 @@ head:
 
 # Olares One documentation
 
-Olares One combines workstation-grade hardware with Olares OS to give you a personal AI cloud you control. Run AI agents and LLMs locally, and operate your cloud simply by describing what you want in plain language.
+Olares One combines workstation-grade hardware with Olares OS to run your personal AI cloud. Your models, agents, and apps run on Olares One, ready to use from your laptop, tablet, or phone, even as you switch devices throughout the day.
 
-This documentation focuses on Olares One-specific workflows, from first boot and natural-language onboarding to device access, system updates, storage and eGPU expansion, recovery, and dual-boot configurations. For general Olares features, applications, and use cases, see [Olares OS](../manual/overview) or [Use cases](../use-cases/).
+Open [Olares Desktop](../manual/olares/desktop.md) in a browser to launch apps, manage files, and change settings. You can connect over your [local network](./access-olares-via-local-domain.md) or use [LarePass VPN](./access-olares-via-vpn.md) when you are away.
 
-New to Olares One? Start with [First boot](./first-boot), then learn how to [manage Olares through natural language](./olares-onboarding).
+To get started, use LarePass on your phone to complete [initial setup](./first-boot), then explore how to [manage Olares through natural language](./olares-onboarding).
+
+The guides below cover setup, everyday use, and hardware configuration. For general Olares features and app guides, see the [Olares OS manual](../manual/overview) and [Use cases](../use-cases/).
 
 ## Your Olares One journey
 
