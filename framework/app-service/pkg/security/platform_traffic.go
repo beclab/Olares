@@ -76,25 +76,6 @@ func gatewayDataPlanePods(gateway string) map[string]string {
 	}
 }
 
-// GatewayBootstrapEgressRules must accompany the first route egress policy.
-// Route policies already isolate the data plane before namespace-wide egress
-// readiness can be established. Keep DNS, mesh discovery and xDS reachable in
-// that same write so configuration updates can finish without that readiness.
-func GatewayBootstrapEgressRules(dns, controller *corev1.Service) []netv1.NetworkPolicyEgressRule {
-	rules := append([]netv1.NetworkPolicyEgressRule{CoreDNSEgressRule(dns)}, LinkerdBootstrapEgressRules()...)
-	flow := platformServiceFlow{service: types.NamespacedName{Namespace: "os-gateway", Name: "envoy-gateway"},
-		to: envoyControllerPods, servicePort: 18000, targetPort: 18000}
-	if verified := flow.egressRules(controller); len(verified) > 0 {
-		return append(rules, verified...)
-	}
-	// The fixed Pod peer is safe even while the Service is absent or invalid.
-	// Service VIP grants require the same validation as platform traffic flows.
-	return append(rules, netv1.NetworkPolicyEgressRule{
-		To:    []netv1.NetworkPolicyPeer{platformPeer(flow.service.Namespace, flow.to)},
-		Ports: []netv1.NetworkPolicyPort{tcpPort(18000)},
-	})
-}
-
 func workload(namespace, key, value string) platformWorkload {
 	return platformWorkload{namespace, map[string]string{key: value}}
 }
@@ -202,12 +183,6 @@ const (
 	prometheusKubeStateSelfFlowName = "prometheus-kube-state-self"
 )
 
-var systemServerMeshedProviderFlows = []platformServiceFlow{
-	systemServerMarketFlow,
-	systemServerMonitoringFlow,
-	{service: types.NamespacedName{Namespace: "os-framework", Name: "search3"}, to: map[string]string{"app": "search3"}, servicePort: 80, targetPort: 8080},
-}
-
 var appServiceChartRepository = platformServiceFlow{
 	name: "app-service-chart-repository",
 	from: platformWorkload{"os-framework", map[string]string{
@@ -250,19 +225,6 @@ func systemServerBFL(tenant string) platformServiceFlow {
 		servicePort: 80,
 		targetPort:  8080,
 	}
-}
-
-// These HTTP providers still use native transport. Their absence must not
-// prevent the tenant system-server from starting or being isolated.
-var systemServerOptionalNativeFlows = []platformServiceFlow{
-	// The existing Headscale wrapper authenticates management requests forwarded by system-server.
-	{service: types.NamespacedName{Namespace: "os-network", Name: "headscale-server-svc"}, to: map[string]string{"app": "headscale"}, servicePort: 8000, targetPort: 8000, targetName: "management"},
-}
-
-// Backup rolls independently of its callers. Keep the verified service path
-// during enrollment and scope the proxy port to meshed Pods.
-var systemServerEnrollingFlows = []platformServiceFlow{
-	{service: BackupBackendService, to: map[string]string{"tier": "backup"}, servicePort: 8082, targetPort: 8082},
 }
 
 const (
@@ -747,111 +709,6 @@ func SystemServerCitusEgressRule() netv1.NetworkPolicyEgressRule {
 		To:    []netv1.NetworkPolicyPeer{platformPeer("os-platform", citusCoordinatorPods())},
 		Ports: []netv1.NetworkPolicyPort{tcpPort(5432)},
 	}
-}
-
-// SystemServerDependencyServices lists the Services read when generating route egress.
-func SystemServerDependencyServices() []types.NamespacedName {
-	keys := make([]types.NamespacedName, 0, 3+len(systemServerNativeFlows)+len(systemServerMeshedProviderFlows)+len(systemServerOptionalNativeFlows)+len(systemServerEnrollingFlows))
-	keys = append(keys, systemServerVaultFlow.service, taprHTTP.service, systemServerFilesFlow.service)
-	for _, flow := range systemServerNativeFlows {
-		keys = append(keys, flow.service)
-	}
-	for _, flow := range systemServerMeshedProviderFlows {
-		keys = append(keys, flow.service)
-	}
-	for _, flow := range systemServerOptionalNativeFlows {
-		keys = append(keys, flow.service)
-	}
-	for _, flow := range systemServerEnrollingFlows {
-		keys = append(keys, flow.service)
-	}
-	return keys
-}
-
-// SystemServerDependencyEgressRules scopes the verified native dependencies and
-// the enrolled endpoints used by the system-server provider proxy.
-func SystemServerDependencyEgressRules(services map[types.NamespacedName]*corev1.Service) []netv1.NetworkPolicyEgressRule {
-	rules := taprHTTP.egressRules(services[taprHTTP.service])
-	for _, flow := range systemServerNativeFlows {
-		rules = append(rules, flow.egressRules(services[flow.service])...)
-	}
-	for _, flow := range systemServerMeshedProviderFlows {
-		if !flow.matchesService(services[flow.service]) {
-			continue
-		}
-		// The VIP can select unenrolled Pods during a rollout. Allow
-		// only Linkerd-discovered endpoints of the enrolled workload.
-		destination := maps.Clone(flow.to)
-		destination[platformMeshControlPlaneLabel] = "os-mesh"
-		destination["traffic.olares.io/platform-mesh"] = "true"
-		ports := []netv1.NetworkPolicyPort{tcpPort(4143)}
-		if flow.service != systemServerMarketFlow.service && flow.service != systemServerMonitoringFlow.service {
-			ports = append([]netv1.NetworkPolicyPort{tcpPort(flow.targetPort)}, ports...)
-		}
-		rules = append(rules, netv1.NetworkPolicyEgressRule{
-			To:    []netv1.NetworkPolicyPeer{platformPeer(flow.service.Namespace, destination)},
-			Ports: ports,
-		})
-	}
-	// The Wizard uses Vault's public RPC listener through the tenant proxy.
-	// Admit meshed Vault endpoints only; the Service also exposes admin RPC.
-	if systemServerVaultFlow.matchesService(services[systemServerVaultFlow.service]) {
-		rules = append(rules, netv1.NetworkPolicyEgressRule{
-			To:    []netv1.NetworkPolicyPeer{platformPeer(platformVault.namespace, maps.Clone(platformVault.selector))},
-			Ports: []netv1.NetworkPolicyPort{tcpPort(systemServerVaultFlow.targetPort), tcpPort(4143)},
-		})
-	}
-	if systemServerFilesFlow.matchesService(services[systemServerFilesFlow.service]) {
-		rules = append(rules, netv1.NetworkPolicyEgressRule{
-			To:    []netv1.NetworkPolicyPeer{platformPeer(platformFiles.namespace, maps.Clone(platformFiles.selector))},
-			Ports: []netv1.NetworkPolicyPort{tcpPort(4143)},
-		})
-	}
-	for _, flow := range systemServerOptionalNativeFlows {
-		rules = append(rules, flow.egressRules(services[flow.service])...)
-	}
-	for _, flow := range systemServerEnrollingFlows {
-		service := services[flow.service]
-		if !flow.matchesService(service) {
-			continue
-		}
-		rules = append(rules, flow.egressRules(service)...)
-		destination := maps.Clone(flow.to)
-		destination[platformMeshControlPlaneLabel] = "os-mesh"
-		rules = append(rules, netv1.NetworkPolicyEgressRule{
-			To:    []netv1.NetworkPolicyPeer{platformPeer(flow.service.Namespace, destination)},
-			Ports: []netv1.NetworkPolicyPort{tcpPort(4143)},
-		})
-	}
-	return rules
-}
-
-// SystemServerProviderEgressRules scopes the verified provider proxy destinations.
-func SystemServerProviderEgressRules(tenant string, infisical, bfl, appService *corev1.Service) []netv1.NetworkPolicyEgressRule {
-	if tenant == "" {
-		return nil
-	}
-	// The tenant and event clients both reach the vault through Linkerd.
-	rules := infisicalVault.egressRules(infisical)
-	rules = append(rules, systemServerBFL(tenant).egressRules(bfl)...)
-	appServiceFlow := platformServiceFlow{
-		service:     types.NamespacedName{Namespace: "os-framework", Name: "app-service"},
-		to:          map[string]string{"tier": "app-service"},
-		servicePort: 6755,
-		targetPort:  6755,
-	}
-	if appServiceFlow.matchesService(appService) {
-		// Do not grant the VIP, which may still serve unenrolled endpoints.
-		target := map[string]string{
-			"tier": "app-service", platformMeshControlPlaneLabel: "os-mesh",
-			"traffic.olares.io/app-service-api-mtls": "required",
-		}
-		rules = append(rules, netv1.NetworkPolicyEgressRule{
-			To:    []netv1.NetworkPolicyPeer{platformPeer(appServiceFlow.service.Namespace, target)},
-			Ports: []netv1.NetworkPolicyPort{tcpPort(4143)},
-		})
-	}
-	return rules
 }
 
 func systemServerCitusEgress(namespace string) netv1.NetworkPolicy {

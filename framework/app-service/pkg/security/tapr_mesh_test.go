@@ -22,8 +22,8 @@ func TestTAPRMeshEgressMatchesOnlyEnrolledService(t *testing.T) {
 		},
 	}
 	key := types.NamespacedName{Namespace: service.Namespace, Name: service.Name}
-	if !slices.Contains(SystemServerDependencyServices(), key) || !slices.Contains(PlatformTrafficServices("os-framework"), key) {
-		t.Fatal("the service must be read by both caller policy writers")
+	if !slices.Contains(PlatformTrafficServices("os-framework"), key) {
+		t.Fatal("TAPR is missing from the platform traffic inventory")
 	}
 	want := []netv1.NetworkPolicyEgressRule{
 		{To: []netv1.NetworkPolicyPeer{platformPeer("os-platform", map[string]string{
@@ -50,9 +50,6 @@ func TestTAPRMeshEgressMatchesOnlyEnrolledService(t *testing.T) {
 		if !found {
 			t.Fatal("app-service egress policy missing")
 		}
-		if rules := SystemServerDependencyEgressRules(services); len(rules) != len(want) ||
-			len(want) > 0 && !reflect.DeepEqual(rules, want) {
-			t.Fatalf("unexpected system-server egress rules: %+v", rules)
-		}
+
 	}
 }

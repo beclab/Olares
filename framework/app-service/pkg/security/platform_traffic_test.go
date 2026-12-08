@@ -14,67 +14,6 @@ import (
 	"k8s.io/apimachinery/pkg/util/intstr"
 )
 
-func TestGatewayBootstrapScopesDiscoveryAndValidatesControllerVIP(t *testing.T) {
-	controller := &corev1.Service{ObjectMeta: metav1.ObjectMeta{Namespace: "os-gateway", Name: "envoy-gateway"},
-		Spec: corev1.ServiceSpec{Type: corev1.ServiceTypeClusterIP, ClusterIP: "10.96.0.24",
-			Selector: maps.Clone(envoyControllerPods),
-			Ports:    []corev1.ServicePort{{Port: 18000, Protocol: corev1.ProtocolTCP, TargetPort: intstr.FromInt(18000)}}}}
-	for _, mode := range []string{"valid", "missing", "foreign-selector", "wrong-port", "deleting"} {
-		t.Run(mode, func(t *testing.T) {
-			svc := controller.DeepCopy()
-			switch mode {
-			case "missing":
-				svc = nil
-			case "foreign-selector":
-				svc.Spec.Selector = map[string]string{"app": "other"}
-			case "wrong-port":
-				svc.Spec.Ports[0].TargetPort = intstr.FromInt(18001)
-			case "deleting":
-				now := metav1.Now()
-				svc.DeletionTimestamp = &now
-			}
-			rules := GatewayBootstrapEgressRules(nil, svc)
-			wantCount := 4
-			if mode == "valid" {
-				wantCount = 5
-			}
-			if len(rules) != wantCount {
-				t.Fatalf("unexpected bootstrap grants: %+v", rules)
-			}
-			dns := rules[0]
-			if len(dns.To) != 1 || dns.To[0].NamespaceSelector.MatchLabels["kubernetes.io/metadata.name"] != "kube-system" ||
-				!reflect.DeepEqual(dns.To[0].PodSelector.MatchLabels, map[string]string{"k8s-app": "kube-dns"}) ||
-				!reflect.DeepEqual(dns.Ports, []netv1.NetworkPolicyPort{tcpPort(53), udpPort(53)}) {
-				t.Fatalf("DNS grant escaped CoreDNS: %+v", dns)
-			}
-			for i, target := range []struct {
-				component string
-				ports     []netv1.NetworkPolicyPort
-			}{
-				{"identity", []netv1.NetworkPolicyPort{tcpPort(8080)}},
-				{"destination", []netv1.NetworkPolicyPort{tcpPort(8086), tcpPort(8090)}},
-			} {
-				mesh := rules[i+1]
-				if len(mesh.To) != 1 || mesh.To[0].NamespaceSelector.MatchLabels["kubernetes.io/metadata.name"] != "os-mesh" ||
-					mesh.To[0].PodSelector == nil || mesh.To[0].PodSelector.MatchLabels["linkerd.io/control-plane-component"] != target.component ||
-					!reflect.DeepEqual(mesh.Ports, target.ports) {
-					t.Fatalf("unexpected mesh control-plane grant: %+v", mesh)
-				}
-			}
-			xds := rules[3]
-			if len(xds.To) != 1 || xds.To[0].NamespaceSelector.MatchLabels["kubernetes.io/metadata.name"] != "os-gateway" ||
-				!reflect.DeepEqual(xds.To[0].PodSelector.MatchLabels, envoyControllerPods) ||
-				!reflect.DeepEqual(xds.Ports, []netv1.NetworkPolicyPort{tcpPort(18000)}) {
-				t.Fatalf("xDS grant escaped its native controller: %+v", xds)
-			}
-			if mode == "valid" && (rules[4].To[0].IPBlock.CIDR != "10.96.0.24/32" ||
-				!reflect.DeepEqual(rules[4].Ports, []netv1.NetworkPolicyPort{tcpPort(18000)})) {
-				t.Fatalf("controller VIP grant widened: %+v", rules[4])
-			}
-		})
-	}
-}
-
 func TestDesktopReadinessTrafficIsScopedToMeshedAppServiceAndEntry(t *testing.T) {
 	svc := &corev1.Service{ObjectMeta: metav1.ObjectMeta{Namespace: "os-gateway", Name: "app-gateway-l4-mtls"},
 		Spec: corev1.ServiceSpec{Type: corev1.ServiceTypeClusterIP, ClusterIP: "10.96.0.24", Selector: gatewayDataPlanePods("app-gateway"),
@@ -380,10 +319,7 @@ func TestSystemServerBFLAllowsOnlySameTenantMeshEndpoints(t *testing.T) {
 			t.Fatalf("no same-tenant BFL policy for %s", namespace)
 		}
 	}
-	service.Spec.Ports[0].TargetPort = intstr.FromInt(8081)
-	if got := SystemServerProviderEgressRules("alice", nil, service, nil); len(got) != 0 {
-		t.Fatalf("changed BFL Service retained its egress grant: %+v", got)
-	}
+
 }
 
 func TestSystemServerCitusEgressScopesCoordinatorTraffic(t *testing.T) {
@@ -501,170 +437,12 @@ func TestAutheliaLLDAPTokenTrafficRequiresMatchingService(t *testing.T) {
 	}
 }
 
-func TestSystemServerHeadscaleManagementEgress(t *testing.T) {
-	key := types.NamespacedName{Namespace: "os-network", Name: "headscale-server-svc"}
-	service := &corev1.Service{
-		ObjectMeta: metav1.ObjectMeta{Namespace: key.Namespace, Name: key.Name},
-		Spec: corev1.ServiceSpec{
-			Type: corev1.ServiceTypeClusterIP, ClusterIP: "10.96.0.23", Selector: map[string]string{"app": "headscale"},
-			Ports: []corev1.ServicePort{
-				{Port: 8000, TargetPort: intstr.FromString("management"), Protocol: corev1.ProtocolTCP},
-				{Port: 8001, TargetPort: intstr.FromString("policy"), Protocol: corev1.ProtocolTCP},
-				{Port: 8080, TargetPort: intstr.FromString("http"), Protocol: corev1.ProtocolTCP},
-			},
-		},
-	}
-	if !slices.Contains(SystemServerDependencyServices(), key) {
-		t.Fatal("Headscale Service is missing from the route dependency inventory")
-	}
-	want := []netv1.NetworkPolicyEgressRule{
-		{To: []netv1.NetworkPolicyPeer{platformPeer("os-network", map[string]string{"app": "headscale"})}, Ports: []netv1.NetworkPolicyPort{tcpPort(8000)}},
-		{To: []netv1.NetworkPolicyPeer{{IPBlock: &netv1.IPBlock{CIDR: "10.96.0.23/32"}}}, Ports: []netv1.NetworkPolicyPort{tcpPort(8000)}},
-	}
-	if got := SystemServerDependencyEgressRules(map[types.NamespacedName]*corev1.Service{key: service}); !reflect.DeepEqual(want, got) {
-		t.Fatalf("unexpected Headscale management egress: %+v", got)
-	}
-	for _, bad := range []func(*corev1.Service){
-		func(s *corev1.Service) { s.Spec.Ports[0].TargetPort = intstr.FromString("policy") },
-		func(s *corev1.Service) { s.Spec.Ports = s.Spec.Ports[1:] },
-		func(s *corev1.Service) { s.Spec.Selector["app"] = "unrelated" },
-	} {
-		mutated := service.DeepCopy()
-		bad(mutated)
-		if got := SystemServerDependencyEgressRules(map[types.NamespacedName]*corev1.Service{key: mutated}); len(got) != 0 {
-			t.Fatalf("unverified Service granted egress: %+v", got)
-		}
-	}
-}
-
-func TestSystemServerVaultEgressUsesOnlyMeshedRPC(t *testing.T) {
-	key := types.NamespacedName{Namespace: "os-framework", Name: "vault-server"}
-	vault := &corev1.Service{
-		ObjectMeta: metav1.ObjectMeta{Namespace: key.Namespace, Name: key.Name},
-		Spec: corev1.ServiceSpec{
-			Type: corev1.ServiceTypeClusterIP, ClusterIP: "10.96.0.24",
-			Selector: map[string]string{"app": "vault-server"},
-			Ports: []corev1.ServicePort{
-				{Name: "server", Port: 3000, TargetPort: intstr.FromInt32(3000), Protocol: corev1.ProtocolTCP},
-				{Name: "admin", Port: 3010, TargetPort: intstr.FromInt32(3010), Protocol: corev1.ProtocolTCP},
-			},
-		},
-	}
-	if !slices.Contains(SystemServerDependencyServices(), key) {
-		t.Fatal("Vault Service is missing from the route dependency inventory")
-	}
-	services := map[types.NamespacedName]*corev1.Service{key: vault}
-	want := []netv1.NetworkPolicyEgressRule{{
-		To: []netv1.NetworkPolicyPeer{platformPeer("os-framework", map[string]string{
-			"app": "vault-server", "linkerd.io/control-plane-ns": "os-mesh",
-		})},
-		Ports: []netv1.NetworkPolicyPort{tcpPort(3000), tcpPort(4143)},
-	}}
-	if got := SystemServerDependencyEgressRules(services); !reflect.DeepEqual(got, want) {
-		t.Fatalf("Vault egress must use meshed RPC endpoints only: %+v", got)
-	}
-	for _, tc := range []struct {
-		name   string
-		mutate func(*corev1.Service)
-	}{
-		{"management-only", func(s *corev1.Service) { s.Spec.Ports = s.Spec.Ports[1:] }},
-		{"redirected to management", func(s *corev1.Service) { s.Spec.Ports[0].TargetPort = intstr.FromInt32(3010) }},
-		{"unexpected selector", func(s *corev1.Service) { s.Spec.Selector["app"] = "other" }},
-		{"foreign namespace", func(s *corev1.Service) { s.Namespace = "user-system-other" }},
-		{"external alias", func(s *corev1.Service) { s.Spec.Type = corev1.ServiceTypeExternalName }},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			mutated := vault.DeepCopy()
-			tc.mutate(mutated)
-			if got := SystemServerDependencyEgressRules(map[types.NamespacedName]*corev1.Service{key: mutated}); len(got) != 0 {
-				t.Fatalf("unverified Vault granted egress: %+v", got)
-			}
-		})
-	}
-}
-
-func TestSystemServerDesktopDependenciesRequireVerifiedServices(t *testing.T) {
+func TestLegacySystemServerReadinessChecksOnlyRequiredDependencies(t *testing.T) {
 	lldapKey := types.NamespacedName{Namespace: "os-platform", Name: "lldap-service"}
-	marketKey := types.NamespacedName{Namespace: "os-framework", Name: "appstore-svc"}
 	searchKey := types.NamespacedName{Namespace: "os-framework", Name: "search3"}
 	monitorKey := types.NamespacedName{Namespace: "os-framework", Name: "monitoring-server"}
 	filesKey := types.NamespacedName{Namespace: "os-framework", Name: "files-service"}
 	backupKey := types.NamespacedName{Namespace: "os-framework", Name: "backup-server"}
-	for _, tc := range []struct {
-		key         types.NamespacedName
-		selector    map[string]string
-		servicePort int32
-		targetPort  int32
-		wantRules   int
-	}{
-		{lldapKey, map[string]string{"app": "lldap"}, 17170, 17170, 2},
-		{marketKey, map[string]string{"app": "appstore"}, 81, 8080, 1},
-		{searchKey, map[string]string{"app": "search3"}, 80, 8080, 1},
-		{monitorKey, map[string]string{"app": "monitoring-server"}, 80, 8000, 1},
-		{filesKey, map[string]string{"app": "files"}, 80, 80, 1},
-		{backupKey, map[string]string{"tier": "backup"}, 8082, 8082, 3},
-	} {
-		t.Run(tc.key.Name, func(t *testing.T) {
-			service := &corev1.Service{
-				ObjectMeta: metav1.ObjectMeta{Namespace: tc.key.Namespace, Name: tc.key.Name},
-				Spec: corev1.ServiceSpec{Type: corev1.ServiceTypeClusterIP, ClusterIP: "10.96.0.10",
-					Selector: tc.selector, Ports: []corev1.ServicePort{{
-						Port: tc.servicePort, TargetPort: intstr.FromInt32(tc.targetPort), Protocol: corev1.ProtocolTCP,
-					}},
-				},
-			}
-			if !slices.Contains(SystemServerDependencyServices(), tc.key) {
-				t.Fatal("route reconciliation cannot discover the dependency Service")
-			}
-			services := map[types.NamespacedName]*corev1.Service{tc.key: service}
-			got := SystemServerDependencyEgressRules(services)
-			if len(got) != tc.wantRules {
-				t.Fatalf("verified Service yielded %d rules, want %d", len(got), tc.wantRules)
-			}
-			if tc.key == searchKey || tc.key == filesKey || tc.key == marketKey || tc.key == monitorKey {
-				peer := platformPeer("os-framework", map[string]string{
-					"app": tc.selector["app"], platformMeshControlPlaneLabel: "os-mesh", "traffic.olares.io/platform-mesh": "true",
-				})
-				ports := []netv1.NetworkPolicyPort{tcpPort(4143)}
-				if tc.key == searchKey {
-					ports = append([]netv1.NetworkPolicyPort{tcpPort(tc.targetPort)}, ports...)
-				}
-				if !reflect.DeepEqual(got, []netv1.NetworkPolicyEgressRule{{
-					To: []netv1.NetworkPolicyPeer{peer}, Ports: ports,
-				}}) {
-					t.Fatalf("%s egress must use enrolled endpoints only: %+v", tc.key.Name, got)
-				}
-				service.Spec.Selector = map[string]string{"app": "unrelated"}
-				if got := SystemServerDependencyEgressRules(services); len(got) != 0 {
-					t.Fatalf("mismatched %s selector retained egress: %+v", tc.key.Name, got)
-				}
-				service.Spec.Selector = tc.selector
-			}
-			if tc.key == backupKey {
-				proxyRule := got[len(got)-1]
-				peer := proxyRule.To[0]
-				if len(proxyRule.To) != 1 || peer.IPBlock != nil ||
-					peer.NamespaceSelector.MatchLabels["kubernetes.io/metadata.name"] != "os-framework" ||
-					peer.PodSelector.MatchLabels[platformMeshControlPlaneLabel] != "os-mesh" ||
-					!reflect.DeepEqual(proxyRule.Ports, []netv1.NetworkPolicyPort{tcpPort(4143)}) {
-					t.Fatalf("proxy access must be confined to enrolled endpoints: %+v", proxyRule)
-				}
-				for key, value := range tc.selector {
-					if peer.PodSelector.MatchLabels[key] != value {
-						t.Fatalf("proxy access is missing target selector %s=%s", key, value)
-					}
-				}
-			}
-			service.Spec.Ports[0].TargetPort = intstr.FromInt32(tc.targetPort + 1)
-			if got := SystemServerDependencyEgressRules(services); len(got) != 0 {
-				t.Fatalf("retargeted Service retained egress: %+v", got)
-			}
-			delete(services, tc.key)
-			if got := SystemServerDependencyEgressRules(services); len(got) != 0 {
-				t.Fatalf("absent Service retained egress: %+v", got)
-			}
-		})
-	}
 	tenant := "user-system-alice"
 	active := []corev1.Pod{{ObjectMeta: metav1.ObjectMeta{Namespace: tenant, Labels: map[string]string{
 		"app": "systemserver", "traffic.olares.io/platform-mesh": "true",
