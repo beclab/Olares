@@ -13,11 +13,18 @@ func TestHamiGPUMemoryLimit(t *testing.T) {
 	tests := []struct {
 		name      string
 		req       compute.Requirement
+		reserved  int64
 		wantBytes int64
 		wantNil   bool
 	}{
 		{
-			name: "limitedGpu set and greater than requiredGpu",
+			name:      "reserved slice overrides limitedGpu",
+			req:       compute.Requirement{RequiredGPU: gi, LimitedGPU: 24 * gi},
+			reserved:  2 * gi,
+			wantBytes: 2 * gi,
+		},
+		{
+			name: "whole card keeps limitedGpu",
 			req: compute.Requirement{
 				RequiredGPU: 1 * gi,
 				LimitedGPU:  24 * gi,
@@ -48,7 +55,7 @@ func TestHamiGPUMemoryLimit(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := hamiGPUMemoryLimit(tt.req)
+			got := hamiGPUMemoryLimit(tt.req, tt.reserved)
 			if tt.wantNil {
 				if got != nil {
 					t.Fatalf("hamiGPUMemoryLimit() = %q, want nil", *got)

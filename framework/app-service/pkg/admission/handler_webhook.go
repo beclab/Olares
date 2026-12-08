@@ -516,7 +516,18 @@ func (h *Handler) gpuLimitMutate(ctx context.Context, req *admissionv1.Admission
 	capability := compute.CapabilityFor(GPUType)
 	var hamiGpuMemory *string
 	if capability.HAMI {
-		hamiGpuMemory = hamiGPUMemoryLimit(computeReq)
+		allocations, err := compute.FindAllocationsForApp(ctx, h.ctrlClient, appName, appcfg.OwnerName)
+		if err != nil {
+			return h.sidecarWebhook.AdmissionError(req.UID, err)
+		}
+		var reserved int64
+		for _, allocation := range allocations {
+			if allocation.Memory > 0 {
+				reserved = allocation.Memory
+				break
+			}
+		}
+		hamiGpuMemory = hamiGPUMemoryLimit(computeReq, reserved)
 	}
 	gpuResourceKey, err := h.resolveIntelDriverResource(ctx, GPUType)
 	if err != nil {
@@ -568,18 +579,15 @@ func (h *Handler) gpuLimitMutate(ctx context.Context, req *admissionv1.Admission
 	return resp
 }
 
-// hamiGPUMemoryLimit derives the HAMi nvidia.com/gpumem value (in MiB) for a
-// compute requirement. It prefers LimitedGPU (the runtime cap the app may use)
-// when set, falling back to RequiredGPU (the scheduling floor). This mirrors
-// the FitLevelLimit convention in pkg/compute/scheduler.go so requiredGpu stays
-// the scheduling floor while limitedGpu becomes the runtime memory cap. In HAMI
-// mode this injected gpumem is what the scheduler/device-plugin places the pod
-// against, so pods with limitedGpu are intentionally scheduled against that cap.
-// It returns nil when neither value is positive (no gpumem injection).
-func hamiGPUMemoryLimit(req compute.Requirement) *string {
-	gpuMemBytes := req.RequiredGPU
-	if req.LimitedGPU > 0 {
+// hamiGPUMemoryLimit returns reserved slice memory in MiB. Whole-card and
+// unallocated apps use the declared limit or fall back to required GPU memory.
+func hamiGPUMemoryLimit(req compute.Requirement, reserved int64) *string {
+	gpuMemBytes := reserved
+	if gpuMemBytes <= 0 {
 		gpuMemBytes = req.LimitedGPU
+	}
+	if gpuMemBytes <= 0 {
+		gpuMemBytes = req.RequiredGPU
 	}
 	if gpuMemBytes <= 0 {
 		return nil
