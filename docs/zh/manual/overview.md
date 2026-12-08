@@ -18,6 +18,8 @@ Olares 是一款可以用自然语言操作的开源个人云操作系统，让�
 
 **Olares OS** 运行在你的设备上，用于托管应用、文件和 AI 服务。**LarePass** 是用于创建和保护 Olares ID、激活 Olares，以及从不同设备安全访问 Olares 的客户端。**Olares Space** 是用于管理 Olares 设备，以及云端备份空间和账单等可选云端服务的网页端服务。
 
+[Olares 桌面](./olares/desktop.md)是个人云的网页工作空间。在电脑或平板的浏览器中打开桌面，就能启动应用、管理文件和调整设置。应用和 AI 模型运行在安装了 Olares OS 的设备上。
+
 ## 开始使用 Olares
 
 在自己的设备上安装 Olares，或使用 Olares One 专用设备。

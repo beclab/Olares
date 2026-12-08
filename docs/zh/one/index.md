@@ -11,6 +11,10 @@ head:
 
 Olares One 将工作站级硬件与 Olares OS 集成在一台设备中，为你提供由自己掌控的个人 AI 云。你可以在本地运行 AI Agent 和大模型，只需用自然语言描述需求，就能操作你的个人云。
 
+应用和模型运行在 Olares One 上，你通过网络从笔记本、平板或手机访问。合上笔记本或切换设备后，个人云仍可继续运行。Olares One 采用无头（headless）设计，日常使用无需连接显示器和键盘。
+
+先用手机上的 LarePass 完成初始设置，再从浏览器打开 [Olares 桌面](../manual/olares/desktop.md)，启动应用、管理文件和调整设置。在家时可以通过[局域网访问](./access-olares-via-local-domain.md)，外出时可以使用 [LarePass 专用网络](./access-olares-via-vpn.md)。
+
 本文档聚焦 Olares One 专属的使用与维护流程，包括首次启动、自然语言操作、设备访问、系统更新、存储与 eGPU 扩展、系统恢复及双系统配置。通用的 Olares 功能、应用和使用场景，请参阅 [Olares OS](../manual/overview) 或[应用示例](../use-cases/)。
 
 第一次使用 Olares One？请先完成[首次启动](./first-boot)，然后了解如何[通过自然语言管理 Olares](./olares-onboarding)。

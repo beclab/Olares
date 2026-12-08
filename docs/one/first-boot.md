@@ -11,12 +11,14 @@ head:
 This guide walks you through setting up your Olares One for the first time.
 
 ## Setup overview
-- You do not need to connect a monitor, keyboard, or mouse to the Olares One. The entire configuration is handled via your mobile phone.
-- The LarePass app is your primary tool for initial setup, authentication, and remote access management.
+- Connect Olares One to power and your network, then use LarePass on your phone to install and activate Olares OS. No monitor, keyboard, or mouse needs to be connected to Olares One for setup.
+- After activation, open your Olares Desktop URL in a browser on your computer or tablet. This is where you launch apps, manage files, and change settings; the apps run on Olares One.
+- Keep LarePass on your phone to approve sign-ins and manage your Olares ID.
 
 ## Prerequisites
 **Hardware**
 - Olares One connected to Power.
+- A computer or tablet with a web browser for accessing Olares Desktop after activation.
 - (Recommended) An Ethernet cable connecting Olares One to your router.
 
 **Network**
@@ -114,6 +116,6 @@ You can continue browsing this documentation to discover more use cases and adva
 <!--@include: ../manual/help/olares.md#faq-why-olares-id-->
 
 ## Resources
-- [Access Olares using local network](access-olares-via-vpn.md)
+- [Access Olares on your local network](access-olares-via-local-domain.md)
 - [Olares ID](../developer/concepts/olares-id.md)
 - [Back up mnemonic phrase](../manual/larepass/back-up-mnemonics.md)

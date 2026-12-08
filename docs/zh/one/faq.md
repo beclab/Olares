@@ -101,7 +101,6 @@ Olares OS 免费开源，也可以[安装在自己组装或已有的兼容硬件
 * **存储**：主板包含两个 M.2 2280 SSD 插槽，一个 PCIe 5.0 x4 和一个 PCIe 4.0 x4。预装的 2TB SSD 占用 PCIe 5.0 插槽。空闲的 PCIe 4.0 插槽可用于通过 LVM 扩展系统存储，或用于双启动配置。操作步骤请参阅[使用内置 SSD 扩展存储](expand-storage-internal-ssd.md)。
 * **内存**：RAM 容量可升级至最大 128GB。
 * **外接显卡**：可以连接兼容的雷电外置显卡设备。详情请参阅[可以给 Olares One 连接 eGPU 吗？](#可以给-olares-one-连接-egpu-吗)
-* **外接显示器**：Thunderbolt 5 端口支持通过扩展坞同时连接最多两台外接显示器，最高支持 8K 分辨率。视频输出由内置 RTX 5090 Mobile 处理。
 
 ### Olares One 可以安装什么 SSD？
 
@@ -125,9 +124,9 @@ Olares OS 免费开源，也可以[安装在自己组装或已有的兼容硬件
 
 ### 有没有办法通过 HDMI 查看 Olares OS 界面？
 
-目前，HDMI 输出显示的是 Ubuntu shell 或用于游戏的 Steam Headless 输出，而不是像传统 PC 那样的完整桌面 UI。
+在标准 Olares OS 配置下，HDMI 显示主机的文本控制台。[Olares 桌面](../manual/olares/desktop.md)通过另一台设备的浏览器访问。
 
-我们计划在未来的更新中引入通过 HDMI 直接运行轻量级浏览器或 ChromeOS 实例的功能。
+如需在连接的显示器上玩游戏，请从 Olares Market 安装 Steam Headless 并完成初始设置。操作步骤请参阅[在 Olares 上本地玩 Steam 游戏](../use-cases/steam-direct-play.md)。
 
 ### Olares One 是否设计为"始终在线"运行？
 
@@ -157,9 +156,13 @@ Olares Space 提供可选的付费计划，包含两类服务：
 
 购买 Olares One 均附赠 2 年 Olares Space Basic 会员。到期后，账号会恢复为 Free 计划，无需续订也可以继续使用 Olares One 和本地 AI。会员权益及激活步骤请参阅[兑换 Olares Space 会员](redeem-membership.md)。
 
+<span id="有没有办法在没有互联网的情况下访问设备"></span>
+
 ### 我可以在没有互联网连接的情况下使用该设备吗？
 
-一次性激活后，设备可以完全离线工作。你可以通过本地网络访问它，无需互联网连接。
+可以。激活后，你可以使用已安装且能在本地运行的应用和已下载的模型，通过局域网访问 Olares 桌面。离线使用前，请先完成激活、下载所需内容，并[配置局域网访问](access-olares-via-local-domain.md)。
+
+下载应用和模型、更新系统、调用云模型 API，以及其他依赖外部服务的功能仍需要互联网连接。
 
 ### 设备能否在断电期间防止数据丢失？
 
@@ -295,11 +298,10 @@ Olares One 支持通过 Moonlight 作为 Steam 服务器进行串流游戏，或
 
 ### 我可以在 Olares One 上运行 Windows 吗？
 
-可以。要运行偶尔的 Windows 应用，可以从 Olares Market 安装 Windows 应用。这会运行一个可通过 RDP 访问的虚拟机，与内置 VPN 配合使用时提供无缝的远程桌面体验。
+可以，根据使用需求选择：
 
-或者，你可以安装第二个内部驱动器用于双启动设置，或将 Olares OS 替换为原生 Windows 安装。
-
-操作步骤请参阅[运行 Windows 虚拟机](../use-cases/windows.md)、[使用第二块硬盘配置双系统](dual-boot-dual-drive.md)或[在 Olares One 上安装 Windows](install-windows-primary-drive.md)。
+- **与 Olares OS 同时运行**：从 Market 安装 Windows 应用，在另一台电脑上通过远程桌面（RDP）连接虚拟机，Olares 服务可以继续运行。在 Olares One 上，虚拟机使用 Intel 集成显卡，目前不支持 NVIDIA GPU 直通。请参阅[运行 Windows 虚拟机](../use-cases/windows.md)。
+- **原生运行 Windows**：在[第二块 SSD 上安装 Windows](dual-boot-dual-drive.md)组成双系统，或[替换主硬盘上的 Olares OS](install-windows-primary-drive.md)。连接显示器、键盘和鼠标后使用，安装 [Olares One Windows 驱动](install-nvidia-driver.md)后可使用 RTX 5090 Mobile。双系统需要在开机时选择其中一个系统，运行 Windows 期间 Olares 服务处于离线状态。
 
 ### Windows 虚拟机可以使用 GPU 吗？
 
@@ -397,12 +399,6 @@ Olares 目前处于第 3 阶段，即集群化多台运行相同操作系统和�
 
 图解说明和应用停止后的处理方法，请参阅[内存保护与应用自动停止](../manual/memory-protection.md)。
 
-### 有没有办法在没有互联网的情况下访问设备？
-
-有。Olares 提供使用 `.local` 域名的完全本地访问选项。
-
-如果设备位于局域网但缺乏公共访问，可以使用 `.local` 域名正常访问所有功能。在没有互联网连接的情况下，依赖外部服务的功能（如 Olares Market）将不可用。
-
 ### 我可以更新或配置 BIOS 吗？
 
 可以。随着新版本的发布，你可以更新 BIOS 和嵌入式控制器（EC）固件。虽然系统默认隐藏高级 BIOS 选项以保持稳定，但你也可以解锁它们，根据自己的需求进行深度硬件配置。
@@ -411,11 +407,7 @@ Olares 目前处于第 3 阶段，即集群化多台运行相同操作系统和�
 
 ### 如何设置双启动系统？
 
-我们建议在可用的插槽中安装第二个 NVMe SSD，将操作系统放在不同的驱动器上。
-
-对于干净的安装，先安装 Windows，然后安装 Olares OS。
-
-由于 Olares OS 基于 Ubuntu 24.04，它遵循标准的 Linux 双启动程序。
+在第二块 NVMe SSD 上安装 Windows，可以让两个系统使用不同硬盘。请按照[在第二块 SSD 上双系统启动 Windows](dual-boot-dual-drive.md)操作，了解如何在安装期间禁用 Olares OS 硬盘，以及安装后如何设置启动菜单。
 
 ### 系统支持在 Olares OS 和 Windows 之间切换吗？
 

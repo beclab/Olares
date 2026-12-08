@@ -15,12 +15,14 @@ head:
 本指南将引导你完成 Olares One 的首次设置。
 
 ## 设置概览
-- 你无需将显示器、键盘或鼠标连接到 Olares One。整个配置通过手机完成。
-- LarePass 应用是你进行初始设置、认证和远程访问管理的主要工具。
+- 将 Olares One 接通电源和网络，然后用手机上的 LarePass 安装并激活 Olares OS。设置过程无需给 Olares One 连接显示器、键盘或鼠标。
+- 激活后，在电脑或平板的浏览器中打开 Olares 桌面地址，启动应用、管理文件和调整设置。应用运行在 Olares One 上。
+- 保留手机上的 LarePass，用于确认登录请求和管理 Olares ID。
 
 ## 前提条件
 **硬件**
 - Olares One 已连接电源。
+- 一台带浏览器的电脑或平板，用于在激活后访问 Olares 桌面。
 - （推荐）一根以太网线将 Olares One 连接到路由器。
 
 **网络**
@@ -119,6 +121,6 @@ Olares OS 预装了系统应用。你还可以浏览 **Market** 下载最适合�
 <!--@include: ../manual/help/olares.md#faq-why-olares-id-->
 
 ## 资源
-- [使用本地网络访问 Olares](access-olares-via-vpn.md)
+- [在局域网内访问 Olares](access-olares-via-local-domain.md)
 - [Olares ID](../developer/concepts/olares-id.md)
 - [备份助记词](../manual/larepass/back-up-mnemonics.md)

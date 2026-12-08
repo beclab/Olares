@@ -24,9 +24,15 @@ Refer to the following table to identify the buttons, ports, and interfaces on O
 | 1   | Power button/status LED | Turns the device on or off. The LED light indicates the current operational status.  |
 | 2   | Power port              | Connects the power adapter to supply power to the device.                            |
 | 3   | Thunderbolt 5 (USB-C)   | Transfers data at ultra-fast speeds and charges compatible devices.                  |
-| 4   | HDMI 2.1 port           | Connects to an external monitor or display for high-fidelity video and audio output. |
+| 4   | HDMI 2.1 port           | Connects a monitor for video and audio output. With Olares OS, use it for the system console or configured Steam Headless gaming. See [HDMI usage](./faq.md#is-there-a-way-to-view-the-olares-os-ui-via-hdmi). |
 | 5   | USB 3.2 port (Type-A)   | Connects peripherals (such as a keyboard or mouse) or transfers data.                |
 | 6   | 2.5G Ethernet port      | Connects to a wired LAN for high-speed internet access (up to 2.5 Gbps).             |
+
+## Display output
+
+The Thunderbolt 5 port supports docking stations with up to two external monitors at up to 8K resolution. The built-in RTX 5090 Mobile handles video output. Available display modes depend on the operating system, application, dock, and monitor.
+
+For Olares OS apps and settings, access [Olares Desktop](../manual/olares/desktop.md) in a browser.
 
 ## Component specifications
 

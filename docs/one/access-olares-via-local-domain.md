@@ -9,10 +9,11 @@ head:
 
 # Access Olares One on your local network
 
-When your computer is on the same local network as Olares One, you can keep traffic on the LAN instead of routing it through the public reverse proxy. This provides faster access and lets you reach your apps when the internet is unavailable.
+When your computer is on the same local network as Olares One, you can open Olares Desktop and your apps in a browser while keeping traffic on the LAN instead of routing it through the public reverse proxy. Apps that run locally remain accessible when the internet is unavailable. Features that use external services, such as cloud model APIs and online searches, still need an internet connection.
 
 ## Before you begin
 
+- Complete [initial setup and activation](./first-boot.md) with an internet connection. Before using Olares One offline, download the apps and models you need and configure local access.
 - Make sure Olares One and your computer are on the same local network.
 - To use LarePass host mappings, install LarePass Desktop on Windows or macOS and import your Olares ID.
 

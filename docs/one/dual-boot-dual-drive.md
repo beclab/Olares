@@ -11,7 +11,9 @@ head:
 
 For competitive gaming or Windows-exclusive software, configure a secondary NVMe SSD to create a dual-boot system.
 
-This dual-drive setup physically isolates the operating systems. This ensures Olares OS remains stable and secure while providing full native performance for your Windows applications.
+This setup keeps Olares OS and Windows on separate drives. Choose which operating system to start when you boot Olares One. Windows runs natively and can use the RTX 5090 Mobile after you install the [Olares One Windows drivers](./install-nvidia-driver.md). While Windows is running, your Olares OS apps and services are offline.
+
+For Windows apps that you want to use alongside your running Olares services, see [Run Windows in a virtual machine](../use-cases/windows.md).
 
 ## Learning objectives
 

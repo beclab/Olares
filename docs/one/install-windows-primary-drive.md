@@ -11,7 +11,7 @@ head:
 
 Install Windows on the primary drive of Olares One when you want to use the device as a dedicated Windows machine.
 
-This process replaces Olares OS. If you want to keep Olares OS and Windows on the same device, use a dual-boot setup instead.
+This process replaces Olares OS. If you want to keep Olares OS and Windows on the same device, use a [dual-boot setup](./dual-boot-dual-drive.md) instead.
 
 :::danger This erases Olares OS
 Installing Windows on the primary drive permanently deletes Olares OS, local accounts, installed apps, settings, and data stored on that drive. Back up anything you need before continuing.
