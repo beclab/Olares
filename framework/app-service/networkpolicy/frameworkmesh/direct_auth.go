@@ -29,7 +29,7 @@ func checkReceiver(parent string, objects []unstructured.Unstructured, read func
 		if current.GetNamespace() != Namespace || current.GetDeletionTimestamp() != nil || !reflect.DeepEqual(current.Object["spec"], desired.Object["spec"]) {
 			return fmt.Errorf("unexpected %s %s for receiver", desired.GetKind(), desired.GetName())
 		}
-		if desired.GetKind() == "HTTPRoute" && !acceptedByServer(current, parent) {
+		if desired.GetKind() == "HTTPRoute" && !ServerRouteAccepted(current, parent, current.GetGeneration() == 1) {
 			return fmt.Errorf("Linkerd has not accepted route %s", desired.GetName())
 		}
 	}
@@ -144,18 +144,25 @@ func tenantAuthContracts(tenant string) []unstructured.Unstructured {
 	return contracts
 }
 
-func acceptedByServer(route *unstructured.Unstructured, name string) bool {
+// ServerRouteAccepted checks the Linkerd controller, receiver namespace and
+// generation of a route. Callers explicitly opt in to older status objects
+// that omit observedGeneration when their readiness contract allows them.
+func ServerRouteAccepted(route *unstructured.Unstructured, name string, allowMissingGeneration bool) bool {
+	if route.GetDeletionTimestamp() != nil {
+		return false
+	}
+
 	parents, _, _ := unstructured.NestedSlice(route.Object, "status", "parents")
 	return slices.ContainsFunc(parents, func(item any) bool {
 		parent, _ := item.(map[string]any)
 		ref, _, _ := unstructured.NestedMap(parent, "parentRef")
-		if parent["controllerName"] != "linkerd.io/policy-controller" || ref["group"] != policyGroup || ref["kind"] != "Server" || ref["name"] != name || (ref["namespace"] != nil && ref["namespace"] != Namespace) {
+		if parent["controllerName"] != "linkerd.io/policy-controller" || ref["group"] != policyGroup || ref["kind"] != "Server" || ref["name"] != name || (ref["namespace"] != nil && ref["namespace"] != route.GetNamespace()) {
 			return false
 		}
 		conditions, _, _ := unstructured.NestedSlice(parent, "conditions")
 		return slices.ContainsFunc(conditions, func(raw any) bool {
 			condition, _ := raw.(map[string]any)
-			return condition["type"] == "Accepted" && condition["status"] == "True" && (condition["observedGeneration"] == route.GetGeneration() || condition["observedGeneration"] == nil && route.GetGeneration() == 1)
+			return condition["type"] == "Accepted" && condition["status"] == "True" && (condition["observedGeneration"] == route.GetGeneration() || condition["observedGeneration"] == nil && allowMissingGeneration)
 		})
 	})
 }

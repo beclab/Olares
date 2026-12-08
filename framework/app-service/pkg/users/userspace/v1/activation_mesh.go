@@ -10,6 +10,7 @@ import (
 	"time"
 
 	catalog "github.com/beclab/Olares/framework/app-service/networkpolicy"
+	"github.com/beclab/Olares/framework/app-service/networkpolicy/frameworkmesh"
 	"github.com/beclab/Olares/framework/app-service/pkg/security"
 	corev1 "k8s.io/api/core/v1"
 	netv1 "k8s.io/api/networking/v1"
@@ -185,7 +186,7 @@ func activationRouteReady(ctx context.Context, kube client.Reader, check activat
 	const policy = "policy.linkerd.io"
 	route, err := get(gateway, "v1", "HTTPRoute", check.name)
 	appList := check.parent == "app-service-api" && strings.HasPrefix(check.name, "bfl-list-")
-	if err != nil || route == nil || !acceptedActivationParent(route, check.parent, appList) {
+	if err != nil || route == nil || !frameworkmesh.ServerRouteAccepted(route, check.parent, appList) {
 		return false, err
 	}
 	if appList && !exactAppListRoute(route, check) {
@@ -236,30 +237,4 @@ func exactAppListRoute(route *unstructured.Unstructured, check activationRoute) 
 			"method": "GET", "path": map[string]any{"type": "Exact", "value": "/app-service/v1/user-apps/" + tenant},
 		}}}},
 	})
-}
-
-func acceptedActivationParent(route *unstructured.Unstructured, server string, allowUnobservedGeneration bool) bool {
-	parents, _, _ := unstructured.NestedSlice(route.Object, "status", "parents")
-	for _, value := range parents {
-		parent, ok := value.(map[string]any)
-		if !ok || parent["controllerName"] != "linkerd.io/policy-controller" {
-			continue
-		}
-		ref, _, _ := unstructured.NestedStringMap(parent, "parentRef")
-		if ref["group"] != "policy.linkerd.io" || ref["kind"] != "Server" || ref["name"] != server ||
-			(ref["namespace"] != "" && ref["namespace"] != route.GetNamespace()) {
-			continue
-		}
-		conditions, _, _ := unstructured.NestedSlice(parent, "conditions")
-		for _, value := range conditions {
-			cond, ok := value.(map[string]any)
-			// The existing launcher accepts older Linkerd status objects that omit
-			// this field. The App Service app-list route still verifies its exact spec.
-			if ok && cond["type"] == "Accepted" && cond["status"] == "True" &&
-				(cond["observedGeneration"] == route.GetGeneration() || allowUnobservedGeneration && cond["observedGeneration"] == nil) {
-				return true
-			}
-		}
-	}
-	return false
 }

@@ -216,30 +216,7 @@ func launcherAuthorizationReady(ctx context.Context, client dynamic.Interface, r
 	return authentication.GetDeletionTimestamp() == nil && (len(identities) != 0 || len(refs) != 0), nil
 }
 
-// RouteAccepted verifies that Linkerd accepted this route for the requested Server.
+// RouteAccepted also supports existing launcher routes whose Linkerd status omits the generation.
 func RouteAccepted(obj *unstructured.Unstructured, server string) bool {
-	if obj.GetDeletionTimestamp() != nil {
-		return false
-	}
-	parents, _, _ := unstructured.NestedSlice(obj.Object, "status", "parents")
-	for _, raw := range parents {
-		parent, ok := raw.(map[string]any)
-		if !ok || parent["controllerName"] != "linkerd.io/policy-controller" {
-			continue
-		}
-		ref, _, _ := unstructured.NestedMap(parent, "parentRef")
-		if ref["group"] != "policy.linkerd.io" || ref["kind"] != "Server" || ref["name"] != server ||
-			(ref["namespace"] != nil && ref["namespace"] != obj.GetNamespace()) {
-			continue
-		}
-		conditions, _, _ := unstructured.NestedSlice(parent, "conditions")
-		for _, raw := range conditions {
-			condition, ok := raw.(map[string]any)
-			if ok && condition["type"] == "Accepted" && condition["status"] == "True" &&
-				(condition["observedGeneration"] == nil || condition["observedGeneration"] == obj.GetGeneration()) {
-				return true
-			}
-		}
-	}
-	return false
+	return frameworkmesh.ServerRouteAccepted(obj, server, true)
 }
