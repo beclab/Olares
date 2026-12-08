@@ -30,6 +30,10 @@ func (h *HelmOps) upgrade() error {
 		return err
 	}
 
+	if err := h.PrepareProviderUpgrade(); err != nil {
+		return err
+	}
+
 	err = h.TaprApply(values, "")
 	if err != nil {
 		return err

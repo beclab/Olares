@@ -80,12 +80,29 @@ func (h *HelmOps) RegisterProviderAccess() error {
 }
 
 func (h *HelmOps) RevokeProviderAccess(namespace, name string) error {
+	return h.waitForProviderWithdrawal(func(ctx context.Context, c client.Client) (bool, error) {
+		return access.RevokeRelease(ctx, c, namespace, name, h.app.OwnerName)
+	})
+}
+
+func (h *HelmOps) PrepareProviderUpgrade() error {
+	// Legacy charts may lack a digest marker. Only a verified match may reuse grants.
+	digest, err := apputils.InstalledChartDigest(h.app.ChartsName)
+	if err != nil {
+		digest = ""
+	}
+	return h.waitForProviderWithdrawal(func(ctx context.Context, c client.Client) (bool, error) {
+		return access.PrepareReleaseUpgrade(ctx, c, h.app.Namespace, h.app.AppName, h.app.OwnerName, h.app.AppID, h.app.Version, digest)
+	})
+}
+
+func (h *HelmOps) waitForProviderWithdrawal(check func(context.Context, client.Client) (bool, error)) error {
 	c, err := client.New(h.kubeConfig, client.Options{})
 	if err != nil {
 		return err
 	}
 	return wait.PollUntilContextTimeout(h.ctx, time.Second, 2*time.Minute, true, func(ctx context.Context) (bool, error) {
-		done, err := access.RevokeRelease(ctx, c, namespace, name, h.app.OwnerName)
+		done, err := check(ctx, c)
 		if apierrors.IsConflict(err) {
 			return false, nil
 		}

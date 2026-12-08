@@ -247,13 +247,39 @@ func RevokeRelease(ctx context.Context, c client.Client, namespace, name, owner 
 	if value(app.Object, "spec", "owner") != owner {
 		return false, fmt.Errorf("refusing to revoke another owner's instance")
 	}
+	return withdrawInstance(ctx, c, app, namespace)
+}
+
+// PrepareReleaseUpgrade waits for grants bound to the prior artifact to be
+// withdrawn before replacing its workloads. Retrying the identical registered
+// artifact keeps its approval. Missing registrations can still have pending
+// projections from an interrupted withdrawal.
+func PrepareReleaseUpgrade(ctx context.Context, c client.Client, namespace, name, owner, appID, version, digest string) (bool, error) {
+	app, err := installedApp(ctx, c, namespace, name)
+	if apierrors.IsNotFound(err) {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if owner == "" || value(app.Object, "spec", "owner") != owner || value(app.Object, "spec", "appid") != appID {
+		return false, fmt.Errorf("refusing to upgrade a different application instance")
+	}
+	ann := app.GetAnnotations()
+	if ann[catalogAnnotation] != "" && digest != "" && ann["access.olares.io/artifact-digest"] == digest && ann["access.olares.io/release-version"] == version {
+		return true, nil
+	}
+	return withdrawInstance(ctx, c, app, namespace)
+}
+
+func withdrawInstance(ctx context.Context, c client.Client, app *unstructured.Unstructured, namespace string) (bool, error) {
 	if ann := app.GetAnnotations(); ann[catalogAnnotation] != "" {
 		before := app.DeepCopy()
 		for _, key := range []string{catalogAnnotation, capabilitiesAnnotation, "access.olares.io/artifact-digest", "access.olares.io/release-version", "access.olares.io/publisher-id"} {
 			delete(ann, key)
 		}
 		app.SetAnnotations(ann)
-		if err = c.Patch(ctx, app, client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{})); err != nil {
+		if err := c.Patch(ctx, app, client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{})); err != nil {
 			return false, err
 		}
 	}
@@ -278,7 +304,7 @@ func RevokeRelease(ctx context.Context, c client.Client, namespace, name, owner 
 	}
 	var list unstructured.UnstructuredList
 	list.SetGroupVersionKind(accessGVK("AppAccessPolicyList"))
-	if err = c.List(ctx, &list, client.InNamespace(PolicyNamespace)); err != nil {
+	if err := c.List(ctx, &list, client.InNamespace(PolicyNamespace)); err != nil {
 		return false, err
 	}
 	complete := true

@@ -151,18 +151,33 @@ func TestRegisterAndRevokeReviewedInstance(t *testing.T) {
 	if _, err := RevokeRelease(ctx, c, "provider-alice", "provider", "bob"); err == nil {
 		t.Fatal("accepted incorrect owner")
 	}
-	done, err := RevokeRelease(ctx, c, "provider-alice", "provider", "alice")
+	prepare := func(version, digest string) (bool, error) {
+		return PrepareReleaseUpgrade(ctx, c, "provider-alice", "provider", "alice", "provider", version, digest)
+	}
+	if done, err := prepare("1", digest); !done || err != nil {
+		t.Fatalf("same artifact changed grant: %v", err)
+	}
+	if err := c.Get(ctx, client.ObjectKeyFromObject(policy), policy); err != nil || value(policy.Object, "spec", "desiredState") != "Active" {
+		t.Fatalf("existing approval lost: %v", err)
+	}
+	done, err := prepare("2", "")
 	if err != nil || done {
 		t.Fatalf("revocation complete while receiver still allows: done=%v err=%v", done, err)
 	}
 	if err := c.Get(ctx, client.ObjectKeyFromObject(policy), policy); err != nil || value(policy.Object, "spec", "desiredState") != "Revoked" {
 		t.Fatal("grant was not marked revoked", err)
 	}
+	if done, err := prepare("2", ""); done || err != nil {
+		t.Fatalf("retry skipped withdrawal after registration was removed: done=%t err=%v", done, err)
+	}
 	if err := c.Delete(ctx, projected); err != nil {
 		t.Fatal(err)
 	}
-	if done, err := RevokeRelease(ctx, c, "provider-alice", "provider", "alice"); err != nil || !done {
+	if done, err := prepare("2", ""); err != nil || !done {
 		t.Fatalf("revocation did not complete: %v", err)
+	}
+	if done, err := RevokeRelease(ctx, c, "provider-alice", "provider", "alice"); !done || err != nil {
+		t.Fatalf("uninstall following completed withdrawal: done=%t err=%v", done, err)
 	}
 	if err := register(); err == nil {
 		t.Fatal("withdrew registration but still accepting requests")
