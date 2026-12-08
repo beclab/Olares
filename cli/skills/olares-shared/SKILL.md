@@ -20,7 +20,7 @@ Read this thin front door before a runtime skill. It supplies the active-profile
 
 Every profile-backed tree spells machine-readable output the same way: `-o json` (`--json` is the same request, kept for older scripts). A verb that fails under it answers on **stderr** with `{"error":{"code","message","retryable","action"}}`, and stderr carries nothing else, so it parses whole.
 
-`.error.code` is worth branching on where it is set, and today that is the failures whose recovery differs from every other failure's: `auth_no_profile`, `auth_not_logged_in`, `auth_token_expired`, `auth_token_invalidated` and `timeout`, plus whatever Router reports from upstream. Everything else arrives as `unclassified` with the whole story in `.message`. So read the code first, and fall back to the message rather than assuming a code you did not get means something. `retryable` and `action` are present only when the failure knows them — their absence means unknown, not "no".
+`.error.code` is worth branching on where it is set, and today that is the failures whose recovery differs from every other failure's: `auth_no_profile`, `auth_profile_not_found` (the `--profile` name is not configured), `auth_not_logged_in`, `auth_token_expired`, `auth_token_invalidated` and `timeout`, plus whatever Router reports from upstream. Everything else arrives as `unclassified` with the whole story in `.message`. So read the code first, and fall back to the message rather than assuming a code you did not get means something. `retryable` and `action` are present only when the failure knows them — their absence means unknown, not "no".
 
 Some trees also carry their own result document (Market's lifecycle verbs report `.status` and `.finalState`); where they do, that is the one to read.
 
@@ -32,13 +32,15 @@ Some trees also carry their own result document (Market's lifecycle verbs report
 
 ## Active profile
 
-One profile selects one Olares instance and one Olares identity. Every profile-backed command targets that selection; there is no per-command `--profile` override.
+One profile selects one Olares instance and one Olares identity. Every profile-backed command targets the current selection unless it is given `--profile <name|olaresId>`, which picks another configured profile for that one invocation and leaves the selection as it is.
+
+To act on a profile other than the current one, pass `--profile` on each command. Do not run `profile use` or `profile remove` unless the user asks: the selection is shared by every process on the machine, so switching it changes the identity of whatever else is running.
 
 | Command | Purpose |
 |---|---|
 | `olares-cli profile list` | Show profiles, current selection, auth status and cached Olares version (`-o json` for scripts) |
-| `olares-cli profile whoami` | Identity and role of the selected profile; the admin/normal answer other skills gate on |
-| `olares-cli profile use <name\|->` | Switch selection; `-` returns to the previous profile |
+| `olares-cli profile whoami` | Identity and role of the selected profile (or of `--profile`); the admin/normal answer other skills gate on |
+| `olares-cli profile use <name\|->` | Switch selection; `-` returns to the previous profile. Only when the user asks |
 | `olares-cli profile login` | Authenticate with password and optional TOTP |
 | `olares-cli profile import` | Bootstrap from a refresh token |
 | `olares-cli profile remove <name>` | Remove a profile and its credential |
