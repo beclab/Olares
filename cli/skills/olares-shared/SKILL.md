@@ -32,9 +32,7 @@ Some trees also carry their own result document (Market's lifecycle verbs report
 
 ## Active profile
 
-One profile selects one Olares instance and one Olares identity. Every profile-backed command targets the current selection unless it is given `--profile <name|olaresId>`, which picks another configured profile for that one invocation and leaves the selection as it is.
-
-To act on a profile other than the current one, pass `--profile` on each command. Do not run `profile use` or `profile remove` unless the user asks: the selection is shared by every process on the machine, so switching it changes the identity of whatever else is running.
+One profile selects one Olares instance and one Olares identity. Every profile-backed command targets the current selection; `--profile <name|olaresId>` picks another configured profile for one invocation and leaves the selection alone. Use it instead of `profile use` or `profile remove`, which change the selection every other process on the machine shares; run those only when the user asks.
 
 | Command | Purpose |
 |---|---|
