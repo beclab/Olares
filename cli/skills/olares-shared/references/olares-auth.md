@@ -4,7 +4,7 @@ Read this reference when setting up or switching an Olares identity, handling an
 
 ## Profile model
 
-One profile is one Olares instance plus one user identity, keyed by **olaresId** such as `alice@olares.com`. Each profile owns its access/refresh token pair. The selected profile determines the target and identity for every profile-backed command; there is no per-invocation `--profile` override.
+One profile is one Olares instance plus one user identity, keyed by **olaresId** such as `alice@olares.com`. Each profile owns its access/refresh token pair. The selected profile determines the target and identity for every profile-backed command. The global `--profile <name|olaresId>` overrides it for one invocation without changing the selection; `profile whoami` honors it, while `login`, `import`, `list`, `use` and `remove` refuse it because they name their profile in their own arguments.
 
 Use `olares-cli profile --help` for flags. The profile verbs are:
 
