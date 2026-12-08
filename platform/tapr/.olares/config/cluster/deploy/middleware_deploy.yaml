@@ -77,7 +77,7 @@ spec:
           path: '{{ $dbbackup_rootpath }}/pg_backup'
       containers:
       - name: operator-api
-        image: beclab/middleware-operator:0.2.41
+        image: beclab/middleware-operator@sha256:141342f596b9a8b7a9877a00abd88004997618be9c3f875a7fc1a5766e8485e6
         imagePullPolicy: IfNotPresent
         ports:
         - containerPort: 9080
