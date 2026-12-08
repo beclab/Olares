@@ -125,7 +125,7 @@ func (r *NetworkPolicyReconciler) ensureIngressDeny(ctx context.Context, reader 
 	return nil
 }
 
-func (r *NetworkPolicyReconciler) pruneLegacyIngress(ctx context.Context, reader client.Reader, ns *corev1.Namespace, scoped bool) error {
+func (r *NetworkPolicyReconciler) pruneLegacyIngress(ctx context.Context, reader client.Reader, ns *corev1.Namespace) error {
 	namespace := ns.Name
 	var live netv1.NetworkPolicyList
 	if err := reader.List(ctx, &live, client.InNamespace(namespace)); err != nil {
@@ -134,7 +134,7 @@ func (r *NetworkPolicyReconciler) pruneLegacyIngress(ctx context.Context, reader
 	if slices.ContainsFunc(live.Items, func(p netv1.NetworkPolicy) bool { return catalog.LegacyIngressName(p.Name) }) {
 		// Older installations may have recorded specific legacy and replacement
 		// UIDs during cutover. Honor that proof before deleting either side.
-		if _, err := mesh.RetireTrafficGroupLegacyPolicies(ctx, r.Client, reader, ns, scoped); err != nil {
+		if _, err := mesh.RetireTrafficGroupLegacyPolicies(ctx, r.Client, reader, ns); err != nil {
 			return fmt.Errorf("%w: %w", errTrafficGroupCutover, err)
 		}
 	}

@@ -97,7 +97,7 @@ func (r *NetworkPolicyReconciler) Reconcile(rootCtx context.Context, req ctrl.Re
 			return ctrl.Result{}, err
 		}
 	}
-	if err := r.pruneLegacyIngress(ctx, reader, &ns, false); err != nil {
+	if err := r.pruneLegacyIngress(ctx, reader, &ns); err != nil {
 		return ctrl.Result{}, err
 	}
 	if err := retirePlatformPolicies(ctx, r.Client, reader, ns.Name); err != nil {

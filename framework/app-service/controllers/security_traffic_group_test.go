@@ -113,7 +113,7 @@ func TestRestartPreservesMeshAndEgressWithoutRestoringLegacyIngress(t *testing.T
 	if err := r.reconcileExplicitNamespaceIngress(t.Context(), &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: namespace}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.pruneLegacyIngress(t.Context(), c, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: namespace}}, false); err != nil {
+	if err := r.pruneLegacyIngress(t.Context(), c, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: namespace}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := c.Get(t.Context(), client.ObjectKeyFromObject(legacy), &netv1.NetworkPolicy{}); !apierrors.IsNotFound(err) {
@@ -187,7 +187,7 @@ func TestAutheliaBFLPolicySurvivesSweepAndRevokesDeletedService(t *testing.T) {
 		}
 	}
 	for _, policy := range []netv1.NetworkPolicy{aliceIn, bobIn} {
-		if err := r.pruneLegacyIngress(ctx, r.Client, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: policy.Namespace}}, false); err != nil {
+		if err := r.pruneLegacyIngress(ctx, r.Client, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: policy.Namespace}}); err != nil {
 			t.Fatal(err)
 		}
 		var current netv1.NetworkPolicy
@@ -322,7 +322,7 @@ func verifyTrafficGroupLegacyRetirement(t *testing.T, ctx context.Context, r *Ne
 		templates = append(templates, &netv1.NetworkPolicy{ObjectMeta: metav1.ObjectMeta{Namespace: ns.Name, Name: "olares-namespace-" + role + "-ingress"}, Spec: netv1.NetworkPolicySpec{PolicyTypes: []netv1.PolicyType{netv1.PolicyTypeIngress}}})
 	}
 	reconcile := func() error {
-		retired, err := mesh.RetireTrafficGroupLegacyPolicies(ctx, r.Client, r.Client, ns, false)
+		retired, err := mesh.RetireTrafficGroupLegacyPolicies(ctx, r.Client, r.Client, ns)
 		if err != nil {
 			return errors.Join(errTrafficGroupCutover, err)
 		}
@@ -481,7 +481,7 @@ func TestTrafficGroupWatchesRegisterBothAPISources(t *testing.T) {
 func TestAppServiceScopePreservesIsolationAndDedicatedPolicy(t *testing.T) {
 	ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "os-framework", UID: "framework-uid"}}
 	replacement := security.HTTPMeshNetworkPolicy(ns.Name)
-	replacement.Name = mesh.AppServiceHTTPPolicyName
+	replacement.Name = "olares-app-service-http-mesh"
 	replacement.Annotations = map[string]string{mesh.HTTPMeshNamespaceUIDAnnotation: string(ns.UID)}
 	c := fake.NewClientBuilder().WithScheme(scheme.Scheme).WithObjects(append(testKubernetesAPI(), ns, &replacement)...).Build()
 	r := &NetworkPolicyReconciler{Client: c}

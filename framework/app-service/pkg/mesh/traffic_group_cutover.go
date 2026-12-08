@@ -24,7 +24,7 @@ type trafficGroupCutover struct {
 // RetireTrafficGroupLegacyPolicies stops the namespace writer for the named
 // policies after testing traffic with the replacement set alone. The platform
 // records both sides in the same ConfigMap used for first egress isolation.
-func RetireTrafficGroupLegacyPolicies(ctx context.Context, c client.Client, r client.Reader, ns *corev1.Namespace, appServiceScoped bool) (sets.Set[string], error) {
+func RetireTrafficGroupLegacyPolicies(ctx context.Context, c client.Client, r client.Reader, ns *corev1.Namespace) (sets.Set[string], error) {
 	var record corev1.ConfigMap
 	if err := r.Get(ctx, EgressReadinessConfig, &record); err != nil {
 		return nil, client.IgnoreNotFound(err)
@@ -84,9 +84,6 @@ func RetireTrafficGroupLegacyPolicies(ctx context.Context, c client.Client, r cl
 		if _, ok := cutover.ReplacementPolicies[policy.Name]; !ok {
 			return nil, fmt.Errorf("traffic-group cutover lacks replacement NetworkPolicy %s", policy.Name)
 		}
-		if appServiceScoped {
-			ExcludeAppServiceHTTPPods(&policy)
-		}
 		live := replacements[policy.Name]
 		if !security.IsTrafficGroupManagedNP(live) || !apiequality.Semantic.DeepEqual(live.Spec, policy.Spec) {
 			return nil, fmt.Errorf("replacement NetworkPolicy %s does not match the managed traffic-group bundle", policy.Name)
@@ -99,7 +96,7 @@ func RetireTrafficGroupLegacyPolicies(ctx context.Context, c client.Client, r cl
 		}
 	}
 	if len(remove) > 0 {
-		if err := validateEgressReadiness(ctx, r, ns, plan, false); err != nil {
+		if err := validateEgressReadiness(ctx, r, ns, plan); err != nil {
 			return nil, err
 		}
 	}

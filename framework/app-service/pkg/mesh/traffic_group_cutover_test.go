@@ -36,7 +36,7 @@ func TestIncompleteCutoverPreservesObservedLegacyIngress(t *testing.T) {
 				Namespace: EgressReadinessConfig.Namespace, Name: EgressReadinessConfig.Name,
 			}, Data: map[string]string{ns.Name: tc.record}}
 			c := fake.NewClientBuilder().WithObjects(legacy, record).Build()
-			retired, err := RetireTrafficGroupLegacyPolicies(t.Context(), c, c, ns, false)
+			retired, err := RetireTrafficGroupLegacyPolicies(t.Context(), c, c, ns)
 			if tc.wantError == "" && err != nil || tc.wantError != "" && (err == nil || !strings.Contains(err.Error(), tc.wantError)) {
 				t.Fatalf("cutover returned %v, expected %q", err, tc.wantError)
 			}
