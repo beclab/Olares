@@ -12,6 +12,7 @@ import (
 
 	catalog "github.com/beclab/Olares/framework/app-service/networkpolicy"
 	fm "github.com/beclab/Olares/framework/app-service/networkpolicy/frameworkmesh"
+	"github.com/beclab/Olares/framework/app-service/networkpolicy/launcher"
 	"helm.sh/helm/v3/pkg/action"
 	"helm.sh/helm/v3/pkg/chartutil"
 	"helm.sh/helm/v3/pkg/postrender"
@@ -321,7 +322,7 @@ func waitForFrameworkPolicy(ctx context.Context, client dynamic.Interface, manif
 					continue
 				}
 				found[name] = reflect.DeepEqual(expected[kind][name].Object["spec"], obj.Object["spec"]) &&
-					(kind != "HTTPRoute" || launcherRouteAccepted(obj, routes[name]))
+					(kind != "HTTPRoute" || launcher.RouteAccepted(obj, routes[name]))
 			}
 			for name := range expected[kind] {
 				if !found[name] {

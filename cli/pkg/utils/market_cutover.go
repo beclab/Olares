@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/beclab/Olares/framework/app-service/networkpolicy/launcher"
 	iamv1alpha2 "github.com/beclab/api/iam/v1alpha2"
 	"helm.sh/helm/v3/pkg/action"
 	"helm.sh/helm/v3/pkg/chartutil"
@@ -242,7 +243,7 @@ func pendingMarketLifecycle(ctx context.Context, policy dynamic.Interface) (stri
 				return pending, err
 			}
 			if obj.GetDeletionTimestamp() != nil || !reflect.DeepEqual(obj.Object["spec"], contract.spec) ||
-				(contract.resource.Resource == "httproutes" && !launcherRouteAccepted(obj, "app-service-api")) {
+				(contract.resource.Resource == "httproutes" && !launcher.RouteAccepted(obj, "app-service-api")) {
 				return pending, nil
 			}
 		}

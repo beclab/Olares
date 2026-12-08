@@ -7,6 +7,7 @@ import (
 	"time"
 
 	catalog "github.com/beclab/Olares/framework/app-service/networkpolicy"
+	"github.com/beclab/Olares/framework/app-service/networkpolicy/launcher"
 	corev1 "k8s.io/api/core/v1"
 	equality "k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -35,13 +36,13 @@ func WaitForTAPRMesh(ctx context.Context, config *rest.Config) error {
 	}); err != nil {
 		return fmt.Errorf("wait for TAPR mesh rollout: %w", err)
 	}
-	return waitForLauncherRoutes(ctx, policy, taprRequiredRoutes(retired))
+	return launcher.WaitForRoutes(ctx, policy, taprRequiredRoutes(retired))
 }
 
-func taprRequiredRoutes(retired bool) []launcherRoute {
-	routes := []launcherRoute{{namespace: "os-platform", name: "tapr-request-info", server: "tapr-http", authorization: "tapr-request-info"}}
+func taprRequiredRoutes(retired bool) []launcher.Route {
+	routes := []launcher.Route{{Namespace: "os-platform", Name: "tapr-request-info", Server: "tapr-http", Authorization: "tapr-request-info"}}
 	if !retired {
-		routes = append(routes, launcherRoute{namespace: "os-platform", name: "tapr-control-hub", server: "tapr-http", authorization: "tapr-control-hub"})
+		routes = append(routes, launcher.Route{Namespace: "os-platform", Name: "tapr-control-hub", Server: "tapr-http", Authorization: "tapr-control-hub"})
 	}
 	return routes
 }

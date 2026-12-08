@@ -274,7 +274,7 @@ func TestTAPRReadinessUsesInstalledProxyMode(t *testing.T) {
 	}
 	retired, err = tenantProxyRetired(ctx, kube)
 	routes := taprRequiredRoutes(retired)
-	if err != nil || !retired || len(routes) != 1 || routes[0].name != "tapr-request-info" {
+	if err != nil || !retired || len(routes) != 1 || routes[0].Name != "tapr-request-info" {
 		t.Fatal("fresh installation should wait for the installer route only", routes, err)
 	}
 }

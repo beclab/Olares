@@ -10,6 +10,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/beclab/Olares/framework/app-service/networkpolicy/launcher"
 	"helm.sh/helm/v3/pkg/action"
 	"helm.sh/helm/v3/pkg/storage/driver"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -154,14 +155,14 @@ func WaitForPreparedAppServiceAPI(ctx context.Context, config *rest.Config, tena
 }
 
 func waitForPreparedAppServiceAPI(ctx context.Context, client dynamic.Interface, tenants []AppServiceAPITenant) error {
-	routes := []launcherRoute{{"os-framework", "market-image-info", "app-service-api", ""}}
+	routes := []launcher.Route{{Namespace: "os-framework", Name: "market-image-info", Server: "app-service-api"}}
 	for _, tenant := range tenants {
 		routes = append(routes,
-			launcherRoute{"os-framework", "users-" + tenant.Name, "app-service-api", ""},
-			launcherRoute{"os-framework", "user-apps-" + tenant.Name, "app-service-api", ""},
+			launcher.Route{Namespace: "os-framework", Name: "users-" + tenant.Name, Server: "app-service-api"},
+			launcher.Route{Namespace: "os-framework", Name: "user-apps-" + tenant.Name, Server: "app-service-api"},
 		)
 		if tenant.Role == "owner" {
-			routes = append(routes, launcherRoute{"os-framework", "settings-user-create-" + tenant.Name, "app-service-api", ""})
+			routes = append(routes, launcher.Route{Namespace: "os-framework", Name: "settings-user-create-" + tenant.Name, Server: "app-service-api"})
 		}
 	}
 	if err := checkAppServiceAPIServer(ctx, client); err != nil {
@@ -173,8 +174,8 @@ func waitForPreparedAppServiceAPI(ctx context.Context, client dynamic.Interface,
 		for _, kind := range []string{"authorizationpolicies", "meshtlsauthentications"} {
 			gvr.Resource = kind
 			for _, route := range routes {
-				missing = kind + "/" + route.name
-				obj, err := client.Resource(gvr).Namespace(route.namespace).Get(ctx, route.name, metav1.GetOptions{})
+				missing = kind + "/" + route.Name
+				obj, err := client.Resource(gvr).Namespace(route.Namespace).Get(ctx, route.Name, metav1.GetOptions{})
 				if apierrors.IsNotFound(err) {
 					return false, nil
 				}
@@ -191,7 +192,7 @@ func waitForPreparedAppServiceAPI(ctx context.Context, client dynamic.Interface,
 	if err != nil {
 		return fmt.Errorf("waiting for app-service API authorization %s: %w", missing, err)
 	}
-	return waitForLauncherRoutes(ctx, client, routes)
+	return launcher.WaitForRoutes(ctx, client, routes)
 }
 
 func checkAppServiceAPIServer(ctx context.Context, client dynamic.Interface) error {

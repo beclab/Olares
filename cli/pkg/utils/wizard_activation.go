@@ -8,6 +8,7 @@ import (
 
 	catalog "github.com/beclab/Olares/framework/app-service/networkpolicy"
 	fm "github.com/beclab/Olares/framework/app-service/networkpolicy/frameworkmesh"
+	"github.com/beclab/Olares/framework/app-service/networkpolicy/launcher"
 	core "k8s.io/api/core/v1"
 	equality "k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -111,7 +112,7 @@ func firstWizardReady(ctx context.Context, kube kubernetes.Interface, dc dynamic
 		if live.GetDeletionTimestamp() != nil || live.GetLabels()[catalog.OwnerLabel] != catalog.Owner || live.GetLabels()[fm.MigratedLabel] != catalog.WizardEnrollment ||
 			live.GetAnnotations()["meta.helm.sh/release-name"] != "" ||
 			ref == nil || ref.Kind != "Service" || ref.APIVersion != "v1" || ref.Name != "wizard" || ref.UID != svc.UID || len(live.GetOwnerReferences()) != 1 ||
-			!reflect.DeepEqual(live.Object["spec"], o.Object["spec"]) || (o.GetKind() == "HTTPRoute" && !launcherRouteAccepted(live, "wizard-http")) {
+			!reflect.DeepEqual(live.Object["spec"], o.Object["spec"]) || (o.GetKind() == "HTTPRoute" && !launcher.RouteAccepted(live, "wizard-http")) {
 			return false, nil
 		}
 	}
