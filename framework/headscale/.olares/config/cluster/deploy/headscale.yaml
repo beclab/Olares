@@ -734,7 +734,7 @@ spec:
               mountPath: /var/run/headscale
       containers:
         - name: headscale
-          image: beclab/headscale:v0.29.7-olares.3-debug
+          image: beclab/headscale:v0.29.8-olares.2-debug
           imagePullPolicy: IfNotPresent
           command: [/busybox/sh, -ec]
           args:
@@ -1147,7 +1147,7 @@ spec:
         # startup probe passes.
         - name: tailscale
           restartPolicy: Always
-          image: tailscale/tailscale:v1.104.7
+          image: tailscale/tailscale:v1.106.4
           imagePullPolicy: IfNotPresent
           command: [/bin/sh, -ec]
           args:
@@ -1263,7 +1263,7 @@ spec:
         # dns-runtime starts empty in every Pod.
         - name: tailscale-sync
           restartPolicy: Always
-          image: tailscale/tailscale:v1.104.7
+          image: tailscale/tailscale:v1.106.4
           imagePullPolicy: IfNotPresent
           command: [/bin/sh, -ec]
           args:
