@@ -14,16 +14,20 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/Masterminds/semver/v3"
 	"github.com/beclab/Olares/cli/version"
 
 	"github.com/beclab/Olares/cli/pkg/storage"
 	corev1 "k8s.io/api/core/v1"
 	kerrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/fields"
 	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/client-go/kubernetes"
@@ -47,6 +51,96 @@ import (
 
 	"github.com/pkg/errors"
 )
+
+func affectedGateway(s corev1.ContainerStatus) bool {
+	tag := regexp.MustCompile(`(?:^|/)tailscale/tailscale:v([0-9]+\.[0-9]+\.[0-9]+)(?:@sha256:[0-9a-f]{64})?$`).FindStringSubmatch(s.Image)
+	if s.Name != "tailscale" || !s.Ready || s.State.Running == nil || tag == nil {
+		return false
+	}
+	v, err := semver.StrictNewVersion(tag[1])
+	return err == nil && v.GreaterThanEqual(semver.MustParse("1.100.0"))
+}
+
+// Read the native IPv4 hooks and the legacy Felix mangle rules in one host namespace.
+const masterMarkProbe = `test "$NODENAME" = "$1" && test -z "${FELIX_IPTABLESMARKMASK:-}" || exit 0
+nft -ns list ruleset
+iptables-legacy-save -t mangle`
+
+func masterMarkConflict(snapshot string) bool {
+	nft, legacy, ok := strings.Cut(snapshot, "\n*mangle\n")
+	firstRules := func(table, chain, rules string) bool {
+		body := regexp.MustCompile(`(?ms)^table ip ` + table + ` \{\n.*?^}`).FindString(nft)
+		return regexp.MustCompile(`(?m)^[ \t]*chain ` + chain + ` \{\n[ \t]+` + rules + `[ \t]*$`).MatchString(body)
+	}
+	const next = `[ \t]*\n[ \t]+`
+	const mark = `meta mark & 0x0*ff0000 == 0x0*40000 (?:counter )?`
+	legacy = regexp.MustCompile(` -m comment --comment "cali:[^"\n]*"`).ReplaceAllString(legacy, "")
+	// These stock returns do not match a packet carrying the Tailscale forwarding mark.
+	legacy = regexp.MustCompile(`(?m)^-A cali-POSTROUTING -m mark (?:--mark 0x10000/0x10000|! --mark 0x0/0xfff00000) -j RETURN$`).ReplaceAllString(legacy, "")
+	return ok && !regexp.MustCompile(`\bmark & 0x0*ff00\b`).MatchString(nft) &&
+		firstRules("filter", "FORWARD", `type filter hook forward priority (?:0|filter); policy accept;`+next+`(?:counter )?jump ts-forward`) &&
+		firstRules("filter", "ts-forward", `iifname "ts-olares\*?" (?:counter )?meta mark set meta mark & 0xff0[04]ffff \| 0x0*40000`+next+mark+`accept`) &&
+		firstRules("nat", "POSTROUTING", `type nat hook postrouting priority (?:100|srcnat); policy accept;`+next+`(?:counter )?jump ts-postrouting`) &&
+		firstRules("nat", "ts-postrouting", mark+`masquerade`) &&
+		regexp.MustCompile(`(?m)^-A POSTROUTING .*$`).FindString(legacy) == "-A POSTROUTING -j cali-POSTROUTING" &&
+		regexp.MustCompile(`(?m)^-A cali-POSTROUTING .*$`).FindString(legacy) == "-A cali-POSTROUTING -j MARK --set-xmark 0x0/0xf0000"
+}
+
+type EnsureMasterCalicoMark struct{ common.KubeAction }
+
+func (a *EnsureMasterCalicoMark) Execute(runtime connector.Runtime) error {
+	if !runtime.GetSystemInfo().IsLinux() || a.KubeConf.Cluster.Network.Plugin != common.Calico {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	kube, err := clientset.NewKubeClient()
+	if err != nil {
+		return err
+	}
+	pods := kube.Kubernetes().CoreV1().Pods
+	gateways, err := pods("os-network").List(ctx, metav1.ListOptions{LabelSelector: "app=tailscale"})
+	if err != nil || len(gateways.Items) != 1 {
+		return err
+	}
+	gw := &gateways.Items[0]
+	statuses := slices.Concat(gw.Status.InitContainerStatuses, gw.Status.ContainerStatuses)
+	if !gw.Spec.HostNetwork || gw.DeletionTimestamp != nil || !slices.ContainsFunc(statuses, affectedGateway) {
+		return nil
+	}
+	node, err := kube.Kubernetes().CoreV1().Nodes().Get(ctx, gw.Spec.NodeName, metav1.GetOptions{})
+	if err != nil || !(metav1.HasLabel(node.ObjectMeta, "node-role.kubernetes.io/control-plane") || metav1.HasLabel(node.ObjectMeta, "node-role.kubernetes.io/master")) {
+		return err
+	}
+	calico, err := pods("kube-system").List(ctx, metav1.ListOptions{LabelSelector: "k8s-app=calico-node", FieldSelector: "spec.nodeName=" + node.Name})
+	if err != nil || len(calico.Items) != 1 || !calico.Items[0].Spec.HostNetwork || calico.Items[0].DeletionTimestamp != nil {
+		return err
+	}
+	out, err := exec.CommandContext(ctx, common.CommandKubectl, "exec", "--server", kube.Config().Host, "-n", "kube-system", calico.Items[0].Name,
+		"-c", "calico-node", "--", "sh", "-ec", masterMarkProbe, "probe", node.Name).Output()
+	if err != nil || !masterMarkConflict(string(out)) {
+		return err
+	}
+	api := kube.CtrlRuntime()
+	var config *unstructured.Unstructured
+	for _, name := range []string{"default", "node." + node.Name} {
+		config = &unstructured.Unstructured{Object: map[string]any{"apiVersion": "crd.projectcalico.org/v1", "kind": "FelixConfiguration"}}
+		config.SetName(name)
+		if err := client.IgnoreNotFound(api.Get(ctx, client.ObjectKey{Name: name}, config)); err != nil {
+			return err
+		}
+		if _, set, err := unstructured.NestedFieldNoCopy(config.Object, "spec", "iptablesMarkMask"); set || err != nil {
+			return err
+		}
+	}
+	if err := unstructured.SetNestedField(config.Object, int64(0x7f000ff8), "spec", "iptablesMarkMask"); err != nil {
+		return err
+	}
+	if config.GetResourceVersion() == "" {
+		return api.Create(ctx, config)
+	}
+	return api.Update(ctx, config)
+}
 
 type GetOlaresVersion struct {
 }

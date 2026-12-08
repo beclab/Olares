@@ -240,7 +240,7 @@ func TestAutheliaColdStartUsesCompatibleLLDAPIdentity(t *testing.T) {
 	if pod["metadata"].(map[string]any)["annotations"].(map[string]any)["config.linkerd.io/proxy-enable-native-sidecar"] != "true" {
 		t.Fatal("database init can start before its mesh proxy")
 	}
-	const releaseImage = "beclab/auth:1.12.9-7bec365a"
+	const releaseImage = "beclab/auth:1.12.9-d9463fe8"
 	var authImage string
 	for _, container := range spec["containers"].([]any) {
 		c := container.(map[string]any)
