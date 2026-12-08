@@ -55,7 +55,7 @@ Keep Crossplay off for direct Steam connections. To invite Xbox or Microsoft Sto
 Use this method only when the player's computer already has authorized VPN access to the Olares hosting the server. Enabling LarePass VPN for another Olares does not grant access to this server. Friends without that access can [join with a crossplay code](#join-with-a-crossplay-code).
 
 1. On the computer running Valheim, sign in to LarePass with the account authorized to access the host's Olares, then enable [LarePass VPN](../manual/get-started/local-access.md#using-larepass-vpn).
-2. As the host, open **Settings** > **Applications** > **Valheim Server** and copy the app URL shown there. Under **Export ports**, find the Valheim game port. Share the hostname from the URL followed by the exported port. For example, if Settings shows `https://02ad7d92.xx.olares.com` and the game port is `48456`, share `02ad7d92.xx.olares.com:48456`.
+2. As the host, open **Settings** > **Applications** and copy the URL for **Valheim Console**. Under **Export ports**, find the Valheim game port. Share the hostname from the URL followed by the exported port. For example, if Settings shows `https://02ad7d92.xx.olares.com` and the game port is `48456`, share `02ad7d92.xx.olares.com:48456`.
 3. Add that address by IP in **Join Game** and enter the server password.
 
 ### Join with a crossplay code
