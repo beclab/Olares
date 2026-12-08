@@ -4,6 +4,7 @@ import (
 	"context"
 	"maps"
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/security"
@@ -41,6 +42,20 @@ func TestApprovedBindingProjectsAndWithdrawsOnIdentityDrift(t *testing.T) {
 	// The route exists but does not grant access before Linkerd accepts it.
 	if err := ReconcileAccessPolicy(ctx, c, u, true); err == nil {
 		t.Fatal("unobserved route was considered ready")
+	}
+	mustAbsent(t, c, plan.AuthorizationPolicyName, b.policy.Namespace)
+	observeRoute(t, c, b.policy.Namespace, plan.HTTPRouteName, "policy.linkerd.io", "Server", b.policy.Namespace, plan.ServerName, "")
+	receiver := mustObject(t, c, routeGVK, b.policy.Namespace, plan.HTTPRouteName)
+	parents, _, _ := unstructured.NestedSlice(receiver.Object, "status", "parents")
+	parents[0].(map[string]any)["controllerName"] = "gateway.envoyproxy.io/gatewayclass-controller"
+	if err := unstructured.SetNestedSlice(receiver.Object, parents, "status", "parents"); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Update(ctx, receiver); err != nil {
+		t.Fatal(err)
+	}
+	if err := ReconcileAccessPolicy(ctx, c, u, true); err == nil {
+		t.Fatal("accepted Server status from the Gateway controller")
 	}
 	mustAbsent(t, c, plan.AuthorizationPolicyName, b.policy.Namespace)
 	observeRoute(t, c, b.policy.Namespace, plan.HTTPRouteName, "policy.linkerd.io", "Server", b.policy.Namespace, plan.ServerName, "")
@@ -119,6 +134,17 @@ func TestInternalGatewayGrantsSourceLastAndUsesSeparateIdentities(t *testing.T) 
 	}
 	assertAccessTransport(t, c, b, false)
 	route := b.gatewayRoute()
+	rules, _, err := unstructured.NestedSlice(route.Object.Object, "spec", "rules")
+	if err != nil || len(rules) != 1 {
+		t.Fatalf("invalid gateway rules: %v", err)
+	}
+	filters, _, _ := unstructured.NestedSlice(rules[0].(map[string]any), "filters")
+	removed, _, _ := unstructured.NestedStringSlice(filters[0].(map[string]any), "requestHeaderModifier", "remove")
+	for _, name := range []string{"x-bfl-user", "x-caller-user", "x-caller-appid", "x-olares-caller-jwt", "x-caller-jwt", "remote-user", "remote-groups", "remote-name", "remote-email", "remote-access-token", "authelia-nonce"} {
+		if !slices.Contains(removed, name) {
+			t.Errorf("workload-only route forwards %s", name)
+		}
+	}
 	observeRoute(t, c, route.Namespace, route.Name, policyRouteGroup, "Gateway", internalNamespace, internalGateway, internalListener)
 	observeRoute(t, c, out.Namespace, outPlan.HTTPRouteName, "policy.linkerd.io", "Server", out.Namespace, outPlan.ServerName, "")
 	observeRoute(t, c, in.Namespace, inPlan.HTTPRouteName, "policy.linkerd.io", "Server", in.Namespace, internalGateway+"-server", "")
@@ -326,17 +352,44 @@ func bindingFixture(t *testing.T, mode string, configure ...func(*fake.ClientBui
 func meshServiceFixture(ns, name, sa string, sp, cp int32, selector map[string]string) []client.Object {
 	uid := types.UID(name + "-uid")
 	podUID := types.UID(name + "-pod")
+	labels := map[string]string{"linkerd.io/control-plane-ns": "os-mesh"}
+	for k, v := range selector {
+		labels[k] = v
+	}
 	return []client.Object{
 		&corev1.Service{ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: name, UID: uid},
 			Spec: corev1.ServiceSpec{Selector: selector, Ports: []corev1.ServicePort{{Name: "http", Port: sp, TargetPort: intstr.FromInt32(cp)}}}},
-		&corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: name, UID: podUID}, Spec: corev1.PodSpec{ServiceAccountName: sa, Containers: []corev1.Container{{Name: "linkerd-proxy"}}},
-			Status: corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{{Name: "linkerd-proxy", Ready: true}}}},
+		&corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: name, UID: podUID, Labels: labels}, Spec: corev1.PodSpec{ServiceAccountName: sa, InitContainers: []corev1.Container{{Name: "linkerd-init"}}, Containers: []corev1.Container{{Name: "linkerd-proxy"}}},
+			Status: corev1.PodStatus{PodIP: "10.0.0.42", ContainerStatuses: []corev1.ContainerStatus{{Name: "linkerd-proxy", Ready: true}}}},
 		&discoveryv1.EndpointSlice{ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: name,
 			Labels:          map[string]string{discoveryv1.LabelServiceName: name},
-			OwnerReferences: []metav1.OwnerReference{{Kind: "Service", UID: uid}}},
-			Ports: []discoveryv1.EndpointPort{{Port: &cp}}, Endpoints: []discoveryv1.Endpoint{{
-				Conditions: discoveryv1.EndpointConditions{Ready: ptr.To(true)}, TargetRef: &corev1.ObjectReference{Kind: "Pod", Namespace: ns, Name: name, UID: podUID},
+			OwnerReferences: []metav1.OwnerReference{{APIVersion: "v1", Kind: "Service", Name: name, UID: uid, Controller: ptr.To(true)}}},
+			Ports: []discoveryv1.EndpointPort{{Name: ptr.To("http"), Port: &cp}}, Endpoints: []discoveryv1.Endpoint{{
+				Addresses: []string{"10.0.0.42"}, Conditions: discoveryv1.EndpointConditions{Ready: ptr.To(true)}, TargetRef: &corev1.ObjectReference{Kind: "Pod", Namespace: ns, Name: name, UID: podUID},
 			}}},
+	}
+}
+
+func TestAppAccessEndpointMustMatchApprovedMeshWorkload(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		change func(*corev1.Pod, *discoveryv1.EndpointSlice)
+	}{
+		{"missing interception", func(p *corev1.Pod, _ *discoveryv1.EndpointSlice) { p.Spec.InitContainers = nil }},
+		{"foreign workload", func(p *corev1.Pod, _ *discoveryv1.EndpointSlice) { delete(p.Labels, "app") }},
+		{"wrong account", func(p *corev1.Pod, _ *discoveryv1.EndpointSlice) { p.Spec.ServiceAccountName = "other" }},
+		{"foreign address", func(_ *corev1.Pod, s *discoveryv1.EndpointSlice) { s.Endpoints[0].Addresses = []string{"10.0.0.43"} }},
+		{"stale service", func(_ *corev1.Pod, s *discoveryv1.EndpointSlice) { s.OwnerReferences[0].UID = "old" }},
+		{"cross-tenant target", func(_ *corev1.Pod, s *discoveryv1.EndpointSlice) { s.Endpoints[0].TargetRef.Namespace = "other-tenant" }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			objects := meshServiceFixture("tenant", "backend", "receiver", 80, 8080, map[string]string{"app": "backend"})
+			tc.change(objects[1].(*corev1.Pod), objects[2].(*discoveryv1.EndpointSlice))
+			c := fake.NewClientBuilder().WithObjects(objects...).Build()
+			if err := checkMeshService(t.Context(), c, "tenant", "backend", "receiver", 80, 8080); err == nil {
+				t.Fatal("unbound endpoint accepted")
+			}
+		})
 	}
 }
 
@@ -351,8 +404,12 @@ func observed(gen int64, conditions ...string) []any {
 func observeRoute(t *testing.T, c client.Client, ns, name, group, kind, parentNS, parent, section string) {
 	t.Helper()
 	u := mustObject(t, c, routeGVK, ns, name)
+	controller := "linkerd.io/policy-controller"
+	if kind == "Gateway" {
+		controller = "gateway.envoyproxy.io/gatewayclass-controller"
+	}
 	u.Object["status"] = map[string]any{"parents": []any{map[string]any{
-		"controllerName": "gateway.envoyproxy.io/gatewayclass-controller",
+		"controllerName": controller,
 		"parentRef":      map[string]any{"group": group, "kind": kind, "namespace": parentNS, "name": parent, "sectionName": section},
 		"conditions":     observed(u.GetGeneration(), "Accepted", "ResolvedRefs"),
 	}}}

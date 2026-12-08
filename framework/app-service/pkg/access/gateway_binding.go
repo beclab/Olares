@@ -7,7 +7,6 @@ import (
 	"maps"
 
 	corev1 "k8s.io/api/core/v1"
-	discoveryv1 "k8s.io/api/discovery/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -60,7 +59,7 @@ func (b boundPolicy) gatewayRoute() DesiredObject {
 			"matches": httpMatches(b.policy.Rules),
 			"filters": []any{map[string]any{
 				"type":                  "RequestHeaderModifier",
-				"requestHeaderModifier": map[string]any{"remove": []any{"X-Bfl-User", "X-Caller-User", "X-Caller-AppId", "X-Caller-Jwt"}},
+				"requestHeaderModifier": map[string]any{"remove": append(mesh.IdentityHeaders(), "x-caller-jwt")},
 			}},
 			"backendRefs": []any{map[string]any{"group": "", "kind": "Service", "namespace": b.policy.Namespace, "name": svc, "port": port, "weight": int64(1)}},
 		}},
@@ -218,68 +217,33 @@ func (b boundPolicy) checkGateway(ctx context.Context, c client.Client) error {
 		value(server.Object, "spec", "accessPolicy") != "deny" {
 		return fmt.Errorf("internal gateway requires a default-deny HTTP Server")
 	}
-	if err := checkMeshService(ctx, c, internalNamespace, internalGateway, internalAccount, internalPort); err != nil {
+	if err := checkMeshService(ctx, c, internalNamespace, internalGateway, internalAccount, internalPort, internalPort); err != nil {
 		return err
 	}
 	return b.checkTarget(ctx, c)
 }
 
 func (b boundPolicy) checkTarget(ctx context.Context, c client.Client) error {
-	return checkMeshService(ctx, c, b.policy.Namespace, bindingRef(b.target, "service").Name, bindingRef(b.target, "serviceAccount").Name, b.policy.ServerPort)
+	port, _, _ := unstructured.NestedInt64(b.target, "service", "servicePort")
+	return checkMeshService(ctx, c, b.policy.Namespace, bindingRef(b.target, "service").Name, bindingRef(b.target, "serviceAccount").Name, int32(port), b.policy.ServerPort)
 }
 
-func checkMeshService(ctx context.Context, c client.Client, ns, svc, sa string, port int32) error {
-	var slices discoveryv1.EndpointSliceList
-	if err := c.List(ctx, &slices, client.InNamespace(ns), client.MatchingLabels{discoveryv1.LabelServiceName: svc}); err != nil {
-		return err
-	}
+func checkMeshService(ctx context.Context, c client.Client, ns, svc, sa string, servicePort, targetPort int32) error {
 	var service corev1.Service
 	if err := c.Get(ctx, client.ObjectKey{Namespace: ns, Name: svc}, &service); err != nil {
 		return err
 	}
-	found := false
-	for _, slice := range slices.Items {
-		owned := false
-		for _, ref := range slice.OwnerReferences {
-			if ref.Kind == "Service" && ref.UID == service.UID {
-				owned = true
-			}
-		}
-		if !owned {
-			return fmt.Errorf("unexpected EndpointSlice owner for %s/%s", ns, svc)
-		}
-		portFound := false
-		for _, p := range slice.Ports {
-			if p.Port != nil && *p.Port == port {
-				portFound = true
-			}
-		}
-		for _, e := range slice.Endpoints {
-			if e.Conditions.Ready != nil && !*e.Conditions.Ready {
-				continue
-			}
-			ref := e.TargetRef
-			if e.Conditions.Ready == nil || !portFound || ref == nil || ref.Kind != "Pod" || (ref.Namespace != "" && ref.Namespace != ns) || ref.UID == "" {
-				return fmt.Errorf("invalid ready endpoint for %s/%s", ns, svc)
-			}
-			var pod corev1.Pod
-			if err := c.Get(ctx, client.ObjectKey{Namespace: ns, Name: ref.Name}, &pod); err != nil {
-				return err
-			}
-			if pod.UID != ref.UID || pod.Spec.ServiceAccountName != sa || !pod.DeletionTimestamp.IsZero() ||
-				mesh.CheckHTTPMeshInterception(&pod) != nil {
-				return fmt.Errorf("endpoint identity or interception is invalid for %s/%s", ns, svc)
-			}
-			if !mesh.LinkerdProxyReady(&pod) {
-				return fmt.Errorf("endpoint Linkerd proxy is not ready for %s/%s", ns, svc)
-			}
-			found = true
+	for _, port := range service.Spec.Ports {
+		if port.Port == servicePort && (port.Protocol == "" || port.Protocol == corev1.ProtocolTCP) {
+			return mesh.CheckServiceEndpoints(ctx, c, &service, port, 0, func(pod *corev1.Pod, actualPort int32) error {
+				if pod.Spec.ServiceAccountName != sa || actualPort != targetPort {
+					return fmt.Errorf("endpoint differs from the approved ServiceAccount or TCP port")
+				}
+				return nil
+			})
 		}
 	}
-	if !found {
-		return fmt.Errorf("no ready mesh endpoints for %s/%s", ns, svc)
-	}
-	return nil
+	return fmt.Errorf("missing approved Service port %s/%s:%d", ns, svc, servicePort)
 }
 
 func currentCondition(values []any, generation int64, kind string) bool {
@@ -299,11 +263,17 @@ func routeReady(ctx context.Context, c client.Client, d DesiredObject, group, ki
 	if err := c.Get(ctx, client.ObjectKey{Namespace: d.Namespace, Name: d.Name}, u); err != nil {
 		return false, err
 	}
+	controller := "linkerd.io/policy-controller"
+	if kind == "Gateway" {
+		controller = "gateway.envoyproxy.io/gatewayclass-controller"
+	} else if kind != "Server" {
+		return false, fmt.Errorf("unsupported route parent %q", kind)
+	}
 	parents, _, _ := unstructured.NestedSlice(u.Object, "status", "parents")
 	for _, item := range parents {
 		p, _ := item.(map[string]any)
 		ref := objectMap(p, "parentRef")
-		if (kind == "Gateway" && value(p, "controllerName") != "gateway.envoyproxy.io/gatewayclass-controller") ||
+		if value(p, "controllerName") != controller ||
 			value(ref, "group") != group || value(ref, "kind") != kind || value(ref, "name") != name || value(ref, "sectionName") != section {
 			continue
 		}

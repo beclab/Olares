@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
+	"github.com/beclab/Olares/framework/app-service/pkg/mesh"
 	"reflect"
 	"slices"
 
@@ -112,7 +113,7 @@ func readySettingsSaveBackend(ctx context.Context, c client.Client) (*corev1.Ser
 		}) {
 			continue
 		}
-		if interceptedHTTPPort(slice.Ports, port.Name, 0) != settingsSavePort {
+		if mesh.InterceptedHTTPPort(slice.Ports, port.Name, 0) != settingsSavePort {
 			return nil, fmt.Errorf("unexpected Settings save endpoint port")
 		}
 		ready = true

@@ -2,6 +2,7 @@ package routecontrol
 
 import (
 	"context"
+	"github.com/beclab/Olares/framework/app-service/pkg/mesh"
 	"testing"
 
 	catalog "github.com/beclab/Olares/framework/app-service/networkpolicy"
@@ -21,7 +22,7 @@ import (
 
 func TestTransportRejectsReservedProxyPortsAndInvalidService(t *testing.T) {
 	for _, port := range []int32{4140, 4143, 4190, 4191, 3389} {
-		if hasInterceptedHTTPPort([]discoveryv1.EndpointPort{{Name: ptr.To("http"), Port: &port}}, "http", 0) {
+		if mesh.InterceptedHTTPPort([]discoveryv1.EndpointPort{{Name: ptr.To("http"), Port: &port}}, "http", 0) != 0 {
 			t.Fatalf("reserved proxy port %d admitted as a workload backend", port)
 		}
 	}
