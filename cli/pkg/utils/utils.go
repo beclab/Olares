@@ -36,7 +36,6 @@ import (
 	"time"
 
 	"golang.org/x/term"
-	"olares.com/backups-sdk/pkg/utils"
 
 	"github.com/beclab/Olares/cli/pkg/common"
 	"github.com/beclab/Olares/cli/pkg/core/connector"
@@ -228,7 +227,7 @@ func GenerateEncryptedPassword(length int) (string, string, error) {
 }
 
 func EncryptPassword(plainText string) string {
-	return utils.MD5(plainText + "@Olares2025")
+	return MD5(plainText + "@Olares2025")
 }
 
 func RemoveAnsiCodes(input string) string {
