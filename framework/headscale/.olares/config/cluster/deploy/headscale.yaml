@@ -1230,7 +1230,7 @@ spec:
         # startup probe passes.
         - name: tailscale
           restartPolicy: Always
-          image: tailscale/tailscale:v1.104.7
+          image: tailscale/tailscale:v1.106.4
           imagePullPolicy: IfNotPresent
           command: [/bin/sh, -ec]
           args:
@@ -1346,7 +1346,7 @@ spec:
         # dns-runtime starts empty in every Pod.
         - name: tailscale-sync
           restartPolicy: Always
-          image: tailscale/tailscale:v1.104.7
+          image: tailscale/tailscale:v1.106.4
           imagePullPolicy: IfNotPresent
           command: [/bin/sh, -ec]
           args:
