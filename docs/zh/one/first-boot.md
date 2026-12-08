@@ -14,6 +14,11 @@ head:
 
 用手机上的 LarePass 完成 Olares One 的初始设置，然后在电脑或平板的浏览器中登录 Olares 桌面。
 
+## 设置概览
+
+- 初始设置通过手机完成，无需为 Olares One 连接显示器、键盘或鼠标。
+- LarePass 用于初始设置、身份验证和远程访问管理。
+
 ## 前提条件
 
 - 一部 iOS 或 Android 手机，用于安装 LarePass。

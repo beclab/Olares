@@ -19,11 +19,15 @@ head:
 
 ## 选择合适的方式
 
+<div class="access-methods">
+
 | 如果你的情况是 | 建议操作 |
 | --- | --- |
 | 希望在当前电脑上继续使用标准 `olares.com` 地址 | [使用 LarePass 配置本地访问](#使用-larepass-配置本地访问)。 |
 | 使用 macOS 或 iOS，且不想使用 LarePass | [使用 `.local` 地址](#不使用-larepass-时使用-local-地址)。 |
 | 经常在本地和远程网络之间切换 | [使用 LarePass 专用网络](./access-olares-via-vpn.md)。 |
+
+</div>
 
 ## 使用 LarePass 配置本地访问
 

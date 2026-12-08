@@ -19,11 +19,15 @@ When your computer is on the same local network as Olares One, you can open Olar
 
 ## Find the right method
 
+<div class="access-methods">
+
 | If this applies to you | What to do |
 | --- | --- |
 | You want to keep using standard `olares.com` URLs on this computer | [Configure local access with LarePass](#configure-local-access-with-larepass). |
 | You use macOS or iOS and do not want to use LarePass | [Use a `.local` URL](#use-a-local-url-without-larepass). |
 | You regularly move between local and remote networks | [Use LarePass VPN](./access-olares-via-vpn.md). |
+
+</div>
 
 ## Configure local access with LarePass
 

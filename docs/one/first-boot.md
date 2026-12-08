@@ -10,6 +10,11 @@ head:
 
 Use LarePass on your phone to set up Olares One, then sign in to Olares Desktop from a browser on your computer or tablet.
 
+## Setup overview
+
+- You do not need to connect a monitor, keyboard, or mouse to Olares One. Complete the initial setup from your phone.
+- Use LarePass for initial setup, authentication, and remote access management.
+
 ## Prerequisites
 
 - An iOS or Android phone for the LarePass app.

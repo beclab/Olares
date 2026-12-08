@@ -54,6 +54,17 @@
   width: 40%;
 }
 
+/* Balance the scenario and action columns in local-access method tables. */
+.vp-doc .access-methods table {
+  table-layout: fixed;
+  min-width: 28rem;
+}
+
+.vp-doc .access-methods th:first-child,
+.vp-doc .access-methods td:first-child {
+  width: 55%;
+}
+
 @media (max-width: 639px) {
   .vp-doc table th,
   .vp-doc table td {
