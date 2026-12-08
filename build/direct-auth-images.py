@@ -1,5 +1,6 @@
 """Supply the same immutable direct-auth images to the online and offline installers."""
 
+import json
 import os
 from pathlib import Path
 import re
@@ -7,13 +8,20 @@ import sys
 
 
 def release_images():
-    images = {}
-    for component in ("auth", "envoy-gateway", "app-service", "bfl", "l4-bfl-proxy"):
-        env = "OLARES_" + component.upper().replace("-", "_") + "_IMAGE"
-        image = os.environ.get(env, "")
-        if not re.fullmatch(r"beclab/" + component + r"@sha256:[0-9a-f]{64}", image):
-            sys.exit(f"{env} requires beclab/{component}@sha256:<64 lowercase hex characters>")
-        images[component] = image
+    components = ("auth", "envoy-gateway", "app-service", "bfl", "l4-bfl-proxy")
+    lock = Path(__file__).with_suffix(".json")
+    try:
+        images = json.loads(lock.read_text())
+    except FileNotFoundError:
+        images = {
+            name: os.environ.get("OLARES_" + name.upper().replace("-", "_") + "_IMAGE", "")
+            for name in components
+        }
+    if not isinstance(images, dict) or set(images) != set(components):
+        sys.exit(f"{lock.name} must specify exactly {', '.join(components)}")
+    for component, image in images.items():
+        if not isinstance(image, str) or not re.fullmatch(r"beclab/" + component + r"@sha256:[0-9a-f]{64}", image):
+            sys.exit(f"{component} requires beclab/{component}@sha256:<64 lowercase hex characters>")
     return images
 
 
@@ -26,7 +34,7 @@ def stage(base, images):
         (base / "launcher/l4-proxy-release.yaml", "l4-bfl-proxy", 1),
     ]
     controller = Path(__file__).resolve().parents[1] / "cli/pkg/bootstrap/trafficpolicy/olares-traffic-policy-controller.yaml"
-    manifest, count = re.subn(r"(?m)^( +image: )beclab/app-service:[\w.-]+$", lambda m: m[1]+images["app-service"], controller.read_text())
+    manifest, count = re.subn(r"(?m)^( +image: )beclab/app-service(?::[\w.-]+|@sha256:[0-9a-f]{64})$", lambda m: m[1]+images["app-service"], controller.read_text())
     if count != 1:
         sys.exit("expected one unified traffic controller image")
     outputs = {base / "network-policy-controller.yaml": manifest}

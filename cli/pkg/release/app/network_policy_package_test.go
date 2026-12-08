@@ -2,6 +2,8 @@ package app
 
 import (
 	"bytes"
+	"encoding/json"
+	"errors"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -21,11 +23,22 @@ func TestPackageRetiresLegacyNetworkPoliciesOnReuse(t *testing.T) {
 		pins[name] = "beclab/" + name + "@sha256:" + strings.Repeat(string("abcde"[i]), 64)
 		t.Setenv("OLARES_"+strings.ToUpper(strings.ReplaceAll(name, "-", "_"))+"_IMAGE", pins[name])
 	}
+	// This test stages the real source tree. Once a release lock is committed,
+	// its reviewed references take precedence over the fixture environment.
+	data, err := os.ReadFile(filepath.Join(root, "build/direct-auth-images.json"))
+	if err == nil {
+		pins = nil
+		if err := json.Unmarshal(data, &pins); err != nil {
+			t.Fatal(err)
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(err)
+	}
 	want, err := os.ReadFile(filepath.Join(root, "cli/pkg/bootstrap/trafficpolicy/olares-traffic-policy-controller.yaml"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	want = regexp.MustCompile(`beclab/app-service:[\w.-]+`).ReplaceAll(want, []byte(pins["app-service"]))
+	want = regexp.MustCompile(`beclab/app-service(?::[\w.-]+|@sha256:[0-9a-f]{64})`).ReplaceAll(want, []byte(pins["app-service"]))
 	run := func() {
 		t.Helper()
 		cmd := exec.Command("bash", "build/package.sh")
