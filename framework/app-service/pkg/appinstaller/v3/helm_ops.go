@@ -108,7 +108,7 @@ func (h *HelmOpsV3) Install() error {
 		}
 	}
 
-	if err = h.RegisterOrUnregisterAppProvider(v1.Register); err != nil {
+	if err = h.RegisterProviderAccess(); err != nil {
 		klog.Errorf("Failed to register app provider err=%v", err)
 		h.Uninstall()
 		return err

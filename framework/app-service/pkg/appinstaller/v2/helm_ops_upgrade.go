@@ -3,7 +3,6 @@ package v2
 import (
 	"errors"
 	"github.com/beclab/Olares/framework/app-service/pkg/appcfg"
-	v1 "github.com/beclab/Olares/framework/app-service/pkg/appinstaller"
 	"github.com/beclab/Olares/framework/app-service/pkg/errcode"
 	"github.com/beclab/Olares/framework/app-service/pkg/helm"
 	"github.com/beclab/Olares/framework/app-service/pkg/kubesphere"
@@ -41,6 +40,10 @@ func (h *HelmOpsV2) Upgrade() error {
 	// in v2, if app is multi-charts and has a cluster shared chart,
 	//  middleware namespace is always os-platform
 	middlewareNamespace := "os-platform"
+	if err := h.PrepareProviderUpgrade(); err != nil {
+		return err
+	}
+
 	err = h.TaprApply(values, middlewareNamespace)
 	if err != nil {
 		klog.Errorf("tapr apply err %v", err)
@@ -83,7 +86,7 @@ func (h *HelmOpsV2) Upgrade() error {
 		return err
 	}
 
-	if err = h.RegisterOrUnregisterAppProvider(v1.Register); err != nil {
+	if err = h.RegisterProviderAccess(); err != nil {
 		klog.Errorf("Failed to register app provider err=%v", err)
 		return err
 	}

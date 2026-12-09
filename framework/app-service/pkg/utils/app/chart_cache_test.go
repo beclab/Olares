@@ -388,3 +388,25 @@ func TestGetIndexAndDownloadChartFallsBackWhenReferenceMissing(t *testing.T) {
 		t.Fatalf("index fetched %d time(s), want 1", indexHits.Load())
 	}
 }
+
+func TestInstalledChartDigestUsesInstallerMarker(t *testing.T) {
+	t.Chdir(t.TempDir())
+	pkg := chartTgz(t, "notes", "1.0.0")
+	sum := sumHex(pkg)
+	chart, err := storeChartPackage("./charts", opts("notes"), "1.0.0", sum, pkg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := InstalledChartDigest(chart); got != "sha256:"+sum || err != nil {
+		t.Fatalf("digest %q, err %v", got, err)
+	}
+	if err := os.WriteFile(filepath.Join(chart, chartCompleteMarker), []byte(sum), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(filepath.Dir(chart), chartCompleteMarker), []byte(strings.Repeat("0", 64)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := InstalledChartDigest(chart); err == nil {
+		t.Fatal("accepted a chart-supplied digest in place of its installer marker")
+	}
+}

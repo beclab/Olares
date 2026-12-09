@@ -84,7 +84,7 @@ spec:
             mountPath: /etc/certs
       containers:
       - name: app-admission
-        image: beclab/app-admission:1.12.9-26c28ec00
+        image: beclab/app-admission@sha256:82cfdfcefa13957e436ae2392935a8fc5c47061beeeeca0fbe75b8436afc84fe
         ports:
         - name: webhook
           containerPort: 8433
@@ -126,7 +126,7 @@ spec:
         - name: BLUETOOTH_AUDIO_PROXY_IMAGE
           value: "beclab/bluetooth-audio-proxy:0.1.2"
         - name: MESH_IN_AGENT_IMAGE
-          value: "beclab/mesh-in-agent:1.30.0-r5"
+          value: "beclab/mesh-in-agent:3a7d01bf2"
         - name: MESH_OUT_AGENT_IMAGE
           value: "beclab/mesh-out-agent:1.30.0-r4"
         volumeMounts:
