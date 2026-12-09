@@ -1,0 +1,59 @@
+apiVersion: policy.linkerd.io/v1beta3
+kind: Server
+metadata:
+  name: integration-provider
+  namespace: os-protected
+spec:
+  podSelector:
+    matchLabels:
+      app: integration
+  port: 28080
+  proxyProtocol: HTTP/1
+  accessPolicy: deny
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: integration-files-accounts
+  namespace: os-protected
+spec:
+  parentRefs:
+    - group: policy.linkerd.io
+      kind: Server
+      name: integration-provider
+  rules:
+    - matches:
+        - method: POST
+          path:
+            type: Exact
+            value: /api/account/list
+        - method: POST
+          path:
+            type: Exact
+            value: /api/account/retrieve
+---
+apiVersion: policy.linkerd.io/v1alpha1
+kind: MeshTLSAuthentication
+metadata:
+  name: integration-files-accounts
+  namespace: os-protected
+spec:
+  identityRefs:
+    - kind: ServiceAccount
+      name: os-internal
+      namespace: os-framework
+---
+apiVersion: policy.linkerd.io/v1alpha1
+kind: AuthorizationPolicy
+metadata:
+  name: integration-files-accounts
+  namespace: os-protected
+spec:
+  targetRef:
+    group: gateway.networking.k8s.io
+    kind: HTTPRoute
+    name: integration-files-accounts
+  requiredAuthenticationRefs:
+    - group: policy.linkerd.io
+      kind: MeshTLSAuthentication
+      name: integration-files-accounts
