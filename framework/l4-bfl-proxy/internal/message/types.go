@@ -79,15 +79,32 @@ type SSLConfig struct {
 	Ephemeral bool
 }
 
+// EntryMTLSMaterial is L4→app-gateway client trust material (Entry CA, not Linkerd).
+type EntryMTLSMaterial struct {
+	ClientCert string
+	ClientKey  string
+	CA         string
+}
+
+func (m *EntryMTLSMaterial) Ready() bool {
+	return m != nil && m.ClientCert != "" && m.ClientKey != "" && m.CA != ""
+}
+
 type Resources struct {
-	Users []*UserInfo
+	Users                 []*UserInfo
+	EntryMTLS             *EntryMTLSMaterial
+	UnavailableEntryUsers []string
 }
 
 func (r *Resources) DeepCopy() *Resources {
 	if r == nil {
 		return nil
 	}
-	out := &Resources{}
+	out := &Resources{UnavailableEntryUsers: append([]string(nil), r.UnavailableEntryUsers...)}
+	if r.EntryMTLS != nil {
+		cp := *r.EntryMTLS
+		out.EntryMTLS = &cp
+	}
 	if r.Users != nil {
 		for _, u := range r.Users {
 			uc := *u
@@ -126,6 +143,7 @@ func (r *Resources) DeepCopy() *Resources {
 
 // Sort sorts all list fields for deterministic comparison and stable xDS output.
 func (r *Resources) Sort() {
+	sort.Strings(r.UnavailableEntryUsers)
 	sort.Slice(r.Users, func(i, j int) bool {
 		return r.Users[i].Name < r.Users[j].Name
 	})
