@@ -1,4 +1,6 @@
-
+{{- if ne .Release.Namespace (printf "user-space-%s" .Values.bfl.username) -}}
+{{- fail "system-server requires the owning tenant namespace" -}}
+{{- end -}}
 ---
 apiVersion: v1
 kind: ServiceAccount
@@ -70,7 +72,14 @@ spec:
     metadata:
       labels:
         app: systemserver
+        traffic.olares.io/platform-mesh: "true"
       annotations:
+        # Static Envoy bootstrap changes require a new Pod, not just a CM update.
+        traffic.olares.io/auth-proxy-context-version: "1"
+        linkerd.io/inject: enabled
+        config.linkerd.io/default-inbound-policy: deny
+        config.linkerd.io/proxy-enable-native-sidecar: "true"
+        traffic.olares.io/mtls-mode: Required
 {{ if .Values.telemetry }}
         instrumentation.opentelemetry.io/go-container-names: system-server
         instrumentation.opentelemetry.io/inject-go: olares-instrumentation
@@ -82,15 +91,20 @@ spec:
       priorityClassName: "system-cluster-critical"
       containers:
       - name: system-server
-        image: beclab/system-server:0.1.37
+        {{/* Offline image-manifest.sh marker: .Values.meshSystemServerImage | default "beclab/system-server@sha256:6810c67889b9825f1199334df993bd575d242cfdbb1106566ae0669eb5c6118c" */}}
+        image: beclab/system-server@sha256:6810c67889b9825f1199334df993bd575d242cfdbb1106566ae0669eb5c6118c
         imagePullPolicy: IfNotPresent
         ports:
         - containerPort: 80
+        - name: provider-api
+          containerPort: 28080
         command:
         - /system-server
         - -v
         - "6"
         env:
+        - name: NONCE_AUTHORIZATION_MODE
+          value: linkerd
         - name: MY_NAMESPACE
           valueFrom:
             fieldRef:
@@ -110,6 +124,12 @@ spec:
           containerPort: 27017
         - name: pg-proxy
           containerPort: 5432
+        - name: nats-proxy
+          containerPort: 4222
+        - name: infisical-proxy
+          containerPort: 8080
+        - name: bfl-proxy
+          containerPort: 3000
         - name: auth-proxy
           containerPort: 9091
         - name: knowledge-proxy
@@ -206,6 +226,9 @@ data:
                     "@type": type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy
                     stat_prefix: destination
                     cluster: cluster_nats_proxy
+        # Bind tenant context only on the authorization hop, never on the
+        # original browser/business request. Session identity comes back from
+        # Authelia and is imported by the gateway after authorization succeeds.
         - name: listener_auth_backend_proxy
           address:
             socket_address:
@@ -213,11 +236,33 @@ data:
               port_value: 9091
           filter_chains:
             - filters:
-                - name: envoy.filters.network.tcp_proxy
+                - name: envoy.filters.network.http_connection_manager
                   typed_config:
-                    "@type": type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy
-                    stat_prefix: destination
-                    cluster: cluster_auth_backend_proxy
+                    "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+                    stat_prefix: auth_backend_proxy
+                    use_remote_address: false
+                    skip_xff_append: true
+                    request_headers_timeout: 10s
+                    stream_idle_timeout: 60s
+                    route_config:
+                      name: tenant_auth_backend
+                      virtual_hosts:
+                        - name: tenant_auth_backend
+                          domains: ["*"]
+                          routes:
+                            - match: { prefix: "/" }
+                              route:
+                                cluster: cluster_auth_backend_proxy
+                                timeout: 15s
+                              request_headers_to_add:
+                                - header:
+                                    key: X-BFL-USER
+                                    value: {{ .Values.bfl.username | quote }}
+                                  append_action: OVERWRITE_IF_EXISTS_OR_ADD
+                    http_filters:
+                      - name: envoy.filters.http.router
+                        typed_config:
+                          "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
         - name: listener_knowledge_api_proxy
           address:
             socket_address:
@@ -279,7 +324,7 @@ data:
                       address:
                         socket_address:
                           address: redis-cluster-proxy.os-platform.svc.cluster.local
-                          port_value: 6379  
+                          port_value: 6379
         - name: cluster_mongo_proxy
           connect_timeout: 30s
           type: LOGICAL_DNS
@@ -292,7 +337,7 @@ data:
                       address:
                         socket_address:
                           address: mongo-cluster-mongos.os-platform.svc.cluster.local
-                          port_value: 27017  
+                          port_value: 27017
         - name: cluster_pg_proxy
           connect_timeout: 30s
           type: LOGICAL_DNS
@@ -331,7 +376,7 @@ data:
                       address:
                         socket_address:
                           address: authelia-backend.os-framework.svc.cluster.local
-                          port_value: 9091  
+                          port_value: 9091
         - name: cluster_knowledge_api_proxy
           connect_timeout: 30s
           type: LOGICAL_DNS
@@ -344,7 +389,7 @@ data:
                       address:
                         socket_address:
                           address: rss-svc.os-framework.svc.cluster.local
-                          port_value: 3010  
+                          port_value: 3010
         - name: cluster_fakes3_proxy
           connect_timeout: 30s
           type: LOGICAL_DNS
@@ -357,7 +402,7 @@ data:
                       address:
                         socket_address:
                           address: tapr-s3-svc.os-platform.svc.cluster.local
-                          port_value: 4568  
+                          port_value: 4568
         - name: cluster_infisical_proxy
           connect_timeout: 30s
           type: LOGICAL_DNS
@@ -388,5 +433,3 @@ kind: ConfigMap
 metadata:
   name: systemserver-proxy-configs
   namespace: user-system-{{ .Values.bfl.username }}
-
-    

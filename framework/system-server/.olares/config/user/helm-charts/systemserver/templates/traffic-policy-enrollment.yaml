@@ -1,0 +1,34 @@
+{{- $space := .Release.Namespace -}}
+{{- $tenant := trimPrefix "user-space-" $space -}}
+{{- if or (gt (len $tenant) 51) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $tenant)) (ne $space (printf "user-space-%s" $tenant)) -}}
+{{- fail "mesh enrollment requires the owning tenant namespace" -}}
+{{- end -}}
+{{- $source := lookup "v1" "Namespace" "" $space -}}
+{{- range $target := list (printf "user-system-%s" $tenant) }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: olares-mesh-systemserver-{{ $tenant }}
+  namespace: {{ $target }}
+  labels:
+    traffic.olares.io/release-mesh: systemserver
+  {{- if and (ne $target $space) (not $source) ($.Capabilities.APIVersions.Has "v1/Namespace") }}
+  {{- fail "source namespace is required for shared mesh grants" }}
+  {{- end }}
+  {{- if and (ne $target $space) $source }}
+  ownerReferences:
+    - apiVersion: v1
+      kind: Namespace
+      name: {{ $space }}
+      uid: {{ required "source namespace UID is required for shared mesh grants" (dig "metadata" "uid" "" $source) | quote }}
+  {{- end }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: olares-release-mesh-writer
+subjects:
+  - kind: ServiceAccount
+    name: olares-traffic-policy-controller
+    namespace: kube-system
+{{- end }}
