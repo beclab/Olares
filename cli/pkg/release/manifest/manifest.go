@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/Masterminds/semver/v3"
+	"github.com/beclab/Olares/cli/pkg/release"
 	dockerref "github.com/containerd/containerd/reference/docker"
 	"sigs.k8s.io/kustomize/kyaml/yaml"
 )
@@ -46,6 +47,7 @@ type Manager struct {
 	cdnURL              string
 	ignoreMissingImages bool
 	extractedImages     []string
+	requiredImages      map[string]bool
 	extractedComponents []BinaryOutput
 }
 
@@ -59,22 +61,36 @@ func NewManager(olaresRepoRoot, distPath, cdnURL string, ignoreMissingImages boo
 }
 
 func (m *Manager) Generate() error {
-	if err := m.scan(); err != nil {
+	return m.GenerateForRelease("", "")
+}
+
+func (m *Manager) GenerateForRelease(version, releaseID string) error {
+	if err := m.scan(version, releaseID); err != nil {
 		return fmt.Errorf("failed to scan Olares repository for images and components: %v", err)
 	}
 
 	manifestPath := filepath.Join(m.distPath, "installation.manifest")
-	f, err := os.OpenFile(manifestPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
+	f, err := os.CreateTemp(m.distPath, "installation.manifest-*")
 	if err != nil {
 		return err
 	}
+	defer os.Remove(f.Name())
 	defer f.Close()
 
 	if err := m.writeComponents(f); err != nil {
 		return err
 	}
 
-	return m.writeImages(f)
+	if err := m.writeImages(f); err != nil {
+		return err
+	}
+	if err := f.Chmod(0644); err != nil {
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), manifestPath)
 }
 
 func (m *Manager) downloadChecksum(name string) (string, error) {
@@ -100,7 +116,11 @@ func (m *Manager) downloadChecksum(name string) (string, error) {
 		return "", fmt.Errorf("failed to read http body for checksum: %v", err)
 	}
 
-	return strings.Fields(string(body))[0], nil
+	fields := strings.Fields(string(body))
+	if len(fields) == 0 {
+		return "", fmt.Errorf("empty checksum response for %s", name)
+	}
+	return fields[0], nil
 }
 
 func (m *Manager) writeComponents(out io.Writer) error {
@@ -129,6 +149,9 @@ func (m *Manager) writeComponents(out io.Writer) error {
 		if err != nil {
 			return err
 		}
+		if component.ID == "olaresd" && m.requiredImages != nil && (checksumAMD64 == "" || checksumARM64 == "") {
+			return fmt.Errorf("missing candidate daemon checksum for %s", fileName)
+		}
 
 		_, err = fmt.Fprintf(out, "%s,%s,%s,%s,%s,%s,%s,%s\n",
 			fileName, path, "", urlAMD64, checksumAMD64, urlARM64, checksumARM64, component.ID)
@@ -155,7 +178,7 @@ func (m *Manager) writeImages(out io.Writer) error {
 			return fmt.Errorf("failed to download AMD64 checksum for %s: %v", image, err)
 		}
 		if checksumAMD64 == "" {
-			if m.ignoreMissingImages {
+			if m.ignoreMissingImages && !m.requiredImages[image] {
 				fmt.Printf("skipping image %s due to missing checksum\n", image)
 				continue
 			}
@@ -165,6 +188,9 @@ func (m *Manager) writeImages(out io.Writer) error {
 		checksumARM64, err := m.downloadChecksum("arm64/" + md5Name)
 		if err != nil {
 			return fmt.Errorf("failed to download ARM64 checksum for %s: %v", image, err)
+		}
+		if checksumARM64 == "" && (m.requiredImages[image] || !m.ignoreMissingImages) {
+			return fmt.Errorf("got empty ARM64 checksum for image %s", image)
 		}
 
 		_, err = fmt.Fprintf(out, "%s.tar.gz,%s,%s,%s,%s,%s,%s,%s\n",
@@ -177,16 +203,39 @@ func (m *Manager) writeImages(out io.Writer) error {
 	return nil
 }
 
-func (m *Manager) scan() error {
+func (m *Manager) scan(version, releaseID string) error {
+	m.extractedComponents = nil
+	m.requiredImages = nil
 	var images []string
 	uniqueComponents := make(map[string]BinaryOutput)
-
-	err := filepath.Walk(m.olaresRepoRoot, func(filePath string, info os.FileInfo, err error) error {
+	direct, err := release.HasDirectAuth(m.olaresRepoRoot)
+	if err != nil {
+		return err
+	}
+	if direct {
+		m.requiredImages = make(map[string]bool)
+	}
+	err = filepath.Walk(m.olaresRepoRoot, func(filePath string, info os.FileInfo, err error) error {
 		if err != nil {
 			if os.IsNotExist(err) {
 				return nil
 			}
 			return err
+		}
+
+		if info.IsDir() {
+			if filePath != m.olaresRepoRoot && strings.HasPrefix(info.Name(), ".") && info.Name() != ".olares" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if direct && !strings.Contains(filepath.ToSlash(filePath), "/.olares/") {
+			return nil
+		}
+		// The retired chart is removed from the direct Auth bundle. Exclude its
+		// images only when building a source checkout with that install contract.
+		if direct && strings.Contains(filepath.ToSlash(filePath), "/config/user/helm-charts/systemserver/") {
+			return nil
 		}
 
 		// shortcut to Olares manifest file
@@ -216,7 +265,7 @@ func (m *Manager) scan() error {
 		}
 
 		// extract image from ordinary kubernetes yaml files
-		if !info.IsDir() && (strings.HasSuffix(filePath, ".yaml") || strings.HasSuffix(filePath, ".yml")) {
+		if strings.HasSuffix(filePath, ".yaml") || strings.HasSuffix(filePath, ".yml") {
 			targetFile, err := os.Open(filePath)
 			if err != nil {
 				if os.IsNotExist(err) {
@@ -224,7 +273,9 @@ func (m *Manager) scan() error {
 				}
 				return err
 			}
+			defer targetFile.Close()
 			scanner := bufio.NewScanner(targetFile)
+			scanner.Buffer(nil, 16<<20)
 			for scanner.Scan() {
 				line := scanner.Text()
 				if !strings.HasPrefix(strings.TrimSpace(line), "image:") {
@@ -239,11 +290,16 @@ func (m *Manager) scan() error {
 				}
 				images = append(images, image)
 			}
+			if err := scanner.Err(); err != nil {
+				return err
+			}
 		}
 
 		return nil
 	})
-
+	if err != nil {
+		return err
+	}
 	uniqueImages := make(map[string]struct{})
 
 	for _, image := range images {
@@ -257,11 +313,20 @@ func (m *Manager) scan() error {
 			return fmt.Errorf("failed to patch image %s: %v", image, err)
 		}
 
-		if _, err := dockerref.ParseDockerRef(image); err != nil {
+		ref, err := dockerref.ParseDockerRef(image)
+		if err != nil {
 			continue
 		}
 
 		uniqueImages[image] = struct{}{}
+		// These workloads are required for an offline first login, even when
+		// the caller allows optional images to be skipped.
+		if direct {
+			switch dockerref.FamiliarName(ref) {
+			case "beclab/auth", "beclab/envoy-gateway", "beclab/app-service", "beclab/bfl", "beclab/l4-bfl-proxy":
+				m.requiredImages[image] = true
+			}
+		}
 	}
 
 	var sortedImages []string
@@ -270,9 +335,16 @@ func (m *Manager) scan() error {
 	}
 	sort.Strings(sortedImages)
 	m.extractedImages = sortedImages
-
+	if direct {
+		if _, ok := uniqueComponents["olaresd"]; !ok {
+			return fmt.Errorf("direct Auth bundle is missing the olaresd component")
+		}
+		if version == "" || releaseID == "" {
+			return fmt.Errorf("direct Auth releases require the candidate daemon version and source revision")
+		}
+	}
 	for _, component := range uniqueComponents {
-		component, err = m.patchComponent(component)
+		component, err = m.patchComponent(component, version, releaseID)
 		if err != nil {
 			return err
 		}
@@ -281,6 +353,7 @@ func (m *Manager) scan() error {
 
 	return nil
 }
+
 func (m *Manager) getLatestDailyBuildTagAndCommit() (string, string, error) {
 	cmd := exec.Command("git", "tag", "-l")
 	cmd.Dir = m.olaresRepoRoot
@@ -356,26 +429,22 @@ func (m *Manager) patchImage(image string) (string, error) {
 	return image, nil
 }
 
-func (m *Manager) patchComponent(component BinaryOutput) (BinaryOutput, error) {
+func (m *Manager) patchComponent(component BinaryOutput, version, releaseID string) (BinaryOutput, error) {
 	if component.ID != "olaresd" {
 		return component, nil
 	}
 
-	latestDailyBuildTag, latestDailyBuildCommit, err := m.getLatestDailyBuildTagAndCommit()
-	if err != nil {
-		return BinaryOutput{}, fmt.Errorf("failed to get latest daily build tag (required to replace olaresd version): %v", err)
+	if releaseID == "" {
+		var err error
+		version, releaseID, err = m.getLatestDailyBuildTagAndCommit()
+		if err != nil {
+			return BinaryOutput{}, fmt.Errorf("resolve legacy daily daemon version: %w", err)
+		}
 	}
-
-	fmt.Printf("patching olaresd version to %s\n", latestDailyBuildTag)
-
-	component.Name = strings.ReplaceAll(component.Name, "#__VERSION__", latestDailyBuildTag)
-	component.AMD64 = strings.ReplaceAll(component.AMD64, "#__VERSION__", latestDailyBuildTag)
-	component.ARM64 = strings.ReplaceAll(component.ARM64, "#__VERSION__", latestDailyBuildTag)
-
-	releaseIDSuffix := fmt.Sprintf(".%s", latestDailyBuildCommit)
-	component.Name = strings.ReplaceAll(component.Name, "#__RELEASE_ID_SUFFIX__", releaseIDSuffix)
-	component.AMD64 = strings.ReplaceAll(component.AMD64, "#__RELEASE_ID_SUFFIX__", releaseIDSuffix)
-	component.ARM64 = strings.ReplaceAll(component.ARM64, "#__RELEASE_ID_SUFFIX__", releaseIDSuffix)
+	replace := strings.NewReplacer("#__VERSION__", version, "#__RELEASE_ID_SUFFIX__", "."+releaseID)
+	component.Name = replace.Replace(component.Name)
+	component.AMD64 = replace.Replace(component.AMD64)
+	component.ARM64 = replace.Replace(component.ARM64)
 	return component, nil
 
 }

@@ -4,9 +4,7 @@ import (
 	"path"
 
 	cc "github.com/beclab/Olares/cli/pkg/core/common"
-
 	kubekeyapiv1alpha2 "github.com/beclab/Olares/cli/apis/kubekey/v1alpha2"
-
 	"github.com/beclab/Olares/cli/pkg/bootstrap/os"
 	"github.com/beclab/Olares/cli/pkg/bootstrap/precheck"
 	"github.com/beclab/Olares/cli/pkg/certs"
@@ -35,6 +33,8 @@ func NewDarwinClusterPhase(runtime *common.KubeRuntime, manifestMap manifest.Ins
 			},
 		},
 		&kubesphere.DeployMiniKubeModule{},
+		&networkPolicyModule{},
+		&networkPolicyModule{wait: true},
 		&kubesphere.DeployModule{},
 		&ksplugins.DeployKsCoreConfigModule{}, // ks-core-config
 		&ksplugins.DeployPrometheusModule{},
@@ -72,10 +72,12 @@ func NewK3sCreateClusterPhase(runtime *common.KubeRuntime, manifestMap manifest.
 			},
 		},
 		&k3s.InitClusterModule{},
+		&networkPolicyModule{},
 		&dns.ClusterDNSModule{},
 		&k3s.StatusModule{},
 		&k3s.JoinNodesModule{},
 		&network.DeployNetworkPluginModule{},
+		&networkPolicyModule{wait: true},
 		&kubernetes.ConfigureKubernetesModule{},
 		&filesystem.ChownModule{},
 		&storage.DeployLocalVolumeModule{},
@@ -118,10 +120,12 @@ func NewCreateClusterPhase(runtime *common.KubeRuntime, manifestMap manifest.Ins
 			},
 		},
 		&kubernetes.InitKubernetesModule{},
+		&networkPolicyModule{},
 		&dns.ClusterDNSModule{},
 		&kubernetes.StatusModule{},
 		&kubernetes.JoinNodesModule{},
 		&network.DeployNetworkPluginModule{},
+		&networkPolicyModule{wait: true},
 		&kubernetes.ConfigureKubernetesModule{},
 		&filesystem.ChownModule{},
 		&certs.AutoRenewCertsModule{Skip: !runtime.Cluster.Kubernetes.EnableAutoRenewCerts()},
