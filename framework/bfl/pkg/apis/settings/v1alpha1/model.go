@@ -142,7 +142,8 @@ func NewL4ProxyDeploymentApplyConfiguration(namespace, serviceAccountName string
 	nodeSelectorOperatorExists := corev1.NodeSelectorOpExists
 
 	imageVersion := utils.EnvOrDefault("L4_PROXY_IMAGE_VERSION", "v0.2.0")
-	imageName := fmt.Sprintf("%s:%s", utils.EnvOrDefault("L4_PROXY_IMAGE_NAME", constants.L4ProxyImage), imageVersion)
+	legacyImage := fmt.Sprintf("%s:%s", utils.EnvOrDefault("L4_PROXY_IMAGE_NAME", constants.L4ProxyImage), imageVersion)
+	imageName := utils.EnvOrDefault("L4_PROXY_IMAGE", legacyImage)
 
 	return applyAppsv1.DeploymentApplyConfiguration{
 		TypeMetaApplyConfiguration: applyMetav1.TypeMetaApplyConfiguration{
