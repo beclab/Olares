@@ -29,6 +29,16 @@ const (
 	annotDecide                     = "gateway.olares.io/shared-caller-decide"
 )
 
+// LinkerdInitPrefixLength returns the leading Linkerd init and native proxy containers.
+func LinkerdInitPrefixLength(containers []corev1.Container) int {
+	for i, container := range containers {
+		if container.Name != "linkerd-init" && container.Name != LinkerdProxyContainer {
+			return i
+		}
+	}
+	return len(containers)
+}
+
 // ShouldInjectLinkerdProxy reports whether linkerd-proxy should be injected.
 // Same result as mesh-in (injectMeshIn).
 func ShouldInjectLinkerdProxy(injectMeshIn bool) bool {
@@ -127,9 +137,6 @@ func EnsureCallerNamespaceMeshAccess(ctx context.Context, c client.Client, names
 		}
 	}
 	if !changed {
-		if enable {
-			return EnsureAppGatewayMeshNetworkPolicies(ctx, c)
-		}
 		return nil
 	}
 	if err := c.Update(ctx, &ns); err != nil {
@@ -138,11 +145,6 @@ func EnsureCallerNamespaceMeshAccess(ctx context.Context, c client.Client, names
 	}
 	klog.Infof("mesh-xport: caller ns=%s in-cluster-caller=%v sharedNS=%v (ns inject not written)",
 		namespace, enable, isSharedNS)
-	if enable {
-		if err := EnsureAppGatewayMeshNetworkPolicies(ctx, c); err != nil {
-			return err
-		}
-	}
 	return nil
 }
 
