@@ -8,6 +8,7 @@ import (
 
 	"github.com/beclab/Olares/framework/app-service/pkg/apiserver/api"
 	"github.com/beclab/Olares/framework/app-service/pkg/constants"
+	"github.com/beclab/Olares/framework/app-service/pkg/gateway"
 	"github.com/beclab/Olares/framework/app-service/pkg/prometheus"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/users"
@@ -25,6 +26,7 @@ import (
 	"k8s.io/client-go/dynamic"
 	"k8s.io/klog/v2"
 	"k8s.io/utils/pointer"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 const userAnnotationLimitsCpuKey = "bytetrade.io/user-cpu-limit"
@@ -192,16 +194,24 @@ func (h *Handler) createUser(req *restful.Request, resp *restful.Response) {
 }
 
 func (h *Handler) deleteUser(req *restful.Request, resp *restful.Response) {
-	owner := req.Attribute(constants.UserContextAttribute).(string)
-
+	caller, ok := h.activeCaller(req, resp)
+	if !ok {
+		return
+	}
 	username := req.PathParameter("user")
 	if username == "" {
 		api.HandleBadRequest(resp, req, errors.New("user delete: no username provided"))
 		return
 	}
+	role := caller.Annotations[users.UserAnnotationOwnerRole]
+	if username == caller.Name || (role != "owner" && role != "admin") {
+		api.HandleForbidden(resp, req, errors.New("caller cannot delete this user"))
+		return
+	}
 
 	var user iamv1alpha2.User
-	err := h.ctrlClient.Get(req.Request.Context(), types.NamespacedName{Name: username}, &user)
+	ctx := req.Request.Context()
+	err := h.ctrlClient.Get(ctx, types.NamespacedName{Name: username}, &user)
 	if err != nil && !apierrors.IsNotFound(err) {
 		api.HandleError(resp, req, err)
 		return
@@ -210,15 +220,9 @@ func (h *Handler) deleteUser(req *restful.Request, resp *restful.Response) {
 		api.HandleBadRequest(resp, req, fmt.Errorf("user %s not found", username))
 		return
 	}
-	if user.Annotations[users.UserAnnotationOwnerRole] == "owner" {
-		api.HandleForbidden(resp, req, fmt.Errorf("user %s with role[owner] can not be deleted", user.Name))
-		return
-	}
-
-	user.Annotations[users.AnnotationUserDeleter] = owner
-	err = h.ctrlClient.Update(req.Request.Context(), &user)
-	if err != nil {
-		api.HandleError(resp, req, err)
+	targetRole := user.Annotations[users.UserAnnotationOwnerRole]
+	if targetRole != "normal" && !(role == "owner" && targetRole == "admin") {
+		api.HandleForbidden(resp, req, errors.New("caller cannot delete this user"))
 		return
 	}
 
@@ -226,10 +230,18 @@ func (h *Handler) deleteUser(req *restful.Request, resp *restful.Response) {
 		api.HandleBadRequest(resp, req, fmt.Errorf("user %s is under creating", username))
 		return
 	}
-	err = h.ctrlClient.Delete(req.Request.Context(), &user)
-	if err != nil && !apierrors.IsNotFound(err) {
-		api.HandleError(resp, req, err)
-		return
+	if user.DeletionTimestamp.IsZero() {
+		original := user.DeepCopy()
+		user.Annotations[users.AnnotationUserDeleter] = caller.Name
+		if err := h.ctrlClient.Patch(ctx, &user, client.MergeFromWithOptions(original, client.MergeFromWithOptimisticLock{})); err != nil {
+			api.HandleError(resp, req, err)
+			return
+		}
+		// Fail if a concurrent update changed the checked target or its role.
+		if err := h.ctrlClient.Delete(ctx, &user, client.Preconditions{UID: &user.UID, ResourceVersion: &user.ResourceVersion}); err != nil && !apierrors.IsNotFound(err) {
+			api.HandleError(resp, req, err)
+			return
+		}
 	}
 	resp.WriteAsJson(map[string]interface{}{
 		"code": 200,
@@ -238,6 +250,28 @@ func (h *Handler) deleteUser(req *restful.Request, resp *restful.Response) {
 		},
 	})
 	return
+}
+
+func (h *Handler) activeCaller(req *restful.Request, resp *restful.Response) (*iamv1alpha2.User, bool) {
+	name, _ := req.Attribute(constants.UserContextAttribute).(string)
+	if name == "" {
+		api.HandleUnauthorized(resp, req, errors.New("missing user identity"))
+		return nil, false
+	}
+	var caller iamv1alpha2.User
+	if err := h.ctrlClient.Get(req.Request.Context(), types.NamespacedName{Name: name}, &caller); err != nil {
+		if apierrors.IsNotFound(err) {
+			api.HandleUnauthorized(resp, req, errors.New("unknown user identity"))
+		} else {
+			api.HandleError(resp, req, err)
+		}
+		return nil, false
+	}
+	if !caller.DeletionTimestamp.IsZero() {
+		api.HandleForbidden(resp, req, errors.New("user is being deleted"))
+		return nil, false
+	}
+	return &caller, true
 }
 
 func (h *Handler) userStatus(req *restful.Request, resp *restful.Response) {
@@ -265,29 +299,52 @@ func (h *Handler) userStatus(req *restful.Request, resp *restful.Response) {
 		return
 	}
 
-	isEphemeral, zone, err := h.getUserDomainType(&user)
+	address, pending, err := h.wizardActivationAddress(req.Request.Context(), &user)
 	if err != nil {
 		api.HandleError(resp, req, err)
 		return
 	}
-	var address string
-	if isEphemeral {
-		address = fmt.Sprintf("wizard-%s.%s", username, zone)
+	status := user.Status.State
+	if pending {
+		// Older clients display the address as soon as they observe Created.
+		status = "Creating"
 	}
 
 	resp.WriteAsJson(map[string]interface{}{
 		"code": 200,
 		"data": map[string]interface{}{
 			"name":    username,
-			"status":  user.Status.State,
+			"status":  status,
 			"message": user.Status.Reason,
-			"address": map[string]string{
-				"wizard": address,
-			},
+			"address": address,
 		},
 		"message": user.Status.Reason,
 	})
 	return
+}
+
+type wizardAddress struct {
+	Wizard      string `json:"wizard"`
+	WizardLocal string `json:"wizard_local,omitempty"`
+}
+
+func (h *Handler) wizardActivationAddress(ctx context.Context, user *iamv1alpha2.User) (wizardAddress, bool, error) {
+	if user.Status.State != "Created" || !user.DeletionTimestamp.IsZero() || getWizardComplete(user) {
+		return wizardAddress{}, false, nil
+	}
+	ephemeral, zone, err := h.getUserDomainType(user)
+	if err != nil || !ephemeral {
+		return wizardAddress{}, false, err
+	}
+	hosts, err := gateway.ReadyWizardHosts(ctx, h.ctrlClient, user.Name, zone)
+	if err != nil || len(hosts) == 0 {
+		return wizardAddress{}, err == nil, err
+	}
+	address := wizardAddress{Wizard: hosts[0]}
+	if len(hosts) > 1 {
+		address.WizardLocal = hosts[1]
+	}
+	return address, false, nil
 }
 
 func (h *Handler) getUserDomainType(user *iamv1alpha2.User) (bool, string, error) {
@@ -368,14 +425,36 @@ func (h *Handler) handleUpdateUserLimits(req *restful.Request, resp *restful.Res
 }
 
 func (h *Handler) handleUsers(req *restful.Request, resp *restful.Response) {
-	var userList iamv1alpha2.UserList
-	err := h.ctrlClient.List(req.Request.Context(), &userList)
-	if err != nil {
+	username, _ := req.Attribute(constants.UserContextAttribute).(string)
+	identities := req.Request.Header.Values(constants.BflUserKey)
+	// Reject ambiguous headers because the mesh and HTTP server must agree
+	// on the caller even when a proxy joins repeated header values.
+	if username == "" || len(identities) != 1 || identities[0] != username || strings.Contains(username, ",") {
+		api.HandleUnauthorized(resp, req, errors.New("missing or ambiguous user identity"))
+		return
+	}
+	ctx := req.Request.Context()
+	var caller iamv1alpha2.User
+	if err := h.ctrlClient.Get(ctx, types.NamespacedName{Name: username}, &caller); err != nil {
+		if apierrors.IsNotFound(err) {
+			api.HandleUnauthorized(resp, req, errors.New("unknown user identity"))
+			return
+		}
 		api.HandleError(resp, req, err)
 		return
 	}
-	userInfo := make([]UserInfo, 0)
-	for _, user := range userList.Items {
+	visible := []iamv1alpha2.User{caller}
+	role := caller.Annotations[users.UserAnnotationOwnerRole]
+	if role == "owner" || role == "admin" {
+		var userList iamv1alpha2.UserList
+		if err := h.ctrlClient.List(ctx, &userList); err != nil {
+			api.HandleError(resp, req, err)
+			return
+		}
+		visible = userList.Items
+	}
+	userInfo := make([]UserInfo, 0, len(visible))
+	for _, user := range visible {
 		var roles []string
 		roles = []string{user.Annotations[users.UserAnnotationOwnerRole]}
 		u := UserInfo{
@@ -414,10 +493,6 @@ func (h *Handler) handleUsers(req *restful.Request, resp *restful.Response) {
 
 		u.WizardComplete = getWizardComplete(&user)
 		userInfo = append(userInfo, u)
-	}
-	if err != nil {
-		api.HandleError(resp, req, err)
-		return
 	}
 	resp.WriteAsJson(NewListResult(userInfo))
 }
@@ -468,6 +543,11 @@ func (h *Handler) handleUser(req *restful.Request, resp *restful.Response) {
 	u.Roles = roles
 
 	u.WizardComplete = getWizardComplete(&user)
+	address, _, err := h.wizardActivationAddress(req.Request.Context(), &user)
+	if err != nil {
+		klog.Warningf("resolve Wizard activation address for %s: %v", user.Name, err)
+	}
+	u.WizardAddress, u.WizardLocalAddress = address.Wizard, address.WizardLocal
 	resp.WriteAsJson(map[string]interface{}{
 		"code": 200,
 		"data": u,
@@ -518,8 +598,10 @@ type UserInfo struct {
 	Avatar            string `json:"avatar"`
 	Zone              string `json:"zone"`
 
-	TerminusName   string `json:"terminusName"`
-	WizardComplete bool   `json:"wizard_complete"`
+	TerminusName       string `json:"terminusName"`
+	WizardComplete     bool   `json:"wizard_complete"`
+	WizardAddress      string `json:"wizard_address,omitempty"`
+	WizardLocalAddress string `json:"wizard_local_address,omitempty"`
 
 	Roles []string `json:"roles"`
 
