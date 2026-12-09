@@ -1,11 +1,24 @@
 # Linkerd admission webhook TLS.
 #
-# - Webhook CR: main release (Helm owns; placeholder caBundle).
+# - Webhook CR: main release; retain the current CA until certgen reconciles it.
 # - *-k8s-tls Secret: Job-generated only (do not bake PEMs into the chart).
 # - Job/SA/RBAC: post-install,post-upgrade — needs Webhook CR from the main
 #   release, and must run after Helm may orphan-delete old baked Secrets.
 #
 # Do not put webhook TLS Secrets or these Webhook CRs in linkerd-control-plane.yaml.
+{{- define "olares.linkerdWebhookCA" -}}
+{{- $kind := index . 0 -}}
+{{- $service := index . 1 -}}
+{{- $configuration := lookup "admissionregistration.k8s.io/v1" $kind "" (printf "%s-webhook-config" $service) -}}
+{{- $bundle := "Cg==" -}}
+{{- range $configuration.webhooks -}}
+  {{- $target := default dict .clientConfig.service -}}
+  {{- if and (eq .name (printf "%s.linkerd.io" $service)) (eq $target.name $service) (eq $target.namespace "os-mesh") .clientConfig.caBundle -}}
+    {{- $bundle = .clientConfig.caBundle -}}
+  {{- end -}}
+{{- end -}}
+{{- $bundle -}}
+{{- end }}
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: MutatingWebhookConfiguration
@@ -44,7 +57,7 @@ webhooks:
       name: linkerd-proxy-injector
       namespace: os-mesh
       path: "/"
-    caBundle: Cg==
+    caBundle: {{ include "olares.linkerdWebhookCA" (list "MutatingWebhookConfiguration" "linkerd-proxy-injector") | quote }}
   failurePolicy: Ignore
   admissionReviewVersions: ["v1", "v1beta1"]
   rules:
@@ -78,7 +91,7 @@ webhooks:
       name: linkerd-sp-validator
       namespace: os-mesh
       path: "/"
-    caBundle: Cg==
+    caBundle: {{ include "olares.linkerdWebhookCA" (list "ValidatingWebhookConfiguration" "linkerd-sp-validator") | quote }}
   failurePolicy: Ignore
   admissionReviewVersions: ["v1", "v1beta1"]
   rules:
@@ -110,7 +123,7 @@ webhooks:
       name: linkerd-policy-validator
       namespace: os-mesh
       path: "/"
-    caBundle: Cg==
+    caBundle: {{ include "olares.linkerdWebhookCA" (list "ValidatingWebhookConfiguration" "linkerd-policy-validator") | quote }}
   failurePolicy: Ignore
   admissionReviewVersions: ["v1", "v1beta1"]
   rules:
@@ -257,7 +270,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: webhook-certgen
-          image: beclab/linkerd-pki-guardian@sha256:50b18ca1c8ee703e157cf530be9aae48a35198974203aca54c69622af66bf556
+          image: beclab/linkerd-pki-guardian@sha256:0adc8f49dd5b7fccc03a7f0b511396a393909726f52063f05b3da5de292d1220
           imagePullPolicy: IfNotPresent
           command:
             - /usr/local/bin/linkerd-pki-guardian
