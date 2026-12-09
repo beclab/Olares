@@ -16,7 +16,6 @@ import (
 	iamv1alpha2 "github.com/beclab/api/iam/v1alpha2"
 	"github.com/beclab/l4-bfl-proxy/internal/message"
 	"github.com/beclab/l4-bfl-proxy/internal/tlsutil"
-	toolscache "k8s.io/client-go/tools/cache"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	corev1 "k8s.io/api/core/v1"
@@ -33,6 +32,7 @@ const (
 
 	userAnnotationDid         = "bytetrade.io/did"
 	userAnnotationZone        = "bytetrade.io/zone"
+	userAnnotationWizard      = "bytetrade.io/wizard-status"
 	userAnnotationOwnerRole   = "bytetrade.io/owner-role"
 	userLauncherAccessLevel   = "bytetrade.io/launcher-access-level"
 	userLauncherAllowCIDR     = "bytetrade.io/launcher-allow-cidr"
@@ -122,7 +122,7 @@ func (p *Provider) SetupWithManager(ctx context.Context) error {
 		DeleteFunc: func(_ interface{}) { p.notifyChanged() },
 	}
 
-	if _, err = cmInformer.AddEventHandler(toolscache.FilteringResourceEventHandler{
+	if _, err = cmInformer.AddEventHandler(cache.FilteringResourceEventHandler{
 		FilterFunc: func(obj interface{}) bool {
 			cm, ok := obj.(*corev1.ConfigMap)
 			if !ok {
@@ -135,7 +135,7 @@ func (p *Provider) SetupWithManager(ctx context.Context) error {
 		return fmt.Errorf("add configmap event handler: %w", err)
 	}
 
-	if _, err := appInformer.AddEventHandler(toolscache.FilteringResourceEventHandler{
+	if _, err := appInformer.AddEventHandler(cache.FilteringResourceEventHandler{
 		FilterFunc: func(obj interface{}) bool {
 			_, ok := obj.(*appv1alpha1.Application)
 			return ok
@@ -145,7 +145,7 @@ func (p *Provider) SetupWithManager(ctx context.Context) error {
 		return fmt.Errorf("add application event handler failed: %w", err)
 	}
 
-	if _, err = userInformer.AddEventHandler(toolscache.FilteringResourceEventHandler{
+	if _, err = userInformer.AddEventHandler(cache.FilteringResourceEventHandler{
 		FilterFunc: func(obj interface{}) bool {
 			user, ok := obj.(*iamv1alpha2.User)
 			if !ok {
@@ -161,7 +161,7 @@ func (p *Provider) SetupWithManager(ctx context.Context) error {
 		return fmt.Errorf("add user event handler: %w", err)
 	}
 
-	if _, err = podInformer.AddEventHandler(toolscache.FilteringResourceEventHandler{
+	if _, err = podInformer.AddEventHandler(cache.FilteringResourceEventHandler{
 		FilterFunc: func(obj interface{}) bool {
 			pod, ok := obj.(*corev1.Pod)
 			if !ok {
@@ -174,7 +174,7 @@ func (p *Provider) SetupWithManager(ctx context.Context) error {
 		return fmt.Errorf("add pod event handler: %w", err)
 	}
 
-	if _, err = svcInformer.AddEventHandler(toolscache.FilteringResourceEventHandler{
+	if _, err = svcInformer.AddEventHandler(cache.FilteringResourceEventHandler{
 		FilterFunc: func(obj interface{}) bool {
 			_, ok := obj.(*corev1.Service)
 			return ok
@@ -184,7 +184,7 @@ func (p *Provider) SetupWithManager(ctx context.Context) error {
 		return fmt.Errorf("add service event handler: %w", err)
 	}
 
-	if _, err = userEnvInformer.AddEventHandler(toolscache.FilteringResourceEventHandler{
+	if _, err = userEnvInformer.AddEventHandler(cache.FilteringResourceEventHandler{
 		FilterFunc: func(obj interface{}) bool {
 			userEnv, ok := obj.(*sysv1alpha1.UserEnv)
 			if !ok {
@@ -211,9 +211,25 @@ func (p *Provider) Start(ctx context.Context) error {
 		p.scheduleRetry(ctx)
 	}
 
+	// Entry mTLS Secret is fetched by name (no cluster-wide secret informer).
+	go p.entryMTLSPollLoop(ctx)
+
 	p.debounceLoop(ctx)
 	klog.Info("provider: stopped...")
 	return nil
+}
+
+func (p *Provider) entryMTLSPollLoop(ctx context.Context) {
+	ticker := time.NewTicker(30 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			p.notifyChanged()
+		}
+	}
 }
 
 func (p *Provider) notifyChanged() {
@@ -312,6 +328,8 @@ func (p *Provider) buildResources(ctx context.Context) (*message.Resources, erro
 		return nil, err
 	}
 	res.Users = users
+	res.EntryMTLS = p.loadEntryMTLS(ctx)
+	res.UnavailableEntryUsers = unavailableEntryUsers(userList, users)
 	res.RegistryAvailable, err = p.registryAvailable(ctx)
 	if err != nil {
 		return nil, err
@@ -321,6 +339,58 @@ func (p *Provider) buildResources(ctx context.Context) (*message.Resources, erro
 	}
 
 	return res, nil
+}
+
+// An active owner's missing TLS configuration must not look like first-user
+// bootstrap. The input inventory includes users omitted by listUsers.
+func unavailableEntryUsers(users []iamv1alpha2.User, serving []*message.UserInfo) []string {
+	ready := make(map[string]bool, len(serving))
+	for _, user := range serving {
+		ready[user.Name] = !user.IsEphemeral && user.SSL != nil
+	}
+	var unavailable []string
+	for _, user := range users {
+		ephemeral, _ := strconv.ParseBool(getAnnotation(&user, userAnnotationIsEphemeral))
+		if ready[user.Name] || ephemeral || !user.DeletionTimestamp.IsZero() {
+			continue
+		}
+		status := getAnnotation(&user, userAnnotationWizard)
+		// BFL may have staged a ConfigMap but must still be able to retry
+		// the User update that publishes the Zone and starts serving.
+		if getAnnotation(&user, userAnnotationZone) != "" || status == "wait_reset_password" || status == "completed" {
+			unavailable = append(unavailable, user.Name)
+		}
+	}
+	return unavailable
+}
+
+const (
+	entryMTLSNamespace  = "os-gateway"
+	entryMTLSSecretName = "olares-l4-agw-client"
+)
+
+func (p *Provider) loadEntryMTLS(ctx context.Context) *message.EntryMTLSMaterial {
+	reader := p.apiReader
+	if reader == nil {
+		reader = p.cache
+	}
+	var sec corev1.Secret
+	if err := reader.Get(ctx, client.ObjectKey{Namespace: entryMTLSNamespace, Name: entryMTLSSecretName}, &sec); err != nil {
+		if !apierrors.IsNotFound(err) {
+			klog.Errorf("provider: get entry mTLS secret failed: %v", err)
+		}
+		return nil
+	}
+	mat := &message.EntryMTLSMaterial{
+		ClientCert: string(sec.Data["client.crt"]),
+		ClientKey:  string(sec.Data["client.key"]),
+		CA:         string(sec.Data["ca.crt"]),
+	}
+	if !mat.Ready() {
+		klog.Warning("provider: entry mTLS secret present but incomplete")
+		return nil
+	}
+	return mat
 }
 
 func (p *Provider) registryAvailable(ctx context.Context) (bool, error) {
@@ -670,6 +740,10 @@ func (p *Provider) listUsers(ctx context.Context, userList []iamv1alpha2.User, r
 			}
 			return nil, err
 		}
+		if sslConfig.Zone == "" {
+			klog.Warningf("provider: user %s SSL config has no zone, skipping HTTPS", user.Name)
+			continue
+		}
 		if err := tlsutil.ValidateKeyPair(sslConfig.CertData, sslConfig.KeyData); err != nil {
 			klog.Warningf("provider: user %s SSL cert/key invalid, skipping HTTPS: %v", user.Name, err)
 			continue
@@ -767,15 +841,8 @@ func (p *Provider) getSSLConfig(ctx context.Context, username string) (*message.
 		return nil, fmt.Errorf("get ssl configmap: %w", err)
 	}
 
-	if cm.Data == nil {
-		return nil, fmt.Errorf("ssl configmap with empty data")
-	}
-	zone := cm.Data["zone"]
-	if zone == "" {
-		return nil, fmt.Errorf("ssl configmap with empty zone")
-	}
 	cfg := &message.SSLConfig{
-		Zone:     zone,
+		Zone:     cm.Data["zone"],
 		CertData: cm.Data["cert"],
 		KeyData:  cm.Data["key"],
 	}

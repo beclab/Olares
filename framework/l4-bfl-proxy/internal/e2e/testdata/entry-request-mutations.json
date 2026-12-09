@@ -1,0 +1,84 @@
+[
+  {
+    "remove": "x-bfl-user"
+  },
+  {
+    "remove": "x-caller-appid"
+  },
+  {
+    "remove": "x-caller-user"
+  },
+  {
+    "remove": "x-olares-caller-jwt"
+  },
+  {
+    "remove": "remote-user"
+  },
+  {
+    "remove": "remote-groups"
+  },
+  {
+    "remove": "remote-name"
+  },
+  {
+    "remove": "remote-email"
+  },
+  {
+    "remove": "remote-access-token"
+  },
+  {
+    "remove": "authelia-nonce"
+  },
+  {
+    "remove": "forwarded"
+  },
+  {
+    "remove": "x-forwarded-for"
+  },
+  {
+    "remove": "x-real-ip"
+  },
+  {
+    "remove": "x-original-forwarded-for"
+  },
+  {
+    "remove": "x-envoy-external-address"
+  },
+  {
+    "remove": "x-forwarded-host"
+  },
+  {
+    "remove": "x-forwarded-proto"
+  },
+  {
+    "remove": "x-forwarded-port"
+  },
+  {
+    "remove": "x-forwarded-uri"
+  },
+  {
+    "remove": "x-forwarded-method"
+  },
+  {
+    "remove": "x-original-url"
+  },
+  {
+    "remove": "x-original-method"
+  },
+  {
+    "removeOnMatch": {
+      "keyMatcher": {
+        "prefix": "remote-",
+        "ignoreCase": true
+      }
+    }
+  },
+  {
+    "removeOnMatch": {
+      "keyMatcher": {
+        "prefix": "authelia-",
+        "ignoreCase": true
+      }
+    }
+  }
+]
