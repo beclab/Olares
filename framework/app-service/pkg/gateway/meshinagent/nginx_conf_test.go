@@ -230,8 +230,8 @@ func TestInitContainerSpec(t *testing.T) {
 	}
 	script := strings.Join(c.Command, " ")
 	for _, want := range []string{
-		"iptables", "-I OUTPUT", "--dport 80", "REDIRECT", "16080", "os-gateway",
-		"--dport 443", "16443", `-d "$ip"`,
+		"iptables", "ip6tables", "-I OUTPUT", "REDIRECT", "16080", "os-gateway",
+		"16443", `-d "$ip"`,
 		`NGINX_UID="1651"`,
 		`LINKERD_UID="2102"`,
 		`ENVOY_UID="1555"`,
@@ -293,5 +293,16 @@ func TestCertsVolumeForViewer(t *testing.T) {
 	v2 := CertsVolumeForViewer("")
 	if v2.Secret == nil || v2.Secret.SecretName != "olares-mesh-in-certs" {
 		t.Fatalf("empty viewer secret = %#v", v2.Secret)
+	}
+}
+
+func TestInternalCallerJWTOverridesClientHeaderOnBothHTTPPaths(t *testing.T) {
+	got := RenderNginxConf(NginxConfInput{FailClosed: true, EnableHTTPS: true})
+	directive := "proxy_set_header " + callerjwt.CallerJWTHeaderName + " $mesh_in_caller_jwt;"
+	if strings.Count(got, directive) != 2 {
+		t.Fatal("HTTP and terminated HTTPS must overwrite the caller JWT from the platform token")
+	}
+	if strings.Contains(strings.ToLower(got), "$http_x_olares_caller_jwt") {
+		t.Fatal("internal credential must never be derived from a client header")
 	}
 }
