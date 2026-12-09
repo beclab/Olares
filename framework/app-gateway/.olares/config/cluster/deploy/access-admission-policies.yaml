@@ -1,0 +1,279 @@
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: olares-access-posture
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE", "DELETE"]
+        resources: ["configmaps"]
+        scope: Namespaced
+  matchConditions:
+    - name: protected-config
+      expression: >-
+        (request.namespace == 'os-app-access' &&
+        (request.operation == 'DELETE' ? oldObject.metadata.name : object.metadata.name) == 'app-access-runtime') ||
+        (request.namespace == 'os-gateway' &&
+        (request.operation == 'DELETE' ? oldObject.metadata.name : object.metadata.name) == 'olares-http-mesh-wave')
+  validations:
+    - expression: >-
+        request.userInfo.groups.exists(g, g == 'system:masters') ||
+        request.userInfo.username in [
+          'system:serviceaccount:kube-system:olares-cli',
+          'system:serviceaccount:os-platform:olares-app'
+        ]
+      message: Access posture is release controlled.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: olares-access-posture
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  policyName: olares-access-posture
+  validationActions: [Deny, Audit]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: olares-access-grant-lifecycle
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["access.olares.io"]
+        apiVersions: ["v1alpha1"]
+        operations: ["CREATE", "UPDATE", "DELETE"]
+        resources: ["appaccesspolicies"]
+        scope: Namespaced
+  validations:
+    - expression: "request.namespace == 'os-app-access'"
+      message: AppAccessPolicies belong in os-app-access.
+    - expression: "request.operation != 'DELETE'"
+      message: Revoke grants through desiredState to retain the revocation record.
+    - expression: >-
+        request.operation == 'DELETE' ||
+        (has(object.spec.binding.systemRuleRef) ?
+         (object.metadata.name == 'system-' +
+          (object.spec.binding.target.namespaceRef.name == 'os-framework' ?
+           object.spec.binding.source.namespaceRef.uid : object.spec.binding.target.namespaceRef.uid) + '.' +
+          object.spec.binding.systemRuleRef.ruleId + '.' + object.spec.binding.source.serviceAccount.name &&
+          (request.operation != 'CREATE' || request.userInfo.username ==
+           'system:serviceaccount:kube-system:olares-traffic-policy-controller')) :
+         has(object.spec.binding.requestRef) &&
+        object.metadata.name == 'request-' + object.spec.binding.requestRef.uid)
+      message: Each request or system rule has one durable grant per bound identity.
+    - expression: "request.operation != 'UPDATE' || oldObject.spec.desiredState != 'Revoked' || object.spec.desiredState == 'Revoked'"
+      message: Revoked grants cannot be reactivated.
+    - expression: "request.operation != 'UPDATE' || object.spec.binding == oldObject.spec.binding"
+      message: Approved grant bindings are immutable.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: olares-access-grant-lifecycle
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  policyName: olares-access-grant-lifecycle
+  validationActions: [Deny, Audit]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingWebhookConfiguration
+metadata:
+  name: olares-app-access-catalog
+webhooks:
+  - name: catalog.access.olares.io
+    failurePolicy: Fail
+    sideEffects: None
+    admissionReviewVersions: ["v1"]
+    timeoutSeconds: 5
+    clientConfig:
+      service:
+        namespace: os-framework
+        name: app-admission
+        port: 8433
+        path: /app-service/v1/access/catalog/validate
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: os-app-access
+    rules:
+      - apiGroups: ["access.olares.io"]
+        apiVersions: ["v1alpha1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["appcapabilitysets"]
+        scope: Namespaced
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: olares-access-projection-writer
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  failurePolicy: Fail
+  paramKind:
+    apiVersion: coordination.k8s.io/v1
+    kind: Lease
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["policy.linkerd.io"]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE", "DELETE"]
+        resources: ["servers", "authorizationpolicies", "meshtlsauthentications"]
+      - apiGroups: ["gateway.networking.k8s.io"]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE", "DELETE"]
+        resources: ["httproutes", "referencegrants"]
+  matchConditions:
+    - name: managed-projection
+      expression: >-
+        (request.operation != 'DELETE' && has(object.metadata.labels) &&
+        'app.kubernetes.io/managed-by' in object.metadata.labels &&
+        object.metadata.labels['app.kubernetes.io/managed-by'] == 'access-policy') ||
+        (request.operation != 'CREATE' && has(oldObject.metadata.labels) &&
+        'app.kubernetes.io/managed-by' in oldObject.metadata.labels &&
+        oldObject.metadata.labels['app.kubernetes.io/managed-by'] == 'access-policy')
+  validations:
+    - expression: >-
+        request.userInfo.username == 'system:serviceaccount:os-framework:os-internal' &&
+        params != null && has(params.spec.holderIdentity) &&
+        has(request.userInfo.extra) &&
+        'authentication.kubernetes.io/pod-uid' in request.userInfo.extra &&
+        request.userInfo.extra['authentication.kubernetes.io/pod-uid'] == [params.spec.holderIdentity]
+      message: Only the app-service Pod that holds the policy writer Lease can modify managed access projections.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: olares-access-projection-writer
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  policyName: olares-access-projection-writer
+  # Match before the API server looks up the writer Lease. A missing Lease
+  # must deny managed projections without blocking unrelated policies.
+  matchResources:
+    objectSelector:
+      matchLabels:
+        app.kubernetes.io/managed-by: access-policy
+  paramRef:
+    name: app-service-access-policy-writer
+    namespace: os-app-access
+    parameterNotFoundAction: Deny
+  validationActions: [Deny, Audit]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: olares-access-default-approval
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["access.olares.io"]
+        apiVersions: ["v1alpha1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["appaccessrequests", "appaccessrequests/status"]
+  matchConditions:
+    - name: approval-namespace
+      expression: request.namespace == 'os-app-access'
+  validations:
+    - expression: >-
+        request.operation != 'CREATE' || !has(object.spec.accessScope) ||
+        object.spec.accessScope.relation != 'SameUser' ||
+        request.userInfo.groups.exists(g, g == 'system:masters') ||
+        request.userInfo.username in ['system:serviceaccount:os-app-access:app-access-controller',
+          'system:serviceaccount:os-framework:os-internal']
+      message: Same-tenant requests must originate from the trusted installation service.
+    - expression: >-
+        request.subResource != 'status' || !has(object.status) ||
+        !has(object.status.decision) || !has(object.status.decision.approvalMode) ||
+        request.userInfo.username == 'system:serviceaccount:kube-system:olares-traffic-policy-controller'
+      message: Only the traffic policy controller can record a default approval.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: olares-access-default-approval
+spec:
+  policyName: olares-access-default-approval
+  validationActions: [Deny, Audit]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: olares-access-instance-registration
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["app.bytetrade.io"]
+        apiVersions: ["v1alpha1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["applications"]
+  variables:
+    - name: before
+      expression: "oldObject != null && has(oldObject.metadata.annotations) ? oldObject.metadata.annotations : {}"
+    - name: after
+      expression: "has(object.metadata.annotations) ? object.metadata.annotations : {}"
+  validations:
+    - expression: >-
+        ['access.olares.io/catalog-uid', 'access.olares.io/provider-capabilities', 'access.olares.io/artifact-digest',
+         'access.olares.io/publisher-id', 'access.olares.io/release-version'].all(k,
+          (k in variables.before) == (k in variables.after) &&
+          (!(k in variables.before) || variables.before[k] == variables.after[k])) ||
+        (request.userInfo.username == 'system:serviceaccount:os-framework:os-internal' &&
+         has(request.userInfo.extra) && 'authentication.kubernetes.io/pod-name' in request.userInfo.extra &&
+         request.userInfo.extra['authentication.kubernetes.io/pod-name'].exists(n,n.startsWith('app-service-')))
+      message: Only the application installer may bind an installed instance to a reviewed release.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: olares-access-instance-registration
+spec:
+  policyName: olares-access-instance-registration
+  validationActions: [Deny, Audit]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: olares-access-reviewed-authority
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["access.olares.io"]
+        apiVersions: ["v1alpha1"]
+        operations: ["CREATE", "UPDATE", "DELETE"]
+        resources: ["appcapabilitysets", "appaccessrequests/status"]
+  validations:
+    - expression: >-
+        request.namespace == 'os-app-access' &&
+        (request.userInfo.groups.exists(g, g == 'system:masters') ||
+         request.userInfo.username == 'system:serviceaccount:os-app-access:app-access-controller' ||
+         (request.userInfo.username == 'system:serviceaccount:kube-system:olares-traffic-policy-controller' &&
+          ((request.resource.resource == 'appcapabilitysets' && request.operation == 'CREATE' &&
+            object.metadata.name.startsWith('system-activation-') && object.spec.reviewRef == 'olares-offline-release' &&
+            object.spec.release.applicationId == 'olares-activation' && object.spec.release.publisherId == 'olares') ||
+           (request.subResource == 'status' && request.operation == 'UPDATE' &&
+            has(object.status.decision) && has(object.status.decision.approvalMode) &&
+            object.status.decision.approvalMode == 'SameTenantDefault' && object.spec.accessScope.relation == 'SameUser'))))
+      message: Only the trusted review authority may record artifact reviews or user approval receipts.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: olares-access-reviewed-authority
+spec:
+  policyName: olares-access-reviewed-authority
+  validationActions: [Deny, Audit]
