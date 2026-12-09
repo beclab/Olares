@@ -503,3 +503,7 @@ func TestMarketDesktopTransportFollowsTheAcceptedTenantGrant(t *testing.T) {
 	})
 	check(false)
 }
+
+func meshedApp(app string) map[string]string {
+	return map[string]string{"app": app, "linkerd.io/control-plane-ns": "os-mesh"}
+}

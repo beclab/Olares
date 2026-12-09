@@ -12,7 +12,6 @@ import (
 
 	catalog "github.com/beclab/Olares/framework/app-service/networkpolicy"
 	"github.com/beclab/Olares/framework/app-service/networkpolicy/observation"
-	"github.com/beclab/Olares/framework/app-service/networkpolicy/systemrules"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -70,6 +69,7 @@ func Install(ctx context.Context, config *rest.Config, installerDir string) erro
 func applyNetworkController(ctx context.Context, dc dynamic.Interface, manifest io.Reader) error {
 	decoder := yaml.NewYAMLOrJSONDecoder(manifest, 4096)
 	resources := map[string]schema.GroupVersionResource{
+		"CustomResourceDefinition":         {Group: "apiextensions.k8s.io", Version: "v1", Resource: "customresourcedefinitions"},
 		"ConfigMap":                        {Version: "v1", Resource: "configmaps"},
 		"ServiceAccount":                   {Version: "v1", Resource: "serviceaccounts"},
 		"ClusterRole":                      {Group: "rbac.authorization.k8s.io", Version: "v1", Resource: "clusterroles"},
@@ -82,7 +82,15 @@ func applyNetworkController(ctx context.Context, dc dynamic.Interface, manifest 
 		"ValidatingAdmissionPolicy/olares-mesh-policy-writer":        true,
 		"ValidatingAdmissionPolicyBinding/olares-mesh-policy-writer": true,
 	}
+	expected["ClusterRole/olares-platform-traffic-admin"] = true
+	expected["ClusterRoleBinding/olares-platform-traffic-admin"] = true
+	expected["CustomResourceDefinition/platformtrafficpolicies.traffic.olares.io"] = true
+	expected["ValidatingAdmissionPolicy/olares-platform-traffic-policy"] = true
+	expected["ValidatingAdmissionPolicyBinding/olares-platform-traffic-policy"] = true
 	for kind := range resources {
+		if kind == "CustomResourceDefinition" {
+			continue
+		}
 		expected[kind+"/"+controllerName] = true
 	}
 	for {
@@ -107,14 +115,12 @@ func applyNetworkController(ctx context.Context, dc dynamic.Interface, manifest 
 			}
 			client = dc.Resource(gvr).Namespace(obj.GetNamespace())
 		}
-		if obj.GetKind() == "Deployment" {
-			if err := unstructured.SetNestedField(obj.Object, systemrules.Release, "spec", "template", "metadata", "annotations", "access.olares.io/system-rule-catalog"); err != nil {
-				return err
-			}
-		}
 		obj.SetLabels(map[string]string{catalog.OwnerLabel: controllerName})
 		current, err := client.Get(ctx, obj.GetName(), meta.GetOptions{})
 		if apierrors.IsNotFound(err) {
+			if obj.GetKind() == "ConfigMap" {
+				obj.SetAnnotations(map[string]string{"traffic.olares.io/platform-bootstrap": "pending"})
+			}
 			_, err = client.Create(ctx, obj, meta.CreateOptions{FieldManager: controllerName})
 		} else if err == nil {
 			if current.GetLabels()[catalog.OwnerLabel] != controllerName || current.GetDeletionTimestamp() != nil || len(current.GetOwnerReferences()) != 0 || current.GetAnnotations()["meta.helm.sh/release-name"] != "" {
@@ -123,6 +129,11 @@ func applyNetworkController(ctx context.Context, dc dynamic.Interface, manifest 
 			// Create establishes ownership atomically. The first subsequent apply
 			// transfers defaulted fields (notably VAP matchConstraints) from
 			// the create manager to SSA. Bind the patch to the inspected object.
+			if obj.GetKind() == "ConfigMap" {
+				if marker := current.GetAnnotations()["traffic.olares.io/platform-bootstrap"]; marker != "" {
+					obj.SetAnnotations(map[string]string{"traffic.olares.io/platform-bootstrap": marker})
+				}
+			}
 			obj.SetUID(current.GetUID())
 			obj.SetResourceVersion(current.GetResourceVersion())
 			data, marshalErr := obj.MarshalJSON()

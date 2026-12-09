@@ -11,6 +11,7 @@ import (
 	catalog "github.com/beclab/Olares/framework/app-service/networkpolicy"
 	"github.com/beclab/Olares/framework/app-service/networkpolicy/frameworkmesh"
 	"github.com/beclab/Olares/framework/app-service/networkpolicy/observation"
+	"github.com/beclab/Olares/framework/app-service/networkpolicy/platform"
 	"helm.sh/helm/v3/pkg/action"
 	"helm.sh/helm/v3/pkg/storage/driver"
 	core "k8s.io/api/core/v1"
@@ -57,6 +58,9 @@ func MigrateAuthBackend(ctx context.Context, config *rest.Config, cfg *action.Co
 	}
 	var stored frameworkmesh.LegacyAuth
 	if err := json.Unmarshal(payload, &stored); err != nil {
+		return err
+	}
+	if err := platform.Read(ctx, config); err != nil {
 		return err
 	}
 	desired, err := stored.Objects()

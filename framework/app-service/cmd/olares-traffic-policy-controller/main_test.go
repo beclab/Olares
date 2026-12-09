@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"io"
 	"os"
 	"os/exec"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	catalog "github.com/beclab/Olares/framework/app-service/networkpolicy"
+	"github.com/beclab/Olares/framework/app-service/networkpolicy/platform"
 	"github.com/beclab/Olares/framework/app-service/networkpolicy/systemrules"
 	"github.com/beclab/Olares/framework/app-service/pkg/gateway"
 	srr "github.com/beclab/Olares/framework/app-service/pkg/gateway/v1alpha1"
@@ -26,6 +28,8 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/apimachinery/pkg/util/yaml"
+	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
@@ -74,7 +78,7 @@ func TestStandaloneColdStartUpgradeAndRestart(t *testing.T) {
 	})
 	admin, err := client.New(cfg, client.Options{Scheme: scheme.Scheme})
 	require.NoError(t, err)
-	ctx, finish := context.WithTimeout(t.Context(), 210*time.Second)
+	ctx, finish := context.WithTimeout(t.Context(), 330*time.Second)
 	defer finish()
 	ns := &core.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "user-space-alice"}}
 	require.NoError(t, admin.Create(ctx, ns))
@@ -101,6 +105,10 @@ func TestStandaloneColdStartUpgradeAndRestart(t *testing.T) {
 			break
 		}
 		require.NoError(t, err)
+		if obj.GetKind() == "ConfigMap" && obj.GetName() == catalog.Owner {
+			obj.SetLabels(map[string]string{catalog.OwnerLabel: catalog.Owner})
+			obj.SetAnnotations(map[string]string{"traffic.olares.io/platform-bootstrap": "pending"})
+		}
 		if err := admin.Create(ctx, obj); err != nil {
 			t.Fatalf("bootstrap %s: %v", obj.GetKind(), err)
 		}
@@ -125,7 +133,23 @@ func TestStandaloneColdStartUpgradeAndRestart(t *testing.T) {
 	require.NoError(t, clientcmd.WriteToFile(*kc, path))
 	legacyCatalog, err := os.ReadFile("../../networkpolicy/systemrules/testdata/legacy-activation.json")
 	require.NoError(t, err)
+	dc, err := dynamic.NewForConfig(holderConfig)
+	require.NoError(t, err)
+	kube, err := kubernetes.NewForConfig(holderConfig)
+	require.NoError(t, err)
+	require.Eventually(t, func() bool { _, err = platform.Bootstrap(ctx, kube, dc); return err == nil }, 20*time.Second, 200*time.Millisecond, "bootstrap: %v", err)
+	enrolled, err := dc.Resource(platform.Resource).Get(ctx, platform.Name, metav1.GetOptions{})
+	require.NoError(t, err)
+	require.Error(t, admin.Delete(ctx, enrolled, client.DryRunAll))
+	require.Error(t, restricted.Update(ctx, enrolled.DeepCopy(), client.DryRunAll))
 	start := func(raw, mode string) func() {
+		var obj unstructured.Unstructured
+		obj.SetGroupVersionKind(platform.Resource.GroupVersion().WithKind("PlatformTrafficPolicy"))
+		require.NoError(t, admin.Get(ctx, client.ObjectKey{Name: platform.Name}, &obj))
+		var cfg map[string]any
+		require.NoError(t, json.Unmarshal([]byte(raw), &cfg))
+		require.NoError(t, unstructured.SetNestedField(obj.Object, cfg, "spec", "activation"))
+		require.NoError(t, admin.Update(ctx, &obj))
 		t.Helper()
 		cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestStandaloneColdStartUpgradeAndRestart$")
 		// go test passes its coverage directory as a flag. Forward it so
@@ -133,7 +157,7 @@ func TestStandaloneColdStartUpgradeAndRestart(t *testing.T) {
 		if dir := os.Getenv("GOCOVERDIR"); testing.CoverMode() != "" && dir != "" {
 			cmd.Args = append(cmd.Args, "-test.gocoverdir="+dir)
 		}
-		cmd.Env = append(os.Environ(), "OLARES_TEST_NP_CHILD=1", "POD_UID="+holderUID, "KUBECONFIG="+path, systemrules.Env+"="+raw, "OLARES_TENANT_PROXY="+mode)
+		cmd.Env = append(os.Environ(), "OLARES_TEST_NP_CHILD=1", "POD_UID="+holderUID, "KUBECONFIG="+path, "OLARES_TENANT_PROXY="+mode)
 		var output bytes.Buffer
 		cmd.Stdout, cmd.Stderr = &output, &output
 		require.NoError(t, cmd.Start())
@@ -186,15 +210,23 @@ func TestStandaloneColdStartUpgradeAndRestart(t *testing.T) {
 		verifyLegacyReview(t, ctx, cfg)
 		verifyProjectionWriter(t, ctx, cfg, holderConfig, admin)
 		verifyDefaultApprovals(t, ctx, cfg, admin)
+		verifyLivePlatformHTTP(t, ctx, admin)
 	}()
 	var drift netv1.NetworkPolicy
 	require.NoError(t, admin.Get(ctx, denyKey, &drift))
 	drift.Spec.Ingress = legacy.Spec.Ingress
 	require.NoError(t, restricted.Update(ctx, &drift))
-	stop = start(systemrules.Release, "retired")
+	stop = start(systemrules.Release(), "retired")
 	defer stop()
 	verify()
 	verifyNativeActivation(t, ctx, admin)
+	restored, err := dc.Resource(platform.Resource).Get(ctx, platform.Name, metav1.GetOptions{})
+	require.NoError(t, err)
+	require.Equal(t, enrolled.GetUID(), restored.GetUID())
+	caller, found, err := unstructured.NestedString(restored.Object, "spec", "callers", "fixture-reader", "serviceAccount")
+	require.NoError(t, err)
+	require.True(t, found)
+	require.Equal(t, "report-reader", caller)
 
 	// Give both principals real RBAC access. Match the admission policy name in
 	// every denial to distinguish enforcement from a missing RBAC permission.

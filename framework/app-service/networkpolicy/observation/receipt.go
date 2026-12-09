@@ -11,6 +11,7 @@ import (
 
 	catalog "github.com/beclab/Olares/framework/app-service/networkpolicy"
 	"github.com/beclab/Olares/framework/app-service/networkpolicy/launcher"
+	"github.com/beclab/Olares/framework/app-service/networkpolicy/rules"
 	core "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -47,7 +48,7 @@ func Wait(ctx context.Context, kube kubernetes.Interface, check, space string) e
 	tenantCheck := slices.Contains(tenantChecks, check)
 	_, hexErr := hex.DecodeString(space)
 	framework := slices.Contains(frameworkChecks, check) && len(space) == 64 && hexErr == nil
-	if !(framework || (check == "baseline" || check == "tapr" || check == "platform-owned" || check == "market-lifecycle") && space == "" || (check == "wizard" || tenantCheck) && catalog.WizardNamespace(space)) {
+	if !(framework || (check == "baseline" || check == "jwks" || check == "tapr" || check == "platform-owned" || check == "market-lifecycle") && space == "" || (check == "wizard" || tenantCheck) && catalog.WizardNamespace(space)) {
 		return fmt.Errorf("invalid traffic policy observation")
 	}
 	ns := "kube-system"
@@ -169,6 +170,8 @@ func pending(cm *core.ConfigMap) bool {
 }
 
 func observe(ctx context.Context, kube kubernetes.Interface, dc dynamic.Interface, record *core.ConfigMap, tenant func(context.Context, string, string) error) error {
+	releaseRevision := rules.Pin()
+	defer releaseRevision()
 	api := kube.CoreV1().ConfigMaps(record.Namespace)
 	var err error
 	if record.DeletionTimestamp != nil {
@@ -179,7 +182,7 @@ func observe(ctx context.Context, kube kubernetes.Interface, dc dynamic.Interfac
 	checks := tenantChecks
 	if record.Namespace == "kube-system" {
 		changed, result = observeReviews(ctx, dc, record)
-		checks = append([]string{"baseline", "wizard", "tapr", "platform-owned", "market-lifecycle"}, frameworkChecks...)
+		checks = append([]string{"baseline", "jwks", "wizard", "tapr", "platform-owned", "market-lifecycle"}, frameworkChecks...)
 	}
 	for _, check := range checks {
 		request := record.Data[check+"-request"]
@@ -192,6 +195,10 @@ func observe(ctx context.Context, kube kubernetes.Interface, dc dynamic.Interfac
 		}
 		var ok bool
 		switch check {
+		case "jwks":
+			if parts[2] == "" {
+				ok, err = JWKSIngressReady(ctx, kube)
+			}
 		case "baseline":
 			if parts[2] != "" {
 				continue

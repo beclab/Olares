@@ -14,30 +14,32 @@ import (
 const FrameworkRecord = "olares-framework-policy"
 const PlatformRecord = "olares-platform-policy"
 
-type Caller struct {
-	Name      string `json:"name"`
-	Namespace string `json:"namespace"`
-}
-type FilesGrant struct {
-	Method   string   `json:"method"`
-	Path     string   `json:"path"`
-	PathType string   `json:"pathType,omitempty"`
-	Callers  []Caller `json:"callers"`
-}
-type FilesProfile struct {
-	Enforce bool         `json:"enforce"`
-	Grants  []FilesGrant `json:"grants,omitempty"`
-}
+type Caller = rules.Caller
+type FilesGrant = rules.FilesGrant
+type FilesProfile rules.FilesProfile
 
 var filesPath = regexp.MustCompile("^/[A-Za-z0-9_~-]+(/[A-Za-z0-9_~-]+)*$")
 
 func (f FilesProfile) Objects() ([]unstructured.Unstructured, error) {
+	grants, err := f.compileGrants()
+	if err != nil {
+		return nil, err
+	}
 	s := listener("files-backend-http")
 	if !f.Enforce {
-		if len(f.Grants) > 0 {
-			return nil, fmt.Errorf("Files grants require an enrolled listener")
-		}
 		s.Object["spec"].(map[string]any)["accessPolicy"] = "cluster-authenticated"
+	}
+	return append(grants, s), nil
+}
+
+func (f FilesProfile) Validate() error {
+	_, err := f.compileGrants()
+	return err
+}
+
+func (f FilesProfile) compileGrants() ([]unstructured.Unstructured, error) {
+	if !f.Enforce && len(f.Grants) > 0 {
+		return nil, fmt.Errorf("Files grants require an enrolled listener")
 	}
 	var out []unstructured.Unstructured
 	seen := map[string]bool{}
@@ -64,12 +66,12 @@ func (f FilesProfile) Objects() ([]unstructured.Unstructured, error) {
 		name := fmt.Sprintf("files-http-%x", hash[:12])
 		out = append(out, routeObjects("files-backend-http", name, []any{httpMatch(g.Method, g.Path, typ, "")}, ids)...)
 	}
-	return append(out, s), nil
+	return out, nil
 }
 
 // VaultClients contains only legacy proxies without a launcher-owned grant.
 func VaultObjects(postOnly bool, legacyTenants []string) ([]unstructured.Unstructured, error) {
-	r := activationVault
+	r := activationVault()
 	if !postOnly {
 		r.Methods = []string{""}
 	}
@@ -176,6 +178,9 @@ func (f Framework) LiveObjects(users map[string]Principal) ([]unstructured.Unstr
 }
 
 func (f Framework) compile() ([]unstructured.Unstructured, error) {
+	if settings, loaded := rules.PlatformFiles(); loaded {
+		f.Files = FilesProfile(settings)
+	}
 	files, err := f.Files.Objects()
 	if err != nil {
 		return nil, err

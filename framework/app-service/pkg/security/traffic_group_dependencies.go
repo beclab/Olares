@@ -18,11 +18,11 @@ const (
 	kubernetesAPIEgressName = "olares-traffic-group-kube-api-egress"
 )
 
-var platformAPIClients = rules.APIClients()
+var platformAPIClients = rules.Derived(func() []rules.ControlPeer { return rules.APIClients() })
 
 func KubernetesAPIPolicyNamespaces() []string {
 	namespaces := []string{metav1.NamespaceSystem, "os-framework"}
-	for _, client := range platformAPIClients {
+	for _, client := range platformAPIClients() {
 		if !slices.Contains(namespaces, client.Namespace) {
 			namespaces = append(namespaces, client.Namespace)
 		}
@@ -57,7 +57,7 @@ func BuildTrafficGroupDependencyPolicies(namespace string, service *corev1.Servi
 	if selector != nil {
 		policies = append(policies, apiEgressPolicy(namespace, kubernetesAPIEgressName, selector, rules))
 	}
-	for _, client := range platformAPIClients {
+	for _, client := range platformAPIClients() {
 		if client.Namespace == namespace {
 			policies = append(policies, apiEgressPolicy(namespace, kubernetesAPIEgressName+"-"+client.Name, client.Selector, rules))
 		}
@@ -110,7 +110,7 @@ func apiEgressPolicy(namespace, name string, selector map[string]string, rules [
 	}
 }
 
-var platformWebhooks = rules.Webhooks()
+var platformWebhooks = rules.Derived(func() []rules.ControlPeer { return rules.Webhooks() })
 
 // A ClusterIP is a destination, not an API server source. Only the discovered
 // control-plane endpoints are eligible to call these platform webhook ports.
@@ -131,7 +131,7 @@ func platformWebhookPolicies(namespace string, service *corev1.Service, apiRules
 		}
 	}
 	var policies []netv1.NetworkPolicy
-	for _, hook := range platformWebhooks {
+	for _, hook := range platformWebhooks() {
 		if hook.Namespace != namespace {
 			continue
 		}

@@ -22,7 +22,7 @@ import (
 
 func (r *NetworkPolicyReconciler) meshSources(ctx context.Context, namespace string) ([]unstructured.Unstructured, error) {
 	var objects []unstructured.Unstructured
-	enrolled := len(rules.AdditionalReceivers(namespace)) > 0
+	enrolled := namespace == "os-platform" || len(rules.AdditionalReceivers(namespace)) > 0
 	if !security.IsUserSpaceNamespaces(namespace) && !security.IsUserSystemNamespaces(namespace) && namespace != "os-framework" && namespace != "os-protected" && !enrolled {
 		return nil, nil
 	}

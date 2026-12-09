@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	catalog "github.com/beclab/Olares/framework/app-service/networkpolicy"
+	"github.com/beclab/Olares/framework/app-service/networkpolicy/rules"
 	"github.com/beclab/Olares/framework/app-service/pkg/mesh"
 	"github.com/beclab/Olares/framework/app-service/pkg/security"
 	corev1 "k8s.io/api/core/v1"
@@ -140,6 +141,8 @@ func (b boundPolicy) transportPolicy(namespace, suffix string) netv1.NetworkPoli
 // SyncAccessTransports projects only approved bindings whose independent L7
 // writer has already published the exact identities, routes and permissions.
 func SyncAccessTransports(ctx context.Context, c client.Client) error {
+	releaseRevision := rules.Pin()
+	defer releaseRevision()
 	var policies unstructured.UnstructuredList
 	policies.SetGroupVersionKind(accessGVK("AppAccessPolicyList"))
 	if err := c.List(ctx, &policies, client.InNamespace(PolicyNamespace)); err != nil && !meta.IsNoMatchError(err) && !apierrors.IsNotFound(err) {

@@ -7,7 +7,7 @@ import (
 )
 
 func TestReleaseCatalog(t *testing.T) {
-	c, err := Decode(Release)
+	c, err := Decode(Release())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -23,11 +23,11 @@ func TestReleaseCatalog(t *testing.T) {
 		}
 	}
 	for _, tc := range [][2]string{{"9092", "65536"}, {"POST", "INVALID"}, {"/api/verify", "/*"}, {"activation-login", "activation-vault"}, {"os-gateway", "user-space-bob"}, {"app-gateway-proxy", "default"}, {`"gateway"`, `"missing"`}, {"revision", "extra"}} {
-		if _, err := Decode(strings.Replace(Release, tc[0], tc[1], 1)); err == nil {
+		if _, err := Decode(strings.Replace(Release(), tc[0], tc[1], 1)); err == nil {
 			t.Errorf("accepted %v", tc)
 		}
 	}
-	if _, err := Decode(Release + "{}"); err == nil {
+	if _, err := Decode(Release() + "{}"); err == nil {
 		t.Fatal("accepted trailing object")
 	}
 }
