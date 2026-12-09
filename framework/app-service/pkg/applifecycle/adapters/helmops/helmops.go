@@ -66,13 +66,15 @@ func (realClock) After(d time.Duration) <-chan time.Time { return time.After(d) 
 
 // Ops is the production ports.WorkloadOps adapter.
 type Ops struct {
-	c             client.Client
-	kubeConfig    *rest.Config
-	newHelmOps    HelmOpsFactory
-	getVersion    GetVersionFn
-	clock         Clock
-	pollInterval  time.Duration
-	nsWaitTimeout time.Duration
+	upgradeReader   client.Reader
+	admissionSample func(context.Context) context.Context
+	c               client.Client
+	kubeConfig      *rest.Config
+	newHelmOps      HelmOpsFactory
+	getVersion      GetVersionFn
+	clock           Clock
+	pollInterval    time.Duration
+	nsWaitTimeout   time.Duration
 }
 
 // Option customises an Ops at construction time.
@@ -97,6 +99,11 @@ func WithGetVersion(f GetVersionFn) Option {
 			o.getVersion = f
 		}
 	}
+}
+
+// WithUpgradeReader reads current AppEnv inputs and running Pods for upgrade admission.
+func WithUpgradeReader(reader client.Reader) Option {
+	return func(o *Ops) { o.upgradeReader = reader }
 }
 
 // WithClock overrides the wall-clock. Production uses realClock{};
@@ -142,13 +149,15 @@ func New(c client.Client, kubeConfig *rest.Config, opts ...Option) *Ops {
 		panic("helmops.New: kubeConfig is nil")
 	}
 	o := &Ops{
-		c:             c,
-		kubeConfig:    kubeConfig,
-		newHelmOps:    defaultHelmOpsFactory,
-		getVersion:    defaultGetVersion,
-		clock:         realClock{},
-		pollInterval:  defaultPollInterval,
-		nsWaitTimeout: defaultNamespaceWaitTimeout,
+		upgradeReader:   c,
+		c:               c,
+		kubeConfig:      kubeConfig,
+		admissionSample: apputils.NewAdmissionSampler(kubeConfig),
+		newHelmOps:      defaultHelmOpsFactory,
+		getVersion:      defaultGetVersion,
+		clock:           realClock{},
+		pollInterval:    defaultPollInterval,
+		nsWaitTimeout:   defaultNamespaceWaitTimeout,
 	}
 	for _, opt := range opts {
 		opt(o)

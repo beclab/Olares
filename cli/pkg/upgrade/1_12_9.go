@@ -41,6 +41,7 @@ func (u upgrader_1_12_9) PrepareForUpgrade() []task.Interface {
 
 func (u upgrader_1_12_9) UpgradeSystemComponents() []task.Interface {
 	tasks := upgradePrometheus()
+	tasks = append(tasks, memoryPolicyClusterTasks()...)
 	tasks = append(tasks, upgradeNodeExporter()...)
 	tasks = append(tasks, u.upgraderBase.UpgradeSystemComponents()...)
 	tasks = append(tasks, fixedMACTasks()...)
@@ -48,17 +49,9 @@ func (u upgrader_1_12_9) UpgradeSystemComponents() []task.Interface {
 	return tasks
 }
 
-// PostUpgradeNode regenerates the kubelet configuration so every node drops the
-// soft eviction thresholds; see upgrader_1_12_7_20260824 for why this is
-// per-node and placed after the cluster upgrade.
+// Apply reclaim and kubelet settings on each upgraded node.
 func (u upgrader_1_12_9) PostUpgradeNode() []task.Interface {
-	return append(regenerateKubeFilesOnNode(), u.upgraderBase.PostUpgradeNode()...)
-}
-
-// PostUpgrade carries the kubeadm half, which only the control node may run.
-// See regenerateKubeFilesOnControlNode.
-func (u upgrader_1_12_9) PostUpgrade() []task.Interface {
-	return append(regenerateKubeFilesOnControlNode(), u.upgraderBase.PostUpgrade()...)
+	return append(memoryPolicyNodeTasks(), u.upgraderBase.PostUpgradeNode()...)
 }
 
 func init() {

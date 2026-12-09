@@ -182,6 +182,23 @@ type GenerateK3sService struct {
 	common.KubeAction
 }
 
+func defaultKubeletArgs() map[string]string {
+	return map[string]string{
+		"kube-reserved":                       fmt.Sprintf("cpu=200m,memory=%s,ephemeral-storage=1Gi", utils.NodeKubeReservedMemory),
+		"system-reserved":                     fmt.Sprintf("cpu=200m,memory=%s,ephemeral-storage=1Gi", utils.NodeSystemReservedMemory),
+		"eviction-hard":                       "memory.available<" + utils.NodeHardEvictionMemory + ",nodefs.available<5%,imagefs.available<5%,pid.available<10%",
+		"eviction-pressure-transition-period": utils.NodePressureTransitionPeriod,
+		"eviction-minimum-reclaim":            "memory.available=" + utils.NodeMinimumReclaimMemory,
+		"config":                              "/etc/rancher/k3s/kubelet.config",
+		"containerd":                          container.DefaultContainerdCRISocket,
+		"cgroup-driver":                       "systemd",
+		"runtime-request-timeout":             "5m",
+		"image-gc-high-threshold":             "96",
+		"image-gc-low-threshold":              "95",
+		"housekeeping_interval":               "5s",
+	}
+}
+
 func (g *GenerateK3sService) Execute(runtime connector.Runtime) error {
 	// exist := checkContainerExists(runtime)
 	host := runtime.RemoteHost()
@@ -191,23 +208,9 @@ func (g *GenerateK3sService) Execute(runtime connector.Runtime) error {
 		server = fmt.Sprintf("https://%s:%d", g.KubeConf.Cluster.ControlPlaneEndpoint.Domain, g.KubeConf.Cluster.ControlPlaneEndpoint.Port)
 	}
 
-	// Resolved once: it reaches the host, and the reserve below and the
-	// protection further down must not disagree about what this node runs.
+	// Host daemon protection remains role-specific.
 	runsControlPlane := utils.NodeRunsControlPlane(runtime)
 
-	defaultKubeletArs := map[string]string{
-		"kube-reserved":                       fmt.Sprintf("cpu=200m,memory=%s,ephemeral-storage=1Gi", utils.KubeReservedMemory(runsControlPlane)),
-		"system-reserved":                     fmt.Sprintf("cpu=200m,memory=%s,ephemeral-storage=1Gi", utils.SystemReservedMemory(runtime, g.KubeConf.Arg.EnablePodSwap)),
-		"eviction-hard":                       "memory.available<5%,nodefs.available<5%,imagefs.available<5%,pid.available<10%",
-		"eviction-pressure-transition-period": "30s",
-		"config":                              "/etc/rancher/k3s/kubelet.config",
-		"containerd":                          container.DefaultContainerdCRISocket,
-		"cgroup-driver":                       "systemd",
-		"runtime-request-timeout":             "5m",
-		"image-gc-high-threshold":             "96",
-		"image-gc-low-threshold":              "95",
-		"housekeeping_interval":               "5s",
-	}
 	defaultKubeProxyArgs := map[string]string{
 		"proxy-mode": "ipvs",
 	}
@@ -221,7 +224,7 @@ func (g *GenerateK3sService) Execute(runtime connector.Runtime) error {
 		"terminated-pod-gc-threshold": "1",
 	}, g.KubeConf.Cluster.Kubernetes.ControllerManagerArgs)
 	kubeSchedulerArgs, _ := util.GetArgs(map[string]string{}, g.KubeConf.Cluster.Kubernetes.SchedulerArgs)
-	kubeletArgs, _ := util.GetArgs(defaultKubeletArs, g.KubeConf.Cluster.Kubernetes.KubeletArgs)
+	kubeletArgs, _ := util.GetArgs(defaultKubeletArgs(), g.KubeConf.Cluster.Kubernetes.KubeletArgs)
 	kubeProxyArgs, _ := util.GetArgs(defaultKubeProxyArgs, g.KubeConf.Cluster.Kubernetes.KubeProxyArgs)
 
 	var data = util.Data{

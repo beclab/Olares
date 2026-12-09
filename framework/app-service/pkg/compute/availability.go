@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"sort"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/appcfg"
@@ -55,13 +56,13 @@ func listAvailableForLaunchWithOptions(req Requirement, nodes []Node, pressure P
 	return result
 }
 
-// classifyLaunchNodes classifies the nodes that can still be placed on. A node
-// whose kubelet has stopped heartbeating is dropped outright and is absent from
-// the returned slice; every other node gets an entry, including the ones that
-// end up NodeStatusNotMatch.
+// classifyLaunchNodes omits cordoned and unready nodes from new placements.
 func classifyLaunchNodes(req Requirement, nodes []Node, pressure PressureSnapshot, opts allocationOptions) []NodeOption {
 	out := make([]NodeOption, 0, len(nodes))
 	for _, node := range nodes {
+		if node.unschedulable || !req.requiredAffinity.matches(node) {
+			continue
+		}
 		// Readiness is a node-level fact and it decides the node on its own:
 		// the devices are not consulted at all. They cannot answer the
 		// question anyway — the register annotation listing them is written
@@ -380,7 +381,12 @@ func ApplyBindingSelection(ctx context.Context, c client.Client, appConfig *appc
 	if !ok || req.Mode == utils.CPUType {
 		return &BindingApplyResult{Status: BindingApplyStatusNotRequired}, nil
 	}
-	pressure, err := FetchPressureSnapshot(ctx)
+	affinities, err := readWorkloadNodeAffinity(ctx, c, appConfig)
+	if err != nil {
+		return nil, err
+	}
+	req.requiredAffinity = append(req.requiredAffinity, affinities[""]...)
+	pressure, err := fetchLaunchPressure(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -509,7 +515,12 @@ func ValidateBindingForResume(ctx context.Context, c client.Client, appConfig *a
 	if !ok || req.Mode == utils.CPUType {
 		return &BindingApplyResult{Status: BindingApplyStatusNotRequired}, nil
 	}
-	pressure, err := FetchPressureSnapshot(ctx)
+	affinities, err := readWorkloadNodeAffinity(ctx, c, appConfig)
+	if err != nil {
+		return nil, err
+	}
+	req.requiredAffinity = append(req.requiredAffinity, affinities[""]...)
+	pressure, err := fetchLaunchPressure(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -579,9 +590,9 @@ func validateResolvedBindingSelection(req Requirement, resolved []resolvedSelect
 			return result
 		}
 	}
-	selectedNodes := map[string]struct{}{}
+	selectedNodes := map[string]int64{}
 	for _, item := range resolved {
-		selectedNodes[item.node.NodeName] = struct{}{}
+		selectedNodes[item.node.NodeName]++
 	}
 	capability := CapabilityFor(req.Mode)
 	if capability.MultiCard {
@@ -596,6 +607,9 @@ func validateResolvedBindingSelection(req Requirement, resolved []resolvedSelect
 	}
 	var totalAssignable int64
 	for _, item := range resolved {
+		if !req.requiredAffinity.matches(item.node) {
+			return invalidBinding("node-affinity-mismatch:" + item.node.NodeName)
+		}
 		if item.device.Health != "" && item.device.Health != deviceHealthYes {
 			return invalidBinding("device-unhealthy:" + item.device.ID)
 		}
@@ -639,13 +653,24 @@ func validateResolvedBindingSelection(req Requirement, resolved []resolvedSelect
 	} else if totalAssignable < req.RequiredMemory {
 		return invalidBinding("device-memory-insufficient")
 	}
-	for nodeName := range selectedNodes {
+	for nodeName, cards := range selectedNodes {
 		node := findResolvedNode(nodeName, resolved)
+		pods := selectedPodsOnNode(req, int64(len(resolved)), cards)
+		if pods < 1 || req.RequiredMemory > math.MaxInt64/pods {
+			return invalidBinding("invalid-node-resource-demand:" + nodeName)
+		}
 		if dims := pressure.PressuredDimensions(node, AddedResources{
 			CPU:    req.RequiredCPU,
-			Memory: req.RequiredMemory,
+			Memory: req.RequiredMemory * pods,
 		}); len(dims) > 0 {
-			result := invalidBinding("node-pressure:" + nodeName)
+			code := "node-pressure:" + nodeName
+			for _, d := range dims {
+				if d.Source == PreflightReasonMetricsUnavailable {
+					code = "metrics-unavailable:" + nodeName
+					break
+				}
+			}
+			result := invalidBinding(code)
 			result.NodePressure = &NodePressureDetail{NodeName: nodeName, Dimensions: dims}
 			return result
 		}
@@ -666,6 +691,9 @@ func resolveSelection(selections []BindingSelection, nodes []Node) ([]resolvedSe
 		node, ok := findNode(nodes, item.NodeName)
 		if !ok {
 			return nil, fmt.Errorf("node-not-found:%s", item.NodeName)
+		}
+		if node.unschedulable {
+			return nil, fmt.Errorf("node-unschedulable:%s", item.NodeName)
 		}
 		device, ok := findDevice(node, item.DeviceID)
 		if !ok {

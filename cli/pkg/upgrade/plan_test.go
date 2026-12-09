@@ -408,3 +408,17 @@ func taskIndex(plan Plan, task string) (int, bool) {
 	}
 	return 0, false
 }
+
+func TestFixedMemoryPolicyUpgradeStages(t *testing.T) {
+	for _, version := range []string{"1.12.9-20261210", "1.12.9"} {
+		plan, err := BuildPlan(semver.MustParse(version))
+		require.NoError(t, err)
+		cluster, ok := taskIndex(plan, "ApplyKubernetesPrometheusRule")
+		require.True(t, ok, version)
+		assert.Equal(t, PlacementAdmin, plan.Stages[cluster].Placement)
+		node, ok := taskIndex(plan, "ConfigureMemoryReclaim")
+		require.True(t, ok, version)
+		assert.Equal(t, PlacementAllNodes, plan.Stages[node].Placement)
+		assert.Less(t, cluster, node)
+	}
+}

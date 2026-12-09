@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 
+	"github.com/beclab/Olares/framework/app-service/pkg/nodememory"
 	"github.com/beclab/Olares/framework/app-service/pkg/prometheus"
 	apputils "github.com/beclab/Olares/framework/app-service/pkg/utils/app"
 )
@@ -25,9 +26,31 @@ func FetchPressureSnapshot(ctx context.Context) (PressureSnapshot, error) {
 		return PressureSnapshot{}, err
 	}
 	return PressureSnapshot{
-		Threshold:   defaultPressureThreshold,
-		UsageByNode: usage,
+		Threshold:         defaultPressureThreshold,
+		requireLiveMemory: nodememory.Enabled(ctx),
+		UsageByNode:       usage,
 	}, nil
+}
+
+func fetchLaunchPressure(ctx context.Context) (PressureSnapshot, error) {
+	pressure, err := FetchPressureSnapshot(ctx)
+	if err != nil {
+		return PressureSnapshot{}, err
+	}
+	requests, err := apputils.GetSchedulableRequestAvailability(ctx)
+	if err != nil {
+		return PressureSnapshot{}, fmt.Errorf("collect node request availability: %w", err)
+	}
+	pressure.requestMemoryByNode = requests.MemoryByNode
+	return pressure, nil
+}
+
+func requestMemoryPressure(node Node, required, remaining int64) DimensionPressure {
+	return DimensionPressure{
+		Resource: PressureResourceMemory, Source: PreflightReasonK8sRequest, Required: required,
+		Capacity: node.allocatableMemory, Used: max(0, node.allocatableMemory-remaining),
+		Available: remaining, Pressured: required > remaining,
+	}
 }
 
 // Evaluate returns the per-dimension pressure breakdown (cpu, memory,
@@ -40,6 +63,7 @@ func (p PressureSnapshot) Evaluate(node Node, added AddedResources) []DimensionP
 		threshold = defaultPressureThreshold
 	}
 	usage, known := p.UsageByNode[node.NodeName]
+	added.Memory = max(0, added.Memory-p.retainedMemory[node.NodeName])
 	usedCPU := nodeUsedCPU(usage)
 	usedMemory := usage.MemoryCapacity - usage.MemoryAvailable
 	if usedMemory < 0 {
@@ -49,10 +73,32 @@ func (p PressureSnapshot) Evaluate(node Node, added AddedResources) []DimensionP
 	if usedDisk < 0 {
 		usedDisk = 0
 	}
+	memory := DimensionPressure{
+		Resource: PressureResourceMemory, Required: added.Memory, Used: usedMemory, Capacity: usage.MemoryCapacity,
+		Available: nodememory.Headroom(usage.MemoryAvailable),
+	}
+	if known {
+		memory.Pressured = added.Memory > memory.Available || (usage.MemoryCapacity > 0 && usage.MemoryAvailable < nodememory.AdmissionReserve)
+	}
+	if p.requireLiveMemory && !known {
+		memory.Pressured = true
+	}
+	if p.requestMemoryByNode != nil {
+		remaining := p.requestMemoryByNode[node.NodeName]
+		if added.Memory > remaining && (!memory.Pressured || remaining < memory.Available) {
+			memory = requestMemoryPressure(node, added.Memory, remaining)
+		}
+	}
+	dimension := func(name string, demand, used, capacity int64, missing bool) DimensionPressure {
+		if missing {
+			return DimensionPressure{Resource: name, Required: demand, Source: PreflightReasonMetricsUnavailable, Pressured: demand > 0}
+		}
+		return evaluateDimension(name, demand, used, capacity, threshold, known)
+	}
 	return []DimensionPressure{
-		evaluateDimension(PressureResourceCPU, added.CPU, usedCPU, usage.CPUCapacity, threshold, known),
-		evaluateDimension(PressureResourceMemory, added.Memory, usedMemory, usage.MemoryCapacity, threshold, known),
-		evaluateDimension(PressureResourceDisk, added.Disk, usedDisk, usage.DiskCapacity, threshold, known),
+		dimension(PressureResourceCPU, added.CPU, usedCPU, usage.CPUCapacity, usage.MissingCPU),
+		memory,
+		dimension(PressureResourceDisk, added.Disk, usedDisk, usage.DiskCapacity, usage.MissingDisk),
 	}
 }
 

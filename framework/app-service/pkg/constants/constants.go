@@ -12,6 +12,7 @@ import (
 const (
 	KubeSphereAPIScheme                = "http"
 	ApplicationDefaultThirdLevelDomain = "applications.app.bytetrade.io/default-thirdlevel-domains"
+	ApplicationGPUInjectAnnotation     = "applications.app.bytetrade.io/gpu-inject"
 	ApplicationNameLabel               = "applications.app.bytetrade.io/name"
 	ApplicationMacvlanInitLabel        = "applications.app.bytetrade.io/macvlan-init"
 	MacvlanReplyInitContainerName      = "macvlan-reply-via-eth0"

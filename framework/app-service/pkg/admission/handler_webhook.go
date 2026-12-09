@@ -44,10 +44,9 @@ var (
 )
 
 const (
-	deployment              = "Deployment"
-	statefulSet             = "StatefulSet"
-	applicationNameKey      = "applications.app.bytetrade.io/name"
-	applicationGpuInjectKey = "applications.app.bytetrade.io/gpu-inject"
+	deployment         = "Deployment"
+	statefulSet        = "StatefulSet"
+	applicationNameKey = "applications.app.bytetrade.io/name"
 )
 
 func (h *Handler) sandboxInject(req *restful.Request, resp *restful.Response) {
@@ -490,7 +489,7 @@ func (h *Handler) gpuLimitMutate(ctx context.Context, req *admissionv1.Admission
 	// spec.resources. The annotation exists today to keep multi-container pods
 	// from getting GPU resource limits attached to every container (which would
 	// make the scheduler think each container needs its own GPU).
-	if injectValue, ok := annotations[applicationGpuInjectKey]; !ok || injectValue == "false" || injectValue == "" {
+	if injectValue, ok := annotations[constants.ApplicationGPUInjectAnnotation]; !ok || injectValue == "false" || injectValue == "" {
 		return resp
 	} else {
 		if injectValue != "true" {

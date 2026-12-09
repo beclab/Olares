@@ -2,12 +2,14 @@ package validation
 
 import (
 	"context"
+	"github.com/beclab/Olares/framework/app-service/pkg/nodememory"
 	"math"
 	"reflect"
 	"testing"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/compute"
 	"github.com/beclab/Olares/framework/app-service/pkg/prometheus"
+	apputils "github.com/beclab/Olares/framework/app-service/pkg/utils/app"
 	"k8s.io/apimachinery/pkg/api/resource"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
@@ -18,9 +20,10 @@ func TestPreflightSnapshotCollectorCollectsRawFacts(t *testing.T) {
 	cpu := resource.MustParse("3500m")
 	memory := resource.MustParse("12Gi")
 	cluster := &prometheus.ClusterMetrics{
-		CPU:    prometheus.Value{Total: 8, Usage: 2},
-		Memory: prometheus.Value{Total: 32 << 30, Usage: 8 << 30},
-		Disk:   prometheus.Value{Total: 1 << 40, Usage: 100 << 30},
+		MemoryAdmissionReserve: new(nodememory.AdmissionReserve),
+		CPU:                    prometheus.Value{Total: 8, Usage: 2},
+		Memory:                 prometheus.Value{Total: 32 << 30, Usage: 8 << 30},
+		Disk:                   prometheus.Value{Total: 1 << 40, Usage: 100 << 30},
 	}
 	collector := &PreflightSnapshotCollector{
 		nodes: func(context.Context, client.Client) ([]compute.Node, error) {
@@ -36,17 +39,17 @@ func TestPreflightSnapshotCollectorCollectsRawFacts(t *testing.T) {
 				},
 			}, nil
 		},
-		clusterMetrics: func(string) (*prometheus.ClusterMetrics, []string, error) {
+		clusterMetrics: func(context.Context, string) (*prometheus.ClusterMetrics, error) {
 			clusterCalls++
-			return cluster, nil, nil
+			return cluster, nil
 		},
 		userMetrics: func(_ context.Context, owner string) (*prometheus.ClusterMetrics, error) {
 			userCalls[owner]++
 			return &prometheus.ClusterMetrics{CPU: prometheus.Value{Total: 4}}, nil
 		},
-		k8sAvailable: func() (resource.Quantity, resource.Quantity, error) {
+		k8sAvailable: func(context.Context) (*apputils.RequestAvailability, error) {
 			k8sCalls++
-			return cpu, memory, nil
+			return &apputils.RequestAvailability{CPU: cpu, Memory: memory, MemoryByNode: map[string]int64{"node-a": memory.Value()}}, nil
 		},
 	}
 
@@ -66,7 +69,7 @@ func TestPreflightSnapshotCollectorCollectsRawFacts(t *testing.T) {
 	if len(snapshot.Owners) != 2 || snapshot.Owners["alice"].CPU.Total != 4 {
 		t.Fatalf("owner facts=%#v", snapshot.Owners)
 	}
-	if snapshot.K8sAvailable.CPU != 3500 || snapshot.K8sAvailable.Memory != 12<<30 {
+	if snapshot.K8sAvailable.CPU != 3500 || snapshot.K8sAvailable.Memory != 12<<30 || snapshot.RequestMemoryByNode["node-a"] != 12<<30 {
 		t.Fatalf("k8s facts=%#v", snapshot.K8sAvailable)
 	}
 }
@@ -128,11 +131,13 @@ func validCollector(metrics *prometheus.ClusterMetrics) *PreflightSnapshotCollec
 				},
 			}, nil
 		},
-		clusterMetrics: func(string) (*prometheus.ClusterMetrics, []string, error) {
-			return metrics, nil, nil
+		clusterMetrics: func(context.Context, string) (*prometheus.ClusterMetrics, error) {
+			return metrics, nil
 		},
-		k8sAvailable: func() (resource.Quantity, resource.Quantity, error) {
-			return resource.MustParse("1"), resource.MustParse("1"), nil
+		k8sAvailable: func(context.Context) (*apputils.RequestAvailability, error) {
+			return &apputils.RequestAvailability{
+				CPU: resource.MustParse("1"), Memory: resource.MustParse("1"), MemoryByNode: map[string]int64{"node-a": 1},
+			}, nil
 		},
 	}
 }

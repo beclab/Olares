@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/beclab/Olares/framework/app-service/pkg/nodememory"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -61,9 +62,10 @@ func installableSnapshot() compute.PreflightSnapshot {
 			},
 		},
 		Cluster: &prometheus.ClusterMetrics{
-			CPU:    prometheus.Value{Total: 64},
-			Memory: prometheus.Value{Total: 128 << 30},
-			Disk:   prometheus.Value{Total: 1 << 40},
+			MemoryAdmissionReserve: new(nodememory.AdmissionReserve),
+			CPU:                    prometheus.Value{Total: 64},
+			Memory:                 prometheus.Value{Total: 128 << 30},
+			Disk:                   prometheus.Value{Total: 1 << 40},
 		},
 		Owners:       map[string]*prometheus.ClusterMetrics{"alice": {}, "bob": {}},
 		K8sAvailable: apputils.ResourceState{CPU: 64000, Memory: 128 << 30},

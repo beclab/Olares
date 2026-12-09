@@ -296,8 +296,8 @@ func main() {
 		Engine: runnerEngine,
 		// LIVE k8sstore. Runner is the sole writer of AM.Status.
 		AMStore:       k8sstore.New(mgr.GetClient()),
-		WorkloadOps:   helmops.New(mgr.GetClient(), config),
-		Validator:     computevalidator.New(mgr.GetClient(), notify),
+		WorkloadOps:   helmops.New(mgr.GetClient(), config, helmops.WithUpgradeReader(mgr.GetAPIReader())),
+		Validator:     computevalidator.New(mgr.GetClient(), notify, computevalidator.WithKubeConfig(mgr.GetConfig())),
 		ImagePuller:   imgpull.New(mgr.GetClient(), refResolver),
 		Recorder:      runnerRecorder,
 		Clock:         realclock.New(),

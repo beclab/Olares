@@ -1,7 +1,6 @@
 package apiserver
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 
@@ -23,8 +22,8 @@ type upgradeHelperIntf interface {
 	getAppConfig(prevCfg *appcfg.ApplicationConfig, adminUsers []string, marketSource string, isAdmin bool) (appConfig *appcfg.ApplicationConfig, err error)
 	validate() error
 	lintChart() error
-	applyAppEnv(ctx context.Context) error
-	setAndEncodingAppCofnig(prevCfg *appcfg.ApplicationConfig) (string, error)
+	loadedChartPath() string
+	encodeUpgradeConfig(prevCfg *appcfg.ApplicationConfig) (string, error)
 }
 
 var _ upgradeHelperIntf = (upgradeHelperIntf)(nil)
@@ -161,7 +160,7 @@ func (h *upgradeHandlerHelper) lintChart() error {
 	return nil
 }
 
-func (h *upgradeHandlerHelper) setAndEncodingAppCofnig(prevCfg *appcfg.ApplicationConfig) (string, error) {
+func (h *upgradeHandlerHelper) encodeUpgradeConfig(prevCfg *appcfg.ApplicationConfig) (string, error) {
 	// cloned app
 	if h.app != h.rawAppName {
 		h.appConfig.Title = prevCfg.Title
@@ -182,17 +181,8 @@ func (h *upgradeHandlerHelper) setAndEncodingAppCofnig(prevCfg *appcfg.Applicati
 		}
 	}
 
-	prevPortsMap := apputils.BuildPrevPortsMap(prevCfg)
-
-	// Set expose ports for upgrade, preserving existing ports with same name
-	err := apputils.SetExposePorts(context.TODO(), h.appConfig, prevPortsMap)
-	if err != nil {
-		klog.Errorf("set expose ports failed %v", err)
-		return "", err
-	}
-
 	if h.appConfig.HasGPUConsumers() {
-		if err := compute.PrepareConsumerUpgrade(h.req.Request.Context(), h.h.ctrlClient, prevCfg, h.appConfig); err != nil {
+		if err := compute.ReconcileConsumerUpgradeBindings(h.req.Request.Context(), h.h.ctrlClient, h.h.runningPodReader, prevCfg, h.appConfig, true); err != nil {
 			klog.Errorf("Failed to prepare GPU consumers for upgrade err=%v", err)
 			api.HandleBadRequest(h.resp, h.req, err)
 			return "", err
@@ -208,13 +198,7 @@ func (h *upgradeHandlerHelper) setAndEncodingAppCofnig(prevCfg *appcfg.Applicati
 	return string(encoding), nil
 }
 
-func (h *upgradeHandlerHelper) applyAppEnv(ctx context.Context) (err error) {
-	_, err = apputils.ApplyAppEnv(ctx, h.h.ctrlClient, h.appConfig)
-	if err != nil {
-		api.HandleError(h.resp, h.req, err)
-	}
-	return
-}
+func (h *upgradeHandlerHelper) loadedChartPath() string { return h.chartPath }
 
 func (h *upgradeHandlerHelperV3) getAppConfig(prevCfg *appcfg.ApplicationConfig, adminUsers []string, marketSource string, isAdmin bool) (*appcfg.ApplicationConfig, error) {
 	klog.Info("Getting app config for V3 shared app")

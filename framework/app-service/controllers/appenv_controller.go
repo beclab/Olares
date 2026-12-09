@@ -169,79 +169,13 @@ func (r *AppEnvController) reconcileAppEnv(ctx context.Context, appEnv *sysv1alp
 func (r *AppEnvController) syncEnvValues(ctx context.Context, appEnv *sysv1alpha1.AppEnv) error {
 	original := appEnv.DeepCopy()
 
-	// Get SystemEnv values
-	var systemEnvList sysv1alpha1.SystemEnvList
-	if err := r.List(ctx, &systemEnvList); err != nil {
-		return fmt.Errorf("failed to list SystemEnvs: %v", err)
-	}
-	systemEnvMap := make(map[string]*sysv1alpha1.SystemEnv)
-	for _, sysEnv := range systemEnvList.Items {
-		systemEnvMap[sysEnv.EnvName] = &sysEnv
-	}
-
-	// Get UserEnv values from user-space-{appOwner} namespace
-	var userEnvList sysv1alpha1.UserEnvList
-	userNamespace := utils.UserspaceName(appEnv.AppOwner)
-	if err := r.List(ctx, &userEnvList, client.InNamespace(userNamespace)); err != nil {
-		return fmt.Errorf("failed to list UserEnvs in namespace %s: %v", userNamespace, err)
-	}
-	userEnvMap := make(map[string]*sysv1alpha1.UserEnv)
-	for _, userEnv := range userEnvList.Items {
-		userEnvMap[userEnv.EnvName] = &userEnv
-	}
-
-	updated := false
-	for i := range appEnv.Envs {
-		envVar := &appEnv.Envs[i]
-		if envVar.ValueFrom != nil {
-			var refValue string
-			var refType string
-			var refSource string
-
-			// Check if both UserEnv and SystemEnv exist with the same name
-			var userEnv *sysv1alpha1.UserEnv
-			var sysEnv *sysv1alpha1.SystemEnv
-			if userEnv = userEnvMap[envVar.ValueFrom.EnvName]; userEnv != nil {
-				refValue = userEnv.GetEffectiveValue()
-				refType = userEnv.Type
-				refSource = "UserEnv"
-			}
-			if sysEnv = systemEnvMap[envVar.ValueFrom.EnvName]; sysEnv != nil {
-				if userEnv != nil {
-					// Both exist - this is unexpected, log a warning
-					klog.Warningf("AppEnv %s/%s references environment variable %s which exists in both UserEnv and SystemEnv. UserEnv value will be used.",
-						appEnv.Namespace, appEnv.Name, envVar.ValueFrom.EnvName)
-				} else {
-					refValue = sysEnv.GetEffectiveValue()
-					refType = sysEnv.Type
-					refSource = "SystemEnv"
-				}
-			}
-
-			// do not check for non-empty value as an existing refed env may also contain empty value
-			if userEnv != nil || sysEnv != nil {
-				if envVar.Value != refValue || envVar.Type != refType || envVar.ValueFrom.Status != constants.EnvRefStatusSynced {
-					envVar.Value = refValue
-					envVar.Type = refType
-					envVar.ValueFrom.Status = constants.EnvRefStatusSynced
-					updated = true
-					if envVar.ApplyOnChange {
-						appEnv.NeedApply = true
-					}
-					klog.V(4).Infof("AppEnv %s/%s environment variable %s synced from %s with value: %s",
-						appEnv.Namespace, appEnv.Name, envVar.ValueFrom.EnvName, refSource, refValue)
-				}
-			} else {
-				if envVar.ValueFrom.Status != constants.EnvRefStatusNotFound {
-					envVar.ValueFrom.Status = constants.EnvRefStatusNotFound
-					updated = true
-				}
-			}
-		}
+	updated, err := apputils.ResolveAppEnvReferences(ctx, r.Client, appEnv)
+	if err != nil {
+		return err
 	}
 
 	if updated {
-		if err := r.Patch(ctx, appEnv, client.MergeFrom(original)); err != nil {
+		if err := r.Patch(ctx, appEnv, client.MergeFromWithOptions(original, client.MergeFromWithOptimisticLock{})); err != nil {
 			return fmt.Errorf("failed to update AppEnv %s/%s: %v", appEnv.Namespace, appEnv.Name, err)
 		}
 	}

@@ -4,14 +4,17 @@ import (
 	"context"
 	"fmt"
 
-	appv1 "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
-
-	"sigs.k8s.io/controller-runtime/pkg/client"
-
 	"github.com/beclab/Olares/framework/app-service/pkg/appcfg"
+	"github.com/beclab/Olares/framework/app-service/pkg/appinstaller"
 	"github.com/beclab/Olares/framework/app-service/pkg/applifecycle/ports"
 	"github.com/beclab/Olares/framework/app-service/pkg/compute"
 	"github.com/beclab/Olares/framework/app-service/pkg/compute/validation"
+	"github.com/beclab/Olares/framework/app-service/pkg/utils"
+	apputils "github.com/beclab/Olares/framework/app-service/pkg/utils/app"
+	appv1 "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
+
+	"k8s.io/client-go/rest"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 // ChainForFunc is the seam that maps a port-level ValidationOp to a
@@ -28,13 +31,22 @@ type NotifierFunc func(ctx context.Context, subject string, payload any) error
 
 // Validator is the production ports.InstallValidator adapter.
 type Validator struct {
-	c        client.Client
-	chainFor ChainForFunc
-	notify   NotifierFunc
+	kubeConfig      *rest.Config
+	admissionSample func(context.Context) context.Context
+	c               client.Client
+	chainFor        ChainForFunc
+	notify          NotifierFunc
 }
 
 // Option customises a Validator at construction time.
 type Option func(*Validator)
+
+func WithKubeConfig(cfg *rest.Config) Option {
+	return func(v *Validator) {
+		v.kubeConfig = cfg
+		v.admissionSample = apputils.NewAdmissionSampler(cfg)
+	}
+}
 
 // WithChainFor overrides the ValidationOp → validator chain
 // mapping. Passing nil is a no-op (the default mapping is kept)
@@ -93,11 +105,33 @@ func (v *Validator) ValidateInstall(ctx context.Context, in ports.ValidationInpu
 		// "ValidationOp → legacy Op mapping" for the intent.
 		return ports.ValidationDecision{OK: true}, nil
 	}
+	// Single-phase installs validate before Helm creates any workload. Use the
+	// pinned chart so a multi-Pod app can still fit across several nodes.
+	var templates []utils.WorkloadPodTemplate
+	if v.kubeConfig != nil && legacyOp == appv1.InstallOp && !cfg.HasWorkloadReplicas() && cfg.ChartsName != "" {
+		values, err := appinstaller.BuildAdmissionHelmValues(ctx, v.kubeConfig, cfg, nil, nil)
+		if err != nil {
+			return ports.ValidationDecision{}, err
+		}
+		resources, err := utils.RenderReleaseResources(ctx, cfg.ChartsName, cfg.AppName, cfg.Namespace, values)
+		if err != nil {
+			return ports.ValidationDecision{}, err
+		}
+		templates, err = utils.RenderedPodTemplates(resources)
+		if err != nil {
+			return ports.ValidationDecision{}, err
+		}
+		templates = validation.UnboundPodTemplates(cfg, templates)
+	}
+	if v.admissionSample != nil {
+		ctx = v.admissionSample(ctx)
+	}
 	d, err := validation.Run(ctx, validation.Input{
-		Client:    v.c,
-		AppConfig: cfg,
-		Op:        legacyOp,
-		Token:     in.Token,
+		Client:       v.c,
+		PodTemplates: templates,
+		AppConfig:    cfg,
+		Op:           legacyOp,
+		Token:        in.Token,
 	}, chain...)
 	return toPortDecision(d), err
 }

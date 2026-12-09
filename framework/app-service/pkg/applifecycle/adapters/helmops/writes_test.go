@@ -6,14 +6,21 @@ import (
 	"fmt"
 	"testing"
 
-	appv1 "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
-	"k8s.io/client-go/rest"
-
+	"github.com/beclab/Olares/framework/app-service/pkg/apiserver/api"
+	"github.com/beclab/Olares/framework/app-service/pkg/appcfg"
 	"github.com/beclab/Olares/framework/app-service/pkg/applifecycle/adapters/helmops"
 	"github.com/beclab/Olares/framework/app-service/pkg/applifecycle/ports"
 	"github.com/beclab/Olares/framework/app-service/pkg/constants"
 	"github.com/beclab/Olares/framework/app-service/pkg/errcode"
 	"github.com/beclab/Olares/framework/app-service/pkg/testutil"
+	apputils "github.com/beclab/Olares/framework/app-service/pkg/utils/app"
+	appv1 "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
+	sysv1 "github.com/beclab/api/api/sys.bytetrade.io/v1alpha1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/client-go/rest"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 // -----------------------------------------------------------------
@@ -520,5 +527,164 @@ func TestAllMethods_FactoryErrorShortCircuits(t *testing.T) {
 				t.Errorf("underlying method invoked despite factory error: %v", ff.ops.called())
 			}
 		})
+	}
+}
+
+func TestUpgradeWritesOnlyAdmittedEnvironment(t *testing.T) {
+	c := testutil.NewFakeClient()
+	o := helmops.New(c, &rest.Config{})
+	cfg := &appcfg.ApplicationConfig{AppName: "model", OwnerName: "alice", Namespace: "model-alice", Envs: []sysv1.AppEnvVar{{EnvVarSpec: sysv1.EnvVarSpec{EnvName: "MEM", Default: "2Gi"}}}}
+	env, err := apputils.PlanAppEnv(t.Context(), c, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest, err := env.Digest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	am := baseAM(t, "model")
+	am.Annotations = map[string]string{api.AppUpgradeEnvDigestKey: digest}
+	req := ports.WorkloadRequest{AM: am, AppCfg: cfg}
+	cfg.Envs[0].Default = "4Gi"
+	if result := o.PrepareUpgrade(t.Context(), req); result.Err == nil {
+		t.Fatal("changed rendering inputs accepted")
+	}
+	key := client.ObjectKeyFromObject(env.Desired)
+	if err := c.Get(t.Context(), key, &sysv1.AppEnv{}); !apierrors.IsNotFound(err) {
+		t.Fatal(err)
+	}
+	cfg.Envs[0].Default = "2Gi"
+	for range 2 {
+		if result := o.PrepareUpgrade(t.Context(), req); result.Err != nil {
+			t.Fatal(result.Err)
+		}
+	}
+	var saved sysv1.AppEnv
+	if err := c.Get(t.Context(), key, &saved); err != nil || saved.Envs[0].Default != "2Gi" {
+		t.Fatalf("saved env=%v err=%v", saved.Envs, err)
+	}
+}
+
+func TestUpgradeReferenceSyncAndWorkerRetryUseAdmittedValue(t *testing.T) {
+	ctx := t.Context()
+	user := &sysv1.UserEnv{
+		ObjectMeta: metav1.ObjectMeta{Name: "model-size", Namespace: "user-space-alice"},
+		EnvVarSpec: sysv1.EnvVarSpec{EnvName: "MODEL_SIZE", Value: "2Gi", Type: "string"},
+	}
+	system := &sysv1.SystemEnv{
+		ObjectMeta: metav1.ObjectMeta{Name: "model-size"},
+		EnvVarSpec: sysv1.EnvVarSpec{EnvName: "MODEL_SIZE", Default: "8Gi", Type: "string"},
+	}
+	c := testutil.NewFakeClient(user, system)
+	o := helmops.New(c, &rest.Config{})
+	cfg := &appcfg.ApplicationConfig{AppName: "model", OwnerName: "alice", Namespace: "model-alice", Envs: []sysv1.AppEnvVar{
+		{EnvVarSpec: sysv1.EnvVarSpec{EnvName: "MEM"}, ValueFrom: &sysv1.ValueFrom{EnvName: "MODEL_SIZE"}},
+	}}
+	plan, err := apputils.PlanAppEnv(ctx, c, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if value := plan.Desired.Envs[0].GetEffectiveValue(); value != "2Gi" {
+		t.Fatalf("admission would render %q", value)
+	}
+	digest, err := plan.Digest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	am := baseAM(t, "model")
+	am.Annotations = map[string]string{api.AppUpgradeEnvDigestKey: digest}
+	req := ports.WorkloadRequest{AM: am, AppCfg: cfg}
+	if result := o.PrepareUpgrade(ctx, req); result.Err != nil {
+		t.Fatal(result.Err)
+	}
+
+	key := client.ObjectKeyFromObject(plan.Desired)
+	var saved sysv1.AppEnv
+	if err := c.Get(ctx, key, &saved); err != nil {
+		t.Fatal(err)
+	}
+	if env := saved.Envs[0]; env.Value != "2Gi" || env.Type != "string" || env.ValueFrom.Status != constants.EnvRefStatusSynced {
+		t.Fatalf("worker did not persist the admitted reference resolution: %+v", env)
+	}
+	// Retry with the same source while the stored copy has not caught up.
+	saved.Envs[0].Value, saved.Envs[0].Type, saved.Envs[0].ValueFrom.Status = "", "", constants.EnvRefStatusPending
+	if err := c.Update(ctx, &saved); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if result := o.PrepareUpgrade(ctx, req); result.Err != nil {
+			t.Fatalf("retry failed: %v", result.Err)
+		}
+	}
+
+	// The persisted AppEnv still holds 2Gi. A source edit changes what Helm
+	// would render even if the AppEnv controller has not observed it yet.
+	user.Value = "12Gi"
+	if err := c.Update(ctx, user); err != nil {
+		t.Fatal(err)
+	}
+	if result := o.PrepareUpgrade(ctx, req); result.Err == nil || result.LandedReason != "UpgradePreparationFailed" {
+		t.Fatalf("accepted changed reference input: %+v", result)
+	}
+	if err := c.Get(ctx, key, &saved); err != nil || saved.Envs[0].Value != "2Gi" {
+		t.Fatalf("rejected input changed AppEnv: %+v err=%v", saved.Envs, err)
+	}
+}
+
+// The writer races a create or update after an authoritative read.
+type racingEnvClient struct {
+	client.Client
+	injectCreate, injectPatch bool
+}
+
+func (c *racingEnvClient) Create(ctx context.Context, obj client.Object, opts ...client.CreateOption) error {
+	if _, ok := obj.(*sysv1.AppEnv); ok && c.injectCreate {
+		c.injectCreate = false
+		if err := c.Client.Create(ctx, obj.DeepCopyObject().(client.Object), opts...); err != nil {
+			return err
+		}
+	}
+	return c.Client.Create(ctx, obj, opts...)
+}
+func (c *racingEnvClient) Patch(ctx context.Context, obj client.Object, p client.Patch, opts ...client.PatchOption) error {
+	if _, ok := obj.(*sysv1.AppEnv); ok && c.injectPatch {
+		c.injectPatch = false
+		return apierrors.NewConflict(schema.GroupResource{Resource: "appenvs"}, obj.GetName(), errors.New("concurrent update"))
+	}
+	return c.Client.Patch(ctx, obj, p, opts...)
+}
+func TestAdmittedEnvRetriesCreateAndUpdateWithoutOverwritingChanges(t *testing.T) {
+	cfg := &appcfg.ApplicationConfig{AppName: "model", Namespace: "model-alice", OwnerName: "alice", Envs: []sysv1.AppEnvVar{{EnvVarSpec: sysv1.EnvVarSpec{EnvName: "MEM", Default: "2Gi"}}}}
+	live := testutil.NewFakeClient()
+	writer := &racingEnvClient{Client: live, injectCreate: true, injectPatch: true}
+	plan, err := apputils.PlanAppEnv(t.Context(), live, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expected, err := plan.Digest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := helmops.New(writer, &rest.Config{}, helmops.WithUpgradeReader(live))
+	am := baseAM(t, "model")
+	am.Annotations = map[string]string{api.AppUpgradeEnvDigestKey: expected}
+	req := ports.WorkloadRequest{AM: am, AppCfg: cfg}
+	if result := o.PrepareUpgrade(t.Context(), req); result.Err != nil {
+		t.Fatal(result.Err)
+	}
+	if writer.injectCreate || writer.injectPatch {
+		t.Fatal("race not exercised")
+	}
+	// A real user edit between calls must still invalidate the approved inputs.
+	saved := &sysv1.AppEnv{}
+	if err := live.Get(t.Context(), client.ObjectKeyFromObject(plan.Desired), saved); err != nil {
+		t.Fatal(err)
+	}
+	saved.Envs[0].Value = "4Gi"
+	if err := live.Update(t.Context(), saved); err != nil {
+		t.Fatal(err)
+	}
+	if result := o.PrepareUpgrade(t.Context(), req); result.Err == nil {
+		t.Fatal("concurrent change was lost")
 	}
 }

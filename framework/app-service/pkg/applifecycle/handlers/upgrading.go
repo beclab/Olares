@@ -418,6 +418,7 @@ func commitUpgradeMetadata(w domain.World) (domain.PatchSpec, string, error) {
 		DeleteAnnotations: []string{
 			api.AppTargetChartVersionKey,
 			api.AppPreUpgradeConfigKey,
+			api.AppUpgradeEnvDigestKey,
 		},
 	}, target, nil
 }
