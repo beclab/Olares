@@ -15,11 +15,14 @@ Read the prerequisites and data-loss warnings in each linked guide before perfor
 - [Olares One FAQs](https://www.olares.com/docs/one/faq): Common device questions.
 - [Olares One known issues](https://www.olares.com/docs/one/known-issues): Device-specific issues and workarounds.
 
-## Access and expansion
+## Access
 
 - [Access via VPN](https://www.olares.com/docs/one/access-olares-via-vpn): Connect remotely with LarePass VPN.
 - [Access on your local network](https://www.olares.com/docs/one/access-olares-via-local-domain): Connect using the local domain.
 - [Access the terminal](https://www.olares.com/docs/one/access-overview): Choose Control Hub, SSH, or a physical console.
+
+## Hardware expansion
+
 - [Expand storage with an external SSD](https://www.olares.com/docs/one/expand-storage-external-ssd): Attach external SSD storage.
 - [Expand storage with an NVMe SSD](https://www.olares.com/docs/one/expand-storage-internal-ssd): Add internal storage.
 - [Connect an eGPU](https://www.olares.com/docs/one/egpu): External GPU setup and OS-specific guides.
@@ -38,4 +41,7 @@ Read the prerequisites and data-loss warnings in each linked guide before perfor
 - [Olares documentation index](https://www.olares.com/docs/llms.txt): Shared OS guides, CLI, developer tools, and troubleshooting.
 - [System applications](https://www.olares.com/docs/manual/olares/): Everyday app, file, account, and system operations.
 - [Use cases](https://www.olares.com/docs/use-cases/): Local AI and self-hosted application workflows.
+
+## Other languages
+
 - [Olares One 中文索引](https://www.olares.com/docs/zh/one/llms.txt): Chinese-language Olares One documentation.

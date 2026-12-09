@@ -15,11 +15,14 @@ Olares One 运行 Olares OS。应用、文件、账号、开发工具和通用 A
 - [Olares One 常见问题](https://www.olares.com/docs/zh/one/faq)：解答设备使用问题。
 - [Olares One 已知问题](https://www.olares.com/docs/zh/one/known-issues)：查看设备已知问题和解决办法。
 
-## 访问和扩展
+## 访问
 
 - [通过 VPN 访问](https://www.olares.com/docs/zh/one/access-olares-via-vpn)：使用 LarePass VPN 远程连接。
 - [通过局域网访问](https://www.olares.com/docs/zh/one/access-olares-via-local-domain)：使用本地域名连接设备。
 - [访问终端](https://www.olares.com/docs/zh/one/access-overview)：选择 Control Hub、SSH 或设备本地控制台。
+
+## 硬件扩展
+
 - [使用外置 SSD 扩展存储](https://www.olares.com/docs/zh/one/expand-storage-external-ssd)：连接外置 SSD。
 - [使用 NVMe SSD 扩展存储](https://www.olares.com/docs/zh/one/expand-storage-internal-ssd)：添加内部存储。
 - [连接 eGPU](https://www.olares.com/docs/zh/one/egpu)：按操作系统选择外接显卡配置指南。
@@ -38,4 +41,7 @@ Olares One 运行 Olares OS。应用、文件、账号、开发工具和通用 A
 - [Olares 文档索引](https://www.olares.com/docs/zh/llms.txt)：通用系统指南、CLI、开发工具和故障排查。
 - [系统应用](https://www.olares.com/docs/zh/manual/olares/)：应用、文件、账号和系统的日常操作。
 - [应用示例](https://www.olares.com/docs/zh/use-cases/)：本地 AI 和自托管应用的实用工作流。
+
+## 其他语言
+
 - [Olares One English index](https://www.olares.com/docs/one/llms.txt): English-language Olares One documentation.
