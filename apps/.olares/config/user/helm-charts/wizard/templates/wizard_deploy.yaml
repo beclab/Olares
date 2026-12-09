@@ -18,11 +18,17 @@ spec:
     metadata:
       labels:
         app: wizard
+        traffic.olares.io/platform-mesh: "true"
+      annotations:
+        linkerd.io/inject: enabled
+        config.linkerd.io/proxy-enable-native-sidecar: "true"
+        config.linkerd.io/default-inbound-policy: cluster-authenticated
     spec:
+      serviceAccountName: bfl-wizard
       initContainers:
       - args:
         - -it
-        - authelia-backend.user-system-{{ .Values.bfl.username }}:9091
+        - authelia-backend.os-framework:9091
         image: owncloudci/wait-for:latest
         imagePullPolicy: IfNotPresent
         name: check-auth
@@ -33,9 +39,13 @@ spec:
         imagePullPolicy: IfNotPresent
         ports:
         - containerPort: 80
+        readinessProbe:
+          httpGet:
+            path: /
+            port: 80
         env:
           - name: apiServerURL
-            value: http://bfl.{{ .Release.Namespace }}:8080
+            value: http://bfl.{{ .Release.Namespace }}:80
       volumes:
       - name: userspace-dir
         hostPath:
@@ -44,19 +54,29 @@ spec:
 
 ---
 apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: bfl-wizard
+  namespace: {{ .Release.Namespace }}
+automountServiceAccountToken: false
+---
+apiVersion: v1
 kind: Service
 metadata:
   name: wizard
   namespace: {{ .Release.Namespace }}
 spec:
+  {{- if eq .Release.Name "wizard" }}
   type: NodePort
+  {{- else }}
+  type: ClusterIP
+  {{- end }}
   selector:
     app: wizard
   ports:
     - protocol: TCP
       port: 80
       targetPort: 80
-      {{ if and .Values.desktop .Values.desktop.nodeport }}
-      nodePort: {{ .Values.desktop.nodeport }}
-      {{ end }}
-
+      {{- if eq .Release.Name "wizard" }}
+      nodePort: 30180
+      {{- end }}
