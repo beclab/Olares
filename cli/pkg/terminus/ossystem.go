@@ -8,26 +8,25 @@ import (
 	"path/filepath"
 	"time"
 
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
-
-	agwconfig "github.com/beclab/Olares/framework/app-gateway/pkg/config"
-	"github.com/beclab/Olares/framework/app-service/api/sys.bytetrade.io/v1alpha1"
-	apputils "github.com/beclab/Olares/framework/app-service/pkg/utils"
-
-	"github.com/beclab/Olares/cli/pkg/core/logger"
-	"github.com/beclab/Olares/cli/pkg/storage"
-
+	"github.com/beclab/Olares/cli/pkg/bootstrap/trafficpolicy"
 	"github.com/beclab/Olares/cli/pkg/common"
 	cc "github.com/beclab/Olares/cli/pkg/core/common"
 	"github.com/beclab/Olares/cli/pkg/core/connector"
+	"github.com/beclab/Olares/cli/pkg/core/logger"
 	"github.com/beclab/Olares/cli/pkg/core/task"
 	"github.com/beclab/Olares/cli/pkg/core/util"
+	"github.com/beclab/Olares/cli/pkg/storage"
 	"github.com/beclab/Olares/cli/pkg/systemcomponents"
 	configmaptemplates "github.com/beclab/Olares/cli/pkg/terminus/templates"
 	"github.com/beclab/Olares/cli/pkg/utils"
+	agwconfig "github.com/beclab/Olares/framework/app-gateway/pkg/config"
+	"github.com/beclab/Olares/framework/app-service/api/sys.bytetrade.io/v1alpha1"
+	apputils "github.com/beclab/Olares/framework/app-service/pkg/utils"
 	"github.com/pkg/errors"
 	"gopkg.in/yaml.v3"
+	"helm.sh/helm/v3/pkg/storage/driver"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	kruntime "k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -39,7 +38,23 @@ type InstallOsSystem struct {
 	common.KubeAction
 }
 
+func stagedPlatformChart(dir string) (bool, error) {
+	controller, err := utils.ControllerPlatformChart(dir)
+	if err != nil || controller {
+		return controller, err
+	}
+	if _, err := os.Stat(path.Join(dir, "templates", "deploy", "middleware_http_mesh.yaml")); err != nil {
+		return false, fmt.Errorf("wizard is missing a staged TAPR workload: %w", err)
+	}
+	return false, nil
+}
+
 func (t *InstallOsSystem) Execute(runtime connector.Runtime) error {
+	platformPath := path.Join(runtime.GetInstallerDir(), "wizard", "config", "os-platform")
+	controllerPlatform, err := stagedPlatformChart(platformPath)
+	if err != nil {
+		return err
+	}
 	config, err := ctrl.GetConfig()
 	if err != nil {
 		return err
@@ -51,6 +66,10 @@ func (t *InstallOsSystem) Execute(runtime connector.Runtime) error {
 
 	var ctx, cancel = context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
+
+	if err := trafficpolicy.Ensure(ctx, config, runtime.GetInstallerDir()); err != nil {
+		return err
+	}
 
 	vals := map[string]interface{}{
 		"backup": map[string]interface{}{
@@ -66,12 +85,27 @@ func (t *InstallOsSystem) Execute(runtime connector.Runtime) error {
 		"sharedlib":                          storage.OlaresSharedLibDir,
 	}
 
-	var platformPath = path.Join(runtime.GetInstallerDir(), "wizard", "config", "os-platform")
+	platformConfig, platformSettings := actionConfig, settings
+	taprPhase := "prepare"
+	deployedPlatform, err := platformConfig.Releases.Deployed(common.ChartNameOSPlatform)
+	if err == nil && deployedPlatform.Config["taprHTTPMesh"] == "enabled" {
+		taprPhase = "enabled"
+	} else if err != nil && !errors.Is(err, driver.ErrNoDeployedReleases) && !errors.Is(err, driver.ErrReleaseNotFound) {
+		return fmt.Errorf("read previous TAPR mesh installation phase: %w", err)
+	}
+	platformEnrolled := false
+	if controllerPlatform {
+		platformEnrolled, err = utils.PreparePlatformController(ctx, config, platformConfig, false)
+		if err != nil {
+			return err
+		}
+	} else {
+		vals["taprHTTPMesh"] = taprPhase
+	}
 	if err := utils.UpgradeCharts(ctx, actionConfig, settings, common.ChartNameOSPlatform, platformPath, "", common.NamespaceOsPlatform, vals, false); err != nil {
 		return err
 	}
-
-	// TODO: wait for the platform to be ready
+	delete(vals, "taprHTTPMesh")
 
 	actionConfig, settings, err = utils.InitConfig(config, common.NamespaceOsFramework)
 	if err != nil {
@@ -80,11 +114,49 @@ func (t *InstallOsSystem) Execute(runtime connector.Runtime) error {
 	ctx, cancel = context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	var frameworkPath = path.Join(runtime.GetInstallerDir(), "wizard", "config", "os-framework")
-	if err := utils.UpgradeCharts(ctx, actionConfig, settings, common.ChartNameOSFramework, frameworkPath, "", common.NamespaceOsFramework, vals, false); err != nil {
+	if err := utils.MigrateAuthBackend(ctx, config, actionConfig, frameworkPath); err != nil {
+		return err
+	}
+	staged, err := utils.AppServiceAPIPolicyChartExists(frameworkPath)
+	if err != nil {
+		return err
+	}
+	if staged {
+		tenants := []utils.AppServiceAPITenant{{Name: t.KubeConf.Arg.User.UserName, Role: "owner"}}
+		if err := utils.PrepareFrameworkPolicies(ctx, config, actionConfig, frameworkPath, vals, tenants); err != nil {
+			return err
+		}
+	}
+	if err := utils.UpgradeCharts(ctx, actionConfig, settings, common.ChartNameOSFramework, frameworkPath, "", common.NamespaceOsFramework, vals, staged); err != nil {
 		return err
 	}
 
-	return nil
+	linkerdReady := &CheckSystemComponentsReady{
+		Components:   systemcomponents.Mesh(agwconfig.LinkerdNamespace()),
+		WaitInterval: 2 * time.Second,
+	}
+	if err := linkerdReady.Execute(runtime); err != nil {
+		return fmt.Errorf("wait for Linkerd before enabling TAPR: %w", err)
+	}
+	taprCtx, stopTAPR := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer stopTAPR()
+	if platformEnrolled || !controllerPlatform && taprPhase == "prepare" {
+		stage := map[string]interface{}{"taprHTTPMesh": "enabled"}
+		if controllerPlatform {
+			if _, err := utils.PreparePlatformController(taprCtx, config, platformConfig, true); err != nil {
+				return err
+			}
+			stage = nil
+		}
+		if err := utils.UpgradeCharts(taprCtx, platformConfig, platformSettings, common.ChartNameOSPlatform, platformPath, "",
+			common.NamespaceOsPlatform, stage, true); err != nil {
+			return fmt.Errorf("start the meshed TAPR operator: %w", err)
+		}
+	}
+	if controllerPlatform && !platformEnrolled {
+		return nil
+	}
+	return utils.WaitForTAPRMesh(taprCtx, config)
 }
 
 type CreateBackupConfigMap struct {
@@ -376,6 +448,13 @@ func (m *InstallOsSystemModule) Init() {
 		Delay:  10 * time.Second,
 	}
 
+	checkAppServicePolicies := &task.LocalTask{
+		Name:   "CheckAppServiceAPIPolicies",
+		Action: new(CheckAppServiceAPIPolicies),
+		Retry:  3,
+		Delay:  10 * time.Second,
+	}
+
 	patchOs := &task.LocalTask{
 		Name:   "PatchOs",
 		Action: &Patch{},
@@ -392,8 +471,33 @@ func (m *InstallOsSystemModule) Init() {
 		createBackupConfigMap,
 		checkSystemService,
 		checkLinkerdControlPlane,
+		checkAppServicePolicies,
 		patchOs,
 	}
+}
+
+type CheckAppServiceAPIPolicies struct {
+	common.KubeAction
+}
+
+func (t *CheckAppServiceAPIPolicies) Execute(runtime connector.Runtime) error {
+	chart := path.Join(runtime.GetInstallerDir(), "wizard", "config", "os-framework")
+	staged, err := utils.AppServiceAPIPolicyChartExists(chart)
+	if err != nil || !staged {
+		return err
+	}
+	config, err := ctrl.GetConfig()
+	if err != nil {
+		return err
+	}
+	ctx := context.Background()
+	if err := utils.ActivateAppServiceAPI(ctx, config); err != nil {
+		return err
+	}
+	if err := utils.WaitForVaultMesh(ctx, config, chart); err != nil {
+		return err
+	}
+	return utils.ActivateMarketBackend(ctx, config)
 }
 
 func getGpuType(gpuEnable bool) (gpuType string) {
