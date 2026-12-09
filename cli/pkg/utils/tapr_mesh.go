@@ -7,13 +7,11 @@ import (
 	"time"
 
 	catalog "github.com/beclab/Olares/framework/app-service/networkpolicy"
-	"github.com/beclab/Olares/framework/app-service/networkpolicy/launcher"
+	"github.com/beclab/Olares/framework/app-service/networkpolicy/observation"
 	corev1 "k8s.io/api/core/v1"
-	equality "k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/wait"
-	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 )
@@ -23,28 +21,12 @@ func WaitForTAPRMesh(ctx context.Context, config *rest.Config) error {
 	if err != nil {
 		return err
 	}
-	policy, err := dynamic.NewForConfig(config)
-	if err != nil {
-		return err
-	}
-	retired, err := tenantProxyRetired(ctx, client)
-	if err != nil {
-		return err
-	}
 	if err := wait.PollUntilContextCancel(ctx, time.Second, true, func(ctx context.Context) (bool, error) {
-		return taprMeshRolloutReady(ctx, client, retired)
+		return taprWorkloadsReady(ctx, client)
 	}); err != nil {
 		return fmt.Errorf("wait for TAPR mesh rollout: %w", err)
 	}
-	return launcher.WaitForRoutes(ctx, policy, taprRequiredRoutes(retired))
-}
-
-func taprRequiredRoutes(retired bool) []launcher.Route {
-	routes := []launcher.Route{{Namespace: "os-platform", Name: "tapr-request-info", Server: "tapr-http", Authorization: "tapr-request-info"}}
-	if !retired {
-		routes = append(routes, launcher.Route{Namespace: "os-platform", Name: "tapr-control-hub", Server: "tapr-http", Authorization: "tapr-control-hub"})
-	}
-	return routes
+	return observation.Wait(ctx, client, "tapr", "")
 }
 
 func tenantProxyRetired(ctx context.Context, kube kubernetes.Interface) (bool, error) {
@@ -58,7 +40,7 @@ func tenantProxyRetired(ctx context.Context, kube kubernetes.Interface) (bool, e
 	return controller.Spec.Template.Annotations[catalog.TenantProxyAnnotation] == "retired", nil
 }
 
-func taprMeshRolloutReady(ctx context.Context, client kubernetes.Interface, retired bool) (bool, error) {
+func taprWorkloadsReady(ctx context.Context, client kubernetes.Interface) (bool, error) {
 	deploy, err := client.AppsV1().Deployments("os-platform").Get(ctx, "tapr-middleware", metav1.GetOptions{})
 	if err != nil {
 		return false, err
@@ -84,18 +66,7 @@ func taprMeshRolloutReady(ctx context.Context, client kubernetes.Interface, reti
 			return false, nil
 		}
 	}
-	want := catalog.TAPRIngress()
-	if retired {
-		catalog.WithdrawTenantProxy(want)
-	}
-	policy, err := client.NetworkingV1().NetworkPolicies(want.Namespace).Get(ctx, catalog.Prefix+want.Name, metav1.GetOptions{})
-	if apierrors.IsNotFound(err) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	return policy.DeletionTimestamp == nil && policy.Labels[catalog.OwnerLabel] == catalog.Owner && equality.Semantic.DeepEqual(policy.Spec, want.Spec), nil
+	return true, nil
 }
 
 func readyTAPRProxy(pod corev1.Pod) bool {

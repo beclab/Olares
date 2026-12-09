@@ -3,7 +3,6 @@ package systemrules
 
 import (
 	"crypto/sha256"
-	_ "embed"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -11,11 +10,11 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/beclab/Olares/framework/app-service/networkpolicy/rules"
 	"k8s.io/apimachinery/pkg/util/validation"
 )
 
-//go:embed activation.json
-var Release string
+var Release = rules.Activation()
 
 const Env = "OLARES_SYSTEM_RULE_CATALOG"
 

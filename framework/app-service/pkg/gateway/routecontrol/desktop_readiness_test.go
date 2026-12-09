@@ -93,7 +93,7 @@ func TestDesktopReadyTracksLiveProbeFailureAndRecovery(t *testing.T) {
 	}
 	var failure error
 	probes := 0
-	r := &SharedRouteReconciler{Client: c, desktopProbe: func(context.Context, client.Reader, *srrv1alpha1.SharedRouteRegistry) error { probes++; return failure }}
+	r := &SharedRouteReconciler{observe: inspectRouteTraffic, Client: c, desktopProbe: func(context.Context, client.Reader, *srrv1alpha1.SharedRouteRegistry) error { probes++; return failure }}
 	for _, code := range []int{400, 0, 503, 0} {
 		failure = nil
 		if code != 0 {

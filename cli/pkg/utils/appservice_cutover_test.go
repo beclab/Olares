@@ -3,6 +3,7 @@ package utils
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"reflect"
@@ -10,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/beclab/Olares/framework/app-service/networkpolicy/observation"
 	"github.com/stretchr/testify/require"
 	"helm.sh/helm/v3/pkg/action"
 	"helm.sh/helm/v3/pkg/chart"
@@ -23,7 +25,9 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/apimachinery/pkg/util/yaml"
+	"k8s.io/client-go/dynamic"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 )
 
@@ -118,7 +122,7 @@ func TestLegacy6755ChartReadiness(t *testing.T) {
 		}
 	}
 	client := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), objs...)
-	require.NoError(t, waitForFrameworkAppServiceRoutes(t.Context(), client, manifest))
+	require.NoError(t, waitForFrameworkAppServiceRoutes(t.Context(), fixtureReview(client), manifest))
 	// Retry over a deployed strict revision must recheck the complete policy
 	// and workload readiness without creating another revision or relaxing the listener.
 	rev.Version = 1
@@ -126,11 +130,11 @@ func TestLegacy6755ChartReadiness(t *testing.T) {
 	cfg := &action.Configuration{Releases: storage.Init(driver.NewMemory())}
 	require.NoError(t, cfg.Releases.Create(rev))
 	rolloutErr := errors.New("strict app-service did not become ready")
-	if err := finishAppServiceAPI(t.Context(), cfg, client, func() error { return rolloutErr }); !errors.Is(err, rolloutErr) {
+	if err := finishAppServiceAPI(t.Context(), cfg, fixtureReview(client), func() error { return rolloutErr }); !errors.Is(err, rolloutErr) {
 		t.Fatalf("strict retry accepted an unready app-service: %v", err)
 	}
 	probed := false
-	if err := finishAppServiceAPI(t.Context(), cfg, client, func() error { probed = true; return nil }); err != nil || !probed {
+	if err := finishAppServiceAPI(t.Context(), cfg, fixtureReview(client), func() error { probed = true; return nil }); err != nil || !probed {
 		t.Fatal("strict retry did not verify", err)
 	}
 	latest, err := cfg.Releases.Last(frameworkRelease)
@@ -146,10 +150,10 @@ func TestLegacy6755ChartReadiness(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Millisecond)
 	defer cancel()
-	if err := waitForFrameworkAppServiceRoutes(ctx, client, manifest); !errors.Is(err, context.DeadlineExceeded) {
+	if err := waitForFrameworkAppServiceRoutes(ctx, fixtureReview(client), manifest); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("incorrect identity passed readiness: %v", err)
 	}
-	err = finishAppServiceAPI(ctx, cfg, client, func() error { t.Fatal("probed before policy was ready"); return nil })
+	err = finishAppServiceAPI(ctx, cfg, fixtureReview(client), func() error { t.Fatal("probed before policy was ready"); return nil })
 	if err == nil {
 		t.Fatal("unready policy did not stop strict retry")
 	}
@@ -160,7 +164,7 @@ func TestLegacy6755ChartReadiness(t *testing.T) {
 	if _, err := appServicePolicyManifest(&release.Release{Chart: &chart.Chart{}}); err == nil {
 		t.Fatal("accepted missing 6755 template")
 	}
-	if err := waitForFrameworkAppServiceRoutes(t.Context(), client, ""); err == nil {
+	if err := waitForFrameworkAppServiceRoutes(t.Context(), fixtureReview(client), ""); err == nil {
 		t.Fatal("accepted empty 6755 route inventory")
 	}
 
@@ -173,5 +177,23 @@ func TestStoredFrameworkInventoryScopesHistoricalChart(t *testing.T) {
 	manifest, err := appServicePolicyManifest(rev)
 	if err != nil || !strings.Contains(manifest, "name: retained") || strings.Contains(manifest, "name: other") {
 		t.Fatalf("incorrect historical inventory: %v %s", err, manifest)
+	}
+}
+
+func fixtureReview(dc dynamic.Interface) observation.ReviewFunc {
+	return func(ctx context.Context, q observation.Review) (string, error) {
+		var decision string
+		err := wait.PollUntilContextTimeout(ctx, time.Millisecond, time.Second, true, func(ctx context.Context) (bool, error) {
+			var err error
+			decision, err = q.Evaluate(ctx, dc)
+			if err != nil && q.Check == "prepared" {
+				return false, nil
+			}
+			if decision == "conflict" {
+				return false, fmt.Errorf("policy conflict")
+			}
+			return decision != "", err
+		})
+		return decision, err
 	}
 }

@@ -344,9 +344,19 @@ func readMeshManifest(t *testing.T, name string) map[string]map[string]any {
 		t.Fatal(err)
 	}
 	if name == "access-internal-gateway.yaml" || name == "l4-mtls-channel.yaml" {
-		policy, err := os.ReadFile(filepath.Join(filepath.Dir(file), "../../../app-service/pkg/trafficpolicy/policies", name))
+		raw, err := os.ReadFile(filepath.Join(filepath.Dir(file), "../../../app-service/networkpolicy/rules/traffic.yaml"))
 		if err != nil {
 			t.Fatal(err)
+		}
+		var catalog struct {
+			Mesh map[string]string `yaml:"meshManifests"`
+		}
+		if err := yaml.Unmarshal(raw, &catalog); err != nil {
+			t.Fatal(err)
+		}
+		policy := catalog.Mesh[strings.TrimSuffix(name, ".yaml")]
+		if policy == "" {
+			t.Fatalf("missing reviewed mesh rule %s", name)
 		}
 		data = append(append(data, []byte("\n---\n")...), policy...)
 	}

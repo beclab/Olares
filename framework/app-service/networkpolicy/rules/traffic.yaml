@@ -1,0 +1,1981 @@
+# Reviewed platform defaults. Tenant scope is resolved from the immutable namespace name.
+# The activation document is distributed byte-for-byte in the offline installer.
+activation: |
+  {
+    "revision": 2,
+    "sources": {
+      "gateway": {
+        "namespace": "os-gateway",
+        "account": "app-gateway-proxy",
+        "selector": {
+          "gateway.envoyproxy.io/owning-gateway-name": "app-gateway",
+          "gateway.envoyproxy.io/owning-gateway-namespace": "os-gateway"
+        }
+      },
+      "wizard": {
+        "namespace": "tenant",
+        "deployment": "wizard",
+        "account": "bfl-wizard"
+      },
+      "desktop": {
+        "namespace": "tenant",
+        "deployment": "olares-app-deployment",
+        "account": "system-frontend"
+      }
+    },
+    "routes": [
+      {
+        "name": "activation-login",
+        "service": "authelia-entry-verify",
+        "port": 9092,
+        "portName": "verify",
+        "paths": [
+          "/api/verify"
+        ],
+        "methods": [
+          "GET",
+          "HEAD",
+          "POST",
+          "PUT",
+          "PATCH",
+          "DELETE",
+          "OPTIONS"
+        ],
+        "sources": [
+          "gateway"
+        ],
+        "receiver": "auth",
+        "parent": "authelia-entry-verify",
+        "meshName": "authelia-entry-verify",
+        "grant": "authelia-entry-verify"
+      },
+      {
+        "name": "activation-vault",
+        "service": "vault-server",
+        "port": 3000,
+        "portName": "server",
+        "paths": [
+          "/server",
+          "/server/"
+        ],
+        "methods": [
+          "POST"
+        ],
+        "sources": [
+          "wizard",
+          "desktop"
+        ],
+        "receiver": "vault",
+        "parent": "vault-public-rpc",
+        "meshName": "vault-public-rpc",
+        "grant": "vault-rpc"
+      },
+      {
+        "name": "activation-vault-preflight",
+        "service": "vault-server",
+        "port": 3000,
+        "portName": "server",
+        "paths": [
+          "/server",
+          "/server/"
+        ],
+        "methods": [
+          "OPTIONS"
+        ],
+        "sources": [
+          "wizard"
+        ],
+        "receiver": "vault",
+        "parent": "vault-public-rpc",
+        "meshName": "vault-public-rpc-preflight",
+        "grant": "vault-preflight"
+      }
+    ],
+    "receivers": {
+      "auth": {
+        "deployment": "authelia-backend",
+        "account": "os-internal",
+        "selector": {
+          "app": "authelia-backend"
+        }
+      },
+      "vault": {
+        "deployment": "vault-server",
+        "account": "bfl-vault",
+        "selector": {
+          "app": "vault-server"
+        }
+      }
+    }
+  }
+
+# Automatic approval is limited to a reviewed private application of the same user.
+defaultApproval:
+  enabled: true
+  relation: SameUser
+  ownership: User
+  workloadClass: Application
+  requirePlatformReview: [PlatformReview]
+
+staticIngress: [gateway-callers, linkerd-identity, linkerd-discovery, gateway-jwks-ingress, catalog-probe, headscale, tapr-http]
+namespaceTransport:
+  openNamespace: os-gpu
+  proxyPort: 4143
+  udpSelector:
+    matchExpressions:
+      - {key: traffic.olares.io/protected-http, operator: NotIn, values: [required]}
+      - {key: traffic.olares.io/app-service-api-mtls, operator: NotIn, values: [required]}
+  meshSelector:
+    matchLabels: {linkerd.io/control-plane-ns: os-mesh}
+    matchExpressions:
+      - {key: traffic.olares.io/protected-http, operator: NotIn, values: [required]}
+      - {key: tier, operator: NotIn, values: [app-admission, app-service]}
+      - {key: app, operator: NotIn, values: [systemserver, infisical, tapr-middleware, appstore, authelia-backend]}
+      - {key: app.kubernetes.io/managed-by, operator: NotIn, values: [envoy-gateway]}
+clusterUDP: [kube-system, kubesphere-system, kubesphere-monitoring-system, os-framework, os-platform, os-network, os-gateway, os-mesh, os-protected]
+releaseMesh:
+  - {profile: os-framework, target: os-framework, policies: [direct-activation]}
+  - {profile: os-framework, target: os-protected, policies: [integration_mesh, infisical_mesh]}
+  - {profile: os-framework, target: os-gateway, policies: [access-internal-gateway, l4-mtls-channel]}
+  - {profile: launcher, target: tenant-space, policies: [bfl-api-mtls]}
+  - {profile: launcher, target: os-framework, policies: [bfl-app-list-mtls, bfl-tenant-api-mtls, bfl-vault-rpc-mtls]}
+  - {profile: systemserver, target: tenant-system, policies: [nonce-mesh, activation-mesh]}
+  - {profile: system-apps, target: tenant-space, policies: [system-app-frontends]}
+  - {profile: infisical, target: os-protected, policies: [provider-mesh]}
+
+# The receiver enforces the HTTP method, exact path and service account. Its NP
+# selects the corresponding workloads in the same tenant after Linkerd accepts the route.
+authCallers:
+  bfl-login: {app: authelia}
+  bfl-wizard: {app: wizard}
+  system-frontend: {app: olares-app}
+  bytetrade-controller: {tier: bfl}
+tenantAuth:
+  - {name: auth-frontend-state, method: GET, path: /api/state, callers: [bfl-login]}
+  - {name: auth-frontend-firstfactor, method: POST, path: /api/firstfactor, callers: [bfl-login, bfl-wizard, system-frontend]}
+  - {name: auth-frontend-totp, method: POST, path: /api/secondfactor/totp, callers: [bfl-login, bfl-wizard]}
+  - {name: auth-frontend-refresh, method: POST, path: /api/refresh, callers: [bfl-login, bfl-wizard, system-frontend]}
+  - {name: auth-frontend-logout, method: POST, path: /api/logout, callers: [bfl-login]}
+  - {name: "auth-reset-{tenant}", method: POST, path: "/api/reset/{tenant}/password", callers: [bytetrade-controller, system-frontend]}
+
+# Listener selectors and service accounts are shared by the L4 and HTTP compilers.
+listeners:
+  wizard-http: {port: 80, selector: {app: wizard}}
+  tapr-http: {port: 9080, selector: {app: tapr-middleware, traffic.olares.io/tapr-http-mesh: required}}
+  auth-backend-http: {port: 9091, selector: {app: authelia-backend}}
+  authelia-entry-verify: {port: 9092, selector: {app: authelia-backend}}
+  app-service-api: {port: 6755, selector: {tier: app-service, traffic.olares.io/app-service-api-mtls: required}}
+  market-backend: {port: 8080, selector: {app: appstore, traffic.olares.io/market-backend-mtls: required}}
+  market-chart-repository: {port: 82, selector: {app: appstore, traffic.olares.io/market-backend-mtls: required}}
+  files-backend-http: {port: 80, selector: {app: files}}
+  vault-public-rpc: {port: 3000, selector: {app: vault-server}}
+# The first Wizard Service is bound to an immutable namespace UID by the installer.
+wizardBootstrap: {listener: wizard-http, route: wizard-browser, pathPrefix: /, authentication: anonymous}
+legacyTAPR:
+  identity: '*.serviceaccount.identity.linkerd.cluster.local'
+  prefix: /middleware/v1
+  databases: [postgres, mongodb, redis, zinc, nats, minio, rabbitmq, elasticsearch, mariadb, mysql, clickhouse]
+  operations: [scale, password]
+# Native protected HTTP calls. Each row names a receiving listener and an exact identity.
+protectedHTTP:
+  - {name: tapr-request-info, listener: tapr-http, method: POST, path: /middleware/v1/request/info, caller: os-framework/os-internal, selector: {tier: app-service}}
+  - {name: auth-vault-verify, listener: auth-backend-http, method: GET, path: /api/verify, caller: os-framework/bfl-vault, selector: {app: vault-server}}
+  - {name: auth-cli-password, listener: auth-backend-http, method: POST, pathType: RegularExpression, path: '^/cli/api/reset/[a-z0-9]([-a-z0-9]*[a-z0-9])?/password$', caller: os-framework/provider-sa, selector: {app: system-provider}}
+# Identities for framework grants. Tenant-scoped identities resolve only for a validated tenant.
+frameworkPrincipals:
+  desktop: tenant-space/system-frontend
+  legacy-proxy: tenant-system/bytetrade-sys-ops
+  market: os-framework/market-sa
+  gateway: os-gateway/app-gateway-proxy
+  provider: os-framework/provider-sa
+  app-service: os-framework/os-internal
+  vault: os-framework/bfl-vault
+legacyMarketPrefix: /app-store/api/v2
+# HTTP capabilities on the framework app-service listener.
+frameworkHTTP:
+  tenant-progress:
+    - {name: market-app-progress, method: GET, path: '^/app-service/v1/apps/[a-z0-9]([a-z0-9-]*[a-z0-9])?/status$', pathType: RegularExpression}
+  legacy-user-apps:
+    - {name: user-apps, method: GET, path: '/app-service/v1/user-apps/{tenant}', pathType: Exact}
+  tenant-environment-writer:
+    - {name: settings-system-envs-save, method: PUT, path: '/app-service/v1/systemenvs', pathType: Exact}
+  market-directory:
+    - {name: market-directory-list, method: GET, path: '/app-store/api/v2/llm-providers', pathType: Exact}
+    - {name: market-directory-archive, method: GET, path: '/app-store/api/v2/installed-apps', pathType: Exact}
+  market-desktop-read:
+    - {name: market-desktop-read-data, method: GET, path: '/app-store/api/v2/market/data', pathType: Exact}
+    - {name: market-desktop-read-state, method: GET, path: '/app-store/api/v2/market/state', pathType: Exact}
+    - {name: market-desktop-read-statesimple, method: GET, path: '/app-store/api/v2/market/statesimple', pathType: Exact}
+    - {name: market-desktop-read-pages, method: GET, path: '/app-store/api/v2/market/pages', pathType: Exact}
+    - {name: market-desktop-read-categories, method: GET, path: '/app-store/api/v2/market/categories', pathType: Exact}
+    - {name: market-desktop-read-search, method: GET, path: '/app-store/api/v2/market/search', pathType: Exact}
+    - {name: market-desktop-read-apps, method: POST, path: '/app-store/api/v2/apps', pathType: Exact}
+  market-desktop-write:
+    - {name: market-desktop-write-list, method: POST, path: '^/app-store/api/v2/apps/[a-z0-9][a-z0-9-]*/install$', pathType: RegularExpression}
+  market-chart:
+    - {name: market-chart-list, method: GET, path: '/static-index.yaml', pathType: Exact}
+    - {name: market-chart-archive, method: GET, path: '^/charts/[A-Za-z0-9][A-Za-z0-9._+-]*\.tgz$', pathType: RegularExpression}
+  gateway-settings:
+    - {name: settings-system-envs-gateway-save, method: PUT, path: '/app-service/v1/settings/systemenvs', pathType: Exact}
+  tenant-provisioner:
+    - {name: settings-user-create, method: POST, path: '/app-service/v1/users', pathType: Exact}
+    - {name: settings-user-create-status, method: GET, path: '^/app-service/v1/users/[a-z0-9]([a-z0-9-]*[a-z0-9])?/status$', pathType: RegularExpression}
+    - {name: settings-user-delete, method: DELETE, path: '^/app-service/v1/users/[a-z0-9]([a-z0-9-]*[a-z0-9])?$', pathType: RegularExpression}
+  settings-user:
+    - {name: settings-user, method: GET, path: '/app-service/v1/users/{tenant}', pathType: Exact}
+  market-status:
+    - {name: market-image-info, method: POST, path: '/app-service/v1/apps/image-info', pathType: Exact}
+    - {name: market-status-user, method: GET, path: '/app-service/v1/user-info', pathType: Exact}
+    - {name: market-status-user-resource, method: GET, path: '/app-service/v1/user/resource', pathType: Exact}
+    - {name: market-status-cluster-resource, method: GET, path: '/app-service/v1/cluster/resource', pathType: Exact}
+    - {name: market-status-version, method: GET, path: '/app-service/v1/terminus/version', pathType: Exact}
+  market-bootstrap:
+    - {name: market-chart-admins, method: GET, path: '/app-service/v1/users/admins', pathType: Exact}
+    - {name: market-cluster-apps, method: GET, path: '/app-service/v1/all/apps', pathType: Exact}
+    - {name: market-chart-values, method: GET, path: '/app-service/v1/apps/oamvalues', pathType: Exact}
+  tenant-settings:
+    - {name: settings-apps, method: GET, path: '/app-service/v1/apps', pathType: Exact}
+    - {name: settings-app-env, method: GET, path: '^/app-service/v1/apps/[a-z0-9]([a-z0-9-]*[a-z0-9])?/env$', pathType: RegularExpression}
+    - {name: control-hub-apps, method: GET, path: '/app-service/v1/control-hub/apps', pathType: Exact}
+    - {name: settings-compute, method: GET, path: '/app-service/v1/compute-resources', pathType: Exact}
+    - {name: settings-system-envs, method: GET, path: '/app-service/v1/systemenvs', pathType: Exact}
+    - {name: settings-user-envs, method: GET, path: '/app-service/v1/userenvs', pathType: Exact}
+    - {name: settings-app-permissions, method: GET, path: '^/app-service/v1/perms/[a-z0-9]([a-z0-9-]*[a-z0-9])?$', pathType: RegularExpression}
+    - {name: settings-app-providers, method: GET, path: '^/app-service/v1/apps/provider-registry/[a-z0-9]([a-z0-9-]*[a-z0-9])?$', pathType: RegularExpression}
+    - {name: settings-app-entrance-reads, method: GET, path: '^/app-service/v1/applications/[a-z0-9]([a-z0-9-]*[a-z0-9])?/(entrances|setup)$', pathType: RegularExpression}
+    - {name: settings-attachments, method: GET, path: '^/app-service/v1/applications/[a-z0-9][a-z0-9-]*/(attachments|attachment-capabilities|device-inventory)$', pathType: RegularExpression}
+    - {name: settings-device-inventory, method: GET, path: '/app-service/v1/hardware/device-inventory', pathType: Exact}
+    - {name: app-env-remote-options, method: POST, path: '/app-service/v1/appenv/remote-options-proxy', pathType: Exact}
+    - {name: users, method: GET, path: '/app-service/v1/users', pathType: Exact}
+
+marketOperations:
+  market-lifecycle:
+    - {name: market-install, method: POST, pathType: RegularExpression, path: '^/app-service/v1/apps/[a-z0-9]([a-z0-9-]*[a-z0-9])?/install$'}
+    - {name: market-upgrade, method: POST, pathType: RegularExpression, path: '^/app-service/v1/apps/[a-z0-9]([a-z0-9-]*[a-z0-9])?/upgrade$'}
+    - {name: market-uninstall, method: POST, pathType: RegularExpression, path: '^/app-service/v1/apps/[a-z0-9]([a-z0-9-]*[a-z0-9])?/uninstall$'}
+    - {name: market-cancel, method: POST, pathType: RegularExpression, path: '^/app-service/v1/apps/[a-z0-9]([a-z0-9-]*[a-z0-9])?/cancel$', query: {name: type, value: operate}}
+  market-runtime:
+    - {name: market-suspend, method: POST, pathType: RegularExpression, path: '^/app-service/v1/apps/[a-z0-9]([a-z0-9-]*[a-z0-9])?/suspend$'}
+    - {name: market-resume, method: POST, pathType: RegularExpression, path: '^/app-service/v1/apps/[a-z0-9]([a-z0-9-]*[a-z0-9])?/resume$'}
+
+# Source workload and Service contracts for native transport. Tenant scopes bind to the enrolled namespace.
+transportWorkloads:
+  kube-system.hami-scheduler: {namespace: kube-system, selector: {app.kubernetes.io/component: hami-scheduler}}
+  kubesphere-monitoring-system.prometheus: {namespace: kubesphere-monitoring-system, selector: {app.kubernetes.io/component: prometheus, app.kubernetes.io/instance: k8s, app.kubernetes.io/name: prometheus, app.kubernetes.io/part-of: kube-prometheus}}
+  kubesphere-system.ks-apiserver: {namespace: kubesphere-system, selector: {app: ks-apiserver, tier: backend}}
+  os-framework.app-admission: {namespace: os-framework, selector: {tier: app-admission}}
+  os-framework.app-service-proxy: {namespace: os-framework, selector: {linkerd.io/control-plane-ns: os-mesh, tier: app-service}}
+  os-framework.app-service-strict: {namespace: os-framework, selector: {linkerd.io/control-plane-ns: os-mesh, tier: app-service, traffic.olares.io/app-service-api-mtls: required}}
+  os-framework.app-service: {namespace: os-framework, selector: {tier: app-service}}
+  os-framework.authelia-backend: {namespace: os-framework, selector: {app: authelia-backend}}
+  os-framework.authelia-platform: {namespace: os-framework, selector: {app: authelia-backend, traffic.olares.io/platform-mesh: "true"}}
+  os-framework.authelia-platform-proxy: {namespace: os-framework, selector: {app: authelia-backend, linkerd.io/control-plane-ns: os-mesh, traffic.olares.io/platform-mesh: "true"}}
+  os-framework.backup: {namespace: os-framework, selector: {tier: backup}}
+  os-framework.files: {namespace: os-framework, selector: {app: files, linkerd.io/control-plane-ns: os-mesh, traffic.olares.io/platform-mesh: "true"}}
+  os-framework.monitoring-server: {namespace: os-framework, selector: {app: monitoring-server, linkerd.io/control-plane-ns: os-mesh, traffic.olares.io/platform-mesh: "true"}}
+  os-framework.notifications-server: {namespace: os-framework, selector: {app: notifications-server}}
+  os-framework.search3-validation: {namespace: os-framework, selector: {app: search3-validation}}
+  os-framework.tapr-sysevent-proxy: {namespace: os-framework, selector: {app: tapr-sysevent, linkerd.io/control-plane-ns: os-mesh}}
+  os-framework.tapr-sysevent: {namespace: os-framework, selector: {app: tapr-sysevent}}
+  os-framework.vault-server: {namespace: os-framework, selector: {app: vault-server, linkerd.io/control-plane-ns: os-mesh}}
+  os-gateway.app-access-internal: {namespace: os-gateway, selector: {app.kubernetes.io/component: proxy, app.kubernetes.io/managed-by: envoy-gateway, app.kubernetes.io/name: envoy, gateway.envoyproxy.io/owning-gateway-name: app-access-internal, gateway.envoyproxy.io/owning-gateway-namespace: os-gateway}}
+  os-gateway.app-gateway: {namespace: os-gateway, selector: {app.kubernetes.io/component: proxy, app.kubernetes.io/managed-by: envoy-gateway, app.kubernetes.io/name: envoy, gateway.envoyproxy.io/owning-gateway-name: app-gateway, gateway.envoyproxy.io/owning-gateway-namespace: os-gateway}}
+  os-gateway.gateway-helm: {namespace: os-gateway, selector: {app.kubernetes.io/instance: app-gateway-eg, app.kubernetes.io/name: gateway-helm, control-plane: envoy-gateway}}
+  os-mesh.destination: {namespace: os-mesh, selector: {linkerd.io/control-plane-component: destination}}
+  os-mesh.identity: {namespace: os-mesh, selector: {linkerd.io/control-plane-component: identity}}
+  os-mesh.linkerd-pki-guardian: {namespace: os-mesh, selector: {app.kubernetes.io/component: linkerd-pki-guardian}}
+  os-mesh.proxy-injector: {namespace: os-mesh, selector: {linkerd.io/control-plane-component: proxy-injector}}
+  os-network.l4-bfl-proxy: {namespace: os-network, selector: {app: l4-bfl-proxy, tier: bfl}}
+  os-platform.opa: {namespace: os-platform, selector: {app: opa}}
+  os-platform.opentelemetry-operator: {namespace: os-platform, selector: {app.kubernetes.io/component: controller-manager, app.kubernetes.io/name: opentelemetry-operator}}
+  os-platform.tapr-middleware: {namespace: os-platform, selector: {app: tapr-middleware}}
+  os-protected.infisical: {namespace: os-protected, selector: {app: infisical}}
+  os-protected.integration: {namespace: os-protected, selector: {app: integration, linkerd.io/control-plane-ns: os-mesh, traffic.olares.io/platform-mesh: "true"}}
+  tenant-space.authelia: {namespace: tenant-space, selector: {app: authelia, linkerd.io/control-plane-ns: os-mesh}}
+  tenant-space.bfl: {namespace: tenant-space, selector: {linkerd.io/control-plane-ns: os-mesh, tier: bfl}}
+  tenant-space.bfl-cert-refresh: {namespace: tenant-space, selector: {app.kubernetes.io/name: bfl-cert-refresh, linkerd.io/control-plane-ns: os-mesh}}
+  tenant-space.olares-app: {namespace: tenant-space, selector: {app: olares-app, linkerd.io/control-plane-ns: os-mesh}}
+  tenant-space.wizard: {namespace: tenant-space, selector: {app: wizard, linkerd.io/control-plane-ns: os-mesh}}
+  tenant-system.jfsnotify-proxy: {namespace: tenant-system, selector: {app: jfsnotify-proxy}}
+  tenant-system.systemserver: {namespace: tenant-system, selector: {app: systemserver, linkerd.io/control-plane-ns: os-mesh}}
+  tenant-system.tapr-images: {namespace: tenant-system, selector: {app: tapr-images, linkerd.io/control-plane-ns: os-mesh}}
+transportServices:
+  kubesphere-monitoring-system.kube-state-metrics-8443: {namespace: kubesphere-monitoring-system, service: kube-state-metrics, selector: {app.kubernetes.io/component: exporter, app.kubernetes.io/name: kube-state-metrics, app.kubernetes.io/part-of: kube-prometheus}, port: 8443, targetPort: 8443, portName: https-main}
+  kubesphere-monitoring-system.kube-state-metrics-9443: {namespace: kubesphere-monitoring-system, service: kube-state-metrics, selector: {app.kubernetes.io/component: exporter, app.kubernetes.io/name: kube-state-metrics, app.kubernetes.io/part-of: kube-prometheus}, port: 9443, targetPort: 9443, portName: https-self}
+  kubesphere-monitoring-system.prometheus-operated-9090: {namespace: kubesphere-monitoring-system, service: prometheus-operated, selector: {app.kubernetes.io/component: prometheus, app.kubernetes.io/instance: k8s, app.kubernetes.io/name: prometheus, app.kubernetes.io/part-of: kube-prometheus}, port: 9090, targetPort: 9090, portName: web}
+  kubesphere-system.ks-apiserver-80: {namespace: kubesphere-system, service: ks-apiserver, selector: {app: ks-apiserver, tier: backend}, port: 80, targetPort: 9090}
+  os-framework.app-service-6755: {namespace: os-framework, service: app-service, selector: {tier: app-service}, port: 6755, targetPort: 6755, portName: api}
+  os-framework.appstore-service-82: {namespace: os-framework, service: appstore-service, selector: {app: appstore}, port: 82, targetPort: 82}
+  os-framework.authelia-backend-9091: {namespace: os-framework, service: authelia-backend, selector: {app: authelia-backend}, port: 9091, targetPort: 9091}
+  os-framework.authelia-backend-9091-named: {namespace: os-framework, service: authelia-backend, selector: {app: authelia-backend}, port: 9091, targetPort: 9091, portName: authelia}
+  os-framework.backup-server-8082: {namespace: os-framework, service: backup-server, selector: {tier: backup}, port: 8082, targetPort: 8082}
+  os-framework.vault-server-3000: {namespace: os-framework, service: vault-server, selector: {app: vault-server}, port: 3000, targetPort: 3000, portName: server}
+  os-gateway.app-gateway-l4-mtls-8443: {namespace: os-gateway, service: app-gateway-l4-mtls, selector: {app.kubernetes.io/component: proxy, app.kubernetes.io/managed-by: envoy-gateway, app.kubernetes.io/name: envoy, gateway.envoyproxy.io/owning-gateway-name: app-gateway, gateway.envoyproxy.io/owning-gateway-namespace: os-gateway}, port: 8443, targetPort: 8443}
+  os-gateway.app-gateway-l4-mtls-9444: {namespace: os-gateway, service: app-gateway-l4-mtls, selector: {app.kubernetes.io/component: proxy, app.kubernetes.io/managed-by: envoy-gateway, app.kubernetes.io/name: envoy, gateway.envoyproxy.io/owning-gateway-name: app-gateway, gateway.envoyproxy.io/owning-gateway-namespace: os-gateway}, port: 9444, targetPort: 9444}
+  os-gateway.envoy-gateway-18000: {namespace: os-gateway, service: envoy-gateway, selector: {app.kubernetes.io/instance: app-gateway-eg, app.kubernetes.io/name: gateway-helm, control-plane: envoy-gateway}, port: 18000, targetPort: 18000}
+  os-platform.citus-headless-5432: {namespace: os-platform, service: citus-headless, selector: {app: citus, app.kubernetes.io/name: citus}, port: 5432, targetPort: 5432}
+  os-platform.fsnotify-svc-5079: {namespace: os-platform, service: fsnotify-svc, selector: {app: jfsnotify-proxy}, port: 5079, targetPort: 5079}
+  os-platform.lldap-service-17170: {namespace: os-platform, service: lldap-service, selector: {app: lldap}, port: 17170, targetPort: 17170}
+  os-platform.lldap-service-3890: {namespace: os-platform, service: lldap-service, selector: {app: lldap}, port: 3890, targetPort: 3890}
+  os-platform.middleware-service-80: {namespace: os-platform, service: middleware-service, selector: {app: tapr-middleware, traffic.olares.io/tapr-http-mesh: required}, port: 80, targetPort: 9080}
+  os-platform.nats-4222: {namespace: os-platform, service: nats, selector: {app.kubernetes.io/component: nats, app.kubernetes.io/instance: nats, app.kubernetes.io/name: nats}, port: 4222, targetPort: 4222, portName: nats}
+  os-platform.redis-cluster-proxy-6379: {namespace: os-platform, service: redis-cluster-proxy, selector: {app: kvrocks, app.kubernetes.io/name: kvrocks}, port: 6379, targetPort: 6666}
+  os-protected.infisical-integration-reader-8080: {namespace: os-protected, service: infisical-integration-reader, selector: {app: infisical}, port: 8080, targetPort: 8080}
+  os-protected.infisical-service-8080: {namespace: os-protected, service: infisical-service, selector: {app: infisical}, port: 8080, targetPort: 8080, portName: sidecar}
+  os-protected.integration-provider-svc-28080: {namespace: os-protected, service: integration-provider-svc, selector: {app: integration}, port: 28080, targetPort: 28080}
+  tenant-space.authelia-svc-80: {namespace: tenant-space, service: authelia-svc, selector: {app: authelia}, port: 80, targetPort: 80}
+  tenant-space.bfl-80: {namespace: tenant-space, service: bfl, selector: {tier: bfl}, port: 80, targetPort: 8080}
+  tenant-system.app-service-28080: {namespace: tenant-system, service: app-service, selector: {app: systemserver}, port: 28080, targetPort: 28080}
+  tenant-system.authelia-backend-9091: {namespace: tenant-system, service: authelia-backend, selector: {app: systemserver}, port: 9091, targetPort: 9091, portName: auth-proxy}
+  tenant-system.authelia-backend-provider-28080: {namespace: tenant-system, service: authelia-backend-provider, selector: {app: systemserver}, port: 28080, targetPort: 28080}
+  tenant-system.secret-28080: {namespace: tenant-system, service: secret, selector: {app: systemserver}, port: 28080, targetPort: 28080}
+  tenant-system.vault-server-3000: {namespace: tenant-system, service: vault-server, selector: {app: systemserver}, port: 3000, targetPort: 3000}
+  os-framework.vault-server-3000-legacy: {namespace: os-framework, service: vault-server, selector: {app: vault-server}, port: 3000, targetPort: 3000}
+  os-framework.files-service-80: {namespace: os-framework, service: files-service, selector: {app: files}, port: 80, targetPort: 80}
+  os-framework.appstore-svc-81: {namespace: os-framework, service: appstore-svc, selector: {app: appstore}, port: 81, targetPort: 8080}
+  os-framework.monitoring-server-80: {namespace: os-framework, service: monitoring-server, selector: {app: monitoring-server}, port: 80, targetPort: 8000}
+legacyProxyServices:
+  native: [os-platform.nats-4222, os-platform.redis-cluster-proxy-6379, os-platform.lldap-service-17170]
+  vault: [os-framework.vault-server-3000-legacy]
+  auth: [os-framework.authelia-backend-9091]
+  files: [os-framework.files-service-80]
+  market: [os-framework.appstore-svc-81]
+  monitoring: [os-framework.monitoring-server-80]
+# Receiver ports and exceptions are explicit. directTarget uses the proxy port only.
+# nativeIngress retains an independently authorized native protocol during HTTP cutover.
+nativeIngressPolicies: [olares-platform-headscale-host-ingress, olares-platform-l4-host-ingress, olares-platform-lldap-existing-callers-ingress]
+transportFlows:
+  platform:
+    - {name: files-fsnotify, caller: os-framework.files, target: os-platform.fsnotify-svc-5079, forwarding: native, nativeIngress: true, unmeshed: true, podOnly: true}
+    - {name: files-integration, caller: os-framework.files, target: os-protected.integration-provider-svc-28080, forwarding: proxy, targetLabels: {traffic.olares.io/platform-mesh: "true"}, podOnly: true}
+    - {name: integration-infisical, caller: os-protected.integration, target: os-protected.infisical-integration-reader-8080, forwarding: proxy, targetLabels: {traffic.olares.io/platform-mesh: "true"}, podOnly: true}
+    - {name: notifications-directory, caller: os-framework.notifications-server, target: kubesphere-system.ks-apiserver-80, forwarding: native, nativeIngress: true}
+    - {name: monitoring-kubesphere, caller: os-framework.monitoring-server, target: kubesphere-system.ks-apiserver-80, forwarding: native, nativeIngress: true, unmeshed: true}
+    - {name: app-service-kubesphere, caller: os-framework.app-service-proxy, target: kubesphere-system.ks-apiserver-80, forwarding: native, nativeIngress: true, unmeshed: true}
+    - {name: kubesphere-prometheus, caller: kubesphere-system.ks-apiserver, target: kubesphere-monitoring-system.prometheus-operated-9090, forwarding: native, nativeIngress: true, unmeshed: true}
+    - {name: app-service-prometheus, caller: os-framework.app-service-proxy, target: kubesphere-monitoring-system.prometheus-operated-9090, forwarding: native, nativeIngress: true, unmeshed: true}
+    - {name: prometheus-kube-state-main, caller: kubesphere-monitoring-system.prometheus, target: kubesphere-monitoring-system.kube-state-metrics-8443, forwarding: native, nativeIngress: true, unmeshed: true}
+    - {name: prometheus-kube-state-self, caller: kubesphere-monitoring-system.prometheus, target: kubesphere-monitoring-system.kube-state-metrics-9443, forwarding: native, nativeIngress: true, unmeshed: true}
+    - {name: vault-authelia, caller: os-framework.vault-server, target: os-framework.authelia-backend-9091, forwarding: native-and-proxy}
+    - {name: authelia-ldap, caller: os-framework.authelia-backend, target: os-platform.lldap-service-3890, forwarding: native, nativeIngress: true}
+    - {name: authelia-lldap-token, caller: os-framework.authelia-platform, target: os-platform.lldap-service-17170, forwarding: native, nativeIngress: true}
+    - {name: entry-gateway-xds, caller: os-gateway.app-gateway, target: os-gateway.envoy-gateway-18000, forwarding: native, nativeIngress: true}
+    - {name: internal-gateway-xds, caller: os-gateway.app-access-internal, target: os-gateway.envoy-gateway-18000, forwarding: native, nativeIngress: true}
+    - {name: app-service-entry-readiness, caller: os-framework.app-service-proxy, target: os-gateway.app-gateway-l4-mtls-8443, forwarding: native-and-proxy, nativeIngress: true}
+    - {name: app-service-authz-readiness, caller: os-framework.app-service-proxy, target: os-gateway.app-gateway-l4-mtls-9444, forwarding: native-and-proxy, nativeIngress: true}
+    - {name: l4-entry, caller: os-network.l4-bfl-proxy, target: os-gateway.app-gateway-l4-mtls-8443, forwarding: native, nativeIngress: true}
+    - {name: l4-authz, caller: os-network.l4-bfl-proxy, target: os-gateway.app-gateway-l4-mtls-9444, forwarding: native, nativeIngress: true}
+  tenant:
+    - {name: authelia-frontend-auth, caller: tenant-space.authelia, target: tenant-system.authelia-backend-9091, directTarget: os-framework.authelia-backend-9091-named, forwarding: native-and-proxy}
+    - {name: desktop-auth, caller: tenant-space.olares-app, target: tenant-system.authelia-backend-9091, directTarget: os-framework.authelia-backend-9091-named, forwarding: native-and-proxy}
+    - {name: wizard-auth, caller: tenant-space.wizard, target: tenant-system.authelia-backend-9091, directTarget: os-framework.authelia-backend-9091-named, forwarding: native-and-proxy}
+    - {name: wizard-vault, caller: tenant-space.wizard, target: tenant-system.vault-server-3000, directTarget: os-framework.vault-server-3000, forwarding: native-and-proxy}
+    - {name: desktop-vault, caller: tenant-space.olares-app, target: tenant-system.vault-server-3000, directTarget: os-framework.vault-server-3000, forwarding: native-and-proxy}
+    - {name: desktop-logout, caller: tenant-space.olares-app, target: tenant-space.authelia-svc-80, forwarding: native-and-proxy}
+    - {name: login-bfl, caller: tenant-space.authelia, target: tenant-space.bfl-80, forwarding: native-and-proxy}
+    - {name: desktop-bfl, caller: tenant-space.olares-app, target: tenant-space.bfl-80, forwarding: native-and-proxy}
+    - {name: wizard-bfl, caller: tenant-space.wizard, target: tenant-space.bfl-80, forwarding: native-and-proxy}
+    - {name: systemserver-bfl-apps, caller: tenant-system.systemserver, target: tenant-space.bfl-80, forwarding: proxy, targetLabels: {traffic.olares.io/bfl-api-mtls: "required"}, podOnly: true}
+    - {name: tapr-images-bfl, caller: tenant-system.tapr-images, target: tenant-space.bfl-80, forwarding: native-and-proxy}
+    - {name: bfl-auth-reset, caller: tenant-space.bfl, target: tenant-system.authelia-backend-provider-28080, directTarget: os-framework.authelia-backend-9091-named, forwarding: native-and-proxy}
+    - {name: bfl-app-service, caller: tenant-space.bfl, target: tenant-system.app-service-28080, directTarget: os-framework.app-service-6755, forwarding: native-and-proxy}
+    - {name: bfl-backup-mesh, caller: tenant-space.bfl, target: os-framework.backup-server-8082, forwarding: native-and-proxy}
+    - {name: desktop-app-service, caller: tenant-space.olares-app, target: tenant-system.app-service-28080, directTarget: os-framework.app-service-6755, forwarding: native-and-proxy}
+    - {name: desktop-secrets, caller: tenant-space.olares-app, target: tenant-system.secret-28080, legacyOnly: true, forwarding: native-and-proxy}
+    - {name: desktop-citus, caller: tenant-space.olares-app, target: os-platform.citus-headless-5432, forwarding: native, targetLabels: {statefulset.kubernetes.io/pod-name: "citus-0"}}
+    - {name: desktop-nats, caller: tenant-space.olares-app, target: os-platform.nats-4222, forwarding: native, nativeIngress: true}
+    - {name: desktop-redis, caller: tenant-space.olares-app, target: os-platform.redis-cluster-proxy-6379, forwarding: native, nativeIngress: true}
+    - {name: tenant-fsnotify-kvrocks, caller: tenant-system.jfsnotify-proxy, target: os-platform.redis-cluster-proxy-6379, forwarding: native, nativeIngress: true}
+    - {name: bfl-cert-refresh, caller: tenant-space.bfl-cert-refresh, target: tenant-space.bfl-80, forwarding: native-and-proxy}
+    - {name: authelia-bfl, caller: os-framework.authelia-platform, target: tenant-space.bfl-80, forwarding: native}
+    - {name: authelia-bfl-mesh, caller: os-framework.authelia-platform-proxy, target: tenant-space.bfl-80, forwarding: native-and-proxy}
+    - {name: vault-bfl, caller: os-framework.vault-server, target: tenant-space.bfl-80, forwarding: native-and-proxy}
+  special:
+    - {name: app-service-chart-repository, caller: os-framework.app-service-strict, target: os-framework.appstore-service-82, forwarding: native-and-proxy}
+    - {name: tapr-http, caller: os-framework.app-service-proxy, target: os-platform.middleware-service-80, forwarding: proxy}
+    - {name: infisical-user-events, caller: os-framework.tapr-sysevent-proxy, target: os-protected.infisical-service-8080, forwarding: proxy, podOnly: true}
+transportWebhooks:
+  - {name: app-service, caller: os-framework.app-service, port: 8433}
+  - {name: app-admission, caller: os-framework.app-admission, port: 8433}
+  - {name: search3-validation, caller: os-framework.search3-validation, port: 8443}
+  - {name: opa, caller: os-platform.opa, port: 8443}
+  - {name: otel, caller: os-platform.opentelemetry-operator, port: 9443}
+  - {name: envoy-topology, caller: os-gateway.gateway-helm, port: 9443}
+  - {name: hami-scheduler, caller: kube-system.hami-scheduler, port: 443}
+  - {name: linkerd-injector, caller: os-mesh.proxy-injector, port: 8443}
+  - {name: linkerd-sp-validator, caller: os-mesh.destination, port: 8443}
+  - {name: linkerd-policy-validator, caller: os-mesh.destination, port: 9443}
+transportApiClients:
+  - {name: app-service, caller: os-framework.app-service}
+  - {name: app-admission, caller: os-framework.app-admission}
+  - {name: backup, caller: os-framework.backup}
+  - {name: envoy-controller, caller: os-gateway.gateway-helm}
+  - {name: linkerd-identity, caller: os-mesh.identity}
+  - {name: linkerd-destination, caller: os-mesh.destination}
+  - {name: linkerd-injector, caller: os-mesh.proxy-injector}
+  - {name: linkerd-pki-guardian, caller: os-mesh.linkerd-pki-guardian}
+  - {name: middleware-operator, caller: os-platform.tapr-middleware}
+  - {name: tapr-sysevent, caller: os-framework.tapr-sysevent}
+  - {name: files, caller: os-framework.files}
+  - {name: infisical, caller: os-protected.infisical}
+  - {name: integration, caller: os-protected.integration}
+  - {name: hami-scheduler, caller: kube-system.hami-scheduler}
+  - {name: opa, caller: os-platform.opa}
+  - {name: otel, caller: os-platform.opentelemetry-operator}
+middleware:
+  - policy: allow-nats-tcp-4222
+    service: nats
+    port: 4222
+    targetPort: 4222
+    namedTarget: nats
+    callers:
+      - {flow: app-service-nats, label: tier, namespace: os-framework, value: app-service}
+      - {flow: backup-nats, label: tier, namespace: os-framework, value: backup}
+      - {flow: authelia-nats, label: app, namespace: os-framework, value: authelia-backend}
+      - {flow: lldap-nats, label: app, namespace: os-platform, value: lldap}
+      - {flow: vault-nats, label: app, namespace: os-framework, value: vault-server}
+  - policy: allow-citus-tcp-5432
+    service: citus-headless
+    port: 5432
+    targetPort: 5432
+    callers:
+      - {flow: lldap-citus, label: app, namespace: os-platform, value: lldap}
+      - {flow: authelia-citus, label: app, namespace: os-framework, value: authelia-backend}
+      - {flow: infisical-citus, label: app, namespace: os-protected, value: infisical}
+      - {flow: vault-citus, label: app, namespace: os-framework, value: vault-server}
+  - policy: allow-kvrocks-tcp-6666
+    service: redis-cluster-proxy
+    port: 6379
+    targetPort: 6666
+    callers:
+      - {flow: infisical-kvrocks, label: app, namespace: os-protected, value: infisical}
+      - {flow: fsnotify-kvrocks, label: app, namespace: os-platform, value: jfsnotify-proxy}
+      - {flow: fsnotify-daemon-kvrocks, label: app, namespace: os-platform, value: jfsnotify-daemon}
+      - {flow: files-kvrocks, label: app, namespace: os-framework, value: files}
+
+ingressManifests:
+  tenant-auth-proxy: |
+    apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: authelia-app-gateway
+      namespace: tenant-system
+      labels: {app.kubernetes.io/component: linkerd-mesh}
+    spec:
+      podSelector: {matchLabels: {app: systemserver}}
+      policyTypes: [Ingress]
+      ingress:
+        - ports: [{protocol: TCP, port: 9091}]
+          from:
+            - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: os-gateway}}
+              podSelector:
+                matchLabels: {gateway.envoyproxy.io/owning-gateway-name: app-gateway, gateway.envoyproxy.io/owning-gateway-namespace: os-gateway, app.kubernetes.io/component: proxy, app.kubernetes.io/managed-by: envoy-gateway, linkerd.io/control-plane-ns: os-mesh}
+            - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: tenant-space}}
+              podSelector:
+                matchLabels: {linkerd.io/control-plane-ns: os-mesh}
+                matchExpressions: [{key: app, operator: In, values: [authelia, olares-app, wizard]}]
+  tenant-systemserver: |
+    apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata: {name: olares-systemserver-bootstrap-mesh-ingress, namespace: tenant-system}
+    spec:
+      podSelector: {matchLabels: {app: systemserver, linkerd.io/control-plane-ns: os-mesh}}
+      policyTypes: [Ingress]
+      ingress:
+        - ports: [{protocol: TCP, port: 4143}]
+          from:
+            - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: os-framework}}
+              podSelector: {matchLabels: {app: authelia-backend, linkerd.io/control-plane-ns: os-mesh}}
+            - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: tenant-space}}
+              podSelector: {matchLabels: {app: olares-app, linkerd.io/control-plane-ns: os-mesh}}
+  tenant-bfl-list: |
+    apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata: {name: olares-bfl-list, namespace: os-framework}
+    spec:
+      podSelector: {matchLabels: {tier: app-service, traffic.olares.io/app-service-api-mtls: required}}
+      policyTypes: [Ingress]
+      ingress:
+        - ports: [{protocol: TCP, port: 4143}]
+          from:
+            - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: tenant-space}}
+              podSelector: {matchLabels: {tier: bfl, linkerd.io/control-plane-ns: os-mesh}}
+  app-service-market: |
+    apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: olares-platform-market-app-service-ingress
+      namespace: os-framework
+    spec:
+      podSelector:
+        matchLabels:
+          tier: app-service
+          traffic.olares.io/app-service-api-mtls: required
+      policyTypes: [Ingress]
+      ingress:
+        - from:
+            - podSelector:
+                matchLabels:
+                  app: appstore
+                  linkerd.io/control-plane-ns: os-mesh
+          ports:
+            - port: 4143
+              protocol: TCP
+  app-service-settings: |
+    apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: olares-platform-settings-gateway-app-service-ingress
+      namespace: os-framework
+    spec:
+      podSelector:
+        matchLabels:
+          tier: app-service
+          traffic.olares.io/app-service-api-mtls: required
+      policyTypes: [Ingress]
+      ingress:
+        - from:
+            - namespaceSelector:
+                matchLabels:
+                  kubernetes.io/metadata.name: os-gateway
+              podSelector:
+                matchLabels:
+                  gateway.envoyproxy.io/owning-gateway-name: app-gateway
+                  gateway.envoyproxy.io/owning-gateway-namespace: os-gateway
+                  app.kubernetes.io/component: proxy
+                  app.kubernetes.io/managed-by: envoy-gateway
+                  app.kubernetes.io/name: envoy
+                  linkerd.io/control-plane-ns: os-mesh
+          ports:
+            - port: 4143
+              protocol: TCP
+  catalog-probe: |
+    apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: app-admission-catalog-probe-ingress
+      namespace: os-framework
+    spec:
+      podSelector:
+        matchLabels:
+          tier: app-admission
+      policyTypes: [Ingress]
+      ingress:
+        - from:
+            - namespaceSelector:
+                matchLabels:
+                  kubernetes.io/metadata.name: kube-system
+              podSelector:
+                matchLabels:
+                  app.kubernetes.io/name: olares-traffic-policy-controller
+            - podSelector:
+                matchLabels:
+                  tier: app-admission
+          ports:
+            - port: 8433
+              protocol: TCP
+  gateway-callers: |
+    apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      labels:
+        app.kubernetes.io/component: linkerd-mesh
+        app.kubernetes.io/name: app-gateway
+      name: olares-platform-gateway-mesh-callers
+      namespace: os-gateway
+    spec:
+      ingress:
+      - from:
+        - namespaceSelector:
+            matchExpressions:
+            - key: bytetrade.io/ns-owner
+              operator: Exists
+          podSelector:
+            matchLabels:
+              linkerd.io/control-plane-ns: os-mesh
+        - namespaceSelector:
+            matchLabels:
+              bytetrade.io/ns-type: system
+          podSelector:
+            matchLabels:
+              linkerd.io/control-plane-ns: os-mesh
+        ports:
+        - port: 4143
+          protocol: TCP
+      podSelector:
+        matchLabels:
+          gateway.envoyproxy.io/owning-gateway-name: app-gateway
+          gateway.envoyproxy.io/owning-gateway-namespace: os-gateway
+          app.kubernetes.io/component: proxy
+          app.kubernetes.io/managed-by: envoy-gateway
+          app.kubernetes.io/name: envoy
+          linkerd.io/control-plane-ns: os-mesh
+      policyTypes:
+      - Ingress
+  gateway-jwks-ingress: |
+    apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: olares-platform-gateway-jwks-ingress
+      namespace: os-framework
+      labels:
+        app.kubernetes.io/component: caller-jwt
+    spec:
+      podSelector:
+        matchLabels:
+          tier: app-service
+      policyTypes: [Ingress]
+      ingress:
+        - from:
+            - namespaceSelector:
+                matchLabels:
+                  kubernetes.io/metadata.name: os-gateway
+              podSelector:
+                matchLabels:
+                  gateway.envoyproxy.io/owning-gateway-name: app-gateway
+                  gateway.envoyproxy.io/owning-gateway-namespace: os-gateway
+                  app.kubernetes.io/component: proxy
+                  app.kubernetes.io/managed-by: envoy-gateway
+                  app.kubernetes.io/name: envoy
+                  linkerd.io/control-plane-ns: os-mesh
+          ports:
+            - protocol: TCP
+              port: jwks
+  headscale: |
+    apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: olares-platform-headscale-ingress
+      namespace: os-network
+      labels:
+        app: headscale
+        app.kubernetes.io/component: route-control
+    spec:
+      podSelector:
+        matchLabels:
+          app: headscale
+      policyTypes:
+        - Ingress
+      ingress:
+        # Each user's olares-app forwards Headscale control traffic on 8080.
+        - from:
+            - namespaceSelector:
+                matchLabels:
+                  bytetrade.io/ns-type: user-space
+              podSelector:
+                matchLabels:
+                  app: olares-app
+          ports:
+            - protocol: TCP
+              port: 8080
+        # The authenticated /server provider runs in vault-server. It is the
+        # effective caller that requests a pre-auth key from the wrapper.
+        - from:
+            - namespaceSelector:
+                matchLabels:
+                  kubernetes.io/metadata.name: os-framework
+              podSelector:
+                matchLabels:
+                  app: vault-server
+          ports:
+            - protocol: TCP
+              port: 9000
+        # Per-user system-server instances authenticate and authorize Settings
+        # provider requests before forwarding them to the management API.
+        - from:
+            - namespaceSelector:
+                matchLabels:
+                  bytetrade.io/ns-type: user-internal
+              podSelector:
+                matchLabels:
+                  app: systemserver
+          ports:
+            - protocol: TCP
+              port: 8000
+        # app-service is the only writer of the application-owned port set.
+        - from:
+            - namespaceSelector:
+                matchLabels:
+                  kubernetes.io/metadata.name: os-framework
+              podSelector:
+                matchLabels:
+                  tier: app-service
+          ports:
+            - protocol: TCP
+              port: 8001
+
+    ---
+    apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: olares-platform-headscale-postgres-ingress
+      namespace: os-platform
+      labels:
+        app: headscale
+        app.kubernetes.io/component: route-control
+    spec:
+      podSelector:
+        matchLabels:
+          app: citus
+      policyTypes:
+        - Ingress
+      ingress:
+        - from:
+            - namespaceSelector:
+                matchLabels:
+                  kubernetes.io/metadata.name: os-network
+              podSelector:
+                matchLabels:
+                  app: headscale
+          ports:
+            - protocol: TCP
+              port: 5432
+
+    ---
+    apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: olares-platform-headscale-nats-ingress
+      namespace: os-platform
+      labels:
+        app: headscale
+        app.kubernetes.io/component: route-control
+    spec:
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/name: nats
+          app.kubernetes.io/instance: nats
+      policyTypes:
+        - Ingress
+      ingress:
+        - from:
+            - namespaceSelector:
+                matchLabels:
+                  kubernetes.io/metadata.name: os-network
+              podSelector:
+                matchLabels:
+                  app: headscale
+          ports:
+            - protocol: TCP
+              port: 4222
+
+    ---
+    apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: olares-platform-headscale-lldap-ingress
+      namespace: os-platform
+      labels:
+        app: headscale
+        app.kubernetes.io/component: route-control
+    spec:
+      podSelector:
+        matchLabels:
+          app: lldap
+      policyTypes:
+        - Ingress
+      ingress:
+        - from:
+            - namespaceSelector:
+                matchLabels:
+                  kubernetes.io/metadata.name: os-network
+              podSelector:
+                matchLabels:
+                  app: headscale
+          ports:
+            - protocol: TCP
+              port: 17170
+            - protocol: TCP
+              port: 17171
+  infisical-events: |
+    apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: infisical-user-events
+      namespace: os-protected
+    spec:
+      podSelector:
+        matchLabels:
+          app: infisical
+          linkerd.io/control-plane-ns: os-mesh
+      policyTypes:
+        - Ingress
+      ingress:
+        - from:
+            - namespaceSelector:
+                matchLabels:
+                  kubernetes.io/metadata.name: os-framework
+              podSelector:
+                matchLabels:
+                  app: tapr-sysevent
+                  linkerd.io/control-plane-ns: os-mesh
+          ports:
+            - protocol: TCP
+              port: 4143
+  linkerd-discovery: |
+    apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      labels:
+        app.kubernetes.io/component: linkerd-mesh
+        app.kubernetes.io/name: app-gateway
+      name: olares-platform-linkerd-discovery
+      namespace: os-mesh
+    spec:
+      ingress:
+      - from:
+        - namespaceSelector: {}
+          podSelector:
+            matchLabels:
+              linkerd.io/control-plane-ns: os-mesh
+        - namespaceSelector:
+            matchExpressions:
+            - key: kubernetes.io/metadata.name
+              operator: In
+              values:
+              - os-framework
+              - os-platform
+              - os-protected
+          podSelector:
+            matchLabels:
+              traffic.olares.io/platform-mesh: "true"
+        - namespaceSelector:
+            matchExpressions:
+            - key: bytetrade.io/ns-type
+              operator: In
+              values:
+              - user-internal
+              - user-space
+          podSelector:
+            matchLabels:
+              traffic.olares.io/platform-mesh: "true"
+        ports:
+        - port: 8086
+          protocol: TCP
+        - port: 8090
+          protocol: TCP
+      podSelector:
+        matchLabels:
+          linkerd.io/control-plane-component: destination
+          linkerd.io/control-plane-ns: os-mesh
+      policyTypes:
+      - Ingress
+  linkerd-identity: |
+    apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      labels:
+        app.kubernetes.io/component: linkerd-mesh
+        app.kubernetes.io/name: app-gateway
+      name: olares-platform-linkerd-identity
+      namespace: os-mesh
+    spec:
+      ingress:
+      - from:
+        - namespaceSelector: {}
+          podSelector:
+            matchLabels:
+              linkerd.io/control-plane-ns: os-mesh
+        - namespaceSelector:
+            matchExpressions:
+            - key: kubernetes.io/metadata.name
+              operator: In
+              values:
+              - os-framework
+              - os-platform
+              - os-protected
+          podSelector:
+            matchLabels:
+              traffic.olares.io/platform-mesh: "true"
+        - namespaceSelector:
+            matchExpressions:
+            - key: bytetrade.io/ns-type
+              operator: In
+              values:
+              - user-internal
+              - user-space
+          podSelector:
+            matchLabels:
+              traffic.olares.io/platform-mesh: "true"
+        ports:
+        - port: 8080
+          protocol: TCP
+      podSelector:
+        matchLabels:
+          linkerd.io/control-plane-component: identity
+          linkerd.io/control-plane-ns: os-mesh
+      policyTypes:
+      - Ingress
+  market: |
+    apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: market-backend-mtls-ingress
+      namespace: os-framework
+      labels:
+        app.kubernetes.io/component: market-backend-mtls
+    spec:
+      podSelector:
+        matchLabels:
+          app: appstore
+          traffic.olares.io/market-backend-mtls: required
+      policyTypes: [Ingress]
+      ingress:
+        - from:
+            - namespaceSelector:
+                matchLabels:
+                  kubernetes.io/metadata.name: os-framework
+              podSelector:
+                matchLabels:
+                  tier: app-service
+                  traffic.olares.io/app-service-api-mtls: required
+                  linkerd.io/control-plane-ns: os-mesh
+          ports:
+            - port: 82
+              protocol: TCP
+            - port: 4143
+              protocol: TCP
+        # The model directory routes authorize the provider's two read-only requests.
+        - from:
+            - namespaceSelector:
+                matchLabels:
+                  kubernetes.io/metadata.name: os-framework
+              podSelector:
+                matchLabels:
+                  app: system-provider
+                  traffic.olares.io/platform-mesh: "true"
+                  linkerd.io/control-plane-ns: os-mesh
+          ports:
+            - port: 4143
+              protocol: TCP
+  middleware-native: |
+    # Fixed callers for each receiver. The controller adds verified Service callers to the same rule.
+    apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: allow-citus-tcp-5432
+      namespace: os-platform
+    spec:
+      podSelector:
+        matchLabels:
+          app: citus
+          app.kubernetes.io/name: citus
+      policyTypes:
+        - Ingress
+      ingress:
+        - from:
+            - namespaceSelector:
+                matchLabels:
+                  kubernetes.io/metadata.name: os-framework
+              podSelector:
+                matchExpressions:
+                  - key: app
+                    operator: In
+                    values: [appstore, download, files, notifications-server, search3, search3monitor]
+            - namespaceSelector:
+                matchLabels:
+                  kubernetes.io/metadata.name: os-framework
+              podSelector:
+                matchLabels:
+                  tier: seafile
+            - podSelector:
+                matchLabels:
+                  app: tapr-middleware
+          ports:
+            - port: 5432
+              protocol: TCP
+    ---
+    apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: allow-citus-coordinator-tcp-5432
+      namespace: os-platform
+    spec:
+      podSelector:
+        matchLabels:
+          app: citus
+          app.kubernetes.io/name: citus
+          statefulset.kubernetes.io/pod-name: citus-0
+      policyTypes: [Ingress]
+      ingress:
+        - from:
+            - namespaceSelector:
+                matchLabels:
+                  bytetrade.io/ns-type: user-space
+              podSelector:
+                matchLabels:
+                  app: olares-app
+                  traffic.olares.io/platform-mesh: "true"
+                  linkerd.io/control-plane-ns: os-mesh
+            - namespaceSelector:
+                matchLabels:
+                  bytetrade.io/ns-type: user-internal
+              podSelector:
+                matchLabels:
+                  app: systemserver
+                  linkerd.io/control-plane-ns: os-mesh
+            - namespaceSelector:
+                matchLabels:
+                  kubernetes.io/metadata.name: os-framework
+              podSelector:
+                matchLabels:
+                  app: vault-server
+            - podSelector:
+                matchLabels:
+                  app: argo-server
+            - podSelector:
+                matchLabels:
+                  app: workflow-controller
+          ports:
+            - port: 5432
+              protocol: TCP
+    ---
+    apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: allow-nats-tcp-4222
+      namespace: os-platform
+    spec:
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/component: nats
+          app.kubernetes.io/instance: nats
+          app.kubernetes.io/name: nats
+      policyTypes:
+        - Ingress
+      ingress:
+        - from:
+            - namespaceSelector:
+                matchLabels:
+                  bytetrade.io/ns-type: user-space
+              podSelector:
+                matchLabels:
+                  app: olares-app
+                  traffic.olares.io/platform-mesh: "true"
+                  linkerd.io/control-plane-ns: os-mesh
+            - namespaceSelector:
+                matchLabels:
+                  kubernetes.io/metadata.name: os-framework
+              podSelector:
+                matchExpressions:
+                  - key: app
+                    operator: In
+                    values: [appstore, download, files, notifications-server, search3, search3monitor]
+            - namespaceSelector:
+                matchLabels:
+                  kubernetes.io/metadata.name: os-framework
+              podSelector:
+                matchLabels:
+                  tier: seafile
+            - namespaceSelector:
+                matchLabels:
+                  bytetrade.io/ns-type: user-internal
+              podSelector:
+                matchLabels:
+                  app: systemserver
+                  linkerd.io/control-plane-ns: os-mesh
+            - podSelector:
+                matchLabels:
+                  app: tapr-middleware
+          ports:
+            - port: 4222
+              protocol: TCP
+    ---
+    apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: allow-kvrocks-tcp-6666
+      namespace: os-platform
+    spec:
+      podSelector:
+        matchLabels:
+          app: kvrocks
+          app.kubernetes.io/name: kvrocks
+      policyTypes:
+        - Ingress
+      ingress:
+        - from:
+            - namespaceSelector:
+                matchLabels:
+                  bytetrade.io/ns-type: user-space
+              podSelector:
+                matchLabels:
+                  app: olares-app
+                  traffic.olares.io/platform-mesh: "true"
+                  linkerd.io/control-plane-ns: os-mesh
+            - namespaceSelector:
+                matchLabels:
+                  bytetrade.io/ns-type: user-internal
+              podSelector:
+                matchLabels:
+                  app: systemserver
+                  linkerd.io/control-plane-ns: os-mesh
+            - podSelector:
+                matchLabels:
+                  app: tapr-middleware
+          ports:
+            - port: 6666
+              protocol: TCP
+  tapr-http: |
+    apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: olares-platform-tapr-http-ingress
+      namespace: os-platform
+    spec:
+      podSelector:
+        matchLabels:
+          app: tapr-middleware
+          traffic.olares.io/tapr-http-mesh: required
+      policyTypes:
+        - Ingress
+      ingress:
+        - from:
+            - namespaceSelector:
+                matchLabels:
+                  bytetrade.io/ns-type: user-internal
+              podSelector:
+                matchLabels:
+                  app: systemserver
+                  linkerd.io/control-plane-ns: os-mesh
+          ports:
+            - port: 4143
+              protocol: TCP
+
+meshManifests:
+  access-internal-gateway: |
+    apiVersion: policy.linkerd.io/v1beta3
+    kind: Server
+    metadata:
+      name: app-access-internal-server
+      namespace: os-gateway
+    spec:
+      podSelector:
+        matchLabels:
+          gateway.envoyproxy.io/owning-gateway-name: app-access-internal
+          gateway.envoyproxy.io/owning-gateway-namespace: os-gateway
+          app.kubernetes.io/component: proxy
+          app.kubernetes.io/managed-by: envoy-gateway
+      port: 8080
+      proxyProtocol: HTTP/1
+      accessPolicy: deny
+  activation-mesh: |
+    {{- $tenant := .Tenant -}}
+    {{- $space := printf "user-space-%s" $tenant -}}
+    {{- $system := printf "user-system-%s" $tenant -}}
+    {{- if or (gt (len $tenant) 51) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $tenant)) (ne .Namespace $space) -}}
+    {{- fail "activation policies require the tenant launcher namespace" -}}
+    {{- end -}}
+    {{- range $port := list 28080 9091 3000 }}
+    ---
+    apiVersion: policy.linkerd.io/v1beta3
+    kind: Server
+    metadata:
+      name: systemserver-existing-{{ $port }}
+      namespace: {{ $system }}
+      {{- if eq $port 9091 }}
+      labels:
+        traffic.olares.io/auth-proxy-http: strict
+      {{- end }}
+    spec:
+      podSelector:
+        matchLabels:
+          app: systemserver
+      port: {{ $port }}
+      proxyProtocol: HTTP/1
+      accessPolicy: deny
+    {{- end }}
+    {{- $login := dict "name" "bfl-login" "namespace" $space -}}
+    {{- $desktop := dict "name" "system-frontend" "namespace" $space -}}
+    {{- $wizard := dict "name" "bfl-wizard" "namespace" $space -}}
+    {{- $bfl := dict "name" "bytetrade-controller" "namespace" $space -}}
+    {{- $reset := printf "/api/reset/%s/password" $tenant -}}
+    {{- $market := printf "%s/market" $space -}}
+    {{- $marketPath := "/app-store/api/v2/market/data" -}}
+    {{- $rules := list
+        (dict "name" "activation-password" "port" 28080 "path" $reset "type" "Exact" "method" "POST" "accounts" (list $bfl))
+        (dict "name" "activation-password-deny" "port" 28080 "path" "/api/reset" "type" "PathPrefix")
+     -}}
+    {{- range .SystemRoutes }}{{- $rules = append $rules . }}{{- end -}}
+    {{- if .ProviderCompatibility -}}
+    {{- /* Ordinary Provider requests are authorized by system-server's application RBAC. */ -}}
+    {{- $rules = append $rules (dict "name" "activation-provider" "port" 28080 "path" "/" "type" "PathPrefix" "providerRBAC" true) -}}
+    {{- else -}}
+    {{- $rules = append $rules (dict "name" "activation-provider" "port" 28080 "path" "/" "type" "Exact" "providerGuard" true) -}}
+    {{- $rules = append $rules (dict "name" (printf "systemserver-provider-%s" (trunc 24 (sha256sum (printf "%s GET %s" $market $marketPath))))
+        "port" 28080 "path" $marketPath "type" "Exact" "method" "GET" "accounts" (list $desktop) "selector" (printf "ref:v1/%s" $market)) -}}
+    {{- end -}}
+    {{- range $auth := list
+        (dict "method" "GET"  "path" "/api/state"             "accounts" (list $login))
+        (dict "method" "POST" "path" "/api/firstfactor"       "accounts" (list $login $wizard))
+        (dict "method" "POST" "path" "/api/secondfactor/totp" "accounts" (list $login $wizard))
+        (dict "method" "POST" "path" "/api/refresh"           "accounts" (list $login $desktop $wizard))
+        (dict "method" "POST" "path" "/api/logout"            "accounts" (list $login))
+        (dict "method" "POST" "path" $reset                   "accounts" (list $desktop)) -}}
+    {{- $name := printf "auth-proxy-http-%s" (trunc 24 (sha256sum (printf "%s %s" $auth.method $auth.path))) -}}
+    {{- $rules = append $rules (merge $auth (dict "name" $name "port" 9091 "type" "Exact")) -}}
+    {{- end -}}
+    {{- range $rule := $rules }}
+    ---
+    apiVersion: gateway.networking.k8s.io/v1
+    kind: HTTPRoute
+    metadata:
+      name: {{ $rule.name }}
+      namespace: {{ $system }}
+      {{- if $rule.providerGuard }}
+      labels:
+        traffic.olares.io/provider-http: strict
+      {{- end }}
+    spec:
+      parentRefs:
+        - group: policy.linkerd.io
+          kind: Server
+          name: systemserver-existing-{{ $rule.port }}
+      rules:
+        - matches:
+            {{- $paths := $rule.paths | default (list $rule.path) }}
+            {{- range $path := $paths }}
+            {{- range $method := $rule.methods | default (list $rule.method) }}
+            - path:
+                type: {{ $rule.type }}
+                value: {{ $path | quote }}
+              {{- with $method }}
+              method: {{ . }}
+              {{- end }}
+              {{- with $rule.selector }}
+              headers:
+                - name: X-Provider-Proxy
+                  type: Exact
+                  value: {{ . | quote }}
+              {{- end }}
+            {{- end }}
+            {{- end }}
+    {{- if or $rule.accounts $rule.providerRBAC }}
+    ---
+    apiVersion: policy.linkerd.io/v1alpha1
+    kind: MeshTLSAuthentication
+    metadata:
+      name: {{ $rule.name }}
+      namespace: {{ $system }}
+    spec:
+      {{- if $rule.providerRBAC }}
+      identities: ["*.serviceaccount.identity.os-mesh.cluster.local"]
+      {{- else }}
+      identityRefs:
+        {{- range $sa := $rule.accounts }}
+        - kind: ServiceAccount
+          name: {{ $sa.name | quote }}
+          namespace: {{ $sa.namespace | quote }}
+        {{- end }}
+      {{- end }}
+    ---
+    apiVersion: policy.linkerd.io/v1alpha1
+    kind: AuthorizationPolicy
+    metadata:
+      name: {{ $rule.name }}
+      namespace: {{ $system }}
+    spec:
+      targetRef:
+        group: gateway.networking.k8s.io
+        kind: HTTPRoute
+        name: {{ $rule.name }}
+      requiredAuthenticationRefs:
+        - group: policy.linkerd.io
+          kind: MeshTLSAuthentication
+          name: {{ $rule.name }}
+    {{- end }}
+    {{- end }}
+  bfl-api-mtls: |
+    {{- $ns := .Namespace -}}
+    {{- if ne $ns (printf "user-space-%s" .Tenant) -}}
+    {{- fail "BFL API mTLS must be rendered into its tenant user-space namespace" -}}
+    {{- end -}}
+    {{- $systemNS := printf "user-system-%s" .Tenant -}}
+    {{- $desktop := dict "name" "system-frontend" "namespace" $ns -}}
+    {{- $wizard := dict "name" "bfl-wizard" "namespace" $ns -}}
+    {{- $login := dict "name" "bfl-login" "namespace" $ns -}}
+    {{- $autheliaSA := .AutheliaAccount -}}
+    {{- $authelia := dict "name" $autheliaSA "namespace" "os-framework" -}}
+    {{- $vault := dict "name" "bfl-vault" "namespace" "os-framework" -}}
+    {{- $tapr := dict "name" "tapr-images" "namespace" $systemNS -}}
+    {{- $refresh := dict "name" "bfl-cert-refresh" "namespace" $ns -}}
+    apiVersion: policy.linkerd.io/v1beta3
+    kind: Server
+    metadata:
+      name: bfl-api
+      namespace: {{ $ns }}
+    spec:
+      podSelector:
+        matchLabels:
+          tier: bfl
+          traffic.olares.io/bfl-api-mtls: required
+      port: 8080
+      proxyProtocol: HTTP/1
+      accessPolicy: deny
+    {{- range $route := list
+      (dict "name" "frontend-modules" "paths" (list "/bfl/settings/v1alpha1" "/bfl/monitor/v1alpha1") "type" "PathPrefix" "methods" (list "") "accounts" (list $desktop $wizard))
+      (dict "name" "frontend-iam-read" "paths" (list "/bfl/iam/v1alpha1") "type" "PathPrefix" "methods" (list "GET" "OPTIONS") "accounts" (list $desktop $wizard))
+      (dict "name" "frontend-backend" "paths" (list "/bfl/backend/v1/terminus-info" "/bfl/backend/v1/olares-info" "/bfl/backend/v1/cluster" "/bfl/backend/v1/config-system") "methods" (list "GET" "OPTIONS") "accounts" (list $desktop $wizard))
+      (dict "name" "frontend-apps" "paths" (list "/bfl/backend/v1/myapps") "methods" (list "POST" "OPTIONS") "accounts" (list $desktop $wizard))
+      (dict "name" "user-info" "paths" (list "/bfl/backend/v1/user-info") "methods" (list "GET" "OPTIONS") "accounts" (list $desktop $wizard $authelia))
+      (dict "name" "public-info" "paths" (list "/bfl/info/v1/olares-info") "methods" (list "GET" "OPTIONS") "accounts" (list $desktop $wizard $login $vault))
+      (dict "name" "login-cluster" "paths" (list "/bfl/monitor/v1alpha1/cluster") "methods" (list "GET" "OPTIONS") "accounts" (list $desktop $wizard $login))
+      (dict "name" "login-password" "paths" (list (printf "/bfl/iam/v1alpha1/users/%s/password" .Tenant)) "methods" (list "PUT" "OPTIONS") "accounts" (list $desktop $wizard $login))
+      (dict "name" "vault-binding" "paths" (list "/bfl/settings/v1alpha1/binding-zone") "methods" (list "POST") "accounts" (list $desktop $wizard $vault))
+      (dict "name" "tapr-app-policy" "paths" (list "/bfl/settings/v1alpha1/applications") "type" "PathPrefix" "methods" (list "GET" "POST") "accounts" (list $desktop $wizard $tapr))
+      (dict "name" "cert-refresh" "paths" (list "/bfl/backend/v1/re-download-cert") "methods" (list "GET") "accounts" (list $refresh)) }}
+    ---
+    apiVersion: gateway.networking.k8s.io/v1
+    kind: HTTPRoute
+    metadata:
+      name: bfl-api-{{ $route.name }}
+      namespace: {{ $ns }}
+    spec:
+      parentRefs:
+        - group: policy.linkerd.io
+          kind: Server
+          name: bfl-api
+      rules:
+        - matches:
+            {{- range $path := $route.paths }}
+            {{- range $method := $route.methods }}
+            - path:
+                type: {{ $route.type | default "Exact" }}
+                value: {{ $path }}
+              {{- with $method }}
+              method: {{ . }}
+              {{- end }}
+            {{- end }}
+            {{- end }}
+    ---
+    apiVersion: policy.linkerd.io/v1alpha1
+    kind: MeshTLSAuthentication
+    metadata:
+      name: bfl-api-{{ $route.name }}
+      namespace: {{ $ns }}
+    spec:
+      identityRefs:
+        {{- range $account := $route.accounts }}
+        - kind: ServiceAccount
+          name: {{ $account.name }}
+          namespace: {{ $account.namespace }}
+        {{- end }}
+    ---
+    apiVersion: policy.linkerd.io/v1alpha1
+    kind: AuthorizationPolicy
+    metadata:
+      name: bfl-api-{{ $route.name }}
+      namespace: {{ $ns }}
+    spec:
+      targetRef:
+        group: gateway.networking.k8s.io
+        kind: HTTPRoute
+        name: bfl-api-{{ $route.name }}
+      requiredAuthenticationRefs:
+        - group: policy.linkerd.io
+          kind: MeshTLSAuthentication
+          name: bfl-api-{{ $route.name }}
+    {{- end }}
+  bfl-app-list-mtls: |
+    {{- $tenant := .Tenant -}}
+    {{- if or (gt (len $tenant) 51) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $tenant)) (ne .Namespace (printf "user-space-%s" $tenant)) -}}
+    {{- fail "BFL app list policy requires the launcher tenant's namespace" -}}
+    {{- end -}}
+    {{- $name := printf "bfl-list-%s" $tenant -}}
+    apiVersion: gateway.networking.k8s.io/v1
+    kind: HTTPRoute
+    metadata:
+      name: {{ $name }}
+      namespace: os-framework
+    spec:
+      parentRefs:
+        - group: policy.linkerd.io
+          kind: Server
+          name: app-service-api
+      rules:
+        - matches:
+            - method: GET
+              path:
+                type: Exact
+                value: {{ printf "/app-service/v1/user-apps/%s" $tenant | quote }}
+    ---
+    apiVersion: policy.linkerd.io/v1alpha1
+    kind: MeshTLSAuthentication
+    metadata:
+      name: {{ $name }}
+      namespace: os-framework
+    spec:
+      identityRefs:
+        - kind: ServiceAccount
+          name: bytetrade-controller
+          namespace: {{ .Namespace }}
+    ---
+    apiVersion: policy.linkerd.io/v1alpha1
+    kind: AuthorizationPolicy
+    metadata:
+      name: {{ $name }}
+      namespace: os-framework
+    spec:
+      targetRef:
+        group: gateway.networking.k8s.io
+        kind: HTTPRoute
+        name: {{ $name }}
+      requiredAuthenticationRefs:
+        - group: policy.linkerd.io
+          kind: MeshTLSAuthentication
+          name: {{ $name }}
+  bfl-tenant-api-mtls: |
+    {{- $tenant := .Tenant -}}
+    {{- if or (gt (len $tenant) 51) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $tenant)) (ne .Namespace (printf "user-space-%s" $tenant)) -}}
+    {{- fail "app-service policy requires the launcher tenant's namespace" -}}
+    {{- end -}}
+    {{- $name := printf "launcher-api-%s" $tenant -}}
+    {{- $app := "[a-z0-9]([a-z0-9-]*[a-z0-9])?" -}}
+    {{- $paths := list "/apps" "/users" "/compute-resources" "/systemenvs" "/userenvs" "/control-hub/apps" "/terminus/nodes" "/perms" (printf "/users/%s/metrics" $tenant) -}}
+    {{- if ne $tenant "admins" -}}
+    {{- $paths = append $paths (printf "/users/%s" $tenant) -}}
+    {{- end -}}
+    apiVersion: gateway.networking.k8s.io/v1
+    kind: HTTPRoute
+    metadata:
+      name: {{ $name }}
+      namespace: os-framework
+    spec:
+      parentRefs:
+        - group: policy.linkerd.io
+          kind: Server
+          name: app-service-api
+      rules:
+        - matches:
+          {{- range $path := $paths }}
+            - method: GET
+              path:
+                type: Exact
+                value: {{ printf "/app-service/v1%s" $path | quote }}
+              headers:
+                - name: X-Bfl-User
+                  type: Exact
+                  value: {{ $tenant | quote }}
+          {{- end }}
+          {{- range $path := list
+            (printf "/apps/%s/(env|subject|compute-resources/bindings)" $app)
+            (printf "/apps/provider-registry/%s" $app)
+            (printf "/perms/%s" $app)
+            (printf "/applications/%s/(entrances|setup|attachments|attachment-capabilities|device-inventory)" $app)
+            (printf "/applications/%s/%s/setup" $app $app) }}
+            - method: GET
+              path:
+                type: RegularExpression
+                value: {{ printf "^/app-service/v1%s$" $path | quote }}
+              headers:
+                - name: X-Bfl-User
+                  type: Exact
+                  value: {{ $tenant | quote }}
+          {{- end }}
+            - method: POST
+              path:
+                type: Exact
+                value: /app-service/v1/appenv/remote-options-proxy
+              headers:
+                - name: X-Bfl-User
+                  type: Exact
+                  value: {{ $tenant | quote }}
+    ---
+    apiVersion: policy.linkerd.io/v1alpha1
+    kind: MeshTLSAuthentication
+    metadata:
+      name: {{ $name }}
+      namespace: os-framework
+    spec:
+      identityRefs:
+        - kind: ServiceAccount
+          name: system-frontend
+          namespace: {{ .Namespace }}
+    ---
+    apiVersion: policy.linkerd.io/v1alpha1
+    kind: AuthorizationPolicy
+    metadata:
+      name: {{ $name }}
+      namespace: os-framework
+    spec:
+      targetRef:
+        group: gateway.networking.k8s.io
+        kind: HTTPRoute
+        name: {{ $name }}
+      requiredAuthenticationRefs:
+        - group: policy.linkerd.io
+          kind: MeshTLSAuthentication
+          name: {{ $name }}
+  bfl-vault-rpc-mtls: |
+    {{- $tenant := .Tenant -}}
+    {{- if or (gt (len $tenant) 51) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $tenant)) (ne .Namespace (printf "user-space-%s" $tenant)) -}}
+    {{- fail "Vault RPC policy requires the launcher tenant's namespace" -}}
+    {{- end -}}
+    apiVersion: policy.linkerd.io/v1alpha1
+    kind: MeshTLSAuthentication
+    metadata:
+      name: vault-rpc-{{ $tenant }}
+      namespace: os-framework
+    spec:
+      identityRefs:
+        - kind: ServiceAccount
+          name: bfl-wizard
+          namespace: {{ .Namespace }}
+        - kind: ServiceAccount
+          name: system-frontend
+          namespace: {{ .Namespace }}
+    ---
+    apiVersion: policy.linkerd.io/v1alpha1
+    kind: AuthorizationPolicy
+    metadata:
+      name: vault-rpc-{{ $tenant }}
+      namespace: os-framework
+    spec:
+      targetRef:
+        group: gateway.networking.k8s.io
+        kind: HTTPRoute
+        name: vault-public-rpc
+      requiredAuthenticationRefs:
+        - group: policy.linkerd.io
+          kind: MeshTLSAuthentication
+          name: vault-rpc-{{ $tenant }}
+  infisical_mesh: |
+    apiVersion: policy.linkerd.io/v1beta3
+    kind: Server
+    metadata:
+      name: infisical-vault
+      namespace: os-protected
+    spec:
+      podSelector:
+        matchLabels:
+          app: infisical
+      port: 8080
+      proxyProtocol: HTTP/1
+      accessPolicy: deny
+    ---
+    apiVersion: gateway.networking.k8s.io/v1
+    kind: HTTPRoute
+    metadata:
+      name: infisical-user-events
+      namespace: os-protected
+    spec:
+      parentRefs:
+        - group: policy.linkerd.io
+          kind: Server
+          name: infisical-vault
+      rules:
+        - matches:
+            - method: POST
+              path:
+                type: Exact
+                value: /user/create
+            - method: POST
+              path:
+                type: Exact
+                value: /user/delete
+    ---
+    apiVersion: policy.linkerd.io/v1alpha1
+    kind: MeshTLSAuthentication
+    metadata:
+      name: infisical-user-events
+      namespace: os-protected
+    spec:
+      identityRefs:
+        - kind: ServiceAccount
+          namespace: os-framework
+          name: tapr-sysevent
+    ---
+    apiVersion: policy.linkerd.io/v1alpha1
+    kind: AuthorizationPolicy
+    metadata:
+      name: infisical-user-events
+      namespace: os-protected
+    spec:
+      targetRef:
+        group: gateway.networking.k8s.io
+        kind: HTTPRoute
+        name: infisical-user-events
+      requiredAuthenticationRefs:
+        - group: policy.linkerd.io
+          kind: MeshTLSAuthentication
+          name: infisical-user-events
+    ---
+    apiVersion: gateway.networking.k8s.io/v1
+    kind: HTTPRoute
+    metadata:
+      name: infisical-provider-secrets
+      namespace: os-protected
+    spec:
+      parentRefs:
+        - group: policy.linkerd.io
+          kind: Server
+          name: infisical-vault
+      rules:
+        - matches:
+            - method: POST
+              path:
+                type: Exact
+                value: /ListSecret
+            - method: POST
+              path:
+                type: Exact
+                value: /RetrieveSecret
+            - method: POST
+              path:
+                type: Exact
+                value: /CreateSecret
+            - method: POST
+              path:
+                type: Exact
+                value: /DeleteSecret
+            - method: POST
+              path:
+                type: Exact
+                value: /UpdateSecret
+    ---
+    apiVersion: gateway.networking.k8s.io/v1
+    kind: HTTPRoute
+    metadata:
+      name: infisical-integration-secrets
+      namespace: os-protected
+    spec:
+      parentRefs:
+        - group: policy.linkerd.io
+          kind: Server
+          name: infisical-vault
+      hostnames:
+        - infisical-integration-reader.os-protected
+      rules:
+        - matches:
+            - method: POST
+              path:
+                type: Exact
+                value: /ListSecret
+            - method: POST
+              path:
+                type: Exact
+                value: /RetrieveSecret
+    ---
+    apiVersion: policy.linkerd.io/v1alpha1
+    kind: MeshTLSAuthentication
+    metadata:
+      name: infisical-integration-secrets
+      namespace: os-protected
+    spec:
+      identityRefs:
+        - kind: ServiceAccount
+          name: integration
+          namespace: os-protected
+    ---
+    apiVersion: policy.linkerd.io/v1alpha1
+    kind: AuthorizationPolicy
+    metadata:
+      name: infisical-integration-secrets
+      namespace: os-protected
+    spec:
+      targetRef:
+        group: gateway.networking.k8s.io
+        kind: HTTPRoute
+        name: infisical-integration-secrets
+      requiredAuthenticationRefs:
+        - group: policy.linkerd.io
+          kind: MeshTLSAuthentication
+          name: infisical-integration-secrets
+  integration_mesh: |
+    apiVersion: policy.linkerd.io/v1beta3
+    kind: Server
+    metadata:
+      name: integration-provider
+      namespace: os-protected
+    spec:
+      podSelector:
+        matchLabels:
+          app: integration
+      port: 28080
+      proxyProtocol: HTTP/1
+      accessPolicy: deny
+    ---
+    apiVersion: gateway.networking.k8s.io/v1
+    kind: HTTPRoute
+    metadata:
+      name: integration-files-accounts
+      namespace: os-protected
+    spec:
+      parentRefs:
+        - group: policy.linkerd.io
+          kind: Server
+          name: integration-provider
+      rules:
+        - matches:
+            - method: POST
+              path:
+                type: Exact
+                value: /api/account/list
+            - method: POST
+              path:
+                type: Exact
+                value: /api/account/retrieve
+    ---
+    apiVersion: policy.linkerd.io/v1alpha1
+    kind: MeshTLSAuthentication
+    metadata:
+      name: integration-files-accounts
+      namespace: os-protected
+    spec:
+      identityRefs:
+        - kind: ServiceAccount
+          name: os-internal
+          namespace: os-framework
+    ---
+    apiVersion: policy.linkerd.io/v1alpha1
+    kind: AuthorizationPolicy
+    metadata:
+      name: integration-files-accounts
+      namespace: os-protected
+    spec:
+      targetRef:
+        group: gateway.networking.k8s.io
+        kind: HTTPRoute
+        name: integration-files-accounts
+      requiredAuthenticationRefs:
+        - group: policy.linkerd.io
+          kind: MeshTLSAuthentication
+          name: integration-files-accounts
+  l4-mtls-channel: |
+    # Linkerd passes the Entry listeners through to Envoy for Entry TLS authentication.
+    apiVersion: policy.linkerd.io/v1beta3
+    kind: Server
+    metadata:
+      name: app-gateway-entry-mtls
+      namespace: os-gateway
+    spec:
+      podSelector:
+        matchLabels:
+          gateway.envoyproxy.io/owning-gateway-name: app-gateway
+          gateway.envoyproxy.io/owning-gateway-namespace: os-gateway
+          app.kubernetes.io/component: proxy
+          app.kubernetes.io/managed-by: envoy-gateway
+          app.kubernetes.io/name: envoy
+      port: 8443
+      proxyProtocol: TLS
+      accessPolicy: all-unauthenticated
+    ---
+    apiVersion: policy.linkerd.io/v1beta3
+    kind: Server
+    metadata:
+      name: app-gateway-entry-authz
+      namespace: os-gateway
+    spec:
+      podSelector:
+        matchLabels:
+          gateway.envoyproxy.io/owning-gateway-name: app-gateway
+          gateway.envoyproxy.io/owning-gateway-namespace: os-gateway
+          app.kubernetes.io/component: proxy
+          app.kubernetes.io/managed-by: envoy-gateway
+          app.kubernetes.io/name: envoy
+      port: 9444
+      proxyProtocol: TLS
+      accessPolicy: all-unauthenticated
+  nonce-mesh: |
+    {{- $autheliaSA := .AutheliaAccount -}}
+    {{- if or (gt (len .Tenant) 51) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" .Tenant)) (ne .Namespace (printf "user-space-%s" .Tenant)) -}}
+    {{- fail "registry policies require the owning tenant namespace" -}}
+    {{- end -}}
+    {{- $ns := printf "user-system-%s" .Tenant -}}
+    ---
+    apiVersion: policy.linkerd.io/v1beta3
+    kind: Server
+    metadata:
+      name: systemserver-api
+      namespace: {{ $ns }}
+    spec:
+      podSelector:
+        matchLabels:
+          app: systemserver
+      port: 80
+      proxyProtocol: HTTP/1
+      accessPolicy: deny
+    ---
+    # No catch-all route may overlap nonce. Noncanonical requests fail closed.
+    apiVersion: gateway.networking.k8s.io/v1
+    kind: HTTPRoute
+    metadata:
+      name: systemserver-nonce
+      namespace: {{ $ns }}
+    spec:
+      parentRefs:
+        - group: policy.linkerd.io
+          kind: Server
+          name: systemserver-api
+      rules:
+        - matches:
+            - path:
+                type: Exact
+                value: /permission/v1alpha1/nonce
+              method: GET
+    ---
+    apiVersion: policy.linkerd.io/v1alpha1
+    kind: MeshTLSAuthentication
+    metadata:
+      name: systemserver-nonce
+      namespace: {{ $ns }}
+    spec:
+      identityRefs:
+        - kind: ServiceAccount
+          name: {{ $autheliaSA }}
+          namespace: os-framework
+    ---
+    apiVersion: policy.linkerd.io/v1alpha1
+    kind: AuthorizationPolicy
+    metadata:
+      name: systemserver-nonce
+      namespace: {{ $ns }}
+    spec:
+      targetRef:
+        group: gateway.networking.k8s.io
+        kind: HTTPRoute
+        name: systemserver-nonce
+      requiredAuthenticationRefs:
+        - group: policy.linkerd.io
+          kind: MeshTLSAuthentication
+          name: systemserver-nonce
+    ---
+    apiVersion: gateway.networking.k8s.io/v1
+    kind: HTTPRoute
+    metadata:
+      name: systemserver-api-existing
+      namespace: {{ $ns }}
+    spec:
+      parentRefs:
+        - group: policy.linkerd.io
+          kind: Server
+          name: systemserver-api
+      rules:
+        - matches:
+            - method: POST
+              path: {type: Exact, value: /permission/v2alpha1/register}
+            - method: POST
+              path: {type: Exact, value: /permission/v2alpha1/unregister}
+            - method: POST
+              path: {type: Exact, value: /provider/v2alpha1/register}
+            - method: POST
+              path: {type: Exact, value: /provider/v2alpha1/unregister}
+    ---
+    apiVersion: policy.linkerd.io/v1alpha1
+    kind: MeshTLSAuthentication
+    metadata:
+      name: systemserver-api-existing
+      namespace: {{ $ns }}
+    spec:
+      identityRefs:
+        - kind: ServiceAccount
+          name: os-internal
+          namespace: os-framework
+    ---
+    apiVersion: policy.linkerd.io/v1alpha1
+    kind: AuthorizationPolicy
+    metadata:
+      name: systemserver-api-existing
+      namespace: {{ $ns }}
+    spec:
+      targetRef:
+        group: gateway.networking.k8s.io
+        kind: HTTPRoute
+        name: systemserver-api-existing
+      requiredAuthenticationRefs:
+        - group: policy.linkerd.io
+          kind: MeshTLSAuthentication
+          name: systemserver-api-existing
+    {{- range $port := list 6379 27017 5432 4222 3010 4568 8080 }}
+    ---
+    # The remaining listeners use the cluster-authenticated transport profile.
+    apiVersion: policy.linkerd.io/v1beta3
+    kind: Server
+    metadata:
+      name: systemserver-existing-{{ $port }}
+      namespace: {{ $ns }}
+    spec:
+      podSelector:
+        matchLabels:
+          app: systemserver
+      port: {{ $port }}
+      {{- if eq $port 4222 }}
+      proxyProtocol: opaque
+      {{- end }}
+      accessPolicy: cluster-authenticated
+    {{- end }}
+  provider-mesh: |
+    {{- $tenant := default "" .Tenant -}}
+    {{- if or (gt (len $tenant) 51) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $tenant)) -}}
+    {{- fail "Infisical provider mesh requires a valid tenant" -}}
+    {{- end -}}
+    {{- $system := printf "user-system-%s" $tenant -}}
+    {{- $name := printf "infisical-%s" $tenant -}}
+    ---
+    apiVersion: policy.linkerd.io/v1alpha1
+    kind: MeshTLSAuthentication
+    metadata:
+      name: {{ $name }}
+      namespace: os-protected
+    spec:
+      identityRefs:
+        - kind: ServiceAccount
+          namespace: {{ $system }}
+          name: bytetrade-sys-ops
+    ---
+    apiVersion: policy.linkerd.io/v1alpha1
+    kind: AuthorizationPolicy
+    metadata:
+      name: {{ $name }}
+      namespace: os-protected
+    spec:
+      targetRef:
+        group: gateway.networking.k8s.io
+        kind: HTTPRoute
+        name: infisical-provider-secrets
+      requiredAuthenticationRefs:
+        - group: policy.linkerd.io
+          kind: MeshTLSAuthentication
+          name: {{ $name }}
+  system-app-frontends: |
+    {{- range $name, $port := dict "control-hub" 82 "files" 88 "vault" 89 "market" 90 }}
+    ---
+    apiVersion: policy.linkerd.io/v1beta3
+    kind: Server
+    metadata:
+      name: {{ $name }}-frontend
+      namespace: {{ $.Namespace }}
+    spec:
+      podSelector:
+        matchLabels:
+          app: olares-app
+      port: {{ $port }}
+      proxyProtocol: HTTP/1
+      accessPolicy: deny
+    ---
+    apiVersion: policy.linkerd.io/v1alpha1
+    kind: MeshTLSAuthentication
+    metadata:
+      name: {{ $name }}-frontend-entry
+      namespace: {{ $.Namespace }}
+    spec:
+      identityRefs:
+        - kind: ServiceAccount
+          name: app-gateway-proxy
+          namespace: os-gateway
+    ---
+    apiVersion: policy.linkerd.io/v1alpha1
+    kind: AuthorizationPolicy
+    metadata:
+      name: {{ $name }}-frontend-entry
+      namespace: {{ $.Namespace }}
+    spec:
+      targetRef:
+        group: policy.linkerd.io
+        kind: Server
+        name: {{ $name }}-frontend
+      requiredAuthenticationRefs:
+        - group: policy.linkerd.io
+          kind: MeshTLSAuthentication
+          name: {{ $name }}-frontend-entry
+    {{- end }}

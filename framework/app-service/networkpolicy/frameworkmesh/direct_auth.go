@@ -5,6 +5,8 @@ import (
 	"reflect"
 	"slices"
 
+	"github.com/beclab/Olares/framework/app-service/networkpolicy/rules"
+	"github.com/beclab/Olares/framework/app-service/networkpolicy/systemrules"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
@@ -15,7 +17,7 @@ func CheckTenantAuth(tenant string, read func(kind, name string) (*unstructured.
 		return fmt.Errorf("invalid tenant for Auth activation")
 	}
 	desired := tenantAuthContracts(tenant)
-	desired = append(desired, server(AuthServer, 9091, map[string]any{"app": "authelia-backend"}))
+	desired = append(desired, listener(AuthServer))
 	return checkReceiver(AuthServer, desired, read)
 }
 
@@ -26,7 +28,7 @@ func checkReceiver(parent string, objects []unstructured.Unstructured, read func
 		if err != nil {
 			return err
 		}
-		if current.GetNamespace() != Namespace || current.GetDeletionTimestamp() != nil || !reflect.DeepEqual(current.Object["spec"], desired.Object["spec"]) {
+		if current.GetNamespace() != desired.GetNamespace() || current.GetDeletionTimestamp() != nil || !reflect.DeepEqual(current.Object["spec"], desired.Object["spec"]) {
 			return fmt.Errorf("unexpected %s %s for receiver", desired.GetKind(), desired.GetName())
 		}
 		if desired.GetKind() == "HTTPRoute" && !ServerRouteAccepted(current, parent, current.GetGeneration() == 1) {
@@ -43,18 +45,28 @@ func DesktopReceivers(tenant string, read func(kind, name string) (*unstructured
 		return false, false, false
 	}
 	space := "user-space-" + tenant
-	settingsID := "settings-apps-" + tenant
-	objects := routeObjects(apiServer, settingsID, []any{httpMatch("GET", apiPath+"/apps", "Exact", tenant)}, []any{serviceAccount(space, "system-frontend")})
-	objects = append(objects, server(apiServer, 6755, map[string]any{"tier": "app-service", "traffic.olares.io/app-service-api-mtls": "required"}))
-	settings = checkReceiver(apiServer, objects, read) == nil
-	const rpc = "vault-public-rpc"
+	for _, e := range rules.FrameworkHTTP("tenant-settings") {
+		if e.Name == "settings-apps" {
+			objects := routeObjects(apiServer, e.Name+"-"+tenant, []any{httpMatch(e.Method, e.Path, e.PathType, tenant)}, []any{principal("desktop", tenant)})
+			settings = checkReceiver(apiServer, append(objects, listener(apiServer)), read) == nil
+			break
+		}
+	}
+	rpc := activationVault.Parent
 	// Linkerd grants may be revoked independently. Keep transport only for
 	// callers still authorized on at least one of the two reviewed routes.
-	server := server(rpc, 3000, map[string]any{"app": "vault-server"})
+	server := listener(rpc)
 	if checkReceiver(rpc, []unstructured.Unstructured{server}, read) != nil {
 		return settings, false, false
 	}
-	checkGrant := func(route, grant, method string, permitted []string) []string {
+	checkGrant := func(r systemrules.Route) []string {
+		grant := r.Grant + "-" + tenant
+		var permitted []string
+		for _, key := range r.Sources {
+			if src := activationCatalog.Sources[key]; src.Namespace == "tenant" {
+				permitted = append(permitted, src.Account)
+			}
+		}
 		identity, err := read("MeshTLSAuthentication", grant)
 		if err != nil {
 			return nil
@@ -71,35 +83,33 @@ func DesktopReceivers(tenant string, read func(kind, name string) (*unstructured
 			names = append(names, name)
 			accounts = append(accounts, map[string]string{"namespace": space, "name": name})
 		}
-		matches := []any{httpMatch(method, "/server", "Exact", ""), httpMatch(method, "/server/", "Exact", "")}
-		if len(accounts) == 0 || checkReceiver(rpc, ActivationObjects(rpc, route, grant, matches, accounts, true), read) != nil {
+		if len(accounts) == 0 || checkReceiver(rpc, ActivationObjects(rpc, r.MeshName, grant, r.Matches(), accounts, true), read) != nil {
 			return nil
 		}
 		return names
 	}
-	post := checkGrant(rpc, "vault-rpc-"+tenant, "POST", []string{"bfl-wizard", "system-frontend"})
-	preflight := checkGrant(rpc+"-preflight", "vault-preflight-"+tenant, "OPTIONS", []string{"bfl-wizard"})
-	return settings, slices.Contains(post, "bfl-wizard") || len(preflight) != 0, slices.Contains(post, "system-frontend")
+	post := checkGrant(activationVault)
+	preflight := checkGrant(activationPreflight)
+	wizard, desktop := activationCatalog.Sources["wizard"].Account, activationCatalog.Sources["desktop"].Account
+	return settings, slices.Contains(post, wizard) || slices.Contains(preflight, wizard), slices.Contains(post, desktop) || slices.Contains(preflight, desktop)
 }
 
-// AuthPlatformCallers checks the two platform-only grants on the login listener.
-func AuthPlatformCallers(read func(kind, name string) (*unstructured.Unstructured, error)) (vault, provider bool) {
-	contracts := tenantAuthListeners()
-	for _, name := range []string{"auth-vault-verify", "auth-cli-password"} {
-		objects := []unstructured.Unstructured{contracts[0]}
-		for _, o := range contracts {
-			if o.GetName() == name {
-				objects = append(objects, o)
+// AcceptedCalls returns only the sources whose exact route, identity and grant
+// exist on the expected deny listener and whose route was accepted by Linkerd.
+func AcceptedCalls(parent string, read func(kind, name string) (*unstructured.Unstructured, error)) []rules.HTTPCall {
+	var accepted []rules.HTTPCall
+	for _, call := range rules.ProtectedCalls(parent) {
+		objects := append(protectedCall(call), listener(parent))
+		if ns := rules.Receiver(parent).Enrollment; ns != "" {
+			for i := range objects {
+				objects[i].SetNamespace(ns)
 			}
 		}
-		ok := len(objects) == 4 && checkReceiver(AuthServer, objects, read) == nil
-		if name == "auth-vault-verify" {
-			vault = ok
-		} else {
-			provider = ok
+		if checkReceiver(parent, objects, read) == nil {
+			accepted = append(accepted, call)
 		}
 	}
-	return
+	return accepted
 }
 
 // DirectTenantGrants includes the private reset route and each grant on the
@@ -116,26 +126,16 @@ func DirectTenantGrants(tenant string) ([]unstructured.Unstructured, error) {
 func tenantAuthContracts(tenant string) []unstructured.Unstructured {
 	var contracts []unstructured.Unstructured
 	space := "user-space-" + tenant
-	for _, rule := range []struct {
-		name, method, path string
-		accounts           []string
-	}{
-		{"auth-frontend-state", "GET", "/api/state", []string{"bfl-login"}},
-		{"auth-frontend-firstfactor", "POST", "/api/firstfactor", []string{"bfl-login", "bfl-wizard", "system-frontend"}},
-		{"auth-frontend-totp", "POST", "/api/secondfactor/totp", []string{"bfl-login", "bfl-wizard"}},
-		{"auth-frontend-refresh", "POST", "/api/refresh", []string{"bfl-login", "bfl-wizard", "system-frontend"}},
-		{"auth-frontend-logout", "POST", "/api/logout", []string{"bfl-login"}},
-		{"auth-reset-" + tenant, "POST", "/api/reset/" + tenant + "/password", []string{"bytetrade-controller", "system-frontend"}},
-	} {
-		name := rule.name + "-" + tenant
-		if rule.name == "auth-reset-"+tenant {
-			name = rule.name
+	for _, rule := range rules.TenantAuth(tenant) {
+		name := rule.Name + "-" + tenant
+		if rule.Name == "auth-reset-"+tenant {
+			name = rule.Name
 		}
-		refs := make([]any, 0, len(rule.accounts))
-		for _, sa := range rule.accounts {
+		refs := make([]any, 0, len(rule.Callers))
+		for _, sa := range rule.Callers {
 			refs = append(refs, serviceAccount(space, sa))
 		}
-		objects := routeObjects(AuthServer, rule.name, []any{httpMatch(rule.method, rule.path, "Exact", "")}, refs)
+		objects := routeObjects(AuthServer, rule.Name, []any{httpMatch(rule.Method, rule.Path, "Exact", "")}, refs)
 		objects[1].SetName(name)
 		objects[2].SetName(name)
 		objects[2].Object["spec"].(map[string]any)["requiredAuthenticationRefs"].([]any)[0].(map[string]any)["name"] = name

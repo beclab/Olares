@@ -7,6 +7,8 @@ import (
 	"regexp"
 	"slices"
 
+	"github.com/beclab/Olares/framework/app-service/networkpolicy/rules"
+	"github.com/beclab/Olares/framework/app-service/networkpolicy/systemrules"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/util/validation"
 )
@@ -16,39 +18,44 @@ const AuthServer = "auth-backend-http"
 const EntryVerify = "authelia-entry-verify"
 const EntryVerifyPort = 9092
 
-// EntryVerifyMatches describes the methods supported by the native Auth listener.
-func EntryVerifyMatches() []any {
-	var matches []any
-	for _, method := range []string{"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"} {
-		matches = append(matches, httpMatch(method, "/api/verify", "Exact", ""))
+// Resolve the readiness contract from the same immutable release as the native grant.
+var activationCatalog = func() *systemrules.Catalog {
+	c, err := systemrules.Decode(systemrules.Release)
+	if err != nil {
+		panic(err)
 	}
-	return matches
+	return c
+}()
+
+func activationRoute(name string) systemrules.Route {
+	for _, r := range activationCatalog.Routes {
+		if r.Name == name {
+			return r
+		}
+	}
+	panic("missing activation route: " + name)
 }
+
+var activationLogin = activationRoute("activation-login")
+var activationVault = activationRoute("activation-vault")
+var activationPreflight = activationRoute("activation-vault-preflight")
+
+func EntryVerifyMatches() []any { return activationLogin.Matches() }
 
 // The controller binds each active tenant’s role identities to these shared routes.
 // Each password reset has its own tenant-specific path and authorization.
 func tenantAuthListeners() []unstructured.Unstructured {
-	objects := []unstructured.Unstructured{server(AuthServer, 9091, map[string]any{"app": "authelia-backend"})}
-	for _, api := range []struct{ name, method, path string }{
-		{"state", "GET", "/api/state"},
-		{"firstfactor", "POST", "/api/firstfactor"},
-		{"totp", "POST", "/api/secondfactor/totp"},
-		{"refresh", "POST", "/api/refresh"},
-		{"logout", "POST", "/api/logout"},
-	} {
-		r := routeObjects(AuthServer, "auth-frontend-"+api.name, []any{httpMatch(api.method, api.path, "Exact", "")}, nil)
+	objects := []unstructured.Unstructured{listener(AuthServer)}
+	for _, api := range rules.TenantAuth("") {
+		r := routeObjects(AuthServer, api.Name, []any{httpMatch(api.Method, api.Path, "Exact", "")}, nil)
 		objects = append(objects, r[0])
 	}
-	objects = append(objects, routeObjects(AuthServer, "auth-cli-password",
-		[]any{httpMatch("POST", "^/cli/api/reset/[a-z0-9]([-a-z0-9]*[a-z0-9])?/password$", "RegularExpression", "")},
-		[]any{serviceAccount(Namespace, "provider-sa")})...)
-	return append(objects, routeObjects(AuthServer, "auth-vault-verify", []any{httpMatch("GET", "/api/verify", "Exact", "")},
-		[]any{serviceAccount(Namespace, "bfl-vault")})...)
+	return append(objects, protectedCalls(AuthServer)...)
 }
 
 // GatewayVerifyMethods returns the supported business methods for Envoy's /api/verify check.
 func GatewayVerifyMethods() []string {
-	return []string{"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"}
+	return slices.Clone(activationLogin.Methods)
 }
 
 type AuthGrant struct {
@@ -67,10 +74,6 @@ type LegacyAuth struct {
 }
 
 var authPath = regexp.MustCompile("^/api(/[A-Za-z0-9_-]+)+$")
-var activation = []struct{ method, path string }{
-	{"GET", "/api/verify"}, {"GET", "/api/state"}, {"POST", "/api/firstfactor"},
-	{"POST", "/api/secondfactor/totp"}, {"POST", "/api/refresh"}, {"POST", "/api/logout"},
-}
 
 func validTenant(name string) bool {
 	return len(name) <= 51 && len(validation.IsDNS1123Label(name)) == 0
@@ -85,8 +88,9 @@ func (a LegacyAuth) Objects() ([]unstructured.Unstructured, error) {
 	}
 	grants := slices.Clone(a.Grants)
 	if len(a.ActivationTenants) != 0 {
-		for _, rule := range activation {
-			grants = append(grants, AuthGrant{Method: rule.method, Path: rule.path, Tenants: a.ActivationTenants})
+		grants = append(grants, AuthGrant{Method: "GET", Path: "/api/verify", Tenants: a.ActivationTenants})
+		for _, rule := range rules.TenantAuth("") {
+			grants = append(grants, AuthGrant{Method: rule.Method, Path: rule.Path, Tenants: a.ActivationTenants})
 		}
 		for _, tenant := range a.ActivationTenants {
 			grants = append(grants, AuthGrant{Method: "POST", Path: "/api/reset/" + tenant + "/password", Tenants: []string{tenant}})
@@ -112,18 +116,18 @@ func (a LegacyAuth) Objects() ([]unstructured.Unstructured, error) {
 			if !validTenant(tenant) || i > 0 && tenants[i-1] == tenant {
 				return nil, fmt.Errorf("invalid tenant for Auth grant %q", token)
 			}
-			identities = append(identities, serviceAccount("user-system-"+tenant, "bytetrade-sys-ops"))
+			identities = append(identities, principal("legacy-proxy", tenant))
 		}
 		if grant.Vault {
-			identities = append(identities, serviceAccount(Namespace, "bfl-vault"))
+			identities = append(identities, principal("vault", ""))
 		}
 		objects = append(objects, routeObjects(AuthServer, name, []any{httpMatch(grant.Method, grant.Path, "Exact", "")}, identities)...)
 	}
 	// Publish the deny listener last so a previously unenrolled target cannot
 	// be made strict before its route, identity and authorization objects exist.
-	return append(objects, server(AuthServer, 9091, map[string]any{"app": "authelia-backend"})), nil
+	return append(objects, listener(AuthServer)), nil
 }
 
 func VerificationServer() unstructured.Unstructured {
-	return server(EntryVerify, EntryVerifyPort, map[string]any{"app": "authelia-backend"})
+	return listener(EntryVerify)
 }

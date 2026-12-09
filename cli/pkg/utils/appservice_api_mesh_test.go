@@ -133,14 +133,14 @@ func TestAppServicePolicyPreparationRetriesMissingAuthorization(t *testing.T) {
 	client := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), objects...)
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
 	defer cancel()
-	if err := waitForPreparedAppServiceAPI(ctx, client, tenants); !errors.Is(err, context.DeadlineExceeded) {
+	if err := waitForPreparedAppServiceAPI(ctx, fixtureReview(client), tenants); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("missing tenant authorization did not stop rollout: %v", err)
 	}
 	policy := client.Resource(schema.GroupVersionResource{Group: "policy.linkerd.io", Version: "v1alpha1", Resource: "authorizationpolicies"}).Namespace(ns)
 	if _, err := policy.Create(t.Context(), delayed, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	if err := waitForPreparedAppServiceAPI(t.Context(), client, tenants); err != nil {
+	if err := waitForPreparedAppServiceAPI(t.Context(), fixtureReview(client), tenants); err != nil {
 		t.Fatalf("preparation never recovered after policy appeared: %v", err)
 	}
 }

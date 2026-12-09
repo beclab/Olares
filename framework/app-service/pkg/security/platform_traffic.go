@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	catalog "github.com/beclab/Olares/framework/app-service/networkpolicy"
+	"github.com/beclab/Olares/framework/app-service/networkpolicy/rules"
 	corev1 "k8s.io/api/core/v1"
 	netv1 "k8s.io/api/networking/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -80,34 +81,17 @@ func workload(namespace, key, value string) platformWorkload {
 	return platformWorkload{namespace, map[string]string{key: value}}
 }
 
-// This inventory describes existing platform call sites. It does not infer
-// permissions from an open port or from labels supplied by tenant workloads.
-var platformServiceFlows = append(middlewareClientFlows(), []platformServiceFlow{
-	{filesFSNotifyFlowName, platformFiles,
-		types.NamespacedName{Namespace: "os-platform", Name: "fsnotify-svc"}, map[string]string{"app": "jfsnotify-proxy"}, 5079, 5079, ""},
-	{filesIntegrationFlowName, platformFiles, types.NamespacedName{Namespace: "os-protected", Name: "integration-provider-svc"}, map[string]string{"app": "integration"}, 28080, 28080, ""},
-	{integrationInfisicalFlowName, platformIntegration, types.NamespacedName{Namespace: "os-protected", Name: "infisical-integration-reader"}, map[string]string{"app": "infisical"}, 8080, 8080, ""},
-	// Notifications reads the platform user directory during module initialization.
-	{"notifications-directory", workload("os-framework", "app", "notifications-server"), types.NamespacedName{Namespace: "kubesphere-system", Name: "ks-apiserver"}, map[string]string{"app": "ks-apiserver", "tier": "backend"}, 80, 9090, ""},
-	// KubeSphere and Prometheus start before Linkerd. Preserve their internal
-	// monitoring transport separately from the tenant-facing mesh route.
-	{monitoringKubeSphereFlowName, platformMonitoring, kubeSphereAPI, kubeSphereAPIPods, 80, 9090, ""},
-	{appServiceKubeSphereFlowName, entryProbeCaller, kubeSphereAPI, kubeSphereAPIPods, 80, 9090, ""},
-	{kubeSpherePrometheusFlowName, platformWorkload{kubeSphereAPI.Namespace, kubeSphereAPIPods}, prometheusService, prometheusPods, 9090, 9090, "web"},
-	{appServicePrometheusFlowName, entryProbeCaller, prometheusService, prometheusPods, 9090, 9090, "web"},
-	{prometheusKubeStateMainFlowName, platformWorkload{prometheusService.Namespace, prometheusPods}, kubeStateMetricsService, kubeStateMetricsPods, 8443, 8443, "https-main"},
-	{prometheusKubeStateSelfFlowName, platformWorkload{prometheusService.Namespace, prometheusPods}, kubeStateMetricsService, kubeStateMetricsPods, 9443, 9443, "https-self"},
-	{"vault-authelia", platformVault, types.NamespacedName{Namespace: "os-framework", Name: "authelia-backend"}, map[string]string{"app": "authelia-backend"}, 9091, 9091, ""},
-	{"authelia-ldap", workload("os-framework", "app", "authelia-backend"), types.NamespacedName{Namespace: "os-platform", Name: "lldap-service"}, map[string]string{"app": "lldap"}, 3890, 3890, ""},
-	// Token cache initialization still uses the LLDAP HTTP API during mesh migration.
-	{"authelia-lldap-token", platformAuthelia, types.NamespacedName{Namespace: "os-platform", Name: "lldap-service"}, map[string]string{"app": "lldap"}, 17170, 17170, ""},
-	{"entry-gateway-xds", platformWorkload{"os-gateway", gatewayDataPlanePods("app-gateway")}, types.NamespacedName{Namespace: "os-gateway", Name: "envoy-gateway"}, envoyControllerPods, 18000, 18000, ""},
-	{"internal-gateway-xds", platformWorkload{"os-gateway", gatewayDataPlanePods("app-access-internal")}, types.NamespacedName{Namespace: "os-gateway", Name: "envoy-gateway"}, envoyControllerPods, 18000, 18000, ""},
-	{"app-service-entry-readiness", entryProbeCaller, types.NamespacedName{Namespace: "os-gateway", Name: "app-gateway-l4-mtls"}, gatewayDataPlanePods("app-gateway"), 8443, 8443, ""},
-	{"app-service-authz-readiness", entryProbeCaller, types.NamespacedName{Namespace: "os-gateway", Name: "app-gateway-l4-mtls"}, gatewayDataPlanePods("app-gateway"), 9444, 9444, ""},
-	{"l4-entry", platformWorkload{"os-network", map[string]string{"app": "l4-bfl-proxy", "tier": "bfl"}}, types.NamespacedName{Namespace: "os-gateway", Name: "app-gateway-l4-mtls"}, gatewayDataPlanePods("app-gateway"), 8443, 8443, ""},
-	{"l4-authz", platformWorkload{"os-network", map[string]string{"app": "l4-bfl-proxy", "tier": "bfl"}}, types.NamespacedName{Namespace: "os-gateway", Name: "app-gateway-l4-mtls"}, gatewayDataPlanePods("app-gateway"), 9444, 9444, ""},
-}...)
+func transportFlows(group string, direct bool) []platformServiceFlow {
+	rows := rules.TransportFlows(group, direct)
+	result := make([]platformServiceFlow, 0, len(rows))
+	for _, f := range rows {
+		target := types.NamespacedName{Namespace: f.Target.Namespace, Name: f.Target.Service}
+		result = append(result, platformServiceFlow{f.Name, platformWorkload{f.Caller.Namespace, f.Caller.Selector}, target, f.Target.Selector, f.Target.Port, f.Target.TargetPort, f.Target.PortName})
+	}
+	return result
+}
+
+var platformServiceFlows = append(middlewareClientFlows(), transportFlows("platform", false)...)
 
 func middlewareClientFlows() []platformServiceFlow {
 	selectors := map[string]map[string]string{"nats": natsPods, "citus-headless": citusPods, "redis-cluster-proxy": kvrocksPods}
@@ -121,49 +105,23 @@ func middlewareClientFlows() []platformServiceFlow {
 	return flows
 }
 
-// These system-server dependencies still use native transport.
-var systemServerNativeFlows = []platformServiceFlow{
-	{service: types.NamespacedName{Namespace: "os-platform", Name: "nats"}, to: natsPods, servicePort: 4222, targetPort: 4222, targetName: "nats"},
-	{service: types.NamespacedName{Namespace: "os-platform", Name: "redis-cluster-proxy"}, to: kvrocksPods, servicePort: 6379, targetPort: 6666},
-	// The current LLDAP workload is not meshed. Limit token verification to its HTTP API port.
-	{service: types.NamespacedName{Namespace: "os-platform", Name: "lldap-service"}, to: map[string]string{"app": "lldap"}, servicePort: 17170, targetPort: 17170},
+// Legacy proxy services are limited to the original release enrollment.
+func legacyProxyFlows(group string) []platformServiceFlow {
+	var flows []platformServiceFlow
+	for _, s := range rules.LegacyProxyServices(group) {
+		flows = append(flows, platformServiceFlow{service: types.NamespacedName{Namespace: s.Namespace, Name: s.Service}, to: s.Selector, servicePort: s.Port, targetPort: s.TargetPort, targetName: s.PortName})
+	}
+	return flows
 }
 
-// Vault is already Linkerd-injected and does not use traffic-group enrollment.
-var systemServerVaultFlow = platformServiceFlow{
-	service:     types.NamespacedName{Namespace: "os-framework", Name: "vault-server"},
-	to:          map[string]string{"app": "vault-server"},
-	servicePort: 3000,
-	targetPort:  3000,
-}
-
-var systemServerAutheliaFlow = platformServiceFlow{
-	service:     types.NamespacedName{Namespace: "os-framework", Name: "authelia-backend"},
-	to:          map[string]string{"app": "authelia-backend"},
-	servicePort: 9091,
-	targetPort:  9091,
-}
-
-var systemServerFilesFlow = platformServiceFlow{
-	service:     types.NamespacedName{Namespace: "os-framework", Name: "files-service"},
-	to:          map[string]string{"app": "files"},
-	servicePort: 80,
-	targetPort:  80,
-}
-
-var systemServerMarketFlow = platformServiceFlow{
-	service:     types.NamespacedName{Namespace: "os-framework", Name: "appstore-svc"},
-	to:          map[string]string{"app": "appstore"},
-	servicePort: 81,
-	targetPort:  8080,
-}
-
-var systemServerMonitoringFlow = platformServiceFlow{
-	service:     types.NamespacedName{Namespace: "os-framework", Name: "monitoring-server"},
-	to:          map[string]string{"app": "monitoring-server"},
-	servicePort: 80,
-	targetPort:  8000,
-}
+var (
+	systemServerNativeFlows    = legacyProxyFlows("native")
+	systemServerVaultFlow      = legacyProxyFlows("vault")[0]
+	systemServerAutheliaFlow   = legacyProxyFlows("auth")[0]
+	systemServerFilesFlow      = legacyProxyFlows("files")[0]
+	systemServerMarketFlow     = legacyProxyFlows("market")[0]
+	systemServerMonitoringFlow = legacyProxyFlows("monitoring")[0]
+)
 
 var (
 	kubeSphereAPI           = types.NamespacedName{Namespace: "kubesphere-system", Name: "ks-apiserver"}
@@ -183,49 +141,21 @@ const (
 	prometheusKubeStateSelfFlowName = "prometheus-kube-state-self"
 )
 
-var appServiceChartRepository = platformServiceFlow{
-	name: "app-service-chart-repository",
-	from: platformWorkload{"os-framework", map[string]string{
-		"tier": "app-service", "traffic.olares.io/app-service-api-mtls": "required",
-		platformMeshControlPlaneLabel: "os-mesh",
-	}},
-	service:     types.NamespacedName{Namespace: "os-framework", Name: "appstore-service"},
-	to:          map[string]string{"app": "appstore"},
-	servicePort: 82,
-	targetPort:  82,
-}
+var specialFlows = transportFlows("special", false)
+var appServiceChartRepository = requireTransportFlow(specialFlows, "app-service-chart-repository")
+var taprHTTP = requireTransportFlow(specialFlows, "tapr-http")
+var infisicalVault = requireTransportFlow(specialFlows, "infisical-user-events")
 
-var taprHTTP = platformServiceFlow{
-	name:        "tapr-http",
-	from:        entryProbeCaller,
-	service:     types.NamespacedName{Namespace: "os-platform", Name: "middleware-service"},
-	to:          map[string]string{"app": "tapr-middleware", "traffic.olares.io/tapr-http-mesh": "required"},
-	servicePort: 80,
-	targetPort:  9080,
+func requireTransportFlow(flows []platformServiceFlow, name string) platformServiceFlow {
+	for _, f := range flows {
+		if f.name == name {
+			return f
+		}
+	}
+	panic("missing built-in transport flow: " + name)
 }
 
 const systemServerBFLFlowName = "systemserver-bfl-apps"
-
-var infisicalVault = platformServiceFlow{
-	name:        "infisical-user-events",
-	from:        platformWorkload{"os-framework", map[string]string{"app": "tapr-sysevent", platformMeshControlPlaneLabel: "os-mesh"}},
-	service:     types.NamespacedName{Namespace: "os-protected", Name: "infisical-service"},
-	to:          map[string]string{"app": "infisical"},
-	servicePort: 8080,
-	targetPort:  8080,
-	targetName:  "sidecar",
-}
-
-func systemServerBFL(tenant string) platformServiceFlow {
-	return platformServiceFlow{
-		name:        systemServerBFLFlowName,
-		from:        platformWorkload{"user-system-" + tenant, map[string]string{"app": "systemserver", platformMeshControlPlaneLabel: "os-mesh"}},
-		service:     types.NamespacedName{Namespace: "user-space-" + tenant, Name: "bfl"},
-		to:          bflPods,
-		servicePort: 80,
-		targetPort:  8080,
-	}
-}
 
 const (
 	platformMeshControlPlaneLabel     = "linkerd.io/control-plane-ns"
@@ -246,78 +176,61 @@ func IsTenantFSNotifyService(key types.NamespacedName) bool {
 	return IsUserSystemNamespaces(key.Namespace) && key.Name == "fsnotify-svc"
 }
 
-func tenantFSNotifyKvrocksFlow(namespace string) platformServiceFlow {
-	return platformServiceFlow{"tenant-fsnotify-kvrocks", workload(namespace, "app", "jfsnotify-proxy"), KvrocksBackendService, kvrocksPods, 6379, 6666, ""}
-}
+// Reconcile only substitutes namespace names in these immutable contracts.
+var tenantFlows = transportFlows("tenant", false)
+var directTenantFlows = transportFlows("tenant", true)
 
-func autheliaBFLFlow(space string) platformServiceFlow {
-	return platformServiceFlow{autheliaBFLFlowName, platformAuthelia, types.NamespacedName{Namespace: space, Name: "bfl"}, bflPods, 80, 8080, ""}
-}
-
-func autheliaBFLMeshFlow(space string) platformServiceFlow {
-	flow := autheliaBFLFlow(space)
-	flow.name += "-mesh"
-	flow.from.selector = maps.Clone(flow.from.selector)
-	flow.from.selector[platformMeshControlPlaneLabel] = "os-mesh"
+func (flow platformServiceFlow) bindTenant(tenant string) platformServiceFlow {
+	resolve := func(scope string) string {
+		switch scope {
+		case "tenant-space", "tenant-system":
+			if tenant == "" {
+				return ""
+			}
+			return "user-" + strings.TrimPrefix(scope, "tenant-") + "-" + tenant
+		}
+		return scope
+	}
+	flow.from.namespace = resolve(flow.from.namespace)
+	flow.service.Namespace = resolve(flow.service.Namespace)
 	return flow
 }
 
-func vaultBFLFlow(space string) platformServiceFlow {
-	return platformServiceFlow{"vault-bfl", platformVault, types.NamespacedName{Namespace: space, Name: "bfl"}, bflPods, 80, 8080, ""}
+func tenantFSNotifyKvrocksFlow(namespace string) platformServiceFlow {
+	return requireTransportFlow(tenantFlows, "tenant-fsnotify-kvrocks").bindTenant(strings.TrimPrefix(namespace, "user-system-"))
+}
+
+func autheliaBFLFlow(space string) platformServiceFlow {
+	return tenantBFLFlow(space, autheliaBFLFlowName)
+}
+func autheliaBFLMeshFlow(space string) platformServiceFlow {
+	return tenantBFLFlow(space, autheliaBFLFlowName+"-mesh")
+}
+func vaultBFLFlow(space string) platformServiceFlow { return tenantBFLFlow(space, "vault-bfl") }
+
+func tenantBFLFlow(space, name string) platformServiceFlow {
+	return requireTransportFlow(tenantFlows, name).bindTenant(strings.TrimPrefix(space, "user-space-"))
 }
 
 func platformTrafficFlows(namespace string) []platformServiceFlow {
-	var tenant string
+	return flowsForNamespace(namespace, false)
+}
+
+func flowsForNamespace(namespace string, direct bool) []platformServiceFlow {
 	for _, prefix := range []string{"user-space-", "user-system-"} {
-		if suffix, ok := strings.CutPrefix(namespace, prefix); ok && suffix != "" {
-			tenant = suffix
-			break
+		if tenant, ok := strings.CutPrefix(namespace, prefix); ok && tenant != "" {
+			templates := tenantFlows
+			if direct && prefix == "user-space-" {
+				templates = directTenantFlows
+			}
+			out := slices.Clone(templates)
+			for i := range out {
+				out[i] = out[i].bindTenant(tenant)
+			}
+			return out
 		}
 	}
-	if tenant == "" {
-		return platformServiceFlows
-	}
-	space, system := "user-space-"+tenant, "user-system-"+tenant
-	frontend := func(app string) platformWorkload {
-		return platformWorkload{space, map[string]string{"app": app, platformMeshControlPlaneLabel: "os-mesh"}}
-	}
-	auth := types.NamespacedName{Namespace: system, Name: "authelia-backend"}
-	bfl := types.NamespacedName{Namespace: space, Name: "bfl"}
-	systemProxy := map[string]string{"app": "systemserver"}
-	bflCaller := platformWorkload{space, map[string]string{"tier": "bfl", platformMeshControlPlaneLabel: "os-mesh"}}
-	return []platformServiceFlow{
-		{"authelia-frontend-auth", frontend("authelia"), auth, systemProxy, 9091, 9091, "auth-proxy"},
-		{"desktop-auth", frontend("olares-app"), auth, systemProxy, 9091, 9091, "auth-proxy"},
-		{"wizard-auth", frontend("wizard"), auth, systemProxy, 9091, 9091, "auth-proxy"},
-		{"wizard-vault", frontend("wizard"), types.NamespacedName{Namespace: system, Name: "vault-server"}, systemProxy, 3000, 3000, ""},
-		{"desktop-vault", frontend("olares-app"), types.NamespacedName{Namespace: system, Name: "vault-server"}, systemProxy, 3000, 3000, ""},
-		{"desktop-logout", frontend("olares-app"), types.NamespacedName{Namespace: space, Name: "authelia-svc"}, map[string]string{"app": "authelia"}, 80, 80, ""},
-		{"login-bfl", frontend("authelia"), bfl, bflPods, 80, 8080, ""},
-		{"desktop-bfl", frontend("olares-app"), bfl, bflPods, 80, 8080, ""},
-		{"wizard-bfl", frontend("wizard"), bfl, bflPods, 80, 8080, ""},
-		systemServerBFL(tenant),
-		{"tapr-images-bfl", platformWorkload{system, map[string]string{
-			"app": "tapr-images", platformMeshControlPlaneLabel: "os-mesh",
-		}}, bfl, bflPods, 80, 8080, ""},
-		// Password reset must remain reachable independently of the app-service proxy Service.
-		{"bfl-auth-reset", bflCaller, types.NamespacedName{Namespace: system, Name: "authelia-backend-provider"}, systemProxy, 28080, 28080, ""},
-		{"bfl-app-service", bflCaller, types.NamespacedName{Namespace: system, Name: "app-service"}, systemProxy, 28080, 28080, ""},
-		{"bfl-backup-mesh", platformWorkload{space, map[string]string{
-			"tier": "bfl", platformMeshControlPlaneLabel: "os-mesh",
-		}}, BackupBackendService, map[string]string{"tier": "backup"}, 8082, 8082, ""},
-		{"desktop-app-service", frontend("olares-app"), types.NamespacedName{Namespace: system, Name: "app-service"}, systemProxy, 28080, 28080, ""},
-		{"desktop-secrets", frontend("olares-app"), types.NamespacedName{Namespace: system, Name: "secret"}, systemProxy, 28080, 28080, ""},
-		{"desktop-citus", frontend("olares-app"), CitusBackendService, citusPods, 5432, 5432, ""},
-		{"desktop-nats", frontend("olares-app"), NATSBackendService, natsPods, 4222, 4222, "nats"},
-		{"desktop-redis", frontend("olares-app"), KvrocksBackendService, kvrocksPods, 6379, 6666, ""},
-		tenantFSNotifyKvrocksFlow(system),
-		{"bfl-cert-refresh", platformWorkload{space, map[string]string{
-			"app.kubernetes.io/name": "bfl-cert-refresh", platformMeshControlPlaneLabel: "os-mesh",
-		}}, bfl, bflPods, 80, 8080, ""},
-		autheliaBFLFlow(space),
-		autheliaBFLMeshFlow(space),
-		vaultBFLFlow(space),
-	}
+	return platformServiceFlows
 }
 
 // DirectTenantAuthService is the tenant login alias installed with the native receiver.
@@ -330,75 +243,28 @@ func UsesDirectTenantAuth(svc *corev1.Service) bool {
 }
 
 func directPlatformFlows(namespace string) []platformServiceFlow {
-	flows := platformTrafficFlows(namespace)
-	if !IsUserSpaceNamespaces(namespace) {
-		return flows
-	}
-	result := make([]platformServiceFlow, 0, len(flows))
-	for _, f := range flows {
-		switch f.name {
-		case "authelia-frontend-auth", "desktop-auth", "wizard-auth", "bfl-auth-reset":
-			f.service = types.NamespacedName{Namespace: "os-framework", Name: "authelia-backend"}
-			f.to = map[string]string{"app": "authelia-backend"}
-			f.servicePort, f.targetPort, f.targetName = 9091, 9091, "authelia"
-		case "wizard-vault", "desktop-vault":
-			f.service = types.NamespacedName{Namespace: "os-framework", Name: "vault-server"}
-			f.to = map[string]string{"app": "vault-server"}
-			f.servicePort, f.targetPort, f.targetName = 3000, 3000, "server"
-		case "bfl-app-service", "desktop-app-service":
-			f.service = types.NamespacedName{Namespace: "os-framework", Name: "app-service"}
-			f.to = map[string]string{"tier": "app-service"}
-			f.servicePort, f.targetPort, f.targetName = 6755, 6755, "api"
-		case "desktop-secrets":
-			continue // No receiver-side grant for the legacy secret proxy.
-		default:
-			result = append(result, f)
-			continue
-		}
-		f.name = "direct-" + f.name
-		result = append(result, f)
-	}
-	return result
+	return flowsForNamespace(namespace, true)
 }
 
 func (flow platformServiceFlow) destination() (map[string]string, []netv1.NetworkPolicyPort) {
+	rule := rules.FlowForwarding(flow.name)
 	ports := []netv1.NetworkPolicyPort{tcpPort(flow.targetPort)}
-	if flow.name == "desktop-citus" {
-		return citusCoordinatorPods(), ports
-	}
-	if flow.name == "desktop-nats" || flow.name == "desktop-redis" {
-		return flow.to, ports
-	}
-	if flow.from.selector[platformMeshControlPlaneLabel] == "" || flow.name == filesFSNotifyFlowName ||
-		flow.name == monitoringKubeSphereFlowName || flow.name == appServiceKubeSphereFlowName || flow.name == appServicePrometheusFlowName {
-		return flow.to, ports
-	}
 	selector := maps.Clone(flow.to)
-	selector[platformMeshControlPlaneLabel] = flow.from.selector[platformMeshControlPlaneLabel]
-	if strings.HasPrefix(flow.name, "direct-") {
-		return selector, []netv1.NetworkPolicyPort{tcpPort(4143)}
+	maps.Copy(selector, rule.TargetLabels)
+	if rule.Forwarding == "proxy" || rule.Forwarding == "native-and-proxy" {
+		selector[platformMeshControlPlaneLabel] = MeshControlPlaneNamespace
+		proxyPort := tcpPort(rules.ProxyPort())
+		if rule.Forwarding == "proxy" {
+			return selector, []netv1.NetworkPolicyPort{proxyPort}
+		}
+		ports = append(ports, proxyPort)
 	}
-	switch flow.name {
-	case systemServerBFLFlowName:
-		selector["traffic.olares.io/bfl-api-mtls"] = "required"
-		return selector, []netv1.NetworkPolicyPort{tcpPort(4143)}
-	case filesIntegrationFlowName, integrationInfisicalFlowName:
-		selector["traffic.olares.io/platform-mesh"] = "true"
-		return selector, []netv1.NetworkPolicyPort{tcpPort(4143)}
-	case taprHTTP.name, infisicalVault.name:
-		return selector, []netv1.NetworkPolicyPort{tcpPort(4143)}
-	}
-	return selector, append(ports, tcpPort(4143))
+	return selector, ports
 }
 
 func (flow platformServiceFlow) destinationSelector(labels map[string]string) metav1.LabelSelector {
 	selector := metav1.LabelSelector{MatchLabels: labels}
-	switch flow.name {
-	case filesFSNotifyFlowName:
-		// The optional JuiceFS multicast proxy uses framed TCP on its native listener.
-		selector.MatchExpressions = []metav1.LabelSelectorRequirement{{Key: platformMeshControlPlaneLabel, Operator: metav1.LabelSelectorOpDoesNotExist}}
-	case monitoringKubeSphereFlowName, appServiceKubeSphereFlowName, kubeSpherePrometheusFlowName,
-		appServicePrometheusFlowName, prometheusKubeStateMainFlowName, prometheusKubeStateSelfFlowName:
+	if rules.FlowForwarding(flow.name).Unmeshed {
 		selector.MatchExpressions = []metav1.LabelSelectorRequirement{{Key: platformMeshControlPlaneLabel, Operator: metav1.LabelSelectorOpDoesNotExist}}
 	}
 	return selector
@@ -738,6 +604,7 @@ func (flow platformServiceFlow) egressRules(service *corev1.Service) []netv1.Net
 	if !flow.matchesService(service) {
 		return nil
 	}
+	podOnly := rules.FlowForwarding(flow.name).PodOnly
 	destination, ports := flow.destination()
 	peer := platformPeer(flow.service.Namespace, destination)
 	selector := flow.destinationSelector(destination)
@@ -746,8 +613,7 @@ func (flow platformServiceFlow) egressRules(service *corev1.Service) []netv1.Net
 		To:    []netv1.NetworkPolicyPeer{peer},
 		Ports: ports,
 	}}
-	switch flow.name {
-	case infisicalVault.name, systemServerBFLFlowName, filesFSNotifyFlowName, filesIntegrationFlowName, integrationInfisicalFlowName:
+	if podOnly {
 		return rules
 	}
 	for _, addr := range serviceClusterIPs(service) {
@@ -865,30 +731,7 @@ func hostNetworkIngressPolicy(name, namespace string, selector map[string]string
 // RestrictPlatformHTTPIngress applies to the per-workload transport inventory.
 // DNS and apiserver webhooks use the separate control-plane dependency writer.
 func RestrictPlatformHTTPIngress(policy *netv1.NetworkPolicy) {
-	if len(policy.Spec.Ingress) == 0 {
-		return
-	}
-	// Native protocols and the independent Entry mTLS and xDS channels.
-	switch policy.Name {
-	case "olares-platform-authelia-lldap-token-ingress", "olares-platform-notifications-directory-ingress", lldapExistingCallersIngress, HeadscaleHostIngressName:
-		// These existing direct paths remain independent of mesh enrollment.
-		return
-	case "olares-platform-" + monitoringKubeSphereFlowName + "-ingress", "olares-platform-" + appServiceKubeSphereFlowName + "-ingress",
-		"olares-platform-" + kubeSpherePrometheusFlowName + "-ingress", "olares-platform-" + appServicePrometheusFlowName + "-ingress",
-		"olares-platform-" + prometheusKubeStateMainFlowName + "-ingress", "olares-platform-" + prometheusKubeStateSelfFlowName + "-ingress":
-		// These bootstrap-installed monitoring workloads have no mesh listener.
-		return
-	case "olares-platform-app-service-nats-ingress", "olares-platform-backup-nats-ingress",
-		"olares-platform-authelia-nats-ingress", "olares-platform-lldap-nats-ingress", "olares-platform-vault-nats-ingress",
-		"olares-platform-desktop-nats-ingress", "olares-platform-desktop-redis-ingress", "olares-platform-authelia-ldap-ingress",
-		"olares-platform-lldap-citus-ingress", "olares-platform-authelia-citus-ingress", "olares-platform-infisical-citus-ingress", "olares-platform-vault-citus-ingress",
-		"olares-platform-infisical-kvrocks-ingress", "olares-platform-files-kvrocks-ingress",
-		"olares-platform-fsnotify-kvrocks-ingress", "olares-platform-fsnotify-daemon-kvrocks-ingress",
-		"olares-platform-files-fsnotify-ingress",
-		tenantFSNotifyKvrocksIngressName,
-		"olares-platform-entry-gateway-xds-ingress", "olares-platform-internal-gateway-xds-ingress",
-		"olares-platform-l4-entry-ingress", "olares-platform-l4-authz-ingress", l4HostIngressName,
-		"olares-platform-app-service-entry-readiness-ingress", "olares-platform-app-service-authz-readiness-ingress":
+	if len(policy.Spec.Ingress) == 0 || rules.NativeIngressAllowed(policy.Name) {
 		return
 	}
 	var allowed []netv1.NetworkPolicyIngressRule

@@ -10,6 +10,7 @@ import (
 	core "k8s.io/api/core/v1"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	kubefake "k8s.io/client-go/kubernetes/fake"
 	"k8s.io/utils/ptr"
@@ -23,8 +24,14 @@ func TestAuthMigrationResumesOnlyTheVerifiedEnrollment(t *testing.T) {
 	wanted, err := scope.Objects()
 	require.NoError(t, err)
 	kube := kubefake.NewSimpleClientset()
-	dc := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme())
-	if err := handoffAuthPolicies(ctx, kube, dc, scope, wanted); err == nil {
+	kinds := map[schema.GroupVersionResource]string{}
+	for _, o := range wanted {
+		gvr, err := frameworkmesh.Resource(o.GetKind())
+		require.NoError(t, err)
+		kinds[gvr] = o.GetKind() + "List"
+	}
+	dc := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), kinds)
+	if err := handoffAuthPolicies(ctx, kube, fixtureReview(dc), scope, wanted); err == nil {
 		t.Fatal("imported a missing legacy object")
 	}
 	if list, err := kube.CoreV1().ConfigMaps(frameworkRelease).List(ctx, meta.ListOptions{}); err != nil || len(list.Items) != 0 {
@@ -45,10 +52,10 @@ func TestAuthMigrationResumesOnlyTheVerifiedEnrollment(t *testing.T) {
 		}
 	}
 	for range 2 {
-		require.NoError(t, handoffAuthPolicies(ctx, kube, dc, scope, wanted))
+		require.NoError(t, handoffAuthPolicies(ctx, kube, fixtureReview(dc), scope, wanted))
 	}
 	scope.ActivationTenants = []string{"bob"}
-	if err := handoffAuthPolicies(ctx, kube, dc, scope, wanted); err == nil {
+	if err := handoffAuthPolicies(ctx, kube, fixtureReview(dc), scope, wanted); err == nil {
 		t.Fatal("accepted another tenant on retry")
 	}
 }

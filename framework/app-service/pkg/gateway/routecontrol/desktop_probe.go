@@ -22,8 +22,8 @@ import (
 )
 
 func (r *SharedRouteReconciler) servingReadiness(ctx context.Context, srr *srrv1alpha1.SharedRouteRegistry, route string) error {
-	if err := servingReadiness(ctx, r.Client, GatewayRef{}, srr, route); err != nil {
-		return err
+	if route != httpRouteName(srr) || !r.observation(ctx, r.Client, GatewayRef{}, srr).Serving {
+		return fmt.Errorf("waiting for the traffic controller to observe the programmed route and mesh endpoints")
 	}
 	if !isSystemDesktopRoute(srr) {
 		return nil

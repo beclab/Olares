@@ -13,10 +13,10 @@ import (
 	"reflect"
 	"slices"
 	"strings"
-	"time"
 
 	catalog "github.com/beclab/Olares/framework/app-service/networkpolicy"
 	fm "github.com/beclab/Olares/framework/app-service/networkpolicy/frameworkmesh"
+	"github.com/beclab/Olares/framework/app-service/networkpolicy/observation"
 	"helm.sh/helm/v3/pkg/action"
 	"helm.sh/helm/v3/pkg/release"
 	"helm.sh/helm/v3/pkg/storage/driver"
@@ -25,9 +25,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/apimachinery/pkg/util/yaml"
-	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 )
@@ -204,10 +202,7 @@ func PrepareFrameworkController(ctx context.Context, config *rest.Config, cfg *a
 	if err != nil {
 		return err
 	}
-	dc, err := dynamic.NewForConfig(config)
-	if err != nil {
-		return err
-	}
+
 	prev, err := cfg.Releases.Deployed(frameworkRelease)
 	if err != nil && !errors.Is(err, driver.ErrNoDeployedReleases) && !errors.Is(err, driver.ErrReleaseNotFound) {
 		return err
@@ -258,12 +253,11 @@ func PrepareFrameworkController(ctx context.Context, config *rest.Config, cfg *a
 			if e != nil || proxy.DeletionTimestamp != nil || proxy.Spec.Template.Spec.ServiceAccountName != "bytetrade-sys-ops" {
 				continue
 			}
-			gvr, _ := fm.Resource("AuthorizationPolicy")
-			_, e = dc.Resource(gvr).Namespace(frameworkRelease).Get(ctx, "vault-rpc-"+t.Name, meta.GetOptions{})
-			if e != nil && !apierrors.IsNotFound(e) {
+			decision, e := observation.Decide(ctx, kube, observation.Review{Check: "legacy-vault", Name: t.Name})
+			if e != nil {
 				return e
 			}
-			if apierrors.IsNotFound(e) {
+			if decision == "missing" {
 				state.VaultClients = append(state.VaultClients, t.Name)
 			}
 		}
@@ -285,7 +279,7 @@ func PrepareFrameworkController(ctx context.Context, config *rest.Config, cfg *a
 		if err != nil {
 			return err
 		}
-		return waitForReleaseHandoff(ctx, dc, prev, frameworkRelease, fm.FrameworkRecord, objects)
+		return waitForReleaseHandoff(ctx, observation.Reviewer(kube), prev, frameworkRelease, fm.FrameworkRecord, objects)
 	}
 	return nil
 }
@@ -331,7 +325,7 @@ func ensureEnrollmentRole(ctx context.Context, kube kubernetes.Interface, metada
 // the Helm upgrade only on policies removed from the deployed manifest that
 // the controller will continue to enforce. New listeners have a separate
 // readiness gate before their workloads switch to strict mode.
-func waitForReleaseHandoff(ctx context.Context, dc dynamic.Interface, previous *release.Release, ns, record string, desired []unstructured.Unstructured) error {
+func waitForReleaseHandoff(ctx context.Context, review observation.ReviewFunc, previous *release.Release, ns, record string, desired []unstructured.Unstructured) error {
 	if previous == nil {
 		return nil
 	}
@@ -358,48 +352,11 @@ func waitForReleaseHandoff(ctx context.Context, dc dynamic.Interface, previous *
 			tracked = append(tracked, policy)
 		}
 	}
-	return waitControllerObjects(ctx, dc, ns, record, tracked)
-}
-
-func waitControllerObjects(ctx context.Context, dc dynamic.Interface, ns, record string, objects []unstructured.Unstructured) error {
-	byKind := make(map[string][]unstructured.Unstructured)
-	for _, policy := range objects {
-		byKind[policy.GetKind()] = append(byKind[policy.GetKind()], policy)
-	}
-	if len(byKind) == 0 {
+	if len(tracked) == 0 {
 		return nil
 	}
-	pending := ""
-	err := wait.PollUntilContextTimeout(ctx, time.Second, 2*time.Minute, true, func(ctx context.Context) (bool, error) {
-		for kind, policies := range byKind {
-			gvr, _ := fm.Resource(kind)
-			list, err := dc.Resource(gvr).Namespace(ns).List(ctx, meta.ListOptions{})
-			if apierrors.IsNotFound(err) {
-				return false, nil
-			}
-			if err != nil {
-				return false, err
-			}
-			byName := map[string]*unstructured.Unstructured{}
-			for i := range list.Items {
-				o := &list.Items[i]
-				byName[o.GetName()] = o
-			}
-			for _, want := range policies {
-				pending = kind + "/" + want.GetName()
-				live := byName[want.GetName()]
-				if live == nil || live.GetDeletionTimestamp() != nil || live.GetLabels()[catalog.OwnerLabel] != catalog.Owner ||
-					live.GetLabels()[fm.MigratedLabel] != record || live.GetAnnotations()["helm.sh/resource-policy"] != "keep" || !reflect.DeepEqual(live.Object["spec"], want.Object["spec"]) {
-					return false, nil
-				}
-			}
-		}
-		return true, nil
-	})
-	if err != nil {
-		return fmt.Errorf("wait for controller policy %s in %s: %w", pending, ns, err)
-	}
-	return nil
+	_, err := review(ctx, observation.Review{Check: "handoff", Namespace: ns, Record: record, Objects: tracked})
+	return err
 }
 
 func policyManifest(objects []unstructured.Unstructured) (string, error) {

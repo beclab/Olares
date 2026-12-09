@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"time"
 
 	fm "github.com/beclab/Olares/framework/app-service/networkpolicy/frameworkmesh"
+	"github.com/beclab/Olares/framework/app-service/networkpolicy/observation"
 	"helm.sh/helm/v3/pkg/action"
 	"helm.sh/helm/v3/pkg/release"
 	"helm.sh/helm/v3/pkg/storage/driver"
@@ -26,7 +28,13 @@ func refreshFrameworkWorkloads(ctx context.Context, cfg *action.Configuration, c
 	return updatePreparedFramework(ctx, cfg, current, renderer, nil)
 }
 
-func advanceControllerFramework(ctx context.Context, kube kubernetes.Interface, dc dynamic.Interface, expected, next string) (fm.Framework, error) {
+func waitReleaseCheck(ctx context.Context, kube kubernetes.Interface, check, scope string) error {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
+	defer cancel()
+	return observation.Wait(ctx, kube, check, scope)
+}
+
+func advanceControllerFramework(ctx context.Context, kube kubernetes.Interface, expected, next string) (fm.Framework, error) {
 	cm, err := readInventory(ctx, kube, frameworkRelease, fm.FrameworkRecord)
 	if err != nil {
 		return fm.Framework{}, err
@@ -50,11 +58,7 @@ func advanceControllerFramework(ctx context.Context, kube kubernetes.Interface, 
 			return state, err
 		}
 	}
-	objs, err := state.Objects()
-	if err != nil {
-		return state, err
-	}
-	return state, waitControllerObjects(ctx, dc, frameworkRelease, fm.FrameworkRecord, objs)
+	return state, waitReleaseCheck(ctx, kube, "framework-owned", observation.InventoryDigest(state))
 }
 
 func finishControllerAPI(ctx context.Context, config *rest.Config, cfg *action.Configuration, current *release.Release, dc dynamic.Interface) error {
@@ -62,23 +66,12 @@ func finishControllerAPI(ctx context.Context, config *rest.Config, cfg *action.C
 	if err != nil {
 		return err
 	}
-	state, err := advanceControllerFramework(ctx, kube, dc, "", "")
+	state, err := advanceControllerFramework(ctx, kube, "", "")
 	if err != nil {
 		return err
 	}
 	verifyRoutes := func(state fm.Framework) error {
-		objs, err := state.AppObjects()
-		if err != nil {
-			return err
-		}
-		manifest, err := policyManifest(objs)
-		if err != nil {
-			return err
-		}
-		return waitForFrameworkAppServiceRoutes(ctx, dc, manifest)
-	}
-	if err := checkAppServiceAPIServer(ctx, dc); err != nil {
-		return err
+		return waitReleaseCheck(ctx, kube, "framework-api", observation.InventoryDigest(state))
 	}
 	if err := verifyRoutes(state); err != nil {
 		return err
@@ -88,7 +81,7 @@ func finishControllerAPI(ctx context.Context, config *rest.Config, cfg *action.C
 		if state.Phase == fm.LegacyPreparedMarket {
 			next = fm.PreparedMarket
 		}
-		state, err = advanceControllerFramework(ctx, kube, dc, state.Phase, next)
+		state, err = advanceControllerFramework(ctx, kube, state.Phase, next)
 		if err != nil {
 			return err
 		}
@@ -104,7 +97,7 @@ func finishControllerAPI(ctx context.Context, config *rest.Config, cfg *action.C
 	return waitForStrictAppService(ctx, dc)
 }
 
-func finishControllerMarket(ctx context.Context, cfg *action.Configuration, kube kubernetes.Interface, dc dynamic.Interface, checks marketCutoverChecks) error {
+func finishControllerMarket(ctx context.Context, cfg *action.Configuration, kube kubernetes.Interface, checks marketCutoverChecks) error {
 	current, err := cfg.Releases.Last(frameworkRelease)
 	if err != nil {
 		return err
@@ -112,37 +105,20 @@ func finishControllerMarket(ctx context.Context, cfg *action.Configuration, kube
 	if err := checks.appService(); err != nil {
 		return err
 	}
-	state, err := advanceControllerFramework(ctx, kube, dc, fm.StrictAPI, fm.PreparedMarket)
+	state, err := advanceControllerFramework(ctx, kube, fm.StrictAPI, fm.PreparedMarket)
 	if err != nil {
 		return err
 	}
 	if state.Phase != fm.PreparedMarket && state.Phase != fm.StrictMarket {
 		return fmt.Errorf("Market cannot enroll at framework phase %s", state.Phase)
 	}
-	market, err := state.MarketObjects()
-	if err != nil {
-		return err
-	}
-	manifest, err := policyManifest(market)
-	if err != nil {
-		return err
-	}
-	if err := checks.policies(manifest); err != nil {
-		return err
-	}
-	api, err := state.AppObjects()
-	if err != nil {
-		return err
-	}
-	manifest, err = policyManifest(api)
-	if err != nil {
-		return err
-	}
-	if err := checks.appServiceRoutes(manifest); err != nil {
-		return err
+	for _, check := range []string{"market-receiver", "market-api"} {
+		if err := waitReleaseCheck(ctx, kube, check, observation.InventoryDigest(state)); err != nil {
+			return err
+		}
 	}
 	if state.Phase != fm.StrictMarket {
-		if _, err := advanceControllerFramework(ctx, kube, dc, fm.PreparedMarket, fm.StrictMarket); err != nil {
+		if _, err := advanceControllerFramework(ctx, kube, fm.PreparedMarket, fm.StrictMarket); err != nil {
 			return err
 		}
 	}
@@ -154,7 +130,7 @@ func finishControllerMarket(ctx context.Context, cfg *action.Configuration, kube
 	if err := checks.market(); err != nil {
 		return err
 	}
-	return checks.lifecycle()
+	return waitReleaseCheck(ctx, kube, "market-lifecycle", "")
 }
 
 func ControllerPlatformChart(dir string) (bool, error) {
@@ -176,10 +152,7 @@ func PreparePlatformController(ctx context.Context, config *rest.Config, cfg *ac
 	if err != nil {
 		return false, err
 	}
-	dc, err := dynamic.NewForConfig(config)
-	if err != nil {
-		return false, err
-	}
+
 	current, err := cfg.Releases.Deployed(ns)
 	if err != nil && !errors.Is(err, driver.ErrNoDeployedReleases) && !errors.Is(err, driver.ErrReleaseNotFound) {
 		return false, err
@@ -205,9 +178,9 @@ func PreparePlatformController(ctx context.Context, config *rest.Config, cfg *ac
 		return false, err
 	}
 	if !enable {
-		return true, waitForReleaseHandoff(ctx, dc, current, ns, fm.PlatformRecord, objects)
+		return true, waitForReleaseHandoff(ctx, observation.Reviewer(kube), current, ns, fm.PlatformRecord, objects)
 	}
-	if err := waitControllerObjects(ctx, dc, ns, fm.PlatformRecord, objects); err != nil {
+	if err := waitReleaseCheck(ctx, kube, "platform-owned", ""); err != nil {
 		return false, err
 	}
 	if phase != "enabled" {

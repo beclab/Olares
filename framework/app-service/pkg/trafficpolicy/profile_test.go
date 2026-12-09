@@ -1,16 +1,13 @@
 package trafficpolicy
 
 import (
-	"path"
 	"strings"
 	"testing"
+
+	"github.com/beclab/Olares/framework/app-service/networkpolicy/rules"
 )
 
 func TestPolicyInventory(t *testing.T) {
-	files, err := sources.ReadDir("policies")
-	if err != nil {
-		t.Fatal(err)
-	}
 	found := map[string]bool{}
 	for _, profile := range []string{"os-framework", "launcher", "systemserver", "system-apps", "infisical"} {
 		source := "user-space-alice"
@@ -51,9 +48,9 @@ func TestPolicyInventory(t *testing.T) {
 			}
 		}
 	}
-	for _, f := range files {
-		if !found[strings.TrimSuffix(f.Name(), path.Ext(f.Name()))] {
-			t.Fatalf("unreachable profile %s", f.Name())
+	for _, name := range rules.MeshNames() {
+		if !found[name] {
+			t.Fatalf("unreachable profile %s", name)
 		}
 	}
 	if len(Templates("os-framework", "user-space-alice", "os-gateway")) != 0 {

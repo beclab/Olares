@@ -8,6 +8,7 @@ import (
 
 	appv1 "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
 	corev1 "k8s.io/api/core/v1"
+	rbac "k8s.io/api/rbac/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -24,7 +25,10 @@ func TestRegisterAndRevokeReviewedInstance(t *testing.T) {
 	ctx := context.Background()
 	s := runtime.NewScheme()
 	require.NoError(t, corev1.AddToScheme(s))
-	c := fake.NewClientBuilder().WithScheme(s).Build()
+	require.NoError(t, rbac.AddToScheme(s))
+	policyType := &unstructured.Unstructured{}
+	policyType.SetGroupVersionKind(accessGVK("AppAccessPolicy"))
+	c := fake.NewClientBuilder().WithScheme(s).WithStatusSubresource(policyType).Build()
 	appGVK := schema.GroupVersionKind{Group: "app.bytetrade.io", Version: "v1alpha1", Kind: "Application"}
 	digest := "sha256:" + strings.Repeat("a", 64)
 	put := func(gvk schema.GroupVersionKind, ns, name string, spec map[string]any) *unstructured.Unstructured {
@@ -138,7 +142,18 @@ func TestRegisterAndRevokeReviewedInstance(t *testing.T) {
 	if done, err := prepare("2", ""); done || err != nil {
 		t.Fatalf("retry skipped withdrawal after registration was removed: done=%t err=%v", done, err)
 	}
+	require.Error(t, b.confirmWithdrawal(ctx, c, policy))
 	require.NoError(t, c.Delete(ctx, projected))
+	if done, err := prepare("2", ""); done || err != nil {
+		t.Fatalf("installer advanced before the controller acknowledged withdrawal: %v", err)
+	}
+	require.NoError(t, c.List(ctx, &policies))
+	for i := range policies.Items {
+		p := &policies.Items[i]
+		bound, err := readBinding(p)
+		require.NoError(t, err)
+		require.NoError(t, bound.confirmWithdrawal(ctx, c, p))
+	}
 	if done, err := prepare("2", ""); err != nil || !done {
 		t.Fatalf("revocation did not complete: %v", err)
 	}

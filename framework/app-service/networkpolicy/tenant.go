@@ -38,30 +38,16 @@ func systemServerRule(tenant string, ports ...netv1.NetworkPolicyPort) netv1.Net
 	}
 }
 
-func authProxyIngress(namespace, space string) netv1.NetworkPolicy {
-	gateway := namespacedPeer("os-gateway", map[string]string{
-		"gateway.envoyproxy.io/owning-gateway-name":      "app-gateway",
-		"gateway.envoyproxy.io/owning-gateway-namespace": "os-gateway",
-		"app.kubernetes.io/component":                    "proxy", "app.kubernetes.io/managed-by": "envoy-gateway",
-		"linkerd.io/control-plane-ns": "os-mesh",
-	})
-	frontend := namespacedPeer(space, map[string]string{"linkerd.io/control-plane-ns": "os-mesh"})
-	frontend.PodSelector.MatchExpressions = []meta.LabelSelectorRequirement{{
-		Key: "app", Operator: meta.LabelSelectorOpIn, Values: []string{"authelia", "olares-app", "wizard"},
-	}}
-	p := tenantIngress("authelia-app-gateway", namespace, map[string]string{"app": "systemserver"}, netv1.NetworkPolicyIngressRule{
-		From: []netv1.NetworkPolicyPeer{gateway, frontend}, Ports: []netv1.NetworkPolicyPort{TCP(9091)},
-	})
-	p.Labels["app.kubernetes.io/component"] = "linkerd-mesh"
-	return p
-}
-
-func systemServerIngress(namespace, space string) netv1.NetworkPolicy {
-	return tenantIngress("olares-systemserver-bootstrap-mesh-ingress", namespace, meshedApp("systemserver"), netv1.NetworkPolicyIngressRule{
-		From: []netv1.NetworkPolicyPeer{
-			namespacedPeer("os-framework", meshedApp("authelia-backend")),
-			namespacedPeer(space, meshedApp("olares-app")),
-		},
-		Ports: []netv1.NetworkPolicyPort{TCP(4143)},
-	})
+// Bind the reviewed source scope to the namespace of this tenant incarnation.
+func tenantTemplate(key, namespace, space string) netv1.NetworkPolicy {
+	p := template(key)
+	p.Namespace = namespace
+	for _, r := range p.Spec.Ingress {
+		for _, peer := range r.From {
+			if ns := peer.NamespaceSelector; ns != nil && ns.MatchLabels[core.LabelMetadataName] == "tenant-space" {
+				ns.MatchLabels[core.LabelMetadataName] = space
+			}
+		}
+	}
+	return *p
 }

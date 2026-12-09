@@ -8,9 +8,11 @@ import (
 	"fmt"
 	"maps"
 	"reflect"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/beclab/Olares/framework/app-service/networkpolicy/rules"
 	"github.com/beclab/Olares/framework/app-service/pkg/constants"
 	"github.com/beclab/Olares/framework/app-service/pkg/security"
 	core "k8s.io/api/core/v1"
@@ -24,13 +26,14 @@ import (
 const sameTenantDefault = "SameTenantDefault"
 
 func sameTenantRequest(spec map[string]any) bool {
+	rule := rules.AutomaticApproval()
 	owner := value(spec, "requesterUserId")
 	scope := objectMap(spec, "accessScope")
-	if owner == "" || value(scope, "relation") != "SameUser" || value(spec, "requestDigest") == "" || value(spec, "installTransactionId") == "" || !validRelease(objectMap(spec, "sourceRelease")) {
+	if !rule.Enabled || owner == "" || value(scope, "relation") != rule.Relation || value(spec, "requestDigest") == "" || value(spec, "installTransactionId") == "" || !validRelease(objectMap(spec, "sourceRelease")) {
 		return false
 	}
 	for _, side := range []string{"sourceProfile", "targetProfile"} {
-		if value(scope, side, "ownerUserId") != owner || value(scope, side, "ownership") != "User" || value(scope, side, "workloadClass") != "Application" {
+		if value(scope, side, "ownerUserId") != owner || value(scope, side, "ownership") != rule.Ownership || value(scope, side, "workloadClass") != rule.WorkloadClass {
 			return false
 		}
 	}
@@ -135,7 +138,7 @@ func defaultBinding(ctx context.Context, c client.Client, req *unstructured.Unst
 	if err != nil {
 		return nil, err
 	}
-	if value(cap, "approval") == "PlatformReview" {
+	if slices.Contains(rules.AutomaticApproval().RequirePlatformReview, value(cap, "approval")) {
 		return nil, nil
 	}
 	targetApp, err := boundObject(ctx, c, "", installedAppGVK, bindingRef(targetRef, "instanceRef"))

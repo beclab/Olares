@@ -1,4 +1,4 @@
-package userspace
+package activation
 
 import (
 	"context"
@@ -126,9 +126,9 @@ func TestActivationPodReady(t *testing.T) {
 func TestActivationMeshSupportsCompatibilityProfile(t *testing.T) {
 	scheme := runtime.NewScheme()
 	require.NoError(t, corev1.AddToScheme(scheme))
-	creator := NewCreator(fake.NewClientBuilder().WithScheme(scheme).Build(), nil, "alice")
-	require.NoError(t, creator.waitForActivationMesh(context.Background()))
-	require.NoError(t, creator.waitForAppServiceAppList(context.Background()))
+	reader := fake.NewClientBuilder().WithScheme(scheme).Build()
+	require.NoError(t, TenantReadiness(context.Background(), reader, "tenant-workloads", "user-space-alice"))
+	require.NoError(t, TenantReadiness(context.Background(), reader, "app-list", "user-space-alice"))
 }
 
 func TestWaitForAppServiceAppList(t *testing.T) {
@@ -211,7 +211,7 @@ func TestWaitForAppServiceAppList(t *testing.T) {
 			reader := fake.NewClientBuilder().WithScheme(scheme).WithObjects(objects...).Build()
 			ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
 			defer cancel()
-			err := NewCreator(reader, nil, tenant).waitForAppServiceAppList(ctx)
+			err := TenantReadiness(ctx, reader, "app-list", "user-space-"+tenant)
 			if tc.pending == "" {
 				if err != nil {
 					t.Fatalf("verified tenant transport did not release provisioning: %v", err)
@@ -296,7 +296,7 @@ func TestActivationMeshWaitsForAllTenantWorkloads(t *testing.T) {
 	withoutWizard := fake.NewClientBuilder().WithScheme(scheme).WithObjects(objects...).Build()
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
-	if err := NewCreator(withoutWizard, nil, "alice").waitForActivationMesh(ctx); !errors.Is(err, ErrTenantActivationPending) ||
+	if err := TenantReadiness(ctx, withoutWizard, "tenant-workloads", space); !errors.Is(err, ErrTenantActivationPending) ||
 		!strings.Contains(err.Error(), space+"/wizard") {
 		t.Fatalf("another tenant's wizard must not release activation: %v", err)
 	}
@@ -305,14 +305,14 @@ func TestActivationMeshWaitsForAllTenantWorkloads(t *testing.T) {
 	withWizard := fake.NewClientBuilder().WithScheme(scheme).WithObjects(objects...).Build()
 	ctx, cancelReady := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancelReady()
-	if err := NewCreator(withWizard, nil, "alice").waitForActivationMesh(ctx); err != nil {
+	if err := TenantReadiness(ctx, withWizard, "tenant-workloads", space); err != nil {
 		t.Fatalf("completed mesh rollout did not release activation: %v", err)
 	}
 	preflight := activationObject(policy+"/v1alpha1", "AuthorizationPolicy", "os-framework", "vault-preflight-alice")
 	require.NoError(t, withWizard.Delete(ctx, preflight))
 	pending, cancelPending := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancelPending()
-	if err := NewCreator(withWizard, nil, "alice").waitForActivationMesh(pending); !errors.Is(err, ErrTenantActivationPending) ||
+	if err := TenantReadiness(pending, withWizard, "tenant-workloads", space); !errors.Is(err, ErrTenantActivationPending) ||
 		!strings.Contains(err.Error(), "os-framework/vault-public-rpc-preflight") {
 		t.Fatalf("Wizard without a Vault preflight grant passed readiness: %v", err)
 	}

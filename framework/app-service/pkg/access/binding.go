@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/beclab/Olares/framework/app-service/networkpolicy/rules"
 	"github.com/beclab/Olares/framework/app-service/pkg/constants"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -214,7 +215,7 @@ func (b *boundPolicy) resolveEndpoints(ctx context.Context, c client.Client, req
 	if err != nil {
 		return err
 	}
-	if _, automatic := b.binding["defaultApprovalDigest"]; automatic && value(capability, "approval") == "PlatformReview" {
+	if _, automatic := b.binding["defaultApprovalDigest"]; automatic && slices.Contains(rules.AutomaticApproval().RequirePlatformReview, value(capability, "approval")) {
 		return fmt.Errorf("capability requires platform review")
 	}
 	if value(capability, "serviceKey") != ref.Name {

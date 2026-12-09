@@ -160,9 +160,12 @@ func admissionGuardFixture(t *testing.T) client.Client {
 	manifest, err := os.Open("../../../app-gateway/.olares/config/cluster/deploy/access-admission-policies.yaml")
 	require.NoError(t, err)
 	defer manifest.Close()
+	bootstrap, err := os.Open("../../../../cli/pkg/bootstrap/trafficpolicy/olares-traffic-policy-controller.yaml")
+	require.NoError(t, err)
+	defer bootstrap.Close()
 	scheme := runtime.NewScheme()
 	require.NoError(t, admissionregv1.AddToScheme(scheme))
-	decoder := yaml.NewYAMLOrJSONDecoder(manifest, 4096)
+	decoder := yaml.NewYAMLOrJSONDecoder(io.MultiReader(manifest, strings.NewReader("\n---\n"), bootstrap), 4096)
 	var objects []client.Object
 	for {
 		var object unstructured.Unstructured

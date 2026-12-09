@@ -80,6 +80,7 @@ func TestNetworkBootstrapAdmissionProtectsInstallerOwnership(t *testing.T) {
 	} {
 		for _, create := range []bool{false, true} {
 			request := map[string]any{
+				"resource": map[string]any{"group": "networking.k8s.io", "resource": "networkpolicies"},
 				"userInfo": map[string]any{"username": tc.user, "groups": []string{"system:authenticated"}}, "namespace": tc.namespace, "name": tc.name,
 			}
 			var object any

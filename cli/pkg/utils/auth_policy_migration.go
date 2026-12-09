@@ -7,11 +7,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"reflect"
-	"time"
 
 	catalog "github.com/beclab/Olares/framework/app-service/networkpolicy"
 	"github.com/beclab/Olares/framework/app-service/networkpolicy/frameworkmesh"
+	"github.com/beclab/Olares/framework/app-service/networkpolicy/observation"
 	"helm.sh/helm/v3/pkg/action"
 	"helm.sh/helm/v3/pkg/storage/driver"
 	core "k8s.io/api/core/v1"
@@ -19,8 +18,6 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/util/wait"
-	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	"k8s.io/utils/ptr"
@@ -85,14 +82,10 @@ func MigrateAuthBackend(ctx context.Context, config *rest.Config, cfg *action.Co
 	if err != nil || deployment.Spec.Template.Labels["traffic.olares.io/auth-backend-http"] != "strict" || deployment.Spec.Template.Annotations["config.linkerd.io/default-inbound-policy"] != "deny" {
 		return fmt.Errorf("cannot confirm the deployed strict Auth listener")
 	}
-	dc, err := dynamic.NewForConfig(config)
-	if err != nil {
-		return err
-	}
-	return handoffAuthPolicies(ctx, kube, dc, stored, desired)
+	return handoffAuthPolicies(ctx, kube, observation.Reviewer(kube), stored, desired)
 }
 
-func handoffAuthPolicies(ctx context.Context, kube kubernetes.Interface, dc dynamic.Interface, stored frameworkmesh.LegacyAuth, desired []unstructured.Unstructured) error {
+func handoffAuthPolicies(ctx context.Context, kube kubernetes.Interface, review observation.ReviewFunc, stored frameworkmesh.LegacyAuth, desired []unstructured.Unstructured) error {
 	labels := map[string]string{catalog.OwnerLabel: catalog.Owner}
 	cms := kube.CoreV1().ConfigMaps(frameworkRelease)
 	encoded, err := json.Marshal(stored)
@@ -109,21 +102,8 @@ func handoffAuthPolicies(ctx context.Context, kube kubernetes.Interface, dc dyna
 		}
 	} else {
 		// A stale or locally narrowed live grant must never be broadened by the import.
-		for i := range desired {
-			obj := &desired[i]
-			gvr, err := frameworkmesh.Resource(obj.GetKind())
-			if err != nil {
-				return err
-			}
-			live, err := dc.Resource(gvr).Namespace(frameworkRelease).Get(ctx, obj.GetName(), meta.GetOptions{})
-			if err != nil {
-				return err
-			}
-			if live.GetDeletionTimestamp() != nil || len(live.GetOwnerReferences()) != 0 || live.GetLabels()[catalog.OwnerLabel] != "Helm" ||
-				live.GetAnnotations()["meta.helm.sh/release-name"] != frameworkRelease || live.GetAnnotations()["meta.helm.sh/release-namespace"] != frameworkRelease ||
-				!reflect.DeepEqual(live.Object["spec"], obj.Object["spec"]) {
-				return fmt.Errorf("unexpected Auth policy owner or spec for %s %s", obj.GetKind(), obj.GetName())
-			}
+		if _, err := review(ctx, observation.Review{Check: "auth-before-handoff", Objects: desired}); err != nil {
+			return err
 		}
 	}
 	if err := ensureAuthPolicyRBAC(ctx, kube, desired); err != nil {
@@ -135,27 +115,8 @@ func handoffAuthPolicies(ctx context.Context, kube kubernetes.Interface, dc dyna
 			return err
 		}
 	}
-	return wait.PollUntilContextTimeout(ctx, time.Second, 2*time.Minute, true, func(ctx context.Context) (bool, error) {
-		for i := range desired {
-			obj := &desired[i]
-			gvr, err := frameworkmesh.Resource(obj.GetKind())
-			if err != nil {
-				return false, err
-			}
-			live, err := dc.Resource(gvr).Namespace(frameworkRelease).Get(ctx, obj.GetName(), meta.GetOptions{})
-			if apierrors.IsNotFound(err) {
-				return false, nil
-			}
-			if err != nil {
-				return false, err
-			}
-			if live.GetDeletionTimestamp() != nil || live.GetLabels()[catalog.OwnerLabel] != catalog.Owner || live.GetLabels()[frameworkmesh.MigratedLabel] != "auth-backend" ||
-				live.GetAnnotations()["helm.sh/resource-policy"] != "keep" || !reflect.DeepEqual(obj.Object["spec"], live.Object["spec"]) {
-				return false, nil
-			}
-		}
-		return true, nil
-	})
+	_, err = review(ctx, observation.Review{Check: "handoff", Namespace: frameworkRelease, Record: "auth-backend", Objects: desired})
+	return err
 }
 
 func ensureAuthPolicyRBAC(ctx context.Context, kube kubernetes.Interface, desired []unstructured.Unstructured) error {

@@ -11,8 +11,7 @@ import (
 	"reflect"
 	"strings"
 
-	catalog "github.com/beclab/Olares/framework/app-service/networkpolicy"
-	fm "github.com/beclab/Olares/framework/app-service/networkpolicy/frameworkmesh"
+	"github.com/beclab/Olares/framework/app-service/networkpolicy/observation"
 	"helm.sh/helm/v3/pkg/action"
 	"helm.sh/helm/v3/pkg/postrender"
 	"helm.sh/helm/v3/pkg/storage/driver"
@@ -23,10 +22,12 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/yaml"
 	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/kubernetes"
 )
 
 type meshResourceKey struct {
 	group, kind, namespace, name string
+	mesh                         bool
 }
 
 type meshOwnershipRenderer struct {
@@ -35,6 +36,7 @@ type meshOwnershipRenderer struct {
 	lookup             func(schema.GroupVersionKind, meshResourceKey) (*unstructured.Unstructured, error)
 	previous           map[meshResourceKey]schema.GroupVersionKind
 	strictAuthPlanned  bool
+	policyReview       func(observation.Review) (string, error)
 }
 
 // The renderer is deliberately scoped to platform and tenant mesh releases.
@@ -58,7 +60,11 @@ func newMeshOwnershipRenderer(ctx context.Context, cfg *action.Configuration, na
 	if err != nil {
 		return nil, err
 	}
-	r := &meshOwnershipRenderer{release: name, namespace: namespace, previous: map[meshResourceKey]schema.GroupVersionKind{}}
+	kube, err := kubernetes.NewForConfig(config)
+	if err != nil {
+		return nil, err
+	}
+	r := &meshOwnershipRenderer{policyReview: func(q observation.Review) (string, error) { return observation.Decide(ctx, kube, q) }, release: name, namespace: namespace, previous: map[meshResourceKey]schema.GroupVersionKind{}}
 	mappings := make(map[schema.GroupVersionKind]*meta.RESTMapping)
 	find := func(gvk schema.GroupVersionKind) (*meta.RESTMapping, error) {
 		if mapping := mappings[gvk]; mapping != nil {
@@ -129,19 +135,25 @@ func (r *meshOwnershipRenderer) checkRemovedOwnership(rendered map[meshResourceK
 		if rendered[key] {
 			continue
 		}
+		if key.mesh {
+			if r.policyReview == nil {
+				return fmt.Errorf("missing traffic policy reviewer")
+			}
+			decision, err := r.policyReview(r.handoff(key))
+			if err != nil {
+				return err
+			}
+			if decision != "handoff" && decision != "missing" {
+				return fmt.Errorf("previous Helm policy %s/%s awaits controller adoption", key.namespace, key.name)
+			}
+			continue
+		}
 		current, err := r.lookup(gvk, key)
 		if apierrors.IsNotFound(err) || meta.IsNoMatchError(err) {
 			continue
 		}
 		if err != nil {
 			return fmt.Errorf("inspect previous mesh resource %s %s/%s: %w", key.kind, key.namespace, key.name, err)
-		}
-		// The installer waits for the replacement's spec and live keep annotation
-		// before submitting a revision that omits controller-owned Linkerd resources.
-		if _, err := fm.Resource(key.kind); err == nil && key.namespace == frameworkRelease && r.release == frameworkRelease &&
-			current.GetLabels()[catalog.OwnerLabel] == catalog.Owner && current.GetLabels()[fm.MigratedLabel] == fm.FrameworkRecord &&
-			current.GetDeletionTimestamp() == nil && len(current.GetOwnerReferences()) == 0 && current.GetAnnotations()["helm.sh/resource-policy"] == "keep" {
-			continue
 		}
 		if !r.owns(current) {
 			return fmt.Errorf("release ownership changed for %s %s/%s", key.kind, key.namespace, key.name)
@@ -170,7 +182,10 @@ func (r *meshOwnershipRenderer) render(in *bytes.Buffer, baseline bool) (*bytes.
 			return nil, fmt.Errorf("decode mesh release resource: %w", err)
 		}
 		gvk := object.GroupVersionKind()
-		key := meshResourceKey{group: gvk.Group, kind: gvk.Kind, namespace: object.GetNamespace(), name: object.GetName()}
+		key := meshResourceKey{group: gvk.Group, kind: gvk.Kind, namespace: object.GetNamespace(), name: object.GetName(), mesh: isMeshPolicy(&object)}
+		if !baseline && ((gvk.Group == "networking.k8s.io" && key.kind == "NetworkPolicy") || key.mesh && !r.managedMeshResource(key)) {
+			return nil, fmt.Errorf("chart declares a traffic policy outside the controller inventory: %s/%s", key.kind, key.name)
+		}
 		preserve := false
 		if r.managedMeshResource(key) {
 			namespaced, err := r.namespaceFor(gvk)
@@ -184,6 +199,9 @@ func (r *meshOwnershipRenderer) render(in *bytes.Buffer, baseline bool) (*bytes.
 					preserve, err = r.preserveExternal(gvk, key, &object)
 					rendered[key] = true
 				}
+			}
+			if err != nil && key.mesh && !baseline {
+				return nil, fmt.Errorf("resolve managed mesh policy %s: %w", key.name, err)
 			}
 			if err != nil && !meta.IsNoMatchError(err) {
 				return nil, fmt.Errorf("check mesh resource %s %s/%s: %w", key.kind, key.namespace, key.name, err)
@@ -204,6 +222,21 @@ func (r *meshOwnershipRenderer) render(in *bytes.Buffer, baseline bool) (*bytes.
 }
 
 func (r *meshOwnershipRenderer) preserveExternal(gvk schema.GroupVersionKind, key meshResourceKey, desired *unstructured.Unstructured) (bool, error) {
+	if key.mesh {
+		if r.policyReview == nil {
+			return false, fmt.Errorf("missing traffic policy reviewer")
+		}
+		q := r.handoff(key)
+		q.Objects = []unstructured.Unstructured{*desired}
+		decision, err := r.policyReview(q)
+		if err != nil {
+			return false, err
+		}
+		if decision != "handoff" {
+			return false, fmt.Errorf("Helm policy %s/%s requires controller enrollment", key.namespace, key.name)
+		}
+		return true, nil
+	}
 	current, err := r.lookup(gvk, key)
 	if apierrors.IsNotFound(err) {
 		return false, nil
@@ -238,6 +271,28 @@ func (r *meshOwnershipRenderer) preserveExternal(gvk schema.GroupVersionKind, ke
 		}
 	}
 	return true, nil
+}
+
+func isMeshPolicy(o *unstructured.Unstructured) bool {
+	gvk := o.GroupVersionKind()
+	if gvk.Group == "policy.linkerd.io" {
+		return true
+	}
+	if gvk.Group != "gateway.networking.k8s.io" {
+		return false
+	}
+	refs, _, _ := unstructured.NestedSlice(o.Object, "spec", "parentRefs")
+	for _, ref := range refs {
+		parent, _ := ref.(map[string]any)
+		if parent["group"] == "policy.linkerd.io" || parent["kind"] == "Service" && (parent["group"] == nil || parent["group"] == "") {
+			return true
+		}
+	}
+	return false
+}
+func (r *meshOwnershipRenderer) handoff(k meshResourceKey) observation.Review {
+	_, tracked := r.previous[k]
+	return observation.Review{Check: "helm-handoff", Kind: k.kind, Name: k.name, Namespace: k.namespace, Release: r.release, ReleaseNamespace: r.namespace, Tracked: tracked}
 }
 
 func (r *meshOwnershipRenderer) owns(current *unstructured.Unstructured) bool {
