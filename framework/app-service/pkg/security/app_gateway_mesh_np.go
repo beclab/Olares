@@ -8,6 +8,11 @@ import (
 )
 
 const (
+	LinkerdIdentityIngressNPName = "olares-platform-linkerd-identity"
+
+	// AppGatewayMeshCallerNPName admits meshed callers to the Envoy data plane.
+	AppGatewayMeshCallerNPName = "olares-platform-gateway-mesh-callers"
+
 	// AppGatewayMeshNPName admits mesh peers to Linkerd CP (os-mesh) and
 	// admits os-mesh into os-gateway. Chart twin:
 	// framework/app-gateway/.olares/config/cluster/deploy/app-gateway-mesh-np-*.yaml
@@ -91,4 +96,20 @@ func appGatewayMeshNPPorts() []netv1.NetworkPolicyPort {
 		out = append(out, netv1.NetworkPolicyPort{Protocol: &tcp, Port: &port})
 	}
 	return out
+}
+
+// LinkerdBootstrapEgressRules permits the identity and discovery endpoints used by proxies.
+func LinkerdBootstrapEgressRules() []netv1.NetworkPolicyEgressRule {
+	rule := func(component string, ports ...netv1.NetworkPolicyPort) netv1.NetworkPolicyEgressRule {
+		return netv1.NetworkPolicyEgressRule{
+			To: []netv1.NetworkPolicyPeer{platformPeer(MeshControlPlaneNamespace, map[string]string{
+				"linkerd.io/control-plane-component": component,
+			})},
+			Ports: ports,
+		}
+	}
+	return []netv1.NetworkPolicyEgressRule{
+		rule("identity", tcpPort(8080)),
+		rule("destination", tcpPort(8086), tcpPort(8090)),
+	}
 }
