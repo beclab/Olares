@@ -4,6 +4,7 @@ import (
 	"slices"
 
 	catalog "github.com/beclab/Olares/framework/app-service/networkpolicy"
+	"github.com/beclab/Olares/framework/app-service/networkpolicy/rules"
 	corev1 "k8s.io/api/core/v1"
 	netv1 "k8s.io/api/networking/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -17,33 +18,13 @@ const (
 	kubernetesAPIEgressName = "olares-traffic-group-kube-api-egress"
 )
 
-var platformAPIClients = []struct {
-	name string
-	pods platformWorkload
-}{
-	{"app-service", workload("os-framework", "tier", "app-service")},
-	{"app-admission", workload("os-framework", "tier", "app-admission")},
-	{"backup", workload("os-framework", "tier", "backup")},
-	{"envoy-controller", platformWorkload{"os-gateway", envoyControllerPods}},
-	{"linkerd-identity", workload("os-mesh", "linkerd.io/control-plane-component", "identity")},
-	{"linkerd-destination", workload("os-mesh", "linkerd.io/control-plane-component", "destination")},
-	{"linkerd-injector", workload("os-mesh", "linkerd.io/control-plane-component", "proxy-injector")},
-	{"linkerd-pki-guardian", workload("os-mesh", "app.kubernetes.io/component", "linkerd-pki-guardian")},
-	{"middleware-operator", workload("os-platform", "app", "tapr-middleware")},
-	{"tapr-sysevent", workload("os-framework", "app", "tapr-sysevent")},
-	{"files", platformFiles},
-	{"infisical", workload("os-protected", "app", "infisical")},
-	{"integration", platformIntegration},
-	{"hami-scheduler", workload("kube-system", "app.kubernetes.io/component", "hami-scheduler")},
-	{"opa", workload("os-platform", "app", "opa")},
-	{"otel", platformWorkload{"os-platform", map[string]string{"app.kubernetes.io/name": "opentelemetry-operator", "app.kubernetes.io/component": "controller-manager"}}},
-}
+var platformAPIClients = rules.APIClients()
 
 func KubernetesAPIPolicyNamespaces() []string {
 	namespaces := []string{metav1.NamespaceSystem, "os-framework"}
 	for _, client := range platformAPIClients {
-		if !slices.Contains(namespaces, client.pods.namespace) {
-			namespaces = append(namespaces, client.pods.namespace)
+		if !slices.Contains(namespaces, client.Namespace) {
+			namespaces = append(namespaces, client.Namespace)
 		}
 	}
 	return namespaces
@@ -77,8 +58,8 @@ func BuildTrafficGroupDependencyPolicies(namespace string, service *corev1.Servi
 		policies = append(policies, apiEgressPolicy(namespace, kubernetesAPIEgressName, selector, rules))
 	}
 	for _, client := range platformAPIClients {
-		if client.pods.namespace == namespace {
-			policies = append(policies, apiEgressPolicy(namespace, kubernetesAPIEgressName+"-"+client.name, client.pods.selector, rules))
+		if client.Namespace == namespace {
+			policies = append(policies, apiEgressPolicy(namespace, kubernetesAPIEgressName+"-"+client.Name, client.Selector, rules))
 		}
 	}
 	if namespace == "os-framework" {
@@ -129,22 +110,7 @@ func apiEgressPolicy(namespace, name string, selector map[string]string, rules [
 	}
 }
 
-var platformWebhooks = []struct {
-	name string
-	pods platformWorkload
-	port int32
-}{
-	{"app-service", workload("os-framework", "tier", "app-service"), 8433}, // legacy upgrades
-	{"app-admission", workload("os-framework", "tier", "app-admission"), 8433},
-	{"search3-validation", workload("os-framework", "app", "search3-validation"), 8443},
-	{"opa", workload("os-platform", "app", "opa"), 8443},
-	{"otel", platformWorkload{"os-platform", map[string]string{"app.kubernetes.io/name": "opentelemetry-operator", "app.kubernetes.io/component": "controller-manager"}}, 9443},
-	{"envoy-topology", platformWorkload{"os-gateway", envoyControllerPods}, 9443},
-	{"hami-scheduler", workload("kube-system", "app.kubernetes.io/component", "hami-scheduler"), 443},
-	{"linkerd-injector", workload("os-mesh", "linkerd.io/control-plane-component", "proxy-injector"), 8443},
-	{"linkerd-sp-validator", workload("os-mesh", "linkerd.io/control-plane-component", "destination"), 8443},
-	{"linkerd-policy-validator", workload("os-mesh", "linkerd.io/control-plane-component", "destination"), 9443},
-}
+var platformWebhooks = rules.Webhooks()
 
 // A ClusterIP is a destination, not an API server source. Only the discovered
 // control-plane endpoints are eligible to call these platform webhook ports.
@@ -166,18 +132,18 @@ func platformWebhookPolicies(namespace string, service *corev1.Service, apiRules
 	}
 	var policies []netv1.NetworkPolicy
 	for _, hook := range platformWebhooks {
-		if hook.pods.namespace != namespace {
+		if hook.Namespace != namespace {
 			continue
 		}
 		policy := netv1.NetworkPolicy{
-			ObjectMeta: npMeta("olares-platform-webhook-"+hook.name, namespace),
+			ObjectMeta: npMeta("olares-platform-webhook-"+hook.Name, namespace),
 			Spec: netv1.NetworkPolicySpec{
-				PodSelector: metav1.LabelSelector{MatchLabels: hook.pods.selector},
+				PodSelector: metav1.LabelSelector{MatchLabels: hook.Selector},
 				PolicyTypes: []netv1.PolicyType{netv1.PolicyTypeIngress},
 			},
 		}
 		if len(peers) > 0 {
-			policy.Spec.Ingress = []netv1.NetworkPolicyIngressRule{{From: peers, Ports: []netv1.NetworkPolicyPort{tcpPort(hook.port)}}}
+			policy.Spec.Ingress = []netv1.NetworkPolicyIngressRule{{From: peers, Ports: []netv1.NetworkPolicyPort{tcpPort(hook.Port)}}}
 		}
 		policies = append(policies, policy)
 	}

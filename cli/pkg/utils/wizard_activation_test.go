@@ -5,6 +5,8 @@ import (
 
 	catalog "github.com/beclab/Olares/framework/app-service/networkpolicy"
 	fm "github.com/beclab/Olares/framework/app-service/networkpolicy/frameworkmesh"
+	"github.com/beclab/Olares/framework/app-service/networkpolicy/observation"
+	"github.com/stretchr/testify/require"
 	core "k8s.io/api/core/v1"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -12,8 +14,6 @@ import (
 	"k8s.io/apimachinery/pkg/util/intstr"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/kubernetes/fake"
-
-	"github.com/stretchr/testify/require"
 )
 
 func TestFirstWizardEnrollmentAndReadiness(t *testing.T) {
@@ -41,7 +41,7 @@ func TestFirstWizardEnrollmentAndReadiness(t *testing.T) {
 	dc := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme())
 	check := func(want bool) {
 		t.Helper()
-		got, err := firstWizardReady(ctx, kube, dc, first.Name)
+		got, err := observation.Wizard(ctx, kube, dc, first.Name)
 		if err != nil || got != want {
 			t.Fatalf("ready %t, want %t: %v", got, want, err)
 		}

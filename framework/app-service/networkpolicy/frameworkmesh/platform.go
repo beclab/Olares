@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"slices"
 
+	"github.com/beclab/Olares/framework/app-service/networkpolicy/rules"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/util/validation"
 )
@@ -31,7 +32,7 @@ type FilesProfile struct {
 var filesPath = regexp.MustCompile("^/[A-Za-z0-9_~-]+(/[A-Za-z0-9_~-]+)*$")
 
 func (f FilesProfile) Objects() ([]unstructured.Unstructured, error) {
-	s := server("files-backend-http", 80, map[string]any{"app": "files"})
+	s := listener("files-backend-http")
 	if !f.Enforce {
 		if len(f.Grants) > 0 {
 			return nil, fmt.Errorf("Files grants require an enrolled listener")
@@ -68,42 +69,61 @@ func (f FilesProfile) Objects() ([]unstructured.Unstructured, error) {
 
 // VaultClients contains only legacy proxies without a launcher-owned grant.
 func VaultObjects(postOnly bool, legacyTenants []string) ([]unstructured.Unstructured, error) {
-	method := ""
-	if postOnly {
-		method = "POST"
+	r := activationVault
+	if !postOnly {
+		r.Methods = []string{""}
 	}
-	const name = "vault-public-rpc"
-	route := routeObjects(name, name, []any{httpMatch(method, "/server", "Exact", ""), httpMatch(method, "/server/", "Exact", "")}, nil)[0]
+	var matches []any
+	for _, p := range r.Paths {
+		for _, m := range r.Methods {
+			matches = append(matches, httpMatch(m, p, "Exact", ""))
+		}
+	}
+	name := r.Parent
+	route := routeObjects(name, r.MeshName, matches, nil)[0]
 	out := []unstructured.Unstructured{route}
 	for _, tenant := range legacyTenants {
 		if !validTenant(tenant) {
 			return nil, fmt.Errorf("invalid Vault tenant %q", tenant)
 		}
 		id := "vault-rpc-existing-" + tenant
-		access := routeObjects(name, id, nil, []any{serviceAccount("user-system-"+tenant, "bytetrade-sys-ops")})
+		access := routeObjects(name, id, nil, []any{principal("legacy-proxy", tenant)})
 		access[2].Object["spec"].(map[string]any)["targetRef"].(map[string]any)["name"] = name
 		out = append(out, access[1:]...)
 	}
-	return append(out, server(name, 3000, map[string]any{"app": "vault-server"})), nil
+	return append(out, listener(name)), nil
 }
 
 func TAPRObjects(retired bool) []unstructured.Unstructured {
-	const listener = "tapr-http"
-	out := routeObjects(listener, "tapr-request-info", []any{httpMatch("POST", "/middleware/v1/request/info", "Exact", "")}, []any{serviceAccount(Namespace, "os-internal")})
+	const parent = "tapr-http"
+	out := protectedCalls(parent)
 	if !retired {
-		matches := []any{httpMatch("GET", "/middleware/v1", "PathPrefix", "")}
-		for _, db := range []string{"postgres", "mongodb", "redis", "zinc", "nats", "minio", "rabbitmq", "elasticsearch", "mariadb", "mysql", "clickhouse"} {
-			for _, op := range []string{"scale", "password"} {
-				matches = append(matches, httpMatch("POST", "/middleware/v1/"+db+"/"+op, "Exact", ""))
+		legacy := rules.LegacyTAPR()
+		matches := []any{httpMatch("GET", legacy.Prefix, "PathPrefix", "")}
+		for _, db := range legacy.Databases {
+			for _, op := range legacy.Operations {
+				matches = append(matches, httpMatch("POST", legacy.Prefix+"/"+db+"/"+op, "Exact", ""))
 			}
 		}
-		control := routeObjects(listener, "tapr-control-hub", matches, nil)
-		control[1].Object["spec"] = map[string]any{"identities": []any{"*.serviceaccount.identity.linkerd.cluster.local"}}
+		control := routeObjects(parent, "tapr-control-hub", matches, nil)
+		control[1].Object["spec"] = map[string]any{"identities": []any{legacy.Identity}}
 		out = append(out, control...)
 	}
-	out = append(out, server(listener, 9080, map[string]any{"app": "tapr-middleware", "traffic.olares.io/tapr-http-mesh": "required"}))
+	out = append(out, listener(parent))
 	for i := range out {
 		out[i].SetNamespace("os-platform")
+	}
+	return append(out, additionalReceivers("os-platform")...)
+}
+
+func additionalReceivers(namespace string) []unstructured.Unstructured {
+	var out []unstructured.Unstructured
+	for _, name := range rules.AdditionalReceivers(namespace) {
+		objects := append(protectedCalls(name), listener(name))
+		for i := range objects {
+			objects[i].SetNamespace(namespace)
+		}
+		out = append(out, objects...)
 	}
 	return out
 }
@@ -163,14 +183,14 @@ func (f Framework) compile() ([]unstructured.Unstructured, error) {
 	var vault []unstructured.Unstructured
 	if f.DirectAuth {
 		// Native activation HTTP routes and grants are projected from the release catalog.
-		vault = []unstructured.Unstructured{server("vault-public-rpc", 3000, map[string]any{"app": "vault-server"})}
+		vault = []unstructured.Unstructured{listener("vault-public-rpc")}
 	} else {
 		vault, err = VaultObjects(f.VaultPostOnly, f.VaultClients)
 		if err != nil {
 			return nil, err
 		}
 	}
-	objects := slices.Concat(f.appObjects(), f.marketObjects(), files, vault)
+	objects := slices.Concat(f.appObjects(), f.marketObjects(), files, vault, additionalReceivers(Namespace))
 	if f.DirectAuth {
 		objects = append(objects, VerificationServer())
 		objects = append(objects, tenantAuthListeners()...)

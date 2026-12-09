@@ -2,6 +2,7 @@ package access
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"sync"
@@ -20,18 +21,17 @@ import (
 )
 
 const (
-	writerLease   = "app-service-access-policy-writer"
+	writerLease   = "olares-traffic-policy-writer"
 	catalogConfig = "olares-app-access-catalog"
 	writerGuard   = "olares-access-projection-writer"
 )
 
-var requiredGuards = []string{"olares-access-posture", "olares-access-grant-lifecycle", "olares-access-instance-registration", "olares-access-reviewed-authority", writerGuard}
+var requiredGuards = []string{"olares-access-posture", "olares-access-grant-lifecycle", "olares-access-instance-registration", "olares-access-reviewed-authority", "olares-access-status-writer", "olares-mesh-policy-writer", writerGuard}
 
-// RunCoordinator acquires its own Lease even when other app-service
-// controllers run without leader election. Only the holder can project grants.
+// RunCoordinator fences grant projection with the bound Pod identity and a namespaced Lease.
 func RunCoordinator(ctx context.Context, cfg *rest.Config, scheme *runtime.Scheme, podUID string) error {
 	if podUID == "" {
-		return fmt.Errorf("APP_SERVICE_POD_UID is required for the access policy writer")
+		return fmt.Errorf("POD_UID is required for the access policy writer")
 	}
 	bounded := rest.CopyConfig(cfg)
 	bounded.Timeout = 5 * time.Second
@@ -97,7 +97,13 @@ func runProjectionLoop(ctx context.Context, c client.Client) {
 		if gateErr != nil {
 			klog.Warningf("access policy writer is withholding grants: %v", gateErr)
 		}
-		if err := reconcilePolicyPass(ctx, c, gateErr == nil); err != nil && ctx.Err() == nil {
+		err := reconcilePolicyPass(ctx, c, gateErr == nil)
+		if gateErr == nil {
+			err = errors.Join(err, SyncAccessTransports(ctx, c))
+		} else {
+			err = errors.Join(err, pruneAccessTransports(ctx, c, "", nil))
+		}
+		if err != nil && ctx.Err() == nil {
 			klog.Warningf("access policy reconcile pass: %v", err)
 		}
 		select {

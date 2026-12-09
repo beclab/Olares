@@ -136,11 +136,14 @@ func TestInternalGatewayGrantsSourceLastAndUsesSeparateIdentities(t *testing.T) 
 	assertAccessTransport(t, c, b, true)
 	require.NoError(t, unstructured.SetNestedField(u.Object, DesiredRevoked, "spec", "desiredState"))
 	require.NoError(t, c.Update(ctx, u))
-	require.NoError(t, ReconcileAccessPolicy(ctx, c, u, true))
+	require.ErrorContains(t, ReconcileAccessPolicy(ctx, c, u, true), "still has NetworkPolicyList")
+	require.False(t, withdrawalConfirmed(u))
 	mustAbsent(t, c, inPlan.AuthorizationPolicyName, in.Namespace)
 	mustAbsent(t, c, outPlan.AuthorizationPolicyName, out.Namespace)
 	require.NoError(t, SyncAccessTransports(ctx, c))
 	assertAccessTransport(t, c, b, false)
+	require.NoError(t, ReconcileAccessPolicy(ctx, c, u, true))
+	require.True(t, withdrawalConfirmed(u))
 }
 
 func TestDeletionWaitsForStandaloneTransportWithdrawal(t *testing.T) {
@@ -285,7 +288,9 @@ func bindingFixture(t *testing.T, mode string, configure ...func(*fake.ClientBui
 		_ = unstructured.SetNestedStringMap(server.Object, internalSelector(), "spec", "podSelector", "matchLabels")
 		objs = append(objs, gw, server)
 	}
-	builder := fake.NewClientBuilder().WithScheme(s).WithObjects(objs...)
+	policyType := &unstructured.Unstructured{}
+	policyType.SetGroupVersionKind(accessGVK("AppAccessPolicy"))
+	builder := fake.NewClientBuilder().WithScheme(s).WithObjects(objs...).WithStatusSubresource(policyType)
 	for _, opt := range configure {
 		opt(builder)
 	}

@@ -10,8 +10,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/beclab/Olares/framework/app-service/networkpolicy"
 	appv1 "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
 	corev1 "k8s.io/api/core/v1"
+	rbac "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -124,6 +126,11 @@ func RegisterRelease(ctx context.Context, c client.Client, namespace, name, owne
 			return fmt.Errorf("provider %s has no matching TCP service port", d.ID)
 		}
 	}
+	if len(ids) > 0 {
+		if err := enrollProviderNamespace(ctx, c, namespace, app); err != nil {
+			return err
+		}
+	}
 	annotations := app.GetAnnotations()
 	if annotations == nil {
 		annotations = map[string]string{}
@@ -145,6 +152,31 @@ func RegisterRelease(ctx context.Context, c client.Client, namespace, name, owne
 		if err := requestCapability(ctx, c, app, catalog, request); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// Delegate projection in this provider namespace only after verifying its
+// installed UID, reviewed catalog and Service. The binding dies with the app.
+func enrollProviderNamespace(ctx context.Context, c client.Client, ns string, app *unstructured.Unstructured) error {
+	const role = "olares-access-projection-writer"
+	want := &rbac.RoleBinding{
+		ObjectMeta: metav1.ObjectMeta{Name: fmt.Sprintf("olares-provider-%x", sha256.Sum256([]byte(app.GetUID())))[:48], Namespace: ns,
+			OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(app, app.GroupVersionKind())}},
+		RoleRef:  rbac.RoleRef{APIGroup: rbac.GroupName, Kind: "ClusterRole", Name: role},
+		Subjects: []rbac.Subject{{Kind: "ServiceAccount", Namespace: "kube-system", Name: networkpolicy.Owner}},
+	}
+	var existing rbac.RoleBinding
+	err := c.Get(ctx, client.ObjectKeyFromObject(want), &existing)
+	if apierrors.IsNotFound(err) {
+		return c.Create(ctx, want)
+	}
+	if err != nil {
+		return err
+	}
+	if existing.DeletionTimestamp != nil || !metav1.IsControlledBy(&existing, app) ||
+		existing.RoleRef != want.RoleRef || !slices.Equal(existing.Subjects, want.Subjects) {
+		return fmt.Errorf("invalid policy writer delegation in %s", ns)
 	}
 	return nil
 }
@@ -329,15 +361,8 @@ func withdrawInstance(ctx context.Context, c client.Client, app *unstructured.Un
 				return false, err
 			}
 		}
-		for _, kind := range []schema.GroupVersionKind{{Group: "policy.linkerd.io", Version: "v1alpha1", Kind: "AuthorizationPolicyList"}, {Group: "networking.k8s.io", Version: "v1", Kind: "NetworkPolicyList"}} {
-			var live unstructured.UnstructuredList
-			live.SetGroupVersionKind(kind)
-			if err := c.List(ctx, &live, client.MatchingLabels{ManagedByLabel: ManagedByAccessPolicy, PolicyNameLabel: projectionOwner(b.policy)}); err != nil {
-				return false, err
-			}
-			if len(live.Items) > 0 {
-				complete = false
-			}
+		if !withdrawalConfirmed(u) {
+			complete = false
 		}
 	}
 	return complete, nil

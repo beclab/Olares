@@ -1,18 +1,17 @@
 package security
 
 import (
-	"os"
 	"reflect"
 	"testing"
 
 	catalog "github.com/beclab/Olares/framework/app-service/networkpolicy"
+	"github.com/beclab/Olares/framework/app-service/networkpolicy/rules"
+	"github.com/stretchr/testify/require"
 	"helm.sh/helm/v3/pkg/chartutil"
 	netv1 "k8s.io/api/networking/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
 	"sigs.k8s.io/yaml"
-
-	"github.com/stretchr/testify/require"
 )
 
 func TestTenantFSNotifyHasDedicatedNamespaceBoundIdentity(t *testing.T) {
@@ -62,8 +61,7 @@ func TestTenantFSNotifyHasDedicatedNamespaceBoundIdentity(t *testing.T) {
 }
 
 func TestTenantBootstrapWorkloadsCanReachMeshIdentity(t *testing.T) {
-	raw, err := os.ReadFile("../../networkpolicy/policies/linkerd-identity.yaml")
-	require.NoError(t, err)
+	raw := []byte(rules.IngressManifest("linkerd-identity"))
 	var policy netv1.NetworkPolicy
 	require.NoError(t, yaml.Unmarshal(raw, &policy))
 

@@ -3,13 +3,16 @@ package utils
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/beclab/Olares/framework/app-service/networkpolicy/observation"
 	iamv1alpha2 "github.com/beclab/api/iam/v1alpha2"
+	"github.com/stretchr/testify/require"
 	"helm.sh/helm/v3/pkg/action"
 	"helm.sh/helm/v3/pkg/chart"
 	"helm.sh/helm/v3/pkg/chartutil"
@@ -23,12 +26,12 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/apimachinery/pkg/util/yaml"
+	"k8s.io/client-go/dynamic"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	kubefake "k8s.io/client-go/kubernetes/fake"
 	"k8s.io/utils/ptr"
-
-	"github.com/stretchr/testify/require"
 )
 
 func TestMarketCutoverWaitsForReadPolicyAndResumesStrictRollout(t *testing.T) {
@@ -353,4 +356,19 @@ func TestMarketMeshRolloutRequiresNativeProxy(t *testing.T) {
 	if ready, err := marketMeshRolloutReady(t.Context(), client); err != nil || ready {
 		t.Fatalf("Market pod bypassing App Service proxy passed verification: ready=%t error=%v", ready, err)
 	}
+}
+
+func waitForMarketLifecycle(ctx context.Context, policy dynamic.Interface) error {
+	// The tenant reconciler can wait up to two minutes before revisiting
+	// a user observed before the strict Market replicas became ready.
+	pending := ""
+	err := wait.PollUntilContextTimeout(ctx, time.Second, 3*time.Minute, true, func(ctx context.Context) (bool, error) {
+		var err error
+		pending, err = observation.MarketLifecycle(ctx, policy)
+		return pending == "", err
+	})
+	if err != nil {
+		return fmt.Errorf("verify active tenants' Market lifecycle policy (pending %q): %w", pending, err)
+	}
+	return nil
 }

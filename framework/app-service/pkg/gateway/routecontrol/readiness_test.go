@@ -369,7 +369,7 @@ func TestServingReadinessWaitsForPolicyAndMeshedEndpoints(t *testing.T) {
 		authRoute := l4AuthzRoute(desktop)
 		setOwnerSRR(authRoute, desktop)
 		c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(desktopRoute, authRoute).Build()
-		res, err := reconcileGatewayMode(ctx, c, GatewayRef{}, desktop)
+		res, err := reconcileGatewayMode(ctx, c, GatewayRef{}, desktop, inspectRouteTraffic)
 		if err != nil || res.Status != metav1.ConditionFalse || res.Reason != ReasonInvalidSpec {
 			t.Fatalf("Desktop without external authorization was accepted: %+v, %v", res, err)
 		}

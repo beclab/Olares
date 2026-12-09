@@ -15,7 +15,11 @@ rules:
   - apiGroups: [""]
     resources: [configmaps]
     verbs: [get]
-    resourceNames: [olares-wizard-activation, olares-egress-readiness, olares-auth-backend-enrollment, olares-framework-policy, olares-platform-policy]
+    resourceNames: [olares-wizard-activation, olares-egress-readiness, olares-auth-backend-enrollment, olares-framework-policy, olares-platform-policy, prepare-tenant-activation-mesh]
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [olares-traffic-policy-controller]
+    verbs: [get, list, watch, update]
   - apiGroups: [rbac.authorization.k8s.io]
     resources: [rolebindings]
     verbs: [get, list, watch]
@@ -27,7 +31,7 @@ rules:
     verbs: [list]
   - apiGroups: [iam.kubesphere.io]
     resources: [users]
-    verbs: [get]
+    verbs: [get, list, watch]
   - apiGroups: [policy.linkerd.io]
     resources: [servers, meshtlsauthentications, authorizationpolicies]
     verbs: [get, list]
@@ -41,8 +45,14 @@ rules:
     resources: [gateways]
     verbs: [get]
   - apiGroups: [gateway.envoyproxy.io]
-    resources: [securitypolicies]
+    resources: [securitypolicies, envoypatchpolicies, clienttrafficpolicies]
     verbs: [get]
+  - apiGroups: [gateway.olares.io]
+    resources: [sharedrouteregistries]
+    verbs: [get, list, watch]
+  - apiGroups: [gateway.olares.io]
+    resources: [sharedrouteregistries/status]
+    verbs: [patch]
   - apiGroups: [access.olares.io]
     resources: [appaccesspolicies]
     verbs: [get, list]
@@ -81,8 +91,23 @@ spec:
         apiVersions: ["v1"]
         operations: ["CREATE", "UPDATE", "DELETE"]
         resources: ["networkpolicies"]
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["configmaps"]
+        resourceNames: ["olares-traffic-policy-controller"]
+      - apiGroups: ["gateway.olares.io"]
+        apiVersions: ["*"]
+        operations: ["UPDATE"]
+        resources: ["sharedrouteregistries/status"]
+  variables:
+    - name: before
+      expression: "oldObject != null && has(oldObject.data) ? oldObject.data : {}"
+    - name: after
+      expression: "object != null && has(object.data) ? object.data : {}"
   validations:
     - expression: >-
+        request.resource.resource != 'networkpolicies' ||
         request.userInfo.username == 'system:serviceaccount:kube-system:olares-traffic-policy-controller' ||
         (request.operation == 'DELETE' && namespaceObject != null &&
          has(namespaceObject.metadata.deletionTimestamp) &&
@@ -90,6 +115,18 @@ spec:
            'system:serviceaccount:kube-system:namespace-controller',
            'system:serviceaccount:kube-system:generic-garbage-collector'])
       message: The dedicated network policy controller owns all native NetworkPolicy writes.
+    - expression: >-
+        request.resource.resource != 'configmaps' ||
+        request.userInfo.username == 'system:serviceaccount:kube-system:olares-traffic-policy-controller' ||
+        (variables.before.all(k, !k.endsWith('-ready') || (k in variables.after && variables.before[k] == variables.after[k])) &&
+         variables.after.all(k, !k.endsWith('-ready') || k in variables.before))
+      message: Only the traffic policy controller may publish installation observations.
+    - expression: >-
+        request.resource.resource != 'sharedrouteregistries' ||
+        request.userInfo.username == 'system:serviceaccount:kube-system:olares-traffic-policy-controller' ||
+        ((has(object.status) && has(object.status.traffic) ? object.status.traffic : null) ==
+         (has(oldObject.status) && has(oldObject.status.traffic) ? oldObject.status.traffic : null))
+      message: Only the traffic policy controller may attest to a route's traffic policies.
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding
@@ -98,6 +135,54 @@ metadata:
 spec:
   policyName: olares-traffic-policy-controller
   validationActions: [Deny, Audit]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: olares-mesh-policy-writer
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["policy.linkerd.io"]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE", "DELETE"]
+        resources: ["*"]
+      - apiGroups: ["gateway.networking.k8s.io"]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE", "DELETE"]
+        resources: ["httproutes", "grpcroutes", "tlsroutes", "tcproutes"]
+  matchConditions:
+    - name: linkerd-policy-or-mesh-route
+      expression: >-
+        request.resource.group == 'policy.linkerd.io' ||
+        [dyn(object), dyn(oldObject)].exists(o, o != null && has(o.spec.parentRefs) &&
+          o.spec.parentRefs.exists(p,
+            (has(p.group) && p.group == 'policy.linkerd.io') ||
+            (has(p.kind) && p.kind == 'Service' && (!has(p.group) || p.group == ''))))
+  validations:
+    - expression: >-
+        request.userInfo.username == 'system:serviceaccount:kube-system:olares-traffic-policy-controller' ||
+        (request.operation == 'DELETE' &&
+         ((has(oldObject.metadata.ownerReferences) && oldObject.metadata.ownerReferences.size() > 0 &&
+           request.userInfo.username in ['system:kube-controller-manager','system:serviceaccount:kube-system:generic-garbage-collector']) ||
+          (namespaceObject != null && has(namespaceObject.metadata.deletionTimestamp) &&
+           request.userInfo.username in ['system:kube-controller-manager','system:serviceaccount:kube-system:namespace-controller'])))
+      message: Only the traffic policy controller may change Linkerd policy or a mesh-attached route.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: olares-mesh-policy-writer
+spec:
+  policyName: olares-mesh-policy-writer
+  validationActions: [Deny, Audit]
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: olares-traffic-policy-controller
+  namespace: kube-system
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -139,6 +224,10 @@ spec:
           imagePullPolicy: IfNotPresent
           command: [/olares-traffic-policy-controller]
           env:
+            - name: POD_UID
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.uid
             - name: OLARES_TENANT_PROXY
               valueFrom:
                 fieldRef:

@@ -15,9 +15,9 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/client-go/dynamic"
-	"k8s.io/client-go/rest"
 )
 
 var ErrLauncherPending = errors.New("launcher provisioning is still pending")
@@ -25,127 +25,94 @@ var ErrLauncherPending = errors.New("launcher provisioning is still pending")
 // Route describes a Linkerd Server attachment and its optional authorization.
 type Route struct{ Namespace, Name, Server, Authorization string }
 
-// WaitForDirectAuth waits for the receiver and the tenant's mTLS grants.
-func WaitForDirectAuth(ctx context.Context, config *rest.Config, space string) error {
+// Ready verifies one observed tenant contract without blocking other tenants.
+func Ready(ctx context.Context, dc dynamic.Interface, check, space string) (bool, error) {
 	tenant, ok := strings.CutPrefix(space, "user-space-")
-	if !ok {
-		return fmt.Errorf("invalid tenant namespace %q", space)
+	if !ok || len(tenant) > 51 || len(validation.IsDNS1123Label(tenant)) != 0 {
+		return false, fmt.Errorf("invalid launcher namespace")
 	}
-	dc, err := dynamic.NewForConfig(config)
-	if err != nil {
-		return err
-	}
-	var pending error
-	err = wait.PollUntilContextTimeout(ctx, time.Second, 90*time.Second, true, func(ctx context.Context) (bool, error) {
-		var failure error
-		pending = frameworkmesh.CheckTenantAuth(tenant, func(kind, name string) (*unstructured.Unstructured, error) {
-			resource, err := frameworkmesh.Resource(kind)
+	var routes []Route
+	switch check {
+	case "direct-auth":
+		err := frameworkmesh.CheckTenantAuth(tenant, func(kind, name string) (*unstructured.Unstructured, error) {
+			gvr, err := frameworkmesh.Resource(kind)
 			if err != nil {
-				failure = err
 				return nil, err
 			}
-			obj, err := dc.Resource(resource).Namespace(frameworkmesh.Namespace).Get(ctx, name, metav1.GetOptions{})
-			if err != nil && !apierrors.IsNotFound(err) {
-				failure = err
-			}
-			return obj, err
+			return dc.Resource(gvr).Namespace(frameworkmesh.Namespace).Get(ctx, name, metav1.GetOptions{})
 		})
-		return pending == nil, failure
-	})
-	if err != nil {
-		return fmt.Errorf("wait for tenant Auth policies (%v): %w", pending, err)
-	}
-	// The catalog binds these grants to the live Wizard and desktop Deployments.
-	// Wait after installing their charts, so launcher enrollment cannot deadlock.
-	return WaitForRoutes(ctx, dc, []Route{
-		{"os-framework", "authelia-entry-verify", "authelia-entry-verify", "authelia-entry-verify"},
-		{"os-framework", "vault-public-rpc", "vault-public-rpc", "vault-rpc-" + tenant},
-		{"os-framework", "vault-public-rpc-preflight", "vault-public-rpc", "vault-preflight-" + tenant},
-	})
-}
-
-// WaitForTenantActivationPolicies checks the port-specific routes before the
-// installer or tenant controller reports provisioning complete.
-func WaitForTenantActivationPolicies(ctx context.Context, config *rest.Config, space string) error {
-	client, err := dynamic.NewForConfig(config)
-	if err != nil {
-		return err
-	}
-	system := "user-system-" + strings.TrimPrefix(space, "user-space-")
-	return WaitForRoutes(ctx, client, []Route{
-		{system, "activation-password", "systemserver-existing-28080", "activation-password"},
-		{system, "activation-password-deny", "systemserver-existing-28080", ""},
-		{system, "activation-provider", "systemserver-existing-28080", "activation-provider"},
-		{system, "activation-login", "systemserver-existing-9091", "activation-login"},
-		{system, "activation-vault", "systemserver-existing-3000", "activation-vault"},
-		{system, "activation-vault-preflight", "systemserver-existing-3000", "activation-vault-preflight"},
-	})
-}
-
-// WaitForLauncherPolicies waits for the Linkerd controller to attach the routes
-// before the launcher can select the strict BFL Server.
-func WaitForLauncherPolicies(ctx context.Context, config *rest.Config, space string, tenantAPI bool) error {
-	client, err := dynamic.NewForConfig(config)
-	if err != nil {
-		return err
-	}
-	tenant := strings.TrimPrefix(space, "user-space-")
-	routes := []Route{
-		{space, "bfl-api-frontend-apps", "bfl-api", "bfl-api-frontend-apps"},
-		{space, "bfl-api-login-password", "bfl-api", "bfl-api-login-password"},
-	}
-	// Full app-service API enforcement has its own enrollment prerequisites.
-	// Keep compatibility for installers that have not enabled that profile.
-	server := schema.GroupVersionResource{Group: "policy.linkerd.io", Version: "v1beta3", Resource: "servers"}
-	if _, err := client.Resource(server).Namespace("os-framework").Get(ctx, "app-service-api", metav1.GetOptions{}); err == nil {
-		routes = append(routes, Route{"os-framework", "bfl-list-" + tenant, "app-service-api", "bfl-list-" + tenant})
-		if tenantAPI {
-			routes = append(routes, Route{"os-framework", "launcher-api-" + tenant, "app-service-api", "launcher-api-" + tenant})
+		if err != nil {
+			return false, err
 		}
-	} else if !apierrors.IsNotFound(err) {
-		return err
+		routes = []Route{
+			{"os-framework", "authelia-entry-verify", "authelia-entry-verify", "authelia-entry-verify"},
+			{"os-framework", "vault-public-rpc", "vault-public-rpc", "vault-rpc-" + tenant},
+			{"os-framework", "vault-public-rpc-preflight", "vault-public-rpc", "vault-preflight-" + tenant},
+		}
+	case "tenant-activation":
+		system := "user-system-" + tenant
+		routes = []Route{
+			{system, "activation-password", "systemserver-existing-28080", "activation-password"},
+			{system, "activation-password-deny", "systemserver-existing-28080", ""},
+			{system, "activation-provider", "systemserver-existing-28080", "activation-provider"},
+			{system, "activation-login", "systemserver-existing-9091", "activation-login"},
+			{system, "activation-vault", "systemserver-existing-3000", "activation-vault"},
+			{system, "activation-vault-preflight", "systemserver-existing-3000", "activation-vault-preflight"},
+		}
+	case "launcher", "launcher-api":
+		routes = []Route{
+			{space, "bfl-api-frontend-apps", "bfl-api", "bfl-api-frontend-apps"},
+			{space, "bfl-api-login-password", "bfl-api", "bfl-api-login-password"},
+		}
+		server, _ := frameworkmesh.Resource("Server")
+		if _, err := dc.Resource(server).Namespace("os-framework").Get(ctx, "app-service-api", metav1.GetOptions{}); err == nil {
+			routes = append(routes, Route{"os-framework", "bfl-list-" + tenant, "app-service-api", "bfl-list-" + tenant})
+			if check == "launcher-api" {
+				routes = append(routes, Route{"os-framework", "launcher-api-" + tenant, "app-service-api", "launcher-api-" + tenant})
+			}
+		} else if !apierrors.IsNotFound(err) {
+			return false, err
+		}
+	default:
+		return false, fmt.Errorf("unknown launcher policy check %q", check)
 	}
-	return WaitForRoutes(ctx, client, routes)
+	return RoutesReady(ctx, dc, routes)
+}
+
+func RoutesReady(ctx context.Context, client dynamic.Interface, routes []Route) (bool, error) {
+	resource := schema.GroupVersionResource{Group: "gateway.networking.k8s.io", Version: "v1", Resource: "httproutes"}
+	for _, route := range routes {
+		obj, err := client.Resource(resource).Namespace(route.Namespace).Get(ctx, route.Name, metav1.GetOptions{})
+		if apierrors.IsNotFound(err) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		if !RouteAccepted(obj, route.Server) {
+			return false, nil
+		}
+		if route.Name == "activation-provider" && obj.GetLabels()["traffic.olares.io/provider-http"] == "strict" {
+			ready, err := strictProviderGuardReady(ctx, client, obj, route)
+			if err != nil || !ready {
+				return false, err
+			}
+			continue
+		}
+		if route.Authorization != "" {
+			ready, err := launcherAuthorizationReady(ctx, client, route)
+			if err != nil || !ready {
+				return false, err
+			}
+		}
+	}
+	return true, nil
 }
 
 func WaitForRoutes(ctx context.Context, client dynamic.Interface, routes []Route) error {
-	resource := schema.GroupVersionResource{Group: "gateway.networking.k8s.io", Version: "v1", Resource: "httproutes"}
-	var pending string
-	err := wait.PollUntilContextTimeout(ctx, time.Second, 90*time.Second, true, func(ctx context.Context) (bool, error) {
-		for _, route := range routes {
-			pending = route.Namespace + "/" + route.Name
-			obj, err := client.Resource(resource).Namespace(route.Namespace).Get(ctx, route.Name, metav1.GetOptions{})
-			if apierrors.IsNotFound(err) {
-				return false, nil
-			}
-			if err != nil {
-				return false, err
-			}
-			if !RouteAccepted(obj, route.Server) {
-				return false, nil
-			}
-			if route.Name == "activation-provider" && obj.GetLabels()["traffic.olares.io/provider-http"] == "strict" {
-				ready, err := strictProviderGuardReady(ctx, client, obj, route)
-				if err != nil || !ready {
-					return false, err
-				}
-				continue
-			}
-			if route.Authorization != "" {
-				pending = route.Namespace + "/" + route.Authorization
-				ready, err := launcherAuthorizationReady(ctx, client, route)
-				if err != nil || !ready {
-					return false, err
-				}
-			}
-		}
-		return true, nil
-	})
-	if errors.Is(err, context.DeadlineExceeded) {
-		return fmt.Errorf("%w: waiting for Linkerd attachment %s: %w", ErrLauncherPending, pending, err)
-	}
+	err := wait.PollUntilContextTimeout(ctx, time.Second, 90*time.Second, true, func(ctx context.Context) (bool, error) { return RoutesReady(ctx, client, routes) })
 	if err != nil {
-		return fmt.Errorf("waiting for Linkerd attachment %s: %w", pending, err)
+		return fmt.Errorf("%w: waiting for Linkerd routes: %w", ErrLauncherPending, err)
 	}
 	return nil
 }

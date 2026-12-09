@@ -16,6 +16,8 @@ import (
 	"github.com/beclab/Olares/framework/app-service/pkg/gateway"
 	srr "github.com/beclab/Olares/framework/app-service/pkg/gateway/v1alpha1"
 	app "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	core "k8s.io/api/core/v1"
 	netv1 "k8s.io/api/networking/v1"
 	rbac "k8s.io/api/rbac/v1"
@@ -31,8 +33,6 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
-
-	"github.com/stretchr/testify/require"
 )
 
 // A broken kubeconfig must stop the process before it can serve readiness.
@@ -115,9 +115,10 @@ func TestStandaloneColdStartUpgradeAndRestart(t *testing.T) {
 	if err := restricted.Create(ctx, &rbac.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: "rbac-probe"}}); !apierrors.IsForbidden(err) {
 		t.Fatalf("controller can change RBAC: %v", err)
 	}
+	holderConfig, holderUID := boundPolicyPod(t, ctx, cfg, admin, "policy-controller-fixture")
 	kc := kubeconfig.NewConfig()
 	kc.Clusters["fixture"] = &kubeconfig.Cluster{Server: cfg.Host, CertificateAuthorityData: cfg.CAData}
-	kc.AuthInfos["controller"] = &kubeconfig.AuthInfo{ClientCertificateData: cfg.CertData, ClientKeyData: cfg.KeyData, Impersonate: controller.Impersonate.UserName}
+	kc.AuthInfos["controller"] = &kubeconfig.AuthInfo{Token: holderConfig.BearerToken}
 	kc.Contexts["fixture"] = &kubeconfig.Context{Cluster: "fixture", AuthInfo: "controller"}
 	kc.CurrentContext = "fixture"
 	path := filepath.Join(t.TempDir(), "kubeconfig")
@@ -132,7 +133,7 @@ func TestStandaloneColdStartUpgradeAndRestart(t *testing.T) {
 		if dir := os.Getenv("GOCOVERDIR"); testing.CoverMode() != "" && dir != "" {
 			cmd.Args = append(cmd.Args, "-test.gocoverdir="+dir)
 		}
-		cmd.Env = append(os.Environ(), "OLARES_TEST_NP_CHILD=1", "KUBECONFIG="+path, systemrules.Env+"="+raw, "OLARES_TENANT_PROXY="+mode)
+		cmd.Env = append(os.Environ(), "OLARES_TEST_NP_CHILD=1", "POD_UID="+holderUID, "KUBECONFIG="+path, systemrules.Env+"="+raw, "OLARES_TENANT_PROXY="+mode)
 		var output bytes.Buffer
 		cmd.Stdout, cmd.Stderr = &output, &output
 		require.NoError(t, cmd.Start())
@@ -178,9 +179,12 @@ func TestStandaloneColdStartUpgradeAndRestart(t *testing.T) {
 	func() {
 		defer stop()
 		verify()
+		verifyBaselineReceipt(t, ctx, cfg, admin)
 		verifyLateRouteAPI(t, ctx, cfg, admin)
-		verifyWizardCutover(t, ctx, cfg, admin, ns)
+		verifyWizardCutover(t, ctx, cfg, admin, restricted, ns)
 		verifyReleaseMesh(t, ctx, cfg, admin)
+		verifyLegacyReview(t, ctx, cfg)
+		verifyProjectionWriter(t, ctx, cfg, holderConfig, admin)
 		verifyDefaultApprovals(t, ctx, cfg, admin)
 	}()
 	var drift netv1.NetworkPolicy
@@ -273,6 +277,15 @@ func verifyLateRouteAPI(t *testing.T, ctx context.Context, cfg *rest.Config, c c
 	rev := current.ResourceVersion
 	route := &srr.SharedRouteRegistry{ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: "fixture"}, Spec: srr.SharedRouteRegistrySpec{EntranceClass: srr.EntranceClassApplication, HostPatterns: []string{"fixture.example.org"}, Upstream: srr.UpstreamRef{ServiceName: "fixture", Port: 8080}}}
 	create(route)
+	require.EventuallyWithT(t, func(check *assert.CollectT) {
+		if !assert.NoError(check, c.Get(ctx, client.ObjectKeyFromObject(route), route)) || !assert.NotNil(check, route.Status.Traffic) {
+			return
+		}
+		assert.False(check, route.Status.Traffic.Serving, "an unscheduled backend must not be marked as serving")
+	}, 40*time.Second, 200*time.Millisecond)
+	forged := route.DeepCopy()
+	forged.Status.Traffic.Serving = true
+	require.ErrorContains(t, c.Status().Update(ctx, forged, client.DryRunAll), "Only the traffic policy controller may attest")
 	require.NoError(t, c.Delete(ctx, route))
 	if err := c.Get(ctx, key, &current); err != nil || current.ResourceVersion != rev {
 		t.Fatal("route withdrawal modified shared ingress", err)

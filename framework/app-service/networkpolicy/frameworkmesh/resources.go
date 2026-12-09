@@ -1,6 +1,11 @@
 package frameworkmesh
 
-import "k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+import (
+	"strings"
+
+	"github.com/beclab/Olares/framework/app-service/networkpolicy/rules"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+)
 
 const policyGroup = "policy.linkerd.io"
 const gatewayGroup = "gateway.networking.k8s.io"
@@ -11,6 +16,26 @@ func object(version, kind, name string, spec map[string]any) unstructured.Unstru
 		"metadata": map[string]any{"namespace": Namespace, "name": name},
 		"spec":     spec,
 	}}
+}
+
+func listener(name string) unstructured.Unstructured {
+	l := rules.Receiver(name)
+	labels := make(map[string]any, len(l.Selector))
+	for k, v := range l.Selector {
+		labels[k] = v
+	}
+	return server(name, int64(l.Port), labels)
+}
+func protectedCall(c rules.HTTPCall) []unstructured.Unstructured {
+	ns, sa, _ := strings.Cut(c.Caller, "/")
+	return routeObjects(c.Listener, c.Name, []any{httpMatch(c.Method, c.Path, c.PathType, "")}, []any{serviceAccount(ns, sa)})
+}
+func protectedCalls(parent string) []unstructured.Unstructured {
+	var out []unstructured.Unstructured
+	for _, c := range rules.ProtectedCalls(parent) {
+		out = append(out, protectedCall(c)...)
+	}
+	return out
 }
 
 func server(name string, port int64, selector map[string]any) unstructured.Unstructured {

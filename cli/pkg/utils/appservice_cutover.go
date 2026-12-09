@@ -6,24 +6,22 @@ import (
 	"fmt"
 	"io"
 	"path"
-	"reflect"
 	"strings"
 	"time"
 
-	catalog "github.com/beclab/Olares/framework/app-service/networkpolicy"
 	fm "github.com/beclab/Olares/framework/app-service/networkpolicy/frameworkmesh"
-	"github.com/beclab/Olares/framework/app-service/networkpolicy/launcher"
+	"github.com/beclab/Olares/framework/app-service/networkpolicy/observation"
 	"helm.sh/helm/v3/pkg/action"
 	"helm.sh/helm/v3/pkg/chartutil"
 	"helm.sh/helm/v3/pkg/postrender"
 	"helm.sh/helm/v3/pkg/release"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/apimachinery/pkg/util/yaml"
 	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	syaml "sigs.k8s.io/yaml"
 )
@@ -48,10 +46,14 @@ func ActivateAppServiceAPI(ctx context.Context, config *rest.Config) error {
 	if releaseHasTemplate(current, "appservice_api_guard.yaml") {
 		return finishControllerAPI(ctx, config, cfg, current, client)
 	}
-	return finishAppServiceAPI(ctx, cfg, client, func() error { return waitForStrictAppService(ctx, client) })
+	kube, err := kubernetes.NewForConfig(config)
+	if err != nil {
+		return err
+	}
+	return finishAppServiceAPI(ctx, cfg, observation.Reviewer(kube), func() error { return waitForStrictAppService(ctx, client) })
 }
 
-func finishAppServiceAPI(ctx context.Context, cfg *action.Configuration, client dynamic.Interface, verify func() error) error {
+func finishAppServiceAPI(ctx context.Context, cfg *action.Configuration, review observation.ReviewFunc, verify func() error) error {
 	prepared, err := cfg.Releases.Last(frameworkRelease)
 	if err != nil {
 		return err
@@ -60,14 +62,14 @@ func finishAppServiceAPI(ctx context.Context, cfg *action.Configuration, client 
 	if !ok {
 		return fmt.Errorf("framework has no prepared app-service API settings")
 	}
-	if err := checkAppServiceAPIServer(ctx, client); err != nil {
+	if _, err := review(ctx, observation.Review{Check: "server"}); err != nil {
 		return err
 	}
 	manifest, err := appServicePolicyManifest(prepared)
 	if err != nil {
 		return err
 	}
-	if err := waitForFrameworkAppServiceRoutes(ctx, client, manifest); err != nil {
+	if err := waitForFrameworkAppServiceRoutes(ctx, review, manifest); err != nil {
 		return err
 	}
 	if prepared.Info.Status == release.StatusDeployed && api["strict"] == true {
@@ -209,134 +211,26 @@ func frameworkPolicyInventory(rev *release.Release, fileName string) (string, bo
 // Compare the release's actual route inventory with live Linkerd resources.
 // List each kind once per poll so large tenant inventories do not incur a
 // separate discovery round trip for every route and identity.
-func waitForFrameworkAppServiceRoutes(ctx context.Context, client dynamic.Interface, manifest string) error {
-	return waitForFrameworkPolicy(ctx, client, manifest, "market-status-version", "app-service-api", false)
+func waitForFrameworkAppServiceRoutes(ctx context.Context, review observation.ReviewFunc, manifest string) error {
+	return waitForFrameworkPolicy(ctx, review, manifest, "market-status-version", "app-service-api", false)
 }
 
-func waitForFrameworkPolicy(ctx context.Context, client dynamic.Interface, manifest, routeName, serverName string, includeTransport bool) error {
+func waitForFrameworkPolicy(ctx context.Context, review observation.ReviewFunc, manifest, routeName, serverName string, includeTransport bool) error {
+	var objects []unstructured.Unstructured
 	decoder := yaml.NewYAMLOrJSONDecoder(strings.NewReader(manifest), 4096)
-	routes := map[string]string{}
-	groups := map[string]schema.GroupVersionResource{
-		"HTTPRoute":             {Group: "gateway.networking.k8s.io", Version: "v1", Resource: "httproutes"},
-		"AuthorizationPolicy":   {Group: "policy.linkerd.io", Version: "v1alpha1", Resource: "authorizationpolicies"},
-		"MeshTLSAuthentication": {Group: "policy.linkerd.io", Version: "v1alpha1", Resource: "meshtlsauthentications"},
-	}
-	if includeTransport {
-		groups["NetworkPolicy"] = schema.GroupVersionResource{Group: "networking.k8s.io", Version: "v1", Resource: "networkpolicies"}
-		groups["Server"] = schema.GroupVersionResource{Group: "policy.linkerd.io", Version: "v1beta3", Resource: "servers"}
-	}
-	var transportSources []unstructured.Unstructured
-	expected := map[string]map[string]*unstructured.Unstructured{}
-	for kind := range groups {
-		expected[kind] = map[string]*unstructured.Unstructured{}
-	}
 	for {
-		var obj unstructured.Unstructured
-		err := decoder.Decode(&obj)
+		var o unstructured.Unstructured
+		err := decoder.Decode(&o)
 		if err == io.EOF {
 			break
 		}
 		if err != nil {
 			return err
 		}
-		kind := obj.GetKind()
-		if _, ok := groups[kind]; !ok || obj.GetNamespace() != frameworkRelease {
-			continue
-		}
-		transportSources = append(transportSources, obj)
-		expected[kind][obj.GetName()] = &obj
-		if kind == "HTTPRoute" {
-			parents, _, _ := unstructured.NestedSlice(obj.Object, "spec", "parentRefs")
-			for _, raw := range parents {
-				parent, _ := raw.(map[string]any)
-				if name, _ := parent["name"].(string); parent["group"] == "policy.linkerd.io" && parent["kind"] == "Server" && name != "" {
-					routes[obj.GetName()] = name
-				}
-			}
-		}
+		objects = append(objects, o)
 	}
-	derived := includeTransport && len(expected["NetworkPolicy"]) == 0
-	if derived {
-		for _, p := range catalog.MeshPolicies(frameworkRelease, transportSources) {
-			expected["NetworkPolicy"][catalog.Prefix+p.Name] = nil
-		}
-	}
-	if routes[routeName] != serverName {
-		return fmt.Errorf("missing %s route for %s", routeName, serverName)
-	}
-	if includeTransport && (expected["Server"][serverName] == nil || len(expected["NetworkPolicy"]) == 0) {
-		return fmt.Errorf("missing transport policy for %s", serverName)
-	}
-	for name := range routes {
-		for _, kind := range []string{"HTTPRoute", "MeshTLSAuthentication", "AuthorizationPolicy"} {
-			if expected[kind][name] == nil {
-				return fmt.Errorf("framework is missing %s/%s", kind, name)
-			}
-		}
-	}
-	pending := ""
-	err := wait.PollUntilContextTimeout(ctx, time.Second, 90*time.Second, true, func(ctx context.Context) (bool, error) {
-		live := make(map[string][]unstructured.Unstructured, len(groups))
-		var sources []unstructured.Unstructured
-		for kind, resource := range groups {
-			if !derived && len(expected[kind]) == 0 {
-				continue
-			}
-			list, err := client.Resource(resource).Namespace(frameworkRelease).List(ctx, metav1.ListOptions{})
-			if err != nil {
-				return false, err
-			}
-			live[kind] = list.Items
-			if derived && kind != "NetworkPolicy" {
-				sources = append(sources, list.Items...)
-			}
-		}
-		// Runtime enrollment can add other tenants after Helm rendered this
-		// release. Verify the entire live policy against the same compiler, then
-		// independently verify each required Helm route and identity below.
-		if derived {
-			for name := range expected["NetworkPolicy"] {
-				expected["NetworkPolicy"][name] = nil
-			}
-			for _, p := range catalog.MeshPolicies(frameworkRelease, sources) {
-				name := catalog.Prefix + p.Name
-				if _, required := expected["NetworkPolicy"][name]; !required {
-					continue
-				}
-				fields, err := runtime.DefaultUnstructuredConverter.ToUnstructured(&p)
-				if err != nil {
-					return false, err
-				}
-				expected["NetworkPolicy"][name] = &unstructured.Unstructured{Object: fields}
-			}
-		}
-		for kind, items := range live {
-			found := map[string]bool{}
-			for i := range items {
-				obj := &items[i]
-				name := obj.GetName()
-				if expected[kind][name] == nil || obj.GetDeletionTimestamp() != nil {
-					continue
-				}
-				if kind == "NetworkPolicy" && strings.HasPrefix(name, catalog.Prefix) && obj.GetLabels()[catalog.OwnerLabel] != catalog.Owner {
-					continue
-				}
-				found[name] = reflect.DeepEqual(expected[kind][name].Object["spec"], obj.Object["spec"]) &&
-					(kind != "HTTPRoute" || launcher.RouteAccepted(obj, routes[name]))
-			}
-			for name := range expected[kind] {
-				if !found[name] {
-					pending = kind + "/" + name
-					return false, nil
-				}
-			}
-		}
-		return true, nil
-	})
-	if err != nil {
-		return fmt.Errorf("waiting for framework policy %s: %w", pending, err)
-	}
-	return nil
+	_, err := review(ctx, observation.Review{Check: "framework", Objects: objects, Route: routeName, Server: serverName, Transport: includeTransport})
+	return err
 }
 
 func waitForStrictAppService(ctx context.Context, client dynamic.Interface) error {

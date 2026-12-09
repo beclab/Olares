@@ -4,6 +4,7 @@ import (
 	"maps"
 	"strings"
 
+	"github.com/beclab/Olares/framework/app-service/networkpolicy/rules"
 	core "k8s.io/api/core/v1"
 	netv1 "k8s.io/api/networking/v1"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -39,7 +40,8 @@ func WizardNodePort(s *core.Service, ns string) bool {
 }
 
 func WizardIngress(namespace string) netv1.NetworkPolicy {
-	return tenantIngress(WizardPolicy, namespace, map[string]string{"app": "wizard"}, netv1.NetworkPolicyIngressRule{Ports: []netv1.NetworkPolicyPort{TCP(80)}})
+	listener := rules.Receiver("wizard-http")
+	return tenantIngress(WizardPolicy, namespace, listener.Selector, netv1.NetworkPolicyIngressRule{Ports: []netv1.NetworkPolicyPort{TCP(listener.Port)}})
 }
 
 func WizardServiceOwner(svc *core.Service) meta.OwnerReference {

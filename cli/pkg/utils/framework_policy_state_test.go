@@ -102,7 +102,7 @@ func TestPreMeshUpgradeWaitsOnlyForTrackedPolicies(t *testing.T) {
 	listKinds := map[schema.GroupVersionResource]string{gvr: old.GetKind() + "List"}
 	dc := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), listKinds)
 	preMesh := &release.Release{Manifest: "apiVersion: v1\nkind: Service\nmetadata:\n  name: middleware"}
-	if err := waitForReleaseHandoff(t.Context(), dc, preMesh, ns, fm.PlatformRecord, policies); err != nil || len(dc.Actions()) != 0 {
+	if err := waitForReleaseHandoff(t.Context(), fixtureReview(dc), preMesh, ns, fm.PlatformRecord, policies); err != nil || len(dc.Actions()) != 0 {
 		t.Fatal("pre-mesh upgrade queried missing Linkerd APIs", err)
 	}
 	manifest, err := policyManifest([]unstructured.Unstructured{*old})
@@ -110,13 +110,13 @@ func TestPreMeshUpgradeWaitsOnlyForTrackedPolicies(t *testing.T) {
 	releaseWithListener := &release.Release{Manifest: manifest}
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Millisecond)
 	defer cancel()
-	if err := waitForReleaseHandoff(ctx, dc, releaseWithListener, ns, fm.PlatformRecord, policies); !errors.Is(err, context.DeadlineExceeded) {
+	if err := waitForReleaseHandoff(ctx, fixtureReview(dc), releaseWithListener, ns, fm.PlatformRecord, policies); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatal("upgrade did not wait for listener", err)
 	}
 	old.SetLabels(map[string]string{catalog.OwnerLabel: catalog.Owner, fm.MigratedLabel: fm.PlatformRecord})
 	old.SetAnnotations(map[string]string{"helm.sh/resource-policy": "keep"})
 	dc = dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), listKinds, old)
-	require.NoError(t, waitForReleaseHandoff(t.Context(), dc, releaseWithListener, ns, fm.PlatformRecord, policies))
+	require.NoError(t, waitForReleaseHandoff(t.Context(), fixtureReview(dc), releaseWithListener, ns, fm.PlatformRecord, policies))
 }
 
 func TestPlatformUpgradePreservesEnrollment(t *testing.T) {

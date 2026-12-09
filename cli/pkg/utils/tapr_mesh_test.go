@@ -13,6 +13,9 @@ import (
 
 	catalog "github.com/beclab/Olares/framework/app-service/networkpolicy"
 	fm "github.com/beclab/Olares/framework/app-service/networkpolicy/frameworkmesh"
+	"github.com/beclab/Olares/framework/app-service/networkpolicy/observation"
+	"github.com/beclab/Olares/framework/app-service/networkpolicy/rules"
+	"github.com/stretchr/testify/require"
 	"helm.sh/helm/v3/pkg/action"
 	"helm.sh/helm/v3/pkg/chart"
 	"helm.sh/helm/v3/pkg/chartutil"
@@ -33,8 +36,6 @@ import (
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
 	syaml "sigs.k8s.io/yaml"
-
-	"github.com/stretchr/testify/require"
 )
 
 type policyLookupClient struct{ webhookCAClient }
@@ -79,8 +80,7 @@ func TestTAPRChartStagesLinkerdPoliciesBeforeStartingTheOperator(t *testing.T) {
 			rendered, err := engine.RenderWithClientProvider(c, vals, policyLookupClient{webhookCAClient{dc}})
 			require.NoError(t, err)
 			deploy := rendered["tapr/templates/middleware_deploy.yaml"]
-			raw, err := os.ReadFile("../../../framework/app-service/networkpolicy/policies/middleware-native.yaml")
-			require.NoError(t, err)
+			raw := []byte(rules.IngressManifest("middleware-native"))
 			assertTAPRBackendIngress(t, string(raw))
 			if !strings.Contains(deploy, "replicas: "+phase.replicas) ||
 				strings.Contains(deploy, "traffic.olares.io/mtls-mode: Required") != (phase.value != "") {
@@ -102,8 +102,7 @@ func TestTAPRChartStagesLinkerdPoliciesBeforeStartingTheOperator(t *testing.T) {
 					t.Fatalf("TAPR chart lacks %q", check)
 				}
 			}
-			raw, err = os.ReadFile("../../../framework/app-service/networkpolicy/policies/tapr-http.yaml")
-			require.NoError(t, err)
+			raw = []byte(rules.IngressManifest("tapr-http"))
 			if strings.Contains(policy, "kind: NetworkPolicy") || !strings.Contains(string(raw), "- port: 4143") || strings.Contains(string(raw), "- port: 9080") {
 				t.Fatal("TAPR NetworkPolicy must admit only the inbound proxy port")
 			}
@@ -217,7 +216,10 @@ func TestTAPRRolloutRequiresCurrentReceiverWithoutOutboundIsolation(t *testing.T
 	kube := fake.NewSimpleClientset(pod, deploy)
 	check := func(want bool) {
 		t.Helper()
-		got, err := taprMeshRolloutReady(ctx, kube, false)
+		got, err := taprWorkloadsReady(ctx, kube)
+		if got && err == nil {
+			got, err = observation.TAPRReceiver(ctx, kube, false)
+		}
 		if err != nil || got != want {
 			t.Fatalf("ready=%t want=%t err=%v", got, want, err)
 		}
@@ -230,14 +232,14 @@ func TestTAPRRolloutRequiresCurrentReceiverWithoutOutboundIsolation(t *testing.T
 		t.Fatal(err)
 	}
 	check(true)
-	if got, err := taprMeshRolloutReady(ctx, kube, true); err != nil || got {
+	if got, err := observation.TAPRReceiver(ctx, kube, true); err != nil || got {
 		t.Fatalf("retired mode accepted the old proxy peer: %v, %v", got, err)
 	}
 	catalog.WithdrawTenantProxy(p)
 	if _, err := policies.Update(ctx, p, metav1.UpdateOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := taprMeshRolloutReady(ctx, kube, true); err != nil || !got {
+	if got, err := observation.TAPRReceiver(ctx, kube, true); err != nil || !got {
 		t.Fatalf("cold install must accept the reduced ingress: %v, %v", got, err)
 	}
 	check(false)
@@ -252,7 +254,7 @@ func TestTAPRReadinessUsesInstalledProxyMode(t *testing.T) {
 	kube := fake.NewSimpleClientset()
 	ctx := t.Context()
 	retired, err := tenantProxyRetired(ctx, kube)
-	if err != nil || retired || len(taprRequiredRoutes(retired)) != 2 {
+	if err != nil || retired || len(observation.TAPRRoutes(retired)) != 2 {
 		t.Fatal("legacy readiness contract changed", err)
 	}
 	controller := &apps.Deployment{ObjectMeta: metav1.ObjectMeta{Name: catalog.Owner, Namespace: "kube-system"}}
@@ -261,7 +263,7 @@ func TestTAPRReadinessUsesInstalledProxyMode(t *testing.T) {
 		t.Fatal(err)
 	}
 	retired, err = tenantProxyRetired(ctx, kube)
-	routes := taprRequiredRoutes(retired)
+	routes := observation.TAPRRoutes(retired)
 	if err != nil || !retired || len(routes) != 1 || routes[0].Name != "tapr-request-info" {
 		t.Fatal("fresh installation should wait for the installer route only", routes, err)
 	}

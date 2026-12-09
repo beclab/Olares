@@ -1,12 +1,13 @@
 package controllers
 
 import (
-	"os"
 	"strings"
 	"testing"
 
 	catalog "github.com/beclab/Olares/framework/app-service/networkpolicy"
+	"github.com/beclab/Olares/framework/app-service/networkpolicy/rules"
 	"github.com/beclab/Olares/framework/app-service/pkg/security"
+	"github.com/stretchr/testify/require"
 	netv1 "k8s.io/api/networking/v1"
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -15,8 +16,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/yaml"
-
-	"github.com/stretchr/testify/require"
 )
 
 func TestPlatformPolicyUpgrade(t *testing.T) {
@@ -112,16 +111,16 @@ func TestRetireLegacySharedControlPlaneGrant(t *testing.T) {
 
 func TestPlatformPolicyInstallManifests(t *testing.T) {
 	files := []string{
-		"../networkpolicy/policies/headscale.yaml",
-		"../networkpolicy/policies/linkerd-identity.yaml",
-		"../networkpolicy/policies/linkerd-discovery.yaml",
-		"../networkpolicy/policies/gateway-callers.yaml",
-		"../networkpolicy/policies/gateway-jwks-ingress.yaml",
+		"headscale",
+		"linkerd-identity",
+		"linkerd-discovery",
+		"gateway-callers",
+		"gateway-jwks-ingress",
 	}
 	installed := map[client.ObjectKey]netv1.NetworkPolicy{}
 	for _, file := range files {
-		raw, err := os.ReadFile(file)
-		require.NoError(t, err)
+		raw := rules.IngressManifest(file)
+		require.NotEmpty(t, raw)
 		for _, doc := range strings.Split(string(raw), "\n---\n") {
 			if !strings.Contains(doc, "\nkind: NetworkPolicy\n") {
 				continue

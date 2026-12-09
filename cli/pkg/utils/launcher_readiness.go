@@ -7,7 +7,7 @@ import (
 	"reflect"
 	"time"
 
-	"github.com/beclab/Olares/framework/app-service/networkpolicy/launcher"
+	"github.com/beclab/Olares/framework/app-service/networkpolicy/observation"
 	"helm.sh/helm/v3/pkg/action"
 	"helm.sh/helm/v3/pkg/release"
 	"helm.sh/helm/v3/pkg/storage/driver"
@@ -15,13 +15,17 @@ import (
 )
 
 func WaitForDirectAuth(ctx context.Context, config *rest.Config, space string) error {
-	return launcher.WaitForDirectAuth(ctx, config, space)
+	return observation.WaitTenant(ctx, config, "direct-auth", space)
 }
 func WaitForTenantActivationPolicies(ctx context.Context, config *rest.Config, space string) error {
-	return launcher.WaitForTenantActivationPolicies(ctx, config, space)
+	return observation.WaitTenant(ctx, config, "tenant-activation", space)
 }
 func WaitForLauncherPolicies(ctx context.Context, config *rest.Config, space string, tenantAPI bool) error {
-	return launcher.WaitForLauncherPolicies(ctx, config, space, tenantAPI)
+	check := "launcher"
+	if tenantAPI {
+		check = "launcher-api"
+	}
+	return observation.WaitTenant(ctx, config, check, space)
 }
 
 // RecoverLauncherUpgrade reconciles an abandoned, equivalent pending upgrade.

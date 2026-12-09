@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	catalog "github.com/beclab/Olares/framework/app-service/networkpolicy"
+	"github.com/beclab/Olares/framework/app-service/networkpolicy/observation"
 	"github.com/stretchr/testify/require"
 	"helm.sh/helm/v3/pkg/chart"
 	"helm.sh/helm/v3/pkg/engine"
@@ -71,6 +73,23 @@ metadata:
 			}
 		},
 	}
+	// Exercise the production decision contract for mesh resources. The Helm
+	// client itself may read only the ordinary Namespace in this fixture.
+	r.policyReview = func(q observation.Review) (string, error) {
+		live, err := r.lookup(schema.GroupVersionKind{Group: "policy.linkerd.io", Version: "v1alpha1", Kind: q.Kind}, meshResourceKey{namespace: q.Namespace, name: q.Name, kind: q.Kind})
+		if apierrors.IsNotFound(err) {
+			return "missing", nil
+		}
+		if err != nil {
+			return "", err
+		}
+		current := live.DeepCopy()
+		current.SetGroupVersionKind(schema.GroupVersionKind{Group: "policy.linkerd.io", Version: "v1alpha1", Kind: q.Kind})
+		current.SetName(q.Name)
+		current.SetNamespace(q.Namespace)
+		return q.Evaluate(t.Context(), fake.NewSimpleDynamicClient(runtime.NewScheme(), current))
+	}
+	policy.SetLabels(map[string]string{catalog.OwnerLabel: catalog.Owner})
 	run := func() (string, error) {
 		out, err := r.Run(bytes.NewBufferString(manifest))
 		if err != nil {
@@ -83,16 +102,22 @@ metadata:
 		!strings.Contains(output, "kind: Deployment") {
 		t.Fatalf("unexpected ownership-preserving manifest: %q, %v", output, err)
 	}
+	key := meshResourceKey{group: "policy.linkerd.io", kind: "AuthorizationPolicy", namespace: r.namespace, name: "market-progress", mesh: true}
+	r.previous[key] = schema.GroupVersionKind{Group: key.group, Version: "v1alpha1", Kind: key.kind}
+	if _, err := run(); err == nil {
+		t.Fatal("suppressed a previously tracked policy without the keep annotation and verified adoption")
+	}
+	delete(r.previous, key)
 
 	policy.Object["spec"] = map[string]any{}
-	if _, err := run(); err == nil || !strings.Contains(err.Error(), "different spec") {
+	if _, err := run(); err == nil {
 		t.Fatalf("external policy drift accepted: %v", err)
 	}
 	policy.SetLabels(map[string]string{"app.kubernetes.io/managed-by": "Helm"})
 	policy.SetAnnotations(map[string]string{"meta.helm.sh/release-name": "os-framework", "meta.helm.sh/release-namespace": "os-framework"})
 	output, err = run()
-	if err != nil || !strings.Contains(output, "market-progress") {
-		t.Fatalf("same-release policy was not rendered: %q, %v", output, err)
+	if err == nil || strings.Contains(output, "market-progress") {
+		t.Fatalf("Helm rendered an unadopted policy: %q %v", output, err)
 	}
 
 	if _, err := r.render(bytes.NewBufferString(manifest), true); err != nil {
@@ -101,15 +126,19 @@ metadata:
 	if _, err := run(); err == nil || !strings.Contains(err.Error(), "ownership changed") {
 		t.Fatalf("previously tracked external object was safe to delete: %v", err)
 	}
+	// Isolate the Namespace ownership check from map iteration over both objects.
+	oldPolicy := r.previous[key]
+	delete(r.previous, key)
 	if _, err := r.Run(&bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "ownership changed") {
 		t.Fatalf("omitting a previously tracked object would delete the current owner's resource: %v", err)
 	}
+	r.previous[key] = oldPolicy
 	r.lookup = func(gvk schema.GroupVersionKind, key meshResourceKey) (*unstructured.Unstructured, error) {
 		return nil, apierrors.NewNotFound(schema.GroupResource{Group: gvk.Group, Resource: gvk.Kind}, key.name)
 	}
 	output, err = run()
-	if err != nil || !strings.Contains(output, "os-app-access") || !strings.Contains(output, "market-progress") {
-		t.Fatalf("fresh installation did not render missing resources: %q, %v", output, err)
+	if err == nil || strings.Contains(output, "market-progress") {
+		t.Fatalf("missing controller policy reached Helm: %q %v", output, err)
 	}
 	unavailable := errors.New("apiserver unavailable")
 	r.lookup = func(schema.GroupVersionKind, meshResourceKey) (*unstructured.Unstructured, error) {

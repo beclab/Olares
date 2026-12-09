@@ -5,11 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"time"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/security"
-
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
@@ -32,10 +33,10 @@ func ReconcileAccessPolicy(ctx context.Context, c client.Client, u *unstructured
 		if err := b.withdraw(ctx, c); err != nil {
 			return err
 		}
+		if err := b.confirmWithdrawal(ctx, c, u); err != nil {
+			return err
+		}
 		if deleting && controllerutil.ContainsFinalizer(u, bindingFinalizer) {
-			if err := b.transportWithdrawn(ctx, c); err != nil {
-				return err
-			}
 			original := u.DeepCopy()
 			controllerutil.RemoveFinalizer(u, bindingFinalizer)
 			return c.Patch(ctx, u, client.MergeFromWithOptions(original, client.MergeFromWithOptimisticLock{}))
@@ -73,6 +74,54 @@ func ReconcileAccessPolicy(ctx context.Context, c client.Client, u *unstructured
 		return errors.Join(err, b.withdrawAllows(ctx, c))
 	}
 	return nil
+}
+
+// A revoke receipt refers to the current immutable grant and generation. Only
+// the projection writer may publish it after reading both enforcement APIs.
+func withdrawalConfirmed(u *unstructured.Unstructured) bool {
+	conditions, _, _ := unstructured.NestedSlice(u.Object, "status", "conditions")
+	return value(u.Object, "spec", "desiredState") == DesiredRevoked && currentCondition(conditions, u.GetGeneration(), "Withdrawn")
+}
+
+func (b boundPolicy) confirmWithdrawal(ctx context.Context, c client.Client, u *unstructured.Unstructured) error {
+	labels := client.MatchingLabels{ManagedByLabel: ManagedByAccessPolicy, PolicyNameLabel: projectionOwner(b.policy)}
+	for _, kind := range []schema.GroupVersionKind{
+		{Group: "policy.linkerd.io", Version: "v1alpha1", Kind: "AuthorizationPolicyList"},
+		{Group: "networking.k8s.io", Version: "v1", Kind: "NetworkPolicyList"},
+	} {
+		var live unstructured.UnstructuredList
+		live.SetGroupVersionKind(kind)
+		if err := c.List(ctx, &live, labels); err != nil {
+			return err
+		}
+		if len(live.Items) != 0 {
+			return fmt.Errorf("grant %s still has %s projections", u.GetName(), kind.Kind)
+		}
+	}
+	if u.GetDeletionTimestamp() != nil || withdrawalConfirmed(u) {
+		return nil
+	}
+	conditions, _, err := unstructured.NestedSlice(u.Object, "status", "conditions")
+	if err != nil {
+		return err
+	}
+	filtered := conditions[:0]
+	for _, item := range conditions {
+		existing, _ := item.(map[string]any)
+		if existing["type"] != "Withdrawn" {
+			filtered = append(filtered, item)
+		}
+	}
+	conditions = append(filtered, map[string]any{"type": "Withdrawn", "status": "True", "reason": "ProjectionsRemoved",
+		"message": "Receiver permissions and transport grants have been withdrawn", "observedGeneration": u.GetGeneration(),
+		"lastTransitionTime": time.Now().UTC().Format(time.RFC3339)})
+	if u.Object["status"] == nil {
+		u.Object["status"] = map[string]any{}
+	}
+	if err := unstructured.SetNestedSlice(u.Object, conditions, "status", "conditions"); err != nil {
+		return err
+	}
+	return c.Status().Update(ctx, u)
 }
 
 func (b boundPolicy) withdraw(ctx context.Context, c client.Client) error {
