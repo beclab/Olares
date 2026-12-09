@@ -22,8 +22,6 @@ const (
 	// app-gateway data plane. Lite line: always reconciled when the Gateway
 	// exists; Full caller opt-in gating is a separate future WI.
 	InClusterCallerIngressNPName = "app-gateway-incluster-caller-ingress-np"
-	RouteControlComponentLabel   = "app.kubernetes.io/component"
-	RouteControlComponentValue   = "route-control"
 	NamespaceOwnerLabel          = "bytetrade.io/ns-owner"
 )
 
