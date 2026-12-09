@@ -8,6 +8,7 @@ import (
 
 	"github.com/beclab/Olares/cli/pkg/common"
 	"github.com/beclab/Olares/cli/pkg/core/util"
+	"github.com/beclab/Olares/cli/pkg/release"
 )
 
 type Manager struct {
@@ -24,7 +25,7 @@ func NewManager(olaresRepoRoot, distPath string) *Manager {
 
 func (m *Manager) Package() error {
 	modules := []string{"apps", "framework", "daemon", "infrastructure", "platform", "vendor"}
-	buildTemplate := "build/base-package"
+	buildTemplate := filepath.Join(m.olaresRepoRoot, "build/base-package")
 
 	// Copy template files
 	if err := util.CopyDirectory(buildTemplate, m.distPath); err != nil {
@@ -65,16 +66,26 @@ func (m *Manager) Package() error {
 		return err
 	}
 
-	return nil
+	direct, err := release.HasDirectAuth(m.olaresRepoRoot)
+	if err != nil || !direct {
+		return err
+	}
+	config := filepath.Join(m.distPath, "wizard/config")
+	if err := os.RemoveAll(filepath.Join(config, "apps/systemserver")); err != nil {
+		return err
+	}
+	for _, file := range []string{"provider-mesh.yaml", "traffic-policy-enrollment.yaml"} {
+		if err := os.Remove(filepath.Join(config, "apps/infisical/templates", file)); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+	}
+	return util.CopyFile(filepath.Join(m.olaresRepoRoot, "cli/pkg/bootstrap/trafficpolicy/olares-traffic-policy-controller.yaml"), filepath.Join(config, "network-policy-controller.yaml"))
 }
 
 func (m *Manager) packageModule(mod string) error {
-	var distDeployType string
-	switch mod {
-	case "platform":
+	distDeployType := "os-framework"
+	if mod == "platform" {
 		distDeployType = "os-platform"
-	case "framework":
-		distDeployType = "os-framework"
 	}
 	modPath := filepath.Join(m.olaresRepoRoot, mod)
 	err := filepath.Walk(modPath, func(path string, info os.FileInfo, err error) error {
@@ -116,10 +127,14 @@ func (m *Manager) packageModule(mod string) error {
 
 func (m *Manager) packageLauncher() error {
 	fmt.Println("packaging launcher ...")
-	return util.CopyDirectory(
+	launcher := filepath.Join(m.distPath, "wizard/config/launcher")
+	if err := util.CopyDirectory(
 		filepath.Join(m.olaresRepoRoot, "framework/bfl/.olares/config/launcher"),
-		filepath.Join(m.distPath, "wizard/config/launcher"),
-	)
+		launcher,
+	); err != nil {
+		return err
+	}
+	return util.CopyFile(filepath.Join(m.olaresRepoRoot, "framework/l4-bfl-proxy/.olares/Olares.yaml"), filepath.Join(launcher, "l4-proxy-release.yaml"))
 }
 
 func (m *Manager) packageGPU() error {

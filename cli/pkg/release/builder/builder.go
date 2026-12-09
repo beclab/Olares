@@ -2,11 +2,15 @@ package builder
 
 import (
 	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+
 	"github.com/beclab/Olares/cli/pkg/core/util"
+	"github.com/beclab/Olares/cli/pkg/release"
 	"github.com/beclab/Olares/cli/pkg/release/app"
 	"github.com/beclab/Olares/cli/pkg/release/manifest"
-	"os"
-	"path/filepath"
 )
 
 type Builder struct {
@@ -35,6 +39,20 @@ func NewBuilder(olaresRepoRoot, version, cdnURL string, ignoreMissingImages bool
 }
 
 func (b *Builder) Build() (string, error) {
+	var releaseID string
+	direct, err := release.HasDirectAuth(b.olaresRepoRoot)
+	if err != nil {
+		return "", err
+	}
+	if direct {
+		cmd := exec.Command("git", "rev-parse", "--short=7", "HEAD")
+		cmd.Dir = b.olaresRepoRoot
+		out, err := cmd.Output()
+		if err != nil {
+			return "", fmt.Errorf("resolve installer source revision: %w", err)
+		}
+		releaseID = strings.TrimSpace(string(out))
+	}
 	// Clean previous build
 	if err := os.RemoveAll(b.distPath); err != nil {
 		return "", fmt.Errorf("failed to clean previous dist directory: %v", err)
@@ -51,16 +69,16 @@ func (b *Builder) Build() (string, error) {
 	}
 
 	// Generate manifest
-	if err := b.manifestManager.Generate(); err != nil {
+	if err := b.manifestManager.GenerateForRelease(b.version, releaseID); err != nil {
 		return "", fmt.Errorf("failed to generate manifest: %v", err)
 	}
 
 	// archive the install-wizard
-	return b.archive()
+	return b.archive(releaseID)
 
 }
 
-func (b *Builder) archive() (string, error) {
+func (b *Builder) archive(releaseID string) (string, error) {
 	versionStr := "v" + b.version
 	files := []string{
 		filepath.Join(b.distPath, "wizard/config/settings/templates/terminus_cr.yaml"),
@@ -71,6 +89,11 @@ func (b *Builder) archive() (string, error) {
 	}
 
 	for _, file := range files {
+		if releaseID != "" {
+			if err := util.ReplaceInFile(file, "#__RELEASE_ID__", releaseID); err != nil {
+				return "", err
+			}
+		}
 		if err := util.ReplaceInFile(file, "#__VERSION__", b.version); err != nil {
 			return "", err
 		}
