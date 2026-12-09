@@ -41,6 +41,17 @@ ffprobe -v error -show_entries format=duration:stream=codec_name,channels,sample
 ffmpeg -i meeting.m4a -vn -ar 16000 -ac 1 -c:a flac meeting-16k-mono.flac
 ```
 
+## Speech workbench jobs
+
+Use `router call speech` with a model whose catalog card declares creative speech generation. Router returns a generation ID that points to a job in that model's speech workbench. The audio is also available in the workbench history for the same Olares user.
+
+```
+olares-cli router call speech --model Olares/Qwen/Qwen3-TTS-12Hz-1.7B --no-wait -o json -- "Read this aloud."
+olares-cli router call speech --id <generation-id> --out speech.wav
+```
+
+Use a stable `--idempotency-key` when a submission may be retried. Keep the generation ID to collect the same job. The workbench selects a preset voice unless one is specified with `--voice`. Use `--format mp3` to request MP3.
+
 ## Asynchronous tasks
 
 Submit asynchronously only when the selected HTTP operation advertises async support, and preserve both the task id and exact model reference. WebSocket and HTTP chunked streams cannot be async. `task get` collects a text result; `task result` collects a binary one:

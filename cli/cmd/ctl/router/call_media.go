@@ -159,7 +159,8 @@ type mediaOptions struct {
 	// Idempotent asks for a key on the submit, which only the music routes
 	// honor. It is what makes a submit whose answer was lost safe to send
 	// again: without it the retry is a second track and a second bill.
-	Idempotent bool
+	Idempotent     bool
+	IdempotencyKey string
 }
 
 func newCallImageCommand(f *cmdutil.Factory) *cobra.Command {
@@ -457,11 +458,16 @@ func runMedia(ctx context.Context, f *cmdutil.Factory, kind mediaKind, opts medi
 	// whole-request deadline, which can truncate an otherwise healthy content
 	// download.  Keep authentication and refresh handling, but use the streaming
 	// client whose lifetime is governed by the command context and --timeout.
-	pc, err := prepareLongRequest(ctx, f)
-	if err != nil {
-		return err
+	var dp *routerClient
+	if auth := resolveDataPlaneAuth(opts.APIKey); auth.Mode == authHost {
+		dp = newRouterClient(&http.Client{}, auth.Base, "")
+	} else {
+		pc, err := prepareLongRequest(ctx, f)
+		if err != nil {
+			return err
+		}
+		dp = dataPlane(pc, opts.APIKey)
 	}
-	dp := dataPlane(pc, opts.APIKey)
 
 	var gen generationView
 	switch {
@@ -530,9 +536,13 @@ func submitMedia(ctx context.Context, dp *routerClient, kind mediaKind, opts med
 	// between a record to come back to and a one-shot answer.
 	async := dp.withHeader("Prefer", "respond-async")
 	if opts.Idempotent {
-		key, err := idempotencyKey()
-		if err != nil {
-			return nil, err
+		key := opts.IdempotencyKey
+		if key == "" {
+			var err error
+			key, err = idempotencyKey()
+			if err != nil {
+				return nil, err
+			}
 		}
 		async = async.withHeader("Idempotency-Key", key)
 	}

@@ -111,6 +111,7 @@ the credential that made it, and may cost money.
 	cmd.AddCommand(newCallTranscribeCommand(f))
 	cmd.AddCommand(newCallListenCommand(f))
 	cmd.AddCommand(newCallSpeakCommand(f))
+	cmd.AddCommand(newCallSpeechGenerationCommand(f))
 	cmd.AddCommand(newCallCloneCommand(f))
 	cmd.AddCommand(newCallVoiceCommand(f))
 	cmd.AddCommand(newCallHistoryCommand(f))
