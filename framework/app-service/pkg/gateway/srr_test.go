@@ -245,3 +245,17 @@ func TestBuildSpecForEntranceApplicationMalformedThirdLevelFallsBack(t *testing.
 		t.Fatalf("hostPatterns = %v, want fallback %q", spec.HostPatterns, wantHost)
 	}
 }
+
+func TestExplicitEntrancePortNeverFallsBack(t *testing.T) {
+	a := &appv1alpha1.Application{Spec: appv1alpha1.ApplicationSpec{Name: "notes", Appid: "notesid", Namespace: "notes-alice", Owner: "alice"}}
+	svc := &corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: a.Spec.Namespace}, Spec: corev1.ServiceSpec{Ports: []corev1.ServicePort{{Port: 53, Protocol: corev1.ProtocolUDP}, {Port: 8080, Protocol: corev1.ProtocolTCP}}}}
+	for _, tc := range []struct{ requested, policy, reference int32 }{{0, 8080, 8080}, {53, 0, 53}, {81, 0, 81}, {8080, 8080, 8080}} {
+		if got := EntranceServicePort(svc, tc.requested); got != tc.policy {
+			t.Fatalf("request %d selected port %d", tc.requested, got)
+		}
+		s, err := BuildSpecForEntrance(a, appv1alpha1.Entrance{Name: "web", Host: "web", Port: tc.requested}, 0, 1, svc, "example.org", srrv1alpha1.EntranceClassShared)
+		if err != nil || s.Upstream.Port != tc.reference {
+			t.Fatalf("request %d: upstream=%+v err=%v", tc.requested, s.Upstream, err)
+		}
+	}
+}
