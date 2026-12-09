@@ -273,7 +273,9 @@ func epTaskResult(id string) string { return epTask(id) + "/result" }
 // data plane. A receipt names its own follow-up routes and Router writes them
 // relative, so anything else is not Router redirecting a client — it is a
 // response steering one, and the id alone already reaches the task.
-func onDataPlane(p string) bool { return strings.HasPrefix(p, dataPlaneAPI+"/") }
+func onDataPlane(p string) bool {
+	return strings.HasPrefix(p, dataPlaneAPI+"/") || p == "/v2/generations" || strings.HasPrefix(p, "/v2/generations/")
+}
 
 // hostProxyBase turns the /v1 root a host application publishes for its
 // Router proxy into the base every data-plane path here is appended to.
