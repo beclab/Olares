@@ -208,9 +208,12 @@ func (m *Manager) scan(version, releaseID string) error {
 	m.requiredImages = nil
 	var images []string
 	uniqueComponents := make(map[string]BinaryOutput)
-	script, err := release.DirectAuthScript(m.olaresRepoRoot)
+	direct, err := release.HasDirectAuth(m.olaresRepoRoot)
 	if err != nil {
 		return err
+	}
+	if direct {
+		m.requiredImages = make(map[string]bool)
 	}
 	err = filepath.Walk(m.olaresRepoRoot, func(filePath string, info os.FileInfo, err error) error {
 		if err != nil {
@@ -226,12 +229,12 @@ func (m *Manager) scan(version, releaseID string) error {
 			}
 			return nil
 		}
-		if script != "" && !strings.Contains(filepath.ToSlash(filePath), "/.olares/") {
+		if direct && !strings.Contains(filepath.ToSlash(filePath), "/.olares/") {
 			return nil
 		}
 		// The retired chart is removed from the direct Auth bundle. Exclude its
 		// images only when building a source checkout with that install contract.
-		if script != "" && strings.Contains(filepath.ToSlash(filePath), "/config/user/helm-charts/systemserver/") {
+		if direct && strings.Contains(filepath.ToSlash(filePath), "/config/user/helm-charts/systemserver/") {
 			return nil
 		}
 
@@ -310,11 +313,20 @@ func (m *Manager) scan(version, releaseID string) error {
 			return fmt.Errorf("failed to patch image %s: %v", image, err)
 		}
 
-		if _, err := dockerref.ParseDockerRef(image); err != nil {
+		ref, err := dockerref.ParseDockerRef(image)
+		if err != nil {
 			continue
 		}
 
 		uniqueImages[image] = struct{}{}
+		// These workloads are required for an offline first login, even when
+		// the caller allows optional images to be skipped.
+		if direct {
+			switch dockerref.FamiliarName(ref) {
+			case "beclab/auth", "beclab/envoy-gateway", "beclab/app-service", "beclab/bfl", "beclab/l4-bfl-proxy":
+				m.requiredImages[image] = true
+			}
+		}
 	}
 
 	var sortedImages []string
@@ -323,23 +335,7 @@ func (m *Manager) scan(version, releaseID string) error {
 	}
 	sort.Strings(sortedImages)
 	m.extractedImages = sortedImages
-	if script != "" {
-		m.extractedImages, err = directAuthManifest(script, sortedImages)
-		if err != nil {
-			return err
-		}
-		// With no input images, the release script emits only the mandatory pins.
-		required, err := directAuthManifest(script, nil)
-		if err != nil {
-			return err
-		}
-		m.requiredImages = make(map[string]bool, len(required))
-		for _, image := range required {
-			m.requiredImages[image] = true
-		}
-	}
-
-	if script != "" {
+	if direct {
 		if _, ok := uniqueComponents["olaresd"]; !ok {
 			return fmt.Errorf("direct Auth bundle is missing the olaresd component")
 		}
@@ -356,24 +352,6 @@ func (m *Manager) scan(version, releaseID string) error {
 	}
 
 	return nil
-}
-
-// Use the same images.mf interface as the shell installer.
-func directAuthManifest(script string, images []string) ([]string, error) {
-	dir, err := os.MkdirTemp("", "olares-image-manifest-*")
-	if err != nil {
-		return nil, err
-	}
-	defer os.RemoveAll(dir)
-	path := filepath.Join(dir, "images.mf")
-	if err := os.WriteFile(path, []byte(strings.Join(images, "\n")), 0600); err != nil {
-		return nil, err
-	}
-	if err := release.RunDirectAuth(script, "manifest", path); err != nil {
-		return nil, err
-	}
-	data, err := os.ReadFile(path)
-	return strings.Fields(string(data)), err
 }
 
 func (m *Manager) getLatestDailyBuildTagAndCommit() (string, string, error) {

@@ -231,6 +231,8 @@ func TestTenantNATSMeshKeepsServerFirstTrafficIntercepted(t *testing.T) {
 	}
 }
 
+const authReleaseImage = "beclab/auth@sha256:8a5bdae388721789edc5ae815349e49b5bacee5c10548e14a58c1983dadbcdb7"
+
 func TestAutheliaColdStartUsesCompatibleLLDAPIdentity(t *testing.T) {
 	docs := renderNonceManifests(t, "os-framework", "alice",
 		"../../../authelia/.olares/config/cluster/deploy/auth_backend_identity.yaml",
@@ -240,7 +242,6 @@ func TestAutheliaColdStartUsesCompatibleLLDAPIdentity(t *testing.T) {
 	if pod["metadata"].(map[string]any)["annotations"].(map[string]any)["config.linkerd.io/proxy-enable-native-sidecar"] != "true" {
 		t.Fatal("database init can start before its mesh proxy")
 	}
-	const releaseImage = "beclab/auth:1.12.9-d9463fe8"
 	var authImage string
 	for _, container := range spec["containers"].([]any) {
 		c := container.(map[string]any)
@@ -249,8 +250,8 @@ func TestAutheliaColdStartUsesCompatibleLLDAPIdentity(t *testing.T) {
 			break
 		}
 	}
-	if authImage != releaseImage {
-		t.Fatalf("cold-start Authelia image = %q, want %q", authImage, releaseImage)
+	if authImage != authReleaseImage {
+		t.Fatalf("cold-start Authelia image = %q, want %q", authImage, authReleaseImage)
 	}
 
 	if spec["serviceAccountName"] != "os-internal" || spec["serviceAccount"] != "os-internal" {
@@ -298,8 +299,7 @@ func TestDirectAuthPublishesGatewayVerificationPort(t *testing.T) {
 		Data:       map[string]string{"inventory": `{"directAuth":true}`},
 	}
 	cluster := activationLookupClient{dynamicfake.NewSimpleDynamicClient(scheme, record)}
-	image := "beclab/auth@sha256:" + strings.Repeat("a", 64)
-	docs, err := renderMeshWithCluster(t, "auth", namespace, true, map[string]any{"directAuthImage": image}, cluster,
+	docs, err := renderMeshWithCluster(t, "auth", namespace, true, map[string]any{}, cluster,
 		"../../../authelia/.olares/config/cluster/deploy/auth_backend_deploy.yaml")
 	if err != nil {
 		t.Fatal(err)
@@ -315,7 +315,7 @@ func TestDirectAuthPublishesGatewayVerificationPort(t *testing.T) {
 		for _, port := range c["ports"].([]any) {
 			found = found || reflect.DeepEqual(port, want)
 		}
-		if !found || c["image"] != image {
+		if !found || c["image"] != authReleaseImage {
 			t.Fatalf("Authelia image %v, ports %v; want release digest and verify on 9092", c["image"], c["ports"])
 		}
 		ports := docs["Service/authelia-entry-verify"]["spec"].(map[string]any)["ports"].([]any)
@@ -329,6 +329,38 @@ func TestDirectAuthPublishesGatewayVerificationPort(t *testing.T) {
 		return
 	}
 	t.Fatal("Authelia container missing")
+}
+
+func TestPackagedChartRetiresTenantProxyWithoutImageOverrides(t *testing.T) {
+	docs, err := renderMeshManifests(t, map[string]any{},
+		"../../.olares/config/cluster/deploy/appservice_deploy.yaml",
+		"../../../app-gateway/.olares/config/cluster/deploy/direct-auth-admission.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const name = "olares-retired-tenant-proxy"
+	policy := docs["ValidatingAdmissionPolicy/"+name]
+	binding := docs["ValidatingAdmissionPolicyBinding/"+name]
+	if policy == nil || binding == nil || policy["spec"].(map[string]any)["failurePolicy"] != "Fail" {
+		t.Fatal("missing fail-closed tenant proxy admission")
+	}
+	spec := binding["spec"].(map[string]any)
+	if spec["policyName"] != name || !reflect.DeepEqual(spec["validationActions"], []any{"Deny", "Audit"}) {
+		t.Fatal("tenant proxy admission is not enforced", spec)
+	}
+	pod := docs["StatefulSet/app-service"]["spec"].(map[string]any)["template"].(map[string]any)
+	for _, item := range pod["spec"].(map[string]any)["containers"].([]any) {
+		container := item.(map[string]any)
+		if container["name"] != "app-service" {
+			continue
+		}
+		for _, env := range container["env"].([]any) {
+			if reflect.DeepEqual(env, map[string]any{"name": "OLARES_TENANT_PROXY", "value": "retired"}) {
+				return
+			}
+		}
+	}
+	t.Fatal("app-service would reconcile policies for the retired tenant proxy")
 }
 
 type activationLookupClient struct {

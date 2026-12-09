@@ -135,7 +135,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: controller
-          image: beclab/app-service:c369a750b
+          image: beclab/app-service@sha256:39689ed2c96d9df271756c792a11f305da9be106f5fdcc23633df61eecb7dd01
           imagePullPolicy: IfNotPresent
           command: [/olares-traffic-policy-controller]
           env:

@@ -19,8 +19,6 @@ IGNORE_IMAGES=(
     "jaegertracing/jaeger:2.3.0"
 )
 
-python3 "$BASE_DIR/direct-auth-images.py" validate || exit 1
-
 rm -rf "$BASE_DIR/../.manifest"
 mkdir -p "$BASE_DIR/../.manifest"
 
@@ -63,5 +61,3 @@ if [[ "$OSTYPE" == "darwin"* ]]; then
 else
     bash -c "sed -i 's/backup-server:vvalue/backup-server:v$backup_version/' ${IMAGE_MANIFEST}"
 fi
-
-python3 "$BASE_DIR/direct-auth-images.py" manifest "$IMAGE_MANIFEST"

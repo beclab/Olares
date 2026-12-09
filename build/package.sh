@@ -17,8 +17,6 @@ echo ${DIST}
 set -o pipefail
 set -e
 
-python3 build/direct-auth-images.py validate
-
 if [ ! -d ${DIST} ]; then
     mkdir -p ${DIST}
     cp -rf ${BUILD_TEMPLATE}/* ${DIST}/.
@@ -108,6 +106,7 @@ echo "packaging env config ..."
 run_cmd "cp -rf build/system-env.yaml ${DIST}/system-env.yaml"
 run_cmd "cp -rf build/user-env.yaml ${DIST}/user-env.yaml"
 
-python3 build/direct-auth-images.py stage "${wizard_config}"
+cp cli/pkg/bootstrap/trafficpolicy/olares-traffic-policy-controller.yaml "${wizard_config}/network-policy-controller.yaml"
+cp "${BUILD_TEMPLATE}/wizard/config/os-chart-template/values.yaml" "${wizard_config}/os-framework/values.yaml"
 
 echo "packaging completed"

@@ -1,4 +1,3 @@
-{{- if .Values.directAuthImage }}
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -27,4 +26,3 @@ metadata:
 spec:
   policyName: olares-retired-tenant-proxy
   validationActions: [Deny, Audit]
-{{- end }}

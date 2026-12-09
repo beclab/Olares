@@ -40,11 +40,11 @@ func NewBuilder(olaresRepoRoot, version, cdnURL string, ignoreMissingImages bool
 
 func (b *Builder) Build() (string, error) {
 	var releaseID string
-	script, err := release.DirectAuthScript(b.olaresRepoRoot)
+	direct, err := release.HasDirectAuth(b.olaresRepoRoot)
 	if err != nil {
 		return "", err
 	}
-	if script != "" {
+	if direct {
 		cmd := exec.Command("git", "rev-parse", "--short=7", "HEAD")
 		cmd.Dir = b.olaresRepoRoot
 		out, err := cmd.Output()

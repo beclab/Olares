@@ -36,7 +36,6 @@ const controllerName = catalog.Owner
 var trafficControllerManifest string
 
 var digestLine = regexp.MustCompile(`(?m)^          image: beclab/app-service@sha256:[0-9a-f]{64}$`)
-var sourceImageLine = regexp.MustCompile(`(?m)^          image: beclab/app-service:[a-zA-Z0-9._-]+$`)
 
 // pinnedManifest imports the package's image digest. The CLI defines all RBAC,
 // admission and system-rule authority in its embedded release manifest.
@@ -46,7 +45,7 @@ func pinnedManifest(dir string) (string, error) {
 		return "", err
 	}
 	image := digestLine.Find(data)
-	if image == nil || string(data) != sourceImageLine.ReplaceAllString(trafficControllerManifest, string(image)) {
+	if image == nil || string(data) != digestLine.ReplaceAllString(trafficControllerManifest, string(image)) {
 		return "", fmt.Errorf("invalid release manifest for %s", controllerName)
 	}
 	return string(data), nil

@@ -2,8 +2,6 @@ package app
 
 import (
 	"bytes"
-	"encoding/json"
-	"errors"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -18,27 +16,14 @@ func TestPackageRetiresLegacyNetworkPoliciesOnReuse(t *testing.T) {
 	dist := filepath.Join(t.TempDir(), "dist")
 	config := filepath.Join(dist, "wizard/config")
 	const manifest = "network-policy-controller.yaml"
-	pins := map[string]string{}
-	for i, name := range []string{"auth", "envoy-gateway", "app-service", "bfl", "l4-bfl-proxy"} {
-		pins[name] = "beclab/" + name + "@sha256:" + strings.Repeat(string("abcde"[i]), 64)
-		t.Setenv("OLARES_"+strings.ToUpper(strings.ReplaceAll(name, "-", "_"))+"_IMAGE", pins[name])
-	}
-	// This test stages the real source tree. Once a release lock is committed,
-	// its reviewed references take precedence over the fixture environment.
-	data, err := os.ReadFile(filepath.Join(root, "build/direct-auth-images.json"))
-	if err == nil {
-		pins = nil
-		if err := json.Unmarshal(data, &pins); err != nil {
-			t.Fatal(err)
-		}
-	} else if !errors.Is(err, os.ErrNotExist) {
-		t.Fatal(err)
-	}
 	want, err := os.ReadFile(filepath.Join(root, "cli/pkg/bootstrap/trafficpolicy/olares-traffic-policy-controller.yaml"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	want = regexp.MustCompile(`beclab/app-service(?::[\w.-]+|@sha256:[0-9a-f]{64})`).ReplaceAll(want, []byte(pins["app-service"]))
+	image := regexp.MustCompile(`beclab/app-service@sha256:[0-9a-f]{64}`).Find(want)
+	if len(image) == 0 {
+		t.Fatal("bootstrap controller must declare an immutable app-service image")
+	}
 	run := func() {
 		t.Helper()
 		cmd := exec.Command("bash", "build/package.sh")
@@ -55,7 +40,7 @@ func TestPackageRetiresLegacyNetworkPoliciesOnReuse(t *testing.T) {
 		// The CLI embeds the active bootstrap. Both installation phases must
 		// select the same app-service image in a clean or reused bundle.
 		stateful, err := os.ReadFile(filepath.Join(config, "os-framework/templates/deploy/appservice_deploy.yaml"))
-		if err != nil || !bytes.Contains(stateful, []byte(pins["app-service"])) || !bytes.Contains(got, []byte(pins["app-service"])) {
+		if err != nil || !bytes.Contains(stateful, image) || !bytes.Contains(got, image) {
 			t.Fatalf("bootstrap and app-service must share the packaged image digest: %v", err)
 		}
 		wizard, err := os.ReadFile(filepath.Join(config, "apps/wizard/templates/wizard_ingress.yaml"))
@@ -96,7 +81,7 @@ func TestPackageRetiresLegacyNetworkPoliciesOnReuse(t *testing.T) {
 		"os-platform/templates/deploy/middleware_native_ingress.yaml",
 	}
 	const keep = "os-framework/templates/deploy/extra-component.yaml"
-	for _, file := range append([]string{keep, manifest}, stale...) {
+	for _, file := range append([]string{keep, manifest, "os-framework/values.yaml"}, stale...) {
 		path := filepath.Join(config, file)
 		if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
 			t.Fatal(err)
@@ -118,21 +103,25 @@ func TestPackageRetiresLegacyNetworkPoliciesOnReuse(t *testing.T) {
 	if err := NewManager(root, native).Package(); err != nil {
 		t.Fatal(err)
 	}
-	for path, component := range map[string]string{
-		manifest: "app-service",
-		"os-framework/templates/deploy/appservice_deploy.yaml": "app-service",
-		"os-framework/templates/deploy/eg-control-plane.yaml":  "envoy-gateway",
-		"os-framework/values.yaml":                             "auth",
-		"launcher/l4-proxy-release.yaml":                       "l4-bfl-proxy",
-		"launcher/templates/bfl_deploy.yaml":                   "bfl",
+	// Both packagers must preserve the release references declared in source.
+	for path, source := range map[string]string{
+		manifest: "cli/pkg/bootstrap/trafficpolicy/olares-traffic-policy-controller.yaml",
+		"os-framework/templates/deploy/appservice_deploy.yaml":   "framework/app-service/.olares/config/cluster/deploy/appservice_deploy.yaml",
+		"os-framework/templates/deploy/auth_backend_deploy.yaml": "framework/authelia/.olares/config/cluster/deploy/auth_backend_deploy.yaml",
+		"os-framework/templates/deploy/eg-control-plane.yaml":    "framework/app-gateway/.olares/config/cluster/deploy/eg-control-plane.yaml",
+		"os-framework/values.yaml":                               "build/base-package/wizard/config/os-chart-template/values.yaml",
+		"launcher/l4-proxy-release.yaml":                         "framework/l4-bfl-proxy/.olares/Olares.yaml",
+		"launcher/templates/bfl_deploy.yaml":                     "framework/bfl/.olares/config/launcher/templates/bfl_deploy.yaml",
 	} {
-		shell, err := os.ReadFile(filepath.Join(config, path))
+		want, err := os.ReadFile(filepath.Join(root, source))
 		if err != nil {
 			t.Fatal(err)
 		}
-		goBundle, err := os.ReadFile(filepath.Join(native, "wizard/config", path))
-		if err != nil || !bytes.Equal(shell, goBundle) || !bytes.Contains(goBundle, []byte(pins[component])) {
-			t.Errorf("inconsistent %s in %s: %v", component, path, err)
+		for _, dir := range []string{config, filepath.Join(native, "wizard/config")} {
+			got, err := os.ReadFile(filepath.Join(dir, path))
+			if err != nil || !bytes.Equal(got, want) {
+				t.Errorf("packaged %s differs from %s: %v", path, source, err)
+			}
 		}
 	}
 	for _, path := range stale {

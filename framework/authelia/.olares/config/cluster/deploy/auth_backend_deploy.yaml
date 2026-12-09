@@ -321,14 +321,7 @@ spec:
           privileged: true
       containers:      
       - name: authelia
-        {{- if $direct }}
-        {{- if not (regexMatch "^([a-zA-Z0-9._:/-]+)@sha256:[0-9a-f]{64}$" (default "" .Values.directAuthImage)) }}
-        {{- fail "direct Auth requires directAuthImage pinned to a verification-capable image digest" }}
-        {{- end }}
-        image: {{ .Values.directAuthImage | quote }}
-        {{- else }}
-        image: beclab/auth:1.12.9-d9463fe8
-        {{- end }}
+        image: beclab/auth@sha256:8a5bdae388721789edc5ae815349e49b5bacee5c10548e14a58c1983dadbcdb7
         imagePullPolicy: IfNotPresent
         ports:
         - containerPort: 9091

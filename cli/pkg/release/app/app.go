@@ -67,8 +67,8 @@ func (m *Manager) Package() error {
 		return err
 	}
 
-	script, err := release.DirectAuthScript(m.olaresRepoRoot)
-	if err != nil || script == "" {
+	direct, err := release.HasDirectAuth(m.olaresRepoRoot)
+	if err != nil || !direct {
 		return err
 	}
 	config := filepath.Join(m.distPath, "wizard/config")
@@ -80,7 +80,7 @@ func (m *Manager) Package() error {
 			return err
 		}
 	}
-	return release.RunDirectAuth(script, "stage", config)
+	return util.CopyFile(filepath.Join(m.olaresRepoRoot, "cli/pkg/bootstrap/trafficpolicy/olares-traffic-policy-controller.yaml"), filepath.Join(config, "network-policy-controller.yaml"))
 }
 
 func (m *Manager) packageModule(mod string) error {

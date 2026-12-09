@@ -310,7 +310,7 @@ func writePinnedFixture(t *testing.T) string {
 	if err := os.MkdirAll(target, 0755); err != nil {
 		t.Fatal(err)
 	}
-	manifest := sourceImageLine.ReplaceAllString(trafficControllerManifest, "          image: beclab/app-service@sha256:"+strings.Repeat("a", 64))
+	manifest := digestLine.ReplaceAllString(trafficControllerManifest, "          image: beclab/app-service@sha256:"+strings.Repeat("a", 64))
 	if err := os.WriteFile(filepath.Join(target, "network-policy-controller.yaml"), []byte(manifest), 0600); err != nil {
 		t.Fatal(err)
 	}
