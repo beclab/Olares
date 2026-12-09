@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"net/http"
+	"os"
 
 	apiserver "bytetrade.io/web3os/system-server/pkg/apiserver/v1alpha1"
 	sysclientset "bytetrade.io/web3os/system-server/pkg/generated/clientset/versioned"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
+	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/client-go/rest"
 	"k8s.io/klog/v2"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -22,8 +24,14 @@ import (
 
 func main() {
 	klog.InitFlags(nil)
+	providerMeshTenant := flag.String("provider-http-mesh-tenant", "", "bind Provider requests to the mesh-granted canonical reference")
 	pflag.CommandLine.AddGoFlagSet(flag.CommandLine)
 	pflag.Parse()
+	if *providerMeshTenant != "" && (len(*providerMeshTenant) > 51 ||
+		len(validation.IsDNS1123Label(*providerMeshTenant)) != 0 ||
+		os.Getenv("MY_NAMESPACE") != "user-system-"+*providerMeshTenant) {
+		klog.Fatal("Provider HTTP mesh requires the system-server Pod's tenant namespace")
+	}
 
 	config := ctrl.GetConfigOrDie()
 
@@ -49,7 +57,7 @@ func main() {
 			go func() {
 				defer cancel()
 				if err := APIRun(apiCtx, config, sysClient,
-					permissionInformer.Lister(), providerInformer.Lister()); err != nil {
+					permissionInformer.Lister(), providerInformer.Lister(), *providerMeshTenant); err != nil {
 					panic(err)
 				}
 			}()
@@ -66,6 +74,8 @@ func main() {
 		},
 	}
 
+	// The shared process flags have already been parsed by pflag.
+	cmd.SetArgs(pflag.Args())
 	klog.Info("system-server starting ... ")
 
 	if err := cmd.Execute(); err != nil {
@@ -75,14 +85,14 @@ func main() {
 
 // APIRun is responsible for running the API server.
 func APIRun(ctx context.Context, kubeconfig *rest.Config, sysclientset *sysclientset.Clientset,
-	permissionLister v1alpha1.ApplicationPermissionLister, providerLister v1alpha1.ProviderRegistryLister,
+	permissionLister v1alpha1.ApplicationPermissionLister, providerLister v1alpha1.ProviderRegistryLister, providerMeshTenant string,
 ) error {
 	server, err := apiserver.New(ctx)
 	if err != nil {
 		return err
 	}
 
-	err = server.PrepareRun(kubeconfig, sysclientset, permissionLister, providerLister)
+	err = server.PrepareRun(kubeconfig, sysclientset, permissionLister, providerLister, providerMeshTenant)
 	if err != nil {
 		return err
 	}
