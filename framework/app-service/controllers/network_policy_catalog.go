@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	catalog "github.com/beclab/Olares/framework/app-service/networkpolicy"
+	"github.com/beclab/Olares/framework/app-service/networkpolicy/rules"
 	"github.com/beclab/Olares/framework/app-service/pkg/security"
 	core "k8s.io/api/core/v1"
 	netv1 "k8s.io/api/networking/v1"
@@ -21,7 +22,8 @@ import (
 
 func (r *NetworkPolicyReconciler) meshSources(ctx context.Context, namespace string) ([]unstructured.Unstructured, error) {
 	var objects []unstructured.Unstructured
-	if !security.IsUserSpaceNamespaces(namespace) && !security.IsUserSystemNamespaces(namespace) && namespace != "os-framework" && namespace != "os-protected" {
+	enrolled := len(rules.AdditionalReceivers(namespace)) > 0
+	if !security.IsUserSpaceNamespaces(namespace) && !security.IsUserSystemNamespaces(namespace) && namespace != "os-framework" && namespace != "os-protected" && !enrolled {
 		return nil, nil
 	}
 	if security.IsUserSystemNamespaces(namespace) {
@@ -45,7 +47,7 @@ func (r *NetworkPolicyReconciler) meshSources(ctx context.Context, namespace str
 		return objects, nil
 	}
 	kinds := []schema.GroupVersionResource{{Group: "policy.linkerd.io", Version: "v1beta3", Resource: "servers"}}
-	if namespace == "os-framework" || namespace == "os-protected" {
+	if namespace == "os-framework" || namespace == "os-protected" || enrolled {
 		kinds = append(kinds, schema.GroupVersionResource{Group: "gateway.networking.k8s.io", Version: "v1", Resource: "httproutes"})
 		for _, resource := range []string{"meshtlsauthentications", "authorizationpolicies"} {
 			kinds = append(kinds, schema.GroupVersionResource{Group: "policy.linkerd.io", Version: "v1alpha1", Resource: resource})

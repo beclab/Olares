@@ -125,6 +125,10 @@ spec:
     kind: Lease
   matchConstraints:
     resourceRules:
+      - apiGroups: ["networking.k8s.io"]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE", "DELETE"]
+        resources: ["networkpolicies"]
       - apiGroups: ["policy.linkerd.io"]
         apiVersions: ["*"]
         operations: ["CREATE", "UPDATE", "DELETE"]
@@ -144,12 +148,12 @@ spec:
         oldObject.metadata.labels['app.kubernetes.io/managed-by'] == 'access-policy')
   validations:
     - expression: >-
-        request.userInfo.username == 'system:serviceaccount:os-framework:os-internal' &&
+        request.userInfo.username == 'system:serviceaccount:kube-system:olares-traffic-policy-controller' &&
         params != null && has(params.spec.holderIdentity) &&
         has(request.userInfo.extra) &&
         'authentication.kubernetes.io/pod-uid' in request.userInfo.extra &&
         request.userInfo.extra['authentication.kubernetes.io/pod-uid'] == [params.spec.holderIdentity]
-      message: Only the app-service Pod that holds the policy writer Lease can modify managed access projections.
+      message: Only the traffic policy controller Pod that holds the policy writer Lease can modify managed access projections.
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding
@@ -166,7 +170,7 @@ spec:
       matchLabels:
         app.kubernetes.io/managed-by: access-policy
   paramRef:
-    name: app-service-access-policy-writer
+    name: olares-traffic-policy-writer
     namespace: os-app-access
     parameterNotFoundAction: Deny
   validationActions: [Deny, Audit]
@@ -276,4 +280,30 @@ metadata:
   name: olares-access-reviewed-authority
 spec:
   policyName: olares-access-reviewed-authority
+  validationActions: [Deny, Audit]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: olares-access-status-writer
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["access.olares.io"]
+        apiVersions: ["v1alpha1"]
+        operations: ["UPDATE"]
+        resources: ["appaccesspolicies/status"]
+  validations:
+    - expression: >-
+        request.namespace == 'os-app-access' &&
+        request.userInfo.username == 'system:serviceaccount:kube-system:olares-traffic-policy-controller'
+      message: Only the traffic policy controller can report grant projection or withdrawal.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: olares-access-status-writer
+spec:
+  policyName: olares-access-status-writer
   validationActions: [Deny, Audit]

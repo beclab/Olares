@@ -2,6 +2,9 @@ package frameworkmesh
 
 import (
 	"fmt"
+	"strings"
+
+	"github.com/beclab/Olares/framework/app-service/networkpolicy/rules"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
@@ -32,39 +35,11 @@ type Framework struct {
 }
 
 const apiServer = "app-service-api"
-const apiPath = "/app-service/v1"
-const appPath = "^/app-service/v1/apps/[a-z0-9]([a-z0-9-]*[a-z0-9])?"
 
-type endpoint struct{ name, method, path, pathType string }
+type endpoint = rules.Endpoint
 
-var statusEndpoints = []endpoint{
-	{"market-image-info", "POST", "/apps/image-info", "Exact"},
-	{"market-status-user", "GET", "/user-info", "Exact"},
-	{"market-status-user-resource", "GET", "/user/resource", "Exact"},
-	{"market-status-cluster-resource", "GET", "/cluster/resource", "Exact"},
-	{"market-status-version", "GET", "/terminus/version", "Exact"},
-}
-
-var marketBootstrap = []endpoint{
-	{"market-chart-admins", "GET", "/users/admins", "Exact"},
-	{"market-cluster-apps", "GET", "/all/apps", "Exact"},
-	{"market-chart-values", "GET", "/apps/oamvalues", "Exact"},
-}
-
-var tenantSettings = []endpoint{
-	{"settings-apps", "GET", "/app-service/v1/apps", "Exact"},
-	{"settings-app-env", "GET", appPath + "/env$", "RegularExpression"},
-	{"control-hub-apps", "GET", "/app-service/v1/control-hub/apps", "Exact"},
-	{"settings-compute", "GET", "/app-service/v1/compute-resources", "Exact"},
-	{"settings-system-envs", "GET", "/app-service/v1/systemenvs", "Exact"},
-	{"settings-user-envs", "GET", "/app-service/v1/userenvs", "Exact"},
-	{"settings-app-permissions", "GET", "^/app-service/v1/perms/[a-z0-9]([a-z0-9-]*[a-z0-9])?$", "RegularExpression"},
-	{"settings-app-providers", "GET", "^/app-service/v1/apps/provider-registry/[a-z0-9]([a-z0-9-]*[a-z0-9])?$", "RegularExpression"},
-	{"settings-app-entrance-reads", "GET", "^/app-service/v1/applications/[a-z0-9]([a-z0-9-]*[a-z0-9])?/(entrances|setup)$", "RegularExpression"},
-	{"settings-attachments", "GET", "^/app-service/v1/applications/[a-z0-9][a-z0-9-]*/(attachments|attachment-capabilities|device-inventory)$", "RegularExpression"},
-	{"settings-device-inventory", "GET", "/app-service/v1/hardware/device-inventory", "Exact"},
-	{"app-env-remote-options", "POST", "/app-service/v1/appenv/remote-options-proxy", "Exact"},
-	{"users", "GET", "/app-service/v1/users", "Exact"},
+func principal(role, tenant string) map[string]any {
+	return serviceAccount(rules.FrameworkPrincipal(role, tenant))
 }
 
 func (f Framework) Validate() error {
@@ -98,70 +73,63 @@ func (f Framework) AppObjects() ([]unstructured.Unstructured, error) {
 
 func (f Framework) appObjects() []unstructured.Unstructured {
 	out := []unstructured.Unstructured{}
-	market := []any{serviceAccount(Namespace, "market-sa")}
+	market := []any{principal("market", "")}
 	add := func(e endpoint, users []any) {
-		out = append(out, routeObjects(apiServer, e.name, []any{httpMatch(e.method, apiPath+e.path, e.pathType, "")}, users)...)
+		out = append(out, routeObjects(apiServer, e.Name, []any{httpMatch(e.Method, e.Path, e.PathType, "")}, users)...)
 	}
-	for _, e := range statusEndpoints {
+	for _, e := range rules.FrameworkHTTP("market-status") {
 		add(e, market)
 	}
 	if f.Phase != Prepared && f.Phase != LegacyPreparedMarket {
-		add(endpoint{"settings-system-envs-gateway-save", "PUT", "/settings/systemenvs", "Exact"}, []any{serviceAccount("os-gateway", "app-gateway-proxy")})
+		for _, e := range rules.FrameworkHTTP("gateway-settings") {
+			add(e, []any{principal("gateway", "")})
+		}
 	}
 	if f.Phase == LegacyPreparedMarket || f.Phase == PreparedMarket || f.Phase == StrictMarket {
-		for _, e := range marketBootstrap {
+		for _, e := range rules.FrameworkHTTP("market-bootstrap") {
 			add(e, market)
 		}
 	}
 	for _, t := range f.Tenants {
 		out = append(out, tenantAPI(t, f.DirectAuth)...)
 	}
-	return append(out, server(apiServer, 6755, map[string]any{"tier": "app-service", "traffic.olares.io/app-service-api-mtls": "required"}))
+	return append(out, listener(apiServer))
 }
 
 func tenantAPI(t Tenant, direct bool) []unstructured.Unstructured {
 	var out []unstructured.Unstructured
-	proxy := []any{serviceAccount("user-system-"+t.Name, "bytetrade-sys-ops")}
+	proxy := []any{principal("legacy-proxy", t.Name)}
 	if direct {
-		proxy = []any{serviceAccount("user-space-"+t.Name, "system-frontend")}
+		proxy = []any{principal("desktop", t.Name)}
 	}
-	market := serviceAccount(Namespace, "market-sa")
+	market := principal("market", "")
 	add := func(name string, matches []any, identities []any) {
 		out = append(out, routeObjects(apiServer, name+"-"+t.Name, matches, identities)...)
+	}
+	addGroup := func(group, headerTenant string, ids []any) {
+		for _, e := range rules.FrameworkHTTP(group) {
+			add(e.Name, []any{httpMatch(e.Method, strings.ReplaceAll(e.Path, "{tenant}", t.Name), e.PathType, headerTenant)}, ids)
+		}
 	}
 	readers := proxy
 	if t.MarketWriter {
 		readers = append([]any{proxy[0]}, market)
 	}
-	add("market-app-progress", []any{httpMatch("GET", appPath+"/status$", "RegularExpression", t.Name)}, readers)
+	addGroup("tenant-progress", t.Name, readers)
 	if t.MarketWriter {
-		for _, group := range []struct {
-			name    string
-			actions []string
-		}{{"market-lifecycle", []string{"install", "upgrade", "uninstall", "cancel"}}, {"market-runtime", []string{"suspend", "resume"}}} {
-			var matches []any
-			for _, action := range group.actions {
-				m := httpMatch("POST", appPath+"/"+action+"$", "RegularExpression", t.Name)
-				if action == "cancel" {
-					m["queryParams"] = []any{map[string]any{"type": "Exact", "name": "type", "value": "operate"}}
-				}
-				matches = append(matches, m)
-			}
-			add(group.name, matches, []any{market})
+		for _, group := range rules.MarketGroups() {
+			out = append(out, MarketLifecycleGrant(t.Name, group)...)
 		}
 	}
 	if !direct {
-		add("user-apps", []any{httpMatch("GET", apiPath+"/user-apps/"+t.Name, "Exact", "")}, proxy)
+		addGroup("legacy-user-apps", "", proxy)
 	}
 	out = append(out, tenantSettingsObjects(t.Name, proxy)...)
 	if t.EnvironmentWriter {
-		add("settings-system-envs-save", []any{httpMatch("PUT", apiPath+"/systemenvs", "Exact", t.Name)}, proxy)
+		addGroup("tenant-environment-writer", t.Name, proxy)
 	}
 	if t.Provisioner {
-		const user = "^/app-service/v1/users/[a-z0-9]([a-z0-9-]*[a-z0-9])?"
-		for _, e := range []endpoint{{"settings-user-create", "POST", apiPath + "/users", "Exact"}, {"settings-user-create-status", "GET", user + "/status$", "RegularExpression"}, {"settings-user-delete", "DELETE", user + "$", "RegularExpression"}} {
-			add(e.name, []any{httpMatch(e.method, e.path, e.pathType, t.Name)}, proxy)
-		}
+		addGroup("tenant-provisioner", t.Name, proxy)
 	}
 	return out
 }
@@ -171,19 +139,22 @@ func DirectTenantSettings(tenant string) ([]unstructured.Unstructured, error) {
 	if !validTenant(tenant) {
 		return nil, fmt.Errorf("invalid tenant for desktop settings")
 	}
-	return tenantSettingsObjects(tenant, []any{serviceAccount("user-space-"+tenant, "system-frontend")}), nil
+	return tenantSettingsObjects(tenant, []any{principal("desktop", tenant)}), nil
 }
 
 func tenantSettingsObjects(tenant string, callers []any) []unstructured.Unstructured {
 	var out []unstructured.Unstructured
 	add := func(e endpoint) {
-		out = append(out, routeObjects(apiServer, e.name+"-"+tenant, []any{httpMatch(e.method, e.path, e.pathType, tenant)}, callers)...)
+		out = append(out, routeObjects(apiServer, e.Name+"-"+tenant, []any{httpMatch(e.Method, e.Path, e.PathType, tenant)}, callers)...)
 	}
-	for _, e := range tenantSettings {
+	for _, e := range rules.FrameworkHTTP("tenant-settings") {
 		add(e)
 	}
 	if tenant != "admins" {
-		add(endpoint{"settings-user", "GET", apiPath + "/users/" + tenant, "Exact"})
+		for _, e := range rules.FrameworkHTTP("settings-user") {
+			e.Path = strings.ReplaceAll(e.Path, "{tenant}", tenant)
+			add(e)
+		}
 	}
 	return out
 }
@@ -199,43 +170,66 @@ func (f Framework) marketObjects() []unstructured.Unstructured {
 	if f.Phase != LegacyPreparedMarket && f.Phase != PreparedMarket && f.Phase != StrictMarket {
 		return nil
 	}
-	out := routeObjects("market-chart-repository", "market-chart-read", []any{
-		httpMatch("GET", "/static-index.yaml", "Exact", ""), httpMatch("GET", `^/charts/[A-Za-z0-9][A-Za-z0-9._+-]*\.tgz$`, "RegularExpression", ""),
-	}, []any{serviceAccount(Namespace, "os-internal")})
+	out := routeObjects("market-chart-repository", "market-chart-read", groupMatches("market-chart", ""), []any{principal("app-service", "")})
 	for _, t := range f.Tenants {
 		if !t.MarketReader {
 			continue
 		}
-		sa := serviceAccount("user-system-"+t.Name, "bytetrade-sys-ops")
-		directory := []any{serviceAccount(Namespace, "provider-sa")}
-		if !f.DirectAuth {
-			out = append(out, routeObjects("market-backend", "market-provider-"+t.Name, []any{httpMatch("", "/app-store/api/v2", "PathPrefix", t.Name)}, []any{sa})...)
-			directory = append(directory, sa)
-		}
-		// In direct mode the desktop grant belongs to the activated IAM User.
-		out = append(out, routeObjects("market-backend", "market-model-directory-"+t.Name, []any{httpMatch("GET", "/app-store/api/v2/llm-providers", "Exact", t.Name), httpMatch("GET", "/app-store/api/v2/installed-apps", "Exact", t.Name)}, directory)...)
+		out = append(out, MarketDirectoryGrants(t.Name, f.DirectAuth)...)
 	}
-	selector := map[string]any{"app": "appstore", "traffic.olares.io/market-backend-mtls": "required"}
-	return append(out, server("market-backend", 8080, selector), server("market-chart-repository", 82, selector))
+	return append(out, listener("market-backend"), listener("market-chart-repository"))
 }
 
-// desktopMarketMatches is the browser contract on the active tenant's Market route.
-func desktopMarketMatches(tenant string, writer bool) []any {
-	const base = "/app-store/api/v2"
+func groupMatches(group, tenant string) []any {
 	var matches []any
-	for _, path := range []string{"/market/data", "/market/state", "/market/statesimple", "/market/pages", "/market/categories", "/market/search"} {
-		matches = append(matches, httpMatch("GET", base+path, "Exact", tenant))
-	}
-	matches = append(matches, httpMatch("POST", base+"/apps", "Exact", tenant))
-	if writer {
-		matches = append(matches, httpMatch("POST", "^"+base+"/apps/[a-z0-9][a-z0-9-]*/install$", "RegularExpression", tenant))
+	for _, e := range rules.FrameworkHTTP(group) {
+		matches = append(matches, httpMatch(e.Method, e.Path, e.PathType, tenant))
 	}
 	return matches
 }
 
+// MarketDirectoryGrants is shared by the installer enrollment and activated IAM users.
+func MarketDirectoryGrants(tenant string, direct bool) []unstructured.Unstructured {
+	if !validTenant(tenant) {
+		return nil
+	}
+	var out []unstructured.Unstructured
+	directory := []any{principal("provider", "")}
+	if !direct {
+		proxy := principal("legacy-proxy", tenant)
+		out = append(out, routeObjects("market-backend", "market-provider-"+tenant, []any{httpMatch("", rules.LegacyMarketPrefix(), "PathPrefix", tenant)}, []any{proxy})...)
+		directory = append(directory, proxy)
+	}
+	return append(out, routeObjects("market-backend", "market-model-directory-"+tenant, groupMatches("market-directory", tenant), directory)...)
+}
+
+func desktopMarketMatches(tenant string, writer bool) []any {
+	matches := groupMatches("market-desktop-read", tenant)
+	if writer {
+		matches = append(matches, groupMatches("market-desktop-write", tenant)...)
+	}
+	return matches
+}
+
+func MarketLifecycleGrant(tenant, group string) []unstructured.Unstructured {
+	ops := rules.MarketOperations(group)
+	if !validTenant(tenant) || len(ops) == 0 {
+		return nil
+	}
+	var matches []any
+	for _, op := range ops {
+		m := httpMatch(op.Method, op.Path, op.PathType, tenant)
+		if op.Query.Name != "" {
+			m["queryParams"] = []any{map[string]any{"type": "Exact", "name": op.Query.Name, "value": op.Query.Value}}
+		}
+		matches = append(matches, m)
+	}
+	return routeObjects(apiServer, group+"-"+tenant, matches, []any{principal("market", "")})
+}
+
 // DesktopMarketGrant binds the reviewed routes to one tenant frontend.
 func DesktopMarketGrant(tenant string, writer bool) []unstructured.Unstructured {
-	return routeObjects("market-backend", "market-desktop-"+tenant, desktopMarketMatches(tenant, writer), []any{serviceAccount("user-space-"+tenant, "system-frontend")})
+	return routeObjects("market-backend", "market-desktop-"+tenant, desktopMarketMatches(tenant, writer), []any{principal("desktop", tenant)})
 }
 
 // DesktopMarketReceiver verifies the deny listener, accepted route and exact tenant identity
@@ -245,7 +239,7 @@ func DesktopMarketReceiver(tenant string, read func(kind, name string) (*unstruc
 		return false
 	}
 	const parent = "market-backend"
-	listener := server(parent, 8080, map[string]any{"app": "appstore", "traffic.olares.io/market-backend-mtls": "required"})
+	listener := listener(parent)
 	for _, writer := range []bool{false, true} {
 		if checkReceiver(parent, append(DesktopMarketGrant(tenant, writer), listener), read) == nil {
 			return true

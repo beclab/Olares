@@ -25,7 +25,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func verifyWizardCutover(t *testing.T, ctx context.Context, cfg *rest.Config, c client.Client, ns *core.Namespace) {
+func verifyWizardCutover(t *testing.T, ctx context.Context, cfg *rest.Config, c, writer client.Client, ns *core.Namespace) {
 	t.Helper()
 	root := "../../../app-gateway/.olares/config/cluster/crds"
 	paths := []string{}
@@ -98,7 +98,8 @@ func verifyWizardCutover(t *testing.T, ctx context.Context, cfg *rest.Config, c 
 		labels := auth.GetLabels()
 		labels[catalog.OwnerLabel] = owner
 		auth.SetLabels(labels)
-		require.NoError(t, c.Update(ctx, &auth))
+		require.ErrorContains(t, c.Update(ctx, auth.DeepCopy(), client.DryRunAll), "Only the traffic policy controller")
+		require.NoError(t, writer.Update(ctx, &auth))
 	}
 	setOwner("another-writer")
 	first.Annotations["test.olares.io/reconcile"] = "conflict"
@@ -120,7 +121,7 @@ func verifyWizardCutover(t *testing.T, ctx context.Context, cfg *rest.Config, c 
 	}
 	rules[0] = map[string]any{"matches": []any{map[string]any{"path": map[string]any{"type": "Exact", "value": "/activation"}}}}
 	require.NoError(t, unstructured.SetNestedSlice(route.Object, rules, "spec", "rules"))
-	require.NoError(t, c.Update(ctx, &route))
+	require.NoError(t, writer.Update(ctx, &route))
 	first.Annotations["test.olares.io/reconcile"] = "drift"
 	require.NoError(t, c.Update(ctx, first))
 	poll(ns.Name, true)

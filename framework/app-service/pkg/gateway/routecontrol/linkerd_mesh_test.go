@@ -249,7 +249,7 @@ func TestSharedBackendGrantRevokedOnRebindingAndRouteDeletion(t *testing.T) {
 	if err := c.Update(ctx, ns); err != nil {
 		t.Fatal(err)
 	}
-	res, err := ReconcileSharedRoute(ctx, c, GatewayRef{}, route)
+	res, err := reconcileSharedRoute(ctx, c, GatewayRef{}, route, inspectRouteTraffic)
 	if err != nil || res.Status != metav1.ConditionFalse {
 		t.Fatal(res, err)
 	}
@@ -260,7 +260,7 @@ func TestSharedBackendGrantRevokedOnRebindingAndRouteDeletion(t *testing.T) {
 	}
 	check(other, ns.Name, false)
 	check(other, "another-shared", true)
-	reconciler := SharedRouteReconciler{Client: c}
+	reconciler := SharedRouteReconciler{observe: inspectRouteTraffic, Client: c}
 	if _, err := reconciler.Reconcile(ctx, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(other)}); err != nil {
 		t.Fatal(err)
 	}

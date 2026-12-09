@@ -6,52 +6,15 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/beclab/Olares/framework/app-service/networkpolicy/rules"
 	core "k8s.io/api/core/v1"
 	netv1 "k8s.io/api/networking/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/util/intstr"
 )
 
-// MiddlewareCaller is a native client of a verified platform Service. Flow
-// identifies the same caller in the older per-workload egress inventory.
-type MiddlewareCaller struct {
-	Flow, Namespace, Label, Value string
-}
-
-type MiddlewareService struct {
-	Policy, Service  string
-	Port, TargetPort int32
-	NamedTarget      string
-	Callers          []MiddlewareCaller
-}
-
-// MiddlewareServices returns the native callers shared with the egress inventory.
-func MiddlewareServices() []MiddlewareService {
-	return []MiddlewareService{
-		{Policy: "allow-nats-tcp-4222", Service: "nats", Port: 4222, TargetPort: 4222, NamedTarget: "nats",
-			Callers: []MiddlewareCaller{
-				{"app-service-nats", "os-framework", "tier", "app-service"},
-				{"backup-nats", "os-framework", "tier", "backup"},
-				{"authelia-nats", "os-framework", "app", "authelia-backend"},
-				{"lldap-nats", "os-platform", "app", "lldap"},
-				{"vault-nats", "os-framework", "app", "vault-server"},
-			}},
-		{Policy: "allow-citus-tcp-5432", Service: "citus-headless", Port: 5432, TargetPort: 5432,
-			Callers: []MiddlewareCaller{
-				{"lldap-citus", "os-platform", "app", "lldap"},
-				{"authelia-citus", "os-framework", "app", "authelia-backend"},
-				{"infisical-citus", "os-protected", "app", "infisical"},
-				{"vault-citus", "os-framework", "app", "vault-server"},
-			}},
-		{Policy: "allow-kvrocks-tcp-6666", Service: "redis-cluster-proxy", Port: 6379, TargetPort: 6666,
-			Callers: []MiddlewareCaller{
-				{"infisical-kvrocks", "os-protected", "app", "infisical"},
-				{"fsnotify-kvrocks", "os-platform", "app", "jfsnotify-proxy"},
-				{"fsnotify-daemon-kvrocks", "os-platform", "app", "jfsnotify-daemon"},
-				{"files-kvrocks", "os-framework", "app", "files"},
-			}},
-	}
-}
+// MiddlewareServices returns the caller inventory shared by both traffic directions.
+func MiddlewareServices() []rules.MiddlewareService { return rules.Middleware() }
 
 // Index only the exact old contracts. A name shared with a chart or another
 // writer confers no authority to remove that object.
@@ -116,7 +79,7 @@ func MiddlewareIngress(namespace string, get func(name string) (*core.Service, e
 			if err != nil && !apierrors.IsNotFound(err) {
 				return nil, fmt.Errorf("read middleware Service %s/%s: %w", namespace, backend.Service, err)
 			}
-			if err == nil && backend.matches(svc, p.Spec.PodSelector.MatchLabels) {
+			if err == nil && middlewareMatches(backend, svc, p.Spec.PodSelector.MatchLabels) {
 				for _, caller := range backend.Callers {
 					from := namespacedPeer(caller.Namespace, map[string]string{caller.Label: caller.Value})
 					p.Spec.Ingress[0].From = append(p.Spec.Ingress[0].From, from)
@@ -128,7 +91,7 @@ func MiddlewareIngress(namespace string, get func(name string) (*core.Service, e
 	return policies, nil
 }
 
-func (b MiddlewareService) matches(svc *core.Service, selector map[string]string) bool {
+func middlewareMatches(b rules.MiddlewareService, svc *core.Service, selector map[string]string) bool {
 	if svc == nil || svc.Namespace != "os-platform" || svc.Name != b.Service || svc.DeletionTimestamp != nil ||
 		svc.Spec.Type != core.ServiceTypeClusterIP || !maps.Equal(svc.Spec.Selector, selector) {
 		return false

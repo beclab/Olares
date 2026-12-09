@@ -8,18 +8,13 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"time"
 
 	"github.com/beclab/Olares/framework/app-service/networkpolicy/launcher"
+	"github.com/beclab/Olares/framework/app-service/networkpolicy/observation"
 	"helm.sh/helm/v3/pkg/action"
 	"helm.sh/helm/v3/pkg/storage/driver"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/validation"
-	"k8s.io/apimachinery/pkg/util/wait"
-	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 )
 
@@ -147,14 +142,14 @@ func prepareAppServiceAPIValues(values, previous map[string]any, tenants []AppSe
 // WaitForPreparedAppServiceAPI checks a separate policy stage and is safe
 // when the listener's strict selector is still inactive.
 func WaitForPreparedAppServiceAPI(ctx context.Context, config *rest.Config, tenants []AppServiceAPITenant) error {
-	client, err := dynamic.NewForConfig(config)
+	kube, err := kubernetes.NewForConfig(config)
 	if err != nil {
 		return err
 	}
-	return waitForPreparedAppServiceAPI(ctx, client, tenants)
+	return waitForPreparedAppServiceAPI(ctx, observation.Reviewer(kube), tenants)
 }
 
-func waitForPreparedAppServiceAPI(ctx context.Context, client dynamic.Interface, tenants []AppServiceAPITenant) error {
+func waitForPreparedAppServiceAPI(ctx context.Context, review observation.ReviewFunc, tenants []AppServiceAPITenant) error {
 	routes := []launcher.Route{{Namespace: "os-framework", Name: "market-image-info", Server: "app-service-api"}}
 	for _, tenant := range tenants {
 		routes = append(routes,
@@ -165,50 +160,6 @@ func waitForPreparedAppServiceAPI(ctx context.Context, client dynamic.Interface,
 			routes = append(routes, launcher.Route{Namespace: "os-framework", Name: "settings-user-create-" + tenant.Name, Server: "app-service-api"})
 		}
 	}
-	if err := checkAppServiceAPIServer(ctx, client); err != nil {
-		return err
-	}
-	gvr := schema.GroupVersionResource{Group: "policy.linkerd.io", Version: "v1alpha1"}
-	var missing string
-	err := wait.PollUntilContextTimeout(ctx, time.Second, 90*time.Second, true, func(ctx context.Context) (bool, error) {
-		for _, kind := range []string{"authorizationpolicies", "meshtlsauthentications"} {
-			gvr.Resource = kind
-			for _, route := range routes {
-				missing = kind + "/" + route.Name
-				obj, err := client.Resource(gvr).Namespace(route.Namespace).Get(ctx, route.Name, metav1.GetOptions{})
-				if apierrors.IsNotFound(err) {
-					return false, nil
-				}
-				if err != nil {
-					return false, err
-				}
-				if obj.GetDeletionTimestamp() != nil {
-					return false, nil
-				}
-			}
-		}
-		return true, nil
-	})
-	if err != nil {
-		return fmt.Errorf("waiting for app-service API authorization %s: %w", missing, err)
-	}
-	return launcher.WaitForRoutes(ctx, client, routes)
-}
-
-func checkAppServiceAPIServer(ctx context.Context, client dynamic.Interface) error {
-	server := client.Resource(schema.GroupVersionResource{Group: "policy.linkerd.io", Version: "v1beta3", Resource: "servers"}).Namespace("os-framework")
-	obj, err := server.Get(ctx, "app-service-api", metav1.GetOptions{})
-	if err != nil {
-		return err
-	}
-	port, _, _ := unstructured.NestedInt64(obj.Object, "spec", "port")
-	policy, _, _ := unstructured.NestedString(obj.Object, "spec", "accessPolicy")
-	protocol, _, _ := unstructured.NestedString(obj.Object, "spec", "proxyProtocol")
-	expressions, _, _ := unstructured.NestedSlice(obj.Object, "spec", "podSelector", "matchExpressions")
-	selector, _, _ := unstructured.NestedStringMap(obj.Object, "spec", "podSelector", "matchLabels")
-	if obj.GetDeletionTimestamp() != nil || port != 6755 || policy != "deny" || protocol != "HTTP/1" || len(selector) != 2 || len(expressions) != 0 ||
-		selector["tier"] != "app-service" || selector["traffic.olares.io/app-service-api-mtls"] != "required" {
-		return fmt.Errorf("app-service-api Server does not protect the expected listener")
-	}
-	return nil
+	_, err := review(ctx, observation.Review{Check: "prepared", Routes: routes})
+	return err
 }

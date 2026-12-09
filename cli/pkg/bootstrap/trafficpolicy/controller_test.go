@@ -3,7 +3,6 @@ package trafficpolicy
 import (
 	"context"
 	"errors"
-	"github.com/beclab/Olares/framework/app-service/networkpolicy/systemrules"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,6 +11,8 @@ import (
 
 	"github.com/beclab/Olares/cli/pkg/utils"
 	catalog "github.com/beclab/Olares/framework/app-service/networkpolicy"
+	"github.com/beclab/Olares/framework/app-service/networkpolicy/observation"
+	"github.com/beclab/Olares/framework/app-service/networkpolicy/systemrules"
 	"github.com/stretchr/testify/require"
 	apps "k8s.io/api/apps/v1"
 	core "k8s.io/api/core/v1"
@@ -55,7 +56,7 @@ func TestNetworkControllerGateRequiresLiveIsolation(t *testing.T) {
 	kube := fake.NewSimpleClientset(ns, dep, deny)
 	check := func(want bool) {
 		t.Helper()
-		pending, err := pendingNetworkController(t.Context(), kube)
+		pending, err := observation.Baseline(t.Context(), kube)
 		ready := pending == ""
 		if err != nil || ready != want {
 			t.Fatalf("ready=%t want %t err=%v", ready, want, err)
@@ -101,7 +102,7 @@ func TestNetworkControllerGateWaitsForGPUDefaultRemoval(t *testing.T) {
 	policies := kube.NetworkingV1().NetworkPolicies(ns.Name)
 	check := func(want string) {
 		t.Helper()
-		if pending, err := pendingNetworkController(ctx, kube); err != nil || pending != want {
+		if pending, err := observation.Baseline(ctx, kube); err != nil || pending != want {
 			t.Fatalf("pending=%q, want %q: %v", pending, want, err)
 		}
 	}
@@ -217,7 +218,7 @@ func TestNetworkControllerGateChecksCurrentMiddlewarePermissions(t *testing.T) {
 	}
 	check := func(want string) {
 		t.Helper()
-		pending, err := pendingNetworkController(ctx, kube)
+		pending, err := observation.Baseline(ctx, kube)
 		if err != nil || pending != want {
 			t.Fatalf("pending %q, want %q: %v", pending, want, err)
 		}

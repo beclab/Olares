@@ -3,23 +3,22 @@ package routecontrol
 import (
 	"context"
 	"fmt"
-	"k8s.io/klog/v2"
 	"reflect"
 	"strings"
 	"time"
 
+	"github.com/beclab/Olares/framework/app-service/pkg/gateway"
+	"github.com/beclab/Olares/framework/app-service/pkg/gateway/callerjwt"
+	gatewaytimeout "github.com/beclab/Olares/framework/app-service/pkg/gateway/timeout"
+	srrv1alpha1 "github.com/beclab/Olares/framework/app-service/pkg/gateway/v1alpha1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/klog/v2"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-
-	"github.com/beclab/Olares/framework/app-service/pkg/gateway"
-	"github.com/beclab/Olares/framework/app-service/pkg/gateway/callerjwt"
-	gatewaytimeout "github.com/beclab/Olares/framework/app-service/pkg/gateway/timeout"
-	srrv1alpha1 "github.com/beclab/Olares/framework/app-service/pkg/gateway/v1alpha1"
 )
 
 const (
@@ -134,13 +133,13 @@ type ReconcileResult struct {
 	HTTPRouteName string
 }
 
-// ReconcileSharedRoute publishes the gateway configuration after the standalone
+// reconcileSharedRoute publishes the gateway configuration after the standalone
 // network policy controller has installed the corresponding transport.
-func ReconcileSharedRoute(ctx context.Context, c client.Client, gw GatewayRef, srr *srrv1alpha1.SharedRouteRegistry) (ReconcileResult, error) {
+func reconcileSharedRoute(ctx context.Context, c client.Client, gw GatewayRef, srr *srrv1alpha1.SharedRouteRegistry, observe routeObservation) (ReconcileResult, error) {
 	if srr == nil {
 		return ReconcileResult{}, fmt.Errorf("srr is nil")
 	}
-	result, err := reconcileRoute(ctx, c, gw, srr)
+	result, err := reconcileRoute(ctx, c, gw, srr, observe)
 	if err != nil {
 		return result, err
 	}
@@ -154,7 +153,7 @@ func ReconcileSharedRoute(ctx context.Context, c client.Client, gw GatewayRef, s
 	return result, nil
 }
 
-func reconcileRoute(ctx context.Context, c client.Client, gw GatewayRef, srr *srrv1alpha1.SharedRouteRegistry) (ReconcileResult, error) {
+func reconcileRoute(ctx context.Context, c client.Client, gw GatewayRef, srr *srrv1alpha1.SharedRouteRegistry, observe routeObservation) (ReconcileResult, error) {
 	if isSystemDesktopRoute(srr) && srr.Spec.RouteMode == srrv1alpha1.RouteModeDirect {
 		return routeUnavailable(ctx, c, gw, srr, ReasonInvalidSpec, "Desktop Entry requires gateway authorization")
 	}
@@ -191,7 +190,7 @@ func reconcileRoute(ctx context.Context, c client.Client, gw GatewayRef, srr *sr
 			Message: "Direct mode: gateway route withdrawn.",
 		}, nil
 	case "", srrv1alpha1.RouteModeGateway:
-		return reconcileGatewayMode(ctx, c, gw, srr)
+		return reconcileGatewayMode(ctx, c, gw, srr, observe)
 	default:
 		return routeUnavailable(ctx, c, gw, srr, ReasonInvalidSpec, fmt.Sprintf("unknown routeMode %q", srr.Spec.RouteMode))
 	}
@@ -220,7 +219,7 @@ func isSystemDesktopRoute(srr *srrv1alpha1.SharedRouteRegistry) bool {
 	return isMainSystemEntry(srr) && srr.Name == gateway.SystemPlaneSRRName("desktop")
 }
 
-func reconcileGatewayMode(ctx context.Context, c client.Client, gw GatewayRef, srr *srrv1alpha1.SharedRouteRegistry) (ReconcileResult, error) {
+func reconcileGatewayMode(ctx context.Context, c client.Client, gw GatewayRef, srr *srrv1alpha1.SharedRouteRegistry, observe routeObservation) (ReconcileResult, error) {
 	if isSystemDesktopRoute(srr) && srrAuthMode(srr) != gateway.AuthModeExtAuth {
 		return routeUnavailable(ctx, c, gw, srr, ReasonInvalidSpec, "Desktop Entry requires external authorization")
 	}
@@ -284,34 +283,29 @@ func reconcileGatewayMode(ctx context.Context, c client.Client, gw GatewayRef, s
 	if err := applyJWKSReferenceGrant(ctx, c, srr); err != nil {
 		return ReconcileResult{}, fmt.Errorf("apply JWKS ReferenceGrant: %w", err)
 	}
-	if err := httpRouteMeshDependenciesReady(ctx, c, upstreamNS, srr); err != nil {
-		return wait(err)
+	checked := observe(ctx, c, gw, srr)
+	if !checked.Backends {
+		return wait(fmt.Errorf("waiting for the traffic controller to verify the backend mesh"))
 	}
-	var settingsBackend *corev1.Service
-	if isSettingsSaveEntrance(gw, srr) {
-		settingsBackend, err = readySettingsSaveBackend(ctx, c)
-		if err != nil {
-			klog.Warningf("Settings save backend is not ready: %v", err)
-		}
-	}
-	if err := reconcileSettingsSaveGrant(ctx, c, client.ObjectKeyFromObject(srr), settingsBackend != nil); err != nil {
+	settingsReady := isSettingsSaveEntrance(gw, srr) && checked.Settings
+	if err := reconcileSettingsSaveGrant(ctx, c, client.ObjectKeyFromObject(srr), settingsReady); err != nil {
 		klog.Warningf("Could not reconcile Settings save ReferenceGrant: %v", err)
-		settingsBackend = nil
+		settingsReady = false
 	}
-	if err := routeReceiversReady(ctx, c, gw, srr, svc, port); err != nil {
+	if !checked.Receivers {
 		if err := reconcileL4AuthzRoute(ctx, c, gw, srr, false); err != nil {
 			return ReconcileResult{}, err
 		}
 		if err := withdrawOwnedHTTPRoute(ctx, c, srr, true); err != nil {
 			return ReconcileResult{}, err
 		}
-		return ReconcileResult{Status: metav1.ConditionFalse, Reason: ReasonAwaitingDataPlane, Message: err.Error()}, nil
+		return ReconcileResult{Status: metav1.ConditionFalse, Reason: ReasonAwaitingDataPlane, Message: "Waiting for the traffic controller to verify the receiver policies"}, nil
 	}
 	if err := reconcileL4AuthzRoute(ctx, c, gw, srr, needsL4Authz(srr)); err != nil {
 		return ReconcileResult{}, fmt.Errorf("reconcile L4 authorization route: %w", err)
 	}
 	// Attach dependencies before making the route available to the data plane.
-	routeName, err := applyHTTPRoute(ctx, c, gw, srr, port, settingsBackend != nil)
+	routeName, err := applyHTTPRoute(ctx, c, gw, srr, port, settingsReady)
 	if err != nil {
 		return ReconcileResult{}, fmt.Errorf("apply HTTPRoute: %w", err)
 	}

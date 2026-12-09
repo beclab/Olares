@@ -189,17 +189,6 @@ func pruneAccessTransports(ctx context.Context, c client.Client, owner string, k
 	return result
 }
 
-func (b boundPolicy) transportWithdrawn(ctx context.Context, c client.Reader) error {
-	var policies netv1.NetworkPolicyList
-	if err := c.List(ctx, &policies, client.MatchingLabels{ManagedByLabel: ManagedByAccessPolicy, PolicyNameLabel: projectionOwner(b.policy), security.RouteControlComponentLabel: security.AccessTransportComponentValue}); err != nil {
-		return err
-	}
-	if len(policies.Items) > 0 {
-		return fmt.Errorf("waiting for network controller to withdraw transport for %s", b.policy.Name)
-	}
-	return nil
-}
-
 func (b boundPolicy) syncTransport(ctx context.Context, c client.Client, u *unstructured.Unstructured) error {
 	if !u.GetDeletionTimestamp().IsZero() || b.policy.DesiredState != DesiredActive {
 		return pruneAccessTransports(ctx, c, projectionOwner(b.policy), nil)

@@ -2,12 +2,13 @@ package routecontrol
 
 import (
 	"context"
-	"github.com/beclab/Olares/framework/app-service/pkg/mesh"
 	"testing"
 
 	catalog "github.com/beclab/Olares/framework/app-service/networkpolicy"
 	"github.com/beclab/Olares/framework/app-service/pkg/gateway"
 	srrv1alpha1 "github.com/beclab/Olares/framework/app-service/pkg/gateway/v1alpha1"
+	"github.com/beclab/Olares/framework/app-service/pkg/mesh"
+	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
 	netv1 "k8s.io/api/networking/v1"
@@ -18,8 +19,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
-
-	"github.com/stretchr/testify/require"
 )
 
 func TestTransportRejectsReservedProxyPortsAndInvalidService(t *testing.T) {
@@ -89,7 +88,7 @@ func TestSharedRouteReconcilesServiceCreatedAfterRegistry(t *testing.T) {
 	}
 	c := fake.NewClientBuilder().WithScheme(testScheme(t)).WithStatusSubresource(srr).
 		WithObjects(srr, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: key.Namespace}}).Build()
-	r := &SharedRouteReconciler{Client: c}
+	r := &SharedRouteReconciler{observe: inspectRouteTraffic, Client: c}
 	reconcileOnce := func() reconcile.Result {
 		t.Helper()
 		res, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: key})
@@ -140,7 +139,7 @@ func reconcileRouteFixture(ctx context.Context, c client.Client, gw GatewayRef, 
 			return ReconcileResult{}, err
 		}
 	}
-	return ReconcileSharedRoute(ctx, c, gw, r)
+	return reconcileSharedRoute(ctx, c, gw, r, inspectRouteTraffic)
 }
 
 func TestRouteWaitsForCurrentReceiverAndRecovers(t *testing.T) {
@@ -150,7 +149,7 @@ func TestRouteWaitsForCurrentReceiverAndRecovers(t *testing.T) {
 	c := fake.NewClientBuilder().WithScheme(testScheme(t)).WithObjects(meshedServiceObjects(svc, route)...).Build()
 	check := func(want bool) {
 		t.Helper()
-		res, err := ReconcileSharedRoute(ctx, c, GatewayRef{}, route)
+		res, err := reconcileSharedRoute(ctx, c, GatewayRef{}, route, inspectRouteTraffic)
 		if err != nil || (res.Status == metav1.ConditionTrue) != want || (!want && res.Reason != ReasonAwaitingDataPlane) {
 			t.Fatalf("ready=%v result=%+v err=%v", want, res, err)
 		}
@@ -163,7 +162,7 @@ func TestRouteWaitsForCurrentReceiverAndRecovers(t *testing.T) {
 	require.NoError(t, c.Create(ctx, deny))
 	check(true)
 	route.Spec.Upstream.Port = 81
-	if result, err := ReconcileSharedRoute(ctx, c, GatewayRef{}, route); err != nil || result.Status != metav1.ConditionFalse || result.Reason != ReasonInvalidSpec {
+	if result, err := reconcileSharedRoute(ctx, c, GatewayRef{}, route, inspectRouteTraffic); err != nil || result.Status != metav1.ConditionFalse || result.Reason != ReasonInvalidSpec {
 		t.Fatalf("absent declared port retained a ready route: %+v, %v", result, err)
 	}
 	route.Spec.Upstream.Port = 80

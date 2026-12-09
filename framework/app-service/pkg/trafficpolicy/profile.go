@@ -3,23 +3,29 @@ package trafficpolicy
 
 import (
 	"bytes"
-	"embed"
 	"fmt"
 	"io"
 	"strings"
 	"text/template"
 
 	"github.com/Masterminds/sprig/v3"
-
+	"github.com/beclab/Olares/framework/app-service/networkpolicy/rules"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/util/yaml"
 )
 
-//go:embed policies/*.tmpl policies/*.yaml
-var sources embed.FS
+var policies = compileTemplates()
 
-var policies = template.Must(template.New("policies").Funcs(sprig.HermeticTxtFuncMap()).
-	ParseFS(sources, "policies/*.tmpl"))
+func compileTemplates() *template.Template {
+	compiled := template.New("policies").Funcs(sprig.HermeticTxtFuncMap())
+	for _, name := range rules.MeshNames() {
+		source := rules.MeshManifest(name)
+		if strings.Contains(source, "{{") {
+			template.Must(compiled.New(name).Parse(source))
+		}
+	}
+	return compiled
+}
 
 type Inputs struct {
 	Namespace, Tenant, AutheliaAccount string
@@ -29,42 +35,7 @@ type Inputs struct {
 
 // Templates returns only the policies a release can enroll in the receiving namespace.
 func Templates(profile, source, target string) []string {
-	tenant, tenantScope := strings.CutPrefix(source, "user-space-")
-	if profile == "os-framework" && source == profile {
-		switch target {
-		case "os-framework":
-			return []string{"direct-activation"}
-		case "os-protected":
-			return []string{"integration_mesh", "infisical_mesh"}
-		case "os-gateway":
-			return []string{"access-internal-gateway", "l4-mtls-channel"}
-		}
-	}
-	if !tenantScope || tenant == "" {
-		return nil
-	}
-	switch profile {
-	case "launcher":
-		switch target {
-		case source:
-			return []string{"bfl-api-mtls"}
-		case "os-framework":
-			return []string{"bfl-app-list-mtls", "bfl-tenant-api-mtls", "bfl-vault-rpc-mtls"}
-		}
-	case "systemserver":
-		if target == "user-system-"+tenant {
-			return []string{"nonce-mesh", "activation-mesh"}
-		}
-	case "system-apps":
-		if target == source {
-			return []string{"system-app-frontends"}
-		}
-	case "infisical":
-		if target == "os-protected" {
-			return []string{"provider-mesh"}
-		}
-	}
-	return nil
+	return rules.ReleasePolicies(profile, source, target)
 }
 
 func Objects(name string, input Inputs) ([]unstructured.Unstructured, error) {
@@ -73,22 +44,19 @@ func Objects(name string, input Inputs) ([]unstructured.Unstructured, error) {
 			return nil, fmt.Errorf("unexpected ServiceAccount for the existing Authelia backend")
 		}
 	}
-	var raw []byte
-	if tmpl := policies.Lookup(name + ".tmpl"); tmpl != nil {
+	source := rules.MeshManifest(name)
+	if source == "" {
+		return nil, fmt.Errorf("unknown mesh policy %q", name)
+	}
+	if tmpl := policies.Lookup(name); tmpl != nil {
 		var b bytes.Buffer
 		if err := tmpl.Execute(&b, input); err != nil {
 			return nil, err
 		}
-		raw = b.Bytes()
-	} else {
-		var err error
-		raw, err = sources.ReadFile("policies/" + name + ".yaml")
-		if err != nil {
-			return nil, err
-		}
+		source = b.String()
 	}
 	var objects []unstructured.Unstructured
-	d := yaml.NewYAMLOrJSONDecoder(bytes.NewReader(raw), 4096)
+	d := yaml.NewYAMLOrJSONDecoder(strings.NewReader(source), 4096)
 	for {
 		var o unstructured.Unstructured
 		err := d.Decode(&o)

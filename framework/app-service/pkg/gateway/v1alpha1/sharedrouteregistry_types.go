@@ -85,7 +85,18 @@ type SharedRouteRegistrySpec struct {
 }
 
 // SharedRouteRegistryStatus reports the shared-route reconcile outcome.
+// RouteTrafficObservation binds the controller's observations to a single route revision.
+type RouteTrafficObservation struct {
+	Binding   string      `json:"binding"`
+	CheckedAt metav1.Time `json:"checkedAt"`
+	Backends  bool        `json:"backends"`
+	Receivers bool        `json:"receivers"`
+	Settings  bool        `json:"settings"`
+	Serving   bool        `json:"serving"`
+}
+
 type SharedRouteRegistryStatus struct {
+	Traffic *RouteTrafficObservation `json:"traffic,omitempty"`
 	// +optional
 	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
 	// HTTPRouteName is the gateway.networking.k8s.io HTTPRoute created in the

@@ -12,7 +12,6 @@ import (
 	iamv1alpha2 "github.com/beclab/api/iam/v1alpha2"
 
 	"github.com/beclab/Olares/framework/app-service/controllers"
-	"github.com/beclab/Olares/framework/app-service/pkg/access"
 	"github.com/beclab/Olares/framework/app-service/pkg/admission/bootstrap"
 	"github.com/beclab/Olares/framework/app-service/pkg/apiserver"
 	"github.com/beclab/Olares/framework/app-service/pkg/appcfg"
@@ -63,7 +62,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
-	"sigs.k8s.io/controller-runtime/pkg/manager"
 )
 
 var (
@@ -91,7 +89,6 @@ const (
 )
 
 func main() {
-	accessWriterPodUID := os.Getenv("APP_SERVICE_POD_UID")
 	var metricsAddr string
 	var enableLeaderElection bool
 	var probeAddr string
@@ -441,11 +438,6 @@ func main() {
 		os.Exit(1)
 	}
 
-	if err = (&controllers.MarketTenantReconciler{DirectAuth: os.Getenv("OLARES_TENANT_PROXY") == "retired"}).SetupWithManager(mgr); err != nil {
-		setupLog.Error(err, "Unable to create controller", "controller", "MarketTenant")
-		os.Exit(1)
-	}
-
 	if err = (&gateway.SharedRouteProducerReconciler{Client: mgr.GetClient()}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "Unable to create controller", "controller", "SharedRouteProducer")
 		os.Exit(1)
@@ -540,13 +532,6 @@ func main() {
 	if waitErr != nil {
 		cancelFunc()
 		setupLog.Error(waitErr, "Admission service did not become ready")
-		os.Exit(1)
-	}
-
-	if err := mgr.Add(manager.RunnableFunc(func(ctx context.Context) error {
-		return access.RunCoordinator(ctx, config, scheme, accessWriterPodUID)
-	})); err != nil {
-		setupLog.Error(err, "Unable to register access policy coordinator")
 		os.Exit(1)
 	}
 

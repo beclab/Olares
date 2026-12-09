@@ -7,6 +7,8 @@ import (
 	"reflect"
 	"time"
 
+	"github.com/beclab/Olares/framework/app-service/networkpolicy/frameworkmesh"
+	"github.com/beclab/Olares/framework/app-service/networkpolicy/rules"
 	"github.com/beclab/Olares/framework/app-service/pkg/security"
 	"github.com/beclab/Olares/framework/app-service/pkg/users/activeusers"
 	iamv1alpha2 "github.com/beclab/api/iam/v1alpha2"
@@ -140,9 +142,8 @@ func (r *MarketTenantReconciler) reconcileMarketResource(ctx context.Context, us
 		if reflect.DeepEqual(current.Object["spec"], desiredSpec) {
 			return nil
 		}
-		patch := client.MergeFromWithOptions(current.DeepCopy(), client.MergeFromWithOptimisticLock{})
 		current.Object["spec"] = desiredSpec
-		if err := r.Client.Patch(ctx, current, patch); err != nil {
+		if err := r.Client.Update(ctx, current); err != nil {
 			return err
 		}
 	}
@@ -150,19 +151,7 @@ func (r *MarketTenantReconciler) reconcileMarketResource(ctx context.Context, us
 }
 
 func marketTenantGrants(tenant string, direct bool) []*unstructured.Unstructured {
-	caller := marketServiceAccount("bytetrade-sys-ops", "user-system-"+tenant)
-	directory := []any{marketServiceAccount("provider-sa", marketNamespace)}
-	var resources []*unstructured.Unstructured
-	if !direct {
-		name := "market-provider-" + tenant
-		resources = append(resources, marketRoute(tenant, marketServer, name, []any{marketTenantMatch(tenant, "/app-store/api/v2", "PathPrefix", "")}))
-		resources = append(resources, marketRouteAccess(tenant, name, name, []any{caller})...)
-		directory = append(directory, caller)
-	}
-	name := "market-model-directory-" + tenant
-	resources = append(resources, marketRoute(tenant, marketServer, name, []any{marketTenantMatch(tenant, "/app-store/api/v2/llm-providers", "Exact", "GET"), marketTenantMatch(tenant, "/app-store/api/v2/installed-apps", "Exact", "GET")}))
-	resources = append(resources, marketRouteAccess(tenant, name, name, directory)...)
-	return resources
+	return marketOwned(tenant, frameworkmesh.MarketDirectoryGrants(tenant, direct))
 }
 
 const marketLifecycleServer = "app-service-api"
@@ -270,26 +259,20 @@ func marketProgressAccess(tenant string) []*unstructured.Unstructured {
 
 func marketLifecycleResources(tenant string) []*unstructured.Unstructured {
 	var resources []*unstructured.Unstructured
-	for _, group := range []struct {
-		name       string
-		operations []string
-	}{
-		{"market-lifecycle-", []string{"install", "upgrade", "uninstall", "cancel"}},
-		{"market-runtime-", []string{"suspend", "resume"}},
-	} {
-		name := group.name + tenant
-		matches := make([]any, 0, len(group.operations))
-		for _, operation := range group.operations {
-			match := marketTenantMatch(tenant, marketAppPath+"/"+operation+"$", "RegularExpression", "POST")
-			if operation == "cancel" {
-				match["queryParams"] = []any{map[string]any{"type": "Exact", "name": "type", "value": "operate"}}
-			}
-			matches = append(matches, match)
-		}
-		resources = append(resources, marketRoute(tenant, marketLifecycleServer, name, matches))
-		resources = append(resources, marketRouteAccess(tenant, name, name, []any{marketServiceAccount("market-sa", marketNamespace)})...)
+	for _, group := range rules.MarketGroups() {
+		resources = append(resources, marketOwned(tenant, frameworkmesh.MarketLifecycleGrant(tenant, group))...)
 	}
 	return append(resources, marketProgressAccess(tenant)...)
+}
+
+func marketOwned(tenant string, objects []unstructured.Unstructured) []*unstructured.Unstructured {
+	var out []*unstructured.Unstructured
+	for i := range objects {
+		o := &objects[i]
+		o.SetLabels(map[string]string{marketTenantKey: tenant, security.RouteControlManagedByLabel: security.RouteControlManagedByValue, security.RouteControlComponentLabel: security.MarketTenantComponentValue})
+		out = append(out, o)
+	}
+	return out
 }
 
 func marketResource(tenant, version, kind, name string, spec map[string]any) *unstructured.Unstructured {

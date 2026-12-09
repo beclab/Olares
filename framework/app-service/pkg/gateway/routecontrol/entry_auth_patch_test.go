@@ -28,7 +28,7 @@ import (
 func TestEntryPatchLifecycle(t *testing.T) {
 	ctx, gw := t.Context(), GatewayRef{}
 	c := fake.NewClientBuilder().WithScheme(testScheme(t)).Build()
-	r := &SharedRouteReconciler{Client: c}
+	r := &SharedRouteReconciler{observe: inspectRouteTraffic, Client: c}
 	alice, bob := desktopEntrance(), desktopEntrance()
 	bob.Namespace, bob.Annotations[gateway.AnnotationExtAuthUser] = "user-space-bob", "bob"
 	for _, srr := range []*srrv1alpha1.SharedRouteRegistry{alice, bob} {
