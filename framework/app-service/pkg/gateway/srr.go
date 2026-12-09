@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"k8s.io/klog/v2"
 	"strings"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/appcfg"
@@ -13,7 +14,6 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
-	"k8s.io/klog/v2"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	srrv1alpha1 "github.com/beclab/Olares/framework/app-service/pkg/gateway/v1alpha1"
@@ -134,7 +134,11 @@ func BuildSpecForEntrance(app *appv1alpha1.Application, entrance appv1alpha1.Ent
 		ServiceName:      svc.Name,
 		ServiceNamespace: svc.Namespace,
 	}
-	if port := pickHTTPPort(svc, entrance.Port); port > 0 {
+	// Keep an explicit backend reference when the Service has not exposed it yet.
+	// The route reconciler withdraws the old route and reports it as unready.
+	if entrance.Port > 0 && entrance.Port <= 65535 {
+		upstream.Port = entrance.Port
+	} else if port := EntranceServicePort(svc, entrance.Port); port > 0 {
 		upstream.Port = port
 	} else {
 		return srrv1alpha1.SharedRouteRegistrySpec{}, fmt.Errorf("service %s/%s has no usable TCP port", svc.Namespace, svc.Name)
@@ -191,27 +195,16 @@ func applicationEntranceHostPrefix(app *appv1alpha1.Application, entranceIndex i
 	return appv1alpha1.ResolveEntranceIDWithDefaultThirdLevelDomainOverride(ptrs, entranceIndex, appid, cfgs)
 }
 
-// pickHTTPPort prefers the entrance-declared port; otherwise the first TCP port
-// on the service. Returns 0 when nothing matches.
-func pickHTTPPort(svc *corev1.Service, preferred int32) int32 {
+// EntranceServicePort returns the declared TCP port. An omitted port uses the
+// first TCP service port, preserving the existing default for such entrances.
+func EntranceServicePort(svc *corev1.Service, preferred int32) int32 {
 	if svc == nil {
 		return 0
 	}
 	for _, p := range svc.Spec.Ports {
-		if p.Protocol != "" && p.Protocol != corev1.ProtocolTCP {
-			continue
-		}
-		if preferred > 0 && p.Port == preferred {
+		if (p.Protocol == "" || p.Protocol == corev1.ProtocolTCP) && (preferred == 0 || p.Port == preferred) {
 			return p.Port
 		}
-	}
-	for _, p := range svc.Spec.Ports {
-		if p.Protocol == "" || p.Protocol == corev1.ProtocolTCP {
-			return p.Port
-		}
-	}
-	if preferred > 0 {
-		return preferred
 	}
 	return 0
 }
@@ -233,6 +226,14 @@ func ReconcileForEntrance(ctx context.Context, c client.Client, app *appv1alpha1
 		return nil, fmt.Errorf("compute SRR name for entrance %q on app %s", entrance.Name, app.Spec.Name)
 	}
 
+	return reconcileEntrance(ctx, c, app, entrance.Name, name, spec, extAuthAnnotations(app))
+}
+
+func reconcileEntrance(ctx context.Context, c client.Client, app *appv1alpha1.Application, entrance, name string,
+	spec srrv1alpha1.SharedRouteRegistrySpec, annotations map[string]string) (*srrv1alpha1.SharedRouteRegistry, error) {
+	ns := app.Spec.Namespace
+	appid := strings.ToLower(strings.TrimSpace(app.Spec.Appid))
+
 	got := &srrv1alpha1.SharedRouteRegistry{}
 	getErr := c.Get(ctx, types.NamespacedName{Namespace: ns, Name: name}, got)
 	switch {
@@ -245,8 +246,9 @@ func ReconcileForEntrance(ctx context.Context, c client.Client, app *appv1alpha1
 					"app.kubernetes.io/managed-by": "app-service",
 					"app.kubernetes.io/instance":   app.Spec.Name,
 					"gateway.olares.io/appid":      appid,
-					"gateway.olares.io/entrance":   entrance.Name,
+					"gateway.olares.io/entrance":   entrance,
 				},
+				Annotations:     annotations,
 				OwnerReferences: ownerRefs(app),
 			},
 			Spec: spec,
@@ -259,6 +261,9 @@ func ReconcileForEntrance(ctx context.Context, c client.Client, app *appv1alpha1
 		return nil, fmt.Errorf("get SRR %s/%s: %w", ns, name, getErr)
 	}
 
+	if annotations[AnnotationBrowserViewer] != "" && !ownerRefAlreadyPresent(got.OwnerReferences, app.UID) {
+		return nil, fmt.Errorf("viewer SRR %s/%s is not owned by application %s", ns, name, app.Name)
+	}
 	patched := got.DeepCopy()
 	patched.Spec = spec
 	if !ownerRefAlreadyPresent(patched.OwnerReferences, app.UID) {
@@ -270,7 +275,13 @@ func ReconcileForEntrance(ctx context.Context, c client.Client, app *appv1alpha1
 	patched.Labels["app.kubernetes.io/managed-by"] = "app-service"
 	patched.Labels["app.kubernetes.io/instance"] = app.Spec.Name
 	patched.Labels["gateway.olares.io/appid"] = appid
-	patched.Labels["gateway.olares.io/entrance"] = entrance.Name
+	patched.Labels["gateway.olares.io/entrance"] = entrance
+	if patched.Annotations == nil {
+		patched.Annotations = map[string]string{}
+	}
+	for k, v := range annotations {
+		patched.Annotations[k] = v
+	}
 
 	if err := c.Patch(ctx, patched, client.MergeFrom(got)); err != nil {
 		return nil, fmt.Errorf("patch SRR %s/%s: %w", ns, name, err)
@@ -346,6 +357,29 @@ func DeleteAllForApp(ctx context.Context, c client.Client, app *appv1alpha1.Appl
 		}
 	}
 	return nil
+}
+
+const (
+	AnnotationBrowserViewer = "gateway.olares.io/browser-viewer"
+	AnnotationExtAuthUser   = "gateway.olares.io/extauth-user"
+	AnnotationAuthMode      = "gateway.olares.io/auth-mode"
+	AnnotationStampBFLUser  = "gateway.olares.io/stamp-x-bfl-user"
+	AuthModeExtAuth         = "extauth"
+	AuthModeNone            = "none"
+	LabelSystemPlane        = "gateway.olares.io/system-plane"
+	LabelSystemPlaneValue   = "true"
+	SystemPlaneInstance     = "system-plane"
+)
+
+func extAuthAnnotations(app *appv1alpha1.Application) map[string]string {
+	if app == nil {
+		return nil
+	}
+	owner := strings.TrimSpace(app.Spec.Owner)
+	if owner == "" {
+		return nil
+	}
+	return map[string]string{AnnotationExtAuthUser: owner}
 }
 
 func ownerRefs(app *appv1alpha1.Application) []metav1.OwnerReference {
