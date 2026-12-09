@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/beclab/Olares/framework/app-service/networkpolicy/frameworkmesh"
+	"github.com/beclab/Olares/framework/app-service/networkpolicy/rules"
 	core "k8s.io/api/core/v1"
 	netv1 "k8s.io/api/networking/v1"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -20,12 +21,7 @@ const ComponentLabel = "app.kubernetes.io/component"
 // GatewayReceiver binds the Entry data plane to a single declared Service port.
 // The Service target port covers CNIs enforcing before Linkerd's inbound redirect.
 func GatewayReceiver(svc *core.Service, port int32, pods ...core.Pod) *netv1.NetworkPolicy {
-	source := namespacedPeer("os-gateway", map[string]string{
-		"gateway.envoyproxy.io/owning-gateway-name":      "app-gateway",
-		"gateway.envoyproxy.io/owning-gateway-namespace": "os-gateway",
-		"app.kubernetes.io/component":                    "proxy", "app.kubernetes.io/managed-by": "envoy-gateway",
-		"app.kubernetes.io/name": "envoy", "linkerd.io/control-plane-ns": "os-mesh",
-	})
+	source := namespacedPeer("os-gateway", meshedSelector(rules.WorkloadSelector("os-gateway.app-gateway")))
 	return receiver(svc, port, fmt.Sprintf("mesh-entry-%s-%d", svc.Name, port), source, pods)
 }
 
@@ -50,7 +46,7 @@ func AuthReceiver(svc *core.Service, proxyNamespace string) *netv1.NetworkPolicy
 	if tenantName(proxyNamespace) == "" || svc.Namespace != "os-framework" || !authService(svc, "authelia-backend") {
 		return nil
 	}
-	return receiver(svc, 9091, "mesh-auth-from-"+proxyNamespace, namespacedPeer(proxyNamespace, meshedApp("systemserver")), nil)
+	return receiver(svc, rules.Receiver(frameworkmesh.AuthServer).Port, "mesh-auth-from-"+proxyNamespace, namespacedPeer(proxyNamespace, meshedSelector(rules.WorkloadSelector("tenant-system.systemserver"))), nil)
 }
 
 // DirectTenantAuthAlias distinguishes the two supported tenant login contracts.
@@ -134,7 +130,7 @@ func receiver(svc *core.Service, port int32, name string, source netv1.NetworkPo
 		}
 		tcp := core.ProtocolTCP
 		p := tenantIngress(name, svc.Namespace, target, netv1.NetworkPolicyIngressRule{
-			From: []netv1.NetworkPolicyPeer{source}, Ports: []netv1.NetworkPolicyPort{TCP(4143), {Protocol: &tcp, Port: &dst}},
+			From: []netv1.NetworkPolicyPeer{source}, Ports: []netv1.NetworkPolicyPort{TCP(rules.ProxyPort()), {Protocol: &tcp, Port: &dst}},
 		})
 		p.Labels[ComponentLabel] = ReceiverComponent
 		owner := meta.NewControllerRef(svc, core.SchemeGroupVersion.WithKind("Service"))

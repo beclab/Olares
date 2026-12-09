@@ -1,5 +1,6 @@
 # Reviewed platform defaults. Tenant scope is resolved from the immutable namespace name.
-# The activation document is distributed byte-for-byte in the offline installer.
+# Seed for fresh installations. The live catalog is PlatformTrafficPolicy/platform.
+files: {enforce: false}
 activation: |
   {
     "revision": 2,
@@ -160,6 +161,8 @@ tenantAuth:
 
 # Listener selectors and service accounts are shared by the L4 and HTTP compilers.
 listeners:
+  systemserver-api: {port: 80, selector: {app: systemserver}}
+  infisical-vault: {port: 8080, selector: {app: infisical}}
   wizard-http: {port: 80, selector: {app: wizard}}
   tapr-http: {port: 9080, selector: {app: tapr-middleware, traffic.olares.io/tapr-http-mesh: required}}
   auth-backend-http: {port: 9091, selector: {app: authelia-backend}}
@@ -267,6 +270,7 @@ transportWorkloads:
   os-framework.app-service-proxy: {namespace: os-framework, selector: {linkerd.io/control-plane-ns: os-mesh, tier: app-service}}
   os-framework.app-service-strict: {namespace: os-framework, selector: {linkerd.io/control-plane-ns: os-mesh, tier: app-service, traffic.olares.io/app-service-api-mtls: required}}
   os-framework.app-service: {namespace: os-framework, selector: {tier: app-service}}
+  os-framework.authelia-backend-strict: {namespace: os-framework, selector: {app: authelia-backend, traffic.olares.io/auth-backend-http: strict}}
   os-framework.authelia-backend: {namespace: os-framework, selector: {app: authelia-backend}}
   os-framework.authelia-platform: {namespace: os-framework, selector: {app: authelia-backend, traffic.olares.io/platform-mesh: "true"}}
   os-framework.authelia-platform-proxy: {namespace: os-framework, selector: {app: authelia-backend, linkerd.io/control-plane-ns: os-mesh, traffic.olares.io/platform-mesh: "true"}}

@@ -137,7 +137,7 @@ func (c catalog) validateTransport() error {
 
 func TransportFlows(group string, direct bool) []TransportFlow {
 	var out []TransportFlow
-	for _, f := range defaults.TransportFlows[group] {
+	for _, f := range current().TransportFlows[group] {
 		if direct {
 			if f.LegacyOnly {
 				continue
@@ -147,7 +147,7 @@ func TransportFlows(group string, direct bool) []TransportFlow {
 				f.Name = "direct-" + f.Name
 			}
 		}
-		w, s := defaults.TransportWorkloads[f.Caller], defaults.TransportServices[f.Target]
+		w, s := current().TransportWorkloads[f.Caller], current().TransportServices[f.Target]
 		w.Selector = maps.Clone(w.Selector)
 		s.Selector = maps.Clone(s.Selector)
 		out = append(out, TransportFlow{f.Name, w, s})
@@ -164,16 +164,16 @@ type ControlPeer struct {
 func controlPeers(rows []controlPeer) []ControlPeer {
 	out := make([]ControlPeer, 0, len(rows))
 	for _, r := range rows {
-		w := defaults.TransportWorkloads[r.Caller]
+		w := current().TransportWorkloads[r.Caller]
 		w.Selector = maps.Clone(w.Selector)
 		out = append(out, ControlPeer{r.Name, w, r.Port})
 	}
 	return out
 }
-func APIClients() []ControlPeer { return controlPeers(defaults.TransportAPIClients) }
-func Webhooks() []ControlPeer   { return controlPeers(defaults.TransportWebhooks) }
+func APIClients() []ControlPeer { return controlPeers(current().TransportAPIClients) }
+func Webhooks() []ControlPeer   { return controlPeers(current().TransportWebhooks) }
 func Middleware() []MiddlewareService {
-	out := slices.Clone(defaults.Middleware)
+	out := slices.Clone(current().Middleware)
 	for i := range out {
 		out[i].Callers = slices.Clone(out[i].Callers)
 	}
@@ -182,21 +182,26 @@ func Middleware() []MiddlewareService {
 
 func LegacyProxyServices(group string) []Service {
 	var services []Service
-	for _, key := range defaults.LegacyProxyServices[group] {
-		s := defaults.TransportServices[key]
+	for _, key := range current().LegacyProxyServices[group] {
+		s := current().TransportServices[key]
 		s.Selector = maps.Clone(s.Selector)
 		services = append(services, s)
 	}
 	return services
 }
 
-var forwardingByFlow, nativePolicies = func() (map[string]ForwardingOptions, map[string]bool) {
+type forwardingIndex struct {
+	flows  map[string]ForwardingOptions
+	native map[string]bool
+}
+
+var forwarding = Derived(func() forwardingIndex {
 	flows := map[string]ForwardingOptions{}
 	native := map[string]bool{}
-	for _, p := range defaults.NativeIngressPolicies {
+	for _, p := range current().NativeIngressPolicies {
 		native[p] = true
 	}
-	for _, group := range defaults.TransportFlows {
+	for _, group := range current().TransportFlows {
 		for _, r := range group {
 			flows[r.Name] = r.ForwardingOptions
 			if r.NativeIngress {
@@ -207,18 +212,23 @@ var forwardingByFlow, nativePolicies = func() (map[string]ForwardingOptions, map
 			}
 		}
 	}
-	for _, s := range defaults.Middleware {
+	for _, s := range current().Middleware {
 		for _, c := range s.Callers {
 			flows[c.Flow] = ForwardingOptions{Forwarding: "native", NativeIngress: true}
 			native["olares-platform-"+c.Flow+"-ingress"] = true
 		}
 	}
-	return flows, native
-}()
+	return forwardingIndex{flows, native}
+})
 
 func FlowForwarding(name string) ForwardingOptions {
-	f := forwardingByFlow[name]
+	f := forwarding().flows[name]
 	f.TargetLabels = maps.Clone(f.TargetLabels)
 	return f
 }
-func NativeIngressAllowed(policy string) bool { return nativePolicies[policy] }
+func NativeIngressAllowed(policy string) bool { return forwarding().native[policy] }
+
+// WorkloadSelector returns an independent copy for binding to a live mesh peer.
+func WorkloadSelector(name string) map[string]string {
+	return maps.Clone(current().TransportWorkloads[name].Selector)
+}

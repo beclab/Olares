@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/beclab/Olares/framework/app-service/networkpolicy/frameworkmesh"
@@ -62,7 +63,7 @@ func (r *releaseMeshReconciler) systemCapabilities(ctx context.Context) (*unstru
 	for _, route := range c.Routes {
 		capabilities = append(capabilities, map[string]any{"id": route.Name, "serviceKey": route.Service, "portName": route.PortName, "protocol": "HTTP", "rules": route.Rules()})
 	}
-	spec := map[string]any{"release": map[string]any{"applicationId": "olares-activation", "publisherId": "olares", "version": strconv.FormatInt(c.Revision, 10), "artifactDigest": c.Digest}, "reviewRef": "olares-offline-release", "capabilities": capabilities}
+	spec := map[string]any{"release": map[string]any{"applicationId": "olares-activation", "publisherId": "olares", "version": strconv.FormatInt(c.Revision, 10), "artifactDigest": c.Digest}, "reviewRef": "olares-platform-policy", "capabilities": capabilities}
 	want := systemObject("AppCapabilitySet", "system-activation-"+c.Digest[7:31], spec)
 	live, err := ensureRecord(ctx, r.api.Resource(accessAPI.WithResource("appcapabilitysets")).Namespace(accessNamespace), want)
 	if err == nil && !reflect.DeepEqual(live.Object["spec"], spec) {
@@ -155,7 +156,7 @@ type systemObservation struct {
 
 const systemTargetLabel = "access.olares.io/system-target"
 
-func (r *releaseMeshReconciler) systemGrant(ctx context.Context, ns string, route systemrules.Route, src systemrules.Endpoint, source, target map[string]any) (systemObservation, error) {
+func (r *releaseMeshReconciler) systemGrant(ctx context.Context, ns string, route systemrules.Route, src systemrules.Endpoint, source, target map[string]any, revoked map[string]bool) (systemObservation, error) {
 	profile := map[string]any{"workloadClass": "System", "ownership": "Platform"}
 	scope := map[string]any{"relation": "SystemDefault", "delivery": "Direct", "userContext": "WorkloadOnly", "sourceProfile": profile, "targetProfile": profile}
 	ref := map[string]any{"ruleId": route.Name, "revision": r.system.Revision, "catalogDigest": r.system.Digest}
@@ -172,6 +173,28 @@ func (r *releaseMeshReconciler) systemGrant(ctx context.Context, ns string, rout
 	live, err := ensureRecord(ctx, api, want)
 	if err != nil {
 		return systemObservation{}, err
+	}
+	if revoked[name] {
+		return systemObservation{live, false, "Revoked"}, nil
+	}
+	previous, _, _ := unstructured.NestedString(live.Object, "spec", "binding", "systemRuleRef", "catalogDigest")
+	if previous != r.system.Digest {
+		// A rule edit may select a new immutable capability. Never use that
+		// edit to rebind an existing grant to a recreated SA or workload.
+		for _, side := range []string{"source", "target"} {
+			before, _, _ := unstructured.NestedMap(live.Object, "spec", "binding", side)
+			after := binding[side].(map[string]any)
+			for _, key := range []string{"namespaceRef", "instanceRef", "workload", "serviceAccount"} {
+				if !reflect.DeepEqual(before[key], after[key]) {
+					return systemObservation{live, false, "BindingChanged"}, nil
+				}
+			}
+		}
+		want.SetName(name + "." + r.system.Digest[7:31])
+		live, err = ensureRecord(ctx, api, want)
+		if err != nil {
+			return systemObservation{}, err
+		}
 	}
 	observed, _, _ := unstructured.NestedMap(live.Object, "spec", "binding")
 	state, _, _ := unstructured.NestedString(live.Object, "spec", "desiredState")
@@ -197,6 +220,21 @@ func (r *releaseMeshReconciler) systemRouteInputs(ctx context.Context, space, ns
 	if r.system.Digest == "" {
 		states, err := r.unresolvedSystem(ctx, scope, nil)
 		return nil, states, err
+	}
+	prior, err := r.api.Resource(accessAPI.WithResource("appaccesspolicies")).Namespace(accessNamespace).List(ctx, meta.ListOptions{LabelSelector: systemTargetLabel + "=" + scope})
+	if err != nil {
+		return nil, nil, err
+	}
+	revoked := map[string]bool{}
+	for i := range prior.Items {
+		o := &prior.Items[i]
+		state, _, _ := unstructured.NestedString(o.Object, "spec", "desiredState")
+		if state == "Revoked" {
+			parts := strings.Split(o.GetName(), ".")
+			if len(parts) == 3 || len(parts) == 4 {
+				revoked[strings.Join(parts[:3], ".")] = true
+			}
+		}
 	}
 	caps, catalogErr := r.systemCapabilities(ctx)
 	var routes []map[string]any
@@ -230,7 +268,7 @@ func (r *releaseMeshReconciler) systemRouteInputs(ctx context.Context, space, ns
 						}
 						sources[id] = source
 					}
-					s, err := r.systemGrant(ctx, scope, route, src, source, target)
+					s, err := r.systemGrant(ctx, scope, route, src, source, target, revoked)
 					if err != nil {
 						result = errors.Join(result, err)
 						continue
@@ -245,8 +283,8 @@ func (r *releaseMeshReconciler) systemRouteInputs(ctx context.Context, space, ns
 		}
 		routes = append(routes, route.MeshRoute(accounts))
 	}
-	missing, err := r.unresolvedSystem(ctx, scope, observed)
-	return routes, append(states, missing...), errors.Join(result, err)
+	missing := r.unresolvedRecords(scope, observed, prior)
+	return routes, append(states, missing...), result
 }
 
 func (r *releaseMeshReconciler) unresolvedSystem(ctx context.Context, ns string, observed map[string]bool) ([]systemObservation, error) {
@@ -255,6 +293,10 @@ func (r *releaseMeshReconciler) unresolvedSystem(ctx context.Context, ns string,
 	if err != nil {
 		return nil, err
 	}
+	return r.unresolvedRecords(ns, observed, prior), nil
+}
+
+func (r *releaseMeshReconciler) unresolvedRecords(ns string, observed map[string]bool, prior *unstructured.UnstructuredList) []systemObservation {
 	var states []systemObservation
 	for i := range prior.Items {
 		p := &prior.Items[i]
@@ -268,7 +310,7 @@ func (r *releaseMeshReconciler) unresolvedSystem(ctx context.Context, ns string,
 			states = append(states, systemObservation{p, false, reason})
 		}
 	}
-	return states, nil
+	return states
 }
 
 // Record completion only after all mesh writes in this pass have succeeded.

@@ -11,6 +11,7 @@ import (
 
 	fm "github.com/beclab/Olares/framework/app-service/networkpolicy/frameworkmesh"
 	"github.com/beclab/Olares/framework/app-service/networkpolicy/observation"
+	"github.com/beclab/Olares/framework/app-service/networkpolicy/platform"
 	"helm.sh/helm/v3/pkg/action"
 	"helm.sh/helm/v3/pkg/release"
 	"helm.sh/helm/v3/pkg/storage/driver"
@@ -147,6 +148,9 @@ func ControllerPlatformChart(dir string) (bool, error) {
 }
 
 func PreparePlatformController(ctx context.Context, config *rest.Config, cfg *action.Configuration, enable bool) (bool, error) {
+	if err := platform.Read(ctx, config); err != nil {
+		return false, err
+	}
 	const ns = "os-platform"
 	kube, err := kubernetes.NewForConfig(config)
 	if err != nil {

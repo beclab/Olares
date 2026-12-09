@@ -298,34 +298,74 @@ func reconcileReleaseObjects(ctx context.Context, dc dynamic.Interface, namespac
 			live[key{kind, o.GetName()}] = o
 		}
 	}
-	wanted := map[key]bool{}
-	for i := range desired {
-		o := &desired[i]
-		wanted[key{o.GetKind(), o.GetName()}] = true
-	}
-	// Withdraw grants missing from the new inventory before publishing additions.
-	for k, o := range live {
-		if wanted[k] || o.GetLabels()[catalog.OwnerLabel] != catalog.Owner || o.GetLabels()[frameworkmesh.MigratedLabel] != scope {
-			continue
-		}
-		if len(o.GetOwnerReferences()) != 0 || o.GetAnnotations()["meta.helm.sh/release-name"] != "" {
-			return fmt.Errorf("unexpected owner of obsolete %s/%s", k.kind, k.name)
-		}
-		gvr, err := frameworkmesh.Resource(k.kind)
-		if err != nil {
-			return err
-		}
-		uid, rv := o.GetUID(), o.GetResourceVersion()
-		err = dc.Resource(gvr).Namespace(namespace).Delete(ctx, k.name, meta.DeleteOptions{Preconditions: &meta.Preconditions{UID: &uid, ResourceVersion: &rv}})
-		if err != nil && !apierrors.IsNotFound(err) {
-			return err
-		}
-	}
+	wanted := map[key]*unstructured.Unstructured{}
 	for i := range desired {
 		obj := &desired[i]
-		current := live[key{obj.GetKind(), obj.GetName()}]
-		if err := reconcilePolicyObject(ctx, dc, scope, obj, current, true, tenantUIDs); err != nil {
-			return err
+		k := key{obj.GetKind(), obj.GetName()}
+		if previous := wanted[k]; previous != nil && !frameworkPolicySpecMatches(previous, obj) {
+			return fmt.Errorf("conflicting policy definitions for %s/%s", k.kind, k.name)
+		}
+		wanted[k] = obj
+	}
+	changed := func(k key) bool {
+		current := live[k]
+		want := wanted[k]
+		return current == nil || want == nil || !frameworkPolicySpecMatches(want, current)
+	}
+	// A route and its identity can change together. Withdraw the old allow
+	// before editing either dependency to avoid combining old and new rules.
+	for _, kind := range []string{"AuthorizationPolicy", "MeshTLSAuthentication", "HTTPRoute", "Server"} {
+		for k, obj := range live {
+			if k.kind != kind || obj.GetLabels()[catalog.OwnerLabel] != catalog.Owner || obj.GetLabels()[frameworkmesh.MigratedLabel] != scope {
+				continue
+			}
+			if wanted[k] != nil {
+				if kind != "AuthorizationPolicy" {
+					continue
+				}
+				target, _, _ := unstructured.NestedString(obj.Object, "spec", "targetRef", "name")
+				targetKind, _, _ := unstructured.NestedString(obj.Object, "spec", "targetRef", "kind")
+				refresh := changed(k)
+				if wanted[key{targetKind, target}] != nil {
+					refresh = refresh || changed(key{targetKind, target})
+				}
+				refs, _, _ := unstructured.NestedSlice(obj.Object, "spec", "requiredAuthenticationRefs")
+				for _, raw := range refs {
+					ref, _ := raw.(map[string]any)
+					name, _ := ref["name"].(string)
+					if ref["kind"] == "MeshTLSAuthentication" && wanted[key{"MeshTLSAuthentication", name}] != nil {
+						refresh = refresh || changed(key{"MeshTLSAuthentication", name})
+					}
+				}
+				if !refresh {
+					continue
+				}
+			}
+			if len(obj.GetOwnerReferences()) != 0 || obj.GetAnnotations()["meta.helm.sh/release-name"] != "" {
+				return fmt.Errorf("unexpected owner of obsolete %s/%s", kind, k.name)
+			}
+			gvr, err := frameworkmesh.Resource(kind)
+			if err != nil {
+				return err
+			}
+			uid, rv := obj.GetUID(), obj.GetResourceVersion()
+			err = dc.Resource(gvr).Namespace(namespace).Delete(ctx, k.name, meta.DeleteOptions{Preconditions: &meta.Preconditions{UID: &uid, ResourceVersion: &rv}})
+			if err != nil && !apierrors.IsNotFound(err) {
+				return err
+			}
+			delete(live, k)
+		}
+	}
+	for _, kind := range []string{"Server", "HTTPRoute", "MeshTLSAuthentication", "AuthorizationPolicy"} {
+		for i := range desired {
+			obj := &desired[i]
+			k := key{kind, obj.GetName()}
+			if kind != obj.GetKind() || wanted[k] != obj {
+				continue
+			}
+			if err := reconcilePolicyObject(ctx, dc, scope, obj, live[k], true, tenantUIDs); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

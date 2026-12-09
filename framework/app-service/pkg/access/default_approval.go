@@ -241,6 +241,8 @@ func reconcileDefaultRequest(ctx context.Context, c client.Client, req *unstruct
 }
 
 func SyncDefaultApprovals(ctx context.Context, c client.Client) error {
+	releaseRevision := rules.Pin()
+	defer releaseRevision()
 	var list unstructured.UnstructuredList
 	list.SetGroupVersionKind(accessGVK("AppAccessRequestList"))
 	if err := c.List(ctx, &list, client.InNamespace(PolicyNamespace)); err != nil {

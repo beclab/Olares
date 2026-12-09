@@ -62,10 +62,10 @@ spec:
     - expression: >-
         request.operation == 'DELETE' ||
         (has(object.spec.binding.systemRuleRef) ?
-         (object.metadata.name == 'system-' +
+         (object.metadata.name in ['', '.' + object.spec.binding.systemRuleRef.catalogDigest.substring(7, 31)].map(suffix, 'system-' +
           (object.spec.binding.target.namespaceRef.name == 'os-framework' ?
            object.spec.binding.source.namespaceRef.uid : object.spec.binding.target.namespaceRef.uid) + '.' +
-          object.spec.binding.systemRuleRef.ruleId + '.' + object.spec.binding.source.serviceAccount.name &&
+          object.spec.binding.systemRuleRef.ruleId + '.' + object.spec.binding.source.serviceAccount.name + suffix) &&
           (request.operation != 'CREATE' || request.userInfo.username ==
            'system:serviceaccount:kube-system:olares-traffic-policy-controller')) :
          has(object.spec.binding.requestRef) &&
@@ -267,7 +267,7 @@ spec:
          request.userInfo.username == 'system:serviceaccount:os-app-access:app-access-controller' ||
          (request.userInfo.username == 'system:serviceaccount:kube-system:olares-traffic-policy-controller' &&
           ((request.resource.resource == 'appcapabilitysets' && request.operation == 'CREATE' &&
-            object.metadata.name.startsWith('system-activation-') && object.spec.reviewRef == 'olares-offline-release' &&
+            object.metadata.name.startsWith('system-activation-') && object.spec.reviewRef == 'olares-platform-policy' &&
             object.spec.release.applicationId == 'olares-activation' && object.spec.release.publisherId == 'olares') ||
            (request.subResource == 'status' && request.operation == 'UPDATE' &&
             has(object.status.decision) && has(object.status.decision.approvalMode) &&

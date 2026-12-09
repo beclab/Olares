@@ -2,10 +2,12 @@ package callerjwt
 
 import (
 	"context"
+	"fmt"
 	"maps"
 	"testing"
 
 	catalog "github.com/beclab/Olares/framework/app-service/networkpolicy"
+	"github.com/beclab/Olares/framework/app-service/networkpolicy/observation"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -13,6 +15,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
+	kfake "k8s.io/client-go/kubernetes/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 )
 
@@ -37,12 +40,26 @@ func TestReconcileJWKSIngressNP_AC_NP_1(t *testing.T) {
 	}
 
 	c := fake.NewClientBuilder().WithScheme(scheme).Build()
-	r := &IssuerReconciler{Client: c, Scheme: scheme}
+	kube := kfake.NewSimpleClientset()
+	r := &IssuerReconciler{Client: c, Scheme: scheme, checkIngress: func(ctx context.Context) error {
+		ok, err := observation.JWKSIngressReady(ctx, kube)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return fmt.Errorf("policy not verified")
+		}
+		return nil
+	}}
 	r.issuer.Store(issuer)
 	if err := r.reconcileJWKSIngressNP(context.Background()); err == nil {
 		t.Fatal("issuer accepted missing transport")
 	}
-	if err := c.Create(t.Context(), catalog.JWKSIngress()); err != nil {
+	want := catalog.JWKSIngress()
+	if _, err := kube.NetworkingV1().NetworkPolicies(want.Namespace).Create(t.Context(), want, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Create(t.Context(), want); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.reconcileJWKSSurface(context.Background()); err != nil {

@@ -9,18 +9,19 @@ import (
 	"text/template"
 
 	"github.com/Masterminds/sprig/v3"
+	"github.com/beclab/Olares/framework/app-service/networkpolicy/platform"
 	"github.com/beclab/Olares/framework/app-service/networkpolicy/rules"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/util/yaml"
 )
 
-var policies = compileTemplates()
+var policies = rules.Derived(compileTemplates)
 
 func compileTemplates() *template.Template {
 	compiled := template.New("policies").Funcs(sprig.HermeticTxtFuncMap())
 	for _, name := range rules.MeshNames() {
 		source := rules.MeshManifest(name)
-		if strings.Contains(source, "{{") {
+		if rules.UsesTemplate(name) {
 			template.Must(compiled.New(name).Parse(source))
 		}
 	}
@@ -48,7 +49,7 @@ func Objects(name string, input Inputs) ([]unstructured.Unstructured, error) {
 	if source == "" {
 		return nil, fmt.Errorf("unknown mesh policy %q", name)
 	}
-	if tmpl := policies.Lookup(name); tmpl != nil {
+	if tmpl := policies().Lookup(name); tmpl != nil {
 		var b bytes.Buffer
 		if err := tmpl.Execute(&b, input); err != nil {
 			return nil, err
@@ -67,6 +68,9 @@ func Objects(name string, input Inputs) ([]unstructured.Unstructured, error) {
 			return nil, err
 		}
 		if len(o.Object) != 0 {
+			if err := platform.ValidateMeshObject(o); err != nil {
+				return nil, err
+			}
 			objects = append(objects, o)
 		}
 	}

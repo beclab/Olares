@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/beclab/Olares/framework/app-service/networkpolicy/rules"
 	admissionregv1 "k8s.io/api/admissionregistration/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -169,6 +170,8 @@ func matchesWriterProjections(match *admissionregv1.MatchResources) bool {
 }
 
 func reconcilePolicyPass(ctx context.Context, c client.Client, ready bool) error {
+	releaseRevision := rules.Pin()
+	defer releaseRevision()
 	var list unstructured.UnstructuredList
 	list.SetGroupVersionKind(accessGVK("AppAccessPolicyList"))
 	if err := c.List(ctx, &list, client.InNamespace(PolicyNamespace)); err != nil {

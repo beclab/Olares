@@ -6,11 +6,9 @@ import (
 	"os"
 	"time"
 
-	"k8s.io/apimachinery/pkg/runtime/schema"
-	"k8s.io/apimachinery/pkg/util/wait"
-
 	"github.com/beclab/Olares/framework/app-service/controllers"
 	"github.com/beclab/Olares/framework/app-service/networkpolicy/observation"
+	"github.com/beclab/Olares/framework/app-service/networkpolicy/platform"
 	"github.com/beclab/Olares/framework/app-service/pkg/access"
 	"github.com/beclab/Olares/framework/app-service/pkg/gateway/meshinagent"
 	"github.com/beclab/Olares/framework/app-service/pkg/gateway/routecontrol"
@@ -20,6 +18,8 @@ import (
 	"github.com/beclab/Olares/framework/app-service/pkg/trafficpolicy/activation"
 	app "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
 	iam "github.com/beclab/api/iam/v1alpha2"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/scheme"
@@ -59,6 +59,13 @@ func run(ctx context.Context, cfg *rest.Config, probes string) error {
 	}
 	dc, err := dynamic.NewForConfig(meshConfig)
 	if err != nil {
+		return err
+	}
+	store, err := platform.Open(ctx, kube, dc)
+	if err != nil {
+		return fmt.Errorf("load platform traffic policy: %w", err)
+	}
+	if err = mgr.Add(manager.RunnableFunc(store.Run)); err != nil {
 		return err
 	}
 	meshinagent.SetMeshControlPlaneReadyCheck(mesh.IsControlPlaneReady)

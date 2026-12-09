@@ -17,6 +17,7 @@ import (
 	catalog "github.com/beclab/Olares/framework/app-service/networkpolicy"
 	fm "github.com/beclab/Olares/framework/app-service/networkpolicy/frameworkmesh"
 	"github.com/beclab/Olares/framework/app-service/networkpolicy/observation"
+	"github.com/beclab/Olares/framework/app-service/networkpolicy/platform"
 	"helm.sh/helm/v3/pkg/action"
 	"helm.sh/helm/v3/pkg/release"
 	"helm.sh/helm/v3/pkg/storage/driver"
@@ -198,6 +199,9 @@ func PrepareFrameworkPolicies(ctx context.Context, config *rest.Config, cfg *act
 }
 
 func PrepareFrameworkController(ctx context.Context, config *rest.Config, cfg *action.Configuration, users []AppServiceAPITenant) error {
+	if err := platform.Read(ctx, config); err != nil {
+		return err
+	}
 	kube, err := kubernetes.NewForConfig(config)
 	if err != nil {
 		return err

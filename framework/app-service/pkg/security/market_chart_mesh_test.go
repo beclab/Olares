@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	catalog "github.com/beclab/Olares/framework/app-service/networkpolicy"
+	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	netv1 "k8s.io/api/networking/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -14,8 +15,6 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"sigs.k8s.io/yaml"
-
-	"github.com/stretchr/testify/require"
 )
 
 func TestMarketChartMeshAuthorizesOnlyInstallerReads(t *testing.T) {
@@ -87,7 +86,7 @@ func TestMarketChartMeshAuthorizesOnlyInstallerReads(t *testing.T) {
 		!reflect.DeepEqual(policy.Spec.PodSelector.MatchLabels, map[string]string{
 			"app": "appstore", "traffic.olares.io/market-backend-mtls": "required",
 		}) || !reflect.DeepEqual(policy.Spec.Ingress, []netv1.NetworkPolicyIngressRule{
-		{From: []netv1.NetworkPolicyPeer{platformPeer("os-framework", appServiceChartRepository.from.selector)}, Ports: []netv1.NetworkPolicyPort{tcpPort(82), tcpPort(4143)}},
+		{From: []netv1.NetworkPolicyPeer{platformPeer("os-framework", appServiceChartRepository().from.selector)}, Ports: []netv1.NetworkPolicyPort{tcpPort(82), tcpPort(4143)}},
 		{
 			From: []netv1.NetworkPolicyPeer{platformPeer("os-framework", map[string]string{
 				"app": "system-provider", "traffic.olares.io/platform-mesh": "true", platformMeshControlPlaneLabel: "os-mesh",
@@ -133,7 +132,7 @@ func TestStrictMarketIsExcludedFromAdditiveSystemIngressAllows(t *testing.T) {
 }
 
 func TestChartRepositoryEgressRequiresVerifiedService(t *testing.T) {
-	key := appServiceChartRepository.service
+	key := appServiceChartRepository().service
 	if !slices.Contains(PlatformTrafficServices(key.Namespace), key) ||
 		!reflect.DeepEqual(PlatformTrafficNamespaces(key), []string{key.Namespace}) {
 		t.Fatal("Chart Service changes must trigger egress reconciliation")
@@ -162,7 +161,7 @@ func TestChartRepositoryEgressRequiresVerifiedService(t *testing.T) {
 	}
 	spec := readPolicy()
 	if !reflect.DeepEqual(spec.PolicyTypes, []netv1.PolicyType{netv1.PolicyTypeEgress}) ||
-		!reflect.DeepEqual(spec.PodSelector.MatchLabels, appServiceChartRepository.from.selector) ||
+		!reflect.DeepEqual(spec.PodSelector.MatchLabels, appServiceChartRepository().from.selector) ||
 		!reflect.DeepEqual(spec.Egress, []netv1.NetworkPolicyEgressRule{
 			{To: []netv1.NetworkPolicyPeer{platformPeer("os-framework", map[string]string{"app": "appstore", platformMeshControlPlaneLabel: "os-mesh"})}, Ports: []netv1.NetworkPolicyPort{tcpPort(82), tcpPort(4143)}},
 			{To: []netv1.NetworkPolicyPeer{{IPBlock: &netv1.IPBlock{CIDR: "10.96.0.10/32"}}}, Ports: []netv1.NetworkPolicyPort{tcpPort(82)}},

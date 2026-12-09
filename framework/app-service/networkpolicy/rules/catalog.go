@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
@@ -60,7 +61,23 @@ type TAPRLegacy struct {
 	Identity, Prefix      string
 	Databases, Operations []string
 }
+type Caller struct {
+	Name      string `json:"name"`
+	Namespace string `json:"namespace"`
+}
+type FilesGrant struct {
+	Method   string   `json:"method"`
+	Path     string   `json:"path"`
+	PathType string   `json:"pathType,omitempty"`
+	Callers  []Caller `json:"callers"`
+}
+type FilesProfile struct {
+	Enforce bool         `json:"enforce"`
+	Grants  []FilesGrant `json:"grants,omitempty"`
+}
+
 type catalog struct {
+	Files                                  FilesProfile
 	NativeIngressPolicies                  []string
 	LegacyProxyServices                    map[string][]string
 	FrameworkPrincipals                    map[string]string
@@ -86,9 +103,9 @@ type catalog struct {
 	TenantAuth                             []AuthRule
 }
 
-var defaults = load()
+var initial = sync.OnceValue(load)
 
-func load() catalog {
+func load() *catalog {
 	var c catalog
 	if err := yaml.UnmarshalStrict(source, &c); err != nil {
 		panic(err)
@@ -96,7 +113,7 @@ func load() catalog {
 	if err := c.validate(); err != nil {
 		panic(err)
 	}
-	return c
+	return &c
 }
 
 func (c catalog) validate() error {
@@ -272,7 +289,7 @@ func validateEndpoint(e Endpoint, seen map[string]bool) error {
 	return nil
 }
 func Receiver(name string) Listener {
-	l, ok := defaults.Listeners[name]
+	l, ok := current().Listeners[name]
 	if !ok {
 		panic("unknown compiled traffic listener: " + name)
 	}
@@ -281,7 +298,7 @@ func Receiver(name string) Listener {
 }
 func ProtectedCalls(listener string) []HTTPCall {
 	var calls []HTTPCall
-	for _, c := range defaults.ProtectedHTTP {
+	for _, c := range current().ProtectedHTTP {
 		if c.Listener == listener {
 			c.Selector = maps.Clone(c.Selector)
 			calls = append(calls, c)
@@ -290,19 +307,26 @@ func ProtectedCalls(listener string) []HTTPCall {
 	return calls
 }
 
-func FrameworkHTTP(group string) []Endpoint { return slices.Clone(defaults.FrameworkHTTP[group]) }
-func MarketGroups() []string                { return slices.Sorted(maps.Keys(defaults.MarketOperations)) }
+func FrameworkHTTP(group string) []Endpoint { return slices.Clone(current().FrameworkHTTP[group]) }
+func MarketGroups() []string                { return slices.Sorted(maps.Keys(current().MarketOperations)) }
 func MarketOperations(group string) []MarketOperation {
-	return slices.Clone(defaults.MarketOperations[group])
+	return slices.Clone(current().MarketOperations[group])
 }
-func IngressManifest(name string) string { return defaults.IngressManifests[name] }
-func IngressNames() []string             { return slices.Sorted(maps.Keys(defaults.IngressManifests)) }
-func MeshManifest(name string) string    { return defaults.MeshManifests[name] }
-func MeshNames() []string                { return slices.Sorted(maps.Keys(defaults.MeshManifests)) }
+func IngressManifest(name string) string { return current().IngressManifests[name] }
+func IngressNames() []string             { return slices.Sorted(maps.Keys(current().IngressManifests)) }
+func MeshManifest(name string) string {
+	value := current().MeshManifests[name]
+	if definition, ok := strings.CutPrefix(value, "definition:"); ok {
+		return definition
+	}
 
-func Activation() string               { return defaults.Activation }
-func StaticIngress() []string          { return slices.Clone(defaults.StaticIngress) }
-func ClusterUDP(namespace string) bool { return slices.Contains(defaults.ClusterUDP, namespace) }
+	return value
+}
+func MeshNames() []string { return slices.Sorted(maps.Keys(current().MeshManifests)) }
+
+func Activation() string               { return current().Activation }
+func StaticIngress() []string          { return slices.Clone(current().StaticIngress) }
+func ClusterUDP(namespace string) bool { return slices.Contains(current().ClusterUDP, namespace) }
 
 func ReleasePolicies(profile, source, target string) []string {
 	tenant, hasTenant := strings.CutPrefix(source, "user-space-")
@@ -313,7 +337,7 @@ func ReleasePolicies(profile, source, target string) []string {
 	} else if !hasTenant || len(tenant) > 51 || len(validation.IsDNS1123Label(tenant)) != 0 {
 		return nil
 	}
-	for _, r := range defaults.ReleaseMesh {
+	for _, r := range current().ReleaseMesh {
 		if r.Profile != profile {
 			continue
 		}
@@ -338,7 +362,7 @@ func TenantAuth(tenant string) []AuthRule {
 		return nil
 	}
 	var result []AuthRule
-	for _, r := range defaults.TenantAuth {
+	for _, r := range current().TenantAuth {
 		if tenant == "" && strings.Contains(r.Name, "{tenant}") {
 			continue
 		}
@@ -358,7 +382,7 @@ func AuthPeers(tenant string) []map[string]string {
 	for _, r := range TenantAuth(tenant) {
 		for _, id := range r.Callers {
 			if !seen[id] {
-				peers = append(peers, maps.Clone(defaults.AuthCallers[id]))
+				peers = append(peers, maps.Clone(current().AuthCallers[id]))
 				seen[id] = true
 			}
 		}
@@ -366,17 +390,17 @@ func AuthPeers(tenant string) []map[string]string {
 	return peers
 }
 
-func ProxyPort() int32      { return defaults.NamespaceTransport.ProxyPort }
-func OpenNamespace() string { return defaults.NamespaceTransport.OpenNamespace }
+func ProxyPort() int32      { return current().NamespaceTransport.ProxyPort }
+func OpenNamespace() string { return current().NamespaceTransport.OpenNamespace }
 func NamespaceTransport() (int32, meta.LabelSelector, meta.LabelSelector) {
-	t := &defaults.NamespaceTransport
+	t := &current().NamespaceTransport
 	return t.ProxyPort, *t.UDPSelector.DeepCopy(), *t.MeshSelector.DeepCopy()
 }
 
 // AdditionalReceivers are installed only under an existing platform enrollment.
 func AdditionalReceivers(namespace string) []string {
 	var names []string
-	for name, l := range defaults.Listeners {
+	for name, l := range current().Listeners {
 		if l.Enrollment != "" && l.Enrollment == namespace {
 			names = append(names, name)
 		}
@@ -386,14 +410,14 @@ func AdditionalReceivers(namespace string) []string {
 }
 
 func AutomaticApproval() Approval {
-	a := defaults.DefaultApproval
+	a := current().DefaultApproval
 	a.RequirePlatformReview = slices.Clone(a.RequirePlatformReview)
 	return a
 }
 
-func Wizard() WizardRule { return defaults.WizardBootstrap }
+func Wizard() WizardRule { return current().WizardBootstrap }
 func LegacyTAPR() TAPRLegacy {
-	t := defaults.LegacyTAPR
+	t := current().LegacyTAPR
 	t.Databases = slices.Clone(t.Databases)
 	t.Operations = slices.Clone(t.Operations)
 	return t
@@ -401,7 +425,7 @@ func LegacyTAPR() TAPRLegacy {
 
 // FrameworkPrincipal resolves the reviewed ServiceAccount. An unresolved tenant cannot produce a grant.
 func FrameworkPrincipal(role, tenant string) (string, string) {
-	value, ok := defaults.FrameworkPrincipals[role]
+	value, ok := current().FrameworkPrincipals[role]
 	if !ok {
 		panic("unknown framework principal: " + role)
 	}
@@ -414,4 +438,20 @@ func FrameworkPrincipal(role, tenant string) (string, string) {
 	}
 	return ns, sa
 }
-func LegacyMarketPrefix() string { return defaults.LegacyMarketPrefix }
+func LegacyMarketPrefix() string { return current().LegacyMarketPrefix }
+
+func UsesTemplate(name string) bool {
+	if live.Load() == nil {
+		return IsDynamicProfile(name)
+	}
+	return strings.HasPrefix(current().MeshManifests[name], "definition:")
+}
+
+// PlatformFiles returns the CR-owned policy once the process has loaded a revision.
+func PlatformFiles() (FilesProfile, bool) {
+	c := live.Load()
+	if c == nil {
+		return FilesProfile{}, false
+	}
+	return c.Files, true
+}

@@ -52,7 +52,7 @@ func DesktopReceivers(tenant string, read func(kind, name string) (*unstructured
 			break
 		}
 	}
-	rpc := activationVault.Parent
+	rpc := activationVault().Parent
 	// Linkerd grants may be revoked independently. Keep transport only for
 	// callers still authorized on at least one of the two reviewed routes.
 	server := listener(rpc)
@@ -63,7 +63,7 @@ func DesktopReceivers(tenant string, read func(kind, name string) (*unstructured
 		grant := r.Grant + "-" + tenant
 		var permitted []string
 		for _, key := range r.Sources {
-			if src := activationCatalog.Sources[key]; src.Namespace == "tenant" {
+			if src := activationCatalog().Sources[key]; src.Namespace == "tenant" {
 				permitted = append(permitted, src.Account)
 			}
 		}
@@ -88,9 +88,9 @@ func DesktopReceivers(tenant string, read func(kind, name string) (*unstructured
 		}
 		return names
 	}
-	post := checkGrant(activationVault)
-	preflight := checkGrant(activationPreflight)
-	wizard, desktop := activationCatalog.Sources["wizard"].Account, activationCatalog.Sources["desktop"].Account
+	post := checkGrant(activationVault())
+	preflight := checkGrant(activationPreflight())
+	wizard, desktop := activationCatalog().Sources["wizard"].Account, activationCatalog().Sources["desktop"].Account
 	return settings, slices.Contains(post, wizard) || slices.Contains(preflight, wizard), slices.Contains(post, desktop) || slices.Contains(preflight, desktop)
 }
 
@@ -100,7 +100,11 @@ func AcceptedCalls(parent string, read func(kind, name string) (*unstructured.Un
 	var accepted []rules.HTTPCall
 	for _, call := range rules.ProtectedCalls(parent) {
 		objects := append(protectedCall(call), listener(parent))
-		if ns := rules.Receiver(parent).Enrollment; ns != "" {
+		ns := rules.Receiver(parent).Enrollment
+		if parent == "tapr-http" {
+			ns = "os-platform"
+		}
+		if ns != "" {
 			for i := range objects {
 				objects[i].SetNamespace(ns)
 			}

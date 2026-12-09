@@ -1,6 +1,7 @@
 package networkpolicy
 
 import (
+	"github.com/beclab/Olares/framework/app-service/networkpolicy/rules"
 	core "k8s.io/api/core/v1"
 	netv1 "k8s.io/api/networking/v1"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -15,8 +16,9 @@ func namespacedPeer(namespace string, labels map[string]string) netv1.NetworkPol
 	}
 }
 
-func meshedApp(app string) map[string]string {
-	return map[string]string{"app": app, "linkerd.io/control-plane-ns": "os-mesh"}
+func meshedSelector(selector map[string]string) map[string]string {
+	selector["linkerd.io/control-plane-ns"] = "os-mesh"
+	return selector
 }
 
 func tenantIngress(name, namespace string, target map[string]string, rules ...netv1.NetworkPolicyIngressRule) netv1.NetworkPolicy {
@@ -33,7 +35,7 @@ func tenantIngress(name, namespace string, target map[string]string, rules ...ne
 
 func systemServerRule(tenant string, ports ...netv1.NetworkPolicyPort) netv1.NetworkPolicyIngressRule {
 	return netv1.NetworkPolicyIngressRule{
-		From:  []netv1.NetworkPolicyPeer{namespacedPeer("user-system-"+tenant, meshedApp("systemserver"))},
+		From:  []netv1.NetworkPolicyPeer{namespacedPeer("user-system-"+tenant, meshedSelector(rules.WorkloadSelector("tenant-system.systemserver")))},
 		Ports: ports,
 	}
 }
