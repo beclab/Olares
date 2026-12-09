@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path"
+	"strings"
 	"time"
 
 	"github.com/beclab/Olares/cli/pkg/core/logger"
@@ -19,6 +20,7 @@ import (
 	"github.com/pkg/errors"
 	ctrl "sigs.k8s.io/controller-runtime"
 
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -115,9 +117,6 @@ func (u *PrepareAppValues) Execute(runtime connector.Runtime) error {
 			"appCache": bflAnnotations["appcache_hostpath"],
 			"dbdata":   bflAnnotations["dbdata_hostpath"],
 		},
-		"desktop": map[string]interface{}{
-			"nodeport": 30180,
-		},
 		"global": map[string]interface{}{
 			"bfl": map[string]interface{}{
 				"username": u.KubeConf.Arg.User.UserName,
@@ -139,14 +138,18 @@ type InstallApps struct {
 }
 
 func (i *InstallApps) Execute(runtime connector.Runtime) error {
-	var appPath = path.Join(runtime.GetInstallerDir(), "wizard", "config", "apps")
+	configDir := path.Join(runtime.GetInstallerDir(), "wizard", "config")
+	if err := validateUserChartSources(configDir); err != nil {
+		return err
+	}
+	appPath := path.Join(configDir, "apps")
 	appsDirEntries, err := os.ReadDir(appPath)
 	if err != nil {
 		return errors.Wrapf(err, "failed to list %s", appPath)
 	}
 	var apps []string
 	for _, entry := range appsDirEntries {
-		if entry.IsDir() {
+		if entry.IsDir() && !strings.HasPrefix(entry.Name(), ".") {
 			apps = append(apps, entry.Name())
 		}
 	}
@@ -172,13 +175,19 @@ func (i *InstallApps) Execute(runtime connector.Runtime) error {
 	var ctx, cancel = context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
 
+	if err := utils.EnrollFirstWizard(ctx, config, ns); err != nil {
+		return err
+	}
 	for _, app := range apps {
 		if err := utils.UpgradeCharts(ctx, actionConfig, settings, app, path.Join(appPath, app), "", ns, vals, false); err != nil {
 			return fmt.Errorf("install app %s failed: %v", app, err)
 		}
 	}
 
-	return nil
+	if err := utils.WaitForFirstWizard(ctx, config, ns); err != nil {
+		return err
+	}
+	return utils.WaitForDirectAuth(ctx, config, ns)
 }
 
 type ClearAppValues struct {
@@ -197,28 +206,43 @@ type CopyAppServiceHelmFiles struct {
 }
 
 func (c *CopyAppServiceHelmFiles) Execute(runtime connector.Runtime) error {
+	configDir := path.Join(runtime.GetInstallerDir(), "wizard", "config")
+	if err := validateUserChartSources(configDir); err != nil {
+		return err
+	}
 	client, err := clientset.NewKubeClient()
 	if err != nil {
 		return errors.Wrap(errors.WithStack(err), "kubeclient create error")
 	}
 
-	appServiceName, err := getAppServiceName(client, runtime)
+	appServiceName, err := getAppServiceName(client)
 	if err != nil {
 		return err
 	}
 
-	kubeclt, _ := util.GetCommand(common.CommandKubectl)
-	for _, app := range []string{"launcher", "apps"} {
-		var cmd = fmt.Sprintf("%s cp %s/wizard/config/%s os-framework/%s:/userapps -c app-service", kubeclt, runtime.GetInstallerDir(), app, appServiceName)
-		if _, err = runtime.GetRunner().SudoCmd(cmd, false, true); err != nil {
-			return errors.Wrap(errors.WithStack(err), "copy files failed")
-		}
+	kubectl, err := util.GetCommand(common.CommandKubectl)
+	if err != nil {
+		return err
 	}
-
-	return nil
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	runner := runtime.GetRunner()
+	run := func(args ...string) (string, error) {
+		cmd := []string{kubectl, "-n", common.NamespaceOsFramework}
+		cmd = append(cmd, args...)
+		for i, arg := range cmd {
+			cmd[i] = "'" + strings.ReplaceAll(arg, "'", "'\\''") + "'"
+		}
+		command := strings.Join(cmd, " ")
+		if runner.Host.GetUser() != "root" {
+			command = "sudo -E -- " + command
+		}
+		return runner.CmdContext(ctx, command, false, false)
+	}
+	return publishUserChartBundle(configDir, appServiceName, run)
 }
 
-func getAppServiceName(client clientset.Client, runtime connector.Runtime) (string, error) {
+func getAppServiceName(client clientset.Client) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
@@ -227,11 +251,17 @@ func getAppServiceName(client clientset.Client, runtime connector.Runtime) (stri
 		return "", errors.Wrap(errors.WithStack(err), "get app-service failed")
 	}
 
-	if len(pods.Items) == 0 {
-		return "", errors.New("app-service not found")
+	for _, pod := range pods.Items {
+		if pod.DeletionTimestamp != nil {
+			continue
+		}
+		for _, condition := range pod.Status.Conditions {
+			if condition.Type == corev1.PodReady && condition.Status == corev1.ConditionTrue {
+				return pod.Name, nil
+			}
+		}
 	}
-
-	return pods.Items[0].Name, nil
+	return "", errors.New("no ready app-service pod for updating user charts")
 }
 
 func getBflPod(ctx context.Context, ns string, client clientset.Client, runtime connector.Runtime) (string, error) {

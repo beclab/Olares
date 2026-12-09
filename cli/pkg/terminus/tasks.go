@@ -63,7 +63,7 @@ func affectedGateway(s corev1.ContainerStatus) bool {
 
 // Read the native IPv4 hooks and the legacy Felix mangle rules in one host namespace.
 const masterMarkProbe = `test "$NODENAME" = "$1" && test -z "${FELIX_IPTABLESMARKMASK:-}" || exit 0
-nft -ns list ruleset || printf '\0'
+nft -ns list ruleset
 iptables-legacy-save -t mangle`
 
 func masterMarkConflict(snapshot string) bool {
@@ -88,11 +88,11 @@ func masterMarkConflict(snapshot string) bool {
 
 type EnsureMasterCalicoMark struct{ common.KubeAction }
 
-func (a *EnsureMasterCalicoMark) Execute(runtime connector.Runtime) (err error) {
+func (a *EnsureMasterCalicoMark) Execute(runtime connector.Runtime) error {
 	if !runtime.GetSystemInfo().IsLinux() || a.KubeConf.Cluster.Network.Plugin != common.Calico {
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	kube, err := clientset.NewKubeClient()
 	if err != nil {
@@ -118,25 +118,9 @@ func (a *EnsureMasterCalicoMark) Execute(runtime connector.Runtime) (err error) 
 	}
 	out, err := exec.CommandContext(ctx, common.CommandKubectl, "exec", "--server", kube.Config().Host, "-n", "kube-system", calico.Items[0].Name,
 		"-c", "calico-node", "--", "sh", "-ec", masterMarkProbe, "probe", node.Name).Output()
-	if _, legacy, fallback := strings.Cut(string(out), "\x00"); err == nil && fallback {
-		bootID, readErr := os.ReadFile("/proc/sys/kernel/random/boot_id")
-		if readErr != nil || node.Status.NodeInfo.BootID == "" || strings.TrimSpace(string(bootID)) != node.Status.NodeInfo.BootID {
-			return fmt.Errorf("host nft fallback must run on gateway %q", node.Name)
-		}
-		host, probeErr := runtime.GetRunner().SudoCmdContext(ctx, fmt.Sprintf("PATH+=:/usr/sbin:/sbin; (command -v nft >/dev/null || %s install -y nftables >&2) && nft -ns list ruleset", runtime.GetSystemInfo().GetPkgManager()), false, false)
-		out, err = []byte(host+"\n"+legacy), probeErr
-	}
 	if err != nil || !masterMarkConflict(string(out)) {
-		return errors.Wrapf(err, "cannot read gateway rules; run on %q and check host nft and the calico-node logs", node.Name)
+		return err
 	}
-	defer func() {
-		if err == nil {
-			const verify = `until rules=$("$@" | sed -E 's/ -m comment --comment "cali:[^"]*"//g' | awk '/^-A POSTROUTING / && !hook++ || /^-A cali-POSTROUTING -j MARK /') &&
-[[ $rules == $'-A POSTROUTING -j cali-POSTROUTING\n-A cali-POSTROUTING -j MARK --set-xmark 0x0/0x78' ]]; do sleep 2; done`
-			err = exec.CommandContext(ctx, "timeout", "60", "/bin/bash", "-o", "pipefail", "-c", verify, "verify", common.CommandKubectl, "exec", "--server", kube.Config().Host, "-n", "kube-system", calico.Items[0].Name, "-c", "calico-node", "--", "iptables-legacy-save", "-t", "mangle").Run()
-		}
-		err = errors.Wrapf(err, "Calico mark mask unconfirmed on %[1]s (expected clear mask 0x78); run kubectl get felixconfiguration default node.%[1]s -o yaml and kubectl -n kube-system logs %[2]s -c calico-node", node.Name, calico.Items[0].Name)
-	}()
 	api := kube.CtrlRuntime()
 	var config *unstructured.Unstructured
 	for _, name := range []string{"default", "node." + node.Name} {
@@ -212,6 +196,9 @@ type CheckSystemComponentsReady struct {
 	// restarting or re-addressing one node, when the rest of the cluster is not
 	// the concern.
 	Node string
+
+	// WaitInterval enables polling within the same three-minute check budget.
+	WaitInterval time.Duration
 }
 
 func (t *CheckSystemComponentsReady) Execute(_ connector.Runtime) error {
@@ -222,18 +209,27 @@ func (t *CheckSystemComponentsReady) Execute(_ connector.Runtime) error {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
+	return t.check(ctx, kubeClient.CtrlRuntime())
+}
 
+func (t *CheckSystemComponentsReady) check(ctx context.Context, kubeClient client.Client) error {
 	components := t.Components
 	if len(components) == 0 {
 		components = systemcomponents.All(systemComponentsConfig())
 	}
 
-	checker := systemcomponents.NewChecker(systemcomponents.NewClientSource(kubeClient.CtrlRuntime()))
-	if t.Node != "" {
-		checker.OnNode(t.Node)
+	check := func(ctx context.Context) error {
+		checker := systemcomponents.NewChecker(systemcomponents.NewClientSource(kubeClient))
+		if t.Node != "" {
+			checker.OnNode(t.Node)
+		}
+		return checker.Check(ctx, components)
 	}
 
-	return checker.Check(ctx, components)
+	if t.WaitInterval > 0 {
+		return systemcomponents.Wait(ctx, t.WaitInterval, check)
+	}
+	return check(ctx)
 }
 
 type Download struct {
