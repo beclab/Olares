@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/beclab/Olares/framework/app-service/networkpolicy/frameworkmesh"
@@ -165,6 +166,21 @@ func TestSystemDefaultProjection(t *testing.T) {
 	sync(false)
 	check("AuthorizationPolicy", "activation-login", false)
 	cond(get("activation-login", "app-gateway-proxy"), "False", "BindingChanged")
+	// A CR edit can change the approved path without losing immutable binding
+	// history or granting a new permission to the explicitly revoked wizard.
+	previous := r.system
+	r.system, err = systemrules.Decode(strings.ReplaceAll(string(legacy), `"/server/"`, `"/fresh/"`))
+	require.NoError(t, err)
+	sync(false)
+	revision, err := policies.Get(ctx, "system-"+system+"-uid.activation-vault.system-frontend."+r.system.Digest[7:31], meta.GetOptions{})
+	require.NoError(t, err)
+	cond(revision, "True", "Applied")
+	_, err = policies.Get(ctx, "system-"+system+"-uid.activation-vault.bfl-wizard."+r.system.Digest[7:31], meta.GetOptions{})
+	require.True(t, apierrors.IsNotFound(err))
+	changed := check("HTTPRoute", "activation-vault", true)
+	require.Contains(t, fmt.Sprint(changed.Object["spec"]), "/fresh/")
+	r.system = previous
+	sync(false)
 	// A different catalog with a copied name/digest cannot supply alternate routes.
 	cap.Object["spec"].(map[string]any)["reviewRef"] = "changed"
 	if _, err := capAPI.Update(ctx, cap, meta.UpdateOptions{}); err != nil {
@@ -183,7 +199,7 @@ func TestDirectActivationEnrollmentAndRevocation(t *testing.T) {
 	r, alice, workloads := tenantMeshFixture(t, "launcher", framework)
 	r.direct = true
 	var err error
-	r.system, err = systemrules.Decode(systemrules.Release)
+	r.system, err = systemrules.Decode(systemrules.Release())
 	require.NoError(t, err)
 	r.api = systemPolicyAPI()
 	create := func(o client.Object) {

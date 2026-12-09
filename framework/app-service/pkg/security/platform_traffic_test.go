@@ -358,7 +358,7 @@ func TestSystemServerCitusEgressScopesCoordinatorTraffic(t *testing.T) {
 }
 
 func TestPlatformTrafficInventoryOnlyAddsVerifiedPorts(t *testing.T) {
-	for _, flow := range platformServiceFlows {
+	for _, flow := range platformServiceFlows() {
 		blocked := []int32{17171, 18001, 18002, 8222}
 		if flow.name == integrationInfisicalFlowName {
 			_, ports := flow.destination()

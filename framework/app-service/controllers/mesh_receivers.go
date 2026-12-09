@@ -10,6 +10,7 @@ import (
 
 	catalog "github.com/beclab/Olares/framework/app-service/networkpolicy"
 	"github.com/beclab/Olares/framework/app-service/networkpolicy/frameworkmesh"
+	"github.com/beclab/Olares/framework/app-service/networkpolicy/rules"
 	"github.com/beclab/Olares/framework/app-service/pkg/constants"
 	"github.com/beclab/Olares/framework/app-service/pkg/gateway"
 	app "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
@@ -25,6 +26,8 @@ import (
 // SyncMeshReceivers reconciles transport from installed entrances and the
 // platform's login contracts. A route or hostname is never a policy owner.
 func (r *NetworkPolicyReconciler) SyncMeshReceivers(ctx context.Context, c client.Client) error {
+	releaseRevision := rules.Pin()
+	defer releaseRevision()
 	var services core.ServiceList
 	if err := c.List(ctx, &services); err != nil {
 		return err

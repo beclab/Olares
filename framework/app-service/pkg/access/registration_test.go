@@ -22,7 +22,18 @@ import (
 )
 
 func TestRegisterAndRevokeReviewedInstance(t *testing.T) {
+	for _, ns := range []string{"provider-alice", "os-platform"} {
+		t.Run(ns, func(t *testing.T) { checkReviewedInstallation(t, ns) })
+	}
+}
+
+func checkReviewedInstallation(t *testing.T, providerNS string) {
 	ctx := context.Background()
+	platform := providerNS == "os-platform"
+	providerOwner, relation := "alice", "SameUser"
+	if platform {
+		providerOwner, relation = "admin", "PlatformCapability"
+	}
 	s := runtime.NewScheme()
 	require.NoError(t, corev1.AddToScheme(s))
 	require.NoError(t, rbac.AddToScheme(s))
@@ -42,8 +53,11 @@ func TestRegisterAndRevokeReviewedInstance(t *testing.T) {
 		return u
 	}
 	for _, name := range []string{"caller", "provider"} {
-		ns := name + "-alice"
-		put(appGVK, "", appv1.AppResourceName(name, ns), map[string]any{"name": name, "namespace": ns, "owner": "alice", "deployment": name, "appid": name})
+		ns, owner := name+"-alice", "alice"
+		if name == "provider" {
+			ns, owner = providerNS, providerOwner
+		}
+		put(appGVK, "", appv1.AppResourceName(name, ns), map[string]any{"name": name, "namespace": ns, "owner": owner, "isSysApp": platform && name == "provider", "deployment": name, "appid": name})
 		put(schema.GroupVersionKind{Group: "apps", Version: "v1", Kind: "Deployment"}, ns, name, map[string]any{
 			"selector": map[string]any{"matchLabels": map[string]any{"app": name}},
 			"template": map[string]any{"spec": map[string]any{"serviceAccountName": name, "containers": []any{map[string]any{"name": "main", "ports": []any{map[string]any{"name": "http", "containerPort": int64(8080)}}}}}},
@@ -61,9 +75,9 @@ func TestRegisterAndRevokeReviewedInstance(t *testing.T) {
 
 		require.NoError(t, c.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: ns, UID: types.UID(ns + "-uid")}}))
 	}
-	svc := &corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: "backend", Namespace: "provider-alice", UID: "backend-service"}, Spec: corev1.ServiceSpec{Selector: map[string]string{"app": "provider"}, Ports: []corev1.ServicePort{{Name: "http", Port: 80, TargetPort: intstr.FromInt32(8080), Protocol: corev1.ProtocolTCP}}}}
+	svc := &corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: "backend", Namespace: providerNS, UID: "backend-service"}, Spec: corev1.ServiceSpec{Selector: map[string]string{"app": "provider"}, Ports: []corev1.ServicePort{{Name: "http", Port: 80, TargetPort: intstr.FromInt32(8080), Protocol: corev1.ProtocolTCP}}}}
 	require.NoError(t, c.Create(ctx, svc))
-	req := []CapabilityRequest{{"provider", "provider-alice", "read"}}
+	req := []CapabilityRequest{{"provider", providerNS, "read"}}
 	register := func() error {
 		return RegisterRelease(ctx, c, "caller-alice", "caller", "alice", "caller", "1", digest, nil, req)
 	}
@@ -73,7 +87,7 @@ func TestRegisterAndRevokeReviewedInstance(t *testing.T) {
 	rules, err := ManifestProviderRules([]string{"get"}, []string{"/records"})
 	require.NoError(t, err)
 	declare := func(rules []HTTPRule) error {
-		return RegisterRelease(ctx, c, "provider-alice", "provider", "alice", "provider", "1", digest, []ProviderDeclaration{{"read", "backend", 80, rules}}, nil)
+		return RegisterRelease(ctx, c, providerNS, "provider", providerOwner, "provider", "1", digest, []ProviderDeclaration{{"read", "backend", 80, rules}}, nil)
 	}
 	if err := declare([]HTTPRule{{"POST", "/records", "Exact"}}); err == nil {
 		t.Fatal("unreviewed method registered")
@@ -85,10 +99,14 @@ func TestRegisterAndRevokeReviewedInstance(t *testing.T) {
 	var list unstructured.UnstructuredList
 	list.SetGroupVersionKind(accessGVK("AppAccessRequestList"))
 	require.NoError(t, c.List(ctx, &list, client.InNamespace(PolicyNamespace)))
-	if len(list.Items) != 1 || list.Items[0].Object["status"] != nil || value(list.Items[0].Object, "spec", "target", "instanceRef", "name") != "provider-alice-provider" {
+	if len(list.Items) != 1 || list.Items[0].Object["status"] != nil || value(list.Items[0].Object, "spec", "target", "instanceRef", "name") != appv1.AppResourceName("provider", providerNS) {
 		t.Fatalf("expected one pending request for installed provider")
 	}
 	request := &list.Items[0]
+	require.Equal(t, relation, value(request.Object, "spec", "accessScope", "relation"))
+	if platform {
+		require.Equal(t, "Platform", value(request.Object, "spec", "accessScope", "targetProfile", "ownership"))
+	}
 	request.SetUID("persisted-request")
 	require.NoError(t, c.Update(ctx, request))
 	require.NoError(t, issueInstallGrant(ctx, c, request))
@@ -108,23 +126,23 @@ func TestRegisterAndRevokeReviewedInstance(t *testing.T) {
 	// Fake clients do not assign UIDs on create.
 	policies.Items[0].SetUID("persisted-policy")
 	require.NoError(t, c.Update(ctx, &policies.Items[0]))
-	app, err := installedApp(ctx, c, "provider-alice", "provider")
+	app, err := installedApp(ctx, c, providerNS, "provider")
 	require.NoError(t, err)
 	ref := map[string]any{"name": app.GetName(), "uid": string(app.GetUID())}
 	policy := put(accessGVK("AppAccessPolicy"), PolicyNamespace, "request-r1", map[string]any{"desiredState": "Active", "binding": map[string]any{
 		"requestRef": map[string]any{"name": "first", "uid": "r1"}, "accessScope": map[string]any{"delivery": "Direct"},
-		"target": map[string]any{"instanceRef": ref, "namespaceRef": map[string]any{"name": "provider-alice", "uid": "ns1"}, "workload": map[string]any{"name": "backend", "uid": "dep1"}, "service": map[string]any{"containerPort": int64(8080)}},
+		"target": map[string]any{"instanceRef": ref, "namespaceRef": map[string]any{"name": providerNS, "uid": "ns1"}, "workload": map[string]any{"name": "backend", "uid": "dep1"}, "service": map[string]any{"containerPort": int64(8080)}},
 	}})
 	b, err := readBinding(policy)
 	require.NoError(t, err)
-	projected := put(schema.GroupVersionKind{Group: "policy.linkerd.io", Version: "v1alpha1", Kind: "AuthorizationPolicy"}, "provider-alice", "grant", map[string]any{})
+	projected := put(schema.GroupVersionKind{Group: "policy.linkerd.io", Version: "v1alpha1", Kind: "AuthorizationPolicy"}, providerNS, "grant", map[string]any{})
 	projected.SetLabels(map[string]string{ManagedByLabel: ManagedByAccessPolicy, PolicyNameLabel: projectionOwner(b.policy)})
 	require.NoError(t, c.Update(ctx, projected))
-	if _, err := RevokeRelease(ctx, c, "provider-alice", "provider", "bob"); err == nil {
+	if _, err := RevokeRelease(ctx, c, providerNS, "provider", "bob"); err == nil {
 		t.Fatal("accepted incorrect owner")
 	}
 	prepare := func(version, digest string) (bool, error) {
-		return PrepareReleaseUpgrade(ctx, c, "provider-alice", "provider", "alice", "provider", version, digest)
+		return PrepareReleaseUpgrade(ctx, c, providerNS, "provider", providerOwner, "provider", version, digest)
 	}
 	if done, err := prepare("1", digest); !done || err != nil {
 		t.Fatalf("same artifact changed grant: %v", err)
@@ -157,7 +175,7 @@ func TestRegisterAndRevokeReviewedInstance(t *testing.T) {
 	if done, err := prepare("2", ""); err != nil || !done {
 		t.Fatalf("revocation did not complete: %v", err)
 	}
-	if done, err := RevokeRelease(ctx, c, "provider-alice", "provider", "alice"); !done || err != nil {
+	if done, err := RevokeRelease(ctx, c, providerNS, "provider", providerOwner); !done || err != nil {
 		t.Fatalf("uninstall following completed withdrawal: done=%t err=%v", done, err)
 	}
 	if err := register(); err == nil {

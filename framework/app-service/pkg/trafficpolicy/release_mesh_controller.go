@@ -12,6 +12,7 @@ import (
 
 	catalog "github.com/beclab/Olares/framework/app-service/networkpolicy"
 	"github.com/beclab/Olares/framework/app-service/networkpolicy/frameworkmesh"
+	"github.com/beclab/Olares/framework/app-service/networkpolicy/rules"
 	"github.com/beclab/Olares/framework/app-service/networkpolicy/systemrules"
 	apps "k8s.io/api/apps/v1"
 	core "k8s.io/api/core/v1"
@@ -34,29 +35,22 @@ const meshBindingUID = "traffic.olares.io/enrollment-uid"
 const meshWriter = "olares-release-mesh-writer"
 
 type releaseMeshReconciler struct {
-	reader client.Reader
-	api    dynamic.Interface
-	system *systemrules.Catalog
+	reader      client.Reader
+	api         dynamic.Interface
+	system      *systemrules.Catalog
+	liveCatalog bool
+
 	direct bool
 }
 
 // SetupWithManager starts the namespaced release enrollment controller.
 func SetupWithManager(mgr ctrl.Manager, api dynamic.Interface) error {
-	system, err := systemrules.Decode(os.Getenv(systemrules.Env))
 	direct := os.Getenv("OLARES_TENANT_PROXY") == "retired"
-	if err == nil && direct && len(system.Receivers) == 0 {
-		err = fmt.Errorf("direct installation requires a native receiver catalog")
-	}
-	if err != nil {
-		// Keep namespace isolation and deny listeners available on a damaged install.
-		ctrl.Log.WithName("release-mesh").Error(err, "Invalid installer catalog; withholding system grants")
-		system = &systemrules.Catalog{}
-	}
 	return ctrl.NewControllerManagedBy(mgr).Named("release-mesh").
 		For(&rbac.RoleBinding{}).
 		WithOptions(controller.Options{MaxConcurrentReconciles: 2}).
 		WithEventFilter(predicate.NewPredicateFuncs(func(o client.Object) bool { return strings.HasPrefix(o.GetName(), "olares-mesh-") })).
-		Complete(&releaseMeshReconciler{reader: mgr.GetAPIReader(), api: api, system: system, direct: direct})
+		Complete(&releaseMeshReconciler{reader: mgr.GetAPIReader(), api: api, direct: direct, liveCatalog: true})
 }
 
 func (r *releaseMeshReconciler) nativeMode() bool {
@@ -66,7 +60,22 @@ func (r *releaseMeshReconciler) nativeMode() bool {
 // Treat the binding as a namespaced delegation. Kubernetes checks bind rights
 // when it is created or modified. A binding can never request a write outside
 // its own namespace. Cross-namespace tenant grants follow the source Namespace UID.
+var systemCatalog = rules.Derived(func() *systemrules.Catalog {
+	c, err := systemrules.Decode(rules.Activation())
+	if err != nil {
+		panic(err)
+	}
+	return c
+})
+
 func (r *releaseMeshReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
+	releaseRevision := rules.Pin()
+	defer releaseRevision()
+	if r.liveCatalog {
+		instance := *r
+		instance.system = systemCatalog()
+		r = &instance
+	}
 	var b rbac.RoleBinding
 	if err := r.reader.Get(ctx, req.NamespacedName, &b); err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
@@ -84,7 +93,7 @@ func (r *releaseMeshReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 		expected += "-" + tenant
 	}
 	subject := rbac.Subject{Kind: "ServiceAccount", Name: catalog.Owner, Namespace: "kube-system"}
-	if b.UID == "" || len(names) == 0 || b.Name != expected || b.Labels["app.kubernetes.io/managed-by"] != "Helm" ||
+	if b.UID == "" || b.Name != expected || b.Labels["app.kubernetes.io/managed-by"] != "Helm" ||
 		b.RoleRef != (rbac.RoleRef{APIGroup: rbac.GroupName, Kind: "ClusterRole", Name: meshWriter}) ||
 		!slices.Equal(b.Subjects, []rbac.Subject{subject}) ||
 		(release != profile && (profile == "os-framework" || release != profile+"-"+tenant)) {
@@ -93,6 +102,9 @@ func (r *releaseMeshReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 			return ctrl.Result{}, errors.Join(err, r.withdrawGrants(ctx, &b))
 		}
 		return ctrl.Result{}, err
+	}
+	if len(names) == 0 {
+		return ctrl.Result{RequeueAfter: 30 * time.Second}, r.withdrawGrants(ctx, &b)
 	}
 	if profile != "os-framework" {
 		if len(tenant) > 51 || len(validation.IsDNS1123Label(tenant)) != 0 {
@@ -163,7 +175,7 @@ func (r *releaseMeshReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 		}
 		for i := range objects {
 			if objects[i].GetNamespace() != b.Namespace {
-				return ctrl.Result{}, fmt.Errorf("mesh profile %s exceeds binding namespace", name)
+				return ctrl.Result{}, errors.Join(fmt.Errorf("mesh profile %s exceeds binding namespace", name), r.withdrawGrants(ctx, &b))
 			}
 		}
 		desired = append(desired, objects...)
@@ -256,6 +268,30 @@ func bindingOwner(b *rbac.RoleBinding) meta.OwnerReference {
 func (r *releaseMeshReconciler) withdrawGrants(ctx context.Context, b *rbac.RoleBinding) error {
 	if err := r.collect(ctx, b, "AuthorizationPolicy", nil, nil); err != nil {
 		return err
+	}
+	gvr, err := frameworkmesh.Resource("Server")
+	if err != nil {
+		return err
+	}
+	api := r.api.Resource(gvr).Namespace(b.Namespace)
+	list, err := api.List(ctx, meta.ListOptions{LabelSelector: labels.Set{meshBindingUID: string(b.UID)}.AsSelector().String()})
+	if err != nil {
+		return err
+	}
+	for i := range list.Items {
+		o := &list.Items[i]
+		if !ownsReleaseObject(o, bindingOwner(b)) {
+			return fmt.Errorf("unexpected owner of Server %s/%s", b.Namespace, o.GetName())
+		}
+		mode, _, _ := unstructured.NestedString(o.Object, "spec", "accessPolicy")
+		if mode != "deny" {
+			if err = unstructured.SetNestedField(o.Object, "deny", "spec", "accessPolicy"); err != nil {
+				return err
+			}
+			if _, err = api.Update(ctx, o, meta.UpdateOptions{}); err != nil {
+				return err
+			}
+		}
 	}
 	if r.system == nil {
 		return nil

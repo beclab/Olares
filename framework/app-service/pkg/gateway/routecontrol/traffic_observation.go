@@ -8,6 +8,7 @@ import (
 	"time"
 
 	catalog "github.com/beclab/Olares/framework/app-service/networkpolicy"
+	"github.com/beclab/Olares/framework/app-service/networkpolicy/rules"
 	srr "github.com/beclab/Olares/framework/app-service/pkg/gateway/v1alpha1"
 	core "k8s.io/api/core/v1"
 	netv1 "k8s.io/api/networking/v1"
@@ -55,6 +56,8 @@ func (r *SharedRouteReconciler) observation(ctx context.Context, c client.Client
 // inspectRouteTraffic only reads control-plane evidence. The Desktop probe
 // remains in app-service and still exercises the gateway with its client key.
 func inspectRouteTraffic(ctx context.Context, c client.Client, gw GatewayRef, route *srr.SharedRouteRegistry) srr.RouteTrafficObservation {
+	releaseRevision := rules.Pin()
+	defer releaseRevision()
 	o := srr.RouteTrafficObservation{Binding: routeBinding(route), CheckedAt: metav1.Now()}
 	ns := backendNamespace(route)
 	o.Backends = httpRouteMeshDependenciesReady(ctx, c, ns, route) == nil

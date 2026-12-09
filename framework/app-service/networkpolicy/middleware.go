@@ -18,7 +18,7 @@ func MiddlewareServices() []rules.MiddlewareService { return rules.Middleware() 
 
 // Index only the exact old contracts. A name shared with a chart or another
 // writer confers no authority to remove that object.
-var middlewareReplacements = func() map[string]string {
+var middlewareReplacements = rules.Derived(func() map[string]string {
 	m := map[string]string{
 		"transport-olares-platform-builtin-citus-ingress":         "allow-citus-tcp-5432",
 		"transport-olares-platform-tapr-citus-ingress":            "allow-citus-tcp-5432",
@@ -37,15 +37,15 @@ var middlewareReplacements = func() map[string]string {
 		}
 	}
 	return m
-}()
+})
 
 func IsRetiredMiddlewareName(name string) bool {
-	return middlewareReplacements[name] != ""
+	return middlewareReplacements()[name] != ""
 }
 
 // SupersededMiddlewareIngress is shared by the writer and the install gate.
 func SupersededMiddlewareIngress(p *netv1.NetworkPolicy) string {
-	name := middlewareReplacements[p.Name]
+	name := middlewareReplacements()[p.Name]
 	if name == "" || p.Namespace != "os-platform" || len(p.OwnerReferences) != 0 ||
 		p.Annotations["meta.helm.sh/release-name"] != "" || p.Annotations["helm.sh/hook"] != "" ||
 		len(p.Spec.Egress) != 0 || !slices.Equal(p.Spec.PolicyTypes, []netv1.PolicyType{netv1.PolicyTypeIngress}) {
@@ -69,8 +69,12 @@ func MiddlewareIngress(namespace string, get func(name string) (*core.Service, e
 	}
 	backends := MiddlewareServices()
 	var policies []netv1.NetworkPolicy
-	for _, fixed := range catalog["middleware-native"] {
+	for _, fixed := range compiledIngress()["middleware-native"] {
 		p := fixed.DeepCopy()
+		if len(p.Spec.Ingress) == 0 {
+			policies = append(policies, *p)
+			continue
+		}
 		for _, backend := range backends {
 			if backend.Policy != p.Name {
 				continue

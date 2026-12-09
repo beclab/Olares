@@ -1,4 +1,4 @@
-// Package systemrules defines the activation catalog distributed by the offline installer.
+// Package systemrules validates the activation catalog and builds immutable capability bindings.
 package systemrules
 
 import (
@@ -14,9 +14,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/validation"
 )
 
-var Release = rules.Activation()
-
-const Env = "OLARES_SYSTEM_RULE_CATALOG"
+var Release = rules.Activation
 
 type Endpoint struct {
 	Namespace  string

@@ -48,6 +48,8 @@ func (r *MarketTenantReconciler) SetupWithManager(mgr ctrl.Manager) error {
 }
 
 func (r *MarketTenantReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
+	releaseRevision := rules.Pin()
+	defer releaseRevision()
 	tenant := req.Name
 	if len(tenant) > 51 || len(validation.IsDNS1123Label(tenant)) != 0 {
 		return ctrl.Result{}, nil
@@ -58,6 +60,9 @@ func (r *MarketTenantReconciler) Reconcile(ctx context.Context, req ctrl.Request
 		// The tenant's runtime policies are garbage-collected with the User,
 		// including when deletion happened while the controller was offline.
 		return ctrl.Result{}, client.IgnoreNotFound(err)
+	}
+	if err := r.pruneMarketCatalog(ctx, &user); err != nil {
+		return ctrl.Result{}, err
 	}
 	active := user.DeletionTimestamp.IsZero() && activeusers.IsActivated(&user)
 	if !active {
@@ -86,6 +91,47 @@ func (r *MarketTenantReconciler) Reconcile(ctx context.Context, req ctrl.Request
 		return ctrl.Result{}, errors.Join(fmt.Errorf("Market Server does not match the strict backend contract"), r.reconcileMarketLifecycle(ctx, &user, false))
 	}
 	return ctrl.Result{RequeueAfter: 2 * time.Minute}, errors.Join(r.reconcileTenant(ctx, &user, true), r.reconcileMarketLifecycle(ctx, &user, true))
+}
+
+// Catalog groups can disappear while a tenant stays active. Kubernetes GC
+// handles user removal, while this pass withdraws grants removed from the CR.
+func (r *MarketTenantReconciler) pruneMarketCatalog(ctx context.Context, user *iamv1alpha2.User) error {
+	wanted := map[client.ObjectKey]map[string]bool{}
+	objects := append(marketTenantGrants(user.Name, r.DirectAuth), marketLifecycleResources(user.Name)...)
+	objects = append(objects, marketProgressRoute(user.Name))
+	for _, o := range objects {
+		k := client.ObjectKeyFromObject(o)
+		if wanted[k] == nil {
+			wanted[k] = map[string]bool{}
+		}
+		wanted[k][o.GetKind()] = true
+	}
+	for _, kind := range []string{"AuthorizationPolicy", "MeshTLSAuthentication", "HTTPRoute"} {
+		gvr, err := frameworkmesh.Resource(kind)
+		if err != nil {
+			return err
+		}
+		var list unstructured.UnstructuredList
+		list.SetGroupVersionKind(gvr.GroupVersion().WithKind(kind + "List"))
+		err = r.Reader.List(ctx, &list, client.InNamespace(marketNamespace), client.MatchingLabels{marketTenantKey: user.Name, security.RouteControlManagedByLabel: security.RouteControlManagedByValue, security.RouteControlComponentLabel: security.MarketTenantComponentValue})
+		if meta.IsNoMatchError(err) || apierrors.IsNotFound(err) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		for i := range list.Items {
+			o := &list.Items[i]
+			if wanted[client.ObjectKeyFromObject(o)][kind] || !metav1.IsControlledBy(o, user) {
+				continue
+			}
+			uid, rv := o.GetUID(), o.GetResourceVersion()
+			if err := client.IgnoreNotFound(r.Client.Delete(ctx, o, client.Preconditions{UID: &uid, ResourceVersion: &rv})); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func (r *MarketTenantReconciler) reconcileTenant(ctx context.Context, user *iamv1alpha2.User, active bool) error {
@@ -241,8 +287,12 @@ func (r *MarketTenantReconciler) removeOwnedMarketProgress(ctx context.Context, 
 }
 
 func marketProgressRoute(tenant string) *unstructured.Unstructured {
-	return marketRoute(tenant, marketLifecycleServer, "market-app-progress-"+tenant,
-		[]any{marketTenantMatch(tenant, marketAppPath+"/status$", "RegularExpression", "GET")})
+	for _, e := range rules.FrameworkHTTP("tenant-progress") {
+		if e.Name == "market-app-progress" {
+			return marketRoute(tenant, marketLifecycleServer, e.Name+"-"+tenant, []any{marketTenantMatch(tenant, e.Path, e.PathType, e.Method)})
+		}
+	}
+	panic("validated Market progress rule missing")
 }
 
 func marketProgressContractMatches(current, desired *unstructured.Unstructured) bool {
@@ -250,11 +300,10 @@ func marketProgressContractMatches(current, desired *unstructured.Unstructured) 
 	return current.GetDeletionTimestamp() == nil && reflect.DeepEqual(current.Object["spec"], desired.Object["spec"])
 }
 
-const marketAppPath = "^/app-service/v1/apps/[a-z0-9]([a-z0-9-]*[a-z0-9])?"
-
 func marketProgressAccess(tenant string) []*unstructured.Unstructured {
+	ns, sa := rules.FrameworkPrincipal("market", "")
 	progress := "market-app-progress-" + tenant
-	return marketRouteAccess(tenant, "market-progress-api-"+tenant, progress, []any{marketServiceAccount("market-sa", marketNamespace)})
+	return marketRouteAccess(tenant, "market-progress-api-"+tenant, progress, []any{marketServiceAccount(sa, ns)})
 }
 
 func marketLifecycleResources(tenant string) []*unstructured.Unstructured {

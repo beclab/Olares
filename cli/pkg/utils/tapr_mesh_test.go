@@ -14,6 +14,7 @@ import (
 	catalog "github.com/beclab/Olares/framework/app-service/networkpolicy"
 	fm "github.com/beclab/Olares/framework/app-service/networkpolicy/frameworkmesh"
 	"github.com/beclab/Olares/framework/app-service/networkpolicy/observation"
+	"github.com/beclab/Olares/framework/app-service/networkpolicy/platform"
 	"github.com/beclab/Olares/framework/app-service/networkpolicy/rules"
 	"github.com/stretchr/testify/require"
 	"helm.sh/helm/v3/pkg/action"
@@ -25,6 +26,7 @@ import (
 	apps "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	netv1 "k8s.io/api/networking/v1"
+	ext "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/util/intstr"
@@ -231,6 +233,12 @@ func TestTAPRRolloutRequiresCurrentReceiverWithoutOutboundIsolation(t *testing.T
 	if _, err := policies.Create(ctx, p, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
+	check(false)
+	projected := catalog.ProtectedIngress("tapr-http", p.Namespace, rules.ProtectedCalls("tapr-http"))
+	projected.Name = catalog.Prefix + projected.Name
+	if _, err := policies.Create(ctx, projected, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
 	check(true)
 	if got, err := observation.TAPRReceiver(ctx, kube, true); err != nil || got {
 		t.Fatalf("retired mode accepted the old proxy peer: %v, %v", got, err)
@@ -243,7 +251,7 @@ func TestTAPRRolloutRequiresCurrentReceiverWithoutOutboundIsolation(t *testing.T
 		t.Fatalf("cold install must accept the reduced ingress: %v, %v", got, err)
 	}
 	check(false)
-	p.Spec.Ingress[0].From = nil
+	p.Spec.Ingress = []netv1.NetworkPolicyIngressRule{{}}
 	if _, err := policies.Update(ctx, p, metav1.UpdateOptions{}); err != nil {
 		t.Fatal(err)
 	}
@@ -275,7 +283,12 @@ func TestFreshPlatformPreparesBeforeTheMiddlewareWorkload(t *testing.T) {
 	if assets == "" {
 		t.Skip("set OLARES_NP_ENVTEST_ASSETS to run the isolated Kubernetes control plane")
 	}
-	env := &envtest.Environment{BinaryAssetsDirectory: assets}
+	file, err := os.Open("../bootstrap/trafficpolicy/olares-traffic-policy-controller.yaml")
+	require.NoError(t, err)
+	defer file.Close()
+	var crd ext.CustomResourceDefinition
+	require.NoError(t, yaml.NewYAMLOrJSONDecoder(file, 4096).Decode(&crd))
+	env := &envtest.Environment{BinaryAssetsDirectory: assets, CRDs: []*ext.CustomResourceDefinition{&crd}}
 	cfg, err := env.Start()
 	require.NoError(t, err)
 	t.Cleanup(func() {
@@ -286,6 +299,12 @@ func TestFreshPlatformPreparesBeforeTheMiddlewareWorkload(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
 	kube, err := kubernetes.NewForConfig(cfg)
+	require.NoError(t, err)
+	dc, err := dynamic.NewForConfig(cfg)
+	require.NoError(t, err)
+	_, err = kube.CoreV1().ConfigMaps("kube-system").Create(ctx, &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: catalog.Owner, Labels: map[string]string{catalog.OwnerLabel: catalog.Owner}, Annotations: map[string]string{"traffic.olares.io/platform-bootstrap": "pending"}}}, metav1.CreateOptions{})
+	require.NoError(t, err)
+	_, err = platform.Open(ctx, kube, dc)
 	require.NoError(t, err)
 	if _, err := kube.CoreV1().Namespaces().Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "os-platform"}}, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)

@@ -12,7 +12,7 @@ import (
 	"github.com/beclab/Olares/cli/pkg/utils"
 	catalog "github.com/beclab/Olares/framework/app-service/networkpolicy"
 	"github.com/beclab/Olares/framework/app-service/networkpolicy/observation"
-	"github.com/beclab/Olares/framework/app-service/networkpolicy/systemrules"
+	"github.com/beclab/Olares/framework/app-service/networkpolicy/platform"
 	"github.com/stretchr/testify/require"
 	apps "k8s.io/api/apps/v1"
 	core "k8s.io/api/core/v1"
@@ -39,10 +39,12 @@ func TestInstallControllerBeforeCNI(t *testing.T) {
 	dep, err := client.Get(t.Context(), controllerName, meta.GetOptions{})
 	require.NoError(t, err)
 	sa, _, _ := unstructured.NestedString(dep.Object, "spec", "template", "spec", "serviceAccountName")
-	raw, _, _ := unstructured.NestedString(dep.Object, "spec", "template", "metadata", "annotations", "access.olares.io/system-rule-catalog")
-	catalogConfig, err := systemrules.Decode(raw)
-	if err != nil || len(catalogConfig.Routes) != 3 {
-		t.Fatalf("missing offline activation catalog: %v", err)
+	if _, found, _ := unstructured.NestedString(dep.Object, "spec", "template", "metadata", "annotations", "access.olares.io/system-rule-catalog"); found {
+		t.Fatal("installer overrides live system rules")
+	}
+	crd, err := dc.Resource(schema.GroupVersionResource{Group: "apiextensions.k8s.io", Version: "v1", Resource: "customresourcedefinitions"}).Get(t.Context(), platform.Resource.GroupResource().String(), meta.GetOptions{})
+	if err != nil || crd.GetName() != "platformtrafficpolicies.traffic.olares.io" {
+		t.Fatalf("platform policy CRD missing: %v", err)
 	}
 	if sa != controllerName || dep.GetLabels()[catalog.OwnerLabel] != controllerName {
 		t.Fatal("deployment did not use the dedicated identity")

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	catalog "github.com/beclab/Olares/framework/app-service/networkpolicy"
+	"github.com/beclab/Olares/framework/app-service/networkpolicy/rules"
 	"github.com/beclab/Olares/framework/app-service/pkg/security"
 	"github.com/go-logr/logr"
 	corev1 "k8s.io/api/core/v1"
@@ -71,6 +72,8 @@ func (r *NetworkPolicyReconciler) SetupWithManager(mgr ctrl.Manager) error {
 }
 
 func (r *NetworkPolicyReconciler) Reconcile(rootCtx context.Context, req ctrl.Request) (ctrl.Result, error) {
+	releaseRevision := rules.Pin()
+	defer releaseRevision()
 	logger := r.Logger.WithValues("namespace", req.NamespacedName)
 	ctx := context.WithValue(rootCtx, loggerKey, logger)
 	var ns corev1.Namespace

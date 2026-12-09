@@ -91,7 +91,9 @@ func transportFlows(group string, direct bool) []platformServiceFlow {
 	return result
 }
 
-var platformServiceFlows = append(middlewareClientFlows(), transportFlows("platform", false)...)
+var platformServiceFlows = rules.Derived(func() []platformServiceFlow {
+	return append(middlewareClientFlows(), transportFlows("platform", false)...)
+})
 
 func middlewareClientFlows() []platformServiceFlow {
 	selectors := map[string]map[string]string{"nats": natsPods, "citus-headless": citusPods, "redis-cluster-proxy": kvrocksPods}
@@ -115,12 +117,12 @@ func legacyProxyFlows(group string) []platformServiceFlow {
 }
 
 var (
-	systemServerNativeFlows    = legacyProxyFlows("native")
-	systemServerVaultFlow      = legacyProxyFlows("vault")[0]
-	systemServerAutheliaFlow   = legacyProxyFlows("auth")[0]
-	systemServerFilesFlow      = legacyProxyFlows("files")[0]
-	systemServerMarketFlow     = legacyProxyFlows("market")[0]
-	systemServerMonitoringFlow = legacyProxyFlows("monitoring")[0]
+	systemServerNativeFlows    = rules.Derived(func() []platformServiceFlow { return legacyProxyFlows("native") })
+	systemServerVaultFlow      = rules.Derived(func() platformServiceFlow { return legacyProxyFlows("vault")[0] })
+	systemServerAutheliaFlow   = rules.Derived(func() platformServiceFlow { return legacyProxyFlows("auth")[0] })
+	systemServerFilesFlow      = rules.Derived(func() platformServiceFlow { return legacyProxyFlows("files")[0] })
+	systemServerMarketFlow     = rules.Derived(func() platformServiceFlow { return legacyProxyFlows("market")[0] })
+	systemServerMonitoringFlow = rules.Derived(func() platformServiceFlow { return legacyProxyFlows("monitoring")[0] })
 )
 
 var (
@@ -141,10 +143,12 @@ const (
 	prometheusKubeStateSelfFlowName = "prometheus-kube-state-self"
 )
 
-var specialFlows = transportFlows("special", false)
-var appServiceChartRepository = requireTransportFlow(specialFlows, "app-service-chart-repository")
-var taprHTTP = requireTransportFlow(specialFlows, "tapr-http")
-var infisicalVault = requireTransportFlow(specialFlows, "infisical-user-events")
+var specialFlows = rules.Derived(func() []platformServiceFlow { return transportFlows("special", false) })
+var appServiceChartRepository = rules.Derived(func() platformServiceFlow {
+	return requireTransportFlow(specialFlows(), "app-service-chart-repository")
+})
+var taprHTTP = rules.Derived(func() platformServiceFlow { return requireTransportFlow(specialFlows(), "tapr-http") })
+var infisicalVault = rules.Derived(func() platformServiceFlow { return requireTransportFlow(specialFlows(), "infisical-user-events") })
 
 func requireTransportFlow(flows []platformServiceFlow, name string) platformServiceFlow {
 	for _, f := range flows {
@@ -177,8 +181,8 @@ func IsTenantFSNotifyService(key types.NamespacedName) bool {
 }
 
 // Reconcile only substitutes namespace names in these immutable contracts.
-var tenantFlows = transportFlows("tenant", false)
-var directTenantFlows = transportFlows("tenant", true)
+var tenantFlows = rules.Derived(func() []platformServiceFlow { return transportFlows("tenant", false) })
+var directTenantFlows = rules.Derived(func() []platformServiceFlow { return transportFlows("tenant", true) })
 
 func (flow platformServiceFlow) bindTenant(tenant string) platformServiceFlow {
 	resolve := func(scope string) string {
@@ -197,7 +201,7 @@ func (flow platformServiceFlow) bindTenant(tenant string) platformServiceFlow {
 }
 
 func tenantFSNotifyKvrocksFlow(namespace string) platformServiceFlow {
-	return requireTransportFlow(tenantFlows, "tenant-fsnotify-kvrocks").bindTenant(strings.TrimPrefix(namespace, "user-system-"))
+	return requireTransportFlow(tenantFlows(), "tenant-fsnotify-kvrocks").bindTenant(strings.TrimPrefix(namespace, "user-system-"))
 }
 
 func autheliaBFLFlow(space string) platformServiceFlow {
@@ -209,7 +213,7 @@ func autheliaBFLMeshFlow(space string) platformServiceFlow {
 func vaultBFLFlow(space string) platformServiceFlow { return tenantBFLFlow(space, "vault-bfl") }
 
 func tenantBFLFlow(space, name string) platformServiceFlow {
-	return requireTransportFlow(tenantFlows, name).bindTenant(strings.TrimPrefix(space, "user-space-"))
+	return requireTransportFlow(tenantFlows(), name).bindTenant(strings.TrimPrefix(space, "user-space-"))
 }
 
 func platformTrafficFlows(namespace string) []platformServiceFlow {
@@ -219,9 +223,9 @@ func platformTrafficFlows(namespace string) []platformServiceFlow {
 func flowsForNamespace(namespace string, direct bool) []platformServiceFlow {
 	for _, prefix := range []string{"user-space-", "user-system-"} {
 		if tenant, ok := strings.CutPrefix(namespace, prefix); ok && tenant != "" {
-			templates := tenantFlows
+			templates := tenantFlows()
 			if direct && prefix == "user-space-" {
-				templates = directTenantFlows
+				templates = directTenantFlows()
 			}
 			out := slices.Clone(templates)
 			for i := range out {
@@ -230,7 +234,7 @@ func flowsForNamespace(namespace string, direct bool) []platformServiceFlow {
 			return out
 		}
 	}
-	return platformServiceFlows
+	return platformServiceFlows()
 }
 
 // DirectTenantAuthService is the tenant login alias installed with the native receiver.
@@ -272,8 +276,8 @@ func (flow platformServiceFlow) destinationSelector(labels map[string]string) me
 
 func PlatformTrafficServices(namespace string) []types.NamespacedName {
 	var keys []types.NamespacedName
-	if namespace == appServiceChartRepository.from.namespace {
-		keys = append(keys, appServiceChartRepository.service, taprHTTP.service, infisicalVault.service, systemServerVaultFlow.service, systemServerFilesFlow.service, systemServerMarketFlow.service, systemServerMonitoringFlow.service)
+	if namespace == appServiceChartRepository().from.namespace {
+		keys = append(keys, appServiceChartRepository().service, taprHTTP().service, infisicalVault().service, systemServerVaultFlow().service, systemServerFilesFlow().service, systemServerMarketFlow().service, systemServerMonitoringFlow().service)
 	}
 	flows := platformTrafficFlows(namespace)
 	if IsUserSpaceNamespaces(namespace) {
@@ -299,7 +303,7 @@ func ActiveTenantTrafficServices(namespace string, pods []corev1.Pod, alias *cor
 	if UsesDirectTenantAuth(alias) {
 		flows = directPlatformFlows(namespace)
 	}
-	for _, flow := range append(flows, infisicalVault) {
+	for _, flow := range append(flows, infisicalVault()) {
 		// Backup and JuiceFS notifications are optional. Their egress grants
 		// still reconcile when their verified Services appear.
 		if flow.service == BackupBackendService || flow.name == filesFSNotifyFlowName {
@@ -320,8 +324,8 @@ func ActiveTenantTrafficServices(namespace string, pods []corev1.Pod, alias *cor
 	if IsUserSystemNamespaces(namespace) && slices.ContainsFunc(pods, func(pod corev1.Pod) bool {
 		return pod.Labels["app"] == "systemserver" && pod.Labels["traffic.olares.io/platform-mesh"] == "true"
 	}) {
-		keys = append(keys, types.NamespacedName{Namespace: "os-platform", Name: "citus-headless"}, infisicalVault.service)
-		for _, flow := range systemServerNativeFlows {
+		keys = append(keys, types.NamespacedName{Namespace: "os-platform", Name: "citus-headless"}, infisicalVault().service)
+		for _, flow := range systemServerNativeFlows() {
 			keys = append(keys, flow.service)
 		}
 	}
@@ -332,17 +336,17 @@ func PlatformTrafficNamespaces(service types.NamespacedName) []string {
 	if IsTenantFSNotifyService(service) {
 		return []string{KvrocksBackendService.Namespace}
 	}
-	if service == appServiceChartRepository.service {
-		return []string{appServiceChartRepository.from.namespace}
+	if service == appServiceChartRepository().service {
+		return []string{appServiceChartRepository().from.namespace}
 	}
-	if service == taprHTTP.service {
-		return []string{taprHTTP.from.namespace}
+	if service == taprHTTP().service {
+		return []string{taprHTTP().from.namespace}
 	}
-	if service == infisicalVault.service {
-		return []string{infisicalVault.from.namespace}
+	if service == infisicalVault().service {
+		return []string{infisicalVault().from.namespace}
 	}
-	if service == systemServerVaultFlow.service || service == systemServerFilesFlow.service ||
-		service == systemServerMarketFlow.service || service == systemServerMonitoringFlow.service {
+	if service == systemServerVaultFlow().service || service == systemServerFilesFlow().service ||
+		service == systemServerMarketFlow().service || service == systemServerMonitoringFlow().service {
 		return []string{service.Namespace}
 	}
 	var namespaces []string
@@ -375,31 +379,31 @@ func platformTrafficPolicies(namespace string, services map[types.NamespacedName
 	if namespace == KvrocksBackendService.Namespace {
 		policies = append(policies, tenantFSNotifyKvrocksIngress(services))
 	}
-	if includeEgress && namespace == appServiceChartRepository.from.namespace {
+	if includeEgress && namespace == appServiceChartRepository().from.namespace {
 		// The Market Helm chart owns ingress so this optional dependency
 		// doesn't isolate Market before its strict rollout.
-		policies = append(policies, appServiceChartRepository.egressPolicy(services[appServiceChartRepository.service]))
-		policies = append(policies, taprHTTP.egressPolicy(services[taprHTTP.service]))
-		policies = append(policies, infisicalVault.egressPolicy(services[infisicalVault.service]))
+		policies = append(policies, appServiceChartRepository().egressPolicy(services[appServiceChartRepository().service]))
+		policies = append(policies, taprHTTP().egressPolicy(services[taprHTTP().service]))
+		policies = append(policies, infisicalVault().egressPolicy(services[infisicalVault().service]))
 	}
 	if namespace == platformAuthelia.namespace {
 		autheliaPods := maps.Clone(platformAuthelia.selector)
 		autheliaPods[platformMeshControlPlaneLabel] = MeshControlPlaneNamespace
 		policies = append(policies,
-			tenantSystemServerMeshIngress(systemServerAutheliaIngressName, systemServerAutheliaFlow, services[systemServerAutheliaFlow.service], metav1.LabelSelector{
+			tenantSystemServerMeshIngress(systemServerAutheliaIngressName, systemServerAutheliaFlow(), services[systemServerAutheliaFlow().service], metav1.LabelSelector{
 				MatchLabels: autheliaPods, MatchExpressions: []metav1.LabelSelectorRequirement{excludeStrictAuthBackend},
 			}),
-			tenantSystemServerMeshIngress(systemServerVaultIngressName, systemServerVaultFlow, services[systemServerVaultFlow.service], metav1.LabelSelector{
+			tenantSystemServerMeshIngress(systemServerVaultIngressName, systemServerVaultFlow(), services[systemServerVaultFlow().service], metav1.LabelSelector{
 				MatchLabels: maps.Clone(platformVault.selector),
 			}),
-			tenantSystemServerMeshIngress(systemServerFilesIngressName, systemServerFilesFlow, services[systemServerFilesFlow.service], metav1.LabelSelector{
+			tenantSystemServerMeshIngress(systemServerFilesIngressName, systemServerFilesFlow(), services[systemServerFilesFlow().service], metav1.LabelSelector{
 				MatchLabels: maps.Clone(platformFiles.selector),
 			}),
-			tenantSystemServerMeshIngress(systemServerMarketIngressName, systemServerMarketFlow, services[systemServerMarketFlow.service], metav1.LabelSelector{
+			tenantSystemServerMeshIngress(systemServerMarketIngressName, systemServerMarketFlow(), services[systemServerMarketFlow().service], metav1.LabelSelector{
 				MatchLabels:      map[string]string{"app": "appstore", platformMeshControlPlaneLabel: MeshControlPlaneNamespace, "traffic.olares.io/platform-mesh": "true"},
 				MatchExpressions: []metav1.LabelSelectorRequirement{excludeStrictMarket},
 			}),
-			tenantSystemServerMeshIngress(systemServerMonitoringIngressName, systemServerMonitoringFlow, services[systemServerMonitoringFlow.service], metav1.LabelSelector{
+			tenantSystemServerMeshIngress(systemServerMonitoringIngressName, systemServerMonitoringFlow(), services[systemServerMonitoringFlow().service], metav1.LabelSelector{
 				MatchLabels: maps.Clone(platformMonitoring.selector),
 			}),
 		)
