@@ -303,84 +303,118 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
           collapsed: false,
           items: [
             {
-              text: "Blender",
-              link: "/zh/use-cases/blender",
+              text: "FlowStudio",
+              link: "/zh/use-cases/flowstudio",
             },
             {
-              text: "ComfyUI",
-              link: "/zh/use-cases/comfyui",
+              text: "图像",
               collapsed: true,
               items: [
                 {
-                  text: "管理 ComfyUI",
-                  link: "/zh/use-cases/comfyui-launcher",
+                  text: "ComfyUI",
+                  link: "/zh/use-cases/comfyui",
+                  collapsed: true,
+                  items: [
+                    {
+                      text: "管理 ComfyUI",
+                      link: "/zh/use-cases/comfyui-launcher",
+                    },
+                    {
+                      text: "在 Krita 中使用 ComfyUI",
+                      link: "/zh/use-cases/comfyui-for-krita",
+                    },
+                    {
+                      text: "常见问题",
+                      link: "/zh/use-cases/comfyui-common-issues",
+                    },
+                  ]
                 },
                 {
-                  text: "在 Krita 中使用 ComfyUI",
-                  link: "/zh/use-cases/comfyui-for-krita",
+                  text: "Qwen Image 2.1",
+                  link: "/zh/use-cases/qwen-image-2.1",
                 },
-                {
-                  text: "常见问题",
-                  link: "/zh/use-cases/comfyui-common-issues",
-                },
-              ]
+                // {
+                //   text: "Stable Diffusion",
+                //   link: "/zh/use-cases/stable-diffusion",
+                // },
+              ],
             },
             {
-              text: "Concat",
-              link: "/zh/use-cases/concat",
-            },
-            {
-              text: "FastH3",
-              link: "/zh/use-cases/fasth3",
-            },
-            {
-              text: "MiniMax H3",
-              link: "/zh/use-cases/minimax-h3",
-            },
-            {
-              text: "Music Studio",
-              link: "/zh/use-cases/music-studio",
-            },
-            {
-              text: "Open Design",
-              link: "/zh/use-cases/open-design",
-            },
-            {
-              text: "Presenton",
-              link: "/zh/use-cases/presenton",
-            },
-            {
-              text: "Qwen Image 2.1",
-              link: "/zh/use-cases/qwen-image-2.1",
-            },
-            /*{
-              text: "Duix.Avatar",
-              link: "/zh/use-cases/duix-avatar",
-            },*/
-            // {
-            //   text: "Stable Diffusion",
-            //   link: "/zh/use-cases/stable-diffusion",
-            // },
-            {
-              text: "Whisper-WebUI",
-              link: "/zh/use-cases/whisper-webui",
-            },
-            {
-              text: "Speaches",
-              link: "/zh/use-cases/speaches",
-            },
-            {
-              text: "IndexTTS2",
-              link: "/zh/use-cases/indextts2",
-            },
-            {
-              text: "YuE2 Studio",
-              link: "/zh/use-cases/yue2-studio",
+              text: "视频",
               collapsed: true,
               items: [
                 {
-                  text: "启用 MCP 令牌认证",
-                  link: "/zh/use-cases/yue2-studio-mcp-auth",
+                  text: "Concat",
+                  link: "/zh/use-cases/concat",
+                },
+                {
+                  text: "FastH3",
+                  link: "/zh/use-cases/fasth3",
+                },
+                {
+                  text: "MiniMax H3",
+                  link: "/zh/use-cases/minimax-h3",
+                },
+                /*{
+                  text: "Duix.Avatar",
+                  link: "/zh/use-cases/duix-avatar",
+                },*/
+              ],
+            },
+            {
+              text: "音频",
+              collapsed: true,
+              items: [
+                {
+                  text: "IndexTTS2",
+                  link: "/zh/use-cases/indextts2",
+                },
+                {
+                  text: "Music Studio",
+                  link: "/zh/use-cases/music-studio",
+                },
+                {
+                  text: "Speaches",
+                  link: "/zh/use-cases/speaches",
+                },
+                {
+                  text: "Whisper-WebUI",
+                  link: "/zh/use-cases/whisper-webui",
+                },
+                {
+                  text: "YuE2 Studio",
+                  link: "/zh/use-cases/yue2-studio",
+                  collapsed: true,
+                  items: [
+                    {
+                      text: "启用 MCP 令牌认证",
+                      link: "/zh/use-cases/yue2-studio-mcp-auth",
+                    },
+                  ],
+                },
+              ],
+            },
+            {
+              text: "3D",
+              collapsed: true,
+              items: [
+                {
+                  text: "Blender",
+                  link: "/zh/use-cases/blender",
+                },
+              ],
+            },
+            {
+              text: "设计",
+              collapsed: true,
+              items: [
+                {
+                  text: "Open Design",
+                  link: "/zh/use-cases/open-design",
+                },
+                {
+                  text: "Presenton",
+                  link: "/zh/use-cases/presenton",
                 },
               ],
             },

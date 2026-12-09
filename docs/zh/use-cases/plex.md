@@ -6,8 +6,8 @@ head:
     - name: keywords
       content: Olares, Plex Media Server, 个人媒体库, 视频播放, NVIDIA, 硬件转码, Plex Pass
 app_version: "0.0.14"
-doc_version: "1.2"
-doc_updated: "2026-11-17"
+doc_version: "1.3"
+doc_updated: "2026-12-09"
 ---
 
 :::warning
@@ -41,12 +41,10 @@ Plex Media Server 是一款用于管理和串流播放视频、音乐的应用�
 3. 在 **Choose a hardware accelerator** 弹窗中选择模式：
    - **CPU**：使用软件转码。
    - **NVIDIA GPU**：使用 NVIDIA GPU 进行[硬件加速转码](#使用硬件加速转码)。
-
    :::info 加速模式
    安装后无法直接切换加速模式。
    :::
-
-4. 点击 **Confirm**。如果提示填写 **PLEX_CLAIM**，保持为空并确认继续，下一节再绑定账号。
+4. 点击 **Confirm**。
 5. 等待安装完成，按钮变为 **Open**。
 
 ## 绑定 Plex 账号
@@ -54,9 +52,12 @@ Plex Media Server 是一款用于管理和串流播放视频、音乐的应用�
 你会在 Launchpad 中看到 Plex Media Server 的两个入口。先通过 **Plex Account Setup** 将服务器绑定到自己的 Plex 账号，再通过 **Plex Media Server** 管理媒体库和播放内容。
 
 1. 从 Launchpad 打开 **Plex Account Setup**。
-2. 在另一个浏览器标签页打开 [Plex claim 页面](https://www.plex.tv/claim/)，登录准备绑定的 Plex 账号。
+
+   ![将 Plex 绑定到你的账号](/images/manual/use-cases/plex-account-setup.png#bordered)
+
+2. 点击 **plex.tv/claim**，在新标签页打开 [Plex claim 页面](https://www.plex.tv/claim/)，登录准备绑定的 Plex 账号。
 3. 复制以 `claim-` 开头的临时令牌。
-4. 返回 Plex Account Setup，将令牌粘贴到 **Claim token**，点击 **Connect account**。
+4. 返回 Plex Account Setup，将令牌粘贴到 **Claim token**，点击 **Connect account**。绑定成功后，页面会显示 **Account connected. Open Plex Web to continue.**
 
    :::tip 绑定失败
    绑定失败时，从 claim 页面复制一个新令牌，再返回设置页重试。
@@ -68,6 +69,8 @@ Plex Media Server 是一款用于管理和串流播放视频、音乐的应用�
 8. 在 **Media Library** 页面点击 **Next**，稍后再添加媒体库，然后点击 **Done** 完成设置。
 9. 打开 Plex Web 设置，选中自己的服务器，再进入 **General**，确认 **Server claimed by** 显示的是刚才绑定的账号。
 
+   ![General 页面上的已绑定账号](/images/manual/use-cases/plex-server-claimed.png#bordered)
+
 ## 添加视频媒体库
 
 Plex 媒体库让你可以浏览和播放所选文件夹中的媒体。下面以一段旅行录像为例，创建个人视频媒体库。你也可以按相同的步骤添加电影和音乐媒体库。
@@ -77,6 +80,10 @@ Plex 媒体库让你可以浏览和播放所选文件夹中的媒体。下面以
 1. 打开 Olares 文件管理器，进入 `Home/Movies`。
 2. 新建一个子文件夹，例如 `Family`。
 3. 将自己的视频上传到该目录。以下以 `Home/Movies/Family/Family-trip.mp4` 为例，文件名可以自行替换。
+
+   :::tip 大文件
+   文件较大时，可以使用 [LarePass 桌面客户端上传](../manual/olares/files/add-edit-download.md#通过-larepass-桌面端上传)。
+   :::
 
 整理后的目录可以是：
 
@@ -89,8 +96,6 @@ Home/
 ```
 
 为每个媒体库使用独立的文件夹。例如，个人录像放在 `Family`，电影收藏放在 `Films`。
-
-上传大文件时，可以使用 [LarePass 桌面客户端上传](../manual/olares/files/add-edit-download.md#通过-larepass-桌面端上传)。
 
 ### 在 Plex 中选择媒体目录
 
@@ -106,8 +111,13 @@ Olares 文件管理器中的文件夹，在 Plex 中使用不同的路径。添�
 3. 对于旅行录像等个人视频，选择 **Other Videos**，将媒体库命名为 `Family videos`。
 4. 选择媒体库语言，点击 **Next**。
 5. 点击 **Browse For Media Folder**，选择 `/media/Movies/Family`。
+
+   ![已选择的目录 /media/Movies/Family](/images/manual/use-cases/plex-browse-folder.png#bordered)
+
 6. 点击 **Add**，再点击 **Add Library**，等待 Plex 扫描文件。
 7. 打开 `Family videos`，找到刚刚上传的视频。
+
+   ![Family videos 媒体库中的 Family-trip](/images/manual/use-cases/plex-library.png#bordered)
 
 Plex 对 `Home/Movies` 和 `Home/Music` 的访问为只读。需要整理、重命名或删除源文件时，在 Olares 文件管理器中操作。
 
@@ -129,7 +139,11 @@ Plex 对 `Home/Movies` 和 `Home/Music` 的访问为只读。需要整理、重�
 
 ### 先播放原始视频
 
-本地视频播放[免费](https://support.plex.tv/articles/202526943-plex-free-vs-paid/)。通过 [LarePass VPN](#从其他网络连接) 打开的浏览器按远程播放计算，需要订阅。
+本地视频播放[免费](https://support.plex.tv/articles/202526943-plex-free-vs-paid/)。
+
+:::info
+通过 [LarePass VPN](#从其他网络连接) 打开的浏览器按远程播放计算，需要订阅。
+:::
 
 1. 打开 `Family videos`，选择刚才添加的旅行录像。
 2. 以原始质量播放视频。
@@ -151,6 +165,8 @@ Plex 可能采用以下几种播放方式：
 1. 在播放器中打开 **Settings** > **Quality**。
 2. 点击 **Show all**，展开可用的转换选项。
 3. 选择低于源视频的质量。例如，播放 1080p 视频时，选择 **Convert to 720p HD (High)**。
+
+   ![播放质量菜单](/images/manual/use-cases/plex-playback-quality.png#bordered)
 
 Plex 会将视频转码为所选质量。要恢复原始质量，打开质量菜单，选择 **Play Original Quality**。
 
@@ -188,10 +204,12 @@ Overlay 网关会把 Plex 直接放到当前局域网中。请在你信任的网
 
 ### 获取本地 HTTPS 地址
 
-1. 打开**设置**，进入**网络** > **Overlay 网关**。
+1. 在 Olares 上打开**设置**，进入**网络** > **Overlay 网关**。
 2. 如果**启用 Overlay 网关**尚未打开，先将其打开。开关不可用时，请超级管理员开启系统级服务。
 3. 在**应用**中找到 Plex Media Server，启用 Overlay 网关，然后点击**确认**。
 4. Plex 正在运行时，Olares 会重启应用以使设置生效。等待应用回到**运行中**，并显示 IP 地址。
+
+   ![Overlay 网关页面上的 Plex Media Server](/images/manual/use-cases/plex-overlay-gateway.png#bordered){width=90%}
 
    :::tip 如果 Plex 仍处于暂停状态
    如果应用仍是**暂停**，打开**设置** > **应用** > **Plex Media Server**，点击**恢复**。应用回到**运行中**后再查看 IP。
@@ -200,6 +218,8 @@ Overlay 网关会把 Plex 直接放到当前局域网中。请在你信任的网
 5. 从 Launchpad 打开 **Plex Account Setup**。绑定账号后，这个入口仍然保留。
 6. 在 **Local connection** 中点击 **Refresh local address**。
 7. 页面显示 **HTTPS certificate verified** 后，点击 **Copy address**。
+
+   ![已验证的本地 HTTPS 地址](/images/manual/use-cases/plex-local-address.png#bordered)
 
 页面会根据当前 Overlay IP 生成 HTTPS `plex.direct` 地址。
 
@@ -215,11 +235,17 @@ Overlay 网关会把 Plex 直接放到当前局域网中。请在你信任的网
 
 1. 从 Launchpad 打开 **Plex Media Server**，进入 Plex Web，然后打开 **Settings** 并选择自己的服务器。
 2. 打开 **Network**，点击 **Show Advanced**。
-3. 将复制的地址粘贴到 **Custom server access URLs**。保留已有地址，多个地址用英文逗号分隔。
+3. 将复制的地址粘贴到 **Custom server access URLs**。
+
+   :::warning 保留字段里已有的地址
+   这个字段里可能已经有一个地址。把复制的地址加在它后面，两个地址之间用英文逗号分隔。如果整段替换，原来的地址会被删掉。
+   :::
 
    :::info 使用复制的地址
    直接使用复制的地址，末尾不要带 `/web/` 或 `/identity`。该地址指向局域网里的 Overlay IP，供同一局域网上的设备使用。Plex Account Setup 只负责显示和复制地址，打开客户端前需要在这里保存。
    :::
+
+   ![Custom server access URLs 中的两个地址](/images/manual/use-cases/plex-custom-access-url.png#bordered)
 
 4. 点击 **Save Changes**。
 
@@ -242,6 +268,8 @@ Overlay 网关会动态分配局域网 IP。重启 Plex、网络变化或应用�
 3. 如果 Plex 打开 `app.plex.tv` 上的授权页面，确认页面显示的本地 `plex.direct` 地址与刚复制的地址一致，然后授权登录并返回 Plex Web。
 4. 选择自己的服务器，打开 `Family videos` 媒体库。
 5. 选择录像并开始播放。
+
+   ![在局域网浏览器中播放 Family-trip](/images/manual/use-cases/plex-lan-playback.png#bordered)
 
 播放自己的媒体时，打开自己服务器上的媒体库。Plex 的 **Movies & Shows** 来源播放的是在线内容，媒体和字幕都与本地媒体库不同。
 
