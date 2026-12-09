@@ -7,13 +7,16 @@ import (
 	"path"
 	"time"
 
+	"github.com/beclab/Olares/cli/pkg/bootstrap/trafficpolicy"
 	"github.com/beclab/Olares/cli/pkg/common"
 	"github.com/beclab/Olares/cli/pkg/core/connector"
 	"github.com/beclab/Olares/cli/pkg/core/logger"
 	"github.com/beclab/Olares/cli/pkg/core/task"
 	"github.com/beclab/Olares/cli/pkg/gpu"
+	"github.com/beclab/Olares/cli/pkg/systemcomponents"
 	"github.com/beclab/Olares/cli/pkg/terminus"
 	"github.com/beclab/Olares/cli/pkg/utils"
+	agwconfig "github.com/beclab/Olares/framework/app-gateway/pkg/config"
 	iamv1alpha2 "github.com/beclab/api/iam/v1alpha2"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -142,6 +145,11 @@ func (u upgraderBase) UpgradeSystemComponents() []task.Interface {
 	// so put this at last to make the whole pipeline
 	// reentrant
 	tasks := []task.Interface{
+		&task.LocalTask{
+			Name:   "EnsureNetworkPolicyController",
+			Action: new(ensureNetworkPolicyController),
+			Retry:  10, Delay: 15 * time.Second,
+		},
 		terminus.GenericDevicePluginTask(),
 		&task.LocalTask{
 			Name:   "UpgradeGPUPlugin",
@@ -177,7 +185,7 @@ func (u upgraderBase) UpgradeSystemComponents() []task.Interface {
 		},
 		&task.LocalTask{
 			Name:   "UpgradeL4BFLProxy",
-			Action: &upgradeL4BFLProxy{Tag: "1.12.9-c7b490200"},
+			Action: &upgradeL4BFLProxy{UseBundledImage: true},
 			Retry:  6,
 			Delay:  15 * time.Second,
 		},
@@ -340,9 +348,9 @@ func (u *upgradeUserComponents) Execute(runtime connector.Runtime) error {
 	for _, user := range users {
 		logger.Infof("upgrading for user: %s", user.Name)
 		ns := fmt.Sprintf("user-space-%s", user.Name)
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
-		defer cancel()
-		sts, err := client.AppsV1().StatefulSets(ns).Get(ctx, "bfl", metav1.GetOptions{})
+		readCtx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+		sts, err := client.AppsV1().StatefulSets(ns).Get(readCtx, "bfl", metav1.GetOptions{})
+		cancel()
 		if err != nil {
 			return fmt.Errorf("failed to get bfl statefulset for user %s: %v", user.Name, err)
 		}
@@ -361,6 +369,12 @@ func (u *upgradeUserComponents) Execute(runtime connector.Runtime) error {
 			"dbdata_pv", "dbdata_pvc"} {
 			bflInnerVals[key] = sts.Annotations[key]
 		}
+		for _, container := range sts.Spec.Template.Spec.Containers {
+			if container.Name == "api" {
+				bflInnerVals["image"] = container.Image
+				break
+			}
+		}
 		bflVals["bfl"] = bflInnerVals
 
 		actionConfig, settings, err := utils.InitConfig(config, ns)
@@ -368,7 +382,7 @@ func (u *upgradeUserComponents) Execute(runtime connector.Runtime) error {
 			return err
 		}
 		var bflReleaseName = fmt.Sprintf("launcher-%s", user.Name)
-		if err := utils.UpgradeCharts(ctx, actionConfig, settings, bflReleaseName, bflChartPath, "", ns, bflVals, true); err != nil {
+		if err := utils.UpgradeBFLLauncher(context.Background(), config, actionConfig, settings, bflReleaseName, bflChartPath, ns, bflVals, true); err != nil {
 			return fmt.Errorf("failed to upgrade launcher: %v", err)
 		}
 
@@ -387,14 +401,34 @@ func (u *upgradeUserComponents) Execute(runtime connector.Runtime) error {
 				releaseName = fmt.Sprintf("%s-%s", app, user.Name)
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
-			defer cancel()
-			if err := utils.UpgradeCharts(ctx, actionConfig, settings, releaseName, path.Join(appsChartDir, app), "", ns, nil, true); err != nil {
+			err := utils.UpgradeCharts(ctx, actionConfig, settings, releaseName, path.Join(appsChartDir, app), "", ns, nil, true)
+			cancel()
+			if err != nil {
 				return fmt.Errorf("failed to upgrade app %s: %v", app, err)
 			}
 		}
 
+		if _, err := os.Stat(path.Join(appsChartDir, "systemserver", "templates", "activation-mesh.yaml")); err == nil {
+			if err := utils.WaitForTenantActivationPolicies(context.Background(), config, ns); err != nil {
+				return fmt.Errorf("wait for %s activation policies: %w", user.Name, err)
+			}
+		} else if !os.IsNotExist(err) {
+			return err
+		}
 	}
 	return nil
+}
+
+type ensureNetworkPolicyController struct{ common.KubeAction }
+
+func (*ensureNetworkPolicyController) Execute(runtime connector.Runtime) error {
+	config, err := ctrl.GetConfig()
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	return trafficpolicy.Ensure(ctx, config, runtime.GetInstallerDir())
 }
 
 type upgradeSettings struct {
@@ -436,6 +470,18 @@ func (u *upgradeSystemComponents) Execute(runtime connector.Runtime) error {
 	ctx, cancelPlatform := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancelPlatform()
 	platformChartPath := path.Join(runtime.GetInstallerDir(), "wizard", "config", "os-platform")
+	platformCfg, platformSettings := actionConfig, settings
+	controllerPlatform, err := utils.ControllerPlatformChart(platformChartPath)
+	if err != nil {
+		return err
+	}
+	platformEnrolled := false
+	if controllerPlatform {
+		platformEnrolled, err = utils.PreparePlatformController(ctx, config, platformCfg, false)
+		if err != nil {
+			return err
+		}
+	}
 	if err := utils.UpgradeCharts(ctx, actionConfig, settings, common.ChartNameOSPlatform, platformChartPath, "", common.NamespaceOsPlatform, nil, true); err != nil {
 		return err
 	}
@@ -447,11 +493,62 @@ func (u *upgradeSystemComponents) Execute(runtime connector.Runtime) error {
 	ctx, cancelFramework := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancelFramework()
 	frameworkChartPath := path.Join(runtime.GetInstallerDir(), "wizard", "config", "os-framework")
-	if err := utils.UpgradeCharts(ctx, actionConfig, settings, common.ChartNameOSFramework, frameworkChartPath, "", common.NamespaceOsFramework, nil, true); err != nil {
+	if err := utils.MigrateAuthBackend(ctx, config, actionConfig, frameworkChartPath); err != nil {
+		return err
+	}
+	staged, err := utils.AppServiceAPIPolicyChartExists(frameworkChartPath)
+	if err != nil {
+		return err
+	}
+	if !staged {
+		return utils.UpgradeCharts(ctx, actionConfig, settings, common.ChartNameOSFramework, frameworkChartPath, "", common.NamespaceOsFramework, nil, true)
+	}
+	users, _, err := listUsersToUpgrade()
+	if err != nil {
+		return err
+	}
+	tenants := make([]utils.AppServiceAPITenant, 0, len(users))
+	for _, user := range users {
+		tenants = append(tenants, utils.AppServiceAPITenant{Name: user.Name, UID: string(user.UID), Role: user.Annotations["bytetrade.io/owner-role"]})
+	}
+	values := map[string]any{}
+	if err := utils.PrepareFrameworkPolicies(ctx, config, actionConfig, frameworkChartPath, values, tenants); err != nil {
+		return err
+	}
+	if err := utils.UpgradeCharts(ctx, actionConfig, settings, common.ChartNameOSFramework, frameworkChartPath, "", common.NamespaceOsFramework, values, true); err != nil {
 		return err
 	}
 
-	return nil
+	linkerd := &terminus.CheckSystemComponentsReady{
+		Components:   systemcomponents.Mesh(agwconfig.LinkerdNamespace()),
+		WaitInterval: 2 * time.Second,
+	}
+	if err := linkerd.Execute(runtime); err != nil {
+		return fmt.Errorf("wait for Linkerd before activating App Service API: %w", err)
+	}
+	if platformEnrolled {
+		stageCtx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+		defer cancel()
+		if _, err := utils.PreparePlatformController(stageCtx, config, platformCfg, true); err != nil {
+			return err
+		}
+		if err := utils.UpgradeCharts(stageCtx, platformCfg, platformSettings, common.ChartNameOSPlatform, platformChartPath, "", common.NamespaceOsPlatform, nil, true); err != nil {
+			return err
+		}
+		if err := utils.WaitForTAPRMesh(stageCtx, config); err != nil {
+			return err
+		}
+	}
+	if err := utils.WaitForPreparedAppServiceAPI(context.Background(), config, tenants); err != nil {
+		return err
+	}
+	if err := utils.ActivateAppServiceAPI(context.Background(), config); err != nil {
+		return err
+	}
+	if err := utils.WaitForVaultMesh(context.Background(), config, frameworkChartPath); err != nil {
+		return err
+	}
+	return utils.ActivateMarketBackend(context.Background(), config)
 }
 
 type updateOlaresVersion struct {
