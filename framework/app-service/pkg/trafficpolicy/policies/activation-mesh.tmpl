@@ -1,0 +1,125 @@
+{{- $tenant := .Tenant -}}
+{{- $space := printf "user-space-%s" $tenant -}}
+{{- $system := printf "user-system-%s" $tenant -}}
+{{- if or (gt (len $tenant) 51) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $tenant)) (ne .Namespace $space) -}}
+{{- fail "activation policies require the tenant launcher namespace" -}}
+{{- end -}}
+{{- range $port := list 28080 9091 3000 }}
+---
+apiVersion: policy.linkerd.io/v1beta3
+kind: Server
+metadata:
+  name: systemserver-existing-{{ $port }}
+  namespace: {{ $system }}
+  {{- if eq $port 9091 }}
+  labels:
+    traffic.olares.io/auth-proxy-http: strict
+  {{- end }}
+spec:
+  podSelector:
+    matchLabels:
+      app: systemserver
+  port: {{ $port }}
+  proxyProtocol: HTTP/1
+  accessPolicy: deny
+{{- end }}
+{{- $login := dict "name" "bfl-login" "namespace" $space -}}
+{{- $desktop := dict "name" "system-frontend" "namespace" $space -}}
+{{- $wizard := dict "name" "bfl-wizard" "namespace" $space -}}
+{{- $bfl := dict "name" "bytetrade-controller" "namespace" $space -}}
+{{- $reset := printf "/api/reset/%s/password" $tenant -}}
+{{- $market := printf "%s/market" $space -}}
+{{- $marketPath := "/app-store/api/v2/market/data" -}}
+{{- $rules := list
+    (dict "name" "activation-password" "port" 28080 "path" $reset "type" "Exact" "method" "POST" "accounts" (list $bfl))
+    (dict "name" "activation-password-deny" "port" 28080 "path" "/api/reset" "type" "PathPrefix")
+ -}}
+{{- range .SystemRoutes }}{{- $rules = append $rules . }}{{- end -}}
+{{- if .ProviderCompatibility -}}
+{{- /* Ordinary Provider requests are authorized by system-server's application RBAC. */ -}}
+{{- $rules = append $rules (dict "name" "activation-provider" "port" 28080 "path" "/" "type" "PathPrefix" "providerRBAC" true) -}}
+{{- else -}}
+{{- $rules = append $rules (dict "name" "activation-provider" "port" 28080 "path" "/" "type" "Exact" "providerGuard" true) -}}
+{{- $rules = append $rules (dict "name" (printf "systemserver-provider-%s" (trunc 24 (sha256sum (printf "%s GET %s" $market $marketPath))))
+    "port" 28080 "path" $marketPath "type" "Exact" "method" "GET" "accounts" (list $desktop) "selector" (printf "ref:v1/%s" $market)) -}}
+{{- end -}}
+{{- range $auth := list
+    (dict "method" "GET"  "path" "/api/state"             "accounts" (list $login))
+    (dict "method" "POST" "path" "/api/firstfactor"       "accounts" (list $login $wizard))
+    (dict "method" "POST" "path" "/api/secondfactor/totp" "accounts" (list $login $wizard))
+    (dict "method" "POST" "path" "/api/refresh"           "accounts" (list $login $desktop $wizard))
+    (dict "method" "POST" "path" "/api/logout"            "accounts" (list $login))
+    (dict "method" "POST" "path" $reset                   "accounts" (list $desktop)) -}}
+{{- $name := printf "auth-proxy-http-%s" (trunc 24 (sha256sum (printf "%s %s" $auth.method $auth.path))) -}}
+{{- $rules = append $rules (merge $auth (dict "name" $name "port" 9091 "type" "Exact")) -}}
+{{- end -}}
+{{- range $rule := $rules }}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: {{ $rule.name }}
+  namespace: {{ $system }}
+  {{- if $rule.providerGuard }}
+  labels:
+    traffic.olares.io/provider-http: strict
+  {{- end }}
+spec:
+  parentRefs:
+    - group: policy.linkerd.io
+      kind: Server
+      name: systemserver-existing-{{ $rule.port }}
+  rules:
+    - matches:
+        {{- $paths := $rule.paths | default (list $rule.path) }}
+        {{- range $path := $paths }}
+        {{- range $method := $rule.methods | default (list $rule.method) }}
+        - path:
+            type: {{ $rule.type }}
+            value: {{ $path | quote }}
+          {{- with $method }}
+          method: {{ . }}
+          {{- end }}
+          {{- with $rule.selector }}
+          headers:
+            - name: X-Provider-Proxy
+              type: Exact
+              value: {{ . | quote }}
+          {{- end }}
+        {{- end }}
+        {{- end }}
+{{- if or $rule.accounts $rule.providerRBAC }}
+---
+apiVersion: policy.linkerd.io/v1alpha1
+kind: MeshTLSAuthentication
+metadata:
+  name: {{ $rule.name }}
+  namespace: {{ $system }}
+spec:
+  {{- if $rule.providerRBAC }}
+  identities: ["*.serviceaccount.identity.os-mesh.cluster.local"]
+  {{- else }}
+  identityRefs:
+    {{- range $sa := $rule.accounts }}
+    - kind: ServiceAccount
+      name: {{ $sa.name | quote }}
+      namespace: {{ $sa.namespace | quote }}
+    {{- end }}
+  {{- end }}
+---
+apiVersion: policy.linkerd.io/v1alpha1
+kind: AuthorizationPolicy
+metadata:
+  name: {{ $rule.name }}
+  namespace: {{ $system }}
+spec:
+  targetRef:
+    group: gateway.networking.k8s.io
+    kind: HTTPRoute
+    name: {{ $rule.name }}
+  requiredAuthenticationRefs:
+    - group: policy.linkerd.io
+      kind: MeshTLSAuthentication
+      name: {{ $rule.name }}
+{{- end }}
+{{- end }}

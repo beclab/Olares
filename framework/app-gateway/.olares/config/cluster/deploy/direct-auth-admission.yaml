@@ -1,0 +1,28 @@
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: olares-retired-tenant-proxy
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods"]
+  matchConditions:
+    - name: tenant-system-namespace
+      expression: "request.namespace.startsWith('user-system-')"
+  validations:
+    - expression: >-
+        (!has(object.spec.serviceAccountName) || object.spec.serviceAccountName != 'bytetrade-sys-ops') &&
+        (!has(object.metadata.labels) || !('app' in object.metadata.labels) || object.metadata.labels['app'] != 'systemserver')
+      message: The tenant proxy identity and Pod label are retired on this installation.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: olares-retired-tenant-proxy
+spec:
+  policyName: olares-retired-tenant-proxy
+  validationActions: [Deny, Audit]
