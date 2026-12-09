@@ -234,21 +234,17 @@ func (b boundPolicy) approvedTransportReady(ctx context.Context, c client.Client
 		if err := b.gatewayRoutesReady(ctx, c, route, in, out); err != nil {
 			return err
 		}
-		desired = append(out, in[1:]...)
-		desired = append(desired, route, b.referenceGrant())
+		desired = append(out.all(), in.identity, in.route, in.authorization, route, b.referenceGrant())
 	} else {
 		if err := b.checkTarget(ctx, c); err != nil {
 			return err
 		}
-		plan, err := CompilePolicy(b.policy, true)
+		objects, err := activeLinkerd(b.policy)
 		if err != nil {
 			return err
 		}
-		desired, err = BuildLinkerdObjects(plan, b.policy)
-		if err != nil {
-			return err
-		}
-		ok, err := routeReady(ctx, c, desired[2], "policy.linkerd.io", "Server", b.policy.Namespace, desired[0].Name, "")
+		desired = objects.all()
+		ok, err := routeReady(ctx, c, objects.route, "policy.linkerd.io", "Server", b.policy.Namespace, objects.server.Name, "")
 		if err != nil {
 			return err
 		}

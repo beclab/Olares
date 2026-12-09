@@ -11,6 +11,8 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
 	"sigs.k8s.io/yaml"
+
+	"github.com/stretchr/testify/require"
 )
 
 func TestTenantFSNotifyHasDedicatedNamespaceBoundIdentity(t *testing.T) {
@@ -61,13 +63,9 @@ func TestTenantFSNotifyHasDedicatedNamespaceBoundIdentity(t *testing.T) {
 
 func TestTenantBootstrapWorkloadsCanReachMeshIdentity(t *testing.T) {
 	raw, err := os.ReadFile("../../networkpolicy/policies/linkerd-identity.yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	var policy netv1.NetworkPolicy
-	if err := yaml.Unmarshal(raw, &policy); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, yaml.Unmarshal(raw, &policy))
 
 	canReachIdentity := func(namespace, pod labels.Set) bool {
 		t.Helper()
@@ -78,13 +76,9 @@ func TestTenantBootstrapWorkloadsCanReachMeshIdentity(t *testing.T) {
 				}
 				for _, from := range rule.From {
 					ns, err := metav1.LabelSelectorAsSelector(from.NamespaceSelector)
-					if err != nil {
-						t.Fatal(err)
-					}
+					require.NoError(t, err)
 					workload, err := metav1.LabelSelectorAsSelector(from.PodSelector)
-					if err != nil {
-						t.Fatal(err)
-					}
+					require.NoError(t, err)
 					if ns.Matches(namespace) && (from.PodSelector == nil || workload.Matches(pod)) {
 						return true
 					}
@@ -103,9 +97,7 @@ func TestTenantBootstrapWorkloadsCanReachMeshIdentity(t *testing.T) {
 			}, "../../../../apps/.olares/config/user/helm-charts/wizard/templates/wizard_deploy.yaml",
 				"../../../../apps/.olares/config/user/helm-charts/system-apps/templates/olares-app.yaml",
 				"../../../authelia/.olares/config/user/helm-charts/auth/templates/auth_deploy.yaml")
-			if err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, err)
 			nsLabels := labels.Set{"kubernetes.io/metadata.name": namespace, NamespaceTypeLabel: UserSpace}
 			for _, name := range []string{"wizard", "authelia-deployment", "olares-app-deployment"} {
 				template := docs["Deployment/"+name]["spec"].(map[string]any)["template"].(map[string]any)
@@ -155,13 +147,9 @@ func TestTenantTaprImagesCanReachOnlyLinkerdProxyControlPorts(t *testing.T) {
 				for _, rule := range policy.Spec.Ingress {
 					for _, peer := range rule.From {
 						ns, err := metav1.LabelSelectorAsSelector(peer.NamespaceSelector)
-						if err != nil {
-							t.Fatal(err)
-						}
+						require.NoError(t, err)
 						pod, err := metav1.LabelSelectorAsSelector(peer.PodSelector)
-						if err != nil {
-							t.Fatal(err)
-						}
+						require.NoError(t, err)
 						if !ns.Matches(labels.Set{NamespaceTypeLabel: tc.namespaceType}) ||
 							(peer.PodSelector != nil && !pod.Matches(labels.Set{"app": tc.app, injected: tc.controlPlane})) {
 							continue

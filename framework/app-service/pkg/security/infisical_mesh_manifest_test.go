@@ -7,15 +7,15 @@ import (
 	"testing"
 
 	netv1 "k8s.io/api/networking/v1"
+
+	"github.com/stretchr/testify/require"
 )
 
 func TestInfisicalVaultMeshRoutesAndCallers(t *testing.T) {
 	const root = "../../../infisical/.olares/config/"
 	resources, err := renderMeshManifests(t, map[string]any{"bfl": map[string]any{"username": "alice"}},
 		root+"cluster/deploy/infisical_mesh.yaml", root+"user/helm-charts/infisical/templates/provider-mesh.yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	server := resources["Server/infisical-vault"]["spec"].(map[string]any)
 	if server["accessPolicy"] != "deny" || server["port"] != 8080 || server["proxyProtocol"] != "HTTP/1" {
 		t.Fatalf("Infisical server policy = %v", server)
@@ -50,13 +50,9 @@ func TestInfisicalVaultMeshRoutesAndCallers(t *testing.T) {
 				t.Fatalf("unexpected Infisical authorization: %v", policy)
 			}
 			encoded, err := json.Marshal(resources["NetworkPolicy/"+tc.name])
-			if err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, err)
 			var networkPolicy netv1.NetworkPolicy
-			if err := json.Unmarshal(encoded, &networkPolicy); err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, json.Unmarshal(encoded, &networkPolicy))
 			want := []netv1.NetworkPolicyIngressRule{{
 				From:  []netv1.NetworkPolicyPeer{platformPeer(tc.namespace, map[string]string{"app": tc.app, platformMeshControlPlaneLabel: "os-mesh"})},
 				Ports: []netv1.NetworkPolicyPort{tcpPort(4143)},

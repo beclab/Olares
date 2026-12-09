@@ -32,8 +32,6 @@ type PolicySpec struct {
 // CompiledObjects are deterministic names for Linkerd/Gateway/NP projections.
 type CompiledObjects struct {
 	ServerName              string
-	ProjectionID            string
-	TargetSelector          map[string]string
 	HTTPRouteName           string
 	AuthorizationPolicyName string
 	MeshTLSAuthName         string

@@ -8,6 +8,7 @@ import (
 	"github.com/beclab/Olares/framework/app-service/pkg/gateway"
 	"github.com/beclab/Olares/framework/app-service/pkg/gateway/callerjwt"
 	srrv1alpha1 "github.com/beclab/Olares/framework/app-service/pkg/gateway/v1alpha1"
+	"github.com/stretchr/testify/require"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -52,15 +53,11 @@ func TestSharedAliasPublicationAndWithdrawal(t *testing.T) {
 	policy := aliasObject(app, securityPolicyGVK)
 	reconcile := func(enabled bool) {
 		t.Helper()
-		if err := reconcileSharedAlias(ctx, c, GatewayRef{}, app, enabled); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, reconcileSharedAlias(ctx, c, GatewayRef{}, app, enabled))
 	}
 	read := func(obj client.Object) {
 		t.Helper()
-		if err := c.Get(ctx, client.ObjectKeyFromObject(obj), obj); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(obj), obj))
 	}
 	rule := func() map[string]any {
 		t.Helper()
@@ -102,9 +99,7 @@ func TestSharedAliasPublicationAndWithdrawal(t *testing.T) {
 		obj.Object["status"] = map[string]any{section: []any{map[string]any{
 			refKey: ref, "controllerName": "gateway.envoyproxy.io/gatewayclass-controller", "conditions": conditions,
 		}}}
-		if err := c.Update(ctx, obj); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, c.Update(ctx, obj))
 	}
 	accept(policy, "ancestors", "ancestorRef", "Accepted")
 	reconcile(true)
@@ -119,9 +114,7 @@ func TestSharedAliasPublicationAndWithdrawal(t *testing.T) {
 			"headers":   map[string]any{"earlyRequestHeaders": map[string]any{"remove": []any{"x-caller-appid", "x-caller-user"}}},
 		},
 	}}
-	if err := c.Create(ctx, strip); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, c.Create(ctx, strip))
 	reconcile(true)
 	if rule()["backendRefs"] == nil {
 		t.Fatal("policy acceptance did not activate the workload backend")
@@ -135,9 +128,7 @@ func TestSharedAliasPublicationAndWithdrawal(t *testing.T) {
 		t.Fatal("accepted workload route was not published to DNS")
 	}
 	read(policy)
-	if err := c.Delete(ctx, policy); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, c.Delete(ctx, policy))
 	reconcile(true)
 	if rule()["backendRefs"] != nil || meta.IsStatusConditionTrue(app.Status.Conditions, sharedAliasCondition) {
 		t.Fatal("policy loss left the workload route active")
@@ -197,9 +188,7 @@ func TestWorkloadAliasWithdrawalPreservesOtherOwner(t *testing.T) {
 	previous.UID = "previous-owner"
 	route := desiredSharedAlias(previous, GatewayRef{}, "/v1")
 	c := fake.NewClientBuilder().WithScheme(testSchemeWithSecurityPolicy(t)).WithObjects(route).Build()
-	if err := withdrawSharedAlias(ctx, c, app); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, withdrawSharedAlias(ctx, c, app))
 	if err := c.Get(ctx, client.ObjectKeyFromObject(route), route); err != nil {
 		t.Fatalf("withdrawal removed a different SRR's route: %v", err)
 	}

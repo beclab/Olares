@@ -11,6 +11,8 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+
+	"github.com/stretchr/testify/require"
 )
 
 func entranceNativeSidecarPod() *corev1.Pod {
@@ -99,12 +101,8 @@ func TestMakeEntranceStateWithNativeSidecar(t *testing.T) {
 
 func TestEntranceReconcileRecoversAfterNativeSidecarBecomesReady(t *testing.T) {
 	scheme := runtime.NewScheme()
-	if err := corev1.AddToScheme(scheme); err != nil {
-		t.Fatal(err)
-	}
-	if err := appv1alpha1.AddToScheme(scheme); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, corev1.AddToScheme(scheme))
+	require.NoError(t, appv1alpha1.AddToScheme(scheme))
 	pod := entranceNativeSidecarPod()
 	pod.ObjectMeta = metav1.ObjectMeta{Name: "frontend", Namespace: "user-space-alice", Labels: map[string]string{"app": "frontend"}}
 	pod.Status.InitContainerStatuses[1].Ready = false
@@ -133,19 +131,13 @@ func TestEntranceReconcileRecoversAfterNativeSidecarBecomesReady(t *testing.T) {
 	podKey := client.ObjectKeyFromObject(pod)
 	appKey := client.ObjectKeyFromObject(app)
 	for _, ready := range []bool{false, true, false} {
-		if err := c.Get(ctx, podKey, pod); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, c.Get(ctx, podKey, pod))
 		pod.Status.InitContainerStatuses[1].Ready = ready
-		if err := c.Status().Update(ctx, pod); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, c.Status().Update(ctx, pod))
 		if _, err := controller.Reconcile(ctx, ctrl.Request{NamespacedName: podKey}); err != nil {
 			t.Fatal(err)
 		}
-		if err := c.Get(ctx, appKey, app); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, c.Get(ctx, appKey, app))
 		wantApp, wantEntrance := "notReady", appv1alpha1.EntranceNotReady
 		if ready {
 			wantApp, wantEntrance = "running", appv1alpha1.EntranceRunning

@@ -9,6 +9,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 )
 
 func TestPackageRetiresLegacyNetworkPoliciesOnReuse(t *testing.T) {
@@ -17,9 +19,7 @@ func TestPackageRetiresLegacyNetworkPoliciesOnReuse(t *testing.T) {
 	config := filepath.Join(dist, "wizard/config")
 	const manifest = "network-policy-controller.yaml"
 	want, err := os.ReadFile(filepath.Join(root, "cli/pkg/bootstrap/trafficpolicy/olares-traffic-policy-controller.yaml"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	image := regexp.MustCompile(`beclab/app-service@sha256:[0-9a-f]{64}`).Find(want)
 	if len(image) == 0 {
 		t.Fatal("bootstrap controller must declare an immutable app-service image")
@@ -52,16 +52,10 @@ func TestPackageRetiresLegacyNetworkPoliciesOnReuse(t *testing.T) {
 		}
 	}
 	run()
-	if err := os.WriteFile(filepath.Join(config, "apps/wizard/templates/wizard_ingress.yaml"), []byte("kind: AuthorizationPolicy"), 0644); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, os.WriteFile(filepath.Join(config, "apps/wizard/templates/wizard_ingress.yaml"), []byte("kind: AuthorizationPolicy"), 0644))
 	for _, file := range []string{"apps/systemserver/templates/activation-mesh.yaml", "launcher/templates/bfl-api-mtls.yaml", "os-framework/templates/deploy/l4-mtls-channel.yaml"} {
-		if err := os.MkdirAll(filepath.Dir(filepath.Join(config, file)), 0755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(config, file), []byte("apiVersion: policy.linkerd.io/v1beta3\nkind: Server\n"), 0600); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, os.MkdirAll(filepath.Dir(filepath.Join(config, file)), 0755))
+		require.NoError(t, os.WriteFile(filepath.Join(config, file), []byte("apiVersion: policy.linkerd.io/v1beta3\nkind: Server\n"), 0600))
 	}
 	stale := []string{
 		"apps/systemserver/Chart.yaml",
@@ -83,12 +77,8 @@ func TestPackageRetiresLegacyNetworkPoliciesOnReuse(t *testing.T) {
 	const keep = "os-framework/templates/deploy/extra-component.yaml"
 	for _, file := range append([]string{keep, manifest, "os-framework/values.yaml"}, stale...) {
 		path := filepath.Join(config, file)
-		if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, []byte("previous build"), 0644); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0755))
+		require.NoError(t, os.WriteFile(path, []byte("previous build"), 0644))
 	}
 	run()
 	for _, file := range stale {
@@ -100,9 +90,7 @@ func TestPackageRetiresLegacyNetworkPoliciesOnReuse(t *testing.T) {
 		t.Fatalf("unrelated staged content changed: %v", err)
 	}
 	native := t.TempDir()
-	if err := NewManager(root, native).Package(); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, NewManager(root, native).Package())
 	// Both packagers must preserve the release references declared in source.
 	for path, source := range map[string]string{
 		manifest: "cli/pkg/bootstrap/trafficpolicy/olares-traffic-policy-controller.yaml",
@@ -114,9 +102,7 @@ func TestPackageRetiresLegacyNetworkPoliciesOnReuse(t *testing.T) {
 		"launcher/templates/bfl_deploy.yaml":                     "framework/bfl/.olares/config/launcher/templates/bfl_deploy.yaml",
 	} {
 		want, err := os.ReadFile(filepath.Join(root, source))
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		for _, dir := range []string{config, filepath.Join(native, "wizard/config")} {
 			got, err := os.ReadFile(filepath.Join(dir, path))
 			if err != nil || !bytes.Equal(got, want) {
@@ -164,7 +150,5 @@ func assertNoPackagedMeshTemplates(t *testing.T, root string) {
 		}
 		return nil
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 }

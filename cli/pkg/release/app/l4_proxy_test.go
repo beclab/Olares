@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/require"
 	"helm.sh/helm/v3/pkg/chart"
 	"helm.sh/helm/v3/pkg/chart/loader"
 	"helm.sh/helm/v3/pkg/chartutil"
@@ -19,9 +20,7 @@ import (
 func TestPackagedLauncherRendersReleaseL4ProxyImage(t *testing.T) {
 	dist := t.TempDir()
 	manager := NewManager("../../../..", dist)
-	if err := manager.packageLauncher(); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, manager.packageLauncher())
 	launcher := filepath.Join(dist, "wizard", "config", "launcher")
 	imageManifest := filepath.Join(launcher, "l4-proxy-release.yaml")
 	fixture := "beclab/l4-bfl-proxy@sha256:" + strings.Repeat("a", 64)
@@ -29,22 +28,16 @@ func TestPackagedLauncherRendersReleaseL4ProxyImage(t *testing.T) {
 		image string
 		valid bool
 	}{{fixture, true}, {"beclab/l4-bfl-proxy:candidate", true}, {"beclab/l4-bfl-proxy:latest", false}} {
-		if err := os.WriteFile(imageManifest, []byte("output:\n  containers:\n    - name: "+candidate.image+"\n"), 0600); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, os.WriteFile(imageManifest, []byte("output:\n  containers:\n    - name: "+candidate.image+"\n"), 0600))
 		ch, err := loader.Load(launcher)
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		for _, staleMeshValue := range []bool{false, true} {
 			values, err := chartutil.ToRenderValues(ch, map[string]any{
 				"fullHTTPMesh": staleMeshValue,
 				"bfl":          map[string]any{"username": "alice"},
 				"rootPath":     "/olares", "cluster": map[string]any{"arch": "amd64"},
 			}, chartutil.ReleaseOptions{Name: "launcher-alice", Namespace: "user-space-alice"}, nil)
-			if err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, err)
 			out, err := engine.Render(ch, values)
 			if !candidate.valid {
 				if err == nil || !strings.Contains(err.Error(), "invalid L4 image") {
@@ -52,9 +45,7 @@ func TestPackagedLauncherRendersReleaseL4ProxyImage(t *testing.T) {
 				}
 				continue
 			}
-			if err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, err)
 			got := out[ch.Name()+"/templates/bfl_deploy.yaml"]
 			if !strings.Contains(got, "name: L4_PROXY_IMAGE\n          value: \""+candidate.image+"\"") {
 				t.Fatalf("candidate image not rendered (legacy mesh value=%t): %q", staleMeshValue, candidate.image)
@@ -65,31 +56,21 @@ func TestPackagedLauncherRendersReleaseL4ProxyImage(t *testing.T) {
 
 func TestPackagedLauncherEnrollsBeforeCreatingWorkloads(t *testing.T) {
 	dist := t.TempDir()
-	if err := NewManager("../../../..", dist).packageLauncher(); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, NewManager("../../../..", dist).packageLauncher())
 	root := filepath.Join(dist, "wizard/config/launcher")
 	full, err := loader.Load(root)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	bootstrap, err := loader.Load(filepath.Join(root, "charts", "launcher-policy"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	for _, tenant := range []string{"alice", "bob"} {
 		ns := "user-space-" + tenant
 		release := chartutil.ReleaseOptions{Name: "launcher-" + tenant, Namespace: ns}
 		render := func(ch *chart.Chart, values map[string]any) map[string]any {
 			t.Helper()
 			opts, err := chartutil.ToRenderValues(ch, values, release, nil)
-			if err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, err)
 			rendered, err := engine.Render(ch, opts)
-			if err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, err)
 			bindings := map[string]any{}
 			for file, raw := range rendered {
 				if strings.HasSuffix(file, "NOTES.txt") {
@@ -102,9 +83,7 @@ func TestPackagedLauncherEnrollsBeforeCreatingWorkloads(t *testing.T) {
 					if err == io.EOF {
 						break
 					}
-					if err != nil {
-						t.Fatal(err)
-					}
+					require.NoError(t, err)
 					if len(obj.Object) == 0 {
 						continue
 					}

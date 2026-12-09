@@ -19,6 +19,7 @@ import (
 	iamv1alpha2 "github.com/beclab/api/iam/v1alpha2"
 	applisters "github.com/beclab/api/pkg/generated/listers/app.bytetrade.io/v1alpha1"
 	"github.com/emicklei/go-restful/v3"
+	"github.com/stretchr/testify/require"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/tools/cache"
 	"k8s.io/client-go/tools/clientcmd"
@@ -49,16 +50,12 @@ func TestSettingsMeshReadsRespectCurrentTenant(t *testing.T) {
 		Clusters:       map[string]*clientcmdapi.Cluster{"test": {Server: server.URL}},
 	}
 	configPath := filepath.Join(t.TempDir(), "kubeconfig")
-	if err := clientcmd.WriteToFile(config, configPath); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, clientcmd.WriteToFile(config, configPath))
 	t.Setenv("KUBECONFIG", configPath)
 	t.Setenv("SYS_APPS", "olares-app")
 
 	scheme := testutil.NewScheme()
-	if err := iamv1alpha2.AddToScheme(scheme); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, iamv1alpha2.AddToScheme(scheme))
 	appIndex := cache.NewIndexer(cache.MetaNamespaceKeyFunc, cache.Indexers{})
 	managerIndex := cache.NewIndexer(cache.MetaNamespaceKeyFunc, cache.Indexers{})
 	builder := fake.NewClientBuilder().WithScheme(scheme).WithInterceptorFuncs(interceptor.Funcs{
@@ -150,20 +147,14 @@ func TestSettingsMeshReadsRespectCurrentTenant(t *testing.T) {
 		})
 	}
 	var mismatched sysv1alpha1.AppEnv
-	if err := h.ctrlClient.Get(t.Context(), client.ObjectKey{Namespace: "user-space-bob", Name: "olares-app-bob"}, &mismatched); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, h.ctrlClient.Get(t.Context(), client.ObjectKey{Namespace: "user-space-bob", Name: "olares-app-bob"}, &mismatched))
 	mismatched.AppOwner = "alice"
-	if err := h.ctrlClient.Update(t.Context(), &mismatched); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, h.ctrlClient.Update(t.Context(), &mismatched))
 	if resp := request("/apps/olares-app/env", "bob"); resp.Code != http.StatusForbidden {
 		t.Fatalf("environment record with a different owner returned %d", resp.Code)
 	}
 
-	if err := h.ctrlClient.Delete(t.Context(), &mismatched); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, h.ctrlClient.Delete(t.Context(), &mismatched))
 	if resp := request("/apps/olares-app/env", "bob"); resp.Code != http.StatusOK || strings.TrimSpace(resp.Body.String()) != "[]" {
 		t.Fatalf("missing environment record returned %d, %q", resp.Code, resp.Body.String())
 	}
@@ -171,9 +162,7 @@ func TestSettingsMeshReadsRespectCurrentTenant(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{Namespace: "user-space-bob", Name: "olares-app-bob"},
 		AppName:    "olares-app", AppOwner: "bob",
 	}
-	if err := h.ctrlClient.Create(t.Context(), &mismatched); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, h.ctrlClient.Create(t.Context(), &mismatched))
 	if resp := request("/apps/olares-app/env", "bob"); resp.Code != http.StatusOK || strings.TrimSpace(resp.Body.String()) != "[]" {
 		t.Fatalf("empty environment record returned %d, %q", resp.Code, resp.Body.String())
 	}

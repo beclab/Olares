@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/stretchr/testify/require"
 	"helm.sh/helm/v3/pkg/kube"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -42,9 +43,7 @@ func TestHelmNamespaceTrafficGroupHandoff(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			cfg, _, err := InitConfig(&rest.Config{}, "default")
-			if err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, err)
 			helmClient := cfg.KubeClient
 			if tt.unprotected {
 				helmClient = helmClient.(*trafficGroupHelmClient).Client
@@ -62,9 +61,7 @@ func TestHelmNamespaceTrafficGroupHandoff(t *testing.T) {
 			live := newNamespace(tt.liveGroup, "old")
 			live.Labels["live-label"] = "keep"
 			liveJSON, err := json.Marshal(live)
-			if err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, err)
 			requests, patches := 0, 0
 			api := &restfake.RESTClient{
 				NegotiatedSerializer: resource.UnstructuredPlusDefaultContentConfig().NegotiatedSerializer,
@@ -109,9 +106,7 @@ func TestHelmNamespaceTrafficGroupHandoff(t *testing.T) {
 			resourceList := func(ns *corev1.Namespace) kube.ResourceList {
 				t.Helper()
 				object, err := runtime.DefaultUnstructuredConverter.ToUnstructured(ns)
-				if err != nil {
-					t.Fatal(err)
-				}
+				require.NoError(t, err)
 				return kube.ResourceList{{
 					Name: ns.Name, Mapping: mapping, Client: api, Object: &unstructured.Unstructured{Object: object},
 				}}
@@ -129,13 +124,9 @@ func TestHelmNamespaceTrafficGroupHandoff(t *testing.T) {
 				}
 				return
 			}
-			if err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, err)
 			var updated corev1.Namespace
-			if err := json.Unmarshal(liveJSON, &updated); err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, json.Unmarshal(liveJSON, &updated))
 			if got, exists := updated.Labels["traffic.olares.io/group"]; got != tt.wantGroup || exists != (tt.wantGroup != "") {
 				t.Errorf("traffic group = %q (present: %t), want %q", got, exists, tt.wantGroup)
 			}

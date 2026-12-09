@@ -3,6 +3,8 @@ package security
 import (
 	"reflect"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 )
 
 func TestFilesDeploymentRollsAfterFrameworkMeshActivation(t *testing.T) {
@@ -11,9 +13,7 @@ func TestFilesDeploymentRollsAfterFrameworkMeshActivation(t *testing.T) {
 	var initial map[string]any
 	for _, strict := range []bool{false, true} {
 		docs, err := renderMeshManifests(t, map[string]any{"appServiceAPI": map[string]any{"strict": strict}, "fs_type": "jfs"}, files)
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		daemon := docs["DaemonSet/files"]
 		template := daemon["spec"].(map[string]any)["template"].(map[string]any)
 		annotations := template["metadata"].(map[string]any)["annotations"].(map[string]any)
@@ -34,9 +34,7 @@ func TestMonitoringHTTPEnrollsAfterFrameworkMeshActivation(t *testing.T) {
 	const marker = "traffic.olares.io/mesh-ready"
 	for _, strict := range []bool{false, true} {
 		docs, err := renderMeshManifests(t, map[string]any{"appServiceAPI": map[string]any{"strict": strict}}, monitor)
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		deployment := docs["Deployment/monitoring-server-deployment"]["spec"].(map[string]any)
 		template := deployment["template"].(map[string]any)["metadata"].(map[string]any)
 		annotations := template["annotations"].(map[string]any)
@@ -72,9 +70,7 @@ func TestSystemWorkloadsRenderNativeLinkerdWithoutTrafficExclusions(t *testing.T
 				"backup":  map[string]any{"is_cloud_version": false},
 				"fs_type": "fuse",
 			}, tc.template)
-			if err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, err)
 			pod := docs[tc.workload]["spec"].(map[string]any)["template"].(map[string]any)
 			metadata := pod["metadata"].(map[string]any)
 			annotations := metadata["annotations"].(map[string]any)

@@ -9,6 +9,8 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+
+	"github.com/stretchr/testify/require"
 )
 
 func samplePolicy() *unstructured.Unstructured {
@@ -34,16 +36,12 @@ func samplePolicy() *unstructured.Unstructured {
 func TestReconcileAccessPolicyDisabledNoWrite(t *testing.T) {
 	scheme := runtime.NewScheme()
 	c := fake.NewClientBuilder().WithScheme(scheme).Build()
-	if err := ReconcileAccessPolicy(context.Background(), c, samplePolicy(), false); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, ReconcileAccessPolicy(context.Background(), c, samplePolicy(), false))
 }
 
 func TestPolicyFromUnstructuredPrefersTargetNamespace(t *testing.T) {
 	p, err := PolicyFromUnstructured(samplePolicy())
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	if p.Namespace != "app-b" {
 		t.Fatalf("namespace=%s", p.Namespace)
 	}
@@ -57,25 +55,15 @@ func TestReconcileAccessPolicyKeepsListenerPolicyOnRevocation(t *testing.T) {
 	c := fake.NewClientBuilder().WithScheme(runtime.NewScheme()).Build()
 	u := samplePolicy()
 	p, err := PolicyFromUnstructured(u)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := reconcileProjectedPolicy(ctx, c, p); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
+	require.NoError(t, reconcileProjectedPolicy(ctx, c, p))
 	plan, err := CompilePolicy(p, true)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	objects, err := BuildLinkerdObjects(plan, p)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	p.DesiredState = DesiredRevoked
 	for i := 0; i < 2; i++ {
-		if err := reconcileProjectedPolicy(ctx, c, p); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, reconcileProjectedPolicy(ctx, c, p))
 	}
 	for _, d := range objects {
 		got := &unstructured.Unstructured{}

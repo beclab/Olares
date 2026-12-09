@@ -22,6 +22,7 @@ import (
 
 	"github.com/beclab/Olares/framework/app-service/pkg/gateway"
 	srrv1alpha1 "github.com/beclab/Olares/framework/app-service/pkg/gateway/v1alpha1"
+	"github.com/stretchr/testify/require"
 )
 
 func TestEntryPatchLifecycle(t *testing.T) {
@@ -31,35 +32,25 @@ func TestEntryPatchLifecycle(t *testing.T) {
 	alice, bob := desktopEntrance(), desktopEntrance()
 	bob.Namespace, bob.Annotations[gateway.AnnotationExtAuthUser] = "user-space-bob", "bob"
 	for _, srr := range []*srrv1alpha1.SharedRouteRegistry{alice, bob} {
-		if err := reconcileEntryPatch(ctx, c, gw, client.ObjectKeyFromObject(srr), entryPatchSpec(gw, srr)); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, reconcileEntryPatch(ctx, c, gw, client.ObjectKeyFromObject(srr), entryPatchSpec(gw, srr)))
 	}
 	key := client.ObjectKeyFromObject(alice)
 	p := entryPatchObject(gw, key)
 	read := func() {
 		t.Helper()
-		if err := c.Get(ctx, client.ObjectKeyFromObject(p), p); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(p), p))
 	}
 	read()
 	version := p.GetResourceVersion()
 	spec := entryPatchSpec(gw, alice)
-	if err := reconcileEntryPatch(ctx, c, gw, key, spec); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, reconcileEntryPatch(ctx, c, gw, key, spec))
 	read()
 	if version != p.GetResourceVersion() {
 		t.Fatal("unchanged patch was rewritten")
 	}
 	p.Object["spec"] = map[string]any{}
-	if err := c.Update(ctx, p); err != nil {
-		t.Fatal(err)
-	}
-	if err := reconcileEntryPatch(ctx, c, gw, key, spec); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, c.Update(ctx, p))
+	require.NoError(t, reconcileEntryPatch(ctx, c, gw, key, spec))
 	read()
 	if !reflect.DeepEqual(p.Object["spec"], spec) {
 		t.Fatal("patch drift was not repaired")
@@ -77,9 +68,7 @@ func TestEntryPatchLifecycle(t *testing.T) {
 		t.Fatal("withdrawing Alice changed Bob's authorization")
 	}
 	p.SetAnnotations(nil)
-	if err := c.Update(ctx, p); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, c.Update(ctx, p))
 	if err := reconcileEntryPatch(ctx, c, gw, client.ObjectKeyFromObject(bob), nil); err == nil {
 		t.Fatal("deleted a foreign patch")
 	}
@@ -116,15 +105,11 @@ func translatedEntryChecks(t *testing.T, egctl, mode string) map[string]map[stri
 	write := func(buf *bytes.Buffer, obj any) {
 		t.Helper()
 		buf.WriteString("---\n")
-		if err := json.NewEncoder(buf).Encode(obj); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, json.NewEncoder(buf).Encode(obj))
 	}
 	for _, file := range []string{"gatewayclass.yaml", "gateway.yaml", "envoyproxy.yaml", "l4-mtls-channel.yaml"} {
 		raw, err := os.ReadFile("../../../../app-gateway/.olares/config/cluster/deploy/" + file)
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		decoder := k8syaml.NewYAMLOrJSONDecoder(bytes.NewReader(raw), 4096)
 		for {
 			var obj unstructured.Unstructured
@@ -162,19 +147,13 @@ func translatedEntryChecks(t *testing.T, egctl, mode string) map[string]map[stri
 		if _, err := applyHTTPRoute(ctx, c, gw, srr, 80, false); err != nil {
 			t.Fatal(err)
 		}
-		if err := applyAutheliaReferenceGrant(ctx, c, srr); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, applyAutheliaReferenceGrant(ctx, c, srr))
 		route := l4AuthzRoute(srr)
 		route.SetName(httpRouteName(srr))
-		if err := c.Get(ctx, client.ObjectKeyFromObject(route), route); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(route), route))
 		grant := &unstructured.Unstructured{}
 		grant.SetGroupVersionKind(referenceGrantGVK)
-		if err := c.Get(ctx, client.ObjectKey{Namespace: EntryVerifyNamespace, Name: autheliaReferenceGrantName(srr)}, grant); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, c.Get(ctx, client.ObjectKey{Namespace: EntryVerifyNamespace, Name: autheliaReferenceGrantName(srr)}, grant))
 		write(&base, route)
 		write(&base, grant)
 		write(&base, desiredApplicationExtAuthSecurityPolicy(srr))
@@ -200,24 +179,18 @@ func translatedEntryChecks(t *testing.T, egctl, mode string) map[string]map[stri
 		t.Fatal(err)
 	}
 	var dump map[string]any
-	if err := json.Unmarshal(out, &dump); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, json.Unmarshal(out, &dump))
 	listeners, _, _ := unstructured.NestedSlice(dump, "xds", "os-gateway/app-gateway", "dynamicListeners")
 
 	checks := map[string]map[string]any{}
 	for _, owner := range []string{"alice", "bob"} {
 		name := "envoy.filters.http.ext_authz/securitypolicy/user-space-" + owner + "/sys-desktop-extauth"
 		query := jsonpath.New("entry-check").AllowMissingKeys(true)
-		if err := query.Parse(fmt.Sprintf(`{..httpFilters[?(@.name=="%s")].typedConfig.httpService}`, name)); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, query.Parse(fmt.Sprintf(`{..httpFilters[?(@.name=="%s")].typedConfig.httpService}`, name)))
 		for _, item := range listeners {
 			listener, _, _ := unstructured.NestedMap(item.(map[string]any), "activeState", "listener")
 			matches, err := query.FindResults(listener)
-			if err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, err)
 			for _, group := range matches {
 				for _, match := range group {
 					if listener["name"] != "os-gateway/app-gateway/l4-mtls" {

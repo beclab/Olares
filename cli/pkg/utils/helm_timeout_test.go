@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
 	"helm.sh/helm/v3/pkg/action"
 	"helm.sh/helm/v3/pkg/chart"
 	"helm.sh/helm/v3/pkg/chartutil"
@@ -30,9 +31,7 @@ func (r *helmWaitRecorder) Wait(_ kube.ResourceList, timeout time.Duration) erro
 
 func TestHelmUpgradeWaitHasFullRolloutTimeout(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "Chart.yaml"), []byte("apiVersion: v2\nname: launcher\nversion: 1.0.0\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "Chart.yaml"), []byte("apiVersion: v2\nname: launcher\nversion: 1.0.0\n"), 0600))
 	client := &helmWaitRecorder{PrintingKubeClient: fake.PrintingKubeClient{Out: io.Discard}}
 	cfg := &action.Configuration{
 		Capabilities: chartutil.DefaultCapabilities,
@@ -45,12 +44,8 @@ func TestHelmUpgradeWaitHasFullRolloutTimeout(t *testing.T) {
 		Info:  &release.Info{Status: release.StatusDeployed},
 		Chart: &chart.Chart{Metadata: &chart.Metadata{Name: "launcher", Version: "1.0.0"}},
 	}
-	if err := cfg.Releases.Create(initial); err != nil {
-		t.Fatal(err)
-	}
-	if err := upgradeCharts(t.Context(), cfg, cli.New(), "launcher", dir, "", "test", nil, true, true); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, cfg.Releases.Create(initial))
+	require.NoError(t, upgradeCharts(t.Context(), cfg, cli.New(), "launcher", dir, "", "test", nil, true, true))
 	if client.timeout != 5*time.Minute {
 		t.Fatalf("Helm waited with timeout %v, want 5 minutes", client.timeout)
 	}

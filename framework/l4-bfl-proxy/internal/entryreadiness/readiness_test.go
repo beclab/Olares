@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/beclab/l4-bfl-proxy/internal/message"
+	"github.com/stretchr/testify/require"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -84,13 +85,9 @@ func TestEntryRoutesReadyRequiresBothObservedTenantRoutes(t *testing.T) {
 		t.Run(change.name, func(t *testing.T) {
 			c := reader
 			current := desktop.DeepCopy()
-			if err := c.Get(t.Context(), client.ObjectKeyFromObject(desktop), current); err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, c.Get(t.Context(), client.ObjectKeyFromObject(desktop), current))
 			change.apply(current)
-			if err := c.Update(t.Context(), current); err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, c.Update(t.Context(), current))
 			if err := checker(snapshot, reader, readyGateway)(req); err == nil {
 				t.Fatal("invalid Desktop readiness passed")
 			}

@@ -9,6 +9,7 @@ import (
 
 	"github.com/beclab/Olares/framework/app-service/pkg/access"
 	"github.com/beclab/Olares/framework/app-service/pkg/webhook"
+	"github.com/stretchr/testify/require"
 	admissionv1 "k8s.io/api/admission/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -59,9 +60,7 @@ func TestAdmissionListenerRouting(t *testing.T) {
 				TypeMeta: metav1.TypeMeta{APIVersion: admissionv1.SchemeGroupVersion.String(), Kind: "AdmissionReview"},
 				Request:  &tc.request,
 			})
-			if err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, err)
 			req := httptest.NewRequest(http.MethodPost, tc.path, bytes.NewReader(body))
 			req.Header.Set("Content-Type", "application/json")
 			response := httptest.NewRecorder()
@@ -70,9 +69,7 @@ func TestAdmissionListenerRouting(t *testing.T) {
 				t.Fatalf("admission request returned %d: %s", response.Code, response.Body)
 			}
 			var review admissionv1.AdmissionReview
-			if err := json.Unmarshal(response.Body.Bytes(), &review); err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, json.Unmarshal(response.Body.Bytes(), &review))
 			if review.Response == nil || review.Response.UID != tc.request.UID || review.Response.Allowed != tc.allowed {
 				t.Fatalf("unexpected admission response: %s", response.Body)
 			}

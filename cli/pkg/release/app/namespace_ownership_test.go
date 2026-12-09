@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/require"
 	"helm.sh/helm/v3/pkg/chart"
 	"helm.sh/helm/v3/pkg/chartutil"
 	"helm.sh/helm/v3/pkg/engine"
@@ -19,28 +20,20 @@ func TestFreshInstallMeshNamespacesBelongToSettings(t *testing.T) {
 	root := "../../../.."
 	dist := t.TempDir()
 	manager := NewManager(root, dist)
-	if err := manager.packageModule("framework"); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, manager.packageModule("framework"))
 
 	settingsPath := filepath.Join(root, "build/base-package/wizard/config/settings/templates/system_namespace.yaml")
 	settings, err := os.ReadFile(settingsPath)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	settingsChart := &chart.Chart{
 		Metadata:  &chart.Metadata{Name: "settings", Version: "0.1.0"},
 		Templates: []*chart.File{{Name: "templates/system_namespace.yaml", Data: settings}},
 	}
 	values, err := chartutil.ToRenderValues(settingsChart, map[string]any{"user": map[string]any{"name": "owner"}},
 		chartutil.ReleaseOptions{Name: "settings", Namespace: "default", IsInstall: true}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	rendered, err := engine.Render(settingsChart, values)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 
 	owners := make(map[string]string)
 	addNamespaces := func(chartName, manifest string) {
@@ -72,17 +65,13 @@ func TestFreshInstallMeshNamespacesBelongToSettings(t *testing.T) {
 
 	frameworkDir := filepath.Join(dist, "wizard/config/os-framework/templates/deploy")
 	files, err := filepath.Glob(filepath.Join(frameworkDir, "*.yaml"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	if len(files) == 0 {
 		t.Fatal("no os-framework deploy templates were packaged")
 	}
 	for _, file := range files {
 		manifest, err := os.ReadFile(file)
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		// Other deployment templates can require unrelated installation values.
 		for _, document := range bytes.Split(manifest, []byte("\n---")) {
 			if bytes.Contains(document, []byte("\nkind: Namespace\n")) {

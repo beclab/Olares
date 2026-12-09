@@ -1,4 +1,4 @@
-# 设计草案。须在隔离环境经版本和准入校验后使用。
+# Namespaced access API for reviewed capabilities, requests, and grants.
 ---
 apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
@@ -678,7 +678,7 @@ spec:
                     - workload
                     - serviceAccount
                     properties:
-                      instanceRef:
+                      instanceRef: &instanceRefSchema
                         type: object
                         required:
                         - name
@@ -697,7 +697,7 @@ spec:
                             minLength: 1
                             maxLength: 36
                             pattern: "^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$"
-                      namespaceRef:
+                      namespaceRef: &namespaceRefSchema
                         type: object
                         required:
                         - name
@@ -713,7 +713,7 @@ spec:
                             minLength: 1
                             maxLength: 36
                             pattern: "^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$"
-                      workload:
+                      workload: &workloadSchema
                         type: object
                         required:
                         - kind
@@ -735,7 +735,7 @@ spec:
                             minLength: 1
                             maxLength: 36
                             pattern: "^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$"
-                      serviceAccount:
+                      serviceAccount: &serviceAccountSchema
                         type: object
                         required:
                         - name
@@ -795,79 +795,10 @@ spec:
                     - capabilityId
                     - service
                     properties:
-                      instanceRef:
-                        type: object
-                        required:
-                        - name
-                        - uid
-                        properties:
-                          kind:
-                            type: string
-                            enum: [Deployment]
-                          name:
-                            type: string
-                            minLength: 1
-                            maxLength: 63
-                            pattern: "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
-                          uid:
-                            type: string
-                            minLength: 1
-                            maxLength: 36
-                            pattern: "^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$"
-                      namespaceRef:
-                        type: object
-                        required:
-                        - name
-                        - uid
-                        properties:
-                          name:
-                            type: string
-                            minLength: 1
-                            maxLength: 63
-                            pattern: "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
-                          uid:
-                            type: string
-                            minLength: 1
-                            maxLength: 36
-                            pattern: "^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$"
-                      workload:
-                        type: object
-                        required:
-                        - kind
-                        - name
-                        - uid
-                        properties:
-                          kind:
-                            type: string
-                            enum:
-                            - Deployment
-                            - StatefulSet
-                          name:
-                            type: string
-                            minLength: 1
-                            maxLength: 63
-                            pattern: "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
-                          uid:
-                            type: string
-                            minLength: 1
-                            maxLength: 36
-                            pattern: "^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$"
-                      serviceAccount:
-                        type: object
-                        required:
-                        - name
-                        - uid
-                        properties:
-                          name:
-                            type: string
-                            minLength: 1
-                            maxLength: 63
-                            pattern: "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
-                          uid:
-                            type: string
-                            minLength: 1
-                            maxLength: 36
-                            pattern: "^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$"
+                      instanceRef: *instanceRefSchema
+                      namespaceRef: *namespaceRefSchema
+                      workload: *workloadSchema
+                      serviceAccount: *serviceAccountSchema
                       capabilitySetRef:
                         type: object
                         required:

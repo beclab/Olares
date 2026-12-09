@@ -18,6 +18,8 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	clientfake "sigs.k8s.io/controller-runtime/pkg/client/fake"
+
+	"github.com/stretchr/testify/require"
 )
 
 func tenantMeshFixture(t *testing.T, profile, target string) (*releaseMeshReconciler, *rbac.RoleBinding, client.Client) {
@@ -48,18 +50,12 @@ func TestReleaseMeshTenantGrantLifecycle(t *testing.T) {
 	run := func() error { _, err := r.Reconcile(ctx, req); return err }
 	gvr, _ := frameworkmesh.Resource("AuthorizationPolicy")
 	api := dc.Resource(gvr).Namespace(b.Namespace)
-	if err := run(); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, run())
 	o, err := api.Get(ctx, "infisical-alice", meta.GetOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	want := o.DeepCopy()
 	dc.ClearActions()
-	if err := run(); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, run())
 	for _, a := range dc.Actions() {
 		if a.GetVerb() != "list" {
 			t.Fatalf("converged binding issued %s", a.GetVerb())
@@ -69,17 +65,13 @@ func TestReleaseMeshTenantGrantLifecycle(t *testing.T) {
 	if _, err := api.Update(ctx, o, meta.UpdateOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	if err := run(); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, run())
 	got, err := api.Get(ctx, o.GetName(), meta.GetOptions{})
 	if err != nil || !reflect.DeepEqual(got.Object["spec"], want.Object["spec"]) {
 		t.Fatalf("drift survived reconciliation: %v", err)
 	}
 	b.OwnerReferences[0].UID = "stale"
-	if err := reader.Update(ctx, b); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, reader.Update(ctx, b))
 	if err := run(); err == nil {
 		t.Fatal("stale tenant accepted")
 	}
@@ -87,16 +79,10 @@ func TestReleaseMeshTenantGrantLifecycle(t *testing.T) {
 		t.Fatalf("stale grant survived tenant replacement: %v", err)
 	}
 	b.OwnerReferences[0].UID = "first"
-	if err := reader.Update(ctx, b); err != nil {
-		t.Fatal(err)
-	}
-	if err := run(); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, reader.Update(ctx, b))
+	require.NoError(t, run())
 	got, err = api.Get(ctx, o.GetName(), meta.GetOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	got.SetOwnerReferences(nil)
 	if _, err := api.Update(ctx, got, meta.UpdateOptions{}); err != nil {
 		t.Fatal(err)
@@ -105,9 +91,7 @@ func TestReleaseMeshTenantGrantLifecycle(t *testing.T) {
 		t.Fatal("foreign owner accepted")
 	}
 	b.Subjects[0].Namespace = "user-space-alice"
-	if err := reader.Update(ctx, b); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, reader.Update(ctx, b))
 	dc.ClearActions()
 	if err := run(); err == nil || len(dc.Actions()) != 0 {
 		t.Fatal("wrong controller principal was accepted")
@@ -133,22 +117,14 @@ func TestProviderEnrollmentFollowsReceiverLifecycle(t *testing.T) {
 	check(false)
 	receiver := &apps.Deployment{ObjectMeta: meta.ObjectMeta{Namespace: binding.Namespace, Name: "system-server"}}
 	receiver.Spec.Template.Spec.Containers = []core.Container{{Name: "system-server", Command: []string{"/system-server"}}}
-	if err := workloads.Create(ctx, receiver); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, workloads.Create(ctx, receiver))
 	check(true)
 	receiver.Spec.Template.Spec.Containers[0].Args = []string{"--provider-http-mesh-tenant", "alice"}
-	if err := workloads.Update(ctx, receiver); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, workloads.Update(ctx, receiver))
 	check(false)
 	receiver.Spec.Template.Spec.Containers[0].Args = nil
-	if err := workloads.Update(ctx, receiver); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, workloads.Update(ctx, receiver))
 	check(true)
-	if err := workloads.Delete(ctx, receiver); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, workloads.Delete(ctx, receiver))
 	check(false)
 }

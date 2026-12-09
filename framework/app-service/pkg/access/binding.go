@@ -388,44 +388,79 @@ func selectCapability(catalog map[string]any, id string) (map[string]any, error)
 func boundPort(target, service, workload map[string]any, portName string) (int32, error) {
 	expectedSP, _, _ := unstructured.NestedInt64(target, "service", "servicePort")
 	expectedCP, _, _ := unstructured.NestedInt64(target, "service", "containerPort")
-	ports, _, _ := unstructured.NestedSlice(service, "spec", "ports")
-	containers, _, _ := unstructured.NestedSlice(workload, "spec", "template", "spec", "containers")
-	if expectedSP < 1 || expectedSP > 65535 || expectedCP < 1 || expectedCP > 65535 || portName == "" {
-		return 0, fmt.Errorf("invalid bound HTTP port")
+	sp, cp, err := resolveHTTPPort(service, workload, portName)
+	if err != nil {
+		return 0, err
 	}
-	for _, entry := range ports {
-		port, _ := entry.(map[string]any)
-		num, _, _ := unstructured.NestedInt64(port, "port")
-		if value(port, "name") != portName || num != expectedSP || (value(port, "protocol") != "" && value(port, "protocol") != "TCP") {
+	if sp != expectedSP || cp != expectedCP {
+		return 0, fmt.Errorf("approved Service and workload ports no longer match")
+	}
+	return int32(cp), nil
+}
+
+// Resolve the same reviewed TCP endpoint when issuing a grant and when rechecking it.
+func resolveHTTPPort(service, workload map[string]any, portName string) (int64, int64, error) {
+	ports, _, err := unstructured.NestedSlice(service, "spec", "ports")
+	if err != nil {
+		return 0, 0, err
+	}
+	var servicePort int64
+	var target any
+	for _, raw := range ports {
+		p, _ := raw.(map[string]any)
+		if portName == "" || value(p, "name") != portName {
 			continue
 		}
-		for _, entry := range containers {
-			container, _ := entry.(map[string]any)
-			podPorts, _, _ := unstructured.NestedSlice(container, "ports")
-			for _, entry := range podPorts {
-				podPort, _ := entry.(map[string]any)
-				num, _, _ := unstructured.NestedInt64(podPort, "containerPort")
-				if num != expectedCP || (value(podPort, "protocol") != "" && value(podPort, "protocol") != "TCP") {
-					continue
-				}
-				switch to := port["targetPort"].(type) {
-				case nil:
-					if expectedSP == expectedCP {
-						return int32(expectedCP), nil
-					}
-				case int64:
-					if to == expectedCP {
-						return int32(expectedCP), nil
-					}
-				case string:
-					if to != "" && to == value(podPort, "name") {
-						return int32(expectedCP), nil
-					}
-				}
-			}
+		n, _, _ := unstructured.NestedInt64(p, "port")
+		if servicePort != 0 || n < 1 || n > 65535 || (value(p, "protocol") != "" && value(p, "protocol") != "TCP") {
+			return 0, 0, fmt.Errorf("invalid or ambiguous Service port %q", portName)
+		}
+		servicePort, target = n, p["targetPort"]
+		if target == nil {
+			target = n
 		}
 	}
-	return 0, fmt.Errorf("approved Service and workload ports no longer match")
+	if servicePort == 0 {
+		return 0, 0, fmt.Errorf("reviewed Service port %q is missing", portName)
+	}
+	containers, _, err := unstructured.NestedSlice(workload, "spec", "template", "spec", "containers")
+	if err != nil {
+		return 0, 0, err
+	}
+	var containerPort int64
+	for _, raw := range containers {
+		container, _ := raw.(map[string]any)
+		ports, _, err := unstructured.NestedSlice(container, "ports")
+		if err != nil {
+			return 0, 0, err
+		}
+		for _, raw := range ports {
+			p, _ := raw.(map[string]any)
+			n, _, _ := unstructured.NestedInt64(p, "containerPort")
+			protocol := value(p, "protocol")
+			if n < 1 || n > 65535 || (protocol != "" && protocol != "TCP") {
+				continue
+			}
+			matches := false
+			switch port := target.(type) {
+			case int64:
+				matches = port == n
+			case string:
+				matches = port != "" && port == value(p, "name")
+			}
+			if !matches {
+				continue
+			}
+			if containerPort != 0 && containerPort != n {
+				return 0, 0, fmt.Errorf("ambiguous container port for %q", portName)
+			}
+			containerPort = n
+		}
+	}
+	if containerPort == 0 {
+		return 0, 0, fmt.Errorf("reviewed workload port %q is missing", portName)
+	}
+	return servicePort, containerPort, nil
 }
 
 func readRules(obj map[string]any, path ...string) []HTTPRule {

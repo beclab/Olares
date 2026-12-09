@@ -10,6 +10,7 @@ import (
 	"github.com/beclab/Olares/framework/app-service/pkg/mesh"
 	"github.com/beclab/Olares/framework/app-service/pkg/security"
 	"github.com/go-logr/logr"
+	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
 	netv1 "k8s.io/api/networking/v1"
@@ -61,15 +62,9 @@ func TestReconcileNamespaceTrafficGroupLabels(t *testing.T) {
 				}),
 			}
 			key := client.ObjectKeyFromObject(ns)
-			if err := c.Get(ctx, key, ns); err != nil {
-				t.Fatal(err)
-			}
-			if err := r.reconcileNamespaceLabels(ctx, ns); err != nil {
-				t.Fatal(err)
-			}
-			if err := c.Get(ctx, key, ns); err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, c.Get(ctx, key, ns))
+			require.NoError(t, r.reconcileNamespaceLabels(ctx, ns))
+			require.NoError(t, c.Get(ctx, key, ns))
 			if got := ns.Labels[security.TrafficGroupLabel]; got != tt.want {
 				t.Fatalf("stored group = %q, want %q", got, tt.want)
 			}
@@ -77,12 +72,8 @@ func TestReconcileNamespaceTrafficGroupLabels(t *testing.T) {
 				t.Fatal("lost unrelated label")
 			}
 			version := ns.ResourceVersion
-			if err := r.reconcileNamespaceLabels(ctx, ns); err != nil {
-				t.Fatal(err)
-			}
-			if err := c.Get(ctx, key, ns); err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, r.reconcileNamespaceLabels(ctx, ns))
+			require.NoError(t, c.Get(ctx, key, ns))
 			if ns.ResourceVersion != version {
 				t.Fatal("reconcile rewrote an already-correct namespace")
 			}
@@ -110,12 +101,8 @@ func TestRestartPreservesMeshAndEgressWithoutRestoringLegacyIngress(t *testing.T
 	}
 	c := fake.NewClientBuilder().WithScheme(scheme.Scheme).WithObjects(&converged, egress, legacy).Build()
 	r := &NetworkPolicyReconciler{Client: c}
-	if err := r.reconcileExplicitNamespaceIngress(t.Context(), &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: namespace}}); err != nil {
-		t.Fatal(err)
-	}
-	if err := r.pruneLegacyIngress(t.Context(), c, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: namespace}}); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, r.reconcileExplicitNamespaceIngress(t.Context(), &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: namespace}}))
+	require.NoError(t, r.pruneLegacyIngress(t.Context(), c, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: namespace}}))
 	if err := c.Get(t.Context(), client.ObjectKeyFromObject(legacy), &netv1.NetworkPolicy{}); !apierrors.IsNotFound(err) {
 		t.Fatalf("legacy policy survived restart: %v", err)
 	}
@@ -157,18 +144,14 @@ func TestAutheliaBFLPolicySurvivesSweepAndRevokesDeletedService(t *testing.T) {
 	reconcileDependencies := func() {
 		t.Helper()
 		for _, namespace := range namespaces {
-			if err := r.reconcilePlatformDependencies(ctx, namespace); err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, r.reconcilePlatformDependencies(ctx, namespace))
 		}
 	}
 	getPolicy := func(namespace, direction string) netv1.NetworkPolicy {
 		t.Helper()
 		var policy netv1.NetworkPolicy
 		key := client.ObjectKey{Namespace: namespace, Name: "olares-platform-authelia-bfl-mesh-" + direction}
-		if err := r.Get(ctx, key, &policy); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, r.Get(ctx, key, &policy))
 		return policy
 	}
 	reconcileDependencies()
@@ -187,17 +170,13 @@ func TestAutheliaBFLPolicySurvivesSweepAndRevokesDeletedService(t *testing.T) {
 		}
 	}
 	for _, policy := range []netv1.NetworkPolicy{aliceIn, bobIn} {
-		if err := r.pruneLegacyIngress(ctx, r.Client, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: policy.Namespace}}); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, r.pruneLegacyIngress(ctx, r.Client, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: policy.Namespace}}))
 		var current netv1.NetworkPolicy
 		if err := r.Get(ctx, client.ObjectKeyFromObject(&policy), &current); err != nil || current.ResourceVersion != policy.ResourceVersion {
 			t.Fatalf("legacy sweep changed policy %s/%s: %v", policy.Namespace, policy.Name, err)
 		}
 	}
-	if err := r.Delete(ctx, alice); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, r.Delete(ctx, alice))
 	reconcileDependencies()
 	if got := getPolicy(alice.Namespace, "ingress"); len(got.Spec.Ingress) != 0 {
 		t.Fatalf("Alice still has an ingress grant: %v", got.Spec.Ingress)
@@ -236,13 +215,9 @@ func TestTenantFSNotifyKvrocksReconcilesExactCallers(t *testing.T) {
 	}
 	readIngress := func() netv1.NetworkPolicy {
 		t.Helper()
-		if err := r.reconcilePlatformDependencies(ctx, kvrocks.Namespace); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, r.reconcilePlatformDependencies(ctx, kvrocks.Namespace))
 		var policy netv1.NetworkPolicy
-		if err := r.Get(ctx, client.ObjectKey{Namespace: kvrocks.Namespace, Name: "olares-platform-tenant-fsnotify-kvrocks-ingress"}, &policy); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, r.Get(ctx, client.ObjectKey{Namespace: kvrocks.Namespace, Name: "olares-platform-tenant-fsnotify-kvrocks-ingress"}, &policy))
 		return policy
 	}
 	ingress := readIngress()
@@ -256,16 +231,12 @@ func TestTenantFSNotifyKvrocksReconcilesExactCallers(t *testing.T) {
 		}) || !reflect.DeepEqual(rule.From[0].PodSelector.MatchLabels, alice.Spec.Selector) {
 		t.Fatalf("unexpected tenant FSNotify caller or port: %+v", rule)
 	}
-	if err := r.reconcilePlatformDependencies(ctx, alice.Namespace); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, r.reconcilePlatformDependencies(ctx, alice.Namespace))
 	var egress netv1.NetworkPolicy
 	if err := r.Get(ctx, client.ObjectKey{Namespace: alice.Namespace, Name: "olares-platform-tenant-fsnotify-kvrocks-egress"}, &egress); !apierrors.IsNotFound(err) {
 		t.Fatalf("unexpected sender policy: %v", err)
 	}
-	if err := r.Delete(ctx, alice); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, r.Delete(ctx, alice))
 	if policy := readIngress(); len(policy.Spec.Ingress) != 0 {
 		t.Fatalf("deleted FSNotify Service left its Kvrocks grant: %v", policy.Spec.Ingress)
 	}
@@ -303,13 +274,9 @@ func TestStoredLegacyRetirement(t *testing.T) {
 			}}).Build()}
 	record := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: mesh.EgressReadinessConfig.Namespace, Name: mesh.EgressReadinessConfig.Name},
 		Data: map[string]string{namespace.Name: `{"namespaceUID":"namespace-uid","pods":{"native":"pod-uid"},"nativePods":["native"]}`}}
-	if err := r.Create(ctx, record); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, r.Create(ctx, record))
 	for _, p := range security.BuildTrafficGroupIsolationBundle(namespace.Name) {
-		if err := r.Create(ctx, &p); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, r.Create(ctx, &p))
 	}
 	verifyTrafficGroupLegacyRetirement(t, ctx, r, namespace, record)
 }
@@ -335,15 +302,11 @@ func verifyTrafficGroupLegacyRetirement(t *testing.T, ctx context.Context, r *Ne
 		}
 		return nil
 	}
-	if err := reconcile(); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, reconcile())
 	get := func(name string) netv1.NetworkPolicy {
 		t.Helper()
 		var policy netv1.NetworkPolicy
-		if err := r.Get(ctx, client.ObjectKey{Namespace: ns.Name, Name: name}, &policy); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, r.Get(ctx, client.ObjectKey{Namespace: ns.Name, Name: name}, &policy))
 		return policy
 	}
 	legacy := get("olares-namespace-os-system-ingress")
@@ -354,9 +317,7 @@ func verifyTrafficGroupLegacyRetirement(t *testing.T, ctx context.Context, r *Ne
 			Labels: map[string]string{security.RouteControlManagedByLabel: "Helm", security.RouteControlComponentLabel: "auth-backend-http-mesh"},
 		},
 	}
-	if err := r.Create(ctx, native); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, r.Create(ctx, native))
 
 	type revision struct {
 		UID             types.UID `json:"uid"`
@@ -374,18 +335,12 @@ func verifyTrafficGroupLegacyRetirement(t *testing.T, ctx context.Context, r *Ne
 	updateRecord := func() {
 		t.Helper()
 		var plan map[string]any
-		if err := json.Unmarshal([]byte(readiness), &plan); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, json.Unmarshal([]byte(readiness), &plan))
 		plan["trafficGroupCutover"] = map[string]any{"legacyPolicies": legacyRevisions, "replacementPolicies": replacements}
 		data, err := json.Marshal(plan)
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		record.Data[ns.Name] = string(data)
-		if err := r.Update(ctx, record); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, r.Update(ctx, record))
 	}
 	legacyRevisions[native.Name] = revision{native.UID, native.ResourceVersion}
 	updateRecord()
@@ -416,9 +371,7 @@ func verifyTrafficGroupLegacyRetirement(t *testing.T, ctx context.Context, r *Ne
 	updateRecord()
 	assertRetirement := func() {
 		t.Helper()
-		if err := reconcile(); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, reconcile())
 		if err := r.Get(ctx, client.ObjectKeyFromObject(&legacy), &netv1.NetworkPolicy{}); !apierrors.IsNotFound(err) {
 			t.Fatalf("the old writer must stop recreating the retired policy: %v", err)
 		}
@@ -445,12 +398,8 @@ func verifyTrafficGroupLegacyRetirement(t *testing.T, ctx context.Context, r *Ne
 		}
 	}
 	record.Data[ns.Name] = original
-	if err := r.Update(ctx, record); err != nil {
-		t.Fatal(err)
-	}
-	if err := reconcile(); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, r.Update(ctx, record))
+	require.NoError(t, reconcile())
 	if got := get(legacy.Name); !reflect.DeepEqual(got.Spec, legacy.Spec) || get(baseline.Name).ResourceVersion != baselineRevision.ResourceVersion {
 		t.Fatal("rollback must restore legacy ingress and preserve the replacement")
 	}
@@ -488,13 +437,9 @@ func TestAppServiceScopePreservesIsolationAndDedicatedPolicy(t *testing.T) {
 	ctx := context.WithValue(t.Context(), loggerKey, logr.Discard())
 	key := client.ObjectKey{Namespace: ns.Name, Name: namespaceDenyIngress}
 	for range 4 {
-		if err := r.reconcileExplicitNamespaceIngress(ctx, ns); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, r.reconcileExplicitNamespaceIngress(ctx, ns))
 		var legacy netv1.NetworkPolicy
-		if err := c.Get(ctx, key, &legacy); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, c.Get(ctx, key, &legacy))
 		if len(legacy.Spec.Ingress) != 0 {
 			t.Fatal("app-service enrollment changes must not restore namespace ingress")
 		}

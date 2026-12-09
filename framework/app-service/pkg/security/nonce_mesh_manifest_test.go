@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v3"
 	"helm.sh/helm/v3/pkg/chart"
 	"helm.sh/helm/v3/pkg/chartutil"
@@ -38,24 +39,16 @@ func renderNamespacedChartManifests(t *testing.T, release chartutil.ReleaseOptio
 	c := &chart.Chart{Metadata: &chart.Metadata{Name: "nonce-contract"}}
 	for _, path := range paths {
 		data, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		c.Templates = append(c.Templates, &chart.File{Name: "templates/" + filepath.Base(path), Data: data})
 	}
 	values, err := chartutil.ToRenderValues(c, input, release, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	files, err := engine.Render(c, values)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	for _, path := range paths {
 		projected, err := projectedYAML(path, release.Namespace, "os-internal", input)
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		files["controller/"+filepath.Base(path)] = projected
 	}
 	docs := map[string]map[string]any{}
@@ -67,9 +60,7 @@ func renderNamespacedChartManifests(t *testing.T, release chartutil.ReleaseOptio
 			if err == io.EOF {
 				break
 			}
-			if err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, err)
 			if len(doc) == 0 {
 				continue
 			}
@@ -291,9 +282,7 @@ func TestAutheliaColdStartUsesCompatibleLLDAPIdentity(t *testing.T) {
 func TestDirectAuthPublishesGatewayVerificationPort(t *testing.T) {
 	const namespace = "os-framework"
 	scheme := runtime.NewScheme()
-	if err := corev1.AddToScheme(scheme); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, corev1.AddToScheme(scheme))
 	record := &corev1.ConfigMap{
 		ObjectMeta: metav1.ObjectMeta{Name: "olares-framework-policy", Namespace: namespace},
 		Data:       map[string]string{"inventory": `{"directAuth":true}`},
@@ -301,9 +290,7 @@ func TestDirectAuthPublishesGatewayVerificationPort(t *testing.T) {
 	cluster := activationLookupClient{dynamicfake.NewSimpleDynamicClient(scheme, record)}
 	docs, err := renderMeshWithCluster(t, "auth", namespace, true, map[string]any{}, cluster,
 		"../../../authelia/.olares/config/cluster/deploy/auth_backend_deploy.yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	template := docs["Deployment/authelia-backend"]["spec"].(map[string]any)["template"].(map[string]any)
 	for _, container := range template["spec"].(map[string]any)["containers"].([]any) {
 		c := container.(map[string]any)
@@ -335,9 +322,7 @@ func TestPackagedChartRetiresTenantProxyWithoutImageOverrides(t *testing.T) {
 	docs, err := renderMeshManifests(t, map[string]any{},
 		"../../.olares/config/cluster/deploy/appservice_deploy.yaml",
 		"../../../app-gateway/.olares/config/cluster/deploy/direct-auth-admission.yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	const name = "olares-retired-tenant-proxy"
 	policy := docs["ValidatingAdmissionPolicy/"+name]
 	binding := docs["ValidatingAdmissionPolicyBinding/"+name]
@@ -385,9 +370,7 @@ func TestActivationChartsRetainOnlyTheLiveAutheliaCaller(t *testing.T) {
 		t.Run(account, func(t *testing.T) {
 			scheme := runtime.NewScheme()
 			for _, add := range []func(*runtime.Scheme) error{appsv1.AddToScheme, corev1.AddToScheme} {
-				if err := add(scheme); err != nil {
-					t.Fatal(err)
-				}
+				require.NoError(t, add(scheme))
 			}
 			deploy := &appsv1.Deployment{
 				ObjectMeta: metav1.ObjectMeta{Name: "authelia-backend", Namespace: "os-framework"},
@@ -396,9 +379,7 @@ func TestActivationChartsRetainOnlyTheLiveAutheliaCaller(t *testing.T) {
 			kube := activationLookupClient{dynamicfake.NewSimpleDynamicClient(scheme, deploy, &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: "os-framework", Name: "olares-framework-policy"}, Data: map[string]string{"phase": "strict-api"}})}
 			for _, file := range files {
 				data, err := os.ReadFile(file.path)
-				if err != nil {
-					t.Fatal(err)
-				}
+				require.NoError(t, err)
 				ch := &chart.Chart{Metadata: &chart.Metadata{Name: "activation"}, Templates: []*chart.File{
 					{Name: "templates/test.yaml", Data: data},
 				}}
@@ -406,9 +387,7 @@ func TestActivationChartsRetainOnlyTheLiveAutheliaCaller(t *testing.T) {
 					"rootPath": "/olares", "bfl": map[string]any{"username": "alice", "prepareAPIMesh": true},
 					"appServiceAPI": map[string]any{"strict": true},
 				}, chartutil.ReleaseOptions{Name: "activation", Namespace: file.namespace}, nil)
-				if err != nil {
-					t.Fatal(err)
-				}
+				require.NoError(t, err)
 				rendered, err := engine.RenderWithClientProvider(ch, values, kube)
 				if file.namespace != "os-framework" {
 					var text string
@@ -421,9 +400,7 @@ func TestActivationChartsRetainOnlyTheLiveAutheliaCaller(t *testing.T) {
 					}
 					continue
 				}
-				if err != nil {
-					t.Fatal(err)
-				}
+				require.NoError(t, err)
 				decoder := yaml.NewDecoder(strings.NewReader(rendered["activation/templates/test.yaml"]))
 				found := false
 				for {
@@ -502,9 +479,7 @@ func TestSystemServerRegistryInstallerIdentityAcrossInstallAndUpgrade(t *testing
 
 	const appServiceTemplate = "../../.olares/config/cluster/deploy/appservice_deploy.yaml"
 	framework, err := renderMeshManifests(t, map[string]any{}, appServiceTemplate)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	pod := framework["StatefulSet/app-service"]["spec"].(map[string]any)["template"].(map[string]any)
 	if pod["spec"].(map[string]any)["serviceAccountName"] != "os-internal" ||
 		framework["StatefulSet/app-service"]["metadata"].(map[string]any)["namespace"] != "os-framework" {
@@ -518,9 +493,7 @@ func TestRegistryIgnoresLegacyGrants(t *testing.T) {
 		ns := "user-space-" + tenant
 		values := map[string]any{"bfl": map[string]any{"username": tenant}}
 		defaults, err := renderMeshManifestsInNamespace(t, ns, false, values, chart)
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		checkRegistryInstallerIdentity(t, defaults)
 		values["bfl"].(map[string]any)["systemServerRegistryHTTPMesh"] = map[string]any{"enforce": true, "grants": []any{
 			map[string]any{"operation": "provider-register", "callers": []any{map[string]any{"name": "*", "namespace": "foreign"}}},

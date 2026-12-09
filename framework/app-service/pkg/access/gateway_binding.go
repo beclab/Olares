@@ -73,12 +73,7 @@ func (b boundPolicy) referenceGrant() DesiredObject {
 }
 
 func (b boundPolicy) gatewayObject(gvk schema.GroupVersionKind, ns, suffix string, spec map[string]any) DesiredObject {
-	u := &unstructured.Unstructured{Object: map[string]any{"spec": spec}}
-	u.SetGroupVersionKind(gvk)
-	u.SetNamespace(ns)
-	u.SetName(b.policy.ProjectionID + "-" + suffix)
-	u.SetLabels(map[string]string{ManagedByLabel: ManagedByAccessPolicy, PolicyNameLabel: projectionOwner(b.policy)})
-	return DesiredObject{GVK: gvk, Namespace: ns, Name: u.GetName(), Object: u}
+	return projection(gvk, ns, b.policy.ProjectionID+"-"+suffix, projectionOwner(b.policy), spec)
 }
 
 func (b boundPolicy) reconcileGateway(ctx context.Context, c client.Client) error {
@@ -100,7 +95,7 @@ func (b boundPolicy) reconcileGateway(ctx context.Context, c client.Client) erro
 	// Apply default-deny and routes first. If readiness is lost, remove
 	// both allows while retaining routes so controllers can reconverge.
 	route, grant := b.gatewayRoute(), b.referenceGrant()
-	if err := applyProjections(ctx, c, append(append(append([]DesiredObject{grant}, out[:3]...), in[1:3]...), route)); err != nil {
+	if err := applyProjections(ctx, c, []DesiredObject{grant, out.server, out.identity, out.route, in.identity, in.route, route}); err != nil {
 		return errors.Join(err, b.withdrawAllows(ctx, c))
 	}
 	if err := b.gatewayRoutesReady(ctx, c, route, in, out); err != nil {
@@ -109,32 +104,26 @@ func (b boundPolicy) reconcileGateway(ctx context.Context, c client.Client) erro
 	if err := b.stillActive(ctx, c); err != nil {
 		return errors.Join(err, b.withdrawAllows(ctx, c))
 	}
-	if err := applyProjections(ctx, c, []DesiredObject{out[3]}); err != nil {
+	if err := applyProjections(ctx, c, []DesiredObject{out.authorization}); err != nil {
 		return errors.Join(err, b.withdrawAllows(ctx, c))
 	}
 	// A's gateway ingress permission is the final write.
 	if err := b.stillActive(ctx, c); err != nil {
 		return errors.Join(err, b.withdrawAllows(ctx, c))
 	}
-	if err := applyProjections(ctx, c, []DesiredObject{in[3]}); err != nil {
+	if err := applyProjections(ctx, c, []DesiredObject{in.authorization}); err != nil {
 		return errors.Join(err, b.withdrawAllows(ctx, c))
 	}
 	return nil
 }
 
-func buildHostProjections(p PolicySpec, host string) ([]DesiredObject, error) {
-	plan, err := CompilePolicy(p, true)
+func buildHostProjections(p PolicySpec, host string) (linkerdObjects, error) {
+	objects, err := activeLinkerd(p)
 	if err != nil {
-		return nil, err
+		return objects, err
 	}
-	objs, err := BuildLinkerdObjects(plan, p)
-	if err != nil {
-		return nil, err
-	}
-	if err := unstructured.SetNestedStringSlice(objs[2].Object.Object, []string{host}, "spec", "hostnames"); err != nil {
-		return nil, err
-	}
-	return objs, nil
+	err = unstructured.SetNestedStringSlice(objects.route.Object.Object, []string{host}, "spec", "hostnames")
+	return objects, err
 }
 
 func (b boundPolicy) withdrawAllows(ctx context.Context, c client.Client) error {
@@ -292,14 +281,14 @@ func routeReady(ctx context.Context, c client.Client, d DesiredObject, group, ki
 	return false, nil
 }
 
-func (b boundPolicy) gatewayRoutesReady(ctx context.Context, c client.Client, route DesiredObject, in, out []DesiredObject) error {
+func (b boundPolicy) gatewayRoutesReady(ctx context.Context, c client.Client, route DesiredObject, in, out linkerdObjects) error {
 	for _, ref := range []struct {
 		route                          DesiredObject
 		group, kind, ns, name, section string
 	}{
 		{route, policyRouteGroup, "Gateway", internalNamespace, internalGateway, internalListener},
-		{in[2], "policy.linkerd.io", "Server", internalNamespace, internalGateway + "-server", ""},
-		{out[2], "policy.linkerd.io", "Server", b.policy.Namespace, out[0].Name, ""},
+		{in.route, "policy.linkerd.io", "Server", internalNamespace, internalGateway + "-server", ""},
+		{out.route, "policy.linkerd.io", "Server", b.policy.Namespace, out.server.Name, ""},
 	} {
 		ok, err := routeReady(ctx, c, ref.route, ref.group, ref.kind, ref.ns, ref.name, ref.section)
 		if err != nil || !ok {
@@ -309,7 +298,7 @@ func (b boundPolicy) gatewayRoutesReady(ctx context.Context, c client.Client, ro
 	return nil
 }
 
-func (b boundPolicy) gatewayProjections() ([]DesiredObject, []DesiredObject, error) {
+func (b boundPolicy) gatewayProjections() (linkerdObjects, linkerdObjects, error) {
 	source := b.gatewayPolicy()
 	// Share a deny Server across grants on this one reserved HTTP listener.
 	source.ServerID = internalGateway
@@ -318,11 +307,8 @@ func (b boundPolicy) gatewayProjections() ([]DesiredObject, []DesiredObject, err
 
 	in, err := buildHostProjections(source, b.host())
 	if err != nil {
-		return nil, nil, err
+		return linkerdObjects{}, linkerdObjects{}, err
 	}
 	out, err := buildHostProjections(target, b.host())
-	if err != nil {
-		return nil, nil, err
-	}
-	return in, out, nil
+	return in, out, err
 }

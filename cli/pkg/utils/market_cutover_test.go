@@ -27,6 +27,8 @@ import (
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	kubefake "k8s.io/client-go/kubernetes/fake"
 	"k8s.io/utils/ptr"
+
+	"github.com/stretchr/testify/require"
 )
 
 func TestMarketCutoverWaitsForReadPolicyAndResumesStrictRollout(t *testing.T) {
@@ -43,9 +45,7 @@ func TestMarketCutoverWaitsForReadPolicyAndResumesStrictRollout(t *testing.T) {
 		{"appservice_api_mesh.yaml", "app-service"},
 	} {
 		data, err := os.ReadFile("testdata/legacy-framework/" + file.name)
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		initial.Chart.Templates = append(initial.Chart.Templates, &chart.File{Name: "templates/" + file.name, Data: data})
 	}
 	client := &appServiceCutoverKubeClient{PrintingKubeClient: fake.PrintingKubeClient{Out: io.Discard}}
@@ -55,15 +55,11 @@ func TestMarketCutoverWaitsForReadPolicyAndResumesStrictRollout(t *testing.T) {
 		KubeClient:   client,
 		Log:          t.Logf,
 	}
-	if err := cfg.Releases.Create(initial); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, cfg.Releases.Create(initial))
 	deployed := func() *release.Release {
 		t.Helper()
 		current, err := cfg.Releases.Deployed(frameworkRelease)
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		return current
 	}
 	upgrade := func(current *release.Release, values map[string]any) error {
@@ -142,9 +138,7 @@ func TestMarketCutoverWaitsForReadPolicyAndResumesStrictRollout(t *testing.T) {
 	pending := *deployed()
 	pending.Version++
 	pending.Info = &release.Info{Status: release.StatusPendingUpgrade}
-	if err := cfg.Releases.Create(&pending); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, cfg.Releases.Create(&pending))
 	if err := finishMarketBackend(cfg, marketCutoverChecks{}, nil); err == nil || !strings.Contains(err.Error(), "pending-upgrade") {
 		t.Fatalf("existing strict Market accepted an in-flight Helm revision: %v", err)
 	}
@@ -165,9 +159,7 @@ func TestMarketLifecycleWaitSkipsInactiveTenants(t *testing.T) {
 		},
 	} {
 		client := marketLifecycleFake(users...)
-		if err := waitForMarketLifecycle(t.Context(), client); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, waitForMarketLifecycle(t.Context(), client))
 		for _, action := range client.Actions() {
 			if action.GetResource().Resource != "users" {
 				t.Fatalf("checked policies for inactive tenant: %v", action)
@@ -230,9 +222,7 @@ func TestMarketLifecycleWaitRequiresAcceptedRouteAndExactGrants(t *testing.T) {
 			}
 			client := marketLifecycleFake(objects...)
 			if tc.pending == "" {
-				if err := waitForMarketLifecycle(t.Context(), client); err != nil {
-					t.Fatal(err)
-				}
+				require.NoError(t, waitForMarketLifecycle(t.Context(), client))
 				return
 			}
 			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Millisecond)
@@ -268,9 +258,7 @@ func marketLifecycleFake(objects ...runtime.Object) *dynamicfake.FakeDynamicClie
 func marketLifecycleChartObjects(t *testing.T) []*unstructured.Unstructured {
 	t.Helper()
 	data, err := os.ReadFile("testdata/legacy-framework/appservice_api_mesh.yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	template := &chart.File{Name: "templates/appservice_api_mesh.yaml", Data: data}
 	rev := &release.Release{
 		Name: frameworkRelease, Namespace: frameworkRelease,
@@ -281,9 +269,7 @@ func marketLifecycleChartObjects(t *testing.T) []*unstructured.Unstructured {
 		},
 	}
 	manifest, err := appServicePolicyManifest(rev)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	decoder := yaml.NewYAMLOrJSONDecoder(strings.NewReader(manifest), 4096)
 	var objects []*unstructured.Unstructured
 	for {
@@ -329,12 +315,8 @@ func TestMarketCutoverSkipsOlderBundleWithoutBootstrapReads(t *testing.T) {
 		},
 		Config: map[string]any{"appServiceAPI": map[string]any{"strict": true, "tenants": []any{"alice"}}},
 	}
-	if err := cfg.Releases.Create(current); err != nil {
-		t.Fatal(err)
-	}
-	if err := finishMarketBackend(cfg, marketCutoverChecks{}, nil); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, cfg.Releases.Create(current))
+	require.NoError(t, finishMarketBackend(cfg, marketCutoverChecks{}, nil))
 }
 
 func TestMarketMeshRolloutRequiresNativeProxy(t *testing.T) {

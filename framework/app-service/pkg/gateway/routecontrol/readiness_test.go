@@ -10,6 +10,7 @@ import (
 	"github.com/beclab/Olares/framework/app-service/pkg/gateway"
 	srrv1alpha1 "github.com/beclab/Olares/framework/app-service/pkg/gateway/v1alpha1"
 	"github.com/beclab/Olares/framework/app-service/pkg/mesh"
+	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -66,9 +67,7 @@ func TestPrivateBackendGatewayGrant(t *testing.T) {
 				}))
 			}
 			scheme := runtime.NewScheme()
-			if err := corev1.AddToScheme(scheme); err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, corev1.AddToScheme(scheme))
 			for kind, version := range map[string]string{"Server": "v1beta3", "AuthorizationPolicy": "v1alpha1"} {
 				scheme.AddKnownTypeWithName(schema.GroupVersionKind{Group: "policy.linkerd.io", Version: version, Kind: kind + "List"}, &unstructured.UnstructuredList{})
 			}
@@ -233,9 +232,7 @@ func TestServingReadinessWaitsForPolicyAndMeshedEndpoints(t *testing.T) {
 		}
 		protectedRoute := fixtures[1].(*unstructured.Unstructured)
 		parents := parentRefsForSRR(GatewayRef{}, protected)
-		if err := unstructured.SetNestedSlice(protectedRoute.Object, parents, "spec", "parentRefs"); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, unstructured.SetNestedSlice(protectedRoute.Object, parents, "spec", "parentRefs"))
 		protectedPolicy := desiredApplicationExtAuthSecurityPolicy(protected)
 		protectedPolicy.Object["status"] = security.DeepCopy().Object["status"]
 		protectedPolicy.SetGeneration(security.GetGeneration())
@@ -248,20 +245,14 @@ func TestServingReadinessWaitsForPolicyAndMeshedEndpoints(t *testing.T) {
 				t.Fatalf("readiness = %v, expected %q", err, message)
 			}
 		}
-		if err := unstructured.SetNestedSlice(protectedRoute.Object, append(slices.Clone(parents), map[string]any{"sectionName": "https"}), "spec", "parentRefs"); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, unstructured.SetNestedSlice(protectedRoute.Object, append(slices.Clone(parents), map[string]any{"sectionName": "https"}), "spec", "parentRefs"))
 		check("must only attach to Entry mTLS")
-		if err := unstructured.SetNestedSlice(protectedRoute.Object, parents, "spec", "parentRefs"); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, unstructured.SetNestedSlice(protectedRoute.Object, parents, "spec", "parentRefs"))
 		check("authorization listener is not programmed")
 		newGateway := fixtures[0].(*unstructured.Unstructured)
 		listeners, _, _ := unstructured.NestedSlice(newGateway.Object, "status", "listeners")
 		listeners = append(listeners, map[string]any{"name": l4AuthzSection, "conditions": cond("Programmed", "ResolvedRefs")})
-		if err := unstructured.SetNestedSlice(newGateway.Object, listeners, "status", "listeners"); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, unstructured.SetNestedSlice(newGateway.Object, listeners, "status", "listeners"))
 		patch := entryPatchObject(GatewayRef{}, client.ObjectKeyFromObject(protected))
 		check(patch.GetName())
 		patch.SetGeneration(2)
@@ -283,13 +274,9 @@ func TestServingReadinessWaitsForPolicyAndMeshedEndpoints(t *testing.T) {
 			map[string]any{"ancestors": []any{map[string]any{"ancestorRef": authRef, "controllerName": owner, "conditions": cond("Accepted")}}})
 		fixtures = append(fixtures, authPolicy)
 		modePath := []string{"spec", "tls", "clientValidation", "mode"}
-		if err := unstructured.SetNestedField(authPolicy.Object, "AllowInsecure", modePath...); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, unstructured.SetNestedField(authPolicy.Object, "AllowInsecure", modePath...))
 		check("does not enforce the expected Entry client identity")
-		if err := unstructured.SetNestedField(authPolicy.Object, "RequireAndVerify", modePath...); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, unstructured.SetNestedField(authPolicy.Object, "RequireAndVerify", modePath...))
 		check(".l4-authz")
 		authRoute := obj(route.GroupVersionKind(), protected.Namespace, l4AuthzRoute(protected).GetName(), map[string]any{})
 		fixtures = append(fixtures, authRoute)
@@ -301,20 +288,14 @@ func TestServingReadinessWaitsForPolicyAndMeshedEndpoints(t *testing.T) {
 		}
 		check("does not enforce the registered entrance")
 		desired, err := desiredL4AuthzRoute(GatewayRef{}, protected)
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		authRoute.Object["spec"] = desired.DeepCopy().Object["spec"]
 		rules, _, err := unstructured.NestedSlice(authRoute.Object, "spec", "rules")
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		filters := rules[0].(map[string]any)["filters"].([]any)
 		headers := filters[1].(map[string]any)["requestHeaderModifier"].(map[string]any)["set"].([]any)
 		headers[0].(map[string]any)["value"] = "bob"
-		if err := unstructured.SetNestedSlice(authRoute.Object, rules, "spec", "rules"); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, unstructured.SetNestedSlice(authRoute.Object, rules, "spec", "rules"))
 		check("does not enforce the registered entrance")
 		authRoute.Object["spec"] = desired.Object["spec"]
 		check("9444")
@@ -350,9 +331,7 @@ func TestServingReadinessWaitsForPolicyAndMeshedEndpoints(t *testing.T) {
 		desktopRoute := route.DeepCopy()
 		desktopRoute.SetName(desktop.Name)
 		desktopRoute.SetNamespace(desktop.Namespace)
-		if err := unstructured.SetNestedSlice(desktopRoute.Object, parentRefsForSRR(GatewayRef{}, desktop), "spec", "parentRefs"); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, unstructured.SetNestedSlice(desktopRoute.Object, parentRefsForSRR(GatewayRef{}, desktop), "spec", "parentRefs"))
 		policy := desiredApplicationExtAuthSecurityPolicy(desktop)
 		policy.Object["status"] = security.DeepCopy().Object["status"]
 		policy.SetGeneration(security.GetGeneration())
@@ -363,9 +342,7 @@ func TestServingReadinessWaitsForPolicyAndMeshedEndpoints(t *testing.T) {
 		setWeight := func(weight int64) {
 			t.Helper()
 			backends[0].(map[string]any)["weight"] = weight
-			if err := unstructured.SetNestedSlice(policy.Object, backends, "spec", "extAuth", "http", "backendRefs"); err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, unstructured.SetNestedSlice(policy.Object, backends, "spec", "extAuth", "http", "backendRefs"))
 		}
 		// A fake client does not apply the SecurityPolicy CRD's backend weight default.
 		setWeight(1)
@@ -382,9 +359,7 @@ func TestServingReadinessWaitsForPolicyAndMeshedEndpoints(t *testing.T) {
 		check("does not enforce the expected external authorization")
 		setWeight(1)
 		unstructured.RemoveNestedField(policy.Object, "spec", "extAuth", "http", "pathOverride")
-		if err := unstructured.SetNestedField(policy.Object, "/api/verify", "spec", "extAuth", "http", "path"); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, unstructured.SetNestedField(policy.Object, "/api/verify", "spec", "extAuth", "http", "path"))
 		check("does not enforce the expected external authorization")
 		policy.SetGeneration(policy.GetGeneration() + 1)
 		check("has no accepted status")
@@ -526,9 +501,7 @@ func TestWizardReadinessRequiresOwnMeshedAuthProxy(t *testing.T) {
 	ctx := t.Context()
 	c := fake.NewClientBuilder().WithScheme(testScheme(t)).Build()
 	for _, tenant := range []string{"alice", "bob"} {
-		if err := gateway.EnsureSystemPlaneRoutes(ctx, c, tenant, "owner.olares.com", "user-space-"+tenant, true); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, gateway.EnsureSystemPlaneRoutes(ctx, c, tenant, "owner.olares.com", "user-space-"+tenant, true))
 	}
 	create := func(ns, name, app string, port int32, contextVersion bool) {
 		t.Helper()
@@ -538,9 +511,7 @@ func TestWizardReadinessRequiresOwnMeshedAuthProxy(t *testing.T) {
 			if pod, ok := obj.(*corev1.Pod); ok && contextVersion {
 				pod.Annotations["traffic.olares.io/auth-proxy-context-version"] = "1"
 			}
-			if err := c.Create(ctx, obj); err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, c.Create(ctx, obj))
 		}
 	}
 	create("os-framework", "authelia-backend", "authelia-backend", 9091, false)
@@ -550,9 +521,7 @@ func TestWizardReadinessRequiresOwnMeshedAuthProxy(t *testing.T) {
 	check := func(tenant string, wantReady bool) {
 		t.Helper()
 		var route srrv1alpha1.SharedRouteRegistry
-		if err := c.Get(ctx, client.ObjectKey{Namespace: "user-space-" + tenant, Name: "sys-wizard"}, &route); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, c.Get(ctx, client.ObjectKey{Namespace: "user-space-" + tenant, Name: "sys-wizard"}, &route))
 		if err := httpRouteMeshDependenciesReady(ctx, c, route.Namespace, &route); (err == nil) != wantReady {
 			t.Fatalf("wizard readiness for %s = %v; want ready=%t", tenant, err, wantReady)
 		}
@@ -562,20 +531,14 @@ func TestWizardReadinessRequiresOwnMeshedAuthProxy(t *testing.T) {
 	create("user-system-bob", "authelia-backend", "systemserver", 9091, false)
 	check("bob", false)
 	var pod corev1.Pod
-	if err := c.Get(ctx, client.ObjectKey{Namespace: "user-system-bob", Name: "authelia-backend"}, &pod); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, c.Get(ctx, client.ObjectKey{Namespace: "user-system-bob", Name: "authelia-backend"}, &pod))
 	pod.Annotations["traffic.olares.io/auth-proxy-context-version"] = "1"
 	init := pod.Spec.InitContainers
 	pod.Spec.InitContainers = nil
-	if err := c.Update(ctx, &pod); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, c.Update(ctx, &pod))
 	check("bob", false)
 	pod.Spec.InitContainers = init
-	if err := c.Update(ctx, &pod); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, c.Update(ctx, &pod))
 	check("bob", true)
 }
 

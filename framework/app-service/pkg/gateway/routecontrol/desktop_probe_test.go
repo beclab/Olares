@@ -21,6 +21,8 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+
+	"github.com/stretchr/testify/require"
 )
 
 func TestDesktopEntryProbeChecksNavigationInsteadOfAnyDenial(t *testing.T) {
@@ -83,26 +85,18 @@ func TestDesktopEntryProbeChecksNavigationInsteadOfAnyDenial(t *testing.T) {
 func entryProbeMaterial(t *testing.T) (tls.Certificate, *corev1.Secret) {
 	t.Helper()
 	pub, key, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	template := &x509.Certificate{SerialNumber: big.NewInt(1), NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
 		DNSNames: []string{"app-gateway-l4-mtls.os-gateway.svc.cluster.local"}, IsCA: true, BasicConstraintsValid: true,
 		KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth}}
 	der, err := x509.CreateCertificate(rand.Reader, template, template, pub, key)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	encoded, err := x509.MarshalPKCS8PrivateKey(key)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
 	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: encoded})
 	cert, err := tls.X509KeyPair(certPEM, keyPEM)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	return cert, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: defaultGatewayNS, Name: "olares-l4-agw-client"}, Data: map[string][]byte{"client.crt": certPEM, "client.key": keyPEM, "ca.crt": certPEM}}
 }
 
@@ -229,9 +223,7 @@ func TestDesktopEntryProbeUsesFreshMaterialVerifiedTLSAndFixedDestination(t *tes
 	}
 	// Re-reading the Secret must immediately reject revoked client material.
 	secret.Data["client.key"] = []byte("revoked")
-	if err := c.Update(t.Context(), secret); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, c.Update(t.Context(), secret))
 	if err := probeDesktopEntryWithDialer(t.Context(), c, srr, dial); err == nil {
 		t.Fatal("stale client material was reused")
 	}

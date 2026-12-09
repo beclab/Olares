@@ -6,6 +6,7 @@ package entrypki
 import (
 	"bytes"
 	"context"
+	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -15,7 +16,7 @@ import (
 	"encoding/pem"
 	"fmt"
 	"maps"
-	"math/big"
+
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -45,13 +46,6 @@ const (
 	keyClientKey = "client.key"
 )
 
-// Material is Entry mTLS vault content.
-type Material struct {
-	CACrt, CAKey         []byte
-	ServerCrt, ServerKey []byte
-	ClientCrt, ClientKey []byte
-}
-
 // Enabled reports whether Entry PKI maintain should run.
 func Enabled(raw string) bool {
 	return raw == "1" || raw == "true" || raw == "TRUE" || raw == "yes"
@@ -59,12 +53,16 @@ func Enabled(raw string) bool {
 
 // NeedsRotation reports whether a leaf is due for renewal or exceeds the current lifetime.
 func NeedsRotation(certPEM []byte, now time.Time) (bool, time.Duration, error) {
-	cert, err := parseCertificate(certPEM)
+	block, _ := pem.Decode(certPEM)
+	if block == nil {
+		return false, 0, fmt.Errorf("invalid certificate PEM")
+	}
+	cert, err := x509.ParseCertificate(block.Bytes)
 	if err != nil {
 		return false, 0, err
 	}
 	rem := cert.NotAfter.Sub(now)
-	return rem <= RotateThreshold || cert.NotAfter.Sub(cert.NotBefore) > LeafLifetimeDays*24*time.Hour, rem, nil
+	return rotationDue(cert, now), rem, nil
 }
 
 // MaintainEntryMTLS ensures the Entry Secret exists and rotates leaves near expiry.
@@ -83,10 +81,13 @@ func MaintainEntryMTLS(ctx context.Context, c client.Client, ns string, enabled 
 		// the shared Secret. Retain the trust anchor during the transition.
 		var legacy corev1.Secret
 		getErr := c.Get(ctx, types.NamespacedName{Namespace: ns, Name: SecretName}, &legacy)
-		var mat *Material
 		switch {
 		case getErr == nil:
-			mat, err = materialFromSecret(&legacy)
+			// Validate the existing key pair before persisting a migration.
+			if _, _, err := signingPair(legacy.Data, now); err != nil {
+				return err
+			}
+			signer.Data = map[string][]byte{keyCACrt: legacy.Data[keyCACrt], keyCAKey: legacy.Data[keyCAKey]}
 		case apierrors.IsNotFound(getErr):
 			// A surviving client credential means this is recovery, not bootstrap.
 			// Generating a new CA here would silently replace the trust anchor.
@@ -97,15 +98,19 @@ func MaintainEntryMTLS(ctx context.Context, c client.Client, ns string, enabled 
 			if !apierrors.IsNotFound(getErr) {
 				return getErr
 			}
-			mat, err = bootstrapMaterial(now)
+			crt, key, err := issueCertificate(&x509.Certificate{
+				Subject: pkix.Name{CommonName: "olares-entry-mtls-ca"}, IsCA: true, BasicConstraintsValid: true,
+				NotBefore: now.Add(-time.Hour), NotAfter: now.Add(CALifetimeDays * 24 * time.Hour),
+				KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
+			}, nil, nil)
+			if err != nil {
+				return err
+			}
+			signer.Data = map[string][]byte{keyCACrt: crt, keyCAKey: key}
 		default:
 			return getErr
 		}
-		if err != nil {
-			return err
-		}
-		signer = corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: signerSecretName},
-			Data: map[string][]byte{keyCACrt: mat.CACrt, keyCAKey: mat.CAKey}}
+		signer.ObjectMeta = metav1.ObjectMeta{Namespace: ns, Name: signerSecretName}
 		if err := c.Create(ctx, &signer); err != nil {
 			return err
 		}
@@ -113,60 +118,71 @@ func MaintainEntryMTLS(ctx context.Context, c client.Client, ns string, enabled 
 		return err
 	}
 
-	mat, err := materialFromSecret(&signer)
+	ca, key, err := signingPair(signer.Data, now)
 	if err != nil {
 		return err
 	}
-	if err := reconcileLeaf(ctx, c, ns, ClientSecretName, corev1.SecretTypeOpaque, mat,
-		keyClientCrt, keyClientKey, "l4-bfl-proxy.entry.client", x509.ExtKeyUsageClientAuth, now); err != nil {
-		return err
+	for _, l := range entryLeaves {
+		if err := reconcileLeaf(ctx, c, ns, l, signer.Data[keyCACrt], ca, key, now); err != nil {
+			return err
+		}
 	}
-	return reconcileLeaf(ctx, c, ns, SecretName, corev1.SecretTypeTLS, mat,
-		keyServerCrt, keyServerKey, "app-gateway-l4-mtls.os-gateway.svc.cluster.local", x509.ExtKeyUsageServerAuth, now)
+	return nil
 }
 
-// reconcileLeaf repairs incomplete credentials and only publishes material
-// intended for the leaf consumer. The signing key never leaves the signer.
-func reconcileLeaf(ctx context.Context, c client.Client, ns, name string, secretType corev1.SecretType,
-	mat *Material, certKey, privateKey, dnsName string, usage x509.ExtKeyUsage, now time.Time) error {
+type leaf struct {
+	name, certKey, keyKey, peer string
+	secretType                  corev1.SecretType
+	usage                       x509.ExtKeyUsage
+}
+
+// Publish the client first so a migrated server never loses its trust anchor.
+var entryLeaves = []leaf{
+	{ClientSecretName, keyClientCrt, keyClientKey, "l4-bfl-proxy.entry.client", corev1.SecretTypeOpaque, x509.ExtKeyUsageClientAuth},
+	{SecretName, keyServerCrt, keyServerKey, "app-gateway-l4-mtls.os-gateway.svc.cluster.local", corev1.SecretTypeTLS, x509.ExtKeyUsageServerAuth},
+}
+
+func signingPair(data map[string][]byte, now time.Time) (*x509.Certificate, *ecdsa.PrivateKey, error) {
+	pair, err := tls.X509KeyPair(data[keyCACrt], data[keyCAKey])
+	if err != nil {
+		return nil, nil, fmt.Errorf("load Entry signer: %w", err)
+	}
+	ca, err := x509.ParseCertificate(pair.Certificate[0])
+	if err != nil {
+		return nil, nil, err
+	}
+	key, ok := pair.PrivateKey.(*ecdsa.PrivateKey)
+	if !ok || !ca.IsCA || ca.KeyUsage&x509.KeyUsageCertSign == 0 || now.Before(ca.NotBefore) || !now.Before(ca.NotAfter) {
+		return nil, nil, fmt.Errorf("invalid Entry CA type, usage or validity")
+	}
+	return ca, key, nil
+}
+
+func reconcileLeaf(ctx context.Context, c client.Client, ns string, l leaf, caPEM []byte, ca *x509.Certificate, caKey *ecdsa.PrivateKey, now time.Time) error {
 	var sec corev1.Secret
-	err := c.Get(ctx, types.NamespacedName{Namespace: ns, Name: name}, &sec)
+	err := c.Get(ctx, types.NamespacedName{Namespace: ns, Name: l.name}, &sec)
 	isNew := apierrors.IsNotFound(err)
 	if err != nil && !isNew {
 		return err
 	}
-	cert, key := sec.Data[certKey], sec.Data[privateKey]
-	_, pairErr := tls.X509KeyPair(cert, key)
+	cert, key := sec.Data[l.certKey], sec.Data[l.keyKey]
 	roots := x509.NewCertPool()
-	if !roots.AppendCertsFromPEM(mat.CACrt) {
-		return fmt.Errorf("invalid Entry CA certificate")
-	}
-	rotate, _, expiryErr := NeedsRotation(cert, now)
-	if pairErr == nil && expiryErr == nil && !rotate {
-		var leaf *x509.Certificate
-		leaf, err = parseCertificate(cert)
-		if err == nil {
-			_, err = leaf.Verify(x509.VerifyOptions{Roots: roots, DNSName: dnsName,
-				KeyUsages: []x509.ExtKeyUsage{usage}, CurrentTime: now})
-		}
-	}
-	if pairErr != nil || expiryErr != nil || rotate || err != nil {
-		ca, err := parseCertificate(mat.CACrt)
-		if err != nil {
-			return err
-		}
-		caKey, err := parseECPrivateKey(mat.CAKey)
-		if err != nil {
-			return err
-		}
-		cert, key, err = issueLeaf(ca, caKey, dnsName, usage, now)
+	roots.AddCert(ca)
+	if !validLeaf(l, cert, key, roots, now) {
+		start := now.Add(-time.Hour)
+		cert, key, err = issueCertificate(&x509.Certificate{
+			Subject: pkix.Name{CommonName: l.peer}, DNSNames: []string{l.peer},
+			NotBefore: start, NotAfter: start.Add(LeafLifetimeDays * 24 * time.Hour),
+			KeyUsage:    x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment,
+			ExtKeyUsage: []x509.ExtKeyUsage{l.usage},
+		}, ca, caKey)
 		if err != nil {
 			return err
 		}
 	}
-	data := map[string][]byte{keyCACrt: mat.CACrt, certKey: cert, privateKey: key}
+	data := map[string][]byte{keyCACrt: caPEM, l.certKey: cert, l.keyKey: key}
 	if isNew {
-		sec = corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: name}, Type: secretType, Data: data}
+		sec = corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: l.name}, Type: l.secretType, Data: data}
 		return c.Create(ctx, &sec)
 	}
 	if maps.EqualFunc(sec.Data, data, bytes.Equal) {
@@ -177,133 +193,39 @@ func reconcileLeaf(ctx context.Context, c client.Client, ns, name string, secret
 	return c.Update(ctx, &sec)
 }
 
-func bootstrapMaterial(now time.Time) (*Material, error) {
-	caKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+func validLeaf(l leaf, cert, key []byte, roots *x509.CertPool, now time.Time) bool {
+	pair, err := tls.X509KeyPair(cert, key)
 	if err != nil {
-		return nil, err
+		return false
 	}
-	caCert, caPEM, err := createCA(caKey, now)
-	if err != nil {
-		return nil, err
+	leaf, err := x509.ParseCertificate(pair.Certificate[0])
+	if err != nil || rotationDue(leaf, now) {
+		return false
 	}
-	caKeyPEM, err := marshalECPrivateKey(caKey)
-	if err != nil {
-		return nil, err
-	}
-	serverCrt, serverKey, err := issueLeaf(caCert, caKey, "app-gateway-l4-mtls.os-gateway.svc.cluster.local", x509.ExtKeyUsageServerAuth, now)
-	if err != nil {
-		return nil, err
-	}
-	clientCrt, clientKey, err := issueLeaf(caCert, caKey, "l4-bfl-proxy.entry.client", x509.ExtKeyUsageClientAuth, now)
-	if err != nil {
-		return nil, err
-	}
-	return &Material{
-		CACrt: caPEM, CAKey: caKeyPEM,
-		ServerCrt: serverCrt, ServerKey: serverKey,
-		ClientCrt: clientCrt, ClientKey: clientKey,
-	}, nil
+	_, err = leaf.Verify(x509.VerifyOptions{Roots: roots, DNSName: l.peer, KeyUsages: []x509.ExtKeyUsage{l.usage}, CurrentTime: now})
+	return err == nil
 }
 
-func materialFromSecret(sec *corev1.Secret) (*Material, error) {
-	m := &Material{
-		CACrt: sec.Data[keyCACrt], CAKey: sec.Data[keyCAKey],
-		ServerCrt: sec.Data[keyServerCrt], ServerKey: sec.Data[keyServerKey],
-		ClientCrt: sec.Data[keyClientCrt], ClientKey: sec.Data[keyClientKey],
-	}
-	if len(m.CACrt) == 0 || len(m.CAKey) == 0 {
-		return nil, fmt.Errorf("entry pki secret missing ca material")
-	}
-	return m, nil
+func rotationDue(cert *x509.Certificate, now time.Time) bool {
+	return cert.NotAfter.Sub(now) <= RotateThreshold || cert.NotAfter.Sub(cert.NotBefore) > LeafLifetimeDays*24*time.Hour
 }
 
-func createCA(key *ecdsa.PrivateKey, now time.Time) (*x509.Certificate, []byte, error) {
-	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
-	if err != nil {
-		return nil, nil, err
-	}
-	tpl := &x509.Certificate{
-		SerialNumber:          serial,
-		Subject:               pkix.Name{CommonName: "olares-entry-mtls-ca"},
-		NotBefore:             now.Add(-time.Hour),
-		NotAfter:              now.Add(time.Duration(CALifetimeDays) * 24 * time.Hour),
-		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
-		BasicConstraintsValid: true,
-		IsCA:                  true,
-		MaxPathLen:            0,
-	}
-	der, err := x509.CreateCertificate(rand.Reader, tpl, tpl, &key.PublicKey, key)
-	if err != nil {
-		return nil, nil, err
-	}
-	cert, err := x509.ParseCertificate(der)
-	if err != nil {
-		return nil, nil, err
-	}
-	return cert, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), nil
-}
-
-func issueLeaf(ca *x509.Certificate, caKey *ecdsa.PrivateKey, cn string, usage x509.ExtKeyUsage, now time.Time) ([]byte, []byte, error) {
+// An absent issuer creates a self-signed root. Go generates the certificate serial.
+func issueCertificate(template, issuer *x509.Certificate, signer crypto.Signer) ([]byte, []byte, error) {
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		return nil, nil, err
 	}
-	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
+	if issuer == nil {
+		issuer, signer = template, key
+	}
+	der, err := x509.CreateCertificate(rand.Reader, template, issuer, &key.PublicKey, signer)
 	if err != nil {
 		return nil, nil, err
 	}
-	notBefore := now.Add(-time.Hour)
-	tpl := &x509.Certificate{
-		SerialNumber: serial,
-		Subject:      pkix.Name{CommonName: cn},
-		NotBefore:    notBefore,
-		NotAfter:     notBefore.Add(LeafLifetimeDays * 24 * time.Hour),
-		KeyUsage:     x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment,
-		ExtKeyUsage:  []x509.ExtKeyUsage{usage},
-		DNSNames:     []string{cn},
-	}
-	der, err := x509.CreateCertificate(rand.Reader, tpl, ca, &key.PublicKey, caKey)
+	private, err := x509.MarshalECPrivateKey(key)
 	if err != nil {
 		return nil, nil, err
 	}
-	keyPEM, err := marshalECPrivateKey(key)
-	if err != nil {
-		return nil, nil, err
-	}
-	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), keyPEM, nil
-}
-
-func parseCertificate(pemBytes []byte) (*x509.Certificate, error) {
-	block, _ := pem.Decode(pemBytes)
-	if block == nil {
-		return nil, fmt.Errorf("invalid PEM")
-	}
-	return x509.ParseCertificate(block.Bytes)
-}
-
-func parseECPrivateKey(pemBytes []byte) (*ecdsa.PrivateKey, error) {
-	block, _ := pem.Decode(pemBytes)
-	if block == nil {
-		return nil, fmt.Errorf("invalid key PEM")
-	}
-	if key, err := x509.ParseECPrivateKey(block.Bytes); err == nil {
-		return key, nil
-	}
-	k, err := x509.ParsePKCS8PrivateKey(block.Bytes)
-	if err != nil {
-		return nil, err
-	}
-	ec, ok := k.(*ecdsa.PrivateKey)
-	if !ok {
-		return nil, fmt.Errorf("not ECDSA key")
-	}
-	return ec, nil
-}
-
-func marshalECPrivateKey(key *ecdsa.PrivateKey) ([]byte, error) {
-	b, err := x509.MarshalECPrivateKey(key)
-	if err != nil {
-		return nil, err
-	}
-	return pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: b}), nil
+	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: private}), nil
 }

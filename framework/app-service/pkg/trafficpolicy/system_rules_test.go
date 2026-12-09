@@ -8,6 +8,7 @@ import (
 
 	"github.com/beclab/Olares/framework/app-service/networkpolicy/frameworkmesh"
 	"github.com/beclab/Olares/framework/app-service/networkpolicy/systemrules"
+	"github.com/stretchr/testify/require"
 	apps "k8s.io/api/apps/v1"
 	core "k8s.io/api/core/v1"
 	rbac "k8s.io/api/rbac/v1"
@@ -49,13 +50,9 @@ func TestSystemDefaultProjection(t *testing.T) {
 	r.api = dc
 	var err error
 	legacy, err := os.ReadFile("../../networkpolicy/systemrules/testdata/legacy-activation.json")
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	r.system, err = systemrules.Decode(string(legacy))
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	req := ctrl.Request{NamespacedName: client.ObjectKeyFromObject(enrollment)}
 	sync := func(wantErr bool) {
 		t.Helper()
@@ -68,9 +65,7 @@ func TestSystemDefaultProjection(t *testing.T) {
 	create := func(o client.Object) {
 		t.Helper()
 		o.SetUID(types.UID(o.GetName() + "-uid"))
-		if err := c.Create(ctx, o); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, c.Create(ctx, o))
 	}
 	for _, ns := range []string{system, "os-gateway"} {
 		create(&core.Namespace{ObjectMeta: meta.ObjectMeta{Name: ns}})
@@ -118,9 +113,7 @@ func TestSystemDefaultProjection(t *testing.T) {
 	get := func(route, sa string) *unstructured.Unstructured {
 		t.Helper()
 		o, err := policies.Get(ctx, "system-"+system+"-uid."+route+"."+sa, meta.GetOptions{})
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		return o
 	}
 	cond := func(o *unstructured.Unstructured, status, reason string) {
@@ -139,9 +132,7 @@ func TestSystemDefaultProjection(t *testing.T) {
 	capsName, _, _ := unstructured.NestedString(gw.Object, "spec", "binding", "target", "capabilitySetRef", "name")
 	capAPI := dc.Resource(accessAPI.WithResource("appcapabilitysets")).Namespace(accessNamespace)
 	cap, err := capAPI.Get(ctx, capsName, meta.GetOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	caps, _, _ := unstructured.NestedSlice(cap.Object, "spec", "capabilities")
 	if !reflect.DeepEqual(caps[0].(map[string]any)["rules"], r.system.Routes[0].Rules()) {
 		t.Fatal("queryable capability differs from approved HTTP matches")
@@ -163,20 +154,14 @@ func TestSystemDefaultProjection(t *testing.T) {
 		t.Fatalf("wrong surviving principals: %v", refs)
 	}
 	var gateway core.ServiceAccount
-	if err := c.Get(ctx, client.ObjectKey{Name: "app-gateway-proxy", Namespace: "os-gateway"}, &gateway); err != nil {
-		t.Fatal(err)
-	}
-	if err := c.Delete(ctx, &gateway); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, c.Get(ctx, client.ObjectKey{Name: "app-gateway-proxy", Namespace: "os-gateway"}, &gateway))
+	require.NoError(t, c.Delete(ctx, &gateway))
 	sync(false)
 	check("AuthorizationPolicy", "activation-login", false)
 	cond(get("activation-login", "app-gateway-proxy"), "False", "Unresolved")
 	gateway.SetResourceVersion("")
 	gateway.UID = "replaced"
-	if err := c.Create(ctx, &gateway); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, c.Create(ctx, &gateway))
 	sync(false)
 	check("AuthorizationPolicy", "activation-login", false)
 	cond(get("activation-login", "app-gateway-proxy"), "False", "BindingChanged")
@@ -199,16 +184,12 @@ func TestDirectActivationEnrollmentAndRevocation(t *testing.T) {
 	r.direct = true
 	var err error
 	r.system, err = systemrules.Decode(systemrules.Release)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	r.api = systemPolicyAPI()
 	create := func(o client.Object) {
 		t.Helper()
 		o.SetUID(types.UID("uid-" + o.GetNamespace() + "-" + o.GetName()))
-		if err := workloads.Create(ctx, o); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, workloads.Create(ctx, o))
 	}
 	for _, ns := range []string{framework, "os-gateway", "user-space-bob"} {
 		create(&core.Namespace{ObjectMeta: meta.ObjectMeta{Name: ns}})
@@ -232,9 +213,7 @@ func TestDirectActivationEnrollmentAndRevocation(t *testing.T) {
 	sync := func(b *rbac.RoleBinding) {
 		t.Helper()
 		_, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKeyFromObject(b)})
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 	}
 	get := func(kind, name string, exists bool) *unstructured.Unstructured {
 		t.Helper()
@@ -295,9 +274,7 @@ func TestDirectActivationEnrollmentAndRevocation(t *testing.T) {
 	revoke := func(name string) {
 		t.Helper()
 		o, err := policies.Get(ctx, name, meta.GetOptions{})
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		o.Object["spec"].(map[string]any)["desiredState"] = "Revoked"
 		if _, err := policies.Update(ctx, o, meta.UpdateOptions{}); err != nil {
 			t.Fatal(err)
@@ -318,18 +295,14 @@ func TestDirectActivationEnrollmentAndRevocation(t *testing.T) {
 	get("AuthorizationPolicy", "authelia-entry-verify", false)
 	get("HTTPRoute", "authelia-entry-verify", true)
 	alice.OwnerReferences[0].UID = "replaced"
-	if err := workloads.Update(ctx, alice); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, workloads.Update(ctx, alice))
 	if _, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKeyFromObject(alice)}); err == nil {
 		t.Fatal("accepted a replaced tenant namespace")
 	}
 	get("AuthorizationPolicy", "vault-rpc-alice", false)
 	identities("vault-rpc-bob", "user-space-bob", "bfl-wizard", "system-frontend")
 	o, err := policies.Get(ctx, "system-first.activation-vault.system-frontend", meta.GetOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	cond, _, _ := unstructured.NestedSlice(o.Object, "status", "conditions")
 	if len(cond) != 1 || cond[0].(map[string]any)["reason"] != "Unresolved" {
 		t.Fatalf("stale tenant projection status: %v", cond)

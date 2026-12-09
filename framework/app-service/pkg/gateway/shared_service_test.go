@@ -5,6 +5,7 @@ import (
 
 	"github.com/beclab/Olares/framework/app-service/pkg/constants"
 	app "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
+	"github.com/stretchr/testify/require"
 	core "k8s.io/api/core/v1"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -13,9 +14,7 @@ import (
 
 func TestSharedEntranceResolutionPrefersLocalAndRequiresOneSharedReceiver(t *testing.T) {
 	scheme := runtime.NewScheme()
-	if err := core.AddToScheme(scheme); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, core.AddToScheme(scheme))
 	c := fake.NewClientBuilder().WithScheme(scheme).Build()
 	ctx := t.Context()
 	a := &app.Application{Spec: app.ApplicationSpec{Name: "demo", Namespace: "demo-alice"}}
@@ -44,16 +43,10 @@ func TestSharedEntranceResolutionPrefersLocalAndRequiresOneSharedReceiver(t *tes
 		{"another-shared", "other", "demo-shared"},
 		{"extra-shared", "demo", ""},
 	} {
-		if err := c.Create(ctx, &core.Namespace{ObjectMeta: meta.ObjectMeta{Name: tc.ns, Labels: map[string]string{NamespaceSharedLabel: "true", constants.ApplicationNameLabel: tc.application}}}); err != nil {
-			t.Fatal(err)
-		}
-		if err := c.Create(ctx, service(tc.ns)); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, c.Create(ctx, &core.Namespace{ObjectMeta: meta.ObjectMeta{Name: tc.ns, Labels: map[string]string{NamespaceSharedLabel: "true", constants.ApplicationNameLabel: tc.application}}}))
+		require.NoError(t, c.Create(ctx, service(tc.ns)))
 		check(tc.resolved)
 	}
-	if err := c.Create(ctx, service(a.Spec.Namespace)); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, c.Create(ctx, service(a.Spec.Namespace)))
 	check(a.Spec.Namespace)
 }

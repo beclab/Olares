@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 )
 
 func TestValidateUserChartSourcesBeforeCopy(t *testing.T) {
@@ -13,12 +15,8 @@ func TestValidateUserChartSourcesBeforeCopy(t *testing.T) {
 	createChart := func(dir string) {
 		t.Helper()
 		dir = filepath.Join(root, dir)
-		if err := os.MkdirAll(dir, 0755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(dir, "Chart.yaml"), []byte("apiVersion: v2\nname: fixture\nversion: 0.1.0\n"), 0600); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, os.MkdirAll(dir, 0755))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "Chart.yaml"), []byte("apiVersion: v2\nname: fixture\nversion: 0.1.0\n"), 0600))
 	}
 	createChart("launcher")
 	if err := validateUserChartSources(root); err == nil {
@@ -26,9 +24,7 @@ func TestValidateUserChartSourcesBeforeCopy(t *testing.T) {
 	}
 	createChart("apps/wizard")
 	createChart("apps/auth")
-	if err := os.Mkdir(filepath.Join(root, "apps", "system-apps"), 0755); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, os.Mkdir(filepath.Join(root, "apps", "system-apps"), 0755))
 	if err := validateUserChartSources(root); err == nil {
 		t.Fatal("incomplete chart directory was accepted")
 	}
@@ -36,12 +32,8 @@ func TestValidateUserChartSourcesBeforeCopy(t *testing.T) {
 	writeTemplate := func(chart, name, content string) {
 		t.Helper()
 		templates := filepath.Join(root, chart, "templates")
-		if err := os.MkdirAll(templates, 0755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(templates, name), []byte(content), 0600); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, os.MkdirAll(templates, 0755))
+		require.NoError(t, os.WriteFile(filepath.Join(templates, name), []byte(content), 0600))
 	}
 	writeTemplate("apps/auth", "auth_deploy.yaml", "authelia-backend.user-system-alice")
 	if err := validateUserChartSources(root); err == nil {
@@ -51,9 +43,7 @@ func TestValidateUserChartSourcesBeforeCopy(t *testing.T) {
 	if err := validateUserChartSources(root); err == nil {
 		t.Fatal("accepted a launcher without its policy enrollment dependency")
 	}
-	if err := os.WriteFile(filepath.Join(root, "launcher", "Chart.yaml"), []byte("apiVersion: v2\nname: launcher\nversion: 0.1.0\ndependencies:\n- name: launcher-policy\n  version: 0.1.0\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, os.WriteFile(filepath.Join(root, "launcher", "Chart.yaml"), []byte("apiVersion: v2\nname: launcher\nversion: 0.1.0\ndependencies:\n- name: launcher-policy\n  version: 0.1.0\n"), 0600))
 	createChart("launcher/charts/launcher-policy")
 	for _, dir := range []string{"apps/system-apps", "launcher/charts/launcher-policy"} {
 		if err := validateUserChartSources(root); err == nil {
@@ -61,9 +51,7 @@ func TestValidateUserChartSourcesBeforeCopy(t *testing.T) {
 		}
 		writeTemplate(dir, "traffic-policy-enrollment.yaml", "kind: RoleBinding")
 	}
-	if err := validateUserChartSources(root); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, validateUserChartSources(root))
 	createChart("apps/systemserver")
 	if err := validateUserChartSources(root); err == nil {
 		t.Fatal("obsolete mixed bundle was accepted")

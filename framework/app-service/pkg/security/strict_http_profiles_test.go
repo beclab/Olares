@@ -9,6 +9,7 @@ import (
 
 	"github.com/beclab/Olares/framework/app-service/networkpolicy/frameworkmesh"
 	"github.com/beclab/Olares/framework/app-service/pkg/trafficpolicy"
+	"github.com/stretchr/testify/require"
 )
 
 func TestActivationProfileKeepsBothAuthHopsScoped(t *testing.T) {
@@ -17,13 +18,9 @@ func TestActivationProfileKeepsBothAuthHopsScoped(t *testing.T) {
 	tenant, err := renderMeshManifestsInNamespace(t, "user-space-alice", false, map[string]any{
 		"bfl": map[string]any{"username": "alice"},
 	}, proxy)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	global, err := authControllerDocs(t, frameworkmesh.LegacyAuth{Enforce: true, ActivationTenants: []string{"alice", "bob"}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	checkGatewayVerifyGrant(t, tenant)
 	reset := "/api/reset/alice/password"
 	checkExactAuthGrant(t, tenant, profileRuleName("auth-proxy-http-", "POST "+reset), "systemserver-existing-9091",
@@ -65,9 +62,7 @@ func TestStrictMarketProviderReadUsesRegisteredTenantReference(t *testing.T) {
 	const path = "/app-store/api/v2/market/data"
 	const provider = "user-space-alice/market"
 	objects, err := trafficpolicy.Objects("activation-mesh", trafficpolicy.Inputs{Namespace: "user-space-alice", Tenant: "alice"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	docs := map[string]map[string]any{}
 	for _, o := range objects {
 		docs[o.GetKind()+"/"+o.GetName()] = o.Object

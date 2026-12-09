@@ -32,6 +32,8 @@ import (
 	"k8s.io/client-go/rest"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
+
+	"github.com/stretchr/testify/require"
 )
 
 // Exercise Helm's real lookup of the source UID, persisted release metadata,
@@ -52,19 +54,13 @@ func verifyReleaseMesh(t *testing.T, ctx context.Context, cfg *rest.Config, c cl
 	enroll := func(dir, release, namespace string) {
 		t.Helper()
 		raw, err := os.ReadFile(filepath.Join(dir, "traffic-policy-enrollment.yaml"))
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		ch := &chart.Chart{Metadata: &chart.Metadata{Name: "enroll"}, Templates: []*chart.File{{Name: "templates/enroll.yaml", Data: raw}}}
 		input, err := chartutil.ToRenderValues(ch, nil, chartutil.ReleaseOptions{Name: release, Namespace: namespace}, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		e := engine.New(cfg)
 		files, err := e.Render(ch, input)
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		manifest := files["enroll/templates/enroll.yaml"]
 		if strings.TrimSpace(manifest) == "" {
 			t.Fatalf("missing enrollment manifest for %s", release)
@@ -79,9 +75,7 @@ func verifyReleaseMesh(t *testing.T, ctx context.Context, cfg *rest.Config, c cl
 			if err == io.EOF {
 				break
 			}
-			if err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, err)
 			if len(o.Object) == 0 {
 				continue
 			}
@@ -135,18 +129,14 @@ func verifyReleaseMesh(t *testing.T, ctx context.Context, cfg *rest.Config, c cl
 			createSource(t, ctx, c, space, src[0], src[1], map[string]string{"app": src[0]})
 		}
 		if tenant == "alice" {
-			if err := c.Create(ctx, &core.ServiceAccount{ObjectMeta: meta.ObjectMeta{Name: "app-gateway-proxy", Namespace: "os-gateway"}}); err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, c.Create(ctx, &core.ServiceAccount{ObjectMeta: meta.ObjectMeta{Name: "app-gateway-proxy", Namespace: "os-gateway"}}))
 			createSource(t, ctx, c, "os-gateway", "generated-proxy", "app-gateway-proxy", map[string]string{"gateway.envoyproxy.io/owning-gateway-name": "app-gateway", "gateway.envoyproxy.io/owning-gateway-namespace": "os-gateway"})
 		}
 		for _, svc := range []struct {
 			name string
 			port int32
 		}{{"authelia-backend", 9091}, {"vault-server", 3000}} {
-			if err := c.Create(ctx, &core.Service{ObjectMeta: meta.ObjectMeta{Name: svc.name, Namespace: system}, Spec: core.ServiceSpec{Selector: map[string]string{"app": "systemserver"}, Ports: []core.ServicePort{{Port: svc.port}}}}); err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, c.Create(ctx, &core.Service{ObjectMeta: meta.ObjectMeta{Name: svc.name, Namespace: system}, Spec: core.ServiceSpec{Selector: map[string]string{"app": "systemserver"}, Ports: []core.ServicePort{{Port: svc.port}}}}))
 		}
 		command := []string{"/system-server", "-v", "6"}
 		if tenant == "bob" {
@@ -162,9 +152,7 @@ func verifyReleaseMesh(t *testing.T, ctx context.Context, cfg *rest.Config, c cl
 					Spec: core.PodSpec{ServiceAccountName: "bytetrade-sys-ops", Containers: []core.Container{{Name: "system-server", Image: "fixture", Command: command, Ports: []core.ContainerPort{{Name: "bfl-proxy", ContainerPort: 3000}, {Name: "auth-proxy", ContainerPort: 9091}}}}}},
 			},
 		}
-		if err := c.Create(ctx, receiver); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, c.Create(ctx, receiver))
 	}
 	read := func(kind, ns, name string) (*unstructured.Unstructured, error) {
 		t.Helper()
@@ -276,9 +264,7 @@ func verifyReleaseMesh(t *testing.T, ctx context.Context, cfg *rest.Config, c cl
 func createSource(t *testing.T, ctx context.Context, c client.Client, ns, name, sa string, labels map[string]string) {
 	t.Helper()
 	d := &apps.Deployment{ObjectMeta: meta.ObjectMeta{Name: name, Namespace: ns, Labels: labels}, Spec: apps.DeploymentSpec{Selector: &meta.LabelSelector{MatchLabels: labels}, Template: core.PodTemplateSpec{ObjectMeta: meta.ObjectMeta{Labels: labels}, Spec: core.PodSpec{ServiceAccountName: sa, Containers: []core.Container{{Name: "fixture", Image: "fixture"}}}}}}
-	if err := c.Create(ctx, d); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, c.Create(ctx, d))
 }
 
 func installFixtureAccessAPI(t *testing.T, ctx context.Context, c client.Client) {
@@ -286,14 +272,10 @@ func installFixtureAccessAPI(t *testing.T, ctx context.Context, c client.Client)
 	srv := httptest.NewTLSServer(http.HandlerFunc(access.CatalogAdmissionHandler))
 	t.Cleanup(srv.Close)
 	cert, err := x509.ParseCertificate(srv.TLS.Certificates[0].Certificate[0])
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	for _, file := range []string{"access-rbac.yaml", "access-admission-policies.yaml"} {
 		data, err := os.ReadFile("../../../app-gateway/.olares/config/cluster/deploy/" + file)
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		d := yaml.NewYAMLOrJSONDecoder(strings.NewReader(string(data)), 4096)
 		for {
 			var o unstructured.Unstructured
@@ -301,9 +283,7 @@ func installFixtureAccessAPI(t *testing.T, ctx context.Context, c client.Client)
 			if err == io.EOF {
 				break
 			}
-			if err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, err)
 			if len(o.Object) == 0 {
 				continue
 			}
@@ -325,9 +305,7 @@ func verifySystemRevocation(t *testing.T, ctx context.Context, c client.Client, 
 	if direct {
 		nsName = "user-space-alice"
 	}
-	if err := c.Get(ctx, client.ObjectKey{Name: nsName}, &ns); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, c.Get(ctx, client.ObjectKey{Name: nsName}, &ns))
 	grant := &unstructured.Unstructured{}
 	grant.SetGroupVersionKind(schema.GroupVersionKind{Group: "access.olares.io", Version: "v1alpha1", Kind: "AppAccessPolicy"})
 	name := "system-" + string(ns.UID) + ".activation-vault.bfl-wizard"
@@ -381,9 +359,7 @@ func verifySystemRevocation(t *testing.T, ctx context.Context, c client.Client, 
 	if err != nil || !reflect.DeepEqual(refs, []any{map[string]any{"kind": "ServiceAccount", "name": "bfl-wizard", "namespace": "user-space-bob"}, map[string]any{"kind": "ServiceAccount", "name": "system-frontend", "namespace": "user-space-bob"}}) {
 		t.Fatalf("other tenant changed after revocation: %v %v", refs, err)
 	}
-	if err := unstructured.SetNestedField(grant.Object, "Active", "spec", "desiredState"); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, unstructured.SetNestedField(grant.Object, "Active", "spec", "desiredState"))
 	if err := c.Update(ctx, grant); !apierrors.IsInvalid(err) && !apierrors.IsForbidden(err) {
 		t.Fatalf("reactivated terminal system grant: %v", err)
 	}
@@ -396,9 +372,7 @@ func verifyNativeActivation(t *testing.T, ctx context.Context, c client.Client) 
 	const ns = "os-framework"
 	for _, tenant := range []string{"alice", "bob"} {
 		old := &apps.Deployment{ObjectMeta: meta.ObjectMeta{Namespace: "user-system-" + tenant, Name: "system-server"}}
-		if err := c.Delete(ctx, old); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, c.Delete(ctx, old))
 	}
 	for _, e := range []struct {
 		name, service, account, portName string
@@ -412,13 +386,9 @@ func verifyNativeActivation(t *testing.T, ctx context.Context, c client.Client) 
 		}
 		labels := map[string]string{"app": e.name}
 		d := &apps.Deployment{ObjectMeta: meta.ObjectMeta{Namespace: ns, Name: e.name}, Spec: apps.DeploymentSpec{Selector: &meta.LabelSelector{MatchLabels: labels}, Template: core.PodTemplateSpec{ObjectMeta: meta.ObjectMeta{Labels: labels}, Spec: core.PodSpec{ServiceAccountName: e.account, Containers: []core.Container{{Name: "fixture", Image: "fixture", Ports: []core.ContainerPort{{Name: e.portName, ContainerPort: e.port}}}}}}}}
-		if err := c.Create(ctx, d); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, c.Create(ctx, d))
 		svc := &core.Service{ObjectMeta: meta.ObjectMeta{Namespace: ns, Name: e.service}, Spec: core.ServiceSpec{Selector: labels, Ports: []core.ServicePort{{Name: e.portName, Port: e.port}}}}
-		if err := c.Create(ctx, svc); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, c.Create(ctx, svc))
 	}
 	var pending string
 	if err := wait.PollUntilContextTimeout(ctx, 250*time.Millisecond, 60*time.Second, true, func(ctx context.Context) (bool, error) {

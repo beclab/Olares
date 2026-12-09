@@ -10,6 +10,7 @@ import (
 
 	"github.com/beclab/Olares/framework/app-service/pkg/gateway/callerjwt"
 	srrv1alpha1 "github.com/beclab/Olares/framework/app-service/pkg/gateway/v1alpha1"
+	"github.com/stretchr/testify/require"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -23,26 +24,16 @@ import (
 func callerJWTEnvoyContract(t *testing.T) (string, map[string]any, map[string]any) {
 	t.Helper()
 	key, err := callerjwt.GenerateKeyPair()
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	ring := callerjwt.KeyRing{Active: key}
 	issuer, err := callerjwt.NewIssuer(ring)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	token, err := issuer.Issue(callerjwt.IssueRequest{Namespace: "user-space-alice", ServiceAccountName: "client", AppRef: "client", Viewer: "alice", ClientAppid: "test-client"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	jwks, err := callerjwt.BuildJWKS(ring)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	public, err := json.Marshal(jwks)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	srr := &srrv1alpha1.SharedRouteRegistry{ObjectMeta: metav1.ObjectMeta{Name: "shared", Namespace: "shared", UID: "shared"}, Spec: srrv1alpha1.SharedRouteRegistrySpec{EntranceClass: srrv1alpha1.EntranceClassShared, HostPatterns: []string{"shared.alice.example.org"}, Upstream: srrv1alpha1.UpstreamRef{ServiceName: "business", Port: 80}}}
 	policy := desiredSharedRouteSecurityPolicy(srr)
 	providers, _, _ := unstructured.NestedSlice(policy.Object, "spec", "jwt", "providers")
@@ -80,9 +71,7 @@ func callerJWTEnvoyContract(t *testing.T) (string, map[string]any, map[string]an
 func internalIdentityHeaderSettings(t *testing.T) map[string]any {
 	t.Helper()
 	raw, err := os.ReadFile("../../../../app-gateway/.olares/config/cluster/deploy/app-gateway-strip-identity-headers.yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	var obj map[string]any
 	if err = k8syaml.NewYAMLOrJSONDecoder(bytes.NewReader(raw), 4096).Decode(&obj); err != nil && err != io.EOF {
 		t.Fatal(err)

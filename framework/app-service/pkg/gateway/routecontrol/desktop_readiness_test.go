@@ -14,6 +14,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
+
+	"github.com/stretchr/testify/require"
 )
 
 func TestDesktopReadyTracksLiveProbeFailureAndRecovery(t *testing.T) {
@@ -50,42 +52,28 @@ func TestDesktopReadyTracksLiveProbeFailureAndRecovery(t *testing.T) {
 	gateway.SetGroupVersionKind(gatewayGVK)
 	gateway.SetName(defaultGatewayName)
 	gateway.SetNamespace(defaultGatewayNS)
-	if err := c.Create(ctx, gateway); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, c.Create(ctx, gateway))
 	for name, section := range map[string]string{srr.Name: l4MTLSGatewaySectN, srr.Name + ".l4-authz": l4AuthzSection} {
 		route := &unstructured.Unstructured{}
 		route.SetGroupVersionKind(schema.GroupVersionKind{Group: "gateway.networking.k8s.io", Version: "v1", Kind: "HTTPRoute"})
-		if err := c.Get(ctx, client.ObjectKey{Namespace: srr.Namespace, Name: name}, route); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, c.Get(ctx, client.ObjectKey{Namespace: srr.Namespace, Name: name}, route))
 		route.Object["status"] = map[string]any{"parents": []any{map[string]any{"parentRef": ancestor(section), "controllerName": "gateway.envoyproxy.io/gatewayclass-controller", "conditions": conditions("Accepted", "ResolvedRefs")}}}
-		if err := c.Update(ctx, route); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, c.Update(ctx, route))
 	}
 	for _, gvk := range []schema.GroupVersionKind{securityPolicyGVK} {
 		policy := &unstructured.Unstructured{}
 		policy.SetGroupVersionKind(gvk)
 		name := securityPolicyName(srr)
-		if err := c.Get(ctx, client.ObjectKey{Namespace: srr.Namespace, Name: name}, policy); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, c.Get(ctx, client.ObjectKey{Namespace: srr.Namespace, Name: name}, policy))
 		policy.Object["status"] = policyStatus(l4MTLSGatewaySectN)
-		if err := c.Update(ctx, policy); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, c.Update(ctx, policy))
 	}
 	patch := entryPatchObject(GatewayRef{}, client.ObjectKeyFromObject(srr))
-	if err := c.Get(ctx, client.ObjectKeyFromObject(patch), patch); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(patch), patch))
 	parent := ancestor("")
 	delete(parent, "sectionName")
 	patch.Object["status"] = map[string]any{"ancestors": []any{map[string]any{"ancestorRef": parent, "controllerName": "gateway.envoyproxy.io/gatewayclass-controller", "conditions": conditions("Accepted", "Programmed")}}}
-	if err := c.Update(ctx, patch); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, c.Update(ctx, patch))
 	for name, section := range map[string]string{"app-gateway-l4-entry-mtls": l4MTLSGatewaySectN, "app-gateway-l4-authz-mtls": l4AuthzSection} {
 		p := &unstructured.Unstructured{Object: map[string]any{"spec": map[string]any{
 			"headers":   map[string]any{"earlyRequestHeaders": entryIdentityHeaderSettings()},
@@ -98,9 +86,7 @@ func TestDesktopReadyTracksLiveProbeFailureAndRecovery(t *testing.T) {
 		p.SetGroupVersionKind(schema.GroupVersionKind{Group: "gateway.envoyproxy.io", Version: "v1alpha1", Kind: "ClientTrafficPolicy"})
 		p.SetName(name)
 		p.SetNamespace(defaultGatewayNS)
-		if err := c.Create(ctx, p); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, c.Create(ctx, p))
 	}
 	if err := servingReadiness(ctx, c, GatewayRef{}, srr, srr.Name); err != nil {
 		t.Fatal("fixture must pass every structural check", err)
@@ -114,13 +100,9 @@ func TestDesktopReadyTracksLiveProbeFailureAndRecovery(t *testing.T) {
 			failure = fmt.Errorf("Desktop Entry probe returned HTTP %d", code)
 		}
 		result, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(srr)})
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		live := &srrv1alpha1.SharedRouteRegistry{}
-		if err := c.Get(ctx, client.ObjectKeyFromObject(srr), live); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(srr), live))
 		want, reason, retry := metav1.ConditionTrue, ReasonDesktopEntryAuthorizationReady, 30*time.Second
 		if failure != nil {
 			want, reason, retry = metav1.ConditionFalse, ReasonAwaitingDataPlane, 5*time.Second

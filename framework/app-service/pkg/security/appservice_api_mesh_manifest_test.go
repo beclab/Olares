@@ -26,6 +26,8 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	syaml "sigs.k8s.io/yaml"
+
+	"github.com/stretchr/testify/require"
 )
 
 func renderAppServiceMeshManifests(t *testing.T, values map[string]any) (map[string]map[string]any, error) {
@@ -68,9 +70,7 @@ func renderMeshRelease(t *testing.T, release, namespace string, onlyReleaseNames
 	var cluster engine.ClientProvider
 	if len(inputs) > 0 {
 		scheme := runtime.NewScheme()
-		if err := core.AddToScheme(scheme); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, core.AddToScheme(scheme))
 		cluster = activationLookupClient{dynamicfake.NewSimpleDynamicClient(scheme, inputs...)}
 	}
 	return renderMeshWithCluster(t, release, namespace, onlyReleaseNamespace, values, cluster, templates...)
@@ -185,17 +185,13 @@ func renderMeshWithCluster(t *testing.T, release, namespace string, onlyReleaseN
 			continue
 		}
 		data, err := os.ReadFile(file)
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		c.Templates = append(c.Templates, &chart.File{Name: "templates/" + filepath.Base(file), Data: data})
 		addL4ReleaseFile(t, c, file)
 	}
 	values["rootPath"] = "/olares"
 	input, err := chartutil.ToRenderValues(c, values, chartutil.ReleaseOptions{Name: release, Namespace: namespace}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	var files map[string]string
 	if cluster == nil {
 		files, err = engine.Render(c, input)
@@ -235,13 +231,9 @@ func renderMeshWithCluster(t *testing.T, release, namespace string, onlyReleaseN
 			t.Fatalf("Helm also emitted controller policy %s", key)
 		}
 		data, err := syaml.Marshal(o.Object)
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		var obj map[string]any
-		if err := yaml.Unmarshal(data, &obj); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, yaml.Unmarshal(data, &obj))
 		resources[key] = obj
 	}
 	addControllerMeshPolicies(t, resources)
@@ -256,9 +248,7 @@ func addL4ReleaseFile(t *testing.T, c *chart.Chart, template string) {
 		return
 	}
 	manifest, err := os.ReadFile("../../../l4-bfl-proxy/.olares/Olares.yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	c.Files = append(c.Files, &chart.File{Name: "l4-proxy-release.yaml", Data: manifest})
 }
 
@@ -271,9 +261,7 @@ func TestStrictSettingsGatewayAppServiceWrite(t *testing.T) {
 		resources, err := renderAppServiceMeshManifests(t, map[string]any{"appServiceAPI": map[string]any{
 			"strict": strict, "tenants": []string{"alice", "bob"},
 		}})
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		return resources
 	}
 	prepared := render(false)
@@ -308,13 +296,9 @@ func TestStrictSettingsGatewayAppServiceWrite(t *testing.T) {
 	}
 
 	payload, err := json.Marshal(active[ingress])
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	var policy netv1.NetworkPolicy
-	if err := json.Unmarshal(payload, &policy); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, json.Unmarshal(payload, &policy))
 	policy.Annotations = map[string]string{"meta.helm.sh/release-name": "os-framework", "meta.helm.sh/release-namespace": "os-framework"}
 	if !IsSettingsGatewayAppServiceIngress(&policy) {
 		t.Fatalf("rendered Settings ingress differs from the controller contract: %+v", policy.Spec)
@@ -351,17 +335,11 @@ func TestAppServiceAPIIngressScopesTenantSystemServers(t *testing.T) {
 	resources, err := renderAppServiceMeshManifests(t, map[string]any{"appServiceAPI": map[string]any{
 		"strict": true, "tenants": []string{"alice", "bob"},
 	}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	payload, err := json.Marshal(resources["NetworkPolicy/"+SystemServerAppServiceIngressName])
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	var policy netv1.NetworkPolicy
-	if err := json.Unmarshal(payload, &policy); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, json.Unmarshal(payload, &policy))
 	policy.Annotations = map[string]string{"meta.helm.sh/release-name": "os-framework", "meta.helm.sh/release-namespace": "os-framework"}
 	selector := map[string]string{"app": "systemserver", platformMeshControlPlaneLabel: "os-mesh"}
 	want := []netv1.NetworkPolicyIngressRule{{
@@ -407,9 +385,7 @@ func TestAppServiceAPIMeshRolloutAndPortBoundaries(t *testing.T) {
 	}
 
 	baseline, err := renderAppServiceMeshManifests(t, map[string]any{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	if baseline["Server/app-service-api"] != nil {
 		t.Fatal("API policies require installer-supplied tenant inventory")
 	}
@@ -418,9 +394,7 @@ func TestAppServiceAPIMeshRolloutAndPortBoundaries(t *testing.T) {
 	}
 	preparing := meshValues(false)
 	prepared, err := renderAppServiceMeshManifests(t, preparing)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	const app = "StatefulSet/app-service"
 	const market = "Deployment/market-deployment"
 	if prepared["Server/app-service-api"] == nil {
@@ -441,9 +415,7 @@ func TestAppServiceAPIMeshRolloutAndPortBoundaries(t *testing.T) {
 
 	activeValues := meshValues(true)
 	withoutMarketStrict, err := renderAppServiceMeshManifests(t, activeValues)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	if withoutMarketStrict["HTTPRoute/market-lifecycle-alice"] != nil ||
 		withoutMarketStrict["AuthorizationPolicy/market-cluster-apps"] != nil ||
 		withoutMarketStrict["AuthorizationPolicy/market-status-user"] == nil {
@@ -461,13 +433,9 @@ func TestAppServiceAPIMeshRolloutAndPortBoundaries(t *testing.T) {
 	}
 	bootstrap := withoutMarketStrict["NetworkPolicy/"+MarketAppServiceIngressName]
 	policyJSON, err := json.Marshal(bootstrap)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	var policy netv1.NetworkPolicy
-	if err := json.Unmarshal(policyJSON, &policy); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, json.Unmarshal(policyJSON, &policy))
 	policy.Annotations = map[string]string{"meta.helm.sh/release-name": "os-framework", "meta.helm.sh/release-namespace": "os-framework"}
 	if !IsMarketAppServiceIngress(&policy) {
 		t.Fatal("rendered Market bootstrap differs from the controller contract")
@@ -484,9 +452,7 @@ func TestAppServiceAPIMeshRolloutAndPortBoundaries(t *testing.T) {
 	activeValues["appServiceAPI"].(map[string]any)["userProvisioners"] = []string{"alice"}
 	activeValues["marketBackendMTLS"] = map[string]any{"prepare": true, "activate": true, "tenants": []string{"alice", "bob"}}
 	rollout, err := renderAppServiceMeshManifests(t, activeValues)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	if rollout["Server/market-backend"] == nil || rollout["Server/market-chart-repository"] == nil {
 		t.Fatal("Market rollout needs strict ingress for both API and Chart")
 	}
@@ -508,9 +474,7 @@ func TestAppServiceAPIMeshRolloutAndPortBoundaries(t *testing.T) {
 	}
 	mesh["marketLifecycleTenants"] = []string{"alice"}
 	scoped, err := renderAppServiceMeshManifests(t, activeValues)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	if scoped["AuthorizationPolicy/market-lifecycle-alice"] == nil ||
 		scoped["AuthorizationPolicy/market-lifecycle-bob"] != nil {
 		t.Fatal("discovery of a read-only tenant changed the explicit Market write cohort")
@@ -518,9 +482,7 @@ func TestAppServiceAPIMeshRolloutAndPortBoundaries(t *testing.T) {
 	mesh["marketLifecycleTenants"] = []string{"alice", "bob"}
 	activeValues["marketBackendMTLS"] = map[string]any{"prepare": true, "activate": true, "tenants": []string{"bob", "alice"}}
 	active, err := renderAppServiceMeshManifests(t, activeValues)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	metadata := podMetadata(active, app)
 	annotations := metadata["annotations"].(map[string]any)
 	if annotations["linkerd.io/inject"] != "enabled" ||
@@ -678,16 +640,12 @@ func TestSystemAppFrontendsRequireEntryMeshOnFreshInstall(t *testing.T) {
 		"userspace": map[string]any{"appCache": "/cache", "appData": "/app", "userData": "/user"},
 	}
 	resources, err := renderMeshManifestsInNamespace(t, namespace, true, values, chart+"olares-app.yaml", chart+"traffic-policy-enrollment.yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	enrollment := resources["RoleBinding/olares-mesh-system-apps-alice"]
 	profile := enrollment["metadata"].(map[string]any)["labels"].(map[string]any)["traffic.olares.io/release-mesh"].(string)
 	for _, name := range trafficpolicy.Templates(profile, namespace, namespace) {
 		objects, err := trafficpolicy.Objects(name, trafficpolicy.Inputs{Namespace: namespace, Tenant: "alice"})
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		for _, o := range objects {
 			if o.GetNamespace() != namespace {
 				t.Fatalf("frontend policy targets another tenant: %s", o.GetNamespace())
@@ -745,9 +703,7 @@ func TestFilesBackendHTTPMeshRequiresRegisteredMethodPathAndCaller(t *testing.T)
 		}, chart)
 	}
 	defaults, err := renderMeshManifests(t, map[string]any{"fs_type": "local"}, chart, deploy)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	service := defaults["Service/files-service"]["spec"].(map[string]any)
 	port := service["ports"].([]any)[0].(map[string]any)
 	server := defaults["Server/files-backend-http"]["spec"].(map[string]any)
@@ -763,9 +719,7 @@ func TestFilesBackendHTTPMeshRequiresRegisteredMethodPathAndCaller(t *testing.T)
 		t.Fatalf("mesh Server must leave the SMB listener unchanged: %v", samba)
 	}
 	docs, err := render("os-framework", true, grant)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	spec := docs["Server/files-backend-http"]["spec"].(map[string]any)
 	if spec["port"] != 80 || spec["accessPolicy"] != "deny" {
 		t.Fatalf("Files strict Server changed scope: %v", spec)
@@ -822,9 +776,7 @@ func TestMarketMeshRequiresEnrollmentAndMatchingTenant(t *testing.T) {
 		}
 	}
 	dynamic, err := renderAppServiceMeshManifests(t, values(true, true))
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	if dynamic["Server/market-backend"] == nil || dynamic["NetworkPolicy/market-backend-mtls-ingress"] == nil ||
 		dynamic["HTTPRoute/market-provider-alice"] != nil || dynamic["AuthorizationPolicy/market-chart-read"] == nil {
 		t.Fatal("controller-only enrollment must preserve the strict listener and Chart reader")
@@ -833,9 +785,7 @@ func TestMarketMeshRequiresEnrollmentAndMatchingTenant(t *testing.T) {
 	var marketImage any
 	for _, activate := range []bool{false, true} {
 		resources, err := renderAppServiceMeshManifests(t, values(true, activate, "alice", "bob"))
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		const enrollment = "traffic.olares.io/market-backend-mtls"
 		server := resources["Server/market-backend"]["spec"].(map[string]any)
 		if server["port"] != 8080 || server["accessPolicy"] != "deny" ||
@@ -953,13 +903,9 @@ func addControllerMeshPolicies(t *testing.T, docs map[string]map[string]any) {
 	for ns := range namespaces {
 		for _, p := range catalog.MeshPolicies(ns, objects) {
 			data, err := syaml.Marshal(p)
-			if err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, err)
 			var doc map[string]any
-			if err := yaml.Unmarshal(data, &doc); err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, yaml.Unmarshal(data, &doc))
 			docs["NetworkPolicy/"+p.Name] = doc
 		}
 	}

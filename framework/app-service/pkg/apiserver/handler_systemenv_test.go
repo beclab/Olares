@@ -13,6 +13,7 @@ import (
 	"github.com/beclab/Olares/framework/app-service/pkg/testutil"
 	sysv1alpha1 "github.com/beclab/api/api/sys.bytetrade.io/v1alpha1"
 	"github.com/emicklei/go-restful/v3"
+	"github.com/stretchr/testify/require"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -81,18 +82,14 @@ func TestBatchUpdateSystemEnvsPreservesAdministratorBoundary(t *testing.T) {
 							Message json.RawMessage `json:"message"`
 							Data    json.RawMessage `json:"data"`
 						}
-						if err := json.Unmarshal(data, &response); err != nil {
-							t.Fatal(err)
-						}
+						require.NoError(t, json.Unmarshal(data, &response))
 						if response.Code == nil || *response.Code != 0 || string(response.Message) != "null" || rec.Header().Get("Cache-Control") != "no-store" {
 							t.Fatal("unexpected Settings response envelope or cache policy")
 						}
 						data = response.Data
 					}
 					var updates []sysv1alpha1.EnvVarSpec
-					if err := json.Unmarshal(data, &updates); err != nil {
-						t.Fatal(err)
-					}
+					require.NoError(t, json.Unmarshal(data, &updates))
 					if tc.body == "[]" {
 						if updates == nil || len(updates) != 0 {
 							t.Fatal("empty save must return an empty array")
@@ -103,9 +100,7 @@ func TestBatchUpdateSystemEnvsPreservesAdministratorBoundary(t *testing.T) {
 				}
 
 				var saved sysv1alpha1.SystemEnv
-				if err := ctrlClient.Get(t.Context(), client.ObjectKeyFromObject(env), &saved); err != nil {
-					t.Fatal(err)
-				}
+				require.NoError(t, ctrlClient.Get(t.Context(), client.ObjectKeyFromObject(env), &saved))
 				if saved.Value != tc.value {
 					t.Fatal("save did not preserve the expected administrator boundary")
 				}
@@ -153,9 +148,7 @@ func TestBatchUpdateSystemEnvsPreservesAdministratorBoundary(t *testing.T) {
 			if rec.Code != tc.status || strings.Contains(rec.Body.String(), rejectedValue) {
 				t.Fatalf("got HTTP %d, want safe HTTP %d", rec.Code, tc.status)
 			}
-			if err := backend.Get(t.Context(), client.ObjectKeyFromObject(env), &saved); err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, backend.Get(t.Context(), client.ObjectKeyFromObject(env), &saved))
 			if saved.Value != tc.value {
 				t.Fatal("a concurrent save changed the persisted value before retry")
 			}
@@ -179,9 +172,7 @@ func TestBatchUpdateSystemEnvsPreservesAdministratorBoundary(t *testing.T) {
 func invokeSystemEnvSave(t *testing.T, handler *Handler, path, caller, body string) *httptest.ResponseRecorder {
 	t.Helper()
 	container := restful.NewContainer()
-	if err := addServiceToContainer(container, handler); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, addServiceToContainer(container, handler))
 	req := httptest.NewRequest(http.MethodPut, "/app-service/v1"+path, strings.NewReader(body))
 	req.Header.Set("Content-Type", restful.MIME_JSON)
 	if caller != "" {

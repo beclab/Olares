@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/require"
 	"helm.sh/helm/v3/pkg/chart"
 	"helm.sh/helm/v3/pkg/chartutil"
 	"helm.sh/helm/v3/pkg/engine"
@@ -34,9 +35,7 @@ func TestTenantActivationMesh(t *testing.T) {
 			docs, err := renderMeshManifestsInNamespace(t, space, false, values,
 				systemserver+"activation-mesh.yaml", systemserver+"nonce-mesh.yaml",
 				launcher+"bfl-vault-rpc-mtls.yaml", vault)
-			if err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, err)
 			spec := func(kind, name, ns string) map[string]any {
 				t.Helper()
 				doc := docs[kind+"/"+name]
@@ -127,9 +126,7 @@ func TestWizardChartInjectsAuthenticatedInboundMeshWithoutChangingImage(t *testi
 	docs, err := renderMeshRelease(t, "wizard-alice", "user-space-alice", false, map[string]any{
 		"bfl": map[string]any{"username": "alice"}, "userspace": map[string]any{"userData": "/olares"},
 	}, wizardTemplates+"wizard_deploy.yaml", wizardTemplates+"wizard_ingress.yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	pod := docs["Deployment/wizard"]["spec"].(map[string]any)["template"].(map[string]any)
 	annotations := pod["metadata"].(map[string]any)["annotations"].(map[string]any)
 	spec := pod["spec"].(map[string]any)
@@ -159,9 +156,7 @@ func TestWizardChartInjectsAuthenticatedInboundMeshWithoutChangingImage(t *testi
 		"desktop":   map[string]any{"nodeport": 30180},
 		"userspace": map[string]any{"userData": "/olares"},
 	}, wizardTemplates+"wizard_deploy.yaml", wizardTemplates+"wizard_ingress.yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	if len(docs) != 3 {
 		t.Fatalf("legacy values exposed the tenant Wizard: %v", docs)
 	}
@@ -179,9 +174,7 @@ func TestWizardNodePortPreservesTheActivationBoundary(t *testing.T) {
 			wizardTemplates+"wizard_deploy.yaml", wizardTemplates+"wizard_ingress.yaml")
 	}
 	docs, err := render(namespace)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	spec := func(kind, name string) map[string]any {
 		t.Helper()
 		doc := docs[kind+"/"+name]
@@ -209,9 +202,7 @@ func TestWizardNodePortPreservesTheActivationBoundary(t *testing.T) {
 func TestTenantAuthAliasSelectsTheSharedReceiver(t *testing.T) {
 	const chart = "../../../authelia/.olares/config/user/helm-charts/auth/templates/auth_deploy.yaml"
 	docs, err := renderMeshManifestsInNamespace(t, "user-space-alice", false, map[string]any{"bfl": map[string]any{"username": "alice"}}, chart)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	spec := docs["Service/authelia-backend-svc"]["spec"].(map[string]any)
 	if spec["type"] != "ExternalName" || spec["externalName"] != "authelia-backend.os-framework.svc.cluster.local" || docs["Service/authelia-backend"] != nil || docs["NetworkPolicy/authelia-app-gateway"] != nil {
 		t.Fatalf("unexpected tenant Auth path: %v", docs)
@@ -223,9 +214,7 @@ func TestFixedAuthProxyGrants(t *testing.T) {
 	for _, tenant := range []string{"alice", "bob"} {
 		ns := "user-space-" + tenant
 		docs, err := renderMeshManifestsInNamespace(t, ns, false, map[string]any{"bfl": map[string]any{"username": tenant}}, chart)
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		for _, rule := range []struct {
 			method, path string
 			callers      []string
@@ -272,9 +261,7 @@ func TestStrictAutheliaBackendHTTPGrants(t *testing.T) {
 	render := func(enforce bool, grants ...map[string]any) (map[string]map[string]any, error) {
 		var enrollment frameworkmesh.LegacyAuth
 		data, err := json.Marshal(map[string]any{"enforce": enforce, "grants": grants})
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		if err = json.Unmarshal(data, &enrollment); err != nil {
 			t.Fatal(err)
 		}
@@ -283,9 +270,7 @@ func TestStrictAutheliaBackendHTTPGrants(t *testing.T) {
 			return nil, err
 		}
 		scheme := runtime.NewScheme()
-		if err := corev1.AddToScheme(scheme); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, corev1.AddToScheme(scheme))
 		var inputs []runtime.Object
 		if enforce {
 			inputs = append(inputs, &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: frameworkmesh.AuthEnrollmentName, Namespace: "os-framework", Labels: map[string]string{"app.kubernetes.io/managed-by": "olares-traffic-policy-controller"}}, Immutable: ptr.To(true)})
@@ -302,9 +287,7 @@ func TestStrictAutheliaBackendHTTPGrants(t *testing.T) {
 	}
 	for _, enforce := range []bool{false, true} {
 		docs, err := render(enforce)
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		pod := docs["Deployment/authelia-backend"]["spec"].(map[string]any)["template"].(map[string]any)
 		annotations := pod["metadata"].(map[string]any)["annotations"].(map[string]any)
 		policy := annotations["config.linkerd.io/default-inbound-policy"]
@@ -331,9 +314,7 @@ func TestStrictAutheliaBackendHTTPGrants(t *testing.T) {
 	}
 	verify := map[string]any{"method": "GET", "path": "/api/verify", "tenants": []any{"alice"}}
 	docs, err := render(true, verify)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	checkExactAuthGrant(t, docs, "auth-backend-verify", "auth-backend-http", "GET", "/api/verify",
 		"bytetrade-sys-ops", "user-system-alice")
 	np := docs["NetworkPolicy/auth-backend-http-mesh"]["spec"].(map[string]any)
@@ -350,9 +331,7 @@ func TestStrictAutheliaBackendHTTPGrants(t *testing.T) {
 		t.Fatalf("Auth backend transport is broader than enrolled tenant proxies: %v", np)
 	}
 	vaultDocs, err := render(true, map[string]any{"method": "GET", "path": "/api/verify", "vault": true})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	checkExactAuthGrant(t, vaultDocs, "auth-backend-verify", "auth-backend-http", "GET", "/api/verify", "bfl-vault", "os-framework")
 	if _, err := render(true, verify, verify); err == nil {
 		t.Fatal("duplicate backend grant accepted")
@@ -414,9 +393,7 @@ func TestStrictAuthBackendIsOutsideBroadSystemIngress(t *testing.T) {
 			continue
 		}
 		sel, err := metav1.LabelSelectorAsSelector(&np.Spec.PodSelector)
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		if sel.Matches(legacy) {
 			checked = true
 			if sel.Matches(strict) {
@@ -447,9 +424,7 @@ func TestVaultHTTPGrantBoundariesAtBothHops(t *testing.T) {
 			"bfl":              map[string]any{"username": "alice", "prepareAPIMesh": true, "vaultRPCPostOnly": postOnly},
 			"vaultRPCPostOnly": postOnly,
 		}, tenant, framework, launcher)
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		publicMethod := ""
 		if postOnly {
 			publicMethod = "POST"
@@ -493,9 +468,7 @@ func TestVaultDeploymentRollsAfterFrameworkMeshActivation(t *testing.T) {
 	var previous map[string]any
 	for _, strict := range []bool{false, true} {
 		docs, err := renderMeshManifests(t, map[string]any{"appServiceAPI": map[string]any{"strict": strict}}, vault)
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		template := docs["Deployment/vault-server"]["spec"].(map[string]any)["template"].(map[string]any)
 		annotations := template["metadata"].(map[string]any)["annotations"].(map[string]any)
 		if (annotations["traffic.olares.io/mesh-ready"] == "true") != strict ||
@@ -521,21 +494,15 @@ func TestVaultAndFilesLegacyUpgradeUsesTheObservedInjectorAndRetainsEnrollment(t
 		filesFile: "../../../files/.olares/config/cluster/deploy/files_deploy.yaml",
 	} {
 		data, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		bundle.Templates = append(bundle.Templates, &chart.File{Name: file, Data: data})
 	}
 	values, err := chartutil.ToRenderValues(bundle, map[string]any{"rootPath": "/olares"},
 		chartutil.ReleaseOptions{Name: "os-framework", Namespace: "os-framework", IsUpgrade: true}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	scheme := runtime.NewScheme()
 	for _, add := range []func(*runtime.Scheme) error{appsv1.AddToScheme, corev1.AddToScheme} {
-		if err := add(scheme); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, add(scheme))
 	}
 	for _, phase := range []string{"ready", "stale", "unavailable", "already enrolled"} {
 		t.Run(phase, func(t *testing.T) {
@@ -557,9 +524,7 @@ func TestVaultAndFilesLegacyUpgradeUsesTheObservedInjectorAndRetainsEnrollment(t
 			}
 			kube := activationLookupClient{dynamicfake.NewSimpleDynamicClient(scheme, injector, vault, files)}
 			rendered, err := engine.RenderWithClientProvider(bundle, values, kube)
-			if err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, err)
 			for _, file := range []string{vaultFile, filesFile} {
 				if got := strings.Contains(rendered[bundle.Name()+"/"+file], marker); got != (phase == "ready" || phase == "already enrolled") {
 					t.Errorf("incorrect rollout marker in %s: %t", file, got)
@@ -572,18 +537,14 @@ func TestVaultAndFilesLegacyUpgradeUsesTheObservedInjectorAndRetainsEnrollment(t
 func TestSystemServerFreshInstallUsesApplicationRBAC(t *testing.T) {
 	const chart = "../../../system-server/.olares/config/user/helm-charts/systemserver/templates/"
 	source, err := os.ReadFile(chart + "systemserver_deploy.yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	for _, tenant := range []string{"alice", "bob"} {
 		ns := "user-space-" + tenant
 		bfl := map[string]any{"username": tenant}
 		values := map[string]any{"bfl": bfl}
 		render := func() map[string]map[string]any {
 			docs, err := renderMeshManifestsInNamespace(t, ns, false, values, chart+"activation-mesh.yaml", chart+"systemserver_deploy.yaml")
-			if err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, err)
 			return docs
 		}
 		docs := render()
@@ -620,9 +581,7 @@ func TestSystemServerFreshInstallUsesApplicationRBAC(t *testing.T) {
 func TestNetworkPolicyWriterGuardCoversEveryNamespaceAndOperation(t *testing.T) {
 	const guard = "../../../../cli/pkg/bootstrap/trafficpolicy/olares-traffic-policy-controller.yaml"
 	docs, err := renderMeshManifestsInNamespace(t, "os-framework", false, map[string]any{}, guard)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	const name = "olares-traffic-policy-controller"
 	policy := docs["ValidatingAdmissionPolicy/"+name]["spec"].(map[string]any)
 	binding := docs["ValidatingAdmissionPolicyBinding/"+name]["spec"].(map[string]any)

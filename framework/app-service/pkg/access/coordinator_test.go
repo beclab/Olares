@@ -20,6 +20,8 @@ import (
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	ctrlfake "sigs.k8s.io/controller-runtime/pkg/client/fake"
+
+	"github.com/stretchr/testify/require"
 )
 
 func TestLeaseContenderCannotStartWriter(t *testing.T) {
@@ -33,9 +35,7 @@ func TestLeaseContenderCannotStartWriter(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
 	wrote := make(chan struct{}, 1)
-	if err := runElected(ctx, lock, func(context.Context) { wrote <- struct{}{} }); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, runElected(ctx, lock, func(context.Context) { wrote <- struct{}{} }))
 	select {
 	case <-wrote:
 		t.Fatal("non-holder started a policy writer")
@@ -46,9 +46,7 @@ func TestLeaseContenderCannotStartWriter(t *testing.T) {
 func TestAdmittedGuardsAreRequiredForProjection(t *testing.T) {
 	ctx := context.Background()
 	c := admissionGuardFixture(t)
-	if err := guardsReady(ctx, c); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, guardsReady(ctx, c))
 	for _, tc := range []struct {
 		name   string
 		change func(*admissionregv1.ValidatingAdmissionPolicyBindingSpec)
@@ -68,13 +66,9 @@ func TestAdmittedGuardsAreRequiredForProjection(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			c := admissionGuardFixture(t)
 			var binding admissionregv1.ValidatingAdmissionPolicyBinding
-			if err := c.Get(ctx, client.ObjectKey{Name: requiredGuards[0]}, &binding); err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, c.Get(ctx, client.ObjectKey{Name: requiredGuards[0]}, &binding))
 			tc.change(&binding.Spec)
-			if err := c.Update(ctx, &binding); err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, c.Update(ctx, &binding))
 			if err := guardsReady(ctx, c); err == nil {
 				t.Fatal("invalid admission policy binding approved projection")
 			}
@@ -150,13 +144,9 @@ func TestProjectionWriterGuardBindsOnlyManagedObjects(t *testing.T) {
 			ctx := context.Background()
 			c := admissionGuardFixture(t)
 			var binding admissionregv1.ValidatingAdmissionPolicyBinding
-			if err := c.Get(ctx, client.ObjectKey{Name: writerGuard}, &binding); err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, c.Get(ctx, client.ObjectKey{Name: writerGuard}, &binding))
 			tc.change(&binding.Spec)
-			if err := c.Update(ctx, &binding); err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, c.Update(ctx, &binding))
 			err := guardsReady(ctx, c)
 			if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
 				t.Fatalf("guardsReady() = %v, want %q", err, tc.want)
@@ -168,14 +158,10 @@ func TestProjectionWriterGuardBindsOnlyManagedObjects(t *testing.T) {
 func admissionGuardFixture(t *testing.T) client.Client {
 	t.Helper()
 	manifest, err := os.Open("../../../app-gateway/.olares/config/cluster/deploy/access-admission-policies.yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	defer manifest.Close()
 	scheme := runtime.NewScheme()
-	if err := admissionregv1.AddToScheme(scheme); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, admissionregv1.AddToScheme(scheme))
 	decoder := yaml.NewYAMLOrJSONDecoder(manifest, 4096)
 	var objects []client.Object
 	for {
@@ -188,9 +174,7 @@ func admissionGuardFixture(t *testing.T) client.Client {
 		switch object.GetKind() {
 		case "ValidatingAdmissionPolicy":
 			var policy admissionregv1.ValidatingAdmissionPolicy
-			if err := runtime.DefaultUnstructuredConverter.FromUnstructured(object.Object, &policy); err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, runtime.DefaultUnstructuredConverter.FromUnstructured(object.Object, &policy))
 			policy.Generation = 2
 			policy.Status = admissionregv1.ValidatingAdmissionPolicyStatus{
 				ObservedGeneration: policy.Generation, TypeChecking: &admissionregv1.TypeChecking{},
@@ -198,9 +182,7 @@ func admissionGuardFixture(t *testing.T) client.Client {
 			objects = append(objects, &policy)
 		case "ValidatingAdmissionPolicyBinding":
 			var binding admissionregv1.ValidatingAdmissionPolicyBinding
-			if err := runtime.DefaultUnstructuredConverter.FromUnstructured(object.Object, &binding); err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, runtime.DefaultUnstructuredConverter.FromUnstructured(object.Object, &binding))
 			objects = append(objects, &binding)
 		}
 	}
@@ -229,9 +211,7 @@ func TestLeaseHolderStopsItsWriterBeforeReturning(t *testing.T) {
 		t.Fatal("the lease holder did not start the writer")
 	}
 	cancel()
-	if err := <-done; err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, <-done)
 	select {
 	case <-stopped:
 	default:
@@ -253,20 +233,12 @@ func TestCancelledWriterCannotPublishProjection(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	c, u := bindingFixture(t, RouteModeDirect)
 	b, err := readBinding(u)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := b.resolve(ctx, c); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
+	require.NoError(t, b.resolve(ctx, c))
 	plan, err := CompilePolicy(b.policy, true)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	objects, err := BuildLinkerdObjects(plan, b.policy)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	cancel()
 	if err := applyProjections(ctx, c, objects); err != context.Canceled {
 		t.Fatalf("cancelled writer did not stop: %v", err)

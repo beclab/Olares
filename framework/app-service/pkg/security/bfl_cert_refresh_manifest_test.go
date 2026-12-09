@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v3"
 	"helm.sh/helm/v3/pkg/chart"
 	"helm.sh/helm/v3/pkg/chartutil"
@@ -18,22 +19,14 @@ func TestBFLRefreshIdentityIsAlwaysCreatedWithoutAPICredentials(t *testing.T) {
 	const ns = "user-space-example"
 	const file = "templates/bfl-cert-refresh-serviceaccount.yaml"
 	data, err := os.ReadFile(filepath.Join("../../..", "bfl/.olares/config/launcher", file))
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	c := &chart.Chart{Metadata: &chart.Metadata{Name: "launcher"}, Templates: []*chart.File{{Name: file, Data: data}}}
 	values, err := chartutil.ToRenderValues(c, nil, chartutil.ReleaseOptions{Name: "launcher", Namespace: ns}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	files, err := engine.Render(c, values)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	var got map[string]any
-	if err := yaml.Unmarshal([]byte(files["launcher/"+file]), &got); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, yaml.Unmarshal([]byte(files["launcher/"+file]), &got))
 	want := map[string]any{
 		"apiVersion": "v1", "kind": "ServiceAccount", "automountServiceAccountToken": false,
 		"metadata": map[string]any{"name": "bfl-cert-refresh", "namespace": ns},
@@ -54,9 +47,7 @@ func TestBFLAPIMTLSActivatesOnlyForItsTenantAndDefaultsToDeny(t *testing.T) {
 		t.Fatal("refusing to pair a BFL API with another tenant's identities")
 	}
 	doc, err := render(ns, true, true)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	prepared, err := render(ns, false, false)
 	if err != nil || doc != prepared {
 		t.Fatalf("obsolete flags must not change the final policy set: %v", err)
@@ -166,9 +157,7 @@ func TestBFLAlwaysUsesStrictPolicyAndPreservesStorageAndImage(t *testing.T) {
 				"userspace_rand16": "initialuserspace", "appcache_rand16": "initialappcache", "dbdata_rand16": "initialdbdata",
 			},
 		}, chartDir+"bfl_deploy.yaml", chartDir+"bfl-api-mtls.yaml", chartDir+"bfl-cert-refresh-serviceaccount.yaml")
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		return docs
 	}
 	prepared, enforced := render(false), render(true)

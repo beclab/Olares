@@ -13,6 +13,7 @@ import (
 	discoverygrpc "github.com/envoyproxy/go-control-plane/envoy/service/discovery/v3"
 	cachetypes "github.com/envoyproxy/go-control-plane/pkg/cache/types"
 	resourcev3 "github.com/envoyproxy/go-control-plane/pkg/resource/v3"
+	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/test/bufconn"
@@ -99,29 +100,19 @@ func TestDeltaADSUpdatesAcknowledgedVersion(t *testing.T) {
 		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) {
 			return listener.DialContext(ctx)
 		}))
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	defer conn.Close()
 
 	stream, err := discoverygrpc.NewAggregatedDiscoveryServiceClient(conn).DeltaAggregatedResources(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	kind := resourcev3.ListenerType
-	if err := stream.Send(&discoverygrpc.DeltaDiscoveryRequest{TypeUrl: kind, Node: &corev3.Node{Id: defaultNodeID}}); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, stream.Send(&discoverygrpc.DeltaDiscoveryRequest{TypeUrl: kind, Node: &corev3.Node{Id: defaultNodeID}}))
 	response, err := stream.Recv()
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	if len(response.GetResources()) != 1 || response.GetResources()[0].GetName() != "https_443" || response.GetNonce() == "" {
 		t.Fatalf("listener was not delivered with an ACK nonce: %v", response)
 	}
-	if err := stream.Send(&discoverygrpc.DeltaDiscoveryRequest{TypeUrl: kind, ResponseNonce: response.GetNonce()}); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, stream.Send(&discoverygrpc.DeltaDiscoveryRequest{TypeUrl: kind, ResponseNonce: response.GetNonce()}))
 	key := resourceKey{kind, "https_443"}
 	applied := func() bool {
 		s.health.mu.RLock()
@@ -142,7 +133,5 @@ func TestDeltaADSUpdatesAcknowledgedVersion(t *testing.T) {
 	}
 	_ = conn.Close()
 	cancel()
-	if err := <-errCh; err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, <-errCh)
 }

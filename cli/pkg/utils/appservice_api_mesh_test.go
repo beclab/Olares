@@ -12,6 +12,8 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
+
+	"github.com/stretchr/testify/require"
 )
 
 func TestPrepareAppServiceAPIValues(t *testing.T) {
@@ -22,9 +24,7 @@ func TestPrepareAppServiceAPIValues(t *testing.T) {
 		"marketLinkerd":     true,
 	}
 	fresh := map[string]any{}
-	if err := prepareAppServiceAPIValues(fresh, nil, tenants); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, prepareAppServiceAPIValues(fresh, nil, tenants))
 	wantFresh := map[string]any{"strict": false,
 		"tenants": []string{"alice", "bob", "carol"}, "userProvisioners": []string{"alice"}}
 	if !reflect.DeepEqual(fresh["appServiceAPI"], wantFresh) || fresh["marketBackendMTLS"] != nil {
@@ -32,9 +32,7 @@ func TestPrepareAppServiceAPIValues(t *testing.T) {
 	}
 
 	upgrade := map[string]any{}
-	if err := prepareAppServiceAPIValues(upgrade, previous, tenants); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, prepareAppServiceAPIValues(upgrade, previous, tenants))
 	wantAPI := map[string]any{"strict": true,
 		"marketLifecycleTenants": []string{"alice"}, "systemEnvWriterTenants": []string{"alice"},
 		"tenants": []string{"alice", "bob", "carol"}, "userProvisioners": []string{"alice", "carol"}}
@@ -51,9 +49,7 @@ func TestPrepareAppServiceAPIValues(t *testing.T) {
 		"fullHTTPMesh": false, "appServiceAPIMesh": map[string]any{"activate": true},
 	}
 	fromLegacy := map[string]any{}
-	if err := prepareAppServiceAPIValues(fromLegacy, legacy, tenants); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, prepareAppServiceAPIValues(fromLegacy, legacy, tenants))
 	if !reflect.DeepEqual(fromLegacy["appServiceAPI"], wantFresh) {
 		t.Fatalf("migration enrolled a listener that was inactive in the legacy chart: %v", fromLegacy)
 	}
@@ -64,9 +60,7 @@ func TestPrepareAppServiceAPIValues(t *testing.T) {
 		"marketLifecycleTenants": []any{"alice"}, "systemEnvWriterTenants": []any{"alice"},
 	}
 	repeated := map[string]any{}
-	if err := prepareAppServiceAPIValues(repeated, previous, tenants); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, prepareAppServiceAPIValues(repeated, previous, tenants))
 	if !reflect.DeepEqual(repeated, upgrade) {
 		t.Fatalf("repeated upgrade changed the migrated policy: %v", repeated)
 	}
@@ -77,9 +71,7 @@ func TestPrepareAppServiceAPIValues(t *testing.T) {
 		"strict": false, "tenants": []any{"alice"}, "userProvisioners": []any{"alice"},
 	}
 	retry := map[string]any{}
-	if err := prepareAppServiceAPIValues(retry, previous, tenants); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, prepareAppServiceAPIValues(retry, previous, tenants))
 	if !reflect.DeepEqual(retry["appServiceAPI"], wantFresh) {
 		t.Fatalf("historical values overrode current security posture: %v", retry)
 	}

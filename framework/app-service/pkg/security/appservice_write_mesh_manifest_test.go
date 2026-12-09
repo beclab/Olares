@@ -4,6 +4,8 @@ import (
 	"reflect"
 	"regexp"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 )
 
 func TestAppServiceMeshScopedWrites(t *testing.T) {
@@ -25,9 +27,7 @@ func TestAppServiceMeshScopedWrites(t *testing.T) {
 			mesh["systemEnvWriterTenants"] = tenants
 		}
 		resources, err := renderAppServiceMeshManifests(t, values)
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		return resources
 	}
 	prepared, active := render(false, false), render(true, true)
@@ -110,9 +110,7 @@ func TestAppServiceRemoteOptionsRequiresSameTenantProxy(t *testing.T) {
 	resources, err := renderAppServiceMeshManifests(t, map[string]any{
 		"appServiceAPI": map[string]any{"tenants": []string{"alice", "bob"}},
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	const path = "/app-service/v1/appenv/remote-options-proxy"
 	for _, tenant := range []string{"alice", "bob"} {
 		checkAppServiceCapability(t, resources, "app-env-remote-options-"+tenant, "user-system-"+tenant, "bytetrade-sys-ops",
@@ -174,9 +172,7 @@ func TestAppServiceAppStatusMeshAccess(t *testing.T) {
 				"appServiceAPI":     mesh,
 				"marketBackendMTLS": map[string]any{"prepare": mode.marketLifecycle, "activate": mode.marketLifecycle, "tenants": tenants},
 			})
-			if err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, err)
 			var marketIdentity []map[string]any
 			if mode.marketLifecycle {
 				marketIdentity = append(marketIdentity, map[string]any{"kind": "ServiceAccount", "namespace": "os-framework", "name": "market-sa"})
@@ -256,9 +252,7 @@ func TestAppServiceEnrollmentDoesNotExpandExistingWrites(t *testing.T) {
 		},
 		"marketBackendMTLS": map[string]any{"prepare": true, "activate": true, "tenants": tenants},
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	for _, capability := range []string{"market-lifecycle", "market-runtime", "settings-system-envs-save"} {
 		if docs["AuthorizationPolicy/"+capability+"-alice"] == nil || docs["AuthorizationPolicy/"+capability+"-bob"] != nil {
 			t.Fatalf("enrollment modified the approved cohort for %s", capability)

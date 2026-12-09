@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
 	"helm.sh/helm/v3/pkg/action"
 	"helm.sh/helm/v3/pkg/chart"
 	"helm.sh/helm/v3/pkg/chartutil"
@@ -28,9 +29,7 @@ import (
 
 func TestLegacyChartActivatesAppService6755(t *testing.T) {
 	workload, err := os.ReadFile("testdata/legacy-framework/appservice_deploy.yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 
 	for _, failure := range []string{"none", "app-service rollout", "apply"} {
 		var applyErr, verifyErr error
@@ -44,13 +43,9 @@ func TestLegacyChartActivatesAppService6755(t *testing.T) {
 		cfg := &action.Configuration{Capabilities: chartutil.DefaultCapabilities, Releases: storage.Init(driver.NewMemory()), KubeClient: client, Log: t.Logf}
 		c := &chart.Chart{Metadata: &chart.Metadata{Name: frameworkRelease, Version: "1.0.0", APIVersion: "v2"}, Templates: []*chart.File{{Name: "templates/appservice_deploy.yaml", Data: workload}}}
 		values := map[string]any{"rootPath": "/olares"}
-		if err := PrepareAppServiceAPIValues(cfg, frameworkRelease, values, []AppServiceAPITenant{{Name: "alice", Role: "owner"}}); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, PrepareAppServiceAPIValues(cfg, frameworkRelease, values, []AppServiceAPITenant{{Name: "alice", Role: "owner"}}))
 		prepared := &release.Release{Name: frameworkRelease, Namespace: frameworkRelease, Version: 1, Chart: c, Info: &release.Info{Status: release.StatusDeployed}, Config: values}
-		if err := cfg.Releases.Create(prepared); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, cfg.Releases.Create(prepared))
 		called := false
 		err := activatePreparedFramework(t.Context(), cfg, prepared, nil, func() error {
 			active, err := cfg.Releases.Deployed(frameworkRelease)
@@ -100,15 +95,11 @@ func (c *appServiceCutoverKubeClient) Update(original, modified kube.ResourceLis
 
 func TestLegacy6755ChartReadiness(t *testing.T) {
 	data, err := os.ReadFile("testdata/legacy-framework/appservice_api_mesh.yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	c := &chart.Chart{Metadata: &chart.Metadata{Name: frameworkRelease, Version: "1.0.0"}, Templates: []*chart.File{{Name: "templates/deploy/appservice_api_mesh.yaml", Data: data}}}
 	rev := &release.Release{Name: frameworkRelease, Namespace: frameworkRelease, Chart: c, Config: map[string]any{"appServiceAPI": map[string]any{"strict": true, "tenants": []any{"alice"}, "userProvisioners": []any{"alice"}}}}
 	manifest, err := appServicePolicyManifest(rev)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	d := yaml.NewYAMLOrJSONDecoder(strings.NewReader(manifest), 4096)
 	var objs []runtime.Object
 	for {
@@ -117,9 +108,7 @@ func TestLegacy6755ChartReadiness(t *testing.T) {
 		if err == io.EOF {
 			break
 		}
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		if obj.GetKind() == "HTTPRoute" {
 			parents, _, _ := unstructured.NestedSlice(obj.Object, "spec", "parentRefs")
 			obj.Object["status"] = map[string]any{"parents": []any{map[string]any{"controllerName": "linkerd.io/policy-controller", "parentRef": parents[0], "conditions": []any{map[string]any{"type": "Accepted", "status": "True"}}}}}
@@ -129,17 +118,13 @@ func TestLegacy6755ChartReadiness(t *testing.T) {
 		}
 	}
 	client := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), objs...)
-	if err := waitForFrameworkAppServiceRoutes(t.Context(), client, manifest); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, waitForFrameworkAppServiceRoutes(t.Context(), client, manifest))
 	// Retry over a deployed strict revision must recheck the complete policy
 	// and workload readiness without creating another revision or relaxing the listener.
 	rev.Version = 1
 	rev.Info = &release.Info{Status: release.StatusDeployed}
 	cfg := &action.Configuration{Releases: storage.Init(driver.NewMemory())}
-	if err := cfg.Releases.Create(rev); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, cfg.Releases.Create(rev))
 	rolloutErr := errors.New("strict app-service did not become ready")
 	if err := finishAppServiceAPI(t.Context(), cfg, client, func() error { return rolloutErr }); !errors.Is(err, rolloutErr) {
 		t.Fatalf("strict retry accepted an unready app-service: %v", err)
@@ -154,9 +139,7 @@ func TestLegacy6755ChartReadiness(t *testing.T) {
 	}
 	res := client.Resource(schema.GroupVersionResource{Group: "policy.linkerd.io", Version: "v1alpha1", Resource: "meshtlsauthentications"}).Namespace(frameworkRelease)
 	authn, err := res.Get(t.Context(), "market-status-version", metav1.GetOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	authn.Object["spec"] = map[string]any{"identities": []any{"*"}}
 	if _, err := res.Update(t.Context(), authn, metav1.UpdateOptions{}); err != nil {
 		t.Fatal(err)

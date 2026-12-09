@@ -10,6 +10,8 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes/fake"
 	"k8s.io/utils/ptr"
+
+	"github.com/stretchr/testify/require"
 )
 
 func TestVaultMeshReadinessRequiresUpdatedNativeProxy(t *testing.T) {
@@ -60,12 +62,8 @@ func TestVaultMeshWaitAllowsBundlesBeforeStagedRollout(t *testing.T) {
 		t.Fatalf("bundle without Vault chart tried to check mesh rollout: %v", err)
 	}
 	templates := filepath.Join(chart, "templates", "deploy")
-	if err := os.MkdirAll(templates, 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(templates, "vault_server_deploy.yaml"), []byte("linkerd.io/inject: enabled\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, os.MkdirAll(templates, 0700))
+	require.NoError(t, os.WriteFile(filepath.Join(templates, "vault_server_deploy.yaml"), []byte("linkerd.io/inject: enabled\n"), 0600))
 	if err := WaitForVaultMesh(t.Context(), nil, chart); err != nil {
 		t.Fatalf("legacy Vault chart tried to check staged mesh rollout: %v", err)
 	}

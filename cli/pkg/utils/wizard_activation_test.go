@@ -12,6 +12,8 @@ import (
 	"k8s.io/apimachinery/pkg/util/intstr"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/kubernetes/fake"
+
+	"github.com/stretchr/testify/require"
 )
 
 func TestFirstWizardEnrollmentAndReadiness(t *testing.T) {
@@ -20,9 +22,7 @@ func TestFirstWizardEnrollmentAndReadiness(t *testing.T) {
 	second := &core.Namespace{ObjectMeta: meta.ObjectMeta{Name: "user-space-bob", UID: "second"}}
 	kube := fake.NewSimpleClientset(first, second)
 	for i := 0; i < 2; i++ {
-		if err := enrollFirstWizard(ctx, kube, first.Name); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, enrollFirstWizard(ctx, kube, first.Name))
 	}
 	if err := enrollFirstWizard(ctx, kube, second.Name); err == nil {
 		t.Fatal("second namespace acquired the first-user enrollment")
@@ -64,16 +64,12 @@ func TestFirstWizardEnrollmentAndReadiness(t *testing.T) {
 	gvr, _ := fm.Resource("HTTPRoute")
 	routes := dc.Resource(gvr).Namespace(first.Name)
 	route, err := routes.Get(ctx, "wizard-browser", meta.GetOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	route.SetGeneration(2)
 	accept := func(generation int64) {
 		t.Helper()
 		parents := []any{map[string]any{"controllerName": "linkerd.io/policy-controller", "parentRef": map[string]any{"group": "policy.linkerd.io", "kind": "Server", "name": "wizard-http"}, "conditions": []any{map[string]any{"type": "Accepted", "status": "True", "observedGeneration": generation}}}}
-		if err := unstructured.SetNestedSlice(route.Object, parents, "status", "parents"); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, unstructured.SetNestedSlice(route.Object, parents, "status", "parents"))
 		if _, err := routes.Update(ctx, route, meta.UpdateOptions{}); err != nil {
 			t.Fatal(err)
 		}
@@ -94,12 +90,8 @@ func TestFirstWizardEnrollmentAndReadiness(t *testing.T) {
 	gvr, _ = fm.Resource("AuthorizationPolicy")
 	policies := dc.Resource(gvr).Namespace(first.Name)
 	auth, err := policies.Get(ctx, "wizard-browser", meta.GetOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := unstructured.SetNestedField(auth.Object, "other", "spec", "targetRef", "name"); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
+	require.NoError(t, unstructured.SetNestedField(auth.Object, "other", "spec", "targetRef", "name"))
 	if _, err := policies.Update(ctx, auth, meta.UpdateOptions{}); err != nil {
 		t.Fatal(err)
 	}

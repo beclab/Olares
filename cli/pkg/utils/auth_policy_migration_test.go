@@ -13,15 +13,15 @@ import (
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	kubefake "k8s.io/client-go/kubernetes/fake"
 	"k8s.io/utils/ptr"
+
+	"github.com/stretchr/testify/require"
 )
 
 func TestAuthMigrationResumesOnlyTheVerifiedEnrollment(t *testing.T) {
 	ctx := context.Background()
 	scope := frameworkmesh.LegacyAuth{Enforce: true, ActivationTenants: []string{"alice"}}
 	wanted, err := scope.Objects()
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	kube := kubefake.NewSimpleClientset()
 	dc := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme())
 	if err := handoffAuthPolicies(ctx, kube, dc, scope, wanted); err == nil {
@@ -45,9 +45,7 @@ func TestAuthMigrationResumesOnlyTheVerifiedEnrollment(t *testing.T) {
 		}
 	}
 	for range 2 {
-		if err := handoffAuthPolicies(ctx, kube, dc, scope, wanted); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, handoffAuthPolicies(ctx, kube, dc, scope, wanted))
 	}
 	scope.ActivationTenants = []string{"bob"}
 	if err := handoffAuthPolicies(ctx, kube, dc, scope, wanted); err == nil {

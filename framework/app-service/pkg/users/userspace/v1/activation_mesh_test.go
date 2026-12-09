@@ -17,6 +17,8 @@ import (
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+
+	"github.com/stretchr/testify/require"
 )
 
 func TestActivationRouteReady(t *testing.T) {
@@ -123,16 +125,10 @@ func TestActivationPodReady(t *testing.T) {
 
 func TestActivationMeshSupportsCompatibilityProfile(t *testing.T) {
 	scheme := runtime.NewScheme()
-	if err := corev1.AddToScheme(scheme); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, corev1.AddToScheme(scheme))
 	creator := NewCreator(fake.NewClientBuilder().WithScheme(scheme).Build(), nil, "alice")
-	if err := creator.waitForActivationMesh(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	if err := creator.waitForAppServiceAppList(context.Background()); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, creator.waitForActivationMesh(context.Background()))
+	require.NoError(t, creator.waitForAppServiceAppList(context.Background()))
 }
 
 func TestWaitForAppServiceAppList(t *testing.T) {
@@ -210,9 +206,7 @@ func TestWaitForAppServiceAppList(t *testing.T) {
 			}
 			scheme := runtime.NewScheme()
 			for _, add := range []func(*runtime.Scheme) error{corev1.AddToScheme, netv1.AddToScheme} {
-				if err := add(scheme); err != nil {
-					t.Fatal(err)
-				}
+				require.NoError(t, add(scheme))
 			}
 			reader := fake.NewClientBuilder().WithScheme(scheme).WithObjects(objects...).Build()
 			ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
@@ -253,9 +247,7 @@ func TestActivationMeshWaitsForAllTenantWorkloads(t *testing.T) {
 	const space, system = "user-space-alice", "user-system-alice"
 	const gateway, policy = "gateway.networking.k8s.io", "policy.linkerd.io"
 	scheme := runtime.NewScheme()
-	if err := corev1.AddToScheme(scheme); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, corev1.AddToScheme(scheme))
 	objects := []client.Object{&corev1.ConfigMap{
 		ObjectMeta: metav1.ObjectMeta{Namespace: "os-framework", Name: "prepare-tenant-activation-mesh"},
 	}}
@@ -317,9 +309,7 @@ func TestActivationMeshWaitsForAllTenantWorkloads(t *testing.T) {
 		t.Fatalf("completed mesh rollout did not release activation: %v", err)
 	}
 	preflight := activationObject(policy+"/v1alpha1", "AuthorizationPolicy", "os-framework", "vault-preflight-alice")
-	if err := withWizard.Delete(ctx, preflight); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, withWizard.Delete(ctx, preflight))
 	pending, cancelPending := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancelPending()
 	if err := NewCreator(withWizard, nil, "alice").waitForActivationMesh(pending); !errors.Is(err, ErrTenantActivationPending) ||

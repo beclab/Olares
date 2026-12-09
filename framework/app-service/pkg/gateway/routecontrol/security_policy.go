@@ -6,7 +6,6 @@ import (
 	"reflect"
 	"strings"
 
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -167,42 +166,47 @@ func applySecurityPolicy(ctx context.Context, c client.Client, srr *srrv1alpha1.
 	if srr == nil {
 		return fmt.Errorf("srr is nil")
 	}
-	// Drop the alternate policy name if entrance class changed.
-	if isApplicationSRR(srr) {
-		_ = deleteSecurityPolicyByName(ctx, c, srr.Namespace, srr.Name+SecurityPolicySuffix)
-	} else {
-		_ = deleteSecurityPolicyByName(ctx, c, srr.Namespace, srr.Name+ApplicationExtAuthSuffix)
-	}
-
 	if isApplicationSRR(srr) && srrAuthMode(srr) == gateway.AuthModeNone {
-		return deleteSecurityPolicyByName(ctx, c, srr.Namespace, srr.Name+ApplicationExtAuthSuffix)
+		return deleteSecurityPolicy(ctx, c, srr)
 	}
-
 	desired := desiredRouteSecurityPolicy(srr)
 	if desired == nil {
 		return fmt.Errorf("application SRR %s/%s missing %s for Authelia ExtAuth", srr.Namespace, srr.Name, gateway.AnnotationExtAuthUser)
 	}
-	current := &unstructured.Unstructured{}
-	current.SetGroupVersionKind(securityPolicyGVK)
-	key := types.NamespacedName{Namespace: srr.Namespace, Name: securityPolicyName(srr)}
-	getErr := c.Get(ctx, key, current)
+	alternate := SecurityPolicySuffix
+	if !isApplicationSRR(srr) {
+		alternate = ApplicationExtAuthSuffix
+	}
+	old, err := ownedSecurityPolicy(ctx, c, srr, srr.Name+alternate)
+	if err != nil {
+		return err
+	}
+	current, err := ownedSecurityPolicy(ctx, c, srr, desired.GetName())
+	if err != nil {
+		return err
+	}
 	setOwnerSRR(desired, srr)
-
-	switch {
-	case apierrors.IsNotFound(getErr):
-		return c.Create(ctx, desired)
-	case getErr != nil:
-		return getErr
+	if current == nil {
+		err = c.Create(ctx, desired)
+	} else {
+		if current.GetDeletionTimestamp() != nil {
+			return fmt.Errorf("waiting for replacement SecurityPolicy %s", client.ObjectKeyFromObject(current))
+		}
+		metaChanged := mergeSecurityPolicyMetadata(current, desired)
+		if metav1.GetControllerOf(current) == nil {
+			setOwnerSRR(current, srr)
+			metaChanged = true
+		}
+		if metaChanged || !reflect.DeepEqual(current.Object["spec"], desired.Object["spec"]) {
+			current.Object["spec"] = desired.Object["spec"]
+			err = c.Update(ctx, current)
+		}
 	}
-	specChanged := !reflect.DeepEqual(current.Object["spec"], desired.Object["spec"])
-	metaChanged := mergeSecurityPolicyMetadata(current, desired)
-	if specChanged {
-		current.Object["spec"] = desired.Object["spec"]
+	// Retain the existing protection if publishing the replacement failed.
+	if err != nil {
+		return err
 	}
-	if specChanged || metaChanged {
-		return c.Update(ctx, current)
-	}
-	return nil
+	return removeSecurityPolicy(ctx, c, old)
 }
 
 // desiredApplicationExtAuthSecurityPolicy checks the canonical Authelia endpoint.
@@ -241,15 +245,40 @@ func desiredApplicationExtAuthSecurityPolicy(srr *srrv1alpha1.SharedRouteRegistr
 	})
 }
 
-func deleteSecurityPolicyByName(ctx context.Context, c client.Client, ns, name string) error {
+func ownedSecurityPolicy(ctx context.Context, c client.Client, srr *srrv1alpha1.SharedRouteRegistry, name string) (*unstructured.Unstructured, error) {
 	obj := &unstructured.Unstructured{}
 	obj.SetGroupVersionKind(securityPolicyGVK)
-	obj.SetName(name)
-	obj.SetNamespace(ns)
-	if err := c.Delete(ctx, obj); err != nil && !apierrors.IsNotFound(err) {
-		return err
+	key := types.NamespacedName{Namespace: srr.Namespace, Name: name}
+	if err := c.Get(ctx, key, obj); err != nil {
+		return nil, client.IgnoreNotFound(err)
 	}
-	return nil
+	owner := metav1.GetControllerOf(obj)
+	if owner != nil && owner.Kind == "SharedRouteRegistry" && owner.APIVersion == srrv1alpha1.GroupVersion.String() && owner.Name == srr.Name && owner.UID == srr.UID {
+		return obj, nil
+	}
+	// Prior releases also produced resources with labels and a route target but no owner reference.
+	if len(obj.GetOwnerReferences()) == 0 && obj.GetLabels()[ManagedByLabel] == ManagedByValue && obj.GetLabels()[InstanceLabel] == srr.Name {
+		ref, _, _ := unstructured.NestedStringMap(obj.Object, "spec", "targetRef")
+		if ref["group"] == "gateway.networking.k8s.io" && ref["kind"] == "HTTPRoute" && ref["name"] == httpRouteName(srr) {
+			return obj, nil
+		}
+	}
+	return nil, fmt.Errorf("SecurityPolicy %s is not owned by SharedRouteRegistry %s", key, srr.Name)
+}
+
+func removeSecurityPolicy(ctx context.Context, c client.Client, obj *unstructured.Unstructured) error {
+	if obj == nil {
+		return nil
+	}
+	key := client.ObjectKeyFromObject(obj)
+	uid, rv := obj.GetUID(), obj.GetResourceVersion()
+	if err := c.Delete(ctx, obj, client.Preconditions{UID: &uid, ResourceVersion: &rv}); err != nil {
+		return client.IgnoreNotFound(err)
+	}
+	if err := c.Get(ctx, key, obj); err != nil {
+		return client.IgnoreNotFound(err)
+	}
+	return fmt.Errorf("waiting for SecurityPolicy %s to be removed", key)
 }
 
 func mergeSecurityPolicyMetadata(current, desired *unstructured.Unstructured) bool {
@@ -272,10 +301,16 @@ func deleteSecurityPolicy(ctx context.Context, c client.Client, srr *srrv1alpha1
 	if srr == nil {
 		return nil
 	}
-	if err := deleteSecurityPolicyByName(ctx, c, srr.Namespace, srr.Name+SecurityPolicySuffix); err != nil {
-		return err
+	for _, suffix := range []string{SecurityPolicySuffix, ApplicationExtAuthSuffix} {
+		obj, err := ownedSecurityPolicy(ctx, c, srr, srr.Name+suffix)
+		if err != nil {
+			return err
+		}
+		if err := removeSecurityPolicy(ctx, c, obj); err != nil {
+			return err
+		}
 	}
-	return deleteSecurityPolicyByName(ctx, c, srr.Namespace, srr.Name+ApplicationExtAuthSuffix)
+	return nil
 }
 
 // SecurityPolicySpecForTest exposes the built spec for unit tests.

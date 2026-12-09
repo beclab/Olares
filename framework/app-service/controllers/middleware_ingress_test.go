@@ -17,6 +17,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
+
+	"github.com/stretchr/testify/require"
 )
 
 func TestMiddlewareReplacementAndRetry(t *testing.T) {
@@ -60,9 +62,7 @@ func TestMiddlewareReplacementAndRetry(t *testing.T) {
 		}
 	}
 	hold = false
-	if err := r.reconcileExplicitNamespaceIngress(ctx, ns); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, r.reconcileExplicitNamespaceIngress(ctx, ns))
 	for _, p := range previous {
 		if err := c.Get(ctx, client.ObjectKeyFromObject(p), &netv1.NetworkPolicy{}); !apierrors.IsNotFound(err) {
 			t.Fatalf("old grant %s survived: %v", p.GetName(), err)
@@ -72,9 +72,7 @@ func TestMiddlewareReplacementAndRetry(t *testing.T) {
 	if err := c.List(ctx, &receivers, client.MatchingLabels{catalog.PolicyClassLabel: "middleware"}); err != nil || len(receivers.Items) != 4 {
 		t.Fatal(len(receivers.Items), err)
 	}
-	if err := r.reconcileExplicitNamespaceIngress(ctx, ns); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, r.reconcileExplicitNamespaceIngress(ctx, ns))
 	for _, p := range receivers.Items {
 		var live netv1.NetworkPolicy
 		if err := c.Get(ctx, client.ObjectKeyFromObject(&p), &live); err != nil || live.ResourceVersion != p.ResourceVersion || !strings.HasPrefix(p.Name, "transport-allow-") {
@@ -91,12 +89,8 @@ func TestMiddlewareReplacementAndRetry(t *testing.T) {
 	foreign := previous[0].(*netv1.NetworkPolicy).DeepCopy()
 	foreign.ResourceVersion = ""
 	foreign.Annotations = map[string]string{"meta.helm.sh/release-name": "other"}
-	if err := c.Create(ctx, foreign); err != nil {
-		t.Fatal(err)
-	}
-	if err := r.reconcileExplicitNamespaceIngress(ctx, ns); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, c.Create(ctx, foreign))
+	require.NoError(t, r.reconcileExplicitNamespaceIngress(ctx, ns))
 	if err := c.Get(ctx, client.ObjectKeyFromObject(foreign), &netv1.NetworkPolicy{}); err != nil {
 		t.Fatal("changed a foreign grant", err)
 	}
@@ -109,9 +103,7 @@ func TestSystemNamespaceDenyAndClasses(t *testing.T) {
 			c := fake.NewClientBuilder().WithScheme(scheme.Scheme).Build()
 			r := &NetworkPolicyReconciler{Client: c}
 			ns := &core.Namespace{ObjectMeta: meta.ObjectMeta{Name: name}}
-			if err := r.reconcileExplicitNamespaceIngress(ctx, ns); err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, r.reconcileExplicitNamespaceIngress(ctx, ns))
 			for key, class := range map[string]string{namespaceDenyIngress: "default-deny", "transport-internal-mesh": "namespace-transport", "transport-internal-udp": "namespace-transport"} {
 				var p netv1.NetworkPolicy
 				if err := c.Get(ctx, client.ObjectKey{Namespace: name, Name: key}, &p); err != nil || p.Labels[catalog.PolicyClassLabel] != class {
@@ -129,9 +121,7 @@ func TestFreshGPUNamespaceHasNoDefaultPolicy(t *testing.T) {
 	c := fake.NewClientBuilder().WithScheme(scheme.Scheme).Build()
 	r := &NetworkPolicyReconciler{Client: c}
 	ns := &core.Namespace{ObjectMeta: meta.ObjectMeta{Name: "os-gpu"}}
-	if err := r.reconcileExplicitNamespaceIngress(t.Context(), ns); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, r.reconcileExplicitNamespaceIngress(t.Context(), ns))
 	var live netv1.NetworkPolicyList
 	if err := c.List(t.Context(), &live, client.InNamespace(ns.Name)); err != nil || len(live.Items) != 0 {
 		t.Fatalf("fresh GPU namespace: %v, %v", live.Items, err)
@@ -150,9 +140,7 @@ func TestMiddlewareRetirementNeedsCurrentReplacement(t *testing.T) {
 	c := fake.NewClientBuilder().WithScheme(scheme.Scheme).WithObjects(old).Build()
 	r := &NetworkPolicyReconciler{Client: c}
 	var previous netv1.NetworkPolicy
-	if err := c.Get(ctx, client.ObjectKeyFromObject(old), &previous); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(old), &previous))
 	assertHeld := func() {
 		t.Helper()
 		if err := r.deleteAfterReplacement(ctx, c, &previous, current); err == nil {
@@ -165,21 +153,13 @@ func TestMiddlewareRetirementNeedsCurrentReplacement(t *testing.T) {
 	assertHeld()
 	drift := current.DeepCopy()
 	drift.Spec.Ingress = []netv1.NetworkPolicyIngressRule{{}}
-	if err := c.Create(ctx, drift); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, c.Create(ctx, drift))
 	assertHeld()
 	drift.Spec = current.Spec
 	drift.OwnerReferences = []meta.OwnerReference{{Name: "unrelated"}}
-	if err := c.Update(ctx, drift); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, c.Update(ctx, drift))
 	assertHeld()
 	drift.OwnerReferences = nil
-	if err := c.Update(ctx, drift); err != nil {
-		t.Fatal(err)
-	}
-	if err := r.deleteAfterReplacement(ctx, c, &previous, current); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, c.Update(ctx, drift))
+	require.NoError(t, r.deleteAfterReplacement(ctx, c, &previous, current))
 }

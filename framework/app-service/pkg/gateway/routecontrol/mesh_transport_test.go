@@ -18,6 +18,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
+
+	"github.com/stretchr/testify/require"
 )
 
 func TestTransportRejectsReservedProxyPortsAndInvalidService(t *testing.T) {
@@ -51,13 +53,9 @@ func TestLoginRouteRequiresCurrentDirectReceiver(t *testing.T) {
 			Spec: netv1.NetworkPolicySpec{PolicyTypes: []netv1.PolicyType{netv1.PolicyTypeIngress}}}
 	}
 	c := fake.NewClientBuilder().WithScheme(testScheme(t)).WithObjects(space, alias, login, auth, deny(space.Name), deny(auth.Namespace), catalog.GatewayReceiver(login, 80)).Build()
-	if err := gateway.EnsureSystemPlaneRoutes(ctx, c, "alice", "alice.example.org", space.Name, false); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, gateway.EnsureSystemPlaneRoutes(ctx, c, "alice", "alice.example.org", space.Name, false))
 	var r srrv1alpha1.SharedRouteRegistry
-	if err := c.Get(ctx, client.ObjectKey{Namespace: space.Name, Name: gateway.SystemPlaneSRRName("auth")}, &r); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, c.Get(ctx, client.ObjectKey{Namespace: space.Name, Name: gateway.SystemPlaneSRRName("auth")}, &r))
 	check := func(ready bool) {
 		t.Helper()
 		if err := routeReceiversReady(ctx, c, GatewayRef{}, &r, login, 80); (err == nil) != ready {
@@ -66,24 +64,16 @@ func TestLoginRouteRequiresCurrentDirectReceiver(t *testing.T) {
 	}
 	check(false)
 	p := catalog.DirectLoginReceiver(auth, space)
-	if err := c.Create(ctx, p); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, c.Create(ctx, p))
 	check(true)
 	p.Labels[catalog.BFLNamespaceUIDLabel] = "previous-space"
-	if err := c.Update(ctx, p); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, c.Update(ctx, p))
 	check(false)
 	p.Labels[catalog.BFLNamespaceUIDLabel] = string(space.UID)
-	if err := c.Update(ctx, p); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, c.Update(ctx, p))
 	check(true)
 	alias.Spec.ExternalName = "authelia-backend.user-system-bob.svc.cluster.local"
-	if err := c.Update(ctx, alias); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, c.Update(ctx, alias))
 	check(false)
 }
 
@@ -103,12 +93,8 @@ func TestSharedRouteReconcilesServiceCreatedAfterRegistry(t *testing.T) {
 	reconcileOnce := func() reconcile.Result {
 		t.Helper()
 		res, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: key})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := c.Get(ctx, key, srr); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
+		require.NoError(t, c.Get(ctx, key, srr))
 		return res
 	}
 	if got := reconcileOnce(); got.RequeueAfter <= 0 || srr.Status.Conditions[0].Reason != ReasonBackendMissing {
@@ -171,14 +157,10 @@ func TestRouteWaitsForCurrentReceiverAndRecovers(t *testing.T) {
 	}
 	check(false)
 	grant := catalog.GatewayReceiver(svc, 80)
-	if err := c.Create(ctx, grant); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, c.Create(ctx, grant))
 	check(false)
 	deny := &netv1.NetworkPolicy{ObjectMeta: metav1.ObjectMeta{Namespace: svc.Namespace, Name: "olares-namespace-default-deny-ingress", Labels: map[string]string{catalog.OwnerLabel: catalog.Owner}}, Spec: netv1.NetworkPolicySpec{PolicyTypes: []netv1.PolicyType{netv1.PolicyTypeIngress}}}
-	if err := c.Create(ctx, deny); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, c.Create(ctx, deny))
 	check(true)
 	route.Spec.Upstream.Port = 81
 	if result, err := ReconcileSharedRoute(ctx, c, GatewayRef{}, route); err != nil || result.Status != metav1.ConditionFalse || result.Reason != ReasonInvalidSpec {
@@ -188,14 +170,10 @@ func TestRouteWaitsForCurrentReceiverAndRecovers(t *testing.T) {
 	check(true)
 	spec := grant.Spec.DeepCopy()
 	grant.Spec.Ingress[0].From = nil
-	if err := c.Update(ctx, grant); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, c.Update(ctx, grant))
 	check(false)
 	grant.Spec = *spec
-	if err := c.Update(ctx, grant); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, c.Update(ctx, grant))
 	check(true)
 	for _, changeOwner := range []func(*netv1.NetworkPolicy){
 		func(p *netv1.NetworkPolicy) { p.OwnerReferences[0].UID = "previous-service" },
@@ -205,15 +183,11 @@ func TestRouteWaitsForCurrentReceiverAndRecovers(t *testing.T) {
 		func(p *netv1.NetworkPolicy) { p.Annotations = map[string]string{"meta.helm.sh/release-name": "other"} },
 	} {
 		changeOwner(grant)
-		if err := c.Update(ctx, grant); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, c.Update(ctx, grant))
 		check(false)
 		grant.OwnerReferences = catalog.GatewayReceiver(svc, 80).OwnerReferences
 		grant.Annotations = nil
-		if err := c.Update(ctx, grant); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, c.Update(ctx, grant))
 		check(true)
 	}
 	route.Spec.RouteMode = srrv1alpha1.RouteModeDirect

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/require"
 	"helm.sh/helm/v3/pkg/chart"
 	"helm.sh/helm/v3/pkg/engine"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -132,9 +133,7 @@ func (p webhookCAClient) GetClientFor(apiVersion, kind string) (dynamic.Namespac
 func TestLinkerdWebhookChartRetainsLiveCAForSameService(t *testing.T) {
 	const file = "templates/linkerd-webhook-certgen.yaml"
 	source, err := os.ReadFile("../../../framework/app-gateway/.olares/config/cluster/deploy/linkerd-webhook-certgen.yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	ch := &chart.Chart{Metadata: &chart.Metadata{Name: "mesh"}, Templates: []*chart.File{{Name: file, Data: source}}}
 	webhook := func(kind, service, namespace string) *unstructured.Unstructured {
 		return &unstructured.Unstructured{Object: map[string]any{
@@ -149,9 +148,7 @@ func TestLinkerdWebhookChartRetainsLiveCAForSameService(t *testing.T) {
 		webhook("MutatingWebhookConfiguration", "linkerd-proxy-injector", "os-mesh"),
 		webhook("ValidatingWebhookConfiguration", "linkerd-policy-validator", "foreign"))}
 	rendered, err := engine.RenderWithClientProvider(ch, nil, provider)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	text := rendered["mesh/"+file]
 	if strings.Count(text, "caBundle: \"dGVzdC1jYQ==\"") != 1 || strings.Count(text, "caBundle: \"Cg==\"") != 2 {
 		t.Fatal("expected only the matching live webhook CA to be retained")
@@ -227,16 +224,12 @@ func TestMeshHelmKeepsInstalledNonceNetworkConstraint(t *testing.T) {
 
 func TestFrameworkMeshPreservesUnenrolledLegacyAuthGuard(t *testing.T) {
 	source, err := os.ReadFile("../../../framework/app-gateway/.olares/config/cluster/deploy/http-mesh-admission.yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	// The repository can also contain the separately staged namespace
 	// convergence feature. It precedes the Auth clause and must be retained.
 	var policy unstructured.Unstructured
 	first, _, _ := strings.Cut(string(source), "\n---")
-	if err := yaml.Unmarshal([]byte(first), &policy); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, yaml.Unmarshal([]byte(first), &policy))
 	spec := policy.Object["spec"].(map[string]any)
 	live := cloneMeshSpec(spec)
 	matches := live["matchConditions"].([]any)
@@ -287,9 +280,7 @@ webhooks:
       path: /app-service/v1/access/catalog/validate
 `
 	var live unstructured.Unstructured
-	if err := yaml.Unmarshal([]byte(strings.Replace(manifest, "name: app-admission", "name: app-service", 1)), &live); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, yaml.Unmarshal([]byte(strings.Replace(manifest, "name: app-admission", "name: app-service", 1)), &live))
 	live.SetLabels(map[string]string{"app.kubernetes.io/managed-by": "Helm"})
 	live.SetAnnotations(map[string]string{"meta.helm.sh/release-name": "os-framework", "meta.helm.sh/release-namespace": "os-framework"})
 	hooks, _, _ := unstructured.NestedSlice(live.Object, "webhooks")
@@ -305,13 +296,9 @@ webhooks:
 	}
 	for _, want := range []string{"app-service", "app-admission"} {
 		out, err := r.Run(bytes.NewBufferString(manifest))
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		var rendered unstructured.Unstructured
-		if err := yaml.Unmarshal(out.Bytes(), &rendered); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, yaml.Unmarshal(out.Bytes(), &rendered))
 		result, _, _ := unstructured.NestedSlice(rendered.Object, "webhooks")
 		got, _, _ := unstructured.NestedString(result[0].(map[string]any), "clientConfig", "service", "name")
 		if got != want || bytes.Contains(out.Bytes(), []byte("retained-ca")) {

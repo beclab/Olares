@@ -15,6 +15,7 @@ import (
 	"github.com/beclab/Olares/framework/app-service/pkg/users"
 	iamv1alpha2 "github.com/beclab/api/iam/v1alpha2"
 	"github.com/emicklei/go-restful/v3"
+	"github.com/stretchr/testify/require"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -26,9 +27,7 @@ import (
 
 func TestUsersListScopesRecordsToAuthenticatedRole(t *testing.T) {
 	scheme := runtime.NewScheme()
-	if err := iamv1alpha2.AddToScheme(scheme); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, iamv1alpha2.AddToScheme(scheme))
 	user := func(name, role string) *iamv1alpha2.User {
 		return &iamv1alpha2.User{ObjectMeta: metav1.ObjectMeta{
 			Name: name, Annotations: map[string]string{users.UserAnnotationOwnerRole: role},
@@ -84,9 +83,7 @@ func TestUsersListScopesRecordsToAuthenticatedRole(t *testing.T) {
 				Data   []UserInfo `json:"data"`
 				Totals int        `json:"totals"`
 			}
-			if err := json.Unmarshal(resp.Body.Bytes(), &result); err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, json.Unmarshal(resp.Body.Bytes(), &result))
 			var names []string
 			for _, entry := range result.Data {
 				names = append(names, entry.Name)
@@ -101,9 +98,7 @@ func TestUsersListScopesRecordsToAuthenticatedRole(t *testing.T) {
 
 func TestDeleteUserAuthorizesCurrentActorBeforeMutation(t *testing.T) {
 	scheme := runtime.NewScheme()
-	if err := iamv1alpha2.AddToScheme(scheme); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, iamv1alpha2.AddToScheme(scheme))
 
 	for _, tc := range []struct {
 		name, caller, target string
@@ -174,9 +169,7 @@ func TestDeleteUserAuthorizesCurrentActorBeforeMutation(t *testing.T) {
 				return
 			}
 			var target iamv1alpha2.User
-			if err := c.Get(t.Context(), client.ObjectKey{Name: tc.target}, &target); err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, c.Get(t.Context(), client.ObjectKey{Name: tc.target}, &target))
 			deleter := target.Annotations[users.AnnotationUserDeleter]
 			if tc.status == http.StatusOK {
 				if target.DeletionTimestamp.IsZero() || deleter != tc.caller {
@@ -192,9 +185,7 @@ func TestDeleteUserAuthorizesCurrentActorBeforeMutation(t *testing.T) {
 func TestUserActivationStatusAndDetailWaitForOwnWizard(t *testing.T) {
 	scheme := runtime.NewScheme()
 	for _, register := range []func(*runtime.Scheme) error{iamv1alpha2.AddToScheme, srrv1alpha1.AddToScheme} {
-		if err := register(scheme); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, register(scheme))
 	}
 	const zone = "owner.olares.com"
 	owner := &iamv1alpha2.User{ObjectMeta: metav1.ObjectMeta{Name: "owner", Annotations: map[string]string{users.UserAnnotationZoneKey: zone}}}
@@ -207,21 +198,15 @@ func TestUserActivationStatusAndDetailWaitForOwnWizard(t *testing.T) {
 	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(owner, tenant("alice"), tenant("bob")).
 		WithStatusSubresource(&srrv1alpha1.SharedRouteRegistry{}).Build()
 	for _, name := range []string{"alice", "bob"} {
-		if err := gateway.EnsureSystemPlaneRoutes(t.Context(), c, name, zone, "user-space-"+name, true); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, gateway.EnsureSystemPlaneRoutes(t.Context(), c, name, zone, "user-space-"+name, true))
 	}
 	markReady := func(name string) {
 		t.Helper()
 		var r srrv1alpha1.SharedRouteRegistry
-		if err := c.Get(t.Context(), client.ObjectKey{Namespace: "user-space-" + name, Name: "sys-wizard"}, &r); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, c.Get(t.Context(), client.ObjectKey{Namespace: "user-space-" + name, Name: "sys-wizard"}, &r))
 		r.Status.HTTPRouteName = r.Name
 		r.Status.Conditions = []metav1.Condition{{Type: "Ready", Status: metav1.ConditionTrue, Reason: gateway.WizardEntryReadyReason, ObservedGeneration: r.Generation}}
-		if err := c.Status().Update(t.Context(), &r); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, c.Status().Update(t.Context(), &r))
 	}
 	h := &Handler{ctrlClient: c}
 	ws := new(restful.WebService).Path("/app-service/v1").Produces(restful.MIME_JSON)

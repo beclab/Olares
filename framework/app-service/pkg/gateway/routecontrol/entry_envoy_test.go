@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
@@ -107,9 +108,7 @@ func TestEntryIdentityRealEnvoy(t *testing.T) {
 		// Keep the translated auth request and response unchanged. Only the
 		// backend cluster is local to this isolated Envoy.
 		service := translatedEntryChecks(t, egctl, "both")["alice"]
-		if err := unstructured.SetNestedField(service, "cluster_auth_backend_proxy", "serverUri", "cluster"); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, unstructured.SetNestedField(service, "cluster_auth_backend_proxy", "serverUri", "cluster"))
 		authFilter["typed_config"].(map[string]any)["http_service"] = service
 	}
 	token, jwtFilter, sharedRoute := callerJWTEnvoyContract(t)
@@ -182,9 +181,7 @@ end`
 	resources["clusters"] = append(resources["clusters"].([]any), generated.Clusters...)
 	terminalCA := addTerminalEntryFixture(t, bootstrap)
 	encoded, err := json.Marshal(bootstrap)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	dir := t.TempDir()
 	if err = os.Chmod(dir, 0755); err != nil {
 		t.Fatal(err)
@@ -260,23 +257,17 @@ end`
 		t.Run("protected application"+path, func(t *testing.T) {
 			const host = "files.alice.olares.local"
 			req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://"+host+path, nil)
-			if err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, err)
 			req.Header.Set("Cookie", "session=alice")
 			req.Header.Set("X-Original-URL", "https://untrusted.example.org/")
 			resp, err := localBridgeClient.Do(req)
-			if err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, err)
 			defer resp.Body.Close()
 			if resp.StatusCode != http.StatusOK || resp.Header.Get("Location") != "" {
 				t.Fatalf("application navigation returned HTTP %d, Location %q", resp.StatusCode, resp.Header.Get("Location"))
 			}
 			var got map[string]string
-			if err := json.NewDecoder(io.LimitReader(resp.Body, 8192)).Decode(&got); err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, json.NewDecoder(io.LimitReader(resp.Body, 8192)).Decode(&got))
 			if want := "http://" + host + path; got["authurl"] != want || got["user"] != "alice" {
 				t.Fatalf("unexpected target or identity after authorization: %v", got)
 			}
@@ -297,15 +288,11 @@ end`
 	} {
 		t.Run("redirect-scheme/"+tc.name, func(t *testing.T) {
 			req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://"+tc.host+tc.target, nil)
-			if err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, err)
 			req.Header.Set("X-Forwarded-Proto", "ftp")
 			req.Header.Set("X-Original-URL", "https://untrusted.example.org/")
 			resp, err := tc.client.Do(req)
-			if err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, err)
 			defer resp.Body.Close()
 			location, err := resp.Location()
 			if err != nil || resp.StatusCode != http.StatusFound {
@@ -322,17 +309,13 @@ end`
 				resume := req.Clone(ctx)
 				resume.Header.Set("Cookie", "session=alice")
 				authenticated, err := tc.client.Do(resume)
-				if err != nil {
-					t.Fatal(err)
-				}
+				require.NoError(t, err)
 				defer authenticated.Body.Close()
 				if authenticated.StatusCode != http.StatusOK {
 					t.Fatalf("Control Hub return reached HTTP %d", authenticated.StatusCode)
 				}
 				var upstream map[string]string
-				if err := json.NewDecoder(io.LimitReader(authenticated.Body, 8192)).Decode(&upstream); err != nil {
-					t.Fatal(err)
-				}
+				require.NoError(t, json.NewDecoder(io.LimitReader(authenticated.Body, 8192)).Decode(&upstream))
 				if upstream["user"] != "alice" || upstream["authurl"] != tc.scheme+"://"+tc.host+tc.target {
 					t.Fatal("Control Hub return lost the authenticated subject or the original target")
 				}
@@ -390,14 +373,10 @@ end`
 				req.Header.Set("X-Original-Forwarded-For", "127.0.0.1")
 				req.Header.Set("X-Envoy-External-Address", "127.0.0.1") // already verified at the mTLS edge, not recomputed as a mesh IP
 				resp, err := requestClient.Do(req)
-				if err != nil {
-					t.Fatal(err)
-				}
+				require.NoError(t, err)
 				defer resp.Body.Close()
 				body, err := io.ReadAll(io.LimitReader(resp.Body, 8192))
-				if err != nil {
-					t.Fatal(err)
-				}
+				require.NoError(t, err)
 				if resp.StatusCode != tc.status {
 					t.Fatalf("HTTP %d want %d: %s", resp.StatusCode, tc.status, body)
 				}
@@ -453,9 +432,7 @@ end`
 		t.Run("terminal-login/"+host, func(t *testing.T) {
 			req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "https://"+host+"/", nil)
 			resp, err := terminalClient.Do(req)
-			if err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, err)
 			defer resp.Body.Close()
 			if resp.StatusCode != 200 {
 				t.Fatal("login route was incorrectly authenticated", resp.StatusCode)
@@ -483,14 +460,10 @@ end`
 			req.Header.Set("X-Caller-User", "mallory")
 			req.Header.Set("X-Caller-Appid", "forged-app")
 			resp, err := client.Do(req)
-			if err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, err)
 			defer resp.Body.Close()
 			body, err := io.ReadAll(io.LimitReader(resp.Body, 8192))
-			if err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, err)
 			if resp.StatusCode != tc.status {
 				t.Fatalf("HTTP %d want %d", resp.StatusCode, tc.status)
 			}

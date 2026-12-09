@@ -14,6 +14,8 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"sigs.k8s.io/yaml"
+
+	"github.com/stretchr/testify/require"
 )
 
 func TestMarketChartMeshAuthorizesOnlyInstallerReads(t *testing.T) {
@@ -21,9 +23,7 @@ func TestMarketChartMeshAuthorizesOnlyInstallerReads(t *testing.T) {
 		"appServiceAPI":     map[string]any{"tenants": []string{"alice", "bob"}},
 		"marketBackendMTLS": map[string]any{"prepare": true, "tenants": []string{"alice", "bob"}},
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	server := resources["Server/market-chart-repository"]["spec"].(map[string]any)
 	marketSelector := map[string]any{"matchLabels": map[string]any{
 		"app": "appstore", "traffic.olares.io/market-backend-mtls": "required",
@@ -79,13 +79,9 @@ func TestMarketChartMeshAuthorizesOnlyInstallerReads(t *testing.T) {
 
 	var policy netv1.NetworkPolicy
 	encoded, err := yaml.Marshal(resources["NetworkPolicy/market-backend-mtls-ingress"])
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	// Kubernetes structs declare JSON names for their fields.
-	if err := yaml.UnmarshalStrict(encoded, &policy); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, yaml.UnmarshalStrict(encoded, &policy))
 	policy.Name = catalog.Prefix + policy.Name
 	if !IsAppServiceManagedExternalNP(&policy) || !reflect.DeepEqual(policy.Spec.PolicyTypes, []netv1.PolicyType{netv1.PolicyTypeIngress}) ||
 		!reflect.DeepEqual(policy.Spec.PodSelector.MatchLabels, map[string]string{
@@ -123,9 +119,7 @@ func TestStrictMarketIsExcludedFromAdditiveSystemIngressAllows(t *testing.T) {
 			continue
 		}
 		selector, err := metav1.LabelSelectorAsSelector(&policy.Spec.PodSelector)
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		if selector.Matches(legacy) {
 			checked = true
 			if selector.Matches(strict) {

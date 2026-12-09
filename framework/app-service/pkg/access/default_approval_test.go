@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/constants"
+	"github.com/stretchr/testify/require"
 	core "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -24,35 +25,23 @@ func pendingFixture(t *testing.T) (client.Client, *unstructured.Unstructured) {
 		req.SetGroupVersionKind(accessGVK("AppAccessRequest"))
 		b.WithStatusSubresource(req)
 	})
-	if err := c.Delete(ctx, p); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, c.Delete(ctx, p))
 	req := mustObject(t, c, accessGVK("AppAccessRequest"), PolicyNamespace, "request")
 	req.Object["status"] = map[string]any{}
-	if err := c.Status().Update(ctx, req); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, c.Status().Update(ctx, req))
 	spec := req.Object["spec"].(map[string]any)
 	spec["installTransactionId"] = "installation"
 	spec["expiresAt"] = time.Now().UTC().Add(time.Hour).Format(time.RFC3339)
-	if err := c.Update(ctx, req); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, c.Update(ctx, req))
 	for _, name := range []string{"source", "target"} {
 		app := mustObject(t, c, installedAppGVK, "", name)
 		app.Object["spec"].(map[string]any)["deployment"] = name
 		app.Object["spec"].(map[string]any)["name"] = name
-		if err := c.Update(ctx, app); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, c.Update(ctx, app))
 		var ns core.Namespace
-		if err := c.Get(ctx, client.ObjectKey{Name: name + "-ns"}, &ns); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, c.Get(ctx, client.ObjectKey{Name: name + "-ns"}, &ns))
 		ns.Labels = map[string]string{constants.ApplicationNameLabel: name, constants.ApplicationInstallUserLabel: "alice"}
-		if err := c.Update(ctx, &ns); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, c.Update(ctx, &ns))
 	}
 	return c, req
 }
@@ -61,16 +50,10 @@ func TestDefaultApprovalLifecycle(t *testing.T) {
 	c, req := pendingFixture(t)
 	ctx := t.Context()
 	var svc core.Service
-	if err := c.Get(ctx, client.ObjectKey{Namespace: "target-ns", Name: "backend"}, &svc); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, c.Get(ctx, client.ObjectKey{Namespace: "target-ns", Name: "backend"}, &svc))
 	svc.Spec.Ports[0].TargetPort = intstr.FromString("http")
-	if err := c.Update(ctx, &svc); err != nil {
-		t.Fatal(err)
-	}
-	if err := SyncDefaultApprovals(ctx, c); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, c.Update(ctx, &svc))
+	require.NoError(t, SyncDefaultApprovals(ctx, c))
 	req = mustObject(t, c, req.GroupVersionKind(), PolicyNamespace, req.GetName())
 	decision := objectMap(req.Object, "status", "decision")
 	if value(decision, "approvalMode") != sameTenantDefault || value(decision, "actorUserId") != "" {
@@ -82,41 +65,25 @@ func TestDefaultApprovalLifecycle(t *testing.T) {
 	}
 	// The fake client does not allocate UIDs. Give the persisted grant its API identity.
 	p.SetUID(types.UID("issued-grant"))
-	if err := c.Update(ctx, p); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, c.Update(ctx, p))
 	b, err := readBinding(p)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := b.resolve(ctx, c); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
+	require.NoError(t, b.resolve(ctx, c))
 	binding := objectMap(p.Object, "spec", "binding")
 	binding["target"].(map[string]any)["capabilityId"] = "other"
 	if err := checkDefaultDecision(req.Object, binding); err == nil {
 		t.Fatal("changed approval snapshot accepted")
 	}
-	if err := unstructured.SetNestedField(p.Object, "Revoked", "spec", "desiredState"); err != nil {
-		t.Fatal(err)
-	}
-	if err := c.Update(ctx, p); err != nil {
-		t.Fatal(err)
-	}
-	if err := SyncDefaultApprovals(ctx, c); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, unstructured.SetNestedField(p.Object, "Revoked", "spec", "desiredState"))
+	require.NoError(t, c.Update(ctx, p))
+	require.NoError(t, SyncDefaultApprovals(ctx, c))
 	if got := mustObject(t, c, p.GroupVersionKind(), PolicyNamespace, p.GetName()); value(got.Object, "spec", "desiredState") != "Revoked" {
 		t.Fatal("default approval reissued a revoked grant")
 	}
 	var ns core.Namespace
-	if err := c.Get(ctx, client.ObjectKey{Name: "source-ns"}, &ns); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, c.Get(ctx, client.ObjectKey{Name: "source-ns"}, &ns))
 	ns.Labels[constants.ApplicationInstallUserLabel] = "bob"
-	if err := c.Update(ctx, &ns); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, c.Update(ctx, &ns))
 	if err := b.resolve(ctx, c); err == nil {
 		t.Fatal("accepted a namespace transferred to a different tenant")
 	}
@@ -154,9 +121,7 @@ func TestDefaultApprovalKeepsIneligibleRequestsPending(t *testing.T) {
 				src.SetName("clone")
 				src.SetUID("clone")
 				src.SetResourceVersion("")
-				if err := c.Create(ctx, src); err != nil {
-					t.Fatal(err)
-				}
+				require.NoError(t, c.Create(ctx, src))
 			case "reserved-namespace":
 				app.Object["spec"].(map[string]any)["namespace"] = "os-protected"
 			case "different-service":
@@ -165,19 +130,13 @@ func TestDefaultApprovalKeepsIneligibleRequestsPending(t *testing.T) {
 				cat.Object["spec"].(map[string]any)["capabilities"].([]any)[0].(map[string]any)["portName"] = "missing"
 			case "wrong-service-account":
 				a := &core.ServiceAccount{}
-				if err := c.Get(ctx, client.ObjectKey{Namespace: "source-ns", Name: "caller"}, a); err != nil {
-					t.Fatal(err)
-				}
-				if err := c.Delete(ctx, a); err != nil {
-					t.Fatal(err)
-				}
+				require.NoError(t, c.Get(ctx, client.ObjectKey{Namespace: "source-ns", Name: "caller"}, a))
+				require.NoError(t, c.Delete(ctx, a))
 			case "missing-workload":
 				app.Object["spec"].(map[string]any)["deployment"] = "missing"
 			}
 			for _, o := range []*unstructured.Unstructured{req, app, cat} {
-				if err := c.Update(ctx, o); err != nil {
-					t.Fatal(err)
-				}
+				require.NoError(t, c.Update(ctx, o))
 			}
 			_ = SyncDefaultApprovals(ctx, c)
 			fresh := mustObject(t, c, req.GroupVersionKind(), PolicyNamespace, req.GetName())
@@ -196,17 +155,11 @@ func TestDefaultApprovalKeepsIneligibleRequestsPending(t *testing.T) {
 func TestResumeAfterDefaultDecision(t *testing.T) {
 	c, req := pendingFixture(t)
 	ctx := context.Background()
-	if err := reconcileDefaultRequest(ctx, c, req); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, reconcileDefaultRequest(ctx, c, req))
 	p := mustObject(t, c, accessGVK("AppAccessPolicy"), PolicyNamespace, "request-request-uid")
 	binding := objectMap(p.Object, "spec", "binding")
-	if err := c.Delete(ctx, p); err != nil {
-		t.Fatal(err)
-	}
-	if err := SyncDefaultApprovals(ctx, c); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, c.Delete(ctx, p))
+	require.NoError(t, SyncDefaultApprovals(ctx, c))
 	got := mustObject(t, c, p.GroupVersionKind(), PolicyNamespace, p.GetName())
 	if !reflect.DeepEqual(binding, objectMap(got.Object, "spec", "binding")) {
 		t.Fatal("recovered grant changed binding")
@@ -222,16 +175,12 @@ func TestConcurrentReviewWinsOverStaleDefaultApproval(t *testing.T) {
 	}
 	human := req.DeepCopy()
 	human.Object["status"] = map[string]any{"decision": map[string]any{"outcome": "Denied", "actorUserId": "alice", "decidedAt": time.Now().UTC().Format(time.RFC3339)}}
-	if err := c.Status().Update(ctx, human); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, c.Status().Update(ctx, human))
 	if err := reconcileDefaultRequest(ctx, c, req); !apierrors.IsConflict(err) {
 		fresh := mustObject(t, c, req.GroupVersionKind(), PolicyNamespace, req.GetName())
 		t.Fatalf("expected optimistic conflict with human review, got %v; snapshots %s / %s / %s, final %v", err, req.GetResourceVersion(), human.GetResourceVersion(), fresh.GetResourceVersion(), objectMap(fresh.Object, "status", "decision"))
 	}
-	if err := SyncDefaultApprovals(ctx, c); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, SyncDefaultApprovals(ctx, c))
 	got := mustObject(t, c, req.GroupVersionKind(), PolicyNamespace, req.GetName())
 	if value(got.Object, "status", "decision", "outcome") != "Denied" {
 		t.Fatal("human decision changed")

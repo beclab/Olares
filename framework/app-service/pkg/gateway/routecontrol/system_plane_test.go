@@ -14,6 +14,7 @@ import (
 
 	"github.com/beclab/Olares/framework/app-service/pkg/gateway"
 	srrv1alpha1 "github.com/beclab/Olares/framework/app-service/pkg/gateway/v1alpha1"
+	"github.com/stretchr/testify/require"
 )
 
 func TestSystemPlaneRouteReconcilerCreatesSRRs(t *testing.T) {
@@ -60,21 +61,15 @@ func TestSystemPlaneRouteReconcilerCreatesSRRs(t *testing.T) {
 		t.Fatalf("desktop mode=%s", desktop.Annotations[gateway.AnnotationAuthMode])
 	}
 	desktop.Annotations[gateway.AnnotationStampBFLUser] = "alice"
-	if err := c.Update(context.Background(), desktop); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, c.Update(context.Background(), desktop))
 	if _, err := r.Reconcile(context.Background(), reconcile.Request{NamespacedName: types.NamespacedName{Namespace: cm.Namespace, Name: cm.Name}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.Get(context.Background(), types.NamespacedName{Namespace: cm.Namespace, Name: desktop.Name}, desktop); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, c.Get(context.Background(), types.NamespacedName{Namespace: cm.Namespace, Name: desktop.Name}, desktop))
 	if desktop.Annotations[gateway.AnnotationStampBFLUser] != "" {
 		t.Fatal("legacy Desktop owner stamp survived reconciliation")
 	}
-	if err := c.Delete(context.Background(), cm); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, c.Delete(context.Background(), cm))
 	if _, err := r.Reconcile(context.Background(), reconcile.Request{
 		NamespacedName: types.NamespacedName{Namespace: cm.Namespace, Name: cm.Name},
 	}); err != nil {

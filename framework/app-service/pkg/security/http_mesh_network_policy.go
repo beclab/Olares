@@ -19,36 +19,6 @@ func NetworkPolicyIsolatesEgress(np *netv1.NetworkPolicy) bool {
 		(len(np.Spec.PolicyTypes) == 0 && len(np.Spec.Egress) > 0)
 }
 
-func IsProjectedHTTPTransport(np *netv1.NetworkPolicy) bool {
-	if NetworkPolicyIsolatesEgress(np) {
-		return false
-	}
-	if IsRouteControlManagedNP(np) {
-		// Auth projections can contain DNS, database and xDS bootstrap rules.
-		return np.Name == SharedLinkerdMeshIngressNPName ||
-			(strings.HasPrefix(np.Name, "olares-route-") && strings.HasSuffix(np.Name, "-http-ingress"))
-	}
-	return np.Labels[RouteControlManagedByLabel] == "access-policy" &&
-		np.Labels[RouteControlComponentLabel] == AccessTransportComponentValue &&
-		IsAppServiceManagedExternalNP(np) && strings.HasSuffix(np.Name, "-ingress")
-}
-
-func IsLegacyNamespaceHTTPPolicy(np *netv1.NetworkPolicy) bool {
-	switch np.Name {
-	case "app-np", "others-np", "olares-namespace-others-ingress", "shared-np", SharedEntranceNetworkPolicyName:
-		return len(np.Spec.Egress) == 0 && !slices.Contains(np.Spec.PolicyTypes, netv1.PolicyTypeEgress)
-	case "olares-traffic-group-default-deny", "olares-traffic-group-same", "olares-traffic-group-from-gateway", "olares-traffic-group-from-mesh":
-		return IsTrafficGroupManagedNP(np)
-	default:
-		return false
-	}
-}
-
-// HasHTTPMeshTransport verifies the ingress contract, including the absence of egress isolation.
-func HasHTTPMeshTransport(np *netv1.NetworkPolicy) bool {
-	return apiequality.Semantic.DeepEqual(np.Spec, HTTPMeshNetworkPolicy(np.Namespace).Spec)
-}
-
 const HTTPMeshNetworkPolicyName = "olares-http-mesh"
 
 const MarketAppServiceIngressName = "olares-platform-market-app-service-ingress"

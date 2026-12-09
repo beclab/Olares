@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/require"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	k8syaml "k8s.io/apimachinery/pkg/util/yaml"
 )
@@ -57,9 +58,7 @@ func addTerminalEntryFixture(t *testing.T, bootstrap map[string]any) string {
 	// Copy the Entry business listener while preserving the generated identity
 	// strip and ext_authz policy used by the normal contract fixture.
 	encoded, err := json.Marshal(listeners[0])
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	var business map[string]any
 	if err = json.Unmarshal(encoded, &business); err != nil {
 		t.Fatal(err)
@@ -87,9 +86,7 @@ func addTerminalEntryFixture(t *testing.T, bootstrap map[string]any) string {
 	// Compile the production authorization HTTPRoute's tenant binding, rewrite,
 	// and authority list into the isolated Entry's dedicated 9444 listener.
 	route, err := desiredL4AuthzRoute(GatewayRef{}, desktopEntrance())
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	rules, _, _ := unstructured.NestedSlice(route.Object, "spec", "rules")
 	filters, _, _ := unstructured.NestedSlice(rules[0].(map[string]any), "filters")
 	additions := []any{}
@@ -111,9 +108,7 @@ func addTerminalEntryFixture(t *testing.T, bootstrap map[string]any) string {
 	controlHub.Spec.HostPatterns = []string{"control-hub.alice.example.org", "control-hub.alice.olares.local"}
 	controlHub.Spec.Upstream.ServiceName = "control-hub-service"
 	controlHubRoute, err := desiredL4AuthzRoute(GatewayRef{}, controlHub)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	controlHubHosts, _, _ := unstructured.NestedStringSlice(controlHubRoute.Object, "spec", "hostnames")
 	hosts = append(hosts, controlHubHosts...)
 	// Match Gateway API ReplaceFullPath: discard the appended business path.
@@ -172,9 +167,7 @@ func addTerminalEntryFixture(t *testing.T, bootstrap map[string]any) string {
 func entryALPNProtocols(t *testing.T) []string {
 	t.Helper()
 	raw, err := os.ReadFile("../../../../app-gateway/.olares/config/cluster/deploy/l4-mtls-channel.yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	dec := k8syaml.NewYAMLOrJSONDecoder(bytes.NewReader(raw), 4096)
 	var protocols []string
 	count := 0
@@ -184,16 +177,12 @@ func entryALPNProtocols(t *testing.T) []string {
 		if err == io.EOF {
 			break
 		}
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		if obj["kind"] != "ClientTrafficPolicy" {
 			continue
 		}
 		actual, found, err := unstructured.NestedStringSlice(obj, "spec", "tls", "alpnProtocols")
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		if !found {
 			actual = []string{"h2", "http/1.1"}
 		}

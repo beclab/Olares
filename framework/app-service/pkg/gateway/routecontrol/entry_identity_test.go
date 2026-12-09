@@ -7,6 +7,7 @@ import (
 	"os"
 	"testing"
 
+	"github.com/stretchr/testify/require"
 	"helm.sh/helm/v3/pkg/chart"
 	"helm.sh/helm/v3/pkg/chartutil"
 	"helm.sh/helm/v3/pkg/engine"
@@ -28,18 +29,12 @@ func desktopEntrance() *srrv1alpha1.SharedRouteRegistry {
 func tenantAuthBootstrap(t *testing.T, owner string) map[string]any {
 	t.Helper()
 	raw, err := os.ReadFile("../../../../system-server/.olares/config/user/helm-charts/systemserver/templates/systemserver_deploy.yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	c := &chart.Chart{Metadata: &chart.Metadata{Name: "proxy"}, Templates: []*chart.File{{Name: "templates/systemserver.yaml", Data: raw}}}
 	values, err := chartutil.ToRenderValues(c, map[string]any{"bfl": map[string]any{"username": owner}}, chartutil.ReleaseOptions{Namespace: "user-space-" + owner}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	files, err := engine.Render(c, values)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	decoder := k8syaml.NewYAMLOrJSONDecoder(bytes.NewBufferString(files["proxy/templates/systemserver.yaml"]), 4096)
 	for {
 		var obj corev1.ConfigMap
@@ -47,9 +42,7 @@ func tenantAuthBootstrap(t *testing.T, owner string) map[string]any {
 		if err == io.EOF {
 			break
 		}
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		if obj.Name == "systemserver-proxy-configs" {
 			var result map[string]any
 			if err = yaml.Unmarshal([]byte(obj.Data["envoy.yaml"]), &result); err != nil {
@@ -120,9 +113,7 @@ func TestEntryIdentityResponseAndIngressContract(t *testing.T) {
 		}
 	}
 	raw, err := os.ReadFile("../../../../app-gateway/.olares/config/cluster/deploy/l4-mtls-channel.yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	dec := k8syaml.NewYAMLOrJSONDecoder(bytes.NewReader(raw), 4096)
 	policies := 0
 	sections := map[string]bool{}
@@ -132,9 +123,7 @@ func TestEntryIdentityResponseAndIngressContract(t *testing.T) {
 		if err == io.EOF {
 			break
 		}
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		if obj["kind"] != "ClientTrafficPolicy" {
 			continue
 		}

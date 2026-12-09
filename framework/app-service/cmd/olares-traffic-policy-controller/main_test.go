@@ -31,6 +31,8 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
+
+	"github.com/stretchr/testify/require"
 )
 
 // A broken kubeconfig must stop the process before it can serve readiness.
@@ -40,9 +42,7 @@ func TestControllerRejectsInvalidKubeconfig(t *testing.T) {
 		return
 	}
 	path := filepath.Join(t.TempDir(), "invalid-kubeconfig")
-	if err := os.WriteFile(path, []byte("apiVersion: ["), 0600); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, os.WriteFile(path, []byte("apiVersion: ["), 0600))
 	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestControllerRejectsInvalidKubeconfig$")
 	cmd.Env = append(os.Environ(), "KUBECONFIG="+path, "OLARES_TEST_NP_BAD_CONFIG=1")
 	out, err := cmd.CombinedOutput()
@@ -56,12 +56,8 @@ func TestControllerRejectsInvalidKubeconfig(t *testing.T) {
 func TestStandaloneColdStartUpgradeAndRestart(t *testing.T) {
 	if os.Getenv("OLARES_TEST_NP_CHILD") == "1" {
 		cfg, err := clientcmd.BuildConfigFromFlags("", os.Getenv("KUBECONFIG"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := run(ctrl.SetupSignalHandler(), cfg, "0"); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
+		require.NoError(t, run(ctrl.SetupSignalHandler(), cfg, "0"))
 		return
 	}
 	assets := os.Getenv("OLARES_NP_ENVTEST_ASSETS")
@@ -70,46 +66,32 @@ func TestStandaloneColdStartUpgradeAndRestart(t *testing.T) {
 	}
 	testEnv := &envtest.Environment{BinaryAssetsDirectory: assets}
 	cfg, err := testEnv.Start()
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	t.Cleanup(func() {
 		if err := testEnv.Stop(); err != nil {
 			t.Error(err)
 		}
 	})
 	admin, err := client.New(cfg, client.Options{Scheme: scheme.Scheme})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	ctx, finish := context.WithTimeout(t.Context(), 210*time.Second)
 	defer finish()
 	ns := &core.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "user-space-alice"}}
-	if err := admin.Create(ctx, ns); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, admin.Create(ctx, ns))
 	legacy := &netv1.NetworkPolicy{ObjectMeta: metav1.ObjectMeta{Namespace: ns.Name, Name: "app-np"}, Spec: netv1.NetworkPolicySpec{PolicyTypes: []netv1.PolicyType{netv1.PolicyTypeIngress}, Ingress: []netv1.NetworkPolicyIngressRule{{}}}}
-	if err := admin.Create(ctx, legacy); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, admin.Create(ctx, legacy))
 	gpu := &core.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "os-gpu"}}
-	if err := admin.Create(ctx, gpu); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, admin.Create(ctx, gpu))
 	gpuPolicy := func(name, owner string) *netv1.NetworkPolicy {
 		return &netv1.NetworkPolicy{ObjectMeta: metav1.ObjectMeta{Namespace: gpu.Name, Name: name, Labels: map[string]string{catalog.OwnerLabel: owner}}, Spec: netv1.NetworkPolicySpec{PolicyTypes: []netv1.PolicyType{netv1.PolicyTypeIngress}}}
 	}
 	custom := gpuPolicy("gpu-private-ingress", "gpu-operator")
 	custom.Spec.PodSelector.MatchLabels = map[string]string{"app": "gpu-private"}
 	for _, p := range []*netv1.NetworkPolicy{custom, gpuPolicy("olares-namespace-default-deny-ingress", "olares-network-policy"), gpuPolicy("transport-internal-mesh", catalog.Owner), gpuPolicy("transport-internal-udp", catalog.Owner)} {
-		if err := admin.Create(ctx, p); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, admin.Create(ctx, p))
 	}
 	file, err := os.Open("../../../../cli/pkg/bootstrap/trafficpolicy/olares-traffic-policy-controller.yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	defer file.Close()
 	decoder := yaml.NewYAMLOrJSONDecoder(file, 4096)
 	for {
@@ -118,9 +100,7 @@ func TestStandaloneColdStartUpgradeAndRestart(t *testing.T) {
 		if err == io.EOF {
 			break
 		}
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		if err := admin.Create(ctx, obj); err != nil {
 			t.Fatalf("bootstrap %s: %v", obj.GetKind(), err)
 		}
@@ -128,9 +108,7 @@ func TestStandaloneColdStartUpgradeAndRestart(t *testing.T) {
 	controller := rest.CopyConfig(cfg)
 	controller.Impersonate.UserName = "system:serviceaccount:kube-system:olares-traffic-policy-controller"
 	restricted, err := client.New(controller, client.Options{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	if err := restricted.List(ctx, &core.SecretList{}); !apierrors.IsForbidden(err) {
 		t.Fatalf("controller can read secrets: %v", err)
 	}
@@ -143,13 +121,9 @@ func TestStandaloneColdStartUpgradeAndRestart(t *testing.T) {
 	kc.Contexts["fixture"] = &kubeconfig.Context{Cluster: "fixture", AuthInfo: "controller"}
 	kc.CurrentContext = "fixture"
 	path := filepath.Join(t.TempDir(), "kubeconfig")
-	if err := clientcmd.WriteToFile(*kc, path); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, clientcmd.WriteToFile(*kc, path))
 	legacyCatalog, err := os.ReadFile("../../networkpolicy/systemrules/testdata/legacy-activation.json")
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	start := func(raw, mode string) func() {
 		t.Helper()
 		cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestStandaloneColdStartUpgradeAndRestart$")
@@ -161,9 +135,7 @@ func TestStandaloneColdStartUpgradeAndRestart(t *testing.T) {
 		cmd.Env = append(os.Environ(), "OLARES_TEST_NP_CHILD=1", "KUBECONFIG="+path, systemrules.Env+"="+raw, "OLARES_TENANT_PROXY="+mode)
 		var output bytes.Buffer
 		cmd.Stdout, cmd.Stderr = &output, &output
-		if err := cmd.Start(); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, cmd.Start())
 		done := make(chan error, 1)
 		go func() { done <- cmd.Wait() }()
 		return func() {
@@ -200,9 +172,7 @@ func TestStandaloneColdStartUpgradeAndRestart(t *testing.T) {
 			}
 			return len(gpuPolicies.Items) == 1 && gpuPolicies.Items[0].UID == custom.UID && gpuPolicies.Items[0].ResourceVersion == custom.ResourceVersion, nil
 		})
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 	}
 	stop := start(string(legacyCatalog), "")
 	func() {
@@ -214,13 +184,9 @@ func TestStandaloneColdStartUpgradeAndRestart(t *testing.T) {
 		verifyDefaultApprovals(t, ctx, cfg, admin)
 	}()
 	var drift netv1.NetworkPolicy
-	if err := admin.Get(ctx, denyKey, &drift); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, admin.Get(ctx, denyKey, &drift))
 	drift.Spec.Ingress = legacy.Spec.Ingress
-	if err := restricted.Update(ctx, &drift); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, restricted.Update(ctx, &drift))
 	stop = start(systemrules.Release, "retired")
 	defer stop()
 	verify()
@@ -229,24 +195,18 @@ func TestStandaloneColdStartUpgradeAndRestart(t *testing.T) {
 	// Give both principals real RBAC access. Match the admission policy name in
 	// every denial to distinguish enforcement from a missing RBAC permission.
 	role := &rbac.Role{ObjectMeta: metav1.ObjectMeta{Name: "legacy-writer", Namespace: ns.Name}, Rules: []rbac.PolicyRule{{APIGroups: []string{netv1.GroupName}, Resources: []string{"networkpolicies"}, Verbs: []string{"create", "update", "delete"}}}}
-	if err := admin.Create(ctx, role); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, admin.Create(ctx, role))
 	subjects := []rbac.Subject{
 		{Kind: "ServiceAccount", Name: "os-internal", Namespace: "os-framework"},
 		{Kind: "ServiceAccount", Name: "namespace-controller", Namespace: "kube-system"},
 	}
 	binding := &rbac.RoleBinding{ObjectMeta: metav1.ObjectMeta{Name: role.Name, Namespace: ns.Name}, RoleRef: rbac.RoleRef{APIGroup: rbac.GroupName, Kind: "Role", Name: role.Name}, Subjects: subjects}
-	if err := admin.Create(ctx, binding); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, admin.Create(ctx, binding))
 	as := func(name string) client.Client {
 		cfg := rest.CopyConfig(cfg)
 		cfg.Impersonate.UserName = name
 		c, err := client.New(cfg, client.Options{})
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		return c
 	}
 	old := as("system:serviceaccount:os-framework:os-internal")
@@ -262,15 +222,11 @@ func TestStandaloneColdStartUpgradeAndRestart(t *testing.T) {
 		denied(old.Create(ctx, p.DeepCopy(), client.DryRunAll))
 	}
 	probe := &netv1.NetworkPolicy{ObjectMeta: metav1.ObjectMeta{Name: "transport-probe", Namespace: ns.Name}, Spec: netv1.NetworkPolicySpec{PolicyTypes: []netv1.PolicyType{netv1.PolicyTypeIngress}}}
-	if err := restricted.Create(ctx, probe); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, restricted.Create(ctx, probe))
 	denied(old.Update(ctx, probe.DeepCopy(), client.DryRunAll))
 	denied(old.Delete(ctx, probe.DeepCopy(), client.DryRunAll))
 	denied(gc.Delete(ctx, probe.DeepCopy(), client.DryRunAll))
-	if err := admin.Delete(ctx, ns); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, admin.Delete(ctx, ns))
 	denied(old.Delete(ctx, probe.DeepCopy(), client.DryRunAll))
 	if err := wait.PollUntilContextCancel(ctx, 100*time.Millisecond, true, func(ctx context.Context) (bool, error) {
 		err := gc.Delete(ctx, probe.DeepCopy(), client.DryRunAll)
@@ -291,17 +247,11 @@ func verifyLateRouteAPI(t *testing.T, ctx context.Context, cfg *rest.Config, c c
 	if _, err := envtest.InstallCRDs(cfg, envtest.CRDInstallOptions{Paths: []string{root + "app.bytetrade.io_applications.yaml", root + "gateway.olares.io_sharedrouteregistries.yaml"}, ErrorIfPathMissing: true}); err != nil {
 		t.Fatal(err)
 	}
-	if err := app.AddToScheme(c.Scheme()); err != nil {
-		t.Fatal(err)
-	}
-	if err := srr.AddToScheme(c.Scheme()); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, app.AddToScheme(c.Scheme()))
+	require.NoError(t, srr.AddToScheme(c.Scheme()))
 	create := func(obj client.Object) {
 		t.Helper()
-		if err := c.Create(ctx, obj); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, c.Create(ctx, obj))
 	}
 	const ns = "user-space-bob"
 	create(&core.Namespace{ObjectMeta: metav1.ObjectMeta{Name: ns}})
@@ -323,15 +273,11 @@ func verifyLateRouteAPI(t *testing.T, ctx context.Context, cfg *rest.Config, c c
 	rev := current.ResourceVersion
 	route := &srr.SharedRouteRegistry{ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: "fixture"}, Spec: srr.SharedRouteRegistrySpec{EntranceClass: srr.EntranceClassApplication, HostPatterns: []string{"fixture.example.org"}, Upstream: srr.UpstreamRef{ServiceName: "fixture", Port: 8080}}}
 	create(route)
-	if err := c.Delete(ctx, route); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, c.Delete(ctx, route))
 	if err := c.Get(ctx, key, &current); err != nil || current.ResourceVersion != rev {
 		t.Fatal("route withdrawal modified shared ingress", err)
 	}
-	if err := c.Delete(ctx, a); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, c.Delete(ctx, a))
 	if err := wait.PollUntilContextCancel(ctx, 100*time.Millisecond, true, func(ctx context.Context) (bool, error) {
 		err := c.Get(ctx, key, &current)
 		return apierrors.IsNotFound(err), client.IgnoreNotFound(err)
@@ -339,9 +285,7 @@ func verifyLateRouteAPI(t *testing.T, ctx context.Context, cfg *rest.Config, c c
 		t.Fatal(err)
 	}
 	var all netv1.NetworkPolicyList
-	if err := c.List(ctx, &all); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, c.List(ctx, &all))
 	for _, p := range all.Items {
 		if len(p.Spec.PolicyTypes) != 1 || p.Spec.PolicyTypes[0] != netv1.PolicyTypeIngress || len(p.Spec.Egress) > 0 || p.Labels["gateway.olares.io/transport-route"] != "" {
 			t.Fatalf("unexpected native policy %s/%s", p.Namespace, p.Name)

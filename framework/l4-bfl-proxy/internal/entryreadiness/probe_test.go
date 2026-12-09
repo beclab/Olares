@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/beclab/l4-bfl-proxy/internal/message"
+	"github.com/stretchr/testify/require"
 )
 
 type probeRoundTrip func(*http.Request) (*http.Response, error)
@@ -118,19 +119,13 @@ func TestEntryProbeRequiresValidCredentialAndTrust(t *testing.T) {
 		t.Fatal("missing credentials admitted")
 	}
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	now := time.Now()
 	spec := &x509.Certificate{SerialNumber: big.NewInt(1), NotBefore: now.Add(-time.Minute), NotAfter: now.Add(time.Minute)}
 	cert, err := x509.CreateCertificate(rand.Reader, spec, spec, &key.PublicKey, key)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	keyDER, err := x509.MarshalECPrivateKey(key)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	material := &message.EntryMTLSMaterial{
 		ClientCert: string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert})),
 		ClientKey:  string(pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER})),

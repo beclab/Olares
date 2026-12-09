@@ -4,123 +4,95 @@ import (
 	"bytes"
 	"io"
 	"os"
-	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
 	"gopkg.in/yaml.v3"
+	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
+	kyaml "k8s.io/apimachinery/pkg/util/yaml"
 )
 
-// pinnedLinkerdEdge is the control-plane/proxy tag shipped in cluster deploy manifests.
-const pinnedLinkerdEdge = "edge-26.9.1"
-
-func TestLinkerdControlPlanePinsEdge2691(t *testing.T) {
-	_, file, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("runtime.Caller failed")
-	}
-	root := filepath.Clean(filepath.Join(filepath.Dir(file), "../.."))
-	manifest := filepath.Join(root, ".olares/config/cluster/deploy/linkerd-control-plane.yaml")
-	b, err := os.ReadFile(manifest)
-	if err != nil {
-		t.Fatalf("read linkerd-control-plane.yaml: %v", err)
-	}
-	body := string(b)
-	if strings.Contains(body, "edge-26.5.1") {
-		t.Fatal("linkerd-control-plane.yaml still references vulnerable edge-26.5.1")
-	}
-	if !strings.Contains(body, "linkerdVersion: "+pinnedLinkerdEdge) {
-		t.Fatalf("expected linkerdVersion %s in control-plane manifest", pinnedLinkerdEdge)
-	}
-	if !strings.Contains(body, "cr.l5d.io/linkerd/proxy:"+pinnedLinkerdEdge) {
-		t.Fatalf("expected proxy image tag %s", pinnedLinkerdEdge)
-	}
-}
-
-func TestLinkerdNativeControlPlaneBootstrap(t *testing.T) {
-	_, file, _, _ := runtime.Caller(0)
-	data, err := os.ReadFile(filepath.Join(filepath.Dir(file), "../../.olares/config/cluster/deploy/linkerd-control-plane.yaml"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	decoder := yaml.NewDecoder(bytes.NewReader(data))
-	type container struct {
-		Name          string
-		Image         string
-		RestartPolicy string         `yaml:"restartPolicy"`
-		StartupProbe  map[string]any `yaml:"startupProbe"`
-	}
-	type metadata struct {
-		Name        string
-		Labels      map[string]string
-		Annotations map[string]string
-	}
-	want := map[string]bool{"linkerd-identity": true, "linkerd-destination": true, "linkerd-proxy-injector": true}
-	for {
-		var resource struct {
-			Kind     string
-			Metadata metadata
-			Data     map[string]string
-			Spec     struct {
-				Template struct {
-					Metadata metadata
-					Spec     struct {
-						Containers     []container
-						InitContainers []container `yaml:"initContainers"`
-					}
-				}
-			}
+func TestLinkerdRelease(t *testing.T) {
+	const version = "edge-26.9.1"
+	const controller = "cr.l5d.io/linkerd/controller:" + version
+	const proxy = "cr.l5d.io/linkerd/proxy:" + version
+	read := func(path string) []byte {
+		t.Helper()
+		b, err := os.ReadFile("../../.olares/" + path)
+		if err != nil {
+			t.Fatal(err)
 		}
-		err := decoder.Decode(&resource)
+		if bytes.Contains(b, []byte("edge-26.5.1")) {
+			t.Fatalf("%s still references the previous release", path)
+		}
+		return b
+	}
+	pack := string(read("Olares.yaml"))
+	for _, image := range []string{controller, proxy} {
+		if !strings.Contains(pack, "name: "+image+"\n") {
+			t.Fatalf("offline package is missing %s", image)
+		}
+	}
+	want := map[string]bool{"linkerd-config": true, "linkerd-identity": true, "linkerd-destination": true, "linkerd-proxy-injector": true}
+	docs := kyaml.NewYAMLOrJSONDecoder(bytes.NewReader(read("config/cluster/deploy/linkerd-control-plane.yaml")), 4096)
+	for {
+		var obj struct {
+			appsv1.Deployment
+			Data map[string]string
+		}
+		err := docs.Decode(&obj)
 		if err == io.EOF {
 			break
 		}
 		if err != nil {
 			t.Fatal(err)
 		}
-		if resource.Kind == "ConfigMap" && resource.Metadata.Name == "linkerd-config" {
+		if !want[obj.Name] {
+			continue
+		}
+		switch obj.Kind {
+		case "ConfigMap":
+			if obj.Name != "linkerd-config" {
+				continue
+			}
 			var values struct {
-				Proxy struct {
+				LinkerdVersion string `yaml:"linkerdVersion"`
+				Proxy          struct {
 					NativeSidecar bool `yaml:"nativeSidecar"`
 				}
 			}
-			if err := yaml.Unmarshal([]byte(resource.Data["values"]), &values); err != nil || !values.Proxy.NativeSidecar {
-				t.Fatalf("injector must default to native sidecars, got %v (%v)", values.Proxy, err)
+			if err := yaml.Unmarshal([]byte(obj.Data["values"]), &values); err != nil || values.LinkerdVersion != version || !values.Proxy.NativeSidecar {
+				t.Fatalf("unexpected injector defaults: %+v, error %v", values, err)
 			}
-		}
-		if resource.Kind != "Deployment" || !want[resource.Metadata.Name] {
+		case "Deployment":
+			if obj.Name == "linkerd-config" {
+				continue
+			}
+			pod := obj.Spec.Template
+			if obj.Labels["app.kubernetes.io/version"] != version || obj.Annotations["linkerd.io/created-by"] != "linkerd/helm "+version ||
+				pod.Annotations["linkerd.io/created-by"] != "linkerd/helm "+version || pod.Annotations["linkerd.io/proxy-version"] != version {
+				t.Fatalf("%s metadata differs from release %s", obj.Name, version)
+			}
+			init := pod.Spec.InitContainers
+			if len(init) != 2 || init[0].Name != "linkerd-init" || init[0].Image != proxy || init[1].Name != "linkerd-proxy" || init[1].Image != proxy ||
+				init[1].RestartPolicy == nil || *init[1].RestartPolicy != corev1.ContainerRestartPolicyAlways || init[1].StartupProbe != nil {
+				t.Fatalf("%s must bootstrap interception and the native sidecar before the control plane", obj.Name)
+			}
+			if len(pod.Spec.Containers) == 0 {
+				t.Fatalf("%s has no controller", obj.Name)
+			}
+			for _, c := range pod.Spec.Containers {
+				if c.Name == "linkerd-proxy" || c.Image != controller {
+					t.Fatalf("%s has unexpected container %s (%s)", obj.Name, c.Name, c.Image)
+				}
+			}
+		default:
 			continue
 		}
-		const createdBy = "linkerd/helm " + pinnedLinkerdEdge
-		if resource.Metadata.Labels["app.kubernetes.io/version"] != pinnedLinkerdEdge ||
-			resource.Metadata.Annotations["linkerd.io/created-by"] != createdBy ||
-			resource.Spec.Template.Metadata.Annotations["linkerd.io/created-by"] != createdBy ||
-			resource.Spec.Template.Metadata.Annotations["linkerd.io/proxy-version"] != pinnedLinkerdEdge {
-			t.Fatalf("%s release labels or annotations do not match %s", resource.Metadata.Name, pinnedLinkerdEdge)
-		}
-		pod := resource.Spec.Template.Spec
-		if len(pod.InitContainers) != 2 || pod.InitContainers[0].Name != "linkerd-init" ||
-			pod.InitContainers[1].Name != "linkerd-proxy" || pod.InitContainers[1].RestartPolicy != "Always" ||
-			pod.InitContainers[1].StartupProbe != nil {
-			t.Fatalf("%s must start its native proxy after interception, without waiting for identity readiness", resource.Metadata.Name)
-		}
-		for _, c := range pod.Containers {
-			if c.Name == "linkerd-proxy" {
-				t.Fatalf("%s still contains a traditional proxy", resource.Metadata.Name)
-			}
-			if c.Image != "cr.l5d.io/linkerd/controller:"+pinnedLinkerdEdge {
-				t.Fatalf("%s container %s does not use the declared control-plane version: %s", resource.Metadata.Name, c.Name, c.Image)
-			}
-		}
-		for _, c := range pod.InitContainers {
-			if c.Image != "cr.l5d.io/linkerd/proxy:"+pinnedLinkerdEdge {
-				t.Fatalf("%s container %s does not use the declared proxy version: %s", resource.Metadata.Name, c.Name, c.Image)
-			}
-		}
-		delete(want, resource.Metadata.Name)
+		delete(want, obj.Name)
 	}
 	if len(want) != 0 {
-		t.Fatalf("control-plane Deployments not found: %v", want)
+		t.Fatalf("missing Linkerd resources: %v", want)
 	}
 }

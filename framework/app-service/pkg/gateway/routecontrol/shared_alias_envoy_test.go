@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/gateway/callerjwt"
+	"github.com/stretchr/testify/require"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
@@ -32,22 +33,14 @@ func TestWorkloadAliasRealEnvoy(t *testing.T) {
 	claim := claims[0].(map[string]any)
 	providerName := principal["provider"].(string)
 	key, err := callerjwt.GenerateKeyPair()
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	ring := callerjwt.KeyRing{Active: key}
 	issuer, err := callerjwt.NewIssuer(ring)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	keys, err := callerjwt.BuildJWKS(ring)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	public, err := json.Marshal(keys)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 
 	const jwtFilterName = "envoy.filters.http.jwt_authn"
 	allow := map[string]any{}
@@ -91,9 +84,7 @@ func TestWorkloadAliasRealEnvoy(t *testing.T) {
 		"filter_chains": []any{map[string]any{"filters": []any{hcm}}},
 	}
 	config, err := json.Marshal(map[string]any{"static_resources": map[string]any{"listeners": []any{listener}}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	path := filepath.Join(t.TempDir(), "envoy.json")
 	if err = os.WriteFile(path, config, 0644); err != nil {
 		t.Fatal(err)
@@ -154,9 +145,7 @@ func TestWorkloadAliasRealEnvoy(t *testing.T) {
 					Namespace: "lares-alice", ServiceAccountName: "lares", AppRef: "lares", ClientAppid: "lares",
 					SharedTargets: []string{tc.scope},
 				})
-				if err != nil {
-					t.Fatal(err)
-				}
+				require.NoError(t, err)
 			}
 			for _, host := range ordinary.Spec.HostPatterns {
 				status, err := call(host, token)

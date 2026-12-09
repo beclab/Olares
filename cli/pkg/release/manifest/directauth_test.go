@@ -12,6 +12,8 @@ import (
 	"testing"
 
 	install "github.com/beclab/Olares/cli/pkg/manifest"
+
+	"github.com/stretchr/testify/require"
 )
 
 func TestDirectAuthInstallationManifest(t *testing.T) {
@@ -19,18 +21,12 @@ func TestDirectAuthInstallationManifest(t *testing.T) {
 	write := func(name, data string) {
 		t.Helper()
 		p := filepath.Join(root, name)
-		if err := os.MkdirAll(filepath.Dir(p), 0755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(p, []byte(data), 0644); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, os.MkdirAll(filepath.Dir(p), 0755))
+		require.NoError(t, os.WriteFile(p, []byte(data), 0644))
 	}
 	write("framework/app-gateway/.olares/config/cluster/deploy/direct-auth-admission.yaml", "kind: ValidatingAdmissionPolicy\n")
 	daemon, err := os.ReadFile("../../../../daemon/.olares/Olares.yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	write("daemon/.olares/Olares.yaml", string(daemon))
 	write("framework/platform/.olares/config/user/helm-charts/systemserver/templates/old.yaml", "image: beclab/system-server:old\n")
 	var pins []string
@@ -73,13 +69,9 @@ func TestDirectAuthInstallationManifest(t *testing.T) {
 			}
 			continue
 		}
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		items, err := install.ReadAll(path)
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		for _, ref := range append(pins, "beclab/provider-proxy:shared") {
 			if items[ref] == nil {
 				t.Fatalf("manifest missing %s", ref)

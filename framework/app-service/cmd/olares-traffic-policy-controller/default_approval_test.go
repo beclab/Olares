@@ -19,6 +19,8 @@ import (
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	"github.com/stretchr/testify/require"
 )
 
 // Exercise the production CRD, admission policies, restricted status writer,
@@ -63,19 +65,13 @@ func verifyDefaultApprovals(t *testing.T, ctx context.Context, cfg *rest.Config,
 	pod := &core.Pod{ObjectMeta: meta.ObjectMeta{Name: "app-service-fixture", Namespace: installNS}, Spec: core.PodSpec{ServiceAccountName: sa.Name, Containers: []core.Container{{Name: "fixture", Image: "fixture"}}}}
 	create(pod)
 	kube, err := kubernetes.NewForConfig(cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	token, err := kube.CoreV1().ServiceAccounts(installNS).CreateToken(ctx, sa.Name, &auth.TokenRequest{Spec: auth.TokenRequestSpec{BoundObjectRef: &auth.BoundObjectReference{APIVersion: "v1", Kind: "Pod", Name: pod.Name, UID: pod.UID}}}, meta.CreateOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	podConfig := rest.AnonymousClientConfig(cfg)
 	podConfig.BearerToken = token.Status.Token
 	installer, err := client.New(podConfig, client.Options{Scheme: c.Scheme()})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	providers := map[string]endpoint{}
 	for _, instance := range [][2]string{{"fixture-caller", "alice"}, {"fixture-provider", "alice"}, {"fixture-provider", "bob"}} {
 		name, owner := instance[0], instance[1]
@@ -125,9 +121,7 @@ func verifyDefaultApprovals(t *testing.T, ctx context.Context, cfg *rest.Config,
 	}); err != nil {
 		t.Fatalf("default grant not published: %v", err)
 	}
-	if err := c.Get(ctx, client.ObjectKeyFromObject(req), req); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(req), req))
 	mode, _, _ := unstructured.NestedString(req.Object, "status", "decision", "approvalMode")
 	approved, _, _ := unstructured.NestedString(req.Object, "status", "decision", "intentDigest")
 	bound, _, _ := unstructured.NestedString(policy.Object, "spec", "binding", "defaultApprovalDigest")
@@ -135,9 +129,7 @@ func verifyDefaultApprovals(t *testing.T, ctx context.Context, cfg *rest.Config,
 		t.Fatal("default approval lacks matching decision evidence")
 	}
 	for _, p := range []*unstructured.Unstructured{foreign, privilegedReq} {
-		if err := c.Get(ctx, client.ObjectKeyFromObject(p), p); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(p), p))
 		if _, found, _ := unstructured.NestedMap(p.Object, "status", "decision"); found {
 			t.Fatalf("%s did not remain pending", p.GetName())
 		}

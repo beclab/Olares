@@ -21,6 +21,8 @@ import (
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
+
+	"github.com/stretchr/testify/require"
 )
 
 func verifyWizardCutover(t *testing.T, ctx context.Context, cfg *rest.Config, c client.Client, ns *core.Namespace) {
@@ -44,9 +46,7 @@ func verifyWizardCutover(t *testing.T, ctx context.Context, cfg *rest.Config, c 
 	first.Spec.Type = core.ServiceTypeNodePort
 	first.Spec.Ports[0].NodePort = 30180
 	for _, obj := range []client.Object{member, wizard(member.Name, "wizard-wizardmember"), role, binding, record, first} {
-		if err := c.Create(ctx, obj); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, c.Create(ctx, obj))
 	}
 	check := func(namespace string, want bool) (bool, error) {
 		p := &netv1.NetworkPolicy{}
@@ -92,23 +92,17 @@ func verifyWizardCutover(t *testing.T, ctx context.Context, cfg *rest.Config, c 
 	// A conflict with another policy owner withdraws the browser NP. Restoring
 	// ownership lets the controller recover without reinstalling the chart.
 	auth := fm.WizardObjects(ns.Name)[2]
-	if err := c.Get(ctx, client.ObjectKeyFromObject(&auth), &auth); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(&auth), &auth))
 	setOwner := func(owner string) {
 		t.Helper()
 		labels := auth.GetLabels()
 		labels[catalog.OwnerLabel] = owner
 		auth.SetLabels(labels)
-		if err := c.Update(ctx, &auth); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, c.Update(ctx, &auth))
 	}
 	setOwner("another-writer")
 	first.Annotations["test.olares.io/reconcile"] = "conflict"
-	if err := c.Update(ctx, first); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, c.Update(ctx, first))
 	key := client.ObjectKey{Namespace: ns.Name, Name: catalog.Prefix + catalog.WizardPolicy}
 	if err := wait.PollUntilContextTimeout(ctx, 150*time.Millisecond, 40*time.Second, true, func(ctx context.Context) (bool, error) {
 		err := c.Get(ctx, key, &netv1.NetworkPolicy{})
@@ -119,29 +113,19 @@ func verifyWizardCutover(t *testing.T, ctx context.Context, cfg *rest.Config, c 
 	setOwner(catalog.Owner)
 	poll(ns.Name, true)
 	route := fm.WizardObjects(ns.Name)[1]
-	if err := c.Get(ctx, client.ObjectKeyFromObject(&route), &route); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(&route), &route))
 	rules, _, err := unstructured.NestedSlice(route.Object, "spec", "rules")
 	if err != nil || len(rules) != 1 {
 		t.Fatalf("read Wizard route rules: %v", err)
 	}
 	rules[0] = map[string]any{"matches": []any{map[string]any{"path": map[string]any{"type": "Exact", "value": "/activation"}}}}
-	if err := unstructured.SetNestedSlice(route.Object, rules, "spec", "rules"); err != nil {
-		t.Fatal(err)
-	}
-	if err := c.Update(ctx, &route); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, unstructured.SetNestedSlice(route.Object, rules, "spec", "rules"))
+	require.NoError(t, c.Update(ctx, &route))
 	first.Annotations["test.olares.io/reconcile"] = "drift"
-	if err := c.Update(ctx, first); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, c.Update(ctx, first))
 	poll(ns.Name, true)
 	previousUID := first.UID
-	if err := c.Delete(ctx, first); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, c.Delete(ctx, first))
 	first = wizard(ns.Name, "wizard")
 	first.Spec.Type = core.ServiceTypeNodePort
 	first.Spec.Ports[0].NodePort = 30180
@@ -151,8 +135,6 @@ func verifyWizardCutover(t *testing.T, ctx context.Context, cfg *rest.Config, c 
 	poll(ns.Name, true)
 	first.Spec.Type = core.ServiceTypeClusterIP
 	first.Spec.Ports[0].NodePort = 0
-	if err := c.Update(ctx, first); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, c.Update(ctx, first))
 	poll(ns.Name, false)
 }

@@ -14,6 +14,8 @@ import (
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+
+	"github.com/stretchr/testify/require"
 )
 
 func catalogWebhookFixture() *admissionregv1.ValidatingWebhookConfiguration {
@@ -44,9 +46,7 @@ func TestCatalogTrustChangesOnlyAfterAuthenticatedProbe(t *testing.T) {
 	if err := ensureCatalogWebhook(ctx, c, ca, failed); err == nil {
 		t.Fatal("unreachable endpoint approved")
 	}
-	if err := c.Get(ctx, client.ObjectKey{Name: catalogConfig}, hook); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, c.Get(ctx, client.ObjectKey{Name: catalogConfig}, hook))
 	if cfg := hook.Webhooks[0].ClientConfig; len(cfg.CABundle) != 0 || cfg.Service.Name != "app-service" {
 		t.Fatal("failed probe published a CA bundle")
 	}
@@ -56,22 +56,14 @@ func TestCatalogTrustChangesOnlyAfterAuthenticatedProbe(t *testing.T) {
 		}
 		return nil
 	}
-	if err := ensureCatalogWebhook(ctx, c, ca, verified); err != nil {
-		t.Fatal(err)
-	}
-	if err := ensureCatalogWebhook(ctx, c, ca, verified); err != nil {
-		t.Fatal(err)
-	}
-	if err := c.Get(ctx, client.ObjectKey{Name: catalogConfig}, hook); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, ensureCatalogWebhook(ctx, c, ca, verified))
+	require.NoError(t, ensureCatalogWebhook(ctx, c, ca, verified))
+	require.NoError(t, c.Get(ctx, client.ObjectKey{Name: catalogConfig}, hook))
 	if cfg := hook.Webhooks[0].ClientConfig; cfg.Service.Name != catalogAdmissionService || !bytes.Equal(cfg.CABundle, ca) || *hook.Webhooks[0].FailurePolicy != admissionregv1.Fail {
 		t.Fatal("verified trust was not published with fail-closed admission")
 	}
 	hook.Webhooks[0].FailurePolicy = ptr.To(admissionregv1.Ignore)
-	if err := c.Update(ctx, hook); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, c.Update(ctx, hook))
 	if err := ensureCatalogWebhook(ctx, c, ca, verified); err == nil {
 		t.Fatal("fail-open webhook passed the publication gate")
 	}
@@ -95,9 +87,7 @@ func TestCatalogWebhookObjectSelector(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
 			scheme := runtime.NewScheme()
-			if err := admissionregv1.AddToScheme(scheme); err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, admissionregv1.AddToScheme(scheme))
 			hook := catalogWebhookFixture()
 			hook.Webhooks[0].ObjectSelector = tc.selector
 			oldCA := []byte("previous serving CA")
@@ -113,9 +103,7 @@ func TestCatalogWebhookObjectSelector(t *testing.T) {
 			if (err == nil) != tc.allowed || probed != tc.allowed {
 				t.Fatalf("unexpected result: probe called=%v, err=%v", probed, err)
 			}
-			if err := c.Get(ctx, client.ObjectKey{Name: catalogConfig}, hook); err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, c.Get(ctx, client.ObjectKey{Name: catalogConfig}, hook))
 			expectedCA := oldCA
 			if tc.allowed {
 				expectedCA = newCA

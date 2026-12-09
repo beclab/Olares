@@ -41,13 +41,13 @@ func issueInstallGrant(ctx context.Context, c client.Client, req *unstructured.U
 	if err != nil {
 		return err
 	}
-	source, _, err := instanceWorkload(ctx, c, sourceApp)
+	source, _, err := instanceWorkload(ctx, c, sourceApp, false)
 	if err != nil {
 		return err
 	}
 	source["release"] = objectMap(spec, "sourceRelease")
 	source["requestDigest"] = value(spec, "requestDigest")
-	dst, workload, err := instanceWorkload(ctx, c, targetApp)
+	dst, workload, err := instanceWorkload(ctx, c, targetApp, false)
 	if err != nil {
 		return err
 	}
@@ -86,16 +86,22 @@ func issueInstallGrant(ctx context.Context, c client.Client, req *unstructured.U
 	return nil
 }
 
-func instanceRef(o client.Object) map[string]any {
+func instanceRef(o metav1.Object) map[string]any {
 	return map[string]any{"name": o.GetName(), "uid": string(o.GetUID())}
 }
 
-func instanceWorkload(ctx context.Context, c client.Reader, app *unstructured.Unstructured) (map[string]any, *unstructured.Unstructured, error) {
+func instanceWorkload(ctx context.Context, c client.Reader, app *unstructured.Unstructured, requirePrivate bool) (map[string]any, *unstructured.Unstructured, error) {
 	ns := value(app.Object, "spec", "namespace")
 	var space corev1.Namespace
 	if err := c.Get(ctx, client.ObjectKey{Name: ns}, &space); err != nil {
 		return nil, nil, err
 	}
+	if requirePrivate {
+		if err := privateNamespace(app, &space); err != nil {
+			return nil, nil, err
+		}
+	}
+
 	var workload *unstructured.Unstructured
 	for _, kind := range []string{"Deployment", "StatefulSet"} {
 		u := &unstructured.Unstructured{}
@@ -132,40 +138,11 @@ func installedServicePort(ctx context.Context, c client.Reader, ns string, cap m
 	if err := c.Get(ctx, client.ObjectKey{Namespace: ns, Name: value(cap, "serviceKey")}, u); err != nil {
 		return nil, err
 	}
-	ports, _, err := unstructured.NestedSlice(u.Object, "spec", "ports")
+	servicePort, containerPort, err := resolveHTTPPort(u.Object, workload.Object, value(cap, "portName"))
 	if err != nil {
 		return nil, err
 	}
-	containers, _, err := unstructured.NestedSlice(workload.Object, "spec", "template", "spec", "containers")
-	if err != nil {
-		return nil, err
-	}
-	var found map[string]any
-	for _, p := range ports {
-		s, _ := p.(map[string]any)
-		if s["name"] != cap["portName"] {
-			continue
-		}
-		for _, container := range containers {
-			entry, _ := container.(map[string]any)
-			ports, _, _ := unstructured.NestedSlice(entry, "ports")
-			for _, p := range ports {
-				port, _ := p.(map[string]any)
-				ref := instanceRef(u)
-				ref["servicePort"] = s["port"]
-				ref["containerPort"] = port["containerPort"]
-				if _, err := boundPort(map[string]any{"service": ref}, u.Object, workload.Object, value(cap, "portName")); err != nil {
-					continue
-				}
-				if found != nil && ref["containerPort"] != found["containerPort"] {
-					return nil, fmt.Errorf("ambiguous receiver port")
-				}
-				found = ref
-			}
-		}
-	}
-	if found == nil {
-		return nil, fmt.Errorf("reviewed service port does not resolve to the workload")
-	}
-	return found, nil
+	ref := instanceRef(u)
+	ref["servicePort"], ref["containerPort"] = servicePort, containerPort
+	return ref, nil
 }

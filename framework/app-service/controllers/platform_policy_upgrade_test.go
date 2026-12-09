@@ -15,6 +15,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/yaml"
+
+	"github.com/stretchr/testify/require"
 )
 
 func TestPlatformPolicyUpgrade(t *testing.T) {
@@ -28,9 +30,7 @@ func TestPlatformPolicyUpgrade(t *testing.T) {
 				c := fake.NewClientBuilder().WithScheme(scheme.Scheme).WithObjects(old).Build()
 				run := func(wantOld bool) {
 					t.Helper()
-					if err := retirePlatformPolicies(t.Context(), c, c, ns); err != nil {
-						t.Fatal(err)
-					}
+					require.NoError(t, retirePlatformPolicies(t.Context(), c, c, ns))
 					err := c.Get(t.Context(), client.ObjectKeyFromObject(old), &netv1.NetworkPolicy{})
 					if wantOld && err != nil || !wantOld && !apierrors.IsNotFound(err) {
 						t.Fatalf("want old policy present=%v, get returned %v", wantOld, err)
@@ -40,15 +40,11 @@ func TestPlatformPolicyUpgrade(t *testing.T) {
 				next := old.DeepCopy()
 				next.Name, next.UID, next.ResourceVersion = migration.replacement, "new", ""
 				next.Spec.PodSelector.MatchLabels = map[string]string{"app": "unrelated"}
-				if err := c.Create(t.Context(), next); err != nil {
-					t.Fatal(err)
-				}
+				require.NoError(t, c.Create(t.Context(), next))
 				run(true)
 				next.Spec = old.Spec
 				next.Labels[security.RouteControlManagedByLabel] = "foreign"
-				if err := c.Update(t.Context(), next); err != nil {
-					t.Fatal(err)
-				}
+				require.NoError(t, c.Update(t.Context(), next))
 				run(true)
 				next.Labels[security.RouteControlManagedByLabel] = "app-service"
 				var desired *netv1.NetworkPolicy
@@ -60,30 +56,22 @@ func TestPlatformPolicyUpgrade(t *testing.T) {
 				}
 				if desired != nil {
 					// Matching the old, unrestricted spec must not authorize retirement.
-					if err := c.Update(t.Context(), next); err != nil {
-						t.Fatal(err)
-					}
+					require.NoError(t, c.Update(t.Context(), next))
 					run(true)
 					next.Labels, next.Spec = desired.Labels, desired.Spec
 					markHelmBootstrapPolicy(next)
 				}
-				if err := c.Update(t.Context(), next); err != nil {
-					t.Fatal(err)
-				}
+				require.NoError(t, c.Update(t.Context(), next))
 				if migration.replacement == security.LinkerdIdentityIngressNPName {
 					run(true)
 					discovery := catalog.LinkerdControlPlaneIngress()[1]
 					discovery.UID = "discovery"
 					markHelmBootstrapPolicy(discovery)
-					if err := c.Create(t.Context(), discovery); err != nil {
-						t.Fatal(err)
-					}
+					require.NoError(t, c.Create(t.Context(), discovery))
 				}
 				run(false)
 				run(false)
-				if err := c.Get(t.Context(), client.ObjectKeyFromObject(next), &netv1.NetworkPolicy{}); err != nil {
-					t.Fatal(err)
-				}
+				require.NoError(t, c.Get(t.Context(), client.ObjectKeyFromObject(next), &netv1.NetworkPolicy{}))
 			})
 		}
 	}
@@ -113,9 +101,7 @@ func TestRetireLegacySharedControlPlaneGrant(t *testing.T) {
 		}
 		c := fake.NewClientBuilder().WithScheme(scheme.Scheme).WithObjects(old).Build()
 		for range 2 {
-			if err := retirePlatformPolicies(t.Context(), c, c, old.Namespace); err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, retirePlatformPolicies(t.Context(), c, c, old.Namespace))
 			err := c.Get(t.Context(), client.ObjectKeyFromObject(old), &netv1.NetworkPolicy{})
 			if managed && !apierrors.IsNotFound(err) || !managed && err != nil {
 				t.Fatalf("managed=%v, unexpected policy lookup: %v", managed, err)
@@ -135,17 +121,13 @@ func TestPlatformPolicyInstallManifests(t *testing.T) {
 	installed := map[client.ObjectKey]netv1.NetworkPolicy{}
 	for _, file := range files {
 		raw, err := os.ReadFile(file)
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		for _, doc := range strings.Split(string(raw), "\n---\n") {
 			if !strings.Contains(doc, "\nkind: NetworkPolicy\n") {
 				continue
 			}
 			var policy netv1.NetworkPolicy
-			if err := yaml.UnmarshalStrict([]byte(doc), &policy); err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, yaml.UnmarshalStrict([]byte(doc), &policy))
 			installed[client.ObjectKeyFromObject(&policy)] = policy
 		}
 	}

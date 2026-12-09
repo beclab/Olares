@@ -11,6 +11,8 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	syaml "sigs.k8s.io/yaml"
+
+	"github.com/stretchr/testify/require"
 )
 
 func desktopAssetInit(t *testing.T) corev1.Container {
@@ -21,18 +23,12 @@ func desktopAssetInit(t *testing.T) corev1.Container {
 		"userspace": map[string]any{"appCache": "/cache", "appData": "/app", "userData": "/user"},
 	}
 	resources, err := renderMeshManifestsInNamespace(t, "user-space-alice", true, values, chart)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	var deploy appsv1.Deployment
 	raw := resources["Deployment/olares-app-deployment"]
 	data, err := syaml.Marshal(raw)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := syaml.Unmarshal(data, &deploy); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
+	require.NoError(t, syaml.Unmarshal(data, &deploy))
 	inits := deploy.Spec.Template.Spec.InitContainers
 	i := slices.IndexFunc(inits, func(c corev1.Container) bool { return c.Name == "olares-app-init" })
 	if i < 0 {
@@ -68,13 +64,9 @@ func TestDesktopStagesOnlyTheVaultPublicRPC(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			source, dest := t.TempDir(), t.TempDir()
-			if err := os.Mkdir(filepath.Join(source, "nginxs"), 0755); err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, os.Mkdir(filepath.Join(source, "nginxs"), 0755))
 			for name, block := range map[string]string{"market.conf": marketProvider, "vault.conf": tc.block, "settings.conf": admin + settingsBackup, "dashboard-control-hub.conf": controlMiddleware} {
-				if err := os.WriteFile(filepath.Join(source, "nginxs", name), []byte(block), 0644); err != nil {
-					t.Fatal(err)
-				}
+				require.NoError(t, os.WriteFile(filepath.Join(source, "nginxs", name), []byte(block), 0644))
 			}
 			args := slices.Clone(init.Command)
 			args[len(args)-1] = dest
@@ -91,9 +83,7 @@ func TestDesktopStagesOnlyTheVaultPublicRPC(t *testing.T) {
 				t.Fatalf("staging: %v %s", err, out)
 			}
 			site, err := os.ReadFile(filepath.Join(dest, "nginxs", "vault.conf"))
-			if err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, err)
 			if strings.Count(string(site), receiver) != 1 || !strings.Contains(string(site), admin) ||
 				!strings.Contains(string(site), "limit_except POST { deny all; }") ||
 				!strings.Contains(string(site), "if ($uri !~ ^/server/?$) { return 404; }") ||
@@ -121,17 +111,13 @@ func TestDesktopWithholdsLegacyAdministration(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			src, dest := t.TempDir(), t.TempDir()
-			if err := os.Mkdir(filepath.Join(src, "nginxs"), 0755); err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, os.Mkdir(filepath.Join(src, "nginxs"), 0755))
 			sites := map[string]string{
 				"vault.conf":  "location /server {\nproxy_pass http://vault:28080;\n}\n",
 				"market.conf": marketProvider, "settings.conf": tc.backup, "dashboard-control-hub.conf": tc.middleware,
 			}
 			for name, body := range sites {
-				if err := os.WriteFile(filepath.Join(src, "nginxs", name), []byte(body), 0644); err != nil {
-					t.Fatal(err)
-				}
+				require.NoError(t, os.WriteFile(filepath.Join(src, "nginxs", name), []byte(body), 0644))
 			}
 			args := slices.Clone(init.Command)
 			args[len(args)-1] = dest
@@ -162,9 +148,7 @@ func TestMarketDesktopBindsTheGatewaySessionToTheTenant(t *testing.T) {
 	for _, tenant := range []string{"alice", "bob"} {
 		values := map[string]any{"bfl": map[string]any{"username": tenant}, "userspace": map[string]any{"appCache": "/cache", "appData": "/app", "userData": "/user"}}
 		objs, err := renderMeshManifestsInNamespace(t, "user-space-"+tenant, true, values, chart)
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		m := objs["ConfigMap/olares-app-nginx-config"]["data"].(map[string]any)
 		location := m["market-desktop.inc"].(string)
 		for _, line := range []string{

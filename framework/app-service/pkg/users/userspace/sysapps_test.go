@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 )
 
 func TestUserChartRootPinsPublishedBundle(t *testing.T) {
@@ -16,19 +18,13 @@ func TestUserChartRootPinsPublishedBundle(t *testing.T) {
 	}
 	assertRoot(root)
 	for _, name := range []string{".bundle.aaaaaaaa", ".bundle.bbbbbbbb"} {
-		if err := os.Mkdir(filepath.Join(root, name), 0700); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, os.Mkdir(filepath.Join(root, name), 0700))
 	}
 	publish := func(target string) {
 		t.Helper()
 		stage := filepath.Join(root, ".next")
-		if err := os.Symlink(target, stage); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Rename(stage, filepath.Join(root, "current")); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, os.Symlink(target, stage))
+		require.NoError(t, os.Rename(stage, filepath.Join(root, "current")))
 	}
 	publish(".bundle.aaaaaaaa")
 	oldRoot, err := userChartRoot(root)

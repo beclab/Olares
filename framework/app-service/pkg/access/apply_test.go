@@ -4,6 +4,8 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"reflect"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 )
 
 func TestBuildLinkerdObjectsActive(t *testing.T) {
@@ -14,9 +16,7 @@ func TestBuildLinkerdObjectsActive(t *testing.T) {
 		Rules: []HTTPRule{{Method: "GET", Path: "/state", PathType: PathTypeExact}},
 	}
 	plan, err := CompilePolicy(p, true)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	objs, err := BuildLinkerdObjects(plan, p)
 	if err != nil || len(objs) != 4 {
 		t.Fatalf("objs=%d err=%v", len(objs), err)
@@ -58,9 +58,7 @@ func TestBuildLinkerdObjectsRevokedDeletes(t *testing.T) {
 		Rules: []HTTPRule{{Method: "GET", Path: "/state", PathType: PathTypeExact}},
 	}
 	plan, err := CompilePolicy(p, true)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	objs, err := BuildLinkerdObjects(plan, p)
 	if err != nil || len(objs) != 3 {
 		t.Fatalf("expected three revocations with Server deny retained, got %d: %v", len(objs), err)

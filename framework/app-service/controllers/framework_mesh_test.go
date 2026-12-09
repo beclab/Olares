@@ -21,15 +21,15 @@ import (
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+
+	"github.com/stretchr/testify/require"
 )
 
 func TestAuthEnrollmentHandoffAndRecovery(t *testing.T) {
 	ctx := context.Background()
 	scope := frameworkmesh.LegacyAuth{Enforce: true, ActivationTenants: []string{"alice"}}
 	wanted, err := scope.Objects()
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	dc := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme())
 	cm := &core.ConfigMap{ObjectMeta: meta.ObjectMeta{Name: frameworkmesh.AuthEnrollmentName, Namespace: frameworkmesh.Namespace, Labels: map[string]string{catalog.OwnerLabel: catalog.Owner}}, Immutable: ptr.To(true), Data: map[string]string{"enrollment": `{"enforce":true,"activationTenants":["alice"]}`}}
 	reader := fake.NewClientBuilder().WithObjects(cm).Build()
@@ -52,28 +52,20 @@ func TestAuthEnrollmentHandoffAndRecovery(t *testing.T) {
 	if _, err := api.Update(ctx, old, meta.UpdateOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.reconcileAuthEnrollment(ctx, reader); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, r.reconcileAuthEnrollment(ctx, reader))
 	current, err := api.Get(ctx, want.GetName(), meta.GetOptions{})
 	if err != nil || current.GetUID() != "original" || current.GetLabels()[catalog.OwnerLabel] != catalog.Owner || current.GetAnnotations()["helm.sh/resource-policy"] != "keep" {
 		t.Fatal(current, err)
 	}
 	before := len(dc.Actions())
-	if err := r.reconcileAuthEnrollment(ctx, reader); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, r.reconcileAuthEnrollment(ctx, reader))
 	for _, a := range dc.Actions()[before:] {
 		if a.GetVerb() != "get" {
 			t.Fatal("unexpected write on retry", a.GetVerb())
 		}
 	}
-	if err := api.Delete(ctx, want.GetName(), meta.DeleteOptions{}); err != nil {
-		t.Fatal(err)
-	}
-	if err := r.reconcileAuthEnrollment(ctx, reader); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, api.Delete(ctx, want.GetName(), meta.DeleteOptions{}))
+	require.NoError(t, r.reconcileAuthEnrollment(ctx, reader))
 	current, err = api.Get(ctx, want.GetName(), meta.GetOptions{})
 	if err != nil || !frameworkPolicySpecMatches(want, current) {
 		t.Fatal(current, err)
@@ -97,23 +89,17 @@ func TestPlatformEnrollmentRevokesOnlyItsOwnGrants(t *testing.T) {
 	kinds := map[schema.GroupVersionResource]string{}
 	for _, k := range []string{"Server", "HTTPRoute", "MeshTLSAuthentication", "AuthorizationPolicy"} {
 		gvr, err := frameworkmesh.Resource(k)
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		kinds[gvr] = k + "List"
 	}
 	dc := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), kinds)
 	r := NetworkPolicyReconciler{DynamicClient: dc}
 	reconcile := func() error { return r.reconcileReleaseMesh(ctx, newReader(), cm.Namespace) }
-	if err := reconcile(); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, reconcile())
 	gvr, _ := frameworkmesh.Resource("AuthorizationPolicy")
 	api := dc.Resource(gvr).Namespace(cm.Namespace)
 	current, err := api.Get(ctx, "tapr-request-info", meta.GetOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	for _, name := range []string{"retired", "independent"} {
 		obj := current.DeepCopy()
 		obj.SetName(name)
@@ -133,9 +119,7 @@ func TestPlatformEnrollmentRevokesOnlyItsOwnGrants(t *testing.T) {
 		t.Fatal("pruned with invalid inventory", err)
 	}
 	cm.Data["phase"] = "enabled"
-	if err := reconcile(); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, reconcile())
 	if _, err := api.Get(ctx, "retired", meta.GetOptions{}); !apierrors.IsNotFound(err) {
 		t.Fatal("did not revoke stale managed policy", err)
 	}
@@ -143,9 +127,7 @@ func TestPlatformEnrollmentRevokesOnlyItsOwnGrants(t *testing.T) {
 		t.Fatal("foreign policy changed", err)
 	}
 	dc.ClearActions()
-	if err := reconcile(); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, reconcile())
 	for _, action := range dc.Actions() {
 		if action.GetVerb() != "list" {
 			t.Fatal("unexpected write on retry", action)
@@ -156,15 +138,11 @@ func TestPlatformEnrollmentRevokesOnlyItsOwnGrants(t *testing.T) {
 func TestFrameworkEnrollmentPinsTheInstallerOwnerOnce(t *testing.T) {
 	state := frameworkmesh.Framework{Phase: frameworkmesh.Prepared, Tenants: []frameworkmesh.Tenant{{Name: "alice", Provisioner: true}}}
 	data, err := json.Marshal(state)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	cm := &core.ConfigMap{ObjectMeta: meta.ObjectMeta{Name: frameworkmesh.FrameworkRecord, Namespace: frameworkmesh.Namespace}, Data: map[string]string{"phase": state.Phase, "inventory": string(data)}}
 	user := &iam.User{ObjectMeta: meta.ObjectMeta{Name: "alice", UID: "owner-id", Annotations: map[string]string{"bytetrade.io/owner-role": "owner"}}}
 	scheme := runtime.NewScheme()
-	if err := iam.AddToScheme(scheme); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, iam.AddToScheme(scheme))
 	reader := fake.NewClientBuilder().WithScheme(scheme).WithObjects(user).Build()
 	kube := kubefake.NewSimpleClientset(cm)
 	r := &NetworkPolicyReconciler{KubeClient: kube}
@@ -172,9 +150,7 @@ func TestFrameworkEnrollmentPinsTheInstallerOwnerOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	pinned, err := kube.CoreV1().ConfigMaps(cm.Namespace).Get(t.Context(), cm.Name, meta.GetOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	if err := json.Unmarshal([]byte(pinned.Data["inventory"]), &state); err != nil || state.Tenants[0].UserUID != "owner-id" {
 		t.Fatal(state, err)
 	}
@@ -183,9 +159,7 @@ func TestFrameworkEnrollmentPinsTheInstallerOwnerOnce(t *testing.T) {
 	reader = fake.NewClientBuilder().WithScheme(scheme).WithObjects(recreated).Build()
 	kube.ClearActions()
 	objects, err := r.frameworkTenantPolicies(t.Context(), reader, pinned, state)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	for _, o := range objects {
 		if strings.HasSuffix(o.GetName(), "-alice") {
 			t.Fatal("re-created owner inherited a former tenant grant", o.GetName())
@@ -199,9 +173,7 @@ func TestFrameworkEnrollmentPinsTheInstallerOwnerOnce(t *testing.T) {
 func TestMarketHandoffRequiresTheEnrolledUserUIDAndOriginalContract(t *testing.T) {
 	state := frameworkmesh.Framework{Phase: frameworkmesh.StrictMarket, Tenants: []frameworkmesh.Tenant{{Name: "alice", UserUID: "current", MarketReader: true}}}
 	objects, err := state.MarketObjects()
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	var want *unstructured.Unstructured
 	for i := range objects {
 		if objects[i].GetKind() == "HTTPRoute" && objects[i].GetName() == "market-provider-alice" {
@@ -229,9 +201,7 @@ func TestMarketHandoffRequiresTheEnrolledUserUIDAndOriginalContract(t *testing.T
 	if err := reconcile("recreated"); err == nil {
 		t.Fatal("adopted a different tenant instance")
 	}
-	if err := reconcile("current"); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, reconcile("current"))
 	gvr, _ := frameworkmesh.Resource("HTTPRoute")
 	result, err := dc.Resource(gvr).Namespace(frameworkmesh.Namespace).Get(t.Context(), want.GetName(), meta.GetOptions{})
 	if err != nil || len(result.GetOwnerReferences()) != 0 || result.GetLabels()[catalog.OwnerLabel] != catalog.Owner || result.GetUID() != live.GetUID() {
@@ -241,12 +211,8 @@ func TestMarketHandoffRequiresTheEnrolledUserUIDAndOriginalContract(t *testing.T
 
 func TestFreshMarketDesktopRequiresEnrolledActiveIAMUser(t *testing.T) {
 	scheme := runtime.NewScheme()
-	if err := iam.AddToScheme(scheme); err != nil {
-		t.Fatal(err)
-	}
-	if err := core.AddToScheme(scheme); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, iam.AddToScheme(scheme))
+	require.NoError(t, core.AddToScheme(scheme))
 	state := frameworkmesh.Framework{DirectAuth: true, Phase: frameworkmesh.StrictMarket, Tenants: []frameworkmesh.Tenant{
 		{Name: "alice", UserUID: "uid-alice", MarketReader: true}, {Name: "bob", UserUID: "uid-bob", MarketReader: true, MarketWriter: true},
 	}}
@@ -263,9 +229,7 @@ func TestFreshMarketDesktopRequiresEnrolledActiveIAMUser(t *testing.T) {
 	check := func(wantAlice, wantAliceInstall bool) {
 		t.Helper()
 		objects, err := r.frameworkTenantPolicies(t.Context(), reader, &core.ConfigMap{}, state)
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		found := map[string]bool{}
 		for _, o := range objects {
 			name, desktop := strings.CutPrefix(o.GetName(), "market-desktop-")
@@ -301,17 +265,13 @@ func TestFreshMarketDesktopRequiresEnrolledActiveIAMUser(t *testing.T) {
 			continue
 		}
 		o.SetOwnerReferences([]meta.OwnerReference{*meta.NewControllerRef(alice, iam.SchemeGroupVersion.WithKind("User"))})
-		if err := reader.Create(t.Context(), o); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, reader.Create(t.Context(), o))
 		if o.GetKind() == "AuthorizationPolicy" {
 			authz = o
 		}
 	}
 	check(true, true)
-	if err := reader.Delete(t.Context(), authz); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, reader.Delete(t.Context(), authz))
 	check(true, false)
 	state.Tenants[0].MarketReader = false
 	check(false, false)
@@ -320,8 +280,6 @@ func TestFreshMarketDesktopRequiresEnrolledActiveIAMUser(t *testing.T) {
 	check(false, false)
 	state.Tenants[0].UserUID = "uid-alice"
 	alice.Annotations["bytetrade.io/wizard-status"] = "pending"
-	if err := reader.Update(t.Context(), alice); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, reader.Update(t.Context(), alice))
 	check(false, false)
 }

@@ -75,33 +75,6 @@ func (c *Creator) waitForAppServiceAppList(ctx context.Context) error {
 	return nil
 }
 
-func tenantAppServiceIngressReady(ctx context.Context, reader client.Reader, tenant string) (bool, error) {
-	var namespace corev1.Namespace
-	if err := reader.Get(ctx, client.ObjectKey{Name: "user-system-" + tenant}, &namespace); err != nil {
-		return false, client.IgnoreNotFound(err)
-	}
-	if namespace.UID == "" || !namespace.DeletionTimestamp.IsZero() {
-		return false, nil
-	}
-	for _, name := range []string{security.TenantSystemServerAppServiceIngressName(tenant), catalog.Prefix + security.SystemServerAppServiceIngressName, security.SystemServerAppServiceIngressName} {
-		var policy netv1.NetworkPolicy
-		err := reader.Get(ctx, client.ObjectKey{Namespace: "os-framework", Name: name}, &policy)
-		if apierrors.IsNotFound(err) {
-			continue
-		}
-		if err != nil {
-			return false, err
-		}
-		if security.HasSystemServerAppServiceIngressForTenant(&policy, tenant, namespace.UID) {
-			return true, nil
-		}
-		if !security.IsSystemServerAppServiceIngress(&policy) {
-			return false, nil
-		}
-	}
-	return false, nil
-}
-
 func (c *Creator) waitForActivationMesh(ctx context.Context) error {
 	var marker corev1.ConfigMap
 	err := c.Get(ctx, client.ObjectKey{Namespace: "os-framework", Name: "prepare-tenant-activation-mesh"}, &marker)

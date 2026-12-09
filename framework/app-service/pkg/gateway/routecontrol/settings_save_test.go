@@ -18,6 +18,7 @@ import (
 
 	"github.com/beclab/Olares/framework/app-service/pkg/gateway"
 	srrv1alpha1 "github.com/beclab/Olares/framework/app-service/pkg/gateway/v1alpha1"
+	"github.com/stretchr/testify/require"
 )
 
 func settingsEntranceFixture() *srrv1alpha1.SharedRouteRegistry {
@@ -63,14 +64,10 @@ func TestSettingsSaveRoutesOnlyAuthenticatedPlatformEntrance(t *testing.T) {
 			}
 			c := fake.NewClientBuilder().WithScheme(testScheme(t)).Build()
 			name, err := applyHTTPRoute(ctx, c, tc.gw, srr, 80, tc.ready)
-			if err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, err)
 			route := &unstructured.Unstructured{}
 			route.SetGroupVersionKind(schema.GroupVersionKind{Group: "gateway.networking.k8s.io", Version: "v1", Kind: "HTTPRoute"})
-			if err := c.Get(ctx, client.ObjectKey{Namespace: srr.Namespace, Name: name}, route); err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, c.Get(ctx, client.ObjectKey{Namespace: srr.Namespace, Name: name}, route))
 			rules, _, _ := unstructured.NestedSlice(route.Object, "spec", "rules")
 			if !tc.reserve {
 				if len(rules) != 1 {
@@ -113,55 +110,35 @@ func TestSettingsSaveReferenceGrantLifecycle(t *testing.T) {
 	ctx := context.Background()
 	c := fake.NewClientBuilder().WithScheme(testScheme(t)).Build()
 	key := client.ObjectKeyFromObject(settingsEntranceFixture())
-	if err := reconcileSettingsSaveGrant(ctx, c, key, true); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, reconcileSettingsSaveGrant(ctx, c, key, true))
 	grant := &unstructured.Unstructured{}
 	grant.SetGroupVersionKind(referenceGrantGVK)
 	name := client.ObjectKey{Namespace: settingsSaveNamespace, Name: "allow-settings-save-" + transportLabels(key)[routeTransportLabel]}
-	if err := c.Get(ctx, name, grant); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, c.Get(ctx, name, grant))
 	from, _, _ := unstructured.NestedSlice(grant.Object, "spec", "from")
 	to, _, _ := unstructured.NestedSlice(grant.Object, "spec", "to")
 	if !reflect.DeepEqual(from, []any{map[string]any{"group": "gateway.networking.k8s.io", "kind": "HTTPRoute", "namespace": key.Namespace}}) ||
 		!reflect.DeepEqual(to, []any{map[string]any{"group": "", "kind": "Service", "name": settingsSaveService}}) {
 		t.Fatalf("unexpected Settings ReferenceGrant: %v %v", from, to)
 	}
-	if err := unstructured.SetNestedField(grant.Object, []any{map[string]any{"group": "", "kind": "Service", "name": "app-service"}}, "spec", "to"); err != nil {
-		t.Fatal(err)
-	}
-	if err := c.Update(ctx, grant); err != nil {
-		t.Fatal(err)
-	}
-	if err := reconcileSettingsSaveGrant(ctx, c, key, true); err != nil {
-		t.Fatal(err)
-	}
-	if err := c.Get(ctx, name, grant); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, unstructured.SetNestedField(grant.Object, []any{map[string]any{"group": "", "kind": "Service", "name": "app-service"}}, "spec", "to"))
+	require.NoError(t, c.Update(ctx, grant))
+	require.NoError(t, reconcileSettingsSaveGrant(ctx, c, key, true))
+	require.NoError(t, c.Get(ctx, name, grant))
 	restored, _, _ := unstructured.NestedSlice(grant.Object, "spec", "to")
 	if !reflect.DeepEqual(restored, to) {
 		t.Fatalf("owned ReferenceGrant drift was not corrected: %v", restored)
 	}
 	ownerLabels := grant.GetLabels()
 	grant.SetLabels(map[string]string{"owner": "foreign"})
-	if err := c.Update(ctx, grant); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, c.Update(ctx, grant))
 	if err := reconcileSettingsSaveGrant(ctx, c, key, false); err == nil {
 		t.Fatal("reconciler removed a foreign ReferenceGrant")
 	}
-	if err := c.Get(ctx, name, grant); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, c.Get(ctx, name, grant))
 	grant.SetLabels(ownerLabels)
-	if err := c.Update(ctx, grant); err != nil {
-		t.Fatal(err)
-	}
-	if err := reconcileSettingsSaveGrant(ctx, c, key, false); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, c.Update(ctx, grant))
+	require.NoError(t, reconcileSettingsSaveGrant(ctx, c, key, false))
 	if err := c.Get(ctx, name, grant); !apierrors.IsNotFound(err) {
 		t.Fatalf("Settings grant survived withdrawal: %v", err)
 	}

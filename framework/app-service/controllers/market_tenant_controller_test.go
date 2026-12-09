@@ -16,15 +16,15 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+
+	"github.com/stretchr/testify/require"
 )
 
 func TestMarketTenantEnrollmentReconcilesOwnedPolicies(t *testing.T) {
 	ctx := context.Background()
 	scheme := runtime.NewScheme()
 	for _, add := range []func(*runtime.Scheme) error{iamv1alpha2.AddToScheme, networkingv1.AddToScheme, appsv1.AddToScheme} {
-		if err := add(scheme); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, add(scheme))
 	}
 	user := &iamv1alpha2.User{ObjectMeta: metav1.ObjectMeta{Name: "bob", UID: "bob-uid",
 		Annotations: map[string]string{"bytetrade.io/wizard-status": "completed"}}}
@@ -93,9 +93,7 @@ func TestMarketTenantEnrollmentReconcilesOwnedPolicies(t *testing.T) {
 	}
 
 	user.Annotations["bytetrade.io/wizard-status"] = "pending"
-	if err := c.Update(ctx, user); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, c.Update(ctx, user))
 	reconcile()
 	for _, desired := range resources {
 		find(desired, false)
@@ -107,9 +105,7 @@ func TestMarketLifecyclePolicyRequiresStrictServerAndActivatedTenant(t *testing.
 	ctx := context.Background()
 	scheme := runtime.NewScheme()
 	for _, add := range []func(*runtime.Scheme) error{iamv1alpha2.AddToScheme, networkingv1.AddToScheme, appsv1.AddToScheme} {
-		if err := add(scheme); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, add(scheme))
 	}
 	user := &iamv1alpha2.User{ObjectMeta: metav1.ObjectMeta{Name: "bob", UID: "bob-uid",
 		Annotations: map[string]string{"bytetrade.io/wizard-status": "completed"}}}
@@ -148,22 +144,16 @@ func TestMarketLifecyclePolicyRequiresStrictServerAndActivatedTenant(t *testing.
 	}
 	reconcile := func(enabled bool) {
 		t.Helper()
-		if err := r.reconcileMarketLifecycle(ctx, user, enabled); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, r.reconcileMarketLifecycle(ctx, user, enabled))
 	}
 	resources := marketLifecycleResources(user.Name)
 	reconcile(true)
 	get(resources[0], false)
-	if err := c.Create(ctx, server); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, c.Create(ctx, server))
 	reconcile(true)
 	get(resources[0], false)
 	market.Status = appsv1.DeploymentStatus{ObservedGeneration: 2, Replicas: 1, UpdatedReplicas: 1, ReadyReplicas: 1}
-	if err := c.Status().Update(ctx, market); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, c.Status().Update(ctx, market))
 	reconcile(true)
 	for _, desired := range resources {
 		if got := get(desired, true); !metav1.IsControlledBy(got, user) {
@@ -191,9 +181,7 @@ func TestMarketLifecyclePolicyRequiresStrictServerAndActivatedTenant(t *testing.
 	}
 	progress = get(progress, true)
 	progress.Object["spec"] = marketProgressRoute("another-user").Object["spec"]
-	if err := c.Update(ctx, progress); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, c.Update(ctx, progress))
 	if err := r.reconcileMarketLifecycle(ctx, user, true); err == nil {
 		t.Fatal("granted access to a route with a different tenant match")
 	}
@@ -203,9 +191,7 @@ func TestMarketLifecyclePolicyRequiresStrictServerAndActivatedTenant(t *testing.
 	// The regular reconciliation must revoke grants even if the Market backend
 	// is temporarily missing while the account is being deactivated.
 	user.Annotations["bytetrade.io/wizard-status"] = "pending"
-	if err := c.Update(ctx, user); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, c.Update(ctx, user))
 	if _, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKeyFromObject(user)}); err != nil {
 		t.Fatal(err)
 	}

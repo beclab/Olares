@@ -13,14 +13,11 @@ import (
 
 	"github.com/beclab/Olares/framework/app-service/pkg/constants"
 	"github.com/beclab/Olares/framework/app-service/pkg/security"
-	apps "k8s.io/api/apps/v1"
 	core "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
-	"k8s.io/apimachinery/pkg/util/intstr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
@@ -83,10 +80,6 @@ func checkDefaultDecision(req, binding map[string]any) error {
 	return nil
 }
 
-func approvalRef(o metav1.Object) map[string]any {
-	return map[string]any{"name": o.GetName(), "uid": string(o.GetUID())}
-}
-
 var installedAppGVK = schema.GroupVersionKind{Group: "app.bytetrade.io", Version: "v1alpha1", Kind: "Application"}
 
 // The source release in the trusted installation request predates workload creation.
@@ -131,83 +124,6 @@ func privateNamespace(app *unstructured.Unstructured, ns *core.Namespace) error 
 	return nil
 }
 
-func privateInstance(ctx context.Context, c client.Client, app *unstructured.Unstructured) (map[string]any, *unstructured.Unstructured, error) {
-	nsName := value(app.Object, "spec", "namespace")
-	var ns core.Namespace
-	if err := c.Get(ctx, client.ObjectKey{Name: nsName}, &ns); err != nil {
-		return nil, nil, err
-	}
-	if err := privateNamespace(app, &ns); err != nil {
-		return nil, nil, err
-	}
-	workloadName := value(app.Object, "spec", "deployment")
-	if workloadName == "" {
-		return nil, nil, fmt.Errorf("application workload is unresolved")
-	}
-	var workload *unstructured.Unstructured
-	for _, kind := range []string{"Deployment", "StatefulSet"} {
-		obj := &unstructured.Unstructured{}
-		obj.SetGroupVersionKind(apps.SchemeGroupVersion.WithKind(kind))
-		err := c.Get(ctx, client.ObjectKey{Namespace: nsName, Name: workloadName}, obj)
-		if apierrors.IsNotFound(err) {
-			continue
-		}
-		if err != nil {
-			return nil, nil, err
-		}
-		if workload != nil {
-			return nil, nil, fmt.Errorf("ambiguous installed workload")
-		}
-		workload = obj
-	}
-	if workload == nil {
-		return nil, nil, fmt.Errorf("installed workload is missing")
-	}
-	sa := &core.ServiceAccount{}
-	if err := c.Get(ctx, client.ObjectKey{Namespace: nsName, Name: value(workload.Object, "spec", "template", "spec", "serviceAccountName")}, sa); err != nil {
-		return nil, nil, err
-	}
-	ref := approvalRef(workload)
-	ref["kind"] = workload.GetKind()
-	return map[string]any{"instanceRef": approvalRef(app), "namespaceRef": approvalRef(&ns), "workload": ref, "serviceAccount": approvalRef(sa)}, workload, nil
-}
-
-func requestedService(ctx context.Context, c client.Client, ns string, cap map[string]any, workload *unstructured.Unstructured) (map[string]any, error) {
-	var svc core.Service
-	if err := c.Get(ctx, client.ObjectKey{Namespace: ns, Name: value(cap, "serviceKey")}, &svc); err != nil {
-		return nil, err
-	}
-	for _, p := range svc.Spec.Ports {
-		if p.Name != value(cap, "portName") {
-			continue
-		}
-		target := int64(p.TargetPort.IntVal)
-		if p.TargetPort.Type == intstr.String {
-			containers, _, _ := unstructured.NestedSlice(workload.Object, "spec", "template", "spec", "containers")
-			for _, container := range containers {
-				ports, _, _ := unstructured.NestedSlice(container.(map[string]any), "ports")
-				for _, port := range ports {
-					v := port.(map[string]any)
-					if value(v, "name") == p.TargetPort.StrVal {
-						num, _, _ := unstructured.NestedInt64(v, "containerPort")
-						if target != 0 && target != num {
-							return nil, fmt.Errorf("ambiguous named port")
-						}
-						target = num
-					}
-				}
-			}
-		} else if target == 0 {
-			target = int64(p.Port)
-		}
-		ref := approvalRef(&svc)
-		ref["servicePort"] = int64(p.Port)
-		ref["containerPort"] = target
-		return ref, nil
-	}
-	return nil, fmt.Errorf("reviewed Service port is missing")
-}
-
 func defaultBinding(ctx context.Context, c client.Client, req *unstructured.Unstructured) (map[string]any, error) {
 	spec := objectMap(req.Object, "spec")
 	targetRef := objectMap(spec, "target")
@@ -226,7 +142,7 @@ func defaultBinding(ctx context.Context, c client.Client, req *unstructured.Unst
 	if err != nil {
 		return nil, err
 	}
-	target, workload, err := privateInstance(ctx, c, targetApp)
+	target, workload, err := instanceWorkload(ctx, c, targetApp, true)
 	if err != nil {
 		return nil, err
 	}
@@ -235,7 +151,7 @@ func defaultBinding(ctx context.Context, c client.Client, req *unstructured.Unst
 	}
 	target["capabilitySetRef"] = targetRef["capabilitySetRef"]
 	target["capabilityId"] = targetRef["capabilityId"]
-	target["service"], err = requestedService(ctx, c, bindingRef(target, "namespaceRef").Name, cap, workload)
+	target["service"], err = installedServicePort(ctx, c, bindingRef(target, "namespaceRef").Name, cap, workload)
 	if err != nil {
 		return nil, err
 	}
@@ -243,7 +159,7 @@ func defaultBinding(ctx context.Context, c client.Client, req *unstructured.Unst
 	if err != nil {
 		return nil, err
 	}
-	source, _, err := privateInstance(ctx, c, app)
+	source, _, err := instanceWorkload(ctx, c, app, true)
 	if err != nil {
 		return nil, err
 	}
@@ -254,7 +170,7 @@ func defaultBinding(ctx context.Context, c client.Client, req *unstructured.Unst
 	if err := b.resolveEndpoints(ctx, c, req); err != nil {
 		return nil, err
 	}
-	return map[string]any{"source": source, "target": target, "accessScope": scope, "requestRef": approvalRef(req)}, nil
+	return map[string]any{"source": source, "target": target, "accessScope": scope, "requestRef": instanceRef(req)}, nil
 }
 
 // After a crash the recorded decision may exist before the grant. Only an exact

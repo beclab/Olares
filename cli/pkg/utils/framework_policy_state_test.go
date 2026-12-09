@@ -25,15 +25,15 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/yaml"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
+
+	"github.com/stretchr/testify/require"
 )
 
 func TestControllerInheritsDeployedAppServiceAndMarketContracts(t *testing.T) {
 	c := &chart.Chart{Metadata: &chart.Metadata{Name: frameworkRelease, Version: "1.0.0"}}
 	for _, file := range []string{"appservice_api_mesh.yaml", "market_backend_mesh.yaml"} {
 		data, err := os.ReadFile("testdata/legacy-framework/" + file)
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		c.Templates = append(c.Templates, &chart.File{Name: "templates/" + file, Data: data})
 	}
 	for _, phase := range []string{fm.Prepared, fm.LegacyPreparedMarket, fm.StrictAPI, fm.PreparedMarket, fm.StrictMarket} {
@@ -55,13 +55,9 @@ func TestControllerInheritsDeployedAppServiceAndMarketContracts(t *testing.T) {
 				t.Fatal(state, err)
 			}
 			app, err := state.AppObjects()
-			if err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, err)
 			store, err := state.MarketObjects()
-			if err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, err)
 			specs := map[string]any{}
 			for _, o := range slices.Concat(app, store) {
 				key := o.GetKind() + "/" + o.GetName()
@@ -72,9 +68,7 @@ func TestControllerInheritsDeployedAppServiceAndMarketContracts(t *testing.T) {
 			}
 			for _, f := range c.Templates {
 				rendered, _, err := renderLegacyFixture(rev, strings.TrimPrefix(f.Name, "templates/"))
-				if err != nil {
-					t.Fatal(err)
-				}
+				require.NoError(t, err)
 				decoder := yaml.NewYAMLOrJSONDecoder(strings.NewReader(rendered), 4096)
 				for {
 					var o unstructured.Unstructured
@@ -82,9 +76,7 @@ func TestControllerInheritsDeployedAppServiceAndMarketContracts(t *testing.T) {
 					if err == io.EOF {
 						break
 					}
-					if err != nil {
-						t.Fatal(err)
-					}
+					require.NoError(t, err)
 					if _, err := fm.Resource(o.GetKind()); err != nil {
 						continue
 					}
@@ -114,9 +106,7 @@ func TestPreMeshUpgradeWaitsOnlyForTrackedPolicies(t *testing.T) {
 		t.Fatal("pre-mesh upgrade queried missing Linkerd APIs", err)
 	}
 	manifest, err := policyManifest([]unstructured.Unstructured{*old})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	releaseWithListener := &release.Release{Manifest: manifest}
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Millisecond)
 	defer cancel()
@@ -126,9 +116,7 @@ func TestPreMeshUpgradeWaitsOnlyForTrackedPolicies(t *testing.T) {
 	old.SetLabels(map[string]string{catalog.OwnerLabel: catalog.Owner, fm.MigratedLabel: fm.PlatformRecord})
 	old.SetAnnotations(map[string]string{"helm.sh/resource-policy": "keep"})
 	dc = dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), listKinds, old)
-	if err := waitForReleaseHandoff(t.Context(), dc, releaseWithListener, ns, fm.PlatformRecord, policies); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, waitForReleaseHandoff(t.Context(), dc, releaseWithListener, ns, fm.PlatformRecord, policies))
 }
 
 func TestPlatformUpgradePreservesEnrollment(t *testing.T) {
@@ -161,9 +149,7 @@ func TestPlatformUpgradePreservesEnrollment(t *testing.T) {
 func TestPlatformControllerRequiresAnEnrollmentAwareWorkload(t *testing.T) {
 	dir := t.TempDir()
 	deploy := filepath.Join(dir, "templates", "deploy")
-	if err := os.MkdirAll(deploy, 0700); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, os.MkdirAll(deploy, 0700))
 	path := filepath.Join(deploy, "middleware_deploy.yaml")
 	current := []byte(`{{- $phase := (lookup "v1" "ConfigMap" "os-platform" "olares-platform-policy").data.phase }}`)
 	for _, tc := range []struct {
@@ -176,9 +162,7 @@ func TestPlatformControllerRequiresAnEnrollmentAwareWorkload(t *testing.T) {
 		{current, true},
 	} {
 		if tc.template != nil {
-			if err := os.WriteFile(path, tc.template, 0600); err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, os.WriteFile(path, tc.template, 0600))
 		}
 		got, err := ControllerPlatformChart(dir)
 		if err != nil || got != tc.want {

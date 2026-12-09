@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/security"
+	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
 	netv1 "k8s.io/api/networking/v1"
@@ -27,17 +28,11 @@ func TestApprovedBindingProjectsAndWithdrawsOnIdentityDrift(t *testing.T) {
 	c, u := bindingFixture(t, RouteModeDirect)
 	ctx := context.Background()
 	b, err := readBinding(u)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	// First pass only records the deletion hook.
-	if err := ReconcileAccessPolicy(ctx, c, u, true); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, ReconcileAccessPolicy(ctx, c, u, true))
 	plan, err := CompilePolicy(revoked(b.policy), true)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	mustAbsent(t, c, plan.AuthorizationPolicyName, b.policy.Namespace)
 	// The route exists but does not grant access before Linkerd accepts it.
 	if err := ReconcileAccessPolicy(ctx, c, u, true); err == nil {
@@ -48,54 +43,36 @@ func TestApprovedBindingProjectsAndWithdrawsOnIdentityDrift(t *testing.T) {
 	receiver := mustObject(t, c, routeGVK, b.policy.Namespace, plan.HTTPRouteName)
 	parents, _, _ := unstructured.NestedSlice(receiver.Object, "status", "parents")
 	parents[0].(map[string]any)["controllerName"] = "gateway.envoyproxy.io/gatewayclass-controller"
-	if err := unstructured.SetNestedSlice(receiver.Object, parents, "status", "parents"); err != nil {
-		t.Fatal(err)
-	}
-	if err := c.Update(ctx, receiver); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, unstructured.SetNestedSlice(receiver.Object, parents, "status", "parents"))
+	require.NoError(t, c.Update(ctx, receiver))
 	if err := ReconcileAccessPolicy(ctx, c, u, true); err == nil {
 		t.Fatal("accepted Server status from the Gateway controller")
 	}
 	mustAbsent(t, c, plan.AuthorizationPolicyName, b.policy.Namespace)
 	observeRoute(t, c, b.policy.Namespace, plan.HTTPRouteName, "policy.linkerd.io", "Server", b.policy.Namespace, plan.ServerName, "")
-	if err := ReconcileAccessPolicy(ctx, c, u, true); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, ReconcileAccessPolicy(ctx, c, u, true))
 	mustObject(t, c, authzGVK(), b.policy.Namespace, plan.AuthorizationPolicyName)
 	// The application publisher can finish L7 authorization without writing a
 	// native policy. Only the independent worker opens the bound path.
 	assertAccessTransport(t, c, b, false)
-	if err := SyncAccessTransports(ctx, c); err != nil {
-		t.Fatal(err)
-	}
-	if err := b.resolve(ctx, c); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, SyncAccessTransports(ctx, c))
+	require.NoError(t, b.resolve(ctx, c))
 	assertAccessTransport(t, c, b, true)
 	authnGVK := schema.GroupVersionKind{Group: "policy.linkerd.io", Version: "v1alpha1", Kind: "MeshTLSAuthentication"}
 	legacyAuthn := mustObject(t, c, authnGVK, b.policy.Namespace, plan.MeshTLSAuthName)
 	legacyAuthn.Object["spec"] = map[string]any{"identities": []any{"caller.source-ns.serviceaccount.identity.linkerd.cluster.local"}}
-	if err := c.Update(ctx, legacyAuthn); err != nil {
-		t.Fatal(err)
-	}
-	if err := ReconcileAccessPolicy(ctx, c, u, true); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, c.Update(ctx, legacyAuthn))
+	require.NoError(t, ReconcileAccessPolicy(ctx, c, u, true))
 	migrated := mustObject(t, c, authnGVK, b.policy.Namespace, plan.MeshTLSAuthName)
 	want := map[string]any{"identityRefs": []any{map[string]any{"kind": "ServiceAccount", "namespace": "source-ns", "name": "caller"}}}
 	if !reflect.DeepEqual(migrated.Object["spec"], want) {
 		t.Fatalf("expected legacy identity to be replaced in the existing authentication: %v", migrated.Object["spec"])
 	}
 	sa := mustObject(t, c, corev1.SchemeGroupVersion.WithKind("ServiceAccount"), "source-ns", "caller")
-	if err := c.Delete(ctx, sa); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, c.Delete(ctx, sa))
 	sa.SetResourceVersion("")
 	sa.SetUID("different-account")
-	if err := c.Create(ctx, sa); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, c.Create(ctx, sa))
 	if err := ReconcileAccessPolicy(ctx, c, u, true); err == nil {
 		t.Fatal("recreated caller account was accepted")
 	}
@@ -112,18 +89,12 @@ func TestInternalGatewayGrantsSourceLastAndUsesSeparateIdentities(t *testing.T) 
 	c, u := bindingFixture(t, RouteModeViaAppGateway)
 	ctx := context.Background()
 	b, err := readBinding(u)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := b.resolve(ctx, c); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
+	require.NoError(t, b.resolve(ctx, c))
 	out, in := revoked(b.policy), revoked(b.gatewayPolicy())
 	outPlan, _ := CompilePolicy(out, true)
 	inPlan, _ := CompilePolicy(in, true)
-	if err := ReconcileAccessPolicy(ctx, c, u, true); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, ReconcileAccessPolicy(ctx, c, u, true))
 	if err := ReconcileAccessPolicy(ctx, c, u, true); err == nil {
 		t.Fatal("unobserved gateway route was considered ready")
 	}
@@ -148,9 +119,7 @@ func TestInternalGatewayGrantsSourceLastAndUsesSeparateIdentities(t *testing.T) 
 	observeRoute(t, c, route.Namespace, route.Name, policyRouteGroup, "Gateway", internalNamespace, internalGateway, internalListener)
 	observeRoute(t, c, out.Namespace, outPlan.HTTPRouteName, "policy.linkerd.io", "Server", out.Namespace, outPlan.ServerName, "")
 	observeRoute(t, c, in.Namespace, inPlan.HTTPRouteName, "policy.linkerd.io", "Server", in.Namespace, internalGateway+"-server", "")
-	if err := ReconcileAccessPolicy(ctx, c, u, true); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, ReconcileAccessPolicy(ctx, c, u, true))
 	for _, tc := range []struct{ ns, name, identityNS, account string }{
 		{in.Namespace, inPlan.MeshTLSAuthName, "source-ns", "caller"},
 		{out.Namespace, outPlan.MeshTLSAuthName, internalNamespace, internalAccount},
@@ -163,24 +132,14 @@ func TestInternalGatewayGrantsSourceLastAndUsesSeparateIdentities(t *testing.T) 
 		}
 	}
 	mustObject(t, c, authzGVK(), in.Namespace, inPlan.AuthorizationPolicyName)
-	if err := SyncAccessTransports(ctx, c); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, SyncAccessTransports(ctx, c))
 	assertAccessTransport(t, c, b, true)
-	if err := unstructured.SetNestedField(u.Object, DesiredRevoked, "spec", "desiredState"); err != nil {
-		t.Fatal(err)
-	}
-	if err := c.Update(ctx, u); err != nil {
-		t.Fatal(err)
-	}
-	if err := ReconcileAccessPolicy(ctx, c, u, true); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, unstructured.SetNestedField(u.Object, DesiredRevoked, "spec", "desiredState"))
+	require.NoError(t, c.Update(ctx, u))
+	require.NoError(t, ReconcileAccessPolicy(ctx, c, u, true))
 	mustAbsent(t, c, inPlan.AuthorizationPolicyName, in.Namespace)
 	mustAbsent(t, c, outPlan.AuthorizationPolicyName, out.Namespace)
-	if err := SyncAccessTransports(ctx, c); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, SyncAccessTransports(ctx, c))
 	assertAccessTransport(t, c, b, false)
 }
 
@@ -188,35 +147,21 @@ func TestDeletionWaitsForStandaloneTransportWithdrawal(t *testing.T) {
 	c, u := bindingFixture(t, RouteModeDirect)
 	ctx := t.Context()
 	b, err := readBinding(u)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := ReconcileAccessPolicy(ctx, c, u, true); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
+	require.NoError(t, ReconcileAccessPolicy(ctx, c, u, true))
 	p := b.transportPolicy(b.policy.SourceSANamespace, "target-egress")
-	if err := c.Create(ctx, &p); err != nil {
-		t.Fatal(err)
-	}
-	if err := c.Delete(ctx, u); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, c.Create(ctx, &p))
+	require.NoError(t, c.Delete(ctx, u))
 	key := client.ObjectKeyFromObject(u)
-	if err := c.Get(ctx, key, u); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, c.Get(ctx, key, u))
 	if err := ReconcileAccessPolicy(ctx, c, u, true); err == nil {
 		t.Fatal("grant finalizer released before transport withdrawal")
 	}
 	if err := c.Get(ctx, client.ObjectKeyFromObject(&p), &p); err != nil {
 		t.Fatalf("application publisher removed transport: %v", err)
 	}
-	if err := SyncAccessTransports(ctx, c); err != nil {
-		t.Fatal(err)
-	}
-	if err := ReconcileAccessPolicy(ctx, c, u, true); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, SyncAccessTransports(ctx, c))
+	require.NoError(t, ReconcileAccessPolicy(ctx, c, u, true))
 	if err := c.Get(ctx, key, u); !apierrors.IsNotFound(err) {
 		t.Fatalf("grant remained after transport withdrawal: %v", err)
 	}
@@ -413,9 +358,7 @@ func observeRoute(t *testing.T, c client.Client, ns, name, group, kind, parentNS
 		"parentRef":      map[string]any{"group": group, "kind": kind, "namespace": parentNS, "name": parent, "sectionName": section},
 		"conditions":     observed(u.GetGeneration(), "Accepted", "ResolvedRefs"),
 	}}}
-	if err := c.Update(context.Background(), u); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, c.Update(context.Background(), u))
 }
 func authzGVK() schema.GroupVersionKind {
 	return schema.GroupVersionKind{Group: "policy.linkerd.io", Version: "v1alpha1", Kind: "AuthorizationPolicy"}
@@ -432,9 +375,7 @@ func mustObject(t *testing.T, c client.Client, gvk schema.GroupVersionKind, ns, 
 	t.Helper()
 	u := &unstructured.Unstructured{}
 	u.SetGroupVersionKind(gvk)
-	if err := c.Get(context.Background(), client.ObjectKey{Namespace: ns, Name: name}, u); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, c.Get(context.Background(), client.ObjectKey{Namespace: ns, Name: name}, u))
 	return u
 }
 
@@ -451,27 +392,17 @@ func TestBindingRequiresApprovalForSameScopeAndCatalogService(t *testing.T) {
 			ctx := context.Background()
 			c, u := bindingFixture(t, RouteModeDirect)
 			b, err := readBinding(u)
-			if err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, err)
 			if tc.resource == "request" {
 				req := mustObject(t, c, accessGVK("AppAccessRequest"), PolicyNamespace, tc.resource)
-				if err := unstructured.SetNestedField(req.Object, tc.replacement, "status", "decision", tc.field); err != nil {
-					t.Fatal(err)
-				}
-				if err := c.Update(ctx, req); err != nil {
-					t.Fatal(err)
-				}
+				require.NoError(t, unstructured.SetNestedField(req.Object, tc.replacement, "status", "decision", tc.field))
+				require.NoError(t, c.Update(ctx, req))
 			} else {
 				catalog := mustObject(t, c, accessGVK("AppCapabilitySet"), PolicyNamespace, tc.resource)
 				items, _, _ := unstructured.NestedSlice(catalog.Object, "spec", "capabilities")
 				items[0].(map[string]any)[tc.field] = tc.replacement
-				if err := unstructured.SetNestedSlice(catalog.Object, items, "spec", "capabilities"); err != nil {
-					t.Fatal(err)
-				}
-				if err := c.Update(ctx, catalog); err != nil {
-					t.Fatal(err)
-				}
+				require.NoError(t, unstructured.SetNestedSlice(catalog.Object, items, "spec", "capabilities"))
+				require.NoError(t, c.Update(ctx, catalog))
 			}
 			if err := ReconcileAccessPolicy(ctx, c, u, true); err == nil {
 				t.Fatal("a grant with drifted approval or capability admitted")
@@ -497,23 +428,15 @@ func TestSameTenantGrantWithdrawnOnOwnershipChange(t *testing.T) {
 				ctx := context.Background()
 				c, policy := bindingFixture(t, RouteModeDirect)
 				b, err := readBinding(policy)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if err := ReconcileAccessPolicy(ctx, c, policy, true); err != nil {
-					t.Fatal(err)
-				}
+				require.NoError(t, err)
+				require.NoError(t, ReconcileAccessPolicy(ctx, c, policy, true))
 				plan, err := CompilePolicy(revoked(b.policy), true)
-				if err != nil {
-					t.Fatal(err)
-				}
+				require.NoError(t, err)
 				if err := ReconcileAccessPolicy(ctx, c, policy, true); err == nil {
 					t.Fatal("unobserved route was considered ready")
 				}
 				observeRoute(t, c, b.policy.Namespace, plan.HTTPRouteName, "policy.linkerd.io", "Server", b.policy.Namespace, plan.ServerName, "")
-				if err := ReconcileAccessPolicy(ctx, c, policy, true); err != nil {
-					t.Fatal(err)
-				}
+				require.NoError(t, ReconcileAccessPolicy(ctx, c, policy, true))
 				mustObject(t, c, authzGVK(), b.policy.Namespace, plan.AuthorizationPolicyName)
 				app := mustObject(t, c, schema.GroupVersionKind{Group: "app.bytetrade.io", Version: "v1alpha1", Kind: "Application"}, "", side)
 				spec := app.Object["spec"].(map[string]any)
@@ -529,9 +452,7 @@ func TestSameTenantGrantWithdrawnOnOwnershipChange(t *testing.T) {
 				case "cluster-scoped":
 					spec["settings"] = map[string]any{"clusterScoped": "true"}
 				}
-				if err := c.Update(ctx, app); err != nil {
-					t.Fatal(err)
-				}
+				require.NoError(t, c.Update(ctx, app))
 				if err := ReconcileAccessPolicy(ctx, c, policy, true); err == nil {
 					t.Fatal("expected ownership change to invalidate the grant")
 				}
@@ -567,9 +488,7 @@ func TestBoundApplicationOwnership(t *testing.T) {
 		app.Object["spec"].(map[string]any)["namespace"] = tc.namespace
 		app.Object["spec"].(map[string]any)["isSysApp"] = tc.system
 		app.SetLabels(map[string]string{"app.bytetrade.io/app-shared": tc.shared})
-		if err := c.Update(ctx, app); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, c.Update(ctx, app))
 		_, err := boundApplication(ctx, c, side, release, map[string]any{"ownership": tc.profile})
 		if (err == nil) != tc.want {
 			t.Errorf("profile %s, system %v, shared %q: %v", tc.profile, tc.system, tc.shared, err)
@@ -581,42 +500,62 @@ func TestAdmissionOutageWithdrawsExistingAllowAndPreservesRevocation(t *testing.
 	ctx := context.Background()
 	c, u := bindingFixture(t, RouteModeDirect)
 	b, err := readBinding(u)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := ReconcileAccessPolicy(ctx, c, u, true); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
+	require.NoError(t, ReconcileAccessPolicy(ctx, c, u, true))
 	plan, err := CompilePolicy(revoked(b.policy), true)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	if err := ReconcileAccessPolicy(ctx, c, u, true); err == nil {
 		t.Fatal("unobserved Linkerd route approved")
 	}
 	observeRoute(t, c, b.policy.Namespace, plan.HTTPRouteName, "policy.linkerd.io", "Server", b.policy.Namespace, plan.ServerName, "")
-	if err := ReconcileAccessPolicy(ctx, c, u, true); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, ReconcileAccessPolicy(ctx, c, u, true))
 	mustObject(t, c, authzGVK(), b.policy.Namespace, plan.AuthorizationPolicyName)
 
-	if err := reconcilePolicyPass(ctx, c, false); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, reconcilePolicyPass(ctx, c, false))
 	mustAbsent(t, c, plan.AuthorizationPolicyName, b.policy.Namespace)
 	grant := mustObject(t, c, accessGVK("AppAccessPolicy"), PolicyNamespace, u.GetName())
 	if value(grant.Object, "spec", "desiredState") != DesiredActive {
 		t.Fatal("an admission outage changed the approved desired state")
 	}
-	if err := unstructured.SetNestedField(grant.Object, DesiredRevoked, "spec", "desiredState"); err != nil {
-		t.Fatal(err)
-	}
-	if err := c.Update(ctx, grant); err != nil {
-		t.Fatal(err)
-	}
-	if err := reconcilePolicyPass(ctx, c, true); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, unstructured.SetNestedField(grant.Object, DesiredRevoked, "spec", "desiredState"))
+	require.NoError(t, c.Update(ctx, grant))
+	require.NoError(t, reconcilePolicyPass(ctx, c, true))
 	mustAbsent(t, c, plan.AuthorizationPolicyName, b.policy.Namespace)
 	mustObject(t, c, schema.GroupVersionKind{Group: "policy.linkerd.io", Version: "v1beta3", Kind: "Server"}, b.policy.Namespace, plan.ServerName)
+}
+
+func TestReviewedPortResolution(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		target   any
+		protocol string
+		ports    []int64
+		want     int64
+	}{
+		{"default service port", nil, "TCP", []int64{80}, 80},
+		{"named target", "web", "TCP", []int64{8080}, 8080},
+		{"numeric target", int64(8080), "", []int64{8080}, 8080},
+		{"missing declared port", int64(8080), "TCP", []int64{9000}, 0},
+		{"ambiguous named port", "web", "TCP", []int64{8080, 9000}, 0},
+		{"UDP service", "web", "UDP", []int64{8080}, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			service := map[string]any{"spec": map[string]any{"ports": []any{map[string]any{"name": "http", "port": int64(80), "protocol": tc.protocol, "targetPort": tc.target}}}}
+			var containers []any
+			for _, p := range tc.ports {
+				containers = append(containers, map[string]any{"ports": []any{map[string]any{"name": "web", "containerPort": p}}})
+			}
+			workload := map[string]any{"spec": map[string]any{"template": map[string]any{"spec": map[string]any{"containers": containers}}}}
+			sp, cp, err := resolveHTTPPort(service, workload, "http")
+			if tc.want == 0 {
+				if err == nil {
+					t.Fatal("invalid binding accepted")
+				}
+				return
+			}
+			if err != nil || sp != 80 || cp != tc.want {
+				t.Fatalf("resolved Service port %d and container port %d: %v", sp, cp, err)
+			}
+		})
+	}
 }

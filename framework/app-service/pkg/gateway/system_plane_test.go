@@ -9,6 +9,8 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+
+	"github.com/stretchr/testify/require"
 )
 
 func TestSystemPlaneHostPatternsOwner(t *testing.T) {
@@ -30,31 +32,23 @@ func TestSystemPlaneHostPatternsOwner(t *testing.T) {
 func TestReadyWizardHostsRequiresCurrentTenantRoute(t *testing.T) {
 	ctx := t.Context()
 	scheme := runtime.NewScheme()
-	if err := srrv1alpha1.AddToScheme(scheme); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, srrv1alpha1.AddToScheme(scheme))
 	c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&srrv1alpha1.SharedRouteRegistry{}).Build()
 	const zone = "owner.olares.com"
 	for _, user := range []string{"alice", "bob"} {
-		if err := EnsureSystemPlaneRoutes(ctx, c, user, zone, "user-space-"+user, true); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, EnsureSystemPlaneRoutes(ctx, c, user, zone, "user-space-"+user, true))
 	}
 	setReady := func(user, reason string, current bool) {
 		t.Helper()
 		var r srrv1alpha1.SharedRouteRegistry
-		if err := c.Get(ctx, client.ObjectKey{Namespace: "user-space-" + user, Name: "sys-wizard"}, &r); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, c.Get(ctx, client.ObjectKey{Namespace: "user-space-" + user, Name: "sys-wizard"}, &r))
 		generation := r.Generation
 		if !current {
 			generation++
 		}
 		r.Status.HTTPRouteName = r.Name
 		r.Status.Conditions = []metav1.Condition{{Type: "Ready", Status: metav1.ConditionTrue, Reason: reason, ObservedGeneration: generation}}
-		if err := c.Status().Update(ctx, &r); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, c.Status().Update(ctx, &r))
 	}
 	check := func(user, ownerZone string, want []string) {
 		t.Helper()

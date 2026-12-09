@@ -56,24 +56,20 @@ func ReconcileAccessPolicy(ctx context.Context, c client.Client, u *unstructured
 	if err := b.checkTarget(ctx, c); err != nil {
 		return errors.Join(err, b.withdrawAllows(ctx, c))
 	}
-	plan, err := CompilePolicy(b.policy, true)
+	objects, err := activeLinkerd(b.policy)
 	if err != nil {
 		return err
 	}
-	objects, err := BuildLinkerdObjects(plan, b.policy)
-	if err != nil {
-		return err
-	}
-	if err := applyProjections(ctx, c, objects[:3]); err != nil {
+	if err := applyProjections(ctx, c, []DesiredObject{objects.server, objects.identity, objects.route}); err != nil {
 		return errors.Join(err, b.withdrawAllows(ctx, c))
 	}
-	if ok, err := routeReady(ctx, c, objects[2], "policy.linkerd.io", "Server", b.policy.Namespace, objects[0].Name, ""); err != nil || !ok {
+	if ok, err := routeReady(ctx, c, objects.route, "policy.linkerd.io", "Server", b.policy.Namespace, objects.server.Name, ""); err != nil || !ok {
 		return errors.Join(err, fmt.Errorf("target route is not accepted for its current generation"), b.withdrawAllows(ctx, c))
 	}
 	if err := b.stillActive(ctx, c); err != nil {
 		return errors.Join(err, b.withdrawAllows(ctx, c))
 	}
-	if err := applyProjections(ctx, c, objects[3:]); err != nil {
+	if err := applyProjections(ctx, c, []DesiredObject{objects.authorization}); err != nil {
 		return errors.Join(err, b.withdrawAllows(ctx, c))
 	}
 	return nil

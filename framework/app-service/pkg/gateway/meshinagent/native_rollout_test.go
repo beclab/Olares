@@ -8,6 +8,7 @@ import (
 	"github.com/beclab/Olares/framework/app-service/pkg/constants"
 	"github.com/beclab/Olares/framework/app-service/pkg/mesh"
 	appv1alpha1 "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
+	"github.com/stretchr/testify/require"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -47,9 +48,7 @@ func TestNativeMigrationRebuildsInstalledAppOnce(t *testing.T) {
 	ctx := context.Background()
 	scheme := runtime.NewScheme()
 	for _, add := range []func(*runtime.Scheme) error{appsv1.AddToScheme, corev1.AddToScheme, appv1alpha1.AddToScheme} {
-		if err := add(scheme); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, add(scheme))
 	}
 	const ns = "photos-alice"
 	dep := &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: "photos", UID: "dep"}}
@@ -64,24 +63,18 @@ func TestNativeMigrationRebuildsInstalledAppOnce(t *testing.T) {
 	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(namespace, app, dep, rs, pod).Build()
 	w := NewRolloutWorker(c, NewRolloutQueue(1))
 	w.completeFn = func(context.Context, WorkloadRef) (bool, error) { return true, nil }
-	if err := w.EnqueueNativeSidecarMigration(ctx); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, w.EnqueueNativeSidecarMigration(ctx))
 	job, ok := w.dequeue()
 	if !ok || job.Reason != ReasonNativeSidecars || len(job.Workloads) != 1 || job.Workloads[0].Name != dep.Name {
 		t.Fatalf("expected one migration for the legacy app, got %+v", job)
 	}
 	w.runJob(ctx, job)
 	var got appsv1.Deployment
-	if err := c.Get(ctx, types.NamespacedName{Namespace: ns, Name: dep.Name}, &got); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, c.Get(ctx, types.NamespacedName{Namespace: ns, Name: dep.Name}, &got))
 	if got.Spec.Template.Annotations["existing"] != "keep" || got.Spec.Template.Annotations[nativeSidecarMigrationAnnotation] == "" {
 		t.Fatalf("migration marker missing or existing annotations lost: %v", got.Spec.Template.Annotations)
 	}
-	if err := w.EnqueueNativeSidecarMigration(ctx); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, w.EnqueueNativeSidecarMigration(ctx))
 	if _, ok := w.dequeue(); ok {
 		t.Fatal("still-visible old replicas must not trigger another migration")
 	}

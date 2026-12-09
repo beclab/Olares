@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -15,7 +16,9 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/gateway"
 	"github.com/beclab/Olares/framework/app-service/pkg/gateway/callerjwt"
@@ -749,5 +752,60 @@ func TestReconcileSharedRouteDirectModeDeletesSecurityPolicy(t *testing.T) {
 		Name:      jwksReferenceGrantName(srr),
 	}, gotGrant); err == nil {
 		t.Fatal("expected JWKS ReferenceGrant to be deleted")
+	}
+}
+
+func TestPolicyClassChangeRetainsForeignOrTerminatingPolicy(t *testing.T) {
+	for _, foreign := range []bool{false, true} {
+		t.Run(map[bool]string{false: "finalizing", true: "foreign"}[foreign], func(t *testing.T) {
+			srr := desktopEntrance()
+			srr.UID = "current"
+			old := desiredSharedRouteSecurityPolicy(srr)
+			old.SetName(srr.Name + SecurityPolicySuffix)
+			setOwnerSRR(old, srr)
+			if foreign {
+				refs := old.GetOwnerReferences()
+				refs[0].UID = "other"
+				old.SetOwnerReferences(refs)
+			} else {
+				old.SetFinalizers([]string{"fixture.olares.io/hold"})
+			}
+			c := fake.NewClientBuilder().WithScheme(testSchemeWithSecurityPolicy(t)).WithObjects(old).Build()
+			if err := applySecurityPolicy(t.Context(), c, srr); err == nil {
+				t.Fatal("class change advanced while the old policy was active")
+			}
+			obj := old.DeepCopy()
+			if err := c.Get(t.Context(), types.NamespacedName{Namespace: srr.Namespace, Name: old.GetName()}, obj); err != nil {
+				t.Fatal(err)
+			}
+			if foreign && obj.GetDeletionTimestamp() != nil {
+				t.Fatal("foreign policy was marked for deletion")
+			}
+			err := c.Get(t.Context(), types.NamespacedName{Namespace: srr.Namespace, Name: srr.Name + ApplicationExtAuthSuffix}, obj)
+			if foreign && !apierrors.IsNotFound(err) || !foreign && err != nil {
+				t.Fatalf("unexpected replacement policy: %v", err)
+			}
+		})
+	}
+}
+
+func TestFailedReplacementPreservesActiveAuthorization(t *testing.T) {
+	srr := desktopEntrance()
+	srr.UID = "current"
+	old := desiredSharedRouteSecurityPolicy(srr)
+	old.SetName(srr.Name + SecurityPolicySuffix)
+	setOwnerSRR(old, srr)
+	writeFailure := errors.New("cannot create replacement")
+	c := fake.NewClientBuilder().WithScheme(testSchemeWithSecurityPolicy(t)).WithObjects(old).WithInterceptorFuncs(interceptor.Funcs{
+		Create: func(context.Context, client.WithWatch, client.Object, ...client.CreateOption) error {
+			return writeFailure
+		},
+	}).Build()
+	if err := applySecurityPolicy(t.Context(), c, srr); !errors.Is(err, writeFailure) {
+		t.Fatalf("unexpected reconcile result: %v", err)
+	}
+	obj := old.DeepCopy()
+	if err := c.Get(t.Context(), client.ObjectKeyFromObject(old), obj); err != nil || obj.GetDeletionTimestamp() != nil {
+		t.Fatalf("active authorization was withdrawn: %v", err)
 	}
 }

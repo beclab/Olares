@@ -6,22 +6,20 @@ import (
 	"reflect"
 	"regexp"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 )
 
 func TestFullMeshIgnoresLegacyHelmValues(t *testing.T) {
 	values := map[string]any{"appServiceAPI": map[string]any{"tenants": []string{"alice"}}}
 	files := []string{appServiceCharts + "appservice_deploy.yaml", appServiceCharts + "appservice_api_guard.yaml"}
 	fresh, err := renderMeshManifests(t, values, files...)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	values["fullHTTPMesh"] = false
 	values["prepareTenantActivationMesh"] = true
 	values["appServiceAPIMesh"] = map[string]any{"prepare": true, "activate": true}
 	upgraded, err := renderMeshManifests(t, values, files...)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	// The offline renderer generates a fresh NATS password for each render.
 	delete(fresh, "Secret/app-service-nats-secret")
 	delete(upgraded, "Secret/app-service-nats-secret")
@@ -34,9 +32,7 @@ func TestFullMeshPreservesReleaseDeviceInventoryRead(t *testing.T) {
 	docs, err := renderMeshManifests(t, map[string]any{
 		"appServiceAPI": map[string]any{"tenants": []string{"alice", "bob"}},
 	}, appServiceCharts+"appservice_api_guard.yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	for _, tenant := range []string{"alice", "bob"} {
 		name := "settings-device-inventory-" + tenant
 		route := docs["HTTPRoute/"+name]["spec"].(map[string]any)
@@ -68,9 +64,7 @@ func TestClusterDeployTemplatesLeavePolicyInputsToTheController(t *testing.T) {
 	}
 	for _, file := range templates {
 		data, err := os.ReadFile(file)
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		if npKind.Match(data) {
 			t.Errorf("Helm deployment declares a transport policy: %s", file)
 		}

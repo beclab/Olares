@@ -17,14 +17,14 @@ import (
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+
+	"github.com/stretchr/testify/require"
 )
 
 func TestMeshReceiversFollowServicesAndEntrancesWithoutRouteAPI(t *testing.T) {
 	scheme := runtime.NewScheme()
 	for _, add := range []func(*runtime.Scheme) error{core.AddToScheme, netv1.AddToScheme, app.AddToScheme} {
-		if err := add(scheme); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, add(scheme))
 	}
 	ctx := t.Context()
 	namespace := func(name string) *core.Namespace {
@@ -43,9 +43,7 @@ func TestMeshReceiversFollowServicesAndEntrancesWithoutRouteAPI(t *testing.T) {
 	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(namespace(web.Namespace), namespace(bob.Namespace), namespace(proxy.Namespace), namespace(auth.Namespace), namespace(wizard.Namespace), proxy, auth, wizard, web, bob).Build()
 	sync := func(count int) {
 		t.Helper()
-		if err := (&NetworkPolicyReconciler{}).SyncMeshReceivers(ctx, c); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, (&NetworkPolicyReconciler{}).SyncMeshReceivers(ctx, c))
 		var all netv1.NetworkPolicyList
 		if err := c.List(ctx, &all); err != nil || len(all.Items) != count {
 			t.Fatalf("receiver count %d want %d: %v", len(all.Items), count, err)
@@ -59,9 +57,7 @@ func TestMeshReceiversFollowServicesAndEntrancesWithoutRouteAPI(t *testing.T) {
 	get := func(ns, name string) *netv1.NetworkPolicy {
 		t.Helper()
 		var p netv1.NetworkPolicy
-		if err := c.Get(ctx, client.ObjectKey{Namespace: ns, Name: name}, &p); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, c.Get(ctx, client.ObjectKey{Namespace: ns, Name: name}, &p))
 		return &p
 	}
 	sync(3) // The login backend is reachable before any application or wizard endpoint is ready.
@@ -70,9 +66,7 @@ func TestMeshReceiversFollowServicesAndEntrancesWithoutRouteAPI(t *testing.T) {
 	if from.NamespaceSelector.MatchLabels[core.LabelMetadataName] != proxy.Namespace || from.PodSelector.MatchLabels["app"] != "systemserver" || from.PodSelector.MatchLabels["linkerd.io/control-plane-ns"] != "os-mesh" {
 		t.Fatal(from)
 	}
-	if err := c.Create(ctx, appObj); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, c.Create(ctx, appObj))
 	sync(4)
 	entry := get(web.Namespace, "mesh-entry-web-80")
 	rule := entry.Spec.Ingress[0]
@@ -80,34 +74,26 @@ func TestMeshReceiversFollowServicesAndEntrancesWithoutRouteAPI(t *testing.T) {
 		t.Fatal(entry.Spec)
 	}
 	appObj.Spec.Entrances = appObj.Spec.Entrances[1:]
-	if err := c.Update(ctx, appObj); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, c.Update(ctx, appObj))
 	sync(4)
 	if get(web.Namespace, entry.Name).ResourceVersion != entry.ResourceVersion {
 		t.Fatal("removing one alias rewrote its shared receiver")
 	}
 	entry.Spec.Ingress[0].From = nil
-	if err := c.Update(ctx, entry); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, c.Update(ctx, entry))
 	sync(4)
 	if len(get(web.Namespace, entry.Name).Spec.Ingress[0].From) != 1 {
 		t.Fatal("caller drift was not repaired")
 	}
 	appObj.Spec.Namespace = bob.Namespace
-	if err := c.Update(ctx, appObj); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, c.Update(ctx, appObj))
 	sync(3)
 	for _, ns := range []string{bob.Namespace, web.Namespace} {
 		if err := c.Get(ctx, client.ObjectKey{Namespace: ns, Name: entry.Name}, entry); !apierrors.IsNotFound(err) {
 			t.Fatalf("unauthorized or revoked receiver %s: %v", ns, err)
 		}
 	}
-	if err := c.Delete(ctx, proxy); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, c.Delete(ctx, proxy))
 	sync(1)
 	if err := c.Get(ctx, client.ObjectKeyFromObject(login), login); !apierrors.IsNotFound(err) {
 		t.Fatal("revoked tenant still has Auth ingress")
@@ -137,9 +123,7 @@ func TestSharedReceiversBelongToTheirInstalledApplication(t *testing.T) {
 	check := func(want ...client.ObjectKey) {
 		t.Helper()
 		got, err := desiredMeshReceivers(t.Context(), fake.NewClientBuilder().Build(), &namespaces, &services, &apps, false)
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		if len(got) != len(want) || got[foreign] != nil {
 			t.Fatalf("unexpected receiver set: %v", got)
 		}
@@ -158,9 +142,7 @@ func TestRetiredAuthReceiversFollowTheNativeServices(t *testing.T) {
 	const tenant = "user-space-alice"
 	scheme := runtime.NewScheme()
 	for _, register := range []func(*runtime.Scheme) error{core.AddToScheme, netv1.AddToScheme, app.AddToScheme} {
-		if err := register(scheme); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, register(scheme))
 	}
 	space := &core.Namespace{ObjectMeta: meta.ObjectMeta{Name: tenant, UID: "alice-space", Labels: map[string]string{"bytetrade.io/ns-owner": "alice", "bytetrade.io/ns-type": "user-space"}}}
 	framework := &core.Namespace{ObjectMeta: meta.ObjectMeta{Name: "os-framework"}}
@@ -179,9 +161,7 @@ func TestRetiredAuthReceiversFollowTheNativeServices(t *testing.T) {
 	controller := NetworkPolicyReconciler{RetireTenantProxy: true}
 	check := func(wantLogin, wantVerify bool) {
 		t.Helper()
-		if err := controller.SyncMeshReceivers(t.Context(), c); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, controller.SyncMeshReceivers(t.Context(), c))
 		for name, want := range map[string]bool{"mesh-auth-from-user-space-alice": wantLogin,
 			"mesh-entry-authelia-entry-verify-9092": wantVerify, "mesh-auth-from-user-system-alice": false} {
 			var p netv1.NetworkPolicy
@@ -203,18 +183,12 @@ func TestRetiredAuthReceiversFollowTheNativeServices(t *testing.T) {
 	}
 	check(true, true)
 	alias.Spec.ExternalName = "authelia-backend.user-system-bob.svc.cluster.local"
-	if err := c.Update(t.Context(), alias); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, c.Update(t.Context(), alias))
 	check(false, true)
 	alias.Spec.ExternalName = "authelia-backend.os-framework.svc.cluster.local"
-	if err := c.Update(t.Context(), alias); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, c.Update(t.Context(), alias))
 	verify.Spec.Ports[0].TargetPort = intstr.FromInt32(9091)
-	if err := c.Update(t.Context(), verify); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, c.Update(t.Context(), verify))
 	check(true, false)
 }
 
@@ -225,16 +199,12 @@ func TestNamedReceiverRevokesAndRecoversWithoutARoute(t *testing.T) {
 	pod := &core.Pod{ObjectMeta: meta.ObjectMeta{Name: "wizard", Namespace: ns.Name, UID: "wizard-pod", Labels: map[string]string{"app": "wizard", "linkerd.io/control-plane-ns": "os-mesh"}}, Spec: core.PodSpec{Containers: []core.Container{{Name: "wizard", Ports: []core.ContainerPort{{Name: "web", Protocol: core.ProtocolTCP, ContainerPort: 8080}}}}}}
 	scheme := runtime.NewScheme()
 	for _, add := range []func(*runtime.Scheme) error{core.AddToScheme, netv1.AddToScheme, app.AddToScheme} {
-		if err := add(scheme); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, add(scheme))
 	}
 	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(ns, svc).Build()
 	check := func(port int32) {
 		t.Helper()
-		if err := (&NetworkPolicyReconciler{}).SyncMeshReceivers(ctx, c); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, (&NetworkPolicyReconciler{}).SyncMeshReceivers(ctx, c))
 		var policy netv1.NetworkPolicy
 		err := c.Get(ctx, client.ObjectKey{Namespace: ns.Name, Name: "mesh-entry-wizard-80"}, &policy)
 		if port == 0 {
@@ -248,28 +218,18 @@ func TestNamedReceiverRevokesAndRecoversWithoutARoute(t *testing.T) {
 		}
 	}
 	check(0)
-	if err := c.Create(ctx, pod); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, c.Create(ctx, pod))
 	check(8080)
-	if err := c.Delete(ctx, pod); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, c.Delete(ctx, pod))
 	pod.ResourceVersion = ""
 	pod.UID = "replacement"
 	pod.Spec.Containers[0].Ports[0].ContainerPort = 4191
-	if err := c.Create(ctx, pod); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, c.Create(ctx, pod))
 	check(0)
-	if err := c.Delete(ctx, pod); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, c.Delete(ctx, pod))
 	pod.ResourceVersion = ""
 	pod.UID = "restored"
 	pod.Spec.Containers[0].Ports[0].ContainerPort = 8090
-	if err := c.Create(ctx, pod); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, c.Create(ctx, pod))
 	check(8090)
 }

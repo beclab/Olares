@@ -20,6 +20,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
+
+	"github.com/stretchr/testify/require"
 )
 
 func TestNamespacePolicyInstallUpgradeAndRestart(t *testing.T) {
@@ -102,13 +104,9 @@ func TestNamespacePolicyInstallUpgradeAndRestart(t *testing.T) {
 					block = false
 				}
 				for range 2 {
-					if err := reconcile(); err != nil {
-						t.Fatal(err)
-					}
+					require.NoError(t, reconcile())
 					var live netv1.NetworkPolicyList
-					if err := c.List(ctx, &live, client.InNamespace(ns)); err != nil {
-						t.Fatal(err)
-					}
+					require.NoError(t, c.List(ctx, &live, client.InNamespace(ns)))
 					foundBaseline := false
 					for _, np := range live.Items {
 						if np.Name == namespaceDenyIngress {
@@ -165,16 +163,10 @@ func TestColdStartWithNoAPIEndpointsInstallsOnlyIngress(t *testing.T) {
 	r := &NetworkPolicyReconciler{Client: c}
 	for _, subsets := range [][]corev1.EndpointSubset{nil, saved, nil} {
 		ep.Subsets = subsets
-		if err := c.Update(ctx, ep); err != nil {
-			t.Fatal(err)
-		}
-		if err := r.reconcileExplicitNamespaceIngress(ctx, ns); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, c.Update(ctx, ep))
+		require.NoError(t, r.reconcileExplicitNamespaceIngress(ctx, ns))
 		var all netv1.NetworkPolicyList
-		if err := c.List(ctx, &all); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, c.List(ctx, &all))
 		var deny, hook bool
 		for _, p := range all.Items {
 			if len(p.Spec.PolicyTypes) != 1 || p.Spec.PolicyTypes[0] != netv1.PolicyTypeIngress || len(p.Spec.Egress) != 0 {

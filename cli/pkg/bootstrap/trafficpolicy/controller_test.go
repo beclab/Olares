@@ -12,6 +12,7 @@ import (
 
 	"github.com/beclab/Olares/cli/pkg/utils"
 	catalog "github.com/beclab/Olares/framework/app-service/networkpolicy"
+	"github.com/stretchr/testify/require"
 	apps "k8s.io/api/apps/v1"
 	core "k8s.io/api/core/v1"
 	netv1 "k8s.io/api/networking/v1"
@@ -31,15 +32,11 @@ import (
 
 func TestInstallControllerBeforeCNI(t *testing.T) {
 	dc := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme())
-	if err := applyNetworkController(t.Context(), dc, strings.NewReader(trafficControllerManifest)); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, applyNetworkController(t.Context(), dc, strings.NewReader(trafficControllerManifest)))
 	gvr := schema.GroupVersionResource{Group: "apps", Version: "v1", Resource: "deployments"}
 	client := dc.Resource(gvr).Namespace("kube-system")
 	dep, err := client.Get(t.Context(), controllerName, meta.GetOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	sa, _, _ := unstructured.NestedString(dep.Object, "spec", "template", "spec", "serviceAccountName")
 	raw, _, _ := unstructured.NestedString(dep.Object, "spec", "template", "metadata", "annotations", "access.olares.io/system-rule-catalog")
 	catalogConfig, err := systemrules.Decode(raw)
@@ -86,9 +83,7 @@ func TestNetworkControllerGateRequiresLiveIsolation(t *testing.T) {
 			t.Fatal(err)
 		}
 		check(false)
-		if err := policies.Delete(t.Context(), old.Name, meta.DeleteOptions{}); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, policies.Delete(t.Context(), old.Name, meta.DeleteOptions{}))
 		check(true)
 	}
 	deny.Spec.Ingress = []netv1.NetworkPolicyIngressRule{{}}
@@ -117,9 +112,7 @@ func TestNetworkControllerGateWaitsForGPUDefaultRemoval(t *testing.T) {
 			t.Fatal(err)
 		}
 		check("os-gpu/" + name + " to retire")
-		if err := policies.Delete(ctx, name, meta.DeleteOptions{}); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, policies.Delete(ctx, name, meta.DeleteOptions{}))
 		check("")
 	}
 	other := &core.Namespace{ObjectMeta: meta.ObjectMeta{Name: "os-gpu-test"}}
@@ -136,18 +129,14 @@ func TestBootstrapManifestRetryOnAPIServer(t *testing.T) {
 	}
 	fixture := &envtest.Environment{BinaryAssetsDirectory: assets}
 	cfg, err := fixture.Start()
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	t.Cleanup(func() {
 		if err := fixture.Stop(); err != nil {
 			t.Error(err)
 		}
 	})
 	dc, err := dynamic.NewForConfig(cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	ctx := t.Context()
 	docs := strings.Split(trafficControllerManifest, "\n---\n")
 	if err := applyNetworkController(ctx, dc, strings.NewReader(strings.Join(docs[:2], "\n---\n"))); err == nil {
@@ -167,20 +156,14 @@ func TestBootstrapManifestRetryOnAPIServer(t *testing.T) {
 	if err := apply(); err == nil || !strings.Contains(err.Error(), "existing network-policy writer") {
 		t.Fatalf("overlapping writers accepted: %v", err)
 	}
-	if err := bindings.Delete(ctx, old.GetName(), meta.DeleteOptions{}); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, bindings.Delete(ctx, old.GetName(), meta.DeleteOptions{}))
 	if err := apply(); err != nil {
 		t.Fatalf("resume interrupted bootstrap: %v", err)
 	}
 	kube := dc.Resource(schema.GroupVersionResource{Group: "apps", Version: "v1", Resource: "deployments"}).Namespace("kube-system")
 	original, err := kube.Get(ctx, controllerName, meta.GetOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := apply(); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
+	require.NoError(t, apply())
 	t.Run("resume waits for the controller replica", func(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), 1500*time.Millisecond)
 		defer cancel()
@@ -189,9 +172,7 @@ func TestBootstrapManifestRetryOnAPIServer(t *testing.T) {
 		}
 	})
 	live, err := kube.Get(ctx, controllerName, meta.GetOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	if original.GetUID() != live.GetUID() || original.GetGeneration() != live.GetGeneration() {
 		t.Fatal("retry restarted a healthy controller")
 	}
@@ -224,16 +205,12 @@ func TestNetworkControllerGateChecksCurrentMiddlewarePermissions(t *testing.T) {
 			p.ResourceVersion = live.ResourceVersion
 			_, err = policies.Update(ctx, &p, meta.UpdateOptions{})
 		}
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 	}
 	syncMiddleware := func() {
 		t.Helper()
 		list, err := catalog.MiddlewareIngress(ns.Name, read)
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		for _, p := range list {
 			publish(p)
 		}
@@ -258,9 +235,7 @@ func TestNetworkControllerGateChecksCurrentMiddlewarePermissions(t *testing.T) {
 	check(pending)
 	syncMiddleware()
 	check("")
-	if err := services.Delete(ctx, kv.Name, meta.DeleteOptions{}); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, services.Delete(ctx, kv.Name, meta.DeleteOptions{}))
 	check(pending)
 	syncMiddleware()
 	legacy := &netv1.NetworkPolicy{ObjectMeta: meta.ObjectMeta{Name: "olares-platform-files-kvrocks-ingress", Namespace: ns.Name, Labels: map[string]string{catalog.OwnerLabel: "app-service", "app.kubernetes.io/name": "traffic-group"}}, Spec: netv1.NetworkPolicySpec{PolicyTypes: []netv1.PolicyType{netv1.PolicyTypeIngress}}}
@@ -268,9 +243,7 @@ func TestNetworkControllerGateChecksCurrentMiddlewarePermissions(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("os-platform/" + legacy.Name + " to retire")
-	if err := policies.Delete(ctx, legacy.Name, meta.DeleteOptions{}); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, policies.Delete(ctx, legacy.Name, meta.DeleteOptions{}))
 	check("")
 }
 
@@ -278,17 +251,13 @@ func testFirstWizardInstallerOnAPIServer(t *testing.T, cfg *rest.Config) {
 	t.Helper()
 	ctx := t.Context()
 	kube, err := kubernetes.NewForConfig(cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	for _, ns := range []string{"user-space-first", "user-space-member"} {
 		if _, err := kube.CoreV1().Namespaces().Create(ctx, &core.Namespace{ObjectMeta: meta.ObjectMeta{Name: ns}}, meta.CreateOptions{}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := utils.EnrollFirstWizard(ctx, cfg, "user-space-first"); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, utils.EnrollFirstWizard(ctx, cfg, "user-space-first"))
 	if err := utils.EnrollFirstWizard(ctx, cfg, "user-space-member"); err == nil {
 		t.Fatal("tenant acquired an existing installer enrollment")
 	}
@@ -307,21 +276,15 @@ func writePinnedFixture(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
 	target := filepath.Join(dir, "wizard", "config")
-	if err := os.MkdirAll(target, 0755); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, os.MkdirAll(target, 0755))
 	manifest := digestLine.ReplaceAllString(trafficControllerManifest, "          image: beclab/app-service@sha256:"+strings.Repeat("a", 64))
-	if err := os.WriteFile(filepath.Join(target, "network-policy-controller.yaml"), []byte(manifest), 0600); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, os.WriteFile(filepath.Join(target, "network-policy-controller.yaml"), []byte(manifest), 0600))
 	return dir
 }
 func TestReleaseDigestCannotChangeBootstrapAuthority(t *testing.T) {
 	dir := writePinnedFixture(t)
 	manifest, err := pinnedManifest(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	modified := strings.Replace(manifest, "  failurePolicy: Fail", "  failurePolicy: Ignore", 1)
 	if modified == manifest {
 		t.Fatal("missing admission guard")

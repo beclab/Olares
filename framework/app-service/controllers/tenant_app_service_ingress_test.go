@@ -6,6 +6,7 @@ import (
 	"github.com/beclab/Olares/framework/app-service/pkg/security"
 	iamv1alpha2 "github.com/beclab/api/iam/v1alpha2"
 	"github.com/go-logr/logr"
+	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	netv1 "k8s.io/api/networking/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -37,9 +38,7 @@ func TestTenantAppServiceIngressReconcilesTransportWithoutActivation(t *testing.
 	}
 	check := func(uid types.UID) {
 		t.Helper()
-		if err := c.Get(ctx, key, &policy); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, c.Get(ctx, key, &policy))
 		if !security.HasSystemServerAppServiceIngressForTenant(&policy, tenant, uid) {
 			t.Fatalf("missing exact transport for %s with namespace UID %s", tenant, uid)
 		}
@@ -62,44 +61,28 @@ func TestTenantAppServiceIngressReconcilesTransportWithoutActivation(t *testing.
 		t.Fatal("an unchanged rule was rewritten")
 	}
 	policy.Spec.Ingress[0].From = nil
-	if err := c.Update(ctx, &policy); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, c.Update(ctx, &policy))
 	r = &NetworkPolicyReconciler{Client: c}
 	reconcile()
 	check(ns.UID)
 
-	if err := unstructured.SetNestedField(server.Object, "audit", "spec", "accessPolicy"); err != nil {
-		t.Fatal(err)
-	}
-	if err := c.Update(ctx, server); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, unstructured.SetNestedField(server.Object, "audit", "spec", "accessPolicy"))
+	require.NoError(t, c.Update(ctx, server))
 	reconcile()
 	absent()
-	if err := unstructured.SetNestedField(server.Object, "deny", "spec", "accessPolicy"); err != nil {
-		t.Fatal(err)
-	}
-	if err := c.Update(ctx, server); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, unstructured.SetNestedField(server.Object, "deny", "spec", "accessPolicy"))
+	require.NoError(t, c.Update(ctx, server))
 	reconcile()
 	check(ns.UID)
 
-	if err := c.Delete(ctx, ns); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, c.Delete(ctx, ns))
 	ns = appServiceTenantNamespace(tenant, "recreated-namespace")
-	if err := c.Create(ctx, ns); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, c.Create(ctx, ns))
 	reconcile()
 	absent()
 	reconcile()
 	check(ns.UID)
-	if err := c.Delete(ctx, user); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, c.Delete(ctx, user))
 	reconcile()
 	absent()
 }
@@ -126,13 +109,9 @@ func TestTenantAppServiceIngressHonorsHelmBootstrapAndRejectsCollisions(t *testi
 	if err := c.Get(ctx, client.ObjectKeyFromObject(&dynamic), &current); !apierrors.IsNotFound(err) {
 		t.Fatalf("an exact Helm grant should supersede the dynamic grant, got %v", err)
 	}
-	if err := c.Delete(ctx, helm); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, c.Delete(ctx, helm))
 	foreign := &netv1.NetworkPolicy{ObjectMeta: metav1.ObjectMeta{Name: dynamic.Name, Namespace: appServiceNamespace}}
-	if err := c.Create(ctx, foreign); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, c.Create(ctx, foreign))
 	if _, err := r.reconcileTenantAppServiceIngress(ctx, ns.Name); err == nil {
 		t.Fatal("adopted the other writer's policy")
 	}
@@ -176,9 +155,7 @@ func tenantAppServiceTestClient(t *testing.T, objects ...client.Object) client.C
 	t.Helper()
 	scheme := runtime.NewScheme()
 	for _, add := range []func(*runtime.Scheme) error{corev1.AddToScheme, netv1.AddToScheme, iamv1alpha2.AddToScheme} {
-		if err := add(scheme); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, add(scheme))
 	}
 	return fake.NewClientBuilder().WithScheme(scheme).WithObjects(objects...).Build()
 }

@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/tls"
 	"crypto/x509"
 	"encoding/pem"
+	"errors"
 	"testing"
 	"time"
 
@@ -45,7 +47,7 @@ func TestMaintainPublishesSeparateSignerAndClientCredentials(t *testing.T) {
 	scheme := runtime.NewScheme()
 	_ = corev1.AddToScheme(scheme)
 	now := time.Now().UTC()
-	legacy, err := bootstrapMaterial(now)
+	legacy, err := publishedMaterial(t, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,7 +96,7 @@ func TestMaintainPublishesSeparateSignerAndClientCredentials(t *testing.T) {
 
 func TestNeedsRotationThreshold(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
-	mat, err := bootstrapMaterial(now)
+	mat, err := publishedMaterial(t, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -143,7 +145,7 @@ func TestMaintainMigratesLongLivedLeavesOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	caKey, err := parseECPrivateKey(signer.Data[keyCAKey])
+	pair, err := tls.X509KeyPair(signer.Data[keyCACrt], signer.Data[keyCAKey])
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -159,7 +161,7 @@ func TestMaintainMigratesLongLivedLeavesOnce(t *testing.T) {
 			t.Fatal(err)
 		}
 		template.NotAfter = now.Add(365 * 24 * time.Hour)
-		der, err := x509.CreateCertificate(rand.Reader, template, ca, template.PublicKey, caKey)
+		der, err := x509.CreateCertificate(rand.Reader, template, ca, template.PublicKey, pair.PrivateKey)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -199,7 +201,7 @@ func TestMaintainMigratesLongLivedLeavesOnce(t *testing.T) {
 
 func TestBootstrapLeafIdentityAndPurpose(t *testing.T) {
 	now := time.Now().UTC()
-	mat, err := bootstrapMaterial(now)
+	mat, err := publishedMaterial(t, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -285,5 +287,55 @@ func TestMaintainPreservesTrustWhenSignerIsMissing(t *testing.T) {
 	}
 	if bytes.Equal(get(signerSecretName).Data[keyCACrt], signer.Data[keyCACrt]) {
 		t.Fatal("fresh bootstrap reused the prior CA")
+	}
+}
+
+// Use the published Secret formats to construct fixtures for older installations.
+type issuedMaterial struct{ CACrt, CAKey, ServerCrt, ServerKey, ClientCrt, ClientKey []byte }
+
+func publishedMaterial(t *testing.T, now time.Time) (*issuedMaterial, error) {
+	t.Helper()
+	c := fake.NewClientBuilder().Build()
+	if err := MaintainEntryMTLS(t.Context(), c, DefaultNamespace, true, now); err != nil {
+		return nil, err
+	}
+	get := func(name string) map[string][]byte {
+		t.Helper()
+		var s corev1.Secret
+		if err := c.Get(t.Context(), types.NamespacedName{Namespace: DefaultNamespace, Name: name}, &s); err != nil {
+			t.Fatal(err)
+		}
+		return s.Data
+	}
+	ca, server, client := get(signerSecretName), get(SecretName), get(ClientSecretName)
+	return &issuedMaterial{ca[keyCACrt], ca[keyCAKey], server[keyServerCrt], server[keyServerKey], client[keyClientCrt], client[keyClientKey]}, nil
+}
+
+func parseCertificate(data []byte) (*x509.Certificate, error) {
+	block, _ := pem.Decode(data)
+	if block == nil {
+		return nil, errors.New("invalid certificate PEM")
+	}
+	return x509.ParseCertificate(block.Bytes)
+}
+
+func TestLegacyMismatchedSignerDoesNotReplaceTrust(t *testing.T) {
+	now := time.Now().UTC()
+	valid, err := publishedMaterial(t, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Namespace: DefaultNamespace, Name: SecretName},
+		Data:       map[string][]byte{keyCACrt: valid.CACrt, keyCAKey: valid.ClientKey},
+	}
+	c := fake.NewClientBuilder().WithObjects(legacy).Build()
+	if err := MaintainEntryMTLS(t.Context(), c, DefaultNamespace, true, now); err == nil {
+		t.Fatal("mismatched issuer migrated")
+	}
+	for _, name := range []string{signerSecretName, ClientSecretName} {
+		if err := c.Get(t.Context(), types.NamespacedName{Namespace: DefaultNamespace, Name: name}, &corev1.Secret{}); !apierrors.IsNotFound(err) {
+			t.Fatalf("unexpected credential %s after failed migration: %v", name, err)
+		}
 	}
 }

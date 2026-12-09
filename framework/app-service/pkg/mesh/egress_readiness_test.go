@@ -17,6 +17,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	gatewayv1alpha1 "github.com/beclab/Olares/framework/app-service/pkg/gateway/v1alpha1"
+
+	"github.com/stretchr/testify/require"
 )
 
 func TestLegacyCutoverRequiresCurrentTrafficEvidence(t *testing.T) {
@@ -108,9 +110,7 @@ func TestLegacyCutoverRequiresCurrentTrafficEvidence(t *testing.T) {
 			}
 			s := runtime.NewScheme()
 			for _, register := range []func(*runtime.Scheme) error{scheme.AddToScheme, gatewayv1alpha1.AddToScheme} {
-				if err := register(s); err != nil {
-					t.Fatal(err)
-				}
+				require.NoError(t, register(s))
 			}
 			c := fake.NewClientBuilder().WithScheme(s).WithObjects(objs...).Build()
 			got := validateEgressReadiness(t.Context(), c, ns, plan)
@@ -130,9 +130,7 @@ func TestEgressAuthorizationPolicyMustMatchInspectedRevision(t *testing.T) {
 			"uid": string(ref.UID), "generation": ref.Generation},
 	}}
 	c := fake.NewClientBuilder().WithObjects(obj).Build()
-	if err := checkEgressAuthorization(t.Context(), c, ref); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, checkEgressAuthorization(t.Context(), c, ref))
 	ref.Generation--
 	if err := checkEgressAuthorization(t.Context(), c, ref); err == nil {
 		t.Fatal("a different policy generation must invalidate the readiness record")
