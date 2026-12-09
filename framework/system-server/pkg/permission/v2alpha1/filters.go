@@ -58,21 +58,25 @@ func WithAuthorization(
 			NewKubeRBACProxyAuthorizerAttributesGetter(cfg).
 			GetRequestAttributes(u, r)
 
+		canonicalRef, strict := canonicalProviderFrom(r.Context())
 		for i, attrs := range allAttrs {
+			if strict && (attrs.IsResourceRequest() || attrs.GetPath() != r.URL.Path) {
+				return nil
+			}
 			if attrs.GetPath() != "" && !attrs.IsResourceRequest() {
-				// for non-resource requests, setup the provider reference
-				uri := providerv2alpha1.GetXForwardedHost(r)
-				requestUrl, err := url.Parse(uri)
-				if err != nil {
-					klog.Errorf("failed to parse X-Forwarded-Host: %v", err)
-					return nil
+				ref := canonicalRef
+				if !strict {
+					uri := providerv2alpha1.GetXForwardedHost(r)
+					requestURL, err := url.Parse(uri)
+					if err != nil {
+						klog.Errorf("failed to parse Provider authority: %v", err)
+						return nil
+					}
+					ref = requestURL.Host
+					if ref == "" {
+						ref = r.Host
+					}
 				}
-				hostStr := requestUrl.Host
-				if hostStr == "" {
-					hostStr = r.Host
-				}
-				klog.V(5).Infof("RBAC: using provider host %q, url: %q", hostStr, uri)
-				ref := hostStr
 
 				path := attrs.GetPath()
 				queryString := r.URL.RawQuery
