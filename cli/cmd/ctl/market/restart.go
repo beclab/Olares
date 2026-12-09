@@ -3,6 +3,7 @@ package market
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -19,6 +20,13 @@ const appStateStopped = "stopped"
 // /apps/restart. Restart shipped as part of the overlay feature set in 1.12.6;
 // on 1.12.5 the endpoint doesn't exist.
 const restartMinOlaresVersion = "1.12.6"
+
+// restartRequestTimeout is how long POST /apps/restart may take. The backend
+// answers only after stop, the wait for stopped and resume, within a 55s
+// budget and a 68s write deadline (market internal/v2/types/task.go), so the
+// factory's 30s client gave up on any app that takes longer than that to
+// stop, and older backends then abandoned the restart with the app stopped.
+const restartRequestTimeout = 90 * time.Second
 
 func NewCmdMarketRestart(f *cmdutil.Factory) *cobra.Command {
 	opts := newMarketOptions(f)
@@ -160,7 +168,9 @@ func sendRestart(ctx context.Context, mc *MarketClient, appName, source string, 
 		cb = bindings
 	}
 	method, path, body := restart.Build(appName, source, cb)
-	return mc.doRequest(ctx, method, path, body)
+	ctx, cancel := context.WithTimeout(ctx, restartRequestTimeout)
+	defer cancel()
+	return mc.doLongRequest(ctx, method, path, body)
 }
 
 // RestartApp restarts an installed app when it is currently running, mirroring
