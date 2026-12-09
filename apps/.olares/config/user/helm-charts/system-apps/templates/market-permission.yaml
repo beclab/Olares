@@ -18,9 +18,8 @@ metadata:
   name: market
   namespace: user-system-{{ .Values.bfl.username }}
 spec:
+  # Reserve the legacy service name without selecting tenant workloads.
   type: ClusterIP
-  selector:
-    app: systemserver
   ports:
     - protocol: TCP
       port: 28080

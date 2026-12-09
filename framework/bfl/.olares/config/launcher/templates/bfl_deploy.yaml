@@ -1,33 +1,49 @@
+{{- $containers := dig "output" "containers" (list) (fromYaml (.Files.Get "l4-proxy-release.yaml")) -}}
+{{- if ne (len $containers) 1 -}}
+{{- fail "the L4 release manifest must declare exactly one container" -}}
+{{- end -}}
+{{- $l4Image := (index $containers 0).name -}}
+{{- if or (not (regexMatch "^beclab/l4-bfl-proxy(:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}|@sha256:[0-9a-f]{64})$" $l4Image)) (hasSuffix ":latest" $l4Image) -}}
+{{- fail "invalid L4 image in the release manifest" -}}
+{{- end -}}
+{{- $l4Tag := trimPrefix "beclab/l4-bfl-proxy:" $l4Image -}}
+{{- if ne .Release.Namespace (printf "user-space-%s" .Values.bfl.username) -}}
+{{- fail "BFL requires the owning tenant namespace" -}}
+{{- end -}}
 
 
 {{ $userspace_pv_rootpath := printf "%s%s" .Values.rootPath "/rootfs/userspace" }}
 {{ $appcache_pv_rootpath := printf "%s%s" .Values.rootPath "/userdata/Cache" }}
 {{ $dbdata_pv_rootpath := printf "%s%s" .Values.rootPath "/userdata/dbdata" }}
 
-{{ $userspace_rand16 := randAlphaNum 16 | lower }}
+{{- /* Keep storage stable across preparation, enforcement and rollback upgrades. */}}
+{{- $existing := lookup "apps/v1" "StatefulSet" .Release.Namespace "bfl" }}
+{{- $existingStorage := dig "metadata" "annotations" (dict) $existing }}
+
+{{ $userspace_rand16 := default (randAlphaNum 16 | lower) (get $existingStorage "userspace_rand16") }}
 {{ if .Values.bfl.userspace_rand16 }}
 {{ $userspace_rand16 = .Values.bfl.userspace_rand16 }}
 {{ end }}
-{{ $userspace_pv := printf "pv-userspace-%s-%s" .Values.bfl.username $userspace_rand16 }}
-{{ $userspace_pvc := printf "pvc-userspace-%s-%s" .Values.bfl.username $userspace_rand16 }}
+{{ $userspace_pv := coalesce .Values.bfl.userspace_pv (get $existingStorage "userspace_pv") (printf "pv-userspace-%s-%s" .Values.bfl.username $userspace_rand16) }}
+{{ $userspace_pvc := coalesce .Values.bfl.userspace_pvc (get $existingStorage "userspace_pvc") (printf "pvc-userspace-%s-%s" .Values.bfl.username $userspace_rand16) }}
 {{ $userspace_sc := printf "juicefs-localpath-userspace-%s" .Values.bfl.username -}}
 {{ $userspace_storage := "50Gi" -}}
 
-{{ $appcache_rand16 := randAlphaNum 16 | lower }}
+{{ $appcache_rand16 := default (randAlphaNum 16 | lower) (get $existingStorage "appcache_rand16") }}
 {{ if .Values.bfl.appcache_rand16 }}
 {{ $appcache_rand16 = .Values.bfl.appcache_rand16 }}
 {{ end }}
-{{ $appcache_pv := printf "pv-appcache-%s-%s" .Values.bfl.username $appcache_rand16 }}
-{{ $appcache_pvc := printf "pvc-appcache-%s-%s" .Values.bfl.username $appcache_rand16 }}
+{{ $appcache_pv := coalesce .Values.bfl.appcache_pv (get $existingStorage "appcache_pv") (printf "pv-appcache-%s-%s" .Values.bfl.username $appcache_rand16) }}
+{{ $appcache_pvc := coalesce .Values.bfl.appcache_pvc (get $existingStorage "appcache_pvc") (printf "pvc-appcache-%s-%s" .Values.bfl.username $appcache_rand16) }}
 {{ $appcache_sc := printf "hostpath-appcache-%s" .Values.bfl.username }}
 {{ $appcache_storage := "50Gi" -}}
 
-{{ $dbdata_rand16 := randAlphaNum 16 | lower }}
+{{ $dbdata_rand16 := default (randAlphaNum 16 | lower) (get $existingStorage "dbdata_rand16") }}
 {{ if .Values.bfl.dbdata_rand16 }}
 {{ $dbdata_rand16 = .Values.bfl.dbdata_rand16 }}
 {{ end }}
-{{ $dbdata_pv := printf "pv-dbdata-%s-%s" .Values.bfl.username $dbdata_rand16 }}
-{{ $dbdata_pvc := printf "pvc-dbdata-%s-%s" .Values.bfl.username $dbdata_rand16 }}
+{{ $dbdata_pv := coalesce .Values.bfl.dbdata_pv (get $existingStorage "dbdata_pv") (printf "pv-dbdata-%s-%s" .Values.bfl.username $dbdata_rand16) }}
+{{ $dbdata_pvc := coalesce .Values.bfl.dbdata_pvc (get $existingStorage "dbdata_pvc") (printf "pvc-dbdata-%s-%s" .Values.bfl.username $dbdata_rand16) }}
 {{ $dbdata_sc := printf "hostpath-dbdata-%s" .Values.bfl.username }}
 {{ $dbdata_storage := "80Gi" -}}
 
@@ -35,14 +51,14 @@
 apiVersion: v1
 kind: PersistentVolume
 metadata:
-  name: {{ default $userspace_pv .Values.bfl.userspace_pv }}
+  name: {{ $userspace_pv }}
 spec:
   accessModes:
   - ReadWriteOnce
   capacity:
     storage: {{ $userspace_storage }}
   hostPath:
-    path: '{{ $userspace_pv_rootpath }}/{{ default $userspace_pvc .Values.bfl.userspace_pvc }}'
+    path: '{{ $userspace_pv_rootpath }}/{{ $userspace_pvc }}'
     type: DirectoryOrCreate
   persistentVolumeReclaimPolicy: Delete
   volumeMode: Filesystem
@@ -52,7 +68,7 @@ spec:
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
-  name: {{ default $userspace_pvc .Values.bfl.userspace_pvc }}
+  name: {{ $userspace_pvc }}
   namespace: {{ .Release.Namespace }}
 spec:
   accessModes:
@@ -61,8 +77,8 @@ spec:
     requests:
       storage: '{{ $userspace_storage }}'
   volumeMode: Filesystem
-  {{ if .Values.bfl.userspace_pv }}
-  volumeName: {{ .Values.bfl.userspace_pv }}
+  {{ if or .Values.bfl.userspace_pv (get $existingStorage "userspace_pv") }}
+  volumeName: {{ $userspace_pv }}
   {{ end }}
   storageClassName: {{ default $userspace_sc .Values.bfl.userspace_sc }}
 
@@ -70,14 +86,14 @@ spec:
 apiVersion: v1
 kind: PersistentVolume
 metadata:
-  name: {{ default $appcache_pv .Values.bfl.appcache_pv }}
+  name: {{ $appcache_pv }}
 spec:
   accessModes:
   - ReadWriteOnce
   capacity:
     storage: {{ $appcache_storage }}
   hostPath:
-    path: '{{ $appcache_pv_rootpath }}/{{ default $appcache_pvc .Values.bfl.appcache_pvc }}'
+    path: '{{ $appcache_pv_rootpath }}/{{ $appcache_pvc }}'
     type: DirectoryOrCreate
   persistentVolumeReclaimPolicy: Delete
   volumeMode: Filesystem
@@ -87,7 +103,7 @@ spec:
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
-  name: {{ default $appcache_pvc .Values.bfl.appcache_pvc }}
+  name: {{ $appcache_pvc }}
   namespace: {{ .Release.Namespace }}
 spec:
   accessModes:
@@ -96,8 +112,8 @@ spec:
     requests:
       storage: {{ $appcache_storage }}
   volumeMode: Filesystem
-  {{ if .Values.bfl.appcache_pv }}
-  volumeName: {{ .Values.bfl.appcache_pv }}
+  {{ if or .Values.bfl.appcache_pv (get $existingStorage "appcache_pv") }}
+  volumeName: {{ $appcache_pv }}
   {{ end }}
   storageClassName: {{ default $appcache_sc .Values.bfl.appcache_sc }}
 
@@ -105,14 +121,14 @@ spec:
 apiVersion: v1
 kind: PersistentVolume
 metadata:
-  name: {{ default $dbdata_pv .Values.bfl.dbdata_pv }}
+  name: {{ $dbdata_pv }}
 spec:
   accessModes:
   - ReadWriteOnce
   capacity:
     storage: {{ $dbdata_storage }}
   hostPath:
-    path: '{{ $dbdata_pv_rootpath }}/{{ default $dbdata_pvc .Values.bfl.dbdata_pvc }}'
+    path: '{{ $dbdata_pv_rootpath }}/{{ $dbdata_pvc }}'
     type: DirectoryOrCreate
   persistentVolumeReclaimPolicy: Delete
   volumeMode: Filesystem
@@ -122,7 +138,7 @@ spec:
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
-  name: {{ default $dbdata_pvc .Values.bfl.dbdata_pvc }}
+  name: {{ $dbdata_pvc }}
   namespace: {{ .Release.Namespace }}
 spec:
   accessModes:
@@ -130,8 +146,8 @@ spec:
   resources:
     requests:
       storage: {{ $dbdata_storage }}
-  {{ if .Values.bfl.dbdata_pv }}
-  volumeName: {{ .Values.bfl.dbdata_pv }}
+  {{ if or .Values.bfl.dbdata_pv (get $existingStorage "dbdata_pv") }}
+  volumeName: {{ $dbdata_pv }}
   {{ end }}
   volumeMode: Filesystem
   storageClassName: {{ default $dbdata_sc .Values.bfl.dbdata_sc }}
@@ -170,24 +186,24 @@ metadata:
   annotations:
     username: '{{ .Values.bfl.username }}'
     userspace_rand16: {{ default $userspace_rand16 .Values.bfl.userspace_rand16 }}
-    userspace_pv: {{ default $userspace_pv .Values.bfl.userspace_pv }}
-    userspace_pvc: {{ default $userspace_pvc .Values.bfl.userspace_pvc }}
+    userspace_pv: {{ $userspace_pv }}
+    userspace_pvc: {{ $userspace_pvc }}
     userspace_sc: {{ default $userspace_sc .Values.bfl.userspace_sc }}
-    userspace_hostpath: '{{ $userspace_pv_rootpath }}/{{ default $userspace_pvc .Values.bfl.userspace_pvc }}'
+    userspace_hostpath: '{{ $userspace_pv_rootpath }}/{{ $userspace_pvc }}'
     userspace_storage: {{ $userspace_storage }}
 
     appcache_rand16: {{ default $appcache_rand16 .Values.bfl.appcache_rand16 }}
-    appcache_pv: {{ default $appcache_pv .Values.bfl.appcache_pv }}
-    appcache_pvc: {{ default $appcache_pvc .Values.bfl.appcache_pvc }}
+    appcache_pv: {{ $appcache_pv }}
+    appcache_pvc: {{ $appcache_pvc }}
     appcache_sc: {{ default $appcache_sc .Values.bfl.appcache_sc }}
-    appcache_hostpath: '{{ $appcache_pv_rootpath }}/{{ default $appcache_pvc .Values.bfl.appcache_pvc }}'
+    appcache_hostpath: '{{ $appcache_pv_rootpath }}/{{ $appcache_pvc }}'
     appcache_storage: {{ $appcache_storage }}
 
     dbdata_rand16: {{ default $dbdata_rand16 .Values.bfl.dbdata_rand16 }}
-    dbdata_pv: {{ default $dbdata_pv .Values.bfl.dbdata_pv }}
-    dbdata_pvc: {{ default $dbdata_pvc .Values.bfl.dbdata_pvc }}
+    dbdata_pv: {{ $dbdata_pv }}
+    dbdata_pvc: {{ $dbdata_pvc }}
     dbdata_sc: {{ default $dbdata_sc .Values.bfl.dbdata_sc }}
-    dbdata_hostpath: '{{ $dbdata_pv_rootpath }}/{{ default $dbdata_pvc .Values.bfl.dbdata_pvc }}'
+    dbdata_hostpath: '{{ $dbdata_pv_rootpath }}/{{ $dbdata_pvc }}'
     dbdata_storage: {{ $dbdata_storage }}
 spec:
   serviceName: bfl
@@ -199,13 +215,18 @@ spec:
     metadata:
       labels:
         tier: bfl
+        traffic.olares.io/platform-mesh: "true"
+        traffic.olares.io/bfl-api-mtls: required
       annotations:
+        linkerd.io/inject: enabled
+        traffic.olares.io/mtls-mode: Required
+        config.linkerd.io/default-inbound-policy: deny
 {{ if .Values.telemetry }}
         instrumentation.opentelemetry.io/inject-go: "olares-instrumentation"
-        instrumentation.opentelemetry.io/go-container-names: "api"    
+        instrumentation.opentelemetry.io/go-container-names: "api"
         instrumentation.opentelemetry.io/otel-go-auto-target-exe: "/bfl-api"
         instrumentation.opentelemetry.io/inject-nginx: "olares-instrumentation"
-        instrumentation.opentelemetry.io/inject-nginx-container-names: "ingress"    
+        instrumentation.opentelemetry.io/inject-nginx-container-names: "ingress"
 {{ end }}
     spec:
 {{ if .Values.bfl.admin_user }}
@@ -220,7 +241,7 @@ spec:
                 - linux
               - key: node-role.kubernetes.io/control-plane
                 operator: Exists
-{{ end }}            
+{{ end }}
       serviceAccountName: bytetrade-controller
       priorityClassName: "system-cluster-critical"
       initContainers:
@@ -237,7 +258,7 @@ spec:
         - sh
         - -c
         - |
-          init=$(test -d /userspace/Home; echo $?) && \          
+          init=$(test -d /userspace/Home; echo $?) && \
           mkdir -p /userspace/Home/Documents && \
           mkdir -p /userspace/Home/Downloads && \
           mkdir -p /userspace/Home/Pictures && \
@@ -249,7 +270,7 @@ spec:
           chown -R 1000:1000 /userspace/Home && \
           chown -R 1000:1000 /userspace/Data && \
           chown -R 1000:1000 /appdata; \
-          fi 
+          fi
       - name: setsysctl
         image: 'busybox:1.28'
         command:
@@ -265,7 +286,11 @@ spec:
 
       containers:
       - name: api
-        image: beclab/bfl:v0.4.60
+{{- if .Values.bfl.image }}
+        image: {{ .Values.bfl.image | quote }}
+{{- else }}
+        image: beclab/bfl@sha256:b3244e6a137e1a42221117235d093993113b8c200c81d50a49ae0810a7253c17
+{{- end }}
         imagePullPolicy: IfNotPresent
         securityContext:
           runAsUser: 1000
@@ -285,13 +310,13 @@ spec:
           protocol: TCP
         livenessProbe:
           initialDelaySeconds: 3
-          tcpSocket:
-            port: 8080
+          exec:
+            command: ["/busybox/sh", "-ec", "/busybox/nc -w 2 127.0.0.1 8080 </dev/null"]
         env:
         - name: APP_SERVICE_SERVICE_HOST
-          value: app-service.user-system-{{ .Values.bfl.username }}
+          value: app-service.os-framework
         - name: APP_SERVICE_SERVICE_PORT
-          value: '28080'
+          value: '6755'
         - name: USER_DEFAULT_MEMORY_LIMIT
           value: '3G'
         - name: USER_DEFAULT_CPU_LIMIT
@@ -302,8 +327,12 @@ spec:
               fieldPath: metadata.namespace
         - name: BACKUP_SERVER
           value: backup-server.os-framework:8082
+        - name: L4_PROXY_IMAGE
+          value: {{ $l4Image | quote }}
+        {{- if not (contains "@" $l4Image) }}
         - name: L4_PROXY_IMAGE_VERSION
-          value: 1.12.9-c7b490200
+          value: {{ $l4Tag | quote }}
+        {{- end }}
         - name: L4_PROXY_SERVICE_ACCOUNT
           value: os-network-internal
         - name: L4_PROXY_NAMESPACE
@@ -320,13 +349,13 @@ spec:
         emptyDir: {}
       - name: userspace-dir
         persistentVolumeClaim:
-          claimName: {{ default $userspace_pvc .Values.bfl.userspace_pvc }}
+          claimName: {{ $userspace_pvc }}
       - name: appcache-dir
         persistentVolumeClaim:
-          claimName: {{ default $appcache_pvc .Values.bfl.appcache_pvc }}
+          claimName: {{ $appcache_pvc }}
       - name: dbdata-dir
         persistentVolumeClaim:
-          claimName: {{ default $dbdata_pvc .Values.bfl.dbdata_pvc }}
+          claimName: {{ $dbdata_pvc }}
 
 ---
 apiVersion: v1
@@ -341,6 +370,7 @@ spec:
     port: 80
     targetPort: 8080
     protocol: TCP
+    appProtocol: http
   - name: ingress-http
     port: 1080
     targetPort: 80
@@ -355,5 +385,3 @@ spec:
     protocol: TCP
   selector:
     tier: bfl
-
-

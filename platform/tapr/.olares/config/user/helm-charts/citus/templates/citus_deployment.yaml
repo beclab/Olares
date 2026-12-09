@@ -8,9 +8,8 @@ metadata:
   name: citus-master-svc
   namespace: user-system-{{ .Values.bfl.username }}
 spec:
-  type: ClusterIP
-  selector:
-    app: systemserver
+  type: ExternalName
+  externalName: citus-0.citus-headless.os-platform.svc.cluster.local
   ports:
     - protocol: TCP
       name: citus
