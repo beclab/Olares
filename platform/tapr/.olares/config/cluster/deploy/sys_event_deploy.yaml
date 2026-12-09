@@ -1,3 +1,4 @@
+{{- $phase := default "" (default dict (lookup "v1" "ConfigMap" "os-platform" "olares-platform-policy").data).phase }}
 
 
 ---
@@ -13,7 +14,6 @@ rules:
   - syseventregistries
   - applications
   - loginrecords
-  - applicationpermissions
   - namespaces
   - cronworkflows
   - pods
@@ -86,6 +86,14 @@ spec:
     metadata:
       labels:
         app: tapr-sysevent
+        traffic.olares.io/platform-mesh: "true"
+      annotations:
+        linkerd.io/inject: enabled
+        config.linkerd.io/default-inbound-policy: deny
+        config.linkerd.io/proxy-enable-native-sidecar: "true"
+        {{- if eq $phase "enabled" }}
+        traffic.olares.io/mesh-ready: "true"
+        {{- end }}
     spec:
       serviceAccountName: tapr-sysevent
       serviceAccount: tapr-sysevent
@@ -101,7 +109,7 @@ spec:
         runAsUser: 0
       containers:
       - name: tapr-sysevent
-        image: beclab/sys-event:0.2.30
+        image: beclab/sys-event@sha256:e8caeb1ec23e26e92b73e1c1dd702019b2d26eb1f75f04323ad8a051173601bc
         imagePullPolicy: IfNotPresent
 
 ---

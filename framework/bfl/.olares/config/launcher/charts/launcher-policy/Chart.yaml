@@ -1,0 +1,4 @@
+apiVersion: v2
+name: launcher-policy
+description: Tenant delegation to the Olares traffic policy controller
+version: 0.1.0
