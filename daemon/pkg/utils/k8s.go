@@ -625,7 +625,6 @@ func GetTerminusVersion(ctx context.Context, client dynamic.Interface) (*string,
 }
 
 func GetTerminusInstalledTime(ctx context.Context, client kubernetes.Interface) (*int64, error) {
-	// FIXME: record the time
 	adminUser, err := GetAdminUser(ctx)
 	if err != nil {
 		klog.Error("get admin user error, ", err)
@@ -634,6 +633,24 @@ func GetTerminusInstalledTime(ctx context.Context, client kubernetes.Interface) 
 
 	if adminUser == nil {
 		return nil, nil
+	}
+
+	return installedTimeForOwner(ctx, client, adminUser)
+}
+
+func installedTimeForOwner(ctx context.Context, client kubernetes.Interface, adminUser *unstructured.Unstructured) (*int64, error) {
+	auth, err := client.AppsV1().Deployments(systemcomponents.NamespaceOsFramework).Get(ctx, "authelia-backend", metav1.GetOptions{})
+	if err != nil && !apierrors.IsNotFound(err) {
+		return nil, err
+	}
+	if systemcomponents.DirectAuthEnabled(auth) {
+		// InstallFinishedTime is preferred by the caller. The owner's creation
+		// time survives rollouts of the gateway and the shared Auth service.
+		created := adminUser.GetCreationTimestamp()
+		if created.IsZero() {
+			return nil, nil
+		}
+		return pointer.Int64(created.Unix()), nil
 	}
 
 	deploy, err := client.AppsV1().Deployments("user-system-"+adminUser.GetName()).
