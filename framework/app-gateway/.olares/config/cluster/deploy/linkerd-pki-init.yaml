@@ -81,7 +81,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: linkerd-pki-init
-          image: beclab/linkerd-pki-guardian@sha256:50b18ca1c8ee703e157cf530be9aae48a35198974203aca54c69622af66bf556
+          image: beclab/linkerd-pki-guardian@sha256:0adc8f49dd5b7fccc03a7f0b511396a393909726f52063f05b3da5de292d1220
           imagePullPolicy: IfNotPresent
           command:
             - /usr/local/bin/linkerd-pki-guardian
