@@ -278,10 +278,10 @@ func testFirstWizardInstallerOnAPIServer(t *testing.T, cfg *rest.Config) {
 func writePinnedFixture(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
-	target := filepath.Join(dir, "wizard", "config")
+	target := filepath.Join(dir, "wizard", "config", "os-framework", "templates", "deploy")
 	require.NoError(t, os.MkdirAll(target, 0755))
-	manifest := digestLine.ReplaceAllString(trafficControllerManifest, "          image: beclab/app-service@sha256:"+strings.Repeat("a", 64))
-	require.NoError(t, os.WriteFile(filepath.Join(target, "network-policy-controller.yaml"), []byte(manifest), 0600))
+	deploy := "      - name: app-service\n        image: beclab/app-service@sha256:" + strings.Repeat("a", 64) + "\n"
+	require.NoError(t, os.WriteFile(filepath.Join(target, "appservice_deploy.yaml"), []byte(deploy), 0600))
 	return dir
 }
 func TestReleaseDigestCannotChangeBootstrapAuthority(t *testing.T) {
@@ -297,5 +297,17 @@ func TestReleaseDigestCannotChangeBootstrapAuthority(t *testing.T) {
 	}
 	if _, err = pinnedManifest(dir); err == nil {
 		t.Fatal("accepted altered admission policy")
+	}
+}
+
+func TestRejectAmbiguousReleaseImage(t *testing.T) {
+	dir := writePinnedFixture(t)
+	path := filepath.Join(dir, "wizard", "config", "os-framework", "templates", "deploy", "appservice_deploy.yaml")
+	valid, err := os.ReadFile(path)
+	require.NoError(t, err)
+	for _, raw := range []string{"", "      - name: app-service\n        image: beclab/app-service:latest", strings.Replace(string(valid), "- name: app-service", "- name: sidecar", 1), string(valid) + string(valid)} {
+		require.NoError(t, os.WriteFile(path, []byte(raw), 0600))
+		_, err := pinnedManifest(dir)
+		require.Error(t, err)
 	}
 }

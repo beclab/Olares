@@ -1,8 +1,10 @@
 package trafficpolicy
 
 import (
+	"bytes"
 	"context"
 	_ "embed"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -30,19 +32,31 @@ const controllerName = catalog.Owner
 var trafficControllerManifest string
 
 var digestLine = regexp.MustCompile(`(?m)^          image: beclab/app-service@sha256:[0-9a-f]{64}$`)
+var appServiceImage = regexp.MustCompile(`(?m)^[ \t]*- name: app-service[ \t]*\r?\n[ \t]+image: (\S+)[ \t]*\r?$`)
 
 // pinnedManifest imports the package's image digest. The CLI defines all RBAC,
 // admission and system-rule authority in its embedded release manifest.
 func pinnedManifest(dir string) (string, error) {
-	data, err := os.ReadFile(filepath.Join(dir, "wizard", "config", "network-policy-controller.yaml"))
+	config := filepath.Join(dir, "wizard", "config")
+	deploy, err := os.ReadFile(filepath.Join(config, "os-framework", "templates", "deploy", "appservice_deploy.yaml"))
 	if err != nil {
 		return "", err
 	}
-	image := digestLine.Find(data)
-	if image == nil || string(data) != digestLine.ReplaceAllString(trafficControllerManifest, string(image)) {
+	pins := appServiceImage.FindAllSubmatch(deploy, -1)
+	if len(pins) != 1 || !digestLine.MatchString("          image: "+string(pins[0][1])) {
+		return "", fmt.Errorf("expected one pinned app-service image in the release deployment")
+	}
+	pin := string(pins[0][1])
+	result := digestLine.ReplaceAllString(trafficControllerManifest, "          image: "+pin)
+	// Older bundles carry a second copy. Reject conflicting image pins or authority.
+	data, err := os.ReadFile(filepath.Join(config, "network-policy-controller.yaml"))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return "", err
+	}
+	if err == nil && !bytes.Equal(data, []byte(result)) {
 		return "", fmt.Errorf("invalid release manifest for %s", controllerName)
 	}
-	return string(data), nil
+	return result, nil
 }
 
 // Install applies the release-pinned controller after the Kubernetes API is available.

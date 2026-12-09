@@ -25,21 +25,16 @@ func validateUserChartSources(configDir string) error {
 		return err
 	}
 	appsDir := filepath.Join(configDir, "apps")
-	entries, err := os.ReadDir(appsDir)
+	apps, err := fm.FreshTenantApps(appsDir)
 	if err != nil {
 		return fmt.Errorf("read user chart bundle: %w", err)
 	}
-	chartCount := 0
-	for _, entry := range entries {
-		if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") {
-			continue
-		}
-		if err := checkChart(filepath.Join(appsDir, entry.Name())); err != nil {
+	for _, app := range apps {
+		if err := checkChart(filepath.Join(appsDir, app)); err != nil {
 			return err
 		}
-		chartCount++
 	}
-	if chartCount == 0 {
+	if len(apps) == 0 {
 		return fmt.Errorf("no user application charts in %s", appsDir)
 	}
 	for _, name := range []string{"auth", "wizard"} {
@@ -50,14 +45,6 @@ func validateUserChartSources(configDir string) error {
 	if err := fm.CheckFreshTenantCharts(configDir); err != nil {
 		return err
 	}
-	source, err := os.ReadFile(filepath.Join(appsDir, "auth", "templates", "auth_deploy.yaml"))
-	if err != nil {
-		return err
-	}
-	if !strings.Contains(string(source), "authelia-backend.os-framework.svc.cluster.local") {
-		return fmt.Errorf("tenant Auth template lacks the direct receiver contract")
-	}
-
 	launcherDir := filepath.Join(configDir, "launcher")
 	chart, err := chartutil.LoadChartfile(filepath.Join(launcherDir, "Chart.yaml"))
 	if err != nil {
@@ -116,7 +103,6 @@ func publishUserChartBundle(configDir, pod string, run func(...string) (string, 
 	}
 	const publish = `set -eu
 test -s "$1/launcher/Chart.yaml"
-test ! -e "$1/apps/systemserver"
 test -s "$1/apps/auth/templates/auth_deploy.yaml"
 test -s "$1/apps/wizard/Chart.yaml"
 test -s "$1/apps/auth/Chart.yaml"
