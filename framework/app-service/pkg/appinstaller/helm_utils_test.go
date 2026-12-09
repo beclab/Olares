@@ -9,6 +9,13 @@ import (
 	"github.com/beclab/Olares/framework/app-service/pkg/appcfg"
 )
 
+func TestNoProviderDeclarationsNeedNoRegistrationEndpoint(t *testing.T) {
+	h := &HelmOps{app: &appcfg.ApplicationConfig{}}
+	if err := h.RegisterProviderAccess(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // buildExposePortsValues is how a chart learns the host port the platform
 // allocated for a `ports[]` entry. The map is keyed by port name and holds
 // the exposePort exactly as SetExposePorts left it on the app config.

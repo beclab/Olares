@@ -4,10 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"flag"
 	"fmt"
-	"k8s.io/klog/v2"
-	"net/http/httputil"
 	"strconv"
 	"strings"
 	"time"
@@ -18,6 +15,7 @@ import (
 	"github.com/beclab/Olares/framework/app-service/pkg/errcode"
 	"github.com/beclab/Olares/framework/app-service/pkg/helm"
 	"github.com/beclab/Olares/framework/app-service/pkg/kubesphere"
+	"github.com/beclab/Olares/framework/app-service/pkg/mesh"
 	"github.com/beclab/Olares/framework/app-service/pkg/podhealth"
 	"github.com/beclab/Olares/framework/app-service/pkg/tapr"
 	"github.com/beclab/Olares/framework/app-service/pkg/utils"
@@ -25,8 +23,6 @@ import (
 	appv1alpha1 "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
 	"github.com/beclab/api/pkg/generated/clientset/versioned"
 
-	"github.com/emicklei/go-restful/v3"
-	"github.com/go-resty/resty/v2"
 	"helm.sh/helm/v3/pkg/action"
 	"helm.sh/helm/v3/pkg/cli"
 	helmrelease "helm.sh/helm/v3/pkg/release"
@@ -41,11 +37,12 @@ import (
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
+	"k8s.io/klog/v2"
 )
 
 var (
-	systemServerHost = ""
-	middlewareTypes  = []string{
+	errMeshStartupDenied = errors.New("application pod creation was rejected by HTTP mesh admission; upgrade the application chart to remove interception exclusions")
+	middlewareTypes      = []string{
 		tapr.TypePostgreSQL.String(),
 		tapr.TypeMongoDB.String(),
 		tapr.TypeRedis.String(),
@@ -58,11 +55,6 @@ var (
 		tapr.TypeClickHouse.String(),
 	}
 )
-
-func init() {
-	flag.StringVar(&systemServerHost, "system-server", "",
-		"user's system-server host")
-}
 
 // HelmOpsInterface is an interface that defines operations related to helm chart.
 type HelmOpsInterface interface {
@@ -130,7 +122,57 @@ func (h *HelmOps) install(values map[string]interface{}) error {
 		return driver.ErrReleaseExists
 	}
 	if errors.Is(err, driver.ErrReleaseNotFound) {
+		if err := h.prepareAppMeshNamespace(); err != nil {
+			return err
+		}
 		return helm.InstallCharts(h.ctx, h.actionConfig, h.settings, h.app.AppName, h.app.ChartsName, h.app.RepoURL, h.app.Namespace, values)
+	}
+	return err
+}
+
+// prepareAppMeshNamespace makes Linkerd control-plane access available before
+// Helm creates application Pods, including charts with install hooks.
+func (h *HelmOps) prepareAppMeshNamespace() error {
+	if h.app.Type != appv1alpha1.App.String() || h.app.AppName == "" || h.app.OwnerName == "" {
+		return nil
+	}
+	nsClient := h.client.KubeClient.Kubernetes().CoreV1().Namespaces()
+	meta := metav1.ObjectMeta{Name: h.app.Namespace, Labels: map[string]string{
+		constants.ApplicationNameLabel:        h.app.AppName,
+		constants.ApplicationInstallUserLabel: h.app.OwnerName,
+	}}
+	if len(h.app.Provider) > 0 {
+		if apputils.IsProtectedNamespace(h.app.Namespace) || apputils.IsForbidNamespace(h.app.Namespace) {
+			return fmt.Errorf("provider registration requires a dedicated application namespace")
+		}
+		meta.Labels[mesh.HTTPMeshDefaultDenyLabel] = "required"
+	}
+	ns, err := nsClient.Get(h.ctx, h.app.Namespace, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		_, err = nsClient.Create(h.ctx, &corev1.Namespace{ObjectMeta: meta}, metav1.CreateOptions{})
+		if !apierrors.IsAlreadyExists(err) {
+			return err
+		}
+		ns, err = nsClient.Get(h.ctx, h.app.Namespace, metav1.GetOptions{})
+	}
+	if err != nil {
+		return err
+	}
+	if ns.Labels == nil {
+		ns.Labels = make(map[string]string)
+	}
+	changed := false
+	for key, value := range meta.Labels {
+		if len(h.app.Provider) > 0 && ns.Labels[key] != "" && ns.Labels[key] != value {
+			return fmt.Errorf("provider namespace %s has a conflicting %s", ns.Name, key)
+		}
+		if ns.Labels[key] == "" {
+			ns.Labels[key] = value
+			changed = true
+		}
+	}
+	if changed {
+		_, err = nsClient.Update(h.ctx, ns, metav1.UpdateOptions{})
 	}
 	return err
 }
@@ -423,70 +465,6 @@ func (h *HelmOps) userZone() (string, error) {
 	return kubesphere.GetUserZone(h.ctx, h.app.OwnerName)
 }
 
-func (h *HelmOps) registerAppPerm(sa *string, ownerName string, perm []appcfg.PermissionCfg) (*appcfg.RegisterResp, error) {
-	requires := make([]appcfg.PermissionRequire, 0, len(perm))
-	for _, p := range perm {
-		requires = append(requires, appcfg.PermissionRequire{
-			ProviderAppName:   p.AppName,
-			ProviderNamespace: appcfg.ProviderPermissionNamespace(p.ProviderPermission, ownerName),
-			ServiceAccount:    sa,
-			ProviderName:      p.ProviderName,
-			ProviderDomain:    p.Domain,
-		})
-	}
-	register := appcfg.PermissionRegister{
-		App:   h.app.AppName,
-		AppID: h.app.AppID,
-		Perm:  requires,
-	}
-
-	url := fmt.Sprintf("http://%s/permission/v2alpha1/register", h.systemServerHost())
-	client := resty.New()
-
-	body, err := json.Marshal(register)
-	if err != nil {
-		klog.Errorf("Failed to marshal register request body: %v", err)
-		return nil, err
-	}
-
-	klog.Infof("Sending app register request with body=%s url=%s", utils.PrettyJSON(string(body)), url)
-
-	resp, err := client.SetTimeout(2*time.Second).R().
-		SetHeader(restful.HEADER_ContentType, restful.MIME_JSON).
-		SetAuthToken(h.token).
-		SetBody(body).Post(url)
-	if err != nil {
-		klog.Errorf("Failed to make register request: %v", err)
-		return nil, err
-	}
-
-	if resp.StatusCode() != 200 {
-		dump, e := httputil.DumpRequest(resp.Request.RawRequest, true)
-		if e == nil {
-			klog.Errorf("Failed to get response body=%s url=%s", string(dump), url)
-		}
-
-		return nil, errors.New(string(resp.Body()))
-	}
-
-	var regResp appcfg.RegisterResp
-	err = json.Unmarshal(resp.Body(), &regResp)
-	if err != nil {
-		klog.Errorf("Failed to unmarshal response body=%s err=%v", string(resp.Body()), err)
-		return nil, err
-	}
-
-	return &regResp, nil
-}
-
-func (h *HelmOps) systemServerHost() string {
-	if systemServerHost != "" {
-		return systemServerHost
-	}
-
-	return fmt.Sprintf("system-server.user-system-%s", h.app.OwnerName)
-}
-
 func (h *HelmOps) selectNode() (node string, appCache, userspace string, err error) {
 	k8s, err := kubernetes.NewForConfig(h.kubeConfig)
 	if err != nil {
@@ -641,6 +619,7 @@ func (h *HelmOps) WaitForStartUp() (bool, error) {
 		return true, nil
 	}
 	timer := time.NewTicker(1 * time.Second)
+	defer timer.Stop()
 	// health fast-fails startup once a pod hits a condition that will not
 	// self-heal and it persists past that signal's grace, instead of polling
 	// until the outer installing TTL expires (which left CrashLoopBackOff apps
@@ -660,7 +639,7 @@ func (h *HelmOps) WaitForStartUp() (bool, error) {
 			if startedUp {
 				return true, nil
 			}
-			if errors.Is(err, errcode.ErrPodPending) || errors.Is(err, errcode.ErrServerSidePodPending) {
+			if errors.Is(err, errMeshStartupDenied) || errors.Is(err, errcode.ErrPodPending) || errors.Is(err, errcode.ErrServerSidePodPending) {
 				return false, err
 			}
 
@@ -733,12 +712,36 @@ func (h *HelmOps) isStartUp() (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	if len(clientPods) == 0 {
+		deployment, err := h.client.KubeClient.Kubernetes().AppsV1().Deployments(h.app.Namespace).
+			Get(h.ctx, h.app.AppName, metav1.GetOptions{})
+		if err == nil && rejectedByMeshPolicy(deployment) {
+			return false, errMeshStartupDenied
+		}
+	}
 
 	clientStarted, err := h.checkIfStartup(clientPods, false)
 	if err != nil {
 		return false, err
 	}
 	return clientStarted, nil
+}
+
+func rejectedByMeshPolicy(dep *appsv1.Deployment) bool {
+	if dep.Status.ObservedGeneration < dep.Generation {
+		return false
+	}
+	template := &corev1.Pod{ObjectMeta: dep.Spec.Template.ObjectMeta, Spec: dep.Spec.Template.Spec}
+	if mesh.CheckHTTPMeshInterception(template) == nil {
+		return false
+	}
+	for _, condition := range dep.Status.Conditions {
+		if condition.Type == appsv1.DeploymentReplicaFailure && condition.Status == corev1.ConditionTrue &&
+			condition.Reason == "FailedCreate" && strings.Contains(condition.Message, mesh.InterceptionExclusionsError) {
+			return true
+		}
+	}
+	return false
 }
 
 func (h *HelmOps) findAppSelectedPods() (*corev1.PodList, error) {
@@ -1062,20 +1065,11 @@ func ParseAppPermission(data []appcfg.AppPermission) []appcfg.AppPermission {
 			permissions = append(permissions, p)
 		case []interface{}:
 			var sps []appcfg.ProviderPermission
-			for _, item := range perm {
-				if m, ok := item.(map[string]interface{}); ok {
-					var sp appcfg.ProviderPermission
-					if appName, ok := m["appName"].(string); ok {
-						sp.AppName = appName
-					}
-					if providerName, ok := m["providerName"].(string); ok {
-						sp.ProviderName = providerName
-					}
-					if ns, ok := m["namespace"].(string); ok {
-						sp.Namespace = ns
-					}
-					sps = append(sps, sp)
-				}
+			// Preserve selector constraints when the manifest came through an
+			// unstructured decoder. An invalid request must fail registration.
+			raw, err := json.Marshal(perm)
+			if err != nil || json.Unmarshal(raw, &sps) != nil {
+				sps = []appcfg.ProviderPermission{{}}
 			}
 			permissions = append(permissions, sps)
 		}
@@ -1144,7 +1138,7 @@ func (h *HelmOps) Install() error {
 		}
 	}
 
-	if err = h.RegisterOrUnregisterAppProvider(Register); err != nil {
+	if err = h.RegisterProviderAccess(); err != nil {
 		klog.Errorf("Failed to register app provider err=%v", err)
 		h.Uninstall()
 		return err
@@ -1269,59 +1263,4 @@ func (h *HelmOps) Client() *clientset.ClientSet {
 
 func (h *HelmOps) Options() *Opt {
 	return &h.options
-}
-
-func (h *HelmOps) RegisterOrUnregisterAppProvider(operation ProviderOperation) error {
-	var providers []*appcfg.ProviderCfg
-	appEntrances, err := h.app.GetEntrances(h.ctx)
-	if err != nil {
-		klog.Errorf("Failed to get app entrances for app %s: %v", h.app.AppName, err)
-		return err
-	}
-	for _, provider := range h.app.Provider {
-		providerEntrance, ok := appEntrances[provider.Entrance]
-		if !ok {
-			err = fmt.Errorf("entrance %s not found for the provider of app %s", provider.Entrance, h.app.AppName)
-			klog.Error(err)
-			return err
-		}
-
-		domain := providerEntrance.URL
-		service := fmt.Sprintf("%s.%s:%d", providerEntrance.Host, h.app.Namespace, providerEntrance.Port)
-
-		providers = append(providers, &appcfg.ProviderCfg{
-			Service:  service,
-			Domain:   domain,
-			Provider: provider,
-		})
-	}
-
-	if len(providers) > 0 {
-		register := appcfg.ProviderRegisterRequest{
-			AppName:      h.app.AppName,
-			AppNamespace: h.app.Namespace,
-			Providers:    providers,
-		}
-
-		url := fmt.Sprintf("http://%s/provider/v2alpha1/%s", h.systemServerHost(), operation)
-		client := resty.New()
-
-		resp, err := client.SetTimeout(2*time.Second).R().
-			SetHeader(restful.HEADER_ContentType, restful.MIME_JSON).
-			SetAuthToken(h.token).
-			SetBody(register).Post(url)
-		if err != nil {
-			return err
-		}
-
-		if resp.StatusCode() != 200 {
-			dump, e := httputil.DumpRequest(resp.Request.RawRequest, true)
-			if e == nil {
-				klog.Errorf("Failed to get response body=%s url=%s", string(dump), url)
-			}
-
-			return errors.New(string(resp.Body()))
-		}
-	}
-	return nil
 }
