@@ -462,7 +462,6 @@ func (s *Server) handleListMiddlewares(ctx *fiber.Ctx) error {
 }
 func (s *Server) handleListMiddlewaresAll(ctx *fiber.Ctx) error {
 	var clusterResp []*MiddlewareClusterResp
-	username := ctx.Context().UserValueBytes(constants.UsernameCtxKey)
 
 	// Redis
 	klog.Info("list redis cluster crd")
@@ -480,7 +479,7 @@ func (s *Server) handleListMiddlewaresAll(ctx *fiber.Ctx) error {
 				},
 				Password: pwd,
 				Proxy: Proxy{
-					Endpoint: fmt.Sprintf("%s.%s:6379", rediscluster.RedisClusterService, fmt.Sprintf("user-system-%s", username.(string))),
+					Endpoint: fmt.Sprintf("%s.%s:6379", rediscluster.RedisClusterService, drc.Namespace),
 				},
 			}
 			clusterResp = append(clusterResp, &cres)
@@ -538,7 +537,7 @@ func (s *Server) handleListMiddlewaresAll(ctx *fiber.Ctx) error {
 				Password:  pwd,
 				Nodes:     pgc.Spec.Replicas,
 				Proxy: Proxy{
-					Endpoint: fmt.Sprintf("%s.%s:5432", "citus-master-svc", fmt.Sprintf("user-system-%s", username.(string))),
+					Endpoint: fmt.Sprintf("%s.%s:5432", citus.CitusMasterServiceName, pgc.Namespace),
 				},
 			}
 			clusterResp = append(clusterResp, &cres)
