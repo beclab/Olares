@@ -29,7 +29,7 @@ const (
 
 	// JWKSIngressNPName is the NetworkPolicy that allows Envoy Gateway pods
 	// in os-gateway to fetch JWKS on the app-service container port.
-	JWKSIngressNPName           = "allow-app-gateway-caller-jwt-jwks"
+	JWKSIngressNPName           = "olares-platform-gateway-jwks-ingress"
 	JWKSIngressNPFromNamespace  = "os-gateway"
 	JWKSIngressNPComponentValue = "caller-jwt"
 	jwksAppServiceSelectorKey   = "tier"
