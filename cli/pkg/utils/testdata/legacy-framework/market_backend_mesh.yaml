@@ -1,0 +1,196 @@
+# Stored release chart fixture from f0a17aee2, excluding Pod admission objects.
+{{- $mesh := default dict .Values.marketBackendMTLS -}}
+{{- if $mesh.prepare -}}
+{{- $appService := default dict .Values.appServiceAPI -}}
+{{- if and $mesh.activate (not (and $appService.tenants $appService.strict)) -}}
+{{- fail "strict Market requires the enrolled app-service Chart reader" -}}
+{{- end -}}
+{{- if ne .Release.Namespace "os-framework" -}}
+{{- fail "Market backend mesh policies belong in os-framework" -}}
+{{- end -}}
+{{- $tenants := default (list) $mesh.tenants -}}
+{{- if ne (len $tenants) (len (uniq $tenants)) -}}
+{{- fail "Market backend mesh policies require a unique tenant inventory" -}}
+{{- end }}
+apiVersion: policy.linkerd.io/v1beta3
+kind: Server
+metadata:
+  name: market-backend
+  namespace: os-framework
+spec:
+  podSelector:
+    matchLabels:
+      app: appstore
+      traffic.olares.io/market-backend-mtls: required
+  port: 8080
+  proxyProtocol: HTTP/1
+  accessPolicy: deny
+---
+apiVersion: policy.linkerd.io/v1beta3
+kind: Server
+metadata:
+  name: market-chart-repository
+  namespace: os-framework
+spec:
+  podSelector:
+    matchLabels:
+      app: appstore
+      traffic.olares.io/market-backend-mtls: required
+  port: 82
+  proxyProtocol: HTTP/1
+  accessPolicy: deny
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: market-chart-read
+  namespace: os-framework
+spec:
+  parentRefs:
+    - group: policy.linkerd.io
+      kind: Server
+      name: market-chart-repository
+  rules:
+    - matches:
+        - path:
+            type: Exact
+            value: /static-index.yaml
+          method: GET
+        - path:
+            type: RegularExpression
+            value: '^/charts/[A-Za-z0-9][A-Za-z0-9._+-]*\.tgz$'
+          method: GET
+---
+apiVersion: policy.linkerd.io/v1alpha1
+kind: MeshTLSAuthentication
+metadata:
+  name: market-chart-read
+  namespace: os-framework
+spec:
+  identityRefs:
+    - kind: ServiceAccount
+      name: os-internal
+      namespace: os-framework
+---
+apiVersion: policy.linkerd.io/v1alpha1
+kind: AuthorizationPolicy
+metadata:
+  name: market-chart-read
+  namespace: os-framework
+spec:
+  targetRef:
+    group: gateway.networking.k8s.io
+    kind: HTTPRoute
+    name: market-chart-read
+  requiredAuthenticationRefs:
+    - group: policy.linkerd.io
+      kind: MeshTLSAuthentication
+      name: market-chart-read
+---
+# The Chart reader shares os-internal with other system workloads. Only
+# enrolled app-service Pods may reach the Chart listener. The controller
+# excludes this Market selector from the additive os-system-np policy.
+{{- range $tenant := $tenants }}
+{{- if or (gt (len $tenant) 51) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $tenant)) -}}
+{{- fail "invalid Market backend mTLS tenant" -}}
+{{- end }}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: market-provider-{{ $tenant }}
+  namespace: os-framework
+spec:
+  parentRefs:
+    - group: policy.linkerd.io
+      kind: Server
+      name: market-backend
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /app-store/api/v2
+          headers:
+            - name: X-Bfl-User
+              type: Exact
+              value: {{ $tenant | quote }}
+---
+apiVersion: policy.linkerd.io/v1alpha1
+kind: MeshTLSAuthentication
+metadata:
+  name: market-provider-{{ $tenant }}
+  namespace: os-framework
+spec:
+  identityRefs:
+    - kind: ServiceAccount
+      name: bytetrade-sys-ops
+      namespace: user-system-{{ $tenant }}
+---
+apiVersion: policy.linkerd.io/v1alpha1
+kind: AuthorizationPolicy
+metadata:
+  name: market-provider-{{ $tenant }}
+  namespace: os-framework
+spec:
+  targetRef:
+    group: gateway.networking.k8s.io
+    kind: HTTPRoute
+    name: market-provider-{{ $tenant }}
+  requiredAuthenticationRefs:
+    - group: policy.linkerd.io
+      kind: MeshTLSAuthentication
+      name: market-provider-{{ $tenant }}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: market-model-directory-{{ $tenant }}
+  namespace: os-framework
+spec:
+  parentRefs:
+    - group: policy.linkerd.io
+      kind: Server
+      name: market-backend
+  rules:
+    - matches:
+        {{- range $path := list "/app-store/api/v2/llm-providers" "/app-store/api/v2/installed-apps" }}
+        - path:
+            type: Exact
+            value: {{ $path }}
+          method: GET
+          headers:
+            - name: X-Bfl-User
+              type: Exact
+              value: {{ $tenant | quote }}
+        {{- end }}
+---
+apiVersion: policy.linkerd.io/v1alpha1
+kind: MeshTLSAuthentication
+metadata:
+  name: market-model-directory-{{ $tenant }}
+  namespace: os-framework
+spec:
+  identityRefs:
+    - kind: ServiceAccount
+      name: provider-sa
+      namespace: os-framework
+    - kind: ServiceAccount
+      name: bytetrade-sys-ops
+      namespace: user-system-{{ $tenant }}
+---
+apiVersion: policy.linkerd.io/v1alpha1
+kind: AuthorizationPolicy
+metadata:
+  name: market-model-directory-{{ $tenant }}
+  namespace: os-framework
+spec:
+  targetRef:
+    group: gateway.networking.k8s.io
+    kind: HTTPRoute
+    name: market-model-directory-{{ $tenant }}
+  requiredAuthenticationRefs:
+    - group: policy.linkerd.io
+      kind: MeshTLSAuthentication
+      name: market-model-directory-{{ $tenant }}
+{{- end }}
+{{- end }}

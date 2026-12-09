@@ -1,0 +1,195 @@
+# Stored release chart fixture from f0a17aee2, excluding Pod admission objects.
+{{- $mesh := default dict .Values.appServiceAPI -}}
+{{- $marketMesh := default dict .Values.marketBackendMTLS -}}
+{{- if hasKey .Values "appServiceAPI" -}}
+{{- if ne .Release.Namespace "os-framework" -}}
+{{- fail "app-service API mesh policies belong in os-framework" -}}
+{{- end -}}
+{{- if or (not $mesh.tenants) (ne (len (default (list) $mesh.tenants)) (len (uniq (default (list) $mesh.tenants)))) -}}
+{{- fail "app-service API mTLS requires an explicit tenant inventory" -}}
+{{- end -}}
+{{- $userProvisioners := default (list) $mesh.userProvisioners -}}
+{{- if ne (len $userProvisioners) (len (uniq $userProvisioners)) -}}
+{{- fail "app-service API mTLS requires unique user provisioners" -}}
+{{- end -}}
+{{- range $provisioner := $userProvisioners -}}
+{{- if not (has $provisioner $mesh.tenants) -}}
+{{- fail "app-service user provisioners must be enrolled tenants" -}}
+{{- end -}}
+{{- end -}}
+{{- /* Enable only after the strict Market replicas are serving. The old replicas share market-sa. */ -}}
+{{- if hasKey $mesh "marketLifecycleTenants" -}}
+{{- if not (and $mesh.strict $marketMesh.activate $marketMesh.prepare) -}}
+{{- fail "Market lifecycle routes require prepared Market mTLS and proxy injection" -}}
+{{- end -}}
+{{- range $tenant := $mesh.marketLifecycleTenants -}}
+{{- if not (and (has $tenant $mesh.tenants) (has $tenant (default (list) $marketMesh.tenants))) -}}
+{{- fail "Market lifecycle write tenants must be enrolled in both policy sets" -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- $routes := list (dict "name" "market-image-info" "namespace" "os-framework" "account" "market-sa" "method" "POST" "path" "/app-service/v1/apps/image-info") -}}
+{{- if $mesh.strict -}}
+{{- $routes = append $routes (dict "name" "settings-system-envs-gateway-save" "namespace" "os-gateway" "account" "app-gateway-proxy" "method" "PUT" "path" "/app-service/v1/settings/systemenvs") -}}
+{{- end -}}
+{{- range $name, $path := dict "market-status-user" "/user-info" "market-status-user-resource" "/user/resource" "market-status-cluster-resource" "/cluster/resource" "market-status-version" "/terminus/version" -}}
+{{- $routes = append $routes (dict "name" $name "namespace" "os-framework" "account" "market-sa" "method" "GET" "path" (printf "/app-service/v1%s" $path)) -}}
+{{- end -}}
+{{- if $marketMesh.prepare -}}
+{{- /* These Market reads are needed during bootstrap, before tenant writes are enrolled. */ -}}
+{{- $routes = append $routes (dict "name" "market-chart-admins" "namespace" "os-framework" "account" "market-sa" "method" "GET" "path" "/app-service/v1/users/admins") -}}
+{{- $routes = append $routes (dict "name" "market-cluster-apps" "namespace" "os-framework" "account" "market-sa" "method" "GET" "path" "/app-service/v1/all/apps") -}}
+{{- $routes = append $routes (dict "name" "market-chart-values" "namespace" "os-framework" "account" "market-sa" "method" "GET" "path" "/app-service/v1/apps/oamvalues") -}}
+{{- end -}}
+{{- range $tenant := $mesh.tenants -}}
+{{- if or (gt (len $tenant) 51) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $tenant)) -}}
+{{- fail "invalid app-service API mTLS tenant" -}}
+{{- end -}}
+{{- $appPath := "^/app-service/v1/apps/[a-z0-9]([a-z0-9-]*[a-z0-9])?" -}}
+{{- $marketTenant := has $tenant (default (list) $mesh.marketLifecycleTenants) -}}
+{{- $systemEnvWriter := has $tenant (default (list) $mesh.systemEnvWriterTenants) -}}
+{{- /* Keep the existing progress route name and share its read-only match with the tenant proxy. */ -}}
+{{- $routes = append $routes (dict "name" (printf "market-app-progress-%s" $tenant) "namespace" (printf "user-system-%s" $tenant) "account" "bytetrade-sys-ops" "userHeader" $tenant "method" "GET" "path" (printf "%s/status$" $appPath) "pathType" "RegularExpression" "allowMarket" $marketTenant) -}}
+{{- if $marketTenant -}}
+{{- $lifecycle := list
+  (dict "method" "POST" "path" (printf "%s/install$" $appPath) "pathType" "RegularExpression")
+  (dict "method" "POST" "path" (printf "%s/upgrade$" $appPath) "pathType" "RegularExpression")
+  (dict "method" "POST" "path" (printf "%s/uninstall$" $appPath) "pathType" "RegularExpression")
+  (dict "method" "POST" "path" (printf "%s/cancel$" $appPath) "pathType" "RegularExpression" "queryParams" (list (dict "type" "Exact" "name" "type" "value" "operate"))) -}}
+{{- $routes = append $routes (dict "name" (printf "market-lifecycle-%s" $tenant) "namespace" "os-framework" "account" "market-sa" "userHeader" $tenant "matches" $lifecycle) -}}
+{{- $runtime := list
+  (dict "method" "POST" "path" (printf "%s/suspend$" $appPath) "pathType" "RegularExpression")
+  (dict "method" "POST" "path" (printf "%s/resume$" $appPath) "pathType" "RegularExpression") -}}
+{{- $routes = append $routes (dict "name" (printf "market-runtime-%s" $tenant) "namespace" "os-framework" "account" "market-sa" "userHeader" $tenant "matches" $runtime) -}}
+{{- end -}}
+{{- $routes = append $routes (dict "name" (printf "user-apps-%s" $tenant) "namespace" (printf "user-system-%s" $tenant) "account" "bytetrade-sys-ops" "method" "GET" "path" (printf "/app-service/v1/user-apps/%s" $tenant)) -}}
+{{- $routes = append $routes (dict "name" (printf "users-%s" $tenant) "namespace" (printf "user-system-%s" $tenant) "account" "bytetrade-sys-ops" "method" "GET" "path" "/app-service/v1/users" "userHeader" $tenant) -}}
+{{- /* Creating users can assign privileged roles. Grant it only to explicitly designated administrators. */ -}}
+{{- if has $tenant $userProvisioners -}}
+{{- $routes = append $routes (dict "name" (printf "settings-user-create-%s" $tenant) "namespace" (printf "user-system-%s" $tenant) "account" "bytetrade-sys-ops" "method" "POST" "path" "/app-service/v1/users" "userHeader" $tenant) -}}
+{{- $routes = append $routes (dict "name" (printf "settings-user-create-status-%s" $tenant) "namespace" (printf "user-system-%s" $tenant) "account" "bytetrade-sys-ops" "method" "GET" "path" "^/app-service/v1/users/[a-z0-9]([a-z0-9-]*[a-z0-9])?/status$" "pathType" "RegularExpression" "userHeader" $tenant) -}}
+{{- $routes = append $routes (dict "name" (printf "settings-user-delete-%s" $tenant) "namespace" (printf "user-system-%s" $tenant) "account" "bytetrade-sys-ops" "method" "DELETE" "path" "^/app-service/v1/users/[a-z0-9]([a-z0-9-]*[a-z0-9])?$" "pathType" "RegularExpression" "userHeader" $tenant) -}}
+{{- end -}}
+{{- $settingsReads := list
+  (dict "name" "settings-apps" "path" "/app-service/v1/apps")
+  (dict "name" "settings-app-env" "path" "^/app-service/v1/apps/[a-z0-9]([a-z0-9-]*[a-z0-9])?/env$" "pathType" "RegularExpression")
+  (dict "name" "control-hub-apps" "path" "/app-service/v1/control-hub/apps")
+  (dict "name" "settings-compute" "path" "/app-service/v1/compute-resources")
+  (dict "name" "settings-system-envs" "path" "/app-service/v1/systemenvs")
+  (dict "name" "settings-user-envs" "path" "/app-service/v1/userenvs")
+  (dict "name" "settings-app-permissions" "path" "^/app-service/v1/perms/[a-z0-9]([a-z0-9-]*[a-z0-9])?$" "pathType" "RegularExpression")
+  (dict "name" "settings-app-providers" "path" "^/app-service/v1/apps/provider-registry/[a-z0-9]([a-z0-9-]*[a-z0-9])?$" "pathType" "RegularExpression")
+  (dict "name" "settings-app-entrance-reads" "path" "^/app-service/v1/applications/[a-z0-9]([a-z0-9-]*[a-z0-9])?/(entrances|setup)$" "pathType" "RegularExpression")
+  (dict "name" "settings-attachments" "path" "^/app-service/v1/applications/[a-z0-9][a-z0-9-]*/(attachments|attachment-capabilities|device-inventory)$" "pathType" "RegularExpression") -}}
+{{- $settingsReads = append $settingsReads (dict "name" "settings-device-inventory" "path" "/app-service/v1/hardware/device-inventory") -}}
+{{- if ne $tenant "admins" -}}
+{{- $settingsReads = append $settingsReads (dict "name" "settings-user" "path" (printf "/app-service/v1/users/%s" $tenant)) -}}
+{{- end -}}
+{{- range $read := $settingsReads -}}
+{{- $routes = append $routes (dict "name" (printf "%s-%s" $read.name $tenant) "namespace" (printf "user-system-%s" $tenant) "account" "bytetrade-sys-ops" "method" "GET" "path" $read.path "pathType" (default "Exact" $read.pathType) "userHeader" $tenant) -}}
+{{- end -}}
+{{- /* The tenant frontend resolves manifest option lists through its system-server proxy. */ -}}
+{{- $routes = append $routes (dict "name" (printf "app-env-remote-options-%s" $tenant) "namespace" (printf "user-system-%s" $tenant) "account" "bytetrade-sys-ops" "method" "POST" "path" "/app-service/v1/appenv/remote-options-proxy" "userHeader" $tenant) -}}
+{{- /* Keep this write opt-in until the Settings and app-service logs redact environment values. The handler checks the caller's current administrator role. */ -}}
+{{- if $systemEnvWriter -}}
+{{- $routes = append $routes (dict "name" (printf "settings-system-envs-save-%s" $tenant) "namespace" (printf "user-system-%s" $tenant) "account" "bytetrade-sys-ops" "method" "PUT" "path" "/app-service/v1/systemenvs" "userHeader" $tenant) -}}
+{{- end }}
+{{- end }}
+apiVersion: policy.linkerd.io/v1beta3
+kind: Server
+metadata:
+  name: app-service-api
+  namespace: os-framework
+spec:
+  podSelector:
+    matchLabels:
+      tier: app-service
+      traffic.olares.io/app-service-api-mtls: required
+  port: 6755
+  proxyProtocol: HTTP/1
+  accessPolicy: deny
+---
+---
+{{- if $mesh.strict }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: app-service-settings
+  namespace: os-framework
+spec:
+  type: ClusterIP
+  selector:
+    tier: app-service
+    traffic.olares.io/app-service-api-mtls: required
+  ports:
+    - name: http
+      appProtocol: http
+      protocol: TCP
+      port: 6755
+      targetPort: 6755
+---
+{{- end }}
+{{- range $route := $routes }}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: {{ $route.name }}
+  namespace: os-framework
+spec:
+  parentRefs:
+    - group: policy.linkerd.io
+      kind: Server
+      name: app-service-api
+  rules:
+    - matches:
+        {{- range $match := default (list $route) $route.matches }}
+        - path:
+            type: {{ default "Exact" $match.pathType }}
+            value: {{ $match.path | quote }}
+          method: {{ $match.method }}
+          {{- with $route.userHeader }}
+          headers:
+            - name: X-Bfl-User
+              type: Exact
+              value: {{ . | quote }}
+          {{- end }}
+          {{- with $match.queryParams }}
+          queryParams:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+        {{- end }}
+---
+apiVersion: policy.linkerd.io/v1alpha1
+kind: MeshTLSAuthentication
+metadata:
+  name: {{ $route.name }}
+  namespace: os-framework
+spec:
+  identityRefs:
+    - kind: ServiceAccount
+      name: {{ $route.account }}
+      namespace: {{ $route.namespace }}
+    {{- if $route.allowMarket }}
+    - kind: ServiceAccount
+      name: market-sa
+      namespace: os-framework
+    {{- end }}
+---
+apiVersion: policy.linkerd.io/v1alpha1
+kind: AuthorizationPolicy
+metadata:
+  name: {{ $route.name }}
+  namespace: os-framework
+spec:
+  targetRef:
+    group: gateway.networking.k8s.io
+    kind: HTTPRoute
+    name: {{ $route.name }}
+  requiredAuthenticationRefs:
+    - group: policy.linkerd.io
+      kind: MeshTLSAuthentication
+      name: {{ $route.name }}
+{{- end }}
+{{- end }}
