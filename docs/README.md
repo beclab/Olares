@@ -49,6 +49,24 @@ Images are included in `.vitepress/dist/og/` and deployed with the site.
 See [share image configuration](.vitepress/og/README.md) for the template,
 font licenses, preview URLs, and optional `ogTitle` frontmatter.
 
+## AI documentation indexes
+
+The curated `llms.txt` files live in `public/` and are copied unchanged by
+VitePress. With the production base `/docs/`, they are published at:
+
+- `/docs/llms.txt`: English documentation entry point, including shared Olares OS guides.
+- `/docs/one/llms.txt`: English Olares One hardware and device workflows.
+- `/docs/zh/llms.txt`: Chinese documentation entry point.
+- `/docs/zh/one/llms.txt`: Chinese Olares One hardware and device workflows.
+
+Keep the English and Chinese indexes aligned. When renaming or retiring a linked
+page, update these files as well. Link to canonical, indexable pages rather than
+redirects or reusable fragments. General OS and application guides belong in the
+shared index; the One index links back to them. Keep specifications and version
+requirements in the source guides instead of duplicating them in these indexes.
+The indexes currently link to HTML pages; they do not publish Markdown copies or
+a combined `llms-full.txt`.
+
 ## Versioning and branching strategy
 
 To manage documentation for different product versions effectively, we use the following branching strategy:

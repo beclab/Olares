@@ -1,0 +1,41 @@
+# Olares One 文档
+
+> Olares One 将工作站级硬件与 Olares OS 集成在一台设备中，提供由你掌控的个人 AI 云。本索引聚焦设备设置、访问、硬件扩展、系统更新和恢复。
+
+Olares One 运行 Olares OS。应用、文件、账号、开发工具和通用 AI 工作流请查阅下方的共享文档。不要将 Olares One 的 BIOS、固件或磁盘布局操作套用到其他硬件上。
+
+执行恢复、调整存储或安装操作系统前，请阅读指南中的前提条件和数据丢失警告，并核对适用的操作系统与版本。
+
+## 从这里开始
+
+- [Olares One 概览](https://www.olares.com/docs/zh/one/)：了解文档结构和设备使用流程。
+- [技术规格](https://www.olares.com/docs/zh/one/spec)：查看硬件组件、接口和规格。
+- [首次启动](https://www.olares.com/docs/zh/one/first-boot)：完成初始设置和激活。
+- [通过自然语言管理 Olares](https://www.olares.com/docs/zh/one/olares-onboarding)：开始使用 Agent 协助操作 Olares。
+- [Olares One 常见问题](https://www.olares.com/docs/zh/one/faq)：解答设备使用问题。
+- [Olares One 已知问题](https://www.olares.com/docs/zh/one/known-issues)：查看设备已知问题和解决办法。
+
+## 访问和扩展
+
+- [通过 VPN 访问](https://www.olares.com/docs/zh/one/access-olares-via-vpn)：使用 LarePass VPN 远程连接。
+- [通过局域网访问](https://www.olares.com/docs/zh/one/access-olares-via-local-domain)：使用本地域名连接设备。
+- [访问终端](https://www.olares.com/docs/zh/one/access-overview)：选择 Control Hub、SSH 或设备本地控制台。
+- [使用外置 SSD 扩展存储](https://www.olares.com/docs/zh/one/expand-storage-external-ssd)：连接外置 SSD。
+- [使用 NVMe SSD 扩展存储](https://www.olares.com/docs/zh/one/expand-storage-internal-ssd)：添加内部存储。
+- [连接 eGPU](https://www.olares.com/docs/zh/one/egpu)：按操作系统选择外接显卡配置指南。
+- [连接两台 Olares One](https://www.olares.com/docs/zh/one/connect-two-olares-one)：搭建双设备集群。
+- [与 Windows 双系统启动](https://www.olares.com/docs/zh/one/dual-boot-dual-drive)：在不同硬盘上安装 Olares OS 和 Windows。
+
+## 更新和恢复
+
+- [更新 Olares One](https://www.olares.com/docs/zh/one/update)：更新设备上的 Olares OS。
+- [管理 BIOS 和 EC](https://www.olares.com/docs/zh/one/update-firmware)：检查和更新设备固件。
+- [恢复出厂设置](https://www.olares.com/docs/zh/one/factory-reset)：重置设备，操作前了解数据丢失的后果。
+- [重新安装 Olares OS](https://www.olares.com/docs/zh/one/create-drive)：使用安装介质恢复操作系统。
+
+## Olares 通用文档
+
+- [Olares 文档索引](https://www.olares.com/docs/zh/llms.txt)：通用系统指南、CLI、开发工具和故障排查。
+- [系统应用](https://www.olares.com/docs/zh/manual/olares/)：应用、文件、账号和系统的日常操作。
+- [应用示例](https://www.olares.com/docs/zh/use-cases/)：本地 AI 和自托管应用的实用工作流。
+- [Olares One English index](https://www.olares.com/docs/one/llms.txt): English-language Olares One documentation.

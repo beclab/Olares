@@ -1,0 +1,45 @@
+# Olares 文档
+
+> Olares 是开源个人云操作系统，让你在自己的硬件上运行应用、AI Agent 和大模型。本索引涵盖 Olares OS、Olares One、LarePass、开发工具和应用示例。
+
+Olares OS 是软件平台，Olares One 是预装 Olares OS 的硬件设备。首次开机、硬件配置和设备恢复请查阅 Olares One 索引；应用、文件、账号和访问方式等通用操作请查阅 Olares OS 文档。
+
+LarePass 用于管理 Olares 身份、激活设备和安全访问。Olares Space 提供设备管理和可选的云端辅助服务。
+
+技术操作以链接中的文档为准，并核对页面标注的版本要求。Olares One 的硬件操作不一定适用于其他 Olares 主机。本索引精选当前文档的主要入口，不列出全部页面。
+
+## 文档入口
+
+- [Olares 概览](https://www.olares.com/docs/zh/manual/overview)：了解产品概念和文档结构。
+- [Olares One 文档索引](https://www.olares.com/docs/zh/one/llms.txt)：首次开机、硬件规格、扩展、更新和恢复。
+- [English documentation index](https://www.olares.com/docs/llms.txt): English-language documentation entry points.
+
+## 安装和访问 Olares OS
+
+- [快速开始](https://www.olares.com/docs/zh/manual/get-started/)：在自己的硬件上设置 Olares。
+- [安装 Olares](https://www.olares.com/docs/zh/manual/get-started/install-olares)：选择适合主机的安装方式。
+- [下载 LarePass](https://www.olares.com/docs/zh/manual/larepass/)：获取设置和访问 Olares 所需的客户端。
+- [管理 Olares Space 账号](https://www.olares.com/docs/zh/manual/space/manage-accounts)：管理账号和账单。
+
+## 使用和维护 Olares OS
+
+- [系统应用](https://www.olares.com/docs/zh/manual/olares/)：桌面、应用市场、文件管理、Vault、设置等系统应用指南。
+- [备份和恢复 Olares](https://www.olares.com/docs/zh/manual/olares/settings/backup)：保护和恢复 Olares 数据。
+- [应用示例](https://www.olares.com/docs/zh/use-cases/)：本地 AI、Agent、影音和自托管应用的实用指南。
+- [文档更新](https://www.olares.com/docs/zh/manual/release-notes)：查看新增指南、内容调整和版本相关变更。
+
+## CLI 和应用开发
+
+- [Olares CLI 概览](https://www.olares.com/docs/zh/developer/cli-overview)：了解管理 Olares 的命令行工具。
+- [通过 AI Agent 使用 Olares CLI](https://www.olares.com/docs/zh/developer/cli-install)：配置 CLI，让 Agent 协助操作 Olares。
+- [Olares CLI Agent Skills](https://www.olares.com/docs/zh/developer/cli-agent-skills)：让 AI Agent 操作 Olares 服务的技能。
+- [Olares 系统架构](https://www.olares.com/docs/zh/developer/concepts/system-architecture)：了解系统组件和架构。
+- [开发 Olares 应用](https://www.olares.com/docs/zh/developer/develop/)：开发和打包应用。
+- [OlaresManifest 参考](https://www.olares.com/docs/zh/developer/develop/package/manifest)：应用安装包的配置字段。
+
+## 获取帮助
+
+- [常见问题](https://www.olares.com/docs/zh/manual/help/faqs)：关于 Olares、安装和日常使用的常见问题。
+- [帮助与故障排查](https://www.olares.com/docs/zh/manual/help/)：查找排障指南和支持资源。
+- [已知问题](https://www.olares.com/docs/zh/manual/help/known-issues)：查看已知限制和解决办法。
+- [获取技术支持](https://www.olares.com/docs/zh/manual/help/request-technical-support)：收集诊断信息并寻求帮助。
