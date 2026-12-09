@@ -1,3 +1,5 @@
+{{- $phase := default "" (default dict (lookup "v1" "ConfigMap" "os-framework" "olares-framework-policy").data).phase -}}
+{{- $usesMeshAPI := ne $phase "" -}}
 {{- $market_backend_nats_secret := (lookup "v1" "Secret" .Release.Namespace "market-backend-nats-secret") -}}
 {{- $nats_password := "" -}}
 {{ if $market_backend_nats_secret -}}
@@ -123,7 +125,25 @@ spec:
       labels:
         app: appstore
         io.bytetrade.app: "true"
+        {{- if (eq $phase "strict-market") }}
+        traffic.olares.io/market-backend-mtls: required
+        {{- end }}
+        {{- if $usesMeshAPI }}
+        traffic.olares.io/platform-mesh: "true"
+        {{- end }}
       annotations:
+        {{- if $usesMeshAPI }}
+        linkerd.io/inject: enabled
+        config.linkerd.io/proxy-enable-native-sidecar: "true"
+        {{- if (has $phase (list "strict-api" "prepared-market" "strict-market")) }}
+        traffic.olares.io/app-service-api-client: required
+        {{- end }}
+        {{- if (eq $phase "strict-market") }}
+        config.linkerd.io/default-inbound-policy: deny
+        {{- else }}
+        config.linkerd.io/default-inbound-policy: cluster-authenticated
+        {{- end }}
+        {{- end }}
 {{ if .Values.telemetry }}
         instrumentation.opentelemetry.io/inject-go: "olares-instrumentation"
         instrumentation.opentelemetry.io/go-container-names: "appstore-backend"    
@@ -141,6 +161,18 @@ spec:
                   - key: node-role.kubernetes.io/control-plane
                     operator: Exists
       initContainers:
+        {{- if $usesMeshAPI }}
+        - name: check-appservice
+          image: busybox:1.28
+          imagePullPolicy: IfNotPresent
+          command:
+            - /bin/sh
+            - -c
+            - |
+              until wget -q -T 2 -O - http://app-service.os-framework.svc.cluster.local:6755/app-service/v1/terminus/version | grep -Eq '"version"[[:space:]]*:[[:space:]]*"[^"]+"'; do
+                sleep 2
+              done
+        {{- else }}
         - args:
           - -it
           - authelia-backend.os-framework.svc.cluster.local:9091
@@ -153,12 +185,21 @@ spec:
           image: owncloudci/wait-for:latest
           imagePullPolicy: IfNotPresent
           name: check-appservice
+        {{- end }}
       containers:
       - name: appstore-backend
         image: beclab/market-backend:v0.6.142
         imagePullPolicy: IfNotPresent
         ports:
-          - containerPort: 81
+          - containerPort: 8080
+        {{- if (eq $phase "strict-market") }}
+          - containerPort: 82
+        readinessProbe:
+          exec:
+            command: ["wget", "-q", "-T", "2", "-O", "/dev/null", "http://127.0.0.1:8080/readyz"]
+          timeoutSeconds: 3
+          periodSeconds: 10
+        {{- end }}
         envFrom:
           - configMapRef:
               name: login-olares-cli-allow-list
@@ -292,6 +333,23 @@ spec:
 apiVersion: v1
 kind: Service
 metadata:
+  name: market-desktop
+  namespace: {{ .Release.Namespace }}
+spec:
+  selector:
+    app: appstore
+    traffic.olares.io/market-backend-mtls: required
+    linkerd.io/control-plane-ns: os-mesh
+  ports:
+    - name: http
+      port: 81
+      targetPort: 8080
+      protocol: TCP
+
+---
+apiVersion: v1
+kind: Service
+metadata:
   name: appstore-svc
   namespace: {{ .Release.Namespace }}
 spec:
@@ -303,10 +361,12 @@ spec:
       protocol: TCP
       port: 81
       targetPort: 8080
+    {{- if not (eq $phase "strict-market") }}
     - name: "appstore-websocket"
       protocol: TCP
       port: 40010
       targetPort: 40010
+    {{- end }}
 ---
 apiVersion: apr.bytetrade.io/v1alpha1
 kind: MiddlewareRequest

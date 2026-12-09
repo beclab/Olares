@@ -56,8 +56,8 @@ metadata:
   name: infisical
   namespace: user-space-{{ .Values.bfl.username }}
 spec:
-  type: ExternalName
-  externalName: system-server.user-system-{{ .Values.bfl.username }}.svc.cluster.local
+  # Static Nginx upstreams require DNS during startup. This retired endpoint has no backends.
+  type: ClusterIP
   ports:
     - protocol: TCP
       port: 28080
