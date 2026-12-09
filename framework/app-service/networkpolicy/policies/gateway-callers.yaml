@@ -1,0 +1,37 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  labels:
+    app.kubernetes.io/component: linkerd-mesh
+    app.kubernetes.io/name: app-gateway
+  name: olares-platform-gateway-mesh-callers
+  namespace: os-gateway
+spec:
+  ingress:
+  - from:
+    - namespaceSelector:
+        matchExpressions:
+        - key: bytetrade.io/ns-owner
+          operator: Exists
+      podSelector:
+        matchLabels:
+          linkerd.io/control-plane-ns: os-mesh
+    - namespaceSelector:
+        matchLabels:
+          bytetrade.io/ns-type: system
+      podSelector:
+        matchLabels:
+          linkerd.io/control-plane-ns: os-mesh
+    ports:
+    - port: 4143
+      protocol: TCP
+  podSelector:
+    matchLabels:
+      gateway.envoyproxy.io/owning-gateway-name: app-gateway
+      gateway.envoyproxy.io/owning-gateway-namespace: os-gateway
+      app.kubernetes.io/component: proxy
+      app.kubernetes.io/managed-by: envoy-gateway
+      app.kubernetes.io/name: envoy
+      linkerd.io/control-plane-ns: os-mesh
+  policyTypes:
+  - Ingress

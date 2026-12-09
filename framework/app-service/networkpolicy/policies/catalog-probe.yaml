@@ -1,0 +1,21 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: app-admission-catalog-probe-ingress
+  namespace: os-framework
+spec:
+  podSelector:
+    matchLabels:
+      tier: app-admission
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              tier: app-service
+        - podSelector:
+            matchLabels:
+              tier: app-admission
+      ports:
+        - port: 8433
+          protocol: TCP

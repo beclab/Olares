@@ -1,0 +1,167 @@
+# Fixed callers for each receiver. The controller adds verified Service callers to the same rule.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-citus-tcp-5432
+  namespace: os-platform
+spec:
+  podSelector:
+    matchLabels:
+      app: citus
+      app.kubernetes.io/name: citus
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: os-framework
+          podSelector:
+            matchExpressions:
+              - key: app
+                operator: In
+                values: [appstore, download, files, notifications-server, search3, search3monitor]
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: os-framework
+          podSelector:
+            matchLabels:
+              tier: seafile
+        - podSelector:
+            matchLabels:
+              app: tapr-middleware
+      ports:
+        - port: 5432
+          protocol: TCP
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-citus-coordinator-tcp-5432
+  namespace: os-platform
+spec:
+  podSelector:
+    matchLabels:
+      app: citus
+      app.kubernetes.io/name: citus
+      statefulset.kubernetes.io/pod-name: citus-0
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              bytetrade.io/ns-type: user-space
+          podSelector:
+            matchLabels:
+              app: olares-app
+              traffic.olares.io/platform-mesh: "true"
+              linkerd.io/control-plane-ns: os-mesh
+        - namespaceSelector:
+            matchLabels:
+              bytetrade.io/ns-type: user-internal
+          podSelector:
+            matchLabels:
+              app: systemserver
+              linkerd.io/control-plane-ns: os-mesh
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: os-framework
+          podSelector:
+            matchLabels:
+              app: vault-server
+        - podSelector:
+            matchLabels:
+              app: argo-server
+        - podSelector:
+            matchLabels:
+              app: workflow-controller
+      ports:
+        - port: 5432
+          protocol: TCP
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-nats-tcp-4222
+  namespace: os-platform
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/component: nats
+      app.kubernetes.io/instance: nats
+      app.kubernetes.io/name: nats
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              bytetrade.io/ns-type: user-space
+          podSelector:
+            matchLabels:
+              app: olares-app
+              traffic.olares.io/platform-mesh: "true"
+              linkerd.io/control-plane-ns: os-mesh
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: os-framework
+          podSelector:
+            matchExpressions:
+              - key: app
+                operator: In
+                values: [appstore, download, files, notifications-server, search3, search3monitor]
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: os-framework
+          podSelector:
+            matchLabels:
+              tier: seafile
+        - namespaceSelector:
+            matchLabels:
+              bytetrade.io/ns-type: user-internal
+          podSelector:
+            matchLabels:
+              app: systemserver
+              linkerd.io/control-plane-ns: os-mesh
+        - podSelector:
+            matchLabels:
+              app: tapr-middleware
+      ports:
+        - port: 4222
+          protocol: TCP
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-kvrocks-tcp-6666
+  namespace: os-platform
+spec:
+  podSelector:
+    matchLabels:
+      app: kvrocks
+      app.kubernetes.io/name: kvrocks
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              bytetrade.io/ns-type: user-space
+          podSelector:
+            matchLabels:
+              app: olares-app
+              traffic.olares.io/platform-mesh: "true"
+              linkerd.io/control-plane-ns: os-mesh
+        - namespaceSelector:
+            matchLabels:
+              bytetrade.io/ns-type: user-internal
+          podSelector:
+            matchLabels:
+              app: systemserver
+              linkerd.io/control-plane-ns: os-mesh
+        - podSelector:
+            matchLabels:
+              app: tapr-middleware
+      ports:
+        - port: 6666
+          protocol: TCP
