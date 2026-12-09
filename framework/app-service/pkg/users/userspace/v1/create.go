@@ -308,7 +308,7 @@ func (c *Creator) installSysApps(ctx context.Context, bflPod *corev1.Pod, chartR
 	vals["tailscaleUserSubnet"] = userSubnet
 
 	appsDir := filepath.Join(chartRoot, "apps")
-	sysApps, err := userspace.GetAppsFromDirectory(appsDir)
+	sysApps, err := fm.FreshTenantApps(appsDir)
 	if err != nil {
 		return err
 	}

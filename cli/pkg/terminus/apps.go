@@ -3,7 +3,6 @@ package terminus
 import (
 	"context"
 	"fmt"
-	"os"
 	"path"
 	"strings"
 	"time"
@@ -17,6 +16,7 @@ import (
 	"github.com/beclab/Olares/cli/pkg/core/task"
 	"github.com/beclab/Olares/cli/pkg/core/util"
 	"github.com/beclab/Olares/cli/pkg/utils"
+	fm "github.com/beclab/Olares/framework/app-service/networkpolicy/frameworkmesh"
 	"github.com/pkg/errors"
 	ctrl "sigs.k8s.io/controller-runtime"
 
@@ -143,15 +143,9 @@ func (i *InstallApps) Execute(runtime connector.Runtime) error {
 		return err
 	}
 	appPath := path.Join(configDir, "apps")
-	appsDirEntries, err := os.ReadDir(appPath)
+	apps, err := fm.FreshTenantApps(appPath)
 	if err != nil {
 		return errors.Wrapf(err, "failed to list %s", appPath)
-	}
-	var apps []string
-	for _, entry := range appsDirEntries {
-		if entry.IsDir() && !strings.HasPrefix(entry.Name(), ".") {
-			apps = append(apps, entry.Name())
-		}
 	}
 
 	var ns = fmt.Sprintf("user-space-%s", i.KubeConf.Arg.User.UserName)

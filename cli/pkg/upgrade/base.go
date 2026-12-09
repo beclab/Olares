@@ -17,6 +17,7 @@ import (
 	"github.com/beclab/Olares/cli/pkg/terminus"
 	"github.com/beclab/Olares/cli/pkg/utils"
 	agwconfig "github.com/beclab/Olares/framework/app-gateway/pkg/config"
+	fm "github.com/beclab/Olares/framework/app-service/networkpolicy/frameworkmesh"
 	iamv1alpha2 "github.com/beclab/api/iam/v1alpha2"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -334,13 +335,17 @@ func (u *upgradeUserComponents) Execute(runtime connector.Runtime) error {
 	bflChartPath := path.Join(runtime.GetInstallerDir(), "wizard/config/launcher")
 
 	appsChartDir := path.Join(runtime.GetInstallerDir(), "wizard", "config", "apps")
-	appEntries, err := os.ReadDir(appsChartDir)
+	retired, err := fm.DirectTenantAuth(path.Dir(appsChartDir))
 	if err != nil {
-		return fmt.Errorf("failed to list %s: %v", appsChartDir, err)
+		return err
+	}
+	entries, err := os.ReadDir(appsChartDir)
+	if err != nil {
+		return fmt.Errorf("failed to list %s: %w", appsChartDir, err)
 	}
 	var apps []string
-	for _, entry := range appEntries {
-		if entry.IsDir() {
+	for _, entry := range entries {
+		if entry.IsDir() && !(retired && entry.Name() == "systemserver") {
 			apps = append(apps, entry.Name())
 		}
 	}
@@ -408,6 +413,9 @@ func (u *upgradeUserComponents) Execute(runtime connector.Runtime) error {
 			}
 		}
 
+		if retired {
+			continue
+		}
 		if _, err := os.Stat(path.Join(appsChartDir, "systemserver", "templates", "activation-mesh.yaml")); err == nil {
 			if err := utils.WaitForTenantActivationPolicies(context.Background(), config, ns); err != nil {
 				return fmt.Errorf("wait for %s activation policies: %w", user.Name, err)

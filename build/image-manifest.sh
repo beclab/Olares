@@ -7,7 +7,7 @@ contains_element() {
   return 1
 }
 
-BASE_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd) || exit 1
+BASE_DIR=$(dirname $(realpath -s $0))
 
 PACKAGE_MODULE=("apps" "framework" "daemon" "infrastructure" "platform" "vendor")
 IMAGE_MANIFEST="$BASE_DIR/../.manifest/images.mf"
@@ -19,18 +19,17 @@ IGNORE_IMAGES=(
     "jaegertracing/jaeger:2.3.0"
 )
 
-rm -rf "$BASE_DIR/../.manifest"
-mkdir -p "$BASE_DIR/../.manifest"
+rm -rf $BASE_DIR/../.manifest
+mkdir -p $BASE_DIR/../.manifest
 
 TMP_MANIFEST=$(mktemp)
-
 for mod in "${PACKAGE_MODULE[@]}";do
     echo "find images in ${mod} ..."
     ls -A ${mod} | while read app; do
         chart_path="${mod}/${app}"
 
         if [ -d $chart_path ]; then
-            find "$chart_path" -type d -path '*/config/user/helm-charts/systemserver' -prune -o -type f -path '*/.olares/*.yaml' -print | while read p; do
+            find $chart_path -type f -path '*/.olares/*.yaml' | while read p; do
                 bash ${BASE_DIR}/yaml2prop.sh -f $p | while read l;do 
                     if [[ "$l" == *".image = "* || "$l" == "output.containers."*".name"* ]]; then 
                         echo "$l"
