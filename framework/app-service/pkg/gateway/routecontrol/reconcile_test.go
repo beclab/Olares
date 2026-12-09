@@ -112,6 +112,8 @@ func testScheme(t *testing.T) *runtime.Scheme {
 	eg := schema.GroupVersion{Group: "gateway.envoyproxy.io", Version: "v1alpha1"}
 	s.AddKnownTypeWithName(eg.WithKind("BackendTrafficPolicy"), &unstructured.Unstructured{})
 	s.AddKnownTypeWithName(eg.WithKind("BackendTrafficPolicyList"), &unstructured.UnstructuredList{})
+	s.AddKnownTypeWithName(entryPatchGVK, &unstructured.Unstructured{})
+	s.AddKnownTypeWithName(eg.WithKind("EnvoyPatchPolicyList"), &unstructured.UnstructuredList{})
 	s.AddKnownTypeWithName(eg.WithKind("SecurityPolicy"), &unstructured.Unstructured{})
 	s.AddKnownTypeWithName(eg.WithKind("SecurityPolicyList"), &unstructured.UnstructuredList{})
 	return s

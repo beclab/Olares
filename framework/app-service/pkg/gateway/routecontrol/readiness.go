@@ -83,6 +83,14 @@ func servingReadiness(ctx context.Context, c client.Client, gw GatewayRef, srr *
 		if !gatewayListenerReady(gatewayObject, l4AuthzSection) {
 			return fmt.Errorf("L4 authorization listener is not programmed")
 		}
+		patchName := entryPatchObject(gw, client.ObjectKeyFromObject(srr)).GetName()
+		patch, err := acceptedGatewayPolicy(ctx, c, entryPatchGVK, gw.gatewayNamespace(), patchName, gw, "")
+		if err != nil {
+			return err
+		}
+		if !reflect.DeepEqual(patch.Object["spec"], entryPatchSpec(gw, srr)) {
+			return fmt.Errorf("Entry authorization patch does not bind the current tenant")
+		}
 		if _, err := acceptedGatewayPolicy(ctx, c, validation, gw.gatewayNamespace(), "app-gateway-l4-authz-mtls", gw, l4AuthzSection); err != nil {
 			return err
 		}
@@ -210,7 +218,8 @@ func acceptedGatewayPolicy(ctx context.Context, c client.Client, gvk schema.Grou
 			continue
 		}
 		conditions, _, _ := unstructured.NestedSlice(ancestor, "conditions")
-		if conditionReady(conditions, policy.GetGeneration(), "Accepted") {
+		if conditionReady(conditions, policy.GetGeneration(), "Accepted") &&
+			(gvk != entryPatchGVK || conditionReady(conditions, policy.GetGeneration(), "Programmed")) {
 			return policy, nil
 		}
 	}

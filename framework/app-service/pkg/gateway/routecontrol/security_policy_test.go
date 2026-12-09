@@ -271,7 +271,7 @@ func TestDesiredApplicationExtAuthSecurityPolicy(t *testing.T) {
 		t.Fatalf("failOpen = %#v", ext["failOpen"])
 	}
 	httpCfg, ok := ext["http"].(map[string]any)
-	if !ok || httpCfg["pathOverride"] != AutheliaVerifyPath || httpCfg["tenantContext"] != "alice" || httpCfg["path"] != nil {
+	if !ok || httpCfg["pathOverride"] != "/api/verify/tenants/alice" || httpCfg["tenantContext"] != nil || httpCfg["path"] != nil {
 		t.Fatalf("http = %#v", ext["http"])
 	}
 	backends, ok := httpCfg["backendRefs"].([]any)
@@ -287,7 +287,7 @@ func TestDesiredApplicationExtAuthSecurityPolicy(t *testing.T) {
 	}
 }
 
-func TestApplyDesktopExtAuthUsesCanonicalVerificationPath(t *testing.T) {
+func TestApplyDesktopExtAuthMigratesExistingPolicy(t *testing.T) {
 	ctx := t.Context()
 	srr := &srrv1alpha1.SharedRouteRegistry{
 		ObjectMeta: metav1.ObjectMeta{
@@ -302,6 +302,9 @@ func TestApplyDesktopExtAuthUsesCanonicalVerificationPath(t *testing.T) {
 	}
 	existing := desiredApplicationExtAuthSecurityPolicy(srr)
 	existing.SetUID("existing-policy")
+	if err := unstructured.SetNestedField(existing.Object, "alice", "spec", "extAuth", "http", "tenantContext"); err != nil {
+		t.Fatal(err)
+	}
 	unstructured.RemoveNestedField(existing.Object, "spec", "extAuth", "http", "pathOverride")
 	if err := unstructured.SetNestedField(existing.Object, "/api/verify", "spec", "extAuth", "http", "path"); err != nil {
 		t.Fatal(err)
@@ -315,8 +318,11 @@ func TestApplyDesktopExtAuthUsesCanonicalVerificationPath(t *testing.T) {
 		t.Fatal(err)
 	}
 	path, found, err := unstructured.NestedString(got.Object, "spec", "extAuth", "http", "pathOverride")
-	if err != nil || !found || path != "/api/verify" || got.GetUID() != existing.GetUID() {
-		t.Fatalf("existing policy did not get the canonical path: %q, found=%v, err=%v", path, found, err)
+	if err != nil || !found || path != "/api/verify/tenants/alice" || got.GetUID() != existing.GetUID() {
+		t.Fatalf("existing policy did not get the tenant-bound path: %q, found=%v, err=%v", path, found, err)
+	}
+	if _, found, _ := unstructured.NestedFieldNoCopy(got.Object, "spec", "extAuth", "http", "tenantContext"); found {
+		t.Fatal("legacy tenantContext remains on the policy")
 	}
 	if _, found, _ := unstructured.NestedFieldNoCopy(got.Object, "spec", "extAuth", "http", "path"); found {
 		t.Fatal("legacy path prefix remains alongside the override")
@@ -363,8 +369,8 @@ func TestAuthorizationPolicyRequiresLiteralTenant(t *testing.T) {
 			}
 			continue
 		}
-		got, _, _ := unstructured.NestedString(policy.Object, "spec", "extAuth", "http", "tenantContext")
-		if got != owner {
+		got, _, _ := unstructured.NestedString(policy.Object, "spec", "extAuth", "http", "pathOverride")
+		if got != "/api/verify/tenants/"+owner {
 			t.Fatalf("check for tenant %q has context %q", owner, got)
 		}
 	}
@@ -553,7 +559,7 @@ func TestReconcileSharedRouteGatewayModeCreatesApplicationExtAuth(t *testing.T) 
 		t.Fatal("application SecurityPolicy must not contain jwt")
 	}
 	path, found, err := unstructured.NestedString(got.Object, "spec", "extAuth", "http", "pathOverride")
-	if err != nil || !found || path != AutheliaVerifyPath {
+	if err != nil || !found || path != "/api/verify/tenants/alice" {
 		t.Fatalf("extAuth path = %q found=%v err=%v", path, found, err)
 	}
 
@@ -573,6 +579,18 @@ func TestReconcileSharedRouteGatewayModeCreatesApplicationExtAuth(t *testing.T) 
 		Name:      jwksReferenceGrantName(srr),
 	}, jwks); err == nil {
 		t.Fatal("application SRR must not create JWKS ReferenceGrant")
+	}
+	patch := entryPatchObject(GatewayRef{}, types.NamespacedName{Namespace: srr.Namespace, Name: srr.Name})
+	key := types.NamespacedName{Namespace: patch.GetNamespace(), Name: patch.GetName()}
+	if err := c.Get(ctx, key, patch); err != nil {
+		t.Fatal(err)
+	}
+	srr.Spec.RouteMode = srrv1alpha1.RouteModeDirect
+	if res, err := reconcileRouteFixture(ctx, c, GatewayRef{}, srr); err != nil || res.Reason != ReasonDirectMode {
+		t.Fatalf("direct transition: %+v, %v", res, err)
+	}
+	if err := c.Get(ctx, key, patch); !apierrors.IsNotFound(err) {
+		t.Fatalf("obsolete patch after direct transition: %v", err)
 	}
 }
 

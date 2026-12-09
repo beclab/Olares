@@ -2027,10 +2027,6 @@ spec:
                         type: string
                       pathOverride:
                         type: string
-                      tenantContext:
-                        maxLength: 63
-                        pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
-                        type: string
                     type: object
                     x-kubernetes-validations:
                     - message: backendRef or backendRefs needs to be set

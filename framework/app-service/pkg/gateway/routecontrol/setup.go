@@ -40,7 +40,7 @@ func (r *SharedRouteReconciler) Reconcile(ctx context.Context, req reconcile.Req
 	if err := r.Client.Get(ctx, req.NamespacedName, srr); err != nil {
 		if apierrors.IsNotFound(err) {
 			// Cross-namespace ReferenceGrants outlive their source route.
-			return reconcile.Result{}, errors.Join(pruneBackendGrants(ctx, r.Client, req.NamespacedName, ""), reconcileSettingsSaveGrant(ctx, r.Client, req.NamespacedName, false))
+			return reconcile.Result{}, errors.Join(reconcileEntryPatch(ctx, r.Client, GatewayRef{}, req.NamespacedName, nil), pruneBackendGrants(ctx, r.Client, req.NamespacedName, ""), reconcileSettingsSaveGrant(ctx, r.Client, req.NamespacedName, false))
 		}
 		return reconcile.Result{}, err
 	}
@@ -117,10 +117,19 @@ func (r *SharedRouteReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	ownedRoute.SetGroupVersionKind(schema.GroupVersionKind{
 		Group: "gateway.networking.k8s.io", Version: "v1", Kind: "HTTPRoute",
 	})
+	patchType := &unstructured.Unstructured{}
+	patchType.SetGroupVersionKind(entryPatchGVK)
 	return ctrl.NewControllerManagedBy(mgr).
 		Named("shared-route").
 		For(&srrv1alpha1.SharedRouteRegistry{}).
 		Owns(ownedRoute).
+		Watches(patchType, handler.EnqueueRequestsFromMapFunc(func(_ context.Context, obj client.Object) []reconcile.Request {
+			key := entryPatchSource(obj)
+			if key.Name == "" || key.Namespace == "" || obj.GetNamespace() != defaultGatewayNS || obj.GetName() != entryPatchObject(GatewayRef{}, key).GetName() {
+				return nil
+			}
+			return []reconcile.Request{{NamespacedName: key}}
+		})).
 		Watches(&netv1.NetworkPolicy{}, handler.EnqueueRequestsFromMapFunc(func(ctx context.Context, obj client.Object) []reconcile.Request {
 			if obj.GetLabels()[catalog.ComponentLabel] != catalog.ReceiverComponent && obj.GetName() != "olares-namespace-default-deny-ingress" {
 				return nil

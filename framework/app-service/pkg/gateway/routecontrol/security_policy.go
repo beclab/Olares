@@ -209,17 +209,14 @@ func desiredApplicationExtAuthSecurityPolicy(srr *srrv1alpha1.SharedRouteRegistr
 	if !needsL4Authz(srr) {
 		return nil
 	}
-	autheliaNS := autheliaNSForSRR(srr)
-	if autheliaNS == "" {
+	owner := entryTenant(srr)
+	if owner == "" {
 		return nil
 	}
-	user := strings.TrimPrefix(autheliaNS, "user-system-")
 	routeName := httpRouteName(srr)
 	authHTTP := map[string]any{
-		// Forward the verified browser resource to the fixed Authelia endpoint
-		// without appending the business path to the authorization URI.
-		"pathOverride":  AutheliaVerifyPath,
-		"tenantContext": user,
+		// Until the matching tenant patch is programmed, this path is denied.
+		"pathOverride": entryCheckPath(owner),
 		// Only authenticated response headers may establish upstream identity.
 		"headersToBackend": []any{"authorization", "proxy-authorization", "x-bfl-user", "remote-user", "remote-groups", "remote-name", "remote-email", "remote-access-token"},
 		"backendRefs": []any{

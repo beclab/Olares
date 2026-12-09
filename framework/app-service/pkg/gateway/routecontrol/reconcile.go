@@ -140,6 +140,21 @@ func ReconcileSharedRoute(ctx context.Context, c client.Client, gw GatewayRef, s
 	if srr == nil {
 		return ReconcileResult{}, fmt.Errorf("srr is nil")
 	}
+	result, err := reconcileRoute(ctx, c, gw, srr)
+	if err != nil {
+		return result, err
+	}
+	var patch map[string]any
+	if result.HTTPRouteName != "" && srr.DeletionTimestamp.IsZero() {
+		patch = entryPatchSpec(gw, srr)
+	}
+	if err := reconcileEntryPatch(ctx, c, gw, client.ObjectKeyFromObject(srr), patch); err != nil {
+		return ReconcileResult{}, fmt.Errorf("reconcile Entry authorization patch: %w", err)
+	}
+	return result, nil
+}
+
+func reconcileRoute(ctx context.Context, c client.Client, gw GatewayRef, srr *srrv1alpha1.SharedRouteRegistry) (ReconcileResult, error) {
 	if isSystemDesktopRoute(srr) && srr.Spec.RouteMode == srrv1alpha1.RouteModeDirect {
 		return routeUnavailable(ctx, c, gw, srr, ReasonInvalidSpec, "Desktop Entry requires gateway authorization")
 	}
@@ -336,7 +351,7 @@ func entryAuthMigrationReady(ctx context.Context, c client.Client, gw GatewayRef
 		return false, err
 	}
 	path, _, err := unstructured.NestedString(policy.Object, "spec", "extAuth", "http", "pathOverride")
-	return err == nil && (path == AutheliaVerifyPath || entryParentReady(route, gw)), err
+	return err == nil && (path == entryCheckPath(entryTenant(srr)) || entryParentReady(route, gw)), err
 }
 
 func waitForHTTPRouteMesh(ctx context.Context, c client.Client, gw GatewayRef, srr *srrv1alpha1.SharedRouteRegistry, cause error) (ReconcileResult, error) {

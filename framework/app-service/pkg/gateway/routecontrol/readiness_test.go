@@ -262,6 +262,21 @@ func TestServingReadinessWaitsForPolicyAndMeshedEndpoints(t *testing.T) {
 		if err := unstructured.SetNestedSlice(newGateway.Object, listeners, "status", "listeners"); err != nil {
 			t.Fatal(err)
 		}
+		patch := entryPatchObject(GatewayRef{}, client.ObjectKeyFromObject(protected))
+		check(patch.GetName())
+		patch.SetGeneration(2)
+		patch.Object["spec"] = entryPatchSpec(GatewayRef{}, protected)
+		patchAncestor := map[string]any{"ancestorRef": map[string]any{"name": defaultGatewayName, "namespace": defaultGatewayNS}, "controllerName": owner, "conditions": cond("Accepted", "Programmed")}
+		patch.Object["status"] = map[string]any{"ancestors": []any{patchAncestor}}
+		fixtures = append(fixtures, patch)
+		check("has no accepted status")
+		patch.SetGeneration(1)
+		patchAncestor["conditions"] = cond("Accepted")
+		check("has no accepted status")
+		patchAncestor["conditions"] = cond("Accepted", "Programmed")
+		patch.Object["spec"] = map[string]any{}
+		check("does not bind the current tenant")
+		patch.Object["spec"] = entryPatchSpec(GatewayRef{}, protected)
 		check("app-gateway-l4-authz-mtls")
 		authRef := map[string]any{"name": defaultGatewayName, "namespace": defaultGatewayNS, "sectionName": l4AuthzSection}
 		authPolicy := entryPolicy(ctp.GroupVersionKind(), "app-gateway-l4-authz-mtls", l4AuthzSection,

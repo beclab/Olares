@@ -79,8 +79,9 @@ func TestEntryIdentityRealEnvoy(t *testing.T) {
 	app := desktopEntrance()
 	app.SetName("app-olares-app-files")
 	policy := desiredApplicationExtAuthSecurityPolicy(app)
-	checkPath, _, _ := unstructured.NestedString(policy.Object, "spec", "extAuth", "http", "pathOverride")
-	tenant, _, _ := unstructured.NestedString(policy.Object, "spec", "extAuth", "http", "tenantContext")
+	ops := entryPatchSpec(GatewayRef{}, app)["jsonPatches"].([]any)
+	authRequest := ops[0].(map[string]any)["operation"].(map[string]any)["value"]
+	checkPath := ops[1].(map[string]any)["operation"].(map[string]any)["value"]
 	backendHeaders, _, _ := unstructured.NestedStringSlice(policy.Object, "spec", "extAuth", "http", "headersToBackend")
 	requestHeaders, _, _ := unstructured.NestedStringSlice(policy.Object, "spec", "extAuth", "headersToExtAuth")
 	patterns := func(names []string) []any {
@@ -98,10 +99,19 @@ func TestEntryIdentityRealEnvoy(t *testing.T) {
 			// cannot mask a missing tenant binding in this authorization leg.
 			"server_uri":             map[string]any{"uri": "http://authorizer:9091", "cluster": "cluster_auth_backend_proxy", "timeout": "2s"},
 			"path_override":          checkPath,
-			"authorization_request":  map[string]any{"headers_to_add": []any{map[string]any{"key": "X-BFL-USER", "value": tenant}}},
+			"authorization_request":  authRequest,
 			"authorization_response": map[string]any{"allowed_upstream_headers": map[string]any{"patterns": patterns(backendHeaders)}},
 		},
 	})}
+	if egctl := os.Getenv("ENTRY_EGCTL"); egctl != "" {
+		// Keep the translated auth request and response unchanged. Only the
+		// backend cluster is local to this isolated Envoy.
+		service := translatedEntryChecks(t, egctl, "both")["alice"]
+		if err := unstructured.SetNestedField(service, "cluster_auth_backend_proxy", "serverUri", "cluster"); err != nil {
+			t.Fatal(err)
+		}
+		authFilter["typed_config"].(map[string]any)["http_service"] = service
+	}
 	token, jwtFilter, sharedRoute := callerJWTEnvoyContract(t)
 	northSharedRoute := map[string]any{}
 	for k, v := range sharedRoute {

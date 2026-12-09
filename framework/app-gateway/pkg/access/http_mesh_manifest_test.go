@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -393,5 +394,72 @@ func TestL4ReadsOnlySystemEntryReadinessNames(t *testing.T) {
 		meshField(t, subjects[0], "namespace") != "os-network" || meshField(t, subjects[0], "name") != "os-network-internal" ||
 		meshField(t, binding, "roleRef", "name") != "olares-l4-system-entry-readiness" {
 		t.Fatalf("unexpected role binding: %v", binding)
+	}
+}
+
+func TestEntryPatchWriterAdmission(t *testing.T) {
+	config := readMeshManifest(t, "eg-control-plane.yaml")["ConfigMap/envoy-gateway-config"]
+	var gateway map[string]any
+	if err := yaml.Unmarshal([]byte(meshField(t, config, "data", "envoy-gateway.yaml").(string)), &gateway); err != nil {
+		t.Fatal(err)
+	}
+	if meshField(t, gateway, "extensionApis", "enableEnvoyPatchPolicy") != true {
+		t.Fatal("installed gateway would ignore Entry authorization patches")
+	}
+	if !slices.Contains(meshField(t, gateway, "runtimeFlags", "disabled").([]any), "XDSNameSchemeV2") {
+		t.Fatal("Entry patch listener names do not match the gateway naming scheme")
+	}
+	policy := readMeshManifest(t, "http-mesh-admission.yaml")["ValidatingAdmissionPolicy/olares-entry-mtls-tenant-context"]
+	var matched bool
+	for _, rule := range meshField(t, policy, "spec", "matchConstraints", "resourceRules").([]any) {
+		if reflect.DeepEqual(meshField(t, rule, "apiGroups"), []any{"gateway.envoyproxy.io"}) && slices.Contains(meshField(t, rule, "resources").([]any), "envoypatchpolicies") &&
+			reflect.DeepEqual(meshField(t, rule, "operations"), []any{"CREATE", "UPDATE", "DELETE"}) {
+			matched = true
+		}
+	}
+	if !matched {
+		t.Fatal("patch writes are outside admission")
+	}
+	env, err := cel.NewEnv(cel.Variable("request", cel.DynType), cel.Variable("object", cel.DynType), cel.Variable("oldObject", cel.DynType))
+	if err != nil {
+		t.Fatal(err)
+	}
+	program := func(field string) cel.Program {
+		t.Helper()
+		expr := meshField(t, meshField(t, policy, "spec", field).([]any)[0], "expression").(string)
+		ast, issues := env.Compile(expr)
+		if issues.Err() != nil {
+			t.Fatal(issues.Err())
+		}
+		p, err := env.Program(ast)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	matches, permits := program("matchConditions"), program("validations")
+	for _, tc := range []struct {
+		user, pod string
+		allow     bool
+	}{
+		{"system:serviceaccount:os-framework:os-internal", "app-service-test", true},
+		{"system:serviceaccount:os-framework:os-internal", "another-service", false},
+		{"system:serviceaccount:user-space-bob:default", "app-service-test", false},
+	} {
+		for _, op := range []string{"CREATE", "UPDATE", "DELETE"} {
+			input := map[string]any{"object": nil, "oldObject": nil, "request": map[string]any{
+				"operation": op, "resource": map[string]any{"resource": "envoypatchpolicies"},
+				"userInfo": map[string]any{"username": tc.user, "extra": map[string]any{"authentication.kubernetes.io/pod-name": []any{tc.pod}}},
+			}}
+			for _, check := range []struct {
+				p    cel.Program
+				want bool
+			}{{matches, true}, {permits, tc.allow}} {
+				value, _, err := check.p.Eval(input)
+				if err != nil || value.Value() != check.want {
+					t.Fatalf("%s from %s/%s: got %v, want %v: %v", op, tc.user, tc.pod, value, check.want, err)
+				}
+			}
+		}
 	}
 }

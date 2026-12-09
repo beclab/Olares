@@ -76,6 +76,16 @@ func TestDesktopReadyTracksLiveProbeFailureAndRecovery(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	patch := entryPatchObject(GatewayRef{}, client.ObjectKeyFromObject(srr))
+	if err := c.Get(ctx, client.ObjectKeyFromObject(patch), patch); err != nil {
+		t.Fatal(err)
+	}
+	parent := ancestor("")
+	delete(parent, "sectionName")
+	patch.Object["status"] = map[string]any{"ancestors": []any{map[string]any{"ancestorRef": parent, "controllerName": "gateway.envoyproxy.io/gatewayclass-controller", "conditions": conditions("Accepted", "Programmed")}}}
+	if err := c.Update(ctx, patch); err != nil {
+		t.Fatal(err)
+	}
 	for name, section := range map[string]string{"app-gateway-l4-entry-mtls": l4MTLSGatewaySectN, "app-gateway-l4-authz-mtls": l4AuthzSection} {
 		p := &unstructured.Unstructured{Object: map[string]any{"spec": map[string]any{
 			"headers":   map[string]any{"earlyRequestHeaders": entryIdentityHeaderSettings()},

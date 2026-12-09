@@ -326,7 +326,7 @@ spec:
       - apiGroups: ["gateway.envoyproxy.io"]
         apiVersions: ["*"]
         operations: ["CREATE", "UPDATE", "DELETE"]
-        resources: ["securitypolicies"]
+        resources: ["securitypolicies", "envoypatchpolicies"]
       - apiGroups: ["gateway.olares.io"]
         apiVersions: ["*"]
         operations: ["CREATE", "UPDATE", "DELETE"]
@@ -338,7 +338,7 @@ spec:
   matchConditions:
     - name: controls-entry-authority
       expression: >-
-        request.resource.resource == 'sharedrouteregistries' ||
+        request.resource.resource in ['sharedrouteregistries', 'envoypatchpolicies'] ||
         [object, oldObject].exists(o, o != null &&
           ((request.resource.resource == 'securitypolicies' && has(o.spec.extAuth)) ||
            (request.resource.resource == 'httproutes' && has(o.spec.parentRefs) &&
