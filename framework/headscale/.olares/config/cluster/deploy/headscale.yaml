@@ -264,7 +264,8 @@ data:
         automatically_add_embedded_derp_region: false
       urls:
         - https://api.olares.com/controlplane/derpmap/default
-      paths: []
+      paths:
+        - /etc/headscale-derp/derp.yaml
       auto_update_enabled: true
       update_frequency: 3h
 
@@ -597,6 +598,27 @@ spec:
         runAsGroup: 1000
         fsGroup: 1000
       initContainers:
+        # Last image used before the shared Headscale migration (dcf837e84).
+        # Copy only the bundled map: its default entrypoint renders legacy
+        # per-user configuration and must not overwrite the shared config.
+        - name: headscale-init
+          image: beclab/headscale-init:v0.1.15
+          imagePullPolicy: IfNotPresent
+          command: [/bin/sh, -ec]
+          args:
+            - |
+              cp /data/derp.yaml /etc/headscale-derp/derp.yaml
+              chmod 0644 /etc/headscale-derp/derp.yaml
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 1000
+          volumeMounts:
+            - name: derp-config
+              mountPath: /etc/headscale-derp
         - name: render-dns-config
           image: busybox:1.28
           imagePullPolicy: IfNotPresent
@@ -685,6 +707,42 @@ spec:
             readOnlyRootFilesystem: true
             runAsNonRoot: true
             runAsUser: 70
+        # Recreate stops the previous Pod before this offline migration runs.
+        # Keep this image identical to the serving wrapper below.
+        - name: migrate-identity
+          image: beclab/headscale-api-wrapper:v0.2.12
+          imagePullPolicy: IfNotPresent
+          command: [/headscale-api-wrapper]
+          args:
+            - migrate-identity
+            - --policy-mode=database
+            - --mode-file=/var/run/headscale-identity/mode
+          env:
+            - name: HEADSCALE_IDENTITY_MODE
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secretName }}
+                  key: identity-mode
+            # pgx reads PGPASSWORD separately; credentials never enter argv.
+            - name: HEADSCALE_MIGRATION_DSN
+              value: "host=citus-master-svc.os-platform port=5432 dbname=os_network_headscale user=headscale sslmode=disable"
+            - name: PGPASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secretName }}
+                  key: pg_password
+            - name: LLDAP_READONLY_URL
+              value: http://lldap-service.os-platform:17171
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 1000
+          volumeMounts:
+            - name: identity-runtime
+              mountPath: /var/run/headscale-identity
         - name: init-cert
           image: alpine/openssl:3.5.5
           imagePullPolicy: IfNotPresent
@@ -734,7 +792,7 @@ spec:
               mountPath: /var/run/headscale
       containers:
         - name: headscale
-          image: beclab/headscale:v0.29.8-olares.2-debug
+          image: beclab/headscale:v0.29.8-olares.3-debug
           imagePullPolicy: IfNotPresent
           command: [/busybox/sh, -ec]
           args:
@@ -902,6 +960,9 @@ spec:
             runAsNonRoot: true
             runAsUser: 1000
           volumeMounts:
+            - name: derp-config
+              mountPath: /etc/headscale-derp
+              readOnly: true
             - name: config-runtime
               mountPath: /etc/headscale
             - name: split-dns
@@ -938,11 +999,24 @@ spec:
               mountPath: /etc/nginx/conf.d
               readOnly: true
         - name: headscale-api-wrapper
-          image: beclab/headscale-api-wrapper:v0.2.11
+          image: beclab/headscale-api-wrapper:v0.2.12
           imagePullPolicy: IfNotPresent
           command: [/bin/sh, -ec]
           args:
             - |
+              # Secret records the initial mode. Legacy instances must use the
+              # initContainer result, including on wrapper-only restarts.
+              case "${HEADSCALE_IDENTITY_MODE}" in
+                uuid) effective_mode=uuid ;;
+                user-id)
+                  effective_mode="$(cat /var/run/headscale-identity/mode)" || exit 1
+                  case "$effective_mode" in
+                    user-id|uuid) ;;
+                    *) echo "invalid Headscale migration mode file" >&2; exit 1 ;;
+                  esac
+                  ;;
+                *) echo "invalid initial Headscale identity mode" >&2; exit 1 ;;
+              esac
               key_file=/var/run/headscale-auth/headscale.apikey
               until test -s "$key_file"; do
                 echo "waiting for the Headscale API-wrapper key"
@@ -951,6 +1025,7 @@ spec:
               APIKEY="$(cat "$key_file")"
               export APIKEY
               exec /headscale-api-wrapper \
+                --identity-mode="$effective_mode" \
                 --host 127.0.0.1 \
                 --port 8080 \
                 --config /etc/headscale/config.yaml
@@ -1017,9 +1092,15 @@ spec:
             - name: api-key-runtime
               mountPath: /var/run/headscale-auth
               readOnly: true
+            - name: identity-runtime
+              mountPath: /var/run/headscale-identity
+              readOnly: true
             - name: headscale-bootstrap
               mountPath: /var/lib/headscale/bootstrap
       volumes:
+        - name: identity-runtime
+          emptyDir:
+            medium: Memory
         # Created by wrapper, not Helm; optional avoids blocking its first startup.
         - name: split-dns
           configMap:
@@ -1031,6 +1112,8 @@ spec:
         - name: config
           configMap:
             name: headscale-config
+        - name: derp-config
+          emptyDir: {}
         - name: config-runtime
           emptyDir: {}
         - name: headscale-nginx-config
