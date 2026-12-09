@@ -1,0 +1,530 @@
+// Package networkpolicy compiles Olares transport rules independently of the installer.
+package networkpolicy
+
+import (
+	"bytes"
+	"embed"
+	"fmt"
+	"io"
+	"maps"
+	"slices"
+	"strings"
+
+	"github.com/beclab/Olares/framework/app-service/networkpolicy/frameworkmesh"
+
+	core "k8s.io/api/core/v1"
+	netv1 "k8s.io/api/networking/v1"
+	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/util/intstr"
+	"k8s.io/apimachinery/pkg/util/validation"
+	"k8s.io/apimachinery/pkg/util/yaml"
+)
+
+const Owner = "olares-traffic-policy-controller"
+
+// PolicyClassLabel identifies the source of the ingress decision for operators.
+const PolicyClassLabel = "traffic.olares.io/policy-class"
+const OwnerLabel = "app.kubernetes.io/managed-by"
+const Prefix = "transport-"
+const GPUNamespace = "os-gpu"
+const NamespaceDenyIngress = "olares-namespace-default-deny-ingress"
+
+//go:embed policies/*.yaml
+var files embed.FS
+
+var catalog = loadCatalog()
+
+func loadCatalog() map[string][]netv1.NetworkPolicy {
+	entries, err := files.ReadDir("policies")
+	if err != nil {
+		panic(err)
+	}
+	catalog := map[string][]netv1.NetworkPolicy{}
+	for _, e := range entries {
+		data, err := files.ReadFile("policies/" + e.Name())
+		if err != nil {
+			panic(err)
+		}
+		d := yaml.NewYAMLOrJSONDecoder(bytes.NewReader(data), 4096)
+		for {
+			var p netv1.NetworkPolicy
+			if err := d.Decode(&p); err == io.EOF {
+				break
+			} else if err != nil {
+				panic(fmt.Errorf("%s: %w", e.Name(), err))
+			}
+			if p.Kind != "NetworkPolicy" || p.Name == "" || p.Namespace == "" {
+				panic("invalid NetworkPolicy in " + e.Name())
+			}
+			if p.Labels == nil {
+				p.Labels = map[string]string{}
+			}
+			p.Labels[OwnerLabel] = Owner
+			key := strings.TrimSuffix(e.Name(), ".yaml")
+			catalog[key] = append(catalog[key], p)
+		}
+	}
+	return catalog
+}
+
+func Static(namespace string) []netv1.NetworkPolicy {
+	var out []netv1.NetworkPolicy
+	for _, key := range []string{"gateway-callers", "linkerd-identity", "linkerd-discovery", "gateway-jwks-ingress", "catalog-probe", "headscale", "tapr-http"} {
+		for _, p := range catalog[key] {
+			if p.Namespace == namespace {
+				out = append(out, *p.DeepCopy())
+			}
+		}
+	}
+	return out
+}
+
+const TenantProxyAnnotation = "traffic.olares.io/tenant-proxy"
+
+// WithdrawTenantProxy removes the retired workload from an existing policy
+// definition without converting a last removed peer into an unrestricted rule.
+func WithdrawTenantProxy(p *netv1.NetworkPolicy) {
+	if p.Spec.PodSelector.MatchLabels["app"] == "systemserver" {
+		p.Spec.Ingress = nil
+		p.Spec.Egress = nil
+		return
+	}
+	retired := func(peer netv1.NetworkPolicyPeer) bool {
+		return peer.PodSelector != nil && peer.PodSelector.MatchLabels["app"] == "systemserver"
+	}
+	ingress := p.Spec.Ingress[:0]
+	for _, rule := range p.Spec.Ingress {
+		before := len(rule.From)
+		rule.From = slices.DeleteFunc(rule.From, retired)
+		if before == 0 || len(rule.From) > 0 {
+			ingress = append(ingress, rule)
+		}
+	}
+	if len(ingress) == 0 {
+		ingress = nil
+	}
+	p.Spec.Ingress = ingress
+	egress := p.Spec.Egress[:0]
+	for _, rule := range p.Spec.Egress {
+		before := len(rule.To)
+		rule.To = slices.DeleteFunc(rule.To, retired)
+		if before == 0 || len(rule.To) > 0 {
+			egress = append(egress, rule)
+		}
+	}
+	if len(egress) == 0 {
+		egress = nil
+	}
+	p.Spec.Egress = egress
+}
+
+func template(key string) *netv1.NetworkPolicy { return catalog[key][0].DeepCopy() }
+
+// GatewayCallerIngress returns the transport contract checked during gateway migration.
+func GatewayCallerIngress() *netv1.NetworkPolicy { return template("gateway-callers") }
+
+// TAPRIngress identifies the platform middleware receiver used during installation.
+func TAPRIngress() *netv1.NetworkPolicy { return template("tapr-http") }
+
+// LinkerdControlPlaneIngress returns both grants required before retiring the legacy mesh policy.
+func LinkerdControlPlaneIngress() []*netv1.NetworkPolicy {
+	return []*netv1.NetworkPolicy{template("linkerd-identity"), template("linkerd-discovery")}
+}
+
+// JWKSIngress identifies the gateway's authenticated key-discovery transport.
+func JWKSIngress() *netv1.NetworkPolicy {
+	p := template("gateway-jwks-ingress")
+	p.Name = Prefix + p.Name
+	return p
+}
+
+func tenantName(ns string) string {
+	t, ok := strings.CutPrefix(ns, "user-system-")
+	if !ok || len(t) > 51 || len(validation.IsDNS1123Label(t)) != 0 {
+		return ""
+	}
+	return t
+}
+
+var validVersion = map[string]string{"Server": "policy.linkerd.io/v1beta3", "AuthorizationPolicy": "policy.linkerd.io/v1alpha1", "MeshTLSAuthentication": "policy.linkerd.io/v1alpha1", "Service": "v1", "HTTPRoute": "gateway.networking.k8s.io/v1"}
+
+// MeshPolicies projects only built-in routes, listeners and ServiceAccount identities.
+// Its inputs are the live resources in one namespace, or the same objects rendered
+// by the installer when it verifies a staged rollout. Arbitrary ports are never inputs.
+func MeshPolicies(namespace string, objects []unstructured.Unstructured) []netv1.NetworkPolicy {
+	resources := meshResources{}
+	for i := range objects {
+		o := &objects[i]
+
+		if version := validVersion[o.GetKind()]; version != "" && version == o.GetAPIVersion() && o.GetNamespace() == namespace && o.GetDeletionTimestamp() == nil {
+			resources[o.GetKind()+"/"+o.GetName()] = o
+		}
+	}
+	has := func(kind, name string) bool { return resources[kind+"/"+name] != nil }
+	server := func(name, key, value string, port int64) bool {
+		obj := resources["Server/"+name]
+		if obj == nil {
+			return false
+		}
+		selector, _, _ := unstructured.NestedStringMap(obj.Object, "spec", "podSelector", "matchLabels")
+		protocol, _, _ := unstructured.NestedString(obj.Object, "spec", "proxyProtocol")
+		mode, _, _ := unstructured.NestedString(obj.Object, "spec", "accessPolicy")
+		number, _, _ := unstructured.NestedFieldNoCopy(obj.Object, "spec", "port")
+		expected := map[string]string{key: value}
+		switch name {
+		case "app-service-api":
+			expected["traffic.olares.io/app-service-api-mtls"] = "required"
+		case "market-chart-repository":
+			expected["traffic.olares.io/market-backend-mtls"] = "required"
+		}
+		expressions, _, _ := unstructured.NestedSlice(obj.Object, "spec", "podSelector", "matchExpressions")
+		return len(expressions) == 0 && maps.Equal(selector, expected) && protocol == "HTTP/1" && mode == "deny" && (number == port || number == float64(port) || number == int(port))
+	}
+	var out []netv1.NetworkPolicy
+	if t := tenantName(namespace); t != "" {
+		if authProxyService(resources["Service/authelia-backend"]) {
+			out = append(out, authProxyIngress(namespace, "user-space-"+t))
+		}
+		if server("systemserver-api", "app", "systemserver", 80) {
+			out = append(out, systemServerIngress(namespace, "user-space-"+t))
+		}
+	}
+
+	if namespace != "os-framework" && namespace != "os-protected" {
+		return out
+	}
+
+	if namespace == "os-protected" {
+		if server("infisical-vault", "app", "infisical", 8080) && has("AuthorizationPolicy", "infisical-user-events") && resources.routeTargets("infisical-user-events", "infisical-vault") {
+			out = append(out, *template("infisical-events"))
+		}
+		ts, _ := resources.tenants(namespace, "infisical-", "infisical-provider-secrets", "infisical-vault")
+		for _, t := range ts {
+			out = append(out, tenantIngress("infisical-"+t, namespace, meshedApp("infisical"), systemServerRule(t, TCP(4143))))
+		}
+		return out
+	}
+	read := func(kind, name string) (*unstructured.Unstructured, error) {
+		o := resources[kind+"/"+name]
+		if o == nil {
+			return nil, fmt.Errorf("missing %s/%s", kind, name)
+		}
+		return o, nil
+	}
+	for key := range resources {
+		if tenant, ok := strings.CutPrefix(key, "HTTPRoute/market-desktop-"); ok && frameworkmesh.DesktopMarketReceiver(tenant, read) {
+			p := tenantIngress("market-desktop-"+tenant, namespace, map[string]string{"app": "appstore", "traffic.olares.io/market-backend-mtls": "required", "linkerd.io/control-plane-ns": "os-mesh"},
+				netv1.NetworkPolicyIngressRule{Ports: []netv1.NetworkPolicyPort{TCP(4143)}, From: []netv1.NetworkPolicyPeer{namespacedPeer("user-space-"+tenant, meshedApp("olares-app"))}})
+			p.Labels[TenantSourceLabel] = tenant
+			out = append(out, p)
+		}
+		tenant, ok := strings.CutPrefix(key, "HTTPRoute/auth-reset-")
+		if !ok {
+			continue
+		}
+		space := "user-space-" + tenant
+		addTransport := func(name string, selector map[string]string, peers ...netv1.NetworkPolicyPeer) {
+			p := tenantIngress(name+"-"+tenant, namespace, selector, netv1.NetworkPolicyIngressRule{Ports: []netv1.NetworkPolicyPort{TCP(4143)}, From: peers})
+			p.Labels[TenantSourceLabel] = tenant
+			out = append(out, p)
+		}
+		settings, wizardVault, desktopVault := frameworkmesh.DesktopReceivers(tenant, read)
+		if settings {
+			addTransport("settings-api", map[string]string{"tier": "app-service", "traffic.olares.io/app-service-api-mtls": "required", "linkerd.io/control-plane-ns": "os-mesh"}, namespacedPeer(space, meshedApp("olares-app")))
+		}
+		var vaultPeers []netv1.NetworkPolicyPeer
+		if wizardVault {
+			vaultPeers = append(vaultPeers, namespacedPeer(space, meshedApp("wizard")))
+		}
+		if desktopVault {
+			vaultPeers = append(vaultPeers, namespacedPeer(space, meshedApp("olares-app")))
+		}
+		if len(vaultPeers) > 0 {
+			addTransport("vault-rpc", meshedApp("vault-server"), vaultPeers...)
+		}
+		if frameworkmesh.CheckTenantAuth(tenant, read) != nil {
+			continue
+		}
+		addTransport("auth-login", map[string]string{"app": "authelia-backend", "traffic.olares.io/auth-backend-http": "strict", "linkerd.io/control-plane-ns": "os-mesh"},
+			namespacedPeer(space, meshedApp("authelia")), namespacedPeer(space, meshedApp("wizard")), namespacedPeer(space, meshedApp("olares-app")), namespacedPeer(space, map[string]string{"tier": "bfl", "linkerd.io/control-plane-ns": "os-mesh"}))
+	}
+	if server("app-service-api", "tier", "app-service", 6755) {
+		out = append(out, *template("app-service-market"))
+		for key := range resources {
+			tenant, ok := strings.CutPrefix(key, "MeshTLSAuthentication/bfl-list-")
+			if !ok || len(tenant) > 51 || len(validation.IsDNS1123Label(tenant)) != 0 || tenant == "" || !resources.routeTargets("bfl-list-"+tenant, "app-service-api") || !has("AuthorizationPolicy", "bfl-list-"+tenant) {
+				continue
+			}
+			refs, _, _ := unstructured.NestedSlice(resources[key].Object, "spec", "identityRefs")
+			if len(refs) != 1 {
+				continue
+			}
+			id, _ := refs[0].(map[string]any)
+			if id["kind"] == "ServiceAccount" && id["name"] == "bytetrade-controller" && id["namespace"] == "user-space-"+tenant && (id["group"] == nil || id["group"] == "") {
+				out = append(out, BFLAppListIngress(tenant))
+			}
+		}
+		if has("AuthorizationPolicy", "settings-system-envs-gateway-save") && resources.routeTargets("settings-system-envs-gateway-save", "app-service-api") {
+			out = append(out, *template("app-service-settings"))
+		}
+		ts, _ := resources.tenants(namespace, "market-app-progress-", "", "app-service-api")
+		p := tenantIngress("olares-platform-systemserver-app-service-ingress", namespace, map[string]string{
+			"tier": "app-service", "traffic.olares.io/app-service-api-mtls": "required",
+		})
+		if len(ts) > 0 {
+			rule := netv1.NetworkPolicyIngressRule{Ports: []netv1.NetworkPolicyPort{TCP(4143)}}
+			for _, t := range ts {
+				rule.From = append(rule.From, namespacedPeer("user-system-"+t, meshedApp("systemserver")))
+			}
+			p.Spec.Ingress = []netv1.NetworkPolicyIngressRule{rule}
+		}
+		out = append(out, p)
+	}
+	if server("market-chart-repository", "app", "appstore", 82) {
+		p := template("market")
+		ts, _ := resources.tenants(namespace, "market-provider-", "", "market-backend")
+		for _, t := range ts {
+			p.Spec.Ingress = append(p.Spec.Ingress, systemServerRule(t, TCP(8080), TCP(4143)))
+		}
+		out = append(out, *p)
+	}
+	if server("auth-backend-http", "app", "authelia-backend", 9091) {
+		ts, vault := resources.tenants(namespace, "auth-backend-", "", "auth-backend-http")
+		p := netv1.NetworkPolicy{ObjectMeta: meta.ObjectMeta{Name: "auth-backend-http-mesh", Namespace: namespace, Labels: map[string]string{OwnerLabel: Owner, "app.kubernetes.io/component": "auth-backend-http-mesh"}}, Spec: netv1.NetworkPolicySpec{
+			PodSelector: meta.LabelSelector{MatchLabels: map[string]string{"app": "authelia-backend", "traffic.olares.io/auth-backend-http": "strict"}}, PolicyTypes: []netv1.PolicyType{netv1.PolicyTypeIngress},
+		}}
+		var peers []netv1.NetworkPolicyPeer
+		if len(ts) > 0 {
+			for i := range ts {
+				ts[i] = "user-system-" + ts[i]
+			}
+			peers = append(peers, netv1.NetworkPolicyPeer{NamespaceSelector: &meta.LabelSelector{MatchExpressions: []meta.LabelSelectorRequirement{{Key: core.LabelMetadataName, Operator: meta.LabelSelectorOpIn, Values: ts}}}, PodSelector: &meta.LabelSelector{MatchLabels: map[string]string{"app": "systemserver", "linkerd.io/control-plane-ns": "os-mesh"}}})
+		}
+		if vault {
+			peers = append(peers, netv1.NetworkPolicyPeer{NamespaceSelector: &meta.LabelSelector{MatchLabels: map[string]string{core.LabelMetadataName: namespace}}, PodSelector: &meta.LabelSelector{MatchLabels: map[string]string{"app": "vault-server", "linkerd.io/control-plane-ns": "os-mesh"}}})
+		}
+		if len(peers) > 0 {
+			p.Spec.Ingress = []netv1.NetworkPolicyIngressRule{{From: peers, Ports: []netv1.NetworkPolicyPort{TCP(9091), TCP(4143)}}}
+		}
+		vaultDirect, cliDirect := frameworkmesh.AuthPlatformCallers(read)
+		var native []netv1.NetworkPolicyPeer
+		if vaultDirect {
+			native = append(native, namespacedPeer(namespace, meshedApp("vault-server")))
+		}
+		if cliDirect {
+			native = append(native, namespacedPeer(namespace, meshedApp("system-provider")))
+		}
+		if len(native) > 0 {
+			p.Spec.Ingress = append(p.Spec.Ingress, netv1.NetworkPolicyIngressRule{From: native, Ports: []netv1.NetworkPolicyPort{TCP(4143)}})
+		}
+		out = append(out, p)
+	}
+	return out
+}
+
+const TenantSourceLabel = "traffic.olares.io/source-tenant"
+const BFLNamespaceUIDLabel = "traffic.olares.io/bfl-namespace-uid"
+
+func BFLAppListIngress(tenant string) netv1.NetworkPolicy {
+	p := tenantIngress("olares-bfl-list-"+tenant, "os-framework", map[string]string{"tier": "app-service", "traffic.olares.io/app-service-api-mtls": "required"}, netv1.NetworkPolicyIngressRule{
+		From:  []netv1.NetworkPolicyPeer{namespacedPeer("user-space-"+tenant, map[string]string{"tier": "bfl", "linkerd.io/control-plane-ns": "os-mesh"})},
+		Ports: []netv1.NetworkPolicyPort{TCP(4143)},
+	})
+	p.Labels[TenantSourceLabel] = tenant
+	return p
+}
+
+func authProxyService(obj *unstructured.Unstructured) bool {
+	if obj == nil {
+		return false
+	}
+	var svc core.Service
+	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(obj.Object, &svc); err != nil {
+		return false
+	}
+	if svc.Spec.Type != core.ServiceTypeClusterIP || !maps.Equal(svc.Spec.Selector, map[string]string{"app": "systemserver"}) {
+		return false
+	}
+	for _, p := range svc.Spec.Ports {
+		if p.Protocol == core.ProtocolTCP && p.Port == 9091 && p.TargetPort == intstr.FromInt32(9091) {
+			return true
+		}
+	}
+	return false
+}
+
+type meshResources map[string]*unstructured.Unstructured
+
+func (resources meshResources) routeTargets(name, server string) bool {
+	route := resources["HTTPRoute/"+name]
+	if route == nil {
+		return false
+	}
+	parents, _, _ := unstructured.NestedSlice(route.Object, "spec", "parentRefs")
+	for _, raw := range parents {
+		ref, _ := raw.(map[string]any)
+		if ref["group"] == "policy.linkerd.io" && ref["kind"] == "Server" && ref["name"] == server && (ref["namespace"] == nil || ref["namespace"] == route.GetNamespace()) {
+			return true
+		}
+	}
+	return false
+}
+
+func (resources meshResources) tenants(namespace, prefix, route, server string) ([]string, bool) {
+	selected := map[string]bool{}
+	vault := false
+	for _, auth := range resources {
+		name := auth.GetName()
+		if auth.GetKind() != "AuthorizationPolicy" || auth.GetAPIVersion() != "policy.linkerd.io/v1alpha1" || auth.GetNamespace() != namespace || auth.GetDeletionTimestamp() != nil || !strings.HasPrefix(name, prefix) {
+			continue
+		}
+		target, _, _ := unstructured.NestedStringMap(auth.Object, "spec", "targetRef")
+		expectedRoute := route
+		if expectedRoute == "" {
+			expectedRoute = name
+		}
+		if target["group"] != "gateway.networking.k8s.io" || target["kind"] != "HTTPRoute" || target["name"] != expectedRoute || !resources.routeTargets(expectedRoute, server) {
+			continue
+		}
+		refs, _, _ := unstructured.NestedSlice(auth.Object, "spec", "requiredAuthenticationRefs")
+		if len(refs) != 1 {
+			continue
+		}
+		ref, _ := refs[0].(map[string]any)
+		if (ref["namespace"] != nil && ref["namespace"] != namespace) || ref["name"] != name || ref["group"] != "policy.linkerd.io" || ref["kind"] != "MeshTLSAuthentication" {
+			continue
+		}
+		identity := resources["MeshTLSAuthentication/"+name]
+		if identity == nil || identity.GetAPIVersion() != "policy.linkerd.io/v1alpha1" {
+			continue
+		}
+		accounts, _, _ := unstructured.NestedSlice(identity.Object, "spec", "identityRefs")
+		for _, raw := range accounts {
+			sa, _ := raw.(map[string]any)
+			ns, _ := sa["namespace"].(string)
+			if (sa["group"] != nil && sa["group"] != "") || sa["kind"] != "ServiceAccount" {
+				continue
+			}
+			if t := tenantName(ns); t != "" && sa["name"] == "bytetrade-sys-ops" && (prefix == "auth-backend-" || name == prefix+t) {
+				selected[t] = true
+			}
+			if sa["name"] == "bfl-vault" && ns == "os-framework" {
+				vault = true
+			}
+		}
+	}
+	return slices.Sorted(maps.Keys(selected)), vault
+}
+
+func TCP(port int32) netv1.NetworkPolicyPort {
+	proto := core.ProtocolTCP
+	p := intstr.FromInt32(port)
+	return netv1.NetworkPolicyPort{Protocol: &proto, Port: &p}
+}
+
+// ClusterPodPeer selects ordinary Pods in any namespace by the immutable label
+// maintained by Kubernetes. Rules using it still choose their target and ports.
+func ClusterPodPeer() netv1.NetworkPolicyPeer {
+	return netv1.NetworkPolicyPeer{NamespaceSelector: &meta.LabelSelector{
+		MatchExpressions: []meta.LabelSelectorRequirement{{Key: core.LabelMetadataName, Operator: meta.LabelSelectorOpExists}},
+	}}
+}
+
+// InternalIngress leaves TCP closed except at the sidecar listener. Workloads
+// with a narrower transport contract keep their own peer selectors. Tenant
+// namespaces never inherit another tenant's mesh or datagram access.
+func InternalIngress(ns *core.Namespace) []netv1.NetworkPolicy {
+	namespace := ns.Name
+	// Even an allowlist alone isolates the selected Pods under Kubernetes NP.
+	if namespace == GPUNamespace {
+		return nil
+	}
+	peers := []netv1.NetworkPolicyPeer{ClusterPodPeer()}
+	// Only Kubernetes' immutable namespace name establishes the system/space
+	// pair. Application namespaces receive their same-namespace grant until
+	// their explicit route or access grants are installed.
+	tenant := tenantName(namespace)
+	if space, ok := strings.CutPrefix(namespace, "user-space-"); ok {
+		tenant = tenantName("user-system-" + space)
+	}
+	if tenant != "" {
+		peers = []netv1.NetworkPolicyPeer{{NamespaceSelector: &meta.LabelSelector{MatchExpressions: []meta.LabelSelectorRequirement{{
+			Key: core.LabelMetadataName, Operator: meta.LabelSelectorOpIn, Values: []string{"user-space-" + tenant, "user-system-" + tenant},
+		}}}}}
+	} else {
+		switch namespace {
+		case "kube-system", "kubesphere-system", "kubesphere-monitoring-system", "os-framework", "os-platform", "os-network", "os-gateway", "os-mesh", "os-protected":
+		default:
+			peers = []netv1.NetworkPolicyPeer{{PodSelector: &meta.LabelSelector{}}}
+		}
+	}
+	build := func(name string, target meta.LabelSelector, ports []netv1.NetworkPolicyPort) netv1.NetworkPolicy {
+		return netv1.NetworkPolicy{ObjectMeta: meta.ObjectMeta{Name: name, Namespace: namespace, Labels: map[string]string{OwnerLabel: Owner}}, Spec: netv1.NetworkPolicySpec{PodSelector: target, PolicyTypes: []netv1.PolicyType{netv1.PolicyTypeIngress}, Ingress: []netv1.NetworkPolicyIngressRule{{From: peers, Ports: ports}}}}
+	}
+	udp := core.ProtocolUDP
+	result := []netv1.NetworkPolicy{build("internal-udp", meta.LabelSelector{MatchExpressions: []meta.LabelSelectorRequirement{{Key: "traffic.olares.io/app-service-api-mtls", Operator: meta.LabelSelectorOpNotIn, Values: []string{"required"}}}}, []netv1.NetworkPolicyPort{{Protocol: &udp}})}
+	skip := func(key string, values ...string) meta.LabelSelectorRequirement {
+		return meta.LabelSelectorRequirement{Key: key, Operator: meta.LabelSelectorOpNotIn, Values: values}
+	}
+	target := meta.LabelSelector{MatchLabels: map[string]string{"linkerd.io/control-plane-ns": "os-mesh"}, MatchExpressions: []meta.LabelSelectorRequirement{
+		skip("tier", "app-admission", "app-service"), skip("app", "systemserver", "infisical", "tapr-middleware", "appstore", "authelia-backend"), skip("app.kubernetes.io/managed-by", "envoy-gateway"),
+	}}
+	// Limit the common listener to meshed peers in the same tenant or namespace.
+	peers = slices.Clone(peers)
+	if tenant == "" {
+		peers = []netv1.NetworkPolicyPeer{{}}
+	}
+	for i := range peers {
+		peers[i].PodSelector = &meta.LabelSelector{MatchLabels: map[string]string{"linkerd.io/control-plane-ns": "os-mesh"}}
+	}
+	result = append(result, build("internal-mesh", target, []netv1.NetworkPolicyPort{TCP(4143)}))
+	return result
+}
+
+func IsDeny(p *netv1.NetworkPolicy) bool {
+	return p != nil && p.DeletionTimestamp == nil && p.Labels[OwnerLabel] == Owner && len(p.Spec.PodSelector.MatchExpressions) == 0 && len(p.Spec.PodSelector.MatchLabels) == 0 && slices.Equal(p.Spec.PolicyTypes, []netv1.PolicyType{netv1.PolicyTypeIngress}) && len(p.Spec.Ingress) == 0
+}
+
+// RetiredGPUIngress identifies the three namespace defaults written by Olares.
+// Independently scoped policies remain authoritative in the GPU namespace.
+func RetiredGPUIngress(p *netv1.NetworkPolicy) bool {
+	if p.Namespace != GPUNamespace || len(p.OwnerReferences) != 0 || p.Annotations["meta.helm.sh/release-name"] != "" || p.Annotations["helm.sh/hook"] != "" ||
+		!slices.Equal(p.Spec.PolicyTypes, []netv1.PolicyType{netv1.PolicyTypeIngress}) || len(p.Spec.Egress) != 0 {
+		return false
+	}
+	owner := p.Labels[OwnerLabel]
+	switch p.Name {
+	case NamespaceDenyIngress:
+		if owner == "app-service" {
+			return len(p.Spec.PodSelector.MatchLabels) == 0 && len(p.Spec.PodSelector.MatchExpressions) == 0 && len(p.Spec.Ingress) == 0
+		}
+	case Prefix + "internal-mesh", Prefix + "internal-udp":
+	default:
+		return false
+	}
+	return owner == Owner || owner == "olares-network-policy"
+}
+
+var legacyNamespaceGrants = []string{
+	"app-np", "shared-np", "middleware-np", "shared-entrance-np", "underlayer-system-np", "others-np",
+	"os-system-np", "files-np", "system-provider-np", "system-middleware-np", "opentelemetry-collector-np",
+	"os-network-np", "os-protected-np", "user-space-np", "user-system-np",
+}
+
+// LegacyNamespaceGrants includes absent policies referenced in stored upgrade attestations.
+func LegacyNamespaceGrants() []string { return slices.Clone(legacyNamespaceGrants) }
+
+// LegacyIngressName lists retired namespace-wide ingress producers. Readiness
+// and migration share the names so an additive allow cannot mask default deny.
+func LegacyIngressName(name string) bool {
+	if role, ok := strings.CutPrefix(name, "olares-namespace-"); ok && strings.HasSuffix(role, "-ingress") {
+		name = strings.TrimSuffix(role, "-ingress") + "-np"
+	}
+	switch name {
+	case "olares-traffic-group-same", "olares-traffic-group-from-gateway", "olares-traffic-group-from-mesh":
+		return true
+	}
+	return slices.Contains(legacyNamespaceGrants, name)
+}
