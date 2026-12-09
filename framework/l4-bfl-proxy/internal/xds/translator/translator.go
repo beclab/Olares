@@ -10,12 +10,12 @@ import (
 
 	accesslogv3 "github.com/envoyproxy/go-control-plane/envoy/config/accesslog/v3"
 	clusterv3 "github.com/envoyproxy/go-control-plane/envoy/config/cluster/v3"
+	mutationrulesv3 "github.com/envoyproxy/go-control-plane/envoy/config/common/mutation_rules/v3"
 	corev3 "github.com/envoyproxy/go-control-plane/envoy/config/core/v3"
 	endpointv3 "github.com/envoyproxy/go-control-plane/envoy/config/endpoint/v3"
 	listenerv3 "github.com/envoyproxy/go-control-plane/envoy/config/listener/v3"
 	rbac_configv3 "github.com/envoyproxy/go-control-plane/envoy/config/rbac/v3"
 	routev3 "github.com/envoyproxy/go-control-plane/envoy/config/route/v3"
-	mutationrulesv3 "github.com/envoyproxy/go-control-plane/envoy/config/common/mutation_rules/v3"
 	accesslogfilev3 "github.com/envoyproxy/go-control-plane/envoy/extensions/access_loggers/file/v3"
 	extauthzv3 "github.com/envoyproxy/go-control-plane/envoy/extensions/filters/http/ext_authz/v3"
 	headermutationv3 "github.com/envoyproxy/go-control-plane/envoy/extensions/filters/http/header_mutation/v3"
@@ -196,8 +196,11 @@ func SetTimeouts(tcpIdle, httpStream, connect, route, clusterIdle time.Duration)
 // filter chain or reach Authelia/upstream. Envoy matches case-insensitively.
 func clientSpoofableIdentityHeaders() []string {
 	return []string{
-		"x-bfl-user",
-		"x-caller-appid",
+		"x-bfl-user", "x-caller-appid", "x-caller-user", "x-olares-caller-jwt",
+		"remote-user", "remote-groups", "remote-name", "remote-email", "remote-access-token", "authelia-nonce",
+		// Forwarding context is regenerated from the accepted connection.
+		"forwarded", "x-forwarded-for", "x-real-ip", "x-original-forwarded-for", "x-envoy-external-address",
+		"x-forwarded-host", "x-forwarded-proto", "x-forwarded-port", "x-forwarded-uri", "x-forwarded-method", "x-original-url", "x-original-method",
 	}
 }
 
@@ -214,42 +217,72 @@ func spoofableAppIdentityHeadersToRemove() []string {
 
 const earlyHeaderMutationExtensionName = "envoy.http.early_header_mutation.header_mutation"
 
-// buildEarlyClientIdentityStripExtensions strips forged north-south identity
-// headers before the HTTP filter chain runs.
-func buildEarlyClientIdentityStripExtensions() []*corev3.TypedExtensionConfig {
-	mutations := make([]*mutationrulesv3.HeaderMutation, 0, len(clientSpoofableIdentityHeaders()))
-	for _, h := range clientSpoofableIdentityHeaders() {
+// clientHeaderSanitizationMutations gives early mutation and the first
+// HTTP filter the same policy for reserved identity headers.
+func clientHeaderSanitizationMutations() []*mutationrulesv3.HeaderMutation {
+	mutations := make([]*mutationrulesv3.HeaderMutation, 0, len(clientSpoofableIdentityHeaders())+2)
+	for _, header := range clientSpoofableIdentityHeaders() {
+		mutations = append(mutations, &mutationrulesv3.HeaderMutation{Action: &mutationrulesv3.HeaderMutation_Remove{Remove: header}})
+	}
+	for _, prefix := range []string{"remote-", "authelia-"} {
 		mutations = append(mutations, &mutationrulesv3.HeaderMutation{
-			Action: &mutationrulesv3.HeaderMutation_Remove{Remove: h},
+			Action: &mutationrulesv3.HeaderMutation_RemoveOnMatch_{
+				RemoveOnMatch: &mutationrulesv3.HeaderMutation_RemoveOnMatch{
+					KeyMatcher: &matcherv3.StringMatcher{MatchPattern: &matcherv3.StringMatcher_Prefix{Prefix: prefix}, IgnoreCase: true},
+				},
+			},
 		})
 	}
+	return mutations
+}
+
+// buildEarlyClientIdentityStripExtensions prepares inbound identity headers
+// before the HTTP filter chain. Auth and business hops set forwarding context.
+func buildEarlyClientIdentityStripExtensions() []*corev3.TypedExtensionConfig {
 	return []*corev3.TypedExtensionConfig{{
-		Name: earlyHeaderMutationExtensionName,
-		TypedConfig: mustAny(&earlyheadermutationv3.HeaderMutation{
-			Mutations: mutations,
-		}),
+		Name:        earlyHeaderMutationExtensionName,
+		TypedConfig: mustAny(&earlyheadermutationv3.HeaderMutation{Mutations: clientHeaderSanitizationMutations()}),
 	}}
 }
 
-// buildClientIdentityStripFilter strips the same forged headers again as the
-// first HTTP filter (before ExtAuth) so any path that skipped early mutation
-// still cannot carry client-supplied identity into ExtAuth or upstream.
+// Repeat the strip before ExtAuth so paths that skip early mutation cannot
+// introduce client-provided identities into the authorization request.
 func buildClientIdentityStripFilter() *hcmv3.HttpFilter {
-	mutations := make([]*mutationrulesv3.HeaderMutation, 0, len(clientSpoofableIdentityHeaders()))
-	for _, h := range clientSpoofableIdentityHeaders() {
-		mutations = append(mutations, &mutationrulesv3.HeaderMutation{
-			Action: &mutationrulesv3.HeaderMutation_Remove{Remove: h},
-		})
-	}
 	return &hcmv3.HttpFilter{
 		Name: "envoy.filters.http.header_mutation",
-		ConfigType: &hcmv3.HttpFilter_TypedConfig{
-			TypedConfig: mustAny(&headermutationv3.HeaderMutation{
-				Mutations: &headermutationv3.Mutations{
-					RequestMutations: mutations,
-				},
-			}),
-		},
+		ConfigType: &hcmv3.HttpFilter_TypedConfig{TypedConfig: mustAny(&headermutationv3.HeaderMutation{
+			Mutations: &headermutationv3.Mutations{RequestMutations: clientHeaderSanitizationMutations()},
+		})},
+	}
+}
+
+// The port-80 intranet proxy opens a TLS connection to the PROXY listener
+// on the same node. Use the physical socket addresses: PROXY metadata can
+// replace the apparent client and local addresses. Remote frpc connections
+// on this listener and direct TLS on the public listener retain HTTPS.
+const intranetForwardedProto = `function envoy_on_request(handle)
+  local host = (handle:headers():get(":authority") or ""):lower()
+  if not host:match("^[%w.-]+%.olares%.local$") then
+    return
+  end
+
+  local stream = handle:streamInfo()
+  local remote = stream:downstreamDirectRemoteAddress():match("^(.+):%d+$")
+  local local_address = stream:downstreamDirectLocalAddress():match("^(.+):%d+$")
+  if remote and remote == local_address then
+    handle:headers():replace("x-forwarded-proto", "http")
+  end
+end
+`
+
+func buildIntranetForwardedProtoFilter() *hcmv3.HttpFilter {
+	return &hcmv3.HttpFilter{
+		Name: "envoy.filters.http.lua",
+		ConfigType: &hcmv3.HttpFilter_TypedConfig{TypedConfig: mustAny(&luav3.Lua{
+			DefaultSourceCode: &corev3.DataSource{
+				Specifier: &corev3.DataSource_InlineString{InlineString: intranetForwardedProto},
+			},
+		})},
 	}
 }
 
@@ -257,9 +290,12 @@ func buildClientIdentityStripFilter() *hcmv3.HttpFilter {
 // All callers use well-known Envoy types whose type URLs are always registered,
 // so a failure here indicates a programming error rather than a runtime condition.
 func mustAny(m proto.Message) *anypb.Any {
-	a, err := anypb.New(m)
-	if err != nil {
-		panic(fmt.Sprintf("anypb.New(%T): %v", m, err))
+	// xDS hashes the encoded resource, including the opaque bytes in Any.
+	// Sort nested protobuf maps before packing so a no-op translation does
+	// not publish a new version that Envoy can ACK without reloading.
+	a := &anypb.Any{}
+	if err := anypb.MarshalFrom(a, m, proto.MarshalOptions{Deterministic: true}); err != nil {
+		panic(fmt.Sprintf("pack Envoy config %T: %v", m, err))
 	}
 	return a
 }
@@ -338,6 +374,19 @@ func (t *XdsTranslator) Translate(xdsIR *ir.Xds) *message.XdsSnapshot {
 	// referenced by name.  This means cert rotation only updates the Secret
 	// resource; the Listener itself is unchanged → no Envoy listener drain.
 	for _, s := range xdsIR.Secrets {
+		if s.TrustedCA != "" {
+			snap.Secrets = append(snap.Secrets, &tlsv3.Secret{
+				Name: s.Name,
+				Type: &tlsv3.Secret_ValidationContext{
+					ValidationContext: &tlsv3.CertificateValidationContext{
+						TrustedCa: &corev3.DataSource{
+							Specifier: &corev3.DataSource_InlineString{InlineString: s.TrustedCA},
+						},
+					},
+				},
+			})
+			continue
+		}
 		snap.Secrets = append(snap.Secrets, &tlsv3.Secret{
 			Name: s.Name,
 			Type: &tlsv3.Secret_TlsCertificate{
@@ -633,7 +682,7 @@ func buildMultiUserHTTPSListener(port uint32, proxyProtocol bool, httpListeners 
 				{Header: &corev3.HeaderValue{Key: "X-Forwarded-Host", Value: "%REQ(:AUTHORITY)%"}, AppendAction: corev3.HeaderValueOption_OVERWRITE_IF_EXISTS_OR_ADD},
 				{Header: &corev3.HeaderValue{Key: "X-Forwarded-Proto", Value: xForwardedProtoValue}, AppendAction: corev3.HeaderValueOption_OVERWRITE_IF_EXISTS_OR_ADD},
 				{Header: &corev3.HeaderValue{Key: "X-Real-IP", Value: "%DOWNSTREAM_REMOTE_ADDRESS_WITHOUT_PORT%"}, AppendAction: corev3.HeaderValueOption_OVERWRITE_IF_EXISTS_OR_ADD},
-				{Header: &corev3.HeaderValue{Key: "X-Original-Forwarded-For", Value: "%REQ(X-FORWARDED-FOR)%"}, AppendAction: corev3.HeaderValueOption_OVERWRITE_IF_EXISTS_OR_ADD},
+				{Header: &corev3.HeaderValue{Key: "X-Forwarded-For", Value: "%DOWNSTREAM_REMOTE_ADDRESS_WITHOUT_PORT%"}, AppendAction: corev3.HeaderValueOption_OVERWRITE_IF_EXISTS_OR_ADD},
 			},
 			// Client identity forgeries are stripped in HCM early mutation + a
 			// HeaderMutation filter before ExtAuth. RDS must not remove
@@ -662,6 +711,9 @@ func buildMultiUserHTTPSListener(port uint32, proxyProtocol bool, httpListeners 
 		//
 		// RBAC runs before ext_authz so a source-CIDR deny does not call Authelia.
 		httpFilters := []*hcmv3.HttpFilter{buildClientIdentityStripFilter()}
+		if proxyProtocol {
+			httpFilters = append(httpFilters, buildIntranetForwardedProtoFilter())
+		}
 		httpFilters = append(httpFilters, &hcmv3.HttpFilter{
 			Name:       "envoy.filters.http.rbac",
 			ConfigType: &hcmv3.HttpFilter_TypedConfig{TypedConfig: mustAny(&rbac_filterv3.RBAC{})},
@@ -700,8 +752,8 @@ func buildMultiUserHTTPSListener(port uint32, proxyProtocol bool, httpListeners 
 					},
 				},
 			},
-			HttpFilters:                    httpFilters,
-			EarlyHeaderMutationExtensions:  buildEarlyClientIdentityStripExtensions(),
+			HttpFilters:                   httpFilters,
+			EarlyHeaderMutationExtensions: buildEarlyClientIdentityStripExtensions(),
 			UpgradeConfigs: []*hcmv3.HttpConnectionManager_UpgradeConfig{
 				{UpgradeType: "websocket"},
 				{UpgradeType: "tailscale-control-protocol"},
@@ -1051,9 +1103,18 @@ func buildExtAuthzFilter(autheliaClusterName string, clusterMap map[string]*ir.C
 		return nil
 	}
 
+	authUser := userName
+	if clusterIR.UpstreamMTLS != nil {
+		authUser = ""
+	}
+	httpService := buildAutheliaHttpService(autheliaClusterName, clusterIR.Host, autheliaVerifyPathPrefix, authUser)
+	if clusterIR.UpstreamMTLS != nil {
+		httpService.ServerUri.Uri = fmt.Sprintf("https://%s:%d", clusterIR.Host, clusterIR.Port)
+	}
+
 	extAuthz := &extauthzv3.ExtAuthz{
 		Services: &extauthzv3.ExtAuthz_HttpService{
-			HttpService: buildAutheliaHttpService(autheliaClusterName, clusterIR.Host, autheliaVerifyPathPrefix, userName),
+			HttpService: httpService,
 		},
 		// AllowedHeaders is filter-level (not part of HttpService); per-route
 		// CheckSettings.http_service does not override it.
@@ -1108,9 +1169,11 @@ var (
 )
 
 func autheliaAuthorizationRequest(userName string) *extauthzv3.AuthorizationRequest {
-	return &extauthzv3.AuthorizationRequest{
+	request := &extauthzv3.AuthorizationRequest{
 		HeadersToAdd: []*corev3.HeaderValue{
 			{Key: "X-Forwarded-Proto", Value: xForwardedProtoValue},
+			{Key: "X-Forwarded-For", Value: "%DOWNSTREAM_REMOTE_ADDRESS_WITHOUT_PORT%"},
+			{Key: "X-Real-IP", Value: "%DOWNSTREAM_REMOTE_ADDRESS_WITHOUT_PORT%"},
 			// Authelia ForwardAuth/Verify uses these for the post-login rd=
 			// target. Values are Envoy formatters evaluated from the original
 			// downstream request (not the /api/verify/<path> check URI).
@@ -1119,9 +1182,12 @@ func autheliaAuthorizationRequest(userName string) *extauthzv3.AuthorizationRequ
 			{Key: "X-Forwarded-Host", Value: "%REQ(:AUTHORITY)%"},
 			{Key: "X-Original-Method", Value: "%REQ(:METHOD)%"},
 			{Key: "X-Forwarded-Method", Value: "%REQ(:METHOD)%"},
-			{Key: "X-BFL-USER", Value: userName},
 		},
 	}
+	if userName != "" {
+		request.HeadersToAdd = append(request.HeadersToAdd, &corev3.HeaderValue{Key: "X-BFL-USER", Value: userName})
+	}
+	return request
 }
 
 func autheliaAuthorizationResponse() *extauthzv3.AuthorizationResponse {
@@ -1597,7 +1663,7 @@ func buildL7Cluster(c *ir.ClusterIR) *clusterv3.Cluster {
 	if !c.UseDNS {
 		discoveryType = clusterv3.Cluster_STATIC
 	}
-	return &clusterv3.Cluster{
+	cluster := &clusterv3.Cluster{
 		Name:                 c.Name,
 		ClusterDiscoveryType: &clusterv3.Cluster_Type{Type: discoveryType},
 		ConnectTimeout:       durationpb.New(connectTimeout),
@@ -1623,6 +1689,47 @@ func buildL7Cluster(c *ir.ClusterIR) *clusterv3.Cluster {
 				}},
 			}},
 		},
+	}
+	if c.UpstreamMTLS != nil {
+		cluster.TransportSocket = buildUpstreamMTLSTransport(c.UpstreamMTLS)
+	}
+	return cluster
+}
+
+func buildUpstreamMTLSTransport(m *ir.UpstreamMTLSIR) *corev3.TransportSocket {
+	ads := &corev3.ConfigSource{
+		ConfigSourceSpecifier: &corev3.ConfigSource_Ads{Ads: &corev3.AggregatedConfigSource{}},
+		ResourceApiVersion:    corev3.ApiVersion_V3,
+	}
+	tlsContext := &tlsv3.UpstreamTlsContext{
+		Sni: m.SNI,
+		CommonTlsContext: &tlsv3.CommonTlsContext{
+			TlsCertificateSdsSecretConfigs: []*tlsv3.SdsSecretConfig{{
+				Name:      m.ClientCertSDS,
+				SdsConfig: ads,
+			}},
+			ValidationContextType: &tlsv3.CommonTlsContext_CombinedValidationContext{
+				CombinedValidationContext: &tlsv3.CommonTlsContext_CombinedCertificateValidationContext{
+					DefaultValidationContext: &tlsv3.CertificateValidationContext{
+						MatchTypedSubjectAltNames: []*tlsv3.SubjectAltNameMatcher{{
+							SanType: tlsv3.SubjectAltNameMatcher_DNS,
+							Matcher: &matcherv3.StringMatcher{
+								MatchPattern: &matcherv3.StringMatcher_Exact{Exact: m.SNI},
+							},
+						}},
+					},
+					ValidationContextSdsSecretConfig: &tlsv3.SdsSecretConfig{
+						Name:      m.TrustedCACerts,
+						SdsConfig: ads,
+					},
+				},
+			},
+			AlpnProtocols: []string{"h2", "http/1.1"},
+		},
+	}
+	return &corev3.TransportSocket{
+		Name:       "envoy.transport_sockets.tls",
+		ConfigType: &corev3.TransportSocket_TypedConfig{TypedConfig: mustAny(tlsContext)},
 	}
 }
 

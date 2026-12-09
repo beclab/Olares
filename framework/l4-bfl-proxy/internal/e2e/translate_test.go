@@ -1,6 +1,8 @@
 package e2e
 
 import (
+	"bytes"
+	_ "embed"
 	"encoding/json"
 	"flag"
 	"os"
@@ -19,6 +21,13 @@ import (
 )
 
 var update = flag.Bool("update", false, "update golden files")
+
+// Keep the expected filter data independent of the translator used to produce xDS.
+//
+//go:embed testdata/entry-request-mutations.json
+var entryRequestMutations []byte
+
+const mutationsReference = `"@fixture/entry-request-mutations"`
 
 // ---------------------------------------------------------------------------
 // test cases
@@ -270,13 +279,17 @@ func runE2E(t *testing.T, name string, resources *message.Resources) {
 		"clusters":  gotClusters,
 		"routes":    gotRoutes,
 	}
-	gotJSON, err := json.MarshalIndent(got, "", "  ")
+	gotJSON, err := json.Marshal(got)
 	require.NoError(t, err)
 
 	goldenPath := filepath.Join("testdata", name+".json")
 
 	if *update {
-		err := os.WriteFile(goldenPath, append(gotJSON, '\n'), 0644)
+		var shared, pretty bytes.Buffer
+		require.NoError(t, json.Compact(&shared, entryRequestMutations))
+		withRefs := bytes.ReplaceAll(gotJSON, shared.Bytes(), []byte(mutationsReference))
+		require.NoError(t, json.Indent(&pretty, withRefs, "", "  "))
+		err := os.WriteFile(goldenPath, append(pretty.Bytes(), '\n'), 0644)
 		require.NoError(t, err)
 		t.Logf("updated golden file: %s", goldenPath)
 		return
@@ -285,7 +298,8 @@ func runE2E(t *testing.T, name string, resources *message.Resources) {
 	goldenData, err := os.ReadFile(goldenPath)
 	require.NoError(t, err, "golden file not found, run with -update to generate: %s", goldenPath)
 
-	assert.JSONEq(t, string(goldenData), string(gotJSON),
+	expanded := bytes.ReplaceAll(goldenData, []byte(mutationsReference), entryRequestMutations)
+	assert.JSONEq(t, string(expanded), string(gotJSON),
 		"envoy config mismatch for test case %q, run with -update to regenerate golden file", name)
 }
 
