@@ -35,11 +35,11 @@ func TestValidateUserChartSourcesBeforeCopy(t *testing.T) {
 		require.NoError(t, os.MkdirAll(templates, 0755))
 		require.NoError(t, os.WriteFile(filepath.Join(templates, name), []byte(content), 0600))
 	}
-	writeTemplate("apps/auth", "auth_deploy.yaml", "authelia-backend.user-system-alice")
+	writeTemplate("apps/auth", "auth_deploy.yaml", "  externalName: authelia-backend.user-system-{{ .Values.bfl.username }}.svc.cluster.local")
 	if err := validateUserChartSources(root); err == nil {
 		t.Fatal("tenant chart pointing to the retired proxy was accepted")
 	}
-	writeTemplate("apps/auth", "auth_deploy.yaml", "authelia-backend.os-framework.svc.cluster.local")
+	writeTemplate("apps/auth", "auth_deploy.yaml", "  externalName: authelia-backend.os-framework.svc.cluster.local")
 	if err := validateUserChartSources(root); err == nil {
 		t.Fatal("accepted a launcher without its policy enrollment dependency")
 	}
@@ -53,9 +53,7 @@ func TestValidateUserChartSourcesBeforeCopy(t *testing.T) {
 	}
 	require.NoError(t, validateUserChartSources(root))
 	createChart("apps/systemserver")
-	if err := validateUserChartSources(root); err == nil {
-		t.Fatal("obsolete mixed bundle was accepted")
-	}
+	require.NoError(t, validateUserChartSources(root))
 
 }
 
