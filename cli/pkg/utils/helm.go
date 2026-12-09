@@ -4,20 +4,25 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 	"time"
 
-	"helm.sh/helm/v3/pkg/storage/driver"
-
 	"github.com/beclab/Olares/cli/pkg/core/logger"
+	fm "github.com/beclab/Olares/framework/app-service/networkpolicy/frameworkmesh"
 	"github.com/pkg/errors"
 	"helm.sh/helm/v3/pkg/action"
 	helmLoader "helm.sh/helm/v3/pkg/chart/loader"
+	"helm.sh/helm/v3/pkg/chartutil"
 	"helm.sh/helm/v3/pkg/cli"
 	"helm.sh/helm/v3/pkg/downloader"
 	"helm.sh/helm/v3/pkg/getter"
+	"helm.sh/helm/v3/pkg/kube"
 	"helm.sh/helm/v3/pkg/release"
+	"helm.sh/helm/v3/pkg/storage/driver"
 	"k8s.io/client-go/rest"
 )
+
+const helmOperationTimeout = 5 * time.Minute
 
 // Config helm client config.
 type Config struct {
@@ -46,6 +51,7 @@ func InitConfig(kubeConfig *rest.Config, namespace string) (*action.Configuratio
 		return nil, nil, err
 	}
 
+	actionConfig.KubeClient = &trafficGroupHelmClient{Client: actionConfig.KubeClient.(*kube.Client)}
 	return actionConfig, settings, nil
 }
 
@@ -60,7 +66,12 @@ func InstallCharts(ctx context.Context, actionConfig *action.Configuration, sett
 		instClient.CreateNamespace = true
 	}
 	instClient.Namespace = namespace
-	instClient.Timeout = 300 * time.Second
+	instClient.Timeout = helmOperationTimeout
+	var err error
+	instClient.PostRenderer, err = newMeshOwnershipRenderer(ctx, actionConfig, appName, namespace)
+	if err != nil {
+		return err
+	}
 
 	if repoURL != "" {
 		instClient.RepoURL = repoURL
@@ -88,10 +99,21 @@ func InstallCharts(ctx context.Context, actionConfig *action.Configuration, sett
 // UpgradeCharts upgrades helm chart using action config and environment settings.
 func UpgradeCharts(ctx context.Context, actionConfig *action.Configuration, settings *cli.EnvSettings,
 	appName, chartName, repoURL, namespace string, vals map[string]interface{}, reuseValue bool) error {
+	return upgradeCharts(ctx, actionConfig, settings, appName, chartName, repoURL, namespace, vals, reuseValue, false)
+}
+
+func upgradeCharts(ctx context.Context, actionConfig *action.Configuration, settings *cli.EnvSettings,
+	appName, chartName, repoURL, namespace string, vals map[string]interface{}, reuseValue, waitReady bool) error {
 	client := action.NewUpgrade(actionConfig)
+	client.Wait = waitReady
 	client.Namespace = namespace
-	client.Timeout = 300 * time.Second
+	client.Timeout = helmOperationTimeout
 	client.MaxHistory = 10
+	var err error
+	client.PostRenderer, err = newMeshOwnershipRenderer(ctx, actionConfig, appName, namespace)
+	if err != nil {
+		return err
+	}
 	if reuseValue {
 		client.ReuseValues = true
 	}
@@ -107,6 +129,96 @@ func UpgradeCharts(ctx context.Context, actionConfig *action.Configuration, sett
 	}
 	logReleaseUpgrade(r)
 	return nil
+}
+
+// UpgradeBFLLauncher creates the tenant policies in a separate Helm revision
+// before rolling the BFL workload onto the strict Server selector.
+func UpgradeBFLLauncher(ctx context.Context, config *rest.Config, cfg *action.Configuration, settings *cli.EnvSettings,
+	name, path, namespace string, values map[string]interface{}, reuseValues bool) error {
+	// Allow both Helm revisions their operation timeout, plus policy readiness
+	// and recovery. The caller can still cancel the launcher upgrade.
+	ctx, cancel := context.WithTimeout(ctx, 2*helmOperationTimeout+3*time.Minute)
+	defer cancel()
+	bfl, ok := values["bfl"].(map[string]interface{})
+	if !ok {
+		return fmt.Errorf("launcher values are missing bfl settings")
+	}
+	if err := RecoverLauncherUpgrade(ctx, cfg, name); err != nil {
+		return err
+	}
+	chart, err := helmLoader.Load(path)
+	if err != nil {
+		return err
+	}
+	for _, dep := range chart.Metadata.Dependencies {
+		if dep.Name != fm.LauncherEnrollmentChart {
+			continue
+		}
+		if err := action.CheckDependencies(chart, chart.Metadata.Dependencies); err != nil {
+			return err
+		}
+		last, err := cfg.Releases.Last(name)
+		if err != nil && !errors.Is(err, driver.ErrReleaseNotFound) {
+			return err
+		}
+		var previousChart string
+		if last != nil {
+			if last.Chart == nil || last.Chart.Name() == "" {
+				return fmt.Errorf("launcher release %s is missing chart metadata", name)
+			}
+			previousChart = last.Chart.Name()
+			previous, _ := last.Config["bfl"].(map[string]interface{})
+			for _, key := range []string{"appKey", "appSecret"} {
+				if value, ok := previous[key]; ok {
+					bfl[key] = value
+				}
+			}
+			values = chartutil.MergeTables(values, last.Config)
+		}
+		return fm.InstallLauncher(previousChart, func() error {
+			enrollment := filepath.Join(path, "charts", fm.LauncherEnrollmentChart)
+			if last == nil {
+				return InstallCharts(ctx, cfg, settings, name, enrollment, "", namespace, nil)
+			}
+			return upgradeCharts(ctx, cfg, settings, name, enrollment, "", namespace, nil, false, false)
+		}, func() error {
+			return WaitForLauncherPolicies(ctx, config, namespace, true)
+		}, func() error {
+			return upgradeCharts(ctx, cfg, settings, name, path, "", namespace, values, false, true)
+		})
+	}
+	// Older launcher bundles used two phases within the workload chart.
+	enforced := false
+	previousRelease, err := cfg.Releases.Deployed(name)
+	if errors.Is(err, driver.ErrNoDeployedReleases) || errors.Is(err, driver.ErrReleaseNotFound) {
+		previousRelease, err = cfg.Releases.Last(name)
+		if err == nil && previousRelease.Info.Status != release.StatusFailed {
+			return fmt.Errorf("launcher %s has no usable deployed revision", name)
+		}
+	}
+	if err != nil && !errors.Is(err, driver.ErrReleaseNotFound) {
+		return err
+	}
+	if previousRelease != nil {
+		previous, _ := previousRelease.Config["bfl"].(map[string]interface{})
+		enforced = previous["enforceAPIMesh"] == true
+		reuseValues = true
+		// Bootstrap retries must retain the credentials already stored by Helm.
+		for _, key := range []string{"appKey", "appSecret"} {
+			if _, ok := previous[key]; ok {
+				delete(bfl, key)
+			}
+		}
+	}
+	_, tenantAPIErr := os.Stat(filepath.Join(path, "templates", "bfl-tenant-api-mtls.yaml"))
+	if tenantAPIErr != nil && !os.IsNotExist(tenantAPIErr) {
+		return tenantAPIErr
+	}
+	return stageBFLLauncherMesh(bfl, enforced, reuseValues, func(reuse, waitReady bool) error {
+		return upgradeCharts(ctx, cfg, settings, name, path, "", namespace, values, reuse, waitReady)
+	}, func() error {
+		return WaitForLauncherPolicies(ctx, config, namespace, tenantAPIErr == nil)
+	})
 }
 
 // UninstallCharts upgrades helm chart using action config.
