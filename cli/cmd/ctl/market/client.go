@@ -76,6 +76,17 @@ func NewMarketClient(hc, uploadHC *http.Client, rp *credential.ResolvedProfile, 
 }
 
 func (c *MarketClient) doRequest(ctx context.Context, method, path string, body interface{}) (*APIResponse, error) {
+	return c.doJSON(ctx, c.httpClient, method, path, body)
+}
+
+// doLongRequest is doRequest for a call the backend answers only when the
+// operation is over (POST /apps/restart: stop, wait for stopped, resume). It
+// uses the untimed client, so ctx must carry the deadline.
+func (c *MarketClient) doLongRequest(ctx context.Context, method, path string, body interface{}) (*APIResponse, error) {
+	return c.doJSON(ctx, c.uploadClient, method, path, body)
+}
+
+func (c *MarketClient) doJSON(ctx context.Context, client *http.Client, method, path string, body interface{}) (*APIResponse, error) {
 	var reqBody io.Reader
 	if body != nil {
 		data, err := json.Marshal(body)
@@ -93,7 +104,7 @@ func (c *MarketClient) doRequest(ctx context.Context, method, path string, body 
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
 
-	return c.executeRequest(c.httpClient, req)
+	return c.executeRequest(client, req)
 }
 
 func (c *MarketClient) doMultipart(ctx context.Context, path, filename string, data io.Reader, source string) (*APIResponse, error) {
