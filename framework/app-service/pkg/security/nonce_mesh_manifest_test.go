@@ -222,7 +222,7 @@ func TestTenantNATSMeshKeepsServerFirstTrafficIntercepted(t *testing.T) {
 	}
 }
 
-const authReleaseImage = "beclab/auth@sha256:6168bd3a86e4d5d57810433a8a651862f91f316453477e708f22e516cae13454"
+const authReleaseImage = "beclab/auth@sha256:63da1938acadc0de8be053a4b2f0998b0168cfa9deb23493bca31983a19683b0"
 
 func TestAutheliaColdStartUsesCompatibleLLDAPIdentity(t *testing.T) {
 	docs := renderNonceManifests(t, "os-framework", "alice",
