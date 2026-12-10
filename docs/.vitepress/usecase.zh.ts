@@ -554,6 +554,10 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
               text: "Valheim",
               link: "/zh/use-cases/valheim",
             },
+            {
+              text: "PhotoPrism",
+              link: "/zh/use-cases/photoprism",
+            },
           ]
         },
         {
