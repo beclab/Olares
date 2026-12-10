@@ -79,7 +79,7 @@ func TestEntryIdentityRealEnvoy(t *testing.T) {
 	}
 	app := desktopEntrance()
 	app.SetName("app-olares-app-files")
-	policy := desiredApplicationExtAuthSecurityPolicy(app)
+	policy := desiredApplicationExtAuthSecurityPolicy(app, autheliaNSForSRR(app))
 	ops := entryPatchSpec(GatewayRef{}, app)["jsonPatches"].([]any)
 	authRequest := ops[0].(map[string]any)["operation"].(map[string]any)["value"]
 	checkPath := ops[1].(map[string]any)["operation"].(map[string]any)["value"]

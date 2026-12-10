@@ -26,14 +26,22 @@ func listener(name string) unstructured.Unstructured {
 	}
 	return server(name, int64(l.Port), labels)
 }
+
+// Keep one Linkerd route per exact operation. Independent caller grants can
+// then be revoked without competing routes on the same Server.
 func protectedCall(c rules.HTTPCall) []unstructured.Unstructured {
 	ns, sa, _ := strings.Cut(c.Caller, "/")
-	return routeObjects(c.Listener, c.Name, []any{httpMatch(c.Method, c.Path, c.PathType, "")}, []any{serviceAccount(ns, sa)})
+	return ActivationObjects(c.Listener, c.RouteName(), c.Name, []any{httpMatch(c.Method, c.Path, c.PathType, "")},
+		[]map[string]string{{"namespace": ns, "name": sa}}, true)
 }
 func protectedCalls(parent string) []unstructured.Unstructured {
 	var out []unstructured.Unstructured
 	for _, c := range rules.ProtectedCalls(parent) {
-		out = append(out, protectedCall(c)...)
+		objects := protectedCall(c)
+		if objects[0].GetName() != c.Name {
+			objects = objects[1:]
+		}
+		out = append(out, objects...)
 	}
 	return out
 }

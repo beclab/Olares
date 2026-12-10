@@ -93,14 +93,6 @@ func Parse(raw []byte) (*Revision, error) {
 			}
 		}
 	}
-	seen := map[string]bool{}
-	for _, c := range c.ProtectedHTTP {
-		key := c.Listener + " " + c.Method + " " + c.PathType + " " + c.Path
-		if seen[key] {
-			return nil, fmt.Errorf("ambiguous HTTP match on %s", c.Listener)
-		}
-		seen[key] = true
-	}
 	return &Revision{data: c}, nil
 }
 

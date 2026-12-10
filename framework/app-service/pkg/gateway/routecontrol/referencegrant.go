@@ -259,19 +259,21 @@ func autheliaNSForSRR(srr *srrv1alpha1.SharedRouteRegistry) string {
 func autheliaReferenceGrantName(srr *srrv1alpha1.SharedRouteRegistry) string {
 	// The grant is per entrance: removing an unrelated no-auth route in
 	// the same namespace must not withdraw a protected route's grant.
-	key := sha256.Sum256([]byte(srr.Namespace + "/" + srr.Name))
-	return fmt.Sprintf("allow-authelia-%x", key[:16])
+	return "allow-authelia-" + backendRouteID(client.ObjectKeyFromObject(srr))
 }
 
 // applyAutheliaReferenceGrant allows SecurityPolicy in the app namespace to
-// reference only the tenant authorization proxy on an existing installation.
+// reference only the Auth service selected by the installed tenant contract.
 func applyAutheliaReferenceGrant(ctx context.Context, c client.Client, srr *srrv1alpha1.SharedRouteRegistry) error {
-	ns := autheliaNSForSRR(srr)
+	ns, err := entryAuthNamespace(ctx, c, srr)
+	if err != nil {
+		return err
+	}
 	if ns == "" {
 		return fmt.Errorf("application SRR %s/%s missing %s for Authelia ReferenceGrant",
 			srr.Namespace, srr.Name, gateway.AnnotationExtAuthUser)
 	}
-	if err := pruneAuthReferenceGrants(ctx, c, srr, ns); err != nil {
+	if err := pruneAuthReferenceGrants(ctx, c, client.ObjectKeyFromObject(srr), ns); err != nil {
 		return err
 	}
 	name := autheliaReferenceGrantName(srr)
@@ -312,7 +314,7 @@ func applyAutheliaReferenceGrant(ctx context.Context, c client.Client, srr *srrv
 
 	current := &unstructured.Unstructured{}
 	current.SetGroupVersionKind(referenceGrantGVK)
-	err := c.Get(ctx, types.NamespacedName{Namespace: ns, Name: name}, current)
+	err = c.Get(ctx, types.NamespacedName{Namespace: ns, Name: name}, current)
 	switch {
 	case apierrors.IsNotFound(err):
 		return c.Create(ctx, desired)
@@ -330,18 +332,18 @@ func applyAutheliaReferenceGrant(ctx context.Context, c client.Client, srr *srrv
 }
 
 func deleteAutheliaReferenceGrant(ctx context.Context, c client.Client, srr *srrv1alpha1.SharedRouteRegistry) error {
-	return pruneAuthReferenceGrants(ctx, c, srr, "")
+	return pruneAuthReferenceGrants(ctx, c, client.ObjectKeyFromObject(srr), "")
 }
 
-func pruneAuthReferenceGrants(ctx context.Context, c client.Client, srr *srrv1alpha1.SharedRouteRegistry, keep string) error {
+func pruneAuthReferenceGrants(ctx context.Context, c client.Client, key client.ObjectKey, keep string) error {
 	list := &unstructured.UnstructuredList{}
 	list.SetGroupVersionKind(referenceGrantGVK.GroupVersion().WithKind("ReferenceGrantList"))
-	if err := c.List(ctx, list, client.MatchingLabels{ManagedByLabel: ManagedByValue, InstanceLabel: srr.Name}); err != nil {
+	if err := c.List(ctx, list, client.MatchingLabels{ManagedByLabel: ManagedByValue, InstanceLabel: key.Name}); err != nil {
 		return client.IgnoreNotFound(err)
 	}
 	for i := range list.Items {
 		obj := &list.Items[i]
-		if obj.GetName() != autheliaReferenceGrantName(srr) || obj.GetNamespace() == keep {
+		if obj.GetName() != "allow-authelia-"+backendRouteID(key) || obj.GetNamespace() == keep {
 			continue
 		}
 		uid, version := obj.GetUID(), obj.GetResourceVersion()

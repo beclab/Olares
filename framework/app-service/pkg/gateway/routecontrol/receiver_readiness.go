@@ -59,7 +59,11 @@ func routeReceiversReady(ctx context.Context, c client.Reader, gw GatewayRef, r 
 		}
 	}
 	if !isApplicationSRR(r) || srrAuthMode(r) != gateway.AuthModeNone {
-		want := desiredRouteSecurityPolicy(r)
+		authNS, err := entryAuthNamespace(ctx, c, r)
+		if err != nil {
+			return err
+		}
+		want := desiredRouteSecurityPolicy(r, authNS)
 		if want == nil {
 			return fmt.Errorf("missing entry authorization")
 		}
@@ -85,7 +89,20 @@ func routeReceiversReady(ctx context.Context, c client.Reader, gw GatewayRef, r 
 	}
 	if direct {
 		if !login {
-			return fmt.Errorf("protected Entry has no tenant authorization proxy")
+			var deny, policy netv1.NetworkPolicy
+			if err := c.Get(ctx, client.ObjectKey{Namespace: "os-framework", Name: catalog.NamespaceDenyIngress}, &deny); err != nil {
+				return err
+			}
+			if !catalog.IsDeny(&deny) {
+				return fmt.Errorf("framework ingress isolation is pending")
+			}
+			if err := c.Get(ctx, client.ObjectKey{Namespace: "os-framework", Name: catalog.Prefix + "auth-backend-http-mesh"}, &policy); err != nil {
+				return err
+			}
+			if !catalog.GatewayVerifyTransportReady(&policy) {
+				return fmt.Errorf("waiting for gateway transport to Auth")
+			}
+			return nil
 		}
 		tenant := strings.TrimPrefix(ns, "user-system-")
 		var space core.Namespace

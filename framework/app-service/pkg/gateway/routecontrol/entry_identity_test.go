@@ -98,7 +98,7 @@ func TestEntryIdentityResponseAndIngressContract(t *testing.T) {
 	if stampedBFLUser(legacy) != "" {
 		t.Fatal("legacy route annotation would overwrite the session user after authorization")
 	}
-	p := desiredApplicationExtAuthSecurityPolicy(desktopEntrance())
+	p := desiredApplicationExtAuthSecurityPolicy(desktopEntrance(), autheliaNSForSRR(desktopEntrance()))
 	if open, _, _ := unstructured.NestedBool(p.Object, "spec", "extAuth", "failOpen"); open {
 		t.Fatal("authorization fails open")
 	}

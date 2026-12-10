@@ -62,13 +62,17 @@ func servingReadiness(ctx context.Context, c client.Client, gw GatewayRef, srr *
 	if isSystemDesktopRoute(srr) && srrAuthMode(srr) != gateway.AuthModeExtAuth {
 		return fmt.Errorf("Desktop Entry requires external authorization")
 	}
+	authNS, err := entryAuthNamespace(ctx, c, srr)
+	if err != nil {
+		return err
+	}
 	if srrAuthMode(srr) != gateway.AuthModeNone {
 		policy, err := acceptedGatewayPolicy(ctx, c, securityPolicyGVK, srr.Namespace, securityPolicyName(srr), gw, l4MTLSGatewaySectN)
 		if err != nil {
 			return err
 		}
 		if needsL4Authz(srr) {
-			desired := desiredApplicationExtAuthSecurityPolicy(srr)
+			desired := desiredApplicationExtAuthSecurityPolicy(srr, authNS)
 			if desired == nil || !reflect.DeepEqual(policy.Object["spec"], desired.Object["spec"]) {
 				return fmt.Errorf("Entry does not enforce the expected external authorization")
 			}
@@ -101,7 +105,7 @@ func servingReadiness(ctx context.Context, c client.Client, gw GatewayRef, srr *
 		if !entryParentReadyForSection(check, gw, l4AuthzSection) {
 			return fmt.Errorf("authorization route is not accepted for its current generation")
 		}
-		expected, err := desiredL4AuthzRoute(gw, srr)
+		expected, err := desiredL4AuthzRoute(gw, srr, authNS)
 		if err != nil {
 			return err
 		}
@@ -149,6 +153,21 @@ func usesDirectTenantAuth(ctx context.Context, c client.Reader, space string) (b
 	return catalog.DirectTenantAuthAlias(&alias)
 }
 
+func entryAuthNamespace(ctx context.Context, c client.Reader, srr *srrv1alpha1.SharedRouteRegistry) (string, error) {
+	legacy := autheliaNSForSRR(srr)
+	if legacy == "" || !needsL4Authz(srr) {
+		return legacy, nil
+	}
+	direct, err := usesDirectTenantAuth(ctx, c, "user-space-"+entryTenant(srr))
+	if err != nil {
+		return "", err
+	}
+	if direct {
+		return frameworkmesh.Namespace, nil
+	}
+	return legacy, nil
+}
+
 // Check the receiving mesh policy before publishing a protected entrance.
 func httpRouteMeshDependenciesReady(ctx context.Context, c client.Client, backendNS string, srr *srrv1alpha1.SharedRouteRegistry) error {
 	var ns corev1.Namespace
@@ -178,7 +197,7 @@ func httpRouteMeshDependenciesReady(ctx context.Context, c client.Client, backen
 	}
 	if direct {
 		if !wizard && !isSystemLoginRoute(srr) {
-			return fmt.Errorf("protected Entry has no tenant authorization proxy")
+			return checkMeshEndpoints(ctx, c, frameworkmesh.Namespace, ref, false, defaultGatewayNS)
 		}
 		if srr.Namespace != space {
 			return fmt.Errorf("direct Auth has no current tenant namespace")
@@ -311,6 +330,10 @@ func checkMeshEndpoints(ctx context.Context, c client.Client, ns string, upstrea
 	if service.UID == "" || len(service.Spec.Selector) == 0 {
 		return fmt.Errorf("%s/%s lacks an owned, selector-backed Service", ns, serviceName)
 	}
+	if authCallerNamespace == defaultGatewayNS && (service.Spec.Type != corev1.ServiceTypeClusterIP ||
+		!reflect.DeepEqual(service.Spec.Selector, map[string]string{"app": AutheliaBackendServiceName})) {
+		return fmt.Errorf("gateway session checks require the framework Auth Service")
+	}
 	port, err := resolveServicePort(&service, upstream)
 	if err != nil {
 		return err
@@ -344,12 +367,12 @@ func endpointInboundPolicyReady(ctx context.Context, c client.Client, pod *corev
 	if !mesh.ProxyHasInboundPolicy(pod, policy) {
 		return fmt.Errorf("proxy policy does not match the Pod annotation")
 	}
-	if serviceName == AutheliaBackendServiceName && strings.HasPrefix(authCallerNamespace, "user-space-") {
+	if serviceName == AutheliaBackendServiceName && (authCallerNamespace == defaultGatewayNS || strings.HasPrefix(authCallerNamespace, "user-space-")) {
 		if policy != "deny" || targetPort != AutheliaBackendPort || pod.Namespace != frameworkmesh.Namespace || pod.Labels["app"] != AutheliaBackendServiceName ||
 			(pod.Spec.ServiceAccountName != "os-internal" && pod.Spec.ServiceAccountName != AutheliaBackendServiceName) {
 			return fmt.Errorf("tenant Auth requires its enrolled receiver")
 		}
-		return frameworkmesh.CheckTenantAuth(strings.TrimPrefix(authCallerNamespace, "user-space-"), func(kind, name string) (*unstructured.Unstructured, error) {
+		read := func(kind, name string) (*unstructured.Unstructured, error) {
 			obj := &unstructured.Unstructured{}
 			gvr, err := frameworkmesh.Resource(kind)
 			if err != nil {
@@ -358,7 +381,14 @@ func endpointInboundPolicyReady(ctx context.Context, c client.Client, pod *corev
 			obj.SetGroupVersionKind(gvr.GroupVersion().WithKind(kind))
 			err = c.Get(ctx, client.ObjectKey{Namespace: frameworkmesh.Namespace, Name: name}, obj)
 			return obj, err
-		})
+		}
+		if authCallerNamespace == defaultGatewayNS {
+			if pod.Labels["traffic.olares.io/auth-backend-http"] != "strict" {
+				return fmt.Errorf("gateway session checks require strict Auth enrollment")
+			}
+			return frameworkmesh.CheckGatewayVerify(read)
+		}
+		return frameworkmesh.CheckTenantAuth(strings.TrimPrefix(authCallerNamespace, "user-space-"), read)
 	}
 	if policy == mesh.InboundPolicyClusterAuthenticated {
 		if pod.Namespace == "os-framework" && pod.Labels["traffic.olares.io/auth-backend-http"] == "strict" {

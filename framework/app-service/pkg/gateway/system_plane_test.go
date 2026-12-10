@@ -1,6 +1,8 @@
 package gateway
 
 import (
+	app "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
+	corev1 "k8s.io/api/core/v1"
 	"reflect"
 	"testing"
 
@@ -81,5 +83,52 @@ func TestSystemPlaneHostPatternsEphemeralWizardOnly(t *testing.T) {
 	}
 	if h := SystemPlaneHostPatterns(SystemPlaneServices[3], "alice.olares.com", "guest1", true); len(h) != 0 {
 		t.Fatalf("ephemeral profile should be empty, got %v", h)
+	}
+}
+
+func TestDirectSystemEntrancesFollowRegisteredTenantAndApplication(t *testing.T) {
+	ctx := t.Context()
+	zone := "alice.example.org"
+	ns := "user-space-alice"
+	cm := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "zone-ssl-config", Namespace: ns}, Data: map[string]string{"zone": zone}}
+	a := &app.Application{ObjectMeta: metav1.ObjectMeta{Name: ns + "-olares-app", UID: "system-app", Annotations: map[string]string{AnnotationRouteMode: AnnotationRouteModeGateway}},
+		Spec: app.ApplicationSpec{Name: "olares-app", Appid: "olares-app", Namespace: ns, Owner: "alice"}}
+	for _, name := range []string{"files", "share", "vault", "market", "settings", "profile", "dashboard", "control-hub", "headscale"} {
+		a.Spec.Entrances = append(a.Spec.Entrances, app.Entrance{Name: name, Host: name + "-service", Port: 80})
+	}
+	c := fake.NewClientBuilder().WithScheme(producerTestScheme(t)).WithObjects(a, cm).Build()
+	require.NoError(t, EnsureSystemPlaneRoutes(ctx, c, "alice", zone, ns, false))
+	for _, name := range []string{"sys-desktop", "sys-profile", "sys-auth", "sys-wizard"} {
+		var r srrv1alpha1.SharedRouteRegistry
+		require.NoError(t, c.Get(ctx, client.ObjectKey{Namespace: ns, Name: name}, &r))
+		if name == "sys-wizard" || name == "sys-auth" {
+			require.Error(t, CheckSystemAuthEntrance(ctx, c, &r))
+			continue
+		}
+		require.NoError(t, CheckSystemAuthEntrance(ctx, c, &r))
+		r.Spec.HostPatterns = append(r.Spec.HostPatterns, "desktop.bob.example.org")
+		require.Error(t, CheckSystemAuthEntrance(ctx, c, &r))
+	}
+	for i, e := range a.Spec.Entrances {
+		svc := &corev1.Service{ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: e.Host}}
+		spec, err := BuildSpecForEntrance(a, e, i, len(a.Spec.Entrances), svc, "example.org", srrv1alpha1.EntranceClassApplication)
+		require.NoError(t, err)
+		spec.HostPatterns, err = bindApplicationAuthorities(a.EffectiveSettings("alice"), e.Name, zone, spec.HostPatterns)
+		require.NoError(t, err)
+		_, err = ReconcileForEntrance(ctx, c, a, e, spec)
+		require.NoError(t, err)
+		var r srrv1alpha1.SharedRouteRegistry
+		require.NoError(t, c.Get(ctx, client.ObjectKey{Namespace: ns, Name: ResourceNameForEntranceApp(a.Spec.Appid, e.Name)}, &r))
+		require.NoError(t, CheckSystemAuthEntrance(ctx, c, &r))
+		for _, edit := range []func(*srrv1alpha1.SharedRouteRegistry){
+			func(x *srrv1alpha1.SharedRouteRegistry) { x.OwnerReferences[0].UID = "replaced" },
+			func(x *srrv1alpha1.SharedRouteRegistry) { x.Spec.Upstream.ServiceName = "unregistered" },
+			func(x *srrv1alpha1.SharedRouteRegistry) { x.Annotations[AnnotationExtAuthUser] = "bob" },
+			func(x *srrv1alpha1.SharedRouteRegistry) { x.Spec.HostPatterns = []string{"files.bob.example.org"} },
+		} {
+			invalid := r.DeepCopy()
+			edit(invalid)
+			require.Error(t, CheckSystemAuthEntrance(ctx, c, invalid))
+		}
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -46,6 +47,21 @@ func protectedPeers(calls []rules.HTTPCall) []netv1.NetworkPolicyPeer {
 		}
 	}
 	return peers
+}
+
+// Verify that the observed transport admits the enrolled gateway to Auth's mesh port.
+func GatewayVerifyTransportReady(p *netv1.NetworkPolicy) bool {
+	if p.DeletionTimestamp != nil || p.Namespace != frameworkmesh.Namespace || p.Name != Prefix+"auth-backend-http-mesh" ||
+		p.Labels[OwnerLabel] != Owner || !reflect.DeepEqual(p.Spec.PodSelector, meta.LabelSelector{MatchLabels: rules.WorkloadSelector("os-framework.authelia-backend-strict")}) {
+		return false
+	}
+	peer := namespacedPeer("os-gateway", meshedSelector(rules.WorkloadSelector("os-gateway.app-gateway")))
+	for _, rule := range p.Spec.Ingress {
+		if reflect.DeepEqual(rule.Ports, []netv1.NetworkPolicyPort{TCP(rules.ProxyPort())}) && slices.ContainsFunc(rule.From, func(v netv1.NetworkPolicyPeer) bool { return reflect.DeepEqual(peer, v) }) {
+			return true
+		}
+	}
+	return false
 }
 
 func loadCatalog() map[string][]netv1.NetworkPolicy {

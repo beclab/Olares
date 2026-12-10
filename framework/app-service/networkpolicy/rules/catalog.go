@@ -39,7 +39,11 @@ type Listener struct {
 type HTTPCall struct {
 	Name, Listener, Method, Path, PathType, Caller string
 	Selector                                       map[string]string
+	routeName                                      string
 }
+
+// RouteName is shared by independent callers of the same exact operation.
+func (c HTTPCall) RouteName() string { return c.routeName }
 
 type AuthRule struct {
 	Name, Method, Path string
@@ -201,6 +205,9 @@ func (c catalog) validate() error {
 			return fmt.Errorf("invalid listener %s", name)
 		}
 	}
+	type match struct{ listener, method, typ, path string }
+	routes := map[match]string{}
+	callers := map[match]map[string]bool{}
 	for i, r := range c.ProtectedHTTP {
 		ns, sa, ok := strings.Cut(r.Caller, "/")
 		if (c.Listeners[r.Listener].Enrollment == "" && !slices.Contains([]string{"tapr-http", "auth-backend-http"}, r.Listener)) || !ok || !platformScope(ns) || len(validation.IsDNS1123Label(sa)) != 0 || sa == "default" || c.Listeners[r.Listener].Port == 0 || !validSelector(r.Selector) || r.Selector["linkerd.io/control-plane-ns"] != "" {
@@ -213,6 +220,19 @@ func (c catalog) validate() error {
 		if err := validateEndpoint(Endpoint{r.Name, r.Method, r.Path, r.PathType}, seen); err != nil {
 			return err
 		}
+		key := match{r.Listener, r.Method, r.PathType, r.Path}
+		if callers[key] == nil {
+			callers[key] = map[string]bool{}
+		} else if r.PathType != "Exact" || callers[key][r.Caller] {
+			return fmt.Errorf("ambiguous HTTP match on %s", r.Listener)
+		}
+		callers[key][r.Caller] = true
+		if name := routes[key]; name == "" || r.Name < name {
+			routes[key] = r.Name
+		}
+	}
+	for i, r := range c.ProtectedHTTP {
+		c.ProtectedHTTP[i].routeName = routes[match{r.Listener, r.Method, r.PathType, r.Path}]
 	}
 	for _, endpoints := range c.FrameworkHTTP {
 		for _, e := range endpoints {

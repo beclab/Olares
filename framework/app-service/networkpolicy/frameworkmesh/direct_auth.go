@@ -2,6 +2,7 @@ package frameworkmesh
 
 import (
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 
@@ -114,6 +115,30 @@ func AcceptedCalls(parent string, read func(kind, name string) (*unstructured.Un
 		}
 	}
 	return accepted
+}
+
+// CheckGatewayVerify requires every business method on precisely /api/verify.
+func CheckGatewayVerify(read func(kind, name string) (*unstructured.Unstructured, error)) error {
+	methods := map[string]bool{}
+	if err := checkReceiver(AuthServer, []unstructured.Unstructured{listener(AuthServer)}, read); err != nil {
+		return err
+	}
+	for _, c := range rules.ProtectedCalls(AuthServer) {
+		if c.Caller != "os-gateway/app-gateway-proxy" || c.PathType != "Exact" || c.Path != "/api/verify" ||
+			!maps.Equal(c.Selector, rules.WorkloadSelector("os-gateway.app-gateway")) {
+			continue
+		}
+		if err := checkReceiver(AuthServer, protectedCall(c), read); err != nil {
+			return err
+		}
+		methods[c.Method] = true
+	}
+	for _, method := range GatewayVerifyMethods() {
+		if !methods[method] {
+			return fmt.Errorf("gateway session check for %s is pending", method)
+		}
+	}
+	return nil
 }
 
 // DirectTenantGrants includes the private reset route and each grant on the
