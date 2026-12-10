@@ -12,11 +12,8 @@ package router
 // up issuing a second API key it did not want, or reading a 409 as a new
 // problem rather than as proof the first attempt landed.
 //
-// Router has no idempotency key. It is deferred to v2 (ARCHITECTURE ADR-11),
-// so a retry is a second request and not a repeat of the first, and nothing
-// the CLI sends can change that. What is left is to say so, and to say what a
-// second request would do to this particular route — which the CLI knows,
-// because it knows which route it just called.
+// Most writes have no reusable key. A route with a retry contract can attach
+// the key it actually sent so the caller can repeat the original submission.
 
 import (
 	"errors"
@@ -32,17 +29,21 @@ import (
 // of retrying, and matching on the wording of a network error to decide is the
 // kind of control flow that breaks when Go changes a message.
 type WriteUncertainError struct {
-	Method string
-	Path   string
-	Err    error
+	Method         string
+	Path           string
+	Err            error
+	IdempotencyKey string
 }
 
 func (e *WriteUncertainError) Error() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s %s: %v\n", e.Method, e.Path, e.Err)
-	b.WriteString("the request left this machine and no reply came back, so whether Router applied " +
-		"it is unknown. Router has no idempotency key, so sending it again is a second request " +
-		"rather than the same one")
+	b.WriteString("the request left this machine and no usable reply came back, so whether Router applied it is unknown")
+	if e.IdempotencyKey != "" {
+		fmt.Fprintf(&b, ". To retry the same submission, pass the original key %q with --idempotency-key", e.IdempotencyKey)
+		return b.String()
+	}
+	b.WriteString(". Router has no idempotency key, so sending it again is a second request rather than the same one")
 	if note := repeatNote(e.Method, e.Path); note != "" {
 		b.WriteString(". ")
 		b.WriteString(note)
