@@ -15,6 +15,8 @@
 package profile
 
 import (
+	"fmt"
+
 	"github.com/spf13/cobra"
 
 	"github.com/beclab/Olares/cli/pkg/cmdutil"
@@ -52,20 +54,33 @@ HKCU\Software\OlaresCli\keychain on windows. The plaintext
 	cmd.PersistentFlags().String(cmdutil.FlagOlaresVersion, "", "override the detected Olares backend version (e.g. 1.12.6, 1.12.6-20260603); skips /api/olares-info detection")
 	cmd.PersistentFlags().Bool(cmdutil.FlagRefreshVersion, false, "force a fresh backend-version read from /api/olares-info, ignoring the cached value")
 
+	whoami := NewWhoamiCommand(f)
 	for _, sub := range []*cobra.Command{
 		NewListCommand(f),
 		NewUseCommand(),
 		NewRemoveCommand(),
 		NewLoginCommand(),
 		NewImportCommand(),
-		NewWhoamiCommand(f),
+		whoami,
 	} {
 		// Don't dump cobra usage on every runtime error — those are user
 		// errors (bad creds, network, already-authenticated) whose message
 		// is already actionable. SilenceUsage is per-command (no inheritance
 		// from the parent), so we set it on every subcommand explicitly.
 		sub.SilenceUsage = true
+		// whoami resolves through the Factory and so honors `--profile`; the
+		// other verbs name their profile explicitly or act on all of them.
+		if sub != whoami {
+			sub.PreRunE = refuseProfileOverride
+		}
 		cmd.AddCommand(sub)
 	}
 	return cmd
+}
+
+func refuseProfileOverride(cmd *cobra.Command, _ []string) error {
+	if fl := cmd.Flag("profile"); fl != nil && fl.Changed {
+		return fmt.Errorf("`profile %s` does not take the global --profile flag; name the profile in its own arguments (see `olares-cli profile %s --help`)", cmd.Name(), cmd.Name())
+	}
+	return nil
 }

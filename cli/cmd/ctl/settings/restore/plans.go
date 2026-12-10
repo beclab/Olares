@@ -23,8 +23,7 @@ import (
 // a fixed limit of 50; the CLI mirrors that default.
 //
 // `update` and `delete` (non-cancel) are intentionally out of scope:
-// backup-server has no routes for them — see
-// `framework/backup-server/pkg/modules/backup/v1/register.go`.
+// backup-server exposes no routes for them.
 func NewPlansCommand(f *cmdutil.Factory) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "plans",

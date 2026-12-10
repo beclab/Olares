@@ -3,7 +3,6 @@ module github.com/beclab/Olares/daemon
 go 1.26.0
 
 replace (
-	bytetrade.io/web3os/backups-sdk => github.com/Above-Os/backups-sdk v0.1.17
 	bytetrade.io/web3os/bfl => ../framework/bfl
 	github.com/beclab/Olares/cli => ../cli
 	github.com/beclab/Olares/framework/app-service => ../framework/app-service
@@ -11,7 +10,6 @@ replace (
 	k8s.io/api => k8s.io/api v0.34.0
 	k8s.io/apimachinery => k8s.io/apimachinery v0.34.0
 	k8s.io/client-go => k8s.io/client-go v0.34.0
-	olares.com/backups-sdk => github.com/Above-Os/backups-sdk v0.1.17
 	sigs.k8s.io/controller-runtime => sigs.k8s.io/controller-runtime v0.19.6
 )
 

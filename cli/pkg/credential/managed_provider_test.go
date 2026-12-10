@@ -10,6 +10,7 @@ import (
 
 	"github.com/beclab/Olares/cli/pkg/auth"
 	"github.com/beclab/Olares/cli/pkg/cliconfig"
+	"github.com/beclab/Olares/cli/pkg/clierr"
 )
 
 func managedProfile() *cliconfig.ProfileConfig {
@@ -197,6 +198,58 @@ func TestCredentialProvider_DispatchesOnTheProfile(t *testing.T) {
 	}
 	if rp.Source != "managed" || rp.AccessToken != "AT-managed" {
 		t.Fatalf("resolved from %q, want the managed provider", rp.Source)
+	}
+}
+
+// `--profile` resolves a profile other than the current one without moving
+// the current pointer: concurrent invocations share config.json.
+func TestCredentialProvider_ExplicitKeyLeavesCurrentAlone(t *testing.T) {
+	t.Setenv("OLARES_CLI_HOME", t.TempDir())
+	cfg := &cliconfig.MultiProfileConfig{}
+	cfg.Upsert(cliconfig.ProfileConfig{Name: "a", OlaresID: "alice@olares.com"})
+	cfg.Upsert(cliconfig.ProfileConfig{Name: "b", OlaresID: "bob@olares.com"})
+	cfg.CurrentProfile = "a"
+	if err := cliconfig.SaveMultiProfileConfig(cfg); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	c := NewCredentialProvider(&recordingProvider{name: "managed"}, &recordingProvider{name: "default"})
+
+	for _, key := range []string{"b", "bob@olares.com"} {
+		rp, err := c.Resolve(context.Background(), key)
+		if err != nil {
+			t.Fatalf("Resolve(%q): %v", key, err)
+		}
+		if rp.OlaresID != "bob@olares.com" {
+			t.Errorf("Resolve(%q) = %q, want bob@olares.com", key, rp.OlaresID)
+		}
+	}
+
+	got, err := cliconfig.LoadMultiProfileConfig()
+	if err != nil {
+		t.Fatalf("reload: %v", err)
+	}
+	if got.CurrentProfile != "a" {
+		t.Errorf("currentProfile = %q, want a", got.CurrentProfile)
+	}
+}
+
+func TestCredentialProvider_UnknownKeyIsTyped(t *testing.T) {
+	t.Setenv("OLARES_CLI_HOME", t.TempDir())
+	cfg := &cliconfig.MultiProfileConfig{}
+	cfg.Upsert(cliconfig.ProfileConfig{Name: "a", OlaresID: "alice@olares.com"})
+	cfg.CurrentProfile = "a"
+	if err := cliconfig.SaveMultiProfileConfig(cfg); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	c := NewCredentialProvider(&recordingProvider{name: "managed"}, &recordingProvider{name: "default"})
+
+	_, err := c.Resolve(context.Background(), "nobody")
+	var nf *ErrProfileNotFound
+	if !errors.As(err, &nf) {
+		t.Fatalf("err = %v, want *ErrProfileNotFound", err)
+	}
+	if nf.Key != "nobody" || nf.ErrorCode() != clierr.CodeAuthProfileNotFound {
+		t.Errorf("got key %q code %q", nf.Key, nf.ErrorCode())
 	}
 }
 
