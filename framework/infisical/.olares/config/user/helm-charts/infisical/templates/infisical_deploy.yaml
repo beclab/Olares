@@ -16,3 +16,20 @@ spec:
       protocol: TCP
       targetPort: 8080
 
+{{- $framework := default dict (lookup "v1" "ConfigMap" "os-framework" "olares-framework-policy").data }}
+{{- if (mustFromJson (default "{}" $framework.inventory)).directAuth }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: secret
+  namespace: user-system-{{ .Values.bfl.username }}
+spec:
+  type: ExternalName
+  externalName: infisical-desktop-compat.os-protected.svc.cluster.local
+  ports:
+    - name: http-vault
+      port: 28080
+      protocol: TCP
+{{- end }}
+

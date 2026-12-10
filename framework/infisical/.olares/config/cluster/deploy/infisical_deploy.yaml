@@ -1,4 +1,5 @@
-{{- $phase := default "" (default dict (lookup "v1" "ConfigMap" "os-framework" "olares-framework-policy").data).phase -}}
+{{- $framework := default dict (lookup "v1" "ConfigMap" "os-framework" "olares-framework-policy").data -}}
+{{- $phase := default "" $framework.phase -}}
 
 {{- $namespace := "os-protected" -}}
 {{- $postgres_secret := (lookup "v1" "Secret" $namespace "infisical-postgres") -}}
@@ -296,7 +297,25 @@ spec:
     port: 8080
     targetPort: 8080
 
-
+{{- if (mustFromJson (default "{}" $framework.inventory)).directAuth }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: infisical-desktop-compat
+  namespace: {{ $namespace }}
+spec:
+  type: ClusterIP
+  selector:
+    app: infisical
+    traffic.olares.io/platform-mesh: "true"
+    linkerd.io/control-plane-ns: os-mesh
+  ports:
+    - name: http-vault
+      port: 28080
+      targetPort: 8080
+      protocol: TCP
+{{- end }}
 
 
 ---
