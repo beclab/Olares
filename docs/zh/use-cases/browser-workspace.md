@@ -5,7 +5,7 @@ head:
   - - meta
     - name: keywords
       content: "Olares, Browser Workspace, Rerun, Supabase, 邮箱登录, 浏览器引擎"
-app_version: "0.1.15"
+app_version: "0.1.16"
 doc_version: "1.5"
 doc_updated: "2026-12-10"
 ---
