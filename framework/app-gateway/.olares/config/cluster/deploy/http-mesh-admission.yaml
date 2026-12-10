@@ -296,7 +296,7 @@ spec:
         (has(object.spec.rules) && object.spec.rules.exists(r, has(r.backendRefs) &&
           r.backendRefs.exists(b, (b.name == 'authelia-backend' &&
             (has(b.namespace) ? b.namespace : request.namespace).startsWith('user-system-')) ||
-            (b.name == 'authelia-entry-verify' && (has(b.namespace) ? b.namespace : request.namespace) == 'os-framework'))))
+            (b.name == 'authelia-backend' && (has(b.namespace) ? b.namespace : request.namespace) == 'os-framework'))))
   validations:
     - expression: >-
         request.userInfo.username == 'system:serviceaccount:os-framework:os-internal' &&

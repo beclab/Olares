@@ -15,8 +15,6 @@ import (
 
 const Namespace = "os-framework"
 const AuthServer = "auth-backend-http"
-const EntryVerify = "authelia-entry-verify"
-const EntryVerifyPort = 9092
 
 // Resolve the readiness contract from the same immutable release as the native grant.
 var activationCatalog = rules.Derived(func() *systemrules.Catalog {
@@ -36,11 +34,8 @@ func activationRoute(name string) systemrules.Route {
 	panic("missing activation route: " + name)
 }
 
-var activationLogin = rules.Derived(func() systemrules.Route { return activationRoute("activation-login") })
 var activationVault = rules.Derived(func() systemrules.Route { return activationRoute("activation-vault") })
 var activationPreflight = rules.Derived(func() systemrules.Route { return activationRoute("activation-vault-preflight") })
-
-func EntryVerifyMatches() []any { return activationLogin().Matches() }
 
 // The controller binds each active tenant’s role identities to these shared routes.
 // Each password reset has its own tenant-specific path and authorization.
@@ -55,7 +50,7 @@ func tenantAuthListeners() []unstructured.Unstructured {
 
 // GatewayVerifyMethods returns the supported business methods for Envoy's /api/verify check.
 func GatewayVerifyMethods() []string {
-	return slices.Clone(activationLogin().Methods)
+	return []string{"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"}
 }
 
 type AuthGrant struct {
@@ -126,8 +121,4 @@ func (a LegacyAuth) Objects() ([]unstructured.Unstructured, error) {
 	// Publish the deny listener last so a previously unenrolled target cannot
 	// be made strict before its route, identity and authorization objects exist.
 	return append(objects, listener(AuthServer)), nil
-}
-
-func VerificationServer() unstructured.Unstructured {
-	return listener(EntryVerify)
 }

@@ -150,7 +150,11 @@ func Compile(o *unstructured.Unstructured) (*rules.Revision, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
-	for _, name := range []string{"activation-login", "activation-vault", "activation-vault-preflight"} {
+	required := []string{"activation-vault", "activation-vault-preflight"}
+	if len(system.Receivers) == 0 {
+		required = append(required, "activation-login")
+	}
+	for _, name := range required {
 		found := false
 		for _, r := range system.Routes {
 			if r.Name == name {

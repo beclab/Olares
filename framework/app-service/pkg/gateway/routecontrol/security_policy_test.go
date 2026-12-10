@@ -282,10 +282,10 @@ func TestDesiredApplicationExtAuthSecurityPolicy(t *testing.T) {
 		t.Fatalf("backendRefs = %#v", httpCfg["backendRefs"])
 	}
 	be := backends[0].(map[string]any)
-	if be["name"] != "authelia-entry-verify" || be["namespace"] != "os-framework" {
+	if be["name"] != "authelia-backend" || be["namespace"] != autheliaNSForSRR(srr) {
 		t.Fatalf("backend = %#v", be)
 	}
-	if be["port"] != int64(9092) {
+	if be["port"] != int64(9091) {
 		t.Fatalf("port = %#v", be["port"])
 	}
 }
@@ -343,7 +343,7 @@ func TestApplyDesktopExtAuthMigratesExistingPolicy(t *testing.T) {
 		}
 	}
 	backends, _, _ := unstructured.NestedSlice(got.Object, "spec", "extAuth", "http", "backendRefs")
-	if len(backends) != 1 || backends[0].(map[string]any)["namespace"] != "os-framework" {
+	if len(backends) != 1 || backends[0].(map[string]any)["namespace"] != "user-system-alice" {
 		t.Fatalf("Desktop authorization must use the tenant backend: %v", backends)
 	}
 	if backends[0].(map[string]any)["weight"] != int64(1) {
@@ -569,7 +569,7 @@ func TestReconcileSharedRouteGatewayModeCreatesApplicationExtAuth(t *testing.T) 
 	grant := &unstructured.Unstructured{}
 	grant.SetGroupVersionKind(referenceGrantGVK)
 	if err := c.Get(ctx, types.NamespacedName{
-		Namespace: "os-framework",
+		Namespace: autheliaNSForSRR(srr),
 		Name:      autheliaReferenceGrantName(srr),
 	}, grant); err != nil {
 		t.Fatalf("get Authelia ReferenceGrant: %v", err)

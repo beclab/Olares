@@ -264,12 +264,15 @@ func autheliaReferenceGrantName(srr *srrv1alpha1.SharedRouteRegistry) string {
 }
 
 // applyAutheliaReferenceGrant allows SecurityPolicy in the app namespace to
-// reference only the dedicated verification Service in os-framework.
+// reference only the tenant authorization proxy on an existing installation.
 func applyAutheliaReferenceGrant(ctx context.Context, c client.Client, srr *srrv1alpha1.SharedRouteRegistry) error {
-	ns := EntryVerifyNamespace
-	if autheliaNSForSRR(srr) == "" {
+	ns := autheliaNSForSRR(srr)
+	if ns == "" {
 		return fmt.Errorf("application SRR %s/%s missing %s for Authelia ReferenceGrant",
 			srr.Namespace, srr.Name, gateway.AnnotationExtAuthUser)
+	}
+	if err := pruneAuthReferenceGrants(ctx, c, srr, ns); err != nil {
+		return err
 	}
 	name := autheliaReferenceGrantName(srr)
 	desired := &unstructured.Unstructured{Object: map[string]any{
@@ -300,7 +303,7 @@ func applyAutheliaReferenceGrant(ctx context.Context, c client.Client, srr *srrv
 				map[string]any{
 					"group": "",
 					"kind":  "Service",
-					"name":  EntryVerifyService,
+					"name":  AutheliaBackendServiceName,
 				},
 			},
 		},
@@ -316,28 +319,35 @@ func applyAutheliaReferenceGrant(ctx context.Context, c client.Client, srr *srrv
 	case err != nil:
 		return err
 	}
+	if current.GetLabels()[ManagedByLabel] != ManagedByValue || current.GetLabels()[InstanceLabel] != srr.Name {
+		return fmt.Errorf("unexpected owner of Authelia ReferenceGrant %s", client.ObjectKeyFromObject(current))
+	}
 	if !unstructuredSpecEqual(current.Object["spec"], desired.Object["spec"]) {
 		current.Object["spec"] = desired.Object["spec"]
-		labels := current.GetLabels()
-		if labels == nil {
-			labels = map[string]string{}
-		}
-		labels[ManagedByLabel] = ManagedByValue
-		labels[InstanceLabel] = srr.Name
-		current.SetLabels(labels)
 		return c.Update(ctx, current)
 	}
 	return nil
 }
 
 func deleteAutheliaReferenceGrant(ctx context.Context, c client.Client, srr *srrv1alpha1.SharedRouteRegistry) error {
-	ns := EntryVerifyNamespace
-	obj := &unstructured.Unstructured{}
-	obj.SetGroupVersionKind(referenceGrantGVK)
-	obj.SetName(autheliaReferenceGrantName(srr))
-	obj.SetNamespace(ns)
-	if err := c.Delete(ctx, obj); err != nil && !apierrors.IsNotFound(err) {
-		return fmt.Errorf("delete Authelia ReferenceGrant %s/%s: %w", obj.GetNamespace(), obj.GetName(), err)
+	return pruneAuthReferenceGrants(ctx, c, srr, "")
+}
+
+func pruneAuthReferenceGrants(ctx context.Context, c client.Client, srr *srrv1alpha1.SharedRouteRegistry, keep string) error {
+	list := &unstructured.UnstructuredList{}
+	list.SetGroupVersionKind(referenceGrantGVK.GroupVersion().WithKind("ReferenceGrantList"))
+	if err := c.List(ctx, list, client.MatchingLabels{ManagedByLabel: ManagedByValue, InstanceLabel: srr.Name}); err != nil {
+		return client.IgnoreNotFound(err)
+	}
+	for i := range list.Items {
+		obj := &list.Items[i]
+		if obj.GetName() != autheliaReferenceGrantName(srr) || obj.GetNamespace() == keep {
+			continue
+		}
+		uid, version := obj.GetUID(), obj.GetResourceVersion()
+		if err := client.IgnoreNotFound(c.Delete(ctx, obj, client.Preconditions{UID: &uid, ResourceVersion: &version})); err != nil {
+			return err
+		}
 	}
 	return nil
 }

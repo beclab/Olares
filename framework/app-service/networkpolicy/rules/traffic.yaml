@@ -3,16 +3,8 @@
 files: {enforce: false}
 activation: |
   {
-    "revision": 2,
+    "revision": 3,
     "sources": {
-      "gateway": {
-        "namespace": "os-gateway",
-        "account": "app-gateway-proxy",
-        "selector": {
-          "gateway.envoyproxy.io/owning-gateway-name": "app-gateway",
-          "gateway.envoyproxy.io/owning-gateway-namespace": "os-gateway"
-        }
-      },
       "wizard": {
         "namespace": "tenant",
         "deployment": "wizard",
@@ -25,31 +17,6 @@ activation: |
       }
     },
     "routes": [
-      {
-        "name": "activation-login",
-        "service": "authelia-entry-verify",
-        "port": 9092,
-        "portName": "verify",
-        "paths": [
-          "/api/verify"
-        ],
-        "methods": [
-          "GET",
-          "HEAD",
-          "POST",
-          "PUT",
-          "PATCH",
-          "DELETE",
-          "OPTIONS"
-        ],
-        "sources": [
-          "gateway"
-        ],
-        "receiver": "auth",
-        "parent": "authelia-entry-verify",
-        "meshName": "authelia-entry-verify",
-        "grant": "authelia-entry-verify"
-      },
       {
         "name": "activation-vault",
         "service": "vault-server",
@@ -93,13 +60,6 @@ activation: |
       }
     ],
     "receivers": {
-      "auth": {
-        "deployment": "authelia-backend",
-        "account": "os-internal",
-        "selector": {
-          "app": "authelia-backend"
-        }
-      },
       "vault": {
         "deployment": "vault-server",
         "account": "bfl-vault",
@@ -166,7 +126,6 @@ listeners:
   wizard-http: {port: 80, selector: {app: wizard}}
   tapr-http: {port: 9080, selector: {app: tapr-middleware, traffic.olares.io/tapr-http-mesh: required}}
   auth-backend-http: {port: 9091, selector: {app: authelia-backend}}
-  authelia-entry-verify: {port: 9092, selector: {app: authelia-backend}}
   app-service-api: {port: 6755, selector: {tier: app-service, traffic.olares.io/app-service-api-mtls: required}}
   market-backend: {port: 8080, selector: {app: appstore, traffic.olares.io/market-backend-mtls: required}}
   market-chart-repository: {port: 82, selector: {app: appstore, traffic.olares.io/market-backend-mtls: required}}

@@ -134,12 +134,12 @@ func translatedEntryChecks(t *testing.T, egctl, mode string) map[string]map[stri
 		write(&base, &corev1.Service{TypeMeta: metav1.TypeMeta{APIVersion: "v1", Kind: "Service"}, ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: name},
 			Spec: corev1.ServiceSpec{ClusterIP: ip, Ports: []corev1.ServicePort{{Port: port, Protocol: corev1.ProtocolTCP}}}})
 	}
-	for _, ns := range []string{defaultGatewayNS, EntryVerifyNamespace, "user-space-alice", "user-space-bob"} {
+	for _, ns := range []string{defaultGatewayNS, "user-system-alice", "user-system-bob", "user-space-alice", "user-space-bob"} {
 		write(&base, &corev1.Namespace{TypeMeta: metav1.TypeMeta{APIVersion: "v1", Kind: "Namespace"}, ObjectMeta: metav1.ObjectMeta{Name: ns}})
 	}
-	service(EntryVerifyNamespace, EntryVerifyService, "10.96.1.10", EntryVerifyPort)
 	c := fake.NewClientBuilder().WithScheme(testScheme(t)).Build()
 	for i, owner := range []string{"alice", "bob"} {
+		service("user-system-"+owner, AutheliaBackendServiceName, []string{"10.96.1.10", "10.96.1.13"}[i], AutheliaBackendPort)
 		srr := desktopEntrance()
 		srr.Namespace, srr.Annotations[gateway.AnnotationExtAuthUser] = "user-space-"+owner, owner
 		srr.Spec.HostPatterns = []string{"desktop." + owner + ".example.org"}
@@ -153,7 +153,7 @@ func translatedEntryChecks(t *testing.T, egctl, mode string) map[string]map[stri
 		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(route), route))
 		grant := &unstructured.Unstructured{}
 		grant.SetGroupVersionKind(referenceGrantGVK)
-		require.NoError(t, c.Get(ctx, client.ObjectKey{Namespace: EntryVerifyNamespace, Name: autheliaReferenceGrantName(srr)}, grant))
+		require.NoError(t, c.Get(ctx, client.ObjectKey{Namespace: "user-system-" + owner, Name: autheliaReferenceGrantName(srr)}, grant))
 		write(&base, route)
 		write(&base, grant)
 		write(&base, desiredApplicationExtAuthSecurityPolicy(srr))

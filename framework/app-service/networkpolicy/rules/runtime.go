@@ -56,7 +56,7 @@ func Parse(raw []byte) (*Revision, error) {
 	}
 	// These compilers resolve names outside the document, for cold-start
 	// readiness, migration and tenant identity binding.
-	for _, n := range []string{"systemserver-api", "infisical-vault", "tapr-http", "auth-backend-http", "authelia-entry-verify", "app-service-api", "market-backend", "market-chart-repository", "files-backend-http", "vault-public-rpc"} {
+	for _, n := range []string{"systemserver-api", "infisical-vault", "tapr-http", "auth-backend-http", "app-service-api", "market-backend", "market-chart-repository", "files-backend-http", "vault-public-rpc"} {
 		if c.Listeners[n].Port == 0 {
 			return nil, fmt.Errorf("missing required listener %s", n)
 		}
