@@ -61,7 +61,7 @@ func (h *Handler) imageInfo(req *restful.Request, resp *restful.Response) {
 		if am.Status.State == "failed" {
 			return false, errors.New(am.Status.Message)
 		}
-		klog.Infof("poll app %s image info response", imageReq.AppName)
+		klog.V(4).Infof("poll app %s image info response", imageReq.AppName)
 		return false, nil
 	})
 	if err != nil {
