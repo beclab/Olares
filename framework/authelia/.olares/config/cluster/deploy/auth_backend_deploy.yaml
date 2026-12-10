@@ -326,11 +326,9 @@ spec:
         ports:
         - containerPort: 9091
         {{- if $direct }}
-        - name: verify
-          containerPort: 9092
         readinessProbe:
           exec:
-            command: ["/bin/sh", "-ec", "wget -T 2 -S -O /dev/null http://127.0.0.1:9092/api/verify 2>&1 | grep -q 'HTTP/1.1 403 '"]
+            command: ["/bin/sh", "-ec", "wget -T 2 -S -O /dev/null http://127.0.0.1:9091/api/state 2>&1 | grep -q 'HTTP/1.1 403 '"]
           timeoutSeconds: 3
         {{- end }}
         env:
@@ -398,22 +396,3 @@ spec:
       port: 9091
       targetPort: 9091
       appProtocol: http
-
-{{- if $direct }}
----
-apiVersion: v1
-kind: Service
-metadata:
-  name: authelia-entry-verify
-  namespace: os-framework
-spec:
-  type: ClusterIP
-  selector:
-    app: authelia-backend
-  ports:
-    - name: verify
-      port: 9092
-      targetPort: 9092
-      protocol: TCP
-      appProtocol: http
-{{- end }}
