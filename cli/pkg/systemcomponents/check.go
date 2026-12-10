@@ -120,7 +120,7 @@ func (c *Checker) Check(ctx context.Context, components []Component) error {
 }
 
 // DirectAuthEnabled reads the installer's selected mode from the same Deployment
-// template that starts the native verification listener. An absent legacy proxy
+// template that enables direct tenant Auth. An absent legacy proxy
 // alone cannot select this mode.
 func DirectAuthEnabled(auth *appsv1.Deployment) bool {
 	if auth == nil || auth.Namespace != NamespaceOsFramework || auth.Name != "authelia-backend" {
