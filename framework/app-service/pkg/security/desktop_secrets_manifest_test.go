@@ -27,7 +27,7 @@ func TestDesktopSecretReleaseRendering(t *testing.T) {
 		kube := activationLookupClient{dynamicfake.NewSimpleDynamicClient(scheme, live...)}
 		docs, err := renderMeshWithCluster(t, "system-apps", space, true, values, kube, "../../../../apps/.olares/config/user/helm-charts/system-apps/templates/olares-app.yaml")
 		require.NoError(t, err)
-		alias := docs["Service/desktop-secrets"]
+		require.Nil(t, docs["Service/desktop-secrets"])
 		containers, _, _ := unstructured.NestedFieldNoCopy(docs["Deployment/olares-app-deployment"], "spec", "template", "spec", "containers")
 		var url string
 		for _, c := range containers.([]any) {
@@ -42,11 +42,9 @@ func TestDesktopSecretReleaseRendering(t *testing.T) {
 			}
 		}
 		if direct {
-			require.Equal(t, "http://desktop-secrets."+space+":8080", url)
-			require.Equal(t, "infisical-service.os-protected.svc.cluster.local", alias["spec"].(map[string]any)["externalName"])
+			require.Equal(t, "http://infisical-service.os-protected:8080", url)
 		} else {
 			require.Empty(t, url)
-			require.Nil(t, alias)
 		}
 	}
 	const file = "../../../infisical/.olares/config/user/helm-charts/infisical/templates/traffic-policy-enrollment.yaml"
