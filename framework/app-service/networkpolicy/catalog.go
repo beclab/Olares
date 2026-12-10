@@ -228,6 +228,20 @@ func MeshPolicies(namespace string, objects []unstructured.Unstructured) []netv1
 		if server("infisical-vault") && has("AuthorizationPolicy", "infisical-user-events") && resources.routeTargets("infisical-user-events", "infisical-vault") {
 			out = append(out, *template("infisical-events"))
 		}
+		for key := range resources {
+			tenant, ok := strings.CutPrefix(key, "HTTPRoute/"+frameworkmesh.DesktopSecretsPrefix)
+			if !ok || !frameworkmesh.DesktopSecretsReceiver(tenant, read) {
+				continue
+			}
+			source := meshedSelector(rules.WorkloadSelector("tenant-space.olares-app"))
+			source["traffic.olares.io/platform-mesh"] = "true"
+			target := meshedSelector(rules.Receiver("infisical-vault").Selector)
+			target["traffic.olares.io/platform-mesh"] = "true"
+			p := tenantIngress(frameworkmesh.DesktopSecretsPrefix+tenant, namespace, target,
+				netv1.NetworkPolicyIngressRule{Ports: []netv1.NetworkPolicyPort{TCP(rules.ProxyPort())}, From: []netv1.NetworkPolicyPeer{namespacedPeer("user-space-"+tenant, source)}})
+			p.Labels[TenantSourceLabel] = tenant
+			out = append(out, p)
+		}
 		ts, _ := resources.tenants(namespace, "infisical-", "infisical-provider-secrets", "infisical-vault")
 		for _, t := range ts {
 			out = append(out, tenantIngress("infisical-"+t, namespace, meshedSelector(rules.WorkloadSelector("os-protected.infisical")), systemServerRule(t, TCP(rules.ProxyPort()))))

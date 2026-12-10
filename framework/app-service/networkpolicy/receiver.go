@@ -66,11 +66,16 @@ func DirectTenantAuthAlias(alias *core.Service) (bool, error) {
 	}
 }
 
+// LiveTenantSpace verifies the platform's namespace ownership before deriving a tenant grant.
+func LiveTenantSpace(space *core.Namespace, tenant string) bool {
+	return space != nil && tenantName("user-system-"+tenant) != "" && space.Name == "user-space-"+tenant && space.UID != "" && space.DeletionTimestamp == nil &&
+		space.Labels["bytetrade.io/ns-owner"] == tenant && space.Labels["bytetrade.io/ns-type"] == "user-space"
+}
+
 // DirectLoginReceiver admits the two meshed login frontends before they become ready.
 func DirectLoginReceiver(svc *core.Service, space *core.Namespace) *netv1.NetworkPolicy {
 	tenant, ok := strings.CutPrefix(space.Name, "user-space-")
-	if !ok || tenantName("user-system-"+tenant) == "" || space.UID == "" || space.DeletionTimestamp != nil ||
-		space.Labels["bytetrade.io/ns-owner"] != tenant || space.Labels["bytetrade.io/ns-type"] != "user-space" ||
+	if !ok || !LiveTenantSpace(space, tenant) ||
 		svc == nil || svc.Namespace != frameworkmesh.Namespace || !authService(svc, "authelia-backend") {
 		return nil
 	}

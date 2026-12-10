@@ -1,6 +1,11 @@
 {{- if ne .Release.Namespace (printf "user-space-%s" .Values.bfl.username) -}}
 {{- fail "workload requires the owning tenant namespace" -}}
 {{- end -}}
+{{- $framework := lookup "v1" "ConfigMap" "os-framework" "olares-framework-policy" -}}
+{{- $direct := false -}}
+{{- with $framework -}}
+{{- $direct = default false (mustFromJson (default "{}" .data.inventory)).directAuth -}}
+{{- end -}}
 {{- $namespace := printf "%s%s" "user-system-" .Values.bfl.username -}}
 {{- $userspacenamespace := printf "%s%s" "user-space-" .Values.bfl.username -}}
 {{- $zinc_files_secret := (lookup "v1" "Secret" $namespace "zinc-files-secrets") -}}
@@ -429,6 +434,10 @@ spec:
           env:
             - name: DEV_MODE
               value: ''
+            {{- if $direct }}
+            - name: OLARES_DESKTOP_SECRETS_URL
+              value: "http://desktop-secrets.{{ .Release.Namespace }}:8080"
+            {{- end }}
             - name: MY_NAME
               value: '{{ .Values.bfl.username }}'
             - name: NODE_IP
@@ -899,3 +908,19 @@ spec:
     - protocol: TCP
       port: 8080
       targetPort: 8080
+
+{{- if $direct }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: desktop-secrets
+  namespace: {{ .Release.Namespace }}
+spec:
+  type: ExternalName
+  externalName: infisical-service.os-protected.svc.cluster.local
+  ports:
+    - name: http
+      port: 8080
+      protocol: TCP
+{{- end }}
