@@ -17,7 +17,21 @@ func newCallSpeechGenerationCommand(f *cmdutil.Factory) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "speech [text…]",
 		Short: "generate speech as an asynchronous media job",
-		Args:  cobra.ArbitraryArgs,
+		Long: `Create a speech generation in the selected model's workbench.
+
+Choose a model that supports speech generations with --model. The command
+waits for the audio by default. With --no-wait it returns the generation ID,
+and --id collects that same generation later. If the submission loses its
+receipt, retry the same request with the original --idempotency-key.
+
+For direct text-to-speech synthesis through the model's speech endpoint, use
+"router call speak".
+
+Examples:
+  olares-cli router call speech --model <model-id> --no-wait --idempotency-key reading-1 -- "Read this aloud."
+  olares-cli router call speech --id <generation-id> --out speech.wav
+`,
+		Args: cobra.ArbitraryArgs,
 		RunE: func(c *cobra.Command, args []string) error {
 			base := "/v2/generations"
 			if resolveDataPlaneAuth(opts.APIKey).Mode == authHost {
