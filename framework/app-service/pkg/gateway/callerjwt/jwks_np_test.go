@@ -33,7 +33,8 @@ func TestReconcileJWKSIngressNP_AC_NP_1(t *testing.T) {
 	}
 
 	c := fake.NewClientBuilder().WithScheme(scheme).Build()
-	r := &IssuerReconciler{Client: c, Scheme: scheme, issuer: issuer}
+	r := &IssuerReconciler{Client: c, Scheme: scheme}
+	r.issuer.Store(issuer)
 	if err := r.reconcileJWKSSurface(context.Background()); err != nil {
 		t.Fatalf("reconcileJWKSSurface: %v", err)
 	}
