@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/netip"
-	"slices"
 	"sort"
 	"strings"
 
@@ -246,22 +245,6 @@ func (t *Translator) Translate(resources *message.Resources) *ir.Xds {
 				registry := t.buildRegistryVirtualHost(user, zone, registryCIDRs, portCfg.proxyProtocol, clusterSet)
 				portVHosts = append([]*ir.VirtualHostIR{registry}, vhosts...)
 				if !portCfg.proxyProtocol {
-					for i, vhost := range portVHosts {
-						if !vhost.IsFileserver || !slices.Contains(vhost.Domains, "settings."+zone) {
-							continue
-						}
-						// Serve the Settings API on the same origin and keep it off the FRP listener.
-						settings := vhost.DeepCopy()
-						auth := buildAppExtAuthConfig(user)
-						auth.PolicyHost = "desktop." + zone
-						settings.Routes = append([]*ir.HTTPRouteIR{{
-							Name:       "registry_settings_admin",
-							PathPrefix: "/api/registry/admin/",
-							Cluster:    registryTokenCluster,
-							ExtAuth:    auth,
-						}}, settings.Routes...)
-						portVHosts[i] = settings
-					}
 					portVHosts = append(portVHosts, registryLocalRedirect(user.Name, registryCIDRs))
 				}
 			}
@@ -824,12 +807,13 @@ func (t *Translator) buildRegistryVirtualHost(user *message.UserInfo, zone strin
 	}
 	if !local {
 		// Reuse the desktop policy so Authelia verifies the Olares session.
-		// Session-authenticated token management is only offered over HTTPS.
+		// Session-authenticated registry management is only offered over HTTPS.
 		managementAuth := buildAppExtAuthConfig(user)
 		managementAuth.PolicyHost = "desktop." + zone
 		routes = append(routes,
 			&ir.HTTPRouteIR{Name: "registry_token_management", PathExact: "/api/registry/tokens", Cluster: registryTokenCluster, ExtAuth: managementAuth},
 			&ir.HTTPRouteIR{Name: "registry_token_revoke", PathPrefix: "/api/registry/tokens/", Cluster: registryTokenCluster, ExtAuth: managementAuth},
+			&ir.HTTPRouteIR{Name: "registry_admin", PathPrefix: "/api/registry/admin/", Cluster: registryTokenCluster, ExtAuth: managementAuth},
 		)
 	}
 

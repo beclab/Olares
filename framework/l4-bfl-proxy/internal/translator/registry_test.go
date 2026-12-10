@@ -37,7 +37,7 @@ func TestRegistryHTTPSOnlyRoutesOnLANListener(t *testing.T) {
 	require.NotNil(t, registry)
 	require.Equal(t, []string{"registry.alice.example.com"}, registry.Domains)
 	require.Equal(t, []string{"192.168.1.0/24", vpnCIDR, "10.233.64.0/18"}, registry.SourceCIDRs)
-	require.Len(t, registry.Routes, 4)
+	require.Len(t, registry.Routes, 5)
 	require.Equal(t, "/v2/", registry.Routes[0].PathPrefix)
 	require.True(t, registry.Routes[0].DisableRequestTimeout)
 	require.Equal(t, "https://registry.alice.example.com/token", registry.Routes[0].RegistryRealm)
@@ -104,7 +104,7 @@ func TestRegistryUsesEachUsersRealm(t *testing.T) {
 	}, redirects)
 }
 
-func TestRegistryAdministrationRoutesOnSettingsHTTPS(t *testing.T) {
+func TestRegistryAdministrationRoutesOnRegistryHTTPS(t *testing.T) {
 	tr := &Translator{cfg: &Config{SSLServerPort: 443, SSLProxyServerPort: 444}}
 	user := &message.UserInfo{
 		Name: "alice", MasterNodeCIDR: "192.168.1.10/24",
@@ -120,28 +120,29 @@ func TestRegistryAdministrationRoutesOnSettingsHTTPS(t *testing.T) {
 	}
 	for _, available := range []bool{false, true} {
 		resources := &message.Resources{Users: []*message.UserInfo{user}, RegistryAvailable: available}
-		routes := map[uint32]*ir.HTTPRouteIR{}
+		var adminRouteFound bool
+		var settingsFound bool
 		for _, listener := range tr.Translate(resources).HTTPListeners {
 			for _, host := range listener.VirtualHosts {
+				if listener.Port == 443 && host.Domains[0] == "settings.alice.example.com" {
+					settingsFound = true
+				}
 				for _, route := range host.Routes {
-					if route.Name == "registry_settings_admin" {
-						require.Equal(t, "settings.alice.example.com", host.Domains[0])
-						routes[listener.Port] = route
+					if route.PathPrefix != "/api/registry/admin/" {
+						continue
 					}
+					require.Equal(t, uint32(443), listener.Port)
+					require.False(t, listener.ProxyProtocol)
+					require.Equal(t, []string{"registry.alice.example.com"}, host.Domains)
+					require.Equal(t, registryTokenCluster, route.Cluster)
+					require.NotNil(t, route.ExtAuth)
+					require.Equal(t, "authelia_backend_alice", route.ExtAuth.Cluster)
+					require.Equal(t, "desktop.alice.example.com", route.ExtAuth.PolicyHost)
+					adminRouteFound = true
 				}
 			}
 		}
-
-		require.NotContains(t, routes, uint32(444))
-		if !available {
-			require.Empty(t, routes)
-			continue
-		}
-		route := routes[443]
-		require.NotNil(t, route)
-		require.Equal(t, "/api/registry/admin/", route.PathPrefix)
-		require.Equal(t, registryTokenCluster, route.Cluster)
-		require.Equal(t, "authelia_backend_alice", route.ExtAuth.Cluster)
-		require.Equal(t, "desktop.alice.example.com", route.ExtAuth.PolicyHost)
+		require.True(t, settingsFound)
+		require.Equal(t, available, adminRouteFound)
 	}
 }
