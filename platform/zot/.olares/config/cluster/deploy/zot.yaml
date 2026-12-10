@@ -1,8 +1,14 @@
 {{- $path := printf "%s%s" (trimSuffix "/" (.Values.rootPath | default "/olares")) "/userdata/registry" -}}
 {{- $service := "olares-registry" -}}
-{{- $config := dict "storage" (dict "rootDirectory" "/var/lib/zot" "gc" true "dedupe" false) "http" (dict "address" "0.0.0.0" "port" "5000" "compat" (list "docker2s2") "auth" (dict "bearer" (dict "realm" "/token" "service" $service "issuer" $service "cert" "/etc/zot-signing/signing.crt"))) -}}
+{{- $nodeUser := "olares-node" -}}
+{{- $bearer := dict "realm" "/token" "service" $service "issuer" $service "cert" "/etc/zot-signing/signing.crt" -}}
+{{- $auth := dict "bearer" $bearer "htpasswd" (dict "path" "/etc/zot-node-auth/htpasswd") -}}
+{{- $nodePolicy := dict "users" (list $nodeUser) "actions" (list "read") -}}
+{{- $accessControl := dict "repositories" (dict "**" (dict "policies" (list $nodePolicy))) -}}
+{{- $http := dict "address" "0.0.0.0" "port" "5000" "compat" (list "docker2s2") "auth" $auth "accessControl" $accessControl -}}
+{{- $config := dict "storage" (dict "rootDirectory" "/var/lib/zot" "gc" true "dedupe" false) "http" $http -}}
 {{- $secret := lookup "v1" "Secret" "os-platform" "zot-signing" -}}
-{{- if or (not $secret) (eq (dig "metadata" "annotations" "meta.helm.sh/release-name" "" ($secret | default dict)) "os-platform") }}
+{{- $nodeSecret := lookup "v1" "Secret" "os-platform" "zot-node-auth" -}}
 apiVersion: v1
 kind: Secret
 metadata:
@@ -21,7 +27,24 @@ data:
   signing.crt: {{ $signer.Cert | b64enc | quote }}
 {{- end }}
 ---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: zot-node-auth
+  namespace: os-platform
+  annotations:
+    helm.sh/resource-policy: keep
+type: Opaque
+data:
+{{- if $nodeSecret }}
+  password: {{ required "zot-node-auth is missing password" (index $nodeSecret.data "password") | quote }}
+  htpasswd: {{ required "zot-node-auth is missing htpasswd" (index $nodeSecret.data "htpasswd") | quote }}
+{{- else }}
+{{- $password := randAlphaNum 48 }}
+  password: {{ $password | b64enc | quote }}
+  htpasswd: {{ htpasswd $nodeUser $password | b64enc | quote }}
 {{- end }}
+---
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -184,6 +207,9 @@ spec:
             - name: verification-key
               mountPath: /etc/zot-signing
               readOnly: true
+            - name: node-auth
+              mountPath: /etc/zot-node-auth
+              readOnly: true
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:
@@ -227,6 +253,13 @@ spec:
         - name: config
           configMap:
             name: zot-config
+        - name: node-auth
+          secret:
+            secretName: zot-node-auth
+            defaultMode: 0440
+            items:
+              - key: htpasswd
+                path: htpasswd
         - name: verification-key
           secret:
             secretName: zot-signing

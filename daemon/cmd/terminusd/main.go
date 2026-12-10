@@ -24,6 +24,7 @@ import (
 	"github.com/beclab/Olares/daemon/internel/watcher/systemenv"
 	"github.com/beclab/Olares/daemon/internel/watcher/upgrade"
 	"github.com/beclab/Olares/daemon/internel/watcher/usb"
+	"github.com/beclab/Olares/daemon/internel/watcher/zotregistry"
 	"github.com/beclab/Olares/daemon/pkg/cluster/clusterop"
 	"github.com/beclab/Olares/daemon/pkg/cluster/state"
 	"github.com/beclab/Olares/daemon/pkg/commands"
@@ -127,6 +128,7 @@ func main() {
 	// lazily once the cluster is reachable; readers fall back to live Lists
 	// until the cache has synced.
 	utils.InitInformers(mainCtx)
+	go zotregistry.Run(mainCtx)
 
 	apis := apiserver.NewServer(mainCtx, port)
 
