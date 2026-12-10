@@ -81,12 +81,12 @@ func TestEntryPatchTranslation(t *testing.T) {
 	if egctl == "" {
 		t.Skip("set ENTRY_EGCTL to the installed gateway version's egctl")
 	}
-	for _, mode := range []string{"both", "withdrawn", "stale"} {
+	for _, mode := range []string{"both", "direct", "withdrawn", "stale"} {
 		t.Run(mode, func(t *testing.T) {
 			for owner, service := range translatedEntryChecks(t, egctl, mode) {
 				path, _, _ := unstructured.NestedString(service, "pathOverride")
 				headers, _, _ := unstructured.NestedSlice(service, "authorizationRequest", "headersToAdd")
-				if owner == "alice" && mode != "both" {
+				if owner == "alice" && (mode == "withdrawn" || mode == "stale") {
 					if len(headers) != 0 || path != "/api/verify/tenants/alice" {
 						t.Fatal("unbound request could reach the authorizer")
 					}
@@ -134,12 +134,19 @@ func translatedEntryChecks(t *testing.T, egctl, mode string) map[string]map[stri
 		write(&base, &corev1.Service{TypeMeta: metav1.TypeMeta{APIVersion: "v1", Kind: "Service"}, ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: name},
 			Spec: corev1.ServiceSpec{ClusterIP: ip, Ports: []corev1.ServicePort{{Port: port, Protocol: corev1.ProtocolTCP}}}})
 	}
-	for _, ns := range []string{defaultGatewayNS, "user-system-alice", "user-system-bob", "user-space-alice", "user-space-bob"} {
+	for _, ns := range []string{defaultGatewayNS, "os-framework", "user-system-alice", "user-system-bob", "user-space-alice", "user-space-bob"} {
 		write(&base, &corev1.Namespace{TypeMeta: metav1.TypeMeta{APIVersion: "v1", Kind: "Namespace"}, ObjectMeta: metav1.ObjectMeta{Name: ns}})
 	}
 	c := fake.NewClientBuilder().WithScheme(testScheme(t)).Build()
+	if mode == "direct" {
+		service("os-framework", AutheliaBackendServiceName, "10.96.1.15", AutheliaBackendPort)
+	}
 	for i, owner := range []string{"alice", "bob"} {
-		service("user-system-"+owner, AutheliaBackendServiceName, []string{"10.96.1.10", "10.96.1.13"}[i], AutheliaBackendPort)
+		if mode == "direct" {
+			require.NoError(t, c.Create(ctx, &corev1.Service{ObjectMeta: metav1.ObjectMeta{Namespace: "user-space-" + owner, Name: "authelia-backend-svc"}, Spec: corev1.ServiceSpec{Type: corev1.ServiceTypeExternalName, ExternalName: "authelia-backend.os-framework.svc.cluster.local"}}))
+		} else {
+			service("user-system-"+owner, AutheliaBackendServiceName, []string{"10.96.1.10", "10.96.1.13"}[i], AutheliaBackendPort)
+		}
 		srr := desktopEntrance()
 		srr.Namespace, srr.Annotations[gateway.AnnotationExtAuthUser] = "user-space-"+owner, owner
 		srr.Spec.HostPatterns = []string{"desktop." + owner + ".example.org"}
@@ -153,10 +160,12 @@ func translatedEntryChecks(t *testing.T, egctl, mode string) map[string]map[stri
 		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(route), route))
 		grant := &unstructured.Unstructured{}
 		grant.SetGroupVersionKind(referenceGrantGVK)
-		require.NoError(t, c.Get(ctx, client.ObjectKey{Namespace: "user-system-" + owner, Name: autheliaReferenceGrantName(srr)}, grant))
+		authNS, err := entryAuthNamespace(ctx, c, srr)
+		require.NoError(t, err)
+		require.NoError(t, c.Get(ctx, client.ObjectKey{Namespace: authNS, Name: autheliaReferenceGrantName(srr)}, grant))
 		write(&base, route)
 		write(&base, grant)
-		write(&base, desiredApplicationExtAuthSecurityPolicy(srr))
+		write(&base, desiredApplicationExtAuthSecurityPolicy(srr, authNS))
 		patch := entryPatchObject(gw, client.ObjectKeyFromObject(srr))
 		if owner == "alice" {
 			switch mode {

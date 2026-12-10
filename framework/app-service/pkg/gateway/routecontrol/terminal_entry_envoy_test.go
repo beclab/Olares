@@ -85,7 +85,7 @@ func addTerminalEntryFixture(t *testing.T, bootstrap map[string]any) string {
 	vh["routes"] = routes
 	// Compile the production authorization HTTPRoute's tenant binding, rewrite,
 	// and authority list into the isolated Entry's dedicated 9444 listener.
-	route, err := desiredL4AuthzRoute(GatewayRef{}, desktopEntrance())
+	route, err := desiredL4AuthzRoute(GatewayRef{}, desktopEntrance(), autheliaNSForSRR(desktopEntrance()))
 	require.NoError(t, err)
 	rules, _, _ := unstructured.NestedSlice(route.Object, "spec", "rules")
 	filters, _, _ := unstructured.NestedSlice(rules[0].(map[string]any), "filters")
@@ -107,7 +107,7 @@ func addTerminalEntryFixture(t *testing.T, bootstrap map[string]any) string {
 	controlHub.SetName("app-olares-app-control-hub")
 	controlHub.Spec.HostPatterns = []string{"control-hub.alice.example.org", "control-hub.alice.olares.local"}
 	controlHub.Spec.Upstream.ServiceName = "control-hub-service"
-	controlHubRoute, err := desiredL4AuthzRoute(GatewayRef{}, controlHub)
+	controlHubRoute, err := desiredL4AuthzRoute(GatewayRef{}, controlHub, autheliaNSForSRR(controlHub))
 	require.NoError(t, err)
 	controlHubHosts, _, _ := unstructured.NestedStringSlice(controlHubRoute.Object, "spec", "hostnames")
 	hosts = append(hosts, controlHubHosts...)

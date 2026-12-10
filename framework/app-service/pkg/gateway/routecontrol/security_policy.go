@@ -151,9 +151,9 @@ func srrAuthMode(srr *srrv1alpha1.SharedRouteRegistry) string {
 	return ""
 }
 
-func desiredRouteSecurityPolicy(srr *srrv1alpha1.SharedRouteRegistry) *unstructured.Unstructured {
+func desiredRouteSecurityPolicy(srr *srrv1alpha1.SharedRouteRegistry, authNS string) *unstructured.Unstructured {
 	if isApplicationSRR(srr) {
-		return desiredApplicationExtAuthSecurityPolicy(srr)
+		return desiredApplicationExtAuthSecurityPolicy(srr, authNS)
 	}
 	return desiredSharedRouteSecurityPolicy(srr)
 }
@@ -165,7 +165,11 @@ func applySecurityPolicy(ctx context.Context, c client.Client, srr *srrv1alpha1.
 	if isApplicationSRR(srr) && srrAuthMode(srr) == gateway.AuthModeNone {
 		return deleteSecurityPolicy(ctx, c, srr)
 	}
-	desired := desiredRouteSecurityPolicy(srr)
+	authNS, err := entryAuthNamespace(ctx, c, srr)
+	if err != nil {
+		return err
+	}
+	desired := desiredRouteSecurityPolicy(srr, authNS)
 	if desired == nil {
 		return fmt.Errorf("application SRR %s/%s missing %s for Authelia ExtAuth", srr.Namespace, srr.Name, gateway.AnnotationExtAuthUser)
 	}
@@ -206,7 +210,7 @@ func applySecurityPolicy(ctx context.Context, c client.Client, srr *srrv1alpha1.
 }
 
 // desiredApplicationExtAuthSecurityPolicy checks the canonical Authelia endpoint.
-func desiredApplicationExtAuthSecurityPolicy(srr *srrv1alpha1.SharedRouteRegistry) *unstructured.Unstructured {
+func desiredApplicationExtAuthSecurityPolicy(srr *srrv1alpha1.SharedRouteRegistry, authNS string) *unstructured.Unstructured {
 	if !needsL4Authz(srr) {
 		return nil
 	}
@@ -224,7 +228,7 @@ func desiredApplicationExtAuthSecurityPolicy(srr *srrv1alpha1.SharedRouteRegistr
 				"group":     "",
 				"kind":      "Service",
 				"name":      AutheliaBackendServiceName,
-				"namespace": autheliaNSForSRR(srr),
+				"namespace": authNS,
 				"port":      int64(AutheliaBackendPort),
 				// Match API server defaulting so the live policy stays stable.
 				"weight": int64(1),
@@ -328,7 +332,7 @@ func SecurityPolicyObjectMetaForTest(srr *srrv1alpha1.SharedRouteRegistry) metav
 
 // ApplicationExtAuthSecurityPolicySpecForTest exposes ExtAuth policy for tests.
 func ApplicationExtAuthSecurityPolicySpecForTest(srr *srrv1alpha1.SharedRouteRegistry) map[string]any {
-	obj := desiredApplicationExtAuthSecurityPolicy(srr)
+	obj := desiredApplicationExtAuthSecurityPolicy(srr, autheliaNSForSRR(srr))
 	if obj == nil {
 		return nil
 	}
@@ -338,7 +342,7 @@ func ApplicationExtAuthSecurityPolicySpecForTest(srr *srrv1alpha1.SharedRouteReg
 
 // ApplicationExtAuthSecurityPolicyMetaForTest exposes ExtAuth metadata for tests.
 func ApplicationExtAuthSecurityPolicyMetaForTest(srr *srrv1alpha1.SharedRouteRegistry) metav1.ObjectMeta {
-	obj := desiredApplicationExtAuthSecurityPolicy(srr)
+	obj := desiredApplicationExtAuthSecurityPolicy(srr, autheliaNSForSRR(srr))
 	if obj == nil {
 		return metav1.ObjectMeta{}
 	}

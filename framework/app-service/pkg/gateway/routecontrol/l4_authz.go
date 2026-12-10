@@ -70,7 +70,7 @@ func validateL4AuthzAuthorities(ctx context.Context, c client.Client, srr *srrv1
 	return nil
 }
 
-func desiredL4AuthzRoute(gw GatewayRef, srr *srrv1alpha1.SharedRouteRegistry) (*unstructured.Unstructured, error) {
+func desiredL4AuthzRoute(gw GatewayRef, srr *srrv1alpha1.SharedRouteRegistry, backendNS string) (*unstructured.Unstructured, error) {
 	authNS := autheliaNSForSRR(srr)
 	owner := strings.TrimPrefix(authNS, "user-system-")
 	if authNS == "" {
@@ -91,7 +91,7 @@ func desiredL4AuthzRoute(gw GatewayRef, srr *srrv1alpha1.SharedRouteRegistry) (*
 		}},
 		"backendRefs": []any{map[string]any{
 			"group": "", "kind": "Service", "name": AutheliaBackendServiceName,
-			"namespace": autheliaNSForSRR(srr), "port": int64(AutheliaBackendPort), "weight": int64(1),
+			"namespace": backendNS, "port": int64(AutheliaBackendPort), "weight": int64(1),
 		}},
 		"filters": []any{
 			map[string]any{"type": "URLRewrite", "urlRewrite": map[string]any{
@@ -117,13 +117,21 @@ func desiredL4AuthzRoute(gw GatewayRef, srr *srrv1alpha1.SharedRouteRegistry) (*
 }
 
 func reconcileL4AuthzRoute(ctx context.Context, c client.Client, gw GatewayRef, srr *srrv1alpha1.SharedRouteRegistry, enabled bool) error {
+	var backendNS string
+	if enabled {
+		var err error
+		backendNS, err = entryAuthNamespace(ctx, c, srr)
+		if err != nil {
+			return err
+		}
+	}
 	current := l4AuthzRoute(srr)
 	err := c.Get(ctx, client.ObjectKeyFromObject(current), current)
 	if apierrors.IsNotFound(err) {
 		if !enabled {
 			return nil
 		}
-		desired, err := desiredL4AuthzRoute(gw, srr)
+		desired, err := desiredL4AuthzRoute(gw, srr, backendNS)
 		if err != nil {
 			return err
 		}
@@ -140,7 +148,7 @@ func reconcileL4AuthzRoute(ctx context.Context, c client.Client, gw GatewayRef, 
 		uid, version := current.GetUID(), current.GetResourceVersion()
 		return client.IgnoreNotFound(c.Delete(ctx, current, client.Preconditions{UID: &uid, ResourceVersion: &version}))
 	}
-	desired, err := desiredL4AuthzRoute(gw, srr)
+	desired, err := desiredL4AuthzRoute(gw, srr, backendNS)
 	if err != nil {
 		return err
 	}

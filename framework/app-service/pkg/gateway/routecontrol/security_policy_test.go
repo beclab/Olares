@@ -303,7 +303,7 @@ func TestApplyDesktopExtAuthMigratesExistingPolicy(t *testing.T) {
 		},
 		Spec: srrv1alpha1.SharedRouteRegistrySpec{EntranceClass: srrv1alpha1.EntranceClassApplication},
 	}
-	existing := desiredApplicationExtAuthSecurityPolicy(srr)
+	existing := desiredApplicationExtAuthSecurityPolicy(srr, autheliaNSForSRR(srr))
 	existing.SetUID("existing-policy")
 	if err := unstructured.SetNestedField(existing.Object, "alice", "spec", "extAuth", "http", "tenantContext"); err != nil {
 		t.Fatal(err)
@@ -365,9 +365,9 @@ func TestAuthorizationPolicyRequiresLiteralTenant(t *testing.T) {
 	for _, owner := range []string{"alice", "bob", "", "-bad", "%REQ(:AUTHORITY)%"} {
 		srr := desktopEntrance()
 		srr.Annotations[gateway.AnnotationExtAuthUser] = owner
-		policy := desiredApplicationExtAuthSecurityPolicy(srr)
+		policy := desiredApplicationExtAuthSecurityPolicy(srr, autheliaNSForSRR(srr))
 		if owner != "alice" && owner != "bob" {
-			if _, routeErr := desiredL4AuthzRoute(GatewayRef{}, srr); policy != nil || routeErr == nil || autheliaNSForSRR(srr) != "" {
+			if _, routeErr := desiredL4AuthzRoute(GatewayRef{}, srr, autheliaNSForSRR(srr)); policy != nil || routeErr == nil || autheliaNSForSRR(srr) != "" {
 				t.Fatalf("accepted invalid tenant %q", owner)
 			}
 			continue
@@ -396,7 +396,7 @@ func TestApplicationEntryMigrationWaitsForGatewayBeforeTrustingOriginalHeaders(t
 	if err := unstructured.SetNestedSlice(route.Object, []any{public, want[0]}, "spec", "parentRefs"); err != nil {
 		t.Fatal(err)
 	}
-	legacy := desiredApplicationExtAuthSecurityPolicy(srr)
+	legacy := desiredApplicationExtAuthSecurityPolicy(srr, autheliaNSForSRR(srr))
 	unstructured.RemoveNestedField(legacy.Object, "spec", "extAuth", "http", "pathOverride")
 	if err := unstructured.SetNestedField(legacy.Object, AutheliaVerifyPath, "spec", "extAuth", "http", "path"); err != nil {
 		t.Fatal(err)
