@@ -1,19 +1,22 @@
 package compute
 
 import (
+	"maps"
+
 	"github.com/beclab/Olares/framework/app-service/pkg/prometheus"
 	apputils "github.com/beclab/Olares/framework/app-service/pkg/utils/app"
 )
 
 const (
 	// PreflightSharedOwner identifies cluster-scoped shared applications.
-	PreflightSharedOwner           = "shared"
-	PreflightReasonClusterCapacity = "cluster_capacity"
-	PreflightReasonClusterPressure = "cluster_pressure"
-	PreflightReasonOwnerQuota      = "owner_quota"
-	PreflightReasonK8sRequest      = "k8s_request"
-	PreflightReasonNodePressure    = "node_pressure"
-	PreflightReasonUnschedulable   = "unschedulable"
+	PreflightSharedOwner              = "shared"
+	PreflightReasonClusterCapacity    = "cluster_capacity"
+	PreflightReasonClusterPressure    = "cluster_pressure"
+	PreflightReasonOwnerQuota         = "owner_quota"
+	PreflightReasonK8sRequest         = "k8s_request"
+	PreflightReasonMetricsUnavailable = "metrics_unavailable"
+	PreflightReasonNodePressure       = "node_pressure"
+	PreflightReasonUnschedulable      = "unschedulable"
 )
 
 type PreflightDemand struct {
@@ -25,11 +28,12 @@ type PreflightDemand struct {
 }
 
 type PreflightSnapshot struct {
-	Nodes        []Node
-	Pressure     PressureSnapshot
-	Cluster      *prometheus.ClusterMetrics
-	Owners       map[string]*prometheus.ClusterMetrics
-	K8sAvailable apputils.ResourceState
+	Nodes               []Node
+	Pressure            PressureSnapshot
+	Cluster             *prometheus.ClusterMetrics
+	Owners              map[string]*prometheus.ClusterMetrics
+	K8sAvailable        apputils.ResourceState
+	RequestMemoryByNode map[string]int64
 }
 
 type PreflightPlacement struct {
@@ -51,6 +55,7 @@ type PreflightReport struct {
 
 func clonePreflightSnapshot(snapshot PreflightSnapshot) PreflightSnapshot {
 	cloned := snapshot
+	cloned.RequestMemoryByNode = maps.Clone(snapshot.RequestMemoryByNode)
 	cloned.Nodes = make([]Node, len(snapshot.Nodes))
 	for i, node := range snapshot.Nodes {
 		cloned.Nodes[i] = node

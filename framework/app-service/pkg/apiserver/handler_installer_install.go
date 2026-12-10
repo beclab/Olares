@@ -10,7 +10,6 @@ import (
 
 	"github.com/beclab/Olares/framework/app-service/pkg/apiserver/api"
 	"github.com/beclab/Olares/framework/app-service/pkg/appcfg"
-	"github.com/beclab/Olares/framework/app-service/pkg/appinstaller"
 	"github.com/beclab/Olares/framework/app-service/pkg/applifecycle/domain"
 	"github.com/beclab/Olares/framework/app-service/pkg/constants"
 	"github.com/beclab/Olares/framework/app-service/pkg/kubesphere"
@@ -52,8 +51,7 @@ type installHelperIntf interface {
 	validate(bool, []*v1alpha1.Application) error
 	lintChart() error
 	setAppEnv(overrides []sysv1alpha1.AppEnvVar) error
-	applyAppEnv(ctx context.Context) error
-	resolveAutoResources(ctx context.Context) error
+	loadedChartPath() string
 	applyApplicationManager(marketSource string) (opID string, err error)
 	// installV2Target derives the (deterministic AM object name,
 	// version-specific extra labels) pair the v2 install translator
@@ -661,95 +659,7 @@ func (h *installHandlerHelper) setAppEnv(overrides []sysv1alpha1.AppEnvVar) (err
 	return nil
 }
 
-func (h *installHandlerHelper) applyAppEnv(ctx context.Context) (err error) {
-	_, err = apputils.ApplyAppEnv(ctx, h.h.ctrlClient, h.appConfig)
-	if err != nil {
-		api.HandleError(h.resp, h.req, err)
-	}
-	return
-}
-
-// resolveAutoResources resolves any auto-compute ("-1") resource field the app
-// declares in its accelerator/resources matrix. It renders the chart once with
-// the selected mode and the just-applied appenv (a side-effect-free dry-run),
-// sums the workload container resource requests/limits, and rewrites the
-// selected mode's sentinel fields with the concrete values. It then re-derives
-// appConfig.Requirement so every downstream consumer sees a single resolved
-// requirement.
-//
-// It is a no-op for apps that declare no sentinel, so it is safe to call
-// unconditionally on the install / clone path.
-func (h *installHandlerHelper) resolveAutoResources(ctx context.Context) (err error) {
-	if h.appConfig == nil || !h.appConfig.HasAutoResource() {
-		return nil
-	}
-	if h.chartPath == "" {
-		return fmt.Errorf("cannot resolve auto compute resources: chart path is empty")
-	}
-
-	values, err := appinstaller.BuildBaseHelmValues(ctx, h.h.kubeConfig, h.appConfig, h.appConfig.OwnerName, true)
-	if err != nil {
-		return fmt.Errorf("build helm values for auto resource resolution: %w", err)
-	}
-	totals, err := utils.GetWorkloadResourcesFromChart(h.chartPath, values)
-	if err != nil {
-		return fmt.Errorf("sum workload resources for auto resource resolution: %w", err)
-	}
-
-	backfillAutoResourceMode(h.appConfig, totals)
-
-	resolved, err := h.appConfig.ResolveRequirement(h.appConfig.SelectedGpuType)
-	if err != nil {
-		return fmt.Errorf("resolve requirement after auto resource backfill: %w", err)
-	}
-	h.appConfig.Requirement = *resolved
-	return nil
-}
-
-// backfillAutoResourceMode replaces the auto-compute ("-1") fields of the
-// selected resource mode (or every mode when no specific GPU type is selected)
-// with the concrete totals summed from the rendered chart. Non-sentinel fields
-// are left untouched so manifest-declared values still win.
-func backfillAutoResourceMode(appConfig *appcfg.ApplicationConfig, totals utils.WorkloadResourceTotals) {
-	// GPU memory is conventionally declared only as a limit; fall back across
-	// requests/limits so a sentinel on either side resolves to a usable value.
-	gpuReq := totals.RequestsGPUMemBytes
-	if gpuReq.IsZero() {
-		gpuReq = totals.LimitsGPUMemBytes
-	}
-	gpuLim := totals.LimitsGPUMemBytes
-	if gpuLim.IsZero() {
-		gpuLim = totals.RequestsGPUMemBytes
-	}
-
-	for i := range appConfig.Accelerator {
-		mode := &appConfig.Accelerator[i]
-		if appConfig.SelectedGpuType != "" && mode.Mode != appConfig.SelectedGpuType {
-			continue
-		}
-		rr := &mode.ResourceRequirement
-		if appcfg.IsAutoResource(rr.RequiredCPU) {
-			rr.RequiredCPU = totals.RequestsCPU.String()
-		}
-		if appcfg.IsAutoResource(rr.LimitedCPU) {
-			rr.LimitedCPU = totals.LimitsCPU.String()
-		}
-		if appcfg.IsAutoResource(rr.RequiredMemory) {
-			rr.RequiredMemory = totals.RequestsMemory.String()
-		}
-		if appcfg.IsAutoResource(rr.LimitedMemory) {
-			rr.LimitedMemory = totals.LimitsMemory.String()
-		}
-		// Already in bytes, the unit requiredGPUMemory / limitedGPUMemory are
-		// parsed as, so the total goes in as-is.
-		if appcfg.IsAutoResource(rr.RequiredGPU) {
-			rr.RequiredGPU = gpuReq.String()
-		}
-		if appcfg.IsAutoResource(rr.LimitedGPU) {
-			rr.LimitedGPU = gpuLim.String()
-		}
-	}
-}
+func (h *installHandlerHelper) loadedChartPath() string { return h.chartPath }
 
 func (h *installHandlerHelperV2) setAppConfig(req *api.InstallRequest, appName string) {
 	return

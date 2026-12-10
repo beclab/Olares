@@ -38,6 +38,12 @@ func resolveComputeTarget(ctx context.Context, c client.Client, appConfig *appcf
 	return target, true, nil
 }
 
+// SharedResumeConfig returns the server owner's workload configuration for an all-app resume.
+func SharedResumeConfig(ctx context.Context, c client.Client, cfg *appcfg.ApplicationConfig) (*appcfg.ApplicationConfig, error) {
+	target, _, err := resolveComputeTarget(ctx, c, cfg, true)
+	return target, err
+}
+
 func DeleteAllocationsForComputeTarget(ctx context.Context, c client.Client, appConfig *appcfg.ApplicationConfig, includeSharedServer bool) error {
 	if appConfig == nil {
 		return nil

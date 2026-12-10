@@ -11,6 +11,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/appcfg"
+	"github.com/beclab/Olares/framework/app-service/pkg/client/clientset"
 	"github.com/beclab/Olares/framework/app-service/pkg/constants"
 	"github.com/beclab/Olares/framework/app-service/pkg/kubesphere"
 	"github.com/beclab/Olares/framework/app-service/pkg/tapr"
@@ -18,6 +19,7 @@ import (
 	"github.com/beclab/Olares/framework/app-service/pkg/utils"
 	apputils "github.com/beclab/Olares/framework/app-service/pkg/utils/app"
 	"github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
+	sysv1alpha1 "github.com/beclab/api/api/sys.bytetrade.io/v1alpha1"
 	"github.com/beclab/api/pkg/generated/clientset/versioned"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/sets"
@@ -35,6 +37,11 @@ import (
 // produces a complete manifest. When dryRun is false those keys are left unset
 // and the caller (SetValues) is expected to fill them with real data.
 func BuildBaseHelmValues(ctx context.Context, kubeConfig *rest.Config, appConfig *appcfg.ApplicationConfig, ownerName string, dryRun bool) (values map[string]interface{}, err error) {
+	return BuildBaseHelmValuesWithEnv(ctx, kubeConfig, appConfig, ownerName, dryRun, nil)
+}
+
+// BuildBaseHelmValuesWithEnv renders against the proposed AppEnv when install has not persisted it yet.
+func BuildBaseHelmValuesWithEnv(ctx context.Context, kubeConfig *rest.Config, appConfig *appcfg.ApplicationConfig, ownerName string, dryRun bool, proposed *sysv1alpha1.AppEnv) (values map[string]interface{}, err error) {
 	values = make(map[string]interface{})
 
 	values["bfl"] = map[string]interface{}{
@@ -114,7 +121,9 @@ func BuildBaseHelmValues(ctx context.Context, kubeConfig *rest.Config, appConfig
 	values["downloadCdnURL"] = os.Getenv("OLARES_SYSTEM_CDN_SERVICE")
 	values["fs_type"] = utils.EnvOrDefault("OLARES_SYSTEM_ROOTFS_TYPE", "fs")
 
-	if err := addEnvironmentVariables(ctx, kubeConfig, appConfig, ownerName, values); err != nil {
+	if proposed != nil {
+		setEnvironmentValues(values, proposed)
+	} else if err := addEnvironmentVariables(ctx, kubeConfig, appConfig, ownerName, values); err != nil {
 		klog.Errorf("Failed to add environment variables: %v", err)
 		return values, err
 	}
@@ -153,23 +162,48 @@ func BuildBaseHelmValues(ctx context.Context, kubeConfig *rest.Config, appConfig
 		values["dep"] = map[string]interface{}{}
 		values["svcs"] = map[string]interface{}{}
 
-		// Middleware placeholders
+		setMiddlewarePlaceholders(values, nil)
+	}
+
+	return values, nil
+}
+
+// Image discovery supplies every middleware shape. Admission only needs those
+// requested by the chart and replaces them with provisioned release values.
+func setMiddlewarePlaceholders(values map[string]interface{}, middleware *appcfg.Middleware) {
+	if middleware == nil || middleware.Postgres != nil {
 		values["postgres"] = map[string]interface{}{"databases": map[string]interface{}{}}
+	}
+	if middleware == nil || middleware.MariaDB != nil {
 		values["mariadb"] = map[string]interface{}{"databases": map[string]interface{}{}}
+	}
+	if middleware == nil || middleware.MySQL != nil {
 		values["mysql"] = map[string]interface{}{"databases": map[string]interface{}{}}
+	}
+	if middleware == nil || middleware.Redis != nil {
 		values["redis"] = map[string]interface{}{}
+	}
+	if middleware == nil || middleware.MongoDB != nil {
 		values["mongodb"] = map[string]interface{}{"databases": map[string]interface{}{}}
+	}
+	if middleware == nil || middleware.Minio != nil {
 		values["minio"] = map[string]interface{}{"buckets": map[string]interface{}{}}
+	}
+	if middleware == nil || middleware.RabbitMQ != nil {
 		values["rabbitmq"] = map[string]interface{}{"vhosts": map[string]interface{}{}}
+	}
+	if middleware == nil || middleware.Elasticsearch != nil {
 		values["elasticsearch"] = map[string]interface{}{"indexes": map[string]interface{}{}}
+	}
+	if middleware == nil || middleware.ClickHouse != nil {
 		values["clickhouse"] = map[string]interface{}{"databases": map[string]interface{}{}}
+	}
+	if middleware == nil || middleware.Nats != nil {
 		values["nats"] = map[string]interface{}{
 			"subjects": map[string]interface{}{},
 			"refs":     map[string]interface{}{},
 		}
 	}
-
-	return values, nil
 }
 
 // buildExposePortsValues renders .Values.exposePorts, the host port the
@@ -246,6 +280,37 @@ func buildWorkloadsValues(wr *appcfg.WorkloadReplicas, override int32) map[strin
 	return out
 }
 
+// BuildAdmissionHelmValues resolves the same placement, domains and dependencies
+// as SetValues without registering permissions, applying AppEnv or creating secrets.
+// An upgrade reuses provisioned middleware and provider values from its release.
+func BuildAdmissionHelmValues(ctx context.Context, config *rest.Config, app *appcfg.ApplicationConfig, proposed *sysv1alpha1.AppEnv, releaseValues map[string]interface{}) (map[string]interface{}, error) {
+	values, err := BuildBaseHelmValuesWithEnv(ctx, config, app, app.OwnerName, false, proposed)
+	if err != nil {
+		return nil, err
+	}
+	values["schedule"] = map[string]interface{}{}
+	if app.Middleware != nil {
+		middleware := map[string]interface{}{}
+		setMiddlewarePlaceholders(middleware, app.Middleware)
+		for key, shape := range middleware {
+			if existing, ok := releaseValues[key]; ok {
+				values[key] = existing
+			} else {
+				values[key] = shape
+			}
+		}
+	}
+	if existing, ok := releaseValues["os"]; ok {
+		values["os"] = existing
+	}
+	c, err := clientset.New(config)
+	if err != nil {
+		return nil, err
+	}
+	h := &HelmOps{ctx: ctx, kubeConfig: config, client: c, app: app}
+	return h.setRuntimeValues(values, true)
+}
+
 func (h *HelmOps) SetValues(isInstallOp bool) (values map[string]interface{}, err error) {
 	ctx := context.TODO()
 
@@ -271,6 +336,11 @@ func (h *HelmOps) SetValues(isInstallOp bool) (values map[string]interface{}, er
 		return values, err
 	}
 
+	return h.setRuntimeValues(values, false)
+}
+
+func (h *HelmOps) setRuntimeValues(values map[string]interface{}, preview bool) (map[string]interface{}, error) {
+	ctx := h.ctx
 	// Refine admin: prefer the owner of an already-installed cluster-scoped instance.
 	appInstalled, installedApps, err := h.getInstalledApps(ctx)
 	if err != nil {
@@ -323,18 +393,24 @@ func (h *HelmOps) SetValues(isInstallOp bool) (values map[string]interface{}, er
 
 	values["domain"] = entries
 	userspace := make(map[string]interface{})
-	h.app.Permission = ParseAppPermission(h.app.Permission)
-	for _, p := range h.app.Permission {
+	permissions := ParseAppPermission(h.app.Permission)
+	if !preview {
+		h.app.Permission = permissions
+	}
+	var node, appCachePath, userspacePath string
+	for _, p := range permissions {
 		switch perm := p.(type) {
 		case appcfg.AppDataPermission, appcfg.AppCachePermission, appcfg.UserDataPermission, appcfg.AppCommonPermission:
 
 			// app requests app data permission
 			// set .Values.schedule.nodeName and .Values.userspace.appCache to app
 			// since app data on the bfl's local hostpath, app will schedule to the same node of bfl
-			node, appCachePath, userspacePath, err := h.selectNode()
-			if err != nil {
-				klog.Errorf("Failed select node err=%v", err)
-				return values, err
+			if node == "" {
+				node, appCachePath, userspacePath, err = h.selectNode()
+				if err != nil {
+					klog.Errorf("Failed select node err=%v", err)
+					return values, err
+				}
 			}
 			values["schedule"] = map[string]interface{}{
 				"nodeName": node,
@@ -362,6 +438,12 @@ func (h *HelmOps) SetValues(isInstallOp bool) (values map[string]interface{}, er
 			}
 
 		case []appcfg.ProviderPermission:
+			if preview {
+				if _, ok := values["os"]; !ok {
+					values["os"] = map[string]interface{}{"appKey": "appKey", "appSecret": "appSecret"}
+				}
+				continue
+			}
 			permCfgs, err := apputils.ProviderPermissionsConvertor(perm).ToPermissionCfg(h.ctx, h.app.OwnerName, h.options.MarketSource)
 			if err != nil {
 				klog.Errorf("Failed to convert app permissions for %s: %v", h.app.AppName, err)
@@ -438,7 +520,10 @@ func (h *HelmOps) SetValues(isInstallOp bool) (values map[string]interface{}, er
 	values["svcs"] = svcs
 	klog.Info("svcs: ", svcs)
 
-	if h.app.OIDC.Enabled {
+	if h.app.OIDC.Enabled && preview {
+		// Upgrade rotates the secret. A template embedding it will really roll.
+		values["oidc"] = oidcValues(h.app.AppID+"."+h.app.OwnerName, utils.GetRandomCharacters(), zone)
+	} else if h.app.OIDC.Enabled {
 		err = h.createOIDCClient(values, zone, h.app.Namespace)
 		if err != nil {
 			klog.Errorf("Failed to create OIDCClient err=%v", err)
@@ -525,16 +610,16 @@ func addEnvironmentVariables(ctx context.Context, kubeConfig *rest.Config, appCo
 		return err
 	}
 
-	envNames := make([]string, 0, len(appEnv.Envs))
-	for _, env := range appEnv.Envs {
-		values[constants.OlaresEnvHelmValuesKey].(map[string]interface{})[env.EnvName] = env.GetEffectiveValue()
-		envNames = append(envNames, env.EnvName)
-	}
-
-	// Names only: an env declared type=password carries what the user typed at install.
-	klog.Infof("Added %d environment variables to Helm values for %s/%s: %v",
-		len(envNames), appConfig.Namespace, appConfig.AppName, envNames)
+	setEnvironmentValues(values, appEnv)
 	return nil
+}
+
+func setEnvironmentValues(values map[string]interface{}, appEnv *sysv1alpha1.AppEnv) {
+	envValues := make(map[string]interface{}, len(appEnv.Envs))
+	for _, env := range appEnv.Envs {
+		envValues[env.EnvName] = env.GetEffectiveValue()
+	}
+	values[constants.OlaresEnvHelmValuesKey] = envValues
 }
 
 // AddEnvironmentVariables populates olaresEnv values and marks the AppEnv as

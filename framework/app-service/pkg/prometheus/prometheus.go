@@ -10,6 +10,7 @@ import (
 
 	apiserver_api "github.com/beclab/Olares/framework/app-service/pkg/apiserver/api"
 	"github.com/beclab/Olares/framework/app-service/pkg/kubesphere"
+	"github.com/beclab/Olares/framework/app-service/pkg/nodememory"
 	"github.com/prometheus/client_golang/api"
 	apiv1 "github.com/prometheus/client_golang/api/prometheus/v1"
 	"github.com/prometheus/common/model"
@@ -227,6 +228,8 @@ func GetNodeCpuResource(ctx context.Context) (map[string]apiserver_api.CPUInfo, 
 }
 
 type NodeResourceUsage struct {
+	MissingCPU      bool `json:"-"`
+	MissingDisk     bool `json:"-"`
 	CPUCapacity     int64
 	CPUUtilization  float64
 	MemoryCapacity  int64
@@ -241,7 +244,21 @@ func GetNodeResourceUsage(ctx context.Context) (map[string]NodeResourceUsage, er
 		return nil, err
 	}
 	opts := QueryOptions{Level: LevelCluster}
-	metrics := p.GetNamedMetrics(ctx, []string{"node_cpu_capacity", "node_cpu_utilisation", "node_memory_capacity", "node_memory_available", "node_disk_capacity", "node_disk_available"}, time.Now(), opts)
+	memory, err := nodememory.FromContext(ctx)
+	if err != nil {
+		return nil, err
+	}
+	names := []string{"node_cpu_capacity", "node_cpu_utilisation", "node_disk_capacity", "node_disk_available"}
+	if memory == nil {
+		names = append(names, "node_memory_capacity", "node_memory_available")
+	}
+	metrics := p.GetNamedMetrics(ctx, names, time.Now(), opts)
+	return mergeNodeMetrics(metrics, memory)
+}
+
+func mergeNodeMetrics(metrics []Metric, memory nodememory.Snapshot) (map[string]NodeResourceUsage, error) {
+	type observations struct{ cpuCapacity, cpuUsage, diskCapacity, diskAvailable bool }
+	seen := make(map[string]observations)
 	result := make(map[string]NodeResourceUsage)
 	for _, m := range metrics {
 		if m.Error != "" {
@@ -259,20 +276,47 @@ func GetNodeResourceUsage(ctx context.Context) (map[string]NodeResourceUsage, er
 				continue
 			}
 			usage := result[node]
+			obs := seen[node]
 			switch m.MetricName {
 			case "node_cpu_capacity":
+				obs.cpuCapacity = true
 				usage.CPUCapacity = int64(mv.Sample[1] * 1000)
 			case "node_cpu_utilisation":
+				obs.cpuUsage = true
 				usage.CPUUtilization = mv.Sample[1]
 			case "node_memory_capacity":
 				usage.MemoryCapacity = int64(mv.Sample[1])
 			case "node_memory_available":
 				usage.MemoryAvailable = int64(mv.Sample[1])
 			case "node_disk_capacity":
+				obs.diskCapacity = true
 				usage.DiskCapacity = int64(mv.Sample[1])
 			case "node_disk_available":
+				obs.diskAvailable = true
 				usage.DiskAvailable = int64(mv.Sample[1])
 			}
+			seen[node] = obs
+			result[node] = usage
+		}
+	}
+	if memory != nil {
+		for node := range result {
+			if _, ok := memory[node]; !ok {
+				delete(result, node)
+			}
+		}
+		for node, sample := range memory {
+			usage := result[node]
+			usage.MemoryCapacity = sample.Total
+			usage.MemoryAvailable = sample.Available
+			result[node] = usage
+		}
+	}
+	if memory != nil {
+		for node, usage := range result {
+			obs := seen[node]
+			usage.MissingCPU = !obs.cpuCapacity || !obs.cpuUsage
+			usage.MissingDisk = !obs.diskCapacity || !obs.diskAvailable
 			result[node] = usage
 		}
 	}

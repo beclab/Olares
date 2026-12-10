@@ -173,6 +173,9 @@ func restorePreUpgradeState(w domain.World, reason string) domain.Result {
 		DeleteAnnotations: []string{api.AppPreUpgradeConfigKey, api.AppTargetChartVersionKey},
 	}
 	if w.AM.Annotations != nil {
+		if _, ok := w.AM.Annotations[api.AppUpgradeEnvDigestKey]; ok {
+			spec.DeleteAnnotations = append(spec.DeleteAnnotations, api.AppUpgradeEnvDigestKey)
+		}
 		if config, ok := w.AM.Annotations[api.AppPreUpgradeConfigKey]; ok {
 			spec.Config = config
 		}

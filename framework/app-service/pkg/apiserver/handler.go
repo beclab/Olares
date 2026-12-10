@@ -7,13 +7,13 @@ import (
 
 	computevalidation "github.com/beclab/Olares/framework/app-service/pkg/compute/validation"
 	"github.com/beclab/Olares/framework/app-service/pkg/kubesphere"
+	"github.com/beclab/Olares/framework/app-service/pkg/users/userspace/v1"
+	"github.com/beclab/Olares/framework/app-service/pkg/utils"
+	apputils "github.com/beclab/Olares/framework/app-service/pkg/utils/app"
+	"github.com/beclab/Olares/framework/app-service/pkg/webhook"
 	"github.com/beclab/api/pkg/generated/clientset/versioned"
 	"github.com/beclab/api/pkg/generated/informers/externalversions"
 	lister_v1alpha1 "github.com/beclab/api/pkg/generated/listers/app.bytetrade.io/v1alpha1"
-
-	"github.com/beclab/Olares/framework/app-service/pkg/users/userspace/v1"
-	"github.com/beclab/Olares/framework/app-service/pkg/utils"
-	"github.com/beclab/Olares/framework/app-service/pkg/webhook"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/cache"
@@ -23,6 +23,8 @@ import (
 
 // Handler include several fields that used for managing interactions with associated services.
 type Handler struct {
+	runningPodReader   client.Reader
+	admissionSample    func(context.Context) context.Context
 	kubeHost           string
 	serviceCtx         context.Context
 	userspaceManager   *userspace.Manager
@@ -91,7 +93,14 @@ func (b *handlerBuilder) Build() (*Handler, error) {
 		return nil, err
 	}
 
+	// Upgrade admission credits memory only for Pods that the API still reports as running.
+	runningPodReader, err := client.New(b.kubeConfig, client.Options{Scheme: b.ctrlClient.Scheme(), Mapper: b.ctrlClient.RESTMapper()})
+	if err != nil {
+		return nil, err
+	}
 	return &Handler{
+		runningPodReader:   runningPodReader,
+		admissionSample:    apputils.NewAdmissionSampler(b.kubeConfig),
 		kubeHost:           b.ksHost,
 		serviceCtx:         b.ctx,
 		kubeConfig:         b.kubeConfig,

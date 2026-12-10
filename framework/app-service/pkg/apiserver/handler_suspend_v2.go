@@ -16,39 +16,13 @@ import (
 	"github.com/beclab/Olares/framework/app-service/pkg/kubesphere"
 	"github.com/beclab/Olares/framework/app-service/pkg/users/userspace"
 	"github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
-
 	"github.com/emicklei/go-restful/v3"
 	"k8s.io/klog/v2"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
-// suspendV2 is the rewrite of `suspend`.
-//
-// Design notes vs. the trivial op handlers (cancel / uninstall /
-// applyenv):
-//
-//   - There is a mutating compute pre-side-effect: legacy calls
-//     compute.DeleteAllocationsForComputeTarget BEFORE writing
-//     Status=Stopping so the downstream Stopping state-machine
-//     handler doesn't see stale compute allocations. We keep that
-//     ordering — compute.DeleteAllocationsForComputeTarget runs
-//     before the durable request id is stamped, so the Runner does
-//     not enter Stopping while allocations are still live.
-//
-//     Compute ops are NOT (yet) a state-machine port — the
-//     Stopping handler in the applifecycle module only owns helm
-//     scale-to-zero + namespace teardown. When compute becomes a
-//     first-class port, this call moves onto a StoppingEffect and
-//     this handler thins down to the shape of applyEnvV2. Tracked
-//     in ADAPTERS_TODO.md.
-//
-//   - There is one annotation: AppStopAllKey. Legacy computes
-//     stopAll = isAdmin || request.All; we preserve that in the
-//     outer shell and pass the resolved boolean into the deliver
-//     helper.
-//
-// Not wired into the router yet — same incremental-cutover story
-// as cancelV2.
+// suspendV2 records a stop request. The lifecycle worker releases accelerator
+// allocations after the workloads using them have finished terminating.
 func (h *Handler) suspendV2(req *restful.Request, resp *restful.Response) {
 	app := req.PathParameter(ParamAppName)
 	owner := req.Attribute(constants.UserContextAttribute).(string)
@@ -65,7 +39,7 @@ func (h *Handler) suspendV2(req *restful.Request, resp *restful.Response) {
 		return
 	}
 
-	name, amPtr, ok := h.loadAuthorizedLifecycleAM(req.Request.Context(), req, resp, app, owner)
+	_, amPtr, ok := h.loadAuthorizedLifecycleAM(req.Request.Context(), req, resp, app, owner)
 	if !ok {
 		return
 	}
@@ -77,31 +51,13 @@ func (h *Handler) suspendV2(req *restful.Request, resp *restful.Response) {
 	}
 	stopAll := isAdmin || request.All
 
-	h.deliverSuspendV2(req.Request.Context(), req, resp, name, amPtr, app, stopAll)
+	h.deliverSuspendV2(req.Request.Context(), req, resp, amPtr, app, stopAll)
 }
 
-// deliverSuspendV2 is the pure translator + compute-pre-side-effect
-// step of suspendV2.
-//
-// Contract:
-//
-//   - amPtr MUST NOT be nil.
-//   - AM.Spec.Config MUST unmarshal to an appcfg.ApplicationConfig
-//     (invariant: install-time writes it; a malformed value means
-//     the AM was hand-edited and we refuse to guess).
-//   - Runs compute.DeleteAllocationsForComputeTarget before the
-//     request id is stamped, so the Stopping handler doesn't
-//     race on stale allocations.
-//   - Writes AM.Spec.OpType + AppStopAllKey first, then persists the
-//     durable request ID in a second metadata patch after compute
-//     cleanup succeeds; does NOT touch AM.Status directly.
-//   - On any error before that request id is written, returns
-//     without leaving a stop the Runner would consume.
 func (h *Handler) deliverSuspendV2(
 	ctx context.Context,
 	req *restful.Request,
 	resp *restful.Response,
-	name string,
 	amPtr *v1alpha1.ApplicationManager,
 	app string,
 	stopAll bool,
@@ -116,49 +72,21 @@ func (h *Handler) deliverSuspendV2(
 		return
 	}
 
+	var cfg appcfg.ApplicationConfig
+	if err := appcfg.GetAppConfig(&am, &cfg); err != nil {
+		api.HandleError(resp, req, err)
+		return
+	}
+
 	patched := am.DeepCopy()
 	patched.Spec.OpType = v1alpha1.StopOp
 	if patched.Annotations == nil {
 		patched.Annotations = make(map[string]string)
 	}
 	patched.Annotations[api.AppStopAllKey] = fmt.Sprintf("%t", stopAll)
-	delete(patched.Annotations, domain.AnnotationOperationRequestID)
-	if err := h.ctrlClient.Patch(ctx, patched, client.MergeFrom(&am)); err != nil {
-		api.HandleError(resp, req, err)
-		return
-	}
-
-	// Compute pre-side-effect. Runs AFTER the spec patch (so a
-	// spec-write failure short-circuits without touching compute
-	// state) but BEFORE the request id is stamped (so the Stopping
-	// state-machine handler never sees stale allocations). If this
-	// step fails we surface an error and skip that stamp — the AM
-	// is left with OpType=StopOp / Status=<prior> for the operator
-	// to retry; this matches legacy which behaves the same way.
-	var appCfg appcfg.ApplicationConfig
-	if err := json.Unmarshal([]byte(am.Spec.Config), &appCfg); err != nil {
-		klog.Errorf("unmarshal app config for compute cleanup of app %s failed %v", app, err)
-		api.HandleError(resp, req, err)
-		return
-	}
-	if err := compute.DeleteAllocationsForComputeTarget(ctx, h.ctrlClient, &appCfg, stopAll); err != nil {
-		klog.Errorf("delete compute allocation for suspended app %s failed %v", app, err)
-		api.HandleError(resp, req, err)
-		return
-	}
-
-	var current v1alpha1.ApplicationManager
-	if err := h.ctrlClient.Get(ctx, client.ObjectKey{Name: name}, &current); err != nil {
-		api.HandleError(resp, req, err)
-		return
-	}
-	requestPatch := current.DeepCopy()
-	if requestPatch.Annotations == nil {
-		requestPatch.Annotations = make(map[string]string)
-	}
 	var opID string
-	requestPatch.Annotations, opID = stampDurableOperationRequest(requestPatch.Annotations)
-	if err := h.ctrlClient.Patch(ctx, requestPatch, client.MergeFrom(&current)); err != nil {
+	patched.Annotations, opID = stampDurableOperationRequest(patched.Annotations)
+	if err := h.ctrlClient.Patch(ctx, patched, client.MergeFromWithOptions(&am, client.MergeFromWithOptimisticLock{})); err != nil {
 		api.HandleError(resp, req, err)
 		return
 	}
@@ -234,7 +162,8 @@ func (h *Handler) resumeV2(req *restful.Request, resp *restful.Response) {
 	// validation.ResumePressureValidators for the specific rules.
 	// Failure returns a 400 with the RequirementResp envelope
 	// (legacy shape preserved so existing clients keep parsing).
-	decision, err := validation.Run(req.Request.Context(), validation.Input{
+	ctx := h.withLiveMemory(req.Request.Context())
+	decision, err := validation.Run(ctx, validation.Input{
 		Client:    h.ctrlClient,
 		AppConfig: appCfg,
 		Op:        v1alpha1.ResumeOp,
@@ -269,7 +198,16 @@ func (h *Handler) resumeV2(req *restful.Request, resp *restful.Response) {
 	// downstream-failure via defer + bindingAccepted bool; we
 	// preserve that shape in the outer shell so
 	// deliverResumeV2 stays a straightforward translator.
-	bindingResult, err := h.resumeBinding(req.Request.Context(), appCfg, request, includeSharedServer, false)
+	templates, err := validation.PendingPodTemplates(ctx, h.ctrlClient, appCfg, includeSharedServer)
+	if err != nil {
+		api.HandleError(resp, req, err)
+		return
+	}
+	req.Request = req.Request.WithContext(ctx)
+	if !checkSubmissionMemory(req, resp, validation.Input{AppConfig: appCfg, PodTemplates: templates, Op: v1alpha1.ResumeOp}) {
+		return
+	}
+	bindingResult, err := h.resumeBinding(ctx, appCfg, request, includeSharedServer, false)
 	if err != nil {
 		api.HandleError(resp, req, err)
 		return

@@ -109,3 +109,30 @@ func TestStartupPendingErr(t *testing.T) {
 		})
 	}
 }
+
+func TestStartupPendingWhileMemoryPressureTaintClears(t *testing.T) {
+	created := time.Now()
+	pod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{CreationTimestamp: metav1.NewTime(created)},
+		Status: corev1.PodStatus{Phase: corev1.PodPending, Conditions: []corev1.PodCondition{{
+			Type: corev1.PodScheduled, Status: corev1.ConditionFalse, Reason: corev1.PodReasonUnschedulable,
+			Message: "1 node(s) had untolerated taint {node.kubernetes.io/memory-pressure: }",
+		}}},
+	}
+	if err := startupPendingErr(pod, 5*time.Minute+10*time.Second, false); err != nil {
+		t.Fatalf("aborted during pressure recovery: %v", err)
+	}
+	if err := startupPendingErr(pod, 7*time.Minute, true); !errors.Is(err, errcode.ErrServerSidePodPending) {
+		t.Fatalf("persistently blocked pod: %v", err)
+	}
+	pod.Status.Conditions[0] = corev1.PodCondition{
+		Type: corev1.PodScheduled, Status: corev1.ConditionTrue,
+		LastTransitionTime: metav1.NewTime(created.Add(5*time.Minute + 10*time.Second)),
+	}
+	if err := startupPendingErr(pod, 5*time.Minute+20*time.Second, false); err != nil {
+		t.Fatalf("aborted container startup immediately after placement: %v", err)
+	}
+	if err := startupPendingErr(pod, 7*time.Minute, false); !errors.Is(err, errcode.ErrPodPending) {
+		t.Fatalf("expected normal post-placement startup timeout, got %v", err)
+	}
+}

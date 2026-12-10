@@ -5,17 +5,19 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/client-go/util/retry"
 	"os"
-
-	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/apiserver/api"
 	"github.com/beclab/Olares/framework/app-service/pkg/appcfg"
 	"github.com/beclab/Olares/framework/app-service/pkg/applifecycle/ports"
+	"github.com/beclab/Olares/framework/app-service/pkg/compute"
 	"github.com/beclab/Olares/framework/app-service/pkg/kubesphere"
 	"github.com/beclab/Olares/framework/app-service/pkg/users/userspace"
 	"github.com/beclab/Olares/framework/app-service/pkg/utils"
 	apputils "github.com/beclab/Olares/framework/app-service/pkg/utils/app"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 // PrepareUpgrade runs the pre-helm half of upgrading_app.go:exec:
@@ -35,10 +37,62 @@ func (o *Ops) PrepareUpgrade(ctx context.Context, req ports.WorkloadRequest) por
 	if err := o.guardUpgradeVersion(ctx, req); err != nil {
 		return ports.WorkloadResult{LandedReason: "DowngradeNotAllowed", Err: err}
 	}
+	// New submissions defer environment and binding writes until their operation is durable.
+	if digest, ok := req.AM.Annotations[api.AppUpgradeEnvDigestKey]; ok {
+		if err := o.applyUpgradeInputs(ctx, req, digest); err != nil {
+			return ports.WorkloadResult{LandedReason: "UpgradePreparationFailed", Err: err}
+		}
+	}
 	if err := o.refreshUpgradeChart(ctx, req); err != nil {
 		return ports.WorkloadResult{LandedReason: "UpgradeChartFetchFailed", Err: err}
 	}
 	return ports.WorkloadResult{}
+}
+
+func (o *Ops) applyUpgradeInputs(ctx context.Context, req ports.WorkloadRequest, expected string) error {
+	cfg, err := resolveAppCfg(req)
+	if err != nil {
+		return err
+	}
+	env, err := o.applyAdmittedEnv(ctx, cfg, expected)
+	if err != nil {
+		return err
+	}
+	if cfg.HasGPUConsumers() {
+		var previous *appcfg.ApplicationConfig
+		if data := req.AM.Annotations[api.AppPreUpgradeConfigKey]; data != "" {
+			previous = &appcfg.ApplicationConfig{}
+			if err := json.Unmarshal([]byte(data), previous); err != nil {
+				return errors.Join(err, env.Restore(ctx, o.c))
+			}
+		}
+		if err := compute.ReconcileConsumerUpgradeBindings(o.admissionSample(ctx), o.c, o.upgradeReader, previous, cfg, false); err != nil {
+			return errors.Join(err, env.Restore(ctx, o.c))
+		}
+	}
+	return nil
+}
+
+func (o *Ops) applyAdmittedEnv(ctx context.Context, cfg *appcfg.ApplicationConfig, expected string) (*apputils.AppEnvPlan, error) {
+	var plan *apputils.AppEnvPlan
+	err := retry.OnError(retry.DefaultRetry, func(err error) bool {
+		return apierrors.IsConflict(err) || apierrors.IsAlreadyExists(err)
+	}, func() error {
+		var err error
+		plan, err = apputils.PlanAppEnv(ctx, o.upgradeReader, cfg)
+		if err != nil {
+			return err
+		}
+		digest, err := plan.Digest()
+		if err != nil {
+			return err
+		}
+		if digest != expected {
+			return errors.New("application environment changed after upgrade admission; retry the upgrade")
+		}
+		return plan.Apply(ctx, o.c)
+	})
+	return plan, err
 }
 
 func (o *Ops) guardUpgradeVersion(ctx context.Context, req ports.WorkloadRequest) error {
@@ -154,6 +208,16 @@ func (o *Ops) refreshUpgradeChart(ctx context.Context, req ports.WorkloadRequest
 	appConfig.Ports = cfg.Ports
 	appConfig.TailScale = cfg.TailScale
 	appConfig.SelectedGpuTypes = cfg.SelectedGpuTypes
+	if appConfig.Version == cfg.Version {
+		appConfig.GPUNodeSelectors = cfg.GPUNodeSelectors
+		appConfig.GPUUpgradeSurge = cfg.GPUUpgradeSurge
+	}
+	// The submission already rendered automatic resource fields with the selected AppEnv.
+	// Re-reading the manifest for image references reintroduces its raw "-1" fields.
+	if appConfig.Version == cfg.Version && appConfig.HasAutoResource() {
+		appConfig.Accelerator = cfg.Accelerator
+		appConfig.Requirement = cfg.Requirement
+	}
 	return o.patchSpecConfig(ctx, req, appConfig)
 }
 

@@ -61,11 +61,17 @@ func simulateDemand(demand PreflightDemand, state *PreflightSnapshot) (*Prefligh
 		return failure, PreflightPlacement{}, err
 	}
 
-	hardPlacement, ok := pickPreflightPlacement(demand, added, state.Nodes, PressureSnapshot{}, false)
+	capable, nodes := requestMemoryCandidates(state.Nodes, state.RequestMemoryByNode, added.Memory)
+	hardPlacement, ok := pickPreflightPlacement(demand, added, nodes, PressureSnapshot{}, false)
 	if !ok {
+		if len(nodes) < len(capable) {
+			if placement, fits := pickPreflightPlacement(demand, added, capable, PressureSnapshot{}, false); fits {
+				return nodeRequestShortfall(added.Memory, placement, state), PreflightPlacement{}, nil
+			}
+		}
 		return &PreflightReport{Reason: PreflightReasonUnschedulable}, PreflightPlacement{}, nil
 	}
-	placement, ok := pickPreflightPlacement(demand, added, state.Nodes, state.Pressure, true)
+	placement, ok := pickPreflightPlacement(demand, added, nodes, state.Pressure, true)
 	if ok {
 		return nil, placement, nil
 	}
@@ -73,7 +79,46 @@ func simulateDemand(demand PreflightDemand, state *PreflightSnapshot) (*Prefligh
 	if err != nil {
 		return nil, PreflightPlacement{}, err
 	}
-	return &PreflightReport{Reason: PreflightReasonNodePressure, Pressure: pressure}, PreflightPlacement{}, nil
+	reason := PreflightReasonNodePressure
+	for _, node := range pressure {
+		for _, d := range node.Dimensions {
+			if d.Source == PreflightReasonMetricsUnavailable {
+				reason = PreflightReasonMetricsUnavailable
+			}
+		}
+	}
+	return &PreflightReport{Reason: reason, Pressure: pressure}, PreflightPlacement{}, nil
+}
+
+// Distinguish nodes that could fit on empty hardware from those that can fit alongside current Pods.
+func requestMemoryCandidates(nodes []Node, remaining map[string]int64, required int64) (capable, available []Node) {
+	if remaining == nil {
+		return nodes, nodes
+	}
+	for _, node := range nodes {
+		if node.allocatableMemory < required {
+			continue
+		}
+		capable = append(capable, node)
+		if bytes, ok := remaining[node.NodeName]; ok && required <= bytes {
+			available = append(available, node)
+		}
+	}
+	return capable, available
+}
+
+func nodeRequestShortfall(required int64, placement PreflightPlacement, state *PreflightSnapshot) *PreflightReport {
+	report := &PreflightReport{Reason: PreflightReasonK8sRequest}
+	for _, nodeName := range placement.NodeNames {
+		node, _ := findNode(state.Nodes, nodeName)
+		available := state.RequestMemoryByNode[nodeName]
+		if available >= required {
+			continue
+		}
+		detail := requestMemoryPressure(node, required, available)
+		report.Pressure = append(report.Pressure, PreflightPressure{Source: "node/" + nodeName, Dimensions: []DimensionPressure{detail}})
+	}
+	return report
 }
 
 func resourceFailure(reason string, pressure []apputils.ResourcePressure, err error) (*PreflightReport, error) {
@@ -89,7 +134,7 @@ func resourceFailure(reason string, pressure []apputils.ResourcePressure, err er
 func pickPreflightPlacement(demand PreflightDemand, added AddedResources, nodes []Node, pressure PressureSnapshot, checkPressure bool) (PreflightPlacement, bool) {
 	if demand.Requirement.Mode == utils.CPUType {
 		for _, node := range nodes {
-			if usableCPUNodeMemory(node.memoryCapacity) < demand.Requirement.RequiredMemory {
+			if node.allocatableMemory < demand.Requirement.RequiredMemory {
 				continue
 			}
 			if checkPressure && pressure.WouldPressure(node, added) {
@@ -185,6 +230,9 @@ func applyDemand(demand PreflightDemand, placement PreflightPlacement, state *Pr
 
 func applyPlacement(added AddedResources, placement PreflightPlacement, state *PreflightSnapshot) error {
 	for _, nodeName := range placement.NodeNames {
+		if state.RequestMemoryByNode != nil {
+			state.RequestMemoryByNode[nodeName] -= added.Memory
+		}
 		if err := projectPressure(&state.Pressure, nodeName, added); err != nil {
 			return err
 		}

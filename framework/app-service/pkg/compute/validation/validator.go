@@ -21,10 +21,12 @@ package validation
 
 import (
 	"context"
+	"github.com/beclab/Olares/framework/app-service/pkg/utils"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/appcfg"
 	"github.com/beclab/Olares/framework/app-service/pkg/constants"
 	"github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
+
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
@@ -40,14 +42,14 @@ type Op = v1alpha1.OpType
 // UpgradeOp when running cluster-pressure / k8s-request (and to decide
 // whether cluster-capacity may be skipped). Those headroom validators
 // check the non-negative resource delta (new − old) when the previous
-// version still holds requests (Running, or UpgradeFailed with
-// pre-upgrade-state=running). Stopped upgrades — and UpgradeFailed with
+// version still holds requests. Stopped upgrades — and UpgradeFailed with
 // pre-upgrade-state=stopped — skip headroom/capacity checks entirely:
 // the release stays at replicas=0 until resume, which has its own gates.
-// UpgradeFailed without a usable annotation falls through to a live-pod
+// All other UpgradeFailed retries use a live-pod
 // probe via PrevAppConfig (see upgradePrevHoldsRequests). Install/resume
 // ignore these fields.
 type Input struct {
+	PodTemplates          []utils.WorkloadPodTemplate
 	Client                client.Client
 	AppConfig             *appcfg.ApplicationConfig
 	PrevAppConfig         *appcfg.ApplicationConfig

@@ -48,8 +48,12 @@ func (h *HelmOps) Scale(replicas int32) error {
 	effectiveReplicas := h.app.EffectiveWorkloadReplicas()
 	values["workloads"] = buildWorkloadsValues(&effectiveReplicas, replicas)
 
-	if err := helm.UpgradeReleaseCharts(h.ctx, h.actionConfig,
-		h.app.AppName, h.app.Namespace, release.Chart, values); err != nil {
+	renderer, err := h.scaleNodeRenderer(replicas)
+	if err != nil {
+		return err
+	}
+	if err := helm.UpgradeReleaseChartsWithRenderer(h.ctx, h.actionConfig,
+		h.app.AppName, h.app.Namespace, release.Chart, values, renderer); err != nil {
 		klog.Errorf("Failed to scale chart appName=%s replicas=%d err=%v", h.app.AppName, replicas, err)
 		return err
 	}

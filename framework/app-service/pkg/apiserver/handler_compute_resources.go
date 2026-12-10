@@ -400,7 +400,7 @@ func (h *Handler) validateComputeBinding(req *restful.Request, resp *restful.Res
 		return
 	}
 
-	bindingResult, err := h.resumeBinding(req.Request.Context(), appCfg, request, includeSharedServer, true)
+	bindingResult, err := h.resumeBinding(h.withLiveMemory(req.Request.Context()), appCfg, request, includeSharedServer, true)
 	if err != nil {
 		api.HandleError(resp, req, err)
 		return

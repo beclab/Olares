@@ -25,49 +25,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
-// installV2 is the rewrite of `install` — the largest
-// and most consequential of the seven op handlers, because it is the
-// only one that CREATES the ApplicationManager (the other six only
-// mutate an existing AM).
-//
-// Design vs. the other v2 handlers:
-//
-//   - Outer shell mirrors legacy `install` verbatim: it walks the
-//     full pre-flight pipeline (chart version resolution, apiVersion
-//     dispatch to the installHelperIntf V1/V2/V3 helper, admin
-//     resolution, installed-app inspection, chart load + lint, clone
-//     rejection, compute auto-mode selection with ambiguity-plan
-//     escape hatch, install-time validation via InstallabilityValidators,
-//     setAppEnv override, per-version validate(), setAppConfig for
-//     clone-with-title, applyAppEnv, resolveAutoResources). Every
-//     line up to the "apply application manager" call is preserved.
-//     None of these steps have state-machine ports yet, so they stay
-//     in the apiserver shell for now.
-//
-//   - Only the tail collapses: instead of calling
-//     helper.applyApplicationManager (which internally seeds
-//     Status=Pending), v2 asks the helper for its (name,
-//     extraLabels) target via installV2Target() and hands off to
-//     deliverInstallV2. The translator runs Create-or-Patch on
-//     Spec+labels+annotations ONLY (never Status) and then delivers
-//     TriggerOp{InstallOp} to the Runner.
-//
-//   - Empty Status.State on a freshly-created AM is a first-class
-//     input to the state machine: the transition table maps
-//     InitialState → Pending on TriggerOp{InstallOp} (see
-//     domain/table_default.go), and terminal-reinstallable states
-//     (Uninstalled, *Canceled, *Failed) accept InstallOp too, so
-//     reinstall follows the same Trigger path as fresh install.
-//
-//   - No Status write here. Legacy stamped a Unix-second opID onto the
-//     initial Pending seed; the Runner now owns Status and copies the
-//     durable request ID stamped on the annotations into Status.OpID
-//     when it consumes the TriggerOp. The response reports that same
-//     ID as opID, so a caller can poll on it immediately.
-//
-// Not wired into the router yet — same incremental-cutover story as
-// cancelV2 / uninstallV2 / applyEnvV2 / suspendV2 / resumeV2 /
-// upgradeV2.
+// installV2 resolves manifest inputs and checks concrete resource requirements before
+// writing the AppEnv or submitting an install operation to the lifecycle runner.
 func (h *Handler) installV2(req *restful.Request, resp *restful.Response) {
 	app := req.PathParameter(ParamAppName)
 	owner := req.Attribute(constants.UserContextAttribute).(string)
@@ -217,6 +176,7 @@ func (h *Handler) installV2(req *restful.Request, resp *restful.Response) {
 		return
 	}
 
+	req.Request = req.Request.WithContext(h.withLiveMemory(req.Request.Context()))
 	if appCfg.HasGPUConsumers() {
 		if !h.selectConsumerModes(req, resp, appCfg, insReq.SelectedGpuTypes) {
 			return
@@ -252,6 +212,26 @@ func (h *Handler) installV2(req *restful.Request, resp *restful.Response) {
 		}
 	}
 
+	if err = helper.setAppEnv(insReq.Envs); err != nil {
+		klog.Errorf("Failed to set app env err=%v", err)
+		return
+	}
+
+	if err = helper.validate(isAdmin, installedApps); err != nil {
+		klog.Errorf("Failed to validate app install request err=%v", err)
+		return
+	}
+	if insReq.RawAppName != "" && insReq.Title != "" {
+		helper.setAppConfig(insReq, app)
+	}
+
+	ctx := req.Request.Context()
+	envPlan, templates, err := h.prepareResourceConfig(ctx, appCfg, helper.loadedChartPath(), nil)
+	if err != nil {
+		api.HandleError(resp, req, err)
+		return
+	}
+
 	decision, err := validation.Run(req.Request.Context(), validation.Input{
 		Client:    h.ctrlClient,
 		AppConfig: appCfg,
@@ -271,31 +251,9 @@ func (h *Handler) installV2(req *restful.Request, resp *restful.Response) {
 		})
 		return
 	}
-
-	if err = helper.setAppEnv(insReq.Envs); err != nil {
-		klog.Errorf("Failed to set app env err=%v", err)
+	if !checkSubmissionMemory(req, resp, validation.Input{AppConfig: appCfg, PodTemplates: templates, Op: appv1alpha1.InstallOp}) {
 		return
 	}
-
-	if err = helper.validate(isAdmin, installedApps); err != nil {
-		klog.Errorf("Failed to validate app install request err=%v", err)
-		return
-	}
-	if insReq.RawAppName != "" && insReq.Title != "" {
-		helper.setAppConfig(insReq, app)
-	}
-
-	if err = helper.applyAppEnv(req.Request.Context()); err != nil {
-		klog.Errorf("Failed to apply app env err=%v", err)
-		return
-	}
-
-	if err = helper.resolveAutoResources(req.Request.Context()); err != nil {
-		klog.Errorf("Failed to resolve auto compute resources err=%v", err)
-		api.HandleError(resp, req, err)
-		return
-	}
-
 	name, extraLabels, err := helper.installV2Target()
 	if err != nil {
 		klog.Errorf("Failed to derive AM target err=%v", err)
@@ -303,7 +261,11 @@ func (h *Handler) installV2(req *restful.Request, resp *restful.Response) {
 		return
 	}
 
-	h.deliverInstallV2(req.Request.Context(), req, resp, name, appCfg, insReq, installV2Options{
+	if err := envPlan.Apply(ctx, h.ctrlClient); err != nil {
+		api.HandleError(resp, req, err)
+		return
+	}
+	h.deliverInstallV2(ctx, req, resp, name, appCfg, insReq, installV2Options{
 		Token:        token,
 		MarketSource: marketSource,
 		ChartOwner:   chartOwner,

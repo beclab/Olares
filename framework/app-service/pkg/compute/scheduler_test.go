@@ -21,14 +21,14 @@ func TestDeviceFitsLevelIgnoresTimeSliceCardMemory(t *testing.T) {
 		Health:      deviceHealthYes,
 		SupportType: SupportTypeTimeSlice,
 	}
-	// 80Gi of 100Gi is in use, so the 0.9 threshold leaves 10Gi of headroom.
+	// Keep 3.5Gi available after admitting another 10Gi.
 	pressure := PressureSnapshot{
 		Threshold: 0.9,
 		UsageByNode: map[string]prometheus.NodeResourceUsage{
 			node.NodeName: {
 				CPUCapacity:     10_000,
 				MemoryCapacity:  100 * gib,
-				MemoryAvailable: 20 * gib,
+				MemoryAvailable: 13*gib + gib/2,
 				DiskCapacity:    100 * gib,
 				DiskAvailable:   100 * gib,
 				CPUUtilization:  0,
