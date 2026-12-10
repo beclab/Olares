@@ -90,8 +90,8 @@ func desiredL4AuthzRoute(gw GatewayRef, srr *srrv1alpha1.SharedRouteRegistry) (*
 			"path": map[string]any{"type": "PathPrefix", "value": AutheliaVerifyPath},
 		}},
 		"backendRefs": []any{map[string]any{
-			"group": "", "kind": "Service", "name": EntryVerifyService,
-			"namespace": EntryVerifyNamespace, "port": int64(EntryVerifyPort), "weight": int64(1),
+			"group": "", "kind": "Service", "name": AutheliaBackendServiceName,
+			"namespace": autheliaNSForSRR(srr), "port": int64(AutheliaBackendPort), "weight": int64(1),
 		}},
 		"filters": []any{
 			map[string]any{"type": "URLRewrite", "urlRewrite": map[string]any{

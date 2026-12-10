@@ -6,6 +6,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/beclab/Olares/framework/app-service/networkpolicy/frameworkmesh"
+	"github.com/beclab/Olares/framework/app-service/networkpolicy/systemrules"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
@@ -163,4 +166,61 @@ func TestProviderReadinessRequiresAnUnboundRootRoute(t *testing.T) {
 	legacy := guard.DeepCopy()
 	legacy.Object["spec"].(map[string]any)["rules"].([]any)[0].(map[string]any)["matches"].([]any)[0].(map[string]any)["path"].(map[string]any)["type"] = "PathPrefix"
 	check(legacy, false, server)
+}
+
+func TestFreshInstallRequiresTenantAuthAndVaultWithoutEntryGateway(t *testing.T) {
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	const space = "user-space-alice"
+	framework := frameworkmesh.Framework{DirectAuth: true, Phase: frameworkmesh.Prepared, Tenants: []frameworkmesh.Tenant{{Name: "alice"}}}
+	objects, err := framework.Objects()
+	must(err)
+	grants, err := frameworkmesh.DirectTenantGrants("alice")
+	must(err)
+	objects = append(objects, grants...)
+	catalog, err := systemrules.Decode(systemrules.Release())
+	must(err)
+	for _, r := range catalog.Routes {
+		if r.Receiver != "vault" {
+			continue
+		}
+		var accounts []map[string]string
+		for _, id := range r.Sources {
+			accounts = append(accounts, map[string]string{"namespace": space, "name": catalog.Sources[id].Account})
+		}
+		objects = append(objects, frameworkmesh.ActivationObjects(r.Parent, r.MeshName, r.Grant+"-alice", r.Matches(), accounts, true)...)
+	}
+	var live []runtime.Object
+	for i := range objects {
+		o := &objects[i]
+		if o.GetKind() == "HTTPRoute" {
+			parents, _, err := unstructured.NestedSlice(o.Object, "spec", "parentRefs")
+			must(err)
+			o.Object["status"] = map[string]any{"parents": []any{map[string]any{"controllerName": "linkerd.io/policy-controller", "parentRef": parents[0], "conditions": []any{map[string]any{"type": "Accepted", "status": "True", "observedGeneration": o.GetGeneration()}}}}}
+		}
+		live = append(live, o)
+	}
+	c := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), live...)
+	ready, err := Ready(t.Context(), c, "direct-auth", space)
+	must(err)
+	if !ready {
+		t.Fatal("installer waited for an unrelated Gateway grant")
+	}
+	gvr, err := frameworkmesh.Resource("AuthorizationPolicy")
+	must(err)
+	api := c.Resource(gvr).Namespace(frameworkmesh.Namespace)
+	for _, name := range []string{"auth-reset-alice", "vault-rpc-alice", "vault-preflight-alice"} {
+		grant, err := api.Get(t.Context(), name, metav1.GetOptions{})
+		must(err)
+		must(api.Delete(t.Context(), name, metav1.DeleteOptions{}))
+		if ready, _ := Ready(t.Context(), c, "direct-auth", space); ready {
+			t.Fatalf("installer continued without %s", name)
+		}
+		_, err = api.Create(t.Context(), grant, metav1.CreateOptions{})
+		must(err)
+	}
 }

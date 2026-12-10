@@ -378,7 +378,7 @@ func verifyNativeActivation(t *testing.T, ctx context.Context, c client.Client) 
 		name, service, account, portName string
 		port                             int32
 	}{
-		{"authelia-backend", "authelia-entry-verify", "os-internal", "verify", 9092}, {"vault-server", "vault-server", "bfl-vault", "server", 3000},
+		{"authelia-backend", "authelia-backend", "os-internal", "authelia", 9091}, {"vault-server", "vault-server", "bfl-vault", "server", 3000},
 	} {
 		sa := &core.ServiceAccount{ObjectMeta: meta.ObjectMeta{Namespace: ns, Name: e.account}}
 		if err := c.Create(ctx, sa); err != nil && !apierrors.IsAlreadyExists(err) {
@@ -392,7 +392,7 @@ func verifyNativeActivation(t *testing.T, ctx context.Context, c client.Client) 
 	}
 	var pending string
 	if err := wait.PollUntilContextTimeout(ctx, 250*time.Millisecond, 60*time.Second, true, func(ctx context.Context) (bool, error) {
-		for _, name := range []string{"authelia-entry-verify", "vault-preflight-alice", "vault-rpc-alice", "vault-rpc-bob", "vault-preflight-bob"} {
+		for _, name := range []string{"vault-preflight-alice", "vault-rpc-alice", "vault-rpc-bob", "vault-preflight-bob"} {
 			pending = name
 			o := &unstructured.Unstructured{}
 			o.SetGroupVersionKind(schema.GroupVersionKind{Group: "policy.linkerd.io", Version: "v1alpha1", Kind: "AuthorizationPolicy"})

@@ -94,6 +94,20 @@ func Decode(raw string) (*Catalog, error) {
 			}
 		}
 	}
+	// An enrolled cluster may still store the former native Gateway contract.
+	// Exclude it from both immutable capabilities and projected grants. Legacy
+	// tenant-proxy catalogs have no named receiver and remain valid.
+	active := slices.DeleteFunc(c.Routes, func(r Route) bool {
+		return r.Receiver == "auth" && r.Name == "activation-login" && r.MeshName == "authelia-entry-verify"
+	})
+	if len(active) != len(c.Routes) {
+		c.Routes = active
+		effective, err := json.Marshal(c)
+		if err != nil {
+			return nil, err
+		}
+		raw = string(effective)
+	}
 	c.Digest = fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(raw)))
 	return &c, nil
 }

@@ -74,22 +74,19 @@ func routeReceiversReady(ctx context.Context, c client.Reader, gw GatewayRef, r 
 	if err := requireReceiver(ctx, c, receiver); err != nil {
 		return err
 	}
-	if !gateway.IsSystemWizardRoute(r) && !isSystemLoginRoute(r) {
-		if !isApplicationSRR(r) || srrAuthMode(r) == gateway.AuthModeNone {
-			return nil
-		}
-		var verify core.Service
-		if err := c.Get(ctx, client.ObjectKey{Namespace: EntryVerifyNamespace, Name: EntryVerifyService}, &verify); err != nil {
-			return err
-		}
-		return requireReceiver(ctx, c, catalog.EntryVerifyReceiver(&verify))
+	login := gateway.IsSystemWizardRoute(r) || isSystemLoginRoute(r)
+	if !login && (!isApplicationSRR(r) || srrAuthMode(r) == gateway.AuthModeNone) {
+		return nil
 	}
 	ns := autheliaNSForSRR(r)
-	direct, err := usesDirectTenantAuth(ctx, c, r.Namespace)
+	direct, err := usesDirectTenantAuth(ctx, c, "user-space-"+entryTenant(r))
 	if err != nil {
 		return err
 	}
 	if direct {
+		if !login {
+			return fmt.Errorf("protected Entry has no tenant authorization proxy")
+		}
 		tenant := strings.TrimPrefix(ns, "user-system-")
 		var space core.Namespace
 		if err := c.Get(ctx, client.ObjectKey{Name: r.Namespace}, &space); err != nil {
@@ -99,7 +96,7 @@ func routeReceiversReady(ctx context.Context, c client.Reader, gw GatewayRef, r 
 			return fmt.Errorf("direct Auth has no current tenant namespace")
 		}
 		var auth core.Service
-		if err := c.Get(ctx, client.ObjectKey{Namespace: EntryVerifyNamespace, Name: AutheliaBackendServiceName}, &auth); err != nil {
+		if err := c.Get(ctx, client.ObjectKey{Namespace: "os-framework", Name: AutheliaBackendServiceName}, &auth); err != nil {
 			return err
 		}
 		return requireReceiver(ctx, c, catalog.DirectLoginReceiver(&auth, &space))

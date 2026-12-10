@@ -6,7 +6,6 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/beclab/Olares/framework/app-service/networkpolicy/frameworkmesh"
 	"github.com/beclab/Olares/framework/app-service/pkg/gateway"
 	"github.com/beclab/Olares/framework/app-service/pkg/gateway/callerjwt"
 	srrv1alpha1 "github.com/beclab/Olares/framework/app-service/pkg/gateway/v1alpha1"
@@ -1060,7 +1059,7 @@ func TestReconcileSharedRouteWithdrawsUnverifiedBackendAndRecovers(t *testing.T)
 	assertRoute(false)
 }
 
-func TestExtAuthRouteTracksOnlyItsDirectMeshReceiver(t *testing.T) {
+func TestExtAuthRouteWaitsForBothAutheliaMeshHops(t *testing.T) {
 	ctx := context.Background()
 	svc := &corev1.Service{
 		ObjectMeta: metav1.ObjectMeta{Namespace: "user-space-alice", Name: "edge-desktop"},
@@ -1075,40 +1074,87 @@ func TestExtAuthRouteTracksOnlyItsDirectMeshReceiver(t *testing.T) {
 			Upstream:     srrv1alpha1.UpstreamRef{ServiceName: svc.Name, Port: 80},
 		},
 	}
-	t.Run("withdraw and recover", func(t *testing.T) {
-		c := fake.NewClientBuilder().WithScheme(testScheme(t)).WithObjects(meshedServiceObjects(svc, srr)...).Build()
-		assertReconciled := func(ready bool) {
-			t.Helper()
-			result, err := reconcileRouteFixture(ctx, c, GatewayRef{}, srr)
-			if err != nil {
+	for _, namespace := range []string{"user-system-alice", "os-framework"} {
+		t.Run(namespace, func(t *testing.T) {
+			c := fake.NewClientBuilder().WithScheme(testScheme(t)).WithObjects(meshedServiceObjects(svc, srr)...).Build()
+			assertReconciled := func(ready bool) {
+				t.Helper()
+				result, err := reconcileRouteFixture(ctx, c, GatewayRef{}, srr)
+				if err != nil {
+					t.Fatal(err)
+				}
+				route := &unstructured.Unstructured{}
+				route.SetGroupVersionKind(schema.GroupVersionKind{Group: "gateway.networking.k8s.io", Version: "v1", Kind: "HTTPRoute"})
+				err = c.Get(ctx, client.ObjectKeyFromObject(srr), route)
+				if ready && (result.HTTPRouteName != srr.Name || err != nil) {
+					t.Fatalf("route did not recover: %+v, %v", result, err)
+				}
+				if !ready && (result.Reason != ReasonAwaitingDataPlane || !apierrors.IsNotFound(err)) {
+					t.Fatalf("route did not fail closed: %+v, %v", result, err)
+				}
+			}
+			assertReconciled(true)
+			var pod corev1.Pod
+			if err := c.Get(ctx, client.ObjectKey{Namespace: namespace, Name: AutheliaBackendServiceName}, &pod); err != nil {
 				t.Fatal(err)
 			}
-			route := &unstructured.Unstructured{}
-			route.SetGroupVersionKind(schema.GroupVersionKind{Group: "gateway.networking.k8s.io", Version: "v1", Kind: "HTTPRoute"})
-			err = c.Get(ctx, client.ObjectKeyFromObject(srr), route)
-			if ready && (result.HTTPRouteName != srr.Name || err != nil) {
-				t.Fatalf("route did not recover: %+v, %v", result, err)
+			pod.Status.ContainerStatuses[0].Ready = false
+			if err := c.Status().Update(ctx, &pod); err != nil {
+				t.Fatal(err)
 			}
-			if !ready && (result.Reason != ReasonAwaitingDataPlane || !apierrors.IsNotFound(err)) {
-				t.Fatalf("route did not fail closed: %+v, %v", result, err)
+			assertReconciled(false)
+			pod.Status.ContainerStatuses[0].Ready = true
+			if err := c.Status().Update(ctx, &pod); err != nil {
+				t.Fatal(err)
 			}
+			assertReconciled(true)
+		})
+	}
+}
+
+func TestNativeInstallWithdrawsProtectedEntranceWithoutRecreatingTenantProxy(t *testing.T) {
+	ctx := t.Context()
+	srr := desktopEntrance()
+	svc := &corev1.Service{ObjectMeta: metav1.ObjectMeta{Namespace: srr.Namespace, Name: srr.Spec.Upstream.ServiceName}, Spec: corev1.ServiceSpec{Ports: []corev1.ServicePort{{Port: 80}}}}
+	c := fake.NewClientBuilder().WithScheme(testScheme(t)).WithObjects(meshedServiceObjects(svc, srr)...).Build()
+	result, err := reconcileRouteFixture(ctx, c, GatewayRef{}, srr)
+	if err != nil || result.HTTPRouteName == "" {
+		t.Fatalf("legacy entrance: %+v %v", result, err)
+	}
+	alias := &corev1.Service{ObjectMeta: metav1.ObjectMeta{Namespace: srr.Namespace, Name: "authelia-backend-svc"}, Spec: corev1.ServiceSpec{Type: corev1.ServiceTypeExternalName, ExternalName: "authelia-backend.os-framework.svc.cluster.local"}}
+	if err := c.Create(ctx, alias); err != nil {
+		t.Fatal(err)
+	}
+	// Even a leftover, ready legacy proxy must not be used by a native install.
+	result, err = reconcileRouteFixture(ctx, c, GatewayRef{}, srr)
+	if err != nil || result.Reason != ReasonAwaitingDataPlane || result.HTTPRouteName != "" {
+		t.Fatalf("native entrance: %+v %v", result, err)
+	}
+	for _, obj := range []*unstructured.Unstructured{l4AuthzRoute(srr), entryPatchObject(GatewayRef{}, client.ObjectKeyFromObject(srr))} {
+		if err := c.Get(ctx, client.ObjectKeyFromObject(obj), obj); !apierrors.IsNotFound(err) {
+			t.Fatalf("found stale %s: %v", obj.GetKind(), err)
 		}
-		assertReconciled(true)
-		var pod corev1.Pod
-		if err := c.Get(ctx, client.ObjectKey{Namespace: EntryVerifyNamespace, Name: EntryVerifyService}, &pod); err != nil {
-			t.Fatal(err)
-		}
-		pod.Status.ContainerStatuses[0].Ready = false
-		if err := c.Status().Update(ctx, &pod); err != nil {
-			t.Fatal(err)
-		}
-		assertReconciled(false)
-		pod.Status.ContainerStatuses[0].Ready = true
-		if err := c.Status().Update(ctx, &pod); err != nil {
-			t.Fatal(err)
-		}
-		assertReconciled(true)
-	})
+	}
+	policy := &unstructured.Unstructured{}
+	policy.SetGroupVersionKind(securityPolicyGVK)
+	if err := c.Get(ctx, client.ObjectKey{Namespace: srr.Namespace, Name: securityPolicyName(srr)}, policy); err != nil {
+		t.Fatal(err)
+	}
+	failOpen, found, err := unstructured.NestedBool(policy.Object, "spec", "extAuth", "failOpen")
+	if err != nil || !found || failOpen {
+		t.Fatal("route withdrawal removed the fail-closed authorization policy")
+	}
+	grant := &unstructured.Unstructured{}
+	grant.SetGroupVersionKind(referenceGrantGVK)
+	if err := c.Get(ctx, client.ObjectKey{Namespace: autheliaNSForSRR(srr), Name: autheliaReferenceGrantName(srr)}, grant); !apierrors.IsNotFound(err) {
+		t.Fatalf("native entrance retained a tenant proxy grant: %v", err)
+	}
+
+	route := &unstructured.Unstructured{}
+	route.SetGroupVersionKind(schema.GroupVersionKind{Group: "gateway.networking.k8s.io", Version: "v1", Kind: "HTTPRoute"})
+	if err := c.Get(ctx, client.ObjectKey{Namespace: srr.Namespace, Name: httpRouteName(srr)}, route); !apierrors.IsNotFound(err) {
+		t.Fatalf("protected route survived withdrawal: %v", err)
+	}
 }
 
 func TestL4AuthzUsesRegisteredAuthorityAndWithdrawsOnConflict(t *testing.T) {
@@ -1140,7 +1186,7 @@ func TestL4AuthzUsesRegisteredAuthorityAndWithdrawsOnConflict(t *testing.T) {
 	rules, _, _ := unstructured.NestedSlice(check.Object, "spec", "rules")
 	rule := rules[0].(map[string]any)
 	backend := rule["backendRefs"].([]any)[0].(map[string]any)
-	if backend["namespace"] != "os-framework" || backend["name"] != "authelia-entry-verify" || backend["port"] != int64(9092) {
+	if backend["namespace"] != "user-system-alice" || backend["name"] != "authelia-backend" || backend["port"] != int64(9091) {
 		t.Fatalf("backend did not use the trusted entrance owner: %v", backend)
 	}
 	competing := srr.DeepCopy()
@@ -1169,30 +1215,6 @@ func autheliaMeshServiceObjects(userNamespace string) []client.Object {
 			service.Spec.Selector["app"] = "systemserver"
 		}
 		objects = append(objects, meshedServiceObjects(service)...)
-	}
-	return objects
-}
-
-func entryVerifyMeshServiceObjects() []client.Object {
-	svc := &corev1.Service{ObjectMeta: metav1.ObjectMeta{Namespace: "os-framework", Name: "authelia-entry-verify"},
-		Spec: corev1.ServiceSpec{Type: corev1.ServiceTypeClusterIP, Selector: map[string]string{"app": "authelia-backend"},
-			Ports: []corev1.ServicePort{{Name: "verify", Port: 9092, Protocol: corev1.ProtocolTCP, TargetPort: intstr.FromInt32(9092)}}}}
-	objects := meshedServiceObjects(svc)
-	pod := objects[1].(*corev1.Pod)
-	pod.Spec.ServiceAccountName = "authelia-backend"
-	pod.Annotations[mesh.LinkerdDefaultInboundPolicyAnnotation] = "deny"
-	pod.Spec.Containers[0].Env[0].Value = "deny"
-	server := frameworkmesh.VerificationServer()
-	resources := append([]unstructured.Unstructured{server}, frameworkmesh.ActivationObjects(EntryVerifyService, EntryVerifyService, EntryVerifyService, frameworkmesh.EntryVerifyMatches(), []map[string]string{{"namespace": "os-gateway", "name": "app-gateway-proxy"}}, true)...)
-	for _, resource := range resources {
-		if resource.GetKind() == "HTTPRoute" {
-			parents, _, _ := unstructured.NestedSlice(resource.Object, "spec", "parentRefs")
-			resource.Object["status"] = map[string]any{"parents": []any{map[string]any{
-				"parentRef": parents[0], "controllerName": "linkerd.io/policy-controller",
-				"conditions": []any{map[string]any{"type": "Accepted", "status": "True", "observedGeneration": int64(0)}},
-			}}}
-		}
-		objects = append(objects, resource.DeepCopy())
 	}
 	return objects
 }
@@ -1238,7 +1260,7 @@ func meshedServiceObjects(svc *corev1.Service, extras ...client.Object) []client
 	objects := append([]client.Object{svc, pod, slice}, extras...)
 	for _, extra := range extras {
 		if srr, ok := extra.(*srrv1alpha1.SharedRouteRegistry); ok && isApplicationSRR(srr) && srrAuthMode(srr) != gateway.AuthModeNone {
-			objects = append(objects, entryVerifyMeshServiceObjects()...)
+			objects = append(objects, autheliaMeshServiceObjects(autheliaNSForSRR(srr))...)
 			break
 		}
 	}

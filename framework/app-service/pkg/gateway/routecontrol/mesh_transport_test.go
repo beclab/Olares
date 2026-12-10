@@ -44,7 +44,7 @@ func TestLoginRouteRequiresCurrentDirectReceiver(t *testing.T) {
 		Spec: corev1.ServiceSpec{Type: corev1.ServiceTypeExternalName, ExternalName: "authelia-backend.os-framework.svc.cluster.local"}}
 	login := &corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: "authelia-svc", Namespace: space.Name, UID: "login"},
 		Spec: corev1.ServiceSpec{Type: corev1.ServiceTypeClusterIP, Selector: map[string]string{"app": "authelia"}, Ports: []corev1.ServicePort{{Protocol: corev1.ProtocolTCP, Port: 80}}}}
-	auth := &corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: AutheliaBackendServiceName, Namespace: EntryVerifyNamespace, UID: "auth"},
+	auth := &corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: AutheliaBackendServiceName, Namespace: "os-framework", UID: "auth"},
 		Spec: corev1.ServiceSpec{Type: corev1.ServiceTypeClusterIP, Selector: map[string]string{"app": AutheliaBackendServiceName},
 			Ports: []corev1.ServicePort{{Protocol: corev1.ProtocolTCP, Port: 9091, TargetPort: intstr.FromInt32(9091)}}}}
 	deny := func(ns string) *netv1.NetworkPolicy {

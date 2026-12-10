@@ -248,15 +248,9 @@ func TestDirectActivationEnrollmentAndRevocation(t *testing.T) {
 		create(&core.ServiceAccount{ObjectMeta: meta.ObjectMeta{Namespace: ns, Name: e.Account}})
 		create(&apps.Deployment{ObjectMeta: meta.ObjectMeta{Namespace: ns, Name: name, Labels: e.Selector}, Spec: apps.DeploymentSpec{Selector: &meta.LabelSelector{MatchLabels: e.Selector}, Template: core.PodTemplateSpec{ObjectMeta: meta.ObjectMeta{Labels: e.Selector}, Spec: core.PodSpec{ServiceAccountName: e.Account, Containers: []core.Container{{Name: "receiver", Ports: ports}}}}}})
 	}
-	for _, tc := range []struct {
-		endpoint, service, portName string
-		port                        int32
-	}{{"auth", "authelia-entry-verify", "verify", 9092}, {"vault", "vault-server", "server", 3000}} {
-		e := r.system.Receivers[tc.endpoint]
-		deploy(framework, e.Deployment, e, []core.ContainerPort{{Name: tc.portName, ContainerPort: tc.port}})
-		create(&core.Service{ObjectMeta: meta.ObjectMeta{Namespace: framework, Name: tc.service}, Spec: core.ServiceSpec{Type: core.ServiceTypeClusterIP, Selector: e.Selector, Ports: []core.ServicePort{{Name: tc.portName, Port: tc.port}}}})
-	}
-	deploy("os-gateway", "generated-gateway", r.system.Sources["gateway"], nil)
+	vault := r.system.Receivers["vault"]
+	deploy(framework, vault.Deployment, vault, []core.ContainerPort{{Name: "server", ContainerPort: 3000}})
+	create(&core.Service{ObjectMeta: meta.ObjectMeta{Namespace: framework, Name: "vault-server"}, Spec: core.ServiceSpec{Type: core.ServiceTypeClusterIP, Selector: vault.Selector, Ports: []core.ServicePort{{Name: "server", Port: 3000}}}})
 	for _, ns := range []string{"user-space-alice", "user-space-bob"} {
 		for _, id := range []string{"wizard", "desktop"} {
 			e := r.system.Sources[id]
@@ -266,11 +260,11 @@ func TestDirectActivationEnrollmentAndRevocation(t *testing.T) {
 	sync(global)
 	sync(alice)
 	sync(bob)
-	get("AuthorizationPolicy", "authelia-entry-verify", true)
+	get("AuthorizationPolicy", "authelia-entry-verify", false)
 	policies := r.api.Resource(accessAPI.WithResource("appaccesspolicies")).Namespace(accessNamespace)
 	all, err := policies.List(ctx, meta.ListOptions{})
-	if err != nil || len(all.Items) != 7 {
-		t.Fatalf("want 1 gateway and 3 grants per tenant, got %d: %v", len(all.Items), err)
+	if err != nil || len(all.Items) != 6 {
+		t.Fatalf("want only 3 Vault grants per tenant, got %d: %v", len(all.Items), err)
 	}
 	identities := func(grant, ns string, names ...string) {
 		t.Helper()
@@ -298,7 +292,6 @@ func TestDirectActivationEnrollmentAndRevocation(t *testing.T) {
 	}
 	revoke("system-first.activation-vault.bfl-wizard")
 	revoke("system-first.activation-vault-preflight.bfl-wizard")
-	revoke("system-uid--os-gateway.activation-login.app-gateway-proxy")
 	for i := 0; i < 2; i++ {
 		sync(global)
 		sync(alice)
@@ -309,7 +302,7 @@ func TestDirectActivationEnrollmentAndRevocation(t *testing.T) {
 	identities("vault-preflight-bob", "user-space-bob", "bfl-wizard")
 	get("AuthorizationPolicy", "vault-preflight-alice", false)
 	get("AuthorizationPolicy", "authelia-entry-verify", false)
-	get("HTTPRoute", "authelia-entry-verify", true)
+	get("HTTPRoute", "authelia-entry-verify", false)
 	alice.OwnerReferences[0].UID = "replaced"
 	require.NoError(t, workloads.Update(ctx, alice))
 	if _, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKeyFromObject(alice)}); err == nil {
