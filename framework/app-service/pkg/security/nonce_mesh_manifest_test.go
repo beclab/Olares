@@ -279,7 +279,7 @@ func TestAutheliaColdStartUsesCompatibleLLDAPIdentity(t *testing.T) {
 	}
 }
 
-func TestDirectAuthPublishesGatewayVerificationPort(t *testing.T) {
+func TestDirectAuthUsesReleaseListenerForColdStart(t *testing.T) {
 	const namespace = "os-framework"
 	scheme := runtime.NewScheme()
 	require.NoError(t, corev1.AddToScheme(scheme))
@@ -297,22 +297,13 @@ func TestDirectAuthPublishesGatewayVerificationPort(t *testing.T) {
 		if c["name"] != "authelia" {
 			continue
 		}
-		want := map[string]any{"name": "verify", "containerPort": 9092}
-		found := false
-		for _, port := range c["ports"].([]any) {
-			found = found || reflect.DeepEqual(port, want)
-		}
-		if !found || c["image"] != authReleaseImage {
-			t.Fatalf("Authelia image %v, ports %v; want release digest and verify on 9092", c["image"], c["ports"])
-		}
-		ports := docs["Service/authelia-entry-verify"]["spec"].(map[string]any)["ports"].([]any)
-		if len(ports) != 1 {
-			t.Fatalf("unexpected verification Service ports: %v", ports)
-		}
-		port := ports[0].(map[string]any)
-		if port["name"] != "verify" || port["port"] != 9092 || port["targetPort"] != 9092 {
-			t.Fatalf("verification Service does not match the receiver: %v", port)
-		}
+		require.Equal(t, authReleaseImage, c["image"])
+		require.Equal(t, []any{map[string]any{"containerPort": 9091}}, c["ports"])
+		require.NotContains(t, docs, "Service/authelia-entry-verify")
+		exec := c["readinessProbe"].(map[string]any)["exec"].(map[string]any)
+		require.Equal(t, []any{"/bin/sh", "-ec", "wget -T 2 -S -O /dev/null http://127.0.0.1:9091/api/state 2>&1 | grep -q 'HTTP/1.1 403 '"}, exec["command"])
+		ports := docs["Service/authelia-backend"]["spec"].(map[string]any)["ports"].([]any)
+		require.Equal(t, []any{map[string]any{"name": "authelia", "protocol": "TCP", "port": 9091, "targetPort": 9091, "appProtocol": "http"}}, ports)
 		return
 	}
 	t.Fatal("Authelia container missing")
