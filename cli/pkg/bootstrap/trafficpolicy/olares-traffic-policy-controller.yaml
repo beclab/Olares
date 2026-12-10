@@ -1,0 +1,425 @@
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: platformtrafficpolicies.traffic.olares.io
+spec:
+  group: traffic.olares.io
+  scope: Cluster
+  names:
+    kind: PlatformTrafficPolicy
+    plural: platformtrafficpolicies
+    singular: platformtrafficpolicy
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      subresources: {status: {}}
+      schema:
+        openAPIV3Schema:
+          type: object
+          required: [spec]
+          x-kubernetes-validations:
+            - rule: self.metadata.name == 'platform'
+              message: The cluster has one platform policy.
+          properties:
+            spec:
+              type: object
+              required: [files, activation, defaultApproval, namespaceTransport, staticIngress, clusterUDP, releaseMesh, authCallers, tenantAuth, listeners, callers, protectedHTTP, frameworkPrincipals, frameworkHTTP, marketOperations, transportWorkloads, transportServices, transportFlows, ingressManifests, meshManifests]
+              properties:
+                callers:
+                  type: object
+                  additionalProperties:
+                    type: object
+                    required: [namespace, serviceAccount, selector]
+                    properties:
+                      namespace: &str {type: string, minLength: 1}
+                      serviceAccount: *str
+                      selector: &labels {type: object, additionalProperties: {type: string}}
+                listeners:
+                  type: object
+                  additionalProperties:
+                    type: object
+                    required: [port, selector]
+                    properties:
+                      port: {type: integer, minimum: 1, maximum: 65535}
+                      enrollment: {type: string, enum: [os-framework, os-platform]}
+                      selector: *labels
+                protectedHTTP:
+                  type: array
+                  maxItems: 512
+                  x-kubernetes-list-type: map
+                  x-kubernetes-list-map-keys: [id]
+                  items:
+                    type: object
+                    required: [id, callerRef, listenerRef, method, path]
+                    properties:
+                      id: {type: string, maxLength: 63, pattern: '^[a-z0-9]([-a-z0-9]*[a-z0-9])?$'}
+                      callerRef: *str
+                      listenerRef: *str
+                      method: {type: string, enum: [GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS]}
+                      path:
+                        type: object
+                        required: [type, value]
+                        properties:
+                          type: {type: string, enum: [Exact, RegularExpression]}
+                          value: {type: string, minLength: 1, maxLength: 2048}
+                activation: &record {type: object, x-kubernetes-preserve-unknown-fields: true}
+                defaultApproval:
+                  type: object
+                  required: [enabled, relation, ownership, workloadClass, requirePlatformReview]
+                  properties:
+                    enabled: {type: boolean}
+                    relation: {type: string, enum: [SameUser]}
+                    ownership: {type: string, enum: [User]}
+                    workloadClass: {type: string, enum: [Application]}
+                    requirePlatformReview: &strings {type: array, items: {type: string}}
+                staticIngress: *strings
+                clusterUDP: *strings
+                namespaceTransport: *record
+                files: *record
+                releaseMesh: &records {type: array, items: *record}
+                authCallers: {type: object, additionalProperties: *labels}
+                tenantAuth: *records
+                wizardBootstrap: *record
+                legacyTAPR: *record
+                frameworkPrincipals: *labels
+                legacyMarketPrefix: *str
+                frameworkHTTP: &groups {type: object, additionalProperties: *records}
+                marketOperations: *groups
+                transportWorkloads: &inventory {type: object, additionalProperties: *record}
+                transportServices: *inventory
+                legacyProxyServices: {type: object, additionalProperties: *strings}
+                nativeIngressPolicies: *strings
+                transportFlows: *groups
+                transportWebhooks: *records
+                transportApiClients: *records
+                middleware: *records
+                ingressManifests: &profiles
+                  type: object
+                  additionalProperties:
+                    type: object
+                    properties:
+                      definition: {type: string, maxLength: 65536}
+                      objects: *records
+                meshManifests: *profiles
+            status:
+              type: object
+              x-kubernetes-preserve-unknown-fields: true
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: olares-platform-traffic-policy
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [traffic.olares.io]
+        apiVersions: ['*']
+        resources: [platformtrafficpolicies, platformtrafficpolicies/status]
+        operations: [CREATE, UPDATE, DELETE]
+  validations:
+    - expression: >-
+        request.operation != 'DELETE' &&
+        ((has(request.subResource) && request.subResource == 'status') || request.operation == 'CREATE'
+          ? request.userInfo.username == 'system:serviceaccount:kube-system:olares-traffic-policy-controller'
+          : request.userInfo.groups.exists(g, g in ['system:masters','olares:platform-traffic-admins']))
+      message: Only the bootstrap controller may initialize policy or publish status. Platform policy administrators may update its spec.
+    - expression: >-
+        request.operation != 'UPDATE' ||
+        (has(object.metadata.annotations) && has(oldObject.metadata.annotations) &&
+         object.metadata.annotations['traffic.olares.io/bootstrap-uid'] == oldObject.metadata.annotations['traffic.olares.io/bootstrap-uid'])
+      message: Preserve the installation identity of the platform traffic policy.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: olares-platform-traffic-policy
+spec:
+  policyName: olares-platform-traffic-policy
+  validationActions: [Deny]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: olares-platform-traffic-admin}
+rules:
+  - apiGroups: [traffic.olares.io]
+    resources: [platformtrafficpolicies]
+    resourceNames: [platform]
+    verbs: [get, patch, update]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: olares-platform-traffic-admin}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: olares-platform-traffic-admin}
+subjects:
+  - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: 'olares:platform-traffic-admins'}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: olares-traffic-policy-controller
+  namespace: kube-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: olares-traffic-policy-controller
+rules:
+  - apiGroups: [traffic.olares.io]
+    resources: [platformtrafficpolicies]
+    verbs: [create]
+  - apiGroups: [traffic.olares.io]
+    resources: [platformtrafficpolicies]
+    resourceNames: [platform]
+    verbs: [get, list, watch]
+  - apiGroups: [traffic.olares.io]
+    resources: [platformtrafficpolicies/status]
+    resourceNames: [platform]
+    verbs: [update]
+  - apiGroups: [""]
+    resources: [namespaces, services, endpoints, pods]
+    verbs: [get, list, watch]
+  - apiGroups: [""]
+    resources: [configmaps]
+    verbs: [get]
+    resourceNames: [olares-wizard-activation, olares-egress-readiness, olares-auth-backend-enrollment, olares-framework-policy, olares-platform-policy, prepare-tenant-activation-mesh]
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [olares-traffic-policy-controller]
+    verbs: [get, list, watch, update]
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [rolebindings]
+    verbs: [get, list, watch]
+  - apiGroups: [apps]
+    resources: [deployments, statefulsets, daemonsets]
+    verbs: [get, list]
+  - apiGroups: [discovery.k8s.io]
+    resources: [endpointslices]
+    verbs: [list]
+  - apiGroups: [iam.kubesphere.io]
+    resources: [users]
+    verbs: [get, list, watch]
+  - apiGroups: [policy.linkerd.io]
+    resources: [servers, meshtlsauthentications, authorizationpolicies]
+    verbs: [get, list]
+  - apiGroups: [networking.k8s.io]
+    resources: [networkpolicies]
+    verbs: [get, list, watch, create, update, delete]
+  - apiGroups: [gateway.networking.k8s.io]
+    resources: [httproutes, referencegrants]
+    verbs: [get, list]
+  - apiGroups: [gateway.networking.k8s.io]
+    resources: [gateways]
+    verbs: [get]
+  - apiGroups: [gateway.envoyproxy.io]
+    resources: [securitypolicies, envoypatchpolicies, clienttrafficpolicies]
+    verbs: [get]
+  - apiGroups: [gateway.olares.io]
+    resources: [sharedrouteregistries]
+    verbs: [get, list, watch]
+  - apiGroups: [gateway.olares.io]
+    resources: [sharedrouteregistries/status]
+    verbs: [patch]
+  - apiGroups: [access.olares.io]
+    resources: [appaccesspolicies]
+    verbs: [get, list]
+  - apiGroups: [access.olares.io]
+    resources: [appaccessrequests, appcapabilitysets]
+    verbs: [get]
+  - apiGroups: [app.bytetrade.io]
+    resources: [applications]
+    verbs: [get, list]
+  - apiGroups: [""]
+    resources: [serviceaccounts]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: olares-traffic-policy-controller
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: olares-traffic-policy-controller
+subjects:
+  - kind: ServiceAccount
+    name: olares-traffic-policy-controller
+    namespace: kube-system
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: olares-traffic-policy-controller
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["networking.k8s.io"]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE", "DELETE"]
+        resources: ["networkpolicies"]
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE", "DELETE"]
+        resources: ["configmaps"]
+        resourceNames: ["olares-traffic-policy-controller"]
+      - apiGroups: ["gateway.olares.io"]
+        apiVersions: ["*"]
+        operations: ["UPDATE"]
+        resources: ["sharedrouteregistries/status"]
+  variables:
+    - name: before
+      expression: "oldObject != null && has(oldObject.data) ? oldObject.data : {}"
+    - name: after
+      expression: "object != null && has(object.data) ? object.data : {}"
+  validations:
+    - expression: >-
+        request.resource.resource != 'configmaps' || request.namespace != 'kube-system' ||
+        oldObject == null || !has(oldObject.metadata.annotations) ||
+        !('traffic.olares.io/platform-bootstrap' in oldObject.metadata.annotations) ||
+        (object != null && has(object.metadata.annotations) &&
+         'traffic.olares.io/platform-bootstrap' in object.metadata.annotations &&
+         (object.metadata.annotations['traffic.olares.io/platform-bootstrap'] == oldObject.metadata.annotations['traffic.olares.io/platform-bootstrap'] ||
+          (oldObject.metadata.annotations['traffic.olares.io/platform-bootstrap'] == 'pending' &&
+           request.userInfo.username == 'system:serviceaccount:kube-system:olares-traffic-policy-controller')))
+      message: The platform policy bootstrap identity is durable.
+    - expression: >-
+        request.resource.resource != 'networkpolicies' ||
+        request.userInfo.username == 'system:serviceaccount:kube-system:olares-traffic-policy-controller' ||
+        (request.operation == 'DELETE' && namespaceObject != null &&
+         has(namespaceObject.metadata.deletionTimestamp) &&
+         request.userInfo.username in ['system:kube-controller-manager',
+           'system:serviceaccount:kube-system:namespace-controller',
+           'system:serviceaccount:kube-system:generic-garbage-collector'])
+      message: The dedicated network policy controller owns all native NetworkPolicy writes.
+    - expression: >-
+        request.resource.resource != 'configmaps' || request.operation == 'DELETE' ||
+        request.userInfo.username == 'system:serviceaccount:kube-system:olares-traffic-policy-controller' ||
+        (variables.before.all(k, !k.endsWith('-ready') || (k in variables.after && variables.before[k] == variables.after[k])) &&
+         variables.after.all(k, !k.endsWith('-ready') || k in variables.before))
+      message: Only the traffic policy controller may publish installation observations.
+    - expression: >-
+        request.resource.resource != 'sharedrouteregistries' ||
+        request.userInfo.username == 'system:serviceaccount:kube-system:olares-traffic-policy-controller' ||
+        ((has(object.status) && has(object.status.traffic) ? object.status.traffic : null) ==
+         (has(oldObject.status) && has(oldObject.status.traffic) ? oldObject.status.traffic : null))
+      message: Only the traffic policy controller may attest to a route's traffic policies.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: olares-traffic-policy-controller
+spec:
+  policyName: olares-traffic-policy-controller
+  validationActions: [Deny, Audit]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: olares-mesh-policy-writer
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["policy.linkerd.io"]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE", "DELETE"]
+        resources: ["*"]
+      - apiGroups: ["gateway.networking.k8s.io"]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE", "DELETE"]
+        resources: ["httproutes", "grpcroutes", "tlsroutes", "tcproutes"]
+  matchConditions:
+    - name: linkerd-policy-or-mesh-route
+      expression: >-
+        request.resource.group == 'policy.linkerd.io' ||
+        [dyn(object), dyn(oldObject)].exists(o, o != null && has(o.spec.parentRefs) &&
+          o.spec.parentRefs.exists(p,
+            (has(p.group) && p.group == 'policy.linkerd.io') ||
+            (has(p.kind) && p.kind == 'Service' && (!has(p.group) || p.group == ''))))
+  validations:
+    - expression: >-
+        request.userInfo.username == 'system:serviceaccount:kube-system:olares-traffic-policy-controller' ||
+        (request.operation == 'DELETE' &&
+         ((has(oldObject.metadata.ownerReferences) && oldObject.metadata.ownerReferences.size() > 0 &&
+           request.userInfo.username in ['system:kube-controller-manager','system:serviceaccount:kube-system:generic-garbage-collector']) ||
+          (namespaceObject != null && has(namespaceObject.metadata.deletionTimestamp) &&
+           request.userInfo.username in ['system:kube-controller-manager','system:serviceaccount:kube-system:namespace-controller'])))
+      message: Only the traffic policy controller may change Linkerd policy or a mesh-attached route.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: olares-mesh-policy-writer
+spec:
+  policyName: olares-mesh-policy-writer
+  validationActions: [Deny, Audit]
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: olares-traffic-policy-controller
+  namespace: kube-system
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: olares-traffic-policy-controller
+  namespace: kube-system
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: olares-traffic-policy-controller
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: olares-traffic-policy-controller
+      annotations:
+        traffic.olares.io/tenant-proxy: retired
+        linkerd.io/inject: disabled
+    spec:
+      serviceAccountName: olares-traffic-policy-controller
+      priorityClassName: system-cluster-critical
+      tolerations:
+        - key: node-role.kubernetes.io/control-plane
+          operator: Exists
+          effect: NoSchedule
+        - key: node-role.kubernetes.io/master
+          operator: Exists
+          effect: NoSchedule
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: controller
+          image: beclab/app-service@sha256:598ee265ffc12557c0d6fa17d1fd0a435e3d8826253dc0859024f61ed90d0c18
+          imagePullPolicy: IfNotPresent
+          command: [/olares-traffic-policy-controller]
+          env:
+            - name: POD_UID
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.uid
+            - name: OLARES_TENANT_PROXY
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.annotations['traffic.olares.io/tenant-proxy']
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: 8081
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests:
+              cpu: 25m
+              memory: 64Mi

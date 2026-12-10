@@ -8,16 +8,21 @@ import (
 	"fmt"
 	"math/rand"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 
+	fm "github.com/beclab/Olares/framework/app-service/networkpolicy/frameworkmesh"
+	"helm.sh/helm/v3/pkg/action"
+	"helm.sh/helm/v3/pkg/chart/loader"
+	"helm.sh/helm/v3/pkg/chartutil"
+	"helm.sh/helm/v3/pkg/release"
 	"helm.sh/helm/v3/pkg/storage/driver"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/wait"
 
-	"github.com/beclab/Olares/framework/app-service/pkg/constants"
 	"github.com/beclab/Olares/framework/app-service/pkg/helm"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -114,6 +119,13 @@ func (c *Creator) CreateUserApps(ctx context.Context) (int32, int32, error) {
 	//
 	//}()
 
+	chartRoot, err := userspace.UserChartRoot()
+	if err != nil {
+		return 0, 0, err
+	}
+	if err := fm.CheckFreshTenantCharts(chartRoot); err != nil {
+		return 0, 0, err
+	}
 	actionCfg, settings, err := helm.InitConfig(c.k8sConfig, userspaceNs)
 	if err != nil {
 		return 0, 0, err
@@ -121,9 +133,12 @@ func (c *Creator) CreateUserApps(ctx context.Context) (int32, int32, error) {
 	c.helmCfg.ActionCfg = actionCfg
 	c.helmCfg.Settings = settings
 
-	_, err = c.installLauncher(ctx, userspaceNs)
+	_, err = c.installLauncher(ctx, userspaceNs, chartRoot)
 	if err != nil {
 		klog.Errorf("failed to install launcher in ns %s, %v", userspaceNs, err)
+		return 0, 0, err
+	}
+	if err := c.waitForAppServiceAppList(ctx); err != nil {
 		return 0, 0, err
 	}
 
@@ -136,15 +151,25 @@ func (c *Creator) CreateUserApps(ctx context.Context) (int32, int32, error) {
 	klog.Infof("userspaceNs: %s", userspaceNs)
 
 	klog.Infof("bflname: %s,namespace: %s", bfl.Name, bfl.Namespace)
-	err = c.installSysApps(ctx, bfl)
+	err = c.installSysApps(ctx, bfl, chartRoot)
 	if err != nil {
 		klog.Errorf("failed to install sys apps %v", err)
 		return 0, 0, err
 	}
 
-	desktopPort, wizardPort, err := c.checkDesktopRunning(ctx, userspaceNs)
-
-	return desktopPort, wizardPort, err
+	if err := helm.WaitForDirectAuth(ctx, c.k8sConfig, userspaceNs); err != nil {
+		return 0, 0, err
+	}
+	err = wait.PollUntilContextTimeout(ctx, time.Second, 5*time.Minute, true, func(ctx context.Context) (bool, error) {
+		return c.wizardReady(ctx, userspaceNs)
+	})
+	if err != nil {
+		return 0, 0, fmt.Errorf("waiting for a ready wizard in %s: %w", userspaceNs, err)
+	}
+	if err := c.waitForActivationMesh(ctx); err != nil {
+		return 0, 0, err
+	}
+	return 0, 0, nil
 }
 
 func (c *Creator) createNamespace(ctx context.Context) error {
@@ -194,7 +219,7 @@ func (c *Creator) createNamespace(ctx context.Context) error {
 	return nil
 }
 
-func (c *Creator) installSysApps(ctx context.Context, bflPod *corev1.Pod) error {
+func (c *Creator) installSysApps(ctx context.Context, bflPod *corev1.Pod, chartRoot string) error {
 	vals := make(map[string]interface{})
 
 	vals["bfl"] = map[string]interface{}{
@@ -282,7 +307,8 @@ func (c *Creator) installSysApps(ctx context.Context, bflPod *corev1.Pod) error 
 	vals["tailscaleUserIndex"] = userIndex
 	vals["tailscaleUserSubnet"] = userSubnet
 
-	sysApps, err := userspace.GetAppsFromDirectory(constants.UserChartsPath + "/apps")
+	appsDir := filepath.Join(chartRoot, "apps")
+	sysApps, err := fm.FreshTenantApps(appsDir)
 	if err != nil {
 		return err
 	}
@@ -292,7 +318,7 @@ func (c *Creator) installSysApps(ctx context.Context, bflPod *corev1.Pod) error 
 		if err != nil {
 			if errors.Is(err, driver.ErrReleaseNotFound) {
 				installErr := helm.InstallCharts(ctx, c.helmCfg.ActionCfg, c.helmCfg.Settings,
-					name, constants.UserChartsPath+"/apps/"+appname, "", bflPod.Namespace, vals)
+					name, filepath.Join(appsDir, appname), "", bflPod.Namespace, vals)
 				if installErr != nil && !errors.Is(installErr, driver.ErrReleaseExists) {
 					klog.Errorf("failed to install sys app:%s, %v", name, installErr)
 					return installErr
@@ -307,35 +333,103 @@ func (c *Creator) installSysApps(ctx context.Context, bflPod *corev1.Pod) error 
 	return nil
 }
 
-func (c *Creator) installLauncher(ctx context.Context, userspace string) (string, error) {
+func (c *Creator) installLauncher(ctx context.Context, userspace, chartRoot string) (string, error) {
 	vals := make(map[string]interface{})
 
 	k, s := c.genAppkeyAndSecret("bfl")
-	vals["bfl"] = map[string]interface{}{
+	bflValues := map[string]interface{}{
 		"username":  c.user,
 		"appKey":    k,
 		"appSecret": s,
 	}
+	vals["bfl"] = bflValues
 	rootPath := DefaultRootPath
 	if os.Getenv(OlaresRootPath) != "" {
 		rootPath = os.Getenv(OlaresRootPath)
 	}
 	vals["rootPath"] = rootPath
 	name := helm.ReleaseName("launcher", c.user)
-	_, err := c.helmCfg.ActionCfg.Releases.Last(name)
+	chartPath := filepath.Join(chartRoot, "launcher")
+	chart, err := loader.Load(chartPath)
 	if err != nil {
-		if errors.Is(err, driver.ErrReleaseNotFound) {
-			installErr := helm.InstallCharts(ctx, c.helmCfg.ActionCfg, c.helmCfg.Settings, name, constants.UserChartsPath+"/launcher", "", userspace, vals)
-			if installErr != nil && !errors.Is(installErr, driver.ErrReleaseExists) {
-				klog.Errorf("failed to install launcher %v", err)
-				return "", installErr
-			}
-		} else {
-			klog.Errorf("failed to get last release for %s", name)
+		return "", fmt.Errorf("load launcher: %w", err)
+	}
+	cfg, settings := c.helmCfg.ActionCfg, c.helmCfg.Settings
+	if err := helm.RecoverLauncherUpgrade(ctx, cfg, name); err != nil {
+		return "", err
+	}
+	last, err := cfg.Releases.Last(name)
+	if err != nil && !errors.Is(err, driver.ErrReleaseNotFound) {
+		return "", fmt.Errorf("read release %s: %w", name, err)
+	}
+	for _, dep := range chart.Metadata.Dependencies {
+		if dep.Name != fm.LauncherEnrollmentChart {
+			continue
+		}
+		if err := action.CheckDependencies(chart, chart.Metadata.Dependencies); err != nil {
 			return "", err
 		}
+		var previousChart string
+		if last != nil {
+			if last.Chart == nil || last.Chart.Name() == "" {
+				return "", fmt.Errorf("launcher release %s is missing chart metadata", name)
+			}
+			previousChart = last.Chart.Name()
+			// A resumed tenant must retain its originally issued credentials and overrides.
+			vals = chartutil.MergeTables(last.Config, vals)
+		}
+		err := fm.InstallLauncher(previousChart, func() error {
+			enrollment := filepath.Join(chartPath, "charts", fm.LauncherEnrollmentChart)
+			if last == nil {
+				return helm.InstallCharts(ctx, cfg, settings, name, enrollment, "", userspace, nil)
+			}
+			return helm.UpgradeCharts(ctx, cfg, settings, name, enrollment, "", userspace, nil, helm.NoReuseValues)
+		}, func() error {
+			return helm.WaitForLauncherPolicies(ctx, c.k8sConfig, userspace, true)
+		}, func() error {
+			return helm.StartEnrolledLauncher(ctx, cfg, settings, name, chartPath, userspace, vals)
+		})
+		return name, err
 	}
-
+	// Keep the provisioning contract of older tenant bundles.
+	staged := chart.Metadata.Annotations["traffic.olares.io/staged-bfl-api-mesh"] == "true"
+	var enforced bool
+	flags := map[string]interface{}{"prepareAPIMesh": true}
+	meshValues := map[string]interface{}{"bfl": flags}
+	if last == nil {
+		if staged {
+			bflValues["prepareAPIMesh"] = true
+		}
+		if err := helm.InstallCharts(ctx, cfg, settings, name, chartPath, "", userspace, vals); err != nil {
+			return "", fmt.Errorf("install launcher: %w", err)
+		}
+	} else if staged {
+		deployed, err := cfg.Releases.Deployed(name)
+		if errors.Is(err, driver.ErrNoDeployedReleases) && last.Info.Status == release.StatusFailed {
+			deployed, err = last, nil
+		}
+		if err != nil {
+			return "", fmt.Errorf("read deployed launcher: %w", err)
+		}
+		previous, _ := deployed.Config["bfl"].(map[string]interface{})
+		enforced = previous["enforceAPIMesh"] == true
+		flags["enforceAPIMesh"] = enforced
+		if err := helm.UpgradeLauncher(ctx, cfg, settings, name, chartPath, userspace, meshValues, enforced); err != nil {
+			return "", fmt.Errorf("prepare BFL API policies: %w", err)
+		}
+	}
+	if staged {
+		tenantAPI := chart.Metadata.Annotations["traffic.olares.io/app-service-tenant-api-mesh"] == "true"
+		if err := helm.WaitForLauncherPolicies(ctx, c.k8sConfig, userspace, tenantAPI); err != nil {
+			return "", err
+		}
+		if !enforced {
+			flags["enforceAPIMesh"] = true
+			if err := helm.UpgradeLauncher(ctx, cfg, settings, name, chartPath, userspace, meshValues, true); err != nil {
+				return "", fmt.Errorf("activate BFL API policies: %w", err)
+			}
+		}
+	}
 	return name, nil
 }
 
@@ -377,47 +471,22 @@ func (c *Creator) getUserSubnet(ctx context.Context) (string, string, error) {
 	return userIndex, userSubnet.String(), nil
 }
 
-func (c *Creator) checkDesktopRunning(ctx context.Context, userspace string) (int32, int32, error) {
-	ticker := time.NewTicker(1 * time.Second)
-	timeout := time.NewTimer(5 * time.Minute)
-
-	defer func() {
-		ticker.Stop()
-		timeout.Stop()
-	}()
-
-	for {
-		select {
-		case <-ticker.C:
-			var pods corev1.PodList
-			selector, _ := labels.Parse("app=wizard")
-			err := c.List(ctx, &pods, &client.ListOptions{LabelSelector: selector})
-
-			if err != nil {
-				return 0, 0, err
+func (c *Creator) wizardReady(ctx context.Context, namespace string) (bool, error) {
+	var pods corev1.PodList
+	if err := c.List(ctx, &pods, client.InNamespace(namespace), client.MatchingLabels{"app": "wizard"}); err != nil {
+		return false, err
+	}
+	for _, pod := range pods.Items {
+		if !pod.DeletionTimestamp.IsZero() || pod.Status.Phase != corev1.PodRunning {
+			continue
+		}
+		for _, condition := range pod.Status.Conditions {
+			if condition.Type == corev1.PodReady && condition.Status == corev1.ConditionTrue {
+				return true, nil
 			}
-
-			if len(pods.Items) == 0 {
-				klog.Warningf("Failed to find user's wizard userspace=%s", userspace)
-				continue
-			}
-
-			wizard := pods.Items[0] // a single bfl per user
-			if wizard.Status.Phase == "Running" {
-				// find desktop port
-				// desktop, err := c.clientSet.KubeClient.Kubernetes().CoreV1().Services(userspace).Get(ctx, "edge-desktop", metav1.GetOptions{})
-				// if err != nil {
-				// 	return 0, 0, err
-				// }
-
-				//wizardPort := wizard.Spec.Ports[0].NodePort
-
-				return 0, 0, nil
-			}
-		case <-timeout.C:
-			return 0, 0, fmt.Errorf("user's wizard checking timeout error. [%s]", userspace)
 		}
 	}
+	return false, nil
 }
 
 func (c *Creator) genAppkeyAndSecret(app string) (string, string) {

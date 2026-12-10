@@ -4,6 +4,13 @@ import (
 	"context"
 	"testing"
 
+	"github.com/beclab/Olares/framework/app-service/pkg/constants"
+
+	"github.com/beclab/Olares/framework/app-service/pkg/gateway"
+	srrv1alpha1 "github.com/beclab/Olares/framework/app-service/pkg/gateway/v1alpha1"
+	"github.com/beclab/Olares/framework/app-service/pkg/mesh"
+	"github.com/beclab/Olares/framework/app-service/pkg/security"
+	app "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -11,17 +18,18 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
-
-	srrv1alpha1 "github.com/beclab/Olares/framework/app-service/pkg/gateway/v1alpha1"
-	"github.com/beclab/Olares/framework/app-service/pkg/mesh"
-	"github.com/beclab/Olares/framework/app-service/pkg/security"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 )
 
 const sharedNS = "ollamaserver-shared"
 
+func meshGatewayApp() *app.Application {
+	return &app.Application{ObjectMeta: metav1.ObjectMeta{Name: "demo", UID: "app-uid", Annotations: map[string]string{gateway.AnnotationRouteMode: "gateway"}}, Spec: app.ApplicationSpec{Name: "demo", Owner: "alice", Namespace: "user-alice", SharedEntrances: []app.Entrance{{Name: "ollama", Host: "sharedentrances-ollama", Port: 8080}}}}
+}
+
 func meshGatewaySRR() *srrv1alpha1.SharedRouteRegistry {
 	return &srrv1alpha1.SharedRouteRegistry{
-		ObjectMeta: metav1.ObjectMeta{Name: "shared-ollama", Namespace: "user-alice", UID: "uid-mesh-1"},
+		ObjectMeta: metav1.ObjectMeta{Name: "shared-ollama", Namespace: "user-alice", UID: "uid-mesh-1", OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(meshGatewayApp(), app.SchemeGroupVersion.WithKind("Application"))}},
 		Spec: srrv1alpha1.SharedRouteRegistrySpec{
 			RouteMode:     srrv1alpha1.RouteModeGateway,
 			EntranceClass: srrv1alpha1.EntranceClassShared,
@@ -49,67 +57,24 @@ func meshSharedNamespace() *corev1.Namespace {
 	return &corev1.Namespace{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:   sharedNS,
-			Labels: map[string]string{security.NamespaceSharedLabel: "true"},
+			Labels: map[string]string{security.NamespaceSharedLabel: "true", constants.ApplicationNameLabel: "demo"},
 		},
 	}
 }
 
-func TestApplySharedLinkerdMeshNetworkPolicy_MultiSRRNoDualController(t *testing.T) {
-	srrA := meshGatewaySRR()
-	srrB := meshGatewaySRR()
-	srrB.Name = "shared-ollama-b"
-	srrB.UID = "uid-mesh-2"
-	srrB.Namespace = sharedNS
-	srrA.Namespace = sharedNS
-	srrA.Spec.Upstream.ServiceNamespace = sharedNS
-	srrB.Spec.Upstream.ServiceNamespace = sharedNS
-
-	svcB := meshGatewaySvc().DeepCopy()
-	svcB.Name = "sharedentrances-other"
-	svcB.Spec.Selector = map[string]string{"app": "other"}
-
-	c := fake.NewClientBuilder().WithScheme(testScheme(t)).
-		WithObjects(meshGatewaySvc(), svcB, srrA, srrB, meshSharedNamespace()).Build()
-
-	if err := applySharedLinkerdMeshNetworkPolicy(context.Background(), c, srrA, meshGatewaySvc()); err != nil {
-		t.Fatalf("apply A: %v", err)
-	}
-	if err := applySharedLinkerdMeshNetworkPolicy(context.Background(), c, srrB, svcB); err != nil {
-		t.Fatalf("apply B (must not dual-controller fail): %v", err)
-	}
-
-	meshNP := &networkingv1.NetworkPolicy{}
-	if err := c.Get(context.Background(), types.NamespacedName{
-		Namespace: sharedNS, Name: security.SharedLinkerdMeshIngressNPName,
-	}, meshNP); err != nil {
-		t.Fatalf("mesh NP missing: %v", err)
-	}
-	if len(meshNP.OwnerReferences) != 0 {
-		t.Fatalf("singleton mesh NP must not carry SRR owners: %#v", meshNP.OwnerReferences)
-	}
-	if len(meshNP.Spec.PodSelector.MatchLabels) != 0 {
-		t.Fatalf("podSelector must be empty for multi-SRR NS: %#v", meshNP.Spec.PodSelector)
-	}
-}
-
-func TestReconcileSharedRoute_GatewayMode_AddsMeshNPAndInject(t *testing.T) {
+func TestReconcileSharedRoute_GatewayMode_EnablesInjectWithoutControlPlaneGrant(t *testing.T) {
 	srr := meshGatewaySRR()
 	c := fake.NewClientBuilder().WithScheme(testScheme(t)).
-		WithObjects(meshGatewaySvc(), srr, meshSharedNamespace()).Build()
+		WithObjects(meshedServiceObjects(meshGatewaySvc(), srr, meshSharedNamespace(), meshGatewayApp())...).Build()
 
-	if _, err := ReconcileSharedRoute(context.Background(), c, GatewayRef{}, srr); err != nil {
+	if _, err := reconcileRouteFixture(context.Background(), c, GatewayRef{}, srr); err != nil {
 		t.Fatalf("ReconcileSharedRoute: %v", err)
 	}
 
-	meshNP := &networkingv1.NetworkPolicy{}
-	if err := c.Get(context.Background(), types.NamespacedName{
+	if err := c.Get(t.Context(), types.NamespacedName{
 		Namespace: sharedNS, Name: security.SharedLinkerdMeshIngressNPName,
-	}, meshNP); err != nil {
-		t.Fatalf("mesh NP missing: %v", err)
-	}
-	got := meshNP.Spec.Ingress[0].From[0].NamespaceSelector.MatchLabels["kubernetes.io/metadata.name"]
-	if got != "os-mesh" {
-		t.Fatalf("expected first ingress peer = os-mesh, got %q", got)
+	}, &networkingv1.NetworkPolicy{}); !apierrors.IsNotFound(err) {
+		t.Fatalf("shared-route writer recreated a broad control-plane grant: %v", err)
 	}
 
 	ns := &corev1.Namespace{}
@@ -121,11 +86,11 @@ func TestReconcileSharedRoute_GatewayMode_AddsMeshNPAndInject(t *testing.T) {
 	}
 }
 
-func TestReconcileSharedRoute_DirectMode_RemovesMeshNPAndDisablesInject(t *testing.T) {
+func TestReconcileSharedRoute_DirectMode_DisablesInject(t *testing.T) {
 	srr := meshGatewaySRR()
 	c := fake.NewClientBuilder().WithScheme(testScheme(t)).
-		WithObjects(meshGatewaySvc(), srr, meshSharedNamespace()).Build()
-	if _, err := ReconcileSharedRoute(context.Background(), c, GatewayRef{}, srr); err != nil {
+		WithObjects(meshedServiceObjects(meshGatewaySvc(), srr, meshSharedNamespace(), meshGatewayApp())...).Build()
+	if _, err := reconcileRouteFixture(context.Background(), c, GatewayRef{}, srr); err != nil {
 		t.Fatalf("seed gateway mode: %v", err)
 	}
 
@@ -133,7 +98,7 @@ func TestReconcileSharedRoute_DirectMode_RemovesMeshNPAndDisablesInject(t *testi
 	if err := c.Update(context.Background(), srr); err != nil {
 		t.Fatalf("update srr to direct: %v", err)
 	}
-	if _, err := ReconcileSharedRoute(context.Background(), c, GatewayRef{}, srr); err != nil {
+	if _, err := reconcileRouteFixture(context.Background(), c, GatewayRef{}, srr); err != nil {
 		t.Fatalf("reconcile direct: %v", err)
 	}
 
@@ -199,3 +164,105 @@ func TestEnsureSharedNamespaceLinkerdInject_NoOpWhenAlreadyAtDesired(t *testing.
 
 // silence unused client import in case helpers evolve
 var _ client.Client
+
+func TestSharedBackendCannotReuseAnotherTenantsEntryReceiver(t *testing.T) {
+	ctx := t.Context()
+	r := meshGatewaySRR()
+	application := meshGatewayApp()
+	svc := meshGatewaySvc()
+	svc.UID = "backend"
+	objects := []client.Object{application, svc, meshSharedNamespace()}
+	c := fake.NewClientBuilder().WithScheme(testScheme(t)).WithObjects(objects...).Build()
+	check := func(want bool) {
+		t.Helper()
+		err := checkSharedBackendBinding(ctx, c, r, svc, 8080)
+		if (err == nil) != want {
+			t.Fatalf("allowed=%t err=%v", want, err)
+		}
+	}
+	check(true)
+	r.OwnerReferences[0].UID = "replaced"
+	check(false)
+	r.OwnerReferences[0].UID = application.UID
+	r.Namespace = "user-space-bob"
+	check(false)
+	r.Namespace = application.Spec.Namespace
+	private := meshSharedNamespace()
+	private.Name = "user-space-bob"
+	foreign := svc.DeepCopy()
+	foreign.ResourceVersion = ""
+	foreign.Namespace = private.Name
+	foreign.UID = "foreign"
+	for _, o := range []client.Object{private, foreign} {
+		if err := c.Create(ctx, o); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := checkSharedBackendBinding(ctx, c, r, foreign, 8080); err == nil {
+		t.Fatal("a private backend became reachable via a shared label")
+	}
+	duplicate := meshSharedNamespace()
+	duplicate.Name = "another-shared"
+	other := svc.DeepCopy()
+	other.ResourceVersion = ""
+	other.Namespace = duplicate.Name
+	other.UID = "duplicate"
+	for _, o := range []client.Object{duplicate, other} {
+		if err := c.Create(ctx, o); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check(false)
+	if err := c.Delete(ctx, other); err != nil {
+		t.Fatal(err)
+	}
+	check(true)
+}
+
+func TestSharedBackendGrantRevokedOnRebindingAndRouteDeletion(t *testing.T) {
+	ctx := t.Context()
+	route := meshGatewaySRR()
+	appObj := meshGatewayApp()
+	ns := meshSharedNamespace()
+	svc := meshGatewaySvc()
+	c := fake.NewClientBuilder().WithScheme(testScheme(t)).WithObjects(meshedServiceObjects(svc, route, ns, appObj)...).Build()
+	check := func(srr *srrv1alpha1.SharedRouteRegistry, namespace string, present bool) {
+		t.Helper()
+		p := backendReferenceGrant(srr, namespace, svc.Name)
+		err := c.Get(ctx, client.ObjectKeyFromObject(p), p)
+		if (present && err != nil) || (!present && !apierrors.IsNotFound(err)) {
+			t.Fatalf("expected grant for %s in %s present=%v: %v", srr.Name, namespace, present, err)
+		}
+	}
+	other := route.DeepCopy()
+	other.Name = "other-entrance"
+	for _, r := range []*srrv1alpha1.SharedRouteRegistry{route, other} {
+		if err := applyReferenceGrant(ctx, c, r, ns.Name, svc.Name); err != nil {
+			t.Fatal(err)
+		}
+		check(r, ns.Name, true)
+	}
+	if err := c.Get(ctx, client.ObjectKeyFromObject(ns), ns); err != nil {
+		t.Fatal(err)
+	}
+	ns.Labels[constants.ApplicationNameLabel] = "unrelated"
+	if err := c.Update(ctx, ns); err != nil {
+		t.Fatal(err)
+	}
+	res, err := reconcileSharedRoute(ctx, c, GatewayRef{}, route, inspectRouteTraffic)
+	if err != nil || res.Status != metav1.ConditionFalse {
+		t.Fatal(res, err)
+	}
+	check(route, ns.Name, false)
+	check(other, ns.Name, true)
+	if err := applyReferenceGrant(ctx, c, other, "another-shared", "other-web"); err != nil {
+		t.Fatal(err)
+	}
+	check(other, ns.Name, false)
+	check(other, "another-shared", true)
+	reconciler := SharedRouteReconciler{observe: inspectRouteTraffic, Client: c}
+	if _, err := reconciler.Reconcile(ctx, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(other)}); err != nil {
+		t.Fatal(err)
+	}
+	check(other, "another-shared", false)
+}

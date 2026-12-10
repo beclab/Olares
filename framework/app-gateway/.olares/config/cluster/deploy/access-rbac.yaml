@@ -1,0 +1,197 @@
+# Access approval API RBAC. The traffic policy controller Lease holder owns projections.
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: os-app-access
+  labels:
+    app.kubernetes.io/name: app-access
+    app.kubernetes.io/managed-by: app-gateway
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: app-access-controller
+  namespace: os-app-access
+  labels:
+    app.kubernetes.io/name: app-access
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: olares:app-access:controller
+  labels:
+    app.kubernetes.io/name: app-access
+rules:
+  - apiGroups: ["access.olares.io"]
+    resources:
+      - appcapabilitysets
+      - appcapabilitysets/status
+      - appaccessrequests
+      - appaccessrequests/status
+      - appaccesspolicies
+      - appaccesspolicies/status
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: [""]
+    resources: ["namespaces", "services", "serviceaccounts", "pods", "endpoints"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: olares:app-access:controller
+  labels:
+    app.kubernetes.io/name: app-access
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: olares:app-access:controller
+subjects:
+  - kind: ServiceAccount
+    name: app-access-controller
+    namespace: os-app-access
+---
+# Application workloads may read capability catalogs in os-app-access but must
+# not create or mutate access policies (system grants included).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: olares:app-access:app-read
+  namespace: os-app-access
+  labels:
+    app.kubernetes.io/name: app-access
+rules:
+  - apiGroups: ["access.olares.io"]
+    resources: ["appcapabilitysets"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: app-access-runtime
+  namespace: os-app-access
+  labels:
+    app.kubernetes.io/name: app-access
+    olares.io/uniauth-posture: "true"
+  annotations:
+    olares.io/config-integrity: "release-controlled"
+data:
+  # Release projection only (not a kill switch). Posture is fixed in code.
+  httpMeshPolicy: "cluster-authenticated"
+  httpMeshWave: "4"
+  policyCompilation: "on"
+  l4AppGatewayMTLS: "on"
+  entryMTLSPki: "on"
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: olares-system-rule-publisher
+  namespace: os-app-access
+rules:
+  - apiGroups: ["access.olares.io"]
+    resources: ["appaccessrequests", "appcapabilitysets"]
+    verbs: ["get", "list"]
+  - apiGroups: ["access.olares.io"]
+    resources: ["appaccessrequests/status"]
+    verbs: ["update"]
+  - apiGroups: ["access.olares.io"]
+    resources: ["appcapabilitysets"]
+    verbs: ["create"]
+  - apiGroups: ["access.olares.io"]
+    resources: ["appaccesspolicies"]
+    verbs: ["get", "create", "patch"]
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    resourceNames: ["olares-traffic-policy-writer"]
+    verbs: ["get", "update"]
+  - apiGroups: ["access.olares.io"]
+    resources: ["appaccesspolicies/status"]
+    verbs: ["update"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: olares-system-rule-publisher
+  namespace: os-app-access
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: olares-system-rule-publisher
+subjects:
+  - kind: ServiceAccount
+    name: olares-traffic-policy-controller
+    namespace: kube-system
+---
+apiVersion: coordination.k8s.io/v1
+kind: Lease
+metadata:
+  name: olares-traffic-policy-writer
+  namespace: os-app-access
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: olares-access-projection-writer
+rules:
+  - apiGroups: ["policy.linkerd.io"]
+    resources: ["servers", "authorizationpolicies", "meshtlsauthentications"]
+    verbs: ["create", "update", "delete"]
+  - apiGroups: ["gateway.networking.k8s.io"]
+    resources: ["httproutes", "referencegrants"]
+    verbs: ["create", "update", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: olares-access-projection-writer
+  namespace: os-gateway
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: olares-access-projection-writer
+subjects:
+  - kind: ServiceAccount
+    name: olares-traffic-policy-controller
+    namespace: kube-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: olares-access-projection-writer
+  namespace: os-app-access
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: olares-access-projection-writer
+subjects:
+  - kind: ServiceAccount
+    name: olares-traffic-policy-controller
+    namespace: kube-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: olares-access-guard-reader
+rules:
+  - apiGroups: ["admissionregistration.k8s.io"]
+    resources: ["validatingadmissionpolicies", "validatingadmissionpolicybindings"]
+    resourceNames: ["olares-access-posture", "olares-access-grant-lifecycle", "olares-access-instance-registration", "olares-access-reviewed-authority", "olares-access-status-writer", "olares-mesh-policy-writer", "olares-access-projection-writer"]
+    verbs: ["get"]
+  - apiGroups: ["admissionregistration.k8s.io"]
+    resources: ["validatingwebhookconfigurations"]
+    resourceNames: ["olares-app-access-catalog"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: olares-access-guard-reader
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: olares-access-guard-reader
+subjects:
+  - kind: ServiceAccount
+    name: olares-traffic-policy-controller
+    namespace: kube-system

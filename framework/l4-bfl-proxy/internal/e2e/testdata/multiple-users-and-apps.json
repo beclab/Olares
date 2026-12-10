@@ -190,33 +190,6 @@
       }
     },
     {
-      "name": "app_bob_vault_vault-frontend",
-      "type": "STRICT_DNS",
-      "connectTimeout": "5s",
-      "loadAssignment": {
-        "clusterName": "app_bob_vault_vault-frontend",
-        "endpoints": [
-          {
-            "lbEndpoints": [
-              {
-                "endpoint": {
-                  "address": {
-                    "socketAddress": {
-                      "address": "vault-svc.vault-bob.svc.cluster.local",
-                      "portValue": 8080
-                    }
-                  }
-                }
-              }
-            ]
-          }
-        ]
-      },
-      "commonHttpProtocolOptions": {
-        "idleTimeout": "10s"
-      }
-    },
-    {
       "name": "nonapp_auth_bob",
       "type": "STRICT_DNS",
       "connectTimeout": "5s",
@@ -285,6 +258,33 @@
                     "socketAddress": {
                       "address": "wizard.user-space-bob.svc.cluster.local",
                       "portValue": 80
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "commonHttpProtocolOptions": {
+        "idleTimeout": "10s"
+      }
+    },
+    {
+      "name": "app_bob_vault_vault-frontend",
+      "type": "STRICT_DNS",
+      "connectTimeout": "5s",
+      "loadAssignment": {
+        "clusterName": "app_bob_vault_vault-frontend",
+        "endpoints": [
+          {
+            "lbEndpoints": [
+              {
+                "endpoint": {
+                  "address": {
+                    "socketAddress": {
+                      "address": "vault-svc.vault-bob.svc.cluster.local",
+                      "portValue": 8080
                     }
                   }
                 }
@@ -414,14 +414,7 @@
                     "typedConfig": {
                       "@type": "type.googleapis.com/envoy.extensions.filters.http.header_mutation.v3.HeaderMutation",
                       "mutations": {
-                        "requestMutations": [
-                          {
-                            "remove": "x-bfl-user"
-                          },
-                          {
-                            "remove": "x-caller-appid"
-                          }
-                        ]
+                        "requestMutations": "@fixture/entry-request-mutations"
                       }
                     }
                   },
@@ -447,6 +440,14 @@
                             {
                               "key": "X-Forwarded-Proto",
                               "value": "%REQ(x-forwarded-proto?:SCHEME)%"
+                            },
+                            {
+                              "key": "X-Forwarded-For",
+                              "value": "%DOWNSTREAM_REMOTE_ADDRESS_WITHOUT_PORT%"
+                            },
+                            {
+                              "key": "X-Real-IP",
+                              "value": "%DOWNSTREAM_REMOTE_ADDRESS_WITHOUT_PORT%"
                             },
                             {
                               "key": "X-Original-URL",
@@ -588,14 +589,7 @@
                     "name": "envoy.http.early_header_mutation.header_mutation",
                     "typedConfig": {
                       "@type": "type.googleapis.com/envoy.extensions.http.early_header_mutation.header_mutation.v3.HeaderMutation",
-                      "mutations": [
-                        {
-                          "remove": "x-bfl-user"
-                        },
-                        {
-                          "remove": "x-caller-appid"
-                        }
-                      ]
+                      "mutations": "@fixture/entry-request-mutations"
                     }
                   }
                 ],
@@ -660,14 +654,7 @@
                     "typedConfig": {
                       "@type": "type.googleapis.com/envoy.extensions.filters.http.header_mutation.v3.HeaderMutation",
                       "mutations": {
-                        "requestMutations": [
-                          {
-                            "remove": "x-bfl-user"
-                          },
-                          {
-                            "remove": "x-caller-appid"
-                          }
-                        ]
+                        "requestMutations": "@fixture/entry-request-mutations"
                       }
                     }
                   },
@@ -693,6 +680,14 @@
                             {
                               "key": "X-Forwarded-Proto",
                               "value": "%REQ(x-forwarded-proto?:SCHEME)%"
+                            },
+                            {
+                              "key": "X-Forwarded-For",
+                              "value": "%DOWNSTREAM_REMOTE_ADDRESS_WITHOUT_PORT%"
+                            },
+                            {
+                              "key": "X-Real-IP",
+                              "value": "%DOWNSTREAM_REMOTE_ADDRESS_WITHOUT_PORT%"
                             },
                             {
                               "key": "X-Original-URL",
@@ -834,14 +829,7 @@
                     "name": "envoy.http.early_header_mutation.header_mutation",
                     "typedConfig": {
                       "@type": "type.googleapis.com/envoy.extensions.http.early_header_mutation.header_mutation.v3.HeaderMutation",
-                      "mutations": [
-                        {
-                          "remove": "x-bfl-user"
-                        },
-                        {
-                          "remove": "x-caller-appid"
-                        }
-                      ]
+                      "mutations": "@fixture/entry-request-mutations"
                     }
                   }
                 ],
@@ -926,14 +914,16 @@
                     "typedConfig": {
                       "@type": "type.googleapis.com/envoy.extensions.filters.http.header_mutation.v3.HeaderMutation",
                       "mutations": {
-                        "requestMutations": [
-                          {
-                            "remove": "x-bfl-user"
-                          },
-                          {
-                            "remove": "x-caller-appid"
-                          }
-                        ]
+                        "requestMutations": "@fixture/entry-request-mutations"
+                      }
+                    }
+                  },
+                  {
+                    "name": "envoy.filters.http.lua",
+                    "typedConfig": {
+                      "@type": "type.googleapis.com/envoy.extensions.filters.http.lua.v3.Lua",
+                      "defaultSourceCode": {
+                        "inlineString": "function envoy_on_request(handle)\n  local host = (handle:headers():get(\":authority\") or \"\"):lower()\n  if not host:match(\"^[%w.-]+%.olares%.local$\") then\n    return\n  end\n\n  local stream = handle:streamInfo()\n  local remote = stream:downstreamDirectRemoteAddress():match(\"^(.+):%d+$\")\n  local local_address = stream:downstreamDirectLocalAddress():match(\"^(.+):%d+$\")\n  if remote and remote == local_address then\n    handle:headers():replace(\"x-forwarded-proto\", \"http\")\n  end\nend\n"
                       }
                     }
                   },
@@ -959,6 +949,14 @@
                             {
                               "key": "X-Forwarded-Proto",
                               "value": "%REQ(x-forwarded-proto?:SCHEME)%"
+                            },
+                            {
+                              "key": "X-Forwarded-For",
+                              "value": "%DOWNSTREAM_REMOTE_ADDRESS_WITHOUT_PORT%"
+                            },
+                            {
+                              "key": "X-Real-IP",
+                              "value": "%DOWNSTREAM_REMOTE_ADDRESS_WITHOUT_PORT%"
                             },
                             {
                               "key": "X-Original-URL",
@@ -1100,14 +1098,7 @@
                     "name": "envoy.http.early_header_mutation.header_mutation",
                     "typedConfig": {
                       "@type": "type.googleapis.com/envoy.extensions.http.early_header_mutation.header_mutation.v3.HeaderMutation",
-                      "mutations": [
-                        {
-                          "remove": "x-bfl-user"
-                        },
-                        {
-                          "remove": "x-caller-appid"
-                        }
-                      ]
+                      "mutations": "@fixture/entry-request-mutations"
                     }
                   }
                 ],
@@ -1172,14 +1163,16 @@
                     "typedConfig": {
                       "@type": "type.googleapis.com/envoy.extensions.filters.http.header_mutation.v3.HeaderMutation",
                       "mutations": {
-                        "requestMutations": [
-                          {
-                            "remove": "x-bfl-user"
-                          },
-                          {
-                            "remove": "x-caller-appid"
-                          }
-                        ]
+                        "requestMutations": "@fixture/entry-request-mutations"
+                      }
+                    }
+                  },
+                  {
+                    "name": "envoy.filters.http.lua",
+                    "typedConfig": {
+                      "@type": "type.googleapis.com/envoy.extensions.filters.http.lua.v3.Lua",
+                      "defaultSourceCode": {
+                        "inlineString": "function envoy_on_request(handle)\n  local host = (handle:headers():get(\":authority\") or \"\"):lower()\n  if not host:match(\"^[%w.-]+%.olares%.local$\") then\n    return\n  end\n\n  local stream = handle:streamInfo()\n  local remote = stream:downstreamDirectRemoteAddress():match(\"^(.+):%d+$\")\n  local local_address = stream:downstreamDirectLocalAddress():match(\"^(.+):%d+$\")\n  if remote and remote == local_address then\n    handle:headers():replace(\"x-forwarded-proto\", \"http\")\n  end\nend\n"
                       }
                     }
                   },
@@ -1205,6 +1198,14 @@
                             {
                               "key": "X-Forwarded-Proto",
                               "value": "%REQ(x-forwarded-proto?:SCHEME)%"
+                            },
+                            {
+                              "key": "X-Forwarded-For",
+                              "value": "%DOWNSTREAM_REMOTE_ADDRESS_WITHOUT_PORT%"
+                            },
+                            {
+                              "key": "X-Real-IP",
+                              "value": "%DOWNSTREAM_REMOTE_ADDRESS_WITHOUT_PORT%"
                             },
                             {
                               "key": "X-Original-URL",
@@ -1346,14 +1347,7 @@
                     "name": "envoy.http.early_header_mutation.header_mutation",
                     "typedConfig": {
                       "@type": "type.googleapis.com/envoy.extensions.http.early_header_mutation.header_mutation.v3.HeaderMutation",
-                      "mutations": [
-                        {
-                          "remove": "x-bfl-user"
-                        },
-                        {
-                          "remove": "x-caller-appid"
-                        }
-                      ]
+                      "mutations": "@fixture/entry-request-mutations"
                     }
                   }
                 ],
@@ -1709,8 +1703,8 @@
         },
         {
           "header": {
-            "key": "X-Original-Forwarded-For",
-            "value": "%REQ(X-FORWARDED-FOR)%"
+            "key": "X-Forwarded-For",
+            "value": "%DOWNSTREAM_REMOTE_ADDRESS_WITHOUT_PORT%"
           },
           "appendAction": "OVERWRITE_IF_EXISTS_OR_ADD"
         }
@@ -1738,75 +1732,6 @@
               "route": {
                 "cluster": "profile_service_bob",
                 "timeout": "300s"
-              },
-              "typedPerFilterConfig": {
-                "envoy.filters.http.ext_authz": {
-                  "@type": "type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthzPerRoute",
-                  "checkSettings": {}
-                }
-              }
-            }
-          ],
-          "typedPerFilterConfig": {
-            "envoy.filters.http.ext_authz": {
-              "@type": "type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthzPerRoute",
-              "disabled": true
-            },
-            "envoy.filters.http.rbac": {
-              "@type": "type.googleapis.com/envoy.extensions.filters.http.rbac.v3.RBACPerRoute",
-              "rbac": {
-                "rules": {
-                  "policies": {
-                    "allow_cidrs": {
-                      "permissions": [
-                        {
-                          "any": true
-                        }
-                      ],
-                      "principals": [
-                        {
-                          "remoteIp": {
-                            "addressPrefix": "100.64.0.0",
-                            "prefixLen": 16
-                          }
-                        },
-                        {
-                          "remoteIp": {
-                            "addressPrefix": "10.0.0.5",
-                            "prefixLen": 32
-                          }
-                        }
-                      ]
-                    }
-                  }
-                }
-              }
-            }
-          }
-        },
-        {
-          "name": "app_bob_vault_vault-frontend",
-          "domains": [
-            "vault.bob.snowinning.com",
-            "vault.bob.olares.local"
-          ],
-          "routes": [
-            {
-              "name": "default_bob_vault_vault-frontend",
-              "match": {
-                "prefix": "/"
-              },
-              "route": {
-                "cluster": "app_bob_vault_vault-frontend",
-                "timeout": "300s",
-                "upgradeConfigs": [
-                  {
-                    "upgradeType": "websocket"
-                  },
-                  {
-                    "upgradeType": "tailscale-control-protocol"
-                  }
-                ]
               },
               "typedPerFilterConfig": {
                 "envoy.filters.http.ext_authz": {
@@ -2067,6 +1992,75 @@
           }
         },
         {
+          "name": "app_bob_vault_vault-frontend",
+          "domains": [
+            "vault.bob.snowinning.com",
+            "vault.bob.olares.local"
+          ],
+          "routes": [
+            {
+              "name": "default_bob_vault_vault-frontend",
+              "match": {
+                "prefix": "/"
+              },
+              "route": {
+                "cluster": "app_bob_vault_vault-frontend",
+                "timeout": "300s",
+                "upgradeConfigs": [
+                  {
+                    "upgradeType": "websocket"
+                  },
+                  {
+                    "upgradeType": "tailscale-control-protocol"
+                  }
+                ]
+              },
+              "typedPerFilterConfig": {
+                "envoy.filters.http.ext_authz": {
+                  "@type": "type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthzPerRoute",
+                  "checkSettings": {}
+                }
+              }
+            }
+          ],
+          "typedPerFilterConfig": {
+            "envoy.filters.http.ext_authz": {
+              "@type": "type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthzPerRoute",
+              "disabled": true
+            },
+            "envoy.filters.http.rbac": {
+              "@type": "type.googleapis.com/envoy.extensions.filters.http.rbac.v3.RBACPerRoute",
+              "rbac": {
+                "rules": {
+                  "policies": {
+                    "allow_cidrs": {
+                      "permissions": [
+                        {
+                          "any": true
+                        }
+                      ],
+                      "principals": [
+                        {
+                          "remoteIp": {
+                            "addressPrefix": "100.64.0.0",
+                            "prefixLen": 16
+                          }
+                        },
+                        {
+                          "remoteIp": {
+                            "addressPrefix": "10.0.0.5",
+                            "prefixLen": 32
+                          }
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
           "name": "default_https_443_bob_bob_snowinning_com",
           "domains": [
             "*"
@@ -2169,8 +2163,8 @@
         },
         {
           "header": {
-            "key": "X-Original-Forwarded-For",
-            "value": "%REQ(X-FORWARDED-FOR)%"
+            "key": "X-Forwarded-For",
+            "value": "%DOWNSTREAM_REMOTE_ADDRESS_WITHOUT_PORT%"
           },
           "appendAction": "OVERWRITE_IF_EXISTS_OR_ADD"
         }
@@ -2440,8 +2434,8 @@
         },
         {
           "header": {
-            "key": "X-Original-Forwarded-For",
-            "value": "%REQ(X-FORWARDED-FOR)%"
+            "key": "X-Forwarded-For",
+            "value": "%DOWNSTREAM_REMOTE_ADDRESS_WITHOUT_PORT%"
           },
           "appendAction": "OVERWRITE_IF_EXISTS_OR_ADD"
         }
@@ -2469,75 +2463,6 @@
               "route": {
                 "cluster": "profile_service_bob",
                 "timeout": "300s"
-              },
-              "typedPerFilterConfig": {
-                "envoy.filters.http.ext_authz": {
-                  "@type": "type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthzPerRoute",
-                  "checkSettings": {}
-                }
-              }
-            }
-          ],
-          "typedPerFilterConfig": {
-            "envoy.filters.http.ext_authz": {
-              "@type": "type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthzPerRoute",
-              "disabled": true
-            },
-            "envoy.filters.http.rbac": {
-              "@type": "type.googleapis.com/envoy.extensions.filters.http.rbac.v3.RBACPerRoute",
-              "rbac": {
-                "rules": {
-                  "policies": {
-                    "allow_cidrs": {
-                      "permissions": [
-                        {
-                          "any": true
-                        }
-                      ],
-                      "principals": [
-                        {
-                          "remoteIp": {
-                            "addressPrefix": "100.64.0.0",
-                            "prefixLen": 16
-                          }
-                        },
-                        {
-                          "remoteIp": {
-                            "addressPrefix": "10.0.0.5",
-                            "prefixLen": 32
-                          }
-                        }
-                      ]
-                    }
-                  }
-                }
-              }
-            }
-          }
-        },
-        {
-          "name": "app_bob_vault_vault-frontend",
-          "domains": [
-            "vault.bob.snowinning.com",
-            "vault.bob.olares.local"
-          ],
-          "routes": [
-            {
-              "name": "default_bob_vault_vault-frontend",
-              "match": {
-                "prefix": "/"
-              },
-              "route": {
-                "cluster": "app_bob_vault_vault-frontend",
-                "timeout": "300s",
-                "upgradeConfigs": [
-                  {
-                    "upgradeType": "websocket"
-                  },
-                  {
-                    "upgradeType": "tailscale-control-protocol"
-                  }
-                ]
               },
               "typedPerFilterConfig": {
                 "envoy.filters.http.ext_authz": {
@@ -2798,6 +2723,75 @@
           }
         },
         {
+          "name": "app_bob_vault_vault-frontend",
+          "domains": [
+            "vault.bob.snowinning.com",
+            "vault.bob.olares.local"
+          ],
+          "routes": [
+            {
+              "name": "default_bob_vault_vault-frontend",
+              "match": {
+                "prefix": "/"
+              },
+              "route": {
+                "cluster": "app_bob_vault_vault-frontend",
+                "timeout": "300s",
+                "upgradeConfigs": [
+                  {
+                    "upgradeType": "websocket"
+                  },
+                  {
+                    "upgradeType": "tailscale-control-protocol"
+                  }
+                ]
+              },
+              "typedPerFilterConfig": {
+                "envoy.filters.http.ext_authz": {
+                  "@type": "type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthzPerRoute",
+                  "checkSettings": {}
+                }
+              }
+            }
+          ],
+          "typedPerFilterConfig": {
+            "envoy.filters.http.ext_authz": {
+              "@type": "type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthzPerRoute",
+              "disabled": true
+            },
+            "envoy.filters.http.rbac": {
+              "@type": "type.googleapis.com/envoy.extensions.filters.http.rbac.v3.RBACPerRoute",
+              "rbac": {
+                "rules": {
+                  "policies": {
+                    "allow_cidrs": {
+                      "permissions": [
+                        {
+                          "any": true
+                        }
+                      ],
+                      "principals": [
+                        {
+                          "remoteIp": {
+                            "addressPrefix": "100.64.0.0",
+                            "prefixLen": 16
+                          }
+                        },
+                        {
+                          "remoteIp": {
+                            "addressPrefix": "10.0.0.5",
+                            "prefixLen": 32
+                          }
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
           "name": "default_https_444_bob_bob_snowinning_com",
           "domains": [
             "*"
@@ -2900,8 +2894,8 @@
         },
         {
           "header": {
-            "key": "X-Original-Forwarded-For",
-            "value": "%REQ(X-FORWARDED-FOR)%"
+            "key": "X-Forwarded-For",
+            "value": "%DOWNSTREAM_REMOTE_ADDRESS_WITHOUT_PORT%"
           },
           "appendAction": "OVERWRITE_IF_EXISTS_OR_ADD"
         }

@@ -64,6 +64,9 @@ func BuildBaseHelmValues(ctx context.Context, kubeConfig *rest.Config, appConfig
 		return values, err
 	}
 	values["sysVersion"] = terminus.Spec.Version
+	// This platform release requires HTTP mesh. Older releases leave the
+	// value unset, so the same application chart keeps its legacy defaults.
+	values["olaresStrictMesh"] = true
 
 	nodeInfo, err := utils.GetNodeInfo(ctx)
 	if err != nil {
@@ -247,6 +250,14 @@ func buildWorkloadsValues(wr *appcfg.WorkloadReplicas, override int32) map[strin
 }
 
 func (h *HelmOps) SetValues(isInstallOp bool) (values map[string]interface{}, err error) {
+	if len(h.app.Provider) > 0 {
+		if h.app.Type != v1alpha1.App.String() || h.app.AppName == "" || h.app.OwnerName == "" {
+			return nil, fmt.Errorf("provider requires a named application and owner")
+		}
+		if err := h.prepareAppMeshNamespace(); err != nil {
+			return nil, err
+		}
+	}
 	ctx := context.TODO()
 
 	values, err = BuildBaseHelmValues(ctx, h.kubeConfig, h.app, h.app.OwnerName, false)
@@ -361,22 +372,6 @@ func (h *HelmOps) SetValues(isInstallOp bool) (values map[string]interface{}, er
 				userspace["appCommon"] = fmt.Sprintf("%s/rootfs/Common", rootPath)
 			}
 
-		case []appcfg.ProviderPermission:
-			permCfgs, err := apputils.ProviderPermissionsConvertor(perm).ToPermissionCfg(h.ctx, h.app.OwnerName, h.options.MarketSource)
-			if err != nil {
-				klog.Errorf("Failed to convert app permissions for %s: %v", h.app.AppName, err)
-				return values, err
-			}
-			appReg, err := h.registerAppPerm(h.app.ServiceAccountName, h.app.OwnerName, permCfgs)
-			if err != nil {
-				klog.Errorf("Failed to register err=%v", err)
-				return values, err
-			}
-
-			values["os"] = map[string]interface{}{
-				"appKey":    appReg.Data.AppKey,
-				"appSecret": appReg.Data.AppSecret,
-			}
 		}
 	}
 	values["userspace"] = userspace

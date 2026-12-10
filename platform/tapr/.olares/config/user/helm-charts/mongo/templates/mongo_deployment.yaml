@@ -6,9 +6,8 @@ metadata:
   name: mongo-cluster-mongos
   namespace: user-system-{{ .Values.bfl.username }}
 spec:
-  type: ClusterIP
-  selector:
-    app: systemserver
+  type: ExternalName
+  externalName: mongo-cluster-mongos.os-platform.svc.cluster.local
   ports:
     - protocol: TCP
       name: mongos

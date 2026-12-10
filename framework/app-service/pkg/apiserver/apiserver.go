@@ -35,19 +35,13 @@ func New(ctx context.Context) (*APIServer, error) {
 
 	return &APIServer{
 		Server:    server,
-		container: restful.NewContainer(),
+		container: newRESTContainer(),
 		serverCtx: ctx,
 	}, nil
 }
 
 // PrepareRun do prepares for API server.
 func (s *APIServer) PrepareRun(ksHost string, kubeConfig *rest.Config, client client.Client, stopCh <-chan struct{}) (err error) {
-	s.container.Filter(logRequestAndResponse)
-	s.container.Router(restful.CurlyRouter{})
-	s.container.RecoverHandler(func(panicReason interface{}, httpWriter http.ResponseWriter) {
-		logStackOnRecover(panicReason, httpWriter)
-	})
-
 	// use the server context for goroutine in background
 	apiHandlerBuilder := &handlerBuilder{}
 	apiHandlerBuilder.WithContext(s.serverCtx).
@@ -65,8 +59,21 @@ func (s *APIServer) PrepareRun(ksHost string, kubeConfig *rest.Config, client cl
 	if err != nil {
 		return err
 	}
-	err = addServiceToContainer(s.container, apiHandler)
-	if err != nil {
+	return s.configureHandlers(apiHandler)
+}
+
+func newRESTContainer() *restful.Container {
+	container := restful.NewContainer()
+	container.Filter(logRequestAndResponse)
+	container.Router(restful.CurlyRouter{})
+	container.RecoverHandler(func(panicReason interface{}, httpWriter http.ResponseWriter) {
+		logStackOnRecover(panicReason, httpWriter)
+	})
+	return container
+}
+
+func (s *APIServer) configureHandlers(handler *Handler) error {
+	if err := addServiceToContainer(s.container, handler); err != nil {
 		return err
 	}
 

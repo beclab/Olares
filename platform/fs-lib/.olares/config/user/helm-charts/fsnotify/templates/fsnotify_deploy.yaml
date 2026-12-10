@@ -39,6 +39,68 @@ spec:
     namespace: jfsnotify
 
 ---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: jfsnotify-proxy
+  namespace: {{ $namespace }}
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: jfsnotify-proxy
+  namespace: {{ $namespace }}
+rules:
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [get]
+  - apiGroups: [sys.bytetrade.io]
+    resources: [fswatchers]
+    verbs: [get, create, update, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: jfsnotify-proxy
+  namespace: {{ $namespace }}
+subjects:
+  - kind: ServiceAccount
+    name: jfsnotify-proxy
+    namespace: {{ $namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: jfsnotify-proxy
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: jfsnotify-proxy
+  namespace: user-space-{{ .Values.bfl.username }}
+rules:
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [get]
+  - apiGroups: [sys.bytetrade.io]
+    resources: [fswatchers]
+    verbs: [get, create, update, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: jfsnotify-proxy
+  namespace: user-space-{{ .Values.bfl.username }}
+subjects:
+  - kind: ServiceAccount
+    name: jfsnotify-proxy
+    namespace: {{ $namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: jfsnotify-proxy
+
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -59,8 +121,8 @@ spec:
       labels:
         app: jfsnotify-proxy
     spec:
-      serviceAccountName: bytetrade-sys-ops
-      serviceAccount: bytetrade-sys-ops
+      serviceAccountName: jfsnotify-proxy
+      automountServiceAccountToken: true
       priorityClassName: "system-cluster-critical"
       containers:
       - name: proxy

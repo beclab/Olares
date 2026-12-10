@@ -39,7 +39,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: guardian
-          image: beclab/linkerd-pki-guardian@sha256:50b18ca1c8ee703e157cf530be9aae48a35198974203aca54c69622af66bf556
+          image: beclab/linkerd-pki-guardian@sha256:b5986343534974a350f418ce86ecb8c0f8b1055d8d8116871c7044dbc705f27e
           imagePullPolicy: IfNotPresent
           ports:
             - name: http
@@ -52,6 +52,9 @@ spec:
               value: os-mesh
             - name: GUARDIAN_HTTP_ADDR
               value: ":8080"
+            # Entry mTLS PKI is always maintained (product steady state).
+            - name: OLARES_ENTRY_MTLS_NS
+              value: os-gateway
             - name: GOMEMLIMIT
               value: "32MiB"
             - name: GOGC
