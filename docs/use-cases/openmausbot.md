@@ -5,7 +5,7 @@ head:
   - - meta
     - name: keywords
       content: "Olares, OpenMausBot, local chat model, bot conversations, task history"
-app_version: "0.0.6"
+app_version: "0.0.7"
 doc_version: "1.0"
 doc_updated: "2026-12-10"
 ---
@@ -22,13 +22,13 @@ With OpenMausBot, you can give each task its own conversation with a bot. For a 
 
 ## Before you begin
 
-Use an AMD64 Olares node running version 1.12.7 or later. For the default connection, Olares Router must have a working `default-chat` route. To check which model serves it, open Router or run `olares-cli router route list --kind default`.
+Use an AMD64 Olares node running version 1.12.7 or later. For the default connection, Olares Router must have a working `default-chat` route. An administrator can check which model serves it in Router or run `olares-cli router route list --kind default`.
 
-This guide covers the test-market Chart 0.0.6 for OpenMausBot 0.1.200. Ask your administrator for access to this version if it is unavailable in your Market source. The Olares edition supports text conversations. Local shell commands, command-based MCP tools, and browser control are disabled.
+This guide covers the test-market Chart 0.0.7 for OpenMausBot 0.1.200. Ask your administrator for access to this version if it is unavailable in your Market source. The Olares edition supports text conversations. Local shell commands, command-based MCP tools, and browser control are disabled.
 
 ## Install with the default settings
 
-1. Open **OpenMausBot** in Market and select **Install**. Leave all three model fields at their defaults. OpenMausBot uses your account’s Router entrance and the `default-chat` route. You can leave the API key blank.
+1. Open **OpenMausBot** in Market and select **Install**. Leave all three model fields at their defaults. OpenMausBot uses the shared Olares Router entrance (`http://3a77b15d.shared.olares.com/v1`) and the `default-chat` route. You can leave the API key blank.
 2. Open OpenMausBot from Launchpad. Sign in to Olares if prompted.
 
 ## Pair your browser
@@ -68,5 +68,5 @@ In Olares application settings, edit the following values for OpenMausBot. Chang
 | Field | Default | When to change it |
 | --- | --- | --- |
 | `MODEL_ID` | `default-chat` | To choose another Router model, enter its full Router ID or alias. For a direct endpoint, use the exact ID advertised by that service. |
-| `MODEL_ENTRANCE` | `router` | To use another OpenAI-compatible service in the same Olares domain, enter the first part of its hostname. For `https://abc123.alice.olares.com`, enter `abc123`. |
-| `MODEL_KEY` | Leave blank | Enter a bearer key if your endpoint requires one. An endpoint that redirects to a browser sign-in page cannot serve these requests. |
+| `MODEL_ENTRANCE` | Leave blank for the shared Router | To use another OpenAI-compatible service in the same Olares domain, enter the first part of its hostname. For `https://abc123.alice.olares.com`, enter `abc123`. |
+| `MODEL_KEY` | Leave blank | Enter a bearer key only for a direct HTTPS entrance that requires one. An endpoint that redirects to a browser sign-in page cannot serve these requests. |

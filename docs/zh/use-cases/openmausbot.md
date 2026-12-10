@@ -5,7 +5,7 @@ head:
   - - meta
     - name: keywords
       content: "Olares, OpenMausBot, 本地模型, 机器人对话, 任务记录"
-app_version: "0.0.6"
+app_version: "0.0.7"
 doc_version: "1.0"
 doc_updated: "2026-12-10"
 ---
@@ -26,13 +26,13 @@ doc_updated: "2026-12-10"
 
 ## 开始之前
 
-准备一台运行 Olares 1.12.7 或更高版本的 AMD64 节点。使用默认连接前，请确认 Olares Router 的 `default-chat` 路由已有可用模型。可在 Router 中查看，或运行 `olares-cli router route list --kind default`。
+准备一台运行 Olares 1.12.7 或更高版本的 AMD64 节点。使用默认连接前，请确认 Olares Router 的 `default-chat` 路由已有可用模型。管理员可在 Router 中查看，或运行 `olares-cli router route list --kind default`。
 
-本教程适用于测试市场的 OpenMausBot Chart 0.0.6，对应应用版本 0.1.200。如果你的市场源里没有这个版本，请向管理员获取。这个版本支持文本对话，本地 Shell、命令型 MCP 工具和浏览器控制均已禁用。
+本教程适用于测试市场的 OpenMausBot Chart 0.0.7，对应应用版本 0.1.200。如果你的市场源里没有这个版本，请向管理员获取。这个版本支持文本对话，本地 Shell、命令型 MCP 工具和浏览器控制均已禁用。
 
 ## 使用默认设置安装
 
-1. 在应用市场打开 **OpenMausBot**，点击**安装**，保留默认的模型设置。应用会自动连接当前 Olares 账号的 Router，使用 `default-chat` 路由，无需手填入口、模型 ID 或密钥。
+1. 在应用市场打开 **OpenMausBot**，点击**安装**，保留默认的模型设置。应用会自动连接 Olares Router 的共享入口（`http://3a77b15d.shared.olares.com/v1`），使用 `default-chat` 路由，无需手填入口、模型 ID 或密钥。
 2. 从启动台打开 OpenMausBot。如果页面提示登录，请先登录 Olares。
 
 ## 配对浏览器
@@ -72,5 +72,5 @@ olares-cli cluster pod exec <namespace>/<pod> -c openmausbot -- node /app/dist-s
 | 字段 | 默认值 | 何时修改 |
 | --- | --- | --- |
 | `MODEL_ID` | `default-chat` | 使用其他 Router 模型时，填写 Router 中的完整模型 ID 或别名。直连模型服务时，填写该服务实际提供的模型 ID。 |
-| `MODEL_ENTRANCE` | `router` | 直连同一 Olares 域下的其他兼容 OpenAI 的服务时，填入口域名的第一段。例如 `https://abc123.alice.olares.com` 只填 `abc123`。 |
-| `MODEL_KEY` | 留空 | 如果目标端点要求 Bearer 密钥，则填写该密钥。如果端点将 API 请求重定向到网页登录页，机器人将无法调用它。 |
+| `MODEL_ENTRANCE` | 留空，使用共享 Router | 直连同一 Olares 域下的其他兼容 OpenAI 的服务时，填入口域名的第一段。例如 `https://abc123.alice.olares.com` 只填 `abc123`。 |
+| `MODEL_KEY` | 留空 | 仅当直连的 HTTPS 入口要求 Bearer 密钥时填写。如果端点将 API 请求重定向到网页登录页，机器人将无法调用它。 |
