@@ -915,7 +915,7 @@ func TestResumeClusterPressureIgnoresRequiredDisk(t *testing.T) {
 	t.Cleanup(func() { checkAppRequirement = original })
 
 	var seen *appcfg.ApplicationConfig
-	checkAppRequirement = func(_ string, cfg *appcfg.ApplicationConfig, _ v1alpha1.OpType) (constants.ResourceType, constants.ResourceConditionType, error) {
+	checkAppRequirement = func(_ context.Context, _ string, cfg *appcfg.ApplicationConfig, _ v1alpha1.OpType) (constants.ResourceType, constants.ResourceConditionType, error) {
 		seen = cfg
 		return "", "", nil
 	}
