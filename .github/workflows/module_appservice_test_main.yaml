@@ -3,6 +3,7 @@ on:
   push:
     branches:
       - "main"
+      - "release-*"
     paths:
       - 'framework/app-service/**'
       - '!framework/app-service/README.md'
@@ -10,6 +11,7 @@ on:
   pull_request:
     branches:
       - "main"
+      - "release-*"
     paths:
       - 'framework/app-service/**'
       - '!framework/app-service/README.md'
