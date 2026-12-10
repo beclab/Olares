@@ -103,3 +103,45 @@ func TestRegistryUsesEachUsersRealm(t *testing.T) {
 		"registry.bob.olares.local":   "http",
 	}, redirects)
 }
+
+func TestRegistryAdministrationRoutesOnSettingsHTTPS(t *testing.T) {
+	tr := &Translator{cfg: &Config{SSLServerPort: 443, SSLProxyServerPort: 444}}
+	user := &message.UserInfo{
+		Name: "alice", MasterNodeCIDR: "192.168.1.10/24",
+		ServerNameDomains: []string{"alice.example.com", "alice.olares.local"},
+		SSL:               &message.SSLConfig{Zone: "alice.example.com", CertData: "cert", KeyData: "key"},
+		Apps: []*message.AppInfo{{
+			Name: "olares-app", Appid: "olares-app", IsSysApp: true, Namespace: "user-space-alice",
+			Entrances: []*message.EntranceInfo{{Name: "settings", Host: "settings", Port: 80}},
+			Settings: map[string]string{
+				"defaultThirdLevelDomainConfig": `[{"appName":"olares-app","entranceName":"settings","thirdLevelDomain":"settings"}]`,
+			},
+		}},
+	}
+	for _, available := range []bool{false, true} {
+		resources := &message.Resources{Users: []*message.UserInfo{user}, RegistryAvailable: available}
+		routes := map[uint32]*ir.HTTPRouteIR{}
+		for _, listener := range tr.Translate(resources).HTTPListeners {
+			for _, host := range listener.VirtualHosts {
+				for _, route := range host.Routes {
+					if route.Name == "registry_settings_admin" {
+						require.Equal(t, "settings.alice.example.com", host.Domains[0])
+						routes[listener.Port] = route
+					}
+				}
+			}
+		}
+
+		require.NotContains(t, routes, uint32(444))
+		if !available {
+			require.Empty(t, routes)
+			continue
+		}
+		route := routes[443]
+		require.NotNil(t, route)
+		require.Equal(t, "/api/registry/admin/", route.PathPrefix)
+		require.Equal(t, registryTokenCluster, route.Cluster)
+		require.Equal(t, "authelia_backend_alice", route.ExtAuth.Cluster)
+		require.Equal(t, "desktop.alice.example.com", route.ExtAuth.PolicyHost)
+	}
+}

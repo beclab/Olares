@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/netip"
+	"slices"
 	"sort"
 	"strings"
 
@@ -22,6 +23,7 @@ const (
 	fileserverHostFormat     = "files-%s.user-system-%s.svc.cluster.local"
 	autheliaPort             = uint32(9091)
 	autheliaVerifyPathPrefix = "/api/verify/"
+	registryTokenCluster     = "system_registry_token"
 
 	settingsCustomDomain                 = "customDomain"
 	settingsCustomDomainThirdLevelDomain = "third_level_domain"
@@ -244,6 +246,22 @@ func (t *Translator) Translate(resources *message.Resources) *ir.Xds {
 				registry := t.buildRegistryVirtualHost(user, zone, registryCIDRs, portCfg.proxyProtocol, clusterSet)
 				portVHosts = append([]*ir.VirtualHostIR{registry}, vhosts...)
 				if !portCfg.proxyProtocol {
+					for i, vhost := range portVHosts {
+						if !vhost.IsFileserver || !slices.Contains(vhost.Domains, "settings."+zone) {
+							continue
+						}
+						// Serve the Settings API on the same origin and keep it off the FRP listener.
+						settings := vhost.DeepCopy()
+						auth := buildAppExtAuthConfig(user)
+						auth.PolicyHost = "desktop." + zone
+						settings.Routes = append([]*ir.HTTPRouteIR{{
+							Name:       "registry_settings_admin",
+							PathPrefix: "/api/registry/admin/",
+							Cluster:    registryTokenCluster,
+							ExtAuth:    auth,
+						}}, settings.Routes...)
+						portVHosts[i] = settings
+					}
 					portVHosts = append(portVHosts, registryLocalRedirect(user.Name, registryCIDRs))
 				}
 			}
@@ -787,9 +805,8 @@ func (t *Translator) buildFileserverRoutes(user *message.UserInfo, clusterSet ma
 func (t *Translator) buildRegistryVirtualHost(user *message.UserInfo, zone string, sourceCIDRs []string, local bool, clusterSet map[string]*ir.ClusterIR) *ir.VirtualHostIR {
 	const registryHost = "zot.os-platform.svc.cluster.local"
 	const imageCluster = "system_registry"
-	const tokenCluster = "system_registry_token"
 	clusterSet[imageCluster] = &ir.ClusterIR{Name: imageCluster, Host: registryHost, Port: 5000, UseDNS: true}
-	clusterSet[tokenCluster] = &ir.ClusterIR{Name: tokenCluster, Host: registryHost, Port: 8080, UseDNS: true}
+	clusterSet[registryTokenCluster] = &ir.ClusterIR{Name: registryTokenCluster, Host: registryHost, Port: 8080, UseDNS: true}
 
 	name := "registry_" + user.Name
 	host := "registry." + zone
@@ -803,7 +820,7 @@ func (t *Translator) buildRegistryVirtualHost(user *message.UserInfo, zone strin
 
 	routes := []*ir.HTTPRouteIR{
 		{Name: "registry_v2", PathPrefix: "/v2/", Cluster: imageCluster, DisableRequestTimeout: true, RegistryRealm: scheme + host + "/token"},
-		{Name: "registry_token_exchange", PathExact: "/token", Cluster: tokenCluster},
+		{Name: "registry_token_exchange", PathExact: "/token", Cluster: registryTokenCluster},
 	}
 	if !local {
 		// Reuse the desktop policy so Authelia verifies the Olares session.
@@ -811,8 +828,8 @@ func (t *Translator) buildRegistryVirtualHost(user *message.UserInfo, zone strin
 		managementAuth := buildAppExtAuthConfig(user)
 		managementAuth.PolicyHost = "desktop." + zone
 		routes = append(routes,
-			&ir.HTTPRouteIR{Name: "registry_token_management", PathExact: "/api/registry/tokens", Cluster: tokenCluster, ExtAuth: managementAuth},
-			&ir.HTTPRouteIR{Name: "registry_token_revoke", PathPrefix: "/api/registry/tokens/", Cluster: tokenCluster, ExtAuth: managementAuth},
+			&ir.HTTPRouteIR{Name: "registry_token_management", PathExact: "/api/registry/tokens", Cluster: registryTokenCluster, ExtAuth: managementAuth},
+			&ir.HTTPRouteIR{Name: "registry_token_revoke", PathPrefix: "/api/registry/tokens/", Cluster: registryTokenCluster, ExtAuth: managementAuth},
 		)
 	}
 

@@ -1,14 +1,41 @@
 {{- $path := printf "%s%s" (trimSuffix "/" (.Values.rootPath | default "/olares")) "/userdata/registry" -}}
 {{- $service := "olares-registry" -}}
 {{- $nodeUser := "olares-node" -}}
+{{- $adminUser := "olares-admin" -}}
 {{- $bearer := dict "realm" "/token" "service" $service "issuer" $service "cert" "/etc/zot-signing/signing.crt" -}}
 {{- $auth := dict "bearer" $bearer "htpasswd" (dict "path" "/etc/zot-node-auth/htpasswd") -}}
 {{- $nodePolicy := dict "users" (list $nodeUser) "actions" (list "read") -}}
-{{- $accessControl := dict "repositories" (dict "**" (dict "policies" (list $nodePolicy))) -}}
+{{- $adminLoopback := dict "expression" `req.client.ip in ["127.0.0.1", "::1"]` -}}
+{{- $adminPolicy := dict "users" (list $adminUser) "actions" (list "read" "delete") "conditions" (list $adminLoopback) -}}
+{{- $accessControl := dict "repositories" (dict "**" (dict "policies" (list $nodePolicy))) "adminPolicy" $adminPolicy -}}
 {{- $http := dict "address" "0.0.0.0" "port" "5000" "compat" (list "docker2s2") "auth" $auth "accessControl" $accessControl -}}
-{{- $config := dict "storage" (dict "rootDirectory" "/var/lib/zot" "gc" true "dedupe" false) "http" $http -}}
+{{- /* Search also enables the Mgmt extension in the full zot image. */ -}}
+{{- $extensions := dict "search" (dict "enable" true) -}}
+{{- $config := dict "storage" (dict "rootDirectory" "/var/lib/zot" "gc" true "dedupe" false) "http" $http "extensions" $extensions -}}
 {{- $secret := lookup "v1" "Secret" "os-platform" "zot-signing" -}}
 {{- $nodeSecret := lookup "v1" "Secret" "os-platform" "zot-node-auth" -}}
+{{- $adminSecret := lookup "v1" "Secret" "os-platform" "zot-admin-auth" -}}
+{{- $adminPassword := "" -}}
+{{- $adminHtpasswd := "" -}}
+{{- if $adminSecret -}}
+{{- $adminPassword = required "zot-admin-auth is missing password" (index $adminSecret.data "password") -}}
+{{- $adminHtpasswd = (required "zot-admin-auth is missing htpasswd" (index $adminSecret.data "htpasswd")) | b64dec -}}
+{{- else -}}
+{{- $password := randAlphaNum 48 -}}
+{{- $adminPassword = $password | b64enc -}}
+{{- $adminHtpasswd = htpasswd $adminUser $password -}}
+{{- end -}}
+{{- $nodePassword := "" -}}
+{{- $nodeHtpasswd := "" -}}
+{{- if $nodeSecret -}}
+{{- $nodePassword = required "zot-node-auth is missing password" (index $nodeSecret.data "password") -}}
+{{- $existingHtpasswd := (required "zot-node-auth is missing htpasswd" (index $nodeSecret.data "htpasswd")) | b64dec -}}
+{{- $nodeHtpasswd = required "zot-node-auth is missing the olares-node htpasswd entry" (regexFind "(?m)^olares-node:[^\\r\\n]+" $existingHtpasswd) -}}
+{{- else -}}
+{{- $password := randAlphaNum 48 -}}
+{{- $nodePassword = $password | b64enc -}}
+{{- $nodeHtpasswd = htpasswd $nodeUser $password -}}
+{{- end -}}
 apiVersion: v1
 kind: Secret
 metadata:
@@ -36,14 +63,20 @@ metadata:
     helm.sh/resource-policy: keep
 type: Opaque
 data:
-{{- if $nodeSecret }}
-  password: {{ required "zot-node-auth is missing password" (index $nodeSecret.data "password") | quote }}
-  htpasswd: {{ required "zot-node-auth is missing htpasswd" (index $nodeSecret.data "htpasswd") | quote }}
-{{- else }}
-{{- $password := randAlphaNum 48 }}
-  password: {{ $password | b64enc | quote }}
-  htpasswd: {{ htpasswd $nodeUser $password | b64enc | quote }}
-{{- end }}
+  password: {{ $nodePassword | quote }}
+  htpasswd: {{ printf "%s\n%s\n" $nodeHtpasswd $adminHtpasswd | b64enc | quote }}
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: zot-admin-auth
+  namespace: os-platform
+  annotations:
+    helm.sh/resource-policy: keep
+type: Opaque
+data:
+  password: {{ $adminPassword | quote }}
+  htpasswd: {{ $adminHtpasswd | b64enc | quote }}
 ---
 apiVersion: v1
 kind: ConfigMap
@@ -215,7 +248,7 @@ spec:
             capabilities:
               drop: [ALL]
         - name: zauth
-          image: ghcr.io/above-os/zauth:v0.1.0
+          image: docker.io/beclab/zauth:v0.1.0-6817dff
           env:
             - name: ZAUTH_ISSUER
               value: {{ $service | quote }}
@@ -236,6 +269,9 @@ spec:
               subPath: credentials
             - name: signing-key
               mountPath: /etc/zauth
+              readOnly: true
+            - name: admin-auth
+              mountPath: /etc/zauth-zot-admin
               readOnly: true
             - name: kube-api
               mountPath: /var/run/secrets/kubernetes.io/serviceaccount
@@ -275,6 +311,13 @@ spec:
                 path: signing.key
               - key: signing.crt
                 path: signing.crt
+        - name: admin-auth
+          secret:
+            secretName: zot-admin-auth
+            defaultMode: 0440
+            items:
+              - key: password
+                path: password
         - name: kube-api
           projected:
             sources:
