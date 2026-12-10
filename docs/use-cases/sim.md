@@ -83,7 +83,7 @@ In Olares **Settings** > **Applications** > **Sim**, select **Sim Workflow MCP**
 3. Open a new Lares chat and ask: “Customers cannot finish checkout. Use the triage_issue tool with the title Checkout fails. Tell me the priority it returns.” If Lares asks to run the tool, review its arguments and approve the call.
 4. In Sim **Logs**, open the new **Issue triage** run. Compare the Start inputs and Function result with the tool call in Lares. A matching run confirms that Lares used the deployed rule. If the tool appears but uses an older rule, check the active deployment in Sim.
 
-Use a distinctive issue title so you can find the corresponding run. In **Logs**, look for the **MCP** trigger, a completed run, and the same title and priority returned in Lares. Sim can show multiple completed records for one Lares tool call. Compare the trace input and output when matching records.
+Use a distinctive issue title so you can find the corresponding run. In **Logs**, look for the **MCP** trigger, a completed run, and the same title and priority returned in Lares. If the same title appears twice, open both traces and compare their execution IDs and step times. Also check whether another Lares chat submitted the same title. Use a fresh title for each test run.
 
 If you reach an Olares sign-in page, check that the hostname belongs to **Sim Workflow MCP**. A 401 on the workflow endpoint calls for checking the key. A 404 at the root of the MCP entrance is expected. Use the complete workflow server path.
 
