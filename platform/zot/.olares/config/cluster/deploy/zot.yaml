@@ -248,7 +248,7 @@ spec:
             capabilities:
               drop: [ALL]
         - name: zauth
-          image: docker.io/beclab/zauth:v0.1.0-6817dff
+          image: beclab/zauth:v0.1.0-6817dff
           env:
             - name: ZAUTH_ISSUER
               value: {{ $service | quote }}
