@@ -1,0 +1,12 @@
+FROM golang:1.26.0 AS builder
+
+WORKDIR /src
+COPY go.mod go.sum ./
+
+COPY pkg/ ./pkg/
+COPY cmd/device-access-agent/ ./cmd/device-access-agent/
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/olares-device-access-agent ./cmd/device-access-agent
+
+FROM beclab/distroless-static:debug
+COPY --from=builder /out/olares-device-access-agent /usr/local/bin/olares-device-access-agent
+ENTRYPOINT ["/usr/local/bin/olares-device-access-agent"]
