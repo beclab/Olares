@@ -199,7 +199,7 @@ uv run isaaclab train --rl_library rsl_rl --task Isaac-Velocity-Rough-H1
 
 本页使用的训练命令见：
 
-- [使用 RL 智能体训练](https://isaac-sim.github.io/IsaacLab/release/3.0.0/source/how-to/run_rl_training.html)
+- [使用 RL 智能体训练](https://isaac-sim.github.io/IsaacLab/main/source/how-to/run_rl_training.html)
 
 ## 运行 Isaac Sim
 
@@ -311,5 +311,5 @@ Killed
 
 ## 了解更多
 
-- [Isaac Lab 文档](https://isaac-sim.github.io/IsaacLab/release/3.0.0/index.html)：官方 Isaac Lab 文档，包括教程、环境、强化学习工作流和 API 参考。
+- [Isaac Lab 文档](https://isaac-sim.github.io/IsaacLab/main/index.html)：官方 Isaac Lab 文档，包括教程、环境、强化学习工作流和 API 参考。
 - [Isaac Sim 文档](https://docs.isaacsim.omniverse.nvidia.com/6.1.0/index.html)：NVIDIA Isaac Sim 用户指南。

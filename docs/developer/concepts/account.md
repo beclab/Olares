@@ -48,7 +48,7 @@ Olares supports unified authentication for a multi-user system.
 1. After the user logs in on the login page, all future requests automatically include authentication details.
 2. Each user request first goes through the Authelia service for authentication.
 3. If authentication fails, the application redirects the user to the login page to re-authenticate.
-4. If authentication succeeds, the [Backend for Launcher (BFL)](https://github.com/beclab/bfl) attaches the user's basic information and forwards the request to the application service. This relieves the application from handling the authentication itself.
+4. If authentication succeeds, the Backend for Launcher (BFL) attaches the user's basic information and forwards the request to the application service. This relieves the application from handling the authentication itself.
 5. For [shared applications](application.md#shared-applications), developers need to build an additional `Auth Server` to connect the application's account with the BFL account.
 
 ## Multi-factor authentication (MFA)

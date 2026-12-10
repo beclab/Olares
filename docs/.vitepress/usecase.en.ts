@@ -303,10 +303,6 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
           collapsed: false,
           items: [
             {
-              text: "Blender",
-              link: "/use-cases/blender",
-            },
-            {
               text: "ComfyUI",
               link: "/use-cases/comfyui",
               collapsed: true,
@@ -326,61 +322,95 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
               ]
             },
             {
-              text: "Concat",
-              link: "/use-cases/concat",
-            },
-            {
-              text: "FastH3",
-              link: "/use-cases/fasth3",
-            },
-            {
-              text: "MiniMax H3",
-              link: "/use-cases/minimax-h3",
-            },
-            {
-              text: "Music Studio",
-              link: "/use-cases/music-studio",
-            },
-            {
-              text: "Open Design",
-              link: "/use-cases/open-design",
-            },
-            {
-              text: "Presenton",
-              link: "/use-cases/presenton",
-            },
-            {
-              text: "Qwen Image 2.1",
-              link: "/use-cases/qwen-image-2.1",
-            },
-            /*{
-              text: "Duix.Avatar",
-              link: "/use-cases/duix-avatar",
-            },*/
-            // {
-            //   text: "Stable Diffusion",
-            //   link: "/use-cases/stable-diffusion",
-            // },
-            {
-              text: "Whisper-WebUI",
-              link: "/use-cases/whisper-webui",
-            },
-            {
-              text: "Speaches",
-              link: "/use-cases/speaches",
-            },
-            {
-              text: "IndexTTS2",
-              link: "/use-cases/indextts2",
-            },
-            {
-              text: "YuE2 Studio",
-              link: "/use-cases/yue2-studio",
+              text: "Image",
               collapsed: true,
               items: [
                 {
-                  text: "Protect the MCP connection",
-                  link: "/use-cases/yue2-studio-mcp-auth",
+                  text: "Qwen Image 2.1",
+                  link: "/use-cases/qwen-image-2.1",
+                },
+                // {
+                //   text: "Stable Diffusion",
+                //   link: "/use-cases/stable-diffusion",
+                // },
+              ],
+            },
+            {
+              text: "Video",
+              collapsed: true,
+              items: [
+                {
+                  text: "Concat",
+                  link: "/use-cases/concat",
+                },
+                {
+                  text: "FastH3",
+                  link: "/use-cases/fasth3",
+                },
+                {
+                  text: "MiniMax H3",
+                  link: "/use-cases/minimax-h3",
+                },
+                /*{
+                  text: "Duix.Avatar",
+                  link: "/use-cases/duix-avatar",
+                },*/
+              ],
+            },
+            {
+              text: "Audio",
+              collapsed: true,
+              items: [
+                {
+                  text: "IndexTTS2",
+                  link: "/use-cases/indextts2",
+                },
+                {
+                  text: "Music Studio",
+                  link: "/use-cases/music-studio",
+                },
+                {
+                  text: "Speaches",
+                  link: "/use-cases/speaches",
+                },
+                {
+                  text: "Whisper-WebUI",
+                  link: "/use-cases/whisper-webui",
+                },
+                {
+                  text: "YuE2 Studio",
+                  link: "/use-cases/yue2-studio",
+                  collapsed: true,
+                  items: [
+                    {
+                      text: "Protect the MCP connection",
+                      link: "/use-cases/yue2-studio-mcp-auth",
+                    },
+                  ],
+                },
+              ],
+            },
+            {
+              text: "3D",
+              collapsed: true,
+              items: [
+                {
+                  text: "Blender",
+                  link: "/use-cases/blender",
+                },
+              ],
+            },
+            {
+              text: "Design",
+              collapsed: true,
+              items: [
+                {
+                  text: "Open Design",
+                  link: "/use-cases/open-design",
+                },
+                {
+                  text: "Presenton",
+                  link: "/use-cases/presenton",
                 },
               ],
             },
@@ -515,6 +545,10 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
                   link: "/use-cases/steam-common-issues",
                 }
               ]
+            },
+            {
+              text: "Valheim",
+              link: "/use-cases/valheim",
             },
           ]
         },

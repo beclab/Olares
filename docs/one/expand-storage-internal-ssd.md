@@ -11,8 +11,9 @@ head:
 
 If you have installed a secondary internal NVMe SSD in your Olares One, you can merge it into the main system storage using the `olares-cli`.
 
-Unlike external drives which are mounted as separate folders, this method uses Logical Volume Management (LVM) to seamlessly extend your root file system.
+Unlike external drives which are mounted as separate folders, this method uses Logical Volume Management (LVM) to extend Olares OS storage.
 
+To use the second SSD for Windows instead, follow the [dual-boot guide](./dual-boot-dual-drive.md).
 
 ## Before you begin
 :::warning One-time irreversible operation

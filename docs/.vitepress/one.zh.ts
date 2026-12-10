@@ -64,7 +64,7 @@ export const oneSidebar: DefaultTheme.Sidebar = {
                 link: "/zh/one/access-terminal-ssh",
               },
               {
-                text: "直接在设备上访问",
+                text: "本地终端访问",
                 link: "/zh/one/access-physical-console",
               },
             ]

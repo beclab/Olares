@@ -9,20 +9,25 @@ head:
 
 # 在局域网内访问 Olares One
 
-当电脑与 Olares One 位于同一局域网时，可以让流量留在局域网内，而不经过公网反向代理。这样不仅访问速度更快，而且在互联网不可用时仍能访问应用。
+当电脑与 Olares One 位于同一局域网时，可以在浏览器中打开 Olares 桌面和应用，让流量留在局域网内，不经过公网反向代理。互联网不可用时，仍能访问在本地运行的应用。云模型 API、联网搜索等依赖外部服务的功能仍需要互联网连接。
 
 ## 开始前准备
 
+- 联网完成[初始设置和激活](./first-boot.md)。离线使用前，下载所需应用和模型。
 - 确保 Olares One 与电脑位于同一局域网。
 - 如需使用 LarePass hosts 映射，请在 Windows 或 macOS 上安装 LarePass 桌面端，并导入 Olares ID。
 
 ## 选择合适的方式
+
+<div class="access-methods">
 
 | 如果你的情况是 | 建议操作 |
 | --- | --- |
 | 希望在当前电脑上继续使用标准 `olares.com` 地址 | [使用 LarePass 配置本地访问](#使用-larepass-配置本地访问)。 |
 | 使用 macOS 或 iOS，且不想使用 LarePass | [使用 `.local` 地址](#不使用-larepass-时使用-local-地址)。 |
 | 经常在本地和远程网络之间切换 | [使用 LarePass 专用网络](./access-olares-via-vpn.md)。 |
+
+</div>
 
 ## 使用 LarePass 配置本地访问
 

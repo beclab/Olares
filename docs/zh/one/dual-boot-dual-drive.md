@@ -15,7 +15,9 @@ head:
 
 如果你需要运行竞技类游戏或 Windows 独占软件，可以为 Olares One 配置第二块 NVMe SSD，实现双系统启动。
 
-双硬盘方案在物理层面隔离了两个操作系统。这确保了 Olares OS 的稳定性和安全性，同时为你的 Windows 应用提供完整的原生性能。
+此方案将 Olares OS 和 Windows 安装在不同硬盘上，开机时选择要运行的系统。Windows 原生运行，安装 [Olares One Windows 驱动](./install-nvidia-driver.md)后可使用 RTX 5090 Mobile。运行 Windows 期间，Olares OS 上的应用和服务处于离线状态。
+
+如果 Windows 应用不需要使用 NVIDIA 显卡，且你希望保持 Olares 服务运行，请参阅[运行 Windows 虚拟机](../use-cases/windows.md)。
 
 ## 学习目标
 

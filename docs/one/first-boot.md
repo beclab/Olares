@@ -8,42 +8,45 @@ head:
 
 # First boot 
 
-This guide walks you through setting up your Olares One for the first time.
+Use LarePass on your phone to set up Olares One, then sign in to Olares Desktop from a browser on your computer or tablet.
 
 ## Setup overview
-- You do not need to connect a monitor, keyboard, or mouse to the Olares One. The entire configuration is handled via your mobile phone.
-- The LarePass app is your primary tool for initial setup, authentication, and remote access management.
+
+- You do not need to connect a monitor, keyboard, or mouse to Olares One. Complete the initial setup from your phone.
+- Use LarePass for initial setup, authentication, and remote access management.
 
 ## Prerequisites
-**Hardware**
-- Olares One connected to Power.
-- (Recommended) An Ethernet cable connecting Olares One to your router.
 
-**Network**
-- A reliable internet connection.
-- Your mobile phone (iOS or Android) connected to the same network.
+- An iOS or Android phone for the LarePass app.
+- A computer or tablet with a web browser.
+- A local network with internet access for installation and activation.
+- An Ethernet cable if you plan to use a wired connection.
 
 ## Step 1: Power on and install LarePass
-1. Power on Olares One. The status LED turns solid white, indicating the device is powered on.
-2. Search for "LarePass" in the Apple App Store or Google Play Store. Install and open the app on your mobile device.
-3. Follow the on-screen instructions to create your Olares ID. This unique identifier acts as your username across the entire Olares ecosystem.
+
+1. Connect Olares One to power and turn it on. The status LED turns solid white.
+2. Connect your phone to the network you will use for Olares One.
+3. Search for "LarePass" in the Apple App Store or Google Play Store. Install and open the app on your phone.
+4. Follow the on-screen instructions to create your Olares ID.
+
    ![Create Olares ID](/images/one/create-olares-id.png#bordered){width=90%}
 
 ## Step 2: Connect Olares One
-Once your ID is ready, you need to discover and link your Olares One.
+
+Connect Olares One to the same network as your phone. Choose Ethernet (recommended) or Wi-Fi below.
 
 <tabs>
 <template #Set-up-via-wired-LAN>
 
-1.  Ensure your Olares One is connected to your router via Ethernet.
+1. Connect Olares One to your router with an Ethernet cable.
 2. In the LarePass app, tap **Discover nearby Olares**.
    ![Discover nearby Olares](/images/one/discover-nearby-olares.png#bordered){width=90%}  
 
-3.  Select your Olares One from the list of available devices.
+3. Select your Olares One from the list of available devices.
 </template>
 
 <template #Set-up-via-Wi-Fi-(Bluetooth)>
-If wired access is not available, use Bluetooth to configure Wi-Fi credentials.
+LarePass uses Bluetooth to set up the Wi-Fi connection.
 
 1. In the LarePass app, tap **Discover nearby Olares**.
 2. Tap **Bluetooth network setup** at the bottom.
@@ -71,7 +74,7 @@ If wired access is not available, use Bluetooth to configure Wi-Fi credentials.
 7. Tap **Got it** to close the prompt.
 
 ## Step 4: Login to Olares Desktop
-1. Open a web browser on your computer and go to your desktop URL.
+1. On your computer or tablet, open a browser and go to the Desktop URL you saved in Step 3.
 2. On the login page, enter your login password.
 3. You will be prompted to complete two-factor verification. Open LarePass to approve the login request, or manually enter the 6-digit verification code displayed in the app.
    ::: info
@@ -79,7 +82,7 @@ If wired access is not available, use Bluetooth to configure Wi-Fi credentials.
    :::
 
 ## Next steps
-Congratulations! Your Olares One is set up and active. It is strongly recommended to complete the following steps to secure your account and optimize your experience.
+With setup complete, back up your recovery phrase and reset the SSH password. You can also enable LarePass VPN for remote access.
 
 ### Back up mnemonic phrase
 :::warning Security warning
@@ -114,6 +117,6 @@ You can continue browsing this documentation to discover more use cases and adva
 <!--@include: ../manual/help/olares.md#faq-why-olares-id-->
 
 ## Resources
-- [Access Olares using local network](access-olares-via-vpn.md)
+- [Access Olares on your local network](access-olares-via-local-domain.md)
 - [Olares ID](../developer/concepts/olares-id.md)
 - [Back up mnemonic phrase](../manual/larepass/back-up-mnemonics.md)
