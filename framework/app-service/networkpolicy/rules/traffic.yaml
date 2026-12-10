@@ -257,6 +257,7 @@ transportWorkloads:
   os-mesh.linkerd-pki-guardian: {namespace: os-mesh, selector: {app.kubernetes.io/component: linkerd-pki-guardian}}
   os-mesh.proxy-injector: {namespace: os-mesh, selector: {linkerd.io/control-plane-component: proxy-injector}}
   os-network.l4-bfl-proxy: {namespace: os-network, selector: {app: l4-bfl-proxy, tier: bfl}}
+  os-platform.zot: {namespace: os-platform, selector: {app: zot}}
   os-platform.opa: {namespace: os-platform, selector: {app: opa}}
   os-platform.opentelemetry-operator: {namespace: os-platform, selector: {app.kubernetes.io/component: controller-manager, app.kubernetes.io/name: opentelemetry-operator}}
   os-platform.tapr-middleware: {namespace: os-platform, selector: {app: tapr-middleware}}
@@ -285,6 +286,8 @@ transportServices:
   os-gateway.app-gateway-l4-mtls-9444: {namespace: os-gateway, service: app-gateway-l4-mtls, selector: {app.kubernetes.io/component: proxy, app.kubernetes.io/managed-by: envoy-gateway, app.kubernetes.io/name: envoy, gateway.envoyproxy.io/owning-gateway-name: app-gateway, gateway.envoyproxy.io/owning-gateway-namespace: os-gateway}, port: 9444, targetPort: 9444}
   os-gateway.envoy-gateway-18000: {namespace: os-gateway, service: envoy-gateway, selector: {app.kubernetes.io/instance: app-gateway-eg, app.kubernetes.io/name: gateway-helm, control-plane: envoy-gateway}, port: 18000, targetPort: 18000}
   os-platform.citus-headless-5432: {namespace: os-platform, service: citus-headless, selector: {app: citus, app.kubernetes.io/name: citus}, port: 5432, targetPort: 5432}
+  os-platform.zot-5000: {namespace: os-platform, service: zot, selector: {app: zot}, port: 5000, targetPort: 5000, portName: registry}
+  os-platform.zot-8080: {namespace: os-platform, service: zot, selector: {app: zot}, port: 8080, targetPort: 8080, portName: token}
   os-platform.fsnotify-svc-5079: {namespace: os-platform, service: fsnotify-svc, selector: {app: jfsnotify-proxy}, port: 5079, targetPort: 5079}
   os-platform.lldap-service-17170: {namespace: os-platform, service: lldap-service, selector: {app: lldap}, port: 17170, targetPort: 17170}
   os-platform.lldap-service-3890: {namespace: os-platform, service: lldap-service, selector: {app: lldap}, port: 3890, targetPort: 3890}
@@ -329,11 +332,14 @@ transportFlows:
     - {name: prometheus-kube-state-self, caller: kubesphere-monitoring-system.prometheus, target: kubesphere-monitoring-system.kube-state-metrics-9443, forwarding: native, nativeIngress: true, unmeshed: true}
     - {name: vault-authelia, caller: os-framework.vault-server, target: os-framework.authelia-backend-9091, forwarding: native-and-proxy}
     - {name: authelia-ldap, caller: os-framework.authelia-backend, target: os-platform.lldap-service-3890, forwarding: native, nativeIngress: true}
+    - {name: zot-lldap-token, caller: os-platform.zot, target: os-platform.lldap-service-17170, forwarding: native, nativeIngress: true}
     - {name: authelia-lldap-token, caller: os-framework.authelia-platform, target: os-platform.lldap-service-17170, forwarding: native, nativeIngress: true}
     - {name: entry-gateway-xds, caller: os-gateway.app-gateway, target: os-gateway.envoy-gateway-18000, forwarding: native, nativeIngress: true}
     - {name: internal-gateway-xds, caller: os-gateway.app-access-internal, target: os-gateway.envoy-gateway-18000, forwarding: native, nativeIngress: true}
     - {name: app-service-entry-readiness, caller: os-framework.app-service-proxy, target: os-gateway.app-gateway-l4-mtls-8443, forwarding: native-and-proxy, nativeIngress: true}
     - {name: app-service-authz-readiness, caller: os-framework.app-service-proxy, target: os-gateway.app-gateway-l4-mtls-9444, forwarding: native-and-proxy, nativeIngress: true}
+    - {name: l4-zot-registry, caller: os-network.l4-bfl-proxy, target: os-platform.zot-5000, forwarding: native, nativeIngress: true, unmeshed: true}
+    - {name: l4-zot-token, caller: os-network.l4-bfl-proxy, target: os-platform.zot-8080, forwarding: native, nativeIngress: true, unmeshed: true}
     - {name: l4-entry, caller: os-network.l4-bfl-proxy, target: os-gateway.app-gateway-l4-mtls-8443, forwarding: native, nativeIngress: true}
     - {name: l4-authz, caller: os-network.l4-bfl-proxy, target: os-gateway.app-gateway-l4-mtls-9444, forwarding: native, nativeIngress: true}
   tenant:
@@ -377,6 +383,7 @@ transportWebhooks:
   - {name: linkerd-sp-validator, caller: os-mesh.destination, port: 8443}
   - {name: linkerd-policy-validator, caller: os-mesh.destination, port: 9443}
 transportApiClients:
+  - {name: zot, caller: os-platform.zot}
   - {name: app-service, caller: os-framework.app-service}
   - {name: app-admission, caller: os-framework.app-admission}
   - {name: backup, caller: os-framework.backup}

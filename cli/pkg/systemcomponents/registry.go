@@ -154,6 +154,7 @@ func osFramework() []Component {
 		{Namespace: NamespaceOsFramework, Kind: DaemonSet, Name: "download"},
 		{Namespace: NamespaceOsFramework, Kind: DaemonSet, Name: "osnodeinit-daemon"},
 		{Namespace: NamespaceOsFramework, Kind: DaemonSet, Name: "search3monitor"},
+		{Namespace: NamespaceOsFramework, Kind: DaemonSet, Name: "olares-device-access-agent"},
 
 		{Namespace: NamespaceOsFramework, Kind: Deployment, Name: "velero", Presence: Optional},
 	}

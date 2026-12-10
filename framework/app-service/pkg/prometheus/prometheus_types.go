@@ -15,10 +15,12 @@ const (
 )
 
 type ClusterMetrics struct {
-	CPU    Value `json:"cpu"`
-	Memory Value `json:"memory"`
-	Disk   Value `json:"disk"`
-	GPU    Value `json:"gpu"`
+	// MemoryAdmissionReserve excludes up to 3.5 GiB of available memory per sampled node.
+	MemoryAdmissionReserve *int64 `json:"-"`
+	CPU                    Value  `json:"cpu"`
+	Memory                 Value  `json:"memory"`
+	Disk                   Value  `json:"disk"`
+	GPU                    Value  `json:"gpu"`
 }
 
 type Value struct {

@@ -11,6 +11,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/util/retry"
 	"k8s.io/klog/v2"
 )
 
@@ -74,33 +75,46 @@ func (r *IssuerReconciler) reconcileJWKSCAConfigMap(ctx context.Context) error {
 		},
 	}
 
-	current := &corev1.ConfigMap{}
 	key := types.NamespacedName{Name: JWKSCAConfigMapName, Namespace: JWKSServiceNamespace}
-	err = r.Client.Get(ctx, key, current)
-	switch {
-	case apierrors.IsNotFound(err):
-		if err := r.Client.Create(ctx, desired); err != nil {
-			klog.Errorf("callerjwt: create JWKS CA ConfigMap failed: %v", err)
-			return fmt.Errorf("create JWKS CA ConfigMap: %w", err)
+	err = retryOnWriteRace(func() error {
+		current := &corev1.ConfigMap{}
+		err := r.Client.Get(ctx, key, current)
+		switch {
+		case apierrors.IsNotFound(err):
+			if err := r.Client.Create(ctx, desired.DeepCopy()); err != nil {
+				return fmt.Errorf("create JWKS CA ConfigMap: %w", err)
+			}
+			return nil
+		case err != nil:
+			return fmt.Errorf("get JWKS CA ConfigMap: %w", err)
+		default:
+			current.Data = desired.Data
+			if current.Labels == nil {
+				current.Labels = map[string]string{}
+			}
+			for k, v := range desired.Labels {
+				current.Labels[k] = v
+			}
+			if err := r.Client.Update(ctx, current); err != nil {
+				return fmt.Errorf("update JWKS CA ConfigMap: %w", err)
+			}
+			return nil
 		}
-		return nil
-	case err != nil:
-		klog.Errorf("callerjwt: get JWKS CA ConfigMap failed: %v", err)
-		return fmt.Errorf("get JWKS CA ConfigMap: %w", err)
-	default:
-		current.Data = desired.Data
-		if current.Labels == nil {
-			current.Labels = map[string]string{}
-		}
-		for k, v := range desired.Labels {
-			current.Labels[k] = v
-		}
-		if err := r.Client.Update(ctx, current); err != nil {
-			klog.Errorf("callerjwt: update JWKS CA ConfigMap failed: %v", err)
-			return fmt.Errorf("update JWKS CA ConfigMap: %w", err)
-		}
-		return nil
+	})
+	if err != nil {
+		klog.Errorf("callerjwt: reconcile JWKS CA ConfigMap failed: %v", err)
 	}
+	return err
+}
+
+// retryOnWriteRace retries a read-modify-write that lost a race: the
+// object changed since it was read (Conflict), or another writer
+// created it first (AlreadyExists). Reads go through the manager's
+// cache, which can lag a write that just happened.
+func retryOnWriteRace(fn func() error) error {
+	return retry.OnError(retry.DefaultBackoff, func(err error) bool {
+		return apierrors.IsConflict(err) || apierrors.IsAlreadyExists(err)
+	}, fn)
 }
 
 func (r *IssuerReconciler) reconcileJWKSBackendTLSPolicy(ctx context.Context) error {
@@ -109,28 +123,32 @@ func (r *IssuerReconciler) reconcileJWKSBackendTLSPolicy(ctx context.Context) er
 	}
 	desired := desiredJWKSBackendTLSPolicy()
 
-	current := &unstructured.Unstructured{}
-	current.SetGroupVersionKind(backendTLSPolicyGVK)
 	key := types.NamespacedName{Name: JWKSBackendTLSPolicyName, Namespace: JWKSServiceNamespace}
-	err := r.Client.Get(ctx, key, current)
-	switch {
-	case apierrors.IsNotFound(err):
-		if err := r.Client.Create(ctx, desired); err != nil {
-			klog.Errorf("callerjwt: create JWKS BackendTLSPolicy failed: %v", err)
-			return fmt.Errorf("create JWKS BackendTLSPolicy: %w", err)
+	err := retryOnWriteRace(func() error {
+		current := &unstructured.Unstructured{}
+		current.SetGroupVersionKind(backendTLSPolicyGVK)
+		err := r.Client.Get(ctx, key, current)
+		switch {
+		case apierrors.IsNotFound(err):
+			if err := r.Client.Create(ctx, desired.DeepCopy()); err != nil {
+				return fmt.Errorf("create JWKS BackendTLSPolicy: %w", err)
+			}
+			return nil
+		case err != nil:
+			return fmt.Errorf("get JWKS BackendTLSPolicy: %w", err)
+		default:
+			update := desired.DeepCopy()
+			update.SetResourceVersion(current.GetResourceVersion())
+			if err := r.Client.Update(ctx, update); err != nil {
+				return fmt.Errorf("update JWKS BackendTLSPolicy: %w", err)
+			}
+			return nil
 		}
-		return nil
-	case err != nil:
-		klog.Errorf("callerjwt: get JWKS BackendTLSPolicy failed: %v", err)
-		return fmt.Errorf("get JWKS BackendTLSPolicy: %w", err)
-	default:
-		desired.SetResourceVersion(current.GetResourceVersion())
-		if err := r.Client.Update(ctx, desired); err != nil {
-			klog.Errorf("callerjwt: update JWKS BackendTLSPolicy failed: %v", err)
-			return fmt.Errorf("update JWKS BackendTLSPolicy: %w", err)
-		}
-		return nil
+	})
+	if err != nil {
+		klog.Errorf("callerjwt: reconcile JWKS BackendTLSPolicy failed: %v", err)
 	}
+	return err
 }
 
 func desiredJWKSBackendTLSPolicy() *unstructured.Unstructured {

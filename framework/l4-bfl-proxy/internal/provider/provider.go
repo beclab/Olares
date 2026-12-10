@@ -62,26 +62,21 @@ type Config struct {
 
 type Provider struct {
 	cache      ctrlcache.Cache
-	api        client.Reader
+	apiReader  client.Reader
 	resources  *message.ProviderResources
 	cfg        *Config
 	synced     atomic.Bool
 	debounceCh chan struct{}
 }
 
-func New(c ctrlcache.Cache, resources *message.ProviderResources, cfg *Config) *Provider {
+func New(c ctrlcache.Cache, apiReader client.Reader, resources *message.ProviderResources, cfg *Config) *Provider {
 	return &Provider{
 		cache:      c,
+		apiReader:  apiReader,
 		resources:  resources,
 		cfg:        cfg,
 		debounceCh: make(chan struct{}, 1),
 	}
-}
-
-// WithAPIReader sets a reader used for Entry mTLS Secret gets (avoids listing all Secrets).
-func (p *Provider) WithAPIReader(r client.Reader) *Provider {
-	p.api = r
-	return p
 }
 
 func (p *Provider) Name() string { return "provider" }
@@ -335,6 +330,13 @@ func (p *Provider) buildResources(ctx context.Context) (*message.Resources, erro
 	res.Users = users
 	res.EntryMTLS = p.loadEntryMTLS(ctx)
 	res.UnavailableEntryUsers = unavailableEntryUsers(userList, users)
+	res.RegistryAvailable, err = p.registryAvailable(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if res.RegistryAvailable {
+		res.RegistryPodCIDRs = registryPodCIDRs(ctx, p.apiReader)
+	}
 
 	return res, nil
 }
@@ -368,7 +370,7 @@ const (
 )
 
 func (p *Provider) loadEntryMTLS(ctx context.Context) *message.EntryMTLSMaterial {
-	reader := p.api
+	reader := p.apiReader
 	if reader == nil {
 		reader = p.cache
 	}
@@ -389,6 +391,18 @@ func (p *Provider) loadEntryMTLS(ctx context.Context) *message.EntryMTLSMaterial
 		return nil
 	}
 	return mat
+}
+
+func (p *Provider) registryAvailable(ctx context.Context) (bool, error) {
+	var svc corev1.Service
+	err := p.cache.Get(ctx, client.ObjectKey{Namespace: "os-platform", Name: "zot"}, &svc)
+	if apierrors.IsNotFound(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("get registry service: %w", err)
+	}
+	return true, nil
 }
 
 // fanOutSharedApps mutates the per-owner apps map so v3 / shared apps

@@ -36,6 +36,7 @@ func AppConfigWithRequirement(base *appcfg.ApplicationConfig, added AddedResourc
 	}
 	cfg := *base
 	cfg.Accelerator = nil
+	cfg.WorkloadOptions = nil // The delta already includes all consumer replicas.
 	cfg.Requirement = appcfg.AppRequirement{}
 	if added.CPU > 0 {
 		cfg.Requirement.CPU = resource.NewMilliQuantity(added.CPU, resource.DecimalSI)

@@ -429,7 +429,12 @@ func (h *HelmOps) status() (*helmrelease.Release, error) {
 	statusClient := action.NewStatus(h.actionConfig)
 	status, err := statusClient.Run(h.app.AppName)
 	if err != nil {
-		klog.Errorf("Failed to get status for release %s: %v", h.app.AppName, err)
+		// Not found is the normal answer before an install.
+		if errors.Is(err, driver.ErrReleaseNotFound) {
+			klog.Infof("release %s not found", h.app.AppName)
+		} else {
+			klog.Errorf("Failed to get status for release %s: %v", h.app.AppName, err)
+		}
 		return nil, err
 	}
 	return status, nil
@@ -536,6 +541,16 @@ func (h *HelmOps) ownerNamespace() string {
 	return utils.UserspaceName(h.app.OwnerName)
 }
 
+func oidcValues(id, secret, userZone string) map[string]interface{} {
+	return map[string]interface{}{
+		"client": map[string]interface{}{
+			"id":     id,
+			"secret": secret,
+		},
+		"issuer": "https://auth." + userZone,
+	}
+}
+
 func (h *HelmOps) createOIDCClient(values map[string]interface{}, userZone, namespace string) error {
 	client, err := kubernetes.NewForConfig(h.kubeConfig)
 	if err != nil {
@@ -545,13 +560,7 @@ func (h *HelmOps) createOIDCClient(values map[string]interface{}, userZone, name
 	id := h.app.AppID + "." + h.app.OwnerName
 	secret := utils.GetRandomCharacters()
 
-	values["oidc"] = map[string]interface{}{
-		"client": map[string]interface{}{
-			"id":     id,
-			"secret": secret,
-		},
-		"issuer": "https://auth." + userZone,
-	}
+	values["oidc"] = oidcValues(id, secret, userZone)
 
 	oidcSecret := &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{
@@ -799,33 +808,40 @@ func (h *HelmOps) checkIfStartup(pods []corev1.Pod, isServerSide bool) (bool, er
 	return podhealth.AllPodsStarted(pods), nil
 }
 
-// startupPendingErr reports a pod that will not leave Pending.
-//
-// A scheduler rejection (PodScheduled=False, Reason=Unschedulable)
-// returns immediately. A pod that is already scheduled stays Pending
-// while its image pulls, and fails only after it has been Pending
-// for more than 1 minute.
+// startupPendingErr allows image startup time after placement. An explicit
+// scheduling failure can be acted on as soon as its scheduling grace expires.
 func startupPendingErr(pod *corev1.Pod, pendingFor time.Duration, isServerSide bool) error {
 	if pod.Status.Phase != corev1.PodPending {
 		return nil
 	}
-	if podUnschedulable(pod) || pendingFor > time.Minute {
-		if isServerSide {
-			return errcode.ErrServerSidePodPending
+	var message string
+	if condition := podhealth.UnschedulableCondition(pod); condition != nil {
+		if pendingFor < podhealth.SchedulingGrace(condition, 0) {
+			return nil
 		}
-		return errcode.ErrPodPending
-	}
-	return nil
-}
-
-func podUnschedulable(pod *corev1.Pod) bool {
-	for _, cond := range pod.Status.Conditions {
-		if cond.Type == corev1.PodScheduled && cond.Status == corev1.ConditionFalse &&
-			cond.Reason == corev1.PodReasonUnschedulable {
-			return true
+		message = strings.TrimSpace(condition.Message)
+	} else {
+		// A long scheduling wait should not use up the time to start a
+		// container on the node that finally accepted it.
+		for _, c := range pod.Status.Conditions {
+			if c.Type == corev1.PodScheduled && c.Status == corev1.ConditionTrue &&
+				!pod.CreationTimestamp.IsZero() && c.LastTransitionTime.After(pod.CreationTimestamp.Time) {
+				pendingFor -= c.LastTransitionTime.Sub(pod.CreationTimestamp.Time)
+				break
+			}
+		}
+		if pendingFor <= time.Minute {
+			return nil
 		}
 	}
-	return false
+	err := errcode.ErrPodPending
+	if isServerSide {
+		err = errcode.ErrServerSidePodPending
+	}
+	if message != "" {
+		return fmt.Errorf("%w: %s", err, message)
+	}
+	return err
 }
 
 func (h *HelmOps) getPendingKind(pod *corev1.Pod) (string, error) {

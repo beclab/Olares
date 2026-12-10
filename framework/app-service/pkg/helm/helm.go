@@ -14,6 +14,7 @@ import (
 	"helm.sh/helm/v3/pkg/cli"
 	"helm.sh/helm/v3/pkg/downloader"
 	"helm.sh/helm/v3/pkg/getter"
+	"helm.sh/helm/v3/pkg/postrender"
 	"helm.sh/helm/v3/pkg/release"
 	"k8s.io/client-go/rest"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -162,6 +163,11 @@ func upgradeLauncher(ctx context.Context, cfg *action.Configuration, settings *c
 // disk or a repository.
 func UpgradeReleaseCharts(ctx context.Context, actionConfig *action.Configuration,
 	appName, namespace string, releaseChart *chart.Chart, vals map[string]interface{}) error {
+	return UpgradeReleaseChartsWithRenderer(ctx, actionConfig, appName, namespace, releaseChart, vals, nil)
+}
+
+func UpgradeReleaseChartsWithRenderer(ctx context.Context, actionConfig *action.Configuration,
+	appName, namespace string, releaseChart *chart.Chart, vals map[string]interface{}, renderer postrender.PostRenderer) error {
 	if releaseChart == nil {
 		return errors.Errorf("no chart on current release of %s", appName)
 	}
@@ -172,6 +178,7 @@ func UpgradeReleaseCharts(ctx context.Context, actionConfig *action.Configuratio
 	client.MaxHistory = 10
 	client.Recreate = false
 	client.ReuseValues = true
+	client.PostRenderer = renderer
 
 	r, err := client.RunWithContext(ctx, appName, releaseChart, vals)
 	if err != nil {

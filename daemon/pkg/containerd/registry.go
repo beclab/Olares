@@ -101,6 +101,9 @@ func writeRegistryMirror(registry string, endpoints []string) error {
 }
 
 func writeRegistryMirrorLocked(registry string, endpoints []string) error {
+	if err := ensureRegistryNotZotManaged(registry); err != nil {
+		return err
+	}
 	tree, err := readRegistryTree(registry)
 	if err != nil {
 		return err

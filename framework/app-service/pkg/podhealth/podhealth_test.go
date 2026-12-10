@@ -338,3 +338,23 @@ func TestGraceTracker(t *testing.T) {
 		}
 	})
 }
+
+func TestSchedulingGraceForMemoryPressureTaint(t *testing.T) {
+	const taint = "1 node(s) had untolerated taint {node.kubernetes.io/memory-pressure: }"
+	for _, tc := range []struct {
+		message      string
+		normal, want time.Duration
+	}{
+		{taint + ", 2 node(s) didn't match Pod's node affinity/selector", 5 * time.Minute, 6 * time.Minute},
+		{taint, 10 * time.Minute, 10 * time.Minute},
+		{"1 node(s) had untolerated taint {node.kubernetes.io/disk-pressure: }", 3 * time.Minute, 3 * time.Minute},
+		{"1 Insufficient memory", time.Minute, time.Minute},
+	} {
+		pod := corev1.Pod{Status: corev1.PodStatus{Conditions: []corev1.PodCondition{
+			{Type: corev1.PodScheduled, Status: corev1.ConditionFalse, Reason: corev1.PodReasonUnschedulable, Message: tc.message},
+		}}}
+		if grace := SchedulingGrace(UnschedulableCondition(&pod), tc.normal); grace != tc.want {
+			t.Errorf("message %q: grace %s, want %s", tc.message, grace, tc.want)
+		}
+	}
+}

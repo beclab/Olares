@@ -12,12 +12,14 @@ import (
 
 	"github.com/beclab/Olares/framework/app-service/pkg/apiserver/api"
 	"github.com/beclab/Olares/framework/app-service/pkg/applifecycle/domain"
+	"github.com/beclab/Olares/framework/app-service/pkg/compute"
 	"github.com/beclab/Olares/framework/app-service/pkg/constants"
 	"github.com/beclab/Olares/framework/app-service/pkg/testutil"
 	apputils "github.com/beclab/Olares/framework/app-service/pkg/utils/app"
 	appv1alpha1 "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
 
 	"github.com/emicklei/go-restful/v3"
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
@@ -28,14 +30,6 @@ import (
 // suspendResumeV2Fixture is shared by the suspend and resume tests
 // because both handlers land under the same handler_suspend.go /
 // _v2.go pair and follow the same spec-patch shape.
-//
-// Spec.Config seeds an empty JSON object so
-// compute.DeleteAllocationsForComputeTarget (invoked by
-// deliverSuspendV2) unmarshals to zero-value appcfg.ApplicationConfig,
-// which is neither V2 nor cluster-shared, so it resolves to an
-// empty-target DeleteAllocationsForApp that no-ops against the
-// fake client's empty allocation ConfigMap + empty HAMI binding
-// list.
 type suspendResumeV2Fixture struct {
 	t       *testing.T
 	handler *Handler
@@ -110,7 +104,7 @@ func TestSuspendV2_DeliversTriggerOp(t *testing.T) {
 	seededStatus := f.am.Status.DeepCopy()
 
 	f.handler.deliverSuspendV2(context.Background(), f.req, f.resp,
-		f.am.Name, f.am, f.am.Spec.AppName, true /* stopAll */)
+		f.am, f.am.Spec.AppName, true /* stopAll */)
 
 	if f.rec.Code != http.StatusOK {
 		t.Fatalf("response status = %d, want 200; body=%s", f.rec.Code, f.rec.Body.String())
@@ -145,6 +139,30 @@ func TestSuspendV2_DeliversTriggerOp(t *testing.T) {
 	}
 }
 
+func TestSuspendV2RetainsGPUAllocationUntilWorkloadsExit(t *testing.T) {
+	f := newSuspendResumeV2Fixture(t, appv1alpha1.Running)
+	ctx := t.Context()
+	f.am.Spec.Config = `{"AppName":"nginx","OwnerName":"alice"}`
+	if err := f.handler.ctrlClient.Update(ctx, f.am); err != nil {
+		t.Fatal(err)
+	}
+	cm := &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{Name: "app-gpu-allocations", Namespace: "os-framework"},
+		Data:       map[string]string{"allocations.json": `[{"appName":"nginx","owner":"alice","deviceId":"GPU-test","memory":1073741824}]`},
+	}
+	if err := f.handler.ctrlClient.Create(ctx, cm); err != nil {
+		t.Fatal(err)
+	}
+	f.handler.deliverSuspendV2(ctx, f.req, f.resp, f.am, f.am.Spec.AppName, true)
+	if f.rec.Code != http.StatusOK {
+		t.Fatalf("suspend returned %d: %s", f.rec.Code, f.rec.Body.String())
+	}
+	rows, err := compute.FindAllocationsForApp(ctx, f.handler.ctrlClient, "nginx", "alice")
+	if err != nil || len(rows) != 1 || rows[0].Memory != 1<<30 {
+		t.Fatalf("stop request released the running workload's GPU slice: rows=%v error=%v", rows, err)
+	}
+}
+
 // TestSuspendV2_StopAllAnnotationEncoding pins the "%t" formatter
 // (same shape as the uninstall bool-annotation table test).
 func TestSuspendV2_StopAllAnnotationEncoding(t *testing.T) {
@@ -161,7 +179,7 @@ func TestSuspendV2_StopAllAnnotationEncoding(t *testing.T) {
 			f := newSuspendResumeV2Fixture(t, appv1alpha1.Running)
 
 			f.handler.deliverSuspendV2(context.Background(), f.req, f.resp,
-				f.am.Name, f.am, f.am.Spec.AppName, c.stopAll)
+				f.am, f.am.Spec.AppName, c.stopAll)
 
 			if f.rec.Code != http.StatusOK {
 				t.Fatalf("response status = %d, want 200", f.rec.Code)
@@ -253,7 +271,7 @@ func TestSuspendV2_RejectsWhenOpNotAllowed(t *testing.T) {
 	f := newSuspendResumeV2Fixture(t, appv1alpha1.Uninstalled)
 
 	f.handler.deliverSuspendV2(context.Background(), f.req, f.resp,
-		f.am.Name, f.am, f.am.Spec.AppName, false)
+		f.am, f.am.Spec.AppName, false)
 
 	if f.rec.Code != http.StatusBadRequest {
 		t.Fatalf("response status = %d, want 400; body=%s", f.rec.Code, f.rec.Body.String())
@@ -276,7 +294,7 @@ func TestSuspendV2_RejectsMalformedConfig(t *testing.T) {
 	}
 
 	f.handler.deliverSuspendV2(context.Background(), f.req, f.resp,
-		f.am.Name, f.am, f.am.Spec.AppName, false)
+		f.am, f.am.Spec.AppName, false)
 
 	if f.rec.Code == http.StatusOK {
 		t.Fatalf("expected non-200 on malformed Spec.Config, got %d body=%s",
@@ -294,7 +312,7 @@ func TestSuspendV2_PropagatesCtrlClientError(t *testing.T) {
 	}
 
 	f.handler.deliverSuspendV2(context.Background(), f.req, f.resp,
-		f.am.Name, f.am, f.am.Spec.AppName, false)
+		f.am, f.am.Spec.AppName, false)
 
 	if f.rec.Code == http.StatusOK {
 		t.Fatalf("expected non-200 on ctrlClient failure, got %d body=%s",
@@ -424,7 +442,7 @@ func TestSuspendV2_RejectsPendingApplyEnv(t *testing.T) {
 	}
 
 	f.handler.deliverSuspendV2(context.Background(), f.req, f.resp,
-		f.am.Name, f.am, f.am.Spec.AppName, false)
+		f.am, f.am.Spec.AppName, false)
 
 	if f.rec.Code != http.StatusBadRequest {
 		t.Fatalf("response status = %d, want 400; body=%s", f.rec.Code, f.rec.Body.String())

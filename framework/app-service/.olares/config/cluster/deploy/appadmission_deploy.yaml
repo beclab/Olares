@@ -12,18 +12,14 @@ data:
     prompt = no
 
     [req_distinguished_name]
-    countryName = CN
-    stateOrProvinceName = Beijing
-    localityName = Beijing
-    0.organizationName = bytetrade
     commonName = app-admission.os-framework.svc
 
     [v3_req]
     basicConstraints = CA:FALSE
     keyUsage = nonRepudiation, digitalSignature, keyEncipherment
-    subjectAltName = @bytetrade
+    subjectAltName = @beclab
 
-    [bytetrade]
+    [beclab]
     DNS.1 = app-admission.os-framework.svc
 
 
@@ -70,7 +66,7 @@ spec:
           - |
             openssl genrsa -out /etc/certs/ca.key 2048
             openssl req -new -x509 -days 36500 -key /etc/certs/ca.key -out /etc/certs/ca.crt \
-              -subj "/CN=bytetrade CA/O=bytetrade/C=CN"
+              -subj "/CN=beclab CA"
             openssl req -new -newkey rsa:2048 -nodes \
               -keyout /etc/certs/server.key -out /etc/certs/server.csr \
               -config /etc/san/san.cnf
@@ -126,7 +122,9 @@ spec:
         - name: SHARED_LIB_PATH
           value: "{{ .Values.sharedlib }}"
         - name: BLUEZ_DBUS_PROXY_IMAGE
-          value: "beclab/bluez-dbus-proxy:0.1.0"
+          value: "beclab/bluez-dbus-proxy:0.1.1"
+        - name: BLUETOOTH_AUDIO_PROXY_IMAGE
+          value: "beclab/bluetooth-audio-proxy:0.1.2"
         - name: MESH_IN_AGENT_IMAGE
           value: "beclab/mesh-in-agent:3a7d01bf2"
         - name: MESH_OUT_AGENT_IMAGE

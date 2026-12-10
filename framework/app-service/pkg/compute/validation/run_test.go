@@ -179,11 +179,11 @@ func TestRuntimePressureRunsK8sAfterClusterPressurePasses(t *testing.T) {
 	})
 
 	var clusterCalls, k8sCalls int
-	checkAppRequirement = func(string, *appcfg.ApplicationConfig, v1alpha1.OpType) (constants.ResourceType, constants.ResourceConditionType, error) {
+	checkAppRequirement = func(context.Context, string, *appcfg.ApplicationConfig, v1alpha1.OpType) (constants.ResourceType, constants.ResourceConditionType, error) {
 		clusterCalls++
 		return "", "", nil
 	}
-	checkAppK8sRequestResource = func(*appcfg.ApplicationConfig, v1alpha1.OpType) (constants.ResourceType, constants.ResourceConditionType, error) {
+	checkAppK8sRequestResource = func(context.Context, *appcfg.ApplicationConfig, v1alpha1.OpType) (constants.ResourceType, constants.ResourceConditionType, error) {
 		k8sCalls++
 		return constants.CPU, constants.K8sRequestCPUPressure, errors.New("k8s cpu pressure")
 	}
@@ -212,7 +212,7 @@ func TestMetricUnavailableValidatorsReturnFriendlyDecision(t *testing.T) {
 	})
 
 	message := errors.New("Resource metrics are temporarily unavailable. Unable to install the application. Please try again later.")
-	checkAppRequirement = func(string, *appcfg.ApplicationConfig, v1alpha1.OpType) (constants.ResourceType, constants.ResourceConditionType, error) {
+	checkAppRequirement = func(context.Context, string, *appcfg.ApplicationConfig, v1alpha1.OpType) (constants.ResourceType, constants.ResourceConditionType, error) {
 		return constants.CPU, constants.MetricsUnavailable, message
 	}
 	checkUserResRequirement = func(context.Context, *appcfg.ApplicationConfig, v1alpha1.OpType) (constants.ResourceType, constants.ResourceConditionType, error) {
@@ -590,17 +590,17 @@ func TestUpgradeStoppedSkipsResourceChecks(t *testing.T) {
 	})
 
 	var calls int
-	checkAppRequirement = func(string, *appcfg.ApplicationConfig, v1alpha1.OpType) (constants.ResourceType, constants.ResourceConditionType, error) {
+	checkAppRequirement = func(context.Context, string, *appcfg.ApplicationConfig, v1alpha1.OpType) (constants.ResourceType, constants.ResourceConditionType, error) {
 		calls++
 		return "", "", nil
 	}
-	checkAppK8sRequestResource = func(*appcfg.ApplicationConfig, v1alpha1.OpType) (constants.ResourceType, constants.ResourceConditionType, error) {
+	checkAppK8sRequestResource = func(context.Context, *appcfg.ApplicationConfig, v1alpha1.OpType) (constants.ResourceType, constants.ResourceConditionType, error) {
 		calls++
 		return "", "", nil
 	}
-	clusterMetricsProvider = func(string) (*prometheus.ClusterMetrics, []string, error) {
+	clusterMetricsProvider = func(context.Context, string) (*prometheus.ClusterMetrics, error) {
 		calls++
-		return nil, nil, errors.New("metrics should not be called")
+		return nil, errors.New("metrics should not be called")
 	}
 
 	cases := []Input{
@@ -641,8 +641,13 @@ func TestUpgradePrevHoldsRequestsUpgradeFailedUsesAnnotation(t *testing.T) {
 		wantHolds bool
 	}{
 		{
-			name:      "annotation running forces delta without probe",
+			name:     "previously running with no scheduled pods",
+			preState: string(v1alpha1.Running),
+		},
+		{
+			name:      "previously running with scheduled pods",
 			preState:  string(v1alpha1.Running),
+			withPod:   true,
 			wantHolds: true,
 		},
 		{
@@ -705,11 +710,11 @@ func TestUpgradeDeltaFeedsPressureChecks(t *testing.T) {
 			gotCPU = cfg.Requirement.CPU.MilliValue()
 		}
 	}
-	checkAppRequirement = func(_ string, cfg *appcfg.ApplicationConfig, _ v1alpha1.OpType) (constants.ResourceType, constants.ResourceConditionType, error) {
+	checkAppRequirement = func(_ context.Context, _ string, cfg *appcfg.ApplicationConfig, _ v1alpha1.OpType) (constants.ResourceType, constants.ResourceConditionType, error) {
 		capture(cfg)
 		return "", "", nil
 	}
-	checkAppK8sRequestResource = func(cfg *appcfg.ApplicationConfig, _ v1alpha1.OpType) (constants.ResourceType, constants.ResourceConditionType, error) {
+	checkAppK8sRequestResource = func(_ context.Context, cfg *appcfg.ApplicationConfig, _ v1alpha1.OpType) (constants.ResourceType, constants.ResourceConditionType, error) {
 		capture(cfg)
 		return "", "", nil
 	}
@@ -751,11 +756,11 @@ func TestUpgradeZeroDeltaShortCircuits(t *testing.T) {
 	})
 
 	var calls int
-	checkAppRequirement = func(string, *appcfg.ApplicationConfig, v1alpha1.OpType) (constants.ResourceType, constants.ResourceConditionType, error) {
+	checkAppRequirement = func(context.Context, string, *appcfg.ApplicationConfig, v1alpha1.OpType) (constants.ResourceType, constants.ResourceConditionType, error) {
 		calls++
 		return "", "", nil
 	}
-	checkAppK8sRequestResource = func(*appcfg.ApplicationConfig, v1alpha1.OpType) (constants.ResourceType, constants.ResourceConditionType, error) {
+	checkAppK8sRequestResource = func(context.Context, *appcfg.ApplicationConfig, v1alpha1.OpType) (constants.ResourceType, constants.ResourceConditionType, error) {
 		calls++
 		return "", "", nil
 	}
@@ -806,11 +811,11 @@ func TestUpgradeWithoutLivePodsChecksAbsolute(t *testing.T) {
 			gotCPU = cfg.Requirement.CPU.MilliValue()
 		}
 	}
-	checkAppRequirement = func(_ string, cfg *appcfg.ApplicationConfig, _ v1alpha1.OpType) (constants.ResourceType, constants.ResourceConditionType, error) {
+	checkAppRequirement = func(_ context.Context, _ string, cfg *appcfg.ApplicationConfig, _ v1alpha1.OpType) (constants.ResourceType, constants.ResourceConditionType, error) {
 		capture(cfg)
 		return "", "", nil
 	}
-	checkAppK8sRequestResource = func(cfg *appcfg.ApplicationConfig, _ v1alpha1.OpType) (constants.ResourceType, constants.ResourceConditionType, error) {
+	checkAppK8sRequestResource = func(_ context.Context, cfg *appcfg.ApplicationConfig, _ v1alpha1.OpType) (constants.ResourceType, constants.ResourceConditionType, error) {
 		capture(cfg)
 		return "", "", nil
 	}
@@ -861,11 +866,11 @@ func TestUpgradeAbortsWhenPreviousWorkloadUnknown(t *testing.T) {
 	})
 
 	var calls int
-	checkAppRequirement = func(string, *appcfg.ApplicationConfig, v1alpha1.OpType) (constants.ResourceType, constants.ResourceConditionType, error) {
+	checkAppRequirement = func(context.Context, string, *appcfg.ApplicationConfig, v1alpha1.OpType) (constants.ResourceType, constants.ResourceConditionType, error) {
 		calls++
 		return "", "", nil
 	}
-	checkAppK8sRequestResource = func(*appcfg.ApplicationConfig, v1alpha1.OpType) (constants.ResourceType, constants.ResourceConditionType, error) {
+	checkAppK8sRequestResource = func(context.Context, *appcfg.ApplicationConfig, v1alpha1.OpType) (constants.ResourceType, constants.ResourceConditionType, error) {
 		calls++
 		return "", "", nil
 	}
@@ -902,5 +907,52 @@ func TestUpgradeAbortsWhenPreviousWorkloadUnknown(t *testing.T) {
 				t.Fatalf("%s with %s: %d backend calls, want none", v.Name(), c.name, calls)
 			}
 		}
+	}
+}
+
+func TestResumeClusterPressureIgnoresRequiredDisk(t *testing.T) {
+	original := checkAppRequirement
+	t.Cleanup(func() { checkAppRequirement = original })
+
+	var seen *appcfg.ApplicationConfig
+	checkAppRequirement = func(_ context.Context, _ string, cfg *appcfg.ApplicationConfig, _ v1alpha1.OpType) (constants.ResourceType, constants.ResourceConditionType, error) {
+		seen = cfg
+		return "", "", nil
+	}
+
+	origDisk := resource.MustParse("200Gi")
+	cfg := &appcfg.ApplicationConfig{
+		AppName: "app",
+		Requirement: appcfg.AppRequirement{
+			CPU:    resource.NewMilliQuantity(1000, resource.DecimalSI),
+			Memory: resource.NewQuantity(2<<30, resource.BinarySI),
+			Disk:   &origDisk,
+		},
+	}
+
+	decision, err := clusterPressureValidator{}.Validate(context.Background(), Input{
+		AppConfig: cfg,
+		Op:        v1alpha1.ResumeOp,
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !decision.OK {
+		t.Fatalf("expected OK decision, got %+v", decision)
+	}
+	if seen == nil {
+		t.Fatal("expected checkAppRequirement to be called")
+	}
+	if seen.Requirement.Disk != nil {
+		t.Fatalf("expected resume Requirement.Disk to be nil, got %v", seen.Requirement.Disk)
+	}
+	if seen.Requirement.CPU == nil || seen.Requirement.CPU.MilliValue() != 1000 {
+		t.Fatalf("expected CPU to be preserved, got %v", seen.Requirement.CPU)
+	}
+	if seen.Requirement.Memory == nil || seen.Requirement.Memory.Value() != 2<<30 {
+		t.Fatalf("expected Memory to be preserved, got %v", seen.Requirement.Memory)
+	}
+	if cfg.Requirement.Disk == nil || cfg.Requirement.Disk.Cmp(origDisk) != 0 {
+		t.Fatalf("original AppConfig.Requirement.Disk was mutated: got %v", cfg.Requirement.Disk)
 	}
 }

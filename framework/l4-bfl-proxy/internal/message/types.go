@@ -94,13 +94,19 @@ type Resources struct {
 	Users                 []*UserInfo
 	EntryMTLS             *EntryMTLSMaterial
 	UnavailableEntryUsers []string
+	RegistryAvailable     bool
+	RegistryPodCIDRs      []string
 }
 
 func (r *Resources) DeepCopy() *Resources {
 	if r == nil {
 		return nil
 	}
-	out := &Resources{UnavailableEntryUsers: append([]string(nil), r.UnavailableEntryUsers...)}
+	out := &Resources{
+		RegistryAvailable:     r.RegistryAvailable,
+		RegistryPodCIDRs:      append([]string(nil), r.RegistryPodCIDRs...),
+		UnavailableEntryUsers: append([]string(nil), r.UnavailableEntryUsers...),
+	}
 	if r.EntryMTLS != nil {
 		cp := *r.EntryMTLS
 		out.EntryMTLS = &cp

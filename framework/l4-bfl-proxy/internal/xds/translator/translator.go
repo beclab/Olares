@@ -154,6 +154,39 @@ function envoy_on_response(response_handle)
 end
 `
 
+const registryRealmLuaScript = `
+-- zot emits a relative realm, and Docker requires an absolute token URL.
+-- Replace only that parameter, preserving service, scope and error.
+local function rewrite_registry_realm(headers, realm)
+  local name = "www-authenticate"
+  local relative_realm = 'realm="/token"'
+  local count = headers:getNumValues(name)
+  local values = {}
+  local changed = false
+  for i = 0, count - 1 do
+    local value = headers:getAtIndex(name, i)
+    if value:sub(1, 7) == "Bearer " then
+      local first, last = value:find(relative_realm, 1, true)
+      if first then
+        value = value:sub(1, first - 1) .. 'realm="' .. realm .. '"' .. value:sub(last + 1)
+        changed = true
+      end
+    end
+    values[#values + 1] = value
+  end
+  if changed then
+    headers:remove(name)
+    for _, value in ipairs(values) do
+      headers:add(name, value)
+    end
+  end
+end
+
+function envoy_on_response(response_handle)
+  rewrite_registry_realm(response_handle:headers(), registry_realm)
+end
+`
+
 // xForwardedProtoValue mirrors nginx:
 //
 //	map $http_x_forwarded_proto $x_forwarded_proto {
@@ -1005,6 +1038,14 @@ func translateRoute(routeIR *ir.HTTPRouteIR, clusterMap map[string]*ir.ClusterIR
 	}
 	route.Match = match
 
+	if routeIR.RedirectScheme != "" {
+		route.Action = &routev3.Route_Redirect{Redirect: &routev3.RedirectAction{
+			SchemeRewriteSpecifier: &routev3.RedirectAction_SchemeRedirect{SchemeRedirect: routeIR.RedirectScheme},
+			ResponseCode:           routev3.RedirectAction_TEMPORARY_REDIRECT,
+		}}
+		return route
+	}
+
 	if routeIR.DirectResponse != nil {
 		route.Action = &routev3.Route_DirectResponse{
 			DirectResponse: &routev3.DirectResponseAction{
@@ -1020,6 +1061,11 @@ func translateRoute(routeIR *ir.HTTPRouteIR, clusterMap map[string]*ir.ClusterIR
 	routeAction := &routev3.RouteAction{
 		ClusterSpecifier: &routev3.RouteAction_Cluster{Cluster: routeIR.Cluster},
 		Timeout:          durationpb.New(routeTimeout),
+	}
+
+	// Registry blobs stream until completion and are bounded by the HCM's stream idle timeout.
+	if routeIR.DisableRequestTimeout {
+		routeAction.Timeout = durationpb.New(0)
 	}
 
 	if routeIR.WebSocketUpgrade {
@@ -1047,18 +1093,16 @@ func translateRoute(routeIR *ir.HTTPRouteIR, clusterMap map[string]*ir.ClusterIR
 
 	if routeIR.ExtAuth != nil && !routeIR.ExtAuth.Disabled {
 		checkSettings := &extauthzv3.CheckSettings{}
-		// CheckSettings.http_service replaces the filter-level HttpService
-		// entirely. When PathPrefix matches the filter default (/api/verify/),
-		// emit an empty CheckSettings only so the filter Auth block is reused
-		// and we never ship a path-only override shell.
-		if path := routeIR.ExtAuth.PathPrefix; path != "" && path != autheliaVerifyPathPrefix && clusterMap != nil {
+		// CheckSettings.http_service overrides the entire filter-level HttpService.
+		path, policyHost := routeIR.ExtAuth.PathPrefix, routeIR.ExtAuth.PolicyHost
+		if policyHost != "" || (path != "" && path != autheliaVerifyPathPrefix) {
 			if c, ok := clusterMap[routeIR.ExtAuth.Cluster]; ok && c.Host != "" {
-				userName := ""
-				if routeIR.RequestHeaders != nil {
-					userName = routeIR.RequestHeaders["X-BFL-USER"]
+				userName := routeIR.RequestHeaders["X-BFL-USER"]
+				if policyHost != "" {
+					userName = strings.TrimPrefix(routeIR.ExtAuth.Cluster, "authelia_backend_")
 				}
 				checkSettings.ServiceOverride = &extauthzv3.CheckSettings_HttpService{
-					HttpService: buildAutheliaHttpService(routeIR.ExtAuth.Cluster, c.Host, path, userName),
+					HttpService: buildAutheliaHttpService(routeIR.ExtAuth.Cluster, c.Host, path, userName, policyHost),
 				}
 			}
 		}
@@ -1069,6 +1113,19 @@ func translateRoute(routeIR *ir.HTTPRouteIR, clusterMap map[string]*ir.ClusterIR
 				},
 			}),
 		}
+	}
+
+	if routeIR.RegistryRealm != "" {
+		if route.TypedPerFilterConfig == nil {
+			route.TypedPerFilterConfig = make(map[string]*anypb.Any)
+		}
+		route.TypedPerFilterConfig["envoy.filters.http.lua"] = mustAny(&luav3.LuaPerRoute{
+			Override: &luav3.LuaPerRoute_SourceCode{SourceCode: &corev3.DataSource{
+				Specifier: &corev3.DataSource_InlineString{
+					InlineString: fmt.Sprintf("local registry_realm = %q\n%s", routeIR.RegistryRealm, registryRealmLuaScript),
+				},
+			}},
+		})
 	}
 
 	if routeIR.BypassSourceCIDR {
@@ -1107,7 +1164,7 @@ func buildExtAuthzFilter(autheliaClusterName string, clusterMap map[string]*ir.C
 	if clusterIR.UpstreamMTLS != nil {
 		authUser = ""
 	}
-	httpService := buildAutheliaHttpService(autheliaClusterName, clusterIR.Host, autheliaVerifyPathPrefix, authUser)
+	httpService := buildAutheliaHttpService(autheliaClusterName, clusterIR.Host, autheliaVerifyPathPrefix, authUser, "")
 	if clusterIR.UpstreamMTLS != nil {
 		httpService.ServerUri.Uri = fmt.Sprintf("https://%s:%d", clusterIR.Host, clusterIR.Port)
 	}
@@ -1168,7 +1225,11 @@ var (
 	}
 )
 
-func autheliaAuthorizationRequest(userName string) *extauthzv3.AuthorizationRequest {
+func autheliaAuthorizationRequest(userName, policyHost string) *extauthzv3.AuthorizationRequest {
+	originalURL, forwardedHost, forwardedURI := xOriginalURLValue, "%REQ(:AUTHORITY)%", "%REQ(:PATH)%"
+	if policyHost != "" {
+		originalURL, forwardedHost, forwardedURI = "https://"+policyHost+"/", policyHost, "/"
+	}
 	request := &extauthzv3.AuthorizationRequest{
 		HeadersToAdd: []*corev3.HeaderValue{
 			{Key: "X-Forwarded-Proto", Value: xForwardedProtoValue},
@@ -1177,9 +1238,9 @@ func autheliaAuthorizationRequest(userName string) *extauthzv3.AuthorizationRequ
 			// Authelia ForwardAuth/Verify uses these for the post-login rd=
 			// target. Values are Envoy formatters evaluated from the original
 			// downstream request (not the /api/verify/<path> check URI).
-			{Key: "X-Original-URL", Value: xOriginalURLValue},
-			{Key: "X-Forwarded-Uri", Value: "%REQ(:PATH)%"},
-			{Key: "X-Forwarded-Host", Value: "%REQ(:AUTHORITY)%"},
+			{Key: "X-Original-URL", Value: originalURL},
+			{Key: "X-Forwarded-Uri", Value: forwardedURI},
+			{Key: "X-Forwarded-Host", Value: forwardedHost},
 			{Key: "X-Original-Method", Value: "%REQ(:METHOD)%"},
 			{Key: "X-Forwarded-Method", Value: "%REQ(:METHOD)%"},
 		},
@@ -1202,7 +1263,7 @@ func autheliaAuthorizationResponse() *extauthzv3.AuthorizationResponse {
 // and per-route CheckSettings overrides. Envoy replaces the filter HttpService
 // entirely when CheckSettings.http_service is set, so PathPrefix overrides must
 // carry the same AuthorizationRequest/Response as buildExtAuthzFilter.
-func buildAutheliaHttpService(clusterName, host, pathPrefix, userName string) *extauthzv3.HttpService {
+func buildAutheliaHttpService(clusterName, host, pathPrefix, userName, policyHost string) *extauthzv3.HttpService {
 	return &extauthzv3.HttpService{
 		ServerUri: &corev3.HttpUri{
 			Uri:              fmt.Sprintf("http://%s", host),
@@ -1210,7 +1271,7 @@ func buildAutheliaHttpService(clusterName, host, pathPrefix, userName string) *e
 			Timeout:          durationpb.New(15 * time.Second),
 		},
 		PathPrefix:            pathPrefix,
-		AuthorizationRequest:  autheliaAuthorizationRequest(userName),
+		AuthorizationRequest:  autheliaAuthorizationRequest(userName, policyHost),
 		AuthorizationResponse: autheliaAuthorizationResponse(),
 	}
 }

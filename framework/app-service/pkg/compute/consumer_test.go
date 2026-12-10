@@ -4,6 +4,12 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"github.com/beclab/Olares/framework/app-service/pkg/constants"
+	"github.com/beclab/Olares/framework/app-service/pkg/prometheus"
+	"github.com/beclab/api/manifest"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"strings"
 	"testing"
 
@@ -213,6 +219,32 @@ func shortHash(raw string) string {
 	return hex.EncodeToString(sum[:])[:8]
 }
 
+func TestResumeChecksRequestMemoryForEveryPodOnTheSelectedNode(t *testing.T) {
+	node := nvidiaNode("gpu", exclusiveCard("gpu0"), exclusiveCard("gpu1"))
+	pressure := nodePressure("gpu")
+	pressure.requestMemoryByNode = map[string]int64{"gpu": 8 * gi}
+	bindings := []BindingSelection{{NodeName: "gpu", DeviceID: "gpu0"}, {NodeName: "gpu", DeviceID: "gpu1"}}
+	req := consumerReq("worker", appcfg.PerPodSplit, 2, gi)
+	req.RequiredMemory = 5 * gi
+	got := ValidateBindingSelection(req, bindings, []Node{node}, pressure)
+	if got.OK || got.NodePressure == nil || len(got.NodePressure.Dimensions) != 1 {
+		t.Fatalf("two replicas should exceed the node request budget: %+v", got)
+	}
+	d := got.NodePressure.Dimensions[0]
+	if d.Source != PreflightReasonK8sRequest || d.Required != 10*gi || d.Available != 8*gi {
+		t.Fatalf("incorrect request budget in binding response: %+v", d)
+	}
+	req.PerPod = appcfg.PerPodAll
+	req.Replicas = 1
+	if got := ValidateBindingSelection(req, bindings, []Node{node}, pressure); !got.OK {
+		t.Fatalf("one Pod using both cards should fit: %+v", got)
+	}
+	after := pressure.withAdded("gpu", AddedResources{Memory: 5 * gi})
+	if !after.WouldPressure(node, AddedResources{Memory: 4 * gi}) || pressure.WouldPressure(node, AddedResources{Memory: 4 * gi}) {
+		t.Fatal("a second consumer must see only the remaining request budget on its own placement")
+	}
+}
+
 func TestConsumersReportCumulativePressure(t *testing.T) {
 	app := &appcfg.ApplicationConfig{AppName: "llm", OwnerName: "alice"}
 	reqs := []Requirement{consumerReq("a", appcfg.PerPodOne, 1, 8*gi), consumerReq("b", appcfg.PerPodOne, 1, 8*gi)}
@@ -283,5 +315,39 @@ func TestManualConsumerResume(t *testing.T) {
 	manual["first"] = []BindingSelection{{NodeName: "a", DeviceID: "card0"}}
 	if rows, prompt = plan(); len(rows) != 2 || prompt != nil || rows[0].DeviceID != "card0" || rows[1].DeviceID != "card1" {
 		t.Fatalf("complete manual resume: %v %+v", rows, prompt)
+	}
+}
+
+func TestUpgradeCreditsOnlyRetainedRunningConsumerOnItsNode(t *testing.T) {
+	const gib = int64(1 << 30)
+	cfg := &appcfg.ApplicationConfig{Namespace: "models-alice", AppName: "models", OwnerName: "alice", WorkloadOptions: appcfg.WorkloadOptions{"llm": {Accelerator: &manifest.WorkloadAccelerator{Modes: []appcfg.ResourceMode{{Mode: "nvidia", ResourceRequirement: appcfg.ResourceRequirement{RequiredMemory: "50Gi"}}}}}}}
+	oldpod := func(name, owner, node string, phase corev1.PodPhase) *corev1.Pod {
+		return &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: cfg.Namespace, Labels: map[string]string{constants.AppGPUConsumerLabel: "llm", constants.ApplicationNameLabel: "models", constants.ApplicationOwnerLabel: owner}}, Spec: corev1.PodSpec{NodeName: node}, Status: corev1.PodStatus{Phase: phase}}
+	}
+	c := fake.NewClientBuilder().WithObjects(oldpod("active", "alice", "a", corev1.PodRunning), oldpod("finished", "alice", "a", corev1.PodSucceeded), oldpod("elsewhere", "alice", "b", corev1.PodRunning), oldpod("foreign", "bob", "a", corev1.PodRunning)).Build()
+	reqs, err := ConsumerRequirements(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reqs = append(reqs, Requirement{Mode: "nvidia", Consumer: "helper", RequiredMemory: gib})
+	manual := map[string][]BindingSelection{"llm": {{NodeName: "a", DeviceID: "card"}}}
+	for _, surge := range []int32{0, 1} {
+		if err := setRetainedConsumerMemory(t.Context(), c, cfg, reqs, manual, map[string]int32{"llm": surge}); err != nil {
+			t.Fatal(err)
+		}
+		p := PressureSnapshot{UsageByNode: map[string]prometheus.NodeResourceUsage{"a": {MemoryCapacity: 96 * gib, MemoryAvailable: 46 * gib}}, retainedMemory: reqs[0].retainedMemory}
+		if got := p.WouldPressure(Node{NodeName: "a"}, AddedResources{Memory: 50 * gib}); got != (surge == 1) {
+			t.Fatalf("surge=%d blocked=%t", surge, got)
+		}
+		if reqs[0].retainedMemory["b"] != 0 || len(reqs[1].retainedMemory) != 0 {
+			t.Fatal("credit crossed consumer or node")
+		}
+		if surge == 0 {
+			p = p.withAdded("a", AddedResources{Memory: 50 * gib})
+			p.retainedMemory = nil
+			if p.UsageByNode["a"].MemoryAvailable != 46*gib || p.WouldPressure(Node{NodeName: "a"}, AddedResources{Memory: gib}) {
+				t.Fatal("new helper was charged for the running model")
+			}
+		}
 	}
 }

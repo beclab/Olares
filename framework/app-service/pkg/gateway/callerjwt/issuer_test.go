@@ -451,7 +451,8 @@ func TestIssuerReconcilerCreatesJWTSecretForCaller(t *testing.T) {
 	}
 
 	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(app).Build()
-	r := &IssuerReconciler{Client: c, Scheme: scheme, issuer: issuer}
+	r := &IssuerReconciler{Client: c, Scheme: scheme}
+	r.issuer.Store(issuer)
 	if err := r.reconcileApplication(context.Background(), app); err != nil {
 		t.Fatalf("reconcileApplication: %v", err)
 	}
@@ -513,7 +514,8 @@ func TestIssuerReconcilerCreatesJWTSecretWhenDecideTrue(t *testing.T) {
 	}
 
 	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(app).Build()
-	r := &IssuerReconciler{Client: c, Scheme: scheme, issuer: issuer}
+	r := &IssuerReconciler{Client: c, Scheme: scheme}
+	r.issuer.Store(issuer)
 	if err := r.reconcileApplication(context.Background(), app); err != nil {
 		t.Fatalf("reconcileApplication: %v", err)
 	}
@@ -563,7 +565,8 @@ func TestIssuerReconcileRequeuesForJWTRefresh(t *testing.T) {
 		},
 	}
 	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(keys, app).Build()
-	r := &IssuerReconciler{Client: c, Scheme: scheme, issuer: issuer}
+	r := &IssuerReconciler{Client: c, Scheme: scheme}
+	r.issuer.Store(issuer)
 	res, err := r.Reconcile(context.Background(), reconcileRequest(app))
 	if err != nil {
 		t.Fatalf("Reconcile: %v", err)
@@ -660,7 +663,8 @@ func TestIssuerReconcilerOrdinaryMissingAppidErrors(t *testing.T) {
 		},
 	}
 	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(app).Build()
-	r := &IssuerReconciler{Client: c, Scheme: scheme, issuer: issuer}
+	r := &IssuerReconciler{Client: c, Scheme: scheme}
+	r.issuer.Store(issuer)
 	if err := r.reconcileApplication(context.Background(), app); err == nil {
 		t.Fatal("expected error when ordinary caller has empty spec.appid")
 	}
@@ -690,7 +694,8 @@ func TestIssuerReconcilerIssuesJWTForSharedPureCallee(t *testing.T) {
 		},
 	}
 	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(app).Build()
-	r := &IssuerReconciler{Client: c, Scheme: scheme, issuer: issuer}
+	r := &IssuerReconciler{Client: c, Scheme: scheme}
+	r.issuer.Store(issuer)
 	if err := r.reconcileApplication(context.Background(), app); err != nil {
 		t.Fatalf("reconcileApplication: %v", err)
 	}
@@ -729,7 +734,8 @@ func TestIssuerReconcilerSharedMissingAppidErrors(t *testing.T) {
 		},
 	}
 	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(app).Build()
-	r := &IssuerReconciler{Client: c, Scheme: scheme, issuer: issuer}
+	r := &IssuerReconciler{Client: c, Scheme: scheme}
+	r.issuer.Store(issuer)
 	if err := r.reconcileApplication(context.Background(), app); err == nil {
 		t.Fatal("expected error when shared app has empty spec.appid")
 	}
@@ -765,7 +771,8 @@ func TestIssuerReconcilerDeletesSecretWithoutDependency(t *testing.T) {
 	}
 
 	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(app, secret).Build()
-	r := &IssuerReconciler{Client: c, Scheme: scheme, issuer: issuer}
+	r := &IssuerReconciler{Client: c, Scheme: scheme}
+	r.issuer.Store(issuer)
 	if err := r.reconcileApplication(context.Background(), app); err != nil {
 		t.Fatalf("reconcileApplication: %v", err)
 	}

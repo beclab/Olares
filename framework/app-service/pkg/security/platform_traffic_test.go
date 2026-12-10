@@ -365,10 +365,10 @@ func TestPlatformTrafficInventoryOnlyAddsVerifiedPorts(t *testing.T) {
 			if !reflect.DeepEqual(ports, []netv1.NetworkPolicyPort{tcpPort(4143)}) {
 				t.Fatal("the Infisical reader Service must only emit a mesh transport grant")
 			}
-		} else {
+		} else if flow.name != "l4-zot-token" {
 			blocked = append(blocked, 8080)
 		}
-		if flow.name != "authelia-lldap-token" {
+		if flow.name != "authelia-lldap-token" && flow.name != "zot-lldap-token" {
 			blocked = append(blocked, 17170)
 		}
 		if slices.Contains(blocked, flow.servicePort) || slices.Contains(blocked, flow.targetPort) {
@@ -384,6 +384,46 @@ func TestPlatformTrafficInventoryOnlyAddsVerifiedPorts(t *testing.T) {
 	if !reflect.DeepEqual(ingress.PodSelector.MatchLabels, gatewayDataPlanePods("app-gateway")) ||
 		!reflect.DeepEqual(ingress.Ingress[0].Ports, []netv1.NetworkPolicyPort{tcpPort(8443), tcpPort(9444)}) {
 		t.Fatalf("unexpected L4 listener scope: %+v", ingress)
+	}
+}
+
+func TestZotNativeIngressRequiresRegisteredServicePorts(t *testing.T) {
+	key := types.NamespacedName{Namespace: "os-platform", Name: "zot"}
+	svc := &corev1.Service{
+		ObjectMeta: metav1.ObjectMeta{Namespace: key.Namespace, Name: key.Name},
+		Spec: corev1.ServiceSpec{
+			Type: corev1.ServiceTypeClusterIP, ClusterIP: "10.96.0.24",
+			Selector: map[string]string{"app": "zot"},
+			Ports: []corev1.ServicePort{
+				{Name: "registry", Port: 5000, Protocol: corev1.ProtocolTCP, TargetPort: intstr.FromString("registry")},
+				{Name: "token", Port: 8080, Protocol: corev1.ProtocolTCP, TargetPort: intstr.FromString("token")},
+			},
+		},
+	}
+	read := func() map[string]netv1.NetworkPolicySpec {
+		out := map[string]netv1.NetworkPolicySpec{}
+		for _, policy := range BuildPlatformTrafficPolicies(key.Namespace, map[types.NamespacedName]*corev1.Service{key: svc}) {
+			out[policy.Name] = policy.Spec
+		}
+		return out
+	}
+	policies := read()
+	for name, port := range map[string]int32{"olares-platform-l4-zot-registry-ingress": 5000, "olares-platform-l4-zot-token-ingress": 8080} {
+		want := []netv1.NetworkPolicyIngressRule{{
+			From:  []netv1.NetworkPolicyPeer{platformPeer("os-network", map[string]string{"app": "l4-bfl-proxy", "tier": "bfl"})},
+			Ports: []netv1.NetworkPolicyPort{tcpPort(port)},
+		}}
+		spec := policies[name]
+		if !reflect.DeepEqual(spec.PodSelector.MatchLabels, svc.Spec.Selector) || !reflect.DeepEqual(spec.Ingress, want) ||
+			!reflect.DeepEqual(spec.PodSelector.MatchExpressions, []metav1.LabelSelectorRequirement{{
+				Key: platformMeshControlPlaneLabel, Operator: metav1.LabelSelectorOpDoesNotExist,
+			}}) {
+			t.Fatalf("unexpected native registry grant %s: %+v", name, spec)
+		}
+	}
+	svc.Spec.Ports[1].TargetPort = intstr.FromString("other")
+	if len(read()["olares-platform-l4-zot-token-ingress"].Ingress) != 0 {
+		t.Fatal("a different token target port must revoke token ingress")
 	}
 }
 

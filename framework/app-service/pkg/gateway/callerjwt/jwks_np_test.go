@@ -41,7 +41,7 @@ func TestReconcileJWKSIngressNP_AC_NP_1(t *testing.T) {
 
 	c := fake.NewClientBuilder().WithScheme(scheme).Build()
 	kube := kfake.NewSimpleClientset()
-	r := &IssuerReconciler{Client: c, Scheme: scheme, issuer: issuer, checkIngress: func(ctx context.Context) error {
+	r := &IssuerReconciler{Client: c, Scheme: scheme, checkIngress: func(ctx context.Context) error {
 		ok, err := observation.JWKSIngressReady(ctx, kube)
 		if err != nil {
 			return err
@@ -51,6 +51,7 @@ func TestReconcileJWKSIngressNP_AC_NP_1(t *testing.T) {
 		}
 		return nil
 	}}
+	r.issuer.Store(issuer)
 	if err := r.reconcileJWKSIngressNP(context.Background()); err == nil {
 		t.Fatal("issuer accepted missing transport")
 	}

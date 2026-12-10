@@ -12,6 +12,7 @@ import (
 	"github.com/beclab/Olares/daemon/cmd/terminusd/version"
 	"github.com/beclab/Olares/daemon/internel/apiserver"
 	"github.com/beclab/Olares/daemon/internel/apiserver/handlers"
+	"github.com/beclab/Olares/daemon/internel/audiobroker"
 	"github.com/beclab/Olares/daemon/internel/ble"
 	"github.com/beclab/Olares/daemon/internel/mdns"
 	"github.com/beclab/Olares/daemon/internel/portal"
@@ -24,6 +25,7 @@ import (
 	"github.com/beclab/Olares/daemon/internel/watcher/systemenv"
 	"github.com/beclab/Olares/daemon/internel/watcher/upgrade"
 	"github.com/beclab/Olares/daemon/internel/watcher/usb"
+	"github.com/beclab/Olares/daemon/internel/watcher/zotregistry"
 	"github.com/beclab/Olares/daemon/pkg/cluster/clusterop"
 	"github.com/beclab/Olares/daemon/pkg/cluster/state"
 	"github.com/beclab/Olares/daemon/pkg/commands"
@@ -120,6 +122,11 @@ func main() {
 	}
 
 	mainCtx, cancel := context.WithCancel(context.Background())
+	if err := audiobroker.Start(mainCtx); err != nil {
+		// Bluetooth audio is optional. A bad broker configuration must not
+		// prevent olaresd from serving the rest of the node.
+		klog.Errorf("failed to start Olares audio broker: %v", err)
+	}
 	portalDone := portal.Start(mainCtx, portalHelperService)
 	defer func() { cancel(); <-portalDone }()
 
@@ -127,6 +134,7 @@ func main() {
 	// lazily once the cluster is reachable; readers fall back to live Lists
 	// until the cache has synced.
 	utils.InitInformers(mainCtx)
+	go zotregistry.Run(mainCtx)
 
 	apis := apiserver.NewServer(mainCtx, port)
 

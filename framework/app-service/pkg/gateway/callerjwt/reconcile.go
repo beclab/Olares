@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/beclab/Olares/framework/app-service/networkpolicy/observation"
@@ -49,7 +51,13 @@ type IssuerReconciler struct {
 	checkIngress func(context.Context) error
 	Client       client.Client
 	Scheme       *runtime.Scheme
-	issuer       *Issuer
+
+	// initMu serializes ensureIssuer. The JWKS server's Start and the
+	// controller's Reconcile both call it when the manager starts;
+	// without the lock both built an issuer and wrote the JWKS objects
+	// at once, and the losing write could stop the manager.
+	initMu sync.Mutex
+	issuer atomic.Pointer[Issuer]
 }
 
 // Reconcile ensures signing keys, JWKS service, and per-app JWT secrets.
@@ -103,7 +111,7 @@ func (r *IssuerReconciler) reconcileApplication(ctx context.Context, app *appv1a
 		RecordIssueFail(app.Spec.Namespace)
 		return err
 	}
-	token, err := r.issuer.Issue(req)
+	token, err := r.issuer.Load().Issue(req)
 	if err != nil {
 		klog.Warningf("caller_jwt_issue_fail app=%s ns=%s err=%v", app.Spec.Name, app.Spec.Namespace, err)
 		return err
@@ -120,7 +128,9 @@ func (r *IssuerReconciler) reconcileApplication(ctx context.Context, app *appv1a
 }
 
 func (r *IssuerReconciler) ensureIssuer(ctx context.Context) error {
-	if r.issuer != nil {
+	r.initMu.Lock()
+	defer r.initMu.Unlock()
+	if r.issuer.Load() != nil {
 		return nil
 	}
 	ring, err := loadOrCreateKeyRing(ctx, r.Client)
@@ -131,7 +141,7 @@ func (r *IssuerReconciler) ensureIssuer(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	r.issuer = issuer
+	r.issuer.Store(issuer)
 	return r.reconcileJWKSSurface(ctx)
 }
 
@@ -154,12 +164,12 @@ func (r *IssuerReconciler) reloadIssuer(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	r.issuer = issuer
+	r.issuer.Store(issuer)
 	return nil
 }
 
 func (r *IssuerReconciler) reconcileJWKSService(ctx context.Context) error {
-	if r.issuer == nil {
+	if r.issuer.Load() == nil {
 		return nil
 	}
 	portName, targetPort := JWKSListenPort()
@@ -187,23 +197,25 @@ func (r *IssuerReconciler) reconcileJWKSService(ctx context.Context) error {
 	}
 	_ = targetPort
 
-	current := &corev1.Service{}
 	key := types.NamespacedName{Name: JWKSServiceName, Namespace: JWKSServiceNamespace}
-	err := r.Client.Get(ctx, key, current)
-	switch {
-	case apierrors.IsNotFound(err):
-		return r.Client.Create(ctx, desired)
-	case err != nil:
-		return err
-	default:
-		current.Spec.Selector = desired.Spec.Selector
-		current.Spec.Ports = desired.Spec.Ports
-		if current.Labels == nil {
-			current.Labels = map[string]string{}
+	return retryOnWriteRace(func() error {
+		current := &corev1.Service{}
+		err := r.Client.Get(ctx, key, current)
+		switch {
+		case apierrors.IsNotFound(err):
+			return r.Client.Create(ctx, desired.DeepCopy())
+		case err != nil:
+			return err
+		default:
+			current.Spec.Selector = desired.Spec.Selector
+			current.Spec.Ports = desired.Spec.Ports
+			if current.Labels == nil {
+				current.Labels = map[string]string{}
+			}
+			current.Labels[managedByLabel] = managedByValue
+			return r.Client.Update(ctx, current)
 		}
-		current.Labels[managedByLabel] = managedByValue
-		return r.Client.Update(ctx, current)
-	}
+	})
 }
 
 // Issuer returns the reconciler signing issuer after keys are loaded.
@@ -211,7 +223,7 @@ func (r *IssuerReconciler) Issuer() *Issuer {
 	if r == nil {
 		return nil
 	}
-	return r.issuer
+	return r.issuer.Load()
 }
 
 // SetupWithManager registers the issuer reconciler and JWKS HTTPS server.

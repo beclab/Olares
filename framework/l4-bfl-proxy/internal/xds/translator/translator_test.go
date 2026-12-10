@@ -12,6 +12,7 @@ import (
 	routev3 "github.com/envoyproxy/go-control-plane/envoy/config/route/v3"
 	extauthzv3 "github.com/envoyproxy/go-control-plane/envoy/extensions/filters/http/ext_authz/v3"
 	headermutationv3 "github.com/envoyproxy/go-control-plane/envoy/extensions/filters/http/header_mutation/v3"
+	luav3 "github.com/envoyproxy/go-control-plane/envoy/extensions/filters/http/lua/v3"
 	rbacfilterv3 "github.com/envoyproxy/go-control-plane/envoy/extensions/filters/http/rbac/v3"
 	hcmv3 "github.com/envoyproxy/go-control-plane/envoy/extensions/filters/network/http_connection_manager/v3"
 	earlyheadermutationv3 "github.com/envoyproxy/go-control-plane/envoy/extensions/http/early_header_mutation/header_mutation/v3"
@@ -1355,6 +1356,76 @@ func TestTranslateRoute_NonDefaultPathKeepsFullOverride(t *testing.T) {
 	require.Len(t, headers, 9)
 	assert.Equal(t, "X-BFL-USER", headers[8].GetKey())
 	assert.Equal(t, "alice", headers[8].GetValue())
+}
+
+func TestRegistryRedirectsHTTPSProbeToHTTP(t *testing.T) {
+	route := translateRoute(&ir.HTTPRouteIR{PathPrefix: "/v2/", RedirectScheme: "http"}, nil)
+	require.Equal(t, "/v2/", route.GetMatch().GetPrefix())
+	require.Equal(t, "http", route.GetRedirect().GetSchemeRedirect())
+	require.Equal(t, routev3.RedirectAction_TEMPORARY_REDIRECT, route.GetRedirect().GetResponseCode())
+	require.False(t, route.GetRedirect().GetStripQuery())
+}
+
+func TestRegistryRealmIsPassedToResponseFilter(t *testing.T) {
+	for _, host := range []string{"registry.alice.example.com", "registry.bob.example.com"} {
+		realm := "https://" + host + "/token"
+		route := translateRoute(&ir.HTTPRouteIR{
+			PathPrefix:            "/v2/",
+			Cluster:               "system_registry",
+			RegistryRealm:         realm,
+			DisableRequestTimeout: true,
+		}, nil)
+		var filter luav3.LuaPerRoute
+		require.NoError(t, route.GetTypedPerFilterConfig()["envoy.filters.http.lua"].UnmarshalTo(&filter))
+		require.Contains(t, filter.GetSourceCode().GetInlineString(), "local registry_realm = \""+realm+"\"")
+		require.Zero(t, route.GetRoute().GetTimeout().AsDuration())
+	}
+}
+
+func TestRegistryAuthorizationUsesDesktopPolicy(t *testing.T) {
+	const authelia = "authelia_backend_alice"
+	route := translateRoute(&ir.HTTPRouteIR{
+		PathExact: "/api/registry/tokens",
+		Cluster:   "system_registry_token",
+		ExtAuth: &ir.ExtAuthConfigIR{
+			Cluster: authelia, PathPrefix: "/api/verify/", PolicyHost: "desktop.alice.example.com",
+		},
+	}, map[string]*ir.ClusterIR{
+		authelia: {Host: "authelia-backend.user-system-alice.svc.cluster.local", Port: 9091},
+	})
+	checked := route.TypedPerFilterConfig["envoy.filters.http.ext_authz"]
+	require.NotNil(t, checked)
+	var policy extauthzv3.ExtAuthzPerRoute
+	require.NoError(t, checked.UnmarshalTo(&policy))
+	service := policy.GetCheckSettings().GetHttpService()
+	require.NotNil(t, service)
+	require.Equal(t, "/api/verify/", service.GetPathPrefix())
+	headers := map[string]string{}
+	for _, header := range service.GetAuthorizationRequest().GetHeadersToAdd() {
+		headers[header.GetKey()] = header.GetValue()
+	}
+	require.Equal(t, "https://desktop.alice.example.com/", headers["X-Original-URL"])
+	require.Equal(t, "desktop.alice.example.com", headers["X-Forwarded-Host"])
+	require.Equal(t, "alice", headers["X-BFL-USER"])
+	require.Empty(t, route.GetRequestHeadersToAdd())
+	require.Equal(t, "system_registry_token", route.GetRoute().GetCluster())
+}
+
+func TestTranslateRoute_ProbeBypassHeaderMatch(t *testing.T) {
+	route := translateRoute(&ir.HTTPRouteIR{
+		Name:      "probe",
+		PathExact: "/healthz",
+		Cluster:   "app",
+		HeaderMatches: []ir.HeaderMatchIR{{
+			Name:      "user-agent",
+			SafeRegex: `^[0-9a-fA-F-]+/[0-9a-fA-F]+$`,
+		}},
+	}, nil)
+	require.NotNil(t, route.GetMatch())
+	assert.Equal(t, "/healthz", route.GetMatch().GetPath())
+	require.Len(t, route.GetMatch().GetHeaders(), 1)
+	assert.Equal(t, "user-agent", route.GetMatch().GetHeaders()[0].GetName())
+	assert.Nil(t, route.TypedPerFilterConfig, "probe bypass keeps VH-level ExtAuth disabled")
 }
 
 func TestTranslateRoute_BypassSourceCIDR(t *testing.T) {

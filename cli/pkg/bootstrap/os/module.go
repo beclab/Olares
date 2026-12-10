@@ -192,6 +192,10 @@ func (c *ConfigureOSModule) Init() {
 		GenerateScript,
 		ExecScript,
 		symlinkSysconf,
+		&task.RemoteTask{
+			Name: "ConfigureMemoryReclaim", Hosts: c.Runtime.GetAllHosts(),
+			Prepare: &kubernetes.NodeInCluster{Not: true}, Action: new(ConfigureMemoryReclaim), Parallel: true,
+		},
 		ConfigureNtpServer,
 		configureSwap,
 	}

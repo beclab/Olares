@@ -251,13 +251,11 @@ func TestTimeSlicePressureChargesOnlyTheDeclaredMemory(t *testing.T) {
 		{NodeName: "nvidia-a", DeviceID: "gpu0"},
 		{NodeName: "nvidia-a", DeviceID: "gpu1"},
 	}
-	// 29Gi of 64Gi is in use, leaving 28.6Gi under the 0.9 threshold. The
-	// app's 1Gi fits easily; adding both cards' 32Gi on top would not, which
-	// is exactly what used to block it.
+	// With 32Gi available, the 3.5Gi reserve leaves 28.5Gi for requests.
 	pressure := PressureSnapshot{
 		Threshold: 0.9,
 		UsageByNode: map[string]prometheus.NodeResourceUsage{
-			"nvidia-a": {MemoryCapacity: 64 * gi, MemoryAvailable: 35 * gi},
+			"nvidia-a": {MemoryCapacity: 64 * gi, MemoryAvailable: 32 * gi},
 		},
 	}
 
@@ -737,10 +735,10 @@ func resourceMode(mode, requiredGPU, requiredMemory string) appcfg.ResourceMode 
 
 func nvidiaNode(name string, devices ...Device) Node {
 	node := Node{
-		NodeName:       name,
-		GPUTypes:       []string{utils.NvidiaCardType},
-		memoryCapacity: 64 * gi,
-		Devices:        devices,
+		NodeName:          name,
+		GPUTypes:          []string{utils.NvidiaCardType},
+		allocatableMemory: 64 * gi,
+		Devices:           devices,
 	}
 	for i := range node.Devices {
 		node.Devices[i].NodeName = name
@@ -753,9 +751,9 @@ func nvidiaNode(name string, devices ...Device) Node {
 
 func computeNode(name, gpuType string, memory int64, supportType string) Node {
 	return Node{
-		NodeName:       name,
-		GPUTypes:       []string{gpuType},
-		memoryCapacity: 64 * gi,
+		NodeName:          name,
+		GPUTypes:          []string{gpuType},
+		allocatableMemory: 64 * gi,
 		Devices: []Device{{
 			ID:          name + "-device",
 			NodeName:    name,

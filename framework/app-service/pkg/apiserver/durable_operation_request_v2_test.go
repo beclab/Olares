@@ -82,7 +82,7 @@ func TestV2OperationsPersistDurableRequestID(t *testing.T) {
 			invoke: func(t *testing.T) map[string]string {
 				f := newSuspendResumeV2Fixture(t, appv1alpha1.Running)
 				f.handler.deliverSuspendV2(context.Background(), f.req, f.resp,
-					f.am.Name, f.am, f.am.Spec.AppName, false)
+					f.am, f.am.Spec.AppName, false)
 				return f.currentAM().Annotations
 			},
 		},
@@ -147,11 +147,8 @@ func TestV2OperationInvocationMintsFreshRequestID(t *testing.T) {
 	}
 }
 
-func TestSuspendV2_PreSideEffectFailureClearsPriorDurableRequestID(t *testing.T) {
+func TestSuspendV2_MalformedConfigPreservesLastOperation(t *testing.T) {
 	f := newSuspendResumeV2Fixture(t, appv1alpha1.Running)
-	// The seeded id matches Status.OpID, so it is already consumed.
-	// Suspend still deletes it before the compute side effect; a bad
-	// config then fails before a replacement id is stamped.
 	f.am.Annotations[domain.AnnotationOperationRequestID] = "seed-op-id"
 	f.am.Spec.Config = "{not json"
 	if err := f.handler.ctrlClient.Update(context.Background(), f.am); err != nil {
@@ -163,9 +160,10 @@ func TestSuspendV2_PreSideEffectFailureClearsPriorDurableRequestID(t *testing.T)
 	resp := restful.NewResponse(rec)
 	resp.SetRequestAccepts(restful.MIME_JSON)
 	f.handler.deliverSuspendV2(context.Background(), req, resp,
-		f.am.Name, f.am, f.am.Spec.AppName, false)
+		f.am, f.am.Spec.AppName, false)
 
-	if got := f.currentAM().Annotations[domain.AnnotationOperationRequestID]; got != "" {
-		t.Fatalf("durable request ID = %q after pre-side-effect failure, want empty", got)
+	updated := f.currentAM()
+	if got := updated.Annotations[domain.AnnotationOperationRequestID]; got != "seed-op-id" || updated.Spec.OpType != appv1alpha1.InstallOp {
+		t.Fatalf("malformed stop changed the last operation: op=%s id=%q", updated.Spec.OpType, got)
 	}
 }

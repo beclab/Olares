@@ -41,18 +41,36 @@ type unschedulableChecker struct{}
 
 func (unschedulableChecker) Name() string { return "unschedulable" }
 
+// UnschedulableCondition returns the scheduler's current rejection for this Pod.
+func UnschedulableCondition(pod *corev1.Pod) *corev1.PodCondition {
+	for i := range pod.Status.Conditions {
+		c := &pod.Status.Conditions[i]
+		if c.Type == corev1.PodScheduled && c.Status == corev1.ConditionFalse && c.Reason == corev1.PodReasonUnschedulable {
+			return c
+		}
+	}
+	return nil
+}
+
+// SchedulingGrace lets the kubelet's five-minute pressure transition finish
+// and the scheduler retry. The scheduling condition exposes the blocking taint
+// only in its message. An unrelated scheduling failure keeps its usual timeout.
+func SchedulingGrace(condition *corev1.PodCondition, usual time.Duration) time.Duration {
+	if condition != nil && strings.Contains(condition.Message, "untolerated taint {"+corev1.TaintNodeMemoryPressure+":") {
+		return max(usual, 6*time.Minute)
+	}
+	return usual
+}
+
 func (unschedulableChecker) Check(in Input) (Signal, bool) {
 	for i := range in.Pods {
 		pod := &in.Pods[i]
-		for _, cond := range pod.Status.Conditions {
-			if cond.Type == corev1.PodScheduled && cond.Status == corev1.ConditionFalse &&
-				cond.Reason == corev1.PodReasonUnschedulable {
-				return Signal{
-					Reason:  ReasonUnschedulable,
-					Message: fmt.Sprintf("pod %s unschedulable: %s", pod.Name, cond.Message),
-					Grace:   HardErrorGrace,
-				}, true
-			}
+		if condition := UnschedulableCondition(pod); condition != nil {
+			return Signal{
+				Reason:  ReasonUnschedulable,
+				Message: fmt.Sprintf("pod %s unschedulable: %s", pod.Name, condition.Message),
+				Grace:   SchedulingGrace(condition, HardErrorGrace),
+			}, true
 		}
 	}
 	return Signal{}, false
