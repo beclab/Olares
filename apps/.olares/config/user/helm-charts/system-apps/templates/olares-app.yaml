@@ -436,7 +436,7 @@ spec:
               value: ''
             {{- if $direct }}
             - name: OLARES_DESKTOP_SECRETS_URL
-              value: "http://desktop-secrets.{{ .Release.Namespace }}:8080"
+              value: "http://infisical-service.os-protected:8080"
             {{- end }}
             - name: MY_NAME
               value: '{{ .Values.bfl.username }}'
@@ -908,19 +908,3 @@ spec:
     - protocol: TCP
       port: 8080
       targetPort: 8080
-
-{{- if $direct }}
----
-apiVersion: v1
-kind: Service
-metadata:
-  name: desktop-secrets
-  namespace: {{ .Release.Namespace }}
-spec:
-  type: ExternalName
-  externalName: infisical-service.os-protected.svc.cluster.local
-  ports:
-    - name: http
-      port: 8080
-      protocol: TCP
-{{- end }}
