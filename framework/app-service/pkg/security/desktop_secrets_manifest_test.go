@@ -84,3 +84,50 @@ func TestDesktopSecretReleaseRendering(t *testing.T) {
 	}
 
 }
+
+func TestDesktopSecretCompatibilityServices(t *testing.T) {
+	const root = "../../../infisical/.olares/config/"
+	scheme := runtime.NewScheme()
+	require.NoError(t, core.AddToScheme(scheme))
+	for _, mode := range []string{"absent", "legacy", "direct"} {
+		t.Run(mode, func(t *testing.T) {
+			var objects []runtime.Object
+			if mode != "absent" {
+				inventory := `{"directAuth":false}`
+				if mode == "direct" {
+					inventory = `{"directAuth":true}`
+				}
+				objects = append(objects, &core.ConfigMap{ObjectMeta: meta.ObjectMeta{Name: "olares-framework-policy", Namespace: "os-framework"}, Data: map[string]string{"inventory": inventory}})
+			}
+			kube := activationLookupClient{dynamicfake.NewSimpleDynamicClient(scheme, objects...)}
+			framework, err := renderMeshWithCluster(t, "os-framework", "os-framework", false, map[string]any{}, kube, root+"cluster/deploy/infisical_deploy.yaml")
+			require.NoError(t, err)
+			const name = "infisical-desktop-compat"
+			service := framework["Service/"+name]
+			for _, tenant := range []string{"alice", "bob"} {
+				values := map[string]any{"bfl": map[string]any{"username": tenant}}
+				resources, err := renderMeshWithCluster(t, "infisical", "user-space-"+tenant, false, values, kube, root+"user/helm-charts/infisical/templates/infisical_deploy.yaml")
+				require.NoError(t, err)
+				alias := resources["Service/secret"]
+				if mode != "direct" {
+					require.Nil(t, alias)
+					require.Nil(t, service)
+					continue
+				}
+				require.NotNil(t, alias)
+				require.NotNil(t, service)
+				require.Equal(t, "user-system-"+tenant, alias["metadata"].(map[string]any)["namespace"])
+				require.Equal(t, "os-protected", service["metadata"].(map[string]any)["namespace"])
+				require.Equal(t, map[string]any{
+					"type": "ExternalName", "externalName": name + ".os-protected.svc.cluster.local",
+					"ports": []any{map[string]any{"name": "http-vault", "port": 28080, "protocol": "TCP"}},
+				}, alias["spec"])
+				require.Equal(t, map[string]any{
+					"type":     "ClusterIP",
+					"selector": map[string]any{"app": "infisical", "traffic.olares.io/platform-mesh": "true", "linkerd.io/control-plane-ns": "os-mesh"},
+					"ports":    []any{map[string]any{"name": "http-vault", "port": 28080, "targetPort": 8080, "protocol": "TCP"}},
+				}, service["spec"])
+			}
+		})
+	}
+}

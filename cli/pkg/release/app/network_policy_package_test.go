@@ -36,6 +36,8 @@ func TestReleasePackagesDirectAuthCharts(t *testing.T) {
 		for path, source := range map[string]string{
 			"apps/systemserver/Chart.yaml":                            "framework/system-server/.olares/config/user/helm-charts/systemserver/Chart.yaml",
 			"apps/infisical/templates/traffic-policy-enrollment.yaml": "framework/infisical/.olares/config/user/helm-charts/infisical/templates/traffic-policy-enrollment.yaml",
+			"apps/infisical/templates/infisical_deploy.yaml":          "framework/infisical/.olares/config/user/helm-charts/infisical/templates/infisical_deploy.yaml",
+			"os-framework/templates/deploy/infisical_deploy.yaml":     "framework/infisical/.olares/config/cluster/deploy/infisical_deploy.yaml",
 			"os-framework/templates/deploy/appservice_deploy.yaml":    "framework/app-service/.olares/config/cluster/deploy/appservice_deploy.yaml",
 			"os-framework/templates/deploy/auth_backend_deploy.yaml":  "framework/authelia/.olares/config/cluster/deploy/auth_backend_deploy.yaml",
 			"os-framework/templates/deploy/eg-control-plane.yaml":     "framework/app-gateway/.olares/config/cluster/deploy/eg-control-plane.yaml",

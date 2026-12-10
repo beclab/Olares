@@ -27,7 +27,7 @@ func TestDesktopSecretsTransport(t *testing.T) {
 		parent := map[string]any{"group": "policy.linkerd.io", "kind": "Server", "name": "infisical-vault"}
 		route.Object["status"] = map[string]any{"parents": []any{map[string]any{"controllerName": "linkerd.io/policy-controller", "parentRef": parent, "conditions": []any{map[string]any{"type": "Accepted", "status": "True", "observedGeneration": int64(2)}}}}}
 		hosts, _, _ := unstructured.NestedStringSlice(route.Object, "spec", "hostnames")
-		equal([]string{"infisical-service.os-protected"}, hosts)
+		equal([]string{"infisical-service.os-protected", "secret.user-system-" + tenant}, hosts)
 		rules, _, _ := unstructured.NestedSlice(route.Object, "spec", "rules")
 		rule := rules[0].(map[string]any)
 		matches := rule["matches"].([]any)

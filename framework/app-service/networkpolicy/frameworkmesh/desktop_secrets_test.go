@@ -38,7 +38,7 @@ func TestDesktopSecretsContractRejectsDrift(t *testing.T) {
 			case "client selected header":
 				delete(rule, "filters")
 			case "wrong authority":
-				spec["hostnames"] = []any{"desktop-secrets.user-space-bob"}
+				spec["hostnames"] = []any{"infisical-service.os-protected", "secret.user-system-bob"}
 			case "missing peer":
 				delete(match, "headers")
 			case "other peer":
