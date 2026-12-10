@@ -94,7 +94,7 @@ func main() {
 	xdsIR := &message.XdsIR{}
 	xdsResources := &message.XdsResources{}
 
-	prov := provider.New(mgr.GetCache(), providerResources, &provider.Config{
+	prov := provider.New(mgr.GetCache(), mgr.GetAPIReader(), providerResources, &provider.Config{
 		UserNamespacePrefix: userNamespacePrefix,
 		SSLServerPort:       sslServerPort,
 		SSLProxyServerPort:  sslProxyServerPort,

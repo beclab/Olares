@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/netip"
 	"sort"
 	"strings"
 
@@ -21,6 +22,7 @@ const (
 	fileserverHostFormat     = "files-%s.user-system-%s.svc.cluster.local"
 	autheliaPort             = uint32(9091)
 	autheliaVerifyPathPrefix = "/api/verify/"
+	registryTokenCluster     = "system_registry_token"
 
 	settingsCustomDomain                 = "customDomain"
 	settingsCustomDomainThirdLevelDomain = "third_level_domain"
@@ -224,6 +226,12 @@ func (t *Translator) Translate(resources *message.Resources) *ir.Xds {
 		vhosts = append(vhosts, ephemeralVHosts...)
 		t.applyDenyAllRestrictions(user, vhosts, ephemeralVHosts)
 
+		lan, lanErr := netip.ParsePrefix(user.MasterNodeCIDR)
+		var registryCIDRs []string
+		if resources.RegistryAvailable && lanErr == nil && lan.Bits() > 0 {
+			registryCIDRs = append([]string{lan.Masked().String(), vpnCIDR}, resources.RegistryPodCIDRs...)
+		}
+
 		// HTTPS listeners on port 443 and 444 (with proxy_protocol)
 		for _, portCfg := range []struct {
 			port          uint32
@@ -232,7 +240,15 @@ func (t *Translator) Translate(resources *message.Resources) *ir.Xds {
 			{uint32(t.cfg.SSLServerPort), false},
 			{uint32(t.cfg.SSLProxyServerPort), true},
 		} {
-			listeners := t.buildUserFilterChains(user, vhosts, portCfg.port, portCfg.proxyProtocol)
+			portVHosts := vhosts
+			if len(registryCIDRs) > 0 {
+				registry := t.buildRegistryVirtualHost(user, zone, registryCIDRs, portCfg.proxyProtocol, clusterSet)
+				portVHosts = append([]*ir.VirtualHostIR{registry}, vhosts...)
+				if !portCfg.proxyProtocol {
+					portVHosts = append(portVHosts, registryLocalRedirect(user.Name, registryCIDRs))
+				}
+			}
+			listeners := t.buildUserFilterChains(user, portVHosts, portCfg.port, portCfg.proxyProtocol)
 			xds.HTTPListeners = append(xds.HTTPListeners, listeners...)
 		}
 
@@ -767,6 +783,62 @@ func (t *Translator) buildFileserverRoutes(user *message.UserInfo, clusterSet ma
 	}
 
 	return routes
+}
+
+func (t *Translator) buildRegistryVirtualHost(user *message.UserInfo, zone string, sourceCIDRs []string, local bool, clusterSet map[string]*ir.ClusterIR) *ir.VirtualHostIR {
+	const registryHost = "zot.os-platform.svc.cluster.local"
+	const imageCluster = "system_registry"
+	clusterSet[imageCluster] = &ir.ClusterIR{Name: imageCluster, Host: registryHost, Port: 5000, UseDNS: true}
+	clusterSet[registryTokenCluster] = &ir.ClusterIR{Name: registryTokenCluster, Host: registryHost, Port: 8080, UseDNS: true}
+
+	name := "registry_" + user.Name
+	host := "registry." + zone
+	scheme := "https://"
+	if local {
+		// olaresd accepts .olares.local over HTTP and forwards it over the PROXY listener.
+		name = "registry_local_" + user.Name
+		host = "registry." + user.Name + ".olares.local"
+		scheme = "http://"
+	}
+
+	routes := []*ir.HTTPRouteIR{
+		{Name: "registry_v2", PathPrefix: "/v2/", Cluster: imageCluster, DisableRequestTimeout: true, RegistryRealm: scheme + host + "/token"},
+		{Name: "registry_token_exchange", PathExact: "/token", Cluster: registryTokenCluster},
+	}
+	if !local {
+		// Reuse the desktop policy so Authelia verifies the Olares session.
+		// Session-authenticated registry management is only offered over HTTPS.
+		managementAuth := buildAppExtAuthConfig(user)
+		managementAuth.PolicyHost = "desktop." + zone
+		routes = append(routes,
+			&ir.HTTPRouteIR{Name: "registry_token_management", PathExact: "/api/registry/tokens", Cluster: registryTokenCluster, ExtAuth: managementAuth},
+			&ir.HTTPRouteIR{Name: "registry_token_revoke", PathPrefix: "/api/registry/tokens/", Cluster: registryTokenCluster, ExtAuth: managementAuth},
+			&ir.HTTPRouteIR{Name: "registry_admin", PathPrefix: "/api/registry/admin/", Cluster: registryTokenCluster, ExtAuth: managementAuth},
+		)
+	}
+
+	return &ir.VirtualHostIR{
+		Name:        name,
+		Domains:     []string{host},
+		SourceCIDRs: sourceCIDRs,
+		Priority:    systemServicePriority + 1,
+		Routes:      routes,
+	}
+}
+
+// Docker pulls try HTTPS first even for insecure registries. Redirect only
+// the .local registry paths to olaresd's LAN HTTP listener.
+func registryLocalRedirect(username string, sourceCIDRs []string) *ir.VirtualHostIR {
+	return &ir.VirtualHostIR{
+		Name:        "registry_local_redirect_" + username,
+		Domains:     []string{"registry." + username + ".olares.local"},
+		SourceCIDRs: sourceCIDRs,
+		Priority:    systemServicePriority + 1,
+		Routes: []*ir.HTTPRouteIR{
+			{Name: "registry_v2_local_redirect", PathPrefix: "/v2/", RedirectScheme: "http"},
+			{Name: "registry_token_local_redirect", PathExact: "/token", RedirectScheme: "http"},
+		},
+	}
 }
 
 func (t *Translator) buildSystemVirtualHost(user *message.UserInfo, def systemServiceDef, zone string, isEphemeral bool, namespace string, clusterSet map[string]*ir.ClusterIR) *ir.VirtualHostIR {
