@@ -5,28 +5,31 @@ import "k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 const DesktopSecretsPrefix = "desktop-secrets-"
 const vaultServer = "infisical-vault"
 
-// DesktopSecretsGrant scopes the authority and receiver-written user to the
-// same tenant as the authenticated caller. The application cannot select a user.
+// DesktopSecretsGrant matches the peer identity set by the inbound proxy before
+// routing. The route authorization independently requires the same account.
 func DesktopSecretsGrant(tenant string, permits func(string) bool) []unstructured.Unstructured {
 	if !validTenant(tenant) {
 		return nil
 	}
 	space := "user-space-" + tenant
+	const account = "system-frontend"
+	peer := account + "." + space + ".serviceaccount.identity.os-mesh.cluster.local"
 	var matches []any
 	for _, path := range []string{"/ListSecret", "/RetrieveSecret", "/CreateSecret", "/UpdateSecret", "/DeleteSecret"} {
 		if !permits(path) {
 			continue
 		}
 		match := httpMatch("POST", path, "Exact", "")
+		match["headers"] = []any{map[string]any{"name": "l5d-client-id", "type": "Exact", "value": peer}}
 		match["queryParams"] = []any{map[string]any{"name": "workspace", "type": "Exact", "value": "settings"}}
 		matches = append(matches, match)
 	}
 	if len(matches) == 0 {
 		return nil
 	}
-	objects := routeObjects(vaultServer, DesktopSecretsPrefix+tenant, matches, []any{serviceAccount(space, "system-frontend")})
+	objects := routeObjects(vaultServer, DesktopSecretsPrefix+tenant, matches, []any{serviceAccount(space, account)})
 	route := objects[0].Object["spec"].(map[string]any)
-	route["hostnames"] = []any{"desktop-secrets." + space}
+	route["hostnames"] = []any{"infisical-service.os-protected"}
 	rule := route["rules"].([]any)[0].(map[string]any)
 	rule["filters"] = []any{map[string]any{"type": "RequestHeaderModifier", "requestHeaderModifier": map[string]any{
 		"set": []any{map[string]any{"name": "X-Bfl-User", "value": tenant}},

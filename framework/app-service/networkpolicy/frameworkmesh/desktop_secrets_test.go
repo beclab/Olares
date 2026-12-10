@@ -12,7 +12,7 @@ func TestDesktopSecretsContractRejectsDrift(t *testing.T) {
 	if len(DesktopSecretsGrant("bad.tenant", allowList)) != 0 || len(DesktopSecretsGrant("alice", func(string) bool { return false })) != 0 {
 		t.Fatal("invalid or ungranted tenant")
 	}
-	for _, tc := range []string{"accepted", "no route", "invalid rule", "unknown path", "wrong verb", "wrong workspace", "client selected header", "wrong authority", "other tenant", "unaccepted"} {
+	for _, tc := range []string{"accepted", "no route", "invalid rule", "unknown path", "wrong verb", "wrong workspace", "client selected header", "wrong authority", "missing peer", "other peer", "wrong output tenant", "other tenant", "unaccepted"} {
 		t.Run(tc, func(t *testing.T) {
 			objects := DesktopSecretsGrant("alice", allowList)
 			server := listener(vaultServer)
@@ -39,6 +39,13 @@ func TestDesktopSecretsContractRejectsDrift(t *testing.T) {
 				delete(rule, "filters")
 			case "wrong authority":
 				spec["hostnames"] = []any{"desktop-secrets.user-space-bob"}
+			case "missing peer":
+				delete(match, "headers")
+			case "other peer":
+				match["headers"].([]any)[0].(map[string]any)["value"] = "system-frontend.user-space-bob.serviceaccount.identity.os-mesh.cluster.local"
+			case "wrong output tenant":
+				filter := rule["filters"].([]any)[0].(map[string]any)["requestHeaderModifier"].(map[string]any)
+				filter["set"].([]any)[0].(map[string]any)["value"] = "bob"
 			case "other tenant":
 				objects[1].Object["spec"] = DesktopSecretsGrant("bob", allowList)[1].Object["spec"]
 			case "unaccepted":
