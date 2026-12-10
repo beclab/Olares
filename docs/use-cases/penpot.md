@@ -76,7 +76,7 @@ The latest Penpot version includes a built-in MCP server. Enable it in your Penp
 4. Generate an access token, and copy the MCP connection URL. The URL contains your access token and looks like this:
 
    ```text
-   https://2550d96f0.alice.olares.com/mcp/stream?userToken=<your-access-token>
+   https://2550d96f0.alice123.olares.com/mcp/stream?userToken=<your-access-token>
    ```
 
 :::warning Keep the connection URL private

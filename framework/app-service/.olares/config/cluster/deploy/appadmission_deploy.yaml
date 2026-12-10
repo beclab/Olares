@@ -1,0 +1,160 @@
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: app-admission-san-cnf
+  namespace: os-framework
+data:
+  san.cnf: |
+    [req]
+    distinguished_name = req_distinguished_name
+    req_extensions = v3_req
+    prompt = no
+
+    [req_distinguished_name]
+    countryName = CN
+    stateOrProvinceName = Beijing
+    localityName = Beijing
+    0.organizationName = bytetrade
+    commonName = app-admission.os-framework.svc
+
+    [v3_req]
+    basicConstraints = CA:FALSE
+    keyUsage = nonRepudiation, digitalSignature, keyEncipherment
+    subjectAltName = @bytetrade
+
+    [bytetrade]
+    DNS.1 = app-admission.os-framework.svc
+
+
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: app-admission
+  namespace: os-framework
+spec:
+  replicas: 1
+  minReadySeconds: 5
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      tier: app-admission
+  template:
+    metadata:
+      labels:
+        tier: app-admission
+    spec:
+      securityContext:
+        fsGroup: 65532
+      serviceAccountName: os-internal
+      priorityClassName: system-cluster-critical
+      terminationGracePeriodSeconds: 45
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+            - matchExpressions:
+              - key: node-role.kubernetes.io/control-plane
+                operator: Exists
+      initContainers:
+      - name: generate-certs
+        image: beclab/openssl:v3
+        imagePullPolicy: IfNotPresent
+        command: [ "/bin/sh", "-c" ]
+        args:
+          - |
+            openssl genrsa -out /etc/certs/ca.key 2048
+            openssl req -new -x509 -days 36500 -key /etc/certs/ca.key -out /etc/certs/ca.crt \
+              -subj "/CN=bytetrade CA/O=bytetrade/C=CN"
+            openssl req -new -newkey rsa:2048 -nodes \
+              -keyout /etc/certs/server.key -out /etc/certs/server.csr \
+              -config /etc/san/san.cnf
+            openssl x509 -req -days 36500 -in /etc/certs/server.csr \
+              -CA /etc/certs/ca.crt -CAkey /etc/certs/ca.key \
+              -CAcreateserial -out /etc/certs/server.crt \
+              -extensions v3_req -extfile /etc/san/san.cnf
+        securityContext:
+          runAsUser: 65532
+          runAsGroup: 65532
+        volumeMounts:
+          - name: config-san
+            mountPath: /etc/san
+          - name: certs
+            mountPath: /etc/certs
+      containers:
+      - name: app-admission
+        image: beclab/app-admission:1.12.9-e4dee2512
+        ports:
+        - name: webhook
+          containerPort: 8433
+        - name: health
+          containerPort: 6081
+        resources:
+          requests:
+            cpu: 50m
+            memory: 128Mi
+          limits:
+            cpu: "1"
+            memory: 512Mi
+        startupProbe:
+          httpGet:
+            path: /readyz
+            port: health
+          periodSeconds: 2
+          failureThreshold: 120
+        readinessProbe:
+          httpGet:
+            path: /readyz
+            port: health
+          periodSeconds: 2
+          failureThreshold: 1
+        livenessProbe:
+          httpGet:
+            path: /healthz
+            port: health
+          periodSeconds: 10
+          failureThreshold: 3
+        envFrom:
+        - configMapRef:
+            name: login-olares-cli-allow-list
+        env:
+        - name: SHARED_LIB_PATH
+          value: "{{ .Values.sharedlib }}"
+        - name: BLUEZ_DBUS_PROXY_IMAGE
+          value: "beclab/bluez-dbus-proxy:0.1.0"
+        - name: MESH_IN_AGENT_IMAGE
+          value: "beclab/mesh-in-agent:1.30.0-r5"
+        - name: MESH_OUT_AGENT_IMAGE
+          value: "beclab/mesh-out-agent:1.30.0-r4"
+        volumeMounts:
+        - name: certs
+          mountPath: /etc/certs
+          readOnly: true
+      volumes:
+      - name: config-san
+        configMap:
+          name: app-admission-san-cnf
+          items:
+            - key: san.cnf
+              path: san.cnf
+      - name: certs
+        emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: app-admission
+  namespace: os-framework
+spec:
+  selector:
+    tier: app-admission
+  ports:
+  - name: webhook
+    port: 8433
+    targetPort: webhook
+    protocol: TCP

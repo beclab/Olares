@@ -25,7 +25,7 @@ LarePass、Olares 和 Olares Space 之间的账户同步机制如下：
 ### 未绑定 Olares ID（DID 阶段）
 已在本地创建 DID、助记词和私钥，但尚未关联 Olares ID。
 
-在这个阶段，你可以导出助记词，也可以访问 Olares Space 配置自定义域名或申请组织域名。
+在这个阶段，你可以导出助记词。
 
 但此时无法将账户导入到其他 LarePass 客户端。
 :::tip 提示
@@ -48,7 +48,7 @@ Olares 支持多用户系统的统一认证。
 1. 用户在登录页面完成登录后，后续所有请求都会自动包含认证信息。
 2. 每个用户请求都会先经过 Authelia 服务进行认证。
 3. 如果认证失败，应用会将用户重定向到登录页面重新认证。
-4. 如果认证成功，[Backend for Launcher (BFL)](https://github.com/beclab/bfl) 会附加用户的基本信息并将请求转发给应用服务。这样应用本身就不需要处理认证逻辑。
+4. 如果认证成功，Backend for Launcher (BFL) 会附加用户的基本信息并将请求转发给应用服务。这样应用本身就不需要处理认证逻辑。
 5. 对于[共享应用](application.md#共享应用)，开发者需要构建额外的 `Auth Server` 来连接应用账号与 BFL 账号。
 
 ## 多因素认证（MFA）

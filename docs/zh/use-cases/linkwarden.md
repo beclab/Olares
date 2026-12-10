@@ -123,7 +123,7 @@ MCP 适配器需要服务地址来连接 Linkwarden API，还需要访问令牌�
 
    ```json
    {
-     "LINKWARDEN_URL": "https://api.example.olares.com",
+     "LINKWARDEN_URL": "https://api.alice123.olares.com",
      "LINKWARDEN_TOKEN": "<your-token>",
      "LINKWARDEN_READ_ONLY": "true",
      "LINKWARDEN_ALLOW_TOOLS": "search_links,get_link_content,list_collections"

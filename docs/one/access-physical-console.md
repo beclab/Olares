@@ -9,7 +9,7 @@ head:
 
 # Access Olares One terminal physically
 
-If network access or SSH is unavailable, you can log in to the Olares One device physically using a monitor and keyboard.
+Connect a monitor and keyboard to log in to the Olares One host's text-based console for system maintenance, including when network access or SSH is unavailable. This console provides a command line. For the graphical workspace, open [Olares Desktop](../manual/olares/desktop.md) in a browser on another device.
 
 ## Prerequisites
 

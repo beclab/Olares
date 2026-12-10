@@ -1,5 +1,6 @@
 ---
 outline: [2, 3]
+noindex: true
 description: 使用 Wise 构建知识库的完整教程，学习如何收集网页内容、管理文档、订阅 RSS 和搜索资料，打造个人信息中心。
 head:
   - - meta
@@ -56,7 +57,7 @@ LarePass 扩展目前仅支持 Chrome 浏览器。
 </template>
 <template #离线安装>
 
-1. 访问 [https://olares.cn/larepass](https://olares.cn/larepass)，手动下载 LarePass 扩展的安装文件并解压。
+1. 访问 [https://www.olares.com/larepass](https://www.olares.com/larepass)，手动下载 LarePass 扩展的安装文件并解压。
 
 2. 在 URL 地址栏中输入 `chrome://extensions/`，进入扩展管理页面。
 

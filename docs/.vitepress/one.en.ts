@@ -64,7 +64,7 @@ export const oneSidebar: DefaultTheme.Sidebar = {
                 link: "/one/access-terminal-ssh",
               },
               {
-                text: "Access directly on the device",
+                text: "Local terminal access",
                 link: "/one/access-physical-console",
               },
             ]

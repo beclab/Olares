@@ -10,6 +10,8 @@ export interface UseCase {
   category: string;
   description: string;
   descriptionZh?: string;
+  // Omit to show an entry in both languages.
+  locales?: ("en" | "zh")[];
 }
 
 // Display order of the category filter pills (canonical English keys).
@@ -69,11 +71,14 @@ export const useCases: UseCase[] = [
   { title: "Blender", link: "/use-cases/blender", category: "Creative media", description: "Run Blender and save projects on Olares", descriptionZh: "在 Olares 上运行 Blender 并保存项目" },
   { title: "ComfyUI", link: "/use-cases/comfyui", category: "Creative media", description: "Node-based AI image generation", descriptionZh: "节点式 AI 图像生成" },
   { title: "Concat", link: "/use-cases/concat", category: "Creative media", description: "Edit videos in your browser or through MCP", descriptionZh: "在浏览器中剪辑视频，或通过 MCP 对话式编辑" },
+  { title: "FastH3", link: "/use-cases/fasth3", category: "Creative media", description: "Generate videos with sound from text, frames, and references", descriptionZh: "根据文本、首尾帧和参考素材生成带声音的视频" },
   { title: "FlowStudio", link: "/use-cases/flowstudio", category: "Creative media", description: "Generate images and videos with reusable AI workflows", descriptionZh: "使用可复用的 AI 工作流生成图像和视频" },
+  { title: "MiniMax H3", link: "/use-cases/minimax-h3", category: "Creative media", description: "Create videos with sound from text, frames, and references", descriptionZh: "通过文字、首尾帧和参考素材生成有声视频" },
   { title: "Music Studio", link: "/use-cases/music-studio", category: "Creative media", description: "Create songs from lyrics and musical ideas", descriptionZh: "将歌词和音乐灵感变成歌曲" },
   { title: "Open Design", link: "/use-cases/open-design", category: "Creative media", description: "Turn prompts into prototypes, pages, and slide decks", descriptionZh: "将提示词转化为原型、页面和幻灯片" },
   { title: "Qwen Image 2.1", link: "/use-cases/qwen-image-2.1", category: "Creative media", description: "Generate and edit images locally with text and references", descriptionZh: "通过文字和参考图，在本地生成与编辑图片" },
   { title: "Whisper-WebUI", link: "/use-cases/whisper-webui", category: "Creative media", description: "Speech-to-text, subtitles, and translation", descriptionZh: "语音转文字、字幕生成与翻译" },
+  { title: "Presenton", link: "/use-cases/presenton", category: "Creative media", description: "Generate, edit and export presentations with AI Router", descriptionZh: "使用 AI Router 生成、编辑并导出演示文稿" },
   { title: "Speaches", link: "/use-cases/speaches", category: "Creative media", description: "Speech-to-text, text-to-speech, and voice chat", descriptionZh: "语音转文字、文字转语音与语音对话" },
   { title: "IndexTTS2", link: "/use-cases/indextts2", category: "Creative media", description: "Text-to-speech with zero-shot voice cloning", descriptionZh: "支持零样本声音克隆的文字转语音" },
   { title: "YuE2 Studio", link: "/use-cases/yue2-studio", category: "Creative media", description: "Generate, edit, and restyle songs locally", descriptionZh: "在本地生成、编辑歌曲并改变曲风" },
@@ -94,6 +99,7 @@ export const useCases: UseCase[] = [
   { title: "Steam", link: "/use-cases/steam-direct-play", category: "Games", description: "Play Steam games locally or stream them", descriptionZh: "本地游玩 Steam 游戏或串流到其他设备" },
   { title: "Komga", link: "/use-cases/komga", category: "Entertainment", description: "Self-hosted comic and manga library", descriptionZh: "自托管的漫画书库" },
   { title: "Minecraft", link: "/use-cases/minecraft", category: "Games", description: "Host Vanilla or modded Minecraft Java servers for friends", descriptionZh: "搭建原版或模组 Minecraft Java 服务器，与好友联机" },
+  { title: "Valheim", link: "/use-cases/valheim", category: "Games", description: "Host a persistent Valheim world for friends", descriptionZh: "搭建英灵神殿专用服务器，与好友共建世界" },
   { title: "Navidrome", link: "/use-cases/navidrome", category: "Entertainment", description: "Private music streaming server", descriptionZh: "私人音乐流媒体服务器" },
   { title: "Plex", link: "/use-cases/plex", category: "Entertainment", description: "Organize and stream your personal videos and music", descriptionZh: "整理并串流播放个人视频和音乐" },
   { title: "Palworld", link: "/use-cases/palworld", category: "Games", description: "Play Palworld with friends on Olares", descriptionZh: "与好友在 Olares 上联机游玩 Palworld" },
@@ -123,3 +129,4 @@ export const useCases: UseCase[] = [
   { title: "SearXNG", link: "/use-cases/searxng", category: "Utilities", description: "Privacy-focused meta search engine", descriptionZh: "注重隐私的元搜索引擎" },
   { title: "Home Assistant", link: "/use-cases/home-assistant", category: "Utilities", description: "Build your smart home hub with local device discovery and automation", descriptionZh: "搭建智能家居中枢，支持本地设备发现与自动化" },
 ];
+

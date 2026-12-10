@@ -168,10 +168,6 @@ const side = {
           text: "使用 LarePass 私密翻译网页",
           link: "/zh/manual/tutorial/translate-webpages-with-larepass",
         },
-        {
-          text: "使用 Wise 打造知识中枢",
-          link: "/zh/manual/best-practices/organize-content",
-        },
       ],
     },
     {
@@ -198,10 +194,12 @@ const side = {
               text: "修改密码并管理已登录设备",
               link: "/zh/manual/password-and-devices",
             },
+            /*
             {
               text: "设置自定义域名 Olares ID",
               link: "/zh/manual/best-practices/set-custom-domain",
             },
+            */
             {
               text: "管理 Olares Space 账户与计费",
               link: "/zh/manual/space/manage-accounts",
@@ -438,6 +436,10 @@ const side = {
         {
           text: "查看系统和应用资源使用",
           link: "/zh/manual/olares/resources-usage",
+        },
+        {
+          text: "内存保护与应用自动停止",
+          link: "/zh/manual/memory-protection",
         },
         {
           text: "查看 Olares 状态与 Olares Space 用量",

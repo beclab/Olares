@@ -19,7 +19,7 @@ Open **Settings**, click your avatar in the upper-left corner, then click **Clus
 
 Check the cluster's health, connectivity, and operating phase, along with its Olares OS version and node counts.
 
-![Cluster overview](/images/manual/olares/cluster-overview-1.12.7.png#bordered)
+![Cluster overview](/images/manual/olares/cluster-overview-1.12.7-261207.png#bordered)
 
 ## View device details
 

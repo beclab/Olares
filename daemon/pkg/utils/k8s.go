@@ -1042,12 +1042,12 @@ func GetApplicationSettings(ctx context.Context, appName, option string) (string
 		}
 		value, ok := app.Spec.Settings[option]
 		if !ok {
-			return "", errors.New("option not found")
+			return "", nil
 		}
 		return value, nil
 	}
 
-	return "", errors.New("app not found")
+	return "", nil
 }
 
 func RestartOverlayGatewaySupportedApps(ctx context.Context, apps []OverlayGatewaySupportedApp) error {

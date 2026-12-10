@@ -12,6 +12,7 @@ import (
 	iamv1alpha2 "github.com/beclab/api/iam/v1alpha2"
 
 	"github.com/beclab/Olares/framework/app-service/controllers"
+	"github.com/beclab/Olares/framework/app-service/pkg/admission/bootstrap"
 	"github.com/beclab/Olares/framework/app-service/pkg/apiserver"
 	"github.com/beclab/Olares/framework/app-service/pkg/appcfg"
 	"github.com/beclab/Olares/framework/app-service/pkg/appinstaller"
@@ -37,7 +38,6 @@ import (
 	"github.com/beclab/Olares/framework/app-service/pkg/images"
 	"github.com/beclab/Olares/framework/app-service/pkg/mesh"
 	"github.com/beclab/Olares/framework/app-service/pkg/middlewareinstaller"
-	"github.com/beclab/Olares/framework/app-service/pkg/webhook"
 	appv1alpha1 "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
 	sysv1alpha1 "github.com/beclab/api/api/sys.bytetrade.io/v1alpha1"
 	"github.com/beclab/api/pkg/generated/clientset/versioned"
@@ -210,7 +210,6 @@ func main() {
 		setupLog.Error(err, "Unable to create controller", "controller", "DeviceInventory")
 		os.Exit(1)
 	}
-
 
 	// ---------------------------------------------------------------
 	// applifecycle Runner wiring — LIVE MODE (cutover complete).
@@ -504,40 +503,22 @@ func main() {
 		os.Exit(1)
 	}
 
-	// start api server and wait for webhook listener before controllers reconcile
-	webhookReady := make(chan struct{})
-	func(ctx context.Context, errCh chan error, ksHost string, kubeConfig *rest.Config) {
-		go func() {
-			if err := runAPIServer(ctx, webhookReady, ksHost, kubeConfig, mgr.GetClient()); err != nil {
-				errCh <- err
-			}
-		}()
-	}(ictx, errCh, fmt.Sprintf("%s:%s", ksHost, ksPort), config)
+	// The API may start independently; controllers must wait for admission endpoints.
+	go func() {
+		if err := runAPIServer(ictx, fmt.Sprintf("%s:%s", ksHost, ksPort), config, mgr.GetClient()); err != nil {
+			errCh <- err
+		}
+	}()
 
-	select {
-	case <-webhookReady:
-		setupLog.Info("Webhook server is listening, starting controllers")
-	case <-ictx.Done():
+	waitCtx, stopWaiting := context.WithTimeout(ictx, 3*time.Minute)
+	setupLog.Info("Waiting for admission service endpoints", "service", "os-framework/app-admission")
+	waitErr := bootstrap.WaitForServiceEndpoints(waitCtx, kubeClient, "os-framework", "app-admission", 8433)
+	stopWaiting()
+	if waitErr != nil {
+		cancelFunc()
+		setupLog.Error(waitErr, "Admission service did not become ready")
 		os.Exit(1)
 	}
-
-	// Wait until Service Endpoints/EndpointSlice point at this pod before
-	// reconciling stop/scale paths that must pass admission webhooks.
-	epTimeout, epInterval := webhook.ParseServiceEndpointWaitConfig()
-	if err := webhook.WaitForServiceEndpointReady(
-		ictx,
-		kubeClient,
-		"os-framework",
-		"app-service",
-		webhook.ResolvePodIP(),
-		8433,
-		epTimeout,
-		epInterval,
-	); err != nil {
-		setupLog.Error(err, "Waiting for webhook service endpoint interrupted")
-		os.Exit(1)
-	}
-
 	setupLog.Info("Starting manager")
 	if err := mgr.Start(ictx); err != nil {
 		cancelFunc()
@@ -548,7 +529,7 @@ func main() {
 	cancelFunc()
 }
 
-func runAPIServer(ctx context.Context, webhookReady chan struct{}, ksHost string, kubeConfig *rest.Config, client client.Client) error {
+func runAPIServer(ctx context.Context, ksHost string, kubeConfig *rest.Config, client client.Client) error {
 	server, err := apiserver.New(ctx)
 	if err != nil {
 		return err
@@ -562,6 +543,6 @@ func runAPIServer(ctx context.Context, webhookReady chan struct{}, ksHost string
 		return err
 	}
 
-	err = server.Run(webhookReady)
+	err = server.Run()
 	return err
 }

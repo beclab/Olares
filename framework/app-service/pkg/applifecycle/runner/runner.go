@@ -679,6 +679,7 @@ func (r *Runner) buildWorld(ctx context.Context, name string) (domain.World, boo
 		return domain.World{}, false, err
 	}
 
+	replicas, awaitGPU := installPolicy(am)
 	return domain.World{
 		AM:                  am,
 		Now:                 r.clock.Now(),
@@ -686,12 +687,12 @@ func (r *Runner) buildWorld(ctx context.Context, name string) (domain.World, boo
 		WorkloadInFlight:    r.workloads.outstanding(name),
 		InFlightKind:        r.workloads.kind(name),
 		ClusterStats:        stats,
-		HasWorkloadReplicas: hasWorkloadReplicas(am),
+		HasWorkloadReplicas: replicas,
+		AwaitGPUSelection:   awaitGPU,
 	}, true, nil
 }
 
-// hasWorkloadReplicas materialises domain.World.HasWorkloadReplicas
-// from the AM's Spec.Config blob.
+// installPolicy reads replica and accelerator settings from the same persisted config.
 //
 // A parse failure degrades to false rather than aborting the
 // Reconcile: false selects the single-phase install, which is the
@@ -701,16 +702,16 @@ func (r *Runner) buildWorld(ctx context.Context, name string) (domain.World, boo
 // port — with a real error message attached. Failing here instead
 // would report the parse error as a world-build failure and hide it
 // behind controller-runtime's backoff.
-func hasWorkloadReplicas(am *appv1.ApplicationManager) bool {
+func installPolicy(am *appv1.ApplicationManager) (hasReplicas, awaitGPU bool) {
 	if am == nil || am.Spec.Config == "" {
-		return false
+		return false, false
 	}
 	var cfg appcfg.ApplicationConfig
 	if err := json.Unmarshal([]byte(am.Spec.Config), &cfg); err != nil {
 		klog.Warningf("runner: unmarshal Spec.Config for %s: %v; treating as single-phase install", am.Name, err)
-		return false
+		return false, false
 	}
-	return cfg.HasWorkloadReplicas()
+	return cfg.HasWorkloadReplicas(), cfg.NeedsGPUSelectionAtInstall()
 }
 
 // computeClusterStats folds AMStore.List into the aggregates

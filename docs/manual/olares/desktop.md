@@ -8,7 +8,7 @@ head:
 
 # Get familiar with Desktop
 
-Desktop is the primary interface for interacting with Olares. From here, you can open and manage built-in system apps as well as the apps you install.
+Olares Desktop is the browser-based workspace for your personal cloud. Open the Desktop URL provided during activation in a browser on your computer or tablet. From here, you can open and manage built-in system apps as well as the apps you install. Those apps run on the device hosting Olares OS.
 
 ## Desktop basics
 

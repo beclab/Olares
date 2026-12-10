@@ -8,8 +8,8 @@ head:
   - - meta
     - name: keywords
       content: Olares, Router, Engine Base, 本地大模型, Ollama, vLLM, llama.cpp, SGLang, Strata, 模型部署
-doc_version: "2.1"
-doc_updated: "2026-12-01"
+doc_version: "2.2"
+doc_updated: "2026-12-02"
 ---
 
 :::warning
@@ -41,6 +41,8 @@ Olares 版本需为 1.12.7 或更高版本。使用 1.12.6 时，请切换到页
 ## 步骤 1：选择本地大模型推理引擎 {#找到引擎基座应用}
 
 根据模型文件格式和使用需求选择引擎基座。
+
+使用系统内存的模型会与其他应用和系统服务共用内存。Olares 如何预留内存、如何应对内存不足，请参阅[内存保护与应用自动停止](../manual/memory-protection.md)。
 
 <div class="engine-comparison">
 

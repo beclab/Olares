@@ -13,7 +13,7 @@ head:
 
 # 物理访问 Olares One 终端
 
-如果网络访问或 SSH 不可用，你可以使用显示器和键盘物理登录 Olares One 设备。
+连接显示器和键盘后，你可以登录 Olares One 主机的文本控制台，通过命令行维护系统。网络或 SSH 不可用时也能使用此方式。如需使用图形工作空间，请在另一台设备的浏览器中打开 [Olares 桌面](../manual/olares/desktop.md)。
 
 ## 前提条件
 

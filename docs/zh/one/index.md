@@ -9,15 +9,17 @@ head:
 
 # Olares One 文档
 
-Olares One 将工作站级硬件与 Olares OS 集成在一台设备中，为你提供由自己掌控的个人 AI 云。你可以在本地运行 AI Agent 和大模型，只需用自然语言描述需求，就能操作你的个人云。
+Olares One 将工作站级硬件与 Olares OS 集成在一台设备中，为你提供个人 AI 云。模型、Agent 和应用运行在 Olares One 上，你可以从笔记本、平板或手机访问，在不同设备间切换时继续使用。
 
-本文档聚焦 Olares One 专属的使用与维护流程，包括首次启动、自然语言操作、设备访问、系统更新、存储与 eGPU 扩展、系统恢复及双系统配置。通用的 Olares 功能、应用和使用场景，请参阅 [Olares OS](../manual/overview) 或[应用示例](../use-cases/)。
+在浏览器中打开 [Olares 桌面](../manual/olares/desktop.md)，就能启动应用、管理文件和调整设置。在家时可以通过[局域网访问](./access-olares-via-local-domain.md)，外出时可以使用 [LarePass 专用网络](./access-olares-via-vpn.md)。
 
-第一次使用 Olares One？请先完成[首次启动](./first-boot)，然后了解如何[通过自然语言管理 Olares](./olares-onboarding)。
+第一次使用？先用手机上的 LarePass 完成[初始设置](./first-boot)，再了解如何[通过自然语言管理 Olares](./olares-onboarding)。
+
+下方指南涵盖设备设置、日常使用和硬件配置。通用的 Olares 功能和应用指南，请参阅 [Olares OS 手册](../manual/overview)和[应用示例](../use-cases/)。
 
 ## 开启你的 Olares One 之旅
 
-请跟随以下指南，从首次开机起步，一步步解锁从日常基础使用到极客高级玩法的完整体验。
+从首次开机到日常使用和高级配置，按需选择下方指南。
 
 <div class="vpath">
   <div class="vpath-stage">

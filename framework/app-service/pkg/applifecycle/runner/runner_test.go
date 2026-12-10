@@ -39,7 +39,11 @@ type harness struct {
 // harness ready for per-test transitions to be registered.
 func newHarness(t *testing.T) *harness {
 	t.Helper()
-	table := domain.NewTransitionTable()
+	return newHarnessWithTable(t, domain.NewTransitionTable())
+}
+
+func newHarnessWithTable(t *testing.T, table *domain.TransitionTable) *harness {
+	t.Helper()
 	engine := domain.NewEngine(table)
 
 	h := &harness{

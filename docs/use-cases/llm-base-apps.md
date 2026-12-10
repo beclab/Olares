@@ -8,8 +8,8 @@ head:
   - - meta
     - name: keywords
       content: Olares, Router, Engine Base, self-hosted LLM, Ollama, vLLM, llama.cpp, SGLang, Strata, run LLM locally
-doc_version: "2.1"
-doc_updated: "2026-12-01"
+doc_version: "2.2"
+doc_updated: "2026-12-02"
 ---
 
 # Run local LLMs with Ollama, llama.cpp, vLLM, SGLang, and Strata
@@ -37,6 +37,8 @@ Use Olares 1.12.7 or later. For Olares 1.12.6, select the older guide at the top
 ## Step 1: Choose a local LLM inference engine {#locate-engine-base-apps}
 
 Choose an Engine Base app based on the model's file format and your workload.
+
+Models that use system RAM share it with other apps and system services. See [Memory protection and automatic app stops](../manual/memory-protection.md) for how Olares reserves RAM and responds when memory runs low.
 
 <div class="engine-comparison">
 

@@ -13,9 +13,11 @@ import (
 
 	"github.com/beclab/Olares/framework/app-service/pkg/apiserver/api"
 	"github.com/beclab/Olares/framework/app-service/pkg/appcfg"
+	"github.com/beclab/Olares/framework/app-service/pkg/attachments"
 	"github.com/beclab/Olares/framework/app-service/pkg/client/clientset"
 	"github.com/beclab/Olares/framework/app-service/pkg/constants"
 	"github.com/beclab/Olares/framework/app-service/pkg/deviceinventory"
+	"github.com/beclab/Olares/framework/app-service/pkg/utils"
 	appv1alpha1 "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
 
 	"github.com/emicklei/go-restful/v3"
@@ -59,6 +61,7 @@ type AttachmentCapabilityWorkload struct {
 	Name         string                 `json:"name"`
 	Replicas     *int32                 `json:"replicas"`
 	Capabilities []AttachmentCapability `json:"capabilities"`
+	RequiresGPU  bool                   `json:"requiresGpu,omitempty"`
 }
 
 type AttachmentCapabilitiesResponse struct {
@@ -96,6 +99,13 @@ func (h *Handler) getAttachmentCapabilities(req *restful.Request, resp *restful.
 }
 
 func attachmentCapabilitiesResponse(cfg *appcfg.ApplicationConfig) AttachmentCapabilitiesResponse {
+	gpuWorkloads := make(map[string]bool)
+	for _, consumer := range cfg.GPUConsumers() {
+		if mode, ok := cfg.SelectedConsumerMode(consumer); ok && mode.Mode != "" && mode.Mode != utils.CPUType {
+			gpuWorkloads[consumer.Name] = true
+		}
+	}
+
 	names := make([]string, 0, len(cfg.WorkloadOptions))
 	for name := range cfg.WorkloadOptions {
 		names = append(names, name)
@@ -116,6 +126,7 @@ func attachmentCapabilitiesResponse(cfg *appcfg.ApplicationConfig) AttachmentCap
 			Name:         name,
 			Replicas:     option.Replicas,
 			Capabilities: capabilities,
+			RequiresGPU:  gpuWorkloads[name],
 		})
 	}
 	return AttachmentCapabilitiesResponse{Workloads: workloads}
@@ -392,7 +403,7 @@ func (h *Handler) updateAttachments(req *restful.Request, resp *restful.Response
 		if attachment.Type != "folder" {
 			continue
 		}
-		if _, err := h.resolveAttachmentPath(req.Request.Context(), cfg, attachment); err != nil {
+		if _, err := attachments.ResolvePath(req.Request.Context(), h.ctrlClient, cfg, attachment); err != nil {
 			api.HandleUnprocessableEntity(resp, req, err)
 			return
 		}

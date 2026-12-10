@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="244" viewBox="0 0 800 244" role="img" aria-labelledby="title desc">
+<title id="title">共享额度内的硬驱逐</title>
+<desc id="desc">运行模型占用 60 GiB，其他应用和服务占用 28 GiB，剩余 2.83 GiB。用量超过 86.29 GiB 的阈值，立即开始硬驱逐。</desc>
+<rect width="800" height="244" rx="8" fill="#ffffff"/>
+<g font-family="Arial, PingFang SC, Microsoft YaHei, sans-serif" fill="#263344">
+<text x="48.000" y="34" font-size="20" text-anchor="start" fill="#263344" font-weight="600">共享额度内的硬驱逐</text>
+<text x="714.087" y="61" font-size="17" text-anchor="end" fill="#263344" font-weight="400">共享额度 90.83 GiB</text>
+<text x="670.782" y="87" font-size="17" text-anchor="end" fill="#a25515" font-weight="400">硬驱逐阈值：86.29 GiB</text>
+<rect x="48.000" y="104" width="440.000" height="54" fill="#426fae"/>
+<text x="268.000" y="138" font-size="19" text-anchor="middle" fill="#ffffff" font-weight="400">60 GiB</text>
+<rect x="488.000" y="104" width="205.333" height="54" fill="#73a69b"/>
+<text x="590.667" y="138" font-size="19" text-anchor="middle" fill="#263344" font-weight="400">28 GiB</text>
+<rect x="693.333" y="104" width="20.753" height="54" fill="#e4e8ef"/>
+<line x1="680.782" y1="94" x2="680.782" y2="166" stroke="#a25515" stroke-width="2.5" stroke-dasharray="5 3"/>
+<text x="48.000" y="188" font-size="18" text-anchor="start" fill="#263344" font-weight="600">已用 88 GiB</text>
+<text x="714.087" y="188" font-size="18" text-anchor="end" fill="#263344" font-weight="400">剩余 2.83 GiB</text>
+<rect x="48.000" y="211" width="13.000" height="13" fill="#426fae"/>
+<text x="69.000" y="223" font-size="17" text-anchor="start" fill="#263344" font-weight="400">运行模型</text>
+<rect x="408.000" y="211" width="13.000" height="13" fill="#73a69b"/>
+<text x="429.000" y="223" font-size="17" text-anchor="start" fill="#263344" font-weight="400">其他应用和服务</text>
+</g>
+</svg>

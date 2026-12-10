@@ -80,8 +80,8 @@ Community applications are applications created and maintained by third-party de
 The namespace of community applications consists of two parts: application name and the user's [local name](olares-id.md#olares-id-structure), for example:
 
 ```
-n8n-alice
-gitlab-client-bob
+n8n-alice123
+gitlab-client-bob12345
 ```
 
 ### Shared applications
