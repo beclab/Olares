@@ -69,7 +69,7 @@ Olares 版提供两个入口。打开私有的 **Sim** 工作台来编辑工作�
 
 1. 以 Sim 工作区管理员身份打开 **Issue triage**。在 **Start** > **Inputs** 中为 `affectsCustomers` 添加说明，例如“客户当前已经受到影响时为 true”。Lares 可以根据这段说明填写参数。
 2. 先运行一次工作流，然后打开 **Deploy** > **General**，点击 **Deploy**。Sim 会发布当前版本。今后修改规则或输入字段后，回到这里点击 **Update**，调用方才能使用新版本。
-3. 在 Sim 的 **Settings** > **MCP Servers** 中点击 **Add**，将服务命名为 `team_triage`，访问方式选择 **API Key**，然后点击 **Add Server**。打开 **Details** 并复制服务地址。保留其中从 `/api/mcp/serve/` 开始的完整路径，包括服务 ID。
+3. 在 Sim 的 **Settings** > **MCP Servers** 中点击 **Add**，将服务命名为 `team_triage`，选择 **Access → Private**，然后点击 **Add Server**。打开 **Details** 并复制服务地址。保留其中从 `/api/mcp/serve/` 开始的完整路径，包括服务 ID。
 4. 回到 **Issue triage**，打开 **Deploy** > **MCP**。将工具命名为 `triage_issue`，描述填写“按团队当前的规则给上报的问题分配优先级”。确认参数包含 `title` 和 `affectsCustomers`，选中 `team_triage`，点击 **Save Tool**。
 5. 打开 **Deploy** > **API** > **Generate API Key**，创建一个有权调用此工作流的 Sim 密钥，供 MCP 客户端连接时使用。
 

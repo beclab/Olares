@@ -65,7 +65,7 @@ The Olares chart provides two entrances. Open the private **Sim** entrance to ed
 
 1. As a Sim workspace admin, open **Issue triage**. Under **Start** > **Inputs**, give `affectsCustomers` a description such as “True when customers currently experience the issue.” The description helps Lares choose a value.
 2. Run the workflow once, then open **Deploy** > **General** and click **Deploy**. Sim publishes a snapshot. After editing the rule or its inputs, return here and click **Update** for callers to use the changes.
-3. In Sim **Settings** > **MCP Servers**, click **Add**. Name the server `team_triage`, select **API Key** access, and click **Add Server**. Open **Details** and copy the server URL. Keep its path, including the server ID that follows `/api/mcp/serve/`.
+3. In Sim **Settings** > **MCP Servers**, click **Add**. Name the server `team_triage`, choose **Access → Private**, and click **Add Server**. Open **Details** and copy the server URL. Keep its path, including the server ID that follows `/api/mcp/serve/`.
 4. Return to **Issue triage** > **Deploy** > **MCP**. Name the tool `triage_issue` and describe it as “Assign a priority to a reported issue using the team's current rule.” Check that the parameters include `title` and `affectsCustomers`, select `team_triage`, and click **Save Tool**.
 5. Open **Deploy** > **API** > **Generate API Key** and create a Sim key with access to this workflow. Use this key in the MCP client.
 
