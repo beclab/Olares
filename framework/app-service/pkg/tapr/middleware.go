@@ -367,10 +367,11 @@ func process(kubeConfig *rest.Config, appName, appNamespace, namespace, username
 	}
 	if len(params.Password) == 0 {
 		err = CreateOrUpdateSecret(kubeConfig, appName, namespace, middlewareType)
-		klog.Errorf("create secret:appname: %s,namespace:%s, middlewareType:%s,err: %v", appName, namespace, middlewareType, err)
 		if err != nil {
+			klog.Errorf("create secret:appname: %s,namespace:%s, middlewareType:%s,err: %v", appName, namespace, middlewareType, err)
 			return err
 		}
+		klog.Infof("create secret:appname: %s,namespace:%s, middlewareType:%s", appName, namespace, middlewareType)
 	}
 	_, err = CreateOrUpdateMiddlewareRequest(kubeConfig, namespace, request)
 	if err != nil {
