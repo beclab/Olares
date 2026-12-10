@@ -142,6 +142,7 @@ legacyTAPR:
 protectedHTTP:
   - {name: tapr-request-info, listener: tapr-http, method: POST, path: /middleware/v1/request/info, caller: os-framework/os-internal, selector: {tier: app-service}}
   - {name: auth-vault-verify, listener: auth-backend-http, method: GET, path: /api/verify, caller: os-framework/bfl-vault, selector: {app: vault-server}}
+  - {name: auth-vault-totp-bind, listener: auth-backend-http, method: POST, path: /api/secondfactor/totp/identity/bind, caller: os-framework/bfl-vault, selector: {app: vault-server}}
   - {name: auth-cli-password, listener: auth-backend-http, method: POST, pathType: RegularExpression, path: '^/cli/api/reset/[a-z0-9]([-a-z0-9]*[a-z0-9])?/password$', caller: os-framework/provider-sa, selector: {app: system-provider}}
 # Identities for framework grants. Tenant-scoped identities resolve only for a validated tenant.
 frameworkPrincipals:
