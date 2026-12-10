@@ -44,6 +44,7 @@ type Server struct {
 
 const (
 	bindingActivationTimeout = 3 * time.Second
+	commandWaitDelay         = time.Second
 	DefaultMaxConnections    = 64
 	DefaultMaxStreams        = 16
 )
@@ -167,6 +168,13 @@ func (s *Server) handle(ctx context.Context, connection net.Conn) {
 	// stream comes from the agent's binding snapshots.
 	streamContext, cancel := context.WithCancel(ctx)
 	defer cancel()
+	// CommandContext terminates parec/pacat, but os/exec also waits for the
+	// goroutines copying their pipes. Close the external socket on every stream
+	// cancellation so those goroutines cannot remain blocked on client I/O.
+	go func() {
+		<-streamContext.Done()
+		_ = connection.Close()
+	}()
 	go func() {
 		defer func() {
 			if recovered := recover(); recovered != nil {
@@ -294,6 +302,7 @@ func (s CommandStreamer) Capture(ctx context.Context, target string, output io.W
 		s.Configure(command)
 	}
 	command.Env = s.Environment
+	command.WaitDelay = commandWaitDelay
 	command.Stdout = output
 	command.Stderr = io.Discard
 	return command.Run()
@@ -305,6 +314,7 @@ func (s CommandStreamer) Playback(ctx context.Context, target string, input io.R
 		s.Configure(command)
 	}
 	command.Env = s.Environment
+	command.WaitDelay = commandWaitDelay
 	command.Stdin = bufio.NewReader(input)
 	command.Stderr = io.Discard
 	return command.Run()

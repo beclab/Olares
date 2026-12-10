@@ -16,6 +16,10 @@ import (
 )
 
 func signedCaptureTicket(t *testing.T, node string) (ed25519.PublicKey, string) {
+	return signedStreamTicket(t, node, "capture")
+}
+
+func signedStreamTicket(t *testing.T, node, direction string) (ed25519.PublicKey, string) {
 	t.Helper()
 	publicKey, privateKey, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -24,7 +28,7 @@ func signedCaptureTicket(t *testing.T, node string) (ed25519.PublicKey, string) 
 	claims, err := deviceaccessticket.NewTicketClaims(deviceaccessticket.ClaimsInput{
 		Node: node, Namespace: "app-owner", PodUID: "pod-uid", Workload: "app",
 		AdapterRef: "bluetooth-a", Adapter: "hci0", Address: "80:E4:02:15:90:D0",
-		Ref: "audio-a", Direction: "capture", GrantRevision: "7", SessionRef: "bt-session", HolderEpoch: 1,
+		Ref: "audio-a", Direction: direction, GrantRevision: "7", SessionRef: "bt-session", HolderEpoch: 1,
 	}, time.Now(), time.Minute)
 	if err != nil {
 		t.Fatal(err)
@@ -34,6 +38,88 @@ func signedCaptureTicket(t *testing.T, node string) (ed25519.PublicKey, string) 
 		t.Fatal(err)
 	}
 	return publicKey, signedTicket
+}
+
+type blockingIOStreamer struct {
+	entered chan string
+}
+
+func (s *blockingIOStreamer) Capture(_ context.Context, _ string, output io.Writer) error {
+	s.entered <- "capture"
+	_, err := output.Write(make([]byte, 64*1024))
+	return err
+}
+
+func (s *blockingIOStreamer) Playback(_ context.Context, _ string, input io.Reader) error {
+	s.entered <- "playback"
+	_, err := io.Copy(io.Discard, input)
+	return err
+}
+
+func TestBindingRevocationClosesBlockedStreamAndReleasesSlot(t *testing.T) {
+	for _, direction := range []string{"capture", "playback"} {
+		t.Run(direction, func(t *testing.T) {
+			publicKey, signedTicket := signedStreamTicket(t, "node-a", direction)
+			binding := bindings.Key("app-owner", "pod-uid", "bt-session", 1, "audio-a", direction)
+			view := NewBindingView()
+			view.Replace("node-a", []string{binding})
+			streamer := &blockingIOStreamer{entered: make(chan string, 1)}
+			endpoint := Endpoint{
+				Adapter: "hci0", Address: "80:E4:02:15:90:D0", Directions: []string{direction},
+				Online: true, Selectable: true,
+			}
+			if direction == "capture" {
+				endpoint.CaptureTargets = []string{"source"}
+			} else {
+				endpoint.PlaybackTargets = []string{"sink"}
+			}
+			server := &Server{
+				PublicKey: publicKey, Bindings: view, Streamer: streamer,
+				Endpoints: func() []Endpoint { return []Endpoint{endpoint} },
+			}
+			client, broker := net.Pipe()
+			defer client.Close()
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				server.handle(context.Background(), broker)
+			}()
+			if err := WriteControlMessage(client, BrokerRequest{
+				Ticket: signedTicket, Operation: direction, Ref: "audio-a", Direction: direction,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			var response BrokerResponse
+			if err := json.NewDecoder(client).Decode(&response); err != nil {
+				t.Fatal(err)
+			}
+			if !response.OK {
+				t.Fatalf("stream rejected: %+v", response)
+			}
+			select {
+			case got := <-streamer.entered:
+				if got != direction {
+					t.Fatalf("entered %q stream", got)
+				}
+			case <-time.After(time.Second):
+				t.Fatal("stream did not start")
+			}
+
+			// Leave the client socket open and idle. The broker must close it when
+			// the binding disappears instead of relying on the client to cancel.
+			view.Replace("node-a", nil)
+			select {
+			case <-done:
+			case <-time.After(2 * time.Second):
+				t.Fatal("revoked stream remained blocked on the client socket")
+			}
+			release, err := server.acquireStream(binding)
+			if err != nil {
+				t.Fatalf("revoked stream slot was not released: %v", err)
+			}
+			release()
+		})
+	}
 }
 
 func TestAuthorizeStreamWithTicket(t *testing.T) {
