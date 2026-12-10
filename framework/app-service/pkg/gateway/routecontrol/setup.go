@@ -38,7 +38,7 @@ func (r *SharedRouteReconciler) Reconcile(ctx context.Context, req reconcile.Req
 	if err := r.Client.Get(ctx, req.NamespacedName, srr); err != nil {
 		if apierrors.IsNotFound(err) {
 			// Cross-namespace ReferenceGrants outlive their source route.
-			return reconcile.Result{}, errors.Join(reconcileEntryPatch(ctx, r.Client, GatewayRef{}, req.NamespacedName, nil), pruneBackendGrants(ctx, r.Client, req.NamespacedName, ""), reconcileSettingsSaveGrant(ctx, r.Client, req.NamespacedName, false))
+			return reconcile.Result{}, errors.Join(reconcileEntryPatch(ctx, r.Client, GatewayRef{}, req.NamespacedName, nil), pruneBackendGrants(ctx, r.Client, req.NamespacedName, ""), pruneAuthReferenceGrants(ctx, r.Client, req.NamespacedName, ""), reconcileSettingsSaveGrant(ctx, r.Client, req.NamespacedName, false))
 		}
 		return reconcile.Result{}, err
 	}

@@ -6,10 +6,12 @@ import (
 	"slices"
 	"strings"
 
+	app "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/sets"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	srrv1alpha1 "github.com/beclab/Olares/framework/app-service/pkg/gateway/v1alpha1"
@@ -117,6 +119,61 @@ func SystemPlaneHostPatterns(svc SystemPlaneService, zone, user string, ephemera
 		add(prefix + "." + localZone)
 	}
 	return hosts
+}
+
+// CheckSystemAuthEntrance binds the shared gateway's tenant assertion to the
+// current system route or installed Olares Application and its registered hosts.
+func CheckSystemAuthEntrance(ctx context.Context, c client.Client, r *srrv1alpha1.SharedRouteRegistry) error {
+	tenant := r.Annotations[AnnotationExtAuthUser]
+	if tenant == "" || r.Namespace != "user-space-"+tenant || r.DeletionTimestamp != nil ||
+		r.Labels["app.kubernetes.io/managed-by"] != "app-service" || r.Spec.EntranceClass != srrv1alpha1.EntranceClassApplication ||
+		r.Spec.RouteMode != srrv1alpha1.RouteModeGateway {
+		return fmt.Errorf("direct Auth requires a managed tenant application entrance")
+	}
+	zone, err := registeredApplicationZone(ctx, c, tenant)
+	if err != nil {
+		return err
+	}
+	if zone == "" {
+		return fmt.Errorf("tenant entrance zone is pending")
+	}
+	hosts := sets.New(r.Spec.HostPatterns...)
+	if r.Labels[LabelSystemPlane] == LabelSystemPlaneValue && r.Labels["app.kubernetes.io/instance"] == SystemPlaneInstance {
+		for _, service := range SystemPlaneServices {
+			if service.AuthMode == AuthModeExtAuth && r.Name == SystemPlaneSRRName(service.Name) &&
+				r.Spec.Upstream == (srrv1alpha1.UpstreamRef{ServiceName: service.Service, Port: service.Port}) &&
+				hosts.Equal(sets.New(SystemPlaneHostPatterns(service, zone, tenant, false)...)) {
+				return nil
+			}
+		}
+		return fmt.Errorf("system entrance differs from its registered service or authorities")
+	}
+	owner := metav1.GetControllerOf(r)
+	if owner == nil || owner.Kind != "Application" || owner.APIVersion != app.SchemeGroupVersion.String() || owner.UID == "" || owner.Name != r.Namespace+"-olares-app" {
+		return fmt.Errorf("direct Auth requires the installed system application")
+	}
+	var a app.Application
+	if err := c.Get(ctx, client.ObjectKey{Name: owner.Name}, &a); err != nil {
+		return err
+	}
+	if a.UID != owner.UID || a.DeletionTimestamp != nil || a.Spec.Name != "olares-app" || a.Spec.Appid != "olares-app" || a.Spec.Owner != tenant || a.Spec.Namespace != r.Namespace || !IsOptedIn(&a) {
+		return fmt.Errorf("system application identity is not current")
+	}
+	for i, e := range a.Spec.Entrances {
+		if e.Name == "" || r.Name != ResourceNameForEntranceApp(a.Spec.Appid, e.Name) ||
+			r.Spec.Upstream.ServiceNamespace != r.Namespace || r.Spec.Upstream.ServiceName != e.Host || r.Spec.Upstream.Port != e.Port || r.Spec.Upstream.PortName != "" {
+			continue
+		}
+		// Only the prefix of a logical pattern is used to bind it to the enrolled zone.
+		expected, err := bindApplicationAuthorities(a.EffectiveSettings(tenant), e.Name, zone, applicationEntranceHostPatterns(&a, i, zone))
+		if err != nil {
+			return err
+		}
+		if hosts.Equal(sets.New(expected...)) {
+			return nil
+		}
+	}
+	return fmt.Errorf("system application entrance differs from its registered service or authorities")
 }
 
 // EnsureSystemPlaneRoutes upserts SRRs for auth/desktop/wizard/profile in userspaceNS.

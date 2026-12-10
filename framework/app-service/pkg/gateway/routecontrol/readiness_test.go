@@ -233,7 +233,7 @@ func TestServingReadinessWaitsForPolicyAndMeshedEndpoints(t *testing.T) {
 		protectedRoute := fixtures[1].(*unstructured.Unstructured)
 		parents := parentRefsForSRR(GatewayRef{}, protected)
 		require.NoError(t, unstructured.SetNestedSlice(protectedRoute.Object, parents, "spec", "parentRefs"))
-		protectedPolicy := desiredApplicationExtAuthSecurityPolicy(protected)
+		protectedPolicy := desiredApplicationExtAuthSecurityPolicy(protected, autheliaNSForSRR(protected))
 		protectedPolicy.Object["status"] = security.DeepCopy().Object["status"]
 		protectedPolicy.SetGeneration(security.GetGeneration())
 		fixtures[2] = protectedPolicy
@@ -287,7 +287,7 @@ func TestServingReadinessWaitsForPolicyAndMeshedEndpoints(t *testing.T) {
 			t.Fatal(err)
 		}
 		check("does not enforce the registered entrance")
-		desired, err := desiredL4AuthzRoute(GatewayRef{}, protected)
+		desired, err := desiredL4AuthzRoute(GatewayRef{}, protected, autheliaNSForSRR(protected))
 		require.NoError(t, err)
 		authRoute.Object["spec"] = desired.DeepCopy().Object["spec"]
 		rules, _, err := unstructured.NestedSlice(authRoute.Object, "spec", "rules")
@@ -332,7 +332,7 @@ func TestServingReadinessWaitsForPolicyAndMeshedEndpoints(t *testing.T) {
 		desktopRoute.SetName(desktop.Name)
 		desktopRoute.SetNamespace(desktop.Namespace)
 		require.NoError(t, unstructured.SetNestedSlice(desktopRoute.Object, parentRefsForSRR(GatewayRef{}, desktop), "spec", "parentRefs"))
-		policy := desiredApplicationExtAuthSecurityPolicy(desktop)
+		policy := desiredApplicationExtAuthSecurityPolicy(desktop, autheliaNSForSRR(desktop))
 		policy.Object["status"] = security.DeepCopy().Object["status"]
 		policy.SetGeneration(security.GetGeneration())
 		backends, _, err := unstructured.NestedSlice(policy.Object, "spec", "extAuth", "http", "backendRefs")
