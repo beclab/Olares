@@ -72,3 +72,66 @@ func TestHamiGPUMemoryLimit(t *testing.T) {
 		})
 	}
 }
+
+func TestReservedSliceMemory(t *testing.T) {
+	const gi int64 = 1024 * 1024 * 1024
+
+	tests := []struct {
+		name        string
+		allocations []compute.Allocation
+		want        int64
+	}{
+		{
+			name:        "no rows",
+			allocations: nil,
+			want:        0,
+		},
+		{
+			name: "only whole-card rows",
+			allocations: []compute.Allocation{
+				{Memory: 0},
+				{Memory: 0},
+			},
+			want: 0,
+		},
+		{
+			name: "single slice",
+			allocations: []compute.Allocation{
+				{Memory: 8 * gi},
+			},
+			want: 8 * gi,
+		},
+		{
+			name: "differing slices largest first",
+			allocations: []compute.Allocation{
+				{Memory: 16 * gi},
+				{Memory: 8 * gi},
+			},
+			want: 8 * gi,
+		},
+		{
+			name: "differing slices smallest first",
+			allocations: []compute.Allocation{
+				{Memory: 8 * gi},
+				{Memory: 16 * gi},
+			},
+			want: 8 * gi,
+		},
+		{
+			name: "whole-card row mixed with slice",
+			allocations: []compute.Allocation{
+				{Memory: 0},
+				{Memory: 8 * gi},
+			},
+			want: 8 * gi,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := reservedSliceMemory(tt.allocations); got != tt.want {
+				t.Fatalf("reservedSliceMemory() = %d, want %d", got, tt.want)
+			}
+		})
+	}
+}
