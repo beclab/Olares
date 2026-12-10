@@ -55,7 +55,22 @@ func (s *Server) Init() error {
 	return nil
 }
 
+// Mesh authorization matches a workspace query value. Reject duplicate values
+// before selecting the workspace so all layers interpret the same request.
+func unambiguousWorkspace(c *fiber.Ctx) error {
+	if len(c.Context().QueryArgs().PeekMulti("workspace")) > 1 {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"code": fiber.StatusBadRequest, "message": "ambiguous workspace"})
+	}
+	return c.Next()
+}
+
 func (s *Server) ServerRun() {
+	app := s.router()
+	klog.Info("secret-vault http server listening on 8080 ")
+	klog.Fatal(app.Listen(":8080"))
+}
+
+func (s *Server) router() *fiber.App {
 	// create new fiber instance  and use across whole app
 	app := fiber.New()
 
@@ -81,35 +96,35 @@ func (s *Server) ServerRun() {
 			tokenIssuer.IssueInfisicalToken(routes.PrivateKey)))
 
 	// put secret in workspace
-	app.Post("/CreateSecret",
+	app.Post("/CreateSecret", unambiguousWorkspace,
 		middleware.GetUserInfo(s.KubeConfig,
 			tokenIssuer.IssueInfisicalToken(
 				controllers.FetchUserPrivateKey(clientSet,
 					controllers.FetchUserOrganizationId(clientSet, routes.CreateSecret)))))
 
 	// delete secret in workspace
-	app.Post("/DeleteSecret",
+	app.Post("/DeleteSecret", unambiguousWorkspace,
 		middleware.GetUserInfo(s.KubeConfig,
 			tokenIssuer.IssueInfisicalToken(
 				controllers.FetchUserPrivateKey(clientSet,
 					controllers.FetchUserOrganizationId(clientSet, routes.DeleteSecret)))))
 
 	// update secret in workspace
-	app.Post("/UpdateSecret",
+	app.Post("/UpdateSecret", unambiguousWorkspace,
 		middleware.GetUserInfo(s.KubeConfig,
 			tokenIssuer.IssueInfisicalToken(
 				controllers.FetchUserPrivateKey(clientSet,
 					controllers.FetchUserOrganizationId(clientSet, routes.UpdateSecret)))))
 
 	// get secret in workspace
-	app.Post("/RetrieveSecret",
+	app.Post("/RetrieveSecret", unambiguousWorkspace,
 		middleware.GetUserInfo(s.KubeConfig,
 			tokenIssuer.IssueInfisicalToken(
 				controllers.FetchUserPrivateKey(clientSet,
 					controllers.FetchUserOrganizationId(clientSet, routes.RetrieveSecret)))))
 
 	// list secrets in workspace
-	app.Post("/ListSecret",
+	app.Post("/ListSecret", unambiguousWorkspace,
 		middleware.GetUserInfo(s.KubeConfig,
 			tokenIssuer.IssueInfisicalToken(
 				controllers.FetchUserPrivateKey(clientSet,
@@ -162,8 +177,7 @@ func (s *Server) ServerRun() {
 		}),
 	))
 
-	klog.Info("secret-vault http server listening on 8080 ")
-	klog.Fatal(app.Listen(":8080"))
+	return app
 }
 
 func (s *Server) getSecretPwd(ctx context.Context, secretName string, secretKey string) (pwd string, err error) {
