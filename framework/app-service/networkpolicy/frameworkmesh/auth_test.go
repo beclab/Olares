@@ -2,10 +2,46 @@ package frameworkmesh
 
 import (
 	"reflect"
+	"slices"
 	"testing"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
+
+func TestVaultTOTPBindingGrant(t *testing.T) {
+	const name = "auth-vault-totp-bind"
+	want := routeObjects(AuthServer, name,
+		[]any{httpMatch("POST", "/api/secondfactor/totp/identity/bind", "Exact", "")},
+		[]any{serviceAccount(Namespace, "bfl-vault")})
+
+	for _, mode := range []struct {
+		name   string
+		direct bool
+	}{
+		{"direct", true},
+		{"legacy", false},
+	} {
+		t.Run(mode.name, func(t *testing.T) {
+			f := Framework{DirectAuth: mode.direct, Phase: StrictAPI, Tenants: []Tenant{{Name: "alice"}, {Name: "bob"}}}
+			objects, err := f.Objects()
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := slices.DeleteFunc(objects, func(o unstructured.Unstructured) bool {
+				return o.GetName() != name
+			})
+			if !mode.direct {
+				if len(got) != 0 {
+					t.Fatal("legacy installation gained a Vault binding grant", got)
+				}
+				return
+			}
+			if !reflect.DeepEqual(got, want) {
+				t.Fatalf("unexpected Vault TOTP binding contract: %+v", got)
+			}
+		})
+	}
+}
 
 func TestAuthMigrationPreservesExactEnrollment(t *testing.T) {
 	if got, err := (LegacyAuth{}).Objects(); err != nil || len(got) != 0 {
