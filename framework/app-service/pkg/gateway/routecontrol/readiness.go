@@ -170,16 +170,20 @@ func httpRouteMeshDependenciesReady(ctx context.Context, c client.Client, backen
 	if authNS == "" {
 		return fmt.Errorf("Authelia ExtAuth has no bound user namespace")
 	}
-	if !wizard && !isSystemLoginRoute(srr) {
-		return meshedReadyEndpoints(ctx, c, EntryVerifyNamespace, srrv1alpha1.UpstreamRef{ServiceName: EntryVerifyService, Port: EntryVerifyPort})
-	}
+	space := "user-space-" + entryTenant(srr)
 	ref := srrv1alpha1.UpstreamRef{ServiceName: AutheliaBackendServiceName, Port: AutheliaBackendPort}
-	direct, err := usesDirectTenantAuth(ctx, c, srr.Namespace)
+	direct, err := usesDirectTenantAuth(ctx, c, space)
 	if err != nil {
 		return err
 	}
 	if direct {
-		return checkMeshEndpoints(ctx, c, EntryVerifyNamespace, ref, false, srr.Namespace)
+		if !wizard && !isSystemLoginRoute(srr) {
+			return fmt.Errorf("protected Entry has no tenant authorization proxy")
+		}
+		if srr.Namespace != space {
+			return fmt.Errorf("direct Auth has no current tenant namespace")
+		}
+		return checkMeshEndpoints(ctx, c, frameworkmesh.Namespace, ref, false, space)
 	}
 	if err := checkMeshEndpoints(ctx, c, authNS, ref, wizard, ""); err != nil {
 		return fmt.Errorf("Authelia proxy: %w", err)
@@ -307,11 +311,6 @@ func checkMeshEndpoints(ctx context.Context, c client.Client, ns string, upstrea
 	if service.UID == "" || len(service.Spec.Selector) == 0 {
 		return fmt.Errorf("%s/%s lacks an owned, selector-backed Service", ns, serviceName)
 	}
-	if serviceName == EntryVerifyService && (ns != EntryVerifyNamespace || service.Spec.Type != corev1.ServiceTypeClusterIP ||
-		!reflect.DeepEqual(service.Spec.Selector, map[string]string{"app": AutheliaBackendServiceName}) || len(service.Spec.Ports) != 1 ||
-		service.Spec.Ports[0].Port != EntryVerifyPort || service.Spec.Ports[0].TargetPort.IntValue() != int(EntryVerifyPort)) {
-		return fmt.Errorf("unexpected verification Service or port")
-	}
 	port, err := resolveServicePort(&service, upstream)
 	if err != nil {
 		return err
@@ -345,37 +344,8 @@ func endpointInboundPolicyReady(ctx context.Context, c client.Client, pod *corev
 	if !mesh.ProxyHasInboundPolicy(pod, policy) {
 		return fmt.Errorf("proxy policy does not match the Pod annotation")
 	}
-	if serviceName == EntryVerifyService {
-		if policy != "deny" || targetPort != EntryVerifyPort || pod.Namespace != EntryVerifyNamespace ||
-			pod.Labels["app"] != AutheliaBackendServiceName || (pod.Spec.ServiceAccountName != "os-internal" && pod.Spec.ServiceAccountName != AutheliaBackendServiceName) {
-			return fmt.Errorf("invalid verification listener identity or inbound policy")
-		}
-		key := client.ObjectKey{Namespace: pod.Namespace, Name: EntryVerifyService}
-		server := &unstructured.Unstructured{}
-		server.SetGroupVersionKind(schema.GroupVersionKind{Group: "policy.linkerd.io", Version: "v1beta3", Kind: "Server"})
-		if err := c.Get(ctx, key, server); err != nil {
-			return err
-		}
-		spec, _, _ := unstructured.NestedMap(server.Object, "spec")
-		expected := map[string]any{"accessPolicy": "deny", "port": int64(EntryVerifyPort), "proxyProtocol": "HTTP/1",
-			"podSelector": map[string]any{"matchLabels": map[string]any{"app": AutheliaBackendServiceName}}}
-		if !server.GetDeletionTimestamp().IsZero() || !reflect.DeepEqual(spec, expected) {
-			return fmt.Errorf("verification port lacks the expected deny Server")
-		}
-		identities, err := acceptedAuthRouteIdentities(ctx, c, key, EntryVerifyService, frameworkmesh.EntryVerifyMatches(), true)
-		if err != nil {
-			return err
-		}
-		if len(identities) == 1 {
-			ref, _ := identities[0].(map[string]any)
-			if matchesAuthSA(ref, entryGatewayServiceAccount, defaultGatewayNS) {
-				return nil
-			}
-		}
-		return fmt.Errorf("verification route must authorize only the App Gateway identity")
-	}
 	if serviceName == AutheliaBackendServiceName && strings.HasPrefix(authCallerNamespace, "user-space-") {
-		if policy != "deny" || targetPort != AutheliaBackendPort || pod.Namespace != EntryVerifyNamespace || pod.Labels["app"] != AutheliaBackendServiceName ||
+		if policy != "deny" || targetPort != AutheliaBackendPort || pod.Namespace != frameworkmesh.Namespace || pod.Labels["app"] != AutheliaBackendServiceName ||
 			(pod.Spec.ServiceAccountName != "os-internal" && pod.Spec.ServiceAccountName != AutheliaBackendServiceName) {
 			return fmt.Errorf("tenant Auth requires its enrolled receiver")
 		}
@@ -386,7 +356,7 @@ func endpointInboundPolicyReady(ctx context.Context, c client.Client, pod *corev
 				return nil, err
 			}
 			obj.SetGroupVersionKind(gvr.GroupVersion().WithKind(kind))
-			err = c.Get(ctx, client.ObjectKey{Namespace: EntryVerifyNamespace, Name: name}, obj)
+			err = c.Get(ctx, client.ObjectKey{Namespace: frameworkmesh.Namespace, Name: name}, obj)
 			return obj, err
 		})
 	}
@@ -638,7 +608,7 @@ func acceptedAuthRouteIdentities(ctx context.Context, c client.Client, server cl
 	if !reflect.DeepEqual(rules, []any{map[string]any{"matches": matches}}) {
 		return nil, fmt.Errorf("Linkerd Auth route does not cover the expected API on Server %s", server)
 	}
-	if exact || server.Name == EntryVerifyService {
+	if exact {
 		refs, _, _ := unstructured.NestedSlice(route.Object, "spec", "parentRefs")
 		if len(refs) != 1 {
 			return nil, fmt.Errorf("Linkerd Auth route must attach to exactly one Server")

@@ -9,7 +9,6 @@ import (
 	"strings"
 
 	catalog "github.com/beclab/Olares/framework/app-service/networkpolicy"
-	"github.com/beclab/Olares/framework/app-service/networkpolicy/frameworkmesh"
 	"github.com/beclab/Olares/framework/app-service/networkpolicy/rules"
 	"github.com/beclab/Olares/framework/app-service/pkg/constants"
 	"github.com/beclab/Olares/framework/app-service/pkg/gateway"
@@ -126,7 +125,6 @@ func desiredMeshReceivers(ctx context.Context, reader client.Reader, namespaces 
 		add(p)
 	}
 	auth := index[client.ObjectKey{Namespace: "os-framework", Name: "authelia-backend"}]
-	add(catalog.EntryVerifyReceiver(index[client.ObjectKey{Namespace: frameworkmesh.Namespace, Name: frameworkmesh.EntryVerify}]))
 	for key, svc := range index {
 		if !retireTenantProxy && catalog.IsTenantAuthProxy(svc) {
 			addEntry(svc, 9091)

@@ -12,7 +12,6 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	"github.com/beclab/Olares/framework/app-service/networkpolicy/frameworkmesh"
 	"github.com/beclab/Olares/framework/app-service/pkg/gateway"
 	"github.com/beclab/Olares/framework/app-service/pkg/gateway/callerjwt"
 	srrv1alpha1 "github.com/beclab/Olares/framework/app-service/pkg/gateway/v1alpha1"
@@ -22,9 +21,6 @@ const (
 	SecurityPolicySuffix       = "-jwt-authn"
 	ApplicationExtAuthSuffix   = "-extauth"
 	AutheliaBackendServiceName = "authelia-backend"
-	EntryVerifyService         = frameworkmesh.EntryVerify
-	EntryVerifyNamespace       = frameworkmesh.Namespace
-	EntryVerifyPort            = int32(frameworkmesh.EntryVerifyPort)
 	AutheliaVerifyPath         = "/api/verify"
 	AutheliaBackendPort        = int32(9091)
 	CallerJWTIssuer            = callerjwt.IssuerURL
@@ -227,9 +223,9 @@ func desiredApplicationExtAuthSecurityPolicy(srr *srrv1alpha1.SharedRouteRegistr
 			map[string]any{
 				"group":     "",
 				"kind":      "Service",
-				"name":      EntryVerifyService,
-				"namespace": EntryVerifyNamespace,
-				"port":      int64(EntryVerifyPort),
+				"name":      AutheliaBackendServiceName,
+				"namespace": autheliaNSForSRR(srr),
+				"port":      int64(AutheliaBackendPort),
 				// Match API server defaulting so the live policy stays stable.
 				"weight": int64(1),
 			},

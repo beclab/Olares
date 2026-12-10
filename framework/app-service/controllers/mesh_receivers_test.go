@@ -159,11 +159,11 @@ func TestRetiredAuthReceiversFollowTheNativeServices(t *testing.T) {
 		Spec: core.ServiceSpec{Type: core.ServiceTypeExternalName, ExternalName: "authelia-backend.os-framework.svc.cluster.local"}}
 	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(space, framework, system, alias, auth, verify, proxy).Build()
 	controller := NetworkPolicyReconciler{RetireTenantProxy: true}
-	check := func(wantLogin, wantVerify bool) {
+	check := func(wantLogin bool) {
 		t.Helper()
 		require.NoError(t, controller.SyncMeshReceivers(t.Context(), c))
 		for name, want := range map[string]bool{"mesh-auth-from-user-space-alice": wantLogin,
-			"mesh-entry-authelia-entry-verify-9092": wantVerify, "mesh-auth-from-user-system-alice": false} {
+			"mesh-entry-authelia-entry-verify-9092": false, "mesh-auth-from-user-system-alice": false} {
 			var p netv1.NetworkPolicy
 			err := c.Get(t.Context(), client.ObjectKey{Namespace: framework.Name, Name: name}, &p)
 			if (want && err != nil) || (!want && !apierrors.IsNotFound(err)) {
@@ -181,15 +181,15 @@ func TestRetiredAuthReceiversFollowTheNativeServices(t *testing.T) {
 			}
 		}
 	}
-	check(true, true)
+	check(true)
 	alias.Spec.ExternalName = "authelia-backend.user-system-bob.svc.cluster.local"
 	require.NoError(t, c.Update(t.Context(), alias))
-	check(false, true)
+	check(false)
 	alias.Spec.ExternalName = "authelia-backend.os-framework.svc.cluster.local"
 	require.NoError(t, c.Update(t.Context(), alias))
-	verify.Spec.Ports[0].TargetPort = intstr.FromInt32(9091)
-	require.NoError(t, c.Update(t.Context(), verify))
-	check(true, false)
+	auth.Spec.Ports[0].TargetPort = intstr.FromInt32(9080)
+	require.NoError(t, c.Update(t.Context(), auth))
+	check(false)
 }
 
 func TestNamedReceiverRevokesAndRecoversWithoutARoute(t *testing.T) {

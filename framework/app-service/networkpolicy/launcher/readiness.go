@@ -45,7 +45,6 @@ func Ready(ctx context.Context, dc dynamic.Interface, check, space string) (bool
 			return false, err
 		}
 		routes = []Route{
-			{"os-framework", "authelia-entry-verify", "authelia-entry-verify", "authelia-entry-verify"},
 			{"os-framework", "vault-public-rpc", "vault-public-rpc", "vault-rpc-" + tenant},
 			{"os-framework", "vault-public-rpc-preflight", "vault-public-rpc", "vault-preflight-" + tenant},
 		}

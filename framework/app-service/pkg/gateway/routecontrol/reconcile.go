@@ -226,6 +226,25 @@ func reconcileGatewayMode(ctx context.Context, c client.Client, gw GatewayRef, s
 	if isApplicationSRR(srr) && !needsL4Authz(srr) && srrAuthMode(srr) != gateway.AuthModeNone {
 		return routeUnavailable(ctx, c, gw, srr, ReasonInvalidSpec, "unsupported application authorization mode")
 	}
+	if needsL4Authz(srr) {
+		direct, err := usesDirectTenantAuth(ctx, c, "user-space-"+entryTenant(srr))
+		if err != nil {
+			return waitForHTTPRouteMesh(ctx, c, gw, srr, err)
+		}
+		if direct {
+			// The release authorization path requires a tenant proxy. Withdraw a
+			// previously published entrance before removing its backend grant.
+			result, err := routeUnavailable(ctx, c, gw, srr, ReasonAwaitingDataPlane, "Protected Entry requires the tenant authorization proxy")
+			if err != nil {
+				return result, err
+			}
+			if err := deleteAutheliaReferenceGrant(ctx, c, srr); err != nil {
+				return result, err
+			}
+			// Keep fail-closed ext_authz attached while Envoy observes route withdrawal.
+			return result, applySecurityPolicy(ctx, c, srr)
+		}
+	}
 	if err := validateL4AuthzAuthorities(ctx, c, srr); err != nil {
 		return waitForHTTPRouteMesh(ctx, c, gw, srr, err)
 	}
