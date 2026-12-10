@@ -56,6 +56,9 @@ rules:
   - "/api/search/sync_search/"
   - "/api/share/smb_share_user/"
   verbs: ["*"]
+- nonResourceURLs:
+  - "/api/permission/*"
+  verbs: ["get"]
 
 ---
 apiVersion: rbac.authorization.k8s.io/v1
