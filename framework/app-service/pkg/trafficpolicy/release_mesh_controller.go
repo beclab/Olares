@@ -81,6 +81,9 @@ func (r *releaseMeshReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
 	if b.DeletionTimestamp != nil {
+		if r.nativeMode() && b.UID != "" && b.Namespace == "os-protected" && strings.HasPrefix(b.Name, "olares-mesh-infisical-") {
+			return ctrl.Result{}, r.apply(ctx, &b, nil)
+		}
 		return ctrl.Result{}, nil
 	}
 	profile := b.Labels[releaseMeshLabel]
@@ -98,7 +101,7 @@ func (r *releaseMeshReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 		!slices.Equal(b.Subjects, []rbac.Subject{subject}) ||
 		(release != profile && (profile == "os-framework" || release != profile+"-"+tenant)) {
 		err := fmt.Errorf("invalid release mesh delegation %s", req.NamespacedName)
-		if b.UID != "" && b.Namespace == "os-framework" && r.nativeMode() {
+		if b.UID != "" && r.nativeMode() && (b.Namespace == "os-framework" || b.Namespace == "os-protected" && strings.HasPrefix(b.Name, "olares-mesh-infisical-")) {
 			return ctrl.Result{}, errors.Join(err, r.withdrawGrants(ctx, &b))
 		}
 		return ctrl.Result{}, err
@@ -116,6 +119,9 @@ func (r *releaseMeshReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 			if client.IgnoreNotFound(err) != nil {
 				return ctrl.Result{}, err
 			}
+			if profile == "infisical" && r.nativeMode() && !catalog.LiveTenantSpace(&ns, tenant) {
+				return ctrl.Result{RequeueAfter: 5 * time.Second}, r.apply(ctx, &b, nil)
+			}
 			if apierrors.IsNotFound(err) || len(b.OwnerReferences) != 1 || b.OwnerReferences[0].APIVersion != "v1" || b.OwnerReferences[0].Kind != "Namespace" ||
 				b.OwnerReferences[0].Name != source || b.OwnerReferences[0].UID != ns.UID || ns.DeletionTimestamp != nil {
 				return ctrl.Result{}, errors.Join(fmt.Errorf("source namespace identity changed for %s", req.NamespacedName), r.withdrawGrants(ctx, &b))
@@ -123,8 +129,15 @@ func (r *releaseMeshReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 		}
 	}
 	if profile == "infisical" && r.nativeMode() {
-		// This enrollment was exclusively for the retired tenant proxy identity.
-		return ctrl.Result{}, r.apply(ctx, &b, nil)
+		if !slices.Contains(names, "provider-mesh") {
+			return ctrl.Result{RequeueAfter: 30 * time.Second}, r.apply(ctx, &b, nil)
+		}
+		var desired []unstructured.Unstructured
+		bound, err := r.desktopSecretsBound(ctx, &b, source, tenant)
+		if bound {
+			desired, err = r.desktopSecretsAccess(ctx, source, tenant)
+		}
+		return ctrl.Result{RequeueAfter: 5 * time.Second}, errors.Join(err, r.apply(ctx, &b, desired))
 	}
 	input := Inputs{Namespace: source, Tenant: tenant}
 	var states []systemObservation
