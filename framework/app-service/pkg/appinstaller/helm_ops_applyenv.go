@@ -42,9 +42,20 @@ func (h *HelmOps) ApplyEnv() error {
 	}
 	ok, err := h.WaitForStartUp()
 	if !ok {
-		klog.Errorf("Failed to wait for app %s startup", h.app.AppName)
-		return fmt.Errorf("app %s failed to start up", h.app.AppName)
+		klog.Errorf("Failed to wait for app %s startup err=%v", h.app.AppName, err)
+		return StartUpFailed(h.app.AppName, err)
 	}
 	klog.Infof("App %s applyenv successfully", h.app.AppName)
 	return nil
+}
+
+// StartUpFailed is the error for an operation whose pods did not start.
+// WaitForStartUp's own error says why (a pod-health signal such as
+// CrashLoopBackOff, an image that cannot be pulled, an unschedulable pod),
+// and it becomes the AM status message the user sees, so keep it.
+func StartUpFailed(app string, err error) error {
+	if err == nil {
+		return fmt.Errorf("app %s failed to start up", app)
+	}
+	return fmt.Errorf("app %s failed to start up: %w", app, err)
 }
