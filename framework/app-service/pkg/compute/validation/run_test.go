@@ -904,3 +904,50 @@ func TestUpgradeAbortsWhenPreviousWorkloadUnknown(t *testing.T) {
 		}
 	}
 }
+
+func TestResumeClusterPressureIgnoresRequiredDisk(t *testing.T) {
+	original := checkAppRequirement
+	t.Cleanup(func() { checkAppRequirement = original })
+
+	var seen *appcfg.ApplicationConfig
+	checkAppRequirement = func(_ string, cfg *appcfg.ApplicationConfig, _ v1alpha1.OpType) (constants.ResourceType, constants.ResourceConditionType, error) {
+		seen = cfg
+		return "", "", nil
+	}
+
+	origDisk := resource.MustParse("200Gi")
+	cfg := &appcfg.ApplicationConfig{
+		AppName: "app",
+		Requirement: appcfg.AppRequirement{
+			CPU:    resource.NewMilliQuantity(1000, resource.DecimalSI),
+			Memory: resource.NewQuantity(2<<30, resource.BinarySI),
+			Disk:   &origDisk,
+		},
+	}
+
+	decision, err := clusterPressureValidator{}.Validate(context.Background(), Input{
+		AppConfig: cfg,
+		Op:        v1alpha1.ResumeOp,
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !decision.OK {
+		t.Fatalf("expected OK decision, got %+v", decision)
+	}
+	if seen == nil {
+		t.Fatal("expected checkAppRequirement to be called")
+	}
+	if seen.Requirement.Disk != nil {
+		t.Fatalf("expected resume Requirement.Disk to be nil, got %v", seen.Requirement.Disk)
+	}
+	if seen.Requirement.CPU == nil || seen.Requirement.CPU.MilliValue() != 1000 {
+		t.Fatalf("expected CPU to be preserved, got %v", seen.Requirement.CPU)
+	}
+	if seen.Requirement.Memory == nil || seen.Requirement.Memory.Value() != 2<<30 {
+		t.Fatalf("expected Memory to be preserved, got %v", seen.Requirement.Memory)
+	}
+	if cfg.Requirement.Disk == nil || cfg.Requirement.Disk.Cmp(origDisk) != 0 {
+		t.Fatalf("original AppConfig.Requirement.Disk was mutated: got %v", cfg.Requirement.Disk)
+	}
+}
