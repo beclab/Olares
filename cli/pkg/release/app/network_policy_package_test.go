@@ -35,6 +35,7 @@ func TestReleasePackagesDirectAuthCharts(t *testing.T) {
 		assertNoPackagedMeshTemplates(t, config)
 		for path, source := range map[string]string{
 			"apps/systemserver/Chart.yaml":                            "framework/system-server/.olares/config/user/helm-charts/systemserver/Chart.yaml",
+			"apps/system-apps/templates/bfl-myapps-compat.yaml":       "apps/.olares/config/user/helm-charts/system-apps/templates/bfl-myapps-compat.yaml",
 			"apps/infisical/templates/traffic-policy-enrollment.yaml": "framework/infisical/.olares/config/user/helm-charts/infisical/templates/traffic-policy-enrollment.yaml",
 			"apps/infisical/templates/infisical_deploy.yaml":          "framework/infisical/.olares/config/user/helm-charts/infisical/templates/infisical_deploy.yaml",
 			"os-framework/templates/deploy/infisical_deploy.yaml":     "framework/infisical/.olares/config/cluster/deploy/infisical_deploy.yaml",
