@@ -180,7 +180,7 @@ func TestNoSubtreeHidesTheIdentityImport(t *testing.T) {
 	walk(root)
 
 	// The root binds viper, `files nfs` gates on the backend version, and
-	// `backups` arrives with a hook of its own from backups-sdk — that one
+	// `backups` arrives with a hook of its own from the backup SDK — that one
 	// is host-side and registered only when OLARES_CLI_REMOTE_ONLY is unset.
 	known := map[string]bool{
 		"olares-cli":           true,

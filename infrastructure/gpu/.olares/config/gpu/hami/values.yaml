@@ -4,7 +4,7 @@ nameOverride: ""
 fullnameOverride: ""
 namespaceOverride: ""
 imagePullSecrets: []
-version: "v2.6.33"
+version: "v2.6.34"
 
 # Nvidia GPU Parameters
 resourceName: "nvidia.com/gpu"

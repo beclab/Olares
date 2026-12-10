@@ -70,15 +70,30 @@ func (noProfileError) RecoveryAction() string {
 	return "olares-cli profile login --olares-id <id>"
 }
 
+// ErrProfileNotFound is returned when an explicitly named profile (the
+// global `--profile` flag) is not in config.json.
+type ErrProfileNotFound struct {
+	Key        string
+	ConfigFile string
+}
+
+func (e *ErrProfileNotFound) Error() string {
+	return fmt.Sprintf("profile %q not found in %s: run `olares-cli profile list` to see configured profiles", e.Key, e.ConfigFile)
+}
+
+func (e *ErrProfileNotFound) ErrorCode() string { return clierr.CodeAuthProfileNotFound }
+func (e *ErrProfileNotFound) Retryable() *bool  { return &no }
+func (e *ErrProfileNotFound) RecoveryAction() string {
+	return "olares-cli profile list"
+}
+
 // Resolve loads the on-disk profile and hands it to whichever provider owns
 // that kind of profile. ErrNoProfile is returned when there is no profile to
 // resolve, or when the provider declines one.
 //
-// `profileKey` is an optional override (e.g. the `--olares-id` flag on
-// `profile login` / `profile import`). When empty, the currently-selected
-// profile from config.json is used. There is intentionally no global
-// per-invocation flag that fills this in for normal verbs; identity is
-// switched explicitly via `olares-cli profile use <name>`.
+// `profileKey` is an optional override: the global `--profile` flag, or
+// `--olares-id` on `profile login` / `profile import`. When empty, the
+// currently-selected profile from config.json is used.
 func (c *CredentialProvider) Resolve(ctx context.Context, profileKey string) (*ResolvedProfile, error) {
 	cfg, err := cliconfig.LoadMultiProfileConfig()
 	if err != nil {
@@ -88,7 +103,7 @@ func (c *CredentialProvider) Resolve(ctx context.Context, profileKey string) (*R
 	if profileKey != "" {
 		profile = cfg.FindProfile(profileKey)
 		if profile == nil {
-			return nil, fmt.Errorf("profile %q not found in %s", profileKey, configFileForError())
+			return nil, &ErrProfileNotFound{Key: profileKey, ConfigFile: configFileForError()}
 		}
 	} else {
 		profile = cfg.Current()
