@@ -44,8 +44,6 @@ In this guide, you will learn how to:
 4. Click **Confirm**.
 5. Wait for installation to complete and the button to change to **Open**.
 
-If you are updating an existing installation, this update keeps your libraries, settings, and watch history. No migration is needed.
-
 ## Connect your Plex account
 
 You will see two entrances for Plex Media Server in Launchpad. Use **Plex Account Setup** to connect the server to your Plex account, then use **Plex Media Server** to manage libraries and play media.

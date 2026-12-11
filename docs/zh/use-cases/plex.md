@@ -48,8 +48,6 @@ Plex Media Server 是一款用于管理和串流播放视频、音乐的应用�
 4. 点击 **Confirm**。
 5. 等待安装完成，按钮变为 **Open**。
 
-如果已安装 Plex，本次更新会保留媒体库、设置和观看记录，无需手动迁移。
-
 ## 绑定 Plex 账号
 
 你会在 Launchpad 中看到 Plex Media Server 的两个入口。先通过 **Plex Account Setup** 将服务器绑定到自己的 Plex 账号，再通过 **Plex Media Server** 管理媒体库和播放内容。
