@@ -1,0 +1,47 @@
+# Olares One documentation
+
+> Olares One combines workstation-grade hardware with Olares OS to run a personal AI cloud. This index covers device-specific setup, access, hardware expansion, system updates, and recovery.
+
+Olares One runs the same Olares OS documented in the shared OS manual. For apps, files, accounts, developer tools, and general AI workflows, follow the shared documentation below. Do not apply Olares One BIOS, firmware, or disk-layout instructions to other hardware.
+
+Read the prerequisites and data-loss warnings in each linked guide before performing recovery, storage changes, or OS installation. Check the guide's supported OS and version before using its instructions.
+
+## Start here
+
+- [Olares One overview](https://www.olares.com/docs/one/): Documentation map and setup journey.
+- [Technical specifications](https://www.olares.com/docs/one/spec): Hardware components, ports, and specifications.
+- [First boot](https://www.olares.com/docs/one/first-boot): Initial setup and activation.
+- [Manage Olares through natural language](https://www.olares.com/docs/one/olares-onboarding): Get started with agent-assisted operations.
+- [Olares One FAQs](https://www.olares.com/docs/one/faq): Common device questions.
+- [Olares One known issues](https://www.olares.com/docs/one/known-issues): Device-specific issues and workarounds.
+
+## Access
+
+- [Access via VPN](https://www.olares.com/docs/one/access-olares-via-vpn): Connect remotely with LarePass VPN.
+- [Access on your local network](https://www.olares.com/docs/one/access-olares-via-local-domain): Connect using the local domain.
+- [Access the terminal](https://www.olares.com/docs/one/access-overview): Choose Control Hub, SSH, or a physical console.
+
+## Hardware expansion
+
+- [Expand storage with an external SSD](https://www.olares.com/docs/one/expand-storage-external-ssd): Attach external SSD storage.
+- [Expand storage with an NVMe SSD](https://www.olares.com/docs/one/expand-storage-internal-ssd): Add internal storage.
+- [Connect an eGPU](https://www.olares.com/docs/one/egpu): External GPU setup and OS-specific guides.
+- [Connect two Olares One devices](https://www.olares.com/docs/one/connect-two-olares-one): Set up a two-device cluster.
+- [Dual-boot with Windows](https://www.olares.com/docs/one/dual-boot-dual-drive): Set up Olares OS and Windows on separate drives.
+
+## Updates and recovery
+
+- [Update Olares One](https://www.olares.com/docs/one/update): Update Olares OS on the device.
+- [Manage BIOS and EC](https://www.olares.com/docs/one/update-firmware): Check and update device firmware.
+- [Factory reset](https://www.olares.com/docs/one/factory-reset): Reset Olares One and understand the data-loss consequences.
+- [Reinstall Olares OS](https://www.olares.com/docs/one/create-drive): Restore the OS using installation media.
+
+## Shared Olares documentation
+
+- [Olares documentation index](https://www.olares.com/docs/llms.txt): Shared OS guides, CLI, developer tools, and troubleshooting.
+- [System applications](https://www.olares.com/docs/manual/olares/): Everyday app, file, account, and system operations.
+- [Use cases](https://www.olares.com/docs/use-cases/): Local AI and self-hosted application workflows.
+
+## Other languages
+
+- [Olares One 中文索引](https://www.olares.com/docs/zh/one/llms.txt): Chinese-language Olares One documentation.

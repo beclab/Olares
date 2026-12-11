@@ -1,0 +1,52 @@
+# Olares documentation
+
+> Olares is an open-source personal cloud OS for running apps, AI agents, and LLMs on hardware you own. This index covers Olares OS, Olares One, LarePass, developer tools, and practical workflows.
+
+Olares OS is the software platform. Olares One is a hardware device that ships with Olares OS. Use the Olares One index for device-specific setup, hardware, and recovery; use the shared OS documentation for applications, files, accounts, and access on any supported hardware.
+
+LarePass is the client for Olares identity, activation, and secure access. Olares Space provides device management and optional cloud-assisted services.
+
+Follow the linked documentation for technical procedures and check each page's version requirements. Olares One hardware instructions do not necessarily apply to other Olares hosts. This is a curated index of the current documentation, not a complete page inventory.
+
+## Documentation entry points
+
+- [Olares overview](https://www.olares.com/docs/manual/overview): Product concepts and a map of the documentation.
+- [Olares One documentation index](https://www.olares.com/docs/one/llms.txt): First boot, hardware specifications, expansion, updates, and recovery.
+- [中文文档索引](https://www.olares.com/docs/zh/llms.txt): Chinese-language documentation entry points.
+
+## Install and access Olares OS
+
+- [Get started](https://www.olares.com/docs/manual/get-started/): Set up Olares on your own hardware.
+- [Install Olares](https://www.olares.com/docs/manual/get-started/install-olares): Choose an installation method for your host.
+- [Download LarePass](https://www.olares.com/docs/manual/larepass/): Get the client used to set up and access Olares.
+- [Access Olares services securely](https://www.olares.com/docs/manual/get-started/local-access): Choose how to reach Olares services from your devices.
+- [Access Olares services remotely via LarePass VPN](https://www.olares.com/docs/manual/larepass/private-network): Connect from anywhere through the LarePass private network.
+- [Access Olares services locally](https://www.olares.com/docs/manual/best-practices/local-access): Connect directly on your local network.
+- [Access the Olares terminal](https://www.olares.com/docs/manual/access-olares-terminal): Open a shell on the Olares host.
+
+## Use and maintain Olares OS
+
+- [System applications](https://www.olares.com/docs/manual/olares/): Guides to Desktop, Market, Files, Vault, Settings, and other system apps.
+- [Back up and restore Olares](https://www.olares.com/docs/manual/olares/settings/backup): Protect and restore Olares data.
+- [Olares Space account](https://www.olares.com/docs/manual/space/manage-accounts): Manage your Olares Space account and billing.
+
+## CLI and application development
+
+- [Olares CLI overview](https://www.olares.com/docs/developer/cli-overview): Command-line tools for operating Olares.
+- [Use Olares CLI with AI agents](https://www.olares.com/docs/developer/cli-install): Install Olares CLI and its Agent Skills, sign in, and complete a first task through an AI agent.
+- [Olares CLI Agent Skills](https://www.olares.com/docs/developer/cli-agent-skills): Skills that let AI agents operate Olares services.
+- [Develop Olares apps](https://www.olares.com/docs/developer/develop/): Build and package applications for Olares.
+- [OlaresManifest reference](https://www.olares.com/docs/developer/develop/package/manifest): Application package configuration.
+
+## Help
+
+- [FAQs](https://www.olares.com/docs/manual/help/faqs): Common questions about Olares, installation, and daily use.
+- [Help and troubleshooting](https://www.olares.com/docs/manual/help/): Troubleshooting guides and support resources.
+- [Known issues](https://www.olares.com/docs/manual/help/known-issues): Known Olares limitations and workarounds.
+- [Get technical support](https://www.olares.com/docs/manual/help/request-technical-support): Collect diagnostic information and request assistance.
+
+## Optional
+
+- [Use cases](https://www.olares.com/docs/use-cases/): Practical guides for local AI, agents, media, and self-hosted applications.
+- [Olares architecture](https://www.olares.com/docs/developer/concepts/system-architecture): System components and architecture.
+- [Documentation updates](https://www.olares.com/docs/manual/release-notes): New and updated documentation, including release-specific changes.
