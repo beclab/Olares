@@ -35,22 +35,6 @@ spec:
         {{- end }}
     spec:
       containers:
-        - name: provider-proxy
-          image: beclab/provider-proxy:0.1.2
-          imagePullPolicy: IfNotPresent
-          args:
-            - --logtostderr
-            - --insecure-listen-address=:28080
-            - --upstream=http://127.0.0.1:8090/
-          ports:
-            - containerPort: 28080
-          resources:
-            requests:
-              cpu: 10m
-              memory: 200Mi
-            limits:
-              cpu: "500m"
-              memory: 350Mi
         - image: beclab/integration-server:0.0.4
           imagePullPolicy: IfNotPresent
           name: integration
@@ -92,23 +76,6 @@ spec:
 apiVersion: v1
 kind: Service
 metadata:
-  name: integration-provider-svc
-  namespace: {{ $namespace }}
-spec:
-  type: ClusterIP
-  selector:
-    app: integration
-  ports:
-    - name: server
-      protocol: TCP
-      port: 28080
-      targetPort: 28080
-      appProtocol: http
-
----
-apiVersion: v1
-kind: Service
-metadata:
   name: integration-api
   namespace: {{ $namespace }}
 spec:
@@ -137,23 +104,12 @@ kind: ClusterRole
 metadata:
   name: backend:protected:integration-provider
 rules:
-  - apiGroups:
-      - "*"
-    resources:
-      - clusterrolebindings
-      - clusterroles
-      - namespaces
-    verbs:
-      - get
-      - list
-      - watch
-  - apiGroups:
-      - "*"
-    resources:
-      - tokenreviews
-      - subjectaccessreviews
-    verbs:
-      - create
+  - apiGroups: ["authentication.k8s.io"]
+    resources: ["tokenreviews"]
+    verbs: ["create"]
+  - apiGroups: ["authorization.k8s.io"]
+    resources: ["subjectaccessreviews"]
+    verbs: ["create"]
 
 ---
 apiVersion: rbac.authorization.k8s.io/v1

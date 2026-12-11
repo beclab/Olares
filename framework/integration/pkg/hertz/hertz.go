@@ -32,7 +32,6 @@ func HertzServer() error {
 	if err != nil {
 		return err
 	}
-	register(h)
 	registerNative(h, reviews)
 	h.Spin()
 	klog.Info("integration server stopped")

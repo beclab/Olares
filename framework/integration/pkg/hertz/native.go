@@ -93,6 +93,7 @@ func (r reviewer) authorize(ctx context.Context, path, peer, bearer string) int 
 }
 
 func registerNative(h *server.Hertz, r *reviewer) {
+	customizedRegister(h)
 	group := h.Group("/native", func(ctx context.Context, c *app.RequestContext) {
 		reviewCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
 		status := r.authorize(reviewCtx, string(c.Path()), string(c.GetHeader("l5d-client-id")), string(c.GetHeader("Authorization")))

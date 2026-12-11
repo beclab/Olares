@@ -29,11 +29,13 @@ func TestIntegrationAccountMeshManifests(t *testing.T) {
 		annotations["traffic.olares.io/mesh-ready"] != "true" || annotations["config.linkerd.io/default-inbound-policy"] != "deny" {
 		t.Fatalf("Integration does not roll into its own mesh identity: %v", annotations)
 	}
-	proxy := spec["containers"].([]any)[0].(map[string]any)
-	backend := spec["containers"].([]any)[1].(map[string]any)
-	if proxy["name"] != "provider-proxy" || !slices.Contains(proxy["args"].([]any), "--upstream=http://127.0.0.1:8090/") ||
-		!reflect.DeepEqual(backend["env"], []any{map[string]any{"name": "INFISICAL_URL", "value": "http://infisical-integration-reader.os-protected"}}) {
-		t.Fatalf("Integration lost its provider authorization boundary or fixed reader address: %v / %v", proxy["args"], backend["env"])
+	containers := spec["containers"].([]any)
+	if len(containers) != 1 || resources["Service/integration-provider-svc"] != nil || resources["Server/integration-provider"] != nil || resources["HTTPRoute/integration-files-accounts"] != nil {
+		t.Fatal("retired Integration provider is still exposed")
+	}
+	backend := containers[0].(map[string]any)
+	if backend["name"] != "integration" || !reflect.DeepEqual(backend["env"], []any{map[string]any{"name": "INFISICAL_URL", "value": "http://infisical-integration-reader.os-protected"}}) {
+		t.Fatal("unexpected Integration backend")
 	}
 	binding := resources["ClusterRoleBinding/backend:os-protected:integration-provider"]
 	if !reflect.DeepEqual(binding["subjects"], []any{map[string]any{"kind": "ServiceAccount", "name": "integration", "namespace": "os-protected"}}) ||
@@ -56,7 +58,6 @@ func TestIntegrationAccountMeshManifests(t *testing.T) {
 		paths                      []string
 		hosts                      []any
 	}{
-		{"integration-files-accounts", "integration-provider", "integration-provider-svc", "integration", []string{"os-internal"}, "os-framework", 28080, []string{"/api/account/list", "/api/account/retrieve"}, nil},
 		{"integration-native-accounts", "integration-api", "integration-api", "integration", []string{"os-internal", "backup-cluster-view"}, "os-framework", 8090, []string{"/native/api/account/list", "/native/api/account/retrieve"}, nil},
 		{"integration-native-cookies", "integration-api", "integration-api", "integration", []string{"download-cluster-view"}, "os-framework", 8090, []string{"/native/api/cookie/retrieve"}, nil},
 		{"infisical-integration-secrets", "infisical-vault", "infisical-integration-reader", "infisical", []string{"integration"}, "os-protected", 8080, []string{"/ListSecret", "/RetrieveSecret"}, []any{"infisical-integration-reader.os-protected"}},
@@ -106,7 +107,6 @@ func TestIntegrationAccountMeshOnlyGrantsVerifiedServiceEndpoints(t *testing.T) 
 		flow, sourceNS, sourceApp, service, targetApp string
 		port                                          int32
 	}{
-		{"files-integration", "os-framework", "files", "integration-provider-svc", "integration", 28080},
 		{"files-integration-api", "os-framework", "files", "integration-api", "integration", 8090},
 		{"backup-integration-api", "os-framework", "backup", "integration-api", "integration", 8090},
 		{"download-integration-api", "os-framework", "download", "integration-api", "integration", 8090},

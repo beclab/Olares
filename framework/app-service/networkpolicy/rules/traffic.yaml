@@ -300,7 +300,6 @@ transportServices:
   os-protected.infisical-integration-reader-8080: {namespace: os-protected, service: infisical-integration-reader, selector: {app: infisical}, port: 8080, targetPort: 8080}
   os-protected.infisical-service-8080: {namespace: os-protected, service: infisical-service, selector: {app: infisical}, port: 8080, targetPort: 8080, portName: sidecar}
   os-protected.integration-api-8090: {namespace: os-protected, service: integration-api, selector: {app: integration, linkerd.io/control-plane-ns: os-mesh, traffic.olares.io/platform-mesh: "true"}, port: 8090, targetPort: 8090}
-  os-protected.integration-provider-svc-28080: {namespace: os-protected, service: integration-provider-svc, selector: {app: integration}, port: 28080, targetPort: 28080}
   tenant-space.authelia-svc-80: {namespace: tenant-space, service: authelia-svc, selector: {app: authelia}, port: 80, targetPort: 80}
   tenant-space.bfl-80: {namespace: tenant-space, service: bfl, selector: {tier: bfl}, port: 80, targetPort: 8080}
   tenant-system.app-service-28080: {namespace: tenant-system, service: app-service, selector: {app: systemserver}, port: 28080, targetPort: 28080}
@@ -328,7 +327,6 @@ transportFlows:
     - {name: files-integration-api, caller: os-framework.files, target: os-protected.integration-api-8090, forwarding: proxy, podOnly: true}
     - {name: backup-integration-api, caller: os-framework.backup-integration, target: os-protected.integration-api-8090, forwarding: proxy, podOnly: true}
     - {name: download-integration-api, caller: os-framework.download-integration, target: os-protected.integration-api-8090, forwarding: proxy, podOnly: true}
-    - {name: files-integration, caller: os-framework.files, target: os-protected.integration-provider-svc-28080, forwarding: proxy, targetLabels: {traffic.olares.io/platform-mesh: "true"}, podOnly: true}
     - {name: integration-infisical, caller: os-protected.integration, target: os-protected.infisical-integration-reader-8080, forwarding: proxy, targetLabels: {traffic.olares.io/platform-mesh: "true"}, podOnly: true}
     - {name: notifications-directory, caller: os-framework.notifications-server, target: kubesphere-system.ks-apiserver-80, forwarding: native, nativeIngress: true}
     - {name: monitoring-kubesphere, caller: os-framework.monitoring-server, target: kubesphere-system.ks-apiserver-80, forwarding: native, nativeIngress: true, unmeshed: true}
@@ -1667,66 +1665,6 @@ meshManifests:
           kind: MeshTLSAuthentication
           name: infisical-integration-secrets
   integration_mesh: |
-    apiVersion: policy.linkerd.io/v1beta3
-    kind: Server
-    metadata:
-      name: integration-provider
-      namespace: os-protected
-    spec:
-      podSelector:
-        matchLabels:
-          app: integration
-      port: 28080
-      proxyProtocol: HTTP/1
-      accessPolicy: deny
-    ---
-    apiVersion: gateway.networking.k8s.io/v1
-    kind: HTTPRoute
-    metadata:
-      name: integration-files-accounts
-      namespace: os-protected
-    spec:
-      parentRefs:
-        - group: policy.linkerd.io
-          kind: Server
-          name: integration-provider
-      rules:
-        - matches:
-            - method: POST
-              path:
-                type: Exact
-                value: /api/account/list
-            - method: POST
-              path:
-                type: Exact
-                value: /api/account/retrieve
-    ---
-    apiVersion: policy.linkerd.io/v1alpha1
-    kind: MeshTLSAuthentication
-    metadata:
-      name: integration-files-accounts
-      namespace: os-protected
-    spec:
-      identityRefs:
-        - kind: ServiceAccount
-          name: os-internal
-          namespace: os-framework
-    ---
-    apiVersion: policy.linkerd.io/v1alpha1
-    kind: AuthorizationPolicy
-    metadata:
-      name: integration-files-accounts
-      namespace: os-protected
-    spec:
-      targetRef:
-        group: gateway.networking.k8s.io
-        kind: HTTPRoute
-        name: integration-files-accounts
-      requiredAuthenticationRefs:
-        - group: policy.linkerd.io
-          kind: MeshTLSAuthentication
-          name: integration-files-accounts
-    ---
     apiVersion: policy.linkerd.io/v1beta3
     kind: Server
     metadata:

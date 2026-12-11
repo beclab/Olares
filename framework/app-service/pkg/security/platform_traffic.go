@@ -173,7 +173,6 @@ const (
 	systemServerFilesIngressName      = "olares-platform-systemserver-files-ingress"
 	tenantFSNotifyKvrocksIngressName  = "olares-platform-tenant-fsnotify-kvrocks-ingress"
 	filesFSNotifyFlowName             = "files-fsnotify"
-	filesIntegrationFlowName          = "files-integration"
 	integrationInfisicalFlowName      = "integration-infisical"
 )
 
@@ -651,7 +650,7 @@ func (flow platformServiceFlow) matchesService(service *corev1.Service) bool {
 		!maps.Equal(service.Spec.Selector, serviceSelector) {
 		return false
 	}
-	requiresHTTP := flow.name == filesIntegrationFlowName || flow.name == integrationInfisicalFlowName || flow.service == integrationAPIService
+	requiresHTTP := flow.name == integrationInfisicalFlowName || flow.service == integrationAPIService
 	if (flow.name == filesFSNotifyFlowName || requiresHTTP) && exactIPCIDR(service.Spec.ClusterIP) == "" {
 		return false
 	}

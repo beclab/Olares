@@ -135,6 +135,9 @@ func TestNativeAccountHTTP(t *testing.T) {
 	}{
 		{"POST", path, "Bearer fixture", 403}, {"POST", path, "", 401}, {"GET", path, "Bearer fixture", 404},
 		{"POST", "/native/api/cookie/retrieve", "Bearer fixture", 403},
+		{"POST", "/api/account/list", "Bearer fixture", 404},
+		{"POST", "/api/account/retrieve", "Bearer fixture", 404},
+		{"POST", "/api/cookie/retrieve", "Bearer fixture", 404},
 	} {
 		if got := post(tc.method, tc.path, tc.token).Code; got != tc.status {
 			t.Errorf("%s %s: got %d want %d", tc.method, tc.path, got, tc.status)
