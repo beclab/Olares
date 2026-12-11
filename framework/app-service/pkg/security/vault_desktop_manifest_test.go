@@ -43,8 +43,8 @@ func desktopAssetInit(t *testing.T) corev1.Container {
 }
 
 const marketProvider = "upstream AppstoreBackendServer {\n  server market:28080;\n}\n    location /app-store/ {\n        proxy_pass http://AppstoreBackendServer;\n    }\n"
-const settingsBackup = "    location /apis/backup {\n        proxy_pass http://BackupServer;\n    }\n"
-const controlMiddleware = "    location /middleware {\n        proxy_pass http://Middleware;\n    }\n"
+const settingsBackup = "upstream BackupServer {\n  server backup:28080;\n}\n    location /apis/backup {\n        proxy_pass http://BackupServer;\n    }\n"
+const controlMiddleware = "upstream Middleware {\n  server middleware:28080;\n}\n    location /middleware {\n        proxy_pass http://Middleware;\n    }\n"
 
 func TestDesktopStagesOnlyTheVaultPublicRPC(t *testing.T) {
 	init := desktopAssetInit(t)

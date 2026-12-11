@@ -30,6 +30,7 @@ func TestDesktopDirectDependenciesReleaseRendering(t *testing.T) {
 		require.Nil(t, docs["Service/desktop-secrets"])
 		containers, _, _ := unstructured.NestedFieldNoCopy(docs["Deployment/olares-app-deployment"], "spec", "template", "spec", "containers")
 		urls := make(map[string]string)
+		var meshNamespace any
 		for _, c := range containers.([]any) {
 			if c.(map[string]any)["name"] != "user-service" {
 				continue
@@ -37,18 +38,22 @@ func TestDesktopDirectDependenciesReleaseRendering(t *testing.T) {
 			for _, e := range c.(map[string]any)["env"].([]any) {
 				env := e.(map[string]any)
 				switch env["name"] {
+				case "OLARES_DESKTOP_MESH_NAMESPACE":
+					meshNamespace = env["valueFrom"]
 				case "OLARES_DESKTOP_SECRETS_URL", "OLARES_DESKTOP_BFL_URL":
 					urls[env["name"].(string)] = env["value"].(string)
 				}
 			}
 		}
 		if direct {
+			require.Equal(t, map[string]any{"fieldRef": map[string]any{"fieldPath": "metadata.labels['linkerd.io/control-plane-ns']"}}, meshNamespace)
 			require.Equal(t, map[string]string{
 				"OLARES_DESKTOP_SECRETS_URL": "http://infisical-service.os-protected:8080",
 				"OLARES_DESKTOP_BFL_URL":     "http://bfl." + space + ":80",
 			}, urls)
 		} else {
 			require.Empty(t, urls)
+			require.Nil(t, meshNamespace)
 		}
 	}
 	const file = "../../../infisical/.olares/config/user/helm-charts/infisical/templates/traffic-policy-enrollment.yaml"

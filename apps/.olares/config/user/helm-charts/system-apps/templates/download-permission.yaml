@@ -11,17 +11,3 @@ subjects:
   - kind: ServiceAccount
     name: system-frontend
     namespace: user-space-{{ .Values.bfl.username }}
-
----
-apiVersion: v1
-kind: Service
-metadata:
-  name: download
-  namespace: user-system-{{ .Values.bfl.username }}
-spec:
-  # Reserve the legacy service name without selecting tenant workloads.
-  type: ClusterIP
-  ports:
-    - protocol: TCP
-      port: 28080
-      targetPort: 28080

@@ -47,18 +47,3 @@ roleRef:
 subjects:
 - kind: User
   name: '{{ .Values.bfl.username }}'
-
-
----
-apiVersion: v1
-kind: Service
-metadata:
-  name: middleware
-  namespace: user-space-{{ .Values.bfl.username }}
-spec:
-  # Static Nginx upstreams require DNS during startup. This retired endpoint has no backends.
-  type: ClusterIP
-  ports:
-    - protocol: TCP
-      port: 28080
-      targetPort: 28080
