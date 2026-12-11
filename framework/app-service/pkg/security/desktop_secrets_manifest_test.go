@@ -11,7 +11,7 @@ import (
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 )
 
-func TestDesktopSecretReleaseRendering(t *testing.T) {
+func TestDesktopDirectDependenciesReleaseRendering(t *testing.T) {
 	const space = "user-space-alice"
 	values := map[string]any{"bfl": map[string]any{"username": "alice"}, "userspace": map[string]any{"appCache": "/cache", "appData": "/app", "userData": "/user"}}
 	scheme := runtime.NewScheme()
@@ -29,22 +29,26 @@ func TestDesktopSecretReleaseRendering(t *testing.T) {
 		require.NoError(t, err)
 		require.Nil(t, docs["Service/desktop-secrets"])
 		containers, _, _ := unstructured.NestedFieldNoCopy(docs["Deployment/olares-app-deployment"], "spec", "template", "spec", "containers")
-		var url string
+		urls := make(map[string]string)
 		for _, c := range containers.([]any) {
 			if c.(map[string]any)["name"] != "user-service" {
 				continue
 			}
 			for _, e := range c.(map[string]any)["env"].([]any) {
 				env := e.(map[string]any)
-				if env["name"] == "OLARES_DESKTOP_SECRETS_URL" {
-					url = env["value"].(string)
+				switch env["name"] {
+				case "OLARES_DESKTOP_SECRETS_URL", "OLARES_DESKTOP_BFL_URL":
+					urls[env["name"].(string)] = env["value"].(string)
 				}
 			}
 		}
 		if direct {
-			require.Equal(t, "http://infisical-service.os-protected:8080", url)
+			require.Equal(t, map[string]string{
+				"OLARES_DESKTOP_SECRETS_URL": "http://infisical-service.os-protected:8080",
+				"OLARES_DESKTOP_BFL_URL":     "http://bfl." + space + ":80",
+			}, urls)
 		} else {
-			require.Empty(t, url)
+			require.Empty(t, urls)
 		}
 	}
 	const file = "../../../infisical/.olares/config/user/helm-charts/infisical/templates/traffic-policy-enrollment.yaml"

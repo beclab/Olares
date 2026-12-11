@@ -437,6 +437,8 @@ spec:
             {{- if $direct }}
             - name: OLARES_DESKTOP_SECRETS_URL
               value: "http://infisical-service.os-protected:8080"
+            - name: OLARES_DESKTOP_BFL_URL
+              value: {{ printf "http://bfl.%s:80" $userspacenamespace | quote }}
             {{- end }}
             - name: MY_NAME
               value: '{{ .Values.bfl.username }}'
