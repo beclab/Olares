@@ -886,7 +886,7 @@ func (h *HelmOps) checkIfStartup(pods []corev1.Pod, isServerSide bool) (bool, er
 	for _, pod := range pods {
 		creationTime := pod.GetCreationTimestamp()
 		pendingDuration := time.Since(creationTime.Time)
-		pendingKind, err := h.getPendingKind(&pod)
+		pendingKind, err := h.getPendingKind(pod)
 		if err != nil {
 			return false, err
 		}
@@ -960,22 +960,17 @@ func containerWaitingSummary(pod *corev1.Pod) string {
 	return ""
 }
 
-func (h *HelmOps) getPendingKind(pod *corev1.Pod) (string, error) {
-	fieldSelector := fields.OneTermEqualSelector("involvedObject.name", pod.Name).String()
-	events, err := h.client.KubeClient.Kubernetes().CoreV1().Events(pod.Namespace).List(h.ctx, metav1.ListOptions{
-		FieldSelector: fieldSelector,
-	})
+func (h *HelmOps) getPendingKind(pod corev1.Pod) (string, error) {
+	events, err := h.podEvents(pod)
 	if err != nil {
 		return "", err
 	}
-	pendingKind := ""
-	for _, event := range events.Items {
+	for _, event := range events {
 		if event.Reason == utils.PendingKindInSufficientGPU {
-			pendingKind = utils.PendingKindInSufficientGPU
-			break
+			return utils.PendingKindInSufficientGPU, nil
 		}
 	}
-	return pendingKind, nil
+	return "", nil
 }
 
 type applicationSettingsSubPolicy struct {
@@ -1226,17 +1221,19 @@ func (h *HelmOps) podHealthInput() (podhealth.Input, bool) {
 		return podhealth.Input{}, false
 	}
 	return podhealth.Input{
-		Pods: pods.Items,
-		FetchEvents: func(pod corev1.Pod) ([]corev1.Event, error) {
-			fieldSelector := fields.OneTermEqualSelector("involvedObject.name", pod.Name).String()
-			events, err := h.client.KubeClient.Kubernetes().CoreV1().Events(pod.Namespace).
-				List(h.ctx, metav1.ListOptions{FieldSelector: fieldSelector})
-			if err != nil {
-				return nil, err
-			}
-			return events.Items, nil
-		},
+		Pods:        pods.Items,
+		FetchEvents: h.podEvents,
 	}, true
+}
+
+func (h *HelmOps) podEvents(pod corev1.Pod) ([]corev1.Event, error) {
+	selector := fields.OneTermEqualSelector(utils.EventInvolvedObjectUIDField, string(pod.UID))
+	events, err := h.client.KubeClient.Kubernetes().CoreV1().Events(pod.Namespace).
+		List(h.ctx, metav1.ListOptions{FieldSelector: selector.String()})
+	if err != nil {
+		return nil, err
+	}
+	return events.Items, nil
 }
 
 func (h *HelmOps) App() *appcfg.ApplicationConfig {

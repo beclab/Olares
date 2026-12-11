@@ -17,6 +17,7 @@ import (
 	"k8s.io/client-go/kubernetes"
 	kubefake "k8s.io/client-go/kubernetes/fake"
 	"k8s.io/client-go/rest"
+	kubetesting "k8s.io/client-go/testing"
 )
 
 type fakeKubeClient struct{ k kubernetes.Interface }
@@ -86,6 +87,24 @@ func TestIsStartUp_RolledOutAndStarted(t *testing.T) {
 	ok, err := h.isStartUp()
 	if !ok || err != nil {
 		t.Fatalf("isStartUp = %v, %v; want true", ok, err)
+	}
+}
+
+func TestStartupLooksUpEventsForCurrentPodUID(t *testing.T) {
+	pod := startedPod("vllm-1", false)
+	pod.UID = "replacement-uid"
+	h := startupOps()
+	if _, err := h.checkIfStartup([]corev1.Pod{*pod}, false); err != nil {
+		t.Fatal(err)
+	}
+	actions := h.client.KubeClient.Kubernetes().(*kubefake.Clientset).Actions()
+	if len(actions) != 1 || !actions[0].Matches("list", "events") {
+		t.Fatalf("expected one event list, got %v", actions)
+	}
+	list := actions[0].(kubetesting.ListAction)
+	uid, ok := list.GetListRestrictions().Fields.RequiresExactMatch("involvedObject.uid")
+	if list.GetNamespace() != pod.Namespace || !ok || uid != string(pod.UID) {
+		t.Fatalf("event query used namespace %q, selector %q", list.GetNamespace(), list.GetListRestrictions().Fields)
 	}
 }
 
