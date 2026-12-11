@@ -330,6 +330,10 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
                   ]
                 },
                 {
+                  text: "H3 Image",
+                  link: "/zh/use-cases/h3-image",
+                },
+                {
                   text: "Qwen Image 2.1",
                   link: "/zh/use-cases/qwen-image-2.1",
                 },

@@ -326,6 +326,10 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
               collapsed: true,
               items: [
                 {
+                  text: "H3 Image",
+                  link: "/use-cases/h3-image",
+                },
+                {
                   text: "Qwen Image 2.1",
                   link: "/use-cases/qwen-image-2.1",
                 },
