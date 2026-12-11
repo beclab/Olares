@@ -6,7 +6,7 @@ head:
     - name: keywords
       content: "Olares, Rerun, Supabase, email sign-in, browser engine"
 app_version: "0.1.19"
-doc_version: "1.7"
+doc_version: "1.8"
 doc_updated: "2026-12-11"
 ---
 
@@ -24,6 +24,27 @@ Rerun pairs an AI coworker with a browser and persistent files. You can install 
 Use an **amd64** Olares device and configure outgoing email (SMTP) for the current Olares user. Rerun uses this sender and its security setting to deliver sign-in codes. Supabase keeps its own email templates.
 
 Use the existing local **Supabase** Market app (0.0.15 or later) under the same user. Rerun connects through the session pool port that Supabase publishes on your Olares device. The installer creates a separate database inside that instance. Rerun has its own accounts and file buckets. You can use the same email address in another app and sign in to each independently.
+
+## Get the two Supabase keys
+
+Use an administrator account for the Olares instance that hosts Supabase. Copy the existing values once. Reading them does not rotate the keys used by other apps.
+
+| Rerun installation field | Value from Supabase |
+| --- | --- |
+| `SUPABASE_PUBLISHABLE_KEY` | `ANON_KEY` (anon) |
+| `SUPABASE_SECRET_KEY` | `SERVICE_ROLE_KEY` (service_role) |
+
+**With Lares.** Ask: “Find the running Studio pod for my local Supabase Market app. Give me the two read-only commands for my terminal to retrieve ANON_KEY and SERVICE_ROLE_KEY from /runtime/keys.env in the studio container. Keep the key values out of this chat.” Run the commands locally and paste each result into its matching Market field.
+
+**With the Olares CLI.** In your administrator terminal, replace `USER` with the Olares username that owns Supabase. Run the first command and replace `POD` in the next two commands with the running pod named `supabase-…` that contains the `studio` container.
+
+```sh
+olares-cli cluster pod list -n supabase-USER
+olares-cli cluster pod exec supabase-USER/POD -c studio -- sh -ec '. /runtime/keys.env && printenv ANON_KEY'
+olares-cli cluster pod exec supabase-USER/POD -c studio -- sh -ec '. /runtime/keys.env && printenv SERVICE_ROLE_KEY'
+```
+
+The service role key can bypass row-level security. Keep its value in your private terminal and the Rerun installation form.
 
 ## Install and sign in
 

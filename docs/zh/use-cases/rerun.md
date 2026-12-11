@@ -6,7 +6,7 @@ head:
     - name: keywords
       content: "Olares, Rerun, Supabase, 邮箱登录, 浏览器引擎"
 app_version: "0.1.19"
-doc_version: "1.7"
+doc_version: "1.8"
 doc_updated: "2026-12-11"
 ---
 
@@ -28,6 +28,27 @@ Rerun 为 AI 同事提供浏览器和可持久保存的文件。你可以复用�
 准备一台 **amd64** 架构的 Olares 设备，并为当前 Olares 用户配置 SMTP。Rerun 按这个发件服务及其加密设置发送验证码，Supabase 保留自己的邮件模板。
 
 使用同一用户已安装的市场版 **Supabase**（0.0.15 或更高版本）。Rerun 通过 Supabase 在 Olares 设备上开放的会话连接池端口连接数据库。安装程序会在这个实例中创建专用数据库。Rerun 拥有独立的账号和文件桶，同一邮箱可以分别登录不同的应用。
+
+## 获取两个 Supabase 密钥
+
+使用本机 Olares 管理员账号，复制 Supabase 已有的两个值。读取密钥不会轮换其他应用正在使用的密钥。
+
+| Rerun 安装字段 | 对应的 Supabase 密钥 |
+| --- | --- |
+| `SUPABASE_PUBLISHABLE_KEY` | `ANON_KEY`（anon） |
+| `SUPABASE_SECRET_KEY` | `SERVICE_ROLE_KEY`（service_role） |
+
+**通过 Lares 查找。** 可以直接问：“帮我找到本机市场版 Supabase 正在运行的 Studio Pod，给我两条可以直接在本机终端运行的只读命令，分别从 studio 容器的 /runtime/keys.env 读取 ANON_KEY 和 SERVICE_ROLE_KEY。聊天里只给命令，不显示密钥值。”在自己的终端运行命令，把两个结果分别粘贴到对应的安装字段。
+
+**通过 Olares CLI 查找。** 在管理员终端将 `USER` 替换为安装 Supabase 的 Olares 用户名。先运行第一条命令，找到名称以 `supabase-` 开头、包含 `studio` 容器且正在运行的 Pod，再用它的完整名称替换后两条命令中的 `POD`。
+
+```sh
+olares-cli cluster pod list -n supabase-USER
+olares-cli cluster pod exec supabase-USER/POD -c studio -- sh -ec '. /runtime/keys.env && printenv ANON_KEY'
+olares-cli cluster pod exec supabase-USER/POD -c studio -- sh -ec '. /runtime/keys.env && printenv SERVICE_ROLE_KEY'
+```
+
+服务角色密钥可绕过行级安全策略。请仅在自己的终端查看，并粘贴到 Rerun 安装表单。
 
 ## 安装并登录
 
