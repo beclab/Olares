@@ -19,10 +19,8 @@ rules:
   verbs: ["*"]
 
 ---
-# backup-server reads this user's backup repository passwords as itself,
-# and may call nothing else of settings. It used to mint a token for the
-# user's user-backend account, which needed permission to mint tokens for
-# any account and carried all of user-backend's routes.
+# backup-server reads this user's backup repository passwords with its own
+# service account, and may call nothing else of settings.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
