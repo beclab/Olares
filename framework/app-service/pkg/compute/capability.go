@@ -139,8 +139,14 @@ var nvidiaRegister = DeviceRegister{
 	Handshake:  constants.NodeHandshakeKey,
 }
 
-// intelMemorySliceReserve matches the default of HAMi's intel.memoryReserve.
-const intelMemorySliceReserve = 256 * mib
+// intelMemorySliceReserve matches HAMi's intel.memoryReserve, now 0. The
+// reserve was booked for driver and runtime memory libvxpu could not count;
+// since intel-device-plugin 1.2.1 memory slices run with libvxpu's driver
+// accounting, so that memory is inside the quota and a reserve charged it
+// twice. Keep the two in step: a reserve here that HAMi does not book only
+// leaves room unused, but none here while HAMi books one binds slices HAMi
+// cannot place.
+const intelMemorySliceReserve = 0
 
 // CapabilityFor returns the capability row for a mode. The SupportTypes slice
 // is a copy, so callers may modify it.
