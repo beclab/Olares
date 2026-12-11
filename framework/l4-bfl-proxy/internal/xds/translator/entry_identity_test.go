@@ -45,7 +45,7 @@ func TestEntryEdgeIdentityContract(t *testing.T) {
 		}
 		require.True(t, found)
 		found = false
-		for _, v := range autheliaAuthorizationRequest("alice").HeadersToAdd {
+		for _, v := range autheliaAuthorizationRequest("alice", "").HeadersToAdd {
 			if v.Key == name {
 				found = true
 				require.Equal(t, "%DOWNSTREAM_REMOTE_ADDRESS_WITHOUT_PORT%", v.Value)

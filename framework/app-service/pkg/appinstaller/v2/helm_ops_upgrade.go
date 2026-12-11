@@ -2,7 +2,9 @@ package v2
 
 import (
 	"errors"
+
 	"github.com/beclab/Olares/framework/app-service/pkg/appcfg"
+	v1 "github.com/beclab/Olares/framework/app-service/pkg/appinstaller"
 	"github.com/beclab/Olares/framework/app-service/pkg/errcode"
 	"github.com/beclab/Olares/framework/app-service/pkg/helm"
 	"github.com/beclab/Olares/framework/app-service/pkg/kubesphere"
