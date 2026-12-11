@@ -28,9 +28,10 @@ func TestDesktopFilesStagesNativeAndLegacy(t *testing.T) {
 		require.NoError(t, corev1.AddToScheme(scheme))
 		cluster := activationLookupClient{dynamicfake.NewSimpleDynamicClient(scheme, cm)}
 		values := map[string]any{"bfl": map[string]any{"username": "alice"}, "userspace": map[string]any{"appCache": "/cache", "appData": "/app", "userData": "/user"}}
-		resources, err := renderMeshWithCluster(t, "system-apps", "user-space-alice", true, values, cluster, templates+"olares-app.yaml", templates+"files-provider.yaml")
+		resources, err := renderMeshWithCluster(t, "system-apps", "user-space-alice", true, values, cluster, templates+"olares-app.yaml", templates+"files-provider.yaml", templates+"seafile-provider.yaml")
 		require.NoError(t, err)
 		require.Equal(t, !direct, resources["Service/files"] != nil)
+		require.Equal(t, !direct, resources["Service/seafile"] != nil)
 		raw, err := syaml.Marshal(resources["Deployment/olares-app-deployment"])
 		require.NoError(t, err)
 		var deploy appsv1.Deployment
@@ -43,11 +44,12 @@ func TestDesktopFilesStagesNativeAndLegacy(t *testing.T) {
 		}
 		require.NotEmpty(t, init.Command)
 		const location = "location /api {\n proxy_pass http://files:28080;\n proxy_set_header X-Forwarded-Host $http_host;\n proxy_set_header Host $host;\n}\n"
+		const seahub = "location /seahub/ {\n proxy_pass http://seafile/;\n proxy_set_header X-Forwarded-Host $host;\n}\n"
 		source, dest := t.TempDir(), t.TempDir()
 		require.NoError(t, os.Mkdir(filepath.Join(source, "nginxs"), 0755))
 		for name, conf := range map[string]string{
 			"market": marketProvider, "vault": "location /server {\n proxy_pass http://vault:28080;\n}\n", "dashboard-control-hub": controlMiddleware,
-			"settings": settingsBackup + strings.Repeat(location, 2), "share": strings.Repeat(location, 3), "files": strings.Repeat(location, 13),
+			"settings": settingsBackup + strings.Repeat(location, 2), "share": strings.Repeat(location, 3), "files": strings.Repeat(location, 13) + seahub, "desktop": seahub,
 		} {
 			require.NoError(t, os.WriteFile(filepath.Join(source, "nginxs", name+".conf"), []byte(conf), 0644))
 		}
@@ -57,15 +59,22 @@ func TestDesktopFilesStagesNativeAndLegacy(t *testing.T) {
 		cmd.Dir = source
 		output, err := cmd.CombinedOutput()
 		require.NoError(t, err, string(output))
-		for site, entry := range map[string]string{"settings": "settings", "files": "private", "share": "share"} {
+		for site, entry := range map[string]string{"settings": "settings", "files": "private", "share": "share", "desktop": "desktop"} {
 			file, err := os.ReadFile(filepath.Join(dest, "nginxs", site+".conf"))
 			require.NoError(t, err)
 			conf := string(file)
 			if !direct {
-				require.Contains(t, conf, "http://files:28080;")
+				if site != "desktop" {
+					require.Contains(t, conf, "http://files:28080;")
+				}
+				if site == "desktop" || site == "files" {
+					require.Contains(t, conf, seahub)
+				}
 				continue
 			}
 			require.NotContains(t, conf, "http://files:28080")
+			require.NotContains(t, conf, "http://seafile/;")
+			require.Contains(t, conf, "proxy_pass http://files-desktop.os-framework:8189;")
 			require.Contains(t, conf, "proxy_set_header X-Olares-Files-Entry "+entry+";")
 			require.Contains(t, conf, "proxy_set_header X-Bfl-User \"\";")
 			require.Contains(t, conf, "proxy_set_header l5d-require-id os-internal.os-framework.serviceaccount.identity.os-mesh.cluster.local;")

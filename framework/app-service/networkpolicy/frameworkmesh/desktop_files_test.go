@@ -8,13 +8,26 @@ import (
 )
 
 func TestDesktopFilesRequiresAcceptedTenantBoundReceiver(t *testing.T) {
-	for _, entry := range []string{"private", "share", "settings", "client"} {
+	for _, entry := range []string{"private", "share", "settings", "client", "desktop"} {
 		t.Run(entry, func(t *testing.T) {
 			objects := append(DesktopFilesGrant("alice", entry), listener(FilesDesktopServer))
 			if len(objects) != 4 {
 				t.Fatal("missing Files identity, route or listener")
 			}
 			route := &objects[0]
+			if entry == "desktop" || entry == "share" {
+				rules, _, err := unstructured.NestedSlice(route.Object, "spec", "rules")
+				if err != nil || len(rules) != 1 {
+					t.Fatal("invalid Files route rules", err)
+				}
+				matches := rules[0].(map[string]any)["matches"].([]any)
+				for _, raw := range matches {
+					path, _, _ := unstructured.NestedString(raw.(map[string]any), "path", "value")
+					if (entry == "desktop") != (path == "/seahub") {
+						t.Fatalf("unexpected path %q for %s", path, entry)
+					}
+				}
+			}
 			route.SetGeneration(2)
 			route.Object["status"] = map[string]any{"parents": []any{map[string]any{"controllerName": "linkerd.io/policy-controller", "parentRef": map[string]any{"group": policyGroup, "kind": "Server", "name": FilesDesktopServer}, "conditions": []any{map[string]any{"type": "Accepted", "status": "True", "observedGeneration": int64(2)}}}}}
 			read := func(kind, name string) (*unstructured.Unstructured, error) {

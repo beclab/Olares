@@ -18,7 +18,9 @@ func DesktopFilesGrant(tenant, entry string) []unstructured.Unstructured {
 	var paths []string
 	switch entry {
 	case "private":
-		paths = []string{"/api", "/provider", "/share_link", "/upload", "/seafhttp"}
+		paths = []string{"/api", "/provider", "/share_link", "/upload", "/seafhttp", "/seahub"}
+	case "desktop":
+		paths = []string{"/seahub"}
 	case "settings":
 		paths = []string{"/api/resources", "/api/nodes"}
 	case "share":

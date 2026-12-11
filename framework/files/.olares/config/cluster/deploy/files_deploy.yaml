@@ -756,9 +756,15 @@ data:
       map "$http_x_olares_files_entry:$http_x_forwarded_host" $files_origin {
         default "";
         "client:" files.internal;
+        "~^desktop:(?<files_desktop_host>desktop\.[a-z0-9.-]+)$" $files_desktop_host;
         "~^private:(?<files_private_host>files\.[a-z0-9.-]+)$" $files_private_host;
         "~^settings:(?<files_settings_host>settings\.[a-z0-9.-]+)$" $files_settings_host;
         "~^share:(?<files_share_host>share\.[a-z0-9.-]+)$" $files_share_host;
+      }
+      map "$http_x_olares_files_entry:$request_method:$uri" $seahub_allowed {
+        default 0;
+        "~^(desktop|private):" 1;
+        "client:GET:/seahub/api/v2.1/search-file/" 1;
       }
       include /etc/nginx/conf.d/*.conf;
     }
@@ -770,16 +776,22 @@ data:
       if ($files_desktop_tenant = "") { return 403; }
       if ($http_x_bfl_user != $files_desktop_tenant) { return 403; }
       if ($files_origin = "") { return 403; }
+      proxy_http_version 1.1;
+      proxy_request_buffering off;
+      proxy_buffering off;
+      proxy_read_timeout 1800s;
+      proxy_send_timeout 1800s;
+      proxy_set_header Host $files_origin;
+      proxy_set_header X-Forwarded-Host $files_origin;
+      proxy_set_header X-Bfl-User $files_desktop_tenant;
+      proxy_set_header l5d-client-id "";
+      proxy_set_header X-Olares-Files-Entry "";
+      location /seahub/ {
+        if ($seahub_allowed = 0) { return 403; }
+        client_max_body_size 2000M;
+        proxy_pass http://seafile/;
+      }
       location / {
-        proxy_http_version 1.1;
-        proxy_request_buffering off;
-        proxy_buffering off;
-        proxy_read_timeout 1800s;
-        proxy_send_timeout 1800s;
-        proxy_set_header Host $files_origin;
-        proxy_set_header X-Bfl-User $files_desktop_tenant;
-        proxy_set_header l5d-client-id "";
-        proxy_set_header X-Olares-Files-Entry "";
         proxy_pass http://127.0.0.1:80;
       }
     }

@@ -357,11 +357,16 @@ spec:
               # settings). Change only the known Files upstream and its identity headers.
               stage_files() {
                 conf="$dest/nginxs/$1.conf"
-                awk -v entry="$2" -v expected="$3" '
-                  $1 == "location" { native = 0 }
-                  $1 == "proxy_pass" && $2 ~ /^http:\/\/files:28080[;\/]/ {
+                awk -v entry="$2" -v expected="$3" -v expect_seahub="$4" '
+                  $1 == "location" { native = 0; seahub = ($2 == "/seahub/" && $3 == "{") }
+                  $1 == "proxy_pass" && ($2 ~ /^http:\/\/files:28080[;\/]/ || (seahub && $2 == "http://seafile/;")) {
                     native = 1
-                    count++
+                    if (seahub) {
+                      hub_count++
+                      # Keep /seahub/ for the Files receiver. Its existing Seafile
+                      # location strips the prefix exactly once at the final hop.
+                      $2 = "http://files-desktop.os-framework:8189;"
+                    } else count++
                     print "        if ($http_l5d_client_id != \"app-gateway-proxy.os-gateway.serviceaccount.identity.os-mesh.cluster.local\") { return 403; }"
                     if (entry != "share") print "        if ($http_remote_user != \"{{ .Values.bfl.username }}\") { return 403; }"
                     print "        proxy_set_header X-Olares-Files-Entry " entry ";"
@@ -372,20 +377,21 @@ spec:
                       print "        rewrite ^/resources/Home/Pictures/(.*)$ /api/raw/drive/Home/Pictures/$1 break;"
                       $2 = "http://files:28080;"
                     }
-                    if ($2 != "http://files:28080;" && $2 != "http://files:28080/videos;") exit 1
+                    if (!seahub && $2 != "http://files:28080;" && $2 != "http://files:28080/videos;") exit 1
                     sub(/files:28080/, "files-desktop.os-framework:8189")
                   }
                   native && entry != "share" && $1 == "add_header" && $2 == "Cache-Control" { sub(/public,/, "private,") }
                   native && $1 == "proxy_set_header" && tolower($2) == "host" { next }
                   native && $1 == "proxy_set_header" && tolower($2) == "x-forwarded-host" { print "        proxy_set_header X-Forwarded-Host $host;"; next }
                   { print }
-                  END { if (count != expected) exit 1 }
+                  END { if (count+0 != expected || hub_count+0 != expect_seahub) exit 1 }
                 ' "$conf" > "$conf.staged" || { echo "Unexpected Files locations in $1" >&2; return 1; }
                 mv "$conf.staged" "$conf"
               }
-              stage_files files private 13
-              stage_files share share 3
-              stage_files settings settings 2
+              stage_files files private 13 1
+              stage_files share share 3 0
+              stage_files settings settings 2 0
+              stage_files desktop desktop 0 1
 {{ end }}
               # Desktop and Settings use the market-backend mount for catalog and app requests.
               # Preserve the site's other Market handlers and their permissions.

@@ -237,7 +237,7 @@ func (r *NetworkPolicyReconciler) frameworkTenantPolicies(ctx context.Context, r
 					profile = frameworkmesh.FilesProfile(current)
 				}
 				if !profile.Enforce {
-					for _, entry := range []string{"private", "settings", "share", "client"} {
+					for _, entry := range []string{"private", "settings", "share", "client", "desktop"} {
 						if hasDesktopFilesAccess(ctx, reader, tenant, entry) {
 							objects = append(objects, frameworkmesh.DesktopFilesGrant(tenant, entry)...)
 						}
@@ -280,9 +280,15 @@ func hasDesktopFilesAccess(ctx context.Context, reader client.Reader, tenant, en
 	roleName := tenant + ":files-frontend-svc"
 	subject := rbac.Subject{APIGroup: rbac.GroupName, Kind: "User", Name: tenant}
 	ref := space + "/files"
+	upstream := "files-service.os-framework:80"
 	required := []string{"*"}
 	switch entry {
 	case "private", "share":
+	case "desktop":
+		roleName = tenant + ":seafile-frontend-domain-desktop"
+		ref = tenant + "/desktop"
+		upstream = "seafile.os-framework:80"
+		required = []string{"/seahub/*"}
 	case "settings":
 		roleName = tenant + ":files-frontend-domain-settings"
 		ref = tenant + "/settings"
@@ -303,7 +309,7 @@ func hasDesktopFilesAccess(ctx context.Context, reader client.Reader, tenant, en
 	var binding rbac.ClusterRoleBinding
 	if reader.Get(ctx, client.ObjectKey{Name: roleName}, &role) != nil || reader.Get(ctx, client.ObjectKey{Name: bindingName}, &binding) != nil ||
 		role.DeletionTimestamp != nil || binding.DeletionTimestamp != nil || binding.RoleRef != (rbac.RoleRef{APIGroup: rbac.GroupName, Kind: "ClusterRole", Name: roleName}) ||
-		role.Annotations["provider-registry-ref"] != ref || role.Annotations["provider-service-ref"] != "files-service.os-framework:80" ||
+		role.Annotations["provider-registry-ref"] != ref || role.Annotations["provider-service-ref"] != upstream ||
 		!slices.ContainsFunc(binding.Subjects, func(s rbac.Subject) bool {
 			return s.Kind == subject.Kind && s.Name == subject.Name && s.Namespace == subject.Namespace && (s.APIGroup == subject.APIGroup || s.APIGroup == "")
 		}) {
