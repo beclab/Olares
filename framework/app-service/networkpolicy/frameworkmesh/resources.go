@@ -68,6 +68,18 @@ func serviceAccount(namespace, name string) map[string]any {
 	return map[string]any{"namespace": namespace, "name": name, "kind": "ServiceAccount"}
 }
 
+const desktopAccount = "system-frontend"
+
+func desktopPeerIdentity(tenant string) string {
+	return desktopAccount + ".user-space-" + tenant + ".serviceaccount.identity.os-mesh.cluster.local"
+}
+
+func setTenantHeader(tenant string) map[string]any {
+	return map[string]any{"type": "RequestHeaderModifier", "requestHeaderModifier": map[string]any{
+		"set": []any{map[string]any{"name": "X-Bfl-User", "value": tenant}},
+	}}
+}
+
 func routeObjects(parent, name string, matches, identities []any) []unstructured.Unstructured {
 	return []unstructured.Unstructured{
 		object(gatewayGroup+"/v1", "HTTPRoute", name, map[string]any{
