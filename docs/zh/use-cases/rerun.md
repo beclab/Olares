@@ -5,8 +5,8 @@ head:
   - - meta
     - name: keywords
       content: "Olares, Rerun, Supabase, 邮箱登录, 浏览器引擎"
-app_version: "0.1.18"
-doc_version: "1.6"
+app_version: "0.1.19"
+doc_version: "1.7"
 doc_updated: "2026-12-11"
 ---
 
@@ -39,4 +39,6 @@ Rerun 为 AI 同事提供浏览器和可持久保存的文件。你可以复用�
 
 按欢迎页面的提示操作。第一个工作区自带一个浏览器引擎。引擎就绪后即可进入工作区，全新安装时默认名称为 **My workspace**。关闭标签页后，再从 Olares 桌面打开应用即可回到原工作区。
 
-让 AI 同事执行任务前，先连接模型提供商。Supabase 保存应用的专用数据库和文件桶，浏览器引擎自己的文件保存在引擎持久卷中。升级时使用市场的升级操作，以保留工作区。备份时请同时保存专用数据库、Supabase Storage、引擎数据和 Rerun 安装密钥。
+在聊天框保留**默认 · Rerun**，发送一句“2 加 2 等于几？”。同事使用 Olares Router 的 `default-chat` 模型回复。请确保 Router 中有可用的默认聊天模型。Rerun 无需填写 OpenRouter API key。
+
+Supabase 保存应用的专用数据库和文件桶，浏览器引擎自己的文件保存在引擎持久卷中。升级时使用市场的升级操作，以保留工作区。备份时请同时保存专用数据库、Supabase Storage、引擎数据和 Rerun 安装密钥。

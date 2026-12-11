@@ -5,8 +5,8 @@ head:
   - - meta
     - name: keywords
       content: "Olares, Rerun, Supabase, email sign-in, browser engine"
-app_version: "0.1.18"
-doc_version: "1.6"
+app_version: "0.1.19"
+doc_version: "1.7"
 doc_updated: "2026-12-11"
 ---
 
@@ -35,4 +35,6 @@ Use the existing local **Supabase** Market app (0.0.15 or later) under the same 
 
 Follow the welcome screens. The first workspace includes one browser engine. When the engine is ready, enter the workspace. On a fresh installation, the workspace is named **My workspace**. You can close the tab and return through the Olares desktop to continue in the same workspace.
 
-Connect a model provider before asking the coworker to run AI tasks. Supabase stores the app’s database and file buckets. The browser engine keeps its own files on its persistent volume. Use the Market upgrade action to retain your workspace. For a backup, include the database, Supabase Storage, engine data and Rerun installation secrets.
+Keep **Default · Rerun** selected and send a short message such as “What is 2 + 2?” The coworker uses the model configured as `default-chat` in Olares Router. Router needs a callable chat model. You do not need an OpenRouter API key in Rerun.
+
+Supabase stores the app’s database and file buckets. The browser engine keeps its own files on its persistent volume. Use the Market upgrade action to retain your workspace. For a backup, include the database, Supabase Storage, engine data and Rerun installation secrets.
