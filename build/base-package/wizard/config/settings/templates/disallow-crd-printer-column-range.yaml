@@ -1,0 +1,32 @@
+# Mitigate CVE-2026-124275 until kube-apiserver is upgraded to a fixed version.
+# https://github.com/kubernetes/kubernetes/issues/144789
+# This also rejects harmless field names containing 'range', such as .spec.range.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: disallow-crd-printer-column-range
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["apiextensions.k8s.io"]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["customresourcedefinitions"]
+  validations:
+    - expression: >-
+        object.spec.versions.all(v,
+          !has(v.additionalPrinterColumns) ||
+          v.additionalPrinterColumns.all(c,
+            !c.jsonPath.contains('range')
+          )
+        )
+      message: "additionalPrinterColumns[].jsonPath must not contain 'range'"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: disallow-crd-printer-column-range
+spec:
+  policyName: disallow-crd-printer-column-range
+  validationActions: ["Deny"]
