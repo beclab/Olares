@@ -156,10 +156,10 @@ type mediaOptions struct {
 	// /v1/generations takes the canonical body. Neither is assembled here,
 	// because a verb knows which fields its family admits and this does not.
 	Body any
-	// Idempotent asks for a key on the submit, which only the music routes
-	// honor. It is what makes a submit whose answer was lost safe to send
-	// again: without it the retry is a second track and a second bill.
-	Idempotent bool
+	// Idempotent asks for a key on the submit. Music and speech generation
+	// honor it, so a client can recover a lost receipt by reusing the key.
+	Idempotent     bool
+	IdempotencyKey string
 }
 
 func newCallImageCommand(f *cmdutil.Factory) *cobra.Command {
@@ -457,17 +457,25 @@ func runMedia(ctx context.Context, f *cmdutil.Factory, kind mediaKind, opts medi
 	// whole-request deadline, which can truncate an otherwise healthy content
 	// download.  Keep authentication and refresh handling, but use the streaming
 	// client whose lifetime is governed by the command context and --timeout.
-	pc, err := prepareLongRequest(ctx, f)
-	if err != nil {
-		return err
+	var dp *routerClient
+	if auth := resolveDataPlaneAuth(opts.APIKey); auth.Mode == authHost {
+		dp = newRouterClient(&http.Client{}, auth.Base, "")
+	} else {
+		pc, err := prepareLongRequest(ctx, f)
+		if err != nil {
+			return err
+		}
+		dp = dataPlane(pc, opts.APIKey)
 	}
-	dp := dataPlane(pc, opts.APIKey)
 
 	var gen generationView
 	switch {
 	case opts.ID != "":
 		if err := dp.doJSON(ctx, "GET", kind.get(opts.ID), nil, &gen); err != nil {
 			return callErr(err)
+		}
+		if kind.noun == "speech" && gen.MediaType != "speech" {
+			return fmt.Errorf("generation %s has media type %q. speech --id requires a speech generation", opts.ID, gen.MediaType)
 		}
 	default:
 		inline, err := submitMedia(ctx, dp, kind, opts, &gen)
@@ -529,14 +537,32 @@ func submitMedia(ctx context.Context, dp *routerClient, kind mediaKind, opts med
 	// the header is redundant and harmless; for an image it is the difference
 	// between a record to come back to and a one-shot answer.
 	async := dp.withHeader("Prefer", "respond-async")
+	var key string
 	if opts.Idempotent {
-		key, err := idempotencyKey()
-		if err != nil {
-			return nil, err
+		key = opts.IdempotencyKey
+		if key == "" {
+			var err error
+			key, err = idempotencyKey()
+			if err != nil {
+				return nil, err
+			}
 		}
 		async = async.withHeader("Idempotency-Key", key)
 	}
 	err := async.doJSON(ctx, "POST", kind.submitPath, opts.Body, gen)
+	if kind.noun == "speech" {
+		var uncertain *WriteUncertainError
+		switch {
+		case errors.As(err, &uncertain):
+			uncertain.IdempotencyKey = key
+		case errors.Is(err, io.ErrUnexpectedEOF):
+			err = &WriteUncertainError{Method: "POST", Path: kind.submitPath, Err: err, IdempotencyKey: key}
+		case err == nil && strings.TrimSpace(gen.ID) == "":
+			err = &WriteUncertainError{
+				Method: "POST", Path: kind.submitPath, Err: errors.New("generation response has no ID"), IdempotencyKey: key,
+			}
+		}
+	}
 	if err == nil {
 		return nil, nil
 	}
@@ -602,9 +628,10 @@ func writeInlineImage(raw []byte, kind mediaKind, opts mediaOptions, format Form
 
 func waitForGeneration(ctx context.Context, dp *routerClient, kind mediaKind, gen *generationView,
 	timeout time.Duration, verbose bool) error {
-	deadline := time.Now().Add(timeout)
+	waitCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
 	last := ""
-	for {
+	for waitCtx.Err() == nil {
 		if verbose {
 			note := gen.ID + ": " + nonEmpty(gen.Status) + gen.progressNote()
 			if note != last {
@@ -612,18 +639,17 @@ func waitForGeneration(ctx context.Context, dp *routerClient, kind mediaKind, ge
 				last = note
 			}
 		}
-		if time.Now().After(deadline) {
-			return fmt.Errorf("%s %s is still %s after %s; the provider keeps working on it — "+
-				"`olares-cli router call %s --id %s` collects it",
-				kind.noun, gen.ID, nonEmpty(gen.Status), timeout, kind.verb, gen.ID)
-		}
 		select {
-		case <-ctx.Done():
-			return ctx.Err()
+		case <-waitCtx.Done():
+			continue
 		case <-time.After(2 * time.Second):
 		}
 		var next generationView
-		if err := dp.doJSON(ctx, "GET", kind.get(gen.ID), nil, &next); err != nil {
+		err := dp.doJSON(waitCtx, "GET", kind.get(gen.ID), nil, &next)
+		if waitCtx.Err() != nil {
+			break
+		}
+		if err != nil {
 			return callErr(err)
 		}
 		*gen = next
@@ -631,6 +657,12 @@ func waitForGeneration(ctx context.Context, dp *routerClient, kind mediaKind, ge
 			return nil
 		}
 	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return fmt.Errorf("%s %s is still %s after %s. The provider keeps working on it. "+
+		"Use `olares-cli router call %s --id %s` to collect it: %w",
+		kind.noun, gen.ID, nonEmpty(gen.Status), timeout, kind.verb, gen.ID, context.DeadlineExceeded)
 }
 
 func fetchGenerationContent(ctx context.Context, dp *routerClient, kind mediaKind,
