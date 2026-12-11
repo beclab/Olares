@@ -14,7 +14,9 @@
 // Identity. Configuration runs on the active profile's access token, exactly
 // as elsewhere: the Olares edge turns it into the X-BFL-USER header that
 // Router's console plane trusts, so authentication questions there belong to
-// the profile verbs rather than here.
+// the profile verbs rather than here. Inside a pod Router's host resolves to
+// the in-cluster app gateway instead, which does not carry a person's
+// identity, so the console plane is sent to the edge from there; see edge.go.
 //
 // Calling a model runs on the same identity. Router's /v1 accepts an `sk-*`
 // key, and failing that reads the caller the Olares edge names — an
@@ -152,9 +154,13 @@ func prepare(ctx context.Context, f *cmdutil.Factory) (*preparedClient, error) {
 	if err != nil {
 		return nil, err
 	}
+	rc := newRouterClient(hc, found.BaseURL, rp.OlaresID)
+	if err := routeConsoleViaEdge(ctx, f, rp, rc); err != nil {
+		return nil, err
+	}
 	return &preparedClient{
 		profile: rp,
-		router:  newRouterClient(hc, found.BaseURL, rp.OlaresID),
+		router:  rc,
 		found:   found,
 		desktop: desktop,
 		hc:      hc,
@@ -172,6 +178,9 @@ func prepareLongRequest(ctx context.Context, f *cmdutil.Factory) (*preparedClien
 	}
 	pc.hc = hc
 	pc.router = newRouterClient(hc, pc.found.BaseURL, pc.profile.OlaresID)
+	if err := routeConsoleViaEdge(ctx, f, pc.profile, pc.router); err != nil {
+		return nil, err
+	}
 	return pc, nil
 }
 

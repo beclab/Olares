@@ -23,6 +23,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"sync"
 	"time"
@@ -242,6 +243,36 @@ func (f *Factory) HTTPClientWithoutTimeout(ctx context.Context) (*http.Client, e
 		}
 	})
 	return f.uploadClient, nil
+}
+
+// DialFunc opens the connection for an address the way http.Transport's
+// DialContext does.
+type DialFunc func(ctx context.Context, network, addr string) (net.Conn, error)
+
+// HTTPClientDialing returns a client that authenticates exactly like
+// HTTPClient — same access_token cell, same refresher — but opens its
+// connections through dial. A zero timeout means none, as with
+// HTTPClientWithoutTimeout.
+//
+// It is a separate client rather than an option on the shared ones because
+// http.Transport pools connections by host, not by the address it dialed: a
+// connection dialed somewhere else would otherwise be reused for requests
+// that were meant to go the ordinary way.
+func (f *Factory) HTTPClientDialing(ctx context.Context, dial DialFunc, timeout time.Duration) (*http.Client, error) {
+	if dial == nil {
+		return nil, errors.New("internal error: HTTPClientDialing called without a dialer")
+	}
+	rp, err := f.ResolveProfile(ctx)
+	if err != nil {
+		return nil, err
+	}
+	t := f.newRefreshingTransport(rp)
+	base, ok := t.base.(*http.Transport)
+	if !ok {
+		return nil, errors.New("internal error: refreshing transport has no *http.Transport base")
+	}
+	base.DialContext = dial
+	return &http.Client{Timeout: timeout, Transport: t}, nil
 }
 
 // tokenCell stores the current access_token under a RWMutex so concurrent

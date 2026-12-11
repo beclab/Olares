@@ -38,8 +38,14 @@ const statusOlaresEdgeAuthFailure = 459
 // anything else at those statuses is the edge refusing the token, which is
 // where credential.FormatHTTPAuthError's login call-to-action belongs.
 type routerClient struct {
-	hc       *http.Client
-	baseURL  string
+	hc      *http.Client
+	baseURL string
+
+	// console, when set, carries the console plane instead of hc. It is set
+	// only inside a pod, where it reaches Router through the Olares edge so
+	// that the profile's session becomes X-BFL-USER; see edge.go. The data
+	// plane always uses hc.
+	console  *http.Client
 	olaresID string
 	headers  map[string]string
 
@@ -71,6 +77,14 @@ func (c *routerClient) withHeader(name, value string) *routerClient {
 	}
 	clone.headers[name] = value
 	return &clone
+}
+
+// clientFor picks the client that carries a request for path.
+func (c *routerClient) clientFor(path string) *http.Client {
+	if c.console != nil && !isDataPlanePath(path) {
+		return c.console
+	}
+	return c.hc
 }
 
 func (c *routerClient) applyHeaders(req *http.Request) {
@@ -169,6 +183,14 @@ func (e *RouterError) recovery() string {
 	case "forbidden_admin_required":
 		return "; Router restricts this to admins — switch with `olares-cli profile use <admin-profile>`"
 	case "missing_bfl_user_header":
+		if runningInPod() {
+			// Inside a pod the console plane is sent to the edge when it can be
+			// (edge.go). A request that still arrived without a person was
+			// either not rerouted, so it went through the in-cluster gateway,
+			// or the edge did not accept the profile's token.
+			return "; the request reached Router without an Olares identity — from inside a pod it has to cross the Olares edge with a valid profile: " +
+				"check `olares-cli profile list`, or run this from outside Olares"
+		}
 		return "; the request reached Router without an Olares identity — re-authenticate with `olares-cli profile login`"
 	case "invalid_api_key", "key_disabled", "key_expired":
 		return "; list and re-issue keys with `olares-cli router key list`"
@@ -239,7 +261,7 @@ func (c *routerClient) do(ctx context.Context, method, path string, body io.Read
 	}
 	c.applyHeaders(req)
 
-	resp, err := c.hc.Do(req)
+	resp, err := c.clientFor(path).Do(req)
 	if err != nil {
 		// The Factory transport raises a typed credential error when
 		// /api/refresh itself fails; http.Client buries it in a *url.Error,
@@ -277,7 +299,7 @@ func (c *routerClient) doStream(ctx context.Context, path string) (*http.Respons
 	req.Header.Set("Cache-Control", "no-cache")
 	c.applyHeaders(req)
 
-	resp, err := c.hc.Do(req)
+	resp, err := c.clientFor(path).Do(req)
 	if err != nil {
 		var invalidated *credential.ErrTokenInvalidated
 		if errors.As(err, &invalidated) {
