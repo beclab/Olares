@@ -51,6 +51,20 @@ func TestMonitoringHTTPEnrollsAfterFrameworkMeshActivation(t *testing.T) {
 	}
 }
 
+func TestDownloadUsesNativeIntegrationCookieEndpoint(t *testing.T) {
+	docs, err := renderMeshManifests(t, map[string]any{}, "../../../download-server/.olares/config/cluster/deploy/download_deploy.yaml")
+	require.NoError(t, err)
+	spec := docs["DaemonSet/download"]["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)
+	for _, container := range spec["containers"].([]any) {
+		c := container.(map[string]any)
+		if c["name"] == "download-server" {
+			require.Contains(t, c["env"], map[string]any{"name": "INTEGRATION_PROVIDER_URL", "value": "http://integration-api.os-protected:8090/native"})
+			return
+		}
+	}
+	t.Fatal("missing download-server container")
+}
+
 func TestSystemWorkloadsRenderNativeLinkerdWithoutTrafficExclusions(t *testing.T) {
 	for _, tc := range []struct {
 		template    string
@@ -61,6 +75,7 @@ func TestSystemWorkloadsRenderNativeLinkerdWithoutTrafficExclusions(t *testing.T
 	}{
 		{"../../../system-server/.olares/config/cluster/deploy/system_provider.yaml", "Deployment/system-provider", "provider-sa", "", ""},
 		{"../../../files/.olares/config/cluster/deploy/files_deploy.yaml", "DaemonSet/files", "os-internal", "445", ""},
+		{"../../../download-server/.olares/config/cluster/deploy/download_deploy.yaml", "DaemonSet/download", "download-cluster-view", "6888", ""},
 		{"../../../backup-server/.olares/config/cluster/deploy/backup_server.yaml", "Deployment/backup", "backup-cluster-view", "", ""},
 		{"../../../search3/.olares/config/cluster/deploy/search3_server_deploy.yaml", "Deployment/search3", "os-internal", "", "cluster-authenticated"},
 		{"../../../search3/.olares/config/cluster/deploy/search3_server_deploy.yaml", "DaemonSet/search3monitor", "os-internal", "", ""},

@@ -125,6 +125,11 @@ spec:
     metadata:
       labels:
         app: download
+        traffic.olares.io/platform-mesh: "true"
+      annotations:
+        linkerd.io/inject: enabled
+        config.linkerd.io/proxy-enable-native-sidecar: "true"
+        config.linkerd.io/opaque-ports: "6888"
     spec:
       priorityClassName: "system-cluster-critical"
       serviceAccountName: download-cluster-view
@@ -177,7 +182,7 @@ spec:
         - name: YTDLP_SERVER_URL
           value: http://ytdlp-svc.ytdlpv3-shared:3082
         - name: INTEGRATION_PROVIDER_URL
-          value: http://integration-provider-svc.os-protected:28080
+          value: http://integration-api.os-protected:8090/native
         - name: ARIA2_RPC_URL
           value: http://download-svc:6800/jsonrpc
         - name: PG_USERNAME
