@@ -142,8 +142,8 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
                   ]
                 },
                 {
-                  text: "Browser Workspace",
-                  link: "/zh/use-cases/browser-workspace",
+                  text: "Rerun",
+                  link: "/zh/use-cases/rerun",
                 },
                 {
                   text: "Claude Code",
