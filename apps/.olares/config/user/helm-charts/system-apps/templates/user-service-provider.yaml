@@ -19,6 +19,37 @@ rules:
   verbs: ["*"]
 
 ---
+# backup-server reads this user's backup repository passwords as itself,
+# and may call nothing else of settings. It used to mint a token for the
+# user's user-backend account, which needed permission to mint tokens for
+# any account and carried all of user-backend's routes.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ .Values.bfl.username }}:settings-provider-backup-password
+  annotations:
+    provider-registry-ref: user-system-{{ .Values.bfl.username }}/settings
+    provider-service-ref: settings-service.{{ .Release.Namespace }}
+rules:
+- nonResourceURLs:
+  - "/api/backup/password"
+  verbs: ["*"]
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: backend:{{ .Values.bfl.username }}:backup-server:settings-backup-password
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ .Values.bfl.username }}:settings-provider-backup-password
+subjects:
+- kind: ServiceAccount
+  name: backup-cluster-view
+  namespace: os-framework
+
+---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
