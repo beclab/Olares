@@ -13,11 +13,11 @@ import (
 
 func oneNodeSnapshot(threshold float64, u prometheus.NodeResourceUsage) (PressureSnapshot, Node) {
 	return PressureSnapshot{
-			Threshold:   threshold,
-			UsageByNode: map[string]prometheus.NodeResourceUsage{"n1": u},
-		}, Node{
-			NodeName: "n1",
-		}
+		Threshold:   threshold,
+		UsageByNode: map[string]prometheus.NodeResourceUsage{"n1": u},
+	}, Node{
+		NodeName: "n1",
+	}
 }
 
 // A balanced node already using half of every dimension. Adding the

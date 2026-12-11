@@ -330,6 +330,10 @@ func installCapacityFits(req Requirement, nodes []Node) bool {
 // scheduling unless the request aggregates cards (aggregatesCards).
 func pickSingleSelection(req Requirement, nodes []NodeOption, pressure PressureSnapshot, opts allocationOptions) ([]BindingSelection, bool) {
 	for _, level := range []string{FitLevelLimit, FitLevelRequired} {
+		target := requiredTargetForMode(req)
+		if CapabilityFor(req.Mode).DedicatedVRAM {
+			target = targetForMode(req, level)
+		}
 		for _, supportType := range supportTypeOrder(req.Mode) {
 			candidates := make([]BindingSelection, 0)
 			for _, node := range nodes {
@@ -340,7 +344,7 @@ func pickSingleSelection(req Requirement, nodes []NodeOption, pressure PressureS
 					if fits, _ := deviceOptionFits(req, option, pressure, level, false, opts); !fits {
 						continue
 					}
-					candidates = append(candidates, selectDevice(option, requiredTargetForMode(req)))
+					candidates = append(candidates, selectDevice(option, target))
 				}
 			}
 			if len(candidates) > 0 {

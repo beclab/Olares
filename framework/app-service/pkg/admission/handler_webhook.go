@@ -515,10 +515,12 @@ func (h *Handler) gpuLimitMutate(ctx context.Context, req *admissionv1.Admission
 
 	capability := compute.CapabilityFor(GPUType)
 	var hamiGpuMemory *string
-	if capability.HAMI && computeReq.RequiredGPU > 0 {
-		gpuRequiredValue := computeReq.RequiredGPU / 1024 / 1024 // HAMi gpu memory format
-		hamiFormatGpuRequired := resource.NewQuantity(gpuRequiredValue, resource.DecimalSI)
-		hamiGpuMemory = ptr.To(hamiFormatGpuRequired.String())
+	if capability.HAMI {
+		allocations, err := compute.FindAllocationsForApp(ctx, h.ctrlClient, appName, appcfg.OwnerName)
+		if err != nil {
+			return h.sidecarWebhook.AdmissionError(req.UID, err)
+		}
+		hamiGpuMemory = hamiGPUMemoryLimit(computeReq, reservedSliceMemory(allocations))
 	}
 	gpuResourceKey, err := h.resolveIntelDriverResource(ctx, GPUType)
 	if err != nil {
@@ -568,6 +570,37 @@ func (h *Handler) gpuLimitMutate(ctx context.Context, req *admissionv1.Admission
 		h.sidecarWebhook.PatchAdmissionResponse(resp, combineJSONPatches(attachmentPatch, patchBytes))
 	}
 	return resp
+}
+
+// reservedSliceMemory uses the smallest reserved slice because the template carries one per-device gpumem.
+func reservedSliceMemory(allocations []compute.Allocation) int64 {
+	var reserved int64
+	for _, allocation := range allocations {
+		if allocation.Memory <= 0 {
+			continue
+		}
+		if reserved == 0 || allocation.Memory < reserved {
+			reserved = allocation.Memory
+		}
+	}
+	return reserved
+}
+
+// hamiGPUMemoryLimit returns reserved slice memory in MiB. Whole-card and
+// unallocated apps use the declared limit or fall back to required GPU memory.
+func hamiGPUMemoryLimit(req compute.Requirement, reserved int64) *string {
+	gpuMemBytes := reserved
+	if gpuMemBytes <= 0 {
+		gpuMemBytes = req.LimitedGPU
+	}
+	if gpuMemBytes <= 0 {
+		gpuMemBytes = req.RequiredGPU
+	}
+	if gpuMemBytes <= 0 {
+		return nil
+	}
+	gpuMemValue := gpuMemBytes / 1024 / 1024 // HAMi gpu memory format (MiB)
+	return ptr.To(resource.NewQuantity(gpuMemValue, resource.DecimalSI).String())
 }
 
 func (h *Handler) getGPUResourceTypeKey(gpuType string) string {
