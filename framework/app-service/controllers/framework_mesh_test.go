@@ -135,6 +135,54 @@ func TestPlatformEnrollmentRevokesOnlyItsOwnGrants(t *testing.T) {
 	}
 }
 
+func TestDesktopUserListUpgradeReconcilesTheExistingRoute(t *testing.T) {
+	ctx := t.Context()
+	all, err := frameworkmesh.DirectTenantSettings("alice")
+	require.NoError(t, err)
+	var desired []unstructured.Unstructured
+	var old []runtime.Object
+	for _, obj := range all {
+		if obj.GetName() != "users-alice" {
+			continue
+		}
+		desired = append(desired, obj)
+		live := obj.DeepCopy()
+		live.SetLabels(map[string]string{catalog.OwnerLabel: catalog.Owner, frameworkmesh.MigratedLabel: frameworkmesh.FrameworkRecord})
+		live.SetAnnotations(map[string]string{"helm.sh/resource-policy": "keep"})
+		if obj.GetKind() == "HTTPRoute" {
+			live.SetUID("existing-desktop-users")
+			rule := live.Object["spec"].(map[string]any)["rules"].([]any)[0].(map[string]any)
+			delete(rule, "filters")
+			match := rule["matches"].([]any)[0].(map[string]any)
+			match["headers"] = []any{map[string]any{"name": "X-Bfl-User", "type": "Exact", "value": "alice"}}
+		}
+		old = append(old, live)
+	}
+	require.Len(t, desired, 3)
+	listKinds := map[schema.GroupVersionResource]string{}
+	for _, kind := range []string{"Server", "HTTPRoute", "MeshTLSAuthentication", "AuthorizationPolicy"} {
+		gvr, err := frameworkmesh.Resource(kind)
+		require.NoError(t, err)
+		listKinds[gvr] = kind + "List"
+	}
+	dc := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), listKinds, old...)
+	reconcile := func() error {
+		return reconcileReleaseObjects(ctx, dc, frameworkmesh.Namespace, frameworkmesh.FrameworkRecord, desired, nil)
+	}
+	require.NoError(t, reconcile())
+	routeGVR, err := frameworkmesh.Resource("HTTPRoute")
+	require.NoError(t, err)
+	live, err := dc.Resource(routeGVR).Namespace(frameworkmesh.Namespace).Get(ctx, "users-alice", meta.GetOptions{})
+	require.NoError(t, err)
+	require.Equal(t, types.UID("existing-desktop-users"), live.GetUID())
+	require.True(t, frameworkPolicySpecMatches(&desired[0], live))
+	dc.ClearActions()
+	require.NoError(t, reconcile())
+	for _, action := range dc.Actions() {
+		require.Equal(t, "list", action.GetVerb())
+	}
+}
+
 func TestFrameworkEnrollmentPinsTheInstallerOwnerOnce(t *testing.T) {
 	state := frameworkmesh.Framework{Phase: frameworkmesh.Prepared, Tenants: []frameworkmesh.Tenant{{Name: "alice", Provisioner: true}}}
 	data, err := json.Marshal(state)
