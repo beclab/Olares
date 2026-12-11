@@ -11,8 +11,13 @@ spec:
   ports:
     - name: server
       protocol: TCP
+      port: 80
+      targetPort: provider-http
+    # Published catalog charts still connect to this Service port.
+    - name: catalog-legacy
+      protocol: TCP
       port: 28080
-      targetPort: 28080
+      targetPort: provider-http
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
@@ -44,7 +49,7 @@ metadata:
 data:
   market.conf: |-
     server {
-        listen 8080;
+        listen 127.0.0.1:8080;
         server_name  market-provider-svc.{{ .Release.Namespace }};
         # Gzip Settings
         gzip on;

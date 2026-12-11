@@ -11,8 +11,8 @@ spec:
   ports:
     - name: server
       protocol: TCP
-      port: 28080
-      targetPort: 28080
+      port: 80
+      targetPort: provider-http
 
 ---
 # provider role
@@ -22,7 +22,7 @@ metadata:
   name: backend:auth-provider
   annotations:
     provider-registry-ref: {{ .Release.Namespace }}/auth-provider-svc
-    provider-service-ref: auth-provider-svc.{{ .Release.Namespace }}:28080
+    provider-service-ref: auth-provider-svc.{{ .Release.Namespace }}:80
 rules:
   - nonResourceURLs: 
       - "/api/reset/*"
@@ -40,7 +40,7 @@ metadata:
 data:
   auth.conf: |-
     server {
-        listen 8080;
+        listen 127.0.0.1:8080;
         server_name  auth-provider-svc.{{ .Release.Namespace }};
         # Gzip Settings
         gzip on;

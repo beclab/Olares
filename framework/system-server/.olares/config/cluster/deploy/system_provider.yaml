@@ -34,20 +34,19 @@ spec:
           imagePullPolicy: IfNotPresent
           args:
             - --logtostderr
-            - --insecure-listen-address=:28080
+            - --insecure-listen-address=:8081
             - --upstream=http://127.0.0.1:8080/
             - -v
             - "6"
           ports:
-            - containerPort: 28080
+            - name: provider-http
+              containerPort: 8081
           resources: {}
           terminationMessagePath: /dev/termination-log
           terminationMessagePolicy: File
         - name: system-apps
           image: beclab/docker-nginx-headers-more:ubuntu-v0.1.0
           imagePullPolicy: IfNotPresent
-          ports:
-            - containerPort: 8080
           command:
             - /bin/sh
             - -c

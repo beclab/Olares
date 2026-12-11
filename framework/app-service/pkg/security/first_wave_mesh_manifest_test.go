@@ -2,10 +2,46 @@ package security
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 )
+
+func TestSystemProviderServicesReachOnlyTheAuthorizingListener(t *testing.T) {
+	templates := []string{"../../../system-server/.olares/config/cluster/deploy/system_provider.yaml"}
+	backends := map[string]string{
+		"auth": "authelia/auth_backend", "lldap": "authelia/lldap_backend",
+		"files": "files/files", "market": "market/market", "search3": "search3/search3", "download": "download-server/download",
+	}
+	for _, backend := range backends {
+		component, file, _ := strings.Cut(backend, "/")
+		templates = append(templates, "../../../"+component+"/.olares/config/cluster/deploy/"+file+"_provider.yaml")
+	}
+	resources, err := renderMeshManifests(t, map[string]any{}, templates...)
+	require.NoError(t, err)
+	pod := resources["Deployment/system-provider"]["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)
+	containers := pod["containers"].([]any)
+	proxy := containers[0].(map[string]any)
+	require.Equal(t, "provider-proxy", proxy["name"])
+	require.Contains(t, proxy["args"], "--insecure-listen-address=:8081")
+	require.Contains(t, proxy["args"], "--upstream=http://127.0.0.1:8080/")
+	require.Equal(t, []any{map[string]any{"name": "provider-http", "containerPort": 8081}}, proxy["ports"])
+	for name := range backends {
+		service := resources["Service/"+name+"-provider-svc"]["spec"].(map[string]any)
+		require.Equal(t, map[string]any{"app": "system-provider"}, service["selector"])
+		ports := service["ports"].([]any)
+		require.Equal(t, map[string]any{"name": "server", "port": 80, "protocol": "TCP", "targetPort": "provider-http"}, ports[0])
+		for _, port := range ports {
+			require.Equal(t, "provider-http", port.(map[string]any)["targetPort"])
+		}
+		config := resources["ConfigMap/"+name+"-provider-nginx-config"]["data"].(map[string]any)
+		for _, value := range config {
+			require.Contains(t, value, "listen 127.0.0.1:8080;")
+			require.NotContains(t, value, "listen 8080;")
+		}
+	}
+}
 
 func TestFilesDeploymentRollsAfterFrameworkMeshActivation(t *testing.T) {
 	const files = "../../../files/.olares/config/cluster/deploy/files_deploy.yaml"
