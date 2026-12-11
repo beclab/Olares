@@ -5,34 +5,4 @@
 {{- if ne .Release.Namespace (printf "user-space-%s" $tenant) -}}
 {{- fail "BFL compatibility services require the owning tenant namespace" -}}
 {{- end -}}
-{{/* user-service:v0.2.8 calls the legacy BFL provider on port 28080 during startup. */}}
-apiVersion: v1
-kind: Service
-metadata:
-  name: bfl-myapps-compat
-  namespace: {{ .Release.Namespace }}
-spec:
-  type: ClusterIP
-  selector:
-    tier: bfl
-    traffic.olares.io/bfl-api-mtls: required
-  ports:
-    - name: http-api
-      protocol: TCP
-      appProtocol: http
-      port: 28080
-      targetPort: 8080
----
-apiVersion: v1
-kind: Service
-metadata:
-  name: bfl
-  namespace: user-system-{{ $tenant }}
-spec:
-  type: ExternalName
-  externalName: bfl-myapps-compat.{{ .Release.Namespace }}.svc.cluster.local
-  ports:
-    - name: http-api
-      protocol: TCP
-      port: 28080
 {{- end }}

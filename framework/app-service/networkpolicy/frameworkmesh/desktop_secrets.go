@@ -27,8 +27,7 @@ func DesktopSecretsGrant(tenant string, permits func(string) bool) []unstructure
 	}
 	objects := routeObjects(vaultServer, DesktopSecretsPrefix+tenant, matches, []any{serviceAccount("user-space-"+tenant, desktopAccount)})
 	route := objects[0].Object["spec"].(map[string]any)
-	// v0.2.8 keeps the tenant alias in its HTTP authority after DNS resolution.
-	route["hostnames"] = []any{"infisical-service.os-protected", "secret.user-system-" + tenant}
+	route["hostnames"] = []any{"infisical-service.os-protected"}
 	rule := route["rules"].([]any)[0].(map[string]any)
 	rule["filters"] = []any{setTenantHeader(tenant)}
 	for i := range objects {

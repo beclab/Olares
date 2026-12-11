@@ -112,25 +112,10 @@ func TestDesktopSecretCompatibilityServices(t *testing.T) {
 				values := map[string]any{"bfl": map[string]any{"username": tenant}}
 				resources, err := renderMeshWithCluster(t, "infisical", "user-space-"+tenant, false, values, kube, root+"user/helm-charts/infisical/templates/infisical_deploy.yaml")
 				require.NoError(t, err)
-				alias := resources["Service/secret"]
-				if mode != "direct" {
-					require.Nil(t, alias)
-					require.Nil(t, service)
-					continue
-				}
-				require.NotNil(t, alias)
-				require.NotNil(t, service)
-				require.Equal(t, "user-system-"+tenant, alias["metadata"].(map[string]any)["namespace"])
-				require.Equal(t, "os-protected", service["metadata"].(map[string]any)["namespace"])
-				require.Equal(t, map[string]any{
-					"type": "ExternalName", "externalName": name + ".os-protected.svc.cluster.local",
-					"ports": []any{map[string]any{"name": "http-vault", "port": 28080, "protocol": "TCP"}},
-				}, alias["spec"])
-				require.Equal(t, map[string]any{
-					"type":     "ClusterIP",
-					"selector": map[string]any{"app": "infisical", "traffic.olares.io/platform-mesh": "true", "linkerd.io/control-plane-ns": "os-mesh"},
-					"ports":    []any{map[string]any{"name": "http-vault", "port": 28080, "targetPort": 8080, "protocol": "TCP"}},
-				}, service["spec"])
+				require.Nil(t, resources["Service/secret"])
+				require.Nil(t, service)
+				require.NotNil(t, resources["Service/infisical-service"])
+				require.NotNil(t, framework["Service/infisical-service"])
 			}
 		})
 	}
