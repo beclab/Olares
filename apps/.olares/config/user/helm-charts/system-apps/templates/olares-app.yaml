@@ -332,6 +332,22 @@ spec:
               replace_location settings.conf /apis/backup 'http://BackupServer;' 'return 403;'
               replace_location dashboard-control-hub.conf /middleware 'http://Middleware;' 'return 403;'
               replace_location market.conf /app-store/ 'http://AppstoreBackendServer;' 'include /etc/nginx/market-desktop.inc;'
+              # Desktop and Settings use the market-backend mount for catalog reads.
+              # Preserve the site's other Market handlers and their permissions.
+              for site in desktop settings; do
+                conf="$dest/nginxs/$site.conf"
+                [ -f "$conf" ] || continue
+                awk '
+                  $1 == "location" && $2 == "/market-backend" && $3 == "{" {
+                    n = split("data state statesimple pages categories search", names, " ")
+                    for (i = 1; i <= n; i++) {
+                      print "    location = /market-backend/app-store/api/v2/market/" names[i] " { include /etc/nginx/market-desktop.inc; }"
+                    }
+                  }
+                  { print }
+                ' "$conf" > "$conf.staged"
+                mv "$conf.staged" "$conf"
+              done
             - olares-app-init
             - /www
           workingDir: /apps
@@ -763,7 +779,7 @@ data:
 
         map "$request_method:$uri" $market_desktop_allowed {
             default 0;
-            ~^GET:/app-store/api/v2/market/(data|state|statesimple|pages|categories|search)$ 1;
+            ~^GET:(/market-backend)?/app-store/api/v2/market/(data|state|statesimple|pages|categories|search)$ 1;
             ~^POST:/app-store/api/v2/apps$ 1;
             ~^POST:/app-store/api/v2/apps/[a-z0-9][a-z0-9-]*/install$ 1;
         }
@@ -783,7 +799,8 @@ data:
     proxy_pass_request_headers off;
     proxy_set_header X-Bfl-User $http_remote_user;
     proxy_set_header Content-Type $content_type;
-    proxy_pass http://market-desktop.os-framework.svc.cluster.local:81/app-store/;
+    rewrite ^/market-backend(/app-store/.*)$ $1 break;
+    proxy_pass http://market-desktop.os-framework.svc.cluster.local:81;
   headscale.conf: |-
     server {
         listen 85;

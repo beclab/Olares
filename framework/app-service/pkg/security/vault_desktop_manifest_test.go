@@ -143,6 +143,35 @@ func TestDesktopWithholdsLegacyAdministration(t *testing.T) {
 	}
 }
 
+func TestDesktopMarketCatalogUsesSessionCheckedReceiver(t *testing.T) {
+	init := desktopAssetInit(t)
+	source, dest := t.TempDir(), t.TempDir()
+	require.NoError(t, os.Mkdir(filepath.Join(source, "nginxs"), 0755))
+	const proxy = "location /market-backend {\n    proxy_pass http://settings;\n}\n"
+	for name, contents := range map[string]string{
+		"desktop.conf": proxy, "settings.conf": settingsBackup + proxy,
+		"market.conf": marketProvider, "dashboard-control-hub.conf": controlMiddleware,
+		"vault.conf": "location /server {\nproxy_pass http://vault:28080;\n}\n",
+	} {
+		require.NoError(t, os.WriteFile(filepath.Join(source, "nginxs", name), []byte(contents), 0644))
+	}
+	args := slices.Clone(init.Command)
+	args[len(args)-1] = dest
+	cmd := exec.Command(args[0], args[1:]...)
+	cmd.Dir = source
+	output, err := cmd.CombinedOutput()
+	require.NoError(t, err, string(output))
+	for _, site := range []string{"desktop.conf", "settings.conf"} {
+		content, err := os.ReadFile(filepath.Join(dest, "nginxs", site))
+		require.NoError(t, err)
+		require.Contains(t, string(content), proxy)
+		require.Equal(t, 6, strings.Count(string(content), "include /etc/nginx/market-desktop.inc;"))
+		for _, read := range []string{"data", "state", "statesimple", "pages", "categories", "search"} {
+			require.Contains(t, string(content), "location = /market-backend/app-store/api/v2/market/"+read+" { include /etc/nginx/market-desktop.inc; }")
+		}
+	}
+}
+
 func TestMarketDesktopBindsTheGatewaySessionToTheTenant(t *testing.T) {
 	const chart = "../../../../apps/.olares/config/user/helm-charts/system-apps/templates/olares-app.yaml"
 	for _, tenant := range []string{"alice", "bob"} {
@@ -156,7 +185,8 @@ func TestMarketDesktopBindsTheGatewaySessionToTheTenant(t *testing.T) {
 			"if ($http_remote_user != \"" + tenant + "\") { return 403; }",
 			"if ($market_desktop_allowed = 0) { return 403; }", "if ($market_desktop_json = 0) { return 415; }",
 			"proxy_pass_request_headers off;", "proxy_set_header X-Bfl-User $http_remote_user;",
-			"proxy_pass http://market-desktop.os-framework.svc.cluster.local:81/app-store/;",
+			"rewrite ^/market-backend(/app-store/.*)$ $1 break;",
+			"proxy_pass http://market-desktop.os-framework.svc.cluster.local:81;",
 		} {
 			if !strings.Contains(location, line) {
 				t.Fatalf("missing Market identity or routing condition %q", line)
