@@ -5,9 +5,9 @@ head:
   - - meta
     - name: keywords
       content: Olares, Plex Media Server, 个人媒体库, 视频播放, NVIDIA, 硬件转码, Plex Pass
-app_version: "0.0.14"
-doc_version: "1.3"
-doc_updated: "2026-12-09"
+app_version: "0.0.16"
+doc_version: "1.4"
+doc_updated: "2026-12-11"
 ---
 
 :::warning
@@ -25,6 +25,7 @@ Plex Media Server 是一款用于管理和串流播放视频、音乐的应用�
 - 安装 Plex、选择加速模式，并绑定自己的 Plex 账号。
 - 整理 Olares 中的媒体目录，并为个人视频、电影或音乐选择合适的媒体库。
 - 在浏览器中选择播放质量和字幕，并查看是否正在使用硬件转码。
+- 设置转码临时文件的磁盘空间上限。
 - 在 Plex 中添加本地 HTTPS 地址，让同一局域网上的浏览器或电视打开自己的媒体库。
 - 通过 LarePass VPN，从其他网络上的手机或电脑连接自己的媒体服务器。
 
@@ -46,6 +47,8 @@ Plex Media Server 是一款用于管理和串流播放视频、音乐的应用�
    :::
 4. 点击 **Confirm**。
 5. 等待安装完成，按钮变为 **Open**。
+
+如果已安装 Plex，本次更新会保留媒体库、设置和观看记录，无需手动迁移。
 
 ## 绑定 Plex 账号
 
@@ -308,6 +311,26 @@ Overlay 网关会动态分配局域网 IP。重启 Plex、网络变化或应用�
 4. 打开 `Family videos` 媒体库，选择旅行录像并播放。
 
 在电脑上使用浏览器观看时，保持 LarePass VPN 开启，然后从 Launchpad 打开 **Plex Media Server**。
+
+## 限制转码磁盘空间
+
+Plex 转码时会生成临时文件，占用磁盘空间。`PLEX_TRANSCODE_SIZE_LIMIT` 用于设置这些文件的空间上限，默认值为 `10Gi`（10 GiB）。
+
+如需调整上限，在 Olares 设置中修改应用环境变量。点击**应用**后，Plex 会重启，正在进行的播放会中断。
+
+1. 进入**设置** > **应用** > **Plex Media Server**。
+2. 在**环境变量**部分，点击**管理环境变量**。
+3. 找到 `PLEX_TRANSCODE_SIZE_LIMIT`，点击右侧的编辑图标。
+4. 输入正整数，末尾加上 `G` 或 `Gi`，然后点击**确认**。例如，`20G` 和 `20Gi` 都表示将上限设为 20 GiB。
+5. 点击**应用**，等待 Plex 回到**运行中**。
+
+:::info 使用 Overlay 网关时
+重启后打开 Plex Account Setup，点击 **Refresh local address**，检查当前的 Overlay IP。只有 IP 发生变化时，才需要在 Plex 的 **Custom server access URLs** 中[更新已保存的本地 HTTPS 地址](#将地址添加到-plex)。
+:::
+
+:::info 转码文件超出上限时
+如果临时文件超出上限，Olares 会停止 Plex，正在进行的播放也会中断。进入**设置** > **应用** > **Plex Media Server**，点击**恢复**。Plex 重新启动时会清空临时文件。如果频繁超限，可以根据磁盘剩余空间调高上限。
+:::
 
 ## 使用硬件加速转码
 
