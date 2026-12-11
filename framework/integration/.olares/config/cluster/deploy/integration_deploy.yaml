@@ -107,6 +107,25 @@ spec:
 
 ---
 apiVersion: v1
+kind: Service
+metadata:
+  name: integration-api
+  namespace: {{ $namespace }}
+spec:
+  type: ClusterIP
+  selector:
+    app: integration
+    linkerd.io/control-plane-ns: os-mesh
+    traffic.olares.io/platform-mesh: "true"
+  ports:
+    - name: http
+      protocol: TCP
+      port: 8090
+      targetPort: 8090
+      appProtocol: http
+
+---
+apiVersion: v1
 kind: ServiceAccount
 metadata:
   name: integration

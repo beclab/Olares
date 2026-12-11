@@ -39,7 +39,7 @@ func GetAccount(ctx context.Context, c *app.RequestContext) { // +
 	data["env"] = constant.Environment
 	var infisicalUrl = fmt.Sprintf("%s:%s/RetrieveSecret?workspace=%s", constant.InfisicalAddr, constant.InfisicalPort, constant.Workspace)
 
-	resp, err := utils.RestClient.R().SetHeader(restful.HEADER_ContentType, restful.MIME_JSON).
+	resp, err := utils.RestClient.R().SetContext(ctx).SetHeader(restful.HEADER_ContentType, restful.MIME_JSON).
 		SetHeader(constant.HeaderUserName, req.User).
 		SetBody(data).
 		SetResult(&infisical.InfisicalResp{}).
@@ -52,7 +52,7 @@ func GetAccount(ctx context.Context, c *app.RequestContext) { // +
 	}
 
 	if resp.StatusCode() != http.StatusOK {
-		klog.Errorf("GetAccount failed, status code: %d, resp: %s", resp.StatusCode(), string(resp.Body()))
+		klog.Errorf("GetAccount failed, status code: %d", resp.StatusCode())
 		handler.ErrorResponse(c, fmt.Errorf("request invalid, status code: %d", resp.StatusCode()))
 		return
 	}
@@ -62,7 +62,7 @@ func GetAccount(ctx context.Context, c *app.RequestContext) { // +
 
 	if accountResp.Code != 0 {
 		err := handler.FormatErrorMessage(accountResp.Message)
-		klog.Errorf("GetAccount failed, format error: %v, content: %s", err, accountResp.Message)
+		klog.Error("GetAccount: upstream returned an application error")
 		handler.ErrorResponse(c, err)
 		return
 	}
@@ -119,7 +119,7 @@ func GetList(ctx context.Context, c *app.RequestContext) { // +
 	data["env"] = constant.Environment
 	var infisicalUrl = fmt.Sprintf("%s:%s/ListSecret?workspace=%s", constant.InfisicalAddr, constant.InfisicalPort, constant.Workspace)
 
-	resp, err := utils.RestClient.R().SetHeader(restful.HEADER_ContentType, restful.MIME_JSON).
+	resp, err := utils.RestClient.R().SetContext(ctx).SetHeader(restful.HEADER_ContentType, restful.MIME_JSON).
 		SetHeader(constant.HeaderUserName, req.User).
 		SetBody(data).
 		SetResult(&infisical.InfisicalListResp{}).
@@ -132,7 +132,7 @@ func GetList(ctx context.Context, c *app.RequestContext) { // +
 	}
 
 	if resp.StatusCode() != http.StatusOK {
-		klog.Errorf("GetList failed, status code: %d, resp: %s", resp.StatusCode(), string(resp.Body()))
+		klog.Errorf("GetList failed, status code: %d", resp.StatusCode())
 		handler.ErrorResponse(c, fmt.Errorf("request invalid, status code: %d", resp.StatusCode()))
 		return
 	}
@@ -141,7 +141,7 @@ func GetList(ctx context.Context, c *app.RequestContext) { // +
 
 	if infisicalListResp.Code != 0 {
 		err := handler.FormatErrorMessage(infisicalListResp.Message)
-		klog.Errorf("GetList failed, format error: %v, content: %s", err, infisicalListResp.Message)
+		klog.Error("GetList: upstream returned an application error")
 		handler.ErrorResponse(c, err)
 		return
 	}

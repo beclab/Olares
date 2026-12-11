@@ -242,6 +242,8 @@ transportWorkloads:
   os-framework.authelia-platform: {namespace: os-framework, selector: {app: authelia-backend, traffic.olares.io/platform-mesh: "true"}}
   os-framework.authelia-platform-proxy: {namespace: os-framework, selector: {app: authelia-backend, linkerd.io/control-plane-ns: os-mesh, traffic.olares.io/platform-mesh: "true"}}
   os-framework.backup: {namespace: os-framework, selector: {tier: backup}}
+  os-framework.download-integration: {namespace: os-framework, selector: {app: download, linkerd.io/control-plane-ns: os-mesh, traffic.olares.io/platform-mesh: "true"}}
+  os-framework.backup-integration: {namespace: os-framework, selector: {tier: backup, linkerd.io/control-plane-ns: os-mesh, traffic.olares.io/platform-mesh: "true"}}
   os-framework.files: {namespace: os-framework, selector: {app: files, linkerd.io/control-plane-ns: os-mesh, traffic.olares.io/platform-mesh: "true"}}
   os-framework.monitoring-server: {namespace: os-framework, selector: {app: monitoring-server, linkerd.io/control-plane-ns: os-mesh, traffic.olares.io/platform-mesh: "true"}}
   os-framework.notifications-server: {namespace: os-framework, selector: {app: notifications-server}}
@@ -296,6 +298,7 @@ transportServices:
   os-platform.redis-cluster-proxy-6379: {namespace: os-platform, service: redis-cluster-proxy, selector: {app: kvrocks, app.kubernetes.io/name: kvrocks}, port: 6379, targetPort: 6666}
   os-protected.infisical-integration-reader-8080: {namespace: os-protected, service: infisical-integration-reader, selector: {app: infisical}, port: 8080, targetPort: 8080}
   os-protected.infisical-service-8080: {namespace: os-protected, service: infisical-service, selector: {app: infisical}, port: 8080, targetPort: 8080, portName: sidecar}
+  os-protected.integration-api-8090: {namespace: os-protected, service: integration-api, selector: {app: integration, linkerd.io/control-plane-ns: os-mesh, traffic.olares.io/platform-mesh: "true"}, port: 8090, targetPort: 8090}
   os-protected.integration-provider-svc-28080: {namespace: os-protected, service: integration-provider-svc, selector: {app: integration}, port: 28080, targetPort: 28080}
   tenant-space.authelia-svc-80: {namespace: tenant-space, service: authelia-svc, selector: {app: authelia}, port: 80, targetPort: 80}
   tenant-space.bfl-80: {namespace: tenant-space, service: bfl, selector: {tier: bfl}, port: 80, targetPort: 8080}
@@ -321,6 +324,9 @@ nativeIngressPolicies: [olares-platform-headscale-host-ingress, olares-platform-
 transportFlows:
   platform:
     - {name: files-fsnotify, caller: os-framework.files, target: os-platform.fsnotify-svc-5079, forwarding: native, nativeIngress: true, unmeshed: true, podOnly: true}
+    - {name: files-integration-api, caller: os-framework.files, target: os-protected.integration-api-8090, forwarding: proxy, podOnly: true}
+    - {name: backup-integration-api, caller: os-framework.backup-integration, target: os-protected.integration-api-8090, forwarding: proxy, podOnly: true}
+    - {name: download-integration-api, caller: os-framework.download-integration, target: os-protected.integration-api-8090, forwarding: proxy, podOnly: true}
     - {name: files-integration, caller: os-framework.files, target: os-protected.integration-provider-svc-28080, forwarding: proxy, targetLabels: {traffic.olares.io/platform-mesh: "true"}, podOnly: true}
     - {name: integration-infisical, caller: os-protected.integration, target: os-protected.infisical-integration-reader-8080, forwarding: proxy, targetLabels: {traffic.olares.io/platform-mesh: "true"}, podOnly: true}
     - {name: notifications-directory, caller: os-framework.notifications-server, target: kubesphere-system.ks-apiserver-80, forwarding: native, nativeIngress: true}
@@ -1719,6 +1725,141 @@ meshManifests:
         - group: policy.linkerd.io
           kind: MeshTLSAuthentication
           name: integration-files-accounts
+    ---
+    apiVersion: policy.linkerd.io/v1beta3
+    kind: Server
+    metadata:
+      name: integration-api
+      namespace: os-protected
+    spec:
+      podSelector:
+        matchLabels:
+          app: integration
+      port: 8090
+      proxyProtocol: HTTP/1
+      accessPolicy: deny
+    ---
+    apiVersion: gateway.networking.k8s.io/v1
+    kind: HTTPRoute
+    metadata:
+      name: integration-native-accounts
+      namespace: os-protected
+    spec:
+      parentRefs:
+        - group: policy.linkerd.io
+          kind: Server
+          name: integration-api
+      rules:
+        - matches:
+            - method: POST
+              path:
+                type: Exact
+                value: /native/api/account/list
+            - method: POST
+              path:
+                type: Exact
+                value: /native/api/account/retrieve
+    ---
+    apiVersion: policy.linkerd.io/v1alpha1
+    kind: MeshTLSAuthentication
+    metadata:
+      name: integration-native-accounts
+      namespace: os-protected
+    spec:
+      identityRefs:
+        - kind: ServiceAccount
+          name: os-internal
+          namespace: os-framework
+        - kind: ServiceAccount
+          name: backup-cluster-view
+          namespace: os-framework
+    ---
+    apiVersion: policy.linkerd.io/v1alpha1
+    kind: AuthorizationPolicy
+    metadata:
+      name: integration-native-accounts
+      namespace: os-protected
+    spec:
+      targetRef:
+        group: gateway.networking.k8s.io
+        kind: HTTPRoute
+        name: integration-native-accounts
+      requiredAuthenticationRefs:
+        - group: policy.linkerd.io
+          kind: MeshTLSAuthentication
+          name: integration-native-accounts
+    ---
+    apiVersion: gateway.networking.k8s.io/v1
+    kind: HTTPRoute
+    metadata:
+      name: integration-native-cookies
+      namespace: os-protected
+    spec:
+      parentRefs:
+        - group: policy.linkerd.io
+          kind: Server
+          name: integration-api
+      rules:
+        - matches:
+            - method: POST
+              path:
+                type: Exact
+                value: /native/api/cookie/retrieve
+    ---
+    apiVersion: policy.linkerd.io/v1alpha1
+    kind: MeshTLSAuthentication
+    metadata:
+      name: integration-native-cookies
+      namespace: os-protected
+    spec:
+      identityRefs:
+        - kind: ServiceAccount
+          name: download-cluster-view
+          namespace: os-framework
+    ---
+    apiVersion: policy.linkerd.io/v1alpha1
+    kind: AuthorizationPolicy
+    metadata:
+      name: integration-native-cookies
+      namespace: os-protected
+    spec:
+      targetRef:
+        group: gateway.networking.k8s.io
+        kind: HTTPRoute
+        name: integration-native-cookies
+      requiredAuthenticationRefs:
+        - group: policy.linkerd.io
+          kind: MeshTLSAuthentication
+          name: integration-native-cookies
+    ---
+    apiVersion: gateway.networking.k8s.io/v1
+    kind: HTTPRoute
+    metadata:
+      name: integration-native-health
+      namespace: os-protected
+    spec:
+      parentRefs:
+        - group: policy.linkerd.io
+          kind: Server
+          name: integration-api
+      rules:
+        - matches:
+            - method: GET
+              path:
+                type: Exact
+                value: /ping
+    ---
+    apiVersion: policy.linkerd.io/v1alpha1
+    kind: AuthorizationPolicy
+    metadata:
+      name: integration-native-health
+      namespace: os-protected
+    spec:
+      targetRef:
+        group: gateway.networking.k8s.io
+        kind: HTTPRoute
+        name: integration-native-health
+      requiredAuthenticationRefs: []
   l4-mtls-channel: |
     # Linkerd passes the Entry listeners through to Envoy for Entry TLS authentication.
     apiVersion: policy.linkerd.io/v1beta3

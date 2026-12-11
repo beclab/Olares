@@ -40,24 +40,40 @@ func TestIntegrationAccountMeshManifests(t *testing.T) {
 		binding["roleRef"].(map[string]any)["name"] != "backend:protected:integration-provider" {
 		t.Fatalf("existing TokenReview/SubjectAccessReview role is not scoped to the provider: %v", binding)
 	}
+	health := resources["HTTPRoute/integration-native-health"]["spec"].(map[string]any)
+	probeGrant := resources["AuthorizationPolicy/integration-native-health"]["spec"].(map[string]any)
+	if !reflect.DeepEqual(health["rules"], []any{map[string]any{"matches": []any{map[string]any{"method": "GET", "path": map[string]any{"type": "Exact", "value": "/ping"}}}}}) ||
+		!reflect.DeepEqual(probeGrant["targetRef"], map[string]any{"group": "gateway.networking.k8s.io", "kind": "HTTPRoute", "name": "integration-native-health"}) ||
+		!reflect.DeepEqual(probeGrant["requiredAuthenticationRefs"], []any{}) {
+		t.Fatal("unauthenticated probes must be confined to GET /ping")
+	}
+
 	for _, tc := range []struct {
 		name, server, service, app string
-		caller, callerNS           string
+		callers                    []string
+		callerNS                   string
 		port                       int
 		paths                      []string
 		hosts                      []any
 	}{
-		{"integration-files-accounts", "integration-provider", "integration-provider-svc", "integration", "os-internal", "os-framework", 28080, []string{"/api/account/list", "/api/account/retrieve"}, nil},
-		{"infisical-integration-secrets", "infisical-vault", "infisical-integration-reader", "infisical", "integration", "os-protected", 8080, []string{"/ListSecret", "/RetrieveSecret"}, []any{"infisical-integration-reader.os-protected"}},
+		{"integration-files-accounts", "integration-provider", "integration-provider-svc", "integration", []string{"os-internal"}, "os-framework", 28080, []string{"/api/account/list", "/api/account/retrieve"}, nil},
+		{"integration-native-accounts", "integration-api", "integration-api", "integration", []string{"os-internal", "backup-cluster-view"}, "os-framework", 8090, []string{"/native/api/account/list", "/native/api/account/retrieve"}, nil},
+		{"integration-native-cookies", "integration-api", "integration-api", "integration", []string{"download-cluster-view"}, "os-framework", 8090, []string{"/native/api/cookie/retrieve"}, nil},
+		{"infisical-integration-secrets", "infisical-vault", "infisical-integration-reader", "infisical", []string{"integration"}, "os-protected", 8080, []string{"/ListSecret", "/RetrieveSecret"}, []any{"infisical-integration-reader.os-protected"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			service := resources["Service/"+tc.service]["spec"].(map[string]any)
 			server := resources["Server/"+tc.server]["spec"].(map[string]any)
 			port := service["ports"].([]any)[0].(map[string]any)
+			selector := map[string]any{"app": tc.app}
+			if tc.service == "integration-api" {
+				selector[platformMeshControlPlaneLabel] = MeshControlPlaneNamespace
+				selector["traffic.olares.io/platform-mesh"] = "true"
+			}
 			if service["type"] != "ClusterIP" || port["port"] != tc.port || port["targetPort"] != tc.port || port["appProtocol"] != "http" ||
 				server["port"] != tc.port || server["accessPolicy"] != "deny" || server["proxyProtocol"] != "HTTP/1" ||
-				!reflect.DeepEqual(service["selector"], map[string]any{"app": tc.app}) ||
-				!reflect.DeepEqual(server["podSelector"], map[string]any{"matchLabels": service["selector"]}) {
+				!reflect.DeepEqual(service["selector"], selector) ||
+				!reflect.DeepEqual(server["podSelector"], map[string]any{"matchLabels": map[string]any{"app": tc.app}}) {
 				t.Fatalf("Service and deny-by-default Linkerd Server do not match: %v / %v", service, server)
 			}
 			route := resources["HTTPRoute/"+tc.name]["spec"].(map[string]any)
@@ -72,7 +88,11 @@ func TestIntegrationAccountMeshManifests(t *testing.T) {
 			}
 			authn := resources["MeshTLSAuthentication/"+tc.name]["spec"].(map[string]any)
 			authz := resources["AuthorizationPolicy/"+tc.name]["spec"].(map[string]any)
-			if !reflect.DeepEqual(authn["identityRefs"], []any{map[string]any{"kind": "ServiceAccount", "name": tc.caller, "namespace": tc.callerNS}}) ||
+			var identities []any
+			for _, sa := range tc.callers {
+				identities = append(identities, map[string]any{"kind": "ServiceAccount", "name": sa, "namespace": tc.callerNS})
+			}
+			if !reflect.DeepEqual(authn["identityRefs"], identities) ||
 				!reflect.DeepEqual(authz["targetRef"], map[string]any{"group": "gateway.networking.k8s.io", "kind": "HTTPRoute", "name": tc.name}) ||
 				!reflect.DeepEqual(authz["requiredAuthenticationRefs"], []any{map[string]any{"group": "policy.linkerd.io", "kind": "MeshTLSAuthentication", "name": tc.name}}) {
 				t.Fatalf("unexpected service-account grant: %v / %v", authn, authz)
@@ -87,6 +107,9 @@ func TestIntegrationAccountMeshOnlyGrantsVerifiedServiceEndpoints(t *testing.T) 
 		port                                          int32
 	}{
 		{"files-integration", "os-framework", "files", "integration-provider-svc", "integration", 28080},
+		{"files-integration-api", "os-framework", "files", "integration-api", "integration", 8090},
+		{"backup-integration-api", "os-framework", "backup", "integration-api", "integration", 8090},
+		{"download-integration-api", "os-framework", "download", "integration-api", "integration", 8090},
 		{"integration-infisical", "os-protected", "integration", "infisical-integration-reader", "infisical", 8080},
 	} {
 		t.Run(tc.flow, func(t *testing.T) {
@@ -96,6 +119,10 @@ func TestIntegrationAccountMeshOnlyGrantsVerifiedServiceEndpoints(t *testing.T) 
 				t.Fatal("Service changes must requeue both the source and target policies")
 			}
 			source := map[string]string{"app": tc.sourceApp, platformMeshControlPlaneLabel: MeshControlPlaneNamespace, "traffic.olares.io/platform-mesh": "true"}
+			if tc.sourceApp == "backup" {
+				delete(source, "app")
+				source["tier"] = "backup"
+			}
 			target := map[string]string{"app": tc.targetApp, platformMeshControlPlaneLabel: MeshControlPlaneNamespace, "traffic.olares.io/platform-mesh": "true"}
 			for _, mode := range []string{"ready", "deleted", "wrong-port", "wrong-pods", "wrong-protocol", "headless"} {
 				t.Run(mode, func(t *testing.T) {
@@ -103,6 +130,9 @@ func TestIntegrationAccountMeshOnlyGrantsVerifiedServiceEndpoints(t *testing.T) 
 						ObjectMeta: metav1.ObjectMeta{Namespace: key.Namespace, Name: key.Name},
 						Spec: corev1.ServiceSpec{Type: corev1.ServiceTypeClusterIP, ClusterIP: "10.96.0.70", Selector: map[string]string{"app": tc.targetApp},
 							Ports: []corev1.ServicePort{{Port: tc.port, TargetPort: intstr.FromInt32(tc.port), Protocol: corev1.ProtocolTCP, AppProtocol: ptr.To("http")}}},
+					}
+					if key == integrationAPIService {
+						service.Spec.Selector = map[string]string{"app": tc.targetApp, platformMeshControlPlaneLabel: MeshControlPlaneNamespace, "traffic.olares.io/platform-mesh": "true"}
 					}
 					switch mode {
 					case "deleted":

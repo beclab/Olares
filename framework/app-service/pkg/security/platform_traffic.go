@@ -57,6 +57,8 @@ var (
 	bflPods             = map[string]string{"tier": "bfl"}
 )
 
+var integrationAPIService = types.NamespacedName{Namespace: "os-protected", Name: "integration-api"}
+
 // BackupBackendService identifies the optional Backup API watched for BFL egress.
 var BackupBackendService = types.NamespacedName{Namespace: "os-framework", Name: "backup-server"}
 
@@ -649,11 +651,9 @@ func (flow platformServiceFlow) matchesService(service *corev1.Service) bool {
 		!maps.Equal(service.Spec.Selector, serviceSelector) {
 		return false
 	}
-	switch flow.name {
-	case filesFSNotifyFlowName, filesIntegrationFlowName, integrationInfisicalFlowName:
-		if exactIPCIDR(service.Spec.ClusterIP) == "" {
-			return false
-		}
+	requiresHTTP := flow.name == filesIntegrationFlowName || flow.name == integrationInfisicalFlowName || flow.service == integrationAPIService
+	if (flow.name == filesFSNotifyFlowName || requiresHTTP) && exactIPCIDR(service.Spec.ClusterIP) == "" {
+		return false
 	}
 	for _, port := range service.Spec.Ports {
 		if port.Port != flow.servicePort || port.Protocol != corev1.ProtocolTCP {
@@ -662,8 +662,7 @@ func (flow platformServiceFlow) matchesService(service *corev1.Service) bool {
 		if flow.name == filesFSNotifyFlowName && port.AppProtocol != nil {
 			continue
 		}
-		if (flow.name == filesIntegrationFlowName || flow.name == integrationInfisicalFlowName) &&
-			(port.AppProtocol == nil || *port.AppProtocol != "http") {
+		if requiresHTTP && (port.AppProtocol == nil || *port.AppProtocol != "http") {
 			continue
 		}
 		if catalog.MatchesTargetPort(port.TargetPort, flow.servicePort, flow.targetPort, flow.targetName) {

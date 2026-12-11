@@ -12,7 +12,7 @@ import (
 
 const DefaultPort = "8090"
 
-func HertzServer() {
+func HertzServer() error {
 	h := server.Default(
 		server.WithHostPorts(fmt.Sprintf(":%s", DefaultPort)),
 		server.WithMaxKeepBodySize(2<<20),
@@ -28,7 +28,13 @@ func HertzServer() {
 
 	h.Use(router.TimingMiddleware())
 
+	reviews, err := inClusterReviewer()
+	if err != nil {
+		return err
+	}
 	register(h)
+	registerNative(h, reviews)
 	h.Spin()
-	klog.Info("hertz server started")
+	klog.Info("integration server stopped")
+	return nil
 }
