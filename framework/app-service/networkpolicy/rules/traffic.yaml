@@ -173,6 +173,7 @@ frameworkHTTP:
     - {name: market-directory-list, method: GET, path: '/app-store/api/v2/llm-providers', pathType: Exact}
     - {name: market-directory-archive, method: GET, path: '/app-store/api/v2/installed-apps', pathType: Exact}
   market-desktop-read:
+    - {name: market-desktop-read-hash, method: GET, path: '/app-store/api/v2/market/hash', pathType: Exact}
     - {name: market-desktop-read-data, method: GET, path: '/app-store/api/v2/market/data', pathType: Exact}
     - {name: market-desktop-read-state, method: GET, path: '/app-store/api/v2/market/state', pathType: Exact}
     - {name: market-desktop-read-statesimple, method: GET, path: '/app-store/api/v2/market/statesimple', pathType: Exact}
