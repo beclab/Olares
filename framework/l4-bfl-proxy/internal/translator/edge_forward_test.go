@@ -55,8 +55,9 @@ func TestBuildEdgeForwardVirtualHosts(t *testing.T) {
 func TestBuildUserVirtualHostsEdgeModeOnlyEdgeForward(t *testing.T) {
 	tr := &Translator{cfg: &Config{AppGatewayMTLS: true, SSLServerPort: 443}}
 	user := &message.UserInfo{
-		Name:      "alice",
-		Namespace: "user-space-alice",
+		Name:            "alice",
+		Namespace:       "user-space-alice",
+		FileserverNodes: []*message.FileserverNodeInfo{{NodeName: "primary", IsMaster: true}},
 		Apps: []*message.AppInfo{{
 			Name:      "myapp",
 			Namespace: "myapp-alice",

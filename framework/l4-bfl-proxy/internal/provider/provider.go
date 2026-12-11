@@ -469,68 +469,6 @@ func isSharedApp(app *appv1alpha1.Application) bool {
 	return appv1alpha1.IsShared(app)
 }
 
-// fileserverGlobalData holds pod/node data shared across all users within a
-// single reconcile cycle. Fetching it once avoids N redundant cache List calls.
-type fileserverGlobalData struct {
-	podMap      map[string]*corev1.Pod // nodeName → files pod
-	masterNodes map[string]bool        // nodeName → is control-plane
-}
-
-func (p *Provider) getFileserverGlobalData(ctx context.Context) (*fileserverGlobalData, error) {
-	var podList corev1.PodList
-	if err := p.cache.List(ctx, &podList, client.InNamespace(filesNamespace), client.MatchingLabels{"app": "files"}); err != nil {
-		return nil, fmt.Errorf("list files pods: %w", err)
-	}
-
-	var nodeList corev1.NodeList
-	if err := p.cache.List(ctx, &nodeList); err != nil {
-		return nil, fmt.Errorf("list nodes: %w", err)
-	}
-
-	masterNodes := make(map[string]bool, len(nodeList.Items))
-	for _, node := range nodeList.Items {
-		if _, ok := node.Labels["node-role.kubernetes.io/control-plane"]; ok {
-			masterNodes[node.Name] = true
-		}
-	}
-
-	podMap := readyFilesPods(podList.Items)
-
-	return &fileserverGlobalData{podMap: podMap, masterNodes: masterNodes}, nil
-}
-
-func (p *Provider) getFileserverNodesForUser(ctx context.Context, username string, gd *fileserverGlobalData) ([]*message.FileserverNodeInfo, error) {
-	serviceNamespace := fmt.Sprintf("user-system-%s", username)
-	var nodes []*message.FileserverNodeInfo
-	for nodeName, pod := range gd.podMap {
-		svcKey := client.ObjectKey{
-			Namespace: serviceNamespace,
-			Name:      fmt.Sprintf("files-%s", nodeName),
-		}
-		var svc corev1.Service
-		if err := p.cache.Get(ctx, svcKey, &svc); err != nil {
-			if apierrors.IsNotFound(err) {
-				// Service not yet created by fileserver-reconciler; skip this node for now.
-				klog.V(4).Infof("provider: files proxy service %s not found, skipping node %s", svcKey, nodeName)
-				continue
-			}
-			return nil, fmt.Errorf("get files proxy service %s: %w", svcKey, err)
-		}
-
-		nodes = append(nodes, &message.FileserverNodeInfo{
-			NodeName: nodeName,
-			PodIP:    pod.Status.PodIP,
-			IsMaster: gd.masterNodes[nodeName],
-		})
-	}
-
-	sort.Slice(nodes, func(i, j int) bool {
-		return nodes[i].NodeName < nodes[j].NodeName
-	})
-
-	return nodes, nil
-}
-
 // buildAppInfos translates Application CRs into the AppInfo shape the
 // translator consumes. For v3 apps the per-user overlay
 // (Spec.UserSettings[username]) is applied to both Settings and Entrances
@@ -612,12 +550,6 @@ func (p *Provider) listUsers(ctx context.Context, userList []iamv1alpha2.User, r
 	}
 	if !ownerFound && len(userList) > 0 {
 		return nil, errors.New("owner user not found")
-	}
-
-	// Fetch cluster-wide data once; reused for every user below.
-	fsGlobal, err := p.getFileserverGlobalData(ctx)
-	if err != nil {
-		return nil, err
 	}
 
 	getUserByName := func(name string) *iamv1alpha2.User {
@@ -743,10 +675,6 @@ func (p *Provider) listUsers(ctx context.Context, userList []iamv1alpha2.User, r
 			klog.Warningf("provider: user %s SSL cert/key invalid, skipping HTTPS: %v", user.Name, err)
 			continue
 		}
-		fileserverNodes, err := p.getFileserverNodesForUser(ctx, user.Name, fsGlobal)
-		if err != nil {
-			return nil, err
-		}
 		masterNodeCIDR, err := p.getMasterNodeCIDR(ctx)
 		if err != nil {
 			return nil, err
@@ -769,7 +697,6 @@ func (p *Provider) listUsers(ctx context.Context, userList []iamv1alpha2.User, r
 			Apps:              p.buildAppInfos(user.Name, rawAppsMap[user.Name]),
 			SSL:               sslConfig,
 			CustomDomainCerts: customDomainCerts,
-			FileserverNodes:   fileserverNodes,
 			MasterNodeCIDR:    masterNodeCIDR,
 		}
 		result = append(result, info)

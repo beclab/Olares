@@ -105,13 +105,6 @@ func main() {
 		klog.Fatalf("setup provider failed: %v", err)
 	}
 
-	fsReconciler := provider.NewFileserverReconciler(mgr.GetCache(), mgr.GetClient())
-	fsReconciler.OnReconciled = prov.NotifyChanged
-
-	if err := fsReconciler.SetupWithManager(ctx); err != nil {
-		klog.Fatalf("setup fileserver reconciler failed: %v", err)
-	}
-
 	xdsSrv := server.New(xdsResources, &server.Config{
 		Address: "127.0.0.1",
 		Port:    xdsServerPort,
@@ -145,7 +138,6 @@ func main() {
 
 	runners := []runner.Runner{
 		prov,
-		fsReconciler,
 		translator.New(providerResources, xdsIR, translatorCfg),
 		xdstranslator.New(xdsIR, xdsResources),
 		xdsSrv,
