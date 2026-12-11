@@ -110,6 +110,12 @@ subjects:
   name: '{{ .Values.bfl.username }}'
 
 
+{{- $framework := lookup "v1" "ConfigMap" "os-framework" "olares-framework-policy" -}}
+{{- $direct := false -}}
+{{- with $framework -}}
+{{- $direct = default false (mustFromJson (default "{}" .data.inventory)).directAuth -}}
+{{- end -}}
+{{- if not $direct }}
 ---
 apiVersion: v1
 kind: Service
@@ -123,3 +129,4 @@ spec:
     - protocol: TCP
       port: 28080
       targetPort: 28080
+{{- end }}

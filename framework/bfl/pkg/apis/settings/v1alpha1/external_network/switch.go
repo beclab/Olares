@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"k8s.io/apimachinery/pkg/util/validation"
 	"net/http"
 	"net/url"
+	"os"
 	"time"
 
 	"bytetrade.io/web3os/bfl/pkg/apiserver/runtime"
@@ -13,11 +15,9 @@ import (
 
 	"github.com/go-resty/resty/v2"
 	"github.com/pkg/errors"
-	authenticationv1 "k8s.io/api/authentication/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/utils/pointer"
 )
 
 const (
@@ -185,69 +185,28 @@ type settingsRetrieveAccountResponse struct {
 	} `json:"data"`
 }
 
-func getUserBackendServiceAccountToken(ctx context.Context, ownerUsername string) (string, error) {
-	if ownerUsername == "" {
-		return "", errors.New("empty owner username")
-	}
-	ns := fmt.Sprintf("user-system-%s", ownerUsername)
-	kc, err := runtime.NewKubeClientInCluster()
-	if err != nil {
-		return "", err
-	}
-	// Use TokenRequest API to mint a token for serviceaccount "user-backend" in the user's system namespace.
-	tr := &authenticationv1.TokenRequest{
-		Spec: authenticationv1.TokenRequestSpec{
-			// leave audiences default; just request a short-lived token
-			ExpirationSeconds: pointer.Int64(3600),
-		},
-	}
-	resp, err := kc.Kubernetes().CoreV1().ServiceAccounts(ns).CreateToken(ctx, "user-backend", tr, metav1.CreateOptions{})
-	if err != nil {
-		return "", errors.Wrap(err, "create serviceaccount token failed")
-	}
-	if resp == nil || resp.Status.Token == "" {
-		return "", errors.New("empty serviceaccount token")
-	}
-	return resp.Status.Token, nil
-}
+var integrationClient = resty.New().SetTransport(&http.Transport{}).SetTimeout(15 * time.Second).SetRedirectPolicy(resty.NoRedirectPolicy())
 
-// GetIntegrationAccount fetches integration account token/userid from settings backend:
-// POST http://settings.user-system-{owner}:28080/api/account/retrieve
-// body: {"name":"integration-account:space:{terminusName}"}
-// auth: serviceaccount token of user-backend in namespace user-system-{owner}.
+// The receiver authorizes this BFL workload for the owner's space account.
 func GetIntegrationAccount(ctx context.Context, ownerUsername, terminusName string) (*IntegrationAccount, error) {
-	if ownerUsername == "" {
-		return nil, errors.New("empty owner username")
+	if len(validation.IsDNS1123Label(ownerUsername)) != 0 || len(ownerUsername) > 51 || terminusName == "" {
+		return nil, errors.New("invalid owner or space account")
 	}
-	if terminusName == "" {
-		return nil, errors.New("empty terminus name")
-	}
-	saToken, err := getUserBackendServiceAccountToken(ctx, ownerUsername)
-	if err != nil {
-		return nil, err
-	}
-
-	ns := fmt.Sprintf("user-system-%s", ownerUsername)
-	reqURL := fmt.Sprintf("http://settings.%s:28080/api/account/retrieve", ns)
-	payload := map[string]string{
-		"name": fmt.Sprintf("integration-account:space:%s", terminusName),
+	token, err := os.ReadFile("/var/run/secrets/kubernetes.io/serviceaccount/token")
+	if err != nil || len(token) == 0 {
+		return nil, errors.New("BFL workload token unavailable")
 	}
 	var out settingsRetrieveAccountResponse
-	r, err := resty.New().SetTimeout(30*time.Second).R().
-		SetContext(ctx).
-		SetHeader("Content-Type", "application/json").
-		SetHeader("Authorization", fmt.Sprintf("Bearer %s", saToken)).
-		SetBody(payload).
-		SetResult(&out).
-		Post(reqURL)
+	endpoint := "http://integration-api.os-protected:8090/native/tenant/" + ownerUsername + "/space-account"
+	r, err := integrationClient.R().SetContext(ctx).
+		SetHeader("Authorization", "Bearer "+string(token)).
+		SetHeader("l5d-require-id", "integration.os-protected.serviceaccount.identity.os-mesh.cluster.local").
+		SetBody(map[string]string{"name": terminusName}).SetResult(&out).Post(endpoint)
 	if err != nil {
-		return nil, err
+		return nil, errors.New("space account receiver unavailable")
 	}
-	if r.StatusCode() != http.StatusOK {
-		return nil, fmt.Errorf("settings retrieve account: status=%d body=%s", r.StatusCode(), string(r.Body()))
-	}
-	if out.Code != 0 || out.Data == nil {
-		return nil, fmt.Errorf("settings retrieve account: code=%d message=%v", out.Code, out.Message)
+	if r.StatusCode() != http.StatusOK || out.Code != 0 || out.Data == nil {
+		return nil, fmt.Errorf("space account lookup failed (HTTP %d)", r.StatusCode())
 	}
 	if out.Data.RawData.AccessToken == "" || out.Data.RawData.UserID == "" {
 		return nil, fmt.Errorf("settings retrieve account: missing access_token/userid")

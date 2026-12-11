@@ -136,6 +136,11 @@ func (r *releaseMeshReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 		bound, err := r.desktopSecretsBound(ctx, &b, source, tenant)
 		if bound {
 			desired, err = r.desktopSecretsAccess(ctx, source, tenant)
+			if err == nil {
+				for _, operation := range []string{"space-account", "backup-password"} {
+					desired = append(desired, frameworkmesh.IntegrationTenantGrant(tenant, operation)...)
+				}
+			}
 		}
 		return ctrl.Result{RequeueAfter: 5 * time.Second}, errors.Join(err, r.apply(ctx, &b, desired))
 	}

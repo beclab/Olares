@@ -451,6 +451,9 @@ spec:
           ports:
             - containerPort: 80
               protocol: TCP
+            - name: desktop-http
+              containerPort: 8189
+              protocol: TCP
           resources:
             requests:
               cpu: 10m
@@ -553,6 +556,23 @@ spec:
       name: files
       port: 80
       targetPort: 80
+      appProtocol: http
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: files-desktop
+  namespace: {{ .Release.Namespace }}
+spec:
+  selector:
+    app: files
+    linkerd.io/control-plane-ns: os-mesh
+    traffic.olares.io/platform-mesh: "true"
+  ports:
+    - name: http
+      port: 8189
+      targetPort: 8189
       appProtocol: http
 
 ---
@@ -727,12 +747,47 @@ data:
       gzip_types text/plain application/javascript text/css;
       gzip_comp_level 2;
 
+      # The inbound proxy authenticates the peer. Only the tenant frontend
+      # can select its own Files principal; public requests remain visitors.
+      map $http_l5d_client_id $files_desktop_tenant {
+        default "";
+        "~^system-frontend\.user-space-(?<files_peer_tenant>[a-z0-9-]+)\.serviceaccount\.identity\.os-mesh\.cluster\.local$" $files_peer_tenant;
+      }
+      map "$http_x_olares_files_entry:$http_x_forwarded_host" $files_origin {
+        default "";
+        "client:" files.internal;
+        "~^private:(?<files_private_host>files\.[a-z0-9.-]+)$" $files_private_host;
+        "~^settings:(?<files_settings_host>settings\.[a-z0-9.-]+)$" $files_settings_host;
+        "~^share:(?<files_share_host>share\.[a-z0-9.-]+)$" $files_share_host;
+      }
       include /etc/nginx/conf.d/*.conf;
     }
 
   default.conf: |-
     server {
+      listen 8189;
+      client_max_body_size 4000M;
+      if ($files_desktop_tenant = "") { return 403; }
+      if ($http_x_bfl_user != $files_desktop_tenant) { return 403; }
+      if ($files_origin = "") { return 403; }
+      location / {
+        proxy_http_version 1.1;
+        proxy_request_buffering off;
+        proxy_buffering off;
+        proxy_read_timeout 1800s;
+        proxy_send_timeout 1800s;
+        proxy_set_header Host $files_origin;
+        proxy_set_header X-Bfl-User $files_desktop_tenant;
+        proxy_set_header l5d-client-id "";
+        proxy_set_header X-Olares-Files-Entry "";
+        proxy_pass http://127.0.0.1:80;
+      }
+    }
+    server {
       listen 80 default_server;
+      # Desktop callers must use the identity-bound listener, even when the
+      # legacy Files profile permits cluster-authenticated traffic on port 80.
+      if ($files_desktop_tenant != "") { return 403; }
 
       # Gzip Settings
       gzip on;

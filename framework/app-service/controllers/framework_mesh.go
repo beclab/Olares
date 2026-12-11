@@ -9,10 +9,12 @@ import (
 
 	catalog "github.com/beclab/Olares/framework/app-service/networkpolicy"
 	"github.com/beclab/Olares/framework/app-service/networkpolicy/frameworkmesh"
+	"github.com/beclab/Olares/framework/app-service/networkpolicy/rules"
 	"github.com/beclab/Olares/framework/app-service/pkg/security"
 	"github.com/beclab/Olares/framework/app-service/pkg/users/activeusers"
 	iam "github.com/beclab/api/iam/v1alpha2"
 	corev1 "k8s.io/api/core/v1"
+	rbac "k8s.io/api/rbac/v1"
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
@@ -229,6 +231,19 @@ func (r *NetworkPolicyReconciler) frameworkTenantPolicies(ctx context.Context, r
 			if user.UID == "" || user.DeletionTimestamp != nil {
 				continue
 			}
+			if activeusers.IsActivated(&user) && rules.HasReceiver(frameworkmesh.FilesDesktopServer) {
+				profile := desired.Files
+				if current, ok := rules.PlatformFiles(); ok {
+					profile = frameworkmesh.FilesProfile(current)
+				}
+				if !profile.Enforce {
+					for _, entry := range []string{"private", "settings", "share", "client"} {
+						if hasDesktopFilesAccess(ctx, reader, tenant, entry) {
+							objects = append(objects, frameworkmesh.DesktopFilesGrant(tenant, entry)...)
+						}
+					}
+				}
+			}
 			if desired.Phase == frameworkmesh.StrictMarket && activeusers.IsActivated(&user) {
 				enrollment := slices.IndexFunc(desired.Tenants, func(t frameworkmesh.Tenant) bool {
 					return t.Name == tenant && t.MarketReader && t.UserUID == string(user.UID)
@@ -256,6 +271,52 @@ func (r *NetworkPolicyReconciler) frameworkTenantPolicies(ctx context.Context, r
 		}
 	}
 	return objects, nil
+}
+
+// Keep the native grant coupled to the original installed Files entitlement.
+// An edited binding or a narrowed role cannot grant the old full set of paths.
+func hasDesktopFilesAccess(ctx context.Context, reader client.Reader, tenant, entry string) bool {
+	space := "user-space-" + tenant
+	roleName := tenant + ":files-frontend-svc"
+	subject := rbac.Subject{APIGroup: rbac.GroupName, Kind: "User", Name: tenant}
+	ref := space + "/files"
+	required := []string{"*"}
+	switch entry {
+	case "private", "share":
+	case "settings":
+		roleName = tenant + ":files-frontend-domain-settings"
+		ref = tenant + "/settings"
+		required = []string{"/api/resources/*", "/api/nodes/*"}
+	case "client":
+		roleName = tenant + ":files-provider-svc"
+		subject = rbac.Subject{Kind: "ServiceAccount", Name: "system-frontend", Namespace: space}
+		ref = "user-system-" + tenant + "/files"
+		required = []string{"/seahub/api/*", "/system/configuration/encoding", "/api/share/smb_share_user/", "/api/search/get_directory/", "/api/search/sync_search/", "/provider/get_search_folder_status", "/provider/update_search_folder_paths", "/provider/get_dataset_folder_status", "/provider/update_dataset_folder_paths"}
+	default:
+		return false
+	}
+	bindingName := "user:" + roleName
+	if entry == "client" {
+		bindingName = "backend:" + tenant + ":system-frontend:files-provider-svc"
+	}
+	var role rbac.ClusterRole
+	var binding rbac.ClusterRoleBinding
+	if reader.Get(ctx, client.ObjectKey{Name: roleName}, &role) != nil || reader.Get(ctx, client.ObjectKey{Name: bindingName}, &binding) != nil ||
+		role.DeletionTimestamp != nil || binding.DeletionTimestamp != nil || binding.RoleRef != (rbac.RoleRef{APIGroup: rbac.GroupName, Kind: "ClusterRole", Name: roleName}) ||
+		role.Annotations["provider-registry-ref"] != ref || role.Annotations["provider-service-ref"] != "files-service.os-framework:80" ||
+		!slices.ContainsFunc(binding.Subjects, func(s rbac.Subject) bool {
+			return s.Kind == subject.Kind && s.Name == subject.Name && s.Namespace == subject.Namespace && (s.APIGroup == subject.APIGroup || s.APIGroup == "")
+		}) {
+		return false
+	}
+	for _, path := range required {
+		if !slices.ContainsFunc(role.Rules, func(rule rbac.PolicyRule) bool {
+			return slices.Contains(rule.Verbs, "*") && slices.Contains(rule.NonResourceURLs, path)
+		}) {
+			return false
+		}
+	}
+	return true
 }
 
 // Fresh installations enroll Market lifecycle separately after activation. A browser

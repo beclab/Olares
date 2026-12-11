@@ -129,6 +129,7 @@ listeners:
   app-service-api: {port: 6755, selector: {tier: app-service, traffic.olares.io/app-service-api-mtls: required}}
   market-backend: {port: 8080, selector: {app: appstore, traffic.olares.io/market-backend-mtls: required}}
   market-chart-repository: {port: 82, selector: {app: appstore, traffic.olares.io/market-backend-mtls: required}}
+  files-desktop-http: {port: 8189, selector: {app: files}}
   files-backend-http: {port: 80, selector: {app: files}}
   vault-public-rpc: {port: 3000, selector: {app: vault-server}}
 # The first Wizard Service is bound to an immutable namespace UID by the installer.
@@ -308,6 +309,7 @@ transportServices:
   tenant-system.secret-28080: {namespace: tenant-system, service: secret, selector: {app: systemserver}, port: 28080, targetPort: 28080}
   tenant-system.vault-server-3000: {namespace: tenant-system, service: vault-server, selector: {app: systemserver}, port: 3000, targetPort: 3000}
   os-framework.vault-server-3000-legacy: {namespace: os-framework, service: vault-server, selector: {app: vault-server}, port: 3000, targetPort: 3000}
+  os-framework.files-desktop-8189: {namespace: os-framework, service: files-desktop, selector: {app: files, linkerd.io/control-plane-ns: os-mesh, traffic.olares.io/platform-mesh: "true"}, port: 8189, targetPort: 8189}
   os-framework.files-service-80: {namespace: os-framework, service: files-service, selector: {app: files}, port: 80, targetPort: 80}
   os-framework.appstore-svc-81: {namespace: os-framework, service: appstore-svc, selector: {app: appstore}, port: 81, targetPort: 8080}
   os-framework.monitoring-server-80: {namespace: os-framework, service: monitoring-server, selector: {app: monitoring-server}, port: 80, targetPort: 8000}
@@ -361,9 +363,11 @@ transportFlows:
     - {name: tapr-images-bfl, caller: tenant-system.tapr-images, target: tenant-space.bfl-80, forwarding: native-and-proxy}
     - {name: bfl-auth-reset, caller: tenant-space.bfl, target: tenant-system.authelia-backend-provider-28080, directTarget: os-framework.authelia-backend-9091-named, forwarding: native-and-proxy}
     - {name: bfl-app-service, caller: tenant-space.bfl, target: tenant-system.app-service-28080, directTarget: os-framework.app-service-6755, forwarding: native-and-proxy}
+    - {name: bfl-space-account, caller: tenant-space.bfl, target: os-protected.integration-api-8090, forwarding: proxy, podOnly: true}
     - {name: bfl-backup-mesh, caller: tenant-space.bfl, target: os-framework.backup-server-8082, forwarding: native-and-proxy}
     - {name: desktop-app-service, caller: tenant-space.olares-app, target: tenant-system.app-service-28080, directTarget: os-framework.app-service-6755, forwarding: native-and-proxy}
     - {name: desktop-secrets, caller: tenant-space.olares-app, target: tenant-system.secret-28080, legacyOnly: true, forwarding: native-and-proxy}
+    - {name: desktop-files-http, caller: tenant-space.olares-app, target: os-framework.files-desktop-8189, forwarding: proxy, podOnly: true}
     - {name: desktop-citus, caller: tenant-space.olares-app, target: os-platform.citus-headless-5432, forwarding: native, targetLabels: {statefulset.kubernetes.io/pod-name: "citus-0"}}
     - {name: desktop-nats, caller: tenant-space.olares-app, target: os-platform.nats-4222, forwarding: native, nativeIngress: true}
     - {name: desktop-redis, caller: tenant-space.olares-app, target: os-platform.redis-cluster-proxy-6379, forwarding: native, nativeIngress: true}

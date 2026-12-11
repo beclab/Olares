@@ -198,6 +198,9 @@ func (f Framework) compile() ([]unstructured.Unstructured, error) {
 	objects := slices.Concat(f.appObjects(), f.marketObjects(), files, vault, additionalReceivers(Namespace))
 	if f.DirectAuth {
 		objects = append(objects, tenantAuthListeners()...)
+		if rules.HasReceiver("files-desktop-http") {
+			objects = append(objects, listener("files-desktop-http"))
+		}
 	}
 	return objects, nil
 }

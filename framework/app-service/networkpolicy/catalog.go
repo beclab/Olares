@@ -245,6 +245,13 @@ func MeshPolicies(namespace string, objects []unstructured.Unstructured) []netv1
 			out = append(out, *template("infisical-events"))
 		}
 		for key := range resources {
+			if tenant, ok := strings.CutPrefix(key, "HTTPRoute/integration-space-account-"); ok && frameworkmesh.IntegrationSpaceReceiver(tenant, read) {
+				source := meshedSelector(rules.WorkloadSelector("tenant-space.bfl"))
+				target := meshedSelector(rules.WorkloadSelector("os-protected.integration"))
+				p := tenantIngress("integration-space-account-"+tenant, namespace, target, netv1.NetworkPolicyIngressRule{Ports: []netv1.NetworkPolicyPort{TCP(rules.ProxyPort())}, From: []netv1.NetworkPolicyPeer{namespacedPeer("user-space-"+tenant, source)}})
+				p.Labels[TenantSourceLabel] = tenant
+				out = append(out, p)
+			}
 			tenant, ok := strings.CutPrefix(key, "HTTPRoute/"+frameworkmesh.DesktopSecretsPrefix)
 			if !ok || !frameworkmesh.DesktopSecretsReceiver(tenant, read) {
 				continue
@@ -265,7 +272,18 @@ func MeshPolicies(namespace string, objects []unstructured.Unstructured) []netv1
 		return out
 	}
 
+	filesTenants := map[string]bool{}
 	for key := range resources {
+		if rest, ok := strings.CutPrefix(key, "HTTPRoute/"+frameworkmesh.FilesDesktopPrefix); ok {
+			entry, tenant, found := strings.Cut(rest, "-")
+			if found && !filesTenants[tenant] && frameworkmesh.DesktopFilesReceiver(tenant, entry, read) {
+				filesTenants[tenant] = true
+				p := tenantIngress(frameworkmesh.FilesDesktopPrefix+tenant, namespace, meshedSelector(rules.Receiver(frameworkmesh.FilesDesktopServer).Selector),
+					netv1.NetworkPolicyIngressRule{Ports: []netv1.NetworkPolicyPort{TCP(rules.ProxyPort())}, From: []netv1.NetworkPolicyPeer{namespacedPeer("user-space-"+tenant, meshedSelector(rules.WorkloadSelector("tenant-space.olares-app")))}})
+				p.Labels[TenantSourceLabel] = tenant
+				out = append(out, p)
+			}
+		}
 		if tenant, ok := strings.CutPrefix(key, "HTTPRoute/market-desktop-"); ok && frameworkmesh.DesktopMarketReceiver(tenant, read) {
 			p := tenantIngress("market-desktop-"+tenant, namespace, meshedSelector(rules.Receiver("market-backend").Selector),
 				netv1.NetworkPolicyIngressRule{Ports: []netv1.NetworkPolicyPort{TCP(rules.ProxyPort())}, From: []netv1.NetworkPolicyPeer{namespacedPeer("user-space-"+tenant, meshedSelector(rules.WorkloadSelector("tenant-space.olares-app")))}})

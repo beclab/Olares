@@ -308,6 +308,11 @@ func validateEndpoint(e Endpoint, seen map[string]bool) error {
 	seen[e.Name] = true
 	return nil
 }
+func HasReceiver(name string) bool {
+	_, ok := current().Listeners[name]
+	return ok
+}
+
 func Receiver(name string) Listener {
 	l, ok := current().Listeners[name]
 	if !ok {

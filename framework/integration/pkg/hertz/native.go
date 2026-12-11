@@ -2,6 +2,7 @@ package hertz
 
 import (
 	"context"
+	"k8s.io/apimachinery/pkg/util/validation"
 	"net/http"
 	"strings"
 	"time"
@@ -48,20 +49,35 @@ func newReviewer(config *rest.Config) (*reviewer, error) {
 // Each path has a fixed purpose. The peer selects the expected principal;
 // the TokenReview proves possession and the access review honors revocation.
 func (r reviewer) authorize(ctx context.Context, path, peer, bearer string) int {
-	var accounts []string
-	switch path {
-	case "/native/api/account/list", "/native/api/account/retrieve":
-		accounts = []string{"os-internal", "backup-cluster-view"}
-	case "/native/api/cookie/retrieve":
-		accounts = []string{"download-cluster-view"}
-	default:
-		return http.StatusForbidden
-	}
 	expected := ""
-	for _, sa := range accounts {
-		if peer == sa+".os-framework.serviceaccount.identity.os-mesh.cluster.local" {
-			expected = "system:serviceaccount:os-framework:" + sa
-			break
+	if suffix, ok := strings.CutPrefix(path, "/native/tenant/"); ok {
+		tenant, operation, found := strings.Cut(suffix, "/")
+		if !found || len(tenant) > 51 || len(validation.IsDNS1123Label(tenant)) != 0 {
+			return http.StatusForbidden
+		}
+		switch {
+		case operation == "space-account" && peer == "bytetrade-controller.user-space-"+tenant+".serviceaccount.identity.os-mesh.cluster.local":
+			expected = "system:serviceaccount:user-space-" + tenant + ":bytetrade-controller"
+		case operation == "backup-password" && peer == "backup-cluster-view.os-framework.serviceaccount.identity.os-mesh.cluster.local":
+			expected = "system:serviceaccount:user-space-" + tenant + ":backup-password-reader"
+		default:
+			return http.StatusForbidden
+		}
+	} else {
+		var accounts []string
+		switch path {
+		case "/native/api/account/list", "/native/api/account/retrieve":
+			accounts = []string{"os-internal", "backup-cluster-view"}
+		case "/native/api/cookie/retrieve":
+			accounts = []string{"download-cluster-view"}
+		default:
+			return http.StatusForbidden
+		}
+		for _, sa := range accounts {
+			if peer == sa+".os-framework.serviceaccount.identity.os-mesh.cluster.local" {
+				expected = "system:serviceaccount:os-framework:" + sa
+				break
+			}
 		}
 	}
 	if expected == "" {
@@ -107,4 +123,6 @@ func registerNative(h *server.Hertz, r *reviewer) {
 	group.POST("/api/account/list", account.GetList)
 	group.POST("/api/account/retrieve", account.GetAccount)
 	group.POST("/api/cookie/retrieve", cookie.GetCookie)
+	group.POST("/tenant/:tenant/space-account", tenantSetting)
+	group.POST("/tenant/:tenant/backup-password", tenantSetting)
 }
