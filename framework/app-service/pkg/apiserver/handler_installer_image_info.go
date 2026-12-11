@@ -19,6 +19,12 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
+// imageInfoPollInterval is how often imageInfo checks the AppImage it
+// created. The image controller usually finishes in well under a
+// second, and the read is served from the manager's cache, so a
+// 1s interval only added latency to every call.
+const imageInfoPollInterval = 100 * time.Millisecond
+
 func (h *Handler) imageInfo(req *restful.Request, resp *restful.Response) {
 	imageReq := &api.ImageInfoRequest{}
 	err := req.ReadEntity(imageReq)
@@ -33,16 +39,21 @@ func (h *Handler) imageInfo(req *restful.Request, resp *restful.Response) {
 	start := time.Now()
 	klog.Infof("received app %s fetch image info request", imageReq.AppName)
 
-	err = createAppImage(req.Request.Context(), h.ctrlClient, imageReq)
+	uid, err := createAppImage(req.Request.Context(), h.ctrlClient, imageReq)
 	if err != nil {
 		api.HandleError(resp, req, err)
 		return
 	}
 	var am v1alpha1.AppImage
-	err = wait.PollImmediate(time.Second, 2*time.Minute, func() (done bool, err error) {
+	err = wait.PollImmediate(imageInfoPollInterval, 2*time.Minute, func() (done bool, err error) {
 		err = h.ctrlClient.Get(req.Request.Context(), types.NamespacedName{Name: imageReq.AppName}, &am)
 		if err != nil && !apierrors.IsNotFound(err) {
 			return false, err
+		}
+		// The cache can still hold the AppImage this request replaced;
+		// only the one it created (or found in progress) counts.
+		if err != nil || am.UID != uid {
+			return false, nil
 		}
 		if am.Status.State == "completed" {
 			return true, nil
@@ -50,7 +61,7 @@ func (h *Handler) imageInfo(req *restful.Request, resp *restful.Response) {
 		if am.Status.State == "failed" {
 			return false, errors.New(am.Status.Message)
 		}
-		klog.Infof("poll app %s image info response", imageReq.AppName)
+		klog.V(4).Infof("poll app %s image info response", imageReq.AppName)
 		return false, nil
 	})
 	if err != nil {
@@ -71,11 +82,14 @@ func (h *Handler) imageInfo(req *restful.Request, resp *restful.Response) {
 	})
 }
 
-func createAppImage(ctx context.Context, ctrlClient client.Client, request *api.ImageInfoRequest) error {
+// createAppImage starts an image lookup and returns the UID of the
+// AppImage that will carry the result: the one already in progress, or
+// a new one replacing a finished one.
+func createAppImage(ctx context.Context, ctrlClient client.Client, request *api.ImageInfoRequest) (types.UID, error) {
 	var nodes corev1.NodeList
 	err := ctrlClient.List(ctx, &nodes, &client.ListOptions{})
 	if err != nil {
-		return err
+		return "", err
 	}
 	nodeList := make([]string, 0)
 	for _, node := range nodes.Items {
@@ -85,18 +99,18 @@ func createAppImage(ctx context.Context, ctrlClient client.Client, request *api.
 		nodeList = append(nodeList, node.Name)
 	}
 	if len(nodeList) == 0 {
-		return errors.New("cluster has no suitable node to schedule")
+		return "", errors.New("cluster has no suitable node to schedule")
 	}
 	var am v1alpha1.AppImage
 	err = ctrlClient.Get(ctx, types.NamespacedName{Name: request.AppName}, &am)
 	if err == nil {
 		if am.Status.State != "completed" && am.Status.State != "failed" {
-			return nil
+			return am.UID, nil
 		}
 		err = ctrlClient.Delete(ctx, &am)
 
 		if err != nil && !apierrors.IsNotFound(err) {
-			return err
+			return "", err
 		}
 	}
 	imageList := make([]string, 0, len(request.Images))
@@ -106,7 +120,7 @@ func createAppImage(ctx context.Context, ctrlClient client.Client, request *api.
 	imagesString, err := json.Marshal(request)
 	if err != nil {
 		klog.Errorf("marshal appimage request failed %v", err)
-		return err
+		return "", err
 	}
 	m := v1alpha1.AppImage{
 		ObjectMeta: metav1.ObjectMeta{
@@ -123,7 +137,7 @@ func createAppImage(ctx context.Context, ctrlClient client.Client, request *api.
 	}
 	err = ctrlClient.Create(ctx, &m)
 	if err != nil {
-		return err
+		return "", err
 	}
-	return nil
+	return m.UID, nil
 }
