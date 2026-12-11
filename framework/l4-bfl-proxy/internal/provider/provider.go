@@ -20,6 +20,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/tools/cache"
 	"k8s.io/klog/v2"
 	ctrlcache "sigs.k8s.io/controller-runtime/pkg/cache"
@@ -477,7 +478,7 @@ type fileserverGlobalData struct {
 
 func (p *Provider) getFileserverGlobalData(ctx context.Context) (*fileserverGlobalData, error) {
 	var podList corev1.PodList
-	if err := p.cache.List(ctx, &podList, client.MatchingLabels{"app": "files"}); err != nil {
+	if err := p.cache.List(ctx, &podList, client.InNamespace(filesNamespace), client.MatchingLabels{"app": "files"}); err != nil {
 		return nil, fmt.Errorf("list files pods: %w", err)
 	}
 
@@ -493,13 +494,7 @@ func (p *Provider) getFileserverGlobalData(ctx context.Context) (*fileserverGlob
 		}
 	}
 
-	podMap := make(map[string]*corev1.Pod, len(podList.Items))
-	for i := range podList.Items {
-		pod := &podList.Items[i]
-		if pod.Labels["app"] == "files" && pod.Status.PodIP != "" {
-			podMap[pod.Spec.NodeName] = pod
-		}
-	}
+	podMap := readyFilesPods(podList.Items)
 
 	return &fileserverGlobalData{podMap: podMap, masterNodes: masterNodes}, nil
 }
@@ -1045,8 +1040,33 @@ func isSSLConfigMap(cm *corev1.ConfigMap, namespacePrefix string) bool {
 	return strings.HasPrefix(cm.Namespace, namespacePrefix) && cm.Name == nameSSLConfigMapName
 }
 
+const filesNamespace = "os-framework"
+
 func isFileServerPod(pod *corev1.Pod) bool {
-	return pod.Labels["app"] == "files"
+	owner := metav1.GetControllerOf(pod)
+	return pod.Namespace == filesNamespace && pod.Labels["app"] == "files" &&
+		owner != nil && owner.APIVersion == "apps/v1" && owner.Kind == "DaemonSet" && owner.Name == "files"
+}
+
+func readyFilesPods(pods []corev1.Pod) map[string]*corev1.Pod {
+	byNode := make(map[string]*corev1.Pod)
+	for i := range pods {
+		pod := &pods[i]
+		if !isFileServerPod(pod) || pod.DeletionTimestamp != nil || pod.Spec.NodeName == "" || pod.Status.PodIP == "" {
+			continue
+		}
+		for _, condition := range pod.Status.Conditions {
+			if condition.Type == corev1.PodReady && condition.Status == corev1.ConditionTrue {
+				current := byNode[pod.Spec.NodeName]
+				if current == nil || current.CreationTimestamp.Before(&pod.CreationTimestamp) ||
+					(current.CreationTimestamp.Equal(&pod.CreationTimestamp) && current.Name < pod.Name) {
+					byNode[pod.Spec.NodeName] = pod
+				}
+				break
+			}
+		}
+	}
+	return byNode
 }
 
 func isUserEnvLanguage(userEnv *sysv1alpha1.UserEnv) bool {

@@ -62,7 +62,7 @@ func (r *FileserverReconciler) SetupWithManager(ctx context.Context) error {
 			if !ok {
 				return false
 			}
-			return pod.Labels["app"] == "files"
+			return isFileServerPod(pod)
 		},
 		Handler: toolscache.ResourceEventHandlerFuncs{
 			AddFunc:    func(_ interface{}) { r.notifyChanged() },
@@ -172,7 +172,7 @@ func (r *FileserverReconciler) scheduleRetry(ctx context.Context) {
 
 func (r *FileserverReconciler) reconcile(ctx context.Context) error {
 	var podList corev1.PodList
-	if err := r.cache.List(ctx, &podList, client.MatchingLabels{"app": "files"}); err != nil {
+	if err := r.cache.List(ctx, &podList, client.InNamespace(filesNamespace), client.MatchingLabels{"app": "files"}); err != nil {
 		return fmt.Errorf("list files pods: %w", err)
 	}
 
@@ -181,13 +181,7 @@ func (r *FileserverReconciler) reconcile(ctx context.Context) error {
 		return fmt.Errorf("list nodes: %w", err)
 	}
 
-	podMap := make(map[string]*corev1.Pod)
-	for i := range podList.Items {
-		pod := &podList.Items[i]
-		if pod.Labels["app"] == "files" && pod.Status.PodIP != "" {
-			podMap[pod.Spec.NodeName] = pod
-		}
-	}
+	podMap := readyFilesPods(podList.Items)
 	var userList iamv1alpha2.UserList
 	if err := r.cache.List(ctx, &userList); err != nil {
 		return fmt.Errorf("list user failed: %w", err)
