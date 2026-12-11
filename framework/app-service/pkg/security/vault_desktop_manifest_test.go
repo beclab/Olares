@@ -42,7 +42,7 @@ func desktopAssetInit(t *testing.T) corev1.Container {
 	return init
 }
 
-const marketProvider = "    location /app-store/ {\n        proxy_pass http://AppstoreBackendServer;\n    }\n"
+const marketProvider = "upstream AppstoreBackendServer {\n  server market:28080;\n}\n    location /app-store/ {\n        proxy_pass http://AppstoreBackendServer;\n    }\n"
 const settingsBackup = "    location /apis/backup {\n        proxy_pass http://BackupServer;\n    }\n"
 const controlMiddleware = "    location /middleware {\n        proxy_pass http://Middleware;\n    }\n"
 
@@ -161,6 +161,10 @@ func TestDesktopMarketCatalogUsesSessionCheckedReceiver(t *testing.T) {
 	cmd.Dir = source
 	output, err := cmd.CombinedOutput()
 	require.NoError(t, err, string(output))
+	market, err := os.ReadFile(filepath.Join(dest, "nginxs", "market.conf"))
+	require.NoError(t, err)
+	require.NotContains(t, string(market), "AppstoreBackendServer")
+	require.NotContains(t, string(market), "market:28080")
 	for _, site := range []string{"desktop.conf", "settings.conf"} {
 		content, err := os.ReadFile(filepath.Join(dest, "nginxs", site))
 		require.NoError(t, err)

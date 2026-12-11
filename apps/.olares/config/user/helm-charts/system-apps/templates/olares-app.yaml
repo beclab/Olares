@@ -332,6 +332,22 @@ spec:
               replace_location settings.conf /apis/backup 'http://BackupServer;' 'return 403;'
               replace_location dashboard-control-hub.conf /middleware 'http://Middleware;' 'return 403;'
               replace_location market.conf /app-store/ 'http://AppstoreBackendServer;' 'include /etc/nginx/market-desktop.inc;'
+              # Remove the image's unused static upstream so nginx can start
+              # without resolving the retired tenant Market Service.
+              market="$dest/nginxs/market.conf"
+              awk '
+                $1 == "upstream" && $2 == "AppstoreBackendServer" && $3 == "{" {
+                  if (getline <= 0 || $1 != "server" || $2 != "market:28080;" || NF != 2) exit 1
+                  if (getline <= 0 || $1 != "}" || NF != 1) exit 1
+                  next
+                }
+                { print }
+              ' "$market" > "$market.staged"
+              mv "$market.staged" "$market"
+              if grep -Eq 'AppstoreBackendServer|market:28080' "$dest"/nginxs/*.conf; then
+                echo "Unexpected legacy Market upstream reference" >&2
+                exit 1
+              fi
               # Desktop and Settings use the market-backend mount for catalog reads.
               # Preserve the site's other Market handlers and their permissions.
               for site in desktop settings; do
