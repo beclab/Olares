@@ -11,9 +11,7 @@ func DesktopSecretsGrant(tenant string, permits func(string) bool) []unstructure
 	if !validTenant(tenant) {
 		return nil
 	}
-	space := "user-space-" + tenant
-	const account = "system-frontend"
-	peer := account + "." + space + ".serviceaccount.identity.os-mesh.cluster.local"
+	peer := desktopPeerIdentity(tenant)
 	var matches []any
 	for _, path := range []string{"/ListSecret", "/RetrieveSecret", "/CreateSecret", "/UpdateSecret", "/DeleteSecret"} {
 		if !permits(path) {
@@ -27,14 +25,12 @@ func DesktopSecretsGrant(tenant string, permits func(string) bool) []unstructure
 	if len(matches) == 0 {
 		return nil
 	}
-	objects := routeObjects(vaultServer, DesktopSecretsPrefix+tenant, matches, []any{serviceAccount(space, account)})
+	objects := routeObjects(vaultServer, DesktopSecretsPrefix+tenant, matches, []any{serviceAccount("user-space-"+tenant, desktopAccount)})
 	route := objects[0].Object["spec"].(map[string]any)
 	// v0.2.8 keeps the tenant alias in its HTTP authority after DNS resolution.
 	route["hostnames"] = []any{"infisical-service.os-protected", "secret.user-system-" + tenant}
 	rule := route["rules"].([]any)[0].(map[string]any)
-	rule["filters"] = []any{map[string]any{"type": "RequestHeaderModifier", "requestHeaderModifier": map[string]any{
-		"set": []any{map[string]any{"name": "X-Bfl-User", "value": tenant}},
-	}}}
+	rule["filters"] = []any{setTenantHeader(tenant)}
 	for i := range objects {
 		objects[i].SetNamespace("os-protected")
 	}

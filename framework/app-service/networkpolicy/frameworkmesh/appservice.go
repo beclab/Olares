@@ -124,7 +124,7 @@ func tenantAPI(t Tenant, direct bool) []unstructured.Unstructured {
 	if !direct {
 		addGroup("legacy-user-apps", "", proxy)
 	}
-	out = append(out, tenantSettingsObjects(t.Name, proxy)...)
+	out = append(out, tenantSettingsObjects(t.Name, proxy, direct)...)
 	if t.EnvironmentWriter {
 		addGroup("tenant-environment-writer", t.Name, proxy)
 	}
@@ -139,13 +139,27 @@ func DirectTenantSettings(tenant string) ([]unstructured.Unstructured, error) {
 	if !validTenant(tenant) {
 		return nil, fmt.Errorf("invalid tenant for desktop settings")
 	}
-	return tenantSettingsObjects(tenant, []any{principal("desktop", tenant)}), nil
+	return tenantSettingsObjects(tenant, []any{principal("desktop", tenant)}, true), nil
 }
 
-func tenantSettingsObjects(tenant string, callers []any) []unstructured.Unstructured {
+func tenantSettingsObjects(tenant string, callers []any, direct bool) []unstructured.Unstructured {
 	var out []unstructured.Unstructured
+	desktopNamespace, desktopServiceAccount := rules.FrameworkPrincipal("desktop", tenant)
+	bindDesktopUsers := direct && desktopNamespace == "user-space-"+tenant && desktopServiceAccount == desktopAccount
 	add := func(e endpoint) {
-		out = append(out, routeObjects(apiServer, e.Name+"-"+tenant, []any{httpMatch(e.Method, e.Path, e.PathType, tenant)}, callers)...)
+		match := httpMatch(e.Method, e.Path, e.PathType, tenant)
+		objects := routeObjects(apiServer, e.Name+"-"+tenant, []any{match}, callers)
+		if bindDesktopUsers && e.Name == "users" && e.Method == "GET" && e.Path == "/app-service/v1/users" && e.PathType == "Exact" {
+			// Older desktop clients omit the tenant header on startup. Match
+			// the inbound proxy's peer and independently require the same
+			// ServiceAccount before supplying the tenant to app-service.
+			match["headers"] = []any{map[string]any{
+				"name": "l5d-client-id", "type": "Exact", "value": desktopPeerIdentity(tenant),
+			}}
+			rule := objects[0].Object["spec"].(map[string]any)["rules"].([]any)[0].(map[string]any)
+			rule["filters"] = []any{setTenantHeader(tenant)}
+		}
+		out = append(out, objects...)
 	}
 	for _, e := range rules.FrameworkHTTP("tenant-settings") {
 		add(e)
