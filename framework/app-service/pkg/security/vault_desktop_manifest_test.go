@@ -168,8 +168,9 @@ func TestDesktopMarketCatalogUsesSessionCheckedReceiver(t *testing.T) {
 	for _, site := range []string{"desktop.conf", "settings.conf"} {
 		content, err := os.ReadFile(filepath.Join(dest, "nginxs", site))
 		require.NoError(t, err)
-		require.Contains(t, string(content), proxy)
-		require.Equal(t, 6, strings.Count(string(content), "include /etc/nginx/market-desktop.inc;"))
+		require.Contains(t, string(content), "location /market-backend {\n        error_page 418 = @desktop_market;\n        if ($market_desktop_allowed) { return 418; }\n    proxy_pass http://settings;")
+		require.Contains(t, string(content), "location @desktop_market { include /etc/nginx/market-desktop.inc; }")
+		require.Equal(t, 7, strings.Count(string(content), "include /etc/nginx/market-desktop.inc;"))
 		for _, read := range []string{"data", "state", "statesimple", "pages", "categories", "search"} {
 			require.Contains(t, string(content), "location = /market-backend/app-store/api/v2/market/"+read+" { include /etc/nginx/market-desktop.inc; }")
 		}

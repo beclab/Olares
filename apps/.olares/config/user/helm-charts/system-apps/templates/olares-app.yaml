@@ -348,17 +348,22 @@ spec:
                 echo "Unexpected legacy Market upstream reference" >&2
                 exit 1
               fi
-              # Desktop and Settings use the market-backend mount for catalog reads.
+              # Desktop and Settings use the market-backend mount for catalog and app requests.
               # Preserve the site's other Market handlers and their permissions.
               for site in desktop settings; do
                 conf="$dest/nginxs/$site.conf"
                 [ -f "$conf" ] || continue
                 awk '
                   $1 == "location" && $2 == "/market-backend" && $3 == "{" {
+                    print "    location @desktop_market { include /etc/nginx/market-desktop.inc; }"
                     n = split("data state statesimple pages categories search", names, " ")
                     for (i = 1; i <= n; i++) {
                       print "    location = /market-backend/app-store/api/v2/market/" names[i] " { include /etc/nginx/market-desktop.inc; }"
                     }
+                    print
+                    print "        error_page 418 = @desktop_market;"
+                    print "        if ($market_desktop_allowed) { return 418; }"
+                    next
                   }
                   { print }
                 ' "$conf" > "$conf.staged"
@@ -796,8 +801,8 @@ data:
         map "$request_method:$uri" $market_desktop_allowed {
             default 0;
             ~^GET:(/market-backend)?/app-store/api/v2/market/(data|state|statesimple|pages|categories|search)$ 1;
-            ~^POST:/app-store/api/v2/apps$ 1;
-            ~^POST:/app-store/api/v2/apps/[a-z0-9][a-z0-9-]*/install$ 1;
+            ~^POST:(/market-backend)?/app-store/api/v2/apps$ 1;
+            ~^POST:(/market-backend)?/app-store/api/v2/apps/[a-z0-9][a-z0-9-]*/install$ 1;
         }
         map "$request_method:$http_content_type" $market_desktop_json {
             default 0;
