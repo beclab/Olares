@@ -25,7 +25,7 @@ Each account has three stages.
 ### Not bound to an Olares ID (DID stage)
 An unbound account represents the initial stage where you have basic credentials created locally. This includes your mnemonic phrase, private key, and DID, but no Olares ID yet. 
 
-During this stage, you can export and back up your mnemonic phrase and access Olares Space to request an organization domain name. 
+During this stage, you can export and back up your mnemonic phrase.
 
 However, importing to other LarePass clients isn't possible at this point.
 :::tip
@@ -48,7 +48,7 @@ Olares supports unified authentication for a multi-user system.
 1. After the user logs in on the login page, all future requests automatically include authentication details.
 2. Each user request first goes through the Authelia service for authentication.
 3. If authentication fails, the application redirects the user to the login page to re-authenticate.
-4. If authentication succeeds, the [Backend for Launcher (BFL)](https://github.com/beclab/bfl) attaches the user's basic information and forwards the request to the application service. This relieves the application from handling the authentication itself.
+4. If authentication succeeds, the Backend for Launcher (BFL) attaches the user's basic information and forwards the request to the application service. This relieves the application from handling the authentication itself.
 5. For [shared applications](application.md#shared-applications), developers need to build an additional `Auth Server` to connect the application's account with the BFL account.
 
 ## Multi-factor authentication (MFA)

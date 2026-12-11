@@ -16,6 +16,7 @@ Use this category for app availability, installation, removal, and state problem
 
 | What you see | Guide |
 |---|---|
+| An app stops on its own, even though Dashboard still shows available memory | [Memory protection and automatic app stops](../memory-protection.md) |
 | An expected app is missing from Market | [Missing apps in Market](./ts-missing-apps.md) |
 | A stopped app cannot be removed from App exclusive mode | [Cannot remove a stopped app in App exclusive mode](./ts-cs-app-reappears.md) |
 | Market and Control Hub show different app states | [App status differs after using Control Hub](./ts-inconsistent-app-status.md) |

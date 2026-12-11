@@ -136,7 +136,7 @@ Olares 使用 [LLDAP](https://github.com/lldap/lldap) 管理用户账号并为�
 - [app-service](https://github.com/beclab/app-service)：处理应用生命周期管理和资源分配。
 - [system-server](https://github.com/beclab/system-server)：管理应用间接口调用的权限，以及应用和数据库中间件之间的网络路由。
 - image-server：与 app-service 协作管理 Olares 应用所需的容器镜像。
-- [bfl](https://github.com/beclab/bfl)：聚合后端接口，代理所有系统服务的请求，如用户隔离的系统信息和集群信息。
+- bfl：聚合后端接口，代理所有系统服务的请求，如用户隔离的系统信息和集群信息。
 
 ### 网络连接
 Olares 通过以下方式提供安全灵活的网络连接：

@@ -15,8 +15,9 @@ head:
 
 如果你在 Olares One 中安装了第二块内置 NVMe SSD，可以使用 `olares-cli` 将其合并到主系统存储中。
 
-与作为独立文件夹挂载的外接硬盘不同，此方法使用逻辑卷管理 (LVM) 来无缝扩展你的根文件系统。
+外接硬盘通常挂载为独立文件夹，本指南则使用逻辑卷管理（LVM）将第二块 SSD 加入 Olares OS 的存储空间。
 
+如果你想在第二块 SSD 上安装 Windows，请参阅[双系统安装指南](./dual-boot-dual-drive.md)。
 
 ## 开始之前
 :::warning 一次性不可逆操作
@@ -60,9 +61,9 @@ Olares One 主板包含两个 PCIe SSD 插槽：
    sda           8:0    0 931.5G  0 disk
    ├─sda1        8:1    0   512M  0 part /boot
    └─sda2        8:2    0   931G  0 part /
-   nvme1n1     259:3    0 931.5G  0 disk
+   nvme0n1     259:3    0 931.5G  0 disk
    ```
-在本示例中，`sda` 是挂载在 `/` 和 `/boot` 的系统盘，而 `nvme1n1` 是新的、未挂载的 SSD。
+在本示例中，`sda` 是挂载在 `/` 和 `/boot` 的系统盘，而 `nvme0n1` 是新的、未挂载的 SSD。
 
 ## 步骤 2：扩展系统存储
 
@@ -78,7 +79,7 @@ Olares One 主板包含两个 PCIe SSD 插槽：
    sudo olares-cli disk extend
    ```
 
-3. 当命令提示确认时，输入 `YES` 继续。
+3. 示例盘号仅供参考。确认前，请核对提示中的设备路径是否与本机识别出的新盘路径一致。
    ```bash
    WARNING: This will DESTROY all data on /dev/<device>
    Type 'YES' to continue, CTRL+C to abort:

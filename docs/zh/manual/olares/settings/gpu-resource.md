@@ -32,7 +32,7 @@ Olares 会把各类加速设备（如 GPU）作为集群共享资源管理。应
 
 Olares 可以展示以下加速器类型：
 
-<div class="doc-table">
+<div class="gpu-resource-table">
 
 | 资源类型 | 说明 |
 | -- | -- |
@@ -52,7 +52,7 @@ Olares 可以展示以下加速器类型：
 
 对于支持模式切换的加速器，模式决定了应用如何共享资源。不是所有加速器都支持全部三种模式。模式下拉菜单只会显示当前加速器可用的模式。
 
-<div class="doc-table doc-table--comparison">
+<div class="gpu-resource-table doc-table--comparison">
 
 | 模式 | 描述 | 使用场景与说明 |
 | -- | -- | -- |

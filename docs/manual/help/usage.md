@@ -49,6 +49,12 @@ When you use AI on Olares, you typically work with two separate applications: on
 
 Because different providers use different communication rules, they rely on specific **API formats**, which you can think of as the "languages" the apps use to talk to each other. The two most common formats are **OpenAI-Compatible** and **Ollama**. To connect the apps, enter the service app's Base URL, model name, and API key in the client app. For the steps, see [Use Olares Router as your AI gateway](/use-cases/olares-router.md).
 
+### Why do apps stop automatically?
+
+When memory runs low, Olares automatically stops apps to free RAM and keep the system running. This protection takes effect before RAM is completely used up, so Dashboard can still show available memory when an app stops.
+
+See [Memory protection and automatic app stops](../memory-protection.md) for illustrated examples and what to do when an app has stopped.
+
 ### Can I manually update an application version?
 
 :::tip Important

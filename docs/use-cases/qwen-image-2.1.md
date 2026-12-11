@@ -14,8 +14,6 @@ doc_updated: "2026-11-20"
 
 Qwen Image 2.1 is an image creation app maintained by Olares. It runs the Qwen Image 2.1 model locally to generate pictures from text and edit existing images. You can combine reference images, change a selected area, extend a composition, and remove backgrounds through a visual interface.
 
-AI prompt enhancement uses a chat model connected through Router to help refine your descriptions.
-
 ## Learning objectives
 
 - Install the app and download its image models.

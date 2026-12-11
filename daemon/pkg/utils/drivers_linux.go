@@ -219,10 +219,12 @@ func MountedHddPath(ctx context.Context) ([]string, error) {
 
 func FilterBySerial(serial string) func(dev storageDevice) bool {
 	return func(dev storageDevice) bool {
-		return strings.HasSuffix(serial, dev.IDSerial) ||
-			strings.HasSuffix(serial, dev.IDSerialShort) ||
-			strings.HasSuffix(serial, dev.IDUsbSerial) ||
-			strings.HasSuffix(serial, dev.IDUsbSerialShort)
+		for _, candidate := range [...]string{dev.IDSerial, dev.IDSerialShort, dev.IDUsbSerial, dev.IDUsbSerialShort} {
+			if candidate != "" && strings.HasSuffix(serial, candidate) {
+				return true
+			}
+		}
+		return false
 	}
 }
 

@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="244" viewBox="0 0 800 244" role="img" aria-labelledby="title desc">
+<title id="title">整机保护触发硬驱逐</title>
+<desc id="desc">Olares 应用和服务占用 72 GiB，Linux 和 Olares 之外的程序占用 20 GiB，剩余 4 GiB。总用量超过 91.20 GiB 的阈值，触发整机保护。</desc>
+<rect width="800" height="244" rx="8" fill="#ffffff"/>
+<g font-family="Arial, PingFang SC, Microsoft YaHei, sans-serif" fill="#263344">
+<text x="48.000" y="34" font-size="20" text-anchor="start" fill="#263344" font-weight="600">整机保护触发硬驱逐</text>
+<text x="752.000" y="61" font-size="17" text-anchor="end" fill="#263344" font-weight="400">总内存 96 GiB</text>
+<text x="706.800" y="87" font-size="17" text-anchor="end" fill="#a25515" font-weight="400">整机保护阈值：91.20 GiB</text>
+<rect x="48.000" y="104" width="528.000" height="54" fill="#426fae"/>
+<text x="312.000" y="138" font-size="19" text-anchor="middle" fill="#ffffff" font-weight="400">72 GiB</text>
+<rect x="576.000" y="104" width="146.667" height="54" fill="#aab4c3"/>
+<text x="649.333" y="138" font-size="19" text-anchor="middle" fill="#263344" font-weight="400">20 GiB</text>
+<rect x="722.667" y="104" width="29.333" height="54" fill="#e4e8ef"/>
+<line x1="716.800" y1="94" x2="716.800" y2="166" stroke="#a25515" stroke-width="2.5" stroke-dasharray="5 3"/>
+<text x="48.000" y="188" font-size="18" text-anchor="start" fill="#263344" font-weight="600">已用 92 GiB</text>
+<text x="752.000" y="188" font-size="18" text-anchor="end" fill="#263344" font-weight="400">剩余 4 GiB</text>
+<rect x="48.000" y="211" width="13.000" height="13" fill="#426fae"/>
+<text x="69.000" y="223" font-size="17" text-anchor="start" fill="#263344" font-weight="400">Olares 应用和服务</text>
+<rect x="408.000" y="211" width="13.000" height="13" fill="#aab4c3"/>
+<text x="429.000" y="223" font-size="17" text-anchor="start" fill="#263344" font-weight="400">Linux 和 Olares 之外的程序</text>
+</g>
+</svg>

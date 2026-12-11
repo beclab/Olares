@@ -46,7 +46,7 @@ description: 使用 Olares 中文件管理器的同步和共享功能，设置�
 
 ## 开始之前
 
-请确保你已从 [官方网站](https://olares.cn/larepass) 安装 LarePass 桌面客户端，并使用你的 Olares ID 登录。
+请确保你已从 [官方网站](https://www.olares.com/larepass) 安装 LarePass 桌面客户端，并使用你的 Olares ID 登录。
 
 :::tip 提示
 目前，本地文件同步支持 Windows 和 Mac 设备。本文档以 Mac 为例。

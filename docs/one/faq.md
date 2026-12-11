@@ -1,6 +1,6 @@
 ---
 outline: [2,3]
-description: Find answers about Olares One hardware, SSD requirements, local AI, gaming, and operating systems.
+description: Find answers about Olares One hardware, local AI, gaming, operating systems, and everyday use.
 head:
   - - meta
     - name: keywords
@@ -8,7 +8,7 @@ head:
 ---
 # Olares One FAQs
 
-Find answers to frequently asked questions about Olares One and system capabilities.
+Find answers about Olares One capabilities, compatibility, and everyday use.
 
 :::tip Olares One support
 If you can’t find the answer to your question below, email hi@olares.com for pre-sales inquiries. For after-sales support, [submit a ticket](../manual/help/request-technical-support.md#submit-a-ticket).
@@ -96,7 +96,6 @@ Yes. You can modify the hardware through several internal slots and expansion po
 * **Storage**: The motherboard includes two M.2 2280 SSD slots, one PCIe 5.0 x4 and one PCIe 4.0 x4. The preinstalled 2TB SSD occupies the PCIe 5.0 slot. The PCIe 4.0 slot remains available for system storage expansion via LVM or for a dual-boot configuration. See [Expand storage with an internal SSD](expand-storage-internal-ssd.md).
 * **Memory**: The RAM capacity can be upgraded to a maximum of 128GB.
 * **External graphics**: You can connect a compatible Thunderbolt external graphics device. See [Can I use an eGPU with Olares One?](#can-i-use-an-egpu-with-olares-one)
-* **External displays**: The Thunderbolt 5 port supports docking stations with up to two external monitors at up to 8K resolution. The built-in RTX 5090 Mobile handles video output.
 
 ### What SSD can I install in Olares One?
 
@@ -118,17 +117,13 @@ Yes. You can connect a Thunderbolt external graphics device with a GPU already i
 
 See [Connect an eGPU to Olares One](egpu.md) for known compatibility, current limitations, and setup instructions.
 
-### Is there a way to view the Olares OS UI via HDMI?
+<span id="is-there-a-way-to-view-the-olares-os-ui-via-hdmi"></span>
 
-Currently, the HDMI output displays an Ubuntu shell or Steam Headless output for gaming, rather than a full desktop UI like a traditional PC. 
+### Can I connect a monitor and use Olares OS directly?
 
-We plan to introduce the ability to run a lightweight browser or ChromeOS instance directly via HDMI in future updates.
+[Olares Desktop](../manual/olares/desktop.md) currently opens in a browser on another device. A monitor connected via HDMI provides a text-based terminal for system maintenance. You can also play games on a connected monitor after [installing and setting up Steam Headless](../use-cases/steam-direct-play.md).
 
-### Can I update or configure the BIOS?
-
-Yes. You can update the BIOS and Embedded Controller (EC) firmware as new versions release. While the system hides advanced BIOS options by default to maintain stability, you can also unlock them to perform deep hardware configurations according to your needs.
-
-For detailed instructions, see [Manage BIOS](../one/update-firmware.md).
+We plan to support using Olares Desktop directly on a connected monitor.
 
 ### Is Olares One designed for "always-on" operation?
 
@@ -158,9 +153,13 @@ Olares Space offers optional paid plans for two services:
 
 Every Olares One purchase includes a complimentary 2-year Olares Space Basic membership. When it expires, your account returns to the Free plan, and you can continue using Olares One and local AI without renewing. For included benefits and activation steps, see [Redeem Olares Space membership](redeem-membership.md).
 
+<span id="is-there-a-way-to-access-the-device-without-the-internet"></span>
+
 ### Can I use the device without an internet connection?
 
-After a one-time activation, the device can work entirely offline. You can access it via your local network without an internet connection.
+Yes. After activation, you can use installed apps and downloaded models that run locally, and access Olares Desktop over your local network without an internet connection. Before going offline, complete activation, download what you need, and [configure local access](access-olares-via-local-domain.md).
+
+App and model downloads, system updates, cloud model APIs, and other features that use external services need an internet connection.
 
 ### Does the device prevent data loss during power outages?
 
@@ -296,33 +295,20 @@ In direct play scenarios, testing shows Cyberpunk 2077 achieves approximately 90
 
 ### Can I run Windows on Olares One?
 
-Yes. To run occasional Windows applications, install the Windows app from the Olares Market. This runs a virtual machine accessible via RDP, providing a seamless remote desktop experience when used with the built-in VPN.
+Yes. Choose a setup based on how you want to use Windows:
 
-Alternatively, you can install a second internal drive for a dual-boot setup or replace Olares OS with a native Windows installation.
-
-See [Run Windows in a virtual machine](../use-cases/windows.md), [Set up dual boot with a second drive](dual-boot-dual-drive.md), or [Install Windows on Olares One](install-windows-primary-drive.md).
+- **Alongside Olares OS**: Install the Windows app from Market and access the virtual machine through your browser or Remote Desktop (RDP). Your Olares services keep running. See [Run Windows in a virtual machine](../use-cases/windows.md).
+- **As a native operating system**: [Install Windows on a second SSD](dual-boot-dual-drive.md) for dual boot, or [replace Olares OS on the primary drive](install-windows-primary-drive.md). Use a connected monitor, keyboard, and mouse, and install the [Olares One Windows drivers](install-nvidia-driver.md) to use the RTX 5090 Mobile. With dual boot, you choose one OS at startup. Olares services are offline while Windows is running.
 
 ### Can the Windows VM use the GPU?
 
-Currently, GPU passthrough is not supported. The NVIDIA RTX 5090 Mobile functions as the primary GPU for Olares OS to power local AI applications. Assigning it to a virtual machine would detach it from the host OS and disable these features.
+On Olares One, the Windows VM can use Intel integrated graphics. The NVIDIA RTX 5090 Mobile remains available to Olares OS for local AI apps. Passing the NVIDIA GPU through to the VM is not currently supported.
 
-Windows VMs utilize the integrated Intel graphics, which handle lightweight tasks effectively. For GPU-intensive workloads like gaming, we recommend setting up a dual-boot configuration.
+To use the RTX 5090 Mobile in Windows for gaming or other GPU-intensive work, [install Windows natively on a second SSD](dual-boot-dual-drive.md).
 
 ### Can I wipe Olares OS and install Linux or Windows natively?
 
 Yes. You have full ownership of the hardware. You can wipe the pre-installed OS to install Windows or any Linux distribution. In this configuration, Olares One functions as a standard high-performance workstation equipped with an NVIDIA RTX 5090 Mobile GPU, allowing you to use a monitor, keyboard, and mouse like a standard desktop computer.
-
-### How to set up a dual-boot system?
-
-We recommend installing a second NVMe SSD in the available slot to keep the operating systems on separate drives.
-
-For a clean installation, install Windows first, followed by Olares OS.
-
-Since Olares OS is based on Ubuntu 24.04, it follows standard Linux dual-boot procedures.
-
-### Does the system support switching between Olares OS and Windows?
-
-Yes. Both the UEFI Boot Manager and GRUB support this configuration. You can set Olares OS as the persistent default boot option in the BIOS. To boot into Windows for specific tasks like gaming, select the Windows Boot Manager during the startup sequence.
 
 ## Clustering
 
@@ -402,6 +388,28 @@ The [Warranty Policy](https://shop.olares.com/pages/warranty-policy) explains co
 
 For a hardware issue, contact hi@olares.com with your order number, device serial number, and a description of the problem. The support team can help diagnose the issue and provide return instructions if service is needed.
 
+## Using Olares One
+
+### Why do apps stop automatically?
+
+When memory runs low, Olares automatically stops apps to free RAM and keep the system running. This protection takes effect before RAM is completely used up, so Dashboard can still show available memory when an app stops.
+
+See [Memory protection and automatic app stops](../manual/memory-protection.md) for illustrated examples and what to do when an app has stopped.
+
+### Can I update or configure the BIOS?
+
+Yes. You can update the BIOS and Embedded Controller (EC) firmware as new versions release. While the system hides advanced BIOS options by default to maintain stability, you can also unlock them to perform deep hardware configurations according to your needs.
+
+For detailed instructions, see [Manage BIOS](../one/update-firmware.md).
+
+### How to set up a dual-boot system?
+
+Install Windows on a second NVMe SSD to keep the operating systems on separate drives. Follow [Dual-boot Windows on a secondary SSD](dual-boot-dual-drive.md), which explains how to disable the Olares OS drive during installation and set up the boot menu afterward.
+
+### Does the system support switching between Olares OS and Windows?
+
+Yes. Both the UEFI Boot Manager and GRUB support this configuration. You can set Olares OS as the persistent default boot option in the BIOS. To boot into Windows for specific tasks like gaming, select the Windows Boot Manager during the startup sequence.
+
 ## Advanced usage and configuration
 
 ### Does Olares support multiple users with their own accounts?
@@ -426,20 +434,6 @@ Yes. Olares provides built-in support for Tailscale and Headscale. Configure and
 ### Do I need a static IP to host Olares One as a server?
 
 No. Olares provides two external access options: reverse proxy and VPN. These solutions allow you to securely access your device from anywhere without a static IP.
-
-### Can I use my own domain to access Olares One?
-
-Yes. You can host Olares One using your own domain name.
-
-Currently, you must point the NS records of your subdomain to Olares' name servers to set up the reverse proxy. 
-
-We plan to introduce updates for users who wish to manage their own reverse proxy or do not require public internet access.
-
-### Is there a way to access the device without the internet?
-
-Yes. Olares provides a fully local access option using a `.local` domain.
-
-If the device resides on a LAN but lacks public access, use the `.local` domain to access all features normally. Without internet connectivity, features relying on external services, such as the Olares Market, remain unavailable.
 
 ### Can Olares One function as a media server?
 

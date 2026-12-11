@@ -37,6 +37,9 @@ rules:
       # Settings/user-service RAG control plane. Search3 still validates the
       # provider-injected identity and keeps global rebuild Owner-only.
       - "/rag/*"
+      # Read-only Search3-owned catalogs used by Settings to describe shared
+      # OCR capabilities.
+      - "/search3/config/options"
       - "/image/*"
     verbs: ["*"]
 

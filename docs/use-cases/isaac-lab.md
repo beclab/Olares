@@ -195,7 +195,7 @@ Because WebRTC streaming is not available on ARM64 Olares hosts, you cannot visu
 
 For the training command used on this page, refer to:
 
-- [Training with an RL Agent](https://isaac-sim.github.io/IsaacLab/release/3.0.0/source/how-to/run_rl_training.html)
+- [Training with an RL Agent](https://isaac-sim.github.io/IsaacLab/main/source/how-to/run_rl_training.html)
 
 ## Run Isaac Sim
 
@@ -307,5 +307,5 @@ If the process remains running in `nvidia-smi` and no fatal error appears in the
 
 ## Learn more
 
-- [Isaac Lab documentation](https://isaac-sim.github.io/IsaacLab/release/3.0.0/index.html): Official Isaac Lab documentation, including tutorials, environments, reinforcement learning workflows, and API references.
+- [Isaac Lab documentation](https://isaac-sim.github.io/IsaacLab/main/index.html): Official Isaac Lab documentation, including tutorials, environments, reinforcement learning workflows, and API references.
 - [Isaac Sim documentation](https://docs.isaacsim.omniverse.nvidia.com/6.1.0/index.html): NVIDIA Isaac Sim user guide.

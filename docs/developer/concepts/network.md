@@ -52,7 +52,7 @@ A route ID is a unique identifier used to identify specific applications or appl
   - Examples: `desktop` (for Desktop), `market` (for Market)
 - Community applications
   - Use an 8-character random string + entrance index (starting from 0)
-  - Example: For an application with Route ID 92d76a13 and two entrances, the first entrance is `92d76a130`, and the access URL is `92d76a130.bob.olares.com`
+  - Example: For an application with Route ID 92d76a13 and two entrances, the first entrance is `92d76a130`, and the access URL is `92d76a130.alice123.olares.com`
 
 ::: tip Note
 

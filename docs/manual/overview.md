@@ -16,7 +16,9 @@ Use this documentation to install and activate Olares, manage apps, files, ident
 
 ## Olares OS, LarePass, and Olares Space
 
-**Olares OS** runs on your device and hosts your apps, files, and AI services. **LarePass** is the client you use to create and protect your Olares ID, activate Olares, and access it securely from your devices. **Olares Space** is the web service for managing your Olares devices and optional cloud-assisted features such as custom domains, backup storage, and billing.
+**Olares OS** runs on your device and hosts your apps, files, and AI services. **LarePass** is the client you use to create and protect your Olares ID, activate Olares, and access it securely from your devices. **Olares Space** is the web service for managing your Olares devices and optional cloud-assisted features such as backup storage and billing.
+
+[Olares Desktop](./olares/desktop.md) is the browser-based workspace for your personal cloud. Open it on your computer or tablet to launch apps, manage files, and change settings. Apps and AI models run on the device hosting Olares OS.
 
 ## Set up Olares
 
@@ -63,7 +65,7 @@ Manage your cloud, applications, files, identity, and access from day to day.
   <a class="doc-map-card" href="./space/manage-accounts">
     <span class="doc-map-icon"><span class="material-symbols-outlined">cloud</span></span>
     <span class="doc-map-title">Olares Space</span>
-    <span class="doc-map-desc">Log in to Olares Space and manage your accounts, devices, and custom domains</span>
+    <span class="doc-map-desc">Log in to Olares Space and manage your accounts and devices</span>
   </a>
 </div>
 

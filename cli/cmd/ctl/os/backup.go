@@ -1,8 +1,8 @@
 package os
 
 import (
+	backupssdk "github.com/beclab/backup/sdk"
 	"github.com/spf13/cobra"
-	backupssdk "olares.com/backups-sdk"
 )
 
 func NewCmdBackup() *cobra.Command {

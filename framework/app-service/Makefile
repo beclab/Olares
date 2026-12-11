@@ -61,7 +61,7 @@ test: manifests generate fmt vet envtest ## Run tests.
 # Packages with reliable, cluster-independent tests. Other packages
 # (pkg/kubesphere, pkg/task) require a live cluster and pkg/utils carries a
 # pre-existing environment-dependent test, so they are excluded from CI.
-TEST_UNIT_PKGS ?= ./controllers/... ./pkg/apiserver/... ./pkg/appcfg/... ./pkg/appinstaller/... ./pkg/compute/... ./pkg/tapr/... ./pkg/utils/app/...
+TEST_UNIT_PKGS ?= ./controllers/... ./pkg/apiserver/... ./pkg/admission/... ./pkg/systemenv/... ./pkg/webhook/... ./pkg/attachments/... ./pkg/appcfg/... ./pkg/appinstaller/... ./pkg/compute/... ./pkg/tapr/... ./pkg/utils/app/... ./pkg/gateway/callerjwt/...
 
 .PHONY: test-unit
 test-unit: envtest handler-contract-check ## Run the curated unit + integration suite with the race detector (skips manifests/generate/fmt/vet regeneration).
@@ -101,8 +101,9 @@ lint: handler-contract-check ## Full lint pass. Delegates to golangci-lint when 
 ##@ Build app-service
 
 .PHONY: build
-build: generate fmt vet ## Build app-service binary.
-	go build -o bin/app-service ./cmd/app-service/main.go
+build: generate fmt vet ## Build app-service and app-admission binaries.
+	go build -o bin/app-service ./cmd/app-service
+	go build -o bin/app-admission ./cmd/app-admission
 
 .PHONY: run
 run: manifests generate fmt vet ## Run a controller from your host.
@@ -179,3 +180,7 @@ $(CONTROLLER_GEN): $(LOCALBIN)
 envtest: $(ENVTEST) ## Download envtest-setup locally if necessary.
 $(ENVTEST): $(LOCALBIN)
 	test -s $(LOCALBIN)/setup-envtest || GOBIN=$(LOCALBIN) go install sigs.k8s.io/controller-runtime/tools/setup-envtest@$(ENVTEST_VERSION)
+
+.PHONY: build-admission
+build-admission: ## Build the standalone admission binary.
+	go build -o bin/app-admission ./cmd/app-admission

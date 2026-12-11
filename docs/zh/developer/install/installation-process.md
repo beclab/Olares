@@ -256,7 +256,7 @@ Olares 会基于 Kubernetes 安装 KubeSphere，以增强系统的管理和可�
 ### 配置账户
 Olares ID 在 LarePass 应用中创建。在这一步中，安装脚本会提示输入以下信息，以便后续使用 LarePass 激活 Olares：
 
-- **Olares 域名**: Olares 提供默认域名 `olares.com` 和 `olares.cn` 。如果你已将自定义域名添加到 Olares Space，也可以在此步骤中输入自定义域名。 
+- **Olares 域名**: Olares 提供默认域名 `olares.com` 和 `olares.cn`。
 - **Olares ID**: 输入 Olares ID 中的用户名部分。
 
 完成此步骤后，系统会为你创建一个用于登录 Olares 的账户，并完成相关的访问和权限配置。  

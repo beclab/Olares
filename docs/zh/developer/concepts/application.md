@@ -80,8 +80,8 @@ Olares 支持多用户，并为管理员和普通成员用户提供两个不同�
 社区应用的命名空间由两部分组成：应用名称和用户的[本地名称](olares-id.md#olares-id-结构)，例如：
 
 ```
-n8n-alice
-gitlab-client-bob
+n8n-alice123
+gitlab-client-bob12345
 ```
 
 ### 共享应用

@@ -11,8 +11,9 @@ head:
 
 If you have installed a secondary internal NVMe SSD in your Olares One, you can merge it into the main system storage using the `olares-cli`.
 
-Unlike external drives which are mounted as separate folders, this method uses Logical Volume Management (LVM) to seamlessly extend your root file system.
+Unlike external drives which are mounted as separate folders, this method uses Logical Volume Management (LVM) to extend Olares OS storage.
 
+To use the second SSD for Windows instead, follow the [dual-boot guide](./dual-boot-dual-drive.md).
 
 ## Before you begin
 :::warning One-time irreversible operation
@@ -56,9 +57,9 @@ You can use the PCIe 4.0 slot to expand your current system storage.
    sda           8:0    0 931.5G  0 disk
    ├─sda1        8:1    0   512M  0 part /boot
    └─sda2        8:2    0   931G  0 part /
-   nvme1n1     259:3    0 931.5G  0 disk
+   nvme0n1     259:3    0 931.5G  0 disk
    ```
-In this example, `sda` is the system drive which is mounted at `/` and `/boot`, while `nvme1n1` is the new, unmounted SSD.
+In this example, `sda` is the system drive which is mounted at `/` and `/boot`, while `nvme0n1` is the new, unmounted SSD.
 
 ## Step 2: Extend system storage
 
@@ -74,7 +75,7 @@ In this example, `sda` is the system drive which is mounted at `/` and `/boot`, 
     sudo olares-cli disk extend
     ```
 
-3. When the command prompts for confirmation, type `YES` to proceed.
+3. The device name below is an example. Before confirming, check that the path in the prompt matches the new disk you identified.
     ```bash
     WARNING: This will DESTROY all data on /dev/<device>
     Type 'YES' to continue, CTRL+C to abort:

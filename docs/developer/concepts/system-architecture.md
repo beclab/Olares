@@ -136,7 +136,7 @@ Components for application governance include:
 - [app-service](https://github.com/beclab/app-service): Handles application lifecycle management and resource allocation.
 - [system-server](https://github.com/beclab/system-server): Manages permissions for inter-application API calls and handles network routing between applications and database middlewares.
 - image-server: Works with app-service to manage container images required by Olares applications.
-- [bfl](https://github.com/beclab/bfl): The Backend For Launcher service that aggregates backend interfaces and proxies requests for all system services, including user-isolated system and cluster information.
+- bfl: The Backend For Launcher service that aggregates backend interfaces and proxies requests for all system services, including user-isolated system and cluster information.
 
 ### Network connectivity
 Olares supports secure and flexible network connectivity through:

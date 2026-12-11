@@ -1,325 +1,531 @@
 ---
+title: Run local LLMs on Olares
 connectionVersion: "1.12.7"
 connectionLatestPath: /use-cases/llm-base-apps
 outline: [2, 3]
-title: Run local AI models with Engine Base apps
-description: Learn how to use the Engine Base applications on Olares to self-host large language models and run different inference engines by cloning the base apps.
+description: Deploy local LLMs on Olares with Ollama, llama.cpp, vLLM, SGLang, or Strata. Configure model sources, GPU memory, and context length.
 head:
   - - meta
     - name: keywords
-      content: Olares, Router, Engine Base, self-hosted LLM, vLLM, llama.cpp, SGLang, run LLM locally
+      content: Olares, Router, Engine Base, self-hosted LLM, Ollama, vLLM, llama.cpp, SGLang, Strata, run LLM locally
+doc_version: "2.2"
+doc_updated: "2026-12-02"
 ---
 
-# Run local LLMs with Ollama, vLLM, llama.cpp, and SGLang
+# Run local LLMs with Ollama, llama.cpp, vLLM, SGLang, and Strata
 
 <VersionRouteSelect />
 
-Olares provides four Engine Base applications, each built on a different inference engine: **Ollama Engine Base**, **vLLM Engine Base**, **llama.cpp Engine Base**, and **SGLang Engine Base**.
+Olares supports five inference engines: Ollama, llama.cpp, vLLM, SGLang, and Strata. Each engine has a base app for creating an independent local model service.
 
-Choose the base app for the engine you want and clone it to deploy a model. Check deployment readiness in the model app, then use Router to view model details and connect clients.
+Choose the base app for your model, configure its source and startup settings, and connect AI apps through Router.
 
-## Before you start
+## Learning objectives
 
-- Your Olares system has been upgraded to v1.12.7 or later.
-- If you want to skip manual configuration and quickly try out a model, install a pre-built model app from Market instead. These apps package the recommended model-and-engine combinations validated for Olares.
+- Choose an Engine Base app for your model format.
+- Create and configure a model instance, then check that it is ready.
+- Adjust GPU memory requirements, context length, and engine startup arguments.
 
-  ::: details Check available pre-built model apps
-  - Qwen3.6-27B (llama.cpp)
-  - Qwen3.6-35B-A3B (llama.cpp)
-  - Qwen3.6-27B MTP (llama.cpp)
-  - Qwopus3.6-27B MTP (llama.cpp)
-  - Gemma-4-12B (vLLM)
-  - Qwen3.5-9B (SGLang)
-  - Gemma 4 26B (Ollama)
-  - Ornith 35B (Ollama)
-  :::
+## Prerequisites {#before-you-start}
 
-## Locate Engine Base apps
+Use Olares 1.12.7 or later. For Olares 1.12.6, select the older guide at the top of this page.
 
-1. Open Market and search for "Engine Base".
-
-    Four engine base apps appear: vLLM Engine Base, SGLang Engine Base, Ollama Engine Base, and llama.cpp Engine Base.
-
-    ![Engine Base apps in Market](/images/manual/olares/llm-base-apps1.png#bordered)
-
-2. Choose the engine base that fits your model and serving goal. Start with the model format: a GGUF file uses llama.cpp, an Ollama model tag uses Ollama, and a Hugging Face repository with `.safetensors` weights uses vLLM or SGLang.
-
-    | Engine Base | Model source | When to choose |
-    | :--- | :--- | :--- |
-    | **llama.cpp Engine Base** | GGUF files from Hugging Face | You want to run a quantized GGUF model, have limited GPU memory, or need CPU execution. This is the recommended engine on Olares One. |
-    | **Ollama Engine Base** | Model tags from the Ollama library | You want the quickest setup and broad model compatibility for chat or embedding tasks. Ollama downloads the selected model by its native tag. |
-    | **SGLang Engine Base** | Hugging Face repositories with `.safetensors` weights | You need structured generation or advanced reasoning optimizations and the model supports SGLang. |
-    | **vLLM Engine Base** | Hugging Face repositories with `.safetensors` weights | You need high-throughput serving for several concurrent requests and the model supports vLLM. |
-
-    If Market already provides a pre-built app for the model, use that app unless you need to change the engine or its startup parameters. The packaged model-and-engine combination has already been validated for Olares.
-
-## Create a new model instance
-
-An Engine Base app serves as a template. To run a model, you must first clone the base app into an independent running instance.
-
-1. Select the base app that matches your preferred inference engine, and then click **View** on it. For example, **llama.cpp Engine Base**.
-2. Click **Create** to initialize a new instance.
-
-    ![Create a model instance](/images/manual/olares/llm-base-apps-create-instance2.png#bordered)
-
-3. Select the hardware accelerator for the instance to run on, and then click **Confirm**.
-4. Specify the instance identity settings:
-
-    - **New app name**: Enter a unique name for the instance. This name is displayed as the app name in Market and Settings. For example, `Qwen3.6-35B-A3B`.
-    - **Shortcut name for [client]**: Enter a unique shortcut name for the instance. This name is displayed on the Launchpad. For example, `qwen3.6-35b-a3b`.
-
-5. Click **Create** to proceed to the environment configuration.
-
-## Configure engine environment variables
-
-After creating the instance, the configuration window opens. Define where your engine pulls the model, how much memory it uses, and what capabilities it exposes to other client apps.
-
-1. In the **Configure environment variables for [New-app-name]** window, fill in the following details according to the target model and engine.
-
-    <tabs>
-    <template #llama-cpp>
-
-    | Variable | Description |
-    | :--- | :--- |
-    | **MODEL_SOURCE** | Specify where the engine pulls the model.<br><br>Format: `hf://<repo> --include <file>.gguf`<br><br>To download multiple files, separate each entry with a comma:<br>`hf://<repo> --include <file1>.gguf,hf://<repo> --include <file2>.gguf`.<br><br>Example:<ul><li>Model page: `https://huggingface.co/unsloth/Qwen3.6-35B-A3B-GGUF`</li><li>`MODEL_SOURCE`: `hf://unsloth/Qwen3.6-35B-A3B-GGUF --include Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf`</li></ul> |
-    | **MODEL_NAME** | Define the name that client apps use to call this instance.<br><br>Derive it from `MODEL_SOURCE` and use this format:<br> `<repo>:<quantization>` (one quantization per instance).<br><br>Example:<ul><li>`MODEL_SOURCE`: `hf://unsloth/Qwen3.6-35B-A3B-GGUF --include Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf`</li><li>`MODEL_NAME`: `unsloth/Qwen3.6-35B-A3B-GGUF:UD-Q4_K_XL`</li></ul> |
-    | **MODEL_MODE** | Select **Chat** or **Embedding**. |
-    | **MODEL_SUPPORTS** | Select the capabilities the model supports: **Vision**, **Tools**,<br> or **Thinking**. For an embedding model, select **None**. |
-    | **ENGINE_ARGS** | Set the engine startup parameters. The context size (`-c`) is required.<br>Separate multiple parameters with spaces.<br><br>Example:<ul><li>`-c 65536`</li><li>`-c 65536 -ngl all`</li></ul>For more arguments, see [Engine tuning arguments](#engine-tuning-arguments). |
-    | **LLAMACPP<br>_REQUIRED<br>_GPU_MEMORY** | Enter the minimum GPU memory the instance needs to start, <br>in MB or Gi. For example, `20Gi`.<ul><li>In time slicing or exclusive mode, set it below your total VRAM.</li><li>In memory slicing mode, set it below your remaining VRAM.</li><li>In CPU mode, set it to `0`.</li></ul> |
-
-    </template>
-    <template #Ollama>
-
-    | Variable | Description |
-    | :--- | :--- |
-    | **MODEL_SOURCE** | Specify where the engine pulls the model.<br><br>Format: `ollama://<model>:<size-tag>`<br><br>Example:<ul><li>Model page: `https://ollama.com/library/qwen3.5`</li><li>`MODEL_SOURCE`: `ollama://qwen3.5:2b`</li></ul> |
-    | **MODEL_NAME** | Define the name that client apps use to call this instance.<br><br>Derive it from `MODEL_SOURCE`: Use the string after `ollama://`.<br><br>Example:<ul><li>`MODEL_SOURCE`: `ollama://qwen3.5:2b`</li><li>`MODEL_NAME`: `qwen3.5:2b`</li></ul> |
-    | **MODEL_MODE** | Select **Chat** or **Embedding**. |
-    | **MODEL_SUPPORTS** | Select the capabilities the model supports: **Vision**, **Tools**,<br> or **Thinking**. For an embedding model, select **None**. |
-    | **ENGINE_ARGS** | Set the engine startup parameters. The context size is required. <br>Separate multiple parameters with spaces.<br><br>Example:<ul><li>`OLLAMA_CONTEXT_LENGTH=8192`</li><li>`OLLAMA_CONTEXT_LENGTH=8192 OLLAMA_KV_CACHE_TYPE=q8_0`</li></ul>For more arguments, see [Engine tuning arguments](#engine-tuning-arguments). |
-    | **OLLAMA<br>_REQUIRED<br>_GPU_MEMORY** | Enter the minimum GPU memory the instance needs to start,<br>in MB or Gi. For example, `8Gi` and `8192Mi`.<ul><li>In time slicing or exclusive mode, set it below your total VRAM.</li><li>In memory slicing mode, set it below your remaining VRAM.</li><li>In CPU mode, set it to `0`.</li></ul> |
-
-    </template>
-    <template #vLLM-or-SGLang>
-
-    | Variable | Description |
-    | :--- | :--- |
-    | **MODEL_SOURCE** | Specify where the engine pulls the model. Choose a repository<br>that contains `.safetensors` weight files.<br><br>Format: `hf://<repo>`<br><br>Example:<ul><li>Model page: `https://huggingface.co/Qwen/Qwen3.5-2B`</li><li>`MODEL_SOURCE`: `hf://Qwen/Qwen3.5-2B`</li></ul> |
-    | **MODEL_NAME** | Define the name that client apps use to call this instance.<br><br>Derive it from `MODEL_SOURCE`: Use the string after `hf://`.<br><br>Example:<ul><li>`MODEL_SOURCE`: `hf://Qwen/Qwen3.5-2B`</li><li>`MODEL_NAME`: `Qwen/Qwen3.5-2B`</li></ul> |
-    | **MODEL_MODE** | Select **Chat** or **Embedding**. |
-    | **MODEL_SUPPORTS** | Select the capabilities the model supports: **Vision**, **Tools**,<br> or **Thinking**. For an embedding model, select **None**. |
-    | **ENGINE_ARGS** | Set the engine startup parameters. The context size is required. <br>Separate multiple parameters with spaces.<br><br>Example:<ul><li>vLLM: `--max-model-len 65536`</li><li>SGLang: `--context-length 65536`</li></ul>For more arguments, see [Engine tuning arguments](#engine-tuning-arguments). |
-    | **VLLM/SGLANG<br>_REQUIRED_GPU<br>_MEMORY** | Enter the minimum GPU memory the instance needs to start, <br>in MB or Gi. For example, `20Gi`.<ul><li>In time slicing or exclusive mode, set it below your total VRAM.</li><li>In memory slicing mode, set it below your remaining VRAM.</li><li>In CPU mode, set it to `0`.</li></ul> |
-
-    </template>
-    </tabs>
-
-2. Click **Confirm** to save the configuration and start the instance installation.
-
-    An **Instances** panel appears on the right side of the page, showing the installation progress. Once the setup completes, the instance's operation button changes to **Open**, indicating that the base service is running. A model app with the same name also appears on the Launchpad.
-
-    ![Model instance installed](/images/manual/olares/llm-base-model-instance-installed1.png#bordered)
-
-    :::info
-    Model instances created from Engine Base apps show a `From template` tag next to the app name. You can see this tag when viewing the app in Market or Settings.
-
-    ![Model instance tag](/images/manual/olares/llm-base-model-instance-tag1.png#bordered){width=70%}
-    :::
-
-:::tip Update environment variables later
-To change these variables after installation, go to Olares **Settings** > **Applications** > **[App-Name]** > **Manage environment variables**. Click the edit icon next to a variable, update its value, save your change, and then click **Apply**.
+:::tip Access more pre-built models
+[Upgrade to the latest Olares version](/manual/olares/settings/update.md) for access to a wider range of pre-built model apps.
 :::
 
-## Monitor deployment and configure the model service
+## Step 1: Choose a local LLM inference engine {#locate-engine-base-apps}
 
-Use the model app's Model Console to track downloads and check whether the model is ready and the engine is running. View model details, context settings, and client connection information in Router.
+Choose an Engine Base app based on the model's file format and your workload.
 
-1. Locate the model instance in the **Instances** panel on the Engine Base app details page, or find it on the Launchpad.
-2. Open it to launch the dedicated model console.
+Models that use system RAM share it with other apps and system services. See [Memory protection and automatic app stops](../manual/memory-protection.md) for how Olares reserves RAM and responds when memory runs low.
 
-    The console opens on the **Status** tab by default, and the model files start downloading automatically.
+<div class="engine-comparison">
 
-3. Under **Service status**, track the readiness of the model and the engine:
+| Model source or need | Engine Base app |
+| --- | --- |
+| GGUF files from Hugging Face. Recommended for Olares One | llama.cpp Engine Base |
+| Model tags from the Ollama library | Ollama Engine Base |
+| Hugging Face `.safetensors` weights, serving multiple concurrent requests | vLLM Engine Base |
+| Hugging Face `.safetensors` weights, structured generation or reasoning optimizations | SGLang Engine Base |
+| Run large MoE models such as Hy4-Flash on a consumer GPU by using system RAM and SSD storage alongside GPU memory | Strata Engine Base |
 
-    - **Model**: Shows **Ready** after the files are downloaded and verified.
-    - **Engine**: Shows **Running** after the inference service is online.
+</div>
 
-    ![Model console ready](/images/manual/olares/llm-base-model-console-status.png#bordered)
+:::info Choosing vLLM or SGLang
+The engine needs to support the model architecture and quantization method. Check the deployment instructions on the Hugging Face model page for a recommended engine and version. For example, an AWQ model requires support for that model's AWQ implementation.
+:::
 
-    If either status does not become ready, see [Model or engine is not ready](/manual/help/ts-model-engine-not-ready.md).
+1. Open Market and search for "Engine Base".
+2. Find your chosen engine in the results.
 
-### View model details in Router
+   ![Engine Base apps in Market](/images/manual/use-cases/llm-engine-base.png#bordered)
 
-After deployment, open Router to review the model's capabilities, context window, and engine arguments. The following example uses Qwen3.8-27B (llama.cpp):
+## Step 2: Create and configure a local model {#create-a-new-model-instance}
+
+1. Click **View** on your chosen Engine Base app, then click **Create**.
+
+   ![Create a model instance](/images/manual/olares/llm-base-apps-create-instance2.png#bordered)
+
+2. Enter the instance names. These examples use Qwen3.6-27B MTP:
+
+   | Field | What to enter | Where it appears |
+   | --- | --- | --- |
+   | **New app name** | A unique app name, such as `Qwen3.6-27B-MTP` | Market and Settings |
+   | **Shortcut name for [client]** | A unique shortcut name, such as `qwen3.6-27b-mtp` | Launchpad |
+
+   Strata also provides **Shortcut name for [strataui]** for naming its Strata UI shortcut.
+
+3. Click **Create** to open **Configure environment variables for [New-app-name]**.
+
+:::info Hardware accelerator selection
+Market prompts you to choose when several hardware acceleration modes are available on your device. With one available mode, Olares selects it automatically and continues to instance configuration.
+:::
+
+<a id="configure-engine-environment-variables"></a>
+
+<a id="custom-model"></a>
+
+<a id="recommended-models-and-parameters"></a>
+
+Fill in the fields for your chosen engine below. Expand an example to see a complete configuration.
+
+Jump to: [llama.cpp](#llama-cpp) / [Ollama](#ollama) / [SGLang](#sglang) / [vLLM](#vllm) / [Strata](#strata)
+
+### Configure llama.cpp for GGUF models {#llama-cpp}
+
+Choose a GGUF file from Hugging Face. `<repo>` includes the user or organization and repository name. `<quantization>` is the quantization type, with one type per instance.
+
+| Field | Format and purpose |
+| --- | --- |
+| **MODEL_SOURCE** | `hf://<repo> --include <file>.gguf` |
+| **MODEL_NAME** | `<repo>:<quantization>` |
+| **ENGINE_ARGS** | Include `-c <tokens>` for context length in tokens. Separate arguments with spaces |
+| **MODEL_MODE** | **Chat** for chat models or **Embedding** for embedding models |
+| **MODEL_SUPPORTS** | Select supported capabilities: **Vision** for images, **Tools** for tool calling, or **Thinking** for reasoning. Use **None** for embedding models |
+| **LLAMACPP_REQUIRED_GPU_MEMORY** | Minimum GPU memory needed to start, in MB or Gi, such as `23Gi` |
+
+For multiple GGUF files, separate complete `hf://... --include ...` entries with commas.
+
+<details>
+<summary>Example: Qwen3.6-27B MTP</summary>
+
+Model: [`unsloth/Qwen3.6-27B-MTP-GGUF`](https://huggingface.co/unsloth/Qwen3.6-27B-MTP-GGUF), quantized to `UD-Q4_K_XL`
+
+**MODEL_SOURCE**
+
+```text
+hf://unsloth/Qwen3.6-27B-MTP-GGUF --include Qwen3.6-27B-UD-Q4_K_XL.gguf
+```
+
+For image input, add the matching vision projector to **MODEL_SOURCE**:
+
+```text
+hf://unsloth/Qwen3.6-27B-MTP-GGUF --include Qwen3.6-27B-UD-Q4_K_XL.gguf,hf://unsloth/Qwen3.6-27B-MTP-GGUF --include mmproj-F16.gguf
+```
+
+**MODEL_NAME**
+
+```text
+unsloth/Qwen3.6-27B-MTP-GGUF:UD-Q4_K_XL
+```
+
+- **MODEL_MODE**: `Chat`
+- **MODEL_SUPPORTS**: `Thinking`, `Tools`
+
+**ENGINE_ARGS**
+
+```text
+-c 131072 -ngl all -fa on -ctk q8_0 -ctv q8_0 --jinja -np 1 --spec-type draft-mtp --spec-draft-n-max 2
+```
+
+This model includes MTP weights. `--spec-type draft-mtp` enables MTP speculative decoding, and `--spec-draft-n-max 2` caps each draft at two tokens.
+
+- **LLAMACPP_REQUIRED_GPU_MEMORY**: `23Gi`
+
+</details>
+
+<details>
+<summary>Alternative: Qwopus3.6-27B MTP</summary>
+
+Model: [`Jackrong/Qwopus3.6-27B-v2-MTP-GGUF`](https://huggingface.co/Jackrong/Qwopus3.6-27B-v2-MTP-GGUF), quantized to `Q4_K_M`
+
+**MODEL_SOURCE**
+
+```text
+hf://Jackrong/Qwopus3.6-27B-v2-MTP-GGUF --include Qwopus3.6-27B-v2-MTP-Q4_K_M.gguf
+```
+
+For image input, add the matching vision projector to **MODEL_SOURCE**:
+
+```text
+hf://Jackrong/Qwopus3.6-27B-v2-MTP-GGUF --include Qwopus3.6-27B-v2-MTP-Q4_K_M.gguf,hf://Jackrong/Qwopus3.6-27B-v2-MTP-GGUF --include mmproj-F32.gguf
+```
+
+**MODEL_NAME**
+
+```text
+Jackrong/Qwopus3.6-27B-v2-MTP-GGUF:Q4_K_M
+```
+
+- **MODEL_MODE**: `Chat`
+- **MODEL_SUPPORTS**: `Thinking`, `Tools`
+
+**ENGINE_ARGS**
+
+```text
+-c 131072 -ngl all -fa on -ctk q8_0 -ctv q8_0 --jinja -np 1 --spec-type draft-mtp --spec-draft-n-max 2
+```
+
+This model includes MTP weights. `--spec-type draft-mtp` enables MTP speculative decoding, and `--spec-draft-n-max 2` caps each draft at two tokens.
+
+- **LLAMACPP_REQUIRED_GPU_MEMORY**: `23Gi`
+
+</details>
+
+### Configure models with Ollama {#ollama}
+
+Choose a model and tag from the Ollama library. `<model>` is the model name, and `<tag>` identifies its version or quantization.
+
+| Field | Format and purpose |
+| --- | --- |
+| **MODEL_SOURCE** | `ollama://<model>:<tag>` |
+| **MODEL_NAME** | `<model>:<tag>` |
+| **ENGINE_ARGS** | Include `OLLAMA_CONTEXT_LENGTH=<tokens>` for context length in tokens. Separate arguments with spaces |
+| **MODEL_MODE** | **Chat** for chat models or **Embedding** for embedding models |
+| **MODEL_SUPPORTS** | Select supported capabilities: **Vision** for images, **Tools** for tool calling, or **Thinking** for reasoning. Use **None** for embedding models |
+| **OLLAMA_REQUIRED_GPU_MEMORY** | Minimum GPU memory needed to start, in MB or Gi, such as `23Gi` |
+
+<details>
+<summary>Example: Gemma 4 26B</summary>
+
+Model: [`gemma4:26b`](https://ollama.com/library/gemma4:26b) from the Ollama library, which defaults to Q4_K_M quantization
+
+**MODEL_SOURCE**
+
+```text
+ollama://gemma4:26b
+```
+
+**MODEL_NAME**
+
+```text
+gemma4:26b
+```
+
+- **MODEL_MODE**: `Chat`
+- **MODEL_SUPPORTS**: Thinking, Tools, Vision
+
+**ENGINE_ARGS**
+
+```text
+OLLAMA_KEEP_ALIVE=-1 OLLAMA_CONTEXT_LENGTH=131072 OLLAMA_FLASH_ATTENTION=1 OLLAMA_KV_CACHE_TYPE=q8_0 OLLAMA_NUM_PARALLEL=1
+```
+
+- **OLLAMA_REQUIRED_GPU_MEMORY**: `23Gi`
+
+</details>
+
+### Configure SGLang for Hugging Face models {#sglang}
+
+Choose a Hugging Face repository with `.safetensors` weights supported by SGLang. `<repo>` includes the user or organization and repository name.
+
+| Field | Format and purpose |
+| --- | --- |
+| **MODEL_SOURCE** | `hf://<repo>` |
+| **MODEL_NAME** | `<repo>` |
+| **ENGINE_ARGS** | Include `--context-length <tokens>` for context length in tokens. Separate arguments with spaces |
+| **MODEL_MODE** | **Chat** for chat models or **Embedding** for embedding models |
+| **MODEL_SUPPORTS** | Select supported capabilities: **Vision** for images, **Tools** for tool calling, or **Thinking** for reasoning. Use **None** for embedding models |
+| **SGLANG_REQUIRED_GPU_MEMORY** | Minimum GPU memory needed to start, in MB or Gi, such as `23Gi` |
+
+<details>
+<summary>Example: Qwen3.5-9B AWQ</summary>
+
+Model: [`Qwen3.5-9B-AWQ-4bit`](https://huggingface.co/cyankiwi/Qwen3.5-9B-AWQ-4bit) from Hugging Face
+
+**MODEL_SOURCE**
+
+```text
+hf://cyankiwi/Qwen3.5-9B-AWQ-4bit
+```
+
+**MODEL_NAME**
+
+```text
+cyankiwi/Qwen3.5-9B-AWQ-4bit
+```
+
+- **MODEL_MODE**: `Chat`
+- **MODEL_SUPPORTS**: `Thinking`, `Tools`, `Vision`
+
+**ENGINE_ARGS**
+
+```text
+--context-length 65536 --mem-fraction-static 0.85 --chunked-prefill-size 4096 --reasoning-parser qwen3 --tool-call-parser qwen3_coder
+```
+
+This example uses `--reasoning-parser qwen3` to extract reasoning and `--tool-call-parser qwen3_coder` to parse tool calls. When changing model families, choose parsers from the new model's deployment instructions.
+
+- **SGLANG_REQUIRED_GPU_MEMORY**: `23Gi`
+
+</details>
+
+### Configure vLLM for Hugging Face models {#vllm}
+
+Choose a Hugging Face repository with `.safetensors` weights supported by vLLM. `<repo>` includes the user or organization and repository name.
+
+| Field | Format and purpose |
+| --- | --- |
+| **MODEL_SOURCE** | `hf://<repo>` |
+| **MODEL_NAME** | `<repo>` |
+| **ENGINE_ARGS** | Include `--max-model-len <tokens>` for context length in tokens. Separate arguments with spaces |
+| **MODEL_MODE** | **Chat** for chat models or **Embedding** for embedding models |
+| **MODEL_SUPPORTS** | Select supported capabilities: **Vision** for images, **Tools** for tool calling, or **Thinking** for reasoning. Use **None** for embedding models |
+| **VLLM_REQUIRED_GPU_MEMORY** | Minimum GPU memory needed to start, in MB or Gi, such as `23Gi` |
+
+<details>
+<summary>Example: Gemma-4-12B AWQ</summary>
+
+Model: [`gemma-4-12B-it-AWQ-INT4`](https://huggingface.co/cyankiwi/gemma-4-12B-it-AWQ-INT4) from Hugging Face
+
+**MODEL_SOURCE**
+
+```text
+hf://cyankiwi/gemma-4-12B-it-AWQ-INT4
+```
+
+**MODEL_NAME**
+
+```text
+cyankiwi/gemma-4-12B-it-AWQ-INT4
+```
+
+- **MODEL_MODE**: `Chat`
+- **MODEL_SUPPORTS**: `Thinking`, `Tools`, `Vision`
+
+**ENGINE_ARGS**
+
+```text
+--max-model-len 65536 --gpu-memory-utilization 0.9 --tensor-parallel-size 1 --max-num-batched-tokens 8192 --tool-call-parser gemma4 --reasoning-parser gemma4 --enable-prefix-caching --enable-auto-tool-choice
+```
+
+This example uses `gemma4` for both reasoning and tool-call parsing. `--enable-auto-tool-choice` lets the model choose tool calls. When changing model families, update the parsers using the new model's deployment instructions.
+
+- **VLLM_REQUIRED_GPU_MEMORY**: `23Gi`
+
+</details>
+
+### Configure models with Strata {#strata}
+
+Choose a Strata-supported model pack and its companion files from Hugging Face. `<repo>` includes the user or organization and repository name. `<file>` is the filename, and `<model-name>` is a custom name for the model service.
+
+:::info Strata configuration fields
+Use `MODEL_SOURCE`, `MODEL_NAME`, and `MODEL_SUPPORTS` to configure the model and its capabilities. Olares allocates GPU resources based on the app's supported hardware and the resources available on your device. The base app generates model paths and service addresses. Use `ENGINE_ARGS` for inference options.
+:::
+
+| Field | Format and purpose |
+| --- | --- |
+| **MODEL_SOURCE** | `hf://<repo> --include <file>`. Include the model pack and its required companion files |
+| **MODEL_NAME** | `<model-name>`, which identifies the model service |
+| **ENGINE_ARGS** | Include `--context <tokens>` for context length in tokens. Separate arguments with spaces. See [Strata startup parameters](#strata-tuning) for common options |
+| **MODEL_SUPPORTS** | Select supported capabilities: **Vision** for images, **Tools** for tool calling, or **Thinking** for reasoning. Use **None** for a model with no additional capabilities |
+| **STRATA_CPU_LIMIT** | Maximum CPU cores the container can use, such as `19` |
+| **STRATA_MEMORY_LIMIT** | Container system memory limit, such as `56Gi`. Exceeding it can terminate and restart the container due to an out-of-memory error |
+| **STRATA_REQUIRED_GPU_MEMORY** | Minimum GPU memory needed to start, in MB or Gi, such as `23Gi` |
+
+Separate complete `hf://... --include ...` entries with commas. Include the model pack and companion files for the same model version.
+
+Set CPU and RAM limits and the GPU memory requirement to suit your device, with room for model loading and inference.
+
+<details>
+<summary>Example: Hy4-Flash SQ-64</summary>
+
+Model: [strata-engine/Hy4-Flash-Strata](https://huggingface.co/strata-engine/Hy4-Flash-Strata), using the SQ-64 pack. The model pack and required Engram file occupy about 130 GB of disk space together.
+
+:::info Example resource budget
+These values are estimates for a device with 64 GiB of system RAM, 24 GiB of GPU memory, and 19 available CPU cores, using a 128K text context. Adjust the limits using memory measurements during model loading and long-prompt processing.
+:::
+
+**MODEL_SOURCE**
+
+```text
+hf://strata-engine/Hy4-Flash-Strata --include Hy4-Flash-SQ-64.strata,hf://strata-engine/Hy4-Flash-Strata --include Hy4-Flash-Engram-Q8.strata
+```
+
+**MODEL_NAME**
+
+```text
+hy4-flash-sq-64
+```
+
+- **MODEL_SUPPORTS**: `Tools`, `Thinking`
+
+**ENGINE_ARGS**
+
+```text
+--context 131072
+```
+
+This configuration keeps the default DFly2 drafter. Use these options to adjust this model:
+
+| Goal | What to enter |
+| --- | --- |
+| Disable speculative decoding | `--context 131072 --draft off` |
+| Use Q8 KV caching to reduce cache memory | `--context 131072 -- --kv q8` |
+| Use FP16 KV caching | `--context 131072 -- --kv fp16` |
+| Set GPU and system RAM budgets for expert data | Add `--vram-experts-gb <GiB>` and `--ram-experts-gb <GiB>` to `ENGINE_ARGS`, with headroom for other model components and buffers |
+
+The standalone `--` passes the following KV options directly to the Hy4-Flash engine. `--kv` also accepts `auto` to keep the engine default. Expert budgets control model placement. The resource fields below set container limits and the GPU memory requirement.
+
+| Resource field | Example value | Purpose |
+| --- | --- | --- |
+| **STRATA_CPU_LIMIT** | `19` | Allow up to 19 CPU cores on this example device |
+| **STRATA_MEMORY_LIMIT** | `56Gi` | Allow memory growth while leaving 8 GiB of the device RAM for Olares and other services |
+| **STRATA_REQUIRED_GPU_MEMORY** | `23Gi` | Schedule on a GPU with at least 23 GiB available |
+
+The budget is informed by Strata's [Hy4 memory planner](https://github.com/Niko1221/Strata/blob/main/terminal/strata_control/hy4_fit.py). Adjust the CPU limit and GPU memory requirement for your device. With less GPU memory, Strata keeps more model data in RAM or reads it from the SSD.
+
+</details>
+
+## Step 3: Install the model app
+
+1. After filling in the configuration for your chosen engine, click **Confirm** to save it and start installation.
+2. Follow installation progress in the **Instances** panel on the right. Wait for the button to change to **Open**.
+
+   ![Model instance installed](/images/manual/olares/llm-base-model-instance-installed1.png#bordered)
+
+## Step 4: Check model download and engine status {#monitor-deployment-and-configure-the-model-service}
+
+After installation, open the model app to follow its download and engine startup progress.
+
+1. Open the new model app from **Instances** or Launchpad.
+2. On the default **Status** tab, follow the download progress. Model files download automatically.
+3. Wait for both entries under **Service status**:
+
+   | Entry | Ready to continue | Meaning |
+   | --- | --- | --- |
+   | **Model** | **Ready** | Model files are downloaded and verified |
+   | **Engine** | **Running** | The inference service is online |
+
+   ![Model console ready](/images/manual/olares/llm-base-model-console-status.png#bordered)
+
+vLLM and SGLang can take a while to load a model. If either status does not become ready, see [Model or engine is not ready](/manual/help/ts-model-engine-not-ready.md).
+
+## Connect AI apps through Olares Router {#connect-client-apps-to-the-model-service}
+
+Once the model is ready, follow [Get connection details from Olares Router](olares-router.md#get-connection-details-from-router) to obtain the URL, model name, and authentication details for your client.
+
+## Adjust GPU memory and model context length {#references}
+
+### Adjust the instance's GPU memory requirement
+
+Use the model instance's environment settings to adjust its minimum GPU memory requirement.
+
+1. Go to **Settings** > **Applications** and select your model instance.
+2. Open **Manage environment variables** and find the field for your engine:
+
+   | Engine | Field |
+   | --- | --- |
+   | llama.cpp | `LLAMACPP_REQUIRED_GPU_MEMORY` |
+   | Ollama | `OLLAMA_REQUIRED_GPU_MEMORY` |
+   | SGLang | `SGLANG_REQUIRED_GPU_MEMORY` |
+   | vLLM | `VLLM_REQUIRED_GPU_MEMORY` |
+   | Strata | `STRATA_REQUIRED_GPU_MEMORY` |
+
+3. Click the edit icon beside the field and enter a memory value in MB or Gi, such as `23Gi`. Keep it below total VRAM in time slicing or exclusive mode, or below remaining VRAM in memory slicing mode. Use `0` for CPU mode.
+4. Save the change, then click **Apply**.
+5. Open the model app and check that **Model** shows **Ready** and **Engine** shows **Running**.
+
+### Check the engine's context length {#view-model-details-in-router}
+
+If your client asks for a context length, check the actual setting in Router. These screenshots use Qwen3.8-27B (llama.cpp). Read the value for your own instance.
 
 <!--@include: ../reusables/ai-service-connections.md#model-context-window-->
 
-To change engine arguments, use **Edit** in the model card. Saving changed arguments relaunches the engine.
+### Change context length or GPU memory usage
 
-## Connect client apps to the model service
+1. On Router's **LLM** page, find the model and click its information icon to open **Model card**.
+2. Click **Edit** and update the engine arguments. For example, llama.cpp uses `-c` for context length, and vLLM uses `--gpu-memory-utilization` for GPU memory fraction. For other engines, see [Inference engine startup parameters](#engine-tuning-arguments) below.
+3. Save your changes. This restarts the engine. Wait for the model to become available before sending requests.
+4. If you changed the context length, set the client's value to the engine's configured length or lower.
 
-On Olares 1.12.7 and later, clients connect to your model instance through Router. Router provides the client-facing URL, model name, and access controls.
+## Inference engine startup parameters {#engine-tuning-arguments}
 
-1. Open Router from Launchpad. Find your chat model on **LLM**. Before sending a request, confirm that it shows **Callable**. If it is unavailable, check the reason shown below its status.
-2. On **Default models**, select the instance as the default chat model. The app tutorials use Qwen3.8-27B (llama.cpp). You can select the chat instance you created here instead.
-3. Return to the model row and click **View connection example**. Select **Apps in Olares** for an installed client, then copy the **Base URL**, including `/v1`.
+Use `ENGINE_ARGS` to adjust context length, memory use, and concurrency. The tables below cover common tuning options. Model-specific settings are explained in the deployment examples above.
 
-   <!-- ![Copy the Router connection details](/images/manual/use-cases/router-how-to-call-model.png#bordered) -->
+### llama.cpp {#llama-cpp-tuning}
 
-4. Follow [Connect OpenCode to a custom provider](opencode.md#connect-to-a-custom-provider). Use the Router Base URL and add `default-chat` as the model ID. To keep the client on this instance regardless of the default model setting, use its full **Model name** from Router instead.
-5. Send a short message in OpenCode. In Router, check **Usage** to confirm that the request reached the intended model.
+Enter space-separated flags, such as `-c 65536 -np 1 -ngl all -fa on`. The base app also accepts `LLAMA_ARG_*=value` environment settings. See the [llama.cpp official reference](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md) for the full parameter list and supported configurations.
 
-For external clients, use the appropriate connection tab and a Router-issued API key. For embedding instances, use their full model name instead of `default-chat`. See [Use Olares Router as your AI gateway](/use-cases/olares-router.md) for details.
+| Argument | Purpose | Example value |
+| --- | --- | --- |
+| `-c` / `--ctx-size` | Context token budget. With multiple slots, check the per-slot context reported by the server. | `65536` |
+| `-np` / `--parallel` | Number of parallel request slots. Use `1` to dedicate the context budget to one request. | `1` |
+| `-ngl` / `--gpu-layers` | Number of layers to offload to the GPU. `all` requests full offload. A smaller count reduces GPU memory use. | `all` |
+| `-fa` / `--flash-attn` | Flash Attention mode. | `on`, `off`, or `auto` |
+| `-ctk` / `-ctv` | K and V cache data types. Quantized caches use less memory. Supported combinations depend on the model and backend. | `q8_0` |
+| `-t` / `--threads` | CPU threads used during generation. | `8` |
+| `--jinja` | Enables Jinja chat templates, including templates used for tool calling. | Flag only |
 
-## References
+### Ollama {#Ollama-tuning}
 
-### Engine tuning arguments
+Enter space-separated environment assignments, such as `OLLAMA_CONTEXT_LENGTH=8192 OLLAMA_NUM_PARALLEL=1`. These configure the Ollama server. Request options such as `temperature` belong in the client or API request. See the [Ollama official reference](https://docs.ollama.com/faq) for the full parameter list and supported configurations.
 
-Use the `ENGINE_ARGS` variable to add custom settings that adjust memory usage, context limits, and processing behaviors. Separate multiple arguments with spaces. Select your inference engine below to view some commonly used tuning arguments.
+| Setting | Purpose | Example value |
+| --- | --- | --- |
+| `OLLAMA_CONTEXT_LENGTH` | Default context length in tokens. | `8192` |
+| `OLLAMA_KEEP_ALIVE` | How long a model stays loaded. The base app defaults to `-1`, which keeps it loaded. | `-1` or `5m` |
+| `OLLAMA_FLASH_ATTENTION` | Enables Flash Attention, required for KV cache quantization. | `1` |
+| `OLLAMA_KV_CACHE_TYPE` | KV cache precision. Lower precision reduces memory use and can affect output quality. | `f16`, `q8_0`, or `q4_0` |
+| `OLLAMA_NUM_PARALLEL` | Requests processed concurrently per model. More parallel requests require more context memory. | `1` |
+| `OLLAMA_MAX_QUEUE` | Maximum queued requests before the server rejects additional work. | `64` |
 
-<tabs>
-<template #Llama-cpp>
+### SGLang {#SGLang-tuning}
 
-| Argument | Purpose | Recommended |
-| :--- | :--- | :--- |
-| `-c` | Sets the maximum context length in tokens. | `65536` |
-| `-ngl` | Offloads all model layers to the GPU to avoid <br>CPU-bound slowdowns. | `all` |
-| `-fa` | Enables Flash Attention to speed up attention <br>computation. | `on` |
-| `-ctk` / `-ctv` | Quantizes the KV Cache to 8-bit, balancing <br>GPU memory use and precision. | `q8_0` |
+Enter space-separated flags, such as `--context-length 65536 --mem-fraction-static 0.85`. See the [SGLang official reference](https://docs.sglang.io/docs/advanced_features/server_arguments) for the full parameter list and supported configurations.
 
-For other llama.cpp arguments, see the [official documentation](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md).
-</template>
-<template #Ollama>
-
-| Argument | Purpose | Recommended |
-| :--- | :--- | :--- |
-| `OLLAMA_CONTEXT_LENGTH` | Sets the default context window<br> size in tokens. <br><br>Default scales by VRAM:<ul><li>Less than 24G: 4096</li><li>Between 24G and 48G: 32768</li><li>48G and more: 262144</li></ul> | `8192` to `131072` |
-| `OLLAMA_KEEP_ALIVE` | Sets how long the model stays resident in<br> GPU memory after the last request. When the<br> time expires, the weights are swapped to<br> system RAM.<ul><li>`-1` keeps it in GPU memory permanently.</li><li>`3m` keeps it for 3 minutes.</li></ul>Default: `-1`. | `-1` or `30m` |
-| `OLLAMA_FLASH_ATTENTION` | Enables Flash Attention. It must be enabled<br> to use `OLLAMA_KV_CACHE_TYPE` for KV cache<br> quantization.<br><br>Default: `1`. | `1` (Enabled) |
-| `OLLAMA_KV_CACHE_TYPE` | Sets the key-value (KV) cache quantization<br> type to save video memory. <br><br>Default: `f16`. | `q8_0` (minor precision loss) or `q4_0` |
-| `OLLAMA_NUM_PARALLEL` | Sets the number of concurrent<br> requests processed per model. <br><br>Default: `1`. | `1` |
-
-For other Ollama arguments, see the [official documentation](https://github.com/ollama/ollama/blob/main/docs/faq.mdx).
-</template>
-<template #SGLang>
-
-| Argument | Purpose | Recommended |
-| :--- | :--- | :--- |
-| `--context-length` | Sets the maximum context length. | `65536` |
-| `--mem-fraction-static` | Sets the fraction of GPU memory<br> pre-allocated for static usage, similar<br> to vLLM's `--gpu-memory-utilization`. | `0.85` |
-| `--chunked-prefill-size` | Splits very long inputs into chunks so<br> they don't block the GPU for long,<br> keeping concurrent requests' streaming<br> smooth. | `4096` |
-
-For other SGLang arguments, see the [official documentation](https://docs.sglang.io/docs/advanced_features/server_arguments).
-</template>
-<template #vLLM>
-
-| Argument | Purpose | Recommended |
-| :--- | :--- | :--- |
-| `--max-model-len` | Sets the maximum context length. | `65536` |
-| `--gpu-memory-utilization` | Sets the fraction of GPU memory that the<br> vLLM engine uses. | `0.9` |
-| `--tensor-parallel-size` | Sets the tensor-parallel size, that is,<br> how many GPUs split and run one<br> model together. | `1` |
-| `--max-num-batched-tokens` | Limits the maximum number of tokens<br> processed per batch, so response time<br> stays stable when a very long request<br> arrives. | `8192` |
-| `--enable-prefix-caching` | Caches the KV Cache of shared prompt<br> prefixes and reuses it across requests. | Enabled |
-
-For other vLLM arguments, see the [official documentation](https://docs.vllm.ai/en/v0.17.0/configuration/engine_args/).
-</template>
-</tabs>
-
-### Recommended models and parameters
-
-The following per-engine recommendations are validated best practices. Use them as a starting point, then adjust for your hardware.
-
-<tabs>
-<template #Llama-cpp>
-
-<!--
-- **Recommended model**: [`unsloth/Qwen3.6-27B-GGUF`](https://huggingface.co/unsloth/Qwen3.6-27B-GGUF), quantized to `Q4_K_M`
-- **MODEL_SOURCE**: `hf://unsloth/Qwen3.6-27B-GGUF --include Qwen3.6-27B-Q4_K_M.gguf`
-    :::tip Multimodal models
-    If the model has multimodal capabilities, include the `mmproj-F16.gguf` file in `MODEL_SOURCE`:
-
-    `hf://unsloth/Qwen3.6-27B-GGUF --include Qwen3.6-27B-Q4_K_M.gguf,hf://unsloth/Qwen3.6-27B-GGUF --include mmproj-F16.gguf`
-    :::
-- **MODEL_NAME**: `unsloth/Qwen3.6-27B-GGUF:Q4_K_M`
-- **MODEL_MODE**: `Chat`
-- **MODEL_SUPPORTS**: `Thinking`, `Tools`, `Vision`
-- **ENGINE_ARGS**: `-c 131072 -ngl all -fa on -ctk q8_0 -ctv q8_0`
-- **LOG_LEVEL**: `Info`
-- **LLAMACPP_REQUIRED_GPU_MEMORY**: `23Gi`
--->
-**Recommended model 1**
-- **Recommended model**: [`unsloth/Qwen3.6-27B-MTP-GGUF`](https://huggingface.co/unsloth/Qwen3.6-27B-MTP-GGUF), quantized to `UD-Q4_K_XL`
-- **MODEL_SOURCE**: `hf://unsloth/Qwen3.6-27B-MTP-GGUF --include Qwen3.6-27B-UD-Q4_K_XL.gguf`
-    :::tip Multimodal models
-    If the model has multimodal capabilities, include the `mmproj-F16.gguf` file in `MODEL_SOURCE`:
-
-    `hf://unsloth/Qwen3.6-27B-MTP-GGUF --include Qwen3.6-27B-UD-Q4_K_XL.gguf,hf://unsloth/Qwen3.6-27B-MTP-GGUF --include mmproj-F16.gguf`
-    :::
-- **MODEL_NAME**: `unsloth/Qwen3.6-27B-MTP-GGUF:UD-Q4_K_XL`
-- **MODEL_MODE**: `Chat`
-- **MODEL_SUPPORTS**: `Thinking`, `Tools`
-- **ENGINE_ARGS**: `-c 131072 -ngl all -fa on -ctk q8_0 -ctv q8_0 --jinja -np 1 --spec-type draft-mtp --spec-draft-n-max 2`
-- **LOG_LEVEL**: `Info`
-- **LLAMACPP_REQUIRED_GPU_MEMORY**: `23Gi`
-
-**Recommended model 2**
-- **Recommended model**: [`Jackrong/Qwopus3.6-27B-v2-MTP-GGUF`](https://huggingface.co/Jackrong/Qwopus3.6-27B-v2-MTP-GGUF), quantized to `Q4_K_M`
-- **MODEL_SOURCE**: `hf://Jackrong/Qwopus3.6-27B-v2-MTP-GGUF --include Qwopus3.6-27B-v2-MTP-Q4_K_M.gguf`
-    :::tip Multimodal models
-    If the model has multimodal capabilities, include the `mmproj-F32.gguf` file in `MODEL_SOURCE`:
-
-    `hf://Jackrong/Qwopus3.6-27B-v2-MTP-GGUF --include Qwopus3.6-27B-v2-MTP-Q4_K_M.gguf,hf://Jackrong/Qwopus3.6-27B-v2-MTP-GGUF --include mmproj-F32.gguf`
-    :::
-- **MODEL_NAME**: `Jackrong/Qwopus3.6-27B-v2-MTP-GGUF:Q4_K_M`
-- **MODEL_MODE**: `Chat`
-- **MODEL_SUPPORTS**: `Thinking`, `Tools`
-- **ENGINE_ARGS**: `-c 131072 -ngl all -fa on -ctk q8_0 -ctv q8_0 --jinja -np 1 --spec-type draft-mtp --spec-draft-n-max 2`
-- **LOG_LEVEL**: `Info`
-- **LLAMACPP_REQUIRED_GPU_MEMORY**: `23Gi`
-
-</template>
-<template #Ollama>
-
-- **Recommended model**: [`gemma4-26b`](https://ollama.com/library/gemma4:26b) from the Ollama library, which defaults to Q4_K_M quantization
-- **MODEL_SOURCE**: `ollama://gemma4-26b`
-- **MODEL_NAME**: `gemma4-26b`
-- **MODEL_MODE**: `Chat`
-- **MODEL_SUPPORTS**: Thinking, Tools, Vision
-- **ENGINE_ARGS**: `OLLAMA_KEEP_ALIVE=-1 OLLAMA_CONTEXT_LENGTH=131072 OLLAMA_FLASH_ATTENTION=1 OLLAMA_KV_CACHE_TYPE=q8_0 OLLAMA_NUM_PARALLEL=1`
-- **OLLAMA_REQUIRED_GPU_MEMORY**: `23Gi`
-
-</template>
-<template #SGLang>
-
-:::info
-SGLang models can take a while to load before the engine reaches `RUNNING`.
+:::warning SGLang 0.5.23 parameter change
+This version removes `--speculative-skip-dp-mlp-sync`. Older configurations containing this flag cause startup to fail.
 :::
 
-- **Recommended model**: [`Qwen3.5-9B-AWQ-4bit`](https://huggingface.co/cyankiwi/Qwen3.5-9B-AWQ-4bit) from Hugging Face
-- **MODEL_SOURCE**: `hf://cyankiwi/Qwen3.5-9B-AWQ-4bit`
-- **MODEL_NAME**: `cyankiwi/Qwen3.5-9B-AWQ-4bit`
-- **MODEL_MODE**: `Chat`
-- **MODEL_SUPPORTS**: `Thinking`, `Tools`, `Vision`
-- **ENGINE_ARGS**: `--context-length 65536 --mem-fraction-static 0.85 --chunked-prefill-size 4096 --reasoning-parser qwen3 --tool-call-parser qwen3_coder`
-- **LOG_LEVEL**: `Info`
-- **SGLANG_REQUIRED_GPU_MEMORY**: `23Gi`
+| Argument | Purpose | Example value |
+| --- | --- | --- |
+| `--context-length` | Maximum sequence length in tokens. | `65536` |
+| `--mem-fraction-static` | Fraction of GPU memory reserved for model weights and the KV cache, leaving the rest for dynamic allocations. | `0.85` |
+| `--chunked-prefill-size` | Tokens per prefill chunk. Smaller chunks reduce prefill memory peaks but can reduce prompt-processing throughput. | `4096` |
+| `--max-running-requests` | Maximum requests running concurrently. | `4` |
+| `--tp-size` | Number of GPUs used for tensor parallelism. | `1` |
+| `--kv-cache-dtype` | KV cache data type, subject to model and GPU support. | `auto` or `fp8_e4m3` |
 
-</template>
-<template #vLLM>
+### vLLM {#vLLM-tuning}
 
-:::info
-vLLM models can take a while to load before the engine reaches `RUNNING`.
+Enter space-separated flags, such as `--max-model-len 65536 --gpu-memory-utilization 0.9`. GPU utilization is relative to the memory visible to the engine. On Olares, `VLLM_REQUIRED_GPU_MEMORY` sets that GPU memory budget. See the [vLLM official reference](https://docs.vllm.ai/en/latest/configuration/engine_args/) for the full parameter list and supported configurations.
+
+:::tip Leave GPU memory headroom for vLLM
+The base app using vLLM 0.34.0 enables extensible KV caching and defaults GPU utilization to `1.0`. A lower `--gpu-memory-utilization` value, such as `0.9`, leaves headroom within the allocated GPU budget.
 :::
 
-- **Recommended model**: [`gemma-4-12B-it-AWQ-INT4`](https://huggingface.co/cyankiwi/gemma-4-12B-it-AWQ-INT4) from Hugging Face
-- **MODEL_SOURCE**: `hf://cyankiwi/gemma-4-12B-it-AWQ-INT4`
-- **MODEL_NAME**: `cyankiwi/gemma-4-12B-it-AWQ-INT4`
-- **MODEL_MODE**: `Chat`
-- **MODEL_SUPPORTS**: `Thinking`, `Tools`, `Vision`
-- **ENGINE_ARGS**: `--max-model-len 65536 --gpu-memory-utilization 0.9 --tensor-parallel-size 1 --max-num-batched-tokens 8192 --tool-call-parser gemma4 --reasoning-parser gemma4 --enable-prefix-caching --enable-auto-tool-choice`
-- **LOG_LEVEL**: `Info`
-- **VLLM_REQUIRED_GPU_MEMORY**: `23Gi` 
+| Argument | Purpose | Example value |
+| --- | --- | --- |
+| `--max-model-len` | Maximum sequence length, including input and output tokens. | `65536` |
+| `--gpu-memory-utilization` | Fraction of visible GPU memory allocated to the engine. | `0.9` |
+| `--tensor-parallel-size` | Number of GPUs used for tensor parallelism. | `1` |
+| `--max-num-seqs` | Maximum sequences processed in one iteration. | `4` |
+| `--max-num-batched-tokens` | Maximum tokens processed in one iteration. Tune with concurrency and prefill chunking to balance throughput and latency. | `8192` |
+| `--enable-prefix-caching` | Reuses cached KV data for shared prompt prefixes. | Flag only |
+| `--kv-cache-dtype` | KV cache data type, subject to model and GPU support. | `auto` or `fp8` |
 
-</template>
-</tabs>
+### Strata {#strata-tuning}
+
+Separate arguments with spaces. Drafter, KV cache, and expert-loading options depend on the model family. See the [Strata model family guide](https://github.com/Niko1221/Strata/blob/main/docs/MODELS.md) for available models, memory requirements, and configuration options by family. For launch argument usage, see the [Strata launch reference](https://github.com/Niko1221/Strata/blob/main/docs/TERMINAL_LAUNCH.md).
+
+| Argument | Purpose and scope | Example value |
+| --- | --- | --- |
+| `--context` | Context length in tokens. The base app also accepts `--max-context` and `--ctx` as aliases. | `131072` |
+| `--draft` | Controls speculative decoding. `off` disables drafting. Choose an enabled drafter for the model family. | `off` |
+
+## Learn more
+
+- [Connect AI apps through Olares Router](olares-router.md#get-connection-details-from-router)
+- [Troubleshoot model or engine readiness](/manual/help/ts-model-engine-not-ready.md)
