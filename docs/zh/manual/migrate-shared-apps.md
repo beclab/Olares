@@ -54,7 +54,7 @@ head:
 
 - [迁移 Dify](/zh/use-cases/dify-upgrade.md)
 - [迁移 OnlyOffice](/zh/use-cases/onlyoffice-migration.md)
-- [迁移 SearXNG](/zh/use-cases/searxng.md)
+- [迁移 SearXNG](/zh/use-cases/searxng-migration.md)
 - [迁移 Xinference](/zh/use-cases/xinference.md)
 
 除非对应迁移指南明确要求，否则不要把旧应用的数据目录直接恢复到新版本。
