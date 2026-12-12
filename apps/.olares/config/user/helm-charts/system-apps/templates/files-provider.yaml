@@ -110,6 +110,12 @@ subjects:
   name: '{{ .Values.bfl.username }}'
 
 
+{{- $framework := lookup "v1" "ConfigMap" "os-framework" "olares-framework-policy" -}}
+{{- $direct := false -}}
+{{- with $framework -}}
+{{- $direct = default false (mustFromJson (default "{}" .data.inventory)).directAuth -}}
+{{- end -}}
+{{- if not $direct }}
 ---
 apiVersion: v1
 kind: Service
@@ -117,9 +123,10 @@ metadata:
   name: files
   namespace: user-space-{{ .Values.bfl.username }}
 spec:
-  type: ExternalName
-  externalName: system-server.user-system-{{ .Values.bfl.username }}.svc.cluster.local
+  # Static Nginx upstreams require DNS during startup. This retired endpoint has no backends.
+  type: ClusterIP
   ports:
     - protocol: TCP
       port: 28080
       targetPort: 28080
+{{- end }}

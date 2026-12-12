@@ -1,0 +1,14 @@
+{
+  "revision": 1,
+  "receiver": {"deployment": "system-server", "account": "bytetrade-sys-ops"},
+  "sources": {
+    "gateway": {"namespace": "os-gateway", "account": "app-gateway-proxy", "selector": {"gateway.envoyproxy.io/owning-gateway-name": "app-gateway", "gateway.envoyproxy.io/owning-gateway-namespace": "os-gateway"}},
+    "wizard": {"namespace": "tenant", "deployment": "wizard", "account": "bfl-wizard"},
+    "desktop": {"namespace": "tenant", "deployment": "olares-app-deployment", "account": "system-frontend"}
+  },
+  "routes": [
+    {"name": "activation-login", "service": "authelia-backend", "port": 9091, "portName": "auth-proxy", "paths": ["/api/verify"], "methods": ["GET","HEAD","POST","PUT","PATCH","DELETE","OPTIONS"], "sources": ["gateway"]},
+    {"name": "activation-vault", "service": "vault-server", "port": 3000, "portName": "bfl-proxy", "paths": ["/server","/server/"], "methods": ["POST"], "sources": ["wizard","desktop"]},
+    {"name": "activation-vault-preflight", "service": "vault-server", "port": 3000, "portName": "bfl-proxy", "paths": ["/server","/server/"], "methods": ["OPTIONS"], "sources": ["wizard"]}
+  ]
+}

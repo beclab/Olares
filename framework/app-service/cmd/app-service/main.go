@@ -468,8 +468,8 @@ func main() {
 		os.Exit(1)
 	}
 
-	if err = (&routecontrol.GatewayInClusterIngressNPReconciler{Client: mgr.GetClient()}).SetupWithManager(mgr); err != nil {
-		setupLog.Error(err, "Unable to create controller", "controller", "GatewayInClusterIngressNP")
+	if err = (&routecontrol.SystemPlaneRouteReconciler{Client: mgr.GetClient()}).SetupWithManager(mgr); err != nil {
+		setupLog.Error(err, "Unable to create controller", "controller", "SystemPlaneRoute")
 		os.Exit(1)
 	}
 
@@ -534,6 +534,7 @@ func main() {
 		setupLog.Error(waitErr, "Admission service did not become ready")
 		os.Exit(1)
 	}
+
 	setupLog.Info("Starting manager")
 	if err := mgr.Start(ictx); err != nil {
 		cancelFunc()

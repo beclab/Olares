@@ -23,13 +23,14 @@ import (
 
 // suspendV2 records a stop request. The lifecycle worker releases accelerator
 // allocations after the workloads using them have finished terminating.
+// Only administrators can stop workloads owned by other users.
 func (h *Handler) suspendV2(req *restful.Request, resp *restful.Response) {
 	app := req.PathParameter(ParamAppName)
 	owner := req.Attribute(constants.UserContextAttribute).(string)
 
-	request := &api.StopRequest{}
 	if req.Request.ContentLength > 0 {
-		if err := req.ReadEntity(request); err != nil {
+		var request api.StopRequest
+		if err := req.ReadEntity(&request); err != nil {
 			api.HandleBadRequest(resp, req, err)
 			return
 		}
@@ -49,9 +50,8 @@ func (h *Handler) suspendV2(req *restful.Request, resp *restful.Response) {
 		api.HandleError(resp, req, err)
 		return
 	}
-	stopAll := isAdmin || request.All
-
-	h.deliverSuspendV2(req.Request.Context(), req, resp, amPtr, app, stopAll)
+	// Older callers may send All. The live role determines the stop scope.
+	h.deliverSuspendV2(req.Request.Context(), req, resp, amPtr, app, isAdmin)
 }
 
 func (h *Handler) deliverSuspendV2(

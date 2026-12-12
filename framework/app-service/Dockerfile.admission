@@ -3,6 +3,7 @@ FROM golang:1.26.0 as builder
 
 WORKDIR /workspace
 # Copy the Go Modules manifests
+COPY networkpolicy/ github.com/beclab/Olares/framework/app-service/networkpolicy/
 COPY go.mod github.com/beclab/Olares/framework/app-service/go.mod
 COPY go.sum github.com/beclab/Olares/framework/app-service/go.sum
 

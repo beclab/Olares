@@ -3,6 +3,7 @@ package meshinagent
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -13,6 +14,8 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/constants"
@@ -25,6 +28,24 @@ func TestRolloutFingerprint(t *testing.T) {
 	fp := RolloutFingerprint(true, "litellm", "3")
 	if fp != "inject=true|edges=litellm|epoch=3" {
 		t.Fatalf("fp=%s", fp)
+	}
+}
+
+func TestNativeMeshInInjectionDetection(t *testing.T) {
+	always := corev1.ContainerRestartPolicyAlways
+	pod := &corev1.Pod{Spec: corev1.PodSpec{InitContainers: []corev1.Container{
+		{Name: ContainerName, RestartPolicy: &always},
+		{Name: mesh.LinkerdProxyContainer, RestartPolicy: &always},
+	}}}
+	if podNeedsInjectChange(pod, SharedCallerInject(true)) {
+		t.Fatal("native sidecars must be recognised as injected")
+	}
+	if !podNeedsInjectChange(pod, SharedCallerInject(false)) {
+		t.Fatal("native sidecars must be recognised when injection is disabled")
+	}
+	pod.Spec.InitContainers[0].RestartPolicy = nil
+	if !podNeedsInjectChange(pod, SharedCallerInject(true)) {
+		t.Fatal("a regular init container must not be treated as a running sidecar")
 	}
 }
 
@@ -133,7 +154,7 @@ func TestFilterWorkloadsNeedingInject(t *testing.T) {
 	}
 	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(
 		mkDeploy("bare"), mkPod("bare"),
-		mkDeploy("meshed"), mkPod("meshed", ContainerName, linkerdProxyContainerName),
+		mkDeploy("meshed"), mkPod("meshed", ContainerName, "linkerd-proxy"),
 		mkDeploy("noPods"),
 	).Build()
 
@@ -531,8 +552,19 @@ func TestEnqueueSweepSplitsDataplanePerWorkload(t *testing.T) {
 		}
 	}
 	w.mu.Unlock()
-	if len(keys) != 4 {
-		t.Fatalf("pending keys=%v, want one app job plus three dataplane jobs", keys)
+	// App + shared/EG dataplane + HTTP-mTLS posture jobs (shared litellm pods need inbound policy).
+	if len(keys) < 4 {
+		t.Fatalf("pending keys=%v, want at least app + dataplane sweep jobs", keys)
+	}
+	hasHTTP := false
+	for _, k := range keys {
+		if strings.HasPrefix(k, "http-mtls/") {
+			hasHTTP = true
+			break
+		}
+	}
+	if !hasHTTP {
+		t.Fatalf("pending keys=%v, want http-mtls posture jobs", keys)
 	}
 }
 
@@ -625,5 +657,53 @@ func TestMeshInjectStateRoundTrip(t *testing.T) {
 	ready, epoch, err := LoadMeshInjectRolloutState(context.Background(), c)
 	if err != nil || !ready || epoch != "2" {
 		t.Fatalf("ready=%v epoch=%s err=%v", ready, epoch, err)
+	}
+}
+
+func TestAutomaticRolloutRequiresCompatibleOutboundConfiguration(t *testing.T) {
+	ctx := context.Background()
+	scheme := runtime.NewScheme()
+	if err := appsv1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	key := types.NamespacedName{Namespace: "router-alice", Name: "router"}
+	dep := &appsv1.Deployment{
+		ObjectMeta: metav1.ObjectMeta{Namespace: key.Namespace, Name: key.Name, UID: "old-release"},
+		Spec: appsv1.DeploymentSpec{
+			Template: corev1.PodTemplateSpec{ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{
+				mesh.LinkerdSkipOutboundPortsAnnotation: "4222",
+			}}},
+		},
+	}
+	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(dep).Build()
+	ref := WorkloadRef{Kind: "Deployment", Namespace: key.Namespace, Name: key.Name, UID: dep.UID}
+	for name, rollout := range map[string]func(context.Context, client.Client, WorkloadRef) error{
+		"rule bump":                BumpWorkload,
+		"native sidecar migration": bumpNativeSidecars,
+	} {
+		t.Run(name, func(t *testing.T) {
+			if err := rollout(ctx, c, ref); !errors.Is(err, errOutboundExclusion) {
+				t.Fatalf("rollout error = %v, want chart migration required", err)
+			}
+		})
+	}
+	if err := c.Get(ctx, key, dep); err != nil {
+		t.Fatal(err)
+	}
+	if anns := dep.Spec.Template.Annotations; len(anns) != 1 || anns[mesh.LinkerdSkipOutboundPortsAnnotation] != "4222" {
+		t.Fatalf("legacy rollout modified the pod template: %v", anns)
+	}
+	delete(dep.Spec.Template.Annotations, mesh.LinkerdSkipOutboundPortsAnnotation)
+	if err := c.Update(ctx, dep); err != nil {
+		t.Fatal(err)
+	}
+	if err := BumpWorkload(ctx, c, ref); err != nil {
+		t.Fatalf("upgraded chart rollout failed: %v", err)
+	}
+	if err := c.Get(ctx, key, dep); err != nil {
+		t.Fatal(err)
+	}
+	if dep.Spec.Template.Annotations[RestartedAtAnnotation] == "" {
+		t.Fatal("upgraded chart did not get a rollout annotation")
 	}
 }

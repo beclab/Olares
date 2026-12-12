@@ -1,0 +1,56 @@
+{{- $space := .Release.Namespace -}}
+{{- $tenant := trimPrefix "user-space-" $space -}}
+{{- if or (gt (len $tenant) 51) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $tenant)) (ne $space (printf "user-space-%s" $tenant)) -}}
+{{- fail "mesh enrollment requires the owning tenant namespace" -}}
+{{- end -}}
+{{- $source := lookup "v1" "Namespace" "" $space -}}
+{{- $direct := false -}}
+{{- with lookup "v1" "ConfigMap" "os-framework" "olares-framework-policy" -}}
+{{- $direct = default false (mustFromJson (default "{}" .data.inventory)).directAuth -}}
+{{- end -}}
+{{- $user := dict -}}
+{{- if $direct -}}
+{{- $user = lookup "iam.kubesphere.io/v1alpha2" "User" "" $tenant -}}
+{{- end -}}
+{{- range $target := list "os-protected" }}
+{{- $prior := lookup "rbac.authorization.k8s.io/v1" "RoleBinding" $target (printf "olares-mesh-infisical-%s" $tenant) }}
+{{- if and $prior $source $user }}
+{{- $refs := default list $prior.metadata.ownerReferences }}
+{{- $previousUser := index (default dict $prior.metadata.annotations) "traffic.olares.io/user-uid" }}
+{{- if or (ne (len $refs) 1) (ne (index $refs 0).uid $source.metadata.uid) (and $previousUser (ne $previousUser $user.metadata.uid)) (and (not $previousUser) (ge $user.metadata.creationTimestamp $prior.metadata.creationTimestamp)) }}
+{{- fail "shared Secret enrollment belongs to an earlier tenant incarnation" }}
+{{- end }}
+{{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: olares-mesh-infisical-{{ $tenant }}
+  namespace: {{ $target }}
+  {{- if $user }}
+  annotations:
+    traffic.olares.io/user-uid: {{ required "tenant User UID is required" (dig "metadata" "uid" "" $user) | quote }}
+  {{- else if $direct }}
+  {{- fail "tenant User must exist before shared Secret enrollment" }}
+  {{- end }}
+  labels:
+    traffic.olares.io/release-mesh: infisical
+  {{- if and (ne $target $space) (not $source) ($.Capabilities.APIVersions.Has "v1/Namespace") }}
+  {{- fail "source namespace is required for shared mesh grants" }}
+  {{- end }}
+  {{- if and (ne $target $space) $source }}
+  ownerReferences:
+    - apiVersion: v1
+      kind: Namespace
+      name: {{ $space }}
+      uid: {{ required "source namespace UID is required for shared mesh grants" (dig "metadata" "uid" "" $source) | quote }}
+  {{- end }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: olares-release-mesh-writer
+subjects:
+  - kind: ServiceAccount
+    name: olares-traffic-policy-controller
+    namespace: kube-system
+{{- end }}

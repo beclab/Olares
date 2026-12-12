@@ -4,10 +4,13 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"net/http/httputil"
 	"net/url"
+	"path"
 	"strconv"
 	"strings"
 
+	"bytetrade.io/web3os/system-server/pkg/constants"
 	permv2alpha1 "bytetrade.io/web3os/system-server/pkg/permission/v2alpha1"
 	"bytetrade.io/web3os/system-server/pkg/utils"
 	appclientset "github.com/beclab/api/pkg/generated/clientset/versioned"
@@ -27,6 +30,7 @@ import (
 )
 
 var _ middleware.ProxyBalancer = (*server)(nil)
+var _ middleware.TargetProvider = (*server)(nil)
 var serviceKey = "Provider-Service"
 
 type server struct {
@@ -69,6 +73,25 @@ func (s *server) Next(ctx echo.Context) *middleware.ProxyTarget {
 	return nil
 }
 
+// NextTarget keeps nonce handling on its dedicated listener for both
+// HTTP and WebSocket proxy requests.
+func (s *server) NextTarget(ctx echo.Context) (*middleware.ProxyTarget, error) {
+	target := s.Next(ctx)
+	if target == nil {
+		return nil, echo.NewHTTPError(http.StatusServiceUnavailable, "provider unavailable")
+	}
+	// Use the same director as Echo's HTTP proxy to include a target path prefix.
+	// Raw WebSocket forwarding instead writes the original request unchanged.
+	forwarded := ctx.Request().Clone(ctx.Request().Context())
+	httputil.NewSingleHostReverseProxy(target.URL).Director(forwarded)
+	if path.Clean(ctx.Request().URL.Path) == constants.AutheliaNoncePath ||
+		path.Clean(forwarded.URL.Path) == constants.AutheliaNoncePath {
+		ctx.Response().Header().Set("Cache-Control", "no-store")
+		return nil, echo.NewHTTPError(http.StatusForbidden, "reserved provider endpoint")
+	}
+	return target, nil
+}
+
 // RemoveTarget implements middleware.ProxyBalancer.
 func (s *server) RemoveTarget(string) bool {
 	return true
@@ -87,7 +110,7 @@ func NewRBACProxyServer(ctx context.Context) *server {
 	return s
 }
 
-func (s *server) Init(cfg *completedProxyRunOptions) error {
+func (s *server) Init(cfg *completedProxyRunOptions, tenant string) error {
 	var err error
 	authnCfg := &permv2alpha1.AuthnConfig{
 		AuthnConfig: *cfg.auth.Authentication,
@@ -109,7 +132,7 @@ func (s *server) Init(cfg *completedProxyRunOptions) error {
 		return err
 	}
 
-	s.proxy.Use(s.rbac(cfg))
+	s.proxy.Use(s.rbac(cfg, tenant))
 
 	config := middleware.DefaultProxyConfig
 	config.Balancer = s
@@ -160,7 +183,7 @@ func (s *server) Start(cfg *completedProxyRunOptions) error {
 	return s.proxy.Start(cfg.insecureListenAddress)
 }
 
-func (s *server) rbac(cfg *completedProxyRunOptions) func(next echo.HandlerFunc) echo.HandlerFunc {
+func (s *server) rbac(cfg *completedProxyRunOptions, tenant string) func(next echo.HandlerFunc) echo.HandlerFunc {
 	namespaceLister := cfg.informerFactory.Core().V1().Namespaces().Lister()
 
 	return func(next echo.HandlerFunc) echo.HandlerFunc {
@@ -182,6 +205,9 @@ func (s *server) rbac(cfg *completedProxyRunOptions) func(next echo.HandlerFunc)
 			handlerFunc = filters.WithAuthHeaders(cfg.auth.Authentication.Header, handlerFunc)
 			handlerFunc = permv2alpha1.WithAuthorization(s.authorizer, cfg.auth.Authorization, handlerFunc)
 			handlerFunc = permv2alpha1.WithAuthentication(s.authenticator, cfg.auth.Authentication.Token.Audiences, handlerFunc)
+			if tenant != "" {
+				handlerFunc = permv2alpha1.BindProviderHTTPMesh(tenant, handlerFunc)
+			}
 
 			handlerFunc(c.Response(), c.Request())
 			return err

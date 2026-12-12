@@ -12,8 +12,8 @@ import (
 var rootCmd = &cobra.Command{
 	Use:   "integration",
 	Short: "Integrated Account Services",
-	Run: func(cmd *cobra.Command, args []string) {
-		hertz.HertzServer()
+	RunE: func(cmd *cobra.Command, args []string) error {
+		return hertz.HertzServer()
 	},
 }
 

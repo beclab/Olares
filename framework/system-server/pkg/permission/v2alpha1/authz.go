@@ -169,6 +169,13 @@ func (rr *nonResourceWithServiceRuleResolver) GetRoleReferenceRules(ctx context.
 			return nil, nil, err
 		}
 
+		if ref, strict := canonicalProviderFrom(ctx); strict {
+			if host == ref && clusterRole.Annotations[providerv2alpha1.ProviderRefAnnotation] == ref {
+				return clusterRole, clusterRole.Rules, nil
+			}
+			return nil, nil, fmt.Errorf("cluster role %q does not bind the canonical provider", roleRef.Name)
+		}
+
 		bindingProvider := providerv2alpha1.ResolveProviderRefFromHost(host, rr.appLister)
 		if annotation, ok := clusterRole.Annotations[providerv2alpha1.ProviderRefAnnotation]; ok {
 			if annotation == bindingProvider {

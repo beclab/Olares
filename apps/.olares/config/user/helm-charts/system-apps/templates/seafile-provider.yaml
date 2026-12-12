@@ -5,7 +5,7 @@ metadata:
   name: {{ .Values.bfl.username }}:seafile-frontend-domain-desktop
   annotations:
     provider-registry-ref: {{ .Values.bfl.username }}/desktop
-    provider-service-ref: seafile.os-framework.os-framework:80
+    provider-service-ref: seafile.os-framework:80
 rules:
 - nonResourceURLs: 
   - "/seahub/*"
@@ -25,6 +25,12 @@ subjects:
 - kind: User
   name: '{{ .Values.bfl.username }}'
 
+{{- $framework := lookup "v1" "ConfigMap" "os-framework" "olares-framework-policy" -}}
+{{- $direct := false -}}
+{{- with $framework -}}
+{{- $direct = default false (mustFromJson (default "{}" .data.inventory)).directAuth -}}
+{{- end -}}
+{{- if not $direct }}
 ---
 apiVersion: v1
 kind: Service
@@ -32,9 +38,10 @@ metadata:
   name: seafile
   namespace: user-space-{{ .Values.bfl.username }}
 spec:
-  type: ExternalName
-  externalName: system-server.user-system-{{ .Values.bfl.username }}.svc.cluster.local
+  # Static Nginx upstreams require DNS during startup. This retired endpoint has no backends.
+  type: ClusterIP
   ports:
     - protocol: TCP
       port: 80
       targetPort: 28080
+{{- end }}

@@ -133,28 +133,6 @@ spec:
       port: 8080
       targetPort: token
 ---
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
-  name: zot-from-l4-gateway
-  namespace: os-platform
-spec:
-  podSelector:
-    matchLabels:
-      app: zot
-  policyTypes: [Ingress]
-  ingress:
-    - from:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: os-network
-          podSelector:
-            matchLabels:
-              app: l4-bfl-proxy
-      ports:
-        - port: 5000
-        - port: 8080
----
 apiVersion: apps/v1
 kind: Deployment
 metadata:

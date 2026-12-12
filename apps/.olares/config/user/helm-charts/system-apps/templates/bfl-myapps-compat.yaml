@@ -1,0 +1,8 @@
+{{- $framework := default dict (lookup "v1" "ConfigMap" "os-framework" "olares-framework-policy").data -}}
+{{- $inventory := mustFromJson (default "{}" $framework.inventory) -}}
+{{- if eq (default false $inventory.directAuth) true -}}
+{{- $tenant := .Values.bfl.username -}}
+{{- if ne .Release.Namespace (printf "user-space-%s" $tenant) -}}
+{{- fail "BFL compatibility services require the owning tenant namespace" -}}
+{{- end -}}
+{{- end }}

@@ -118,7 +118,7 @@ func TestEnsureIssuer_Concurrent(t *testing.T) {
 	writeJWKSCA(t)
 	scheme := jwksTestScheme(t)
 	c := fake.NewClientBuilder().WithScheme(scheme).Build()
-	r := &IssuerReconciler{Client: c, Scheme: scheme}
+	r := &IssuerReconciler{Client: c, Scheme: scheme, checkIngress: func(context.Context) error { return nil }}
 
 	const n = 8
 	var wg sync.WaitGroup

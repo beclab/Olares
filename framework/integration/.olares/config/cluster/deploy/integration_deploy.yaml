@@ -1,3 +1,4 @@
+{{- $phase := default "" (default dict (lookup "v1" "ConfigMap" "os-framework" "olares-framework-policy").data).phase -}}
 {{- $namespace := "os-protected" -}}
 ---
 apiVersion: apps/v1
@@ -24,30 +25,25 @@ spec:
         app: integration
         io.bytetrade.app: "true"
         provider: "true"
+        traffic.olares.io/platform-mesh: "true"
+      annotations:
+        linkerd.io/inject: enabled
+        config.linkerd.io/proxy-enable-native-sidecar: "true"
+        config.linkerd.io/default-inbound-policy: deny
+        {{- if (has $phase (list "strict-api" "prepared-market" "strict-market")) }}
+        traffic.olares.io/mesh-ready: "true"
+        {{- end }}
     spec:
       containers:
-        - name: provider-proxy
-          image: beclab/provider-proxy:0.1.2
-          imagePullPolicy: IfNotPresent
-          args:
-            - --logtostderr
-            - --insecure-listen-address=:28080
-            - --upstream=http://127.0.0.1:8090/
-          ports:
-            - containerPort: 28080
-          resources:
-            requests:
-              cpu: 10m
-              memory: 200Mi
-            limits:
-              cpu: "500m"
-              memory: 350Mi
-        - image: beclab/integration-server:0.0.4
+        - image: beclab/integration-server@sha256:83aede347c1ac4a65ab065deabd4bfa61b3ab1a056581137b51b8f2835f5a79d
           imagePullPolicy: IfNotPresent
           name: integration
           ports:
             - containerPort: 8090
               protocol: TCP
+          env:
+            - name: INFISICAL_URL
+              value: http://infisical-integration-reader.os-protected
           readinessProbe:
             failureThreshold: 3
             httpGet:
@@ -73,25 +69,34 @@ spec:
       restartPolicy: Always
       schedulerName: default-scheduler
       securityContext: {}
-      serviceAccount: infisical-sa
-      serviceAccountName: infisical-sa
+      serviceAccountName: integration
       terminationGracePeriodSeconds: 30
 
 ---
 apiVersion: v1
 kind: Service
 metadata:
-  name: integration-provider-svc
+  name: integration-api
   namespace: {{ $namespace }}
 spec:
   type: ClusterIP
   selector:
     app: integration
+    linkerd.io/control-plane-ns: os-mesh
+    traffic.olares.io/platform-mesh: "true"
   ports:
-    - name: server
+    - name: http
       protocol: TCP
-      port: 28080
-      targetPort: 28080
+      port: 8090
+      targetPort: 8090
+      appProtocol: http
+
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: integration
+  namespace: {{ $namespace }}
 
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -99,23 +104,12 @@ kind: ClusterRole
 metadata:
   name: backend:protected:integration-provider
 rules:
-  - apiGroups:
-      - "*"
-    resources:
-      - clusterrolebindings
-      - clusterroles
-      - namespaces
-    verbs:
-      - get
-      - list
-      - watch
-  - apiGroups:
-      - "*"
-    resources:
-      - tokenreviews
-      - subjectaccessreviews
-    verbs:
-      - create
+  - apiGroups: ["authentication.k8s.io"]
+    resources: ["tokenreviews"]
+    verbs: ["create"]
+  - apiGroups: ["authorization.k8s.io"]
+    resources: ["subjectaccessreviews"]
+    verbs: ["create"]
 
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -128,7 +122,7 @@ roleRef:
   name: backend:protected:integration-provider
 subjects:
   - kind: ServiceAccount
-    name: infisical-sa
+    name: integration
     namespace: {{ $namespace }}
 
 ---

@@ -46,6 +46,10 @@ func (in *SharedRouteRegistrySpec) DeepCopy() *SharedRouteRegistrySpec {
 // DeepCopyInto copies the receiver into out.
 func (in *SharedRouteRegistryStatus) DeepCopyInto(out *SharedRouteRegistryStatus) {
 	*out = *in
+	if in.Traffic != nil {
+		t := *in.Traffic
+		out.Traffic = &t
+	}
 	if in.Conditions != nil {
 		out.Conditions = make([]metav1.Condition, len(in.Conditions))
 		for i := range in.Conditions {

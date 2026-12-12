@@ -1,6 +1,5 @@
 
 
-{{ $backupVersion := "0.3.75" }}
 {{ $backup_server_rootpath := printf "%s%s" .Values.rootPath "/rootfs/backup-server" }}
 
 {{- $backup_nats_secret := (lookup "v1" "Secret" .Release.Namespace "backup-nats-secret") -}}
@@ -88,12 +87,6 @@ rules:
   - apiGroups:
       - "*"
     resources:
-      - serviceaccounts/token
-    verbs:
-      - create
-  - apiGroups:
-      - "*"
-    resources:
       - backups
       - snapshots
       - restores
@@ -109,6 +102,32 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
   name: backend:framework:backup-provider
+subjects:
+  - kind: ServiceAccount
+    name: backup-cluster-view
+    namespace: {{ .Release.Namespace }}
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: backup-integration-token
+  namespace: {{ .Release.Namespace }}
+rules:
+  - apiGroups: [""]
+    resources: ["serviceaccounts/token"]
+    resourceNames: ["backup-cluster-view"]
+    verbs: ["create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: backup-integration-token
+  namespace: {{ .Release.Namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: backup-integration-token
 subjects:
   - kind: ServiceAccount
     name: backup-cluster-view
@@ -135,6 +154,10 @@ spec:
     metadata:
       labels:
         tier: backup
+        traffic.olares.io/platform-mesh: "true"
+      annotations:
+        linkerd.io/inject: enabled
+        config.linkerd.io/proxy-enable-native-sidecar: "true"
     spec:
       dnsPolicy: ClusterFirstWithHostNet
       affinity:
@@ -170,7 +193,7 @@ spec:
           name: check-nats
       containers:
       - name: api
-        image: beclab/backup-server:v{{ $backupVersion }}
+        image: beclab/backup-server@sha256:fa1fb8b575a731107aa25e0b28c1e11ac600c5be4de57aecdd94073810169800
         imagePullPolicy: IfNotPresent
         securityContext:
           allowPrivilegeEscalation: true
@@ -228,7 +251,7 @@ spec:
           mountPropagation: Bidirectional
           name: shares
       - name: controller
-        image: beclab/backup-server:v{{ $backupVersion }}
+        image: beclab/backup-server@sha256:fa1fb8b575a731107aa25e0b28c1e11ac600c5be4de57aecdd94073810169800
         imagePullPolicy: IfNotPresent
         securityContext:
           allowPrivilegeEscalation: true

@@ -1,0 +1,16 @@
+# A distinct authority keeps the Integration grant separate from tenant providers.
+apiVersion: v1
+kind: Service
+metadata:
+  name: infisical-integration-reader
+  namespace: os-protected
+spec:
+  type: ClusterIP
+  selector:
+    app: infisical
+  ports:
+    - name: sidecar
+      protocol: TCP
+      port: 8080
+      targetPort: 8080
+      appProtocol: http

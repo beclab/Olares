@@ -25,7 +25,11 @@ data:
   envoy-gateway.yaml: |
     apiVersion: gateway.envoyproxy.io/v1alpha1
     kind: EnvoyGateway
-    extensionApis: {}
+    extensionApis:
+      enableEnvoyPatchPolicy: true
+    # Entry patches target the namespace/gateway/listener xDS name.
+    runtimeFlags:
+      disabled: [XDSNameSchemeV2]
     gateway:
       controllerName: gateway.envoyproxy.io/gatewayclass-controller
     logging:

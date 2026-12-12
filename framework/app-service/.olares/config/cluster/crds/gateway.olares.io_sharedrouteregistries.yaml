@@ -115,6 +115,16 @@ spec:
                 observedGeneration:
                   type: integer
                   format: int64
+                traffic:
+                  type: object
+                  required: [binding, checkedAt, backends, receivers, settings, serving]
+                  properties:
+                    binding: {type: string, pattern: '^[0-9a-f]{64}$'}
+                    checkedAt: {type: string, format: date-time}
+                    backends: {type: boolean}
+                    receivers: {type: boolean}
+                    settings: {type: boolean}
+                    serving: {type: boolean}
                 httpRouteName:
                   description: Name of the HTTPRoute created by app-service route control.
                   type: string

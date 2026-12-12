@@ -1,5 +1,18 @@
 
 {{- $namespace := printf "%s" "os-framework" -}}
+{{- $phase := default "" (default dict (lookup "v1" "ConfigMap" "os-framework" "olares-framework-policy").data).phase -}}
+{{- $meshReady := (has $phase (list "strict-api" "prepared-market" "strict-market")) -}}
+{{- if and .Release.IsUpgrade (not $meshReady) -}}
+{{- with lookup "apps/v1" "DaemonSet" $namespace "files" -}}
+{{- $meshReady = eq (dig "spec" "template" "metadata" "annotations" "traffic.olares.io/mesh-ready" "" .) "true" -}}
+{{- end -}}
+{{- if not $meshReady -}}
+{{- with lookup "apps/v1" "Deployment" "os-mesh" "linkerd-proxy-injector" -}}
+{{- $replicas := int (dig "spec" "replicas" 1 .) -}}
+{{- $meshReady = and (gt $replicas 0) (ge (int (dig "status" "updatedReplicas" 0 .)) $replicas) (ge (int (dig "status" "readyReplicas" 0 .)) $replicas) (eq (int64 (dig "status" "observedGeneration" 0 .)) (int64 (dig "metadata" "generation" 0 .))) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
 {{- $files_secret := (lookup "v1" "Secret" $namespace "files-secrets") -}}
 
 {{- $files_postgres_password := "" -}}
@@ -49,7 +62,15 @@ spec:
     metadata:
       labels:
         app: files
+        traffic.olares.io/platform-mesh: "true"
       annotations:
+        {{- if $meshReady }}
+        # Recreate Pods admitted before the Linkerd injector was ready.
+        traffic.olares.io/mesh-ready: "true"
+        {{- end }}
+        linkerd.io/inject: enabled
+        config.linkerd.io/proxy-enable-native-sidecar: "true"
+        config.linkerd.io/opaque-ports: "445"
 {{ if .Values.telemetry }}
         instrumentation.opentelemetry.io/inject-nginx: "olares-instrumentation"
         instrumentation.opentelemetry.io/inject-nginx-container-names: "nginx"    
@@ -242,7 +263,7 @@ spec:
           command:
             - /samba_share
         - name: files
-          image: beclab/files-server:v0.2.222
+          image: beclab/files-server@sha256:dba6a10545c2cfde0886ea223eb4fe080a9e82cfe2f5409e71b1acd1fdc2edd5
           imagePullPolicy: IfNotPresent
           securityContext:
             allowPrivilegeEscalation: true
@@ -430,6 +451,9 @@ spec:
           ports:
             - containerPort: 80
               protocol: TCP
+            - name: desktop-http
+              containerPort: 8189
+              protocol: TCP
           resources:
             requests:
               cpu: 10m
@@ -532,6 +556,24 @@ spec:
       name: files
       port: 80
       targetPort: 80
+      appProtocol: http
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: files-desktop
+  namespace: {{ .Release.Namespace }}
+spec:
+  selector:
+    app: files
+    linkerd.io/control-plane-ns: os-mesh
+    traffic.olares.io/platform-mesh: "true"
+  ports:
+    - name: http
+      port: 8189
+      targetPort: 8189
+      appProtocol: http
 
 ---
 apiVersion: v1
@@ -705,12 +747,59 @@ data:
       gzip_types text/plain application/javascript text/css;
       gzip_comp_level 2;
 
+      # The inbound proxy authenticates the peer. Only the tenant frontend
+      # can select its own Files principal; public requests remain visitors.
+      map $http_l5d_client_id $files_desktop_tenant {
+        default "";
+        "~^system-frontend\.user-space-(?<files_peer_tenant>[a-z0-9-]+)\.serviceaccount\.identity\.os-mesh\.cluster\.local$" $files_peer_tenant;
+      }
+      map "$http_x_olares_files_entry:$http_x_forwarded_host" $files_origin {
+        default "";
+        "client:" files.internal;
+        "~^desktop:(?<files_desktop_host>desktop\.[a-z0-9.-]+)$" $files_desktop_host;
+        "~^private:(?<files_private_host>files\.[a-z0-9.-]+)$" $files_private_host;
+        "~^settings:(?<files_settings_host>settings\.[a-z0-9.-]+)$" $files_settings_host;
+        "~^share:(?<files_share_host>share\.[a-z0-9.-]+)$" $files_share_host;
+      }
+      map "$http_x_olares_files_entry:$request_method:$uri" $seahub_allowed {
+        default 0;
+        "~^(desktop|private):" 1;
+        "client:GET:/seahub/api/v2.1/search-file/" 1;
+      }
       include /etc/nginx/conf.d/*.conf;
     }
 
   default.conf: |-
     server {
+      listen 8189;
+      client_max_body_size 4000M;
+      if ($files_desktop_tenant = "") { return 403; }
+      if ($http_x_bfl_user != $files_desktop_tenant) { return 403; }
+      if ($files_origin = "") { return 403; }
+      proxy_http_version 1.1;
+      proxy_request_buffering off;
+      proxy_buffering off;
+      proxy_read_timeout 1800s;
+      proxy_send_timeout 1800s;
+      proxy_set_header Host $files_origin;
+      proxy_set_header X-Forwarded-Host $files_origin;
+      proxy_set_header X-Bfl-User $files_desktop_tenant;
+      proxy_set_header l5d-client-id "";
+      proxy_set_header X-Olares-Files-Entry "";
+      location /seahub/ {
+        if ($seahub_allowed = 0) { return 403; }
+        client_max_body_size 2000M;
+        proxy_pass http://seafile/;
+      }
+      location / {
+        proxy_pass http://127.0.0.1:80;
+      }
+    }
+    server {
       listen 80 default_server;
+      # Desktop callers must use the identity-bound listener, even when the
+      # legacy Files profile permits cluster-authenticated traffic on port 80.
+      if ($files_desktop_tenant != "") { return 403; }
 
       # Gzip Settings
       gzip on;

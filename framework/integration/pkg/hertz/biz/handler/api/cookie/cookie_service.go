@@ -36,7 +36,7 @@ func GetCookie(ctx context.Context, c *app.RequestContext) {
 	data["env"] = constant.Environment
 	var infisicalUrl = fmt.Sprintf("%s:8080/RetrieveSecret?workspace=%s", constant.InfisicalAddr, constant.Workspace)
 
-	resp, err := utils.RestClient.R().SetHeader(restful.HEADER_ContentType, restful.MIME_JSON).
+	resp, err := utils.RestClient.R().SetContext(ctx).SetHeader(restful.HEADER_ContentType, restful.MIME_JSON).
 		SetHeader(constant.HeaderUserName, req.User).
 		SetBody(data).
 		SetResult(&infisical.InfisicalResp{}).
@@ -49,7 +49,7 @@ func GetCookie(ctx context.Context, c *app.RequestContext) {
 	}
 
 	if resp.StatusCode() != http.StatusOK {
-		klog.Errorf("GetCookie failed, status code: %d, resp: %s", resp.StatusCode(), string(resp.Body()))
+		klog.Errorf("GetCookie failed, status code: %d", resp.StatusCode())
 		handler.ErrorResponse(c, fmt.Errorf("request invalid, status code: %d", resp.StatusCode()))
 		return
 	}
@@ -63,15 +63,14 @@ func GetCookie(ctx context.Context, c *app.RequestContext) {
 	}
 
 	if cookieResp.Code != 0 {
-		err := handler.FormatErrorMessage(cookieResp.Message)
-		klog.Errorf("GetCookie failed, format error: %v, content: %s", err, cookieResp.Message)
+		klog.Error("GetCookie: upstream returned an application error")
 		handler.SuccessResponse(c, result)
 		return
 	}
 
 	var cookieData *infisical.CookieData
 	if err := json.Unmarshal([]byte(cookieResp.Data.Value), &cookieData); err != nil {
-		klog.Errorf("GetCookie failed, unmarshal error: %v, content: %s", err, cookieResp.Data.Value)
+		klog.Error("GetCookie: invalid stored cookie data")
 		handler.SuccessResponse(c, result)
 		return
 	}

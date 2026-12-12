@@ -5,11 +5,15 @@ import (
 	"crypto/x509"
 	"encoding/pem"
 	"fmt"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/beclab/Olares/framework/app-service/networkpolicy/observation"
+	"github.com/beclab/Olares/framework/app-service/pkg/appcfg"
+	"github.com/beclab/Olares/framework/app-service/pkg/gateway"
 	appv1alpha1 "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -17,12 +21,12 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
+	"k8s.io/apimachinery/pkg/util/validation"
+	"k8s.io/client-go/kubernetes"
 	"k8s.io/klog/v2"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
-
-	"github.com/beclab/Olares/framework/app-service/pkg/appcfg"
 )
 
 const (
@@ -44,8 +48,9 @@ const (
 
 // IssuerReconciler issues per-app caller JWT secrets and publishes JWKS for gateway verification.
 type IssuerReconciler struct {
-	Client client.Client
-	Scheme *runtime.Scheme
+	checkIngress func(context.Context) error
+	Client       client.Client
+	Scheme       *runtime.Scheme
 
 	// initMu serializes ensureIssuer. The JWKS server's Start and the
 	// controller's Reconcile both call it when the manager starts;
@@ -234,6 +239,11 @@ func (r *IssuerReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	if r.Scheme == nil {
 		r.Scheme = mgr.GetScheme()
 	}
+	kube, err := kubernetes.NewForConfig(mgr.GetConfig())
+	if err != nil {
+		return err
+	}
+	r.checkIngress = func(ctx context.Context) error { return observation.Wait(ctx, kube, "jwks", "") }
 	if err := mgr.Add(&JWKSServer{Reconciler: r}); err != nil {
 		return fmt.Errorf("add jwks server: %w", err)
 	}
@@ -310,6 +320,7 @@ func issueRequestFromApplication(app *appv1alpha1.Application) IssueRequest {
 		Namespace:          app.Spec.Namespace,
 		ServiceAccountName: sa,
 		AppRef:             app.Spec.Name,
+		SharedTargets:      sharedAliasTargets(app),
 	}
 	if appcfg.IsShared(app) {
 		// Shared callers authenticate as appid; do not put the user Owner into viewer.
@@ -319,6 +330,34 @@ func issueRequestFromApplication(app *appv1alpha1.Application) IssueRequest {
 	req.Viewer = strings.TrimSpace(app.Spec.Owner)
 	req.ClientAppid = strings.TrimSpace(app.Spec.Appid)
 	return req
+}
+
+func sharedAliasTargets(app *appv1alpha1.Application) []string {
+	owner := strings.TrimSpace(app.Spec.Owner)
+	if len(validation.IsDNS1123Label(owner)) != 0 || !applicationDeclaresSharedAccess(app) {
+		return nil
+	}
+	const edges = "gateway.olares.io/shared-caller-edges"
+	var targets []string
+	seen := map[string]bool{}
+	var named bool
+	for _, raw := range []string{app.Spec.Settings[settingClusterAppRef], app.Spec.Settings[settingSharedAppDeps], app.Spec.Settings[edges], app.Annotations[edges]} {
+		named = named || strings.TrimSpace(raw) != ""
+		for _, ref := range gateway.SplitClusterAppRefs(raw) {
+			if seen[ref] || len(validation.IsDNS1123Label(ref)) != 0 || len(targets) >= 32 {
+				continue
+			}
+			seen[ref] = true
+			targets = append(targets, owner+"/"+ref)
+		}
+	}
+	// Preserve platform-approved eligibility when no named edge constrains it.
+	// Scope this existing Shared access to the workload's own tenant aliases.
+	if !named && strings.EqualFold(strings.TrimSpace(app.Spec.Settings[settingSharedCallerDecide]), "true") {
+		return []string{owner + "/@all"}
+	}
+	sort.Strings(targets)
+	return targets
 }
 
 func upsertAppJWTSecret(ctx context.Context, c client.Client, scheme *runtime.Scheme, app *appv1alpha1.Application, token string) error {

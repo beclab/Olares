@@ -27,6 +27,10 @@ func (h *HelmOpsV2) UninstallAll() error {
 		return err
 	}
 
+	if err := h.RevokeProviderAccess(h.App().Namespace, h.App().AppName); err != nil {
+		return err
+	}
+
 	// uninstall shared charts in priority
 	for _, chart := range h.App().SubCharts {
 		if chart.Shared {

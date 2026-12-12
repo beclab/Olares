@@ -1,14 +1,16 @@
 package admission
 
 import (
+	"net/http"
+
+	"github.com/beclab/Olares/framework/app-service/pkg/access"
 	restfulspec "github.com/emicklei/go-restful-openapi/v2"
 	"github.com/emicklei/go-restful/v3"
-	"net/http"
 )
 
 var MODULE_TAGS = []string{"app-admission"}
 
-func Routes(handler *Handler) *restful.Container {
+func Routes(handler *Handler) http.Handler {
 	c := restful.NewContainer()
 	ws := new(restful.WebService)
 	ws.Path("/app-service/v1").Produces(restful.MIME_JSON)
@@ -117,5 +119,8 @@ func Routes(handler *Handler) *restful.Container {
 		Returns(http.StatusOK, "user validated success", nil)).
 		Consumes(restful.MIME_JSON)
 	c.Add(ws)
-	return c
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST "+access.CatalogWebhookPath, access.CatalogAdmissionHandler)
+	mux.Handle("/", c)
+	return mux
 }
