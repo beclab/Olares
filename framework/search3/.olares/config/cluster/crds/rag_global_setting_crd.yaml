@@ -50,6 +50,48 @@ spec:
                 - rerank-disabled-v1
                 - bge-reranker-v2-m3-v1
                 type: string
+              retrievalDefaults:
+                description: Dify-shaped product defaults for query-time retrieval. Older objects omit this field and resolve to `RetrievalDefaults::default()`.
+                nullable: true
+                properties:
+                  hybridVectorWeightPercent:
+                    format: uint8
+                    maximum: 100.0
+                    minimum: 0.0
+                    type: integer
+                  rerankEnabled:
+                    type: boolean
+                  retrievalMode:
+                    enum:
+                    - lexical
+                    - vector
+                    - hybrid
+                    type: string
+                  scoreThreshold:
+                    properties:
+                      enabled:
+                        type: boolean
+                      value:
+                        format: double
+                        maximum: 1.0
+                        minimum: 0.0
+                        type: number
+                    required:
+                    - enabled
+                    - value
+                    type: object
+                  topK:
+                    format: uint16
+                    maximum: 50.0
+                    minimum: 1.0
+                    type: integer
+                required:
+                - hybridVectorWeightPercent
+                - rerankEnabled
+                - retrievalMode
+                - scoreThreshold
+                - topK
+                type: object
               retrievalParameters:
                 nullable: true
                 properties:
