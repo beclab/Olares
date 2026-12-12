@@ -142,6 +142,10 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
                   ]
                 },
                 {
+                  text: "Rerun",
+                  link: "/use-cases/rerun",
+                },
+                {
                   text: "Claude Code",
                   link: "/use-cases/claude-code",
                 },
