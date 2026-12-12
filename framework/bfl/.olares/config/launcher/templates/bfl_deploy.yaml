@@ -289,7 +289,7 @@ spec:
 {{- if .Values.bfl.image }}
         image: {{ .Values.bfl.image | quote }}
 {{- else }}
-        image: beclab/bfl@sha256:b3244e6a137e1a42221117235d093993113b8c200c81d50a49ae0810a7253c17
+        image: beclab/bfl@sha256:9c10dd7f39ff1d12f27c4c8174b4c9de86815c82c97b4251660260ae0b9a4c29
 {{- end }}
         imagePullPolicy: IfNotPresent
         securityContext:

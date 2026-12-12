@@ -1,6 +1,5 @@
 
 
-{{ $backupVersion := "0.3.75" }}
 {{ $backup_server_rootpath := printf "%s%s" .Values.rootPath "/rootfs/backup-server" }}
 
 {{- $backup_nats_secret := (lookup "v1" "Secret" .Release.Namespace "backup-nats-secret") -}}
@@ -194,7 +193,7 @@ spec:
           name: check-nats
       containers:
       - name: api
-        image: beclab/backup-server:v{{ $backupVersion }}
+        image: beclab/backup-server@sha256:fa1fb8b575a731107aa25e0b28c1e11ac600c5be4de57aecdd94073810169800
         imagePullPolicy: IfNotPresent
         securityContext:
           allowPrivilegeEscalation: true
@@ -252,7 +251,7 @@ spec:
           mountPropagation: Bidirectional
           name: shares
       - name: controller
-        image: beclab/backup-server:v{{ $backupVersion }}
+        image: beclab/backup-server@sha256:fa1fb8b575a731107aa25e0b28c1e11ac600c5be4de57aecdd94073810169800
         imagePullPolicy: IfNotPresent
         securityContext:
           allowPrivilegeEscalation: true

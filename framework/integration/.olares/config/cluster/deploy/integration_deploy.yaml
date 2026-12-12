@@ -35,7 +35,7 @@ spec:
         {{- end }}
     spec:
       containers:
-        - image: beclab/integration-server:0.0.4
+        - image: beclab/integration-server@sha256:83aede347c1ac4a65ab065deabd4bfa61b3ab1a056581137b51b8f2835f5a79d
           imagePullPolicy: IfNotPresent
           name: integration
           ports:
