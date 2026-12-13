@@ -558,6 +558,10 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
               text: "Valheim",
               link: "/zh/use-cases/valheim",
             },
+            {
+              text: "Owncast",
+              link: "/zh/use-cases/owncast",
+            },
           ]
         },
         {
