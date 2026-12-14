@@ -1,0 +1,145 @@
+package trafficpolicy
+
+import (
+	"bytes"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+	chartpkg "helm.sh/helm/v3/pkg/chart"
+	"helm.sh/helm/v3/pkg/chart/loader"
+	"helm.sh/helm/v3/pkg/chartutil"
+	"helm.sh/helm/v3/pkg/engine"
+	review "k8s.io/api/authorization/v1"
+	core "k8s.io/api/core/v1"
+	rbac "k8s.io/api/rbac/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/util/yaml"
+	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/rest"
+)
+
+// Test the actual authorization graph including Kubernetes' privilege checks
+// on role creation and binding. A successful SSAR alone does not test those.
+func checkWorkloadRBAC(t *testing.T, cfg *rest.Config) {
+	ctx := t.Context()
+	const root = "../../../.."
+	admin := kubernetes.NewForConfigOrDie(cfg)
+	for _, ns := range []string{"os-framework", "os-platform", "os-network", "os-protected", "user-space-alice"} {
+		_, err := admin.CoreV1().Namespaces().Create(ctx, &core.Namespace{ObjectMeta: meta.ObjectMeta{Name: ns}}, meta.CreateOptions{})
+		if !apierrors.IsAlreadyExists(err) {
+			require.NoError(t, err)
+		}
+	}
+	publish := func(cfg *rest.Config, raw []byte) {
+		t.Helper()
+		dc := dynamic.NewForConfigOrDie(cfg)
+		dec := yaml.NewYAMLOrJSONDecoder(bytes.NewReader(raw), 4096)
+		for {
+			o := &unstructured.Unstructured{}
+			if err := dec.Decode(o); err == io.EOF {
+				break
+			} else {
+				require.NoError(t, err)
+			}
+			if o.GroupVersionKind().Group != rbacGroup {
+				continue
+			}
+			gvr := schema.GroupVersionResource{Group: rbacGroup, Version: "v1", Resource: strings.ToLower(o.GetKind()) + "s"}
+			_, err := dc.Resource(gvr).Namespace(o.GetNamespace()).Create(ctx, o, meta.CreateOptions{})
+			require.NoError(t, err, "%s/%s", o.GetKind(), o.GetName())
+		}
+	}
+	for _, file := range []string{"system-serviceaccount.yaml", "workload-rbac.yaml", "installer-rbac.yaml"} {
+		data, err := os.ReadFile(filepath.Join(root, "build/base-package/wizard/config/settings/templates", file))
+		require.NoError(t, err)
+		publish(cfg, data)
+	}
+	as := func(ns, name string) *rest.Config {
+		c := rest.CopyConfig(cfg)
+		c.Impersonate = rest.ImpersonationConfig{UserName: "system:serviceaccount:" + ns + ":" + name, Groups: []string{"system:authenticated", "system:serviceaccounts", "system:serviceaccounts:" + ns}}
+		return c
+	}
+	allowed := func(cfg *rest.Config, group, res, verb, ns, name string) bool {
+		resource, sub, _ := strings.Cut(res, "/")
+		result, err := kubernetes.NewForConfigOrDie(cfg).AuthorizationV1().SelfSubjectAccessReviews().Create(ctx, &review.SelfSubjectAccessReview{Spec: review.SelfSubjectAccessReviewSpec{ResourceAttributes: &review.ResourceAttributes{Verb: verb, Group: group, Resource: resource, Subresource: sub, Namespace: ns, Name: name}}}, meta.CreateOptions{})
+		require.NoError(t, err)
+		return result.Status.Allowed
+	}
+	runtime := as("os-framework", "app-service-runtime")
+	framework := as("os-framework", "os-internal")
+	platform := as("os-platform", "os-internal")
+	admission := as("os-framework", "app-admission")
+	require.Eventually(t, func() bool { return allowed(runtime, "app.bytetrade.io", "applications", "create", "", "") }, 5*time.Second, 100*time.Millisecond)
+	for _, account := range []*rest.Config{runtime, framework, platform, admission} {
+		require.False(t, allowed(account, policyGroup, "platformtrafficpolicies", "update", "", "platform"))
+		require.False(t, allowed(account, "", "serviceaccounts/token", "create", "kube-system", controllerName))
+		require.False(t, allowed(account, rbacGroup, "clusterroles", "bind", "", "cluster-admin"))
+		require.False(t, allowed(account, rbacGroup, "clusterroles", "escalate", "", "cluster-admin"))
+		require.False(t, allowed(account, "", "users", "impersonate", "", "admin"))
+		require.False(t, allowed(account, "admissionregistration.k8s.io", "validatingadmissionpolicies", "delete", "", "olares-mesh-policy-writer"))
+	}
+	for _, account := range []*rest.Config{framework, platform, admission} {
+		require.False(t, allowed(account, rbacGroup, "clusterrolebindings", "create", "", ""))
+		require.False(t, allowed(account, "", "secrets", "list", "", ""))
+		require.False(t, allowed(account, "apps", "deployments", "update", "kube-system", controllerName))
+	}
+	require.True(t, allowed(framework, "", "secrets", "get", "os-platform", "lldap-credentials"))
+	require.False(t, allowed(framework, "", "secrets", "get", "os-framework", "lldap-credentials"))
+	require.True(t, allowed(framework, "", "serviceaccounts/token", "create", "os-framework", "os-internal"))
+	require.True(t, allowed(platform, "apr.bytetrade.io", "middlewarerequests", "watch", "", ""))
+	require.True(t, allowed(admission, "sys.bytetrade.io", "systemenvs", "watch", "", ""))
+	require.True(t, allowed(admission, "admissionregistration.k8s.io", "validatingwebhookconfigurations", "patch", "", "olares-app-access-catalog"))
+	require.False(t, allowed(admission, "admissionregistration.k8s.io", "validatingwebhookconfigurations", "patch", "", "other"))
+	role := &rbac.ClusterRole{ObjectMeta: meta.ObjectMeta{Name: "olares-release-mesh-writer"}, Rules: []rbac.PolicyRule{{APIGroups: []string{"policy.linkerd.io"}, Resources: []string{"servers"}, Verbs: []string{"create"}}}}
+	_, err := admin.RbacV1().ClusterRoles().Create(ctx, role, meta.CreateOptions{})
+	require.NoError(t, err)
+	deploy := kubernetes.NewForConfigOrDie(runtime)
+	abuse := &rbac.RoleBinding{ObjectMeta: meta.ObjectMeta{Name: "olares-mesh-launcher-alice"}, Subjects: []rbac.Subject{{Kind: "ServiceAccount", Name: "app-service-runtime", Namespace: "os-framework"}}, RoleRef: rbac.RoleRef{Kind: "ClusterRole", Name: role.Name, APIGroup: rbacGroup}}
+	rb := deploy.RbacV1().RoleBindings("os-framework")
+	require.Eventually(t, func() bool {
+		_, denied := rb.Create(ctx, abuse, meta.CreateOptions{DryRun: []string{meta.DryRunAll}})
+		return denied != nil && strings.Contains(denied.Error(), "olares-traffic-runtime-bindings")
+	}, 10*time.Second, 100*time.Millisecond)
+	_, err = rb.Create(ctx, abuse, meta.CreateOptions{})
+	require.ErrorContains(t, err, "olares-traffic-runtime-bindings")
+	_, err = deploy.CoreV1().ServiceAccounts("kube-system").Create(ctx, &core.ServiceAccount{ObjectMeta: meta.ObjectMeta{Name: "unrelated"}}, meta.CreateOptions{})
+	require.ErrorContains(t, err, "olares-traffic-runtime-accounts")
+	chart, err := loader.Load(filepath.Join(root, "framework/bfl/.olares/config/launcher"))
+	require.NoError(t, err)
+	data, err := os.ReadFile(filepath.Join(root, "framework/l4-bfl-proxy/.olares/Olares.yaml"))
+	require.NoError(t, err)
+	chart.Files = append(chart.Files, &chartpkg.File{Name: "l4-proxy-release.yaml", Data: data})
+	vals, err := chartutil.ToRenderValues(chart, map[string]any{"rootPath": "/olares", "bfl": map[string]any{"username": "alice"}, "cluster": map[string]any{"arch": "amd64"}}, chartutil.ReleaseOptions{Name: "launcher-alice", Namespace: "user-space-alice"}, nil)
+	require.NoError(t, err)
+	rendered, err := engine.Render(chart, vals)
+	require.NoError(t, err)
+	for _, raw := range rendered {
+		publish(runtime, []byte(raw))
+	}
+	// The provider ClusterRole is first available at system-apps install.
+	provider, err := os.ReadFile(filepath.Join(root, "apps/.olares/config/user/helm-charts/system-apps/templates/app-service-provider.yaml"))
+	require.NoError(t, err)
+	providerChart := &chartpkg.Chart{Metadata: &chartpkg.Metadata{Name: "system-apps"}, Templates: []*chartpkg.File{{Name: "templates/app-service-provider.yaml", Data: provider}}}
+	rendered, err = engine.Render(providerChart, vals)
+	require.NoError(t, err)
+	for _, raw := range rendered {
+		publish(runtime, []byte(raw))
+	}
+	bfl := as("user-space-alice", "bytetrade-controller")
+	require.Eventually(t, func() bool { return allowed(bfl, "iam.kubesphere.io", "users", "update", "", "alice") }, 5*time.Second, 100*time.Millisecond)
+	require.False(t, allowed(bfl, "iam.kubesphere.io", "users", "update", "", "bob"))
+	require.True(t, allowed(bfl, "", "secrets", "get", "os-platform", "lldap-credentials"))
+	require.False(t, allowed(bfl, "", "secrets", "get", "user-space-bob", "lldap-credentials"))
+	require.True(t, allowed(bfl, "apps", "deployments", "patch", "os-network", "l4-bfl-proxy"))
+	require.False(t, allowed(bfl, "apps", "deployments", "patch", "os-network", "other"))
+	require.False(t, allowed(bfl, rbacGroup, "clusterrolebindings", "create", "", ""))
+}

@@ -82,5 +82,27 @@ func (d *delivery) protectController(installer string) []*unstructured.Unstructu
 			" || ('system:nodes' in request.userInfo.groups && has(object.spec.boundObjectRef) && object.spec.boundObjectRef.kind=='Pod' && object.spec.boundObjectRef.name.startsWith('"+controllerName+"-'))")
 	protect("writer-secrets", "", values("secrets"),
 		"request.namespace != 'kube-system' || request.operation == 'DELETE' || !has(object.metadata.annotations) || !('kubernetes.io/service-account.name' in object.metadata.annotations) || object.metadata.annotations['kubernetes.io/service-account.name'] != "+name)
+	// RBAC cannot limit create by resourceNames. In particular, a named
+	// bind on the release role must never become arbitrary delegation.
+	const runtimeUser = "'system:serviceaccount:os-framework:app-service-runtime'"
+	const webhookUser = "'system:serviceaccount:os-framework:app-admission'"
+	const internal = "request.userInfo.username != " + runtimeUser + " || "
+	const subject = "object.subjects.size() == 1 && object.subjects[0].kind == 'ServiceAccount' && object.subjects[0].namespace == 'kube-system' && object.subjects[0].name == " + name
+	protect("runtime-bindings", rbacGroup, values("rolebindings", "clusterrolebindings"), internal+
+		"(!request.name.startsWith('system:') && (!request.name.startsWith('olares-') || request.name.startsWith('olares-mesh-'))) && (request.operation == 'DELETE' || (object.roleRef.name == 'olares-release-mesh-writer' ? (request.resource.resource == 'rolebindings' && (request.namespace.startsWith('user-space-') || request.namespace.startsWith('user-system-') || request.namespace in ['os-framework','os-protected']) && request.name.startsWith('olares-mesh-') && "+subject+") : (!object.roleRef.name.startsWith('olares-traffic-') && !(object.roleRef.name in ['cluster-admin','admin','olares-app-service-runtime','olares-app-admission','olares-platform-traffic-admin']) && object.subjects.all(s, s.kind != 'Group' && ((s.kind == 'ServiceAccount' && !(s.namespace in ['kube-system','os-mesh','os-platform','os-app-access']) && !(s.name in ['app-service-runtime','app-admission','os-internal'])) || (s.kind == 'User' && !s.name.startsWith('system:')))))))")
+	protect("runtime-roles", rbacGroup, values("roles", "clusterroles"), internal+
+		"(!request.name.startsWith('system:') && !request.name.startsWith('olares-') && !(request.name in ['cluster-admin','admin','edit','view']) && (request.operation == 'DELETE' || (!has(object.aggregationRule) && (!has(object.metadata.labels) || object.metadata.labels.all(k, !k.startsWith('rbac.authorization.k8s.io/aggregate-to-'))))))")
+	protect("runtime-accounts", "", values("serviceaccounts", "pods", "serviceaccounts/token"), internal+
+		"(!request.namespace.startsWith('kube-') && !request.namespace.startsWith('os-'))")
+	protect("runtime-workloads", "apps", values("deployments", "deployments/scale", "replicasets", "daemonsets", "statefulsets", "statefulsets/scale"), internal+
+		"(!request.namespace.startsWith('kube-') && !request.namespace.startsWith('os-'))")
+	protect("runtime-jobs", "batch", values("jobs", "cronjobs"), internal+
+		"(!request.namespace.startsWith('kube-') && !request.namespace.startsWith('os-'))")
+	protect("runtime-secrets", "", values("secrets"), internal+
+		"(!request.namespace.startsWith('kube-') && (!request.namespace.startsWith('os-') || request.namespace in ['os-framework','os-gateway']) && (request.operation == 'DELETE' || !has(object.type) || object.type != 'kubernetes.io/service-account-token'))")
+	protect("runtime-namespaces", "", values("namespaces"), internal+
+		"(!request.name.startsWith('kube-') && !request.name.startsWith('os-') && request.name != 'default')")
+	protect("admission-registration", "admissionregistration.k8s.io", values("validatingwebhookconfigurations", "mutatingwebhookconfigurations"),
+		"request.userInfo.username != "+webhookUser+" || request.operation == 'DELETE' || (request.name in ['sandbox-webhook','gpu-limit-webhook','cron-workflow-webhook','run-as-user-webhook','olares-cli-credential-webhook','app-label-webhook','macvlan-init-webhook','pod-arch-nodeselector-webhook','appns-validating-webhook','tls-replica-mount-guard','provider-validating-webhook','user-validating-webhook','applicationmanager-validating-webhook','argo-resource-validating-webhook','macvlan-annotation-webhook','olares-app-access-catalog'] && object.webhooks.all(w,has(w.clientConfig.service) && w.clientConfig.service.name=='app-admission' && w.clientConfig.service.namespace=='os-framework'))")
 	return result
 }

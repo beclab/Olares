@@ -442,7 +442,7 @@ func checkRegistryInstallerIdentity(t *testing.T, docs map[string]map[string]any
 	const name = "systemserver-api-existing"
 	auth, policy := docs["MeshTLSAuthentication/"+name], docs["AuthorizationPolicy/"+name]
 	if !reflect.DeepEqual(auth["spec"], map[string]any{"identityRefs": []any{
-		map[string]any{"kind": "ServiceAccount", "name": "os-internal", "namespace": "os-framework"},
+		map[string]any{"kind": "ServiceAccount", "name": "app-service-runtime", "namespace": "os-framework"},
 	}}) {
 		t.Fatalf("registry requires exactly the framework installer identity: %v", auth)
 	}
@@ -472,7 +472,7 @@ func TestSystemServerRegistryInstallerIdentityAcrossInstallAndUpgrade(t *testing
 	framework, err := renderMeshManifests(t, map[string]any{}, appServiceTemplate)
 	require.NoError(t, err)
 	pod := framework["StatefulSet/app-service"]["spec"].(map[string]any)["template"].(map[string]any)
-	if pod["spec"].(map[string]any)["serviceAccountName"] != "os-internal" ||
+	if pod["spec"].(map[string]any)["serviceAccountName"] != "app-service-runtime" ||
 		framework["StatefulSet/app-service"]["metadata"].(map[string]any)["namespace"] != "os-framework" {
 		t.Fatal("the registry caller must match the app-service workload")
 	}

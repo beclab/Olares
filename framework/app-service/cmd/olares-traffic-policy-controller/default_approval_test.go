@@ -55,7 +55,7 @@ func verifyDefaultApprovals(t *testing.T, ctx context.Context, cfg *rest.Config,
 	// The production admission policy binds registration to the installer's Pod.
 	// Use a real pod-bound token from this temporary API server.
 	const installNS = "os-framework"
-	sa := &core.ServiceAccount{ObjectMeta: meta.ObjectMeta{Name: "os-internal", Namespace: installNS}}
+	sa := &core.ServiceAccount{ObjectMeta: meta.ObjectMeta{Name: "app-service-runtime", Namespace: installNS}}
 	if err := c.Create(ctx, sa); err != nil && !apierrors.IsAlreadyExists(err) {
 		t.Fatal(err)
 	}

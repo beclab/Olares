@@ -37,7 +37,7 @@ metadata:
   namespace: %s
 rules:
 - apiGroups:
-  - "*"
+  - ""
   resources:
   - pods
   verbs:

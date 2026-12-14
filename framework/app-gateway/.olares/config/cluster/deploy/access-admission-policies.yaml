@@ -196,7 +196,7 @@ spec:
         object.spec.accessScope.relation != 'SameUser' ||
         request.userInfo.groups.exists(g, g == 'system:masters') ||
         request.userInfo.username in ['system:serviceaccount:os-app-access:app-access-controller',
-          'system:serviceaccount:os-framework:os-internal']
+          'system:serviceaccount:os-framework:app-service-runtime']
       message: Same-tenant requests must originate from the trusted installation service.
     - expression: >-
         request.subResource != 'status' || !has(object.status) ||
@@ -235,7 +235,7 @@ spec:
          'access.olares.io/publisher-id', 'access.olares.io/release-version'].all(k,
           (k in variables.before) == (k in variables.after) &&
           (!(k in variables.before) || variables.before[k] == variables.after[k])) ||
-        (request.userInfo.username == 'system:serviceaccount:os-framework:os-internal' &&
+        (request.userInfo.username == 'system:serviceaccount:os-framework:app-service-runtime' &&
          has(request.userInfo.extra) && 'authentication.kubernetes.io/pod-name' in request.userInfo.extra &&
          request.userInfo.extra['authentication.kubernetes.io/pod-name'].exists(n,n.startsWith('app-service-')))
       message: Only the application installer may bind an installed instance to a reviewed release.

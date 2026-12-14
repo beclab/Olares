@@ -183,8 +183,8 @@ spec:
               - matchExpressions:
                   - key: node-role.kubernetes.io/control-plane
                     operator: Exists
-      serviceAccountName: os-internal
-      serviceAccount: os-internal
+      serviceAccountName: app-service-runtime
+      serviceAccount: app-service-runtime
       priorityClassName: "system-cluster-critical"
       containers:
       - name: app-service
@@ -361,8 +361,8 @@ spec:
       labels:
         tier: image-service
     spec:
-      serviceAccount: os-internal
-      serviceAccountName: os-internal
+      serviceAccount: image-service
+      serviceAccountName: image-service
       priorityClassName: "system-cluster-critical"
       containers:
         - name: image-service

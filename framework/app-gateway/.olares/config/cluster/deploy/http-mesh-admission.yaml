@@ -299,7 +299,7 @@ spec:
             (b.name == 'authelia-backend' && (has(b.namespace) ? b.namespace : request.namespace) == 'os-framework'))))
   validations:
     - expression: >-
-        request.userInfo.username == 'system:serviceaccount:os-framework:os-internal' &&
+        request.userInfo.username == 'system:serviceaccount:os-framework:app-service-runtime' &&
         has(request.userInfo.extra) && 'authentication.kubernetes.io/pod-name' in request.userInfo.extra &&
         request.userInfo.extra['authentication.kubernetes.io/pod-name'].exists(n, n.startsWith('app-service-')) &&
         has(object.spec.parentRefs) && object.spec.parentRefs.size() == 1 &&
@@ -347,7 +347,7 @@ spec:
               (has(p.namespace) ? p.namespace : request.namespace) == 'os-gateway'))))
   validations:
     - expression: >-
-        (request.userInfo.username == 'system:serviceaccount:os-framework:os-internal' &&
+        (request.userInfo.username == 'system:serviceaccount:os-framework:app-service-runtime' &&
          has(request.userInfo.extra) && 'authentication.kubernetes.io/pod-name' in request.userInfo.extra &&
          request.userInfo.extra['authentication.kubernetes.io/pod-name'].exists(n, n.startsWith('app-service-'))) ||
         (request.operation == 'DELETE' && request.userInfo.username in ['system:kube-controller-manager',

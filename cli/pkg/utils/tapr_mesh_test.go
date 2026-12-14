@@ -94,7 +94,7 @@ func TestTAPRChartStagesLinkerdPoliciesBeforeStartingTheOperator(t *testing.T) {
 				}
 				return
 			}
-			policyChecks := []string{"targetPort: 9080", "value: /middleware/v1/request/info", "name: os-internal", "accessPolicy: deny"}
+			policyChecks := []string{"targetPort: 9080", "value: /middleware/v1/request/info", "name: app-service-runtime", "accessPolicy: deny"}
 			for i, check := range policyChecks {
 				renderedFile := policy
 				if i == 0 {

@@ -452,7 +452,9 @@ func TestEntryPatchWriterAdmission(t *testing.T) {
 		user, pod string
 		allow     bool
 	}{
-		{"system:serviceaccount:os-framework:os-internal", "app-service-test", true},
+		{"system:serviceaccount:os-framework:os-internal", "app-service-test", false},
+		{"system:serviceaccount:os-framework:app-service-runtime", "app-service-test", true},
+		{"system:serviceaccount:os-framework:app-service-runtime", "another-service", false},
 		{"system:serviceaccount:os-framework:os-internal", "another-service", false},
 		{"system:serviceaccount:user-space-bob:default", "app-service-test", false},
 	} {

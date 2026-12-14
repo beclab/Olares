@@ -265,11 +265,18 @@ func (r *UserController) deleteRoleBindings(ctx context.Context, user *iamv1alph
 		return nil
 	}
 
-	clusterRoleBinding := &rbacv1.ClusterRoleBinding{}
-	err := r.Client.DeleteAllOf(ctx, clusterRoleBinding, client.MatchingLabels{iamv1alpha2.UserReferenceLabel: user.Name})
+	// Delete only the observed bindings. A replacement under the same name
+	// must be re-evaluated, and the installer does not need deletecollection.
+	clusterBindings := &rbacv1.ClusterRoleBindingList{}
+	err := r.Client.List(ctx, clusterBindings, client.MatchingLabels{iamv1alpha2.UserReferenceLabel: user.Name})
 	if err != nil {
-		klog.Errorf("failed to delete all of clusterrolebinding %v", err)
 		return err
+	}
+	for i := range clusterBindings.Items {
+		binding := &clusterBindings.Items[i]
+		if err = r.Client.Delete(ctx, binding, client.Preconditions{UID: &binding.UID, ResourceVersion: &binding.ResourceVersion}); client.IgnoreNotFound(err) != nil {
+			return err
+		}
 	}
 
 	roleBindingList := &rbacv1.RoleBindingList{}
@@ -280,8 +287,8 @@ func (r *UserController) deleteRoleBindings(ctx context.Context, user *iamv1alph
 	}
 
 	for _, roleBinding := range roleBindingList.Items {
-		err = r.Client.Delete(ctx, &roleBinding)
-		if err != nil {
+		err = r.Client.Delete(ctx, &roleBinding, client.Preconditions{UID: &roleBinding.UID, ResourceVersion: &roleBinding.ResourceVersion})
+		if client.IgnoreNotFound(err) != nil {
 			klog.Errorf("failed to delete rolebinding %v", err)
 			return err
 		}

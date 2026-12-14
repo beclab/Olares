@@ -37,7 +37,7 @@ func TestPlatformPolicyValidation(t *testing.T) {
 			s["protectedHTTP"] = append(rows, copy)
 		}},
 		{"default service account", func(s map[string]any) {
-			s["callers"].(map[string]any)["os-internal"].(map[string]any)["serviceAccount"] = "default"
+			s["callers"].(map[string]any)["app-service-runtime"].(map[string]any)["serviceAccount"] = "default"
 		}},
 		{"unrestricted template execution", func(s map[string]any) {
 			m := s["meshManifests"].(map[string]any)["nonce-mesh"].(map[string]any)

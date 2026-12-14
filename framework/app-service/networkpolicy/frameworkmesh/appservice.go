@@ -161,6 +161,9 @@ func tenantSettingsObjects(tenant string, callers []any, direct bool) []unstruct
 		out = append(out, objects...)
 	}
 	for _, e := range rules.FrameworkHTTP("tenant-settings") {
+		if !direct && (e.Name == "settings-app-workloads" || e.Name == "settings-inventory-nodes" || strings.HasPrefix(e.Name, "ext-")) {
+			continue
+		}
 		add(e, legacyDesktopRead(e) || strings.HasPrefix(e.Name, "ext-"))
 	}
 	if direct {
@@ -205,7 +208,12 @@ func (f Framework) marketObjects() []unstructured.Unstructured {
 	}
 	var out []unstructured.Unstructured
 	if matches := groupMatches("market-chart", ""); len(matches) > 0 {
-		out = routeObjects("market-chart-repository", "market-chart-read", matches, []any{principal("app-service", "")})
+		installer := principal("app-service", "")
+		if !f.DirectAuth {
+			// A legacy handoff compares the identity of the already deployed reader.
+			installer = serviceAccount(Namespace, "os-internal")
+		}
+		out = routeObjects("market-chart-repository", "market-chart-read", matches, []any{installer})
 	}
 	for _, t := range f.Tenants {
 		if !t.MarketReader {

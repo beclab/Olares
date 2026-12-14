@@ -102,8 +102,11 @@ func TestDesktopCredentialRolesBindOnlyTheirTenant(t *testing.T) {
 		scheme := runtime.NewScheme()
 		require.NoError(t, corev1.AddToScheme(scheme))
 		cm := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "olares-framework-policy", Namespace: "os-framework"}, Data: map[string]string{"inventory": `{"directAuth":true}`}}
-		objects, err := renderMeshWithCluster(t, "system-apps", ns, false, map[string]any{"bfl": map[string]any{"username": tenant}}, activationLookupClient{dynamicfake.NewSimpleDynamicClient(scheme, cm)}, template)
+		objects, err := renderMeshWithCluster(t, "system-apps", ns, false, map[string]any{"bfl": map[string]any{"username": tenant}}, activationLookupClient{dynamicfake.NewSimpleDynamicClient(scheme, cm)}, template, filepath.Join(filepath.Dir(template), "files-share-access.yaml"))
 		require.NoError(t, err)
+		share := tenant + ":files-frontend-domain-share"
+		require.Equal(t, []any{map[string]any{"kind": "User", "apiGroup": "rbac.authorization.k8s.io", "name": tenant}}, objects["ClusterRoleBinding/user:"+share]["subjects"])
+		require.Equal(t, []any{"/api/*", "/upload/*", "/videos/*"}, objects["ClusterRole/"+share]["rules"].([]any)[0].(map[string]any)["nonResourceURLs"])
 		require.Equal(t, false, objects["ServiceAccount/backup-password-reader"]["automountServiceAccountToken"])
 		for op, sa := range map[string]string{"backup-password": "backup-password-reader", "space-account": "bytetrade-controller"} {
 			name := "integration:" + tenant + ":" + op

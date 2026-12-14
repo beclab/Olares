@@ -80,11 +80,30 @@ func TestFrameworkRejectsAmbiguousEnrollment(t *testing.T) {
 		}
 		if object.GetName() == "tapr-request-info" && object.GetKind() == "MeshTLSAuthentication" {
 			refs, _, _ := unstructured.NestedSlice(object.Object, "spec", "identityRefs")
-			if len(refs) != 1 || refs[0].(map[string]any)["name"] != "os-internal" || refs[0].(map[string]any)["namespace"] != Namespace {
+			if len(refs) != 1 || refs[0].(map[string]any)["name"] != "app-service-runtime" || refs[0].(map[string]any)["namespace"] != Namespace {
 				t.Fatal("unexpected TAPR caller", refs)
 			}
 		}
 	}
+}
+
+func TestDirectMarketHasOnlyTheDedicatedInstaller(t *testing.T) {
+	f := Framework{Phase: StrictMarket, DirectAuth: true, Tenants: []Tenant{{Name: "alice", MarketReader: true}}}
+	items, err := f.MarketObjects()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range items {
+		o := items[i]
+		if o.GetKind() == "MeshTLSAuthentication" && o.GetName() == "market-chart-read" {
+			refs, _, _ := unstructured.NestedSlice(o.Object, "spec", "identityRefs")
+			if len(refs) != 1 || refs[0].(map[string]any)["name"] != "app-service-runtime" || refs[0].(map[string]any)["namespace"] != Namespace {
+				t.Fatal("unexpected Chart reader", refs)
+			}
+			return
+		}
+	}
+	t.Fatal("missing installer authentication")
 }
 
 func TestRecreatedAndDemotedUsersLoseEnrolledPermissions(t *testing.T) {
@@ -130,7 +149,7 @@ func TestFreshTAPRServesOnlyTheInstaller(t *testing.T) {
 	if len(objects) != 4 {
 		t.Fatalf("unexpected TAPR object count: %d", len(objects))
 	}
-	want := routeObjects("tapr-http", "tapr-request-info", []any{httpMatch("POST", "/middleware/v1/request/info", "Exact", "")}, []any{serviceAccount(Namespace, "os-internal")})
+	want := routeObjects("tapr-http", "tapr-request-info", []any{httpMatch("POST", "/middleware/v1/request/info", "Exact", "")}, []any{serviceAccount(Namespace, "app-service-runtime")})
 	want = append(want, server("tapr-http", 9080, map[string]any{"app": "tapr-middleware", "traffic.olares.io/tapr-http-mesh": "required"}))
 	for i := range want {
 		want[i].SetNamespace("os-platform")
