@@ -1,17 +1,18 @@
 package trafficpolicy
 
 import (
+	"bytes"
 	"context"
-	"github.com/beclab/Olares/framework/app-service/networkpolicy/observation"
-	"github.com/beclab/Olares/framework/app-service/networkpolicy/rules"
-	auth "k8s.io/api/authentication/v1"
-	core "k8s.io/api/core/v1"
 	"testing"
 	"time"
 
+	"github.com/beclab/Olares/framework/app-service/networkpolicy/observation"
 	"github.com/beclab/Olares/framework/app-service/networkpolicy/platform"
 	"github.com/beclab/Olares/framework/app-service/networkpolicy/platform/bundle"
+	"github.com/beclab/Olares/framework/app-service/networkpolicy/rules"
 	"github.com/stretchr/testify/require"
+	auth "k8s.io/api/authentication/v1"
+	core "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -208,4 +209,31 @@ func checkVersionedReceipt(t *testing.T, cfg *rest.Config, writer dynamic.Interf
 		}
 	}()
 	require.NoError(t, observation.Wait(ctx, admin, "tenant-workloads", "user-space-test"))
+}
+
+func checkDeliveryLimits(t *testing.T, cfg *rest.Config) {
+	ctx := t.Context()
+	api := kubernetes.NewForConfigOrDie(cfg).CoreV1().ConfigMaps("default")
+	for _, tc := range []struct {
+		text, extra int
+		allowed     bool
+	}{
+		{bundle.MaxSpecBytes - 1, 0, true}, {bundle.MaxSpecBytes, 0, true}, {bundle.MaxSpecBytes + 1, 0, false},
+		{bundle.MaxSpecBytes - 1, 1, true}, {bundle.MaxSpecBytes, 1, false},
+	} {
+		cm := &core.ConfigMap{ObjectMeta: meta.ObjectMeta{GenerateName: "capacity-"}, Data: map[string]string{platform.SeedKey: string(bytes.Repeat([]byte{' '}, tc.text))}}
+		if tc.extra > 0 {
+			cm.BinaryData = map[string][]byte{"other": make([]byte, tc.extra)}
+		}
+		live, err := api.Create(ctx, cm, meta.CreateOptions{})
+		if !tc.allowed {
+			require.True(t, apierrors.IsInvalid(err), "accepted oversized ConfigMap or unexpected error: %v", err)
+			continue
+		}
+		require.NoError(t, err)
+		stored, err := api.Get(ctx, live.Name, meta.GetOptions{})
+		require.NoError(t, err)
+		require.Len(t, stored.Data[platform.SeedKey], tc.text)
+		require.Len(t, stored.BinaryData["other"], tc.extra)
+	}
 }

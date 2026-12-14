@@ -61,6 +61,10 @@ func read(root *os.Root, path string, limit int64) ([]byte, error) {
 // Read accepts an installer root. Do not follow links even if they resolve
 // within it. Keep the validated bytes for staging, never reopen by pathname.
 func Read(dir string) (map[string]string, error) {
+	return readPinned(dir, reviewed)
+}
+
+func readPinned(dir, pin string) (map[string]string, error) {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return nil, err
@@ -81,7 +85,7 @@ func Read(dir string) (map[string]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	if digest(raw) != strings.TrimSpace(reviewed) {
+	if digest(raw) != strings.TrimSpace(pin) {
 		return nil, fmt.Errorf("traffic release does not match the CLI manifest pin")
 	}
 	var index inventory

@@ -194,6 +194,9 @@ func TestBootstrapManifestRetryOnAPIServer(t *testing.T) {
 	if err := apply(); err == nil || !strings.Contains(err.Error(), "unexpected owner of Deployment") {
 		t.Fatalf("foreign controller: %v", err)
 	}
+	t.Run("API delivery byte limits", func(t *testing.T) {
+		checkDeliveryLimits(t, cfg)
+	})
 	t.Run("workload RBAC", func(t *testing.T) { checkWorkloadRBAC(t, cfg) })
 	t.Run("wizard installer", func(t *testing.T) { testFirstWizardInstallerOnAPIServer(t, cfg) })
 }

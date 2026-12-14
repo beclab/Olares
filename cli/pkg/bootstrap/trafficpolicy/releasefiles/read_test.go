@@ -1,10 +1,14 @@
 package releasefiles
 
 import (
+	"bytes"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
+	"github.com/beclab/Olares/framework/app-service/networkpolicy/platform/bundle"
 	"github.com/stretchr/testify/require"
 )
 
@@ -52,5 +56,44 @@ func TestReviewedWizardInventory(t *testing.T) {
 			_, err := Read(dir)
 			require.Error(t, err)
 		})
+	}
+}
+
+// Exercise the actual packager's explicit refresh mode in a disposable tree.
+// Whitespace changes delivery bytes without changing the service spec.
+func TestPackagerAndInstallerSizeBoundary(t *testing.T) {
+	const repo = "../../../../.."
+	tree := t.TempDir()
+	root := filepath.Join(tree, "build/base-package")
+	const rel = "wizard/config/traffic-policy"
+	require.NoError(t, os.CopyFS(filepath.Join(root, rel), os.DirFS(filepath.Join(repo, "build/base-package", rel))))
+	script := filepath.Join(tree, "build/traffic_policy.py")
+	code, err := os.ReadFile(filepath.Join(repo, "build/traffic_policy.py"))
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(script, code, 0600))
+	pins := filepath.Join(tree, "cli/pkg/bootstrap/trafficpolicy/releasefiles")
+	require.NoError(t, os.MkdirAll(pins, 0755))
+	path := filepath.Join(root, rel, "services/market.yaml")
+	raw, err := os.ReadFile(path)
+	require.NoError(t, err)
+	for _, n := range []int{bundle.MaxSpecBytes - 1, bundle.MaxSpecBytes, bundle.MaxSpecBytes + 1} {
+		require.NoError(t, os.WriteFile(path, append(raw, bytes.Repeat([]byte{' '}, n-len(raw))...), 0600))
+		out, err := exec.Command("python3", script, "--refresh", strings.Repeat("a", 40)).CombinedOutput()
+		if n > bundle.MaxSpecBytes {
+			require.Error(t, err)
+			require.Contains(t, string(out), "exceeds")
+			_, err = Read(root)
+			require.Error(t, err)
+			continue
+		}
+		require.NoError(t, err, "%s", out)
+		require.Contains(t, string(out), "warning:")
+		pinned, err := os.ReadFile(filepath.Join(pins, "manifest.sha256"))
+		require.NoError(t, err)
+		docs, err := readPinned(root, string(pinned))
+		require.NoError(t, err)
+		require.Len(t, docs["market"], n)
+		_, err = Read(root)
+		require.ErrorContains(t, err, "CLI manifest pin")
 	}
 }
