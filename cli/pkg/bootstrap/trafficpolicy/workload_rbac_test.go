@@ -96,6 +96,9 @@ func checkWorkloadRBAC(t *testing.T, cfg *rest.Config) {
 	require.False(t, allowed(framework, "", "secrets", "get", "os-framework", "lldap-credentials"))
 	require.True(t, allowed(framework, "", "serviceaccounts/token", "create", "os-framework", "os-internal"))
 	require.True(t, allowed(platform, "apr.bytetrade.io", "middlewarerequests", "watch", "", ""))
+	require.True(t, allowed(admission, "", "secrets", "get", "os-framework", "authelia-secrets"))
+	require.False(t, allowed(admission, "", "secrets", "get", "os-framework", "other"))
+	require.False(t, allowed(admission, "", "secrets", "get", "os-platform", "lldap-credentials"))
 	require.True(t, allowed(admission, "sys.bytetrade.io", "systemenvs", "watch", "", ""))
 	require.True(t, allowed(admission, "admissionregistration.k8s.io", "validatingwebhookconfigurations", "patch", "", "olares-app-access-catalog"))
 	require.False(t, allowed(admission, "admissionregistration.k8s.io", "validatingwebhookconfigurations", "patch", "", "other"))
@@ -113,6 +116,29 @@ func checkWorkloadRBAC(t *testing.T, cfg *rest.Config) {
 	require.ErrorContains(t, err, "olares-traffic-runtime-bindings")
 	_, err = deploy.CoreV1().ServiceAccounts("kube-system").Create(ctx, &core.ServiceAccount{ObjectMeta: meta.ObjectMeta{Name: "unrelated"}}, meta.CreateOptions{})
 	require.ErrorContains(t, err, "olares-traffic-runtime-accounts")
+	_, err = deploy.RbacV1().Roles("kube-system").Create(ctx, &rbac.Role{ObjectMeta: meta.ObjectMeta{Name: "unrelated"}}, meta.CreateOptions{DryRun: []string{meta.DryRunAll}})
+	require.ErrorContains(t, err, "olares-traffic-runtime-rbac-scope")
+	const lookup = "olares-admission-caller-secrets"
+	ns, err := deploy.CoreV1().Namespaces().Create(ctx, &core.Namespace{ObjectMeta: meta.ObjectMeta{Name: "reader-alice", Labels: map[string]string{"gateway.olares.io/in-cluster-caller": "true"}}}, meta.CreateOptions{})
+	require.NoError(t, err)
+	view := &rbac.RoleBinding{
+		ObjectMeta: meta.ObjectMeta{Name: lookup, Namespace: ns.Name, OwnerReferences: []meta.OwnerReference{{APIVersion: "v1", Kind: "Namespace", Name: ns.Name, UID: ns.UID}}},
+		RoleRef:    rbac.RoleRef{APIGroup: rbacGroup, Kind: "ClusterRole", Name: lookup},
+		Subjects:   []rbac.Subject{{Kind: "ServiceAccount", Name: "app-admission", Namespace: "os-framework"}},
+	}
+	bindings := deploy.RbacV1().RoleBindings(ns.Name)
+	require.False(t, allowed(admission, "", "secrets", "get", ns.Name, "volume"))
+	fake := view.DeepCopy()
+	fake.Subjects[0].Name = "os-internal"
+	_, err = bindings.Create(ctx, fake, meta.CreateOptions{DryRun: []string{meta.DryRunAll}})
+	require.ErrorContains(t, err, "olares-traffic-runtime-bindings")
+	_, err = bindings.Create(ctx, view, meta.CreateOptions{})
+	require.NoError(t, err)
+	require.Eventually(t, func() bool { return allowed(admission, "", "secrets", "get", ns.Name, "volume") }, 5*time.Second, 100*time.Millisecond)
+	require.False(t, allowed(admission, "", "secrets", "list", ns.Name, ""))
+	require.False(t, allowed(admission, "", "secrets", "get", "user-space-alice", "volume"))
+	require.NoError(t, bindings.Delete(ctx, lookup, meta.DeleteOptions{}))
+	require.Eventually(t, func() bool { return !allowed(admission, "", "secrets", "get", ns.Name, "volume") }, 5*time.Second, 100*time.Millisecond)
 	chart, err := loader.Load(filepath.Join(root, "framework/bfl/.olares/config/launcher"))
 	require.NoError(t, err)
 	data, err := os.ReadFile(filepath.Join(root, "framework/l4-bfl-proxy/.olares/Olares.yaml"))

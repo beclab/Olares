@@ -7,6 +7,8 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
+	rbac "k8s.io/api/rbac/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -38,10 +40,12 @@ func TestAnnotatePodForLinkerdInject(t *testing.T) {
 func TestEnsureCallerNamespaceMeshAccess(t *testing.T) {
 	scheme := runtime.NewScheme()
 	_ = corev1.AddToScheme(scheme)
+	_ = rbac.AddToScheme(scheme)
 	_ = networkingv1.AddToScheme(scheme)
 	ns := &corev1.Namespace{
 		ObjectMeta: metav1.ObjectMeta{
 			Name: "caller-ns",
+			UID:  "namespace-uid",
 			Annotations: map[string]string{
 				LinkerdInjectAnnotation: LinkerdInjectEnabled,
 			},
@@ -79,10 +83,12 @@ func TestEnsureCallerNamespaceMeshAccess(t *testing.T) {
 func TestEnsureCallerNamespaceMeshAccess_SharedNSSetsCallerLabelPreservesInject(t *testing.T) {
 	scheme := runtime.NewScheme()
 	_ = corev1.AddToScheme(scheme)
+	_ = rbac.AddToScheme(scheme)
 	_ = networkingv1.AddToScheme(scheme)
 	ns := &corev1.Namespace{
 		ObjectMeta: metav1.ObjectMeta{
 			Name: "ollama-shared",
+			UID:  "namespace-uid",
 			Labels: map[string]string{
 				security.NamespaceSharedLabel: "true",
 			},
@@ -210,5 +216,46 @@ func TestNamespaceHasDecideTrueCaller(t *testing.T) {
 	ok, err = NamespaceHasDecideTrueCaller(context.Background(), c, "other", declares)
 	if err != nil || ok {
 		t.Fatalf("want false for other ns, got %v %v", ok, err)
+	}
+}
+
+func TestTLSLookupOnlyForEnrolledCaller(t *testing.T) {
+	ctx := t.Context()
+	ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "reader-alice", UID: "caller"}}
+	reserved := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "os-platform", UID: "platform"}}
+	c := fake.NewClientBuilder().WithObjects(ns, reserved).Build()
+	key := types.NamespacedName{Name: callerLookup, Namespace: ns.Name}
+	for i := 0; i < 2; i++ {
+		if err := EnsureCallerNamespaceMeshAccess(ctx, c, ns.Name, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	binding := &rbac.RoleBinding{}
+	if err := c.Get(ctx, key, binding); err != nil {
+		t.Fatal(err)
+	}
+	if binding.RoleRef.Name != callerLookup || len(binding.Subjects) != 1 || binding.Subjects[0].Name != "app-admission" || binding.Subjects[0].Namespace != "os-framework" || len(binding.OwnerReferences) != 1 || binding.OwnerReferences[0].UID != ns.UID {
+		t.Fatal("unbound admission identity")
+	}
+	if err := EnsureCallerNamespaceMeshAccess(ctx, c, reserved.Name, true); err == nil {
+		t.Fatal("reserved delegation accepted")
+	}
+	check := &corev1.Namespace{}
+	if err := c.Get(ctx, types.NamespacedName{Name: reserved.Name}, check); err != nil || check.Labels[security.NamespaceInClusterCallerLabel] != "" {
+		t.Fatal("reserved namespace changed")
+	}
+	if err := EnsureCallerNamespaceMeshAccess(ctx, c, ns.Name, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Get(ctx, key, binding); !apierrors.IsNotFound(err) {
+		t.Fatal("stale caller lookup")
+	}
+	binding.ResourceVersion = ""
+	binding.OwnerReferences[0].UID = "different"
+	if err := c.Create(ctx, binding); err != nil {
+		t.Fatal(err)
+	}
+	if err := EnsureCallerNamespaceMeshAccess(ctx, c, ns.Name, false); err == nil {
+		t.Fatal("foreign binding deleted")
 	}
 }

@@ -319,3 +319,31 @@ subjects:
 apiVersion: v1
 kind: ConfigMap
 metadata: {name: external-network-switch, namespace: os-network}
+
+---
+# Probe signing reads exactly one object in the framework namespace.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: olares-admission-probes, namespace: os-framework}
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [authelia-secrets]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: olares-admission-probes, namespace: os-framework}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: olares-admission-probes}
+subjects:
+  - {kind: ServiceAccount, name: app-admission, namespace: os-framework}
+---
+# The TLS mount guard resolves user-supplied volume names. Bind only inside
+# enrolled caller namespaces. Never create a ClusterRoleBinding for this.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: olares-admission-caller-secrets}
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [get]

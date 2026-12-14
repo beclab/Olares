@@ -2,6 +2,7 @@ package mesh
 
 import (
 	"context"
+	"fmt"
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -106,6 +107,23 @@ func EnsureCallerNamespaceMeshAccess(ctx context.Context, c client.Client, names
 		klog.Errorf("mesh-xport: get caller ns %s failed: %v", namespace, err)
 		return err
 	}
+	if ns.DeletionTimestamp != nil {
+		return nil
+	}
+	if reservedCallerNamespace(namespace) {
+		if enable {
+			return fmt.Errorf("cannot delegate TLS checks in reserved namespace %s", namespace)
+		}
+		return nil
+	}
+	if ns.UID == "" {
+		return fmt.Errorf("missing caller namespace identity")
+	}
+	if !enable {
+		if err := syncCallerLookup(ctx, c, &ns, false); err != nil {
+			return err
+		}
+	}
 	isSharedNS := ns.Labels[security.NamespaceSharedLabel] == "true"
 	if ns.Labels == nil {
 		ns.Labels = map[string]string{}
@@ -136,15 +154,17 @@ func EnsureCallerNamespaceMeshAccess(ctx context.Context, c client.Client, names
 			changed = true
 		}
 	}
-	if !changed {
-		return nil
+	if changed {
+		if err := c.Update(ctx, &ns); err != nil {
+			klog.Errorf("mesh-xport: update caller ns %s label/inject failed: %v", namespace, err)
+			return err
+		}
+		klog.Infof("mesh-xport: caller ns=%s in-cluster-caller=%v sharedNS=%v (ns inject not written)",
+			namespace, enable, isSharedNS)
 	}
-	if err := c.Update(ctx, &ns); err != nil {
-		klog.Errorf("mesh-xport: update caller ns %s label/inject failed: %v", namespace, err)
-		return err
+	if enable {
+		return syncCallerLookup(ctx, c, &ns, true)
 	}
-	klog.Infof("mesh-xport: caller ns=%s in-cluster-caller=%v sharedNS=%v (ns inject not written)",
-		namespace, enable, isSharedNS)
 	return nil
 }
 
