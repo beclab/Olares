@@ -31,6 +31,7 @@ import (
 	"helm.sh/helm/v3/pkg/cli"
 	helmrelease "helm.sh/helm/v3/pkg/release"
 	"helm.sh/helm/v3/pkg/storage/driver"
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -687,6 +688,14 @@ func (h *HelmOps) WaitForStartUp() (bool, error) {
 
 func (h *HelmOps) isStartUp() (bool, error) {
 	if h.app.IsV2() && h.app.IsMultiCharts() {
+		rolled, err := h.workloadsRolledOut(h.serverNamespaces()...)
+		if err != nil {
+			return false, err
+		}
+		if !rolled {
+			klog.Infof("v2 app %s server workloads not rolled out yet, waiting...", h.app.AppName)
+			return false, nil
+		}
 		serverPods, err := h.findServerPods()
 		if err != nil {
 			return false, err
@@ -709,6 +718,15 @@ func (h *HelmOps) isStartUp() (bool, error) {
 		}
 
 		klog.Infof("v2 app %s server pods started, checking client pods", h.app.AppName)
+	}
+
+	rolled, err := h.workloadsRolledOut(h.app.Namespace)
+	if err != nil {
+		return false, err
+	}
+	if !rolled {
+		klog.Infof("app %s workloads not rolled out yet, waiting...", h.app.AppName)
+		return false, nil
 	}
 
 	clientPods, err := h.findV1OrClientPods()
@@ -756,27 +774,109 @@ func (h *HelmOps) findV1OrClientPods() ([]corev1.Pod, error) {
 		klog.Errorf("app %s get pods err %v", h.app.AppName, err)
 		return nil, err
 	}
-	return podList.Items, nil
+	return livePods(podList.Items), nil
 
+}
+
+func (h *HelmOps) serverNamespaces() []string {
+	var out []string
+	for _, c := range h.app.SubCharts {
+		if !c.Shared {
+			continue
+		}
+		out = append(out, appcfg.ChartNamespace(&c, h.app.OwnerName))
+	}
+	return out
 }
 
 func (h *HelmOps) findServerPods() ([]corev1.Pod, error) {
 	pods := make([]corev1.Pod, 0)
 
-	for _, c := range h.app.SubCharts {
-		if !c.Shared {
-			continue
-		}
-		ns := appcfg.ChartNamespace(&c, h.app.OwnerName)
+	for _, ns := range h.serverNamespaces() {
 		podList, err := h.client.KubeClient.Kubernetes().CoreV1().Pods(ns).List(h.ctx, metav1.ListOptions{})
 		if err != nil {
 			klog.Errorf("app %s get pods err %v", h.app.AppName, err)
 			return nil, err
 		}
-		pods = append(pods, podList.Items...)
+		pods = append(pods, livePods(podList.Items)...)
 	}
 
 	return pods, nil
+}
+
+// livePods drops pods that are being deleted. Right after a helm
+// upgrade the old pods of a Recreate (or rolling) update are still listed
+// with their containers marked started; counting them reported an app as
+// started before its new pods existed.
+func livePods(pods []corev1.Pod) []corev1.Pod {
+	out := pods[:0:0]
+	for _, p := range pods {
+		if p.DeletionTimestamp == nil {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// workloadsRolledOut reports whether every Deployment and StatefulSet in
+// namespaces has picked up its latest spec and has all its replicas on
+// it. Until then the pods that exist may all belong to the previous
+// revision, so "every pod started" says nothing about the new one.
+func (h *HelmOps) workloadsRolledOut(namespaces ...string) (bool, error) {
+	kc := h.client.KubeClient.Kubernetes()
+	for _, ns := range namespaces {
+		deps, err := kc.AppsV1().Deployments(ns).List(h.ctx, metav1.ListOptions{})
+		if err != nil {
+			return false, err
+		}
+		stss, err := kc.AppsV1().StatefulSets(ns).List(h.ctx, metav1.ListOptions{})
+		if err != nil {
+			return false, err
+		}
+		if !rolledOut(deps.Items, stss.Items) {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
+func rolledOut(deps []appsv1.Deployment, stss []appsv1.StatefulSet) bool {
+	for _, d := range deps {
+		want := int32(1)
+		if d.Spec.Replicas != nil {
+			want = *d.Spec.Replicas
+		}
+		if want == 0 || d.DeletionTimestamp != nil || d.Spec.Paused {
+			continue
+		}
+		if d.Status.ObservedGeneration < d.Generation || d.Status.UpdatedReplicas < want {
+			return false
+		}
+	}
+	for _, s := range stss {
+		want := int32(1)
+		if s.Spec.Replicas != nil {
+			want = *s.Spec.Replicas
+		}
+		if want == 0 || s.DeletionTimestamp != nil {
+			continue
+		}
+		// OnDelete and partitioned updates never bring every replica to
+		// the new revision on their own; only require the spec be seen.
+		if s.Status.ObservedGeneration < s.Generation {
+			return false
+		}
+		if s.Spec.UpdateStrategy.Type == appsv1.OnDeleteStatefulSetStrategyType {
+			continue
+		}
+		if ru := s.Spec.UpdateStrategy.RollingUpdate; ru != nil && ru.Partition != nil && *ru.Partition > 0 {
+			continue
+		}
+		if s.Status.UpdatedReplicas < want {
+			return false
+		}
+	}
+	return true
 }
 
 func (h *HelmOps) checkIfStartup(pods []corev1.Pod, isServerSide bool) (bool, error) {
@@ -829,6 +929,7 @@ func startupPendingErr(pod *corev1.Pod, pendingFor time.Duration, isServerSide b
 		if pendingFor <= time.Minute {
 			return nil
 		}
+		message = containerWaitingSummary(pod)
 	}
 	err := errcode.ErrPodPending
 	if isServerSide {
@@ -838,6 +939,25 @@ func startupPendingErr(pod *corev1.Pod, pendingFor time.Duration, isServerSide b
 		return fmt.Errorf("%w: %s", err, message)
 	}
 	return err
+}
+
+// containerWaitingSummary says why a scheduled pod is still Pending: the
+// first container (init containers first) waiting for a reason other
+// than plain creation, e.g. "container web: ImagePullBackOff (Back-off
+// pulling image ...)". Empty when there is nothing more specific.
+func containerWaitingSummary(pod *corev1.Pod) string {
+	statuses := append(append([]corev1.ContainerStatus{}, pod.Status.InitContainerStatuses...), pod.Status.ContainerStatuses...)
+	for _, cs := range statuses {
+		w := cs.State.Waiting
+		if w == nil || w.Reason == "" || w.Reason == "ContainerCreating" || w.Reason == "PodInitializing" {
+			continue
+		}
+		if msg := strings.TrimSpace(w.Message); msg != "" {
+			return fmt.Sprintf("container %s: %s (%s)", cs.Name, w.Reason, msg)
+		}
+		return fmt.Sprintf("container %s: %s", cs.Name, w.Reason)
+	}
+	return ""
 }
 
 func (h *HelmOps) getPendingKind(pod *corev1.Pod) (string, error) {
