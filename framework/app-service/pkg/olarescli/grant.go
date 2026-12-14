@@ -70,6 +70,24 @@ func (s *Store) EnsureCredential(ctx context.Context, app, owner, olaresID, appN
 	replaceIncomplete := false
 	if err == nil {
 		if grant, ok := grantFromSecret(existing); ok {
+			// Older grants have an owner and token but no appName. Backfill the
+			// metadata without requesting a second long-lived credential.
+			if grant.OlaresID != olaresID || (grant.AppName != "" && grant.AppName != app) ||
+				(existing.Labels[appLabel] != "" && existing.Labels[appLabel] != app) {
+				return nil, fmt.Errorf("olares-cli credential belongs to another owner or app")
+			}
+			if grant.AppName == "" {
+				grant.AppName = app
+				raw, err := encodeCredentialFile(grant)
+				if err != nil {
+					return nil, err
+				}
+				updated := existing.DeepCopy()
+				updated.Data[KeyCredentialFile] = raw
+				if _, err := secrets.Update(ctx, updated, metav1.UpdateOptions{}); err != nil {
+					return nil, err
+				}
+			}
 			return grant, nil
 		}
 		klog.Warningf("olares-cli credential secret %s/%s is incomplete, re-deriving",
@@ -214,9 +232,6 @@ func grantFromSecret(secret *corev1.Secret) (*Grant, bool) {
 		return nil, false
 	}
 	if file.OlaresID == "" {
-		return nil, false
-	}
-	if file.AppName == "" {
 		return nil, false
 	}
 	return &Grant{

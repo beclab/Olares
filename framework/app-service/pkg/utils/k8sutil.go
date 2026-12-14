@@ -195,22 +195,22 @@ func GetDeploymentName(pod *corev1.Pod) string {
 	return strings.Split(pod.GenerateName, replicaSetSuffix)[0] // pod.name not exists
 }
 
-var serviceAccountToken string
-
+// GetServerServiceAccountToken reloads the installer Pod projection for each
+// grant operation. Never use a workstation kubeconfig or retain a rotated token.
 func GetServerServiceAccountToken() (string, error) {
-	if serviceAccountToken != "" {
-		return serviceAccountToken, nil
-	}
+	return readInstallerToken("/var/run/secrets/kubernetes.io/serviceaccount/token")
+}
 
-	config, err := ctrl.GetConfig()
+func readInstallerToken(path string) (string, error) {
+	raw, err := os.ReadFile(path)
 	if err != nil {
-		klog.Errorf("Failed to get config: %v", err)
-		return "", err
+		return "", fmt.Errorf("load installer service account: %w", err)
 	}
-
-	serviceAccountToken = config.BearerToken
-
-	return serviceAccountToken, nil
+	token := strings.TrimSpace(string(raw))
+	if token == "" || strings.ContainsAny(token, " \t\n\r,") {
+		return "", errors.New("invalid installer service account token")
+	}
+	return token, nil
 }
 
 func GetUserServiceAccountToken(ctx context.Context, client kubernetes.Interface, user string) (string, error) {

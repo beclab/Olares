@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
@@ -328,4 +329,53 @@ func keys(data map[string][]byte) []string {
 		out = append(out, k)
 	}
 	return out
+}
+
+func TestGrantClientConfinesInstallerCredentials(t *testing.T) {
+	sink := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Error("credential request followed a redirect")
+	}))
+	defer sink.Close()
+	const private = "private-response-fixture"
+	for _, code := range []int{http.StatusForbidden, http.StatusTemporaryRedirect} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Header.Get("Authorization") != "Bearer installer" || r.Method != "POST" {
+				t.Error("missing installer authentication")
+			}
+			w.Header().Set("Location", sink.URL)
+			http.Error(w, private, code)
+		}))
+		cli := NewClient("installer")
+		cli.baseURL = server.URL
+		_, deriveErr := cli.Derive(t.Context(), testOwner, testApp)
+		revokeErr := cli.Revoke(t.Context(), "grant")
+		server.Close()
+		for _, err := range []error{deriveErr, revokeErr} {
+			if err == nil || strings.Contains(err.Error(), private) {
+				t.Fatal("accepted failed grant operation or leaked error body")
+			}
+		}
+	}
+}
+
+func TestExistingGrantCannotBeReassigned(t *testing.T) {
+	for _, tc := range []struct{ owner, app, label string }{
+		{"bob@olares.cn", "", ""}, {testOlaresID, "other", ""}, {testOlaresID, "", "other"},
+	} {
+		lldap := newFakeLLDAP(t)
+		raw, err := encodeCredentialFile(&Grant{RefreshToken: "fixture", OlaresID: tc.owner, AppName: tc.app})
+		if err != nil {
+			t.Fatal(err)
+		}
+		store, client := newStore(t, lldap, &corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{Name: CredentialSecretName, Namespace: testNS, Labels: map[string]string{appLabel: tc.label}},
+			Data:       map[string][]byte{KeyCredentialFile: raw},
+		})
+		if _, err := store.EnsureCredential(t.Context(), testApp, testOwner, testOlaresID, testNS); err == nil || lldap.minted != 0 {
+			t.Fatal("reassigned or replaced a different grant")
+		}
+		if got := credentialSecret(t, client); string(got.Data[KeyCredentialFile]) != string(raw) {
+			t.Fatal("modified a different grant")
+		}
+	}
 }

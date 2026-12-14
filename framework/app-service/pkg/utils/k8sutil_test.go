@@ -1,6 +1,8 @@
 package utils
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
@@ -40,5 +42,28 @@ func TestGetPendingKindAfterPodRecreation(t *testing.T) {
 				t.Fatalf("GetPendingKind() = %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestInstallerTokenFollowsPodProjection(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "token")
+	for _, value := range []string{"first", "rotated", "", "bad token", "recovered"} {
+		if err := os.WriteFile(path, []byte(value+"\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		got, err := readInstallerToken(path)
+		if value == "" || value == "bad token" {
+			if err == nil || got != "" {
+				t.Fatal("accepted invalid token")
+			}
+		} else if err != nil || got != value {
+			t.Fatal("stale projection")
+		}
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := readInstallerToken(path); err == nil || got != "" {
+		t.Fatal("reused removed token")
 	}
 }
