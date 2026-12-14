@@ -1,4 +1,6 @@
 ---
+title: Recover LarePass, Olares Desktop, or device access
+titleTemplate: false
 outline: [2, 3]
 description: Identify the credential blocking access to LarePass, Olares Desktop, or your device when no mnemonic backup is available.
 head:

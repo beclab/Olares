@@ -84,4 +84,4 @@ Before OpenCode can run Olares CLI Agent Skills on your behalf, authenticate the
 ## Learn more
 
 - [Set up OpenCode as your AI coding agent](opencode.md): Install OpenCode and connect it to a model.
-- [Olares CLI and AI agents, explained](https://www.olares.com/blog/olares-cli-ai-agents-explained): How agents use the Olares CLI to manage your system.
+- [Olares CLI and AI agents, explained](https://www.olares.com/blog/olares-cli-ai-agents-explained/): How agents use the Olares CLI to manage your system.
