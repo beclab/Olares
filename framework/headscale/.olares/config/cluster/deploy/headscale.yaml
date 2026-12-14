@@ -37,17 +37,6 @@
 {{- else }}
 {{- $pgPassword = randAlphaNum 32 | b64enc }}
 {{- end }}
-{{- $identityMode := "uuid" }}
-{{- if $existingSecret }}
-{{- $identityMode = "user-id" }}
-{{- $secretData := default dict (index $existingSecret "data") }}
-{{- if hasKey $secretData "identity-mode" }}
-{{- $identityMode = index $secretData "identity-mode" | b64dec }}
-{{- if not (or (eq $identityMode "user-id") (eq $identityMode "uuid")) }}
-{{- fail "headscale-postgres-secret identity-mode must be user-id or uuid" }}
-{{- end }}
-{{- end }}
-{{- end }}
 {{- $natsSecretName := "headscale-user-sync-nats-secret" }}
 {{- $existingNatsSecret := lookup "v1" "Secret" $resourceNamespace $natsSecretName }}
 {{- $natsPassword := "" }}
@@ -68,7 +57,6 @@ metadata:
 type: Opaque
 data:
   pg_password: {{ $pgPassword | quote }}
-  identity-mode: {{ $identityMode | b64enc | quote }}
 
 ---
 apiVersion: v1
@@ -707,42 +695,6 @@ spec:
             readOnlyRootFilesystem: true
             runAsNonRoot: true
             runAsUser: 70
-        # Recreate stops the previous Pod before this offline migration runs.
-        # Keep this image identical to the serving wrapper below.
-        - name: migrate-identity
-          image: beclab/headscale-api-wrapper:v0.2.12
-          imagePullPolicy: IfNotPresent
-          command: [/headscale-api-wrapper]
-          args:
-            - migrate-identity
-            - --policy-mode=database
-            - --mode-file=/var/run/headscale-identity/mode
-          env:
-            - name: HEADSCALE_IDENTITY_MODE
-              valueFrom:
-                secretKeyRef:
-                  name: {{ $secretName }}
-                  key: identity-mode
-            # pgx reads PGPASSWORD separately; credentials never enter argv.
-            - name: HEADSCALE_MIGRATION_DSN
-              value: "host=citus-master-svc.os-platform port=5432 dbname=os_network_headscale user=headscale sslmode=disable"
-            - name: PGPASSWORD
-              valueFrom:
-                secretKeyRef:
-                  name: {{ $secretName }}
-                  key: pg_password
-            - name: LLDAP_READONLY_URL
-              value: http://lldap-service.os-platform:17171
-          securityContext:
-            allowPrivilegeEscalation: false
-            capabilities:
-              drop: [ALL]
-            readOnlyRootFilesystem: true
-            runAsNonRoot: true
-            runAsUser: 1000
-          volumeMounts:
-            - name: identity-runtime
-              mountPath: /var/run/headscale-identity
         - name: init-cert
           image: alpine/openssl:3.5.5
           imagePullPolicy: IfNotPresent
@@ -999,24 +951,11 @@ spec:
               mountPath: /etc/nginx/conf.d
               readOnly: true
         - name: headscale-api-wrapper
-          image: beclab/headscale-api-wrapper:v0.2.12
+          image: beclab/headscale-api-wrapper:v0.2.13
           imagePullPolicy: IfNotPresent
           command: [/bin/sh, -ec]
           args:
             - |
-              # Secret records the initial mode. Legacy instances must use the
-              # initContainer result, including on wrapper-only restarts.
-              case "${HEADSCALE_IDENTITY_MODE}" in
-                uuid) effective_mode=uuid ;;
-                user-id)
-                  effective_mode="$(cat /var/run/headscale-identity/mode)" || exit 1
-                  case "$effective_mode" in
-                    user-id|uuid) ;;
-                    *) echo "invalid Headscale migration mode file" >&2; exit 1 ;;
-                  esac
-                  ;;
-                *) echo "invalid initial Headscale identity mode" >&2; exit 1 ;;
-              esac
               key_file=/var/run/headscale-auth/headscale.apikey
               until test -s "$key_file"; do
                 echo "waiting for the Headscale API-wrapper key"
@@ -1025,7 +964,6 @@ spec:
               APIKEY="$(cat "$key_file")"
               export APIKEY
               exec /headscale-api-wrapper \
-                --identity-mode="$effective_mode" \
                 --host 127.0.0.1 \
                 --port 8080 \
                 --config /etc/headscale/config.yaml
@@ -1046,11 +984,6 @@ spec:
               value: http://lldap-service.os-platform:17171
             - name: HEADSCALE_USER_SYNC_INTERVAL
               value: 30s
-            - name: HEADSCALE_IDENTITY_MODE
-              valueFrom:
-                secretKeyRef:
-                  name: {{ $secretName }}
-                  key: identity-mode
             - name: NATS_URL
               value: nats://nats.os-platform:4222
             - name: NATS_USERNAME
@@ -1092,15 +1025,9 @@ spec:
             - name: api-key-runtime
               mountPath: /var/run/headscale-auth
               readOnly: true
-            - name: identity-runtime
-              mountPath: /var/run/headscale-identity
-              readOnly: true
             - name: headscale-bootstrap
               mountPath: /var/lib/headscale/bootstrap
       volumes:
-        - name: identity-runtime
-          emptyDir:
-            medium: Memory
         # Created by wrapper, not Helm; optional avoids blocking its first startup.
         - name: split-dns
           configMap:
@@ -1230,7 +1157,7 @@ spec:
         # startup probe passes.
         - name: tailscale
           restartPolicy: Always
-          image: tailscale/tailscale:v1.106.4
+          image: tailscale/tailscale:v1.106.5
           imagePullPolicy: IfNotPresent
           command: [/bin/sh, -ec]
           args:
@@ -1346,7 +1273,7 @@ spec:
         # dns-runtime starts empty in every Pod.
         - name: tailscale-sync
           restartPolicy: Always
-          image: tailscale/tailscale:v1.106.4
+          image: tailscale/tailscale:v1.106.5
           imagePullPolicy: IfNotPresent
           command: [/bin/sh, -ec]
           args:
