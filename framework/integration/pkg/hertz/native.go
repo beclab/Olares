@@ -67,7 +67,7 @@ func (r reviewer) authorize(ctx context.Context, path, peer, bearer string) int 
 		var accounts []string
 		switch path {
 		case "/native/api/account/list", "/native/api/account/retrieve":
-			accounts = []string{"os-internal", "backup-cluster-view"}
+			accounts = []string{"files-server", "backup-cluster-view"}
 		case "/native/api/cookie/retrieve":
 			accounts = []string{"download-cluster-view"}
 		default:

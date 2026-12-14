@@ -48,7 +48,7 @@ func (s *accessStub) Create(_ context.Context, req *authz.SubjectAccessReview, _
 	return &authz.SubjectAccessReview{Status: authz.SubjectAccessReviewStatus{Allowed: s.allowed}}, s.err
 }
 func TestNativeAccess(t *testing.T) {
-	const files = "os-internal"
+	const files = "files-server"
 	const backup = "backup-cluster-view"
 	const download = "download-cluster-view"
 	const get = "/native/api/account/retrieve"
@@ -62,6 +62,10 @@ func TestNativeAccess(t *testing.T) {
 		reviewed                          bool
 	}{
 		{"files list", list, files, files, "Bearer fixture", true, true, nil, nil, 200, true},
+		{"files retrieve", get, files, files, "Bearer fixture", true, true, nil, nil, 200, true},
+		{"retired caller", list, "os-internal", "os-internal", "Bearer fixture", true, true, nil, nil, 403, false},
+		{"retired bearer", get, files, "os-internal", "Bearer fixture", true, true, nil, nil, 403, false},
+		{"search3", get, "search3", "search3", "Bearer fixture", true, true, nil, nil, 403, false},
 		{"backup retrieve", get, backup, backup, "Bearer fixture", true, true, nil, nil, 200, true},
 		{"download cookie", cookie, download, download, "Bearer fixture", true, true, nil, nil, 200, true},
 		{"download account", get, download, download, "Bearer fixture", true, true, nil, nil, 403, false},
@@ -116,11 +120,11 @@ func TestNativeAccountHTTP(t *testing.T) {
 	constant.InfisicalAddr, constant.InfisicalPort, constant.Workspace = u.Scheme+"://"+u.Hostname(), u.Port(), "settings"
 	h := server.New()
 	access := &accessStub{allowed: true}
-	registerNative(h, &reviewer{tokenStub{subject: "system:serviceaccount:os-framework:os-internal", valid: true}, access})
+	registerNative(h, &reviewer{tokenStub{subject: "system:serviceaccount:os-framework:files-server", valid: true}, access})
 	post := func(method, path, bearer string) *ut.ResponseRecorder {
 		const payload = `{"user":"alice"}`
 		return ut.PerformRequest(h.Engine, method, path, &ut.Body{Body: strings.NewReader(payload), Len: len(payload)},
-			ut.Header{Key: "Content-Type", Value: "application/json"}, ut.Header{Key: "l5d-client-id", Value: "os-internal.os-framework.serviceaccount.identity.os-mesh.cluster.local"}, ut.Header{Key: "Authorization", Value: bearer})
+			ut.Header{Key: "Content-Type", Value: "application/json"}, ut.Header{Key: "l5d-client-id", Value: "files-server.os-framework.serviceaccount.identity.os-mesh.cluster.local"}, ut.Header{Key: "Authorization", Value: bearer})
 	}
 	const path = "/native/api/account/list"
 	response := post("POST", path, "Bearer fixture")
