@@ -75,6 +75,11 @@ func fixture(t *testing.T, specs ...map[string]any) (*memoryReader, Selection) {
 
 func TestResolveImmutableSelection(t *testing.T) {
 	m, s := fixture(t, map[string]any{"service": "vault"}, map[string]any{"service": "auth", "paths": []any{"/one", "/two"}})
+	cancelled, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := Resolve(cancelled, m, s); !errors.Is(err, context.Canceled) {
+		t.Fatal("canceled job read the root")
+	}
 	m.services["auth-next"] = object("ServiceTrafficPolicy", "auth-next", "other", nil)
 	m.root.SetResourceVersion("2")
 	m.root.Object["status"] = map[string]any{"loadedGeneration": int64(10)}
@@ -93,7 +98,7 @@ func TestResolveImmutableSelection(t *testing.T) {
 }
 
 func TestResolveRejectsMismatch(t *testing.T) {
-	for _, test := range []string{"root absent", "root replaced", "root scope", "root changed", "generation", "wrong installation", "missing", "different", "duplicate", "deleted", "wrong uid", "wrong kind", "cross install", "tampered", "identity", "race", "cancel", "wrong receiver"} {
+	for _, test := range []string{"root absent", "root replaced", "root scope", "root changed", "default allow", "generation", "wrong installation", "missing", "different", "duplicate", "deleted", "wrong uid", "wrong kind", "cross install", "tampered", "identity", "race", "cancel", "wrong receiver"} {
 		t.Run(test, func(t *testing.T) {
 			m, s := fixture(t, map[string]any{"service": "auth"}, map[string]any{"service": "vault"})
 			child := m.services["vault-v1"]
@@ -107,6 +112,8 @@ func TestResolveRejectsMismatch(t *testing.T) {
 			case "root scope":
 				m.root.SetNamespace("wrong")
 			case "root changed":
+				rootSpec(m)["proxyPort"] = int64(9999)
+			case "default allow":
 				rootSpec(m)["defaultDeny"] = false
 			case "generation":
 				s.Version.Generation = 0

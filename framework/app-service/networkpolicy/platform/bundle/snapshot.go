@@ -126,6 +126,9 @@ func field(obj map[string]any, key string) string {
 }
 
 func canonicalRoot(spec map[string]any) ([]reference, string, int, error) {
+	if spec["defaultDeny"] != true {
+		return nil, "", 0, fmt.Errorf("platform default deny required")
+	}
 	rows, _ := spec["services"].([]any)
 	if len(rows) == 0 || len(rows) > MaxServices {
 		return nil, "", 0, fmt.Errorf("invalid number of selected services")
