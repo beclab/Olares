@@ -146,13 +146,12 @@ func tenantSettingsObjects(tenant string, callers []any, direct bool) []unstruct
 	var out []unstructured.Unstructured
 	desktopNamespace, desktopServiceAccount := rules.FrameworkPrincipal("desktop", tenant)
 	bindDesktopRead := direct && desktopNamespace == "user-space-"+tenant && desktopServiceAccount == desktopAccount
-	add := func(e endpoint) {
+	add := func(e endpoint, bindIdentity bool) {
 		match := httpMatch(e.Method, e.Path, e.PathType, tenant)
 		objects := routeObjects(apiServer, e.Name+"-"+tenant, []any{match}, callers)
-		if bindDesktopRead && legacyDesktopRead(e) {
-			// Desktop clients omit the tenant header for these reads. Match
-			// the inbound proxy's peer and independently require the same
-			// ServiceAccount before supplying the tenant to app-service.
+		if bindDesktopRead && bindIdentity {
+			// Bind the caller to the tenant from the inbound peer and independently
+			// require the same ServiceAccount before supplying that identity.
 			match["headers"] = []any{map[string]any{
 				"name": "l5d-client-id", "type": "Exact", "value": desktopPeerIdentity(tenant),
 			}}
@@ -162,12 +161,20 @@ func tenantSettingsObjects(tenant string, callers []any, direct bool) []unstruct
 		out = append(out, objects...)
 	}
 	for _, e := range rules.FrameworkHTTP("tenant-settings") {
-		add(e)
+		add(e, legacyDesktopRead(e))
+	}
+	if direct {
+		for _, e := range rules.FrameworkHTTP("desktop-hami") {
+			add(e, true)
+		}
+		for _, e := range rules.FrameworkHTTP("desktop-headscale") {
+			add(e, true)
+		}
 	}
 	if tenant != "admins" {
 		for _, e := range rules.FrameworkHTTP("settings-user") {
 			e.Path = strings.ReplaceAll(e.Path, "{tenant}", tenant)
-			add(e)
+			add(e, false)
 		}
 	}
 	return out

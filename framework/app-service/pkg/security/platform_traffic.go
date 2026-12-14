@@ -305,9 +305,13 @@ func ActiveTenantTrafficServices(namespace string, pods []corev1.Pod, alias *cor
 		flows = directPlatformFlows(namespace)
 	}
 	for _, flow := range append(flows, infisicalVault()) {
-		// Backup and JuiceFS notifications are optional. Their egress grants
-		// still reconcile when their verified Services appear.
-		if flow.service == BackupBackendService || flow.name == filesFSNotifyFlowName {
+		// Optional features reconcile their transport when their Services
+		// appear without blocking the namespace's first egress enrollment.
+		if flow.service == BackupBackendService {
+			continue
+		}
+		switch flow.name {
+		case filesFSNotifyFlowName, "app-service-hami-dashboard", "app-service-headscale-desktop":
 			continue
 		}
 		if flow.from.namespace == namespace && !slices.Contains(keys, flow.service) &&

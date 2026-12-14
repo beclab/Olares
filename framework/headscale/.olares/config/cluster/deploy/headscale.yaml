@@ -355,6 +355,27 @@ data:
       }
     }
 
+    # The desktop broker can reach only this listener. The wrapper still
+    # verifies the user's token and owns node and VPN policy authorization.
+    map "$request_method:$uri" $desktop_headscale_allowed {
+      default 0;
+      "GET:/headscale/node" 1;
+      ~^(PATCH|DELETE):/headscale/node/[0-9]+$ 1;
+      "GET:/headscale/policy/self-mesh" 1;
+      "PUT:/headscale/policy/self-mesh" 1;
+    }
+    server {
+      listen 8002;
+      client_max_body_size 64k;
+      location / {
+        if ($desktop_headscale_allowed = 0) { return 404; }
+        proxy_pass_request_headers off;
+        proxy_set_header X-Authorization $http_x_authorization;
+        proxy_set_header Content-Type $content_type;
+        proxy_pass http://127.0.0.1:8000;
+      }
+    }
+
 ---
 apiVersion: v1
 kind: ConfigMap
@@ -405,6 +426,8 @@ spec:
       app: headscale
   template:
     metadata:
+      annotations:
+        linkerd.io/inject: disabled
       labels:
         app: headscale
     spec:
@@ -752,6 +775,9 @@ spec:
             - name: https
               containerPort: 8443
               protocol: TCP
+            - name: desktop-api
+              containerPort: 8002
+              protocol: TCP
           readinessProbe:
             tcpSocket:
               port: https
@@ -918,6 +944,21 @@ spec:
       protocol: TCP
       port: 8001
       targetPort: policy
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: headscale-desktop
+  namespace: os-network
+spec:
+  type: ClusterIP
+  selector:
+    app: headscale
+  ports:
+    - name: desktop-api
+      port: 8002
+      protocol: TCP
+      targetPort: desktop-api
 ---
 apiVersion: v1
 kind: Service

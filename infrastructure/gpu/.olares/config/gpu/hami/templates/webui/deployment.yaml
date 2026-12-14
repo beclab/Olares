@@ -14,10 +14,9 @@ spec:
       app.kubernetes.io/component: "hami-webui"
   template:
     metadata:
-      {{- with .Values.webui.podAnnotations }}
       annotations:
-        {{- toYaml . | nindent 8 }}
-      {{- end }}
+        {{- $annotations := mergeOverwrite (deepCopy (default (dict) .Values.webui.podAnnotations)) (dict "linkerd.io/inject" "disabled") }}
+        {{- toYaml $annotations | nindent 8 }}
       labels:
         {{- include "hami-webui.selectorLabels" . | nindent 8 }}
         app.kubernetes.io/component: "hami-webui"

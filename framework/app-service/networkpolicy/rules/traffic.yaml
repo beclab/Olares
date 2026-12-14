@@ -165,6 +165,20 @@ frameworkPrincipals:
 legacyMarketPrefix: /app-store/api/v2
 # HTTP capabilities on the framework app-service listener.
 frameworkHTTP:
+  desktop-hami:
+    - {name: hami-gpu-list, method: POST, path: '/app-service/v1/hami/api/vgpu/v1/gpus', pathType: Exact}
+    - {name: hami-gpu-detail, method: GET, path: '/app-service/v1/hami/api/vgpu/v1/gpu', pathType: Exact}
+    - {name: hami-container-list, method: POST, path: '/app-service/v1/hami/api/vgpu/v1/containers', pathType: Exact}
+    - {name: hami-container-detail, method: GET, path: '/app-service/v1/hami/api/vgpu/v1/container', pathType: Exact}
+    - {name: hami-node-list, method: POST, path: '/app-service/v1/hami/api/vgpu/v1/nodes', pathType: Exact}
+    - {name: hami-instant-vector, method: POST, path: '/app-service/v1/hami/api/vgpu/v1/monitor/query/instant-vector', pathType: Exact}
+    - {name: hami-range-vector, method: POST, path: '/app-service/v1/hami/api/vgpu/v1/monitor/query/range-vector', pathType: Exact}
+  desktop-headscale:
+    - {name: headscale-nodes, method: GET, path: '/app-service/v1/headscale/node', pathType: Exact}
+    - {name: headscale-rename-node, method: PATCH, path: '^/app-service/v1/headscale/node/[0-9]+$', pathType: RegularExpression}
+    - {name: headscale-delete-node, method: DELETE, path: '^/app-service/v1/headscale/node/[0-9]+$', pathType: RegularExpression}
+    - {name: headscale-self-mesh, method: GET, path: '/app-service/v1/headscale/policy/self-mesh', pathType: Exact}
+    - {name: headscale-update-self-mesh, method: PUT, path: '/app-service/v1/headscale/policy/self-mesh', pathType: Exact}
   monitoring-desktop-read:
     - {name: monitoring-cluster, method: GET, path: '/kapis/monitoring.kubesphere.io/v1alpha3/cluster', pathType: Exact}
     - {name: monitoring-cluster-slash, method: GET, path: '/kapis/monitoring.kubesphere.io/v1alpha3/cluster/', pathType: Exact}
@@ -326,6 +340,8 @@ transportServices:
   os-framework.files-service-80: {namespace: os-framework, service: files-service, selector: {app: files}, port: 80, targetPort: 80}
   os-framework.appstore-svc-81: {namespace: os-framework, service: appstore-svc, selector: {app: appstore}, port: 81, targetPort: 8080}
   os-framework.monitoring-server-80: {namespace: os-framework, service: monitoring-server, selector: {app: monitoring-server}, port: 80, targetPort: 8000}
+  kube-system.hami-webui-3000: {namespace: kube-system, service: hami-webui, selector: {app.kubernetes.io/component: hami-webui, app.kubernetes.io/instance: hami, app.kubernetes.io/name: webui}, port: 3000, targetPort: 3000, portName: http}
+  os-network.headscale-desktop-8002: {namespace: os-network, service: headscale-desktop, selector: {app: headscale}, port: 8002, targetPort: 8002, portName: desktop-api}
 legacyProxyServices:
   native: [os-platform.nats-4222, os-platform.redis-cluster-proxy-6379, os-platform.lldap-service-17170]
   vault: [os-framework.vault-server-3000-legacy]
@@ -348,6 +364,8 @@ transportFlows:
     - {name: app-service-kubesphere, caller: os-framework.app-service-proxy, target: kubesphere-system.ks-apiserver-80, forwarding: native, nativeIngress: true, unmeshed: true}
     - {name: kubesphere-prometheus, caller: kubesphere-system.ks-apiserver, target: kubesphere-monitoring-system.prometheus-operated-9090, forwarding: native, nativeIngress: true, unmeshed: true}
     - {name: app-service-prometheus, caller: os-framework.app-service-proxy, target: kubesphere-monitoring-system.prometheus-operated-9090, forwarding: native, nativeIngress: true, unmeshed: true}
+    - {name: app-service-hami-dashboard, caller: os-framework.app-service-proxy, target: kube-system.hami-webui-3000, forwarding: native, nativeIngress: true, unmeshed: true}
+    - {name: app-service-headscale-desktop, caller: os-framework.app-service-proxy, target: os-network.headscale-desktop-8002, forwarding: native, nativeIngress: true, unmeshed: true}
     - {name: prometheus-kube-state-main, caller: kubesphere-monitoring-system.prometheus, target: kubesphere-monitoring-system.kube-state-metrics-8443, forwarding: native, nativeIngress: true, unmeshed: true}
     - {name: prometheus-kube-state-self, caller: kubesphere-monitoring-system.prometheus, target: kubesphere-monitoring-system.kube-state-metrics-9443, forwarding: native, nativeIngress: true, unmeshed: true}
     - {name: vault-authelia, caller: os-framework.vault-server, target: os-framework.authelia-backend-9091, forwarding: native-and-proxy}

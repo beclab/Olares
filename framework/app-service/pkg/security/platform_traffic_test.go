@@ -14,6 +14,58 @@ import (
 	"k8s.io/apimachinery/pkg/util/intstr"
 )
 
+func TestDesktopBrokersRestrictUnmeshedBackendIngress(t *testing.T) {
+	for _, target := range []struct {
+		name, namespace, flow, targetPort string
+		port                              int32
+		selector                          map[string]string
+	}{
+		{"headscale-desktop", "os-network", "app-service-headscale-desktop", "desktop-api", 8002, map[string]string{"app": "headscale"}},
+		{"hami-webui", "kube-system", "app-service-hami-dashboard", "http", 3000, map[string]string{"app.kubernetes.io/component": "hami-webui", "app.kubernetes.io/instance": "hami", "app.kubernetes.io/name": "webui"}},
+	} {
+		t.Run(target.name, func(t *testing.T) {
+			key := types.NamespacedName{Namespace: target.namespace, Name: target.name}
+			svc := &corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: key.Name, Namespace: key.Namespace}, Spec: corev1.ServiceSpec{
+				Type: corev1.ServiceTypeClusterIP, Selector: target.selector,
+				Ports: []corev1.ServicePort{{Protocol: corev1.ProtocolTCP, Port: target.port, TargetPort: intstr.FromString(target.targetPort)}},
+			}}
+			source := corev1.Pod{ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{"tier": "app-service", platformMeshControlPlaneLabel: MeshControlPlaneNamespace}}}
+			if slices.Contains(ActivePlatformTrafficServices("os-framework", []corev1.Pod{source}), key) {
+				t.Fatal("an optional desktop backend must not block first egress enrollment")
+			}
+			for _, caseSpec := range []struct {
+				service *corev1.Service
+				allowed bool
+			}{{svc, true}, {nil, false}} {
+				found := false
+				for _, policy := range BuildPlatformTrafficPolicies(target.namespace, map[types.NamespacedName]*corev1.Service{key: caseSpec.service}) {
+					if policy.Name != "olares-platform-"+target.flow+"-ingress" {
+						continue
+					}
+					found = true
+					RestrictPlatformHTTPIngress(&policy)
+					var want []netv1.NetworkPolicyIngressRule
+					if caseSpec.allowed {
+						want = []netv1.NetworkPolicyIngressRule{{From: []netv1.NetworkPolicyPeer{platformPeer("os-framework", map[string]string{"tier": "app-service", platformMeshControlPlaneLabel: MeshControlPlaneNamespace})}, Ports: []netv1.NetworkPolicyPort{tcpPort(target.port)}}}
+					}
+					if !reflect.DeepEqual(policy.Spec.PodSelector.MatchLabels, target.selector) || !reflect.DeepEqual(policy.Spec.Ingress, want) {
+						t.Fatalf("unexpected broker ingress: %+v", policy.Spec)
+					}
+					selector, err := metav1.LabelSelectorAsSelector(&policy.Spec.PodSelector)
+					meshed := maps.Clone(target.selector)
+					meshed[platformMeshControlPlaneLabel] = MeshControlPlaneNamespace
+					if err != nil || selector.Matches(labels.Set(meshed)) {
+						t.Fatalf("broker must select only unmeshed backends: %v", policy.Spec.PodSelector)
+					}
+				}
+				if !found {
+					t.Fatal("missing desktop broker ingress")
+				}
+			}
+		})
+	}
+}
+
 func TestDesktopReadinessTrafficIsScopedToMeshedAppServiceAndEntry(t *testing.T) {
 	svc := &corev1.Service{ObjectMeta: metav1.ObjectMeta{Namespace: "os-gateway", Name: "app-gateway-l4-mtls"},
 		Spec: corev1.ServiceSpec{Type: corev1.ServiceTypeClusterIP, ClusterIP: "10.96.0.24", Selector: gatewayDataPlanePods("app-gateway"),
