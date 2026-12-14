@@ -1,4 +1,12 @@
 export const redirects = {
+    // Retired Vault overview pages point directly to the Vault basics guides.
+    '/manual/olares/vault': '/manual/olares/vault/vault-items',
+    '/manual/olares/vault/': '/manual/olares/vault/vault-items',
+    '/manual/olares/vault/index': '/manual/olares/vault/vault-items',
+    '/zh/manual/olares/vault': '/zh/manual/olares/vault/vault-items',
+    '/zh/manual/olares/vault/': '/zh/manual/olares/vault/vault-items',
+    '/zh/manual/olares/vault/index': '/zh/manual/olares/vault/vault-items',
+
     // Normalize Wise index aliases to the canonical directory URLs.
     '/manual/olares/wise/index': '/manual/olares/wise/',
     '/zh/manual/olares/wise/index': '/zh/manual/olares/wise/',
@@ -282,7 +290,7 @@ export const redirects = {
     // Removed: /one/ software-feature duplicates consolidated into /manual/ and /use-cases/
     // (hardware/device docs under /one/ are kept). See docs cleanup for SEO consolidation.
     '/one/files': '/manual/olares/files/',
-    '/one/vault': '/manual/olares/vault/',
+    '/one/vault': '/manual/olares/vault/vault-items',
     '/one/market': '/manual/olares/market/market',
     '/one/dashboard': '/manual/olares/resources-usage',
     '/one/gpu': '/manual/olares/settings/gpu-resource',
@@ -301,7 +309,7 @@ export const redirects = {
     '/one/create-users': '/manual/olares/settings/manage-team',
     '/one/config-app-access': '/manual/olares/settings/manage-entrance',
     '/zh/one/files': '/zh/manual/olares/files/',
-    '/zh/one/vault': '/zh/manual/olares/vault/',
+    '/zh/one/vault': '/zh/manual/olares/vault/vault-items',
     '/zh/one/market': '/zh/manual/olares/market/market',
     '/zh/one/dashboard': '/zh/manual/olares/resources-usage',
     '/zh/one/gpu': '/zh/manual/olares/settings/gpu-resource',
