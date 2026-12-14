@@ -88,6 +88,7 @@ func TestPerMachineWorkIsPlacedOnNodeStages(t *testing.T) {
 			"%s is in %s, which does not run on compute nodes", name, stage)
 	}
 
+	assert.Equal(t, StageVerifyCluster, stageOf["EnsureMasterCalicoMark"])
 	// Helm and kubectl talk to the cluster: the control node does that alone.
 	for _, name := range []string{
 		"UpgradeSystemComponents", "UpgradeUserComponents", "UpdateOlaresVersion",
