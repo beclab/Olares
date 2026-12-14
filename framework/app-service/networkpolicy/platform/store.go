@@ -205,7 +205,7 @@ func (s *Store) Run(ctx context.Context) error {
 				} else if observed != s.attempted {
 					continue
 				} else if o.GetAnnotations()[Pending] != "" {
-					if e := s.switchSelection(ctx, o); e != nil {
+					if e := s.switchSelection(ctx, o, "Switch"); e != nil {
 						klog.Warningf("pending traffic change: %v", e)
 					} else {
 						continue

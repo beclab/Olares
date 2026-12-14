@@ -64,6 +64,11 @@ func run(ctx context.Context, cfg *rest.Config, probes string) error {
 		if degraded {
 			cleanup, stop := context.WithTimeout(ctx, 60*time.Second)
 			err = errors.Join(trafficpolicy.WithdrawPlatform(cleanup, kube, dc), access.WithdrawOnly(cleanup, meshConfig, scheme.Scheme, os.Getenv("POD_UID")))
+			if err == nil {
+				if repairErr := platform.RepairSelection(cleanup, kube, dc); repairErr != nil {
+					klog.Warningf("traffic selection repair pending: %v", repairErr)
+				}
+			}
 			stop()
 			if err != nil {
 				klog.Warningf("traffic withdrawal pending: %v", err)

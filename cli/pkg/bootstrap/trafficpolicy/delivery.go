@@ -180,7 +180,7 @@ func (d *delivery) definitions(root *unstructured.Unstructured) []*unstructured.
 	names := slices.DeleteFunc(slices.Sorted(maps.Keys(d.files)), func(s string) bool { return s == "root" })
 	svc := schemaObject(values("service", "rules"), object{"service": object{"type": "string", "enum": values(names...)}, "rules": rules})
 	properties["spec"] = selectionSchema()
-	change := object{"selection": selectionSchema(), "generation": object{"type": "integer", "format": "int64", "minimum": int64(1)}, "action": object{"type": "string", "enum": values("Switch")}}
+	change := object{"selection": selectionSchema(), "generation": object{"type": "integer", "format": "int64", "minimum": int64(1)}, "action": object{"type": "string", "enum": values("Switch", "Repair")}}
 	for _, k := range []string{"installation", "root", "previous", "digest", "requester"} {
 		change[k] = object{"type": "string", "minLength": int64(1), "maxLength": int64(256)}
 	}
