@@ -59,17 +59,20 @@ type VirtualHostIR struct {
 }
 
 type HTTPRouteIR struct {
-	Name             string
-	PathPrefix       string
-	PathExact        string
-	PathRegex        string
-	Cluster          string
-	RequestHeaders   map[string]string
-	HeaderMatches    []HeaderMatchIR
-	DirectResponse   *DirectResponseIR
-	ExtAuth          *ExtAuthConfigIR
-	WebSocketUpgrade bool
-	BypassSourceCIDR bool
+	Name                  string
+	PathPrefix            string
+	PathExact             string
+	PathRegex             string
+	Cluster               string
+	RequestHeaders        map[string]string
+	HeaderMatches         []HeaderMatchIR
+	DirectResponse        *DirectResponseIR
+	ExtAuth               *ExtAuthConfigIR
+	WebSocketUpgrade      bool
+	BypassSourceCIDR      bool
+	DisableRequestTimeout bool
+	RegistryRealm         string
+	RedirectScheme        string
 }
 
 // HeaderMatchIR is an AND-ed request header condition on a route match.
@@ -86,6 +89,7 @@ type DirectResponseIR struct {
 }
 
 type ExtAuthConfigIR struct {
+	PolicyHost     string // Optional host whose existing Authelia policy authorizes the route.
 	Cluster        string
 	PathPrefix     string
 	RequestHeaders []string

@@ -193,6 +193,7 @@ func (p *proxyServer) initTransport() http.RoundTripper {
 		IdleConnTimeout:       10 * time.Second,
 		ExpectContinueTimeout: 1 * time.Second,
 		TLSClientConfig:       &tls.Config{InsecureSkipVerify: true},
+		ForceAttemptHTTP2:     true,
 	}
 
 	return transport
