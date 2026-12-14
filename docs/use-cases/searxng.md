@@ -40,22 +40,28 @@ If you still use the legacy app installed before Olares 1.12.6, follow [Migrate 
 
 1. Open SearXNG from Launchpad.
 2. Enter a search query and submit it. For example, search for `Olares documentation`.
+
+   ![SearXNG search results for Olares documentation](/images/manual/use-cases/searxng-search-result.png#bordered){width=95%}
+
 3. Open a result to visit its source page. Use the category tabs to switch between result types.
 
 ## Set your search preferences
 
-Use **Preferences** to choose your search language, engines, content filter, and display settings. SearXNG saves these choices in your browser's cookies.
+Open **Preferences** to adjust how SearXNG searches and displays results. Your choices are saved in your browser's cookies.
 
 1. Open **Preferences** in SearXNG.
 2. Adjust the settings you need:
 
-   | Tab | Settings |
+   | Tab | What you can do |
    |:---|:---|
-   | **General** | Choose **Search language**, **SafeSearch**, and an **Autocomplete** provider for suggestions as you type. |
+   | **General** | Set default categories, search language, and search behavior. |
+   | **User interface** | Adjust the interface language and appearance. |
+   | **Privacy** | Configure how search requests and images are handled. |
    | **Engines** | Choose the search engines to use in each category. |
-   | **User interface** | Set **Interface language** and **Theme style**. |
+   | **Special Queries** | View built-in query commands and examples. |
+   | **Cookies** | View saved preferences, or copy and restore a preferences hash. |
 
-3. Click **Save**.
+3. Click **Save** after changing settings.
 
 ## Set defaults for the shared service
 

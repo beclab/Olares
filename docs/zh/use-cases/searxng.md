@@ -44,22 +44,28 @@ SearXNG 是一个自托管元搜索引擎，可以汇总多个搜索服务的结
 
 1. 从启动台打开 SearXNG。
 2. 输入关键词并提交搜索，例如 `Olares documentation`。
+
+   ![SearXNG 中 Olares documentation 的搜索结果](/images/manual/use-cases/searxng-search-result.png#bordered){width=95%}
+
 3. 打开搜索结果，访问来源网页。使用分类标签切换结果类型。
 
 ## 设置搜索偏好
 
-在 **Preferences** 中，可以选择搜索语言、搜索引擎、内容过滤和界面显示设置。SearXNG 会将这些选择保存在浏览器的 Cookie 中。
+打开 **Preferences**，调整 SearXNG 的搜索方式和结果显示。所选偏好会保存在浏览器的 Cookie 中。
 
 1. 在 SearXNG 中打开 **Preferences**。
 2. 按需调整以下设置：
 
-   | 标签页 | 设置 |
+   | 标签页 | 用途 |
    |:---|:---|
-   | **General** | 设置 **Search language**、**SafeSearch**，并选择用于输入时提供搜索建议的 **Autocomplete** 服务。 |
+   | **General** | 设置默认搜索分类、搜索语言和搜索行为。 |
+   | **User interface** | 调整界面语言和外观。 |
+   | **Privacy** | 配置搜索请求和图片的处理方式。 |
    | **Engines** | 选择各分类使用的搜索引擎。 |
-   | **User interface** | 设置 **Interface language** 和 **Theme style**。 |
+   | **Special Queries** | 查看内置查询命令和示例。 |
+   | **Cookies** | 查看已保存的偏好设置，或复制和恢复偏好设置字符串。 |
 
-3. 点击 **Save**。
+3. 修改设置后，点击 **Save**。
 
 ## 设置共享服务默认值
 
