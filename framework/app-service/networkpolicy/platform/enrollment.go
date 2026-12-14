@@ -208,5 +208,8 @@ func resolve(ctx context.Context, dc dynamic.Interface, cm *core.ConfigMap, o *u
 		return nil, "", err
 	}
 	rev, err := compileServices(sel.Services, snapshot.Service)
-	return rev, digest, err
+	if err != nil {
+		return nil, "", err
+	}
+	return rev.Bind(Epoch(o, digest)), digest, nil
 }

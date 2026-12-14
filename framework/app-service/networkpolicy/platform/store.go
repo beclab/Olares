@@ -293,14 +293,8 @@ func Read(ctx context.Context, cfg *rest.Config) error {
 			return e
 		}
 		rev, digest, err = resolve(ctx, dc, cm, o)
-		status, _, _ := unstructured.NestedMap(o.Object, "status")
-		conditions, _, _ := unstructured.NestedSlice(o.Object, "status", "conditions")
-		if status["installationUID"] != string(cm.UID) || status["rootUID"] != string(o.GetUID()) || len(conditions) != 1 {
-			return fmt.Errorf("missing current compiler receipt")
-		}
-		condition, _ := conditions[0].(document)
-		if condition["type"] != "Compiled" || condition["status"] != "True" || condition["observedGeneration"] != o.GetGeneration() {
-			return fmt.Errorf("platform compilation pending")
+		if err == nil {
+			_, err = CompiledEpoch(o)
 		}
 	} else {
 		rev, digest, err = Compile(o)

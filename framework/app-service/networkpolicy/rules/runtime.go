@@ -102,6 +102,15 @@ func Parse(raw []byte) (*Revision, error) {
 	return &Revision{data: c}, nil
 }
 
+// Version identifies the immutable selection pinned by a worker. It is
+// empty only for a legacy catalog without a service selection.
+func Version() string { return current().version }
+func (r *Revision) Bind(version string) *Revision {
+	copy := *r
+	copy.data.version = version
+	return &copy
+}
+
 func (r *Revision) Activate() {
 	revisionLock.Lock()
 	defer revisionLock.Unlock()

@@ -38,3 +38,10 @@ func TestRouteObservationIsBoundToAuthorityAndExpires(t *testing.T) {
 		})
 	}
 }
+
+func TestTrafficReceiptCannotCrossSelection(t *testing.T) {
+	route := &srr.SharedRouteRegistry{ObjectMeta: metav1.ObjectMeta{Name: "desktop", Namespace: "user-space-test", UID: "one", Generation: 1}}
+	if routeReceipt(route, "revision-a") == routeReceipt(route, "revision-b") || routeReceipt(route, "revision-a") == routeBinding(route) {
+		t.Fatal("route observation survived a change to the selected policy")
+	}
+}

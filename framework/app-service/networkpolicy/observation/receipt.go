@@ -11,10 +11,12 @@ import (
 
 	catalog "github.com/beclab/Olares/framework/app-service/networkpolicy"
 	"github.com/beclab/Olares/framework/app-service/networkpolicy/launcher"
+	"github.com/beclab/Olares/framework/app-service/networkpolicy/platform"
 	"github.com/beclab/Olares/framework/app-service/networkpolicy/rules"
 	core "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/fields"
 	"k8s.io/apimachinery/pkg/util/uuid"
 	"k8s.io/apimachinery/pkg/util/wait"
@@ -84,7 +86,27 @@ func Wait(ctx context.Context, kube kubernetes.Interface, check, space string) e
 			return false, fmt.Errorf("observation record is terminating")
 		}
 		request, ready := record.Data[check+"-request"], record.Data[check+"-ready"]
-		scope := fmt.Sprintf("%s/%d/%s/", dep.UID, dep.Generation, space)
+		writer := string(dep.UID)
+		for _, container := range dep.Spec.Template.Spec.Containers {
+			if container.Name != "controller" || !slices.ContainsFunc(container.Env, func(v core.EnvVar) bool { return v.Name == platform.RequiredEnv && v.Value == "true" }) {
+				continue
+			}
+			data, e := kube.Discovery().RESTClient().Get().AbsPath("/apis", platform.Resource.Group, platform.Resource.Version, platform.Resource.Resource, platform.Name).SetHeader("Accept", "application/json").DoRaw(ctx)
+			if e != nil {
+				return false, e
+			}
+			root := &unstructured.Unstructured{}
+			if e = root.UnmarshalJSON(data); e != nil {
+				return false, e
+			}
+			epoch, e := platform.CompiledEpoch(root)
+			if e != nil || epoch == "" {
+				pending = "current platform selection"
+				return false, nil
+			}
+			writer += ":" + epoch
+		}
+		scope := fmt.Sprintf("%s/%d/%s/", writer, dep.Generation, space)
 		if token != "" && strings.HasPrefix(token, scope) && ready == token {
 			return true, nil
 		}
@@ -193,6 +215,9 @@ func observe(ctx context.Context, kube kubernetes.Interface, dc dynamic.Interfac
 		if len(parts) != 4 || parts[0] == "" || parts[1] == "" || len(parts[3]) != 36 {
 			continue
 		}
+		if epoch := rules.Version(); epoch != "" && !strings.HasSuffix(parts[0], ":"+epoch) {
+			continue
+		}
 		var ok bool
 		switch check {
 		case "jwks":
@@ -248,6 +273,16 @@ func observe(ctx context.Context, kube kubernetes.Interface, dc dynamic.Interfac
 		}
 	}
 	if changed {
+		if epoch := rules.Version(); epoch != "" {
+			root, err := dc.Resource(platform.Resource).Get(ctx, platform.Name, metav1.GetOptions{})
+			if err != nil {
+				return err
+			}
+			current, err := platform.CompiledEpoch(root)
+			if err != nil || current != epoch {
+				return fmt.Errorf("policy changed during observation")
+			}
+		}
 		_, err = api.Update(ctx, record, metav1.UpdateOptions{})
 		result = errors.Join(result, err)
 	}

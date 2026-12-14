@@ -81,6 +81,7 @@ type FilesProfile struct {
 }
 
 type catalog struct {
+	version                                string
 	ReceiverHTTP                           ReceiverHTTP
 	Files                                  FilesProfile
 	NativeIngressPolicies                  []string

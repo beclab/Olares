@@ -8,11 +8,13 @@ import (
 	"time"
 
 	catalog "github.com/beclab/Olares/framework/app-service/networkpolicy"
+	"github.com/beclab/Olares/framework/app-service/networkpolicy/platform"
 	"github.com/beclab/Olares/framework/app-service/networkpolicy/rules"
 	srr "github.com/beclab/Olares/framework/app-service/pkg/gateway/v1alpha1"
 	core "k8s.io/api/core/v1"
 	netv1 "k8s.io/api/networking/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
@@ -40,12 +42,35 @@ func routeBinding(r *srr.SharedRouteRegistry) string {
 	return fmt.Sprintf("%x", sha256.Sum256(raw))
 }
 
+func routeReceipt(r *srr.SharedRouteRegistry, epoch string) string {
+	binding := routeBinding(r)
+	if epoch == "" {
+		return binding
+	}
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(binding+"/"+epoch)))
+}
+
 func (r *SharedRouteReconciler) observation(ctx context.Context, c client.Client, gw GatewayRef, route *srr.SharedRouteRegistry) srr.RouteTrafficObservation {
 	if r.observe != nil {
 		return r.observe(ctx, c, gw, route)
 	}
 	o := route.Status.Traffic
-	if o != nil && route.UID != "" && route.DeletionTimestamp == nil && o.Binding == routeBinding(route) {
+	if o == nil || route.UID == "" || route.DeletionTimestamp != nil {
+		return srr.RouteTrafficObservation{}
+	}
+	var epoch string
+	if c != nil {
+		root := &unstructured.Unstructured{}
+		root.SetGroupVersionKind(platform.Resource.GroupVersion().WithKind("PlatformTrafficPolicy"))
+		if err := c.Get(ctx, client.ObjectKey{Name: platform.Name}, root); err != nil {
+			return srr.RouteTrafficObservation{}
+		}
+		var err error
+		if epoch, err = platform.CompiledEpoch(root); err != nil {
+			return srr.RouteTrafficObservation{}
+		}
+	}
+	if o.Binding == routeReceipt(route, epoch) {
 		if age := time.Since(o.CheckedAt.Time); age >= 0 && age < 2*routeRefresh {
 			return *o
 		}
@@ -58,7 +83,7 @@ func (r *SharedRouteReconciler) observation(ctx context.Context, c client.Client
 func inspectRouteTraffic(ctx context.Context, c client.Client, gw GatewayRef, route *srr.SharedRouteRegistry) srr.RouteTrafficObservation {
 	releaseRevision := rules.Pin()
 	defer releaseRevision()
-	o := srr.RouteTrafficObservation{Binding: routeBinding(route), CheckedAt: metav1.Now()}
+	o := srr.RouteTrafficObservation{Binding: routeReceipt(route, rules.Version()), CheckedAt: metav1.Now()}
 	ns := backendNamespace(route)
 	o.Backends = httpRouteMeshDependenciesReady(ctx, c, ns, route) == nil
 	if !o.Backends {
