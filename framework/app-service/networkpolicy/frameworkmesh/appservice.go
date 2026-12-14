@@ -145,12 +145,12 @@ func DirectTenantSettings(tenant string) ([]unstructured.Unstructured, error) {
 func tenantSettingsObjects(tenant string, callers []any, direct bool) []unstructured.Unstructured {
 	var out []unstructured.Unstructured
 	desktopNamespace, desktopServiceAccount := rules.FrameworkPrincipal("desktop", tenant)
-	bindDesktopUsers := direct && desktopNamespace == "user-space-"+tenant && desktopServiceAccount == desktopAccount
+	bindDesktopRead := direct && desktopNamespace == "user-space-"+tenant && desktopServiceAccount == desktopAccount
 	add := func(e endpoint) {
 		match := httpMatch(e.Method, e.Path, e.PathType, tenant)
 		objects := routeObjects(apiServer, e.Name+"-"+tenant, []any{match}, callers)
-		if bindDesktopUsers && e.Name == "users" && e.Method == "GET" && e.Path == "/app-service/v1/users" && e.PathType == "Exact" {
-			// Older desktop clients omit the tenant header on startup. Match
+		if bindDesktopRead && legacyDesktopRead(e) {
+			// Desktop clients omit the tenant header for these reads. Match
 			// the inbound proxy's peer and independently require the same
 			// ServiceAccount before supplying the tenant to app-service.
 			match["headers"] = []any{map[string]any{
@@ -171,6 +171,18 @@ func tenantSettingsObjects(tenant string, callers []any, direct bool) []unstruct
 		}
 	}
 	return out
+}
+
+func legacyDesktopRead(e endpoint) bool {
+	if e.Method != "GET" || e.PathType != "Exact" {
+		return false
+	}
+	switch e.Path {
+	case "/app-service/v1/users", "/app-service/v1/compute-resources", "/app-service/v1/systemenvs":
+		return true
+	default:
+		return false
+	}
 }
 
 func (f Framework) MarketObjects() ([]unstructured.Unstructured, error) {

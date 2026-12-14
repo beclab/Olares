@@ -185,6 +185,7 @@ func TestMarketDesktopBindsTheGatewaySessionToTheTenant(t *testing.T) {
 		require.NoError(t, err)
 		m := objs["ConfigMap/olares-app-nginx-config"]["data"].(map[string]any)
 		location := m["market-desktop.inc"].(string)
+		require.Contains(t, m["nginx.conf"], "~^GET:(/market-backend)?/app-store/api/v2/settings/(system-status|market-settings|market-source)$ 1;")
 		for _, line := range []string{
 			"if ($http_l5d_client_id != \"app-gateway-proxy.os-gateway.serviceaccount.identity.os-mesh.cluster.local\") { return 403; }",
 			"if ($http_remote_user != \"" + tenant + "\") { return 403; }",

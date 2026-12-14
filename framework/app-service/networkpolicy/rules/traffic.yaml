@@ -181,6 +181,9 @@ frameworkHTTP:
     - {name: market-desktop-read-pages, method: GET, path: '/app-store/api/v2/market/pages', pathType: Exact}
     - {name: market-desktop-read-categories, method: GET, path: '/app-store/api/v2/market/categories', pathType: Exact}
     - {name: market-desktop-read-search, method: GET, path: '/app-store/api/v2/market/search', pathType: Exact}
+    - {name: market-desktop-system-status, method: GET, path: '/app-store/api/v2/settings/system-status', pathType: Exact}
+    - {name: market-desktop-settings, method: GET, path: '/app-store/api/v2/settings/market-settings', pathType: Exact}
+    - {name: market-desktop-source, method: GET, path: '/app-store/api/v2/settings/market-source', pathType: Exact}
     - {name: market-desktop-read-apps, method: POST, path: '/app-store/api/v2/apps', pathType: Exact}
   market-desktop-write:
     - {name: market-desktop-write-list, method: POST, path: '^/app-store/api/v2/apps/[a-z0-9][a-z0-9-]*/install$', pathType: RegularExpression}

@@ -850,6 +850,7 @@ data:
         map "$request_method:$uri" $market_desktop_allowed {
             default 0;
             ~^GET:(/market-backend)?/app-store/api/v2/market/(data|hash|state|statesimple|pages|categories|search)$ 1;
+            ~^GET:(/market-backend)?/app-store/api/v2/settings/(system-status|market-settings|market-source)$ 1;
             ~^POST:(/market-backend)?/app-store/api/v2/apps$ 1;
             ~^POST:(/market-backend)?/app-store/api/v2/apps/[a-z0-9][a-z0-9-]*/install$ 1;
         }
