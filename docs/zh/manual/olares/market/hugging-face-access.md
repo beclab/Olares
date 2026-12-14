@@ -29,9 +29,9 @@ description: 了解如何为 Olares 应用申请 Hugging Face 模型访问权限
 ## 在 Olares 中保存令牌
 
 1. 找到应用读取 Hugging Face 令牌所用的变量。
-   - 在应用市场打开应用详情页，找到**所需权限** > **使用系统环境变量**。找到方括号中以 `HUGGINGFACE_TOKEN` 结尾的变量名，记下完整名称。
+   - 在应用市场打开应用详情页，查看**所需权限**下的**使用系统环境变量**。在方括号中找到以 `HUGGINGFACE_TOKEN` 结尾的变量名，记下完整名称。
 
-     ![Whisper-WebUI 的应用市场详情页在 HF_TOKEN 右侧显示 OLARES_SYSTEM_HUGGINGFACE_TOKEN。](/images/manual/olares/market-hugging-face-token.webp#bordered)
+     ![Whisper-WebUI 的应用市场详情页在 HF_TOKEN 右侧显示 OLARES_SYSTEM_HUGGINGFACE_TOKEN。](/images/zh/manual/olares/market-hugging-face-token.webp#bordered)
 
    - 如果应用已安装，也可以打开**设置** > **应用**，选中应用，进入**管理环境变量**。将鼠标悬停在令牌字段（如 `HF_TOKEN`）旁的信息图标上，记下提示中“值来自”后面的变量名。
 

@@ -16,7 +16,7 @@ Use Whisper-WebUI on Olares to turn audio and video into transcripts or timed su
 
 ## Learning objectives
 
-- [Install Whisper-WebUI](#install-whisper-webui) and prepare the models it needs.
+- [Install and set up Whisper-WebUI](#install-and-set-up-whisper-webui).
 - [Transcribe audio and video](#transcribe-audio-and-video) and [label different speakers](#identify-speakers-in-multi-speaker-audio).
 - [Translate existing subtitles](#translate-subtitles) or [separate vocals from background music](#separate-vocals-from-background-music).
 - [Check model downloads](#check-downloaded-models) if a model takes longer than expected to load.
@@ -30,18 +30,23 @@ Whisper-WebUI V3 downloads both models below during initialization, even if you 
    - [pyannote/segmentation-3.0](https://huggingface.co/pyannote/segmentation-3.0)
 2. <!--@include: ../reusables/hugging-face-token.md#system-token-prerequisite-->
 
-## Install Whisper-WebUI
+## Install and set up Whisper-WebUI
 
-1. Open **Market** and search for `Whisper-WebUI`.
+1. Open Market and search for "Whisper-WebUI".
 
    ![Whisper-WebUI in Market](/images/manual/use-cases/whisper-webui.png#bordered){width=80%}
 
-2. Click **Get** if it appears, then click **Install**.
-3. When installation finishes, open **Whisper WebUI** from Launchpad. Wait for the default transcription model (`large-v2`) and both pyannote models to finish downloading.
+2. Click **Get** if it appears, then click **Install** and wait for installation to complete.
 
-When the **File** tab appears, you can [transcribe a local file](#transcribe-local-files). If **Status** shows **Failed**, [check the download error](#resolve-a-gated-model-error-on-startup).
+3. Open **Whisper WebUI** from Launchpad.
+
+   During initialization, Whisper-WebUI automatically downloads the default transcription model (`large-v2`) and both pyannote models.
+
+Once the **File** tab appears, you’re ready to [transcribe a local file](#transcribe-local-files).
 
 ![Whisper-WebUI transcription tabs](/images/manual/use-cases/whisper-webui-interface.png#bordered)
+
+If the **Status** page shows **Failed** during initialization, [check the download error](#resolve-a-gated-model-error-on-startup).
 
 ## Transcribe audio and video
 

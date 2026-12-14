@@ -20,7 +20,7 @@ doc_updated: "2026-12-14"
 
 ## 学习目标
 
-- [安装 Whisper-WebUI](#安装-whisper-webui) 并准备所需模型。
+- [安装并设置 Whisper-WebUI](#安装并设置-whisper-webui)。
 - [转录音频和视频](#转录音频和视频)，并在转录结果中[区分不同说话人](#识别多说话人音频中的说话人)。
 - [翻译已有字幕](#翻译字幕)或[分离人声和背景音乐](#分离人声和背景音乐)。
 - 如果模型长时间未加载完成，[检查模型下载情况](#检查已下载的模型)。
@@ -34,18 +34,23 @@ doc_updated: "2026-12-14"
    - [pyannote/segmentation-3.0](https://huggingface.co/pyannote/segmentation-3.0)
 2. <!--@include: ../reusables/hugging-face-token.md#system-token-prerequisite-->
 
-## 安装 Whisper-WebUI
+## 安装并设置 Whisper-WebUI
 
-1. 打开**应用市场**，搜索 `Whisper-WebUI`。
+1. 打开应用市场，搜索“Whisper-WebUI”。
 
    ![应用市场中的 Whisper-WebUI](/images/manual/use-cases/whisper-webui.png#bordered){width=80%}
 
-2. 如果页面显示**获取**，先点击该按钮，再点击**安装**。
-3. 安装完成后，从启动台打开 **Whisper WebUI**，等待默认转录模型 `large-v2` 和两个 pyannote 模型下载完成。
+2. 如果页面显示**获取**，先点击该按钮。点击**安装**，等待安装完成。
 
-看到 **File** 选项卡后，即可[转录本地文件](#转录本地文件)。如果 **Status** 页显示 **Failed**，请[查看下载错误并排查](#打开应用后提示模型访问受限)。
+3. 从启动台打开 **Whisper WebUI**。
+
+   初始化期间，Whisper-WebUI 会自动下载默认转录模型 `large-v2` 和两个 pyannote 模型。
+
+看到 **File** 选项卡后，即可[转录本地文件](#转录本地文件)。
 
 ![Whisper-WebUI 转录界面](/images/manual/use-cases/whisper-webui-interface.png#bordered)
+
+如果初始化期间 **Status** 页面显示 **Failed**，请[查看下载错误并排查](#打开应用后提示模型访问受限)。
 
 ## 转录音频和视频
 
