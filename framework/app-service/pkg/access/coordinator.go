@@ -10,6 +10,8 @@ import (
 
 	"github.com/beclab/Olares/framework/app-service/networkpolicy/rules"
 	admissionregv1 "k8s.io/api/admissionregistration/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -34,6 +36,10 @@ func RunCoordinator(ctx context.Context, cfg *rest.Config, scheme *runtime.Schem
 	if podUID == "" {
 		return fmt.Errorf("POD_UID is required for the access policy writer")
 	}
+	return runWithWriter(ctx, cfg, scheme, podUID, runProjectionLoop)
+}
+
+func runWithWriter(ctx context.Context, cfg *rest.Config, scheme *runtime.Scheme, podUID string, run func(context.Context, client.Client)) error {
 	bounded := rest.CopyConfig(cfg)
 	bounded.Timeout = 5 * time.Second
 	kube, err := kubernetes.NewForConfig(bounded)
@@ -50,8 +56,40 @@ func RunCoordinator(ctx context.Context, cfg *rest.Config, scheme *runtime.Schem
 		LockConfig: resourcelock.ResourceLockConfig{Identity: podUID},
 	}
 	return runElected(ctx, lock, func(leaderCtx context.Context) {
-		runProjectionLoop(leaderCtx, cl)
+		run(leaderCtx, cl)
 	})
+}
+
+// WithdrawOnly reuses the ordinary writer's bound Pod and Lease. It cannot
+// approve requests or install any new permissions. Bootstrap may precede the
+// optional access API and its namespaced Lease.
+func WithdrawOnly(ctx context.Context, cfg *rest.Config, scheme *runtime.Scheme, podUID string) error {
+	if podUID == "" {
+		return fmt.Errorf("missing writer Pod UID")
+	}
+	c, err := client.New(cfg, client.Options{Scheme: scheme})
+	if err != nil {
+		return err
+	}
+	var list unstructured.UnstructuredList
+	list.SetGroupVersionKind(accessGVK("AppAccessPolicyList"))
+	if err = c.List(ctx, &list, client.InNamespace(PolicyNamespace)); err != nil {
+		if meta.IsNoMatchError(err) || apierrors.IsNotFound(err) {
+			return pruneAccessTransports(ctx, c, "", nil)
+		}
+		return err
+	}
+	if len(list.Items) == 0 {
+		return pruneAccessTransports(ctx, c, "", nil)
+	}
+	once, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var passErr = fmt.Errorf("withdrawal pending writer lease")
+	err = runWithWriter(once, cfg, scheme, podUID, func(run context.Context, writer client.Client) {
+		defer cancel()
+		passErr = errors.Join(reconcilePolicyPass(run, writer, false), pruneAccessTransports(run, writer, "", nil))
+	})
+	return errors.Join(err, passErr)
 }
 
 func runElected(ctx context.Context, lock resourcelock.Interface, writer func(context.Context)) error {
@@ -177,6 +215,7 @@ func reconcilePolicyPass(ctx context.Context, c client.Client, ready bool) error
 	if err := c.List(ctx, &list, client.InNamespace(PolicyNamespace)); err != nil {
 		return err
 	}
+	var pending error
 	// Withdrawal always precedes publication. A failing grant cannot keep
 	// the remaining grants from being revoked during the same pass.
 	for i := range list.Items {
@@ -193,7 +232,16 @@ func reconcilePolicyPass(ctx context.Context, c client.Client, ready bool) error
 		}
 		var err error
 		if !u.GetDeletionTimestamp().IsZero() || state == DesiredRevoked {
-			err = ReconcileAccessPolicy(ctx, c, u, true)
+			var b boundPolicy
+			b, err = readBinding(u)
+			if err == nil {
+				// Keep the separate transport worker and finalizer boundary. A
+				// successful delete request is not a withdrawal receipt.
+				err = errors.Join(b.withdraw(ctx, c), pruneAccessTransports(ctx, c, projectionOwner(b.policy), nil))
+				if err == nil {
+					err = ReconcileAccessPolicy(ctx, c, u, true)
+				}
+			}
 		} else {
 			var b boundPolicy
 			if b, err = readBinding(u); err == nil {
@@ -201,11 +249,11 @@ func reconcilePolicyPass(ctx context.Context, c client.Client, ready bool) error
 			}
 		}
 		if err != nil {
-			klog.Warningf("withdraw access policy %s: %v", u.GetName(), err)
+			pending = errors.Join(pending, fmt.Errorf("withdraw access policy %s: %w", u.GetName(), err))
 		}
 	}
-	if !ready {
-		return nil
+	if !ready || pending != nil {
+		return pending
 	}
 	for i := range list.Items {
 		if ctx.Err() != nil {

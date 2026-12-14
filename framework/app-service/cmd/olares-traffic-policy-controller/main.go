@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"k8s.io/klog/v2"
 	"os"
 	"time"
 
@@ -42,10 +44,6 @@ func run(ctx context.Context, cfg *rest.Config, probes string) error {
 	if err := app.AddToScheme(scheme.Scheme); err != nil {
 		return err
 	}
-	mgr, err := ctrl.NewManager(cfg, ctrl.Options{Scheme: scheme.Scheme, Metrics: metrics.Options{BindAddress: "0"}, HealthProbeBindAddress: probes})
-	if err != nil {
-		return err
-	}
 	kube, err := kubernetes.NewForConfig(cfg)
 	if err != nil {
 		return err
@@ -61,11 +59,63 @@ func run(ctx context.Context, cfg *rest.Config, probes string) error {
 	if err != nil {
 		return err
 	}
-	store, err := platform.Open(ctx, kube, dc)
-	if err != nil {
-		return fmt.Errorf("load platform traffic policy: %w", err)
+	degraded := false
+	for ctx.Err() == nil {
+		if degraded {
+			cleanup, stop := context.WithTimeout(ctx, 60*time.Second)
+			err = errors.Join(trafficpolicy.WithdrawPlatform(cleanup, kube, dc), access.WithdrawOnly(cleanup, meshConfig, scheme.Scheme, os.Getenv("POD_UID")))
+			stop()
+			if err != nil {
+				klog.Warningf("traffic withdrawal pending: %v", err)
+				if !waitForPolicyRetry(ctx) {
+					return nil
+				}
+				continue
+			}
+		}
+		store, err := platform.Open(ctx, kube, dc)
+		if err == nil {
+			err = serve(ctx, cfg, meshConfig, probes, kube, dc, store)
+			if !errors.Is(err, errSelection) || ctx.Err() != nil {
+				return err
+			}
+		}
+		if os.Getenv(platform.RequiredEnv) != "true" {
+			return fmt.Errorf("load platform traffic policy: %w", err)
+		}
+		klog.Warningf("traffic policy unavailable, withholding grants: %v", err)
+		if degraded && !waitForPolicyRetry(ctx) {
+			return nil
+		}
+		degraded = true
 	}
-	if err = mgr.Add(manager.RunnableFunc(store.Run)); err != nil {
+	return nil
+}
+
+func waitForPolicyRetry(ctx context.Context) bool {
+	select {
+	case <-ctx.Done():
+		return false
+	case <-time.After(5 * time.Second):
+		return true
+	}
+}
+
+var errSelection = errors.New("traffic selection invalidated")
+
+// Manager shutdown drains publishers and releases the readiness listener
+// before the supervisor enters withdrawal mode. Never run both in parallel.
+func serve(ctx context.Context, cfg, meshConfig *rest.Config, probes string, kube kubernetes.Interface, dc dynamic.Interface, store *platform.Store) error {
+	mgr, err := ctrl.NewManager(cfg, ctrl.Options{Scheme: scheme.Scheme, Metrics: metrics.Options{BindAddress: "0"}, HealthProbeBindAddress: probes})
+	if err != nil {
+		return err
+	}
+	if err = mgr.Add(manager.RunnableFunc(func(ctx context.Context) error {
+		if err := store.Run(ctx); err != nil && ctx.Err() == nil {
+			return errors.Join(errSelection, err)
+		}
+		return nil
+	})); err != nil {
 		return err
 	}
 	meshinagent.SetMeshControlPlaneReadyCheck(mesh.IsControlPlaneReady)
