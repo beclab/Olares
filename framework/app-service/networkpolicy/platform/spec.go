@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"reflect"
 	"strings"
 
 	"github.com/beclab/Olares/framework/app-service/networkpolicy/frameworkmesh"
@@ -64,7 +65,11 @@ func Seed() (*unstructured.Unstructured, error) {
 		row := v.(map[string]any)
 		ns, sa, _ := strings.Cut(row["caller"].(string), "/")
 		ref := sa
-		callers[ref] = map[string]any{"namespace": ns, "serviceAccount": sa, "selector": row["selector"]}
+		identity := map[string]any{"namespace": ns, "serviceAccount": sa, "selector": row["selector"]}
+		if previous, found := callers[ref]; found && !reflect.DeepEqual(previous, identity) {
+			return nil, fmt.Errorf("conflicting release identities for %s", ref)
+		}
+		callers[ref] = identity
 		pathType, ok := row["pathType"].(string)
 		if !ok {
 			pathType = "Exact"

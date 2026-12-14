@@ -191,7 +191,7 @@ func resolve(ctx context.Context, dc dynamic.Interface, cm *core.ConfigMap, o *u
 	if err := checkRecord(cm, o); err != nil {
 		return nil, "", err
 	}
-	names, err := serviceNames()
+	names, err := selectedNames(objectSpec(o))
 	if err != nil {
 		return nil, "", err
 	}

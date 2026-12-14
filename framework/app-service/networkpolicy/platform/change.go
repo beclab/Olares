@@ -129,7 +129,7 @@ func (s *Store) switchSelection(ctx context.Context, o *unstructured.Unstructure
 	a[AppliedChange] = id
 	a[DecisionUID] = string(change.GetUID())
 	next.SetAnnotations(a)
-	names, err := serviceNames()
+	names, err := selectedNames(objectSpec(next))
 	if err != nil {
 		return err
 	}

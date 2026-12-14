@@ -161,7 +161,7 @@ func tenantSettingsObjects(tenant string, callers []any, direct bool) []unstruct
 		out = append(out, objects...)
 	}
 	for _, e := range rules.FrameworkHTTP("tenant-settings") {
-		add(e, legacyDesktopRead(e))
+		add(e, legacyDesktopRead(e) || strings.HasPrefix(e.Name, "ext-"))
 	}
 	if direct {
 		for _, e := range rules.FrameworkHTTP("desktop-hami") {

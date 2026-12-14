@@ -178,7 +178,19 @@ func (d *delivery) definitions(root *unstructured.Unstructured) []*unstructured.
 	op := schemaObject(values("method", "path", "pathType"), object{"method": object{"type": "string", "maxLength": int64(16)}, "path": object{"type": "string", "maxLength": int64(2048)}, "pathType": object{"type": "string", "enum": values("Exact", "PathPrefix")}})
 	rules["properties"].(object)["receiverHTTP"] = object{"type": "object", "additionalProperties": object{"type": "array", "maxItems": int64(512), "items": op}}
 	names := slices.DeleteFunc(slices.Sorted(maps.Keys(d.files)), func(s string) bool { return s == "root" })
-	svc := schemaObject(values("service", "rules"), object{"service": object{"type": "string", "enum": values(names...)}, "rules": rules})
+	business := object{"type": "string", "maxLength": int64(40), "pattern": "^svc-[a-z0-9]([-a-z0-9]*[a-z0-9])?$"}
+	ns := object{"type": "string", "enum": values("os-framework", "os-platform")}
+	permission := schemaObject(values("name", "source", "namespace", "method", "path"), object{
+		"name": object{"type": "string", "maxLength": int64(63)}, "source": business, "namespace": ns,
+		"method": object{"type": "string", "enum": values("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")},
+		"path":   object{"type": "string", "maxLength": int64(512)},
+	})
+	rules["properties"].(object)["http"] = schemaObject(values("namespace", "port", "grants"), object{
+		"namespace": ns, "port": object{"type": "integer", "minimum": int64(1024), "maximum": int64(65535)},
+		"grants": object{"type": "array", "maxItems": int64(128), "items": permission},
+	})
+	service := object{"type": "string", "maxLength": int64(40), "pattern": "^(" + strings.Join(names, "|") + "|svc-[a-z0-9]([-a-z0-9]*[a-z0-9])?)$"}
+	svc := schemaObject(values("service", "rules"), object{"service": service, "rules": rules})
 	properties["spec"] = selectionSchema()
 	change := object{"selection": selectionSchema(), "generation": object{"type": "integer", "format": "int64", "minimum": int64(1)}, "action": object{"type": "string", "enum": values("Switch", "Repair")}}
 	for _, k := range []string{"installation", "root", "previous", "digest", "requester"} {
@@ -206,7 +218,10 @@ func (d *delivery) roles() []*unstructured.Unstructured {
 		}
 		result = append(result, role, binding)
 	}
-	var seeds, publishers []any
+	var seeds []any
+	// RBAC grants create only. The admission policy additionally requires
+	// membership in the specific receiver's publisher group.
+	publishers := []any{object{"apiGroup": rbacGroup, "kind": "Group", "name": "olares:traffic-service-publishers"}}
 	group := func(name string) object { return object{"apiGroup": rbacGroup, "kind": "Group", "name": name} }
 	for _, id := range slices.Sorted(maps.Keys(d.files)) {
 		seeds = append(seeds, platform.SeedPrefix+id)

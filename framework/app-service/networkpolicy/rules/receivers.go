@@ -2,6 +2,7 @@ package rules
 
 import (
 	"fmt"
+	"regexp"
 	"slices"
 )
 
@@ -55,6 +56,14 @@ func ReleaseReceivers() ReceiverHTTP {
 	}
 }
 
+// The installed Files provider role covers /seahub/api/* for the
+// authenticated desktop client only. Never extend the public share profile.
+var seahubRead = regexp.MustCompile("^/seahub/api/([a-zA-Z0-9_-]+/)*[a-zA-Z0-9_-]+/?$")
+
+func AdditionalFileRead(group string, op Operation) bool {
+	return group == "files-client" && op.Method == "GET" && op.PathType == "Exact" && len(op.Path) <= 512 && seahubRead.MatchString(op.Path)
+}
+
 func (groups ReceiverHTTP) Validate() error {
 	limits := ReleaseReceivers()
 	if len(groups) != len(limits) {
@@ -66,7 +75,7 @@ func (groups ReceiverHTTP) Validate() error {
 			return fmt.Errorf("invalid receiver group")
 		}
 		for i, v := range rows {
-			if !slices.Contains(reviewed, v) || slices.Contains(rows[:i], v) {
+			if (!slices.Contains(reviewed, v) && !AdditionalFileRead(name, v)) || slices.Contains(rows[:i], v) {
 				return fmt.Errorf("unreviewed or duplicate operation in %s", name)
 			}
 		}

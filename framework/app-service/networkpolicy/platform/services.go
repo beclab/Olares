@@ -199,18 +199,8 @@ func collect(service string, spec, merged document) error {
 			}
 			switch k {
 			case "receiverHTTP", "frameworkHTTP":
-				// Only an ordered subset of this receiver's reviewed operations.
-				ops, valid := row.([]any)
-				if !valid || ops == nil {
-					return fmt.Errorf("invalid operations")
-				}
-				rest := max.([]any)
-				for _, op := range ops {
-					idx := slices.IndexFunc(rest, func(v any) bool { return reflect.DeepEqual(v, op) })
-					if idx < 0 {
-						return fmt.Errorf("operation outside %s/%s", service, name)
-					}
-					rest = rest[idx+1:]
+				if err := validateOperations(service, k, name, row, max); err != nil {
+					return err
 				}
 			default:
 				if !reflect.DeepEqual(max, row) {
@@ -225,6 +215,7 @@ func collect(service string, spec, merged document) error {
 
 func compileServices(names []string, get func(string) (string, bool)) (*rules.Revision, error) {
 	merged := document{}
+	extra := map[string]document{}
 	for _, id := range names {
 		raw, ok := get(id)
 		if !ok {
@@ -234,7 +225,16 @@ func compileServices(names []string, get func(string) (string, bool)) (*rules.Re
 		if err := json.Unmarshal([]byte(raw), &spec); err != nil {
 			return nil, err
 		}
+		if businessID(id) {
+			extra[id] = spec
+			continue
+		}
 		if err := collect(id, spec, merged); err != nil {
+			return nil, err
+		}
+	}
+	for _, id := range slices.Sorted(maps.Keys(extra)) {
+		if err := addBusiness(id, extra[id], merged); err != nil {
 			return nil, err
 		}
 	}

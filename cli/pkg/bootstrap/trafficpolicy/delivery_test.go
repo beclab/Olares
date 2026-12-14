@@ -3,6 +3,7 @@ package trafficpolicy
 import (
 	"context"
 	"github.com/beclab/Olares/framework/app-service/networkpolicy/observation"
+	"github.com/beclab/Olares/framework/app-service/networkpolicy/rules"
 	auth "k8s.io/api/authentication/v1"
 	core "k8s.io/api/core/v1"
 	"testing"
@@ -110,6 +111,21 @@ func exerciseDelivery(t *testing.T, cfg *rest.Config, retry func() error) {
 			row["digest"] = digest
 		}
 	}
+	// A new dedicated receiver needs a scoped publisher, a switch and an
+	// independent reviewer, but no change to the installed controller.
+	extra := resource(part.GetAPIVersion(), part.GetKind(), "svc-reports-v1", object{"spec": object{"service": "svc-reports", "rules": object{"http": object{
+		"namespace": "os-platform", "port": int64(8123), "grants": []any{object{"name": "summary", "namespace": "os-framework", "source": "svc-reader", "method": "GET", "path": "/v1/summary"}},
+	}}}})
+	extra.SetAnnotations(map[string]string{platform.Binding: root.GetAnnotations()[platform.Binding], platform.Publisher: "reports"})
+	_, err = dc(as("reports", "olares:traffic-service-publishers")).Resource(platform.ServiceResource).Create(ctx, extra, meta.CreateOptions{})
+	require.Error(t, err)
+	saved, err := dc(as("reports", "olares:traffic-service-publishers", "olares:traffic-publishers:svc-reports")).Resource(platform.ServiceResource).Create(ctx, extra, meta.CreateOptions{})
+	require.NoError(t, err)
+	require.Equal(t, extra.Object["spec"], saved.Object["spec"])
+	require.False(t, rules.HasReceiver("svc-reports"))
+	extraDigest, err := bundle.ServiceDigest(saved.Object["spec"].(object))
+	require.NoError(t, err)
+	next["services"] = append(next["services"].([]any), object{"service": "svc-reports", "name": saved.GetName(), "uid": string(saved.GetUID()), "digest": extraDigest})
 	from, err := bundle.RootDigest(before)
 	require.NoError(t, err)
 	to, err := bundle.RootDigest(next)
@@ -156,6 +172,11 @@ func exerciseDelivery(t *testing.T, cfg *rest.Config, retry func() error) {
 		return o.GetGeneration() == 2 && loaded == to && o.GetAnnotations()[platform.DecisionUID] == string(req.GetUID())
 	}, 20*time.Second, 200*time.Millisecond)
 	require.NoError(t, platform.Read(ctx, controller))
+	calls := rules.ProtectedCalls("svc-reports")
+	require.Len(t, calls, 1)
+	require.Equal(t, "os-framework/svc-reader", calls[0].Caller)
+	require.Equal(t, "/v1/summary", calls[0].Path)
+	require.Len(t, rules.Operations("desktop-settings"), 1)
 }
 
 func checkVersionedReceipt(t *testing.T, cfg *rest.Config, writer dynamic.Interface, kube kubernetes.Interface) {
