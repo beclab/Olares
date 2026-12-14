@@ -255,6 +255,10 @@ func reconcilePolicyPass(ctx context.Context, c client.Client, ready bool) error
 	if !ready || pending != nil {
 		return pending
 	}
+	blocked, err := checkDirectTargets(ctx, c, list.Items)
+	if err != nil {
+		return err
+	}
 	for i := range list.Items {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -264,6 +268,9 @@ func reconcilePolicyPass(ctx context.Context, c client.Client, ready bool) error
 			continue
 		}
 		if value(u.Object, "spec", "desiredState") != DesiredActive || !u.GetDeletionTimestamp().IsZero() {
+			continue
+		}
+		if b, e := readBinding(u); e == nil && blocked[b.policy.ProjectionID] {
 			continue
 		}
 		if err := ReconcileAccessPolicy(ctx, c, u, true); err != nil {

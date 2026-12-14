@@ -2,10 +2,14 @@ package access
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
 	"reflect"
+	"slices"
+	"sort"
 	"strings"
 
 	catalog "github.com/beclab/Olares/framework/app-service/networkpolicy"
@@ -70,8 +74,7 @@ func (b boundPolicy) transportLegs() []accessTransportLeg {
 }
 
 // The standalone controller owns both transport legs and revalidates each destination.
-func (b boundPolicy) applyTransport(ctx context.Context, c client.Client) error {
-	var objects []DesiredObject
+func (b boundPolicy) collectTransport(ctx context.Context, c client.Client, objects *[]DesiredObject) error {
 	for _, leg := range b.transportLegs() {
 		if len(leg.from.selector) == 0 || len(leg.to.selector) == 0 ||
 			leg.backendPort < 1 || leg.backendPort > 65535 || leg.servicePort < 1 || leg.servicePort > 65535 {
@@ -119,18 +122,42 @@ func (b boundPolicy) applyTransport(ctx context.Context, c client.Client) error 
 			return err
 		}
 		u := &unstructured.Unstructured{Object: obj}
-		objects = append(objects, DesiredObject{GVK: u.GroupVersionKind(), Name: in.Name, Namespace: in.Namespace, Object: u})
+		*objects = append(*objects, DesiredObject{GVK: u.GroupVersionKind(), Name: in.Name, Namespace: in.Namespace, Object: u})
 	}
-	return applyProjections(ctx, c, objects)
+	return nil
+}
+
+const contributors = "access.olares.io/contributors"
+
+// Include both namespace incarnations, the actual workload selectors and
+// enforced ports. Two identical legs can serve several independent grants.
+func (b boundPolicy) legID(leg accessTransportLeg) string {
+	nsUID := func(ns string) string {
+		if ns == internalNamespace {
+			return bindingRef(b.scope, "gatewayRef").UID
+		}
+		if ns == b.policy.Namespace {
+			return bindingRef(b.target, "namespaceRef").UID
+		}
+		return bindingRef(b.source, "namespaceRef").UID
+	}
+	raw, _ := json.Marshal([]any{leg.from.namespace, nsUID(leg.from.namespace), leg.from.selector, leg.to.namespace, nsUID(leg.to.namespace), leg.to.selector, "TCP", leg.backendPort, 4143})
+	return fmt.Sprintf("grant-l4-%x", sha256.Sum256(raw))[:35]
 }
 
 func (b boundPolicy) transportPolicy(namespace, suffix string) netv1.NetworkPolicy {
+	id := projectionOwner(b.policy)
+	for _, leg := range b.transportLegs() {
+		if suffix == leg.name+"-ingress" && leg.to.namespace == namespace && len(leg.from.selector) > 0 && len(leg.to.selector) > 0 {
+			id = b.legID(leg)
+		}
+	}
 	return netv1.NetworkPolicy{
 		TypeMeta: metav1.TypeMeta{APIVersion: netv1.SchemeGroupVersion.String(), Kind: "NetworkPolicy"},
 		ObjectMeta: metav1.ObjectMeta{
-			Name: b.policy.ProjectionID + "-transport-" + suffix, Namespace: namespace,
+			Name: id + "-transport-" + suffix, Namespace: namespace,
 			Labels: map[string]string{
-				ManagedByLabel: ManagedByAccessPolicy, PolicyNameLabel: projectionOwner(b.policy),
+				ManagedByLabel: ManagedByAccessPolicy, PolicyNameLabel: id,
 				security.RouteControlComponentLabel: security.AccessTransportComponentValue,
 				catalog.PolicyClassLabel:            "app-access",
 			},
@@ -148,25 +175,68 @@ func SyncAccessTransports(ctx context.Context, c client.Client) error {
 	if err := c.List(ctx, &policies, client.InNamespace(PolicyNamespace)); err != nil && !meta.IsNoMatchError(err) && !apierrors.IsNotFound(err) {
 		return err
 	}
-	valid := map[string]bool{}
+	type shared struct {
+		object DesiredObject
+		owners []string
+	}
+	groups := map[string]*shared{}
 	var result error
 	for i := range policies.Items {
 		u := &policies.Items[i]
-		if objectMap(u.Object, "spec", "binding", "systemRuleRef") != nil {
+		if objectMap(u.Object, "spec", "binding", "systemRuleRef") != nil || u.GetDeletionTimestamp() != nil || value(u.Object, "spec", "desiredState") != DesiredActive {
 			continue
 		}
 		b, err := readBinding(u)
-		if err != nil {
-			result = errors.Join(result, err)
-			continue
+		if err == nil {
+			err = b.resolve(ctx, c)
 		}
-		valid[projectionOwner(b.policy)] = true
-		err = b.syncTransport(ctx, c, u)
+		if err == nil {
+			err = b.approvedTransportReady(ctx, c)
+		}
+		var objects []DesiredObject
+		if err == nil {
+			err = b.collectTransport(ctx, c, &objects)
+		}
+		if err == nil {
+			err = b.stillActive(ctx, c)
+		}
 		if err != nil {
 			result = errors.Join(result, fmt.Errorf("%s: %w", u.GetName(), err))
+			continue
+		}
+		for _, d := range objects {
+			id := d.Object.GetLabels()[PolicyNameLabel]
+			g := groups[id]
+			if g == nil {
+				g = &shared{object: d}
+				groups[id] = g
+			}
+			if g.object.Namespace != d.Namespace || g.object.Name != d.Name || !reflect.DeepEqual(g.object.Object.Object["spec"], d.Object.Object["spec"]) {
+				return fmt.Errorf("conflicting transport identity %s", id)
+			}
+			g.owners = append(g.owners, b.policy.ProjectionID)
 		}
 	}
-	return errors.Join(result, pruneAccessTransports(ctx, c, "", valid))
+	valid := map[string]bool{}
+	var desired []DesiredObject
+	for id, g := range groups {
+		sort.Strings(g.owners)
+		members := strings.Join(slices.Compact(g.owners), ",")
+		if len(members) > 65536 {
+			result = errors.Join(result, fmt.Errorf("transport contributor budget exceeded"))
+			continue
+		}
+		g.object.Object.SetAnnotations(map[string]string{contributors: members})
+		valid[id] = true
+		desired = append(desired, g.object)
+	}
+	if err := pruneAccessTransports(ctx, c, "", valid); err != nil {
+		return errors.Join(result, err)
+	}
+	for _, d := range desired {
+		result = errors.Join(result, applyProjections(ctx, c, []DesiredObject{d}))
+	}
+	return result
 }
 
 // Withdrawal uses the persisted ownership labels even if a bound Service or
@@ -192,26 +262,6 @@ func pruneAccessTransports(ctx context.Context, c client.Client, owner string, k
 	return result
 }
 
-func (b boundPolicy) syncTransport(ctx context.Context, c client.Client, u *unstructured.Unstructured) error {
-	if !u.GetDeletionTimestamp().IsZero() || b.policy.DesiredState != DesiredActive {
-		return pruneAccessTransports(ctx, c, projectionOwner(b.policy), nil)
-	}
-	err := b.resolve(ctx, c)
-	if err == nil {
-		err = b.approvedTransportReady(ctx, c)
-	}
-	if err == nil {
-		err = b.stillActive(ctx, c)
-	}
-	if err == nil {
-		err = b.applyTransport(ctx, c)
-	}
-	if err != nil {
-		return errors.Join(err, pruneAccessTransports(ctx, c, projectionOwner(b.policy), nil))
-	}
-	return nil
-}
-
 func (b boundPolicy) approvedTransportReady(ctx context.Context, c client.Client) error {
 	var desired []DesiredObject
 	if b.policy.RouteMode == RouteModeViaAppGateway {
@@ -231,17 +281,19 @@ func (b boundPolicy) approvedTransportReady(ctx context.Context, c client.Client
 		if err := b.checkTarget(ctx, c); err != nil {
 			return err
 		}
-		objects, err := activeLinkerd(b.policy)
+		groups, err := directObjects(b.policy)
 		if err != nil {
 			return err
 		}
-		desired = objects.all()
-		ok, err := routeReady(ctx, c, objects.route, "policy.linkerd.io", "Server", b.policy.Namespace, objects.server.Name, "")
-		if err != nil {
-			return err
-		}
-		if !ok {
-			return fmt.Errorf("target route is not accepted")
+		for _, objects := range groups {
+			desired = append(desired, objects.all()...)
+			ok, err := routeReady(ctx, c, objects.route, "policy.linkerd.io", "Server", b.policy.Namespace, objects.server.Name, "")
+			if err != nil {
+				return err
+			}
+			if !ok {
+				return fmt.Errorf("target route is not accepted")
+			}
 		}
 	}
 	for _, d := range desired {

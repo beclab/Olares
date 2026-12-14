@@ -93,7 +93,7 @@ func readBinding(u *unstructured.Unstructured) (boundPolicy, error) {
 	if targetUID == "" || targetPort < 1 || targetPort > 65535 {
 		return boundPolicy{}, fmt.Errorf("binding requires workload UID and container port")
 	}
-	p.ServerID = fmt.Sprintf("workload-%x", sha256.Sum256([]byte(fmt.Sprintf("%s/%d", targetUID, targetPort))))[:34]
+	p.ServerID = fmt.Sprintf("workload-%x", sha256.Sum256([]byte(fmt.Sprintf("%s/%s/%d/TCP", bindingRef(target, "namespaceRef").UID, targetUID, targetPort))))[:34]
 	if p.Namespace == "" || (p.DesiredState != DesiredActive && p.DesiredState != DesiredRevoked) {
 		return boundPolicy{}, fmt.Errorf("binding target namespace and desiredState are required")
 	}

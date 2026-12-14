@@ -104,7 +104,11 @@ func renderLinkerd(plan CompiledObjects, p PolicySpec) (linkerdObjects, error) {
 	o.identity = projection(identityGVK, p.Namespace, plan.MeshTLSAuthName, owner, map[string]any{
 		"identityRefs": []any{map[string]any{"kind": "ServiceAccount", "namespace": plan.IdentityNamespace, "name": plan.IdentityServiceAccount}},
 	})
-	o.route = projection(routeGVK, p.Namespace, plan.HTTPRouteName, owner, map[string]any{
+	routeOwner := owner
+	if sharedDirect(p) {
+		routeOwner = serverOwner
+	}
+	o.route = projection(routeGVK, p.Namespace, plan.HTTPRouteName, routeOwner, map[string]any{
 		"parentRefs": []any{o.server.ref()}, "rules": []any{map[string]any{"matches": httpMatches(p.Rules)}},
 	})
 	o.authorization = projection(authorizationGVK, p.Namespace, plan.AuthorizationPolicyName, owner, map[string]any{
@@ -144,6 +148,9 @@ func deleteMarkers(plan CompiledObjects, p PolicySpec) []DesiredObject {
 	}{
 		{identityGVK, plan.MeshTLSAuthName}, {authorizationGVK, plan.AuthorizationPolicyName}, {routeGVK, plan.HTTPRouteName},
 	} {
+		if resource.gvk == routeGVK && sharedDirect(p) {
+			continue
+		}
 		if resource.name != "" {
 			obj := projection(resource.gvk, p.Namespace, resource.name, projectionOwner(p), nil)
 			obj.Delete = true

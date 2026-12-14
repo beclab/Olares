@@ -4,7 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	netv1 "k8s.io/api/networking/v1"
 	"reflect"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/security"
@@ -55,25 +58,9 @@ func ReconcileAccessPolicy(ctx context.Context, c client.Client, u *unstructured
 		return b.reconcileGateway(ctx, c)
 	}
 	if err := b.checkTarget(ctx, c); err != nil {
-		return errors.Join(err, b.withdrawAllows(ctx, c))
+		return errors.Join(err, pruneDirectAllows(ctx, c, b.policy, nil))
 	}
-	objects, err := activeLinkerd(b.policy)
-	if err != nil {
-		return err
-	}
-	if err := applyProjections(ctx, c, []DesiredObject{objects.server, objects.identity, objects.route}); err != nil {
-		return errors.Join(err, b.withdrawAllows(ctx, c))
-	}
-	if ok, err := routeReady(ctx, c, objects.route, "policy.linkerd.io", "Server", b.policy.Namespace, objects.server.Name, ""); err != nil || !ok {
-		return errors.Join(err, fmt.Errorf("target route is not accepted for its current generation"), b.withdrawAllows(ctx, c))
-	}
-	if err := b.stillActive(ctx, c); err != nil {
-		return errors.Join(err, b.withdrawAllows(ctx, c))
-	}
-	if err := applyProjections(ctx, c, []DesiredObject{objects.authorization}); err != nil {
-		return errors.Join(err, b.withdrawAllows(ctx, c))
-	}
-	return nil
+	return b.publishDirect(ctx, c)
 }
 
 // A revoke receipt refers to the current immutable grant and generation. Only
@@ -98,6 +85,16 @@ func (b boundPolicy) confirmWithdrawal(ctx context.Context, c client.Client, u *
 			return fmt.Errorf("grant %s still has %s projections", u.GetName(), kind.Kind)
 		}
 	}
+	var transport unstructured.UnstructuredList
+	transport.SetGroupVersionKind(netv1.SchemeGroupVersion.WithKind("NetworkPolicyList"))
+	if err := c.List(ctx, &transport, client.MatchingLabels{ManagedByLabel: ManagedByAccessPolicy, security.RouteControlComponentLabel: security.AccessTransportComponentValue}); err != nil {
+		return err
+	}
+	for _, np := range transport.Items {
+		if slices.Contains(strings.Split(np.GetAnnotations()[contributors], ","), b.policy.ProjectionID) {
+			return fmt.Errorf("grant %s still has NetworkPolicyList contributions", u.GetName())
+		}
+	}
 	if u.GetDeletionTimestamp() != nil || withdrawalConfirmed(u) {
 		return nil
 	}
@@ -113,7 +110,7 @@ func (b boundPolicy) confirmWithdrawal(ctx context.Context, c client.Client, u *
 		}
 	}
 	conditions = append(filtered, map[string]any{"type": "Withdrawn", "status": "True", "reason": "ProjectionsRemoved",
-		"message": "Receiver permissions and transport grants have been withdrawn", "observedGeneration": u.GetGeneration(),
+		"message": "This grant no longer contributes receiver or transport permissions. Independent grants may remain.", "observedGeneration": u.GetGeneration(),
 		"lastTransitionTime": time.Now().UTC().Format(time.RFC3339)})
 	if u.Object["status"] == nil {
 		u.Object["status"] = map[string]any{}
@@ -128,6 +125,9 @@ func (b boundPolicy) withdraw(ctx context.Context, c client.Client) error {
 	b.policy.DesiredState = DesiredRevoked
 	if b.policy.RouteMode == RouteModeViaAppGateway {
 		return b.withdrawGateway(ctx, c)
+	}
+	if err := pruneDirectAllows(ctx, c, b.policy, nil); err != nil {
+		return err
 	}
 	return reconcileProjectedPolicy(ctx, c, b.policy)
 }
@@ -175,7 +175,17 @@ func applyProjections(ctx context.Context, c client.Client, desired []DesiredObj
 			}
 			continue
 		}
-		if reflect.DeepEqual(existing.Object["spec"], d.Object.Object["spec"]) {
+		changed := false
+		if members := d.Object.GetAnnotations()[contributors]; d.GVK.Kind == "NetworkPolicy" && members != "" && existing.GetAnnotations()[contributors] != members {
+			a := existing.GetAnnotations()
+			if a == nil {
+				a = map[string]string{}
+			}
+			a[contributors] = members
+			existing.SetAnnotations(a)
+			changed = true
+		}
+		if !changed && reflect.DeepEqual(existing.Object["spec"], d.Object.Object["spec"]) {
 			continue
 		}
 		existing.Object["spec"] = d.Object.Object["spec"]

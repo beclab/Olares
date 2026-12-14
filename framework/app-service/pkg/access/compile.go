@@ -63,6 +63,9 @@ func CompilePolicy(p PolicySpec, compilationEnabled bool) (CompiledObjects, erro
 		out.ServerName = p.ServerID + "-server"
 	}
 	out.HTTPRouteName = base + "-route"
+	if sharedDirect(p) && len(p.Rules) == 1 {
+		out.HTTPRouteName = matchID(p.ServerID, p.Rules[0])
+	}
 	out.AuthorizationPolicyName = base + "-authz"
 	out.MeshTLSAuthName = base + "-mtls"
 	out.NetworkPolicyName = base + "-np"

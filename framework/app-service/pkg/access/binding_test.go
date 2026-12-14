@@ -31,6 +31,7 @@ func TestApprovedBindingProjectsAndWithdrawsOnIdentityDrift(t *testing.T) {
 	require.NoError(t, err)
 	// First pass only records the deletion hook.
 	require.NoError(t, ReconcileAccessPolicy(ctx, c, u, true))
+	require.NoError(t, b.resolve(ctx, c))
 	plan, err := CompilePolicy(revoked(b.policy), true)
 	require.NoError(t, err)
 	mustAbsent(t, c, plan.AuthorizationPolicyName, b.policy.Namespace)
@@ -435,6 +436,7 @@ func TestSameTenantGrantWithdrawnOnOwnershipChange(t *testing.T) {
 				b, err := readBinding(policy)
 				require.NoError(t, err)
 				require.NoError(t, ReconcileAccessPolicy(ctx, c, policy, true))
+				require.NoError(t, b.resolve(ctx, c))
 				plan, err := CompilePolicy(revoked(b.policy), true)
 				require.NoError(t, err)
 				if err := ReconcileAccessPolicy(ctx, c, policy, true); err == nil {
@@ -507,6 +509,7 @@ func TestAdmissionOutageWithdrawsExistingAllowAndPreservesRevocation(t *testing.
 	b, err := readBinding(u)
 	require.NoError(t, err)
 	require.NoError(t, ReconcileAccessPolicy(ctx, c, u, true))
+	require.NoError(t, b.resolve(ctx, c))
 	plan, err := CompilePolicy(revoked(b.policy), true)
 	require.NoError(t, err)
 	if err := ReconcileAccessPolicy(ctx, c, u, true); err == nil {
