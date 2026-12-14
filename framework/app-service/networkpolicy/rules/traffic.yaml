@@ -132,6 +132,7 @@ listeners:
   files-desktop-http: {port: 8189, selector: {app: files}}
   files-backend-http: {port: 80, selector: {app: files}}
   vault-public-rpc: {port: 3000, selector: {app: vault-server}}
+  monitoring-desktop: {port: 8000, selector: {app: monitoring-server, traffic.olares.io/platform-mesh: "true"}}
 # The first Wizard Service is bound to an immutable namespace UID by the installer.
 wizardBootstrap: {listener: wizard-http, route: wizard-browser, pathPrefix: /, authentication: anonymous}
 legacyTAPR:
@@ -164,6 +165,15 @@ frameworkPrincipals:
 legacyMarketPrefix: /app-store/api/v2
 # HTTP capabilities on the framework app-service listener.
 frameworkHTTP:
+  monitoring-desktop-read:
+    - {name: monitoring-cluster, method: GET, path: '/kapis/monitoring.kubesphere.io/v1alpha3/cluster', pathType: Exact}
+    - {name: monitoring-cluster-slash, method: GET, path: '/kapis/monitoring.kubesphere.io/v1alpha3/cluster/', pathType: Exact}
+    - {name: monitoring-nodes, method: GET, path: '/kapis/monitoring.kubesphere.io/v1alpha3/nodes', pathType: Exact}
+    - {name: monitoring-user, method: GET, path: '/kapis/monitoring.kubesphere.io/v1alpha3/users/{tenant}', pathType: Exact}
+    - {name: monitoring-app-detail, method: GET, path: '/capi/app/detail', pathType: Exact}
+    - {name: monitoring-namespace-group, method: GET, path: '/capi/namespaces/group', pathType: Exact}
+    - {name: monitoring-overview, method: GET, path: '/capi/monitoring.kubesphere.io/v1alpha3/cluster', pathType: Exact}
+    - {name: monitoring-system-interfaces, method: GET, path: '/capi/system/ifs', pathType: Exact}
   tenant-progress:
     - {name: market-app-progress, method: GET, path: '^/app-service/v1/apps/[a-z0-9]([a-z0-9-]*[a-z0-9])?/status$', pathType: RegularExpression}
   legacy-user-apps:

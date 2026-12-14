@@ -274,6 +274,12 @@ func MeshPolicies(namespace string, objects []unstructured.Unstructured) []netv1
 
 	filesTenants := map[string]bool{}
 	for key := range resources {
+		if tenant, ok := strings.CutPrefix(key, "HTTPRoute/"+frameworkmesh.MonitoringDesktopPrefix); ok && frameworkmesh.DesktopMonitoringReceiver(tenant, read) {
+			p := tenantIngress(frameworkmesh.MonitoringDesktopPrefix+tenant, namespace, meshedSelector(rules.Receiver(frameworkmesh.MonitoringDesktopServer).Selector),
+				netv1.NetworkPolicyIngressRule{Ports: []netv1.NetworkPolicyPort{TCP(rules.ProxyPort())}, From: []netv1.NetworkPolicyPeer{namespacedPeer("user-space-"+tenant, meshedSelector(rules.WorkloadSelector("tenant-space.olares-app")))}})
+			p.Labels[TenantSourceLabel] = tenant
+			out = append(out, p)
+		}
 		if rest, ok := strings.CutPrefix(key, "HTTPRoute/"+frameworkmesh.FilesDesktopPrefix); ok {
 			entry, tenant, found := strings.Cut(rest, "-")
 			if found && !filesTenants[tenant] && frameworkmesh.DesktopFilesReceiver(tenant, entry, read) {

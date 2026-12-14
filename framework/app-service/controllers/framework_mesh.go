@@ -231,6 +231,9 @@ func (r *NetworkPolicyReconciler) frameworkTenantPolicies(ctx context.Context, r
 			if user.UID == "" || user.DeletionTimestamp != nil {
 				continue
 			}
+			if activeusers.IsActivated(&user) {
+				objects = append(objects, frameworkmesh.DesktopMonitoringGrants(tenant)...)
+			}
 			if activeusers.IsActivated(&user) && rules.HasReceiver(frameworkmesh.FilesDesktopServer) {
 				profile := desired.Files
 				if current, ok := rules.PlatformFiles(); ok {

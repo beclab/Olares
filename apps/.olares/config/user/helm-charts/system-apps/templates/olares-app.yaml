@@ -353,6 +353,32 @@ spec:
               retire_upstream settings.conf BackupServer backup:28080
               retire_upstream dashboard-control-hub.conf Middleware middleware:28080
 {{ if $direct }}
+              monitor_site() {
+                conf="$dest/nginxs/$1"
+                awk -v name="$2" -v upstream="http://$2;" '
+                  $1 == "upstream" && $2 == name && $3 == "{" {
+                    if (getline <= 0 || $1 != "server" || $2 != "monitoring:28080;" || NF != 2) exit 1
+                    if (getline <= 0 || $1 != "}" || NF != 1) exit 1
+                    removed++
+                    next
+                  }
+                  $1 == "proxy_pass" && $2 == upstream && NF == 2 {
+                    print "        proxy_pass http://127.0.0.1:3010/monitoring$request_uri;"
+                    replaced++
+                    next
+                  }
+                  { print }
+                  END { if (removed != 1 || replaced < 1) exit 1 }
+                ' "$conf" > "$conf.staged" || { echo "Unexpected Monitoring upstream in $1" >&2; return 1; }
+                mv "$conf.staged" "$conf"
+              }
+              monitor_site desktop.conf DesktopMonitoringServer
+              monitor_site settings.conf SettingsServer_Monitoring
+              monitor_site dashboard-control-hub.conf SettingsServer
+              if grep -F 'monitoring:28080' "$dest"/nginxs/*.conf >/dev/null; then
+                echo 'Unexpected legacy Monitoring upstream' >&2
+                exit 1
+              fi
               # The release image owns the location bodies (including upload and range
               # settings). Change only the known Files upstream and its identity headers.
               stage_files() {

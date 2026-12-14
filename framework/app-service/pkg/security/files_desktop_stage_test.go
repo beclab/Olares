@@ -47,9 +47,13 @@ func TestDesktopFilesStagesNativeAndLegacy(t *testing.T) {
 		const seahub = "location /seahub/ {\n proxy_pass http://seafile/;\n proxy_set_header X-Forwarded-Host $host;\n}\n"
 		source, dest := t.TempDir(), t.TempDir()
 		require.NoError(t, os.Mkdir(filepath.Join(source, "nginxs"), 0755))
+		monitoring := func(upstream string) string {
+			return "upstream " + upstream + " {\n server monitoring:28080;\n}\n" +
+				"location /kapis {\n proxy_pass http://" + upstream + ";\n}\n"
+		}
 		for name, conf := range map[string]string{
-			"market": marketProvider, "vault": "location /server {\n proxy_pass http://vault:28080;\n}\n", "dashboard-control-hub": controlMiddleware,
-			"settings": settingsBackup + strings.Repeat(location, 2), "share": strings.Repeat(location, 3), "files": strings.Repeat(location, 13) + seahub, "desktop": seahub,
+			"market": marketProvider, "vault": "location /server {\n proxy_pass http://vault:28080;\n}\n", "dashboard-control-hub": controlMiddleware + monitoring("SettingsServer"),
+			"settings": settingsBackup + monitoring("SettingsServer_Monitoring") + strings.Repeat(location, 2), "share": strings.Repeat(location, 3), "files": strings.Repeat(location, 13) + seahub, "desktop": monitoring("DesktopMonitoringServer") + seahub,
 		} {
 			require.NoError(t, os.WriteFile(filepath.Join(source, "nginxs", name+".conf"), []byte(conf), 0644))
 		}
@@ -59,6 +63,12 @@ func TestDesktopFilesStagesNativeAndLegacy(t *testing.T) {
 		cmd.Dir = source
 		output, err := cmd.CombinedOutput()
 		require.NoError(t, err, string(output))
+		for _, site := range []string{"desktop", "settings", "dashboard-control-hub"} {
+			file, err := os.ReadFile(filepath.Join(dest, "nginxs", site+".conf"))
+			require.NoError(t, err)
+			require.Equal(t, !direct, strings.Contains(string(file), "server monitoring:28080;"))
+			require.Equal(t, direct, strings.Contains(string(file), "proxy_pass http://127.0.0.1:3010/monitoring$request_uri;"))
+		}
 		for site, entry := range map[string]string{"settings": "settings", "files": "private", "share": "share", "desktop": "desktop"} {
 			file, err := os.ReadFile(filepath.Join(dest, "nginxs", site+".conf"))
 			require.NoError(t, err)

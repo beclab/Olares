@@ -4,6 +4,7 @@ import (
 	"maps"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/beclab/Olares/framework/app-service/networkpolicy/frameworkmesh"
@@ -506,4 +507,43 @@ func TestMarketDesktopTransportFollowsTheAcceptedTenantGrant(t *testing.T) {
 
 func meshedApp(app string) map[string]string {
 	return map[string]string{"app": app, "linkerd.io/control-plane-ns": "os-mesh"}
+}
+
+func TestMonitoringTransportFollowsTheAcceptedTenantGrant(t *testing.T) {
+	objects := frameworkmesh.DesktopMonitoringGrants("alice")
+	if len(objects) != 4 {
+		t.Fatalf("expected a route, identity, authorization and receiver, got %d", len(objects))
+	}
+	route := &objects[0]
+	route.SetGeneration(2)
+	rules, _, err := unstructured.NestedSlice(route.Object, "spec", "rules")
+	if err != nil || len(rules) != 1 {
+		t.Fatalf("unexpected Monitoring HTTP route: %v, %v", rules, err)
+	}
+	matches := rules[0].(map[string]any)["matches"].([]any)
+	for _, value := range matches {
+		match := value.(map[string]any)
+		path := match["path"].(map[string]any)
+		if match["method"] != "GET" || path["type"] != "Exact" {
+			t.Fatalf("unexpected Monitoring capability: %v", match)
+		}
+		if name := path["value"].(string); strings.Contains(name, "/users/") && !strings.HasSuffix(name, "/users/alice") {
+			t.Fatalf("unexpected Monitoring user scope in %s", name)
+		}
+	}
+	parents, _, _ := unstructured.NestedSlice(route.Object, "spec", "parentRefs")
+	route.Object["status"] = map[string]any{"parents": []any{map[string]any{"parentRef": parents[0], "controllerName": "linkerd.io/policy-controller", "conditions": []any{map[string]any{"type": "Accepted", "status": "True", "observedGeneration": int64(2)}}}}}
+	policies := MeshPolicies("os-framework", objects)
+	if len(policies) != 1 || policies[0].Name != "monitoring-desktop-alice" {
+		t.Fatalf("unexpected policies: %v", policies)
+	}
+	want := []netv1.NetworkPolicyIngressRule{{Ports: []netv1.NetworkPolicyPort{TCP(4143)}, From: []netv1.NetworkPolicyPeer{namespacedPeer("user-space-alice", meshedApp("olares-app"))}}}
+	if !reflect.DeepEqual(policies[0].Spec.Ingress, want) {
+		t.Fatalf("unexpected Monitoring ingress: %v", policies[0].Spec.Ingress)
+	}
+	objects[1] = frameworkmesh.DesktopMonitoringGrants("bob")[1]
+	objects[1].SetName("monitoring-desktop-alice")
+	if got := MeshPolicies("os-framework", objects); len(got) != 0 {
+		t.Fatalf("another tenant's identity enabled transport: %v", got)
+	}
 }
