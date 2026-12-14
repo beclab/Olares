@@ -115,6 +115,10 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
                   link: "/use-cases/mempalace",
                 },
                 {
+                  text: "Multica",
+                  link: "/use-cases/multica",
+                },
+                {
                   text: "OpenCode",
                   link: "/use-cases/opencode",
                   collapsed: true,
