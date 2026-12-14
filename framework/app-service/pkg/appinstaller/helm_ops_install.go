@@ -9,6 +9,7 @@ import (
 	"k8s.io/klog/v2"
 	"net/http/httputil"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/appcfg"
@@ -809,10 +810,12 @@ func startupPendingErr(pod *corev1.Pod, pendingFor time.Duration, isServerSide b
 	if pod.Status.Phase != corev1.PodPending {
 		return nil
 	}
+	var message string
 	if condition := podhealth.UnschedulableCondition(pod); condition != nil {
 		if pendingFor < podhealth.SchedulingGrace(condition, 0) {
 			return nil
 		}
+		message = strings.TrimSpace(condition.Message)
 	} else {
 		// A long scheduling wait should not use up the time to start a
 		// container on the node that finally accepted it.
@@ -827,10 +830,14 @@ func startupPendingErr(pod *corev1.Pod, pendingFor time.Duration, isServerSide b
 			return nil
 		}
 	}
+	err := errcode.ErrPodPending
 	if isServerSide {
-		return errcode.ErrServerSidePodPending
+		err = errcode.ErrServerSidePodPending
 	}
-	return errcode.ErrPodPending
+	if message != "" {
+		return fmt.Errorf("%w: %s", err, message)
+	}
+	return err
 }
 
 func (h *HelmOps) getPendingKind(pod *corev1.Pod) (string, error) {

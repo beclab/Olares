@@ -3,6 +3,7 @@ package appinstaller
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -106,6 +107,11 @@ func TestStartupPendingErr(t *testing.T) {
 			if !errors.Is(err, tc.want) {
 				t.Fatalf("err = %v, want %v", err, tc.want)
 			}
+			// A scheduler rejection carries the scheduler's message.
+			if len(tc.conditions) > 0 && tc.conditions[0].Reason == corev1.PodReasonUnschedulable &&
+				!strings.Contains(err.Error(), tc.conditions[0].Message) {
+				t.Fatalf("err = %q, want it to include %q", err, tc.conditions[0].Message)
+			}
 		})
 	}
 }
@@ -122,7 +128,8 @@ func TestStartupPendingWhileMemoryPressureTaintClears(t *testing.T) {
 	if err := startupPendingErr(pod, 5*time.Minute+10*time.Second, false); err != nil {
 		t.Fatalf("aborted during pressure recovery: %v", err)
 	}
-	if err := startupPendingErr(pod, 7*time.Minute, true); !errors.Is(err, errcode.ErrServerSidePodPending) {
+	if err := startupPendingErr(pod, 6*time.Minute, true); !errors.Is(err, errcode.ErrServerSidePodPending) ||
+		!strings.Contains(err.Error(), pod.Status.Conditions[0].Message) {
 		t.Fatalf("persistently blocked pod: %v", err)
 	}
 	pod.Status.Conditions[0] = corev1.PodCondition{
@@ -132,7 +139,7 @@ func TestStartupPendingWhileMemoryPressureTaintClears(t *testing.T) {
 	if err := startupPendingErr(pod, 5*time.Minute+20*time.Second, false); err != nil {
 		t.Fatalf("aborted container startup immediately after placement: %v", err)
 	}
-	if err := startupPendingErr(pod, 7*time.Minute, false); !errors.Is(err, errcode.ErrPodPending) {
+	if err := startupPendingErr(pod, 7*time.Minute, false); err != errcode.ErrPodPending {
 		t.Fatalf("expected normal post-placement startup timeout, got %v", err)
 	}
 }
