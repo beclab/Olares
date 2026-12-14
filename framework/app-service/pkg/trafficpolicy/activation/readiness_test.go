@@ -91,6 +91,25 @@ func TestActivationRouteReady(t *testing.T) {
 	}
 }
 
+func TestVaultMatchCannotSubstitutePostForPreflight(t *testing.T) {
+	check := activationRoute{"os-framework", "vault-public-rpc-preflight", "vault-public-rpc", "vault-preflight-alice", []string{"user-space-alice/bfl-wizard"}}
+	route := activationObject("gateway.networking.k8s.io/v1", "HTTPRoute", check.namespace, check.name)
+	match := func(path string) map[string]any {
+		return map[string]any{"method": "OPTIONS", "path": map[string]any{"type": "Exact", "value": path}}
+	}
+	one := match("/server")
+	route.Object["spec"] = map[string]any{
+		"parentRefs": []any{map[string]any{"group": "policy.linkerd.io", "kind": "Server", "name": check.parent}},
+		"rules":      []any{map[string]any{"matches": []any{one, match("/server/")}}},
+	}
+	require.True(t, exactActivationRoute(route, check))
+	one["method"] = "POST"
+	require.False(t, exactActivationRoute(route, check))
+	one["method"] = "OPTIONS"
+	one["path"] = map[string]any{"type": "PathPrefix", "value": "/"}
+	require.False(t, exactActivationRoute(route, check))
+}
+
 func TestActivationPodReady(t *testing.T) {
 	pod := corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{"linkerd.io/control-plane-ns": "os-mesh"}},

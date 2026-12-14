@@ -266,6 +266,20 @@ func TestDirectActivationEnrollmentAndRevocation(t *testing.T) {
 	if err != nil || len(all.Items) != 6 {
 		t.Fatalf("want only 3 Vault grants per tenant, got %d: %v", len(all.Items), err)
 	}
+	caps, err := r.api.Resource(accessAPI.WithResource("appcapabilitysets")).Namespace(accessNamespace).Get(ctx, capabilityRecord(r.system).GetName(), meta.GetOptions{})
+	require.NoError(t, err)
+	require.NoError(t, workloads.Create(ctx, caps))
+	for i := range all.Items {
+		require.NoError(t, workloads.Create(ctx, &all.Items[i]))
+	}
+	require.NoError(t, VerifyActivationGrants(ctx, workloads, "user-space-alice"))
+	require.NoError(t, VerifyActivationGrants(ctx, workloads, "user-space-bob"))
+	probe := systemObject("AppAccessPolicy", "system-first.activation-vault.bfl-wizard", nil)
+	require.NoError(t, workloads.Get(ctx, client.ObjectKeyFromObject(probe), probe))
+	probe.Object["spec"].(map[string]any)["desiredState"] = "Revoked"
+	require.NoError(t, workloads.Update(ctx, probe))
+	require.Error(t, VerifyActivationGrants(ctx, workloads, "user-space-alice"))
+	require.NoError(t, VerifyActivationGrants(ctx, workloads, "user-space-bob"))
 	identities := func(grant, ns string, names ...string) {
 		t.Helper()
 		o := get("MeshTLSAuthentication", grant, true)

@@ -4,6 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/beclab/Olares/framework/app-service/networkpolicy/platform"
+	"github.com/beclab/Olares/framework/app-service/networkpolicy/systemrules"
+	"github.com/beclab/Olares/framework/app-service/pkg/trafficpolicy"
+	"os"
 	"reflect"
 	"slices"
 	"strings"
@@ -39,9 +43,15 @@ func TenantReadiness(ctx context.Context, r client.Reader, check, space string) 
 	if check != "tenant-workloads" {
 		return fmt.Errorf("unknown tenant observation %q", check)
 	}
-	var marker corev1.ConfigMap
-	if err := r.Get(ctx, client.ObjectKey{Namespace: "os-framework", Name: "prepare-tenant-activation-mesh"}, &marker); err != nil {
-		return client.IgnoreNotFound(err)
+	if os.Getenv(platform.RequiredEnv) == "true" {
+		if err := trafficpolicy.VerifyActivationGrants(ctx, r, space); err != nil {
+			return fmt.Errorf("%w: %w", ErrTenantActivationPending, err)
+		}
+	} else {
+		var marker corev1.ConfigMap
+		if err := r.Get(ctx, client.ObjectKey{Namespace: "os-framework", Name: "prepare-tenant-activation-mesh"}, &marker); err != nil {
+			return client.IgnoreNotFound(err)
+		}
 	}
 	frontend := space + "/system-frontend"
 	wizard := space + "/bfl-wizard"
@@ -80,6 +90,9 @@ func appListReady(ctx context.Context, r client.Reader, user string) error {
 	server.SetGroupVersionKind(security.AppServiceAPIServerGVK)
 	err := r.Get(ctx, client.ObjectKey{Namespace: ns, Name: "app-service-api"}, server)
 	if apierrors.IsNotFound(err) || meta.IsNoMatchError(err) {
+		if os.Getenv(platform.RequiredEnv) == "true" {
+			return ErrTenantActivationPending
+		}
 		return nil
 	}
 	if err != nil {
@@ -148,6 +161,9 @@ func activationRouteReady(ctx context.Context, kube client.Reader, check activat
 	if err != nil || route == nil || !frameworkmesh.ServerRouteAccepted(route, check.parent, appList) {
 		return false, err
 	}
+	if os.Getenv(platform.RequiredEnv) == "true" && !exactActivationRoute(route, check) {
+		return false, nil
+	}
 	if appList && !exactAppListRoute(route, check) {
 		return false, nil
 	}
@@ -196,4 +212,31 @@ func exactAppListRoute(route *unstructured.Unstructured, check activationRoute) 
 			"method": "GET", "path": map[string]any{"type": "Exact", "value": "/app-service/v1/user-apps/" + tenant},
 		}}}},
 	})
+}
+
+// Compare the complete reviewed match so an unrelated Accepted route cannot
+// satisfy readiness. In particular preflight must not inherit the POST grant.
+func exactActivationRoute(route *unstructured.Unstructured, check activationRoute) bool {
+	var paths, methods []string
+	switch {
+	case check.name == "bfl-api-frontend-apps":
+		paths = []string{"/bfl/backend/v1/myapps"}
+		methods = []string{"POST", "OPTIONS"}
+	case strings.HasPrefix(check.name, "auth-reset-"):
+		paths = []string{"/api/reset/" + strings.TrimPrefix(check.name, "auth-reset-") + "/password"}
+		methods = []string{"POST"}
+	case check.name == "vault-public-rpc", check.name == "vault-public-rpc-preflight":
+		paths = []string{"/server", "/server/"}
+		methods = []string{"POST"}
+		if check.name == "vault-public-rpc-preflight" {
+			methods[0] = "OPTIONS"
+		}
+	case strings.HasPrefix(check.name, "bfl-list-"):
+		return exactAppListRoute(route, check)
+	default:
+		return false
+	}
+	reviewed := systemrules.Route{Paths: paths, Methods: methods}
+	expected := frameworkmesh.ActivationObjects(check.parent, check.name, check.grant, reviewed.Matches(), nil, true)
+	return reflect.DeepEqual(route.Object["spec"], expected[0].Object["spec"])
 }

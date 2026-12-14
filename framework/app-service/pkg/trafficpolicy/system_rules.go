@@ -57,16 +57,19 @@ func ensureRecord(ctx context.Context, api dynamic.ResourceInterface, want *unst
 	return live, nil
 }
 
-func (r *releaseMeshReconciler) systemCapabilities(ctx context.Context) (*unstructured.Unstructured, error) {
-	c := r.system
+func capabilityRecord(c *systemrules.Catalog) *unstructured.Unstructured {
 	var capabilities []any
 	for _, route := range c.Routes {
 		capabilities = append(capabilities, map[string]any{"id": route.Name, "serviceKey": route.Service, "portName": route.PortName, "protocol": "HTTP", "rules": route.Rules()})
 	}
 	spec := map[string]any{"release": map[string]any{"applicationId": "olares-activation", "publisherId": "olares", "version": strconv.FormatInt(c.Revision, 10), "artifactDigest": c.Digest}, "reviewRef": "olares-platform-policy", "capabilities": capabilities}
-	want := systemObject("AppCapabilitySet", "system-activation-"+c.Digest[7:31], spec)
+	return systemObject("AppCapabilitySet", "system-activation-"+c.Digest[7:31], spec)
+}
+
+func (r *releaseMeshReconciler) systemCapabilities(ctx context.Context) (*unstructured.Unstructured, error) {
+	want := capabilityRecord(r.system)
 	live, err := ensureRecord(ctx, r.api.Resource(accessAPI.WithResource("appcapabilitysets")).Namespace(accessNamespace), want)
-	if err == nil && !reflect.DeepEqual(live.Object["spec"], spec) {
+	if err == nil && !reflect.DeepEqual(live.Object["spec"], want.Object["spec"]) {
 		return nil, fmt.Errorf("published system capability set differs from installer catalog")
 	}
 	return live, err
@@ -156,7 +159,7 @@ type systemObservation struct {
 
 const systemTargetLabel = "access.olares.io/system-target"
 
-func (r *releaseMeshReconciler) systemGrant(ctx context.Context, ns string, route systemrules.Route, src systemrules.Endpoint, source, target map[string]any, revoked map[string]bool) (systemObservation, error) {
+func (r *releaseMeshReconciler) expectedGrant(ns string, route systemrules.Route, src systemrules.Endpoint, source, target map[string]any) *unstructured.Unstructured {
 	profile := map[string]any{"workloadClass": "System", "ownership": "Platform"}
 	scope := map[string]any{"relation": "SystemDefault", "delivery": "Direct", "userContext": "WorkloadOnly", "sourceProfile": profile, "targetProfile": profile}
 	ref := map[string]any{"ruleId": route.Name, "revision": r.system.Revision, "catalogDigest": r.system.Digest}
@@ -169,6 +172,13 @@ func (r *releaseMeshReconciler) systemGrant(ctx context.Context, ns string, rout
 	name := "system-" + uid + "." + route.Name + "." + src.Account
 	want := systemObject("AppAccessPolicy", name, map[string]any{"desiredState": "Active", "binding": binding})
 	want.SetLabels(map[string]string{systemTargetLabel: ns})
+	return want
+}
+
+func (r *releaseMeshReconciler) systemGrant(ctx context.Context, ns string, route systemrules.Route, src systemrules.Endpoint, source, target map[string]any, revoked map[string]bool) (systemObservation, error) {
+	want := r.expectedGrant(ns, route, src, source, target)
+	name := want.GetName()
+	binding := want.Object["spec"].(map[string]any)["binding"].(map[string]any)
 	api := r.api.Resource(accessAPI.WithResource("appaccesspolicies")).Namespace(accessNamespace)
 	live, err := ensureRecord(ctx, api, want)
 	if err != nil {
