@@ -5,8 +5,8 @@ head:
   - - meta
     - name: keywords
       content: "Olares, Rerun, Supabase, email sign-in, browser engine"
-app_version: "0.1.20"
-doc_version: "1.9"
+app_version: "0.1.21"
+doc_version: "1.10"
 doc_updated: "2026-12-14"
 ---
 
@@ -27,15 +27,31 @@ Use the existing local **Supabase** Market app (0.0.15 or later) under the same 
 
 ## Get the Supabase service role key
 
-Use this guide for a fresh installation. Version 0.1.20 cannot migrate files from Supabase Storage automatically. Keep your existing installation if you already have a workspace.
+Use this guide for a fresh installation. Version 0.1.21 cannot migrate files from Supabase Storage automatically. Keep your existing installation if you already have a workspace.
 
 As an administrator, copy the existing `SERVICE_ROLE_KEY` (`service_role`). Reading it leaves other apps’ keys unchanged. This key can bypass row-level security. Keep it in your private terminal and the installation form.
 
-**Get the command from Lares**
+Choose one of the following methods. Paste the value into `SUPABASE_SECRET_KEY` in the Rerun installation form. Keep it out of chat and screenshots.
 
-Ask Lares to “Find the running Studio pod for my local Supabase Market app. Give me a read-only terminal command to retrieve SERVICE_ROLE_KEY from /runtime/keys.env in the studio container. Keep the key out of this chat.” Run the command in your administrator terminal.
+### Ask Lares for a command
 
-**Use the Olares CLI**
+If you have the Olares CLI installed, copy this prompt into Lares.
+
+> Find the running pod that contains the studio container for my local Supabase Market app. Give me a read-only Olares CLI command with the actual namespace and pod name to print only SERVICE_ROLE_KEY from /runtime/keys.env. Do not run the command, read the key, or display its value in chat.
+
+Review the command and run it in your local administrator terminal. If you do not have the CLI, use Control Hub.
+
+### Use Control Hub
+
+1. Open **Control Hub** and select **Browse**. Choose the Supabase namespace, such as `supabase-one` for the user `one`.
+2. Under **Deployments**, select `supabase` and open **Pods**. Select the running pod whose name starts with `supabase-`.
+3. Open the terminal for the `studio` container and run the following command.
+
+   ```sh
+   . /runtime/keys.env && printenv SERVICE_ROLE_KEY
+   ```
+
+### Use the Olares CLI
 
 Replace `USER` with the Olares username that owns Supabase. Run the first command and find the running `supabase-…` pod that contains the `studio` container. Replace `POD` in the second command with its full name.
 

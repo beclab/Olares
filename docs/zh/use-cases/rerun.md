@@ -5,8 +5,8 @@ head:
   - - meta
     - name: keywords
       content: "Olares, Rerun, Supabase, 邮箱登录, 浏览器引擎"
-app_version: "0.1.20"
-doc_version: "1.9"
+app_version: "0.1.21"
+doc_version: "1.10"
 doc_updated: "2026-12-14"
 ---
 
@@ -31,15 +31,31 @@ Rerun 为 AI 同事提供浏览器和可持久保存的文件。你可以复用�
 
 ## 获取 Supabase 服务角色密钥
 
-本指南适用于全新安装。0.1.20 不会自动迁移旧版存放在 Supabase Storage 中的文件。已有工作区请保留原安装。
+本指南适用于全新安装。0.1.21 不会自动迁移旧版存放在 Supabase Storage 中的文件。已有工作区请保留原安装。
 
 管理员只需复制现有的 `SERVICE_ROLE_KEY`（`service_role`）。读取密钥不会轮换其他应用的密钥。此密钥可绕过行级安全策略，请仅在本机终端查看并粘贴到安装表单。
 
-**通过 Lares 获取命令**
+以下三种方式任选一种。将查到的值粘贴到 Rerun 安装表单的 `SUPABASE_SECRET_KEY` 字段。请勿将密钥发到聊天中或截屏分享。
 
-向 Lares 提问：“请找到本机市场版 Supabase 正在运行的 Studio Pod，给我一条在本机终端从 studio 容器的 /runtime/keys.env 读取 SERVICE_ROLE_KEY 的只读命令。聊天里只给命令，不显示密钥值。”在管理员终端运行返回的命令。
+### 向 Lares 询问命令
 
-**通过 Olares CLI 获取密钥**
+如果本机已安装 Olares CLI，可以将下面这段话复制给 Lares。
+
+> 请找到本机市场版 Supabase 中包含 studio 容器且正在运行的 Pod。请用实际的命名空间和 Pod 名称，给我一条只读的 Olares CLI 命令，用于从 /runtime/keys.env 中只输出 SERVICE_ROLE_KEY。请勿执行这条命令，也不要读取密钥或在对话中显示密钥值。
+
+检查 Lares 返回的命令，在本机管理员终端执行。如果没有安装 CLI，可使用下面的 Control Hub 方式。
+
+### 通过 Control Hub 获取密钥
+
+1. 打开 **Control Hub（控制面板）**，点击**浏览**，选择 Supabase 的命名空间。例如，用户 `one` 对应的命名空间为 `supabase-one`。
+2. 在**部署**下选择 `supabase`，打开**容器组**，选择名称以 `supabase-` 开头且正在运行的 Pod。
+3. 打开 `studio` 容器的终端，执行以下命令。
+
+   ```sh
+   . /runtime/keys.env && printenv SERVICE_ROLE_KEY
+   ```
+
+### 通过 Olares CLI 获取密钥
 
 将 `USER` 替换为安装 Supabase 的 Olares 用户名。运行第一条命令，找到名称以 `supabase-` 开头且包含 `studio` 容器的运行中 Pod。用完整的 Pod 名称替换第二条命令中的 `POD`。
 
