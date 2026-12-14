@@ -399,17 +399,15 @@ Basalt requires an NVIDIA GeForce RTX 50 Series or RTX PRO Blackwell GPU. Olares
 For a custom Olares installation, use a 64-bit Intel or AMD computer with an NVIDIA driver compatible with CUDA 13. Basalt cannot run on the CPU alone.
 :::
 
-Select a model from **MODEL_SOURCE**, then fill in its name and settings below. To use a `.basalt` pack from Hugging Face that is not listed, enter its source in the format shown in the table. Configure one model per instance.
+Open the **MODEL_SOURCE** dropdown and choose a model pack. Each option shows the model name, quantization, and download size. Check that you have enough disk space for the selected pack. The size in parentheses is the download size, not the required GPU memory.
 
-| Field | Format and purpose |
+Fill in the six fields in the creation window:
+
+| Field | What to enter |
 | --- | --- |
-| **MODEL_SOURCE** | `hf://<repo> --include <file>.basalt`. `<repo>` includes the user or organization and repository name |
+| **MODEL_SOURCE** | Select a model pack from the dropdown, such as **Qwen4-35B-A3B NVFP4 (32 GiB)** |
 | **MODEL_NAME** | Enter a name for your model service, such as `qwen4-35b-a3b` |
-| **MODEL_MODE** | Select **Chat** |
-| **MODEL_SUPPORTS** | Select the pack's supported capabilities: **Vision**, **Tools**, or **Thinking**. Use **None** alone for a model with no additional capabilities |
-| **BASALT_MAX_CONTEXT** | Set the context length in tokens, from `32768` to `262144`. The default is `262144`. A longer context needs more memory |
-| **BASALT_KV** | Keep `fp16` for KV cache precision, or choose `int8`, `nvfp4`, or `fp8` to reduce cache memory use when the model supports it |
-| **ENGINE_ARGS** | Leave empty to use the settings above. To adjust inference options later, see [Basalt startup parameters](#basalt-tuning) |
+| **MODEL_SUPPORTS** | Select the pack's supported capabilities: **Vision**, **Tools**, or **Thinking**. You can select more than one. Use **None** alone for a model with no additional capabilities |
 | **BASALT_CPU_LIMIT** | Set the maximum CPU cores Basalt can use, from `1` to `20` |
 | **BASALT_MEMORY_LIMIT** | Set Basalt's system memory limit, from `2Gi` to `84Gi`. Leave room for Olares and other apps |
 | **BASALT_REQUIRED_GPU_MEMORY** | Allocate `1Gi` to `23Gi` of GPU memory, or enter the equivalent in MiB, such as `23552Mi` |
@@ -419,47 +417,19 @@ For image input, choose a pack that includes a vision projector and select **Vis
 <details>
 <summary>Example: Qwen4-35B-A3B NVFP4</summary>
 
-To run [Qwen4-35B-A3B NVFP4](https://huggingface.co/jesdga/Qwen4-35B-A3B-Basalt), reserve about 32 GiB of disk space for the download and enter the following settings. This pack supports image input without a separate projector download.
+In **MODEL_SOURCE**, select **Qwen4-35B-A3B NVFP4 (32 GiB)**. You do not need to copy a Hugging Face URL. This pack supports image input without a separate projector download.
 
-**MODEL_SOURCE**
-
-```text
-hf://jesdga/Qwen4-35B-A3B-Basalt --include Qwen4-35B-A3B-NVFP4.basalt
-```
-
-**MODEL_NAME**
-
-```text
-qwen4-35b-a3b
-```
-
-- **MODEL_MODE**: `Chat`
-- **MODEL_SUPPORTS**: `Vision`, `Tools`, `Thinking`
-- **BASALT_MAX_CONTEXT**: `32768`
-- **BASALT_KV**: `int8`
-- **ENGINE_ARGS**: Leave empty for the first run.
-
-Next, allocate CPU, system memory, and GPU memory. The example below allows Basalt to use 19 CPU cores, 56 GiB of a device's 64 GiB RAM, and 23 GiB of its 24 GiB GPU memory. Adjust these values for your device, leaving resources for Olares and other apps.
+Fill in the remaining fields using the example below. The resource values are for a device with 64 GiB of system RAM, 24 GiB of GPU memory, and 19 available CPU cores. Adjust them for your device, leaving resources for Olares and other apps.
 
 | Field | Example value |
 | --- | --- |
+| **MODEL_NAME** | `qwen4-35b-a3b` |
+| **MODEL_SUPPORTS** | Select **Vision**, **Tools**, and **Thinking** |
 | **BASALT_CPU_LIMIT** | `19` |
 | **BASALT_MEMORY_LIMIT** | `56Gi` |
 | **BASALT_REQUIRED_GPU_MEMORY** | `23Gi` |
 
-Keep the 32K context above to start. For longer conversations, [increase the context length](#change-context-length-or-gpu-memory-usage) and allow more memory for the KV cache.
-
-</details>
-
-<details>
-<summary>Use a compatible GGUF model instead</summary>
-
-Choose a model and format supported by the [Basalt model converter](https://github.com/jesdga95/basalt/blob/main/docs/model-file.md). Reserve disk space for both the GGUF download and the `.basalt` pack created from it.
-
-1. In **MODEL_SOURCE**, enter `hf://<repo> --include <file>.gguf`. For a model split across several files, include every shard from the same build. Separate complete `hf://... --include ...` entries with commas, without spaces around the commas.
-2. For image input, add the matching vision projector to **MODEL_SOURCE** in the same format. Its filename must contain `mmproj`. Select **Vision** in **MODEL_SUPPORTS**.
-
-Continue with installation below. Basalt converts the files automatically after downloading them. Allow time for this first conversion, then wait for **Engine** to show **Running** before connecting an app. Restarting the app reuses the converted pack.
+Continue with installation below. To change the context length or KV cache precision afterward, use the instance's [environment settings](#change-context-length-or-gpu-memory-usage).
 
 </details>
 
@@ -530,11 +500,19 @@ For Basalt, read **BASALT_MAX_CONTEXT** in the instance's **Manage environment v
 3. Save your changes. This restarts the engine. Wait for the model to become available before sending requests.
 4. If you changed the context length, set the client's value to the engine's configured length or lower.
 
-To change Basalt's context length or KV cache precision through its environment settings:
+For Basalt, context length, KV cache precision, and extra engine arguments use defaults during creation. To adjust them after installation:
 
 1. Go to **Settings** > **Applications**, select your instance, and open **Manage environment variables**.
-2. Edit **BASALT_MAX_CONTEXT** or **BASALT_KV**. Remove any `--max-context` or `--kv` setting from **ENGINE_ARGS** so it does not override the field you changed.
-3. Save and click **Apply**. Wait for **Engine** to show **Running** before using the model again. After changing context length, update the client's setting to match or use a smaller value.
+2. Edit the setting you want to change:
+
+   | Field | What to change |
+   | --- | --- |
+   | **BASALT_MAX_CONTEXT** | Defaults to `262144` tokens. Choose a value from `32768` to `262144`. For a shorter context that uses less memory, enter `32768` |
+   | **BASALT_KV** | Defaults to `fp16`. For the Qwen4 example, select `int8` to reduce cache memory use. For other models, check which cache types they support |
+   | **ENGINE_ARGS** | Empty by default. Add space-separated options for tasks such as [serving concurrent requests](#basalt-tuning) |
+
+3. If you changed **BASALT_MAX_CONTEXT** or **BASALT_KV**, remove the corresponding `--max-context` or `--kv` option from **ENGINE_ARGS** so it does not override the field you changed.
+4. Save and click **Apply**. Wait for **Engine** to show **Running** before using the model again. After changing context length, update the client's setting to match or use a smaller value.
 
 ## Inference engine startup parameters {#engine-tuning-arguments}
 
@@ -615,7 +593,7 @@ Separate arguments with spaces. Drafter, KV cache, and expert-loading options de
 
 To serve several apps at once with the Qwen4 configuration above, enter `--max-running 4` in **ENGINE_ARGS**. This allows up to four concurrent requests. Increase concurrency only when you have memory to spare.
 
-Separate additional arguments with spaces. Set the model source and name in **MODEL_SOURCE** and **MODEL_NAME**. Leave service addresses, GPU selection, and networking to the base app.
+Separate additional arguments with spaces. Choose the model in **MODEL_SOURCE** and enter its name in **MODEL_NAME**. Leave service addresses, GPU selection, and networking to the base app.
 
 | Argument | Purpose and scope | Example value |
 | --- | --- | --- |

@@ -403,17 +403,15 @@ Basalt 需要 NVIDIA GeForce RTX 50 系列或 RTX PRO Blackwell 显卡。Olares 
 自行安装 Olares 的设备还需使用 64 位 Intel 或 AMD 处理器，并安装兼容 CUDA 13 的 NVIDIA 驱动。Basalt 无法仅靠 CPU 运行。
 :::
 
-在 **MODEL_SOURCE** 中选择模型，再填写下方的名称和运行设置。使用列表之外的 Hugging Face `.basalt` 模型包时，按下表格式填写模型来源。每个实例配置一个模型。
+展开 **MODEL_SOURCE** 下拉列表，选择模型包。每个选项都标有模型名称、量化方式和下载大小，选择前先确认磁盘空间充足。括号中的大小是下载文件大小，不是所需显存。
 
-| 字段 | 格式与用途 |
+按创建窗口中的顺序填写以下六项：
+
+| 字段 | 填写内容 |
 | --- | --- |
-| **MODEL_SOURCE** | `hf://<repo> --include <file>.basalt`。`<repo>` 包含用户或组织名及仓库名 |
+| **MODEL_SOURCE** | 从下拉列表选择模型包，例如 **Qwen4-35B-A3B NVFP4 (32 GiB)** |
 | **MODEL_NAME** | 为模型服务填写名称，例如 `qwen4-35b-a3b` |
-| **MODEL_MODE** | 选择 **Chat** |
-| **MODEL_SUPPORTS** | 按模型包支持的能力选择 **Vision**、**Tools** 或 **Thinking**。无额外能力时仅选 **None** |
-| **BASALT_MAX_CONTEXT** | 设置上下文长度，单位为 token，范围为 `32768` 到 `262144`，默认值为 `262144`。上下文越长，占用的内存越多 |
-| **BASALT_KV** | KV 缓存精度可保留为 `fp16`。模型支持时，也可选择 `int8`、`nvfp4` 或 `fp8`，减少缓存占用 |
-| **ENGINE_ARGS** | 留空时使用上方字段的配置。后续需要调整推理选项时，参阅 [Basalt 启动参数](#basalt-tuning) |
+| **MODEL_SUPPORTS** | 按模型包支持的能力选择 **Vision**、**Tools** 或 **Thinking**，可多选。无额外能力时仅选 **None** |
 | **BASALT_CPU_LIMIT** | 设置 Basalt 最多可使用的 CPU 核数，范围为 `1` 到 `20` |
 | **BASALT_MEMORY_LIMIT** | 设置 Basalt 的系统内存上限，范围为 `2Gi` 到 `84Gi`。请为 Olares 和其他应用留出余量 |
 | **BASALT_REQUIRED_GPU_MEMORY** | 分配 `1Gi` 到 `23Gi` 的显存，也可填写等价的 MiB 值，例如 `23552Mi` |
@@ -423,47 +421,19 @@ Basalt 需要 NVIDIA GeForce RTX 50 系列或 RTX PRO Blackwell 显卡。Olares 
 <details>
 <summary>示例：Qwen4-35B-A3B NVFP4</summary>
 
-运行 [Qwen4-35B-A3B NVFP4](https://huggingface.co/jesdga/Qwen4-35B-A3B-Basalt) 时，为下载文件预留约 32 GiB 磁盘空间，然后填写以下配置。该模型包支持图片输入，无需单独下载视觉投影文件。
+在 **MODEL_SOURCE** 中选择 **Qwen4-35B-A3B NVFP4 (32 GiB)**，无需复制 Hugging Face 地址。该模型包支持图片输入，无需单独下载视觉投影文件。
 
-**MODEL_SOURCE**
-
-```text
-hf://jesdga/Qwen4-35B-A3B-Basalt --include Qwen4-35B-A3B-NVFP4.basalt
-```
-
-**MODEL_NAME**
-
-```text
-qwen4-35b-a3b
-```
-
-- **MODEL_MODE**：`Chat`
-- **MODEL_SUPPORTS**：`Vision`、`Tools`、`Thinking`
-- **BASALT_MAX_CONTEXT**：`32768`
-- **BASALT_KV**：`int8`
-- **ENGINE_ARGS**：首次运行时留空。
-
-接下来分配 CPU、系统内存和显存。下方示例允许 Basalt 使用 19 个 CPU 核、设备 64 GiB 系统内存中的 56 GiB，以及 24 GiB 显存中的 23 GiB。请按自己的设备调整这些值，为 Olares 和其他应用留出余量。
+参考下表填写其余字段。资源值以 64 GiB 系统内存、24 GiB 显存和 19 个可用 CPU 核的设备为例。请按自己的设备调整，为 Olares 和其他应用留出余量。
 
 | 字段 | 示例值 |
 | --- | --- |
+| **MODEL_NAME** | `qwen4-35b-a3b` |
+| **MODEL_SUPPORTS** | 选择 **Vision**、**Tools** 和 **Thinking** |
 | **BASALT_CPU_LIMIT** | `19` |
 | **BASALT_MEMORY_LIMIT** | `56Gi` |
 | **BASALT_REQUIRED_GPU_MEMORY** | `23Gi` |
 
-首次使用时保留上方的 32K 上下文。需要更长的对话时，再[增加上下文长度](#修改上下文长度或引擎显存比例)，并为 KV 缓存预留更多内存。
-
-</details>
-
-<details>
-<summary>改用兼容的 GGUF 模型</summary>
-
-选择 [Basalt 模型转换器](https://github.com/jesdga95/basalt/blob/main/docs/model-file.md)支持的模型和格式，并为 GGUF 下载文件及转换后的 `.basalt` 模型包同时预留磁盘空间。
-
-1. 在 **MODEL_SOURCE** 中填写 `hf://<repo> --include <file>.gguf`。模型分为多个文件时，需列出同一模型版本的全部分片。每项填写完整的 `hf://... --include ...`，项间用逗号分隔，逗号两侧不要加空格。
-2. 需要图片输入时，按相同格式将配套的视觉投影文件加入 **MODEL_SOURCE**。该文件名需包含 `mmproj`，并在 **MODEL_SUPPORTS** 中选择 **Vision**。
-
-然后继续下方的安装步骤。Basalt 会在下载完成后自动转换文件。首次转换需要一些时间，请等待 **Engine** 显示 **Running** 后再连接应用。重启应用时会复用已转换的模型包。
+然后继续下方的安装步骤。安装后如需调整上下文长度或 KV 缓存精度，可进入实例的[环境变量设置](#修改上下文长度或引擎显存比例)。
 
 </details>
 
@@ -534,11 +504,19 @@ vLLM 和 SGLang 加载模型可能需要较长时间。如果任一状态一直�
 3. 保存修改。引擎会重新启动，等待模型恢复可用后再发送请求。
 4. 如果调整了上下文长度，将客户端的值设为引擎配置的长度或更小。
 
-通过环境变量修改 Basalt 的上下文长度或 KV 缓存精度：
+Basalt 的上下文长度、KV 缓存精度和额外引擎参数在创建时使用默认值。安装后可按以下步骤调整：
 
 1. 进入 **Settings** > **Applications**，选择所用实例，打开 **Manage environment variables**。
-2. 修改 **BASALT_MAX_CONTEXT** 或 **BASALT_KV**。删除 **ENGINE_ARGS** 中对应的 `--max-context` 或 `--kv` 参数，避免其覆盖刚修改的字段。
-3. 保存后点击 **Apply**，等待 **Engine** 显示 **Running** 再使用模型。修改上下文长度后，将客户端的值同步设为该长度或更小。
+2. 修改所需字段：
+
+   | 字段 | 调整方式 |
+   | --- | --- |
+   | **BASALT_MAX_CONTEXT** | 默认为 `262144` token，可设置为 `32768` 到 `262144`。希望缩短上下文、减少内存占用时，可填 `32768` |
+   | **BASALT_KV** | 默认为 `fp16`。上方的 Qwen4 示例可选 `int8`，减少缓存占用。其他模型需先确认支持的缓存类型 |
+   | **ENGINE_ARGS** | 默认留空。可添加[并发请求](#basalt-tuning)等推理选项，多个参数用空格分隔 |
+
+3. 修改 **BASALT_MAX_CONTEXT** 或 **BASALT_KV** 后，删除 **ENGINE_ARGS** 中对应的 `--max-context` 或 `--kv` 参数，避免其覆盖刚修改的字段。
+4. 保存后点击 **Apply**，等待 **Engine** 显示 **Running** 再使用模型。修改上下文长度后，将客户端的值同步设为该长度或更小。
 
 ## 推理引擎启动参数 {#引擎调优参数}
 
@@ -619,7 +597,7 @@ vLLM 和 SGLang 加载模型可能需要较长时间。如果任一状态一直�
 
 需要让多个应用同时使用上方的 Qwen4 模型时，在 **ENGINE_ARGS** 中填写 `--max-running 4`，即可允许最多四个请求并发运行。有足够的内存余量时再增加并发数。
 
-添加其他参数时，用空格分隔。模型来源和名称分别填写在 **MODEL_SOURCE** 和 **MODEL_NAME** 中。服务地址、GPU 选择和网络由基座自动管理。
+添加其他参数时，用空格分隔。在 **MODEL_SOURCE** 中选择模型，在 **MODEL_NAME** 中填写名称。服务地址、GPU 选择和网络由基座自动管理。
 
 | 参数 | 用途和适用范围 | 示例值 |
 | --- | --- | --- |
