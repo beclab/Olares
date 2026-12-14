@@ -1,6 +1,7 @@
 package compute
 
 import (
+	"github.com/beclab/Olares/framework/app-service/pkg/nodememory"
 	"math"
 	"reflect"
 	"testing"
@@ -153,7 +154,7 @@ func TestSimulatePreflightResourceChecks(t *testing.T) {
 		{
 			name: "cluster pressure",
 			mutate: func(s *PreflightSnapshot, d *PreflightDemand) {
-				s.Cluster.Memory.Usage = 58 * float64(gi)
+				s.Cluster.Memory.Usage = 60 * float64(gi)
 				d.Requirement.RequiredMemory = gi
 				d.Requirement.LimitedMemory = gi
 			},
@@ -206,7 +207,7 @@ func TestSimulatePreflightResourceChecks(t *testing.T) {
 
 func TestSimulatePreflightChecksPressureOnUndeclaredDimensions(t *testing.T) {
 	snapshot := installablePreflightSnapshot()
-	snapshot.Cluster.Memory.Usage = 60 * float64(gi)
+	snapshot.Cluster.Memory.Usage = 61 * float64(gi)
 	demand := cpuDemand("strict", "alice", 1)
 
 	installPressure, err := apputils.EvaluateClusterPressure(
@@ -291,14 +292,58 @@ func TestSimulatePreflightDoesNotMutateSnapshot(t *testing.T) {
 	}
 }
 
+func TestPreflightDebitsRequestMemoryOnThePlacedNode(t *testing.T) {
+	for _, demand := range []PreflightDemand{cpuDemand("cpu", "alice", 1), gpuDemand("gpu", "alice", gi)} {
+		t.Run(demand.ID, func(t *testing.T) {
+			snapshot := installablePreflightSnapshot()
+			snapshot.Nodes = []Node{computeNode("busy", utils.NvidiaCardType, 8*gi, SupportTypeTimeSlice),
+				computeNode("free", utils.NvidiaCardType, 8*gi, SupportTypeTimeSlice)}
+			snapshot.Pressure = nodePressure("busy", "free")
+			snapshot.RequestMemoryByNode = map[string]int64{"busy": 7 * gi, "free": 8 * gi}
+			demand.Requirement.RequiredMemory = 8 * gi
+			demand.Requirement.LimitedMemory = 8 * gi
+			report, err := SimulatePreflight([]PreflightDemand{demand}, snapshot)
+			if err != nil || !report.Installable {
+				t.Fatalf("exactly one node can take this request: %+v, %v", report, err)
+			}
+			second := demand
+			second.ID += "-second"
+			report, err = SimulatePreflight([]PreflightDemand{demand, second}, snapshot)
+			if err != nil || report.Installable || report.FailedDemandID != second.ID || report.Reason != PreflightReasonK8sRequest || len(report.Pressure) == 0 {
+				t.Fatalf("only the first request fits: %+v, %v", report, err)
+			}
+			if snapshot.RequestMemoryByNode["free"] != 8*gi {
+				t.Fatalf("source snapshot changed: %v", snapshot.RequestMemoryByNode)
+			}
+		})
+	}
+}
+
+func TestGPURequestShortfallIdentifiesNodeWithEnoughPhysicalCapacity(t *testing.T) {
+	snapshot := installablePreflightSnapshot()
+	small := computeNode("small", utils.NvidiaCardType, 8*gi, SupportTypeMemorySlice)
+	small.allocatableMemory = 4 * gi
+	large := computeNode("large", utils.NvidiaCardType, 8*gi, SupportTypeTimeSlice)
+	snapshot.Nodes = []Node{small, large}
+	snapshot.Pressure = nodePressure("small", "large")
+	snapshot.RequestMemoryByNode = map[string]int64{"small": 4 * gi, "large": 7 * gi}
+	demand := gpuDemand("gpu", "alice", gi)
+	demand.Requirement.RequiredMemory = 8 * gi
+	report, err := SimulatePreflight([]PreflightDemand{demand}, snapshot)
+	if err != nil || report.Reason != PreflightReasonK8sRequest || len(report.Pressure) != 1 || report.Pressure[0].Source != "node/large" {
+		t.Fatalf("want the otherwise eligible GPU node in the request rejection: %+v, %v", report, err)
+	}
+}
+
 func installablePreflightSnapshot() PreflightSnapshot {
 	return PreflightSnapshot{
 		Nodes:    []Node{computeNode("cpu-a", utils.CPUType, 64*gi, SupportTypeMemorySlice)},
 		Pressure: nodePressure("cpu-a"),
 		Cluster: &prometheus.ClusterMetrics{
-			CPU:    prometheus.Value{Total: 64},
-			Memory: prometheus.Value{Total: 64 * float64(gi)},
-			Disk:   prometheus.Value{Total: 1024 * float64(gi)},
+			MemoryAdmissionReserve: new(nodememory.AdmissionReserve),
+			CPU:                    prometheus.Value{Total: 64},
+			Memory:                 prometheus.Value{Total: 64 * float64(gi)},
+			Disk:                   prometheus.Value{Total: 1024 * float64(gi)},
 		},
 		Owners: map[string]*prometheus.ClusterMetrics{
 			"alice": {},

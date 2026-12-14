@@ -179,11 +179,11 @@ func TestRuntimePressureRunsK8sAfterClusterPressurePasses(t *testing.T) {
 	})
 
 	var clusterCalls, k8sCalls int
-	checkAppRequirement = func(string, *appcfg.ApplicationConfig, v1alpha1.OpType) (constants.ResourceType, constants.ResourceConditionType, error) {
+	checkAppRequirement = func(context.Context, string, *appcfg.ApplicationConfig, v1alpha1.OpType) (constants.ResourceType, constants.ResourceConditionType, error) {
 		clusterCalls++
 		return "", "", nil
 	}
-	checkAppK8sRequestResource = func(*appcfg.ApplicationConfig, v1alpha1.OpType) (constants.ResourceType, constants.ResourceConditionType, error) {
+	checkAppK8sRequestResource = func(context.Context, *appcfg.ApplicationConfig, v1alpha1.OpType) (constants.ResourceType, constants.ResourceConditionType, error) {
 		k8sCalls++
 		return constants.CPU, constants.K8sRequestCPUPressure, errors.New("k8s cpu pressure")
 	}
@@ -212,7 +212,7 @@ func TestMetricUnavailableValidatorsReturnFriendlyDecision(t *testing.T) {
 	})
 
 	message := errors.New("Resource metrics are temporarily unavailable. Unable to install the application. Please try again later.")
-	checkAppRequirement = func(string, *appcfg.ApplicationConfig, v1alpha1.OpType) (constants.ResourceType, constants.ResourceConditionType, error) {
+	checkAppRequirement = func(context.Context, string, *appcfg.ApplicationConfig, v1alpha1.OpType) (constants.ResourceType, constants.ResourceConditionType, error) {
 		return constants.CPU, constants.MetricsUnavailable, message
 	}
 	checkUserResRequirement = func(context.Context, *appcfg.ApplicationConfig, v1alpha1.OpType) (constants.ResourceType, constants.ResourceConditionType, error) {
@@ -590,17 +590,17 @@ func TestUpgradeStoppedSkipsResourceChecks(t *testing.T) {
 	})
 
 	var calls int
-	checkAppRequirement = func(string, *appcfg.ApplicationConfig, v1alpha1.OpType) (constants.ResourceType, constants.ResourceConditionType, error) {
+	checkAppRequirement = func(context.Context, string, *appcfg.ApplicationConfig, v1alpha1.OpType) (constants.ResourceType, constants.ResourceConditionType, error) {
 		calls++
 		return "", "", nil
 	}
-	checkAppK8sRequestResource = func(*appcfg.ApplicationConfig, v1alpha1.OpType) (constants.ResourceType, constants.ResourceConditionType, error) {
+	checkAppK8sRequestResource = func(context.Context, *appcfg.ApplicationConfig, v1alpha1.OpType) (constants.ResourceType, constants.ResourceConditionType, error) {
 		calls++
 		return "", "", nil
 	}
-	clusterMetricsProvider = func(string) (*prometheus.ClusterMetrics, []string, error) {
+	clusterMetricsProvider = func(context.Context, string) (*prometheus.ClusterMetrics, error) {
 		calls++
-		return nil, nil, errors.New("metrics should not be called")
+		return nil, errors.New("metrics should not be called")
 	}
 
 	cases := []Input{
@@ -641,8 +641,13 @@ func TestUpgradePrevHoldsRequestsUpgradeFailedUsesAnnotation(t *testing.T) {
 		wantHolds bool
 	}{
 		{
-			name:      "annotation running forces delta without probe",
+			name:     "previously running with no scheduled pods",
+			preState: string(v1alpha1.Running),
+		},
+		{
+			name:      "previously running with scheduled pods",
 			preState:  string(v1alpha1.Running),
+			withPod:   true,
 			wantHolds: true,
 		},
 		{
@@ -705,11 +710,11 @@ func TestUpgradeDeltaFeedsPressureChecks(t *testing.T) {
 			gotCPU = cfg.Requirement.CPU.MilliValue()
 		}
 	}
-	checkAppRequirement = func(_ string, cfg *appcfg.ApplicationConfig, _ v1alpha1.OpType) (constants.ResourceType, constants.ResourceConditionType, error) {
+	checkAppRequirement = func(_ context.Context, _ string, cfg *appcfg.ApplicationConfig, _ v1alpha1.OpType) (constants.ResourceType, constants.ResourceConditionType, error) {
 		capture(cfg)
 		return "", "", nil
 	}
-	checkAppK8sRequestResource = func(cfg *appcfg.ApplicationConfig, _ v1alpha1.OpType) (constants.ResourceType, constants.ResourceConditionType, error) {
+	checkAppK8sRequestResource = func(_ context.Context, cfg *appcfg.ApplicationConfig, _ v1alpha1.OpType) (constants.ResourceType, constants.ResourceConditionType, error) {
 		capture(cfg)
 		return "", "", nil
 	}
@@ -751,11 +756,11 @@ func TestUpgradeZeroDeltaShortCircuits(t *testing.T) {
 	})
 
 	var calls int
-	checkAppRequirement = func(string, *appcfg.ApplicationConfig, v1alpha1.OpType) (constants.ResourceType, constants.ResourceConditionType, error) {
+	checkAppRequirement = func(context.Context, string, *appcfg.ApplicationConfig, v1alpha1.OpType) (constants.ResourceType, constants.ResourceConditionType, error) {
 		calls++
 		return "", "", nil
 	}
-	checkAppK8sRequestResource = func(*appcfg.ApplicationConfig, v1alpha1.OpType) (constants.ResourceType, constants.ResourceConditionType, error) {
+	checkAppK8sRequestResource = func(context.Context, *appcfg.ApplicationConfig, v1alpha1.OpType) (constants.ResourceType, constants.ResourceConditionType, error) {
 		calls++
 		return "", "", nil
 	}
@@ -806,11 +811,11 @@ func TestUpgradeWithoutLivePodsChecksAbsolute(t *testing.T) {
 			gotCPU = cfg.Requirement.CPU.MilliValue()
 		}
 	}
-	checkAppRequirement = func(_ string, cfg *appcfg.ApplicationConfig, _ v1alpha1.OpType) (constants.ResourceType, constants.ResourceConditionType, error) {
+	checkAppRequirement = func(_ context.Context, _ string, cfg *appcfg.ApplicationConfig, _ v1alpha1.OpType) (constants.ResourceType, constants.ResourceConditionType, error) {
 		capture(cfg)
 		return "", "", nil
 	}
-	checkAppK8sRequestResource = func(cfg *appcfg.ApplicationConfig, _ v1alpha1.OpType) (constants.ResourceType, constants.ResourceConditionType, error) {
+	checkAppK8sRequestResource = func(_ context.Context, cfg *appcfg.ApplicationConfig, _ v1alpha1.OpType) (constants.ResourceType, constants.ResourceConditionType, error) {
 		capture(cfg)
 		return "", "", nil
 	}
@@ -861,11 +866,11 @@ func TestUpgradeAbortsWhenPreviousWorkloadUnknown(t *testing.T) {
 	})
 
 	var calls int
-	checkAppRequirement = func(string, *appcfg.ApplicationConfig, v1alpha1.OpType) (constants.ResourceType, constants.ResourceConditionType, error) {
+	checkAppRequirement = func(context.Context, string, *appcfg.ApplicationConfig, v1alpha1.OpType) (constants.ResourceType, constants.ResourceConditionType, error) {
 		calls++
 		return "", "", nil
 	}
-	checkAppK8sRequestResource = func(*appcfg.ApplicationConfig, v1alpha1.OpType) (constants.ResourceType, constants.ResourceConditionType, error) {
+	checkAppK8sRequestResource = func(context.Context, *appcfg.ApplicationConfig, v1alpha1.OpType) (constants.ResourceType, constants.ResourceConditionType, error) {
 		calls++
 		return "", "", nil
 	}

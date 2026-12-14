@@ -36,11 +36,13 @@ const (
 // / matchingNodes) without losing the multi-mode view this struct exposes to
 // the API.
 type Node struct {
-	NodeName       string   `json:"nodeName"`
-	GPUTypes       []string `json:"gpuTypes"`
-	Health         string   `json:"health,omitempty"`
-	memoryCapacity int64
-	Devices        []Device `json:"devices"`
+	NodeName          string   `json:"nodeName"`
+	GPUTypes          []string `json:"gpuTypes"`
+	Health            string   `json:"health,omitempty"`
+	labels            map[string]string
+	unschedulable     bool
+	allocatableMemory int64
+	Devices           []Device `json:"devices"`
 }
 
 type Device struct {
@@ -127,6 +129,8 @@ type Allocation struct {
 }
 
 type Requirement struct {
+	retainedMemory    map[string]int64 // Live host memory demand already admitted on each retained node.
+	requiredAffinity  workloadNodeAffinity
 	Mode              string `json:"mode"`
 	RequiredCPU       int64  `json:"requiredCpu"`
 	RequiredGPU       int64  `json:"requiredGpu"`
@@ -237,8 +241,11 @@ type BindingApplyResult struct {
 }
 
 type PressureSnapshot struct {
-	Threshold   float64
-	UsageByNode map[string]prometheus.NodeResourceUsage
+	retainedMemory      map[string]int64 // Scoped to the consumer being evaluated during upgrade.
+	requireLiveMemory   bool
+	requestMemoryByNode map[string]int64
+	Threshold           float64
+	UsageByNode         map[string]prometheus.NodeResourceUsage
 }
 
 type AddedResources struct {

@@ -99,24 +99,40 @@ func getChart(instAction *action.Install, filepath string) (*chart.Chart, error)
 }
 
 func GetResourceListFromChart(chartPath string, values map[string]interface{}) (resources kube.ResourceList, err error) {
+	return RenderReleaseResources(context.Background(), chartPath, "test-release", "app-namespace", values)
+}
+
+// RenderReleaseResources uses the actual release identity for templates which derive
+// workload names or placement constraints from .Release.Name or .Release.Namespace.
+func RenderReleaseResources(ctx context.Context, chartPath, releaseName, namespace string, values map[string]interface{}) (kube.ResourceList, error) {
+	return RenderAdmissionResources(ctx, chartPath, releaseName, namespace, values, false)
+}
+
+func RenderAdmissionResources(ctx context.Context, chartPath, releaseName, namespace string, values map[string]interface{}, upgrade bool) (kube.ResourceList, error) {
 	instAction, err := InitAction()
 	if err != nil {
 		return nil, err
 	}
-	instAction.Namespace = "app-namespace"
+	instAction.IsUpgrade = upgrade
+	instAction.ReleaseName = releaseName
+	instAction.Namespace = namespace
 	chartRequested, err := getChart(instAction, chartPath)
 	if err != nil {
 		klog.Infof("getchart err=%v", err)
 		return nil, err
 	}
 
-	ret, err := instAction.RunWithContext(context.Background(), chartRequested, values)
+	ret, err := instAction.RunWithContext(ctx, chartRequested, values)
 	if err != nil {
 		return nil, err
 	}
 
+	return ResourceListFromManifest(ret.Manifest)
+}
+
+func ResourceListFromManifest(manifest string) (resources kube.ResourceList, err error) {
 	var metadataAccessor = meta.NewAccessor()
-	d := yaml.NewYAMLOrJSONDecoder(bytes.NewBufferString(ret.Manifest), 4096)
+	d := yaml.NewYAMLOrJSONDecoder(bytes.NewBufferString(manifest), 4096)
 	for {
 		ext := runtime.RawExtension{}
 		if err := d.Decode(&ext); err != nil {

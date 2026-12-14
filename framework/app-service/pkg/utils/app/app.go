@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,25 +15,21 @@ import (
 	"time"
 
 	"dario.cat/mergo"
-	corev1 "k8s.io/api/core/v1"
-
-	sysv1alpha1 "github.com/beclab/api/api/sys.bytetrade.io/v1alpha1"
-	"github.com/go-viper/mapstructure/v2"
-	"sigs.k8s.io/controller-runtime/pkg/client"
-
+	"github.com/Masterminds/semver/v3"
 	"github.com/beclab/Olares/framework/app-service/pkg/appcfg"
 	"github.com/beclab/Olares/framework/app-service/pkg/constants"
 	"github.com/beclab/Olares/framework/app-service/pkg/kubesphere"
 	"github.com/beclab/Olares/framework/app-service/pkg/users/userspace"
 	"github.com/beclab/Olares/framework/app-service/pkg/utils"
 	"github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
+	sysv1alpha1 "github.com/beclab/api/api/sys.bytetrade.io/v1alpha1"
 	"github.com/beclab/oac"
-
-	"github.com/Masterminds/semver/v3"
 	"github.com/go-resty/resty/v2"
+	"github.com/go-viper/mapstructure/v2"
 	"helm.sh/helm/v3/pkg/action"
 	"helm.sh/helm/v3/pkg/chart"
 	"helm.sh/helm/v3/pkg/repo"
+	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -42,6 +39,7 @@ import (
 	"k8s.io/client-go/util/retry"
 	"k8s.io/klog/v2"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/yaml"
 )
 
@@ -231,27 +229,34 @@ func UpdateAppMgrStatus(name string, status v1alpha1.ApplicationManagerStatus, m
 	return appMgr, err
 }
 
-// ApplyAppEnv applies the environment variable configuration of the app:
-// if no existing AppEnv is found for the app, the AppEnv is created
-// if existing AppEnv is found, new envs are added and existing envs have empty
-// fields filled from the configuration. Defaults always follow the configuration.
-func ApplyAppEnv(ctx context.Context, c client.Client, appConfig *appcfg.ApplicationConfig) (*sysv1alpha1.AppEnv, error) {
+// AppEnvPlan holds the values used to render an install before admission writes them.
+type AppEnvPlan struct {
+	Desired  *sysv1alpha1.AppEnv
+	original *sysv1alpha1.AppEnv
+}
+
+func PlanAppEnv(ctx context.Context, c client.Reader, appConfig *appcfg.ApplicationConfig) (*AppEnvPlan, error) {
 	if appConfig == nil {
 		return nil, fmt.Errorf("app config is nil")
 	}
-
 	if len(appConfig.Envs) == 0 {
-		klog.Infof("No envs found for app: %s owner: %s, skip app env apply", appConfig.AppName, appConfig.OwnerName)
-		return nil, nil
+		return &AppEnvPlan{}, nil
 	}
 
-	var desiredAppEnvs []sysv1alpha1.AppEnvVar
-	for _, env := range appConfig.Envs {
+	desired := &sysv1alpha1.AppEnv{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      FormatAppEnvName(appConfig.AppName, appConfig.OwnerName),
+			Namespace: appConfig.Namespace,
+		},
+		AppName:  appConfig.AppName,
+		AppOwner: appConfig.OwnerName,
+	}
+	for i := range appConfig.Envs {
+		env := appConfig.Envs[i].DeepCopy()
 		if env.ValueFrom != nil && env.ValueFrom.EnvName == "" {
 			env.ValueFrom = nil
 		}
-		// If ValueFrom is specified, set it up
-		if env.ValueFrom != nil && env.ValueFrom.EnvName != "" {
+		if env.ValueFrom != nil {
 			env.Value = ""
 			env.Default = ""
 			env.Type = ""
@@ -261,78 +266,97 @@ func ApplyAppEnv(ctx context.Context, c client.Client, appConfig *appcfg.Applica
 			env.Regex = ""
 			env.ValueFrom.Status = constants.EnvRefStatusPending
 		}
-
-		desiredAppEnvs = append(desiredAppEnvs, env)
+		desired.Envs = append(desired.Envs, *env)
 	}
 
-	appEnv := new(sysv1alpha1.AppEnv)
-	appEnv.SetName(FormatAppEnvName(appConfig.AppName, appConfig.OwnerName))
-	appEnv.SetNamespace(appConfig.Namespace)
-	if err := c.Get(ctx, client.ObjectKeyFromObject(appEnv), appEnv); err != nil {
-		if !apierrors.IsNotFound(err) {
-			return nil, err
+	existing := &sysv1alpha1.AppEnv{}
+	err := c.Get(ctx, client.ObjectKeyFromObject(desired), existing)
+	switch {
+	case apierrors.IsNotFound(err):
+		existing = nil
+	case err != nil:
+		return nil, err
+	default:
+		merged := existing.DeepCopy()
+		indices := make(map[string]int, len(merged.Envs))
+		for i, env := range merged.Envs {
+			indices[env.EnvName] = i
 		}
-		klog.Infof("no existing app env found for app: %s owner: %s, create new app env", appConfig.AppName, appConfig.OwnerName)
-		appNS := new(corev1.Namespace)
-		appNS.SetName(appConfig.Namespace)
-		err = c.Create(ctx, appNS)
-		if err != nil && !apierrors.IsAlreadyExists(err) {
-			return nil, err
-		}
-		newAppEnv := &sysv1alpha1.AppEnv{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      appEnv.GetName(),
-				Namespace: appEnv.GetNamespace(),
-			},
-			AppName:  appConfig.AppName,
-			AppOwner: appConfig.OwnerName,
-			Envs:     desiredAppEnvs,
-		}
-		if err := c.Create(ctx, newAppEnv); err != nil {
-			return nil, err
-		}
-		return newAppEnv, nil
-	}
-
-	original := appEnv.DeepCopy()
-	updated := false
-
-	if len(desiredAppEnvs) > 0 {
-		existingEnvs := make(map[string]int, len(appEnv.Envs))
-		for i, e := range appEnv.Envs {
-			existingEnvs[e.EnvName] = i
-		}
-		for _, e := range desiredAppEnvs {
-			i, ok := existingEnvs[e.EnvName]
+		for _, env := range desired.Envs {
+			i, ok := indices[env.EnvName]
 			if !ok {
-				existingEnvs[e.EnvName] = len(appEnv.Envs)
-				appEnv.Envs = append(appEnv.Envs, e)
-				updated = true
+				indices[env.EnvName] = len(merged.Envs)
+				merged.Envs = append(merged.Envs, env)
 				continue
 			}
-			existing := &appEnv.Envs[i]
-			previous := existing.DeepCopy()
-			// set previously unset and now non-empty fields from the new configuration
-			if err := mergo.Merge(existing, e); err != nil {
-				return nil, fmt.Errorf("merge app env %s: %w", e.EnvName, err)
+			if err := mergo.Merge(&merged.Envs[i], env); err != nil {
+				return nil, fmt.Errorf("merge app env %s: %w", env.EnvName, err)
 			}
-			// override default value with the new configuration, whether empty previously or not
-			existing.Default = e.Default
-			if !reflect.DeepEqual(previous, existing) {
-				updated = true
-			}
+			merged.Envs[i].Default = env.Default
 		}
+		desired = merged
 	}
-
-	if !updated {
-		return appEnv, nil
-	}
-
-	if err := c.Patch(ctx, appEnv, client.MergeFrom(original)); err != nil {
+	if _, err := ResolveAppEnvReferences(ctx, c, desired); err != nil {
 		return nil, err
 	}
-	klog.Infof("patched app env for app: %s, owner: %s", appConfig.AppName, appConfig.OwnerName)
-	return appEnv, nil
+	return &AppEnvPlan{Desired: desired, original: existing}, nil
+}
+
+// Digest identifies the environment inputs approved for the pending upgrade.
+func (p *AppEnvPlan) Digest() (string, error) {
+	var envs []sysv1alpha1.AppEnvVar
+	if p.Desired != nil {
+		envs = p.Desired.Envs
+	}
+	data, err := json.Marshal(envs)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%x", sha256.Sum256(data)), nil
+}
+
+func (p *AppEnvPlan) Apply(ctx context.Context, c client.Client) error {
+	if p.Desired == nil {
+		return nil
+	}
+	if p.original == nil {
+		ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: p.Desired.Namespace}}
+		if err := c.Create(ctx, ns); err != nil && !apierrors.IsAlreadyExists(err) {
+			return err
+		}
+		return c.Create(ctx, p.Desired)
+	}
+	// Even an otherwise empty patch must check the version used for rendering.
+	// A concurrent value edit can change the chart's memory or GPU request.
+	return c.Patch(ctx, p.Desired, client.MergeFromWithOptions(p.original, client.MergeFromWithOptimisticLock{}))
+}
+
+// Restore reverses an applied plan if its exact revision is still current.
+func (p *AppEnvPlan) Restore(ctx context.Context, c client.Client) error {
+	if p.Desired == nil {
+		return nil
+	}
+	if p.original == nil {
+		return client.IgnoreNotFound(c.Delete(ctx, p.Desired, client.Preconditions{UID: &p.Desired.UID, ResourceVersion: &p.Desired.ResourceVersion}))
+	}
+	if p.original.NeedApply == p.Desired.NeedApply && reflect.DeepEqual(p.original.Envs, p.Desired.Envs) {
+		return nil
+	}
+	restored := p.Desired.DeepCopy()
+	restored.Envs = p.original.Envs
+	restored.NeedApply = p.original.NeedApply
+	return c.Patch(ctx, restored, client.MergeFromWithOptions(p.Desired, client.MergeFromWithOptimisticLock{}))
+}
+
+func ApplyAppEnv(ctx context.Context, c client.Client, appConfig *appcfg.ApplicationConfig) (*sysv1alpha1.AppEnv, error) {
+	plan, err := PlanAppEnv(ctx, c, appConfig)
+	if err != nil {
+		return nil, err
+	}
+	if err := plan.Apply(ctx, c); err != nil {
+		return nil, err
+	}
+	return plan.Desired, nil
 }
 
 // GetDeployedReleaseVersion check whether app has been deployed and return release chart version

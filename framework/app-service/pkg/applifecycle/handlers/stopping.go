@@ -7,6 +7,7 @@ import (
 	appv1 "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	"github.com/beclab/Olares/framework/app-service/pkg/apiserver/api"
 	"github.com/beclab/Olares/framework/app-service/pkg/applifecycle/domain"
 	"github.com/beclab/Olares/framework/app-service/pkg/constants"
 )
@@ -266,7 +267,7 @@ func finishToStopped(w domain.World) domain.Result {
 		eventReason = carried
 	}
 
-	return domain.Result{
+	res := domain.Result{
 		Next: appv1.Stopped,
 		Effects: []domain.Effect{
 			domain.AppendOpRecord{Record: opRecord},
@@ -283,6 +284,14 @@ func finishToStopped(w domain.World) domain.Result {
 			},
 		},
 	}
+	scope := []string{api.AppStopAllKey, api.AppResumeAllKey, api.AppStopByControllerDuePendingPod}
+	for _, key := range scope {
+		if _, ok := w.AM.Annotations[key]; ok {
+			res.Effects = append([]domain.Effect{domain.PatchSpec{DeleteAnnotations: scope}}, res.Effects...)
+			break
+		}
+	}
+	return res
 }
 
 // stoppingPhase reads Payload[PayloadStoppingPhase] with the

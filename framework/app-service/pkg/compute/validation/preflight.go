@@ -7,7 +7,6 @@ import (
 	"github.com/beclab/Olares/framework/app-service/pkg/compute"
 	"github.com/beclab/Olares/framework/app-service/pkg/prometheus"
 	apputils "github.com/beclab/Olares/framework/app-service/pkg/utils/app"
-	"k8s.io/apimachinery/pkg/api/resource"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
@@ -15,9 +14,9 @@ type PreflightSnapshotCollector struct {
 	client         client.Client
 	nodes          func(context.Context, client.Client) ([]compute.Node, error)
 	pressure       func(context.Context) (compute.PressureSnapshot, error)
-	clusterMetrics func(string) (*prometheus.ClusterMetrics, []string, error)
+	clusterMetrics func(context.Context, string) (*prometheus.ClusterMetrics, error)
 	userMetrics    func(context.Context, string) (*prometheus.ClusterMetrics, error)
-	k8sAvailable   func() (resource.Quantity, resource.Quantity, error)
+	k8sAvailable   func(context.Context) (*apputils.RequestAvailability, error)
 }
 
 func NewPreflightSnapshotCollector(ctrlClient client.Client) *PreflightSnapshotCollector {
@@ -25,9 +24,9 @@ func NewPreflightSnapshotCollector(ctrlClient client.Client) *PreflightSnapshotC
 		client:         ctrlClient,
 		nodes:          compute.FetchSchedulableNodeComputeAllocations,
 		pressure:       compute.FetchPressureSnapshot,
-		clusterMetrics: apputils.GetClusterResource,
+		clusterMetrics: apputils.GetAdmissionMetrics,
 		userMetrics:    prometheus.GetCurUserResource,
-		k8sAvailable:   apputils.GetClusterAvailableResourceQuantities,
+		k8sAvailable:   apputils.GetSchedulableRequestAvailability,
 	}
 }
 
@@ -43,7 +42,7 @@ func (c *PreflightSnapshotCollector) Collect(ctx context.Context, token string, 
 	if err := compute.ValidatePressureSnapshot(nodes, pressure); err != nil {
 		return compute.PreflightSnapshot{}, fmt.Errorf("validate node pressure: %w", err)
 	}
-	cluster, _, err := c.clusterMetrics(token)
+	cluster, err := c.clusterMetrics(ctx, token)
 	if err != nil {
 		return compute.PreflightSnapshot{}, fmt.Errorf("collect cluster metrics: %w", err)
 	}
@@ -69,15 +68,21 @@ func (c *PreflightSnapshotCollector) Collect(ctx context.Context, token string, 
 		ownerMetrics[owner] = metrics
 	}
 
-	cpu, memory, err := c.k8sAvailable()
+	requests, err := c.k8sAvailable(ctx)
 	if err != nil {
 		return compute.PreflightSnapshot{}, fmt.Errorf("collect kubernetes request availability: %w", err)
 	}
-	if _, err := apputils.EvaluateK8sRequest(apputils.ResourceState{}, apputils.AllResourceDimensions, cpu, memory); err != nil {
+	for _, node := range nodes {
+		if _, ok := requests.MemoryByNode[node.NodeName]; !ok {
+			return compute.PreflightSnapshot{}, fmt.Errorf("missing kubernetes request availability for node %q", node.NodeName)
+		}
+	}
+	if _, err := apputils.EvaluateK8sRequest(apputils.ResourceState{}, apputils.AllResourceDimensions, requests.CPU, requests.Memory); err != nil {
 		return compute.PreflightSnapshot{}, fmt.Errorf("validate kubernetes request availability: %w", err)
 	}
 	return compute.PreflightSnapshot{
 		Nodes: nodes, Pressure: pressure, Cluster: cluster, Owners: ownerMetrics,
-		K8sAvailable: apputils.ResourceState{CPU: cpu.MilliValue(), Memory: memory.Value()},
+		K8sAvailable:        apputils.ResourceState{CPU: requests.CPU.MilliValue(), Memory: requests.Memory.Value()},
+		RequestMemoryByNode: requests.MemoryByNode,
 	}, nil
 }

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/constants"
+	"github.com/beclab/Olares/framework/app-service/pkg/nodememory"
 	"github.com/beclab/Olares/framework/app-service/pkg/utils"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -233,7 +234,7 @@ func loadSchedulableNodeResources(ctx context.Context, c client.Client) ([]Node,
 	}
 	out := make([]Node, 0, len(nodes.Items))
 	for i := range nodes.Items {
-		if !utils.IsNodeReady(&nodes.Items[i]) || nodes.Items[i].Spec.Unschedulable {
+		if !nodememory.Eligible(&nodes.Items[i]) {
 			continue
 		}
 		out = append(out, buildNodeResource(&nodes.Items[i]))
@@ -254,10 +255,12 @@ func buildNodeResource(node *corev1.Node) Node {
 	modes := utils.NodeSupportedGPUTypes(node)
 
 	n := Node{
-		NodeName:       node.Name,
-		GPUTypes:       modes,
-		Health:         nodeHealth(node),
-		memoryCapacity: totalMemory,
+		NodeName:          node.Name,
+		labels:            node.Labels,
+		GPUTypes:          modes,
+		Health:            nodeHealth(node),
+		unschedulable:     node.Spec.Unschedulable,
+		allocatableMemory: node.Status.Allocatable.Memory().Value(),
 	}
 
 	if len(modes) == 0 {

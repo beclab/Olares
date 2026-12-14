@@ -20,6 +20,7 @@ const (
 	AppInstallSourceKey              = "bytetrade.io/install-source"
 	AppUninstallAllKey               = "bytetrade.io/uninstall-all"
 	AppDeleteDataKey                 = "bytetrade.io/delete-data"
+	AppUpgradeEnvDigestKey           = "bytetrade.io/upgrade-env-digest"
 	AppStopAllKey                    = "bytetrade.io/stop-all"
 	AppResumeAllKey                  = "bytetrade.io/resume-all"
 	AppStopByControllerDuePendingPod = "bytetrade.io/pending-pod"

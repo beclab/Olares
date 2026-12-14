@@ -3,12 +3,14 @@ package handlers_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
 	appv1 "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	"github.com/beclab/Olares/framework/app-service/pkg/apiserver/api"
 	"github.com/beclab/Olares/framework/app-service/pkg/applifecycle/domain"
 	"github.com/beclab/Olares/framework/app-service/pkg/applifecycle/handlers"
 	"github.com/beclab/Olares/framework/app-service/pkg/applifecycle/ports"
@@ -128,6 +130,32 @@ func TestOnStoppingWorkloadReady_ScalePhase_Finishes(t *testing.T) {
 	// Ordering — AppendOpRecord must precede PatchAM.
 	if _, ok := res.Effects[0].(domain.AppendOpRecord); !ok {
 		t.Fatalf("Effects[0] = %T, want AppendOpRecord", res.Effects[0])
+	}
+}
+
+func TestStopAllScopeConsumedOnlyAfterWorkloadReady(t *testing.T) {
+	am := newStoppingAM("shared-player", map[string]string{handlers.PayloadStoppingPhase: handlers.PhaseStoppingScale})
+	for _, flags := range []map[string]string{
+		{api.AppStopAllKey: "true"},
+		{api.AppStopAllKey: "false"},
+		{api.AppResumeAllKey: "true"},
+		{api.AppStopByControllerDuePendingPod: "true"},
+	} {
+		am.Annotations = flags
+		w := stoppingWorldFor(am)
+		for _, pending := range []domain.Result{
+			handlers.OnStoppingTick(t.Context(), w),
+			handlers.OnStoppingWorkloadFailed(t.Context(), w),
+		} {
+			if patch, ok := findEffect[domain.PatchSpec](pending.Effects); ok && slices.Contains(patch.DeleteAnnotations, api.AppStopAllKey) {
+				t.Fatal("unfinished stop consumed the shared-server scope")
+			}
+		}
+		finished := handlers.OnStoppingWorkloadReady(t.Context(), w)
+		patch, ok := finished.Effects[0].(domain.PatchSpec)
+		if !ok || !slices.Equal(patch.DeleteAnnotations, []string{api.AppStopAllKey, api.AppResumeAllKey, api.AppStopByControllerDuePendingPod}) {
+			t.Fatalf("finished stop did not clear operation flags before publishing Stopped: %v", finished.Effects)
+		}
 	}
 }
 

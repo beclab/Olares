@@ -17,10 +17,15 @@ import (
 )
 
 func k8sNode(name string, memory string, labels map[string]string) *corev1.Node {
+	if labels == nil {
+		labels = map[string]string{}
+	}
+	labels[corev1.LabelOSStable] = "linux"
 	return &corev1.Node{
 		ObjectMeta: metav1.ObjectMeta{Name: name, Labels: labels},
 		Status: corev1.NodeStatus{
-			Capacity: corev1.ResourceList{corev1.ResourceMemory: resource.MustParse(memory)},
+			Capacity:    corev1.ResourceList{corev1.ResourceMemory: resource.MustParse(memory)},
+			Allocatable: corev1.ResourceList{corev1.ResourceMemory: resource.MustParse(memory)},
 			Conditions: []corev1.NodeCondition{
 				{Type: corev1.NodeReady, Status: corev1.ConditionTrue},
 			},
@@ -32,6 +37,29 @@ func sortedStrings(in []string) []string {
 	out := append([]string(nil), in...)
 	sort.Strings(out)
 	return out
+}
+
+func TestCPUInstallAndPreflightUseNodeAllocatableMemory(t *testing.T) {
+	node := k8sNode("worker", "32Gi", nil)
+	node.Status.Allocatable[corev1.ResourceMemory] = resource.MustParse("28Gi")
+	nodes := []Node{buildNodeResource(node)}
+	for _, tc := range []struct {
+		request int64
+		fits    bool
+	}{
+		{25 * gi, true},
+		{28 * gi, true},
+		{28*gi + 1, false},
+	} {
+		req := Requirement{Mode: utils.CPUType, RequiredMemory: tc.request}
+		if fit := EvaluateInstallMode(req, nodes).Status == StatusInstallable; fit != tc.fits {
+			t.Errorf("install with %d bytes: got %v, want %v", tc.request, fit, tc.fits)
+		}
+		_, fit := pickPreflightPlacement(PreflightDemand{Requirement: req}, AddedResources{}, nodes, PressureSnapshot{}, false)
+		if fit != tc.fits {
+			t.Errorf("preflight with %d bytes: got %v, want %v", tc.request, fit, tc.fits)
+		}
+	}
 }
 
 func devicesForMode(n Node, mode string) []Device {
@@ -101,9 +129,9 @@ func TestBuildNodeResourceMultiMode(t *testing.T) {
 // right one, and the validation keys the mode off the selected device.
 func TestBindingSelectionResolvesDeviceOnMultiModeNode(t *testing.T) {
 	node := Node{
-		NodeName:       "olares-one",
-		GPUTypes:       []string{utils.NvidiaCardType, utils.IntelType},
-		memoryCapacity: 32 * gi,
+		NodeName:          "olares-one",
+		GPUTypes:          []string{utils.NvidiaCardType, utils.IntelType},
+		allocatableMemory: 32 * gi,
 		Devices: []Device{
 			{ID: "gpu0", NodeName: "olares-one", Mode: utils.NvidiaCardType, Memory: 16 * gi, Health: deviceHealthYes, SupportType: SupportTypeExclusive, AvailableSupportTypes: AvailableSupportTypes(utils.NvidiaCardType)},
 			{ID: "olares-one-intel-0", NodeName: "olares-one", Mode: utils.IntelType, Memory: 24 * gi, Health: deviceHealthYes, SupportType: SupportTypeMemorySlice, AvailableSupportTypes: AvailableSupportTypes(utils.IntelType)},
@@ -377,5 +405,27 @@ func TestFetchSchedulableNodeComputeAllocationsExcludesNotReadyAndCordonedGPU(t 
 	if len(schedulable) != 1 || schedulable[0].NodeName != "ready" ||
 		!schedulable[0].SupportsMode(utils.NvidiaCardType) {
 		t.Fatalf("schedulable nodes=%#v", schedulable)
+	}
+}
+
+func TestCordonRejectsNewGPUPlacementUntilUncordoned(t *testing.T) {
+	n := k8sNode("worker", "16Gi", map[string]string{utils.NodeGPUTypeLabelPrefix + utils.IntelType: "true"})
+	req := Requirement{Mode: utils.IntelType, RequiredMemory: 128 * mib}
+	selected := []BindingSelection{{NodeName: n.Name, DeviceID: "worker-intel-0", Memory: 128 * mib}}
+	n.Spec.Unschedulable = true
+	nodes := []Node{buildNodeResource(n)}
+	if nodes[0].Health != deviceHealthYes || nodes[0].Devices[0].Health != deviceHealthYes {
+		t.Fatal("cordoning a ready node changed the hardware health")
+	}
+	if view := listAvailableForLaunch(req, nodes, PressureSnapshot{}); view.Schedulable || len(view.Nodes) != 0 {
+		t.Fatalf("cordoned node offered for launch: %#v", view)
+	}
+	if check := ValidateBindingSelection(req, selected, nodes, PressureSnapshot{}); check.OK || check.Code != "node-unschedulable:worker" {
+		t.Fatalf("manual binding on cordoned node: %#v", check)
+	}
+	n.Spec.Unschedulable = false
+	nodes[0] = buildNodeResource(n)
+	if check := ValidateBindingSelection(req, selected, nodes, PressureSnapshot{}); !check.OK {
+		t.Fatalf("binding after uncordon: %#v", check)
 	}
 }
