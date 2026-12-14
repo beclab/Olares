@@ -170,6 +170,10 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
                 //   link: "/zh/use-cases/deerflow",
                 // },
                 {
+                  text: "Suparagent",
+                  link: "/zh/use-cases/suparagent",
+                },
+                {
                   text: "TradingAgents",
                   link: "/zh/use-cases/tradingagents",
                 },
