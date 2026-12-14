@@ -2,6 +2,9 @@ package trafficpolicy
 
 import (
 	"context"
+	"github.com/beclab/Olares/framework/app-service/networkpolicy/observation"
+	auth "k8s.io/api/authentication/v1"
+	core "k8s.io/api/core/v1"
 	"testing"
 	"time"
 
@@ -49,6 +52,27 @@ func exerciseDelivery(t *testing.T, cfg *rest.Config, retry func() error) {
 	require.NoError(t, err)
 	require.Equal(t, int64(1), root.GetGeneration())
 	require.NoError(t, platform.Read(ctx, controller))
+	reader := dc(as("auditor", "olares:traffic-readers"))
+	_, err = reader.Resource(platform.Resource).Get(ctx, "platform", meta.GetOptions{})
+	require.NoError(t, err)
+	_, err = reader.Resource(platform.Resource).Update(ctx, root.DeepCopy(), meta.UpdateOptions{})
+	require.True(t, apierrors.IsForbidden(err))
+	// Simulate the legacy high-privilege application SA in this isolated API server.
+	privileged := as("system:serviceaccount:os-framework:os-internal", "system:masters")
+	app := kubernetes.NewForConfigOrDie(privileged)
+	_, err = dc(privileged).Resource(platform.Resource).Update(ctx, root.DeepCopy(), meta.UpdateOptions{})
+	require.ErrorContains(t, err, "olares-platform-traffic-policy")
+	deployments := app.AppsV1().Deployments("kube-system")
+	dep, err := deployments.Get(ctx, controllerName, meta.GetOptions{})
+	require.NoError(t, err)
+	dep.Spec.Template.Spec.Containers[0].Image = "invalid.local/unauthorized"
+	_, err = deployments.Update(ctx, dep, meta.UpdateOptions{DryRun: []string{meta.DryRunAll}})
+	require.ErrorContains(t, err, "olares-traffic-writer-deployment")
+	_, err = app.CoreV1().Pods("kube-system").Create(ctx, &core.Pod{ObjectMeta: meta.ObjectMeta{Name: "unauthorized"}, Spec: core.PodSpec{ServiceAccountName: controllerName, Containers: []core.Container{{Name: "fixture", Image: "invalid.local/fixture"}}}}, meta.CreateOptions{DryRun: []string{meta.DryRunAll}})
+	require.ErrorContains(t, err, "olares-traffic-writer-pods")
+	_, err = app.CoreV1().ServiceAccounts("kube-system").CreateToken(ctx, controllerName, &auth.TokenRequest{}, meta.CreateOptions{})
+	require.ErrorContains(t, err, "olares-traffic-writer-tokens")
+	checkVersionedReceipt(t, cfg, writer, kube)
 	require.NoError(t, clearDelivery(ctx, cfg, kubernetes.NewForConfigOrDie(cfg)))
 	require.NoError(t, retry())
 	_, err = kube.CoreV1().ConfigMaps("kube-system").Get(ctx, platform.SeedPrefix+"root", meta.GetOptions{})
@@ -132,4 +156,35 @@ func exerciseDelivery(t *testing.T, cfg *rest.Config, retry func() error) {
 		return o.GetGeneration() == 2 && loaded == to && o.GetAnnotations()[platform.DecisionUID] == string(req.GetUID())
 	}, 20*time.Second, 200*time.Millisecond)
 	require.NoError(t, platform.Read(ctx, controller))
+}
+
+func checkVersionedReceipt(t *testing.T, cfg *rest.Config, writer dynamic.Interface, kube kubernetes.Interface) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
+	defer cancel()
+	admin := kubernetes.NewForConfigOrDie(cfg)
+	_, err := admin.CoreV1().Namespaces().Create(ctx, &core.Namespace{ObjectMeta: meta.ObjectMeta{Name: "user-space-test"}}, meta.CreateOptions{})
+	require.NoError(t, err)
+	dep := admin.AppsV1().Deployments("kube-system")
+	current, err := dep.Get(ctx, controllerName, meta.GetOptions{})
+	require.NoError(t, err)
+	current.Status.ObservedGeneration = current.Generation
+	current.Status.UpdatedReplicas = 1
+	current.Status.ReadyReplicas = 1
+	current.Status.Replicas = 1
+	_, err = dep.UpdateStatus(ctx, current, meta.UpdateOptions{})
+	require.NoError(t, err)
+	done := make(chan error, 1)
+	go func() {
+		done <- observation.Run(ctx, kube, writer, func(context.Context, string, string) error { return nil })
+	}()
+	defer func() {
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Error("observer failed to drain")
+		}
+	}()
+	require.NoError(t, observation.Wait(ctx, admin, "tenant-workloads", "user-space-test"))
 }

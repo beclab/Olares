@@ -219,6 +219,7 @@ func (d *delivery) roles() []*unstructured.Unstructured {
 	add("Role", "olares-traffic-delivery", []any{object{"kind": "ServiceAccount", "name": controllerName, "namespace": "kube-system"}}, []any{get})
 	add("ClusterRole", "olares-traffic-publisher", publishers, []any{grant(policyGroup, "servicetrafficpolicies", "create", "get")})
 	add("ClusterRole", "olares-traffic-reviewer", []any{group("olares:traffic-reviewers")}, []any{grant(policyGroup, "platformtrafficchanges", "get", "patch", "update"), grant(policyGroup, "servicetrafficpolicies", "get"), grant(policyGroup, "platformtrafficpolicies", "get")})
+	add("ClusterRole", "olares-traffic-reader", []any{group("olares:traffic-readers")}, []any{grant(policyGroup, "servicetrafficpolicies", "get", "list", "watch"), grant(policyGroup, "platformtrafficpolicies", "get", "list", "watch"), grant(policyGroup, "platformtrafficchanges", "get", "list", "watch")})
 	return result
 }
 

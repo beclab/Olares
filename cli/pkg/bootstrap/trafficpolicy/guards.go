@@ -46,5 +46,41 @@ func (d *delivery) guard(root *unstructured.Unstructured) []*unstructured.Unstru
 	bind := writer + " && oldObject.metadata.annotations['" + platform.BootstrapMarker + "'] == 'pending' && object.metadata.annotations['" + platform.Pins + "'] == oldObject.metadata.annotations['" + platform.Pins + "'] && object.metadata.annotations['" + platform.FirstDigest + "'].startsWith('sha256:')"
 	record := gate("olares-traffic-enrollment", "", values("configmaps"),
 		validation("request.namespace != 'kube-system' || !(request.name == '"+controllerName+"' || request.name.startsWith('"+platform.SeedPrefix+"')) || (request.name == '"+controllerName+"' ? (request.operation != 'DELETE' && "+metadata+" && (request.operation == 'CREATE' ? ("+privileged+" && object.metadata.annotations['"+platform.BootstrapMarker+"'] == 'pending') : (object.metadata.labels == oldObject.metadata.labels && ("+same+" || ("+bind+"))))) : ("+privileged+" && request.operation != 'UPDATE'))", "Only the installer may stage or clean release files. The installation binding is durable."))
-	return append(append(service, change...), record...)
+	resources := append(append(service, change...), record...)
+	return append(resources, d.protectController(privileged)...)
+}
+
+// Guard the writer's management plane even when a workload has an
+// overbroad RBAC binding. Never grant the installer business write access.
+func (d *delivery) protectController(installer string) []*unstructured.Unstructured {
+	const name = "'" + controllerName + "'"
+	const control = "'system:kube-controller-manager'"
+	const replica = "'system:serviceaccount:kube-system:replicaset-controller'"
+	const deploy = "'system:serviceaccount:kube-system:deployment-controller'"
+	const reserved = "request.name in [" + name + ", 'olares-platform-traffic-admin', 'olares-traffic-publisher', 'olares-traffic-reviewer', 'olares-traffic-reader', 'olares-traffic-delivery']"
+	var result []*unstructured.Unstructured
+	protect := func(id, group string, targets []any, expression string) {
+		result = append(result, gate("olares-traffic-"+id, group, targets, validation(expression, "Traffic policy infrastructure is reserved for its installation authority."))...)
+	}
+	protect("schemas", "apiextensions.k8s.io", values("customresourcedefinitions"),
+		"!(request.name in ['platformtrafficpolicies.traffic.olares.io','servicetrafficpolicies.traffic.olares.io','platformtrafficchanges.traffic.olares.io']) || ("+installer+" && request.operation != 'DELETE')")
+	protect("delegation", rbacGroup, values("clusterroles", "clusterrolebindings", "roles", "rolebindings"),
+		"!("+reserved+") || "+installer)
+	protect("writer-identity", "", values("serviceaccounts"),
+		"request.namespace != 'kube-system' || request.name != "+name+" || "+installer)
+	protect("writer-deployment", "apps", values("deployments", "deployments/scale"),
+		"request.namespace != 'kube-system' || request.name != "+name+" || "+installer+
+			" || (request.operation == 'UPDATE' && request.userInfo.username in ["+control+","+deploy+"] && object.spec == oldObject.spec)")
+	protect("writer-replicas", "apps", values("replicasets"),
+		"request.namespace != 'kube-system' || request.operation == 'DELETE' || !has(object.spec.template.spec.serviceAccountName) || object.spec.template.spec.serviceAccountName != "+name+
+			" || (request.userInfo.username in ["+control+","+deploy+"] && object.metadata.ownerReferences.exists(o,o.kind=='Deployment' && o.name=="+name+"))")
+	protect("writer-pods", "", values("pods", "pods/ephemeralcontainers"),
+		"request.namespace != 'kube-system' || request.operation == 'DELETE' || !has(object.spec.serviceAccountName) || object.spec.serviceAccountName != "+name+
+			" || (request.userInfo.username in ["+control+","+replica+"] && object.metadata.ownerReferences.exists(o,o.kind=='ReplicaSet' && o.name.startsWith('"+controllerName+"-')))")
+	protect("writer-tokens", "", values("serviceaccounts/token"),
+		"request.namespace != 'kube-system' || request.name != "+name+
+			" || ('system:nodes' in request.userInfo.groups && has(object.spec.boundObjectRef) && object.spec.boundObjectRef.kind=='Pod' && object.spec.boundObjectRef.name.startsWith('"+controllerName+"-'))")
+	protect("writer-secrets", "", values("secrets"),
+		"request.namespace != 'kube-system' || request.operation == 'DELETE' || !has(object.metadata.annotations) || !('kubernetes.io/service-account.name' in object.metadata.annotations) || object.metadata.annotations['kubernetes.io/service-account.name'] != "+name)
+	return result
 }
