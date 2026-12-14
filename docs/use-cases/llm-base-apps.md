@@ -3,20 +3,20 @@ title: Run local LLMs on Olares
 connectionVersion: "1.12.7"
 connectionLatestPath: /use-cases/llm-base-apps
 outline: [2, 3]
-description: Deploy local LLMs on Olares with Ollama, llama.cpp, vLLM, SGLang, or Strata. Configure model sources, GPU memory, and context length.
+description: Deploy local LLMs on Olares with Ollama, llama.cpp, vLLM, SGLang, Strata, or Basalt. Configure model sources, GPU memory, and context length.
 head:
   - - meta
     - name: keywords
-      content: Olares, Router, Engine Base, self-hosted LLM, Ollama, vLLM, llama.cpp, SGLang, Strata, run LLM locally
-doc_version: "2.2"
-doc_updated: "2026-12-02"
+      content: Olares, Router, Engine Base, self-hosted LLM, Ollama, vLLM, llama.cpp, SGLang, Strata, Basalt, run LLM locally
+doc_version: "2.3"
+doc_updated: "2026-12-14"
 ---
 
-# Run local LLMs with Ollama, llama.cpp, vLLM, SGLang, and Strata
+# Run local LLMs with Ollama, llama.cpp, vLLM, SGLang, Strata, and Basalt
 
 <VersionRouteSelect />
 
-Olares supports five inference engines: Ollama, llama.cpp, vLLM, SGLang, and Strata. Each engine has a base app for creating an independent local model service.
+Olares supports six inference engines: Ollama, llama.cpp, vLLM, SGLang, Strata, and Basalt. Each engine has a base app for creating an independent local model service.
 
 Choose the base app for your model, configure its source and startup settings, and connect AI apps through Router.
 
@@ -49,6 +49,7 @@ Models that use system RAM share it with other apps and system services. See [Me
 | Hugging Face `.safetensors` weights, serving multiple concurrent requests | vLLM Engine Base |
 | Hugging Face `.safetensors` weights, structured generation or reasoning optimizations | SGLang Engine Base |
 | Run large MoE models such as Hy4-Flash on a consumer GPU by using system RAM and SSD storage alongside GPU memory | Strata Engine Base |
+| Run `.basalt` model packs on NVIDIA GeForce RTX 50 Series or RTX PRO Blackwell GPUs | Basalt Engine Base |
 
 </div>
 
@@ -76,6 +77,8 @@ The engine needs to support the model architecture and quantization method. Chec
 
    Strata also provides **Shortcut name for [strataui]** for naming its Strata UI shortcut.
 
+   For Basalt, name the model console in **Shortcut name for [basaltclient]** and the Basalt UI shortcut in **Shortcut name for [basaltui]**.
+
 3. Click **Create** to open **Configure environment variables for [New-app-name]**.
 
 :::info Hardware accelerator selection
@@ -90,7 +93,7 @@ Market prompts you to choose when several hardware acceleration modes are availa
 
 Fill in the fields for your chosen engine below. Expand an example to see a complete configuration.
 
-Jump to: [llama.cpp](#llama-cpp) / [Ollama](#ollama) / [SGLang](#sglang) / [vLLM](#vllm) / [Strata](#strata)
+Jump to: [llama.cpp](#llama-cpp) / [Ollama](#ollama) / [SGLang](#sglang) / [vLLM](#vllm) / [Strata](#strata) / [Basalt](#basalt)
 
 ### Configure llama.cpp for GGUF models {#llama-cpp}
 
@@ -388,6 +391,78 @@ The budget is informed by Strata's [Hy4 memory planner](https://github.com/Niko1
 
 </details>
 
+### Configure models with Basalt {#basalt}
+
+:::info Check your GPU
+Basalt requires an NVIDIA GeForce RTX 50 Series or RTX PRO Blackwell GPU. Olares One's RTX 5090 Mobile meets this requirement. To find your GPU model, open **Settings** > **Accelerator**. See [View accelerator resources](/manual/olares/settings/gpu-resource.md#view-accelerator-resources).
+
+For a custom Olares installation, use a 64-bit Intel or AMD computer with an NVIDIA driver compatible with CUDA 13. Basalt cannot run on the CPU alone.
+:::
+
+Select a model from **MODEL_SOURCE**, then fill in its name and settings below. To use a `.basalt` pack from Hugging Face that is not listed, enter its source in the format shown in the table. Configure one model per instance.
+
+| Field | Format and purpose |
+| --- | --- |
+| **MODEL_SOURCE** | `hf://<repo> --include <file>.basalt`. `<repo>` includes the user or organization and repository name |
+| **MODEL_NAME** | Enter a name for your model service, such as `qwen4-35b-a3b` |
+| **MODEL_MODE** | Select **Chat** |
+| **MODEL_SUPPORTS** | Select the pack's supported capabilities: **Vision**, **Tools**, or **Thinking**. Use **None** alone for a model with no additional capabilities |
+| **BASALT_MAX_CONTEXT** | Set the context length in tokens, from `32768` to `262144`. The default is `262144`. A longer context needs more memory |
+| **BASALT_KV** | Keep `fp16` for KV cache precision, or choose `int8`, `nvfp4`, or `fp8` to reduce cache memory use when the model supports it |
+| **ENGINE_ARGS** | Leave empty to use the settings above. To adjust inference options later, see [Basalt startup parameters](#basalt-tuning) |
+| **BASALT_CPU_LIMIT** | Set the maximum CPU cores Basalt can use, from `1` to `20` |
+| **BASALT_MEMORY_LIMIT** | Set Basalt's system memory limit, from `2Gi` to `84Gi`. Leave room for Olares and other apps |
+| **BASALT_REQUIRED_GPU_MEMORY** | Allocate `1Gi` to `23Gi` of GPU memory, or enter the equivalent in MiB, such as `23552Mi` |
+
+For image input, choose a pack that includes a vision projector and select **Vision**. The base app enables image processing automatically.
+
+<details>
+<summary>Example: Qwen4-35B-A3B NVFP4</summary>
+
+To run [Qwen4-35B-A3B NVFP4](https://huggingface.co/jesdga/Qwen4-35B-A3B-Basalt), reserve about 32 GiB of disk space for the download and enter the following settings. This pack supports image input without a separate projector download.
+
+**MODEL_SOURCE**
+
+```text
+hf://jesdga/Qwen4-35B-A3B-Basalt --include Qwen4-35B-A3B-NVFP4.basalt
+```
+
+**MODEL_NAME**
+
+```text
+qwen4-35b-a3b
+```
+
+- **MODEL_MODE**: `Chat`
+- **MODEL_SUPPORTS**: `Vision`, `Tools`, `Thinking`
+- **BASALT_MAX_CONTEXT**: `32768`
+- **BASALT_KV**: `int8`
+- **ENGINE_ARGS**: Leave empty for the first run.
+
+Next, allocate CPU, system memory, and GPU memory. The example below allows Basalt to use 19 CPU cores, 56 GiB of a device's 64 GiB RAM, and 23 GiB of its 24 GiB GPU memory. Adjust these values for your device, leaving resources for Olares and other apps.
+
+| Field | Example value |
+| --- | --- |
+| **BASALT_CPU_LIMIT** | `19` |
+| **BASALT_MEMORY_LIMIT** | `56Gi` |
+| **BASALT_REQUIRED_GPU_MEMORY** | `23Gi` |
+
+Keep the 32K context above to start. For longer conversations, [increase the context length](#change-context-length-or-gpu-memory-usage) and allow more memory for the KV cache.
+
+</details>
+
+<details>
+<summary>Use a compatible GGUF model instead</summary>
+
+Choose a model and format supported by the [Basalt model converter](https://github.com/jesdga95/basalt/blob/main/docs/model-file.md). Reserve disk space for both the GGUF download and the `.basalt` pack created from it.
+
+1. In **MODEL_SOURCE**, enter `hf://<repo> --include <file>.gguf`. For a model split across several files, include every shard from the same build. Separate complete `hf://... --include ...` entries with commas, without spaces around the commas.
+2. For image input, add the matching vision projector to **MODEL_SOURCE** in the same format. Its filename must contain `mmproj`. Select **Vision** in **MODEL_SUPPORTS**.
+
+Continue with installation below. Basalt converts the files automatically after downloading them. Allow time for this first conversion, then wait for **Engine** to show **Running** before connecting an app. Restarting the app reuses the converted pack.
+
+</details>
+
 ## Step 3: Install the model app
 
 1. After filling in the configuration for your chosen engine, click **Confirm** to save it and start installation.
@@ -398,6 +473,8 @@ The budget is informed by Strata's [Hy4 memory planner](https://github.com/Niko1
 ## Step 4: Check model download and engine status {#monitor-deployment-and-configure-the-model-service}
 
 After installation, open the model app to follow its download and engine startup progress.
+
+For Basalt, use the model console shortcut you named in **Shortcut name for [basaltclient]**. Follow progress there even if the separate Basalt UI shortcut is already available.
 
 1. Open the new model app from **Instances** or Launchpad.
 2. On the default **Status** tab, follow the download progress. Model files download automatically.
@@ -432,8 +509,9 @@ Use the model instance's environment settings to adjust its minimum GPU memory r
    | SGLang | `SGLANG_REQUIRED_GPU_MEMORY` |
    | vLLM | `VLLM_REQUIRED_GPU_MEMORY` |
    | Strata | `STRATA_REQUIRED_GPU_MEMORY` |
+   | Basalt | `BASALT_REQUIRED_GPU_MEMORY` |
 
-3. Click the edit icon beside the field and enter a memory value in MB or Gi, such as `23Gi`. Keep it below total VRAM in time slicing or exclusive mode, or below remaining VRAM in memory slicing mode. Use `0` for CPU mode.
+3. Click the edit icon beside the field and enter a memory value in MB or Gi, such as `23Gi`. Keep it below total VRAM in time slicing or exclusive mode, or below remaining VRAM in memory slicing mode. Use `0` for CPU mode on engines that support it. Basalt requires `1Gi` to `23Gi` and does not support CPU mode.
 4. Save the change, then click **Apply**.
 5. Open the model app and check that **Model** shows **Ready** and **Engine** shows **Running**.
 
@@ -443,12 +521,20 @@ If your client asks for a context length, check the actual setting in Router. Th
 
 <!--@include: ../reusables/ai-service-connections.md#model-context-window-->
 
+For Basalt, read **BASALT_MAX_CONTEXT** in the instance's **Manage environment variables**. If you have set `--max-context` in **ENGINE_ARGS**, use that value for your client's context length instead.
+
 ### Change context length or GPU memory usage
 
 1. On Router's **LLM** page, find the model and click its information icon to open **Model card**.
 2. Click **Edit** and update the engine arguments. For example, llama.cpp uses `-c` for context length, and vLLM uses `--gpu-memory-utilization` for GPU memory fraction. For other engines, see [Inference engine startup parameters](#engine-tuning-arguments) below.
 3. Save your changes. This restarts the engine. Wait for the model to become available before sending requests.
 4. If you changed the context length, set the client's value to the engine's configured length or lower.
+
+To change Basalt's context length or KV cache precision through its environment settings:
+
+1. Go to **Settings** > **Applications**, select your instance, and open **Manage environment variables**.
+2. Edit **BASALT_MAX_CONTEXT** or **BASALT_KV**. Remove any `--max-context` or `--kv` setting from **ENGINE_ARGS** so it does not override the field you changed.
+3. Save and click **Apply**. Wait for **Engine** to show **Running** before using the model again. After changing context length, update the client's setting to match or use a smaller value.
 
 ## Inference engine startup parameters {#engine-tuning-arguments}
 
@@ -524,6 +610,22 @@ Separate arguments with spaces. Drafter, KV cache, and expert-loading options de
 | --- | --- | --- |
 | `--context` | Context length in tokens. The base app also accepts `--max-context` and `--ctx` as aliases. | `131072` |
 | `--draft` | Controls speculative decoding. `off` disables drafting. Choose an enabled drafter for the model family. | `off` |
+
+### Basalt {#basalt-tuning}
+
+To serve several apps at once with the Qwen4 configuration above, enter `--max-running 4` in **ENGINE_ARGS**. This allows up to four concurrent requests. Increase concurrency only when you have memory to spare.
+
+Separate additional arguments with spaces. Set the model source and name in **MODEL_SOURCE** and **MODEL_NAME**. Leave service addresses, GPU selection, and networking to the base app.
+
+| Argument | Purpose and scope | Example value |
+| --- | --- | --- |
+| `--max-context` | Set the context length in tokens. This takes precedence over `BASALT_MAX_CONTEXT` | `32768` |
+| `--kv` | Choose a KV cache precision supported by your model. This takes precedence over `BASALT_KV` | `int8` for Qwen4-35B-A3B |
+| `--max-running` | Set the maximum concurrent requests on models that support batching. Keep `1` to process one request at a time | `4` |
+| `--spec` | Set to `0` to turn off speculative decoding on models that support this option | `0` |
+| `--ple-io` | For Qwen4-35B-A3B, DeepSeek, or Hy4-flash, keep `direct` to read the n-gram table from SSD. Choose `ram` to keep the table in system memory for faster access, allowing enough RAM for the whole table | `direct` |
+
+Before adding model-specific options, check your model's [Basalt guide](https://github.com/jesdga95/basalt/blob/main/docs/models/index.md). For the full parameter list, see the [Basalt 0.7.3 configuration reference](https://github.com/jesdga95/basalt/blob/v0.7.3/docs/configuration/index.md).
 
 ## Learn more
 
