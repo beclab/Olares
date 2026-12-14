@@ -159,17 +159,15 @@ func (s *Store) update(ctx context.Context, o *unstructured.Unstructured) error 
 	if status == nil {
 		status = map[string]any{}
 	}
-	if status["observedGeneration"] != o.GetGeneration() {
+	if status["observedGeneration"] != o.GetGeneration() || s.invalid != nil || status["loadedDigest"] != s.digest {
 		delete(status, "rules")
+		delete(status, "httpSummary")
 	}
 	status["observedGeneration"], status["loadedGeneration"], status["loadedDigest"] = o.GetGeneration(), s.generation, s.digest
 	status["conditions"] = []any{entry}
 	if s.installation != "" {
 		status["installationUID"] = string(s.installation)
 		status["rootUID"] = s.uid
-		if s.invalid != nil {
-			delete(status, "rules")
-		}
 	}
 	if !reflect.DeepEqual(o.Object["status"], status) {
 		next.Object["status"] = status
@@ -251,7 +249,15 @@ func (s *Store) Run(ctx context.Context) error {
 }
 
 func (s *Store) observe(ctx context.Context, o *unstructured.Unstructured) error {
-	result, err := HTTPStatus(ctx, s.dc, s.kube)
+	if s.invalid != nil || s.generation != o.GetGeneration() || string(o.GetUID()) != s.uid || o.GetDeletionTimestamp() != nil {
+		return fmt.Errorf("cannot observe stale traffic policy")
+	}
+	if s.installation != "" {
+		if epoch, err := CompiledEpoch(o); err != nil || epoch != Epoch(o, s.digest) {
+			return fmt.Errorf("cannot observe unverified selection")
+		}
+	}
+	rows, err := HTTPStatus(ctx, s.dc, s.kube)
 	if err != nil {
 		return err
 	}
@@ -259,11 +265,19 @@ func (s *Store) observe(ctx context.Context, o *unstructured.Unstructured) error
 	if err != nil {
 		return err
 	}
-	if found && reflect.DeepEqual(previous, result) {
+	result, summary := summarizeHTTP(rows, s.generation, s.digest)
+	current, _, err := unstructured.NestedMap(o.Object, "status", "httpSummary")
+	if err != nil {
+		return err
+	}
+	if found && reflect.DeepEqual(previous, result) && reflect.DeepEqual(current, summary) {
 		return nil
 	}
 	next := o.DeepCopy()
 	if err := unstructured.SetNestedSlice(next.Object, result, "status", "rules"); err != nil {
+		return err
+	}
+	if err := unstructured.SetNestedMap(next.Object, summary, "status", "httpSummary"); err != nil {
 		return err
 	}
 	_, err = s.api.UpdateStatus(ctx, next, meta.UpdateOptions{})
@@ -297,6 +311,9 @@ func Read(ctx context.Context, cfg *rest.Config) error {
 			_, err = CompiledEpoch(o)
 		}
 	} else {
+		if os.Getenv(RequiredEnv) == "true" {
+			return fmt.Errorf("single policy disabled")
+		}
 		rev, digest, err = Compile(o)
 	}
 	if err != nil {

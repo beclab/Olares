@@ -1,6 +1,7 @@
 package access
 
 import (
+	"encoding/json"
 	"io"
 	"os"
 	"path/filepath"
@@ -344,21 +345,28 @@ func readMeshManifest(t *testing.T, name string) map[string]map[string]any {
 		t.Fatal(err)
 	}
 	if name == "access-internal-gateway.yaml" || name == "l4-mtls-channel.yaml" {
-		raw, err := os.ReadFile(filepath.Join(filepath.Dir(file), "../../../app-service/networkpolicy/rules/traffic.yaml"))
+		raw, err := os.ReadFile(filepath.Join(filepath.Dir(file), "../../../../build/base-package/wizard/config/traffic-policy/services/platform.yaml"))
 		if err != nil {
 			t.Fatal(err)
 		}
-		var catalog struct {
-			Mesh map[string]string `yaml:"meshManifests"`
+		var release struct {
+			Spec struct {
+				Service string
+				Rules   struct {
+					Mesh map[string]struct{ Objects []json.RawMessage } `json:"meshManifests"`
+				}
+			}
 		}
-		if err := yaml.Unmarshal(raw, &catalog); err != nil {
+		if err := json.Unmarshal(raw, &release); err != nil {
 			t.Fatal(err)
 		}
-		policy := catalog.Mesh[strings.TrimSuffix(name, ".yaml")]
-		if policy == "" {
+		objects := release.Spec.Rules.Mesh[strings.TrimSuffix(name, ".yaml")].Objects
+		if release.Spec.Service != "platform" || len(objects) == 0 {
 			t.Fatalf("missing reviewed mesh rule %s", name)
 		}
-		data = append(append(data, []byte("\n---\n")...), policy...)
+		for _, object := range objects {
+			data = append(append(data, []byte("\n---\n")...), object...)
+		}
 	}
 	decoder := yaml.NewDecoder(strings.NewReader(string(data)))
 	resources := make(map[string]map[string]any)

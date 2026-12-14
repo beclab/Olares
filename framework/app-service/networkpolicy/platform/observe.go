@@ -83,3 +83,31 @@ func HTTPStatus(ctx context.Context, dc dynamic.Interface, kube kubernetes.Inter
 	}
 	return out, nil
 }
+
+const maxHTTPDetails = 64
+
+// A bounded diagnostic sample is independent of the installation receipts.
+// Keep failures visible first. Count the whole selection even when the list
+// is truncated, and never describe HTTP checks as global readiness.
+func summarizeHTTP(rows []any, generation int64, digest string) ([]any, document) {
+	failed, ready := []any{}, []any{}
+	var accepted, connected int64
+	for _, row := range rows {
+		r, _ := row.(document)
+		if r["meshAccepted"] == true {
+			accepted++
+			if r["transportReady"] == true {
+				connected++
+				if len(ready) < maxHTTPDetails {
+					ready = append(ready, row)
+				}
+				continue
+			}
+		}
+		if len(failed) < maxHTTPDetails {
+			failed = append(failed, row)
+		}
+	}
+	sample := append(failed, ready[:min(len(ready), maxHTTPDetails-len(failed))]...)
+	return sample, document{"generation": generation, "digest": digest, "total": int64(len(rows)), "meshAccepted": accepted, "transportReady": connected, "truncated": len(rows) > len(sample)}
+}
