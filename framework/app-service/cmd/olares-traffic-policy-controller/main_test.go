@@ -61,7 +61,7 @@ func TestStandaloneColdStartUpgradeAndRestart(t *testing.T) {
 	if os.Getenv("OLARES_TEST_NP_CHILD") == "1" {
 		cfg, err := clientcmd.BuildConfigFromFlags("", os.Getenv("KUBECONFIG"))
 		require.NoError(t, err)
-		require.NoError(t, run(ctrl.SetupSignalHandler(), cfg, "0"))
+		require.NoError(t, runWithSource(ctrl.SetupSignalHandler(), cfg, "0", openHistoricalSource))
 		return
 	}
 	assets := os.Getenv("OLARES_NP_ENVTEST_ASSETS")
@@ -105,6 +105,11 @@ func TestStandaloneColdStartUpgradeAndRestart(t *testing.T) {
 			break
 		}
 		require.NoError(t, err)
+		if obj.GetKind() == "CustomResourceDefinition" {
+			versions := obj.Object["spec"].(map[string]any)["versions"].([]any)
+			properties := versions[0].(map[string]any)["schema"].(map[string]any)["openAPIV3Schema"].(map[string]any)["properties"].(map[string]any)["spec"].(map[string]any)["properties"].(map[string]any)
+			properties["receiverHTTP"] = properties["frameworkHTTP"]
+		}
 		if obj.GetKind() == "ConfigMap" && obj.GetName() == catalog.Owner {
 			obj.SetLabels(map[string]string{catalog.OwnerLabel: catalog.Owner})
 			obj.SetAnnotations(map[string]string{"traffic.olares.io/platform-bootstrap": "pending"})
@@ -137,7 +142,11 @@ func TestStandaloneColdStartUpgradeAndRestart(t *testing.T) {
 	require.NoError(t, err)
 	kube, err := kubernetes.NewForConfig(holderConfig)
 	require.NoError(t, err)
-	require.Eventually(t, func() bool { _, err = platform.Bootstrap(ctx, kube, dc); return err == nil }, 20*time.Second, 200*time.Millisecond, "bootstrap: %v", err)
+	// Exercise migration from a pre-existing, controller-owned singleton.
+	// The production bootstrap must not synthesize one without a delivery.
+	_, err = platform.Bootstrap(ctx, kube, dc)
+	require.Error(t, err)
+	installHistoricalSource(t, ctx, kube, dc)
 	enrolled, err := dc.Resource(platform.Resource).Get(ctx, platform.Name, metav1.GetOptions{})
 	require.NoError(t, err)
 	require.Error(t, admin.Delete(ctx, enrolled, client.DryRunAll))

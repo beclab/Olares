@@ -87,36 +87,8 @@ func (s *Store) update(ctx context.Context, o *unstructured.Unstructured) error 
 		rev.Activate()
 		s.generation, s.digest = g, digest
 	}
-	condition := meta.Condition{Type: "Compiled", Status: meta.ConditionTrue, Reason: "Compiled", ObservedGeneration: o.GetGeneration(), LastTransitionTime: meta.Now()}
-	if s.invalid != nil {
-		condition.Status, condition.Reason = meta.ConditionFalse, "InvalidConfiguration"
-		condition.Message = "Cannot validate the selected traffic policy"
-	}
-	previous, _, _ := unstructured.NestedSlice(o.Object, "status", "conditions")
-	if len(previous) == 1 {
-		old, _ := previous[0].(map[string]any)
-		if old["status"] == string(condition.Status) {
-			if at, ok := old["lastTransitionTime"].(string); ok {
-				if stamp, err := time.Parse(time.RFC3339, at); err == nil {
-					condition.LastTransitionTime = meta.NewTime(stamp)
-				}
-			}
-		}
-	}
-	entry := map[string]any{"type": condition.Type, "status": string(condition.Status), "reason": condition.Reason, "message": condition.Message, "observedGeneration": condition.ObservedGeneration, "lastTransitionTime": condition.LastTransitionTime.UTC().Format(time.RFC3339)}
+	status := CompilationStatus(o, s.generation, s.digest, s.invalid)
 	next := o.DeepCopy()
-	status, _, _ := unstructured.NestedMap(next.Object, "status")
-	if status == nil {
-		status = map[string]any{}
-	}
-	if status["observedGeneration"] != o.GetGeneration() || s.invalid != nil || status["loadedDigest"] != s.digest {
-		delete(status, "rules")
-		delete(status, "httpSummary")
-	}
-	status["observedGeneration"], status["loadedGeneration"], status["loadedDigest"] = o.GetGeneration(), s.generation, s.digest
-	status["conditions"] = []any{entry}
-	status["installationUID"] = string(s.installation)
-	status["rootUID"] = s.uid
 	if !reflect.DeepEqual(o.Object["status"], status) {
 		next.Object["status"] = status
 		if _, err := s.api.UpdateStatus(ctx, next, meta.UpdateOptions{}); err != nil {
@@ -257,4 +229,40 @@ func Read(ctx context.Context, cfg *rest.Config) error {
 	}
 	rev.Activate()
 	return nil
+}
+
+// CompilationStatus reports only the last successfully loaded revision and
+// invalidates observations whenever the proposed generation changes.
+func CompilationStatus(o *unstructured.Unstructured, generation int64, digest string, compileErr error) document {
+	condition := meta.Condition{Type: "Compiled", Status: meta.ConditionTrue, Reason: "Compiled", ObservedGeneration: o.GetGeneration(), LastTransitionTime: meta.Now()}
+	if compileErr != nil {
+		condition.Status, condition.Reason = meta.ConditionFalse, "InvalidConfiguration"
+		condition.Message = "Cannot validate the selected traffic policy"
+	}
+	previous, _, _ := unstructured.NestedSlice(o.Object, "status", "conditions")
+	if len(previous) == 1 {
+		old, _ := previous[0].(map[string]any)
+		if old["status"] == string(condition.Status) {
+			if at, ok := old["lastTransitionTime"].(string); ok {
+				if stamp, err := time.Parse(time.RFC3339, at); err == nil {
+					condition.LastTransitionTime = meta.NewTime(stamp)
+				}
+			}
+		}
+	}
+	entry := map[string]any{"type": condition.Type, "status": string(condition.Status), "reason": condition.Reason, "message": condition.Message, "observedGeneration": condition.ObservedGeneration, "lastTransitionTime": condition.LastTransitionTime.UTC().Format(time.RFC3339)}
+	status, _, _ := unstructured.NestedMap(o.Object, "status")
+	if status == nil {
+		status = map[string]any{}
+	}
+	if status["observedGeneration"] != o.GetGeneration() || compileErr != nil || status["loadedDigest"] != digest {
+		delete(status, "rules")
+		delete(status, "httpSummary")
+	}
+	status["observedGeneration"], status["loadedGeneration"], status["loadedDigest"] = o.GetGeneration(), generation, digest
+	status["conditions"] = []any{entry}
+	status["installationUID"] = o.GetAnnotations()[Binding]
+	status["rootUID"] = string(o.GetUID())
+
+	return status
 }

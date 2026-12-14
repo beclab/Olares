@@ -35,6 +35,14 @@ import (
 )
 
 func run(ctx context.Context, cfg *rest.Config, probes string) error {
+	return runWithSource(ctx, cfg, probes, func(ctx context.Context, kube kubernetes.Interface, dc dynamic.Interface) (policySource, error) {
+		return platform.Open(ctx, kube, dc)
+	})
+}
+
+type policySource interface{ Run(context.Context) error }
+
+func runWithSource(ctx context.Context, cfg *rest.Config, probes string, open func(context.Context, kubernetes.Interface, dynamic.Interface) (policySource, error)) error {
 	if err := routev1.AddToScheme(scheme.Scheme); err != nil {
 		return err
 	}
@@ -78,7 +86,7 @@ func run(ctx context.Context, cfg *rest.Config, probes string) error {
 				continue
 			}
 		}
-		store, err := platform.Open(ctx, kube, dc)
+		store, err := open(ctx, kube, dc)
 		if err == nil {
 			err = serve(ctx, cfg, meshConfig, probes, kube, dc, store)
 			if !errors.Is(err, errSelection) || ctx.Err() != nil {
@@ -110,7 +118,7 @@ var errSelection = errors.New("traffic selection invalidated")
 
 // Manager shutdown drains publishers and releases the readiness listener
 // before the supervisor enters withdrawal mode. Never run both in parallel.
-func serve(ctx context.Context, cfg, meshConfig *rest.Config, probes string, kube kubernetes.Interface, dc dynamic.Interface, store *platform.Store) error {
+func serve(ctx context.Context, cfg, meshConfig *rest.Config, probes string, kube kubernetes.Interface, dc dynamic.Interface, store policySource) error {
 	mgr, err := ctrl.NewManager(cfg, ctrl.Options{Scheme: scheme.Scheme, Metrics: metrics.Options{BindAddress: "0"}, HealthProbeBindAddress: probes})
 	if err != nil {
 		return err
