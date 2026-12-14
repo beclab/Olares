@@ -64,13 +64,12 @@ func TestModeCapabilities(t *testing.T) {
 			ExtendedResource: constants.AMDGPU,
 		}},
 		{utils.IntelGPUType, ModeCapability{
-			SupportTypes:       []string{SupportTypeExclusive, SupportTypeMemorySlice},
-			HAMI:               true,
-			ExtendedResource:   constants.IntelVGPU,
-			MemoryResource:     constants.IntelVGPUMem,
-			DedicatedVRAM:      true,
-			MultiCard:          true,
-			MemorySliceReserve: 256 * mib,
+			SupportTypes:     []string{SupportTypeExclusive, SupportTypeMemorySlice},
+			HAMI:             true,
+			ExtendedResource: constants.IntelVGPU,
+			MemoryResource:   constants.IntelVGPUMem,
+			DedicatedVRAM:    true,
+			MultiCard:        true,
 			Register: DeviceRegister{
 				Annotation: constants.NodeIntelHAMIRegisterKey,
 				Decoder:    registerHAMI,
@@ -277,7 +276,40 @@ func TestAggregatesCards(t *testing.T) {
 	}
 }
 
+// withIntelReserve gives the Intel row a memory-slice reserve for one test, so
+// the reserve accounting stays covered while Intel books none.
+func withIntelReserve(t *testing.T, reserve int64) {
+	t.Helper()
+	row := modeCapabilities[utils.IntelGPUType]
+	old := row.MemorySliceReserve
+	row.MemorySliceReserve = reserve
+	modeCapabilities[utils.IntelGPUType] = row
+	t.Cleanup(func() {
+		row.MemorySliceReserve = old
+		modeCapabilities[utils.IntelGPUType] = row
+	})
+}
+
+func TestIntelBooksNoReserve(t *testing.T) {
+	d := Device{ID: "card", Mode: utils.IntelGPUType, Memory: 32 * gi, SupportType: SupportTypeMemorySlice,
+		Bindings: []Allocation{{Memory: 8 * gi}}}
+	if got := deviceAvailableMemory(d); got != 24*gi {
+		t.Errorf("intel card with one 8Gi binding: available %d, want %d", got, 24*gi)
+	}
+	if got := bindingsReserve(d); got != 0 {
+		t.Errorf("intel bindings reserve %d, want 0", got)
+	}
+
+	// A full card takes a quota up to its last byte.
+	nodes := []Node{{NodeName: "n", GPUTypes: []string{utils.IntelGPUType}, Devices: []Device{d}}}
+	req := Requirement{Mode: utils.IntelGPUType, RequiredGPU: 24 * gi, LimitedGPU: 24 * gi}
+	if res := ValidateBindingSelection(req, []BindingSelection{{NodeName: "n", DeviceID: "card", Memory: 24 * gi}}, nodes, PressureSnapshot{}); !res.OK {
+		t.Errorf("a quota filling the card was rejected: %+v", res)
+	}
+}
+
 func TestMemorySliceReserve(t *testing.T) {
+	withIntelReserve(t, 256*mib)
 	card := func(mode string, bound ...int64) Device {
 		d := Device{ID: "card", Mode: mode, Memory: 32 * gi, SupportType: SupportTypeMemorySlice}
 		for _, memory := range bound {
@@ -309,6 +341,7 @@ func TestMemorySliceReserve(t *testing.T) {
 }
 
 func TestAttachBindingsReportsReserve(t *testing.T) {
+	withIntelReserve(t, 256*mib)
 	nodes := []Node{{NodeName: "n", Devices: []Device{
 		{ID: "intel-slice", Mode: utils.IntelGPUType, Memory: 32 * gi, SupportType: SupportTypeMemorySlice},
 		{ID: "intel-exclusive", Mode: utils.IntelGPUType, Memory: 32 * gi, SupportType: SupportTypeExclusive},

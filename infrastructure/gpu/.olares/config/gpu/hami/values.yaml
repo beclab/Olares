@@ -218,8 +218,10 @@ devices:
   intel:
     enabled: true
     # MiB booked per container on top of its memory quota; a pod overrides it
-    # with the gpu.bytetrade.io/vxpu-memory-reserve annotation.
-    memoryReserve: 256
+    # with the gpu.bytetrade.io/vxpu-memory-reserve annotation. 0: the Intel
+    # device plugin counts driver memory inside the quota. Must match
+    # intelMemorySliceReserve in app-service.
+    memoryReserve: 0
     customresources:
       - intel.com/vgpu
       - intel.com/vgpumem
