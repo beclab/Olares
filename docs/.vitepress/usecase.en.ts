@@ -666,6 +666,13 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
             {
               text: "SearXNG",
               link: "/use-cases/searxng",
+              collapsed: true,
+              items: [
+                {
+                  text: "Migration guide",
+                  link: "/use-cases/searxng-migration",
+                },
+              ],
             },
             {
               text: "Home Assistant",
