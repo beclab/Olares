@@ -6,6 +6,7 @@ import (
 	"time"
 
 	aprv1 "bytetrade.io/web3os/tapr/pkg/apis/apr/v1alpha1"
+	"bytetrade.io/web3os/tapr/pkg/sqlident"
 	wck "bytetrade.io/web3os/tapr/pkg/workload/clickhouse"
 
 	"github.com/ClickHouse/clickhouse-go/v2"
@@ -33,8 +34,10 @@ func (c *controller) createOrUpdateClickHouseRequest(req *aprv1.MiddlewareReques
 	}
 	defer func() { _ = conn.Close() }()
 
-	// create user if not exists
-	createUserSQL := fmt.Sprintf("CREATE USER IF NOT EXISTS `%s` IDENTIFIED WITH plaintext_password BY '%s'", req.Spec.ClickHouse.User, userPassword)
+	createUserSQL, err := clickHouseCreateUserSQL(req.Spec.ClickHouse.User, userPassword)
+	if err != nil {
+		return err
+	}
 	if err := conn.Exec(c.ctx, createUserSQL); err != nil {
 		klog.Errorf("failed to create clickhouse user %v", err)
 		return err
@@ -42,13 +45,22 @@ func (c *controller) createOrUpdateClickHouseRequest(req *aprv1.MiddlewareReques
 
 	// create databases and grant privileges
 	for _, d := range req.Spec.ClickHouse.Databases {
+		if err := sqlident.CheckIdent(d.Name); err != nil {
+			return err
+		}
 		dbName := wck.GetDatabaseName(req.Spec.AppNamespace, d.Name)
-		createDBSQL := fmt.Sprintf("CREATE DATABASE IF NOT EXISTS `%s`", dbName)
+		createDBSQL, err := clickHouseCreateDatabaseSQL(dbName)
+		if err != nil {
+			return err
+		}
 		if err := conn.Exec(c.ctx, createDBSQL); err != nil {
 			klog.Errorf("failed to create database %s %v", dbName, err)
 			return err
 		}
-		grantSQL := fmt.Sprintf("GRANT ALL ON `%s`.* TO `%s`", dbName, req.Spec.ClickHouse.User)
+		grantSQL, err := clickHouseGrantSQL(dbName, req.Spec.ClickHouse.User)
+		if err != nil {
+			return err
+		}
 		if err := conn.Exec(c.ctx, grantSQL); err != nil {
 			klog.Errorf("failed to grant privileges on %s %v", dbName, err)
 			return err
@@ -75,9 +87,9 @@ func (c *controller) deleteClickHouseRequest(req *aprv1.MiddlewareRequest) error
 	}
 	defer func() { _ = conn.Close() }()
 
-	// drop user
-	dropUserSQL := fmt.Sprintf("DROP USER IF EXISTS `%s`", req.Spec.ClickHouse.User)
-	if err := conn.Exec(c.ctx, dropUserSQL); err != nil {
+	if dropUserSQL, err := clickHouseDropUserSQL(req.Spec.ClickHouse.User); err != nil {
+		klog.Errorf("skip dropping clickhouse user %q: %v", req.Spec.ClickHouse.User, err)
+	} else if err := conn.Exec(c.ctx, dropUserSQL); err != nil {
 		klog.Errorf("failed to drop user %s %v", req.Spec.ClickHouse.User, err)
 		return err
 	}
@@ -85,7 +97,11 @@ func (c *controller) deleteClickHouseRequest(req *aprv1.MiddlewareRequest) error
 	// drop databases
 	for _, d := range req.Spec.ClickHouse.Databases {
 		dbName := wck.GetDatabaseName(req.Spec.AppNamespace, d.Name)
-		dropDBSQL := fmt.Sprintf("DROP DATABASE IF EXISTS `%s`", dbName)
+		dropDBSQL, err := clickHouseDropDatabaseSQL(dbName)
+		if err != nil {
+			klog.Errorf("skip dropping clickhouse database %q: %v", dbName, err)
+			continue
+		}
 		if err := conn.Exec(c.ctx, dropDBSQL); err != nil {
 			klog.Errorf("failed to drop database %s %v", dbName, err)
 			return err
