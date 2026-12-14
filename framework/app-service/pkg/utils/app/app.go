@@ -484,7 +484,8 @@ func TryConnect(host string, port string) bool {
 	timeout := time.Second
 	conn, err := net.DialTimeout("tcp", net.JoinHostPort(host, port), timeout)
 	if err != nil {
-		klog.Errorf("Try to connect: %s:%s err=%v", host, port, err)
+		// A probe: callers poll until the entrance answers.
+		klog.Infof("Try to connect: %s:%s err=%v", host, port, err)
 		return false
 	}
 	if conn != nil {

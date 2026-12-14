@@ -331,7 +331,7 @@ func GetNodeInfo(ctx context.Context) (ret []api.NodeInfo, err error) {
 	if err != nil {
 		return nil, err
 	}
-	klog.Errorf("CpuMaP: %#v", cpuMap)
+	klog.V(4).Infof("CpuMaP: %#v", cpuMap)
 	nodes, err := client.CoreV1().Nodes().List(ctx, metav1.ListOptions{})
 	if err != nil {
 		return nil, err

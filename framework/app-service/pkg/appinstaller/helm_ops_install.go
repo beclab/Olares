@@ -385,7 +385,12 @@ func (h *HelmOps) status() (*helmrelease.Release, error) {
 	statusClient := action.NewStatus(h.actionConfig)
 	status, err := statusClient.Run(h.app.AppName)
 	if err != nil {
-		klog.Errorf("Failed to get status for release %s: %v", h.app.AppName, err)
+		// Not found is the normal answer before an install.
+		if errors.Is(err, driver.ErrReleaseNotFound) {
+			klog.Infof("release %s not found", h.app.AppName)
+		} else {
+			klog.Errorf("Failed to get status for release %s: %v", h.app.AppName, err)
+		}
 		return nil, err
 	}
 	return status, nil

@@ -79,7 +79,7 @@ func (h *Handler) sandboxInject(req *restful.Request, resp *restful.Response) {
 		return
 	}
 
-	klog.Errorf("Done responding to admission request for pod with UUID=%s namespace=%s", proxyUUID, requestForNamespace)
+	klog.Infof("Done responding to admission request for pod with UUID=%s namespace=%s", proxyUUID, requestForNamespace)
 }
 
 func (h *Handler) mutate(ctx context.Context, req *admissionv1.AdmissionRequest, proxyUUID uuid.UUID) *admissionv1.AdmissionResponse {
@@ -220,7 +220,7 @@ func (h *Handler) appNamespaceValidate(req *restful.Request, resp *restful.Respo
 		klog.Errorf("Failed to write response validate review in namespace=%s err=%v", requestForNamespace, err)
 		return
 	}
-	klog.Errorf("Done responding to admission[validate app namespace] request with uuid=%s namespace=%s", proxyUUID, requestForNamespace)
+	klog.Infof("Done responding to admission[validate app namespace] request with uuid=%s namespace=%s", proxyUUID, requestForNamespace)
 }
 
 func (h *Handler) validate(ctx context.Context, req *admissionv1.AdmissionRequest, proxyUUID uuid.UUID) *admissionv1.AdmissionResponse {
@@ -715,7 +715,7 @@ func (h *Handler) providerRegistryValidate(req *restful.Request, resp *restful.R
 		klog.Errorf("Failed to write response validate review[provider registry] in namespace=%s err=%v", requestForNamespace, err)
 		return
 	}
-	klog.Errorf("Done responding to admission[validate provider registry] request with uuid=%s namespace=%s", proxyUUID, requestForNamespace)
+	klog.Infof("Done responding to admission[validate provider registry] request with uuid=%s namespace=%s", proxyUUID, requestForNamespace)
 }
 
 func (h *Handler) validateProviderRegistry(ctx context.Context, req *admissionv1.AdmissionRequest, proxyUUID uuid.UUID) *admissionv1.AdmissionResponse {
