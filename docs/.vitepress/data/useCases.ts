@@ -72,6 +72,7 @@ export const useCases: UseCase[] = [
   { title: "ComfyUI", link: "/use-cases/comfyui", category: "Creative media", description: "Node-based AI image generation", descriptionZh: "节点式 AI 图像生成" },
   { title: "Concat", link: "/use-cases/concat", category: "Creative media", description: "Edit videos in your browser or through MCP", descriptionZh: "在浏览器中剪辑视频，或通过 MCP 对话式编辑" },
   { title: "FastH3", link: "/use-cases/fasth3", category: "Creative media", description: "Generate videos with sound from text, frames, and references", descriptionZh: "根据文本、首尾帧和参考素材生成带声音的视频" },
+  { title: "Create images and videos with Lares", titleZh: "使用 Lares 生成图片和视频", link: "/use-cases/lares-creative-studio", category: "Creative media", description: "Generate images and videos in a Lares conversation", descriptionZh: "在 Lares 对话中生成图片和视频" },
   { title: "FlowStudio", link: "/use-cases/flowstudio", category: "Creative media", description: "Generate images and videos with reusable AI workflows", descriptionZh: "使用可复用的 AI 工作流生成图像和视频" },
   { title: "MiniMax H3", link: "/use-cases/minimax-h3", category: "Creative media", description: "Create videos with sound from text, frames, and references", descriptionZh: "通过文字、首尾帧和参考素材生成有声视频" },
   { title: "Music Studio", link: "/use-cases/music-studio", category: "Creative media", description: "Create songs from lyrics and musical ideas", descriptionZh: "将歌词和音乐灵感变成歌曲" },

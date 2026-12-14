@@ -28,7 +28,7 @@ In this guide, you will learn how to:
 
 - Olares 1.12.7 or later.
 - Lares 0.26.60 and Router installed from Market.
-- A chat model that supports tool calls, installed and available in Router. This guide uses Qwen3.8-27B (llama.cpp).
+- A chat model that supports tool calls, installed and available in Router. This guide uses Qwen4-35B-A3B UD-IQ4_XS.
 
 ## Understand how Lares connects to Olares
 
@@ -45,7 +45,7 @@ Router supplies the model, while Lares decides when to call an available tool. Y
 ## Prepare the model
 
 1. Open Router from Launchpad and go to **Default models**.
-2. Select Qwen3.8-27B (llama.cpp), or another tool-capable model, as the default chat model.
+2. Select Qwen4-35B-A3B UD-IQ4_XS, or another tool-capable model, as the default chat model.
 3. Confirm the model shows **Callable** before opening Lares.
 
 If you use another model, check that it supports tool calls. A chat-only model can answer questions but cannot reliably operate Olares or a connected MCP server.
@@ -67,7 +67,7 @@ If you use another model, check that it supports tool calls. A chat-only model c
 4. Review any proposed tool call before allowing it. Check that the response describes your device without changing its settings.
 
 :::warning Run one demanding task at a time
-When Qwen3.8-27B (llama.cpp) runs on Olares One, wait for the current request to finish before starting another model or media-generation task. Concurrent workloads can compete for memory and make a model unresponsive.
+When a local chat model shares a GPU with a media app on Olares One, wait for the current request to finish before starting another model or media-generation task. Concurrent workloads can compete for memory and make a model unresponsive.
 :::
 
 ## Add the capability you need
@@ -76,6 +76,7 @@ Keep the Lares setup focused on the task you want to complete. Each guide below 
 
 - [Research the web with Lares](lares-web-research.md): Find public sources and synthesize them in a conversation.
 - [Create a Blender scene with Lares](blender-lares.md): Build and render a 3D scene.
+- [Create images, videos, and music with Lares](lares-creative-studio.md): Describe an image or video in a conversation and generate it with a local Studio app.
 - [Use FlowStudio through Lares](flowstudio-lares.md): Generate images and videos from prepared workflows.
 - [Create a song with YuE2 Studio through Lares](yue2-studio-lares.md): Generate a song through the YuE2 Studio MCP server.
 
