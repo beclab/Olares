@@ -116,6 +116,17 @@ func (r *NetworkPolicyReconciler) reconcilePlatformDependencies(ctx context.Cont
 			}
 		}
 	}
+	// Keep service validation and the accepted reader authorization in the
+	// same decision. Missing L7 withdraws the existing ingress on the next pass.
+	if namespace == "os-protected" && r.RetireTenantProxy {
+		objects, err := r.meshSources(ctx, namespace)
+		if err != nil {
+			return err
+		}
+		if !catalog.IntegrationSecretsReady(objects) {
+			delete(services, client.ObjectKey{Namespace: namespace, Name: "infisical-integration-reader"})
+		}
+	}
 	policies := security.PlatformIngress(namespace, services)
 	if namespace == "os-gateway" {
 		var l4Pods corev1.PodList

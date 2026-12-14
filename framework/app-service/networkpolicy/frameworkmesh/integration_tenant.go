@@ -1,6 +1,10 @@
 package frameworkmesh
 
-import "k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+import (
+	"github.com/beclab/Olares/framework/app-service/networkpolicy/rules"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"strings"
+)
 
 // Each route has a distinct owner in its URL. Integration independently checks
 // the token, the workload peer, and RBAC for that exact tenant and operation.
@@ -16,7 +20,12 @@ func IntegrationTenantGrant(tenant, operation string) []unstructured.Unstructure
 	default:
 		return nil
 	}
-	objects := routeObjects("integration-api", "integration-"+operation+"-"+tenant, []any{httpMatch("POST", "/native/tenant/"+tenant+"/"+operation, "Exact", "")}, []any{serviceAccount(namespace, account)})
+	ops := rules.Operations("integration-" + operation)
+	if len(ops) != 1 {
+		return nil
+	}
+	op := ops[0]
+	objects := routeObjects("integration-api", "integration-"+operation+"-"+tenant, []any{httpMatch(op.Method, strings.Replace(op.Path, "{tenant}", tenant, 1), op.PathType, "")}, []any{serviceAccount(namespace, account)})
 	for i := range objects {
 		objects[i].SetNamespace("os-protected")
 	}

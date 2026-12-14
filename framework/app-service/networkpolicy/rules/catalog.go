@@ -81,6 +81,7 @@ type FilesProfile struct {
 }
 
 type catalog struct {
+	ReceiverHTTP                           ReceiverHTTP
 	Files                                  FilesProfile
 	NativeIngressPolicies                  []string
 	LegacyProxyServices                    map[string][]string
@@ -114,6 +115,7 @@ func load() *catalog {
 	if err := yaml.UnmarshalStrict(source, &c); err != nil {
 		panic(err)
 	}
+	c.ReceiverHTTP = ReleaseReceivers()
 	if err := c.validate(); err != nil {
 		panic(err)
 	}

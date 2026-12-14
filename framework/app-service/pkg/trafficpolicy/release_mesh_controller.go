@@ -187,6 +187,10 @@ func (r *releaseMeshReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 			}
 			continue
 		}
+		if name == "infisical_mesh" && r.nativeMode() {
+			desired = append(desired, frameworkmesh.InfisicalObjects(false)...)
+			continue
+		}
 		objects, err := Objects(name, input)
 		if err != nil {
 			return ctrl.Result{}, errors.Join(err, r.withdrawGrants(ctx, &b))

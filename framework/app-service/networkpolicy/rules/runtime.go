@@ -51,6 +51,12 @@ func Parse(raw []byte) (*Revision, error) {
 	if err := yaml.UnmarshalStrict(raw, &c); err != nil {
 		return nil, err
 	}
+	if c.ReceiverHTTP == nil {
+		c.ReceiverHTTP = ReleaseReceivers()
+	}
+	if err := c.ReceiverHTTP.Validate(); err != nil {
+		return nil, err
+	}
 	if err := c.validate(); err != nil {
 		return nil, err
 	}

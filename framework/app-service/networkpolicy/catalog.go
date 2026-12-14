@@ -187,6 +187,16 @@ var validVersion = map[string]string{"Server": "policy.linkerd.io/v1beta3", "Aut
 // Its inputs are the live resources in one namespace, or the same objects rendered
 // by the installer when it verifies a staged rollout. Arbitrary ports are never inputs.
 func MeshPolicies(namespace string, objects []unstructured.Unstructured) []netv1.NetworkPolicy {
+	return meshPolicies(namespace, objects, false, false)
+}
+
+// LiveMeshPolicies requires current, accepted receivers before opening L4.
+// Offline manifest inventory has no Linkerd status yet.
+func LiveMeshPolicies(namespace string, objects []unstructured.Unstructured, direct bool) []netv1.NetworkPolicy {
+	return meshPolicies(namespace, objects, true, direct)
+}
+
+func meshIndex(namespace string, objects []unstructured.Unstructured) meshResources {
 	resources := meshResources{}
 	for i := range objects {
 		o := &objects[i]
@@ -195,6 +205,23 @@ func MeshPolicies(namespace string, objects []unstructured.Unstructured) []netv1
 			resources[o.GetKind()+"/"+o.GetName()] = o
 		}
 	}
+	return resources
+}
+
+func (resources meshResources) read(kind, name string) (*unstructured.Unstructured, error) {
+	o := resources[kind+"/"+name]
+	if o == nil {
+		return nil, fmt.Errorf("missing %s/%s", kind, name)
+	}
+	return o, nil
+}
+
+func IntegrationSecretsReady(objects []unstructured.Unstructured) bool {
+	return frameworkmesh.SecretsReceiver(frameworkmesh.IntegrationReaderRoute, meshIndex("os-protected", objects).read)
+}
+
+func meshPolicies(namespace string, objects []unstructured.Unstructured, live, direct bool) []netv1.NetworkPolicy {
+	resources := meshIndex(namespace, objects)
 	has := func(kind, name string) bool { return resources[kind+"/"+name] != nil }
 	server := func(name string) bool {
 		listener := rules.Receiver(name)
@@ -211,13 +238,7 @@ func MeshPolicies(namespace string, objects []unstructured.Unstructured) []netv1
 		return len(expressions) == 0 && maps.Equal(selector, listener.Selector) && protocol == "HTTP/1" && mode == "deny" && (number == port || number == float64(port) || number == int(port))
 	}
 	var out []netv1.NetworkPolicy
-	read := func(kind, name string) (*unstructured.Unstructured, error) {
-		o := resources[kind+"/"+name]
-		if o == nil {
-			return nil, fmt.Errorf("missing %s/%s", kind, name)
-		}
-		return o, nil
-	}
+	read := resources.read
 	parents := rules.AdditionalReceivers(namespace)
 	if namespace == "os-platform" {
 		parents = append(parents, "tapr-http")
@@ -241,7 +262,7 @@ func MeshPolicies(namespace string, objects []unstructured.Unstructured) []netv1
 	}
 
 	if namespace == "os-protected" {
-		if server("infisical-vault") && has("AuthorizationPolicy", "infisical-user-events") && resources.routeTargets("infisical-user-events", "infisical-vault") {
+		if server("infisical-vault") && has("AuthorizationPolicy", "infisical-user-events") && resources.routeTargets("infisical-user-events", "infisical-vault") && (!live || frameworkmesh.SecretsReceiver(frameworkmesh.EventsRoute, read)) {
 			out = append(out, *template("infisical-events"))
 		}
 		for key := range resources {
@@ -265,8 +286,14 @@ func MeshPolicies(namespace string, objects []unstructured.Unstructured) []netv1
 			p.Labels[TenantSourceLabel] = tenant
 			out = append(out, p)
 		}
+		if direct {
+			return out
+		}
 		ts, _ := resources.tenants(namespace, "infisical-", "infisical-provider-secrets", "infisical-vault")
 		for _, t := range ts {
+			if live && !frameworkmesh.ProviderSecretsReceiver(t, read) {
+				continue
+			}
 			out = append(out, tenantIngress("infisical-"+t, namespace, meshedSelector(rules.WorkloadSelector("os-protected.infisical")), systemServerRule(t, TCP(rules.ProxyPort()))))
 		}
 		return out

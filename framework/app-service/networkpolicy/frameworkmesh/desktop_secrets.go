@@ -1,6 +1,9 @@
 package frameworkmesh
 
-import "k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+import (
+	"github.com/beclab/Olares/framework/app-service/networkpolicy/rules"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+)
 
 const DesktopSecretsPrefix = "desktop-secrets-"
 const vaultServer = "infisical-vault"
@@ -13,7 +16,7 @@ func DesktopSecretsGrant(tenant string, permits func(string) bool) []unstructure
 	}
 	peer := desktopPeerIdentity(tenant)
 	var matches []any
-	for _, path := range []string{"/ListSecret", "/RetrieveSecret", "/CreateSecret", "/UpdateSecret", "/DeleteSecret"} {
+	for _, path := range rules.ReceiverPaths("desktop-settings") {
 		if !permits(path) {
 			continue
 		}

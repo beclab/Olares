@@ -92,7 +92,7 @@ func (r *NetworkPolicyReconciler) reconcileCatalog(ctx context.Context, reader c
 	add("mesh-authorization", wizard)
 	add("middleware", middleware)
 	add("platform-fixed", catalog.Static(ns.Name))
-	add("mesh-authorization", catalog.MeshPolicies(ns.Name, objects))
+	add("mesh-authorization", catalog.LiveMeshPolicies(ns.Name, objects, r.RetireTenantProxy))
 	add("namespace-transport", catalog.InternalIngress(ns))
 	var list netv1.NetworkPolicyList
 	if err := reader.List(ctx, &list, client.InNamespace(ns.Name)); err != nil {
