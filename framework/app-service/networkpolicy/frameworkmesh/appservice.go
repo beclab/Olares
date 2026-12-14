@@ -203,7 +203,10 @@ func (f Framework) marketObjects() []unstructured.Unstructured {
 	if f.Phase != LegacyPreparedMarket && f.Phase != PreparedMarket && f.Phase != StrictMarket {
 		return nil
 	}
-	out := routeObjects("market-chart-repository", "market-chart-read", groupMatches("market-chart", ""), []any{principal("app-service", "")})
+	var out []unstructured.Unstructured
+	if matches := groupMatches("market-chart", ""); len(matches) > 0 {
+		out = routeObjects("market-chart-repository", "market-chart-read", matches, []any{principal("app-service", "")})
+	}
 	for _, t := range f.Tenants {
 		if !t.MarketReader {
 			continue
@@ -233,7 +236,10 @@ func MarketDirectoryGrants(tenant string, direct bool) []unstructured.Unstructur
 		out = append(out, routeObjects("market-backend", "market-provider-"+tenant, []any{httpMatch("", rules.LegacyMarketPrefix(), "PathPrefix", tenant)}, []any{proxy})...)
 		directory = append(directory, proxy)
 	}
-	return append(out, routeObjects("market-backend", "market-model-directory-"+tenant, groupMatches("market-directory", tenant), directory)...)
+	if matches := groupMatches("market-directory", tenant); len(matches) > 0 {
+		out = append(out, routeObjects("market-backend", "market-model-directory-"+tenant, matches, directory)...)
+	}
+	return out
 }
 
 func desktopMarketMatches(tenant string, writer bool) []any {
@@ -262,7 +268,11 @@ func MarketLifecycleGrant(tenant, group string) []unstructured.Unstructured {
 
 // DesktopMarketGrant binds the reviewed routes to one tenant frontend.
 func DesktopMarketGrant(tenant string, writer bool) []unstructured.Unstructured {
-	return routeObjects("market-backend", "market-desktop-"+tenant, desktopMarketMatches(tenant, writer), []any{principal("desktop", tenant)})
+	matches := desktopMarketMatches(tenant, writer)
+	if !validTenant(tenant) || len(matches) == 0 {
+		return nil
+	}
+	return routeObjects("market-backend", "market-desktop-"+tenant, matches, []any{principal("desktop", tenant)})
 }
 
 // DesktopMarketReceiver verifies the deny listener, accepted route and exact tenant identity
@@ -274,7 +284,8 @@ func DesktopMarketReceiver(tenant string, read func(kind, name string) (*unstruc
 	const parent = "market-backend"
 	listener := listener(parent)
 	for _, writer := range []bool{false, true} {
-		if checkReceiver(parent, append(DesktopMarketGrant(tenant, writer), listener), read) == nil {
+		objects := DesktopMarketGrant(tenant, writer)
+		if len(objects) > 0 && checkReceiver(parent, append(objects, listener), read) == nil {
 			return true
 		}
 	}

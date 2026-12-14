@@ -2,6 +2,7 @@ package platform
 
 import (
 	"encoding/json"
+	"github.com/beclab/Olares/framework/app-service/networkpolicy/frameworkmesh"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"reflect"
@@ -73,5 +74,43 @@ func TestReceiverCannotChangeAnotherListener(t *testing.T) {
 		if err := collect(test.id, part, document{}); err == nil {
 			t.Errorf("%s crossed the release boundary", test.id)
 		}
+	}
+}
+
+func TestNoEmptyMarketRouteOnWithdrawal(t *testing.T) {
+	seed, err := Seed()
+	if err != nil {
+		t.Fatal(err)
+	}
+	original, _, err := Compile(seed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer original.Activate()
+	names, err := serviceNames()
+	if err != nil {
+		t.Fatal(err)
+	}
+	parts, err := reviewed()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rev, err := compileServices(names, func(id string) (string, bool) {
+		part := runtime.DeepCopyJSON(parts[id])
+		if id == "market" {
+			groups := part["rules"].(document)["frameworkHTTP"].(document)
+			for _, key := range []string{"market-desktop-read", "market-desktop-write", "market-directory", "market-chart"} {
+				groups[key] = []any{}
+			}
+		}
+		b, e := json.Marshal(part)
+		return string(b), e == nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rev.Activate()
+	if len(frameworkmesh.DesktopMarketGrant("alice", true))+len(frameworkmesh.MarketDirectoryGrants("alice", true)) != 0 {
+		t.Fatal("withdrawal left an unrestricted market route")
 	}
 }

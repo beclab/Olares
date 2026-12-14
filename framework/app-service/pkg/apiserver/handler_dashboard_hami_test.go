@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/beclab/Olares/framework/app-service/networkpolicy/rules"
 	"github.com/stretchr/testify/require"
 )
 
@@ -89,5 +90,15 @@ func TestDashboardHAMIDeniesUnapprovedOperationsBeforeDialing(t *testing.T) {
 			serveDashboardHAMI(response, request, "hami-webui.kube-system:3000", client, func(context.Context) (bool, error) { return test.admin, nil })
 			require.Equal(t, test.status, response.Code)
 		})
+	}
+}
+
+func TestHAMIDashboardReleaseMatchesFixedOperations(t *testing.T) {
+	defaults := rules.FrameworkHTTP("desktop-hami")
+	require.Len(t, defaults, 7)
+	require.Len(t, dashboardOperations, 7)
+	for _, op := range defaults {
+		require.Equal(t, "Exact", op.PathType)
+		require.Contains(t, dashboardOperations[:], struct{ Method, Path string }{op.Method, op.Path})
 	}
 }

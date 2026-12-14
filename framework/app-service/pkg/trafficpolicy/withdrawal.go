@@ -8,7 +8,6 @@ import (
 
 	catalog "github.com/beclab/Olares/framework/app-service/networkpolicy"
 	"github.com/beclab/Olares/framework/app-service/networkpolicy/frameworkmesh"
-	"github.com/beclab/Olares/framework/app-service/pkg/security"
 	netv1 "k8s.io/api/networking/v1"
 	rbac "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -117,7 +116,7 @@ func managedIngress(p *netv1.NetworkPolicy) bool {
 		}
 		return len(p.OwnerReferences) == 0 && p.Labels[catalog.PolicyClassLabel] == "mesh-authorization" && strings.HasPrefix(p.Name, catalog.Prefix)
 	}
-	return p.Labels[catalog.OwnerLabel] == security.RouteControlManagedByValue && p.Labels[catalog.PolicyClassLabel] == "platform-dependency" &&
+	return p.Labels[catalog.OwnerLabel] == "app-service" && p.Labels[catalog.PolicyClassLabel] == "platform-dependency" &&
 		p.Namespace == "os-protected" && p.Name == "olares-platform-integration-infisical-ingress" && len(p.OwnerReferences) == 0
 }
 

@@ -10,12 +10,23 @@ import (
 	"strings"
 	"time"
 
-	"github.com/beclab/Olares/framework/app-service/networkpolicy/rules"
 	"github.com/beclab/Olares/framework/app-service/pkg/kubesphere"
 	"github.com/emicklei/go-restful/v3"
 )
 
 const hamiDashboardPrefix = "/app-service/v1/hami"
+
+// The handler owns its API surface. A traffic policy may restrict reachability
+// of these operations, never register a new arbitrary backend path.
+var dashboardOperations = [...]struct{ Method, Path string }{
+	{http.MethodPost, hamiDashboardPrefix + "/api/vgpu/v1/gpus"},
+	{http.MethodGet, hamiDashboardPrefix + "/api/vgpu/v1/gpu"},
+	{http.MethodPost, hamiDashboardPrefix + "/api/vgpu/v1/containers"},
+	{http.MethodGet, hamiDashboardPrefix + "/api/vgpu/v1/container"},
+	{http.MethodPost, hamiDashboardPrefix + "/api/vgpu/v1/nodes"},
+	{http.MethodPost, hamiDashboardPrefix + "/api/vgpu/v1/monitor/query/instant-vector"},
+	{http.MethodPost, hamiDashboardPrefix + "/api/vgpu/v1/monitor/query/range-vector"},
+}
 
 var desktopBackendHTTPClient = &http.Client{
 	Transport: &http.Transport{
@@ -29,7 +40,7 @@ var desktopBackendHTTPClient = &http.Client{
 }
 
 func (h *Handler) registerDashboardHAMI(ws *restful.WebService) {
-	for _, operation := range rules.FrameworkHTTP("desktop-hami") {
+	for _, operation := range dashboardOperations {
 		path := strings.TrimPrefix(operation.Path, "/app-service/v1")
 		ws.Route(ws.Method(operation.Method).Path(path).To(h.dashboardHAMI))
 	}
@@ -45,7 +56,7 @@ func (h *Handler) dashboardHAMI(req *restful.Request, resp *restful.Response) {
 
 func serveDashboardHAMI(w http.ResponseWriter, r *http.Request, backend string, client *http.Client, isAdmin func(context.Context) (bool, error)) {
 	allowed := false
-	for _, operation := range rules.FrameworkHTTP("desktop-hami") {
+	for _, operation := range dashboardOperations {
 		if r.Method == operation.Method && r.URL.EscapedPath() == operation.Path {
 			allowed = true
 			break
