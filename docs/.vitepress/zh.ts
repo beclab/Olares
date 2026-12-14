@@ -290,6 +290,10 @@ const side = {
           link: "/zh/manual/olares/market/market",
         },
         {
+          text: "配置 Hugging Face 模型访问权限",
+          link: "/zh/manual/olares/market/hugging-face-access",
+        },
+        {
           text: "使用 LarePass 管理应用",
           link: "/zh/manual/larepass/manage-apps-with-larepass",
         },

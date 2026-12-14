@@ -49,6 +49,8 @@ Applications from different installation sources will generate corresponding tab
 
 ## Install applications
 
+If an app asks for a Hugging Face token or reports `repository is gated`, [set up Hugging Face model access](hugging-face-access.md).
+
 To install an application from Market:
 
 1. Open Market from the Dock or Launchpad, and double-click the target application to view its details.
@@ -62,7 +64,7 @@ To install an application from Market:
     ![Set environment variables](/images/manual/olares/set-app-env-var.jpeg#bordered)
 
     - Enter **custom variables** directly in the pop-up.
-    - For **referenced system environment variables**, first set the value on the **Settings** > **Developer** > **System Environment Variables** page, then return and continue the installation.
+    - For **referenced system environment variables**, first set the value on the **Settings** > **Advanced** > **Manage system environment variables** page, then return and continue the installation.
 
 5. When the installation finishes, the button changes to **Open**. Click it to launch the app.
 

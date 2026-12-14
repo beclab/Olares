@@ -6,8 +6,8 @@ head:
     - name: keywords
       content: Olares, Unsloth, Unsloth Studio, fine-tuning, QLoRA, LoRA, GGUF, JupyterLab, local LLM
 app_version: "0.0.8"
-doc_version: "1.3"
-doc_updated: "2026-10-28"
+doc_version: "1.4"
+doc_updated: "2026-12-11"
 ---
 
 # Fine-tune and run open models with Unsloth
@@ -119,7 +119,7 @@ Use bf16 LoRA for this Qwen3.5 example, following the [Unsloth Qwen3.5 training 
     - **TRAIN AS:** Select **Language model**.
 
     :::tip Gated models
-    For a gated model, such as some Llama or Gemma models, open **HF TOKEN** in the **Model** section and enter a Hugging Face access token. The token must have access to that model.
+    For a gated model, such as some Llama or Gemma models, [get model access and a read token](../manual/olares/market/hugging-face-access.md), then enter the token under **Model** > **HF TOKEN**.
     :::
 
 2. In the **Dataset** section, use the **DATASET** selector to search for and select `mlabonne/FineTome-100k`. Keep **Subset** set to **default** and **Train Split** set to **train**. Click **View dataset** to inspect the conversations. The [dataset viewer](https://huggingface.co/datasets/mlabonne/FineTome-100k) includes programming, knowledge explanations, and teaching examples. Check both the user requests and the answers before choosing data for your own task.
@@ -321,9 +321,9 @@ The 4 GiB minimum shown for GPU mode is the quota for the entire app, including 
 
 Yes. Unsloth Studio, its training workers, and JupyterLab inherit the Hugging Face service address and access token configured in Olares.
 
-To configure them, go to Olares **Settings** > **Advanced** > **System environment variables**. Edit `OLARES_SYSTEM_HUGGINGFACE_SERVICE` for the service address and `OLARES_SYSTEM_HUGGINGFACE_TOKEN` for the token, then click **Confirm** and **Apply**. These are shared system settings, so changes also affect other apps that use them. See [Set system environment variables](../manual/manage-system-env.md).
+To configure them, go to Olares **Settings** > **Advanced** > **Manage system environment variables**. Edit `OLARES_SYSTEM_HUGGINGFACE_SERVICE` for the service address and `OLARES_SYSTEM_HUGGINGFACE_TOKEN` for the token, then click **Confirm** and **Apply**. These are shared system settings, so changes also affect other apps that use them. See [Set system environment variables](../manual/manage-system-env.md).
 
-Public models do not require a token. For a gated model, use a token from a Hugging Face account that has access to that model.
+Public models do not require a token. For a gated model, request access and create a read token with the same Hugging Face account.
 
 ### Why is VRAM still occupied after a response finishes?
 

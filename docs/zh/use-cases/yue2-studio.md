@@ -6,8 +6,8 @@ head:
     - name: keywords
       content: Olares, YuE2 Studio, AI 音乐, Q8, BF16, 量化, 钢琴卷帘, ABC, MIDI, 翻唱, 纯音乐
 app_version: "0.0.7"
-doc_version: "2.7"
-doc_updated: "2026-11-16"
+doc_version: "2.8"
+doc_updated: "2026-12-11"
 ---
 
 :::warning
@@ -36,22 +36,12 @@ YuE2 Studio 是一款本地 AI 音乐应用，可根据音乐风格和歌词生�
 
 - 一台运行 Olares 1.12.7 或更高版本的 amd64 设备。
 - 一块 GeForce RTX 50 系 GPU，可用显存至少 5 GiB。
-- 一个 Hugging Face 账号。
+- <!--@include: ../reusables/hugging-face-token.md#system-token-prerequisite-->
 
 ## 安装 YuE2 Studio
 
-YuE2 Studio 从 Hugging Face 下载模型套装。安装应用前，先在 Olares 中添加一个只读令牌。
-
-1. 登录 Hugging Face，或注册一个账号。
-2. 打开 [Access Tokens](https://huggingface.co/settings/tokens)，点击 **New token**。
-3. 输入令牌名称，选择 **Read** 权限，创建并复制令牌。
-4. 在 Olares 中打开 **Settings** > **Advanced** > **System environment variables**。
-5. 找到 `OLARES_SYSTEM_HUGGINGFACE_TOKEN`，点击编辑图标，将令牌粘贴到 **Value**。
-6. 点击 **Confirm**，再点击页面底部的 **Apply**。Olares 已在 `OLARES_SYSTEM_HUGGINGFACE_SERVICE` 中提供 Hugging Face 服务地址。
-7. 打开 Market，搜索 `YuE2 Studio`。
-8. 点击 **Get**，再点击 **Install**，等待安装完成。
-
-令牌会保存为系统环境变量，并供使用 Olares Hugging Face 设置的应用共享。如需稍后更新，请参阅[设置系统环境变量](../manual/manage-system-env.md)。
+1. 打开 Market，搜索 `YuE2 Studio`。
+2. 如果页面显示 **Get**，先点击该按钮。点击 **Install**，等待安装完成。
 
 ## 下载模型套装
 

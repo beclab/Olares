@@ -290,6 +290,10 @@ const side = {
           link: "/manual/olares/market/market",
         },
         {
+          text: "Set up Hugging Face model access",
+          link: "/manual/olares/market/hugging-face-access",
+        },
+        {
           text: "Manage apps with LarePass",
           link: "/manual/larepass/manage-apps-with-larepass",
         },

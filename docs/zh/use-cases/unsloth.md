@@ -6,8 +6,8 @@ head:
     - name: keywords
       content: Olares, Unsloth, Unsloth Studio, 模型微调, QLoRA, LoRA, GGUF, JupyterLab, 本地大模型
 app_version: "0.0.8"
-doc_version: "1.3"
-doc_updated: "2026-10-28"
+doc_version: "1.4"
+doc_updated: "2026-12-11"
 ---
 
 :::warning
@@ -123,7 +123,7 @@ Unsloth 会将 Hugging Face 下载内容保存在 [Olares 的共享 Hugging Face
     - **TRAIN AS：** 选择 **Language model**。
 
     :::tip 受限模型
-    对于部分 Llama、Gemma 等受限模型，请在 **Model** 区域打开 **HF TOKEN**，输入 Hugging Face 访问令牌。该令牌必须拥有对应模型的访问权限。
+    如果选择了受限模型（如部分 Llama 或 Gemma 模型），请先[取得模型访问权限并准备只读令牌](../manual/olares/market/hugging-face-access.md)，然后在 **Model** 区域打开 **HF TOKEN**，填入令牌。
     :::
 
 2. 在 **Dataset** 区域，通过 **DATASET** 选择器搜索并选择 `mlabonne/FineTome-100k`。将 **Subset** 保持为 **default**，**Train Split** 保持为 **train**。点击 **View dataset** 查看对话内容。[数据集预览](https://huggingface.co/datasets/mlabonne/FineTome-100k)中包含编程、知识解释和教学等示例。为自己的任务选择数据时，需要同时检查用户问题和对应回答。
@@ -325,9 +325,9 @@ GPU 模式显示的最低 4 GiB 是整个应用的显存配额，包含已加载
 
 会。Unsloth Studio、训练工作进程和 JupyterLab 会继承 Olares 中配置的 Hugging Face 服务地址和访问令牌。
 
-要修改配置，前往 Olares **设置** > **高级** > **系统环境变量**。编辑 `OLARES_SYSTEM_HUGGINGFACE_SERVICE` 设置服务地址，编辑 `OLARES_SYSTEM_HUGGINGFACE_TOKEN` 设置令牌，然后点击**确认**和**应用**。这些是共享的系统设置，修改也会影响其他使用这些配置的应用。具体操作见[设置系统级环境变量](../manual/manage-system-env.md)。
+要修改配置，前往 Olares **设置** > **高级** > **管理系统环境变量**。编辑 `OLARES_SYSTEM_HUGGINGFACE_SERVICE` 设置服务地址，编辑 `OLARES_SYSTEM_HUGGINGFACE_TOKEN` 设置令牌，然后点击**确认**和**应用**。这些是共享的系统设置，修改也会影响其他使用这些配置的应用。具体操作见[设置系统级环境变量](../manual/manage-system-env.md)。
 
-下载公开模型不需要令牌。下载受限模型时，令牌所属的 Hugging Face 账号必须拥有该模型的访问权限。
+下载公开模型不需要令牌。如需下载受限模型，请用同一个 Hugging Face 账号申请模型访问权限并创建只读令牌。
 
 ### 为什么回答结束后仍然占用显存？
 

@@ -5,54 +5,89 @@ head:
   - - meta
     - name: keywords
       content: Olares, Whisper-WebUI, speech to text, transcription, subtitles, AI, self-hosted, vocal separation
-app_version: "1.0.6"
-doc_version: "1.0"
-doc_updated: "2026-04-28"
+app_version: "1.1.24"
+doc_version: "1.2"
+doc_updated: "2026-12-14"
 ---
 
 # Transcribe audio and video with Whisper-WebUI
 
-Whisper-WebUI is a browser-based speech-to-text tool for generating transcripts and subtitle files from audio, video, YouTube links, and microphone recordings. It also includes standalone tools for subtitle translation and vocal/background music separation.
-
-Use this guide to transcribe media files on Olares, improve transcription results with optional filters, translate existing subtitle files, and separate vocals from background music when needed.
+Use Whisper-WebUI on Olares to turn audio and video into transcripts or timed subtitles. You can upload a file, paste a YouTube link, or record directly in your browser.
 
 ## Learning objectives
 
-In this guide, you will learn how to:
+- [Install Whisper-WebUI](#install-whisper-webui) and prepare the models it needs.
+- [Transcribe audio and video](#transcribe-audio-and-video) and [label different speakers](#identify-speakers-in-multi-speaker-audio).
+- [Translate existing subtitles](#translate-subtitles) or [separate vocals from background music](#separate-vocals-from-background-music).
+- [Check model downloads](#check-downloaded-models) if a model takes longer than expected to load.
 
-- Install Whisper-WebUI on Olares.
-- Transcribe local files, YouTube videos, and microphone recordings.
-- Improve transcription results with background music removal, VAD, and speaker diarization.
-- Translate subtitles and separate vocals from background music.
-- Find generated files and handle model downloads if automatic downloads fail.
+## Prerequisites
+
+Whisper-WebUI V3 downloads both models below during initialization, even if you don’t use speaker diarization.
+
+1. Sign in to Hugging Face with the account you’ll use for the token and accept the terms for both models.
+   - [pyannote/speaker-diarization-3.1](https://huggingface.co/pyannote/speaker-diarization-3.1)
+   - [pyannote/segmentation-3.0](https://huggingface.co/pyannote/segmentation-3.0)
+2. <!--@include: ../reusables/hugging-face-token.md#system-token-prerequisite-->
 
 ## Install Whisper-WebUI
 
-1. Open Market and search for "Whisper-WebUI".
-   ![Install Whisper-WebUI](/images/manual/use-cases/whisper-webui.png#bordered){width=80%}
+1. Open **Market** and search for `Whisper-WebUI`.
 
-2. Click **Get**, then **Install**, and wait for installation to complete.
+   ![Whisper-WebUI in Market](/images/manual/use-cases/whisper-webui.png#bordered){width=80%}
 
-After installation, you will see two icons on Launchpad:
+2. Click **Get** if it appears, then click **Install**.
+3. When installation finishes, open **Whisper WebUI** from Launchpad. Wait for the default transcription model (`large-v2`) and both pyannote models to finish downloading.
 
-- Whisper-WebUI: The main interface for transcription, subtitle translation, and background music separation.
-- Whisper-WebUI Terminal: A command-line terminal for managing models.
+When the **File** tab appears, you can [transcribe a local file](#transcribe-local-files). If **Status** shows **Failed**, [check the download error](#resolve-a-gated-model-error-on-startup).
 
-## Understand the basics
+![Whisper-WebUI transcription tabs](/images/manual/use-cases/whisper-webui-interface.png#bordered)
 
-### Main workflows
+## Transcribe audio and video
 
-Whisper-WebUI includes five main tabs, which fall into two categories: transcription and standalone tools.
+For your first transcript, use `large-v2` and **Automatic Detection**. Choose **TXT** for plain text or **SRT** for subtitles with timestamps.
 
-| Tab | Type | Best for |
-| :--- | :--- | :--- |
-| **File** | Transcription | Generating subtitles for local media files, up to 500 MB. |
-| **Youtube** | Transcription | Transcribing online videos via URL without downloading them manually. |
-| **Mic** | Transcription | Recording and transcribing audio directly in the browser. |
-| **T2T Translation** | Standalone tool | Translating existing subtitle files. |
-| **BGM Separation** | Standalone tool | Exporting separate vocal and instrumental tracks. |
+### Transcribe local files
 
-![Whisper-WebUI interface](/images/manual/use-cases/whisper-webui-interface.png#bordered)
+1. On the **File** tab, upload an audio or video file up to 500 MB.
+2. Select a [model](#choose-a-transcription-model), **Language**, and [file format](#choose-an-output-format). For short clips, selecting the language yourself can improve accuracy.
+3. If needed, [adjust the transcription filters](#optional-transcription-filters) before you start.
+4. Click **GENERATE SUBTITLE FILE** and download the result below the transcript.
+
+![File transcription result](/images/manual/use-cases/whisper-webui-file-result.png#bordered){width=90%}
+
+### Transcribe YouTube videos
+
+1. Open the **Youtube** tab and paste the video URL. When available, Whisper-WebUI shows the thumbnail, title, and description.
+
+   ![YouTube URL input](/images/manual/use-cases/whisper-webui-youtube-input.png#bordered){width=90%}
+
+2. Choose the **Model**, **Language**, and **File Format**. You can also [adjust the transcription filters](#optional-transcription-filters).
+3. Click **GENERATE SUBTITLE FILE**.
+
+![YouTube transcription result](/images/manual/use-cases/whisper-webui-youtube-result.png#bordered){width=90%}
+
+If Whisper-WebUI cannot access the video, check your network connection. YouTube may also block automated downloads.
+
+### Record and transcribe with a microphone {#record-and-transcribe-with-microphone}
+
+1. Open the **Mic** tab and allow microphone access in your browser. Recording requires HTTPS or localhost.
+2. Click the record button. You can pause and resume as needed.
+
+   ![Recording from the microphone](/images/manual/use-cases/whisper-webui-mic-recording.png#bordered){width=90%}
+
+3. Click **Stop**, then preview or trim the recording.
+
+   ![Previewing a microphone recording](/images/manual/use-cases/whisper-webui-mic-recorded.png#bordered){width=90%}
+
+4. Choose the **Model**, **Language**, and **File Format**. You can also [adjust the transcription filters](#optional-transcription-filters).
+5. Click **GENERATE SUBTITLE FILE**.
+
+### Find your files
+
+Download the result from the tab you used. If you have access to the app’s data in Files, open **Application** > **Data** and look for the `outputs` folder under `whisperwebuiv3`. In [Whisper Terminal](#check-downloaded-models), the same folder is `/Whisper-WebUI/outputs`.
+
+## Transcription settings {#understand-the-basics}
 
 ### Choose an output format
 
@@ -67,9 +102,7 @@ When using the transcription tabs, choose the output format based on how you pla
 
 ### Choose a transcription model
 
-For most tasks, start with `large-v2`. It is pre-installed and works well for general transcription.
-
-Change the model when you need a different balance between speed, accuracy, and resource usage:
+Whisper-WebUI downloads `large-v2` during initialization. When you select a different model for the first time, allow time for it to download.
 
 | Need | Recommended model | Notes |
 | :--- | :--- | :--- |
@@ -79,170 +112,64 @@ Change the model when you need a different balance between speed, accuracy, and 
 | Faster large-model transcription | `large-v3-turbo` | Faster than `large-v3`, with some accuracy tradeoff. |
 | English-only audio | Models ending in `.en` | Use only when the source audio is English. |
 
-:::info First-time downloads
-Only `large-v2` is pre-installed. Other models are downloaded automatically the first time you select them. The download may take some time, depending on your network and the model size.
-:::
-
-## Transcribe audio and video
-
-The **File**, **Youtube**, and **Mic** tabs follow the same transcription workflow and share core settings such as model, language, output format, and advanced settings.
-
-After each transcription task finishes, Whisper-WebUI shows the transcript in the output area and provides a downloadable subtitle or text file. Generated files are also saved in Files under `/External/olares/ai/output/whisperwebui/`.
-
-### Transcribe local files
-
-1. Click the **File** tab.
-2. Click the upload area and select an audio or video file. The file size limit is 500 MB.
-3. Under **Model**, select a transcription model.
-4. Under **Language**, specify the source language or use **Automatic Detection**.
-    :::tip
-    Specifying the language can improve accuracy, especially for short audio or non-English content.
-    :::
-5. Under **File Format**, choose your preferred output format.
-6. Optional: Expand panels below to [remove background music](#remove-background-music-before-transcription), [detect speech with VAD](#detect-speech-segments-with-vad), or [identify speakers](#identify-speakers-in-multi-speaker-audio).
-7. Click **GENERATE SUBTITLE FILE**.
-
-![File transcription result](/images/manual/use-cases/whisper-webui-file-result.png#bordered){width=90%}
-
-### Transcribe YouTube videos
-
-:::warning YouTube access limitation
-YouTube transcription may fail if YouTube blocks automated access or download requests, or if the network environment cannot access the video.
-:::
-
-1. Click the **Youtube** tab.
-2. Paste the YouTube video URL into the input field. Whisper-WebUI detects the video's thumbnail, title, and description when available.
-
-   ![YouTube URL input](/images/manual/use-cases/whisper-webui-youtube-input.png#bordered){width=90%}
-
-3. Under **Model**, select a transcription model.
-4. Under **Language**, specify the video's language.
-5. Under **File Format**, choose your preferred output format.
-6. Optional: Expand panels below to [remove background music](#remove-background-music-before-transcription), [detect speech with VAD](#detect-speech-segments-with-vad), or [identify speakers](#identify-speakers-in-multi-speaker-audio).
-7. Click **GENERATE SUBTITLE FILE**.
-
-![YouTube transcription result](/images/manual/use-cases/whisper-webui-youtube-result.png#bordered){width=90%}
-
-### Record and transcribe with microphone
-
-:::info Microphone access requirement
-Microphone recording requires browser microphone permission and HTTPS or localhost access. If recording does not work, check browser permissions and how you opened Whisper-WebUI.
-:::
-
-1. Click the **Mic** tab.
-2. Click the record button to start recording. You can pause at any time.
-
-   ![Mic recording](/images/manual/use-cases/whisper-webui-mic-recording.png#bordered){width=90%}
-
-3. Click **Stop** to end the recording. You can preview and trim the audio.
-
-   ![Mic recorded](/images/manual/use-cases/whisper-webui-mic-recorded.png#bordered){width=90%}
-
-4. Select the **Model**, **Language**, and **File Format** for transcription.
-5. Optional: Expand panels below to [remove background music](#remove-background-music-before-transcription), [detect speech with VAD](#detect-speech-segments-with-vad), or [identify speakers](#identify-speakers-in-multi-speaker-audio).
-6. Click **GENERATE SUBTITLE FILE**.
-
 ### Optional transcription filters
 
-The **File**, **YouTube**, and **Mic** tabs include optional filters that can improve results for specific audio types. Configure these filters before clicking **GENERATE SUBTITLE FILE**.
+On the **File**, **Youtube**, or **Mic** tab, expand the relevant panel before you click **GENERATE SUBTITLE FILE**.
 
 #### Remove background music before transcription
 
-Use this feature when speech is mixed with music or background audio.
+If music makes speech hard to hear, expand **Background Music Remover Filter** and check **Enable Background Music Remover Filter**. Keep the default model and segment size to start.
 
-To enable it:
-
-1. Expand **Background Music Remover Filter**.
-2. Check **Enable Background Music Remover Filter**.
-3. Keep the default model and segment size unless you need a custom setup.
-
-Whisper-WebUI separates the vocal track first, then transcribes the processed audio.
-
-:::tip BGM Separation vs. background music removal
-The **BGM Separation** tab only separates audio into vocal and instrumental tracks. It does not transcribe the result.
-
-Background music removal is part of the transcription workflow. It separates vocals first, then transcribes the vocal track.
-:::
+Whisper-WebUI transcribes the isolated vocal track. To save the two tracks separately, use [BGM Separation](#separate-vocals-from-background-music).
 
 #### Detect speech segments with VAD
 
-Use VAD for long recordings, meetings, podcasts, or audio with long silent sections. VAD can skip silence, speed up transcription, and reduce hallucinated text from silent audio.
+Voice activity detection (VAD) skips silent parts of a recording. Expand **Voice Detection Filter** and check **Enable Silero VAD Filter**.
 
-To enable it:
-
-1. Expand **Voice Detection Filter**.
-2. Check **Enable Silero VAD Filter**.
+If **Batched Inference (WhisperX-style)** is on, Whisper-WebUI handles speech detection automatically. Turn it off to use your own VAD settings.
 
 #### Identify speakers in multi-speaker audio
 
-Speaker diarization labels different speakers in the transcript, such as `SPEAKER_00` and `SPEAKER_01`.
+For interviews and meetings, use speaker diarization to label each speaker’s turns in the transcript.
 
-Before using it for the first time, complete the Hugging Face setup so Whisper-WebUI can download the required models:
+1. Expand **Diarization** and check **Enable Diarization**.
+2. If the [system token](#prerequisites) is configured, leave **HuggingFace Token** blank.
+3. Click **GENERATE SUBTITLE FILE**.
 
-1. Expand the **Diarization** panel.
-2. Under the **HuggingFace Token** field, click the two provided `pyannote` model links.
-3. On Hugging Face, log in or create a free account, then accept the conditions to access both models.
-4. In your Hugging Face account settings, create an access token with **Read** permissions.
-5. Back in Whisper-WebUI, check **Enable Diarization**.
-6. Paste your Hugging Face token into the **HuggingFace Token** input field.
-7. Run transcription as usual.
-
-:::info First-time diarization download
-The first time you enable speaker diarization, Whisper-WebUI uses your token to download the required models. This may take some time. After the models are downloaded, they can be reused for future transcriptions.
-:::
+Look for labels such as `SPEAKER_00` and `SPEAKER_01`. If labels are missing or everyone has the same label, [check the diarization settings](#why-does-speaker-diarization-fail).
 
 ## Use standalone tools
 
-Besides transcription, Whisper-WebUI provides dedicated tabs for subtitle translation and audio separation.
-
 ### Translate subtitles
 
-Use the **T2T Translation** tab to translate existing subtitle files.
-
-Whisper-WebUI provides two translation methods:
-
-| Method | Requirement | Best for |
-| :--- | :--- | :--- |
-| **NLLB** | Downloads a local translation model on first use. | Local translation without an external API key. |
-| **DeepL API** | Requires a DeepL API key. | Online translation using DeepL. |
+Open **T2T Translation** and upload an existing subtitle file. Choose **NLLB** for local translation or **DeepL API** if you have a DeepL API key.
 
 <Tabs>
 <template #Translate-with-NLLB>
 
-The first translation may take several minutes because Whisper-WebUI downloads the selected NLLB model first. After the model is downloaded, it can be reused later.
+Whisper-WebUI downloads the selected NLLB model on first use. This can take several minutes.
 
-1. Click the **T2T Translation** tab.
-2. Upload the subtitle file you want to translate.
-3. Under the **NLLB** subtab, select a translation model.
-   
-   ![T2T translation model](/images/manual/use-cases/whisper-webui-t2t-model.png#bordered){width=90%}
+1. Under **NLLB**, select a translation model.
 
-4. Set the **Source Language** and **Target Language**.
-5. Click **TRANSLATE SUBTITLE FILE**.
+   ![NLLB translation model](/images/manual/use-cases/whisper-webui-t2t-model.png#bordered){width=90%}
 
-Once complete, you can preview the result, download the generated file, or check it in Files at `/External/olares/ai/output/whisperwebui/`.
+2. Set the **Source Language** and **Target Language**.
+3. Click **TRANSLATE SUBTITLE FILE**.
 
 </template>
 
 <template #Translate-with-DeepL-API>
 
-:::info API key required
-You must have a valid DeepL API key to use this method. If the key is missing or invalid, translation will fail.
-:::
-
-1. Click the **T2T Translation** tab.
-2. Upload the subtitle file you want to translate.
-3. Under the **DeepL API** subtab, enter your **DeepL API key**.
-4. If you are using a DeepL Pro subscription, check **Pro account**.
-5. Set the **Source Language** and **Target Language**.
-6. Click **TRANSLATE SUBTITLE FILE**.
-
-
-Once complete, you can preview the result, download the generated file, or check it in Files at `/External/olares/ai/output/whisperwebui/`.
+1. Under **DeepL API**, enter your **DeepL API key**.
+2. If you subscribe to DeepL Pro, check **Pro account**.
+3. Set the **Source Language** and **Target Language**.
+4. Click **TRANSLATE SUBTITLE FILE**.
 
 </template>
 
 </Tabs>
+
+Preview the translated subtitles and download the file.
 
 ### Separate vocals from background music
 
@@ -256,25 +183,19 @@ Use the **BGM Separation** tab to split an audio file into separate vocal and in
 
 ![BGM separation result](/images/manual/use-cases/whisper-webui-bgm-result.png#bordered){width=90%}
 
-Once complete, you can preview the result, download the generated file, or check it in Files:
+Preview and download each track. In the [outputs folder](#find-your-files), look for `UVR/instrumental` and `UVR/vocals`.
 
-- Instrumental: 
-`/External/olares/ai/output/whisperwebui/UVR/instrumental`
-- Vocals: `/External/olares/ai/output/whisperwebui/UVR/vocals`
-
-## Advanced: Manage model downloads from Terminal
-
-Most users do not need to manage models manually. Use Whisper-WebUI Terminal only when automatic model downloads fail, time out, or you need to check whether a model has already been downloaded.
-
-Click the **Whisper-WebUI Terminal** icon on the Launchpad to open the web terminal.
+## Manage model downloads in Whisper Terminal {#advanced-manage-model-downloads-from-terminal}
 
 ### Check downloaded models
 
-Open Whisper-WebUI Terminal, then run:
+Open **Whisper Terminal** from Launchpad and run the following command to list model folders and links.
 
 ```bash
-find /Whisper-WebUI/models -maxdepth 3 -type d
+find /Whisper-WebUI/models -maxdepth 3 \( -type d -o -type l \)
 ```
+
+Some entries are symbolic links to the shared cache. A directory or link alone does not confirm that a download finished.
 
 To check specific model folders:
 
@@ -294,9 +215,10 @@ ls -la /Whisper-WebUI/models/Diarization/
 
 ### Manually download models
 
-While Whisper-WebUI downloads models automatically, you can trigger downloads manually if the UI download times out:
+If an automatic download times out, open **Whisper Terminal**. For a gated model, [request access](../manual/olares/market/hugging-face-access.md#get-access-to-a-gated-model) first. Run `hf auth whoami` to check which account the terminal uses. If you’re signed out or see a different account, ask the administrator to check the [system token](#prerequisites). The environment variable `HF_TOKEN` takes precedence over credentials saved by `hf auth login`.
 
-For example, to download a Whisper transcription model, replace the repository name with the model you need:
+Run this command to download the public `large-v3` model. For another faster-whisper model, replace the repository name.
+
 ```bash
 hf download Systran/faster-whisper-large-v3 \
   --cache-dir /Whisper-WebUI/models/Whisper/faster-whisper
@@ -306,42 +228,32 @@ After the download completes, refresh Whisper-WebUI and select the model from th
 
 ## FAQs
 
-### Why does T2T Translation fail with NLLB?
+### Resolve a gated model error on startup
 
-NLLB translation may fail if the model download was interrupted or the model folder is incomplete.
+On **Status**, check **Diagnostics** > **Last error**. A `HuggingFace repository is gated` error can refer to either pyannote model even when the page shows `Systran/faster-whisper-large-v2`. Whisper-WebUI downloads all three models during initialization.
 
-To reset the NLLB download:
+1. Ask the administrator to confirm that the account used for the system token has access to [both pyannote models](#prerequisites).
+2. Check that the token in `OLARES_SYSTEM_HUGGINGFACE_TOKEN` can read both repositories. If needed, [configure a read token](../manual/olares/market/hugging-face-access.md#create-a-read-token) from that account.
+3. Return to **Status** and click **Retry**.
 
-1. Open `External/olares/ai/whisperwebui/NLLB/` in Files.
-2. Delete the contents inside the folder, but keep the folder itself.
-3. Return to Whisper-WebUI, and download the model again.
+If the download timed out, check your network connection and click **Retry**.
 
 ### Why does speaker diarization fail?
 
-Speaker diarization may fail if:
+| What you see | What to try |
+| --- | --- |
+| Transcription works only when diarization is off. | Check the app logs. For `repository is gated`, [verify model access](#prerequisites). For a cache write error, ask the administrator to check permissions on the directory named in the error. |
+| The transcript has no speaker labels. | In **Diarization**, check **Enable Diarization** and transcribe again. |
+| Several speakers share one subtitle and one label. | Try turning off **Batched Inference (WhisperX-style)** and **Segment Merging**. Turn on **Word Timestamps** and transcribe again. |
 
-- The Hugging Face token is missing or invalid.
-- The required pyannote model terms were not accepted.
-- The model download failed because of network issues.
+### Why does T2T Translation fail with NLLB?
 
-Check that:
-- The Hugging Face token has **Read** permissions.
-- You accepted the terms for both pyannote models using the same Hugging Face account.
-- Your network is stable while Whisper-WebUI downloads the models.
+An interrupted download can leave the model incomplete. Check your network connection and select the model again. If it still fails, [check the NLLB model folder](#check-downloaded-models) in **Whisper Terminal**.
 
 ### Why do tasks fail after switching to a larger model?
 
-A task may fail after you switch models for one of these reasons:
-
-- The selected model has not finished downloading.
-- The model requires more GPU memory than Whisper-WebUI currently has.
-
-To fix this issue:
-
-- Wait for the first-time model download to complete, then retry the task.
-- [Assign more VRAM](/manual/olares/settings/gpu-resource.md#resume-an-app-and-assign-resources) to Whisper-WebUI in Memory slicing mode.
-- Switch the GPU to another suitable mode.
-- Choose a smaller model.
+Wait for the model to finish downloading and retry. If the task still fails, try a smaller model or [assign more VRAM](/manual/olares/settings/gpu-resource.md#resume-an-app-and-assign-resources) in Memory slicing mode.
 
 ## Learn more
-- [Open WebUI](openwebui.md): Use Whisper-WebUI as a speech-to-text backend for chat input.
+
+[Get started with Open WebUI](openwebui.md).
