@@ -317,10 +317,12 @@ func (k8sRequestValidator) Validate(ctx context.Context, in Input) (Decision, er
 }
 
 // requirementConfigForOp returns the ApplicationConfig whose declared
-// Requirement should be checked. For install/resume that is AppConfig
-// as-is. For upgrade it is a shallow copy with Requirement set to
-// max(0, new−old) when the previous version still holds its requests
-// (see upgradePrevHoldsRequests). skip is true when:
+// Requirement should be checked. For install that is AppConfig as-is.
+// For resume it is a shallow copy with Requirement.Disk cleared, because
+// a stopped app's data is already on disk and resume should not
+// double-count requiredDisk. For upgrade it is a shallow copy with
+// Requirement set to max(0, new−old) when the previous version still
+// holds its requests (see upgradePrevHoldsRequests). skip is true when:
 //
 //   - the upgrade starts from Stopped, or UpgradeFailed with
 //     pre-upgrade-state=stopped (no live headroom check; resume gates later)
@@ -331,6 +333,14 @@ func (k8sRequestValidator) Validate(ctx context.Context, in Input) (Decision, er
 // with no usable annotation and no scheduled pods), the new chart's
 // absolute requirements are checked.
 func requirementConfigForOp(ctx context.Context, in Input) (cfg *appcfg.ApplicationConfig, skip bool, err error) {
+	if in.Op == v1alpha1.ResumeOp {
+		if in.AppConfig == nil {
+			return nil, false, nil
+		}
+		resumeCfg := *in.AppConfig
+		resumeCfg.Requirement.Disk = nil
+		return &resumeCfg, false, nil
+	}
 	if in.Op != v1alpha1.UpgradeOp {
 		return in.AppConfig, false, nil
 	}
