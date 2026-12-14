@@ -93,12 +93,13 @@ func NewDefaultCommand() *cobra.Command {
 	// command trees that branch on it (market, version-aware settings) read
 	// that cache and auto-detect on demand; to override or force a refresh,
 	// use the profile namespace (e.g. `profile list --refresh-version`).
-	// Identity is single-source: whichever profile `olares-cli profile use`
-	// (or the most recent `profile login` / `profile import`) selected. There
-	// is intentionally no per-invocation `--profile` override — agents and
-	// scripts must commit to one role up-front rather than silently hopping
-	// identities mid-pipeline. To target a different profile, run
-	// `olares-cli profile use <name>` first.
+	// Identity defaults to whichever profile `profile use` (or the most
+	// recent `profile login` / `profile import`) selected. `--profile` picks
+	// another one for this invocation only: `profile use` rewrites the
+	// shared config.json, so agents running side by side would otherwise
+	// switch each other's identity mid-pipeline.
+	cmds.PersistentFlags().StringVar(&factory.ProfileOverride, "profile", "",
+		"profile name or olaresId to use for this command (does not change the current profile)")
 
 	// OLARES_CLI_REMOTE_ONLY=1 hides host-side verbs (install, upgrade, node,
 	// os, gpu, disk, wizard, user, osinfo, amdgpu) that require an Olares host

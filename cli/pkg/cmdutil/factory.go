@@ -86,6 +86,12 @@ const preflightSkew = 60 * time.Second
 // All accessors are lazy and memoized — calling HTTPClient(ctx) multiple
 // times reuses the same resolved profile + client.
 type Factory struct {
+	// ProfileOverride is the global `--profile` flag. It selects the
+	// identity for this process only and never rewrites currentProfile,
+	// so concurrent invocations against different profiles don't race on
+	// config.json.
+	ProfileOverride string
+
 	credentialOnce sync.Once
 	credentialErr  error
 	credential     *credential.CredentialProvider
@@ -150,11 +156,7 @@ func (f *Factory) ResolveProfile(ctx context.Context) (*credential.ResolvedProfi
 			f.resolveErr = err
 			return
 		}
-		// Identity is always the currently-selected profile; there is no
-		// per-invocation override flag (see cli/cmd/ctl/root.go for why).
-		// `profile login` / `profile import` reach the provider directly
-		// with an explicit --olares-id, bypassing this Factory path.
-		rp, err := cred.Resolve(ctx, "")
+		rp, err := cred.Resolve(ctx, f.ProfileOverride)
 		if err != nil {
 			f.resolveErr = err
 			return
