@@ -5,9 +5,9 @@ head:
   - - meta
     - name: keywords
       content: Olares, Qwen Image 2.1, AI image generation, reference images, image editing, inpainting, transparent PNG
-app_version: "0.1.19"
-doc_version: "1.0"
-doc_updated: "2026-11-20"
+app_version: "0.1.29"
+doc_version: "1.2"
+doc_updated: "2026-12-14"
 ---
 
 # Generate and edit images with Qwen Image 2.1
@@ -20,6 +20,7 @@ Qwen Image 2.1 is an image creation app maintained by Olares. It runs the Qwen I
 - Configure a chat model for AI prompt enhancement.
 - Create a product image, then refine its colors, composition, and background.
 - Find, reuse, and download your results.
+- Organize images in projects and collaborate with other Olares users.
 
 ## Prerequisites
 
@@ -62,7 +63,7 @@ Use the coffee mug examples below to create a product photograph and adapt it fo
 
 ### Generate an image from text
 
-1. Go to **Apps** and select **Generate image**. For a new image from text alone, remove any existing reference images with their remove buttons.
+1. Select **My space** from the workspace selector, go to **Apps**, and select **Generate image**. For a new image from text alone, remove any existing reference images with their remove buttons.
 2. Enter a description in **Prompt**. For example:
 
    ```text
@@ -177,6 +178,49 @@ Besides **Apps**, two more pages manage your work. The **Image** page groups you
 - **Search on Image**: Go to **Image** and use **Search prompts** to find a generation by its description, or narrow results by type and date with **Filters**.
 - **Search on Library**: Go to **Library** and use **Search names** to find an asset.
 - **Download from either page**: Open an image and click **Download**. To download several at once, select their checkboxes and click **Download**.
+
+## Use personal and project spaces
+
+Select **My space** from the workspace selector to find your private generation tasks, uploads, and results. Use a project to organize related images and reference materials. You can restrict access to invited collaborators or make the project available to everyone on your Olares.
+
+In this example, create a project for the coffee mug images you generated earlier.
+
+### Create a project
+
+1. Open the workspace selector at the top of the sidebar and click **New project**.
+2. Enter `Coffee mug campaign` as the project name, select **Invited people** under **Who can open it**, and click **Create**.
+
+Qwen Image 2.1 switches to the new project and saves new work there.
+
+### Move an image into the project
+
+1. Switch to **My space** and open **Library**. On the coffee mug image card, choose **More** > **Share to project…** and select `Coffee mug campaign`.
+2. Switch to `Coffee mug campaign` and open **Library** to find the image. The image is now stored in the project and no longer appears in **My space**.
+
+### Invite collaborators
+
+Before you invite someone, check that they have an account on the same Olares and appear under **Settings** > **Users**. If they’re missing, ask an administrator to add their Olares ID, then ask the collaborator to complete account setup.
+
+1. Open the project and click **Share** in the sidebar.
+2. Keep **Invited people** selected. Choose the collaborator from the **Olares user name** dropdown, select a role, and click **Invite**. Check that they appear in the people list with the selected role.
+3. Ask the collaborator to open Qwen Image 2.1 with their own account, select the project from the workspace selector, and open **Library**. If the project is missing, ask them to refresh the page.
+
+| Role | Permissions |
+| --- | --- |
+| **View** | View and download project images. |
+| **Edit** | View, download, and add images. Move or delete only their own images. |
+| **Manage** | View, download, and add images. Move or delete any project image. Manage project settings and access. |
+
+Project creators and collaborators with **Manage** access can open **Share** to change a collaborator’s role or click **Remove** beside their name.
+
+### Rename or archive a project
+
+Project creators and collaborators with **Manage** access can rename or archive a project. Open the project and choose **Project settings** from the workspace selector.
+
+- To rename the project, edit **Name** and click **Save**.
+- To make the project read-only, click **Archive**. Its images remain available to view and download.
+
+To resume work, expand **Archived** in the workspace selector, open the project, and choose **Project settings** > **Unarchive**.
 
 ## Common issues
 
