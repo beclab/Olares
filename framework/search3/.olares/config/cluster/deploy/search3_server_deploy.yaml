@@ -202,7 +202,7 @@ spec:
         config.linkerd.io/proxy-enable-native-sidecar: "true"
         config.linkerd.io/default-inbound-policy: cluster-authenticated
     spec:
-      serviceAccountName: os-internal
+      serviceAccountName: search3
       priorityClassName: "system-cluster-critical"
       affinity:
         nodeAffinity:
@@ -324,7 +324,7 @@ spec:
         linkerd.io/inject: enabled
         config.linkerd.io/proxy-enable-native-sidecar: "true"
     spec:
-      serviceAccountName: os-internal
+      serviceAccountName: search3-monitor
       priorityClassName: "system-cluster-critical"
       containers:
       - name: search3monitor

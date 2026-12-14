@@ -38,7 +38,7 @@
         "service": "headscale"
       },
       {
-        "digest": "sha256:9c786c817303d03027d6ab5879b53bfddf96214d72d69ed0b1368c104bce91f2",
+        "digest": "sha256:4cec420b50a39a01ddb6a40ee0e2468f0eb094ffaa7dd96b89ecb3190115ce66",
         "name": "integration-v1",
         "service": "integration"
       },
@@ -53,7 +53,7 @@
         "service": "monitoring"
       },
       {
-        "digest": "sha256:520d5d592a3dfc4f9e050f1912e7a1f8e3be12bec2afa85be0449265ebf9a6d7",
+        "digest": "sha256:780ffc9f59d74e56b313450895dfccf9e9bd4513ccb49eaaf290f8e791ab0e88",
         "name": "platform-v1",
         "service": "platform"
       },

@@ -75,7 +75,7 @@
                 "identityRefs": [
                   {
                     "kind": "ServiceAccount",
-                    "name": "os-internal",
+                    "name": "files-server",
                     "namespace": "os-framework"
                   },
                   {

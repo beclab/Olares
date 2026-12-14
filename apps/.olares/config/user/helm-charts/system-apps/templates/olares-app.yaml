@@ -398,7 +398,7 @@ spec:
                     print "        proxy_set_header X-Olares-Files-Entry " entry ";"
                     print "        proxy_set_header X-Bfl-User \"\";"
                     print "        proxy_set_header l5d-client-id \"\";"
-                    print "        proxy_set_header l5d-require-id os-internal.os-framework.serviceaccount.identity.os-mesh.cluster.local;"
+                    print "        proxy_set_header l5d-require-id files-server.os-framework.serviceaccount.identity.os-mesh.cluster.local;"
                     if ($2 == "http://files:28080/api/raw/drive/Home/Pictures/$1;") {
                       print "        rewrite ^/resources/Home/Pictures/(.*)$ /api/raw/drive/Home/Pictures/$1 break;"
                       $2 = "http://files:28080;"

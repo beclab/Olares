@@ -47,7 +47,7 @@ func renderNamespacedChartManifests(t *testing.T, release chartutil.ReleaseOptio
 	files, err := engine.Render(c, values)
 	require.NoError(t, err)
 	for _, path := range paths {
-		projected, err := projectedYAML(path, release.Namespace, "os-internal", input)
+		projected, err := projectedYAML(path, release.Namespace, "authelia-backend", input)
 		require.NoError(t, err)
 		files["controller/"+filepath.Base(path)] = projected
 	}
@@ -167,7 +167,7 @@ func TestNonceMeshIdentityAndTenantBinding(t *testing.T) {
 				t.Fatal("nonce variants may fall through to generic route")
 			}
 			identity := docs["MeshTLSAuthentication/systemserver-nonce"]["spec"].(map[string]any)
-			if !reflect.DeepEqual(identity, map[string]any{"identityRefs": []any{map[string]any{"kind": "ServiceAccount", "name": "os-internal", "namespace": "os-framework"}}}) {
+			if !reflect.DeepEqual(identity, map[string]any{"identityRefs": []any{map[string]any{"kind": "ServiceAccount", "name": "authelia-backend", "namespace": "os-framework"}}}) {
 				t.Fatal("nonce authorization must match the installed Authelia account")
 			}
 			if docs["ClusterRoleBinding/systemserver-nonce-reviewer-"+tenant] != nil {
@@ -224,7 +224,7 @@ func TestTenantNATSMeshKeepsServerFirstTrafficIntercepted(t *testing.T) {
 
 const authReleaseImage = "beclab/auth@sha256:63da1938acadc0de8be053a4b2f0998b0168cfa9deb23493bca31983a19683b0"
 
-func TestAutheliaColdStartUsesCompatibleLLDAPIdentity(t *testing.T) {
+func TestAutheliaColdStartUsesDedicatedIdentity(t *testing.T) {
 	docs := renderNonceManifests(t, "os-framework", "alice",
 		"../../../authelia/.olares/config/cluster/deploy/auth_backend_identity.yaml",
 		"../../../authelia/.olares/config/cluster/deploy/auth_backend_deploy.yaml")
@@ -245,8 +245,8 @@ func TestAutheliaColdStartUsesCompatibleLLDAPIdentity(t *testing.T) {
 		t.Fatalf("cold-start Authelia image = %q, want %q", authImage, authReleaseImage)
 	}
 
-	if spec["serviceAccountName"] != "os-internal" || spec["serviceAccount"] != "os-internal" {
-		t.Fatal("fresh Authelia must use the identity supported by the bundled LLDAP")
+	if spec["serviceAccountName"] != "authelia-backend" || spec["serviceAccount"] != "authelia-backend" {
+		t.Fatal("fresh Authelia must use its dedicated identity")
 	}
 	role := docs["ClusterRole/authelia-backend"]
 	want := []any{
@@ -385,7 +385,7 @@ func TestActivationChartsRetainOnlyTheLiveAutheliaCaller(t *testing.T) {
 					text, err = projectedYAML(file.path, file.namespace, account, map[string]any{"bfl": map[string]any{"username": "alice", "prepareAPIMesh": true}})
 					rendered = map[string]string{"activation/templates/test.yaml": text}
 				}
-				if account == "other" {
+				if account != "authelia-backend" {
 					if err == nil || !strings.Contains(err.Error(), "unexpected ServiceAccount") {
 						t.Fatalf("chart %s accepted unknown identity: %v", file.path, err)
 					}

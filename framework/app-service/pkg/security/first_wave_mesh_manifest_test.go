@@ -43,6 +43,22 @@ func TestSystemProviderServicesReachOnlyTheAuthorizingListener(t *testing.T) {
 	}
 }
 
+func TestMiddlewareAndValidationWorkloadIdentities(t *testing.T) {
+	for _, tc := range []struct{ namespace, deployment, account, path string }{
+		{"os-framework", "search3-validation", "search3-validation", "../../../search3/.olares/config/cluster/deploy/search3_validation.yaml"},
+		{"os-platform", "tapr-middleware", "middleware-operator", "../../../../platform/tapr/.olares/config/cluster/deploy/middleware_deploy.yaml"},
+	} {
+		docs := renderNonceManifests(t, tc.namespace, "alice", tc.path)
+		deployment := docs["Deployment/"+tc.deployment]
+		require.Equal(t, tc.namespace, deployment["metadata"].(map[string]any)["namespace"])
+		template := deployment["spec"].(map[string]any)["template"].(map[string]any)
+		require.Equal(t, tc.deployment, template["metadata"].(map[string]any)["labels"].(map[string]any)["app"])
+		spec := template["spec"].(map[string]any)
+		require.Equal(t, tc.account, spec["serviceAccountName"])
+		require.NotEqual(t, true, spec["automountServiceAccountToken"])
+	}
+}
+
 func TestFilesDeploymentRollsAfterFrameworkMeshActivation(t *testing.T) {
 	const files = "../../../files/.olares/config/cluster/deploy/files_deploy.yaml"
 	const marker = "traffic.olares.io/mesh-ready"
@@ -110,11 +126,11 @@ func TestSystemWorkloadsRenderNativeLinkerdWithoutTrafficExclusions(t *testing.T
 		inbound     string
 	}{
 		{"../../../system-server/.olares/config/cluster/deploy/system_provider.yaml", "Deployment/system-provider", "provider-sa", "", ""},
-		{"../../../files/.olares/config/cluster/deploy/files_deploy.yaml", "DaemonSet/files", "os-internal", "445", ""},
+		{"../../../files/.olares/config/cluster/deploy/files_deploy.yaml", "DaemonSet/files", "files-server", "445", ""},
 		{"../../../download-server/.olares/config/cluster/deploy/download_deploy.yaml", "DaemonSet/download", "download-cluster-view", "6888", ""},
 		{"../../../backup-server/.olares/config/cluster/deploy/backup_server.yaml", "Deployment/backup", "backup-cluster-view", "", ""},
-		{"../../../search3/.olares/config/cluster/deploy/search3_server_deploy.yaml", "Deployment/search3", "os-internal", "", "cluster-authenticated"},
-		{"../../../search3/.olares/config/cluster/deploy/search3_server_deploy.yaml", "DaemonSet/search3monitor", "os-internal", "", ""},
+		{"../../../search3/.olares/config/cluster/deploy/search3_server_deploy.yaml", "Deployment/search3", "search3", "", "cluster-authenticated"},
+		{"../../../search3/.olares/config/cluster/deploy/search3_server_deploy.yaml", "DaemonSet/search3monitor", "search3-monitor", "", ""},
 	} {
 		t.Run(tc.workload, func(t *testing.T) {
 			docs, err := renderMeshManifests(t, map[string]any{

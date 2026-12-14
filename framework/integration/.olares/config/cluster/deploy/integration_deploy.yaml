@@ -136,6 +136,6 @@ roleRef:
   name: backend:integration-provider-svc-account
 subjects:
   - kind: ServiceAccount
-    name: os-internal
+    name: files-server
     namespace: os-framework
 

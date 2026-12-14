@@ -1,47 +1,67 @@
-# Keep the deployed Files, Auth and TAPR mesh identities. API authority for
-# installation, webhooks, image management and node initialization is separate.
+# Separate platform callers by workload. Auth installs its own identity and
+# named Secret bindings in auth_backend_identity.yaml.
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: files-server, namespace: os-framework}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: search3, namespace: os-framework}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: search3-monitor, namespace: os-framework}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: search3-validation, namespace: os-framework}
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: middleware-operator, namespace: os-platform}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
-metadata: {name: olares-framework-observer}
+metadata: {name: olares-files-reader}
 rules:
   - apiGroups: ["iam.kubesphere.io"]
     resources: [users]
     verbs: [get, list, watch]
-  - apiGroups: ["sys.bytetrade.io"]
-    resources: [systemenvs]
-    verbs: [get, list, watch]
   - apiGroups: [""]
-    resources: [nodes, pods, services, namespaces, configmaps]
-    verbs: [get, list, watch]
+    resources: [nodes, pods, namespaces]
+    verbs: [list, watch]
   - apiGroups: ["apps"]
-    resources: [statefulsets, deployments]
-    verbs: [get, list, watch]
-  - apiGroups: ["app.bytetrade.io"]
-    resources: [applications, applicationmanagers]
-    verbs: [get, list, watch]
-  - apiGroups: ["sys.bytetrade.io"]
-    resources: [userenvs, providerregistries]
-    verbs: [get, list, watch]
+    resources: [statefulsets]
+    resourceNames: [bfl]
+    verbs: [get]
   - apiGroups: ["rbac.authorization.k8s.io"]
     resources: [clusterroles, clusterrolebindings]
     verbs: [get]
-  - apiGroups: ["sys.bytetrade.io"]
-    resources: [sharesambas]
-    verbs: [get, list, watch]
-  - apiGroups: ["authentication.k8s.io"]
-    resources: [tokenreviews]
-    verbs: [create]
-  - apiGroups: ["authorization.k8s.io"]
-    resources: [subjectaccessreviews]
-    verbs: [create]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
-metadata: {name: olares-framework-observer}
-roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: olares-framework-observer}
+metadata: {name: olares-files-reader}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: olares-files-reader}
 subjects:
-  - {kind: ServiceAccount, name: os-internal, namespace: os-framework}
+  - {kind: ServiceAccount, name: files-server, namespace: os-framework}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: olares-search3-settings-reader}
+rules:
+  - apiGroups: [sys.bytetrade.search3]
+    resources: [sharedmonitorsettings, specializedmonitorsettings, ragglobalsettings, search3globalsettings]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: olares-search3-settings-reader}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: olares-search3-settings-reader}
+subjects:
+  - {kind: ServiceAccount, name: search3, namespace: os-framework}
+  - {kind: ServiceAccount, name: search3-monitor, namespace: os-framework}
 ---
 apiVersion: v1
 kind: ServiceAccount
@@ -175,9 +195,10 @@ rules:
   - apiGroups: ["psmdb.percona.com"]
     resources: [perconaservermongodbs]
     verbs: [get, list, watch]
+  # Optional managed databases are installed in separate middleware namespaces.
   - apiGroups: [""]
     resources: [secrets]
-    resourceNames: [lldap-credentials, elasticsearch-mdit-account-elastic, minio-minio-account-root, rabbitmq-rabbitmq-account-root, mysql-mysql-account-root, mariadb-mariadb-account-root, mongodb-mongodb-account-root, clickhouse-account-info]
+    resourceNames: [elasticsearch-mdit-account-elastic, minio-minio-account-root, rabbitmq-rabbitmq-account-root, mysql-mysql-account-root, mariadb-mariadb-account-root, mongodb-mongodb-account-root, clickhouse-account-info]
     verbs: [get]
   - apiGroups: ["batch"]
     resources: [jobs]
@@ -194,7 +215,7 @@ kind: ClusterRoleBinding
 metadata: {name: olares-middleware-operator}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: olares-middleware-operator}
 subjects:
-  - {kind: ServiceAccount, name: os-internal, namespace: os-platform}
+  - {kind: ServiceAccount, name: middleware-operator, namespace: os-platform}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
@@ -202,7 +223,12 @@ metadata: {name: olares-middleware-maintenance, namespace: os-platform}
 rules:
   - apiGroups: [""]
     resources: [secrets]
-    verbs: [get, create]
+    resourceNames: [pgcluster-admin, redix-cluster-admin, nats-secrets, lldap-pg-secrets, argopg-secrets, ks-component-secrets, jfsnotify-secrets]
+    verbs: [get]
+  # Admission constrains create to the Citus bootstrap Secret.
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [create]
   - apiGroups: [""]
     resources: [configmaps, services]
     verbs: [create, update, patch, delete]
@@ -224,7 +250,7 @@ kind: RoleBinding
 metadata: {name: olares-middleware-maintenance, namespace: os-platform}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: olares-middleware-maintenance}
 subjects:
-  - {kind: ServiceAccount, name: os-internal, namespace: os-platform}
+  - {kind: ServiceAccount, name: middleware-operator, namespace: os-platform}
 ---
 apiVersion: v1
 kind: ServiceAccount
@@ -281,38 +307,22 @@ subjects:
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
-metadata: {name: olares-auth-directory, namespace: os-platform}
-rules:
-  - apiGroups: [""]
-    resources: [secrets]
-    resourceNames: [lldap-credentials]
-    verbs: [get]
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: RoleBinding
-metadata: {name: olares-auth-directory, namespace: os-platform}
-roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: olares-auth-directory}
-subjects:
-  - {kind: ServiceAccount, name: os-internal, namespace: os-framework}
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: Role
 metadata: {name: olares-files-runtime, namespace: os-framework}
 rules:
   - apiGroups: [""]
-    resources: [serviceaccounts/token]
-    resourceNames: [os-internal]
-    verbs: [create]
+    resources: [configmaps]
+    resourceNames: [media-server-config]
+    verbs: [get, update]
   - apiGroups: [sys.bytetrade.io]
     resources: [sharesambas]
-    verbs: [create, update, patch, delete]
+    verbs: [list, create, delete]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata: {name: olares-files-runtime, namespace: os-framework}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: olares-files-runtime}
 subjects:
-  - {kind: ServiceAccount, name: os-internal, namespace: os-framework}
+  - {kind: ServiceAccount, name: files-server, namespace: os-framework}
 
 ---
 # BFL can patch this object by name without create in the shared namespace.
@@ -346,4 +356,77 @@ metadata: {name: olares-admission-caller-secrets}
 rules:
   - apiGroups: [""]
     resources: [secrets]
+    verbs: [get]
+---
+# The media backend can maintain only this pre-created configuration.
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: media-server-config, namespace: os-framework}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: olares-middleware-inputs, namespace: os-framework}
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [app-service-nats-secret, authelia-secrets, backup-nats-secret, download-secrets, files-secrets, files-nats-secrets, market-pg-secrets, market-backend-nats-secret, notifications-secrets, seafile-secrets, seahub-nats-secrets, search3-secrets, search-server-nats-secret, vault-secrets, vault-server-nats-secret]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: olares-middleware-inputs, namespace: os-framework}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: olares-middleware-inputs}
+subjects:
+  - {kind: ServiceAccount, name: middleware-operator, namespace: os-platform}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: olares-middleware-inputs, namespace: os-network}
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [headscale-postgres-secret, headscale-user-sync-nats-secret]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: olares-middleware-inputs, namespace: os-network}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: olares-middleware-inputs}
+subjects:
+  - {kind: ServiceAccount, name: middleware-operator, namespace: os-platform}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: olares-middleware-inputs, namespace: os-protected}
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [infisical-postgres]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: olares-middleware-inputs, namespace: os-protected}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: olares-middleware-inputs}
+subjects:
+  - {kind: ServiceAccount, name: middleware-operator, namespace: os-platform}
+---
+# Bound only by the tenant system-apps release in its matching namespace.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: olares-middleware-user-space}
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [user-service-nats-secret]
+    verbs: [get]
+---
+# Bound only by the tenant system-apps release in its matching namespace.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: olares-middleware-user-system}
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [zinc-files-secrets, files-frontend-nats-secrets, user-service-secrets, jfsnotify-secrets]
     verbs: [get]

@@ -40,7 +40,7 @@ func TestBFLAPIMTLSActivatesOnlyForItsTenantAndDefaultsToDeny(t *testing.T) {
 	const ns = "user-space-example"
 	const file = "templates/bfl-api-mtls.yaml"
 	render := func(namespace string, prepare, enforce bool) (string, error) {
-		return projectedYAML(file, namespace, "os-internal", map[string]any{"bfl": map[string]any{
+		return projectedYAML(file, namespace, "authelia-backend", map[string]any{"bfl": map[string]any{
 			"username": "example", "prepareAPIMesh": prepare, "enforceAPIMesh": enforce}})
 	}
 	if _, err := render("user-space-other", true, false); err == nil {
@@ -88,7 +88,7 @@ func TestBFLAPIMTLSActivatesOnlyForItsTenantAndDefaultsToDeny(t *testing.T) {
 		{"frontend-iam-read", "/bfl/iam/v1alpha1", "GET", []string{ns + "/system-frontend", ns + "/bfl-wizard"}},
 		{"frontend-backend", "/bfl/backend/v1/terminus-info", "GET", []string{ns + "/system-frontend", ns + "/bfl-wizard"}},
 		{"frontend-apps", "/bfl/backend/v1/myapps", "POST", []string{ns + "/system-frontend", ns + "/bfl-wizard"}},
-		{"user-info", "/bfl/backend/v1/user-info", "GET", []string{ns + "/system-frontend", ns + "/bfl-wizard", "os-framework/os-internal"}},
+		{"user-info", "/bfl/backend/v1/user-info", "GET", []string{ns + "/system-frontend", ns + "/bfl-wizard", "os-framework/authelia-backend"}},
 		{"public-info", "/bfl/info/v1/olares-info", "OPTIONS", []string{ns + "/system-frontend", ns + "/bfl-wizard", ns + "/bfl-login", "os-framework/bfl-vault"}},
 		{"login-cluster", "/bfl/monitor/v1alpha1/cluster", "GET", []string{ns + "/system-frontend", ns + "/bfl-wizard", ns + "/bfl-login"}},
 		{"login-password", "/bfl/iam/v1alpha1/users/example/password", "PUT", []string{ns + "/system-frontend", ns + "/bfl-wizard", ns + "/bfl-login"}},

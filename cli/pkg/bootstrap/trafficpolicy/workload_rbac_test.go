@@ -35,12 +35,13 @@ func checkWorkloadRBAC(t *testing.T, cfg *rest.Config) {
 	ctx := t.Context()
 	const root = "../../../.."
 	admin := kubernetes.NewForConfigOrDie(cfg)
-	for _, ns := range []string{"os-framework", "os-platform", "os-network", "os-protected", "user-space-alice"} {
+	for _, ns := range []string{"os-framework", "os-platform", "os-network", "os-protected", "user-space-alice", "user-system-alice", "kubesphere-system"} {
 		_, err := admin.CoreV1().Namespaces().Create(ctx, &core.Namespace{ObjectMeta: meta.ObjectMeta{Name: ns}}, meta.CreateOptions{})
 		if !apierrors.IsAlreadyExists(err) {
 			require.NoError(t, err)
 		}
 	}
+	adminConfig := cfg
 	publish := func(cfg *rest.Config, raw []byte) {
 		t.Helper()
 		dc := dynamic.NewForConfigOrDie(cfg)
@@ -50,6 +51,10 @@ func checkWorkloadRBAC(t *testing.T, cfg *rest.Config) {
 			if err := dec.Decode(o); err == io.EOF {
 				break
 			} else {
+				require.NoError(t, err)
+			}
+			if o.GetKind() == "ServiceAccount" && cfg == adminConfig {
+				_, err := dc.Resource(schema.GroupVersionResource{Version: "v1", Resource: "serviceaccounts"}).Namespace(o.GetNamespace()).Create(ctx, o, meta.CreateOptions{})
 				require.NoError(t, err)
 			}
 			if o.GroupVersionKind().Group != rbacGroup {
@@ -65,6 +70,30 @@ func checkWorkloadRBAC(t *testing.T, cfg *rest.Config) {
 		require.NoError(t, err)
 		publish(cfg, data)
 	}
+	webhook, getErr := admin.CoreV1().ServiceAccounts("os-framework").Get(ctx, "search3-validation", meta.GetOptions{})
+	require.NoError(t, getErr)
+	require.NotNil(t, webhook.AutomountServiceAccountToken)
+	require.False(t, *webhook.AutomountServiceAccountToken)
+	for _, ns := range []string{"os-framework", "os-platform"} {
+		_, getErr := admin.CoreV1().ServiceAccounts(ns).Get(ctx, "os-internal", meta.GetOptions{})
+		require.True(t, apierrors.IsNotFound(getErr))
+	}
+	render := func(path, ns string, cfg *rest.Config) {
+		t.Helper()
+		data, err := os.ReadFile(filepath.Join(root, path))
+		require.NoError(t, err)
+		chart := &chartpkg.Chart{Metadata: &chartpkg.Metadata{Name: "identity"}, Templates: []*chartpkg.File{{Name: "templates/fixture.yaml", Data: data}}}
+		vals, err := chartutil.ToRenderValues(chart, map[string]any{"bfl": map[string]any{"username": "alice"}}, chartutil.ReleaseOptions{Name: "fixture", Namespace: ns}, nil)
+		require.NoError(t, err)
+		files, err := engine.Render(chart, vals)
+		require.NoError(t, err)
+		for _, raw := range files {
+			publish(cfg, []byte(raw))
+		}
+	}
+	render("framework/authelia/.olares/config/cluster/deploy/auth_backend_identity.yaml", "os-framework", cfg)
+	render("framework/integration/.olares/config/cluster/deploy/provider.yaml", "os-protected", cfg)
+	render("framework/integration/.olares/config/cluster/deploy/integration_deploy.yaml", "os-protected", cfg)
 	as := func(ns, name string) *rest.Config {
 		c := rest.CopyConfig(cfg)
 		c.Impersonate = rest.ImpersonationConfig{UserName: "system:serviceaccount:" + ns + ":" + name, Groups: []string{"system:authenticated", "system:serviceaccounts", "system:serviceaccounts:" + ns}}
@@ -79,9 +108,16 @@ func checkWorkloadRBAC(t *testing.T, cfg *rest.Config) {
 	runtime := as("os-framework", "app-service-runtime")
 	framework := as("os-framework", "os-internal")
 	platform := as("os-platform", "os-internal")
+	auth := as("os-framework", "authelia-backend")
+	files := as("os-framework", "files-server")
+	search := as("os-framework", "search3")
+	monitor := as("os-framework", "search3-monitor")
+	validation := as("os-framework", "search3-validation")
+	middleware := as("os-platform", "middleware-operator")
+	lldap := as("os-platform", "lldap")
 	admission := as("os-framework", "app-admission")
 	require.Eventually(t, func() bool { return allowed(runtime, "app.bytetrade.io", "applications", "create", "", "") }, 5*time.Second, 100*time.Millisecond)
-	for _, account := range []*rest.Config{runtime, framework, platform, admission} {
+	for _, account := range []*rest.Config{runtime, framework, platform, admission, auth, files, search, monitor, validation, middleware, lldap} {
 		require.False(t, allowed(account, policyGroup, "platformtrafficpolicies", "update", "", "platform"))
 		require.False(t, allowed(account, "", "serviceaccounts/token", "create", "kube-system", controllerName))
 		require.False(t, allowed(account, rbacGroup, "clusterroles", "bind", "", "cluster-admin"))
@@ -89,15 +125,63 @@ func checkWorkloadRBAC(t *testing.T, cfg *rest.Config) {
 		require.False(t, allowed(account, "", "users", "impersonate", "", "admin"))
 		require.False(t, allowed(account, "admissionregistration.k8s.io", "validatingadmissionpolicies", "delete", "", "olares-mesh-policy-writer"))
 	}
-	for _, account := range []*rest.Config{framework, platform, admission} {
+	for _, account := range []*rest.Config{framework, platform, admission, auth, files, search, monitor, validation, middleware, lldap} {
 		require.False(t, allowed(account, rbacGroup, "clusterrolebindings", "create", "", ""))
 		require.False(t, allowed(account, "", "secrets", "list", "", ""))
 		require.False(t, allowed(account, "apps", "deployments", "update", "kube-system", controllerName))
 	}
-	require.True(t, allowed(framework, "", "secrets", "get", "os-platform", "lldap-credentials"))
-	require.False(t, allowed(framework, "", "secrets", "get", "os-framework", "lldap-credentials"))
-	require.True(t, allowed(framework, "", "serviceaccounts/token", "create", "os-framework", "os-internal"))
-	require.True(t, allowed(platform, "apr.bytetrade.io", "middlewarerequests", "watch", "", ""))
+	for _, old := range []*rest.Config{framework, platform} {
+		require.False(t, allowed(old, "", "secrets", "get", "mongodb-middleware", "mongodb-mongodb-account-root"))
+		require.False(t, allowed(old, "", "secrets", "get", "os-platform", "lldap-credentials"))
+		require.False(t, allowed(old, "", "serviceaccounts/token", "create", "os-framework", "os-internal"))
+		require.False(t, allowed(old, "apr.bytetrade.io", "middlewarerequests", "watch", "", ""))
+		require.False(t, allowed(old, "iam.kubesphere.io", "users", "list", "", ""))
+	}
+	require.True(t, allowed(auth, "", "secrets", "get", "os-platform", "lldap-credentials"))
+	require.False(t, allowed(auth, "", "secrets", "get", "os-framework", "lldap-credentials"))
+	require.True(t, allowed(auth, "authentication.k8s.io", "tokenreviews", "create", "", ""))
+	require.True(t, allowed(lldap, "authentication.k8s.io", "tokenreviews", "create", "", ""))
+	require.True(t, allowed(files, "", "pods", "watch", "", ""))
+	require.True(t, allowed(files, "apps", "statefulsets", "get", "user-space-alice", "bfl"))
+	require.False(t, allowed(files, "apps", "statefulsets", "get", "user-space-alice", "other"))
+	require.True(t, allowed(files, "", "configmaps", "update", "os-framework", "media-server-config"))
+	require.False(t, allowed(files, "", "configmaps", "update", "os-framework", "olares-framework-policy"))
+	require.True(t, allowed(files, "sys.bytetrade.io", "sharesambas", "create", "os-framework", ""))
+	require.False(t, allowed(files, "sys.bytetrade.io", "sharesambas", "create", "user-space-alice", ""))
+	for _, caller := range []*rest.Config{files, search, monitor, validation} {
+		require.False(t, allowed(caller, "", "serviceaccounts/token", "create", "os-framework", "files-server"))
+		require.False(t, allowed(caller, "", "secrets", "get", "os-platform", "lldap-credentials"))
+		require.False(t, allowed(caller, "authentication.k8s.io", "tokenreviews", "create", "", ""))
+		require.Equal(t, caller == search || caller == monitor, allowed(caller, "sys.bytetrade.search3", "sharedmonitorsettings", "watch", "", ""))
+		require.False(t, allowed(caller, "sys.bytetrade.search3", "sharedmonitorsettings", "update", "os-framework", "test"))
+	}
+	for _, caller := range []*rest.Config{framework, platform, files, search, monitor, validation, auth, middleware, as("user-space-alice", "files-server")} {
+		for _, path := range []string{"account/list", "account/retrieve", "cookie/retrieve"} {
+			result, err := kubernetes.NewForConfigOrDie(caller).AuthorizationV1().SelfSubjectAccessReviews().Create(ctx, &review.SelfSubjectAccessReview{Spec: review.SelfSubjectAccessReviewSpec{NonResourceAttributes: &review.NonResourceAttributes{Verb: "post", Path: "/olares/integration/native/api/" + path}}}, meta.CreateOptions{})
+			require.NoError(t, err)
+			require.Equal(t, caller == files && strings.HasPrefix(path, "account/"), result.Status.Allowed, caller.Impersonate.UserName)
+		}
+	}
+	require.True(t, allowed(middleware, "apr.bytetrade.io", "middlewarerequests", "watch", "", ""))
+	require.True(t, allowed(middleware, "", "secrets", "get", "mongodb-middleware", "mongodb-mongodb-account-root"))
+	require.False(t, allowed(middleware, "", "secrets", "get", "mongodb-middleware", "other"))
+	require.True(t, allowed(middleware, "", "secrets", "get", "os-platform", "lldap-pg-secrets"))
+	require.False(t, allowed(middleware, "", "secrets", "get", "os-platform", "lldap-credentials"))
+	createSecret := func(name string, kind core.SecretType) error {
+		_, err := kubernetes.NewForConfigOrDie(middleware).CoreV1().Secrets("os-platform").Create(ctx,
+			&core.Secret{ObjectMeta: meta.ObjectMeta{Name: name}, Type: kind}, meta.CreateOptions{DryRun: []string{meta.DryRunAll}})
+		return err
+	}
+	require.Eventually(t, func() bool {
+		err := createSecret("other", core.SecretTypeOpaque)
+		return err != nil && strings.Contains(err.Error(), "olares-traffic-middleware-secret")
+	}, 10*time.Second, 100*time.Millisecond)
+	require.NoError(t, createSecret("pgcluster-admin", ""))
+	require.ErrorContains(t, createSecret("pgcluster-admin", "invalid-type"), "olares-traffic-middleware-secret")
+	require.True(t, allowed(middleware, "", "secrets", "get", "os-framework", "files-secrets"))
+	require.False(t, allowed(middleware, "", "secrets", "get", "os-framework", "other"))
+	require.False(t, allowed(middleware, "", "secrets", "get", "user-space-alice", "lldap-credentials"))
+	require.False(t, allowed(middleware, "", "secrets", "get", "os-protected", "infisical-backend"))
 	require.True(t, allowed(admission, "", "secrets", "get", "os-framework", "authelia-secrets"))
 	require.False(t, allowed(admission, "", "secrets", "get", "os-framework", "other"))
 	require.False(t, allowed(admission, "", "secrets", "get", "os-platform", "lldap-credentials"))
@@ -169,6 +253,37 @@ func checkWorkloadRBAC(t *testing.T, cfg *rest.Config) {
 	require.False(t, allowed(admission, "", "secrets", "get", "user-space-alice", "volume"))
 	require.NoError(t, bindings.Delete(ctx, lookup, meta.DeleteOptions{}))
 	require.Eventually(t, func() bool { return !allowed(admission, "", "secrets", "get", ns.Name, "volume") }, 5*time.Second, 100*time.Millisecond)
+	render("apps/.olares/config/user/helm-charts/system-apps/templates/middleware-inputs.yaml", "user-space-alice", runtime)
+	require.Eventually(t, func() bool {
+		return allowed(middleware, "", "secrets", "get", "user-system-alice", "user-service-secrets")
+	}, 5*time.Second, 100*time.Millisecond)
+	require.True(t, allowed(middleware, "", "secrets", "get", "user-space-alice", "user-service-nats-secret"))
+	require.True(t, allowed(middleware, "", "secrets", "get", "user-system-alice", "jfsnotify-secrets"))
+	require.False(t, allowed(middleware, "", "secrets", "get", "user-space-alice", "user-service-secrets"))
+	require.False(t, allowed(middleware, "", "secrets", "get", "user-system-bob", "user-service-secrets"))
+	rbTenant := deploy.RbacV1().RoleBindings("user-space-alice")
+	bad, err := rbTenant.Get(ctx, "olares-middleware-user-space", meta.GetOptions{})
+	require.NoError(t, err)
+	bad.Subjects[0].Name = "os-internal"
+	_, err = rbTenant.Update(ctx, bad, meta.UpdateOptions{DryRun: []string{meta.DryRunAll}})
+	require.ErrorContains(t, err, "olares-traffic-runtime-bindings")
+	for _, pair := range []struct{ ns, app, account string }{
+		{"os-framework", "files", "files-server"}, {"os-framework", "authelia-backend", "authelia-backend"},
+		{"os-framework", "search3", "search3"}, {"os-framework", "search3monitor", "search3-monitor"},
+		{"os-framework", "search3-validation", "search3-validation"}, {"os-platform", "tapr-middleware", "middleware-operator"}, {"os-platform", "lldap", "lldap"},
+	} {
+		pod := &core.Pod{ObjectMeta: meta.ObjectMeta{Name: "fixture", Namespace: pair.ns, Labels: map[string]string{"app": pair.app}}, Spec: core.PodSpec{ServiceAccountName: pair.account, Containers: []core.Container{{Name: "fixture", Image: "fixture"}}}}
+		testPod := func() error {
+			_, err := admin.CoreV1().Pods(pair.ns).Create(ctx, pod, meta.CreateOptions{DryRun: []string{meta.DryRunAll}})
+			return err
+		}
+		require.NoError(t, testPod(), pair.account)
+		pod.Labels["app"] = "unrelated"
+		require.ErrorContains(t, testPod(), "olares-traffic-workload-identity")
+		pod.Labels["app"] = pair.app
+		pod.Spec.ServiceAccountName = "os-internal"
+		require.ErrorContains(t, testPod(), "olares-traffic-workload-identity")
+	}
 	chart, err := loader.Load(filepath.Join(root, "framework/bfl/.olares/config/launcher"))
 	require.NoError(t, err)
 	data, err := os.ReadFile(filepath.Join(root, "framework/l4-bfl-proxy/.olares/Olares.yaml"))

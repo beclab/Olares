@@ -14,7 +14,7 @@ func TestPolicyInventory(t *testing.T) {
 		if profile == "os-framework" {
 			source = profile
 		}
-		input := Inputs{Namespace: source, Tenant: "alice", AutheliaAccount: "os-internal"}
+		input := Inputs{Namespace: source, Tenant: "alice", AutheliaAccount: "authelia-backend"}
 		for _, ns := range []string{"os-framework", "os-gateway", "os-protected", "user-space-alice", "user-system-alice", "os-gpu", "user-space-bob", "user-system-bob"} {
 			names := Templates(profile, source, ns)
 			if (ns == "os-gpu" || strings.HasSuffix(ns, "-bob")) && len(names) != 0 {
@@ -56,7 +56,11 @@ func TestPolicyInventory(t *testing.T) {
 	if len(Templates("os-framework", "user-space-alice", "os-gateway")) != 0 {
 		t.Fatal("tenant enrolled a cluster profile")
 	}
-	if _, err := Objects("nonce-mesh", Inputs{AutheliaAccount: "default"}); err == nil {
-		t.Fatal("unrecognized backend identity accepted")
+	for _, profile := range []string{"nonce-mesh", "bfl-api-mtls"} {
+		for _, name := range []string{"default", "os-internal", "files-server", ""} {
+			if _, err := Objects(profile, Inputs{Namespace: "user-space-alice", Tenant: "alice", AutheliaAccount: name}); err == nil || !strings.Contains(err.Error(), "unexpected ServiceAccount") {
+				t.Fatalf("%s accepted unexpected Auth identity %q: %v", profile, name, err)
+			}
+		}
 	}
 }

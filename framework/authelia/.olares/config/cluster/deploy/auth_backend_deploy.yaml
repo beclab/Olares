@@ -12,12 +12,10 @@
 {{- $strictAuth = true -}}
 {{- end -}}
 {{- $phase := default "" (default dict (lookup "v1" "ConfigMap" "os-framework" "olares-framework-policy").data).phase -}}
-{{- /* The bundled LLDAP authorizes the existing os-framework identity during cold start. */ -}}
-{{- $caller := "os-internal" -}}
+{{- $caller := "authelia-backend" -}}
 {{- with lookup "apps/v1" "Deployment" .Release.Namespace "authelia-backend" -}}
-{{- $caller = .spec.template.spec.serviceAccountName -}}
 {{- $strictAuth = or $strictAuth (eq (index (default dict .spec.template.metadata.labels) "traffic.olares.io/auth-backend-http") "strict") -}}
-{{- if not (has $caller (list "authelia-backend" "os-internal")) -}}
+{{- if ne .spec.template.spec.serviceAccountName $caller -}}
 {{- fail "unexpected ServiceAccount for the existing Authelia backend" -}}
 {{- end -}}
 {{- end -}}

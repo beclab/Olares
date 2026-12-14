@@ -98,13 +98,20 @@ func (d *delivery) protectController(installer string) []*unstructured.Unstructu
 			" || ('system:nodes' in request.userInfo.groups && has(object.spec.boundObjectRef) && object.spec.boundObjectRef.kind=='Pod' && object.spec.boundObjectRef.name.startsWith('"+controllerName+"-'))")
 	protect("writer-secrets", "", values("secrets"),
 		"request.namespace != 'kube-system' || request.operation == 'DELETE' || !has(object.metadata.annotations) || !('kubernetes.io/service-account.name' in object.metadata.annotations) || object.metadata.annotations['kubernetes.io/service-account.name'] != "+name)
+	protect("middleware-secret", "", values("secrets"),
+		"request.userInfo.username != 'system:serviceaccount:os-platform:middleware-operator' || "+
+			"(request.operation == 'CREATE' && request.namespace == 'os-platform' && request.name == 'pgcluster-admin' && object.type == 'Opaque')")
 	// RBAC cannot limit create by resourceNames. In particular, a named
 	// bind on the release role must never become arbitrary delegation.
 	const runtimeUser = "'system:serviceaccount:os-framework:app-service-runtime'"
 	const webhookUser = "'system:serviceaccount:os-framework:app-admission'"
 	const internal = "request.userInfo.username != " + runtimeUser + " || "
 	const subject = "object.subjects.size() == 1 && object.subjects[0].kind == 'ServiceAccount' && object.subjects[0].namespace == 'kube-system' && object.subjects[0].name == " + name
-	const ordinaryBinding = "(!request.name.startsWith('system:') && (!request.name.startsWith('olares-') || request.name.startsWith('olares-mesh-'))) && (request.operation == 'DELETE' || (object.roleRef.name == 'olares-release-mesh-writer' ? (request.resource.resource == 'rolebindings' && (request.namespace.startsWith('user-space-') || request.namespace.startsWith('user-system-') || request.namespace in ['os-framework','os-protected']) && request.name.startsWith('olares-mesh-') && " + subject + ") : (!object.roleRef.name.startsWith('olares-') && !(object.roleRef.name in ['cluster-admin','admin','olares-app-service-runtime','olares-app-admission','olares-platform-traffic-admin']) && object.subjects.all(s, s.kind != 'Group' && ((s.kind == 'ServiceAccount' && !(s.namespace in ['kube-system','os-mesh','os-platform','os-app-access']) && !(s.name in ['app-service-runtime','app-admission','os-internal'])) || (s.kind == 'User' && !s.name.startsWith('system:')))))))"
+	const ordinaryBinding = "(!request.name.startsWith('system:') && (!request.name.startsWith('olares-') || request.name.startsWith('olares-mesh-'))) && (request.operation == 'DELETE' || (object.roleRef.name == 'olares-release-mesh-writer' ? (request.resource.resource == 'rolebindings' && (request.namespace.startsWith('user-space-') || request.namespace.startsWith('user-system-') || request.namespace in ['os-framework','os-protected']) && request.name.startsWith('olares-mesh-') && " + subject + ") : (!object.roleRef.name.startsWith('olares-') && !(object.roleRef.name in ['cluster-admin','admin','olares-app-service-runtime','olares-app-admission','olares-platform-traffic-admin']) && object.subjects.all(s, s.kind != 'Group' && ((s.kind == 'ServiceAccount' && !(s.namespace in ['kube-system','os-mesh','os-platform','os-app-access']) && !(s.name in ['app-service-runtime','app-admission','os-internal']) && !(s.namespace=='os-framework' && s.name in ['authelia-backend','files-server','search3','search3-monitor','search3-validation'])) || (s.kind == 'User' && !s.name.startsWith('system:')))))))"
+	// These pre-installed roles only read the named tenant database/NATS inputs.
+	// Never let an app substitute a caller, bind at cluster scope or swap scopes.
+	const middlewareBinding = "request.resource.resource=='rolebindings' && ((request.name=='olares-middleware-user-space' && request.namespace.startsWith('user-space-')) || (request.name=='olares-middleware-user-system' && request.namespace.startsWith('user-system-'))) && " +
+		"(request.operation=='DELETE' || (object.roleRef.kind=='ClusterRole' && object.roleRef.name==request.name && object.subjects.size()==1 && object.subjects[0].kind=='ServiceAccount' && object.subjects[0].name=='middleware-operator' && object.subjects[0].namespace=='os-platform'))"
 	const callerLookup = "request.resource.resource == 'rolebindings' && !request.namespace.startsWith('os-') && !request.namespace.startsWith('kube-') && request.namespace != 'default' && (request.operation == 'DELETE' || (" +
 		"namespaceObject != null && namespaceObject.metadata.labels['gateway.olares.io/in-cluster-caller'] == 'true' && object.metadata.ownerReferences.size() == 1 && object.metadata.ownerReferences[0].kind == 'Namespace' && object.metadata.ownerReferences[0].name == request.namespace && object.metadata.ownerReferences[0].apiVersion == 'v1' && object.metadata.ownerReferences[0].uid != '' && " +
 		"object.roleRef.kind == 'ClusterRole' && object.roleRef.name == request.name && object.subjects.size() == 1 && object.subjects[0].kind == 'ServiceAccount' && object.subjects[0].namespace == 'os-framework' && object.subjects[0].name == 'app-admission'))"
@@ -115,9 +122,27 @@ func (d *delivery) protectController(installer string) []*unstructured.Unstructu
 		"(request.namespace in ['os-network','os-platform'] && request.name.startsWith('user-space-') && request.name.endsWith(':bfl:'+request.namespace)) || "+
 		"(request.resource.resource=='rolebindings' && request.namespace in ['os-framework','os-protected'] && request.name.startsWith('olares-mesh-') && (request.operation=='DELETE' || object.roleRef.name=='olares-release-mesh-writer'))")
 	protect("runtime-bindings", rbacGroup, values("rolebindings", "clusterrolebindings"), internal+
-		"(request.name == 'olares-admission-caller-secrets' ? ("+callerLookup+") : ("+ordinaryBinding+"))")
+		"(request.name == 'olares-admission-caller-secrets' ? ("+callerLookup+") : (request.name.startsWith('olares-middleware-user-') ? ("+middlewareBinding+") : ("+ordinaryBinding+")))")
 	protect("runtime-roles", rbacGroup, values("roles", "clusterroles"), internal+
 		"(!request.name.startsWith('system:') && !request.name.startsWith('olares-') && !(request.name in ['cluster-admin','admin','edit','view']) && (request.operation == 'DELETE' || (!has(object.aggregationRule) && (!has(object.metadata.labels) || object.metadata.labels.all(k, !k.startsWith('rbac.authorization.k8s.io/aggregate-to-'))))))")
+	// Kubernetes NetworkPolicy selects labels. Bind both directions so an
+	// unrelated Pod cannot inherit a platform selector or use its account.
+	const platformIdentity = "request.operation == 'DELETE' || !(request.namespace in ['os-framework','os-platform']) || ((" +
+		"request.namespace == 'os-framework' && " +
+		"((variables.app == 'files') == (variables.account == 'files-server')) && " +
+		"((variables.app == 'authelia-backend') == (variables.account == 'authelia-backend')) && " +
+		"((variables.app == 'search3') == (variables.account == 'search3')) && " +
+		"((variables.app == 'search3monitor') == (variables.account == 'search3-monitor')) && " +
+		"((variables.app == 'search3-validation') == (variables.account == 'search3-validation'))) || (" +
+		"request.namespace == 'os-platform' && " +
+		"((variables.app == 'tapr-middleware') == (variables.account == 'middleware-operator')) && " +
+		"((variables.app == 'lldap') == (variables.account == 'lldap'))))"
+	workload := gate("olares-traffic-workload-identity", "", values("pods"), validation(platformIdentity, "Platform Pod labels and dedicated service accounts must match."))
+	workload[0].Object["spec"].(object)["variables"] = []any{
+		object{"name": "app", "expression": "has(object.metadata.labels) && 'app' in object.metadata.labels ? object.metadata.labels['app'] : ''"},
+		object{"name": "account", "expression": "has(object.spec.serviceAccountName) ? object.spec.serviceAccountName : ''"},
+	}
+	result = append(result, workload...)
 	protect("runtime-accounts", "", values("serviceaccounts", "pods", "serviceaccounts/token"), internal+
 		"(!request.namespace.startsWith('kube-') && !request.namespace.startsWith('os-'))")
 	protect("runtime-workloads", "apps", values("deployments", "deployments/scale", "replicasets", "daemonsets", "statefulsets", "statefulsets/scale"), internal+

@@ -41,7 +41,7 @@ func Templates(profile, source, target string) []string {
 
 func Objects(name string, input Inputs) ([]unstructured.Unstructured, error) {
 	if name == "nonce-mesh" || name == "bfl-api-mtls" {
-		if input.AutheliaAccount != "os-internal" && input.AutheliaAccount != "authelia-backend" {
+		if input.AutheliaAccount != "authelia-backend" {
 			return nil, fmt.Errorf("unexpected ServiceAccount for the existing Authelia backend")
 		}
 	}

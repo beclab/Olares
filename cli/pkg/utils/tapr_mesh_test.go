@@ -194,6 +194,7 @@ func TestReadyTAPRProxyRequiresInjectedNativeSidecar(t *testing.T) {
 			Annotations: map[string]string{"config.linkerd.io/default-inbound-policy": "deny"},
 		},
 	}
+	pod.Spec.ServiceAccountName = "middleware-operator"
 	if readyTAPRProxy(pod) {
 		t.Fatal("labels and annotations alone must not pass the TAPR rollout")
 	}
@@ -215,6 +216,8 @@ func TestTAPRRolloutRequiresCurrentReceiverWithoutOutboundIsolation(t *testing.T
 	ctx := t.Context()
 	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "tapr", Namespace: "os-platform", Labels: map[string]string{"app": "tapr-middleware", "traffic.olares.io/tapr-http-mesh": "required", "linkerd.io/control-plane-ns": "os-mesh"}, Annotations: map[string]string{"config.linkerd.io/default-inbound-policy": "deny"}}, Spec: corev1.PodSpec{InitContainers: []corev1.Container{{Name: "linkerd-init"}, {Name: "linkerd-proxy", RestartPolicy: ptr.To(corev1.ContainerRestartPolicyAlways)}}}, Status: corev1.PodStatus{InitContainerStatuses: []corev1.ContainerStatus{{Name: "linkerd-proxy", Ready: true}}}}
 	deploy := &apps.Deployment{ObjectMeta: metav1.ObjectMeta{Name: "tapr-middleware", Namespace: pod.Namespace, Generation: 1}, Spec: apps.DeploymentSpec{Replicas: ptr.To(int32(1)), Template: corev1.PodTemplateSpec{ObjectMeta: metav1.ObjectMeta{Labels: pod.Labels}}}, Status: apps.DeploymentStatus{ObservedGeneration: 1, ReadyReplicas: 1, UpdatedReplicas: 1, Replicas: 1}}
+	pod.Spec.ServiceAccountName = "middleware-operator"
+	deploy.Spec.Template.Spec.ServiceAccountName = "middleware-operator"
 	kube := fake.NewSimpleClientset(pod, deploy)
 	check := func(want bool) {
 		t.Helper()
@@ -239,6 +242,24 @@ func TestTAPRRolloutRequiresCurrentReceiverWithoutOutboundIsolation(t *testing.T
 	if _, err := policies.Create(ctx, projected, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
+	check(true)
+	pod.Spec.ServiceAccountName = "os-internal"
+	_, err := kube.CoreV1().Pods(pod.Namespace).Update(ctx, pod, metav1.UpdateOptions{})
+	require.NoError(t, err)
+	check(false)
+	pod.Spec.ServiceAccountName = "middleware-operator"
+	_, err = kube.CoreV1().Pods(pod.Namespace).Update(ctx, pod, metav1.UpdateOptions{})
+	require.NoError(t, err)
+	check(true)
+	deploy.Spec.Template.Spec.ServiceAccountName = "os-internal"
+	_, err = kube.AppsV1().Deployments(deploy.Namespace).Update(ctx, deploy, metav1.UpdateOptions{})
+	require.NoError(t, err)
+	ready, err := taprWorkloadsReady(ctx, kube)
+	require.Error(t, err)
+	require.False(t, ready)
+	deploy.Spec.Template.Spec.ServiceAccountName = "middleware-operator"
+	_, err = kube.AppsV1().Deployments(deploy.Namespace).Update(ctx, deploy, metav1.UpdateOptions{})
+	require.NoError(t, err)
 	check(true)
 	if got, err := observation.TAPRReceiver(ctx, kube, true); err != nil || got {
 		t.Fatalf("retired mode accepted the old proxy peer: %v, %v", got, err)

@@ -1,0 +1,18 @@
+{{- $user := .Values.bfl.username -}}
+{{- if ne .Release.Namespace (printf "user-space-%s" $user) -}}
+{{- fail "Middleware inputs must belong to the system-apps tenant" -}}
+{{- end -}}
+{{- range $scope := list "space" "system" }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: olares-middleware-user-{{ $scope }}
+  namespace: user-{{ $scope }}-{{ $user }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: olares-middleware-user-{{ $scope }}
+subjects:
+  - {kind: ServiceAccount, namespace: os-platform, name: middleware-operator}
+{{- end }}

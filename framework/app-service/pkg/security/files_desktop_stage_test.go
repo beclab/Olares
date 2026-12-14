@@ -87,7 +87,7 @@ func TestDesktopFilesStagesNativeAndLegacy(t *testing.T) {
 			require.Contains(t, conf, "proxy_pass http://files-desktop.os-framework:8189;")
 			require.Contains(t, conf, "proxy_set_header X-Olares-Files-Entry "+entry+";")
 			require.Contains(t, conf, "proxy_set_header X-Bfl-User \"\";")
-			require.Contains(t, conf, "proxy_set_header l5d-require-id os-internal.os-framework.serviceaccount.identity.os-mesh.cluster.local;")
+			require.Contains(t, conf, "proxy_set_header l5d-require-id files-server.os-framework.serviceaccount.identity.os-mesh.cluster.local;")
 			require.Contains(t, conf, "if ($http_l5d_client_id !=")
 			require.Equal(t, entry != "share", strings.Contains(conf, "if ($http_remote_user != \"alice\")"))
 			require.NotContains(t, conf, "proxy_set_header Host $host;")

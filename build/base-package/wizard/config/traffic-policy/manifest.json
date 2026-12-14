@@ -50,12 +50,12 @@
       "specDigest": "sha256:e6cc057f116e4dd3f51bf49a1c64ee1c2f1a43cc9067d04ce57f66e2ad0823cb"
     },
     {
-      "bytes": 8134,
+      "bytes": 8135,
       "kind": "ServiceTrafficPolicy",
       "name": "integration-v1",
       "path": "services/integration.yaml",
-      "sha256": "sha256:fcc22bd6fec0f3034f39d5aef36561b62f86004fdaf3c26fe964936c66606fbc",
-      "specDigest": "sha256:9c786c817303d03027d6ab5879b53bfddf96214d72d69ed0b1368c104bce91f2"
+      "sha256": "sha256:17d2d77eed085ca15dcb3ea986bd17e2dc98b79d5f4d2e16b8a7b80716f288fc",
+      "specDigest": "sha256:4cec420b50a39a01ddb6a40ee0e2468f0eb094ffaa7dd96b89ecb3190115ce66"
     },
     {
       "bytes": 7243,
@@ -74,12 +74,12 @@
       "specDigest": "sha256:2639ec26d4644cf0d39baff72079c1e9e611b5ad2d0b37fef98a51035d8dd0b0"
     },
     {
-      "bytes": 83246,
+      "bytes": 84210,
       "kind": "ServiceTrafficPolicy",
       "name": "platform-v1",
       "path": "services/platform.yaml",
-      "sha256": "sha256:221c6310232dc04b9a3a7e376e683fe64dd122cbbb7c88f2eaeaadb477a753b9",
-      "specDigest": "sha256:520d5d592a3dfc4f9e050f1912e7a1f8e3be12bec2afa85be0449265ebf9a6d7"
+      "sha256": "sha256:86ce7b8de44562e394572823e5e1f5b7b1047f6468926866049cb7572a33c0c4",
+      "specDigest": "sha256:780ffc9f59d74e56b313450895dfccf9e9bd4513ccb49eaaf290f8e791ab0e88"
     },
     {
       "bytes": 12342,
@@ -118,9 +118,9 @@
       "kind": "PlatformTrafficPolicy",
       "name": "platform",
       "path": "platform.yaml",
-      "sha256": "sha256:abbae956df2c67a253ea4b1465eab70040f439e450b069ebee3729951f549b2e",
-      "specDigest": "sha256:edb3d4e654f84539ba5d539cba7782e4a387ecefdafb32c7d8f0420316cd50b8"
+      "sha256": "sha256:6ac6725038b20351e26a2763f5dba1c5b794f29ea23ee19f17b5ff1b9388e00d",
+      "specDigest": "sha256:8e7fc9ea9eb4fbb6d6c189558deaacb76213363f179434be5032a544b0d640ad"
     }
   ],
-  "sourceCommit": "6e8a49eabbeb02ebffdd210cd24a44c62ff99e8a"
+  "sourceCommit": "fe9d822edb8722c49c0db7ecba81ccbab86d7ad4"
 }

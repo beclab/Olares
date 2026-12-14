@@ -31,7 +31,7 @@ func TestDirectDesktopPublishesOnlyWithCurrentGatewaySessionGrants(t *testing.T)
 	auth := &core.Service{ObjectMeta: meta.ObjectMeta{Name: AutheliaBackendServiceName, Namespace: frameworkmesh.Namespace}, Spec: core.ServiceSpec{Type: core.ServiceTypeClusterIP, Selector: map[string]string{"app": AutheliaBackendServiceName}, Ports: []core.ServicePort{{Port: 9091, TargetPort: intstr.FromInt32(9091), Protocol: core.ProtocolTCP}}}}
 	endpoints := meshedServiceObjects(auth)
 	pod := endpoints[1].(*core.Pod)
-	pod.Spec.ServiceAccountName = "os-internal"
+	pod.Spec.ServiceAccountName = AutheliaBackendServiceName
 	pod.Labels["traffic.olares.io/auth-backend-http"] = "strict"
 	pod.Annotations[mesh.LinkerdDefaultInboundPolicyAnnotation] = "deny"
 	pod.Spec.Containers[0].Env[0].Value = "deny"
@@ -93,6 +93,16 @@ func TestDirectDesktopPublishesOnlyWithCurrentGatewaySessionGrants(t *testing.T)
 			require.NoError(t, c.Get(ctx, client.ObjectKey{Namespace: "os-framework", Name: autheliaReferenceGrantName(r)}, grant))
 		}
 	}
+	check(true)
+	setAccount := func(sa string) {
+		current := &core.Pod{}
+		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(pod), current))
+		current.Spec.ServiceAccountName = sa
+		require.NoError(t, c.Update(ctx, current))
+	}
+	setAccount("os-internal")
+	check(false)
+	setAccount(AutheliaBackendServiceName)
 	check(true)
 	require.NoError(t, c.Delete(ctx, wanted))
 	check(false)

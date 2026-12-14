@@ -119,7 +119,7 @@ spec:
         (has(object.metadata.labels) && 'app' in object.metadata.labels && object.metadata.labels['app'] == 'authelia-backend' &&
          'traffic.olares.io/auth-backend-http' in object.metadata.labels &&
          object.metadata.labels['traffic.olares.io/auth-backend-http'] == 'strict' &&
-         has(object.spec.serviceAccountName) && object.spec.serviceAccountName in ['authelia-backend', 'os-internal'] &&
+         has(object.spec.serviceAccountName) && object.spec.serviceAccountName == 'authelia-backend' &&
          has(object.metadata.annotations) && 'traffic.olares.io/mtls-mode' in object.metadata.annotations &&
          object.metadata.annotations['traffic.olares.io/mtls-mode'] == 'Required' && variables.nativeProxy)
       message: Strict Authelia Pods require their registered workload identity and native proxy.
@@ -128,7 +128,7 @@ spec:
         (has(object.metadata.labels) && 'app' in object.metadata.labels && object.metadata.labels['app'] == 'tapr-middleware' &&
          'traffic.olares.io/tapr-http-mesh' in object.metadata.labels &&
          object.metadata.labels['traffic.olares.io/tapr-http-mesh'] == 'required' &&
-         has(object.spec.serviceAccountName) && object.spec.serviceAccountName == 'os-internal' &&
+         has(object.spec.serviceAccountName) && object.spec.serviceAccountName == 'middleware-operator' &&
          has(object.metadata.annotations) && 'traffic.olares.io/mtls-mode' in object.metadata.annotations &&
          object.metadata.annotations['traffic.olares.io/mtls-mode'] == 'Required' && variables.nativeProxy)
       message: Enrolled TAPR Pods require their workload identity and the native Linkerd proxy.

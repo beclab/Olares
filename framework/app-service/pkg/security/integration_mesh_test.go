@@ -42,6 +42,11 @@ func TestIntegrationAccountMeshManifests(t *testing.T) {
 		binding["roleRef"].(map[string]any)["name"] != "backend:protected:integration-provider" {
 		t.Fatalf("existing TokenReview/SubjectAccessReview role is not scoped to the provider: %v", binding)
 	}
+	accountBinding := resources["ClusterRoleBinding/backend:os-protected:integration-provider-svc"]
+	if !reflect.DeepEqual(accountBinding["subjects"], []any{map[string]any{"kind": "ServiceAccount", "name": "files-server", "namespace": "os-framework"}}) ||
+		accountBinding["roleRef"].(map[string]any)["name"] != "backend:integration-provider-svc-account" {
+		t.Fatal("Files token review and peer identity must refer to the same account")
+	}
 	health := resources["HTTPRoute/integration-native-health"]["spec"].(map[string]any)
 	probeGrant := resources["AuthorizationPolicy/integration-native-health"]["spec"].(map[string]any)
 	if !reflect.DeepEqual(health["rules"], []any{map[string]any{"matches": []any{map[string]any{"method": "GET", "path": map[string]any{"type": "Exact", "value": "/ping"}}}}}) ||
@@ -58,7 +63,7 @@ func TestIntegrationAccountMeshManifests(t *testing.T) {
 		paths                      []string
 		hosts                      []any
 	}{
-		{"integration-native-accounts", "integration-api", "integration-api", "integration", []string{"os-internal", "backup-cluster-view"}, "os-framework", 8090, []string{"/native/api/account/list", "/native/api/account/retrieve"}, nil},
+		{"integration-native-accounts", "integration-api", "integration-api", "integration", []string{"files-server", "backup-cluster-view"}, "os-framework", 8090, []string{"/native/api/account/list", "/native/api/account/retrieve"}, nil},
 		{"integration-native-cookies", "integration-api", "integration-api", "integration", []string{"download-cluster-view"}, "os-framework", 8090, []string{"/native/api/cookie/retrieve"}, nil},
 		{"infisical-integration-secrets", "infisical-vault", "infisical-integration-reader", "infisical", []string{"integration"}, "os-protected", 8080, []string{"/ListSecret", "/RetrieveSecret"}, []any{"infisical-integration-reader.os-protected"}},
 	} {

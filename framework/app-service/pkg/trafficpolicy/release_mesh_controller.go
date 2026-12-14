@@ -172,10 +172,15 @@ func (r *releaseMeshReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 		err := r.reader.Get(ctx, client.ObjectKey{Namespace: "os-framework", Name: "authelia-backend"}, &deploy)
 		switch {
 		case apierrors.IsNotFound(err):
-			input.AutheliaAccount = "os-internal"
+			// Cold start can precede the Deployment. Only pre-authorize
+			// the dedicated identity that the Auth chart will install.
+			input.AutheliaAccount = "authelia-backend"
 		case err != nil:
 			return ctrl.Result{}, err
 		default:
+			if deploy.DeletionTimestamp != nil {
+				return ctrl.Result{RequeueAfter: time.Second}, r.withdrawGrants(ctx, &b)
+			}
 			input.AutheliaAccount = deploy.Spec.Template.Spec.ServiceAccountName
 		}
 	}

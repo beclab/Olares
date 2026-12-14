@@ -378,7 +378,7 @@ func verifyNativeActivation(t *testing.T, ctx context.Context, c client.Client) 
 		name, service, account, portName string
 		port                             int32
 	}{
-		{"authelia-backend", "authelia-backend", "os-internal", "authelia", 9091}, {"vault-server", "vault-server", "bfl-vault", "server", 3000},
+		{"authelia-backend", "authelia-backend", "authelia-backend", "authelia", 9091}, {"vault-server", "vault-server", "bfl-vault", "server", 3000},
 	} {
 		sa := &core.ServiceAccount{ObjectMeta: meta.ObjectMeta{Namespace: ns, Name: e.account}}
 		if err := c.Create(ctx, sa); err != nil && !apierrors.IsAlreadyExists(err) {

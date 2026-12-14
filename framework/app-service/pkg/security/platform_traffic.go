@@ -14,8 +14,8 @@ import (
 	"k8s.io/apimachinery/pkg/util/intstr"
 )
 
-// An additive namespace allow would let other os-internal Pods reach the
-// Chart repository with the same Linkerd identity as app-service.
+// Do not let an additive namespace rule bypass the installer Pod selector
+// on the Chart repository transport.
 var excludeStrictMarket = metav1.LabelSelectorRequirement{
 	Key:      "traffic.olares.io/market-backend-mtls",
 	Operator: metav1.LabelSelectorOpNotIn,

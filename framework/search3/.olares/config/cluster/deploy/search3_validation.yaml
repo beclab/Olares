@@ -53,7 +53,7 @@ spec:
       labels:
         app: search3-validation
     spec:
-      serviceAccountName: os-internal
+      serviceAccountName: search3-validation
       priorityClassName: "system-cluster-critical"
       affinity:
         nodeAffinity:
@@ -146,7 +146,7 @@ spec:
 
 ---
 # ValidatingWebhookConfiguration for Search3 setting resources
-# Note: RBAC permissions (ServiceAccount, ClusterRole, ClusterRoleBinding) are defined in monitor_setting_rbac.yaml
+# Admission uses its own account and the mounted serving certificate.
 # Note: Kubernetes requires HTTPS for admission webhooks.
 # For local minikube development, you have two options:
 # 1. Configure TLS/HTTPS (recommended for production-like testing)

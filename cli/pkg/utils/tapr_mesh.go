@@ -40,13 +40,15 @@ func tenantProxyRetired(ctx context.Context, kube kubernetes.Interface) (bool, e
 	return controller.Spec.Template.Annotations[catalog.TenantProxyAnnotation] == "retired", nil
 }
 
+const taprAccount = "middleware-operator"
+
 func taprWorkloadsReady(ctx context.Context, client kubernetes.Interface) (bool, error) {
 	deploy, err := client.AppsV1().Deployments("os-platform").Get(ctx, "tapr-middleware", metav1.GetOptions{})
 	if err != nil {
 		return false, err
 	}
 	const cohort = "traffic.olares.io/tapr-http-mesh"
-	if deploy.Spec.Template.Labels[cohort] != "required" {
+	if deploy.Spec.Template.Labels[cohort] != "required" || deploy.Spec.Template.Spec.ServiceAccountName != taprAccount {
 		return false, fmt.Errorf("TAPR deployment is not enrolled in the required mesh")
 	}
 	if deploy.Spec.Replicas == nil || *deploy.Spec.Replicas < 1 || deploy.Generation != deploy.Status.ObservedGeneration ||
@@ -70,7 +72,7 @@ func taprWorkloadsReady(ctx context.Context, client kubernetes.Interface) (bool,
 }
 
 func readyTAPRProxy(pod corev1.Pod) bool {
-	return pod.Labels["traffic.olares.io/tapr-http-mesh"] == "required" &&
+	return pod.Spec.ServiceAccountName == taprAccount && pod.Labels["traffic.olares.io/tapr-http-mesh"] == "required" &&
 		pod.Annotations["config.linkerd.io/default-inbound-policy"] == "deny" && readyNativeLinkerdProxy(pod)
 }
 

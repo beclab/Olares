@@ -278,6 +278,8 @@ transportWorkloads:
   os-framework.files: {namespace: os-framework, selector: {app: files, linkerd.io/control-plane-ns: os-mesh, traffic.olares.io/platform-mesh: "true"}}
   os-framework.monitoring-server: {namespace: os-framework, selector: {app: monitoring-server, linkerd.io/control-plane-ns: os-mesh, traffic.olares.io/platform-mesh: "true"}}
   os-framework.notifications-server: {namespace: os-framework, selector: {app: notifications-server}}
+  os-framework.search3: {namespace: os-framework, selector: {app: search3, linkerd.io/control-plane-ns: os-mesh, traffic.olares.io/platform-mesh: "true"}}
+  os-framework.search3-monitor: {namespace: os-framework, selector: {app: search3monitor, linkerd.io/control-plane-ns: os-mesh, traffic.olares.io/platform-mesh: "true"}}
   os-framework.search3-validation: {namespace: os-framework, selector: {app: search3-validation}}
   os-framework.tapr-sysevent-proxy: {namespace: os-framework, selector: {app: tapr-sysevent, linkerd.io/control-plane-ns: os-mesh}}
   os-framework.tapr-sysevent: {namespace: os-framework, selector: {app: tapr-sysevent}}
@@ -290,6 +292,7 @@ transportWorkloads:
   os-mesh.linkerd-pki-guardian: {namespace: os-mesh, selector: {app.kubernetes.io/component: linkerd-pki-guardian}}
   os-mesh.proxy-injector: {namespace: os-mesh, selector: {linkerd.io/control-plane-component: proxy-injector}}
   os-network.l4-bfl-proxy: {namespace: os-network, selector: {app: l4-bfl-proxy, tier: bfl}}
+  os-platform.lldap: {namespace: os-platform, selector: {app: lldap}}
   os-platform.zot: {namespace: os-platform, selector: {app: zot}}
   os-platform.opa: {namespace: os-platform, selector: {app: opa}}
   os-platform.opentelemetry-operator: {namespace: os-platform, selector: {app.kubernetes.io/component: controller-manager, app.kubernetes.io/name: opentelemetry-operator}}
@@ -425,6 +428,7 @@ transportWebhooks:
   - {name: linkerd-sp-validator, caller: os-mesh.destination, port: 8443}
   - {name: linkerd-policy-validator, caller: os-mesh.destination, port: 9443}
 transportApiClients:
+  - {name: lldap, caller: os-platform.lldap}
   - {name: zot, caller: os-platform.zot}
   - {name: app-service, caller: os-framework.app-service}
   - {name: app-admission, caller: os-framework.app-admission}
@@ -437,6 +441,8 @@ transportApiClients:
   - {name: middleware-operator, caller: os-platform.tapr-middleware}
   - {name: tapr-sysevent, caller: os-framework.tapr-sysevent}
   - {name: files, caller: os-framework.files}
+  - {name: search3, caller: os-framework.search3}
+  - {name: search3-monitor, caller: os-framework.search3-monitor}
   - {name: infisical, caller: os-protected.infisical}
   - {name: integration, caller: os-protected.integration}
   - {name: hami-scheduler, caller: kube-system.hami-scheduler}
@@ -1744,7 +1750,7 @@ meshManifests:
     spec:
       identityRefs:
         - kind: ServiceAccount
-          name: os-internal
+          name: files-server
           namespace: os-framework
         - kind: ServiceAccount
           name: backup-cluster-view

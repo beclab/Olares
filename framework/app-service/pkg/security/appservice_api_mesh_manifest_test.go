@@ -172,7 +172,7 @@ func renderMeshWithCluster(t *testing.T, release, namespace string, onlyReleaseN
 			return nil, err
 		}
 		projected = append(projected, objs...)
-		profile, err := projectedReleasePolicy(file, namespace, "os-internal", values)
+		profile, err := projectedReleasePolicy(file, namespace, "authelia-backend", values)
 		if err != nil {
 			return nil, err
 		}

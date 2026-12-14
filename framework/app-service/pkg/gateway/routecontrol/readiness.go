@@ -369,7 +369,7 @@ func endpointInboundPolicyReady(ctx context.Context, c client.Client, pod *corev
 	}
 	if serviceName == AutheliaBackendServiceName && (authCallerNamespace == defaultGatewayNS || strings.HasPrefix(authCallerNamespace, "user-space-")) {
 		if policy != "deny" || targetPort != AutheliaBackendPort || pod.Namespace != frameworkmesh.Namespace || pod.Labels["app"] != AutheliaBackendServiceName ||
-			(pod.Spec.ServiceAccountName != "os-internal" && pod.Spec.ServiceAccountName != AutheliaBackendServiceName) {
+			pod.Spec.ServiceAccountName != AutheliaBackendServiceName {
 			return fmt.Errorf("tenant Auth requires its enrolled receiver")
 		}
 		read := func(kind, name string) (*unstructured.Unstructured, error) {

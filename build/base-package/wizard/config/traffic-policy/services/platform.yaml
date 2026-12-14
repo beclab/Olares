@@ -1288,6 +1288,10 @@
       ],
       "transportApiClients": [
         {
+          "caller": "os-platform.lldap",
+          "name": "lldap"
+        },
+        {
           "caller": "os-platform.zot",
           "name": "zot"
         },
@@ -1334,6 +1338,14 @@
         {
           "caller": "os-framework.files",
           "name": "files"
+        },
+        {
+          "caller": "os-framework.search3",
+          "name": "search3"
+        },
+        {
+          "caller": "os-framework.search3-monitor",
+          "name": "search3-monitor"
         },
         {
           "caller": "os-protected.infisical",
@@ -2077,6 +2089,22 @@
             "app": "notifications-server"
           }
         },
+        "os-framework.search3": {
+          "namespace": "os-framework",
+          "selector": {
+            "app": "search3",
+            "linkerd.io/control-plane-ns": "os-mesh",
+            "traffic.olares.io/platform-mesh": "true"
+          }
+        },
+        "os-framework.search3-monitor": {
+          "namespace": "os-framework",
+          "selector": {
+            "app": "search3monitor",
+            "linkerd.io/control-plane-ns": "os-mesh",
+            "traffic.olares.io/platform-mesh": "true"
+          }
+        },
         "os-framework.search3-validation": {
           "namespace": "os-framework",
           "selector": {
@@ -2160,6 +2188,12 @@
           "selector": {
             "app": "l4-bfl-proxy",
             "tier": "bfl"
+          }
+        },
+        "os-platform.lldap": {
+          "namespace": "os-platform",
+          "selector": {
+            "app": "lldap"
           }
         },
         "os-platform.opa": {

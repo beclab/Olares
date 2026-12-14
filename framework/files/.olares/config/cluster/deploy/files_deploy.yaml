@@ -79,8 +79,8 @@ spec:
         instrumentation.opentelemetry.io/otel-go-auto-target-exe: "/filebrowser"
 {{ end }}
     spec:
-      serviceAccount: os-internal
-      serviceAccountName: os-internal
+      serviceAccount: files-server
+      serviceAccountName: files-server
       priorityClassName: "system-cluster-critical"
       securityContext:
         runAsUser: 0
