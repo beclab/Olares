@@ -214,6 +214,8 @@ func addServiceToContainer(c *restful.Container, handler *Handler) error {
 		Doc("List physical devices and exclusive reservation status for all nodes").
 		Metadata(restfulspec.KeyOpenAPITags, MODULE_TAGS).
 		Returns(http.StatusOK, "Cluster device inventory", &ClusterDeviceInventoryResponse{}))
+	ws.Route(ws.GET("/hardware/inventory-nodes").To(handler.attachmentInventoryNodes))
+	ws.Route(ws.GET("/applications/{" + ParamAppName + "}/workloads").To(handler.applicationWorkloads))
 
 	ws.Route(ws.GET("/applications/{"+ParamAppName+"}/device-inventory").
 		To(handler.getDeviceInventory).

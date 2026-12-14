@@ -244,6 +244,8 @@ frameworkHTTP:
     - {name: settings-app-entrance-reads, method: GET, path: '^/app-service/v1/applications/[a-z0-9]([a-z0-9-]*[a-z0-9])?/(entrances|setup)$', pathType: RegularExpression}
     - {name: settings-attachments, method: GET, path: '^/app-service/v1/applications/[a-z0-9][a-z0-9-]*/(attachments|attachment-capabilities|device-inventory)$', pathType: RegularExpression}
     - {name: settings-device-inventory, method: GET, path: '/app-service/v1/hardware/device-inventory', pathType: Exact}
+    - {name: settings-inventory-nodes, method: GET, path: '/app-service/v1/hardware/inventory-nodes', pathType: Exact}
+    - {name: settings-app-workloads, method: GET, path: '^/app-service/v1/applications/[a-z0-9][a-z0-9-]*/workloads$', pathType: RegularExpression}
     - {name: app-env-remote-options, method: POST, path: '/app-service/v1/appenv/remote-options-proxy', pathType: Exact}
     - {name: users, method: GET, path: '/app-service/v1/users', pathType: Exact}
 
