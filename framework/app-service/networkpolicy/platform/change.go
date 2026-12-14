@@ -1,0 +1,140 @@
+package platform
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	"github.com/beclab/Olares/framework/app-service/networkpolicy/platform/bundle"
+	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/util/validation"
+	"k8s.io/client-go/dynamic"
+)
+
+const (
+	Publisher     = "traffic.olares.io/publisher"
+	Reviewer      = "traffic.olares.io/reviewer"
+	Pending       = "traffic.olares.io/request"
+	AppliedChange = "traffic.olares.io/decision"
+	DecisionUID   = "traffic.olares.io/decision-uid"
+)
+
+func str(m document, k string) string { s, _ := m[k].(string); return s }
+
+// A change is one immutable request. Only the admission-checked reviewer
+// may add the decision. Expiration applies to submission, not to restarts.
+func decision(ctx context.Context, dc dynamic.Interface, o *unstructured.Unstructured, name string, commit bool) (*unstructured.Unstructured, error) {
+	if len(validation.IsDNS1123Label(name)) != 0 {
+		return nil, fmt.Errorf("invalid change reference")
+	}
+	change, err := dc.Resource(ChangeResource).Get(ctx, name, meta.GetOptions{})
+	if err != nil {
+		return nil, err
+	}
+	spec, _ := change.Object["spec"].(document)
+	requester := str(spec, "requester")
+	reviewer := change.GetAnnotations()[Reviewer]
+	next, _ := spec["selection"].(document)
+	digest, err := bundle.RootDigest(next)
+	if err != nil {
+		return nil, err
+	}
+	current, _ := o.Object["spec"].(document)
+	before, err := bundle.RootDigest(current)
+	if err != nil {
+		return nil, err
+	}
+	gen := o.GetGeneration()
+	if !commit {
+		gen--
+	}
+	if change.GetDeletionTimestamp() != nil || change.GetUID() == "" || len(change.GetOwnerReferences()) != 0 || change.GetGeneration() != 1 ||
+		spec["installation"] != o.GetAnnotations()[Binding] || spec["root"] != string(o.GetUID()) || spec["generation"] != gen ||
+		spec["action"] != "Switch" || spec["digest"] != digest || spec["previous"] == digest || requester == "" || reviewer == "" || requester == reviewer {
+		return nil, fmt.Errorf("unapproved change or stale identity")
+	}
+	if commit {
+		stamp := change.GetCreationTimestamp()
+		if spec["previous"] != before || stamp.IsZero() || time.Since(stamp.Time) > 15*time.Minute || time.Since(stamp.Time) < -time.Minute {
+			return nil, fmt.Errorf("expired change or stale predecessor")
+		}
+	} else if before != digest || o.GetAnnotations()[DecisionUID] != string(change.GetUID()) {
+		return nil, fmt.Errorf("selection no longer matches approval")
+	}
+	return change, nil
+}
+
+func approvedDigest(ctx context.Context, dc dynamic.Interface, o *unstructured.Unstructured) (string, error) {
+	change, err := decision(ctx, dc, o, o.GetAnnotations()[AppliedChange], false)
+	if err != nil {
+		return "", err
+	}
+	return str(change.Object["spec"].(document), "digest"), nil
+}
+
+type preview struct {
+	liveReader
+	current, proposed   *unstructured.Unstructured
+	requester, reviewer string
+}
+
+func (p preview) Root(ctx context.Context) (*unstructured.Unstructured, error) {
+	live, err := p.liveReader.Root(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if live.GetUID() != p.current.GetUID() || live.GetResourceVersion() != p.current.GetResourceVersion() || live.GetDeletionTimestamp() != nil {
+		return nil, fmt.Errorf("selection changed during preview")
+	}
+	return p.proposed, nil
+}
+func (p preview) Service(ctx context.Context, name string) (*unstructured.Unstructured, error) {
+	o, err := p.liveReader.Service(ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	actor := o.GetAnnotations()[Publisher]
+	if actor == p.reviewer || actor == p.requester || len(o.GetOwnerReferences()) != 0 || o.GetGeneration() != 1 {
+		return nil, fmt.Errorf("receiver publisher cannot review or submit a change")
+	}
+	return o, nil
+}
+
+// Invalid proposals have no effect on a healthy selection. The single root
+// update uses resourceVersion as a compare-and-swap against the preview.
+func (s *Store) switchSelection(ctx context.Context, o *unstructured.Unstructured) error {
+	id := o.GetAnnotations()[Pending]
+	if id == "" {
+		return nil
+	}
+	change, err := decision(ctx, s.dc, o, id, true)
+	if err != nil {
+		return err
+	}
+	spec := change.Object["spec"].(document)
+	next := o.DeepCopy()
+	next.Object["spec"] = spec["selection"]
+	a := next.GetAnnotations()
+	delete(a, Pending)
+	a[AppliedChange] = id
+	a[DecisionUID] = string(change.GetUID())
+	next.SetAnnotations(a)
+	names, err := serviceNames()
+	if err != nil {
+		return err
+	}
+	v := bundle.Version{Installation: s.installation, Root: o.GetUID(), Generation: o.GetGeneration(), Digest: str(spec, "digest")}
+	snap, err := bundle.Resolve(ctx, preview{liveReader{s.dc}, o, next, str(spec, "requester"), change.GetAnnotations()[Reviewer]}, bundle.Selection{Version: v, Services: names})
+	if err != nil {
+		return err
+	}
+	if _, err = compileServices(names, snap.Service); err != nil {
+		return err
+	}
+	if _, err = decision(ctx, s.dc, o, id, true); err != nil {
+		return err
+	}
+	_, err = s.api.Update(ctx, next, meta.UpdateOptions{})
+	return err
+}

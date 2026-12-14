@@ -77,10 +77,18 @@ func Install(ctx context.Context, config *rest.Config, installerDir string) erro
 	} else if !apierrors.IsNotFound(err) {
 		return err
 	}
-	return applyNetworkController(ctx, dc, strings.NewReader(manifest))
+	release, err := prepare(ctx, config)
+	if err != nil {
+		return err
+	}
+	return applyRelease(ctx, dc, strings.NewReader(manifest), release)
 }
 
 func applyNetworkController(ctx context.Context, dc dynamic.Interface, manifest io.Reader) error {
+	return applyRelease(ctx, dc, manifest, nil)
+}
+
+func applyRelease(ctx context.Context, dc dynamic.Interface, manifest io.Reader, release *delivery) error {
 	decoder := yaml.NewYAMLOrJSONDecoder(manifest, 4096)
 	resources := map[string]schema.GroupVersionResource{
 		"CustomResourceDefinition":         {Group: "apiextensions.k8s.io", Version: "v1", Resource: "customresourcedefinitions"},
@@ -107,6 +115,9 @@ func applyNetworkController(ctx context.Context, dc dynamic.Interface, manifest 
 		}
 		expected[kind+"/"+controllerName] = true
 	}
+	if release != nil {
+		extraResources(resources)
+	}
 	for {
 		obj := &unstructured.Unstructured{}
 		err := decoder.Decode(obj)
@@ -121,43 +132,62 @@ func applyNetworkController(ctx context.Context, dc dynamic.Interface, manifest 
 		if !ok || !expected[key] || obj.GroupVersionKind().GroupVersion() != gvr.GroupVersion() {
 			return fmt.Errorf("unexpected controller manifest resource %s %q", obj.GroupVersionKind(), obj.GetName())
 		}
-		var client dynamic.ResourceInterface = dc.Resource(gvr)
-		switch obj.GetKind() {
-		case "Deployment", "ServiceAccount", "ConfigMap":
-			if obj.GetNamespace() != "kube-system" {
-				return fmt.Errorf("invalid controller namespace")
-			}
-			client = dc.Resource(gvr).Namespace(obj.GetNamespace())
+		objects := []*unstructured.Unstructured{obj}
+		if release != nil {
+			objects = release.transform(obj)
 		}
-		obj.SetLabels(map[string]string{catalog.OwnerLabel: controllerName})
-		current, err := client.Get(ctx, obj.GetName(), meta.GetOptions{})
-		if apierrors.IsNotFound(err) {
-			if obj.GetKind() == "ConfigMap" {
-				obj.SetAnnotations(map[string]string{"traffic.olares.io/platform-bootstrap": "pending"})
-			}
-			_, err = client.Create(ctx, obj, meta.CreateOptions{FieldManager: controllerName})
-		} else if err == nil {
-			if current.GetLabels()[catalog.OwnerLabel] != controllerName || current.GetDeletionTimestamp() != nil || len(current.GetOwnerReferences()) != 0 || current.GetAnnotations()["meta.helm.sh/release-name"] != "" {
-				return fmt.Errorf("unexpected owner of %s/%s", obj.GetKind(), obj.GetName())
-			}
-			// Create establishes ownership atomically. The first subsequent apply
-			// transfers defaulted fields (notably VAP matchConstraints) from
-			// the create manager to SSA. Bind the patch to the inspected object.
-			if obj.GetKind() == "ConfigMap" {
-				if marker := current.GetAnnotations()["traffic.olares.io/platform-bootstrap"]; marker != "" {
-					obj.SetAnnotations(map[string]string{"traffic.olares.io/platform-bootstrap": marker})
+		for _, obj := range objects {
+			gvr := resources[obj.GetKind()]
+			var client dynamic.ResourceInterface = dc.Resource(gvr)
+			switch obj.GetKind() {
+			case "Deployment", "ServiceAccount", "ConfigMap", "Role", "RoleBinding":
+				if obj.GetNamespace() != "kube-system" {
+					return fmt.Errorf("invalid controller namespace")
 				}
+				client = dc.Resource(gvr).Namespace(obj.GetNamespace())
 			}
-			obj.SetUID(current.GetUID())
-			obj.SetResourceVersion(current.GetResourceVersion())
-			data, marshalErr := obj.MarshalJSON()
-			if marshalErr != nil {
-				return marshalErr
+			obj.SetLabels(map[string]string{catalog.OwnerLabel: controllerName})
+			current, err := client.Get(ctx, obj.GetName(), meta.GetOptions{})
+			if apierrors.IsNotFound(err) {
+				if obj.GetKind() == "ConfigMap" {
+					if release != nil {
+						if err = release.stage(ctx, obj, nil); err != nil {
+							return err
+						}
+					} else {
+						obj.SetAnnotations(map[string]string{"traffic.olares.io/platform-bootstrap": "pending"})
+					}
+				}
+				_, err = client.Create(ctx, obj, meta.CreateOptions{FieldManager: controllerName})
+			} else if err == nil {
+				if current.GetLabels()[catalog.OwnerLabel] != controllerName || current.GetDeletionTimestamp() != nil || len(current.GetOwnerReferences()) != 0 || current.GetAnnotations()["meta.helm.sh/release-name"] != "" {
+					return fmt.Errorf("unexpected owner of %s/%s", obj.GetKind(), obj.GetName())
+				}
+				// Create establishes ownership atomically. The first subsequent apply
+				// transfers defaulted fields (notably VAP matchConstraints) from
+				// the create manager to SSA. Bind the patch to the inspected object.
+				if obj.GetKind() == "ConfigMap" {
+					if release != nil {
+						if err = release.stage(ctx, obj, current); err != nil {
+							return err
+						}
+						continue
+					}
+					if marker := current.GetAnnotations()["traffic.olares.io/platform-bootstrap"]; marker != "" {
+						obj.SetAnnotations(map[string]string{"traffic.olares.io/platform-bootstrap": marker})
+					}
+				}
+				obj.SetUID(current.GetUID())
+				obj.SetResourceVersion(current.GetResourceVersion())
+				data, marshalErr := obj.MarshalJSON()
+				if marshalErr != nil {
+					return marshalErr
+				}
+				_, err = client.Patch(ctx, obj.GetName(), types.ApplyPatchType, data, meta.PatchOptions{FieldManager: controllerName, Force: ptr.To(true)})
 			}
-			_, err = client.Patch(ctx, obj.GetName(), types.ApplyPatchType, data, meta.PatchOptions{FieldManager: controllerName, Force: ptr.To(true)})
-		}
-		if err != nil {
-			return fmt.Errorf("install %s/%s: %w", obj.GetKind(), obj.GetName(), err)
+			if err != nil {
+				return fmt.Errorf("install %s/%s: %w", obj.GetKind(), obj.GetName(), err)
+			}
 		}
 		delete(expected, key)
 	}
@@ -181,5 +211,8 @@ func WaitForReady(ctx context.Context, config *rest.Config) error {
 	if err != nil {
 		return err
 	}
-	return observation.Wait(ctx, kube, "baseline", "")
+	if err = observation.Wait(ctx, kube, "baseline", ""); err != nil {
+		return err
+	}
+	return clearDelivery(ctx, config, kube)
 }

@@ -179,6 +179,9 @@ func TestBootstrapManifestRetryOnAPIServer(t *testing.T) {
 	if original.GetUID() != live.GetUID() || original.GetGeneration() != live.GetGeneration() {
 		t.Fatal("retry restarted a healthy controller")
 	}
+	t.Run("enroll, restart and switch", func(t *testing.T) { exerciseDelivery(t, cfg, apply) })
+	live, err = kube.Get(ctx, controllerName, meta.GetOptions{})
+	require.NoError(t, err)
 	live.SetLabels(map[string]string{catalog.OwnerLabel: "another-installer"})
 	if _, err := kube.Update(ctx, live, meta.UpdateOptions{}); err != nil {
 		t.Fatal(err)
