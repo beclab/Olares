@@ -94,11 +94,11 @@ func (r *PodAbnormalSuspendAppController) SetUpWithManager(mgr ctrl.Manager) err
 	}
 	err = mgr.GetFieldIndexer().IndexField(context.Background(),
 		&corev1.Event{},
-		"involvedObject.name",
+		utils.EventInvolvedObjectUIDField,
 		func(obj client.Object) []string {
 			event := obj.(*corev1.Event)
-			if event.InvolvedObject.Name != "" {
-				return []string{event.InvolvedObject.Name}
+			if event.InvolvedObject.UID != "" {
+				return []string{string(event.InvolvedObject.UID)}
 			}
 			return nil
 		},

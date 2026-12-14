@@ -9,8 +9,6 @@ import (
 	"strconv"
 	"strings"
 
-	"k8s.io/apimachinery/pkg/fields"
-
 	"github.com/go-resty/resty/v2"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/apiserver/api"
@@ -433,26 +431,24 @@ func GetDeviceName() (string, error) {
 }
 
 const (
-	PendingKindInSufficientGPU = "InsufficientGPU"
+	PendingKindInSufficientGPU  = "InsufficientGPU"
+	EventInvolvedObjectUIDField = "involvedObject.uid"
 )
 
 func GetPendingKind(ctrlClient client.Client, pod *corev1.Pod) (string, error) {
-	fieldSelector := fields.OneTermEqualSelector("involvedObject.name", pod.Name)
 	var eventList corev1.EventList
-	err := ctrlClient.List(context.TODO(), &eventList, &client.ListOptions{
-		FieldSelector: fieldSelector,
-	})
+	err := ctrlClient.List(context.TODO(), &eventList, client.InNamespace(pod.Namespace),
+		client.MatchingFields{EventInvolvedObjectUIDField: string(pod.UID)})
 	if err != nil {
 		return "", err
 	}
 
-	pendingKind := ""
 	for _, event := range eventList.Items {
 		if event.Reason == PendingKindInSufficientGPU {
-			pendingKind = PendingKindInSufficientGPU
+			return PendingKindInSufficientGPU, nil
 		}
 	}
-	return pendingKind, nil
+	return "", nil
 }
 
 func IsMinikubeNode(node *corev1.Node) bool {
