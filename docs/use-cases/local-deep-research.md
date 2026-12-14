@@ -1,4 +1,5 @@
 ---
+title: Research with citations in Local Deep Research
 outline: [2, 3]
 description: Use Local Deep Research on Olares with AI Router and SearXNG to research a question, inspect cited sources, and save a report as Markdown or PDF.
 head:
