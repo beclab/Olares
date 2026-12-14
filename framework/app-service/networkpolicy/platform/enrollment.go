@@ -44,10 +44,7 @@ func SeedPins(record *core.ConfigMap) (map[string]types.UID, error) {
 	if err := json.Unmarshal([]byte(record.Annotations[Pins]), &pins); err != nil {
 		return nil, fmt.Errorf("missing delivery identities")
 	}
-	names, err := serviceNames()
-	if err != nil {
-		return nil, err
-	}
+	names := serviceNames()
 	if len(pins) > bundle.MaxServices+1 {
 		return nil, fmt.Errorf("too many release services")
 	}
@@ -155,6 +152,10 @@ func enroll(ctx context.Context, kube kubernetes.Interface, dc dynamic.Interface
 	if err != nil {
 		return nil, err
 	}
+	proof, err := permissionIndex(parts)
+	if err != nil {
+		return nil, err
+	}
 	root := parts["root"]
 	spec := root.Object["spec"].(document)
 	for _, raw := range spec["services"].([]any) {
@@ -175,6 +176,7 @@ func enroll(ctx context.Context, kube kubernetes.Interface, dc dynamic.Interface
 	}
 	cm.Annotations[marker] = string(o.GetUID())
 	cm.Annotations[FirstDigest] = digest
+	cm.Annotations[PermissionIndex] = proof
 	if _, _, err = resolve(ctx, dc, cm, o); err != nil {
 		return nil, err
 	}
@@ -214,9 +216,60 @@ func resolve(ctx context.Context, dc dynamic.Interface, cm *core.ConfigMap, o *u
 	if err != nil {
 		return nil, "", err
 	}
-	rev, err := compileServices(sel.Services, snapshot.Service)
+	var limits baseline
+	if o.GetGeneration() == 1 {
+		// Resolve proved this exact selection matches FirstDigest.
+		limits, err = readBaseline(snapshot.Service)
+		if err == nil {
+			installed, e := installedBaseline(cm)
+			if e != nil || !maps.Equal(limits, installed) {
+				return nil, "", fmt.Errorf("permission fingerprints do not match initial selection")
+			}
+		}
+	} else {
+		limits, err = installedBaseline(cm)
+	}
+	if err != nil {
+		return nil, "", err
+	}
+	rev, err := limits.compileServices(sel.Services, snapshot.Service)
 	if err != nil {
 		return nil, "", err
 	}
 	return rev.Bind(Epoch(o, digest)), digest, nil
+}
+
+// The enrollment record is write-once under the admission guard. The index
+// is bounded independently of the payload (under 202 KiB of annotations).
+const PermissionIndex = "traffic.olares.io/permission-index"
+const maxFingerprints = 3000
+
+func permissionIndex(parts map[string]*unstructured.Unstructured) (string, error) {
+	index, err := readBaseline(func(id string) (string, bool) {
+		if parts[id] == nil {
+			return "", false
+		}
+		raw, err := json.Marshal(objectSpec(parts[id]))
+		return string(raw), err == nil
+	})
+	if err != nil {
+		return "", err
+	}
+	raw, err := json.Marshal(slices.Sorted(maps.Keys(index)))
+	return string(raw), err
+}
+
+func installedBaseline(cm *core.ConfigMap) (baseline, error) {
+	var keys []string
+	if json.Unmarshal([]byte(cm.Annotations[PermissionIndex]), &keys) != nil || len(keys) < len(serviceNames()) || len(keys) > maxFingerprints {
+		return nil, fmt.Errorf("invalid installation permission index")
+	}
+	limits := baseline{}
+	for _, key := range keys {
+		if len(key) != 64 || limits[key] {
+			return nil, fmt.Errorf("invalid installation fingerprint")
+		}
+		limits[key] = true
+	}
+	return limits, nil
 }

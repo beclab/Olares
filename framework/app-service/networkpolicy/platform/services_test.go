@@ -2,6 +2,7 @@ package platform
 
 import (
 	"encoding/json"
+	"fmt"
 	"github.com/beclab/Olares/framework/app-service/networkpolicy/frameworkmesh"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -14,10 +15,7 @@ func TestDelivery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	names, err := serviceNames()
-	if err != nil {
-		t.Fatal(err)
-	}
+	names := serviceNames()
 	inputs := map[string]string{}
 	merged := document{}
 	for _, id := range names {
@@ -26,7 +24,7 @@ func TestDelivery(t *testing.T) {
 			t.Fatal(err)
 		}
 		s := o.Object["spec"].(document)
-		if err := collect(id, s, merged); err != nil {
+		if err := fixtureLimits().collect(id, s, merged, nil); err != nil {
 			t.Fatal(err)
 		}
 		raw, err := o.MarshalJSON()
@@ -40,10 +38,10 @@ func TestDelivery(t *testing.T) {
 		inputs[id] = string(b)
 		t.Log(id, len(raw))
 	}
-	if _, err := compileServices(names, func(id string) (string, bool) { s, ok := inputs[id]; return s, ok }); err != nil {
+	if _, err := fixtureLimits().compileServices(names, func(id string) (string, bool) { s, ok := inputs[id]; return s, ok }); err != nil {
 		t.Fatal(err)
 	}
-	delete(merged, "receiverHTTP")
+
 	seed, err := Seed()
 	if err != nil || !reflect.DeepEqual(merged, seed.Object["spec"]) {
 		t.Fatal("release lost or modified a rule")
@@ -51,6 +49,20 @@ func TestDelivery(t *testing.T) {
 }
 
 func TestReceiverAssignmentFollowsDestination(t *testing.T) {
+	parts, err := reviewed()
+	if err != nil {
+		t.Fatal(err)
+	}
+	receiver := func(key string) (string, error) {
+		for id, part := range parts {
+			for family, value := range part["rules"].(document) {
+				if grouped(family) && value.(document)[key] != nil {
+					return id, nil
+				}
+			}
+		}
+		return "", fmt.Errorf("unknown receiver %s", key)
+	}
 	for key, want := range map[string]string{
 		"market-status": "app-service", "app-service-market": "app-service", "market-bootstrap": "app-service",
 		"market-desktop-read": "market", "os-protected.infisical-integration-reader-8080": "secrets", "integration-space-account": "integration",
@@ -87,7 +99,7 @@ func TestReceiverCannotChangeAnotherListener(t *testing.T) {
 	} {
 		part := runtime.DeepCopyJSON(defaults[test.id])
 		test.edit(part["rules"].(document))
-		if err := collect(test.id, part, document{}); err == nil {
+		if err := fixtureLimits().collect(test.id, part, document{}, nil); err == nil {
 			t.Errorf("%s crossed the release boundary", test.id)
 		}
 	}
@@ -103,15 +115,12 @@ func TestNoEmptyMarketRouteOnWithdrawal(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer original.Activate()
-	names, err := serviceNames()
-	if err != nil {
-		t.Fatal(err)
-	}
+	names := serviceNames()
 	parts, err := reviewed()
 	if err != nil {
 		t.Fatal(err)
 	}
-	rev, err := compileServices(names, func(id string) (string, bool) {
+	rev, err := fixtureLimits().compileServices(names, func(id string) (string, bool) {
 		part := runtime.DeepCopyJSON(parts[id])
 		if id == "market" {
 			groups := part["rules"].(document)["frameworkHTTP"].(document)

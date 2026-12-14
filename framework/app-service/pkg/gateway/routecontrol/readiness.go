@@ -18,6 +18,7 @@ import (
 
 	catalog "github.com/beclab/Olares/framework/app-service/networkpolicy"
 	"github.com/beclab/Olares/framework/app-service/networkpolicy/frameworkmesh"
+	"github.com/beclab/Olares/framework/app-service/networkpolicy/rules"
 	"github.com/beclab/Olares/framework/app-service/pkg/gateway"
 	srrv1alpha1 "github.com/beclab/Olares/framework/app-service/pkg/gateway/v1alpha1"
 	"github.com/beclab/Olares/framework/app-service/pkg/mesh"
@@ -386,6 +387,9 @@ func endpointInboundPolicyReady(ctx context.Context, c client.Client, pod *corev
 			if pod.Labels["traffic.olares.io/auth-backend-http"] != "strict" {
 				return fmt.Errorf("gateway session checks require strict Auth enrollment")
 			}
+			if frameworkmesh.AuthVerify().Path != AutheliaVerifyPath {
+				return fmt.Errorf("gateway session endpoint and traffic policy disagree")
+			}
 			return frameworkmesh.CheckGatewayVerify(read)
 		}
 		return frameworkmesh.CheckTenantAuth(strings.TrimPrefix(authCallerNamespace, "user-space-"), read)
@@ -548,7 +552,7 @@ func serverSelectsPort(server *unstructured.Unstructured, pod *corev1.Pod, targe
 // A strict listener is available only when its own Linkerd route was accepted
 // and the gateway's credential is attached to that route.
 func strictAuthProxyPolicyReady(ctx context.Context, c client.Client, server client.ObjectKey, exact bool) error {
-	matches := []any{map[string]any{"path": map[string]any{"type": "PathPrefix", "value": "/api"}}}
+	matches := []any{map[string]any{"path": map[string]any{"type": "PathPrefix", "value": rules.AuthProxyPrefix()}}}
 	if exact {
 		matches = canonicalAuthVerifyMatches(frameworkmesh.GatewayVerifyMethods()...)
 	}
@@ -579,7 +583,7 @@ func strictAuthProxyPolicyReady(ctx context.Context, c client.Client, server cli
 }
 
 func strictAuthBackendPolicyReady(ctx context.Context, c client.Client, server client.ObjectKey, callerNamespace string) error {
-	identities, err := acceptedAuthRouteIdentities(ctx, c, server, "auth-backend-verify", canonicalAuthVerifyMatches("GET"), true)
+	identities, err := acceptedAuthRouteIdentities(ctx, c, server, "auth-backend-verify", canonicalAuthVerifyMatches(frameworkmesh.AuthVerify().Method), true)
 	if err != nil {
 		return err
 	}
@@ -606,7 +610,7 @@ func strictAuthBackendPolicyReady(ctx context.Context, c client.Client, server c
 func canonicalAuthVerifyMatches(methods ...string) []any {
 	var matches []any
 	for _, method := range methods {
-		matches = append(matches, map[string]any{"path": map[string]any{"type": "Exact", "value": AutheliaVerifyPath}, "method": method})
+		matches = append(matches, map[string]any{"path": map[string]any{"type": "Exact", "value": frameworkmesh.AuthVerify().Path}, "method": method})
 	}
 	return matches
 }

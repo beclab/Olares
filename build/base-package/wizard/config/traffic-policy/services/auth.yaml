@@ -20,6 +20,7 @@
           "app": "olares-app"
         }
       },
+      "authProxyPrefix": "/api",
       "ingressManifests": {
         "tenant-auth-proxy": {
           "objects": [

@@ -16,11 +16,11 @@ func DesktopSecretsGrant(tenant string, permits func(string) bool) []unstructure
 	}
 	peer := desktopPeerIdentity(tenant)
 	var matches []any
-	for _, path := range rules.ReceiverPaths("desktop-settings") {
-		if !permits(path) {
+	for _, op := range rules.Operations("desktop-settings") {
+		if !permits(op.Path) {
 			continue
 		}
-		match := httpMatch("POST", path, "Exact", "")
+		match := httpMatch(op.Method, op.Path, op.PathType, "")
 		match["headers"] = []any{map[string]any{"name": "l5d-client-id", "type": "Exact", "value": peer}}
 		match["queryParams"] = []any{map[string]any{"name": "workspace", "type": "Exact", "value": "settings"}}
 		matches = append(matches, match)

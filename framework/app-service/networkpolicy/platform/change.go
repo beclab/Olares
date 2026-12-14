@@ -138,7 +138,21 @@ func (s *Store) switchSelection(ctx context.Context, o *unstructured.Unstructure
 	if err != nil {
 		return err
 	}
-	if _, err = compileServices(names, snap.Service); err != nil {
+	cm, err := s.kube.CoreV1().ConfigMaps("kube-system").Get(ctx, controller, meta.GetOptions{})
+	if err != nil {
+		return err
+	}
+	if cm.UID != s.installation {
+		return fmt.Errorf("installation identity changed")
+	}
+	if err = checkRecord(cm, o); err != nil {
+		return err
+	}
+	limits, err := installedBaseline(cm)
+	if err != nil {
+		return err
+	}
+	if _, err = limits.compileServices(names, snap.Service); err != nil {
 		return err
 	}
 	confirmed, err := decision(ctx, s.dc, o, id, true)
@@ -181,6 +195,6 @@ func RepairSelection(ctx context.Context, kube kubernetes.Interface, dc dynamic.
 	if c["type"] != "Compiled" || c["status"] != "False" || c["observedGeneration"] != o.GetGeneration() {
 		return fmt.Errorf("selection has no current failure receipt")
 	}
-	s := Store{dc: dc, api: dc.Resource(Resource), installation: cm.UID}
+	s := Store{kube: kube, dc: dc, api: dc.Resource(Resource), installation: cm.UID}
 	return s.switchSelection(ctx, o, "Repair")
 }

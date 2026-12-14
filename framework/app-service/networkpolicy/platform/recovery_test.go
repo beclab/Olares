@@ -56,7 +56,15 @@ func TestRepairAfterSelectedReceiverLoss(t *testing.T) {
 	}
 	root.SetAnnotations(map[string]string{Binding: "install", Pending: "repair"})
 	pinned, _ := json.Marshal(pins)
-	kube := kubefake.NewSimpleClientset(&core.ConfigMap{ObjectMeta: meta.ObjectMeta{Name: controller, Namespace: "kube-system", UID: "install", Labels: map[string]string{"app.kubernetes.io/managed-by": controller}, Annotations: map[string]string{marker: "root", FirstDigest: previous, Pins: string(pinned)}}})
+	initial, _, err := parseDelivery(parts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proof, err := permissionIndex(initial)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kube := kubefake.NewSimpleClientset(&core.ConfigMap{ObjectMeta: meta.ObjectMeta{Name: controller, Namespace: "kube-system", UID: "install", Labels: map[string]string{"app.kubernetes.io/managed-by": controller}, Annotations: map[string]string{marker: "root", FirstDigest: previous, PermissionIndex: proof, Pins: string(pinned)}}})
 	dc := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), append(resources, root)...)
 	if _, err = Open(ctx, kube, dc); err == nil {
 		t.Fatal("missing selected version was activated")

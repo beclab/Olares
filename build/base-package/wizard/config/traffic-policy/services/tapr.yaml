@@ -57,25 +57,124 @@
         }
       },
       "legacyTAPR": {
-        "databases": [
-          "postgres",
-          "mongodb",
-          "redis",
-          "zinc",
-          "nats",
-          "minio",
-          "rabbitmq",
-          "elasticsearch",
-          "mariadb",
-          "mysql",
-          "clickhouse"
-        ],
         "identity": "*.serviceaccount.identity.linkerd.cluster.local",
         "operations": [
-          "scale",
-          "password"
-        ],
-        "prefix": "/middleware/v1"
+          {
+            "method": "GET",
+            "path": "/middleware/v1",
+            "pathType": "PathPrefix"
+          },
+          {
+            "method": "POST",
+            "path": "/middleware/v1/postgres/scale",
+            "pathType": "Exact"
+          },
+          {
+            "method": "POST",
+            "path": "/middleware/v1/postgres/password",
+            "pathType": "Exact"
+          },
+          {
+            "method": "POST",
+            "path": "/middleware/v1/mongodb/scale",
+            "pathType": "Exact"
+          },
+          {
+            "method": "POST",
+            "path": "/middleware/v1/mongodb/password",
+            "pathType": "Exact"
+          },
+          {
+            "method": "POST",
+            "path": "/middleware/v1/redis/scale",
+            "pathType": "Exact"
+          },
+          {
+            "method": "POST",
+            "path": "/middleware/v1/redis/password",
+            "pathType": "Exact"
+          },
+          {
+            "method": "POST",
+            "path": "/middleware/v1/zinc/scale",
+            "pathType": "Exact"
+          },
+          {
+            "method": "POST",
+            "path": "/middleware/v1/zinc/password",
+            "pathType": "Exact"
+          },
+          {
+            "method": "POST",
+            "path": "/middleware/v1/nats/scale",
+            "pathType": "Exact"
+          },
+          {
+            "method": "POST",
+            "path": "/middleware/v1/nats/password",
+            "pathType": "Exact"
+          },
+          {
+            "method": "POST",
+            "path": "/middleware/v1/minio/scale",
+            "pathType": "Exact"
+          },
+          {
+            "method": "POST",
+            "path": "/middleware/v1/minio/password",
+            "pathType": "Exact"
+          },
+          {
+            "method": "POST",
+            "path": "/middleware/v1/rabbitmq/scale",
+            "pathType": "Exact"
+          },
+          {
+            "method": "POST",
+            "path": "/middleware/v1/rabbitmq/password",
+            "pathType": "Exact"
+          },
+          {
+            "method": "POST",
+            "path": "/middleware/v1/elasticsearch/scale",
+            "pathType": "Exact"
+          },
+          {
+            "method": "POST",
+            "path": "/middleware/v1/elasticsearch/password",
+            "pathType": "Exact"
+          },
+          {
+            "method": "POST",
+            "path": "/middleware/v1/mariadb/scale",
+            "pathType": "Exact"
+          },
+          {
+            "method": "POST",
+            "path": "/middleware/v1/mariadb/password",
+            "pathType": "Exact"
+          },
+          {
+            "method": "POST",
+            "path": "/middleware/v1/mysql/scale",
+            "pathType": "Exact"
+          },
+          {
+            "method": "POST",
+            "path": "/middleware/v1/mysql/password",
+            "pathType": "Exact"
+          },
+          {
+            "method": "POST",
+            "path": "/middleware/v1/clickhouse/scale",
+            "pathType": "Exact"
+          },
+          {
+            "method": "POST",
+            "path": "/middleware/v1/clickhouse/password",
+            "pathType": "Exact"
+          }
+        ]
       },
       "listeners": {
         "tapr-http": {

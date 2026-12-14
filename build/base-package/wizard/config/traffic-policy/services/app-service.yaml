@@ -433,6 +433,11 @@
           ]
         }
       },
+      "legacyDesktopReads": [
+        "users",
+        "settings-compute",
+        "settings-system-envs"
+      ],
       "listeners": {
         "app-service-api": {
           "port": 6755,

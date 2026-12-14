@@ -6,6 +6,14 @@ import (
 	"sigs.k8s.io/yaml"
 )
 
+func copyCatalog(c *catalog) error {
+	raw, err := yaml.Marshal(current())
+	if err != nil {
+		return err
+	}
+	return yaml.UnmarshalStrict(raw, c)
+}
+
 func TestRejectUnsafeProtectedCall(t *testing.T) {
 	for name, alter := range map[string]func(*HTTPCall){
 		"fixed tenant identity": func(c *HTTPCall) { c.Caller = "user-space-bob/reporter" },
@@ -18,7 +26,7 @@ func TestRejectUnsafeProtectedCall(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			var c catalog
-			if err := yaml.UnmarshalStrict(source, &c); err != nil {
+			if err := copyCatalog(&c); err != nil {
 				t.Fatal(err)
 			}
 			alter(&c.ProtectedHTTP[0])
@@ -31,7 +39,7 @@ func TestRejectUnsafeProtectedCall(t *testing.T) {
 
 func TestEnrolledReceiverRequiresDedicatedTransport(t *testing.T) {
 	var c catalog
-	if err := yaml.UnmarshalStrict(source, &c); err != nil {
+	if err := copyCatalog(&c); err != nil {
 		t.Fatal(err)
 	}
 	const name = "report-api"
@@ -55,12 +63,23 @@ func TestTransportFlowRejectsInvalidCallerOrDestination(t *testing.T) {
 		func(r *flow) { r.LegacyOnly = true; r.DirectTarget = r.Target },
 	} {
 		var c catalog
-		if err := yaml.UnmarshalStrict(source, &c); err != nil {
+		if err := copyCatalog(&c); err != nil {
 			t.Fatal(err)
 		}
 		change(&c.TransportFlows["tenant"][0])
 		if c.validate() == nil {
 			t.Fatal("invalid native transport grant accepted")
 		}
+	}
+}
+
+func TestColdStartHasNoImplicitReceiver(t *testing.T) {
+	before := live.Swap(nil)
+	defer live.Store(before)
+	if len(Operations("desktop-settings")) != 0 || len(ProtectedCalls("auth-backend-http")) != 0 || len(TenantAuth("alice")) != 0 || AutomaticApproval().Enabled || Version() != "" {
+		t.Fatal("uninitialized controller still has authorization data")
+	}
+	if _, err := Parse([]byte("{}")); err == nil {
+		t.Fatal("empty CR activated a default catalog")
 	}
 }

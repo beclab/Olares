@@ -37,8 +37,8 @@ func InfisicalObjects(legacy bool) []unstructured.Unstructured {
 			continue
 		}
 		var matches []any
-		for _, path := range rules.ReceiverPaths(name) {
-			matches = append(matches, httpMatch("POST", path, "Exact", ""))
+		for _, op := range rules.Operations(name) {
+			matches = append(matches, httpMatch(op.Method, op.Path, op.PathType, ""))
 		}
 		if len(matches) == 0 {
 			continue

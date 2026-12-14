@@ -27,14 +27,11 @@ func compileBusiness(t *testing.T, extra document, edit func(string, document)) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	names, err := serviceNames()
-	if err != nil {
-		t.Fatal(err)
-	}
+	names := serviceNames()
 	if extra != nil {
 		names = append([]string{"svc-reports"}, names...)
 	}
-	return compileServices(names, func(id string) (string, bool) {
+	return fixtureLimits().compileServices(names, func(id string) (string, bool) {
 		part := extra
 		if id != "svc-reports" {
 			part = runtime.DeepCopyJSON(base[id])

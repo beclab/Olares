@@ -101,11 +101,9 @@ func TAPRObjects(retired bool) []unstructured.Unstructured {
 	out := protectedCalls(parent)
 	if !retired {
 		legacy := rules.LegacyTAPR()
-		matches := []any{httpMatch("GET", legacy.Prefix, "PathPrefix", "")}
-		for _, db := range legacy.Databases {
-			for _, op := range legacy.Operations {
-				matches = append(matches, httpMatch("POST", legacy.Prefix+"/"+db+"/"+op, "Exact", ""))
-			}
+		var matches []any
+		for _, op := range legacy.Operations {
+			matches = append(matches, httpMatch(op.Method, op.Path, op.PathType, ""))
 		}
 		control := routeObjects(parent, "tapr-control-hub", matches, nil)
 		control[1].Object["spec"] = map[string]any{"identities": []any{legacy.Identity}}

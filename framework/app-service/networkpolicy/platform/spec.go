@@ -6,8 +6,6 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
-	"io"
-	"reflect"
 	"strings"
 
 	"github.com/beclab/Olares/framework/app-service/networkpolicy/frameworkmesh"
@@ -17,77 +15,12 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/validation"
-	kyaml "k8s.io/apimachinery/pkg/util/yaml"
 	"sigs.k8s.io/yaml"
 )
 
 const Name = "platform"
 
 var Resource = schema.GroupVersionResource{Group: "traffic.olares.io", Version: "v1alpha1", Resource: "platformtrafficpolicies"}
-
-func Seed() (*unstructured.Unstructured, error) {
-	var spec map[string]any
-	if err := yaml.UnmarshalStrict(rules.Seed(), &spec); err != nil {
-		return nil, err
-	}
-	var activation map[string]any
-	if err := json.Unmarshal([]byte(spec["activation"].(string)), &activation); err != nil {
-		return nil, err
-	}
-	spec["activation"] = activation
-	for _, key := range []string{"ingressManifests", "meshManifests"} {
-		for name, value := range spec[key].(map[string]any) {
-			raw := value.(string)
-			if key == "meshManifests" && rules.IsDynamicProfile(name) {
-				spec[key].(map[string]any)[name] = map[string]any{"definition": raw}
-				continue
-			}
-			decoder := kyaml.NewYAMLOrJSONDecoder(strings.NewReader(raw), 4096)
-			var objects []any
-			for {
-				var o map[string]any
-				err := decoder.Decode(&o)
-				if err == io.EOF {
-					break
-				}
-				if err != nil {
-					return nil, err
-				}
-				if len(o) > 0 {
-					objects = append(objects, o)
-				}
-			}
-			spec[key].(map[string]any)[name] = map[string]any{"objects": objects}
-		}
-	}
-	callers := map[string]any{}
-	for _, v := range spec["protectedHTTP"].([]any) {
-		row := v.(map[string]any)
-		ns, sa, _ := strings.Cut(row["caller"].(string), "/")
-		ref := sa
-		identity := map[string]any{"namespace": ns, "serviceAccount": sa, "selector": row["selector"]}
-		if previous, found := callers[ref]; found && !reflect.DeepEqual(previous, identity) {
-			return nil, fmt.Errorf("conflicting release identities for %s", ref)
-		}
-		callers[ref] = identity
-		pathType, ok := row["pathType"].(string)
-		if !ok {
-			pathType = "Exact"
-		}
-		row["id"], row["callerRef"], row["listenerRef"], row["path"] = row["name"], ref, row["listener"], map[string]any{"type": pathType, "value": row["path"]}
-		for _, key := range []string{"name", "caller", "listener", "selector", "pathType"} {
-			delete(row, key)
-		}
-	}
-	spec["callers"] = callers
-	// Normalize numeric fields to Kubernetes' unstructured representation.
-	raw, err := json.Marshal(map[string]any{"apiVersion": Resource.GroupVersion().String(), "kind": "PlatformTrafficPolicy", "metadata": map[string]any{"name": Name}, "spec": spec})
-	o := &unstructured.Unstructured{}
-	if err == nil {
-		err = o.UnmarshalJSON(raw)
-	}
-	return o, err
-}
 
 type caller struct {
 	Namespace, ServiceAccount string

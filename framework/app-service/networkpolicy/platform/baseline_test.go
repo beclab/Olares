@@ -1,8 +1,10 @@
 package platform
 
 import (
+	"encoding/json"
 	"fmt"
 	"github.com/beclab/Olares/framework/app-service/networkpolicy/platform/bundle"
+	"github.com/beclab/Olares/framework/app-service/networkpolicy/testfixture"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"maps"
@@ -51,4 +53,36 @@ func Delivery() (map[string]string, error) {
 		return nil, err
 	}
 	return result, nil
+}
+
+func reviewed() (map[string]document, error) { return testfixture.Parts() }
+
+func fixtureLimits() baseline {
+	parts, err := reviewed()
+	if err != nil {
+		panic(err)
+	}
+	limits, err := readBaseline(func(id string) (string, bool) {
+		raw, e := json.Marshal(parts[id])
+		return string(raw), e == nil
+	})
+	if err != nil {
+		panic(err)
+	}
+	return limits
+}
+
+func Seed() (*unstructured.Unstructured, error) {
+	parts, err := reviewed()
+	if err != nil {
+		return nil, err
+	}
+	merged := document{}
+	limits := fixtureLimits()
+	for id, s := range parts {
+		if err := limits.collect(id, s, merged, nil); err != nil {
+			return nil, err
+		}
+	}
+	return policy("PlatformTrafficPolicy", Name, merged), nil
 }

@@ -12,6 +12,8 @@ import (
 
 // A snapshot is immutable after validation. Workers pin the revision while
 // reconciling objects that must agree across network and mesh API groups.
+// Before the first validated CR there are no grants or default identities.
+var empty catalog
 var live atomic.Pointer[catalog]
 var revisionLock sync.RWMutex
 
@@ -19,7 +21,7 @@ func current() *catalog {
 	if c := live.Load(); c != nil {
 		return c
 	}
-	return initial()
+	return &empty
 }
 
 func Pin() func() {
@@ -50,9 +52,6 @@ func Parse(raw []byte) (*Revision, error) {
 	var c catalog
 	if err := yaml.UnmarshalStrict(raw, &c); err != nil {
 		return nil, err
-	}
-	if c.ReceiverHTTP == nil {
-		c.ReceiverHTTP = ReleaseReceivers()
 	}
 	if err := c.ReceiverHTTP.Validate(); err != nil {
 		return nil, err
@@ -116,8 +115,6 @@ func (r *Revision) Activate() {
 	defer revisionLock.Unlock()
 	live.Store(&r.data)
 }
-
-func Seed() []byte { return append([]byte(nil), source...) }
 
 func ValidPlatformCaller(ns, sa string, selector map[string]string) bool {
 	return platformScope(ns) && len(validation.IsDNS1123Label(sa)) == 0 && sa != "default" && validSelector(selector) && selector["linkerd.io/control-plane-ns"] == ""

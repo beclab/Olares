@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/beclab/Olares/framework/app-service/networkpolicy/platform"
+	"github.com/beclab/Olares/framework/app-service/networkpolicy/rules"
 	"github.com/beclab/Olares/framework/app-service/networkpolicy/systemrules"
 	"github.com/beclab/Olares/framework/app-service/pkg/trafficpolicy"
 	"os"
@@ -161,7 +162,7 @@ func activationRouteReady(ctx context.Context, kube client.Reader, check activat
 	if err != nil || route == nil || !frameworkmesh.ServerRouteAccepted(route, check.parent, appList) {
 		return false, err
 	}
-	if os.Getenv(platform.RequiredEnv) == "true" && !exactActivationRoute(route, check) {
+	if !appList && os.Getenv(platform.RequiredEnv) == "true" && !exactActivationRoute(route, check) {
 		return false, nil
 	}
 	if appList && !exactAppListRoute(route, check) {
@@ -204,39 +205,54 @@ func activationRouteReady(ctx context.Context, kube client.Reader, check activat
 	return slices.Equal(actual, want), nil
 }
 
-func exactAppListRoute(route *unstructured.Unstructured, check activationRoute) bool {
-	tenant := strings.TrimPrefix(check.name, "bfl-list-")
-	return reflect.DeepEqual(route.Object["spec"], map[string]any{
-		"parentRefs": []any{map[string]any{"group": "policy.linkerd.io", "kind": "Server", "name": check.parent}},
-		"rules": []any{map[string]any{"matches": []any{map[string]any{
-			"method": "GET", "path": map[string]any{"type": "Exact", "value": "/app-service/v1/user-apps/" + tenant},
-		}}}},
-	})
+// Compare with the same rendered CR profile used for reconciliation. A
+// different, but Accepted, route must never satisfy activation readiness.
+func exactProfileRoute(route *unstructured.Unstructured, check activationRoute, profile, space string) bool {
+	objects, err := trafficpolicy.Objects(profile, trafficpolicy.Inputs{Namespace: space, Tenant: strings.TrimPrefix(space, "user-space-"), AutheliaAccount: "authelia-backend"})
+	if err != nil {
+		return false
+	}
+	for _, obj := range objects {
+		if obj.GetKind() == "HTTPRoute" && obj.GetName() == check.name && obj.GetNamespace() == check.namespace {
+			return reflect.DeepEqual(route.Object["spec"], obj.Object["spec"])
+		}
+	}
+	return false
 }
 
-// Compare the complete reviewed match so an unrelated Accepted route cannot
-// satisfy readiness. In particular preflight must not inherit the POST grant.
+func exactAppListRoute(route *unstructured.Unstructured, check activationRoute) bool {
+	return exactProfileRoute(route, check, "bfl-app-list-mtls", "user-space-"+strings.TrimPrefix(check.name, "bfl-list-"))
+}
+
 func exactActivationRoute(route *unstructured.Unstructured, check activationRoute) bool {
-	var paths, methods []string
+	var reviewed systemrules.Route
 	switch {
 	case check.name == "bfl-api-frontend-apps":
-		paths = []string{"/bfl/backend/v1/myapps"}
-		methods = []string{"POST", "OPTIONS"}
+		return exactProfileRoute(route, check, "bfl-api-mtls", check.namespace)
 	case strings.HasPrefix(check.name, "auth-reset-"):
-		paths = []string{"/api/reset/" + strings.TrimPrefix(check.name, "auth-reset-") + "/password"}
-		methods = []string{"POST"}
-	case check.name == "vault-public-rpc", check.name == "vault-public-rpc-preflight":
-		paths = []string{"/server", "/server/"}
-		methods = []string{"POST"}
-		if check.name == "vault-public-rpc-preflight" {
-			methods[0] = "OPTIONS"
+		for _, r := range rules.TenantAuth(strings.TrimPrefix(check.name, "auth-reset-")) {
+			if r.Name == check.name {
+				reviewed = systemrules.Route{Paths: []string{r.Path}, Methods: []string{r.Method}}
+				break
+			}
 		}
 	case strings.HasPrefix(check.name, "bfl-list-"):
 		return exactAppListRoute(route, check)
 	default:
+		catalog, err := systemrules.Decode(rules.Activation())
+		if err != nil {
+			return false
+		}
+		for _, r := range catalog.Routes {
+			if r.Receiver == "vault" && r.MeshName == check.name && r.Parent == check.parent {
+				reviewed = r
+				break
+			}
+		}
+	}
+	if len(reviewed.Methods) == 0 || len(reviewed.Paths) == 0 {
 		return false
 	}
-	reviewed := systemrules.Route{Paths: paths, Methods: methods}
 	expected := frameworkmesh.ActivationObjects(check.parent, check.name, check.grant, reviewed.Matches(), nil, true)
 	return reflect.DeepEqual(route.Object["spec"], expected[0].Object["spec"])
 }

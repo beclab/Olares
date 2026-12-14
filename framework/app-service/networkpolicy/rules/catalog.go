@@ -1,23 +1,17 @@
-// Package rules holds the reviewed defaults shared by the transport and mesh compilers.
+// Package rules holds the active CR snapshot shared by the transport and mesh compilers.
 package rules
 
 import (
-	_ "embed"
 	"fmt"
 	"maps"
 	"regexp"
 	"slices"
 	"strings"
-	"sync"
 
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/util/validation"
-	"sigs.k8s.io/yaml"
 )
-
-//go:embed traffic.yaml
-var source []byte
 
 type release struct {
 	Profile, Target string
@@ -62,8 +56,8 @@ type Approval struct {
 }
 type WizardRule struct{ Listener, Route, PathPrefix, Authentication string }
 type TAPRLegacy struct {
-	Identity, Prefix      string
-	Databases, Operations []string
+	Identity   string
+	Operations []Operation
 }
 type Caller struct {
 	Name      string `json:"name"`
@@ -80,7 +74,12 @@ type FilesProfile struct {
 	Grants  []FilesGrant `json:"grants,omitempty"`
 }
 
+func AuthProxyPrefix() string { return current().AuthProxyPrefix }
+
 type catalog struct {
+	AuthProxyPrefix                        string
+	LegacyDesktopReads                     []string
+	ReadExtensions                         map[string]string
 	version                                string
 	ReceiverHTTP                           ReceiverHTTP
 	Files                                  FilesProfile
@@ -109,19 +108,7 @@ type catalog struct {
 	TenantAuth                             []AuthRule
 }
 
-var initial = sync.OnceValue(load)
-
-func load() *catalog {
-	var c catalog
-	if err := yaml.UnmarshalStrict(source, &c); err != nil {
-		panic(err)
-	}
-	c.ReceiverHTTP = ReleaseReceivers()
-	if err := c.validate(); err != nil {
-		panic(err)
-	}
-	return &c
-}
+func LegacyDesktopRead(name string) bool { return slices.Contains(current().LegacyDesktopReads, name) }
 
 func (c catalog) validate() error {
 	if err := c.validateTransport(); err != nil {
@@ -130,7 +117,17 @@ func (c catalog) validate() error {
 	if c.Activation == "" || len(c.StaticIngress) == 0 || len(c.ReleaseMesh) == 0 || len(c.TenantAuth) == 0 {
 		return fmt.Errorf("incomplete platform traffic rules")
 	}
-	if c.LegacyMarketPrefix != "/app-store/api/v2" {
+	if !literalPath.MatchString(c.AuthProxyPrefix) {
+		return fmt.Errorf("invalid Auth proxy prefix")
+	}
+	for name, prefix := range c.ReadExtensions {
+		_, framework := c.FrameworkHTTP[name]
+		_, receiver := c.ReceiverHTTP[name]
+		if framework == receiver || !literalPath.MatchString(prefix) || !strings.HasSuffix(prefix, "/") {
+			return fmt.Errorf("invalid read scope %s", name)
+		}
+	}
+	if !literalPath.MatchString(c.LegacyMarketPrefix) {
 		return fmt.Errorf("invalid legacy Market scope")
 	}
 	for role, account := range c.FrameworkPrincipals {
@@ -144,14 +141,13 @@ func (c catalog) validate() error {
 		return fmt.Errorf("invalid first-install Wizard rule")
 	}
 	legacy := c.LegacyTAPR
-	if legacy.Identity != "*.serviceaccount.identity.linkerd.cluster.local" || legacy.Prefix != "/middleware/v1" || len(legacy.Databases) == 0 || len(legacy.Operations) == 0 {
+	if legacy.Identity != "*.serviceaccount.identity.linkerd.cluster.local" || len(legacy.Operations) == 0 || len(legacy.Operations) > 64 {
 		return fmt.Errorf("invalid legacy TAPR contract")
 	}
-	for _, tokens := range [][]string{legacy.Databases, legacy.Operations} {
-		for i, k := range tokens {
-			if len(validation.IsDNS1123Label(k)) != 0 || slices.Contains(tokens[:i], k) {
-				return fmt.Errorf("invalid legacy TAPR route")
-			}
+	for i, op := range legacy.Operations {
+		if !literalPath.MatchString(op.Path) || slices.Contains(legacy.Operations[:i], op) ||
+			!(op.Method == "GET" && op.PathType == "PathPrefix" || op.Method == "POST" && op.PathType == "Exact") {
+			return fmt.Errorf("invalid legacy TAPR operation")
 		}
 	}
 	a := c.DefaultApproval
@@ -234,8 +230,29 @@ func (c catalog) validate() error {
 			routes[key] = r.Name
 		}
 	}
+	// All methods from the gateway must share the exact session endpoint.
+	// The release may move it, but a second endpoint is never a session check.
+	verify := ""
+	for _, r := range c.ProtectedHTTP {
+		if r.Name == "auth-vault-verify" && r.Listener == "auth-backend-http" && r.PathType == "Exact" && r.Method == "GET" && r.Caller == "os-framework/bfl-vault" {
+			verify = r.Path
+		}
+	}
+	if verify == "" || !literalPath.MatchString(verify) || !strings.HasPrefix(verify, c.AuthProxyPrefix+"/") {
+		return fmt.Errorf("missing Auth session endpoint")
+	}
+	gateway := map[string]bool{}
 	for i, r := range c.ProtectedHTTP {
+		if r.Listener == "auth-backend-http" && r.Caller == "os-gateway/app-gateway-proxy" {
+			if r.Path != verify || r.PathType != "Exact" || !maps.Equal(r.Selector, c.TransportWorkloads["os-gateway.app-gateway"].Selector) {
+				return fmt.Errorf("invalid gateway session grant %q", r.Name)
+			}
+			gateway[r.Method] = true
+		}
 		c.ProtectedHTTP[i].routeName = routes[match{r.Listener, r.Method, r.PathType, r.Path}]
+	}
+	if len(gateway) != len(httpMethods) {
+		return fmt.Errorf("incomplete gateway session contract")
 	}
 	for _, endpoints := range c.FrameworkHTTP {
 		for _, e := range endpoints {
@@ -265,7 +282,7 @@ func (c catalog) validate() error {
 		path := strings.ReplaceAll(r.Path, "{tenant}", "tenant")
 		pathKey := r.Method + " " + path
 		if seen[name] || seen[pathKey] || len(validation.IsDNS1123Label(name)) != 0 || !strings.HasPrefix(path, "/") || len(r.Callers) == 0 ||
-			!slices.Contains([]string{"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"}, r.Method) || strings.ContainsAny(path, "*?#%{}") {
+			!slices.Contains(httpMethods, r.Method) || strings.ContainsAny(path, "*?#%{}") {
 			return fmt.Errorf("invalid or duplicate Auth rule %q", r.Name)
 		}
 		seen[name], seen[pathKey] = true, true
@@ -289,8 +306,11 @@ func validSelector(m map[string]string) bool {
 	}
 	return true
 }
+
+var httpMethods = []string{"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"}
+
 func validateEndpoint(e Endpoint, seen map[string]bool) error {
-	if seen[e.Name] || len(validation.IsDNS1123Label(e.Name)) != 0 || !slices.Contains([]string{"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"}, e.Method) {
+	if seen[e.Name] || len(validation.IsDNS1123Label(e.Name)) != 0 || !slices.Contains(httpMethods, e.Method) {
 		return fmt.Errorf("invalid or duplicate endpoint %q", e.Name)
 	}
 	switch e.PathType {
@@ -446,7 +466,7 @@ func AutomaticApproval() Approval {
 func Wizard() WizardRule { return current().WizardBootstrap }
 func LegacyTAPR() TAPRLegacy {
 	t := current().LegacyTAPR
-	t.Databases = slices.Clone(t.Databases)
+
 	t.Operations = slices.Clone(t.Operations)
 	return t
 }

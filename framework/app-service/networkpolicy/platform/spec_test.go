@@ -1,6 +1,8 @@
 package platform
 
 import (
+	"encoding/json"
+	"k8s.io/apimachinery/pkg/types"
 	"strings"
 	"testing"
 
@@ -86,11 +88,26 @@ func TestBootstrapNeverReseedsAnEnrolledCluster(t *testing.T) {
 		t.Fatal(err)
 	}
 	o.SetUID("original")
+	o.SetGeneration(1)
+	pins := map[string]types.UID{"root": "root"}
+	for _, id := range serviceNames() {
+		pins[id] = types.UID(id)
+	}
+	pinned, _ := json.Marshal(pins)
 	o.SetAnnotations(map[string]string{"traffic.olares.io/bootstrap-uid": "installation"})
 	cm := &core.ConfigMap{ObjectMeta: meta.ObjectMeta{Name: controller, Namespace: "kube-system", UID: "installation", Labels: map[string]string{"app.kubernetes.io/managed-by": controller}, Annotations: map[string]string{marker: "pending"}}}
 	kube := kubefake.NewSimpleClientset(cm)
 	dc := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), o)
 	ctx := t.Context()
+	if _, err := Bootstrap(ctx, kube, dc); err == nil {
+		t.Fatal("unbundled pending installation adopted a singleton")
+	}
+	// Simulate a completed installation. Disabling the environment flag must
+	// not reenable the legacy singleton or seed it on a missing CR.
+	cm.Annotations = map[string]string{marker: "original", Pins: string(pinned), FirstDigest: "sha256:" + strings.Repeat("a", 64)}
+	if _, err = kube.CoreV1().ConfigMaps("kube-system").Update(ctx, cm, meta.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
 	persisted, err := Bootstrap(ctx, kube, dc)
 	if err != nil || persisted.GetUID() != o.GetUID() {
 		t.Fatalf("initialization: %v", err)

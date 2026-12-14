@@ -25,7 +25,10 @@ func TestReleaseCatalog(t *testing.T) {
 			t.Fatal("projection changed methods")
 		}
 	}
-	for _, tc := range [][2]string{{"3000", "65536"}, {"POST", "INVALID"}, {"/server", "/*"}, {"activation-vault-preflight", "activation-vault"}, {`"tenant"`, `"user-space-bob"`}, {"bfl-wizard", "default"}, {`"wizard": {`, `"missing": {`}, {"revision", "extra"}} {
+	for _, tc := range [][2]string{{"3000", "65536"}, {"POST", "INVALID"}, {"/server", "/*"}, {"activation-vault-preflight", "activation-vault"}, {`"tenant"`, `"user-space-bob"`}, {"bfl-wizard", "default"}, {`"wizard":{`, `"missing":{`}, {"revision", "extra"}} {
+		if !strings.Contains(Release(), tc[0]) {
+			t.Fatalf("missing mutation target %q", tc[0])
+		}
 		if _, err := Decode(strings.Replace(Release(), tc[0], tc[1], 1)); err == nil {
 			t.Errorf("accepted %v", tc)
 		}

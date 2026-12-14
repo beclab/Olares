@@ -187,12 +187,7 @@ func legacyDesktopRead(e endpoint) bool {
 	if e.Method != "GET" || e.PathType != "Exact" {
 		return false
 	}
-	switch e.Path {
-	case "/app-service/v1/users", "/app-service/v1/compute-resources", "/app-service/v1/systemenvs":
-		return true
-	default:
-		return false
-	}
+	return rules.LegacyDesktopRead(e.Name)
 }
 
 func (f Framework) MarketObjects() ([]unstructured.Unstructured, error) {

@@ -87,7 +87,12 @@ func parseDelivery(files map[string]string) (map[string]*unstructured.Unstructur
 	if len(names) != len(refs) {
 		return nil, nil, fmt.Errorf("unrecognized release services")
 	}
-	if _, err = compileServices(names, func(id string) (string, bool) { s, ok := specs[id]; return s, ok }); err != nil {
+	get := func(id string) (string, bool) { s, ok := specs[id]; return s, ok }
+	limits, err := readBaseline(get)
+	if err != nil {
+		return nil, nil, err
+	}
+	if _, err = limits.compileServices(names, get); err != nil {
 		return nil, nil, err
 	}
 	return parts, digests, nil

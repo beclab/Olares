@@ -82,6 +82,9 @@ spec:
                 tenantAuth: *records
                 wizardBootstrap: *record
                 legacyTAPR: *record
+                authProxyPrefix: *str
+                legacyDesktopReads: *strings
+                readExtensions: {type: object, additionalProperties: *str}
                 frameworkPrincipals: *labels
                 legacyMarketPrefix: *str
                 frameworkHTTP: &groups {type: object, additionalProperties: *records}

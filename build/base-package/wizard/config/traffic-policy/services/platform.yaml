@@ -1214,6 +1214,12 @@
           }
         }
       ],
+      "readExtensions": {
+        "files-client": "/seahub/api/",
+        "market-desktop-read": "/app-store/api/v2/market/",
+        "monitoring-desktop-read": "/kapis/monitoring.kubesphere.io/v1alpha3/cluster/",
+        "tenant-settings": "/app-service/v1/hardware/"
+      },
       "releaseMesh": [
         {
           "policies": [

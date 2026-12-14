@@ -117,14 +117,19 @@ func AcceptedCalls(parent string, read func(kind, name string) (*unstructured.Un
 	return accepted
 }
 
-// CheckGatewayVerify requires every business method on precisely /api/verify.
+// CheckGatewayVerify requires every business method on the verified session route.
 func CheckGatewayVerify(read func(kind, name string) (*unstructured.Unstructured, error)) error {
+	verify := AuthVerify()
+	required := GatewayVerifyMethods()
+	if verify.Path == "" || len(required) == 0 {
+		return fmt.Errorf("missing gateway session contract")
+	}
 	methods := map[string]bool{}
 	if err := checkReceiver(AuthServer, []unstructured.Unstructured{listener(AuthServer)}, read); err != nil {
 		return err
 	}
 	for _, c := range rules.ProtectedCalls(AuthServer) {
-		if c.Caller != "os-gateway/app-gateway-proxy" || c.PathType != "Exact" || c.Path != "/api/verify" ||
+		if c.Caller != "os-gateway/app-gateway-proxy" || c.PathType != "Exact" || c.Path != verify.Path ||
 			!maps.Equal(c.Selector, rules.WorkloadSelector("os-gateway.app-gateway")) {
 			continue
 		}
@@ -133,7 +138,7 @@ func CheckGatewayVerify(read func(kind, name string) (*unstructured.Unstructured
 		}
 		methods[c.Method] = true
 	}
-	for _, method := range GatewayVerifyMethods() {
+	for _, method := range required {
 		if !methods[method] {
 			return fmt.Errorf("gateway session check for %s is pending", method)
 		}

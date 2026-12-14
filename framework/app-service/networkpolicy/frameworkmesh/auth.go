@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strings"
 
 	"github.com/beclab/Olares/framework/app-service/networkpolicy/rules"
 	"github.com/beclab/Olares/framework/app-service/networkpolicy/systemrules"
@@ -48,9 +49,25 @@ func tenantAuthListeners() []unstructured.Unstructured {
 	return append(objects, protectedCalls(AuthServer)...)
 }
 
-// GatewayVerifyMethods returns the supported business methods for Envoy's /api/verify check.
+// AuthVerify resolves the shared session check from its protected CR grant.
+func AuthVerify() rules.HTTPCall {
+	for _, c := range rules.ProtectedCalls(AuthServer) {
+		if c.Name == "auth-vault-verify" && c.PathType == "Exact" {
+			return c
+		}
+	}
+	return rules.HTTPCall{}
+}
+
 func GatewayVerifyMethods() []string {
-	return []string{"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"}
+	verify := AuthVerify()
+	var methods []string
+	for _, c := range rules.ProtectedCalls(AuthServer) {
+		if c.Caller == "os-gateway/app-gateway-proxy" && c.PathType == "Exact" && c.Path == verify.Path {
+			methods = append(methods, c.Method)
+		}
+	}
+	return methods
 }
 
 type AuthGrant struct {
@@ -68,7 +85,7 @@ type LegacyAuth struct {
 	Grants            []AuthGrant `json:"grants,omitempty"`
 }
 
-var authPath = regexp.MustCompile("^/api(/[A-Za-z0-9_-]+)+$")
+var authPath = regexp.MustCompile("^(/[A-Za-z0-9_-]+)+$")
 
 func validTenant(name string) bool {
 	return len(name) <= 51 && len(validation.IsDNS1123Label(name)) == 0
@@ -81,14 +98,22 @@ func (a LegacyAuth) Objects() ([]unstructured.Unstructured, error) {
 		}
 		return nil, nil
 	}
+	verify := AuthVerify()
 	grants := slices.Clone(a.Grants)
 	if len(a.ActivationTenants) != 0 {
-		grants = append(grants, AuthGrant{Method: "GET", Path: "/api/verify", Tenants: a.ActivationTenants})
+		grants = append(grants, AuthGrant{Method: verify.Method, Path: verify.Path, Tenants: a.ActivationTenants})
 		for _, rule := range rules.TenantAuth("") {
 			grants = append(grants, AuthGrant{Method: rule.Method, Path: rule.Path, Tenants: a.ActivationTenants})
 		}
 		for _, tenant := range a.ActivationTenants {
-			grants = append(grants, AuthGrant{Method: "POST", Path: "/api/reset/" + tenant + "/password", Tenants: []string{tenant}})
+			if !validTenant(tenant) {
+				return nil, fmt.Errorf("invalid Auth tenant")
+			}
+			for _, r := range rules.TenantAuth(tenant) {
+				if r.Name == "auth-reset-"+tenant {
+					grants = append(grants, AuthGrant{Method: r.Method, Path: r.Path, Tenants: []string{tenant}})
+				}
+			}
 		}
 	}
 	var objects []unstructured.Unstructured
@@ -96,12 +121,12 @@ func (a LegacyAuth) Objects() ([]unstructured.Unstructured, error) {
 	for _, grant := range grants {
 		token := grant.Method + " " + grant.Path
 		if !slices.Contains([]string{"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"}, grant.Method) ||
-			!authPath.MatchString(grant.Path) || seen[token] || len(grant.Tenants) == 0 && !grant.Vault {
+			!strings.HasPrefix(grant.Path, rules.AuthProxyPrefix()+"/") || !authPath.MatchString(grant.Path) || seen[token] || len(grant.Tenants) == 0 && !grant.Vault {
 			return nil, fmt.Errorf("invalid or duplicate Auth grant %q", token)
 		}
 		seen[token] = true
 		name := fmt.Sprintf("auth-backend-http-%x", sha256.Sum256([]byte(token)))[:len("auth-backend-http-")+24]
-		if token == "GET /api/verify" {
+		if grant.Method == verify.Method && grant.Path == verify.Path {
 			name = "auth-backend-verify"
 		}
 		var identities []any

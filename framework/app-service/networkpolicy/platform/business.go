@@ -3,8 +3,6 @@ package platform
 import (
 	"crypto/sha256"
 	"fmt"
-	"github.com/beclab/Olares/framework/app-service/networkpolicy/rules"
-	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -25,10 +23,7 @@ func businessNamespace(ns string) bool { return ns == "os-framework" || ns == "o
 // The decision digest covers the entire selection. Optional receivers may
 // change only with that decision. The mandatory release set cannot shrink.
 func selectedNames(selection document) ([]string, error) {
-	names, err := serviceNames()
-	if err != nil {
-		return nil, err
-	}
+	names := serviceNames()
 	rows, _ := selection["services"].([]any)
 	if len(rows) > bundle.MaxServices {
 		return nil, fmt.Errorf("too many selected services")
@@ -42,6 +37,7 @@ func selectedNames(selection document) ([]string, error) {
 	return names, nil
 }
 
+var fileReadSuffix = regexp.MustCompile("^([a-zA-Z0-9_-]+/)*[a-zA-Z0-9_-]+/?$")
 var exactPath = regexp.MustCompile("^(/[a-zA-Z0-9_~-][a-zA-Z0-9._~-]*)+/?$")
 
 func safePath(p string) bool { return len(p) <= 512 && exactPath.MatchString(p) }
@@ -88,7 +84,7 @@ func addBusiness(service string, spec, merged document) error {
 // Existing groups already define the authenticated principal, tenant binding
 // and handler. A publisher may extend read operations only within that API.
 // Templates, administrative actions and regular expressions stay pinned.
-func additionalRead(group string, op document) bool {
+func additionalRead(prefix string, op document) bool {
 	if len(op) != 4 || str(op, "method") != "GET" || str(op, "pathType") != "Exact" || !strings.HasPrefix(str(op, "name"), "ext-") || len(str(op, "name")) > 40 {
 		return false
 	}
@@ -96,46 +92,37 @@ func additionalRead(group string, op document) bool {
 	if !safePath(p) {
 		return false
 	}
-	var prefix string
-	switch group {
-	case "market-desktop-read":
-		prefix = "/app-store/api/v2/market/"
-	case "monitoring-desktop-read":
-		prefix = "/kapis/monitoring.kubesphere.io/v1alpha3/cluster/"
-	case "tenant-settings":
-		prefix = "/app-service/v1/hardware/"
-	default:
-		return false
-	}
 	rest, ok := strings.CutPrefix(p, prefix)
 	return ok && len(rest) > 0 && !strings.Contains(rest, "/")
 }
 
-func validateOperations(service, family, group string, row, limit any) error {
+func (limits baseline) validateOperations(service, family, group string, row any, prefix string) error {
 	ops, ok := row.([]any)
 	if !ok || ops == nil || len(ops) > 64 {
 		return fmt.Errorf("invalid operations for %s/%s", service, group)
 	}
-	reviewed := limit.([]any)
 	seen := map[string]bool{}
 	for _, raw := range ops {
 		op, _ := raw.(document)
 		key := str(op, "method") + " " + str(op, "path")
-		if seen[key] {
+		if op == nil || seen[key] {
 			return fmt.Errorf("duplicate operation in %s/%s", service, group)
 		}
 		seen[key] = true
-		if slices.ContainsFunc(reviewed, func(v any) bool { return reflect.DeepEqual(v, raw) }) {
+		if limits[fingerprint("operation", service, family, group, op)] {
 			continue
 		}
-		if family == "frameworkHTTP" && additionalRead(group, op) {
+		if !safePath(prefix) || !strings.HasSuffix(prefix, "/") {
+			return fmt.Errorf("no read extension for %s", group)
+		}
+		if family == "frameworkHTTP" && additionalRead(prefix, op) {
 			// A selected subset cannot rename a built-in operation or impersonate
 			// a reserved endpoint by dropping it before adding its replacement.
-			if !slices.ContainsFunc(reviewed, func(v any) bool { return str(v.(document), "path") == str(op, "path") }) {
+			if !limits[fingerprint("reserved", service, family, group, str(op, "path"))] {
 				continue
 			}
 		}
-		if family == "receiverHTTP" && len(op) == 3 && rules.AdditionalFileRead(group, rules.Operation{Method: str(op, "method"), Path: str(op, "path"), PathType: str(op, "pathType")}) {
+		if family == "receiverHTTP" && len(op) == 3 && str(op, "method") == "GET" && str(op, "pathType") == "Exact" && len(str(op, "path")) <= 512 && strings.HasPrefix(str(op, "path"), prefix) && fileReadSuffix.MatchString(strings.TrimPrefix(str(op, "path"), prefix)) {
 			continue
 		}
 		return fmt.Errorf("operation outside %s/%s", service, group)

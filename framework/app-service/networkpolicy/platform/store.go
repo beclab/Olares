@@ -5,11 +5,9 @@ import (
 	"fmt"
 	"github.com/beclab/Olares/framework/app-service/networkpolicy/rules"
 	"k8s.io/apimachinery/pkg/types"
-	"os"
 	"reflect"
 	"time"
 
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/watch"
@@ -37,43 +35,7 @@ func Bootstrap(ctx context.Context, kube kubernetes.Interface, dc dynamic.Interf
 	if claim == "" {
 		return nil, fmt.Errorf("missing platform bootstrap record")
 	}
-	if _, bundled := cm.Annotations[Pins]; bundled || os.Getenv(RequiredEnv) == "true" {
-		return enroll(ctx, kube, dc, cm)
-	}
-	api := dc.Resource(Resource)
-	o, err := api.Get(ctx, Name, meta.GetOptions{})
-	if apierrors.IsNotFound(err) && claim == "pending" {
-		seed, err := Seed()
-		if err != nil {
-			return nil, err
-		}
-		if _, _, err = Compile(seed); err != nil {
-			return nil, err
-		}
-		seed.SetAnnotations(map[string]string{"traffic.olares.io/bootstrap-uid": string(cm.UID)})
-		o, err = api.Create(ctx, seed, meta.CreateOptions{})
-		if apierrors.IsAlreadyExists(err) {
-			o, err = api.Get(ctx, Name, meta.GetOptions{})
-		}
-		if err != nil {
-			return nil, err
-		}
-	} else if err != nil {
-		return nil, err
-	}
-	if o.GetDeletionTimestamp() != nil || o.GetUID() == "" || o.GetAnnotations()["traffic.olares.io/bootstrap-uid"] != string(cm.UID) {
-		return nil, fmt.Errorf("platform policy is not bound to this installation")
-	}
-	if claim != "pending" && claim != string(o.GetUID()) {
-		return nil, fmt.Errorf("platform policy identity changed")
-	}
-	if claim == "pending" {
-		cm.Annotations[marker] = string(o.GetUID())
-		if _, err = cms.Update(ctx, cm, meta.UpdateOptions{}); err != nil {
-			return nil, err
-		}
-	}
-	return o, nil
+	return enroll(ctx, kube, dc, cm)
 }
 
 type Store struct {
@@ -95,14 +57,9 @@ func Open(ctx context.Context, kube kubernetes.Interface, dc dynamic.Interface) 
 		return nil, err
 	}
 	s := &Store{dc: dc, kube: kube, api: dc.Resource(Resource), uid: string(o.GetUID())}
-	spec, _ := o.Object["spec"].(document)
-	if _, ok := spec["services"]; ok {
-		s.installation = types.UID(o.GetAnnotations()[Binding])
-		if s.installation == "" {
-			return nil, fmt.Errorf("missing installation identity")
-		}
-	} else if os.Getenv(RequiredEnv) == "true" {
-		return nil, fmt.Errorf("single policy disabled")
+	s.installation = types.UID(o.GetAnnotations()[Binding])
+	if s.installation == "" {
+		return nil, fmt.Errorf("missing installation identity")
 	}
 	if err = s.update(ctx, o); err != nil {
 		return nil, err
@@ -114,28 +71,21 @@ func (s *Store) update(ctx context.Context, o *unstructured.Unstructured) error 
 	if o.GetDeletionTimestamp() != nil || string(o.GetUID()) != s.uid {
 		return fmt.Errorf("platform policy identity changed")
 	}
-	if g := o.GetGeneration(); s.attempted != g || s.attempted == 0 || s.installation != "" {
-		var rev *rules.Revision
-		var digest string
-		var err error
-		if s.installation != "" {
-			cm, e := s.kube.CoreV1().ConfigMaps("kube-system").Get(ctx, controller, meta.GetOptions{})
-			if e != nil {
-				err = e
-			} else if cm.UID != s.installation {
-				err = fmt.Errorf("installation identity changed")
-			} else {
-				rev, digest, err = resolve(ctx, s.dc, cm, o)
-			}
+	g := o.GetGeneration()
+	var rev *rules.Revision
+	var digest string
+	cm, err := s.kube.CoreV1().ConfigMaps("kube-system").Get(ctx, controller, meta.GetOptions{})
+	if err == nil {
+		if cm.UID != s.installation {
+			err = fmt.Errorf("installation identity changed")
 		} else {
-			rev, digest, err = Compile(o)
+			rev, digest, err = resolve(ctx, s.dc, cm, o)
 		}
-
-		s.invalid, s.attempted = err, g
-		if err == nil && (s.generation != g || s.digest != digest) {
-			rev.Activate()
-			s.generation, s.digest = g, digest
-		}
+	}
+	s.invalid, s.attempted = err, g
+	if err == nil && (s.generation != g || s.digest != digest) {
+		rev.Activate()
+		s.generation, s.digest = g, digest
 	}
 	condition := meta.Condition{Type: "Compiled", Status: meta.ConditionTrue, Reason: "Compiled", ObservedGeneration: o.GetGeneration(), LastTransitionTime: meta.Now()}
 	if s.invalid != nil {
@@ -165,10 +115,8 @@ func (s *Store) update(ctx context.Context, o *unstructured.Unstructured) error 
 	}
 	status["observedGeneration"], status["loadedGeneration"], status["loadedDigest"] = o.GetGeneration(), s.generation, s.digest
 	status["conditions"] = []any{entry}
-	if s.installation != "" {
-		status["installationUID"] = string(s.installation)
-		status["rootUID"] = s.uid
-	}
+	status["installationUID"] = string(s.installation)
+	status["rootUID"] = s.uid
 	if !reflect.DeepEqual(o.Object["status"], status) {
 		next.Object["status"] = status
 		if _, err := s.api.UpdateStatus(ctx, next, meta.UpdateOptions{}); err != nil {
@@ -184,39 +132,28 @@ func (s *Store) Run(ctx context.Context) error {
 	opts := meta.ListOptions{FieldSelector: "metadata.name=" + Name}
 	for ctx.Err() == nil {
 		o, err := s.api.Get(ctx, Name, meta.GetOptions{})
-		if err != nil && s.installation != "" {
+		if err != nil {
 			return fmt.Errorf("cannot verify platform identity: %w", err)
 		}
-		if apierrors.IsNotFound(err) {
-			return fmt.Errorf("initialized platform policy is missing: %w", err)
+		if string(o.GetUID()) != s.uid || o.GetDeletionTimestamp() != nil {
+			return fmt.Errorf("initialized platform policy was replaced")
+		}
+		observed, _, _ := unstructured.NestedInt64(o.Object, "status", "observedGeneration")
+		if err = s.update(ctx, o); err != nil {
+			if s.invalid != nil {
+				return fmt.Errorf("selected version is no longer valid: %w", s.invalid)
+			}
+		} else if observed != s.attempted {
+			continue
+		} else if o.GetAnnotations()[Pending] != "" {
+			if e := s.switchSelection(ctx, o, "Switch"); e != nil {
+				klog.Warningf("pending traffic change: %v", e)
+			} else {
+				continue
+			}
 		}
 		if err == nil {
-			if string(o.GetUID()) != s.uid || o.GetDeletionTimestamp() != nil {
-				return fmt.Errorf("initialized platform policy was replaced")
-			}
-			observed, _, _ := unstructured.NestedInt64(o.Object, "status", "observedGeneration")
-			if s.installation != "" {
-				if err = s.update(ctx, o); err != nil {
-					if s.invalid != nil {
-						return fmt.Errorf("selected version is no longer valid: %w", s.invalid)
-					}
-				} else if observed != s.attempted {
-					continue
-				} else if o.GetAnnotations()[Pending] != "" {
-					if e := s.switchSelection(ctx, o, "Switch"); e != nil {
-						klog.Warningf("pending traffic change: %v", e)
-					} else {
-						continue
-					}
-				}
-				if err == nil {
-					err = s.observe(ctx, o)
-				}
-			} else if o.GetGeneration() != s.attempted || observed != s.attempted {
-				err = s.update(ctx, o)
-			} else if s.invalid == nil {
-				err = s.observe(ctx, o)
-			}
+			err = s.observe(ctx, o)
 		}
 		if err == nil {
 			timeout := int64(5)
@@ -252,10 +189,8 @@ func (s *Store) observe(ctx context.Context, o *unstructured.Unstructured) error
 	if s.invalid != nil || s.generation != o.GetGeneration() || string(o.GetUID()) != s.uid || o.GetDeletionTimestamp() != nil {
 		return fmt.Errorf("cannot observe stale traffic policy")
 	}
-	if s.installation != "" {
-		if epoch, err := CompiledEpoch(o); err != nil || epoch != Epoch(o, s.digest) {
-			return fmt.Errorf("cannot observe unverified selection")
-		}
+	if epoch, err := CompiledEpoch(o); err != nil || epoch != Epoch(o, s.digest) {
+		return fmt.Errorf("cannot observe unverified selection")
 	}
 	rows, err := HTTPStatus(ctx, s.dc, s.kube)
 	if err != nil {
@@ -297,24 +232,20 @@ func Read(ctx context.Context, cfg *rest.Config) error {
 	}
 	var rev *rules.Revision
 	var digest string
-	if _, ok, _ := unstructured.NestedSlice(o.Object, "spec", "services"); ok {
-		kube, e := kubernetes.NewForConfig(cfg)
-		if e != nil {
-			return e
-		}
-		cm, e := kube.CoreV1().ConfigMaps("kube-system").Get(ctx, controller, meta.GetOptions{})
-		if e != nil {
-			return e
-		}
-		rev, digest, err = resolve(ctx, dc, cm, o)
-		if err == nil {
-			_, err = CompiledEpoch(o)
-		}
-	} else {
-		if os.Getenv(RequiredEnv) == "true" {
-			return fmt.Errorf("single policy disabled")
-		}
-		rev, digest, err = Compile(o)
+	if _, ok, _ := unstructured.NestedSlice(o.Object, "spec", "services"); !ok {
+		return fmt.Errorf("single policy disabled")
+	}
+	kube, e := kubernetes.NewForConfig(cfg)
+	if e != nil {
+		return e
+	}
+	cm, e := kube.CoreV1().ConfigMaps("kube-system").Get(ctx, controller, meta.GetOptions{})
+	if e != nil {
+		return e
+	}
+	rev, digest, err = resolve(ctx, dc, cm, o)
+	if err == nil {
+		_, err = CompiledEpoch(o)
 	}
 	if err != nil {
 		return err
