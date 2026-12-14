@@ -7,7 +7,7 @@ head:
       content: Olares, SearXNG, 网页搜索, 自托管搜索, Lares, Vane, Open WebUI, 搜索语言
 app_version: "1.1.15"
 doc_version: "2.0"
-doc_updated: "2026-12-11"
+doc_updated: "2026-12-14"
 ---
 
 :::warning
@@ -23,7 +23,7 @@ SearXNG 是一个自托管元搜索引擎，可以汇总多个搜索服务的结
 通过本指南，你将学会：
 
 - 安装 SearXNG，并通过网页界面搜索。
-- 配置默认搜索语言和搜索引擎。
+- 设置浏览器偏好和共享服务默认值。
 - 获取用于连接 AI 应用的 SearXNG 端点地址。
 
 ## 前提条件
@@ -46,57 +46,57 @@ SearXNG 是一个自托管元搜索引擎，可以汇总多个搜索服务的结
 2. 输入关键词并提交搜索，例如 `Olares documentation`。
 3. 打开搜索结果，访问来源网页。使用分类标签切换结果类型。
 
-要调整浏览器中的搜索偏好，请打开 **Preferences** > **General**，选择 **Search language**，再切换到 **Engines** 标签页选择搜索引擎，最后点击 **Save**。如需更改界面语言，请在 Preferences 的 **User interface** > **Interface language** 中设置。
+## 设置搜索偏好
 
-这些偏好设置保存在浏览器中。AI 应用会发送各自的搜索请求，因此修改浏览器偏好设置不会同步配置这些应用。
+在 **Preferences** 中，可以选择搜索语言、搜索引擎、内容过滤和界面显示设置。SearXNG 会将这些选择保存在浏览器的 Cookie 中。
 
-## 配置搜索默认值
+1. 在 SearXNG 中打开 **Preferences**。
+2. 按需调整以下设置：
 
-以下配置为可选项。管理员可以根据所需语言和搜索引擎，在 Olares 设置中调整共享服务。应用更改时，SearXNG 会重启，接入应用的搜索会短暂中断。
+   | 标签页 | 设置 |
+   |:---|:---|
+   | **General** | 设置 **Search language**、**SafeSearch**，并选择用于输入时提供搜索建议的 **Autocomplete** 服务。 |
+   | **Engines** | 选择各分类使用的搜索引擎。 |
+   | **User interface** | 设置 **Interface language** 和 **Theme style**。 |
 
-### 设置默认搜索语言
+3. 点击 **Save**。
 
-如果希望搜索优先使用某种语言，而调用方没有指定语言，可以配置此项。
+## 设置共享服务默认值
 
-1. 打开设置，进入**应用** > **SearXNG** > **管理环境变量**。
-2. 点击 `SEARXNG_DEFAULT_LANGUAGE` 旁的编辑图标。
-3. 输入 `en-US` 表示英语（美国），`zh-CN` 表示中文（中国），或 `all` 表示不限定语言。默认值为 `all`，留空也使用 `all`。
-4. 点击**确认**，再点击**应用**，等待 SearXNG 重启。
+管理员还可以按需在 Olares 设置中配置共享实例的默认搜索语言、默认引擎和公开联系信息。
 
-此设置在请求未指定搜索语言时生效。应用在请求中明确指定的语言优先。它不会更改 SearXNG 的界面语言，也不会设置 AI 模型回答时使用的语言。
+语言代码可以在 SearXNG 的 **Preferences** > **General** > **Search language** 中查看，每种语言后的方括号中会显示对应代码，例如 `en-US` 或 `zh-CN`。引擎名称列在 **Preferences** > **Engines** 中。
 
-### 配置默认引擎和联系信息
+1. 打开 Olares 设置，进入**应用** > **SearXNG** > **管理环境变量**。
+2. 点击变量旁的编辑图标，按以下格式填写：
 
-在同一个**管理环境变量**页面中，按需编辑以下设置。引擎名称可以在 SearXNG 的 **Preferences** > **Engines** 中查看。每项编辑完成后点击**确认**，最后点击**应用**，重启 SearXNG 使更改生效。
+   | 变量 | 填写格式和作用 | 示例 |
+   |:---|:---|:---|
+   | `SEARXNG_DEFAULT_LANGUAGE` | 填写支持的语言代码，作为默认搜索语言。默认值为 `all`，表示不限定语言。留空也使用 `all`。 | `en-US` |
+   | `SEARXNG_ENABLED_ENGINES` | 填写默认启用的引擎名称，多个名称用英文逗号分隔。留空则保留应用包中的默认设置。需要凭据或其他设置的引擎需另行配置。 | `bing` |
+   | `SEARXNG_DISABLED_ENGINES` | 填写默认禁用的引擎名称，多个名称用英文逗号分隔。留空则不额外禁用引擎。同一引擎同时出现在两个列表中时，禁用优先。 | `duckduckgo,qwant` |
+   | `SEARXNG_CONTACT_URL` | 填写公开的管理员联系页面 URL 或 `mailto:` 邮箱地址。SearXNG 会将其显示为联系链接，并附在发送给 Wikimedia 的请求中。当前应用包中的 Wikipedia、Wikidata 和 OpenStreetMap 需要此设置。 | `https://example.com/contact` |
 
-| 变量 | 使用方法 |
-|:---|:---|
-| `SEARXNG_ENABLED_ENGINES` | 填入默认启用的引擎名称，多个名称用英文逗号分隔，例如 `bing`。留空则保留应用包中的默认设置。需要凭据或其他配置的引擎仍需另行配置。 |
-| `SEARXNG_DISABLED_ENGINES` | 填入默认禁用的引擎名称，多个名称用英文逗号分隔，例如 `duckduckgo,qwant`。留空则不额外禁用引擎。同一引擎同时出现在两个列表中时，禁用优先。 |
-| `SEARXNG_CONTACT_URL` | 填入适合公开的管理员联系页面 URL 或 `mailto:` 邮箱地址。SearXNG 会将其显示为联系链接，并附在发送给 Wikimedia 的请求中。当前应用包中的 Wikipedia、Wikidata 和 OpenStreetMap 需要此设置。 |
-
-浏览器中保存的引擎偏好可能与服务默认值不同。
+3. 每项编辑完成后点击**确认**，最后点击**应用**。SearXNG 会重启以应用更改，接入应用的搜索会短暂中断。
 
 ## 连接 AI 应用 {#connect-ai-applications}
 
 SearXNG 为 AI 应用提供标题、网址和摘要。应用通过语言模型生成回答，需要网页全文时，再调用网页读取工具。
 
-先复制 SearXNG 地址，再按目标应用的指南完成接入：
+应用可以直接连接 SearXNG，也可以通过 Router 中配置的 SearXNG 搜索服务接入。下方指南展示了这些接入方式的示例。
+
+获取 SearXNG 地址：
 
 1. 打开 Olares 设置，进入**应用** > **SearXNG** > **入口**。
-2. 选择 **SearXNG**，复制其端点 URL。
+2. 选择 **SearXNG**，复制其 HTTPS 端点 URL。
 
-使用**入口**中的 HTTPS 地址。手动连接应用时，不要复制单独列出的**共享入口**地址。
-
-| 应用 | 连接方式 | 指南 |
+| 应用 | 指南中的接入示例 | 指南 |
 |:---|:---|:---|
 | Lares | 在 Router 中添加 SearXNG 搜索服务提供方，再在 Lares 中选择该服务。 | [使用 Lares 研究网页](lares-web-research.md) |
-| Vane（Perplexica） | 将端点填入 Vane 的 **SearXNG URL**。使用实例地址，不添加 `/search` 或查询参数。 | [配置 Vane](perplexica.md#连接-searxng) |
+| Vane（Perplexica） | 将实例端点填入 Vane 的 **SearXNG URL**。 | [配置 Vane](perplexica.md#连接-searxng) |
 | Open WebUI | 选择 SearXNG 作为网页搜索引擎，并在端点末尾添加 `/search?q=<query>`。 | [在 Open WebUI 中启用网页搜索](openwebui-search.md#启用网络搜索-1) |
 | OpenClaw | 配置搜索插件时，将端点填入 **SearXNG Base URL**。 | [在 OpenClaw 中启用网页搜索](openclaw-web-access.md) |
 | Local Deep Research | 安装时将端点填入 SearXNG URL。 | [配置 Local Deep Research](local-deep-research.md#准备-searxng-连接) |
-
-上述 Lares 工作流通过 Router 使用 SearXNG，其他工作流则直接连接 SearXNG。Router 的 `default-search` 是路由名称，不能用作 SearXNG URL。
 
 ## 常见问题
 
@@ -111,11 +111,11 @@ SearXNG 为 AI 应用提供标题、网址和摘要。应用通过语言模型�
 
 ### 为什么升级后 DuckDuckGo 仍要求验证码？
 
-SearXNG `2026.12.6-8db8dcca1` 修复了默认请求头可能触发 DuckDuckGo 验证码的问题。DuckDuckGo 仍可能因其他原因要求验证或限制请求。可以尝试其他可用引擎，或稍后重试。修改默认搜索语言不能保证消除验证码。
+SearXNG `2026.12.6-8db8dcca1` 修复了默认请求头可能触发 DuckDuckGo 验证码的问题。DuckDuckGo 仍可能因其他原因要求验证或限制请求。可以尝试其他可用引擎，或稍后重试。
 
 ### 为什么引擎列表中没有 ecosyste.ms？
 
-当前捆绑的 SearXNG 版本包含用于搜索软件包的 `ecosystems` 引擎，但该引擎默认未激活，并要求配置专用的 `contact_email`。当前 Olares 应用包的环境变量表单没有提供此配置项。仅将 `ecosystems` 加入 `SEARXNG_ENABLED_ENGINES` 还不足以使用它，`SEARXNG_CONTACT_URL` 也不能替代 `contact_email`。
+当前捆绑的 SearXNG 版本包含用于搜索软件包的 `ecosystems` 引擎。它默认未激活，使用前需要配置引擎专用的 `contact_email`。当前 Olares 环境变量表单尚未提供此配置项。
 
 ## 了解更多
 
