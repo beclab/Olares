@@ -235,6 +235,13 @@ func addServiceToContainer(c *restful.Container, handler *Handler) error {
 		Param(ws.PathParameter(ParamAppName, "the name of an application")).
 		Returns(http.StatusOK, "Application attachments", &AttachmentsResponse{}))
 
+	ws.Route(ws.GET("/applications/{"+ParamAppName+"}/bluetooth-sessions").
+		To(handler.getBluetoothSessions).
+		Doc("list application-owned Bluetooth peripheral sessions").
+		Metadata(restfulspec.KeyOpenAPITags, MODULE_TAGS).
+		Param(ws.PathParameter(ParamAppName, "the name of an application")).
+		Returns(http.StatusOK, "Application Bluetooth sessions", &BluetoothSessionsResponse{}))
+
 	ws.Route(ws.PUT("/applications/{"+ParamAppName+"}/attachments").
 		To(handler.updateAttachments).
 		Doc("replace application folder and device attachments").

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/emicklei/go-restful/v3"
 	"net/url"
 	"path"
 	"regexp"
@@ -20,7 +21,6 @@ import (
 	"github.com/beclab/Olares/framework/app-service/pkg/utils"
 	appv1alpha1 "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
 
-	"github.com/emicklei/go-restful/v3"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/util/retry"
@@ -281,10 +281,17 @@ func collectDeviceInventory(ctx context.Context, client *clientset.ClientSet, al
 			"device.audio":     inventory.Audio,
 			"device.hid":       inventory.HID,
 			"device.bluetooth": inventory.Bluetooth,
+			"bluetooth.device": inventory.BluetoothDevices,
 		}
 		for capability, devices := range byType {
-			if _, ok := allowed[capability]; allowed != nil && !ok {
-				continue
+			if allowed != nil {
+				allowedCapability := capability
+				if capability == "bluetooth.device" {
+					allowedCapability = "device.bluetooth"
+				}
+				if _, ok := allowed[allowedCapability]; !ok {
+					continue
+				}
 			}
 			for _, item := range devices {
 				item.Node = node.Name
@@ -471,6 +478,9 @@ func validateAttachments(next, current []appv1alpha1.Attachment, cfg *appcfg.App
 		if !allowsCapability(option, attachment.Type) {
 			return fmt.Errorf("attachments[%d]: workload %q does not allow %q", i, attachment.Workload, attachment.Type)
 		}
+		if err := validateAttachmentPermissions(attachment, option); err != nil {
+			return fmt.Errorf("attachments[%d]: %w", i, err)
+		}
 		countKey := attachment.Workload + "/" + attachment.Type
 		counts[countKey]++
 		if counts[countKey] > 8 {
@@ -520,6 +530,36 @@ func validateAttachments(next, current []appv1alpha1.Attachment, cfg *appcfg.App
 			workloadNodes[attachment.Workload] = attachment.Node
 		default:
 			return fmt.Errorf("attachments[%d]: unsupported type %q", i, attachment.Type)
+		}
+	}
+	return nil
+}
+
+func validateAttachmentPermissions(attachment appv1alpha1.Attachment, option appcfg.WorkloadOption) error {
+	if attachment.Type != "device.bluetooth" {
+		if len(attachment.Permissions) == 0 {
+			return nil
+		}
+		return fmt.Errorf("permissions are only supported for device.bluetooth attachments")
+	}
+	if len(attachment.Permissions) == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(attachment.Permissions))
+	for _, permission := range attachment.Permissions {
+		if _, duplicate := seen[permission]; duplicate {
+			return fmt.Errorf("duplicate Bluetooth permission %q", permission)
+		}
+		seen[permission] = struct{}{}
+		switch permission {
+		case appv1alpha1.AttachmentPermissionAudioCapture, appv1alpha1.AttachmentPermissionAudioPlayback:
+			// Binding a Bluetooth adapter grants playback and capture. An
+			// explicit device.audio declaration can retarget those containers.
+			if !allowsCapability(option, "device.bluetooth") && !allowsCapability(option, "device.audio") {
+				return fmt.Errorf("permission %q requires device.bluetooth or device.audio", permission)
+			}
+		default:
+			return fmt.Errorf("unsupported Bluetooth permission %q", permission)
 		}
 	}
 	return nil

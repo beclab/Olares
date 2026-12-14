@@ -12,6 +12,7 @@ import (
 	"github.com/beclab/Olares/daemon/cmd/terminusd/version"
 	"github.com/beclab/Olares/daemon/internel/apiserver"
 	"github.com/beclab/Olares/daemon/internel/apiserver/handlers"
+	"github.com/beclab/Olares/daemon/internel/audiobroker"
 	"github.com/beclab/Olares/daemon/internel/ble"
 	"github.com/beclab/Olares/daemon/internel/mdns"
 	"github.com/beclab/Olares/daemon/internel/portal"
@@ -120,6 +121,11 @@ func main() {
 	}
 
 	mainCtx, cancel := context.WithCancel(context.Background())
+	if err := audiobroker.Start(mainCtx); err != nil {
+		// Bluetooth audio is optional. A bad broker configuration must not
+		// prevent olaresd from serving the rest of the node.
+		klog.Errorf("failed to start Olares audio broker: %v", err)
+	}
 	portalDone := portal.Start(mainCtx, portalHelperService)
 	defer func() { cancel(); <-portalDone }()
 

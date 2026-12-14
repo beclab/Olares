@@ -61,7 +61,6 @@ func (m *Manager) Package() error {
 	if err := m.packageGenericDevicePlugin(); err != nil {
 		return err
 	}
-
 	if err := m.packageEnvConfig(); err != nil {
 		return err
 	}
