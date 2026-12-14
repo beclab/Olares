@@ -2,20 +2,20 @@
   "compiler": "traffic.olares.io/v1alpha1",
   "files": [
     {
-      "bytes": 20543,
+      "bytes": 20658,
       "kind": "ServiceTrafficPolicy",
       "name": "app-service-v1",
       "path": "services/app-service.yaml",
-      "sha256": "sha256:bd7d28122bb0c44255ecddb0c839985af67da74dd74efb1510693072f6e38dff",
-      "specDigest": "sha256:2fd7fc5ba93e8ab17de459668b89eb27af8ea444693152bf4727abdc49301358"
+      "sha256": "sha256:c9faf86fc7dbf58ebda0b058ab95d2e9a0cc2605eb5891f58f0ba4833809af72",
+      "specDigest": "sha256:b451d3b414355d65d11c6ec5e96de9b4d80c8fc67fb03c9bf4ab86d470a4d371"
     },
     {
-      "bytes": 6212,
+      "bytes": 6245,
       "kind": "ServiceTrafficPolicy",
       "name": "auth-v1",
       "path": "services/auth.yaml",
-      "sha256": "sha256:10c3fb52e62b59e0c999375e943224864fdc4293dafe8d0a2fa374ab4f76292f",
-      "specDigest": "sha256:f5fe9a7c9a2393db440f5b9eb1a049cab30943a52c8fe80b80b9d8491c68306e"
+      "sha256": "sha256:c9bbabd71398df1016e53158d907368a0006507e0642aba94eeb2a87fe635048",
+      "specDigest": "sha256:43fe535b551037509fe0358c286538f0bfef34f7c0e2e867a85431fba4fda416"
     },
     {
       "bytes": 4951,
@@ -74,12 +74,12 @@
       "specDigest": "sha256:2639ec26d4644cf0d39baff72079c1e9e611b5ad2d0b37fef98a51035d8dd0b0"
     },
     {
-      "bytes": 84210,
+      "bytes": 84488,
       "kind": "ServiceTrafficPolicy",
       "name": "platform-v1",
       "path": "services/platform.yaml",
-      "sha256": "sha256:86ce7b8de44562e394572823e5e1f5b7b1047f6468926866049cb7572a33c0c4",
-      "specDigest": "sha256:780ffc9f59d74e56b313450895dfccf9e9bd4513ccb49eaaf290f8e791ab0e88"
+      "sha256": "sha256:baf207960346d6ce477bef5b6e1e39f9ef02d907ce9c28900a0bdba33afb87d1",
+      "specDigest": "sha256:99e222b23a23d1dd273b74acf233754e859bae1459ec11f2b51e53f12527685f"
     },
     {
       "bytes": 12342,
@@ -90,12 +90,12 @@
       "specDigest": "sha256:2712b3193ae42a903e6782d2d427eee590fb9e7b6603f37640dadc7e4ecd3079"
     },
     {
-      "bytes": 2434,
+      "bytes": 5312,
       "kind": "ServiceTrafficPolicy",
       "name": "tapr-v1",
       "path": "services/tapr.yaml",
-      "sha256": "sha256:79cc4baa1fd25e6166e56e013b9a5d3c4db751dde54ca3035fd7f3c78b5caef4",
-      "specDigest": "sha256:3327eb1da7c5b4503f93ca86835493ccd9aea26c14db82218bab60faee5ee291"
+      "sha256": "sha256:038f076baceedb925cfd58ae598a5f4a7a0db523acebed1fa12d0c9ac772fc5b",
+      "specDigest": "sha256:535ef0fb563ba33b09d870187a0584e5fa03cdebcbb87218f8e3cf323c213734"
     },
     {
       "bytes": 4045,
@@ -118,9 +118,9 @@
       "kind": "PlatformTrafficPolicy",
       "name": "platform",
       "path": "platform.yaml",
-      "sha256": "sha256:6ac6725038b20351e26a2763f5dba1c5b794f29ea23ee19f17b5ff1b9388e00d",
-      "specDigest": "sha256:8e7fc9ea9eb4fbb6d6c189558deaacb76213363f179434be5032a544b0d640ad"
+      "sha256": "sha256:d53ff0eafb0c756fbf795e136eb1ec75e380abb0863644d3f9a0c35dc235c144",
+      "specDigest": "sha256:75313bfe1b5a29de885a162ef2bbb554188f267a08b56bc02bd33c0c612f198d"
     }
   ],
-  "sourceCommit": "3f1429f214b6a5f164a83d3133b041bd86a9c193"
+  "sourceCommit": "52f7f39622585bafb80c962acc64915c05d430e5"
 }

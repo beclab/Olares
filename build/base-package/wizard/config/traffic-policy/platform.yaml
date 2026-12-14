@@ -8,12 +8,12 @@
     "defaultDeny": true,
     "services": [
       {
-        "digest": "sha256:2fd7fc5ba93e8ab17de459668b89eb27af8ea444693152bf4727abdc49301358",
+        "digest": "sha256:b451d3b414355d65d11c6ec5e96de9b4d80c8fc67fb03c9bf4ab86d470a4d371",
         "name": "app-service-v1",
         "service": "app-service"
       },
       {
-        "digest": "sha256:f5fe9a7c9a2393db440f5b9eb1a049cab30943a52c8fe80b80b9d8491c68306e",
+        "digest": "sha256:43fe535b551037509fe0358c286538f0bfef34f7c0e2e867a85431fba4fda416",
         "name": "auth-v1",
         "service": "auth"
       },
@@ -53,7 +53,7 @@
         "service": "monitoring"
       },
       {
-        "digest": "sha256:780ffc9f59d74e56b313450895dfccf9e9bd4513ccb49eaaf290f8e791ab0e88",
+        "digest": "sha256:99e222b23a23d1dd273b74acf233754e859bae1459ec11f2b51e53f12527685f",
         "name": "platform-v1",
         "service": "platform"
       },
@@ -63,7 +63,7 @@
         "service": "secrets"
       },
       {
-        "digest": "sha256:3327eb1da7c5b4503f93ca86835493ccd9aea26c14db82218bab60faee5ee291",
+        "digest": "sha256:535ef0fb563ba33b09d870187a0584e5fa03cdebcbb87218f8e3cf323c213734",
         "name": "tapr-v1",
         "service": "tapr"
       },
