@@ -5,8 +5,8 @@ head:
   - - meta
     - name: keywords
       content: "Olares, Rerun, Supabase, 邮箱登录, 浏览器引擎"
-app_version: "0.1.21"
-doc_version: "1.10"
+app_version: "0.1.23"
+doc_version: "1.11"
 doc_updated: "2026-12-14"
 ---
 
@@ -30,8 +30,6 @@ Rerun 为 AI 同事提供浏览器和可持久保存的文件。你可以复用�
 使用同一用户已安装的市场版 **Supabase**（0.0.15 或更高版本）。Rerun 通过 Supabase 在 Olares 设备上开放的会话连接池端口连接数据库。安装程序会在这个实例中创建专用数据库。Rerun 拥有独立的账号和文件卷，同一邮箱可以分别登录不同的应用。
 
 ## 获取 Supabase 服务角色密钥
-
-本指南适用于全新安装。0.1.21 不会自动迁移旧版存放在 Supabase Storage 中的文件。已有工作区请保留原安装。
 
 管理员只需复制现有的 `SERVICE_ROLE_KEY`（`service_role`）。读取密钥不会轮换其他应用的密钥。此密钥可绕过行级安全策略，请仅在本机终端查看并粘贴到安装表单。
 
@@ -70,11 +68,15 @@ olares-cli cluster pod exec supabase-USER/POD -c studio -- sh -ec '. /runtime/ke
 2. 从 Olares 桌面打开 **Rerun**。输入邮箱地址，点击 **Continue with email**。
 3. 打开登录邮件，在刚才的页面输入六位验证码。如果没有收到邮件，检查垃圾邮件文件夹，并确认 Olares 用户的发件配置正常。
 
-## 进入工作区
+## 进入工作区并测试聊天
 
-按欢迎页面的提示操作。第一个工作区自带一个浏览器引擎。引擎就绪后即可进入工作区，全新安装时默认名称为 **My workspace**。关闭标签页后，再从 Olares 桌面打开应用即可回到原工作区。
+验证码通过后，Rerun 会自动打开 **My workspace**。首个工作区包含一个浏览器引擎。
 
-在聊天框保留**默认 · Rerun**，发送一句“2 加 2 等于几？”。同事使用 Olares Router 的 `default-chat` 模型回复。请确保 Router 中有可用的默认聊天模型。Rerun 无需填写 OpenRouter API key。
+保留**默认 · Rerun**，发送“46 加 37 等于几？只回答数字。”预期回复为 **83**。Rerun 使用 Olares Router 中的 `default-chat`，无需填写 OpenRouter API key。如果没有收到回复，请检查 Router 中是否有可用的默认聊天模型。
+
+## 检查重启后的工作区
+
+如果想验证数据是否保留，请先等待当前任务完成，再在应用市场中重启 Rerun。应用恢复运行后，从桌面重新打开 Rerun。在登录会话仍有效的情况下，你可以直接回到原工作区，查看之前的聊天记录和文件。
 
 ## 存储和备份
 

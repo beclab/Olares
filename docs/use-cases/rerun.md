@@ -5,8 +5,8 @@ head:
   - - meta
     - name: keywords
       content: "Olares, Rerun, Supabase, email sign-in, browser engine"
-app_version: "0.1.21"
-doc_version: "1.10"
+app_version: "0.1.23"
+doc_version: "1.11"
 doc_updated: "2026-12-14"
 ---
 
@@ -26,8 +26,6 @@ Use an **amd64** Olares device and configure outgoing email (SMTP) for the curre
 Use the existing local **Supabase** Market app (0.0.15 or later) under the same user. Rerun connects through the session pool port that Supabase publishes on your Olares device. The installer creates a separate database inside that instance. Rerun has its own accounts and file volume. You can use the same email address in another app and sign in to each independently.
 
 ## Get the Supabase service role key
-
-Use this guide for a fresh installation. Version 0.1.21 cannot migrate files from Supabase Storage automatically. Keep your existing installation if you already have a workspace.
 
 As an administrator, copy the existing `SERVICE_ROLE_KEY` (`service_role`). Reading it leaves other apps’ keys unchanged. This key can bypass row-level security. Keep it in your private terminal and the installation form.
 
@@ -66,11 +64,15 @@ olares-cli cluster pod exec supabase-USER/POD -c studio -- sh -ec '. /runtime/ke
 2. Open **Rerun** from the Olares desktop. Enter your email address and select **Continue with email**.
 3. Open the sign-in email and enter its six-digit code on the same page. If the email has not arrived, check your spam folder and the outgoing email settings of your Olares user.
 
-## Open your workspace
+## Open your workspace and test chat
 
-Follow the welcome screens. The first workspace includes one browser engine. When the engine is ready, enter the workspace. On a fresh installation, the workspace is named **My workspace**. You can close the tab and return through the Olares desktop to continue in the same workspace.
+After Rerun verifies your code, it opens **My workspace** automatically. Your first workspace includes one browser engine.
 
-Keep **Default · Rerun** selected and send a short message such as “What is 2 + 2?” The coworker uses the model configured as `default-chat` in Olares Router. Router needs a callable chat model. You do not need an OpenRouter API key in Rerun.
+Keep **Default · Rerun** selected and send “What is 46 + 37? Reply with just the number.” You should receive **83**. Rerun uses `default-chat` in Olares Router. You do not need an OpenRouter API key. If you get no reply, check that Router has a working default chat model.
+
+## Check your workspace after a restart
+
+To check persistence, wait for active tasks to finish before restarting Rerun in Market. Once the app is running again, reopen it from the desktop. If your session is still valid, you can return directly to the same workspace and find your chat history and files.
 
 ## Storage and backups
 
