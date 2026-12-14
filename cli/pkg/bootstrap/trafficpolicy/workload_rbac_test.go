@@ -118,6 +118,34 @@ func checkWorkloadRBAC(t *testing.T, cfg *rest.Config) {
 	require.ErrorContains(t, err, "olares-traffic-runtime-accounts")
 	_, err = deploy.RbacV1().Roles("kube-system").Create(ctx, &rbac.Role{ObjectMeta: meta.ObjectMeta{Name: "unrelated"}}, meta.CreateOptions{DryRun: []string{meta.DryRunAll}})
 	require.ErrorContains(t, err, "olares-traffic-runtime-rbac-scope")
+	// Both the tenant and shared records are writable for challenges.
+	// Kubernetes admission must reject an exact forged echo even when
+	// submitted by the installer, who owns the release bootstrap.
+	for _, space := range []string{"kube-system", "user-space-alice"} {
+		cms := deploy.CoreV1().ConfigMaps(space)
+		if space != "kube-system" {
+			_, err = cms.Create(ctx, &core.ConfigMap{ObjectMeta: meta.ObjectMeta{Name: controllerName, Namespace: space}}, meta.CreateOptions{})
+			require.NoError(t, err)
+		}
+		rec, err := cms.Get(ctx, controllerName, meta.GetOptions{})
+		require.NoError(t, err)
+		if rec.Data == nil {
+			rec.Data = map[string]string{}
+		}
+		rec.Data["jwks-request"] = "challenge"
+		rec, err = cms.Update(ctx, rec, meta.UpdateOptions{})
+		require.NoError(t, err)
+		frozen := rec.DeepCopy()
+		immutable := true
+		frozen.Immutable = &immutable
+		_, err = cms.Update(ctx, frozen, meta.UpdateOptions{DryRun: []string{meta.DryRunAll}})
+		require.ErrorContains(t, err, "olares-traffic-receipts")
+		rec.Data["jwks-ready"] = "challenge"
+		_, err = cms.Update(ctx, rec, meta.UpdateOptions{DryRun: []string{meta.DryRunAll}})
+		require.ErrorContains(t, err, "Only the traffic policy controller may publish installation observations.")
+		_, err = admin.CoreV1().ConfigMaps(space).Update(ctx, rec, meta.UpdateOptions{DryRun: []string{meta.DryRunAll}})
+		require.ErrorContains(t, err, "Only the traffic policy controller may publish installation observations.")
+	}
 	const lookup = "olares-admission-caller-secrets"
 	ns, err := deploy.CoreV1().Namespaces().Create(ctx, &core.Namespace{ObjectMeta: meta.ObjectMeta{Name: "reader-alice", Labels: map[string]string{"gateway.olares.io/in-cluster-caller": "true"}}}, meta.CreateOptions{})
 	require.NoError(t, err)

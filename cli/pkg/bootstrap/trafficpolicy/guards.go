@@ -53,7 +53,16 @@ func (d *delivery) guard(root *unstructured.Unstructured) []*unstructured.Unstru
 	bind := writer + " && oldObject.metadata.annotations['" + platform.BootstrapMarker + "'] == 'pending' && object.metadata.annotations['" + platform.Pins + "'] == oldObject.metadata.annotations['" + platform.Pins + "'] && object.metadata.annotations['" + platform.ReleaseDigest + "'] == oldObject.metadata.annotations['" + platform.ReleaseDigest + "'] && object.metadata.annotations['" + platform.FirstDigest + "'].startsWith('sha256:')"
 	record := gate("olares-traffic-enrollment", "", values("configmaps"),
 		validation("request.namespace != 'kube-system' || !(request.name == '"+controllerName+"' || request.name.startsWith('"+platform.SeedPrefix+"')) || (request.name == '"+controllerName+"' ? (request.operation != 'DELETE' && "+metadata+" && (request.operation == 'CREATE' ? ("+privileged+" && object.metadata.annotations['"+platform.ReleaseDigest+"'] == '"+platform.DeliveryDigest(d.files)+"' && object.metadata.annotations['"+platform.BootstrapMarker+"'] == 'pending') : (object.metadata.labels == oldObject.metadata.labels && ("+same+" || ("+bind+"))))) : ("+privileged+" && request.operation != 'UPDATE'))", "Only the installer may stage or clean release files. The installation binding is durable."))
-	resources := append(append(service, change...), record...)
+	// The controller manifest already reserves all *-ready keys. Also
+	// prevent other clients from submitting challenges or freezing the
+	// record so a real controller can no longer publish a receipt.
+	const observationName = "request.name == '" + controllerName + "' && (request.namespace == 'kube-system' || request.namespace.startsWith('user-space-'))"
+	const mutable = "(!has(object.immutable) || !object.immutable) && !has(object.binaryData)"
+	requester := "(" + privileged + " || request.userInfo.username=='system:serviceaccount:os-framework:app-service-runtime')"
+	receipts := gate("olares-traffic-receipts", "", values("configmaps"), validation(
+		"!("+observationName+") || request.operation=='DELETE' || ("+mutable+" && "+metadata+" && ("+writer+" || "+requester+"))",
+		"Only trusted observation clients can write the mutable request record."))
+	resources := append(append(append(service, change...), record...), receipts...)
 	return append(resources, d.protectController(privileged)...)
 }
 
