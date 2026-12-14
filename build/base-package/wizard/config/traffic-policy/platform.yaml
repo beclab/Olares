@@ -1,0 +1,82 @@
+{
+  "apiVersion": "traffic.olares.io/v1alpha1",
+  "kind": "PlatformTrafficPolicy",
+  "metadata": {
+    "name": "platform"
+  },
+  "spec": {
+    "defaultDeny": true,
+    "services": [
+      {
+        "digest": "sha256:2fd7fc5ba93e8ab17de459668b89eb27af8ea444693152bf4727abdc49301358",
+        "name": "app-service-v1",
+        "service": "app-service"
+      },
+      {
+        "digest": "sha256:f5fe9a7c9a2393db440f5b9eb1a049cab30943a52c8fe80b80b9d8491c68306e",
+        "name": "auth-v1",
+        "service": "auth"
+      },
+      {
+        "digest": "sha256:11b2f5020241a1655030d8ac256a5fbff048f507dddef422f8694a9e4484edff",
+        "name": "bfl-v1",
+        "service": "bfl"
+      },
+      {
+        "digest": "sha256:50ec660d575dfcc2c829c6d543e41797c04033994378381ea39726fbdb19365d",
+        "name": "files-v1",
+        "service": "files"
+      },
+      {
+        "digest": "sha256:99ba4a7c4a83fcf5978df5747423b88d6c78bc2afc680d29c27c11fe87c145eb",
+        "name": "hami-v1",
+        "service": "hami"
+      },
+      {
+        "digest": "sha256:e6cc057f116e4dd3f51bf49a1c64ee1c2f1a43cc9067d04ce57f66e2ad0823cb",
+        "name": "headscale-v1",
+        "service": "headscale"
+      },
+      {
+        "digest": "sha256:9c786c817303d03027d6ab5879b53bfddf96214d72d69ed0b1368c104bce91f2",
+        "name": "integration-v1",
+        "service": "integration"
+      },
+      {
+        "digest": "sha256:5eeef6d493bd54bb1f850c7d93b7aefa7ba6f65567b47a462b2b8e836c153b99",
+        "name": "market-v1",
+        "service": "market"
+      },
+      {
+        "digest": "sha256:2639ec26d4644cf0d39baff72079c1e9e611b5ad2d0b37fef98a51035d8dd0b0",
+        "name": "monitoring-v1",
+        "service": "monitoring"
+      },
+      {
+        "digest": "sha256:520d5d592a3dfc4f9e050f1912e7a1f8e3be12bec2afa85be0449265ebf9a6d7",
+        "name": "platform-v1",
+        "service": "platform"
+      },
+      {
+        "digest": "sha256:2712b3193ae42a903e6782d2d427eee590fb9e7b6603f37640dadc7e4ecd3079",
+        "name": "secrets-v1",
+        "service": "secrets"
+      },
+      {
+        "digest": "sha256:3327eb1da7c5b4503f93ca86835493ccd9aea26c14db82218bab60faee5ee291",
+        "name": "tapr-v1",
+        "service": "tapr"
+      },
+      {
+        "digest": "sha256:2fcf9d7b797899344e57f3a9da3e243886165a14449576dfd4f4c80aee0ed7da",
+        "name": "vault-v1",
+        "service": "vault"
+      },
+      {
+        "digest": "sha256:b9dded32f35c1a46a594b1d79cc27ff2fbddc5a023f7868c193cb59c33a46904",
+        "name": "wizard-v1",
+        "service": "wizard"
+      }
+    ]
+  }
+}

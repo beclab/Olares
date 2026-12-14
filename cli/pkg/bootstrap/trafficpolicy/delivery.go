@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/beclab/Olares/cli/pkg/bootstrap/trafficpolicy/releasefiles"
 	catalog "github.com/beclab/Olares/framework/app-service/networkpolicy"
 	"github.com/beclab/Olares/framework/app-service/networkpolicy/platform"
 	auth "k8s.io/api/authentication/v1"
@@ -28,8 +29,8 @@ type delivery struct {
 	installer string
 }
 
-func prepare(ctx context.Context, cfg *rest.Config) (*delivery, error) {
-	files, err := platform.Delivery()
+func prepare(ctx context.Context, cfg *rest.Config, dir string) (*delivery, error) {
+	files, err := releasefiles.Read(dir)
 	if err != nil {
 		return nil, err
 	}
@@ -46,6 +47,15 @@ func prepare(ctx context.Context, cfg *rest.Config) (*delivery, error) {
 		!(slices.Contains(user.Groups, "system:masters") || slices.Contains(user.Groups, "kubeadm:cluster-admins") || slices.Contains(user.Groups, "olares:traffic-installers")) {
 		return nil, fmt.Errorf("installer must use a trusted installation identity")
 	}
+	// A retry with different bytes must stop before rewriting CRDs, RBAC
+	// or the admission policies. Stage checks the identity again after reads.
+	record, err := kube.CoreV1().ConfigMaps("kube-system").Get(ctx, controllerName, meta.GetOptions{})
+	if err != nil && !apierrors.IsNotFound(err) {
+		return nil, err
+	}
+	if err == nil && record.Annotations[platform.ReleaseDigest] != platform.DeliveryDigest(files) {
+		return nil, fmt.Errorf("cannot resume with a different traffic release")
+	}
 	return &delivery{kube, files, user.Username}, nil
 }
 
@@ -61,6 +71,9 @@ func (d *delivery) stage(ctx context.Context, record *unstructured.Unstructured,
 		}
 		if cm.UID == "" || cm.UID != existing.GetUID() {
 			return fmt.Errorf("installation record replaced")
+		}
+		if cm.Annotations[platform.ReleaseDigest] != platform.DeliveryDigest(d.files) {
+			return fmt.Errorf("cannot resume with a different traffic release")
 		}
 		pins, err = platform.SeedPins(cm)
 		if err != nil {
@@ -98,7 +111,7 @@ func (d *delivery) stage(ctx context.Context, record *unstructured.Unstructured,
 	if err != nil {
 		return err
 	}
-	record.SetAnnotations(map[string]string{platform.BootstrapMarker: "pending", platform.Pins: string(raw)})
+	record.SetAnnotations(map[string]string{platform.BootstrapMarker: "pending", platform.Pins: string(raw), platform.ReleaseDigest: platform.DeliveryDigest(d.files)})
 	return nil
 }
 

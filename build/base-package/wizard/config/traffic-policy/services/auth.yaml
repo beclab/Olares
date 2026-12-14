@@ -1,0 +1,217 @@
+{
+  "apiVersion": "traffic.olares.io/v1alpha1",
+  "kind": "ServiceTrafficPolicy",
+  "metadata": {
+    "name": "auth-v1"
+  },
+  "spec": {
+    "rules": {
+      "authCallers": {
+        "bfl-login": {
+          "app": "authelia"
+        },
+        "bfl-wizard": {
+          "app": "wizard"
+        },
+        "bytetrade-controller": {
+          "tier": "bfl"
+        },
+        "system-frontend": {
+          "app": "olares-app"
+        }
+      },
+      "ingressManifests": {
+        "tenant-auth-proxy": {
+          "objects": [
+            {
+              "apiVersion": "networking.k8s.io/v1",
+              "kind": "NetworkPolicy",
+              "metadata": {
+                "labels": {
+                  "app.kubernetes.io/component": "linkerd-mesh"
+                },
+                "name": "authelia-app-gateway",
+                "namespace": "tenant-system"
+              },
+              "spec": {
+                "ingress": [
+                  {
+                    "from": [
+                      {
+                        "namespaceSelector": {
+                          "matchLabels": {
+                            "kubernetes.io/metadata.name": "os-gateway"
+                          }
+                        },
+                        "podSelector": {
+                          "matchLabels": {
+                            "app.kubernetes.io/component": "proxy",
+                            "app.kubernetes.io/managed-by": "envoy-gateway",
+                            "gateway.envoyproxy.io/owning-gateway-name": "app-gateway",
+                            "gateway.envoyproxy.io/owning-gateway-namespace": "os-gateway",
+                            "linkerd.io/control-plane-ns": "os-mesh"
+                          }
+                        }
+                      },
+                      {
+                        "namespaceSelector": {
+                          "matchLabels": {
+                            "kubernetes.io/metadata.name": "tenant-space"
+                          }
+                        },
+                        "podSelector": {
+                          "matchExpressions": [
+                            {
+                              "key": "app",
+                              "operator": "In",
+                              "values": [
+                                "authelia",
+                                "olares-app",
+                                "wizard"
+                              ]
+                            }
+                          ],
+                          "matchLabels": {
+                            "linkerd.io/control-plane-ns": "os-mesh"
+                          }
+                        }
+                      }
+                    ],
+                    "ports": [
+                      {
+                        "port": 9091,
+                        "protocol": "TCP"
+                      }
+                    ]
+                  }
+                ],
+                "podSelector": {
+                  "matchLabels": {
+                    "app": "systemserver"
+                  }
+                },
+                "policyTypes": [
+                  "Ingress"
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "listeners": {
+        "auth-backend-http": {
+          "port": 9091,
+          "selector": {
+            "app": "authelia-backend"
+          }
+        }
+      },
+      "tenantAuth": [
+        {
+          "callers": [
+            "bfl-login"
+          ],
+          "method": "GET",
+          "name": "auth-frontend-state",
+          "path": "/api/state"
+        },
+        {
+          "callers": [
+            "bfl-login",
+            "bfl-wizard",
+            "system-frontend"
+          ],
+          "method": "POST",
+          "name": "auth-frontend-firstfactor",
+          "path": "/api/firstfactor"
+        },
+        {
+          "callers": [
+            "bfl-login",
+            "bfl-wizard"
+          ],
+          "method": "POST",
+          "name": "auth-frontend-totp",
+          "path": "/api/secondfactor/totp"
+        },
+        {
+          "callers": [
+            "bfl-login",
+            "bfl-wizard",
+            "system-frontend"
+          ],
+          "method": "POST",
+          "name": "auth-frontend-refresh",
+          "path": "/api/refresh"
+        },
+        {
+          "callers": [
+            "bfl-login"
+          ],
+          "method": "POST",
+          "name": "auth-frontend-logout",
+          "path": "/api/logout"
+        },
+        {
+          "callers": [
+            "bytetrade-controller",
+            "system-frontend"
+          ],
+          "method": "POST",
+          "name": "auth-reset-{tenant}",
+          "path": "/api/reset/{tenant}/password"
+        }
+      ],
+      "transportServices": {
+        "os-framework.authelia-backend-9091": {
+          "namespace": "os-framework",
+          "port": 9091,
+          "selector": {
+            "app": "authelia-backend"
+          },
+          "service": "authelia-backend",
+          "targetPort": 9091
+        },
+        "os-framework.authelia-backend-9091-named": {
+          "namespace": "os-framework",
+          "port": 9091,
+          "portName": "authelia",
+          "selector": {
+            "app": "authelia-backend"
+          },
+          "service": "authelia-backend",
+          "targetPort": 9091
+        },
+        "tenant-space.authelia-svc-80": {
+          "namespace": "tenant-space",
+          "port": 80,
+          "selector": {
+            "app": "authelia"
+          },
+          "service": "authelia-svc",
+          "targetPort": 80
+        },
+        "tenant-system.authelia-backend-9091": {
+          "namespace": "tenant-system",
+          "port": 9091,
+          "portName": "auth-proxy",
+          "selector": {
+            "app": "systemserver"
+          },
+          "service": "authelia-backend",
+          "targetPort": 9091
+        },
+        "tenant-system.authelia-backend-provider-28080": {
+          "namespace": "tenant-system",
+          "port": 28080,
+          "selector": {
+            "app": "systemserver"
+          },
+          "service": "authelia-backend-provider",
+          "targetPort": 28080
+        }
+      }
+    },
+    "service": "auth"
+  }
+}

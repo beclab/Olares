@@ -1,0 +1,121 @@
+{
+  "apiVersion": "traffic.olares.io/v1alpha1",
+  "kind": "ServiceTrafficPolicy",
+  "metadata": {
+    "name": "monitoring-v1"
+  },
+  "spec": {
+    "rules": {
+      "frameworkHTTP": {
+        "monitoring-desktop-read": [
+          {
+            "method": "GET",
+            "name": "monitoring-cluster",
+            "path": "/kapis/monitoring.kubesphere.io/v1alpha3/cluster",
+            "pathType": "Exact"
+          },
+          {
+            "method": "GET",
+            "name": "monitoring-cluster-slash",
+            "path": "/kapis/monitoring.kubesphere.io/v1alpha3/cluster/",
+            "pathType": "Exact"
+          },
+          {
+            "method": "GET",
+            "name": "monitoring-nodes",
+            "path": "/kapis/monitoring.kubesphere.io/v1alpha3/nodes",
+            "pathType": "Exact"
+          },
+          {
+            "method": "GET",
+            "name": "monitoring-user",
+            "path": "/kapis/monitoring.kubesphere.io/v1alpha3/users/{tenant}",
+            "pathType": "Exact"
+          },
+          {
+            "method": "GET",
+            "name": "monitoring-app-detail",
+            "path": "/capi/app/detail",
+            "pathType": "Exact"
+          },
+          {
+            "method": "GET",
+            "name": "monitoring-namespace-group",
+            "path": "/capi/namespaces/group",
+            "pathType": "Exact"
+          },
+          {
+            "method": "GET",
+            "name": "monitoring-overview",
+            "path": "/capi/monitoring.kubesphere.io/v1alpha3/cluster",
+            "pathType": "Exact"
+          },
+          {
+            "method": "GET",
+            "name": "monitoring-system-interfaces",
+            "path": "/capi/system/ifs",
+            "pathType": "Exact"
+          }
+        ]
+      },
+      "listeners": {
+        "monitoring-desktop": {
+          "port": 8000,
+          "selector": {
+            "app": "monitoring-server",
+            "traffic.olares.io/platform-mesh": "true"
+          }
+        }
+      },
+      "transportServices": {
+        "kubesphere-monitoring-system.kube-state-metrics-8443": {
+          "namespace": "kubesphere-monitoring-system",
+          "port": 8443,
+          "portName": "https-main",
+          "selector": {
+            "app.kubernetes.io/component": "exporter",
+            "app.kubernetes.io/name": "kube-state-metrics",
+            "app.kubernetes.io/part-of": "kube-prometheus"
+          },
+          "service": "kube-state-metrics",
+          "targetPort": 8443
+        },
+        "kubesphere-monitoring-system.kube-state-metrics-9443": {
+          "namespace": "kubesphere-monitoring-system",
+          "port": 9443,
+          "portName": "https-self",
+          "selector": {
+            "app.kubernetes.io/component": "exporter",
+            "app.kubernetes.io/name": "kube-state-metrics",
+            "app.kubernetes.io/part-of": "kube-prometheus"
+          },
+          "service": "kube-state-metrics",
+          "targetPort": 9443
+        },
+        "kubesphere-monitoring-system.prometheus-operated-9090": {
+          "namespace": "kubesphere-monitoring-system",
+          "port": 9090,
+          "portName": "web",
+          "selector": {
+            "app.kubernetes.io/component": "prometheus",
+            "app.kubernetes.io/instance": "k8s",
+            "app.kubernetes.io/name": "prometheus",
+            "app.kubernetes.io/part-of": "kube-prometheus"
+          },
+          "service": "prometheus-operated",
+          "targetPort": 9090
+        },
+        "os-framework.monitoring-server-80": {
+          "namespace": "os-framework",
+          "port": 80,
+          "selector": {
+            "app": "monitoring-server"
+          },
+          "service": "monitoring-server",
+          "targetPort": 8000
+        }
+      }
+    },
+    "service": "monitoring"
+  }
+}

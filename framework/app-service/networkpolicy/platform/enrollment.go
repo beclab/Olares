@@ -48,6 +48,14 @@ func SeedPins(record *core.ConfigMap) (map[string]types.UID, error) {
 	if err != nil {
 		return nil, err
 	}
+	if len(pins) > bundle.MaxServices+1 {
+		return nil, fmt.Errorf("too many release services")
+	}
+	for id := range pins {
+		if businessID(id) {
+			names = append(names, id)
+		}
+	}
 	if len(pins) != len(names)+1 {
 		return nil, fmt.Errorf("invalid number of delivery identities")
 	}
@@ -73,16 +81,13 @@ func CheckSeed(cm *core.ConfigMap, id, raw string) error {
 // Validate every document before the first CR write. Neither an unreferenced
 // candidate nor a same-name replacement may be adopted on an install retry.
 func readDelivery(ctx context.Context, kube kubernetes.Interface, record *core.ConfigMap) (map[string]*unstructured.Unstructured, error) {
-	expected, err := Delivery()
-	if err != nil {
-		return nil, err
-	}
 	pins, err := SeedPins(record)
 	if err != nil {
 		return nil, err
 	}
-	parts := map[string]*unstructured.Unstructured{}
-	for _, id := range slices.Sorted(maps.Keys(expected)) {
+	files := map[string]string{}
+	total := 0
+	for _, id := range slices.Sorted(maps.Keys(pins)) {
 		cm, err := kube.CoreV1().ConfigMaps("kube-system").Get(ctx, SeedPrefix+id, meta.GetOptions{})
 		if err != nil {
 			return nil, err
@@ -90,25 +95,27 @@ func readDelivery(ctx context.Context, kube kubernetes.Interface, record *core.C
 		if cm.UID != pins[id] {
 			return nil, fmt.Errorf("replaced release document %s", id)
 		}
-		if err = CheckSeed(cm, id, expected[id]); err != nil {
+		raw := cm.Data[SeedKey]
+		total += len(raw)
+		if len(raw) > bundle.MaxSpecBytes || total > bundle.MaxBundleBytes {
+			return nil, fmt.Errorf("release size exceeded at %s", id)
+		}
+		if err = CheckSeed(cm, id, raw); err != nil {
 			return nil, err
 		}
-		o := &unstructured.Unstructured{}
-		if err = o.UnmarshalJSON([]byte(cm.Data[SeedKey])); err != nil {
-			return nil, err
-		}
-		o.SetAnnotations(map[string]string{Binding: string(record.UID)})
-		parts[id] = o
+		files[id] = raw
 	}
-	names, err := serviceNames()
+	if record.Annotations[ReleaseDigest] != DeliveryDigest(files) {
+		return nil, fmt.Errorf("staged traffic release changed")
+	}
+	parts, _, err := parseDelivery(files)
 	if err != nil {
 		return nil, err
 	}
-	_, err = compileServices(names, func(id string) (string, bool) {
-		raw, e := json.Marshal(parts[id].Object["spec"])
-		return string(raw), e == nil
-	})
-	return parts, err
+	for _, o := range parts {
+		o.SetAnnotations(map[string]string{Binding: string(record.UID)})
+	}
+	return parts, nil
 }
 
 func createOrVerify(ctx context.Context, api dynamic.ResourceInterface, want *unstructured.Unstructured) (*unstructured.Unstructured, error) {

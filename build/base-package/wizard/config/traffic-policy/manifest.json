@@ -1,0 +1,126 @@
+{
+  "compiler": "traffic.olares.io/v1alpha1",
+  "files": [
+    {
+      "bytes": 20543,
+      "kind": "ServiceTrafficPolicy",
+      "name": "app-service-v1",
+      "path": "services/app-service.yaml",
+      "sha256": "sha256:bd7d28122bb0c44255ecddb0c839985af67da74dd74efb1510693072f6e38dff",
+      "specDigest": "sha256:2fd7fc5ba93e8ab17de459668b89eb27af8ea444693152bf4727abdc49301358"
+    },
+    {
+      "bytes": 6212,
+      "kind": "ServiceTrafficPolicy",
+      "name": "auth-v1",
+      "path": "services/auth.yaml",
+      "sha256": "sha256:10c3fb52e62b59e0c999375e943224864fdc4293dafe8d0a2fa374ab4f76292f",
+      "specDigest": "sha256:f5fe9a7c9a2393db440f5b9eb1a049cab30943a52c8fe80b80b9d8491c68306e"
+    },
+    {
+      "bytes": 4951,
+      "kind": "ServiceTrafficPolicy",
+      "name": "bfl-v1",
+      "path": "services/bfl.yaml",
+      "sha256": "sha256:a97dbf6d2f2226fc86aca8a5cda28ef1ca6f6b9164b3407f0feb762bdd41e796",
+      "specDigest": "sha256:11b2f5020241a1655030d8ac256a5fbff048f507dddef422f8694a9e4484edff"
+    },
+    {
+      "bytes": 4510,
+      "kind": "ServiceTrafficPolicy",
+      "name": "files-v1",
+      "path": "services/files.yaml",
+      "sha256": "sha256:d744809df839f2f4953ecbdb370f4d756537de7fd381507ca22bb7469e041ab2",
+      "specDigest": "sha256:50ec660d575dfcc2c829c6d543e41797c04033994378381ea39726fbdb19365d"
+    },
+    {
+      "bytes": 621,
+      "kind": "ServiceTrafficPolicy",
+      "name": "hami-v1",
+      "path": "services/hami.yaml",
+      "sha256": "sha256:f16fa2ab5a82818118898e179d88833700fafbe9bed1a268b63d93425d728035",
+      "specDigest": "sha256:99ba4a7c4a83fcf5978df5747423b88d6c78bc2afc680d29c27c11fe87c145eb"
+    },
+    {
+      "bytes": 8848,
+      "kind": "ServiceTrafficPolicy",
+      "name": "headscale-v1",
+      "path": "services/headscale.yaml",
+      "sha256": "sha256:bca0681c820d7cb3231aedac5cd42079071ce1efbdc0f6624ab430397e5b079f",
+      "specDigest": "sha256:e6cc057f116e4dd3f51bf49a1c64ee1c2f1a43cc9067d04ce57f66e2ad0823cb"
+    },
+    {
+      "bytes": 8134,
+      "kind": "ServiceTrafficPolicy",
+      "name": "integration-v1",
+      "path": "services/integration.yaml",
+      "sha256": "sha256:fcc22bd6fec0f3034f39d5aef36561b62f86004fdaf3c26fe964936c66606fbc",
+      "specDigest": "sha256:9c786c817303d03027d6ab5879b53bfddf96214d72d69ed0b1368c104bce91f2"
+    },
+    {
+      "bytes": 7243,
+      "kind": "ServiceTrafficPolicy",
+      "name": "market-v1",
+      "path": "services/market.yaml",
+      "sha256": "sha256:fcb9ea25a5edac9128099fca1f4b81d5d53660d1ec17c7feced7bd1ccb2d2971",
+      "specDigest": "sha256:5eeef6d493bd54bb1f850c7d93b7aefa7ba6f65567b47a462b2b8e836c153b99"
+    },
+    {
+      "bytes": 3808,
+      "kind": "ServiceTrafficPolicy",
+      "name": "monitoring-v1",
+      "path": "services/monitoring.yaml",
+      "sha256": "sha256:13b3b483cdba91601ae8cb1cb676a0a6f24579225cf535635d3ae404315ce501",
+      "specDigest": "sha256:2639ec26d4644cf0d39baff72079c1e9e611b5ad2d0b37fef98a51035d8dd0b0"
+    },
+    {
+      "bytes": 83246,
+      "kind": "ServiceTrafficPolicy",
+      "name": "platform-v1",
+      "path": "services/platform.yaml",
+      "sha256": "sha256:221c6310232dc04b9a3a7e376e683fe64dd122cbbb7c88f2eaeaadb477a753b9",
+      "specDigest": "sha256:520d5d592a3dfc4f9e050f1912e7a1f8e3be12bec2afa85be0449265ebf9a6d7"
+    },
+    {
+      "bytes": 12342,
+      "kind": "ServiceTrafficPolicy",
+      "name": "secrets-v1",
+      "path": "services/secrets.yaml",
+      "sha256": "sha256:a42334df7ecffe76010f4a20b41f8f7e71e2ba26e2e752b651e71b2e04ecd0a5",
+      "specDigest": "sha256:2712b3193ae42a903e6782d2d427eee590fb9e7b6603f37640dadc7e4ecd3079"
+    },
+    {
+      "bytes": 2434,
+      "kind": "ServiceTrafficPolicy",
+      "name": "tapr-v1",
+      "path": "services/tapr.yaml",
+      "sha256": "sha256:79cc4baa1fd25e6166e56e013b9a5d3c4db751dde54ca3035fd7f3c78b5caef4",
+      "specDigest": "sha256:3327eb1da7c5b4503f93ca86835493ccd9aea26c14db82218bab60faee5ee291"
+    },
+    {
+      "bytes": 4045,
+      "kind": "ServiceTrafficPolicy",
+      "name": "vault-v1",
+      "path": "services/vault.yaml",
+      "sha256": "sha256:c680314501de29662a4548a9f993848a7d4f592a58aabafbf0fcfe18cbdada23",
+      "specDigest": "sha256:2fcf9d7b797899344e57f3a9da3e243886165a14449576dfd4f4c80aee0ed7da"
+    },
+    {
+      "bytes": 512,
+      "kind": "ServiceTrafficPolicy",
+      "name": "wizard-v1",
+      "path": "services/wizard.yaml",
+      "sha256": "sha256:f1d1f252e6efdf25fe91737708a5bc1654b5f62cb408c50d23972ce48252a196",
+      "specDigest": "sha256:b9dded32f35c1a46a594b1d79cc27ff2fbddc5a023f7868c193cb59c33a46904"
+    },
+    {
+      "bytes": 2549,
+      "kind": "PlatformTrafficPolicy",
+      "name": "platform",
+      "path": "platform.yaml",
+      "sha256": "sha256:abbae956df2c67a253ea4b1465eab70040f439e450b069ebee3729951f549b2e",
+      "specDigest": "sha256:edb3d4e654f84539ba5d539cba7782e4a387ecefdafb32c7d8f0420316cd50b8"
+    }
+  ],
+  "sourceCommit": "6e8a49eabbeb02ebffdd210cd24a44c62ff99e8a"
+}

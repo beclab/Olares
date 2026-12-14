@@ -1,0 +1,2263 @@
+{
+  "apiVersion": "traffic.olares.io/v1alpha1",
+  "kind": "ServiceTrafficPolicy",
+  "metadata": {
+    "name": "platform-v1"
+  },
+  "spec": {
+    "rules": {
+      "callers": {
+        "app-gateway-proxy": {
+          "namespace": "os-gateway",
+          "selector": {
+            "app.kubernetes.io/component": "proxy",
+            "app.kubernetes.io/managed-by": "envoy-gateway",
+            "app.kubernetes.io/name": "envoy",
+            "gateway.envoyproxy.io/owning-gateway-name": "app-gateway",
+            "gateway.envoyproxy.io/owning-gateway-namespace": "os-gateway"
+          },
+          "serviceAccount": "app-gateway-proxy"
+        },
+        "app-service-runtime": {
+          "namespace": "os-framework",
+          "selector": {
+            "tier": "app-service"
+          },
+          "serviceAccount": "app-service-runtime"
+        },
+        "bfl-vault": {
+          "namespace": "os-framework",
+          "selector": {
+            "app": "vault-server"
+          },
+          "serviceAccount": "bfl-vault"
+        },
+        "provider-sa": {
+          "namespace": "os-framework",
+          "selector": {
+            "app": "system-provider"
+          },
+          "serviceAccount": "provider-sa"
+        }
+      },
+      "clusterUDP": [
+        "kube-system",
+        "kubesphere-system",
+        "kubesphere-monitoring-system",
+        "os-framework",
+        "os-platform",
+        "os-network",
+        "os-gateway",
+        "os-mesh",
+        "os-protected"
+      ],
+      "defaultApproval": {
+        "enabled": true,
+        "ownership": "User",
+        "relation": "SameUser",
+        "requirePlatformReview": [
+          "PlatformReview"
+        ],
+        "workloadClass": "Application"
+      },
+      "frameworkPrincipals": {
+        "app-service": "os-framework/app-service-runtime",
+        "desktop": "tenant-space/system-frontend",
+        "gateway": "os-gateway/app-gateway-proxy",
+        "legacy-proxy": "tenant-system/bytetrade-sys-ops",
+        "market": "os-framework/market-sa",
+        "provider": "os-framework/provider-sa",
+        "vault": "os-framework/bfl-vault"
+      },
+      "ingressManifests": {
+        "catalog-probe": {
+          "objects": [
+            {
+              "apiVersion": "networking.k8s.io/v1",
+              "kind": "NetworkPolicy",
+              "metadata": {
+                "name": "app-admission-catalog-probe-ingress",
+                "namespace": "os-framework"
+              },
+              "spec": {
+                "ingress": [
+                  {
+                    "from": [
+                      {
+                        "namespaceSelector": {
+                          "matchLabels": {
+                            "kubernetes.io/metadata.name": "kube-system"
+                          }
+                        },
+                        "podSelector": {
+                          "matchLabels": {
+                            "app.kubernetes.io/name": "olares-traffic-policy-controller"
+                          }
+                        }
+                      },
+                      {
+                        "podSelector": {
+                          "matchLabels": {
+                            "tier": "app-admission"
+                          }
+                        }
+                      }
+                    ],
+                    "ports": [
+                      {
+                        "port": 8433,
+                        "protocol": "TCP"
+                      }
+                    ]
+                  }
+                ],
+                "podSelector": {
+                  "matchLabels": {
+                    "tier": "app-admission"
+                  }
+                },
+                "policyTypes": [
+                  "Ingress"
+                ]
+              }
+            }
+          ]
+        },
+        "gateway-callers": {
+          "objects": [
+            {
+              "apiVersion": "networking.k8s.io/v1",
+              "kind": "NetworkPolicy",
+              "metadata": {
+                "labels": {
+                  "app.kubernetes.io/component": "linkerd-mesh",
+                  "app.kubernetes.io/name": "app-gateway"
+                },
+                "name": "olares-platform-gateway-mesh-callers",
+                "namespace": "os-gateway"
+              },
+              "spec": {
+                "ingress": [
+                  {
+                    "from": [
+                      {
+                        "namespaceSelector": {
+                          "matchExpressions": [
+                            {
+                              "key": "bytetrade.io/ns-owner",
+                              "operator": "Exists"
+                            }
+                          ]
+                        },
+                        "podSelector": {
+                          "matchLabels": {
+                            "linkerd.io/control-plane-ns": "os-mesh"
+                          }
+                        }
+                      },
+                      {
+                        "namespaceSelector": {
+                          "matchLabels": {
+                            "bytetrade.io/ns-type": "system"
+                          }
+                        },
+                        "podSelector": {
+                          "matchLabels": {
+                            "linkerd.io/control-plane-ns": "os-mesh"
+                          }
+                        }
+                      }
+                    ],
+                    "ports": [
+                      {
+                        "port": 4143,
+                        "protocol": "TCP"
+                      }
+                    ]
+                  }
+                ],
+                "podSelector": {
+                  "matchLabels": {
+                    "app.kubernetes.io/component": "proxy",
+                    "app.kubernetes.io/managed-by": "envoy-gateway",
+                    "app.kubernetes.io/name": "envoy",
+                    "gateway.envoyproxy.io/owning-gateway-name": "app-gateway",
+                    "gateway.envoyproxy.io/owning-gateway-namespace": "os-gateway",
+                    "linkerd.io/control-plane-ns": "os-mesh"
+                  }
+                },
+                "policyTypes": [
+                  "Ingress"
+                ]
+              }
+            }
+          ]
+        },
+        "gateway-jwks-ingress": {
+          "objects": [
+            {
+              "apiVersion": "networking.k8s.io/v1",
+              "kind": "NetworkPolicy",
+              "metadata": {
+                "labels": {
+                  "app.kubernetes.io/component": "caller-jwt"
+                },
+                "name": "olares-platform-gateway-jwks-ingress",
+                "namespace": "os-framework"
+              },
+              "spec": {
+                "ingress": [
+                  {
+                    "from": [
+                      {
+                        "namespaceSelector": {
+                          "matchLabels": {
+                            "kubernetes.io/metadata.name": "os-gateway"
+                          }
+                        },
+                        "podSelector": {
+                          "matchLabels": {
+                            "app.kubernetes.io/component": "proxy",
+                            "app.kubernetes.io/managed-by": "envoy-gateway",
+                            "app.kubernetes.io/name": "envoy",
+                            "gateway.envoyproxy.io/owning-gateway-name": "app-gateway",
+                            "gateway.envoyproxy.io/owning-gateway-namespace": "os-gateway",
+                            "linkerd.io/control-plane-ns": "os-mesh"
+                          }
+                        }
+                      }
+                    ],
+                    "ports": [
+                      {
+                        "port": "jwks",
+                        "protocol": "TCP"
+                      }
+                    ]
+                  }
+                ],
+                "podSelector": {
+                  "matchLabels": {
+                    "tier": "app-service"
+                  }
+                },
+                "policyTypes": [
+                  "Ingress"
+                ]
+              }
+            }
+          ]
+        },
+        "linkerd-discovery": {
+          "objects": [
+            {
+              "apiVersion": "networking.k8s.io/v1",
+              "kind": "NetworkPolicy",
+              "metadata": {
+                "labels": {
+                  "app.kubernetes.io/component": "linkerd-mesh",
+                  "app.kubernetes.io/name": "app-gateway"
+                },
+                "name": "olares-platform-linkerd-discovery",
+                "namespace": "os-mesh"
+              },
+              "spec": {
+                "ingress": [
+                  {
+                    "from": [
+                      {
+                        "namespaceSelector": {},
+                        "podSelector": {
+                          "matchLabels": {
+                            "linkerd.io/control-plane-ns": "os-mesh"
+                          }
+                        }
+                      },
+                      {
+                        "namespaceSelector": {
+                          "matchExpressions": [
+                            {
+                              "key": "kubernetes.io/metadata.name",
+                              "operator": "In",
+                              "values": [
+                                "os-framework",
+                                "os-platform",
+                                "os-protected"
+                              ]
+                            }
+                          ]
+                        },
+                        "podSelector": {
+                          "matchLabels": {
+                            "traffic.olares.io/platform-mesh": "true"
+                          }
+                        }
+                      },
+                      {
+                        "namespaceSelector": {
+                          "matchExpressions": [
+                            {
+                              "key": "bytetrade.io/ns-type",
+                              "operator": "In",
+                              "values": [
+                                "user-internal",
+                                "user-space"
+                              ]
+                            }
+                          ]
+                        },
+                        "podSelector": {
+                          "matchLabels": {
+                            "traffic.olares.io/platform-mesh": "true"
+                          }
+                        }
+                      }
+                    ],
+                    "ports": [
+                      {
+                        "port": 8086,
+                        "protocol": "TCP"
+                      },
+                      {
+                        "port": 8090,
+                        "protocol": "TCP"
+                      }
+                    ]
+                  }
+                ],
+                "podSelector": {
+                  "matchLabels": {
+                    "linkerd.io/control-plane-component": "destination",
+                    "linkerd.io/control-plane-ns": "os-mesh"
+                  }
+                },
+                "policyTypes": [
+                  "Ingress"
+                ]
+              }
+            }
+          ]
+        },
+        "linkerd-identity": {
+          "objects": [
+            {
+              "apiVersion": "networking.k8s.io/v1",
+              "kind": "NetworkPolicy",
+              "metadata": {
+                "labels": {
+                  "app.kubernetes.io/component": "linkerd-mesh",
+                  "app.kubernetes.io/name": "app-gateway"
+                },
+                "name": "olares-platform-linkerd-identity",
+                "namespace": "os-mesh"
+              },
+              "spec": {
+                "ingress": [
+                  {
+                    "from": [
+                      {
+                        "namespaceSelector": {},
+                        "podSelector": {
+                          "matchLabels": {
+                            "linkerd.io/control-plane-ns": "os-mesh"
+                          }
+                        }
+                      },
+                      {
+                        "namespaceSelector": {
+                          "matchExpressions": [
+                            {
+                              "key": "kubernetes.io/metadata.name",
+                              "operator": "In",
+                              "values": [
+                                "os-framework",
+                                "os-platform",
+                                "os-protected"
+                              ]
+                            }
+                          ]
+                        },
+                        "podSelector": {
+                          "matchLabels": {
+                            "traffic.olares.io/platform-mesh": "true"
+                          }
+                        }
+                      },
+                      {
+                        "namespaceSelector": {
+                          "matchExpressions": [
+                            {
+                              "key": "bytetrade.io/ns-type",
+                              "operator": "In",
+                              "values": [
+                                "user-internal",
+                                "user-space"
+                              ]
+                            }
+                          ]
+                        },
+                        "podSelector": {
+                          "matchLabels": {
+                            "traffic.olares.io/platform-mesh": "true"
+                          }
+                        }
+                      }
+                    ],
+                    "ports": [
+                      {
+                        "port": 8080,
+                        "protocol": "TCP"
+                      }
+                    ]
+                  }
+                ],
+                "podSelector": {
+                  "matchLabels": {
+                    "linkerd.io/control-plane-component": "identity",
+                    "linkerd.io/control-plane-ns": "os-mesh"
+                  }
+                },
+                "policyTypes": [
+                  "Ingress"
+                ]
+              }
+            }
+          ]
+        },
+        "middleware-native": {
+          "objects": [
+            {
+              "apiVersion": "networking.k8s.io/v1",
+              "kind": "NetworkPolicy",
+              "metadata": {
+                "name": "allow-citus-tcp-5432",
+                "namespace": "os-platform"
+              },
+              "spec": {
+                "ingress": [
+                  {
+                    "from": [
+                      {
+                        "namespaceSelector": {
+                          "matchLabels": {
+                            "kubernetes.io/metadata.name": "os-framework"
+                          }
+                        },
+                        "podSelector": {
+                          "matchExpressions": [
+                            {
+                              "key": "app",
+                              "operator": "In",
+                              "values": [
+                                "appstore",
+                                "download",
+                                "files",
+                                "notifications-server",
+                                "search3",
+                                "search3monitor"
+                              ]
+                            }
+                          ]
+                        }
+                      },
+                      {
+                        "namespaceSelector": {
+                          "matchLabels": {
+                            "kubernetes.io/metadata.name": "os-framework"
+                          }
+                        },
+                        "podSelector": {
+                          "matchLabels": {
+                            "tier": "seafile"
+                          }
+                        }
+                      },
+                      {
+                        "podSelector": {
+                          "matchLabels": {
+                            "app": "tapr-middleware"
+                          }
+                        }
+                      }
+                    ],
+                    "ports": [
+                      {
+                        "port": 5432,
+                        "protocol": "TCP"
+                      }
+                    ]
+                  }
+                ],
+                "podSelector": {
+                  "matchLabels": {
+                    "app": "citus",
+                    "app.kubernetes.io/name": "citus"
+                  }
+                },
+                "policyTypes": [
+                  "Ingress"
+                ]
+              }
+            },
+            {
+              "apiVersion": "networking.k8s.io/v1",
+              "kind": "NetworkPolicy",
+              "metadata": {
+                "name": "allow-citus-coordinator-tcp-5432",
+                "namespace": "os-platform"
+              },
+              "spec": {
+                "ingress": [
+                  {
+                    "from": [
+                      {
+                        "namespaceSelector": {
+                          "matchLabels": {
+                            "bytetrade.io/ns-type": "user-space"
+                          }
+                        },
+                        "podSelector": {
+                          "matchLabels": {
+                            "app": "olares-app",
+                            "linkerd.io/control-plane-ns": "os-mesh",
+                            "traffic.olares.io/platform-mesh": "true"
+                          }
+                        }
+                      },
+                      {
+                        "namespaceSelector": {
+                          "matchLabels": {
+                            "bytetrade.io/ns-type": "user-internal"
+                          }
+                        },
+                        "podSelector": {
+                          "matchLabels": {
+                            "app": "systemserver",
+                            "linkerd.io/control-plane-ns": "os-mesh"
+                          }
+                        }
+                      },
+                      {
+                        "namespaceSelector": {
+                          "matchLabels": {
+                            "kubernetes.io/metadata.name": "os-framework"
+                          }
+                        },
+                        "podSelector": {
+                          "matchLabels": {
+                            "app": "vault-server"
+                          }
+                        }
+                      },
+                      {
+                        "podSelector": {
+                          "matchLabels": {
+                            "app": "argo-server"
+                          }
+                        }
+                      },
+                      {
+                        "podSelector": {
+                          "matchLabels": {
+                            "app": "workflow-controller"
+                          }
+                        }
+                      }
+                    ],
+                    "ports": [
+                      {
+                        "port": 5432,
+                        "protocol": "TCP"
+                      }
+                    ]
+                  }
+                ],
+                "podSelector": {
+                  "matchLabels": {
+                    "app": "citus",
+                    "app.kubernetes.io/name": "citus",
+                    "statefulset.kubernetes.io/pod-name": "citus-0"
+                  }
+                },
+                "policyTypes": [
+                  "Ingress"
+                ]
+              }
+            },
+            {
+              "apiVersion": "networking.k8s.io/v1",
+              "kind": "NetworkPolicy",
+              "metadata": {
+                "name": "allow-nats-tcp-4222",
+                "namespace": "os-platform"
+              },
+              "spec": {
+                "ingress": [
+                  {
+                    "from": [
+                      {
+                        "namespaceSelector": {
+                          "matchLabels": {
+                            "bytetrade.io/ns-type": "user-space"
+                          }
+                        },
+                        "podSelector": {
+                          "matchLabels": {
+                            "app": "olares-app",
+                            "linkerd.io/control-plane-ns": "os-mesh",
+                            "traffic.olares.io/platform-mesh": "true"
+                          }
+                        }
+                      },
+                      {
+                        "namespaceSelector": {
+                          "matchLabels": {
+                            "kubernetes.io/metadata.name": "os-framework"
+                          }
+                        },
+                        "podSelector": {
+                          "matchExpressions": [
+                            {
+                              "key": "app",
+                              "operator": "In",
+                              "values": [
+                                "appstore",
+                                "download",
+                                "files",
+                                "notifications-server",
+                                "search3",
+                                "search3monitor"
+                              ]
+                            }
+                          ]
+                        }
+                      },
+                      {
+                        "namespaceSelector": {
+                          "matchLabels": {
+                            "kubernetes.io/metadata.name": "os-framework"
+                          }
+                        },
+                        "podSelector": {
+                          "matchLabels": {
+                            "tier": "seafile"
+                          }
+                        }
+                      },
+                      {
+                        "namespaceSelector": {
+                          "matchLabels": {
+                            "bytetrade.io/ns-type": "user-internal"
+                          }
+                        },
+                        "podSelector": {
+                          "matchLabels": {
+                            "app": "systemserver",
+                            "linkerd.io/control-plane-ns": "os-mesh"
+                          }
+                        }
+                      },
+                      {
+                        "podSelector": {
+                          "matchLabels": {
+                            "app": "tapr-middleware"
+                          }
+                        }
+                      }
+                    ],
+                    "ports": [
+                      {
+                        "port": 4222,
+                        "protocol": "TCP"
+                      }
+                    ]
+                  }
+                ],
+                "podSelector": {
+                  "matchLabels": {
+                    "app.kubernetes.io/component": "nats",
+                    "app.kubernetes.io/instance": "nats",
+                    "app.kubernetes.io/name": "nats"
+                  }
+                },
+                "policyTypes": [
+                  "Ingress"
+                ]
+              }
+            },
+            {
+              "apiVersion": "networking.k8s.io/v1",
+              "kind": "NetworkPolicy",
+              "metadata": {
+                "name": "allow-kvrocks-tcp-6666",
+                "namespace": "os-platform"
+              },
+              "spec": {
+                "ingress": [
+                  {
+                    "from": [
+                      {
+                        "namespaceSelector": {
+                          "matchLabels": {
+                            "bytetrade.io/ns-type": "user-space"
+                          }
+                        },
+                        "podSelector": {
+                          "matchLabels": {
+                            "app": "olares-app",
+                            "linkerd.io/control-plane-ns": "os-mesh",
+                            "traffic.olares.io/platform-mesh": "true"
+                          }
+                        }
+                      },
+                      {
+                        "namespaceSelector": {
+                          "matchLabels": {
+                            "bytetrade.io/ns-type": "user-internal"
+                          }
+                        },
+                        "podSelector": {
+                          "matchLabels": {
+                            "app": "systemserver",
+                            "linkerd.io/control-plane-ns": "os-mesh"
+                          }
+                        }
+                      },
+                      {
+                        "podSelector": {
+                          "matchLabels": {
+                            "app": "tapr-middleware"
+                          }
+                        }
+                      }
+                    ],
+                    "ports": [
+                      {
+                        "port": 6666,
+                        "protocol": "TCP"
+                      }
+                    ]
+                  }
+                ],
+                "podSelector": {
+                  "matchLabels": {
+                    "app": "kvrocks",
+                    "app.kubernetes.io/name": "kvrocks"
+                  }
+                },
+                "policyTypes": [
+                  "Ingress"
+                ]
+              }
+            }
+          ]
+        },
+        "tenant-systemserver": {
+          "objects": [
+            {
+              "apiVersion": "networking.k8s.io/v1",
+              "kind": "NetworkPolicy",
+              "metadata": {
+                "name": "olares-systemserver-bootstrap-mesh-ingress",
+                "namespace": "tenant-system"
+              },
+              "spec": {
+                "ingress": [
+                  {
+                    "from": [
+                      {
+                        "namespaceSelector": {
+                          "matchLabels": {
+                            "kubernetes.io/metadata.name": "os-framework"
+                          }
+                        },
+                        "podSelector": {
+                          "matchLabels": {
+                            "app": "authelia-backend",
+                            "linkerd.io/control-plane-ns": "os-mesh"
+                          }
+                        }
+                      },
+                      {
+                        "namespaceSelector": {
+                          "matchLabels": {
+                            "kubernetes.io/metadata.name": "tenant-space"
+                          }
+                        },
+                        "podSelector": {
+                          "matchLabels": {
+                            "app": "olares-app",
+                            "linkerd.io/control-plane-ns": "os-mesh"
+                          }
+                        }
+                      }
+                    ],
+                    "ports": [
+                      {
+                        "port": 4143,
+                        "protocol": "TCP"
+                      }
+                    ]
+                  }
+                ],
+                "podSelector": {
+                  "matchLabels": {
+                    "app": "systemserver",
+                    "linkerd.io/control-plane-ns": "os-mesh"
+                  }
+                },
+                "policyTypes": [
+                  "Ingress"
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "legacyProxyServices": {
+        "auth": [
+          "os-framework.authelia-backend-9091"
+        ],
+        "files": [
+          "os-framework.files-service-80"
+        ],
+        "market": [
+          "os-framework.appstore-svc-81"
+        ],
+        "monitoring": [
+          "os-framework.monitoring-server-80"
+        ],
+        "native": [
+          "os-platform.nats-4222",
+          "os-platform.redis-cluster-proxy-6379",
+          "os-platform.lldap-service-17170"
+        ],
+        "vault": [
+          "os-framework.vault-server-3000-legacy"
+        ]
+      },
+      "listeners": {
+        "systemserver-api": {
+          "port": 80,
+          "selector": {
+            "app": "systemserver"
+          }
+        }
+      },
+      "meshManifests": {
+        "access-internal-gateway": {
+          "objects": [
+            {
+              "apiVersion": "policy.linkerd.io/v1beta3",
+              "kind": "Server",
+              "metadata": {
+                "name": "app-access-internal-server",
+                "namespace": "os-gateway"
+              },
+              "spec": {
+                "accessPolicy": "deny",
+                "podSelector": {
+                  "matchLabels": {
+                    "app.kubernetes.io/component": "proxy",
+                    "app.kubernetes.io/managed-by": "envoy-gateway",
+                    "gateway.envoyproxy.io/owning-gateway-name": "app-access-internal",
+                    "gateway.envoyproxy.io/owning-gateway-namespace": "os-gateway"
+                  }
+                },
+                "port": 8080,
+                "proxyProtocol": "HTTP/1"
+              }
+            }
+          ]
+        },
+        "activation-mesh": {
+          "definition": "{{- $tenant := .Tenant -}}\n{{- $space := printf \"user-space-%s\" $tenant -}}\n{{- $system := printf \"user-system-%s\" $tenant -}}\n{{- if or (gt (len $tenant) 51) (not (regexMatch \"^[a-z0-9]([-a-z0-9]*[a-z0-9])?$\" $tenant)) (ne .Namespace $space) -}}\n{{- fail \"activation policies require the tenant launcher namespace\" -}}\n{{- end -}}\n{{- range $port := list 28080 9091 3000 }}\n---\napiVersion: policy.linkerd.io/v1beta3\nkind: Server\nmetadata:\n  name: systemserver-existing-{{ $port }}\n  namespace: {{ $system }}\n  {{- if eq $port 9091 }}\n  labels:\n    traffic.olares.io/auth-proxy-http: strict\n  {{- end }}\nspec:\n  podSelector:\n    matchLabels:\n      app: systemserver\n  port: {{ $port }}\n  proxyProtocol: HTTP/1\n  accessPolicy: deny\n{{- end }}\n{{- $login := dict \"name\" \"bfl-login\" \"namespace\" $space -}}\n{{- $desktop := dict \"name\" \"system-frontend\" \"namespace\" $space -}}\n{{- $wizard := dict \"name\" \"bfl-wizard\" \"namespace\" $space -}}\n{{- $bfl := dict \"name\" \"bytetrade-controller\" \"namespace\" $space -}}\n{{- $reset := printf \"/api/reset/%s/password\" $tenant -}}\n{{- $market := printf \"%s/market\" $space -}}\n{{- $marketPath := \"/app-store/api/v2/market/data\" -}}\n{{- $rules := list\n    (dict \"name\" \"activation-password\" \"port\" 28080 \"path\" $reset \"type\" \"Exact\" \"method\" \"POST\" \"accounts\" (list $bfl))\n    (dict \"name\" \"activation-password-deny\" \"port\" 28080 \"path\" \"/api/reset\" \"type\" \"PathPrefix\")\n -}}\n{{- range .SystemRoutes }}{{- $rules = append $rules . }}{{- end -}}\n{{- if .ProviderCompatibility -}}\n{{- /* Ordinary Provider requests are authorized by system-server's application RBAC. */ -}}\n{{- $rules = append $rules (dict \"name\" \"activation-provider\" \"port\" 28080 \"path\" \"/\" \"type\" \"PathPrefix\" \"providerRBAC\" true) -}}\n{{- else -}}\n{{- $rules = append $rules (dict \"name\" \"activation-provider\" \"port\" 28080 \"path\" \"/\" \"type\" \"Exact\" \"providerGuard\" true) -}}\n{{- $rules = append $rules (dict \"name\" (printf \"systemserver-provider-%s\" (trunc 24 (sha256sum (printf \"%s GET %s\" $market $marketPath))))\n    \"port\" 28080 \"path\" $marketPath \"type\" \"Exact\" \"method\" \"GET\" \"accounts\" (list $desktop) \"selector\" (printf \"ref:v1/%s\" $market)) -}}\n{{- end -}}\n{{- range $auth := list\n    (dict \"method\" \"GET\"  \"path\" \"/api/state\"             \"accounts\" (list $login))\n    (dict \"method\" \"POST\" \"path\" \"/api/firstfactor\"       \"accounts\" (list $login $wizard))\n    (dict \"method\" \"POST\" \"path\" \"/api/secondfactor/totp\" \"accounts\" (list $login $wizard))\n    (dict \"method\" \"POST\" \"path\" \"/api/refresh\"           \"accounts\" (list $login $desktop $wizard))\n    (dict \"method\" \"POST\" \"path\" \"/api/logout\"            \"accounts\" (list $login))\n    (dict \"method\" \"POST\" \"path\" $reset                   \"accounts\" (list $desktop)) -}}\n{{- $name := printf \"auth-proxy-http-%s\" (trunc 24 (sha256sum (printf \"%s %s\" $auth.method $auth.path))) -}}\n{{- $rules = append $rules (merge $auth (dict \"name\" $name \"port\" 9091 \"type\" \"Exact\")) -}}\n{{- end -}}\n{{- range $rule := $rules }}\n---\napiVersion: gateway.networking.k8s.io/v1\nkind: HTTPRoute\nmetadata:\n  name: {{ $rule.name }}\n  namespace: {{ $system }}\n  {{- if $rule.providerGuard }}\n  labels:\n    traffic.olares.io/provider-http: strict\n  {{- end }}\nspec:\n  parentRefs:\n    - group: policy.linkerd.io\n      kind: Server\n      name: systemserver-existing-{{ $rule.port }}\n  rules:\n    - matches:\n        {{- $paths := $rule.paths | default (list $rule.path) }}\n        {{- range $path := $paths }}\n        {{- range $method := $rule.methods | default (list $rule.method) }}\n        - path:\n            type: {{ $rule.type }}\n            value: {{ $path | quote }}\n          {{- with $method }}\n          method: {{ . }}\n          {{- end }}\n          {{- with $rule.selector }}\n          headers:\n            - name: X-Provider-Proxy\n              type: Exact\n              value: {{ . | quote }}\n          {{- end }}\n        {{- end }}\n        {{- end }}\n{{- if or $rule.accounts $rule.providerRBAC }}\n---\napiVersion: policy.linkerd.io/v1alpha1\nkind: MeshTLSAuthentication\nmetadata:\n  name: {{ $rule.name }}\n  namespace: {{ $system }}\nspec:\n  {{- if $rule.providerRBAC }}\n  identities: [\"*.serviceaccount.identity.os-mesh.cluster.local\"]\n  {{- else }}\n  identityRefs:\n    {{- range $sa := $rule.accounts }}\n    - kind: ServiceAccount\n      name: {{ $sa.name | quote }}\n      namespace: {{ $sa.namespace | quote }}\n    {{- end }}\n  {{- end }}\n---\napiVersion: policy.linkerd.io/v1alpha1\nkind: AuthorizationPolicy\nmetadata:\n  name: {{ $rule.name }}\n  namespace: {{ $system }}\nspec:\n  targetRef:\n    group: gateway.networking.k8s.io\n    kind: HTTPRoute\n    name: {{ $rule.name }}\n  requiredAuthenticationRefs:\n    - group: policy.linkerd.io\n      kind: MeshTLSAuthentication\n      name: {{ $rule.name }}\n{{- end }}\n{{- end }}\n"
+        },
+        "l4-mtls-channel": {
+          "objects": [
+            {
+              "apiVersion": "policy.linkerd.io/v1beta3",
+              "kind": "Server",
+              "metadata": {
+                "name": "app-gateway-entry-mtls",
+                "namespace": "os-gateway"
+              },
+              "spec": {
+                "accessPolicy": "all-unauthenticated",
+                "podSelector": {
+                  "matchLabels": {
+                    "app.kubernetes.io/component": "proxy",
+                    "app.kubernetes.io/managed-by": "envoy-gateway",
+                    "app.kubernetes.io/name": "envoy",
+                    "gateway.envoyproxy.io/owning-gateway-name": "app-gateway",
+                    "gateway.envoyproxy.io/owning-gateway-namespace": "os-gateway"
+                  }
+                },
+                "port": 8443,
+                "proxyProtocol": "TLS"
+              }
+            },
+            {
+              "apiVersion": "policy.linkerd.io/v1beta3",
+              "kind": "Server",
+              "metadata": {
+                "name": "app-gateway-entry-authz",
+                "namespace": "os-gateway"
+              },
+              "spec": {
+                "accessPolicy": "all-unauthenticated",
+                "podSelector": {
+                  "matchLabels": {
+                    "app.kubernetes.io/component": "proxy",
+                    "app.kubernetes.io/managed-by": "envoy-gateway",
+                    "app.kubernetes.io/name": "envoy",
+                    "gateway.envoyproxy.io/owning-gateway-name": "app-gateway",
+                    "gateway.envoyproxy.io/owning-gateway-namespace": "os-gateway"
+                  }
+                },
+                "port": 9444,
+                "proxyProtocol": "TLS"
+              }
+            }
+          ]
+        },
+        "nonce-mesh": {
+          "definition": "{{- $autheliaSA := .AutheliaAccount -}}\n{{- if or (gt (len .Tenant) 51) (not (regexMatch \"^[a-z0-9]([-a-z0-9]*[a-z0-9])?$\" .Tenant)) (ne .Namespace (printf \"user-space-%s\" .Tenant)) -}}\n{{- fail \"registry policies require the owning tenant namespace\" -}}\n{{- end -}}\n{{- $ns := printf \"user-system-%s\" .Tenant -}}\n---\napiVersion: policy.linkerd.io/v1beta3\nkind: Server\nmetadata:\n  name: systemserver-api\n  namespace: {{ $ns }}\nspec:\n  podSelector:\n    matchLabels:\n      app: systemserver\n  port: 80\n  proxyProtocol: HTTP/1\n  accessPolicy: deny\n---\n# No catch-all route may overlap nonce. Noncanonical requests fail closed.\napiVersion: gateway.networking.k8s.io/v1\nkind: HTTPRoute\nmetadata:\n  name: systemserver-nonce\n  namespace: {{ $ns }}\nspec:\n  parentRefs:\n    - group: policy.linkerd.io\n      kind: Server\n      name: systemserver-api\n  rules:\n    - matches:\n        - path:\n            type: Exact\n            value: /permission/v1alpha1/nonce\n          method: GET\n---\napiVersion: policy.linkerd.io/v1alpha1\nkind: MeshTLSAuthentication\nmetadata:\n  name: systemserver-nonce\n  namespace: {{ $ns }}\nspec:\n  identityRefs:\n    - kind: ServiceAccount\n      name: {{ $autheliaSA }}\n      namespace: os-framework\n---\napiVersion: policy.linkerd.io/v1alpha1\nkind: AuthorizationPolicy\nmetadata:\n  name: systemserver-nonce\n  namespace: {{ $ns }}\nspec:\n  targetRef:\n    group: gateway.networking.k8s.io\n    kind: HTTPRoute\n    name: systemserver-nonce\n  requiredAuthenticationRefs:\n    - group: policy.linkerd.io\n      kind: MeshTLSAuthentication\n      name: systemserver-nonce\n---\napiVersion: gateway.networking.k8s.io/v1\nkind: HTTPRoute\nmetadata:\n  name: systemserver-api-existing\n  namespace: {{ $ns }}\nspec:\n  parentRefs:\n    - group: policy.linkerd.io\n      kind: Server\n      name: systemserver-api\n  rules:\n    - matches:\n        - method: POST\n          path: {type: Exact, value: /permission/v2alpha1/register}\n        - method: POST\n          path: {type: Exact, value: /permission/v2alpha1/unregister}\n        - method: POST\n          path: {type: Exact, value: /provider/v2alpha1/register}\n        - method: POST\n          path: {type: Exact, value: /provider/v2alpha1/unregister}\n---\napiVersion: policy.linkerd.io/v1alpha1\nkind: MeshTLSAuthentication\nmetadata:\n  name: systemserver-api-existing\n  namespace: {{ $ns }}\nspec:\n  identityRefs:\n    - kind: ServiceAccount\n      name: app-service-runtime\n      namespace: os-framework\n---\napiVersion: policy.linkerd.io/v1alpha1\nkind: AuthorizationPolicy\nmetadata:\n  name: systemserver-api-existing\n  namespace: {{ $ns }}\nspec:\n  targetRef:\n    group: gateway.networking.k8s.io\n    kind: HTTPRoute\n    name: systemserver-api-existing\n  requiredAuthenticationRefs:\n    - group: policy.linkerd.io\n      kind: MeshTLSAuthentication\n      name: systemserver-api-existing\n{{- range $port := list 6379 27017 5432 4222 3010 4568 8080 }}\n---\n# The remaining listeners use the cluster-authenticated transport profile.\napiVersion: policy.linkerd.io/v1beta3\nkind: Server\nmetadata:\n  name: systemserver-existing-{{ $port }}\n  namespace: {{ $ns }}\nspec:\n  podSelector:\n    matchLabels:\n      app: systemserver\n  port: {{ $port }}\n  {{- if eq $port 4222 }}\n  proxyProtocol: opaque\n  {{- end }}\n  accessPolicy: cluster-authenticated\n{{- end }}\n"
+        },
+        "provider-mesh": {
+          "definition": "{{- $tenant := default \"\" .Tenant -}}\n{{- if or (gt (len $tenant) 51) (not (regexMatch \"^[a-z0-9]([-a-z0-9]*[a-z0-9])?$\" $tenant)) -}}\n{{- fail \"Infisical provider mesh requires a valid tenant\" -}}\n{{- end -}}\n{{- $system := printf \"user-system-%s\" $tenant -}}\n{{- $name := printf \"infisical-%s\" $tenant -}}\n---\napiVersion: policy.linkerd.io/v1alpha1\nkind: MeshTLSAuthentication\nmetadata:\n  name: {{ $name }}\n  namespace: os-protected\nspec:\n  identityRefs:\n    - kind: ServiceAccount\n      namespace: {{ $system }}\n      name: bytetrade-sys-ops\n---\napiVersion: policy.linkerd.io/v1alpha1\nkind: AuthorizationPolicy\nmetadata:\n  name: {{ $name }}\n  namespace: os-protected\nspec:\n  targetRef:\n    group: gateway.networking.k8s.io\n    kind: HTTPRoute\n    name: infisical-provider-secrets\n  requiredAuthenticationRefs:\n    - group: policy.linkerd.io\n      kind: MeshTLSAuthentication\n      name: {{ $name }}\n"
+        },
+        "system-app-frontends": {
+          "definition": "{{- range $name, $port := dict \"control-hub\" 82 \"files\" 88 \"vault\" 89 \"market\" 90 }}\n---\napiVersion: policy.linkerd.io/v1beta3\nkind: Server\nmetadata:\n  name: {{ $name }}-frontend\n  namespace: {{ $.Namespace }}\nspec:\n  podSelector:\n    matchLabels:\n      app: olares-app\n  port: {{ $port }}\n  proxyProtocol: HTTP/1\n  accessPolicy: deny\n---\napiVersion: policy.linkerd.io/v1alpha1\nkind: MeshTLSAuthentication\nmetadata:\n  name: {{ $name }}-frontend-entry\n  namespace: {{ $.Namespace }}\nspec:\n  identityRefs:\n    - kind: ServiceAccount\n      name: app-gateway-proxy\n      namespace: os-gateway\n---\napiVersion: policy.linkerd.io/v1alpha1\nkind: AuthorizationPolicy\nmetadata:\n  name: {{ $name }}-frontend-entry\n  namespace: {{ $.Namespace }}\nspec:\n  targetRef:\n    group: policy.linkerd.io\n    kind: Server\n    name: {{ $name }}-frontend\n  requiredAuthenticationRefs:\n    - group: policy.linkerd.io\n      kind: MeshTLSAuthentication\n      name: {{ $name }}-frontend-entry\n{{- end }}\n"
+        }
+      },
+      "middleware": [
+        {
+          "callers": [
+            {
+              "flow": "app-service-nats",
+              "label": "tier",
+              "namespace": "os-framework",
+              "value": "app-service"
+            },
+            {
+              "flow": "backup-nats",
+              "label": "tier",
+              "namespace": "os-framework",
+              "value": "backup"
+            },
+            {
+              "flow": "authelia-nats",
+              "label": "app",
+              "namespace": "os-framework",
+              "value": "authelia-backend"
+            },
+            {
+              "flow": "lldap-nats",
+              "label": "app",
+              "namespace": "os-platform",
+              "value": "lldap"
+            },
+            {
+              "flow": "vault-nats",
+              "label": "app",
+              "namespace": "os-framework",
+              "value": "vault-server"
+            }
+          ],
+          "namedTarget": "nats",
+          "policy": "allow-nats-tcp-4222",
+          "port": 4222,
+          "service": "nats",
+          "targetPort": 4222
+        },
+        {
+          "callers": [
+            {
+              "flow": "lldap-citus",
+              "label": "app",
+              "namespace": "os-platform",
+              "value": "lldap"
+            },
+            {
+              "flow": "authelia-citus",
+              "label": "app",
+              "namespace": "os-framework",
+              "value": "authelia-backend"
+            },
+            {
+              "flow": "infisical-citus",
+              "label": "app",
+              "namespace": "os-protected",
+              "value": "infisical"
+            },
+            {
+              "flow": "vault-citus",
+              "label": "app",
+              "namespace": "os-framework",
+              "value": "vault-server"
+            }
+          ],
+          "policy": "allow-citus-tcp-5432",
+          "port": 5432,
+          "service": "citus-headless",
+          "targetPort": 5432
+        },
+        {
+          "callers": [
+            {
+              "flow": "infisical-kvrocks",
+              "label": "app",
+              "namespace": "os-protected",
+              "value": "infisical"
+            },
+            {
+              "flow": "fsnotify-kvrocks",
+              "label": "app",
+              "namespace": "os-platform",
+              "value": "jfsnotify-proxy"
+            },
+            {
+              "flow": "fsnotify-daemon-kvrocks",
+              "label": "app",
+              "namespace": "os-platform",
+              "value": "jfsnotify-daemon"
+            },
+            {
+              "flow": "files-kvrocks",
+              "label": "app",
+              "namespace": "os-framework",
+              "value": "files"
+            }
+          ],
+          "policy": "allow-kvrocks-tcp-6666",
+          "port": 6379,
+          "service": "redis-cluster-proxy",
+          "targetPort": 6666
+        }
+      ],
+      "namespaceTransport": {
+        "meshSelector": {
+          "matchExpressions": [
+            {
+              "key": "traffic.olares.io/protected-http",
+              "operator": "NotIn",
+              "values": [
+                "required"
+              ]
+            },
+            {
+              "key": "tier",
+              "operator": "NotIn",
+              "values": [
+                "app-admission",
+                "app-service"
+              ]
+            },
+            {
+              "key": "app",
+              "operator": "NotIn",
+              "values": [
+                "systemserver",
+                "infisical",
+                "tapr-middleware",
+                "appstore",
+                "authelia-backend"
+              ]
+            },
+            {
+              "key": "app.kubernetes.io/managed-by",
+              "operator": "NotIn",
+              "values": [
+                "envoy-gateway"
+              ]
+            }
+          ],
+          "matchLabels": {
+            "linkerd.io/control-plane-ns": "os-mesh"
+          }
+        },
+        "openNamespace": "os-gpu",
+        "proxyPort": 4143,
+        "udpSelector": {
+          "matchExpressions": [
+            {
+              "key": "traffic.olares.io/protected-http",
+              "operator": "NotIn",
+              "values": [
+                "required"
+              ]
+            },
+            {
+              "key": "traffic.olares.io/app-service-api-mtls",
+              "operator": "NotIn",
+              "values": [
+                "required"
+              ]
+            }
+          ]
+        }
+      },
+      "nativeIngressPolicies": [
+        "olares-platform-headscale-host-ingress",
+        "olares-platform-l4-host-ingress",
+        "olares-platform-lldap-existing-callers-ingress"
+      ],
+      "protectedHTTP": [
+        {
+          "callerRef": "app-service-runtime",
+          "id": "tapr-request-info",
+          "listenerRef": "tapr-http",
+          "method": "POST",
+          "path": {
+            "type": "Exact",
+            "value": "/middleware/v1/request/info"
+          }
+        },
+        {
+          "callerRef": "bfl-vault",
+          "id": "auth-vault-verify",
+          "listenerRef": "auth-backend-http",
+          "method": "GET",
+          "path": {
+            "type": "Exact",
+            "value": "/api/verify"
+          }
+        },
+        {
+          "callerRef": "bfl-vault",
+          "id": "auth-vault-totp-bind",
+          "listenerRef": "auth-backend-http",
+          "method": "POST",
+          "path": {
+            "type": "Exact",
+            "value": "/api/secondfactor/totp/identity/bind"
+          }
+        },
+        {
+          "callerRef": "app-gateway-proxy",
+          "id": "entry-session-get",
+          "listenerRef": "auth-backend-http",
+          "method": "GET",
+          "path": {
+            "type": "Exact",
+            "value": "/api/verify"
+          }
+        },
+        {
+          "callerRef": "app-gateway-proxy",
+          "id": "entry-session-head",
+          "listenerRef": "auth-backend-http",
+          "method": "HEAD",
+          "path": {
+            "type": "Exact",
+            "value": "/api/verify"
+          }
+        },
+        {
+          "callerRef": "app-gateway-proxy",
+          "id": "entry-session-post",
+          "listenerRef": "auth-backend-http",
+          "method": "POST",
+          "path": {
+            "type": "Exact",
+            "value": "/api/verify"
+          }
+        },
+        {
+          "callerRef": "app-gateway-proxy",
+          "id": "entry-session-put",
+          "listenerRef": "auth-backend-http",
+          "method": "PUT",
+          "path": {
+            "type": "Exact",
+            "value": "/api/verify"
+          }
+        },
+        {
+          "callerRef": "app-gateway-proxy",
+          "id": "entry-session-patch",
+          "listenerRef": "auth-backend-http",
+          "method": "PATCH",
+          "path": {
+            "type": "Exact",
+            "value": "/api/verify"
+          }
+        },
+        {
+          "callerRef": "app-gateway-proxy",
+          "id": "entry-session-delete",
+          "listenerRef": "auth-backend-http",
+          "method": "DELETE",
+          "path": {
+            "type": "Exact",
+            "value": "/api/verify"
+          }
+        },
+        {
+          "callerRef": "app-gateway-proxy",
+          "id": "entry-session-options",
+          "listenerRef": "auth-backend-http",
+          "method": "OPTIONS",
+          "path": {
+            "type": "Exact",
+            "value": "/api/verify"
+          }
+        },
+        {
+          "callerRef": "provider-sa",
+          "id": "auth-cli-password",
+          "listenerRef": "auth-backend-http",
+          "method": "POST",
+          "path": {
+            "type": "RegularExpression",
+            "value": "^/cli/api/reset/[a-z0-9]([-a-z0-9]*[a-z0-9])?/password$"
+          }
+        }
+      ],
+      "releaseMesh": [
+        {
+          "policies": [
+            "direct-activation"
+          ],
+          "profile": "os-framework",
+          "target": "os-framework"
+        },
+        {
+          "policies": [
+            "integration_mesh",
+            "infisical_mesh"
+          ],
+          "profile": "os-framework",
+          "target": "os-protected"
+        },
+        {
+          "policies": [
+            "access-internal-gateway",
+            "l4-mtls-channel"
+          ],
+          "profile": "os-framework",
+          "target": "os-gateway"
+        },
+        {
+          "policies": [
+            "bfl-api-mtls"
+          ],
+          "profile": "launcher",
+          "target": "tenant-space"
+        },
+        {
+          "policies": [
+            "bfl-app-list-mtls",
+            "bfl-tenant-api-mtls",
+            "bfl-vault-rpc-mtls"
+          ],
+          "profile": "launcher",
+          "target": "os-framework"
+        },
+        {
+          "policies": [
+            "nonce-mesh",
+            "activation-mesh"
+          ],
+          "profile": "systemserver",
+          "target": "tenant-system"
+        },
+        {
+          "policies": [
+            "system-app-frontends"
+          ],
+          "profile": "system-apps",
+          "target": "tenant-space"
+        },
+        {
+          "policies": [
+            "provider-mesh"
+          ],
+          "profile": "infisical",
+          "target": "os-protected"
+        }
+      ],
+      "staticIngress": [
+        "gateway-callers",
+        "linkerd-identity",
+        "linkerd-discovery",
+        "gateway-jwks-ingress",
+        "catalog-probe",
+        "headscale",
+        "tapr-http"
+      ],
+      "transportApiClients": [
+        {
+          "caller": "os-platform.zot",
+          "name": "zot"
+        },
+        {
+          "caller": "os-framework.app-service",
+          "name": "app-service"
+        },
+        {
+          "caller": "os-framework.app-admission",
+          "name": "app-admission"
+        },
+        {
+          "caller": "os-framework.backup",
+          "name": "backup"
+        },
+        {
+          "caller": "os-gateway.gateway-helm",
+          "name": "envoy-controller"
+        },
+        {
+          "caller": "os-mesh.identity",
+          "name": "linkerd-identity"
+        },
+        {
+          "caller": "os-mesh.destination",
+          "name": "linkerd-destination"
+        },
+        {
+          "caller": "os-mesh.proxy-injector",
+          "name": "linkerd-injector"
+        },
+        {
+          "caller": "os-mesh.linkerd-pki-guardian",
+          "name": "linkerd-pki-guardian"
+        },
+        {
+          "caller": "os-platform.tapr-middleware",
+          "name": "middleware-operator"
+        },
+        {
+          "caller": "os-framework.tapr-sysevent",
+          "name": "tapr-sysevent"
+        },
+        {
+          "caller": "os-framework.files",
+          "name": "files"
+        },
+        {
+          "caller": "os-protected.infisical",
+          "name": "infisical"
+        },
+        {
+          "caller": "os-protected.integration",
+          "name": "integration"
+        },
+        {
+          "caller": "kube-system.hami-scheduler",
+          "name": "hami-scheduler"
+        },
+        {
+          "caller": "os-platform.opa",
+          "name": "opa"
+        },
+        {
+          "caller": "os-platform.opentelemetry-operator",
+          "name": "otel"
+        }
+      ],
+      "transportFlows": {
+        "platform": [
+          {
+            "caller": "os-framework.files",
+            "forwarding": "native",
+            "name": "files-fsnotify",
+            "nativeIngress": true,
+            "podOnly": true,
+            "target": "os-platform.fsnotify-svc-5079",
+            "unmeshed": true
+          },
+          {
+            "caller": "os-framework.files",
+            "forwarding": "proxy",
+            "name": "files-integration-api",
+            "podOnly": true,
+            "target": "os-protected.integration-api-8090"
+          },
+          {
+            "caller": "os-framework.backup-integration",
+            "forwarding": "proxy",
+            "name": "backup-integration-api",
+            "podOnly": true,
+            "target": "os-protected.integration-api-8090"
+          },
+          {
+            "caller": "os-framework.download-integration",
+            "forwarding": "proxy",
+            "name": "download-integration-api",
+            "podOnly": true,
+            "target": "os-protected.integration-api-8090"
+          },
+          {
+            "caller": "os-protected.integration",
+            "forwarding": "proxy",
+            "name": "integration-infisical",
+            "podOnly": true,
+            "target": "os-protected.infisical-integration-reader-8080",
+            "targetLabels": {
+              "traffic.olares.io/platform-mesh": "true"
+            }
+          },
+          {
+            "caller": "os-framework.notifications-server",
+            "forwarding": "native",
+            "name": "notifications-directory",
+            "nativeIngress": true,
+            "target": "kubesphere-system.ks-apiserver-80"
+          },
+          {
+            "caller": "os-framework.monitoring-server",
+            "forwarding": "native",
+            "name": "monitoring-kubesphere",
+            "nativeIngress": true,
+            "target": "kubesphere-system.ks-apiserver-80",
+            "unmeshed": true
+          },
+          {
+            "caller": "os-framework.app-service-proxy",
+            "forwarding": "native",
+            "name": "app-service-kubesphere",
+            "nativeIngress": true,
+            "target": "kubesphere-system.ks-apiserver-80",
+            "unmeshed": true
+          },
+          {
+            "caller": "kubesphere-system.ks-apiserver",
+            "forwarding": "native",
+            "name": "kubesphere-prometheus",
+            "nativeIngress": true,
+            "target": "kubesphere-monitoring-system.prometheus-operated-9090",
+            "unmeshed": true
+          },
+          {
+            "caller": "os-framework.app-service-proxy",
+            "forwarding": "native",
+            "name": "app-service-prometheus",
+            "nativeIngress": true,
+            "target": "kubesphere-monitoring-system.prometheus-operated-9090",
+            "unmeshed": true
+          },
+          {
+            "caller": "os-framework.app-service-proxy",
+            "forwarding": "native",
+            "name": "app-service-hami-dashboard",
+            "nativeIngress": true,
+            "target": "kube-system.hami-webui-3000",
+            "unmeshed": true
+          },
+          {
+            "caller": "os-framework.app-service-proxy",
+            "forwarding": "native",
+            "name": "app-service-headscale-desktop",
+            "nativeIngress": true,
+            "target": "os-network.headscale-desktop-8002",
+            "unmeshed": true
+          },
+          {
+            "caller": "kubesphere-monitoring-system.prometheus",
+            "forwarding": "native",
+            "name": "prometheus-kube-state-main",
+            "nativeIngress": true,
+            "target": "kubesphere-monitoring-system.kube-state-metrics-8443",
+            "unmeshed": true
+          },
+          {
+            "caller": "kubesphere-monitoring-system.prometheus",
+            "forwarding": "native",
+            "name": "prometheus-kube-state-self",
+            "nativeIngress": true,
+            "target": "kubesphere-monitoring-system.kube-state-metrics-9443",
+            "unmeshed": true
+          },
+          {
+            "caller": "os-framework.vault-server",
+            "forwarding": "native-and-proxy",
+            "name": "vault-authelia",
+            "target": "os-framework.authelia-backend-9091"
+          },
+          {
+            "caller": "os-framework.authelia-backend",
+            "forwarding": "native",
+            "name": "authelia-ldap",
+            "nativeIngress": true,
+            "target": "os-platform.lldap-service-3890"
+          },
+          {
+            "caller": "os-platform.zot",
+            "forwarding": "native",
+            "name": "zot-lldap-token",
+            "nativeIngress": true,
+            "target": "os-platform.lldap-service-17170"
+          },
+          {
+            "caller": "os-framework.authelia-platform",
+            "forwarding": "native",
+            "name": "authelia-lldap-token",
+            "nativeIngress": true,
+            "target": "os-platform.lldap-service-17170"
+          },
+          {
+            "caller": "os-gateway.app-gateway",
+            "forwarding": "native",
+            "name": "entry-gateway-xds",
+            "nativeIngress": true,
+            "target": "os-gateway.envoy-gateway-18000"
+          },
+          {
+            "caller": "os-gateway.app-access-internal",
+            "forwarding": "native",
+            "name": "internal-gateway-xds",
+            "nativeIngress": true,
+            "target": "os-gateway.envoy-gateway-18000"
+          },
+          {
+            "caller": "os-framework.app-service-proxy",
+            "forwarding": "native-and-proxy",
+            "name": "app-service-entry-readiness",
+            "nativeIngress": true,
+            "target": "os-gateway.app-gateway-l4-mtls-8443"
+          },
+          {
+            "caller": "os-framework.app-service-proxy",
+            "forwarding": "native-and-proxy",
+            "name": "app-service-authz-readiness",
+            "nativeIngress": true,
+            "target": "os-gateway.app-gateway-l4-mtls-9444"
+          },
+          {
+            "caller": "os-network.l4-bfl-proxy",
+            "forwarding": "native",
+            "name": "l4-zot-registry",
+            "nativeIngress": true,
+            "target": "os-platform.zot-5000",
+            "unmeshed": true
+          },
+          {
+            "caller": "os-network.l4-bfl-proxy",
+            "forwarding": "native",
+            "name": "l4-zot-token",
+            "nativeIngress": true,
+            "target": "os-platform.zot-8080",
+            "unmeshed": true
+          },
+          {
+            "caller": "os-network.l4-bfl-proxy",
+            "forwarding": "native",
+            "name": "l4-entry",
+            "nativeIngress": true,
+            "target": "os-gateway.app-gateway-l4-mtls-8443"
+          },
+          {
+            "caller": "os-network.l4-bfl-proxy",
+            "forwarding": "native",
+            "name": "l4-authz",
+            "nativeIngress": true,
+            "target": "os-gateway.app-gateway-l4-mtls-9444"
+          }
+        ],
+        "special": [
+          {
+            "caller": "os-framework.app-service-strict",
+            "forwarding": "native-and-proxy",
+            "name": "app-service-chart-repository",
+            "target": "os-framework.appstore-service-82"
+          },
+          {
+            "caller": "os-framework.app-service-proxy",
+            "forwarding": "proxy",
+            "name": "tapr-http",
+            "target": "os-platform.middleware-service-80"
+          },
+          {
+            "caller": "os-framework.tapr-sysevent-proxy",
+            "forwarding": "proxy",
+            "name": "infisical-user-events",
+            "podOnly": true,
+            "target": "os-protected.infisical-service-8080"
+          }
+        ],
+        "tenant": [
+          {
+            "caller": "tenant-space.authelia",
+            "directTarget": "os-framework.authelia-backend-9091-named",
+            "forwarding": "native-and-proxy",
+            "name": "authelia-frontend-auth",
+            "target": "tenant-system.authelia-backend-9091"
+          },
+          {
+            "caller": "tenant-space.olares-app",
+            "directTarget": "os-framework.authelia-backend-9091-named",
+            "forwarding": "native-and-proxy",
+            "name": "desktop-auth",
+            "target": "tenant-system.authelia-backend-9091"
+          },
+          {
+            "caller": "tenant-space.wizard",
+            "directTarget": "os-framework.authelia-backend-9091-named",
+            "forwarding": "native-and-proxy",
+            "name": "wizard-auth",
+            "target": "tenant-system.authelia-backend-9091"
+          },
+          {
+            "caller": "tenant-space.wizard",
+            "directTarget": "os-framework.vault-server-3000",
+            "forwarding": "native-and-proxy",
+            "name": "wizard-vault",
+            "target": "tenant-system.vault-server-3000"
+          },
+          {
+            "caller": "tenant-space.olares-app",
+            "directTarget": "os-framework.vault-server-3000",
+            "forwarding": "native-and-proxy",
+            "name": "desktop-vault",
+            "target": "tenant-system.vault-server-3000"
+          },
+          {
+            "caller": "tenant-space.olares-app",
+            "forwarding": "native-and-proxy",
+            "name": "desktop-logout",
+            "target": "tenant-space.authelia-svc-80"
+          },
+          {
+            "caller": "tenant-space.authelia",
+            "forwarding": "native-and-proxy",
+            "name": "login-bfl",
+            "target": "tenant-space.bfl-80"
+          },
+          {
+            "caller": "tenant-space.olares-app",
+            "forwarding": "native-and-proxy",
+            "name": "desktop-bfl",
+            "target": "tenant-space.bfl-80"
+          },
+          {
+            "caller": "tenant-space.wizard",
+            "forwarding": "native-and-proxy",
+            "name": "wizard-bfl",
+            "target": "tenant-space.bfl-80"
+          },
+          {
+            "caller": "tenant-system.systemserver",
+            "forwarding": "proxy",
+            "name": "systemserver-bfl-apps",
+            "podOnly": true,
+            "target": "tenant-space.bfl-80",
+            "targetLabels": {
+              "traffic.olares.io/bfl-api-mtls": "required"
+            }
+          },
+          {
+            "caller": "tenant-system.tapr-images",
+            "forwarding": "native-and-proxy",
+            "name": "tapr-images-bfl",
+            "target": "tenant-space.bfl-80"
+          },
+          {
+            "caller": "tenant-space.bfl",
+            "directTarget": "os-framework.authelia-backend-9091-named",
+            "forwarding": "native-and-proxy",
+            "name": "bfl-auth-reset",
+            "target": "tenant-system.authelia-backend-provider-28080"
+          },
+          {
+            "caller": "tenant-space.bfl",
+            "directTarget": "os-framework.app-service-6755",
+            "forwarding": "native-and-proxy",
+            "name": "bfl-app-service",
+            "target": "tenant-system.app-service-28080"
+          },
+          {
+            "caller": "tenant-space.bfl",
+            "forwarding": "proxy",
+            "name": "bfl-space-account",
+            "podOnly": true,
+            "target": "os-protected.integration-api-8090"
+          },
+          {
+            "caller": "tenant-space.bfl",
+            "forwarding": "native-and-proxy",
+            "name": "bfl-backup-mesh",
+            "target": "os-framework.backup-server-8082"
+          },
+          {
+            "caller": "tenant-space.olares-app",
+            "directTarget": "os-framework.app-service-6755",
+            "forwarding": "native-and-proxy",
+            "name": "desktop-app-service",
+            "target": "tenant-system.app-service-28080"
+          },
+          {
+            "caller": "tenant-space.olares-app",
+            "forwarding": "native-and-proxy",
+            "legacyOnly": true,
+            "name": "desktop-secrets",
+            "target": "tenant-system.secret-28080"
+          },
+          {
+            "caller": "tenant-space.olares-app",
+            "forwarding": "proxy",
+            "name": "desktop-files-http",
+            "podOnly": true,
+            "target": "os-framework.files-desktop-8189"
+          },
+          {
+            "caller": "tenant-space.olares-app",
+            "forwarding": "native",
+            "name": "desktop-citus",
+            "target": "os-platform.citus-headless-5432",
+            "targetLabels": {
+              "statefulset.kubernetes.io/pod-name": "citus-0"
+            }
+          },
+          {
+            "caller": "tenant-space.olares-app",
+            "forwarding": "native",
+            "name": "desktop-nats",
+            "nativeIngress": true,
+            "target": "os-platform.nats-4222"
+          },
+          {
+            "caller": "tenant-space.olares-app",
+            "forwarding": "native",
+            "name": "desktop-redis",
+            "nativeIngress": true,
+            "target": "os-platform.redis-cluster-proxy-6379"
+          },
+          {
+            "caller": "tenant-system.jfsnotify-proxy",
+            "forwarding": "native",
+            "name": "tenant-fsnotify-kvrocks",
+            "nativeIngress": true,
+            "target": "os-platform.redis-cluster-proxy-6379"
+          },
+          {
+            "caller": "tenant-space.bfl-cert-refresh",
+            "forwarding": "native-and-proxy",
+            "name": "bfl-cert-refresh",
+            "target": "tenant-space.bfl-80"
+          },
+          {
+            "caller": "os-framework.authelia-platform",
+            "forwarding": "native",
+            "name": "authelia-bfl",
+            "target": "tenant-space.bfl-80"
+          },
+          {
+            "caller": "os-framework.authelia-platform-proxy",
+            "forwarding": "native-and-proxy",
+            "name": "authelia-bfl-mesh",
+            "target": "tenant-space.bfl-80"
+          },
+          {
+            "caller": "os-framework.vault-server",
+            "forwarding": "native-and-proxy",
+            "name": "vault-bfl",
+            "target": "tenant-space.bfl-80"
+          }
+        ]
+      },
+      "transportServices": {
+        "kubesphere-system.ks-apiserver-80": {
+          "namespace": "kubesphere-system",
+          "port": 80,
+          "selector": {
+            "app": "ks-apiserver",
+            "tier": "backend"
+          },
+          "service": "ks-apiserver",
+          "targetPort": 9090
+        },
+        "os-framework.backup-server-8082": {
+          "namespace": "os-framework",
+          "port": 8082,
+          "selector": {
+            "tier": "backup"
+          },
+          "service": "backup-server",
+          "targetPort": 8082
+        },
+        "os-gateway.app-gateway-l4-mtls-8443": {
+          "namespace": "os-gateway",
+          "port": 8443,
+          "selector": {
+            "app.kubernetes.io/component": "proxy",
+            "app.kubernetes.io/managed-by": "envoy-gateway",
+            "app.kubernetes.io/name": "envoy",
+            "gateway.envoyproxy.io/owning-gateway-name": "app-gateway",
+            "gateway.envoyproxy.io/owning-gateway-namespace": "os-gateway"
+          },
+          "service": "app-gateway-l4-mtls",
+          "targetPort": 8443
+        },
+        "os-gateway.app-gateway-l4-mtls-9444": {
+          "namespace": "os-gateway",
+          "port": 9444,
+          "selector": {
+            "app.kubernetes.io/component": "proxy",
+            "app.kubernetes.io/managed-by": "envoy-gateway",
+            "app.kubernetes.io/name": "envoy",
+            "gateway.envoyproxy.io/owning-gateway-name": "app-gateway",
+            "gateway.envoyproxy.io/owning-gateway-namespace": "os-gateway"
+          },
+          "service": "app-gateway-l4-mtls",
+          "targetPort": 9444
+        },
+        "os-gateway.envoy-gateway-18000": {
+          "namespace": "os-gateway",
+          "port": 18000,
+          "selector": {
+            "app.kubernetes.io/instance": "app-gateway-eg",
+            "app.kubernetes.io/name": "gateway-helm",
+            "control-plane": "envoy-gateway"
+          },
+          "service": "envoy-gateway",
+          "targetPort": 18000
+        },
+        "os-platform.citus-headless-5432": {
+          "namespace": "os-platform",
+          "port": 5432,
+          "selector": {
+            "app": "citus",
+            "app.kubernetes.io/name": "citus"
+          },
+          "service": "citus-headless",
+          "targetPort": 5432
+        },
+        "os-platform.fsnotify-svc-5079": {
+          "namespace": "os-platform",
+          "port": 5079,
+          "selector": {
+            "app": "jfsnotify-proxy"
+          },
+          "service": "fsnotify-svc",
+          "targetPort": 5079
+        },
+        "os-platform.lldap-service-17170": {
+          "namespace": "os-platform",
+          "port": 17170,
+          "selector": {
+            "app": "lldap"
+          },
+          "service": "lldap-service",
+          "targetPort": 17170
+        },
+        "os-platform.lldap-service-3890": {
+          "namespace": "os-platform",
+          "port": 3890,
+          "selector": {
+            "app": "lldap"
+          },
+          "service": "lldap-service",
+          "targetPort": 3890
+        },
+        "os-platform.middleware-service-80": {
+          "namespace": "os-platform",
+          "port": 80,
+          "selector": {
+            "app": "tapr-middleware",
+            "traffic.olares.io/tapr-http-mesh": "required"
+          },
+          "service": "middleware-service",
+          "targetPort": 9080
+        },
+        "os-platform.nats-4222": {
+          "namespace": "os-platform",
+          "port": 4222,
+          "portName": "nats",
+          "selector": {
+            "app.kubernetes.io/component": "nats",
+            "app.kubernetes.io/instance": "nats",
+            "app.kubernetes.io/name": "nats"
+          },
+          "service": "nats",
+          "targetPort": 4222
+        },
+        "os-platform.redis-cluster-proxy-6379": {
+          "namespace": "os-platform",
+          "port": 6379,
+          "selector": {
+            "app": "kvrocks",
+            "app.kubernetes.io/name": "kvrocks"
+          },
+          "service": "redis-cluster-proxy",
+          "targetPort": 6666
+        },
+        "os-platform.zot-5000": {
+          "namespace": "os-platform",
+          "port": 5000,
+          "portName": "registry",
+          "selector": {
+            "app": "zot"
+          },
+          "service": "zot",
+          "targetPort": 5000
+        },
+        "os-platform.zot-8080": {
+          "namespace": "os-platform",
+          "port": 8080,
+          "portName": "token",
+          "selector": {
+            "app": "zot"
+          },
+          "service": "zot",
+          "targetPort": 8080
+        }
+      },
+      "transportWebhooks": [
+        {
+          "caller": "os-framework.app-service",
+          "name": "app-service",
+          "port": 8433
+        },
+        {
+          "caller": "os-framework.app-admission",
+          "name": "app-admission",
+          "port": 8433
+        },
+        {
+          "caller": "os-framework.search3-validation",
+          "name": "search3-validation",
+          "port": 8443
+        },
+        {
+          "caller": "os-platform.opa",
+          "name": "opa",
+          "port": 8443
+        },
+        {
+          "caller": "os-platform.opentelemetry-operator",
+          "name": "otel",
+          "port": 9443
+        },
+        {
+          "caller": "os-gateway.gateway-helm",
+          "name": "envoy-topology",
+          "port": 9443
+        },
+        {
+          "caller": "kube-system.hami-scheduler",
+          "name": "hami-scheduler",
+          "port": 443
+        },
+        {
+          "caller": "os-mesh.proxy-injector",
+          "name": "linkerd-injector",
+          "port": 8443
+        },
+        {
+          "caller": "os-mesh.destination",
+          "name": "linkerd-sp-validator",
+          "port": 8443
+        },
+        {
+          "caller": "os-mesh.destination",
+          "name": "linkerd-policy-validator",
+          "port": 9443
+        }
+      ],
+      "transportWorkloads": {
+        "kube-system.hami-scheduler": {
+          "namespace": "kube-system",
+          "selector": {
+            "app.kubernetes.io/component": "hami-scheduler"
+          }
+        },
+        "kubesphere-monitoring-system.prometheus": {
+          "namespace": "kubesphere-monitoring-system",
+          "selector": {
+            "app.kubernetes.io/component": "prometheus",
+            "app.kubernetes.io/instance": "k8s",
+            "app.kubernetes.io/name": "prometheus",
+            "app.kubernetes.io/part-of": "kube-prometheus"
+          }
+        },
+        "kubesphere-system.ks-apiserver": {
+          "namespace": "kubesphere-system",
+          "selector": {
+            "app": "ks-apiserver",
+            "tier": "backend"
+          }
+        },
+        "os-framework.app-admission": {
+          "namespace": "os-framework",
+          "selector": {
+            "tier": "app-admission"
+          }
+        },
+        "os-framework.app-service": {
+          "namespace": "os-framework",
+          "selector": {
+            "tier": "app-service"
+          }
+        },
+        "os-framework.app-service-proxy": {
+          "namespace": "os-framework",
+          "selector": {
+            "linkerd.io/control-plane-ns": "os-mesh",
+            "tier": "app-service"
+          }
+        },
+        "os-framework.app-service-strict": {
+          "namespace": "os-framework",
+          "selector": {
+            "linkerd.io/control-plane-ns": "os-mesh",
+            "tier": "app-service",
+            "traffic.olares.io/app-service-api-mtls": "required"
+          }
+        },
+        "os-framework.authelia-backend": {
+          "namespace": "os-framework",
+          "selector": {
+            "app": "authelia-backend"
+          }
+        },
+        "os-framework.authelia-backend-strict": {
+          "namespace": "os-framework",
+          "selector": {
+            "app": "authelia-backend",
+            "traffic.olares.io/auth-backend-http": "strict"
+          }
+        },
+        "os-framework.authelia-platform": {
+          "namespace": "os-framework",
+          "selector": {
+            "app": "authelia-backend",
+            "traffic.olares.io/platform-mesh": "true"
+          }
+        },
+        "os-framework.authelia-platform-proxy": {
+          "namespace": "os-framework",
+          "selector": {
+            "app": "authelia-backend",
+            "linkerd.io/control-plane-ns": "os-mesh",
+            "traffic.olares.io/platform-mesh": "true"
+          }
+        },
+        "os-framework.backup": {
+          "namespace": "os-framework",
+          "selector": {
+            "tier": "backup"
+          }
+        },
+        "os-framework.backup-integration": {
+          "namespace": "os-framework",
+          "selector": {
+            "linkerd.io/control-plane-ns": "os-mesh",
+            "tier": "backup",
+            "traffic.olares.io/platform-mesh": "true"
+          }
+        },
+        "os-framework.download-integration": {
+          "namespace": "os-framework",
+          "selector": {
+            "app": "download",
+            "linkerd.io/control-plane-ns": "os-mesh",
+            "traffic.olares.io/platform-mesh": "true"
+          }
+        },
+        "os-framework.files": {
+          "namespace": "os-framework",
+          "selector": {
+            "app": "files",
+            "linkerd.io/control-plane-ns": "os-mesh",
+            "traffic.olares.io/platform-mesh": "true"
+          }
+        },
+        "os-framework.monitoring-server": {
+          "namespace": "os-framework",
+          "selector": {
+            "app": "monitoring-server",
+            "linkerd.io/control-plane-ns": "os-mesh",
+            "traffic.olares.io/platform-mesh": "true"
+          }
+        },
+        "os-framework.notifications-server": {
+          "namespace": "os-framework",
+          "selector": {
+            "app": "notifications-server"
+          }
+        },
+        "os-framework.search3-validation": {
+          "namespace": "os-framework",
+          "selector": {
+            "app": "search3-validation"
+          }
+        },
+        "os-framework.tapr-sysevent": {
+          "namespace": "os-framework",
+          "selector": {
+            "app": "tapr-sysevent"
+          }
+        },
+        "os-framework.tapr-sysevent-proxy": {
+          "namespace": "os-framework",
+          "selector": {
+            "app": "tapr-sysevent",
+            "linkerd.io/control-plane-ns": "os-mesh"
+          }
+        },
+        "os-framework.vault-server": {
+          "namespace": "os-framework",
+          "selector": {
+            "app": "vault-server",
+            "linkerd.io/control-plane-ns": "os-mesh"
+          }
+        },
+        "os-gateway.app-access-internal": {
+          "namespace": "os-gateway",
+          "selector": {
+            "app.kubernetes.io/component": "proxy",
+            "app.kubernetes.io/managed-by": "envoy-gateway",
+            "app.kubernetes.io/name": "envoy",
+            "gateway.envoyproxy.io/owning-gateway-name": "app-access-internal",
+            "gateway.envoyproxy.io/owning-gateway-namespace": "os-gateway"
+          }
+        },
+        "os-gateway.app-gateway": {
+          "namespace": "os-gateway",
+          "selector": {
+            "app.kubernetes.io/component": "proxy",
+            "app.kubernetes.io/managed-by": "envoy-gateway",
+            "app.kubernetes.io/name": "envoy",
+            "gateway.envoyproxy.io/owning-gateway-name": "app-gateway",
+            "gateway.envoyproxy.io/owning-gateway-namespace": "os-gateway"
+          }
+        },
+        "os-gateway.gateway-helm": {
+          "namespace": "os-gateway",
+          "selector": {
+            "app.kubernetes.io/instance": "app-gateway-eg",
+            "app.kubernetes.io/name": "gateway-helm",
+            "control-plane": "envoy-gateway"
+          }
+        },
+        "os-mesh.destination": {
+          "namespace": "os-mesh",
+          "selector": {
+            "linkerd.io/control-plane-component": "destination"
+          }
+        },
+        "os-mesh.identity": {
+          "namespace": "os-mesh",
+          "selector": {
+            "linkerd.io/control-plane-component": "identity"
+          }
+        },
+        "os-mesh.linkerd-pki-guardian": {
+          "namespace": "os-mesh",
+          "selector": {
+            "app.kubernetes.io/component": "linkerd-pki-guardian"
+          }
+        },
+        "os-mesh.proxy-injector": {
+          "namespace": "os-mesh",
+          "selector": {
+            "linkerd.io/control-plane-component": "proxy-injector"
+          }
+        },
+        "os-network.l4-bfl-proxy": {
+          "namespace": "os-network",
+          "selector": {
+            "app": "l4-bfl-proxy",
+            "tier": "bfl"
+          }
+        },
+        "os-platform.opa": {
+          "namespace": "os-platform",
+          "selector": {
+            "app": "opa"
+          }
+        },
+        "os-platform.opentelemetry-operator": {
+          "namespace": "os-platform",
+          "selector": {
+            "app.kubernetes.io/component": "controller-manager",
+            "app.kubernetes.io/name": "opentelemetry-operator"
+          }
+        },
+        "os-platform.tapr-middleware": {
+          "namespace": "os-platform",
+          "selector": {
+            "app": "tapr-middleware"
+          }
+        },
+        "os-platform.zot": {
+          "namespace": "os-platform",
+          "selector": {
+            "app": "zot"
+          }
+        },
+        "os-protected.infisical": {
+          "namespace": "os-protected",
+          "selector": {
+            "app": "infisical"
+          }
+        },
+        "os-protected.integration": {
+          "namespace": "os-protected",
+          "selector": {
+            "app": "integration",
+            "linkerd.io/control-plane-ns": "os-mesh",
+            "traffic.olares.io/platform-mesh": "true"
+          }
+        },
+        "tenant-space.authelia": {
+          "namespace": "tenant-space",
+          "selector": {
+            "app": "authelia",
+            "linkerd.io/control-plane-ns": "os-mesh"
+          }
+        },
+        "tenant-space.bfl": {
+          "namespace": "tenant-space",
+          "selector": {
+            "linkerd.io/control-plane-ns": "os-mesh",
+            "tier": "bfl"
+          }
+        },
+        "tenant-space.bfl-cert-refresh": {
+          "namespace": "tenant-space",
+          "selector": {
+            "app.kubernetes.io/name": "bfl-cert-refresh",
+            "linkerd.io/control-plane-ns": "os-mesh"
+          }
+        },
+        "tenant-space.olares-app": {
+          "namespace": "tenant-space",
+          "selector": {
+            "app": "olares-app",
+            "linkerd.io/control-plane-ns": "os-mesh"
+          }
+        },
+        "tenant-space.wizard": {
+          "namespace": "tenant-space",
+          "selector": {
+            "app": "wizard",
+            "linkerd.io/control-plane-ns": "os-mesh"
+          }
+        },
+        "tenant-system.jfsnotify-proxy": {
+          "namespace": "tenant-system",
+          "selector": {
+            "app": "jfsnotify-proxy"
+          }
+        },
+        "tenant-system.systemserver": {
+          "namespace": "tenant-system",
+          "selector": {
+            "app": "systemserver",
+            "linkerd.io/control-plane-ns": "os-mesh"
+          }
+        },
+        "tenant-system.tapr-images": {
+          "namespace": "tenant-system",
+          "selector": {
+            "app": "tapr-images",
+            "linkerd.io/control-plane-ns": "os-mesh"
+          }
+        }
+      }
+    },
+    "service": "platform"
+  }
+}

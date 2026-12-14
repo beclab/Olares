@@ -1,0 +1,26 @@
+{
+  "apiVersion": "traffic.olares.io/v1alpha1",
+  "kind": "ServiceTrafficPolicy",
+  "metadata": {
+    "name": "hami-v1"
+  },
+  "spec": {
+    "rules": {
+      "transportServices": {
+        "kube-system.hami-webui-3000": {
+          "namespace": "kube-system",
+          "port": 3000,
+          "portName": "http",
+          "selector": {
+            "app.kubernetes.io/component": "hami-webui",
+            "app.kubernetes.io/instance": "hami",
+            "app.kubernetes.io/name": "webui"
+          },
+          "service": "hami-webui",
+          "targetPort": 3000
+        }
+      }
+    },
+    "service": "hami"
+  }
+}

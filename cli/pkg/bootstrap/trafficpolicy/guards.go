@@ -1,7 +1,11 @@
 package trafficpolicy
 
 import (
+	"encoding/json"
 	"fmt"
+	"maps"
+	"slices"
+
 	"github.com/beclab/Olares/framework/app-service/networkpolicy/platform"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
@@ -36,16 +40,19 @@ func (d *delivery) guard(root *unstructured.Unstructured) []*unstructured.Unstru
 		validation("request.operation != 'DELETE' && "+metadata+" && ("+writer+" || (request.operation == 'UPDATE' && (!has(request.subResource) || request.subResource == '') && "+admin+" && object.spec == oldObject.spec && "+sameExceptRequest+"))", "Only the controller may initialize, switch or attest a selection."),
 		validation("request.operation != 'UPDATE' || "+sameBinding, "Preserve the installation binding."),
 	}
+	// Reserve the release version even for optional receivers delivered
+	// alongside the mandatory set. Later publishers must choose a new name.
+	initial, _ := json.Marshal(slices.Sorted(maps.Keys(d.files)))
 	service := gate("olares-service-traffic", policyGroup, values("servicetrafficpolicies"),
-		validation("request.operation == 'CREATE' && "+metadata+" && has(object.metadata.annotations) && '"+platform.Binding+"' in object.metadata.annotations && object.metadata.name.startsWith(object.spec.service + '-') && (("+writer+" && object.metadata.name == object.spec.service + '-v1' && !('"+platform.Publisher+"' in object.metadata.annotations)) || (!request.userInfo.username.startsWith('system:serviceaccount:') && (object.metadata.name != object.spec.service + '-v1' || object.spec.service.startsWith('svc-')) && ('olares:traffic-publishers:' + object.spec.service) in request.userInfo.groups && object.metadata.annotations['"+platform.Publisher+"'] == request.userInfo.username))", "Only the controller or the authenticated service publisher may create immutable versions."))
+		validation("request.operation == 'CREATE' && "+metadata+" && has(object.metadata.annotations) && '"+platform.Binding+"' in object.metadata.annotations && object.metadata.name.startsWith(object.spec.service + '-') && (("+writer+" && object.metadata.name == object.spec.service + '-v1' && !('"+platform.Publisher+"' in object.metadata.annotations)) || (!request.userInfo.username.startsWith('system:serviceaccount:') && (object.metadata.name != object.spec.service + '-v1' || (object.spec.service.startsWith('svc-') && !(object.spec.service in "+string(initial)+"))) && ('olares:traffic-publishers:' + object.spec.service) in request.userInfo.groups && object.metadata.annotations['"+platform.Publisher+"'] == request.userInfo.username))", "Only the controller or the authenticated service publisher may create immutable versions."))
 	change := gate("olares-traffic-change", policyGroup, values("platformtrafficchanges"),
 		validation("request.operation != 'DELETE' && "+metadata+" && !request.userInfo.username.startsWith('system:serviceaccount:') && (request.operation == 'CREATE' ? ("+admin+" && object.spec.requester == request.userInfo.username && !has(object.metadata.annotations)) : ('olares:traffic-reviewers' in request.userInfo.groups && !has(oldObject.metadata.annotations) && object.metadata.annotations.size() == 1 && object.metadata.annotations['"+platform.Reviewer+"'] == request.userInfo.username && request.userInfo.username != oldObject.spec.requester && object.spec == oldObject.spec))", "Only independent reviewers can approve an immutable switch request once."))
 	// Restrict only the bootstrap metadata. Other installer phases must
 	// continue to exchange checks and receipts in the same record's data.
 	same := "has(object.metadata.annotations) && object.metadata.annotations == oldObject.metadata.annotations"
-	bind := writer + " && oldObject.metadata.annotations['" + platform.BootstrapMarker + "'] == 'pending' && object.metadata.annotations['" + platform.Pins + "'] == oldObject.metadata.annotations['" + platform.Pins + "'] && object.metadata.annotations['" + platform.FirstDigest + "'].startsWith('sha256:')"
+	bind := writer + " && oldObject.metadata.annotations['" + platform.BootstrapMarker + "'] == 'pending' && object.metadata.annotations['" + platform.Pins + "'] == oldObject.metadata.annotations['" + platform.Pins + "'] && object.metadata.annotations['" + platform.ReleaseDigest + "'] == oldObject.metadata.annotations['" + platform.ReleaseDigest + "'] && object.metadata.annotations['" + platform.FirstDigest + "'].startsWith('sha256:')"
 	record := gate("olares-traffic-enrollment", "", values("configmaps"),
-		validation("request.namespace != 'kube-system' || !(request.name == '"+controllerName+"' || request.name.startsWith('"+platform.SeedPrefix+"')) || (request.name == '"+controllerName+"' ? (request.operation != 'DELETE' && "+metadata+" && (request.operation == 'CREATE' ? ("+privileged+" && object.metadata.annotations['"+platform.BootstrapMarker+"'] == 'pending') : (object.metadata.labels == oldObject.metadata.labels && ("+same+" || ("+bind+"))))) : ("+privileged+" && request.operation != 'UPDATE'))", "Only the installer may stage or clean release files. The installation binding is durable."))
+		validation("request.namespace != 'kube-system' || !(request.name == '"+controllerName+"' || request.name.startsWith('"+platform.SeedPrefix+"')) || (request.name == '"+controllerName+"' ? (request.operation != 'DELETE' && "+metadata+" && (request.operation == 'CREATE' ? ("+privileged+" && object.metadata.annotations['"+platform.ReleaseDigest+"'] == '"+platform.DeliveryDigest(d.files)+"' && object.metadata.annotations['"+platform.BootstrapMarker+"'] == 'pending') : (object.metadata.labels == oldObject.metadata.labels && ("+same+" || ("+bind+"))))) : ("+privileged+" && request.operation != 'UPDATE'))", "Only the installer may stage or clean release files. The installation binding is durable."))
 	resources := append(append(service, change...), record...)
 	return append(resources, d.protectController(privileged)...)
 }

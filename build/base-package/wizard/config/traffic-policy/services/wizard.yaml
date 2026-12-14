@@ -1,0 +1,26 @@
+{
+  "apiVersion": "traffic.olares.io/v1alpha1",
+  "kind": "ServiceTrafficPolicy",
+  "metadata": {
+    "name": "wizard-v1"
+  },
+  "spec": {
+    "rules": {
+      "listeners": {
+        "wizard-http": {
+          "port": 80,
+          "selector": {
+            "app": "wizard"
+          }
+        }
+      },
+      "wizardBootstrap": {
+        "authentication": "anonymous",
+        "listener": "wizard-http",
+        "pathPrefix": "/",
+        "route": "wizard-browser"
+      }
+    },
+    "service": "wizard"
+  }
+}

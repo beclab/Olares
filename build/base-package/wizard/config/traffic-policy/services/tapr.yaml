@@ -1,0 +1,92 @@
+{
+  "apiVersion": "traffic.olares.io/v1alpha1",
+  "kind": "ServiceTrafficPolicy",
+  "metadata": {
+    "name": "tapr-v1"
+  },
+  "spec": {
+    "rules": {
+      "ingressManifests": {
+        "tapr-http": {
+          "objects": [
+            {
+              "apiVersion": "networking.k8s.io/v1",
+              "kind": "NetworkPolicy",
+              "metadata": {
+                "name": "olares-platform-tapr-http-ingress",
+                "namespace": "os-platform"
+              },
+              "spec": {
+                "ingress": [
+                  {
+                    "from": [
+                      {
+                        "namespaceSelector": {
+                          "matchLabels": {
+                            "bytetrade.io/ns-type": "user-internal"
+                          }
+                        },
+                        "podSelector": {
+                          "matchLabels": {
+                            "app": "systemserver",
+                            "linkerd.io/control-plane-ns": "os-mesh"
+                          }
+                        }
+                      }
+                    ],
+                    "ports": [
+                      {
+                        "port": 4143,
+                        "protocol": "TCP"
+                      }
+                    ]
+                  }
+                ],
+                "podSelector": {
+                  "matchLabels": {
+                    "app": "tapr-middleware",
+                    "traffic.olares.io/tapr-http-mesh": "required"
+                  }
+                },
+                "policyTypes": [
+                  "Ingress"
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "legacyTAPR": {
+        "databases": [
+          "postgres",
+          "mongodb",
+          "redis",
+          "zinc",
+          "nats",
+          "minio",
+          "rabbitmq",
+          "elasticsearch",
+          "mariadb",
+          "mysql",
+          "clickhouse"
+        ],
+        "identity": "*.serviceaccount.identity.linkerd.cluster.local",
+        "operations": [
+          "scale",
+          "password"
+        ],
+        "prefix": "/middleware/v1"
+      },
+      "listeners": {
+        "tapr-http": {
+          "port": 9080,
+          "selector": {
+            "app": "tapr-middleware",
+            "traffic.olares.io/tapr-http-mesh": "required"
+          }
+        }
+      }
+    },
+    "service": "tapr"
+  }
+}

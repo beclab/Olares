@@ -1,0 +1,183 @@
+{
+  "apiVersion": "traffic.olares.io/v1alpha1",
+  "kind": "ServiceTrafficPolicy",
+  "metadata": {
+    "name": "files-v1"
+  },
+  "spec": {
+    "rules": {
+      "files": {
+        "enforce": false
+      },
+      "listeners": {
+        "files-backend-http": {
+          "port": 80,
+          "selector": {
+            "app": "files"
+          }
+        },
+        "files-desktop-http": {
+          "port": 8189,
+          "selector": {
+            "app": "files"
+          }
+        }
+      },
+      "receiverHTTP": {
+        "files-client": [
+          {
+            "method": "GET",
+            "path": "/seahub/api/v2.1/search-file/",
+            "pathType": "Exact"
+          },
+          {
+            "method": "GET",
+            "path": "/system/configuration/encoding",
+            "pathType": "Exact"
+          },
+          {
+            "method": "POST",
+            "path": "/system/configuration/encoding",
+            "pathType": "Exact"
+          },
+          {
+            "method": "GET",
+            "path": "/api/share/smb_share_user/",
+            "pathType": "Exact"
+          },
+          {
+            "method": "POST",
+            "path": "/api/share/smb_share_user/",
+            "pathType": "Exact"
+          },
+          {
+            "method": "DELETE",
+            "path": "/api/share/smb_share_user/",
+            "pathType": "Exact"
+          },
+          {
+            "method": "GET",
+            "path": "/api/search/get_directory/",
+            "pathType": "Exact"
+          },
+          {
+            "method": "POST",
+            "path": "/api/search/sync_search/",
+            "pathType": "Exact"
+          },
+          {
+            "method": "POST",
+            "path": "/provider/get_search_folder_status",
+            "pathType": "Exact"
+          },
+          {
+            "method": "POST",
+            "path": "/provider/update_search_folder_paths",
+            "pathType": "Exact"
+          },
+          {
+            "method": "POST",
+            "path": "/provider/get_dataset_folder_status",
+            "pathType": "Exact"
+          },
+          {
+            "method": "POST",
+            "path": "/provider/update_dataset_folder_paths",
+            "pathType": "Exact"
+          }
+        ],
+        "files-desktop": [
+          {
+            "method": "",
+            "path": "/seahub",
+            "pathType": "PathPrefix"
+          }
+        ],
+        "files-private": [
+          {
+            "method": "",
+            "path": "/api",
+            "pathType": "PathPrefix"
+          },
+          {
+            "method": "",
+            "path": "/provider",
+            "pathType": "PathPrefix"
+          },
+          {
+            "method": "",
+            "path": "/share_link",
+            "pathType": "PathPrefix"
+          },
+          {
+            "method": "",
+            "path": "/upload",
+            "pathType": "PathPrefix"
+          },
+          {
+            "method": "",
+            "path": "/seafhttp",
+            "pathType": "PathPrefix"
+          },
+          {
+            "method": "",
+            "path": "/seahub",
+            "pathType": "PathPrefix"
+          }
+        ],
+        "files-settings": [
+          {
+            "method": "",
+            "path": "/api/resources",
+            "pathType": "PathPrefix"
+          },
+          {
+            "method": "",
+            "path": "/api/nodes",
+            "pathType": "PathPrefix"
+          }
+        ],
+        "files-share": [
+          {
+            "method": "",
+            "path": "/api",
+            "pathType": "PathPrefix"
+          },
+          {
+            "method": "",
+            "path": "/upload",
+            "pathType": "PathPrefix"
+          },
+          {
+            "method": "",
+            "path": "/videos",
+            "pathType": "PathPrefix"
+          }
+        ]
+      },
+      "transportServices": {
+        "os-framework.files-desktop-8189": {
+          "namespace": "os-framework",
+          "port": 8189,
+          "selector": {
+            "app": "files",
+            "linkerd.io/control-plane-ns": "os-mesh",
+            "traffic.olares.io/platform-mesh": "true"
+          },
+          "service": "files-desktop",
+          "targetPort": 8189
+        },
+        "os-framework.files-service-80": {
+          "namespace": "os-framework",
+          "port": 80,
+          "selector": {
+            "app": "files"
+          },
+          "service": "files-service",
+          "targetPort": 80
+        }
+      }
+    },
+    "service": "files"
+  }
+}

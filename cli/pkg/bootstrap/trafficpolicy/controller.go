@@ -77,7 +77,7 @@ func Install(ctx context.Context, config *rest.Config, installerDir string) erro
 	} else if !apierrors.IsNotFound(err) {
 		return err
 	}
-	release, err := prepare(ctx, config)
+	release, err := prepare(ctx, config, installerDir)
 	if err != nil {
 		return err
 	}

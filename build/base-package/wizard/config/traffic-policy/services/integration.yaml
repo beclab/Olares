@@ -1,0 +1,261 @@
+{
+  "apiVersion": "traffic.olares.io/v1alpha1",
+  "kind": "ServiceTrafficPolicy",
+  "metadata": {
+    "name": "integration-v1"
+  },
+  "spec": {
+    "rules": {
+      "meshManifests": {
+        "integration_mesh": {
+          "objects": [
+            {
+              "apiVersion": "policy.linkerd.io/v1beta3",
+              "kind": "Server",
+              "metadata": {
+                "name": "integration-api",
+                "namespace": "os-protected"
+              },
+              "spec": {
+                "accessPolicy": "deny",
+                "podSelector": {
+                  "matchLabels": {
+                    "app": "integration"
+                  }
+                },
+                "port": 8090,
+                "proxyProtocol": "HTTP/1"
+              }
+            },
+            {
+              "apiVersion": "gateway.networking.k8s.io/v1",
+              "kind": "HTTPRoute",
+              "metadata": {
+                "name": "integration-native-accounts",
+                "namespace": "os-protected"
+              },
+              "spec": {
+                "parentRefs": [
+                  {
+                    "group": "policy.linkerd.io",
+                    "kind": "Server",
+                    "name": "integration-api"
+                  }
+                ],
+                "rules": [
+                  {
+                    "matches": [
+                      {
+                        "method": "POST",
+                        "path": {
+                          "type": "Exact",
+                          "value": "/native/api/account/list"
+                        }
+                      },
+                      {
+                        "method": "POST",
+                        "path": {
+                          "type": "Exact",
+                          "value": "/native/api/account/retrieve"
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "apiVersion": "policy.linkerd.io/v1alpha1",
+              "kind": "MeshTLSAuthentication",
+              "metadata": {
+                "name": "integration-native-accounts",
+                "namespace": "os-protected"
+              },
+              "spec": {
+                "identityRefs": [
+                  {
+                    "kind": "ServiceAccount",
+                    "name": "os-internal",
+                    "namespace": "os-framework"
+                  },
+                  {
+                    "kind": "ServiceAccount",
+                    "name": "backup-cluster-view",
+                    "namespace": "os-framework"
+                  }
+                ]
+              }
+            },
+            {
+              "apiVersion": "policy.linkerd.io/v1alpha1",
+              "kind": "AuthorizationPolicy",
+              "metadata": {
+                "name": "integration-native-accounts",
+                "namespace": "os-protected"
+              },
+              "spec": {
+                "requiredAuthenticationRefs": [
+                  {
+                    "group": "policy.linkerd.io",
+                    "kind": "MeshTLSAuthentication",
+                    "name": "integration-native-accounts"
+                  }
+                ],
+                "targetRef": {
+                  "group": "gateway.networking.k8s.io",
+                  "kind": "HTTPRoute",
+                  "name": "integration-native-accounts"
+                }
+              }
+            },
+            {
+              "apiVersion": "gateway.networking.k8s.io/v1",
+              "kind": "HTTPRoute",
+              "metadata": {
+                "name": "integration-native-cookies",
+                "namespace": "os-protected"
+              },
+              "spec": {
+                "parentRefs": [
+                  {
+                    "group": "policy.linkerd.io",
+                    "kind": "Server",
+                    "name": "integration-api"
+                  }
+                ],
+                "rules": [
+                  {
+                    "matches": [
+                      {
+                        "method": "POST",
+                        "path": {
+                          "type": "Exact",
+                          "value": "/native/api/cookie/retrieve"
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "apiVersion": "policy.linkerd.io/v1alpha1",
+              "kind": "MeshTLSAuthentication",
+              "metadata": {
+                "name": "integration-native-cookies",
+                "namespace": "os-protected"
+              },
+              "spec": {
+                "identityRefs": [
+                  {
+                    "kind": "ServiceAccount",
+                    "name": "download-cluster-view",
+                    "namespace": "os-framework"
+                  }
+                ]
+              }
+            },
+            {
+              "apiVersion": "policy.linkerd.io/v1alpha1",
+              "kind": "AuthorizationPolicy",
+              "metadata": {
+                "name": "integration-native-cookies",
+                "namespace": "os-protected"
+              },
+              "spec": {
+                "requiredAuthenticationRefs": [
+                  {
+                    "group": "policy.linkerd.io",
+                    "kind": "MeshTLSAuthentication",
+                    "name": "integration-native-cookies"
+                  }
+                ],
+                "targetRef": {
+                  "group": "gateway.networking.k8s.io",
+                  "kind": "HTTPRoute",
+                  "name": "integration-native-cookies"
+                }
+              }
+            },
+            {
+              "apiVersion": "gateway.networking.k8s.io/v1",
+              "kind": "HTTPRoute",
+              "metadata": {
+                "name": "integration-native-health",
+                "namespace": "os-protected"
+              },
+              "spec": {
+                "parentRefs": [
+                  {
+                    "group": "policy.linkerd.io",
+                    "kind": "Server",
+                    "name": "integration-api"
+                  }
+                ],
+                "rules": [
+                  {
+                    "matches": [
+                      {
+                        "method": "GET",
+                        "path": {
+                          "type": "Exact",
+                          "value": "/ping"
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "apiVersion": "policy.linkerd.io/v1alpha1",
+              "kind": "AuthorizationPolicy",
+              "metadata": {
+                "name": "integration-native-health",
+                "namespace": "os-protected"
+              },
+              "spec": {
+                "requiredAuthenticationRefs": [],
+                "targetRef": {
+                  "group": "gateway.networking.k8s.io",
+                  "kind": "HTTPRoute",
+                  "name": "integration-native-health"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "receiverHTTP": {
+        "integration-backup-password": [
+          {
+            "method": "POST",
+            "path": "/native/tenant/{tenant}/backup-password",
+            "pathType": "Exact"
+          }
+        ],
+        "integration-space-account": [
+          {
+            "method": "POST",
+            "path": "/native/tenant/{tenant}/space-account",
+            "pathType": "Exact"
+          }
+        ]
+      },
+      "transportServices": {
+        "os-protected.integration-api-8090": {
+          "namespace": "os-protected",
+          "port": 8090,
+          "selector": {
+            "app": "integration",
+            "linkerd.io/control-plane-ns": "os-mesh",
+            "traffic.olares.io/platform-mesh": "true"
+          },
+          "service": "integration-api",
+          "targetPort": 8090
+        }
+      }
+    },
+    "service": "integration"
+  }
+}

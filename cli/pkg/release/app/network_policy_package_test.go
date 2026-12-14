@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/beclab/Olares/cli/pkg/bootstrap/trafficpolicy/releasefiles"
 	fm "github.com/beclab/Olares/framework/app-service/networkpolicy/frameworkmesh"
 	"github.com/stretchr/testify/require"
 )
@@ -33,7 +34,29 @@ func TestReleasePackagesDirectAuthCharts(t *testing.T) {
 	for _, dir := range []string{dist, native} {
 		config := filepath.Join(dir, "wizard", "config")
 		assertNoPackagedMeshTemplates(t, config)
+		wantTraffic, err := releasefiles.Read("build/base-package")
+		require.NoError(t, err)
+		gotTraffic, err := releasefiles.Read(dir)
+		require.NoError(t, err)
+		require.Equal(t, wantTraffic, gotTraffic)
+		// A repeated build must drop obsolete documents and refresh RBAC.
+		require.NoError(t, os.WriteFile(filepath.Join(config, "traffic-policy/services/obsolete.yaml"), []byte("{}"), 0600))
+		require.NoError(t, os.WriteFile(filepath.Join(config, "settings/templates/system-serviceaccount.yaml"), []byte("stale"), 0600))
+		if dir == dist {
+			cmd := exec.Command("bash", "build/package.sh")
+			cmd.Env = append(os.Environ(), "DIST_PATH="+dist)
+			out, err := cmd.CombinedOutput()
+			require.NoError(t, err, "%s", out)
+		} else {
+			require.NoError(t, NewManager(root, native).Package())
+		}
+		gotTraffic, err = releasefiles.Read(dir)
+		require.NoError(t, err)
+		require.Equal(t, wantTraffic, gotTraffic)
 		for path, source := range map[string]string{
+			"settings/templates/system-serviceaccount.yaml":           "build/base-package/wizard/config/settings/templates/system-serviceaccount.yaml",
+			"settings/templates/installer-rbac.yaml":                  "build/base-package/wizard/config/settings/templates/installer-rbac.yaml",
+			"settings/templates/workload-rbac.yaml":                   "build/base-package/wizard/config/settings/templates/workload-rbac.yaml",
 			"apps/systemserver/Chart.yaml":                            "framework/system-server/.olares/config/user/helm-charts/systemserver/Chart.yaml",
 			"apps/system-apps/templates/bfl-myapps-compat.yaml":       "apps/.olares/config/user/helm-charts/system-apps/templates/bfl-myapps-compat.yaml",
 			"apps/infisical/templates/traffic-policy-enrollment.yaml": "framework/infisical/.olares/config/user/helm-charts/infisical/templates/traffic-policy-enrollment.yaml",

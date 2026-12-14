@@ -1,0 +1,28 @@
+{
+  "apiVersion": "traffic.olares.io/v1alpha1",
+  "kind": "ServiceTrafficPolicy",
+  "metadata": {
+    "name": "bfl-v1"
+  },
+  "spec": {
+    "rules": {
+      "meshManifests": {
+        "bfl-api-mtls": {
+          "definition": "{{- $ns := .Namespace -}}\n{{- if ne $ns (printf \"user-space-%s\" .Tenant) -}}\n{{- fail \"BFL API mTLS must be rendered into its tenant user-space namespace\" -}}\n{{- end -}}\n{{- $systemNS := printf \"user-system-%s\" .Tenant -}}\n{{- $desktop := dict \"name\" \"system-frontend\" \"namespace\" $ns -}}\n{{- $wizard := dict \"name\" \"bfl-wizard\" \"namespace\" $ns -}}\n{{- $login := dict \"name\" \"bfl-login\" \"namespace\" $ns -}}\n{{- $autheliaSA := .AutheliaAccount -}}\n{{- $authelia := dict \"name\" $autheliaSA \"namespace\" \"os-framework\" -}}\n{{- $vault := dict \"name\" \"bfl-vault\" \"namespace\" \"os-framework\" -}}\n{{- $tapr := dict \"name\" \"tapr-images\" \"namespace\" $systemNS -}}\n{{- $refresh := dict \"name\" \"bfl-cert-refresh\" \"namespace\" $ns -}}\napiVersion: policy.linkerd.io/v1beta3\nkind: Server\nmetadata:\n  name: bfl-api\n  namespace: {{ $ns }}\nspec:\n  podSelector:\n    matchLabels:\n      tier: bfl\n      traffic.olares.io/bfl-api-mtls: required\n  port: 8080\n  proxyProtocol: HTTP/1\n  accessPolicy: deny\n{{- range $route := list\n  (dict \"name\" \"frontend-modules\" \"paths\" (list \"/bfl/settings/v1alpha1\" \"/bfl/monitor/v1alpha1\") \"type\" \"PathPrefix\" \"methods\" (list \"\") \"accounts\" (list $desktop $wizard))\n  (dict \"name\" \"frontend-iam-read\" \"paths\" (list \"/bfl/iam/v1alpha1\") \"type\" \"PathPrefix\" \"methods\" (list \"GET\" \"OPTIONS\") \"accounts\" (list $desktop $wizard))\n  (dict \"name\" \"frontend-backend\" \"paths\" (list \"/bfl/backend/v1/terminus-info\" \"/bfl/backend/v1/olares-info\" \"/bfl/backend/v1/cluster\" \"/bfl/backend/v1/config-system\") \"methods\" (list \"GET\" \"OPTIONS\") \"accounts\" (list $desktop $wizard))\n  (dict \"name\" \"frontend-apps\" \"paths\" (list \"/bfl/backend/v1/myapps\") \"methods\" (list \"POST\" \"OPTIONS\") \"accounts\" (list $desktop $wizard))\n  (dict \"name\" \"user-info\" \"paths\" (list \"/bfl/backend/v1/user-info\") \"methods\" (list \"GET\" \"OPTIONS\") \"accounts\" (list $desktop $wizard $authelia))\n  (dict \"name\" \"public-info\" \"paths\" (list \"/bfl/info/v1/olares-info\") \"methods\" (list \"GET\" \"OPTIONS\") \"accounts\" (list $desktop $wizard $login $vault))\n  (dict \"name\" \"login-cluster\" \"paths\" (list \"/bfl/monitor/v1alpha1/cluster\") \"methods\" (list \"GET\" \"OPTIONS\") \"accounts\" (list $desktop $wizard $login))\n  (dict \"name\" \"login-password\" \"paths\" (list (printf \"/bfl/iam/v1alpha1/users/%s/password\" .Tenant)) \"methods\" (list \"PUT\" \"OPTIONS\") \"accounts\" (list $desktop $wizard $login))\n  (dict \"name\" \"vault-binding\" \"paths\" (list \"/bfl/settings/v1alpha1/binding-zone\") \"methods\" (list \"POST\") \"accounts\" (list $desktop $wizard $vault))\n  (dict \"name\" \"tapr-app-policy\" \"paths\" (list \"/bfl/settings/v1alpha1/applications\") \"type\" \"PathPrefix\" \"methods\" (list \"GET\" \"POST\") \"accounts\" (list $desktop $wizard $tapr))\n  (dict \"name\" \"cert-refresh\" \"paths\" (list \"/bfl/backend/v1/re-download-cert\") \"methods\" (list \"GET\") \"accounts\" (list $refresh)) }}\n---\napiVersion: gateway.networking.k8s.io/v1\nkind: HTTPRoute\nmetadata:\n  name: bfl-api-{{ $route.name }}\n  namespace: {{ $ns }}\nspec:\n  parentRefs:\n    - group: policy.linkerd.io\n      kind: Server\n      name: bfl-api\n  rules:\n    - matches:\n        {{- range $path := $route.paths }}\n        {{- range $method := $route.methods }}\n        - path:\n            type: {{ $route.type | default \"Exact\" }}\n            value: {{ $path }}\n          {{- with $method }}\n          method: {{ . }}\n          {{- end }}\n        {{- end }}\n        {{- end }}\n---\napiVersion: policy.linkerd.io/v1alpha1\nkind: MeshTLSAuthentication\nmetadata:\n  name: bfl-api-{{ $route.name }}\n  namespace: {{ $ns }}\nspec:\n  identityRefs:\n    {{- range $account := $route.accounts }}\n    - kind: ServiceAccount\n      name: {{ $account.name }}\n      namespace: {{ $account.namespace }}\n    {{- end }}\n---\napiVersion: policy.linkerd.io/v1alpha1\nkind: AuthorizationPolicy\nmetadata:\n  name: bfl-api-{{ $route.name }}\n  namespace: {{ $ns }}\nspec:\n  targetRef:\n    group: gateway.networking.k8s.io\n    kind: HTTPRoute\n    name: bfl-api-{{ $route.name }}\n  requiredAuthenticationRefs:\n    - group: policy.linkerd.io\n      kind: MeshTLSAuthentication\n      name: bfl-api-{{ $route.name }}\n{{- end }}\n"
+        }
+      },
+      "transportServices": {
+        "tenant-space.bfl-80": {
+          "namespace": "tenant-space",
+          "port": 80,
+          "selector": {
+            "tier": "bfl"
+          },
+          "service": "bfl",
+          "targetPort": 8080
+        }
+      }
+    },
+    "service": "bfl"
+  }
+}

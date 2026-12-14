@@ -1,0 +1,237 @@
+{
+  "apiVersion": "traffic.olares.io/v1alpha1",
+  "kind": "ServiceTrafficPolicy",
+  "metadata": {
+    "name": "market-v1"
+  },
+  "spec": {
+    "rules": {
+      "frameworkHTTP": {
+        "market-chart": [
+          {
+            "method": "GET",
+            "name": "market-chart-list",
+            "path": "/static-index.yaml",
+            "pathType": "Exact"
+          },
+          {
+            "method": "GET",
+            "name": "market-chart-archive",
+            "path": "^/charts/[A-Za-z0-9][A-Za-z0-9._+-]*\\.tgz$",
+            "pathType": "RegularExpression"
+          }
+        ],
+        "market-desktop-read": [
+          {
+            "method": "GET",
+            "name": "market-desktop-read-hash",
+            "path": "/app-store/api/v2/market/hash",
+            "pathType": "Exact"
+          },
+          {
+            "method": "GET",
+            "name": "market-desktop-read-data",
+            "path": "/app-store/api/v2/market/data",
+            "pathType": "Exact"
+          },
+          {
+            "method": "GET",
+            "name": "market-desktop-read-state",
+            "path": "/app-store/api/v2/market/state",
+            "pathType": "Exact"
+          },
+          {
+            "method": "GET",
+            "name": "market-desktop-read-statesimple",
+            "path": "/app-store/api/v2/market/statesimple",
+            "pathType": "Exact"
+          },
+          {
+            "method": "GET",
+            "name": "market-desktop-read-pages",
+            "path": "/app-store/api/v2/market/pages",
+            "pathType": "Exact"
+          },
+          {
+            "method": "GET",
+            "name": "market-desktop-read-categories",
+            "path": "/app-store/api/v2/market/categories",
+            "pathType": "Exact"
+          },
+          {
+            "method": "GET",
+            "name": "market-desktop-read-search",
+            "path": "/app-store/api/v2/market/search",
+            "pathType": "Exact"
+          },
+          {
+            "method": "GET",
+            "name": "market-desktop-system-status",
+            "path": "/app-store/api/v2/settings/system-status",
+            "pathType": "Exact"
+          },
+          {
+            "method": "GET",
+            "name": "market-desktop-settings",
+            "path": "/app-store/api/v2/settings/market-settings",
+            "pathType": "Exact"
+          },
+          {
+            "method": "GET",
+            "name": "market-desktop-source",
+            "path": "/app-store/api/v2/settings/market-source",
+            "pathType": "Exact"
+          },
+          {
+            "method": "POST",
+            "name": "market-desktop-read-apps",
+            "path": "/app-store/api/v2/apps",
+            "pathType": "Exact"
+          }
+        ],
+        "market-desktop-write": [
+          {
+            "method": "POST",
+            "name": "market-desktop-write-list",
+            "path": "^/app-store/api/v2/apps/[a-z0-9][a-z0-9-]*/install$",
+            "pathType": "RegularExpression"
+          }
+        ],
+        "market-directory": [
+          {
+            "method": "GET",
+            "name": "market-directory-list",
+            "path": "/app-store/api/v2/llm-providers",
+            "pathType": "Exact"
+          },
+          {
+            "method": "GET",
+            "name": "market-directory-archive",
+            "path": "/app-store/api/v2/installed-apps",
+            "pathType": "Exact"
+          }
+        ]
+      },
+      "ingressManifests": {
+        "market": {
+          "objects": [
+            {
+              "apiVersion": "networking.k8s.io/v1",
+              "kind": "NetworkPolicy",
+              "metadata": {
+                "labels": {
+                  "app.kubernetes.io/component": "market-backend-mtls"
+                },
+                "name": "market-backend-mtls-ingress",
+                "namespace": "os-framework"
+              },
+              "spec": {
+                "ingress": [
+                  {
+                    "from": [
+                      {
+                        "namespaceSelector": {
+                          "matchLabels": {
+                            "kubernetes.io/metadata.name": "os-framework"
+                          }
+                        },
+                        "podSelector": {
+                          "matchLabels": {
+                            "linkerd.io/control-plane-ns": "os-mesh",
+                            "tier": "app-service",
+                            "traffic.olares.io/app-service-api-mtls": "required"
+                          }
+                        }
+                      }
+                    ],
+                    "ports": [
+                      {
+                        "port": 82,
+                        "protocol": "TCP"
+                      },
+                      {
+                        "port": 4143,
+                        "protocol": "TCP"
+                      }
+                    ]
+                  },
+                  {
+                    "from": [
+                      {
+                        "namespaceSelector": {
+                          "matchLabels": {
+                            "kubernetes.io/metadata.name": "os-framework"
+                          }
+                        },
+                        "podSelector": {
+                          "matchLabels": {
+                            "app": "system-provider",
+                            "linkerd.io/control-plane-ns": "os-mesh",
+                            "traffic.olares.io/platform-mesh": "true"
+                          }
+                        }
+                      }
+                    ],
+                    "ports": [
+                      {
+                        "port": 4143,
+                        "protocol": "TCP"
+                      }
+                    ]
+                  }
+                ],
+                "podSelector": {
+                  "matchLabels": {
+                    "app": "appstore",
+                    "traffic.olares.io/market-backend-mtls": "required"
+                  }
+                },
+                "policyTypes": [
+                  "Ingress"
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "legacyMarketPrefix": "/app-store/api/v2",
+      "listeners": {
+        "market-backend": {
+          "port": 8080,
+          "selector": {
+            "app": "appstore",
+            "traffic.olares.io/market-backend-mtls": "required"
+          }
+        },
+        "market-chart-repository": {
+          "port": 82,
+          "selector": {
+            "app": "appstore",
+            "traffic.olares.io/market-backend-mtls": "required"
+          }
+        }
+      },
+      "transportServices": {
+        "os-framework.appstore-service-82": {
+          "namespace": "os-framework",
+          "port": 82,
+          "selector": {
+            "app": "appstore"
+          },
+          "service": "appstore-service",
+          "targetPort": 82
+        },
+        "os-framework.appstore-svc-81": {
+          "namespace": "os-framework",
+          "port": 81,
+          "selector": {
+            "app": "appstore"
+          },
+          "service": "appstore-svc",
+          "targetPort": 8080
+        }
+      }
+    },
+    "service": "market"
+  }
+}

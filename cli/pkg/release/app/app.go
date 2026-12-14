@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/beclab/Olares/cli/pkg/bootstrap/trafficpolicy/releasefiles"
 	"github.com/beclab/Olares/cli/pkg/common"
 	"github.com/beclab/Olares/cli/pkg/core/util"
 )
@@ -24,7 +25,15 @@ func NewManager(olaresRepoRoot, distPath string) *Manager {
 
 func (m *Manager) Package() error {
 	modules := []string{"apps", "framework", "daemon", "infrastructure", "platform", "vendor"}
-	buildTemplate := "build/base-package"
+	buildTemplate := filepath.Join(m.olaresRepoRoot, "build/base-package")
+	if _, err := releasefiles.Read(buildTemplate); err != nil {
+		return err
+	}
+	// The package inventory is closed. Never merge removed services from
+	// an older Wizard or follow a destination link into the source tree.
+	if err := m.clearTrafficOutput(buildTemplate); err != nil {
+		return err
+	}
 
 	// Copy template files
 	if err := util.CopyDirectory(buildTemplate, m.distPath); err != nil {
@@ -39,6 +48,10 @@ func (m *Manager) Package() error {
 	}
 
 	if err := util.RemoveDir(filepath.Join(m.distPath, osChartTemplatePath)); err != nil {
+		return err
+	}
+
+	if _, err := releasefiles.Read(m.distPath); err != nil {
 		return err
 	}
 
@@ -66,6 +79,27 @@ func (m *Manager) Package() error {
 	}
 
 	return nil
+}
+
+func (m *Manager) clearTrafficOutput(source string) error {
+	for _, rel := range []string{"wizard", "wizard/config", "wizard/config/traffic-policy"} {
+		dir := filepath.Join(m.distPath, rel)
+		info, err := os.Lstat(dir)
+		if os.IsNotExist(err) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		input, err := os.Stat(filepath.Join(source, rel))
+		if err != nil {
+			return err
+		}
+		if !info.IsDir() || os.SameFile(info, input) {
+			return fmt.Errorf("unsafe traffic distribution path %s", dir)
+		}
+	}
+	return util.RemoveDir(filepath.Join(m.distPath, "wizard/config/traffic-policy"))
 }
 
 func (m *Manager) packageModule(mod string) error {

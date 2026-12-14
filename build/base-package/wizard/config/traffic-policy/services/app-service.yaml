@@ -1,0 +1,523 @@
+{
+  "apiVersion": "traffic.olares.io/v1alpha1",
+  "kind": "ServiceTrafficPolicy",
+  "metadata": {
+    "name": "app-service-v1"
+  },
+  "spec": {
+    "rules": {
+      "frameworkHTTP": {
+        "desktop-hami": [
+          {
+            "method": "POST",
+            "name": "hami-gpu-list",
+            "path": "/app-service/v1/hami/api/vgpu/v1/gpus",
+            "pathType": "Exact"
+          },
+          {
+            "method": "GET",
+            "name": "hami-gpu-detail",
+            "path": "/app-service/v1/hami/api/vgpu/v1/gpu",
+            "pathType": "Exact"
+          },
+          {
+            "method": "POST",
+            "name": "hami-container-list",
+            "path": "/app-service/v1/hami/api/vgpu/v1/containers",
+            "pathType": "Exact"
+          },
+          {
+            "method": "GET",
+            "name": "hami-container-detail",
+            "path": "/app-service/v1/hami/api/vgpu/v1/container",
+            "pathType": "Exact"
+          },
+          {
+            "method": "POST",
+            "name": "hami-node-list",
+            "path": "/app-service/v1/hami/api/vgpu/v1/nodes",
+            "pathType": "Exact"
+          },
+          {
+            "method": "POST",
+            "name": "hami-instant-vector",
+            "path": "/app-service/v1/hami/api/vgpu/v1/monitor/query/instant-vector",
+            "pathType": "Exact"
+          },
+          {
+            "method": "POST",
+            "name": "hami-range-vector",
+            "path": "/app-service/v1/hami/api/vgpu/v1/monitor/query/range-vector",
+            "pathType": "Exact"
+          }
+        ],
+        "desktop-headscale": [
+          {
+            "method": "GET",
+            "name": "headscale-nodes",
+            "path": "/app-service/v1/headscale/node",
+            "pathType": "Exact"
+          },
+          {
+            "method": "PATCH",
+            "name": "headscale-rename-node",
+            "path": "^/app-service/v1/headscale/node/[0-9]+$",
+            "pathType": "RegularExpression"
+          },
+          {
+            "method": "DELETE",
+            "name": "headscale-delete-node",
+            "path": "^/app-service/v1/headscale/node/[0-9]+$",
+            "pathType": "RegularExpression"
+          },
+          {
+            "method": "GET",
+            "name": "headscale-self-mesh",
+            "path": "/app-service/v1/headscale/policy/self-mesh",
+            "pathType": "Exact"
+          },
+          {
+            "method": "PUT",
+            "name": "headscale-update-self-mesh",
+            "path": "/app-service/v1/headscale/policy/self-mesh",
+            "pathType": "Exact"
+          }
+        ],
+        "gateway-settings": [
+          {
+            "method": "PUT",
+            "name": "settings-system-envs-gateway-save",
+            "path": "/app-service/v1/settings/systemenvs",
+            "pathType": "Exact"
+          }
+        ],
+        "legacy-user-apps": [
+          {
+            "method": "GET",
+            "name": "user-apps",
+            "path": "/app-service/v1/user-apps/{tenant}",
+            "pathType": "Exact"
+          }
+        ],
+        "market-bootstrap": [
+          {
+            "method": "GET",
+            "name": "market-chart-admins",
+            "path": "/app-service/v1/users/admins",
+            "pathType": "Exact"
+          },
+          {
+            "method": "GET",
+            "name": "market-cluster-apps",
+            "path": "/app-service/v1/all/apps",
+            "pathType": "Exact"
+          },
+          {
+            "method": "GET",
+            "name": "market-chart-values",
+            "path": "/app-service/v1/apps/oamvalues",
+            "pathType": "Exact"
+          }
+        ],
+        "market-status": [
+          {
+            "method": "POST",
+            "name": "market-image-info",
+            "path": "/app-service/v1/apps/image-info",
+            "pathType": "Exact"
+          },
+          {
+            "method": "GET",
+            "name": "market-status-user",
+            "path": "/app-service/v1/user-info",
+            "pathType": "Exact"
+          },
+          {
+            "method": "GET",
+            "name": "market-status-user-resource",
+            "path": "/app-service/v1/user/resource",
+            "pathType": "Exact"
+          },
+          {
+            "method": "GET",
+            "name": "market-status-cluster-resource",
+            "path": "/app-service/v1/cluster/resource",
+            "pathType": "Exact"
+          },
+          {
+            "method": "GET",
+            "name": "market-status-version",
+            "path": "/app-service/v1/terminus/version",
+            "pathType": "Exact"
+          }
+        ],
+        "settings-user": [
+          {
+            "method": "GET",
+            "name": "settings-user",
+            "path": "/app-service/v1/users/{tenant}",
+            "pathType": "Exact"
+          }
+        ],
+        "tenant-environment-writer": [
+          {
+            "method": "PUT",
+            "name": "settings-system-envs-save",
+            "path": "/app-service/v1/systemenvs",
+            "pathType": "Exact"
+          }
+        ],
+        "tenant-progress": [
+          {
+            "method": "GET",
+            "name": "market-app-progress",
+            "path": "^/app-service/v1/apps/[a-z0-9]([a-z0-9-]*[a-z0-9])?/status$",
+            "pathType": "RegularExpression"
+          }
+        ],
+        "tenant-provisioner": [
+          {
+            "method": "POST",
+            "name": "settings-user-create",
+            "path": "/app-service/v1/users",
+            "pathType": "Exact"
+          },
+          {
+            "method": "GET",
+            "name": "settings-user-create-status",
+            "path": "^/app-service/v1/users/[a-z0-9]([a-z0-9-]*[a-z0-9])?/status$",
+            "pathType": "RegularExpression"
+          },
+          {
+            "method": "DELETE",
+            "name": "settings-user-delete",
+            "path": "^/app-service/v1/users/[a-z0-9]([a-z0-9-]*[a-z0-9])?$",
+            "pathType": "RegularExpression"
+          }
+        ],
+        "tenant-settings": [
+          {
+            "method": "GET",
+            "name": "settings-apps",
+            "path": "/app-service/v1/apps",
+            "pathType": "Exact"
+          },
+          {
+            "method": "GET",
+            "name": "settings-app-env",
+            "path": "^/app-service/v1/apps/[a-z0-9]([a-z0-9-]*[a-z0-9])?/env$",
+            "pathType": "RegularExpression"
+          },
+          {
+            "method": "GET",
+            "name": "control-hub-apps",
+            "path": "/app-service/v1/control-hub/apps",
+            "pathType": "Exact"
+          },
+          {
+            "method": "GET",
+            "name": "settings-compute",
+            "path": "/app-service/v1/compute-resources",
+            "pathType": "Exact"
+          },
+          {
+            "method": "GET",
+            "name": "settings-system-envs",
+            "path": "/app-service/v1/systemenvs",
+            "pathType": "Exact"
+          },
+          {
+            "method": "GET",
+            "name": "settings-user-envs",
+            "path": "/app-service/v1/userenvs",
+            "pathType": "Exact"
+          },
+          {
+            "method": "GET",
+            "name": "settings-app-permissions",
+            "path": "^/app-service/v1/perms/[a-z0-9]([a-z0-9-]*[a-z0-9])?$",
+            "pathType": "RegularExpression"
+          },
+          {
+            "method": "GET",
+            "name": "settings-app-providers",
+            "path": "^/app-service/v1/apps/provider-registry/[a-z0-9]([a-z0-9-]*[a-z0-9])?$",
+            "pathType": "RegularExpression"
+          },
+          {
+            "method": "GET",
+            "name": "settings-app-entrance-reads",
+            "path": "^/app-service/v1/applications/[a-z0-9]([a-z0-9-]*[a-z0-9])?/(entrances|setup)$",
+            "pathType": "RegularExpression"
+          },
+          {
+            "method": "GET",
+            "name": "settings-attachments",
+            "path": "^/app-service/v1/applications/[a-z0-9][a-z0-9-]*/(attachments|attachment-capabilities|device-inventory)$",
+            "pathType": "RegularExpression"
+          },
+          {
+            "method": "GET",
+            "name": "settings-device-inventory",
+            "path": "/app-service/v1/hardware/device-inventory",
+            "pathType": "Exact"
+          },
+          {
+            "method": "GET",
+            "name": "settings-inventory-nodes",
+            "path": "/app-service/v1/hardware/inventory-nodes",
+            "pathType": "Exact"
+          },
+          {
+            "method": "GET",
+            "name": "settings-app-workloads",
+            "path": "^/app-service/v1/applications/[a-z0-9][a-z0-9-]*/workloads$",
+            "pathType": "RegularExpression"
+          },
+          {
+            "method": "POST",
+            "name": "app-env-remote-options",
+            "path": "/app-service/v1/appenv/remote-options-proxy",
+            "pathType": "Exact"
+          },
+          {
+            "method": "GET",
+            "name": "users",
+            "path": "/app-service/v1/users",
+            "pathType": "Exact"
+          }
+        ]
+      },
+      "ingressManifests": {
+        "app-service-market": {
+          "objects": [
+            {
+              "apiVersion": "networking.k8s.io/v1",
+              "kind": "NetworkPolicy",
+              "metadata": {
+                "name": "olares-platform-market-app-service-ingress",
+                "namespace": "os-framework"
+              },
+              "spec": {
+                "ingress": [
+                  {
+                    "from": [
+                      {
+                        "podSelector": {
+                          "matchLabels": {
+                            "app": "appstore",
+                            "linkerd.io/control-plane-ns": "os-mesh"
+                          }
+                        }
+                      }
+                    ],
+                    "ports": [
+                      {
+                        "port": 4143,
+                        "protocol": "TCP"
+                      }
+                    ]
+                  }
+                ],
+                "podSelector": {
+                  "matchLabels": {
+                    "tier": "app-service",
+                    "traffic.olares.io/app-service-api-mtls": "required"
+                  }
+                },
+                "policyTypes": [
+                  "Ingress"
+                ]
+              }
+            }
+          ]
+        },
+        "app-service-settings": {
+          "objects": [
+            {
+              "apiVersion": "networking.k8s.io/v1",
+              "kind": "NetworkPolicy",
+              "metadata": {
+                "name": "olares-platform-settings-gateway-app-service-ingress",
+                "namespace": "os-framework"
+              },
+              "spec": {
+                "ingress": [
+                  {
+                    "from": [
+                      {
+                        "namespaceSelector": {
+                          "matchLabels": {
+                            "kubernetes.io/metadata.name": "os-gateway"
+                          }
+                        },
+                        "podSelector": {
+                          "matchLabels": {
+                            "app.kubernetes.io/component": "proxy",
+                            "app.kubernetes.io/managed-by": "envoy-gateway",
+                            "app.kubernetes.io/name": "envoy",
+                            "gateway.envoyproxy.io/owning-gateway-name": "app-gateway",
+                            "gateway.envoyproxy.io/owning-gateway-namespace": "os-gateway",
+                            "linkerd.io/control-plane-ns": "os-mesh"
+                          }
+                        }
+                      }
+                    ],
+                    "ports": [
+                      {
+                        "port": 4143,
+                        "protocol": "TCP"
+                      }
+                    ]
+                  }
+                ],
+                "podSelector": {
+                  "matchLabels": {
+                    "tier": "app-service",
+                    "traffic.olares.io/app-service-api-mtls": "required"
+                  }
+                },
+                "policyTypes": [
+                  "Ingress"
+                ]
+              }
+            }
+          ]
+        },
+        "tenant-bfl-list": {
+          "objects": [
+            {
+              "apiVersion": "networking.k8s.io/v1",
+              "kind": "NetworkPolicy",
+              "metadata": {
+                "name": "olares-bfl-list",
+                "namespace": "os-framework"
+              },
+              "spec": {
+                "ingress": [
+                  {
+                    "from": [
+                      {
+                        "namespaceSelector": {
+                          "matchLabels": {
+                            "kubernetes.io/metadata.name": "tenant-space"
+                          }
+                        },
+                        "podSelector": {
+                          "matchLabels": {
+                            "linkerd.io/control-plane-ns": "os-mesh",
+                            "tier": "bfl"
+                          }
+                        }
+                      }
+                    ],
+                    "ports": [
+                      {
+                        "port": 4143,
+                        "protocol": "TCP"
+                      }
+                    ]
+                  }
+                ],
+                "podSelector": {
+                  "matchLabels": {
+                    "tier": "app-service",
+                    "traffic.olares.io/app-service-api-mtls": "required"
+                  }
+                },
+                "policyTypes": [
+                  "Ingress"
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "listeners": {
+        "app-service-api": {
+          "port": 6755,
+          "selector": {
+            "tier": "app-service",
+            "traffic.olares.io/app-service-api-mtls": "required"
+          }
+        }
+      },
+      "marketOperations": {
+        "market-lifecycle": [
+          {
+            "method": "POST",
+            "name": "market-install",
+            "path": "^/app-service/v1/apps/[a-z0-9]([a-z0-9-]*[a-z0-9])?/install$",
+            "pathType": "RegularExpression"
+          },
+          {
+            "method": "POST",
+            "name": "market-upgrade",
+            "path": "^/app-service/v1/apps/[a-z0-9]([a-z0-9-]*[a-z0-9])?/upgrade$",
+            "pathType": "RegularExpression"
+          },
+          {
+            "method": "POST",
+            "name": "market-uninstall",
+            "path": "^/app-service/v1/apps/[a-z0-9]([a-z0-9-]*[a-z0-9])?/uninstall$",
+            "pathType": "RegularExpression"
+          },
+          {
+            "method": "POST",
+            "name": "market-cancel",
+            "path": "^/app-service/v1/apps/[a-z0-9]([a-z0-9-]*[a-z0-9])?/cancel$",
+            "pathType": "RegularExpression",
+            "query": {
+              "name": "type",
+              "value": "operate"
+            }
+          }
+        ],
+        "market-runtime": [
+          {
+            "method": "POST",
+            "name": "market-suspend",
+            "path": "^/app-service/v1/apps/[a-z0-9]([a-z0-9-]*[a-z0-9])?/suspend$",
+            "pathType": "RegularExpression"
+          },
+          {
+            "method": "POST",
+            "name": "market-resume",
+            "path": "^/app-service/v1/apps/[a-z0-9]([a-z0-9-]*[a-z0-9])?/resume$",
+            "pathType": "RegularExpression"
+          }
+        ]
+      },
+      "meshManifests": {
+        "bfl-app-list-mtls": {
+          "definition": "{{- $tenant := .Tenant -}}\n{{- if or (gt (len $tenant) 51) (not (regexMatch \"^[a-z0-9]([-a-z0-9]*[a-z0-9])?$\" $tenant)) (ne .Namespace (printf \"user-space-%s\" $tenant)) -}}\n{{- fail \"BFL app list policy requires the launcher tenant's namespace\" -}}\n{{- end -}}\n{{- $name := printf \"bfl-list-%s\" $tenant -}}\napiVersion: gateway.networking.k8s.io/v1\nkind: HTTPRoute\nmetadata:\n  name: {{ $name }}\n  namespace: os-framework\nspec:\n  parentRefs:\n    - group: policy.linkerd.io\n      kind: Server\n      name: app-service-api\n  rules:\n    - matches:\n        - method: GET\n          path:\n            type: Exact\n            value: {{ printf \"/app-service/v1/user-apps/%s\" $tenant | quote }}\n---\napiVersion: policy.linkerd.io/v1alpha1\nkind: MeshTLSAuthentication\nmetadata:\n  name: {{ $name }}\n  namespace: os-framework\nspec:\n  identityRefs:\n    - kind: ServiceAccount\n      name: bytetrade-controller\n      namespace: {{ .Namespace }}\n---\napiVersion: policy.linkerd.io/v1alpha1\nkind: AuthorizationPolicy\nmetadata:\n  name: {{ $name }}\n  namespace: os-framework\nspec:\n  targetRef:\n    group: gateway.networking.k8s.io\n    kind: HTTPRoute\n    name: {{ $name }}\n  requiredAuthenticationRefs:\n    - group: policy.linkerd.io\n      kind: MeshTLSAuthentication\n      name: {{ $name }}\n"
+        },
+        "bfl-tenant-api-mtls": {
+          "definition": "{{- $tenant := .Tenant -}}\n{{- if or (gt (len $tenant) 51) (not (regexMatch \"^[a-z0-9]([-a-z0-9]*[a-z0-9])?$\" $tenant)) (ne .Namespace (printf \"user-space-%s\" $tenant)) -}}\n{{- fail \"app-service policy requires the launcher tenant's namespace\" -}}\n{{- end -}}\n{{- $name := printf \"launcher-api-%s\" $tenant -}}\n{{- $app := \"[a-z0-9]([a-z0-9-]*[a-z0-9])?\" -}}\n{{- $paths := list \"/apps\" \"/users\" \"/compute-resources\" \"/systemenvs\" \"/userenvs\" \"/control-hub/apps\" \"/terminus/nodes\" \"/perms\" (printf \"/users/%s/metrics\" $tenant) -}}\n{{- if ne $tenant \"admins\" -}}\n{{- $paths = append $paths (printf \"/users/%s\" $tenant) -}}\n{{- end -}}\napiVersion: gateway.networking.k8s.io/v1\nkind: HTTPRoute\nmetadata:\n  name: {{ $name }}\n  namespace: os-framework\nspec:\n  parentRefs:\n    - group: policy.linkerd.io\n      kind: Server\n      name: app-service-api\n  rules:\n    - matches:\n      {{- range $path := $paths }}\n        - method: GET\n          path:\n            type: Exact\n            value: {{ printf \"/app-service/v1%s\" $path | quote }}\n          headers:\n            - name: X-Bfl-User\n              type: Exact\n              value: {{ $tenant | quote }}\n      {{- end }}\n      {{- range $path := list\n        (printf \"/apps/%s/(env|subject|compute-resources/bindings)\" $app)\n        (printf \"/apps/provider-registry/%s\" $app)\n        (printf \"/perms/%s\" $app)\n        (printf \"/applications/%s/(entrances|setup|attachments|attachment-capabilities|device-inventory)\" $app)\n        (printf \"/applications/%s/%s/setup\" $app $app) }}\n        - method: GET\n          path:\n            type: RegularExpression\n            value: {{ printf \"^/app-service/v1%s$\" $path | quote }}\n          headers:\n            - name: X-Bfl-User\n              type: Exact\n              value: {{ $tenant | quote }}\n      {{- end }}\n        - method: POST\n          path:\n            type: Exact\n            value: /app-service/v1/appenv/remote-options-proxy\n          headers:\n            - name: X-Bfl-User\n              type: Exact\n              value: {{ $tenant | quote }}\n---\napiVersion: policy.linkerd.io/v1alpha1\nkind: MeshTLSAuthentication\nmetadata:\n  name: {{ $name }}\n  namespace: os-framework\nspec:\n  identityRefs:\n    - kind: ServiceAccount\n      name: system-frontend\n      namespace: {{ .Namespace }}\n---\napiVersion: policy.linkerd.io/v1alpha1\nkind: AuthorizationPolicy\nmetadata:\n  name: {{ $name }}\n  namespace: os-framework\nspec:\n  targetRef:\n    group: gateway.networking.k8s.io\n    kind: HTTPRoute\n    name: {{ $name }}\n  requiredAuthenticationRefs:\n    - group: policy.linkerd.io\n      kind: MeshTLSAuthentication\n      name: {{ $name }}\n"
+        }
+      },
+      "transportServices": {
+        "os-framework.app-service-6755": {
+          "namespace": "os-framework",
+          "port": 6755,
+          "portName": "api",
+          "selector": {
+            "tier": "app-service"
+          },
+          "service": "app-service",
+          "targetPort": 6755
+        },
+        "tenant-system.app-service-28080": {
+          "namespace": "tenant-system",
+          "port": 28080,
+          "selector": {
+            "app": "systemserver"
+          },
+          "service": "app-service",
+          "targetPort": 28080
+        }
+      }
+    },
+    "service": "app-service"
+  }
+}

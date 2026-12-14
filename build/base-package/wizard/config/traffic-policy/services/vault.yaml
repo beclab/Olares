@@ -1,0 +1,122 @@
+{
+  "apiVersion": "traffic.olares.io/v1alpha1",
+  "kind": "ServiceTrafficPolicy",
+  "metadata": {
+    "name": "vault-v1"
+  },
+  "spec": {
+    "rules": {
+      "activation": {
+        "receivers": {
+          "vault": {
+            "account": "bfl-vault",
+            "deployment": "vault-server",
+            "selector": {
+              "app": "vault-server"
+            }
+          }
+        },
+        "revision": 3,
+        "routes": [
+          {
+            "grant": "vault-rpc",
+            "meshName": "vault-public-rpc",
+            "methods": [
+              "POST"
+            ],
+            "name": "activation-vault",
+            "parent": "vault-public-rpc",
+            "paths": [
+              "/server",
+              "/server/"
+            ],
+            "port": 3000,
+            "portName": "server",
+            "receiver": "vault",
+            "service": "vault-server",
+            "sources": [
+              "wizard",
+              "desktop"
+            ]
+          },
+          {
+            "grant": "vault-preflight",
+            "meshName": "vault-public-rpc-preflight",
+            "methods": [
+              "OPTIONS"
+            ],
+            "name": "activation-vault-preflight",
+            "parent": "vault-public-rpc",
+            "paths": [
+              "/server",
+              "/server/"
+            ],
+            "port": 3000,
+            "portName": "server",
+            "receiver": "vault",
+            "service": "vault-server",
+            "sources": [
+              "wizard"
+            ]
+          }
+        ],
+        "sources": {
+          "desktop": {
+            "account": "system-frontend",
+            "deployment": "olares-app-deployment",
+            "namespace": "tenant"
+          },
+          "wizard": {
+            "account": "bfl-wizard",
+            "deployment": "wizard",
+            "namespace": "tenant"
+          }
+        }
+      },
+      "listeners": {
+        "vault-public-rpc": {
+          "port": 3000,
+          "selector": {
+            "app": "vault-server"
+          }
+        }
+      },
+      "meshManifests": {
+        "bfl-vault-rpc-mtls": {
+          "definition": "{{- $tenant := .Tenant -}}\n{{- if or (gt (len $tenant) 51) (not (regexMatch \"^[a-z0-9]([-a-z0-9]*[a-z0-9])?$\" $tenant)) (ne .Namespace (printf \"user-space-%s\" $tenant)) -}}\n{{- fail \"Vault RPC policy requires the launcher tenant's namespace\" -}}\n{{- end -}}\napiVersion: policy.linkerd.io/v1alpha1\nkind: MeshTLSAuthentication\nmetadata:\n  name: vault-rpc-{{ $tenant }}\n  namespace: os-framework\nspec:\n  identityRefs:\n    - kind: ServiceAccount\n      name: bfl-wizard\n      namespace: {{ .Namespace }}\n    - kind: ServiceAccount\n      name: system-frontend\n      namespace: {{ .Namespace }}\n---\napiVersion: policy.linkerd.io/v1alpha1\nkind: AuthorizationPolicy\nmetadata:\n  name: vault-rpc-{{ $tenant }}\n  namespace: os-framework\nspec:\n  targetRef:\n    group: gateway.networking.k8s.io\n    kind: HTTPRoute\n    name: vault-public-rpc\n  requiredAuthenticationRefs:\n    - group: policy.linkerd.io\n      kind: MeshTLSAuthentication\n      name: vault-rpc-{{ $tenant }}\n"
+        }
+      },
+      "transportServices": {
+        "os-framework.vault-server-3000": {
+          "namespace": "os-framework",
+          "port": 3000,
+          "portName": "server",
+          "selector": {
+            "app": "vault-server"
+          },
+          "service": "vault-server",
+          "targetPort": 3000
+        },
+        "os-framework.vault-server-3000-legacy": {
+          "namespace": "os-framework",
+          "port": 3000,
+          "selector": {
+            "app": "vault-server"
+          },
+          "service": "vault-server",
+          "targetPort": 3000
+        },
+        "tenant-system.vault-server-3000": {
+          "namespace": "tenant-system",
+          "port": 3000,
+          "selector": {
+            "app": "systemserver"
+          },
+          "service": "vault-server",
+          "targetPort": 3000
+        }
+      }
+    },
+    "service": "vault"
+  }
+}

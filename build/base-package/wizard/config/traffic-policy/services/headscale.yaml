@@ -1,0 +1,285 @@
+{
+  "apiVersion": "traffic.olares.io/v1alpha1",
+  "kind": "ServiceTrafficPolicy",
+  "metadata": {
+    "name": "headscale-v1"
+  },
+  "spec": {
+    "rules": {
+      "ingressManifests": {
+        "headscale": {
+          "objects": [
+            {
+              "apiVersion": "networking.k8s.io/v1",
+              "kind": "NetworkPolicy",
+              "metadata": {
+                "labels": {
+                  "app": "headscale",
+                  "app.kubernetes.io/component": "route-control"
+                },
+                "name": "olares-platform-headscale-ingress",
+                "namespace": "os-network"
+              },
+              "spec": {
+                "ingress": [
+                  {
+                    "from": [
+                      {
+                        "namespaceSelector": {
+                          "matchLabels": {
+                            "bytetrade.io/ns-type": "user-space"
+                          }
+                        },
+                        "podSelector": {
+                          "matchLabels": {
+                            "app": "olares-app"
+                          }
+                        }
+                      }
+                    ],
+                    "ports": [
+                      {
+                        "port": 8080,
+                        "protocol": "TCP"
+                      }
+                    ]
+                  },
+                  {
+                    "from": [
+                      {
+                        "namespaceSelector": {
+                          "matchLabels": {
+                            "kubernetes.io/metadata.name": "os-framework"
+                          }
+                        },
+                        "podSelector": {
+                          "matchLabels": {
+                            "app": "vault-server"
+                          }
+                        }
+                      }
+                    ],
+                    "ports": [
+                      {
+                        "port": 9000,
+                        "protocol": "TCP"
+                      }
+                    ]
+                  },
+                  {
+                    "from": [
+                      {
+                        "namespaceSelector": {
+                          "matchLabels": {
+                            "bytetrade.io/ns-type": "user-internal"
+                          }
+                        },
+                        "podSelector": {
+                          "matchLabels": {
+                            "app": "systemserver"
+                          }
+                        }
+                      }
+                    ],
+                    "ports": [
+                      {
+                        "port": 8000,
+                        "protocol": "TCP"
+                      }
+                    ]
+                  },
+                  {
+                    "from": [
+                      {
+                        "namespaceSelector": {
+                          "matchLabels": {
+                            "kubernetes.io/metadata.name": "os-framework"
+                          }
+                        },
+                        "podSelector": {
+                          "matchLabels": {
+                            "tier": "app-service"
+                          }
+                        }
+                      }
+                    ],
+                    "ports": [
+                      {
+                        "port": 8001,
+                        "protocol": "TCP"
+                      }
+                    ]
+                  }
+                ],
+                "podSelector": {
+                  "matchLabels": {
+                    "app": "headscale"
+                  }
+                },
+                "policyTypes": [
+                  "Ingress"
+                ]
+              }
+            },
+            {
+              "apiVersion": "networking.k8s.io/v1",
+              "kind": "NetworkPolicy",
+              "metadata": {
+                "labels": {
+                  "app": "headscale",
+                  "app.kubernetes.io/component": "route-control"
+                },
+                "name": "olares-platform-headscale-postgres-ingress",
+                "namespace": "os-platform"
+              },
+              "spec": {
+                "ingress": [
+                  {
+                    "from": [
+                      {
+                        "namespaceSelector": {
+                          "matchLabels": {
+                            "kubernetes.io/metadata.name": "os-network"
+                          }
+                        },
+                        "podSelector": {
+                          "matchLabels": {
+                            "app": "headscale"
+                          }
+                        }
+                      }
+                    ],
+                    "ports": [
+                      {
+                        "port": 5432,
+                        "protocol": "TCP"
+                      }
+                    ]
+                  }
+                ],
+                "podSelector": {
+                  "matchLabels": {
+                    "app": "citus"
+                  }
+                },
+                "policyTypes": [
+                  "Ingress"
+                ]
+              }
+            },
+            {
+              "apiVersion": "networking.k8s.io/v1",
+              "kind": "NetworkPolicy",
+              "metadata": {
+                "labels": {
+                  "app": "headscale",
+                  "app.kubernetes.io/component": "route-control"
+                },
+                "name": "olares-platform-headscale-nats-ingress",
+                "namespace": "os-platform"
+              },
+              "spec": {
+                "ingress": [
+                  {
+                    "from": [
+                      {
+                        "namespaceSelector": {
+                          "matchLabels": {
+                            "kubernetes.io/metadata.name": "os-network"
+                          }
+                        },
+                        "podSelector": {
+                          "matchLabels": {
+                            "app": "headscale"
+                          }
+                        }
+                      }
+                    ],
+                    "ports": [
+                      {
+                        "port": 4222,
+                        "protocol": "TCP"
+                      }
+                    ]
+                  }
+                ],
+                "podSelector": {
+                  "matchLabels": {
+                    "app.kubernetes.io/instance": "nats",
+                    "app.kubernetes.io/name": "nats"
+                  }
+                },
+                "policyTypes": [
+                  "Ingress"
+                ]
+              }
+            },
+            {
+              "apiVersion": "networking.k8s.io/v1",
+              "kind": "NetworkPolicy",
+              "metadata": {
+                "labels": {
+                  "app": "headscale",
+                  "app.kubernetes.io/component": "route-control"
+                },
+                "name": "olares-platform-headscale-lldap-ingress",
+                "namespace": "os-platform"
+              },
+              "spec": {
+                "ingress": [
+                  {
+                    "from": [
+                      {
+                        "namespaceSelector": {
+                          "matchLabels": {
+                            "kubernetes.io/metadata.name": "os-network"
+                          }
+                        },
+                        "podSelector": {
+                          "matchLabels": {
+                            "app": "headscale"
+                          }
+                        }
+                      }
+                    ],
+                    "ports": [
+                      {
+                        "port": 17170,
+                        "protocol": "TCP"
+                      },
+                      {
+                        "port": 17171,
+                        "protocol": "TCP"
+                      }
+                    ]
+                  }
+                ],
+                "podSelector": {
+                  "matchLabels": {
+                    "app": "lldap"
+                  }
+                },
+                "policyTypes": [
+                  "Ingress"
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "transportServices": {
+        "os-network.headscale-desktop-8002": {
+          "namespace": "os-network",
+          "port": 8002,
+          "portName": "desktop-api",
+          "selector": {
+            "app": "headscale"
+          },
+          "service": "headscale-desktop",
+          "targetPort": 8002
+        }
+      }
+    },
+    "service": "headscale"
+  }
+}

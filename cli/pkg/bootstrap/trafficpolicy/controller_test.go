@@ -167,6 +167,11 @@ func TestBootstrapManifestRetryOnAPIServer(t *testing.T) {
 	original, err := kube.Get(ctx, controllerName, meta.GetOptions{})
 	require.NoError(t, err)
 	require.NoError(t, apply())
+	t.Run("a changed package cannot resume an installation", func(t *testing.T) {
+		bad := writePinnedFixture(t)
+		require.NoError(t, os.WriteFile(filepath.Join(bad, "wizard/config/traffic-policy/services/market.yaml"), []byte("{}"), 0600))
+		require.ErrorContains(t, Install(ctx, cfg, bad), "traffic document changed")
+	})
 	t.Run("resume waits for the controller replica", func(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), 1500*time.Millisecond)
 		defer cancel()
@@ -282,6 +287,7 @@ func testFirstWizardInstallerOnAPIServer(t *testing.T, cfg *rest.Config) {
 func writePinnedFixture(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
+	require.NoError(t, os.CopyFS(filepath.Join(dir, "wizard", "config", "traffic-policy"), os.DirFS("../../../../build/base-package/wizard/config/traffic-policy")))
 	target := filepath.Join(dir, "wizard", "config", "os-framework", "templates", "deploy")
 	require.NoError(t, os.MkdirAll(target, 0755))
 	deploy := "      - name: app-service\n        image: beclab/app-service@sha256:" + strings.Repeat("a", 64) + "\n"

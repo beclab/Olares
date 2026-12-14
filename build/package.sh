@@ -32,6 +32,12 @@ CRD_DIST=${SETTINGS_DIST}/crds
 mkdir -p ${APP_DIST}
 mkdir -p ${CRD_DIST}
 
+# Reused distributions must receive the reviewed policy set and its RBAC.
+python3 build/traffic_policy.py --publish "$DIST"
+for template in installer-rbac.yaml workload-rbac.yaml system-serviceaccount.yaml; do
+    cp -f "$BUILD_TEMPLATE/wizard/config/settings/templates/$template" "$SETTINGS_DIST/$template"
+done
+
 for mod in "${PACKAGE_MODULE[@]}";do
     echo "packaging ${mod} ..."
     SYSTEM_DIST=${DIST}/wizard/config/os-framework/templates
