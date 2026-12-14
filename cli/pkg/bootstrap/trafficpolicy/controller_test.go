@@ -288,6 +288,11 @@ func writePinnedFixture(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
 	require.NoError(t, os.CopyFS(filepath.Join(dir, "wizard", "config", "traffic-policy"), os.DirFS("../../../../build/base-package/wizard/config/traffic-policy")))
+	proxyDir := filepath.Join(dir, "wizard/config/launcher")
+	require.NoError(t, os.MkdirAll(proxyDir, 0755))
+	proxy, err := os.ReadFile("../../../../framework/l4-bfl-proxy/.olares/Olares.yaml")
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(proxyDir, "l4-proxy-release.yaml"), proxy, 0600))
 	target := filepath.Join(dir, "wizard", "config", "os-framework", "templates", "deploy")
 	require.NoError(t, os.MkdirAll(target, 0755))
 	deploy := "      - name: app-service\n        image: beclab/app-service@sha256:" + strings.Repeat("a", 64) + "\n"

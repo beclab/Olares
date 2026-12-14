@@ -5,6 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"os"
+	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -21,12 +24,14 @@ import (
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	"k8s.io/utils/ptr"
+	"sigs.k8s.io/yaml"
 )
 
 type delivery struct {
-	kube      kubernetes.Interface
-	files     map[string]string
-	installer string
+	kube       kubernetes.Interface
+	files      map[string]string
+	installer  string
+	proxyImage string
 }
 
 func prepare(ctx context.Context, cfg *rest.Config, dir string) (*delivery, error) {
@@ -56,7 +61,36 @@ func prepare(ctx context.Context, cfg *rest.Config, dir string) (*delivery, erro
 	if err == nil && record.Annotations[platform.ReleaseDigest] != platform.DeliveryDigest(files) {
 		return nil, fmt.Errorf("cannot resume with a different traffic release")
 	}
-	return &delivery{kube, files, user.Username}, nil
+	proxy, err := activationProxyImage(dir)
+	if err != nil {
+		return nil, err
+	}
+	return &delivery{kube: kube, files: files, installer: user.Username, proxyImage: proxy}, nil
+}
+
+// Use the very same launcher release input as the BFL chart. The
+// activation SA cannot choose an alternative image for the host proxy.
+func activationProxyImage(dir string) (string, error) {
+	path := filepath.Join(dir, "wizard/config/launcher/l4-proxy-release.yaml")
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Size() > 65536 {
+		return "", fmt.Errorf("missing or unsafe L4 proxy release")
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	var spec struct {
+		Output struct{ Containers []struct{ Name string } }
+	}
+	if err = yaml.Unmarshal(raw, &spec); err != nil || len(spec.Output.Containers) != 1 {
+		return "", fmt.Errorf("invalid L4 proxy release")
+	}
+	image := spec.Output.Containers[0].Name
+	if !regexp.MustCompile("^beclab/l4-bfl-proxy@sha256:[0-9a-f]{64}$").MatchString(image) {
+		return "", fmt.Errorf("activation requires a pinned L4 proxy")
+	}
+	return image, nil
 }
 
 // Publish the record last. On retry never re-create a missing pinned object

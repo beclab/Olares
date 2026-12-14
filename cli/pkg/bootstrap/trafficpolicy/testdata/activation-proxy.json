@@ -1,0 +1,122 @@
+{
+  "kind": "Deployment",
+  "apiVersion": "apps/v1",
+  "metadata": {
+    "name": "l4-bfl-proxy",
+    "namespace": "os-network",
+    "labels": {
+      "app": "l4-bfl-proxy",
+      "tier": "bfl"
+    }
+  },
+  "spec": {
+    "replicas": 1,
+    "selector": {
+      "matchLabels": {
+        "app": "l4-bfl-proxy",
+        "tier": "bfl"
+      }
+    },
+    "template": {
+      "metadata": {
+        "labels": {
+          "app": "l4-bfl-proxy",
+          "tier": "bfl"
+        }
+      },
+      "spec": {
+        "containers": [
+          {
+            "name": "proxy",
+            "image": "beclab/l4-bfl-proxy@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "command": [
+              "/l4-bfl-proxy",
+              "-v",
+              "4",
+              "-xds-tcp-idle-timeout",
+              "1h",
+              "-xds-http-stream-idle-timeout",
+              "1h",
+              "-xds-connect-timeout",
+              "5s"
+            ],
+            "ports": [
+              {
+                "containerPort": 443,
+                "protocol": "TCP"
+              }
+            ],
+            "env": [
+              {
+                "name": "NODE_IP",
+                "valueFrom": {
+                  "fieldRef": {
+                    "fieldPath": "status.hostIP"
+                  }
+                }
+              }
+            ],
+            "resources": {
+              "limits": {
+                "cpu": "2"
+              },
+              "requests": {
+                "cpu": "100m"
+              }
+            },
+            "livenessProbe": {
+              "httpGet": {
+                "path": "/healthz",
+                "port": 18081
+              },
+              "initialDelaySeconds": 3,
+              "timeoutSeconds": 10,
+              "periodSeconds": 5,
+              "failureThreshold": 8
+            },
+            "readinessProbe": {
+              "httpGet": {
+                "path": "/readyz",
+                "port": 18081
+              },
+              "timeoutSeconds": 10,
+              "periodSeconds": 3,
+              "failureThreshold": 5
+            },
+            "imagePullPolicy": "IfNotPresent"
+          }
+        ],
+        "dnsPolicy": "ClusterFirstWithHostNet",
+        "serviceAccountName": "os-network-internal",
+        "hostNetwork": true,
+        "affinity": {
+          "nodeAffinity": {
+            "requiredDuringSchedulingIgnoredDuringExecution": {
+              "nodeSelectorTerms": [
+                {
+                  "matchExpressions": [
+                    {
+                      "key": "kubernetes.io/os",
+                      "operator": "In",
+                      "values": [
+                        "linux"
+                      ]
+                    },
+                    {
+                      "key": "node-role.kubernetes.io/control-plane",
+                      "operator": "Exists"
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        "priorityClassName": "system-cluster-critical"
+      }
+    },
+    "strategy": {
+      "type": "Recreate"
+    }
+  }
+}

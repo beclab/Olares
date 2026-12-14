@@ -130,5 +130,30 @@ func (d *delivery) protectController(installer string) []*unstructured.Unstructu
 		"(!request.name.startsWith('kube-') && !request.name.startsWith('os-') && request.name != 'default')")
 	protect("admission-registration", "admissionregistration.k8s.io", values("validatingwebhookconfigurations", "mutatingwebhookconfigurations"),
 		"request.userInfo.username != "+webhookUser+" || request.operation == 'DELETE' || (request.name in ['sandbox-webhook','gpu-limit-webhook','cron-workflow-webhook','run-as-user-webhook','olares-cli-credential-webhook','app-label-webhook','macvlan-init-webhook','pod-arch-nodeselector-webhook','appns-validating-webhook','tls-replica-mount-guard','provider-validating-webhook','user-validating-webhook','applicationmanager-validating-webhook','argo-resource-validating-webhook','macvlan-annotation-webhook','olares-app-access-catalog'] && object.webhooks.all(w,has(w.clientConfig.service) && w.clientConfig.service.name=='app-admission' && w.clientConfig.service.namespace=='os-framework'))")
-	return result
+	return append(result, d.activationProxyGuard()...)
+}
+
+// The shared proxy uses the host network. BFL only applies it when absent.
+// A namespace-scoped patch on that name would otherwise let a tenant
+// replace the proxy or select a different ServiceAccount.
+func (d *delivery) activationProxyGuard() []*unstructured.Unstructured {
+	const applies = "request.namespace=='os-network' && request.userInfo.username.startsWith('system:serviceaccount:user-space-') && request.userInfo.username.endsWith(':bytetrade-controller')"
+	const pod = "variables.p"
+	const container = "variables.c"
+	const shape = "request.operation=='CREATE' && request.name=='l4-bfl-proxy' && !has(object.metadata.ownerReferences) && !has(object.metadata.finalizers) && object.spec.replicas==1 && " +
+		"object.spec.strategy.type=='Recreate' && !has(object.spec.template.metadata.annotations) && " +
+		"variables.p.dnsPolicy=='ClusterFirstWithHostNet' && !has(variables.p.dnsConfig) && !has(variables.p.nodeName) && " +
+		"variables.p.serviceAccountName=='os-network-internal' && variables.p.hostNetwork && variables.p.containers.size()==1 && " +
+		"!has(variables.p.volumes) && !has(variables.p.initContainers) && !has(variables.p.hostAliases) && !has(variables.p.runtimeClassName) && " +
+		"(!has(variables.p.hostPID)||!variables.p.hostPID) && (!has(variables.p.hostIPC)||!variables.p.hostIPC) && " +
+		"variables.c.ports.size()==1 && variables.c.ports[0].containerPort==443 && variables.c.ports[0].protocol=='TCP' && " +
+		"variables.c.name=='proxy' && !has(variables.c.args) && !has(variables.c.lifecycle) && !has(variables.c.securityContext) && " +
+		"variables.c.command==['/l4-bfl-proxy','-v','4','-xds-tcp-idle-timeout','1h','-xds-http-stream-idle-timeout','1h','-xds-connect-timeout','5s'] && " +
+		"variables.c.env.size()==1 && variables.c.env[0].name=='NODE_IP' && variables.c.env[0].valueFrom.fieldRef.fieldPath=='status.hostIP' && !has(variables.c.envFrom) && " +
+		"!has(variables.c.livenessProbe.httpGet.host) && !has(variables.c.readinessProbe.httpGet.host) && " +
+		"!has(variables.c.startupProbe) && variables.c.livenessProbe.httpGet.path=='/healthz' && variables.c.readinessProbe.httpGet.path=='/readyz'"
+	test := "!(" + applies + ") || (" + shape + " && " + container + ".image==" + fmt.Sprintf("%q", d.proxyImage) + ")"
+	objects := gate("olares-traffic-activation-proxy", "apps", values("deployments"), validation(test, "Tenant activation may only create the bundled L4 proxy."))
+	objects[0].Object["spec"].(object)["variables"] = []any{object{"name": "p", "expression": "object.spec.template.spec"}, object{"name": "c", "expression": pod + ".containers[0]"}}
+	return objects
 }

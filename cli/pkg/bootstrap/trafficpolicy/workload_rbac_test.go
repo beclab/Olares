@@ -2,6 +2,7 @@ package trafficpolicy
 
 import (
 	"bytes"
+	"encoding/json"
 	"io"
 	"os"
 	"path/filepath"
@@ -21,6 +22,7 @@ import (
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/yaml"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
@@ -196,4 +198,27 @@ func checkWorkloadRBAC(t *testing.T, cfg *rest.Config) {
 	require.True(t, allowed(bfl, "apps", "deployments", "patch", "os-network", "l4-bfl-proxy"))
 	require.False(t, allowed(bfl, "apps", "deployments", "patch", "os-network", "other"))
 	require.False(t, allowed(bfl, rbacGroup, "clusterrolebindings", "create", "", ""))
+	// BFL uses server-side apply for the first activation. A permission
+	// check for patch alone cannot prove the absent-object case.
+	image, err := activationProxyImage(writePinnedFixture(t))
+	require.NoError(t, err)
+	fixture, err := os.ReadFile("testdata/activation-proxy.json")
+	require.NoError(t, err)
+	apply := func(ns, name, image string) error {
+		proxy := &unstructured.Unstructured{}
+		require.NoError(t, proxy.UnmarshalJSON(fixture))
+		proxy.SetName(name)
+		proxy.SetNamespace(ns)
+		pod := proxy.Object["spec"].(object)["template"].(object)["spec"].(object)
+		pod["containers"].([]any)[0].(object)["image"] = image
+		body, err := json.Marshal(proxy)
+		require.NoError(t, err)
+		_, err = kubernetes.NewForConfigOrDie(bfl).AppsV1().Deployments(ns).Patch(ctx, name, types.ApplyPatchType, body, meta.PatchOptions{FieldManager: "envtest", DryRun: []string{meta.DryRunAll}})
+		return err
+	}
+	require.NoError(t, apply("os-network", "l4-bfl-proxy", image))
+	require.ErrorContains(t, apply("os-network", "l4-bfl-proxy", "invalid.local/other"), "olares-traffic-activation-proxy")
+	require.NoError(t, apply("user-space-alice", "reverse-proxy-agent", "invalid.local/fixture"))
+	require.True(t, apierrors.IsForbidden(apply("os-network", "other", image)))
+	require.True(t, apierrors.IsForbidden(apply("user-space-bob", "reverse-proxy-agent", image)))
 }

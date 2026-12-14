@@ -212,7 +212,7 @@ rules:
   - apiGroups: [apps]
     resources: [deployments]
     resourceNames: [l4-bfl-proxy]
-    verbs: [get, patch]
+    verbs: [get, create, patch]
   - apiGroups: [""]
     resources: [configmaps]
     resourceNames: [external-network-switch]
@@ -234,7 +234,11 @@ rules:
     verbs: [get, create, update, patch, delete]
   - apiGroups: [apps]
     resources: [deployments]
-    verbs: [get, list, update, patch]
+    verbs: [get, list]
+  - apiGroups: [apps]
+    resources: [deployments]
+    resourceNames: [reverse-proxy-agent]
+    verbs: [create, update, patch, delete]
 {{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
