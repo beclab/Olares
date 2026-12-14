@@ -30,6 +30,13 @@ Follow the linked documentation for technical procedures and check each page's v
 - [Back up and restore Olares](https://www.olares.com/docs/manual/olares/settings/backup): Protect and restore Olares data.
 - [Olares Space account](https://www.olares.com/docs/manual/space/manage-accounts): Manage your Olares Space account and billing.
 
+## Local AI and agents
+
+- [Run local LLMs](https://www.olares.com/docs/use-cases/llm-base-apps): Choose an inference engine, configure a local model service, and connect AI apps through Router.
+- [Olares Router](https://www.olares.com/docs/use-cases/olares-router): Access local models and external AI services through a shared gateway and choose the right authentication method for your app.
+- [Get started with Lares](https://www.olares.com/docs/use-cases/lares): Connect a model through Router, choose an access level, and run your first task with the official Olares AI assistant.
+- [Use cases](https://www.olares.com/docs/use-cases/): Practical guides for local AI, agents, media, and self-hosted applications.
+
 ## CLI and application development
 
 - [Olares CLI overview](https://www.olares.com/docs/developer/cli-overview): Command-line tools for operating Olares.
@@ -45,8 +52,7 @@ Follow the linked documentation for technical procedures and check each page's v
 - [Known issues](https://www.olares.com/docs/manual/help/known-issues): Known Olares limitations and workarounds.
 - [Get technical support](https://www.olares.com/docs/manual/help/request-technical-support): Collect diagnostic information and request assistance.
 
-## Optional
+## Architecture and documentation updates
 
-- [Use cases](https://www.olares.com/docs/use-cases/): Practical guides for local AI, agents, media, and self-hosted applications.
 - [Olares architecture](https://www.olares.com/docs/developer/concepts/system-architecture): System components and architecture.
 - [Documentation updates](https://www.olares.com/docs/manual/release-notes): New and updated documentation, including release-specific changes.
