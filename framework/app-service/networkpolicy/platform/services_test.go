@@ -50,6 +50,22 @@ func TestDelivery(t *testing.T) {
 	}
 }
 
+func TestReceiverAssignmentFollowsDestination(t *testing.T) {
+	for key, want := range map[string]string{
+		"market-status": "app-service", "app-service-market": "app-service", "market-bootstrap": "app-service",
+		"market-desktop-read": "market", "os-protected.infisical-integration-reader-8080": "secrets", "integration-space-account": "integration",
+		"desktop-headscale": "app-service", "os-network.headscale-desktop-8002": "headscale", "desktop-hami": "app-service",
+		"kube-system.hami-webui-3000": "hami", "bfl-api-mtls": "bfl", "bfl-app-list-mtls": "app-service",
+	} {
+		if got, err := receiver(key); err != nil || got != want {
+			t.Fatalf("receiver %s=%s, want %s: %v", key, got, want, err)
+		}
+	}
+	if _, err := receiver("unreviewed-infisical"); err == nil {
+		t.Fatal("assigned a new receiver by substring")
+	}
+}
+
 func TestReceiverCannotChangeAnotherListener(t *testing.T) {
 	defaults, err := reviewed()
 	if err != nil {
