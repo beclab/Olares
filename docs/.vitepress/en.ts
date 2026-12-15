@@ -291,7 +291,7 @@ const side = {
         },
         {
           text: "Create an access token for Market Source",
-          link: "/manual/olares/market/market-source-access-token",
+          link: "/manual/market-source-access-token",
         },
         {
           text: "Manage apps with LarePass",
