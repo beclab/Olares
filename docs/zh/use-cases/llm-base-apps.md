@@ -3,24 +3,24 @@ title: 在 Olares 上部署本地大模型
 connectionVersion: "1.12.7"
 connectionLatestPath: /zh/use-cases/llm-base-apps
 outline: [2, 3]
-description: 在 Olares 上使用 Ollama、llama.cpp、vLLM、SGLang 或 Strata 部署本地大模型，配置模型来源、显存和上下文长度。
+description: 在 Olares 上使用 Ollama、llama.cpp、vLLM、SGLang、Strata 或 Basalt 部署本地大模型，配置模型来源、显存和上下文长度。
 head:
   - - meta
     - name: keywords
-      content: Olares, Router, Engine Base, 本地大模型, Ollama, vLLM, llama.cpp, SGLang, Strata, 模型部署
-doc_version: "2.2"
-doc_updated: "2026-12-02"
+      content: Olares, Router, Engine Base, 本地大模型, Ollama, vLLM, llama.cpp, SGLang, Strata, Basalt, 模型部署
+doc_version: "2.3"
+doc_updated: "2026-12-15"
 ---
 
 :::warning
 本文档由 AI 自动翻译，仅供参考。涉及关键操作或信息时，请以[英文原文](../../use-cases/llm-base-apps.md)为准。
 :::
 
-# 使用 Ollama、llama.cpp、vLLM、SGLang 和 Strata 部署本地大模型
+# 使用 Ollama、llama.cpp、vLLM、SGLang、Strata 和 Basalt 部署本地大模型
 
 <VersionRouteSelect />
 
-Olares 支持 Ollama、llama.cpp、vLLM、SGLang 和 Strata 五种推理引擎。每种引擎都有基座应用，可用于创建独立的本地模型服务。
+Olares 支持 Ollama、llama.cpp、vLLM、SGLang、Strata 和 Basalt 六种推理引擎。每种引擎都有基座应用，可用于创建独立的本地模型服务。
 
 选择适合模型的基座，填写模型来源和运行参数，然后通过 Router 将模型接入 AI 应用。
 
@@ -53,6 +53,7 @@ Olares 版本需为 1.12.7 或更高版本。使用 1.12.6 时，请切换到页
 | Hugging Face 上的 `.safetensors` 权重，需要处理多个并发请求 | vLLM 引擎基座 |
 | Hugging Face 上的 `.safetensors` 权重，需要结构化生成或推理优化 | SGLang 引擎基座 |
 | 结合系统内存、SSD 和显存，在消费级显卡上运行 Hy4-Flash 等大型 MoE 模型 | Strata 引擎基座 |
+| 在 NVIDIA GeForce RTX 50 系列或 RTX PRO Blackwell 显卡上运行 `.basalt` 模型包 | Basalt 引擎基座 |
 
 </div>
 
@@ -63,7 +64,7 @@ Olares 版本需为 1.12.7 或更高版本。使用 1.12.6 时，请切换到页
 1. 打开 Market，搜索“引擎基座”。
 2. 在搜索结果中找到所选引擎。
 
-   ![Market 中的引擎基座应用](/images/manual/use-cases/llm-engine-base.png#bordered)
+   ![Market 中的引擎基座应用](/images/manual/use-cases/llm-engine-base1.png#bordered)
 
 ## 步骤 2：创建并配置本地模型 {#创建新的模型实例}
 
@@ -71,14 +72,13 @@ Olares 版本需为 1.12.7 或更高版本。使用 1.12.6 时，请切换到页
 
    ![创建模型实例](/images/manual/olares/llm-base-apps-create-instance2.png#bordered)
 
-2. 填写名称。以下以 Qwen3.6-27B MTP 为例：
+2. 为应用及其 Launchpad 快捷方式填写唯一的名称。Strata 和 Basalt 还提供聊天界面的快捷方式，也需要命名。
 
-   | 字段 | 填写内容 | 显示位置 |
+   | 字段 | 名称示例 | 用途 |
    | --- | --- | --- |
-   | **New app name** | 唯一的应用名，例如 `Qwen3.6-27B-MTP` | Market 和 Settings |
-   | **Shortcut name for [client]** | 唯一的快捷方式名称，例如 `qwen3.6-27b-mtp` | Launchpad |
-
-   Strata 还提供 **Shortcut name for [strataui]**，用于命名 Strata UI 快捷方式。
+   | **New app name** | `Qwen4-35B-A3B` | 在 Market 和 Settings 中识别该实例 |
+   | **Shortcut name for [client]**<br>Basalt 对应字段为 **Shortcut name for [basaltclient]** | `Qwen4-Console` | 从 Launchpad 打开模型控制台，查看下载进度和引擎状态 |
+   | Strata：**Shortcut name for [strataui]**<br>Basalt：**Shortcut name for [basaltui]** | `Qwen4-UI` | 从 Launchpad 打开聊天界面，与模型对话 |
 
 3. 点击 **Create**，进入 **Configure environment variables for [New-app-name]** 窗口。
 
@@ -94,7 +94,7 @@ Olares 版本需为 1.12.7 或更高版本。使用 1.12.6 时，请切换到页
 
 按所选引擎填写下面的字段。展开示例可查看一套完整配置。
 
-快速跳转：[llama.cpp](#llama-cpp) / [Ollama](#ollama) / [SGLang](#sglang) / [vLLM](#vllm) / [Strata](#strata)
+快速跳转：[llama.cpp](#llama-cpp) / [Ollama](#ollama) / [SGLang](#sglang) / [vLLM](#vllm) / [Strata](#strata) / [Basalt](#basalt)
 
 ### 使用 llama.cpp 配置 GGUF 模型 {#llama-cpp}
 
@@ -392,6 +392,48 @@ hy4-flash-sq-64
 
 </details>
 
+### 使用 Basalt 配置模型 {#basalt}
+
+:::info 确认显卡型号
+Basalt 需要 NVIDIA GeForce RTX 50 系列或 RTX PRO Blackwell 显卡。Olares One 配备的 RTX 5090 Mobile 符合要求。可前往**设置** > **AI 算力**查看自己的显卡型号，具体请参阅[查看 AI 算力资源](/zh/manual/olares/settings/gpu-resource.md#查看-ai-算力资源)。
+
+自行安装 Olares 的设备还需使用 64 位 Intel 或 AMD 处理器，并安装兼容 CUDA 13 的 NVIDIA 驱动。Basalt 无法仅靠 CPU 运行。
+:::
+
+展开 **MODEL_SOURCE** 下拉列表，选择模型包。每个选项都标有模型名称、量化方式和下载大小，选择前先确认磁盘空间充足。括号中的大小是下载文件大小，不是所需显存。
+
+按创建窗口中的顺序填写以下六项：
+
+| 字段 | 填写内容 |
+| --- | --- |
+| **MODEL_SOURCE** | 从下拉列表选择模型包，例如 **Qwen4-35B-A3B NVFP4 (32 GiB)** |
+| **MODEL_NAME** | 为模型服务填写名称，例如 `qwen4-35b-a3b` |
+| **MODEL_SUPPORTS** | 按模型包支持的能力选择 **Vision**、**Tools** 或 **Thinking**，可多选。无额外能力时仅选 **None** |
+| **BASALT_CPU_LIMIT** | 设置 Basalt 最多可使用的 CPU 核数，范围为 `1` 到 `20` |
+| **BASALT_MEMORY_LIMIT** | 设置 Basalt 的系统内存上限，范围为 `2Gi` 到 `84Gi`。请为 Olares 和其他应用留出余量 |
+| **BASALT_REQUIRED_GPU_MEMORY** | 分配 `1Gi` 到 `23Gi` 的显存，也可填写等价的 MiB 值，例如 `23552Mi` |
+
+需要图片输入时，选择包含视觉投影器的模型包，并勾选 **Vision**。基座会自动启用图片处理。
+
+<details>
+<summary>示例：Qwen4-35B-A3B NVFP4</summary>
+
+在 **MODEL_SOURCE** 中选择 **Qwen4-35B-A3B NVFP4 (32 GiB)**，无需复制 Hugging Face 地址。该模型包支持图片输入，无需单独下载视觉投影文件。
+
+参考下表填写其余字段。资源值以 64 GiB 系统内存、24 GiB 显存和 19 个可用 CPU 核的设备为例。请按自己的设备调整，为 Olares 和其他应用留出余量。
+
+| 字段 | 示例值 |
+| --- | --- |
+| **MODEL_NAME** | `qwen4-35b-a3b` |
+| **MODEL_SUPPORTS** | 选择 **Vision**、**Tools** 和 **Thinking** |
+| **BASALT_CPU_LIMIT** | `19` |
+| **BASALT_MEMORY_LIMIT** | `56Gi` |
+| **BASALT_REQUIRED_GPU_MEMORY** | `23Gi` |
+
+然后继续下方的安装步骤。安装后如需调整上下文长度或 KV 缓存精度，可进入实例的[环境变量设置](#修改上下文长度或引擎显存比例)。
+
+</details>
+
 ## 步骤 3：安装模型应用 {#step-3-安装模型应用}
 
 1. 填完所选引擎的配置后，点击 **Confirm** 保存并开始安装。
@@ -402,6 +444,8 @@ hy4-flash-sq-64
 ## 步骤 4：检查模型下载和引擎状态 {#监控部署并配置模型服务}
 
 安装完成后，打开模型应用查看下载进度和引擎启动状态。
+
+使用 Basalt 时，打开在 **Shortcut name for [basaltclient]** 中命名的模型控制台快捷方式。即使独立的 Basalt UI 已经可以打开，也请在模型控制台查看进度。
 
 1. 在 **Instances** 面板或 Launchpad 中打开新建的模型应用。
 2. 在默认打开的 **Status** 标签页查看下载进度。模型文件会自动下载。
@@ -414,7 +458,9 @@ hy4-flash-sq-64
 
    ![模型控制台就绪](/images/manual/olares/llm-base-model-console-status.png#bordered)
 
-vLLM 和 SGLang 加载模型可能需要较长时间。如果任一状态一直未就绪，参见[模型或引擎未就绪](/zh/manual/help/ts-model-engine-not-ready.md)。
+下载完成后，引擎可能仍在加载模型和初始化，Basalt 也需要这一过程。请等待 **Engine** 显示 **Running**。如果任一状态一直未就绪，参见[模型或引擎未就绪](/zh/manual/help/ts-model-engine-not-ready.md)。
+
+Basalt 就绪后，从 Launchpad 打开创建时命名的 UI 快捷方式，例如 **Qwen4-UI**，即可与模型对话。
 
 ## 通过 Olares Router 连接 AI 应用 {#将客户端应用连接到模型服务}
 
@@ -436,8 +482,9 @@ vLLM 和 SGLang 加载模型可能需要较长时间。如果任一状态一直�
    | SGLang | `SGLANG_REQUIRED_GPU_MEMORY` |
    | vLLM | `VLLM_REQUIRED_GPU_MEMORY` |
    | Strata | `STRATA_REQUIRED_GPU_MEMORY` |
+   | Basalt | `BASALT_REQUIRED_GPU_MEMORY` |
 
-3. 点击字段旁的编辑图标，填写显存值，单位为 MB 或 Gi，例如 `23Gi`。时间分片或独占模式下，需小于总显存。显存分片模式下，需小于剩余显存。CPU 模式下填 `0`。
+3. 点击字段旁的编辑图标，填写显存值，单位为 MB 或 Gi，例如 `23Gi`。时间分片或独占模式下，需小于总显存。显存分片模式下，需小于剩余显存。支持 CPU 模式的引擎在该模式下填 `0`。Basalt 必须填写 `1Gi` 到 `23Gi`，不支持 CPU 模式。
 4. 保存修改，然后点击 **Apply**。
 5. 打开模型应用，确认 **Model** 为 **Ready**、**Engine** 为 **Running**。
 
@@ -447,12 +494,28 @@ vLLM 和 SGLang 加载模型可能需要较长时间。如果任一状态一直�
 
 <!--@include: ../reusables/ai-service-connections.md#model-context-window-->
 
+使用 Basalt 时，在实例的 **Manage environment variables** 中查看 **BASALT_MAX_CONTEXT**。如果已经在 **ENGINE_ARGS** 中设置了 `--max-context`，则用该参数的值设置客户端上下文长度。
+
 ### 修改上下文长度或引擎显存比例
 
 1. 在 Router 的 **LLM** 页面找到模型，点击信息图标，打开 **Model card**。
 2. 点击 **Edit**，修改引擎参数。例如，llama.cpp 使用 `-c` 设置上下文长度，vLLM 使用 `--gpu-memory-utilization` 设置显存比例。其他引擎的参数见下方[推理引擎启动参数参考](#引擎调优参数)。
 3. 保存修改。引擎会重新启动，等待模型恢复可用后再发送请求。
 4. 如果调整了上下文长度，将客户端的值设为引擎配置的长度或更小。
+
+Basalt 的上下文长度、KV 缓存精度和额外引擎参数在创建时使用默认值。安装后可按以下步骤调整：
+
+1. 进入 **Settings** > **Applications**，选择所用实例，打开 **Manage environment variables**。
+2. 修改所需字段：
+
+   | 字段 | 调整方式 |
+   | --- | --- |
+   | **BASALT_MAX_CONTEXT** | 默认为 `262144` token，可设置为 `32768` 到 `262144`。希望缩短上下文、减少内存占用时，可填 `32768` |
+   | **BASALT_KV** | 默认为 `fp16`。上方的 Qwen4 示例可选 `int8`，减少缓存占用。其他模型需先确认支持的缓存类型 |
+   | **ENGINE_ARGS** | 默认留空。可添加[并发请求](#basalt-tuning)等推理选项，多个参数用空格分隔 |
+
+3. 修改 **BASALT_MAX_CONTEXT** 或 **BASALT_KV** 后，删除 **ENGINE_ARGS** 中对应的 `--max-context` 或 `--kv` 参数，避免其覆盖刚修改的字段。
+4. 保存后点击 **Apply**，等待 **Engine** 显示 **Running** 再使用模型。修改上下文长度后，将客户端的值同步设为该长度或更小。
 
 ## 推理引擎启动参数 {#引擎调优参数}
 
@@ -529,7 +592,26 @@ vLLM 和 SGLang 加载模型可能需要较长时间。如果任一状态一直�
 | `--context` | 上下文长度，单位为 token。基座也接受 `--max-context` 和 `--ctx` 两个别名。 | `131072` |
 | `--draft` | 控制推测解码。`off` 关闭草稿模型，启用时按模型家族选择。 | `off` |
 
+### Basalt {#basalt-tuning}
+
+需要让多个应用同时使用上方的 Qwen4 模型时，在 **ENGINE_ARGS** 中填写 `--max-running 4`，即可允许最多四个请求并发运行。有足够的内存余量时再增加并发数。
+
+添加其他参数时，用空格分隔。在 **MODEL_SOURCE** 中选择模型，在 **MODEL_NAME** 中填写名称。服务地址、GPU 选择和网络由基座自动管理。
+
+| 参数 | 用途和适用范围 | 示例值 |
+| --- | --- | --- |
+| `--max-context` | 设置上下文长度，单位为 token。该参数优先于 `BASALT_MAX_CONTEXT` | `32768` |
+| `--kv` | 选择模型支持的 KV 缓存精度。该参数优先于 `BASALT_KV` | Qwen4-35B-A3B 可用 `int8` |
+| `--max-running` | 设置支持批处理的模型的并发请求数上限。保留 `1` 时，每次处理一个请求 | `4` |
+| `--spec` | 对支持此选项的模型，设为 `0` 可关闭推测解码 | `0` |
+| `--ple-io` | 使用 Qwen4-35B-A3B、DeepSeek 或 Hy4-flash 时，保留 `direct` 可从 SSD 读取 n-gram 表。选择 `ram` 可将整张表保留在系统内存中，加快访问，但需预留足够内存 | `direct` |
+
+添加模型专用参数前，先查看对应的 [Basalt 模型指南](https://github.com/jesdga95/basalt/blob/main/docs/models/index.md)。完整参数列表见 [Basalt 0.7.3 配置参考](https://github.com/jesdga95/basalt/blob/v0.7.3/docs/configuration/index.md)。
+
 ## 了解更多
 
-- [通过 Olares Router 连接 AI 应用](olares-router.md#从-router-获取连接信息)
-- [排查模型或引擎未就绪](/zh/manual/help/ts-model-engine-not-ready.md)
+- [通过 Olares Router 连接 AI 应用](olares-router.md#从-router-获取连接信息)：获取 AI 客户端所需的连接信息。
+- [排查模型或引擎未就绪](/zh/manual/help/ts-model-engine-not-ready.md)：查找模型迟迟未就绪的原因。
+- [读懂 Qwen 模型名称（英文）](https://www.olares.com/blog/qwen-model-names-explained/)：了解参数量以及 `35B-A3B`、`Flash-Next`、`Thinking` 等标识的含义。
+- [在 Olares 上使用 llama.cpp 运行 Qwen4-35B-A3B（英文）](https://www.olares.com/blog/how-to-use-llama-cpp-olares/)：从选择 GGUF 文件到部署模型，再调整上下文和图像输入设置。
+- [在 Olares 上使用 Strata 引擎基座（英文）](https://www.olares.com/blog/how-to-use-strata-olares/)：部署 Inkling 2 Mini，在 Strata UI 中对话，并通过 Router 连接 Cline。
