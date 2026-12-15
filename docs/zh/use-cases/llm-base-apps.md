@@ -64,7 +64,7 @@ Olares 版本需为 1.12.7 或更高版本。使用 1.12.6 时，请切换到页
 1. 打开 Market，搜索“引擎基座”。
 2. 在搜索结果中找到所选引擎。
 
-   ![Market 中的引擎基座应用](/images/manual/use-cases/llm-engine-base.png#bordered)
+   ![Market 中的引擎基座应用](/images/manual/use-cases/llm-engine-base1.png#bordered)
 
 ## 步骤 2：创建并配置本地模型 {#创建新的模型实例}
 

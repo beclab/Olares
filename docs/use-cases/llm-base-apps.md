@@ -60,7 +60,7 @@ The engine needs to support the model architecture and quantization method. Chec
 1. Open Market and search for "Engine Base".
 2. Find your chosen engine in the results.
 
-   ![Engine Base apps in Market](/images/manual/use-cases/llm-engine-base.png#bordered)
+   ![Engine Base apps in Market](/images/manual/use-cases/llm-engine-base1.png#bordered)
 
 ## Step 2: Create and configure a local model {#create-a-new-model-instance}
 
