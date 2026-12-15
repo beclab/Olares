@@ -91,6 +91,36 @@ func TestSpeechGenerationRetryReportsOriginalKey(t *testing.T) {
 			},
 		},
 		{
+			name: "generated key and unreadable response body",
+			lost: func(t *testing.T, w http.ResponseWriter) {
+				conn, response, err := w.(http.Hijacker).Hijack()
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				defer conn.Close()
+				// Send a successful status followed by an invalid chunk length.
+				_, _ = response.WriteString("HTTP/1.1 202 Accepted\r\nTransfer-Encoding: chunked\r\n\r\nzz\r\n")
+				if err := response.Flush(); err != nil {
+					t.Error(err)
+				}
+			},
+		},
+		{
+			name: "generated key and malformed JSON",
+			lost: func(_ *testing.T, w http.ResponseWriter) {
+				w.WriteHeader(http.StatusAccepted)
+				_, _ = io.WriteString(w, `{"id":`)
+			},
+		},
+		{
+			name: "generated key and receipt with no ID",
+			lost: func(_ *testing.T, w http.ResponseWriter) {
+				w.WriteHeader(http.StatusAccepted)
+				_, _ = io.WriteString(w, `{"media_type":"speech","status":"queued"}`)
+			},
+		},
+		{
 			name: "generated key and empty receipt",
 			lost: func(_ *testing.T, w http.ResponseWriter) {
 				w.WriteHeader(http.StatusAccepted)
@@ -146,6 +176,25 @@ func TestSpeechGenerationRetryReportsOriginalKey(t *testing.T) {
 				t.Errorf("retry sent key %q, want %q", retryKey, key)
 			}
 		})
+	}
+}
+
+func TestSpeechGenerationPreservesSubmissionRejection(t *testing.T) {
+	serveSpeechGeneration(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/llm/media-cli/v1/generations" {
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+			http.NotFound(w, r)
+			return
+		}
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = io.WriteString(w, `{"error":{"code":"invalid_request","message":"model does not support speech"}}`)
+	})
+
+	err := runVerb(t, newCallSpeechGenerationCommand(nil), "--model", "Olares/test", "--no-wait", "read this")
+	var rejected *RouterError
+	var uncertain *WriteUncertainError
+	if !errors.As(err, &rejected) || rejected.Status != http.StatusBadRequest || errors.As(err, &uncertain) {
+		t.Fatalf("expected the original Router rejection, got %v", err)
 	}
 }
 
