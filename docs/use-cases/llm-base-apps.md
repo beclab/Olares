@@ -9,7 +9,7 @@ head:
     - name: keywords
       content: Olares, Router, Engine Base, self-hosted LLM, Ollama, vLLM, llama.cpp, SGLang, Strata, Basalt, run LLM locally
 doc_version: "2.3"
-doc_updated: "2026-12-14"
+doc_updated: "2026-12-15"
 ---
 
 # Run local LLMs with Ollama, llama.cpp, vLLM, SGLang, Strata, and Basalt
@@ -77,7 +77,13 @@ The engine needs to support the model architecture and quantization method. Chec
 
    Strata also provides **Shortcut name for [strataui]** for naming its Strata UI shortcut.
 
-   For Basalt, name the model console in **Shortcut name for [basaltclient]** and the Basalt UI shortcut in **Shortcut name for [basaltui]**.
+   Basalt also creates two shortcuts. Give each a distinct name so you can find the model console and chat UI in Launchpad:
+
+   | Basalt field | Example name | Purpose |
+   | --- | --- | --- |
+   | **New app name** | `Qwen4-35B-A3B-NVFP4` | Identify the instance in Market and Settings |
+   | **Shortcut name for [basaltclient]** | `Qwen4-Console` | Open the model console to follow downloads and engine status |
+   | **Shortcut name for [basaltui]** | `Qwen4-UI` | Open Basalt UI to chat with the model |
 
 3. Click **Create** to open **Configure environment variables for [New-app-name]**.
 
@@ -457,7 +463,9 @@ For Basalt, use the model console shortcut you named in **Shortcut name for [bas
 
    ![Model console ready](/images/manual/olares/llm-base-model-console-status.png#bordered)
 
-vLLM and SGLang can take a while to load a model. If either status does not become ready, see [Model or engine is not ready](/manual/help/ts-model-engine-not-ready.md).
+Model loading and initialization can continue after the download finishes, including with Basalt. Wait for **Engine** to show **Running**. If either status does not become ready, see [Model or engine is not ready](/manual/help/ts-model-engine-not-ready.md).
+
+Once Basalt is ready, open its UI shortcut from Launchpad, such as **Qwen4-UI**, to chat with the model.
 
 ## Connect AI apps through Olares Router {#connect-client-apps-to-the-model-service}
 
@@ -607,5 +615,8 @@ Before adding model-specific options, check your model's [Basalt guide](https://
 
 ## Learn more
 
-- [Connect AI apps through Olares Router](olares-router.md#get-connection-details-from-router)
-- [Troubleshoot model or engine readiness](/manual/help/ts-model-engine-not-ready.md)
+- [Connect AI apps through Olares Router](olares-router.md#get-connection-details-from-router): Get the connection details for your AI client.
+- [Troubleshoot model or engine readiness](/manual/help/ts-model-engine-not-ready.md): Find out why a model has not become ready.
+- [How to read Qwen model names](https://www.olares.com/blog/qwen-model-names-explained/): Learn what parameter counts and labels such as `35B-A3B`, `Flash-Next`, and `Thinking` mean.
+- [How to use llama.cpp on Olares with Qwen4-35B-A3B](https://www.olares.com/blog/how-to-use-llama-cpp-olares/): Follow a walkthrough of GGUF selection, model setup, and context and image-input settings.
+- [How to use Strata Engine Base on Olares](https://www.olares.com/blog/how-to-use-strata-olares/): Set up Inkling 2 Mini, chat in Strata UI, and connect Cline through Router.

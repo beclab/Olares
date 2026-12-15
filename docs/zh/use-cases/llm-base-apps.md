@@ -9,7 +9,7 @@ head:
     - name: keywords
       content: Olares, Router, Engine Base, 本地大模型, Ollama, vLLM, llama.cpp, SGLang, Strata, Basalt, 模型部署
 doc_version: "2.3"
-doc_updated: "2026-12-14"
+doc_updated: "2026-12-15"
 ---
 
 :::warning
@@ -81,7 +81,13 @@ Olares 版本需为 1.12.7 或更高版本。使用 1.12.6 时，请切换到页
 
    Strata 还提供 **Shortcut name for [strataui]**，用于命名 Strata UI 快捷方式。
 
-   使用 Basalt 时，在 **Shortcut name for [basaltclient]** 中填写模型控制台的名称，在 **Shortcut name for [basaltui]** 中填写 Basalt UI 快捷方式的名称。
+   Basalt 也会创建两个快捷方式。分别为它们命名，方便在 Launchpad 中区分模型控制台和聊天界面：
+
+   | Basalt 字段 | 名称示例 | 用途 |
+   | --- | --- | --- |
+   | **New app name** | `Qwen4-35B-A3B-NVFP4` | 在 Market 和 Settings 中识别该实例 |
+   | **Shortcut name for [basaltclient]** | `Qwen4-Console` | 打开模型控制台，查看下载进度和引擎状态 |
+   | **Shortcut name for [basaltui]** | `Qwen4-UI` | 打开 Basalt UI，与模型对话 |
 
 3. 点击 **Create**，进入 **Configure environment variables for [New-app-name]** 窗口。
 
@@ -461,7 +467,9 @@ Basalt 需要 NVIDIA GeForce RTX 50 系列或 RTX PRO Blackwell 显卡。Olares 
 
    ![模型控制台就绪](/images/manual/olares/llm-base-model-console-status.png#bordered)
 
-vLLM 和 SGLang 加载模型可能需要较长时间。如果任一状态一直未就绪，参见[模型或引擎未就绪](/zh/manual/help/ts-model-engine-not-ready.md)。
+下载完成后，引擎可能仍在加载模型和初始化，Basalt 也需要这一过程。请等待 **Engine** 显示 **Running**。如果任一状态一直未就绪，参见[模型或引擎未就绪](/zh/manual/help/ts-model-engine-not-ready.md)。
+
+Basalt 就绪后，从 Launchpad 打开创建时命名的 UI 快捷方式，例如 **Qwen4-UI**，即可与模型对话。
 
 ## 通过 Olares Router 连接 AI 应用 {#将客户端应用连接到模型服务}
 
@@ -611,5 +619,8 @@ Basalt 的上下文长度、KV 缓存精度和额外引擎参数在创建时使�
 
 ## 了解更多
 
-- [通过 Olares Router 连接 AI 应用](olares-router.md#从-router-获取连接信息)
-- [排查模型或引擎未就绪](/zh/manual/help/ts-model-engine-not-ready.md)
+- [通过 Olares Router 连接 AI 应用](olares-router.md#从-router-获取连接信息)：获取 AI 客户端所需的连接信息。
+- [排查模型或引擎未就绪](/zh/manual/help/ts-model-engine-not-ready.md)：查找模型迟迟未就绪的原因。
+- [读懂 Qwen 模型名称（英文）](https://www.olares.com/blog/qwen-model-names-explained/)：了解参数量以及 `35B-A3B`、`Flash-Next`、`Thinking` 等标识的含义。
+- [在 Olares 上使用 llama.cpp 运行 Qwen4-35B-A3B（英文）](https://www.olares.com/blog/how-to-use-llama-cpp-olares/)：从选择 GGUF 文件到部署模型，再调整上下文和图像输入设置。
+- [在 Olares 上使用 Strata 引擎基座（英文）](https://www.olares.com/blog/how-to-use-strata-olares/)：部署 Inkling 2 Mini，在 Strata UI 中对话，并通过 Router 连接 Cline。
