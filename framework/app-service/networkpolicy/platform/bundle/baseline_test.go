@@ -136,19 +136,22 @@ func TestFilesLifecycleOnlyInstaller(t *testing.T) {
 	found := map[string]bool{}
 	for _, o := range objects {
 		name := o.GetName()
-		if name != "files-lifecycle-http" && name != "files-lifecycle-data" && name != "files-lifecycle-cache" {
+		if name == "files-lifecycle-http" {
+			t.Fatal("obsolete Files server")
+		}
+		if name != "files-desktop-http" && name != "files-lifecycle-data" && name != "files-lifecycle-cache" {
 			continue
 		}
 		spec := o.Object["spec"].(map[string]any)
 		found[o.GetKind()+"/"+name] = true
 		switch o.GetKind() {
 		case "Server":
-			if spec["accessPolicy"] != "deny" || spec["port"] != int64(8190) {
+			if spec["accessPolicy"] != "deny" || spec["port"] != int64(8189) {
 				t.Fatal(spec)
 			}
 		case "HTTPRoute":
 			match := map[string]any{"method": "DELETE", "path": map[string]any{"type": "Exact", "value": "/internal/lifecycle/" + name[len("files-lifecycle-"):]}}
-			if !reflect.DeepEqual(spec["rules"], []any{map[string]any{"matches": []any{match}}}) || spec["parentRefs"].([]any)[0].(map[string]any)["name"] != "files-lifecycle-http" {
+			if !reflect.DeepEqual(spec["rules"], []any{map[string]any{"matches": []any{match}}}) || spec["parentRefs"].([]any)[0].(map[string]any)["name"] != "files-desktop-http" {
 				t.Fatal(spec)
 			}
 		case "MeshTLSAuthentication":

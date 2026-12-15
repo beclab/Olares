@@ -1381,7 +1381,7 @@
             "forwarding": "proxy",
             "name": "app-service-files-lifecycle",
             "podOnly": true,
-            "target": "os-framework.files-service-8190"
+            "target": "os-framework.files-desktop-8189"
           },
           {
             "caller": "os-framework.files",

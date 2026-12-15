@@ -21,12 +21,6 @@
           "selector": {
             "app": "files"
           }
-        },
-        "files-lifecycle-http": {
-          "port": 8190,
-          "selector": {
-            "app": "files"
-          }
         }
       },
       "receiverHTTP": {
@@ -172,15 +166,6 @@
           },
           "service": "files-desktop",
           "targetPort": 8189
-        },
-        "os-framework.files-service-8190": {
-          "namespace": "os-framework",
-          "port": 8190,
-          "selector": {
-            "app": "files"
-          },
-          "service": "files-service",
-          "targetPort": 8190
         },
         "os-framework.files-service-80": {
           "namespace": "os-framework",

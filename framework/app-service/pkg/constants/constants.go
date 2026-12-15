@@ -189,8 +189,8 @@ const (
 
 	DependencyTypeSystem = "system"
 	DependencyTypeApp    = "application"
-	AppCacheDirURL       = "http://files-service.os-framework:8190/internal/lifecycle/cache"
-	AppDataDirURL        = "http://files-service.os-framework:8190/internal/lifecycle/data"
+	AppCacheDirURL       = "http://files-desktop.os-framework:8189/internal/lifecycle/cache"
+	AppDataDirURL        = "http://files-desktop.os-framework:8189/internal/lifecycle/data"
 
 	UserSpaceDirKey   = "userspace_hostpath"
 	UserAppDataDirKey = "appcache_hostpath"

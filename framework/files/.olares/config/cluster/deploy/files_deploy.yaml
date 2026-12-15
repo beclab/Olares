@@ -454,9 +454,6 @@ spec:
             - name: desktop-http
               containerPort: 8189
               protocol: TCP
-            - name: lifecycle
-              containerPort: 8190
-              protocol: TCP
           resources:
             requests:
               cpu: 10m
@@ -560,11 +557,6 @@ spec:
       port: 80
       targetPort: 80
       appProtocol: http
-    - name: http-lifecycle
-      protocol: TCP
-      port: 8190
-      targetPort: 8190
-      appProtocol: http
 
 ---
 apiVersion: v1
@@ -573,12 +565,14 @@ metadata:
   name: files-desktop
   namespace: {{ .Release.Namespace }}
 spec:
+  type: ClusterIP
   selector:
     app: files
     linkerd.io/control-plane-ns: os-mesh
     traffic.olares.io/platform-mesh: "true"
   ports:
     - name: http
+      protocol: TCP
       port: 8189
       targetPort: 8189
       appProtocol: http
@@ -779,31 +773,8 @@ data:
 
   default.conf: |-
     server {
-      listen 8190;
-      client_max_body_size 1k;
-      if ($http_l5d_client_id != "app-service-runtime.os-framework.serviceaccount.identity.os-mesh.cluster.local") { return 403; }
-      if ($request_method != DELETE) { return 403; }
-      if ($http_x_bfl_user !~ "^[a-z0-9][a-z0-9-]*$") { return 403; }
-      if ($args != "") { return 403; }
-      proxy_pass_request_headers off;
-      proxy_set_header Content-Type application/json;
-      proxy_set_header X-Bfl-User $http_x_bfl_user;
-      proxy_set_header X-Terminus-Node $http_x_terminus_node;
-      location = /internal/lifecycle/cache {
-        if ($http_x_terminus_node !~ "^[a-z0-9][a-z0-9.-]*$") { return 403; }
-        proxy_pass http://127.0.0.1:8080/api/resources/cache/$http_x_terminus_node/;
-      }
-      location = /internal/lifecycle/data {
-        proxy_pass http://127.0.0.1:8080/api/resources/drive/Data/;
-      }
-      location / { return 404; }
-    }
-    server {
       listen 8189;
       client_max_body_size 4000M;
-      if ($files_desktop_tenant = "") { return 403; }
-      if ($http_x_bfl_user != $files_desktop_tenant) { return 403; }
-      if ($files_origin = "") { return 403; }
       proxy_http_version 1.1;
       proxy_request_buffering off;
       proxy_buffering off;
@@ -814,17 +785,46 @@ data:
       proxy_set_header X-Bfl-User $files_desktop_tenant;
       proxy_set_header l5d-client-id "";
       proxy_set_header X-Olares-Files-Entry "";
+      # Only the installer may select an application owner on these exact paths.
+      {{- range $op := list "cache" "data" }}
+      location = /internal/lifecycle/{{ $op }} {
+        if ($http_l5d_client_id != "app-service-runtime.os-framework.serviceaccount.identity.os-mesh.cluster.local") { return 403; }
+        if ($request_method != DELETE) { return 403; }
+        if ($request_uri != "/internal/lifecycle/{{ $op }}") { return 403; }
+        if ($http_x_bfl_user !~ "^[a-z0-9][a-z0-9-]*$") { return 403; }
+        client_max_body_size 1k;
+        proxy_pass_request_headers off;
+        proxy_set_header Content-Type application/json;
+        proxy_set_header X-Bfl-User $http_x_bfl_user;
+        {{- if eq $op "cache" }}
+        if ($http_x_terminus_node !~ "^[a-z0-9][a-z0-9.-]*$") { return 403; }
+        proxy_set_header X-Terminus-Node $http_x_terminus_node;
+        proxy_pass http://127.0.0.1:8080/api/resources/cache/$http_x_terminus_node/;
+        {{- else }}
+        proxy_pass http://127.0.0.1:8080/api/resources/drive/Data/;
+        {{- end }}
+      }
+      {{- end }}
+      location ^~ /internal/ { return 404; }
       location /seahub/ {
+        if ($files_desktop_tenant = "") { return 403; }
+        if ($http_x_bfl_user != $files_desktop_tenant) { return 403; }
+        if ($files_origin = "") { return 403; }
         if ($seahub_allowed = 0) { return 403; }
         client_max_body_size 2000M;
         proxy_pass http://seafile/;
       }
       location / {
+        if ($files_desktop_tenant = "") { return 403; }
+        if ($http_x_bfl_user != $files_desktop_tenant) { return 403; }
+        if ($files_origin = "") { return 403; }
         proxy_pass http://127.0.0.1:80;
       }
     }
     server {
       listen 80 default_server;
+      # The installer must use its dedicated routes on the shared listener.
+      if ($http_l5d_client_id = "app-service-runtime.os-framework.serviceaccount.identity.os-mesh.cluster.local") { return 403; }
       # Desktop callers must use the identity-bound listener, even when the
       # legacy Files profile permits cluster-authenticated traffic on port 80.
       if ($files_desktop_tenant != "") { return 403; }
