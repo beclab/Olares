@@ -565,6 +565,10 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
               link: "/use-cases/excalidraw",
             },
             {
+              text: "Global Situation Dashboard",
+              link: "/use-cases/global-situation-dashboard",
+            },
+            {
               text: "Karakeep",
               link: "/use-cases/karakeep",
             },
