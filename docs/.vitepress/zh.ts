@@ -290,6 +290,10 @@ const side = {
           link: "/zh/manual/olares/market/market",
         },
         {
+          text: "为 Market Source 创建访问令牌",
+          link: "/zh/manual/olares/market/market-source-access-token",
+        },
+        {
           text: "使用 LarePass 管理应用",
           link: "/zh/manual/larepass/manage-apps-with-larepass",
         },
