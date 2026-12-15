@@ -23,7 +23,7 @@
         "service": "bfl"
       },
       {
-        "digest": "sha256:ab5509cd32a9a9efd66ce56ea7ac0fdb25a373ecc2929bd9835662fd22685cac",
+        "digest": "sha256:38febd2f3a248d6b1c6bb9bc43aac2d980d086ef88ce94e95cd9530b0c45e12d",
         "name": "files-v1",
         "service": "files"
       },
@@ -53,7 +53,7 @@
         "service": "monitoring"
       },
       {
-        "digest": "sha256:1d94e5bfbcfca48fe1e8fe4f9ee706487fa8e26a85d4c150f2daa24f6a67d252",
+        "digest": "sha256:397825721de17c9a55307354db98e6fd25a017f87b205c70640dedf0b19bcfe4",
         "name": "platform-v1",
         "service": "platform"
       },
