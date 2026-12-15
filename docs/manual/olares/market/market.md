@@ -49,8 +49,6 @@ Applications from different installation sources will generate corresponding tab
 
 ## Install applications
 
-If an app asks for a Hugging Face token or reports `repository is gated`, [set up Hugging Face model access](hugging-face-access.md).
-
 To install an application from Market:
 
 1. Open Market from the Dock or Launchpad, and double-click the target application to view its details.
@@ -235,6 +233,7 @@ For background, see [About shared applications](shared-apps.md). Before uninstal
 
 ## Resources
 
+- [Set up Hugging Face access in Olares](hugging-face-access.md) to download gated or private models.
 - [Clone applications](clone-apps.md): Run multiple instances of the same app.
 - [About shared applications](shared-apps.md): Understand how cluster-wide shared apps work.
 - [Migrate legacy shared applications](../../migrate-shared-apps.md): Choose the correct migration path before removing a v2 app.

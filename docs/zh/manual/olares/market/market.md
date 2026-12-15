@@ -47,8 +47,6 @@ Olares 会自动配置对应的官方应用源：
 
 ## 安装应用
 
-如果应用要求提供 Hugging Face 令牌，或提示 `repository is gated`，请参阅[配置 Hugging Face 模型访问权限](hugging-face-access.md)。
-
 要从应用市场安装应用：
 
 1. 从程序坞或启动台打开**应用市场**，双击目标应用查看详情。
@@ -228,6 +226,7 @@ Olares 1.12.6 引入了全新的 V3 共享应用架构。旧版 V2 共享应用�
 
 ## 资源
 
+- [在 Olares 中配置 Hugging Face 访问权限](hugging-face-access.md)，以下载受限模型或私有模型。
 - [克隆应用](clone-apps.md)：运行同一应用的多个实例。
 - [关于共享应用](shared-apps.md)：了解集群内共享应用的工作方式。
 - [迁移旧版共享应用](../../migrate-shared-apps.md)：移除 v2 应用前选择正确的迁移方式。

@@ -290,10 +290,6 @@ const side = {
           link: "/zh/manual/olares/market/market",
         },
         {
-          text: "配置 Hugging Face 模型访问权限",
-          link: "/zh/manual/olares/market/hugging-face-access",
-        },
-        {
           text: "使用 LarePass 管理应用",
           link: "/zh/manual/larepass/manage-apps-with-larepass",
         },
@@ -312,6 +308,10 @@ const side = {
         {
           text: "设置系统级环境变量",
           link: "/zh/manual/manage-system-env",
+        },
+        {
+          text: "在 Olares 中配置 Hugging Face 访问权限",
+          link: "/zh/manual/olares/market/hugging-face-access",
         },
         {
           text: "为应用分配算力资源",

@@ -290,10 +290,6 @@ const side = {
           link: "/manual/olares/market/market",
         },
         {
-          text: "Set up Hugging Face model access",
-          link: "/manual/olares/market/hugging-face-access",
-        },
-        {
           text: "Manage apps with LarePass",
           link: "/manual/larepass/manage-apps-with-larepass",
         },
@@ -312,6 +308,10 @@ const side = {
         {
           text: "Set system environment variables",
           link: "/manual/manage-system-env",
+        },
+        {
+          text: "Set up Hugging Face access in Olares",
+          link: "/manual/olares/market/hugging-face-access",
         },
         {
           text: "Allocate accelerator resources to an app",
