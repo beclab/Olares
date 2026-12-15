@@ -117,6 +117,8 @@ func checkWorkloadRBAC(t *testing.T, cfg *rest.Config) {
 	lldap := as("os-platform", "lldap")
 	admission := as("os-framework", "app-admission")
 	require.Eventually(t, func() bool { return allowed(runtime, "app.bytetrade.io", "applications", "create", "", "") }, 5*time.Second, 100*time.Millisecond)
+	require.False(t, allowed(runtime, "", "serviceaccounts/token", "create", "user-system-alice", "user-backend"))
+	require.True(t, allowed(runtime, "", "serviceaccounts/token", "create", "user-system-alice", "backup-password-reader"))
 	for _, account := range []*rest.Config{runtime, framework, platform, admission, auth, files, search, monitor, validation, middleware, lldap} {
 		require.False(t, allowed(account, policyGroup, "platformtrafficpolicies", "update", "", "platform"))
 		require.False(t, allowed(account, "", "serviceaccounts/token", "create", "kube-system", controllerName))

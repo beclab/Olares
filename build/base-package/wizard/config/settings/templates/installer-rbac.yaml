@@ -19,7 +19,7 @@ rules:
     verbs: [get]
   - apiGroups: [""]
     resources: [serviceaccounts/token]
-    resourceNames: [user-backend, backup-password-reader]
+    resourceNames: [backup-password-reader]
     verbs: [create]
   - apiGroups: [""]
     resources: [nodes]
