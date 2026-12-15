@@ -8,7 +8,7 @@ import (
 	computevalidation "github.com/beclab/Olares/framework/app-service/pkg/compute/validation"
 	"github.com/beclab/Olares/framework/app-service/pkg/kubesphere"
 	"github.com/beclab/Olares/framework/app-service/pkg/users/userspace/v1"
-	"github.com/beclab/Olares/framework/app-service/pkg/utils"
+
 	apputils "github.com/beclab/Olares/framework/app-service/pkg/utils/app"
 	"github.com/beclab/Olares/framework/app-service/pkg/webhook"
 	"github.com/beclab/api/pkg/generated/clientset/versioned"
@@ -17,7 +17,7 @@ import (
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/cache"
-	"k8s.io/klog/v2"
+
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
@@ -133,17 +133,4 @@ func (h *Handler) Run(stopCh <-chan struct{}) error {
 		return fmt.Errorf("failed to wait for application caches to sync")
 	}
 	return nil
-}
-
-func (h *Handler) GetServerServiceAccountToken() string {
-	return h.kubeConfig.BearerToken
-}
-
-func (h *Handler) GetUserServiceAccountToken(ctx context.Context, user string) (string, error) {
-	kubeClient, err := kubernetes.NewForConfig(h.kubeConfig)
-	if err != nil {
-		klog.Errorf("Failed to create kube client: %v", err)
-		return "", err
-	}
-	return utils.GetUserServiceAccountToken(ctx, kubeClient, user)
 }

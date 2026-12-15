@@ -45,8 +45,6 @@ import (
 //   - AppPreUpgradeConfigKey — config of the deployed release, kept
 //     across retries from UpgradeFailed
 //
-//   - AppTokenKey         — caller-scoped SA token
-//
 //   - AppMarketSourceKey  — market provenance
 //
 //   - AppPreUpgradeStateKey — steady pre-op intent (Running or
@@ -139,12 +137,6 @@ func (h *Handler) appUpgradeV2(req *restful.Request, resp *restful.Response) {
 		return
 	}
 
-	token, err := h.GetUserServiceAccountToken(req.Request.Context(), owner)
-	if err != nil {
-		klog.Error("Failed to get user service account token: ", err)
-		api.HandleError(resp, req, err)
-		return
-	}
 	rawAppName := appMgr.Spec.AppName
 	if appMgr.Spec.RawAppName != "" {
 		rawAppName = appMgr.Spec.RawAppName
@@ -164,10 +156,10 @@ func (h *Handler) appUpgradeV2(req *restful.Request, resp *restful.Response) {
 		RepoURL:      request.RepoURL,
 		MarketSource: marketSource,
 		Version:      request.Version,
-		Token:        token,
-		ChartOwner:   deployedCfg.ChartOwner,
-		ChartURL:     chartURL,
-		ChartDigest:  chartDigest,
+
+		ChartOwner:  deployedCfg.ChartOwner,
+		ChartURL:    chartURL,
+		ChartDigest: chartDigest,
 	})
 	if err != nil {
 		klog.Errorf("Failed to get api version err=%v", err)
@@ -184,7 +176,6 @@ func (h *Handler) appUpgradeV2(req *restful.Request, resp *restful.Response) {
 		app:        app,
 		rawAppName: rawAppName,
 		owner:      deployedCfg.OwnerName,
-		token:      token,
 
 		downloadedChartPath: downloadedChartPath,
 	}
@@ -272,7 +263,6 @@ func (h *Handler) appUpgradeV2(req *restful.Request, resp *restful.Response) {
 	}
 
 	h.deliverUpgradeV2(req.Request.Context(), req, resp, appMgrName, &appMgr, app, upgradeV2Options{
-		Token:        token,
 		RepoURL:      request.RepoURL,
 		Version:      request.Version,
 		MarketSource: marketSource,
@@ -288,8 +278,8 @@ func (h *Handler) appUpgradeV2(req *restful.Request, resp *restful.Response) {
 // field: deliverUpgradeV2 snapshots it from Status.State so a retry
 // cannot overwrite a stopped intent with UpgradeFailed.
 type upgradeV2Options struct {
-	EnvDigest    string
-	Token        string
+	EnvDigest string
+
 	RepoURL      string
 	Version      string
 	MarketSource string
@@ -359,7 +349,6 @@ func (h *Handler) deliverUpgradeV2(
 		delete(patched.Annotations, api.AppUpgradeEnvDigestKey)
 	}
 	patched.Annotations[api.AppRepoURLKey] = opts.RepoURL
-	patched.Annotations[api.AppTokenKey] = opts.Token
 	patched.Annotations[api.AppMarketSourceKey] = opts.MarketSource
 	if opts.ChartURL != "" && opts.ChartDigest != "" {
 		patched.Annotations[api.AppChartURLKey] = opts.ChartURL

@@ -238,6 +238,9 @@ func chartRepoServer(t *testing.T, pkg []byte, app, version string) (*httptest.S
 	var indexHits atomic.Int32
 	var lastUser atomic.Value
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "" || r.Header.Get("l5d-require-id") != "market-sa.os-framework.serviceaccount.identity.os-mesh.cluster.local" {
+			t.Error("wrong chart authentication")
+		}
 		lastUser.Store(r.Header.Get(constants.MarketUser))
 		switch r.URL.Path {
 		case "/static-index.yaml":
@@ -251,6 +254,9 @@ func chartRepoServer(t *testing.T, pkg []byte, app, version string) (*httptest.S
 		}
 	}))
 	t.Cleanup(srv.Close)
+	old := constants.CHART_REPO_URL
+	constants.CHART_REPO_URL = srv.URL + "/"
+	t.Cleanup(func() { constants.CHART_REPO_URL = old })
 	return srv, &indexHits, &lastUser
 }
 
@@ -408,5 +414,18 @@ func TestInstalledChartDigestUsesInstallerMarker(t *testing.T) {
 	}
 	if _, err := InstalledChartDigest(chart); err == nil {
 		t.Fatal("accepted a chart-supplied digest in place of its installer marker")
+	}
+}
+
+func TestChartHeadersStayOnMarket(t *testing.T) {
+	for _, host := range []string{"appstore-service:82", "appstore-service.os-framework:82", "external.example:82"} {
+		c := chartClient(opts("notes"), "http://"+host+"/static-index.yaml")
+		if host == "external.example:82" {
+			if c.Header.Get(constants.MarketUser) != "" || c.Header.Get("l5d-require-id") != "" {
+				t.Fatal("market identity escaped origin")
+			}
+		} else if c.Header.Get(constants.MarketUser) != "alice" || c.Header.Get("l5d-require-id") == "" {
+			t.Fatal("missing market identity")
+		}
 	}
 }

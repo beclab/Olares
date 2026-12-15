@@ -130,12 +130,6 @@ func (h *Handler) resumeV2(req *restful.Request, resp *restful.Response) {
 		api.HandleBadRequest(resp, req, err)
 		return
 	}
-	token, err := h.GetUserServiceAccountToken(req.Request.Context(), owner)
-	if err != nil {
-		klog.Error("Failed to get user service account token: ", err)
-		api.HandleError(resp, req, err)
-		return
-	}
 
 	name, amPtr, ok := h.loadAuthorizedLifecycleAM(req.Request.Context(), req, resp, app, owner)
 	if !ok {
@@ -152,7 +146,7 @@ func (h *Handler) resumeV2(req *restful.Request, resp *restful.Response) {
 	}
 
 	var appCfg *appcfg.ApplicationConfig
-	if err = json.Unmarshal([]byte(am.Spec.Config), &appCfg); err != nil {
+	if err := json.Unmarshal([]byte(am.Spec.Config), &appCfg); err != nil {
 		klog.Errorf("unmarshal to appConfig failed %v", err)
 		api.HandleError(resp, req, err)
 		return
@@ -167,7 +161,6 @@ func (h *Handler) resumeV2(req *restful.Request, resp *restful.Response) {
 		Client:    h.ctrlClient,
 		AppConfig: appCfg,
 		Op:        v1alpha1.ResumeOp,
-		Token:     token,
 	}, validation.ResumePressureValidators()...)
 	if err != nil {
 		api.HandleError(resp, req, err)

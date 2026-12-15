@@ -24,7 +24,7 @@ import (
 	"github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
 	sysv1alpha1 "github.com/beclab/api/api/sys.bytetrade.io/v1alpha1"
 	"github.com/beclab/oac"
-	"github.com/go-resty/resty/v2"
+
 	"github.com/go-viper/mapstructure/v2"
 	"helm.sh/helm/v3/pkg/action"
 	"helm.sh/helm/v3/pkg/chart"
@@ -822,7 +822,6 @@ type ConfigOptions struct {
 	RepoURL      string
 	Owner        string
 	Version      string
-	Token        string
 	Admin        string
 	MarketSource string
 	IsAdmin      bool
@@ -1260,18 +1259,12 @@ func GetIndexAndDownloadChart(ctx context.Context, options *ConfigOptions) (stri
 		}
 	}
 
-	client := resty.New().SetTimeout(10*time.Second).
-		SetAuthToken(options.Token).
-		SetHeader(constants.MarketUser, options.Owner).
-		SetHeader(constants.MarketSource, options.MarketSource)
-	if options.ChartOwner != "" {
-		client.SetHeader(constants.MarketUser, options.ChartOwner)
-	}
 	indexFileURL := options.RepoURL
 	if options.RepoURL[len(options.RepoURL)-1] != '/' {
 		indexFileURL += "/"
 	}
 	indexFileURL += "static-index.yaml"
+	client := chartClient(options, indexFileURL).SetTimeout(10 * time.Second)
 	resp, err := client.R().SetContext(ctx).Get(indexFileURL)
 	if err != nil {
 		return "", err

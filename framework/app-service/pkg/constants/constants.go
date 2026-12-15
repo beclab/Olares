@@ -189,8 +189,8 @@ const (
 
 	DependencyTypeSystem = "system"
 	DependencyTypeApp    = "application"
-	AppCacheDirURL       = "http://files-service.os-framework/api/resources/cache/%s/"
-	AppDataDirURL        = "http://files-service.os-framework/api/resources/drive/Data/"
+	AppCacheDirURL       = "http://files-service.os-framework:8190/internal/lifecycle/cache"
+	AppDataDirURL        = "http://files-service.os-framework:8190/internal/lifecycle/data"
 
 	UserSpaceDirKey   = "userspace_hostpath"
 	UserAppDataDirKey = "appcache_hostpath"
@@ -286,7 +286,7 @@ var (
 	// KubeSphereAPIHost kubesphere api host.
 	KubeSphereAPIHost string
 
-	CHART_REPO_URL string = "http://chart-repo-service.os-framework:82/"
+	CHART_REPO_URL string = "http://appstore-service.os-framework:82/"
 
 	OLARES_APP_NAME = "olares-app"
 

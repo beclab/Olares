@@ -3,6 +3,7 @@ package appinstaller
 import (
 	"errors"
 	"fmt"
+	"k8s.io/apimachinery/pkg/util/validation"
 	"net/http"
 	"time"
 
@@ -146,61 +147,58 @@ func (h *HelmOps) WaitForPodsDeleted(client kubernetes.Interface, namespace stri
 	})
 }
 
-func (h *HelmOps) ClearCache(client kubernetes.Interface, appCacheDirs []string) error {
-	if len(appCacheDirs) > 0 {
-		klog.Infof("clear app cache dirs: %v", appCacheDirs)
-
-		c := resty.New().SetTimeout(2 * time.Second).
-			SetAuthToken(h.token)
-		nodes, e := client.CoreV1().Nodes().List(h.ctx, metav1.ListOptions{})
-
-		if e == nil {
-			formattedAppCacheDirs := apputils.FormatCacheDirs(appCacheDirs)
-
-			for _, n := range nodes.Items {
-				URL := fmt.Sprintf(constants.AppCacheDirURL, n.Name)
-				c.SetHeader("X-Terminus-Node", n.Name)
-				c.SetHeader("X-Bfl-User", h.app.OwnerName)
-				res, e := c.R().SetBody(map[string]interface{}{
-					"dirents": formattedAppCacheDirs,
-				}).Delete(URL)
-				if e != nil {
-					klog.Errorf("Failed to delete dir err=%v", e)
-				}
-				if res.StatusCode() != http.StatusOK {
-					klog.Infof("delete app cache failed with: %v", res.String())
-				}
-			}
-		} else {
-			klog.Errorf("Failed to get nodes err=%v", e)
+func (h *HelmOps) ClearCache(client kubernetes.Interface, dirs []string) error {
+	if len(dirs) == 0 {
+		return nil
+	}
+	nodes, err := client.CoreV1().Nodes().List(h.ctx, metav1.ListOptions{})
+	if err != nil {
+		return err
+	}
+	var failures []error
+	for _, n := range nodes.Items {
+		if err := h.clearDirectory(dirs, n.Name, true); err != nil {
+			failures = append(failures, err)
 		}
 	}
-	return nil
+	return errors.Join(failures...)
 }
 
-func (h *HelmOps) ClearData(client kubernetes.Interface, appDataDirs []string) error {
-	if len(appDataDirs) > 0 {
-		klog.Infof("clear app data dirs: %v", appDataDirs)
+func (h *HelmOps) ClearData(_ kubernetes.Interface, dirs []string) error {
+	if len(dirs) == 0 {
+		return nil
+	}
+	return h.clearDirectory(dirs, "", false)
+}
 
-		c := resty.New().SetTimeout(2 * time.Second).
-			SetAuthToken(h.token)
-
-		formattedAppDataDirs := apputils.FormatCacheDirs(appDataDirs)
-
-		URL := constants.AppDataDirURL
-		c.SetHeader("X-Bfl-User", h.app.OwnerName)
-		res, e := c.R().SetBody(map[string]interface{}{
-			"dirents": formattedAppDataDirs,
-		}).Delete(URL)
-		if e != nil {
-			klog.Errorf("Failed to delete data dir err=%v", e)
-			return nil
-		}
-		if res.StatusCode() != http.StatusOK {
-			klog.Infof("delete app data failed with: %v", res.String())
+func (h *HelmOps) clearDirectory(dirs []string, node string, cache bool) error {
+	// Mount paths are untrusted. Never delegate arbitrary host paths to Files.
+	if len(validation.IsDNS1123Label(h.app.OwnerName)) != 0 || len(validation.IsDNS1123Label(h.app.AppName)) != 0 {
+		return errors.New("invalid cleanup owner or release")
+	}
+	for _, dir := range dirs {
+		if dir != h.app.AppName {
+			return errors.New("refusing cleanup outside the release directory")
 		}
 	}
-
+	url := constants.AppDataDirURL
+	r := resty.New().SetTimeout(5*time.Second).SetRedirectPolicy(resty.NoRedirectPolicy()).R().SetContext(h.ctx).
+		SetHeader("l5d-require-id", "files-server.os-framework.serviceaccount.identity.os-mesh.cluster.local").
+		SetHeader("X-Bfl-User", h.app.OwnerName)
+	if cache {
+		if len(validation.IsDNS1123Subdomain(node)) != 0 {
+			return errors.New("invalid cleanup node")
+		}
+		url = constants.AppCacheDirURL
+		r.SetHeader("X-Terminus-Node", node)
+	}
+	res, err := r.SetBody(map[string][]string{"dirents": apputils.FormatCacheDirs([]string{h.app.AppName})}).Delete(url)
+	if err != nil {
+		return err
+	}
+	if res.StatusCode() != http.StatusOK {
+		return fmt.Errorf("Files cleanup failed: HTTP %d", res.StatusCode())
+	}
 	return nil
 }
 

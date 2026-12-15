@@ -2,7 +2,7 @@ package tapr
 
 import (
 	"encoding/json"
-	"errors"
+
 	"fmt"
 	"strings"
 	"time"
@@ -97,11 +97,14 @@ type Resp struct {
 
 // Apply middlewarerequest, get response and set values.
 func Apply(middleware *Middleware, kubeConfig *rest.Config, appName, appNamespace,
-	namespace, token, ownerName string, vals map[string]interface{}) error {
+	namespace, ownerName string, vals map[string]interface{}) error {
 	if middleware == nil {
 		return nil
 	}
-	client := resty.New()
+	if ownerName == "" || (namespace != "user-system-"+ownerName && namespace != "os-platform") {
+		return fmt.Errorf("invalid middleware owner or namespace")
+	}
+	client := resty.New().SetRedirectPolicy(resty.NoRedirectPolicy())
 	client.SetRetryCount(3)
 	client.SetRetryWaitTime(1 * time.Second)
 	client.AddRetryCondition(func(r *resty.Response, err error) bool {
@@ -118,16 +121,15 @@ func Apply(middleware *Middleware, kubeConfig *rest.Config, appName, appNamespac
 		}
 		resp, err := client.SetTimeout(1*time.Second).R().
 			SetHeader(restful.HEADER_ContentType, restful.MIME_JSON).
-			SetAuthToken(token).
 			SetHeader(constants.BflUserKey, ownerName).
+			SetHeader("l5d-require-id", "middleware-operator.os-platform.serviceaccount.identity.os-mesh.cluster.local").
 			SetBody(request).Post(url)
 		if err != nil {
 			klog.Errorf("Failed to make middleware request middlewareType=%s err=%v", middlewareType, err)
 			return nil, err
 		}
 		if resp.StatusCode() != 200 {
-			klog.Errorf("Failed to get middleware request response status=%s body=%s", resp.Status(), resp.String())
-			return nil, errors.New(resp.String())
+			return nil, fmt.Errorf("middleware request failed: HTTP %d", resp.StatusCode())
 		}
 		var middlewareRequestResp Resp
 		err = json.Unmarshal(resp.Body(), &middlewareRequestResp)
@@ -136,8 +138,8 @@ func Apply(middleware *Middleware, kubeConfig *rest.Config, appName, appNamespac
 			return nil, err
 		}
 
-		if middlewareRequestResp.Code != 200 {
-			return nil, errors.New(resp.String())
+		if middlewareRequestResp.Code != 200 || middlewareRequestResp.Data == nil {
+			return nil, fmt.Errorf("middleware request returned no usable data (code %v)", middlewareRequestResp.Code)
 		}
 
 		return middlewareRequestResp.Data, nil

@@ -102,7 +102,7 @@ func TestV2OperationsPersistDurableRequestID(t *testing.T) {
 			invoke: func(t *testing.T) map[string]string {
 				f := newApplyEnvV2Fixture(t, appv1alpha1.Running)
 				f.handler.deliverApplyEnvV2(context.Background(), f.req, f.resp,
-					f.am.Name, f.am, "token")
+					f.am.Name, f.am)
 				return f.currentAM().Annotations
 			},
 		},
@@ -166,4 +166,12 @@ func TestSuspendV2_MalformedConfigPreservesLastOperation(t *testing.T) {
 	if got := updated.Annotations[domain.AnnotationOperationRequestID]; got != "seed-op-id" || updated.Spec.OpType != appv1alpha1.InstallOp {
 		t.Fatalf("malformed stop changed the last operation: op=%s id=%q", updated.Spec.OpType, got)
 	}
+}
+
+func TestDurableOperationRemovesLegacyCredential(t *testing.T) {
+	a, _ := stampDurableOperationRequest(map[string]string{"bytetrade.io/token": "stale", "keep": "value"})
+	if _, ok := a["bytetrade.io/token"]; ok || a["keep"] != "value" {
+		t.Fatal("unexpected credential retention or lost metadata")
+	}
+	requireDurableRequestID(t, a)
 }

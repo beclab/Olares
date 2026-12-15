@@ -257,7 +257,7 @@ func (h *Handler) allAppManagers(req *restful.Request, resp *restful.Response) {
 			continue
 		}
 		am.ManagedFields = make([]metav1.ManagedFieldsEntry, 0)
-		am.Annotations[api.AppTokenKey] = ""
+		delete(am.Annotations, api.AppTokenKey)
 		am.Annotations[constants.ApplicationImageLabel] = ""
 		am.Spec.Config = ""
 		am.Status.OpRecords = make([]v1alpha1.OpRecord, 0)

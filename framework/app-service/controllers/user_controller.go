@@ -386,7 +386,7 @@ func (r *UserController) publish(topic, user, operator string) {
 }
 
 func (r *UserController) checkResource(user *iamv1alpha2.User) error {
-	metrics, _, err := apputils.GetClusterResource("")
+	metrics, _, err := apputils.GetClusterResource(context.Background())
 	if err != nil {
 		return err
 	}

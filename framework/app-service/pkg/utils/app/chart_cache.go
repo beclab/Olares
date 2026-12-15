@@ -128,6 +128,23 @@ func parseSHA256Digest(digest string) ([]byte, error) {
 }
 
 // fetchChartPackage downloads the package bytes with the market headers.
+// Only the internal Market may receive tenant routing headers. A repository
+// index can reference packages hosted on third-party origins.
+func chartClient(options *ConfigOptions, target string) *resty.Client {
+	c := resty.New().SetRedirectPolicy(resty.NoRedirectPolicy())
+	u, err := url.Parse(target)
+	market, parseErr := url.Parse(constants.CHART_REPO_URL)
+	if err != nil || parseErr != nil || u.Scheme != "http" || u.Scheme != market.Scheme || (u.Host != market.Host && u.Host != "appstore-service:82" && u.Host != "appstore-service.os-framework:82") || u.User != nil {
+		return c
+	}
+	user := options.Owner
+	if options.ChartOwner != "" {
+		user = options.ChartOwner
+	}
+	return c.SetHeader("l5d-require-id", "market-sa.os-framework.serviceaccount.identity.os-mesh.cluster.local").
+		SetHeader(constants.MarketUser, user).SetHeader(constants.MarketSource, options.MarketSource)
+}
+
 func fetchChartPackage(ctx context.Context, options *ConfigOptions, packageURL string) ([]byte, error) {
 	u, err := url.Parse(packageURL)
 	if err != nil {
@@ -136,15 +153,7 @@ func fetchChartPackage(ctx context.Context, options *ConfigOptions, packageURL s
 	if u.Scheme == "file" {
 		return readLimited(u.Path)
 	}
-	marketUser := options.Owner
-	if options.ChartOwner != "" {
-		marketUser = options.ChartOwner
-	}
-	resp, err := resty.New().SetTimeout(chartDownloadTimeout).
-		SetAuthToken(options.Token).
-		SetHeader(constants.MarketUser, marketUser).
-		SetHeader(constants.MarketSource, options.MarketSource).
-		R().SetContext(ctx).SetDoNotParseResponse(true).Get(packageURL)
+	resp, err := chartClient(options, packageURL).SetTimeout(chartDownloadTimeout).R().SetContext(ctx).SetDoNotParseResponse(true).Get(packageURL)
 	if err != nil {
 		return nil, err
 	}

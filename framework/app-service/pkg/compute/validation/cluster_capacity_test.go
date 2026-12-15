@@ -17,21 +17,18 @@ import (
 // for the duration of a test. Test isolation matters because all
 // validator tests share the same process-level variable: any test
 // leaving the override in place would taint everything that follows.
-func withMetricsProvider(t *testing.T, stub func(_ context.Context, token string) (*prometheus.ClusterMetrics, error)) {
+func withMetricsProvider(t *testing.T, stub func(_ context.Context) (*prometheus.ClusterMetrics, error)) {
 	t.Helper()
 	orig := clusterMetricsProvider
 	clusterMetricsProvider = stub
 	t.Cleanup(func() { clusterMetricsProvider = orig })
 }
 
-// constantMetrics builds a stub provider that returns the given
-// totals on every call, regardless of token. The capture pointer (if
-// supplied) is updated with the token the validator passed so tests
-// can confirm forwarding.
-func constantMetrics(cpuCores, memBytes, diskBytes float64, capture *string) func(_ context.Context, token string) (*prometheus.ClusterMetrics, error) {
-	return func(_ context.Context, token string) (*prometheus.ClusterMetrics, error) {
+// constantMetrics records whether the fixed capacity provider was called.
+func constantMetrics(cpuCores, memBytes, diskBytes float64, capture *bool) func(_ context.Context) (*prometheus.ClusterMetrics, error) {
+	return func(_ context.Context) (*prometheus.ClusterMetrics, error) {
 		if capture != nil {
-			*capture = token
+			*capture = true
 		}
 		return &prometheus.ClusterMetrics{
 			CPU:    prometheus.Value{Total: cpuCores},
@@ -89,7 +86,7 @@ func TestClusterCapacityValidator_Pass(t *testing.T) {
 // be an easy regression to miss.
 func TestClusterCapacityValidator_NoRequirementSkipsProvider(t *testing.T) {
 	var called bool
-	withMetricsProvider(t, func(_ context.Context, token string) (*prometheus.ClusterMetrics, error) {
+	withMetricsProvider(t, func(_ context.Context) (*prometheus.ClusterMetrics, error) {
 		called = true
 		return &prometheus.ClusterMetrics{}, nil
 	})
@@ -209,7 +206,7 @@ func TestClusterCapacityValidator_CPUUnitConversion(t *testing.T) {
 // depend on the same upstream.
 func TestClusterCapacityValidator_PropagatesProviderError(t *testing.T) {
 	boom := errors.New("kubesphere unreachable")
-	withMetricsProvider(t, func(_ context.Context, token string) (*prometheus.ClusterMetrics, error) {
+	withMetricsProvider(t, func(_ context.Context) (*prometheus.ClusterMetrics, error) {
 		return nil, boom
 	})
 
@@ -241,24 +238,18 @@ func TestClusterCapacityValidator_ReturnsMetricsUnavailableDecision(t *testing.T
 	}
 }
 
-// TestClusterCapacityValidator_ForwardsToken verifies that the
-// Input.Token reaches the metrics provider unchanged. The kubesphere
-// monitoring endpoint authenticates with the caller's service account
-// token; dropping or stubbing the token would cause production
-// failures that don't show up in any other test.
-func TestClusterCapacityValidator_ForwardsToken(t *testing.T) {
-	var seen string
+func TestClusterCapacityValidator_NoTenantBearer(t *testing.T) {
+	seen := false
 	withMetricsProvider(t, constantMetrics(100, 1<<40, 1<<40, &seen))
 
 	_, err := clusterCapacityValidator{}.Validate(context.Background(), Input{
 		AppConfig: appWithLegacyReq(1000, 1<<30, 1<<30),
 		Op:        v1alpha1.InstallOp,
-		Token:     "sa-token-abcdef",
 	})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if seen != "sa-token-abcdef" {
-		t.Fatalf("provider received token %q, want %q", seen, "sa-token-abcdef")
+	if !seen {
+		t.Fatal("capacity check skipped")
 	}
 }

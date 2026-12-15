@@ -309,24 +309,27 @@ func TestEvaluateK8sRequestDistinguishesAbsentAndExplicitZero(t *testing.T) {
 
 func TestResumeClusterMemoryUsesLiveSampleOnlyWhenRequired(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		filter := r.URL.Query().Get("metrics_filter")
-		if strings.Contains(filter, "memory") || !strings.Contains(filter, "cluster_disk_size_capacity") {
-			t.Errorf("unexpected resume metric filter %q", filter)
+		query := r.FormValue("query")
+		if strings.Contains(query, "memory") || query == "" || r.Header.Get("Authorization") != "" {
+			t.Errorf("unexpected resume query %q", query)
 		}
 		w.Header().Set("Content-Type", "application/json")
-		io.WriteString(w, `{"results":[{"metric_name":"cluster_disk_size_capacity","data":{"result":[{"value":[1,"107374182400"]}]}}]}`)
+		value := "107374182400"
+		if strings.Contains(query, "node_filesystem_avail_bytes") || strings.Contains(query, "node_cpu_utilisation") {
+			value = "1"
+		}
+		io.WriteString(w, `{"status":"success","data":{"resultType":"vector","result":[{"metric":{},"value":[1,"`+value+`"]}]}}`)
 	}))
 	defer server.Close()
-	oldHost := constants.KubeSphereAPIHost
-	constants.KubeSphereAPIHost = server.URL
-	t.Cleanup(func() { constants.KubeSphereAPIHost = oldHost })
-
+	old := clusterMetricsEndpoint
+	clusterMetricsEndpoint = server.URL
+	t.Cleanup(func() { clusterMetricsEndpoint = old })
 	cfg := &appcfg.ApplicationConfig{}
 	ctx := nodememory.WithSample(t.Context(), func(context.Context) (nodememory.Snapshot, error) {
 		t.Fatal("unexpected sample for an app without a memory requirement")
 		return nil, nil
 	})
-	if _, _, err := CheckAppRequirementWithContext(ctx, "", cfg, v1alpha1.ResumeOp); err != nil {
+	if _, _, err := CheckAppRequirementWithContext(ctx, cfg, v1alpha1.ResumeOp); err != nil {
 		t.Fatal(err)
 	}
 	request := resource.MustParse("2Gi")
@@ -338,7 +341,7 @@ func TestResumeClusterMemoryUsesLiveSampleOnlyWhenRequired(t *testing.T) {
 		ctx := nodememory.WithSample(t.Context(), func(context.Context) (nodememory.Snapshot, error) {
 			return nodememory.Snapshot{"node": {Total: 10 * testGi, Available: tc.available}}, nil
 		})
-		_, reason, err := CheckAppRequirementWithContext(ctx, "", cfg, v1alpha1.ResumeOp)
+		_, reason, err := CheckAppRequirementWithContext(ctx, cfg, v1alpha1.ResumeOp)
 		if (err != nil) != tc.blocked || (tc.blocked && reason != constants.SystemMemoryPressure) {
 			t.Errorf("available=%d: reason=%v err=%v", tc.available, reason, err)
 		}
@@ -389,7 +392,7 @@ func TestAdmissionRequiresPerNodeReserveEvenWhenItIsZero(t *testing.T) {
 	req := resource.MustParse("1Gi")
 	cfg := &appcfg.ApplicationConfig{}
 	cfg.Requirement.Memory = &req
-	if _, _, err := CheckAppRequirementWithContext(t.Context(), "", cfg, v1alpha1.ResumeOp); err == nil || !strings.Contains(err.Error(), "missing live memory sample") {
+	if _, _, err := CheckAppRequirementWithContext(t.Context(), cfg, v1alpha1.ResumeOp); err == nil || !strings.Contains(err.Error(), "missing live memory sample") {
 		t.Fatalf("missing sample at admission entry point: %v", err)
 	}
 }

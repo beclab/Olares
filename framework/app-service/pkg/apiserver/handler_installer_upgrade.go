@@ -37,9 +37,9 @@ type upgradeHandlerHelper struct {
 	app        string
 	rawAppName string
 	request    *api.UpgradeRequest
-	token      string
-	appConfig  *appcfg.ApplicationConfig
-	chartPath  string
+
+	appConfig *appcfg.ApplicationConfig
+	chartPath string
 	// downloadedChartPath is the chart root the request downloaded in
 	// GetAppConfigVersion; every later config load reads it.
 	downloadedChartPath string
@@ -100,7 +100,6 @@ func (h *upgradeHandlerHelper) getAppConfig(prevCfg *appcfg.ApplicationConfig, a
 		Owner:        h.owner,
 		RepoURL:      h.request.RepoURL,
 		Version:      h.request.Version,
-		Token:        h.token,
 		Admin:        admin,
 		MarketSource: marketSource,
 		IsAdmin:      prevCfg.AppScope.ClusterScoped,
@@ -207,7 +206,6 @@ func (h *upgradeHandlerHelperV3) getAppConfig(prevCfg *appcfg.ApplicationConfig,
 		Owner:        prevCfg.OwnerName,
 		RepoURL:      h.request.RepoURL,
 		Version:      h.request.Version,
-		Token:        h.token,
 		Admin:        h.owner,
 		MarketSource: marketSource,
 		IsAdmin:      true,
@@ -246,7 +244,6 @@ func (h *upgradeHandlerHelperV2) getAppConfig(prevCfg *appcfg.ApplicationConfig,
 		Owner:        h.owner,
 		RepoURL:      h.request.RepoURL,
 		Version:      h.request.Version,
-		Token:        h.token,
 		Admin:        admin,
 		MarketSource: marketSource,
 		IsAdmin:      isAdmin,

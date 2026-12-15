@@ -31,16 +31,10 @@ func (h *Handler) installV2(req *restful.Request, resp *restful.Response) {
 	app := req.PathParameter(ParamAppName)
 	owner := req.Attribute(constants.UserContextAttribute).(string)
 
-	token, err := h.GetUserServiceAccountToken(req.Request.Context(), owner)
-	if err != nil {
-		klog.Error("Failed to get user service account token: ", err)
-		api.HandleError(resp, req, err)
-		return
-	}
-
 	marketSource := req.HeaderParameter(constants.MarketSource)
 	klog.Infof("installV2: user: %v, source: %v", owner, marketSource)
 
+	var err error
 	insReq := &api.InstallRequest{}
 	if err = req.ReadEntity(insReq); err != nil {
 		api.HandleBadRequest(resp, req, err)
@@ -104,7 +98,6 @@ func (h *Handler) installV2(req *restful.Request, resp *restful.Response) {
 		rawAppName: rawAppName,
 		owner:      owner,
 		chartOwner: chartOwner,
-		token:      token,
 		insReq:     insReq,
 		client:     typedClient,
 
@@ -236,7 +229,6 @@ func (h *Handler) installV2(req *restful.Request, resp *restful.Response) {
 		Client:    h.ctrlClient,
 		AppConfig: appCfg,
 		Op:        appv1alpha1.InstallOp,
-		Token:     token,
 	}, validation.InstallabilityValidators()...)
 	if err != nil {
 		api.HandleError(resp, req, err)
@@ -266,7 +258,6 @@ func (h *Handler) installV2(req *restful.Request, resp *restful.Response) {
 		return
 	}
 	h.deliverInstallV2(ctx, req, resp, name, appCfg, insReq, installV2Options{
-		Token:        token,
 		MarketSource: marketSource,
 		ChartOwner:   chartOwner,
 		ExtraLabels:  extraLabels,
@@ -280,7 +271,6 @@ func (h *Handler) installV2(req *restful.Request, resp *restful.Response) {
 // build the desired AM object shape lives here so the deliver step
 // stays free of req/resp inspection.
 type installV2Options struct {
-	Token        string
 	MarketSource string
 	ChartOwner   string
 	// ExtraLabels is the version-specific label set the helper's
@@ -357,7 +347,7 @@ func (h *Handler) deliverInstallV2(
 	imagesStr, _ := json.Marshal(images)
 
 	annotations := map[string]string{
-		api.AppTokenKey:                 opts.Token,
+
 		api.AppRepoURLKey:               insReq.RepoURL,
 		api.AppVersionKey:               appCfg.Version,
 		api.AppMarketSourceKey:          opts.MarketSource,
@@ -439,6 +429,7 @@ func (h *Handler) deliverInstallV2(
 		}
 		// Drop a chart reference left by an earlier install; the loop
 		// below re-adds it when this request carries one.
+		delete(patched.Annotations, api.AppTokenKey)
 		delete(patched.Annotations, api.AppChartURLKey)
 		delete(patched.Annotations, api.AppChartDigestKey)
 		for k, v := range annotations {

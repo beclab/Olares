@@ -20,8 +20,6 @@ import (
 //
 //   - No body payload — the caller conveys "apply the currently
 //     persisted app envs" and nothing else.
-//   - AppTokenKey (the caller-scoped SA token the downstream
-//     helm-upgrade uses to talk to per-user resources).
 //   - AppPreUpgradeStateKey, snapshotted from the current state the
 //     same way the AppEnv controller does, so ApplyingEnv can land a
 //     Stopped app back in Stopped and a Running apply replaces a
@@ -45,19 +43,12 @@ func (h *Handler) appApplyEnvV2(req *restful.Request, resp *restful.Response) {
 		return
 	}
 
-	token, err := h.GetUserServiceAccountToken(req.Request.Context(), owner)
-	if err != nil {
-		klog.Error("Failed to get user service account token: ", err)
-		api.HandleError(resp, req, err)
-		return
-	}
-
-	h.deliverApplyEnvV2(req.Request.Context(), req, resp, name, amPtr, token)
+	h.deliverApplyEnvV2(req.Request.Context(), req, resp, name, amPtr)
 }
 
 // deliverApplyEnvV2 is the pure translator step. Mirror of
 // deliverCancelV2 with the ApplyEnv-specific rejection
-// (nil-annotations) and token-annotation stamp.
+// (nil-annotations) and legacy credential removal.
 //
 // Contract:
 //
@@ -65,7 +56,7 @@ func (h *Handler) appApplyEnvV2(req *restful.Request, resp *restful.Response) {
 //   - AM.Annotations == nil is rejected as a 5xx (legacy shape:
 //     api.HandleError, not api.HandleBadRequest — preserved so the
 //     v2 responses match legacy byte-for-byte on that error path).
-//   - Writes Spec.OpType, the token, the operation-request id, and
+//   - Writes Spec.OpType, the operation-request id, and
 //     the pre-op state snapshot in the same MergeFrom patch.
 //   - Delivers exactly one TriggerOp{ApplyEnvOp}.
 //   - Does NOT touch AM.Status directly.
@@ -77,7 +68,7 @@ func (h *Handler) deliverApplyEnvV2(
 	resp *restful.Response,
 	name string,
 	amPtr *appv1alpha1.ApplicationManager,
-	token string,
+
 ) {
 	am := *amPtr
 	if blockIfRequestPending(resp, req, &am, appv1alpha1.ApplyEnvOp) {
@@ -103,7 +94,6 @@ func (h *Handler) deliverApplyEnvV2(
 
 	patched := am.DeepCopy()
 	patched.Spec.OpType = appv1alpha1.ApplyEnvOp
-	patched.Annotations[api.AppTokenKey] = token
 	// OnApplyingEnvWorkloadReady reads this to put a Stopped app back
 	// in Stopped. Running and Stopped overwrite, so a later apply from
 	// Running cannot reuse a leftover stopped value and shut the app
