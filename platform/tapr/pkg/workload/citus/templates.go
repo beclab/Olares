@@ -143,6 +143,8 @@ var (
 							},
 							LivenessProbe: &corev1.Probe{
 								InitialDelaySeconds: 10,
+								PeriodSeconds:       5,
+								FailureThreshold:    60,
 								ProbeHandler: corev1.ProbeHandler{
 									TCPSocket: &corev1.TCPSocketAction{Port: intstr.FromInt(5432)},
 								},
