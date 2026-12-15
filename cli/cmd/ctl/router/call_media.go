@@ -549,18 +549,17 @@ func submitMedia(ctx context.Context, dp *routerClient, kind mediaKind, opts med
 		}
 		async = async.withHeader("Idempotency-Key", key)
 	}
-	err := async.doJSON(ctx, "POST", kind.submitPath, opts.Body, gen)
+	status, err := async.doJSONWithStatus(ctx, "POST", kind.submitPath, opts.Body, gen)
 	if kind.noun == "speech" {
+		if err == nil && strings.TrimSpace(gen.ID) == "" {
+			err = errors.New("generation response has no ID")
+		}
 		var uncertain *WriteUncertainError
 		switch {
 		case errors.As(err, &uncertain):
 			uncertain.IdempotencyKey = key
-		case errors.Is(err, io.ErrUnexpectedEOF):
+		case err != nil && status/100 == 2:
 			err = &WriteUncertainError{Method: "POST", Path: kind.submitPath, Err: err, IdempotencyKey: key}
-		case err == nil && strings.TrimSpace(gen.ID) == "":
-			err = &WriteUncertainError{
-				Method: "POST", Path: kind.submitPath, Err: errors.New("generation response has no ID"), IdempotencyKey: key,
-			}
 		}
 	}
 	if err == nil {
