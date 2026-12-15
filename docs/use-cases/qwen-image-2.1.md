@@ -203,24 +203,27 @@ Before you invite someone, check that they have an account on the same Olares an
 
 1. Open the project and click **Share** in the sidebar.
 2. Keep **Invited people** selected. Choose the collaborator from the **Olares user name** dropdown, select a role, and click **Invite**. Check that they appear in the people list with the selected role.
+
+   | Role | Permissions |
+   | --- | --- |
+   | **View** | View and download project images. |
+   | **Edit** | View, download, and add images. Move or delete only their own images. |
+   | **Manage** | View, download, and add images. Move or delete any project image. Manage project settings and access. |
+
 3. Ask the collaborator to open Qwen Image 2.1 with their own account, select the project from the workspace selector, and open **Library**. If the project is missing, ask them to refresh the page.
-
-| Role | Permissions |
-| --- | --- |
-| **View** | View and download project images. |
-| **Edit** | View, download, and add images. Move or delete only their own images. |
-| **Manage** | View, download, and add images. Move or delete any project image. Manage project settings and access. |
-
-Project creators and collaborators with **Manage** access can open **Share** to change a collaborator’s role or click **Remove** beside their name.
+4. To change a collaborator’s role or remove them from the project, open **Share** and select a new role or click **Remove** beside their name. Only project creators and collaborators with **Manage** access can do this.
 
 ### Rename or archive a project
 
-Project creators and collaborators with **Manage** access can rename or archive a project. Open the project and choose **Project settings** from the workspace selector.
+Project creators and collaborators with **Manage** access can rename or archive a project.
 
-- To rename the project, edit **Name** and click **Save**.
-- To make the project read-only, click **Archive**. Its images remain available to view and download.
+1. Open the project and choose **Project settings** from the workspace selector.
+2. Choose one of the following actions:
 
-To resume work, expand **Archived** in the workspace selector, open the project, and choose **Project settings** > **Unarchive**.
+   - To rename the project, edit **Name** and click **Save**.
+   - To archive the project, click **Archive**. The project becomes read-only. Its images remain available to view and download.
+
+3. To resume work on an archived project, expand **Archived** in the workspace selector, open the project, and choose **Project settings** > **Unarchive**.
 
 ## Common issues
 
