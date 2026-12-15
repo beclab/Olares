@@ -8,7 +8,7 @@ head:
   - - meta
     - name: keywords
       content: Olares, Router, Engine Base, self-hosted LLM, Ollama, vLLM, llama.cpp, SGLang, Strata, Basalt, run LLM locally
-doc_version: "2.3"
+doc_version: "2.4"
 doc_updated: "2026-12-15"
 ---
 
@@ -101,8 +101,8 @@ Choose a GGUF file from Hugging Face. `<repo>` includes the user or organization
 | **MODEL_SOURCE** | `hf://<repo> --include <file>.gguf` |
 | **MODEL_NAME** | `<repo>:<quantization>` |
 | **ENGINE_ARGS** | Include `-c <tokens>` for context length in tokens. Separate arguments with spaces |
-| **MODEL_MODE** | **Chat** for chat models or **Embedding** for embedding models |
-| **MODEL_SUPPORTS** | Select supported capabilities: **Vision** for images, **Tools** for tool calling, or **Thinking** for reasoning. Use **None** for embedding models |
+| **MODEL_MODE** | **Chat** for chat models, **Embedding** for embedding models, or **Rerank** for reranking models |
+| **MODEL_SUPPORTS** | Select supported capabilities: **Vision** for images, **Tools** for tool calling, or **Thinking** for reasoning. Use **None** for embedding and reranking models |
 | **LLAMACPP_REQUIRED_GPU_MEMORY** | Minimum GPU memory needed to start, in MB or Gi, such as `23Gi` |
 
 For multiple GGUF files, separate complete `hf://... --include ...` entries with commas.
@@ -180,6 +180,40 @@ Jackrong/Qwopus3.6-27B-v2-MTP-GGUF:Q4_K_M
 This model includes MTP weights. `--spec-type draft-mtp` enables MTP speculative decoding, and `--spec-draft-n-max 2` caps each draft at two tokens.
 
 - **LLAMACPP_REQUIRED_GPU_MEMORY**: `23Gi`
+
+</details>
+
+<details>
+<summary>Example: BGE-Reranker-v2-m3 for reranking</summary>
+
+Use this model to reorder retrieved documents by their relevance to a query.
+
+Model: [`gpustack/bge-reranker-v2-m3-GGUF`](https://huggingface.co/gpustack/bge-reranker-v2-m3-GGUF), quantized to `Q8_0`
+
+**MODEL_SOURCE**
+
+```text
+hf://gpustack/bge-reranker-v2-m3-GGUF --include bge-reranker-v2-m3-Q8_0.gguf
+```
+
+**MODEL_NAME**
+
+```text
+gpustack/bge-reranker-v2-m3-GGUF:Q8_0
+```
+
+- **MODEL_MODE**: `Rerank`
+- **MODEL_SUPPORTS**: `None`
+
+**ENGINE_ARGS**
+
+```text
+--reranking -c 8192 -b 8192 -ub 8192 -ngl all
+```
+
+`--reranking` enables the reranking endpoint. For this model, each query and document pair must fit within the `-ub` token limit. This example sets both `-b` and `-ub` to `8192`.
+
+- **LLAMACPP_REQUIRED_GPU_MEMORY**: `4Gi` for this example. Adjust it for your device and workload.
 
 </details>
 

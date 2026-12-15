@@ -8,7 +8,7 @@ head:
   - - meta
     - name: keywords
       content: Olares, Router, Engine Base, 本地大模型, Ollama, vLLM, llama.cpp, SGLang, Strata, Basalt, 模型部署
-doc_version: "2.3"
+doc_version: "2.4"
 doc_updated: "2026-12-15"
 ---
 
@@ -105,8 +105,8 @@ Olares 版本需为 1.12.7 或更高版本。使用 1.12.6 时，请切换到页
 | **MODEL_SOURCE** | `hf://<repo> --include <file>.gguf` |
 | **MODEL_NAME** | `<repo>:<quantization>` |
 | **ENGINE_ARGS** | 包含 `-c <tokens>`，设置上下文 token 数。多个参数用空格分隔 |
-| **MODEL_MODE** | 聊天模型选 **Chat**，嵌入模型选 **Embedding** |
-| **MODEL_SUPPORTS** | 按模型能力选择 **Vision**（图片理解）、**Tools**（工具调用）或 **Thinking**（推理）。嵌入模型选 **None** |
+| **MODEL_MODE** | 聊天模型选 **Chat**，嵌入模型选 **Embedding**，重排序模型选 **Rerank** |
+| **MODEL_SUPPORTS** | 按模型能力选择 **Vision**（图片理解）、**Tools**（工具调用）或 **Thinking**（推理）。嵌入和重排序模型选 **None** |
 | **LLAMACPP_REQUIRED_GPU_MEMORY** | 实例启动所需的最小 GPU 显存，单位为 MB 或 Gi，例如 `23Gi` |
 
 下载多个 GGUF 文件时，用逗号分隔完整的 `hf://... --include ...` 条目。
@@ -184,6 +184,40 @@ Jackrong/Qwopus3.6-27B-v2-MTP-GGUF:Q4_K_M
 此模型使用 MTP 权重。`--spec-type draft-mtp` 启用 MTP 推测解码，`--spec-draft-n-max 2` 将每轮草稿长度设为最多 2 个 token。
 
 - **LLAMACPP_REQUIRED_GPU_MEMORY**：`23Gi`
+
+</details>
+
+<details>
+<summary>示例：使用 BGE-Reranker-v2-m3 进行重排序</summary>
+
+使用此模型，根据文档与查询的相关性，对检索结果重新排序。
+
+模型：Hugging Face 上的 [`gpustack/bge-reranker-v2-m3-GGUF`](https://huggingface.co/gpustack/bge-reranker-v2-m3-GGUF)，量化参数 `Q8_0`
+
+**MODEL_SOURCE**
+
+```text
+hf://gpustack/bge-reranker-v2-m3-GGUF --include bge-reranker-v2-m3-Q8_0.gguf
+```
+
+**MODEL_NAME**
+
+```text
+gpustack/bge-reranker-v2-m3-GGUF:Q8_0
+```
+
+- **MODEL_MODE**：`Rerank`
+- **MODEL_SUPPORTS**：`None`
+
+**ENGINE_ARGS**
+
+```text
+--reranking -c 8192 -b 8192 -ub 8192 -ngl all
+```
+
+`--reranking` 启用重排序接口。对于此模型，每组查询与文档的输入总长度不能超过 `-ub` 指定的 token 上限。本例将 `-b` 和 `-ub` 都设为 `8192`。
+
+- **LLAMACPP_REQUIRED_GPU_MEMORY**：本例设为 `4Gi`，可根据设备和实际负载调整。
 
 </details>
 
