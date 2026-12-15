@@ -188,7 +188,7 @@ spec:
         {{- end }}
       containers:
       - name: appstore-backend
-        image: beclab/market-backend:v0.6.143
+        image: beclab/market-backend:v0.6.144
         imagePullPolicy: IfNotPresent
         ports:
           - containerPort: 8080
