@@ -1377,6 +1377,13 @@
       "transportFlows": {
         "platform": [
           {
+            "caller": "os-framework.app-service-proxy",
+            "forwarding": "proxy",
+            "name": "app-service-files-lifecycle",
+            "podOnly": true,
+            "target": "os-framework.files-service-8190"
+          },
+          {
             "caller": "os-framework.files",
             "forwarding": "native",
             "name": "files-fsnotify",
