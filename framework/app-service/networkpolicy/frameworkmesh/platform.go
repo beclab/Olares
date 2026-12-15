@@ -196,6 +196,12 @@ func (f Framework) compile() ([]unstructured.Unstructured, error) {
 	objects := slices.Concat(f.appObjects(), f.marketObjects(), files, vault, additionalReceivers(Namespace))
 	if f.DirectAuth {
 		objects = append(objects, tenantAuthListeners()...)
+		if rules.HasReceiver("files-lifecycle-http") {
+			objects = append(objects, listener("files-lifecycle-http"))
+			for _, e := range rules.FrameworkHTTP("files-lifecycle") {
+				objects = append(objects, routeObjects("files-lifecycle-http", e.Name, []any{httpMatch(e.Method, e.Path, e.PathType, "")}, []any{principal("app-service", "")})...)
+			}
+		}
 		if rules.HasReceiver("files-desktop-http") {
 			objects = append(objects, listener("files-desktop-http"))
 		}

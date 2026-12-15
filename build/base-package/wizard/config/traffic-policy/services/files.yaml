@@ -21,6 +21,12 @@
           "selector": {
             "app": "files"
           }
+        },
+        "files-lifecycle-http": {
+          "port": 8190,
+          "selector": {
+            "app": "files"
+          }
         }
       },
       "receiverHTTP": {
@@ -176,6 +182,22 @@
           "service": "files-service",
           "targetPort": 80
         }
+      },
+      "frameworkHTTP": {
+        "files-lifecycle": [
+          {
+            "method": "DELETE",
+            "name": "files-lifecycle-cache",
+            "path": "/internal/lifecycle/cache",
+            "pathType": "Exact"
+          },
+          {
+            "method": "DELETE",
+            "name": "files-lifecycle-data",
+            "path": "/internal/lifecycle/data",
+            "pathType": "Exact"
+          }
+        ]
       }
     },
     "service": "files"

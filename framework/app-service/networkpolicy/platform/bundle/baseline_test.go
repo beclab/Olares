@@ -127,3 +127,42 @@ func TestFilesSurfaces(t *testing.T) {
 		t.Fatal("unexpected Files grant")
 	}
 }
+
+func TestFilesLifecycleOnlyInstaller(t *testing.T) {
+	objects, err := (frameworkmesh.Framework{DirectAuth: true, Phase: frameworkmesh.StrictMarket, Tenants: []frameworkmesh.Tenant{{Name: "alice"}}}).Objects()
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := map[string]bool{}
+	for _, o := range objects {
+		name := o.GetName()
+		if name != "files-lifecycle-http" && name != "files-lifecycle-data" && name != "files-lifecycle-cache" {
+			continue
+		}
+		spec := o.Object["spec"].(map[string]any)
+		found[o.GetKind()+"/"+name] = true
+		switch o.GetKind() {
+		case "Server":
+			if spec["accessPolicy"] != "deny" || spec["port"] != int64(8190) {
+				t.Fatal(spec)
+			}
+		case "HTTPRoute":
+			match := map[string]any{"method": "DELETE", "path": map[string]any{"type": "Exact", "value": "/internal/lifecycle/" + name[len("files-lifecycle-"):]}}
+			if !reflect.DeepEqual(spec["rules"], []any{map[string]any{"matches": []any{match}}}) || spec["parentRefs"].([]any)[0].(map[string]any)["name"] != "files-lifecycle-http" {
+				t.Fatal(spec)
+			}
+		case "MeshTLSAuthentication":
+			if !reflect.DeepEqual(spec["identityRefs"], []any{map[string]any{"kind": "ServiceAccount", "namespace": "os-framework", "name": "app-service-runtime"}}) {
+				t.Fatal(spec)
+			}
+		case "AuthorizationPolicy":
+			refs := spec["requiredAuthenticationRefs"].([]any)
+			if len(refs) != 1 || refs[0].(map[string]any)["name"] != name || spec["targetRef"].(map[string]any)["name"] != name {
+				t.Fatal(spec)
+			}
+		}
+	}
+	if len(found) != 7 {
+		t.Fatalf("incomplete Files lifecycle policy: %v", found)
+	}
+}
