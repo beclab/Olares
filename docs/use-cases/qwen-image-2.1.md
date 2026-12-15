@@ -222,8 +222,7 @@ Project creators and collaborators with **Manage** access can rename or archive 
 
    - To rename the project, edit **Name** and click **Save**.
    - To archive the project, click **Archive**. The project becomes read-only. Its images remain available to view and download.
-
-3. To resume work on an archived project, expand **Archived** in the workspace selector, open the project, and choose **Project settings** > **Unarchive**.
+   - To resume work on an archived project, expand **Archived** in the workspace selector, open the project, and choose **Project settings** > **Unarchive**.
 
 ## Common issues
 
