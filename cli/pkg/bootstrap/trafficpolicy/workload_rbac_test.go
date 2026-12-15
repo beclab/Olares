@@ -130,7 +130,14 @@ func checkWorkloadRBAC(t *testing.T, cfg *rest.Config) {
 		require.False(t, allowed(account, "", "secrets", "list", "", ""))
 		require.False(t, allowed(account, "apps", "deployments", "update", "kube-system", controllerName))
 	}
+	for _, verb := range []string{"get", "list", "watch"} {
+		require.True(t, allowed(runtime, "apps.kubeblocks.io", "clusters", verb, "", ""), verb)
+	}
+	for _, verb := range []string{"create", "update", "patch", "delete", "deletecollection"} {
+		require.False(t, allowed(runtime, "apps.kubeblocks.io", "clusters", verb, "os-platform", ""), verb)
+	}
 	for _, old := range []*rest.Config{framework, platform} {
+		require.False(t, allowed(old, "apps.kubeblocks.io", "clusters", "list", "", ""))
 		require.False(t, allowed(old, "", "secrets", "get", "mongodb-middleware", "mongodb-mongodb-account-root"))
 		require.False(t, allowed(old, "", "secrets", "get", "os-platform", "lldap-credentials"))
 		require.False(t, allowed(old, "", "serviceaccounts/token", "create", "os-framework", "os-internal"))

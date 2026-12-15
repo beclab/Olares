@@ -7,6 +7,10 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata: {name: olares-app-service-runtime}
 rules:
+  # SecurityReconciler watches middleware clusters across namespaces.
+  - apiGroups: ["apps.kubeblocks.io"]
+    resources: [clusters]
+    verbs: [get, list, watch]
   - apiGroups: [""]
     resources: [namespaces, pods, services, endpoints, serviceaccounts, configmaps, secrets, persistentvolumes, persistentvolumeclaims, resourcequotas, limitranges]
     verbs: [get, list, watch, create, update, patch, delete]
