@@ -45,9 +45,8 @@ each one currently stands. A category with nothing behind it is refused rather
 than answered by something approximate, so a call with no --model on a fresh
 install fails until a model of that kind exists.
 
-Music, 3D and "call responses" require --model. Router resolves no default for
-those three, and inventing one here would send callers at a route that does not
-exist — reported as a missing model rather than as the absence it is.
+Speech generation, music, 3D and "call responses" require --model. Router
+expects an explicit model for these calls.
 
 Credentials resolve on their own. Inside the cluster the platform supplies the
 caller identity and no key is needed; anywhere else this machine keeps one key
@@ -69,7 +68,8 @@ Subcommands:
   3d [prompt]           generate a 3D model
   transcribe <file>     speech to text
   listen [file]         speech to text as it arrives, over a socket
-  speak <text>          text to speech
+  speak <text>          synthesize audio through the model's speech endpoint
+  speech <text>         create a speech generation in the model's workbench
   clone <ref> <text>    text to speech in a voice from a recording
   dialogue <script>     a multi-speaker conversation from a script
   vad <file>            where the speech is in a recording
@@ -80,10 +80,9 @@ Subcommands:
   ocr <file>            text out of an image or PDF
   task <id>             pick up an audio job submitted with --async
 
-Five of these do not answer with their result. Image, video, music and 3D
-generation hand back a receipt to collect from, and OCR always does; each of
-those verbs waits for the work by default and takes --no-wait to hand the id
-over instead.
+Image, video, music, 3D and speech generations have task IDs. Use --no-wait
+to get the ID before completion and --id to collect it with the same command.
+OCR also supports --no-wait and uses --task to collect its result.
 
 Batch HTTP audio operations answer directly. When the selected model's operation
 catalogue declares async support, --async asks for a task id instead — which is
@@ -111,6 +110,7 @@ the credential that made it, and may cost money.
 	cmd.AddCommand(newCallTranscribeCommand(f))
 	cmd.AddCommand(newCallListenCommand(f))
 	cmd.AddCommand(newCallSpeakCommand(f))
+	cmd.AddCommand(newCallSpeechGenerationCommand(f))
 	cmd.AddCommand(newCallCloneCommand(f))
 	cmd.AddCommand(newCallVoiceCommand(f))
 	cmd.AddCommand(newCallHistoryCommand(f))
