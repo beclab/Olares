@@ -263,7 +263,7 @@ spec:
           command:
             - /samba_share
         - name: files
-          image: beclab/files-server:v0.2.224
+          image: beclab/files-server@sha256:d7b37cd8118fa50c47dee17087770c58f4e17deda704c6eeb5ac360e3613ca77
           imagePullPolicy: IfNotPresent
           securityContext:
             allowPrivilegeEscalation: true
