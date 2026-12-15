@@ -72,22 +72,13 @@ Olares 版本需为 1.12.7 或更高版本。使用 1.12.6 时，请切换到页
 
    ![创建模型实例](/images/manual/olares/llm-base-apps-create-instance2.png#bordered)
 
-2. 填写名称。以下以 Qwen3.6-27B MTP 为例：
+2. 为应用及其 Launchpad 快捷方式填写唯一的名称。Strata 和 Basalt 还提供聊天界面的快捷方式，也需要命名。
 
-   | 字段 | 填写内容 | 显示位置 |
+   | 字段 | 名称示例 | 用途 |
    | --- | --- | --- |
-   | **New app name** | 唯一的应用名，例如 `Qwen3.6-27B-MTP` | Market 和 Settings |
-   | **Shortcut name for [client]** | 唯一的快捷方式名称，例如 `qwen3.6-27b-mtp` | Launchpad |
-
-   Strata 还提供 **Shortcut name for [strataui]**，用于命名 Strata UI 快捷方式。
-
-   Basalt 也会创建两个快捷方式。分别为它们命名，方便在 Launchpad 中区分模型控制台和聊天界面：
-
-   | Basalt 字段 | 名称示例 | 用途 |
-   | --- | --- | --- |
-   | **New app name** | `Qwen4-35B-A3B-NVFP4` | 在 Market 和 Settings 中识别该实例 |
-   | **Shortcut name for [basaltclient]** | `Qwen4-Console` | 打开模型控制台，查看下载进度和引擎状态 |
-   | **Shortcut name for [basaltui]** | `Qwen4-UI` | 打开 Basalt UI，与模型对话 |
+   | **New app name** | `Qwen4-35B-A3B` | 在 Market 和 Settings 中识别该实例 |
+   | **Shortcut name for [client]**<br>Basalt 对应字段为 **Shortcut name for [basaltclient]** | `Qwen4-Console` | 从 Launchpad 打开模型控制台，查看下载进度和引擎状态 |
+   | Strata：**Shortcut name for [strataui]**<br>Basalt：**Shortcut name for [basaltui]** | `Qwen4-UI` | 从 Launchpad 打开聊天界面，与模型对话 |
 
 3. 点击 **Create**，进入 **Configure environment variables for [New-app-name]** 窗口。
 

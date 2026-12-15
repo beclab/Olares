@@ -68,22 +68,13 @@ The engine needs to support the model architecture and quantization method. Chec
 
    ![Create a model instance](/images/manual/olares/llm-base-apps-create-instance2.png#bordered)
 
-2. Enter the instance names. These examples use Qwen3.6-27B MTP:
+2. Give the app and its Launchpad shortcuts unique names. Strata and Basalt also include a shortcut for their chat UI.
 
-   | Field | What to enter | Where it appears |
+   | Field | Example name | Purpose |
    | --- | --- | --- |
-   | **New app name** | A unique app name, such as `Qwen3.6-27B-MTP` | Market and Settings |
-   | **Shortcut name for [client]** | A unique shortcut name, such as `qwen3.6-27b-mtp` | Launchpad |
-
-   Strata also provides **Shortcut name for [strataui]** for naming its Strata UI shortcut.
-
-   Basalt also creates two shortcuts. Give each a distinct name so you can find the model console and chat UI in Launchpad:
-
-   | Basalt field | Example name | Purpose |
-   | --- | --- | --- |
-   | **New app name** | `Qwen4-35B-A3B-NVFP4` | Identify the instance in Market and Settings |
-   | **Shortcut name for [basaltclient]** | `Qwen4-Console` | Open the model console to follow downloads and engine status |
-   | **Shortcut name for [basaltui]** | `Qwen4-UI` | Open Basalt UI to chat with the model |
+   | **New app name** | `Qwen4-35B-A3B` | Identify the instance in Market and Settings |
+   | **Shortcut name for [client]**<br>For Basalt: **Shortcut name for [basaltclient]** | `Qwen4-Console` | Open the model console from Launchpad to follow downloads and engine status |
+   | Strata: **Shortcut name for [strataui]**<br>Basalt: **Shortcut name for [basaltui]** | `Qwen4-UI` | Open the chat UI from Launchpad to talk to the model |
 
 3. Click **Create** to open **Configure environment variables for [New-app-name]**.
 
