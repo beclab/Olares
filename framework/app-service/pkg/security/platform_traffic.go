@@ -654,7 +654,7 @@ func (flow platformServiceFlow) matchesService(service *corev1.Service) bool {
 		!maps.Equal(service.Spec.Selector, serviceSelector) {
 		return false
 	}
-	requiresHTTP := flow.name == integrationInfisicalFlowName || flow.service == integrationAPIService
+	requiresHTTP := flow.name == "app-service-files-lifecycle" || flow.name == integrationInfisicalFlowName || flow.service == integrationAPIService
 	if (flow.name == filesFSNotifyFlowName || requiresHTTP) && exactIPCIDR(service.Spec.ClusterIP) == "" {
 		return false
 	}
