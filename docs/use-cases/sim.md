@@ -6,8 +6,8 @@ head:
     - name: keywords
       content: "Olares, Sim, workflows, Sim Workflow MCP, Lares"
 app_version: "0.1.8"
-doc_version: "1.0"
-doc_updated: "2026-12-15"
+doc_version: "1.1"
+doc_updated: "2026-12-16"
 ---
 
 # Set up Sim on Olares
@@ -24,7 +24,7 @@ Install **Sim** from Market on Olares 1.12.7 or later. Open Sim from Launchpad a
 |:---|:---|
 | [Sim Chat](https://docs.sim.ai/platform/self-hosting/chat#use-the-sim-hosted-service) | Sim hosts the model. To use Chat, [create a Chat key](https://www.sim.ai/selfhost/settings/chat-keys) with a Sim Cloud account that has a paid plan or credits. Set `COPILOT_API_KEY` in [Sim’s environment variables](../manual/olares/settings/manage-app-env.md#edit-an-application-specific-variable) on Olares. |
 | Workflow models | Configure the provider in the [Agent block](https://docs.sim.ai/workflows/blocks/agent). Sim doesn't automatically use Router's default chat model. |
-| [Workspace invitations](https://docs.sim.ai/platform/permissions#invite-someone-to-a-workspace) | Configure [SMTP](../developer/develop/app-env-vars.md#smtp-settings) in [Olares system environment variables](../manual/manage-system-env.md). Invitees need access to the private Sim entrance. |
+| [Workspace invitations](https://docs.sim.ai/platform/permissions#invite-someone-to-a-workspace) | Follow [Configure SMTP for outgoing email](/manual/configure-smtp) to set the Olares system email variables. Invitees need access to the private Sim entrance. |
 | Workspace files | [Download a file from Olares Files](../manual/olares/files/add-edit-download.md#download-files), then [upload it to Sim](https://docs.sim.ai/files#upload-or-create-a-file) under **Files** > **Upload**. The copy won't sync with the original. |
 
 ## Connect MCP clients (optional)
