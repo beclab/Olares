@@ -528,6 +528,8 @@ For Basalt, read **BASALT_MAX_CONTEXT** in the instance's **Manage environment v
 
 ### Change context length or GPU memory usage
 
+Estimate VRAM for the target context before changing the setting. For example, [Qwen3 32B in Q4_K_M](https://nocthost.com/tools/llm-memory-calculator/qwen3-32b) is estimated to need about 22 GB at 4K context and about 32 GB at 40K context. Leave headroom for other models sharing the GPU.
+
 1. On Router's **LLM** page, find the model and click its information icon to open **Model card**.
 2. Click **Edit** and update the engine arguments. For example, llama.cpp uses `-c` for context length, and vLLM uses `--gpu-memory-utilization` for GPU memory fraction. For other engines, see [Inference engine startup parameters](#engine-tuning-arguments) below.
 3. Save your changes. This restarts the engine. Wait for the model to become available before sending requests.
