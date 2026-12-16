@@ -17,7 +17,7 @@
 # Each version bump adds only 0.0.1 (0.0.1 -> 0.0.2, 0.3.1 -> 0.3.2).
 # When the catalog requires a version higher than the published one, the next version is that version plus 0.0.1.
 # Before upload, stopcpu, stopmem, stopdisk, and stopk8scpu are rewritten to fit node capacity so install is not rejected for exceeding the machine.
-# A failed upload or install prints the CLI output and exits immediately.
+# A failed upload, install, or upgrade is written to the report and the run continues.
 # The first step checks login with profile whoami --refresh. On failure it tells you to profile login and exits.
 #
 # This script deletes only the test apps listed in APPS. The fixture section scales
@@ -38,6 +38,9 @@ SKIP_FREEZE=${SKIP_FREEZE:-0}
 WAIT_FAST=${WAIT_FAST:-180}
 WAIT_INSTALL=${WAIT_INSTALL:-600}
 WAIT_LONG=${WAIT_LONG:-480}
+# stopinit: five CrashLoopBackOff restarts, then HardErrorGrace (5m), then teardown.
+# On a real node that path took about 16 minutes from install to stopped.
+WAIT_INITFAILED=${WAIT_INITFAILED:-1200}
 COMPUTE_MODE=${COMPUTE_MODE:-cpu}
 FROZEN=0
 POLL_PID=""
@@ -50,10 +53,11 @@ say() { echo "$*" | tee -a "$LOG"; }
 
 die() { say "ERROR: $*"; exit 1; }
 
-# On command failure, print the CLI output and exit. Do not swallow the error and wait on a state.
+# On command failure, record the CLI output and return 1. The run continues.
+# Callers skip the wait that would follow a command that never started.
 cli_must() {
-  local desc=$1
-  shift
+  local desc=$1 app=$2
+  shift 2
   local out
   say "+ $*"
   if out=$("$@" 2>&1); then
@@ -61,7 +65,8 @@ cli_must() {
     return 0
   fi
   printf '%s\n' "$out" | tee -a "$LOG"
-  die "$desc"
+  note_error "$desc" "$out" "$app"
+  return 1
 }
 
 need() { command -v "$1" >/dev/null 2>&1 || die "missing command $1"; }
@@ -100,6 +105,38 @@ record_case_result() {
     --argjson passed "$passed" \
     '{ts:$ts,case:$case,app:$app,wanted:$wanted,actual:$actual,reason:$reason,passed:$passed}' \
     >>"$REPORT_DIR/case-results.jsonl" || true
+}
+
+error_summary() {
+  local out=$1 msg
+  msg=$(printf '%s\n' "$out" | jq -r 'if type=="object" then (.message // empty) else empty end' 2>/dev/null || true)
+  if [[ -n "$msg" ]]; then
+    printf '%s' "$msg"
+    return 0
+  fi
+  msg=${out//$'\n'/ }
+  printf '%s' "${msg:0:400}"
+}
+
+# Record a command failure and keep going. Login and cluster checks still use die.
+note_error() {
+  local op=$1 detail=${2:-} app=${3:-} summary
+  summary=$(error_summary "$detail")
+  if [[ -n "$summary" ]]; then
+    say "ERROR: $op failed: $summary"
+  else
+    say "ERROR: $op failed"
+  fi
+  mkdir -p "$REPORT_DIR"
+  jq -nc \
+    --arg ts "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+    --arg case "$(case_now)" \
+    --arg app "$app" \
+    --arg op "$op" \
+    --arg detail "$detail" \
+    '{ts:$ts,case:$case,app:$app,op:$op,detail:$detail}' \
+    >>"$REPORT_DIR/errors.jsonl" || true
+  record_case_result "${app:--}" "$op" "failed" false "$summary"
 }
 
 with_lock() {
@@ -244,26 +281,33 @@ install_app() {
     return 0
   fi
   if ! missing_catalog_version "$INSTALL_OUT"; then
-    die "install $app failed"
+    note_error "install $app" "$INSTALL_OUT" "$app"
+    return 1
   fi
-  dir=$(chart_dir_for "$app") || die "install $app failed, and no chart directory was found"
+  dir=$(chart_dir_for "$app") || {
+    note_error "install $app" "no chart directory was found" "$app"
+    return 1
+  }
   say "$app has no version $ver, uploading again"
   read -r _ before <<<"$(chart_meta "$dir/Chart.yaml")"
-  upload_one "$dir"
+  upload_one "$dir" || return 1
   after=$(cat "$REPORT_DIR/raised-version")
   if [[ "$after" == "$before" ]]; then
     say "$app is still $before, bumping another 0.0.1"
-    raise_chart_version "$dir"
-    upload_one "$dir"
+    raise_chart_version "$dir" || return 1
+    upload_one "$dir" || return 1
     after=$(cat "$REPORT_DIR/raised-version")
   fi
   ver=$after
-  install_market "$app" "$ver" "$mode" || die "install $app failed"
+  if ! install_market "$app" "$ver" "$mode"; then
+    note_error "install $app" "$INSTALL_OUT" "$app"
+    return 1
+  fi
 }
 
 upgrade_app() {
   local app=$1 ver=$2
-  cli_must "upgrade $app to $ver failed" \
+  cli_must "upgrade $app to $ver" "$app" \
     olares-cli market upgrade "$app" -s upload --version "$ver" -o json
 }
 
@@ -368,6 +412,7 @@ init_docs() {
   : >"$TRACE"
   : >"$REPORT_DIR/state-plans.jsonl"
   : >"$REPORT_DIR/case-results.jsonl"
+  : >"$REPORT_DIR/errors.jsonl"
   : >"$REPORT_DIR/state-changes.txt"
   set_method "natural"
   set_case "-"
@@ -527,7 +572,15 @@ watch_install() {
   ensure_slot "$app"
   poll_app "$app" "$timeout" "$until" &
   POLL_PID=$!
-  install_app "$app" "$ver" "$mode"
+  if ! install_app "$app" "$ver" "$mode"; then
+    # The command already failed. Stop the poller so it does not time out and record a second miss.
+    if [[ -n "$POLL_PID" ]]; then
+      kill "$POLL_PID" >/dev/null 2>&1 || true
+      wait "$POLL_PID" 2>/dev/null || true
+      POLL_PID=""
+    fi
+    return 1
+  fi
   wait "$POLL_PID" || true
   POLL_PID=""
 }
@@ -632,8 +685,9 @@ man_path.write_text(man, encoding="utf-8")
 print(new)
 PY
 ); then
-    printf '%s\n' "$out"
-    die "version bump failed: $dir"
+    printf '%s\n' "$out" | tee -a "$LOG"
+    note_error "version bump" "$out" "$(basename "$dir")"
+    return 1
   fi
   printf '%s\n' "$out" >"$REPORT_DIR/raised-version"
   if [[ -n "$explicit" ]]; then
@@ -665,7 +719,10 @@ fit_install_resources() {
     *) return 0 ;;
   esac
   mkdir -p "$REPORT_DIR"
-  kubectl get nodes -o json >"$REPORT_DIR/nodes.json" 2>>"$LOG" || die "failed to read node capacity"
+  if ! kubectl get nodes -o json >"$REPORT_DIR/nodes.json" 2>>"$LOG"; then
+    note_error "read node capacity" "kubectl get nodes failed" "$base"
+    return 1
+  fi
   if ! out=$(python3 - "$dir" "$base" "$REPORT_DIR/nodes.json" 2>&1 <<'PY'
 import json, re, sys
 from pathlib import Path
@@ -759,8 +816,9 @@ if changed:
     print(chart + " rewritten to node capacity: " + ", ".join(changed))
 PY
 ); then
-    printf '%s\n' "$out"
-    die "rewrite to node capacity failed: $dir"
+    printf '%s\n' "$out" | tee -a "$LOG"
+    note_error "rewrite to node capacity" "$out" "$base"
+    return 1
   fi
   [[ -n "$out" ]] && say "$out"
 }
@@ -783,20 +841,23 @@ PY
 
 # Bump 0.0.1, then upload. If the version already exists, bump 0.0.1 again.
 # When the catalog requires a higher version than the published one, align the chart to that version; the next loop adds 0.0.1.
-# Any other upload error prints the CLI output and exits.
+# Any other upload error is recorded and this chart is skipped. The run continues.
 package_and_upload() {
   local dir=${1%/} pkg=$2
   local attempt ver name tgz out floor
   mkdir -p "$pkg"
-  fit_install_resources "$dir"
+  fit_install_resources "$dir" || return 1
   for attempt in $(seq 1 30); do
-    raise_chart_version "$dir"
+    raise_chart_version "$dir" || return 1
     ver=$(cat "$REPORT_DIR/raised-version")
     read -r name _ <<<"$(chart_meta "$dir/Chart.yaml")"
     say "package $name $ver"
-    cli_must "package $dir failed" olares-cli chart package "$dir" -o "$pkg" --force
+    cli_must "package $name" "$name" olares-cli chart package "$dir" -o "$pkg" --force || return 1
     tgz="$pkg/${name}-${ver}.tgz"
-    [[ -f "$tgz" ]] || die "package did not produce $tgz"
+    if [[ ! -f "$tgz" ]]; then
+      note_error "package $name" "package did not produce $tgz" "$name"
+      return 1
+    fi
     say "+ olares-cli market upload $tgz -o json"
     if out=$(olares-cli market upload "$tgz" -o json 2>&1); then
       printf '%s\n' "$out" >>"$LOG"
@@ -809,15 +870,17 @@ package_and_upload() {
       floor=$(published_floor "$out")
       if [[ -n "$floor" ]]; then
         say "$name $ver does not supersede published $floor, next version is $floor plus 0.0.1"
-        apply_chart_version "$dir" "$floor"
+        apply_chart_version "$dir" "$floor" || return 1
       else
         say "$name $ver already exists, bump 0.0.1 and upload again"
       fi
       continue
     fi
-    die "upload $tgz failed"
+    note_error "upload $name $ver" "$out" "$name"
+    return 1
   done
-  die "upload $dir failed to supersede the catalog version after 30 attempts"
+  note_error "upload ${name:-$(basename "$dir")}" "failed to supersede the catalog version after 30 attempts" "${name:-}"
+  return 1
 }
 
 publish_charts() {
@@ -825,6 +888,7 @@ publish_charts() {
   local pkg="$REPORT_DIR/charts" dir base
   rm -rf "$pkg"
   mkdir -p "$pkg"
+  set_case "upload charts"
   for dir in "$CHART_DIR"/*/; do
     [[ -f "$dir/Chart.yaml" ]] || continue
     base=$(basename "$dir")
@@ -832,8 +896,9 @@ publish_charts() {
       say "skip upload of $base; the upgrade scenario uploads it later"
       continue
     fi
-    package_and_upload "$dir" "$pkg"
+    package_and_upload "$dir" "$pkg" || say "upload failed: $base, continue"
   done
+  set_case "-"
 }
 
 upload_one() {
@@ -929,39 +994,42 @@ scenario_faultunready() {
   say "=== faultunready ==="
   # The pod mounts a Secret that does not exist, so it stays Pending.
   # WaitForStartUp returns ErrPodPending after 1 minute and the install stops.
-  upload_one "$CHART_DIR/fault-unready"
+  upload_one "$CHART_DIR/fault-unready" || return 0
   watch_install faultunready 0.1.0 "$COMPUTE_MODE" "$WAIT_LONG" 'stopped|stopping'
 }
 
 scenario_holdinst() {
   enabled holdinst || return 0
+  # holdinst's hostname selector is rejected before install. faultslowhelm
+  # passes admission, and its pre-install hook keeps helm in installing.
   set_case "T44 backdate installing by 1 minute and it stays, then T14 cancel"
   set_method "natural"
-  say "=== holdinst ==="
-  arm_hook holdinst installing backdate "1 minute ago"
-  watch_install holdinst 0.1.0 "$COMPUTE_MODE" "$WAIT_FAST" 'installing|stopping|stopped|installFailed'
-  if [[ "$(current_state holdinst 2>/dev/null || true)" == "installing" ]]; then
+  say "=== faultslowhelm T44 ==="
+  arm_hook faultslowhelm installing backdate "1 minute ago"
+  watch_install faultslowhelm 0.1.0 "$COMPUTE_MODE" "$WAIT_FAST" 'installing|stopping|stopped|installFailed'
+  if [[ "$(current_state faultslowhelm 2>/dev/null || true)" == "installing" ]]; then
     say "T44: still installing after a 1 minute backdate, then cancel"
     sleep 10
     local snap
-    snap=$(read_snap holdinst 2>/dev/null) || true
+    snap=$(read_snap faultslowhelm 2>/dev/null) || true
     if [[ -n "${snap:-}" ]]; then
-      printf '%s\n' "$snap" >"$REPORT_DIR/snap-holdinst.json"
-      record_visit holdinst
+      printf '%s\n' "$snap" >"$REPORT_DIR/snap-faultslowhelm.json"
+      record_visit faultslowhelm
     fi
     set_case "T14 cancel installing"
-    market_op cancel holdinst cancel || true
-    poll_app holdinst "$WAIT_FAST" 'installingCanceled|installFailed|stopped|installingCancelFailed'
+    market_op cancel faultslowhelm cancel || true
+    poll_app faultslowhelm "$WAIT_FAST" 'installingCanceled|installFailed|stopped|installingCancelFailed'
   fi
 }
 
 scenario_slowhelm() {
   enabled slowhelm || return 0
-  set_case "T45 installing timed out"
+  set_case "T45 installing timed out; uninstalled after cleanup is expected"
   set_method "natural"
   say "=== faultslowhelm ==="
   arm_hook faultslowhelm installing backdate "31 minutes ago"
-  watch_install faultslowhelm 0.1.0 "$COMPUTE_MODE" "$WAIT_INSTALL" 'installFailed|installingCancelFailed|installingCanceled|stopped'
+  # Cleanup after installFailed moves on to uninstalled with InstallFailureCleanedUp.
+  watch_install faultslowhelm 0.1.0 "$COMPUTE_MODE" "$WAIT_INSTALL" 'installFailed|installingCancelFailed|installingCanceled|stopped|uninstalled'
 }
 
 scenario_hanginit() {
@@ -1037,16 +1105,18 @@ scenario_faultgood() {
   [[ "$(current_state faultgood 2>/dev/null || true)" == "running" ]] || return 0
 
   set_case "T38 upgrade image pull failed with fault-good-missimg"
-  upload_one "$CHART_DIR/fault-good-missimg"
-  upgrade_app faultgood "$(cat "$REPORT_DIR/raised-version")"
-  poll_app faultgood "$WAIT_INSTALL" 'upgradeFailed|running|stopped'
+  if upload_one "$CHART_DIR/fault-good-missimg" \
+    && upgrade_app faultgood "$(cat "$REPORT_DIR/raised-version")"; then
+    poll_app faultgood "$WAIT_INSTALL" 'upgradeFailed|running|stopped'
+  fi
 
   set_case "T37 helm upgrade failed. Copy the failing template and bump 0.0.1 on upload"
   local bumped="$REPORT_DIR/src/fault-good-upgrade"
   copy_chart "$CHART_DIR/fault-good-upgrade" "$bumped"
-  upload_one "$bumped"
-  upgrade_app faultgood "$(cat "$REPORT_DIR/raised-version")"
-  poll_app faultgood "$WAIT_INSTALL" 'upgradeFailed|running|stopped'
+  if upload_one "$bumped" \
+    && upgrade_app faultgood "$(cat "$REPORT_DIR/raised-version")"; then
+    poll_app faultgood "$WAIT_INSTALL" 'upgradeFailed|running|stopped'
+  fi
 
   set_case "T73 uninstall from upgradeFailed"
   market_op uninstall faultgood uninstall || true
@@ -1055,9 +1125,10 @@ scenario_faultgood() {
     set_case "T11 install again from uninstalled"
     rm -f "$REPORT_DIR/am-faultgood"
     # After an upgrade chart is uploaded, the catalog accepts only the latest version. Upload a working fault-good again, then install that version.
-    upload_one "$CHART_DIR/fault-good"
-    watch_install faultgood "$(cat "$REPORT_DIR/raised-version")" "$COMPUTE_MODE" 90 'pending|downloading|installing|running|downloadFailed'
-    market_op uninstall faultgood uninstall || market_op cancel faultgood cancel || true
+    if upload_one "$CHART_DIR/fault-good"; then
+      watch_install faultgood "$(cat "$REPORT_DIR/raised-version")" "$COMPUTE_MODE" 90 'pending|downloading|installing|running|downloadFailed'
+      market_op uninstall faultgood uninstall || market_op cancel faultgood cancel || true
+    fi
   fi
 }
 
@@ -1088,28 +1159,28 @@ spec:
   reason: upgrade-boom
 EOF
   set_case "S4 upgrade from stopped fails"
-  upload_one "$bad"
-  upgrade_app upgradetest "$(cat "$REPORT_DIR/raised-version")"
-  poll_app upgradetest "$WAIT_INSTALL" '^upgradeFailed$'
+  if upload_one "$bad" && upgrade_app upgradetest "$(cat "$REPORT_DIR/raised-version")"; then
+    poll_app upgradetest "$WAIT_INSTALL" '^upgradeFailed$'
+  fi
   if [[ "$(current_state upgradetest 2>/dev/null || true)" == "upgradeFailed" ]]; then
     set_case "S4 failed upgrade keeps pre-upgrade-state stopped"
     expect_eq upgradetest stopped "$(annotation_of upgradetest bytetrade.io/pre-upgrade-state || true)" || true
     copy_chart "$CHART_DIR/upgradetest" "$v2"
-    upload_one "$v2"
-    upgrade_app upgradetest "$(cat "$REPORT_DIR/raised-version")"
-    sleep 2
-    set_case "S4 retry does not replace stopped with upgradeFailed"
-    expect_eq upgradetest stopped "$(annotation_of upgradetest bytetrade.io/pre-upgrade-state || true)" || true
-    set_case "T21 S4 retry from upgradeFailed stays stopped"
-    poll_app upgradetest "$WAIT_INSTALL" '^stopped$|^running$|upgradeFailed'
-    expect_eq upgradetest stopped "$(current_state upgradetest 2>/dev/null || true)" || true
-    if [[ "$(current_state upgradetest 2>/dev/null || true)" == "stopped" ]]; then
-      set_case "S4 stopped upgrade retry keeps replicas at 0"
-      st=$(current_state upgradetest 2>/dev/null || true)
-      if [[ "$(deploy_replicas upgradetest)" == "0" ]]; then
-        expect_eq upgradetest stopped "$st" || true
-      else
-        record_case_result upgradetest stopped "${st:-empty}" false "deployment was scaled up" || true
+    if upload_one "$v2" && upgrade_app upgradetest "$(cat "$REPORT_DIR/raised-version")"; then
+      sleep 2
+      set_case "S4 retry does not replace stopped with upgradeFailed"
+      expect_eq upgradetest stopped "$(annotation_of upgradetest bytetrade.io/pre-upgrade-state || true)" || true
+      set_case "T21 S4 retry from upgradeFailed stays stopped"
+      poll_app upgradetest "$WAIT_INSTALL" '^stopped$|^running$|upgradeFailed'
+      expect_eq upgradetest stopped "$(current_state upgradetest 2>/dev/null || true)" || true
+      if [[ "$(current_state upgradetest 2>/dev/null || true)" == "stopped" ]]; then
+        set_case "S4 stopped upgrade retry keeps replicas at 0"
+        st=$(current_state upgradetest 2>/dev/null || true)
+        if [[ "$(deploy_replicas upgradetest)" == "0" ]]; then
+          expect_eq upgradetest stopped "$st" || true
+        else
+          record_case_result upgradetest stopped "${st:-empty}" false "deployment was scaled up" || true
+        fi
       fi
     fi
   fi
@@ -1120,9 +1191,9 @@ EOF
   [[ "$(current_state upgradetest 2>/dev/null || true)" == "running" ]] || return 0
   copy_chart "$CHART_DIR/upgradetest" "$v3"
   set_case "T18 T20 upgrade again from running, version plus 0.0.1"
-  upload_one "$v3"
-  upgrade_app upgradetest "$(cat "$REPORT_DIR/raised-version")"
-  poll_app upgradetest "$WAIT_INSTALL" '^running$|upgradeFailed'
+  if upload_one "$v3" && upgrade_app upgradetest "$(cat "$REPORT_DIR/raised-version")"; then
+    poll_app upgradetest "$WAIT_INSTALL" '^running$|upgradeFailed'
+  fi
 }
 
 scenario_applyenv() {
@@ -1131,7 +1202,7 @@ scenario_applyenv() {
   set_method "natural"
   say "=== applyenv ==="
   # Upload again with the pre-upgrade hook that disables sidecar injection, or install never leaves installing.
-  upload_one "$CHART_DIR/applyenv"
+  upload_one "$CHART_DIR/applyenv" || return 0
   watch_install applyenv 0.1.0 "$COMPUTE_MODE" "$WAIT_INSTALL" '^running$'
   [[ "$(current_state applyenv 2>/dev/null || true)" == "running" ]] || return 0
   set_case "T04 stop"
@@ -1194,19 +1265,44 @@ scenario_applyenv() {
 }
 
 scenario_simple() {
-  local name=$1 app=$2 note=$3 until=$4
+  local name=$1 app=$2 note=$3 until=$4 wait=${5:-$WAIT_LONG}
   enabled "$name" || return 0
   set_case "$note"
   set_method "natural"
   say "=== $app $note ==="
-  watch_install "$app" 0.1.0 "$COMPUTE_MODE" "$WAIT_LONG" "$until"
+  watch_install "$app" 0.1.0 "$COMPUTE_MODE" "$wait" "$until"
 }
 
 scenario_pressure() {
-  scenario_simple pressure stopmem "stopmem expects SystemMemoryPressure" 'stopped|running|installFailed|downloadFailed'
+  scenario_stopmem
   scenario_simple pressure stopcpu "stopcpu expects SystemCPUPressure" 'stopped|running|installFailed|downloadFailed'
   scenario_simple pressure stopdisk "stopdisk expects DiskPressure" 'stopped|running|installFailed|downloadFailed'
   scenario_simple pressure stopk8scpu "stopk8scpu expects K8sRequestCPUPressure; SystemCPUPressure if cluster headroom stops it first" 'stopped|running|installFailed|downloadFailed'
+}
+
+# stopmem's required memory is above live headroom, so install admission
+# returns SystemMemoryPressure before a lifecycle state exists. That
+# rejection is the expected result. An accepted install still waits for
+# the later stop.
+scenario_stopmem() {
+  enabled pressure || return 0
+  set_case "stopmem expects SystemMemoryPressure"
+  set_method "natural"
+  say "=== stopmem expects SystemMemoryPressure ==="
+  local ver summary
+  ver=$(uploaded_version stopmem)
+  [[ -n "$ver" ]] || ver=$(app_version stopmem)
+  if install_market stopmem "$ver" "$COMPUTE_MODE"; then
+    poll_app stopmem "$WAIT_LONG" 'stopped|running|installFailed|downloadFailed'
+    return 0
+  fi
+  summary=$(error_summary "$INSTALL_OUT")
+  if [[ "$summary" == *"Insufficient system memory"* ]]; then
+    say "stopmem install rejected for system memory pressure: $summary"
+    record_case_result stopmem "SystemMemoryPressure" "install rejected" true "$summary"
+    return 0
+  fi
+  note_error "install stopmem" "$INSTALL_OUT" stopmem
 }
 
 scenario_gpu() {
@@ -1215,16 +1311,40 @@ scenario_gpu() {
   set_method "natural"
   say "=== faultgpu ==="
   # Publish the chart whose pod consume policy is single, so HAMi records InsufficientGPU.
-  upload_one "$CHART_DIR/fault-gpu"
+  upload_one "$CHART_DIR/fault-gpu" || return 0
   watch_install faultgpu 0.1.0 nvidia "$WAIT_LONG" 'stopped|running|installFailed|downloadFailed'
 }
 
 scenario_stopinit() {
-  scenario_simple stopinit stopinit "stopinit expects InitFailed. The container must keep failing for more than 5 minutes after exit" 'stopped|running|installFailed'
+  scenario_simple stopinit stopinit "stopinit expects InitFailed. The container must keep failing for more than 5 minutes after exit" 'stopped|running|installFailed' "$WAIT_INITFAILED"
 }
 
 scenario_gcont() {
-  scenario_simple gcont gcont "gcont pending unschedulable returns immediately to stopping, reason Unschedulable" 'stopped|stopping'
+  enabled gcont || return 0
+  # gcont's hostname selector is rejected before install. faultunready passes
+  # admission; its missing Secret keeps the pod Pending, then wait-startup
+  # enters stopping with Unschedulable.
+  set_case "faultunready pending secret returns to stopping, reason Unschedulable"
+  set_method "natural"
+  say "=== faultunready unschedulable ==="
+  local st
+  st=$(current_state faultunready 2>/dev/null || true)
+  case "$st" in
+    ""|uninstalled|downloadFailed|downloadingCanceled|installingCanceled|pendingCanceled) ;;
+    *)
+      market_op uninstall faultunready uninstall || true
+      poll_app faultunready 180 'uninstalled|uninstallFailed' || true
+      st=$(current_state faultunready 2>/dev/null || true)
+      ;;
+  esac
+  case "$st" in
+    ""|uninstalled|downloadFailed|downloadingCanceled|installingCanceled|pendingCanceled) ;;
+    *)
+      say "faultunready is ${st:-absent} and cannot be reinstalled, skip unschedulable"
+      return 0
+      ;;
+  esac
+  watch_install faultunready 0.1.0 "$COMPUTE_MODE" "$WAIT_LONG" 'stopped|stopping'
 }
 
 scenario_middleware() {
@@ -1246,26 +1366,26 @@ scenario_deletehook() {
 
 scenario_cancel_pending() {
   enabled cancel-pending || return 0
-  set_case "faultpull holds the download slot, install gcont and cancel it immediately, expect pendingCanceled"
+  set_case "faultpull holds the download slot, install ginit and cancel it immediately, expect pendingCanceled"
   set_method "natural"
-  say "=== install gcont while the download slot is held, then cancel it immediately, expect pendingCanceled ==="
+  say "=== install ginit while the download slot is held, then cancel it immediately, expect pendingCanceled ==="
   local st i holder_pid=""
-  rm -f "$REPORT_DIR/am-gcont" "$REPORT_DIR/hook-gcont.json"
+  rm -f "$REPORT_DIR/am-ginit" "$REPORT_DIR/hook-ginit.json"
 
-  # gcont is usually still stopped from the previous scenario and cannot be installed again. Uninstall it back to uninstalled first.
-  st=$(current_state gcont 2>/dev/null || true)
+  # ginit is usually still stopped from the earlier scenario and cannot be installed again. Uninstall it back to uninstalled first.
+  st=$(current_state ginit 2>/dev/null || true)
   case "$st" in
     ""|uninstalled|downloadFailed|downloadingCanceled|installingCanceled|pendingCanceled) ;;
     *)
-      market_op uninstall gcont uninstall || true
-      poll_app gcont 180 'uninstalled|uninstallFailed' || true
-      st=$(current_state gcont 2>/dev/null || true)
+      market_op uninstall ginit uninstall || true
+      poll_app ginit 180 'uninstalled|uninstallFailed' || true
+      st=$(current_state ginit 2>/dev/null || true)
       ;;
   esac
   case "$st" in
     ""|uninstalled|downloadFailed|downloadingCanceled|installingCanceled|pendingCanceled) ;;
     *)
-      say "gcont is ${st:-absent} and cannot be reinstalled, skip pendingCanceled"
+      say "ginit is ${st:-absent} and cannot be reinstalled, skip pendingCanceled"
       return 0
       ;;
   esac
@@ -1277,7 +1397,12 @@ scenario_cancel_pending() {
     ""|uninstalled|downloadFailed|downloadingCanceled|installingCanceled|pendingCanceled)
       poll_app faultpull 120 'downloading|downloadFailed|installing' &
       holder_pid=$!
-      install_app faultpull 0.1.0 "$COMPUTE_MODE"
+      if ! install_app faultpull 0.1.0 "$COMPUTE_MODE"; then
+        kill "$holder_pid" >/dev/null 2>&1 || true
+        wait "$holder_pid" 2>/dev/null || true
+        holder_pid=""
+        return 0
+      fi
       ;;
     pending) ;;
     *)
@@ -1292,15 +1417,16 @@ scenario_cancel_pending() {
     sleep 0.2
   done
   if [[ "$st" != "downloading" ]]; then
-    say "faultpull did not stay in downloading (now ${st:-absent}), gcont will not stay in pending"
+    say "faultpull did not stay in downloading (now ${st:-absent}), ginit will not stay in pending"
     [[ -n "$holder_pid" ]] && wait "$holder_pid" || true
     return 0
   fi
 
-  set_case "faultpull holds the download slot; install gcont and cancel it immediately"
-  install_app gcont 0.1.0 "$COMPUTE_MODE"
-  market_op cancel gcont cancel || true
-  poll_app gcont "$WAIT_FAST" 'pendingCanceled|pendingCancelFailed|downloading|installing|running|stopped' || true
+  set_case "faultpull holds the download slot; install ginit and cancel it immediately"
+  if install_app ginit 0.1.0 "$COMPUTE_MODE"; then
+    market_op cancel ginit cancel || true
+    poll_app ginit "$WAIT_FAST" 'pendingCanceled|pendingCancelFailed|downloading|installing|running|stopped' || true
+  fi
   [[ -n "$holder_pid" ]] && wait "$holder_pid" || true
   market_op cancel faultpull cancel || market_op uninstall faultpull uninstall || true
 }
@@ -1714,6 +1840,20 @@ for row in case_rows:
 if not case_html:
     case_html.append("<tr><td colspan=\"6\">No case results.</td></tr>")
 
+errors = load_jsonl(root / "errors.jsonl")
+error_html = []
+for row in errors:
+    error_html.append(
+        f"<tr class=\"miss\">"
+        f"<td>{esc(row.get('ts') or '')}</td>"
+        f"<td>{esc(row.get('case') or '')}</td>"
+        f"<td>{esc(row.get('app') or '')}</td>"
+        f"<td>{esc(row.get('op') or '')}</td>"
+        f"<td><pre>{esc(row.get('detail') or '')}</pre></td></tr>"
+    )
+if not error_html:
+    error_html.append("<tr><td colspan=\"5\">No command errors.</td></tr>")
+
 sections = []
 for st in states:
     plan = plans.get(st) or {}
@@ -1810,15 +1950,24 @@ page = f"""<!DOCTYPE html>
 <p>A cell that lists more than one method means different apps took the same edge in different ways.</p>
 </div>
 <h2 id="summary">Summary</h2>
-<p>{len(edges)} transitions. expected {ok_n}, unexpected {bad_n}. States sampled {seen} / {len(states)}. Not sampled: {missing_text}</p>
+<p>{len(edges)} transitions. expected {ok_n}, unexpected {bad_n}. States sampled {seen} / {len(states)}. Not sampled: {missing_text}. Command errors: {len(errors)}.</p>
 <table>
 <thead><tr><th>From</th><th>App</th><th>reason</th><th>To</th><th>Method</th><th>Result</th></tr></thead>
 <tbody>
 {chr(10).join(rows_html)}
 </tbody>
 </table>
+<h2 id="errors">Command errors</h2>
+<p>Each row is a market, chart, or upload command that returned an error. It is recorded here and the run continues.</p>
+<p>{len(errors)} command errors.</p>
+<table>
+<thead><tr><th>Time</th><th>Case</th><th>App</th><th>Operation</th><th>Output</th></tr></thead>
+<tbody>
+{chr(10).join(error_html)}
+</tbody>
+</table>
 <h2 id="cases">Test cases</h2>
-<p>Each row is one wait in the active test case. The result is <strong>expected</strong> when that wait reached its pattern, and <strong>unexpected</strong> when it timed out. This table does not change the transition results above.</p>
+<p>Each row is one wait in the active test case, or a command that failed before that wait could start. The result is <strong>expected</strong> when a wait reached its pattern, and <strong>unexpected</strong> when it timed out or the command failed. This table does not change the transition results above.</p>
 <p>{len(case_rows)} cases. expected {case_ok}, unexpected {case_bad}.</p>
 <table>
 <thead><tr><th>Case</th><th>App</th><th>Expected</th><th>Actual</th><th>reason</th><th>Result</th></tr></thead>
@@ -1839,6 +1988,7 @@ if old.exists():
     old.unlink()
 print(f"transitions {len(edges)}. expected {ok_n}, unexpected {bad_n}")
 print(f"cases {len(case_rows)}. expected {case_ok}, unexpected {case_bad}")
+print(f"errors {len(errors)}")
 print(f"report {out}")
 PY
 }

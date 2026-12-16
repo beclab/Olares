@@ -42,7 +42,7 @@ func TestPatchStatus_ShadowMode_NoWrite(t *testing.T) {
 	if !s.InShadowMode() {
 		t.Fatal("expected shadow mode on")
 	}
-	if err := s.PatchStatus(ctx, "am", stored.ResourceVersion, ports.StatusPatch{
+	if _, err := s.PatchStatus(ctx, "am", stored.ResourceVersion, ports.StatusPatch{
 		State: appv1.Downloading,
 	}); err != nil {
 		t.Fatalf("PatchStatus (shadow): %v", err)
@@ -72,7 +72,7 @@ func TestPatchStatus_Live_AppliesFieldMerge(t *testing.T) {
 	stored := mustGet(t, c, "am")
 
 	s := k8sstore.New(c)
-	if err := s.PatchStatus(ctx, "am", stored.ResourceVersion, ports.StatusPatch{
+	if _, err := s.PatchStatus(ctx, "am", stored.ResourceVersion, ports.StatusPatch{
 		State:   appv1.Downloading,
 		Message: "downloading now",
 	}); err != nil {
@@ -110,7 +110,7 @@ func TestPatchStatus_RVConflict(t *testing.T) {
 	c := testutil.NewFakeClient(seed)
 	s := k8sstore.New(c)
 
-	err := s.PatchStatus(ctx, "am", "99999", ports.StatusPatch{State: appv1.Downloading})
+	_, err := s.PatchStatus(ctx, "am", "99999", ports.StatusPatch{State: appv1.Downloading})
 	if err == nil {
 		t.Fatal("PatchStatus with stale RV: want error, got nil")
 	}
@@ -129,7 +129,7 @@ func TestPatchStatus_NotFound(t *testing.T) {
 	c := testutil.NewFakeClient()
 	s := k8sstore.New(c)
 
-	err := s.PatchStatus(ctx, "missing", "1", ports.StatusPatch{State: appv1.Downloading})
+	_, err := s.PatchStatus(ctx, "missing", "1", ports.StatusPatch{State: appv1.Downloading})
 	if err == nil {
 		t.Fatal("PatchStatus on missing AM: want error, got nil")
 	}
@@ -152,7 +152,7 @@ func TestPatchStatus_PayloadClearSemantic(t *testing.T) {
 
 	s := k8sstore.New(c)
 	// Empty non-nil map = clear the entire Payload map.
-	if err := s.PatchStatus(ctx, "am", stored.ResourceVersion, ports.StatusPatch{
+	if _, err := s.PatchStatus(ctx, "am", stored.ResourceVersion, ports.StatusPatch{
 		State:   appv1.Initializing,
 		Payload: map[string]string{},
 	}); err != nil {
@@ -177,7 +177,7 @@ func TestPatchStatus_PayloadMergeSemantic(t *testing.T) {
 	stored := mustGet(t, c, "am")
 
 	s := k8sstore.New(c)
-	if err := s.PatchStatus(ctx, "am", stored.ResourceVersion, ports.StatusPatch{
+	if _, err := s.PatchStatus(ctx, "am", stored.ResourceVersion, ports.StatusPatch{
 		Payload: map[string]string{"progress": "50"},
 	}); err != nil {
 		t.Fatalf("PatchStatus: %v", err)
@@ -208,7 +208,7 @@ func TestPatchStatus_PayloadDeleteKeysSemantic(t *testing.T) {
 	stored := mustGet(t, c, "am")
 
 	s := k8sstore.New(c)
-	if err := s.PatchStatus(ctx, "am", stored.ResourceVersion, ports.StatusPatch{
+	if _, err := s.PatchStatus(ctx, "am", stored.ResourceVersion, ports.StatusPatch{
 		Payload:           map[string]string{"cleanup": "done"},
 		DeletePayloadKeys: []string{"phase", "intent"},
 	}); err != nil {
@@ -241,7 +241,7 @@ func TestPatchStatus_OpRecordPrepended(t *testing.T) {
 	stored := mustGet(t, c, "am")
 
 	s := k8sstore.New(c)
-	if err := s.PatchStatus(ctx, "am", stored.ResourceVersion, ports.StatusPatch{
+	if _, err := s.PatchStatus(ctx, "am", stored.ResourceVersion, ports.StatusPatch{
 		State:    appv1.Downloading,
 		OpRecord: &appv1.OpRecord{OpID: "new-1", Message: "starting"},
 	}); err != nil {
@@ -276,7 +276,7 @@ func TestPatchSpecAndAnnotations_ShadowMode(t *testing.T) {
 	stored := mustGet(t, c, "am")
 	s := k8sstore.New(c, k8sstore.WithShadowMode(true))
 
-	if err := s.PatchSpecAndAnnotations(ctx, "am", stored.ResourceVersion,
+	if _, err := s.PatchSpecAndAnnotations(ctx, "am", stored.ResourceVersion,
 		&ports.SpecPatch{OpType: appv1.CancelOp},
 		&ports.AnnotationPatch{Set: map[string]string{"new": "value"}},
 	); err != nil {
@@ -294,6 +294,41 @@ func TestPatchSpecAndAnnotations_ShadowMode(t *testing.T) {
 	}
 }
 
+// The Runner tells a stale cache read apart by the version each write
+// produced, so both writes must return the stored version, and the
+// given one when nothing was written.
+func TestWrites_ReturnResourceVersionAfterWrite(t *testing.T) {
+	ctx := context.Background()
+	seed := &appv1.ApplicationManager{
+		ObjectMeta: metav1.ObjectMeta{Name: "am"},
+		Status:     appv1.ApplicationManagerStatus{State: appv1.Pending},
+	}
+	c := testutil.NewFakeClient(seed)
+	stored := mustGet(t, c, "am")
+	s := k8sstore.New(c)
+
+	rv, err := s.PatchStatus(ctx, "am", stored.ResourceVersion, ports.StatusPatch{State: appv1.Downloading})
+	if err != nil {
+		t.Fatalf("PatchStatus: %v", err)
+	}
+	if after := mustGet(t, c, "am"); rv != after.ResourceVersion || rv == stored.ResourceVersion {
+		t.Fatalf("PatchStatus returned %q; stored before %q, after %q", rv, stored.ResourceVersion, after.ResourceVersion)
+	}
+
+	specRV, err := s.PatchSpecAndAnnotations(ctx, "am", rv, &ports.SpecPatch{OpType: appv1.StopOp}, nil)
+	if err != nil {
+		t.Fatalf("PatchSpecAndAnnotations: %v", err)
+	}
+	if after := mustGet(t, c, "am"); specRV != after.ResourceVersion || specRV == rv {
+		t.Fatalf("PatchSpecAndAnnotations returned %q; stored before %q, after %q", specRV, rv, after.ResourceVersion)
+	}
+
+	shadow := k8sstore.New(c, k8sstore.WithShadowMode(true))
+	if got, err := shadow.PatchStatus(ctx, "am", specRV, ports.StatusPatch{State: appv1.Installing}); err != nil || got != specRV {
+		t.Fatalf("shadow PatchStatus = (%q, %v), want (%q, nil)", got, err, specRV)
+	}
+}
+
 func TestPatchSpecAndAnnotations_Live(t *testing.T) {
 	ctx := context.Background()
 	seed := &appv1.ApplicationManager{
@@ -307,7 +342,7 @@ func TestPatchSpecAndAnnotations_Live(t *testing.T) {
 	stored := mustGet(t, c, "am")
 	s := k8sstore.New(c)
 
-	if err := s.PatchSpecAndAnnotations(ctx, "am", stored.ResourceVersion,
+	if _, err := s.PatchSpecAndAnnotations(ctx, "am", stored.ResourceVersion,
 		&ports.SpecPatch{OpType: appv1.CancelOp, Config: "new-config"},
 		&ports.AnnotationPatch{
 			Set:    map[string]string{"new": "value"},
@@ -346,7 +381,7 @@ func TestPatchSpecAndAnnotations_NilSubPatchesAllowed(t *testing.T) {
 	// spec=nil + ann=nil is a legal (if useless) call — must not
 	// crash. Behaviour is a no-op patch that still bumps RV via
 	// the API server's monotonic counter.
-	if err := s.PatchSpecAndAnnotations(ctx, "am", stored.ResourceVersion, nil, nil); err != nil {
+	if _, err := s.PatchSpecAndAnnotations(ctx, "am", stored.ResourceVersion, nil, nil); err != nil {
 		t.Fatalf("PatchSpecAndAnnotations(nil, nil): %v", err)
 	}
 }
@@ -359,7 +394,7 @@ func TestPatchSpecAndAnnotations_RVConflict(t *testing.T) {
 	c := testutil.NewFakeClient(seed)
 	s := k8sstore.New(c)
 
-	err := s.PatchSpecAndAnnotations(ctx, "am", "99999",
+	_, err := s.PatchSpecAndAnnotations(ctx, "am", "99999",
 		&ports.SpecPatch{OpType: appv1.CancelOp}, nil)
 	if err == nil {
 		t.Fatal("PatchSpecAndAnnotations stale RV: want error, got nil")
@@ -445,7 +480,7 @@ func TestSetShadowMode_RuntimeToggle(t *testing.T) {
 
 	// First write with shadow ON — no effect.
 	stored := mustGet(t, c, "am")
-	if err := s.PatchStatus(ctx, "am", stored.ResourceVersion, ports.StatusPatch{
+	if _, err := s.PatchStatus(ctx, "am", stored.ResourceVersion, ports.StatusPatch{
 		State: appv1.Downloading,
 	}); err != nil {
 		t.Fatalf("shadow PatchStatus: %v", err)
@@ -460,7 +495,7 @@ func TestSetShadowMode_RuntimeToggle(t *testing.T) {
 		t.Fatal("SetShadowMode(false) had no effect")
 	}
 	stored = mustGet(t, c, "am")
-	if err := s.PatchStatus(ctx, "am", stored.ResourceVersion, ports.StatusPatch{
+	if _, err := s.PatchStatus(ctx, "am", stored.ResourceVersion, ports.StatusPatch{
 		State: appv1.Downloading,
 	}); err != nil {
 		t.Fatalf("live PatchStatus: %v", err)
