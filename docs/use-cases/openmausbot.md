@@ -7,21 +7,21 @@ head:
       content: "Olares, OpenMausBot, AI assistants, custom instructions, writing assistant, translation assistant, Olares Router"
 app_version: "0.0.8"
 doc_version: "1.0"
-doc_updated: "2026-12-15"
+doc_updated: "2026-12-16"
 ---
 
 # Create task-specific AI assistants with OpenMausBot
 
 OpenMausBot is an open-source chat app that lets you create multiple bots, each with its own instructions and model settings. For example, you can create a writing assistant that polishes your English and a translation assistant that translates English into Chinese. Switch between them or start a new conversation without entering the same instructions again.
 
-On Olares, OpenMausBot connects to Olares Router by default and can use the local and cloud chat models configured there.
+OpenMausBot connects to Olares Router by default.
 
 ## Learning objectives
 
 - Install OpenMausBot and pair your browser.
 - Create bots with task-specific instructions.
 - Reuse bot instructions across separate conversations.
-- Configure chat models for individual bots, threads, or the application.
+- Choose chat models for individual bots and threads.
 
 ## Prerequisites
 
@@ -35,37 +35,39 @@ The Olares version of OpenMausBot supports text conversations. Local shell comma
 ## Install OpenMausBot
 
 1. Open Market and search for "OpenMausBot".
-2. Install OpenMausBot and wait for the installation to complete.
+2. Keep the default model settings and install OpenMausBot. Wait for the installation to complete.
+
+New bots use `default-chat`, which tells Router to use its current default chat model.
 
 ## Pair your browser
 
-Open OpenMausBot from Launchpad. The first time you connect your browser, you need a temporary pairing code.
+In Launchpad, open OpenMausBot. The first time you connect a browser, you need a temporary pairing code.
 
 :::tip
 If the app window in Olares Desktop shows `refused to connect`, click the square icon with an outward arrow next to the close button to open OpenMausBot in a separate browser window.
 :::
 
-Generating a pairing code requires Olares administrator access. You can obtain a valid pairing code from an administrator.
-
-If you already have a pairing code, skip to [Connect your browser](#connect-your-browser).
-
 ### Generate a pairing code
 
-[Install Olares CLI](../developer/cli-install.md#install-olares-cli-and-agent-skills) and [log in to the Olares instance where OpenMausBot is installed](../developer/cli-install.md#log-in-to-olares).
+You need Olares administrator access to generate a pairing code.
 
-1. Open [Control Hub](../manual/olares/controlhub/index.md) and click **Namespace** in the sidebar.
-2. Search for `openmausbot` and copy the namespace name for your instance.
-3. Click **Pods** in the sidebar. On the **Pod list** tab, filter by **Running** and search for `openmausbot`.
-4. Copy the full pod name for your instance.
-5. Replace `<namespace>` and `<pod>` with the names you copied, omit the angle brackets, and run the following command in a terminal:
+1. Make sure [Olares CLI is installed](../developer/cli-install.md#install-olares-cli-and-agent-skills) on your computer.
+2. Use your administrator account to [log in to the Olares instance where OpenMausBot is installed](../developer/cli-install.md#log-in-to-olares).
+3. Open [Control Hub](../manual/olares/controlhub/index.md) and click **Namespace** in the sidebar.
+4. Search for `openmausbot` and copy the namespace name for the target OpenMausBot instance.
+5. Click **Pods** in the sidebar. On the **Pod list** tab, filter by **Running** and search for `openmausbot`.
+6. Copy the full name of the running pod in the namespace from step 4.
+7. Replace `<namespace>` and `<pod>` with the names you copied. Omit the angle brackets and run the command in a terminal.
 
    ```bash
    olares-cli cluster pod exec <namespace>/<pod> -c openmausbot -- node /app/dist-server/openmausbot.js pair --label "Browser" --ttl 5m
    ```
 
-6. Copy the pairing code from the command output.
+8. Copy the pairing code from the command output. It expires after five minutes. Run the command again if you need a new code.
 
-The pairing code expires after five minutes. Run the command again if you need a new code.
+:::info Pairing a member's browser
+If you're helping a member, generate the code for their OpenMausBot instance and share it with them. The member can then [connect their browser](#connect-your-browser).
+:::
 
 ### Connect your browser
 
@@ -88,9 +90,9 @@ Create an English writing assistant that polishes your writing and explains its 
 
 4. Set **Job** to `English Writing Assistant` and click **Done**.
 
-## Reuse bot instructions across conversations
+## Use your writing assistant
 
-Each bot can have multiple conversation threads. Each thread has its own conversation history and uses the instructions saved for the bot.
+Your writing assistant uses its saved instructions in every thread. Each thread keeps its own conversation history.
 
 ### Polish a sentence
 
@@ -98,33 +100,30 @@ Send the following sentence to your writing assistant:
 
 > I am looking forward to hear from you and hope we can have a further discuss about this project.
 
-The assistant should return a revised sentence followed by a brief explanation. For example:
+The assistant should return a revision like the one below and briefly explain the changes.
 
 > I look forward to hearing from you, and I hope we can discuss this project further.
 
-### Continue an earlier thread
+### Continue the same thread
 
-1. Open the thread selector at the top of the conversation and select the earlier thread.
-2. Send the following message:
+Send a follow-up message in the thread where you polished the sentence. If you need to reopen it, open **Activity** > **Threads** in the bot's details panel and select the original thread.
 
-   > Could you make the previous sentence sound more casual, as if I were writing to a colleague I know well?
+> Could you make the previous sentence sound more casual, as if I were writing to a colleague I know well?
 
-The assistant can use the earlier conversation to adjust the tone. For example:
+The assistant can use the earlier message to suggest a more casual version.
 
 > Looking forward to hearing from you! I'd love to chat more about this project.
 
-### Start a new thread
+### Reuse your bot's instructions in a new thread
 
 1. Open the thread selector at the top of the conversation and select **New thread**.
 2. Send the following sentence without adding any instructions:
 
    > She suggested me to apply for this position because I have many experiences in marketing.
 
-The assistant should still polish the sentence and explain its changes. For example:
+The new thread uses the instructions you saved for the bot. You should see a revision like this one, followed by a brief explanation.
 
 > She suggested that I apply for this position because I have extensive experience in marketing.
-
-You can also switch between threads or start a new one under **Activity** > **Threads** in the bot's details panel.
 
 ## Create a second bot for a different task
 
@@ -148,77 +147,18 @@ The translation assistant should return only the Chinese translation. For exampl
 
 You can now switch between the two bots in the left sidebar. Each bot retains its own instructions, so you can switch between writing and translation tasks without reconfiguring either bot.
 
-## Configure chat models
+## Use a different chat model (optional)
 
-By default, OpenMausBot connects to Olares Router and uses `default-chat`. You can choose different models for individual bots or threads, or change the initial model for newly created bots.
+By default, new bots use `default-chat`, which points to the default chat model in Olares Router.
 
-| Level | Where to configure it | What it controls |
-| --- | --- | --- |
-| Router | **Default models** in Olares Router | The model behind `default-chat` for applications that use it. |
-| Application | `MODEL_ID` in the OpenMausBot application settings | The initial model for newly created bots. |
-| Bot | **Bot settings** > **Model** | The default model for new threads in that bot. |
-| Thread | The model selector in the conversation | The model used by that thread only. |
+You can choose a different chat model for a bot or an individual thread. Before switching models, go to **LLM** in Olares Router and check that the target model shows **chat** under **Type** and **Callable** under **Status**.
 
-### Choose a model for a bot
+- **For a bot**: Click the bot's icon at the top of the conversation, open its settings, and select **Model**. Choose a chat model. New threads use the bot's selected model by default.
+- **For a thread**: Open the model selector in the upper-right corner of the conversation and choose a chat model. To use the bot's model again, select **Use [bot name]'s model**.
 
-You can assign different chat models to your writing and translation assistants based on their tasks.
-
-1. Select a bot in the left sidebar and click its icon at the top of the conversation.
-2. In the details panel, click the settings icon and select **Model**.
-3. Open the model selector and choose a chat model.
-4. Start a new thread and send a test message.
-
-New threads use the bot's selected model by default. Changing this setting does not affect other bots or override a model selected independently for an existing thread.
-
-### Choose a model for a thread
-
-1. Open an existing thread or start a new one.
-2. Open the model selector in the upper-right corner of the conversation and choose another chat model.
-3. Send a message to test the selected model.
-
-This selection applies only to the current thread. Other threads and the bot's model settings remain unchanged.
-
-To return to the bot's model, open the model selector and choose **Use [bot name]'s model**, where `[bot name]` is the name of your bot.
-
-### Set the initial model for new bots
-
-To use a specific Router model as the initial model for new bots, configure `MODEL_ID` in the OpenMausBot application settings. This does not change Router's default chat model.
-
-1. [Copy the full model name from Router](./olares-router.md#get-connection-details-from-router) or use an alias configured there.
-2. Go to **Settings** > **Applications** > **OpenMausBot** and click **Manage environment variables**.
-3. Set `MODEL_ID` to the model name or alias. Leave `MODEL_ENTRANCE` and `MODEL_KEY` empty.
-4. Click **Confirm** and then **Apply**.
-5. After the app restarts, reopen OpenMausBot.
-6. Create a bot, check its initial model in the conversation, and send a test message.
-
-To make new bots use Router's default chat model again, set `MODEL_ID` to `default-chat` and apply the change.
-
-### Change the model behind default-chat
-
-To change the model used by applications that rely on `default-chat`, [change the default chat model in Olares Router](./olares-router.md#choose-a-default-system-name) and wait for the **Chat** row to show **Callable**.
-
-OpenMausBot requests sent to Router as `default-chat` will use the newly selected model.
-
-### Connect to another model endpoint
-
-You can connect OpenMausBot directly to another OpenAI-compatible model service within your Olares domain over HTTPS.
-
-Get the exact model ID from the target service and find its API entrance in the target app's settings. The entrance must accept API requests directly without redirecting to a browser sign-in page.
-
-1. Open OpenMausBot's [application environment variables](../manual/olares/settings/manage-app-env.md#edit-an-application-specific-variable).
-2. Configure the following values:
-
-   | Field | Value |
-   | --- | --- |
-   | `MODEL_ID` | The exact model ID provided by the target service. |
-   | `MODEL_ENTRANCE` | The first part of the entrance hostname. For `https://abc123.alice.olares.com`, enter `abc123`. |
-   | `MODEL_KEY` | The API key if the entrance requires bearer authentication. Otherwise, leave it empty. |
-
-3. Click **Confirm** and then **Apply**.
-4. After the app restarts, reopen OpenMausBot.
-5. Create a test bot and send a message using the configured model.
+For more information about configuring models, see [Use Olares Router as your AI gateway](./olares-router.md).
 
 ## Learn more
 
-- [Use Olares Router as your AI gateway](./olares-router.md) to configure local and cloud models.
+- [Use Olares Router as your AI gateway](./olares-router.md) to learn how Router handles model names and authentication.
 - [Run local LLMs on Olares](./llm-base-apps.md) to deploy a local chat model.
