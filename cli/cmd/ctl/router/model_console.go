@@ -279,6 +279,9 @@ func prepareLocal(ctx context.Context, f *cmdutil.Factory) (*preparedClient, err
 	if found, derr := discoverRouter(ctx, pc.desktop, rp); derr == nil {
 		pc.found = found
 		pc.router = newRouterClient(hc, found.BaseURL, rp.OlaresID)
+		if err := routeConsoleViaEdge(ctx, f, rp, pc.router); err != nil {
+			return nil, err
+		}
 	}
 	return pc, nil
 }
