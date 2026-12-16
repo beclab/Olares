@@ -53,8 +53,9 @@ type ClusterDeviceInventoryResponse struct {
 }
 
 type AttachmentCapability struct {
-	Type       string   `json:"type"`
-	Containers []string `json:"containers"`
+	Type        string   `json:"type"`
+	Containers  []string `json:"containers"`
+	Permissions []string `json:"permissions,omitempty"`
 }
 
 type AttachmentCapabilityWorkload struct {
@@ -118,8 +119,9 @@ func attachmentCapabilitiesResponse(cfg *appcfg.ApplicationConfig) AttachmentCap
 		capabilities := make([]AttachmentCapability, 0, len(option.Allow))
 		for _, capability := range option.Allow {
 			capabilities = append(capabilities, AttachmentCapability{
-				Type:       capability.Type,
-				Containers: append([]string(nil), capability.Containers...),
+				Type:        capability.Type,
+				Containers:  append([]string(nil), capability.Containers...),
+				Permissions: supportedAttachmentPermissions(capability.Type),
 			})
 		}
 		workloads = append(workloads, AttachmentCapabilityWorkload{
@@ -130,6 +132,26 @@ func attachmentCapabilitiesResponse(cfg *appcfg.ApplicationConfig) AttachmentCap
 		})
 	}
 	return AttachmentCapabilitiesResponse{Workloads: workloads}
+}
+
+var attachmentPermissionsByType = map[string][]string{
+	"device.bluetooth": {
+		appv1alpha1.AttachmentPermissionAudioPlayback,
+		appv1alpha1.AttachmentPermissionAudioCapture,
+	},
+}
+
+func supportedAttachmentPermissions(attachmentType string) []string {
+	return append([]string(nil), attachmentPermissionsByType[attachmentType]...)
+}
+
+func supportsAttachmentPermission(attachmentType, permission string) bool {
+	for _, supported := range attachmentPermissionsByType[attachmentType] {
+		if supported == permission {
+			return true
+		}
+	}
+	return false
 }
 
 func (h *Handler) getAttachments(req *restful.Request, resp *restful.Response) {
@@ -551,14 +573,13 @@ func validateAttachmentPermissions(attachment appv1alpha1.Attachment, option app
 			return fmt.Errorf("duplicate Bluetooth permission %q", permission)
 		}
 		seen[permission] = struct{}{}
-		switch permission {
-		case appv1alpha1.AttachmentPermissionAudioCapture, appv1alpha1.AttachmentPermissionAudioPlayback:
+		if supportsAttachmentPermission(attachment.Type, permission) {
 			// Binding a Bluetooth adapter grants playback and capture. An
 			// explicit device.audio declaration can retarget those containers.
 			if !allowsCapability(option, "device.bluetooth") && !allowsCapability(option, "device.audio") {
 				return fmt.Errorf("permission %q requires device.bluetooth or device.audio", permission)
 			}
-		default:
+		} else {
 			return fmt.Errorf("unsupported Bluetooth permission %q", permission)
 		}
 	}
