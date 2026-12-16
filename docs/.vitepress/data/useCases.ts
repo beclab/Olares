@@ -109,7 +109,7 @@ export const useCases: UseCase[] = [
   { title: "*Arrs", link: "/use-cases/arrs", category: "Entertainment", description: "Automated media management with Sonarr, Radarr, and more", descriptionZh: "使用 Sonarr、Radarr 等实现媒体自动化管理" },
   { title: "wger", link: "/use-cases/wger", category: "Productivity", description: "Plan workouts and keep weight and nutrition journals", descriptionZh: "制定训练计划，记录体重与营养摄入" },
   { title: "Excalidraw", link: "/use-cases/excalidraw", category: "Productivity", description: "Hand-drawn style diagrams and whiteboarding", descriptionZh: "手绘风格的图表与白板" },
-  { title: "Global Situation Dashboard", link: "/use-cases/global-situation-dashboard", category: "Productivity", description: "Compare country headlines and check the Instability Index", descriptionZh: "对比各国新闻报道，查看不稳定指数" },
+  { title: "Global Situation Dashboard", link: "/use-cases/global-situation-dashboard", category: "Productivity", description: "Prepare a travel brief with Lares and save it in Files", descriptionZh: "用 Lares 整理出行简报并保存到 Olares 文件" },
   { title: "Karakeep", link: "/use-cases/karakeep", category: "Productivity", description: "Save and organize bookmarks, notes, and PDFs", descriptionZh: "保存并整理书签、笔记与 PDF" },
   { title: "Linkwarden", link: "/use-cases/linkwarden", category: "Productivity", description: "Collect, organize and preserve useful web pages", descriptionZh: "收集、整理和保存实用网页" },
   { title: "n8n", link: "/use-cases/n8n", category: "Productivity", description: "Build self-hosted visual workflow automations", descriptionZh: "构建自托管的可视化自动化工作流" },
