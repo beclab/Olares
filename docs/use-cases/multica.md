@@ -1,136 +1,130 @@
 ---
 outline: [2, 3]
-description: Run Multica on Olares, connect Codex CLI on your Mac, and turn a vague bug report into an issue your team can investigate.
+description: Set up Multica on Olares and connect Claude Code or Codex CLI running on Olares or your computer, with your choice of model provider.
 head:
   - - meta
     - name: keywords
-      content: "Olares, Multica, Codex CLI, issue tracking, bug triage, AI agent, runtime"
+      content: "Olares, Multica, Claude Code, Codex CLI, model providers, runtime"
 app_version: "0.1.5"
-doc_version: "1.0"
-doc_updated: "2026-12-14"
+doc_version: "2.0"
+doc_updated: "2026-12-16"
 ---
 
-# Triage a bug report with Multica and Codex on Olares
+# Set up Multica on Olares
 
-A customer says their shopping cart sometimes doubles the quantity of an item. Before anyone can investigate, your team needs to know what the customer did and which details are missing.
+Multica is a shared workspace for people and AI agents. You can chat with an agent, assign it an issue, and follow its progress and results in the workspace.
 
-Multica keeps the issue, comments, and run history on Olares. You'll connect your Mac as a runtime, the computer where Codex runs, and ask an agent to organize the report. You can complete this exercise without connecting a code repository.
+## Install and sign in
 
-## Learning objectives
+Multica requires Olares 1.12.7 or later.
 
-- Connect a Mac running Codex CLI to your Multica workspace on Olares.
-- Create an agent with instructions for triaging bug reports.
-- Assign an issue and review the agent's findings in the issue timeline.
+1. Configure the [SMTP settings](../developer/develop/app-env-vars.md#smtp-settings) in Olares [system environment variables](../manual/manage-system-env.md) to send sign-in codes. Multica uses these settings by default.
+2. Install Multica from Market.
+3. Open Multica and sign in with the code sent to your email address. Follow the prompts to [create a workspace](https://multica.ai/docs/workspaces), or open one you have already joined.
 
-## Prerequisites
+## Choose where tasks run
 
-- Olares 1.12.7 or later with system SMTP configured to send sign-in codes. Check the `OLARES_USER_SMTP_` variables under **Settings** > **Advanced** > **System environment variables**.
-- A Mac with Homebrew, the LarePass desktop client, and a signed-in Codex CLI. Check that `codex` opens in Terminal, then exit Codex.
-- An email address where you can receive the verification code.
+A Multica runtime pairs an execution environment with a coding tool, such as Claude Code or Codex CLI. The Multica daemon runs in that environment and starts the tool to execute tasks.
 
-## Install Multica and create a workspace
-
-1. Open Market, search for "Multica", and click **Get**, then **Install**.
-2. Leave **ALLOW_SIGNUP** and **USE_SYSTEM_SMTP_SETTINGS** enabled for the first sign-in. Complete the installation.
-3. Open Multica, enter your email address, and sign in with the code sent to your inbox.
-4. Follow the prompts to create a workspace. Use `Product support` for this example. If you already belong to a workspace, switch to it instead.
-
-## Connect your Mac to Multica
-
-### Get the two entrance URLs
-
-Both Multica entrances use internal access. On your Mac, sign in to LarePass and follow the desktop instructions below. Keep the VPN connected while the agent works.
-
-<!--@include: ../reusables/larepass-vpn.md#enable-larepass-vpn-->
-
-In Olares, open **Settings** > **Applications** > **Multica** > **Entrances**. Open each entrance and copy its **Endpoint**.
-
-| Entrance | Multica CLI setting | Purpose |
+| Execution environment | Prepare the coding tool | Where to run the Multica commands below |
 | --- | --- | --- |
-| **Multica API** | `server_url` | The CLI and daemon use this address to sign in and receive tasks. |
-| **Multica** | `app_url` | Links open the workspace in your browser. |
+| An app on Olares | Install Claude Code or Codex CLI from Market. | Open that app from Launchpad and use its web terminal. |
+| Your computer | Use your existing Claude Code or Codex CLI installation, or follow [Install AI coding tools](https://multica.ai/docs/install-agent-runtime). | Use a terminal on that computer, under the same user account as the coding tool. |
 
-### Sign in from Terminal
+Install and run the Multica daemon alongside the selected tool. Separate Olares apps have separate environments, so a daemon installed in the Claude Code app does not discover Codex in the Codex CLI app.
 
-1. In a new Terminal window on your Mac, install the Multica CLI.
+:::info Runtime on your computer
+Enable [LarePass VPN](../manual/larepass/private-network.md#enable-vpn-on-larepass) on that computer before connecting the CLI to Multica's internal API entrance. Keep the computer awake and VPN connected while tasks run.
+:::
+
+## Choose a model connection
+
+Claude Code and Codex CLI can connect to models running on Olares, on your computer, or in the cloud. Configure the model in the tool's execution environment. An existing working connection can be reused.
+
+| Coding tool | Setup for the Olares app | Provider configuration |
+| --- | --- | --- |
+| Claude Code | [Local model through Router](claude-code.md#connect-using-a-local-model) or [Claude subscription](claude-code.md#connect-using-an-anthropic-subscription) | [Anthropic account or API key](https://code.claude.com/docs/en/authentication#log-in-to-claude-code), or [a model gateway](https://code.claude.com/docs/en/llm-gateway-connect) |
+| Codex CLI | [Local model through Router](codex-cli.md#connect-with-a-local-model), [ChatGPT](codex-cli.md#connect-with-chatgpt), or [OpenAI API key](codex-cli.md#connect-with-an-openai-api-key) | [ChatGPT or OpenAI API key](https://developers.openai.com/codex/auth), or [a custom model provider](https://developers.openai.com/codex/config-advanced#custom-model-providers) |
+
+:::info Local or cloud through Router
+When using Router's `default-chat`, the model comes from [**Default models** > **Chat**](olares-router.md#choose-a-default-system-name). It can be a local model or a cloud model connected to Router.
+:::
+
+## Connect the runtime to Multica
+
+Use the terminal chosen under [Choose where tasks run](#choose-where-tasks-run). Complete the coding tool's sign-in or model setup, then exit its chat interface to return to the shell.
+
+### Install and sign in to the CLI
+
+1. Install the Multica CLI where the coding tool runs. In an Olares app's web terminal or on your macOS/Linux computer, run:
 
    ```bash
-   brew install multica-ai/tap/multica
+   curl -fsSL https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.sh | bash
+   export PATH="$HOME/.local/bin:$PATH"
    multica version
    ```
 
-2. Replace both example URLs with the full HTTPS endpoints you copied. Run these commands in the same window before signing in. They update the current Multica CLI profile.
+   On Windows, use the [Windows installation instructions](https://multica.ai/docs/cli#installation).
+
+2. In Olares, open **Settings** > **Applications** > **Multica** > **Entrances**. Open each entrance below and copy its **Endpoint**.
+
+   | Entrance | CLI setting |
+   | --- | --- |
+   | **Multica** | `app_url` |
+   | **Multica API** | `server_url` |
+
+3. Replace the example URLs with the corresponding full HTTPS endpoints, then run in the same terminal:
 
    ```bash
-   multica config set server_url "https://api.example.com"
    multica config set app_url "https://web.example.com"
+   multica config set server_url "https://api.example.com"
    ```
 
-3. In the Multica web app on Olares, open **Settings** > **API Token**. Create a personal access token, give it a name such as `Support Mac`, and choose an expiration date. Copy the token before closing the dialog. Multica shows it only once.
-4. Run the login command and paste the token at the prompt. Keep the terminal private while you paste it.
+4. In your Multica instance on Olares, [create a personal access token](https://multica.ai/docs/auth-tokens#personal-access-tokens). Copy the full token before closing the dialog.
+5. Return to the terminal. Run the login command and paste the Multica token when prompted, then check the account and server address:
 
    ```bash
    multica login --token=
    multica auth status
    ```
 
-5. Check that the account is yours and the server URL matches **Multica API**. If you belong to several workspaces, select the intended workspace in the web app before creating the agent.
-
 ### Start the runtime
 
-Run the daemon in the foreground and leave the terminal open.
+1. Start the daemon in the same environment. Replace `My runtime` with a name such as `Olares Claude Code` or `My Mac`. This example runs one task at a time.
 
-```bash
-multica daemon start --foreground
-```
-
-In Multica, open **Team** > **Runtimes**. Wait for your Mac to appear as **Online**. Select it and check that Codex is listed. The daemon runs assigned tasks on this Mac, so keep it awake until the task finishes.
-
-## Create a triage agent
-
-1. Open **Team** > **All agents** and click **New agent**.
-2. Select Codex on the Mac you just connected.
-3. Enter `Bug triage` in **Name** and add the following **Instructions**.
-
-   ```text
-   Work only from the issue description and comments. Separate reported facts from assumptions. List the steps the reporter actually took, the expected and observed results, and up to three follow-up questions. Mark missing details as unknown. Post your findings as an issue comment. Do not edit files or run tests.
+   ```bash
+   multica daemon start --device-name "My runtime" --max-concurrent-tasks 1
+   multica daemon status
    ```
 
-4. Select a model available to Codex. Keep **Access** set to **Only me** and click **Create agent**.
+2. In Multica, open **Runtimes** and find the device name you chose. Check that the selected tool, Claude Code or Codex, shows **Online**.
+3. Follow [Create and configure an agent](https://multica.ai/docs/agents-create#creation-flow) and select that runtime. Leave **Model** blank to use the tool's configured default. Selecting a model overrides the model name for that agent.
 
-## Assign and review a bug report
+:::tip Keep the runtime available
+The daemon runs in the background, so you can close the terminal. Restarting its Olares app or rebooting your computer stops it. Run the startup command again to reconnect. For automatic startup on your computer, see [Start at login](https://multica.ai/docs/daemon-runtimes#start-at-login).
+:::
 
-1. Click **New issue**. In **Create with agent** mode, select **Bug triage** under **Created by**.
-2. Paste the sample report and submit it.
-
-   ```text
-   Triage this customer report and leave a comment for support.
-
-   I added one mug to my cart on my phone. The page was slow, so I tapped Add again. The cart showed two mugs. I expected one. This happened twice yesterday, but I couldn't make it happen today.
-   ```
-
-3. Open the new issue. Check that **Bug triage** is the assignee. When the agent starts, the issue moves to **In Progress**. Open **Execution log** to follow the run.
-4. Read the agent's comment. It should preserve the second tap and the intermittent behavior. The report leaves the browser and the cart quantity after the first tap unknown. A duplicate network request is only one possible explanation.
-5. If the agent presents a guess as fact, mention `@Bug triage` in a comment and ask it to separate the evidence from its explanation. Review the revised comment before passing the issue to an engineer.
-
-When you've finished, press **Ctrl+C** in the daemon terminal to disconnect this runtime. Start the daemon again when you want the Mac to pick up more tasks.
-
-## Troubleshooting
+## FAQs
 
 ### Why didn't the sign-in code arrive?
 
-Check the spam folder and confirm that **USE_SYSTEM_SMTP_SETTINGS** is enabled. In Olares, verify that `OLARES_USER_SMTP_ENABLED` is `true` and that the SMTP server, port, credentials, and sender address match your mail provider's settings. Request a new code after correcting them.
+Check your spam folder. In [Multica's application environment variables](../manual/olares/settings/manage-app-env.md#edit-an-application-specific-variable), confirm that `USE_SYSTEM_SMTP_SETTINGS` is enabled. Check that `OLARES_USER_SMTP_ENABLED` is `true` and that the [system SMTP settings](../developer/develop/app-env-vars.md#smtp-settings) match your mail provider. Apply any changes, then request a new code.
 
-### Why does the web app open while CLI login fails?
+### Why does CLI login fail?
 
-Check the VPN on the Mac. Compare `server_url` with the **Multica API** endpoint. Using the web entrance here sends CLI requests to the wrong service. Correct the URL and run `multica login --token=` again.
+Check that `server_url` points to the **Multica API** HTTPS endpoint and that the token was created in your Multica instance on Olares. A Router key or model provider key cannot replace the Multica token. For a CLI running on your computer, check LarePass VPN, then run `multica login --token=` again.
 
-### Why is Codex missing from the runtime?
+### Why is my coding tool missing from Runtimes?
 
-In another Terminal window, run `command -v codex`. If it prints no path, make Codex available in your shell and verify that you can start it. Restart the Multica daemon from that shell and check **Team** > **Runtimes** again.
+The daemon must run in the same environment and user account where the tool is installed and configured. Follow [Check tool detection](https://multica.ai/docs/install-agent-runtime#confirm-the-daemon-can-find-the-command), then run `multica daemon restart` in that environment to detect it again.
+
+### Why is the runtime offline?
+
+In the terminal where you installed the daemon, run `multica daemon status`. Use `multica daemon logs -f` to read its logs. If it has stopped, repeat the command in [Start the runtime](#start-the-runtime). For a runtime on your computer, also check that the computer is awake and LarePass VPN is connected.
 
 ## Learn more
 
-- [Multica CLI installation](https://github.com/multica-ai/multica/blob/v0.14.3/CLI_INSTALL.md)
-- [Create and configure an agent](https://multica.ai/docs/agents-create)
-- [Multica tutorial](https://multica.ai/docs/tutorial)
+- [Chat with agents](https://multica.ai/docs/chat)
+- [Assign issues to agents](https://multica.ai/docs/assigning-issues)
+- [Delegate work with squads](https://multica.ai/docs/squads)
+- [Supported coding tools and their model sources](https://multica.ai/docs/providers#model-sources)
