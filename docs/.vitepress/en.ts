@@ -308,10 +308,13 @@ const side = {
         {
           text: "Set system environment variables",
           link: "/manual/manage-system-env",
-        },
-        {
-          text: "Configure SMTP for outgoing email",
-          link: "/manual/olares/settings/configure-smtp",
+          collapsed: false,
+          items: [
+            {
+              text: "Configure SMTP for outgoing email",
+              link: "/manual/olares/settings/configure-smtp",
+            },
+          ],
         },
         {
           text: "Allocate accelerator resources to an app",

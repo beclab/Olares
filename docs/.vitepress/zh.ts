@@ -308,10 +308,13 @@ const side = {
         {
           text: "设置系统级环境变量",
           link: "/zh/manual/manage-system-env",
-        },
-        {
-          text: "配置 SMTP 发信",
-          link: "/zh/manual/olares/settings/configure-smtp",
+          collapsed: false,
+          items: [
+            {
+              text: "配置 SMTP 发信",
+              link: "/zh/manual/olares/settings/configure-smtp",
+            },
+          ],
         },
         {
           text: "为应用分配算力资源",
