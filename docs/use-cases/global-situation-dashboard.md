@@ -5,8 +5,8 @@ head:
   - - meta
     - name: keywords
       content: "Olares, Global Situation Dashboard, World Monitor, Lares, Olares Router, MCP, local model, travel brief"
-app_version: "1.0.0"
-doc_version: "2.0"
+app_version: "1.0.1"
+doc_version: "2.1"
 doc_updated: "2026-12-16"
 ---
 
@@ -47,9 +47,11 @@ The dashboard keeps collecting data after you close the browser. The first colle
 ### Set up a dedicated key and get the API address
 
 1. In Olares **Settings**, go to **Applications** > **Global Situation Dashboard** > **Environment variables**.
-2. Generate a random key with a password manager. Enter it in `WORLDMONITOR_VALID_KEYS` and save. If the field already contains keys, append a comma followed by the new key. Wait for the app to resume running.
+2. Use a password manager to generate a random key with letters and digits only. Commas separate keys in this field. Enter it in `WORLDMONITOR_VALID_KEYS` and save. If the field already contains keys, append a comma followed by the new key. Wait for the app to resume running.
 3. Under **Entrances**, select **Global Situation Dashboard API** and copy the **Endpoint**. The other entrance opens the map.
-4. Append `/api/mcp` to the API address. Include the path only once. If the address has no protocol, add `https://` at the start.
+4. If the endpoint has no protocol, add `https://` at the start. Remove any trailing slash, then append `/api/mcp` if the path is missing. Copy the complete URL for the next step.
+
+The API entrance is internal. Use Lares on the same Olares device as the dashboard. Give each agent its own key so they have separate MCP rate limits.
 
 This key lets Lares read data the dashboard has collected. News and network outage providers may require separate credentials. Keep the key in the connection settings and out of chats and briefs.
 
@@ -62,10 +64,10 @@ This key lets Lares read data the dashboard has collected. News and network outa
    | --- | --- |
    | Server name | `gsd-review` (used in the prompts below) |
    | Transport | `Streamable HTTP` |
-   | Server URL | `https://<dashboard API host>/api/mcp` |
+   | MCP URL | The complete URL ending in `/api/mcp` from the previous step |
    | Headers | `{"X-WorldMonitor-Key":"<dedicated Lares key>"}` |
 
-3. Replace both placeholders, including the angle brackets. In the header, use only the key you created for Lares, without a `Bearer` prefix. Save the settings and start a new chat.
+3. In **Headers**, replace `<dedicated Lares key>` with just the key you created for Lares. Keep the quotation marks. Omit the angle brackets and the `Bearer` prefix. Save the settings and start a new chat.
 
 ### Check the connection by comparing two countries
 

@@ -5,8 +5,8 @@ head:
   - - meta
     - name: keywords
       content: "Olares, Global Situation Dashboard, World Monitor, Lares, Olares Router, MCP, 本地模型, 出行简报"
-app_version: "1.0.0"
-doc_version: "2.0"
+app_version: "1.0.1"
+doc_version: "2.1"
 doc_updated: "2026-12-16"
 ---
 
@@ -49,25 +49,27 @@ doc_updated: "2026-12-16"
 ### 为 Lares 准备专用密钥和地址
 
 1. 打开 Olares 的 **Settings**，进入 **Applications** > **Global Situation Dashboard** > **Environment variables**。
-2. 用密码管理器生成一串随机字符，填入 `WORLDMONITOR_VALID_KEYS` 并保存。如果已有其他密钥，用英文逗号在末尾追加新密钥，保留原值。等待应用恢复运行。
+2. 用密码管理器生成一串仅含字母和数字的随机密钥，填入 `WORLDMONITOR_VALID_KEYS` 并保存。如果已有其他密钥，用英文逗号在末尾追加新密钥，保留原值。等待应用恢复运行。
 3. 在应用的 **Entrances** 中选择 **Global Situation Dashboard API**，复制 **Endpoint**。打开地图的入口只用于浏览看板。
-4. 在 API 地址末尾加上 `/api/mcp`，确保路径只出现一次。如果复制的地址缺少协议，补上 `https://`。
+4. 如果地址缺少协议，先在开头补上 `https://`。去掉末尾多余的斜杠，如果地址还没有以 `/api/mcp` 结尾，就加上这段路径。复制完整地址，供下一步使用。
+
+API 入口默认仅供内部访问。请使用与看板安装在同一台 Olares 设备上的 Lares。接入多个智能体时，为每个智能体分配独立密钥，避免共用 MCP 限流额度。
 
 这把密钥让 Lares 读取看板已有的数据。它不能替代新闻、网络中断等数据供应商要求的凭据。请将密钥保存在连接设置中，避免发进对话或写进简报。
 
 ### 在 Lares 添加 MCP 服务
 
-1. 打开 Lares，进入 **Settings** > **Models**。如果模型列表为空，点击 **Refresh**，选择 Router 提供的本地模型，确认显示 **Chat ready**。
+1. 打开 Lares，进入 **Settings** > **Models**。如果模型列表为空，点击 **Refresh**。选择 Router 提供的本地模型，确认显示 **Chat ready**。
 2. 进入 **Settings** > **MCP**，点击 **Add server**，按下表填写。
 
    | 设置项 | 填写内容 |
    | --- | --- |
    | 服务名称 | `gsd-review`，下文的提问会用到这个名称 |
    | 连接方式 | `Streamable HTTP` |
-   | 服务地址 | `https://<看板 API 入口>/api/mcp` |
+   | MCP URL | 上一步准备好的完整地址，以 `/api/mcp` 结尾 |
    | Headers | `{"X-WorldMonitor-Key":"<Lares 专用密钥>"}` |
 
-3. 替换尖括号及其中的内容。请求头只填分配给 Lares 的一把密钥，前面无需加 `Bearer`。保存后新建对话。
+3. 在 **Headers** 中，将 `<Lares 专用密钥>` 替换为分配给 Lares 的那一把密钥。保留双引号，去掉尖括号，无需加 `Bearer` 前缀。保存后新建对话。
 
 ### 用一次对比查询检查连接
 
