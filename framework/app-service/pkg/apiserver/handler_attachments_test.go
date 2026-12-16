@@ -50,6 +50,15 @@ func TestAttachmentCapabilitiesResponse(t *testing.T) {
 	if len(server.Capabilities[0].Containers) != 1 || server.Capabilities[0].Containers[0] != "server" {
 		t.Fatalf("folder containers=%#v", server.Capabilities[0].Containers)
 	}
+	if server.Capabilities[0].Permissions != nil || server.Capabilities[1].Permissions != nil {
+		t.Fatalf("non-Bluetooth permissions: %#v", server.Capabilities)
+	}
+	bluetoothPermissions := server.Capabilities[2].Permissions
+	if len(bluetoothPermissions) != 2 ||
+		bluetoothPermissions[0] != appv1alpha1.AttachmentPermissionAudioPlayback ||
+		bluetoothPermissions[1] != appv1alpha1.AttachmentPermissionAudioCapture {
+		t.Fatalf("Bluetooth permissions=%#v", bluetoothPermissions)
+	}
 }
 
 func TestAttachmentCapabilitiesResponseGPURequirement(t *testing.T) {

@@ -7,7 +7,8 @@
 {{- $nodePolicy := dict "users" (list $nodeUser) "actions" (list "read") -}}
 {{- $adminLoopback := dict "expression" `req.client.ip in ["127.0.0.1", "::1"]` -}}
 {{- $adminPolicy := dict "users" (list $adminUser) "actions" (list "read" "delete") "conditions" (list $adminLoopback) -}}
-{{- $accessControl := dict "repositories" (dict "**" (dict "policies" (list $nodePolicy))) "adminPolicy" $adminPolicy -}}
+{{- $sharedRepository := dict "policies" (list $nodePolicy) -}}
+{{- $accessControl := dict "repositories" (dict "public/**" $sharedRepository "internal/**" $sharedRepository) "adminPolicy" $adminPolicy -}}
 {{- $http := dict "address" "0.0.0.0" "port" "5000" "compat" (list "docker2s2") "auth" $auth "accessControl" $accessControl -}}
 {{- /* Search also enables the Mgmt extension in the full zot image. */ -}}
 {{- $extensions := dict "search" (dict "enable" true) -}}
@@ -248,7 +249,7 @@ spec:
             capabilities:
               drop: [ALL]
         - name: zauth
-          image: beclab/zauth:v0.1.0-6817dff
+          image: beclab/zauth:v0.1.0-84f7c3f
           env:
             - name: ZAUTH_ISSUER
               value: {{ $service | quote }}
