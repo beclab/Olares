@@ -174,6 +174,10 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
                 //   link: "/zh/use-cases/deerflow",
                 // },
                 {
+                  text: "Suparagent",
+                  link: "/zh/use-cases/suparagent",
+                },
+                {
                   text: "TradingAgents",
                   link: "/zh/use-cases/tradingagents",
                 },
@@ -603,6 +607,10 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
             {
               text: "RNA Sequencing",
               link: "/zh/use-cases/rna-sequencing",
+            },
+            {
+              text: "Sim",
+              link: "/zh/use-cases/sim",
             },
             {
               text: "OnlyOffice",

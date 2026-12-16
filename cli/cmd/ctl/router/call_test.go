@@ -25,7 +25,8 @@ func TestEveryCallVerbFallsBackToACategory(t *testing.T) {
 	// The verbs Router resolves no default for. Each is listed with its reason
 	// at the check below, because "it needs a model" is a claim about Router's
 	// registry rather than a choice made here.
-	requiresAModel := map[string]bool{"responses": true, "music": true, "3d": true}
+	requiresAModel := map[string]bool{
+		"speech": true, "responses": true, "music": true, "3d": true}
 
 	for _, verb := range callVerbs(t) {
 		// `call models` sits here because it is answered by the data plane
