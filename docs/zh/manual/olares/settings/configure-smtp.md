@@ -254,7 +254,8 @@ Gmail、iCloud、Yahoo 和 Fastmail 在本指南中均使用应用专用密码�
 
 以下邮箱采用 `465` 的直接 SSL/TLS 连接。展开对应邮箱查看凭据获取步骤和完整配置。
 
-:::details QQ 邮箱
+<details>
+<summary>QQ 邮箱</summary>
 
 先获取 QQ 邮箱授权码：
 
@@ -280,9 +281,10 @@ Gmail、iCloud、Yahoo 和 Fastmail 在本指南中均使用应用专用密码�
 
 QQ 邮箱的服务器和 `465` 端口组合可参照[腾讯云 SMTP 参数表](https://www.tencentcloud.com/document/product/1266/71700)。个人 QQ 邮箱使用 `smtp.qq.com`，腾讯企业邮箱使用的地址见下文。
 
-:::
+</details>
 
-:::details 163 和 126 邮箱
+<details>
+<summary>163 和 126 邮箱</summary>
 
 1. 登录 [163 邮箱](https://mail.163.com/)或 [126 邮箱](https://mail.126.com/)。
 2. 在 **设置** 中找到 **POP3/SMTP/IMAP** 或名称相近的协议设置。
@@ -304,9 +306,10 @@ QQ 邮箱的服务器和 `465` 端口组合可参照[腾讯云 SMTP 参数表](h
 | `OLARES_USER_SMTP_USE_SSL` | `true` | `true` |
 | `OLARES_USER_SMTP_SECURITY_PROTOCOLS` | **SSL**，值为 `ssl` | **SSL**，值为 `ssl` |
 
-:::
+</details>
 
-:::details 腾讯企业邮箱
+<details>
+<summary>腾讯企业邮箱</summary>
 
 腾讯企业邮箱通常使用公司的域名，例如 `name@example.com`。即使账号绑定了 QQ 或微信，SMTP 用户名仍应填写完整的企业邮箱地址。
 
@@ -331,4 +334,4 @@ QQ 邮箱的服务器和 `465` 端口组合可参照[腾讯云 SMTP 参数表](h
 
 服务器和端口依据[腾讯云 SMTP 参数表](https://www.tencentcloud.com/document/product/1266/71700)。如果企业管理员提供了特定区域或专用服务地址，以管理员提供的完整参数为准。
 
-:::
+</details>

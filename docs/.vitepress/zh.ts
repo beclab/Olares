@@ -308,7 +308,7 @@ const side = {
         {
           text: "设置系统级环境变量",
           link: "/zh/manual/manage-system-env",
-          collapsed: false,
+          collapsed: true,
           items: [
             {
               text: "配置 SMTP 发信",

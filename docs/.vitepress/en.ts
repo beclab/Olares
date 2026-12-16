@@ -308,7 +308,7 @@ const side = {
         {
           text: "Set system environment variables",
           link: "/manual/manage-system-env",
-          collapsed: false,
+          collapsed: true,
           items: [
             {
               text: "Configure SMTP for outgoing email",

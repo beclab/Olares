@@ -254,7 +254,8 @@ For the first test, use the authenticated email address as the sender. Once basi
 
 These providers use implicit SSL/TLS on port `465`. Expand a provider to view the credential steps and all ten settings.
 
-:::details QQ Mail
+<details>
+<summary>QQ Mail</summary>
 
 First, get a QQ Mail authorization code:
 
@@ -280,9 +281,10 @@ Use this authorization code instead of your QQ login password. See [Tencent's au
 
 Tencent lists this server and port combination in its [SMTP settings table](https://www.tencentcloud.com/document/product/1266/71700). Personal QQ Mail uses `smtp.qq.com`. Tencent Exmail uses the different address listed below.
 
-:::
+</details>
 
-:::details 163 and 126 Mail
+<details>
+<summary>163 and 126 Mail</summary>
 
 1. Sign in to [163 Mail](https://mail.163.com/) or [126 Mail](https://mail.126.com/).
 2. In **Settings**, find **POP3/SMTP/IMAP** or the equivalent protocol settings.
@@ -304,9 +306,10 @@ Tencent lists this server and port combination in its [SMTP settings table](http
 | `OLARES_USER_SMTP_USE_SSL` | `true` | `true` |
 | `OLARES_USER_SMTP_SECURITY_PROTOCOLS` | **SSL**, with the value `ssl` | **SSL**, with the value `ssl` |
 
-:::
+</details>
 
-:::details Tencent Exmail
+<details>
+<summary>Tencent Exmail</summary>
 
 Tencent Exmail typically uses your organization's domain, such as `name@example.com`. Use your full business email address as the SMTP username, even if the account is linked to QQ or WeChat.
 
@@ -331,4 +334,4 @@ Tencent distinguishes between a regular login password and the client-specific p
 
 The server and port follow [Tencent's SMTP settings table](https://www.tencentcloud.com/document/product/1266/71700). If your administrator provides a regional or dedicated server address, use the complete settings they provide.
 
-:::
+</details>
