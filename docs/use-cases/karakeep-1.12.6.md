@@ -208,7 +208,7 @@ To invite users by email, configure the system SMTP settings in Olares. Karakeep
    - `OLARES_USER_SMTP_PASSWORD`: SMTP password or app password.
    - `OLARES_USER_SMTP_FROM_ADDRESS`: Sender email address.
 
-   Also set the encryption variables to match the port. See [Configure SMTP for outgoing email](/manual/olares/settings/configure-smtp) for complete provider settings and app password instructions.
+   Also set the encryption variables to match the port. See [Configure SMTP for outgoing email](/manual/configure-smtp) for complete provider settings and app password instructions.
 
 3. Click **Apply**. Karakeep restarts for the new SMTP settings to take effect.
 

@@ -248,4 +248,4 @@ spec:
 ## 了解更多
 
 - [系统环境变量](/zh/manual/manage-system-env)
-- [配置 SMTP 发信](/zh/manual/olares/settings/configure-smtp)
+- [配置 SMTP 发信](/zh/manual/configure-smtp)

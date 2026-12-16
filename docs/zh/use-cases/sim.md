@@ -28,7 +28,7 @@ Sim 需要 Olares 1.12.7 或更高版本。在应用市场安装 **Sim** 后，�
 |:---|:---|
 | [Sim Chat](https://docs.sim.ai/platform/self-hosting/chat#use-the-sim-hosted-service) | 模型由 Sim 托管。要使用 Chat，请用已订阅付费套餐或有可用额度的 Sim Cloud 账号[创建 Chat 密钥](https://www.sim.ai/selfhost/settings/chat-keys)，然后在 Olares 的 [Sim 应用环境变量](../manual/olares/settings/manage-app-env.md#编辑应用专属变量)中设置 `COPILOT_API_KEY`。 |
 | 工作流调用模型 | 在 [Agent 模块](https://docs.sim.ai/workflows/blocks/agent)中配置模型服务提供商。Sim 不会自动使用 Olares Router 中的默认对话模型。 |
-| [邀请工作区成员](https://docs.sim.ai/platform/permissions#invite-someone-to-a-workspace) | 按[配置 SMTP 发信](/zh/manual/olares/settings/configure-smtp)设置 Olares 系统邮件变量。受邀者还需要有权访问 Sim 私有入口。 |
+| [邀请工作区成员](https://docs.sim.ai/platform/permissions#invite-someone-to-a-workspace) | 按[配置 SMTP 发信](/zh/manual/configure-smtp)设置 Olares 系统邮件变量。受邀者还需要有权访问 Sim 私有入口。 |
 | 工作区文件 | 先[从 Olares 文件管理器下载文件](../manual/olares/files/add-edit-download.md#下载文件)，再到 Sim 工作区的 **Files** > **Upload** [上传文件](https://docs.sim.ai/files#upload-or-create-a-file)。Sim 保存的是副本，原文件的修改不会自动同步。 |
 
 ## 连接 MCP 客户端（可选）

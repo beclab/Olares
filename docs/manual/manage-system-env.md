@@ -9,7 +9,7 @@ head:
 
 Starting from Olares version 1.12.2, you can configure system-level environment variables for applications. This allows you to apply common settings globally without having to configure them for each application individually.
 
-To set up outgoing email, see [Configure SMTP for outgoing email](/manual/olares/settings/configure-smtp) for complete Gmail, iCloud Mail, Yahoo Mail, and Fastmail settings.
+To set up outgoing email, see [Configure SMTP for outgoing email](/manual/configure-smtp) for complete Gmail, iCloud Mail, Yahoo Mail, and Fastmail settings.
 
 The variables are divided into two main categories:
 

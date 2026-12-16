@@ -212,7 +212,7 @@ Karakeep 可以使用 `yt-dlp` 自动从保存的链接下载视频到 Olares。
    - `OLARES_USER_SMTP_PASSWORD`：SMTP 密码或应用密码。
    - `OLARES_USER_SMTP_FROM_ADDRESS`：发件人电子邮件地址。
 
-   同时设置与端口配套的加密变量。完整填写表和应用密码获取步骤见[配置 SMTP 发信](/zh/manual/olares/settings/configure-smtp)。
+   同时设置与端口配套的加密变量。完整填写表和应用密码获取步骤见[配置 SMTP 发信](/zh/manual/configure-smtp)。
 
 3. 点击**应用**。Karakeep 将重启以使新的 SMTP 设置生效。
 

@@ -70,7 +70,7 @@ NocoDB 是一款开源无代码数据库平台，可以将数据库转换成类�
 
 配置 SMTP 后，NocoDB 可以使用指定的发件人地址发送邮件。
 
-邮箱服务器、端口和应用密码获取步骤见[邮箱配置](/zh/manual/olares/settings/configure-smtp#邮箱配置)。按下方步骤将参数填入 NocoDB。
+邮箱服务器、端口和应用密码获取步骤见[邮箱配置](/zh/manual/configure-smtp#邮箱配置)。按下方步骤将参数填入 NocoDB。
 
 1. 点击左下角的个人资料图标，然后进入 **Account Settings**。
 2. 在 **Configure E-mail** 面板中点击 **Configure**。

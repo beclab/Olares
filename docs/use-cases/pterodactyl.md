@@ -237,7 +237,7 @@ Keep a backup of your world and the `tshock/` folder. Prepare a separate server 
 
 ### Can I reset an existing administrator by changing installation values?
 
-The installation values create the first administrator account. To reset an existing account, use Panel's account recovery procedure. Set up SMTP to enable email-based recovery. For provider hostnames, ports, and app passwords, see [Email provider settings](/manual/olares/settings/configure-smtp#email-provider-settings).
+The installation values create the first administrator account. To reset an existing account, use Panel's account recovery procedure. Set up SMTP to enable email-based recovery. For provider hostnames, ports, and app passwords, see [Email provider settings](/manual/configure-smtp#email-provider-settings).
 
 ## Learn more
 

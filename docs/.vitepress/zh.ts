@@ -312,7 +312,7 @@ const side = {
           items: [
             {
               text: "配置 SMTP 发信",
-              link: "/zh/manual/olares/settings/configure-smtp",
+              link: "/zh/manual/configure-smtp",
             },
           ],
         },
