@@ -44,13 +44,13 @@ Olares 账号用于保护应用入口。Linkwarden 账号与 Olares 账号是分
 
 1. 在侧边栏点击 **Collections**，然后点击 **Collections you own** 旁边的 **+**。
 2. 在 **Name** 中输入收藏夹名称，点击 **Create Collection**。本指南以 `Home media apps` 为例。
-3. 点击 **New Link**，在 **Link** 中输入 `https://docs.olares.com/use-cases/jellyfin`。
+3. 点击 **New Link**，在 **Link** 中输入 `https://www.olares.com/docs/use-cases/jellyfin`。
 4. 在 **Collection** 中选择 `Home media apps`，然后点击 **More Options**。
 5. 在 **Name** 中输入 `Jellyfin on Olares`。在 **Tags** 中输入 `home-media` 并从菜单中选择该标签。如果标签尚不存在，选择 **Create "home-media"**。点击 **Create Link**。
 6. 按照第 3 至第 5 步再保存两条链接，使用同一个收藏夹和标签：
 
-   - Navidrome：链接为 `https://docs.olares.com/use-cases/navidrome`，名称为 `Navidrome on Olares`。
-   - Immich：链接为 `https://docs.olares.com/use-cases/immich`，名称为 `Immich on Olares`。
+   - Navidrome：链接为 `https://www.olares.com/docs/use-cases/navidrome`，名称为 `Navidrome on Olares`。
+   - Immich：链接为 `https://www.olares.com/docs/use-cases/immich`，名称为 `Immich on Olares`。
 
 :::info
 收藏夹默认不公开。只有希望其他人阅读其中的链接时才分享收藏夹。

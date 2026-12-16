@@ -40,7 +40,7 @@ Olares focuses on high-performance computing:
 * **Orchestrating resources**: It natively manages hardware resources such as GPUs to power local AI workloads.
 * **Sandboxing**: It enforces strict application isolation, providing a security model that goes beyond standard file servers.
 
-For detailed comparisons, refer to [Compare Olares and NAS](https://blog.olares.com/compare-olares-and-nas/).
+For detailed comparisons, refer to [Compare Olares and NAS](https://www.olares.com/blog/compare-olares-and-nas/).
 <!-- #region faq-why-olares-id -->
 ### Why is an Olares ID required?
 

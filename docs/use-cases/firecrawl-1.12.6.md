@@ -114,7 +114,7 @@ const response = await fetch(`${endpoint}/v2/scrape`, {
   credentials: "include",
   headers: { "Content-Type": "application/json" },
   body: JSON.stringify({
-    url: "https://docs.olares.com/manual/overview.html",
+    url: "https://www.olares.com/docs/manual/overview",
     formats: ["markdown"]
   })
 });
@@ -137,7 +137,7 @@ const response = await fetch(`${endpoint}/v2/crawl`, {
   credentials: "include",
   headers: { "Content-Type": "application/json" },
   body: JSON.stringify({
-    url: "https://docs.olares.com/manual/overview.html",
+    url: "https://www.olares.com/docs/manual/overview",
     limit: 1
   })
 });
@@ -214,7 +214,7 @@ const response = await fetch(`${endpoint}/v2/scrape`, {
   credentials: "include",
   headers: { "Content-Type": "application/json" },
   body: JSON.stringify({
-    url: "https://docs.olares.com/manual/overview.html",
+    url: "https://www.olares.com/docs/manual/overview",
     formats: [
       {
         type: "json",
@@ -252,7 +252,7 @@ const response = await fetch(`${endpoint}/v2/scrape`, {
   credentials: "include",
   headers: { "Content-Type": "application/json" },
   body: JSON.stringify({
-    url: "https://docs.olares.com/zh/manual/overview.html",
+    url: "https://www.olares.com/docs/zh/manual/overview",
     formats: ["markdown", "summary"]
   })
 });

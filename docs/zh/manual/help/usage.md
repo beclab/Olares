@@ -15,7 +15,7 @@ head:
 
 ### Olares 支持运行哪些应用？
 
-[Olares 应用市场](https://market.olares.com/)提供了 Ollama、ComfyUI 和 Open WebUI 等热门开源应用。
+[Olares 应用市场](https://www.olares.com/market/)提供了 Ollama、ComfyUI 和 Open WebUI 等热门开源应用。
 
 如果你有 Docker 使用经验，也可以将应用市场未收录的应用打包为 [Olares 应用 Chart](../../developer/develop/package/chart.md)，并在自己的 Olares 设备上测试。
 

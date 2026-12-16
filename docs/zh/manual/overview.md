@@ -106,7 +106,7 @@ Olares 是一款可以用自然语言操作的开源个人云操作系统，让�
     <span class="doc-map-title">Discord</span>
     <span class="doc-map-desc">加入社区，一起交流并获取帮助</span>
   </a>
-  <a class="doc-map-card" href="https://blog.olares.com/" target="_blank" rel="noopener noreferrer">
+  <a class="doc-map-card" href="https://www.olares.com/blog/" target="_blank" rel="noopener">
     <span class="doc-map-icon"><span class="material-symbols-outlined">newspaper</span></span>
     <span class="doc-map-title">博客</span>
     <span class="doc-map-desc">阅读产品更新、使用指南与深度文章</span>

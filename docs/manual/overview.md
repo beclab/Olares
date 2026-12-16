@@ -106,7 +106,7 @@ Find answers when you're stuck, and join the community to share setups and stay 
     <span class="doc-map-title">Discord</span>
     <span class="doc-map-desc">Join the community to chat and get help</span>
   </a>
-  <a class="doc-map-card" href="https://blog.olares.com/" target="_blank" rel="noopener noreferrer">
+  <a class="doc-map-card" href="https://www.olares.com/blog/" target="_blank" rel="noopener">
     <span class="doc-map-icon"><span class="material-symbols-outlined">newspaper</span></span>
     <span class="doc-map-title">Blog</span>
     <span class="doc-map-desc">Read product updates, guides, and deep dives</span>
@@ -116,7 +116,7 @@ Find answers when you're stuck, and join the community to share setups and stay 
     <span class="doc-map-title">YouTube</span>
     <span class="doc-map-desc">Watch tutorials, demos, and walkthroughs</span>
   </a>
-  <a class="doc-map-card" href="https://www.olares.com/forum/" target="_blank" rel="noopener noreferrer">
+  <a class="doc-map-card" href="https://www.olares.com/forum/" target="_blank" rel="noopener">
     <span class="doc-map-icon"><span class="material-symbols-outlined">forum</span></span>
     <span class="doc-map-title">Forum</span>
     <span class="doc-map-desc">Ask questions and share setups with other users</span>
