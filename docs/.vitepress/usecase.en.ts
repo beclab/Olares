@@ -597,6 +597,10 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
               link: "/use-cases/rna-sequencing",
             },
             {
+              text: "Sim",
+              link: "/use-cases/sim",
+            },
+            {
               text: "OnlyOffice",
               link: "/use-cases/onlyoffice",
               collapsed: true,

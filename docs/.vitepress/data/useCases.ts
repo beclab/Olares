@@ -117,6 +117,7 @@ export const useCases: UseCase[] = [
   { title: "Penpot", link: "/use-cases/penpot", category: "Productivity", description: "Self-hosted design workspace, with Cursor via MCP", descriptionZh: "自托管设计工作空间，可通过 MCP 接入 Cursor" },
   { title: "Plane", link: "/use-cases/plane", category: "Productivity", description: "Self-hosted project management", descriptionZh: "自托管的项目管理" },
   { title: "RNA Sequencing", link: "/use-cases/rna-sequencing", category: "Productivity", description: "GPU-accelerated single-cell RNA analysis", descriptionZh: "GPU 加速的单细胞 RNA 测序分析" },
+  { title: "Sim", link: "/use-cases/sim", category: "Productivity", description: "Build workflows and call them from Lares", descriptionZh: "搭建工作流并通过 Lares 调用" },
   { title: "OnlyOffice", link: "/use-cases/onlyoffice", category: "Productivity", description: "Edit documents in your browser", descriptionZh: "在浏览器中编辑文档" },
   { title: "JupyterHub", link: "/use-cases/jupyterhub", category: "Developer tools", description: "Multi-user Jupyter notebook environment", descriptionZh: "多用户 Jupyter Notebook 环境" },
   { title: "Supabase", link: "/use-cases/supabase", category: "Developer tools", description: "Prepare a private app backend with Lares and MCP", descriptionZh: "通过 Lares 和 MCP 配置应用的私有后端" },
