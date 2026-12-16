@@ -8,7 +8,6 @@ import (
 	"github.com/beclab/Olares/daemon/internel/watcher"
 	"github.com/beclab/Olares/daemon/pkg/cluster/state"
 	"github.com/beclab/Olares/daemon/pkg/commands"
-	"github.com/beclab/Olares/daemon/pkg/containerd"
 	"github.com/beclab/Olares/daemon/pkg/utils"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -79,7 +78,7 @@ func envValue(obj map[string]any) string {
 	return val
 }
 
-func handleSystemEnvEvent(ctx context.Context, eventType watch.EventType, obj map[string]any) {
+func handleSystemEnvEvent(_ context.Context, eventType watch.EventType, obj map[string]any) {
 	klog.V(5).Infof("systemenv event: %s", eventType)
 
 	envName, _ := obj["envName"].(string)
@@ -107,7 +106,7 @@ func handleSystemEnvEvent(ctx context.Context, eventType watch.EventType, obj ma
 		return
 	}
 
-	if envName != "OLARES_SYSTEM_CDN_SERVICE" && envName != "OLARES_SYSTEM_REMOTE_SERVICE" && envName != "OLARES_SYSTEM_DOCKERHUB_SERVICE" {
+	if envName != "OLARES_SYSTEM_CDN_SERVICE" && envName != "OLARES_SYSTEM_REMOTE_SERVICE" {
 		return
 	}
 
@@ -129,17 +128,6 @@ func handleSystemEnvEvent(ctx context.Context, eventType watch.EventType, obj ma
 			commands.OLARES_REMOTE_SERVICE = val
 			klog.Infof("updated OLARES_REMOTE_SERVICE: %s -> %s", old, val)
 		}
-	case "OLARES_SYSTEM_DOCKERHUB_SERVICE":
-		go func(endpoint string) {
-			if updated, err := containerd.EnsureRegistryMirror(ctx, containerd.DefaultRegistryName, endpoint); err != nil {
-				klog.Errorf("failed to ensure docker.io mirror endpoint %s: %v", endpoint, err)
-				return
-			} else if updated {
-				klog.Infof("ensured docker.io mirror endpoint: %s", endpoint)
-			} else {
-				klog.V(5).Infof("docker.io mirror endpoint already present: %s", endpoint)
-			}
-		}(val)
 	}
 }
 
