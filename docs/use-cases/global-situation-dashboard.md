@@ -5,8 +5,8 @@ head:
   - - meta
     - name: keywords
       content: "Olares, Global Situation Dashboard, World Monitor, Lares, Olares Router, MCP, local model, travel brief"
-app_version: "1.0.1"
-doc_version: "2.1"
+app_version: "1.0.2"
+doc_version: "2.2"
 doc_updated: "2026-12-16"
 ---
 
@@ -44,36 +44,46 @@ The dashboard keeps collecting data after you close the browser. The first colle
 
 ## Connect the dashboard to Lares
 
-### Set up a dedicated key and get the API address
+### Open MCP Setup on the dashboard
 
-1. In Olares **Settings**, go to **Applications** > **Global Situation Dashboard** > **Environment variables**.
-2. Use a password manager to generate a random key with letters and digits only. Commas separate keys in this field. Enter it in `WORLDMONITOR_VALID_KEYS` and save. If the field already contains keys, append a comma followed by the new key. Wait for the app to resume running.
-3. Under **Entrances**, select **Global Situation Dashboard API** and copy the **Endpoint**. The other entrance opens the map.
-4. If the endpoint has no protocol, add `https://` at the start. Remove any trailing slash, then append `/api/mcp` if the path is missing. Copy the complete URL for the next step.
+Use Lares and the dashboard on the same Olares device. The dashboard generates an MCP key on first install. You can use it right away in Lares.
 
-The API entrance is internal. Use Lares on the same Olares device as the dashboard. Give each agent its own key so they have separate MCP rate limits.
+Click **MCP Setup** at the top right of the dashboard. In a narrow window, look for the plug icon next to the settings gear.
 
-This key lets Lares read data the dashboard has collected. News and network outage providers may require separate credentials. Keep the key in the connection settings and out of chats and briefs.
+![MCP Setup button with a plug icon in the dashboard toolbar](/images/manual/use-cases/gsd-toolbar-en.jpg#bordered)
+
+In **Connect Lares or other MCP clients**, locate **MCP URL** and **Lares · Headers JSON**. Keep the dialog open to copy each value in turn. You can copy the key and JSON while they are hidden.
+
+![Copy buttons next to the masked key and Headers JSON, with a link to open a separate window](/images/manual/use-cases/gsd-headers-en.jpg#bordered)
 
 ### Add the MCP server in Lares
 
-1. Open **Settings** > **Models** in Lares. If the list is empty, click **Refresh**. Select the local model from Router and check that **Chat ready** appears.
-2. Go to **Settings** > **MCP**, click **Add server**, and enter the following values.
+1. In Lares, go to **Settings** > **Models**. Check that Olares Router offers an available model that supports tool calls.
+2. Go to **Settings** > **MCP** and click **Add server**. Enter `gsd-dashboard` for **Server name** and select **Streamable HTTP** for **Transport**.
+3. On the dashboard, click **Copy URL**. Paste the address into **MCP URL** in Lares. It already ends in `/api/mcp`.
+4. Back on the dashboard, click **Copy JSON**. In Lares, select the entire `{}` in **Headers** and paste the complete JSON object. The screenshot uses an example URL and a placeholder key. Use the values from your dashboard.
 
-   | Setting | Value |
-   | --- | --- |
-   | Server name | `gsd-review` (used in the prompts below) |
-   | Transport | `Streamable HTTP` |
-   | MCP URL | The complete URL ending in `/api/mcp` from the previous step |
-   | Headers | `{"X-WorldMonitor-Key":"<dedicated Lares key>"}` |
+   ![Lares MCP server form showing the server name, transport, example URL, and sample headers](/images/manual/use-cases/gsd-lares-mcp.jpg#bordered)
 
-3. In **Headers**, replace `<dedicated Lares key>` with just the key you created for Lares. Keep the quotation marks. Omit the angle brackets and the `Bearer` prefix. Save the settings and start a new chat.
+5. Click **Save**, start a new chat, and select an available local model. If you chose a different server name, replace `gsd-dashboard` in the prompts below with that name.
+
+:::tip If pasting leaves a field empty or inserts old text
+Click **Paste not working? Open in a separate window** at the bottom of the dashboard dialog. Copy each value from that window and check it in Lares before copying the next one.
+:::
+
+The Headers JSON contains your key. Paste it only into connection settings and keep it out of chats and briefs. The MCP key gives Lares access to data the dashboard has collected. Some providers require separate credentials.
+
+:::details Optional: Give each agent its own key
+For separate MCP rate limits, open **Settings** > **Applications** > **Global Situation Dashboard** > **Environment variables** in Olares. Use a password manager to generate a different random key for each agent. Enter the keys in `WORLDMONITOR_VALID_KEYS`, separated by commas. Keep any existing custom keys still in use.
+
+Save and wait for the app to resume running. Custom keys replace the generated key and also enable REST API access. The dialog provides only the first custom key. For other keys, replace only the value of `X-WorldMonitor-Key` in the client's **Headers**. Update any clients that used the generated key.
+:::
 
 ### Check the connection by comparing two countries
 
 Send this prompt in Lares.
 
-> Use only get_country_risk on gsd-review. Query the Country Instability Index for Germany (DE) and France (FR) separately. Show each country's combinedScore and data timestamp, including the time zone. If upstreamUnavailable is true, write “Data not ready.” Don't search the web or fill gaps from memory.
+> Use only get_country_risk on gsd-dashboard. Query the Country Instability Index for Germany (DE) and France (FR) separately. Show each country's combinedScore and data timestamp, including the time zone. If upstreamUnavailable is true, write “Data not ready.” Don't search the web or fill gaps from memory.
 
 Expand the activity in the response. Look for two `get_country_risk` calls with `country_code` set to `DE` and `FR`. If the scores match, check the country codes and calculation times to make sure Lares queried both countries.
 
@@ -85,7 +95,7 @@ For example, at 10:05:27 UTC on December 16, 2026, both countries had a `combine
 
 Continue in the same chat. The dashboard returns both news stories and advisories. To focus on media coverage, ask Lares to select only articles, even if fewer than two qualify.
 
-> Use only get_news_intelligence on gsd-review with country="DE" and limit=3. From the articles under gdelt-intel.topics, select up to two headlines that explicitly mention Germany, Frankfurt, or Cologne. Exclude advisories. Show the title, source, original link, entry time, and stale flag for each. Keep the collection time separate from the original publication time. Does any article mention trains from Frankfurt Airport to Cologne? If there's no evidence, write “Unable to confirm.” Don't search the web.
+> Use only get_news_intelligence on gsd-dashboard with country="DE" and limit=3. From the articles under gdelt-intel.topics, select up to two headlines that explicitly mention Germany, Frankfurt, or Cologne. Exclude advisories. Show the title, source, original link, entry time, and stale flag for each. Keep the collection time separate from the original publication time. Does any article mention trains from Frankfurt Airport to Cologne? If there's no evidence, write “Unable to confirm.” Don't search the web.
 
 In our example, Lares initially included a two-week-old embassy advisory. The filter above left one APA story about Germany's plans for fusion power. Its entry time was 07:00 UTC on December 16, 2026, and the cache was stale. The story didn't mention the route.
 
@@ -95,7 +105,7 @@ You could write “The coverage doesn't mention trains from the airport to Colog
 
 If you have a video meeting on the day you arrive, ask a follow-up question.
 
-> Call get_infrastructure_status on gsd-review once with dataset=["outages","connectivity"], country="DE", and limit=2. Show the values of outages, countries, and stale. If data is missing or stale, write “Unable to confirm.” Don't guess which countries are monitored or whether the venue's Wi-Fi works.
+> Call get_infrastructure_status on gsd-dashboard once with dataset=["outages","connectivity"], country="DE", and limit=2. Show the values of outages, countries, and stale. If data is missing or stale, write “Unable to confirm.” Don't guess which countries are monitored or whether the venue's Wi-Fi works.
 
 Our query returned `outages: null`, `countries: []`, and `stale: true`. The dashboard had no usable network observations for Germany, so keep “Unable to confirm” in the brief. Even a national reading of `normal` leaves the venue's Wi-Fi to check separately.
 
@@ -135,7 +145,7 @@ Lares identified the key phrase, “Trains will temporarily skip Frankfurt Airpo
 
 ### Check stock indexes and the euro exchange rate
 
-> Use only gsd-review. Query ^GSPC and ^IXIC with get_market_data and EURUSD in ecb-fx-rates with get_economic_data. Return exactly three lines with just the symbol, value, unit, and UTC time or reference date. Use priceAt for the indexes and the reference date for the exchange rate. Omit changes and cache timestamps.
+> Use only gsd-dashboard. Query ^GSPC and ^IXIC with get_market_data and EURUSD in ecb-fx-rates with get_economic_data. Return exactly three lines with just the symbol, value, unit, and UTC time or reference date. Use priceAt for the indexes and the reference date for the exchange rate. Omit changes and cache timestamps.
 
 In this example, the two indexes have different quote times even though we requested both in the same message.
 
@@ -147,7 +157,7 @@ In this example, the two indexes have different quote times even though we reque
 
 ### Check when an earthquake occurred
 
-> Use only get_natural_disasters on gsd-review with dataset=["earthquakes"], since_days=1, and limit=2. List up to two earthquakes from the past day. Include the location, magnitude, time, and source. Use occurredAt for the event time and show cached_at separately as the cache update time.
+> Use only get_natural_disasters on gsd-dashboard with dataset=["earthquakes"], since_days=1, and limit=2. List up to two earthquakes from the past day. Include the location, magnitude, time, and source. Use occurredAt for the event time and show cached_at separately as the cache update time.
 
 This query covers the world. Our two USGS records were from Papua New Guinea and Mexico, both outside Germany. The first earthquake occurred at 08:09 UTC on December 16, 2026. The cache updated at 10:05 UTC. Use 08:09 for the event in your timeline.
 
@@ -159,7 +169,7 @@ Check that the selected model supports tool calls and that the server name match
 
 ### Why do I get a sign-in page or a 401 response?
 
-For a sign-in page, check that you copied the **Global Situation Dashboard API** endpoint and included `/api/mcp` exactly once. For a `401` response, check the `X-WorldMonitor-Key` header and key value. Make sure the app has finished applying the settings.
+If you see a sign-in page, copy **MCP URL** again from **MCP Setup**. The dashboard and key window addresses both require sign-in. For a `401` response, copy the complete **Headers JSON** again, replace **Headers** in Lares, save, and start a new chat. If you use a custom key, check that it is still listed in `WORLDMONITOR_VALID_KEYS`.
 
 ### Why does an outage-only query return “data fetch failed”?
 
