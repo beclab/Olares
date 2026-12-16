@@ -115,10 +115,6 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
                   link: "/zh/use-cases/mempalace",
                 },
                 {
-                  text: "Multica",
-                  link: "/zh/use-cases/multica",
-                },
-                {
                   text: "OpenCode",
                   link: "/zh/use-cases/opencode",
                   collapsed: true,
@@ -162,10 +158,6 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
                   link: "/zh/use-cases/pool-cli",
                 },                
                 {
-                  text: "Paperclip",
-                  link: "/zh/use-cases/paperclip",
-                },
-                {
                   text: "DeerFlow 2.0",
                   link: "/zh/use-cases/deerflow2",
                 },
@@ -174,16 +166,30 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
                 //   link: "/zh/use-cases/deerflow",
                 // },
                 {
-                  text: "Suparagent",
-                  link: "/zh/use-cases/suparagent",
-                },
-                {
                   text: "TradingAgents",
                   link: "/zh/use-cases/tradingagents",
                 },
                 {
                   text: "NOFX",
                   link: "/zh/use-cases/nofx",
+                },
+              ],
+            },
+            {
+              text: "智能体团队",
+              collapsed: true,
+              items: [
+                {
+                  text: "Multica",
+                  link: "/zh/use-cases/multica",
+                },
+                {
+                  text: "Paperclip",
+                  link: "/zh/use-cases/paperclip",
+                },
+                {
+                  text: "Suparagent",
+                  link: "/zh/use-cases/suparagent",
                 },
               ],
             },

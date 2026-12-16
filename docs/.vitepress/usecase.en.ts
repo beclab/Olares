@@ -115,10 +115,6 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
                   link: "/use-cases/mempalace",
                 },
                 {
-                  text: "Multica",
-                  link: "/use-cases/multica",
-                },
-                {
                   text: "OpenCode",
                   link: "/use-cases/opencode",
                   collapsed: true,
@@ -162,10 +158,6 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
                   link: "/use-cases/pool-cli",
                 },                
                 {
-                  text: "Paperclip",
-                  link: "/use-cases/paperclip",
-                },
-                {
                   text: "DeerFlow 2.0",
                   link: "/use-cases/deerflow2",
                 },
@@ -174,16 +166,30 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
                 //   link: "/use-cases/deerflow",
                 // },
                 {
-                  text: "Suparagent",
-                  link: "/use-cases/suparagent",
-                },
-                {
                   text: "TradingAgents",
                   link: "/use-cases/tradingagents",
                 },
                 {
                   text: "NOFX",
                   link: "/use-cases/nofx",
+                },
+              ],
+            },
+            {
+              text: "Agent teams",
+              collapsed: true,
+              items: [
+                {
+                  text: "Multica",
+                  link: "/use-cases/multica",
+                },
+                {
+                  text: "Paperclip",
+                  link: "/use-cases/paperclip",
+                },
+                {
+                  text: "Suparagent",
+                  link: "/use-cases/suparagent",
                 },
               ],
             },
