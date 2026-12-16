@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/beclab/Olares/framework/app-service/pkg/attachments"
+	"github.com/beclab/Olares/framework/app-service/pkg/deviceaccess"
 	"github.com/beclab/Olares/framework/app-service/pkg/deviceinventory"
 	"os"
 	"sort"
@@ -30,7 +31,14 @@ const (
 	attachmentVolumePrefix               = "olares-attachment-"
 	deviceResourcePrefix                 = "devices.bytetrade.io/"
 	bluezVolumeName                      = "olares-bluez"
-	bluezProxyContainerName              = "bluez-dbus-proxy"
+	bluezProxyContainerName              = deviceaccess.GatewayContainerName
+	audioProxyContainerName              = "bluetooth-audio-proxy"
+	audioProxyPrepareContainerName       = "bluetooth-audio-proxy-prepare"
+	audioVolumeName                      = attachmentVolumePrefix + "audio"
+	audioBrokerVolumeName                = attachmentVolumePrefix + "audio-broker"
+	audioProxyTmpVolumeName              = attachmentVolumePrefix + "audio-proxy-tmp"
+	deviceAccessRuntimeVolumeName        = attachmentVolumePrefix + "device-access-runtime"
+	deviceAccessTokenVolumeName          = attachmentVolumePrefix + "device-access-token"
 )
 
 const deviceInventoryAnnotation = deviceinventory.Annotation
@@ -119,9 +127,16 @@ func cleanupManagedAttachments(tpl *corev1.PodTemplateSpec, managedBefore bool) 
 		volumes = append(volumes, volume)
 	}
 	tpl.Spec.Volumes = volumes
+	initContainers := tpl.Spec.InitContainers[:0]
+	for _, container := range tpl.Spec.InitContainers {
+		if container.Name != audioProxyPrepareContainerName {
+			initContainers = append(initContainers, container)
+		}
+	}
+	tpl.Spec.InitContainers = initContainers
 	containers := tpl.Spec.Containers[:0]
 	for _, container := range tpl.Spec.Containers {
-		if container.Name == bluezProxyContainerName {
+		if container.Name == bluezProxyContainerName || container.Name == audioProxyContainerName {
 			continue
 		}
 		mounts := container.VolumeMounts[:0]
@@ -134,7 +149,7 @@ func cleanupManagedAttachments(tpl *corev1.PodTemplateSpec, managedBefore bool) 
 		container.VolumeMounts = mounts
 		envs := container.Env[:0]
 		for _, env := range container.Env {
-			if env.Name != "DBUS_SYSTEM_BUS_ADDRESS" {
+			if env.Name != "DBUS_SYSTEM_BUS_ADDRESS" && env.Name != "PULSE_SERVER" {
 				envs = append(envs, env)
 			}
 		}
@@ -315,8 +330,18 @@ func (h *Handler) injectAttachments(ctx context.Context, tpl *corev1.PodTemplate
 	}
 	if len(bluetoothAttachments) > 0 {
 		resources, adapters := h.bluetoothSelectionMetadata(ctx, bluetoothAttachments)
-		if err := injectBluetooth(tpl, capabilities["device.bluetooth"], resources, adapters); err != nil {
+		permissions := bluetoothAttachmentPermissions(bluetoothAttachments)
+		if err := injectBluetooth(tpl, capabilities["device.bluetooth"], resources, adapters, permissions); err != nil {
 			return err
+		}
+		if containsString(permissions, appv1alpha1.AttachmentPermissionAudioCapture) || containsString(permissions, appv1alpha1.AttachmentPermissionAudioPlayback) {
+			audioTargets := capabilities["device.audio"]
+			if len(audioTargets) == 0 {
+				audioTargets = capabilities["device.bluetooth"]
+			}
+			if err := injectBluetoothAudio(tpl, audioTargets); err != nil {
+				return err
+			}
 		}
 	}
 	if deviceAttached {
@@ -489,20 +514,45 @@ func findContainer(tpl *corev1.PodTemplateSpec, name string) *corev1.Container {
 	return nil
 }
 
-func injectBluetooth(tpl *corev1.PodTemplateSpec, targets, resources, adapters []string) error {
+func bluetoothAttachmentPermissions(attachments []appv1alpha1.Attachment) []string {
+	unique := make(map[string]struct{})
+	for _, attachment := range attachments {
+		for _, permission := range attachment.Permissions {
+			unique[permission] = struct{}{}
+		}
+	}
+	result := make([]string, 0, len(unique))
+	for permission := range unique {
+		result = append(result, permission)
+	}
+	sort.Strings(result)
+	return result
+}
+
+func injectBluetooth(tpl *corev1.PodTemplateSpec, targets, resources, adapters, permissions []string) error {
 	image := os.Getenv("BLUEZ_DBUS_PROXY_IMAGE")
 	if image == "" {
 		return fmt.Errorf("BLUEZ_DBUS_PROXY_IMAGE is required when bluetooth is enabled")
 	}
 	socketType := corev1.HostPathSocket
+	directoryType := corev1.HostPathDirectoryOrCreate
+	tokenExpirationSeconds := int64(600)
+	tokenDefaultMode := int32(0444)
 	tpl.Spec.Volumes = append(tpl.Spec.Volumes,
 		corev1.Volume{Name: bluezVolumeName, VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}},
 		corev1.Volume{Name: attachmentVolumePrefix + "bluez-host", VolumeSource: corev1.VolumeSource{HostPath: &corev1.HostPathVolumeSource{Path: "/run/dbus/system_bus_socket", Type: &socketType}}},
+		corev1.Volume{Name: deviceAccessRuntimeVolumeName, VolumeSource: corev1.VolumeSource{HostPath: &corev1.HostPathVolumeSource{
+			Path: "/run/olares-device-access", Type: &directoryType,
+		}}},
+		corev1.Volume{Name: deviceAccessTokenVolumeName, VolumeSource: corev1.VolumeSource{Projected: &corev1.ProjectedVolumeSource{
+			DefaultMode: &tokenDefaultMode,
+			Sources: []corev1.VolumeProjection{{ServiceAccountToken: &corev1.ServiceAccountTokenProjection{
+				Audience: "olares-device-access", ExpirationSeconds: &tokenExpirationSeconds, Path: "token",
+			}}},
+		}}},
 	)
 	tpl.Spec.Containers = append(tpl.Spec.Containers, corev1.Container{
 		Name: bluezProxyContainerName, Image: image,
-		Command: []string{"sh", "-ec"},
-		Args:    []string{"umask 0000; exec xdg-dbus-proxy unix:path=/run/dbus/system_bus_socket /run/olares-bluez/system_bus_socket --filter --talk=org.bluez --talk=org.freedesktop.DBus"},
 		SecurityContext: &corev1.SecurityContext{
 			AllowPrivilegeEscalation: ptr.To(false),
 			AppArmorProfile:          &corev1.AppArmorProfile{Type: corev1.AppArmorProfileTypeUnconfined},
@@ -513,10 +563,15 @@ func injectBluetooth(tpl *corev1.PodTemplateSpec, targets, resources, adapters [
 		Env: []corev1.EnvVar{
 			{Name: "OLARES_BLUETOOTH_RESOURCES", Value: strings.Join(resources, ",")},
 			{Name: "OLARES_BLUETOOTH_ADAPTERS", Value: strings.Join(adapters, ",")},
+			{Name: "OLARES_BLUETOOTH_PERMISSIONS", Value: strings.Join(permissions, ",")},
+			{Name: "DEVICE_ACCESS_AGENT_SOCKET", Value: "/run/olares-device-access/agent.sock"},
+			{Name: "DEVICE_ACCESS_TOKEN_FILE", Value: "/var/run/secrets/olares-device-access/token"},
 		},
 		VolumeMounts: []corev1.VolumeMount{
 			{Name: attachmentVolumePrefix + "bluez-host", MountPath: "/run/dbus/system_bus_socket", ReadOnly: true},
 			{Name: bluezVolumeName, MountPath: "/run/olares-bluez"},
+			{Name: deviceAccessRuntimeVolumeName, MountPath: "/run/olares-device-access", ReadOnly: true},
+			{Name: deviceAccessTokenVolumeName, MountPath: "/var/run/secrets/olares-device-access", ReadOnly: true},
 		},
 		StartupProbe: &corev1.Probe{
 			ProbeHandler:     corev1.ProbeHandler{Exec: &corev1.ExecAction{Command: []string{"test", "-S", "/run/olares-bluez/system_bus_socket"}}},
@@ -536,6 +591,78 @@ func injectBluetooth(tpl *corev1.PodTemplateSpec, targets, resources, adapters [
 		}
 		container.VolumeMounts = append(container.VolumeMounts, corev1.VolumeMount{Name: bluezVolumeName, MountPath: "/run/olares-bluez"})
 		container.Env = append(container.Env, corev1.EnvVar{Name: "DBUS_SYSTEM_BUS_ADDRESS", Value: "unix:path=/run/olares-bluez/system_bus_socket"})
+	}
+	return nil
+}
+
+func injectBluetoothAudio(tpl *corev1.PodTemplateSpec, targets []string) error {
+	if len(targets) == 0 {
+		return fmt.Errorf("Bluetooth audio permission requires device.bluetooth target containers")
+	}
+	image := os.Getenv("BLUETOOTH_AUDIO_PROXY_IMAGE")
+	if image == "" {
+		return fmt.Errorf("BLUETOOTH_AUDIO_PROXY_IMAGE is required when Bluetooth audio is enabled")
+	}
+	hostPathType := corev1.HostPathDirectoryOrCreate
+	tpl.Spec.Volumes = append(tpl.Spec.Volumes,
+		corev1.Volume{Name: audioVolumeName, VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}},
+		corev1.Volume{Name: audioBrokerVolumeName, VolumeSource: corev1.VolumeSource{HostPath: &corev1.HostPathVolumeSource{Path: "/run/olares-audio-broker", Type: &hostPathType}}},
+		corev1.Volume{Name: audioProxyTmpVolumeName, VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}},
+	)
+	tpl.Spec.InitContainers = append(tpl.Spec.InitContainers, corev1.Container{
+		Name:    audioProxyPrepareContainerName,
+		Image:   image,
+		Command: []string{"sh", "-ec"},
+		Args:    []string{"chown 65532:65532 /tmp && chmod 0700 /tmp && chmod 0777 /run/olares-audio"},
+		SecurityContext: &corev1.SecurityContext{
+			AllowPrivilegeEscalation: ptr.To(false),
+			ReadOnlyRootFilesystem:   ptr.To(true),
+			RunAsNonRoot:             ptr.To(false),
+			RunAsUser:                ptr.To(int64(0)),
+		},
+		VolumeMounts: []corev1.VolumeMount{
+			{Name: audioVolumeName, MountPath: "/run/olares-audio"},
+			{Name: audioProxyTmpVolumeName, MountPath: "/tmp"},
+		},
+	})
+	tpl.Spec.Containers = append(tpl.Spec.Containers, corev1.Container{
+		Name:  audioProxyContainerName,
+		Image: image,
+		SecurityContext: &corev1.SecurityContext{
+			AllowPrivilegeEscalation: ptr.To(false),
+			ReadOnlyRootFilesystem:   ptr.To(true),
+			RunAsNonRoot:             ptr.To(true),
+			RunAsUser:                ptr.To(int64(65532)),
+			RunAsGroup:               ptr.To(int64(deviceaccess.AgentClientGID)),
+		},
+		Env: []corev1.EnvVar{
+			{Name: "AUDIO_BROKER_SOCKET", Value: "/run/olares-audio-broker/control.sock"},
+			{Name: "AUDIO_PROXY_RUNTIME_DIR", Value: "/run/olares-audio"},
+			{Name: "DEVICE_ACCESS_AGENT_SOCKET", Value: "/run/olares-device-access/agent.sock"},
+			{Name: "DEVICE_ACCESS_TOKEN_FILE", Value: "/var/run/secrets/olares-device-access/token"},
+		},
+		VolumeMounts: []corev1.VolumeMount{
+			{Name: audioVolumeName, MountPath: "/run/olares-audio"},
+			{Name: audioBrokerVolumeName, MountPath: "/run/olares-audio-broker", ReadOnly: true},
+			{Name: audioProxyTmpVolumeName, MountPath: "/tmp"},
+			{Name: deviceAccessRuntimeVolumeName, MountPath: "/run/olares-device-access", ReadOnly: true},
+			{Name: deviceAccessTokenVolumeName, MountPath: "/var/run/secrets/olares-device-access", ReadOnly: true},
+		},
+		// Only the Pod-local sound server gates the Pod. The host broker is
+		// dialed per stream, and Pod readiness must not depend on it.
+		StartupProbe: &corev1.Probe{
+			ProbeHandler:     corev1.ProbeHandler{Exec: &corev1.ExecAction{Command: []string{"test", "-S", "/run/olares-audio/pulse/native"}}},
+			PeriodSeconds:    1,
+			FailureThreshold: 60,
+		},
+	})
+	for _, target := range targets {
+		container := findContainer(tpl, target)
+		if container == nil {
+			return fmt.Errorf("target container %s not found", target)
+		}
+		container.VolumeMounts = append(container.VolumeMounts, corev1.VolumeMount{Name: audioVolumeName, MountPath: "/run/olares-audio"})
+		container.Env = append(container.Env, corev1.EnvVar{Name: "PULSE_SERVER", Value: "unix:/run/olares-audio/pulse/native"})
 	}
 	return nil
 }

@@ -1,0 +1,16 @@
+FROM golang:1.26.0 AS builder
+
+WORKDIR /src
+COPY go.mod go.sum ./
+COPY pkg/audiobroker ./pkg/audiobroker
+COPY pkg/deviceaccess ./pkg/deviceaccess
+COPY pkg/deviceinventory ./pkg/deviceinventory
+COPY cmd/bluetooth-audio-proxy ./cmd/bluetooth-audio-proxy
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/bluetooth-audio-proxy ./cmd/bluetooth-audio-proxy
+
+FROM alpine:3.21
+RUN apk add --no-cache pulseaudio pulseaudio-utils ca-certificates
+COPY --from=builder /out/bluetooth-audio-proxy /usr/local/bin/bluetooth-audio-proxy
+ENV HOME=/tmp
+ENTRYPOINT ["/usr/local/bin/bluetooth-audio-proxy"]
+USER 65532:65532

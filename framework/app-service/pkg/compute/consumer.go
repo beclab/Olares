@@ -4,10 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/beclab/Olares/framework/app-service/pkg/constants"
+	"maps"
+	"math"
 	"sort"
 	"strings"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/appcfg"
+	"github.com/beclab/Olares/framework/app-service/pkg/nodememory"
 	"github.com/beclab/Olares/framework/app-service/pkg/prometheus"
 	"github.com/beclab/Olares/framework/app-service/pkg/utils"
 
@@ -44,7 +48,9 @@ func ConsumerRequirements(appConfig *appcfg.ApplicationConfig) ([]Requirement, e
 		if !ok {
 			return nil, fmt.Errorf("no compute mode selected for GPU consumer %s", consumer.Name)
 		}
-		out = append(out, ConsumerRequirement(consumer, mode))
+		req := ConsumerRequirement(consumer, mode)
+		req.requiredAffinity = compileNodeSelectors(appConfig.GPUNodeSelectors[consumer.Name])
+		out = append(out, req)
 	}
 	return out, nil
 }
@@ -185,7 +191,7 @@ func consumersInstallable(ctx context.Context, c client.Client, appConfig *appcf
 	if err != nil {
 		return err
 	}
-	pressure, err := FetchPressureSnapshot(ctx)
+	pressure, err := fetchLaunchPressure(ctx)
 	if err != nil {
 		return err
 	}
@@ -364,29 +370,23 @@ func podsOnNode(req Requirement, rows []Allocation) map[string]int64 {
 	for _, row := range rows {
 		cards[row.NodeName]++
 	}
-	out := make(map[string]int64, len(cards))
 	for node, n := range cards {
-		switch req.PerPod {
-		case appcfg.PerPodAll:
-			out[node] = 1
-		case appcfg.PerPodSplit:
-			k := int64(len(rows)) / int64(maxInt32(req.Replicas, 1))
-			if k < 1 {
-				k = 1
-			}
-			out[node] = n / k
-		default:
-			out[node] = n
-		}
+		cards[node] = selectedPodsOnNode(req, int64(len(rows)), n)
 	}
-	return out
+	return cards
 }
 
-func maxInt32(a, b int32) int32 {
-	if a > b {
-		return a
+func selectedPodsOnNode(req Requirement, totalCards, nodeCards int64) int64 {
+	switch req.PerPod {
+	case appcfg.PerPodSplit:
+		cardsPerPod := max(1, totalCards/int64(max(req.Replicas, 1)))
+		return nodeCards / cardsPerPod
+	case appcfg.PerPodOne:
+		return nodeCards
+	default:
+		// All-card and legacy selections give the chosen cards to the same Pod.
+		return 1
 	}
-	return b
 }
 
 // withAdded returns a copy of the snapshot in which the given demand is
@@ -397,7 +397,13 @@ func (p PressureSnapshot) withAdded(nodeName string, added AddedResources) Press
 	if !ok {
 		return p
 	}
-	next := PressureSnapshot{Threshold: p.Threshold, UsageByNode: make(map[string]prometheus.NodeResourceUsage, len(p.UsageByNode))}
+	next := p
+	added.Memory = max(0, added.Memory-p.retainedMemory[nodeName])
+	if p.requestMemoryByNode != nil {
+		next.requestMemoryByNode = maps.Clone(p.requestMemoryByNode)
+		next.requestMemoryByNode[nodeName] = max(0, next.requestMemoryByNode[nodeName]-added.Memory)
+	}
+	next.UsageByNode = make(map[string]prometheus.NodeResourceUsage, len(p.UsageByNode))
 	for k, v := range p.UsageByNode {
 		next.UsageByNode[k] = v
 	}
@@ -444,9 +450,6 @@ func (e *consumerPlacementError) Error() string {
 func (e *consumerPlacementError) Unwrap() error { return ErrConsumerUnplaceable }
 
 func placementReason(req Requirement, availability *AvailabilityResult, pressure PressureSnapshot) string {
-	if req.PerPod == appcfg.PerPodSplit {
-		return fmt.Sprintf("cannot give each of the %d replicas its own group of cards on one node that together hold the required GPU memory", req.Replicas)
-	}
 	if availability == nil {
 		return "insufficient_resources"
 	}
@@ -456,7 +459,11 @@ func placementReason(req Requirement, availability *AvailabilityResult, pressure
 		if dimensions := pressure.PressuredDimensions(Node{NodeName: node.NodeName}, added); len(dimensions) > 0 {
 			resources := make([]string, 0, len(dimensions))
 			for _, dimension := range dimensions {
-				resources = append(resources, dimension.Resource)
+				label := dimension.Resource
+				if dimension.Source == PreflightReasonK8sRequest {
+					label = fmt.Sprintf("memory requests need %s, only %s available", humanBytes(dimension.Required), humanBytes(dimension.Available))
+				}
+				resources = append(resources, label)
 			}
 			pressured = append(pressured, fmt.Sprintf("%s (%s)", node.NodeName, strings.Join(resources, ",")))
 			continue
@@ -466,12 +473,15 @@ func placementReason(req Requirement, availability *AvailabilityResult, pressure
 		}
 	}
 	if len(pressured) == 0 {
+		if req.PerPod == appcfg.PerPodSplit {
+			return fmt.Sprintf("cannot give each of the %d replicas its own group of cards on one node that together hold the required GPU memory", req.Replicas)
+		}
 		if availability.Reason != "" {
 			return availability.Reason
 		}
 		return "insufficient_resources"
 	}
-	reason := "node-pressure: with the app's other consumers, " + strings.Join(pressured, ", ") + " would pass the pressure threshold"
+	reason := "node-pressure: insufficient resources on " + strings.Join(pressured, ", ")
 	if len(unfit) > 0 {
 		reason += "; no card fits on " + strings.Join(unfit, ", ")
 	}
@@ -510,6 +520,7 @@ func placeConsumers(appConfig *appcfg.ApplicationConfig, reqs []Requirement, man
 func placeConsumersOn(appConfig *appcfg.ApplicationConfig, reqs []Requirement, manual map[string][]BindingSelection, nodes []Node, pressure PressureSnapshot) ([]Allocation, *BindingValidationResult, error) {
 	var out []Allocation
 	for _, req := range reqs {
+		pressure.retainedMemory = req.retainedMemory
 		availability := listAvailableForLaunch(req, nodes, pressure)
 		selections, isManual := manual[req.Consumer]
 		if !isManual {
@@ -568,7 +579,7 @@ func allocateConsumersForInstall(ctx context.Context, c client.Client, appConfig
 	if err != nil {
 		return nil, err
 	}
-	pressure, err := FetchPressureSnapshot(ctx)
+	pressure, err := fetchLaunchPressure(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -647,12 +658,8 @@ func planConsumerUpgrade(cfg *appcfg.ApplicationConfig, reqs []Requirement, manu
 	return rows, nil, err
 }
 
-func applyConsumerBindings(ctx context.Context, c client.Client, appConfig *appcfg.ApplicationConfig, manual map[string][]BindingSelection, dryRun bool, plan consumerBindingPlanner) (*BindingApplyResult, error) {
+func applyConsumerBindings(ctx context.Context, c client.Client, appConfig *appcfg.ApplicationConfig, manual map[string][]BindingSelection, reqs []Requirement, dryRun bool, plan consumerBindingPlanner, readPressure func(context.Context) (PressureSnapshot, error)) (*BindingApplyResult, error) {
 	if err := RequireConsumerAwareHAMI(ctx, c); err != nil {
-		return nil, err
-	}
-	reqs, err := ConsumerRequirements(appConfig)
-	if err != nil {
 		return nil, err
 	}
 	for name := range manual {
@@ -660,7 +667,7 @@ func applyConsumerBindings(ctx context.Context, c client.Client, appConfig *appc
 			return nil, err
 		}
 	}
-	pressure, err := FetchPressureSnapshot(ctx)
+	pressure, err := readPressure(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -732,13 +739,28 @@ func applyConsumerBindings(ctx context.Context, c client.Client, appConfig *appc
 // ApplyConsumerBindings applies a resume-time binding for an app declaring
 // workload accelerators.
 func ApplyConsumerBindings(ctx context.Context, c client.Client, appConfig *appcfg.ApplicationConfig, manual map[string][]BindingSelection) (*BindingApplyResult, error) {
-	return applyConsumerBindings(ctx, c, appConfig, manual, false, planConsumerResume)
+	return resumeConsumerBindings(ctx, c, appConfig, manual, false)
 }
 
 // ValidateConsumerBindings is the write-free counterpart of
 // ApplyConsumerBindings.
 func ValidateConsumerBindings(ctx context.Context, c client.Client, appConfig *appcfg.ApplicationConfig, manual map[string][]BindingSelection) (*BindingApplyResult, error) {
-	return applyConsumerBindings(ctx, c, appConfig, manual, true, planConsumerResume)
+	return resumeConsumerBindings(ctx, c, appConfig, manual, true)
+}
+
+func resumeConsumerBindings(ctx context.Context, c client.Client, cfg *appcfg.ApplicationConfig, manual map[string][]BindingSelection, dryRun bool) (*BindingApplyResult, error) {
+	reqs, err := ConsumerRequirements(cfg)
+	if err != nil {
+		return nil, err
+	}
+	affinities, err := readWorkloadNodeAffinity(ctx, c, cfg)
+	if err != nil {
+		return nil, err
+	}
+	for i := range reqs {
+		reqs[i].requiredAffinity = append(reqs[i].requiredAffinity, affinities[reqs[i].Consumer]...)
+	}
+	return applyConsumerBindings(ctx, c, cfg, manual, reqs, dryRun, planConsumerResume, fetchLaunchPressure)
 }
 
 // ConsumerAvailability lists the placement options of one consumer, counting
@@ -748,7 +770,12 @@ func ConsumerAvailability(ctx context.Context, c client.Client, appConfig *appcf
 	if err != nil {
 		return nil, err
 	}
-	pressure, err := FetchPressureSnapshot(ctx)
+	affinities, err := readWorkloadNodeAffinity(ctx, c, appConfig)
+	if err != nil {
+		return nil, err
+	}
+	req.requiredAffinity = append(req.requiredAffinity, affinities[consumer]...)
+	pressure, err := fetchLaunchPressure(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -816,12 +843,8 @@ func consumerSelections(appConfig *appcfg.ApplicationConfig, selections []Bindin
 	return map[string][]BindingSelection{req.Consumer: selections}, nil
 }
 
-// PrepareConsumerUpgrade runs before an app is upgraded to a version
-// declaring workload accelerators. It carries the previous mode choices over,
-// moves rows written for spec.accelerator onto the single consumer that
-// replaces it when they still fit, and re-places every consumer whose rows
-// no longer fit. A stopped app keeps no rows; resume places it.
-func PrepareConsumerUpgrade(ctx context.Context, c client.Client, prev, next *appcfg.ApplicationConfig) error {
+// SelectConsumerUpgradeModes carries compatible choices over before admission checks the new demand.
+func SelectConsumerUpgradeModes(ctx context.Context, c client.Client, prev, next *appcfg.ApplicationConfig) error {
 	if err := RequireConsumerAwareHAMI(ctx, c); err != nil {
 		return err
 	}
@@ -843,7 +866,11 @@ func PrepareConsumerUpgrade(ctx context.Context, c client.Client, prev, next *ap
 		return fmt.Errorf("choose a compute mode for GPU consumers %v before upgrading", pending)
 	}
 	next.SelectedGpuTypes = chosen
+	return nil
+}
 
+// ReconcileConsumerUpgradeBindings migrates or re-places existing allocations after admission.
+func ReconcileConsumerUpgradeBindings(ctx context.Context, c client.Client, pods client.Reader, prev, next *appcfg.ApplicationConfig, dryRun bool) error {
 	reqs, err := ConsumerRequirements(next)
 	if err != nil {
 		return err
@@ -862,9 +889,61 @@ func PrepareConsumerUpgrade(ctx context.Context, c client.Client, prev, next *ap
 		}
 	}
 	if len(gpuReqs) == 1 && LegacyRowsFitConsumer(gpuReqs[0], rows) {
+		if dryRun {
+			return nil
+		}
 		klog.Infof("compute: app %s/%s rows move to GPU consumer %s on upgrade", next.OwnerName, next.AppName, gpuReqs[0].Consumer)
 		return MigrateLegacyAllocations(ctx, c, next.AppName, next.OwnerName, gpuReqs[0].Consumer)
 	}
+	manual, unchanged := retainedConsumerSelections(gpuReqs, rows)
+	if unchanged {
+		return nil
+	}
+	if nodememory.Enabled(ctx) {
+		if err := setRetainedConsumerMemory(ctx, pods, prev, reqs, manual, next.GPUUpgradeSurge); err != nil {
+			return err
+		}
+	}
+	// Only the incremental demand of a live, retained consumer is added to the snapshot.
+	result, err := applyConsumerBindings(ctx, c, next, manual, reqs, dryRun, planConsumerUpgrade, FetchPressureSnapshot)
+	if err != nil {
+		return err
+	}
+	if result.Status == BindingApplyStatusUnavailable {
+		code := ""
+		if result.Validation != nil {
+			code = result.Validation.Code
+		}
+		return fmt.Errorf("the upgraded GPU consumers cannot be placed: %s", code)
+	}
+	return nil
+}
+
+// RetainedConsumerReplan limits overlap analysis to upgrades that run placement
+// and can actually reuse a running consumer.
+func RetainedConsumerReplan(ctx context.Context, c client.Client, cfg *appcfg.ApplicationConfig) (map[string][]BindingSelection, error) {
+	rows, err := FindAllocationsForApp(ctx, c, cfg.AppName, cfg.OwnerName)
+	if err != nil || len(rows) == 0 {
+		return nil, err
+	}
+	reqs, err := ConsumerRequirements(cfg)
+	if err != nil {
+		return nil, err
+	}
+	var gpuReqs []Requirement
+	for _, r := range reqs {
+		if r.Mode != utils.CPUType {
+			gpuReqs = append(gpuReqs, r)
+		}
+	}
+	manual, unchanged := retainedConsumerSelections(gpuReqs, rows)
+	if unchanged {
+		return nil, nil
+	}
+	return manual, nil
+}
+
+func retainedConsumerSelections(gpuReqs []Requirement, rows []Allocation) (map[string][]BindingSelection, bool) {
 	manual := map[string][]BindingSelection{}
 	for _, req := range gpuReqs {
 		var selections []BindingSelection
@@ -877,20 +956,59 @@ func PrepareConsumerUpgrade(ctx context.Context, c client.Client, prev, next *ap
 			manual[req.Consumer] = selections
 		}
 	}
-	if len(manual) == len(gpuReqs) && len(rows) == countSelections(manual) {
+	return manual, len(manual) == len(gpuReqs) && len(rows) == countSelections(manual)
+}
+
+// Reuse only running Pods of the same owner, consumer, mode and bound node.
+// A stale allocation or a Pod still waiting to start provides no credit.
+func setRetainedConsumerMemory(ctx context.Context, reader client.Reader, prev *appcfg.ApplicationConfig, reqs []Requirement, manual map[string][]BindingSelection, surge map[string]int32) error {
+	if prev == nil || len(manual) == 0 {
 		return nil
 	}
-	result, err := applyConsumerBindings(ctx, c, next, manual, false, planConsumerUpgrade)
+	old, err := ConsumerRequirements(prev)
 	if err != nil {
 		return err
 	}
-	if result.Status == BindingApplyStatusUnavailable {
-		code := ""
-		if result.Validation != nil {
-			code = result.Validation.Code
-		}
-		return fmt.Errorf("the upgraded GPU consumers cannot be placed: %s", code)
+	var pods corev1.PodList
+	if err := reader.List(ctx, &pods, client.InNamespace(prev.Namespace), client.MatchingLabels{
+		constants.ApplicationNameLabel: prev.AppName, constants.ApplicationOwnerLabel: prev.OwnerName,
+	}); err != nil {
+		return err
 	}
+	oldByName := map[string]Requirement{}
+	for _, r := range old {
+		oldByName[r.Consumer] = r
+	}
+	for i := range reqs {
+		r := &reqs[i]
+		previous := oldByName[r.Consumer]
+		if r.Mode != previous.Mode || previous.RequiredMemory <= 0 {
+			continue
+		}
+		bound := manual[r.Consumer]
+		cards := map[string]int64{}
+		for _, s := range bound {
+			cards[s.NodeName]++
+		}
+		running := map[string]int64{}
+		for _, p := range pods.Items {
+			n := p.Spec.NodeName
+			if cards[n] > 0 && n != "" && p.DeletionTimestamp == nil && p.Status.Phase == corev1.PodRunning && p.Labels[constants.AppGPUConsumerLabel] == r.Consumer {
+				running[n]++
+			}
+		}
+		r.retainedMemory = map[string]int64{}
+		for n, live := range running {
+			desired := selectedPodsOnNode(*r, int64(len(bound)), cards[n])
+			overlap := min(int64(surge[r.Consumer]), live, desired)
+			if live > math.MaxInt64/previous.RequiredMemory || (r.RequiredMemory > 0 && desired > math.MaxInt64/r.RequiredMemory) {
+				return errors.New("retained consumer memory overflows")
+			}
+			// A rolling replacement can start before the corresponding old Pod exits.
+			r.retainedMemory[n] = min((live-overlap)*previous.RequiredMemory, (desired-overlap)*r.RequiredMemory)
+		}
+	}
+
 	return nil
 }
 

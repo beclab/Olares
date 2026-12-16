@@ -142,6 +142,10 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
                   ]
                 },
                 {
+                  text: "OpenMausBot",
+                  link: "/zh/use-cases/openmausbot",
+                },
+                {
                   text: "Claude Code",
                   link: "/zh/use-cases/claude-code",
                 },
@@ -158,10 +162,6 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
                   link: "/zh/use-cases/pool-cli",
                 },                
                 {
-                  text: "Paperclip",
-                  link: "/zh/use-cases/paperclip",
-                },
-                {
                   text: "DeerFlow 2.0",
                   link: "/zh/use-cases/deerflow2",
                 },
@@ -176,6 +176,24 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
                 {
                   text: "NOFX",
                   link: "/zh/use-cases/nofx",
+                },
+              ],
+            },
+            {
+              text: "智能体团队",
+              collapsed: true,
+              items: [
+                {
+                  text: "Multica",
+                  link: "/zh/use-cases/multica",
+                },
+                {
+                  text: "Paperclip",
+                  link: "/zh/use-cases/paperclip",
+                },
+                {
+                  text: "Suparagent",
+                  link: "/zh/use-cases/suparagent",
                 },
               ],
             },
@@ -601,6 +619,10 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
               link: "/zh/use-cases/rna-sequencing",
             },
             {
+              text: "Sim",
+              link: "/zh/use-cases/sim",
+            },
+            {
               text: "OnlyOffice",
               link: "/zh/use-cases/onlyoffice",
               collapsed: true,
@@ -670,6 +692,13 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
             {
               text: "SearXNG",
               link: "/zh/use-cases/searxng",
+              collapsed: true,
+              items: [
+                {
+                  text: "迁移指南",
+                  link: "/zh/use-cases/searxng-migration",
+                },
+              ],
             },
             {
               text: "Home Assistant",

@@ -80,14 +80,19 @@ type SSLConfig struct {
 }
 
 type Resources struct {
-	Users []*UserInfo
+	Users             []*UserInfo
+	RegistryAvailable bool
+	RegistryPodCIDRs  []string
 }
 
 func (r *Resources) DeepCopy() *Resources {
 	if r == nil {
 		return nil
 	}
-	out := &Resources{}
+	out := &Resources{
+		RegistryAvailable: r.RegistryAvailable,
+		RegistryPodCIDRs:  append([]string(nil), r.RegistryPodCIDRs...),
+	}
 	if r.Users != nil {
 		for _, u := range r.Users {
 			uc := *u

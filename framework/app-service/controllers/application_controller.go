@@ -111,10 +111,10 @@ func (r *ApplicationReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 					// found a valid app object
 					if d.GetDeletionTimestamp() == nil {
 						validAppObjects[name] = d
-						klog.Errorf("valid app name: %s", name)
+						klog.Infof("valid app name: %s", name)
 					} else {
 						deletingObjects[name] = d
-						klog.Errorf("deleting app name: %s", name)
+						klog.Infof("deleting app name: %s", name)
 					} // end if deployment is deleted
 				}
 

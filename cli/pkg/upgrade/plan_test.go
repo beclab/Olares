@@ -88,6 +88,7 @@ func TestPerMachineWorkIsPlacedOnNodeStages(t *testing.T) {
 			"%s is in %s, which does not run on compute nodes", name, stage)
 	}
 
+	assert.Equal(t, StageVerifyCluster, stageOf["EnsureMasterCalicoMark"])
 	// Helm and kubectl talk to the cluster: the control node does that alone.
 	for _, name := range []string{
 		"UpgradeSystemComponents", "UpgradeUserComponents", "UpdateOlaresVersion",
@@ -406,4 +407,18 @@ func taskIndex(plan Plan, task string) (int, bool) {
 		}
 	}
 	return 0, false
+}
+
+func TestFixedMemoryPolicyUpgradeStages(t *testing.T) {
+	for _, version := range []string{"1.12.9-20261210", "1.12.9"} {
+		plan, err := BuildPlan(semver.MustParse(version))
+		require.NoError(t, err)
+		cluster, ok := taskIndex(plan, "ApplyKubernetesPrometheusRule")
+		require.True(t, ok, version)
+		assert.Equal(t, PlacementAdmin, plan.Stages[cluster].Placement)
+		node, ok := taskIndex(plan, "ConfigureMemoryReclaim")
+		require.True(t, ok, version)
+		assert.Equal(t, PlacementAllNodes, plan.Stages[node].Placement)
+		assert.Less(t, cluster, node)
+	}
 }

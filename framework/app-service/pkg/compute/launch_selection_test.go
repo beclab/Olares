@@ -160,10 +160,10 @@ func TestNonNvidiaNodeExposesEveryDevice(t *testing.T) {
 
 func multiDeviceNode(name, mode, supportType string, devices ...Device) Node {
 	node := Node{
-		NodeName:       name,
-		GPUTypes:       []string{mode},
-		memoryCapacity: 128 * gi,
-		Devices:        devices,
+		NodeName:          name,
+		GPUTypes:          []string{mode},
+		allocatableMemory: 128 * gi,
+		Devices:           devices,
 	}
 	for i := range node.Devices {
 		node.Devices[i].NodeName = name

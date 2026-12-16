@@ -142,6 +142,10 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
                   ]
                 },
                 {
+                  text: "OpenMausBot",
+                  link: "/use-cases/openmausbot",
+                },
+                {
                   text: "Claude Code",
                   link: "/use-cases/claude-code",
                 },
@@ -158,10 +162,6 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
                   link: "/use-cases/pool-cli",
                 },                
                 {
-                  text: "Paperclip",
-                  link: "/use-cases/paperclip",
-                },
-                {
                   text: "DeerFlow 2.0",
                   link: "/use-cases/deerflow2",
                 },
@@ -176,6 +176,24 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
                 {
                   text: "NOFX",
                   link: "/use-cases/nofx",
+                },
+              ],
+            },
+            {
+              text: "Agent teams",
+              collapsed: true,
+              items: [
+                {
+                  text: "Multica",
+                  link: "/use-cases/multica",
+                },
+                {
+                  text: "Paperclip",
+                  link: "/use-cases/paperclip",
+                },
+                {
+                  text: "Suparagent",
+                  link: "/use-cases/suparagent",
                 },
               ],
             },
@@ -597,6 +615,10 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
               link: "/use-cases/rna-sequencing",
             },
             {
+              text: "Sim",
+              link: "/use-cases/sim",
+            },
+            {
               text: "OnlyOffice",
               link: "/use-cases/onlyoffice",
               collapsed: true,
@@ -666,6 +688,13 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
             {
               text: "SearXNG",
               link: "/use-cases/searxng",
+              collapsed: true,
+              items: [
+                {
+                  text: "Migration guide",
+                  link: "/use-cases/searxng-migration",
+                },
+              ],
             },
             {
               text: "Home Assistant",

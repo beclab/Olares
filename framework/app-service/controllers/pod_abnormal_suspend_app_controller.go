@@ -6,15 +6,14 @@ import (
 	"strings"
 	"time"
 
-	"github.com/beclab/Olares/framework/app-service/pkg/utils"
-
 	"github.com/beclab/Olares/framework/app-service/pkg/apiserver/api"
 	"github.com/beclab/Olares/framework/app-service/pkg/applifecycle/domain"
 	"github.com/beclab/Olares/framework/app-service/pkg/constants"
+	"github.com/beclab/Olares/framework/app-service/pkg/podhealth"
+	"github.com/beclab/Olares/framework/app-service/pkg/utils"
 	apputils "github.com/beclab/Olares/framework/app-service/pkg/utils/app"
 	appv1alpha1 "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
 	"github.com/google/uuid"
-
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/types"
@@ -95,11 +94,11 @@ func (r *PodAbnormalSuspendAppController) SetUpWithManager(mgr ctrl.Manager) err
 	}
 	err = mgr.GetFieldIndexer().IndexField(context.Background(),
 		&corev1.Event{},
-		"involvedObject.name",
+		utils.EventInvolvedObjectUIDField,
 		func(obj client.Object) []string {
 			event := obj.(*corev1.Event)
-			if event.InvolvedObject.Name != "" {
-				return []string{event.InvolvedObject.Name}
+			if event.InvolvedObject.UID != "" {
+				return []string{string(event.InvolvedObject.UID)}
 			}
 			return nil
 		},
@@ -176,9 +175,9 @@ func (r *PodAbnormalSuspendAppController) Reconcile(ctx context.Context, req ctr
 		return ctrl.Result{}, err
 	}
 
-	_, found := pendingUnschedulableSince(&pod)
+	condition := podhealth.UnschedulableCondition(&pod)
 	insufficientGPU := pendingKind == utils.PendingKindInSufficientGPU
-	if found || insufficientGPU {
+	if condition != nil || insufficientGPU {
 		reason := constants.AppUnschedulable
 		if insufficientGPU {
 			reason = constants.AppHamiSchedulable
@@ -189,9 +188,10 @@ func (r *PodAbnormalSuspendAppController) Reconcile(ctx context.Context, req ctr
 			if elapsed < 0 {
 				elapsed = 0
 			}
-			klog.Infof("pod pending unschedulable name=%s namespace=%s since=%s elapsed=%v timeout=%v", pod.Name, pod.Namespace, pendingSince.Format(time.RFC3339), elapsed, r.pendingTimeout)
-			if elapsed < r.pendingTimeout {
-				delay := r.pendingTimeout - elapsed
+			timeout := podhealth.SchedulingGrace(condition, r.pendingTimeout)
+			klog.Infof("pod pending unschedulable name=%s namespace=%s since=%s elapsed=%v timeout=%v", pod.Name, pod.Namespace, pendingSince.Format(time.RFC3339), elapsed, timeout)
+			if elapsed < timeout {
+				delay := timeout - elapsed
 				if delay > r.minRequeueDelay {
 					delay = r.minRequeueDelay
 				}

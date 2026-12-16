@@ -17,7 +17,7 @@ import (
 // for the duration of a test. Test isolation matters because all
 // validator tests share the same process-level variable: any test
 // leaving the override in place would taint everything that follows.
-func withMetricsProvider(t *testing.T, stub func(token string) (*prometheus.ClusterMetrics, []string, error)) {
+func withMetricsProvider(t *testing.T, stub func(_ context.Context, token string) (*prometheus.ClusterMetrics, error)) {
 	t.Helper()
 	orig := clusterMetricsProvider
 	clusterMetricsProvider = stub
@@ -28,8 +28,8 @@ func withMetricsProvider(t *testing.T, stub func(token string) (*prometheus.Clus
 // totals on every call, regardless of token. The capture pointer (if
 // supplied) is updated with the token the validator passed so tests
 // can confirm forwarding.
-func constantMetrics(cpuCores, memBytes, diskBytes float64, capture *string) func(token string) (*prometheus.ClusterMetrics, []string, error) {
-	return func(token string) (*prometheus.ClusterMetrics, []string, error) {
+func constantMetrics(cpuCores, memBytes, diskBytes float64, capture *string) func(_ context.Context, token string) (*prometheus.ClusterMetrics, error) {
+	return func(_ context.Context, token string) (*prometheus.ClusterMetrics, error) {
 		if capture != nil {
 			*capture = token
 		}
@@ -37,7 +37,7 @@ func constantMetrics(cpuCores, memBytes, diskBytes float64, capture *string) fun
 			CPU:    prometheus.Value{Total: cpuCores},
 			Memory: prometheus.Value{Total: memBytes},
 			Disk:   prometheus.Value{Total: diskBytes},
-		}, nil, nil
+		}, nil
 	}
 }
 
@@ -89,9 +89,9 @@ func TestClusterCapacityValidator_Pass(t *testing.T) {
 // be an easy regression to miss.
 func TestClusterCapacityValidator_NoRequirementSkipsProvider(t *testing.T) {
 	var called bool
-	withMetricsProvider(t, func(token string) (*prometheus.ClusterMetrics, []string, error) {
+	withMetricsProvider(t, func(_ context.Context, token string) (*prometheus.ClusterMetrics, error) {
 		called = true
-		return &prometheus.ClusterMetrics{}, nil, nil
+		return &prometheus.ClusterMetrics{}, nil
 	})
 
 	d, err := clusterCapacityValidator{}.Validate(context.Background(), Input{
@@ -209,8 +209,8 @@ func TestClusterCapacityValidator_CPUUnitConversion(t *testing.T) {
 // depend on the same upstream.
 func TestClusterCapacityValidator_PropagatesProviderError(t *testing.T) {
 	boom := errors.New("kubesphere unreachable")
-	withMetricsProvider(t, func(token string) (*prometheus.ClusterMetrics, []string, error) {
-		return nil, nil, boom
+	withMetricsProvider(t, func(_ context.Context, token string) (*prometheus.ClusterMetrics, error) {
+		return nil, boom
 	})
 
 	_, err := clusterCapacityValidator{}.Validate(context.Background(), Input{

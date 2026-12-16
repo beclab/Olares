@@ -9,8 +9,6 @@ import (
 	"strconv"
 	"strings"
 
-	"k8s.io/apimachinery/pkg/fields"
-
 	"github.com/go-resty/resty/v2"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/apiserver/api"
@@ -331,7 +329,7 @@ func GetNodeInfo(ctx context.Context) (ret []api.NodeInfo, err error) {
 	if err != nil {
 		return nil, err
 	}
-	klog.Errorf("CpuMaP: %#v", cpuMap)
+	klog.V(4).Infof("CpuMaP: %#v", cpuMap)
 	nodes, err := client.CoreV1().Nodes().List(ctx, metav1.ListOptions{})
 	if err != nil {
 		return nil, err
@@ -433,26 +431,24 @@ func GetDeviceName() (string, error) {
 }
 
 const (
-	PendingKindInSufficientGPU = "InsufficientGPU"
+	PendingKindInSufficientGPU  = "InsufficientGPU"
+	EventInvolvedObjectUIDField = "involvedObject.uid"
 )
 
 func GetPendingKind(ctrlClient client.Client, pod *corev1.Pod) (string, error) {
-	fieldSelector := fields.OneTermEqualSelector("involvedObject.name", pod.Name)
 	var eventList corev1.EventList
-	err := ctrlClient.List(context.TODO(), &eventList, &client.ListOptions{
-		FieldSelector: fieldSelector,
-	})
+	err := ctrlClient.List(context.TODO(), &eventList, client.InNamespace(pod.Namespace),
+		client.MatchingFields{EventInvolvedObjectUIDField: string(pod.UID)})
 	if err != nil {
 		return "", err
 	}
 
-	pendingKind := ""
 	for _, event := range eventList.Items {
 		if event.Reason == PendingKindInSufficientGPU {
-			pendingKind = PendingKindInSufficientGPU
+			return PendingKindInSufficientGPU, nil
 		}
 	}
-	return pendingKind, nil
+	return "", nil
 }
 
 func IsMinikubeNode(node *corev1.Node) bool {

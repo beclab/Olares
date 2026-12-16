@@ -47,15 +47,29 @@ const (
 // remain on DeviceInventoryChange so previous/current only contain mutable
 // state.
 type DeviceState struct {
-	DisplayName  string   `json:"displayName,omitempty"`
-	Online       bool     `json:"online"`
-	Selectable   bool     `json:"selectable"`
-	KernelPaths  []string `json:"kernelPaths,omitempty"`
-	PortUnstable bool     `json:"portUnstable,omitempty"`
-	Reason       string   `json:"reason,omitempty"`
-	Adapter      string   `json:"adapter,omitempty"`
-	Address      string   `json:"address,omitempty"`
-	AccessMode   string   `json:"accessMode,omitempty"`
+	DisplayName      string   `json:"displayName,omitempty"`
+	Online           bool     `json:"online"`
+	Selectable       bool     `json:"selectable"`
+	KernelPaths      []string `json:"kernelPaths,omitempty"`
+	PortUnstable     bool     `json:"portUnstable,omitempty"`
+	IdentityUnstable bool     `json:"identityUnstable,omitempty"`
+	Reason           string   `json:"reason,omitempty"`
+	Adapter          string   `json:"adapter,omitempty"`
+	Address          string   `json:"address,omitempty"`
+	AccessMode       string   `json:"accessMode,omitempty"`
+	Transport        string   `json:"transport,omitempty"`
+	Backend          string   `json:"backend,omitempty"`
+	SessionManager   string   `json:"sessionManager,omitempty"`
+	ClientProtocols  []string `json:"clientProtocols,omitempty"`
+	ParentRef        string   `json:"parentRef,omitempty"`
+	AdapterRef       string   `json:"adapterRef,omitempty"`
+	Directions       []string `json:"directions,omitempty"`
+	Profiles         []string `json:"profiles,omitempty"`
+	Paired           bool     `json:"paired,omitempty"`
+	Connected        bool     `json:"connected,omitempty"`
+	Trusted          bool     `json:"trusted,omitempty"`
+	ServicesResolved bool     `json:"servicesResolved,omitempty"`
+	UUIDs            []string `json:"uuids,omitempty"`
 }
 
 type DeviceBinding struct {
@@ -96,6 +110,13 @@ type deviceEventRecipient struct {
 	Privileged       bool
 	PublisherVisible bool
 	DeviceKeys       map[string]struct{}
+}
+
+type bluetoothCapabilityGrant struct {
+	Application *appv1alpha1.Application
+	Workload    string
+	Type        string
+	Ref         string
 }
 
 type deviceSnapshot struct {
@@ -274,6 +295,35 @@ func (r *DeviceInventoryController) enrichDeviceBindings(ctx context.Context, no
 			}
 		}
 	}
+	dynamicGrants, err := r.bluetoothCapabilityGrants(ctx, nodeName, &applications)
+	if err != nil {
+		return err
+	}
+	for _, grant := range dynamicGrants {
+		indexes := affected[changeBindingKey(grant.Type, grant.Ref)]
+		if len(indexes) == 0 {
+			continue
+		}
+		manager := managerByName[grant.Application.Name]
+		if manager == nil {
+			manager = managerByApp[applicationIdentity(grant.Application.Spec.Name, grant.Application.Spec.Namespace, grant.Application.Spec.Owner)]
+		}
+		containers := append([]string(nil), workloadContainers(manager)[grant.Workload+"\x00"+grant.Type]...)
+		if containers == nil {
+			containers = []string{}
+		}
+		binding := DeviceBinding{
+			AppName: grant.Application.Spec.Name, AppNamespace: grant.Application.Spec.Namespace,
+			AppOwner: grant.Application.Spec.Owner, Workload: grant.Workload, Containers: containers,
+		}
+		bindingKey := strings.Join([]string{binding.AppNamespace, binding.AppName, binding.AppOwner, binding.Workload, strings.Join(binding.Containers, ",")}, "\x00")
+		for _, index := range indexes {
+			if bindingsByChange[index] == nil {
+				bindingsByChange[index] = make(map[string]DeviceBinding)
+			}
+			bindingsByChange[index][bindingKey] = binding
+		}
+	}
 	for index, bindings := range bindingsByChange {
 		ordered := make([]DeviceBinding, 0, len(bindings))
 		for _, binding := range bindings {
@@ -309,6 +359,43 @@ func changeBindingKey(deviceType, resourceName string) string {
 
 func applicationIdentity(name, namespace, owner string) string {
 	return strings.Join([]string{name, namespace, owner}, "\x00")
+}
+
+func (r *DeviceInventoryController) bluetoothCapabilityGrants(ctx context.Context, nodeName string, applications *appv1alpha1.ApplicationList) ([]bluetoothCapabilityGrant, error) {
+	applicationByIdentity := make(map[string]*appv1alpha1.Application, len(applications.Items))
+	for i := range applications.Items {
+		application := &applications.Items[i]
+		applicationByIdentity[applicationIdentity(application.Spec.Name, application.Spec.Namespace, application.Spec.Owner)] = application
+	}
+	var sessions appv1alpha1.BluetoothSessionList
+	if err := r.List(ctx, &sessions); err != nil {
+		return nil, fmt.Errorf("list Bluetooth sessions for device bindings: %w", err)
+	}
+	var result []bluetoothCapabilityGrant
+	for i := range sessions.Items {
+		session := &sessions.Items[i]
+		application := applicationByIdentity[applicationIdentity(session.Spec.AppName, session.Namespace, session.Spec.Owner)]
+		if application == nil || session.Spec.Workload == "" {
+			continue
+		}
+		adapterGrantedOnNode := false
+		for _, attachment := range application.Spec.Attachments {
+			if attachment.Type == "device.bluetooth" && attachment.Workload == session.Spec.Workload && attachment.Ref == session.Spec.AdapterRef && attachment.Node == nodeName {
+				adapterGrantedOnNode = true
+				break
+			}
+		}
+		if !adapterGrantedOnNode {
+			continue
+		}
+		for _, capability := range session.Status.Capabilities {
+			if capability.Ref == "" || capability.Type != "device.audio" {
+				continue
+			}
+			result = append(result, bluetoothCapabilityGrant{Application: application, Workload: session.Spec.Workload, Type: capability.Type, Ref: capability.Ref})
+		}
+	}
+	return result, nil
 }
 
 func workloadContainers(manager *appv1alpha1.ApplicationManager) map[string][]string {
@@ -478,6 +565,20 @@ func (r *DeviceInventoryController) eventRecipients(ctx context.Context, nodeNam
 			}
 		}
 	}
+	dynamicGrants, err := r.bluetoothCapabilityGrants(ctx, nodeName, &applications)
+	if err != nil {
+		return nil, err
+	}
+	for _, grant := range dynamicGrants {
+		key := changeBindingKey(grant.Type, grant.Ref)
+		if _, affected := deviceKeys[key]; !affected {
+			continue
+		}
+		recipient := ensureDeviceEventRecipient(recipients, grant.Application.Spec.Owner)
+		if recipient != nil {
+			recipient.DeviceKeys[key] = struct{}{}
+		}
+	}
 	return sortedDeviceEventRecipients(recipients), nil
 }
 
@@ -561,6 +662,7 @@ func parseNodeInventory(node *corev1.Node) (nodeDeviceSnapshot, error) {
 		{"device.audio", inventory.Audio},
 		{"device.hid", inventory.HID},
 		{"device.bluetooth", inventory.Bluetooth},
+		{"bluetooth.device", inventory.BluetoothDevices},
 	}
 	for _, group := range byType {
 		for _, item := range group.items {
@@ -572,12 +674,24 @@ func parseNodeInventory(node *corev1.Node) (nodeDeviceSnapshot, error) {
 			}
 			paths := append([]string(nil), item.KernelPaths...)
 			sort.Strings(paths)
+			clientProtocols := append([]string(nil), item.ClientProtocols...)
+			sort.Strings(clientProtocols)
+			directions := append([]string(nil), item.Directions...)
+			sort.Strings(directions)
+			profiles := append([]string(nil), item.Profiles...)
+			sort.Strings(profiles)
+			uuids := append([]string(nil), item.UUIDs...)
+			sort.Strings(uuids)
 			result.Devices[item.ResourceName] = deviceSnapshot{
 				Type: group.typeName, UID: item.UID, ResourceName: item.ResourceName,
 				State: DeviceState{
 					DisplayName: item.DisplayName, Online: item.Online, Selectable: item.Selectable,
-					KernelPaths: paths, PortUnstable: item.PortUnstable, Reason: item.Reason,
+					KernelPaths: paths, PortUnstable: item.PortUnstable, IdentityUnstable: item.IdentityUnstable, Reason: item.Reason,
 					Adapter: item.Adapter, Address: item.Address, AccessMode: item.AccessMode,
+					Transport: item.Transport, Backend: item.Backend, SessionManager: item.SessionManager,
+					ClientProtocols: clientProtocols, ParentRef: item.ParentRef, AdapterRef: item.AdapterRef,
+					Directions: directions, Profiles: profiles, Paired: item.Paired, Connected: item.Connected,
+					Trusted: item.Trusted, ServicesResolved: item.ServicesResolved, UUIDs: uuids,
 				},
 			}
 		}

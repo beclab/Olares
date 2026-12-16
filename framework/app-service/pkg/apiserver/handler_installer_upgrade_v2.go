@@ -2,15 +2,17 @@ package apiserver
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"slices"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/apiserver/api"
 	"github.com/beclab/Olares/framework/app-service/pkg/appcfg"
 	"github.com/beclab/Olares/framework/app-service/pkg/applifecycle/domain"
+	"github.com/beclab/Olares/framework/app-service/pkg/compute"
+	"github.com/beclab/Olares/framework/app-service/pkg/compute/validation"
 	"github.com/beclab/Olares/framework/app-service/pkg/constants"
 	"github.com/beclab/Olares/framework/app-service/pkg/kubesphere"
-	"github.com/beclab/Olares/framework/app-service/pkg/utils"
 	apputils "github.com/beclab/Olares/framework/app-service/pkg/utils/app"
 	appv1alpha1 "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
 
@@ -24,13 +26,9 @@ import (
 //
 // Design notes vs. simpler v2 handlers:
 //
-//   - The outer shell is the largest of the six migrated handlers
-//     because upgrade requires a full chart-load + lint pipeline
-//     BEFORE the state machine is engaged. That pipeline (helper
-//     interface + v1/v2/v3 dispatch, oac.Lint, applyAppEnv, expose-
-//     port preservation, config JSON re-encoding) is preserved
-//     verbatim from legacy; the state-machine cutover only touches
-//     the tail of the flow.
+//   - Submission renders the target chart, checks the resource delta and plans
+//     the upgrade without writing the environment or GPU bindings. Once the
+//     operation is durable, the worker applies the admitted inputs.
 //
 //   - Two spec fields update: OpType=UpgradeOp AND Spec.Config
 //     (the freshly-rendered chart config JSON the Upgrading state-
@@ -106,6 +104,14 @@ func (h *Handler) appUpgradeV2(req *restful.Request, resp *restful.Response) {
 		api.HandleError(resp, req, err)
 		return
 	}
+	deployedCfg := &prevCfg
+	if previous := appMgr.Annotations[api.AppPreUpgradeConfigKey]; appMgr.Status.State == appv1alpha1.UpgradeFailed && previous != "" {
+		deployedCfg = &appcfg.ApplicationConfig{}
+		if err := json.Unmarshal([]byte(previous), deployedCfg); err != nil {
+			api.HandleError(resp, req, err)
+			return
+		}
+	}
 
 	if isShared || appcfg.IsShared(&appMgr) {
 		isAdmin, ierr := kubesphere.IsAdmin(req.Request.Context(), h.kubeConfig, owner)
@@ -154,12 +160,12 @@ func (h *Handler) appUpgradeV2(req *restful.Request, resp *restful.Response) {
 	apiVersion, downloadedChartPath, err := apputils.GetAppConfigVersion(req.Request.Context(), &apputils.ConfigOptions{
 		App:          app,
 		RawAppName:   rawAppName,
-		Owner:        prevCfg.OwnerName,
+		Owner:        deployedCfg.OwnerName,
 		RepoURL:      request.RepoURL,
 		MarketSource: marketSource,
 		Version:      request.Version,
 		Token:        token,
-		ChartOwner:   prevCfg.ChartOwner,
+		ChartOwner:   deployedCfg.ChartOwner,
 		ChartURL:     chartURL,
 		ChartDigest:  chartDigest,
 	})
@@ -177,7 +183,7 @@ func (h *Handler) appUpgradeV2(req *restful.Request, resp *restful.Response) {
 		request:    request,
 		app:        app,
 		rawAppName: rawAppName,
-		owner:      prevCfg.OwnerName,
+		owner:      deployedCfg.OwnerName,
 		token:      token,
 
 		downloadedChartPath: downloadedChartPath,
@@ -204,7 +210,8 @@ func (h *Handler) appUpgradeV2(req *restful.Request, resp *restful.Response) {
 		return
 	}
 
-	if _, err = helper.getAppConfig(&prevCfg, adminUsers, marketSource, isAdmin); err != nil {
+	nextCfg, err := helper.getAppConfig(deployedCfg, adminUsers, marketSource, isAdmin)
+	if err != nil {
 		klog.Errorf("Failed to get app config err=%v", err)
 		return
 	}
@@ -217,26 +224,48 @@ func (h *Handler) appUpgradeV2(req *restful.Request, resp *restful.Response) {
 		return
 	}
 
-	// Hold env batch lease during upgrade kickoff to avoid the
-	// AppEnv controller racing and flipping op/state to ApplyEnv
-	// in this window. Preserved verbatim from legacy.
-	userNamespace := utils.UserspaceName(prevCfg.OwnerName)
-	releaseLease, err := h.acquireUserEnvBatchLease(req.Request.Context(), userNamespace)
-	if err != nil {
-		klog.Errorf("Failed to acquire user env batch lease err=%v", err)
+	req.Request = req.Request.WithContext(h.withLiveMemory(req.Request.Context()))
+	if nextCfg.HasGPUConsumers() {
+		if err := compute.SelectConsumerUpgradeModes(req.Request.Context(), h.ctrlClient, deployedCfg, nextCfg); err != nil {
+			api.HandleBadRequest(resp, req, err)
+			return
+		}
+	}
+	if err := apputils.SetExposePorts(req.Request.Context(), nextCfg, apputils.BuildPrevPortsMap(deployedCfg)); err != nil {
 		api.HandleError(resp, req, err)
 		return
 	}
-	if releaseLease != nil {
-		defer releaseLease()
+	envPlan, _, err := h.prepareResourceConfig(req.Request.Context(), nextCfg, helper.loadedChartPath(), deployedCfg)
+	if err != nil {
+		api.HandleError(resp, req, err)
+		return
 	}
-
-	if err = helper.applyAppEnv(req.Request.Context()); err != nil {
-		klog.Errorf("Failed to apply app env err=%v", err)
+	binding, err := compute.IncompatibleUpgradeBinding(req.Request.Context(), h.ctrlClient, nextCfg)
+	if err != nil {
+		api.HandleError(resp, req, err)
+		return
+	}
+	if binding != nil {
+		api.HandleBadRequest(resp, req, fmt.Errorf("target chart cannot run on node %s holding the application's GPU binding %s", binding.NodeName, binding.DeviceID))
+		return
+	}
+	if !checkSubmissionMemory(req, resp, validation.Input{
+		AppConfig: nextCfg, PrevAppConfig: deployedCfg, PrevState: appMgr.Status.State,
+		PreUpgradeSteadyState: appMgr.Annotations[api.AppPreUpgradeStateKey], Op: appv1alpha1.UpgradeOp,
+	}) {
 		return
 	}
 
-	configJSON, err := helper.setAndEncodingAppCofnig(&prevCfg)
+	var envDigest string
+	if envPlan.Desired != nil || nextCfg.HasGPUConsumers() {
+		envDigest, err = envPlan.Digest()
+		if err != nil {
+			api.HandleError(resp, req, err)
+			return
+		}
+	}
+
+	configJSON, err := helper.encodeUpgradeConfig(deployedCfg)
 	if err != nil {
 		klog.Errorf("Failed to encode app config err=%v", err)
 		return
@@ -248,6 +277,7 @@ func (h *Handler) appUpgradeV2(req *restful.Request, resp *restful.Response) {
 		Version:      request.Version,
 		MarketSource: marketSource,
 		ConfigJSON:   configJSON,
+		EnvDigest:    envDigest,
 		ChartURL:     chartURL,
 		ChartDigest:  chartDigest,
 	})
@@ -258,6 +288,7 @@ func (h *Handler) appUpgradeV2(req *restful.Request, resp *restful.Response) {
 // field: deliverUpgradeV2 snapshots it from Status.State so a retry
 // cannot overwrite a stopped intent with UpgradeFailed.
 type upgradeV2Options struct {
+	EnvDigest    string
 	Token        string
 	RepoURL      string
 	Version      string
@@ -322,6 +353,11 @@ func (h *Handler) deliverUpgradeV2(
 	patched.Spec.OpType = appv1alpha1.UpgradeOp
 	api.PrepareUpgradeMetadata(patched.Annotations, am.Spec.Config, opts.Version)
 	patched.Spec.Config = opts.ConfigJSON
+	if opts.EnvDigest != "" {
+		patched.Annotations[api.AppUpgradeEnvDigestKey] = opts.EnvDigest
+	} else {
+		delete(patched.Annotations, api.AppUpgradeEnvDigestKey)
+	}
 	patched.Annotations[api.AppRepoURLKey] = opts.RepoURL
 	patched.Annotations[api.AppTokenKey] = opts.Token
 	patched.Annotations[api.AppMarketSourceKey] = opts.MarketSource
@@ -338,7 +374,7 @@ func (h *Handler) deliverUpgradeV2(
 	var opID string
 	patched.Annotations, opID = stampDurableOperationRequest(patched.Annotations)
 
-	if err := h.ctrlClient.Patch(ctx, patched, client.MergeFrom(&am)); err != nil {
+	if err := h.ctrlClient.Patch(ctx, patched, client.MergeFromWithOptions(&am, client.MergeFromWithOptimisticLock{})); err != nil {
 		api.HandleError(resp, req, err)
 		return
 	}

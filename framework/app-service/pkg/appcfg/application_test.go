@@ -1,6 +1,7 @@
 package appcfg
 
 import (
+	"k8s.io/apimachinery/pkg/api/resource"
 	"strings"
 	"testing"
 
@@ -252,5 +253,17 @@ func TestEffectiveOverlayGatewayFromWorkloadOptions(t *testing.T) {
 	}
 	if got.Entrances[1].Description != "worker endpoint" || got.Entrances[1].Protocol != "tcp" {
 		t.Fatalf("worker entrance = %#v", got.Entrances[1])
+	}
+}
+
+func TestUsesAcceleratorResolvesImplicitLegacyMode(t *testing.T) {
+	gpu := resource.MustParse("1Gi")
+	cfg := &ApplicationConfig{Requirement: AppRequirement{GPU: &gpu}}
+	if !cfg.UsesAccelerator() {
+		t.Fatal("legacy GPU resource routed to CPU preflight")
+	}
+	cfg.SelectedGpuType = "cpu"
+	if cfg.UsesAccelerator() {
+		t.Fatal("explicit CPU selection ignored")
 	}
 }

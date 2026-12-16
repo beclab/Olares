@@ -38,6 +38,22 @@ func TestParseNodeInventoryNormalizesOrdering(t *testing.T) {
 	}
 }
 
+func TestParseNodeInventoryIncludesBluetoothParentsAndCapabilities(t *testing.T) {
+	node := nodeWithInventory("node-a", `{"schemaVersion":1,"bluetoothDevices":[{"uid":"s-parent","resourceName":"devices.bytetrade.io/bluetooth-device-s-parent","online":true,"selectable":false,"adapter":"hci0","address":"80:E4:02:15:90:D0","paired":true,"connected":true,"servicesResolved":true,"uuids":["b","a"]}],"audio":[{"uid":"s-audio","resourceName":"devices.bytetrade.io/audio-bt-s-audio","online":true,"selectable":true,"transport":"bluetooth","backend":"pipewire","sessionManager":"wireplumber","clientProtocols":["pulse","pipewire"],"parentRef":"devices.bytetrade.io/bluetooth-device-s-parent","adapterRef":"devices.bytetrade.io/bluetooth-s-adapter","directions":["capture"],"profiles":["headset-head-unit"]}]}`)
+	snapshot, err := parseNodeInventory(node)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parent := snapshot.Devices["devices.bytetrade.io/bluetooth-device-s-parent"]
+	if parent.Type != "bluetooth.device" || !parent.State.Paired || !parent.State.Connected || !parent.State.ServicesResolved || len(parent.State.UUIDs) != 2 || parent.State.UUIDs[0] != "a" {
+		t.Fatalf("Bluetooth parent = %#v", parent)
+	}
+	audio := snapshot.Devices["devices.bytetrade.io/audio-bt-s-audio"]
+	if audio.Type != "device.audio" || audio.State.Transport != "bluetooth" || audio.State.Backend != "pipewire" || audio.State.ParentRef != parent.ResourceName {
+		t.Fatalf("Bluetooth audio = %#v", audio)
+	}
+}
+
 func TestDiffSnapshotsAddedRemovedAndUpdated(t *testing.T) {
 	previous := snapshotForTest(true,
 		deviceForTest("device.serial", "s-removed", "/dev/ttyUSB0"),
@@ -163,6 +179,47 @@ func TestEnrichDeviceBindingsIncludesApplicationsWorkloadsAndContainers(t *testi
 	}
 	if bindings[1].AppName != "b-app" || len(bindings[1].Containers) != 2 || bindings[1].Containers[0] != "app" || bindings[1].Containers[1] != "sidecar" {
 		t.Fatalf("second binding = %#v", bindings[1])
+	}
+}
+
+func TestEnrichDeviceBindingsUsesBluetoothSessionCapabilities(t *testing.T) {
+	scheme := runtime.NewScheme()
+	if err := appv1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	adapterRef := "devices.bytetrade.io/bluetooth-p-1"
+	audioRef := "devices.bytetrade.io/audio-bt-s-headset"
+	application, manager := boundApplicationForTest(t, "homeassistant", "homeassistant-alice", "alice", "homeassistant", "device.bluetooth", adapterRef, []string{"homeassistant"})
+	managerConfig := appcfg.ApplicationConfig{WorkloadOptions: appcfg.WorkloadOptions{
+		"homeassistant": {Allow: []appcfg.WorkloadCapability{
+			{Type: "device.bluetooth", Containers: []string{"homeassistant"}},
+			{Type: "device.audio", Containers: []string{"homeassistant"}},
+		}},
+	}}
+	configData, err := json.Marshal(managerConfig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manager.Spec.Config = string(configData)
+	session := &appv1alpha1.BluetoothSession{
+		ObjectMeta: metav1.ObjectMeta{Name: "bt-session", Namespace: application.Spec.Namespace},
+		Spec: appv1alpha1.BluetoothSessionSpec{
+			Owner: application.Spec.Owner, AppName: application.Spec.Name, Workload: "homeassistant", AdapterRef: adapterRef,
+		},
+		Status: appv1alpha1.BluetoothSessionStatus{Capabilities: []appv1alpha1.BluetoothCapabilityStatus{{
+			Type: "device.audio", Direction: "capture", Ref: audioRef, State: appv1alpha1.BluetoothCapabilityStateReady,
+		}}},
+	}
+	r := &DeviceInventoryController{Client: fake.NewClientBuilder().WithScheme(scheme).WithObjects(application, manager, session).Build()}
+	changes := []DeviceInventoryChange{{
+		Kind: "device", Action: "updated", Type: "device.audio", ResourceName: audioRef,
+		Previous: &DeviceState{Online: false}, Current: &DeviceState{Online: true},
+	}}
+	if err := r.enrichDeviceBindings(context.Background(), "node-a", changes); err != nil {
+		t.Fatal(err)
+	}
+	if len(changes[0].Bindings) != 1 || changes[0].Bindings[0].AppOwner != "alice" || len(changes[0].Bindings[0].Containers) != 1 || changes[0].Bindings[0].Containers[0] != "homeassistant" {
+		t.Fatalf("dynamic Bluetooth audio binding = %#v", changes[0].Bindings)
 	}
 }
 

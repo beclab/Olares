@@ -17,6 +17,7 @@ export interface UseCase {
 // Display order of the category filter pills (canonical English keys).
 export const useCaseCategories: string[] = [
   "AI agent",
+  "Agent teams",
   "AI workbench",
   "Model services",
   "Embodied AI",
@@ -32,6 +33,7 @@ export const useCaseCategories: string[] = [
 // Localized category labels, keyed by the canonical English category above.
 export const categoryLabelsZh: Record<string, string> = {
   "AI agent": "AI Agent",
+  "Agent teams": "智能体团队",
   "AI workbench": "AI 工作台",
   "Creative media": "创意媒体",
   "Model services": "模型服务",
@@ -50,14 +52,17 @@ export const useCases: UseCase[] = [
   { title: "Hermes Agent", link: "/use-cases/hermes", category: "AI agent", description: "Self-directed agent with Olares skills and a Gateway API", descriptionZh: "具备 Olares 技能和 Gateway API 的自主智能体" },
   { title: "MemPalace", link: "/use-cases/mempalace", category: "AI agent", description: "Keep original project notes and share local memory between AI agents", descriptionZh: "保留项目原文，通过 MCP 在不同 AI Agent 之间共享本地记忆" },
   { title: "OpenCode", link: "/use-cases/opencode", category: "AI agent", description: "AI coding agent driven by natural language", descriptionZh: "通过自然语言驱动的 AI 编程智能体" },
+  { title: "OpenMausBot", link: "/use-cases/openmausbot", category: "AI agent", description: "Build a writing assistant and reuse its instructions across chats", descriptionZh: "创建写作助手，在不同会话中复用写作指令" },
   { title: "Claude Code", link: "/use-cases/claude-code", category: "AI agent", description: "Write, test, and manage code through natural language", descriptionZh: "通过自然语言编写、测试和管理代码" },
   { title: "Codex CLI", link: "/use-cases/codex-cli", category: "AI agent", description: "Read, edit, and test code from an Olares terminal", descriptionZh: "在 Olares 终端中读取、编辑和测试代码" },
   { title: "Goose", link: "/use-cases/goose", category: "AI agent", description: "Run conversations and file tasks on Olares with AI Router", descriptionZh: "通过 AI Router 在 Olares 上进行对话和文件处理" },
   { title: "Pool CLI", link: "/use-cases/pool-cli", category: "AI agent", description: "Read code, run commands, and edit files via natural language", descriptionZh: "用自然语言读取代码、运行命令并编辑文件" },
-  { title: "Paperclip", link: "/use-cases/paperclip", category: "AI agent", description: "Coordinate multiple AI agents on the same tasks", descriptionZh: "协调多个 AI 智能体协作处理同一任务" },
   { title: "DeerFlow 2.0", link: "/use-cases/deerflow2", category: "AI agent", description: "AI-powered deep research with a local model", descriptionZh: "基于本地模型的 AI 深度研究" },
   { title: "TradingAgents", link: "/use-cases/tradingagents", category: "AI agent", description: "Multi-agent financial market analysis", descriptionZh: "多智能体金融市场分析" },
   { title: "NOFX", link: "/use-cases/nofx", category: "AI agent", description: "Autonomous AI trading agent", descriptionZh: "自主 AI 交易智能体" },
+  { title: "Multica", link: "/use-cases/multica", category: "Agent teams", description: "Connect coding agents to your team workspace", descriptionZh: "将编程智能体连接到团队工作区" },
+  { title: "Paperclip", link: "/use-cases/paperclip", category: "Agent teams", description: "Coordinate multiple AI agents on the same tasks", descriptionZh: "协调多个 AI 智能体协作处理同一任务" },
+  { title: "Suparagent", link: "/use-cases/suparagent", category: "Agent teams", description: "Set up AI agents and teams with Router", descriptionZh: "通过 Router 配置 AI 智能体和团队" },
   { title: "Open WebUI", link: "/use-cases/openwebui", category: "AI workbench", description: "Full-featured web chat for local LLMs", descriptionZh: "面向本地 LLM 的全功能 Web 聊天界面" },
   { title: "LobeHub (LobeChat)", link: "/use-cases/lobechat", category: "AI workbench", description: "Build local custom AI assistants", descriptionZh: "构建本地自定义 AI 助手" },
   { title: "AnythingLLM", link: "/use-cases/anythingllm", category: "AI workbench", description: "Local knowledge base with RAG over your documents", descriptionZh: "基于文档 RAG 的本地知识库" },
@@ -117,6 +122,7 @@ export const useCases: UseCase[] = [
   { title: "Penpot", link: "/use-cases/penpot", category: "Productivity", description: "Self-hosted design workspace, with Cursor via MCP", descriptionZh: "自托管设计工作空间，可通过 MCP 接入 Cursor" },
   { title: "Plane", link: "/use-cases/plane", category: "Productivity", description: "Self-hosted project management", descriptionZh: "自托管的项目管理" },
   { title: "RNA Sequencing", link: "/use-cases/rna-sequencing", category: "Productivity", description: "GPU-accelerated single-cell RNA analysis", descriptionZh: "GPU 加速的单细胞 RNA 测序分析" },
+  { title: "Sim", link: "/use-cases/sim", category: "Productivity", description: "Build workflows and call them from Lares", descriptionZh: "搭建工作流并通过 Lares 调用" },
   { title: "OnlyOffice", link: "/use-cases/onlyoffice", category: "Productivity", description: "Edit documents in your browser", descriptionZh: "在浏览器中编辑文档" },
   { title: "JupyterHub", link: "/use-cases/jupyterhub", category: "Developer tools", description: "Multi-user Jupyter notebook environment", descriptionZh: "多用户 Jupyter Notebook 环境" },
   { title: "Supabase", link: "/use-cases/supabase", category: "Developer tools", description: "Prepare a private app backend with Lares and MCP", descriptionZh: "通过 Lares 和 MCP 配置应用的私有后端" },
@@ -127,7 +133,6 @@ export const useCases: UseCase[] = [
   { title: "Firecrawl", link: "/use-cases/firecrawl", category: "Utilities", description: "Web page loader and scraper for apps", descriptionZh: "面向应用的网页加载与抓取工具" },
   { title: "FlareSolverr", link: "/use-cases/flaresolverr", category: "Utilities", description: "Set up FlareSolverr with Prowlarr to bypass Cloudflare", descriptionZh: "设置 FlareSolverr 与 Prowlarr，绕过 Cloudflare" },
   { title: "RustDesk Server", link: "/use-cases/rustdesk", category: "Utilities", description: "Access your home computer through your own RustDesk server", descriptionZh: "通过自托管 RustDesk 服务远程操作家里的电脑" },
-  { title: "SearXNG", link: "/use-cases/searxng", category: "Utilities", description: "Privacy-focused meta search engine", descriptionZh: "注重隐私的元搜索引擎" },
+  { title: "SearXNG", link: "/use-cases/searxng", category: "Utilities", description: "Search the web and connect AI applications", descriptionZh: "搜索网页，为 AI 应用提供搜索服务" },
   { title: "Home Assistant", link: "/use-cases/home-assistant", category: "Utilities", description: "Build your smart home hub with local device discovery and automation", descriptionZh: "搭建智能家居中枢，支持本地设备发现与自动化" },
 ];
-

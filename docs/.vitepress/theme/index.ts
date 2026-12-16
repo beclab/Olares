@@ -3,8 +3,8 @@ import DefaultTheme from "vitepress/theme";
 import "./styles/custom.css";
 import "./styles/index.css";
 import { inBrowser, useRoute, useRouter, useData } from "vitepress";
+import type { EnhanceAppContext } from "vitepress";
 import Layout from "./components/Layout.vue";
-import { App } from "vue";
 import Tabs from "./components/tabs.vue";
 import LaunchCard from "./components/LaunchCard.vue";
 import UseCaseGallery from "./components/UseCaseGallery.vue";
@@ -15,6 +15,7 @@ import VersionSwitcher from "./components/VersionSwitcher.vue";
 import VersionRouteSelect from "./components/VersionRouteSelect.vue";
 import _ from "lodash";
 import { redirects, temporaryRedirects } from './redirects';
+import { resolveClientRedirect } from './client-redirects.mjs';
 
 const clientRedirects: Record<string, string> = { ...redirects, ...temporaryRedirects };
 import AppLinkGlobal from './components/AppLinkGlobal.vue'
@@ -27,7 +28,7 @@ let isMenuChange = false;
 export default {
   extends: DefaultTheme,
   Layout,
-enhanceApp({ app, router }: { app: App; router: Router }) {
+enhanceApp({ app, router, siteData }: EnhanceAppContext) {
     app.component("Tabs", Tabs);
     app.component("LaunchCard", LaunchCard);
     app.component("UseCaseGallery", UseCaseGallery);
@@ -38,8 +39,7 @@ enhanceApp({ app, router }: { app: App; router: Router }) {
     app.component('AppLinkCN', AppLinkCN)
 
       router.onBeforeRouteChange = (to: string) => {
-          const path = to.replace(/\.html$/i, ''),
-              toPath = clientRedirects[path];
+          const toPath = resolveClientRedirect(to, siteData.value.base, clientRedirects);
 
           if (toPath) {
               setTimeout(() => { router.go(toPath); })

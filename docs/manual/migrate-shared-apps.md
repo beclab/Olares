@@ -54,7 +54,7 @@ The data that can be preserved differs by app. Complete the app-specific guide b
 
 - [Migrate Dify](/use-cases/dify-upgrade.md)
 - [Migrate OnlyOffice](/use-cases/onlyoffice-migration.md)
-- [Migrate SearXNG](/use-cases/searxng.md)
+- [Migrate SearXNG](/use-cases/searxng-migration.md)
 - [Migrate Xinference](/use-cases/xinference.md)
 
 Do not restore an old app data directory into a new version unless its migration guide explicitly requires it.

@@ -11,6 +11,7 @@ import (
 	"github.com/beclab/Olares/framework/app-service/pkg/utils"
 	manifestsysv1alpha1 "github.com/beclab/api/api/sys.bytetrade.io/v1alpha1"
 
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/klog/v2"
@@ -112,7 +113,12 @@ type ApplicationConfig struct {
 	// SelectedGpuTypes holds the mode chosen per GPU consumer, keyed by
 	// workload name. Only set for apps declaring workload accelerators.
 	SelectedGpuTypes map[string]string `json:",omitempty"`
-	Accelerator      []ResourceMode
+	// GPUNodeSelectors holds the chart's hard placement requirements for the selected
+	// mode, keyed by workload consumer (the empty key denotes one shared legacy binding).
+	GPUNodeSelectors map[string][]*corev1.NodeSelector `json:",omitempty"`
+	// GPUUpgradeSurge counts extra Pods allowed while a retained consumer changes template.
+	GPUUpgradeSurge map[string]int32 `json:",omitempty"`
+	Accelerator     []ResourceMode
 	// SupportArch mirrors spec.supportArch in OlaresManifest.yaml. When it
 	// declares exactly one architecture (amd64 or arm64) the pod-arch
 	// mutating webhook pins the app's pods to matching nodes via a
@@ -591,4 +597,18 @@ func ProviderPermissionNamespace(p *ProviderPermission, ownerName string) string
 	}
 
 	return fmt.Sprintf("%s-%s", p.AppName, ownerName)
+}
+
+// UsesAccelerator reports whether any selected workload mode requires a GPU.
+func (c *ApplicationConfig) UsesAccelerator() bool {
+	if !c.HasGPUConsumers() {
+		mode, ok := c.SelectedResourceMode()
+		return ok && mode.Mode != "" && mode.Mode != utils.CPUType
+	}
+	for _, consumer := range c.GPUConsumers() {
+		if mode, ok := c.SelectedConsumerMode(consumer); ok && mode.Mode != utils.CPUType {
+			return true
+		}
+	}
+	return false
 }

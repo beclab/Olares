@@ -2,6 +2,7 @@ package admission
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/appcfg"
@@ -13,6 +14,14 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 )
+
+func environmentByName(values []corev1.EnvVar) map[string]string {
+	result := make(map[string]string, len(values))
+	for _, value := range values {
+		result[value.Name] = value.Value
+	}
+	return result
+}
 
 func attachmentWebhookHandler(t *testing.T) *Handler {
 	t.Helper()
@@ -227,13 +236,17 @@ func TestInjectAttachmentsUsesDeviceClassSupplementalGroups(t *testing.T) {
 
 func TestInjectBluetoothHidesHostBusFromApplication(t *testing.T) {
 	t.Setenv("BLUEZ_DBUS_PROXY_IMAGE", "example/bluez-proxy:test")
+	t.Setenv("BLUETOOTH_AUDIO_PROXY_IMAGE", "example/audio-proxy:test")
 	handler := attachmentWebhookHandler(t)
 	tpl := &corev1.PodTemplateSpec{Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "app"}, {Name: "other"}}}}
 	cfg := &appcfg.ApplicationConfig{WorkloadOptions: appcfg.WorkloadOptions{
-		"server": {Allow: []appcfg.WorkloadCapability{{Type: "device.bluetooth", Containers: []string{"app"}}}},
+		"server": {Allow: []appcfg.WorkloadCapability{
+			{Type: "device.bluetooth", Containers: []string{"app"}},
+		}},
 	}}
 	application := &appv1alpha1.Application{Spec: appv1alpha1.ApplicationSpec{Attachments: []appv1alpha1.Attachment{{
 		Workload: "server", Type: "device.bluetooth", Ref: "devices.bytetrade.io/bluetooth-p-1", Node: "node-a",
+		Permissions: []string{appv1alpha1.AttachmentPermissionAudioCapture},
 	}}}}
 	if err := handler.injectAttachments(context.Background(), tpl, "server", cfg, application); err != nil {
 		t.Fatal(err)
@@ -241,21 +254,24 @@ func TestInjectBluetoothHidesHostBusFromApplication(t *testing.T) {
 	if got := tpl.Spec.NodeSelector[corev1.LabelHostname]; got != "node-a" {
 		t.Fatalf("hostname selector=%q, want node-a", got)
 	}
-	if len(tpl.Spec.Containers) != 3 || tpl.Spec.Containers[2].Name != bluezProxyContainerName {
+	if len(tpl.Spec.Containers) != 4 || tpl.Spec.Containers[2].Name != bluezProxyContainerName || tpl.Spec.Containers[3].Name != audioProxyContainerName {
 		t.Fatalf("bluez proxy not injected: %#v", tpl.Spec.Containers)
 	}
-	if len(tpl.Spec.InitContainers) != 0 {
-		t.Fatalf("bluetooth injection added unexpected init containers: %#v", tpl.Spec.InitContainers)
+	if len(tpl.Spec.InitContainers) != 1 || tpl.Spec.InitContainers[0].Name != audioProxyPrepareContainerName {
+		t.Fatalf("Bluetooth audio preparation contract=%#v", tpl.Spec.InitContainers)
 	}
-	if len(tpl.Spec.Containers[0].VolumeMounts) != 1 || tpl.Spec.Containers[0].VolumeMounts[0].Name != bluezVolumeName {
-		t.Fatal("target container did not receive filtered socket")
+	if len(tpl.Spec.Containers[0].VolumeMounts) != 2 || tpl.Spec.Containers[0].VolumeMounts[0].Name != bluezVolumeName || tpl.Spec.Containers[0].VolumeMounts[1].Name != audioVolumeName {
+		t.Fatal("target container did not receive filtered Bluetooth sockets")
 	}
 	if len(tpl.Spec.Containers[1].VolumeMounts) != 0 {
 		t.Fatal("bluetooth socket leaked to non-target container")
 	}
 	proxy := tpl.Spec.Containers[2]
+	if len(proxy.Command) != 0 || len(proxy.Args) != 0 {
+		t.Fatalf("bluez proxy must use the image entrypoint: command=%v args=%v", proxy.Command, proxy.Args)
+	}
 	if len(tpl.Spec.Containers[0].Resources.Limits) != 0 {
-		t.Fatalf("Bluetooth attachment injected an extended resource: %#v", tpl.Spec.Containers[0].Resources.Limits)
+		t.Fatalf("Bluetooth attachment injected unexpected extended resources: %#v", tpl.Spec.Containers[0].Resources.Limits)
 	}
 	proxyEnv := map[string]string{}
 	for _, env := range proxy.Env {
@@ -263,6 +279,15 @@ func TestInjectBluetoothHidesHostBusFromApplication(t *testing.T) {
 	}
 	if proxyEnv["OLARES_BLUETOOTH_RESOURCES"] != "devices.bytetrade.io/bluetooth-p-1" || proxyEnv["OLARES_BLUETOOTH_ADAPTERS"] != "hci1" {
 		t.Fatalf("Bluetooth selection metadata=%#v", proxyEnv)
+	}
+	if proxyEnv["OLARES_BLUETOOTH_PERMISSIONS"] != "audio.capture" {
+		t.Fatalf("Bluetooth permissions=%q", proxyEnv["OLARES_BLUETOOTH_PERMISSIONS"])
+	}
+	if proxyEnv["DEVICE_ACCESS_AGENT_SOCKET"] != "/run/olares-device-access/agent.sock" || proxyEnv["DEVICE_ACCESS_TOKEN_FILE"] != "/var/run/secrets/olares-device-access/token" {
+		t.Fatalf("Bluetooth device access environment=%#v", proxyEnv)
+	}
+	if _, exists := proxyEnv["OLARES_BLUETOOTH_EVENT_URL"]; exists {
+		t.Fatalf("Bluetooth proxy still has legacy app-service URL=%#v", proxyEnv)
 	}
 	if proxy.SecurityContext == nil || proxy.SecurityContext.RunAsUser == nil || *proxy.SecurityContext.RunAsUser != 0 {
 		t.Fatalf("bluez proxy must run as uid 0 for system D-Bus EXTERNAL authentication: %#v", proxy.SecurityContext)
@@ -276,15 +301,120 @@ func TestInjectBluetoothHidesHostBusFromApplication(t *testing.T) {
 	if proxy.StartupProbe == nil || proxy.ReadinessProbe == nil {
 		t.Fatal("bluez proxy must have startup and readiness probes")
 	}
-	if len(proxy.VolumeMounts) != 2 || proxy.VolumeMounts[0].Name != attachmentVolumePrefix+"bluez-host" {
+	audioProxy := tpl.Spec.Containers[3]
+	if audioProxy.SecurityContext == nil || audioProxy.SecurityContext.RunAsNonRoot == nil || !*audioProxy.SecurityContext.RunAsNonRoot {
+		t.Fatalf("audio proxy must be non-root: %#v", audioProxy.SecurityContext)
+	}
+	if audioProxy.StartupProbe == nil || audioProxy.StartupProbe.Exec == nil || len(audioProxy.VolumeMounts) != 5 {
+		t.Fatalf("audio proxy runtime contract=%#v", audioProxy)
+	}
+	if audioProxy.ReadinessProbe != nil {
+		t.Fatalf("audio proxy must not gate Pod readiness: %#v", audioProxy.ReadinessProbe)
+	}
+	if probe := strings.Join(audioProxy.StartupProbe.Exec.Command, " "); strings.Contains(probe, "olares-audio-broker") {
+		t.Fatalf("audio proxy startup must not depend on the host broker: %q", probe)
+	}
+	for _, volume := range tpl.Spec.Volumes {
+		if volume.Name != audioBrokerVolumeName {
+			continue
+		}
+		if volume.HostPath == nil || volume.HostPath.Type == nil || *volume.HostPath.Type != corev1.HostPathDirectoryOrCreate {
+			t.Fatalf("audio broker volume must not require the broker directory to exist: %#v", volume)
+		}
+	}
+	appEnv := map[string]string{}
+	for _, env := range tpl.Spec.Containers[0].Env {
+		appEnv[env.Name] = env.Value
+	}
+	if appEnv["PULSE_SERVER"] != "unix:/run/olares-audio/pulse/native" {
+		t.Fatalf("PULSE_SERVER=%q", appEnv["PULSE_SERVER"])
+	}
+	if len(proxy.VolumeMounts) != 4 || proxy.VolumeMounts[0].Name != attachmentVolumePrefix+"bluez-host" {
 		t.Fatal("raw system bus must only be mounted into the bluez proxy")
+	}
+	var deviceAccessTokenVolume *corev1.Volume
+	for i := range tpl.Spec.Volumes {
+		if tpl.Spec.Volumes[i].Name == deviceAccessTokenVolumeName {
+			deviceAccessTokenVolume = &tpl.Spec.Volumes[i]
+		}
+	}
+	if deviceAccessTokenVolume == nil || deviceAccessTokenVolume.Projected == nil || len(deviceAccessTokenVolume.Projected.Sources) != 1 {
+		t.Fatalf("projected device access token was not injected: %#v", deviceAccessTokenVolume)
+	}
+	if got := deviceAccessTokenVolume.Projected.Sources[0].ServiceAccountToken.Audience; got != "olares-device-access" {
+		t.Fatalf("device access token audience=%q", got)
+	}
+	audioProxyEnv := environmentByName(audioProxy.Env)
+	if audioProxyEnv["DEVICE_ACCESS_AGENT_SOCKET"] != "/run/olares-device-access/agent.sock" {
+		t.Fatalf("audio proxy device access environment=%#v", audioProxyEnv)
+	}
+	if _, exists := audioProxyEnv["AUDIO_PROXY_TOKEN_FILE"]; exists {
+		t.Fatalf("agent-mode audio proxy still has legacy token environment=%#v", audioProxyEnv)
 	}
 	cleanupManagedAttachments(tpl, true)
 	if err := handler.injectAttachments(context.Background(), tpl, "server", cfg, application); err != nil {
 		t.Fatal(err)
 	}
-	if len(tpl.Spec.Containers) != 3 || len(tpl.Spec.Volumes) != 2 || len(tpl.Spec.Containers[0].VolumeMounts) != 1 {
+	if len(tpl.Spec.Containers) != 4 || len(tpl.Spec.InitContainers) != 1 || len(tpl.Spec.Volumes) != 7 || len(tpl.Spec.Containers[0].VolumeMounts) != 2 {
 		t.Fatalf("repeated Bluetooth injection was not idempotent: %#v", tpl.Spec)
+	}
+}
+
+func TestInjectBluetoothAudioUsesExplicitAudioTargets(t *testing.T) {
+	t.Setenv("BLUEZ_DBUS_PROXY_IMAGE", "example/bluez-proxy:test")
+	t.Setenv("BLUETOOTH_AUDIO_PROXY_IMAGE", "example/audio-proxy:test")
+	handler := attachmentWebhookHandler(t)
+	tpl := &corev1.PodTemplateSpec{Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "bluetooth-app"}, {Name: "audio-app"}}}}
+	cfg := &appcfg.ApplicationConfig{WorkloadOptions: appcfg.WorkloadOptions{
+		"server": {Allow: []appcfg.WorkloadCapability{
+			{Type: "device.bluetooth", Containers: []string{"bluetooth-app"}},
+			{Type: "device.audio", Containers: []string{"audio-app"}},
+		}},
+	}}
+	application := &appv1alpha1.Application{Spec: appv1alpha1.ApplicationSpec{Attachments: []appv1alpha1.Attachment{{
+		Workload: "server", Type: "device.bluetooth", Ref: "devices.bytetrade.io/bluetooth-p-1", Node: "node-a",
+		Permissions: []string{appv1alpha1.AttachmentPermissionAudioPlayback},
+	}}}}
+	if err := handler.injectAttachments(context.Background(), tpl, "server", cfg, application); err != nil {
+		t.Fatal(err)
+	}
+	environment := func(container corev1.Container) map[string]string {
+		result := make(map[string]string, len(container.Env))
+		for _, variable := range container.Env {
+			result[variable.Name] = variable.Value
+		}
+		return result
+	}
+	bluetoothEnv := environment(tpl.Spec.Containers[0])
+	audioEnv := environment(tpl.Spec.Containers[1])
+	if bluetoothEnv["DBUS_SYSTEM_BUS_ADDRESS"] == "" || bluetoothEnv["PULSE_SERVER"] != "" {
+		t.Fatalf("Bluetooth target environment=%#v", bluetoothEnv)
+	}
+	if audioEnv["PULSE_SERVER"] != "unix:/run/olares-audio/pulse/native" || audioEnv["DBUS_SYSTEM_BUS_ADDRESS"] != "" {
+		t.Fatalf("audio target environment=%#v", audioEnv)
+	}
+}
+
+func TestInjectBluetoothWithoutAudioPermissionOmitsAudioProxy(t *testing.T) {
+	t.Setenv("BLUEZ_DBUS_PROXY_IMAGE", "example/bluez-proxy:test")
+	handler := attachmentWebhookHandler(t)
+	tpl := &corev1.PodTemplateSpec{Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "app"}}}}
+	cfg := &appcfg.ApplicationConfig{WorkloadOptions: appcfg.WorkloadOptions{
+		"server": {Allow: []appcfg.WorkloadCapability{{Type: "device.bluetooth", Containers: []string{"app"}}}},
+	}}
+	application := &appv1alpha1.Application{Spec: appv1alpha1.ApplicationSpec{Attachments: []appv1alpha1.Attachment{{
+		Workload: "server", Type: "device.bluetooth", Ref: "devices.bytetrade.io/bluetooth-p-1", Node: "node-a",
+	}}}}
+	if err := handler.injectAttachments(context.Background(), tpl, "server", cfg, application); err != nil {
+		t.Fatal(err)
+	}
+	if len(tpl.Spec.InitContainers) != 0 || len(tpl.Spec.Containers) != 2 || len(tpl.Spec.Volumes) != 4 {
+		t.Fatalf("audio runtime leaked into adapter-only grant: %#v", tpl.Spec)
+	}
+	for _, env := range tpl.Spec.Containers[0].Env {
+		if env.Name == "PULSE_SERVER" {
+			t.Fatal("PULSE_SERVER was injected without audio permission")
+		}
 	}
 }
 
