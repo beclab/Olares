@@ -57,7 +57,7 @@ Olares 版 OpenMausBot 支持文字聊天。本地 Shell 命令、通过命令�
 
 1. 确保你的电脑上已[安装 Olares CLI](../developer/cli-install.md#安装-olares-cli-和-agent-skills)。
 2. 使用管理员账号[登录安装了 OpenMausBot 的 Olares 实例](../developer/cli-install.md#登录-olares)。
-3. 打开[控制面板（Control Hub）](../manual/olares/controlhub/index.md)，点击左侧栏的 **Namespace**。
+3. 打开控制面板（Control Hub），点击左侧栏的 **Namespace**。
 4. 搜索 `openmausbot`，复制目标 OpenMausBot 实例的命名空间名称。
 5. 点击左侧栏的 **Pods**。在 **Pod list** 页签中，将状态筛选为 **Running**，然后搜索 `openmausbot`。
 6. 复制步骤 4 中对应命名空间下正在运行的 Pod 的完整名称。
@@ -94,7 +94,7 @@ Olares 版 OpenMausBot 支持文字聊天。本地 Shell 命令、通过命令�
 
 4. 将 **Job** 设置为 `English Writing Assistant`，然后点击 **Done**。
 
-## 使用写作助手
+## 使用机器人
 
 写作助手会在每个会话（Thread）中使用已保存的指令。每个会话拥有独立的对话历史。
 

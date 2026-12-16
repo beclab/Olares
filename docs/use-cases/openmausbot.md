@@ -53,7 +53,7 @@ You need Olares administrator access to generate a pairing code.
 
 1. Make sure [Olares CLI is installed](../developer/cli-install.md#install-olares-cli-and-agent-skills) on your computer.
 2. Use your administrator account to [log in to the Olares instance where OpenMausBot is installed](../developer/cli-install.md#log-in-to-olares).
-3. Open [Control Hub](../manual/olares/controlhub/index.md) and click **Namespace** in the sidebar.
+3. Open Control Hub and click **Namespace** in the sidebar.
 4. Search for `openmausbot` and copy the namespace name for the target OpenMausBot instance.
 5. Click **Pods** in the sidebar. On the **Pod list** tab, filter by **Running** and search for `openmausbot`.
 6. Copy the full name of the running pod in the namespace from step 4.
@@ -90,7 +90,7 @@ Create an English writing assistant that polishes your writing and explains its 
 
 4. Set **Job** to `English Writing Assistant` and click **Done**.
 
-## Use your writing assistant
+## Use your bot
 
 Your writing assistant uses its saved instructions in every thread. Each thread keeps its own conversation history.
 
