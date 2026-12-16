@@ -191,35 +191,42 @@ func (e *RouterError) recovery() string {
 
 // doJSON sends an optional JSON body and decodes an optional JSON response.
 func (c *routerClient) doJSON(ctx context.Context, method, path string, body, out interface{}) error {
+	_, err := c.doJSONWithStatus(ctx, method, path, body, out)
+	return err
+}
+
+// doJSONWithStatus keeps the HTTP status when reading or decoding the response fails.
+func (c *routerClient) doJSONWithStatus(ctx context.Context, method, path string, body, out interface{}) (int, error) {
 	var reader io.Reader
 	if body != nil {
 		buf, err := json.Marshal(body)
 		if err != nil {
-			return fmt.Errorf("marshal request body: %w", err)
+			return 0, fmt.Errorf("marshal request body: %w", err)
 		}
 		reader = bytes.NewReader(buf)
 	}
 	resp, err := c.do(ctx, method, path, reader, "application/json")
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer resp.Body.Close()
 
+	status := resp.StatusCode
 	respBody, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return fmt.Errorf("read %s %s response: %w", method, path, err)
+		return status, fmt.Errorf("read %s %s response: %w", method, path, err)
 	}
-	if resp.StatusCode/100 != 2 {
-		return withRetryAfter(c.formatErr(method, path, resp.StatusCode, respBody), resp.Header)
+	if status/100 != 2 {
+		return status, withRetryAfter(c.formatErr(method, path, status, respBody), resp.Header)
 	}
 	if out == nil || len(respBody) == 0 {
-		return nil
+		return status, nil
 	}
 	if err := json.Unmarshal(respBody, out); err != nil {
-		return fmt.Errorf("decode %s %s response: %w (body=%s)",
+		return status, fmt.Errorf("decode %s %s response: %w (body=%s)",
 			method, path, err, truncate(string(respBody), 200))
 	}
-	return nil
+	return status, nil
 }
 
 // do issues one request and hands back the live response with its body still
