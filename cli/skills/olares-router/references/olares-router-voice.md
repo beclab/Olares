@@ -12,7 +12,7 @@ olares-cli router call voice design "a tired night-shift radio host" --out previ
 olares-cli router call voice design "a bright children's narrator" --save "Narrator"
 olares-cli router call voice settings
 olares-cli router call voice delete <voice> --yes
-olares-cli router call speak "hello" --voice <voice> --out hello.mp3
+olares-cli router call speech --model <model> --voice <voice> --format mp3 --out <new-path>.mp3 -- "hello"
 
 olares-cli router call history list --model <tts-model>
 olares-cli router call history get <reading> --model <tts-model>
