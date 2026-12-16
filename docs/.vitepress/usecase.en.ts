@@ -142,6 +142,10 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
                   ]
                 },
                 {
+                  text: "OpenMausBot",
+                  link: "/use-cases/openmausbot",
+                },
+                {
                   text: "Claude Code",
                   link: "/use-cases/claude-code",
                 },
