@@ -8,12 +8,6 @@ import (
 // upgrade disk-space precheck.
 const DefaultContainerdRootPath = "/var/lib/containerd"
 
-// Mirror is the internal ordered endpoint view used by registry listings and
-// node mirror reconciliation. Public configuration uses RegistryConfig.
-type Mirror struct {
-	Endpoints []string `json:"endpoint" toml:"endpoint"`
-}
-
 // Registry is a registry view merged from configured mirrors and locally cached
 // images (used by the ListRegistries endpoint).
 type Registry struct {
@@ -23,8 +17,16 @@ type Registry struct {
 	ImageSize  uint64   `json:"image_size"`
 }
 
+type NodePruneRequest struct {
+	Node     string
+	Preview  bool
+	Revision string
+}
+
 type PruneImageResult struct {
-	Images []*criruntimev1.Image `json:"images"`
-	Count  int                   `json:"count"`
-	Size   uint64                `json:"size"`
+	Revision string                `json:"revision,omitempty"`
+	Errors   map[string]string     `json:"errors,omitempty"`
+	Images   []*criruntimev1.Image `json:"images"`
+	Count    int                   `json:"count"`
+	Size     uint64                `json:"size"`
 }
