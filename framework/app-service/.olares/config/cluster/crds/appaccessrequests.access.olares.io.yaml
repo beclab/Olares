@@ -1,0 +1,168 @@
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: appaccessrequests.access.olares.io
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  conversion:
+    strategy: None
+  group: access.olares.io
+  names:
+    kind: AppAccessRequest
+    listKind: AppAccessRequestList
+    plural: appaccessrequests
+    singular: appaccessrequest
+  scope: Namespaced
+  versions:
+  - name: v1alpha2
+    schema:
+      openAPIV3Schema:
+        properties:
+          spec:
+            description: Immutable request for one registered installation and a named capability set.
+            properties:
+              capabilities:
+                items:
+                  maxLength: 63
+                  minLength: 1
+                  pattern: ^[a-z][a-z0-9-]*$
+                  type: string
+                minItems: 1
+                type: array
+                x-kubernetes-list-type: set
+              expiresAt:
+                description: Exclusive RFC 3339 deadline checked at admission and reconciliation.
+                format: date-time
+                type: string
+              purpose:
+                description: Reason shown to the approver and included in the approval digest.
+                maxLength: 256
+                minLength: 1
+                type: string
+              source:
+                properties:
+                  application:
+                    maxLength: 253
+                    minLength: 1
+                    type: string
+                  namespace:
+                    maxLength: 63
+                    minLength: 1
+                    type: string
+                  serviceAccount:
+                    maxLength: 253
+                    minLength: 1
+                    type: string
+                required:
+                - namespace
+                - application
+                - serviceAccount
+                type: object
+              targetRef:
+                description: Name of the AppCapabilitySet in the access registry.
+                maxLength: 253
+                minLength: 1
+                type: string
+            required:
+            - source
+            - targetRef
+            - capabilities
+            - purpose
+            - expiresAt
+            type: object
+            x-kubernetes-validations:
+            - message: Issue a new object to change the binding.
+              rule: self == oldSelf
+          status:
+            properties:
+              issuance:
+                type: object
+                description: Issuer reservation followed by a single policy binding or final revocation.
+                required: [phase]
+                properties:
+                  phase: {type: string, enum: [Reserved, Bound, Revoked]}
+                  policyUID:
+                    description: UID returned by policy creation, retained after revocation.
+                    type: string
+                    minLength: 1
+                    maxLength: 128
+                x-kubernetes-validations:
+                - rule: "self.phase != 'Bound' || has(self.policyUID)"
+                  message: A bound issuance needs a policy UID.
+                - rule: "self.phase != 'Reserved' || !has(self.policyUID)"
+                  message: Reservations cannot name a policy UID.
+                - rule: >-
+                    self == oldSelf ||
+                    (oldSelf.phase == 'Reserved' && self.phase == 'Bound') ||
+                    (oldSelf.phase != 'Revoked' && self.phase == 'Revoked' &&
+                     has(self.policyUID) == has(oldSelf.policyUID) &&
+                     (!has(self.policyUID) || self.policyUID == oldSelf.policyUID))
+                  message: An issuance can only be bound once or revoked.
+              decision:
+                description: Approver-owned decision. Withdrawal retains the complete approval receipt.
+                properties:
+                  outcome:
+                    enum:
+                    - Approved
+                    - Denied
+                    - Withdrawn
+                    type: string
+                  approverUID:
+                    description: UID of the enrolled approval service account.
+                    type: string
+                    minLength: 1
+                    maxLength: 128
+                  scopeDigest:
+                    description: SHA-256 of the request, capability set and resolved source and receiver identities.
+                    type: string
+                    pattern: '^[0-9a-f]{64}$'
+                  receiptRef:
+                    description: Reference to the approval audit record. Never store credentials here.
+                    maxLength: 128
+                    minLength: 1
+                    type: string
+                required:
+                - outcome
+                type: object
+                x-kubernetes-validations:
+                - message: Only an approval or its withdrawal carries a complete receipt.
+                  rule: >-
+                    self.outcome == 'Denied'
+                      ? !has(self.receiptRef) && !has(self.approverUID) && !has(self.scopeDigest)
+                      : has(self.receiptRef) && has(self.approverUID) && has(self.scopeDigest)
+                - message: Withdrawal must retain the original approval receipt.
+                  rule: self == oldSelf || (oldSelf.outcome == 'Approved' && self.outcome
+                    == 'Withdrawn' && has(self.receiptRef) && self.receiptRef == oldSelf.receiptRef
+                    && has(self.approverUID) && self.approverUID == oldSelf.approverUID
+                    && has(self.scopeDigest) && self.scopeDigest == oldSelf.scopeDigest)
+            type: object
+        required:
+        - spec
+        type: object
+        x-kubernetes-validations:
+        - message: A withdrawal requires a previous approval.
+          rule: >-
+            !has(self.status) || !has(self.status.decision) || self.status.decision.outcome != 'Withdrawn' ||
+            (has(oldSelf.status) && has(oldSelf.status.decision) && oldSelf.status.decision.outcome in ['Approved', 'Withdrawn'])
+        - message: Issuance must begin with a reservation after a recorded approval.
+          rule: >-
+            !has(self.status) || !has(self.status.issuance) ||
+            (has(oldSelf.status) && has(oldSelf.status.issuance)) ||
+            (self.status.issuance.phase == 'Reserved' &&
+             has(oldSelf.status) && has(oldSelf.status.decision) && oldSelf.status.decision.outcome == 'Approved' &&
+             has(self.status.decision) && self.status.decision.outcome == 'Approved')
+        - message: Only an approved reservation can be bound.
+          rule: >-
+            !has(self.status) || !has(self.status.issuance) || self.status.issuance.phase != 'Bound' ||
+            (has(oldSelf.status) && has(oldSelf.status.issuance) && oldSelf.status.issuance.phase == 'Bound') ||
+            (has(self.status.decision) && self.status.decision.outcome == 'Approved')
+        - message: A recorded decision cannot be erased.
+          rule: '!has(oldSelf.status) || !has(oldSelf.status.decision) || (has(self.status)
+            && has(self.status.decision))'
+        - rule: '!has(oldSelf.status) || !has(oldSelf.status.issuance) || (has(self.status) && has(self.status.issuance))'
+          message: An issuance cannot be cleared.
+    served: true
+    storage: true
+    subresources:
+      status: {}
