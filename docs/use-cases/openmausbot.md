@@ -127,7 +127,7 @@ The new thread uses the instructions you saved for the bot. You should see a rev
 
 ## Create a second bot for a different task
 
-Create a translation assistant to translate English into Chinese while keeping your writing assistant's instructions unchanged.
+Create a translation assistant to translate English into Chinese.
 
 1. Click the **+** at the top of the left sidebar to create another bot.
 2. Open the bot's **Instructions** and enter the following:
