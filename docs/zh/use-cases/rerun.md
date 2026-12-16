@@ -1,85 +1,152 @@
 ---
 outline: [2, 3]
-description: 在 Olares 上安装 Rerun，通过邮箱验证码登录，并打开带浏览器引擎的首个工作区。
+description: 在 Olares 上配置 Supabase、邮件服务和默认聊天模型，安装 Rerun，通过邮箱验证码登录工作区，发送消息并上传附件。
 head:
   - - meta
     - name: keywords
-      content: "Olares, Rerun, Supabase, 邮箱登录, 浏览器引擎"
-app_version: "0.1.23"
-doc_version: "1.11"
-doc_updated: "2026-12-14"
+      content: "Olares, Rerun, Supabase, SMTP, 邮箱验证码, AI 工作区"
+app_version: "0.1.24"
+doc_version: "1.15"
+doc_updated: "2026-12-16"
 ---
 
-# 在 Olares 上打开你的第一个 Rerun 工作区
+# 在 Olares 上安装和使用 Rerun
 
-:::warning
-本文档由 AI 自动翻译，仅供参考。涉及关键操作或信息时，请以[英文原文](../../use-cases/rerun.md)为准。
-:::
+Rerun 为 AI 同事提供带有内置浏览器的工作区。你可以通过对话分配任务、上传文件，并在应用重启后继续之前的工作。
 
-Rerun 为 AI 同事提供浏览器和可持久保存的文件。你可以复用本机其他 Olares 应用已经在用的 Supabase 实例，安装后通过邮箱登录自己的工作区。
+本文以整理会议记录为例，介绍如何在 Olares 上安装 Rerun，通过邮箱验证码登录工作区，并让 AI 同事从会议记录中提取待办事项。
 
 ## 学习目标
 
-- 安装 Rerun 及其使用的本机数据库和邮件登录服务。
-- 通过邮箱验证码登录，进入已连接浏览器引擎的工作区。
+- 配置 Supabase、SMTP 和默认聊天模型，并安装 Rerun。
+- 使用邮箱验证码登录工作区，让 AI 同事将对话中输入或上传的会议记录整理成待办清单。
+- 重启 Rerun 后，查看之前的对话和文件。
 
-## 准备登录邮件
+## 开始前
 
-准备一台 **amd64** 架构的 Olares 设备，并为当前 Olares 用户配置 SMTP。Rerun 按这个发件服务及其加密设置发送验证码，Supabase 保留自己的邮件模板。
+准备一台采用 `amd64` 架构、运行 Olares 1.12.7 或更高版本的设备。请使用同一个 Olares 账号完成以下配置并安装 Rerun。
 
-使用同一用户已安装的市场版 **Supabase**（0.0.15 或更高版本）。Rerun 通过 Supabase 在 Olares 设备上开放的会话连接池端口连接数据库。安装程序会在这个实例中创建专用数据库。Rerun 拥有独立的账号和文件卷，同一邮箱可以分别登录不同的应用。
+### 准备 Supabase
+
+Rerun 使用 Supabase 存储工作区数据。如果同一 Olares 账号下的其他应用已经在使用本机的 Supabase 0.0.15 或更高版本，可以直接复用该实例。
+
+如果尚未安装 Supabase，请从**应用市场**安装。如果版本低于 0.0.15，请先更新。继续之前，确认 Supabase 正在运行。
+
+### 配置邮件服务
+
+Rerun 通过当前账号的 SMTP 服务发送登录验证码。前往**设置** > **高级** > **系统环境变量**，参照[配置 SMTP](https://www.olares.com/docs/zh/use-cases/karakeep#配置-smtp-以发送邮件邀请)中的环境变量说明，填写 SMTP 服务器地址和发件人邮箱地址。根据邮件服务商的要求配置端口、加密协议、用户名和授权凭据。
+
+### 设置默认聊天模型
+
+Rerun 通过 Olares Router 的 `default-chat` 路由调用聊天模型，无需另行配置 OpenRouter API 密钥。
+
+1. 打开 Olares Router（1.0.0 或更高版本），进入 **Default models**。
+2. 为 **Chat** 选择聊天模型，确认状态显示为 **Callable**。
+
+如果 **Chat** 下没有可选的模型，请先确认已有可用的聊天模型。有关默认模型的设置，请参阅 [**Olares Router 使用指南**](https://www.olares.com/docs/zh/use-cases/olares-router)。
 
 ## 获取 Supabase 服务角色密钥
 
-管理员只需复制现有的 `SERVICE_ROLE_KEY`（`service_role`）。读取密钥不会轮换其他应用的密钥。此密钥可绕过行级安全策略，请仅在本机终端查看并粘贴到安装表单。
+安装 Rerun 时，需要将 Supabase 的 `SERVICE_ROLE_KEY` 填入 `SUPABASE_SECRET_KEY`。任选以下一种方式获取密钥。两种方式都以 Olares 用户名 `laresprime` 为例，对应的命名空间为 `supabase-laresprime`。
 
-以下三种方式任选一种。将查到的值粘贴到 Rerun 安装表单的 `SUPABASE_SECRET_KEY` 字段。请勿将密钥发到聊天中或截屏分享。
+:::warning
+服务角色密钥权限较高。请勿将密钥粘贴到对话中，也不要分享包含密钥的终端截图。
+:::
 
-### 向 Lares 询问命令
+### 通过控制面板获取
 
-如果本机已安装 Olares CLI，可以将下面这段话复制给 Lares。
-
-> 请找到本机市场版 Supabase 中包含 studio 容器且正在运行的 Pod。请用实际的命名空间和 Pod 名称，给我一条只读的 Olares CLI 命令，用于从 /runtime/keys.env 中只输出 SERVICE_ROLE_KEY。请勿执行这条命令，也不要读取密钥或在对话中显示密钥值。
-
-检查 Lares 返回的命令，在本机管理员终端执行。如果没有安装 CLI，可使用下面的 Control Hub 方式。
-
-### 通过 Control Hub 获取密钥
-
-1. 打开 **Control Hub（控制面板）**，点击**浏览**，选择 Supabase 的命名空间。例如，用户 `one` 对应的命名空间为 `supabase-one`。
-2. 在**部署**下选择 `supabase`，打开**容器组**，选择名称以 `supabase-` 开头且正在运行的 Pod。
-3. 打开 `studio` 容器的终端，执行以下命令。
+1. 打开 **控制面板**（Control Hub），点击**浏览**，选择安装 Supabase 的账号对应的命名空间，例如 `supabase-laresprime`。
+2. 在**部署**下展开 `supabase`，选择名称以 `supabase-` 开头且正在运行的 Pod。
+3. 在**容器**列表中，点击 `studio` 旁的终端图标。
+4. 在终端中运行以下命令，复制输出的密钥。
 
    ```sh
-   . /runtime/keys.env && printenv SERVICE_ROLE_KEY
+   . /runtime/keys.env && printf '%s\n' "$SERVICE_ROLE_KEY"
    ```
 
-### 通过 Olares CLI 获取密钥
+### 通过 Olares CLI 获取
 
-将 `USER` 替换为安装 Supabase 的 Olares 用户名。运行第一条命令，找到名称以 `supabase-` 开头且包含 `studio` 容器的运行中 Pod。用完整的 Pod 名称替换第二条命令中的 `POD`。
+Olares 主机自带 CLI，路径为 `/usr/local/bin/olares-cli`。如果在其他电脑上操作，请先[安装 Olares CLI 并登录](https://www.olares.com/docs/zh/developer/cli-install)。
 
-```sh
-olares-cli cluster pod list -n supabase-USER
-olares-cli cluster pod exec supabase-USER/POD -c studio -- sh -ec '. /runtime/keys.env && printenv SERVICE_ROLE_KEY'
+1. 将命令中的 `laresprime` 替换为安装 Supabase 的 Olares 用户名，列出该命名空间下的 Pod。
+
+   ```sh
+   olares-cli cluster pod list -n supabase-laresprime
+   ```
+
+2. 找到名称以 `supabase-` 开头且正在运行的 Pod，复制完整的 Pod 名称。
+3. 将下方命令中的 `laresprime` 替换为同一用户名，将 `POD_NAME` 替换为刚才复制的 Pod 名称。运行命令，查看该 Pod 中的容器。
+
+   ```sh
+   olares-cli cluster container list supabase-laresprime/POD_NAME
+   ```
+
+4. 确认列表中有 `studio` 容器。如果没有，请检查其他以 `supabase-` 开头的运行中 Pod。
+5. 在下方命令中替换 `laresprime` 和 `POD_NAME`，使用包含 `studio` 容器的 Pod 名称。运行命令，复制输出的密钥。
+
+   ```sh
+   olares-cli cluster pod exec supabase-laresprime/POD_NAME -c studio -- sh -ec '. /runtime/keys.env && printf "%s\n" "$SERVICE_ROLE_KEY"'
+   ```
+
+## 安装并登录 Rerun
+
+1. 在**应用市场**中搜索 Rerun，打开应用详情页，点击**安装**。
+2. 将刚才复制的密钥粘贴到 `SUPABASE_SECRET_KEY` 字段，完成安装。
+3. 等待应用状态变为**运行中**，然后打开 Rerun。
+4. 输入邮箱地址，点击 **Continue with email**，保留当前登录页面。
+5. 打开邮箱，查看 Rerun 发来的六位验证码。回到刚才的登录页面，输入验证码。
+
+如果没有收到验证码，请先检查垃圾邮件文件夹，再核对当前 Olares 账号的 SMTP 设置。
+
+## 基础使用
+
+登录后，Rerun 会自动打开 **My workspace**。你可以在右侧的**提问**面板中与 AI 同事对话。
+
+### 发送第一条消息
+
+保留默认选项，在输入框中描述你的任务并发送。例如，你可以请 AI 同事整理以下会议记录。
+
+```text
+请把这段会议记录整理成待办清单，列出每项任务的负责人和截止时间。
+
+小林周三前整理用户反馈，小陈周五前更新产品介绍。下次会议的时间还没定。
 ```
 
-## 安装并登录
+回复中的待办清单应列出小林和小陈各自的任务和截止时间。你还可以在同一对话中追问“还有哪些事项需要确认？”
 
-1. 管理员在**应用市场**选择 **Rerun**，点击**安装**。将服务角色密钥粘贴到 `SUPABASE_SECRET_KEY`。安装程序会自动发现本机 Supabase 并初始化专用数据库。等待应用开始运行。
-2. 从 Olares 桌面打开 **Rerun**。输入邮箱地址，点击 **Continue with email**。
-3. 打开登录邮件，在刚才的页面输入六位验证码。如果没有收到邮件，检查垃圾邮件文件夹，并确认 Olares 用户的发件配置正常。
+如果没有收到回复，请打开 Olares Router，检查 **Default models** 中 **Chat** 的状态是否为 **Callable**。
 
-## 进入工作区并测试聊天
+### 上传附件
 
-验证码通过后，Rerun 会自动打开 **My workspace**。首个工作区包含一个浏览器引擎。
+如果会议记录已保存在文件中，可以直接上传。
 
-保留**默认 · Rerun**，发送“46 加 37 等于几？只回答数字。”预期回复为 **83**。Rerun 使用 Olares Router 中的 `default-chat`，无需填写 OpenRouter API key。如果没有收到回复，请检查 Router 中是否有可用的默认聊天模型。
+1. 在右侧的**提问**面板中，将保存会议记录的文本文件添加为附件。
+2. 输入“请将附件中的会议记录整理成待办清单，列出每项任务的负责人和截止时间”，然后发送消息。
+3. 在对话中查看刚上传的附件和 AI 同事整理的待办清单。
 
 ## 检查重启后的工作区
 
-如果想验证数据是否保留，请先等待当前任务完成，再在应用市场中重启 Rerun。应用恢复运行后，从桌面重新打开 Rerun。在登录会话仍有效的情况下，你可以直接回到原工作区，查看之前的聊天记录和文件。
+等当前任务完成后，在**应用市场**中暂停 Rerun，再重新启动。应用恢复运行后，从 Olares 桌面打开 Rerun。
+
+- 如果仍处于登录状态，可以直接返回原工作区。
+- 如果出现登录页面，请使用上次的邮箱地址登录。
+
+聊天记录和文件仍然可用。
 
 ## 存储和备份
 
-安装密钥保存在 Kubernetes Secret `rerun-installer` 中。每次重建 Web Pod 时，只有数据库初始化容器读取共享的服务角色密钥。运行中的服务使用 Rerun 专用凭据。
+Rerun 在 Supabase 中使用独立的数据库。工作区文件和浏览器引擎数据分别保存在两个持久卷中，每个持久卷的容量为 8 GiB。
 
-Supabase 托管 Rerun 的专用数据库。工作区文件和浏览器引擎数据各用一个 8 GiB 持久卷。请一并备份专用数据库、两个持久卷和 Rerun 安装密钥，并限制备份的访问权限。
+安装时提供的 Supabase 服务角色密钥保存在 Kubernetes Secret `rerun-installer` 中。每次重建 Web Pod 时，只有数据库初始化容器会读取该密钥。日常运行时，Rerun 使用自己的专用凭据。
+
+建议一并备份以下数据，并限制对备份的访问。
+
+- Supabase 中的 Rerun 专用数据库
+- 保存工作区文件和浏览器引擎数据的两个持久卷
+- 保存安装密钥的 Kubernetes Secret `rerun-installer`
+
+## 了解更多
+
+- [**设置系统级环境变量**](https://www.olares.com/docs/zh/manual/manage-system-env)：查看和修改 Rerun 发送登录验证码所需的 SMTP 配置。
+- [**在控制面板中管理工作负载**](https://www.olares.com/docs/zh/manual/olares/controlhub/manage-workload)：了解如何查找应用的命名空间、工作负载和容器组。
+- [**Rerun 官方文档**](https://docs.rerun.build/)：了解如何创建 AI 同事、使用浏览器执行任务和设置定时任务等进阶功能。
