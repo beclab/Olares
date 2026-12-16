@@ -10,8 +10,8 @@ head:
     - name: keywords
       content: Olares, Karakeep, Hoarder, bookmark manager, self-hosted, AI auto-tag, mobile app, Ollama, video download
 app_version: "1.0.4"
-doc_version: "1.1"
-doc_updated: "2026-07-29"
+doc_version: "1.2"
+doc_updated: "2026-12-16"
 ---
 
 # Save and organize bookmarks with Karakeep — Olares 1.12.6
@@ -208,7 +208,7 @@ To invite users by email, configure the system SMTP settings in Olares. Karakeep
    - `OLARES_USER_SMTP_PASSWORD`: SMTP password or app password.
    - `OLARES_USER_SMTP_FROM_ADDRESS`: Sender email address.
 
-   For most mail providers, these variables are enough. If your provider requires specific SSL/TLS settings, also configure the related SMTP security variables as instructed by the provider.
+   Also set the encryption variables to match the port. See [Configure SMTP for outgoing email](/manual/olares/settings/configure-smtp) for complete provider settings and app password instructions.
 
 3. Click **Apply**. Karakeep restarts for the new SMTP settings to take effect.
 

@@ -6,8 +6,8 @@ head:
     - name: keywords
       content: "Olares, Pterodactyl Panel, Wings, Terraria, TShock, 游戏服务器, 备份, 服务器管理"
 app_version: "0.0.12"
-doc_version: "2.2"
-doc_updated: "2026-10-14"
+doc_version: "2.3"
+doc_updated: "2026-12-16"
 ---
 
 :::warning
@@ -241,7 +241,7 @@ Panel 可能显示内部端口分配 `0.0.0.0:30000`。玩家应使用 Olares �
 
 ### 修改安装参数能重置已有管理员吗？
 
-安装参数用于创建首个管理员账户。重置已有账户时，请使用 Panel 的账户恢复流程。配置 SMTP 后，可以通过邮件恢复账户。
+安装参数用于创建首个管理员账户。重置已有账户时，请使用 Panel 的账户恢复流程。配置 SMTP 后，可以通过邮件恢复账户。邮箱服务器、端口和应用密码获取步骤见[邮箱配置](/zh/manual/olares/settings/configure-smtp#邮箱配置)。
 
 ## 了解更多
 

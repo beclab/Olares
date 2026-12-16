@@ -6,8 +6,8 @@ head:
     - name: keywords
       content: "Olares, Pterodactyl Panel, Wings, Terraria, TShock, game server, backup, server management"
 app_version: "0.0.12"
-doc_version: "2.2"
-doc_updated: "2026-10-14"
+doc_version: "2.3"
+doc_updated: "2026-12-16"
 ---
 
 # Manage game servers with Pterodactyl Panel
@@ -237,7 +237,7 @@ Keep a backup of your world and the `tshock/` folder. Prepare a separate server 
 
 ### Can I reset an existing administrator by changing installation values?
 
-The installation values create the first administrator account. To reset an existing account, use Panel's account recovery procedure. Set up SMTP to enable email-based recovery.
+The installation values create the first administrator account. To reset an existing account, use Panel's account recovery procedure. Set up SMTP to enable email-based recovery. For provider hostnames, ports, and app passwords, see [Email provider settings](/manual/olares/settings/configure-smtp#email-provider-settings).
 
 ## Learn more
 
