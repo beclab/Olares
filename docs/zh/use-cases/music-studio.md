@@ -1,4 +1,7 @@
 ---
+# Keep the existing URL while the successor guide is being prepared.
+noindex: true
+search: false
 outline: [2, 3]
 description: 在 Olares 上使用 Music Studio 创作歌曲，试听生成结果，并下载音频用于自己的项目。
 head:

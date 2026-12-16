@@ -384,10 +384,6 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
                   link: "/use-cases/indextts2",
                 },
                 {
-                  text: "Music Studio",
-                  link: "/use-cases/music-studio",
-                },
-                {
                   text: "Speaches",
                   link: "/use-cases/speaches",
                 },

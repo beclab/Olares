@@ -1,4 +1,7 @@
 ---
+# Keep the existing URL while the successor guide is being prepared.
+noindex: true
+search: false
 outline: [2, 3]
 description: Create a short song with Music Studio on Olares, review the result, and download the audio for your own project.
 head:
