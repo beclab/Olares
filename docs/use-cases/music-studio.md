@@ -1,5 +1,4 @@
 ---
-# Keep the existing URL while the successor guide is being prepared.
 noindex: true
 search: false
 outline: [2, 3]
