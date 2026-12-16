@@ -310,6 +310,10 @@ const side = {
           link: "/manual/manage-system-env",
         },
         {
+          text: "Configure SMTP for outgoing email",
+          link: "/manual/olares/settings/configure-smtp",
+        },
+        {
           text: "Allocate accelerator resources to an app",
           link: "/manual/olares/settings/gpu-resource",
         },

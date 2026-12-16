@@ -9,6 +9,8 @@ head:
 
 Starting from Olares version 1.12.2, you can configure system-level environment variables for applications. This allows you to apply common settings globally without having to configure them for each application individually.
 
+To set up outgoing email, see [Configure SMTP for outgoing email](/manual/olares/settings/configure-smtp) for complete Gmail, iCloud Mail, Yahoo Mail, and Fastmail settings.
+
 The variables are divided into two main categories:
 
 | Category | Description | Permissions |
@@ -18,7 +20,7 @@ The variables are divided into two main categories:
 
 To manage environment variables:
 
-1. Go to **Settings** > **Advanced** > **System environment variables**.
+1. Go to **Settings** > **Advanced** > **Manage system environment variables**.
 
     ![System system-level environment variables](/images/manual/olares/sys-env-var1.png#bordered){width=65%}
 
@@ -36,7 +38,7 @@ To manage environment variables:
 
     f. Click **Save**.
 
-    g. Click **Apply** at the bottom of **System environment variables**.
+    g. Click **Apply** at the bottom of **Manage system environment variables**.
 
 3. To modify a variable:
 
@@ -46,7 +48,7 @@ To manage environment variables:
 
     c. Click **Confirm** to save your changes.
 
-    d. Click **Apply** at the bottom of **System environment variables**.
+    d. Click **Apply** at the bottom of **Manage system environment variables**.
 
 4. To delete a variable:
 
@@ -54,4 +56,4 @@ To manage environment variables:
 
     b. Click **Confirm**.
 
-    c. Click **Apply** at the bottom of **System environment variables**.
+    c. Click **Apply** at the bottom of **Manage system environment variables**.

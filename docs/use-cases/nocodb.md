@@ -63,6 +63,8 @@ You can either create tables manually or import existing data.
 
 Setting up SMTP enables NocoDB to send email from your configured sender address.
 
+For provider hostnames, ports, and app password instructions, see [Email provider settings](/manual/olares/settings/configure-smtp#email-provider-settings). Enter those details in NocoDB using the steps below.
+
 1. Click the profile icon in the bottom-left corner and go to **Account Settings**.
 2. On the **Configure E-mail** panel, click **Configure**.
 3. Select **SMTP** and fill in the SMTP settings provided by your email service provider.
