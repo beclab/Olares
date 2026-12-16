@@ -188,7 +188,7 @@ Yes. You can run local models for chat, writing, coding, research, and media cre
 | Image and video creation | A workflow calls local models to generate or edit images and videos | [FlowStudio](../use-cases/flowstudio.md) or [ComfyUI](../use-cases/comfyui.md) |
 | Music creation | Local music models generate songs from lyrics and style prompts | [YuE2 Studio](../use-cases/yue2-studio.md) |
 
-Browse [Olares Market](https://market.olares.com) for more apps and models.
+Browse [Olares Market](https://www.olares.com/market/) for more apps and models.
 
 ### Can I host always-on AI agents on Olares One?
 
@@ -202,7 +202,7 @@ Yes. Agents hosted on Olares One can run around the clock, independently of your
 
 Olares Market provides ready-to-install LLM apps with model-and-engine combinations validated for Olares. The apps include a configured inference engine and download the required model files during setup.
 
-Choose a model by the task you want to perform, such as chat, coding, image understanding, or tool use, and check its memory requirements. Browse [Olares Market](https://market.olares.com) for the current models and supported capabilities, or follow [Run local LLMs](../use-cases/llm-base-apps.md) to get started.
+Choose a model by the task you want to perform, such as chat, coding, image understanding, or tool use, and check its memory requirements. Browse [Olares Market](https://www.olares.com/market/) for the current models and supported capabilities, or follow [Run local LLMs](../use-cases/llm-base-apps.md) to get started.
 
 ### Can I install newer models or models that are not in Market?
 

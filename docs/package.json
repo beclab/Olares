@@ -6,6 +6,7 @@
     "dev": "vitepress dev",
     "build": "vitepress build",
     "preview": "vitepress preview",
+    "test:links": "node --test .vitepress/links/olares-links.test.mjs",
     "test:og": "node --test .vitepress/og/og.test.mjs",
     "test:lastmod": "node --test .vitepress/lastmod/content-dates.test.mjs",
     "test:redirects": "node --test .vitepress/theme/client-redirects.test.mjs"

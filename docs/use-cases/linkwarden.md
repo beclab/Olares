@@ -40,13 +40,13 @@ Create a collection for the three guides, then save each page as a link with the
 
 1. In the sidebar, click **Collections**, then click **+** next to **Collections you own**.
 2. Enter a name in **Name** and click **Create Collection**. This guide uses `Home media apps` as an example.
-3. Click **New Link** and enter `https://docs.olares.com/use-cases/jellyfin` in **Link**.
+3. Click **New Link** and enter `https://www.olares.com/docs/use-cases/jellyfin` in **Link**.
 4. Select `Home media apps` in **Collection**, then click **More Options**.
 5. Enter `Jellyfin on Olares` in **Name**. In **Tags**, enter `home-media` and select the tag from the menu. If it does not exist, select **Create "home-media"**. Click **Create Link**.
 6. Repeat steps 3–5 for two more links. Use the same collection and tag for both:
 
-   - For Navidrome, enter `https://docs.olares.com/use-cases/navidrome` and name the link `Navidrome on Olares`.
-   - For Immich, enter `https://docs.olares.com/use-cases/immich` and name the link `Immich on Olares`.
+   - For Navidrome, enter `https://www.olares.com/docs/use-cases/navidrome` and name the link `Navidrome on Olares`.
+   - For Immich, enter `https://www.olares.com/docs/use-cases/immich` and name the link `Immich on Olares`.
 
 :::info
 Collections are private by default. Share this collection only if you want others to read its links.

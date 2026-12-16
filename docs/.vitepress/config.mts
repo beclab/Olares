@@ -7,6 +7,7 @@ import { redirects, temporaryRedirects } from "./theme/redirects";
 import fs from 'node:fs';
 import path from 'node:path';
 import { createSocialImages } from './og/generate.mjs';
+import { transformOlaresLink } from './links/olares-links.mjs';
 import { createContentDates } from './lastmod/content-dates.mjs';
 
 const socialImages = createSocialImages(path.resolve(__dirname, 'og'));
@@ -174,6 +175,9 @@ export default defineVersionedConfig2(withMermaid({
   titleTemplate: ":title | Olares Docs",
   description: "Let people own their data again",
   lang: "en",
+  vue: {
+    template: { compilerOptions: { nodeTransforms: [transformOlaresLink] } },
+  },
   markdown: {
     config(md) {
       // Keep the table's native column sizing and scroll its outer container.

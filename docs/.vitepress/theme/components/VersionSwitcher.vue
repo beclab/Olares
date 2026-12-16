@@ -127,7 +127,7 @@ const toggle = () => {
          v-if="currentVersion != version"
          :href="versionHref(version)"
          target="_blank"
-         rel="noopener noreferrer"
+         rel="noopener"
        >{{ version }}</a>
       </template>
     </div>
