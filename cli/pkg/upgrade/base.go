@@ -157,6 +157,7 @@ func (u upgraderBase) UpgradeSystemComponents() []task.Interface {
 			Retry:  10,
 			Delay:  15 * time.Second,
 		},
+		&task.LocalTask{Name: "UpgradeTrafficPolicy", Action: new(terminus.InstallTrafficPolicy)},
 		&task.LocalTask{
 			Name:   "UpgradeSystemEnvs",
 			Action: new(terminus.ApplySystemEnv),
@@ -451,7 +452,7 @@ func (u *upgradeSystemComponents) Execute(runtime connector.Runtime) error {
 		return err
 	}
 
-	return nil
+	return terminus.CompleteSystemCharts(ctx, config, u.PipelineCache)
 }
 
 type updateOlaresVersion struct {
