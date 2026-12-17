@@ -39,7 +39,7 @@ func (e *executor) jwksPort(ctx context.Context) (int32, error) {
 	port := e.JWKS
 	if raw != "" {
 		n, err := strconv.ParseUint(raw, 10, 16)
-		if err != nil || n == 0 || n == 6755 {
+		if err != nil || n == 0 || n == 6755 || n == 4143 {
 			return 0, fmt.Errorf("invalid JWKS listener")
 		}
 		port = int32(n)
