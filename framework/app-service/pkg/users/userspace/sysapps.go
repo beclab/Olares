@@ -59,7 +59,8 @@ func GetAppsFromDirectory(directory string) ([]string, error) {
 	}
 
 	for _, entry := range dirEntries {
-		if entry.IsDir() && !strings.HasPrefix(entry.Name(), ".") {
+		// A cached chart from a previous release must never be reinstalled for a new user.
+		if entry.IsDir() && entry.Name() != "systemserver" && !strings.HasPrefix(entry.Name(), ".") {
 			subDirectories = append(subDirectories, entry.Name())
 		}
 	}
