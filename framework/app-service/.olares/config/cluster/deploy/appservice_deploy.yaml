@@ -163,6 +163,7 @@ spec:
     metadata:
       annotations:
         linkerd.io/inject: enabled
+        config.linkerd.io/default-inbound-policy: all-authenticated
       labels:
         tier: app-service
     spec:

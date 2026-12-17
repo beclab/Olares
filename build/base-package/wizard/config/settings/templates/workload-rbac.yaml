@@ -182,7 +182,7 @@ rules:
   - {apiGroups: [gateway.networking.k8s.io], resources: [gateways], resourceNames: [app-gateway], verbs: [get]}
   - {apiGroups: [gateway.envoyproxy.io], resources: [clienttrafficpolicies], verbs: [get]}
   - {apiGroups: [""], resources: [namespaces], verbs: [update]}
-  - {apiGroups: [networking.k8s.io], resources: [networkpolicies], verbs: [get]}
+  - {apiGroups: [networking.k8s.io], resources: [networkpolicies], verbs: [get, list]}
   - {apiGroups: [discovery.k8s.io], resources: [endpointslices], verbs: [list, watch]}
   - {apiGroups: [gateway.olares.io], resources: [sharedrouteregistries], verbs: [get, list]}
   - {apiGroups: [app.bytetrade.io], resources: [overlaymacallocations], verbs: [create, patch, update, delete]}
