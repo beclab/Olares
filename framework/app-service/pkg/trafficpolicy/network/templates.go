@@ -167,7 +167,7 @@ func (c *Catalog) fixed(ns string, jwksPort int32) ([]net.NetworkPolicy, error) 
 		}
 		p := v.DeepCopy()
 		if p.Name == KeysIngress {
-			if jwksPort <= 0 || jwksPort > 65535 || jwksPort == 6755 {
+			if jwksPort <= 0 || jwksPort > 65535 || jwksPort == 6755 || jwksPort == 4143 {
 				return nil, fmt.Errorf("invalid JWKS port")
 			}
 			p.Spec.Ingress[0].Ports[0].Port.IntVal = jwksPort
