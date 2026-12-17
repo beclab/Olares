@@ -29,7 +29,7 @@ func discover(ctx context.Context, r access.Registry, a access.Authority, uid ty
 		policies := []net.NetworkPolicy{base, meshIngress(ns)}
 		if ns == "os-gateway" && len(a.EntryHosts) > 0 {
 			i.EntryHosts = a.EntryHosts
-			entry, err := entryIngress(i.EntryHosts)
+			entry, err := access.EntryIngress(i.EntryHosts)
 			if err != nil {
 				return Installation{}, err
 			}
