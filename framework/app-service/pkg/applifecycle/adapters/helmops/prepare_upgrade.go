@@ -126,7 +126,6 @@ func (o *Ops) refreshUpgradeChart(ctx context.Context, req ports.WorkloadRequest
 		return nil
 	}
 	version := req.AM.Annotations[api.AppTargetChartVersionKey]
-	token := resolveToken(req)
 	marketSource := appcfg.GetMarketSource(req.AM)
 	kubeConfig, err := resolveKubeConfig(req, o.kubeConfig)
 	if err != nil {
@@ -153,7 +152,6 @@ func (o *Ops) refreshUpgradeChart(ctx context.Context, req ports.WorkloadRequest
 		RawAppName:   rawAppName,
 		RepoURL:      repoURL,
 		Version:      version,
-		Token:        token,
 		Admin:        admin,
 		MarketSource: marketSource,
 		IsAdmin:      isAdmin,

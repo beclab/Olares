@@ -8,7 +8,7 @@ import (
 	"github.com/beclab/Olares/framework/app-service/pkg/client/clientset"
 	"github.com/beclab/Olares/framework/app-service/pkg/constants"
 	"github.com/beclab/Olares/framework/app-service/pkg/kubesphere"
-	"github.com/beclab/Olares/framework/app-service/pkg/utils"
+
 	"github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -62,7 +62,7 @@ func (c ProviderPermissionsConvertor) ToPermissionCfg(ctx context.Context, owner
 		} else {
 			appCfg, ok := appCfgMap[p.AppName]
 			if !ok {
-				appCfg, err = c.findProviderInMarket(ctx, kubeClient, owner, p.AppName, marksetSrouce)
+				appCfg, err = c.findProviderInMarket(ctx, owner, p.AppName, marksetSrouce)
 				if err != nil {
 					klog.Errorf("Failed to find provider %s in market: %v", p.AppName, err)
 					return nil, err
@@ -90,13 +90,7 @@ func (c ProviderPermissionsConvertor) ToPermissionCfg(ctx context.Context, owner
 	return cfg, nil
 }
 
-func (c ProviderPermissionsConvertor) findProviderInMarket(ctx context.Context, kubeClient *clientset.ClientSet, owner string, appName string, marksetSrouce string) (*appcfg.ApplicationConfig, error) {
-
-	token, err := utils.GetUserServiceAccountToken(ctx, kubeClient.KubeClient.Kubernetes(), owner)
-	if err != nil {
-		klog.Errorf("Failed to get service account token: %v", err)
-		return nil, err
-	}
+func (c ProviderPermissionsConvertor) findProviderInMarket(ctx context.Context, owner string, appName string, marksetSrouce string) (*appcfg.ApplicationConfig, error) {
 
 	const defaultMarketSource = "market.olares"
 	var marketSources []string
@@ -107,13 +101,13 @@ func (c ProviderPermissionsConvertor) findProviderInMarket(ctx context.Context, 
 	klog.Info("try to find provider from market source, ", marketSources)
 
 	var appCfg *appcfg.ApplicationConfig
+	var err error
 	for _, m := range marketSources {
 		o := ConfigOptions{
 			App:               appName,
 			RepoURL:           constants.CHART_REPO_URL,
 			Owner:             owner,
 			Version:           "",
-			Token:             token,
 			Admin:             owner,
 			MarketSource:      m,
 			IsAdmin:           false,

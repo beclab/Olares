@@ -1,6 +1,7 @@
 package apiserver
 
 import (
+	"github.com/beclab/Olares/framework/app-service/pkg/apiserver/api"
 	"github.com/google/uuid"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/applifecycle/domain"
@@ -14,6 +15,8 @@ func stampDurableOperationRequest(annotations map[string]string) (map[string]str
 	if annotations == nil {
 		annotations = make(map[string]string)
 	}
+	// Never carry credentials from a legacy operation into a new request.
+	delete(annotations, api.AppTokenKey)
 	requestID := uuid.NewString()
 	annotations[domain.AnnotationOperationRequestID] = requestID
 	return annotations, requestID

@@ -3,6 +3,10 @@ package network_activation
 import (
 	"context"
 	"fmt"
+	appsv1 "k8s.io/api/apps/v1"
+	"k8s.io/apimachinery/pkg/api/errors"
+	"os"
+	"regexp"
 	"strconv"
 	"time"
 
@@ -60,7 +64,7 @@ func (s *Subscriber) Handler() cache.ResourceEventHandler {
 			if u.Name != constants.Username {
 				return false
 			}
-			return isNetworkActivating(u)
+			return isNetworkActivating(u) || reconcileExistingEntry(u)
 		},
 		Handler: cache.ResourceEventHandlerFuncs{
 			AddFunc:    handle,
@@ -83,6 +87,10 @@ func (s *Subscriber) Do(ctx context.Context, obj interface{}, _ watchers.Action)
 	current, err := userOp.GetUser(u.Name)
 	if err != nil {
 		return fmt.Errorf("get user failed: %w", err)
+	}
+	if reconcileExistingEntry(current) {
+		// An upgrade must not rerun certificate issuance or the setup wizard.
+		return s.ensureL4ProxyDeployment(ctx)
 	}
 	if !isNetworkActivating(current) {
 		return nil
@@ -157,6 +165,16 @@ func (s *Subscriber) markSuccess(ctx context.Context, user *iamV1alpha2.User, zo
 	})
 }
 
+func reconcileExistingEntry(user *iamV1alpha2.User) bool {
+	if user == nil || user.DeletionTimestamp != nil || user.Name != constants.Username || user.Name == "" ||
+		os.Getenv("TRAFFIC_ENTRY_DEPLOYMENT_UID") == "" || user.Annotations[constants.UserAnnotationZoneKey] == "" ||
+		user.Annotations[constants.UserAnnotationIsEphemeral] != "false" {
+		return false
+	}
+	state := constants.WizardStatus(user.Annotations[constants.UserTerminusWizardStatus])
+	return state == constants.WaitResetPassword || state == constants.Completed
+}
+
 func isNetworkActivating(user *iamV1alpha2.User) bool {
 	if user == nil {
 		return false
@@ -187,18 +205,92 @@ func (s *Subscriber) ensureL4ProxyDeployment(ctx context.Context) error {
 	namespace := utils.EnvOrDefault("L4_PROXY_NAMESPACE", constants.OSSystemNamespace)
 	serviceAccount := utils.EnvOrDefault("L4_PROXY_SERVICE_ACCOUNT", constants.L4ProxyServiceAccountName)
 	portStr := utils.EnvOrDefault("L4_PROXY_LISTEN", constants.L4ListenSSLPort)
-	port, _ := strconv.Atoi(portStr)
-
-	deploy, err := s.client.Kubernetes().AppsV1().Deployments(namespace).Get(ctx, settingsv1alpha1.L4ProxyDeploymentName, metav1.GetOptions{})
-	if err != nil || deploy == nil {
-		// apply and requeue
+	port, err := strconv.Atoi(portStr)
+	if err != nil || port < 1 || port > 65535 {
+		return fmt.Errorf("invalid L4 port")
+	}
+	image, entry := os.LookupEnv("TRAFFIC_ENTRY_L4_IMAGE")
+	if entry && (namespace != "os-network" || !entryImage.MatchString(image)) {
+		return fmt.Errorf("invalid Entry deployment")
+	}
+	deployments := s.client.Kubernetes().AppsV1().Deployments(namespace)
+	deploy, err := deployments.Get(ctx, settingsv1alpha1.L4ProxyDeploymentName, metav1.GetOptions{})
+	if pin, upgrading := os.LookupEnv("TRAFFIC_ENTRY_DEPLOYMENT_UID"); upgrading {
+		if err != nil {
+			return err
+		}
+		if !entry || pin == "" || string(deploy.UID) != pin {
+			return fmt.Errorf("L4 upgrade target changed")
+		}
+	}
+	if errors.IsNotFound(err) {
 		apply := settingsv1alpha1.NewL4ProxyDeploymentApplyConfiguration(namespace, serviceAccount, port)
-		if _, e := s.client.Kubernetes().AppsV1().Deployments(namespace).Apply(ctx, &apply, metav1.ApplyOptions{Force: true, FieldManager: constants.ApplyPatchFieldManager}); e != nil {
-			return fmt.Errorf("apply l4 proxy failed: %w", e)
+		if entry {
+			pod := apply.Spec.Template.Spec
+			pod.WithServiceAccountName(settingsv1alpha1.L4ProxyDeploymentName).WithAutomountServiceAccountToken(true)
+			pod.Containers[0].WithImage(image).WithEnv(applyCorev1.EnvVar().WithName("TRAFFIC_ENTRY_MTLS").WithValue("true"))
+		}
+		if _, err = deployments.Apply(ctx, &apply, metav1.ApplyOptions{FieldManager: constants.ApplyPatchFieldManager}); err != nil {
+			return fmt.Errorf("apply l4 proxy failed: %w", err)
 		}
 		return fmt.Errorf("l4 proxy applied, waiting for ready")
 	}
+	if err != nil {
+		return err
+	}
+	if entry {
+		changed, err := upgradeEntry(deploy, image)
+		if err != nil {
+			return err
+		}
+		if changed {
+			if _, err = deployments.Update(ctx, deploy, metav1.UpdateOptions{}); err != nil {
+				return err
+			}
+			return fmt.Errorf("waiting for L4 Entry rollout")
+		}
+		if deploy.Status.ObservedGeneration != deploy.Generation || deploy.Status.Replicas != settingsv1alpha1.L4ProxyDeploymentReplicas ||
+			deploy.Status.UpdatedReplicas != deploy.Status.Replicas || deploy.Status.AvailableReplicas != deploy.Status.Replicas {
+			return fmt.Errorf("stale L4 status")
+		}
+		return nil
+	}
 	return s.waitDeploymentReadyOnce(ctx, namespace, settingsv1alpha1.L4ProxyDeploymentName, settingsv1alpha1.L4ProxyDeploymentReplicas)
+}
+
+var entryImage = regexp.MustCompile("^beclab/l4-bfl-proxy@sha256:[a-f0-9]{64}$")
+
+// A legacy Deployment must still be the BFL-owned host-network proxy. Keep
+// its resourceVersion so a concurrent upgrade cannot silently lose changes.
+func upgradeEntry(d *appsv1.Deployment, image string) (bool, error) {
+	name := settingsv1alpha1.L4ProxyDeploymentName
+	p := &d.Spec.Template.Spec
+	if d.Namespace != "os-network" || d.Name != name || d.UID == "" || d.ResourceVersion == "" || d.DeletionTimestamp != nil || d.Labels["app"] != name || d.Labels["tier"] != "bfl" ||
+		!entryImage.MatchString(image) || !p.HostNetwork || len(p.Containers) != 1 || p.Containers[0].Name != "proxy" || len(p.Containers[0].Command) == 0 || p.Containers[0].Command[0] != "/l4-bfl-proxy" ||
+		(p.ServiceAccountName != "os-network-internal" && p.ServiceAccountName != name) {
+		return false, fmt.Errorf("unexpected L4 deployment")
+	}
+	c := &p.Containers[0]
+	found := false
+	for _, e := range c.Env {
+		if e.Name == "TRAFFIC_ENTRY_MTLS" {
+			if found || e.Value != "true" || e.ValueFrom != nil {
+				return false, fmt.Errorf("invalid L4 Entry mode")
+			}
+			found = true
+		}
+	}
+	if found && c.Image == image && p.ServiceAccountName == name && p.AutomountServiceAccountToken != nil && *p.AutomountServiceAccountToken {
+		return false, nil
+	}
+	if !found {
+		c.Env = append(c.Env, corev1.EnvVar{Name: "TRAFFIC_ENTRY_MTLS", Value: "true"})
+	}
+	c.Image = image
+	p.ServiceAccountName = name
+	p.DeprecatedServiceAccount = name
+	p.AutomountServiceAccountToken = pointer.Bool(true)
+	return true, nil
 }
 
 func (s *Subscriber) waitDeploymentReadyOnce(ctx context.Context, ns, name string, replicas int32) error {

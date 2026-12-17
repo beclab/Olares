@@ -23,13 +23,14 @@ import (
 
 // suspendV2 records a stop request. The lifecycle worker releases accelerator
 // allocations after the workloads using them have finished terminating.
+// Only administrators can stop workloads owned by other users.
 func (h *Handler) suspendV2(req *restful.Request, resp *restful.Response) {
 	app := req.PathParameter(ParamAppName)
 	owner := req.Attribute(constants.UserContextAttribute).(string)
 
-	request := &api.StopRequest{}
 	if req.Request.ContentLength > 0 {
-		if err := req.ReadEntity(request); err != nil {
+		var request api.StopRequest
+		if err := req.ReadEntity(&request); err != nil {
 			api.HandleBadRequest(resp, req, err)
 			return
 		}
@@ -49,9 +50,8 @@ func (h *Handler) suspendV2(req *restful.Request, resp *restful.Response) {
 		api.HandleError(resp, req, err)
 		return
 	}
-	stopAll := isAdmin || request.All
-
-	h.deliverSuspendV2(req.Request.Context(), req, resp, amPtr, app, stopAll)
+	// Older callers may send All. The live role determines the stop scope.
+	h.deliverSuspendV2(req.Request.Context(), req, resp, amPtr, app, isAdmin)
 }
 
 func (h *Handler) deliverSuspendV2(
@@ -119,8 +119,6 @@ func (h *Handler) deliverSuspendV2(
 //     "false" by default and only flips to "true" if
 //     compute.ShouldIncludeSharedServerForResume returns true. We
 //     mirror that in the outer shell.
-//
-// Not wired into the router yet.
 func (h *Handler) resumeV2(req *restful.Request, resp *restful.Response) {
 	app := req.PathParameter(ParamAppName)
 	owner := req.Attribute(constants.UserContextAttribute).(string)
@@ -130,13 +128,6 @@ func (h *Handler) resumeV2(req *restful.Request, resp *restful.Response) {
 		api.HandleBadRequest(resp, req, err)
 		return
 	}
-	token, err := h.GetUserServiceAccountToken(req.Request.Context(), owner)
-	if err != nil {
-		klog.Error("Failed to get user service account token: ", err)
-		api.HandleError(resp, req, err)
-		return
-	}
-
 	name, amPtr, ok := h.loadAuthorizedLifecycleAM(req.Request.Context(), req, resp, app, owner)
 	if !ok {
 		return
@@ -152,7 +143,7 @@ func (h *Handler) resumeV2(req *restful.Request, resp *restful.Response) {
 	}
 
 	var appCfg *appcfg.ApplicationConfig
-	if err = json.Unmarshal([]byte(am.Spec.Config), &appCfg); err != nil {
+	if err := json.Unmarshal([]byte(am.Spec.Config), &appCfg); err != nil {
 		klog.Errorf("unmarshal to appConfig failed %v", err)
 		api.HandleError(resp, req, err)
 		return
@@ -167,7 +158,6 @@ func (h *Handler) resumeV2(req *restful.Request, resp *restful.Response) {
 		Client:    h.ctrlClient,
 		AppConfig: appCfg,
 		Op:        v1alpha1.ResumeOp,
-		Token:     token,
 	}, validation.ResumePressureValidators()...)
 	if err != nil {
 		api.HandleError(resp, req, err)
@@ -305,7 +295,7 @@ func (h *Handler) deliverResumeV2(
 	patched.Annotations[api.AppResumeAllKey] = fmt.Sprintf("%t", includeSharedServer)
 	var opID string
 	patched.Annotations, opID = stampDurableOperationRequest(patched.Annotations)
-	if err := h.ctrlClient.Patch(ctx, patched, client.MergeFrom(&am)); err != nil {
+	if err := h.ctrlClient.Patch(ctx, patched, client.MergeFromWithOptions(&am, client.MergeFromWithOptimisticLock{})); err != nil {
 		api.HandleError(resp, req, err)
 		return err
 	}

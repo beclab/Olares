@@ -624,26 +624,18 @@ func GetTerminusVersion(ctx context.Context, client dynamic.Interface) (*string,
 	return &terminus.Spec.Version, nil
 }
 
-func GetTerminusInstalledTime(ctx context.Context, client kubernetes.Interface) (*int64, error) {
-	// FIXME: record the time
-	adminUser, err := GetAdminUser(ctx)
-	if err != nil {
-		klog.Error("get admin user error, ", err)
+// GetTerminusInstalledTime estimates installation time on releases without a
+// recorded completion time. The owner predates disposable tenant workloads.
+func GetTerminusInstalledTime(ctx context.Context) (*int64, error) {
+	owner, err := GetAdminUser(ctx)
+	if err != nil || owner == nil {
 		return nil, err
 	}
-
-	if adminUser == nil {
+	created := owner.GetCreationTimestamp()
+	if created.IsZero() {
 		return nil, nil
 	}
-
-	deploy, err := client.AppsV1().Deployments("user-system-"+adminUser.GetName()).
-		Get(ctx, "system-server", metav1.GetOptions{})
-	if err != nil {
-		klog.Error("get deploy error, ", err)
-		return nil, err
-	}
-
-	return pointer.Int64(deploy.CreationTimestamp.Unix()), nil
+	return pointer.Int64(created.Unix()), nil
 }
 
 func GetTerminusInitializedTime(ctx context.Context, client kubernetes.Interface) (*int64, error) {
