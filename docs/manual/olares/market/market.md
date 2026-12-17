@@ -62,7 +62,7 @@ To install an application from Market:
     ![Set environment variables](/images/manual/olares/set-app-env-var.jpeg#bordered)
 
     - Enter **custom variables** directly in the pop-up.
-    - For **referenced system environment variables**, first set the value on the **Settings** > **Developer** > **System Environment Variables** page, then return and continue the installation.
+    - For **referenced system environment variables**, first set the value on the **Settings** > **Advanced** > **Manage system environment variables** page, then return and continue the installation.
 
 5. When the installation finishes, the button changes to **Open**. Click it to launch the app.
 
@@ -233,6 +233,7 @@ For background, see [About shared applications](shared-apps.md). Before uninstal
 
 ## Resources
 
+- [Set up Hugging Face access](../../hugging-face-access.md) to download gated or private models.
 - [Clone applications](clone-apps.md): Run multiple instances of the same app.
 - [About shared applications](shared-apps.md): Understand how cluster-wide shared apps work.
 - [Migrate legacy shared applications](../../migrate-shared-apps.md): Choose the correct migration path before removing a v2 app.

@@ -6,8 +6,8 @@ head:
     - name: keywords
       content: Olares, YuE2 Studio, AI music, Q8, BF16, quantization, piano roll, ABC, MIDI, covers, instrumental music
 app_version: "0.0.7"
-doc_version: "2.7"
-doc_updated: "2026-11-16"
+doc_version: "2.8"
+doc_updated: "2026-12-11"
 ---
 
 # Create and edit a song with YuE2 Studio
@@ -32,22 +32,12 @@ In this guide, you will learn how to:
 
 - Olares 1.12.7 or later on an amd64 device.
 - A GeForce RTX 50-series GPU with at least 5 GiB of available GPU memory.
-- A Hugging Face account.
+- <!--@include: ../reusables/hugging-face-token.md#system-token-prerequisite-->
 
 ## Install YuE2 Studio
 
-YuE2 Studio downloads its model sets from Hugging Face. Add a read token to Olares before installing the app.
-
-1. Sign in to Hugging Face, or create an account.
-2. Open [Access Tokens](https://huggingface.co/settings/tokens) and click **New token**.
-3. Give the token a name, select the **Read** role, create the token, and copy it.
-4. In Olares, go to **Settings** > **Advanced** > **System environment variables**.
-5. Find `OLARES_SYSTEM_HUGGINGFACE_TOKEN`, click its edit icon, and paste the token into **Value**.
-6. Click **Confirm**, then click **Apply** at the bottom of the page. Olares already provides the Hugging Face service address in `OLARES_SYSTEM_HUGGINGFACE_SERVICE`.
-7. Open Market and search for `YuE2 Studio`.
-8. Click **Get**, then **Install**, and wait for installation to complete.
-
-The token is stored as a system environment variable and is shared with apps that use the Olares Hugging Face settings. See [Set system environment variables](../manual/manage-system-env.md) to update it later.
+1. Open Market and search for `YuE2 Studio`.
+2. If you see **Get**, click it first. Click **Install** and wait for installation to complete.
 
 ## Download a model set
 

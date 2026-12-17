@@ -314,6 +314,10 @@ const side = {
               text: "Configure SMTP for outgoing email",
               link: "/manual/configure-smtp",
             },
+            {
+              text: "Set up Hugging Face access",
+              link: "/manual/hugging-face-access",
+            },
           ],
         },
         {
