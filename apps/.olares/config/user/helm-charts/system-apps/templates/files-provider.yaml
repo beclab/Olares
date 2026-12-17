@@ -7,7 +7,7 @@ metadata:
     provider-service-ref: files-service.os-framework:80
 rules:
 - nonResourceURLs: ["/api/*", "/provider/*", "/seahub/*", "/seafhttp/*", "/upload/*", "/videos/*", "/system/configuration/encoding", "/System/Configuration/encoding"]
-  verbs: ["*"]
+  verbs: ["get", "post", "put", "patch", "delete", "head", "options"]
 
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -19,7 +19,7 @@ metadata:
     provider-service-ref: files-service.os-framework:80
 rules:
 - nonResourceURLs: ["/api/*", "/provider/*", "/seahub/*", "/seafhttp/*", "/upload/*", "/videos/*", "/system/configuration/encoding", "/System/Configuration/encoding"]
-  verbs: ["*"]
+  verbs: ["get", "post", "put", "patch", "delete", "head", "options"]
 
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -33,7 +33,7 @@ rules:
 - nonResourceURLs:
   - "/api/resources/*"
   - "/api/nodes/*"
-  verbs: ["*"]
+  verbs: ["get", "post", "put", "patch", "delete", "head", "options"]
 
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -57,7 +57,7 @@ rules:
   - "/api/search/get_directory/"
   - "/api/search/sync_search/"
   - "/api/share/smb_share_user/"
-  verbs: ["*"]
+  verbs: ["get", "post", "put", "patch", "delete", "head", "options"]
 - nonResourceURLs:
   - "/api/permission/*"
   verbs: ["get"]
@@ -73,7 +73,7 @@ metadata:
 rules:
 - nonResourceURLs:
   - "/System/Configuration/encoding"
-  verbs: ["*"]
+  verbs: ["get", "post", "put", "patch", "delete", "head", "options"]
 
 ---
 apiVersion: rbac.authorization.k8s.io/v1
