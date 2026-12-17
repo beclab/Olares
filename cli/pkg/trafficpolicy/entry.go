@@ -34,7 +34,7 @@ func (r *Rollout) BindFramework(dir string, items manifest.InstallationManifest,
 		return fmt.Errorf("incomplete traffic release")
 	}
 	pins := map[string]string{}
-	for _, repo := range []string{"app-service", "app-admission", "linkerd-pki-guardian", "bfl", "l4-bfl-proxy", "auth", "market-backend"} {
+	for _, repo := range []string{"app-service", "app-admission", "linkerd-pki-guardian", "bfl", "l4-bfl-proxy", "auth", "market-backend", "user-service", "integration-server", "files-server"} {
 		image, err := resolveReleaseImage(items, images, "beclab/"+repo)
 		if err != nil {
 			return err
@@ -45,11 +45,13 @@ func (r *Rollout) BindFramework(dir string, items manifest.InstallationManifest,
 		return fmt.Errorf("framework and policy controller images differ")
 	}
 	r.framework = map[string]any{
-		"traffic":           map[string]any{"uid": string(r.uid), "image": r.image, "desktopRead": true, "bflAppList": true},
-		"trafficAdmission":  map[string]any{"image": pins["app-admission"]},
-		"trafficEntry":      map[string]any{"automatic": true, "listeners": true, "routes": true, "guardianImage": pins["linkerd-pki-guardian"], "bflImage": pins["bfl"], "proxyImage": pins["l4-bfl-proxy"]},
-		"trafficMarketOpen": map[string]any{"image": pins["market-backend"]},
-		"trafficAuth":       map[string]any{"image": pins["auth"]},
+		"traffic":            map[string]any{"uid": string(r.uid), "image": r.image, "desktopRead": true, "bflAppList": true},
+		"trafficAdmission":   map[string]any{"image": pins["app-admission"]},
+		"trafficEntry":       map[string]any{"automatic": true, "listeners": true, "routes": true, "guardianImage": pins["linkerd-pki-guardian"], "bflImage": pins["bfl"], "proxyImage": pins["l4-bfl-proxy"]},
+		"trafficDesktop":     map[string]any{"image": pins["user-service"], "marketOpen": true},
+		"trafficIntegration": map[string]any{"image": pins["integration-server"], "filesImage": pins["files-server"]},
+		"trafficMarketOpen":  map[string]any{"image": pins["market-backend"]},
+		"trafficAuth":        map[string]any{"image": pins["auth"]},
 	}
 	return nil
 }
