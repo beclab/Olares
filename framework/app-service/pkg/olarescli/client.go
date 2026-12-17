@@ -11,6 +11,7 @@ package olarescli
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"time"
 
 	"github.com/emicklei/go-restful/v3"
@@ -58,7 +59,8 @@ func NewClient(saToken string) *Client {
 	return &Client{
 		baseURL: lldapBaseURL,
 		saToken: saToken,
-		http:    resty.New().SetTimeout(requestTimeout),
+		http: resty.New().SetTransport(&http.Transport{DisableKeepAlives: true}).
+			SetRedirectPolicy(resty.NoRedirectPolicy()).SetTimeout(requestTimeout),
 	}
 }
 
@@ -80,10 +82,9 @@ func (c *Client) Derive(ctx context.Context, username, label string) (*Grant, er
 		return nil, fmt.Errorf("derive olares-cli credential: %w", err)
 	}
 	if resp.StatusCode() != 200 {
-		return nil, fmt.Errorf("derive olares-cli credential for %s: lldap returned %d: %s",
-			username, resp.StatusCode(), resp.String())
+		return nil, fmt.Errorf("derive olares-cli credential: lldap returned %d", resp.StatusCode())
 	}
-	if grant.RefreshToken == "" {
+	if grant.RefreshToken == "" || grant.Username != username {
 		return nil, fmt.Errorf("derive olares-cli credential: incomplete response from lldap")
 	}
 	return &grant, nil
@@ -103,8 +104,7 @@ func (c *Client) Revoke(ctx context.Context, refreshToken string) error {
 		return fmt.Errorf("revoke olares-cli credential: %w", err)
 	}
 	if resp.StatusCode() != 200 {
-		return fmt.Errorf("revoke olares-cli credential: lldap returned %d: %s",
-			resp.StatusCode(), resp.String())
+		return fmt.Errorf("revoke olares-cli credential: lldap returned %d", resp.StatusCode())
 	}
 	return nil
 }
