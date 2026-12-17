@@ -178,12 +178,32 @@ func (e *appNotAvailableError) Error() string {
 }
 
 // notAvailableEntry is one element of not_available in the /apps reply.
+//
+// Market names the app and source app_id and source_data_name there, while
+// not_found in the same reply says appid and sourceDataName. Both spellings
+// are read, so the match survives Market settling on either one.
 type notAvailableEntry struct {
-	AppID          string `json:"app_id"`
-	SourceDataName string `json:"source_data_name"`
-	Version        string `json:"version"`
-	Code           string `json:"code"`
-	Message        string `json:"message"`
+	AppID               string `json:"app_id"`
+	AppIDCamel          string `json:"appid"`
+	SourceDataName      string `json:"source_data_name"`
+	SourceDataNameCamel string `json:"sourceDataName"`
+	Version             string `json:"version"`
+	Code                string `json:"code"`
+	Message             string `json:"message"`
+}
+
+func (e notAvailableEntry) app() string {
+	if e.AppID != "" {
+		return e.AppID
+	}
+	return e.AppIDCamel
+}
+
+func (e notAvailableEntry) source() string {
+	if e.SourceDataName != "" {
+		return e.SourceDataName
+	}
+	return e.SourceDataNameCamel
 }
 
 // findNotAvailable returns the not_available entry for appName in source, if
@@ -197,7 +217,7 @@ func findNotAvailable(raw json.RawMessage, appName, source string) *appNotAvaila
 		return nil
 	}
 	for _, e := range reply.NotAvailable {
-		if e.Code == notAvailableCode && strings.EqualFold(e.AppID, appName) && strings.EqualFold(e.SourceDataName, source) {
+		if e.Code == notAvailableCode && strings.EqualFold(e.app(), appName) && strings.EqualFold(e.source(), source) {
 			return &appNotAvailableError{App: appName, Source: source, Version: e.Version, Message: e.Message}
 		}
 	}

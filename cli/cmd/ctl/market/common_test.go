@@ -334,6 +334,19 @@ func TestResolveVersionInSourceReportsAWithheldApp(t *testing.T) {
 		}
 	})
 
+	// not_found in the same reply spells the keys appid and sourceDataName;
+	// an entry in that spelling has to match as well.
+	t.Run("the not_found key spelling matches too", func(t *testing.T) {
+		srv := newAppLookupServer(t, sources, `{"apps": [], "not_available": [{"appid": "excalidraw", "sourceDataName": "market.e2efake",
+            "version": "1.0.18", "code": "not_available_for_olares_version", "message": "withheld"}]}`)
+		_, err := fetchAppInfo(context.Background(), newTestMarketClient(t, srv.URL), "excalidraw", "market.e2efake")
+
+		var notAvailable *appNotAvailableError
+		if !errors.As(err, &notAvailable) || err.Error() != "withheld" {
+			t.Fatalf("error = %v, want appNotAvailableError with Market's message", err)
+		}
+	})
+
 	t.Run("an unknown code is not read as withheld", func(t *testing.T) {
 		srv := newAppLookupServer(t, sources, `{"apps": [], "not_available": [{"app_id": "excalidraw", "source_data_name": "market.e2efake", "code": "something_else", "message": "x"}]}`)
 		_, err := fetchAppInfo(context.Background(), newTestMarketClient(t, srv.URL), "excalidraw", "market.e2efake")
