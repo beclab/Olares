@@ -169,8 +169,15 @@ func entryDependencies(ctx context.Context, c client.Reader, r *srr.SharedRouteR
 	}
 	service := func(namespace, name string, uid types.UID, port int32) error {
 		if ownerPin := grant.GetAnnotations()[entryOwnerKey]; ownerPin != "" {
-			actual, err := receiverUID(ctx, c, namespace, name, port)
-			if err != nil || actual != uid || ownerPin != string(b.OwnerUID) || ns.Labels["bytetrade.io/ns-owner"] != b.Owner || ns.Labels["bytetrade.io/ns-type"] != "user-space" {
+			var actual types.UID
+			var err error
+			if namespace == r.Namespace {
+				actual, err = routeReceiver(ctx, c, r, b)
+			} else {
+				actual, err = receiverUID(ctx, c, namespace, name, port)
+			}
+			_, fixed := systems[r.Name]
+			if err != nil || actual != uid || ownerPin != string(b.OwnerUID) || ns.Labels["bytetrade.io/ns-owner"] != b.Owner || fixed && ns.Labels["bytetrade.io/ns-type"] != "user-space" {
 				return fmt.Errorf("unbound system receiver")
 			}
 			return nil
