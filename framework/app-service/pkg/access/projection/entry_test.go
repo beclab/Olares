@@ -11,7 +11,7 @@ import (
 
 func TestEntryHostsAreBoundedAndExpire(t *testing.T) {
 	hosts := []string{"fd00::7", "10.0.0.1", "10.0.0.1"}
-	p, err := entryIngress(hosts)
+	p, err := access.EntryIngress(hosts)
 	require.NoError(t, err)
 	require.Equal(t, "os-gateway", p.Namespace)
 	require.Equal(t, "app-gateway", p.Spec.PodSelector.MatchLabels["gateway.envoyproxy.io/owning-gateway-name"])
@@ -25,11 +25,11 @@ func TestEntryHostsAreBoundedAndExpire(t *testing.T) {
 		require.Equal(t, port, r.Ports[j].Port.IntVal)
 		require.Equal(t, "TCP", string(*r.Ports[j].Protocol))
 	}
-	none, err := entryIngress(nil)
+	none, err := access.EntryIngress(nil)
 	require.NoError(t, err)
 	require.Empty(t, none.Spec.Ingress)
 	for _, bad := range []string{"", "10.0.0.0/8", "127.0.0.1", "::", "::ffff:10.0.0.1", "fe80::1%lo0"} {
-		_, err = entryIngress([]string{"10.0.0.1", bad})
+		_, err = access.EntryIngress([]string{"10.0.0.1", bad})
 		require.Error(t, err)
 	}
 	now := time.Now()
