@@ -42,6 +42,10 @@ func (r *Rollout) BindFramework(dir string, items manifest.InstallationManifest,
 		}
 		pins[repo] = image
 	}
+	// The 1.12.9 guardian cannot issue the L4 client and gateway certificates.
+	if pins["linkerd-pki-guardian"] == "beclab/linkerd-pki-guardian@sha256:50b18ca1c8ee703e157cf530be9aae48a35198974203aca54c69622af66bf556" {
+		return fmt.Errorf("release guardian does not support entry mTLS")
+	}
 	if pins["app-service"] != r.image {
 		return fmt.Errorf("framework and policy controller images differ")
 	}
