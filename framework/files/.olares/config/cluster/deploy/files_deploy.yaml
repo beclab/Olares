@@ -56,6 +56,7 @@ spec:
       annotations:
         {{- if $files }}
         linkerd.io/inject: enabled
+        config.linkerd.io/default-inbound-policy: all-authenticated
         config.linkerd.io/proxy-enable-native-sidecar: "true"
         config.linkerd.io/opaque-ports: "445"
         {{- end }}
