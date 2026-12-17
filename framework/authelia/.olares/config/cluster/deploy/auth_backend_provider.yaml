@@ -40,7 +40,7 @@ metadata:
 data:
   auth.conf: |-
     server {
-        listen 8080;
+        listen {{ if .Values.trafficAuth }}127.0.0.1:{{ end }}8080;
         server_name  auth-provider-svc.{{ .Release.Namespace }};
         # Gzip Settings
         gzip on;
@@ -52,6 +52,13 @@ data:
         gzip_types *;
         index index.html;
         location / {
+          {{- if .Values.trafficAuth }}
+          if ($request_method != POST) { return 405; }
+          if ($request_uri !~ "^/(cli/)?api/reset/[a-z0-9][a-z0-9-]*/password$") { return 403; }
+          proxy_set_header l5d-dst-override "";
+          proxy_set_header l5d-client-id "";
+          proxy_set_header l5d-require-id authelia-backend.os-framework.serviceaccount.identity.os-mesh.cluster.local;
+          {{- end }}
           proxy_pass http://authelia-backend.{{ .Release.Namespace }}:9091;
           proxy_http_version 1.1;
           proxy_set_header Upgrade $http_upgrade;
