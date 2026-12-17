@@ -199,8 +199,8 @@ rules:
     resources: [rolebindings, clusterrolebindings]
     resourceNames: [olares-traffic-policy-controller-runtime, olares-access-identity-reader]
     verbs: [get, update]
-  - {apiGroups: [rbac.authorization.k8s.io], resources: [clusterroles], resourceNames: [olares-application-credentials, olares-application-releases], verbs: [bind]}
-  - {apiGroups: [rbac.authorization.k8s.io], resources: [rolebindings], resourceNames: [olares-application-credentials, olares-application-releases], verbs: [list, get, delete]}
+  - {apiGroups: [rbac.authorization.k8s.io], resources: [clusterroles], resourceNames: [olares-application-credentials, olares-application-releases, olares-tenant-inputs], verbs: [bind]}
+  - {apiGroups: [rbac.authorization.k8s.io], resources: [rolebindings], resourceNames: [olares-application-credentials, olares-application-releases, olares-tenant-inputs], verbs: [list, get, delete]}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
