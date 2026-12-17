@@ -1,0 +1,228 @@
+package network
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"maps"
+	"slices"
+	"sync"
+
+	"github.com/beclab/Olares/framework/app-service/pkg/security"
+	core "k8s.io/api/core/v1"
+	net "k8s.io/api/networking/v1"
+	"k8s.io/apimachinery/pkg/api/equality"
+	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/utils/ptr"
+)
+
+// Keep the plan bound to the namespace and the installation that produced it.
+// Read the API directly, never infer absence from an unsynced watch.
+type Plan struct {
+	namespace    *core.Namespace
+	installation types.UID
+	policies     map[string]*net.NetworkPolicy
+	isolate      bool
+}
+
+func (c *Catalog) Plan(in Inputs, installation types.UID) (*Plan, error) {
+	if installation == "" {
+		return nil, fmt.Errorf("missing installation UID")
+	}
+	policies, err := c.Compile(in)
+	if err != nil {
+		return nil, err
+	}
+	p := &Plan{namespace: in.Namespace.DeepCopy(), installation: installation, policies: map[string]*net.NetworkPolicy{}, isolate: in.Isolate}
+	for i := range policies {
+		rule := &policies[i]
+		if p.policies[rule.Name] != nil {
+			return nil, fmt.Errorf("conflicting policy %s", rule.Name)
+		}
+		rule.Annotations[InstallationKey] = string(installation)
+		normalize(&rule.Spec)
+		p.policies[rule.Name] = rule
+	}
+	return p, nil
+}
+
+func normalize(spec *net.NetworkPolicySpec) {
+	for _, r := range spec.Ingress {
+		defaultPorts(r.Ports)
+	}
+}
+func defaultPorts(ports []net.NetworkPolicyPort) {
+	for i := range ports {
+		if ports[i].Protocol == nil {
+			ports[i].Protocol = ptr.To(core.ProtocolTCP)
+		}
+	}
+}
+
+func (p *Plan) check(ctx context.Context, k kubernetes.Interface) error {
+	ns, err := k.CoreV1().Namespaces().Get(ctx, p.namespace.Name, meta.GetOptions{})
+	if err != nil {
+		return err
+	}
+	if !active(ns) || ns.UID != p.namespace.UID || !maps.Equal(ns.Labels, p.namespace.Labels) {
+		return fmt.Errorf("namespace identity changed")
+	}
+	return nil
+}
+
+func ingressOnly(s net.NetworkPolicySpec) bool {
+	return len(s.PolicyTypes) == 1 && s.PolicyTypes[0] == net.PolicyTypeIngress && len(s.Egress) == 0
+}
+
+// Before centralization the namespace reconciler wrote unlabelled ingress
+// policies. Only recognize its reserved names in a protected Olares scope.
+// Helm releases and other owners cannot be adopted during isolation.
+func (p *Plan) priorGrant(v *net.NetworkPolicy) bool {
+	if !managed(p.namespace) || len(v.Annotations) > 0 {
+		return false
+	}
+	switch v.Name {
+	case UpstreamIngress, ProxyIngress:
+		return v.Labels[ManagedBy] == "app-service" && v.Labels["app.kubernetes.io/component"] == "route-control"
+	case "app-np", "others-np", "user-space-np", "user-system-np", "shared-np", "shared-entrance-np", "system-provider-np", "middleware-np":
+		return len(v.Labels) == 0
+	}
+	return false
+}
+
+func (p *Plan) inventory(list *net.NetworkPolicyList) (map[string]*net.NetworkPolicy, error) {
+	if list == nil || list.ResourceVersion == "" || list.Continue != "" || len(p.policies) == 0 {
+		return nil, fmt.Errorf("incomplete policy inventory")
+	}
+	live := map[string]*net.NetworkPolicy{}
+	for i := range list.Items {
+		v := &list.Items[i]
+		if security.IsUnderLayerNamespace(p.namespace.Name) && p.policies[v.Name] == nil {
+			continue
+		}
+		if v.Namespace != p.namespace.Name || v.UID == "" || v.ResourceVersion == "" || live[v.Name] != nil || v.DeletionTimestamp != nil || len(v.OwnerReferences) > 0 || len(v.Finalizers) > 0 {
+			return nil, fmt.Errorf("unstable or externally controlled policy %s", v.Name)
+		}
+		// A deny policy cannot override an existing allow. Withdraw both
+		// current and recognized pre-controller grants after installing it.
+		if p.isolate && !p.priorGrant(v) && (v.Labels[ManagedBy] != Executor || v.Labels[ScopeLabel] != string(p.namespace.UID) || v.Annotations[InstallationKey] != string(p.installation)) {
+			if p.policies[v.Name] != nil {
+				return nil, fmt.Errorf("foreign policy %s during isolation", v.Name)
+			}
+			continue
+		}
+		if p.policies[v.Name] != nil && (v.Annotations["meta.helm.sh/release-name"] != "" || v.Annotations["helm.sh/hook"] != "") {
+			return nil, fmt.Errorf("release name collision %s", v.Name)
+		}
+		normalize(&v.Spec)
+		if !ingressOnly(v.Spec) {
+			return nil, fmt.Errorf("unmapped outbound isolation %s", v.Name)
+		}
+		live[v.Name] = v
+	}
+	return live, nil
+}
+
+func metadataMatches(got, want map[string]string) bool {
+	for k, v := range want {
+		if got[k] != v {
+			return false
+		}
+	}
+	return true
+}
+
+// Return true only after reading back every desired object and confirming
+// the absence of extras. A failed write invalidates this snapshot.
+func (p *Plan) apply(ctx context.Context, k kubernetes.Interface, list *net.NetworkPolicyList) (bool, error) {
+	api := k.NetworkingV1().NetworkPolicies(p.namespace.Name)
+	live, err := p.inventory(list)
+	if err != nil {
+		return false, err
+	}
+	changed := false
+	for _, key := range slices.Sorted(maps.Keys(p.policies)) {
+		want, old := p.policies[key], live[key]
+		delete(live, key)
+		if old != nil && equality.Semantic.DeepEqual(old.Spec, want.Spec) && metadataMatches(old.Labels, want.Labels) && metadataMatches(old.Annotations, want.Annotations) {
+			continue
+		}
+		if err = p.check(ctx, k); err != nil {
+			return false, err
+		}
+		if old == nil {
+			_, err = api.Create(ctx, want.DeepCopy(), meta.CreateOptions{FieldValidation: meta.FieldValidationStrict})
+		} else {
+			old.Spec = want.Spec
+			if old.Labels == nil {
+				old.Labels = map[string]string{}
+			}
+			if old.Annotations == nil {
+				old.Annotations = map[string]string{}
+			}
+			maps.Copy(old.Labels, want.Labels)
+			maps.Copy(old.Annotations, want.Annotations)
+			_, err = api.Update(ctx, old, meta.UpdateOptions{FieldValidation: meta.FieldValidationStrict})
+		}
+		if err != nil {
+			return false, err
+		}
+		changed = true
+	}
+	if changed {
+		return false, nil
+	}
+	// Prune only after a complete readback includes every replacement.
+	if len(live) == 0 {
+		return true, nil
+	}
+	if err := p.check(ctx, k); err != nil {
+		return false, err
+	}
+	name := slices.Min(slices.Collect(maps.Keys(live)))
+	extra := live[name]
+	err = api.Delete(ctx, name, meta.DeleteOptions{Preconditions: &meta.Preconditions{UID: &extra.UID, ResourceVersion: &extra.ResourceVersion}})
+	return false, err
+}
+
+var releaseCatalog = sync.OnceValues(Load)
+
+// ReadyForRoute rejects stale receipts, even across same-name recreations.
+func ReadyForRoute(p *net.NetworkPolicy, ns *core.Namespace, key, proof string) bool {
+	if p == nil || !managed(ns) || p.DeletionTimestamp != nil || p.Labels[ScopeLabel] != string(ns.UID) || p.Labels[ManagedBy] != Executor || p.Namespace != ns.Name || key == "" || proof == "" {
+		return false
+	}
+	c, err := releaseCatalog()
+	if err != nil || (p.Name != UpstreamIngress && p.Name != ProxyIngress) || p.Annotations[TemplateKey] != c.Digest || p.Annotations[InstallationKey] == "" || !equality.Semantic.DeepEqual(p.Spec, c.policies[p.Name].Spec) {
+		return false
+	}
+	var refs map[string]string
+	return json.Unmarshal([]byte(p.Annotations[RouteKey]), &refs) == nil && refs[key] == proof
+}
+
+// Losing the last business label must not leave an old tenant's ingress
+// grants behind. Never create or prune in an unclassified namespace. The
+// admission guard only allows clearing ingress on our own previous objects.
+func (e *executor) withdrawOrphans(ctx context.Context, ns *core.Namespace, list *net.NetworkPolicyList) error {
+	for i := range list.Items {
+		p := &list.Items[i]
+		if p.Labels[ManagedBy] != Executor || p.Labels[ScopeLabel] != string(ns.UID) || p.Annotations[InstallationKey] != string(e.Installation) ||
+			p.DeletionTimestamp != nil || len(p.OwnerReferences)+len(p.Finalizers) > 0 || !ingressOnly(p.Spec) || len(p.Spec.Ingress) == 0 {
+			continue
+		}
+		current, err := e.kube.CoreV1().Namespaces().Get(ctx, ns.Name, meta.GetOptions{})
+		if err != nil {
+			return err
+		}
+		if current.UID != ns.UID || !active(current) || managed(current) {
+			continue
+		}
+		p.Spec.Ingress = nil
+		if _, err = e.kube.NetworkingV1().NetworkPolicies(ns.Name).Update(ctx, p, meta.UpdateOptions{}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
