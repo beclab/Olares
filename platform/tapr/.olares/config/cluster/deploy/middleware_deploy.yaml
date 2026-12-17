@@ -33,14 +33,22 @@ spec:
 
   template:
     metadata:
+      {{- if .Values.trafficMiddleware }}
+      annotations:
+        linkerd.io/inject: enabled
+      {{- end }}
       labels:
         app: tapr-middleware
     spec:
       securityContext:
         runAsUser: 0
       # terminationGracePeriodSeconds: 0
+      {{- if .Values.trafficMiddleware }}
+      serviceAccountName: middleware-operator
+      {{- else }}
       serviceAccountName: os-internal
       serviceAccount: os-internal
+      {{- end }}
       priorityClassName: "system-cluster-critical"
       affinity:
         nodeAffinity:
@@ -64,7 +72,14 @@ spec:
           path: '{{ $dbbackup_rootpath }}/pg_backup'
       containers:
       - name: operator-api
+        {{- with .Values.trafficMiddleware }}
+        {{- if not (regexMatch "^beclab/middleware-operator@sha256:[a-f0-9]{64}$" (default "" .image)) }}{{ fail "middleware requires a reviewed digest" }}{{ end }}
+        image: {{ .image | quote }}
+        env:
+          - {name: TRAFFIC_MIDDLEWARE, value: "true"}
+        {{- else }}
         image: beclab/middleware-operator:1.12.9-854859118
+        {{- end }}
         imagePullPolicy: IfNotPresent
         ports:
         - containerPort: 9080
