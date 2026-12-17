@@ -7,6 +7,7 @@ import (
 	"time"
 
 	appsv1 "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
+	"github.com/beclab/api/pkg/applifecycle"
 )
 
 // NewDefaultTable returns a TransitionTable populated with every legacy
@@ -111,69 +112,19 @@ func PlaceholderHandler(next State) HandlerFunc {
 	}
 }
 
-// setStateSpecs populates per-state metadata for every state, matching
-// the legacy classification maps.
+// setStateSpecs populates per-state metadata from the shared state table in
+// github.com/beclab/api/pkg/applifecycle, which owns the classification.
+// SafelyDeletable is Reinstallable: the clean terminal states from which a
+// fresh Install is legal.
 func setStateSpecs(t *TransitionTable) {
-	// Cancelable matches legacy CancelableStates: the operating states
-	// that have an outgoing CancelOp transition.
-	cancelable := map[State]bool{
-		appsv1.Pending:            true,
-		appsv1.Downloading:        true,
-		appsv1.UpgradePending:     true,
-		appsv1.UpgradeDownloading: true,
-		appsv1.Installing:         true,
-		appsv1.Initializing:       true,
-		appsv1.Resuming:           true,
-		appsv1.Upgrading:          true,
-		appsv1.ApplyingEnv:        true,
-	}
-
-	// Canceling matches legacy CancelingStates: the seven *Canceling
-	// mid-cancellation states.
-	canceling := map[State]bool{
-		appsv1.PendingCanceling:            true,
-		appsv1.DownloadingCanceling:        true,
-		appsv1.UpgradePendingCanceling:     true,
-		appsv1.UpgradeDownloadingCanceling: true,
-		appsv1.InstallingCanceling:         true,
-		appsv1.InitializingCanceling:       true,
-		appsv1.ResumingCanceling:           true,
-		appsv1.UpgradingCanceling:          true,
-		appsv1.ApplyingEnvCanceling:        true,
-	}
-
-	// Operating matches legacy OperatingStates: every state that is
-	// actively driving external work. Union of Cancelable + Canceling +
-	// Stopping + Uninstalling.
-	operating := map[State]bool{
-		appsv1.Stopping:     true,
-		appsv1.Uninstalling: true,
-	}
-	for s := range cancelable {
-		operating[s] = true
-	}
-	for s := range canceling {
-		operating[s] = true
-	}
-
-	// Reinstallable / SafelyDeletable match the same-named
-	// legacy funcs: clean terminal states from which a fresh Install is
-	// legal.
-	reinstallable := map[State]bool{
-		appsv1.PendingCanceled:     true,
-		appsv1.DownloadingCanceled: true,
-		appsv1.InstallingCanceled:  true,
-		appsv1.Uninstalled:         true,
-		appsv1.DownloadFailed:      true,
-	}
-
 	for _, s := range AllStates {
+		c := applifecycle.ClassOf(s)
 		t.SetSpec(s, StateSpec{
-			Operating:       operating[s],
-			Canceling:       canceling[s],
-			Cancelable:      cancelable[s],
-			Reinstallable:   reinstallable[s],
-			SafelyDeletable: reinstallable[s],
+			Operating:       c.Has(applifecycle.Operating),
+			Canceling:       c.Has(applifecycle.Canceling),
+			Cancelable:      c.Has(applifecycle.Cancelable),
+			Reinstallable:   c.Has(applifecycle.Reinstallable),
+			SafelyDeletable: c.Has(applifecycle.Reinstallable),
 		})
 	}
 }
@@ -435,55 +386,11 @@ func StopRemainsAllowed(from State, op OpType) bool {
 	return DefaultTable.AllowsOp(next, appsv1.StopOp)
 }
 
-// opLandingState is the state an accepted op enters from `from`. It is
-// the inverse of the canonical targets opForEdge recognizes.
+// opLandingState is the state an accepted op enters from `from`, as the
+// shared state table defines it. It is the inverse of the canonical targets
+// opForEdge recognizes.
 func opLandingState(from State, op OpType) (State, bool) {
-	if !opAllowedLegacy(from, op) {
-		return "", false
-	}
-	switch op {
-	case appsv1.UninstallOp:
-		return appsv1.Uninstalling, true
-	case appsv1.UpgradeOp:
-		return appsv1.UpgradePending, true
-	case appsv1.ApplyEnvOp:
-		return appsv1.ApplyingEnv, true
-	case appsv1.ResumeOp:
-		return appsv1.Resuming, true
-	case appsv1.StopOp:
-		return appsv1.Stopping, true
-	case appsv1.InstallOp:
-		return appsv1.Pending, true
-	case appsv1.CancelOp:
-		return cancelLandingState(from)
-	default:
-		return "", false
-	}
-}
-
-func cancelLandingState(from State) (State, bool) {
-	switch from {
-	case appsv1.Pending, appsv1.PendingCancelFailed:
-		return appsv1.PendingCanceling, true
-	case appsv1.Downloading, appsv1.DownloadingCancelFailed:
-		return appsv1.DownloadingCanceling, true
-	case appsv1.UpgradePending, appsv1.UpgradePendingCancelFailed:
-		return appsv1.UpgradePendingCanceling, true
-	case appsv1.UpgradeDownloading, appsv1.UpgradeDownloadingCancelFailed:
-		return appsv1.UpgradeDownloadingCanceling, true
-	case appsv1.Installing, appsv1.InstallingCancelFailed:
-		return appsv1.InstallingCanceling, true
-	case appsv1.Initializing, appsv1.InitializingCancelFailed:
-		return appsv1.InitializingCanceling, true
-	case appsv1.Upgrading, appsv1.UpgradingCancelFailed:
-		return appsv1.UpgradingCanceling, true
-	case appsv1.ApplyingEnv, appsv1.ApplyingEnvCancelFailed:
-		return appsv1.ApplyingEnvCanceling, true
-	case appsv1.Resuming, appsv1.ResumingCancelFailed:
-		return appsv1.ResumingCanceling, true
-	default:
-		return "", false
-	}
+	return applifecycle.Landing(from, op)
 }
 
 // opForEdge returns the operation type that drives from->to when the
@@ -496,7 +403,7 @@ func opForEdge(from, to State) (OpType, bool) {
 	// state, so instead of one canonical target we recognize any
 	// *Canceling state as the CancelOp landing point (from either an
 	// operating state or the corresponding *CancelFailed state).
-	if isCancelingState(to) && opAllowedLegacy(from, appsv1.CancelOp) {
+	if isCancelingState(to) && applifecycle.Allows(from, appsv1.CancelOp) {
 		return appsv1.CancelOp, true
 	}
 
@@ -508,81 +415,35 @@ func opForEdge(from, to State) (OpType, bool) {
 		// The self-loop pattern Pending<-Fooo is InstallOp when
 		// the source is a terminal-reinstallable state, otherwise
 		// it stays reconcile-driven.
-		if opAllowedLegacy(from, appsv1.InstallOp) {
+		if applifecycle.Allows(from, appsv1.InstallOp) {
 			return appsv1.InstallOp, true
 		}
 	case appsv1.Uninstalling:
-		if opAllowedLegacy(from, appsv1.UninstallOp) {
+		if applifecycle.Allows(from, appsv1.UninstallOp) {
 			return appsv1.UninstallOp, true
 		}
 	case appsv1.UpgradePending:
-		if opAllowedLegacy(from, appsv1.UpgradeOp) {
+		if applifecycle.Allows(from, appsv1.UpgradeOp) {
 			return appsv1.UpgradeOp, true
 		}
 	case appsv1.Upgrading:
-		if opAllowedLegacy(from, appsv1.UpgradeOp) {
+		if applifecycle.Allows(from, appsv1.UpgradeOp) {
 			return appsv1.UpgradeOp, true
 		}
 	case appsv1.ApplyingEnv:
-		if opAllowedLegacy(from, appsv1.ApplyEnvOp) {
+		if applifecycle.Allows(from, appsv1.ApplyEnvOp) {
 			return appsv1.ApplyEnvOp, true
 		}
 	case appsv1.Resuming:
-		if opAllowedLegacy(from, appsv1.ResumeOp) {
+		if applifecycle.Allows(from, appsv1.ResumeOp) {
 			return appsv1.ResumeOp, true
 		}
 	case appsv1.Stopping:
-		if opAllowedLegacy(from, appsv1.StopOp) {
+		if applifecycle.Allows(from, appsv1.StopOp) {
 			return appsv1.StopOp, true
 		}
 	}
 	return "", false
-}
-
-// opAllowedLegacy replicates OperationAllowedInState[from][op] as a
-// pure lookup. Kept inline (rather than importing pkg/appstate) so
-// the domain package remains free of legacy dependencies. The data
-// below matches pkg/appstate/state_transition.go:258-388, except
-// UpgradePendingCancelFailed, UpgradeDownloadingCancelFailed, and
-// ResumingCancelFailed also allow UninstallOp. Those cancels fail
-// while the installed release is still present, so abandon goes
-// through Uninstalling. table_test.go asserts the same map.
-func opAllowedLegacy(from State, op OpType) bool {
-	table := map[State]map[OpType]bool{
-		InitialState:                          {appsv1.InstallOp: true},
-		appsv1.Pending:                        {appsv1.CancelOp: true},
-		appsv1.Downloading:                    {appsv1.CancelOp: true},
-		appsv1.UpgradePending:                 {appsv1.CancelOp: true},
-		appsv1.UpgradeDownloading:             {appsv1.CancelOp: true},
-		appsv1.Installing:                     {appsv1.CancelOp: true},
-		appsv1.Initializing:                   {appsv1.CancelOp: true},
-		appsv1.Upgrading:                      {appsv1.CancelOp: true},
-		appsv1.ApplyingEnv:                    {appsv1.CancelOp: true, appsv1.StopOp: true},
-		appsv1.Resuming:                       {appsv1.CancelOp: true, appsv1.StopOp: true},
-		appsv1.PendingCanceled:                {appsv1.InstallOp: true},
-		appsv1.DownloadingCanceled:            {appsv1.InstallOp: true},
-		appsv1.InstallingCanceled:             {appsv1.InstallOp: true},
-		appsv1.Uninstalled:                    {appsv1.InstallOp: true},
-		appsv1.DownloadFailed:                 {appsv1.InstallOp: true},
-		appsv1.InstallFailed:                  {appsv1.UninstallOp: true},
-		appsv1.StopFailed:                     {appsv1.StopOp: true, appsv1.UninstallOp: true},
-		appsv1.ResumeFailed:                   {appsv1.ResumeOp: true, appsv1.ApplyEnvOp: true, appsv1.UninstallOp: true},
-		appsv1.UninstallFailed:                {appsv1.UninstallOp: true},
-		appsv1.UpgradeFailed:                  {appsv1.UninstallOp: true, appsv1.UpgradeOp: true},
-		appsv1.ApplyEnvFailed:                 {appsv1.UninstallOp: true, appsv1.ApplyEnvOp: true, appsv1.StopOp: true},
-		appsv1.PendingCancelFailed:            {appsv1.CancelOp: true},
-		appsv1.DownloadingCancelFailed:        {appsv1.CancelOp: true},
-		appsv1.UpgradePendingCancelFailed:     {appsv1.CancelOp: true, appsv1.UninstallOp: true},
-		appsv1.UpgradeDownloadingCancelFailed: {appsv1.CancelOp: true, appsv1.UninstallOp: true},
-		appsv1.InstallingCancelFailed:         {appsv1.CancelOp: true, appsv1.UninstallOp: true},
-		appsv1.InitializingCancelFailed:       {appsv1.CancelOp: true, appsv1.UninstallOp: true},
-		appsv1.UpgradingCancelFailed:          {appsv1.CancelOp: true, appsv1.UninstallOp: true},
-		appsv1.ApplyingEnvCancelFailed:        {appsv1.CancelOp: true, appsv1.UninstallOp: true},
-		appsv1.ResumingCancelFailed:           {appsv1.CancelOp: true, appsv1.UninstallOp: true},
-		appsv1.Running:                        {appsv1.UninstallOp: true, appsv1.UpgradeOp: true, appsv1.ApplyEnvOp: true, appsv1.StopOp: true},
-		appsv1.Stopped:                        {appsv1.UninstallOp: true, appsv1.UpgradeOp: true, appsv1.ApplyEnvOp: true, appsv1.ResumeOp: true},
-	}
-	return table[from][op]
 }
 
 // LegacyOpsFor returns the operations legacy OperationAllowedInState
@@ -591,7 +452,7 @@ func opAllowedLegacy(from State, op OpType) bool {
 func LegacyOpsFor(state State) map[OpType]bool {
 	out := map[OpType]bool{}
 	for _, op := range AllOps {
-		if opAllowedLegacy(state, op) {
+		if applifecycle.Allows(state, op) {
 			out[op] = true
 		}
 	}

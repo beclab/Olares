@@ -16,6 +16,7 @@ package domain
 
 import (
 	appsv1 "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
+	"github.com/beclab/api/pkg/applifecycle"
 )
 
 // State is a type alias for the CRD state enum. Kept as an alias so
@@ -32,66 +33,10 @@ type OpType = appsv1.OpType
 // writes Pending against this sentinel via apputils.UpdateAppMgrStatus.
 const InitialState State = ""
 
-// AllStates enumerates every declared state, plus the empty sentinel.
-var AllStates = []State{
-	InitialState,
-
-	appsv1.Pending,
-	appsv1.Downloading,
-	appsv1.UpgradePending,
-	appsv1.UpgradeDownloading,
-	appsv1.Installing,
-	appsv1.Initializing,
-	appsv1.Running,
-	appsv1.Resuming,
-	appsv1.Upgrading,
-	appsv1.ApplyingEnv,
-	appsv1.Stopping,
-	appsv1.Uninstalling,
-
-	appsv1.PendingCanceling,
-	appsv1.DownloadingCanceling,
-	appsv1.UpgradePendingCanceling,
-	appsv1.UpgradeDownloadingCanceling,
-	appsv1.InstallingCanceling,
-	appsv1.InitializingCanceling,
-	appsv1.ResumingCanceling,
-	appsv1.UpgradingCanceling,
-	appsv1.ApplyingEnvCanceling,
-
-	appsv1.PendingCancelFailed,
-	appsv1.DownloadingCancelFailed,
-	appsv1.UpgradePendingCancelFailed,
-	appsv1.UpgradeDownloadingCancelFailed,
-	appsv1.InstallingCancelFailed,
-	appsv1.InitializingCancelFailed,
-	appsv1.UpgradingCancelFailed,
-	appsv1.ApplyingEnvCancelFailed,
-	appsv1.ResumingCancelFailed,
-
-	appsv1.PendingCanceled,
-	appsv1.DownloadingCanceled,
-	appsv1.InstallingCanceled,
-
-	appsv1.Stopped,
-	appsv1.Uninstalled,
-
-	appsv1.DownloadFailed,
-	appsv1.InstallFailed,
-	appsv1.StopFailed,
-	appsv1.UpgradeFailed,
-	appsv1.ApplyEnvFailed,
-	appsv1.ResumeFailed,
-	appsv1.UninstallFailed,
-}
+// AllStates enumerates every declared state, plus the empty sentinel. The
+// states come from the shared table in github.com/beclab/api/pkg/applifecycle,
+// which is where a state is added or removed.
+var AllStates = append([]State{InitialState}, applifecycle.States()...)
 
 // AllOps enumerates every declared operation type.
-var AllOps = []OpType{
-	appsv1.InstallOp,
-	appsv1.UninstallOp,
-	appsv1.UpgradeOp,
-	appsv1.StopOp,
-	appsv1.ResumeOp,
-	appsv1.CancelOp,
-	appsv1.ApplyEnvOp,
-}
+var AllOps = applifecycle.Ops()
