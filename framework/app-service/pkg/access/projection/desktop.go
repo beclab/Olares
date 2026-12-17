@@ -2,12 +2,13 @@ package projection
 
 import (
 	"context"
-	appapi "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/access"
+	appapi "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
 	apps "k8s.io/api/apps/v1"
 	core "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -36,6 +37,36 @@ func BFLOwner(ctx context.Context, reader client.Reader, pin types.UID, peer str
 // Check the exact caller included in the observed generation. An aggregate
 // count cannot establish membership when one tenant becomes unavailable.
 func (read systemRead) owner(ctx context.Context, reader client.Reader, pin types.UID, peer string, now time.Time) string {
+	return read.authorize(ctx, reader, pin, peer, now, func(matches []access.HTTPMatch) bool {
+		return slices.Equal(matches, []access.HTTPMatch{{Method: "GET", Path: read.path}})
+	})
+}
+
+// DesktopOperationOwner checks this tenant's publication and a specific
+// operation. A grant for a different path on the same listener is insufficient.
+func DesktopOperationOwner(ctx context.Context, reader client.Reader, pin types.UID, peer, method, path string, now time.Time) string {
+	read := systemRead{policy: "desktop-operations", set: "desktop-operations-v1", application: "olares-app", account: "system-frontend"}
+	return read.authorize(ctx, reader, pin, peer, now, func(matches []access.HTTPMatch) bool {
+		for _, match := range matches {
+			if match.Method != method {
+				continue
+			}
+			switch match.PathType {
+			case "":
+				if match.Path == path {
+					return true
+				}
+			case "RegularExpression":
+				if ok, err := regexp.MatchString(match.Path, path); err == nil && ok {
+					return true
+				}
+			}
+		}
+		return false
+	})
+}
+
+func (read systemRead) authorize(ctx context.Context, reader client.Reader, pin types.UID, peer string, now time.Time, allowed func([]access.HTTPMatch) bool) string {
 	if reader == nil || pin == "" || now.IsZero() {
 		return ""
 	}
@@ -110,7 +141,7 @@ func (read systemRead) owner(ctx context.Context, reader client.Reader, pin type
 	}
 	release := access.SystemRelease{Set: set, Policy: policy}
 	matches, callers, err := release.SystemScope(set, policy, map[types.UID]access.Instance{i.InstallationUID: i}, []access.Instance{i})
-	if err != nil || len(callers) != 1 || !slices.Equal(matches, []access.HTTPMatch{{Method: "GET", Path: read.path}}) {
+	if err != nil || len(callers) != 1 || !allowed(matches) {
 		return ""
 	}
 	return owner
