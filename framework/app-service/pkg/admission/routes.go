@@ -12,6 +12,10 @@ func Routes(handler *Handler) *restful.Container {
 	c := restful.NewContainer()
 	ws := new(restful.WebService)
 	ws.Path("/app-service/v1").Produces(restful.MIME_JSON)
+	validator := handler.sidecarWebhook.AccessValidator()
+	ws.Route(ws.POST("/access/validate").To(func(req *restful.Request, resp *restful.Response) {
+		validator.ServeHTTP(resp.ResponseWriter, req.Request)
+	}).Consumes(restful.MIME_JSON))
 	ws.Route(ws.POST("/sandbox/inject").
 		To(handler.sandboxInject).
 		Doc("mutating webhook for sandbox sidecar injection ").

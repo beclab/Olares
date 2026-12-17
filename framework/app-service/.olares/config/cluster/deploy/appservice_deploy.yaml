@@ -133,27 +133,6 @@ data:
   LOGIN_OLARES_CLI_ALLOW_LIST: "lares"
 
 ---
-apiVersion: v1
-kind: ServiceAccount
-metadata:
-  name: app-service
-  namespace: {{ .Release.Namespace }}
-
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRoleBinding
-metadata:
-  name: os-framework:app-service-rb
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: ClusterRole
-  name: cluster-admin
-subjects:
-  - kind: ServiceAccount
-    name: app-service
-    namespace: {{ .Release.Namespace }}
-
----
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
@@ -182,6 +161,8 @@ spec:
   serviceName: "app-service"
   template:
     metadata:
+      annotations:
+        linkerd.io/inject: enabled
       labels:
         tier: app-service
     spec:
@@ -192,12 +173,18 @@ spec:
               - matchExpressions:
                   - key: node-role.kubernetes.io/control-plane
                     operator: Exists
-      serviceAccountName: app-service
-      serviceAccount: app-service
+      serviceAccountName: app-service-runtime
       priorityClassName: "system-cluster-critical"
       containers:
       - name: app-service
+        {{- if .Values.traffic }}
+        {{- if not (regexMatch "^beclab/app-service@sha256:[a-f0-9]{64}$" (default "" .Values.traffic.image)) }}
+        {{- fail "app-service requires a reviewed image digest" }}
+        {{- end }}
+        image: {{ .Values.traffic.image | quote }}
+        {{- else }}
         image: beclab/app-service:1.12.9-02ed13191
+        {{- end }}
         imagePullPolicy: IfNotPresent
         ports:
         - containerPort: 6755
@@ -211,8 +198,39 @@ spec:
             name: login-olares-cli-allow-list
         env:
         {{- range $key, $val := .Values.terminusGlobalEnvs }}
+        {{- if hasPrefix "TRAFFIC_" $key }}{{ fail "reserved traffic environment variable" }}{{ end }}
         - name: {{ $key }}
           value: {{ $val | quote }}
+        {{- end }}
+        {{- with .Values.traffic }}
+        {{- if (default dict $.Values.trafficEntry).routes }}
+        - name: TRAFFIC_ENTRY_UID
+          value: {{ .uid | quote }}
+        {{- end }}
+        {{- if hasKey . "desktopRead" }}
+        {{- if not (kindIs "bool" .desktopRead) }}{{ fail "desktopRead must be boolean" }}{{ end }}
+        {{- if .desktopRead }}
+        {{- if not (default dict $.Values.trafficEntry).routes }}{{ fail "desktopRead requires authenticated entry routes" }}{{ end }}
+        - name: TRAFFIC_DESKTOP_UID
+          value: {{ .uid | quote }}
+        {{- end }}
+        {{- end }}
+        {{- if hasKey . "bflAppList" }}
+        {{- if not (kindIs "bool" .bflAppList) }}{{ fail "bflAppList must be boolean" }}{{ end }}
+        {{- if .bflAppList }}
+        - name: TRAFFIC_BFL_LIST_UID
+          value: {{ .uid | quote }}
+        {{- end }}
+        {{- end }}
+        - name: TRAFFIC_INSTALLATION_UID
+          value: {{ .uid | quote }}
+        {{- else }}
+        - name: TRAFFIC_INSTALLATION_UID
+          value: "auto"
+        - name: TRAFFIC_DESKTOP_UID
+          value: "auto"
+        - name: TRAFFIC_BFL_LIST_UID
+          value: "auto"
         {{- end }}
         - name: KS_APISERVER_SERVICE_HOST
           value: 'ks-apiserver.kubesphere-system'
@@ -221,7 +239,7 @@ spec:
         - name: REQUIRE_PERMISSION_APPS
           value: "vault,desktop,message,search,appstore,notification,dashboard,settings,profile"
         - name: SYS_APPS
-          value: "market,auth,citus,desktop,did,docs,files,fsnotify,headscale,infisical,intentprovider,ksserver,message,mongo,monitoring,notifications,profile,redis,recommend,seafile,search,search-admin,settings,systemserver,tapr,vault,video,zinc,accounts,control-hub,dashboard,nitro,olares-app"
+          value: "market,auth,citus,desktop,did,docs,files,fsnotify,headscale,infisical,intentprovider,ksserver,message,mongo,monitoring,notifications,profile,redis,recommend,seafile,search,search-admin,settings,tapr,vault,video,zinc,accounts,control-hub,dashboard,nitro,olares-app"
         - name: KB_MIDDLEWARES
           value: "mongodb,minio,mysql,mariadb,elasticsearch,rabbitmq,clickhouse"
         - name: GENERATED_APPS
@@ -395,7 +413,7 @@ spec:
                 fieldRef:
                   fieldPath: spec.nodeName
             - name: SYS_APPS
-              value: "market,auth,citus,desktop,did,docs,files,fsnotify,headscale,infisical,intentprovider,ksserver,message,mongo,monitoring,notifications,profile,redis,recommend,seafile,search,nitro,search-admin,settings,systemserver,tapr,vault,video,zinc,accounts,control-hub,dashboard"
+              value: "market,auth,citus,desktop,did,docs,files,fsnotify,headscale,infisical,intentprovider,ksserver,message,mongo,monitoring,notifications,profile,redis,recommend,seafile,search,nitro,search-admin,settings,tapr,vault,video,zinc,accounts,control-hub,dashboard"
           volumeMounts:
             - mountPath: /var/run/containerd
               mountPropagation: Bidirectional

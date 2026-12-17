@@ -39,5 +39,5 @@ type ComputePreflightResponse struct {
 }
 
 type preflightSnapshotCollector interface {
-	Collect(ctx context.Context, token string, owners []string) (compute.PreflightSnapshot, error)
+	Collect(ctx context.Context, owners []string) (compute.PreflightSnapshot, error)
 }

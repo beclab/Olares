@@ -444,21 +444,10 @@ func (h *HelmOps) setRuntimeValues(values map[string]interface{}, preview bool) 
 				}
 				continue
 			}
-			permCfgs, err := apputils.ProviderPermissionsConvertor(perm).ToPermissionCfg(h.ctx, h.app.OwnerName, h.options.MarketSource)
-			if err != nil {
-				klog.Errorf("Failed to convert app permissions for %s: %v", h.app.AppName, err)
-				return values, err
-			}
-			appReg, err := h.registerAppPerm(h.app.ServiceAccountName, h.app.OwnerName, permCfgs)
-			if err != nil {
-				klog.Errorf("Failed to register err=%v", err)
-				return values, err
-			}
+			// No provider secret is issued to the chart. Register the request
+			// only after Helm has created the workload and its account.
+			values["os"] = map[string]interface{}{}
 
-			values["os"] = map[string]interface{}{
-				"appKey":    appReg.Data.AppKey,
-				"appSecret": appReg.Data.AppSecret,
-			}
 		}
 	}
 	values["userspace"] = userspace
@@ -565,7 +554,7 @@ func (h *HelmOps) TaprApply(values map[string]interface{}, namespace string) err
 	}
 
 	if err := tapr.Apply(h.app.Middleware, h.kubeConfig, h.app.AppName, h.app.Namespace,
-		namespace, h.token, h.app.OwnerName, values); err != nil {
+		namespace, h.app.OwnerName, values); err != nil {
 		klog.Errorf("Failed to apply middleware err=%v", err)
 		return err
 	}
