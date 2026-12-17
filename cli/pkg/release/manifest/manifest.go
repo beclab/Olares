@@ -158,8 +158,10 @@ func (m *Manager) writeImages(out io.Writer) error {
 		if err != nil {
 			return fmt.Errorf("failed to download AMD64 checksum for %s: %v", image, err)
 		}
+		// The controller runs before the framework and has no image fallback.
+		required := strings.HasPrefix(strings.TrimPrefix(image, "docker.io/"), "beclab/app-service:")
 		if checksumAMD64 == "" {
-			if m.ignoreMissingImages {
+			if m.ignoreMissingImages && !required {
 				fmt.Printf("skipping image %s due to missing checksum\n", image)
 				continue
 			}
@@ -171,6 +173,9 @@ func (m *Manager) writeImages(out io.Writer) error {
 			return fmt.Errorf("failed to download ARM64 checksum for %s: %v", image, err)
 		}
 
+		if required && checksumARM64 == "" {
+			return fmt.Errorf("got empty ARM64 checksum for image %s", image)
+		}
 		_, err = fmt.Fprintf(out, "%s.tar.gz,%s,%s,%s,%s,%s,%s,%s\n",
 			md5Name, "images", "images.mf", urlAMD64, checksumAMD64, urlARM64, checksumARM64, image)
 		if err != nil {
