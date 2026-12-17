@@ -12,6 +12,20 @@ spec:
       group: gateway.envoyproxy.io
       kind: EnvoyProxy
       name: app-gateway-envoy-proxy
+  {{- if (default dict .Values.trafficEntry).listeners }}
+  tls:
+    frontend:
+      default: {}
+      perPort:
+        {{- range $port := list 8443 9444 }}
+        - port: {{ $port }}
+          tls:
+            validation:
+              mode: AllowValidOnly
+              caCertificateRefs:
+                - {group: "", kind: Secret, name: olares-l4-agw-mtls}
+        {{- end }}
+  {{- end }}
   listeners:
     - name: http
       protocol: HTTP
@@ -33,3 +47,41 @@ spec:
           - kind: Secret
             group: ""
             name: app-gateway-tls
+    {{- if (default dict .Values.trafficEntry).listeners }}
+    - name: l4-mtls
+      protocol: HTTPS
+      port: 8443
+      allowedRoutes:
+        kinds:
+          - group: gateway.networking.k8s.io
+            kind: HTTPRoute
+        namespaces:
+          from: Selector
+          selector:
+            matchLabels:
+              gateway.olares.io/entry-enabled: "true"
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - kind: Secret
+            group: ""
+            name: olares-l4-agw-mtls
+    - name: l4-authz
+      protocol: HTTPS
+      port: 9444
+      allowedRoutes:
+        kinds:
+          - group: gateway.networking.k8s.io
+            kind: HTTPRoute
+        namespaces:
+          from: Selector
+          selector:
+            matchLabels:
+              gateway.olares.io/entry-enabled: "true"
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - kind: Secret
+            group: ""
+            name: olares-l4-agw-mtls
+    {{- end }}
