@@ -2,9 +2,12 @@ package gateway
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"k8s.io/apimachinery/pkg/util/validation"
 	"strings"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/appcfg"
@@ -233,6 +236,7 @@ func ReconcileForEntrance(ctx context.Context, c client.Client, app *appv1alpha1
 		return nil, fmt.Errorf("compute SRR name for entrance %q on app %s", entrance.Name, app.Spec.Name)
 	}
 
+	owned := entryApplication(app) && spec.EntranceClass == srrv1alpha1.EntranceClassApplication
 	got := &srrv1alpha1.SharedRouteRegistry{}
 	getErr := c.Get(ctx, types.NamespacedName{Namespace: ns, Name: name}, got)
 	switch {
@@ -251,6 +255,9 @@ func ReconcileForEntrance(ctx context.Context, c client.Client, app *appv1alpha1
 			},
 			Spec: spec,
 		}
+		if owned {
+			obj.Annotations = map[string]string{"gateway.olares.io/extauth-user": app.Spec.Owner}
+		}
 		if err := c.Create(ctx, obj); err != nil {
 			return nil, fmt.Errorf("create SRR %s/%s: %w", ns, name, err)
 		}
@@ -260,6 +267,15 @@ func ReconcileForEntrance(ctx context.Context, c client.Client, app *appv1alpha1
 	}
 
 	patched := got.DeepCopy()
+	if owned {
+		if !metav1.IsControlledBy(got, app) || len(got.OwnerReferences) != 1 || got.Labels["app.kubernetes.io/managed-by"] != "app-service" {
+			return nil, fmt.Errorf("foreign application entrance")
+		}
+		if patched.Annotations == nil {
+			patched.Annotations = map[string]string{}
+		}
+		patched.Annotations["gateway.olares.io/extauth-user"] = app.Spec.Owner
+	}
 	patched.Spec = spec
 	if !ownerRefAlreadyPresent(patched.OwnerReferences, app.UID) {
 		patched.OwnerReferences = append(patched.OwnerReferences, ownerRefs(app)...)
@@ -383,4 +399,73 @@ func resourceNameForClass(appid, entranceName string, entranceClass srrv1alpha1.
 		return ResourceNameForEntranceApp(appid, entranceName)
 	}
 	return ResourceNameForEntrance(appid, entranceName)
+}
+
+// ApplicationAuthorities is shared by the producer and the independent
+// admission check. A wildcard is never a published tenant authority.
+func ApplicationAuthorities(app *appv1alpha1.Application, index int, zone string) ([]string, error) {
+	if index < 0 || index >= len(app.Spec.Entrances) || len(validation.IsDNS1123Subdomain(zone)) != 0 {
+		return nil, errors.New("invalid application zone")
+	}
+	local, _, _ := strings.Cut(zone, ".")
+	var hosts []string
+	seen := map[string]bool{}
+	add := func(host string) error {
+		if len(validation.IsDNS1123Subdomain(host)) != 0 {
+			return errors.New("invalid application authority")
+		}
+		if !seen[host] {
+			hosts = append(hosts, host)
+			seen[host] = true
+		}
+		return nil
+	}
+	prefix := func(label string) error {
+		if len(validation.IsDNS1123Label(label)) != 0 {
+			return errors.New("invalid entrance prefix")
+		}
+		if err := add(label + "." + zone); err != nil {
+			return err
+		}
+		return add(label + "." + local + ".olares.local")
+	}
+	for _, logical := range applicationEntranceHostPatterns(app, index, zone) {
+		label, _, _ := strings.Cut(logical, ".*.")
+		if err := prefix(label); err != nil {
+			return nil, err
+		}
+	}
+	if raw := app.Spec.Settings["customDomain"]; raw != "" {
+		var custom map[string]map[string]string
+		if json.Unmarshal([]byte(raw), &custom) != nil {
+			return nil, errors.New("invalid custom domain")
+		}
+		item := custom[app.Spec.Entrances[index].Name]
+		if name := item["third_level_domain"]; name != "" {
+			if err := prefix(name); err != nil {
+				return nil, err
+			}
+		}
+		if host := item["third_party_domain"]; host != "" {
+			pair, err := tls.X509KeyPair([]byte(item["cert"]), []byte(item["key"]))
+			if err != nil || pair.Leaf == nil {
+				return nil, errors.New("invalid domain credential")
+			}
+			chain := x509.NewCertPool()
+			for _, der := range pair.Certificate[1:] {
+				cert, err := x509.ParseCertificate(der)
+				if err != nil {
+					return nil, errors.New("invalid domain chain")
+				}
+				chain.AddCert(cert)
+			}
+			if _, err = pair.Leaf.Verify(x509.VerifyOptions{DNSName: host, Intermediates: chain}); err != nil {
+				return nil, errors.New("unverified domain")
+			}
+			if err := add(host); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return hosts, nil
 }
