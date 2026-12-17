@@ -1,6 +1,8 @@
 package preinstall
 
 import (
+	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -309,7 +311,21 @@ func TestEmbeddedCatalogAppsAreDeclarable(t *testing.T) {
 	if err := ValidateDeclaration(&declaration); err != nil {
 		t.Fatalf("embedded catalog apps are not declarable: %v", err)
 	}
-	if len(declaration.Apps) == 0 {
-		t.Fatal("no catalog apps are compiled in")
+	// A release can explicitly ship an empty list. A missing list, a null
+	// list, or any dropped or altered catalog entry is still an error.
+	var source struct {
+		Apps []DeclarationAppV2 `json:"apps"`
+	}
+	if err := json.Unmarshal(catalogAppsData, &source); err != nil {
+		t.Fatal(err)
+	}
+	if source.Apps == nil || len(source.Apps) != len(declaration.Apps) {
+		t.Fatal("declared catalog does not match the embedded app list")
+	}
+	for i, want := range source.Apps {
+		want.ChartSource = ChartSourceCatalog
+		if !reflect.DeepEqual(declaration.Apps[i], want) {
+			t.Fatalf("embedded catalog entry %d differs from its declaration", i)
+		}
 	}
 }
