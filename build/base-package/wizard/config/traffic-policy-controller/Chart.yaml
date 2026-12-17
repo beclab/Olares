@@ -1,0 +1,5 @@
+apiVersion: v2
+name: traffic-policy-controller
+description: Exclusive native network policy writer for enrolled Olares namespaces
+version: 1.0.0
+type: application
