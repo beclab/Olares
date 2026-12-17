@@ -1,0 +1,33 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: underlayer-system-np
+spec:
+  ingress:
+  - from:
+    - namespaceSelector:
+        matchLabels:
+          bytetrade.io/ns-type: user-internal
+    - namespaceSelector:
+        matchLabels:
+          bytetrade.io/ns-type: system
+    - namespaceSelector:
+        matchLabels:
+          bytetrade.io/ns-type: protected
+    - namespaceSelector:
+        matchLabels:
+          kubesphere.io/namespace: kubesphere-system
+    - namespaceSelector:
+        matchLabels:
+          bytetrade.io/ns-type: user-space
+      podSelector:
+        matchLabels:
+          tier: bfl
+  podSelector:
+    matchExpressions:
+    - key: k8s-app
+      operator: NotIn
+      values:
+      - kube-dns
+  policyTypes:
+  - Ingress
