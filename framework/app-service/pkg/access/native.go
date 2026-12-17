@@ -93,6 +93,21 @@ func (r Registry) Source(ctx context.Context, ns string, uid types.UID, source m
 	}
 	key := app.AppResourceName(name, ns)
 	o, err := r.Dynamic.Resource(Applications).Get(ctx, key, metav1.GetOptions{})
+	if missingObject(err, Applications.Group, Applications.Resource, key) && system && name == "wizard" && sa == "bfl-wizard" {
+		// Installer and UserController use different Helm release names.
+		d, e := r.Client.AppsV1().Deployments(ns).Get(ctx, name, metav1.GetOptions{})
+		if e != nil {
+			return zero, absent(e, "apps", "deployments", name)
+		}
+		owner := strings.TrimPrefix(ns, "user-space-")
+		release := d.Annotations["meta.helm.sh/release-name"]
+		if owner == "" || d.UID == "" || d.DeletionTimestamp != nil || d.Labels["app.kubernetes.io/managed-by"] != "Helm" ||
+			d.Annotations["meta.helm.sh/release-namespace"] != ns || (release != "wizard" && release != "wizard-"+owner) ||
+			d.Spec.Template.Labels["app"] != "wizard" || d.Spec.Template.Annotations["linkerd.io/inject"] != "enabled" {
+			return zero, nil
+		}
+		return r.workload(ctx, Instance{Namespace: ns, NamespaceUID: uid, NamespaceType: "UserSpace", Owner: owner, Application: name, Account: sa, InstallationUID: d.UID, WorkloadUID: d.UID}, name)
+	}
 	if missingObject(err, Applications.Group, Applications.Resource, key) && system && name == "bfl" && sa == "bytetrade-controller" {
 		// The launcher is installed before ApplicationReconciler. Only its
 		// release-owned StatefulSet may serve as the pinned registration.
