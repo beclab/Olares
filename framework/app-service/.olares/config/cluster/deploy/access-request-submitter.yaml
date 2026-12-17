@@ -1,0 +1,14 @@
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: access-request-submitter, namespace: os-app-access}
+rules:
+  - {apiGroups: [""], resources: [serviceaccounts/token], resourceNames: [access-registrar], verbs: [create]}
+  - {apiGroups: [access.olares.io], resources: [appaccessrequests], verbs: [get]}
+  - {apiGroups: [access.olares.io], resources: [appcapabilitysets], verbs: [list]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: access-request-submitter, namespace: os-app-access}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: access-request-submitter}
+subjects: [{kind: ServiceAccount, name: app-service-runtime, namespace: os-framework}]
