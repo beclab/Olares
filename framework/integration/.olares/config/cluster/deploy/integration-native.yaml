@@ -51,7 +51,7 @@ spec:
             capabilities: {drop: ["ALL"]}
           env:
             - name: INFISICAL_URL
-              value: http://infisical-integration-reader.os-protected
+              value: http://infisical-integration-reader.os-protected:8080
           ports:
             - {name: http, containerPort: 8090}
           readinessProbe:
