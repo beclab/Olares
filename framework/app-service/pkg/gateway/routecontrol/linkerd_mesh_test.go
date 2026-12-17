@@ -5,8 +5,6 @@ import (
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
-	networkingv1 "k8s.io/api/networking/v1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -54,62 +52,13 @@ func meshSharedNamespace() *corev1.Namespace {
 	}
 }
 
-func TestApplySharedLinkerdMeshNetworkPolicy_MultiSRRNoDualController(t *testing.T) {
-	srrA := meshGatewaySRR()
-	srrB := meshGatewaySRR()
-	srrB.Name = "shared-ollama-b"
-	srrB.UID = "uid-mesh-2"
-	srrB.Namespace = sharedNS
-	srrA.Namespace = sharedNS
-	srrA.Spec.Upstream.ServiceNamespace = sharedNS
-	srrB.Spec.Upstream.ServiceNamespace = sharedNS
-
-	svcB := meshGatewaySvc().DeepCopy()
-	svcB.Name = "sharedentrances-other"
-	svcB.Spec.Selector = map[string]string{"app": "other"}
-
-	c := fake.NewClientBuilder().WithScheme(testScheme(t)).
-		WithObjects(meshGatewaySvc(), svcB, srrA, srrB, meshSharedNamespace()).Build()
-
-	if err := applySharedLinkerdMeshNetworkPolicy(context.Background(), c, srrA, meshGatewaySvc()); err != nil {
-		t.Fatalf("apply A: %v", err)
-	}
-	if err := applySharedLinkerdMeshNetworkPolicy(context.Background(), c, srrB, svcB); err != nil {
-		t.Fatalf("apply B (must not dual-controller fail): %v", err)
-	}
-
-	meshNP := &networkingv1.NetworkPolicy{}
-	if err := c.Get(context.Background(), types.NamespacedName{
-		Namespace: sharedNS, Name: security.SharedLinkerdMeshIngressNPName,
-	}, meshNP); err != nil {
-		t.Fatalf("mesh NP missing: %v", err)
-	}
-	if len(meshNP.OwnerReferences) != 0 {
-		t.Fatalf("singleton mesh NP must not carry SRR owners: %#v", meshNP.OwnerReferences)
-	}
-	if len(meshNP.Spec.PodSelector.MatchLabels) != 0 {
-		t.Fatalf("podSelector must be empty for multi-SRR NS: %#v", meshNP.Spec.PodSelector)
-	}
-}
-
-func TestReconcileSharedRoute_GatewayMode_AddsMeshNPAndInject(t *testing.T) {
+func TestReconcileSharedRoute_GatewayMode_Injects(t *testing.T) {
 	srr := meshGatewaySRR()
 	c := fake.NewClientBuilder().WithScheme(testScheme(t)).
 		WithObjects(meshGatewaySvc(), srr, meshSharedNamespace()).Build()
 
 	if _, err := ReconcileSharedRoute(context.Background(), c, GatewayRef{}, srr); err != nil {
 		t.Fatalf("ReconcileSharedRoute: %v", err)
-	}
-
-	meshNP := &networkingv1.NetworkPolicy{}
-	if err := c.Get(context.Background(), types.NamespacedName{
-		Namespace: sharedNS, Name: security.SharedLinkerdMeshIngressNPName,
-	}, meshNP); err != nil {
-		t.Fatalf("mesh NP missing: %v", err)
-	}
-	got := meshNP.Spec.Ingress[0].From[0].NamespaceSelector.MatchLabels["kubernetes.io/metadata.name"]
-	if got != "os-mesh" {
-		t.Fatalf("expected first ingress peer = os-mesh, got %q", got)
 	}
 
 	ns := &corev1.Namespace{}
@@ -121,7 +70,7 @@ func TestReconcileSharedRoute_GatewayMode_AddsMeshNPAndInject(t *testing.T) {
 	}
 }
 
-func TestReconcileSharedRoute_DirectMode_RemovesMeshNPAndDisablesInject(t *testing.T) {
+func TestReconcileSharedRoute_DirectMode_DisablesInject(t *testing.T) {
 	srr := meshGatewaySRR()
 	c := fake.NewClientBuilder().WithScheme(testScheme(t)).
 		WithObjects(meshGatewaySvc(), srr, meshSharedNamespace()).Build()
@@ -137,11 +86,6 @@ func TestReconcileSharedRoute_DirectMode_RemovesMeshNPAndDisablesInject(t *testi
 		t.Fatalf("reconcile direct: %v", err)
 	}
 
-	if err := c.Get(context.Background(), types.NamespacedName{
-		Namespace: sharedNS, Name: security.SharedLinkerdMeshIngressNPName,
-	}, &networkingv1.NetworkPolicy{}); !apierrors.IsNotFound(err) {
-		t.Fatalf("mesh NP not deleted: err=%v", err)
-	}
 	ns := &corev1.Namespace{}
 	if err := c.Get(context.Background(), types.NamespacedName{Name: sharedNS}, ns); err != nil {
 		t.Fatalf("get ns: %v", err)
