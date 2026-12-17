@@ -3,7 +3,6 @@ package upgrade
 import (
 	"context"
 	"fmt"
-	"os"
 	"path"
 	"time"
 
@@ -339,15 +338,9 @@ func (u *upgradeUserComponents) Execute(runtime connector.Runtime) error {
 			return err
 		}
 	}
-	appEntries, err := os.ReadDir(appsChartDir)
+	apps, err := systemaccess.UserCharts(appsChartDir, accessRelease)
 	if err != nil {
-		return fmt.Errorf("failed to list %s: %v", appsChartDir, err)
-	}
-	var apps []string
-	for _, entry := range appEntries {
-		if entry.IsDir() && (!accessRelease || entry.Name() != "systemserver") {
-			apps = append(apps, entry.Name())
-		}
+		return err
 	}
 
 	for _, user := range users {
