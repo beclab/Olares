@@ -1,3 +1,7 @@
+{{- $files := (default dict .Values.trafficIntegration).filesImage -}}
+{{- if and $files (not (regexMatch "^beclab/files-server@sha256:[a-f0-9]{64}$" $files)) }}
+{{- fail "Files requires a reviewed server digest" }}
+{{- end }}
 
 {{- $namespace := printf "%s" "os-framework" -}}
 {{- $files_secret := (lookup "v1" "Secret" $namespace "files-secrets") -}}
@@ -33,99 +37,6 @@
 {{- end -}}
 
 ---
-apiVersion: v1
-kind: ServiceAccount
-metadata:
-  name: files
-  namespace: {{ .Release.Namespace }}
-
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRole
-metadata:
-  name: os-framework:files
-rules:
-  - apiGroups: [""]
-    resources: ["pods", "namespaces", "nodes"]
-    verbs: ["get", "list", "watch"]
-  - apiGroups: ["apps"]
-    resources: ["statefulsets"]
-    verbs: ["get", "list", "watch"]
-  - apiGroups: ["iam.kubesphere.io"]
-    resources: ["users"]
-    verbs: ["get", "list", "watch"]
-  - apiGroups: ["sys.bytetrade.io"]
-    resources: ["sharesambas"]
-    verbs: ["get", "list", "watch"]
-  # Files creates the share entrance ClusterRoles, which grant
-  # nonResourceURLs "*", so it holds that rule as well.
-  - apiGroups: ["rbac.authorization.k8s.io"]
-    resources: ["clusterroles", "clusterrolebindings"]
-    verbs: ["get", "create"]
-  - nonResourceURLs: ["*"]
-    verbs: ["*"]
-
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRoleBinding
-metadata:
-  name: os-framework:files
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: ClusterRole
-  name: os-framework:files
-subjects:
-  - kind: ServiceAccount
-    name: files
-    namespace: {{ .Release.Namespace }}
-
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: Role
-metadata:
-  name: files
-  namespace: {{ .Release.Namespace }}
-rules:
-  - apiGroups: [""]
-    resources: ["configmaps"]
-    verbs: ["get", "create", "update"]
-  - apiGroups: ["discovery.k8s.io"]
-    resources: ["endpointslices"]
-    verbs: ["list", "watch"]
-  - apiGroups: ["sys.bytetrade.io"]
-    resources: ["sharesambas"]
-    verbs: ["create", "delete"]
-
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: RoleBinding
-metadata:
-  name: files
-  namespace: {{ .Release.Namespace }}
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: Role
-  name: files
-subjects:
-  - kind: ServiceAccount
-    name: files
-    namespace: {{ .Release.Namespace }}
-
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRoleBinding
-metadata:
-  name: backend:os-framework:files:integration-provider-svc
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: ClusterRole
-  name: backend:integration-provider-svc-account
-subjects:
-  - kind: ServiceAccount
-    name: files
-    namespace: {{ .Release.Namespace }}
-
----
 apiVersion: apps/v1
 kind: DaemonSet
 metadata:
@@ -143,6 +54,10 @@ spec:
       labels:
         app: files
       annotations:
+        {{- if $files }}
+        linkerd.io/inject: enabled
+        config.linkerd.io/opaque-ports: "445"
+        {{- end }}
 {{ if .Values.telemetry }}
         instrumentation.opentelemetry.io/inject-nginx: "olares-instrumentation"
         instrumentation.opentelemetry.io/inject-nginx-container-names: "nginx"    
@@ -151,10 +66,12 @@ spec:
         instrumentation.opentelemetry.io/otel-go-auto-target-exe: "/filebrowser"
 {{ end }}
     spec:
-      serviceAccount: files
-      serviceAccountName: files
-      # Only files and samba-server talk to the API server; they mount
-      # files-kube-api-access explicitly.
+      {{- if $files }}
+      serviceAccountName: files-server
+      {{- else }}
+      serviceAccount: os-internal
+      serviceAccountName: os-internal
+      {{- end }}
       automountServiceAccountToken: false
       priorityClassName: "system-cluster-critical"
       securityContext:
@@ -341,7 +258,11 @@ spec:
           command:
             - /samba_share
         - name: files
+          {{- if $files }}
+          image: {{ $files | quote }}
+          {{- else }}
           image: beclab/files-server:v0.2.224
+          {{- end }}
           imagePullPolicy: IfNotPresent
           ports:
             # The internal listener: routes only services call, served
@@ -360,6 +281,11 @@ spec:
             - name: noderoute-token
               mountPath: /var/run/secrets/noderoute
               readOnly: true
+            {{- if $files }}
+            - name: integration-token
+              mountPath: /var/run/secrets/olares-integration
+              readOnly: true
+            {{- end }}
             - mountPath: /data/appcache/
               name: upload-appdata
             - name: fb-data
@@ -539,6 +465,9 @@ spec:
             runAsNonRoot: false
             runAsUser: 0
           ports:
+            {{- if $files }}
+            - {name: lifecycle, containerPort: 8189}
+            {{- end }}
             - containerPort: 80
               protocol: TCP
           resources:
@@ -569,6 +498,15 @@ spec:
           imagePullPolicy: IfNotPresent
 
       volumes:
+        {{- if $files }}
+        - name: integration-token
+          projected:
+            sources:
+              - serviceAccountToken:
+                  audience: olares-integration-files
+                  expirationSeconds: 600
+                  path: token
+        {{- end }}
         - name: userspace-dir
           hostPath:
             type: Directory
@@ -854,8 +792,37 @@ data:
     }
 
   default.conf: |-
+    {{- if $files }}
+    server {
+      listen 8189;
+      access_log off;
+      client_max_body_size 1k;
+      if ($http_l5d_client_id != "app-service-runtime.os-framework.serviceaccount.identity.os-mesh.cluster.local") { return 403; }
+      if ($request_method != DELETE) { return 403; }
+      if ($http_x_bfl_user !~ "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$") { return 403; }
+      proxy_pass_request_headers off;
+      location / { return 404; }
+      {{- range $op := list "cache" "data" }}
+      location = /internal/lifecycle/{{ $op }} {
+        if ($request_uri != "/internal/lifecycle/{{ $op }}") { return 403; }
+        proxy_set_header Content-Type application/json;
+        proxy_set_header X-Bfl-User $http_x_bfl_user;
+        {{- if eq $op "cache" }}
+        if ($http_x_terminus_node !~ "^[a-z0-9][a-z0-9.-]*$") { return 403; }
+        proxy_set_header X-Terminus-Node $http_x_terminus_node;
+        proxy_pass http://127.0.0.1:8080/api/resources/cache/$http_x_terminus_node/;
+        {{- else }}
+        proxy_pass http://127.0.0.1:8080/api/resources/drive/Data/;
+        {{- end }}
+      }
+      {{- end }}
+    }
+    {{- end }}
     server {
       listen 80 default_server;
+      {{- if $files }}
+      if ($http_l5d_client_id = "app-service-runtime.os-framework.serviceaccount.identity.os-mesh.cluster.local") { return 403; }
+      {{- end }}
 
       # Gzip Settings
       gzip on;
