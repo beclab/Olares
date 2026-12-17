@@ -6,6 +6,7 @@ import (
 	"os"
 	"time"
 
+	"bytetrade.io/web3os/bfl/pkg/constants"
 	appv1 "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
 )
 
@@ -92,7 +93,19 @@ func (c *Client) ListAppInfosByUser(user string) ([]*AppInfo, error) {
 }
 
 func (c *Client) FetchUserAppList(user string) ([]appv1.Application, error) {
-	return c.doHttpGetApplicationList(c.url(AppServiceUserAppListURLTempl, user), "")
+	if enabled, present := os.LookupEnv("TRAFFIC_BFL_LIST"); present {
+		if enabled != "true" || user == "" || user != constants.Username || os.Getenv("OLARES_MESH_NAMESPACE") != "os-mesh" {
+			return nil, fmt.Errorf("unverified BFL application list caller")
+		}
+		req, err := http.NewRequest(http.MethodGet, "http://app-service.os-framework.svc.cluster.local:6755/app-service/v1/tenant/apps", nil)
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("L5d-Require-Id", "app-service-runtime.os-framework.serviceaccount.identity.os-mesh.cluster.local")
+		direct := http.Client{Timeout: c.httpClient.Timeout, Transport: c.httpClient.Transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+		return applicationList(direct.Do(req))
+	}
+	return applicationList(c.doHttpGetResponse(c.url(AppServiceUserAppListURLTempl, user), ""))
 }
 
 func (c *Client) SetupAppPolicy(app, token string, settings ApplicationsSettings) (map[string]interface{}, error) {
