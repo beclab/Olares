@@ -440,6 +440,8 @@ spec:
               value: redis-cluster-proxy.user-system-{{ .Values.bfl.username }}
             - name: REDIS_PORT
               value: '6379'
+            - name: AUTHELIA_DEVICE_API_ENABLED
+              value: 'true'
       volumes:
         - name: userspace-dir
           hostPath:
