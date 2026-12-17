@@ -594,24 +594,8 @@ func (h *HelmOps) createOIDCClient(values map[string]interface{}, userZone, name
 			"secret": secret,
 		},
 	}
-	_, err = client.CoreV1().Namespaces().Get(h.ctx, namespace, metav1.GetOptions{})
-	if apierrors.IsNotFound(err) {
-		ns := &corev1.Namespace{
-			TypeMeta: metav1.TypeMeta{
-				APIVersion: "v1",
-				Kind:       "Namespace",
-			},
-			ObjectMeta: metav1.ObjectMeta{
-				Name: namespace,
-				Labels: map[string]string{
-					"name": namespace,
-				},
-			},
-		}
-		_, err = client.CoreV1().Namespaces().Create(h.ctx, ns, metav1.CreateOptions{})
-		if err != nil {
-			return err
-		}
+	if _, err = h.appNamespace(namespace, false); err != nil {
+		return err
 	}
 
 	_, err = client.CoreV1().Secrets(namespace).Get(h.ctx, oidcSecret.Name, metav1.GetOptions{})
@@ -1096,6 +1080,9 @@ func (h *HelmOps) Install() error {
 		return err
 	}
 
+	if err = h.PrepareApplicationNetwork(h.app.Namespace, false); err != nil {
+		return err
+	}
 	err = h.install(values)
 	if err != nil && !errors.Is(err, driver.ErrReleaseExists) {
 		klog.Errorf("Failed to install chart err=%v", err)

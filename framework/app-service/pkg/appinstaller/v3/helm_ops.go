@@ -69,6 +69,9 @@ func (h *HelmOpsV3) Install() error {
 		return err
 	}
 
+	if err = h.PrepareApplicationNetwork(h.App().Namespace, false); err != nil {
+		return err
+	}
 	err = h.InstallChart(values)
 	if err != nil && !errors.Is(err, driver.ErrReleaseExists) {
 		klog.Errorf("Failed to install chart err=%v", err)
