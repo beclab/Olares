@@ -5,9 +5,9 @@ metadata:
   name: {{ .Values.bfl.username }}:seafile-frontend-domain-desktop
   annotations:
     provider-registry-ref: {{ .Values.bfl.username }}/desktop
-    provider-service-ref: seafile.os-framework.os-framework:80
+    provider-service-ref: seafile.os-framework:80
 rules:
-- nonResourceURLs: 
+- nonResourceURLs:
   - "/seahub/*"
   - "/seafhttp/*"
   verbs: ["*"]
@@ -24,17 +24,3 @@ roleRef:
 subjects:
 - kind: User
   name: '{{ .Values.bfl.username }}'
-
----
-apiVersion: v1
-kind: Service
-metadata:
-  name: seafile
-  namespace: user-space-{{ .Values.bfl.username }}
-spec:
-  type: ExternalName
-  externalName: system-server.user-system-{{ .Values.bfl.username }}.svc.cluster.local
-  ports:
-    - protocol: TCP
-      port: 80
-      targetPort: 28080

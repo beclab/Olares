@@ -1,3 +1,9 @@
+{{- $open := .Values.trafficMarketOpen -}}
+{{- if $open -}}
+{{- if or (ne .Release.Namespace "os-framework") (not .Values.traffic) (not (and .Values.trafficEntry (eq .Values.trafficEntry.routes true))) (not (regexMatch "^beclab/market-backend@sha256:[a-f0-9]{64}$" (default "" $open.image))) }}
+{{- fail "market open requires os-framework, gateway routes and a reviewed market-backend digest" }}
+{{- end }}
+{{- end }}
 {{- $market_backend_nats_secret := (lookup "v1" "Secret" .Release.Namespace "market-backend-nats-secret") -}}
 {{- $nats_password := "" -}}
 {{ if $market_backend_nats_secret -}}
@@ -124,6 +130,8 @@ spec:
         app: appstore
         io.bytetrade.app: "true"
       annotations:
+        linkerd.io/inject: enabled
+        config.linkerd.io/proxy-enable-native-sidecar: "true"
 {{ if .Values.telemetry }}
         instrumentation.opentelemetry.io/inject-go: "olares-instrumentation"
         instrumentation.opentelemetry.io/go-container-names: "appstore-backend"    
@@ -155,7 +163,11 @@ spec:
           name: check-appservice
       containers:
       - name: appstore-backend
+        {{- if $open }}
+        image: {{ $open.image | quote }}
+        {{- else }}
         image: beclab/market-backend:v0.6.145
+        {{- end }}
         imagePullPolicy: IfNotPresent
         ports:
           - containerPort: 81
@@ -163,6 +175,12 @@ spec:
           - configMapRef:
               name: login-olares-cli-allow-list
         env:
+          {{- if $open }}
+          - name: OLARES_MARKET_MESH_NAMESPACE
+            valueFrom:
+              fieldRef:
+                fieldPath: metadata.labels['linkerd.io/control-plane-ns']
+          {{- end }}
           - name: APP_SOTRE_SERVICE_SERVICE_PORT
             value: "443"
           - name: APP_SERVICE_SERVICE_HOST

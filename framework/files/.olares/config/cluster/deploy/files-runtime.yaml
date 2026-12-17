@@ -1,0 +1,59 @@
+{{- if (default dict .Values.trafficIntegration).filesImage }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: files-server, namespace: os-framework}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: olares-files-reader}
+rules:
+  - apiGroups: ["iam.kubesphere.io"]
+    resources: [users]
+    verbs: [get, list, watch]
+  - apiGroups: [""]
+    resources: [nodes, pods, namespaces]
+    verbs: [list, watch]
+  - apiGroups: ["apps"]
+    resources: [statefulsets]
+    resourceNames: [bfl]
+    verbs: [get]
+  - nonResourceURLs:
+      - /olares/integration/native/api/account/list
+      - /olares/integration/native/api/account/retrieve
+    verbs: [post]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: olares-files-reader}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: olares-files-reader}
+subjects:
+  - {kind: ServiceAccount, name: files-server, namespace: os-framework}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: olares-files-runtime, namespace: os-framework}
+rules:
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [media-server-config]
+    verbs: [get, update]
+  - apiGroups: [sys.bytetrade.io]
+    resources: [sharesambas]
+    verbs: [list, create, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: olares-files-runtime, namespace: os-framework}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: olares-files-runtime}
+subjects:
+  - {kind: ServiceAccount, name: files-server, namespace: os-framework}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: files-lifecycle, namespace: os-framework}
+spec:
+  selector: {app: files, linkerd.io/control-plane-ns: os-mesh}
+  ports:
+    - {name: lifecycle, port: 8189, targetPort: lifecycle, appProtocol: http}
+{{- end }}
