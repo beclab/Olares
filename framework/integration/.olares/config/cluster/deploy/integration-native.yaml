@@ -1,0 +1,75 @@
+{{- with .Values.trafficIntegration }}
+{{- if or (not $.Values.traffic) (not (regexMatch "^beclab/integration-server@sha256:[a-f0-9]{64}$" (default "" .image))) }}
+{{- fail "native Integration requires policy handoff and a reviewed digest" }}
+{{- end }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: integration, namespace: os-protected}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: olares-integration-reviewer}
+rules:
+  - apiGroups: ["authentication.k8s.io"]
+    resources: [tokenreviews]
+    verbs: [create]
+  - apiGroups: ["authorization.k8s.io"]
+    resources: [subjectaccessreviews]
+    verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: olares-integration-reviewer}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: olares-integration-reviewer}
+subjects:
+  - {kind: ServiceAccount, name: integration, namespace: os-protected}
+---
+# The original provider forwards to /api. It must not select native-only Pods.
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: integration-api, namespace: os-protected}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: integration-api}
+  template:
+    metadata:
+      labels: {app: integration-api}
+      annotations:
+        linkerd.io/inject: enabled
+        config.linkerd.io/default-inbound-policy: all-authenticated
+    spec:
+      serviceAccountName: integration
+      securityContext:
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: integration
+          image: {{ .image | quote }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: ["ALL"]}
+          env:
+            - name: INFISICAL_URL
+              value: http://infisical-integration-reader.os-protected
+          ports:
+            - {name: http, containerPort: 8090}
+          readinessProbe:
+            httpGet: {path: /ping, port: http}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: integration-api, namespace: os-protected}
+spec:
+  selector: {app: integration-api, linkerd.io/control-plane-ns: os-mesh}
+  ports:
+    - {name: http, port: 8090, targetPort: http, appProtocol: http}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: infisical-integration-reader, namespace: os-protected}
+spec:
+  selector: {app: infisical, linkerd.io/control-plane-ns: os-mesh}
+  ports:
+    - {name: sidecar, port: 8080, targetPort: 8080, appProtocol: http}
+{{- end }}
