@@ -61,4 +61,4 @@ head:
 ## 了解更多
 
 - 如需单独修改某个应用的设置，请参阅[配置应用环境变量](olares/settings/manage-app-env.md)。
-- 如需下载受限模型或私有模型，请参阅[在 Olares 中配置 Hugging Face 访问权限](olares/market/hugging-face-access.md)。
+- 如需下载受限模型或私有模型，请参阅[配置 Hugging Face 访问权限](hugging-face-access.md)。

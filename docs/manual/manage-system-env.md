@@ -61,4 +61,4 @@ To manage environment variables:
 ## Learn more
 
 - To change settings for a single app, see [Configure environment variables for an app](olares/settings/manage-app-env.md).
-- To download gated or private models, see [Set up Hugging Face access in Olares](olares/market/hugging-face-access.md).
+- To download gated or private models, see [Set up Hugging Face access](hugging-face-access.md).

@@ -123,7 +123,7 @@ Unsloth 会将 Hugging Face 下载内容保存在 [Olares 的共享 Hugging Face
     - **TRAIN AS：** 选择 **Language model**。
 
     :::tip 受限模型
-    如果选择了受限模型（如部分 Llama 或 Gemma 模型），请先[取得模型访问权限并准备只读令牌](../manual/olares/market/hugging-face-access.md)，然后在 **Model** 区域打开 **HF TOKEN**，填入令牌。
+    如果选择了受限模型（如部分 Llama 或 Gemma 模型），请先[取得模型访问权限并准备只读令牌](../manual/hugging-face-access.md)，然后在 **Model** 区域打开 **HF TOKEN**，填入令牌。
     :::
 
 2. 在 **Dataset** 区域，通过 **DATASET** 选择器搜索并选择 `mlabonne/FineTome-100k`。将 **Subset** 保持为 **default**，**Train Split** 保持为 **train**。点击 **View dataset** 查看对话内容。[数据集预览](https://huggingface.co/datasets/mlabonne/FineTome-100k)中包含编程、知识解释和教学等示例。为自己的任务选择数据时，需要同时检查用户问题和对应回答。

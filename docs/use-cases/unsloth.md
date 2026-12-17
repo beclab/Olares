@@ -119,7 +119,7 @@ Use bf16 LoRA for this Qwen3.5 example, following the [Unsloth Qwen3.5 training 
     - **TRAIN AS:** Select **Language model**.
 
     :::tip Gated models
-    For a gated model, such as some Llama or Gemma models, [get model access and a read token](../manual/olares/market/hugging-face-access.md), then enter the token under **Model** > **HF TOKEN**.
+    For a gated model, such as some Llama or Gemma models, [get model access and a read token](../manual/hugging-face-access.md), then enter the token under **Model** > **HF TOKEN**.
     :::
 
 2. In the **Dataset** section, use the **DATASET** selector to search for and select `mlabonne/FineTome-100k`. Keep **Subset** set to **default** and **Train Split** set to **train**. Click **View dataset** to inspect the conversations. The [dataset viewer](https://huggingface.co/datasets/mlabonne/FineTome-100k) includes programming, knowledge explanations, and teaching examples. Check both the user requests and the answers before choosing data for your own task.

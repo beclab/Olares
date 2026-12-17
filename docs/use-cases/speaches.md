@@ -248,7 +248,7 @@ hf cache list
 
 ### Download a new model
 
-If you choose a gated model, [request access and set up a Hugging Face token](../manual/olares/market/hugging-face-access.md) before downloading.
+If you choose a gated model, [request access and set up a Hugging Face token](../manual/hugging-face-access.md) before downloading.
 
 1. Open Speaches Terminal and run:
 

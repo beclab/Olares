@@ -314,11 +314,11 @@ const side = {
               text: "配置 SMTP 发信",
               link: "/zh/manual/configure-smtp",
             },
+            {
+              text: "配置 Hugging Face 访问权限",
+              link: "/zh/manual/hugging-face-access",
+            },
           ],
-        },
-        {
-          text: "在 Olares 中配置 Hugging Face 访问权限",
-          link: "/zh/manual/olares/market/hugging-face-access",
         },
         {
           text: "为应用分配算力资源",

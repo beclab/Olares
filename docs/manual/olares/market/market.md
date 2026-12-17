@@ -233,7 +233,7 @@ For background, see [About shared applications](shared-apps.md). Before uninstal
 
 ## Resources
 
-- [Set up Hugging Face access in Olares](hugging-face-access.md) to download gated or private models.
+- [Set up Hugging Face access](../../hugging-face-access.md) to download gated or private models.
 - [Clone applications](clone-apps.md): Run multiple instances of the same app.
 - [About shared applications](shared-apps.md): Understand how cluster-wide shared apps work.
 - [Migrate legacy shared applications](../../migrate-shared-apps.md): Choose the correct migration path before removing a v2 app.

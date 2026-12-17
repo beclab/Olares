@@ -253,7 +253,7 @@ hf cache list
 
 ### 下载新模型
 
-如果选择了受限模型，请先[申请模型访问权限并配置 Hugging Face 令牌](../manual/olares/market/hugging-face-access.md)。
+如果选择了受限模型，请先[申请模型访问权限并配置 Hugging Face 令牌](../manual/hugging-face-access.md)。
 
 1. 打开 Speaches Terminal 并运行：
 

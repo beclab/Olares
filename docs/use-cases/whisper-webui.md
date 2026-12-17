@@ -220,7 +220,7 @@ ls -la /Whisper-WebUI/models/Diarization/
 
 ### Manually download models
 
-If an automatic download times out, open **Whisper Terminal**. For a gated model, [request access](../manual/olares/market/hugging-face-access.md#get-access-to-a-gated-model) first. Run `hf auth whoami` to check which account the terminal uses. If you’re signed out or see a different account, ask the administrator to check the [system token](#prerequisites). The environment variable `HF_TOKEN` takes precedence over credentials saved by `hf auth login`.
+If an automatic download times out, open **Whisper Terminal**. For a gated model, [request access](../manual/hugging-face-access.md#get-access-to-a-gated-model) first. Run `hf auth whoami` to check which account the terminal uses. If you’re signed out or see a different account, ask the administrator to check the [system token](#prerequisites). The environment variable `HF_TOKEN` takes precedence over credentials saved by `hf auth login`.
 
 Run this command to download the public `large-v3` model. For another faster-whisper model, replace the repository name.
 
@@ -238,7 +238,7 @@ After the download completes, refresh Whisper-WebUI and select the model from th
 On **Status**, check **Diagnostics** > **Last error**. A `HuggingFace repository is gated` error can refer to either pyannote model even when the page shows `Systran/faster-whisper-large-v2`. Whisper-WebUI downloads all three models during initialization.
 
 1. Ask the administrator to confirm that the account used for the system token has access to [both pyannote models](#prerequisites).
-2. Check that the token in `OLARES_SYSTEM_HUGGINGFACE_TOKEN` can read both repositories. If needed, [configure a read token](../manual/olares/market/hugging-face-access.md#create-a-read-token) from that account.
+2. Check that the token in `OLARES_SYSTEM_HUGGINGFACE_TOKEN` can read both repositories. If needed, [configure a read token](../manual/hugging-face-access.md#create-a-read-token) from that account.
 3. Return to **Status** and click **Retry**.
 
 If the download timed out, check your network connection and click **Retry**.

@@ -224,7 +224,7 @@ ls -la /Whisper-WebUI/models/Diarization/
 
 ### 手动下载模型
 
-如果自动下载超时，请打开 **Whisper Terminal**。下载受限模型前，请先[申请访问权限](../manual/olares/market/hugging-face-access.md#申请受限模型的访问权限)，再运行 `hf auth whoami` 核对账号。如果未登录或账号不符，请管理员检查[系统令牌](#前提条件)。环境变量 `HF_TOKEN` 的优先级高于 `hf auth login` 保存的凭据。
+如果自动下载超时，请打开 **Whisper Terminal**。下载受限模型前，请先[申请访问权限](../manual/hugging-face-access.md#申请受限模型的访问权限)，再运行 `hf auth whoami` 核对账号。如果未登录或账号不符，请管理员检查[系统令牌](#前提条件)。环境变量 `HF_TOKEN` 的优先级高于 `hf auth login` 保存的凭据。
 
 运行以下命令下载公开的 `large-v3` 模型。如需下载其他 faster-whisper 模型，请替换仓库名称。
 
@@ -242,7 +242,7 @@ hf download Systran/faster-whisper-large-v3 \
 在 **Status** 页查看 **Diagnostics** 下的 **Last error**。Whisper-WebUI 会在初始化期间下载这三个模型。即使页面显示的是 `Systran/faster-whisper-large-v2`，`HuggingFace repository is gated` 也可能指其中一个 pyannote 模型。
 
 1. 请管理员确认系统令牌所属的账号有权访问[两个 pyannote 模型](#前提条件)。
-2. 检查 `OLARES_SYSTEM_HUGGINGFACE_TOKEN` 中的令牌能否读取这两个仓库。如有需要，请用该账号[配置只读令牌](../manual/olares/market/hugging-face-access.md#创建只读令牌)。
+2. 检查 `OLARES_SYSTEM_HUGGINGFACE_TOKEN` 中的令牌能否读取这两个仓库。如有需要，请用该账号[配置只读令牌](../manual/hugging-face-access.md#创建只读令牌)。
 3. 返回 **Status** 页，点击 **Retry**。
 
 如果提示下载超时，请检查网络连接，再点击 **Retry**。
