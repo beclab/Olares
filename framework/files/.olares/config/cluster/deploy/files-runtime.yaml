@@ -51,6 +51,14 @@ subjects:
 ---
 apiVersion: v1
 kind: Service
+metadata: {name: files-desktop, namespace: os-framework}
+spec:
+  selector: {app: files, linkerd.io/control-plane-ns: os-mesh}
+  ports:
+    - {name: http, port: 8189, targetPort: 8189, appProtocol: http}
+---
+apiVersion: v1
+kind: Service
 metadata: {name: files-lifecycle, namespace: os-framework}
 spec:
   selector: {app: files, linkerd.io/control-plane-ns: os-mesh}

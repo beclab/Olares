@@ -29,7 +29,11 @@ func builtinServices(user string) []builtin {
 		{space, "authelia-deployment", "bfl-login", "authelia-svc", 80, 80},
 		{space, "olares-app-deployment", "system-frontend", "dashboard-service", 80, 81},
 		{"os-framework", "authelia-backend", "authelia-backend", "authelia-backend", 9091, 9091},
-		{"os-framework", "market-deployment", "market-sa", "appstore-service", 81, 8080},
+		{"os-framework", "market-deployment", "market-sa", "market-desktop", 81, 8080},
+		{"os-framework", "vault-server", "bfl-vault", "vault-server", 3000, 3000},
+		{"os-framework", "files", "files-server", "files-desktop", 8189, 8189},
+		{"os-protected", "integration-api", "integration", "integration-api", 8090, 8090},
+		{"os-protected", "infisical-deployment", "infisical-sa", "infisical-service", 8080, 8080},
 	}
 }
 
@@ -55,15 +59,29 @@ func MiddlewareReady(ctx context.Context, c client.Reader) (bool, error) {
 func checkReceivers(ctx context.Context, c client.Reader, receivers []builtin) (string, error) {
 	for _, b := range receivers {
 		key := client.ObjectKey{Namespace: b.namespace, Name: b.deployment}
-		var deployment apps.Deployment
-		if err := c.Get(ctx, key, &deployment); err != nil {
-			return key.String(), err
+		var owner client.Object
+		var template core.PodTemplateSpec
+		var selector *metav1.LabelSelector
+		var ready bool
+		if b.service == "files-desktop" {
+			var ds apps.DaemonSet
+			if err := c.Get(ctx, key, &ds); err != nil {
+				return key.String(), err
+			}
+			owner, template, selector = &ds, ds.Spec.Template, ds.Spec.Selector
+			ready = ds.Status.DesiredNumberScheduled > 0 && systemcomponents.AssertDaemonSetReady(&ds) == nil
+		} else {
+			var d apps.Deployment
+			if err := c.Get(ctx, key, &d); err != nil {
+				return key.String(), err
+			}
+			owner, template, selector = &d, d.Spec.Template, d.Spec.Selector
+			ready = d.Status.Replicas <= d.Status.UpdatedReplicas && systemcomponents.AssertDeploymentReady(&d) == nil
 		}
-		if deployment.UID == "" || deployment.DeletionTimestamp != nil || deployment.Status.Replicas > deployment.Status.UpdatedReplicas || systemcomponents.AssertDeploymentReady(&deployment) != nil {
+		if owner.GetUID() == "" || owner.GetDeletionTimestamp() != nil || !ready {
 			return key.String(), nil
 		}
-		template := deployment.Spec.Template
-		if template.Spec.ServiceAccountName != b.account || template.Annotations["linkerd.io/inject"] != "enabled" || deployment.Spec.Selector == nil || len(deployment.Spec.Selector.MatchLabels) == 0 {
+		if template.Spec.ServiceAccountName != b.account || template.Annotations["linkerd.io/inject"] != "enabled" || selector == nil || len(selector.MatchLabels) == 0 {
 			return key.String(), fmt.Errorf("unexpected receiver identity")
 		}
 		key.Name = b.service
@@ -71,8 +89,16 @@ func checkReceivers(ctx context.Context, c client.Reader, receivers []builtin) (
 		if err := c.Get(ctx, key, &service); err != nil {
 			return key.String(), err
 		}
-		if service.UID == "" || service.DeletionTimestamp != nil || service.Spec.Type != core.ServiceTypeClusterIP || service.Spec.PublishNotReadyAddresses || !maps.Equal(service.Spec.Selector, deployment.Spec.Selector.MatchLabels) || !slices.ContainsFunc(service.Spec.Ports, func(p core.ServicePort) bool {
-			return p.Protocol == core.ProtocolTCP && p.Port == b.port && p.TargetPort == intstr.FromInt32(b.target)
+		expected := maps.Clone(selector.MatchLabels)
+		if b.service == "files-desktop" || b.service == "market-desktop" || b.service == "integration-api" {
+			expected["linkerd.io/control-plane-ns"] = "os-mesh"
+		}
+		port := intstr.FromInt32(b.target)
+		if b.service == "integration-api" {
+			port = intstr.FromString("http")
+		}
+		if service.UID == "" || service.DeletionTimestamp != nil || service.Spec.Type != core.ServiceTypeClusterIP || service.Spec.PublishNotReadyAddresses || !maps.Equal(service.Spec.Selector, expected) || !slices.ContainsFunc(service.Spec.Ports, func(p core.ServicePort) bool {
+			return p.Protocol == core.ProtocolTCP && p.Port == b.port && p.TargetPort == port
 		}) {
 			return key.String(), fmt.Errorf("invalid receiver service")
 		}
@@ -83,7 +109,7 @@ func checkReceivers(ctx context.Context, c client.Reader, receivers []builtin) (
 		if endpoints.Continue != "" {
 			return key.String(), fmt.Errorf("incomplete endpoint inventory")
 		}
-		ok, err := receiverReady(ctx, c, &deployment, &service, b.target, endpoints.Items, map[types.UID]*core.Pod{})
+		ok, err := receiverReady(ctx, c, owner, b.account, &service, b.target, endpoints.Items, map[types.UID]*core.Pod{})
 		if err != nil || !ok {
 			return key.String(), err
 		}
@@ -91,7 +117,7 @@ func checkReceivers(ctx context.Context, c client.Reader, receivers []builtin) (
 	return "", nil
 }
 
-func receiverReady(ctx context.Context, c client.Reader, server *apps.Deployment, svc *core.Service, port int32, endpoints []discovery.EndpointSlice, pods map[types.UID]*core.Pod) (bool, error) {
+func receiverReady(ctx context.Context, c client.Reader, server client.Object, account string, svc *core.Service, port int32, endpoints []discovery.EndpointSlice, pods map[types.UID]*core.Pod) (bool, error) {
 	ready := false
 	for i := range endpoints {
 		s := &endpoints[i]
@@ -121,17 +147,29 @@ func receiverReady(ctx context.Context, c client.Reader, server *apps.Deployment
 					return false, err
 				}
 				owner := metav1.GetControllerOf(pod)
-				if owner == nil || owner.Kind != "ReplicaSet" || owner.UID == "" || pod.Spec.ServiceAccountName != server.Spec.Template.Spec.ServiceAccountName || pod.Labels["linkerd.io/control-plane-ns"] != "os-mesh" || !slices.ContainsFunc(pod.Status.ContainerStatuses, func(s core.ContainerStatus) bool { return s.Name == "linkerd-proxy" && s.Ready }) && !slices.ContainsFunc(pod.Status.InitContainerStatuses, func(s core.ContainerStatus) bool { return s.Name == "linkerd-proxy" && s.Ready }) {
+				if owner == nil || owner.UID == "" || pod.Spec.ServiceAccountName != account || pod.Labels["linkerd.io/control-plane-ns"] != "os-mesh" || !slices.ContainsFunc(pod.Status.ContainerStatuses, func(s core.ContainerStatus) bool { return s.Name == "linkerd-proxy" && s.Ready }) && !slices.ContainsFunc(pod.Status.InitContainerStatuses, func(s core.ContainerStatus) bool { return s.Name == "linkerd-proxy" && s.Ready }) {
 					return false, fmt.Errorf("unexpected receiver workload")
 				}
-				var rs apps.ReplicaSet
-				if err := c.Get(ctx, client.ObjectKey{Namespace: svc.Namespace, Name: owner.Name}, &rs); err != nil {
-					return false, err
+				if _, daemon := server.(*apps.DaemonSet); daemon {
+					if owner.Kind != "DaemonSet" || !metav1.IsControlledBy(pod, server) {
+						return false, fmt.Errorf("unexpected receiver daemonset")
+					}
+				} else {
+					if owner.Kind != "ReplicaSet" {
+						return false, fmt.Errorf("unexpected receiver controller")
+					}
+					var rs apps.ReplicaSet
+					if err := c.Get(ctx, client.ObjectKey{Namespace: svc.Namespace, Name: owner.Name}, &rs); err != nil {
+						return false, err
+					}
+					if rs.UID != owner.UID || !metav1.IsControlledBy(&rs, server) {
+						return false, fmt.Errorf("unexpected receiver deployment")
+					}
+					if rs.DeletionTimestamp != nil {
+						return false, nil
+					}
 				}
-				if rs.UID != owner.UID || !metav1.IsControlledBy(&rs, server) {
-					return false, fmt.Errorf("unexpected receiver deployment")
-				}
-				if rs.DeletionTimestamp != nil || pod.DeletionTimestamp != nil || pod.Status.Phase != core.PodRunning || !slices.ContainsFunc(pod.Status.Conditions, func(cond core.PodCondition) bool {
+				if pod.DeletionTimestamp != nil || pod.Status.Phase != core.PodRunning || !slices.ContainsFunc(pod.Status.Conditions, func(cond core.PodCondition) bool {
 					return cond.Type == core.PodReady && cond.Status == core.ConditionTrue
 				}) {
 					return false, nil
