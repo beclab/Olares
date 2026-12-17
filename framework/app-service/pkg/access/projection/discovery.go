@@ -1,0 +1,128 @@
+package projection
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"time"
+
+	"github.com/beclab/Olares/framework/app-service/pkg/access"
+	net "k8s.io/api/networking/v1"
+	"k8s.io/apimachinery/pkg/types"
+)
+
+// Build a bounded snapshot from the current protected scope. Keep every
+// published listener and every route name, even after the last caller
+// leaves. This lets revocation proceed without a running source workload.
+func discover(ctx context.Context, r access.Registry, a access.Authority, uid types.UID, now time.Time) (Installation, error) {
+	i := Installation{Approver: a.Writers[access.Approver], EvidenceUntil: now.UTC().Truncate(5 * time.Minute).Add(10 * time.Minute)}
+	spaces := slices.Sorted(maps.Keys(a.Fences))
+	mesh := map[string]*MeshHandoff{}
+	for _, ns := range spaces {
+		f := a.Fences[ns]
+		base, err := Baseline(ns)
+		if err != nil {
+			return Installation{}, err
+		}
+		policies := []net.NetworkPolicy{base, meshIngress(ns)}
+		if ns == "os-gateway" && len(a.EntryHosts) > 0 {
+			i.EntryHosts = a.EntryHosts
+			entry, err := entryIngress(i.EntryHosts)
+			if err != nil {
+				return Installation{}, err
+			}
+			policies = append(policies, entry)
+		}
+		h := Handoff{Name: ns, UID: f.UID, Exclusive: true, Release: string(uid), Digest: Digest(policies)}
+		i.Network = append(i.Network, h)
+		if f.Mesh {
+			mesh[ns] = &MeshHandoff{Handoff: h, EntryRoutes: f.EntryRoutes}
+		}
+	}
+	c, err := r.Catalog(ctx)
+	if err != nil {
+		return Installation{}, err
+	}
+	i.bindingErr = r.Bind(ctx, a, c)
+	targets := map[string]access.Receiver{}
+	listeners := map[string]Listener{}
+	blocked := map[string]bool{}
+	for name, set := range c.Sets {
+		if !access.Published(set) {
+			continue
+		}
+		t, err := access.PublishedReceiver(set)
+		h := mesh[t.Namespace]
+		if err != nil || h == nil || h.UID != t.NamespaceUID {
+			return Installation{}, fmt.Errorf("unbound published listener %s", name)
+		}
+		if err := c.CheckSources(set, t); err != nil {
+			blocked[name] = true
+			i.bindingErr = errors.Join(i.bindingErr, err)
+		}
+		l := Listener{Namespace: t.Namespace, Workload: t.WorkloadUID, Port: t.TargetPort, Selector: t.Selector}
+		h.Listeners = append(h.Listeners, l)
+		targets[name], listeners[name] = t, l
+	}
+	type sourceKey struct{ ns, app, account, kind string }
+	observed := map[sourceKey]access.ReservedWorkload{}
+	for _, name := range slices.Sorted(maps.Keys(c.Policies)) {
+		policy := c.Policies[name]
+		set, req, source := c.Resolve(policy)
+		if set == nil || !access.Published(set) {
+			continue
+		}
+		t := targets[set.GetName()]
+		h := mesh[t.Namespace]
+		matches, err := access.PolicyMatches(set, policy, req)
+		if err != nil {
+			return Installation{}, err
+		}
+		g := Registration{Set: set, Policy: policy, Request: req, Target: t}
+		for _, m := range matches {
+			h.Routes = append(h.Routes, Grant{Listener: listeners[set.GetName()], Match: m}.routeName())
+		}
+		// Retain the listener and obsolete route names for revocation, but
+		// never project a caller from conflicting published catalogs.
+		if blocked[set.GetName()] {
+			i.Registrations = append(i.Registrations, g)
+			continue
+		}
+		for _, ns := range spaces {
+			key := sourceKey{ns, source["application"], source["serviceAccount"], source["namespaceType"]}
+			if source["namespace"] != "" && ns != source["namespace"] {
+				continue
+			}
+			w, ok := observed[key]
+			if !ok {
+				w, err = r.Source(ctx, ns, a.Fences[ns].UID, source)
+				if err != nil {
+					return Installation{}, err
+				}
+				observed[key] = w
+			}
+			if w.Instance.WorkloadUID == "" {
+				continue
+			}
+			g.Callers = append(g.Callers, Caller{Instance: w.Instance, Selector: w.Selector})
+			for _, m := range matches {
+				h.Catalog = append(h.Catalog, Grant{Listener: listeners[set.GetName()], Match: m, Namespace: ns, Account: w.Instance.Account})
+			}
+		}
+		i.Registrations = append(i.Registrations, g)
+	}
+	for _, ns := range spaces {
+		h := mesh[ns]
+		if h == nil || len(h.Listeners) == 0 {
+			continue
+		}
+		h.Digest, err = h.CatalogDigest()
+		if err != nil {
+			return Installation{}, err
+		}
+		i.Mesh = append(i.Mesh, *h)
+	}
+	return i, nil
+}
