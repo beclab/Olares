@@ -39,13 +39,21 @@ spec:
           type: RuntimeDefault
       containers:
         - name: guardian
+          {{- with .Values.trafficEntry }}
+          image: {{ .guardianImage | quote }}
+          {{- else }}
           image: beclab/linkerd-pki-guardian@sha256:50b18ca1c8ee703e157cf530be9aae48a35198974203aca54c69622af66bf556
+          {{- end }}
           imagePullPolicy: IfNotPresent
           ports:
             - name: http
               containerPort: 8080
               protocol: TCP
           env:
+            {{- with .Values.trafficEntry }}
+            - name: TRAFFIC_ENTRY_MTLS
+              value: "true"
+            {{- end }}
             - name: GUARDIAN_INTERVAL
               value: "24h"
             - name: GUARDIAN_LINKERD_NS
