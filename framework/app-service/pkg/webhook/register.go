@@ -52,6 +52,11 @@ func (wh *Webhook) Register(ctx context.Context) error {
 	if len(ca) == 0 {
 		return fmt.Errorf("empty admission CA bundle")
 	}
+	if uid, ok := os.LookupEnv("TRAFFIC_GUARD_UID"); ok {
+		if err := wh.registerAccess(ctx, ca, uid); err != nil {
+			return err
+		}
+	}
 	for _, item := range wh.registrations() {
 		if item.name == macvlanAnnotationWebhookName {
 			// Keep the existing compatibility rule on API servers without CEL match conditions.

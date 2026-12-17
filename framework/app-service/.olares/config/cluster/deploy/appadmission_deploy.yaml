@@ -84,7 +84,14 @@ spec:
             mountPath: /etc/certs
       containers:
       - name: app-admission
+        {{- if .Values.trafficAdmission }}
+        {{- if not (regexMatch "^beclab/app-admission@sha256:[a-f0-9]{64}$" (default "" .Values.trafficAdmission.image)) }}
+        {{- fail "traffic admission requires the reviewed app-admission digest" }}
+        {{- end }}
+        image: {{ .Values.trafficAdmission.image | quote }}
+        {{- else }}
         image: beclab/app-admission:1.12.9-26c28ec00
+        {{- end }}
         ports:
         - name: webhook
           containerPort: 8433
@@ -119,6 +126,8 @@ spec:
         - configMapRef:
             name: login-olares-cli-allow-list
         env:
+        - name: TRAFFIC_GUARD_UID
+          value: "auto"
         - name: SHARED_LIB_PATH
           value: "{{ .Values.sharedlib }}"
         - name: BLUEZ_DBUS_PROXY_IMAGE
