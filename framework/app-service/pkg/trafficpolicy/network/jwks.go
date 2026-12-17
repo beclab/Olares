@@ -15,6 +15,10 @@ import (
 
 var endpointSlices = discovery.SchemeGroupVersion.WithResource("endpointslices")
 
+func validJWKSPort(port int32) bool {
+	return port > 0 && port <= 65535 && port != 6755 && port != 4143
+}
+
 // The image's default port is needed before app-service exists. A non-default
 // listener must agree with the issuer's Service and its resolved named port.
 // A stale slice from an earlier Service cannot authorize a new port.
@@ -39,7 +43,7 @@ func (e *executor) jwksPort(ctx context.Context) (int32, error) {
 	port := e.JWKS
 	if raw != "" {
 		n, err := strconv.ParseUint(raw, 10, 16)
-		if err != nil || n == 0 || n == 6755 || n == 4143 {
+		if err != nil || !validJWKSPort(int32(n)) {
 			return 0, fmt.Errorf("invalid JWKS listener")
 		}
 		port = int32(n)
