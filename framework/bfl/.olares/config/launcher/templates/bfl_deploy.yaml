@@ -4,6 +4,24 @@
 {{ $appcache_pv_rootpath := printf "%s%s" .Values.rootPath "/userdata/Cache" }}
 {{ $dbdata_pv_rootpath := printf "%s%s" .Values.rootPath "/userdata/dbdata" }}
 
+{{- /* Later users are installed independently of the framework Helm release. */}}
+{{- $entry := lookup "v1" "ConfigMap" "os-framework" "olares-entry-release" }}
+{{- if $entry }}
+{{- $access := lookup "v1" "Namespace" "" "os-app-access" }}
+{{- $ref := default dict $entry.metadata.annotations }}
+{{- if or (not $access) $access.metadata.deletionTimestamp (not $access.metadata.uid) $entry.metadata.deletionTimestamp (ne (index $ref "access.olares.io/installation") $access.metadata.uid) (ne (index $ref "meta.helm.sh/release-name") "os-framework") (ne (index $ref "meta.helm.sh/release-namespace") "os-framework") }}
+{{- fail "launcher Entry release does not belong to this installation" }}
+{{- end }}
+{{- $settings := dict "bflImage" $entry.data.bflImage "proxyImage" $entry.data.proxyImage "bflAppList" (eq $entry.data.bflAppList "true") }}
+{{- if .Values.bfl.admin_user }}
+{{- $proxy := lookup "apps/v1" "Deployment" "os-network" "l4-bfl-proxy" }}
+{{- if $proxy }}
+{{- if $proxy.metadata.deletionTimestamp }}{{ fail "L4 is being removed" }}{{ end }}
+{{- $_ := set $settings "deploymentUID" $proxy.metadata.uid }}
+{{- end }}
+{{- end }}
+{{- $_ := set .Values "trafficEntry" $settings }}
+{{- end }}
 {{- /* Never generate new claim names when enabling Entry on an installed launcher. */}}
 {{- $storage := deepCopy .Values.bfl }}
 {{- $live := lookup "apps/v1" "StatefulSet" .Release.Namespace "bfl" }}
