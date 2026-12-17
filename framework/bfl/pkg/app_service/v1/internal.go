@@ -296,24 +296,19 @@ func (c *Client) doHttpGetList(urlStr, token string) ([]map[string]interface{}, 
 	return c.readHttpResponseList(resp)
 }
 
-func (c *Client) doHttpGetApplicationList(urlStr, token string) ([]appv1.Application, error) {
-	resp, err := c.doHttpGetResponse(urlStr, token)
-	if err != nil {
-		return nil, err
-	}
-
-	data, err := ioutil.ReadAll(resp.Body)
+func applicationList(resp *http.Response, err error) ([]appv1.Application, error) {
 	if err != nil {
 		return nil, err
 	}
 	defer resp.Body.Close()
-
-	var apps []appv1.Application
-	if err := json.Unmarshal(data, &apps); err != nil {
-		klog.Error("parse response error: ", err, string(data))
-		return nil, err
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("application list returned status %d", resp.StatusCode)
 	}
-
+	var apps []appv1.Application
+	decoder := json.NewDecoder(resp.Body)
+	if decoder.Decode(&apps) != nil || apps == nil || decoder.Decode(new(any)) != io.EOF {
+		return nil, errors.New("invalid application list")
+	}
 	return apps, nil
 }
 

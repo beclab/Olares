@@ -52,7 +52,6 @@ type InstallValidator interface {
 type ValidationInput struct {
 	AppCfg any
 	Op     ValidationOp
-	Token  string
 }
 
 // ValidationOp identifies which validation chain the adapter

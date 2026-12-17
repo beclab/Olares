@@ -8,8 +8,10 @@ import (
 	"time"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/constants"
+	"github.com/beclab/Olares/framework/app-service/pkg/internal/meshhttp"
 	"github.com/emicklei/go-restful/v3"
 	"github.com/go-resty/resty/v2"
+	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/client-go/rest"
 	"k8s.io/klog/v2"
 )
@@ -95,16 +97,38 @@ type Resp struct {
 	Data *MiddlewareRequestResp `json:"data"`
 }
 
+func middlewareResult(status int, body []byte, request MiddlewareReq) (*MiddlewareRequestResp, error) {
+	if status != 200 {
+		return nil, fmt.Errorf("middleware request failed (HTTP %d)", status)
+	}
+	var result Resp
+	if json.Unmarshal(body, &result) != nil || result.Code != 200 || result.Data == nil {
+		return nil, errors.New("invalid middleware response")
+	}
+	d := result.Data
+	if d.App.Name != "" && d.App.Name != request.App || d.App.Namespace != "" && d.App.Namespace != request.AppNamespace ||
+		d.Namespace != "" && d.Namespace != request.Namespace || d.Type != "" && d.Type != string(request.Middleware) {
+		return nil, errors.New("middleware response does not match request")
+	}
+	return d, nil
+}
+
 // Apply middlewarerequest, get response and set values.
 func Apply(middleware *Middleware, kubeConfig *rest.Config, appName, appNamespace,
-	namespace, token, ownerName string, vals map[string]interface{}) error {
+	namespace, ownerName string, vals map[string]interface{}) error {
 	if middleware == nil {
 		return nil
 	}
-	client := resty.New()
+	if len(validation.IsDNS1123Label(ownerName)) != 0 || (namespace != "os-platform" && namespace != "user-system-"+ownerName) || appNamespace == "" || appName == "" {
+		return errors.New("invalid middleware request scope")
+	}
+	client := meshhttp.New("middleware-operator", "os-platform")
 	client.SetRetryCount(3)
 	client.SetRetryWaitTime(1 * time.Second)
 	client.AddRetryCondition(func(r *resty.Response, err error) bool {
+		if r == nil {
+			return false
+		}
 		statusCode := r.StatusCode()
 		return statusCode == 404 || statusCode == 429 || statusCode >= 500
 	})
@@ -118,29 +142,12 @@ func Apply(middleware *Middleware, kubeConfig *rest.Config, appName, appNamespac
 		}
 		resp, err := client.SetTimeout(1*time.Second).R().
 			SetHeader(restful.HEADER_ContentType, restful.MIME_JSON).
-			SetAuthToken(token).
 			SetHeader(constants.BflUserKey, ownerName).
 			SetBody(request).Post(url)
 		if err != nil {
-			klog.Errorf("Failed to make middleware request middlewareType=%s err=%v", middlewareType, err)
-			return nil, err
+			return nil, errors.New("middleware receiver unavailable")
 		}
-		if resp.StatusCode() != 200 {
-			klog.Errorf("Failed to get middleware request response status=%s body=%s", resp.Status(), resp.String())
-			return nil, errors.New(resp.String())
-		}
-		var middlewareRequestResp Resp
-		err = json.Unmarshal(resp.Body(), &middlewareRequestResp)
-		if err != nil {
-			klog.Errorf("Failed to unmarshal middleware request response err=%v", err)
-			return nil, err
-		}
-
-		if middlewareRequestResp.Code != 200 {
-			return nil, errors.New(resp.String())
-		}
-
-		return middlewareRequestResp.Data, nil
+		return middlewareResult(resp.StatusCode(), resp.Body(), request)
 	}
 
 	if middleware.Postgres != nil {
@@ -301,7 +308,6 @@ func Apply(middleware *Middleware, kubeConfig *rest.Config, appName, appNamespac
 	}
 
 	if middleware.MySQL != nil {
-		klog.Errorf("middleware.mYSQL: %#v", middleware.MySQL)
 		username := fmt.Sprintf("%s-%s-%s", middleware.MySQL.Username, ownerName, appName)
 		err := process(kubeConfig, appName, appNamespace, namespace, username, TypeMySQL, ownerName, middleware)
 		if err != nil {

@@ -1,0 +1,32 @@
+# Only the gateway listener needs a Secret informer. Other controllers
+# fetch named credentials directly and never list cluster-wide Secrets.
+{{- range $ns := list "os-gateway" "os-framework" "os-platform" }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: olares-app-service-credentials, namespace: {{ $ns }}}
+rules:
+{{- if eq $ns "os-gateway" }}
+  - {apiGroups: [""], resources: [secrets], verbs: [get, list, watch, create, update, delete]}
+{{- else if eq $ns "os-framework" }}
+  - {apiGroups: [""], resources: [secrets], resourceNames: [caller-jwt-issuer-keys], verbs: [get]}
+  - {apiGroups: [""], resources: [secrets], verbs: [create]}
+{{- else }}
+  - {apiGroups: [""], resources: [secrets], resourceNames: [lldap-credentials], verbs: [get]}
+{{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: olares-app-service-credentials, namespace: {{ $ns }}}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: olares-app-service-credentials}
+subjects: [{kind: ServiceAccount, name: app-service-runtime, namespace: os-framework}]
+{{- end }}
+---
+# Only bound in application namespaces.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: olares-application-credentials}
+rules:
+  - {apiGroups: [""], resources: [secrets], resourceNames: [oidc-secret, caller-jwt], verbs: [get]}
+  - {apiGroups: [""], resources: [secrets], resourceNames: [caller-jwt], verbs: [update, delete]}
+  - {apiGroups: [""], resources: [secrets], verbs: [create]}
