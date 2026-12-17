@@ -1,0 +1,31 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: shared-entrance-np
+spec:
+  ingress:
+  - from:
+    - podSelector: {}
+    - namespaceSelector:
+        matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: In
+          values:
+          - os-framework
+          - os-platform
+          - os-network
+          - os-gateway
+          - os-mesh
+          - os-protected
+          - os-gpu
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: os-network
+      podSelector:
+        matchLabels:
+          app: l4-bfl-proxy
+  podSelector:
+    matchLabels:
+      app.bytetrade.io/shared-entrance: "true"
+  policyTypes:
+  - Ingress
