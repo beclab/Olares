@@ -179,6 +179,7 @@ func GenerateTerminusComponentsModules(runtime connector.Runtime, manifestMap ma
 		&GetNATGatewayIPModule{},
 		&InstallAccountModule{},
 		&InstallSettingsModule{},
+		&InstallTrafficPolicyModule{Manifest: manifestMap},
 		&InstallOsSystemModule{},
 		&InstallLauncherModule{},
 		&InstallAppsModule{},
