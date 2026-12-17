@@ -6,7 +6,7 @@ metadata:
     provider-registry-ref: user-system-{{ .Values.bfl.username }}/authelia-backend-provider
     provider-service-ref: authelia-backend.os-framework:9091
 rules:
-- nonResourceURLs: ["*"]
+- nonResourceURLs: ["/api/*"]
   verbs: ["*"]
 
 ---
@@ -18,7 +18,7 @@ metadata:
     provider-registry-ref: {{ .Values.bfl.username }}/auth
     provider-service-ref: authelia-backend.os-framework:9091
 rules:
-- nonResourceURLs: ["*"]
+- nonResourceURLs: ["/api/*"]
   verbs: ["*"]
 
 ---

@@ -355,6 +355,11 @@ func (u *upgradeUserComponents) Execute(runtime connector.Runtime) error {
 		if sts == nil {
 			return fmt.Errorf("bfl statefulset for user %s not found", user.Name)
 		}
+		if accessRelease {
+			if err := pinTenant(ctx, direct, user.Name, user.UID, sts); err != nil {
+				return err
+			}
+		}
 		bflVals := make(map[string]interface{})
 		bflInnerVals := make(map[string]interface{})
 
