@@ -38,6 +38,7 @@ const (
 	settingOptOutMesh        = "mesh-inject"
 	// settingSharedCallerDecide is duplicated from meshinagent to avoid an import cycle.
 	settingSharedCallerDecide = "gateway.olares.io/shared-caller-decide"
+	jwksPortAnnotation        = "gateway.olares.io/jwks-listen-port"
 	managedByLabel            = "app.kubernetes.io/managed-by"
 	managedByValue            = "app-service"
 )
@@ -144,9 +145,6 @@ func (r *IssuerReconciler) reconcileJWKSSurface(ctx context.Context) error {
 	if err := r.reconcileJWKSService(ctx); err != nil {
 		return err
 	}
-	if err := r.reconcileJWKSIngressNP(ctx); err != nil {
-		return err
-	}
 	return r.reconcileJWKSTrust(ctx)
 }
 
@@ -170,8 +168,9 @@ func (r *IssuerReconciler) reconcileJWKSService(ctx context.Context) error {
 	portName, targetPort := JWKSListenPort()
 	desired := &corev1.Service{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      JWKSServiceName,
-			Namespace: JWKSServiceNamespace,
+			Name:        JWKSServiceName,
+			Namespace:   JWKSServiceNamespace,
+			Annotations: map[string]string{jwksPortAnnotation: fmt.Sprint(targetPort)},
 			Labels: map[string]string{
 				managedByLabel: managedByValue,
 			},
@@ -190,7 +189,6 @@ func (r *IssuerReconciler) reconcileJWKSService(ctx context.Context) error {
 			},
 		},
 	}
-	_ = targetPort
 
 	key := types.NamespacedName{Name: JWKSServiceName, Namespace: JWKSServiceNamespace}
 	return retryOnWriteRace(func() error {
@@ -208,6 +206,10 @@ func (r *IssuerReconciler) reconcileJWKSService(ctx context.Context) error {
 				current.Labels = map[string]string{}
 			}
 			current.Labels[managedByLabel] = managedByValue
+			if current.Annotations == nil {
+				current.Annotations = map[string]string{}
+			}
+			current.Annotations[jwksPortAnnotation] = desired.Annotations[jwksPortAnnotation]
 			return r.Client.Update(ctx, current)
 		}
 	})
