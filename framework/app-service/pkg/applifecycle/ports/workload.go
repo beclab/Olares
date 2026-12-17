@@ -76,7 +76,6 @@ type WorkloadRequest struct {
 	// leaking into the ports leaf module.
 	AppCfg any
 
-	Token     string
 	Opt       WorkloadOpt
 	Namespace string
 

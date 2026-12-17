@@ -24,7 +24,6 @@ import (
 	"github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
 	sysv1alpha1 "github.com/beclab/api/api/sys.bytetrade.io/v1alpha1"
 	"github.com/beclab/oac"
-	"github.com/go-resty/resty/v2"
 	"github.com/go-viper/mapstructure/v2"
 	"helm.sh/helm/v3/pkg/action"
 	"helm.sh/helm/v3/pkg/chart"
@@ -788,7 +787,6 @@ type ConfigOptions struct {
 	RepoURL      string
 	Owner        string
 	Version      string
-	Token        string
 	Admin        string
 	MarketSource string
 	IsAdmin      bool
@@ -1218,33 +1216,23 @@ func GetIndexAndDownloadChart(ctx context.Context, options *ConfigOptions) (stri
 			if !errors.Is(err, errChartPackageNotFound) {
 				return chartPath, err
 			}
-			klog.Warningf("chart reference %s not found, falling back to index lookup for %s %s",
-				options.ChartURL, options.RawAppName, options.Version)
+			klog.Warningf("chart reference missing, falling back to index lookup for %s %s", options.RawAppName, options.Version)
 		} else {
-			klog.Warningf("ignoring chart reference %q for %s version %q: it names another package",
-				options.ChartURL, options.RawAppName, options.Version)
+			klog.Warningf("ignoring mismatched chart reference for %s version %q", options.RawAppName, options.Version)
 		}
 	}
 
-	client := resty.New().SetTimeout(10*time.Second).
-		SetAuthToken(options.Token).
-		SetHeader(constants.MarketUser, options.Owner).
-		SetHeader(constants.MarketSource, options.MarketSource)
-	if options.ChartOwner != "" {
-		client.SetHeader(constants.MarketUser, options.ChartOwner)
-	}
-	indexFileURL := options.RepoURL
-	if options.RepoURL[len(options.RepoURL)-1] != '/' {
-		indexFileURL += "/"
-	}
-	indexFileURL += "static-index.yaml"
-	resp, err := client.R().SetContext(ctx).Get(indexFileURL)
+	indexFileURL := strings.TrimRight(options.RepoURL, "/") + "/static-index.yaml"
+	client, err := chartClient(options, indexFileURL)
 	if err != nil {
 		return "", err
 	}
-
-	if resp.StatusCode() >= 400 {
-		return "", fmt.Errorf("get app config from repo returns unexpected status code, %d", resp.StatusCode())
+	resp, err := client.SetTimeout(10 * time.Second).R().SetContext(ctx).Get(indexFileURL)
+	if err != nil {
+		return "", errors.New("chart index request failed")
+	}
+	if resp.StatusCode() != 200 {
+		return "", fmt.Errorf("unexpected chart index status code %d", resp.StatusCode())
 	}
 
 	index, err := loadIndex(resp.Body())
@@ -1253,7 +1241,7 @@ func GetIndexAndDownloadChart(ctx context.Context, options *ConfigOptions) (stri
 		return "", err
 	}
 
-	klog.Infof("Success to load chart index from %s", indexFileURL)
+	klog.V(4).Info("Chart index loaded")
 	// get specified version chart, if version is empty return the chart with the latest stable version
 	chartVersion, err := index.Get(options.RawAppName, options.Version)
 

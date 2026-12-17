@@ -2,12 +2,15 @@ package apiserver
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net/http"
 
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/apiserver/api"
 	"github.com/beclab/Olares/framework/app-service/pkg/kubesphere"
+	"github.com/beclab/Olares/framework/app-service/pkg/users"
 	"github.com/beclab/Olares/framework/app-service/pkg/utils"
 	sysv1alpha1 "github.com/beclab/api/api/sys.bytetrade.io/v1alpha1"
 
@@ -20,6 +23,12 @@ import (
 
 type SystemEnvUpdateRequest struct {
 	Value string `json:"value"`
+}
+
+type settingsSystemEnvSaveResponse struct {
+	Code    int                      `json:"code"`
+	Message *string                  `json:"message"`
+	Data    []sysv1alpha1.EnvVarSpec `json:"data"`
 }
 
 // SystemEnvDetail extends SystemEnv with reference information
@@ -72,7 +81,7 @@ func (h *Handler) ensureAdmin(req *restful.Request, resp *restful.Response) (str
 	owner := getCurrentUser(req)
 	isAdmin, err := kubesphere.IsAdmin(req.Request.Context(), h.kubeConfig, owner)
 	if err != nil {
-		api.HandleError(resp, req, err)
+		api.HandleError(resp, req, systemEnvBackendError(err, "failed to verify system environment administrator role"))
 		return "", false
 	}
 	if !isAdmin {
@@ -175,7 +184,7 @@ func (h *Handler) updateSystemEnv(req *restful.Request, resp *restful.Response) 
 			api.HandleBadRequest(resp, req, err)
 			return
 		}
-		klog.Infof("Updating SystemEnv %s value from '%s' to '%s'", resourceName, current.Value, body.Value)
+		klog.Infof("Updating SystemEnv %s", resourceName)
 		original := current.DeepCopy()
 		current.Value = body.Value
 		if err := h.ctrlClient.Patch(ctx, &current, client.MergeFrom(original)); err != nil {
@@ -242,20 +251,28 @@ func (h *Handler) deleteSystemEnv(req *restful.Request, resp *restful.Response) 
 // listSystemEnvs returns all system env specs. The referencedBy field is only
 // populated for admin users.
 func (h *Handler) listSystemEnvs(req *restful.Request, resp *restful.Response) {
+	if h.desktopOnly && req.Request.Context().Value(desktopIdentity{}) != getCurrentUser(req) {
+		api.HandleForbidden(resp, req, fmt.Errorf("desktop identity required"))
+		return
+	}
+	resp.Header().Set("Cache-Control", "no-store")
+	caller, ok := h.activeCaller(req, resp)
+	if !ok {
+		return
+	}
+	role := caller.Annotations[users.UserAnnotationOwnerRole]
+	isAdmin := role == "owner" || role == "admin"
+	if !isAdmin && role != "normal" {
+		api.HandleForbidden(resp, req, fmt.Errorf("unknown user role"))
+		return
+	}
 	ctx := req.Request.Context()
 	var list sysv1alpha1.SystemEnvList
 	if err := h.ctrlClient.List(ctx, &list); err != nil {
-		api.HandleError(resp, req, err)
+		api.HandleError(resp, req, systemEnvBackendError(err, "failed to list system environment variables"))
 		return
 	}
-
-	owner := getCurrentUser(req)
-	isAdmin, err := kubesphere.IsAdmin(ctx, h.kubeConfig, owner)
-	if err != nil {
-		api.HandleError(resp, req, err)
-		return
-	}
-
+	var err error
 	var refMap map[string][]AppEnvReferrer
 	if isAdmin {
 		refMap, err = h.collectAppEnvReferrers(ctx, "")
@@ -315,19 +332,28 @@ func (h *Handler) getSystemEnvDetail(req *restful.Request, resp *restful.Respons
 }
 
 func (h *Handler) batchUpdateSystemEnvs(req *restful.Request, resp *restful.Response) {
-	_, ok := h.ensureAdmin(req, resp)
+	if results, ok := h.saveSystemEnvs(req, resp); ok {
+		resp.WriteAsJson(results)
+	}
+}
+
+func (h *Handler) saveSettingsSystemEnvs(req *restful.Request, resp *restful.Response) {
+	resp.Header().Set("Cache-Control", "no-store")
+	if results, ok := h.saveSystemEnvs(req, resp); ok {
+		resp.WriteAsJson(settingsSystemEnvSaveResponse{Data: results})
+	}
+}
+
+func (h *Handler) saveSystemEnvs(req *restful.Request, resp *restful.Response) ([]sysv1alpha1.EnvVarSpec, bool) {
+	owner, ok := h.ensureAdmin(req, resp)
 	if !ok {
-		return
+		return nil, false
 	}
 
 	var items []sysv1alpha1.EnvVarSpec
 	if err := req.ReadEntity(&items); err != nil {
-		api.HandleBadRequest(resp, req, err)
-		return
-	}
-	if len(items) == 0 {
-		resp.WriteAsJson([]sysv1alpha1.EnvVarSpec{})
-		return
+		api.HandleBadRequest(resp, req, fmt.Errorf("invalid system environment update payload"))
+		return nil, false
 	}
 
 	ctx := req.Request.Context()
@@ -336,47 +362,64 @@ func (h *Handler) batchUpdateSystemEnvs(req *restful.Request, resp *restful.Resp
 	for _, it := range items {
 		if it.EnvName == "" {
 			api.HandleBadRequest(resp, req, fmt.Errorf("systemenv name is required"))
-			return
+			return nil, false
 		}
 
 		resourceName, err := utils.EnvNameToResourceName(it.EnvName)
 		if err != nil {
 			api.HandleBadRequest(resp, req, err)
-			return
+			return nil, false
 		}
 
 		var current sysv1alpha1.SystemEnv
 		if err := h.ctrlClient.Get(ctx, types.NamespacedName{Name: resourceName}, &current); err != nil {
-			api.HandleError(resp, req, err)
-			return
+			api.HandleError(resp, req, systemEnvBackendError(err, fmt.Sprintf("failed to load system environment variable %s", resourceName)))
+			return nil, false
 		}
 
 		if !current.Editable {
 			api.HandleBadRequest(resp, req, fmt.Errorf("systemenv '%s' is not editable", current.EnvName))
-			return
+			return nil, false
 		}
 
 		if current.Required && current.Default == "" && it.Value == "" {
 			api.HandleBadRequest(resp, req, fmt.Errorf("systemenv '%s' is required", current.EnvName))
-			return
+			return nil, false
 		}
 
 		if current.Value != it.Value {
 			if err := current.ValidateValue(it.Value); err != nil {
-				api.HandleBadRequest(resp, req, err)
-				return
+				api.HandleBadRequest(resp, req, fmt.Errorf("invalid value for system environment variable %s", resourceName))
+				return nil, false
 			}
-			klog.Infof("Updating SystemEnv %s value from '%s' to '%s'", resourceName, current.Value, it.Value)
 			original := current.DeepCopy()
 			current.Value = it.Value
-			if err := h.ctrlClient.Patch(ctx, &current, client.MergeFrom(original)); err != nil {
-				api.HandleError(resp, req, err)
-				return
+			if err := h.ctrlClient.Patch(ctx, &current, client.MergeFromWithOptions(original, client.MergeFromWithOptimisticLock{})); err != nil {
+				if apierrors.IsConflict(err) {
+					api.HandleConflict(resp, req, fmt.Errorf("system environment variable %s changed; reload and retry", resourceName))
+				} else if apierrors.IsInvalid(err) {
+					api.HandleBadRequest(resp, req, fmt.Errorf("update rejected for system environment variable %s", resourceName))
+				} else {
+					api.HandleInternalError(resp, req, fmt.Errorf("failed to save system environment variable %s", resourceName))
+				}
+				return nil, false
 			}
+			klog.Infof("Updated SystemEnv %s by %s", resourceName, owner)
 		}
 
 		results = append(results, current.EnvVarSpec)
 	}
 
-	resp.WriteAsJson(results)
+	return results, true
+}
+
+func systemEnvBackendError(err error, message string) error {
+	code := http.StatusInternalServerError
+	var status apierrors.APIStatus
+	if errors.As(err, &status) {
+		if statusCode := int(status.Status().Code); statusCode >= 400 && statusCode <= 599 {
+			code = statusCode
+		}
+	}
+	return restful.NewError(code, message)
 }

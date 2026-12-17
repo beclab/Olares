@@ -47,7 +47,7 @@
 //
 // The Runner currently populates ONLY req.AM and req.Namespace
 // (pkg/applifecycle/runner/effects.go:233). The other fields
-// (KubeConfig, AppCfg, Token, Opt) are zero-valued. The adapter is
+// (KubeConfig, AppCfg, Opt) are zero-valued. The adapter is
 // designed to resolve every one of these from AM state so it is
 // drop-in usable TODAY, without any Runner changes:
 //
@@ -55,8 +55,6 @@
 //     adapter's injected kubeConfig.
 //   - AppCfg: cast req.AppCfg if non-nil, else json-unmarshal
 //     AM.Spec.Config.
-//   - Token: use req.Token if non-empty, else read
-//     AM.Annotations["bytetrade.io/token"].
 //   - Opt.MarketSource: use req.Opt.MarketSource if non-empty, else
 //     read AM.Annotations["bytetrade.io/market-source"] via
 //     appcfg.GetMarketSource.
