@@ -12,6 +12,7 @@ import (
 // release is installed. Older wizards do not contain the entry channel.
 func (r *Rollout) BindFramework(dir string, items manifest.InstallationManifest, images string) error {
 	r.framework = nil
+	r.platform = nil
 	deploy := filepath.Join(dir, "os-framework", "templates", "deploy")
 	var markers int
 	for _, file := range []string{"entry-channel.yaml", "access-workers.yaml"} {
@@ -34,7 +35,7 @@ func (r *Rollout) BindFramework(dir string, items manifest.InstallationManifest,
 		return fmt.Errorf("incomplete traffic release")
 	}
 	pins := map[string]string{}
-	for _, repo := range []string{"app-service", "app-admission", "linkerd-pki-guardian", "bfl", "l4-bfl-proxy", "auth", "market-backend", "user-service", "integration-server", "files-server"} {
+	for _, repo := range []string{"app-service", "app-admission", "linkerd-pki-guardian", "bfl", "l4-bfl-proxy", "auth", "market-backend", "user-service", "integration-server", "files-server", "middleware-operator", "sys-event"} {
 		image, err := resolveReleaseImage(items, images, "beclab/"+repo)
 		if err != nil {
 			return err
@@ -44,6 +45,7 @@ func (r *Rollout) BindFramework(dir string, items manifest.InstallationManifest,
 	if pins["app-service"] != r.image {
 		return fmt.Errorf("framework and policy controller images differ")
 	}
+	r.platform = map[string]any{"trafficMiddleware": map[string]any{"image": pins["middleware-operator"], "eventImage": pins["sys-event"]}}
 	r.framework = map[string]any{
 		"traffic":            map[string]any{"uid": string(r.uid), "image": r.image, "desktopRead": true, "bflAppList": true},
 		"trafficAdmission":   map[string]any{"image": pins["app-admission"]},
@@ -57,3 +59,5 @@ func (r *Rollout) BindFramework(dir string, items manifest.InstallationManifest,
 }
 
 func (r *Rollout) FrameworkValues() map[string]any { return r.framework }
+
+func (r *Rollout) PlatformValues() map[string]any { return r.platform }
