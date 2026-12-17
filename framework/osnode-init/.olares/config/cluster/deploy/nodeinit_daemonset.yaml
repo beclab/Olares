@@ -18,8 +18,8 @@ spec:
       labels:
         app: osnodeinit-daemon
     spec:
-      serviceAccountName: os-internal
-      serviceAccount: os-internal
+      serviceAccountName: osnode-init
+      serviceAccount: osnode-init
       hostNetwork: true
       priorityClassName: "system-cluster-critical"
       containers:

@@ -53,7 +53,7 @@ spec:
       labels:
         app: search3-validation
     spec:
-      serviceAccountName: os-internal
+      serviceAccountName: search3-validation
       priorityClassName: "system-cluster-critical"
       affinity:
         nodeAffinity:
