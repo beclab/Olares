@@ -4,8 +4,6 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"path"
-	"sort"
 	"strings"
 	"time"
 
@@ -13,16 +11,11 @@ import (
 	"github.com/beclab/Olares/cli/pkg/core/connector"
 	"github.com/beclab/Olares/cli/pkg/core/logger"
 	"github.com/beclab/Olares/cli/pkg/core/task"
-	"github.com/beclab/Olares/cli/pkg/utils"
-	"helm.sh/helm/v3/pkg/action"
-	helmLoader "helm.sh/helm/v3/pkg/chart/loader"
-	"helm.sh/helm/v3/pkg/releaseutil"
 	appsv1 "k8s.io/api/apps/v1"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
@@ -31,8 +24,6 @@ import (
 	"k8s.io/client-go/tools/remotecommand"
 	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
-	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
-	"sigs.k8s.io/yaml"
 )
 
 const (
@@ -46,31 +37,55 @@ const (
 	lldapSwitchNamespace = common.NamespaceOsPlatform
 )
 
-// The device service and the identity it trusts are applied ahead of the
-// os-framework release, so the service is ready before authelia changes.
-var deviceManifestFiles = []string{"device_deploy.yaml", "auth_backend_identity.yaml"}
-
-// deviceUpgradeGates holds back the migration steps whose counterpart has not
-// shipped yet: the lldap session projector, the authelia takeover, and the
-// lldap build that reads the switches. Each step is skipped while its gate is
-// off; the devices2 import depends only on the device service and Settings.
+// Keep the LLDAP-specific steps disabled until their counterparts ship.
 var deviceUpgradeGates = struct {
 	projection    bool
-	takeover      bool
 	lldapSwitches bool
 }{}
 
 var iamUsersGVR = schema.GroupVersionResource{Group: "iam.kubesphere.io", Version: "v1alpha2", Resource: "users"}
 
-func deployDeviceServiceTasks() []task.Interface {
-	return []task.Interface{
-		&task.LocalTask{
-			Name:   "DeployDeviceService",
-			Action: new(deployDeviceService),
-			Retry:  10,
-			Delay:  15 * time.Second,
-		},
+// The framework chart installs device and Authelia together. Helm does not
+// wait for readiness. Authelia's /readyz includes session takeover.
+func autheliaReadyTask() task.Interface {
+	return &task.LocalTask{
+		Name:   "WaitForAutheliaReady",
+		Action: new(waitForAutheliaReady),
+		Retry:  90,
+		Delay:  10 * time.Second,
 	}
+}
+
+type waitForAutheliaReady struct{ common.KubeAction }
+
+func (*waitForAutheliaReady) Execute(_ connector.Runtime) error {
+	cfg, err := ctrl.GetConfig()
+	if err != nil {
+		return err
+	}
+	kube, err := kubernetes.NewForConfig(cfg)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	return checkAutheliaReady(ctx, kube)
+}
+
+func checkAutheliaReady(ctx context.Context, kube kubernetes.Interface) error {
+	d, err := kube.AppsV1().Deployments(deviceNamespace).Get(ctx, "authelia-backend", metav1.GetOptions{})
+	if err != nil {
+		return fmt.Errorf("get Authelia deployment: %w", err)
+	}
+	// A legacy Deployment without a readiness probe can be marked available
+	// as soon as its process starts, before any sessions have been copied.
+	if !hasTakeoverProbe(d) {
+		return fmt.Errorf("Authelia deployment is missing the /readyz takeover probe")
+	}
+	if !deploymentReady(d) {
+		return fmt.Errorf("waiting for the current Authelia deployment to complete session takeover")
+	}
+	return nil
 }
 
 func deviceMigrationTasks() []task.Interface {
@@ -102,145 +117,13 @@ func deviceMigrationTasks() []task.Interface {
 	}
 }
 
-type deployDeviceService struct {
-	common.KubeAction
-}
-
-func (a *deployDeviceService) Execute(runtime connector.Runtime) error {
-	cfg, err := ctrl.GetConfig()
-	if err != nil {
-		return err
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Minute)
-	defer cancel()
-
-	manifest, err := renderFrameworkRelease(ctx, cfg, path.Join(runtime.GetInstallerDir(), "wizard", "config", "os-framework"))
-	if err != nil {
-		return err
-	}
-	objs, err := deviceObjects(manifest)
-	if err != nil {
-		return err
-	}
-	if len(objs) == 0 {
-		return fmt.Errorf("os-framework chart renders no device service objects")
-	}
-	c, err := ctrlclient.New(cfg, ctrlclient.Options{})
-	if err != nil {
-		return err
-	}
-	for _, obj := range objs {
-		if err := c.Patch(ctx, obj, ctrlclient.Apply, ctrlclient.ForceOwnership, ctrlclient.FieldOwner("olares-upgrade")); err != nil {
-			return fmt.Errorf("apply %s %s: %w", obj.GetKind(), obj.GetName(), err)
-		}
-	}
-	kube, err := kubernetes.NewForConfig(cfg)
-	if err != nil {
-		return err
-	}
-	for {
-		d, err := kube.AppsV1().Deployments(deviceNamespace).Get(ctx, deviceDeployment, metav1.GetOptions{})
-		if err == nil && deploymentReady(d) {
-			logger.Info("device service is ready")
-			return nil
-		}
-		select {
-		case <-ctx.Done():
-			return fmt.Errorf("device service not ready: %w", ctx.Err())
-		case <-time.After(5 * time.Second):
-		}
-	}
-}
-
-// renderFrameworkRelease returns the manifest the coming os-framework upgrade
-// will apply, rendered against the cluster so lookups see existing Secrets.
-func renderFrameworkRelease(ctx context.Context, cfg *rest.Config, chartPath string) (string, error) {
-	actionConfig, _, err := utils.InitConfig(cfg, common.NamespaceOsFramework)
-	if err != nil {
-		return "", err
-	}
-	chart, err := helmLoader.Load(chartPath)
-	if err != nil {
-		return "", err
-	}
-	client := action.NewUpgrade(actionConfig)
-	client.Namespace = common.NamespaceOsFramework
-	client.DryRun = true
-	client.DryRunOption = "server"
-	client.ReuseValues = true
-	rel, err := client.RunWithContext(ctx, common.ChartNameOSFramework, chart, nil)
-	if err != nil {
-		return "", fmt.Errorf("render os-framework: %w", err)
-	}
-	return rel.Manifest, nil
-}
-
-// deviceObjects picks the device service objects out of a release manifest
-// and marks them as owned by the os-framework release, so the release adopts
-// them instead of refusing to overwrite them.
-func deviceObjects(manifest string) ([]*unstructured.Unstructured, error) {
-	docs := releaseutil.SplitManifests(manifest)
-	keys := make([]string, 0, len(docs))
-	for k := range docs {
-		keys = append(keys, k)
-	}
-	sort.Sort(releaseutil.BySplitManifestsOrder(keys))
-	var out []*unstructured.Unstructured
-	for _, k := range keys {
-		doc := docs[k]
-		if !fromTemplate(doc, deviceManifestFiles) {
-			continue
-		}
-		var m map[string]interface{}
-		if err := yaml.Unmarshal([]byte(doc), &m); err != nil {
-			return nil, err
-		}
-		if len(m) == 0 {
-			continue
-		}
-		obj := &unstructured.Unstructured{Object: m}
-		labels := obj.GetLabels()
-		if labels == nil {
-			labels = map[string]string{}
-		}
-		labels["app.kubernetes.io/managed-by"] = "Helm"
-		obj.SetLabels(labels)
-		ann := obj.GetAnnotations()
-		if ann == nil {
-			ann = map[string]string{}
-		}
-		ann["meta.helm.sh/release-name"] = common.ChartNameOSFramework
-		ann["meta.helm.sh/release-namespace"] = common.NamespaceOsFramework
-		obj.SetAnnotations(ann)
-		if obj.GetNamespace() == "" && namespaced(obj.GetKind()) {
-			obj.SetNamespace(common.NamespaceOsFramework)
-		}
-		out = append(out, obj)
-	}
-	return out, nil
-}
-
-func fromTemplate(doc string, files []string) bool {
-	for _, line := range strings.SplitN(doc, "\n", 3) {
-		src, ok := strings.CutPrefix(strings.TrimSpace(line), "# Source: ")
-		if !ok {
-			continue
-		}
-		for _, f := range files {
-			if strings.HasSuffix(src, "/"+f) {
-				return true
-			}
+func hasTakeoverProbe(d *appsv1.Deployment) bool {
+	for _, c := range d.Spec.Template.Spec.Containers {
+		if c.Name == "authelia" && c.ReadinessProbe != nil && c.ReadinessProbe.HTTPGet != nil {
+			return c.ReadinessProbe.HTTPGet.Path == "/readyz"
 		}
 	}
 	return false
-}
-
-func namespaced(kind string) bool {
-	switch kind {
-	case "ClusterRole", "ClusterRoleBinding", "Namespace", "CustomResourceDefinition":
-		return false
-	}
-	return true
 }
 
 func deploymentReady(d *appsv1.Deployment) bool {
@@ -248,7 +131,8 @@ func deploymentReady(d *appsv1.Deployment) bool {
 	if d.Spec.Replicas != nil {
 		want = *d.Spec.Replicas
 	}
-	return d.Status.ObservedGeneration >= d.Generation &&
+	return want > 0 && d.DeletionTimestamp == nil && d.Status.ObservedGeneration >= d.Generation &&
+		d.Status.Replicas == want &&
 		d.Status.UpdatedReplicas == want &&
 		d.Status.AvailableReplicas >= want &&
 		d.Status.ReadyReplicas >= want
@@ -317,10 +201,6 @@ type waitForSessionTakeover struct {
 }
 
 func (a *waitForSessionTakeover) Execute(runtime connector.Runtime) error {
-	if !deviceUpgradeGates.takeover {
-		logger.Info("session takeover check is not enabled in this release, skipping")
-		return nil
-	}
 	c, err := newDeviceClients()
 	if err != nil {
 		return err

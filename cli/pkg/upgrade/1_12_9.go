@@ -43,8 +43,7 @@ func (u upgrader_1_12_9) UpgradeSystemComponents() []task.Interface {
 	tasks := upgradePrometheus()
 	tasks = append(tasks, memoryPolicyClusterTasks()...)
 	tasks = append(tasks, upgradeNodeExporter()...)
-	tasks = append(tasks, deployDeviceServiceTasks()...)
-	tasks = append(tasks, u.upgraderBase.UpgradeSystemComponents()...)
+	tasks = append(tasks, u.upgraderBase.systemComponentTasks(autheliaReadyTask())...)
 	tasks = append(tasks, fixedMACTasks()...)
 	tasks = append(tasks, migrateIntelDGPUToHAMITasks()...)
 	return tasks

@@ -22,7 +22,7 @@ import (
 	"k8s.io/utils/ptr"
 )
 
-func TestDeviceServiceIsReadyBeforeTheFrameworkUpgradeAndMigratesAfterEverything(t *testing.T) {
+func TestAutheliaTakesOverAfterFrameworkAndBeforeUserUpgrade(t *testing.T) {
 	var names []string
 	for _, tk := range AllTasks(getUpgraderByVersion(semver.MustParse("1.12.9"))) {
 		names = append(names, tk.GetName())
@@ -36,8 +36,8 @@ func TestDeviceServiceIsReadyBeforeTheFrameworkUpgradeAndMigratesAfterEverything
 		t.Fatalf("no task %s", name)
 		return -1
 	}
-	assert.Less(t, index("DeployDeviceService"), index("UpgradeSystemComponents"))
-	order := []string{"UpgradeUserComponents", "EnsureSystemComponentsUpAndRunningAgain",
+	assert.NotContains(t, names, "DeployDeviceService")
+	order := []string{"UpgradeSystemComponents", "WaitForAutheliaReady", "UpgradeUserEnvs", "UpgradeUserComponents", "EnsureSystemComponentsUpAndRunningAgain",
 		"WaitForSessionProjection", "WaitForSessionTakeover", "ImportLegacyDevices", "EnableLLDAPSwitches"}
 	for i := 1; i < len(order); i++ {
 		assert.Less(t, index(order[i-1]), index(order[i]), "%s before %s", order[i-1], order[i])
@@ -48,89 +48,44 @@ func TestDeviceServiceIsReadyBeforeTheFrameworkUpgradeAndMigratesAfterEverything
 // must do nothing, not even reach for a cluster.
 func TestGatedDeviceStepsAreSkippedWhileTheirGatesAreOff(t *testing.T) {
 	require.False(t, deviceUpgradeGates.projection)
-	require.False(t, deviceUpgradeGates.takeover)
 	require.False(t, deviceUpgradeGates.lldapSwitches)
 	assert.NoError(t, new(waitForSessionProjection).Execute(nil))
-	assert.NoError(t, new(waitForSessionTakeover).Execute(nil))
 	assert.NoError(t, new(enableLLDAPSwitches).Execute(nil))
 }
 
-const frameworkManifest = `---
-# Source: os-framework/templates/deploy/integration_deploy.yaml
-apiVersion: v1
-kind: Service
-metadata:
-  name: integration-provider-svc
-  namespace: os-protected
----
-# Source: os-framework/templates/deploy/device_deploy.yaml
-apiVersion: v1
-kind: ServiceAccount
-metadata:
-  name: device
-  namespace: os-framework
----
-# Source: os-framework/templates/deploy/device_deploy.yaml
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRole
-metadata:
-  name: device
----
-# Source: os-framework/templates/deploy/device_deploy.yaml
-apiVersion: apps/v1
-kind: Deployment
-metadata:
-  name: device
-  labels:
-    app: device
----
-# Source: os-framework/templates/deploy/auth_backend_identity.yaml
-apiVersion: v1
-kind: ServiceAccount
-metadata:
-  name: authelia-backend
-  namespace: os-framework
----
-# Source: os-framework/templates/deploy/auth_backend_deploy.yaml
-apiVersion: apps/v1
-kind: Deployment
-metadata:
-  name: authelia-backend
-  namespace: os-framework
-`
-
-func TestDeviceObjectsAreTakenFromTheFrameworkReleaseAndOwnedByIt(t *testing.T) {
-	objs, err := deviceObjects(frameworkManifest)
-	require.NoError(t, err)
-	got := map[string]*unstructured.Unstructured{}
-	for _, o := range objs {
-		got[o.GetKind()+"/"+o.GetName()] = o
-	}
-	require.Len(t, got, 4)
-	for _, key := range []string{"ServiceAccount/device", "ClusterRole/device", "Deployment/device", "ServiceAccount/authelia-backend"} {
-		o, ok := got[key]
-		require.True(t, ok, key)
-		assert.Equal(t, "Helm", o.GetLabels()["app.kubernetes.io/managed-by"], key)
-		assert.Equal(t, "os-framework", o.GetAnnotations()["meta.helm.sh/release-name"], key)
-		assert.Equal(t, "os-framework", o.GetAnnotations()["meta.helm.sh/release-namespace"], key)
-	}
-	assert.Equal(t, "device", got["Deployment/device"].GetLabels()["app"])
-	assert.Equal(t, "os-framework", got["Deployment/device"].GetNamespace())
-	assert.Equal(t, "", got["ClusterRole/device"].GetNamespace())
-}
-
-func TestDeploymentReady(t *testing.T) {
+func TestWaitForAutheliaReady(t *testing.T) {
+	ctx := context.Background()
+	require.Error(t, checkAutheliaReady(ctx, fake.NewClientset()))
 	d := &appsv1.Deployment{
-		ObjectMeta: metav1.ObjectMeta{Generation: 2},
+		ObjectMeta: metav1.ObjectMeta{Name: "authelia-backend", Namespace: deviceNamespace, Generation: 2},
 		Spec:       appsv1.DeploymentSpec{Replicas: ptr.To[int32](1)},
-		Status:     appsv1.DeploymentStatus{ObservedGeneration: 2, UpdatedReplicas: 1, AvailableReplicas: 1, ReadyReplicas: 1},
+		Status:     appsv1.DeploymentStatus{ObservedGeneration: 2, Replicas: 1, UpdatedReplicas: 1, ReadyReplicas: 1, AvailableReplicas: 1},
 	}
-	assert.True(t, deploymentReady(d))
-	d.Status.ObservedGeneration = 1
-	assert.False(t, deploymentReady(d), "old generation")
-	d.Status.ObservedGeneration = 2
-	d.Status.ReadyReplicas = 0
-	assert.False(t, deploymentReady(d), "not ready")
+	require.ErrorContains(t, checkAutheliaReady(ctx, fake.NewClientset(d)), "/readyz")
+	d.Spec.Template.Spec.Containers = []corev1.Container{{
+		Name: "authelia",
+		ReadinessProbe: &corev1.Probe{ProbeHandler: corev1.ProbeHandler{
+			HTTPGet: &corev1.HTTPGetAction{Path: "/readyz"},
+		}},
+	}}
+	require.NoError(t, checkAutheliaReady(ctx, fake.NewClientset(d)))
+	for name, change := range map[string]func(*appsv1.Deployment){
+		"previous generation": func(d *appsv1.Deployment) { d.Status.ObservedGeneration-- },
+		"pending takeover":    func(d *appsv1.Deployment) { d.Status.ReadyReplicas = 0 },
+		"old replicas":        func(d *appsv1.Deployment) { d.Status.Replicas++ },
+		"not updated":         func(d *appsv1.Deployment) { d.Status.UpdatedReplicas = 0 },
+		"unavailable":         func(d *appsv1.Deployment) { d.Status.AvailableReplicas = 0 },
+		"scaled down": func(d *appsv1.Deployment) {
+			d.Spec.Replicas = ptr.To[int32](0)
+			d.Status = appsv1.DeploymentStatus{ObservedGeneration: 2}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			candidate := d.DeepCopy()
+			change(candidate)
+			require.Error(t, checkAutheliaReady(ctx, fake.NewClientset(candidate)))
+		})
+	}
 }
 
 func iamUser(name string, ann map[string]string) *unstructured.Unstructured {

@@ -7,3 +7,64 @@ kind: ServiceAccount
 metadata:
   name: authelia-backend
   namespace: os-framework
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: authelia-backend
+rules:
+  - apiGroups: ["iam.kubesphere.io"]
+    resources: ["users"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["app.bytetrade.io"]
+    resources: ["applications"]
+    verbs: ["list"]
+  - apiGroups: [""]
+    resources: ["nodes"]
+    verbs: ["list"]
+  - apiGroups: ["authentication.k8s.io"]
+    resources: ["tokenreviews"]
+    verbs: ["create"]
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: authelia-backend
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: authelia-backend
+subjects:
+  - kind: ServiceAccount
+    name: authelia-backend
+    namespace: os-framework
+
+---
+# The LLDAP provider reads this one Secret at startup.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: authelia-backend-lldap
+  namespace: os-platform
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    resourceNames: ["lldap-credentials"]
+    verbs: ["get"]
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: authelia-backend-lldap
+  namespace: os-platform
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: authelia-backend-lldap
+subjects:
+  - kind: ServiceAccount
+    name: authelia-backend
+    namespace: os-framework
