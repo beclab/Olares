@@ -35,18 +35,30 @@ var imageDigest = regexp.MustCompile(`^sha256:[a-f0-9]{64}$`)
 // The release manifest identifies the image. Its archive checksums are not
 // OCI digests, so pin the exact preloaded containerd image on this platform.
 func ResolveImage(items manifest.InstallationManifest, images string) (string, error) {
+	return resolveReleaseImage(items, images, "beclab/app-service")
+}
+
+func resolveReleaseImage(items manifest.InstallationManifest, images, repo string) (string, error) {
 	var tag string
 	for _, item := range items {
-		ref := strings.TrimPrefix(item.ImageName, "docker.io/")
-		if strings.HasPrefix(ref, "beclab/app-service:") {
-			if tag != "" && tag != ref {
-				return "", fmt.Errorf("ambiguous app-service release")
-			}
-			tag = ref
+		if item == nil {
+			return "", fmt.Errorf("invalid image manifest entry")
 		}
+		ref := strings.TrimPrefix(item.ImageName, "docker.io/")
+		if !strings.HasPrefix(ref, repo+":") && !strings.HasPrefix(ref, repo+"@") {
+			continue
+		}
+		if tag != "" && tag != ref {
+			return "", fmt.Errorf("ambiguous %s release", strings.TrimPrefix(repo, "beclab/"))
+		}
+		tag = ref
 	}
-	if tag == "" || tag == "beclab/app-service:latest" || tag == "beclab/app-service:" {
-		return "", fmt.Errorf("missing versioned app-service release")
+	if tag == "" || tag == repo+":latest" || tag == repo+":" {
+		return "", fmt.Errorf("missing versioned %s release", strings.TrimPrefix(repo, "beclab/"))
+	}
+	pinned := strings.TrimPrefix(tag, repo+"@")
+	if pinned != tag && !imageDigest.MatchString(pinned) {
+		return "", fmt.Errorf("invalid image reference for %s", repo)
 	}
 	var digest string
 	for _, line := range strings.Split(images, "\n") {
@@ -54,7 +66,7 @@ func ResolveImage(items manifest.InstallationManifest, images string) (string, e
 		if len(fields) < 3 || strings.TrimPrefix(fields[0], "docker.io/") != tag {
 			continue
 		}
-		if !imageDigest.MatchString(fields[2]) || digest != "" && digest != fields[2] {
+		if !imageDigest.MatchString(fields[2]) || digest != "" && digest != fields[2] || pinned != tag && pinned != fields[2] {
 			return "", fmt.Errorf("ambiguous image digest for %s", tag)
 		}
 		digest = fields[2]
@@ -62,12 +74,13 @@ func ResolveImage(items manifest.InstallationManifest, images string) (string, e
 	if digest == "" {
 		return "", fmt.Errorf("release image %s is not preloaded", tag)
 	}
-	return "beclab/app-service@" + digest, nil
+	return repo + "@" + digest, nil
 }
 
 type Rollout struct {
 	uid, account               types.UID
 	revision, image, installer string
+	framework                  map[string]any
 }
 
 func (r *Rollout) Values() map[string]any {
