@@ -7,16 +7,11 @@ import (
 	appv1alpha1 "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
 
 	v1 "github.com/beclab/Olares/framework/app-service/pkg/appinstaller"
-	"github.com/beclab/Olares/framework/app-service/pkg/constants"
 	"github.com/beclab/Olares/framework/app-service/pkg/helm"
 	"github.com/beclab/Olares/framework/app-service/pkg/kubesphere"
 	"helm.sh/helm/v3/pkg/action"
 	helmrelease "helm.sh/helm/v3/pkg/release"
 	"helm.sh/helm/v3/pkg/storage/driver"
-	corev1 "k8s.io/api/core/v1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	"k8s.io/klog/v2"
 )
@@ -219,58 +214,10 @@ func (h *HelmOpsV2) status(releaseName string) (*helmrelease.Release, error) {
 }
 
 func (h *HelmOpsV2) prepareNamespaces() error {
-	k8s, err := kubernetes.NewForConfig(h.KubeConfig())
-	if err != nil {
-		return err
-	}
-
 	for _, chart := range h.App().SubCharts {
-		nsName := appcfg.ChartNamespace(&chart, h.App().OwnerName)
-
-		ns, err := k8s.CoreV1().Namespaces().Get(h.Context(), nsName, metav1.GetOptions{})
-		create := false
-		if err != nil {
-			if !apierrors.IsNotFound(err) {
-				klog.Errorf("Failed to get namespace %s: %v", nsName, err)
-				return err
-			}
-			// try to create the namespace if not found
-			create = true
-			ns = &corev1.Namespace{
-				ObjectMeta: metav1.ObjectMeta{
-					Name: nsName,
-					Labels: map[string]string{
-						"name": nsName,
-					},
-				},
-			}
-		}
-
-		if ns.Labels == nil {
-			ns.Labels = make(map[string]string)
-		}
-		ns.Labels[constants.ApplicationNameLabel] = h.App().AppName
-
-		if ns.Labels[constants.ApplicationInstallUserLabel] == "" {
-			ns.Labels[constants.ApplicationInstallUserLabel] = h.App().OwnerName
-		}
-
-		if chart.Shared {
-			ns.Labels["bytetrade.io/ns-shared"] = "true"
-		}
-
-		if create {
-			if _, err := k8s.CoreV1().Namespaces().Create(h.Context(), ns, metav1.CreateOptions{}); err != nil {
-				klog.Errorf("Failed to create namespace %s: %v", nsName, err)
-				return err
-			}
-		} else {
-			if _, err := k8s.CoreV1().Namespaces().Update(h.Context(), ns, metav1.UpdateOptions{}); err != nil {
-				klog.Errorf("Failed to update namespace %s: %v", nsName, err)
-				return err
-			}
+		if err := h.PrepareApplicationNetwork(appcfg.ChartNamespace(&chart, h.App().OwnerName), chart.Shared); err != nil {
+			return err
 		}
 	}
-
 	return nil
 }
