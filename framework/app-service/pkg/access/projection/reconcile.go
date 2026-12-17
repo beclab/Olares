@@ -59,7 +59,11 @@ func (h Handoff) verify(ctx context.Context, s interface {
 // CheckTransport verifies the native writer's readback. The mesh projector
 // never prunes or competes with Helm or the bootstrap NetworkPolicy writer.
 func CheckTransport(ctx context.Context, r access.Registry, ns string, namespaceUID, installation types.UID) error {
-	want := meshIngress(ns)
+	return checkPolicy(ctx, r, meshIngress(ns), namespaceUID, installation)
+}
+
+func checkPolicy(ctx context.Context, r access.Registry, want net.NetworkPolicy, namespaceUID, installation types.UID) error {
+	ns := want.Namespace
 	p, err := r.Client.NetworkingV1().NetworkPolicies(ns).Get(ctx, want.Name, metav1.GetOptions{})
 	if err != nil {
 		return err
