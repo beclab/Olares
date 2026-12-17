@@ -1,9 +1,12 @@
 package upgrade
 
 import (
+	apps "k8s.io/api/apps/v1"
 	core "k8s.io/api/core/v1"
 	rbac "k8s.io/api/rbac/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/types"
 	"os"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -92,5 +95,34 @@ func TestOrphanedProxyResources(t *testing.T) {
 			require.NoError(t, err)
 			require.Empty(t, found)
 		})
+	}
+}
+
+func TestUpgradeTenantPin(t *testing.T) {
+	ctx := t.Context()
+	bfl := &apps.StatefulSet{ObjectMeta: metav1.ObjectMeta{Name: "bfl", Namespace: "user-space-alice", UID: "bfl", Annotations: map[string]string{
+		"username": "alice", "meta.helm.sh/release-name": "launcher-alice", "meta.helm.sh/release-namespace": "user-space-alice",
+	}}}
+	u := &unstructured.Unstructured{Object: map[string]any{"kind": "User", "apiVersion": "iam.kubesphere.io/v1alpha2", "metadata": map[string]any{"name": "alice", "uid": "current"}}}
+	ns := func(n, kind string) *core.Namespace {
+		return &core.Namespace{ObjectMeta: metav1.ObjectMeta{Name: n, UID: types.UID(n), Labels: map[string]string{
+			"bytetrade.io/ns-owner": "alice", "bytetrade.io/ns-type": kind,
+		}}, Status: core.NamespaceStatus{Phase: core.NamespaceActive}}
+	}
+	space, system := ns(bfl.Namespace, "user-space"), ns("user-system-alice", "user-internal")
+	system.Labels["bytetrade.io/ns-owner"] = "bob"
+	c := fake.NewClientBuilder().WithObjects(space, system, u).Build()
+	require.Error(t, pinTenant(ctx, c, "alice", "current", bfl))
+	require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(space), space))
+	require.Empty(t, space.Labels["access.olares.io/tenant-uid"])
+	require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(system), system))
+	system.Labels["bytetrade.io/ns-owner"] = "alice"
+	require.NoError(t, c.Update(ctx, system))
+	require.Error(t, pinTenant(ctx, c, "alice", "old", bfl))
+	require.NoError(t, pinTenant(ctx, c, "alice", "current", bfl))
+	require.NoError(t, pinTenant(ctx, c, "alice", "current", bfl))
+	for _, n := range []*core.Namespace{space, system} {
+		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(n), n))
+		require.Equal(t, "current", n.Labels["access.olares.io/tenant-uid"])
 	}
 }

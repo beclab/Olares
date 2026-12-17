@@ -16,8 +16,10 @@ import (
 	"github.com/beclab/Olares/framework/app-service/pkg/access"
 	"github.com/beclab/Olares/framework/app-service/pkg/constants"
 	apphelm "github.com/beclab/Olares/framework/app-service/pkg/helm"
+	"github.com/beclab/Olares/framework/app-service/pkg/security"
 	"github.com/beclab/Olares/framework/app-service/pkg/trafficpolicy/network"
 	app "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
+	iam "github.com/beclab/api/iam/v1alpha2"
 	"github.com/stretchr/testify/require"
 	"helm.sh/helm/v3/pkg/chart"
 	"helm.sh/helm/v3/pkg/engine"
@@ -48,6 +50,7 @@ func TestAutomaticAccessHandoff(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, paths, 3)
 	paths = append(paths, "../../.olares/config/cluster/crds/app.bytetrade.io_applications.yaml", "../../.olares/config/cluster/crds/app.bytetrade.io_applicationmanagers.yaml")
+	paths = append(paths, "../../../../cli/pkg/kubesphere/plugins/files/build/ks-core-config/crds/iam.kubesphere.io_users.yaml")
 	env := &envtest.Environment{UseExistingCluster: ptr.To(false), CRDDirectoryPaths: paths, ErrorIfCRDPathMissing: true}
 	config, err := env.Start()
 	require.NoError(t, err)
@@ -56,6 +59,7 @@ func TestAutomaticAccessHandoff(t *testing.T) {
 	scheme := runtime.NewScheme()
 	require.NoError(t, clientgoscheme.AddToScheme(scheme))
 	require.NoError(t, app.AddToScheme(scheme))
+	require.NoError(t, iam.AddToScheme(scheme))
 	c, err := client.New(config, client.Options{Scheme: scheme})
 	require.NoError(t, err)
 	k, err := kubernetes.NewForConfig(config)
@@ -229,6 +233,31 @@ func TestAutomaticAccessHandoff(t *testing.T) {
 	require.NoError(t, c.Delete(ctx, manager))
 	syncRoles()
 	check(chartNS.Name, "secrets", "list", "", false)
+	bob := &iam.User{ObjectMeta: metav1.ObjectMeta{Name: "bob"}}
+	bob.Spec.Email = "bob@example.test"
+	create(bob)
+	tenant := &core.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "user-space-bob", Labels: map[string]string{
+		security.NamespaceOwnerLabel: "bob", security.NamespaceTypeLabel: security.UserSpace, security.TenantUID: string(bob.UID),
+	}}}
+	create(tenant)
+	inputs := &core.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "user-system-bob", Labels: map[string]string{
+		security.NamespaceOwnerLabel: "bob", security.NamespaceTypeLabel: security.Internal, security.TenantUID: string(bob.UID),
+	}}}
+	create(inputs)
+	syncRoles()
+	check(inputs.Name, "secrets", "list", "", false)
+	check(inputs.Name, "secrets", "get", "unrelated", false)
+	check(inputs.Name, "secrets", "get", "user-service-secrets", true)
+	verifyProviderRoles(t, runtimeClient)
+	require.NoError(t, apphelm.WaitForReleaseAccess(ctx, runtimeClient, tenant.Name))
+	check(tenant.Name, "secrets", "list", "", true)
+	require.NoError(t, c.Delete(ctx, bob))
+	replacement := &iam.User{ObjectMeta: metav1.ObjectMeta{Name: "bob"}, Spec: bob.Spec}
+	create(replacement)
+	require.NotEqual(t, bob.UID, replacement.UID)
+	syncRoles()
+	check(tenant.Name, "secrets", "list", "", false)
+	check(inputs.Name, "secrets", "get", "user-service-secrets", false)
 	// A pre-existing tenant can arrive after the initial admission startup.
 	src := &core.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "user-space-alice", Labels: map[string]string{"bytetrade.io/ns-owner": "alice", "bytetrade.io/ns-type": "user-space"}}}
 	create(src)
@@ -364,4 +393,52 @@ func runtimePermissions(t *testing.T, c client.Client, k kubernetes.Interface) f
 	check("os-platform", "secrets", "get", "lldap-credentials", true)
 	check("os-platform", "secrets", "update", "lldap-credentials", false)
 	return check
+}
+
+// Exercise API-server privilege escalation checks with the actual Helm rules.
+// A ClusterRole CREATE permission alone is insufficient to install providers.
+func verifyProviderRoles(t *testing.T, k kubernetes.Interface) {
+	t.Helper()
+	var paths []string
+	for _, pattern := range []string{
+		"../../../../apps/.olares/config/user/helm-charts/system-apps/templates/*-provider.yaml",
+		"../../../*/.olares/config/user/helm-charts/*/templates/provider.yaml",
+		"../../../bfl/.olares/config/launcher/templates/provider.yaml",
+	} {
+		matches, err := filepath.Glob(pattern)
+		require.NoError(t, err)
+		require.NotEmpty(t, matches)
+		paths = append(paths, matches...)
+	}
+	api := k.RbacV1().ClusterRoles()
+	count := 0
+	for _, path := range paths {
+		data, err := os.ReadFile(path)
+		require.NoError(t, err)
+		chart := &chart.Chart{Metadata: &chart.Metadata{Name: "test"}, Templates: []*chart.File{{Name: "templates/provider.yaml", Data: data}}}
+		files, err := engine.Render(chart, map[string]any{"Values": map[string]any{"bfl": map[string]any{"username": "bob"}}, "Release": map[string]any{"Namespace": "user-space-bob"}})
+		require.NoError(t, err)
+		dec := yaml.NewYAMLOrJSONDecoder(strings.NewReader(files["test/templates/provider.yaml"]), 4096)
+		for {
+			var role rbac.ClusterRole
+			err = dec.Decode(&role)
+			if err == io.EOF {
+				break
+			}
+			require.NoError(t, err)
+			if role.Kind != "ClusterRole" {
+				continue
+			}
+			for _, rule := range role.Rules {
+				require.NotContains(t, rule.NonResourceURLs, "*", path)
+			}
+			_, err = api.Create(t.Context(), &role, metav1.CreateOptions{})
+			require.NoError(t, err, path)
+			count++
+		}
+	}
+	require.Greater(t, count, 20)
+	bad := &rbac.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: "unrestricted-provider"}, Rules: []rbac.PolicyRule{{NonResourceURLs: []string{"*"}, Verbs: []string{"*"}}}}
+	_, err := api.Create(t.Context(), bad, metav1.CreateOptions{})
+	require.True(t, apierrors.IsForbidden(err))
 }
