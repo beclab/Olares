@@ -1,8 +1,12 @@
 package provider
 
 import (
+	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"sort"
@@ -16,7 +20,6 @@ import (
 	iamv1alpha2 "github.com/beclab/api/iam/v1alpha2"
 	"github.com/beclab/l4-bfl-proxy/internal/message"
 	"github.com/beclab/l4-bfl-proxy/internal/tlsutil"
-	toolscache "k8s.io/client-go/tools/cache"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	corev1 "k8s.io/api/core/v1"
@@ -33,6 +36,7 @@ const (
 
 	userAnnotationDid         = "bytetrade.io/did"
 	userAnnotationZone        = "bytetrade.io/zone"
+	userAnnotationWizard      = "bytetrade.io/wizard-status"
 	userAnnotationOwnerRole   = "bytetrade.io/owner-role"
 	userLauncherAccessLevel   = "bytetrade.io/launcher-access-level"
 	userLauncherAllowCIDR     = "bytetrade.io/launcher-allow-cidr"
@@ -55,6 +59,7 @@ const (
 )
 
 type Config struct {
+	EntryMTLS           bool
 	UserNamespacePrefix string
 	SSLServerPort       int
 	SSLProxyServerPort  int
@@ -122,7 +127,7 @@ func (p *Provider) SetupWithManager(ctx context.Context) error {
 		DeleteFunc: func(_ interface{}) { p.notifyChanged() },
 	}
 
-	if _, err = cmInformer.AddEventHandler(toolscache.FilteringResourceEventHandler{
+	if _, err = cmInformer.AddEventHandler(cache.FilteringResourceEventHandler{
 		FilterFunc: func(obj interface{}) bool {
 			cm, ok := obj.(*corev1.ConfigMap)
 			if !ok {
@@ -135,7 +140,7 @@ func (p *Provider) SetupWithManager(ctx context.Context) error {
 		return fmt.Errorf("add configmap event handler: %w", err)
 	}
 
-	if _, err := appInformer.AddEventHandler(toolscache.FilteringResourceEventHandler{
+	if _, err := appInformer.AddEventHandler(cache.FilteringResourceEventHandler{
 		FilterFunc: func(obj interface{}) bool {
 			_, ok := obj.(*appv1alpha1.Application)
 			return ok
@@ -145,7 +150,7 @@ func (p *Provider) SetupWithManager(ctx context.Context) error {
 		return fmt.Errorf("add application event handler failed: %w", err)
 	}
 
-	if _, err = userInformer.AddEventHandler(toolscache.FilteringResourceEventHandler{
+	if _, err = userInformer.AddEventHandler(cache.FilteringResourceEventHandler{
 		FilterFunc: func(obj interface{}) bool {
 			user, ok := obj.(*iamv1alpha2.User)
 			if !ok {
@@ -161,7 +166,7 @@ func (p *Provider) SetupWithManager(ctx context.Context) error {
 		return fmt.Errorf("add user event handler: %w", err)
 	}
 
-	if _, err = podInformer.AddEventHandler(toolscache.FilteringResourceEventHandler{
+	if _, err = podInformer.AddEventHandler(cache.FilteringResourceEventHandler{
 		FilterFunc: func(obj interface{}) bool {
 			pod, ok := obj.(*corev1.Pod)
 			if !ok {
@@ -174,7 +179,7 @@ func (p *Provider) SetupWithManager(ctx context.Context) error {
 		return fmt.Errorf("add pod event handler: %w", err)
 	}
 
-	if _, err = svcInformer.AddEventHandler(toolscache.FilteringResourceEventHandler{
+	if _, err = svcInformer.AddEventHandler(cache.FilteringResourceEventHandler{
 		FilterFunc: func(obj interface{}) bool {
 			_, ok := obj.(*corev1.Service)
 			return ok
@@ -184,7 +189,7 @@ func (p *Provider) SetupWithManager(ctx context.Context) error {
 		return fmt.Errorf("add service event handler: %w", err)
 	}
 
-	if _, err = userEnvInformer.AddEventHandler(toolscache.FilteringResourceEventHandler{
+	if _, err = userEnvInformer.AddEventHandler(cache.FilteringResourceEventHandler{
 		FilterFunc: func(obj interface{}) bool {
 			userEnv, ok := obj.(*sysv1alpha1.UserEnv)
 			if !ok {
@@ -211,9 +216,32 @@ func (p *Provider) Start(ctx context.Context) error {
 		p.scheduleRetry(ctx)
 	}
 
+	// Entry mTLS Secret is fetched by name (no cluster-wide secret informer).
+	if p.cfg != nil && p.cfg.EntryMTLS {
+		go p.entryMTLSPollLoop(ctx)
+	}
+
 	p.debounceLoop(ctx)
 	klog.Info("provider: stopped...")
 	return nil
+}
+
+func (p *Provider) entryMTLSPollLoop(ctx context.Context) {
+	ticker := time.NewTicker(30 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			// An unchanged credential does not require rebuilding every tenant.
+			old, ok := p.resources.Load(mapKey)
+			current := p.loadEntryMTLS(ctx)
+			if !ok || old == nil || !sameEntry(old.EntryMTLS, current) {
+				p.notifyChanged()
+			}
+		}
+	}
 }
 
 func (p *Provider) notifyChanged() {
@@ -312,6 +340,10 @@ func (p *Provider) buildResources(ctx context.Context) (*message.Resources, erro
 		return nil, err
 	}
 	res.Users = users
+	if p.cfg != nil && p.cfg.EntryMTLS {
+		res.EntryMTLS = p.loadEntryMTLS(ctx)
+		res.UnavailableEntryUsers = unavailableEntryUsers(userList, users)
+	}
 	res.RegistryAvailable, err = p.registryAvailable(ctx)
 	if err != nil {
 		return nil, err
@@ -321,6 +353,88 @@ func (p *Provider) buildResources(ctx context.Context) (*message.Resources, erro
 	}
 
 	return res, nil
+}
+
+// An active owner's missing TLS configuration must not look like first-user
+// bootstrap. The input inventory includes users omitted by listUsers.
+func unavailableEntryUsers(users []iamv1alpha2.User, serving []*message.UserInfo) []string {
+	ready := make(map[string]bool, len(serving))
+	for _, user := range serving {
+		ready[user.Name] = !user.IsEphemeral && user.SSL != nil && strings.TrimSpace(user.SSL.Zone) != ""
+	}
+	var unavailable []string
+	for _, user := range users {
+		ephemeral, _ := strconv.ParseBool(getAnnotation(&user, userAnnotationIsEphemeral))
+		if ready[user.Name] || ephemeral || !user.DeletionTimestamp.IsZero() {
+			continue
+		}
+		status := getAnnotation(&user, userAnnotationWizard)
+		// BFL may have staged a ConfigMap but must still be able to retry
+		// the User update that publishes the Zone and starts serving.
+		if getAnnotation(&user, userAnnotationZone) != "" || status == "wait_reset_password" || status == "completed" {
+			unavailable = append(unavailable, user.Name)
+		}
+	}
+	return unavailable
+}
+
+const (
+	entryMTLSNamespace  = "os-gateway"
+	entryMTLSSecretName = "olares-l4-agw-client"
+)
+
+func sameEntry(a, b *message.EntryMTLSMaterial) bool {
+	return a == b || a != nil && b != nil && *a == *b
+}
+
+func (p *Provider) loadEntryMTLS(ctx context.Context) *message.EntryMTLSMaterial {
+	reader := p.apiReader
+	if reader == nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	var sec corev1.Secret
+	if err := reader.Get(ctx, client.ObjectKey{Namespace: entryMTLSNamespace, Name: entryMTLSSecretName}, &sec); err != nil {
+		if !apierrors.IsNotFound(err) {
+			klog.Errorf("provider: get entry mTLS secret failed: %v", err)
+		}
+		return nil
+	}
+	if !validEntrySecret(&sec) {
+		return nil
+	}
+	return &message.EntryMTLSMaterial{
+		ClientCert: string(sec.Data["client.crt"]),
+		ClientKey:  string(sec.Data["client.key"]),
+		CA:         string(sec.Data["ca.crt"]),
+	}
+}
+
+func validEntrySecret(sec *corev1.Secret) bool {
+	if sec.DeletionTimestamp != nil || len(sec.Data) != 3 {
+		return false
+	}
+	pair, err := tls.X509KeyPair(sec.Data["client.crt"], sec.Data["client.key"])
+	if err != nil || len(pair.Certificate) != 1 {
+		return false
+	}
+	leaf, err := x509.ParseCertificate(pair.Certificate[0])
+	if err != nil || leaf.IsCA || len(leaf.DNSNames) != 1 || leaf.DNSNames[0] != "l4-bfl-proxy.entry.client" || len(leaf.ExtKeyUsage) != 1 || leaf.ExtKeyUsage[0] != x509.ExtKeyUsageClientAuth {
+		return false
+	}
+	block, tail := pem.Decode(sec.Data["ca.crt"])
+	if block == nil || block.Type != "CERTIFICATE" || len(bytes.TrimSpace(tail)) != 0 {
+		return false
+	}
+	root, err := x509.ParseCertificate(block.Bytes)
+	if err != nil || !root.IsCA || root.CheckSignatureFrom(root) != nil {
+		return false
+	}
+	roots := x509.NewCertPool()
+	roots.AddCert(root)
+	_, err = leaf.Verify(x509.VerifyOptions{Roots: roots, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}, DNSName: leaf.DNSNames[0]})
+	return err == nil
 }
 
 func (p *Provider) registryAvailable(ctx context.Context) (bool, error) {
@@ -396,74 +510,6 @@ func fanOutSharedApps(rawAppsMap map[string][]*appv1alpha1.Application,
 
 func isSharedApp(app *appv1alpha1.Application) bool {
 	return appv1alpha1.IsShared(app)
-}
-
-// fileserverGlobalData holds pod/node data shared across all users within a
-// single reconcile cycle. Fetching it once avoids N redundant cache List calls.
-type fileserverGlobalData struct {
-	podMap      map[string]*corev1.Pod // nodeName → files pod
-	masterNodes map[string]bool        // nodeName → is control-plane
-}
-
-func (p *Provider) getFileserverGlobalData(ctx context.Context) (*fileserverGlobalData, error) {
-	var podList corev1.PodList
-	if err := p.cache.List(ctx, &podList, client.MatchingLabels{"app": "files"}); err != nil {
-		return nil, fmt.Errorf("list files pods: %w", err)
-	}
-
-	var nodeList corev1.NodeList
-	if err := p.cache.List(ctx, &nodeList); err != nil {
-		return nil, fmt.Errorf("list nodes: %w", err)
-	}
-
-	masterNodes := make(map[string]bool, len(nodeList.Items))
-	for _, node := range nodeList.Items {
-		if _, ok := node.Labels["node-role.kubernetes.io/control-plane"]; ok {
-			masterNodes[node.Name] = true
-		}
-	}
-
-	podMap := make(map[string]*corev1.Pod, len(podList.Items))
-	for i := range podList.Items {
-		pod := &podList.Items[i]
-		if pod.Labels["app"] == "files" && pod.Status.PodIP != "" {
-			podMap[pod.Spec.NodeName] = pod
-		}
-	}
-
-	return &fileserverGlobalData{podMap: podMap, masterNodes: masterNodes}, nil
-}
-
-func (p *Provider) getFileserverNodesForUser(ctx context.Context, username string, gd *fileserverGlobalData) ([]*message.FileserverNodeInfo, error) {
-	serviceNamespace := fmt.Sprintf("user-system-%s", username)
-	var nodes []*message.FileserverNodeInfo
-	for nodeName, pod := range gd.podMap {
-		svcKey := client.ObjectKey{
-			Namespace: serviceNamespace,
-			Name:      fmt.Sprintf("files-%s", nodeName),
-		}
-		var svc corev1.Service
-		if err := p.cache.Get(ctx, svcKey, &svc); err != nil {
-			if apierrors.IsNotFound(err) {
-				// Service not yet created by fileserver-reconciler; skip this node for now.
-				klog.V(4).Infof("provider: files proxy service %s not found, skipping node %s", svcKey, nodeName)
-				continue
-			}
-			return nil, fmt.Errorf("get files proxy service %s: %w", svcKey, err)
-		}
-
-		nodes = append(nodes, &message.FileserverNodeInfo{
-			NodeName: nodeName,
-			PodIP:    pod.Status.PodIP,
-			IsMaster: gd.masterNodes[nodeName],
-		})
-	}
-
-	sort.Slice(nodes, func(i, j int) bool {
-		return nodes[i].NodeName < nodes[j].NodeName
-	})
-
-	return nodes, nil
 }
 
 // buildAppInfos translates Application CRs into the AppInfo shape the
@@ -547,12 +593,6 @@ func (p *Provider) listUsers(ctx context.Context, userList []iamv1alpha2.User, r
 	}
 	if !ownerFound && len(userList) > 0 {
 		return nil, errors.New("owner user not found")
-	}
-
-	// Fetch cluster-wide data once; reused for every user below.
-	fsGlobal, err := p.getFileserverGlobalData(ctx)
-	if err != nil {
-		return nil, err
 	}
 
 	getUserByName := func(name string) *iamv1alpha2.User {
@@ -670,13 +710,13 @@ func (p *Provider) listUsers(ctx context.Context, userList []iamv1alpha2.User, r
 			}
 			return nil, err
 		}
+		if sslConfig.Zone == "" {
+			klog.Warningf("provider: user %s SSL config has no zone, skipping HTTPS", user.Name)
+			continue
+		}
 		if err := tlsutil.ValidateKeyPair(sslConfig.CertData, sslConfig.KeyData); err != nil {
 			klog.Warningf("provider: user %s SSL cert/key invalid, skipping HTTPS: %v", user.Name, err)
 			continue
-		}
-		fileserverNodes, err := p.getFileserverNodesForUser(ctx, user.Name, fsGlobal)
-		if err != nil {
-			return nil, err
 		}
 		masterNodeCIDR, err := p.getMasterNodeCIDR(ctx)
 		if err != nil {
@@ -700,8 +740,8 @@ func (p *Provider) listUsers(ctx context.Context, userList []iamv1alpha2.User, r
 			Apps:              p.buildAppInfos(user.Name, rawAppsMap[user.Name]),
 			SSL:               sslConfig,
 			CustomDomainCerts: customDomainCerts,
-			FileserverNodes:   fileserverNodes,
-			MasterNodeCIDR:    masterNodeCIDR,
+
+			MasterNodeCIDR: masterNodeCIDR,
 		}
 		result = append(result, info)
 	}
@@ -767,15 +807,8 @@ func (p *Provider) getSSLConfig(ctx context.Context, username string) (*message.
 		return nil, fmt.Errorf("get ssl configmap: %w", err)
 	}
 
-	if cm.Data == nil {
-		return nil, fmt.Errorf("ssl configmap with empty data")
-	}
-	zone := cm.Data["zone"]
-	if zone == "" {
-		return nil, fmt.Errorf("ssl configmap with empty zone")
-	}
 	cfg := &message.SSLConfig{
-		Zone:     zone,
+		Zone:     cm.Data["zone"],
 		CertData: cm.Data["cert"],
 		KeyData:  cm.Data["key"],
 	}
