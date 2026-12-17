@@ -6,7 +6,7 @@ metadata:
     provider-registry-ref: user-space-{{ .Values.bfl.username }}/monitoring
     provider-service-ref: monitoring-server.os-framework:80
 rules:
-- nonResourceURLs: ["*"]
+- nonResourceURLs: ["/kapis/*", "/api*", "/capi/*"]
   verbs: ["*"]
 
 ---
@@ -34,7 +34,7 @@ metadata:
     provider-registry-ref: {{ .Values.bfl.username }}/dashboard
     provider-service-ref: monitoring-server.os-framework:80
 rules:
-- nonResourceURLs: ["*"]
+- nonResourceURLs: ["/kapis/*", "/api*", "/capi/*"]
   verbs: ["*"]
 
 ---
