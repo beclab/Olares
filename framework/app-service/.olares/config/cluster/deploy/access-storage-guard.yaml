@@ -1,0 +1,46 @@
+{{- $names := list "appcapabilitysets.access.olares.io" "appaccessrequests.access.olares.io" "appaccesspolicies.access.olares.io" }}
+{{- range $name := $names }}
+{{- $crd := lookup "apiextensions.k8s.io/v1" "CustomResourceDefinition" "" $name }}
+{{- $ready := false }}
+{{- range $condition := (default dict $crd.status).conditions }}
+  {{- if and (eq $condition.type "Established") (eq $condition.status "True") }}{{ $ready = true }}{{ end }}
+{{- end }}
+{{- if or (not $ready) $crd.metadata.deletionTimestamp (ne (len $crd.spec.versions) 1)
+          (ne (index (default dict $crd.metadata.annotations) "helm.sh/resource-policy") "keep")
+          (ne (mustToJson $crd.status.storedVersions) "[\"v1alpha2\"]") }}
+{{- fail (printf "upgrade settings before enrolling access storage for %s" $name) }}
+{{- end }}
+{{- end }}
+---
+# A historical Helm revision can bypass the new chart's render checks.
+# Keep the storage contract until a separately reviewed migration changes it.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: access-storage.olares.io
+  annotations: {helm.sh/resource-policy: keep}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["apiextensions.k8s.io"]
+        apiVersions: ["v1"]
+        operations: [UPDATE, DELETE]
+        resources: [customresourcedefinitions]
+        resourceNames: {{ mustToJson $names }}
+  validations:
+    - expression: >-
+        request.operation != 'DELETE' && object.spec == oldObject.spec &&
+        has(object.metadata.annotations) && 'helm.sh/resource-policy' in object.metadata.annotations &&
+        object.metadata.annotations['helm.sh/resource-policy'] == 'keep'
+      reason: Forbidden
+      message: Enrolled access storage requires a reviewed migration
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: access-storage.olares.io
+  annotations: {helm.sh/resource-policy: keep}
+spec:
+  policyName: access-storage.olares.io
+  validationActions: [Deny]

@@ -1,0 +1,96 @@
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: access-registrar
+  namespace: os-app-access
+  annotations: {helm.sh/resource-policy: keep}
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: access-approver
+  namespace: os-app-access
+  annotations: {helm.sh/resource-policy: keep}
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: access-issuer
+  namespace: os-app-access
+  annotations: {helm.sh/resource-policy: keep}
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: access-registrar
+  namespace: os-app-access
+rules:
+  - {apiGroups: [access.olares.io], resources: [appaccessrequests], verbs: [create]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: access-registrar
+  namespace: os-app-access
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: access-registrar}
+subjects: [{kind: ServiceAccount, name: access-registrar, namespace: os-app-access}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: access-approver
+  namespace: os-app-access
+rules:
+  - {apiGroups: [access.olares.io], resources: [appaccessrequests/status], verbs: [update]}
+  - {apiGroups: [access.olares.io], resources: [appaccessrequests], verbs: [list, watch]}
+  - {apiGroups: [access.olares.io], resources: [appcapabilitysets], verbs: [list]}
+  - {apiGroups: [access.olares.io], resources: [appcapabilitysets, appaccessrequests], verbs: [get]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: access-approver
+  namespace: os-app-access
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: access-approver}
+subjects: [{kind: ServiceAccount, name: access-approver, namespace: os-app-access}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: access-issuer
+  namespace: os-app-access
+rules:
+  - {apiGroups: [access.olares.io], resources: [appaccessrequests/status], verbs: [update]}
+  - {apiGroups: [access.olares.io], resources: [appaccesspolicies], verbs: [create, update]}
+  - {apiGroups: [access.olares.io], resources: [appaccessrequests], verbs: [list, watch]}
+  - {apiGroups: [access.olares.io], resources: [appcapabilitysets], verbs: [list]}
+  - {apiGroups: [access.olares.io], resources: [appcapabilitysets, appaccesspolicies, appaccessrequests], verbs: [get]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: access-issuer
+  namespace: os-app-access
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: access-issuer}
+subjects: [{kind: ServiceAccount, name: access-issuer, namespace: os-app-access}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: olares-traffic-policy-controller
+  namespace: os-app-access
+rules:
+  - {apiGroups: [access.olares.io], resources: [appcapabilitysets/status], verbs: [update]}
+  - {apiGroups: [access.olares.io], resources: [appaccesspolicies/status], verbs: [update]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: olares-traffic-policy-controller
+  namespace: os-app-access
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: olares-traffic-policy-controller}
+subjects: [{kind: ServiceAccount, name: olares-traffic-policy-controller, namespace: os-app-access}]

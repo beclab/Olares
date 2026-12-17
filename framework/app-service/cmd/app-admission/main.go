@@ -10,6 +10,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/beclab/Olares/framework/app-service/pkg/access"
 	"github.com/beclab/Olares/framework/app-service/pkg/admission"
 	"github.com/beclab/Olares/framework/app-service/pkg/utils"
 	"github.com/beclab/Olares/framework/app-service/pkg/webhook"
@@ -60,6 +61,10 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	automatic := os.Getenv("TRAFFIC_GUARD_UID") == "auto"
+	if err := access.ResolveInstallation(ctx, c, "TRAFFIC_GUARD_UID"); err != nil {
+		return err
+	}
 	initCtx, stopInit := context.WithTimeout(ctx, 60*time.Second)
 	defer stopInit()
 	// Run the dedicated environment manager for the process lifetime; wait for successful initial reconciles.
@@ -86,7 +91,13 @@ func run(ctx context.Context) error {
 		return err
 	}
 	s.OnStarted = func(ctx context.Context) error {
-		return admission.RegisterOnStart(ctx, wh.Register)
+		if err := admission.RegisterOnStart(ctx, wh.Register); err != nil {
+			return err
+		}
+		if automatic {
+			go wh.SyncAccess(ctx, c)
+		}
+		return nil
 	}
 	serverErr := make(chan error, 1)
 	go func() { serverErr <- s.Run(ctx) }()
