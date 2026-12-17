@@ -32,7 +32,7 @@ Lares 是 Olares 官方 AI 助手。它使用 Router 连接的模型，并通过
 
 - Olares 1.12.7 或更高版本。
 - 已从 Market 安装 Lares 0.26.60 和 Router。
-- 已安装支持工具调用的对话模型，且模型在 Router 中可用。本指南使用 Qwen3.8-27B (llama.cpp)。
+- 已安装支持工具调用的对话模型，且模型在 Router 中可用。本指南使用 Qwen4-35B-A3B UD-IQ4_XS。
 
 ## 了解 Lares 如何连接 Olares
 
@@ -49,7 +49,7 @@ Router 提供模型，Lares 判断何时调用可用工具。你选择的访问�
 ## 准备模型
 
 1. 从 Launchpad 打开 Router，进入 **Default models**。
-2. 将 Qwen3.8-27B (llama.cpp) 或其他支持工具调用的模型设为默认对话模型。
+2. 将 Qwen4-35B-A3B UD-IQ4_XS 或其他支持工具调用的模型设为默认对话模型。
 3. 打开 Lares 前，确认模型显示 **Callable**。
 
 如果使用其他模型，请确认它支持工具调用。仅支持对话的模型可以回答问题，但无法可靠地操作 Olares 或已连接的 MCP 服务。
@@ -59,7 +59,7 @@ Router 提供模型，Lares 判断何时调用可用工具。你选择的访问�
 1. 从 Launchpad 打开 Lares。
 2. 选择对话模型，并检查当前对话的访问权限。
 
-   ![Lares 对话界面](/images/manual/use-cases/lares1.png#bordered)
+   ![Lares 对话界面](/images/manual/use-cases/lares2.png#bordered)
 
 3. 从只读请求开始：
 
@@ -70,7 +70,7 @@ Router 提供模型，Lares 判断何时调用可用工具。你选择的访问�
 4. 允许执行前检查 Lares 提出的工具调用。确认回复描述了设备信息，且没有修改设置。
 
 :::warning 一次只运行一个高负载任务
-在 Olares One 上运行 Qwen3.8-27B (llama.cpp) 时，请等待当前请求完成，再启动另一个模型或媒体生成任务。并发工作负载可能争用内存，导致模型无响应。
+在 Olares One 上运行本地对话模型并与媒体应用共用 GPU 时，请等待当前请求完成，再启动另一个模型或媒体生成任务。并发工作负载可能争用内存，导致模型无响应。
 :::
 
 ## 添加所需能力
@@ -79,6 +79,7 @@ Router 提供模型，Lares 判断何时调用可用工具。你选择的访问�
 
 - [使用 Lares 开展联网研究](lares-web-research.md)：查找公开来源，并在对话中综合信息。
 - [使用 Lares 创建 Blender 场景](blender-lares.md)：搭建并渲染 3D 场景。
+- [使用 Lares 生成图片和视频](lares-creative-studio.md)：在对话中描述图片或视频需求，并使用本地 Studio 应用生成。
 - [通过 Lares 使用 FlowStudio](flowstudio-lares.md)：通过预设工作流生成图片和视频。
 - [通过 Lares 使用 YuE2 Studio 创作歌曲](yue2-studio-lares.md)：通过 YuE2 Studio MCP 服务生成歌曲。
 
