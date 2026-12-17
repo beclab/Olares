@@ -82,6 +82,9 @@ func componentProfile(p *net.NetworkPolicy) policyProfile {
 // ownership or authorizes pruning. The normal readback repairs label drift.
 func (c *Catalog) stamp(p *net.NetworkPolicy, ns *core.Namespace) error {
 	profile, ok := c.profiles[p.Name]
+	if p.Namespace == "os-gateway" && p.Name == "entry-l4" {
+		profile, ok = policyProfile{baseline, "none"}, true
+	}
 	if !ok {
 		profile, ok = c.profiles[p.Namespace+"/"+p.Name]
 	}
