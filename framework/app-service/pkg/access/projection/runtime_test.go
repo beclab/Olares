@@ -87,9 +87,20 @@ func TestRuntimeSnapshotSafety(t *testing.T) {
 	require.LessOrEqual(t, result.RequeueAfter, 30*time.Second)
 	for _, action := range k.Actions() {
 		if action.GetResource().Resource == "networkpolicies" {
-			require.Equal(t, "get", action.GetVerb())
+			require.Equal(t, "list", action.GetVerb())
 		}
 	}
+	// A valid mesh-inbound does not neutralize another NP's permissive ingress.
+	overlap := transport.DeepCopy()
+	overlap.Name = "unexpected"
+	overlap.UID = "overlap"
+	overlap.Spec.Ingress[0].Ports = nil
+	require.NoError(t, k.Tracker().Add(overlap))
+	_, err = c.Reconcile(ctx, reconcile.Request{})
+	require.ErrorContains(t, err, "overlapping mesh ingress")
+	require.NoError(t, k.NetworkingV1().NetworkPolicies(h.Name).Delete(ctx, overlap.Name, metav1.DeleteOptions{}))
+	_, err = c.Reconcile(ctx, reconcile.Request{})
+	require.NoError(t, err)
 	require.NoError(t, k.CoreV1().Namespaces().Delete(ctx, access.Namespace, metav1.DeleteOptions{}))
 	_, err = c.Reconcile(ctx, reconcile.Request{})
 	require.Error(t, err)

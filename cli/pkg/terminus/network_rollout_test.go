@@ -359,16 +359,19 @@ func runTrafficInstall(t *testing.T, seed bool) []map[string]net.NetworkPolicySp
 			require.NoError(t, err)
 			require.NotEmpty(t, policies.Items)
 		}
+		// One extra control-plane grant and one deny-only protected baseline.
+		// Late user-space enrollment replaces one isolated policy with two.
+		const nativePolicies = 31
 		if attempt == 1 {
 			rules := k.NetworkingV1().NetworkPolicies("os-platform")
 			if !seed {
-				require.Len(t, all.Items, 28)
+				require.Len(t, all.Items, nativePolicies-1)
 				for _, np := range all.Items {
 					require.False(t, strings.HasPrefix(np.Name, "olares-"))
 				}
-				t.Log("fresh: 28 baseline and runtime policies before Helm, no component grant")
+				t.Log("fresh: 30 baseline and runtime policies before Helm, no component grant")
 			} else {
-				require.Len(t, all.Items, 35)
+				require.Len(t, all.Items, nativePolicies-1+7)
 			}
 			wanted, err := rules.Get(ctx, "os-system-np", meta.GetOptions{})
 			require.NoError(t, err)
@@ -409,7 +412,7 @@ func runTrafficInstall(t *testing.T, seed bool) []map[string]net.NetworkPolicySp
 			return err == nil && cm.Data["ns."+lateName] == string(late.UID)
 		}, 15*time.Second, 100*time.Millisecond)
 		version := "old"
-		wantCount := 36
+		wantCount := nativePolicies + 7
 		wantPort := int32(0)
 		if attempt == 2 {
 			version = "added"
@@ -456,9 +459,9 @@ func runTrafficInstall(t *testing.T, seed bool) []map[string]net.NetworkPolicySp
 					return false
 				}
 			}
-			return n == wantCount-29
+			return n == wantCount-nativePolicies
 		}, 20*time.Second, 100*time.Millisecond)
-		t.Logf("observed %d Helm policies, expected component port %d", wantCount-29, wantPort)
+		t.Logf("observed %d Helm policies, expected component port %d", wantCount-nativePolicies, wantPort)
 		for name, receiver := range map[string]string{"integration-mesh-inbound": "integration-api", "infisical-mesh-inbound": "infisical"} {
 			p, e := k.NetworkingV1().NetworkPolicies("os-protected").Get(ctx, name, meta.GetOptions{})
 			require.NoError(t, e)
@@ -623,13 +626,13 @@ func runTrafficInstall(t *testing.T, seed bool) []map[string]net.NetworkPolicySp
 			switch np.Name {
 			case "olares-headscale-ingress", "olares-headscale-lldap-ingress", "olares-zot-from-l4-gateway":
 				want = "http-compat/direct"
-			case "files-np", "opentelemetry-collector-np", "system-provider-np":
+			case "opentelemetry-collector-np", "system-provider-np":
 				want = "http-compat/mixed"
-			case "olares-headscale-nats-ingress", "olares-headscale-postgres-ingress":
+			case "files-np", "olares-headscale-nats-ingress", "olares-headscale-postgres-ingress":
 				want = "non-mesh/none"
 			case "system-middleware-np", "olares-fixture":
 				want = "non-mesh/mixed"
-			case "integration-mesh-inbound", "infisical-mesh-inbound", "mesh-inbound", "others-np", "olares-app-gateway-mesh-np":
+			case "mesh-control", "integration-mesh-inbound", "infisical-mesh-inbound", "mesh-inbound", "others-np", "olares-app-gateway-mesh-np":
 				want = "baseline/none"
 			case "underlayer-system-np", "os-system-np", "os-network-np", "os-protected-np", "user-space-np", "user-system-np", "allow-app-gateway-caller-jwt-jwks":
 				want = "baseline/mixed"
@@ -656,6 +659,8 @@ func runTrafficInstall(t *testing.T, seed bool) []map[string]net.NetworkPolicySp
 		}
 		require.Len(t, live.Items, wantCount)
 		t.Logf("Helm revision %d has %d reconciled policies", attempt, len(live.Items))
+		// Readiness can transiently drop after the preceding drift injection.
+		require.Eventually(t, func() bool { return probe() == 200 }, 10*time.Second, 100*time.Millisecond)
 		probeBeforeShutdown := probe()
 		require.NoError(t, process.Process.Signal(syscall.SIGTERM))
 		require.NoError(t, process.Wait())
