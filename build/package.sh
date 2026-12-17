@@ -47,6 +47,8 @@ for mod in "${PACKAGE_MODULE[@]}";do
         chart_path="${app}/config/user/helm-charts"
         if [ -d ${chart_path} ]; then
             ls ${chart_path} | while read chart; do
+                # Do not ship a retired chart's leftover Helm metadata.
+                [ -f "${chart_path}/${chart}/Chart.yaml" ] || continue
                 run_cmd "cp -rf ${chart_path}/${chart} ${APP_DIST}"
             done
         fi
