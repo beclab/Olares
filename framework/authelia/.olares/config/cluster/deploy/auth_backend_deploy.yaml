@@ -1,5 +1,9 @@
-
-
+{{- $direct := .Values.trafficAuth -}}
+{{- if $direct }}
+{{- if or (ne .Release.Namespace "os-framework") (not .Values.traffic) (not (dig "listeners" false (default dict .Values.trafficEntry))) (not (regexMatch "^beclab/auth@sha256:[a-f0-9]{64}$" (default "" $direct.image))) }}
+{{- fail "direct Auth requires policy handoff, Entry listeners and a reviewed Auth image" }}
+{{- end }}
+{{- end }}
 {{ $auth_rootpath := printf "%s%s" .Values.rootPath "/rootfs/auth" }}
 {{- $auth_secret := (lookup "v1" "Secret" .Release.Namespace "authelia-secrets") -}}
 {{- $jwt_secret := "" -}}
@@ -20,6 +24,11 @@
 {{- $nats_password = (index $auth_secret "data" "nats_password") -}}
 {{- $probe_secret = (index $auth_secret "data" "probe_secret") -}}
 {{- end -}}
+{{- if and $direct (or .Release.IsUpgrade $auth_secret) }}
+{{- if or (not $auth_secret) $auth_secret.metadata.deletionTimestamp (not $jwt_secret) (not $session_secret) (not $hmac_secret) (not $encryption_key) (not $redis_password) (not $pg_password) (not $nats_password) (not $probe_secret) }}
+{{- fail "direct Auth cannot rotate missing installation secrets" }}
+{{- end }}
+{{- end }}
 {{- $jwt_secret = (default (randAlphaNum 16 | b64enc) $jwt_secret) -}}
 {{- $session_secret = (default (randAlphaNum 16 | b64enc) $session_secret) -}}
 {{- $hmac_secret = (default (randAlphaNum 16 | b64enc) $hmac_secret) -}}
@@ -238,9 +247,11 @@ spec:
     metadata:
       labels:
         app: authelia-backend
+      annotations:
+        linkerd.io/inject: enabled
+        config.linkerd.io/proxy-enable-native-sidecar: "true"
     spec:
-      serviceAccountName: os-internal
-      serviceAccount: os-internal
+      serviceAccountName: authelia-backend
       priorityClassName: "system-cluster-critical"
       affinity:
         nodeAffinity:
@@ -285,11 +296,26 @@ spec:
           privileged: true
       containers:      
       - name: authelia
+        {{- if $direct }}
+        image: {{ $direct.image | quote }}
+        readinessProbe:
+          tcpSocket: {port: 9091}
+          timeoutSeconds: 2
+        {{- else }}
         image: beclab/auth:1.12.9-d9463fe8
+        {{- end }}
         imagePullPolicy: IfNotPresent
         ports:
         - containerPort: 9091
         env:
+        {{- if $direct }}
+        - name: OLARES_ENTRY_VERIFY
+          value: "true"
+        - name: OLARES_MESH_NAMESPACE
+          valueFrom:
+            fieldRef:
+              fieldPath: metadata.labels['linkerd.io/control-plane-ns']
+        {{- end }}
         - name: TZ
           value: UTC
         - name: NATS_HOST
