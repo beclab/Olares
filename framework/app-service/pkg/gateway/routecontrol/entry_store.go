@@ -1,0 +1,260 @@
+package routecontrol
+
+import (
+	"context"
+	"fmt"
+	"reflect"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/beclab/Olares/framework/app-service/pkg/access"
+
+	srr "github.com/beclab/Olares/framework/app-service/pkg/gateway/v1alpha1"
+	core "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/json"
+)
+
+func entryAccepted(o *unstructured.Unstructured, section string) bool {
+	if o.GetGeneration() <= 0 || o.GetDeletionTimestamp() != nil {
+		return false
+	}
+	policy := o.GetKind() != "HTTPRoute"
+	field, ref := "parents", "parentRef"
+	if policy {
+		field, ref = "ancestors", "ancestorRef"
+	}
+	parents, _, _ := unstructured.NestedSlice(o.Object, "status", field)
+	for _, raw := range parents {
+		item, _ := raw.(map[string]any)
+		parent, _, _ := unstructured.NestedMap(item, ref)
+		ns := parent["namespace"]
+		if ns == nil {
+			ns = o.GetNamespace()
+		}
+		if item["controllerName"] != "gateway.envoyproxy.io/gatewayclass-controller" || ns != defaultGatewayNS || parent["name"] != defaultGatewayName ||
+			(parent["kind"] != nil && parent["kind"] != "Gateway") || (parent["group"] != nil && parent["group"] != gatewayGVK.Group) ||
+			(parent["sectionName"] != section && (!policy || parent["sectionName"] != nil)) {
+			continue
+		}
+		conditions, _, _ := unstructured.NestedSlice(item, "conditions")
+		if entryConditions(conditions, o.GetGeneration(), "Accepted") && (policy || entryConditions(conditions, o.GetGeneration(), "ResolvedRefs")) {
+			return true
+		}
+	}
+	return false
+}
+
+func entryConditions(conditions []any, generation int64, key string) bool {
+	for _, item := range conditions {
+		c, _ := item.(map[string]any)
+		if c["type"] == key {
+			return generation > 0 && c["observedGeneration"] == generation && c["status"] == "True"
+		}
+	}
+	return false
+}
+
+// Never adopt a namesake, even if it has all expected labels. Every change
+// invalidates status until the gateway observes the new generation.
+func syncEntry(ctx context.Context, c client.Client, desired *unstructured.Unstructured, section string, remove bool) (bool, error) {
+	current := &unstructured.Unstructured{}
+	current.SetGroupVersionKind(desired.GroupVersionKind())
+	err := c.Get(ctx, client.ObjectKeyFromObject(desired), current)
+	if apierrors.IsNotFound(err) {
+		if remove {
+			return true, nil
+		}
+		return false, c.Create(ctx, desired.DeepCopy())
+	}
+	if err != nil {
+		return false, err
+	}
+	owner, want := metav1.GetControllerOf(current), metav1.GetControllerOf(desired)
+	if owner == nil || want == nil || owner.UID == "" || owner.UID != want.UID || current.GetLabels()[entryLabel] != string(want.UID) ||
+		owner.Name != want.Name || owner.Kind != want.Kind || owner.APIVersion != want.APIVersion {
+		return false, fmt.Errorf("foreign Entry object")
+	}
+	if current.GetDeletionTimestamp() != nil {
+		return false, nil
+	}
+	if remove {
+		uid, rv := current.GetUID(), current.GetResourceVersion()
+		if uid == "" || rv == "" {
+			return false, fmt.Errorf("unversioned Entry object")
+		}
+		return false, client.IgnoreNotFound(c.Delete(ctx, current, client.Preconditions{UID: &uid, ResourceVersion: &rv}))
+	}
+	if !reflect.DeepEqual(current.Object["spec"], desired.Object["spec"]) {
+		current.Object["spec"] = desired.Object["spec"]
+		return false, c.Update(ctx, current)
+	}
+	return entryAccepted(current, section), nil
+}
+
+// The receiver grants access. The route writer only verifies that grant and
+// cannot silently adopt a replacement or a broader namespace authorization.
+func verifyEntryGrant(ctx context.Context, c client.Reader, namespace string, uid types.UID) error {
+	grant := new(unstructured.Unstructured)
+	grant.SetGroupVersionKind(referenceGrantGVK)
+	key := client.ObjectKey{Namespace: authNamespace, Name: "entry-auth-" + namespace}
+	if err := c.Get(ctx, key, grant); err != nil {
+		return err
+	}
+	want := map[string]any{
+		"from": []any{
+			map[string]any{"group": gatewayGVK.Group, "kind": "HTTPRoute", "namespace": namespace},
+			map[string]any{"group": securityPolicyGVK.Group, "kind": "SecurityPolicy", "namespace": namespace},
+		},
+		"to": []any{map[string]any{"group": "", "kind": "Service", "name": authBackend}},
+	}
+	if uid == "" || grant.GetUID() != uid || grant.GetDeletionTimestamp() != nil || !reflect.DeepEqual(grant.Object["spec"], want) {
+		return fmt.Errorf("unbound Entry verification grant")
+	}
+	return nil
+}
+
+func entryDependencies(ctx context.Context, c client.Reader, r *srr.SharedRouteRegistry, pin types.UID, now time.Time) (entryPlan, error) {
+	var control core.Namespace
+	if err := c.Get(ctx, client.ObjectKey{Name: access.Namespace}, &control); err != nil {
+		return entryPlan{}, err
+	}
+	if pin == "" || control.UID != pin || control.DeletionTimestamp != nil || r.UID == "" {
+		return entryPlan{}, fmt.Errorf("invalid Entry enrollment")
+	}
+	// The receiver owns the grant. Scope each enrollment to one SRR UID.
+	grant := new(unstructured.Unstructured)
+	grant.SetGroupVersionKind(referenceGrantGVK)
+	if err := c.Get(ctx, client.ObjectKey{Namespace: authNamespace, Name: "entry-auth-" + r.Namespace}, grant); err != nil {
+		return entryPlan{}, err
+	}
+	var b EntryBinding
+	data := grant.GetAnnotations()[access.Group+"/"+string(r.UID)]
+	if issues, e := json.UnmarshalStrict([]byte(data), &b); e != nil || len(issues) > 0 || grant.GetDeletionTimestamp() != nil || grant.GetUID() == "" || b.GrantUID != grant.GetUID() || grant.GetAnnotations()[access.InstallationKey] != string(pin) {
+		return entryPlan{}, fmt.Errorf("invalid Entry enrollment")
+	}
+	plan, err := b.compile(r, now)
+	if err != nil {
+		return entryPlan{}, err
+	}
+	owner, err := entryOwner(ctx, c, b.Owner)
+	if err != nil || owner.OwnerUID != b.OwnerUID || owner.CreatorUID != b.CreatorUID || owner.Zone != b.Zone {
+		return entryPlan{}, fmt.Errorf("unbound Entry owner")
+	}
+	var ns core.Namespace
+	if err = c.Get(ctx, client.ObjectKey{Name: r.Namespace}, &ns); err != nil {
+		return entryPlan{}, err
+	}
+	if ns.Labels[entryNamespaceLabel] != "true" || ns.UID != b.NamespaceUID || ns.DeletionTimestamp != nil || ns.Status.Phase != core.NamespaceActive {
+		return entryPlan{}, fmt.Errorf("unbound Entry namespace")
+	}
+	var registries srr.SharedRouteRegistryList
+	if err = c.List(ctx, &registries); err != nil {
+		return entryPlan{}, err
+	}
+	if registries.Continue != "" {
+		return entryPlan{}, fmt.Errorf("incomplete Entry inventory")
+	}
+	for _, other := range registries.Items {
+		if other.UID == r.UID || other.Spec.RouteMode == srr.RouteModeDirect {
+			continue
+		}
+		for _, host := range other.Spec.HostPatterns {
+			host = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), ".")
+			if slices.ContainsFunc(r.Spec.HostPatterns, func(h string) bool {
+				return h == host || host == "*" || strings.HasPrefix(host, "*.") && strings.HasSuffix(h, host[1:])
+			}) {
+				return entryPlan{}, fmt.Errorf("ambiguous Entry authority")
+			}
+		}
+	}
+	service := func(namespace, name string, uid types.UID, port int32) error {
+		var svc core.Service
+		if err := c.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, &svc); err != nil {
+			return err
+		}
+		if svc.UID != uid || svc.DeletionTimestamp != nil || svc.Spec.Type == core.ServiceTypeExternalName || len(svc.Spec.Selector) == 0 ||
+			!slices.ContainsFunc(svc.Spec.Ports, func(p core.ServicePort) bool { return p.Port == port && p.Protocol == core.ProtocolTCP }) {
+			return fmt.Errorf("unbound Entry service")
+		}
+		return nil
+	}
+	if err = service(r.Namespace, r.Spec.Upstream.ServiceName, b.ServiceUID, r.Spec.Upstream.Port); err != nil {
+		return entryPlan{}, err
+	}
+	if plan.auth != nil {
+		if err = verifyEntryGrant(ctx, c, r.Namespace, b.GrantUID); err != nil {
+			return entryPlan{}, err
+		}
+		if err = service(authNamespace, authBackend, b.AuthUID, 9091); err != nil {
+			return entryPlan{}, err
+		}
+	}
+	if err = entryGatewayReady(ctx, c, plan.auth != nil); err != nil {
+		return entryPlan{}, err
+	}
+	return plan, nil
+}
+
+func withdrawEntry(ctx context.Context, c client.Client, r *srr.SharedRouteRegistry) error {
+	// Observe removal of the business route before detaching its protection.
+	for _, key := range []struct{ kind, name string }{{"HTTPRoute", r.Name}, {"HTTPRoute", r.Name + "-l4-authz"}, {"SecurityPolicy", r.Name + "-entry-auth"}} {
+		o := &unstructured.Unstructured{}
+		o.SetGroupVersionKind(gatewayGVK.GroupVersion().WithKind(key.kind))
+		if key.kind == "SecurityPolicy" {
+			o.SetGroupVersionKind(securityPolicyGVK)
+		}
+		o.SetNamespace(r.Namespace)
+		o.SetName(key.name)
+		setOwnerSRR(o, r)
+		done, err := syncEntry(ctx, c, o, "", true)
+		if err != nil || !done {
+			return err
+		}
+	}
+	return nil
+}
+
+func reconcileEntry(ctx context.Context, c client.Client, r *srr.SharedRouteRegistry, pin types.UID, now time.Time) (ReconcileResult, error) {
+	pending := ReconcileResult{Status: metav1.ConditionFalse, Reason: "AwaitingDataPlane", Message: "Entry dependencies are not ready"}
+	p, err := entryDependencies(ctx, c, r, pin, now)
+	if err != nil {
+		if cleanup := withdrawEntry(ctx, c, r); cleanup != nil {
+			return pending, cleanup
+		}
+		return pending, err
+	}
+	if p.auth != nil {
+		auth, authErr := syncEntry(ctx, c, p.auth, authSection, false)
+		policy, policyErr := syncEntry(ctx, c, p.policy, businessSection, false)
+		if !auth || !policy {
+			// An unattached policy cannot become Accepted until its HTTPRoute
+			// exists. Stage a rule without a backend, including on loss of trust.
+			rules, _, _ := unstructured.NestedSlice(p.business.Object, "spec", "rules")
+			delete(rules[0].(map[string]any), "backendRefs")
+			if err := unstructured.SetNestedSlice(p.business.Object, rules, "spec", "rules"); err != nil {
+				return pending, err
+			}
+			if _, err := syncEntry(ctx, c, p.business, businessSection, false); err != nil {
+				return pending, err
+			}
+			if authErr != nil {
+				return pending, authErr
+			}
+			return pending, policyErr
+		}
+	}
+	if ready, err := syncEntry(ctx, c, p.business, businessSection, false); !ready || err != nil {
+		return pending, err
+	}
+	reason := ReasonReconciled
+	if r.Name == "sys-desktop" {
+		reason = desktopReady
+	}
+	return ReconcileResult{Status: metav1.ConditionTrue, Reason: reason, Message: "Entry references accepted", HTTPRouteName: r.Name}, nil
+}
