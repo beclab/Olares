@@ -132,8 +132,8 @@ func credentialGuard(ctx context.Context, c client.Reader) error {
 	return nil
 }
 
-func retireTenantProxy(ctx context.Context, c client.Client, cfg *action.Configuration, user, admin string) error {
-	if err := systemaccess.Install(ctx, c, user); err != nil {
+func retireTenantProxy(ctx context.Context, c client.Client, cfg *action.Configuration, user, admin string, completedWizard bool) error {
+	if err := systemaccess.InstallUser(ctx, c, user, completedWizard); err != nil {
 		return err
 	}
 	name := "systemserver"
