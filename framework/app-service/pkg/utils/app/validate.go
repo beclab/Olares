@@ -22,7 +22,6 @@ import (
 	"github.com/beclab/Olares/framework/app-service/pkg/users/userspace"
 	"github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
 	sysv1alpha1 "github.com/beclab/api/api/sys.bytetrade.io/v1alpha1"
-	"github.com/beclab/api/pkg/generated/clientset/versioned/scheme"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/utils"
 
@@ -30,7 +29,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/runtime/schema"
+
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/sets"
 	"k8s.io/client-go/kubernetes"
@@ -417,7 +416,7 @@ func CheckUserRole(appConfig *appcfg.ApplicationConfig, owner string) error {
 }
 
 // CheckAppRequirement checks cluster resources using the monitoring service.
-func CheckAppRequirement(token string, appConfig *appcfg.ApplicationConfig, op v1alpha1.OpType) (constants.ResourceType, constants.ResourceConditionType, error) {
+func CheckAppRequirement(appConfig *appcfg.ApplicationConfig, op v1alpha1.OpType) (constants.ResourceType, constants.ResourceConditionType, error) {
 	ctx := context.Background()
 	if _, dimensions := resourceStateFromConfig(appConfig); dimensions.Memory {
 		config, err := ctrl.GetConfig()
@@ -426,18 +425,18 @@ func CheckAppRequirement(token string, appConfig *appcfg.ApplicationConfig, op v
 		}
 		ctx = NewAdmissionSampler(config)(ctx)
 	}
-	return CheckAppRequirementWithContext(ctx, token, appConfig, op)
+	return CheckAppRequirementWithContext(ctx, appConfig, op)
 }
 
 // CheckAppRequirementWithContext uses the live sample shared by the admission checks.
-func CheckAppRequirementWithContext(ctx context.Context, token string, appConfig *appcfg.ApplicationConfig, op v1alpha1.OpType) (constants.ResourceType, constants.ResourceConditionType, error) {
+func CheckAppRequirementWithContext(ctx context.Context, appConfig *appcfg.ApplicationConfig, op v1alpha1.OpType) (constants.ResourceType, constants.ResourceConditionType, error) {
 	required, dimensions := resourceStateFromConfig(appConfig)
 	var metrics *prometheus.ClusterMetrics
 	var err error
 	if dimensions.Memory {
-		metrics, err = GetAdmissionMetrics(ctx, token)
+		metrics, err = GetAdmissionMetrics(ctx)
 	} else {
-		metrics, err = getClusterMetrics(ctx, token, nil)
+		metrics, err = getClusterMetrics(ctx, nil)
 	}
 	if err != nil {
 		return "", "", err
@@ -522,70 +521,48 @@ type usage struct {
 	allocatable *resource.Quantity
 }
 
-func getClusterMetrics(ctx context.Context, token string, memory nodememory.Snapshot) (*prometheus.ClusterMetrics, error) {
-	config := rest.Config{
-		Host:        constants.KubeSphereAPIHost,
-		BearerToken: token,
-		APIPath:     "/kapis",
-		ContentConfig: rest.ContentConfig{
-			GroupVersion: &schema.GroupVersion{
-				Group:   "monitoring.kubesphere.io",
-				Version: "v1alpha3",
-			},
-			NegotiatedSerializer: scheme.Codecs.WithoutConversion(),
-		},
-	}
+var clusterMetricsEndpoint = prometheus.Endpoint
 
-	client, err := rest.RESTClientFor(&config)
+// Background operations have no login session. Use the same fixed cluster
+// queries as KubeSphere and never interpret missing samples as free capacity.
+func getClusterMetrics(ctx context.Context, memory nodememory.Snapshot) (*prometheus.ClusterMetrics, error) {
+	client, err := prometheus.New(clusterMetricsEndpoint)
 	if err != nil {
 		return nil, err
 	}
-
-	metricParam := "cluster_cpu_usage|cluster_cpu_total|cluster_memory_usage_wo_cache|cluster_memory_total|cluster_disk_size_usage|cluster_disk_size_capacity|cluster_pod_running_count|cluster_pod_quota$"
-
-	if nodememory.Enabled(ctx) {
-		metricParam = "cluster_cpu_usage|cluster_cpu_total|cluster_disk_size_usage|cluster_disk_size_capacity$"
-	}
-
-	client.Client.Timeout = 2 * time.Second
-	res := client.Get().Resource("cluster").
-		Param("metrics_filter", metricParam).Do(ctx)
-
-	if res.Error() != nil {
-		return nil, res.Error()
-	}
-
-	var metrics Metrics
-	data, err := res.Raw()
-	if err != nil {
-		return nil, err
-	}
-
-	err = json.Unmarshal(data, &metrics)
-	if err != nil {
-		return nil, err
-	}
-
 	var clusterMetrics prometheus.ClusterMetrics
-	for _, m := range metrics.Results {
-		switch m.MetricName {
-		case "cluster_cpu_usage":
-			clusterMetrics.CPU.Usage = getValue(&m)
-		case "cluster_cpu_total":
-			clusterMetrics.CPU.Total = getValue(&m)
-
-		case "cluster_disk_size_usage":
-			clusterMetrics.Disk.Usage = getValue(&m)
-		case "cluster_disk_size_capacity":
-			clusterMetrics.Disk.Total = getValue(&m)
-
-		case "cluster_memory_total":
-			clusterMetrics.Memory.Total = getValue(&m)
-		case "cluster_memory_usage_wo_cache":
-			clusterMetrics.Memory.Usage = getValue(&m)
-		}
+	fields := map[string]*float64{
+		"cluster_cpu_total":          &clusterMetrics.CPU.Total,
+		"cluster_cpu_usage":          &clusterMetrics.CPU.Usage,
+		"cluster_disk_size_capacity": &clusterMetrics.Disk.Total,
+		"cluster_disk_size_usage":    &clusterMetrics.Disk.Usage,
 	}
-
+	if !nodememory.Enabled(ctx) {
+		fields["cluster_memory_total"] = &clusterMetrics.Memory.Total
+		fields["cluster_memory_usage_wo_cache"] = &clusterMetrics.Memory.Usage
+	}
+	names := make([]string, 0, len(fields))
+	for name := range fields {
+		names = append(names, name)
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	for _, m := range client.GetNamedMetrics(ctx, names, time.Now(), prometheus.QueryOptions{Level: prometheus.LevelCluster}) {
+		values := m.MetricData.MetricValues
+		dest := fields[m.MetricName]
+		if dest == nil || m.Error != "" || len(values) != 1 || values[0].Sample == nil {
+			return nil, fmt.Errorf("missing cluster metric %s", m.MetricName)
+		}
+		n := values[0].Sample[1]
+		if n < 0 || math.IsNaN(n) || math.IsInf(n, 0) {
+			return nil, fmt.Errorf("invalid cluster metric %s", m.MetricName)
+		}
+		*dest = n
+		delete(fields, m.MetricName)
+	}
+	if len(fields) > 0 {
+		return nil, errors.New("incomplete cluster metrics")
+	}
 	if memory != nil {
 		total := memory.Cluster()
 		clusterMetrics.MemoryAdmissionReserve = new(total.Available - memory.Headroom())
@@ -595,7 +572,7 @@ func getClusterMetrics(ctx context.Context, token string, memory nodememory.Snap
 }
 
 // GetAdmissionMetrics returns cluster facts for a preflight using the operation's shared sample.
-func GetAdmissionMetrics(ctx context.Context, token string) (*prometheus.ClusterMetrics, error) {
+func GetAdmissionMetrics(ctx context.Context) (*prometheus.ClusterMetrics, error) {
 	memory, err := nodememory.FromContext(ctx)
 	if err != nil {
 		return nil, err
@@ -603,15 +580,15 @@ func GetAdmissionMetrics(ctx context.Context, token string) (*prometheus.Cluster
 	if memory == nil {
 		return nil, errors.New("missing live memory sample for admission")
 	}
-	return getClusterMetrics(ctx, token, memory)
+	return getClusterMetrics(ctx, memory)
 }
 
 // GetClusterResource returns cluster resource metrics and cluster arches.
-func GetClusterResource(token string) (*prometheus.ClusterMetrics, []string, error) {
+func GetClusterResource(ctx context.Context) (*prometheus.ClusterMetrics, []string, error) {
 	supportArch := make([]string, 0)
 	arches := sets.String{}
 
-	clusterMetrics, err := getClusterMetrics(context.Background(), token, nil)
+	clusterMetrics, err := getClusterMetrics(ctx, nil)
 	if err != nil {
 		return nil, supportArch, err
 	}
@@ -658,13 +635,6 @@ func GetClusterResource(token string) (*prometheus.ClusterMetrics, []string, err
 		supportArch = append(supportArch, arch)
 	}
 	return clusterMetrics, supportArch, nil
-}
-
-func getValue(m *kubesphere.Metric) float64 {
-	if len(m.MetricData.MetricValues) == 0 {
-		return 0.0
-	}
-	return m.MetricData.MetricValues[0].Sample[1]
 }
 
 // CheckUserResRequirement check if the user has enough resources for application install/upgrade.
