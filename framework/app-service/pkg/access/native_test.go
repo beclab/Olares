@@ -166,3 +166,26 @@ func TestBootstrapLauncherIdentity(t *testing.T) {
 		})
 	}
 }
+
+func TestWizardSource(t *testing.T) {
+	const ns = "user-space-alice"
+	src := map[string]string{"namespaceType": "UserSpace", "application": "wizard", "serviceAccount": "bfl-wizard"}
+	sa := &core.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: "bfl-wizard", Namespace: ns, UID: "account"}}
+	for _, rel := range []string{"wizard", "wizard-alice", "wizard-bob", ""} {
+		d := &apps.Deployment{ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: "wizard", UID: "work", Labels: map[string]string{"app.kubernetes.io/managed-by": "Helm"}, Annotations: map[string]string{"meta.helm.sh/release-name": rel, "meta.helm.sh/release-namespace": ns}}}
+		d.Spec.Selector = &metav1.LabelSelector{MatchLabels: map[string]string{"app": "wizard"}}
+		d.Spec.Template.Labels = d.Spec.Selector.MatchLabels
+		d.Spec.Template.Annotations = map[string]string{"linkerd.io/inject": "enabled"}
+		d.Spec.Template.Spec.ServiceAccountName = sa.Name
+		r := Registry{Client: fake.NewClientset(d, sa), Dynamic: dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{Applications: "ApplicationList"})}
+		w, err := r.Source(t.Context(), ns, "tenant", src)
+		require.NoError(t, err)
+		if rel == "wizard" || rel == "wizard-alice" {
+			require.Equal(t, sa.UID, w.Instance.AccountUID)
+			require.Equal(t, d.UID, w.Instance.WorkloadUID)
+			require.Equal(t, "alice", w.Instance.Owner)
+		} else {
+			require.Empty(t, w.Instance.WorkloadUID)
+		}
+	}
+}

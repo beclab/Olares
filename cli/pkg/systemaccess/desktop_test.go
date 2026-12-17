@@ -125,7 +125,7 @@ func testingClient(objects ...client.Object) *recordingClient {
 }
 
 func install(ctx context.Context, c client.Client, user string, interval time.Duration) error {
-	return installGrants(ctx, c, user, interval, DesktopRead)
+	return installUserGrants(ctx, c, user, interval, false, DesktopRead)
 }
 
 func TestInstallWaitsAndResumes(t *testing.T) {
@@ -212,8 +212,9 @@ func TestInstallWaitsAndResumes(t *testing.T) {
 	// Publication of desktop permissions alone cannot unlock the launcher.
 	boundedGrant, cancelGrant := context.WithTimeout(ctx, 100*time.Millisecond)
 	defer cancelGrant()
-	require.ErrorIs(t, installGrants(boundedGrant, c, "alice", time.Millisecond, DesktopRead, LauncherRead, DesktopOperations), context.DeadlineExceeded)
-	for _, pair := range []struct{ set, policy, sa string }{{"bfl-app-list-v1", "bfl-list-own-apps", "bytetrade-controller"}, {"desktop-operations-v1", "desktop-operations", "system-frontend"}} {
+	require.ErrorIs(t, installUserGrants(boundedGrant, c, "alice", time.Millisecond, false, DesktopRead, LauncherRead, DesktopOperations, DesktopVault, WizardVault), context.DeadlineExceeded)
+	for _, pair := range []struct{ set, policy, sa string }{{"bfl-app-list-v1", "bfl-list-own-apps", "bytetrade-controller"}, {"desktop-operations-v1", "desktop-operations", "system-frontend"},
+		{"vault-rpc-v1", "desktop-vault", "system-frontend"}, {"vault-rpc-v1", "wizard-vault", "bfl-wizard"}} {
 		for _, old := range []*unstructured.Unstructured{set, policy} {
 			next := &unstructured.Unstructured{}
 			next.SetGroupVersionKind(old.GroupVersionKind())
@@ -230,8 +231,36 @@ func TestInstallWaitsAndResumes(t *testing.T) {
 			require.NoError(t, err)
 			pub := state["publication"].(map[string]any)
 			pub["uid"] = string(next.GetUID())
+			if next.GetKind() == "AppCapabilitySet" && pair.set == "vault-rpc-v1" {
+				receiver := pub["receiver"].(map[string]any)
+				receiver["port"], receiver["targetPort"] = int64(3000), int64(3000)
+				receiver["selector"] = map[string]any{"app": "vault-server"}
+				require.Equal(t, "bfl-vault", field(next, "spec", "target", "serviceAccount"))
+			}
 			if next.GetKind() == "AppAccessPolicy" {
 				pub["targetUID"] = "uid-" + pair.set
+			}
+			if next.GetName() == "wizard-vault" {
+				caps, _, _ := unstructured.NestedStringSlice(next.Object, "spec", "system", "capabilities")
+				require.ElementsMatch(t, []string{"rpc", "preflight"}, caps)
+				state["phase"] = "Blocked"
+				state["reason"] = "NoVerifiedBinding"
+				state["matchedInstances"] = int64(0)
+				delete(state, "identities")
+				delete(state, "validUntil")
+				next.Object["status"] = state
+				require.NoError(t, c.Client.Update(ctx, next))
+				deadline, stop := context.WithTimeout(ctx, 50*time.Millisecond)
+				require.ErrorIs(t, installUserGrants(deadline, c, "alice", time.Millisecond, false, WizardVault), context.DeadlineExceeded)
+				stop()
+				upgraded, cancelUpgrade := context.WithTimeout(ctx, time.Second)
+				require.NoError(t, installUserGrants(upgraded, c, "alice", time.Millisecond, true, WizardVault))
+				cancelUpgrade()
+				state["phase"] = "Applied"
+				state["reason"] = "ResourcesConverged"
+				state["validUntil"] = time.Now().Add(time.Minute).UTC().Format(time.RFC3339)
+				state["matchedInstances"] = int64(1)
+				state["identities"] = map[string]any{"user-space-alice": strings.Repeat("a", 64)}
 			}
 			next.Object["status"] = state
 			require.NoError(t, c.Client.Update(ctx, next))
@@ -245,7 +274,7 @@ func TestInstallWaitsAndResumes(t *testing.T) {
 	revoke := &revokingClient{Client: c, policy: policy}
 	require.ErrorContains(t, install(bounded, revoke, "alice", time.Millisecond), "permanently revoked")
 	require.Nil(t, revoke.policy)
-	require.Equal(t, []string{"app-service-api-v1", "desktop-read-system-envs", "bfl-app-list-v1", "desktop-operations-v1", "bfl-list-own-apps", "desktop-operations"}, c.writes)
+	require.Equal(t, []string{"app-service-api-v1", "desktop-read-system-envs", "bfl-app-list-v1", "desktop-operations-v1", "vault-rpc-v1", "wizard-vault", "bfl-list-own-apps", "desktop-operations", "desktop-vault"}, c.writes)
 }
 
 func TestRejectUnsafeBootstrap(t *testing.T) {

@@ -69,7 +69,7 @@ func TestPackagedDesktopAccess(t *testing.T) {
 		Arg: &common.Argument{User: &common.User{UserName: "alice"}},
 	}}}
 	require.ErrorContains(t, action.Execute(run), "unmanaged or replaced namespace")
-	for _, raw := range []string{systemaccess.DesktopRead, systemaccess.LauncherRead, systemaccess.DesktopOperations} {
+	for _, raw := range []string{systemaccess.DesktopRead, systemaccess.LauncherRead, systemaccess.DesktopOperations, systemaccess.DesktopVault, systemaccess.WizardVault} {
 		dec := yaml.NewYAMLOrJSONDecoder(strings.NewReader(raw), 4096)
 		for _, kind := range []string{"AppCapabilitySet", "AppAccessPolicy"} {
 			obj := &unstructured.Unstructured{}
@@ -78,6 +78,25 @@ func TestPackagedDesktopAccess(t *testing.T) {
 			key := client.ObjectKeyFromObject(obj)
 			require.NoError(t, c.Create(ctx, obj.DeepCopy(), client.DryRunAll, &client.CreateOptions{FieldValidation: metav1.FieldValidationStrict}))
 			require.True(t, apierrors.IsNotFound(c.Get(ctx, key, obj)))
+			if key.Name == "vault-rpc-v1" {
+				caps, found, err := unstructured.NestedSlice(obj.Object, "spec", "capabilities")
+				require.NoError(t, err)
+				require.True(t, found)
+				require.Len(t, caps, 2)
+				for i, method := range []string{"POST", "OPTIONS"} {
+					cap := caps[i].(map[string]any)
+					require.Equal(t, method, cap["method"])
+					require.Equal(t, "RegularExpression", cap["pathType"])
+					pattern := cap["path"].(string)
+					require.Regexp(t, pattern, "/server")
+					require.Regexp(t, pattern, "/server/")
+					require.NotRegexp(t, pattern, "/server/admin")
+					require.NotRegexp(t, pattern, "/other/server")
+					sources := cap["allowedSources"].([]any)
+					require.Len(t, sources, 2-i)
+					require.Equal(t, "bfl-wizard", sources[0].(map[string]any)["serviceAccount"])
+				}
+			}
 		}
 
 	}
