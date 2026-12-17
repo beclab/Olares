@@ -1,7 +1,12 @@
 package upgrade
 
 import (
+	core "k8s.io/api/core/v1"
+	rbac "k8s.io/api/rbac/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"os"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"strings"
 	"testing"
 
@@ -47,5 +52,45 @@ func TestRetireTenantProxy(t *testing.T) {
 		}
 		r.Hooks = []*release.Hook{{Name: "unexpected"}}
 		require.Error(t, checkTenantProxy(&r, name, "alice"))
+	}
+}
+
+func TestOrphanedProxyResources(t *testing.T) {
+	ctx := t.Context()
+	meta := metav1.ObjectMeta{Name: "user-backend", Namespace: "user-system-alice", UID: "legacy", Labels: map[string]string{"app.kubernetes.io/managed-by": "Helm"}, Annotations: map[string]string{"meta.helm.sh/release-name": "systemserver-alice", "meta.helm.sh/release-namespace": "user-space-alice"}}
+	sa := &core.ServiceAccount{ObjectMeta: meta}
+	rb := &rbac.ClusterRoleBinding{ObjectMeta: *meta.DeepCopy(), RoleRef: rbac.RoleRef{APIGroup: rbac.GroupName, Kind: "ClusterRole", Name: "backend:files-provider"}, Subjects: []rbac.Subject{{Kind: "ServiceAccount", Namespace: meta.Namespace, Name: meta.Name}}}
+	rb.Name, rb.Namespace, rb.UID = "backend:alice:user-backend:files-provider", "", "binding"
+	for _, fault := range []string{"", "foreign", "subject", "changed"} {
+		t.Run(fault, func(t *testing.T) {
+			a, b := sa.DeepCopy(), rb.DeepCopy()
+			if fault == "foreign" {
+				delete(a.Annotations, "meta.helm.sh/release-name")
+			}
+			if fault == "subject" {
+				b.Subjects[0].Namespace = "user-system-bob"
+			}
+			c := fake.NewClientBuilder().WithObjects(a, b).Build()
+			found, err := proxyInventory(ctx, c, "systemserver-alice", "alice")
+			if fault == "foreign" || fault == "subject" {
+				require.Error(t, err)
+				require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(a), a))
+				return
+			}
+			require.NoError(t, err)
+			require.Len(t, found, 2)
+			if fault == "changed" {
+				require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(b), b))
+				b.Subjects[0].Namespace = "user-system-bob"
+				require.NoError(t, c.Update(ctx, b))
+				require.Error(t, removeProxyRemainder(ctx, c, "systemserver-alice", "alice", found))
+				require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(a), a))
+				return
+			}
+			require.NoError(t, removeProxyRemainder(ctx, c, "systemserver-alice", "alice", found))
+			found, err = proxyInventory(ctx, c, "systemserver-alice", "alice")
+			require.NoError(t, err)
+			require.Empty(t, found)
+		})
 	}
 }
