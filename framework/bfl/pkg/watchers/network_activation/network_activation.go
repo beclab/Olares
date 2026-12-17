@@ -334,16 +334,19 @@ func (s *Subscriber) applyRenewCertCronJob(ctx context.Context, expiredAt string
 	expiredTime := parsedTime.AddDate(0, 0, certmanager.DefaultAheadRenewalCertDays)
 	schedule := fmt.Sprintf(certmanager.ReDownloadCertCronJobScheduleFormat, expiredTime.Minute(), expiredTime.Hour(), expiredTime.Day(), int(expiredTime.Month()))
 
-	_, err = s.client.Kubernetes().CoreV1().ServiceAccounts(constants.Namespace).Get(ctx, certmanager.RefreshServiceAccount, metav1.GetOptions{})
-	if err != nil && !errors.IsNotFound(err) {
+	account, err := s.client.Kubernetes().CoreV1().ServiceAccounts(constants.Namespace).Get(ctx, certmanager.RefreshServiceAccount, metav1.GetOptions{})
+	if err != nil {
 		return fmt.Errorf("get BFL certificate refresh ServiceAccount: %w", err)
 	}
-	cronjob := renewCertCronJob(constants.Namespace, schedule, err == nil)
+	if account.DeletionTimestamp != nil || account.UID == "" {
+		return fmt.Errorf("unavailable certificate refresh account in %s", constants.Namespace)
+	}
+	cronjob := renewCertCronJob(constants.Namespace, schedule)
 	_, err = s.client.Kubernetes().BatchV1().CronJobs(constants.Namespace).Apply(ctx, cronjob, metav1.ApplyOptions{FieldManager: constants.ApplyPatchFieldManager})
 	return err
 }
 
-func renewCertCronJob(namespace, schedule string, mesh bool) *batchapply.CronJobApplyConfiguration {
+func renewCertCronJob(namespace, schedule string) *batchapply.CronJobApplyConfiguration {
 	forbidConcurrent := batchV1.ForbidConcurrent
 	restartOnFailure := corev1.RestartPolicyOnFailure
 	cronjob := batchapply.CronJob(certmanager.ReDownloadCertCronJobName, namespace)
@@ -354,27 +357,23 @@ func renewCertCronJob(namespace, schedule string, mesh bool) *batchapply.CronJob
 	}
 	cronjob.Spec.JobTemplate = batchapply.JobTemplateSpec()
 	cronjob.Spec.JobTemplate.Spec = batchapply.JobSpec()
-	cronjob.Spec.JobTemplate.Spec.Template = applyCorev1.PodTemplateSpec()
-	if mesh {
-		cronjob.Spec.JobTemplate.Spec.Template.WithLabels(map[string]string{"app.kubernetes.io/name": certmanager.RefreshServiceAccount}).
-			WithAnnotations(map[string]string{
-				"linkerd.io/inject":                             "enabled",
-				"config.linkerd.io/proxy-enable-native-sidecar": "true",
-			})
-	}
-	cronjob.Spec.JobTemplate.Spec.Template.Spec = applyCorev1.PodSpec()
-	if mesh {
-		cronjob.Spec.JobTemplate.Spec.Template.Spec.WithServiceAccountName(certmanager.RefreshServiceAccount)
-	}
-	cronjob.Spec.JobTemplate.Spec.Template.Spec.RestartPolicy = &restartOnFailure
-	cronjob.Spec.JobTemplate.Spec.Template.Spec.Containers = []applyCorev1.ContainerApplyConfiguration{{
+	template := applyCorev1.PodTemplateSpec()
+	cronjob.Spec.JobTemplate.Spec.Template = template
+	template.WithLabels(map[string]string{"app.kubernetes.io/name": certmanager.RefreshServiceAccount}).
+		WithAnnotations(map[string]string{
+			"linkerd.io/inject":                             "enabled",
+			"config.linkerd.io/proxy-enable-native-sidecar": "true",
+		})
+	template.Spec = applyCorev1.PodSpec().WithServiceAccountName(certmanager.RefreshServiceAccount)
+	template.Spec.RestartPolicy = &restartOnFailure
+	template.Spec.Containers = []applyCorev1.ContainerApplyConfiguration{{
 		Name:  pointer.String("trigger"),
 		Image: pointer.String("busybox:1.28"),
 		Command: []string{
 			"wget",
 			"--header",
 			"X-FROM-CRONJOB: true",
-			"-qSO - ",
+			"-qS", "-O", "/dev/null",
 			fmt.Sprintf(certmanager.ReDownloadCertificateAPIFormat, namespace),
 		},
 	}}
