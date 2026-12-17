@@ -365,3 +365,20 @@ func protectsGrants(g *admission.ValidatingWebhookConfiguration) bool {
 func empty(s *metav1.LabelSelector) bool {
 	return s == nil || len(s.MatchLabels)+len(s.MatchExpressions) == 0
 }
+
+// UserCharts also handles an installer directory reused across releases.
+// Copying the current wizard does not remove obsolete chart directories.
+func UserCharts(dir string, bundled bool) ([]string, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, fmt.Errorf("list system charts: %w", err)
+	}
+	var charts []string
+	for _, entry := range entries {
+		if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") || (bundled && entry.Name() == "systemserver") {
+			continue
+		}
+		charts = append(charts, entry.Name())
+	}
+	return charts, nil
+}
