@@ -397,8 +397,8 @@ spec:
       labels:
         tier: image-service
     spec:
-      serviceAccount: os-internal
-      serviceAccountName: os-internal
+      serviceAccount: image-service
+      serviceAccountName: image-service
       priorityClassName: "system-cluster-critical"
       containers:
         - name: image-service
