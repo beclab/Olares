@@ -8,6 +8,7 @@ import (
 	"github.com/beclab/Olares/framework/app-service/pkg/security"
 	"github.com/beclab/Olares/framework/app-service/pkg/trafficpolicy/network"
 	appv1 "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
+	iam "github.com/beclab/api/iam/v1alpha2"
 	core "k8s.io/api/core/v1"
 	rbac "k8s.io/api/rbac/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -27,6 +28,7 @@ func syncDependencies(ctx context.Context, c client.Client, uid types.UID) error
 	}
 	const credentials = "olares-application-credentials"
 	const revisions = "olares-application-releases"
+	const inputs = "olares-tenant-inputs"
 	var managers appv1.ApplicationManagerList
 	if err := c.List(ctx, &managers); err != nil {
 		return err
@@ -35,12 +37,37 @@ func syncDependencies(ctx context.Context, c client.Client, uid types.UID) error
 		return fmt.Errorf("incomplete manager inventory")
 	}
 	index := network.BuildIndex(nil, managers.Items, nil, nil)
-	wanted := map[string]map[string]bool{credentials: {}, revisions: {}}
+	// Validate issuer-owned namespaces for the launcher's Helm history.
+	// The UID keeps a replacement user from inheriting a previous installation.
+	users := map[string]types.UID{}
+	var tenants iam.UserList
+	if err := c.List(ctx, &tenants); err != nil {
+		return err
+	}
+	if tenants.Continue != "" || tenants.ResourceVersion == "" {
+		return fmt.Errorf("incomplete user inventory")
+	}
+	for i := range tenants.Items {
+		u := &tenants.Items[i]
+		users[u.Name] = u.UID
+	}
+	wanted := map[string]map[string]bool{credentials: {}, revisions: {}, inputs: {}}
 	for i := range spaces.Items {
 		ns := &spaces.Items[i]
 		n, l := ns.Name, ns.Labels
 		if n == access.Namespace || ns.DeletionTimestamp != nil || ns.Status.Phase != core.NamespaceActive || security.IsPublicNamespace(n) {
 			continue
+		}
+		owner := l[security.NamespaceOwnerLabel]
+		if owner != "" && users[owner] != "" && l[security.TenantUID] == string(users[owner]) {
+			switch {
+			case n == "user-space-"+owner && l[security.NamespaceTypeLabel] == security.UserSpace:
+				wanted[revisions][n] = true
+				continue
+			case n == "user-system-"+owner && l[security.NamespaceTypeLabel] == security.Internal:
+				wanted[inputs][n] = true
+				continue
+			}
 		}
 		if index.HelmNamespace(ns) {
 			wanted[revisions][n] = true

@@ -6,7 +6,7 @@ metadata:
     provider-registry-ref: user-space-{{ .Values.bfl.username }}/files
     provider-service-ref: files-service.os-framework:80
 rules:
-- nonResourceURLs: ["*"]
+- nonResourceURLs: ["/api/*", "/provider/*", "/seahub/*", "/seafhttp/*", "/upload/*", "/videos/*", "/system/configuration/encoding", "/System/Configuration/encoding"]
   verbs: ["*"]
 
 ---
@@ -18,7 +18,7 @@ metadata:
     provider-registry-ref: {{ .Values.bfl.username }}/files
     provider-service-ref: files-service.os-framework:80
 rules:
-- nonResourceURLs: ["*"]
+- nonResourceURLs: ["/api/*", "/provider/*", "/seahub/*", "/seafhttp/*", "/upload/*", "/videos/*", "/system/configuration/encoding", "/System/Configuration/encoding"]
   verbs: ["*"]
 
 ---
