@@ -82,7 +82,6 @@ type installHandlerHelper struct {
 	rawAppName string
 	owner      string
 	chartOwner string
-	token      string
 	insReq     *api.InstallRequest
 	appConfig  *appcfg.ApplicationConfig
 	chartPath  string
@@ -528,7 +527,6 @@ func (h *installHandlerHelper) applyAppMgr(name string, extraLabels map[string]s
 		ObjectMeta: metav1.ObjectMeta{
 			Name: name,
 			Annotations: map[string]string{
-				api.AppTokenKey:                 h.token,
 				api.AppRepoURLKey:               h.insReq.RepoURL,
 				api.AppVersionKey:               h.appConfig.Version,
 				api.AppMarketSourceKey:          marketSource,
@@ -576,8 +574,9 @@ func (h *installHandlerHelper) applyAppMgr(name string, extraLabels map[string]s
 			return
 		}
 		metadataPatch := map[string]interface{}{
+			"resourceVersion": a.ResourceVersion,
 			"annotations": map[string]interface{}{
-				api.AppTokenKey:                     h.token,
+
 				api.AppRepoURLKey:                   h.insReq.RepoURL,
 				api.AppVersionKey:                   h.appConfig.Version,
 				api.AppMarketSourceKey:              marketSource,
@@ -711,7 +710,6 @@ func (h *installHandlerHelperV2) getAppConfig(adminUsers []string, marketSource 
 		Owner:        h.owner,
 		RepoURL:      h.insReq.RepoURL,
 		Version:      chartVersion,
-		Token:        h.token,
 		Admin:        admin,
 		MarketSource: marketSource,
 		IsAdmin:      isAdmin,

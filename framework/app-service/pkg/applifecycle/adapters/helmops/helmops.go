@@ -12,7 +12,6 @@ import (
 	"k8s.io/client-go/rest"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	"github.com/beclab/Olares/framework/app-service/pkg/apiserver/api"
 	"github.com/beclab/Olares/framework/app-service/pkg/appcfg"
 	"github.com/beclab/Olares/framework/app-service/pkg/appinstaller"
 	"github.com/beclab/Olares/framework/app-service/pkg/appinstaller/versioned"
@@ -40,7 +39,7 @@ const (
 // for the given AM/config triple. Production uses defaultHelmOpsFactory
 // which wraps versioned.NewHelmOps; tests inject a factory returning
 // a stub HelmOpsInterface via WithHelmOpsFactory.
-type HelmOpsFactory func(ctx context.Context, kubeConfig *rest.Config, app *appcfg.ApplicationConfig, token string, opt appinstaller.Opt) (appinstaller.HelmOpsInterface, error)
+type HelmOpsFactory func(ctx context.Context, kubeConfig *rest.Config, app *appcfg.ApplicationConfig, opt appinstaller.Opt) (appinstaller.HelmOpsInterface, error)
 
 // GetVersionFn is the seam GetDeployedVersion delegates to. Default
 // wires helm.InitConfig + apputils.GetDeployedReleaseVersion (both
@@ -169,8 +168,8 @@ func New(c client.Client, kubeConfig *rest.Config, opts ...Option) *Ops {
 // versioned.NewHelmOps dispatches on appCfg.APIVersion internally
 // (v1 / v2 / v3), so this adapter does NOT re-implement the
 // dispatch; it just forwards.
-func defaultHelmOpsFactory(ctx context.Context, kubeConfig *rest.Config, app *appcfg.ApplicationConfig, token string, opt appinstaller.Opt) (appinstaller.HelmOpsInterface, error) {
-	return versioned.NewHelmOps(ctx, kubeConfig, app, token, opt)
+func defaultHelmOpsFactory(ctx context.Context, kubeConfig *rest.Config, app *appcfg.ApplicationConfig, opt appinstaller.Opt) (appinstaller.HelmOpsInterface, error) {
+	return versioned.NewHelmOps(ctx, kubeConfig, app, opt)
 }
 
 // defaultGetVersion composes helm.InitConfig +
@@ -188,7 +187,7 @@ func defaultGetVersion(_ context.Context, kubeConfig *rest.Config, namespace, re
 
 // buildHelmOps is the shared config-resolution + factory-invocation
 // path for every WRITE method. See doc.go "Runner-side request
-// today vs future" for the four-field fallback rationale.
+// today vs future" for the fallback rationale.
 //
 // Returns a HelmOpsInterface ready to invoke, or an error the
 // caller must surface via WorkloadResult{Err: err}.
@@ -200,13 +199,18 @@ func (o *Ops) buildHelmOps(ctx context.Context, req ports.WorkloadRequest) (appi
 	if err != nil {
 		return nil, err
 	}
+	// A chart override cannot change the accepted operation's owner or release.
+	spec := req.AM.Spec
+	if spec.AppName == "" || spec.AppOwner == "" || spec.AppNamespace == "" ||
+		spec.AppName != appCfg.AppName || spec.AppOwner != appCfg.OwnerName || spec.AppNamespace != appCfg.Namespace {
+		return nil, fmt.Errorf("helmops: release identity conflicts with application manager")
+	}
 	kubeConfig, err := resolveKubeConfig(req, o.kubeConfig)
 	if err != nil {
 		return nil, err
 	}
-	token := resolveToken(req)
 	opt := resolveOpt(req)
-	return o.newHelmOps(ctx, kubeConfig, appCfg, token, opt)
+	return o.newHelmOps(ctx, kubeConfig, appCfg, opt)
 }
 
 // resolveAppCfg pulls *appcfg.ApplicationConfig from the request,
@@ -246,19 +250,6 @@ func resolveKubeConfig(req ports.WorkloadRequest, fallback *rest.Config) (*rest.
 		return nil, fmt.Errorf("helmops: no KubeConfig on request and no fallback")
 	}
 	return fallback, nil
-}
-
-// resolveToken uses req.Token if non-empty, else falls back to the
-// AM's AppTokenKey annotation. Matches every legacy call site
-// verbatim (they read the annotation directly).
-func resolveToken(req ports.WorkloadRequest) string {
-	if req.Token != "" {
-		return req.Token
-	}
-	if req.AM == nil || req.AM.Annotations == nil {
-		return ""
-	}
-	return req.AM.Annotations[api.AppTokenKey]
 }
 
 // resolveOpt maps req.Opt → appinstaller.Opt. MarketSource falls
