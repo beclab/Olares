@@ -1,8 +1,4 @@
-// Package routecontrol implements app-service shared ingress route control:
-// for each SharedRouteRegistry (SRR) it maintains the Gateway API HTTPRoute
-// and the companion NetworkPolicy that allow app-gateway to reach the
-// upstream Service (in the SRR namespace or upstream.serviceNamespace).
-// No service mesh.
+// Package routecontrol maintains shared HTTPRoutes and backend grants.
 package routecontrol
 
 import (
