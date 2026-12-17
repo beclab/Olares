@@ -6,6 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/util/wait"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/beclab/Olares/cli/pkg/systemaccess"
@@ -22,6 +26,24 @@ import (
 	"sigs.k8s.io/yaml"
 )
 
+type proxyRole struct{ account, role string }
+
+var proxyServices = sets.New("system-server", "secret", "bfl", "app-service", "authelia-backend-provider", "headscale", "settings", "hami-webui", "hami-scheduler", "media-server-service", "search3", "notifications-server", "files")
+
+func proxyRoles(user string) map[string]proxyRole {
+	ns := "user-system-" + user
+	ops := ns + ":bytetrade-sys-ops"
+	backend := "backend:" + user + ":user-backend:"
+	return map[string]proxyRole{
+		ops:                               {"bytetrade-sys-ops", "sys-editor-role"},
+		ops + ":nonresourceurl":           {"bytetrade-sys-ops", "nonresourceurl-admin"},
+		ops + ":rbac":                     {"bytetrade-sys-ops", "rbac-proxy"},
+		backend + "settings-provider-svc": {"user-backend", user + ":settings-provider-svc"},
+		backend + "download-provider":     {"user-backend", "backend:download-provider"},
+		backend + "files-provider":        {"user-backend", "backend:files-provider"},
+	}
+}
+
 // Bound the legacy Helm operation to the authenticated tenant's release.
 // Reject unknown or additional objects rather than pruning by label.
 func checkTenantProxy(r *release.Release, name, user string) error {
@@ -30,17 +52,7 @@ func checkTenantProxy(r *release.Release, name, user string) error {
 		return fmt.Errorf("unexpected legacy release %s", name)
 	}
 	ns := "user-system-" + user
-	ops := ns + ":bytetrade-sys-ops"
-	backend := "backend:" + user + ":user-backend:"
-	roles := map[string]struct{ account, role string }{
-		ops:                               {"bytetrade-sys-ops", "sys-editor-role"},
-		ops + ":nonresourceurl":           {"bytetrade-sys-ops", "nonresourceurl-admin"},
-		ops + ":rbac":                     {"bytetrade-sys-ops", "rbac-proxy"},
-		backend + "settings-provider-svc": {"user-backend", user + ":settings-provider-svc"},
-		backend + "download-provider":     {"user-backend", "backend:download-provider"},
-		backend + "files-provider":        {"user-backend", "backend:files-provider"},
-	}
-	services := sets.New("system-server", "secret", "bfl", "app-service", "authelia-backend-provider", "headscale", "settings", "hami-webui", "hami-scheduler", "media-server-service", "search3", "notifications-server", "files")
+	roles := proxyRoles(user)
 	hasProxy := false
 	for _, manifest := range releaseutil.SplitManifests(r.Manifest) {
 		var o unstructured.Unstructured
@@ -59,8 +71,7 @@ func checkTenantProxy(r *release.Release, name, user string) error {
 			var binding rbac.ClusterRoleBinding
 			if !ok || o.GetAPIVersion() != rbac.SchemeGroupVersion.String() || o.GetNamespace() != "" ||
 				yaml.Unmarshal([]byte(manifest), &binding) != nil ||
-				binding.RoleRef != (rbac.RoleRef{Kind: "ClusterRole", Name: expected.role, APIGroup: rbac.GroupName}) ||
-				len(binding.Subjects) != 1 || binding.Subjects[0] != (rbac.Subject{Kind: "ServiceAccount", Name: expected.account, Namespace: ns}) {
+				!expected.matches(&binding, ns) {
 				return fmt.Errorf("unrelated role binding %s", o.GetName())
 			}
 			continue
@@ -79,7 +90,7 @@ func checkTenantProxy(r *release.Release, name, user string) error {
 				return fmt.Errorf("unexpected proxy configuration")
 			}
 		case "Service":
-			if o.GetAPIVersion() != "v1" || !services.Has(o.GetName()) {
+			if o.GetAPIVersion() != "v1" || !proxyServices.Has(o.GetName()) {
 				return fmt.Errorf("unexpected proxy service")
 			}
 		default:
@@ -130,25 +141,102 @@ func retireTenantProxy(ctx context.Context, c client.Client, cfg *action.Configu
 		name += "-" + user
 	}
 	r, err := cfg.Releases.Last(name)
-	if errors.Is(err, driver.ErrReleaseNotFound) {
-		return nil
+	missing := errors.Is(err, driver.ErrReleaseNotFound)
+	if !missing {
+		if err != nil {
+			return err
+		}
+		if err = checkTenantProxy(r, name, user); err != nil {
+			return err
+		}
 	}
-	if err != nil {
-		return err
-	}
-	if err = checkTenantProxy(r, name, user); err != nil {
-		return err
-	}
-	if err = ctx.Err(); err != nil {
+	remaining, err := proxyInventory(ctx, c, name, user)
+	if err != nil || missing && len(remaining) == 0 {
 		return err
 	}
 	if err = credentialGuard(ctx, c); err != nil {
 		return err
 	}
-	uninstall := action.NewUninstall(cfg)
-	uninstall.DisableHooks = true
-	uninstall.Wait = true
-	uninstall.Timeout = 3 * time.Minute
-	_, err = uninstall.Run(name)
-	return err
+	if !missing {
+		uninstall := action.NewUninstall(cfg)
+		uninstall.DisableHooks = true
+		uninstall.Wait = true
+		uninstall.Timeout = 3 * time.Minute
+		if _, err = uninstall.Run(name); err != nil {
+			return err
+		}
+	}
+	return removeProxyRemainder(ctx, c, name, user, remaining)
+}
+
+// Inspect the entire tenant inventory before deleting anything. A missing
+// release record never authorizes name-only deletion of a replacement.
+func proxyInventory(ctx context.Context, c client.Reader, name, user string) ([]*unstructured.Unstructured, error) {
+	if len(validation.IsDNS1123Label(user)) != 0 || (name != "systemserver" && name != "systemserver-"+user) {
+		return nil, fmt.Errorf("invalid legacy tenant")
+	}
+	ns := "user-system-" + user
+	var found []*unstructured.Unstructured
+	roles := proxyRoles(user)
+	for _, group := range []struct {
+		version, kind, namespace string
+		names                    []string
+	}{
+		{rbac.SchemeGroupVersion.String(), "ClusterRoleBinding", "", slices.Sorted(maps.Keys(roles))},
+		{"apps/v1", "Deployment", ns, []string{"system-server"}},
+		{"v1", "ServiceAccount", ns, []string{"user-backend", "bytetrade-sys-ops"}},
+		{"v1", "ConfigMap", ns, []string{"systemserver-proxy-configs"}},
+		{"v1", "Service", ns, sets.List(proxyServices)},
+	} {
+		for _, n := range group.names {
+			o := new(unstructured.Unstructured)
+			o.SetAPIVersion(group.version)
+			o.SetKind(group.kind)
+			if err := c.Get(ctx, client.ObjectKey{Namespace: group.namespace, Name: n}, o); err != nil {
+				if apierrors.IsNotFound(err) {
+					continue
+				}
+				return nil, err
+			}
+			a := o.GetAnnotations()
+			if a["meta.helm.sh/release-name"] != name || a["meta.helm.sh/release-namespace"] != "user-space-"+user || o.GetLabels()["app.kubernetes.io/managed-by"] != "Helm" || o.GetUID() == "" || o.GetResourceVersion() == "" || len(o.GetOwnerReferences()) != 0 || a["helm.sh/resource-policy"] == "keep" {
+				return nil, fmt.Errorf("unverified legacy %s %s", group.kind, n)
+			}
+			if group.kind == "Deployment" {
+				account, _, _ := unstructured.NestedString(o.Object, "spec", "template", "spec", "serviceAccountName")
+				if account != "bytetrade-sys-ops" {
+					return nil, fmt.Errorf("unexpected legacy account")
+				}
+			}
+			if group.kind == "ClusterRoleBinding" {
+				var b rbac.ClusterRoleBinding
+				raw, err := o.MarshalJSON()
+				if err != nil || json.Unmarshal(raw, &b) != nil || !roles[n].matches(&b, ns) {
+					return nil, fmt.Errorf("unexpected legacy binding %s", n)
+				}
+			}
+			found = append(found, o)
+		}
+	}
+	return found, nil
+}
+
+func (r proxyRole) matches(b *rbac.ClusterRoleBinding, ns string) bool {
+	return b.RoleRef == (rbac.RoleRef{Kind: "ClusterRole", Name: r.role, APIGroup: rbac.GroupName}) && len(b.Subjects) == 1 && b.Subjects[0] == (rbac.Subject{Kind: "ServiceAccount", Name: r.account, Namespace: ns})
+}
+
+func removeProxyRemainder(ctx context.Context, c client.Client, name, user string, before []*unstructured.Unstructured) error {
+	for _, o := range before {
+		if o.GetDeletionTimestamp() != nil {
+			continue
+		}
+		uid, rv := o.GetUID(), o.GetResourceVersion()
+		if err := c.Delete(ctx, o, client.Preconditions{UID: &uid, ResourceVersion: &rv}); client.IgnoreNotFound(err) != nil {
+			return err
+		}
+	}
+	return wait.PollUntilContextTimeout(ctx, 2*time.Second, time.Minute, true, func(ctx context.Context) (bool, error) {
+		live, err := proxyInventory(ctx, c, name, user)
+		return len(live) == 0, err
+	})
 }
