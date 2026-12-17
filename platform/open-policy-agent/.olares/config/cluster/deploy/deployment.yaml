@@ -90,6 +90,15 @@ spec:
             - "--tls-cert-file=/etc/certs/tls.crt"
             - "--tls-private-key-file=/etc/certs/tls.key"
             - "--addr=0.0.0.0:8443"
+          readinessProbe:
+            httpGet:
+              scheme: HTTPS
+              port: 8443
+              path: /v1/policies/os-platform/default-decision/main
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 1
           volumeMounts:
             - readOnly: true
               mountPath: /etc/certs
@@ -102,6 +111,15 @@ spec:
             - --log-level=debug
             - --opa-url=https://127.0.0.1:8443/v1
             - --opa-allow-insecure
+          livenessProbe:
+            httpGet:
+              scheme: HTTPS
+              port: 8443
+              path: /v1/policies/os-platform/default-decision/main
+            initialDelaySeconds: 30
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
       volumes:
         - name: certs
           secret:
