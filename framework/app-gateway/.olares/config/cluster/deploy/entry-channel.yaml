@@ -1,0 +1,234 @@
+{{- with .Values.trafficEntry }}
+{{- if not (regexMatch "^beclab/linkerd-pki-guardian@sha256:[a-f0-9]{64}$" (default "" .guardianImage)) }}
+{{- fail "the Entry signer requires a reviewed guardian digest" }}
+{{- end }}
+---
+# RBAC cannot limit CREATE by resourceNames. In particular the signer must
+# never be able to request a service-account token via a Secret.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata: {name: entry-signer.olares.io}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [secrets]
+  matchConditions:
+    - name: signer
+      expression: "request.namespace == 'os-gateway' && request.userInfo.username == 'system:serviceaccount:os-mesh:linkerd-pki-guardian'"
+  validations:
+    - expression: >-
+        object.metadata.name in ['olares-l4-agw-mtls', 'olares-l4-agw-client', 'olares-l4-agw-signer']
+        && (object.type == 'Opaque' || (object.metadata.name == 'olares-l4-agw-mtls' && object.type == 'kubernetes.io/tls'))
+      message: Only Entry credentials may be issued in the gateway namespace.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata: {name: entry-signer.olares.io}
+spec:
+  policyName: entry-signer.olares.io
+  validationActions: [Deny]
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {namespace: os-network, name: l4-bfl-proxy}
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: linkerd-pki-guardian-entry
+  namespace: os-gateway
+  labels:
+    app.kubernetes.io/name: app-gateway
+    app.kubernetes.io/component: linkerd-pki-guardian
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    resourceNames: ["olares-l4-agw-mtls", "olares-l4-agw-client", "olares-l4-agw-signer"]
+    verbs: ["get", "update"]
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: linkerd-pki-guardian-entry
+  namespace: os-gateway
+  labels:
+    app.kubernetes.io/name: app-gateway
+    app.kubernetes.io/component: linkerd-pki-guardian
+subjects:
+  - kind: ServiceAccount
+    name: linkerd-pki-guardian
+    namespace: os-mesh
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: linkerd-pki-guardian-entry
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {namespace: os-gateway, name: olares-entry-mtls-reader}
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [olares-l4-agw-client]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {namespace: os-gateway, name: olares-entry-mtls-reader}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: olares-entry-mtls-reader}
+subjects:
+  - {kind: ServiceAccount, namespace: os-network, name: l4-bfl-proxy}
+{{- if .listeners }}
+{{- if or (not (kindIs "bool" .listeners)) (not $.Values.traffic) }}
+{{- fail "Entry listeners require a verified policy handoff" }}
+{{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: app-gateway-l4-mtls
+  namespace: os-gateway
+  labels:
+    app.kubernetes.io/name: app-gateway-l4-mtls
+    app.kubernetes.io/part-of: app-gateway
+spec:
+  type: ClusterIP
+  selector:
+    gateway.envoyproxy.io/owning-gateway-name: app-gateway
+    gateway.envoyproxy.io/owning-gateway-namespace: os-gateway
+    app.kubernetes.io/component: proxy
+    app.kubernetes.io/managed-by: envoy-gateway
+    app.kubernetes.io/name: envoy
+  ports:
+    - name: mtls
+      port: 8443
+      targetPort: 8443
+      protocol: TCP
+    - name: authz
+      port: 9444
+      targetPort: 9444
+      protocol: TCP
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: ClientTrafficPolicy
+metadata:
+  name: app-gateway-l4-entry-mtls
+  namespace: os-gateway
+  labels:
+    app.kubernetes.io/name: app-gateway
+    app.kubernetes.io/component: entry-mtls
+spec:
+  targetRef:
+    group: gateway.networking.k8s.io
+    kind: Gateway
+    name: app-gateway
+    sectionName: l4-mtls
+  headers:
+    earlyRequestHeaders:
+      remove: [x-bfl-user, x-caller-user, x-caller-appid, x-olares-caller-jwt, remote-user, remote-groups, remote-name, remote-email, remote-access-token, authelia-nonce]
+      removeOnMatch:
+        - {type: Prefix, value: remote-}
+        - {type: Prefix, value: authelia-}
+  tls:
+    alpnProtocols: [http/1.1]
+    clientValidation:
+      mode: RequireAndVerify
+      subjectAltNames:
+        dnsNames:
+          - type: Exact
+            value: l4-bfl-proxy.entry.client
+      caCertificateRefs:
+        - kind: Secret
+          group: ""
+          name: olares-l4-agw-mtls
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: ClientTrafficPolicy
+metadata:
+  name: app-gateway-l4-authz-mtls
+  namespace: os-gateway
+  labels:
+    app.kubernetes.io/name: app-gateway
+    app.kubernetes.io/component: entry-mtls
+spec:
+  targetRef:
+    group: gateway.networking.k8s.io
+    kind: Gateway
+    name: app-gateway
+    sectionName: l4-authz
+  headers:
+    earlyRequestHeaders:
+      remove: [x-bfl-user, x-caller-user, x-caller-appid, x-olares-caller-jwt, remote-user, remote-groups, remote-name, remote-email, remote-access-token, authelia-nonce]
+      removeOnMatch:
+        - {type: Prefix, value: remote-}
+        - {type: Prefix, value: authelia-}
+  tls:
+    alpnProtocols: [http/1.1]
+    clientValidation:
+      mode: RequireAndVerify
+      subjectAltNames:
+        dnsNames:
+          - type: Exact
+            value: l4-bfl-proxy.entry.client
+      caCertificateRefs:
+        - kind: Secret
+          group: ""
+          name: olares-l4-agw-mtls
+{{- end }}
+{{- end }}
+{{- with .Values.trafficEntry }}
+{{- if .routes }}
+{{- if or (not .listeners) (not (kindIs "bool" .routes)) (not .tenants) }}
+{{- fail "Entry routes require protected listeners and enrolled tenants" }}
+{{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: olares-l4-entry-reader}
+rules:
+  - apiGroups: [""]
+    resources: [pods, nodes, services, configmaps]
+    verbs: [list, watch, get]
+  - {apiGroups: [app.bytetrade.io], resources: [applications], verbs: [get, list, watch]}
+  - {apiGroups: [iam.kubesphere.io], resources: [users], verbs: [get, list, watch]}
+  - {apiGroups: [sys.bytetrade.io], resources: [userenvs], verbs: [get, list, watch]}
+  - {apiGroups: [crd.projectcalico.org], resources: [ippools], verbs: [list]}
+  - apiGroups: [gateway.olares.io]
+    resources: [sharedrouteregistries]
+    resourceNames: [sys-auth, sys-desktop]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: olares-l4-entry-reader}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: olares-l4-entry-reader}
+subjects: [{kind: ServiceAccount, namespace: os-network, name: l4-bfl-proxy}]
+{{- range $name, $pin := .tenants }}
+{{- if or (not (regexMatch "^user-space-[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $name)) (gt (len $name) 63) (not $pin) }}
+{{- fail "invalid Entry namespace" }}
+{{- end }}
+{{- $namespace := lookup "v1" "Namespace" "" $name }}
+{{- if or (not $namespace) (ne $namespace.metadata.uid $pin) $namespace.metadata.deletionTimestamp (ne (index $namespace.metadata.labels "gateway.olares.io/entry-enabled") "true") }}
+{{- fail "Entry namespace is not enrolled" }}
+{{- end }}
+---
+apiVersion: gateway.networking.k8s.io/v1beta1
+kind: ReferenceGrant
+metadata: {namespace: os-framework, name: entry-auth-{{ $name }}}
+spec:
+  from:
+    - {group: gateway.networking.k8s.io, kind: HTTPRoute, namespace: {{ $name }}}
+    - {group: gateway.envoyproxy.io, kind: SecurityPolicy, namespace: {{ $name }}}
+  to:
+    - {group: "", kind: Service, name: authelia-backend}
+{{- end }}
+{{- end }}
+{{- end }}
