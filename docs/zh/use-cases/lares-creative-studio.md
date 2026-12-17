@@ -10,6 +10,10 @@ doc_version: "1.0"
 doc_updated: "2026-12-14"
 ---
 
+<script setup>
+import { withBase } from 'vitepress'
+</script>
+
 :::warning
 本文档由 AI 自动翻译，仅供参考。涉及关键操作或信息时，请以[英文原文](../../use-cases/lares-creative-studio.md)为准。
 :::
@@ -92,9 +96,9 @@ Olares Studio 应用在本地运行图片和视频生成，并将模型注册到
 
 2. 等待生成完成，然后播放视频查看结果。
 
-   <video style="display: block; width: 100%; max-width: 360px; height: auto; margin-inline: auto;" controls playsinline preload="metadata" aria-label="Botanical Ephemera 动态展览海报" poster="/images/manual/use-cases/lares-botanical-ephemera-poster.png">
-   <source src="/images/manual/use-cases/lares-botanical-ephemera-motion-poster.mp4" type="video/mp4">
-   <a href="/images/manual/use-cases/lares-botanical-ephemera-motion-poster.mp4">打开动态海报</a>。
+   <video style="display: block; width: 100%; max-width: 360px; height: auto; margin-inline: auto;" controls playsinline preload="metadata" aria-label="Botanical Ephemera 动态展览海报" :poster="withBase('/images/manual/use-cases/lares-botanical-ephemera-poster.png')">
+     <source :src="withBase('/images/manual/use-cases/lares-botanical-ephemera-motion-poster.mp4')" type="video/mp4">
+     <a :href="withBase('/images/manual/use-cases/lares-botanical-ephemera-motion-poster.mp4')">打开动态海报</a>。
    </video>
 
 ## 常见问题

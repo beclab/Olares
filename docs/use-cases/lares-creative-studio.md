@@ -10,6 +10,10 @@ doc_version: "1.0"
 doc_updated: "2026-12-14"
 ---
 
+<script setup>
+import { withBase } from 'vitepress'
+</script>
+
 # Create images and videos with Lares
 
 Olares Studio apps run image and video generation locally and register their models in Router under the **Creative** category. In Lares, name the app you want to use and describe what you want to create. Lares calls the model and returns the result in the conversation. The models available to you depend on which apps you have installed and ready.
@@ -88,9 +92,9 @@ This example animates the exhibition poster with MiniMax H3.
 
 2. Wait for generation to finish, then play the clip to review the result.
 
-   <video style="display: block; width: 100%; max-width: 360px; height: auto; margin-inline: auto;" controls playsinline preload="metadata" aria-label="Animated Botanical Ephemera exhibition poster" poster="/images/manual/use-cases/lares-botanical-ephemera-poster.png">
-   <source src="/images/manual/use-cases/lares-botanical-ephemera-motion-poster.mp4" type="video/mp4">
-   <a href="/images/manual/use-cases/lares-botanical-ephemera-motion-poster.mp4">Open the animated poster</a>.
+   <video style="display: block; width: 100%; max-width: 360px; height: auto; margin-inline: auto;" controls playsinline preload="metadata" aria-label="Animated Botanical Ephemera exhibition poster" :poster="withBase('/images/manual/use-cases/lares-botanical-ephemera-poster.png')">
+     <source :src="withBase('/images/manual/use-cases/lares-botanical-ephemera-motion-poster.mp4')" type="video/mp4">
+     <a :href="withBase('/images/manual/use-cases/lares-botanical-ephemera-motion-poster.mp4')">Open the animated poster</a>.
    </video>
 
 ## FAQs
