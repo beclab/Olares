@@ -1,4 +1,11 @@
-{{- if .Values.trafficMiddleware }}
+{{- $operator := lookup "v1" "ServiceAccount" "os-platform" "middleware-operator" }}
+{{- if $operator }}
+{{- $owner := default dict $operator.metadata.annotations }}
+{{- if or $operator.metadata.deletionTimestamp (ne (index $owner "meta.helm.sh/release-name") "os-platform") (ne (index $owner "meta.helm.sh/release-namespace") "os-platform") }}
+{{- fail "foreign middleware operator" }}
+{{- end }}
+{{- end }}
+{{- if or .Values.trafficMiddleware $operator }}
 {{- if ne .Release.Namespace (printf "user-space-%s" .Values.bfl.username) }}
 {{- fail "unexpected tenant for middleware inputs" }}
 {{- end }}

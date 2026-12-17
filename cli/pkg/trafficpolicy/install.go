@@ -80,7 +80,7 @@ func resolveReleaseImage(items manifest.InstallationManifest, images, repo strin
 type Rollout struct {
 	uid, account               types.UID
 	revision, image, installer string
-	framework                  map[string]any
+	framework, platform        map[string]any
 }
 
 func (r *Rollout) Values() map[string]any {
