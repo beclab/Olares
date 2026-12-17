@@ -69,9 +69,6 @@ spec:
     spec:
       {{- if $files }}
       serviceAccountName: files-server
-      {{- else }}
-      serviceAccount: os-internal
-      serviceAccountName: os-internal
       {{- end }}
       priorityClassName: "system-cluster-critical"
       securityContext:
