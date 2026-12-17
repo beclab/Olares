@@ -225,7 +225,6 @@ func perUser() []Component {
 		{Namespace: space, Kind: Deployment, Name: "wizard", Presence: Optional},
 		{Namespace: space, Kind: Deployment, Name: "reverse-proxy-agent", Presence: Optional},
 
-		{Namespace: system, Kind: Deployment, Name: "system-server"},
 		{Namespace: system, Kind: Deployment, Name: "tapr-images"},
 		{Namespace: system, Kind: Deployment, Name: "jfsnotify-proxy", Presence: Optional},
 	}
