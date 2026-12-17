@@ -36,6 +36,7 @@ spec:
       {{- if .Values.trafficMiddleware }}
       annotations:
         linkerd.io/inject: enabled
+        config.linkerd.io/default-inbound-policy: all-authenticated
       {{- end }}
       labels:
         app: tapr-middleware
