@@ -80,6 +80,10 @@ func (t *InstallOsSystem) Execute(runtime connector.Runtime) error {
 	ctx, cancel = context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	var frameworkPath = path.Join(runtime.GetInstallerDir(), "wizard", "config", "os-framework")
+	vals, err = FrameworkTrafficValues(t.PipelineCache, vals)
+	if err != nil {
+		return err
+	}
 	if err := utils.UpgradeCharts(ctx, actionConfig, settings, common.ChartNameOSFramework, frameworkPath, "", common.NamespaceOsFramework, vals, false); err != nil {
 		return err
 	}

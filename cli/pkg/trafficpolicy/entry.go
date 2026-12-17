@@ -1,0 +1,57 @@
+package trafficpolicy
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+
+	"github.com/beclab/Olares/cli/pkg/manifest"
+)
+
+// Populate the complete set of immutable artifacts before any framework
+// release is installed. Older wizards do not contain the entry channel.
+func (r *Rollout) BindFramework(dir string, items manifest.InstallationManifest, images string) error {
+	r.framework = nil
+	deploy := filepath.Join(dir, "os-framework", "templates", "deploy")
+	var markers int
+	for _, file := range []string{"entry-channel.yaml", "access-workers.yaml"} {
+		info, err := os.Stat(filepath.Join(deploy, file))
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() || info.Size() == 0 {
+			return fmt.Errorf("invalid traffic template %s", file)
+		}
+		markers++
+	}
+	if markers == 0 {
+		return nil
+	}
+	if markers != 2 || r.uid == "" {
+		return fmt.Errorf("incomplete traffic release")
+	}
+	pins := map[string]string{}
+	for _, repo := range []string{"app-service", "app-admission", "linkerd-pki-guardian", "bfl", "l4-bfl-proxy", "auth", "market-backend"} {
+		image, err := resolveReleaseImage(items, images, "beclab/"+repo)
+		if err != nil {
+			return err
+		}
+		pins[repo] = image
+	}
+	if pins["app-service"] != r.image {
+		return fmt.Errorf("framework and policy controller images differ")
+	}
+	r.framework = map[string]any{
+		"traffic":           map[string]any{"uid": string(r.uid), "image": r.image, "desktopRead": true, "bflAppList": true},
+		"trafficAdmission":  map[string]any{"image": pins["app-admission"]},
+		"trafficEntry":      map[string]any{"automatic": true, "listeners": true, "routes": true, "guardianImage": pins["linkerd-pki-guardian"], "bflImage": pins["bfl"], "proxyImage": pins["l4-bfl-proxy"]},
+		"trafficMarketOpen": map[string]any{"image": pins["market-backend"]},
+		"trafficAuth":       map[string]any{"image": pins["auth"]},
+	}
+	return nil
+}
+
+func (r *Rollout) FrameworkValues() map[string]any { return r.framework }
