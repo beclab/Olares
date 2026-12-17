@@ -391,7 +391,7 @@ func refreshCurrentStatus(ctx context.Context) error {
 	if CurrentState.InstallFinishedTime != nil {
 		CurrentState.InstalledTime = pointer.Int64(CurrentState.InstallFinishedTime.Unix())
 	} else {
-		CurrentState.InstalledTime, err = utils.GetTerminusInstalledTime(ctx, kubeClient)
+		CurrentState.InstalledTime, err = utils.GetTerminusInstalledTime(ctx)
 		if err != nil {
 			klog.Error(err)
 		}

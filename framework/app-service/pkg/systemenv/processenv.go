@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -64,6 +65,10 @@ func (r *ProcessEnvController) Reconcile(ctx context.Context, req ctrl.Request) 
 
 // SetEnvAndAlias writes the effective value and its legacy alias; empty values are ignored.
 func SetEnvAndAlias(envName, value string) error {
+	// These pins come from deployment and bootstrap, never from mutable SystemEnv values.
+	if strings.HasPrefix(envName, "TRAFFIC_") {
+		return nil
+	}
 	if value == "" {
 		klog.V(4).Infof("Skip setting env %s: empty effective value", envName)
 		return nil
