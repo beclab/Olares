@@ -40,6 +40,8 @@ func addServiceToContainer(c *restful.Container, handler *Handler) error {
 	c.Filter(handler.authenticate)
 
 	ws := newWebService()
+	handler.registerDashboardHAMI(ws)
+	handler.registerDesktopHeadscale(ws)
 
 	ws.Route(ws.GET("/applications").
 		To(handler.list).
