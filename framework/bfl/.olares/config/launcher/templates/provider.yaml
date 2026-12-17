@@ -33,4 +33,4 @@ rules:
 - nonResourceURLs: 
   - "/bfl/app_store/v1alpha1/applications/installdev"
   - "/bfl/backend/v1/myapps"
-  verbs: ["*"]
+  verbs: ["get", "post", "put", "patch", "delete", "head", "options"]
