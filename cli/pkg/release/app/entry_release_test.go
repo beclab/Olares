@@ -73,6 +73,8 @@ func checkEntryFramework(t *testing.T, dist string, framework *chart.Chart, inst
 	for _, body := range files {
 		combined += body
 	}
+	require.Equal(t, 3, strings.Count(combined, "beclab/linkerd-pki-guardian"+digest))
+	require.NotContains(t, combined, "beclab/linkerd-pki-guardian@sha256:50b18ca1")
 	require.Contains(t, combined, "beclab/integration-server"+digest)
 	require.Contains(t, combined, "beclab/files-server"+digest)
 	require.Contains(t, combined, "beclab/market-backend"+digest)

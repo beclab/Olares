@@ -35,6 +35,13 @@ func TestBindFrameworkPinsAllReceivers(t *testing.T) {
 	require.NoError(t, r.BindFramework(dir, items, images))
 	require.Equal(t, "beclab/middleware-operator@"+digest, r.PlatformValues()["trafficMiddleware"].(map[string]any)["image"])
 	require.Equal(t, "beclab/linkerd-pki-guardian@"+digest, r.FrameworkValues()["trafficEntry"].(map[string]any)["guardianImage"])
+	old := items["linkerd-pki-guardian"].ImageName
+	legacy := "beclab/linkerd-pki-guardian@sha256:50b18ca1c8ee703e157cf530be9aae48a35198974203aca54c69622af66bf556"
+	items["linkerd-pki-guardian"].ImageName = legacy
+	require.ErrorContains(t, r.BindFramework(dir, items, images+"docker.io/"+legacy+" index "+strings.Split(legacy, "@")[1]+"\n"), "entry mTLS")
+	require.Nil(t, r.FrameworkValues())
+	require.Nil(t, r.PlatformValues())
+	items["linkerd-pki-guardian"].ImageName = old
 	for repo, x := range items {
 		delete(items, repo)
 		require.Error(t, r.BindFramework(dir, items, images), repo)
