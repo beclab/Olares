@@ -1,0 +1,65 @@
+package access
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+)
+
+// Bind resolves only admitted, unbound specs. The status subresource uses
+// the resourceVersion from the snapshot. Never rebind a published UID.
+// Per-object failures must not delay revocation of unrelated grants.
+func (r Registry) Bind(ctx context.Context, a Authority, c Catalog) error {
+	var failures []error
+	pin := func(plural string, objects map[string]*unstructured.Unstructured, o *unstructured.Unstructured, value map[string]any) {
+		value["uid"] = string(o.GetUID())
+		saved, err := r.status(ctx, plural, o, "publication", value)
+		if err != nil {
+			failures = append(failures, err)
+			return
+		}
+		if !sameObject(saved, o, o.GetKind()) || !Published(saved) {
+			failures = append(failures, fmt.Errorf("publication lost for %s/%s", plural, o.GetName()))
+			return
+		}
+		objects[o.GetName()] = saved
+	}
+	for _, set := range c.Sets {
+		if publishedUID(set) != "" || !Current(set, "AppCapabilitySet") {
+			continue
+		}
+		ns := stringAt(set, "spec", "target", "namespace")
+		f := a.Fences[ns]
+		if !f.Mesh {
+			continue
+		}
+		target, err := r.Receiver(ctx, set, f.UID)
+		if err != nil {
+			failures = append(failures, err)
+			continue
+		}
+		if err = c.CheckSources(set, target); err != nil {
+			failures = append(failures, err)
+			continue
+		}
+		pin("appcapabilitysets", c.Sets, set, map[string]any{"receiver": target.Pin()})
+	}
+	for _, policy := range c.Policies {
+		if publishedUID(policy) != "" || !Current(policy, "AppAccessPolicy") || stringAt(policy, "spec", "desiredState") != "Active" {
+			continue
+		}
+		ref := stringAt(policy, "spec", "system", "targetRef")
+		set := c.Sets[ref]
+		if ref == "" || !Published(set) {
+			continue
+		}
+		if _, err := systemMatches(set, policy); err != nil {
+			failures = append(failures, err)
+			continue
+		}
+		pin("appaccesspolicies", c.Policies, policy, map[string]any{"targetUID": string(set.GetUID())})
+	}
+	return errors.Join(failures...)
+}

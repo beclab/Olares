@@ -1,0 +1,176 @@
+package projection
+
+import (
+	"context"
+	"fmt"
+	"maps"
+	"reflect"
+	"slices"
+
+	"github.com/beclab/Olares/framework/app-service/pkg/access"
+
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/kubernetes"
+)
+
+// MeshHandoff covers one exclusively fenced namespace. Catalog includes
+// retired routes until their removal is confirmed. Never derive it from a
+// label or from the resources being reconciled.
+type MeshHandoff struct {
+	EntryRoutes access.EntryRoutes
+	Handoff
+	Listeners []Listener
+	Catalog   []Grant
+	Routes    []string
+}
+
+var meshResources = map[string]schema.GroupVersionResource{
+	"Server":                {Group: policyGroup, Version: "v1beta3", Resource: "servers"},
+	"HTTPRoute":             {Group: gatewayGroup, Version: "v1", Resource: "httproutes"},
+	"MeshTLSAuthentication": {Group: policyGroup, Version: "v1alpha1", Resource: "meshtlsauthentications"},
+	"AuthorizationPolicy":   {Group: policyGroup, Version: "v1alpha1", Resource: "authorizationpolicies"},
+	"ServerAuthorization":   {Group: policyGroup, Version: "v1beta1", Resource: "serverauthorizations"},
+	"GRPCRoute":             {Group: gatewayGroup, Version: "v1", Resource: "grpcroutes"},
+}
+
+func (h MeshHandoff) CatalogDigest() (string, error) {
+	objects, err := Mesh(h.Listeners, h.Catalog)
+	if err != nil {
+		return "", err
+	}
+	return h.digest(objects), nil
+}
+
+func (h MeshHandoff) digest(objects []unstructured.Unstructured) string {
+	if len(h.Routes) > 0 {
+		return objectName("mesh", []any{objects, h.EntryRoutes, h.Routes})
+	}
+	if len(h.EntryRoutes) > 0 {
+		return objectName("mesh", []any{objects, h.EntryRoutes})
+	}
+	return objectName("mesh", objects)
+}
+
+type meshObjects map[string]*unstructured.Unstructured
+
+func indexMesh(items []unstructured.Unstructured) meshObjects {
+	result := meshObjects{}
+	for i := range items {
+		o := &items[i]
+		result[o.GetKind()+"/"+o.GetName()] = o
+	}
+	return result
+}
+
+func (h MeshHandoff) inventory(ctx context.Context, dc dynamic.Interface, catalog meshObjects) (meshObjects, error) {
+	live := meshObjects{}
+	for _, kind := range slices.Sorted(maps.Keys(meshResources)) {
+		gvr := meshResources[kind]
+		list, err := dc.Resource(gvr).Namespace(h.Name).List(ctx, metav1.ListOptions{})
+		if err != nil {
+			return nil, err
+		}
+		if list == nil || list.GetContinue() != "" || list.GetResourceVersion() == "" {
+			return nil, fmt.Errorf("incomplete %s inventory", kind)
+		}
+		for i := range list.Items {
+			o := &list.Items[i]
+			key := kind + "/" + o.GetName()
+			if kind == "HTTPRoute" && catalog[key] == nil && o.GetNamespace() == h.Name && h.EntryRoutes.Owns(o) {
+				continue
+			}
+			retired := (kind == "HTTPRoute" || kind == "MeshTLSAuthentication" || kind == "AuthorizationPolicy") && slices.Contains(h.Routes, o.GetName())
+			if catalog[key] == nil && !retired || live[key] != nil || o.GetNamespace() != h.Name || o.GetKind() != kind || o.GetAPIVersion() != gvr.GroupVersion().String() ||
+				o.GetUID() == "" || o.GetResourceVersion() == "" || o.GetDeletionTimestamp() != nil || len(o.GetOwnerReferences()) != 0 || len(o.GetFinalizers()) != 0 {
+				return nil, fmt.Errorf("unrecognized or unstable %s in handed-over namespace", kind)
+			}
+			live[key] = o
+		}
+	}
+	return live, nil
+}
+
+// Reconcile makes one conditional write, then requires a fresh snapshot.
+// Never remove a deny listener. Detach stale grants before changing a
+// route or repairing its parent. A pure identity change is one atomic
+// replacement so that another tenant's grant stays in effect.
+func (h MeshHandoff) Reconcile(ctx context.Context, k kubernetes.Interface, dc dynamic.Interface, active []Grant) (bool, error) {
+	catalog, err := Mesh(h.Listeners, h.Catalog)
+	if err != nil || len(h.Listeners) == 0 || h.UID == "" || h.Release == "" || !h.Exclusive || h.Digest != h.digest(catalog) {
+		return false, fmt.Errorf("invalid mesh handoff")
+	}
+	for _, l := range h.Listeners {
+		if l.Namespace != h.Name {
+			return false, fmt.Errorf("listener outside handoff")
+		}
+	}
+	approved := map[string]bool{}
+	for _, g := range h.Catalog {
+		approved[objectName("grant", g.canonical())] = true
+	}
+	parents := map[string]string{}
+	for _, g := range active {
+		parents[g.routeName()] = g.Listener.name()
+		if !approved[objectName("grant", g.canonical())] {
+			return false, fmt.Errorf("grant outside reviewed catalog")
+		}
+	}
+	items, err := Mesh(h.Listeners, active)
+	if err != nil {
+		return false, err
+	}
+	ns := namespaceStore{client: k, name: h.Name}
+	if err = h.verify(ctx, ns); err != nil {
+		return false, err
+	}
+	live, err := h.inventory(ctx, dc, indexMesh(catalog))
+	if err != nil {
+		return false, err
+	}
+	if err = h.verify(ctx, ns); err != nil {
+		return false, err
+	}
+	want := indexMesh(items)
+	same := func(key string) bool {
+		return live[key] != nil && want[key] != nil && reflect.DeepEqual(live[key].Object["spec"], want[key].Object["spec"])
+	}
+	for _, kind := range []string{"AuthorizationPolicy", "MeshTLSAuthentication", "HTTPRoute"} {
+		for _, key := range slices.Sorted(maps.Keys(live)) {
+			o := live[key]
+			if o.GetKind() != kind {
+				continue
+			}
+			remove := want[key] == nil
+			if kind == "AuthorizationPolicy" && !remove {
+				name := o.GetName()
+				parent := parents[name]
+				remove = !same(key) || !same("HTTPRoute/"+name) || !same("Server/"+parent) || live["MeshTLSAuthentication/"+name] == nil
+			}
+			if remove {
+				uid, rv := o.GetUID(), o.GetResourceVersion()
+				return false, dc.Resource(meshResources[kind]).Namespace(h.Name).Delete(ctx, o.GetName(), metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &uid, ResourceVersion: &rv}})
+			}
+		}
+	}
+	for _, kind := range []string{"Server", "MeshTLSAuthentication", "HTTPRoute", "AuthorizationPolicy"} {
+		for _, key := range slices.Sorted(maps.Keys(want)) {
+			o := want[key]
+			if o.GetKind() != kind || same(key) {
+				continue
+			}
+			resource := dc.Resource(meshResources[kind]).Namespace(h.Name)
+			if live[key] == nil {
+				_, err = resource.Create(ctx, o, metav1.CreateOptions{FieldValidation: metav1.FieldValidationStrict})
+			} else {
+				current := live[key]
+				current.Object["spec"] = o.Object["spec"]
+				_, err = resource.Update(ctx, current, metav1.UpdateOptions{FieldValidation: metav1.FieldValidationStrict})
+			}
+			return false, err
+		}
+	}
+	return true, nil
+}
