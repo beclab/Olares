@@ -6,6 +6,7 @@ import (
 	"github.com/emicklei/go-restful/v3"
 	"github.com/google/uuid"
 
+	"github.com/beclab/Olares/framework/app-service/pkg/apiserver/api"
 	"github.com/beclab/Olares/framework/app-service/pkg/applifecycle/domain"
 	"github.com/beclab/Olares/framework/app-service/pkg/constants"
 )
@@ -26,6 +27,8 @@ func stampDurableOperationRequest(annotations map[string]string, req *restful.Re
 	if annotations == nil {
 		annotations = make(map[string]string)
 	}
+	// Never carry credentials from a legacy operation into a new request.
+	delete(annotations, api.AppTokenKey)
 	requestID := callerOperationRequestID(req)
 	if requestID == "" {
 		requestID = uuid.NewString()

@@ -13,7 +13,6 @@ import (
 	"github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
 
 	"github.com/emicklei/go-restful/v3"
-	"k8s.io/klog/v2"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
@@ -22,16 +21,7 @@ import (
 // two uninstall-specific wrinkles:
 //
 //   - Sys apps are rejected outright.
-//   - Three annotations are stamped alongside OpType so the
-//     downstream Runner handlers can read the operator's choices
-//     (uninstallAll = also tear down the server side, deleteData
-//     = wipe persistent volumes, token = short-lived K8s SA token
-//     the uninstall pipeline uses to talk to per-user resources).
-//     Legacy stamped them on Spec; we preserve that so the state
-//     machine can pick them up without any schema change.
-//
-// Not wired into the router yet — same incremental-cutover story
-// as cancelV2.
+//   - Server teardown and data deletion are recorded independently.
 func (h *Handler) uninstallV2(req *restful.Request, resp *restful.Response) {
 	app := req.PathParameter(ParamAppName)
 	owner := req.Attribute(constants.UserContextAttribute).(string)
@@ -49,13 +39,6 @@ func (h *Handler) uninstallV2(req *restful.Request, resp *restful.Response) {
 		return
 	}
 
-	token, err := h.GetUserServiceAccountToken(req.Request.Context(), owner)
-	if err != nil {
-		klog.Error("Failed to get user service account token: ", err)
-		api.HandleError(resp, req, err)
-		return
-	}
-
 	name, amPtr, ok := h.loadAuthorizedLifecycleAM(req.Request.Context(), req, resp, app, owner)
 	if !ok {
 		return
@@ -66,11 +49,13 @@ func (h *Handler) uninstallV2(req *restful.Request, resp *restful.Response) {
 		api.HandleError(resp, req, err)
 		return
 	}
-	uninstallAll := isAdmin || request.All
+	if request.All && !isAdmin {
+		api.HandleForbidden(resp, req, errors.New("shared uninstall requires an administrator"))
+		return
+	}
 
 	h.deliverUninstallV2(req.Request.Context(), req, resp, name, amPtr, app, uninstallV2Options{
-		Token:        token,
-		UninstallAll: uninstallAll,
+		UninstallAll: isAdmin,
 		DeleteData:   request.DeleteData,
 	})
 }
@@ -80,14 +65,8 @@ func (h *Handler) uninstallV2(req *restful.Request, resp *restful.Response) {
 // tests do not have to fake kubeConfig / KubeSphere / body decoding
 // to exercise the translator core.
 type uninstallV2Options struct {
-	// Token is the caller-scoped K8s SA token; stamped as an
-	// annotation so the state-machine handler can use it to call
-	// per-user resources (e.g. helm uninstall against the user's
-	// service account).
-	Token string
 	// UninstallAll asks the uninstall pipeline to also tear down
-	// server-side artifacts (admin-only in legacy: the outer
-	// shell OR's request.All with isAdmin).
+	// server-side artifacts. The caller must be an administrator.
 	UninstallAll bool
 	// DeleteData asks the uninstall pipeline to wipe persistent
 	// volumes on top of the normal helm uninstall.
@@ -99,7 +78,7 @@ type uninstallV2Options struct {
 //
 // Contract (see deliverCancelV2 for the rest):
 //
-//   - Writes Annotations {AppTokenKey, AppUninstallAllKey,
+//   - Writes Annotations {AppUninstallAllKey,
 //     AppDeleteDataKey} through the same MergeFrom patch as the
 //     Spec.OpType update, so a stale in-memory Status snapshot
 //     cannot clobber the Runner-written Status.
@@ -127,13 +106,12 @@ func (h *Handler) deliverUninstallV2(
 	if patched.Annotations == nil {
 		patched.Annotations = make(map[string]string)
 	}
-	patched.Annotations[api.AppTokenKey] = opts.Token
 	patched.Annotations[api.AppUninstallAllKey] = fmt.Sprintf("%t", opts.UninstallAll)
 	patched.Annotations[api.AppDeleteDataKey] = fmt.Sprintf("%t", opts.DeleteData)
 	var opID string
 	patched.Annotations, opID = stampDurableOperationRequest(patched.Annotations, req)
 
-	if err := h.ctrlClient.Patch(ctx, patched, client.MergeFrom(&am)); err != nil {
+	if err := h.ctrlClient.Patch(ctx, patched, client.MergeFromWithOptions(&am, client.MergeFromWithOptimisticLock{})); err != nil {
 		api.HandleError(resp, req, err)
 		return
 	}
