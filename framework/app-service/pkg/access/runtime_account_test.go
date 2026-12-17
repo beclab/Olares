@@ -30,8 +30,11 @@ func TestRuntimeAccount(t *testing.T) {
 		var role rbac.ClusterRole
 		require.NoError(t, d.Decode(&role))
 		require.NotEmpty(t, role.Rules)
+		var providerRules []rbac.PolicyRule
 		for _, rule := range role.Rules {
-			require.Empty(t, rule.NonResourceURLs)
+			if len(rule.NonResourceURLs) > 0 {
+				providerRules = append(providerRules, rule)
+			}
 			for _, v := range [][]string{rule.APIGroups, rule.Resources, rule.Verbs} {
 				require.NotContains(t, v, "*")
 			}
@@ -46,6 +49,18 @@ func TestRuntimeAccount(t *testing.T) {
 				}
 			}
 		}
+		// Kubernetes must authorize every provider path before allowing the
+		// installer to publish tenant ClusterRoles. Pin both methods and paths.
+		require.ElementsMatch(t, []rbac.PolicyRule{
+			{NonResourceURLs: strings.Fields(`/admin/* /api/* /apis/* /app-service/* /app-store/*
+/bfl/* /capi/* /document/search* /file/* /gpus*
+/headscale/* /CreateSecret?workspace=* /DeleteSecret?workspace=* /ListSecret?workspace=* /RetrieveSecret?workspace=*
+/UpdateSecret?workspace=* /kapis/* /middleware/* /monitorsetting/* /notification/*
+/olares/integration/native/tenant/* /provider/* /rag/* /seafhttp/* /seahub/*
+/search/* /search3/config/options /server* /system/configuration/encoding /System/Configuration/encoding
+/task/* /upload/* /v1/retrieval/* /vault* /videos/*`), Verbs: strings.Fields("get post put patch delete head options")},
+			{NonResourceURLs: []string{"/headscale/policy/self-mesh"}, Verbs: []string{"update"}},
+		}, providerRules)
 		var binding rbac.ClusterRoleBinding
 		require.NoError(t, d.Decode(&binding))
 		require.Equal(t, role.Name, binding.RoleRef.Name)

@@ -257,6 +257,8 @@ func TestAutomaticAccessHandoff(t *testing.T) {
 	require.NotEqual(t, bob.UID, replacement.UID)
 	syncRoles()
 	check(tenant.Name, "secrets", "list", "", false)
+	check(tenant.Name, "secrets", "get", "caller-jwt", false)
+	check(inputs.Name, "secrets", "get", "caller-jwt", false)
 	check(inputs.Name, "secrets", "get", "user-service-secrets", false)
 	// A pre-existing tenant can arrive after the initial admission startup.
 	src := &core.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "user-space-alice", Labels: map[string]string{"bytetrade.io/ns-owner": "alice", "bytetrade.io/ns-type": "user-space"}}}
@@ -431,6 +433,7 @@ func verifyProviderRoles(t *testing.T, k kubernetes.Interface) {
 			}
 			for _, rule := range role.Rules {
 				require.NotContains(t, rule.NonResourceURLs, "*", path)
+				require.NotContains(t, rule.Verbs, "*", path)
 			}
 			_, err = api.Create(t.Context(), &role, metav1.CreateOptions{})
 			require.NoError(t, err, path)
@@ -439,6 +442,14 @@ func verifyProviderRoles(t *testing.T, k kubernetes.Interface) {
 	}
 	require.Greater(t, count, 20)
 	bad := &rbac.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: "unrestricted-provider"}, Rules: []rbac.PolicyRule{{NonResourceURLs: []string{"*"}, Verbs: []string{"*"}}}}
-	_, err := api.Create(t.Context(), bad, metav1.CreateOptions{})
-	require.True(t, apierrors.IsForbidden(err))
+	for _, rule := range []rbac.PolicyRule{
+		bad.Rules[0],
+		{NonResourceURLs: []string{"/app-service/*"}, Verbs: []string{"*"}},
+		{NonResourceURLs: []string{"*"}, Verbs: []string{"get"}},
+		{NonResourceURLs: []string{"/debug/pprof/*", "/logs/*", "/metrics"}, Verbs: []string{"get"}},
+	} {
+		bad.Rules = []rbac.PolicyRule{rule}
+		_, err := api.Create(t.Context(), bad, metav1.CreateOptions{})
+		require.True(t, apierrors.IsForbidden(err), "%v: %v", rule, err)
+	}
 }
