@@ -4,9 +4,38 @@
 {{ $appcache_pv_rootpath := printf "%s%s" .Values.rootPath "/userdata/Cache" }}
 {{ $dbdata_pv_rootpath := printf "%s%s" .Values.rootPath "/userdata/dbdata" }}
 
+{{- /* Never generate new claim names when enabling Entry on an installed launcher. */}}
+{{- $storage := deepCopy .Values.bfl }}
+{{- $live := lookup "apps/v1" "StatefulSet" .Release.Namespace "bfl" }}
+{{- if and .Release.IsUpgrade .Values.trafficEntry (not $live) }}
+{{- fail "cannot upgrade Entry without the installed launcher" }}
+{{- end }}
+{{- if $live }}
+{{- $a := default dict $live.metadata.annotations }}
+{{- if or $live.metadata.deletionTimestamp (ne $a.username .Values.bfl.username) (ne (index $a "meta.helm.sh/release-name") .Release.Name) }}
+{{- fail "unexpected launcher owner" }}
+{{- end }}
+{{- $claims := dict }}
+{{- range $live.spec.template.spec.volumes }}
+{{- if .persistentVolumeClaim }}{{- $_ := set $claims .name .persistentVolumeClaim.claimName }}{{- end }}
+{{- end }}
+{{- range $volume := list "userspace" "appcache" "dbdata" }}
+{{- if ne (get $claims (printf "%s-dir" $volume)) (get $a (printf "%s_pvc" $volume)) }}
+{{- fail "launcher claim does not match the mounted volume" }}
+{{- end }}
+{{- range $field := list "rand16" "pv" "pvc" "sc" }}
+{{- $key := printf "%s_%s" $volume $field }}
+{{- $v := required "incomplete launcher storage record" (get $a $key) }}
+{{- if or (not (regexMatch "^[a-z0-9][a-z0-9.-]*$" $v)) (and (get $storage $key) (ne (get $storage $key) $v)) }}
+{{- fail "launcher storage identity changed" }}
+{{- end }}
+{{- $_ := set $storage $key $v }}
+{{- end }}
+{{- end }}
+{{- end }}
 {{ $userspace_rand16 := randAlphaNum 16 | lower }}
-{{ if .Values.bfl.userspace_rand16 }}
-{{ $userspace_rand16 = .Values.bfl.userspace_rand16 }}
+{{ if $storage.userspace_rand16 }}
+{{ $userspace_rand16 = $storage.userspace_rand16 }}
 {{ end }}
 {{ $userspace_pv := printf "pv-userspace-%s-%s" .Values.bfl.username $userspace_rand16 }}
 {{ $userspace_pvc := printf "pvc-userspace-%s-%s" .Values.bfl.username $userspace_rand16 }}
@@ -14,8 +43,8 @@
 {{ $userspace_storage := "50Gi" -}}
 
 {{ $appcache_rand16 := randAlphaNum 16 | lower }}
-{{ if .Values.bfl.appcache_rand16 }}
-{{ $appcache_rand16 = .Values.bfl.appcache_rand16 }}
+{{ if $storage.appcache_rand16 }}
+{{ $appcache_rand16 = $storage.appcache_rand16 }}
 {{ end }}
 {{ $appcache_pv := printf "pv-appcache-%s-%s" .Values.bfl.username $appcache_rand16 }}
 {{ $appcache_pvc := printf "pvc-appcache-%s-%s" .Values.bfl.username $appcache_rand16 }}
@@ -23,8 +52,8 @@
 {{ $appcache_storage := "50Gi" -}}
 
 {{ $dbdata_rand16 := randAlphaNum 16 | lower }}
-{{ if .Values.bfl.dbdata_rand16 }}
-{{ $dbdata_rand16 = .Values.bfl.dbdata_rand16 }}
+{{ if $storage.dbdata_rand16 }}
+{{ $dbdata_rand16 = $storage.dbdata_rand16 }}
 {{ end }}
 {{ $dbdata_pv := printf "pv-dbdata-%s-%s" .Values.bfl.username $dbdata_rand16 }}
 {{ $dbdata_pvc := printf "pvc-dbdata-%s-%s" .Values.bfl.username $dbdata_rand16 }}
@@ -35,24 +64,24 @@
 apiVersion: v1
 kind: PersistentVolume
 metadata:
-  name: {{ default $userspace_pv .Values.bfl.userspace_pv }}
+  name: {{ default $userspace_pv $storage.userspace_pv }}
 spec:
   accessModes:
   - ReadWriteOnce
   capacity:
     storage: {{ $userspace_storage }}
   hostPath:
-    path: '{{ $userspace_pv_rootpath }}/{{ default $userspace_pvc .Values.bfl.userspace_pvc }}'
+    path: '{{ $userspace_pv_rootpath }}/{{ default $userspace_pvc $storage.userspace_pvc }}'
     type: DirectoryOrCreate
   persistentVolumeReclaimPolicy: Delete
   volumeMode: Filesystem
-  storageClassName: {{ default $userspace_sc .Values.bfl.userspace_sc }}
+  storageClassName: {{ default $userspace_sc $storage.userspace_sc }}
 
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
-  name: {{ default $userspace_pvc .Values.bfl.userspace_pvc }}
+  name: {{ default $userspace_pvc $storage.userspace_pvc }}
   namespace: {{ .Release.Namespace }}
 spec:
   accessModes:
@@ -61,33 +90,33 @@ spec:
     requests:
       storage: '{{ $userspace_storage }}'
   volumeMode: Filesystem
-  {{ if .Values.bfl.userspace_pv }}
-  volumeName: {{ .Values.bfl.userspace_pv }}
+  {{ if $storage.userspace_pv }}
+  volumeName: {{ $storage.userspace_pv }}
   {{ end }}
-  storageClassName: {{ default $userspace_sc .Values.bfl.userspace_sc }}
+  storageClassName: {{ default $userspace_sc $storage.userspace_sc }}
 
 ---
 apiVersion: v1
 kind: PersistentVolume
 metadata:
-  name: {{ default $appcache_pv .Values.bfl.appcache_pv }}
+  name: {{ default $appcache_pv $storage.appcache_pv }}
 spec:
   accessModes:
   - ReadWriteOnce
   capacity:
     storage: {{ $appcache_storage }}
   hostPath:
-    path: '{{ $appcache_pv_rootpath }}/{{ default $appcache_pvc .Values.bfl.appcache_pvc }}'
+    path: '{{ $appcache_pv_rootpath }}/{{ default $appcache_pvc $storage.appcache_pvc }}'
     type: DirectoryOrCreate
   persistentVolumeReclaimPolicy: Delete
   volumeMode: Filesystem
-  storageClassName: {{ default $appcache_sc .Values.bfl.appcache_sc }}
+  storageClassName: {{ default $appcache_sc $storage.appcache_sc }}
 
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
-  name: {{ default $appcache_pvc .Values.bfl.appcache_pvc }}
+  name: {{ default $appcache_pvc $storage.appcache_pvc }}
   namespace: {{ .Release.Namespace }}
 spec:
   accessModes:
@@ -96,33 +125,33 @@ spec:
     requests:
       storage: {{ $appcache_storage }}
   volumeMode: Filesystem
-  {{ if .Values.bfl.appcache_pv }}
-  volumeName: {{ .Values.bfl.appcache_pv }}
+  {{ if $storage.appcache_pv }}
+  volumeName: {{ $storage.appcache_pv }}
   {{ end }}
-  storageClassName: {{ default $appcache_sc .Values.bfl.appcache_sc }}
+  storageClassName: {{ default $appcache_sc $storage.appcache_sc }}
 
 ---
 apiVersion: v1
 kind: PersistentVolume
 metadata:
-  name: {{ default $dbdata_pv .Values.bfl.dbdata_pv }}
+  name: {{ default $dbdata_pv $storage.dbdata_pv }}
 spec:
   accessModes:
   - ReadWriteOnce
   capacity:
     storage: {{ $dbdata_storage }}
   hostPath:
-    path: '{{ $dbdata_pv_rootpath }}/{{ default $dbdata_pvc .Values.bfl.dbdata_pvc }}'
+    path: '{{ $dbdata_pv_rootpath }}/{{ default $dbdata_pvc $storage.dbdata_pvc }}'
     type: DirectoryOrCreate
   persistentVolumeReclaimPolicy: Delete
   volumeMode: Filesystem
-  storageClassName: {{ default $dbdata_sc .Values.bfl.dbdata_sc }}
+  storageClassName: {{ default $dbdata_sc $storage.dbdata_sc }}
 
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
-  name: {{ default $dbdata_pvc .Values.bfl.dbdata_pvc }}
+  name: {{ default $dbdata_pvc $storage.dbdata_pvc }}
   namespace: {{ .Release.Namespace }}
 spec:
   accessModes:
@@ -130,11 +159,11 @@ spec:
   resources:
     requests:
       storage: {{ $dbdata_storage }}
-  {{ if .Values.bfl.dbdata_pv }}
-  volumeName: {{ .Values.bfl.dbdata_pv }}
+  {{ if $storage.dbdata_pv }}
+  volumeName: {{ $storage.dbdata_pv }}
   {{ end }}
   volumeMode: Filesystem
-  storageClassName: {{ default $dbdata_sc .Values.bfl.dbdata_sc }}
+  storageClassName: {{ default $dbdata_sc $storage.dbdata_sc }}
 
 
 ---
@@ -158,6 +187,25 @@ subjects:
   name: bytetrade-controller
   namespace: {{ .Release.Namespace }}
 
+{{- if .Values.trafficEntry }}
+{{- if ne .Release.Namespace (printf "user-space-%s" .Values.bfl.username) }}
+{{- fail "BFL requires the tenant namespace" }}
+{{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: "{{ .Release.Namespace }}:space-account"}
+rules:
+  - nonResourceURLs: ["/olares/integration/native/tenant/{{ .Values.bfl.username }}/space-account"]
+    verbs: [post]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: "{{ .Release.Namespace }}:space-account"}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: "{{ .Release.Namespace }}:space-account"}
+subjects:
+  - {kind: ServiceAccount, name: bytetrade-controller, namespace: {{ .Release.Namespace }}}
+{{- end }}
 ---
 apiVersion: apps/v1
 kind: StatefulSet
@@ -169,25 +217,25 @@ metadata:
     applications.app.bytetrade.io/author: bytetrade.io
   annotations:
     username: '{{ .Values.bfl.username }}'
-    userspace_rand16: {{ default $userspace_rand16 .Values.bfl.userspace_rand16 }}
-    userspace_pv: {{ default $userspace_pv .Values.bfl.userspace_pv }}
-    userspace_pvc: {{ default $userspace_pvc .Values.bfl.userspace_pvc }}
-    userspace_sc: {{ default $userspace_sc .Values.bfl.userspace_sc }}
-    userspace_hostpath: '{{ $userspace_pv_rootpath }}/{{ default $userspace_pvc .Values.bfl.userspace_pvc }}'
+    userspace_rand16: {{ default $userspace_rand16 $storage.userspace_rand16 }}
+    userspace_pv: {{ default $userspace_pv $storage.userspace_pv }}
+    userspace_pvc: {{ default $userspace_pvc $storage.userspace_pvc }}
+    userspace_sc: {{ default $userspace_sc $storage.userspace_sc }}
+    userspace_hostpath: '{{ $userspace_pv_rootpath }}/{{ default $userspace_pvc $storage.userspace_pvc }}'
     userspace_storage: {{ $userspace_storage }}
 
-    appcache_rand16: {{ default $appcache_rand16 .Values.bfl.appcache_rand16 }}
-    appcache_pv: {{ default $appcache_pv .Values.bfl.appcache_pv }}
-    appcache_pvc: {{ default $appcache_pvc .Values.bfl.appcache_pvc }}
-    appcache_sc: {{ default $appcache_sc .Values.bfl.appcache_sc }}
-    appcache_hostpath: '{{ $appcache_pv_rootpath }}/{{ default $appcache_pvc .Values.bfl.appcache_pvc }}'
+    appcache_rand16: {{ default $appcache_rand16 $storage.appcache_rand16 }}
+    appcache_pv: {{ default $appcache_pv $storage.appcache_pv }}
+    appcache_pvc: {{ default $appcache_pvc $storage.appcache_pvc }}
+    appcache_sc: {{ default $appcache_sc $storage.appcache_sc }}
+    appcache_hostpath: '{{ $appcache_pv_rootpath }}/{{ default $appcache_pvc $storage.appcache_pvc }}'
     appcache_storage: {{ $appcache_storage }}
 
-    dbdata_rand16: {{ default $dbdata_rand16 .Values.bfl.dbdata_rand16 }}
-    dbdata_pv: {{ default $dbdata_pv .Values.bfl.dbdata_pv }}
-    dbdata_pvc: {{ default $dbdata_pvc .Values.bfl.dbdata_pvc }}
-    dbdata_sc: {{ default $dbdata_sc .Values.bfl.dbdata_sc }}
-    dbdata_hostpath: '{{ $dbdata_pv_rootpath }}/{{ default $dbdata_pvc .Values.bfl.dbdata_pvc }}'
+    dbdata_rand16: {{ default $dbdata_rand16 $storage.dbdata_rand16 }}
+    dbdata_pv: {{ default $dbdata_pv $storage.dbdata_pv }}
+    dbdata_pvc: {{ default $dbdata_pvc $storage.dbdata_pvc }}
+    dbdata_sc: {{ default $dbdata_sc $storage.dbdata_sc }}
+    dbdata_hostpath: '{{ $dbdata_pv_rootpath }}/{{ default $dbdata_pvc $storage.dbdata_pvc }}'
     dbdata_storage: {{ $dbdata_storage }}
 spec:
   serviceName: bfl
@@ -200,6 +248,8 @@ spec:
       labels:
         tier: bfl
       annotations:
+        linkerd.io/inject: enabled
+        config.linkerd.io/proxy-enable-native-sidecar: "true"
 {{ if .Values.telemetry }}
         instrumentation.opentelemetry.io/inject-go: "olares-instrumentation"
         instrumentation.opentelemetry.io/go-container-names: "api"    
@@ -265,11 +315,23 @@ spec:
 
       containers:
       - name: api
+        {{- if .Values.trafficEntry }}
+        {{- if or (not (regexMatch "^beclab/bfl@sha256:[a-f0-9]{64}$" (default "" .Values.trafficEntry.bflImage))) (not (regexMatch "^beclab/l4-bfl-proxy@sha256:[a-f0-9]{64}$" (default "" .Values.trafficEntry.proxyImage))) }}
+        {{- fail "BFL and L4 Entry require reviewed image digests" }}
+        {{- end }}
+        image: {{ .Values.trafficEntry.bflImage | quote }}
+        {{- else }}
         image: beclab/bfl:v0.4.60
+        {{- end }}
         imagePullPolicy: IfNotPresent
         securityContext:
           runAsUser: 1000
         volumeMounts:
+        {{- if .Values.trafficEntry }}
+        - name: integration-token
+          mountPath: /var/run/secrets/olares-integration
+          readOnly: true
+        {{- end }}
         - name: userspace-dir
           mountPath: /userspace
         - name: appcache-dir
@@ -289,9 +351,9 @@ spec:
             port: 8080
         env:
         - name: APP_SERVICE_SERVICE_HOST
-          value: app-service.user-system-{{ .Values.bfl.username }}
+          value: app-service.os-framework
         - name: APP_SERVICE_SERVICE_PORT
-          value: '28080'
+          value: '6755'
         - name: USER_DEFAULT_MEMORY_LIMIT
           value: '3G'
         - name: USER_DEFAULT_CPU_LIMIT
@@ -302,10 +364,39 @@ spec:
               fieldPath: metadata.namespace
         - name: BACKUP_SERVER
           value: backup-server.os-framework:8082
+        {{- with .Values.trafficEntry }}
+        {{- if hasKey . "bflAppList" }}
+        {{- if not (kindIs "bool" .bflAppList) }}{{ fail "bflAppList must be boolean" }}{{ end }}
+        {{- if .bflAppList }}
+        - name: TRAFFIC_BFL_LIST
+          value: "true"
+        {{- end }}
+        {{- end }}
+        - name: OLARES_MESH_NAMESPACE
+          valueFrom:
+            fieldRef:
+              fieldPath: metadata.labels['linkerd.io/control-plane-ns']
+        - name: TRAFFIC_INTEGRATION_NATIVE
+          value: "true"
+        {{- if hasKey . "deploymentUID" }}
+        {{- if not $.Values.bfl.admin_user }}{{ fail "only the admin launcher may upgrade L4" }}{{ end }}
+        - name: TRAFFIC_ENTRY_DEPLOYMENT_UID
+          value: {{ required "missing L4 deployment UID" .deploymentUID | quote }}
+        {{- end }}
+        - name: TRAFFIC_ENTRY_L4_IMAGE
+          value: {{ .proxyImage | quote }}
+        {{- else }}
+        - name: TRAFFIC_BFL_LIST
+          value: "true"
+        - name: OLARES_MESH_NAMESPACE
+          valueFrom:
+            fieldRef:
+              fieldPath: metadata.labels['linkerd.io/control-plane-ns']
         - name: L4_PROXY_IMAGE_VERSION
           value: 1.12.9-c7b490200
         - name: L4_PROXY_SERVICE_ACCOUNT
           value: os-network-internal
+        {{- end }}
         - name: L4_PROXY_NAMESPACE
           value: os-network
         - name: REVERSE_PROXY_AGENT_IMAGE_VERSION
@@ -316,17 +407,26 @@ spec:
               apiVersion: v1
               fieldPath: spec.nodeName
       volumes:
+      {{- if .Values.trafficEntry }}
+      - name: integration-token
+        projected:
+          sources:
+            - serviceAccountToken:
+                audience: olares-integration-space-account
+                expirationSeconds: 600
+                path: token
+      {{- end }}
       - name: ngxlog
         emptyDir: {}
       - name: userspace-dir
         persistentVolumeClaim:
-          claimName: {{ default $userspace_pvc .Values.bfl.userspace_pvc }}
+          claimName: {{ default $userspace_pvc $storage.userspace_pvc }}
       - name: appcache-dir
         persistentVolumeClaim:
-          claimName: {{ default $appcache_pvc .Values.bfl.appcache_pvc }}
+          claimName: {{ default $appcache_pvc $storage.appcache_pvc }}
       - name: dbdata-dir
         persistentVolumeClaim:
-          claimName: {{ default $dbdata_pvc .Values.bfl.dbdata_pvc }}
+          claimName: {{ default $dbdata_pvc $storage.dbdata_pvc }}
 
 ---
 apiVersion: v1
