@@ -95,8 +95,18 @@ type UserCreateOption struct {
 	TerminusName string
 }
 
+// The initial owner is provisioned during installation. Subsequent users
+// cannot create another owner or delegate a role at their own privilege.
+func canProvision(caller, requested string) bool {
+	return caller == "owner" && (requested == "admin" || requested == "normal") || caller == "admin" && requested == "normal"
+}
+
 func (h *Handler) createUser(req *restful.Request, resp *restful.Response) {
-	owner := req.Attribute(constants.UserContextAttribute).(string)
+	caller, ok := h.activeCaller(req, resp)
+	if !ok {
+		return
+	}
+	owner := caller.Name
 
 	var userReq UserCreateRequest
 	err := req.ReadEntity(&userReq)
@@ -123,6 +133,11 @@ func (h *Handler) createUser(req *restful.Request, resp *restful.Response) {
 
 	if userReq.OwnerRole == "" || (userReq.OwnerRole != "owner" && userReq.OwnerRole != "admin" && userReq.OwnerRole != "normal") {
 		api.HandleBadRequest(resp, req, errors.New("user create: invalid owner_role"))
+		return
+	}
+
+	if !canProvision(caller.Annotations[users.UserAnnotationOwnerRole], userReq.OwnerRole) {
+		api.HandleForbidden(resp, req, errors.New("caller cannot provision this role"))
 		return
 	}
 
