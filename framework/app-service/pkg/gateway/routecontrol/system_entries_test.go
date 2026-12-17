@@ -42,7 +42,7 @@ func TestSeedSystemEntries(t *testing.T) {
 		seed()
 		require.ElementsMatch(t, before, list())
 		if u == owner {
-			require.Len(t, before, 4)
+			require.Len(t, before, 13)
 			continue
 		}
 		require.Len(t, before, 1)
