@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/netip"
+	"path"
 	"strings"
 	"time"
 
@@ -28,15 +29,19 @@ func (h *Handler) desktopReads(next http.Handler, pin types.UID) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
+		ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+		defer cancel()
+		var owner string
 		if verifiedRead(r, peers, projection.DesktopReadPath) {
-			ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
-			defer cancel()
-			if owner := projection.DesktopOwner(ctx, h.identityReader, pin, peers[0], time.Now()); owner != "" {
-				r = r.WithContext(context.WithValue(r.Context(), desktopIdentity{}, owner))
-				r.Header.Set(constants.BflUserKey, owner)
-				next.ServeHTTP(w, r)
-				return
-			}
+			owner = projection.DesktopOwner(ctx, h.identityReader, pin, peers[0], time.Now())
+		} else if desktop && verifiedOperation(r, peers) {
+			owner = projection.DesktopOperationOwner(ctx, h.identityReader, pin, peers[0], r.Method, r.URL.Path, time.Now())
+		}
+		if owner != "" {
+			local := r.Clone(context.WithValue(r.Context(), desktopIdentity{}, owner))
+			local.Header.Set(constants.BflUserKey, owner)
+			next.ServeHTTP(w, local)
+			return
 		}
 		http.Error(w, "Forbidden", http.StatusForbidden)
 	})
@@ -80,4 +85,26 @@ func bflAppList(next http.Handler, owner func(context.Context, string) string) h
 		}
 		http.Error(w, "Forbidden", http.StatusForbidden)
 	})
+}
+
+// Require the exact path delivered by Linkerd and reject caller-controlled
+// identity or method overrides. The VPN wrapper authenticates its own token.
+func verifiedOperation(r *http.Request, peers []string) bool {
+	addr, err := netip.ParseAddrPort(r.RemoteAddr)
+	u := r.URL
+	if err != nil || !addr.Addr().Unmap().IsLoopback() || len(peers) != 1 || peers[0] == "" ||
+		!strings.HasPrefix(u.Path, "/app-service/v1/") || u.Path == projection.DesktopReadPath ||
+		u.RawPath != "" || u.EscapedPath() != u.Path || path.Clean(u.Path) != u.Path || strings.ContainsAny(u.Path, "%;\\") ||
+		u.ForceQuery || len(u.RawQuery) > 8192 || r.RequestURI != u.RequestURI() {
+		return false
+	}
+	for _, header := range []string{constants.BflUserKey, "Remote-User", "Authorization", "Cookie", "X-Caller-User", "X-Caller-Appid", "X-Olares-Caller-Jwt", "X-HTTP-Method-Override", "X-Method-Override"} {
+		if len(r.Header.Values(header)) != 0 {
+			return false
+		}
+	}
+	if strings.HasPrefix(u.Path, "/app-service/v1/headscale/") {
+		return len(r.Header.Values("X-Authorization")) == 1 && u.RawQuery == ""
+	}
+	return len(r.Header.Values("X-Authorization")) == 0
 }
