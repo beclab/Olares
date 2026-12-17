@@ -1,0 +1,39 @@
+{{- range $name := list "access-approver" "access-issuer" }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: {{ $name }}, namespace: os-app-access}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: {{ $name }}}
+  template:
+    metadata:
+      labels: {app: {{ $name }}}
+      annotations: {linkerd.io/inject: "disabled"}
+    spec:
+      serviceAccountName: {{ $name }}
+      automountServiceAccountToken: true
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: {{ $name }}
+          {{- if $.Values.traffic }}
+          image: {{ $.Values.traffic.image | quote }}
+          {{- else }}
+          image: beclab/app-service:1.12.9-2384ad102
+          {{- end }}
+          command: ["/traffic-policy-controller"]
+          args: ["{{ $name }}"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
+            limits: {memory: 256Mi}
+{{- end }}
