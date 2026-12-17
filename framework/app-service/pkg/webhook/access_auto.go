@@ -1,0 +1,340 @@
+package webhook
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"os"
+	"reflect"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/beclab/Olares/framework/app-service/pkg/access"
+	"github.com/beclab/Olares/framework/app-service/pkg/access/projection"
+	apps "k8s.io/api/apps/v1"
+	core "k8s.io/api/core/v1"
+	rbac "k8s.io/api/rbac/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/wait"
+	"k8s.io/klog/v2"
+	"k8s.io/utils/ptr"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+)
+
+// The existing admission process owns the bootstrap. Keep the executor
+// unprivileged: it cannot enroll namespaces, alter RBAC or write specs.
+func (wh *Webhook) SyncAccess(ctx context.Context, c client.Client) {
+	uid := types.UID(os.Getenv("TRAFFIC_GUARD_UID"))
+	wait.UntilWithContext(ctx, func(ctx context.Context) {
+		attempt, cancel := context.WithTimeout(ctx, 25*time.Second)
+		defer cancel()
+		ca, err := os.ReadFile(wh.caPath())
+		if err == nil {
+			err = wh.syncAccess(attempt, c, ca, uid)
+		}
+		if err != nil && ctx.Err() == nil {
+			klog.ErrorS(err, "Access handoff pending")
+		}
+	}, 30*time.Second)
+}
+
+const frameworkNS = "os-framework"
+
+// Bind the executor to the same immutable artifact as the rollout. A
+// container config hash, an unrelated repository or a stale Pod is invalid.
+var serviceDigest = regexp.MustCompile("^(?:docker-pullable://)?(?:docker.io/)?(beclab/app-service@sha256:[a-f0-9]{64})$")
+
+func executorImage(ctx context.Context, c client.Reader) (string, error) {
+	var sts apps.StatefulSet
+	if err := c.Get(ctx, client.ObjectKey{Namespace: frameworkNS, Name: "app-service"}, &sts); err != nil {
+		return "", err
+	}
+	tpl := sts.Spec.Template
+	if sts.UID == "" || sts.DeletionTimestamp != nil || tpl.Spec.ServiceAccountName != "app-service-runtime" || tpl.Annotations["linkerd.io/inject"] != "enabled" {
+		return "", fmt.Errorf("waiting for dedicated app-service identity")
+	}
+	for _, ctr := range tpl.Spec.Containers {
+		if ctr.Name != "app-service" {
+			continue
+		}
+		if m := serviceDigest.FindStringSubmatch(ctr.Image); m != nil {
+			return m[1], nil
+		}
+		if !strings.HasPrefix(ctr.Image, "beclab/app-service:1.12.9-") {
+			break
+		}
+		var pod core.Pod
+		if err := c.Get(ctx, client.ObjectKey{Namespace: frameworkNS, Name: "app-service-0"}, &pod); err != nil {
+			return "", err
+		}
+		if !metav1.IsControlledBy(&pod, &sts) || pod.DeletionTimestamp != nil || pod.Spec.ServiceAccountName != tpl.Spec.ServiceAccountName {
+			break
+		}
+		for _, status := range pod.Status.ContainerStatuses {
+			m := serviceDigest.FindStringSubmatch(status.ImageID)
+			if status.Name == ctr.Name && strings.TrimPrefix(status.Image, "docker.io/") == ctr.Image && status.Ready && m != nil {
+				return m[1], nil
+			}
+		}
+	}
+	return "", fmt.Errorf("waiting for a verifiable app-service digest")
+}
+
+func (wh *Webhook) syncAccess(ctx context.Context, c client.Client, ca []byte, uid types.UID) error {
+	var control core.Namespace
+	if err := c.Get(ctx, client.ObjectKey{Name: access.Namespace}, &control); err != nil {
+		return err
+	}
+	scope, _, err := access.Scope(&control, uid)
+	if err != nil || control.Labels[access.ManagedKey] != "true" || len(ca) == 0 {
+		return fmt.Errorf("unmanaged access installation")
+	}
+	r := access.Registry{Client: wh.kubeClient, Dynamic: wh.allocationClient}
+	// Restore a registration interrupted after a namespace update. Writer
+	// identities and the installation UID must still match.
+	if err = wh.registerAccess(ctx, ca, string(uid)); err != nil {
+		return err
+	}
+	if _, err = r.Guarded(ctx, uid); err != nil {
+		return err
+	}
+	image, err := executorImage(ctx, c)
+	if err != nil {
+		// Application credentials must be available during startup.
+		return errors.Join(err, syncDependencies(ctx, c, uid, scope))
+	}
+	// The independent Helm release owns this Deployment from bootstrap.
+	// Never overwrite its readiness probe, installation UID or revision.
+	var executor apps.Deployment
+	if err = c.Get(ctx, client.ObjectKey{Name: access.Executor, Namespace: access.Namespace}, &executor); err != nil {
+		return err
+	}
+	containers := executor.Spec.Template.Spec.Containers
+	if executor.DeletionTimestamp != nil || executor.Annotations["access.olares.io/network-installation"] != string(uid) ||
+		executor.Annotations["meta.helm.sh/release-name"] != "traffic-policy-controller" ||
+		executor.Annotations["meta.helm.sh/release-namespace"] != access.Namespace ||
+		executor.Status.ObservedGeneration != executor.Generation || executor.Status.ReadyReplicas != 1 ||
+		ptr.Deref(executor.Spec.Replicas, 0) != 1 || executor.Spec.Strategy.Type != apps.RecreateDeploymentStrategyType ||
+		executor.Spec.Template.Spec.ServiceAccountName != access.Executor || len(containers) != 1 ||
+		containers[0].Name != "executor" || containers[0].Image != image ||
+		!slices.Equal(containers[0].Command, []string{"/traffic-policy-controller"}) {
+		return fmt.Errorf("waiting for the release traffic controller")
+	}
+	names, err := managedSpaces(ctx, r, scope, uid)
+	if err != nil {
+		return errors.Join(err, syncDependencies(ctx, c, uid, scope))
+	}
+	raw, err := json.Marshal(names)
+	if err != nil {
+		return err
+	}
+	if control.Annotations == nil {
+		control.Annotations = map[string]string{}
+	}
+	changed := control.Annotations[access.NamespacesKey] != string(raw)
+	control.Annotations[access.NamespacesKey] = string(raw)
+	next, _, err := access.Scope(&control, uid)
+	if err != nil {
+		return err
+	}
+	var install projection.Installation
+	for _, ns := range slices.Sorted(maps.Keys(next)) {
+		f := next[ns]
+		h := projection.Handoff{Name: ns, UID: f.UID, Exclusive: true, Release: string(uid)}
+		install.Network = append(install.Network, h)
+		if f.Mesh {
+			install.Mesh = append(install.Mesh, projection.MeshHandoff{Handoff: h})
+		}
+	}
+	perms, err := install.Permissions()
+	if err != nil {
+		return err
+	}
+	objects := []client.Object{&perms.Namespaces, &perms.Reader}
+	for j := range perms.Roles {
+		objects = append(objects, &perms.Roles[j], &perms.Bindings[j])
+	}
+	// Approver and issuer read registered identities but cannot mutate
+	// workload templates, NetworkPolicies or Linkerd resources.
+	readers := []rbac.Subject{{Kind: "ServiceAccount", Name: access.Approver, Namespace: access.Namespace}, {Kind: "ServiceAccount", Name: access.Issuer, Namespace: access.Namespace}}
+	const readerName = "olares-access-identity-reader"
+	reader := perms.Namespaces.DeepCopy()
+	reader.Name = readerName
+	for j := range reader.Rules {
+		reader.Rules[j].Verbs = []string{"get"}
+	}
+	binding := perms.Reader.DeepCopy()
+	binding.Name = readerName
+	binding.RoleRef.Name = readerName
+	binding.Subjects = readers
+	objects = append(objects, reader, binding)
+	for j := range perms.Roles {
+		role := perms.Roles[j].DeepCopy()
+		role.Name = readerName
+		role.Rules = nil
+		for _, rule := range perms.Roles[j].Rules {
+			if len(rule.APIGroups) != 1 {
+				continue
+			}
+			switch rule.APIGroups[0] {
+			case "":
+				rule.Resources = []string{"serviceaccounts"}
+				if role.Namespace != access.Namespace {
+					rule.Resources = append(rule.Resources, "services")
+				}
+			case "apps":
+				rule.Resources = []string{"deployments", "statefulsets"}
+			default:
+				continue
+			}
+			rule.Verbs = []string{"get"}
+			role.Rules = append(role.Rules, rule)
+		}
+		bind := perms.Bindings[j].DeepCopy()
+		bind.Name = readerName
+		bind.RoleRef.Name = readerName
+		bind.Subjects = readers
+		objects = append(objects, role, bind)
+	}
+	for _, obj := range objects {
+		if err = ensureAccessObject(ctx, c, uid, obj); err != nil {
+			return err
+		}
+	}
+	if err = syncDependencies(ctx, c, uid, next); err != nil {
+		return err
+	}
+	if changed {
+		if err = c.Update(ctx, &control); err != nil {
+			return err
+		}
+		if err = wh.registerAccess(ctx, ca, string(uid)); err != nil {
+			return err
+		}
+		if _, err = r.Guarded(ctx, uid); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Membership comes from platform-owned Applications and their real owner
+// chains. Once enrolled a namespace survives application uninstall so that
+// the executor can revoke grants. A recreated namespace never inherits it.
+func managedSpaces(ctx context.Context, r access.Registry, scope map[string]access.Fence, uidOfControl types.UID) (map[string]string, error) {
+	candidates := map[string]bool{frameworkNS: true}
+	for ns, f := range scope {
+		candidates[ns] = f.Mesh
+	}
+	apps, err := r.Dynamic.Resource(access.Applications).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return nil, err
+	}
+	if apps.GetContinue() != "" || apps.GetResourceVersion() == "" {
+		return nil, fmt.Errorf("incomplete application inventory")
+	}
+	sources := map[string][]map[string]string{}
+	source := map[string]string{"namespaceType": "UserSpace", "application": "olares-app", "serviceAccount": "system-frontend"}
+	for j := range apps.Items {
+		o := &apps.Items[j]
+		name, _, _ := unstructured.NestedString(o.Object, "spec", "name")
+		ns, _, _ := unstructured.NestedString(o.Object, "spec", "namespace")
+		if name == source["application"] && strings.HasPrefix(ns, "user-space-") && scope[ns].UID == "" {
+			candidates[ns] = false
+			sources[ns] = append(sources[ns], source)
+		} else if account := o.GetAnnotations()[access.AccountNameKey]; account != "" && account != "default" && ns != "" && !strings.HasPrefix(ns, "os-") && !strings.HasPrefix(ns, "user-system-") && scope[ns].UID == "" {
+			candidates[ns] = false
+			sources[ns] = append(sources[ns], map[string]string{"namespace": ns, "application": name, "serviceAccount": account})
+		}
+	}
+	result := map[string]string{}
+	for name, mesh := range candidates {
+		ns, err := r.Client.CoreV1().Namespaces().Get(ctx, name, metav1.GetOptions{})
+		if name != frameworkNS && apierrors.IsNotFound(err) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if ns.UID == "" || ns.DeletionTimestamp != nil || ns.Status.Phase != core.NamespaceActive || scope[name].UID != "" && scope[name].UID != ns.UID {
+			return nil, fmt.Errorf("unstable namespace %s", name)
+		}
+		if name != frameworkNS && scope[name].UID == "" {
+			registered := false
+			for _, src := range sources[name] {
+				w, err := r.Source(ctx, name, ns.UID, src)
+				if err != nil {
+					return nil, err
+				}
+				if w.Instance.WorkloadUID != "" && ns.Labels["bytetrade.io/ns-owner"] == w.Instance.Owner && (src["namespaceType"] != "UserSpace" || ns.Labels["bytetrade.io/ns-type"] == "user-space") {
+					registered = true
+					break
+				}
+			}
+			if !registered {
+				continue
+			}
+		}
+		if scope[name].UID == "" {
+			if err := projection.CheckTransport(ctx, r, name, ns.UID, uidOfControl); err != nil {
+				if name != frameworkNS {
+					continue
+				}
+				return nil, err
+			}
+		}
+		result[name] = fmt.Sprintf("%s/%t", ns.UID, mesh)
+	}
+	return result, nil
+}
+
+func ensureAccessObject(ctx context.Context, c client.Client, uid types.UID, want client.Object) error {
+	want.SetAnnotations(map[string]string{access.InstallationKey: string(uid)})
+	live := want.DeepCopyObject().(client.Object)
+	err := c.Get(ctx, client.ObjectKeyFromObject(want), live)
+	if apierrors.IsNotFound(err) {
+		return c.Create(ctx, want)
+	}
+	if err != nil {
+		return err
+	}
+	if live.GetAnnotations()[access.InstallationKey] != string(uid) || live.GetDeletionTimestamp() != nil || len(live.GetOwnerReferences()) != 0 {
+		return fmt.Errorf("foreign access resource %s", want.GetName())
+	}
+	before := live.DeepCopyObject().(client.Object)
+	switch o := live.(type) {
+	case *rbac.Role:
+		o.Rules = want.(*rbac.Role).Rules
+	case *rbac.ClusterRole:
+		if o.AggregationRule != nil {
+			return fmt.Errorf("unexpected role aggregation")
+		}
+		o.Rules = want.(*rbac.ClusterRole).Rules
+	case *rbac.RoleBinding:
+		b := want.(*rbac.RoleBinding)
+		if b.RoleRef != o.RoleRef {
+			return fmt.Errorf("unexpected role reference")
+		}
+		o.Subjects = b.Subjects
+	case *rbac.ClusterRoleBinding:
+		b := want.(*rbac.ClusterRoleBinding)
+		if b.RoleRef != o.RoleRef {
+			return fmt.Errorf("unexpected cluster role reference")
+		}
+		o.Subjects = b.Subjects
+	default:
+		return fmt.Errorf("unknown access resource")
+	}
+	if reflect.DeepEqual(before, live) {
+		return nil
+	}
+	return c.Update(ctx, live)
+}
