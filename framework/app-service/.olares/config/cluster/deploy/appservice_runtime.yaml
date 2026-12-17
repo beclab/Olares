@@ -11,7 +11,8 @@ rules:
   # tenant charts without unrestricted non-resource or RBAC escalation.
   - nonResourceURLs:
       - "/admin/*"
-      - "/api*"
+      - "/api/*"
+      - "/apis/*"
       - "/app-service/*"
       - "/app-store/*"
       - "/bfl/*"
@@ -44,7 +45,9 @@ rules:
       - "/v1/retrieval/*"
       - "/vault*"
       - "/videos/*"
-    verbs: ["*"]
+    verbs: ["get", "post", "put", "patch", "delete", "head", "options"]
+  - nonResourceURLs: ["/headscale/policy/self-mesh"]
+    verbs: [update]
   - apiGroups: ["access.olares.io"]
     resources: [appcapabilitysets, appaccesspolicies]
     verbs: [get]
