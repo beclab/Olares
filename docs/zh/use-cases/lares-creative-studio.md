@@ -78,7 +78,7 @@ Olares Studio 应用在本地运行图片和视频生成，并将模型注册到
 
 2. 等待生成完成，然后打开海报查看结果。
 
-   ![使用 Qwen Image 2.1 生成的 Botanical Ephemera 展览海报](/images/manual/use-cases/lares-botanical-ephemera-poster.png#bordered){width=55%}
+   ![使用 Qwen Image 2.1 生成的 Botanical Ephemera 展览海报](/images/manual/use-cases/lares-botanical-ephemera-poster.jpg#bordered){width=55%}
 
 ## 生成视频
 
@@ -96,7 +96,7 @@ Olares Studio 应用在本地运行图片和视频生成，并将模型注册到
 
 2. 等待生成完成，然后播放视频查看结果。
 
-   <video style="display: block; width: 100%; max-width: 360px; height: auto; margin-inline: auto;" controls playsinline preload="metadata" aria-label="Botanical Ephemera 动态展览海报" :poster="withBase('/images/manual/use-cases/lares-botanical-ephemera-poster.png')">
+   <video style="display: block; width: 100%; max-width: 360px; height: auto; margin-inline: auto;" controls playsinline preload="metadata" aria-label="Botanical Ephemera 动态展览海报" :poster="withBase('/images/manual/use-cases/lares-botanical-ephemera-poster.jpg')">
      <source :src="withBase('/images/manual/use-cases/lares-botanical-ephemera-motion-poster.mp4')" type="video/mp4">
      <a :href="withBase('/images/manual/use-cases/lares-botanical-ephemera-motion-poster.mp4')">打开动态海报</a>。
    </video>

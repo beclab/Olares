@@ -74,7 +74,7 @@ This example creates a botanical exhibition poster with Qwen Image 2.1.
 
 2. Wait for generation to finish, then open the poster to review the result.
 
-   ![Botanical Ephemera exhibition poster generated with Qwen Image 2.1](/images/manual/use-cases/lares-botanical-ephemera-poster.png#bordered){width=55%}
+   ![Botanical Ephemera exhibition poster generated with Qwen Image 2.1](/images/manual/use-cases/lares-botanical-ephemera-poster.jpg#bordered){width=55%}
 
 ## Generate a video
 
@@ -92,7 +92,7 @@ This example animates the exhibition poster with MiniMax H3.
 
 2. Wait for generation to finish, then play the clip to review the result.
 
-   <video style="display: block; width: 100%; max-width: 360px; height: auto; margin-inline: auto;" controls playsinline preload="metadata" aria-label="Animated Botanical Ephemera exhibition poster" :poster="withBase('/images/manual/use-cases/lares-botanical-ephemera-poster.png')">
+   <video style="display: block; width: 100%; max-width: 360px; height: auto; margin-inline: auto;" controls playsinline preload="metadata" aria-label="Animated Botanical Ephemera exhibition poster" :poster="withBase('/images/manual/use-cases/lares-botanical-ephemera-poster.jpg')">
      <source :src="withBase('/images/manual/use-cases/lares-botanical-ephemera-motion-poster.mp4')" type="video/mp4">
      <a :href="withBase('/images/manual/use-cases/lares-botanical-ephemera-motion-poster.mp4')">Open the animated poster</a>.
    </video>
