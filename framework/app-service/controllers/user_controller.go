@@ -9,6 +9,8 @@ import (
 	"time"
 
 	natsevent "github.com/beclab/Olares/framework/app-service/pkg/event"
+	"github.com/beclab/Olares/framework/app-service/pkg/helm"
+	"github.com/beclab/Olares/framework/app-service/pkg/security"
 	"github.com/beclab/Olares/framework/app-service/pkg/users"
 	"github.com/beclab/Olares/framework/app-service/pkg/users/activeusers"
 	"github.com/beclab/Olares/framework/app-service/pkg/users/userspace/v1"
@@ -513,6 +515,9 @@ func (r *UserController) createUserResources(ctx context.Context, user *iamv1alp
 		}
 	}
 
+	if err = helm.WaitForReleaseAccess(ctx, ksClient, nsName); err != nil {
+		return err
+	}
 	err = r.createUserApps(ctx, user)
 	if err != nil {
 		klog.Errorf("failed to create user apps %v", err)
@@ -524,6 +529,9 @@ func (r *UserController) createUserResources(ctx context.Context, user *iamv1alp
 
 func (r *UserController) createNamespace(ctx context.Context, user *iamv1alpha2.User) error {
 
+	if user.UID == "" {
+		return fmt.Errorf("missing tenant identity")
+	}
 	// create namespace user-space-<user>
 	userspaceNs := fmt.Sprintf("user-space-%s", user.Name)
 	userSystemNs := fmt.Sprintf("user-system-%s", user.Name)
@@ -533,40 +541,27 @@ func (r *UserController) createNamespace(ctx context.Context, user *iamv1alpha2.
 		return err
 	}
 
-	// create user-space namespace
-	ns := corev1.Namespace{
-		ObjectMeta: metav1.ObjectMeta{
-			Name: userspaceNs,
-			Annotations: map[string]string{
-				creator: creatorUser.Name,
-			},
-			Finalizers: []string{
-				namespaceFinalizer,
-			},
-		},
-	}
-	err = r.Create(ctx, &ns)
-	if err != nil && !apierrors.IsAlreadyExists(err) {
-		klog.Errorf("failed to create user-space namespace %v", err)
-		return err
-	}
-
-	// create user-system namespace
-	userSystemNamespace := corev1.Namespace{
-		ObjectMeta: metav1.ObjectMeta{
-			Name: userSystemNs,
-			Annotations: map[string]string{
-				"kubesphere.io/creator": "",
-			},
-			Finalizers: []string{
-				namespaceFinalizer,
-			},
-		},
-	}
-	err = r.Create(ctx, &userSystemNamespace)
-	if err != nil && !apierrors.IsAlreadyExists(err) {
-		klog.Errorf("failed to create user-system namespace %v", err)
-		return err
+	for _, item := range []struct{ name, kind, creatorKey, creatorName string }{
+		{userspaceNs, security.UserSpace, creator, creatorUser.Name},
+		{userSystemNs, security.Internal, "kubesphere.io/creator", ""},
+	} {
+		ns := corev1.Namespace{ObjectMeta: metav1.ObjectMeta{
+			Name: item.name, Finalizers: []string{namespaceFinalizer},
+			Annotations: map[string]string{item.creatorKey: item.creatorName},
+			Labels:      map[string]string{security.TenantUID: string(user.UID), security.NamespaceTypeLabel: item.kind, security.NamespaceOwnerLabel: user.Name},
+		}}
+		if err := r.Create(ctx, &ns); err != nil {
+			if !apierrors.IsAlreadyExists(err) {
+				return err
+			}
+			var existing corev1.Namespace
+			if err := r.Get(ctx, types.NamespacedName{Name: item.name}, &existing); err != nil {
+				return err
+			}
+			if existing.DeletionTimestamp != nil || existing.Labels[security.TenantUID] != string(user.UID) || existing.Labels[security.NamespaceOwnerLabel] != user.Name || existing.Labels[security.NamespaceTypeLabel] != item.kind {
+				return fmt.Errorf("unverified user namespace %s", item.name)
+			}
+		}
 	}
 	return nil
 }

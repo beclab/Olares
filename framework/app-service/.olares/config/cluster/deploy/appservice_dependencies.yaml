@@ -37,4 +37,14 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata: {name: olares-application-releases}
 rules:
-  - {apiGroups: [""], resources: [secrets], verbs: [get, list, create, update, delete]}
+  - {apiGroups: [""], resources: [secrets], verbs: [get, list, create, update, patch, delete]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: olares-tenant-inputs}
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [zinc-files-secrets, files-frontend-nats-secrets, user-service-secrets, jfsnotify-secrets]
+    verbs: [get, update, patch, delete]
+  - {apiGroups: [""], resources: [secrets], verbs: [create]}

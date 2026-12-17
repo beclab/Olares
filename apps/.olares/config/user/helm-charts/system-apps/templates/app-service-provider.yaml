@@ -6,7 +6,7 @@ metadata:
     provider-registry-ref: user-system-{{ .Values.bfl.username }}/app-service
     provider-service-ref: app-service.os-framework:6755
 rules:
-- nonResourceURLs: ["*"]
+- nonResourceURLs: ["/app-service/*"]
   verbs: ["*"]
 
 

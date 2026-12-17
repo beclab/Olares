@@ -6,7 +6,7 @@ metadata:
     provider-registry-ref: user-space-{{ .Values.bfl.username }}/middleware
     provider-service-ref: middleware-service.os-platform:80
 rules:
-- nonResourceURLs: ["*"]
+- nonResourceURLs: ["/middleware/*"]
   verbs: ["*"]
 
 ---
