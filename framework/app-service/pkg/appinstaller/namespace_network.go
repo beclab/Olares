@@ -1,8 +1,12 @@
 package appinstaller
 
 import (
+	"context"
 	"fmt"
+	authz "k8s.io/api/authorization/v1"
+	"k8s.io/apimachinery/pkg/util/wait"
 	"maps"
+	"time"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/appcfg"
 	"github.com/beclab/Olares/framework/app-service/pkg/constants"
@@ -64,12 +68,30 @@ func (h *HelmOps) appNamespace(name string, sharedChart bool) (*core.Namespace, 
 		ns.Labels[constants.AppSharedLabel] = constants.AppSharedTrue
 	}
 	if create {
-		return api.Create(h.ctx, ns, meta.CreateOptions{})
+		ns, err = api.Create(h.ctx, ns, meta.CreateOptions{})
+	} else if !maps.Equal(before, ns.Labels) {
+		ns, err = api.Update(h.ctx, ns, meta.UpdateOptions{})
 	}
-	if maps.Equal(before, ns.Labels) {
-		return ns, nil
+	if err != nil {
+		return nil, err
 	}
-	return api.Update(h.ctx, ns, meta.UpdateOptions{})
+	// The admission worker reconciles namespace-scoped Helm access asynchronously.
+	// Never query release Secrets or mint credentials before it has converged.
+	k := h.client.KubeClient.Kubernetes()
+	review := &authz.SelfSubjectAccessReview{Spec: authz.SelfSubjectAccessReviewSpec{
+		ResourceAttributes: &authz.ResourceAttributes{Namespace: name, Resource: "secrets", Verb: "list"},
+	}}
+	err = wait.PollUntilContextTimeout(h.ctx, time.Second, 90*time.Second, true, func(ctx context.Context) (bool, error) {
+		result, err := k.AuthorizationV1().SelfSubjectAccessReviews().Create(ctx, review, meta.CreateOptions{})
+		if err != nil {
+			return false, err
+		}
+		return result.Status.Allowed && !result.Status.Denied && result.Status.EvaluationError == "", nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("waiting for Helm access in %s: %w", name, err)
+	}
+	return ns, nil
 }
 
 // PrepareApplicationNetwork runs before Helm can submit the first workload.
