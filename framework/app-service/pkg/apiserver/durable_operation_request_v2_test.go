@@ -111,7 +111,7 @@ func TestV2OperationsPersistDurableRequestID(t *testing.T) {
 				f := newApplyEnvV2Fixture(t, appv1alpha1.Running)
 				setOperationRequestID(f.req, callerID)
 				f.handler.deliverApplyEnvV2(context.Background(), f.req, f.resp,
-					f.am.Name, f.am, "token")
+					f.am.Name, f.am)
 				return f.currentAM().Annotations
 			},
 		},
@@ -326,7 +326,7 @@ func TestV2OperationsRejectReusedStatusOpID(t *testing.T) {
 				}
 				setOperationRequestID(f.req, headerID)
 				f.handler.deliverApplyEnvV2(context.Background(), f.req, f.resp,
-					f.am.Name, f.am, "token")
+					f.am.Name, f.am)
 				return f.rec.Code, f.currentAM().Spec.OpType, origOp
 			},
 		},
