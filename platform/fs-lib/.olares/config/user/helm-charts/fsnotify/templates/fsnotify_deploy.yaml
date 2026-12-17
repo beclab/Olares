@@ -59,8 +59,7 @@ spec:
       labels:
         app: jfsnotify-proxy
     spec:
-      serviceAccountName: bytetrade-sys-ops
-      serviceAccount: bytetrade-sys-ops
+      automountServiceAccountToken: false
       priorityClassName: "system-cluster-critical"
       containers:
       - name: proxy

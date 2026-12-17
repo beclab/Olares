@@ -18,7 +18,7 @@ metadata:
     provider-registry-ref: {{ .Values.bfl.username }}/control-hub
     provider-service-ref: monitoring-server.os-framework:80
 rules:
-- nonResourceURLs: 
+- nonResourceURLs:
   - "/kapis/*"
   - "/api*"
   - "/capi/*"
@@ -35,7 +35,7 @@ metadata:
     provider-service-ref: monitoring-server.os-framework:80
 rules:
 - nonResourceURLs: ["*"]
-  verbs: ["*"]  
+  verbs: ["*"]
 
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -46,7 +46,7 @@ metadata:
     provider-registry-ref: {{ .Values.bfl.username }}/settings
     provider-service-ref: monitoring-server.os-framework:80
 rules:
-- nonResourceURLs: 
+- nonResourceURLs:
   - "/kapis/*"
   verbs: ["*"]
 
@@ -59,7 +59,7 @@ metadata:
     provider-registry-ref: {{ .Values.bfl.username }}/desktop
     provider-service-ref: monitoring-server.os-framework:80
 rules:
-- nonResourceURLs: 
+- nonResourceURLs:
   - "/kapis/*"
   verbs: ["*"]
 
@@ -137,8 +137,8 @@ metadata:
   name: monitoring
   namespace: user-space-{{ .Values.bfl.username }}
 spec:
-  type: ExternalName
-  externalName: system-server.user-system-{{ .Values.bfl.username }}.svc.cluster.local
+  # Static Nginx upstreams require DNS during startup. This retired endpoint has no backends.
+  type: ClusterIP
   ports:
     - protocol: TCP
       port: 28080
