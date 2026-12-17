@@ -1,0 +1,19 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: os-protected-np
+spec:
+  ingress:
+  - from:
+    - namespaceSelector:
+        matchLabels:
+          bytetrade.io/ns-type: user-internal
+    - namespaceSelector:
+        matchLabels:
+          bytetrade.io/ns-type: system
+      podSelector:
+        matchLabels:
+          app: tapr-sysevent
+  podSelector: {}
+  policyTypes:
+  - Ingress
