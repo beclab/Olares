@@ -1,0 +1,15 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: mesh-inbound
+spec:
+  policyTypes: [Ingress]
+  podSelector:
+    matchLabels: {linkerd.io/control-plane-ns: os-mesh}
+  ingress:
+    - from:
+        - namespaceSelector: {}
+          podSelector:
+            matchLabels: {linkerd.io/control-plane-ns: os-mesh}
+      ports:
+        - {protocol: TCP, port: 4143}
