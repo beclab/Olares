@@ -3,7 +3,6 @@ package terminus
 import (
 	"context"
 	"fmt"
-	"os"
 	"path"
 	"time"
 
@@ -174,15 +173,13 @@ type InstallApps struct {
 
 func (i *InstallApps) Execute(runtime connector.Runtime) error {
 	var appPath = path.Join(runtime.GetInstallerDir(), "wizard", "config", "apps")
-	appsDirEntries, err := os.ReadDir(appPath)
+	bundled, err := systemaccess.Bundled(runtime.GetInstallerDir())
 	if err != nil {
-		return errors.Wrapf(err, "failed to list %s", appPath)
+		return err
 	}
-	var apps []string
-	for _, entry := range appsDirEntries {
-		if entry.IsDir() {
-			apps = append(apps, entry.Name())
-		}
+	apps, err := systemaccess.UserCharts(appPath, bundled)
+	if err != nil {
+		return err
 	}
 
 	var ns = fmt.Sprintf("user-space-%s", i.KubeConf.Arg.User.UserName)
