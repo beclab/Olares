@@ -94,7 +94,7 @@ func (h *HelmOps) upgrade() error {
 		return err
 	}
 
-	if err = h.RegisterOrUnregisterAppProvider(Register); err != nil {
+	if err = h.RegisterProviderAccess(); err != nil {
 		klog.Errorf("Failed to register app provider err=%v", err)
 		return err
 	}

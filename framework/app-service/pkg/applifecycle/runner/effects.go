@@ -503,7 +503,6 @@ func (r *Runner) launchCallWorkload(_ context.Context, world domain.World, cw do
 	req := ports.WorkloadRequest{
 		AM:        am,
 		Namespace: am.Spec.AppNamespace,
-		Token:     amToken(am),
 		Opt: ports.WorkloadOpt{
 			Source:             am.Spec.Source,
 			MarketSource:       appcfg.GetMarketSource(am),
@@ -746,7 +745,6 @@ func (r *Runner) dispatchValidateInstall(ctx context.Context, req ports.Workload
 	in := ports.ValidationInput{
 		AppCfg: req.AppCfg,
 		Op:     ports.ValidateOpInstall,
-		Token:  req.Token,
 	}
 	decision, err := r.validator.ValidateInstall(ctx, in)
 	if err != nil {
@@ -1219,13 +1217,6 @@ func (r *Runner) deleteAllocationsForApp(ctx context.Context, req ports.Workload
 	if err := r.computeOps.DeleteForApp(ctx, name, owner); err != nil {
 		klog.Warningf("runner: DeleteAllocationsForApp %s/%s: %v", owner, name, err)
 	}
-}
-
-func amToken(am *appv1.ApplicationManager) string {
-	if am == nil || am.Annotations == nil {
-		return ""
-	}
-	return am.Annotations[api.AppTokenKey]
 }
 
 func amPreUpgradeStopped(am *appv1.ApplicationManager) bool {

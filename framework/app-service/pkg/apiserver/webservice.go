@@ -451,6 +451,12 @@ func addServiceToContainer(c *restful.Container, handler *Handler) error {
 		Metadata(restfulspec.KeyOpenAPITags, MODULE_TAGS).
 		Returns(http.StatusOK, "success to get list of app for all user", nil))
 
+	ws.Route(ws.GET("/control-hub/apps").
+		To(handler.controlHubApps).
+		Doc("list applications visible to the authenticated Control Hub user").
+		Metadata(restfulspec.KeyOpenAPITags, MODULE_TAGS).
+		Returns(http.StatusOK, "success to get visible applications", nil))
+
 	ws.Route(ws.GET("/all/appmanagers").
 		To(handler.allAppManagers).
 		Doc("get list of application managers for all user, exclude system apps").
@@ -564,6 +570,14 @@ func addServiceToContainer(c *restful.Container, handler *Handler) error {
 		Param(ws.HeaderParameter("X-Authorization", "Auth token")).
 		Consumes(restful.MIME_JSON).
 		Returns(http.StatusOK, "Success to batch update system envs", nil))
+
+	ws.Route(ws.PUT("/settings/systemenvs").
+		To(handler.saveSettingsSystemEnvs).
+		Doc("batch update system environment variable values for Settings (admin only)").
+		Metadata(restfulspec.KeyOpenAPITags, MODULE_TAGS).
+		Reads([]sysv1alpha1.EnvVarSpec{}).
+		Consumes(restful.MIME_JSON).
+		Returns(http.StatusOK, "Success to save Settings system envs", settingsSystemEnvSaveResponse{}))
 
 	ws.Route(ws.PUT("/systemenvs/{"+ParamAppName+"}").
 		To(handler.updateSystemEnv).
