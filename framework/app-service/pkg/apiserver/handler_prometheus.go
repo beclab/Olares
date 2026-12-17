@@ -30,8 +30,7 @@ func (h *Handler) userMetrics(req *restful.Request, resp *restful.Response) {
 }
 
 func (h *Handler) clusterResource(req *restful.Request, resp *restful.Response) {
-	token := h.GetServerServiceAccountToken()
-	metrics, supportArch, err := apputils.GetClusterResource(token)
+	metrics, supportArch, err := apputils.GetClusterResource(req.Request.Context())
 	if err != nil {
 		api.HandleError(resp, req, err)
 		return
