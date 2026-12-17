@@ -6,7 +6,7 @@ metadata:
     provider-registry-ref: user-space-{{ .Values.bfl.username }}/market
     provider-service-ref: appstore-svc.os-framework:81
 rules:
-- nonResourceURLs: ["*"]
+- nonResourceURLs: ["/app-store/*"]
   verbs: ["*"]
 
 ---
@@ -18,7 +18,7 @@ metadata:
     provider-registry-ref: {{ .Values.bfl.username }}/market
     provider-service-ref: appstore-svc.os-framework:81
 rules:
-- nonResourceURLs: ["*"]
+- nonResourceURLs: ["/app-store/*"]
   verbs: ["*"]
 
 ---
