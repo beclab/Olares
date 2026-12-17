@@ -30,6 +30,7 @@ import (
 	"github.com/beclab/Olares/daemon/pkg/cluster/state"
 	"github.com/beclab/Olares/daemon/pkg/commands"
 	upgradecmd "github.com/beclab/Olares/daemon/pkg/commands/upgrade"
+	"github.com/beclab/Olares/daemon/pkg/containerd"
 	"github.com/beclab/Olares/daemon/pkg/utils"
 	"github.com/spf13/pflag"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -135,6 +136,44 @@ func main() {
 	// until the cache has synced.
 	utils.InitInformers(mainCtx)
 	go zotregistry.Run(mainCtx)
+	// Repair drift and catch up nodes that joined or were offline during a write.
+	var registryReady bool
+	go wait.UntilWithContext(mainCtx, func(ctx context.Context) {
+		client, err := utils.GetKubeClient()
+		if err != nil {
+			return // not installed yet
+		}
+		ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		if !registryReady {
+			_, _, role, err := utils.GetThisNodeName(ctx, client)
+			if err != nil {
+				return // Kubernetes has not identified this node yet.
+			}
+			if role == "master" {
+				err = containerd.InitializeClusterRegistries(ctx, client, func() (string, error) {
+					dc, err := utils.GetDynamicClient()
+					if err != nil {
+						return "", err
+					}
+					term, err := utils.GetTerminusInfo(ctx, dc)
+					if err != nil {
+						return "", err
+					}
+					return term.Spec.Settings["domainName"], nil
+				})
+				if err != nil {
+					klog.Warningf("Initialize image sources: %v", err)
+					return
+				}
+			}
+			registryReady = true
+		}
+		state, err := containerd.ReconcileClusterRegistries(ctx, client)
+		if err != nil || len(state.Errors) != 0 {
+			klog.Warningf("Reconcile image sources: %v, %v", err, state.Errors)
+		}
+	}, 15*time.Second)
 
 	apis := apiserver.NewServer(mainCtx, port)
 
