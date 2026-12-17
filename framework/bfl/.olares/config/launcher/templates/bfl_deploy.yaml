@@ -191,19 +191,101 @@ metadata:
   name: bytetrade-controller
   namespace: {{ .Release.Namespace }}
 
+# The BFL informer watches shared inventories. User mutations are pinned to
+# the account that owns this launcher. Credential reads use a RoleBinding.
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ .Release.Namespace }}:bfl
+rules:
+  - apiGroups: [""]
+    resources: [configmaps, nodes, namespaces, services, pods]
+    verbs: [get, list, watch]
+  - apiGroups: [iam.kubesphere.io]
+    resources: [users, globalrolebindings, globalroles]
+    verbs: [get, list, watch]
+  - apiGroups: [iam.kubesphere.io]
+    resources: [users]
+    resourceNames: [{{ .Values.bfl.username | quote }}]
+    verbs: [update, patch]
+  - apiGroups: [app.bytetrade.io]
+    resources: [applications, applicationmanagers]
+    verbs: [get, list, watch]
+  - apiGroups: [sys.bytetrade.io]
+    resources: [systemenvs, terminus]
+    verbs: [get, list, watch]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:
-  name: {{ .Release.Namespace }}:bytetrade-controller
+  name: {{ .Release.Namespace }}:bfl
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
-  name: cluster-admin
+  name: {{ .Release.Namespace }}:bfl
 subjects:
-- kind: ServiceAccount
-  name: bytetrade-controller
-  namespace: {{ .Release.Namespace }}
+  - {kind: ServiceAccount, name: bytetrade-controller, namespace: {{ .Release.Namespace }}}
+{{- $targets := list .Release.Namespace "os-platform" }}
+{{- if .Values.bfl.admin_user }}{{- $targets = append $targets "os-network" }}{{- end }}
+{{- range $target := $targets }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $.Release.Namespace }}:bfl:{{ $target }}
+  namespace: {{ $target }}
+rules:
+{{- if eq $target "os-platform" }}
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [lldap-credentials]
+    verbs: [get]
+{{- else if eq $target "os-network" }}
+  - apiGroups: [apps]
+    resources: [deployments]
+    resourceNames: [l4-bfl-proxy]
+    verbs: [get, update, patch]
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [external-network-switch]
+    verbs: [get, update, patch]
+{{- else }}
+  - apiGroups: [sys.bytetrade.io]
+    resources: [userenvs]
+    resourceNames: [olares-user-language, olares-user-timezone, olares-user-theme]
+    verbs: [get, patch]
+  - apiGroups: [""]
+    resources: [configmaps]
+    verbs: [create, update, patch, delete]
+  - apiGroups: [""]
+    resources: [serviceaccounts]
+    resourceNames: [bfl-cert-refresh]
+    verbs: [get]
+  - apiGroups: [batch]
+    resources: [cronjobs]
+    verbs: [get, create, update, patch, delete]
+  - apiGroups: [apps]
+    resources: [deployments]
+    verbs: [get, list]
+  - apiGroups: [apps]
+    resources: [deployments]
+    resourceNames: [reverse-proxy-agent]
+    verbs: [update, patch, delete]
+{{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $.Release.Namespace }}:bfl:{{ $target }}
+  namespace: {{ $target }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $.Release.Namespace }}:bfl:{{ $target }}
+subjects:
+  - {kind: ServiceAccount, name: bytetrade-controller, namespace: {{ $.Release.Namespace }}}
+{{- end }}
 
 {{- if .Values.trafficEntry }}
 {{- if ne .Release.Namespace (printf "user-space-%s" .Values.bfl.username) }}

@@ -54,8 +54,8 @@ spec:
       labels:
         app: jfsnotify-daemon
     spec:
-      serviceAccountName: os-internal
-      serviceAccount: os-internal
+      serviceAccountName: fsnotify
+      serviceAccount: fsnotify
       priorityClassName: "system-cluster-critical"
       containers:
       - name: daemon

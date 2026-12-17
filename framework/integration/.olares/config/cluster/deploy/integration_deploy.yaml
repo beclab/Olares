@@ -130,18 +130,3 @@ subjects:
   - kind: ServiceAccount
     name: infisical-sa
     namespace: {{ $namespace }}
-
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRoleBinding
-metadata:
-  name: backend:{{ $namespace }}:integration-provider-svc
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: ClusterRole
-  name: backend:integration-provider-svc-account
-subjects:
-  - kind: ServiceAccount
-    name: os-internal
-    namespace: os-framework
-
