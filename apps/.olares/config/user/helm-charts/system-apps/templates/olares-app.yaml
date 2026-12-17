@@ -269,7 +269,7 @@ spec:
           imagePullPolicy: IfNotPresent
           name: check-auth
         - name: olares-app-init
-          image: beclab/system-frontend:v1.13.27
+          image: beclab/system-frontend:v1.13.29
           imagePullPolicy: IfNotPresent
           command:
             - /bin/sh
