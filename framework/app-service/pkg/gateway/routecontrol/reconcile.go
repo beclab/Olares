@@ -591,7 +591,7 @@ func UpdateSRRStatus(ctx context.Context, c client.Client, srr *srrv1alpha1.Shar
 	if statusEqual(srr.Status, patched.Status) {
 		return nil
 	}
-	return c.Status().Patch(ctx, patched, client.MergeFrom(srr))
+	return c.Status().Patch(ctx, patched, client.MergeFromWithOptions(srr, client.MergeFromWithOptimisticLock{}))
 }
 
 func upsertCondition(in []metav1.Condition, c metav1.Condition) []metav1.Condition {
