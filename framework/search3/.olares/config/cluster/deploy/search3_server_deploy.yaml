@@ -197,7 +197,7 @@ spec:
       labels:
         app: search3
     spec:
-      serviceAccountName: os-internal
+      serviceAccountName: search3
       priorityClassName: "system-cluster-critical"
       affinity:
         nodeAffinity:
@@ -315,7 +315,7 @@ spec:
       labels:
         app: search3monitor
     spec:
-      serviceAccountName: os-internal
+      serviceAccountName: search3-monitor
       priorityClassName: "system-cluster-critical"
       containers:
       - name: search3monitor
