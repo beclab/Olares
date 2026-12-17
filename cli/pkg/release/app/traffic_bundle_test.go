@@ -150,6 +150,22 @@ func TestTrafficBundle(t *testing.T) {
 				if tc.path == "os-framework" {
 					seen[key]++
 				}
+				if key == "StatefulSet/app-service" || key == "Deployment/lldap" {
+					var obj unstructured.Unstructured
+					if err := yaml.Unmarshal([]byte(m.Content), &obj.Object); err != nil {
+						t.Fatal(err)
+					}
+					sa, _, _ := unstructured.NestedString(obj.Object, "spec", "template", "spec", "serviceAccountName")
+					if key == "StatefulSet/app-service" && sa != "app-service-runtime" {
+						t.Fatalf("wrong runtime identity %q", sa)
+					}
+					if key == "Deployment/lldap" {
+						seen[key]++
+						if sa != "lldap" || !strings.Contains(m.Content, "beclab/lldap@sha256:f418928abb967bdd5307e1db5cb41953c63864541f1c28f1b86398ce653ce2f3") {
+							t.Fatalf("incompatible runtime authenticator on upgrade=%t", upgrade)
+						}
+					}
+				}
 				switch key {
 				case "Deployment/system-server", "ServiceAccount/user-backend", "ClusterRole/olares-legacy-ingress", "Namespace/os-app-access", "ServiceAccount/olares-traffic-policy-controller":
 					t.Fatalf("duplicate bootstrap or retired resource %s in %s", key, tc.path)
@@ -179,6 +195,9 @@ func TestTrafficBundle(t *testing.T) {
 						t.Errorf("missing or duplicate %s", plural)
 					}
 				}
+			}
+			if tc.path == "os-platform" && seen["Deployment/lldap"] != 1 {
+				t.Fatal("missing LLDAP deployment")
 			}
 			if n != 1 {
 				t.Errorf("%s upgrade=%t rendered %d copies of %s", tc.path, upgrade, n, tc.resource)

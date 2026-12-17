@@ -1,6 +1,11 @@
 package olarescli
 
 import (
+	"github.com/stretchr/testify/require"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
@@ -44,4 +49,37 @@ func TestConcurrentCredentialCreationRevokesOnlyLosingGrant(t *testing.T) {
 			t.Fatal("attempt to overwrite the winner")
 		}
 	}
+}
+
+func TestCredentialTransportAndRevocation(t *testing.T) {
+	var followed atomic.Bool
+	foreign := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { followed.Store(true) }))
+	defer foreign.Close()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer runtime-fixture" {
+			t.Error("missing installer identity")
+		}
+		if strings.HasSuffix(r.URL.Path, "/revoke") {
+			http.Error(w, "sensitive-body", http.StatusForbidden)
+			return
+		}
+		http.Redirect(w, r, foreign.URL, http.StatusTemporaryRedirect)
+	}))
+	defer server.Close()
+	c := NewClient("runtime-fixture")
+	c.baseURL = server.URL
+	_, err := c.Derive(t.Context(), "alice", "test")
+	require.Error(t, err)
+	require.False(t, followed.Load())
+	remote := newFakeLLDAP(t)
+	store, k := newStore(t, remote)
+	_, err = store.EnsureCredential(t.Context(), testApp, testOwner, testOlaresID, testNS)
+	require.NoError(t, err)
+	require.Error(t, store.Release(t.Context(), testApp, "bob", testNS))
+	require.Empty(t, remote.revoked)
+	store.cli = c
+	err = store.Release(t.Context(), testApp, testOwner, testNS)
+	require.ErrorContains(t, err, "403")
+	require.NotContains(t, err.Error(), "sensitive-body")
+	require.NotNil(t, credentialSecret(t, k))
 }

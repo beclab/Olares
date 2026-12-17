@@ -14,21 +14,29 @@ import (
 	"time"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/access"
+	"github.com/beclab/Olares/framework/app-service/pkg/constants"
+	apphelm "github.com/beclab/Olares/framework/app-service/pkg/helm"
 	"github.com/beclab/Olares/framework/app-service/pkg/trafficpolicy/network"
 	app "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
 	"github.com/stretchr/testify/require"
 	"helm.sh/helm/v3/pkg/chart"
 	"helm.sh/helm/v3/pkg/engine"
+	"helm.sh/helm/v3/pkg/release"
 	apps "k8s.io/api/apps/v1"
+	authn "k8s.io/api/authentication/v1"
 	authz "k8s.io/api/authorization/v1"
 	core "k8s.io/api/core/v1"
 	net "k8s.io/api/networking/v1"
 	rbac "k8s.io/api/rbac/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/util/yaml"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
+	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
+	"k8s.io/client-go/rest"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
@@ -39,13 +47,16 @@ func TestAutomaticAccessHandoff(t *testing.T) {
 	paths, err := filepath.Glob("../../.olares/config/cluster/crds/*.access.olares.io.yaml")
 	require.NoError(t, err)
 	require.Len(t, paths, 3)
-	paths = append(paths, "../../.olares/config/cluster/crds/app.bytetrade.io_applications.yaml")
+	paths = append(paths, "../../.olares/config/cluster/crds/app.bytetrade.io_applications.yaml", "../../.olares/config/cluster/crds/app.bytetrade.io_applicationmanagers.yaml")
 	env := &envtest.Environment{UseExistingCluster: ptr.To(false), CRDDirectoryPaths: paths, ErrorIfCRDPathMissing: true}
 	config, err := env.Start()
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, env.Stop()) })
 	config.QPS, config.Burst = 200, 300
-	c, err := client.New(config, client.Options{})
+	scheme := runtime.NewScheme()
+	require.NoError(t, clientgoscheme.AddToScheme(scheme))
+	require.NoError(t, app.AddToScheme(scheme))
+	c, err := client.New(config, client.Options{Scheme: scheme})
 	require.NoError(t, err)
 	k, err := kubernetes.NewForConfig(config)
 	require.NoError(t, err)
@@ -69,6 +80,17 @@ func TestAutomaticAccessHandoff(t *testing.T) {
 	d, sa := accessWorkload(frameworkNS, "app-service", "app-service-runtime")
 	create(sa)
 	check := runtimePermissions(t, c, k)
+	// Bootstrap the fixture before the production in-cluster admission URL is registered.
+	token, err := k.CoreV1().ServiceAccounts(frameworkNS).CreateToken(ctx, "app-service-runtime", &authn.TokenRequest{}, metav1.CreateOptions{})
+	require.NoError(t, err)
+	runtimeCfg := rest.AnonymousClientConfig(config)
+	runtimeCfg.BearerToken = token.Status.Token
+	runtimeClient, err := kubernetes.NewForConfig(runtimeCfg)
+	require.NoError(t, err)
+	review, err := runtimeClient.AuthenticationV1().TokenReviews().Create(ctx, &authn.TokenReview{Spec: authn.TokenReviewSpec{Token: runtimeCfg.BearerToken}}, metav1.CreateOptions{})
+	require.NoError(t, err)
+	require.True(t, review.Status.Authenticated)
+	require.Equal(t, "system:serviceaccount:os-framework:app-service-runtime", review.Status.User.Username)
 	d.Spec.Template.Annotations = map[string]string{"linkerd.io/inject": "enabled"}
 	image := "beclab/app-service@sha256:" + strings.Repeat("a", 64)
 	d.Spec.Template.Spec.Containers[0].Name = "app-service"
@@ -168,6 +190,45 @@ func TestAutomaticAccessHandoff(t *testing.T) {
 	require.NoError(t, sync())
 	require.Equal(t, dep.ResourceVersion, read().ResourceVersion)
 
+	// No Pod or workload-derived owner exists before Helm installs the chart.
+	chartNS := &core.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "notes-alice", Labels: map[string]string{
+		constants.ApplicationNameLabel: "notes", constants.ApplicationInstallUserLabel: "alice",
+	}}}
+	create(chartNS)
+	manager := &app.ApplicationManager{ObjectMeta: metav1.ObjectMeta{Name: "notes-alice"}, Spec: app.ApplicationManagerSpec{
+		AppName: "notes", AppOwner: "bob", AppNamespace: chartNS.Name, OpType: "install", Source: "market", Type: "app",
+	}}
+	create(manager)
+	syncRoles := func() { t.Helper(); require.NoError(t, syncDependencies(ctx, c, control.UID)) }
+	syncRoles()
+	check(chartNS.Name, "secrets", "list", "", false)
+	manager.Spec.AppOwner = "alice"
+	require.NoError(t, c.Update(ctx, manager))
+	syncRoles()
+	for _, verb := range []string{"list", "get", "create", "update", "delete"} {
+		check(chartNS.Name, "secrets", verb, "olares-cli-credential", true)
+	}
+	check("os-platform", "secrets", "list", "", false)
+	check("os-framework", "secrets", "list", "", false)
+	check(chartNS.Name, "secrets", "watch", "", false)
+	t.Setenv("HELM_DRIVER", "secret")
+	action, _, err := apphelm.InitConfig(runtimeCfg, chartNS.Name)
+	require.NoError(t, err)
+	history := action.Releases
+	revision := &release.Release{Name: "notes", Namespace: chartNS.Name, Version: 1, Info: &release.Info{Status: release.StatusDeployed}}
+	require.NoError(t, history.Create(revision))
+	revision.Info.Description = "upgraded"
+	require.NoError(t, history.Update(revision))
+	latest, err := history.Last("notes")
+	require.NoError(t, err)
+	require.Equal(t, "upgraded", latest.Info.Description)
+	_, err = history.Delete("notes", 1)
+	require.NoError(t, err)
+	_, err = runtimeClient.CoreV1().Secrets("os-platform").List(ctx, metav1.ListOptions{})
+	require.True(t, apierrors.IsForbidden(err))
+	require.NoError(t, c.Delete(ctx, manager))
+	syncRoles()
+	check(chartNS.Name, "secrets", "list", "", false)
 	// A pre-existing tenant can arrive after the initial admission startup.
 	src := &core.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "user-space-alice", Labels: map[string]string{"bytetrade.io/ns-owner": "alice", "bytetrade.io/ns-type": "user-space"}}}
 	create(src)
