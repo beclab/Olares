@@ -82,6 +82,9 @@ func (t *InstallTrafficPolicy) Execute(runtime connector.Runtime) error {
 	if err != nil {
 		return err
 	}
+	if err = rollout.BindFramework(dir, items, images); err != nil {
+		return err
+	}
 	config, settings, err := utils.InitConfig(cfg, policy.Namespace)
 	if err != nil {
 		return err
@@ -107,4 +110,21 @@ func CompleteSystemCharts(ctx context.Context, cfg *rest.Config, pipeline *cache
 		return err
 	}
 	return rollout.Complete(ctx, k)
+}
+
+// Use the same rollout for new installations and upgrades. Never infer a
+// privileged cutover from a tag, an unrelated release or a stale Helm value.
+func FrameworkTrafficValues(pipeline *cache.Cache, values map[string]any) (map[string]any, error) {
+	stored, _ := pipeline.Get(policy.Name)
+	rollout, ok := stored.(*policy.Rollout)
+	if !ok || rollout == nil {
+		return nil, fmt.Errorf("missing traffic policy rollout")
+	}
+	if values == nil {
+		values = map[string]any{}
+	}
+	for key, value := range rollout.FrameworkValues() {
+		values[key] = value
+	}
+	return values, nil
 }
