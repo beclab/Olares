@@ -306,6 +306,16 @@ spec:
           name: market-pg-secrets
     databases:
     - name: market   
+{{- if $open }}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: market-desktop, namespace: os-framework}
+spec:
+  selector: {app: appstore, linkerd.io/control-plane-ns: os-mesh}
+  ports:
+    - {name: http, port: 81, targetPort: 8080, appProtocol: http}
+{{- end }}
 ---
 apiVersion: v1
 kind: Service
