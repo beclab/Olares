@@ -49,6 +49,17 @@ const (
 	// which filters out transient crashes during normal startup.
 	DefaultCrashLoopRestartThreshold int32 = 5
 
+	// DefaultCrashLoopRecency is how recent a container's exit must be for a
+	// container that has just exited to still count as crash looping. It
+	// covers the sync delay before the kubelet writes CrashLoopBackOff again.
+	DefaultCrashLoopRecency = 6 * time.Minute
+
+	// CrashLoopRunWindow is how long the current start may have lasted while
+	// a running container still counts as crash looping. It covers the run
+	// between two back-offs. A longer run is this attempt staying up, so the
+	// signal clears and the grace window can reset.
+	CrashLoopRunWindow = time.Minute
+
 	// DefaultMountEventRecency bounds how old a FailedMount event may be to
 	// still count. It filters out stale events from an already-recovered mount
 	// so only currently-recurring failures are considered.
@@ -81,6 +92,9 @@ type Input struct {
 	// non-zero.
 	CrashLoopRestartThreshold int32
 
+	// CrashLoopRecency overrides DefaultCrashLoopRecency when non-zero.
+	CrashLoopRecency time.Duration
+
 	// MountEventRecency overrides DefaultMountEventRecency when non-zero.
 	MountEventRecency time.Duration
 
@@ -107,6 +121,9 @@ func Run(in Input, checkers ...Checker) (Signal, bool) {
 	}
 	if in.CrashLoopRestartThreshold == 0 {
 		in.CrashLoopRestartThreshold = DefaultCrashLoopRestartThreshold
+	}
+	if in.CrashLoopRecency == 0 {
+		in.CrashLoopRecency = DefaultCrashLoopRecency
 	}
 	if in.MountEventRecency == 0 {
 		in.MountEventRecency = DefaultMountEventRecency

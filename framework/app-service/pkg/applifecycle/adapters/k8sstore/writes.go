@@ -21,13 +21,12 @@ import (
 //
 //  1. Get the current AM (single API round-trip; cache-backed
 //     when the client is manager-scoped).
-//  2. Compare current.ResourceVersion to the caller's curRV. This
-//     is the FAST-FAIL path — if the caller is obviously stale
-//     (e.g. reconciling against an informer that hasn't seen the
-//     latest update yet), we surface Conflict before doing any
-//     write. The API server would catch it anyway via the
-//     MergeFromWithOptimisticLock precondition below, but bailing
-//     locally spares the round-trip.
+//  2. Compare current.ResourceVersion to the caller's curRV (see
+//     writeBase). A mismatch is confirmed with a live read when a
+//     live reader is configured, because the cache may simply not
+//     have seen this process's previous write yet. Only a live
+//     version other than curRV is surfaced as Conflict. A failed
+//     read returns before the Patch is sent.
 //  3. DeepCopy current + applyStatusPatch. The DeepCopy is
 //     mandatory so the MergeFrom base is the pre-patch object;
 //     mutating current directly would produce an empty patch.
@@ -42,13 +41,10 @@ import (
 // NotFound on the initial Get is returned unchanged so the Runner
 // can classify it as a benign no-op (AM deleted between watch
 // event and Reconcile).
-func (s *Store) PatchStatus(ctx context.Context, name, curRV string, patch ports.StatusPatch) error {
-	current := &appv1.ApplicationManager{}
-	if err := s.c.Get(ctx, types.NamespacedName{Name: name}, current); err != nil {
-		return err
-	}
-	if current.ResourceVersion != curRV {
-		return newConflictAM(name, current.ResourceVersion, curRV)
+func (s *Store) PatchStatus(ctx context.Context, name, curRV string, patch ports.StatusPatch) (string, error) {
+	current, err := s.writeBase(ctx, name, curRV)
+	if err != nil {
+		return curRV, err
 	}
 
 	if s.InShadowMode() {
@@ -64,13 +60,16 @@ func (s *Store) PatchStatus(ctx context.Context, name, curRV string, patch ports
 			"hasOpRecord", patch.OpRecord != nil,
 			"payloadKeys", len(patch.Payload),
 		)
-		return nil
+		return curRV, nil
 	}
 
 	patched := current.DeepCopy()
 	applyStatusPatch(&patched.Status, patch)
-	return s.c.Patch(ctx, patched,
-		client.MergeFromWithOptions(current, client.MergeFromWithOptimisticLock{}))
+	if err := s.c.Patch(ctx, patched,
+		client.MergeFromWithOptions(current, client.MergeFromWithOptimisticLock{})); err != nil {
+		return curRV, err
+	}
+	return patched.ResourceVersion, nil
 }
 
 // PatchSpecAndAnnotations implements ports.AMStore. Same
@@ -78,13 +77,10 @@ func (s *Store) PatchStatus(ctx context.Context, name, curRV string, patch ports
 // documented on ports.SpecPatch + ports.AnnotationPatch (empty
 // string = don't touch on Spec; Set/Delete apply on annotations
 // with Set winning on key collision).
-func (s *Store) PatchSpecAndAnnotations(ctx context.Context, name, curRV string, spec *ports.SpecPatch, ann *ports.AnnotationPatch) error {
-	current := &appv1.ApplicationManager{}
-	if err := s.c.Get(ctx, types.NamespacedName{Name: name}, current); err != nil {
-		return err
-	}
-	if current.ResourceVersion != curRV {
-		return newConflictAM(name, current.ResourceVersion, curRV)
+func (s *Store) PatchSpecAndAnnotations(ctx context.Context, name, curRV string, spec *ports.SpecPatch, ann *ports.AnnotationPatch) (string, error) {
+	current, err := s.writeBase(ctx, name, curRV)
+	if err != nil {
+		return curRV, err
 	}
 
 	if s.InShadowMode() {
@@ -102,14 +98,55 @@ func (s *Store) PatchSpecAndAnnotations(ctx context.Context, name, curRV string,
 			"spec", specDiff,
 			"annotations", annDiff,
 		)
-		return nil
+		return curRV, nil
 	}
 
 	patched := current.DeepCopy()
 	applySpecPatch(&patched.Spec, spec)
 	applyAnnotationPatch(patched, ann)
-	return s.c.Patch(ctx, patched,
-		client.MergeFromWithOptions(current, client.MergeFromWithOptimisticLock{}))
+	if err := s.c.Patch(ctx, patched,
+		client.MergeFromWithOptions(current, client.MergeFromWithOptimisticLock{})); err != nil {
+		return curRV, err
+	}
+	return patched.ResourceVersion, nil
+}
+
+// writeBase returns the AM at curRV, the object a patch is computed
+// against. The cache lags behind this process's own writes: a write
+// in the same Reconcile returns a version the informer has not
+// delivered yet, so a cache miss on curRV is confirmed with a live
+// read before it is reported as a Conflict. A failed read is
+// ports.WriteNotSent: the Patch has not been sent.
+func (s *Store) writeBase(ctx context.Context, name, curRV string) (*appv1.ApplicationManager, error) {
+	key := types.NamespacedName{Name: name}
+	current := &appv1.ApplicationManager{}
+	if err := s.c.Get(ctx, key, current); err != nil {
+		return nil, notSent(err)
+	}
+	if current.ResourceVersion == curRV {
+		return current, nil
+	}
+	if s.live != nil {
+		live := &appv1.ApplicationManager{}
+		if err := s.live.Get(ctx, key, live); err != nil {
+			return nil, notSent(err)
+		}
+		if live.ResourceVersion == curRV {
+			return live, nil
+		}
+		current = live
+	}
+	return nil, newConflictAM(name, current.ResourceVersion, curRV)
+}
+
+// notSent marks a read that failed before the Patch request. NotFound
+// and Conflict stay as they are so the Runner keeps its existing
+// classification of those two.
+func notSent(err error) error {
+	if err == nil || apierrors.IsNotFound(err) || apierrors.IsConflict(err) {
+		return err
+	}
+	return &ports.WriteNotSent{Err: err}
 }
 
 // UpdateFull implements ports.AMStore. Overwrites the entire AM.
