@@ -70,6 +70,23 @@ func (s *Store) EnsureCredential(ctx context.Context, app, owner, olaresID, appN
 	replaceIncomplete := false
 	if err == nil {
 		if grant, ok := grantFromSecret(existing); ok {
+			label := existing.Labels[appLabel]
+			if grant.OlaresID != olaresID || (grant.AppName != "" && grant.AppName != app) || (label != "" && label != app) {
+				return nil, fmt.Errorf("olares-cli credential belongs to a different tenant or application")
+			}
+			if grant.AppName == "" {
+				// Backfill the legacy file in place, preserving the existing grant,
+				// unrelated data and the resource version read above.
+				grant.AppName = app
+				raw, err := encodeCredentialFile(grant)
+				if err != nil {
+					return nil, err
+				}
+				existing.Data[KeyCredentialFile] = raw
+				if _, err = secrets.Update(ctx, existing, metav1.UpdateOptions{}); err != nil {
+					return nil, err
+				}
+			}
 			return grant, nil
 		}
 		klog.Warningf("olares-cli credential secret %s/%s is incomplete, re-deriving",
@@ -120,13 +137,9 @@ func (s *Store) writeSecret(ctx context.Context, existing *corev1.Secret, app, a
 		return err
 	}
 
-	if _, err = secrets.Create(ctx, secret, metav1.CreateOptions{}); err == nil {
-		return nil
-	}
-	if !apierrors.IsAlreadyExists(err) {
-		return err
-	}
-	_, err = secrets.Update(ctx, secret, metav1.UpdateOptions{})
+	// A concurrent creator owns the stored credential. Let the caller revoke
+	// our unused grant and retry against the winning resource version.
+	_, err = secrets.Create(ctx, secret, metav1.CreateOptions{})
 	return err
 }
 
@@ -142,7 +155,7 @@ func (s *Store) LoadCredential(ctx context.Context, appNamespace string) (*Grant
 		return nil, false, err
 	}
 	grant, ok := grantFromSecret(secret)
-	if !ok {
+	if !ok || grant.AppName == "" {
 		return nil, false, fmt.Errorf("olares-cli credential secret %s/%s is incomplete",
 			secret.Namespace, secret.Name)
 	}
@@ -214,9 +227,6 @@ func grantFromSecret(secret *corev1.Secret) (*Grant, bool) {
 		return nil, false
 	}
 	if file.OlaresID == "" {
-		return nil, false
-	}
-	if file.AppName == "" {
 		return nil, false
 	}
 	return &Grant{
