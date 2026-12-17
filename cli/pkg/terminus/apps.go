@@ -15,9 +15,11 @@ import (
 	"github.com/beclab/Olares/cli/pkg/core/connector"
 	"github.com/beclab/Olares/cli/pkg/core/task"
 	"github.com/beclab/Olares/cli/pkg/core/util"
+	"github.com/beclab/Olares/cli/pkg/systemaccess"
 	"github.com/beclab/Olares/cli/pkg/utils"
 	"github.com/pkg/errors"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
@@ -64,8 +66,40 @@ func (i *InstallAppsModule) Init() {
 		installApps,
 		clearAppsValues,
 		copyFiles,
+		&task.LocalTask{
+			Name:   "InstallDesktopAccess",
+			Desc:   "Authorize desktop reads and verify system application endpoints",
+			Action: new(InstallDesktopAccess),
+		},
 	}
 
+}
+
+// Run once during system installation, after the desktop is registered.
+// The standard settings release still owns only the definitions.
+type InstallDesktopAccess struct {
+	common.KubeAction
+}
+
+func (a *InstallDesktopAccess) Execute(runtime connector.Runtime) error {
+	bundled, err := systemaccess.Bundled(runtime.GetInstallerDir())
+	if err != nil || !bundled {
+		return err
+	}
+	if a.KubeConf == nil || a.KubeConf.Arg == nil || a.KubeConf.Arg.User == nil {
+		return fmt.Errorf("missing desktop owner")
+	}
+	cfg, err := ctrl.GetConfig()
+	if err != nil {
+		return fmt.Errorf("load desktop installer kubeconfig: %w", err)
+	}
+	c, err := client.New(cfg, client.Options{})
+	if err != nil {
+		return fmt.Errorf("create desktop installer client: %w", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	return systemaccess.Install(ctx, c, a.KubeConf.Arg.User.UserName)
 }
 
 type PrepareAppValues struct {
