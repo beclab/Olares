@@ -16,6 +16,8 @@ import (
 // Index is rebuilt from complete snapshots. Removing one route never removes
 // the other routes to that backend. Rebuild also invalidates the old target.
 type Index struct {
+	entryHosts  []string
+	entryErr    error
 	identities  map[string][]appIdentity
 	callers     map[string][]string
 	apps        map[string][]*app.Application
