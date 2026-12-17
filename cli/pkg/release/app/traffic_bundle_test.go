@@ -112,6 +112,7 @@ func TestTrafficBundle(t *testing.T) {
 			}
 			var files map[string]string
 			if tc.path == "os-framework" {
+				checkEntryFramework(t, dist, c, installed, upgrade)
 				// The framework follows settings. Only the installed CRDs exist.
 				files, err = engine.RenderWithClientProvider(c, v, installedSettings{fake.NewSimpleDynamicClient(runtime.NewScheme(), installed...)})
 			} else {

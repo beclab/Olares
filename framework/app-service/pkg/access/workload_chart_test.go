@@ -119,7 +119,7 @@ func TestIntegrationChart(t *testing.T) {
 	require.Equal(t, "integration", p.Spec.ServiceAccountName)
 	require.Equal(t, "integration-api", p.Labels["app"])
 	require.Len(t, p.Spec.Containers, 1)
-	require.Equal(t, "http://infisical-integration-reader.os-protected", p.Spec.Containers[0].Env[0].Value)
+	require.Equal(t, "http://infisical-integration-reader.os-protected:8080", p.Spec.Containers[0].Env[0].Value)
 	config["image"] = "beclab/integration-server:latest"
 	_, err = render()
 	require.ErrorContains(t, err, "digest")

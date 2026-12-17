@@ -25,7 +25,7 @@ func builtinObjects(fault string) []client.Object {
 		bfl.Status.ObservedGeneration = 0
 	}
 	objects := []client.Object{bfl}
-	for _, b := range builtinServices("alice") {
+	for _, b := range append(builtinServices("alice"), builtin{"os-platform", "tapr-middleware", "middleware-operator", "middleware-service", 80, 9080}) {
 		ns := b.namespace
 		own := func(kind, name string) []metav1.OwnerReference {
 			return []metav1.OwnerReference{{Kind: kind, Name: name, UID: meta(ns, name).UID, Controller: ptr.To(true)}}
@@ -97,5 +97,16 @@ func TestBuiltinsRequireRealMeshEndpoints(t *testing.T) {
 			require.Error(t, err)
 			require.Contains(t, pending, "user-space-alice/")
 		})
+	}
+}
+
+func TestMiddlewareRequiresCurrentMeshEndpoint(t *testing.T) {
+	for _, fault := range []string{"", "tapr-middleware", "owner", "account", "service", "port", "slice", "address", "stale", "unmeshed"} {
+		c := fake.NewClientBuilder().WithObjects(builtinObjects(fault)...).Build()
+		ready, err := MiddlewareReady(t.Context(), c)
+		if fault == "" {
+			require.NoError(t, err)
+		}
+		require.Equal(t, fault == "", ready, fault)
 	}
 }

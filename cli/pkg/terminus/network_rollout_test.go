@@ -48,6 +48,9 @@ type wizardRuntime struct {
 	dir  string
 	host *wizardHost
 }
+
+var releaseImages = []string{"app-service", "app-admission", "market-backend", "user-service", "integration-server", "files-server", "middleware-operator", "sys-event", "auth", "linkerd-pki-guardian", "bfl", "l4-bfl-proxy"}
+
 type wizardHost struct {
 	connector.Host
 	command string
@@ -56,7 +59,11 @@ type wizardHost struct {
 func (h *wizardHost) SudoPrefixIfNecessary(s string) string { return s }
 func (h *wizardHost) CmdExtWithContext(_ context.Context, cmd string, _ bool, _ bool) (string, error) {
 	h.command = cmd
-	return "docker.io/beclab/app-service:candidate index sha256:" + strings.Repeat("b", 64), nil
+	var images []string
+	for _, repo := range releaseImages {
+		images = append(images, "docker.io/beclab/"+repo+":candidate index sha256:"+strings.Repeat("b", 64))
+	}
+	return strings.Join(images, "\n"), nil
 }
 
 type wizardOS struct{ connector.Systems }
@@ -104,7 +111,10 @@ func runTrafficInstall(t *testing.T, seed bool) []map[string]net.NetworkPolicySp
 	ctx, cancel := context.WithTimeout(t.Context(), 148*time.Second)
 	defer cancel()
 	wizard := wizardRuntime{dir: root, host: &wizardHost{}}
-	items := manifest.InstallationManifest{"candidate": {ImageName: "beclab/app-service:candidate"}}
+	items := manifest.InstallationManifest{}
+	for _, repo := range releaseImages {
+		items[repo] = &manifest.ManifestItem{ImageName: "beclab/" + repo + ":candidate"}
+	}
 	mod := &InstallTrafficPolicyModule{Manifest: items}
 	mod.Init()
 	require.Len(t, mod.Tasks, 1)
@@ -352,13 +362,13 @@ func runTrafficInstall(t *testing.T, seed bool) []map[string]net.NetworkPolicySp
 		if attempt == 1 {
 			rules := k.NetworkingV1().NetworkPolicies("os-platform")
 			if !seed {
-				require.Len(t, all.Items, 26)
+				require.Len(t, all.Items, 28)
 				for _, np := range all.Items {
 					require.False(t, strings.HasPrefix(np.Name, "olares-"))
 				}
-				t.Log("fresh: 26 baseline and runtime policies before Helm, no component grant")
+				t.Log("fresh: 28 baseline and runtime policies before Helm, no component grant")
 			} else {
-				require.Len(t, all.Items, 33)
+				require.Len(t, all.Items, 35)
 			}
 			wanted, err := rules.Get(ctx, "os-system-np", meta.GetOptions{})
 			require.NoError(t, err)
@@ -399,7 +409,7 @@ func runTrafficInstall(t *testing.T, seed bool) []map[string]net.NetworkPolicySp
 			return err == nil && cm.Data["ns."+lateName] == string(late.UID)
 		}, 15*time.Second, 100*time.Millisecond)
 		version := "old"
-		wantCount := 34
+		wantCount := 36
 		wantPort := int32(0)
 		if attempt == 2 {
 			version = "added"
@@ -417,6 +427,14 @@ func runTrafficInstall(t *testing.T, seed bool) []map[string]net.NetworkPolicySp
 			t.Log("prior component survives an incomplete release")
 		}
 		business(version)
+		values, e := FrameworkTrafficValues(action.PipelineCache, nil)
+		require.NoError(t, e)
+		entry := values["trafficEntry"].(map[string]any)
+		require.Equal(t, true, entry["automatic"])
+		require.Equal(t, true, entry["listeners"])
+		require.Equal(t, true, entry["routes"])
+		require.Equal(t, "beclab/l4-bfl-proxy@sha256:"+strings.Repeat("b", 64), entry["proxyImage"])
+		require.Equal(t, "beclab/market-backend@sha256:"+strings.Repeat("b", 64), values["trafficMarketOpen"].(map[string]any)["image"])
 		require.NoError(t, CompleteSystemCharts(ctx, cfg, action.PipelineCache))
 		require.Eventually(t, func() bool {
 			all, err := k.NetworkingV1().NetworkPolicies("").List(ctx, meta.ListOptions{})
@@ -438,9 +456,33 @@ func runTrafficInstall(t *testing.T, seed bool) []map[string]net.NetworkPolicySp
 					return false
 				}
 			}
-			return n == wantCount-27
+			return n == wantCount-29
 		}, 20*time.Second, 100*time.Millisecond)
-		t.Logf("observed %d Helm policies, expected component port %d", wantCount-27, wantPort)
+		t.Logf("observed %d Helm policies, expected component port %d", wantCount-29, wantPort)
+		for name, receiver := range map[string]string{"integration-mesh-inbound": "integration-api", "infisical-mesh-inbound": "infisical"} {
+			p, e := k.NetworkingV1().NetworkPolicies("os-protected").Get(ctx, name, meta.GetOptions{})
+			require.NoError(t, e)
+			require.Equal(t, map[string]string{"app": receiver, "linkerd.io/control-plane-ns": "os-mesh"}, p.Spec.PodSelector.MatchLabels)
+			require.Len(t, p.Spec.Ingress, 1)
+			rule := p.Spec.Ingress[0]
+			require.Len(t, rule.Ports, 1)
+			require.Equal(t, int32(4143), rule.Ports[0].Port.IntVal)
+			require.Equal(t, core.ProtocolTCP, *rule.Ports[0].Protocol)
+			require.Len(t, rule.From, 2)
+			for _, peer := range rule.From {
+				require.NotNil(t, peer.NamespaceSelector)
+				require.NotEmpty(t, peer.NamespaceSelector.MatchLabels)
+				require.Equal(t, "os-mesh", peer.PodSelector.MatchLabels["linkerd.io/control-plane-ns"])
+				require.Len(t, peer.PodSelector.MatchLabels, 2)
+			}
+			if receiver == "integration-api" {
+				require.Equal(t, "bfl", rule.From[0].PodSelector.MatchLabels["tier"])
+				require.Equal(t, "files", rule.From[1].PodSelector.MatchLabels["app"])
+			} else {
+				require.Equal(t, "integration-api", rule.From[0].PodSelector.MatchLabels["app"])
+				require.Equal(t, "olares-app", rule.From[1].PodSelector.MatchLabels["app"])
+			}
+		}
 		z, err := k.NetworkingV1().NetworkPolicies("os-platform").Get(ctx, "olares-zot-from-l4-gateway", meta.GetOptions{})
 		require.NoError(t, err)
 		require.Equal(t, map[string]string{"app": "zot"}, z.Spec.PodSelector.MatchLabels)
@@ -587,7 +629,7 @@ func runTrafficInstall(t *testing.T, seed bool) []map[string]net.NetworkPolicySp
 				want = "non-mesh/none"
 			case "system-middleware-np", "olares-fixture":
 				want = "non-mesh/mixed"
-			case "mesh-inbound", "others-np", "olares-app-gateway-mesh-np":
+			case "integration-mesh-inbound", "infisical-mesh-inbound", "mesh-inbound", "others-np", "olares-app-gateway-mesh-np":
 				want = "baseline/none"
 			case "underlayer-system-np", "os-system-np", "os-network-np", "os-protected-np", "user-space-np", "user-system-np", "allow-app-gateway-caller-jwt-jwks":
 				want = "baseline/mixed"

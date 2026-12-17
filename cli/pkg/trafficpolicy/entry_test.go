@@ -1,0 +1,50 @@
+package trafficpolicy
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/beclab/Olares/cli/pkg/manifest"
+	"github.com/stretchr/testify/require"
+)
+
+func TestBindFrameworkPinsAllReceivers(t *testing.T) {
+	dir := t.TempDir()
+	deploy := filepath.Join(dir, "os-framework", "templates", "deploy")
+	require.NoError(t, os.MkdirAll(deploy, 0700))
+	items := manifest.InstallationManifest{}
+	digest := "sha256:" + strings.Repeat("2", 64)
+	var images string
+	for _, x := range []string{"app-service", "app-admission", "market-backend", "user-service", "integration-server", "files-server", "middleware-operator", "sys-event", "auth", "bfl", "l4-bfl-proxy", "linkerd-pki-guardian"} {
+		ref := "beclab/" + x + ":v1"
+		if x == "linkerd-pki-guardian" {
+			ref = "beclab/" + x + "@" + digest
+		}
+		items[x] = &manifest.ManifestItem{ImageName: ref}
+		images += "docker.io/" + ref + " index " + digest + "\n"
+	}
+	r := Rollout{uid: "install", image: "beclab/app-service@" + digest}
+	require.NoError(t, r.BindFramework(dir, items, images))
+	require.Nil(t, r.FrameworkValues())
+	require.Nil(t, r.PlatformValues())
+	require.NoError(t, os.WriteFile(filepath.Join(deploy, "entry-channel.yaml"), []byte("entry"), 0600))
+	require.Error(t, r.BindFramework(dir, items, images))
+	require.NoError(t, os.WriteFile(filepath.Join(deploy, "access-workers.yaml"), []byte("workers"), 0600))
+	require.NoError(t, r.BindFramework(dir, items, images))
+	require.Equal(t, "beclab/middleware-operator@"+digest, r.PlatformValues()["trafficMiddleware"].(map[string]any)["image"])
+	require.Equal(t, "beclab/linkerd-pki-guardian@"+digest, r.FrameworkValues()["trafficEntry"].(map[string]any)["guardianImage"])
+	for repo, x := range items {
+		delete(items, repo)
+		require.Error(t, r.BindFramework(dir, items, images), repo)
+		require.Nil(t, r.FrameworkValues())
+		require.Nil(t, r.PlatformValues())
+		items[repo] = x
+	}
+	require.Error(t, r.BindFramework(dir, items, strings.ReplaceAll(images, " index "+digest, " index sha256:"+strings.Repeat("a", 64))))
+	r.image = "beclab/app-service@sha256:" + strings.Repeat("a", 64)
+	require.Error(t, r.BindFramework(dir, items, images))
+	require.Nil(t, r.FrameworkValues())
+	require.Nil(t, r.PlatformValues())
+}
