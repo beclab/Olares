@@ -89,6 +89,7 @@ spec:
       {{- if .Values.trafficMiddleware }}
       annotations:
         linkerd.io/inject: enabled
+        config.linkerd.io/default-inbound-policy: all-authenticated
       {{- end }}
     spec:
       serviceAccountName: tapr-sysevent

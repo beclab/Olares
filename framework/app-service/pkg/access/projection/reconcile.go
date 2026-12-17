@@ -59,7 +59,71 @@ func (h Handoff) verify(ctx context.Context, s interface {
 // CheckTransport verifies the native writer's readback. The mesh projector
 // never prunes or competes with Helm or the bootstrap NetworkPolicy writer.
 func CheckTransport(ctx context.Context, r access.Registry, ns string, namespaceUID, installation types.UID) error {
-	return checkPolicy(ctx, r, meshIngress(ns), namespaceUID, installation)
+	list, err := r.Client.NetworkingV1().NetworkPolicies(ns).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return err
+	}
+	if list.Continue != "" {
+		return fmt.Errorf("incomplete policy inventory in %s", ns)
+	}
+	want := meshIngress(ns)
+	found := false
+	for i := range list.Items {
+		p := &list.Items[i]
+		if p.Name == want.Name {
+			found = ownedPolicy(p, namespaceUID, installation) && equality.Semantic.DeepEqual(p.Spec, want.Spec)
+			continue
+		}
+		if len(p.Spec.Ingress) == 0 || excludesMesh(p.Spec.PodSelector) {
+			continue
+		}
+		if !ownedPolicy(p, namespaceUID, installation) || !transportException(p) {
+			return fmt.Errorf("overlapping mesh ingress %s/%s", ns, p.Name)
+		}
+	}
+	if !found {
+		return fmt.Errorf("mesh-inbound transport not ready in %s", ns)
+	}
+	return nil
+}
+
+func excludesMesh(selector metav1.LabelSelector) bool {
+	for _, expr := range selector.MatchExpressions {
+		if expr.Key == meshLabel && expr.Operator == metav1.LabelSelectorOpNotIn && slices.Contains(expr.Values, "os-mesh") {
+			return true
+		}
+	}
+	return false
+}
+
+// Only the controller can own exceptions. The installation also checks the
+// exact L4 peer inventory, and the network writer verifies the named JWKS port.
+func transportException(p *net.NetworkPolicy) bool {
+	if !access.IngressOnly(p.Spec) || len(p.Spec.Ingress) != 1 || len(p.Spec.Ingress[0].From) == 0 {
+		return false
+	}
+	ports := p.Spec.Ingress[0].Ports
+	switch p.Namespace + "/" + p.Name {
+	case "os-gateway/entry-l4":
+		return equality.Semantic.DeepEqual(ports, append(transportPorts(8443), transportPorts(9444)...))
+	case "os-framework/files-np":
+		return p.Spec.PodSelector.MatchLabels["app"] == "files" && equality.Semantic.DeepEqual(ports, transportPorts(445))
+	case "os-framework/allow-app-gateway-caller-jwt-jwks":
+		if p.Spec.PodSelector.MatchLabels["tier"] != "app-service" || len(ports) != 1 || ports[0].Port == nil {
+			return false
+		}
+		port := ports[0].Port.IntVal
+		return port > 0 && port != 6755 && port != 4143 && equality.Semantic.DeepEqual(ports, transportPorts(port))
+	}
+	return false
+}
+
+func ownedPolicy(p *net.NetworkPolicy, namespaceUID, installation types.UID) bool {
+	return namespaceUID != "" && installation != "" && p.UID != "" && p.DeletionTimestamp == nil &&
+		p.Labels["app.kubernetes.io/managed-by"] == access.Executor &&
+		p.Labels["access.olares.io/network-uid"] == string(namespaceUID) &&
+		p.Annotations["access.olares.io/network-installation"] == string(installation) &&
+		len(p.OwnerReferences)+len(p.Finalizers) == 0
 }
 
 func checkPolicy(ctx context.Context, r access.Registry, want net.NetworkPolicy, namespaceUID, installation types.UID) error {
@@ -68,11 +132,7 @@ func checkPolicy(ctx context.Context, r access.Registry, want net.NetworkPolicy,
 	if err != nil {
 		return err
 	}
-	if namespaceUID == "" || installation == "" || p.UID == "" || p.DeletionTimestamp != nil ||
-		p.Labels["app.kubernetes.io/managed-by"] != access.Executor ||
-		p.Labels["access.olares.io/network-uid"] != string(namespaceUID) ||
-		p.Annotations["access.olares.io/network-installation"] != string(installation) ||
-		len(p.OwnerReferences)+len(p.Finalizers) != 0 || !equality.Semantic.DeepEqual(p.Spec, want.Spec) {
+	if !ownedPolicy(p, namespaceUID, installation) || !equality.Semantic.DeepEqual(p.Spec, want.Spec) {
 		return fmt.Errorf("mesh transport not ready in %s", ns)
 	}
 	return nil
