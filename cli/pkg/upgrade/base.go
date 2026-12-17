@@ -12,6 +12,7 @@ import (
 	"github.com/beclab/Olares/cli/pkg/core/logger"
 	"github.com/beclab/Olares/cli/pkg/core/task"
 	"github.com/beclab/Olares/cli/pkg/gpu"
+	"github.com/beclab/Olares/cli/pkg/systemaccess"
 	"github.com/beclab/Olares/cli/pkg/terminus"
 	"github.com/beclab/Olares/cli/pkg/utils"
 	iamv1alpha2 "github.com/beclab/api/iam/v1alpha2"
@@ -327,13 +328,24 @@ func (u *upgradeUserComponents) Execute(runtime connector.Runtime) error {
 	bflChartPath := path.Join(runtime.GetInstallerDir(), "wizard/config/launcher")
 
 	appsChartDir := path.Join(runtime.GetInstallerDir(), "wizard", "config", "apps")
+	accessRelease, err := systemaccess.Bundled(runtime.GetInstallerDir())
+	if err != nil {
+		return err
+	}
+	var direct ctrlclient.Client
+	if accessRelease {
+		direct, err = ctrlclient.New(config, ctrlclient.Options{})
+		if err != nil {
+			return err
+		}
+	}
 	appEntries, err := os.ReadDir(appsChartDir)
 	if err != nil {
 		return fmt.Errorf("failed to list %s: %v", appsChartDir, err)
 	}
 	var apps []string
 	for _, entry := range appEntries {
-		if entry.IsDir() {
+		if entry.IsDir() && (!accessRelease || entry.Name() != "systemserver") {
 			apps = append(apps, entry.Name())
 		}
 	}
@@ -393,7 +405,14 @@ func (u *upgradeUserComponents) Execute(runtime connector.Runtime) error {
 				return fmt.Errorf("failed to upgrade app %s: %v", app, err)
 			}
 		}
-
+		if accessRelease {
+			ready, stop := context.WithTimeout(context.Background(), 5*time.Minute)
+			err := retireTenantProxy(ready, direct, actionConfig, user.Name, adminUser)
+			stop()
+			if err != nil {
+				return fmt.Errorf("switch %s to direct receivers: %w", ns, err)
+			}
+		}
 	}
 	return nil
 }
