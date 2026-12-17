@@ -3,6 +3,7 @@ package routecontrol
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -76,7 +77,7 @@ func seedSystemEntries(ctx context.Context, c client.Client, req reconcile.Reque
 	if ns.DeletionTimestamp != nil || ns.Status.Phase != core.NamespaceActive || ns.Labels[entryNamespaceLabel] != "true" {
 		return retry, nil
 	}
-	for _, name := range []string{"sys-auth", "sys-desktop", "sys-profile", "sys-wizard"} {
+	for _, name := range slices.Sorted(maps.Keys(systems)) {
 		entry := systems[name]
 		if b.CreatorUID != "" {
 			if name != "sys-wizard" {
