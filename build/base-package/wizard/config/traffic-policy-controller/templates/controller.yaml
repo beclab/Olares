@@ -214,7 +214,7 @@ spec:
     - expression: >-
         request.userInfo.username == 'system:serviceaccount:os-framework:app-service-runtime' ||
         request.userInfo.groups.exists(g, g in ['system:masters','kubeadm:cluster-admins']) ||
-        ['bytetrade.io/ns-owner','bytetrade.io/ns-type','bytetrade.io/ns-shared','bytetrade.io/ns-middleware',
+        ['access.olares.io/tenant-uid','bytetrade.io/ns-owner','bytetrade.io/ns-type','bytetrade.io/ns-shared','bytetrade.io/ns-middleware',
          'app.bytetrade.io/app-shared','applications.app.bytetrade.io/name','applications.app.bytetrade.io/install_user',
          'gateway.olares.io/in-cluster-caller'].all(key,
           (has(object.metadata.labels) && key in object.metadata.labels ? object.metadata.labels[key] : '') ==

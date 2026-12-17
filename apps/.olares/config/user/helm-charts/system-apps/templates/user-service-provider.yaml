@@ -68,5 +68,5 @@ metadata:
     provider-service-ref: prometheus-k8s.kubesphere-monitoring-system:9090
 rules:
   - nonResourceURLs:
-      - "*"
+      - "/api/v1/*"
     verbs: ["*"]
