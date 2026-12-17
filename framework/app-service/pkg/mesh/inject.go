@@ -44,6 +44,12 @@ func AnnotatePodForLinkerdInject(pod *corev1.Pod, enable bool) {
 		pod.Annotations = map[string]string{}
 	}
 	pod.Annotations[LinkerdInjectAnnotation] = LinkerdInjectEnabled
+	const policy = "config.linkerd.io/default-inbound-policy"
+	switch pod.Annotations[policy] {
+	case "deny", "cluster-authenticated", "all-authenticated":
+	default:
+		pod.Annotations[policy] = "all-authenticated"
+	}
 }
 
 // NamespaceHasDecideTrueCaller reports whether any Application with Spec.Namespace
