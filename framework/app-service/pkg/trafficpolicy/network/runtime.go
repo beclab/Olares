@@ -291,6 +291,9 @@ func (e *executor) sync(ctx context.Context) (syncResult, error) {
 		return syncResult{}, err
 	}
 	gateway := err == nil && gw.DeletionTimestamp == nil
+	if gateway {
+		x.entryHosts, x.entryErr = e.entrySources(ctx, spaces.Items, nodes.Items)
+	}
 	return e.applyAll(ctx, spaces.Items, x, tunnels, gateway, dependencyErr)
 }
 
@@ -454,6 +457,12 @@ func (e *executor) applySpace(ctx context.Context, ns *core.Namespace, x Index, 
 		return false, err
 	}
 	in.Gateway = gateway
+	if ns.Name == "os-gateway" && gateway {
+		if x.entryErr != nil {
+			return false, x.entryErr
+		}
+		in.EntryHosts = x.entryHosts
+	}
 	in.Callers = x.callers
 	in.Tunnels = tunnels
 	in.JWKS = e.JWKS
