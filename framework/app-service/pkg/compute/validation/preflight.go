@@ -14,7 +14,7 @@ type PreflightSnapshotCollector struct {
 	client         client.Client
 	nodes          func(context.Context, client.Client) ([]compute.Node, error)
 	pressure       func(context.Context) (compute.PressureSnapshot, error)
-	clusterMetrics func(context.Context, string) (*prometheus.ClusterMetrics, error)
+	clusterMetrics func(context.Context) (*prometheus.ClusterMetrics, error)
 	userMetrics    func(context.Context, string) (*prometheus.ClusterMetrics, error)
 	k8sAvailable   func(context.Context) (*apputils.RequestAvailability, error)
 }
@@ -30,7 +30,7 @@ func NewPreflightSnapshotCollector(ctrlClient client.Client) *PreflightSnapshotC
 	}
 }
 
-func (c *PreflightSnapshotCollector) Collect(ctx context.Context, token string, owners []string) (compute.PreflightSnapshot, error) {
+func (c *PreflightSnapshotCollector) Collect(ctx context.Context, owners []string) (compute.PreflightSnapshot, error) {
 	nodes, err := c.nodes(ctx, c.client)
 	if err != nil {
 		return compute.PreflightSnapshot{}, fmt.Errorf("collect nodes and allocations: %w", err)
@@ -42,7 +42,7 @@ func (c *PreflightSnapshotCollector) Collect(ctx context.Context, token string, 
 	if err := compute.ValidatePressureSnapshot(nodes, pressure); err != nil {
 		return compute.PreflightSnapshot{}, fmt.Errorf("validate node pressure: %w", err)
 	}
-	cluster, err := c.clusterMetrics(ctx, token)
+	cluster, err := c.clusterMetrics(ctx)
 	if err != nil {
 		return compute.PreflightSnapshot{}, fmt.Errorf("collect cluster metrics: %w", err)
 	}

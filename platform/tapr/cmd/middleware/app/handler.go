@@ -29,10 +29,14 @@ func (s *Server) handleGetMiddlewareRequestInfo(ctx *fiber.Ctx) error {
 	mwReq := &MiddlewareReq{}
 	err := ctx.BodyParser(mwReq)
 	if err != nil {
-		klog.Error("parse request body error, ", err, ", ", string(ctx.Body()))
+		klog.Error("invalid middleware request")
 		return err
 	}
 
+	owner := ctx.Get(constants.WsHeaderBflUser)
+	if mwReq.App == "" || mwReq.AppNamespace == "" || (mwReq.Namespace != "os-platform" && mwReq.Namespace != "user-system-"+owner) {
+		return fiber.ErrForbidden
+	}
 	middlewares, err := s.MrLister.MiddlewareRequests(mwReq.Namespace).List(labels.Everything())
 	if err != nil {
 		klog.Error("get middleware list error, ", err)
