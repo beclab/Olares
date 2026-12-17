@@ -55,7 +55,7 @@ If you use another model, check that it supports tool calls. A chat-only model c
 1. Open Lares from Launchpad.
 2. Select the chat model and review the access level for the conversation.
 
-   ![Lares chat interface](/images/manual/use-cases/lares1.png#bordered)
+   ![Lares chat interface](/images/manual/use-cases/lares2.png#bordered)
 
 3. Start with a read-only request:
 

@@ -59,7 +59,7 @@ Router 提供模型，Lares 判断何时调用可用工具。你选择的访问�
 1. 从 Launchpad 打开 Lares。
 2. 选择对话模型，并检查当前对话的访问权限。
 
-   ![Lares 对话界面](/images/manual/use-cases/lares1.png#bordered)
+   ![Lares 对话界面](/images/manual/use-cases/lares2.png#bordered)
 
 3. 从只读请求开始：
 

@@ -42,7 +42,7 @@ Olares Studio 应用在本地运行图片和视频生成，并将模型注册到
 
 1. 打开 Lares，选择 **Qwen4-35B-A3B UD-IQ4_XS**，并确认权限级别。
 
-   ![Lares 对话界面](/images/manual/use-cases/lares1.png#bordered)
+   ![Lares 对话界面](/images/manual/use-cases/lares2.png#bordered)
 
 2. 询问 Lares 当前可用的图片和视频生成模型：
 

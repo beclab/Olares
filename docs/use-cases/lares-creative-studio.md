@@ -38,7 +38,7 @@ Qwen4-35B-A3B UD-IQ4_XS reserves 23 GiB of GPU memory by default on NVIDIA devic
 
 1. Open Lares, select **Qwen4-35B-A3B UD-IQ4_XS**, and confirm the permission level.
 
-   ![Lares chat interface](/images/manual/use-cases/lares1.png#bordered)
+   ![Lares chat interface](/images/manual/use-cases/lares2.png#bordered)
 
 2. Ask Lares which image and video generation models are available:
 
