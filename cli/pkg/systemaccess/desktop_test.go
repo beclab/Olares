@@ -212,28 +212,30 @@ func TestInstallWaitsAndResumes(t *testing.T) {
 	// Publication of desktop permissions alone cannot unlock the launcher.
 	boundedGrant, cancelGrant := context.WithTimeout(ctx, 100*time.Millisecond)
 	defer cancelGrant()
-	require.ErrorIs(t, installGrants(boundedGrant, c, "alice", time.Millisecond, DesktopRead, LauncherRead), context.DeadlineExceeded)
-	for _, old := range []*unstructured.Unstructured{set, policy} {
-		next := &unstructured.Unstructured{}
-		next.SetGroupVersionKind(old.GroupVersionKind())
-		name := "bfl-app-list-v1"
-		if old.GetKind() == "AppAccessPolicy" {
-			name = "bfl-list-own-apps"
+	require.ErrorIs(t, installGrants(boundedGrant, c, "alice", time.Millisecond, DesktopRead, LauncherRead, DesktopOperations), context.DeadlineExceeded)
+	for _, pair := range []struct{ set, policy, sa string }{{"bfl-app-list-v1", "bfl-list-own-apps", "bytetrade-controller"}, {"desktop-operations-v1", "desktop-operations", "system-frontend"}} {
+		for _, old := range []*unstructured.Unstructured{set, policy} {
+			next := &unstructured.Unstructured{}
+			next.SetGroupVersionKind(old.GroupVersionKind())
+			name := pair.set
+			if old.GetKind() == "AppAccessPolicy" {
+				name = pair.policy
+			}
+			require.NoError(t, c.Get(ctx, client.ObjectKey{Namespace: "os-app-access", Name: name}, next))
+			if next.GetKind() == "AppAccessPolicy" {
+				require.Equal(t, pair.sa, field(next, "spec", "system", "source", "serviceAccount"))
+				require.Equal(t, pair.set, field(next, "spec", "system", "targetRef"))
+			}
+			state, _, err := unstructured.NestedMap(old.Object, "status")
+			require.NoError(t, err)
+			pub := state["publication"].(map[string]any)
+			pub["uid"] = string(next.GetUID())
+			if next.GetKind() == "AppAccessPolicy" {
+				pub["targetUID"] = "uid-" + pair.set
+			}
+			next.Object["status"] = state
+			require.NoError(t, c.Client.Update(ctx, next))
 		}
-		require.NoError(t, c.Get(ctx, client.ObjectKey{Namespace: "os-app-access", Name: name}, next))
-		if next.GetKind() == "AppAccessPolicy" {
-			require.Equal(t, "bytetrade-controller", field(next, "spec", "system", "source", "serviceAccount"))
-			require.Equal(t, "bfl-app-list-v1", field(next, "spec", "system", "targetRef"))
-		}
-		state, _, err := unstructured.NestedMap(old.Object, "status")
-		require.NoError(t, err)
-		pub := state["publication"].(map[string]any)
-		pub["uid"] = string(next.GetUID())
-		if next.GetKind() == "AppAccessPolicy" {
-			pub["targetUID"] = "uid-bfl-app-list-v1"
-		}
-		next.Object["status"] = state
-		require.NoError(t, c.Client.Update(ctx, next))
 	}
 	both, stopBoth := context.WithTimeout(ctx, time.Second)
 	defer stopBoth()
@@ -243,7 +245,7 @@ func TestInstallWaitsAndResumes(t *testing.T) {
 	revoke := &revokingClient{Client: c, policy: policy}
 	require.ErrorContains(t, install(bounded, revoke, "alice", time.Millisecond), "permanently revoked")
 	require.Nil(t, revoke.policy)
-	require.Equal(t, []string{"app-service-api-v1", "desktop-read-system-envs", "bfl-app-list-v1", "bfl-list-own-apps"}, c.writes)
+	require.Equal(t, []string{"app-service-api-v1", "desktop-read-system-envs", "bfl-app-list-v1", "desktop-operations-v1", "bfl-list-own-apps", "desktop-operations"}, c.writes)
 }
 
 func TestRejectUnsafeBootstrap(t *testing.T) {

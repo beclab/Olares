@@ -65,6 +65,24 @@ func TestDesktopOwner(t *testing.T) {
 		p.Object["status"] = object{"publication": object{"uid": string(p.GetUID()), "targetUID": string(set.GetUID())}, "identities": ids, "validUntil": i.EvidenceUntil.UTC().Format(time.RFC3339), "phase": "Applied", "observedGeneration": int64(2), "matchedInstances": int64(len(g.Callers))}
 		return fake.NewClientBuilder().WithObjects(objects...).WithObjects(n, set, p).Build()
 	}
+	t.Run("published operations bind both tenants and the HTTP method", func(t *testing.T) {
+		saved := *g
+		defer func() { *g = saved }()
+		g.Set, g.Policy = saved.Set.DeepCopy(), saved.Policy.DeepCopy()
+		g.Set.SetName("desktop-operations-v1")
+		g.Policy.SetName("desktop-operations")
+		require.NoError(t, unstructured.SetNestedField(g.Policy.Object, g.Set.GetName(), "spec", "system", "targetRef"))
+		require.NoError(t, unstructured.SetNestedSlice(g.Set.Object, []any{map[string]any{"name": "read", "method": "GET", "pathType": "RegularExpression", "path": "^/app-service/v1/apps/[a-z]+/env$"}}, "spec", "capabilities"))
+		reader := build()
+		for j, who := range []string{"alice", "bob"} {
+			check := func(method, path string) string {
+				return DesktopOperationOwner(t.Context(), reader, "pin", peer(j), method, path, time.Now())
+			}
+			require.Equal(t, who, check("GET", "/app-service/v1/apps/notes/env"))
+			require.Empty(t, check("POST", "/app-service/v1/apps/notes/env"))
+			require.Empty(t, check("GET", "/app-service/v1/apps/notes/env/more"))
+		}
+	})
 	t.Run("BFL reads use an independent policy and identity", func(t *testing.T) {
 		saved := *g
 		defer func() { *g = saved }()

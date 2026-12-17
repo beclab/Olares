@@ -69,16 +69,18 @@ func TestPackagedDesktopAccess(t *testing.T) {
 		Arg: &common.Argument{User: &common.User{UserName: "alice"}},
 	}}}
 	require.ErrorContains(t, action.Execute(run), "unmanaged or replaced namespace")
-	dec := yaml.NewYAMLOrJSONDecoder(strings.NewReader(systemaccess.DesktopRead), 4096)
-	for _, kind := range []string{"AppCapabilitySet", "AppAccessPolicy"} {
-		obj := &unstructured.Unstructured{}
-		require.NoError(t, dec.Decode(obj))
-		require.Equal(t, kind, obj.GetKind())
-		key := client.ObjectKeyFromObject(obj)
-		require.NoError(t, c.Create(ctx, obj.DeepCopy(), client.DryRunAll, &client.CreateOptions{FieldValidation: metav1.FieldValidationStrict}))
-		require.True(t, apierrors.IsNotFound(c.Get(ctx, key, obj)))
-	}
+	for _, raw := range []string{systemaccess.DesktopRead, systemaccess.LauncherRead, systemaccess.DesktopOperations} {
+		dec := yaml.NewYAMLOrJSONDecoder(strings.NewReader(raw), 4096)
+		for _, kind := range []string{"AppCapabilitySet", "AppAccessPolicy"} {
+			obj := &unstructured.Unstructured{}
+			require.NoError(t, dec.Decode(obj))
+			require.Equal(t, kind, obj.GetKind())
+			key := client.ObjectKeyFromObject(obj)
+			require.NoError(t, c.Create(ctx, obj.DeepCopy(), client.DryRunAll, &client.CreateOptions{FieldValidation: metav1.FieldValidationStrict}))
+			require.True(t, apierrors.IsNotFound(c.Get(ctx, key, obj)))
+		}
 
+	}
 	// Do not use any other credentials when the installer's trust data is broken.
 	broken, err := clientcmd.Load(env.KubeConfig)
 	require.NoError(t, err)
