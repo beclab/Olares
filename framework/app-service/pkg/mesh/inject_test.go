@@ -62,6 +62,10 @@ func TestEnsureCallerNamespaceMeshAccess(t *testing.T) {
 	if _, ok := got.Annotations[LinkerdInjectAnnotation]; ok {
 		t.Fatalf("enable must clear NS inject, got %#v", got.Annotations)
 	}
+	var writes networkingv1.NetworkPolicyList
+	if err := c.List(context.Background(), &writes); err != nil || len(writes.Items) != 0 {
+		t.Fatalf("caller registration must not write NetworkPolicies: %v, %v", writes.Items, err)
+	}
 	if err := EnsureCallerNamespaceMeshAccess(context.Background(), c, "caller-ns", false); err != nil {
 		t.Fatalf("disable: %v", err)
 	}
