@@ -6,8 +6,8 @@ metadata:
     provider-registry-ref: user-space-{{ .Values.bfl.username }}/monitoring
     provider-service-ref: monitoring-server.os-framework:80
 rules:
-- nonResourceURLs: ["/kapis/*", "/api*", "/capi/*"]
-  verbs: ["*"]
+- nonResourceURLs: ["/kapis/*", "/api/*", "/apis/*", "/capi/*"]
+  verbs: ["get", "post", "put", "patch", "delete", "head", "options"]
 
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -20,10 +20,11 @@ metadata:
 rules:
 - nonResourceURLs:
   - "/kapis/*"
-  - "/api*"
+  - "/api/*"
+  - "/apis/*"
   - "/capi/*"
   - "/apis/apps/*"
-  verbs: ["*"]
+  verbs: ["get", "post", "put", "patch", "delete", "head", "options"]
 
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -34,8 +35,8 @@ metadata:
     provider-registry-ref: {{ .Values.bfl.username }}/dashboard
     provider-service-ref: monitoring-server.os-framework:80
 rules:
-- nonResourceURLs: ["/kapis/*", "/api*", "/capi/*"]
-  verbs: ["*"]
+- nonResourceURLs: ["/kapis/*", "/api/*", "/apis/*", "/capi/*"]
+  verbs: ["get", "post", "put", "patch", "delete", "head", "options"]
 
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -48,7 +49,7 @@ metadata:
 rules:
 - nonResourceURLs:
   - "/kapis/*"
-  verbs: ["*"]
+  verbs: ["get", "post", "put", "patch", "delete", "head", "options"]
 
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -61,7 +62,7 @@ metadata:
 rules:
 - nonResourceURLs:
   - "/kapis/*"
-  verbs: ["*"]
+  verbs: ["get", "post", "put", "patch", "delete", "head", "options"]
 
 
 ---

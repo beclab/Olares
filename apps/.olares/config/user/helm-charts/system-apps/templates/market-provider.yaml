@@ -7,7 +7,7 @@ metadata:
     provider-service-ref: appstore-svc.os-framework:81
 rules:
 - nonResourceURLs: ["/app-store/*"]
-  verbs: ["*"]
+  verbs: ["get", "post", "put", "patch", "delete", "head", "options"]
 
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -19,7 +19,7 @@ metadata:
     provider-service-ref: appstore-svc.os-framework:81
 rules:
 - nonResourceURLs: ["/app-store/*"]
-  verbs: ["*"]
+  verbs: ["get", "post", "put", "patch", "delete", "head", "options"]
 
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -31,7 +31,7 @@ metadata:
     provider-service-ref: appstore-svc.os-framework:81
 rules:
 - nonResourceURLs: ["/app-store/*"]
-  verbs: ["*"]
+  verbs: ["get", "post", "put", "patch", "delete", "head", "options"]
 
 
 ---
