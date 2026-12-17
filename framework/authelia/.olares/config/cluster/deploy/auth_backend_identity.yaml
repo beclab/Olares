@@ -1,0 +1,9 @@
+{{- if ne .Release.Namespace "os-framework" -}}
+{{- fail "Authelia backend identity belongs in os-framework" -}}
+{{- end }}
+# The device service accepts writes only from this ServiceAccount.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: authelia-backend
+  namespace: os-framework
