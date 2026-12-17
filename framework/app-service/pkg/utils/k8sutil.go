@@ -165,7 +165,7 @@ func GetDeploymentName(pod *corev1.Pod) string {
 // Read the rotating installer credential at use time. Never reuse an expired
 // bearer across reconciliations or share mutable state between workers.
 func GetServerServiceAccountToken() (string, error) {
-	config, err := ctrl.GetConfig()
+	config, err := rest.InClusterConfig()
 	if err != nil {
 		return "", err
 	}
