@@ -86,3 +86,40 @@ func TestIngressPartition(t *testing.T) {
 		})
 	}
 }
+
+func TestTransportExceptionsRejectPeerDrift(t *testing.T) {
+	c, err := Load()
+	require.NoError(t, err)
+	var checked []string
+	for _, ns := range []string{"os-framework", "os-gateway"} {
+		space := &core.Namespace{ObjectMeta: meta.ObjectMeta{Name: ns, UID: "network"}, Status: core.NamespaceStatus{Phase: core.NamespaceActive}}
+		plans, err := c.Compile(Inputs{Namespace: space, Gateway: true, JWKS: 9445, EntryHosts: []string{"10.1.2.3", "fd00::2"}})
+		require.NoError(t, err)
+		for i := range plans {
+			p := &plans[i]
+			switch p.Name {
+			case KeysIngress, "files-np", "entry-l4":
+				checked = append(checked, p.Name)
+			default:
+				require.False(t, MatchesTransportException(p))
+				continue
+			}
+			require.True(t, MatchesTransportException(p), p.Name)
+			for _, change := range []func(*net.NetworkPolicy){
+				func(q *net.NetworkPolicy) {
+					q.Spec.Ingress[0].From = []net.NetworkPolicyPeer{{NamespaceSelector: &meta.LabelSelector{}}}
+				},
+				func(q *net.NetworkPolicy) { q.Spec.PodSelector = meta.LabelSelector{} },
+				func(q *net.NetworkPolicy) { q.Spec.Ingress[0].Ports[0].Port.IntVal = 6755 },
+				func(q *net.NetworkPolicy) { q.Spec.Ingress[0].Ports = nil },
+				func(q *net.NetworkPolicy) { q.Annotations[TemplateKey] = "previous" },
+				func(q *net.NetworkPolicy) { q.Spec.Ingress[0].From[0].IPBlock = &net.IPBlock{CIDR: "10.1.2.3/24"} },
+			} {
+				q := p.DeepCopy()
+				change(q)
+				require.False(t, MatchesTransportException(q), q.Name)
+			}
+		}
+	}
+	require.ElementsMatch(t, []string{KeysIngress, "files-np", "entry-l4"}, checked)
+}
