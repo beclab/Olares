@@ -15,6 +15,7 @@ import (
 
 	"github.com/beclab/Olares/framework/app-service/pkg/access"
 	"github.com/beclab/Olares/framework/app-service/pkg/access/projection"
+	"github.com/beclab/Olares/framework/app-service/pkg/gateway/routecontrol"
 	apps "k8s.io/api/apps/v1"
 	core "k8s.io/api/core/v1"
 	rbac "k8s.io/api/rbac/v1"
@@ -132,6 +133,17 @@ func (wh *Webhook) syncAccess(ctx context.Context, c client.Client, ca []byte, u
 	if err != nil {
 		return errors.Join(err, syncDependencies(ctx, c, uid, scope))
 	}
+	before := maps.Clone(control.Annotations)
+	if pin, enabled := os.LookupEnv("TRAFFIC_ENTRY_UID"); enabled {
+		if pin != string(uid) {
+			return fmt.Errorf("wrong Entry installation")
+		}
+		if err := syncSystemEntries(ctx, c, r, &control, names); err != nil {
+			// Bootstrap credentials and independent tenant handoffs must still proceed
+			// while the new gateway and its signer are being installed.
+			klog.ErrorS(err, "Waiting for authenticated system entry")
+		}
+	}
 	raw, err := json.Marshal(names)
 	if err != nil {
 		return err
@@ -139,7 +151,7 @@ func (wh *Webhook) syncAccess(ctx context.Context, c client.Client, ca []byte, u
 	if control.Annotations == nil {
 		control.Annotations = map[string]string{}
 	}
-	changed := control.Annotations[access.NamespacesKey] != string(raw)
+	changed := !maps.Equal(before, control.Annotations) || control.Annotations[access.NamespacesKey] != string(raw)
 	control.Annotations[access.NamespacesKey] = string(raw)
 	next, _, err := access.Scope(&control, uid)
 	if err != nil {
@@ -255,6 +267,25 @@ func managedSpaces(ctx context.Context, r access.Registry, scope map[string]acce
 			sources[ns] = append(sources[ns], map[string]string{"namespace": ns, "application": name, "serviceAccount": account})
 		}
 	}
+	// A new user can reach the wizard before the desktop Application is
+	// published. Accept only the verified release-owned launcher in that gap.
+	if os.Getenv("TRAFFIC_ENTRY_UID") == string(uidOfControl) && uidOfControl != "" {
+		spaces, err := r.Client.CoreV1().Namespaces().List(ctx, metav1.ListOptions{LabelSelector: "bytetrade.io/ns-type=user-space"})
+		if err != nil {
+			return nil, err
+		}
+		if spaces.Continue != "" || spaces.ResourceVersion == "" {
+			return nil, fmt.Errorf("incomplete launcher namespace inventory")
+		}
+		launcher := map[string]string{"namespaceType": "UserSpace", "application": "bfl", "serviceAccount": "bytetrade-controller"}
+		for i := range spaces.Items {
+			ns := &spaces.Items[i]
+			if ns.DeletionTimestamp == nil && ns.Status.Phase == core.NamespaceActive && strings.HasPrefix(ns.Name, "user-space-") && scope[ns.Name].UID == "" {
+				candidates[ns.Name] = false
+				sources[ns.Name] = append(sources[ns.Name], launcher)
+			}
+		}
+	}
 	result := map[string]string{}
 	for name, mesh := range candidates {
 		ns, err := r.Client.CoreV1().Namespaces().Get(ctx, name, metav1.GetOptions{})
@@ -337,4 +368,21 @@ func ensureAccessObject(ctx context.Context, c client.Client, uid types.UID, wan
 		return nil
 	}
 	return c.Update(ctx, live)
+}
+
+func syncSystemEntries(ctx context.Context, c client.Client, r access.Registry, control *core.Namespace, names map[string]string) error {
+	var gateway core.Namespace
+	if err := c.Get(ctx, client.ObjectKey{Name: "os-gateway"}, &gateway); err != nil {
+		return err
+	}
+	if gateway.DeletionTimestamp != nil || gateway.Status.Phase != core.NamespaceActive || gateway.UID == "" {
+		return fmt.Errorf("inactive gateway namespace")
+	}
+	if err := projection.CheckTransport(ctx, r, gateway.Name, gateway.UID, control.UID); err != nil {
+		return err
+	}
+	if _, ok := names[gateway.Name]; !ok {
+		names[gateway.Name] = string(gateway.UID) + "/false"
+	}
+	return routecontrol.SyncSystemEntries(ctx, c, control, names, time.Now())
 }
