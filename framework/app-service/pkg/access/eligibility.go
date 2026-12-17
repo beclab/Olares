@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"regexp"
 	"strings"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -80,6 +81,16 @@ func (c capability) conflicts(other capability) bool {
 	a, b := c.match, other.match
 	if a.Method != b.Method || maps.Equal(c.sources, other.sources) {
 		return false
+	}
+	// For a literal and an anchored RE2 expression the intersection can
+	// be decided exactly. Otherwise remain conservative on patterns.
+	if a.PathType == "RegularExpression" && b.PathType == "" {
+		ok, err := regexp.MatchString(a.Path, b.Path)
+		return err != nil || ok
+	}
+	if b.PathType == "RegularExpression" && a.PathType == "" {
+		ok, err := regexp.MatchString(b.Path, a.Path)
+		return err != nil || ok
 	}
 	return a.Path == b.Path || a.PathType == "RegularExpression" || b.PathType == "RegularExpression" ||
 		(a.PathType == "PathPrefix" && strings.HasPrefix(b.Path, a.Path+"/")) ||
