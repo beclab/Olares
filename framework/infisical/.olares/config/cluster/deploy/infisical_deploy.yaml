@@ -129,6 +129,10 @@ spec:
       app: infisical
   template:
     metadata:
+      {{- if .Values.trafficIntegration }}
+      annotations:
+        linkerd.io/inject: enabled
+      {{- end }}
       labels:
         app: infisical
         io.bytetrade.app: "true"
