@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"sync"
 
+	"github.com/beclab/Olares/framework/app-service/pkg/access"
 	"github.com/beclab/Olares/framework/app-service/pkg/security"
 	core "k8s.io/api/core/v1"
 	net "k8s.io/api/networking/v1"
@@ -188,6 +190,52 @@ func (p *Plan) apply(ctx context.Context, k kubernetes.Interface, list *net.Netw
 }
 
 var releaseCatalog = sync.OnceValues(Load)
+
+// MatchesTransportException compares the complete peer, target and port
+// selectors with the release templates. The native writer separately binds
+// the JWKS port to the live Service and L4 hosts to enrolled node addresses.
+func MatchesTransportException(p *net.NetworkPolicy) bool {
+	if p == nil || len(p.Spec.Ingress) != 1 {
+		return false
+	}
+	c, err := releaseCatalog()
+	if err != nil || p.Annotations[TemplateKey] != c.Digest {
+		return false
+	}
+	var want net.NetworkPolicy
+	rule := p.Spec.Ingress[0]
+	switch p.Namespace + "/" + p.Name {
+	case "os-framework/files-np":
+		want = c.policies["files-np"]
+	case "os-framework/" + KeysIngress:
+		if len(rule.Ports) != 1 || rule.Ports[0].Port == nil {
+			return false
+		}
+		port := rule.Ports[0].Port.IntVal
+		if !validJWKSPort(port) {
+			return false
+		}
+		template := c.policies["os-framework/"+KeysIngress]
+		want = *template.DeepCopy()
+		want.Spec.Ingress[0].Ports[0].Port.IntVal = port
+	case "os-gateway/entry-l4":
+		var hosts []string
+		for _, peer := range rule.From {
+			if peer.IPBlock == nil {
+				return false
+			}
+			host, _, _ := strings.Cut(peer.IPBlock.CIDR, "/")
+			hosts = append(hosts, host)
+		}
+		want, err = access.EntryIngress(hosts)
+		if err != nil {
+			return false
+		}
+	default:
+		return false
+	}
+	return equality.Semantic.DeepEqual(p.Spec, want.Spec)
+}
 
 // ReadyForRoute rejects stale receipts, even across same-name recreations.
 func ReadyForRoute(p *net.NetworkPolicy, ns *core.Namespace, key, proof string) bool {
