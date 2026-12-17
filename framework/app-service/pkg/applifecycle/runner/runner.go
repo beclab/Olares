@@ -67,6 +67,10 @@ type Runner struct {
 	// completed with a callback awaiting consumption.
 	workloads workloadRegistry
 
+	// written holds the AM versions this process has written over and
+	// the informer cache has not moved past yet.
+	written writtenVersions
+
 	// orphans dedupes force-delete of an Application whose
 	// ApplicationManager is already gone. The cleanup runs in a
 	// goroutine, so a second Reconcile for the same name must not
@@ -113,10 +117,14 @@ const (
 // once it fires; without it WaitForLaunch in particular polls until
 // the process exits, since it has no deadline of its own and the
 // state machine never revisits the abandoned goroutine.
+//
+// epoch is the AM's state epoch when the workload was launched. Its
+// result belongs to that state only; see workloadRegistry.epochs.
 type workloadClaim struct {
 	state  workloadState
 	token  uint64
 	kind   domain.WorkloadKind
+	epoch  uint64
 	cancel context.CancelFunc
 }
 
@@ -128,6 +136,14 @@ type workloadRegistry struct {
 	// an abandoned goroutine can never collide with a later claim on
 	// the same AM.
 	nextToken uint64
+
+	// epochs counts, per AM, the status writes this process made that
+	// changed status.state. Entering a state does not preempt the
+	// workload of the state being left, and a result is queued for
+	// whatever state the AM is in when it lands. Comparing the claim's
+	// epoch with the current one tells Reconcile whether the result
+	// was launched by the state it would be handed to.
+	epochs map[string]uint64
 }
 
 // claim reserves the AM's single workload slot and returns the token
@@ -144,8 +160,40 @@ func (r *workloadRegistry) claim(name string, kind domain.WorkloadKind, cancel c
 		return 0, false
 	}
 	r.nextToken++
-	r.claims[name] = workloadClaim{state: workloadRunning, token: r.nextToken, kind: kind, cancel: cancel}
+	r.claims[name] = workloadClaim{
+		state: workloadRunning, token: r.nextToken, kind: kind, epoch: r.epochs[name], cancel: cancel,
+	}
 	return r.nextToken, true
+}
+
+// advanceEpoch records that the AM left its state. Called for every
+// status write that may have changed status.state, including one
+// whose outcome is unknown: a result kept for a state the AM did
+// leave would be handed to the next state, while a result dropped
+// for a state it did not leave is replaced by a Tick that recovers
+// the phase's workload.
+func (r *workloadRegistry) advanceEpoch(name string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.epochs == nil {
+		r.epochs = make(map[string]uint64)
+	}
+	r.epochs[name]++
+}
+
+// launchedInCurrentState reports whether c was claimed in the AM's
+// current state epoch.
+func (r *workloadRegistry) launchedInCurrentState(name string, c workloadClaim) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return c.epoch == r.epochs[name]
+}
+
+// forget drops the AM's epoch once the AM is gone.
+func (r *workloadRegistry) forget(name string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.epochs, name)
 }
 
 // preemptClaim drops whatever claim the AM holds so an interrupting
@@ -218,29 +266,31 @@ func (r *workloadRegistry) completeClaim(name string, token uint64) bool {
 // goroutine is still running, and clearing the claim would let the
 // next Tick start a second one.
 //
-// Returns true only when a workloadResultQueued claim was deleted. The
-// caller must restore that claim if the Reconcile then fails, or the
-// completion is back in the queue while World.WorkloadInFlight says
-// the slot is free.
-func (r *workloadRegistry) consumeQueuedResult(name string) bool {
+// Returns the deleted claim and true only when a workloadResultQueued
+// claim was deleted. The caller must restore that claim if the
+// Reconcile then fails, or the completion is back in the queue while
+// World.WorkloadInFlight says the slot is free.
+func (r *workloadRegistry) consumeQueuedResult(name string) (workloadClaim, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.claims[name].state == workloadResultQueued {
+	c := r.claims[name]
+	if c.state == workloadResultQueued {
 		delete(r.claims, name)
-		return true
+		return c, true
 	}
-	return false
+	return workloadClaim{}, false
 }
 
 // restoreWorkloadResultQueued puts back the workloadResultQueued claim that
 // consumeQueuedResult removed, after the popped completion Action
 // has been returned to the queue. The goroutine has already finished,
-// so the restored claim carries no cancel.
+// so the restored claim carries no cancel. It keeps its kind and
+// epoch: the failed Reconcile may already have written the next state.
 //
 // Returns false when the AM already holds a claim. That claim was
 // taken while the failed Reconcile was unwinding and is newer than
 // the completion being restored, so it must not be replaced.
-func (r *workloadRegistry) restoreWorkloadResultQueued(name string) bool {
+func (r *workloadRegistry) restoreWorkloadResultQueued(name string, c workloadClaim) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.claims == nil {
@@ -250,7 +300,7 @@ func (r *workloadRegistry) restoreWorkloadResultQueued(name string) bool {
 		return false
 	}
 	r.nextToken++
-	r.claims[name] = workloadClaim{state: workloadResultQueued, token: r.nextToken}
+	r.claims[name] = workloadClaim{state: workloadResultQueued, token: r.nextToken, kind: c.kind, epoch: c.epoch}
 	return true
 }
 
@@ -459,10 +509,17 @@ func (r *Runner) Reconcile(ctx context.Context, req Request) (ReconcileOutcome, 
 		// An Application left behind is force-uninstalled: its
 		// namespace is deleted and the uninstall events are emitted.
 		r.downloadSlot.release(req.Name)
+		r.written.forget(req.Name)
+		r.workloads.forget(req.Name)
 		if err := r.cleanupOrphanApplication(ctx, req.Name); err != nil {
 			return ReconcileOutcome{}, err
 		}
 		return ReconcileOutcome{}, nil
+	}
+	if r.written.outdated(req.Name, world.AM.ResourceVersion, world.Now) {
+		klog.Infof("Reconcile: %s read resourceVersion %s (state=%s), which this process already wrote over; retry once the cache catches up",
+			req.Name, world.AM.ResourceVersion, world.Current())
+		return ReconcileOutcome{RequeueAfter: staleReadRequeue}, nil
 	}
 
 	// popped is nil when nothing was queued and we synthesised a
@@ -472,11 +529,19 @@ func (r *Runner) Reconcile(ctx context.Context, req Request) (ReconcileOutcome, 
 	klog.Infof("Reconcile: req.Name: %v", req.Name)
 	klog.Infof("Reconcile: popped: %v", popped)
 	resultConsumed := false
+	var resultClaim workloadClaim
 	if popped != nil {
 		klog.Infof("Reconcile: kind: %v", popped.Kind())
 		// Clear only a completed claim. A queued user action must
 		// never release a workload that is still running.
-		resultConsumed = r.workloads.consumeQueuedResult(req.Name)
+		resultClaim, resultConsumed = r.workloads.consumeQueuedResult(req.Name)
+		_, userOp := popped.(domain.TriggerOp)
+		if resultConsumed && !userOp && !r.workloads.launchedInCurrentState(req.Name, resultClaim) {
+			klog.Infof("Reconcile: dropping %v from %s for %s; it was launched before the AM entered %s",
+				popped.Kind(), resultClaim.kind, req.Name, world.Current())
+			popped = nil
+			resultConsumed = false
+		}
 	}
 	// buildWorld ran before the queue pop. Refresh the process-local
 	// snapshot so a result handler sees its claim as already consumed,
@@ -543,18 +608,17 @@ func (r *Runner) Reconcile(ctx context.Context, req Request) (ReconcileOutcome, 
 			// against some later, unrelated state.
 			return r.withDeadline(ReconcileOutcome{}, deadlineAfter, timedOut), nil
 		}
-		r.restorePendingAction(req.Name, popped, resultConsumed)
+		r.restorePendingAction(req.Name, popped, resultClaim, resultConsumed)
 		return ReconcileOutcome{}, fmt.Errorf("runner: engine.Step %s: %w", req.Name, err)
 	}
 
 	outcome, dispatchErr := r.dispatchResult(ctx, world, res)
 	outcome = r.withDeadline(outcome, deadlineAfter, timedOut)
-	klog.Infof("Reconcile: dispatchResult.outcome: %#v", outcome)
 	if dispatchErr != nil {
 		// Every dispatch failure means the Result did not land in
 		// full, so the Action that produced it must survive into the
 		// retry the outcome schedules below.
-		r.restorePendingAction(req.Name, popped, resultConsumed)
+		r.restorePendingAction(req.Name, popped, resultClaim, resultConsumed)
 		if errors.Is(dispatchErr, errConflict) {
 			// withDeadline may already have filled RequeueAfter with
 			// the remainder of a long state timeout. controller-runtime
@@ -564,14 +628,19 @@ func (r *Runner) Reconcile(ctx context.Context, req Request) (ReconcileOutcome, 
 			// next successful Reconcile arms the deadline again.
 			outcome.Requeue = true
 			outcome.RequeueAfter = 0
+			klog.Infof("Reconcile: %s status write conflicted; requeue now (state=%s action=%v): %#v",
+				req.Name, world.Current(), action.Kind(), outcome)
 			return outcome, nil
 		}
 		if errors.Is(dispatchErr, errDownloadSlotBusy) {
 			outcome.RequeueAfter = downloadSlotBusyRequeue
+			klog.Infof("Reconcile: %s download slot busy; retry later: %#v", req.Name, outcome)
 			return outcome, nil
 		}
+		klog.Infof("Reconcile: %s dispatch failed: %v: %#v", req.Name, dispatchErr, outcome)
 		return outcome, dispatchErr
 	}
+	klog.Infof("Reconcile: dispatchResult.outcome: %#v", outcome)
 	return outcome, nil
 }
 
@@ -633,13 +702,13 @@ func stateEntryTime(am *appv1.ApplicationManager, now time.Time) time.Time {
 	return now
 }
 
-func (r *Runner) restorePendingAction(name string, action domain.Action, resultConsumed bool) {
+func (r *Runner) restorePendingAction(name string, action domain.Action, resultClaim workloadClaim, resultConsumed bool) {
 	if !r.pending.Restore(name, action) || !resultConsumed {
 		return
 	}
 	// A workload may have launched or completed while the failed
 	// Reconcile was unwinding. Never replace that fresher claim.
-	r.workloads.restoreWorkloadResultQueued(name)
+	r.workloads.restoreWorkloadResultQueued(name, resultClaim)
 }
 
 // buildWorld materialises a domain.World for the Reconcile currently

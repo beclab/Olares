@@ -5,7 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
+	"net/http"
 	"strconv"
+	"syscall"
 	"time"
 
 	appv1 "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
@@ -285,15 +288,22 @@ func (r *Runner) applyPatchAM(ctx context.Context, world domain.World, rv string
 		acquired = !holdsDownloadSlot(world.Current())
 	}
 
-	err := r.amStore.PatchStatus(ctx, name, rv, sp)
+	newRV, err := r.amStore.PatchStatus(ctx, name, rv, sp)
 	if err != nil && acquired {
 		r.downloadSlot.release(name)
 	}
 	if err == nil && holdsDownloadSlot(world.Current()) && target != "" && !holdsDownloadSlot(target) {
 		r.downloadSlot.release(name)
 	}
+	leavesState := target != world.Current()
 	switch {
 	case err == nil:
+		if newRV != rv {
+			r.written.wroteOver(name, rv, time.Time{})
+		}
+		if leavesState {
+			r.workloads.advanceEpoch(name)
+		}
 		return nil
 	case apierrors.IsNotFound(err):
 		r.downloadSlot.release(name)
@@ -301,19 +311,41 @@ func (r *Runner) applyPatchAM(ctx context.Context, world domain.World, rv string
 	case apierrors.IsConflict(err):
 		return errConflict
 	default:
+		r.noteUncertainPatch(name, rv, leavesState, err)
 		return fmt.Errorf("runner: PatchStatus %s: %w", name, err)
 	}
+}
+
+// noteUncertainPatch records a patch whose request may have been
+// applied. WriteNotSent happened before the request, so the version
+// and the state epoch stay as they are. A 4xx StatusError is the
+// apiserver refusing the patch, and the object is unchanged.
+func (r *Runner) noteUncertainPatch(name, rv string, leavesState bool, err error) {
+	var notSent *ports.WriteNotSent
+	if errors.As(err, &notSent) || patchDefinitelyRejected(err) {
+		return
+	}
+	r.written.wroteOver(name, rv, r.clock.Now().Add(unconfirmedWriteTTL))
+	if leavesState {
+		r.workloads.advanceEpoch(name)
+	}
+}
+
+// patchDefinitelyRejected reports an apiserver status that refused the
+// patch. 5xx and errors without a status are absent: that request may
+// have landed.
+func patchDefinitelyRejected(err error) bool {
+	var status *apierrors.StatusError
+	if !errors.As(err, &status) {
+		return false
+	}
+	code := int(status.Status().Code)
+	return code >= http.StatusBadRequest && code < http.StatusInternalServerError
 }
 
 // applyPatchSpec writes the PatchSpec through
 // AMStore.PatchSpecAndAnnotations and returns the ResourceVersion
 // subsequent writes in the same effect list must use.
-//
-// Because PatchSpecAndAnnotations does not hand back the patched
-// object, the new version comes from a re-read. That read is the
-// price of letting a handler bundle a spec write with a status write;
-// it is paid only on the rare paths that emit PatchSpec (today: the
-// post-helm rejection that converts an install into a stop).
 //
 // Conflict handling matches applyPatchAM: IsNotFound is benign (the
 // AM was deleted mid-Reconcile), IsConflict folds into errConflict so
@@ -337,30 +369,22 @@ func (r *Runner) applyPatchSpec(ctx context.Context, world domain.World, rv stri
 		}
 	}
 
-	err := r.amStore.PatchSpecAndAnnotations(ctx, name, rv, spec, ann)
+	newRV, err := r.amStore.PatchSpecAndAnnotations(ctx, name, rv, spec, ann)
 	switch {
 	case err == nil:
+		if newRV != rv {
+			r.written.wroteOver(name, rv, time.Time{})
+		}
+		return newRV, nil
 	case apierrors.IsNotFound(err):
 		r.downloadSlot.release(name)
 		return rv, nil
 	case apierrors.IsConflict(err):
 		return rv, errConflict
 	default:
+		r.noteUncertainPatch(name, rv, false, err)
 		return rv, fmt.Errorf("runner: PatchSpecAndAnnotations %s: %w", name, err)
 	}
-
-	// Re-read for the bumped ResourceVersion. A NotFound here is the
-	// same benign race as above; any other read error would strand
-	// the following PatchAM on a stale version, so it is surfaced.
-	am, err := r.amStore.Get(ctx, name)
-	if err != nil {
-		if apierrors.IsNotFound(err) {
-			r.downloadSlot.release(name)
-			return rv, nil
-		}
-		return rv, fmt.Errorf("runner: AMStore.Get %s after spec patch: %w", name, err)
-	}
-	return am.ResourceVersion, nil
 }
 
 // stampPendingQueuedAt writes pending.queuedAt once when the AM is
@@ -1051,7 +1075,7 @@ func (r *Runner) dispatchSetExposePorts(ctx context.Context, req ports.WorkloadR
 	// The workload request still carries the ResourceVersion from
 	// the Reconcile that dispatched it. Status writes (the
 	// Installing phase stamp, download progress) bump that version
-	// before this spec write runs. Patch against a fresh read, and
+	// before this spec write runs. Patch against a live read, and
 	// retry when another status write wins the race.
 	if err := r.patchExposeConfig(ctx, req.AM.Name, raw); err != nil {
 		return ports.WorkloadResult{LandedReason: "SetExposePortsFailed", Err: err}
@@ -1059,15 +1083,101 @@ func (r *Runner) dispatchSetExposePorts(ctx context.Context, req ports.WorkloadR
 	return ports.WorkloadResult{}
 }
 
+// retryableLiveRead reports a live Get that failed before any Patch
+// was sent and is worth trying again: the client gave up waiting, the
+// connection was reset, or the apiserver returned 5xx.
+func retryableLiveRead(err error) bool {
+	if err == nil || errors.Is(err, context.Canceled) {
+		return false
+	}
+	if errors.Is(err, context.DeadlineExceeded) || apierrors.IsTimeout(err) || apierrors.IsServerTimeout(err) {
+		return true
+	}
+	var status *apierrors.StatusError
+	if errors.As(err, &status) {
+		code := status.Status().Code
+		if code >= 500 && code <= 599 {
+			return true
+		}
+	}
+	if errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.EPIPE) {
+		return true
+	}
+	var op *net.OpError
+	if errors.As(err, &op) && op.Timeout() {
+		return true
+	}
+	return false
+}
+
+// retryExposePatch reports an expose-port spec write that can be
+// repeated. Conflict is another writer winning the race. WriteNotSent
+// is a read inside writeBase that failed before the Patch request, so
+// the object is unchanged. A timeout of the Patch itself is absent
+// here: that request may have landed.
+func retryExposePatch(err error) bool {
+	if apierrors.IsConflict(err) {
+		return true
+	}
+	var notSent *ports.WriteNotSent
+	return errors.As(err, &notSent) && retryableLiveRead(err)
+}
+
 func (r *Runner) patchExposeConfig(ctx context.Context, name string, raw []byte) error {
 	spec := &ports.SpecPatch{Config: string(raw)}
-	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
-		latest, err := r.amStore.Get(ctx, name)
+	// DefaultRetry's attempt count, without RetryOnConflict. That
+	// helper treats context.DeadlineExceeded as an interrupted wait
+	// and returns nil, which would report the spec write as done.
+	backoff := retry.DefaultRetry
+	var err error
+	for backoff.Steps > 0 {
+		var latest *appv1.ApplicationManager
+		latest, err = r.amStore.GetLive(ctx, name)
 		if err != nil {
+			if !retryableLiveRead(err) {
+				return err
+			}
+		} else {
+			err = r.patchSpecOutsideReconcile(ctx, name, latest.ResourceVersion, spec, nil)
+			if err == nil || !retryExposePatch(err) {
+				return err
+			}
+		}
+		if backoff.Steps == 1 {
 			return err
 		}
-		return r.amStore.PatchSpecAndAnnotations(ctx, name, latest.ResourceVersion, spec, nil)
-	})
+		if sleepErr := sleepBackoff(ctx, backoff.Step()); sleepErr != nil {
+			return sleepErr
+		}
+	}
+	return err
+}
+
+func sleepBackoff(ctx context.Context, d time.Duration) error {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}
+
+// patchSpecOutsideReconcile is a spec write made by a workload
+// goroutine rather than by dispatchResult. It is recorded in
+// r.written like any other write of this process.
+func (r *Runner) patchSpecOutsideReconcile(ctx context.Context, name, rv string, spec *ports.SpecPatch, ann *ports.AnnotationPatch) error {
+	newRV, err := r.amStore.PatchSpecAndAnnotations(ctx, name, rv, spec, ann)
+	switch {
+	case err == nil:
+		if newRV != rv {
+			r.written.wroteOver(name, rv, time.Time{})
+		}
+	case !apierrors.IsNotFound(err) && !apierrors.IsConflict(err):
+		r.noteUncertainPatch(name, rv, false, err)
+	}
+	return err
 }
 
 func (r *Runner) dispatchCleanupInstallFailure(ctx context.Context, req ports.WorkloadRequest) ports.WorkloadResult {
@@ -1311,7 +1421,7 @@ func (r *Runner) cascadeStopAllPeers(ctx context.Context, req ports.WorkloadRequ
 		if message != "" {
 			ann[api.AppStopMessageKey] = message
 		}
-		if err := r.amStore.PatchSpecAndAnnotations(ctx, am.Name, am.ResourceVersion, &ports.SpecPatch{
+		if err := r.patchSpecOutsideReconcile(ctx, am.Name, am.ResourceVersion, &ports.SpecPatch{
 			OpType: appv1.StopOp,
 		}, &ports.AnnotationPatch{Set: ann}); err != nil {
 			// NotFound means this peer was deleted while it may still
