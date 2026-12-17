@@ -1,0 +1,188 @@
+package access
+
+import (
+	"context"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+
+	admission "k8s.io/api/admission/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/types"
+)
+
+// Catalog retains revoked references for deterministic cleanup. Only the
+// projection's second, live read may contribute an active authorization.
+type Catalog struct {
+	Sets, Policies, Requests map[string]*unstructured.Unstructured
+}
+
+func (r Registry) Catalog(ctx context.Context) (Catalog, error) {
+	read := func(plural string) (map[string]*unstructured.Unstructured, error) {
+		list, err := r.resource(plural).List(ctx, metav1.ListOptions{})
+		if err != nil {
+			return nil, err
+		}
+		if list.GetContinue() != "" || list.GetResourceVersion() == "" {
+			return nil, fmt.Errorf("partial %s inventory", plural)
+		}
+		result := map[string]*unstructured.Unstructured{}
+		for j := range list.Items {
+			o := &list.Items[j]
+			if o.GetDeletionTimestamp() != nil || o.GetUID() == "" || o.GetNamespace() != Namespace {
+				return nil, fmt.Errorf("unstable %s inventory", plural)
+			}
+			result[o.GetName()] = o
+		}
+		return result, nil
+	}
+	var c Catalog
+	var err error
+	if c.Sets, err = read("appcapabilitysets"); err != nil {
+		return c, err
+	}
+	if c.Requests, err = read("appaccessrequests"); err != nil {
+		return c, err
+	}
+	c.Policies, err = read("appaccesspolicies")
+	return c, err
+}
+
+func PolicyMatches(set, policy, request *unstructured.Unstructured) ([]HTTPMatch, error) {
+	spec, ok, _ := unstructured.NestedMap(policy.Object, "spec", "system")
+	if request != nil {
+		if ok || stringAt(policy, "spec", "requestRef") != request.GetName() {
+			return nil, fmt.Errorf("ambiguous request")
+		}
+		spec, _, _ = unstructured.NestedMap(request.Object, "spec")
+	}
+	names, _, _ := unstructured.NestedStringSlice(spec, "capabilities")
+	if len(names) == 0 || spec["targetRef"] != set.GetName() {
+		return nil, fmt.Errorf("invalid target reference")
+	}
+	return resolveCapabilities(set, names)
+}
+
+func (c Catalog) Resolve(policy *unstructured.Unstructured) (set, req *unstructured.Unstructured, source map[string]string) {
+	name := stringAt(policy, "spec", "requestRef")
+	if name != "" {
+		req = c.Requests[name]
+		if req == nil || policy.GetName() != "request-"+string(req.GetUID()) {
+			return nil, nil, nil
+		}
+		source, _, _ = unstructured.NestedStringMap(req.Object, "spec", "source")
+		return c.Sets[stringAt(req, "spec", "targetRef")], req, source
+	}
+	if !Published(policy) {
+		return nil, nil, nil
+	}
+	set = c.Sets[stringAt(policy, "spec", "system", "targetRef")]
+	if set == nil || stringAt(policy, "status", "publication", "targetUID") != string(set.GetUID()) {
+		return nil, nil, nil
+	}
+	source, _, _ = unstructured.NestedStringMap(policy.Object, "spec", "system", "source")
+	return set, nil, source
+}
+
+func (r Registry) Guarded(ctx context.Context, uid types.UID) (Authority, error) {
+	a, digest, err := r.Platform(ctx, uid)
+	if err != nil {
+		return Authority{}, err
+	}
+	g, err := r.Client.AdmissionregistrationV1().ValidatingWebhookConfigurations().Get(ctx, GuardName, metav1.GetOptions{})
+	if err != nil {
+		return Authority{}, err
+	}
+	if err = CheckGuard(g, a.Pins(uid, digest)); err != nil {
+		return Authority{}, err
+	}
+	return a, nil
+}
+
+// Only the referenced source is resolved for a request. Network and mesh
+// mutations never require a full scan of applications or Pods.
+func (r Registry) Admission(ctx context.Context, uid types.UID, req admission.AdmissionRequest) (Authority, error) {
+	a, err := r.Guarded(ctx, uid)
+	if err != nil {
+		return a, err
+	}
+	if req.Resource.Group == Group {
+		return a, nil
+	}
+	f, ok := a.Fences[req.Namespace]
+	if !ok || req.Resource.Group != "" && req.Resource.Group != "apps" {
+		return a, nil
+	}
+	c, err := r.Catalog(ctx)
+	if err != nil {
+		return a, err
+	}
+	seen := map[types.UID]bool{}
+	add := func(w ReservedWorkload) error {
+		i := w.Instance
+		if seen[i.WorkloadUID] {
+			return nil
+		}
+		seen[i.WorkloadUID] = true
+		if w.Creator != "" {
+			name := strings.TrimPrefix(w.Creator, "system:serviceaccount:kube-system:")
+			sa, err := r.Client.CoreV1().ServiceAccounts("kube-system").Get(ctx, name, metav1.GetOptions{})
+			if err != nil || sa.DeletionTimestamp != nil || sa.UID == "" {
+				return fmt.Errorf("unavailable workload controller")
+			}
+			w.CreatorUID = sa.UID
+			if name == "replicaset-controller" {
+				list, err := r.Client.AppsV1().ReplicaSets(i.Namespace).List(ctx, metav1.ListOptions{})
+				if err != nil || list.Continue != "" || list.ResourceVersion == "" {
+					return fmt.Errorf("incomplete replica sets")
+				}
+				for j := range list.Items {
+					rs := &list.Items[j]
+					if parent := metav1.GetControllerOf(rs); parent != nil && parent.UID == i.WorkloadUID && parent.Kind == "Deployment" && rs.DeletionTimestamp == nil {
+						w.ReplicaSets = append(w.ReplicaSets, rs.UID)
+					}
+				}
+			}
+		}
+		f.Workloads = append(f.Workloads, w)
+		return nil
+	}
+	for _, set := range c.Sets {
+		if !Published(set) || stringAt(set, "spec", "target", "namespace") != req.Namespace {
+			continue
+		}
+		t, err := PublishedReceiver(set)
+		if err != nil {
+			return a, err
+		}
+		w, err := r.workload(ctx, t.Instance, t.Service)
+		if err != nil || w.Instance != t.Instance || !maps.Equal(w.Selector, t.Selector) {
+			return a, fmt.Errorf("unbound receiver")
+		}
+		if err = add(w); err != nil {
+			return a, err
+		}
+	}
+	for _, key := range slices.Sorted(maps.Keys(c.Policies)) {
+		set, _, src := c.Resolve(c.Policies[key])
+		if set == nil || !Published(set) {
+			continue
+		}
+		w, err := r.Source(ctx, req.Namespace, f.UID, src)
+		if err != nil {
+			return a, err
+		}
+		if w.Instance.complete() {
+			if err = add(w); err != nil {
+				return a, err
+			}
+		} else if src["namespace"] == req.Namespace || src["namespaceType"] == "UserSpace" && strings.HasPrefix(req.Namespace, "user-space-") {
+			// Reserve the account during deletion, replacement and cache gaps.
+			f.Workloads = append(f.Workloads, ReservedWorkload{Instance: Instance{Account: src["serviceAccount"]}})
+		}
+	}
+	a.Fences[req.Namespace] = f
+	return a, nil
+}
