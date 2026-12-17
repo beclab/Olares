@@ -155,7 +155,7 @@ func (i Installation) desired(ctx context.Context, r access.Registry, now time.T
 	var err error
 	var entry net.NetworkPolicy
 	if len(i.EntryHosts) > 0 {
-		entry, err = entryIngress(i.EntryHosts)
+		entry, err = access.EntryIngress(i.EntryHosts)
 		if err != nil || spaces[entry.Namespace] == "" {
 			return Output{}, fmt.Errorf("invalid Entry handoff")
 		}
@@ -201,6 +201,26 @@ func (i Installation) Step(ctx context.Context, r access.Registry, now time.Time
 		stable, err := h.Reconcile(ctx, r.Client, r.Dynamic, active)
 		if err != nil || !stable {
 			return false, err
+		}
+	}
+	// Only the native writer may create the mTLS ingress. Verify its
+	// exact live spec before publishing any dependent authorizations.
+	if len(i.EntryHosts) > 0 {
+		want, err := access.EntryIngress(i.EntryHosts)
+		if err != nil {
+			return false, err
+		}
+		var verified bool
+		for _, h := range i.Network {
+			if h.Name == want.Namespace {
+				if err := checkPolicy(ctx, r, want, h.UID, types.UID(h.Release)); err != nil {
+					return false, err
+				}
+				verified = true
+			}
+		}
+		if !verified {
+			return false, fmt.Errorf("missing entry gateway handoff")
 		}
 	}
 	for _, h := range i.Network {
