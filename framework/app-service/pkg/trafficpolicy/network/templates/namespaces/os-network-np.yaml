@@ -1,0 +1,19 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: os-network-np
+spec:
+  ingress:
+  - from:
+    - namespaceSelector:
+        matchLabels:
+          bytetrade.io/ns-type: user-internal
+    - namespaceSelector:
+        matchLabels:
+          kubesphere.io/namespace: kube-system
+    - namespaceSelector:
+        matchLabels:
+          kubesphere.io/namespace: kubesphere-system
+  podSelector: {}
+  policyTypes:
+  - Ingress
