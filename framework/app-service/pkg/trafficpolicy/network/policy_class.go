@@ -26,6 +26,7 @@ type policyProfile struct {
 // load before reconciliation can prune anything. Keep native selectors intact.
 var required = map[string]policyProfile{
 	// Isolation, mesh transport and gateway bootstrap.
+	"mesh-inbound":                {baseline, "none"},
 	"others-np":                   {baseline, "none"},
 	GatewayIngress:                {baseline, "none"},
 	UpstreamIngress:               {baseline, "none"},
