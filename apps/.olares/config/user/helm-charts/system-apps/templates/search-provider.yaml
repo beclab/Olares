@@ -23,4 +23,4 @@ rules:
   - "/search3/config/options"
   - "/monitorsetting/*"
   - "/file/*"
-  verbs: ["*"]
+  verbs: ["get", "post", "put", "patch", "delete", "head", "options"]

@@ -10,7 +10,7 @@ rules:
 - nonResourceURLs:
   - "/seahub/*"
   - "/seafhttp/*"
-  verbs: ["*"]
+  verbs: ["get", "post", "put", "patch", "delete", "head", "options"]
 
 ---
 apiVersion: rbac.authorization.k8s.io/v1
