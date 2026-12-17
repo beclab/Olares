@@ -123,6 +123,12 @@ func (c *Catalog) Compile(in Inputs) ([]net.NetworkPolicy, error) {
 		return nil, err
 	}
 	var out []net.NetworkPolicy
+	// Only enrolled platform and user workloads participate in this mesh.
+	if ns.Name == "os-framework" || ns.Name == "os-gateway" || security.IsUserSpaceNamespaces(ns.Name) || (ns.Labels[security.NamespaceOwnerLabel] != "" && !security.IsUserSystemNamespaces(ns.Name) && !security.IsUnderLayerNamespace(ns.Name)) {
+		transport := c.policies["mesh-inbound"]
+		transport.Namespace = ns.Name
+		out = append(out, *transport.DeepCopy())
+	}
 	for i, k := range keys {
 		base := c.policies[k]
 		p := base.DeepCopy()
