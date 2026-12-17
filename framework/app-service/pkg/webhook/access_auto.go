@@ -110,7 +110,7 @@ func (wh *Webhook) syncAccess(ctx context.Context, c client.Client, ca []byte, u
 	image, err := executorImage(ctx, c)
 	if err != nil {
 		// Application credentials must be available during startup.
-		return errors.Join(err, syncDependencies(ctx, c, uid, scope))
+		return errors.Join(err, syncDependencies(ctx, c, uid))
 	}
 	// The independent Helm release owns this Deployment from bootstrap.
 	// Never overwrite its readiness probe, installation UID or revision.
@@ -131,7 +131,7 @@ func (wh *Webhook) syncAccess(ctx context.Context, c client.Client, ca []byte, u
 	}
 	names, err := managedSpaces(ctx, r, scope, uid)
 	if err != nil {
-		return errors.Join(err, syncDependencies(ctx, c, uid, scope))
+		return errors.Join(err, syncDependencies(ctx, c, uid))
 	}
 	before := maps.Clone(control.Annotations)
 	if pin, enabled := os.LookupEnv("TRAFFIC_ENTRY_UID"); enabled {
@@ -221,7 +221,7 @@ func (wh *Webhook) syncAccess(ctx context.Context, c client.Client, ca []byte, u
 			return err
 		}
 	}
-	if err = syncDependencies(ctx, c, uid, next); err != nil {
+	if err = syncDependencies(ctx, c, uid); err != nil {
 		return err
 	}
 	if changed {
