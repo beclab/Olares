@@ -407,7 +407,8 @@ spec:
                     print "        if ($http_l5d_client_id != \"app-gateway-proxy.os-gateway.serviceaccount.identity.os-mesh.cluster.local\") { return 403; }"
                     if (entry != "share") print "        if ($http_remote_user != \"{{ .Values.bfl.username }}\") { return 403; }"
                     print "        proxy_set_header X-Olares-Files-Entry " entry ";"
-                    print "        proxy_set_header X-Bfl-User \"\";"
+                    print "        proxy_set_header X-Bfl-User {{ .Values.bfl.username }};"
+                    print "        proxy_set_header X-Forwarded-Host $host;"
                     print "        proxy_set_header l5d-client-id \"\";"
                     print "        proxy_set_header l5d-require-id files-server.os-framework.serviceaccount.identity.os-mesh.cluster.local;"
                     if ($2 == "http://files:28080/api/raw/drive/Home/Pictures/$1;") {
@@ -419,7 +420,7 @@ spec:
                   }
                   native && entry != "share" && $1 == "add_header" && $2 == "Cache-Control" { sub(/public,/, "private,") }
                   native && $1 == "proxy_set_header" && tolower($2) == "host" { next }
-                  native && $1 == "proxy_set_header" && tolower($2) == "x-forwarded-host" { print "        proxy_set_header X-Forwarded-Host $host;"; next }
+                  native && $1 == "proxy_set_header" && tolower($2) ~ /^(x-bfl-user|x-forwarded-host|l5d-client-id|x-olares-files-entry)$/ { next }
                   { print }
                   END { if (count+0 != expected || hub_count+0 != expect_seahub) exit 1 }
                 ' "$conf" > "$conf.staged" || { echo "Unexpected Files locations in $1" >&2; return 1; }

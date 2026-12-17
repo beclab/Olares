@@ -1,0 +1,32 @@
+{{- $tenant := .Values.bfl.username -}}
+{{- if ne .Release.Namespace (printf "user-space-%s" $tenant) -}}
+{{- fail "Files sharing requires the owning tenant namespace" -}}
+{{- end -}}
+{{- if $tenant }}
+# Files checks both objects on external share creation. Reserve them for
+# the owning user so the server never needs Kubernetes RBAC write access.
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $tenant }}:files-frontend-domain-share
+  annotations:
+    provider-registry-ref: {{ $tenant }}/share
+    provider-service-ref: files-service.os-framework:80
+rules:
+  - nonResourceURLs: ["/api/*", "/upload/*", "/videos/*"]
+    verbs: ["get", "head", "post", "put", "patch", "delete", "options"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: user:{{ $tenant }}:files-frontend-domain-share
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ $tenant }}:files-frontend-domain-share
+subjects:
+  - kind: User
+    apiGroup: rbac.authorization.k8s.io
+    name: {{ $tenant | quote }}
+{{- end }}
