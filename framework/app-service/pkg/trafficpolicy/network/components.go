@@ -62,7 +62,7 @@ func validComponent(p *net.NetworkPolicy) bool {
 	if !slices.Contains(platformNamespaces, p.Namespace) || p.Name == "" || len(validation.IsDNS1123Subdomain(componentPrefix+p.Name)) > 0 {
 		return false
 	}
-	if _, reserved := required[p.Name]; reserved || p.Name == KeysIngress || len(p.Spec.Ingress) == 0 || validateSpec(p) != nil {
+	if _, reserved := required[p.Name]; reserved || p.Name == KeysIngress || p.Name == "mesh-control" || len(p.Spec.Ingress) == 0 || validateSpec(p) != nil {
 		return false
 	}
 	for _, rule := range p.Spec.Ingress {
