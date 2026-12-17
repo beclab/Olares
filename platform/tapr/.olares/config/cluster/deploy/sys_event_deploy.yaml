@@ -86,6 +86,10 @@ spec:
     metadata:
       labels:
         app: tapr-sysevent
+      {{- if .Values.trafficMiddleware }}
+      annotations:
+        linkerd.io/inject: enabled
+      {{- end }}
     spec:
       serviceAccountName: tapr-sysevent
       serviceAccount: tapr-sysevent
@@ -101,7 +105,12 @@ spec:
         runAsUser: 0
       containers:
       - name: tapr-sysevent
+        {{- with .Values.trafficMiddleware }}
+        {{- if not (regexMatch "^beclab/sys-event@sha256:[a-f0-9]{64}$" (default "" .eventImage)) }}{{ fail "sys-event requires a reviewed digest" }}{{ end }}
+        image: {{ .eventImage | quote }}
+        {{- else }}
         image: beclab/sys-event:0.2.30
+        {{- end }}
         imagePullPolicy: IfNotPresent
 
 ---
