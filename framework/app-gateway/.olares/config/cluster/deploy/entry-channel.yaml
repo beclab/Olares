@@ -193,6 +193,9 @@ spec:
 {{- if or (not (kindIs "bool" .automatic)) .tenants (ne $.Release.Namespace "os-framework") (not $.Values.traffic) (not $.Values.trafficAuth) (not $.Values.trafficAdmission) (not (regexMatch "^beclab/bfl@sha256:[a-f0-9]{64}$" (default "" .bflImage))) (not (regexMatch "^beclab/l4-bfl-proxy@sha256:[a-f0-9]{64}$" (default "" .proxyImage))) }}
 {{- fail "automatic Entry requires an exclusive, pinned framework release" }}
 {{- end }}
+{{- if or (not $.Values.trafficMarketOpen) (not $.Values.trafficIntegration) (not $.Values.trafficIntegration.filesImage) (not $.Values.trafficDesktop) (not $.Values.trafficDesktop.marketOpen) (not (regexMatch "^beclab/user-service@sha256:[a-f0-9]{64}$" (default "" $.Values.trafficDesktop.image))) }}
+{{- fail "missing desktop or native integration release" }}
+{{- end }}
 ---
 apiVersion: v1
 kind: ConfigMap
@@ -202,6 +205,7 @@ metadata:
   annotations:
     access.olares.io/installation: {{ required "missing traffic installation" $.Values.traffic.uid | quote }}
 data:
+  desktopImage: {{ $.Values.trafficDesktop.image | quote }}
   bflImage: {{ .bflImage | quote }}
   proxyImage: {{ .proxyImage | quote }}
   bflAppList: {{ $.Values.traffic.bflAppList | quote }}
