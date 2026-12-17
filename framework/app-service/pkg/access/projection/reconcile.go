@@ -3,11 +3,11 @@ package projection
 import (
 	"context"
 	"fmt"
-
 	"slices"
 	"strings"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/access"
+	"github.com/beclab/Olares/framework/app-service/pkg/trafficpolicy/network"
 	core "k8s.io/api/core/v1"
 	net "k8s.io/api/networking/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
@@ -77,7 +77,7 @@ func CheckTransport(ctx context.Context, r access.Registry, ns string, namespace
 		if len(p.Spec.Ingress) == 0 || excludesMesh(p.Spec.PodSelector) {
 			continue
 		}
-		if !ownedPolicy(p, namespaceUID, installation) || !transportException(p) {
+		if !ownedPolicy(p, namespaceUID, installation) || !network.MatchesTransportException(p) {
 			return fmt.Errorf("overlapping mesh ingress %s/%s", ns, p.Name)
 		}
 	}
@@ -92,28 +92,6 @@ func excludesMesh(selector metav1.LabelSelector) bool {
 		if expr.Key == meshLabel && expr.Operator == metav1.LabelSelectorOpNotIn && slices.Contains(expr.Values, "os-mesh") {
 			return true
 		}
-	}
-	return false
-}
-
-// Only the controller can own exceptions. The installation also checks the
-// exact L4 peer inventory, and the network writer verifies the named JWKS port.
-func transportException(p *net.NetworkPolicy) bool {
-	if !access.IngressOnly(p.Spec) || len(p.Spec.Ingress) != 1 || len(p.Spec.Ingress[0].From) == 0 {
-		return false
-	}
-	ports := p.Spec.Ingress[0].Ports
-	switch p.Namespace + "/" + p.Name {
-	case "os-gateway/entry-l4":
-		return equality.Semantic.DeepEqual(ports, append(transportPorts(8443), transportPorts(9444)...))
-	case "os-framework/files-np":
-		return p.Spec.PodSelector.MatchLabels["app"] == "files" && equality.Semantic.DeepEqual(ports, transportPorts(445))
-	case "os-framework/allow-app-gateway-caller-jwt-jwks":
-		if p.Spec.PodSelector.MatchLabels["tier"] != "app-service" || len(ports) != 1 || ports[0].Port == nil {
-			return false
-		}
-		port := ports[0].Port.IntVal
-		return port > 0 && port != 6755 && port != 4143 && equality.Semantic.DeepEqual(ports, transportPorts(port))
 	}
 	return false
 }
