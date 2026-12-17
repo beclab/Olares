@@ -59,7 +59,11 @@ func syncDependencies(ctx context.Context, c client.Client, uid types.UID) error
 			continue
 		}
 		owner := l[security.NamespaceOwnerLabel]
-		if owner != "" && users[owner] != "" && l[security.TenantUID] == string(users[owner]) {
+		if tenantUID := l[security.TenantUID]; tenantUID != "" {
+			if owner == "" || users[owner] == "" || tenantUID != string(users[owner]) {
+				// A deleted or replaced tenant must also lose the fallback credential grant.
+				continue
+			}
 			switch {
 			case n == "user-space-"+owner && l[security.NamespaceTypeLabel] == security.UserSpace:
 				wanted[revisions][n] = true
