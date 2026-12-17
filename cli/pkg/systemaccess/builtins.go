@@ -42,13 +42,24 @@ func checkBuiltins(ctx context.Context, c client.Reader, user string) (string, e
 	if bfl.UID == "" || bfl.DeletionTimestamp != nil || systemcomponents.AssertStatefulSetReady(&bfl) != nil {
 		return key.String(), nil
 	}
-	for _, b := range builtinServices(user) {
+	return checkReceivers(ctx, c, builtinServices(user))
+}
+
+// MiddlewareReady uses the same live Service, ReplicaSet, Pod and proxy
+// checks as user installation. Do not accept a stale endpoint from bootstrap.
+func MiddlewareReady(ctx context.Context, c client.Reader) (bool, error) {
+	pending, err := checkReceivers(ctx, c, []builtin{{"os-platform", "tapr-middleware", "middleware-operator", "middleware-service", 80, 9080}})
+	return pending == "" && err == nil, err
+}
+
+func checkReceivers(ctx context.Context, c client.Reader, receivers []builtin) (string, error) {
+	for _, b := range receivers {
 		key := client.ObjectKey{Namespace: b.namespace, Name: b.deployment}
 		var deployment apps.Deployment
 		if err := c.Get(ctx, key, &deployment); err != nil {
 			return key.String(), err
 		}
-		if deployment.UID == "" || deployment.DeletionTimestamp != nil || systemcomponents.AssertDeploymentReady(&deployment) != nil {
+		if deployment.UID == "" || deployment.DeletionTimestamp != nil || deployment.Status.Replicas > deployment.Status.UpdatedReplicas || systemcomponents.AssertDeploymentReady(&deployment) != nil {
 			return key.String(), nil
 		}
 		template := deployment.Spec.Template
