@@ -30,3 +30,11 @@ rules:
   - {apiGroups: [""], resources: [secrets], resourceNames: [oidc-secret, caller-jwt], verbs: [get]}
   - {apiGroups: [""], resources: [secrets], resourceNames: [caller-jwt], verbs: [update, delete]}
   - {apiGroups: [""], resources: [secrets], verbs: [create]}
+---
+# Helm's Secret driver queries revision history by label. Restrict this
+# ClusterRole to verified application namespaces through local RoleBindings.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: olares-application-releases}
+rules:
+  - {apiGroups: [""], resources: [secrets], verbs: [get, list, create, update, delete]}

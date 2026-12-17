@@ -162,33 +162,36 @@ func (s *Store) LoadCredential(ctx context.Context, appNamespace string) (*Grant
 	return grant, true, nil
 }
 
-// Release revokes the grant in lldap and deletes the credential Secret. It
-// reports the first error but always attempts every step, so a failure to
-// reach lldap still cleans up the Kubernetes side.
+// Release preserves the revocation handle on failure. A concurrent reinstall
+// must not lose its Secret when an older revocation completes.
 func (s *Store) Release(ctx context.Context, app, owner, appNamespace string) error {
-	var firstErr error
-	fail := func(err error) {
-		if err != nil && firstErr == nil {
-			firstErr = err
-		}
-	}
-
 	if appNamespace == "" {
-		return firstErr
+		return nil
 	}
-
-	grant, found, err := s.LoadCredential(ctx, appNamespace)
-	fail(err)
-	if found {
-		fail(s.cli.Revoke(ctx, grant.RefreshToken))
+	api := s.client.CoreV1().Secrets(appNamespace)
+	secret, err := api.Get(ctx, CredentialSecretName, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return nil
 	}
-
-	err = s.client.CoreV1().Secrets(appNamespace).
-		Delete(ctx, CredentialSecretName, metav1.DeleteOptions{})
-	if err != nil && !apierrors.IsNotFound(err) {
-		fail(err)
+	if err != nil {
+		return err
 	}
-	return firstErr
+	grant, ok := grantFromSecret(secret)
+	if !ok || grant.AppName != app || app == "" || owner == "" ||
+		strings.SplitN(grant.OlaresID, "@", 2)[0] != owner ||
+		(secret.Labels[appLabel] != "" && secret.Labels[appLabel] != app) {
+		return fmt.Errorf("cannot verify credential ownership")
+	}
+	if err := s.cli.Revoke(ctx, grant.RefreshToken); err != nil {
+		return err
+	}
+	err = api.Delete(ctx, CredentialSecretName, metav1.DeleteOptions{Preconditions: &metav1.Preconditions{
+		UID: &secret.UID, ResourceVersion: &secret.ResourceVersion,
+	}})
+	if apierrors.IsNotFound(err) {
+		return nil
+	}
+	return err
 }
 
 func (s *Store) revokeQuietly(ctx context.Context, refreshToken string) {
