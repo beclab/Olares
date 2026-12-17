@@ -149,6 +149,7 @@ func Bundled(dir string) (bool, error) {
 }
 
 type installation struct {
+	completedWizard                 bool
 	caller                          string
 	namespaceUID, setUID, policyUID types.UID
 	frameworkUID, callerUID         types.UID
@@ -158,10 +159,16 @@ type installation struct {
 // Install waits for the initial user's verified identity and the remaining
 // system application paths. The controller discovers later users.
 func Install(ctx context.Context, c client.Client, user string) error {
-	return installGrants(ctx, c, user, 2*time.Second, DesktopRead, LauncherRead, DesktopOperations)
+	return InstallUser(ctx, c, user, false)
 }
 
-func installGrants(ctx context.Context, c client.Client, user string, interval time.Duration, grants ...string) error {
+// InstallUser also handles upgrades. A completed user's wizard may have been uninstalled. Still publish the
+// global grant for the next tenant without requiring an absent caller.
+func InstallUser(ctx context.Context, c client.Client, user string, completedWizard bool) error {
+	return installUserGrants(ctx, c, user, 2*time.Second, completedWizard, DesktopRead, LauncherRead, DesktopOperations, DesktopVault, WizardVault)
+}
+
+func installUserGrants(ctx context.Context, c client.Client, user string, interval time.Duration, completedWizard bool, grants ...string) error {
 	if len(grants) == 0 {
 		return fmt.Errorf("empty platform release")
 	}
@@ -172,6 +179,7 @@ func installGrants(ctx context.Context, c client.Client, user string, interval t
 	for index, raw := range grants {
 		i := &installs[index]
 		i.caller = "user-space-" + user
+		i.completedWizard = completedWizard && raw == WizardVault
 		dec := yaml.NewYAMLOrJSONDecoder(strings.NewReader(raw), 4096)
 		for _, obj := range []*unstructured.Unstructured{&i.set, &i.policy} {
 			if err := dec.Decode(obj); err != nil {
@@ -333,11 +341,21 @@ func (i *installation) applied(set, policy *unstructured.Unstructured, now time.
 	target, _, _ := unstructured.NestedInt64(set.Object, "status", "publication", "receiver", "targetPort")
 	gen, _, _ := unstructured.NestedInt64(policy.Object, "status", "observedGeneration")
 	ids, _, _ := unstructured.NestedStringMap(policy.Object, "status", "identities")
-	count, _, _ := unstructured.NestedInt64(policy.Object, "status", "matchedInstances")
+	count, found, err := unstructured.NestedInt64(policy.Object, "status", "matchedInstances")
+	if !found || err != nil || count != int64(len(ids)) {
+		return false
+	}
 	until, err := time.Parse(time.RFC3339, field(policy, "status", "validUntil"))
-	return err == nil && now.Before(until) && field(policy, "status", "phase") == "Applied" &&
-		len(selector) != 0 && port == 6755 && target == 6755 && field(set, "status", "publication", "receiver", "namespaceUID") == string(i.frameworkUID) &&
-		gen > 0 && gen == policy.GetGeneration() && count == int64(len(ids)) && ids[i.caller] != "" &&
+	expected := int64(6755)
+	if field(set, "spec", "target", "service") == "vault-server" {
+		expected = 3000
+	}
+	applied := err == nil && now.Before(until) && field(policy, "status", "phase") == "Applied" && (ids[i.caller] != "" || i.completedWizard && count > 0)
+	if i.completedWizard && count == 0 && field(policy, "status", "phase") == "Blocked" && field(policy, "status", "reason") == "NoVerifiedBinding" {
+		applied = true
+	}
+	return applied && len(selector) != 0 && port == expected && target == expected && field(set, "status", "publication", "receiver", "namespaceUID") == string(i.frameworkUID) &&
+		gen > 0 && gen == policy.GetGeneration() &&
 		field(set, "status", "publication", "uid") == string(i.setUID) &&
 		field(policy, "status", "publication", "uid") == string(i.policyUID) &&
 		field(policy, "status", "publication", "targetUID") == string(i.setUID)
