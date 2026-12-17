@@ -12,4 +12,4 @@ rules:
       - "/api/user/*"
       - "/api/system/*"
       - "/api/url/*"
-    verbs: ["*"]
+    verbs: ["get", "post", "put", "patch", "delete", "head", "options"]
