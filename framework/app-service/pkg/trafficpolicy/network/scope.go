@@ -119,3 +119,26 @@ func (x Index) gatewayCallers(spaces []core.Namespace) map[string][]string {
 	}
 	return callers
 }
+
+// Helm stores each revision as a dynamically named Secret. Only grant access
+// inside the registered chart namespace, including before its first Pod exists.
+func (x Index) HelmNamespace(ns *core.Namespace) bool {
+	if !active(ns) || isInfrastructure(ns.Name) {
+		return false
+	}
+	if user, _ := security.IsUserInternalNamespaces(ns.Name); user {
+		return false
+	}
+	l := ns.Labels
+	app, installer := l[constants.ApplicationNameLabel], l[constants.ApplicationInstallUserLabel]
+	owner := l[security.NamespaceOwnerLabel]
+	if app == "" || installer == "" || (owner != "" && owner != installer) {
+		return false
+	}
+	for _, id := range x.identities[ns.Name] {
+		if id.name == app && id.owner == installer {
+			return true
+		}
+	}
+	return false
+}
