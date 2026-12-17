@@ -81,7 +81,7 @@ const entryOwnerKey = access.Group + "/entry-owner"
 
 // Do not transfer the grant to a same-name replacement tenant. Kubernetes
 // collects the cross-namespace grant with its cluster-scoped Namespace owner.
-func enrollGrant(ctx context.Context, c client.Client, ns *core.Namespace, owner EntryBinding, pin, auth types.UID, now time.Time) (access.EntryRoutes, error) {
+func enrollGrant(ctx context.Context, c client.Client, ns *core.Namespace, owner EntryBinding, pin, auth types.UID, now time.Time, previous access.EntryRoutes) (access.EntryRoutes, error) {
 	grant := new(unstructured.Unstructured)
 	grant.SetGroupVersionKind(referenceGrantGVK)
 	key := client.ObjectKey{Namespace: authNamespace, Name: "entry-auth-" + ns.Name}
@@ -115,12 +115,17 @@ func enrollGrant(ctx context.Context, c client.Client, ns *core.Namespace, owner
 	for i := range routes.Items {
 		r := &routes.Items[i]
 		target, fixed := systems[r.Name]
-		if !fixed || r.UID == "" || r.Labels[ManagedByLabel] != ManagedByValue || r.Labels["gateway.olares.io/system-plane"] != "true" {
+		if !fixed || r.UID == "" {
 			continue
 		}
-		// Retain the writer's ability to withdraw stale owned objects, even when
-		// the backend disappears. Only a fresh binding permits publication.
-		ids[r.Name] = r.UID
+		// Preserve only an already enrolled UID during withdrawal. A matching
+		// name or a copied label cannot enroll a new writer.
+		if previous[r.Name] == r.UID {
+			ids[r.Name] = r.UID
+		}
+		if r.Labels[ManagedByLabel] != ManagedByValue || r.Labels["gateway.olares.io/system-plane"] != "true" {
+			continue
+		}
 		uid, err := receiverUID(ctx, c, ns.Name, target.service, target.port)
 		if err != nil {
 			if !apierrors.IsNotFound(err) {
@@ -134,6 +139,7 @@ func enrollGrant(ctx context.Context, c client.Client, ns *core.Namespace, owner
 		if _, err = b.compile(r, now); err != nil {
 			continue
 		}
+		ids[r.Name] = r.UID
 		key := access.Group + "/" + string(r.UID)
 		var old EntryBinding
 		if json.Unmarshal([]byte(a[key]), &old) == nil && old.Until.After(now.Add(2*time.Minute)) && !old.Until.After(b.Until) {
@@ -165,7 +171,7 @@ func enrollGrant(ctx context.Context, c client.Client, ns *core.Namespace, owner
 	return ids, nil
 }
 
-func entryTenant(ctx context.Context, c client.Client, name, scope string, pin, auth types.UID, now time.Time) (access.EntryRoutes, error) {
+func entryTenant(ctx context.Context, c client.Client, name, scope string, pin, auth types.UID, now time.Time, previous access.EntryRoutes) (access.EntryRoutes, error) {
 	var ns core.Namespace
 	if err := c.Get(ctx, client.ObjectKey{Name: name}, &ns); err != nil {
 		return nil, err
@@ -177,7 +183,7 @@ func entryTenant(ctx context.Context, c client.Client, name, scope string, pin, 
 	}
 	b, err := entryOwner(ctx, c, tenant)
 	if err != nil || b.Zone == "" {
-		return nil, err
+		return previous, err
 	}
 	if ns.Labels[entryNamespaceLabel] != "true" {
 		ns.Labels[entryNamespaceLabel] = "true"
@@ -185,7 +191,7 @@ func entryTenant(ctx context.Context, c client.Client, name, scope string, pin, 
 			return nil, err
 		}
 	}
-	return enrollGrant(ctx, c, &ns, b, pin, auth, now)
+	return enrollGrant(ctx, c, &ns, b, pin, auth, now, previous)
 }
 
 // SyncSystemEntries runs in admission, never in the route writer. The caller
@@ -227,7 +233,7 @@ func SyncSystemEntries(ctx context.Context, c client.Client, control *core.Names
 		if !strings.HasPrefix(name, "user-space-") {
 			continue
 		}
-		ids, err := entryTenant(ctx, c, name, v, control.UID, auth, now)
+		ids, err := entryTenant(ctx, c, name, v, control.UID, auth, now, routes[name])
 		if err != nil {
 			// A pending tenant may not delay admission or renewal for its peers.
 			klog.ErrorS(err, "System Entry pending", "namespace", name)
