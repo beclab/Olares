@@ -53,7 +53,7 @@ metadata:
 data:
   files.conf: |-
     server {
-        listen 8080;
+        listen {{ if .Values.trafficAuth }}127.0.0.1:{{ end }}8080;
         server_name  files-provider-svc.{{ .Release.Namespace }};
         # Gzip Settings
         gzip on;
