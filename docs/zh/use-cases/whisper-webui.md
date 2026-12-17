@@ -5,9 +5,9 @@ head:
   - - meta
     - name: keywords
       content: Olares, Whisper-WebUI, speech to text, transcription, subtitles, AI, self-hosted, vocal separation
-app_version: "1.0.6"
-doc_version: "1.0"
-doc_updated: "2026-04-28"
+app_version: "1.1.24"
+doc_version: "1.2"
+doc_updated: "2026-12-14"
 ---
 
 :::warning
@@ -16,271 +16,197 @@ doc_updated: "2026-04-28"
 
 # 使用 Whisper-WebUI 转录音频和视频
 
-Whisper-WebUI 是一个基于浏览器的语音转文字工具，用于从音频、视频、YouTube 链接和麦克风录音生成转录文本和字幕文件。它还包含独立的字幕翻译和人声/背景音乐分离工具。
-
-使用本指南在 Olares 上转录媒体文件，使用可选过滤器改进转录结果，翻译现有字幕文件，以及在需要时分离人声和背景音乐。
+在 Olares 上使用 Whisper-WebUI，可以将音频和视频转为文字或带时间戳的字幕。你可以上传文件、粘贴 YouTube 链接，也可以直接在浏览器中录音。
 
 ## 学习目标
 
-在本指南中，您将学习如何：
+- [安装并设置 Whisper-WebUI](#安装并设置-whisper-webui)。
+- [转录音频和视频](#转录音频和视频)，并在转录结果中[区分不同说话人](#识别多说话人音频中的说话人)。
+- [翻译已有字幕](#翻译字幕)或[分离人声和背景音乐](#分离人声和背景音乐)。
+- 如果模型长时间未加载完成，[检查模型下载情况](#检查已下载的模型)。
 
-- 在 Olares 上安装 Whisper-WebUI。
-- 转录本地文件、YouTube 视频和麦克风录音。
-- 通过移除背景音乐、VAD 和说话人分离来改进转录结果。
-- 翻译字幕并分离人声和背景音乐。
-- 查找生成的文件并处理自动下载失败时的模型下载。
+## 前提条件
 
-## 安装 Whisper-WebUI
+即使不使用说话人分离功能，Whisper-WebUI V3 也会在初始化时自动下载以下两个模型。
 
-1. 打开 Market 并搜索 "Whisper-WebUI"。
-   ![Install Whisper-WebUI](/images/manual/use-cases/whisper-webui.png#bordered){width=80%}
+1. 登录用于创建令牌的 Hugging Face 账号，分别在两个模型页面同意使用条款。
+   - [pyannote/speaker-diarization-3.1](https://huggingface.co/pyannote/speaker-diarization-3.1)
+   - [pyannote/segmentation-3.0](https://huggingface.co/pyannote/segmentation-3.0)
+2. <!--@include: ../reusables/hugging-face-token.md#system-token-prerequisite-->
 
-2. 点击 **Get**，然后 **Install**，等待安装完成。
+## 安装并设置 Whisper-WebUI
 
-安装后，您将在 Launchpad 上看到两个图标：
+1. 打开应用市场，搜索“Whisper-WebUI”。
 
-- Whisper-WebUI：用于转录、字幕翻译和背景音乐分离的主界面。
-- Whisper-WebUI Terminal：用于管理模型的命令行终端。
+   ![应用市场中的 Whisper-WebUI](/images/manual/use-cases/whisper-webui.png#bordered){width=80%}
 
-## 了解基础知识
+2. 如果页面显示**获取**，先点击该按钮。点击**安装**，等待安装完成。
 
-### 主要工作流程
+3. 从启动台打开 **Whisper WebUI**。
 
-Whisper-WebUI 包含五个主要选项卡，分为两类：转录和独立工具。
+   初始化期间，Whisper-WebUI 会自动下载默认转录模型 `large-v2` 和两个 pyannote 模型。
 
-| 选项卡 | 类型 | 最适合 |
-| :--- | :--- | :--- |
-| **File** | 转录 | 为本地媒体文件生成字幕，最大 500 MB。 |
-| **Youtube** | 转录 | 通过 URL 转录在线视频，无需手动下载。 |
-| **Mic** | 转录 | 直接在浏览器中录音并转录。 |
-| **T2T Translation** | 独立工具 | 翻译现有字幕文件。 |
-| **BGM Separation** | 独立工具 | 导出单独的人声和伴奏音轨。 |
+看到 **File** 选项卡后，即可[转录本地文件](#转录本地文件)。
 
-![Whisper-WebUI interface](/images/manual/use-cases/whisper-webui-interface.png#bordered)
+![Whisper-WebUI 转录界面](/images/manual/use-cases/whisper-webui-interface.png#bordered)
 
-### 选择输出格式
-
-使用转录选项卡时，根据您计划如何使用结果来选择输出格式。
-
-| 格式 | 最适合 |
-|:--|:--|
-| SRT | 视频播放器和编辑器的标准字幕文件。 |
-| WebVTT | 网页视频字幕和基于浏览器的播放。 |
-| TXT | 无时间戳的纯文本转录。 |
-| LRC | 音乐播放器和音频应用的同步歌词。 |
-
-### 选择转录模型
-
-对于大多数任务，从 `large-v2` 开始。它已预装，适用于一般转录。
-
-当您需要不同的速度、准确性和资源使用平衡时，更换模型：
-
-| 需求 | 推荐模型 | 说明 |
-| :--- | :--- | :--- |
-| 更快的处理 | `small` 或 `medium` | 当大型模型太慢时使用。准确性可能较低。 |
-| 最低资源使用 | `tiny` 或 `base` | 仅用于快速测试或简单音频。准确性有限。 |
-| 更高的准确性 | `large-v3` | 更适合复杂、嘈杂或非英语音频，但使用更多资源。 |
-| 更快的大型模型转录 | `large-v3-turbo` | 比 `large-v3` 更快，有一些准确性权衡。 |
-| 仅英语音频 | 以 `.en` 结尾的模型 | 仅在源音频为英语时使用。 |
-
-:::info 首次下载
-只有 `large-v2` 是预装的。其他模型在您首次选择时会自动下载。下载可能需要一些时间，具体取决于您的网络和模型大小。
-:::
+如果初始化期间 **Status** 页面显示 **Failed**，请[查看下载错误并排查](#打开应用后提示模型访问受限)。
 
 ## 转录音频和视频
 
-**File**、**Youtube** 和 **Mic** 选项卡遵循相同的转录工作流程，并共享核心设置，例如模型、语言、输出格式和高级设置。
-
-每次转录任务完成后，Whisper-WebUI 会在输出区域显示转录文本，并提供可下载的字幕或文本文件。生成的文件也会保存在 Files 中的 `/External/olares/ai/output/whisperwebui/` 下。
+首次转录时，建议使用 `large-v2` 模型并选择 **Automatic Detection** 自动检测语言。需要纯文本时选择 **TXT**，需要带时间戳的字幕时选择 **SRT**。
 
 ### 转录本地文件
 
-1. 点击 **File** 选项卡。
-2. 点击上传区域并选择音频或视频文件。文件大小限制为 500 MB。
-3. 在 **Model** 下，选择转录模型。
-4. 在 **Language** 下，指定源语言或使用 **Automatic Detection**。
-   :::tip
-   指定语言可以提高准确性，特别是对于短音频或非英语内容。
-   :::
-5. 在 **File Format** 下，选择您的首选输出格式。
-6. 可选：展开下方面板以[移除背景音乐](#在转录前移除背景音乐)、[使用 VAD 检测语音](#使用-vad-检测语音片段)或[识别说话人](#识别多说话人音频中的说话人)。
-7. 点击 **GENERATE SUBTITLE FILE**。
+1. 打开 **File** 选项卡，上传音频或视频文件。文件大小上限为 500 MB。
+2. 选择[转录模型](#选择转录模型)、语言（**Language**）和[输出格式](#选择输出格式)。如果音频较短，手动指定语言有助于提高准确率。
+3. 根据需要[调整转录过滤器](#可选转录过滤器)。
+4. 点击 **GENERATE SUBTITLE FILE**，完成后在转录文本下方下载文件。
 
-![File transcription result](/images/manual/use-cases/whisper-webui-file-result.png#bordered){width=90%}
+![本地文件转录结果](/images/manual/use-cases/whisper-webui-file-result.png#bordered){width=90%}
 
 ### 转录 YouTube 视频
 
-:::warning YouTube 访问限制
-如果 YouTube 阻止自动访问或下载请求，或者网络环境无法访问该视频，YouTube 转录可能会失败。
-:::
+1. 打开 **Youtube** 选项卡，粘贴视频链接。成功获取视频信息后，Whisper-WebUI 会显示缩略图、标题和简介。
 
-1. 点击 **Youtube** 选项卡。
-2. 将 YouTube 视频 URL 粘贴到输入字段中。Whisper-WebUI 在可用时检测视频的缩略图、标题和描述。
+   ![输入 YouTube 视频链接](/images/manual/use-cases/whisper-webui-youtube-input.png#bordered){width=90%}
 
-   ![YouTube URL input](/images/manual/use-cases/whisper-webui-youtube-input.png#bordered){width=90%}
+2. 设置 **Model**、**Language** 和 **File Format**，根据需要[调整转录过滤器](#可选转录过滤器)。
+3. 点击 **GENERATE SUBTITLE FILE**。
 
-3. 在 **Model** 下，选择转录模型。
-4. 在 **Language** 下，指定视频的语言。
-5. 在 **File Format** 下，选择您的首选输出格式。
-6. 可选：展开下方面板以[移除背景音乐](#在转录前移除背景音乐)、[使用 VAD 检测语音](#使用-vad-检测语音片段)或[识别说话人](#识别多说话人音频中的说话人)。
-7. 点击 **GENERATE SUBTITLE FILE**。
+![YouTube 视频转录结果](/images/manual/use-cases/whisper-webui-youtube-result.png#bordered){width=90%}
 
-![YouTube transcription result](/images/manual/use-cases/whisper-webui-youtube-result.png#bordered){width=90%}
+如果 Whisper-WebUI 无法访问视频，请检查网络连接。YouTube 也可能会阻止自动下载。
 
 ### 使用麦克风录音并转录
 
-:::info 麦克风访问要求
-麦克风录音需要浏览器麦克风权限和 HTTPS 或 localhost 访问。如果录音不起作用，请检查浏览器权限和您打开 Whisper-WebUI 的方式。
-:::
+1. 打开 **Mic** 选项卡，允许浏览器使用麦克风。录音需要通过 HTTPS 或 localhost 访问应用。
+2. 点击录音按钮。录音时可以随时暂停和继续。
 
-1. 点击 **Mic** 选项卡。
-2. 点击录音按钮开始录音。您可以随时暂停。
+   ![使用麦克风录音](/images/manual/use-cases/whisper-webui-mic-recording.png#bordered){width=90%}
 
-   ![Mic recording](/images/manual/use-cases/whisper-webui-mic-recording.png#bordered){width=90%}
+3. 点击 **Stop** 停止录音，然后试听或裁剪音频。
 
-3. 点击 **Stop** 结束录音。您可以预览和修剪音频。
+   ![试听麦克风录音](/images/manual/use-cases/whisper-webui-mic-recorded.png#bordered){width=90%}
 
-   ![Mic recorded](/images/manual/use-cases/whisper-webui-mic-recorded.png#bordered){width=90%}
+4. 设置 **Model**、**Language** 和 **File Format**，根据需要[调整转录过滤器](#可选转录过滤器)。
+5. 点击 **GENERATE SUBTITLE FILE**。
 
-4. 选择转录的 **Model**、**Language** 和 **File Format**。
-5. 可选：展开下方面板以[移除背景音乐](#在转录前移除背景音乐)、[使用 VAD 检测语音](#使用-vad-检测语音片段)或[识别说话人](#识别多说话人音频中的说话人)。
-6. 点击 **GENERATE SUBTITLE FILE**。
+### 查找输出文件
+
+你可以在转录时使用的选项卡中下载结果。如果有权访问应用数据，也可以在文件管理器中打开**应用** > **数据**，进入 `whisperwebuiv3/outputs` 目录。在 [Whisper Terminal](#检查已下载的模型) 中，对应路径为 `/Whisper-WebUI/outputs`。
+
+## 转录设置 {#了解基础知识}
+
+### 选择输出格式
+
+根据转录结果的用途选择输出格式。
+
+| 格式 | 适用场景 |
+|:--|:--|
+| SRT | 在视频播放器或编辑器中使用字幕。 |
+| WebVTT | 在网页或浏览器中播放带字幕的视频。 |
+| TXT | 获取不带时间戳的纯文本。 |
+| LRC | 在音乐播放器中同步显示歌词。 |
+
+### 选择转录模型
+
+Whisper-WebUI 会在初始化时下载 `large-v2`。首次选择其他模型时，请等待模型下载完成。
+
+| 需求 | 推荐模型 | 说明 |
+| :--- | :--- | :--- |
+| 加快转录速度 | `small` 或 `medium` | 适合大型模型处理较慢的情况，准确率可能略低。 |
+| 尽量减少资源占用 | `tiny` 或 `base` | 适合快速测试或简单音频，准确率有限。 |
+| 提高准确率 | `large-v3` | 更适合复杂、嘈杂或非英语音频，资源占用较高。 |
+| 加快大型模型的转录速度 | `large-v3-turbo` | 比 `large-v3` 更快，准确率可能略低。 |
+| 仅转录英语 | 名称以 `.en` 结尾的模型 | 仅适用于英语音频。 |
 
 ### 可选转录过滤器
 
-**File**、**YouTube** 和 **Mic** 选项卡包含可选过滤器，可以针对特定音频类型改进结果。在点击 **GENERATE SUBTITLE FILE** 之前配置这些过滤器。
+在 **File**、**Youtube** 或 **Mic** 选项卡中，点击 **GENERATE SUBTITLE FILE** 前可以展开相应面板，调整以下设置。
 
 #### 在转录前移除背景音乐
 
-当语音与音乐或背景音频混合时，使用此功能。
+如果背景音乐盖过人声，展开 **Background Music Remover Filter**，勾选 **Enable Background Music Remover Filter**。首次使用时可以保留默认模型和分段大小。
 
-启用方法：
-
-1. 展开 **Background Music Remover Filter**。
-2. 勾选 **Enable Background Music Remover Filter**。
-3. 除非需要自定义设置，否则保持默认模型和片段大小。
-
-Whisper-WebUI 首先分离人声轨道，然后转录处理后的音频。
-
-:::tip BGM 分离与背景音乐移除
-**BGM Separation** 选项卡仅将音频分离为人声和伴奏音轨。它不会转录结果。
-
-背景音乐移除是转录工作流程的一部分。它首先分离人声，然后转录人声轨道。
-:::
+Whisper-WebUI 会转录分离出的人声。如需分别保存人声和伴奏，请使用 [BGM Separation](#分离人声和背景音乐)。
 
 #### 使用 VAD 检测语音片段
 
-对于长录音、会议、播客或带有长静音片段的音频，使用 VAD。VAD 可以跳过静音、加速转录并减少来自静音音频的幻觉文本。
+语音活动检测（VAD）可以跳过录音中的静音片段。展开 **Voice Detection Filter**，勾选 **Enable Silero VAD Filter**。
 
-启用方法：
-
-1. 展开 **Voice Detection Filter**。
-2. 勾选 **Enable Silero VAD Filter**。
+开启 **Batched Inference (WhisperX-style)** 后，Whisper-WebUI 会自动检测语音。如需自定义 VAD 设置，请先关闭该选项。
 
 #### 识别多说话人音频中的说话人
 
-说话人分离在转录文本中标记不同的说话人，例如 `SPEAKER_00` 和 `SPEAKER_01`。
+转录访谈或会议录音时，可以使用说话人分离功能标记每个人的发言。
 
-首次使用前，完成 Hugging Face 设置，以便 Whisper-WebUI 可以下载所需的模型：
+1. 展开 **Diarization**，勾选 **Enable Diarization**。
+2. 如果已按[前提条件](#前提条件)配置系统令牌，将 **HuggingFace Token** 留空。
+3. 点击 **GENERATE SUBTITLE FILE**。
 
-1. 展开 **Diarization** 面板。
-2. 在 **HuggingFace Token** 字段下，点击提供的两个 `pyannote` 模型链接。
-3. 在 Hugging Face 上，登录或创建免费账户，然后接受访问两个模型的条件。
-4. 在您的 Hugging Face 账户设置中，创建具有 **Read** 权限的访问令牌。
-5. 返回 Whisper-WebUI，勾选 **Enable Diarization**。
-6. 将您的 Hugging Face 令牌粘贴到 **HuggingFace Token** 输入字段中。
-7. 照常运行转录。
-
-:::info 首次分离下载
-首次启用说话人分离时，Whisper-WebUI 使用您的令牌下载所需的模型。这可能需要一些时间。模型下载后，可以在未来的转录中重复使用。
-:::
+转录结果中会显示 `SPEAKER_00`、`SPEAKER_01` 等标签。如果没有标签，或所有人的标签都相同，请[检查说话人分离设置](#为什么说话人分离会失败)。
 
 ## 使用独立工具
 
-除了转录之外，Whisper-WebUI 还提供专门的字幕翻译和音频分离选项卡。
-
 ### 翻译字幕
 
-使用 **T2T Translation** 选项卡翻译现有字幕文件。
-
-Whisper-WebUI 提供两种翻译方法：
-
-| 方法 | 要求 | 最适合 |
-| :--- | :--- | :--- |
-| **NLLB** | 首次使用时下载本地翻译模型。 | 无需外部 API 密钥的本地翻译。 |
-| **DeepL API** | 需要 DeepL API 密钥。 | 使用 DeepL 的在线翻译。 |
+打开 **T2T Translation**，上传已有的字幕文件。如需在本地翻译，选择 **NLLB**。如果已有 DeepL API 密钥，也可以选择 **DeepL API**。
 
 <Tabs>
 <template #使用-NLLB-翻译>
 
-首次翻译可能需要几分钟，因为 Whisper-WebUI 需要先下载选定的 NLLB 模型。模型下载后，可以在以后重复使用。
+首次使用时，Whisper-WebUI 会下载所选的 NLLB 模型，可能需要几分钟。
 
-1. 点击 **T2T Translation** 选项卡。
-2. 上传您想要翻译的字幕文件。
-3. 在 **NLLB** 子选项卡下，选择翻译模型。
+1. 在 **NLLB** 下选择翻译模型。
 
-   ![T2T translation model](/images/manual/use-cases/whisper-webui-t2t-model.png#bordered){width=90%}
+   ![选择 NLLB 翻译模型](/images/manual/use-cases/whisper-webui-t2t-model.png#bordered){width=90%}
 
-4. 设置 **Source Language** 和 **Target Language**。
-5. 点击 **TRANSLATE SUBTITLE FILE**。
-
-完成后，您可以预览结果、下载生成的文件，或在 Files 中的 `/External/olares/ai/output/whisperwebui/` 查看它。
+2. 设置源语言（**Source Language**）和目标语言（**Target Language**）。
+3. 点击 **TRANSLATE SUBTITLE FILE**。
 
 </template>
 
 <template #使用-DeepL-API-翻译>
 
-:::info 需要 API 密钥
-您必须拥有有效的 DeepL API 密钥才能使用此方法。如果密钥缺失或无效，翻译将失败。
-:::
-
-1. 点击 **T2T Translation** 选项卡。
-2. 上传您想要翻译的字幕文件。
-3. 在 **DeepL API** 子选项卡下，输入您的 **DeepL API key**。
-4. 如果您使用的是 DeepL Pro 订阅，勾选 **Pro account**。
-5. 设置 **Source Language** 和 **Target Language**。
-6. 点击 **TRANSLATE SUBTITLE FILE**。
-
-
-完成后，您可以预览结果、下载生成的文件，或在 Files 中的 `/External/olares/ai/output/whisperwebui/` 查看它。
+1. 在 **DeepL API** 下填入 **DeepL API key**。
+2. 如果订阅了 DeepL Pro，勾选 **Pro account**。
+3. 设置源语言（**Source Language**）和目标语言（**Target Language**）。
+4. 点击 **TRANSLATE SUBTITLE FILE**。
 
 </template>
 
 </Tabs>
 
+翻译完成后，可以预览并下载字幕文件。
+
 ### 分离人声和背景音乐
 
-使用 **BGM Separation** 选项卡将音频文件拆分为单独的人声和伴奏音轨。此独立工具不会转录结果。
+**BGM Separation** 可以将音频拆分为人声和伴奏两条音轨。此工具仅分离音轨，不生成转录文本。
 
-1. 点击 **BGM Separation** 选项卡。
-2. 上传您想要处理的音频文件。
-3. 在 **Device** 下，根据您的硬件选择处理设备。
-4. 在 **Model** 下，选择分离模型。
+1. 打开 **BGM Separation** 选项卡。
+2. 上传要处理的音频文件。
+3. 根据硬件配置，在 **Device** 下选择处理设备。
+4. 在 **Model** 下选择分离模型。
 5. 点击 **SEPARATE BACKGROUND MUSIC**。
 
-![BGM separation result](/images/manual/use-cases/whisper-webui-bgm-result.png#bordered){width=90%}
+![分离人声和背景音乐的结果](/images/manual/use-cases/whisper-webui-bgm-result.png#bordered){width=90%}
 
-完成后，您可以预览结果、下载生成的文件，或在 Files 中查看：
+完成后可以分别预览和下载两条音轨。也可以在[输出目录](#查找输出文件)下的 `UVR/instrumental` 和 `UVR/vocals` 中查找伴奏和人声文件。
 
-- 伴奏：
-`/External/olares/ai/output/whisperwebui/UVR/instrumental`
-- 人声：`/External/olares/ai/output/whisperwebui/UVR/vocals`
-
-## 高级：从终端管理模型下载
-
-大多数用户不需要手动管理模型。仅在自动模型下载失败、超时或您需要检查模型是否已下载时，才使用 Whisper-WebUI Terminal。
-
-点击 Launchpad 上的 **Whisper-WebUI Terminal** 图标打开 Web 终端。
+## 在 Whisper Terminal 中管理模型下载 {#高级-从终端管理模型下载}
 
 ### 检查已下载的模型
 
-打开 Whisper-WebUI Terminal，然后运行：
+从启动台打开 **Whisper Terminal**，运行以下命令，列出模型目录和符号链接。
 
 ```bash
-find /Whisper-WebUI/models -maxdepth 3 -type d
+find /Whisper-WebUI/models -maxdepth 3 \( -type d -o -type l \)
 ```
 
-检查特定模型文件夹：
+部分目录是指向共享缓存的符号链接。仅凭目录或链接无法确认下载是否完成。
+
+如需查看某类模型，请运行对应的命令。
 
 ```bash
 # Whisper 转录模型
@@ -298,54 +224,45 @@ ls -la /Whisper-WebUI/models/Diarization/
 
 ### 手动下载模型
 
-虽然 Whisper-WebUI 自动下载模型，但您可以在 UI 下载超时时手动触发下载：
+如果自动下载超时，请打开 **Whisper Terminal**。下载受限模型前，请先[申请访问权限](../manual/hugging-face-access.md#申请受限模型的访问权限)，再运行 `hf auth whoami` 核对账号。如果未登录或账号不符，请管理员检查[系统令牌](#前提条件)。环境变量 `HF_TOKEN` 的优先级高于 `hf auth login` 保存的凭据。
 
-例如，要下载 Whisper 转录模型，将仓库名称替换为您需要的模型：
+运行以下命令下载公开的 `large-v3` 模型。如需下载其他 faster-whisper 模型，请替换仓库名称。
+
 ```bash
 hf download Systran/faster-whisper-large-v3 \
   --cache-dir /Whisper-WebUI/models/Whisper/faster-whisper
 ```
 
-下载完成后，刷新 Whisper-WebUI 并从模型列表中选择该模型。
+下载完成后，刷新 Whisper-WebUI，在模型列表中选择该模型。
 
 ## 常见问题
 
-### 为什么 T2T Translation 使用 NLLB 时会失败？
+### 打开应用后提示模型访问受限
 
-如果模型下载中断或模型文件夹不完整，NLLB 翻译可能会失败。
+在 **Status** 页查看 **Diagnostics** 下的 **Last error**。Whisper-WebUI 会在初始化期间下载这三个模型。即使页面显示的是 `Systran/faster-whisper-large-v2`，`HuggingFace repository is gated` 也可能指其中一个 pyannote 模型。
 
-重置 NLLB 下载：
+1. 请管理员确认系统令牌所属的账号有权访问[两个 pyannote 模型](#前提条件)。
+2. 检查 `OLARES_SYSTEM_HUGGINGFACE_TOKEN` 中的令牌能否读取这两个仓库。如有需要，请用该账号[配置只读令牌](../manual/hugging-face-access.md#创建只读令牌)。
+3. 返回 **Status** 页，点击 **Retry**。
 
-1. 在 Files 中打开 `External/olares/ai/whisperwebui/NLLB/`。
-2. 删除文件夹内的内容，但保留文件夹本身。
-3. 返回 Whisper-WebUI，然后重新下载模型。
+如果提示下载超时，请检查网络连接，再点击 **Retry**。
 
 ### 为什么说话人分离会失败？
 
-说话人分离可能因以下原因失败：
+| 现象 | 处理方法 |
+| --- | --- |
+| 只有关闭说话人分离功能才能正常转录。 | 查看应用日志。如果提示 `repository is gated`，请[核对模型访问权限](#前提条件)。如果提示无法写入缓存，请管理员检查报错中所列目录的写入权限。 |
+| 转录结果中没有说话人标签。 | 在 **Diarization** 中勾选 **Enable Diarization**，再重新转录。 |
+| 多人的发言合并成一条字幕，只有一个说话人标签。 | 尝试关闭 **Batched Inference (WhisperX-style)** 和 **Segment Merging**，开启 **Word Timestamps**，再重新转录。 |
 
-- Hugging Face 令牌缺失或无效。
-- 未接受所需的 pyannote 模型条款。
-- 由于网络问题导致模型下载失败。
+### 为什么 T2T Translation 使用 NLLB 时会失败？
 
-检查以下内容：
-- Hugging Face 令牌具有 **Read** 权限。
-- 您使用相同的 Hugging Face 账户接受了两个 pyannote 模型的条款。
-- Whisper-WebUI 下载模型时您的网络稳定。
+下载中断可能导致模型文件不完整。请检查网络连接，再重新选择模型。如果仍然失败，请在 **Whisper Terminal** 中[检查 NLLB 模型目录](#检查已下载的模型)。
 
 ### 为什么切换到更大的模型后任务会失败？
 
-切换模型后，任务可能因以下原因之一失败：
-
-- 选定的模型尚未完成下载。
-- 该模型需要比 Whisper-WebUI 当前拥有的更多的 GPU 内存。
-
-解决此问题：
-
-- 等待首次模型下载完成，然后重试任务。
-- 在 Memory slicing 模式下为 Whisper-WebUI [分配更多 VRAM](/zh/manual/olares/settings/gpu-resource.md#恢复应用并分配资源)。
-- 将 GPU 切换到另一种合适的模式。
-- 选择较小的模型。
+等待模型下载完成后重试。如果任务仍然失败，请尝试较小的模型，或在显存切分模式下为 Whisper-WebUI [分配更多显存](/zh/manual/olares/settings/gpu-resource.md#恢复应用并分配资源)。
 
 ## 了解更多
-- [Open WebUI](openwebui.md)：将 Whisper-WebUI 用作聊天输入的语音转文字后端。
+
+[开始使用 Open WebUI](openwebui.md)。

@@ -28,6 +28,10 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
                   link: "/use-cases/blender-lares",
                 },
                 {
+                  text: "Create images and videos",
+                  link: "/use-cases/lares-creative-studio",
+                },
+                {
                   text: "Use FlowStudio",
                   link: "/use-cases/flowstudio-lares",
                 },
@@ -386,10 +390,6 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
                 {
                   text: "IndexTTS2",
                   link: "/use-cases/indextts2",
-                },
-                {
-                  text: "Music Studio",
-                  link: "/use-cases/music-studio",
                 },
                 {
                   text: "Speaches",

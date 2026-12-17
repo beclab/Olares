@@ -28,6 +28,10 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
                   link: "/zh/use-cases/blender-lares",
                 },
                 {
+                  text: "生成图片和视频",
+                  link: "/zh/use-cases/lares-creative-studio",
+                },
+                {
                   text: "使用 FlowStudio",
                   link: "/zh/use-cases/flowstudio-lares",
                 },
@@ -390,10 +394,6 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
                 {
                   text: "IndexTTS2",
                   link: "/zh/use-cases/indextts2",
-                },
-                {
-                  text: "Music Studio",
-                  link: "/zh/use-cases/music-studio",
                 },
                 {
                   text: "Speaches",

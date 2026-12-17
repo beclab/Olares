@@ -164,7 +164,7 @@ Larger models require more GPU resources. If generation tasks start failing afte
    hf download Systran/faster-whisper-large-v3
    ```
    
-   If you see a warning about `HF_TOKEN`, you can ignore it. The model download can still continue without this setting.
+   This model is public. You can ignore a warning about a missing `HF_TOKEN` for this download.
 
 2. Go to **Settings** > **Applications** > **Speaches** > **Manage environment variables**.
 3. Click <i class="material-symbols-outlined">edit_square</i> next to `SPEACHES_WHISPER_MODEL`.
@@ -247,6 +247,8 @@ hf cache list
 ```
 
 ### Download a new model
+
+If you choose a gated model, [request access and set up a Hugging Face token](../manual/hugging-face-access.md) before downloading.
 
 1. Open Speaches Terminal and run:
 
