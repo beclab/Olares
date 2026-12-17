@@ -67,7 +67,7 @@ func (r *IssuerReconciler) reconcileJWKSCAConfigMap(ctx context.Context) error {
 			Namespace: JWKSServiceNamespace,
 			Labels: map[string]string{
 				managedByLabel:          managedByValue,
-				managedByComponentLabel: JWKSIngressNPComponentValue,
+				managedByComponentLabel: jwksComponentValue,
 			},
 		},
 		Data: map[string]string{
@@ -160,7 +160,7 @@ func desiredJWKSBackendTLSPolicy() *unstructured.Unstructured {
 			"namespace": JWKSServiceNamespace,
 			"labels": map[string]any{
 				managedByLabel:          managedByValue,
-				managedByComponentLabel: JWKSIngressNPComponentValue,
+				managedByComponentLabel: jwksComponentValue,
 			},
 		},
 		"spec": map[string]any{
