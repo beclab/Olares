@@ -286,3 +286,61 @@ func TestResolveInstalledSource(t *testing.T) {
 		})
 	}
 }
+
+// Market lists an app its source withholds from this Olares version under
+// not_found, and again under not_available with its own message. Without
+// --version the lookup used to stop at "not found in source", which reads as a
+// typo; the reason has to come through instead, and without the --version hint,
+// since no version of a withheld app is reachable.
+func TestResolveVersionInSourceReportsAWithheldApp(t *testing.T) {
+	const sources = `{"user_data": {"sources": {"market.e2efake": {"type": "market", "app_info_latest": []}}}}`
+	const message = `app "excalidraw" 1.0.18 from source "market.e2efake" is not available for Olares 1.12.9-20261201`
+	withheld := `{"apps": [], "not_found": [{"app_id": "excalidraw", "source_data_name": "market.e2efake"}],
+        "not_available": [{"app_id": "excalidraw", "source_data_name": "market.e2efake", "version": "1.0.18",
+            "code": "not_available_for_olares_version", "message": "app \"excalidraw\" 1.0.18 from source \"market.e2efake\" is not available for Olares 1.12.9-20261201"}]}`
+
+	t.Run("install without --version says why", func(t *testing.T) {
+		srv := newAppLookupServer(t, sources, withheld)
+		_, err := resolveVersionInSource(newTestMarketClient(t, srv.URL), "excalidraw", "market.e2efake", true)
+
+		var notAvailable *appNotAvailableError
+		if !errors.As(err, &notAvailable) {
+			t.Fatalf("error = %v, want appNotAvailableError", err)
+		}
+		if err.Error() != message {
+			t.Fatalf("error = %q, want Market's message %q", err, message)
+		}
+		if notAvailable.Version != "1.0.18" {
+			t.Fatalf("version = %q", notAvailable.Version)
+		}
+	})
+
+	t.Run("an entry for another app or source does not apply", func(t *testing.T) {
+		srv := newAppLookupServer(t, sources, withheld)
+		_, err := fetchAppInfo(context.Background(), newTestMarketClient(t, srv.URL), "jsonhero", "market.e2efake")
+
+		var notInSource *appNotInSourceError
+		if !errors.As(err, &notInSource) {
+			t.Fatalf("error = %v, want appNotInSourceError", err)
+		}
+	})
+
+	t.Run("an older Market without the field keeps the not-found answer", func(t *testing.T) {
+		srv := newAppLookupServer(t, sources, `{"apps": [], "not_found": [{"app_id": "excalidraw", "source_data_name": "market.e2efake"}]}`)
+		_, err := resolveVersionInSource(newTestMarketClient(t, srv.URL), "excalidraw", "market.e2efake", true)
+
+		if !strings.Contains(err.Error(), "not found in source 'market.e2efake'") {
+			t.Fatalf("error = %q", err)
+		}
+	})
+
+	t.Run("an unknown code is not read as withheld", func(t *testing.T) {
+		srv := newAppLookupServer(t, sources, `{"apps": [], "not_available": [{"app_id": "excalidraw", "source_data_name": "market.e2efake", "code": "something_else", "message": "x"}]}`)
+		_, err := fetchAppInfo(context.Background(), newTestMarketClient(t, srv.URL), "excalidraw", "market.e2efake")
+
+		var notInSource *appNotInSourceError
+		if !errors.As(err, &notInSource) {
+			t.Fatalf("error = %v, want appNotInSourceError", err)
+		}
+	})
+}
