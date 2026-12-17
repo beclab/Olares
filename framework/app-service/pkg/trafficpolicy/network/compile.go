@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/beclab/Olares/framework/app-service/pkg/access"
 	"github.com/beclab/Olares/framework/app-service/pkg/constants"
 	route "github.com/beclab/Olares/framework/app-service/pkg/gateway/v1alpha1"
 	"github.com/beclab/Olares/framework/app-service/pkg/security"
@@ -33,6 +34,7 @@ type Inputs struct {
 	Routes      map[string]string
 	ProxyRoutes map[string]string
 	Gateway     bool
+	EntryHosts  []string
 	Callers     map[string][]string
 	Isolate     bool
 	JWKS        int32
@@ -150,6 +152,13 @@ func (c *Catalog) Compile(in Inputs) ([]net.NetworkPolicy, error) {
 		out = append(out, p)
 	}
 	if in.Gateway && ns.Name == "os-gateway" {
+		if len(in.EntryHosts) > 0 {
+			entry, err := access.EntryIngress(in.EntryHosts)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, entry)
+		}
 		base := c.policies[GatewayIngress]
 		p := *base.DeepCopy()
 		p.Namespace = ns.Name
