@@ -9,4 +9,4 @@ metadata:
 rules:
 - nonResourceURLs: 
   - "/notification/*"
-  verbs: ["*"]
+  verbs: ["get", "post", "put", "patch", "delete", "head", "options"]

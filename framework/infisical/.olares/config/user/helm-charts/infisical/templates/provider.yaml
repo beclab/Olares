@@ -43,7 +43,7 @@ rules:
   - /DeleteSecret?workspace=settings
   - /UpdateSecret?workspace=settings
   - /ListSecret?workspace=settings
-  verbs: ["*"]
+  verbs: ["get", "post", "put", "patch", "delete", "head", "options"]
 
 
 ---
@@ -61,4 +61,4 @@ rules:
   - /DeleteSecret?workspace=dashboard
   - /UpdateSecret?workspace=dashboard
   - /ListSecret?workspace=dashboard
-  verbs: ["*"]
+  verbs: ["get", "post", "put", "patch", "delete", "head", "options"]
