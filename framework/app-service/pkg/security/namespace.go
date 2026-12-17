@@ -107,6 +107,7 @@ func IsOSProtectedNamespace(ns string) bool {
 
 const (
 	AppGatewayNamespace       = "os-gateway"
+	TenantUID                 = "access.olares.io/tenant-uid"
 	MeshControlPlaneNamespace = "os-mesh"
 	NamespaceTypeLabel        = "bytetrade.io/ns-type"
 	NamespaceOwnerLabel       = "bytetrade.io/ns-owner"
