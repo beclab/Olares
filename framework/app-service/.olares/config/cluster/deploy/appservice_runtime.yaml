@@ -7,6 +7,44 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata: {name: olares-app-service-runtime}
 rules:
+  # The installer can provision the legacy provider paths declared in
+  # tenant charts without unrestricted non-resource or RBAC escalation.
+  - nonResourceURLs:
+      - "/admin/*"
+      - "/api*"
+      - "/app-service/*"
+      - "/app-store/*"
+      - "/bfl/*"
+      - "/capi/*"
+      - "/document/search*"
+      - "/file/*"
+      - "/gpus*"
+      - "/headscale/*"
+      - "/CreateSecret?workspace=*"
+      - "/DeleteSecret?workspace=*"
+      - "/ListSecret?workspace=*"
+      - "/RetrieveSecret?workspace=*"
+      - "/UpdateSecret?workspace=*"
+      - "/kapis/*"
+      - "/middleware/*"
+      - "/monitorsetting/*"
+      - "/notification/*"
+      - "/olares/integration/native/tenant/*"
+      - "/provider/*"
+      - "/rag/*"
+      - "/seafhttp/*"
+      - "/seahub/*"
+      - "/search/*"
+      - "/search3/config/options"
+      - "/server*"
+      - "/system/configuration/encoding"
+      - "/System/Configuration/encoding"
+      - "/task/*"
+      - "/upload/*"
+      - "/v1/retrieval/*"
+      - "/vault*"
+      - "/videos/*"
+    verbs: ["*"]
   - apiGroups: ["access.olares.io"]
     resources: [appcapabilitysets, appaccesspolicies]
     verbs: [get]
