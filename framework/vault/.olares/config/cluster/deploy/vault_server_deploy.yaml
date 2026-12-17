@@ -86,6 +86,7 @@ spec:
         app: vault-server
       annotations:
         linkerd.io/inject: enabled
+        config.linkerd.io/default-inbound-policy: all-authenticated
         config.linkerd.io/proxy-enable-native-sidecar: "true"
     spec:
       serviceAccountName: bfl-vault

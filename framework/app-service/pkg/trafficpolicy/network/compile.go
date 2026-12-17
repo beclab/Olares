@@ -73,10 +73,14 @@ func target(in Inputs) ([]string, error) {
 	switch {
 	case security.IsUnderLayerNamespace(ns.Name):
 		return []string{"underlayer-system-np"}, nil
+	case ns.Name == "os-platform":
+		return []string{"os-system-np", "system-provider-np", "system-middleware-np", "opentelemetry-collector-np"}, nil
 	case security.IsOSSystemNamespace(ns.Name):
 		return []string{"os-system-np", "files-np", "system-provider-np", "system-middleware-np", "opentelemetry-collector-np"}, nil
 	case security.IsOSProtectedNamespace(ns.Name):
-		return []string{"os-protected-np", "system-provider-np"}, nil
+		// A third injected workload must remain isolated even if it matches
+		// neither of the receiver-specific transport grants.
+		return []string{"os-protected-np", "system-provider-np", "others-np"}, nil
 	case security.IsOSNetworkNamespace(ns.Name):
 		return []string{"os-network-np"}, nil
 	case security.IsUserSpaceNamespaces(ns.Name), security.IsUserSystemNamespaces(ns.Name):
@@ -104,6 +108,33 @@ func target(in Inputs) ([]string, error) {
 	}
 }
 
+// Mesh transport is namespaced. The protected namespace keeps separate source
+// sets for its two receivers. Underlay and the control plane are not workloads.
+func meshNamespace(ns *core.Namespace) bool {
+	if isInfrastructure(ns.Name) {
+		return security.IsOSSystemNamespace(ns.Name) || ns.Name == "os-gateway" || ns.Name == "os-protected"
+	}
+	return !security.IsUserSystemNamespaces(ns.Name) && (security.IsUserSpaceNamespaces(ns.Name) ||
+		ns.Labels[security.NamespaceOwnerLabel] != "" || ns.Labels[security.NamespaceSharedLabel] == "true")
+}
+
+// Kubernetes unions every matching ingress grant. Apply the exclusion last,
+// including to adopted Helm specs, route-derived rules and tunnel peers.
+func partitionIngress(p *net.NetworkPolicy, ns *core.Namespace) {
+	if !meshNamespace(ns) || len(p.Spec.Ingress) == 0 {
+		return
+	}
+	switch p.Name {
+	case "mesh-inbound", "integration-mesh-inbound", "infisical-mesh-inbound",
+		"entry-l4", KeysIngress, "files-np":
+		// Explicit transport, TLS listeners, and SMB only.
+		return
+	}
+	p.Spec.PodSelector.MatchExpressions = append(p.Spec.PodSelector.MatchExpressions, meta.LabelSelectorRequirement{
+		Key: "linkerd.io/control-plane-ns", Operator: meta.LabelSelectorOpNotIn, Values: []string{security.MeshControlPlaneNamespace},
+	})
+}
+
 // Compile is pure. No live NP or metadata from a previous release is an input.
 func (c *Catalog) Compile(in Inputs) ([]net.NetworkPolicy, error) {
 	ns := in.Namespace
@@ -126,7 +157,7 @@ func (c *Catalog) Compile(in Inputs) ([]net.NetworkPolicy, error) {
 	}
 	var out []net.NetworkPolicy
 	// Only enrolled platform and user workloads participate in this mesh.
-	if ns.Name == "os-framework" || ns.Name == "os-gateway" || security.IsUserSpaceNamespaces(ns.Name) || (ns.Labels[security.NamespaceOwnerLabel] != "" && !security.IsUserSystemNamespaces(ns.Name) && !security.IsUnderLayerNamespace(ns.Name)) {
+	if meshNamespace(ns) && ns.Name != "os-protected" {
 		transport := c.policies["mesh-inbound"]
 		transport.Namespace = ns.Name
 		out = append(out, *transport.DeepCopy())
@@ -155,7 +186,7 @@ func (c *Catalog) Compile(in Inputs) ([]net.NetworkPolicy, error) {
 	}
 	for _, p := range fixed {
 		// Never reuse a name retained in a Helm release's old manifest.
-		if p.Name != KeysIngress {
+		if p.Name != KeysIngress && p.Name != "mesh-control" {
 			p.Name = componentPrefix + p.Name
 		}
 		out = append(out, p)
@@ -206,6 +237,7 @@ func (c *Catalog) Compile(in Inputs) ([]net.NetworkPolicy, error) {
 	}
 	for i := range out {
 		p := &out[i]
+		partitionIngress(p, ns)
 		if err := validateSpec(p); err != nil {
 			return nil, fmt.Errorf("compile %s: %w", p.Name, err)
 		}
