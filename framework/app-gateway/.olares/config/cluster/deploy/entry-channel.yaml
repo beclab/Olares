@@ -186,8 +186,25 @@ spec:
 {{- end }}
 {{- with .Values.trafficEntry }}
 {{- if .routes }}
-{{- if or (not .listeners) (not (kindIs "bool" .routes)) (not .tenants) }}
+{{- if or (not .listeners) (not (kindIs "bool" .listeners)) (not (kindIs "bool" .routes)) (not (or .tenants .automatic)) }}
 {{- fail "Entry routes require protected listeners and enrolled tenants" }}
+{{- end }}
+{{- if .automatic }}
+{{- if or (not (kindIs "bool" .automatic)) .tenants (ne $.Release.Namespace "os-framework") (not $.Values.traffic) (not $.Values.trafficAuth) (not $.Values.trafficAdmission) (not (regexMatch "^beclab/bfl@sha256:[a-f0-9]{64}$" (default "" .bflImage))) (not (regexMatch "^beclab/l4-bfl-proxy@sha256:[a-f0-9]{64}$" (default "" .proxyImage))) }}
+{{- fail "automatic Entry requires an exclusive, pinned framework release" }}
+{{- end }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: olares-entry-release
+  namespace: os-framework
+  annotations:
+    access.olares.io/installation: {{ required "missing traffic installation" $.Values.traffic.uid | quote }}
+data:
+  bflImage: {{ .bflImage | quote }}
+  proxyImage: {{ .proxyImage | quote }}
+  bflAppList: {{ $.Values.traffic.bflAppList | quote }}
 {{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
