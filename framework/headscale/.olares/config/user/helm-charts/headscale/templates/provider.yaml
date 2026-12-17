@@ -51,7 +51,7 @@ rules:
   - "/headscale/olares-users"
   - "/headscale/policy/lan-groups"
   - "/headscale/policy/lan-groups/*"
-  verbs: ["*"]
+  verbs: ["get", "post", "put", "patch", "delete", "head", "options"]
 - nonResourceURLs:
   - "/headscale/policy/self-mesh"
   verbs: ["get", "update"]
