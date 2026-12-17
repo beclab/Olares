@@ -6,6 +6,8 @@ import (
 
 	"github.com/beclab/Olares/framework/app-service/pkg/access"
 	"github.com/beclab/Olares/framework/app-service/pkg/security"
+	"github.com/beclab/Olares/framework/app-service/pkg/trafficpolicy/network"
+	appv1 "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
 	core "k8s.io/api/core/v1"
 	rbac "k8s.io/api/rbac/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -15,7 +17,7 @@ import (
 
 // Existing controllers keep namespace-scoped rights outside the handoff.
 // Never grant the receiver cluster-wide Secret or NetworkPolicy writes.
-func syncDependencies(ctx context.Context, c client.Client, uid types.UID, next map[string]access.Fence) error {
+func syncDependencies(ctx context.Context, c client.Client, uid types.UID) error {
 	var spaces core.NamespaceList
 	if err := c.List(ctx, &spaces); err != nil {
 		return err
@@ -24,19 +26,31 @@ func syncDependencies(ctx context.Context, c client.Client, uid types.UID, next 
 		return fmt.Errorf("incomplete namespace inventory")
 	}
 	const credentials = "olares-application-credentials"
-	wanted := map[string]map[string]bool{credentials: {}}
+	const revisions = "olares-application-releases"
+	var managers appv1.ApplicationManagerList
+	if err := c.List(ctx, &managers); err != nil {
+		return err
+	}
+	if managers.Continue != "" || managers.ResourceVersion == "" {
+		return fmt.Errorf("incomplete manager inventory")
+	}
+	index := network.BuildIndex(nil, managers.Items, nil, nil)
+	wanted := map[string]map[string]bool{credentials: {}, revisions: {}}
 	for i := range spaces.Items {
 		ns := &spaces.Items[i]
 		n, l := ns.Name, ns.Labels
 		if n == access.Namespace || ns.DeletionTimestamp != nil || ns.Status.Phase != core.NamespaceActive || security.IsPublicNamespace(n) {
 			continue
 		}
+		if index.HelmNamespace(ns) {
+			wanted[revisions][n] = true
+			continue
+		}
 		shared := l[security.NamespaceSharedLabel]
-		app := l[security.NamespaceOwnerLabel] != "" || shared != "" && shared != "false"
+		app := l[security.NamespaceOwnerLabel] != "" || shared == "true"
 		if app && n != frameworkNS && n != "os-gateway" && n != "os-platform" {
 			wanted[credentials][n] = true
 		}
-
 	}
 	for role, names := range wanted {
 		var bindings rbac.RoleBindingList
