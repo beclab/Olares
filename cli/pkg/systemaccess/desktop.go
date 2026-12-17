@@ -5,6 +5,7 @@ package systemaccess
 import (
 	"context"
 	"crypto/sha256"
+	_ "embed"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -26,7 +27,13 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
-// DesktopRead is the complete authorization for the default desktop.
+// DesktopOperations is the reviewed catalog for the desktop application.
+// The receiver also checks the caller's permissions for each operation.
+//
+//go:embed desktop_operations.yaml
+var DesktopOperations string
+
+// DesktopRead authorizes the bootstrap environment read.
 // Only the controller may populate publication and observed identity fields.
 const DesktopRead = `apiVersion: access.olares.io/v1alpha2
 kind: AppCapabilitySet
@@ -151,7 +158,7 @@ type installation struct {
 // Install waits for the initial user's verified identity and the remaining
 // system application paths. The controller discovers later users.
 func Install(ctx context.Context, c client.Client, user string) error {
-	return installGrants(ctx, c, user, 2*time.Second, DesktopRead, LauncherRead)
+	return installGrants(ctx, c, user, 2*time.Second, DesktopRead, LauncherRead, DesktopOperations)
 }
 
 func installGrants(ctx context.Context, c client.Client, user string, interval time.Duration, grants ...string) error {
