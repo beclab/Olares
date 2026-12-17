@@ -5,11 +5,13 @@ import (
 	"github.com/beclab/Olares/framework/app-service/pkg/trafficpolicy/network"
 	core "k8s.io/api/core/v1"
 	net "k8s.io/api/networking/v1"
+	"os"
 	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/klog/v2"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -37,17 +39,25 @@ func (r *SharedRouteReconciler) Reconcile(ctx context.Context, req reconcile.Req
 		return reconcile.Result{}, client.IgnoreNotFound(err)
 	}
 
-	res, rerr := ReconcileSharedRoute(ctx, r.Client, GatewayRef{}, srr)
+	var res ReconcileResult
+	var rerr error
+	result := reconcile.Result{}
+	pin, enabled := os.LookupEnv("TRAFFIC_ENTRY_UID")
+	if enabled && (srr.Spec.EntranceClass != "" && srr.Spec.EntranceClass != srrv1alpha1.EntranceClassShared || srr.Labels["gateway.olares.io/system-plane"] == "true") {
+		res, rerr = reconcileEntry(ctx, r.Client, srr, types.UID(pin), time.Now())
+		result.RequeueAfter = 15 * time.Second
+	} else {
+		res, rerr = ReconcileSharedRoute(ctx, r.Client, GatewayRef{}, srr)
+	}
 	if rerr != nil {
-		klog.Warningf("reconcile shared route %s/%s failed: %v", srr.Namespace, srr.Name, rerr)
+		klog.Warningf("reconcile shared route %s/%s failed (%T)", srr.Namespace, srr.Name, rerr)
 		res = ReconcileResult{
 			Status:  metav1.ConditionFalse,
 			Reason:  ReasonRouteApplyFailed,
-			Message: rerr.Error(),
+			Message: "Route dependencies or publication failed",
 		}
 	}
-	var result reconcile.Result
-	if rerr == nil && res.Status == metav1.ConditionTrue && srr.Spec.RouteMode != srrv1alpha1.RouteModeDirect {
+	if result.RequeueAfter == 0 && rerr == nil && res.Status == metav1.ConditionTrue && srr.Spec.RouteMode != srrv1alpha1.RouteModeDirect {
 		if !routeNetworkReady(ctx, r.Client, srr) {
 			res.Status = metav1.ConditionFalse
 			res.Reason = "NetworkPolicyPending"
@@ -69,7 +79,17 @@ func (r *SharedRouteReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	if r == nil {
 		return nil
 	}
-	if r.Client == nil {
+	if _, enabled := os.LookupEnv("TRAFFIC_ENTRY_UID"); enabled {
+		// Identity, policy acceptance and withdrawal must use live reads.
+		c, err := client.New(mgr.GetConfig(), client.Options{Scheme: mgr.GetScheme(), Mapper: mgr.GetRESTMapper()})
+		if err != nil {
+			return err
+		}
+		r.Client = c
+		if err := setupSystemEntries(mgr, c); err != nil {
+			return err
+		}
+	} else if r.Client == nil {
 		r.Client = mgr.GetClient()
 	}
 	ownedRoute := &unstructured.Unstructured{}
