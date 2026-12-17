@@ -34,6 +34,9 @@ func calculateInstallComputePlan(appConfig *appcfg.ApplicationConfig, nodes []No
 	items := make([]ModePlanResult, 0, len(modes))
 	for _, mode := range modes {
 		req := RequirementFromMode(mode)
+		if mode.Mode == appConfig.SelectedGpuType {
+			req.requiredAffinity = compileNodeSelectors(appConfig.GPUNodeSelectors[""])
+		}
 		result := EvaluateInstallMode(req, nodes)
 		items = append(items, result)
 	}
@@ -85,7 +88,7 @@ func AllocateForInstall(ctx context.Context, c client.Client, appConfig *appcfg.
 			appConfig.OwnerName, appConfig.AppName)
 		return nil, DeleteAllocationsForApp(ctx, c, appConfig.AppName, appConfig.OwnerName)
 	}
-	pressure, err := FetchPressureSnapshot(ctx)
+	pressure, err := fetchLaunchPressure(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -173,7 +176,9 @@ func SelectedRequirement(appConfig *appcfg.ApplicationConfig) (Requirement, bool
 	if !ok {
 		return Requirement{}, false
 	}
-	return RequirementFromMode(mode), true
+	req := RequirementFromMode(mode)
+	req.requiredAffinity = compileNodeSelectors(appConfig.GPUNodeSelectors[""])
+	return req, true
 }
 
 func EvaluateInstallMode(req Requirement, nodes []Node) ModePlanResult {
@@ -181,6 +186,7 @@ func EvaluateInstallMode(req Requirement, nodes []Node) ModePlanResult {
 		return evaluateCPUInstallMode(req, nodes)
 	}
 	matching := matchingNodes(req.Mode, nodes)
+	matching = slices.DeleteFunc(matching, func(n Node) bool { return !req.requiredAffinity.matches(n) })
 	if len(matching) == 0 {
 		return ModePlanResult{ComputeType: req.Mode, Status: StatusNoMatchingNode, Reason: "no_matching_node"}
 	}
@@ -275,18 +281,11 @@ func pickWithinScope(req Requirement, availability *AvailabilityResult, pressure
 
 func evaluateCPUInstallMode(req Requirement, nodes []Node) ModePlanResult {
 	for _, node := range nodes {
-		if usableCPUNodeMemory(node.memoryCapacity) >= req.RequiredMemory {
+		if node.allocatableMemory >= req.RequiredMemory {
 			return ModePlanResult{ComputeType: utils.CPUType, Status: StatusInstallable}
 		}
 	}
 	return ModePlanResult{ComputeType: utils.CPUType, Status: StatusInsufficientResources, Reason: "insufficient_resources"}
-}
-
-func usableCPUNodeMemory(capacity int64) int64 {
-	if capacity < 0 {
-		return -1
-	}
-	return capacity/4*3 + (capacity%4)*3/4
 }
 
 func installCapacityFits(req Requirement, nodes []Node) bool {

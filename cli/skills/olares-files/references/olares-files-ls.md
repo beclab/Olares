@@ -47,6 +47,6 @@ Cloud drives also drop the parent summary and send `modified` and `mode` as the 
 | Symptom | Cause | Fix |
 |---|---|---|
 | `drive extend must be Home, Data, or Common (got "home")` | `drive/home/...` instead of `drive/Home/...` | Use exact casing: `Home`, `Data`, or `Common` |
-| Empty `items` / `data` array on a known-non-empty dir | Wrong identity — the active profile can't see this scope | `olares-cli profile list` and switch with `profile use` |
+| Empty `items` / `data` array on a known-non-empty dir | Wrong identity — the active profile can't see this scope | `olares-cli profile list`, then rerun with `--profile <name>` |
 | Every file reports 0 bytes on a cloud drive | Read `size`, which that namespace does not send | Fall back to `fileSize` |
 | 401/403 | Token rotation or invalidation | See [`../../olares-shared/SKILL.md`](../../olares-shared/SKILL.md) |

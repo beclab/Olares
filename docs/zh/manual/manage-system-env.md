@@ -9,6 +9,8 @@ head:
 
 从 Olares 1.12.2 版本开始，你可以为应用配置系统级环境变量。这样就能全局应用通用设置，而无需为每个应用单独配置。
 
+如需设置邮箱发信，请参阅[配置 SMTP 发信](/zh/manual/configure-smtp)，查看 Gmail、iCloud Mail、Yahoo Mail 和 Fastmail 的完整填写表。
+
 变量主要分为两大类：
 
 | 类别 | 描述 | 权限 |

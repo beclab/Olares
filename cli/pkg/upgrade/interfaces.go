@@ -3,6 +3,7 @@ package upgrade
 import (
 	"github.com/Masterminds/semver/v3"
 	"github.com/beclab/Olares/cli/pkg/core/task"
+	"github.com/beclab/Olares/cli/pkg/terminus"
 )
 
 // upgrader is what one version contributes to each stage of the upgrade flow.
@@ -112,6 +113,7 @@ func stageTasks(u upgrader) map[string][]task.Interface {
 			}
 		}
 	}
+	byStage[StageVerifyCluster] = append(byStage[StageVerifyCluster], &task.LocalTask{Name: "EnsureMasterCalicoMark", Action: new(terminus.EnsureMasterCalicoMark)})
 	return byStage
 }
 

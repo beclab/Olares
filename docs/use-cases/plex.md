@@ -5,9 +5,9 @@ head:
   - - meta
     - name: keywords
       content: Olares, Plex Media Server, personal media library, video streaming, NVIDIA, hardware transcoding, Plex Pass
-app_version: "0.0.14"
-doc_version: "1.3"
-doc_updated: "2026-12-09"
+app_version: "0.0.16"
+doc_version: "1.4"
+doc_updated: "2026-12-11"
 ---
 
 # Organize and play your personal videos with Plex
@@ -21,6 +21,7 @@ In this guide, you will learn how to:
 - Install Plex, choose an acceleration mode, and connect your Plex account.
 - Organize media folders on Olares and choose library types for personal videos, movies, and music.
 - Select playback quality and subtitles in a browser, and check whether hardware transcoding is active.
+- Set the disk space limit for temporary transcode files.
 - Add the local HTTPS address in Plex so a browser or TV on the same LAN can open your library.
 - Connect a Plex client on your phone or computer on another network through LarePass VPN.
 
@@ -304,6 +305,26 @@ On iOS or macOS, allow the VPN configuration if prompted. Wait for the connectio
 4. Open the `Family videos` library and play the travel recording.
 
 To watch in a browser on your computer, keep LarePass VPN enabled and open **Plex Media Server** from Launchpad.
+
+## Limit transcode disk space
+
+Plex uses disk space for temporary files during transcoding. `PLEX_TRANSCODE_SIZE_LIMIT` sets the space limit for these files, with a default of `10Gi` (10 GiB).
+
+To change the limit, use the app's environment variables in Olares Settings. Applying the change restarts Plex and interrupts active playback.
+
+1. Go to **Settings** > **Applications** > **Plex Media Server**.
+2. Under **Environment variables**, click **Manage environment variables**.
+3. Find `PLEX_TRANSCODE_SIZE_LIMIT` and click the edit icon on the right.
+4. Enter a positive whole number followed by `G` or `Gi`, then click **Confirm**. For example, `20G` and `20Gi` both set a 20 GiB limit.
+5. Click **Apply** and wait for Plex to return to **Running**.
+
+:::info If you use Overlay gateway
+Open Plex Account Setup after the restart and click **Refresh local address** to check the current Overlay IP. [Update the saved local HTTPS address](#add-the-address-to-plex) in Plex's **Custom server access URLs** only if the IP has changed.
+:::
+
+:::info If transcode files exceed the limit
+If temporary files exceed the limit, Olares stops Plex and active playback ends. Go to **Settings** > **Applications** > **Plex Media Server** and click **Resume**. The temporary files are cleared when Plex starts again. If this happens repeatedly, increase the limit based on the available disk space.
+:::
 
 ## Use hardware-accelerated transcoding
 

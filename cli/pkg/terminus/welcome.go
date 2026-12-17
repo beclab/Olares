@@ -101,5 +101,6 @@ func (m *WelcomeModule) Init() {
 		Action: new(WelcomeMessage),
 	}
 
-	m.Tasks = append(m.Tasks, waitServicesReady, welcomeMessage)
+	mark := &task.LocalTask{Name: "EnsureMasterCalicoMark", Action: new(EnsureMasterCalicoMark)}
+	m.Tasks = append(m.Tasks, waitServicesReady, mark, welcomeMessage)
 }

@@ -62,15 +62,17 @@ type Config struct {
 
 type Provider struct {
 	cache      ctrlcache.Cache
+	apiReader  client.Reader
 	resources  *message.ProviderResources
 	cfg        *Config
 	synced     atomic.Bool
 	debounceCh chan struct{}
 }
 
-func New(c ctrlcache.Cache, resources *message.ProviderResources, cfg *Config) *Provider {
+func New(c ctrlcache.Cache, apiReader client.Reader, resources *message.ProviderResources, cfg *Config) *Provider {
 	return &Provider{
 		cache:      c,
+		apiReader:  apiReader,
 		resources:  resources,
 		cfg:        cfg,
 		debounceCh: make(chan struct{}, 1),
@@ -310,8 +312,27 @@ func (p *Provider) buildResources(ctx context.Context) (*message.Resources, erro
 		return nil, err
 	}
 	res.Users = users
+	res.RegistryAvailable, err = p.registryAvailable(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if res.RegistryAvailable {
+		res.RegistryPodCIDRs = registryPodCIDRs(ctx, p.apiReader)
+	}
 
 	return res, nil
+}
+
+func (p *Provider) registryAvailable(ctx context.Context) (bool, error) {
+	var svc corev1.Service
+	err := p.cache.Get(ctx, client.ObjectKey{Namespace: "os-platform", Name: "zot"}, &svc)
+	if apierrors.IsNotFound(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("get registry service: %w", err)
+	}
+	return true, nil
 }
 
 // fanOutSharedApps mutates the per-owner apps map so v3 / shared apps

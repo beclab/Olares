@@ -368,6 +368,28 @@ func (n *NodeExecScript) Execute(runtime connector.Runtime) error {
 	return nil
 }
 
+// ConfigureMemoryReclaim persists the node profile and applies it without a reboot.
+type ConfigureMemoryReclaim struct{ common.KubeAction }
+
+func (*ConfigureMemoryReclaim) Execute(runtime connector.Runtime) error {
+	const configure = `set -e
+# Containers share their host kernel and cannot own its reclaim policy.
+if command -v systemd-detect-virt >/dev/null; then
+    if systemd-detect-virt --quiet --container; then exit 0; fi
+elif [ -e /run/systemd/container ] || [ -e /.dockerenv ] || [ -e /run/.containerenv ]; then
+    exit 0
+fi
+install -d /etc/sysctl.d /etc/tmpfiles.d
+printf '%s\n' 'vm.watermark_scale_factor = 320' > /etc/sysctl.d/99-zz-olares-memory.conf
+sysctl -p /etc/sysctl.d/99-zz-olares-memory.conf
+printf '%s\n' 'w- /sys/kernel/mm/lru_gen/min_ttl_ms - - - - 1000' > /etc/tmpfiles.d/olares-memory.conf
+if [ -e /sys/kernel/mm/lru_gen/min_ttl_ms ]; then
+    printf '%s\n' 1000 > /sys/kernel/mm/lru_gen/min_ttl_ms
+fi`
+	_, err := runtime.GetRunner().SudoCmd(configure, false, false)
+	return err
+}
+
 type SymLinkSysconf struct {
 	common.KubeAction
 }
@@ -405,6 +427,8 @@ var (
 		"/etc/etcd.env",
 	}
 	clusterFiles = []string{
+		"/etc/sysctl.d/99-zz-olares-memory.conf",
+		"/etc/tmpfiles.d/olares-memory.conf",
 		"/etc/kubernetes",
 		"/etc/systemd/system/backup-etcd.timer",
 		"/etc/systemd/system/backup-etcd.service",

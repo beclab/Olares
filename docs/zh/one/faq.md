@@ -191,9 +191,9 @@ Olares OS 还包含内置的自动备份机制，用于定期将加密备份到�
 | 带引用的研究报告 | 通过 SearXNG 检索资料，再由本地大语言模型分析 | [Local Deep Research](../use-cases/local-deep-research.md) |
 | 编写和测试代码 | 本地模型配合 Agent 修改文件、运行测试 | [OpenCode](../use-cases/opencode.md)、[Claude Code](../use-cases/claude-code.md) 或 [Codex CLI](../use-cases/codex-cli.md) |
 | 图片和视频创作 | 工作流调用本地模型，生成或编辑图片和视频 | [FlowStudio](../use-cases/flowstudio.md) 或 [ComfyUI](../use-cases/comfyui.md) |
-| 音乐创作 | 本地音乐模型根据歌词和风格提示生成歌曲 | [YuE2 Studio](../use-cases/yue2-studio.md) 或 [Music Studio](../use-cases/music-studio.md) |
+| 音乐创作 | 本地音乐模型根据歌词和风格提示生成歌曲 | [YuE2 Studio](../use-cases/yue2-studio.md) |
 
-更多应用和模型请浏览 [Olares Market](https://market.olares.com)。
+更多应用和模型请浏览 [Olares Market](https://www.olares.com/market/)。
 
 ### 可以在 Olares One 上托管全天运行的 AI Agent 吗？
 
@@ -207,7 +207,7 @@ Olares OS 还包含内置的自动备份机制，用于定期将加密备份到�
 
 Olares Market 提供可直接安装的大语言模型应用，其中的模型与推理引擎组合已在 Olares 上验证。应用已配置好引擎，并会在安装设置时下载所需模型文件。
 
-你可以按对话、编程、图片理解或工具调用等用途选择模型，并检查其内存需求。当前可用模型及能力请查看 [Olares Market](https://market.olares.com)，使用方法请参阅[运行本地大语言模型](../use-cases/llm-base-apps.md)。
+你可以按对话、编程、图片理解或工具调用等用途选择模型，并检查其内存需求。当前可用模型及能力请查看 [Olares Market](https://www.olares.com/market/)，使用方法请参阅[运行本地大语言模型](../use-cases/llm-base-apps.md)。
 
 ### 可以安装新模型或 Market 中没有的模型吗？
 

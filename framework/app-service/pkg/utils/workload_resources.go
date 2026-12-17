@@ -3,6 +3,8 @@ package utils
 import (
 	"strings"
 
+	"helm.sh/helm/v3/pkg/kube"
+
 	"github.com/beclab/Olares/framework/app-service/pkg/constants"
 	v1 "k8s.io/api/apps/v1"
 	batchv1 "k8s.io/api/batch/v1"
@@ -52,13 +54,17 @@ type WorkloadResourceTotals struct {
 // Per-pod effective request/limit for a resource follows the Kubernetes rule
 // max(maxInitContainer, sum(regularContainers)).
 func GetWorkloadResourcesFromChart(chartPath string, values map[string]interface{}) (WorkloadResourceTotals, error) {
-	var totals WorkloadResourceTotals
 	resources, err := GetResourceListFromChart(chartPath, values)
 	if err != nil {
 		klog.Infof("get resourcelist from chart err=%v", err)
-		return totals, err
+		return WorkloadResourceTotals{}, err
 	}
+	return SumWorkloadResources(resources)
+}
 
+// SumWorkloadResources calculates the requested and capped resources from an existing render.
+func SumWorkloadResources(resources kube.ResourceList) (WorkloadResourceTotals, error) {
+	var totals WorkloadResourceTotals
 	add := func(dst *apiresource.Quantity, perPod apiresource.Quantity) {
 		if perPod.IsZero() {
 			return
@@ -82,48 +88,89 @@ func GetWorkloadResourcesFromChart(chartPath string, values map[string]interface
 		add(&totals.LimitsGPUMemBytes, gpuLim)
 	}
 
+	templates, err := RenderedPodTemplates(resources)
+	if err != nil {
+		return totals, err
+	}
+	for i := range templates {
+		accumulate(templates[i].ObjectMeta, templates[i].Spec)
+	}
+	return totals, nil
+}
+
+// WorkloadPodTemplate keeps the scheduling unit and its controller identity together.
+type WorkloadPodTemplate struct {
+	corev1.PodTemplateSpec
+	Workload  metav1.ObjectMeta
+	Replicas  int32
+	DaemonSet bool
+}
+
+func RenderedPodTemplates(resources kube.ResourceList) ([]WorkloadPodTemplate, error) {
+	var templates []WorkloadPodTemplate
 	for _, r := range resources {
-		kind := r.Object.GetObjectKind().GroupVersionKind().Kind
-		switch kind {
+		var t WorkloadPodTemplate
+		t.Replicas = 1
+		switch r.Object.GetObjectKind().GroupVersionKind().Kind {
 		case "Deployment":
 			var d v1.Deployment
 			if err := scheme.Scheme.Convert(r.Object, &d, nil); err != nil {
-				return totals, err
+				return nil, err
 			}
-			accumulate(d.Spec.Template.ObjectMeta, d.Spec.Template.Spec)
+			t.PodTemplateSpec, t.Workload = d.Spec.Template, d.ObjectMeta
+			if d.Spec.Replicas != nil {
+				t.Replicas = *d.Spec.Replicas
+			}
 		case "StatefulSet":
-			var s v1.StatefulSet
-			if err := scheme.Scheme.Convert(r.Object, &s, nil); err != nil {
-				return totals, err
+			var d v1.StatefulSet
+			if err := scheme.Scheme.Convert(r.Object, &d, nil); err != nil {
+				return nil, err
 			}
-			accumulate(s.Spec.Template.ObjectMeta, s.Spec.Template.Spec)
-		case "DaemonSet":
-			var ds v1.DaemonSet
-			if err := scheme.Scheme.Convert(r.Object, &ds, nil); err != nil {
-				return totals, err
+			t.PodTemplateSpec, t.Workload = d.Spec.Template, d.ObjectMeta
+			if d.Spec.Replicas != nil {
+				t.Replicas = *d.Spec.Replicas
 			}
-			accumulate(ds.Spec.Template.ObjectMeta, ds.Spec.Template.Spec)
 		case "ReplicaSet":
-			var rs v1.ReplicaSet
-			if err := scheme.Scheme.Convert(r.Object, &rs, nil); err != nil {
-				return totals, err
+			var d v1.ReplicaSet
+			if err := scheme.Scheme.Convert(r.Object, &d, nil); err != nil {
+				return nil, err
 			}
-			accumulate(rs.Spec.Template.ObjectMeta, rs.Spec.Template.Spec)
+			t.PodTemplateSpec, t.Workload = d.Spec.Template, d.ObjectMeta
+			if d.Spec.Replicas != nil {
+				t.Replicas = *d.Spec.Replicas
+			}
+		case "DaemonSet":
+			var d v1.DaemonSet
+			if err := scheme.Scheme.Convert(r.Object, &d, nil); err != nil {
+				return nil, err
+			}
+			t.PodTemplateSpec, t.Workload = d.Spec.Template, d.ObjectMeta
+			t.DaemonSet = true
 		case "Job":
-			var j batchv1.Job
-			if err := scheme.Scheme.Convert(r.Object, &j, nil); err != nil {
-				return totals, err
+			var d batchv1.Job
+			if err := scheme.Scheme.Convert(r.Object, &d, nil); err != nil {
+				return nil, err
 			}
-			accumulate(j.Spec.Template.ObjectMeta, j.Spec.Template.Spec)
+			t.PodTemplateSpec, t.Workload = d.Spec.Template, d.ObjectMeta
+			if d.Spec.Parallelism != nil {
+				t.Replicas = *d.Spec.Parallelism
+			}
+			if d.Spec.Completions != nil {
+				t.Replicas = min(t.Replicas, *d.Spec.Completions)
+			}
 		case "Pod":
-			var p corev1.Pod
-			if err := scheme.Scheme.Convert(r.Object, &p, nil); err != nil {
-				return totals, err
+			var d corev1.Pod
+			if err := scheme.Scheme.Convert(r.Object, &d, nil); err != nil {
+				return nil, err
 			}
-			accumulate(p.ObjectMeta, p.Spec)
+			t.PodTemplateSpec = corev1.PodTemplateSpec{ObjectMeta: d.ObjectMeta, Spec: d.Spec}
+			t.Workload = d.ObjectMeta
+		default:
+			continue
 		}
+		templates = append(templates, t)
 	}
-	return totals, nil
+	return templates, nil
 }
 
 // podGPUMemoryBytes reports one pod's declared GPU-memory request and limit in

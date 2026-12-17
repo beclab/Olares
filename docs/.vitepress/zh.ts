@@ -308,6 +308,13 @@ const side = {
         {
           text: "设置系统级环境变量",
           link: "/zh/manual/manage-system-env",
+          collapsed: true,
+          items: [
+            {
+              text: "配置 SMTP 发信",
+              link: "/zh/manual/configure-smtp",
+            },
+          ],
         },
         {
           text: "在 Olares 中配置 Hugging Face 访问权限",

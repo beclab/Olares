@@ -5,7 +5,13 @@ import (
 	"errors"
 
 	appv1alpha1 "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
+	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/builder"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/event"
+	"sigs.k8s.io/controller-runtime/pkg/handler"
+	"sigs.k8s.io/controller-runtime/pkg/predicate"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/applifecycle/adapters/ctrlrequeue"
@@ -80,7 +86,7 @@ func outcomeToResult(o runner.ReconcileOutcome) reconcile.Result {
 }
 
 // Setup wires a Reconciler into the given controller-runtime
-// Manager. The registered controller watches TWO sources:
+// Manager. The registered controller watches THREE sources:
 //
 //   - For(&ApplicationManager{}) — informer-driven events (Create /
 //     Update / Delete on any AM in the cluster).
@@ -89,6 +95,12 @@ func outcomeToResult(o runner.ReconcileOutcome) reconcile.Result {
 //     into the in-memory queue and then Requeue, because the
 //     ApplicationManager has not changed yet and the informer
 //     will not enqueue.
+//   - Watches(&Application{}) on Delete only — the paired AM, which
+//     has the same name. Running's Tick self-heals into Uninstalling
+//     when the Application is gone, but nothing else enqueues the AM
+//     when the Application is removed out of band (helm uninstall,
+//     namespace purge), so without this watch the AM stayed Running
+//     until the next informer resync.
 //
 // The `requeuer` argument MUST be the same instance passed to
 // runner.Config.Requeuer. Any drift means a completed workload
@@ -112,5 +124,25 @@ func Setup(mgr ctrl.Manager, r *runner.Runner, requeuer *ctrlrequeue.Requeuer) e
 		Named(controllerName).
 		For(&appv1alpha1.ApplicationManager{}).
 		WatchesRawSource(requeuer.Source()).
+		Watches(&appv1alpha1.Application{},
+			handler.EnqueueRequestsFromMapFunc(applicationToAM),
+			builder.WithPredicates(applicationDeleted)).
 		Complete(&Reconciler{Runner: r})
+}
+
+// applicationToAM maps an Application to its ApplicationManager.
+// Both are named {namespace}-{app} (AppResourceName and
+// FmtAppMgrName), and Runner.buildWorld looks the Application up by
+// the AM name, so the mapping is the identity on the name.
+func applicationToAM(_ context.Context, o client.Object) []reconcile.Request {
+	return []reconcile.Request{{NamespacedName: types.NamespacedName{Name: o.GetName()}}}
+}
+
+// applicationDeleted passes only Application deletions. Creates and
+// updates are driven by the AM itself; the runner never needs them.
+var applicationDeleted = predicate.Funcs{
+	CreateFunc:  func(event.CreateEvent) bool { return false },
+	UpdateFunc:  func(event.UpdateEvent) bool { return false },
+	DeleteFunc:  func(event.DeleteEvent) bool { return true },
+	GenericFunc: func(event.GenericEvent) bool { return false },
 }

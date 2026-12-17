@@ -192,7 +192,7 @@ Video downloads can fail due to network issues or anti-bot protections on the so
 
 To invite users by email, configure the system SMTP settings in Olares. Karakeep uses the system SMTP settings by default.
 
-1. Open Settings, and then go to **Advanced** > **System environment variables**.
+1. Open **Settings**, and then go to **Advanced** > **Manage system environment variables**.
 2. Set the following system SMTP variables according to the SMTP settings provided by your mail provider:
 
    - `OLARES_USER_SMTP_ENABLED`: Set to `true`.
@@ -202,7 +202,7 @@ To invite users by email, configure the system SMTP settings in Olares. Karakeep
    - `OLARES_USER_SMTP_PASSWORD`: SMTP password or app password.
    - `OLARES_USER_SMTP_FROM_ADDRESS`: Sender email address.
 
-   For most mail providers, these variables are enough. If your provider requires specific SSL/TLS settings, also configure the related SMTP security variables as instructed by the provider.
+   Also set the encryption variables to match the port. See [Configure SMTP for outgoing email](/manual/configure-smtp) for complete provider settings and app password instructions.
 
 3. Click **Apply**. Karakeep restarts for the new SMTP settings to take effect.
 

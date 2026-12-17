@@ -211,6 +211,21 @@ func main() {
 		os.Exit(1)
 	}
 
+	if err = (&controllers.BluetoothSessionReconciler{
+		Client: mgr.GetClient(),
+	}).SetupWithManager(mgr); err != nil {
+		setupLog.Error(err, "Unable to create controller", "controller", "BluetoothSession")
+		os.Exit(1)
+	}
+
+	if err = (&controllers.DeviceAccessGrantReconciler{
+		Client: mgr.GetClient(),
+		Scheme: mgr.GetScheme(),
+	}).SetupWithManager(mgr); err != nil {
+		setupLog.Error(err, "Unable to create controller", "controller", "DeviceAccessGrant")
+		os.Exit(1)
+	}
+
 	// ---------------------------------------------------------------
 	// applifecycle Runner wiring — LIVE MODE (cutover complete).
 	//
@@ -296,8 +311,8 @@ func main() {
 		Engine: runnerEngine,
 		// LIVE k8sstore. Runner is the sole writer of AM.Status.
 		AMStore:       k8sstore.New(mgr.GetClient()),
-		WorkloadOps:   helmops.New(mgr.GetClient(), config),
-		Validator:     computevalidator.New(mgr.GetClient(), notify),
+		WorkloadOps:   helmops.New(mgr.GetClient(), config, helmops.WithUpgradeReader(mgr.GetAPIReader())),
+		Validator:     computevalidator.New(mgr.GetClient(), notify, computevalidator.WithKubeConfig(mgr.GetConfig())),
 		ImagePuller:   imgpull.New(mgr.GetClient(), refResolver),
 		Recorder:      runnerRecorder,
 		Clock:         realclock.New(),

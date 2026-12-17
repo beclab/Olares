@@ -247,3 +247,4 @@ Both methods will apply and load the latest configuration from the ConfigMap or 
 ## Learn more
 
 - [System environment variables](/manual/manage-system-env)
+- [Configure SMTP for outgoing email](/manual/configure-smtp)

@@ -54,7 +54,7 @@ spec:
           effect: NoSchedule
       containers:
         - name: generic-device-plugin
-          image: beclab/generic-device-plugin:0.0.3
+          image: beclab/generic-device-plugin:0.0.4
           imagePullPolicy: IfNotPresent
           args:
             - --platform-devices
@@ -89,6 +89,9 @@ spec:
             - name: udev
               mountPath: /run/udev
               readOnly: true
+            - name: audio-broker
+              mountPath: /run/olares-audio-broker
+              readOnly: true
       volumes:
         - name: device-plugin
           hostPath:
@@ -105,5 +108,9 @@ spec:
         - name: udev
           hostPath:
             path: /run/udev
+        - name: audio-broker
+          hostPath:
+            path: /run/olares-audio-broker
+            type: DirectoryOrCreate
   updateStrategy:
     type: RollingUpdate

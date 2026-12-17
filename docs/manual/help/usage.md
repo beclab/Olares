@@ -15,7 +15,7 @@ Find answers to common questions about daily usage, applications, and system man
 
 ### What apps can I run in Olares?
 
-The [Olares Market](https://market.olares.com/) maintains popular open-source apps like Ollama, ComfyUI, and Open WebUI.
+The [Olares Market](https://www.olares.com/market/) maintains popular open-source apps like Ollama, ComfyUI, and Open WebUI.
 
 If you have Docker experience, you can package apps not listed in the Olares Market as [Olares Application Charts](../../developer/develop/package/chart.md) and test them on your own Olares device.
 

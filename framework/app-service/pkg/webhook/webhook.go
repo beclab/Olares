@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/apiserver/api"
 	"github.com/beclab/Olares/framework/app-service/pkg/appcfg"
@@ -95,7 +96,67 @@ func New(config *rest.Config) (*Webhook, error) {
 
 // GetAppConfig get app config by namespace.
 func (wh *Webhook) GetAppConfig(namespace string) (appMgr *v1alpha1.ApplicationManager, appConfig *appcfg.ApplicationConfig, isShared, isSharedApp bool, err error) {
-	return GetAppConfigForNamespace(context.TODO(), wh.dynamicClient, wh.kubeClient, namespace)
+	ctx, cancel := context.WithTimeout(context.Background(), appConfigLookupTimeout)
+	defer cancel()
+	return GetAppConfigForNamespace(ctx, wh.dynamicClient, wh.kubeClient, namespace)
+}
+
+// appConfigLookupTimeout bounds the API reads behind one admission
+// lookup, so a slow API server fails the lookup instead of holding the
+// admission request until the webhook's own deadline.
+const appConfigLookupTimeout = 10 * time.Second
+
+const nsOwnerLabel = "bytetrade.io/ns-owner"
+
+// candidateAppNames returns the app names an ApplicationManager for
+// namespace could carry, derived from the namespace naming rules:
+// {app}-{owner} for a per-user app, {app}-shared for a shared app and
+// {app}-middleware for a middleware. An ApplicationManager is named
+// {namespace}-{app} (FmtAppMgrName), so each candidate is one direct Get.
+// user-space-* holds several system apps and derives nothing.
+func candidateAppNames(ns *corev1.Namespace) []string {
+	if ns == nil {
+		return nil
+	}
+	name := ns.Name
+	owner := strings.TrimSpace(ns.Labels[nsOwnerLabel])
+	if strings.HasPrefix(name, "user-space-") {
+		return nil
+	}
+	var out []string
+	add := func(suffix string) {
+		if suffix == "" || !strings.HasSuffix(name, suffix) {
+			return
+		}
+		if app := strings.TrimSuffix(name, suffix); app != "" && !slices.Contains(out, app) {
+			out = append(out, app)
+		}
+	}
+	if owner != "" {
+		add("-" + owner)
+	}
+	add("-shared")
+	add("-middleware")
+	return out
+}
+
+// directAppManager looks up the ApplicationManager for namespace by name
+// instead of listing every one. It returns nil when no candidate matches,
+// and the caller falls back to the full list.
+func directAppManager(ctx context.Context, appClient versioned.Interface, ns *corev1.Namespace) (*v1alpha1.ApplicationManager, error) {
+	for _, app := range candidateAppNames(ns) {
+		am, err := appClient.AppV1alpha1().ApplicationManagers().Get(ctx, ns.Name+"-"+app, metav1.GetOptions{})
+		if apierrors.IsNotFound(err) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if am.Spec.AppNamespace == ns.Name && (am.Spec.Type == v1alpha1.App || am.Spec.Type == v1alpha1.Middleware) {
+			return am, nil
+		}
+	}
+	return nil, nil
 }
 
 // GetAppConfigForNamespace resolves the application that owns namespace,
@@ -116,6 +177,29 @@ func (wh *Webhook) GetAppConfig(namespace string) (appMgr *v1alpha1.ApplicationM
 // inject the generated fakes.
 func GetAppConfigForNamespace(ctx context.Context, appClient versioned.Interface, kubeClient kubernetes.Interface, namespace string) (
 	appMgr *v1alpha1.ApplicationManager, appConfig *appcfg.ApplicationConfig, isShared, isSharedApp bool, err error) {
+	ns, err := kubeClient.CoreV1().Namespaces().Get(ctx, namespace, metav1.GetOptions{})
+	if err != nil {
+		klog.Error("failed to get namespace, namespace=", namespace, " err=", err)
+		return nil, nil, false, false, err
+	}
+
+	// Fast path: the ApplicationManager named after this namespace. It
+	// is still a live read, so a just-installed app is found as before.
+	am, err := directAppManager(ctx, appClient, ns)
+	if err != nil {
+		return nil, nil, false, false, err
+	}
+	if am != nil {
+		var cfg appcfg.ApplicationConfig
+		if err := json.Unmarshal([]byte(am.Spec.Config), &cfg); err != nil {
+			return nil, nil, false, false, err
+		}
+		isShared, isSharedApp = resolveSharedFlags(ns, am)
+		return am, &cfg, isShared, isSharedApp, nil
+	}
+
+	// Slow path: namespaces whose app the name does not reveal
+	// (user-space-*, a shared server namespace of another app).
 	list, err := appClient.AppV1alpha1().ApplicationManagers().List(ctx, metav1.ListOptions{})
 	if err != nil {
 		return nil, nil, false, false, err
@@ -124,12 +208,6 @@ func GetAppConfigForNamespace(ctx context.Context, appClient versioned.Interface
 	sort.Slice(sorted, func(i, j int) bool {
 		return sorted[j].CreationTimestamp.Before(&sorted[i].CreationTimestamp)
 	})
-
-	ns, err := kubeClient.CoreV1().Namespaces().Get(ctx, namespace, metav1.GetOptions{})
-	if err != nil {
-		klog.Error("failed to get namespace, namespace=", namespace, " err=", err)
-		return nil, nil, false, false, err
-	}
 
 	refAppName := ns.Labels[constants.ApplicationNameLabel]
 	sharedNamespace := ns.Labels["bytetrade.io/ns-shared"]

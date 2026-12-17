@@ -142,6 +142,10 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
                   ]
                 },
                 {
+                  text: "OpenMausBot",
+                  link: "/use-cases/openmausbot",
+                },
+                {
                   text: "Claude Code",
                   link: "/use-cases/claude-code",
                 },
@@ -158,10 +162,6 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
                   link: "/use-cases/pool-cli",
                 },                
                 {
-                  text: "Paperclip",
-                  link: "/use-cases/paperclip",
-                },
-                {
                   text: "DeerFlow 2.0",
                   link: "/use-cases/deerflow2",
                 },
@@ -176,6 +176,24 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
                 {
                   text: "NOFX",
                   link: "/use-cases/nofx",
+                },
+              ],
+            },
+            {
+              text: "Agent teams",
+              collapsed: true,
+              items: [
+                {
+                  text: "Multica",
+                  link: "/use-cases/multica",
+                },
+                {
+                  text: "Paperclip",
+                  link: "/use-cases/paperclip",
+                },
+                {
+                  text: "Suparagent",
+                  link: "/use-cases/suparagent",
                 },
               ],
             },
@@ -326,6 +344,10 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
               collapsed: true,
               items: [
                 {
+                  text: "H3 Image",
+                  link: "/use-cases/h3-image",
+                },
+                {
                   text: "Qwen Image 2.1",
                   link: "/use-cases/qwen-image-2.1",
                 },
@@ -364,10 +386,6 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
                 {
                   text: "IndexTTS2",
                   link: "/use-cases/indextts2",
-                },
-                {
-                  text: "Music Studio",
-                  link: "/use-cases/music-studio",
                 },
                 {
                   text: "Speaches",
@@ -593,6 +611,10 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
               link: "/use-cases/rna-sequencing",
             },
             {
+              text: "Sim",
+              link: "/use-cases/sim",
+            },
+            {
               text: "OnlyOffice",
               link: "/use-cases/onlyoffice",
               collapsed: true,
@@ -662,6 +684,13 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
             {
               text: "SearXNG",
               link: "/use-cases/searxng",
+              collapsed: true,
+              items: [
+                {
+                  text: "Migration guide",
+                  link: "/use-cases/searxng-migration",
+                },
+              ],
             },
             {
               text: "Home Assistant",
