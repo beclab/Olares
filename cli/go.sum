@@ -46,12 +46,12 @@ github.com/asaskevich/govalidator v0.0.0-20230301143203-a9d515a09cc2 h1:DklsrG3d
 github.com/asaskevich/govalidator v0.0.0-20230301143203-a9d515a09cc2/go.mod h1:WaHUgvxTVq04UNunO+XhnAqY/wQc+bxr74GqbsZ/Jqw=
 github.com/beclab/Olares/framework/app-service v0.0.0-20260311124303-23a6533bc2ad h1:nmQCNbJNtgTqcusySeeyd9LQOK2jyk78QAjzmvyyPYg=
 github.com/beclab/Olares/framework/app-service v0.0.0-20260311124303-23a6533bc2ad/go.mod h1:D9wl7y3obLqXMqfubMROMgdxWAwInnKNrFC//d0nyIA=
-github.com/beclab/api v0.0.27-0.20260929062526-d281261cdff4 h1:8cFDNx0TxzGhwN5rW49vD6cfOTFG/Zgh3agN/eZoEtM=
-github.com/beclab/api v0.0.27-0.20260929062526-d281261cdff4/go.mod h1:okd0RExsvSsuW5MsRh7v56Xex3vi5B26xHOGH3LT6yQ=
+github.com/beclab/api v0.0.28-0.20261217125554-64e17a279880 h1:mT47DYBTnMtYBfM6M5D1HFlSB/VqCC+sv7V+DhHNkAA=
+github.com/beclab/api v0.0.28-0.20261217125554-64e17a279880/go.mod h1:dkmA/71p/GxiHjFCV9nAxp3PdEegP6d2zzs/7hygj/A=
 github.com/beclab/backup/sdk v0.2.0 h1:TVLj5NX1C2SEcRuvMpElsj9Xem3VY+rKsqJp3iW/sJ8=
 github.com/beclab/backup/sdk v0.2.0/go.mod h1:D9ynQqrlRKrgkBqO/5SEVTZ3ACVGSNB7YiHv8N9lvpw=
-github.com/beclab/oac v0.0.1 h1:21rq6I1RDzW+nGuKmfJ9ZJQi4l1r66gZOHYHPooX0Io=
-github.com/beclab/oac v0.0.1/go.mod h1:+fUhFSOgmMlU/wRrLQkadc/CwI9cm3ruZDdBA0fGapc=
+github.com/beclab/oac v0.0.3 h1:TQsOzIIi+xoT7+A9LfZiQDQxiIKQosrj55UIzx0PPk0=
+github.com/beclab/oac v0.0.3/go.mod h1:+fUhFSOgmMlU/wRrLQkadc/CwI9cm3ruZDdBA0fGapc=
 github.com/beorn7/perks v1.0.1 h1:VlbKKnNfV8bJzeqoa4cOKqO6bYr3WgKZxO8Z16+hsOM=
 github.com/beorn7/perks v1.0.1/go.mod h1:G2ZrVWU2WbWT9wwq4/hrbKbnv/1ERSJQ0ibhJ6rlkpw=
 github.com/blang/semver/v4 v4.0.0 h1:1PFHFE6yCCTv8C1TeyNNarDzntLi7wMI5i/pzqYIsAM=
