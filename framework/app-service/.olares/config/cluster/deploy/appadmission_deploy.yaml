@@ -126,6 +126,11 @@ spec:
         - configMapRef:
             name: login-olares-cli-allow-list
         env:
+        {{- if (default dict .Values.trafficEntry).automatic }}
+        {{- if not .Values.trafficEntry.routes }}{{ fail "automatic Entry requires protected routes" }}{{ end }}
+        - name: TRAFFIC_ENTRY_UID
+          value: {{ required "missing traffic installation" .Values.traffic.uid | quote }}
+        {{- end }}
         - name: TRAFFIC_GUARD_UID
           value: "auto"
         - name: SHARED_LIB_PATH
