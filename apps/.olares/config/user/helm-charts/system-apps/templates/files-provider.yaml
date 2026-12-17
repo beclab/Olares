@@ -30,7 +30,7 @@ metadata:
     provider-registry-ref: {{ .Values.bfl.username }}/settings
     provider-service-ref: files-service.os-framework:80
 rules:
-- nonResourceURLs: 
+- nonResourceURLs:
   - "/api/resources/*"
   - "/api/nodes/*"
   verbs: ["*"]
@@ -46,7 +46,7 @@ metadata:
     # the routes only services may use, e.g. /api/search/get_directory/.
     provider-service-ref: files-service.os-framework:8081
 rules:
-- nonResourceURLs: 
+- nonResourceURLs:
   - "/provider/query_file"
   - "/provider/get_search_folder_status"
   - "/provider/update_search_folder_paths"
@@ -71,7 +71,7 @@ metadata:
     provider-registry-ref: user-system-{{ .Values.bfl.username }}/media-server-service
     provider-service-ref: media-server-service.os-framework:9090
 rules:
-- nonResourceURLs: 
+- nonResourceURLs:
   - "/System/Configuration/encoding"
   verbs: ["*"]
 
@@ -113,18 +113,3 @@ roleRef:
 subjects:
 - kind: User
   name: '{{ .Values.bfl.username }}'
-
-
----
-apiVersion: v1
-kind: Service
-metadata:
-  name: files
-  namespace: user-space-{{ .Values.bfl.username }}
-spec:
-  type: ExternalName
-  externalName: system-server.user-system-{{ .Values.bfl.username }}.svc.cluster.local
-  ports:
-    - protocol: TCP
-      port: 28080
-      targetPort: 28080
