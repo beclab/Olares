@@ -1,6 +1,10 @@
 ---
 outline: [2, 3]
 description: 在 Olares 中配置 Hugging Face 访问权限，让应用下载受限模型或私有模型。了解如何申请模型访问权限、创建只读令牌、填写系统变量并检查下载结果。
+head:
+  - - meta
+    - name: keywords
+      content: Olares, Hugging Face 令牌, 受限模型, 私有模型, 只读令牌, 系统环境变量, OLARES_SYSTEM_HUGGINGFACE_TOKEN
 ---
 # 配置 Hugging Face 访问权限
 

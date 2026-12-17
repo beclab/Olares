@@ -1,6 +1,10 @@
 ---
 outline: [2, 3]
 description: Configure Hugging Face access in Olares so apps can download gated or private models. Request model access, create a read token, and set the system variable.
+head:
+  - - meta
+    - name: keywords
+      content: Olares, Hugging Face token, gated models, private models, read token, system environment variables, OLARES_SYSTEM_HUGGINGFACE_TOKEN
 ---
 # Set up Hugging Face access
 
