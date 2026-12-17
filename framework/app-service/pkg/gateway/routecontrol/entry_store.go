@@ -106,13 +106,7 @@ func verifyEntryGrant(ctx context.Context, c client.Reader, namespace string, ui
 	if err := c.Get(ctx, key, grant); err != nil {
 		return err
 	}
-	want := map[string]any{
-		"from": []any{
-			map[string]any{"group": gatewayGVK.Group, "kind": "HTTPRoute", "namespace": namespace},
-			map[string]any{"group": securityPolicyGVK.Group, "kind": "SecurityPolicy", "namespace": namespace},
-		},
-		"to": []any{map[string]any{"group": "", "kind": "Service", "name": authBackend}},
-	}
+	want := entryGrantSpec(namespace)
 	if uid == "" || grant.GetUID() != uid || grant.GetDeletionTimestamp() != nil || !reflect.DeepEqual(grant.Object["spec"], want) {
 		return fmt.Errorf("unbound Entry verification grant")
 	}
@@ -174,6 +168,13 @@ func entryDependencies(ctx context.Context, c client.Reader, r *srr.SharedRouteR
 		}
 	}
 	service := func(namespace, name string, uid types.UID, port int32) error {
+		if ownerPin := grant.GetAnnotations()[entryOwnerKey]; ownerPin != "" {
+			actual, err := receiverUID(ctx, c, namespace, name, port)
+			if err != nil || actual != uid || ownerPin != string(b.OwnerUID) || ns.Labels["bytetrade.io/ns-owner"] != b.Owner || ns.Labels["bytetrade.io/ns-type"] != "user-space" {
+				return fmt.Errorf("unbound system receiver")
+			}
+			return nil
+		}
 		var svc core.Service
 		if err := c.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, &svc); err != nil {
 			return err
@@ -257,4 +258,14 @@ func reconcileEntry(ctx context.Context, c client.Client, r *srr.SharedRouteRegi
 		reason = desktopReady
 	}
 	return ReconcileResult{Status: metav1.ConditionTrue, Reason: reason, Message: "Entry references accepted", HTTPRouteName: r.Name}, nil
+}
+
+func entryGrantSpec(namespace string) map[string]any {
+	return map[string]any{
+		"from": []any{
+			map[string]any{"group": gatewayGVK.Group, "kind": "HTTPRoute", "namespace": namespace},
+			map[string]any{"group": securityPolicyGVK.Group, "kind": "SecurityPolicy", "namespace": namespace},
+		},
+		"to": []any{map[string]any{"group": "", "kind": "Service", "name": authBackend}},
+	}
 }
