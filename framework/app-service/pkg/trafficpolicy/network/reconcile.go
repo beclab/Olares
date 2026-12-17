@@ -195,7 +195,12 @@ func ReadyForRoute(p *net.NetworkPolicy, ns *core.Namespace, key, proof string) 
 		return false
 	}
 	c, err := releaseCatalog()
-	if err != nil || (p.Name != UpstreamIngress && p.Name != ProxyIngress) || p.Annotations[TemplateKey] != c.Digest || p.Annotations[InstallationKey] == "" || !equality.Semantic.DeepEqual(p.Spec, c.policies[p.Name].Spec) {
+	if err != nil || (p.Name != UpstreamIngress && p.Name != ProxyIngress) || p.Annotations[TemplateKey] != c.Digest || p.Annotations[InstallationKey] == "" {
+		return false
+	}
+	want := c.policies[p.Name]
+	partitionIngress(&want, ns)
+	if !equality.Semantic.DeepEqual(p.Spec, want.Spec) {
 		return false
 	}
 	var refs map[string]string

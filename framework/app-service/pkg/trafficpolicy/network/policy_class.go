@@ -26,6 +26,7 @@ type policyProfile struct {
 // load before reconciliation can prune anything. Keep native selectors intact.
 var required = map[string]policyProfile{
 	// Isolation, mesh transport and gateway bootstrap.
+	"os-mesh/mesh-control":        {baseline, "none"},
 	"integration-mesh-inbound":    {baseline, "none"},
 	"infisical-mesh-inbound":      {baseline, "none"},
 	"mesh-inbound":                {baseline, "none"},
@@ -52,9 +53,9 @@ var required = map[string]policyProfile{
 	"middleware-np":        {nonMesh, "mixed"},
 	"system-middleware-np": {nonMesh, "mixed"},
 
+	"files-np": {nonMesh, "none"},
 	// Direct application access. Review unbounded ports and OTLP/gRPC
 	// independently before withdrawing the corresponding HTTP grants.
-	"files-np":                   {httpCompat, "mixed"},
 	"system-provider-np":         {httpCompat, "mixed"},
 	"opentelemetry-collector-np": {httpCompat, "mixed"},
 }

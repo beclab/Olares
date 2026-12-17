@@ -11,6 +11,8 @@ spec:
       podSelector:
         matchLabels:
           tier: bfl
+    ports:
+    - {protocol: TCP, port: 445}
   podSelector:
     matchLabels:
       app: files

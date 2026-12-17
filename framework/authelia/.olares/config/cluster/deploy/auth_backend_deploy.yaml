@@ -249,6 +249,7 @@ spec:
         app: authelia-backend
       annotations:
         linkerd.io/inject: enabled
+        config.linkerd.io/default-inbound-policy: all-authenticated
         config.linkerd.io/proxy-enable-native-sidecar: "true"
     spec:
       serviceAccountName: authelia-backend
