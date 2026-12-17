@@ -11,7 +11,9 @@ import (
 	"time"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/access"
+	gateway "github.com/beclab/Olares/framework/app-service/pkg/gateway"
 	srr "github.com/beclab/Olares/framework/app-service/pkg/gateway/v1alpha1"
+	application "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
 	apps "k8s.io/api/apps/v1"
 	core "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -114,8 +116,9 @@ func enrollGrant(ctx context.Context, c client.Client, ns *core.Namespace, owner
 	}
 	for i := range routes.Items {
 		r := &routes.Items[i]
-		target, fixed := systems[r.Name]
-		if !fixed || r.UID == "" {
+		_, fixed := systems[r.Name]
+		tenantSpace := ns.Name == "user-space-"+owner.Owner
+		if fixed != tenantSpace || r.UID == "" || !fixed && r.Spec.EntranceClass != srr.EntranceClassApplication {
 			continue
 		}
 		// Preserve only an already enrolled UID during withdrawal. A matching
@@ -123,10 +126,7 @@ func enrollGrant(ctx context.Context, c client.Client, ns *core.Namespace, owner
 		if previous[r.Name] == r.UID {
 			ids[r.Name] = r.UID
 		}
-		if r.Labels[ManagedByLabel] != ManagedByValue || r.Labels["gateway.olares.io/system-plane"] != "true" {
-			continue
-		}
-		uid, err := receiverUID(ctx, c, ns.Name, target.service, target.port)
+		uid, err := routeReceiver(ctx, c, r, owner)
 		if err != nil {
 			if !apierrors.IsNotFound(err) {
 				klog.ErrorS(err, "Entry receiver not enrolled", "namespace", ns.Name, "route", r.Name)
@@ -177,8 +177,9 @@ func entryTenant(ctx context.Context, c client.Client, name, scope string, pin, 
 		return nil, err
 	}
 	uid, _, _ := strings.Cut(scope, "/")
-	tenant := strings.TrimPrefix(name, "user-space-")
-	if uid == "" || uid != string(ns.UID) || ns.DeletionTimestamp != nil || ns.Status.Phase != core.NamespaceActive || ns.Labels["bytetrade.io/ns-type"] != "user-space" || ns.Labels["bytetrade.io/ns-owner"] != tenant {
+	tenant := ns.Labels["bytetrade.io/ns-owner"]
+	userSpace := strings.HasPrefix(name, "user-space-")
+	if uid == "" || uid != string(ns.UID) || ns.DeletionTimestamp != nil || ns.Status.Phase != core.NamespaceActive || tenant == "" || userSpace && (ns.Labels["bytetrade.io/ns-type"] != "user-space" || name != "user-space-"+tenant) || !userSpace && (strings.HasPrefix(name, "os-") || strings.HasPrefix(name, "user-system-")) {
 		return nil, fmt.Errorf("invalid Entry tenant namespace")
 	}
 	b, err := entryOwner(ctx, c, tenant)
@@ -230,7 +231,7 @@ func SyncSystemEntries(ctx context.Context, c client.Client, control *core.Names
 		}
 	}
 	for name, v := range names {
-		if !strings.HasPrefix(name, "user-space-") {
+		if strings.HasPrefix(name, "os-") || strings.HasPrefix(name, "user-system-") {
 			continue
 		}
 		ids, err := entryTenant(ctx, c, name, v, control.UID, auth, now, routes[name])
@@ -258,4 +259,86 @@ func SyncSystemEntries(ctx context.Context, c client.Client, control *core.Names
 	control.Annotations[access.Group+"/entry-writer"] = string(sa.UID)
 	control.Annotations[access.Group+"/entry-hosts"] = strings.Join(hosts, ",")
 	return nil
+}
+
+// Bind application entrances to the installed workload, independently of
+// the SRR writer. Replacing the account or backing controller revokes it.
+func routeReceiver(ctx context.Context, c client.Reader, r *srr.SharedRouteRegistry, b EntryBinding) (types.UID, error) {
+	if target, fixed := systems[r.Name]; fixed {
+		if r.Labels[ManagedByLabel] != ManagedByValue || r.Labels["gateway.olares.io/system-plane"] != "true" {
+			return "", fmt.Errorf("foreign system entry")
+		}
+		return receiverUID(ctx, c, r.Namespace, target.service, target.port)
+	}
+	owner := meta.GetControllerOf(r)
+	if b.CreatorUID != "" || owner == nil || len(r.OwnerReferences) != 1 || owner.Kind != "Application" || owner.APIVersion != application.GroupVersion.String() || owner.UID == "" ||
+		r.Labels["app.kubernetes.io/managed-by"] != "app-service" || r.Labels["gateway.olares.io/system-plane"] != "" {
+		return "", fmt.Errorf("foreign application entry")
+	}
+	var app application.Application
+	if err := c.Get(ctx, client.ObjectKey{Name: owner.Name}, &app); err != nil {
+		return "", err
+	}
+	a := app.Spec
+	if app.UID != owner.UID || app.DeletionTimestamp != nil || a.IsSysApp || a.Owner != b.Owner || a.Namespace != r.Namespace || a.DeploymentName == "" || app.Name != application.AppResourceName(a.Name, r.Namespace) {
+		return "", fmt.Errorf("unregistered application owner")
+	}
+	var svc core.Service
+	if err := c.Get(ctx, client.ObjectKey{Namespace: r.Namespace, Name: r.Spec.Upstream.ServiceName}, &svc); err != nil {
+		return "", err
+	}
+	if svc.UID == "" || svc.DeletionTimestamp != nil || svc.Spec.Type != core.ServiceTypeClusterIP || svc.Spec.PublishNotReadyAddresses || len(svc.Spec.Selector) == 0 {
+		return "", fmt.Errorf("unbound application service")
+	}
+	var found bool
+	for i, e := range a.Entrances {
+		if gateway.ResourceNameForEntranceApp(strings.ToLower(a.Appid), e.Name) != r.Name {
+			continue
+		}
+		if found || e.Host != svc.Name || e.Port != r.Spec.Upstream.Port {
+			return "", fmt.Errorf("unexpected entrance target")
+		}
+		expected, err := gateway.ApplicationAuthorities(&app, i, b.Zone)
+		if err != nil || !slices.Equal(expected, r.Spec.HostPatterns) {
+			return "", fmt.Errorf("unregistered entrance host")
+		}
+		found = true
+	}
+	if !found || !slices.ContainsFunc(svc.Spec.Ports, func(p core.ServicePort) bool { return p.Port == r.Spec.Upstream.Port && p.Protocol == core.ProtocolTCP }) {
+		return "", fmt.Errorf("missing application entrance")
+	}
+	var d apps.Deployment
+	var s apps.StatefulSet
+	key := client.ObjectKey{Namespace: r.Namespace, Name: a.DeploymentName}
+	var pod *core.PodTemplateSpec
+	var uid types.UID
+	var selector *meta.LabelSelector
+	if err := c.Get(ctx, key, &d); err == nil && d.DeletionTimestamp == nil {
+		pod, uid, selector = &d.Spec.Template, d.UID, d.Spec.Selector
+	} else if apierrors.IsNotFound(err) {
+		if err = c.Get(ctx, key, &s); err != nil {
+			return "", err
+		}
+		if s.DeletionTimestamp == nil {
+			pod, uid, selector = &s.Spec.Template, s.UID, s.Spec.Selector
+		}
+	} else if err != nil {
+		return "", err
+	}
+	if pod == nil || uid == "" || string(uid) != app.Annotations[access.WorkloadKey] || selector == nil || len(selector.MatchExpressions) > 0 ||
+		!maps.Equal(svc.Spec.Selector, selector.MatchLabels) || pod.Spec.HostNetwork || pod.Annotations["linkerd.io/inject"] != "enabled" {
+		return "", fmt.Errorf("unbound application workload")
+	}
+	var sa core.ServiceAccount
+	key.Name = app.Annotations[access.AccountNameKey]
+	if key.Name == "" || key.Name == "default" || pod.Spec.ServiceAccountName != key.Name {
+		return "", fmt.Errorf("invalid application identity")
+	}
+	if err := c.Get(ctx, key, &sa); err != nil {
+		return "", err
+	}
+	if sa.UID == "" || sa.DeletionTimestamp != nil || string(sa.UID) != app.Annotations[access.AccountKey] {
+		return "", fmt.Errorf("application account changed")
+	}
+	return svc.UID, nil
 }
