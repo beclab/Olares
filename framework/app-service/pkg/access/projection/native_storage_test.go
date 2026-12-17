@@ -1,0 +1,237 @@
+//go:build accessenvtest
+
+package projection
+
+import (
+	"fmt"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/beclab/Olares/framework/app-service/pkg/access"
+	app "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
+	"github.com/stretchr/testify/require"
+	apps "k8s.io/api/apps/v1"
+	core "k8s.io/api/core/v1"
+	discovery "k8s.io/api/discovery/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/intstr"
+	"k8s.io/apimachinery/pkg/util/yaml"
+	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/utils/ptr"
+	"sigs.k8s.io/controller-runtime/pkg/envtest"
+)
+
+const desktopYAML = `apiVersion: access.olares.io/v1alpha2
+kind: AppCapabilitySet
+metadata: {name: app-service-api-v1, namespace: os-app-access}
+spec:
+  target: {namespace: os-framework, service: app-service, portName: api, serviceAccount: app-service-runtime}
+  capabilities:
+    - name: read-system-envs
+      method: GET
+      path: /app-service/v1/systemenvs
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+---
+apiVersion: access.olares.io/v1alpha2
+kind: AppAccessPolicy
+metadata: {name: desktop-read-system-envs, namespace: os-app-access}
+spec:
+  system:
+    source: {namespaceType: UserSpace, application: olares-app, serviceAccount: system-frontend}
+    targetRef: app-service-api-v1
+    capabilities: [read-system-envs]
+  desiredState: Active
+`
+
+// A real API server stores, defaults and re-reads both layers. The test
+// supplies controller-owned Pods and status because envtest has no kubelet.
+func TestNativeDesktopPublication(t *testing.T) {
+	paths, err := filepath.Glob("../../../.olares/config/cluster/crds/*.access.olares.io.yaml")
+	require.NoError(t, err)
+	paths = append(paths, "../../../.olares/config/cluster/crds/app.bytetrade.io_applications.yaml")
+	for _, gvr := range meshResources {
+		paths = append(paths, "../../../../app-gateway/.olares/config/cluster/crds/"+gvr.Resource+"."+gvr.Group+".yaml")
+	}
+	env := &envtest.Environment{UseExistingCluster: ptr.To(false), ErrorIfCRDPathMissing: true, CRDDirectoryPaths: paths}
+	cfg, err := env.Start()
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, env.Stop()) })
+	cfg.QPS, cfg.Burst = 200, 300
+	dc, err := dynamic.NewForConfig(cfg)
+	require.NoError(t, err)
+	k, err := kubernetes.NewForConfig(cfg)
+	require.NoError(t, err)
+	r := access.Registry{Client: k, Dynamic: dc}
+	ctx := t.Context()
+	create := metav1.CreateOptions{FieldValidation: metav1.FieldValidationStrict}
+	meta := func(ns, name string) metav1.ObjectMeta { return metav1.ObjectMeta{Name: name, Namespace: ns} }
+	ns := func(name string) *core.Namespace {
+		o, err := k.CoreV1().Namespaces().Create(ctx, &core.Namespace{ObjectMeta: meta("", name)}, create)
+		require.NoError(t, err)
+		return o
+	}
+	src, dst, control := ns("user-space-alice"), ns("os-framework"), ns(access.Namespace)
+	for _, n := range []*core.Namespace{src, dst} {
+		transport := meshIngress(n.Name)
+		transport.Labels = map[string]string{"app.kubernetes.io/managed-by": access.Executor, "access.olares.io/network-uid": string(n.UID)}
+		transport.Annotations = map[string]string{"access.olares.io/network-installation": string(control.UID)}
+		_, err = k.NetworkingV1().NetworkPolicies(n.Name).Create(ctx, &transport, create)
+		require.NoError(t, err)
+	}
+	control.Annotations = map[string]string{access.NamespacesKey: fmt.Sprintf("{%q:%q,%q:%q}", src.Name, string(src.UID)+"/false", dst.Name, string(dst.UID)+"/true")}
+	_, err = k.CoreV1().Namespaces().Update(ctx, control, metav1.UpdateOptions{})
+	require.NoError(t, err)
+	f, _, err := access.Scope(control, control.UID)
+	require.NoError(t, err)
+	a := access.Authority{Fences: f}
+	template := func(ns, account, key, name string) core.PodTemplateSpec {
+		_, err := k.CoreV1().ServiceAccounts(ns).Create(ctx, &core.ServiceAccount{ObjectMeta: meta(ns, account)}, create)
+		require.NoError(t, err)
+		return core.PodTemplateSpec{ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{key: name}}, Spec: core.PodSpec{ServiceAccountName: account, Containers: []core.Container{{Name: "api", Image: "example.invalid/test", Ports: []core.ContainerPort{{Name: "api", ContainerPort: 6755}}}}}}
+	}
+	front := template(src.Name, "system-frontend", "app", "olares-app")
+	back := template(dst.Name, "app-service-runtime", "tier", "app-service")
+	selector := func(p core.PodTemplateSpec) *metav1.LabelSelector {
+		return &metav1.LabelSelector{MatchLabels: p.Labels}
+	}
+	owner := func(kind, name string, id types.UID) []metav1.OwnerReference {
+		return []metav1.OwnerReference{{APIVersion: "apps/v1", Kind: kind, Name: name, UID: id, Controller: ptr.To(true)}}
+	}
+	dep, err := k.AppsV1().Deployments(src.Name).Create(ctx, &apps.Deployment{ObjectMeta: meta(src.Name, "olares-app-deployment"), Spec: apps.DeploymentSpec{Selector: selector(front), Template: front}}, create)
+	require.NoError(t, err)
+	rs := &apps.ReplicaSet{ObjectMeta: meta(src.Name, "front"), Spec: apps.ReplicaSetSpec{Selector: selector(front), Template: front}}
+	rs.OwnerReferences = owner("Deployment", dep.Name, dep.UID)
+	rs, err = k.AppsV1().ReplicaSets(src.Name).Create(ctx, rs, create)
+	require.NoError(t, err)
+	sts, err := k.AppsV1().StatefulSets(dst.Name).Create(ctx, &apps.StatefulSet{ObjectMeta: meta(dst.Name, "app-service"), Spec: apps.StatefulSetSpec{Selector: selector(back), Template: back, ServiceName: "app-service"}}, create)
+	require.NoError(t, err)
+	svc, err := k.CoreV1().Services(dst.Name).Create(ctx, &core.Service{ObjectMeta: meta(dst.Name, "app-service"), Spec: core.ServiceSpec{Selector: back.Labels, Ports: []core.ServicePort{{Name: "api", Port: 6755, TargetPort: intstr.FromInt(6755)}}}}, create)
+	require.NoError(t, err)
+	pod := func(ns string, tmp core.PodTemplateSpec, refs []metav1.OwnerReference, ip string) *core.Pod {
+		p := &core.Pod{ObjectMeta: meta(ns, "api"), Spec: tmp.Spec}
+		p.Labels = meshed(tmp.Labels).MatchLabels
+		p.Annotations = map[string]string{"linkerd.io/proxy-version": "stable"}
+		p.OwnerReferences = refs
+		p.Spec.Containers = append(p.Spec.Containers, core.Container{Name: "linkerd-proxy", Image: "example.invalid/proxy", Ports: []core.ContainerPort{{ContainerPort: 4143}}})
+		pods := k.CoreV1().Pods(ns)
+		p, err := pods.Create(ctx, p, create)
+		require.NoError(t, err)
+		p.Status = core.PodStatus{Phase: core.PodRunning, PodIP: ip, PodIPs: []core.PodIP{{IP: ip}}, Conditions: []core.PodCondition{{Type: core.PodReady, Status: core.ConditionTrue}}, ContainerStatuses: []core.ContainerStatus{{Name: "linkerd-proxy", Ready: true, ContainerID: "containerd://test", State: core.ContainerState{Running: &core.ContainerStateRunning{}}}}}
+		p, err = pods.UpdateStatus(ctx, p, metav1.UpdateOptions{})
+		require.NoError(t, err)
+		return p
+	}
+	pod(src.Name, front, owner("ReplicaSet", rs.Name, rs.UID), "10.1.1.1")
+	target := pod(dst.Name, back, owner("StatefulSet", sts.Name, sts.UID), "10.1.1.2")
+	sl := &discovery.EndpointSlice{ObjectMeta: meta(dst.Name, "api"), AddressType: discovery.AddressTypeIPv4, Ports: []discovery.EndpointPort{{Name: ptr.To("api"), Protocol: ptr.To(core.ProtocolTCP), Port: ptr.To(int32(6755))}}, Endpoints: []discovery.Endpoint{{Addresses: []string{target.Status.PodIP}, Conditions: discovery.EndpointConditions{Ready: ptr.To(true)}, TargetRef: &core.ObjectReference{Kind: "Pod", Name: target.Name, Namespace: dst.Name, UID: target.UID}}}}
+	sl.OwnerReferences = owner("Service", svc.Name, svc.UID)
+	sl.OwnerReferences[0].APIVersion = "v1"
+	sl.Labels = map[string]string{discovery.LabelServiceName: svc.Name}
+	_, err = k.DiscoveryV1().EndpointSlices(dst.Name).Create(ctx, sl, create)
+	require.NoError(t, err)
+	dec := yaml.NewYAMLOrJSONDecoder(strings.NewReader(desktopYAML), 4096)
+	for _, resource := range []string{"appcapabilitysets", "appaccesspolicies"} {
+		var obj unstructured.Unstructured
+		require.NoError(t, dec.Decode(&obj))
+		res := dc.Resource(schema.GroupVersionResource{Group: access.Group, Version: access.Version, Resource: resource}).Namespace(access.Namespace)
+		_, err = res.Apply(ctx, obj.GetName(), &obj, metav1.ApplyOptions{FieldManager: "kubectl"})
+		require.NoError(t, err)
+	}
+	converge := func(phase string, want int) {
+		t.Helper()
+		for range 18 {
+			i, err := discover(ctx, r, a, control.UID, time.Now())
+			require.NoError(t, err)
+			done, err := i.Step(ctx, r, time.Now())
+			require.NoError(t, err)
+			if !done {
+				continue
+			}
+			policy, err := r.Read(ctx, "appaccesspolicies", "desktop-read-system-envs")
+			require.NoError(t, err)
+			got, _, _ := unstructured.NestedString(policy.Object, "status", "phase")
+			require.Equal(t, phase, got)
+			for kind, gvr := range meshResources {
+				list, err := dc.Resource(gvr).Namespace(dst.Name).List(ctx, metav1.ListOptions{})
+				require.NoError(t, err)
+				switch kind {
+				case "Server":
+					require.Len(t, list.Items, 1)
+				case "HTTPRoute", "MeshTLSAuthentication", "AuthorizationPolicy":
+					require.Len(t, list.Items, want)
+				default:
+					require.Empty(t, list.Items)
+				}
+			}
+			np, err := k.NetworkingV1().NetworkPolicies(dst.Name).Get(ctx, "mesh-inbound", metav1.GetOptions{})
+			require.NoError(t, err)
+			require.Equal(t, meshIngress(dst.Name).Spec, np.Spec)
+			return
+		}
+		t.Fatal("projection did not converge")
+	}
+	converge("Blocked", 0)
+	sourceSA, err := k.CoreV1().ServiceAccounts(src.Name).Get(ctx, "system-frontend", metav1.GetOptions{})
+	require.NoError(t, err)
+	application := &unstructured.Unstructured{Object: object{"spec": object{"name": "olares-app", "appid": "olares-app", "isSysApp": true, "namespace": src.Name, "owner": "alice", "deployment": dep.Name}}}
+	application.SetGroupVersionKind(access.Applications.GroupVersion().WithKind("Application"))
+	application.SetName(app.AppResourceName("olares-app", src.Name))
+	application.SetAnnotations(map[string]string{access.AccountKey: string(sourceSA.UID), access.WorkloadKey: string(dep.UID)})
+	api := dc.Resource(access.Applications)
+	application, err = api.Create(ctx, application, create)
+	require.NoError(t, err)
+	converge("Applied", 1)
+	t.Run("a conflicting stored alias withdraws the grant until removed", func(t *testing.T) {
+		// Model an inconsistent persisted catalog independently of admission.
+		set, err := r.Read(ctx, "appcapabilitysets", "app-service-api-v1")
+		require.NoError(t, err)
+		receiver, err := access.PublishedReceiver(set)
+		require.NoError(t, err)
+		alias := &unstructured.Unstructured{Object: object{"spec": set.DeepCopy().Object["spec"]}}
+		alias.SetGroupVersionKind(set.GroupVersionKind())
+		alias.SetName("other-catalog")
+		alias.SetNamespace(access.Namespace)
+		require.NoError(t, unstructured.SetNestedSlice(alias.Object, []any{object{
+			"name": "all", "method": "GET", "pathType": "PathPrefix", "path": "/app-service/v1",
+		}}, "spec", "capabilities"))
+		sets := dc.Resource(set.GroupVersionKind().GroupVersion().WithResource("appcapabilitysets")).Namespace(access.Namespace)
+		alias, err = sets.Create(ctx, alias, create)
+		require.NoError(t, err)
+		converge("Applied", 1)
+		alias.Object["status"] = object{"publication": object{"uid": string(alias.GetUID()), "receiver": receiver.Pin()}}
+		_, err = sets.UpdateStatus(ctx, alias, metav1.UpdateOptions{})
+		require.NoError(t, err)
+		converge("Blocked", 0)
+		require.NoError(t, sets.Delete(ctx, alias.GetName(), metav1.DeleteOptions{}))
+		converge("Applied", 1)
+	})
+	require.NoError(t, unstructured.SetNestedField(application.Object, false, "spec", "isSysApp"))
+	application, err = api.Update(ctx, application, metav1.UpdateOptions{})
+	require.NoError(t, err)
+	converge("Blocked", 0)
+	require.NoError(t, unstructured.SetNestedField(application.Object, true, "spec", "isSysApp"))
+	application, err = api.Update(ctx, application, metav1.UpdateOptions{})
+	require.NoError(t, err)
+	converge("Applied", 1)
+	application.SetAnnotations(map[string]string{access.AccountKey: string(sourceSA.UID), access.WorkloadKey: "replaced"})
+	application, err = api.Update(ctx, application, metav1.UpdateOptions{})
+	require.NoError(t, err)
+	converge("Blocked", 0)
+	application.SetAnnotations(map[string]string{access.AccountKey: string(sourceSA.UID), access.WorkloadKey: string(dep.UID)})
+	_, err = api.Update(ctx, application, metav1.UpdateOptions{})
+	require.NoError(t, err)
+	converge("Applied", 1)
+	policy, err := r.Read(ctx, "appaccesspolicies", "desktop-read-system-envs")
+	require.NoError(t, err)
+	require.NoError(t, unstructured.SetNestedField(policy.Object, "Revoked", "spec", "desiredState"))
+	_, err = dc.Resource(policy.GroupVersionKind().GroupVersion().WithResource("appaccesspolicies")).Namespace(access.Namespace).Update(ctx, policy, metav1.UpdateOptions{})
+	require.NoError(t, err)
+	converge("Revoked", 0)
+}

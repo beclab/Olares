@@ -1,0 +1,92 @@
+//go:build trafficbundle && accessenvtest
+
+package terminus
+
+import (
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/beclab/Olares/cli/pkg/common"
+	"github.com/beclab/Olares/cli/pkg/release/app"
+	"github.com/beclab/Olares/cli/pkg/systemaccess"
+	"github.com/stretchr/testify/require"
+	core "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/util/yaml"
+	"k8s.io/client-go/tools/clientcmd"
+	"k8s.io/utils/ptr"
+	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/envtest"
+)
+
+// Use the actual packaged wizard and a private API server. Schema validation
+// alone is not permission to install before the framework has taken ownership.
+func TestPackagedDesktopAccess(t *testing.T) {
+	require.NotEmpty(t, os.Getenv("KUBEBUILDER_ASSETS"))
+	root, err := filepath.Abs("../../..")
+	require.NoError(t, err)
+	t.Chdir(root)
+	run := desktopRuntime{dir: t.TempDir()}
+	require.NoError(t, app.NewManager(root, run.dir).Package())
+	bundled, err := systemaccess.Bundled(run.dir)
+	require.NoError(t, err)
+	require.True(t, bundled)
+	require.ErrorContains(t, new(InstallDesktopAccess).Execute(run), "missing desktop owner")
+
+	env := &envtest.Environment{UseExistingCluster: ptr.To(false), ErrorIfCRDPathMissing: true}
+	for _, name := range []string{"appcapabilitysets", "appaccessrequests", "appaccesspolicies"} {
+		env.CRDDirectoryPaths = append(env.CRDDirectoryPaths, filepath.Join(run.dir,
+			"wizard/config/settings/templates/crds", name+".access.olares.io.yaml"))
+	}
+	cfg, err := env.Start()
+	t.Cleanup(func() { require.NoError(t, env.Stop()) })
+	require.NoError(t, err)
+	api, err := url.Parse(cfg.Host)
+	require.NoError(t, err)
+	require.Equal(t, "127.0.0.1", api.Hostname())
+	home := t.TempDir()
+	kube := filepath.Join(home, "config")
+	require.NoError(t, os.WriteFile(kube, env.KubeConfig, 0600))
+	t.Setenv("HOME", home)
+	t.Setenv("KUBECONFIG", kube)
+	t.Setenv("KUBERNETES_SERVICE_HOST", "")
+	actual, err := ctrl.GetConfig()
+	require.NoError(t, err)
+	require.Equal(t, strings.TrimSuffix(cfg.Host, "/"), strings.TrimSuffix(actual.Host, "/"))
+	require.Equal(t, cfg.CAData, actual.CAData)
+	c, err := client.New(cfg, client.Options{})
+	require.NoError(t, err)
+	ctx := t.Context()
+	require.NoError(t, c.Create(ctx, &core.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "os-app-access"}}))
+
+	action := &InstallDesktopAccess{KubeAction: common.KubeAction{KubeConf: &common.KubeConf{
+		Arg: &common.Argument{User: &common.User{UserName: "alice"}},
+	}}}
+	require.ErrorContains(t, action.Execute(run), "unmanaged or replaced namespace")
+	dec := yaml.NewYAMLOrJSONDecoder(strings.NewReader(systemaccess.DesktopRead), 4096)
+	for _, kind := range []string{"AppCapabilitySet", "AppAccessPolicy"} {
+		obj := &unstructured.Unstructured{}
+		require.NoError(t, dec.Decode(obj))
+		require.Equal(t, kind, obj.GetKind())
+		key := client.ObjectKeyFromObject(obj)
+		require.NoError(t, c.Create(ctx, obj.DeepCopy(), client.DryRunAll, &client.CreateOptions{FieldValidation: metav1.FieldValidationStrict}))
+		require.True(t, apierrors.IsNotFound(c.Get(ctx, key, obj)))
+	}
+
+	// Do not use any other credentials when the installer's trust data is broken.
+	broken, err := clientcmd.Load(env.KubeConfig)
+	require.NoError(t, err)
+	for _, cluster := range broken.Clusters {
+		cluster.CertificateAuthorityData = []byte("invalid CA")
+	}
+	require.NoError(t, clientcmd.WriteToFile(*broken, kube))
+	require.ErrorContains(t, action.Execute(run), "create desktop installer client")
+	require.NoError(t, os.WriteFile(kube, []byte("invalid: ["), 0600))
+	require.ErrorContains(t, action.Execute(run), "load desktop installer kubeconfig")
+}

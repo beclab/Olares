@@ -1,0 +1,96 @@
+package projection
+
+import (
+	"fmt"
+	reg "k8s.io/api/admissionregistration/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	dynamicfake "k8s.io/client-go/dynamic/fake"
+	"testing"
+	"time"
+
+	"github.com/beclab/Olares/framework/app-service/pkg/access"
+	"github.com/stretchr/testify/require"
+	core "k8s.io/api/core/v1"
+
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/kubernetes/fake"
+	kt "k8s.io/client-go/testing"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
+)
+
+func TestLoadInstallation(t *testing.T) {
+	n := &core.Namespace{ObjectMeta: metav1.ObjectMeta{Name: access.Namespace, UID: "pin", Annotations: map[string]string{}}}
+	for _, bad := range []string{"null", "{", "{\"os-app-access\":\"id/true\"}", "{\"test\":\"/false\"}", "{\"test\":\"x/true\",\"test\":\"y/false\"}", "{\"ns\":\"id/invalid\"}"} {
+		n.Annotations[access.NamespacesKey] = bad
+		_, _, err := access.Scope(n, "pin")
+		require.ErrorContains(t, err, "invalid handoff")
+	}
+	n.UID = "replaced"
+	_, _, err := access.Scope(n, "pin")
+	require.ErrorContains(t, err, "unavailable")
+}
+
+func nativeRuntime(t *testing.T, h Handoff) (*runtimeController, *fake.Clientset) {
+	t.Helper()
+	n := &core.Namespace{ObjectMeta: metav1.ObjectMeta{Name: access.Namespace, UID: "pin", Annotations: map[string]string{access.NamespacesKey: fmt.Sprintf("{%q:%q}", h.Name, string(h.UID)+"/true")}}}
+	ns := &core.Namespace{ObjectMeta: metav1.ObjectMeta{Name: h.Name, UID: h.UID}, Status: core.NamespaceStatus{Phase: core.NamespaceActive}}
+	k := fake.NewClientset(n, ns)
+	for _, role := range access.WriterRoles() {
+		require.NoError(t, k.Tracker().Add(&core.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: role.Name, Namespace: access.Namespace, UID: types.UID(role.Name)}}))
+	}
+	dc := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{{Group: access.Group, Version: access.Version, Resource: "appcapabilitysets"}: "AppCapabilitySetList", {Group: access.Group, Version: access.Version, Resource: "appaccesspolicies"}: "AppAccessPolicyList", {Group: access.Group, Version: access.Version, Resource: "appaccessrequests"}: "AppAccessRequestList"})
+	dc.PrependReactor("list", "*", func(act kt.Action) (bool, runtime.Object, error) {
+		l := &unstructured.UnstructuredList{}
+		l.SetResourceVersion("1")
+		l.SetAPIVersion(access.Group + "/" + access.Version)
+		l.SetKind("List")
+		return true, l, nil
+	})
+	r := access.Registry{Client: k, Dynamic: dc}
+	a, digest, err := r.Platform(t.Context(), n.UID)
+	require.NoError(t, err)
+	require.NoError(t, k.Tracker().Add(&reg.ValidatingWebhookConfiguration{ObjectMeta: metav1.ObjectMeta{Name: access.GuardName, Annotations: a.Pins(n.UID, digest)}, Webhooks: []reg.ValidatingWebhook{{Name: "objects.access.olares.io"}}}))
+	return &runtimeController{uid: n.UID, executor: types.UID(access.Executor), registry: r}, k
+}
+
+func TestExpiryReschedule(t *testing.T) {
+	now := time.Unix(1000, 0).UTC()
+	i := Installation{}
+	require.Equal(t, 5*time.Minute, i.recheck(now))
+	i.EvidenceUntil = now.Add(30 * time.Second)
+	require.Equal(t, 30*time.Second, i.recheck(now))
+	req := new(unstructured.Unstructured)
+	req.SetUID(types.UID("req"))
+	require.NoError(t, unstructured.SetNestedField(req.Object, now.Add(time.Second).Format(time.RFC3339), "spec", "expiresAt"))
+	i.Registrations = []Registration{{Request: req}}
+	require.Equal(t, time.Second, i.recheck(now))
+	require.Equal(t, 29*time.Second, i.recheck(now.Add(time.Second)))
+}
+
+func TestRuntimeSnapshotSafety(t *testing.T) {
+	ctx := t.Context()
+	h, _, _ := inventory(t)
+	c, k := nativeRuntime(t, h)
+	_, err := c.Reconcile(ctx, reconcile.Request{})
+	require.ErrorContains(t, err, "mesh-inbound")
+	transport := meshIngress(h.Name)
+	transport.Labels = map[string]string{"app.kubernetes.io/managed-by": access.Executor, "access.olares.io/network-uid": string(h.UID)}
+	transport.Annotations = map[string]string{"access.olares.io/network-installation": string(c.uid)}
+	transport.UID = "network"
+	require.NoError(t, k.Tracker().Add(&transport))
+	result, err := c.Reconcile(ctx, reconcile.Request{})
+	require.NoError(t, err)
+	require.Positive(t, result.RequeueAfter)
+	require.LessOrEqual(t, result.RequeueAfter, 30*time.Second)
+	for _, action := range k.Actions() {
+		if action.GetResource().Resource == "networkpolicies" {
+			require.Equal(t, "get", action.GetVerb())
+		}
+	}
+	require.NoError(t, k.CoreV1().Namespaces().Delete(ctx, access.Namespace, metav1.DeleteOptions{}))
+	_, err = c.Reconcile(ctx, reconcile.Request{})
+	require.Error(t, err)
+}
