@@ -142,14 +142,14 @@ type GPU struct {
 	GpuTempMaxMemThreshold string `xml:"temperature>gpu_temp_max_mem_threshold" json:"gpu_temp_max_mem_threshold"`
 	GpuTargetTempMin       string `xml:"supported_gpu_target_temp>gpu_target_temp_min" json:"gpu_target_temp_min"`
 	GpuTargetTempMax       string `xml:"supported_gpu_target_temp>gpu_target_temp_max" json:"gpu_target_temp_max"`
-	PowerState             string `xml:"gpu_power_readings>power_state" json:"power_state"`
-	PowerManagement        string `xml:"gpu_power_readings>power_management" json:"power_management"`
-	PowerDraw              string `xml:"gpu_power_readings>power_draw" json:"power_draw"`
-	PowerLimit             string `xml:"gpu_power_readings>current_power_limit" json:"power_limit"`
-	DefaultPowerLimit      string `xml:"gpu_power_readings>default_power_limit" json:"default_power_limit"`
-	EnforcedPowerLimit     string `xml:"gpu_power_readings>requested_power_limit" json:"enforced_power_limit"`
-	MinPowerLimit          string `xml:"gpu_power_readings>min_power_limit" json:"min_power_limit"`
-	MaxPowerLimit          string `xml:"gpu_power_readings>max_power_limit" json:"max_power_limit"`
+	PowerState             string `xml:"-" json:"power_state"`
+	PowerManagement        string `xml:"-" json:"power_management"`
+	PowerDraw              string `xml:"-" json:"power_draw"`
+	PowerLimit             string `xml:"-" json:"power_limit"`
+	DefaultPowerLimit      string `xml:"-" json:"default_power_limit"`
+	EnforcedPowerLimit     string `xml:"-" json:"enforced_power_limit"`
+	MinPowerLimit          string `xml:"-" json:"min_power_limit"`
+	MaxPowerLimit          string `xml:"-" json:"max_power_limit"`
 	GraphicsClock          string `xml:"clocks>graphics_clock" json:"graphics_clock"`
 	SmClock                string `xml:"clocks>sm_clock" json:"sm_clock"`
 	MemClock               string `xml:"clocks>mem_clock" json:"mem_clock"`
@@ -178,6 +178,101 @@ type NvidiaGpuInfo struct {
 	CudaVersion   string `xml:"cuda_version" json:"cuda_version"`
 	AttachedGpus  string `xml:"attached_gpus" json:"attached_gpus"`
 	GPUS          []GPU  `xml:"gpu" json:"gpus"`
+}
+
+type gpuPowerReadings struct {
+	PowerState          string `xml:"power_state"`
+	PowerManagement     string `xml:"power_management"`
+	AveragePowerDraw    string `xml:"average_power_draw"`
+	InstantPowerDraw    string `xml:"instant_power_draw"`
+	PowerDraw           string `xml:"power_draw"`
+	CurrentPowerLimit   string `xml:"current_power_limit"`
+	PowerLimit          string `xml:"power_limit"`
+	DefaultPowerLimit   string `xml:"default_power_limit"`
+	RequestedPowerLimit string `xml:"requested_power_limit"`
+	EnforcedPowerLimit  string `xml:"enforced_power_limit"`
+	MinPowerLimit       string `xml:"min_power_limit"`
+	MaxPowerLimit       string `xml:"max_power_limit"`
+}
+
+func firstNonEmptyNvidiaValue(values ...string) string {
+	for _, v := range values {
+		if s := strings.TrimSpace(v); s != "" {
+			return s
+		}
+	}
+	return ""
+}
+
+func firstValidNvidiaPowerValue(values ...string) string {
+	for _, v := range values {
+		s := strings.TrimSpace(v)
+		if s == "" {
+			continue
+		}
+		switch strings.ToLower(s) {
+		case "n/a", "[n/a]", "not supported", "[not supported]":
+			continue
+		default:
+			return s
+		}
+	}
+	return ""
+}
+
+// UnmarshalXML decodes a <gpu> element from `nvidia-smi -q -x` across NVIDIA
+// driver schema revisions:
+//   - R575+: <gpu_power_readings> replaces <power_draw> with
+//     <average_power_draw> and <instant_power_draw>
+//   - R535-R570: <gpu_power_readings> with <power_draw> and <current_power_limit>
+//   - Pre-R535: legacy <power_readings> with <power_draw> and <power_limit>
+func (g *GPU) UnmarshalXML(d *xml.Decoder, start xml.StartElement) error {
+	type gpuAlias GPU
+	aux := struct {
+		*gpuAlias
+		GPUPowerReadings *gpuPowerReadings `xml:"gpu_power_readings"`
+		PowerReadings    *gpuPowerReadings `xml:"power_readings"`
+	}{
+		gpuAlias: (*gpuAlias)(g),
+	}
+	if err := d.DecodeElement(&aux, &start); err != nil {
+		return err
+	}
+
+	var gp, lp gpuPowerReadings
+	if aux.GPUPowerReadings != nil {
+		gp = *aux.GPUPowerReadings
+	}
+	if aux.PowerReadings != nil {
+		lp = *aux.PowerReadings
+	}
+
+	g.PowerState = firstNonEmptyNvidiaValue(gp.PowerState, lp.PowerState)
+	g.PowerManagement = firstNonEmptyNvidiaValue(gp.PowerManagement, lp.PowerManagement)
+	g.PowerDraw = firstValidNvidiaPowerValue(
+		gp.AveragePowerDraw,
+		gp.InstantPowerDraw,
+		gp.PowerDraw,
+		lp.AveragePowerDraw,
+		lp.InstantPowerDraw,
+		lp.PowerDraw,
+	)
+	g.PowerLimit = firstValidNvidiaPowerValue(
+		gp.CurrentPowerLimit,
+		gp.PowerLimit,
+		lp.CurrentPowerLimit,
+		lp.PowerLimit,
+	)
+	g.DefaultPowerLimit = firstValidNvidiaPowerValue(gp.DefaultPowerLimit, lp.DefaultPowerLimit)
+	g.EnforcedPowerLimit = firstValidNvidiaPowerValue(
+		gp.RequestedPowerLimit,
+		gp.EnforcedPowerLimit,
+		lp.EnforcedPowerLimit,
+		lp.RequestedPowerLimit,
+	)
+	g.MinPowerLimit = firstValidNvidiaPowerValue(gp.MinPowerLimit, lp.MinPowerLimit)
+	g.MaxPowerLimit = firstValidNvidiaPowerValue(gp.MaxPowerLimit, lp.MaxPowerLimit)
+	return nil
 }
 
 // NvidiaStatus is the unified GPU/driver status, combining nvidia-smi XML info and driver health.
