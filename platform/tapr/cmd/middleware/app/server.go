@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"os"
 
 	"bytetrade.io/web3os/tapr/pkg/app/middleware"
 	aprclientset "bytetrade.io/web3os/tapr/pkg/generated/clientset/versioned"
@@ -57,7 +58,12 @@ func (s *Server) ServerRun() {
 	// middleware to allow all clients to communicate using http and allow cors
 	app.Use(cors.New())
 
-	app.Post("/middleware/v1/request/info", middleware.GetUserInfo(s.KubeConfig, s.handleGetMiddlewareRequestInfo))
+	info := middleware.GetUserInfo(s.KubeConfig, s.handleGetMiddlewareRequestInfo)
+	if _, enabled := os.LookupEnv("TRAFFIC_MIDDLEWARE"); enabled {
+		app.Post("/middleware/v1/request/info", middleware.Installer, info)
+	} else {
+		app.Post("/middleware/v1/request/info", info)
+	}
 	app.Get("/middleware/v1/requests", middleware.GetUserInfo(s.KubeConfig,
 		middleware.RequireAdmin(s.KubeConfig, s.handleListMiddlewareRequests)))
 

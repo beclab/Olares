@@ -21,6 +21,7 @@ import (
 
 	"github.com/beclab/Olares/framework/app-service/pkg/appcfg"
 	"github.com/beclab/Olares/framework/app-service/pkg/constants"
+	"github.com/beclab/Olares/framework/app-service/pkg/internal/meshhttp"
 
 	"github.com/go-resty/resty/v2"
 	"k8s.io/klog/v2"
@@ -89,18 +90,18 @@ type chartPackageRef struct {
 func resolveChartURL(repoURL, chartURL string) (string, error) {
 	base, err := url.Parse(repoURL)
 	if err != nil {
-		return "", fmt.Errorf("parse repo url: %w", err)
+		return "", errors.New("invalid repository URL")
 	}
 	if !strings.HasSuffix(base.Path, "/") {
 		base.Path += "/"
 	}
 	ref, err := url.Parse(chartURL)
 	if err != nil {
-		return "", fmt.Errorf("parse chart url: %w", err)
+		return "", errors.New("invalid chart URL")
 	}
 	resolved := base.ResolveReference(ref)
 	if resolved.Scheme != base.Scheme || resolved.Host != base.Host {
-		return "", fmt.Errorf("chart url %q is outside repo %q", chartURL, repoURL)
+		return "", errors.New("chart URL is outside repository")
 	}
 	return resolved.String(), nil
 }
@@ -127,57 +128,57 @@ func parseSHA256Digest(digest string) ([]byte, error) {
 	return sum, nil
 }
 
-// fetchChartPackage downloads the package bytes with the market headers.
-func fetchChartPackage(ctx context.Context, options *ConfigOptions, packageURL string) ([]byte, error) {
-	u, err := url.Parse(packageURL)
-	if err != nil {
-		return nil, err
+// Tenant metadata belongs to the configured Market only. Neither user-supplied
+// repository URLs nor package references in an index establish trust.
+func chartClient(options *ConfigOptions, target string) (*resty.Client, error) {
+	u, err := url.Parse(target)
+	if err != nil || u.Host == "" || u.User != nil || (u.Scheme != "https" && u.Scheme != "http") {
+		return nil, errors.New("invalid chart endpoint")
 	}
-	if u.Scheme == "file" {
-		return readLimited(u.Path)
+	c := resty.New().SetRedirectPolicy(resty.NoRedirectPolicy())
+	market, err := url.Parse(constants.CHART_REPO_URL)
+	if err != nil || market.User != nil {
+		return c, nil
 	}
-	marketUser := options.Owner
+	internal := func(v *url.URL) bool {
+		return v.User == nil && v.Scheme == market.Scheme && (v.Host == market.Host ||
+			(market.Host == "appstore-service.os-framework:82" && v.Host == "appstore-service:82"))
+	}
+	repo, err := url.Parse(options.RepoURL)
+	if err != nil || !internal(repo) || !internal(u) {
+		return c, nil
+	}
+	user := options.Owner
 	if options.ChartOwner != "" {
-		marketUser = options.ChartOwner
+		user = options.ChartOwner
 	}
-	resp, err := resty.New().SetTimeout(chartDownloadTimeout).
-		SetAuthToken(options.Token).
-		SetHeader(constants.MarketUser, marketUser).
-		SetHeader(constants.MarketSource, options.MarketSource).
-		R().SetContext(ctx).SetDoNotParseResponse(true).Get(packageURL)
+	return meshhttp.New("market-sa", "os-framework").
+		SetHeader(constants.MarketUser, user).SetHeader(constants.MarketSource, options.MarketSource), nil
+}
+
+func fetchChartPackage(ctx context.Context, options *ConfigOptions, packageURL string) ([]byte, error) {
+	c, err := chartClient(options, packageURL)
 	if err != nil {
 		return nil, err
+	}
+	resp, err := c.SetTimeout(chartDownloadTimeout).R().SetContext(ctx).SetDoNotParseResponse(true).Get(packageURL)
+	if err != nil {
+		return nil, errors.New("chart package request failed")
 	}
 	body := resp.RawBody()
 	defer body.Close()
 	if resp.StatusCode() == 404 {
-		return nil, fmt.Errorf("download chart %s: %w", packageURL, errChartPackageNotFound)
+		return nil, fmt.Errorf("download chart: %w", errChartPackageNotFound)
 	}
-	if resp.StatusCode() >= 400 {
-		return nil, fmt.Errorf("download chart %s: unexpected status code %d", packageURL, resp.StatusCode())
+	if resp.StatusCode() != 200 {
+		return nil, fmt.Errorf("download chart: unexpected status code %d", resp.StatusCode())
 	}
 	data, err := io.ReadAll(io.LimitReader(body, maxChartPackageBytes+1))
 	if err != nil {
-		return nil, fmt.Errorf("download chart %s: %w", packageURL, err)
+		return nil, fmt.Errorf("download chart: %w", err)
 	}
 	if len(data) > maxChartPackageBytes {
-		return nil, fmt.Errorf("download chart %s: package exceeds %d bytes", packageURL, maxChartPackageBytes)
-	}
-	return data, nil
-}
-
-func readLimited(p string) ([]byte, error) {
-	f, err := os.Open(p)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	data, err := io.ReadAll(io.LimitReader(f, maxChartPackageBytes+1))
-	if err != nil {
-		return nil, err
-	}
-	if len(data) > maxChartPackageBytes {
-		return nil, fmt.Errorf("chart package %s exceeds %d bytes", p, maxChartPackageBytes)
+		return nil, fmt.Errorf("download chart: package exceeds %d bytes", maxChartPackageBytes)
 	}
 	return data, nil
 }
@@ -196,7 +197,7 @@ func downloadChartToCache(ctx context.Context, options *ConfigOptions, version s
 			return "", err
 		}
 		if !bytes.Equal(want, sum[:]) {
-			return "", fmt.Errorf("%w: %s want %s got sha256:%x", ErrChartDigestMismatch, ref.url, ref.digest, sum)
+			return "", fmt.Errorf("%w: want %s got sha256:%x", ErrChartDigestMismatch, ref.digest, sum)
 		}
 	}
 	return storeChartPackage(appcfg.ChartsPath, options, version, hex.EncodeToString(sum[:]), data)
