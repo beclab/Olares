@@ -175,6 +175,10 @@ func (a Authority) statusChange(ctx context.Context, r Registry, req admission.A
 		if next.GetKind() == "AppCapabilitySet" {
 			return true
 		}
+		digest, err := a.sourceDigest(ctx, r, next)
+		if err != nil || digest != stringAt(next, "status", "publication", "sourceDigest") {
+			return false
+		}
 		name := stringAt(next, "spec", "system", "targetRef")
 		set, err := r.Read(ctx, "appcapabilitysets", name)
 		return name != "" && err == nil && Published(set) && string(set.GetUID()) == stringAt(next, "status", "publication", "targetUID")
