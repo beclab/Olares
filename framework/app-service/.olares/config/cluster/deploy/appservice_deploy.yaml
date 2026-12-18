@@ -184,7 +184,7 @@ spec:
         {{- end }}
         image: {{ .Values.traffic.image | quote }}
         {{- else }}
-        image: beclab/app-service:1.12.9-45f06afdb
+        image: beclab/app-service:1.12.9-65458d3a3
         {{- end }}
         imagePullPolicy: IfNotPresent
         ports:
