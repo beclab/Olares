@@ -1,4 +1,4 @@
-{{- if (default dict .Values.trafficIntegration).filesImage }}
+{{- if (default dict .Values.trafficIntegration).files }}
 ---
 apiVersion: v1
 kind: ServiceAccount
