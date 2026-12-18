@@ -26,6 +26,22 @@ func TestEntryUpgrade(t *testing.T) {
 	if _, err := upgradeEntry(foreign, image); err == nil {
 		t.Fatal("adopted a foreign proxy")
 	}
+	old := d.DeepCopy()
+	old.Spec.Template.Spec.Containers[0].Image = "beclab/l4-bfl-proxy:other"
+	t.Setenv("TRAFFIC_ENTRY_L4_TAG", "beclab/l4-bfl-proxy:v1")
+	if _, err := upgradeEntry(old, image); err == nil || old.Spec.Template.Spec.Containers[0].Image != "beclab/l4-bfl-proxy:other" {
+		t.Fatal("BFL replaced the CLI image")
+	}
+	d.Spec.Template.Spec.Containers[0].Image = image
+	tagged := d.DeepCopy()
+	tagged.Spec.Template.Spec.Containers[0].Image = "beclab/l4-bfl-proxy:v1"
+	for _, want := range []bool{true, false} {
+		changed, err := upgradeEntry(tagged, image)
+		spec := tagged.Spec.Template.Spec
+		if err != nil || changed != want || spec.Containers[0].Image != "beclab/l4-bfl-proxy:v1" || spec.ServiceAccountName != "l4-bfl-proxy" || len(spec.Containers[0].Env) != 2 {
+			t.Fatal("tagged upgrade must only migrate the Entry identity")
+		}
+	}
 	for _, want := range []bool{true, false} {
 		changed, err := upgradeEntry(d, image)
 		p := d.Spec.Template.Spec
@@ -75,6 +91,7 @@ func TestPinnedEntryUpgrade(t *testing.T) {
 	check()
 	d := &apps.Deployment{ObjectMeta: metav1.ObjectMeta{Name: "l4-bfl-proxy", Namespace: "os-network", UID: "replacement", ResourceVersion: "1", Labels: map[string]string{"app": "l4-bfl-proxy", "tier": "bfl"}}}
 	d.Spec.Template.Spec = core.PodSpec{ServiceAccountName: "os-network-internal", HostNetwork: true, Containers: []core.Container{{Name: "proxy", Command: []string{"/l4-bfl-proxy"}}}}
+	d.Spec.Template.Spec.Containers[0].Image = "beclab/l4-bfl-proxy@sha256:" + strings.Repeat("a", 64)
 	ds := k.AppsV1().Deployments(d.Namespace)
 	if _, err := ds.Create(t.Context(), d, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)

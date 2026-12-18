@@ -187,4 +187,31 @@ func TestAutomaticSystemEntry(t *testing.T) {
 	hosts, err := entryHosts(ctx, c, ctl.UID)
 	require.NoError(t, err)
 	require.Equal(t, []string{"10.0.0.1"}, hosts)
+	// Upgrades keep the CLI tag. A tag alone does not establish a running identity.
+	const tag = "beclab/l4-bfl-proxy:v1"
+	require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(release), release))
+	release.Data["proxyTag"] = tag
+	require.NoError(t, c.Update(ctx, release))
+	d.Spec.Template.Spec.Containers[0].Image = tag
+	require.NoError(t, c.Update(ctx, d))
+	pod.Spec.Containers[0].Image = tag
+	require.NoError(t, c.Update(ctx, pod))
+	for _, tc := range []struct {
+		id      string
+		allowed bool
+	}{
+		{"", false}, {"beclab/l4-bfl-proxy@sha256:" + strings.Repeat("0", 64), false},
+		{"docker-pullable://docker.io/" + image, true}, {image, true},
+	} {
+		pod.Status.ContainerStatuses = []core.ContainerStatus{{Name: "proxy", ImageID: tc.id}}
+		require.NoError(t, c.Status().Update(ctx, pod))
+		hosts, err = entryHosts(ctx, c, ctl.UID)
+		require.NoError(t, err)
+		require.Equal(t, tc.allowed, len(hosts) == 1, tc.id)
+	}
+	d.Spec.Template.Spec.Containers[0].Image = "beclab/l4-bfl-proxy:other"
+	require.NoError(t, c.Update(ctx, d))
+	hosts, err = entryHosts(ctx, c, ctl.UID)
+	require.NoError(t, err)
+	require.Empty(t, hosts)
 }
