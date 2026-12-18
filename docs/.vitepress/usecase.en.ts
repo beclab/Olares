@@ -609,6 +609,10 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
               link: "/use-cases/linkwarden",
             },
             {
+              text: "Mautic",
+              link: "/use-cases/mautic",
+            },
+            {
               text: "n8n",
               link: "/use-cases/n8n",
             },
