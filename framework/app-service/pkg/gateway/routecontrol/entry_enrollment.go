@@ -33,6 +33,8 @@ type entryReceiver struct {
 }
 
 var entryReceivers = map[string]entryReceiver{
+	"settings-secrets":    {"infisical-deployment", "infisical-sa", "infisical", 8080},
+	"settings-vault":      {"vault-server", "bfl-vault", "vault-server", 3010},
 	marketBackend:         {"market-deployment", "market-sa", "appstore", 8080},
 	"market-open":         {"olares-app-deployment", "system-frontend", "olares-app", 3011},
 	"dashboard-service":   {"olares-app-deployment", "system-frontend", "olares-app", 81},
@@ -72,7 +74,11 @@ func receiverUID(ctx context.Context, c client.Reader, ns, service string, port 
 	}
 	tpl := d.Spec.Template
 	selector := map[string]string{"app": want.app}
-	if service == marketBackend {
+	settings := service == "settings-secrets" || service == "settings-vault"
+	if settings && (svc.Spec.Type != core.ServiceTypeClusterIP || svc.Spec.PublishNotReadyAddresses || len(svc.Spec.Ports) != 1) {
+		return "", fmt.Errorf("invalid Settings listener")
+	}
+	if service == marketBackend || settings {
 		selector["linkerd.io/control-plane-ns"] = "os-mesh"
 	}
 	if d.UID == "" || d.DeletionTimestamp != nil || tpl.Spec.ServiceAccountName != want.account || tpl.Annotations["linkerd.io/inject"] != "enabled" || tpl.Labels["app"] != want.app ||
@@ -87,10 +93,10 @@ func receiverUID(ctx context.Context, c client.Reader, ns, service string, port 
 
 const entryOwnerKey = access.Group + "/entry-owner"
 
-func boundReceiverGrant(ctx context.Context, c client.Client, ns *core.Namespace, owner EntryBinding, pin types.UID, name string, spec map[string]any) (*unstructured.Unstructured, error) {
+func boundReceiverGrant(ctx context.Context, c client.Client, ns *core.Namespace, owner EntryBinding, pin types.UID, namespace, name string, spec map[string]any) (*unstructured.Unstructured, error) {
 	grant := new(unstructured.Unstructured)
 	grant.SetGroupVersionKind(referenceGrantGVK)
-	key := client.ObjectKey{Namespace: authNamespace, Name: name}
+	key := client.ObjectKey{Namespace: namespace, Name: name}
 	err := c.Get(ctx, key, grant)
 	if apierrors.IsNotFound(err) {
 		grant.SetNamespace(key.Namespace)
@@ -117,16 +123,20 @@ func checkReceiverGrant(grant *unstructured.Unstructured, ns *core.Namespace, ow
 }
 
 func marketGrantSpec(ns string) map[string]any {
+	return entryServiceGrant(ns, marketBackend)
+}
+
+func entryServiceGrant(ns, service string) map[string]any {
 	return map[string]any{
 		"from": []any{map[string]any{"group": gatewayGVK.Group, "kind": "HTTPRoute", "namespace": ns}},
-		"to":   []any{map[string]any{"group": "", "kind": "Service", "name": marketBackend}},
+		"to":   []any{map[string]any{"group": "", "kind": "Service", "name": service}},
 	}
 }
 
 // Do not transfer the grant to a same-name replacement tenant. Kubernetes
 // collects the cross-namespace grant with its cluster-scoped Namespace owner.
 func enrollGrant(ctx context.Context, c client.Client, ns *core.Namespace, owner EntryBinding, pin, auth types.UID, now time.Time, previous access.EntryRoutes) (access.EntryRoutes, error) {
-	grant, err := boundReceiverGrant(ctx, c, ns, owner, pin, "entry-auth-"+ns.Name, entryGrantSpec(ns.Name))
+	grant, err := boundReceiverGrant(ctx, c, ns, owner, pin, authNamespace, "entry-auth-"+ns.Name, entryGrantSpec(ns.Name))
 	if err != nil {
 		return nil, err
 	}
@@ -166,6 +176,12 @@ func enrollGrant(ctx context.Context, c client.Client, ns *core.Namespace, owner
 			continue
 		}
 		b := owner
+		if r.Name == "sys-settings" {
+			if err := b.enrollSettings(ctx, c, ns, pin); err != nil {
+				klog.ErrorS(err, "Settings entry pending", "namespace", ns.Name)
+				continue
+			}
+		}
 		if r.Name == "sys-market" {
 			b.MarketUID, err = receiverUID(ctx, c, authNamespace, marketBackend, 81)
 			if err != nil {
@@ -175,7 +191,7 @@ func enrollGrant(ctx context.Context, c client.Client, ns *core.Namespace, owner
 			if err != nil {
 				continue
 			}
-			g, err := boundReceiverGrant(ctx, c, ns, owner, pin, "entry-market-"+ns.Name, marketGrantSpec(ns.Name))
+			g, err := boundReceiverGrant(ctx, c, ns, owner, pin, authNamespace, "entry-market-"+ns.Name, marketGrantSpec(ns.Name))
 			if err != nil {
 				return nil, err
 			}

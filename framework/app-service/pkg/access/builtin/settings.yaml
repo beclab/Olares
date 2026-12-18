@@ -1,0 +1,173 @@
+# The two listeners also serve non-browser callers. Keep their grants separate
+# so the Gateway cannot use workspace APIs or lifecycle callbacks.
+apiVersion: access.olares.io/v1alpha2
+kind: AppCapabilitySet
+metadata: {name: settings-secrets-v1, namespace: os-app-access}
+spec:
+  target: {namespace: os-protected, service: infisical-service, portName: sidecar, serviceAccount: infisical-sa}
+  capabilities:
+    - name: permission
+      method: GET
+      pathType: RegularExpression
+      path: '^/admin/permission/[a-z0-9][a-z0-9-]*$'
+      allowedSources:
+        - {type: Platform, namespace: os-gateway, application: app-gateway, serviceAccount: app-gateway-proxy}
+    - name: secret-get
+      method: GET
+      pathType: RegularExpression
+      path: '^/admin/secret/[a-z0-9][a-z0-9-]*$'
+      allowedSources:
+        - {type: Platform, namespace: os-gateway, application: app-gateway, serviceAccount: app-gateway-proxy}
+    - name: secret-post
+      method: POST
+      pathType: RegularExpression
+      path: '^/admin/secret/[a-z0-9][a-z0-9-]*$'
+      allowedSources:
+        - {type: Platform, namespace: os-gateway, application: app-gateway, serviceAccount: app-gateway-proxy}
+    - name: secret-put
+      method: PUT
+      pathType: RegularExpression
+      path: '^/admin/secret/[a-z0-9][a-z0-9-]*$'
+      allowedSources:
+        - {type: Platform, namespace: os-gateway, application: app-gateway, serviceAccount: app-gateway-proxy}
+    - name: secret-delete
+      method: DELETE
+      pathType: RegularExpression
+      path: '^/admin/secret/[a-z0-9][a-z0-9-]*$'
+      allowedSources:
+        - {type: Platform, namespace: os-gateway, application: app-gateway, serviceAccount: app-gateway-proxy}
+    - name: create
+      method: POST
+      pathType: Exact
+      path: '/CreateSecret'
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: delete
+      method: POST
+      pathType: Exact
+      path: '/DeleteSecret'
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: retrieve
+      method: POST
+      pathType: Exact
+      path: '/RetrieveSecret'
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+        - {type: Platform, namespace: os-protected, application: integration-api, serviceAccount: integration}
+    - name: list
+      method: POST
+      pathType: Exact
+      path: '/ListSecret'
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+        - {type: Platform, namespace: os-protected, application: integration-api, serviceAccount: integration}
+    - name: update
+      method: POST
+      pathType: Exact
+      path: '/UpdateSecret'
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: user-create
+      method: POST
+      pathType: Exact
+      path: '/user/create'
+      allowedSources:
+        - {type: Platform, namespace: os-framework, application: tapr-sysevent, serviceAccount: tapr-sysevent}
+    - name: user-delete
+      method: POST
+      pathType: Exact
+      path: '/user/delete'
+      allowedSources:
+        - {type: Platform, namespace: os-framework, application: tapr-sysevent, serviceAccount: tapr-sysevent}
+---
+apiVersion: access.olares.io/v1alpha2
+kind: AppAccessPolicy
+metadata: {name: gateway-settings-secrets, namespace: os-app-access}
+spec:
+  desiredState: Active
+  system:
+    source: {namespaceType: Platform, namespace: os-gateway, application: app-gateway, serviceAccount: app-gateway-proxy}
+    targetRef: settings-secrets-v1
+    capabilities: [permission, secret-get, secret-post, secret-put, secret-delete]
+---
+apiVersion: access.olares.io/v1alpha2
+kind: AppAccessPolicy
+metadata: {name: desktop-secret-workspace, namespace: os-app-access}
+spec:
+  desiredState: Active
+  system:
+    source: {namespaceType: UserSpace, application: olares-app, serviceAccount: system-frontend}
+    targetRef: settings-secrets-v1
+    capabilities: [create, delete, retrieve, list, update]
+---
+apiVersion: access.olares.io/v1alpha2
+kind: AppAccessPolicy
+metadata: {name: integration-secret-read, namespace: os-app-access}
+spec:
+  desiredState: Active
+  system:
+    source: {namespaceType: Platform, namespace: os-protected, application: integration-api, serviceAccount: integration}
+    targetRef: settings-secrets-v1
+    capabilities: [retrieve, list]
+---
+apiVersion: access.olares.io/v1alpha2
+kind: AppAccessPolicy
+metadata: {name: sysevent-secret-users, namespace: os-app-access}
+spec:
+  desiredState: Active
+  system:
+    source: {namespaceType: Platform, namespace: os-framework, application: tapr-sysevent, serviceAccount: tapr-sysevent}
+    targetRef: settings-secrets-v1
+    capabilities: [user-create, user-delete]
+---
+apiVersion: access.olares.io/v1alpha2
+kind: AppCapabilitySet
+metadata: {name: settings-vault-v1, namespace: os-app-access}
+spec:
+  target: {namespace: os-framework, service: vault-server, portName: admin, serviceAccount: bfl-vault}
+  capabilities:
+    - name: trust-device
+      method: GET
+      pathType: RegularExpression
+      path: '^/vault/trust_device/[a-z0-9]([-a-z0-9]*[a-z0-9])?$'
+      allowedSources:
+        - {type: Platform, namespace: os-gateway, application: app-gateway, serviceAccount: app-gateway-proxy}
+        # user-service assembles /api/device/vault for its own tenant.
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: user-delete
+      method: POST
+      pathType: Exact
+      path: '/callback/delete'
+      allowedSources:
+        - {type: Platform, namespace: os-framework, application: tapr-sysevent, serviceAccount: tapr-sysevent}
+---
+apiVersion: access.olares.io/v1alpha2
+kind: AppAccessPolicy
+metadata: {name: gateway-settings-vault, namespace: os-app-access}
+spec:
+  desiredState: Active
+  system:
+    source: {namespaceType: Platform, namespace: os-gateway, application: app-gateway, serviceAccount: app-gateway-proxy}
+    targetRef: settings-vault-v1
+    capabilities: [trust-device]
+---
+apiVersion: access.olares.io/v1alpha2
+kind: AppAccessPolicy
+metadata: {name: desktop-vault-devices, namespace: os-app-access}
+spec:
+  desiredState: Active
+  system:
+    source: {namespaceType: UserSpace, application: olares-app, serviceAccount: system-frontend}
+    targetRef: settings-vault-v1
+    capabilities: [trust-device]
+---
+apiVersion: access.olares.io/v1alpha2
+kind: AppAccessPolicy
+metadata: {name: sysevent-vault-users, namespace: os-app-access}
+spec:
+  desiredState: Active
+  system:
+    source: {namespaceType: Platform, namespace: os-framework, application: tapr-sysevent, serviceAccount: tapr-sysevent}
+    targetRef: settings-vault-v1
+    capabilities: [user-delete]

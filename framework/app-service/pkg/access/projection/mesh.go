@@ -33,6 +33,7 @@ func (g Grant) canonical() Grant {
 	return g
 }
 
+const tenantDevices = "^/vault/trust_device/[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
 const tenantReset = "^/api/reset/[a-z0-9]([-a-z0-9]*[a-z0-9])?/password$"
 const marketCancel = "^/app-service/v1/apps/[a-z0-9]([a-z0-9-]*[a-z0-9])?/cancel$"
 
@@ -49,6 +50,7 @@ func (g Grant) tenant() string {
 	}
 	app := g.Listener.Selector["app"]
 	if (app == "authelia-backend" && g.Listener.Port == 9091 && g.Match.Path == tenantReset) ||
+		(app == "vault-server" && g.Listener.Port == 3010 && g.Match.Path == tenantDevices) ||
 		(app == "appstore" && g.Listener.Port == 8080) {
 		return owner
 	}
@@ -98,9 +100,12 @@ func Mesh(listeners []Listener, grants []Grant) ([]unstructured.Unstructured, er
 				if len(validation.IsDNS1123Label(owner)) != 0 {
 					return nil, fmt.Errorf("invalid tenant")
 				}
-				if value == tenantReset {
+				switch value {
+				case tenantDevices:
+					match["path"] = object{"type": "Exact", "value": "/vault/trust_device/" + owner}
+				case tenantReset:
 					match["path"] = object{"type": "Exact", "value": "/api/reset/" + owner + "/password"}
-				} else {
+				default:
 					match["headers"] = []any{object{"type": "Exact", "name": "X-Bfl-User", "value": owner}}
 				}
 			}
@@ -110,6 +115,19 @@ func Mesh(listeners []Listener, grants []Grant) ([]unstructured.Unstructured, er
 			groups[key] = &routeGroup{l, match, map[string]object{}, g.tenant()}
 		}
 		groups[key].identities[g.Namespace+"/"+g.Account] = object{"kind": "ServiceAccount", "namespace": g.Namespace, "name": g.Account}
+	}
+	// A tenant's exact device route takes precedence over the Gateway regex.
+	// Include the Gateway only while its independent grant is active.
+	for _, g := range grants {
+		if g.Match.Path != tenantDevices || g.tenant() == "" {
+			continue
+		}
+		gateway := g
+		gateway.Namespace, gateway.Account = "os-gateway", "app-gateway-proxy"
+		id := gateway.Namespace + "/" + gateway.Account
+		if shared := groups[gateway.routeName()]; shared != nil && shared.identities[id] != nil {
+			groups[g.routeName()].identities[id] = shared.identities[id]
+		}
 	}
 	for _, key := range slices.Sorted(maps.Keys(groups)) {
 		group := groups[key]

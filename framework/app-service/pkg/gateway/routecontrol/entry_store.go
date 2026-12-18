@@ -203,6 +203,11 @@ func entryDependencies(ctx context.Context, c client.Reader, r *srr.SharedRouteR
 			return entryPlan{}, err
 		}
 	}
+	if r.Name == "sys-settings" {
+		if err := b.verifySettings(ctx, c, &ns, pin, now); err != nil {
+			return entryPlan{}, err
+		}
+	}
 	if r.Name == "sys-market" {
 		market := new(unstructured.Unstructured)
 		market.SetGroupVersionKind(referenceGrantGVK)
