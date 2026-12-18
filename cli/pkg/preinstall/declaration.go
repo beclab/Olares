@@ -257,7 +257,11 @@ func ValidateDeclaration(declaration *DeclarationV2) error {
 		}
 		payloadPaths = append(payloadPaths, paths...)
 	}
-	return nil
+	ordered := make([]orderedApp, 0, len(declaration.Apps))
+	for _, app := range declaration.Apps {
+		ordered = append(ordered, orderedApp{name: app.AppName, scope: app.InstallScope, order: app.InstallOrder})
+	}
+	return checkSharedNotAfterPerUser("declaration", ordered)
 }
 
 // validateDeclarationApp checks one entry and returns the payload paths it

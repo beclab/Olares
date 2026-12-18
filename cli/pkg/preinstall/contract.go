@@ -198,6 +198,13 @@ func validateBundle(bundle BundleV1) (map[string]BundleAppV1, error) {
 		charts[app.Chart] = struct{}{}
 		chartPaths = append(chartPaths, app.Chart)
 	}
+	ordered := make([]orderedApp, 0, len(bundle.Apps))
+	for _, app := range bundle.Apps {
+		ordered = append(ordered, orderedApp{name: app.AppName, scope: app.InstallScope, order: app.InstallOrder})
+	}
+	if err := checkSharedNotAfterPerUser("bundle", ordered); err != nil {
+		return nil, err
+	}
 	return apps, nil
 }
 

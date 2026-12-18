@@ -18,22 +18,11 @@ const (
 	testBundledAppID = "app-a"
 )
 
-// Exercise the catalog policy even on releases whose embedded list is empty.
-func useCatalogFixture(t *testing.T) {
-	t.Helper()
-	original := catalogApps
-	t.Cleanup(func() { catalogApps = original })
-	catalogApps = []DeclarationAppV2{{
-		AppID: "f3395cd5", AppName: "router", InstallScope: InstallScopeShared,
-		InstallOrder: 20, ChartSource: ChartSourceCatalog,
-	}}
-}
-
 // An install with no bundle expects nothing of the device, and an empty list
 // says that no better than an absent file does. The apps this release expects
 // from the catalog are declared by the first upgrade instead.
 func TestPublishOnAnInstallWithoutABundleWritesNoDeclaration(t *testing.T) {
-	useCatalogFixture(t)
+	withCatalogApps(t, fixtureCatalogApps())
 	root := t.TempDir()
 	baseDir := filepath.Join(root, "base")
 
@@ -52,7 +41,7 @@ func TestPublishOnAnInstallWithoutABundleWritesNoDeclaration(t *testing.T) {
 // be assumed to reach the catalog, so the release's catalog apps wait for the
 // upgrade, which runs on a device that is already up.
 func TestPublishOnAnInstallDeclaresTheMediumAloneWithoutTheCatalogApps(t *testing.T) {
-	useCatalogFixture(t)
+	withCatalogApps(t, fixtureCatalogApps())
 	installerDir, baseDir := writeStaticBundle(t)
 
 	if err := Publish(installerDir, baseDir, testOSVersion, ProfileSelections{}, OmitCatalogApps); err != nil {
@@ -537,7 +526,7 @@ func TestPublishSupportsNestedChartPaths(t *testing.T) {
 // still declares the catalog apps for the release it installs, and carries no
 // payload at all: the charts are on the network.
 func TestPublishWithNoMediumDeclaresTheCatalogAppsAlone(t *testing.T) {
-	useCatalogFixture(t)
+	withCatalogApps(t, fixtureCatalogApps())
 	baseDir := canonicalTempDir(t)
 
 	if err := Publish("", baseDir, testNextOSTrunk+"-20260731", ProfileSelections{}, DeclareCatalogApps); err != nil {
@@ -569,7 +558,7 @@ func TestPublishWithNoMediumDeclaresTheCatalogAppsAlone(t *testing.T) {
 // directory produces a relative path, and a bundle the upgrade knows nothing
 // about would then decide what the release declares.
 func TestPublishWithNoMediumIgnoresABundleInTheWorkingDirectory(t *testing.T) {
-	useCatalogFixture(t)
+	withCatalogApps(t, fixtureCatalogApps())
 	installerDir, baseDir := writeStaticBundle(t)
 	t.Chdir(installerDir)
 
@@ -740,5 +729,20 @@ func assertMode(t *testing.T, path string, want os.FileMode) {
 	}
 	if got := info.Mode().Perm(); got != want {
 		t.Fatalf("%s mode = %o, want %o", path, got, want)
+	}
+}
+
+// An upgrade with nothing to declare writes no declaration: an empty list says
+// no more than an absent file, and the next release stays free to write its own.
+func TestPublishWithNoMediumAndNoCatalogAppsWritesNothing(t *testing.T) {
+	withCatalogApps(t, nil)
+	baseDir := canonicalTempDir(t)
+
+	if err := Publish("", baseDir, testNextOSTrunk+"-20260731", ProfileSelections{}, DeclareCatalogApps); err != nil {
+		t.Fatalf("Publish() error = %v", err)
+	}
+
+	if _, err := os.Stat(filepath.Join(baseDir, RuntimeRelativeDir, DeclarationFileName(testNextOSTrunk))); !os.IsNotExist(err) {
+		t.Fatalf("declaration stat error = %v, want it absent", err)
 	}
 }
