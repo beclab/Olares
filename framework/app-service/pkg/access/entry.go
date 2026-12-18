@@ -16,13 +16,28 @@ type EntryRoutes map[string]types.UID
 func (e EntryRoutes) Owns(o *unstructured.Unstructured) bool {
 	ref := metav1.GetControllerOf(o)
 	if ref == nil || len(o.GetOwnerReferences()) != 1 || ref.Kind != "SharedRouteRegistry" || ref.APIVersion != "gateway.olares.io/v1alpha1" ||
-		ref.UID == "" || e[ref.Name] != ref.UID || o.GetLabels()["gateway.olares.io/entry-registry"] != string(ref.UID) || strings.HasPrefix(o.GetName(), "route-") {
+		ref.UID == "" || e[ref.Name] != ref.UID || strings.HasPrefix(o.GetName(), "route-") {
+		return false
+	}
+	shared := strings.HasPrefix(ref.Name, "shared-")
+	if shared {
+		if o.GetLabels()["app.kubernetes.io/managed-by"] != "app-service" || o.GetLabels()["app.kubernetes.io/instance"] != ref.Name {
+			return false
+		}
+	} else if o.GetLabels()["gateway.olares.io/entry-registry"] != string(ref.UID) {
 		return false
 	}
 	if o.GetAPIVersion() == "gateway.envoyproxy.io/v1alpha1" && o.GetKind() == "SecurityPolicy" {
 		target, _, _ := unstructured.NestedMap(o.Object, "spec", "targetRef")
 		_, many, _ := unstructured.NestedFieldNoCopy(o.Object, "spec", "targetRefs")
-		return !many && o.GetName() == ref.Name+"-entry-auth" && len(target) == 3 && target["group"] == "gateway.networking.k8s.io" && target["kind"] == "HTTPRoute" && target["name"] == ref.Name
+		suffix := "-entry-auth"
+		if shared {
+			suffix = "-jwt-authn"
+			if _, ok, _ := unstructured.NestedMap(o.Object, "spec", "jwt"); !ok {
+				return false
+			}
+		}
+		return !many && o.GetName() == ref.Name+suffix && len(target) == 3 && target["group"] == "gateway.networking.k8s.io" && target["kind"] == "HTTPRoute" && target["name"] == ref.Name
 	}
 	if o.GetAPIVersion() != "gateway.networking.k8s.io/v1" || o.GetKind() != "HTTPRoute" {
 		return false
@@ -34,6 +49,9 @@ func (e EntryRoutes) Owns(o *unstructured.Unstructured) bool {
 	p, _ := parents[0].(map[string]any)
 	if len(p) != 5 || p["group"] != "gateway.networking.k8s.io" || p["kind"] != "Gateway" || p["name"] != "app-gateway" || p["namespace"] != "os-gateway" {
 		return false
+	}
+	if shared {
+		return o.GetName() == ref.Name && p["sectionName"] == "http"
 	}
 	return o.GetName() == ref.Name && p["sectionName"] == "l4-mtls" || o.GetName() == ref.Name+"-l4-authz" && p["sectionName"] == "l4-authz"
 }
