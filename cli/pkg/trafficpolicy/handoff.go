@@ -57,7 +57,7 @@ func waitForHandoff(ctx context.Context, c client.Client, r *Rollout, step, user
 	}
 	rev, uid := cm.Annotations["revision"], cm.Annotations[installation]
 	if cm.UID == "" || rev == "" || uid == "" || cm.DeletionTimestamp != nil ||
-		step != "upgrade" && (r == nil || r.revision != rev || string(r.uid) != uid) ||
+		step != "upgrade" && (r == nil || r.receiptUID != cm.UID || r.revision != rev || string(r.uid) != uid) ||
 		step != "middleware" && (cm.Annotations[complete] != rev || id == "" || strings.Contains(string(id), "/") || len(validation.IsDNS1123Label(user)) != 0) {
 		return fmt.Errorf("invalid traffic handoff")
 	}
