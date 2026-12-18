@@ -82,7 +82,9 @@ func discover(ctx context.Context, r access.Registry, a access.Authority, uid ty
 		}
 		g := Registration{Set: set, Policy: policy, Request: req, Target: t}
 		for _, m := range matches {
-			h.Routes = append(h.Routes, Grant{Listener: listeners[set.GetName()], Match: m}.routeName())
+			route := Grant{Listener: listeners[set.GetName()], Match: m}
+			h.Routes = append(h.Routes, route.routeName())
+
 		}
 		// Retain the listener and obsolete route names for revocation, but
 		// never project a caller from conflicting published catalogs.

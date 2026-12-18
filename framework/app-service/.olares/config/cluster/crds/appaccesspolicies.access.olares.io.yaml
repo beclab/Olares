@@ -39,7 +39,7 @@ spec:
                 - message: Issue a new object to change the binding.
                   rule: self == oldSelf
               system:
-                description: Platform grant for eligible system installations in managed user spaces.
+                description: Platform grant for eligible system installations in user spaces or explicitly named platform workloads.
                 properties:
                   capabilities:
                     items:
@@ -59,7 +59,11 @@ spec:
                       namespaceType:
                         enum:
                         - UserSpace
+                        - Platform
                         type: string
+                      namespace:
+                        type: string
+                        enum: [os-framework, os-gateway]
                       serviceAccount:
                         maxLength: 253
                         minLength: 1
@@ -69,6 +73,9 @@ spec:
                     - application
                     - serviceAccount
                     type: object
+                    x-kubernetes-validations:
+                    - rule: "(self.namespaceType == 'Platform') == has(self.namespace)"
+                      message: Only a platform source must identify its namespace.
                   targetRef:
                     maxLength: 253
                     minLength: 1
@@ -96,6 +103,7 @@ spec:
                 description: Controller binding of this system policy UID to the capability set UID.
                 required: [uid, targetUID]
                 properties:
+                  sourceDigest: {type: string, pattern: '^[a-f0-9]{64}$'}
                   targetUID: {type: string, minLength: 1, maxLength: 128}
                   uid: {type: string, minLength: 1, maxLength: 128}
                 x-kubernetes-validations:
