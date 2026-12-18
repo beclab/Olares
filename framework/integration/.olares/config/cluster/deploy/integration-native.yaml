@@ -1,6 +1,6 @@
 {{- with .Values.trafficIntegration }}
-{{- if or (not $.Values.traffic) (not (regexMatch "^beclab/integration-server@sha256:[a-f0-9]{64}$" (default "" .image))) }}
-{{- fail "native Integration requires policy handoff and a reviewed digest" }}
+{{- if not $.Values.traffic }}
+{{- fail "native Integration requires policy handoff" }}
 {{- end }}
 ---
 apiVersion: v1
@@ -45,7 +45,7 @@ spec:
         seccompProfile: {type: RuntimeDefault}
       containers:
         - name: integration
-          image: {{ .image | quote }}
+          image: beclab/integration-server:0.0.4
           securityContext:
             allowPrivilegeEscalation: false
             capabilities: {drop: ["ALL"]}

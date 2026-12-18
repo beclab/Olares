@@ -12,7 +12,7 @@
 {{- if or (not $access) $access.metadata.deletionTimestamp (not $access.metadata.uid) $entry.metadata.deletionTimestamp (ne (index $ref "access.olares.io/installation") $access.metadata.uid) (ne (index $ref "meta.helm.sh/release-name") "os-framework") (ne (index $ref "meta.helm.sh/release-namespace") "os-framework") }}
 {{- fail "launcher Entry release does not belong to this installation" }}
 {{- end }}
-{{- $settings := dict "bflImage" $entry.data.bflImage "proxyImage" $entry.data.proxyImage "proxyTag" (default "" $entry.data.proxyTag) "bflAppList" (eq $entry.data.bflAppList "true") }}
+{{- $settings := dict "proxyImage" $entry.data.proxyImage "proxyTag" (default "" $entry.data.proxyTag) "bflAppList" (eq $entry.data.bflAppList "true") }}
 {{- if .Values.bfl.admin_user }}
 {{- $proxy := lookup "apps/v1" "Deployment" "os-network" "l4-bfl-proxy" }}
 {{- if $proxy }}
@@ -431,14 +431,7 @@ spec:
 
       containers:
       - name: api
-        {{- if .Values.trafficEntry }}
-        {{- if or (not (regexMatch "^beclab/bfl@sha256:[a-f0-9]{64}$" (default "" .Values.trafficEntry.bflImage))) (not (regexMatch "^beclab/l4-bfl-proxy@sha256:[a-f0-9]{64}$" (default "" .Values.trafficEntry.proxyImage))) }}
-        {{- fail "BFL and L4 Entry require reviewed image digests" }}
-        {{- end }}
-        image: {{ .Values.trafficEntry.bflImage | quote }}
-        {{- else }}
-        image: beclab/bfl:1.12.9-65458d3a3
-        {{- end }}
+        image: beclab/bfl@sha256:27a73c7edcf2c417b1c3a3a06d9d78cddd8575252018c9b559345c144c334c4d
         imagePullPolicy: IfNotPresent
         securityContext:
           runAsUser: 1000
@@ -485,6 +478,9 @@ spec:
           value: "true"
         {{- end }}
         {{- with .Values.trafficEntry }}
+        {{- if not (regexMatch "^beclab/l4-bfl-proxy@sha256:[a-f0-9]{64}$" (default "" .proxyImage)) }}
+        {{- fail "L4 Entry requires the release image digest" }}
+        {{- end }}
         {{- if hasKey . "bflAppList" }}
         {{- if not (kindIs "bool" .bflAppList) }}{{ fail "bflAppList must be boolean" }}{{ end }}
         {{- if .bflAppList }}
