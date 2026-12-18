@@ -1,6 +1,12 @@
 {{- define "olares.entry.proxyImage" -}}beclab/l4-bfl-proxy@sha256:3234b3c9f659eee448c78e4103f46294e8ada285a5fc66b777137c1247f97fdb{{- end -}}
 {{- define "olares.entry.proxyTag" -}}beclab/l4-bfl-proxy:1.12.9-mesh-1879c7d72{{- end -}}
-{{- with .Values.trafficEntry }}
+{{- if ne .Release.Namespace "os-framework" }}
+{{- fail "Entry must be installed in os-framework" }}
+{{- end }}
+{{- $uid := required "missing traffic installation" (default dict .Values.traffic).uid }}
+{{- if not (kindIs "string" $uid) }}
+{{- fail "invalid traffic installation UID" }}
+{{- end }}
 ---
 # RBAC cannot limit CREATE by resourceNames. In particular the signer must
 # never be able to request a service-account token via a Secret.
@@ -85,10 +91,6 @@ metadata: {namespace: os-gateway, name: olares-entry-mtls-reader}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: olares-entry-mtls-reader}
 subjects:
   - {kind: ServiceAccount, namespace: os-network, name: l4-bfl-proxy}
-{{- if .listeners }}
-{{- if or (not (kindIs "bool" .listeners)) (not $.Values.traffic) }}
-{{- fail "Entry listeners require a verified policy handoff" }}
-{{- end }}
 ---
 apiVersion: v1
 kind: Service
@@ -181,20 +183,6 @@ spec:
         - kind: Secret
           group: ""
           name: olares-l4-agw-mtls
-{{- end }}
-{{- end }}
-{{- with .Values.trafficEntry }}
-{{- if .routes }}
-{{- if or (not .listeners) (not (kindIs "bool" .listeners)) (not (kindIs "bool" .routes)) (not (or .tenants .automatic)) }}
-{{- fail "Entry routes require protected listeners and enrolled tenants" }}
-{{- end }}
-{{- if .automatic }}
-{{- if or (not (kindIs "bool" .automatic)) .tenants (ne $.Release.Namespace "os-framework") (not $.Values.traffic) (not $.Values.trafficAuth) (not $.Values.trafficAdmission) }}
-{{- fail "automatic Entry requires an exclusive, pinned framework release" }}
-{{- end }}
-{{- if or (not $.Values.trafficMarketOpen) (not $.Values.trafficIntegration) (not $.Values.trafficIntegration.files) (not $.Values.trafficDesktop) (not $.Values.trafficDesktop.marketOpen) }}
-{{- fail "missing desktop or native integration release" }}
-{{- end }}
 ---
 apiVersion: v1
 kind: ConfigMap
@@ -202,12 +190,12 @@ metadata:
   name: olares-entry-release
   namespace: os-framework
   annotations:
-    access.olares.io/installation: {{ required "missing traffic installation" $.Values.traffic.uid | quote }}
+    access.olares.io/installation: {{ $uid | quote }}
 data:
   proxyImage: {{ include "olares.entry.proxyImage" $ | quote }}
   proxyTag: {{ include "olares.entry.proxyTag" $ | quote }}
-  bflAppList: {{ $.Values.traffic.bflAppList | quote }}
-{{- end }}
+  # Older launchers read this field while the framework is being upgraded.
+  bflAppList: "true"
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
@@ -230,24 +218,3 @@ kind: ClusterRoleBinding
 metadata: {name: olares-l4-entry-reader}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: olares-l4-entry-reader}
 subjects: [{kind: ServiceAccount, namespace: os-network, name: l4-bfl-proxy}]
-{{- range $name, $pin := .tenants }}
-{{- if or (not (regexMatch "^user-space-[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $name)) (gt (len $name) 63) (not $pin) }}
-{{- fail "invalid Entry namespace" }}
-{{- end }}
-{{- $namespace := lookup "v1" "Namespace" "" $name }}
-{{- if or (not $namespace) (ne $namespace.metadata.uid $pin) $namespace.metadata.deletionTimestamp (ne (index $namespace.metadata.labels "gateway.olares.io/entry-enabled") "true") }}
-{{- fail "Entry namespace is not enrolled" }}
-{{- end }}
----
-apiVersion: gateway.networking.k8s.io/v1beta1
-kind: ReferenceGrant
-metadata: {namespace: os-framework, name: entry-auth-{{ $name }}}
-spec:
-  from:
-    - {group: gateway.networking.k8s.io, kind: HTTPRoute, namespace: {{ $name }}}
-    - {group: gateway.envoyproxy.io, kind: SecurityPolicy, namespace: {{ $name }}}
-  to:
-    - {group: "", kind: Service, name: authelia-backend}
-{{- end }}
-{{- end }}
-{{- end }}
