@@ -174,48 +174,6 @@ func (wh *Webhook) syncAccess(ctx context.Context, c client.Client, ca []byte, u
 	for j := range perms.Roles {
 		objects = append(objects, &perms.Roles[j], &perms.Bindings[j])
 	}
-	// Approver and issuer read registered identities but cannot mutate
-	// workload templates, NetworkPolicies or Linkerd resources.
-	readers := []rbac.Subject{{Kind: "ServiceAccount", Name: access.Approver, Namespace: access.Namespace}, {Kind: "ServiceAccount", Name: access.Issuer, Namespace: access.Namespace}}
-	const readerName = "olares-access-identity-reader"
-	reader := perms.Namespaces.DeepCopy()
-	reader.Name = readerName
-	for j := range reader.Rules {
-		reader.Rules[j].Verbs = []string{"get"}
-	}
-	binding := perms.Reader.DeepCopy()
-	binding.Name = readerName
-	binding.RoleRef.Name = readerName
-	binding.Subjects = readers
-	objects = append(objects, reader, binding)
-	for j := range perms.Roles {
-		role := perms.Roles[j].DeepCopy()
-		role.Name = readerName
-		role.Rules = nil
-		for _, rule := range perms.Roles[j].Rules {
-			if len(rule.APIGroups) != 1 {
-				continue
-			}
-			switch rule.APIGroups[0] {
-			case "":
-				rule.Resources = []string{"serviceaccounts"}
-				if role.Namespace != access.Namespace {
-					rule.Resources = append(rule.Resources, "services")
-				}
-			case "apps":
-				rule.Resources = []string{"deployments", "statefulsets"}
-			default:
-				continue
-			}
-			rule.Verbs = []string{"get"}
-			role.Rules = append(role.Rules, rule)
-		}
-		bind := perms.Bindings[j].DeepCopy()
-		bind.Name = readerName
-		bind.RoleRef.Name = readerName
-		bind.Subjects = readers
-		objects = append(objects, role, bind)
-	}
 	for _, obj := range objects {
 		if err = ensureAccessObject(ctx, c, uid, obj); err != nil {
 			return err

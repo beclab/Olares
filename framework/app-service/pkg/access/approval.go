@@ -18,7 +18,7 @@ type Application struct {
 	Target       Receiver
 }
 
-// Receipt is bound to the approver-only decision and the resolved scope.
+// Receipt is bound to the enrolled executor and the resolved scope.
 type Receipt struct {
 	Reference   string
 	ApproverUID types.UID
