@@ -23,19 +23,10 @@ func (wh *Webhook) registerAccess(ctx context.Context, ca []byte, uid string) er
 	if err != nil {
 		return err
 	}
-	desired, err := AccessRegistration(ca, authority.Fences)
+	desired, err := authority.Registration(ca, types.UID(uid), digest)
 	if err != nil {
 		return err
 	}
-	for i := range desired.Webhooks {
-		if desired.Webhooks[i].ObjectSelector == nil {
-			desired.Webhooks[i].ObjectSelector = &metav1.LabelSelector{}
-		}
-		if desired.Webhooks[i].NamespaceSelector == nil {
-			desired.Webhooks[i].NamespaceSelector = &metav1.LabelSelector{}
-		}
-	}
-	desired.Annotations = authority.Pins(types.UID(uid), digest)
 	configs := wh.kubeClient.AdmissionregistrationV1().ValidatingWebhookConfigurations()
 	live, err := configs.Get(ctx, desired.Name, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
@@ -57,13 +48,14 @@ func (wh *Webhook) registerAccess(ctx context.Context, ca []byte, uid string) er
 	}
 	pins := authority.Pins(types.UID(uid), digest)
 	delete(pins, access.ScopeKey)
-	if access.CheckGuard(live, pins) != nil {
+	if access.CheckGuardOwner(live, pins) != nil {
 		return fmt.Errorf("foreign access guard or replaced writer")
 	}
-	if live.Annotations[access.ScopeKey] == digest && reflect.DeepEqual(live.Webhooks, desired.Webhooks) {
+	if live.Annotations[access.ScopeKey] == digest && live.Annotations[access.GuardCAKey] == desired.Annotations[access.GuardCAKey] && reflect.DeepEqual(live.Webhooks, desired.Webhooks) {
 		return nil
 	}
 	live.Annotations[access.ScopeKey] = digest
+	live.Annotations[access.GuardCAKey] = desired.Annotations[access.GuardCAKey]
 	live.Webhooks = desired.Webhooks
 	_, err = configs.Update(ctx, live, metav1.UpdateOptions{FieldValidation: metav1.FieldValidationStrict})
 	return err
