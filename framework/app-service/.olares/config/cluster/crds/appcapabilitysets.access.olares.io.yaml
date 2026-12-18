@@ -64,9 +64,9 @@ spec:
                             description: >-
                               AnySystemApp and SystemApp require a platform system grant and
                               a verified UserSpace system installation. AppInstance requires
-                              an approved request for the named installation.
+                              an approved request for the named installation. Platform pins an exact service identity.
                             type: string
-                            enum: [AnySystemApp, SystemApp, AppInstance]
+                            enum: [AnySystemApp, SystemApp, AppInstance, Platform]
                           application:
                             description: Exact registered Application name.
                             type: string
@@ -98,6 +98,11 @@ spec:
                               type: {enum: [AppInstance]}
                             required: [namespace, application, serviceAccount]
                             maxProperties: 4
+                          - properties:
+                              type: {enum: [Platform]}
+                              namespace: {enum: [os-framework, os-gateway]}
+                            required: [namespace, application, serviceAccount]
+                            maxProperties: 4
                   oneOf:
                     - properties:
                         pathType:
@@ -123,7 +128,8 @@ spec:
                     type: string
                   portName:
                     description: Name of the receiving Service TCP port.
-                    maxLength: 15
+                    pattern: '^[a-z0-9]([-a-z0-9]*[a-z0-9])?$'
+                    maxLength: 63
                     minLength: 1
                     type: string
                   service:
