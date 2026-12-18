@@ -1,4 +1,3 @@
-{{- if (default dict .Values.trafficIntegration).files }}
 ---
 apiVersion: v1
 kind: ServiceAccount
@@ -64,4 +63,3 @@ spec:
   selector: {app: files, linkerd.io/control-plane-ns: os-mesh}
   ports:
     - {name: lifecycle, port: 8189, targetPort: lifecycle, appProtocol: http}
-{{- end }}
