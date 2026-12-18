@@ -124,7 +124,7 @@ func systemMatches(set, policy *unstructured.Unstructured) ([]HTTPMatch, error) 
 	switch {
 	case source["namespaceType"] == "UserSpace" && len(source) == 3:
 		rule.kind = "SystemApp"
-	case source["namespaceType"] == "Platform" && len(source) == 4 && platformNamespace(source["namespace"]):
+	case source["namespaceType"] == "Platform" && len(source) == 4 && platformIdentity(source["namespace"], rule.application, rule.account):
 		rule.kind, rule.namespace = "Platform", source["namespace"]
 	default:
 		return nil, fmt.Errorf("invalid system source")

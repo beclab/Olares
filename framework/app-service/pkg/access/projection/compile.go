@@ -94,11 +94,11 @@ type Output struct {
 func Compile(namespaces map[string]types.UID, listeners []Listener, bindings []Binding, now time.Time) (Output, error) {
 	var result Output
 	for _, ns := range slices.Sorted(maps.Keys(namespaces)) {
-		base, err := Baseline(ns)
+		policies, err := accessNetwork(ns)
 		if err != nil || namespaces[ns] == "" {
 			return Output{}, fmt.Errorf("unknown managed namespace")
 		}
-		result.Network = append(result.Network, meshIngress(ns), base)
+		result.Network = append(result.Network, policies...)
 	}
 	for _, l := range listeners {
 		if namespaces[l.Namespace] == "" {
