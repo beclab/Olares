@@ -1,7 +1,4 @@
-{{- $files := (default dict .Values.trafficIntegration).filesImage -}}
-{{- if and $files (not (regexMatch "^beclab/files-server@sha256:[a-f0-9]{64}$" $files)) }}
-{{- fail "Files requires a reviewed server digest" }}
-{{- end }}
+{{- $files := (default dict .Values.trafficIntegration).files -}}
 
 {{- $namespace := printf "%s" "os-framework" -}}
 {{- $files_secret := (lookup "v1" "Secret" $namespace "files-secrets") -}}
@@ -253,11 +250,7 @@ spec:
           command:
             - /samba_share
         - name: files
-          {{- if $files }}
-          image: {{ $files | quote }}
-          {{- else }}
           image: beclab/files-server:v0.2.224
-          {{- end }}
           imagePullPolicy: IfNotPresent
           securityContext:
             allowPrivilegeEscalation: true

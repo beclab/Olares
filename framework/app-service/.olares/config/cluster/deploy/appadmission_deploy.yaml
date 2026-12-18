@@ -84,14 +84,7 @@ spec:
             mountPath: /etc/certs
       containers:
       - name: app-admission
-        {{- if .Values.trafficAdmission }}
-        {{- if not (regexMatch "^beclab/app-admission@sha256:[a-f0-9]{64}$" (default "" .Values.trafficAdmission.image)) }}
-        {{- fail "traffic admission requires the reviewed app-admission digest" }}
-        {{- end }}
-        image: {{ .Values.trafficAdmission.image | quote }}
-        {{- else }}
-        image: beclab/app-admission:1.12.9-65458d3a3
-        {{- end }}
+        image: beclab/app-admission@sha256:aeb22d1cad458c2551dc8a74cd4af5424f56aeb932a1c6101b4f3103d015001e
         ports:
         - name: webhook
           containerPort: 8433
