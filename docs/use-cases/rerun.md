@@ -35,10 +35,7 @@ The service role key grants elevated privileges. Paste it only into the Rerun in
 1. In Control Hub, click **Browse**. Under your username, select the entry that starts with `supabase-`, such as `supabase-laresprime`.
 2. Expand **Deployments** > **supabase** and select a running Pod.
 3. Under **Containers**, click <i class="material-symbols-outlined">terminal</i> next to `studio` to open the terminal.
-
-   ![Supabase Pod and the studio terminal icon in Control Hub](/images/manual/use-cases/rerun-studio-terminal.png#bordered)
-
-4. Run this command to display the key:
+4. Run this command and copy the full key it prints:
 
    ```bash
    . /runtime/keys.env && printf '%s\n' "$SERVICE_ROLE_KEY"
@@ -115,26 +112,24 @@ Rerun includes one browser engine for the first workspace. Use the same email ad
 3. Open Rerun, enter your email address, and click **Continue with email**.
 4. Enter the six-digit code from your inbox to open **My workspace**.
 
-## Check the chat connection
+If the code doesn't arrive, check your spam folder and [SMTP settings](../manual/configure-smtp.md#entering-system-smtp-variables), then request a new code.
+
+## Test Rerun with a simple task
 
 1. In **My workspace**, click the purple robot in the lower-right corner to open the Chief of Staff chat.
-2. On the **Ask** tab, keep **Default · Rerun** selected and send a short test message.
+2. On the **Ask** tab, keep **Default · Rerun** selected. To test with sample notes, send this message:
+
+   ```text
+   Turn the meeting notes into a to-do list with an owner and a deadline for each task.
+
+   Lin will summarize user feedback by January 12, 2027. Chen will update the product overview by January 14, 2027.
+   ```
+
+   If your notes are in a text file, click the paperclip icon in the message box, select the file, and wait for the upload to finish. Send only the first sentence above.
+
+3. Check the owners and deadlines against your notes. For the sample, Lin should summarize user feedback by January 12 and Chen should update the product overview by January 14.
 
 If you don't get a reply, check that **Default models** > **Chat** in [Olares Router](olares-router.md#choose-a-default-system-name) shows `Callable`.
-
-## FAQs
-
-### Why haven't I received a sign-in code?
-
-Check your spam folder. In [your SMTP settings](../manual/configure-smtp.md#entering-system-smtp-variables), make sure `OLARES_USER_SMTP_ENABLED` is `true` and click **Apply** after any changes. Then request a new code.
-
-### What if Router lists no chat models?
-
-Install a compatible chat model from Market, such as Qwen3.8-27B (llama.cpp). Return to **Default models** > **Chat** in Router and select it. Wait for `Callable` before sending your message.
-
-### Why can't I see the Chief of Staff chat?
-
-Look for the purple robot in the lower-right corner of the board. If it's missing, check that you're in the first workspace. Open **My workspace** > **Servers** to check whether the workspace has a server. If you see only **Add a server**, ask the person who set up Rerun which workspace to use.
 
 ## Back up Rerun
 
@@ -143,6 +138,16 @@ Ask an administrator to back up the following items together and restrict access
 - Rerun's dedicated database in Supabase.
 - Both persistent volumes for workspace files and browser data (8 GiB each).
 - The `rerun-installer` Kubernetes Secret containing the Supabase service role key.
+
+## FAQs
+
+### Why can't I see the Chief of Staff chat?
+
+Look for the purple robot in the lower-right corner of the board. If it's missing, check that you're in the first workspace. Open **My workspace** > **Servers** to check whether the workspace has a server. If you see only **Add a server**, ask the person who set up Rerun which workspace to use.
+
+### How do I find a previous conversation?
+
+Sign in to Rerun with the same email address, open the Chief of Staff chat, and click **Conversations**. Select the conversation you want to reopen. The default conversation is **General**.
 
 ## Learn more
 

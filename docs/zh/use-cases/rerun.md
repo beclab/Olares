@@ -39,10 +39,7 @@ Rerun 为 AI 同事提供一个内置浏览器、可持久保存文件的工作�
 1. 在控制面板中点击**浏览**。在你的用户名下，选择以 `supabase-` 开头的条目，例如 `supabase-laresprime`。
 2. 展开**部署** > **supabase**，选择一个正在运行的 Pod。
 3. 在**容器**列表中，点击 `studio` 旁的 <i class="material-symbols-outlined">terminal</i> 打开终端。
-
-   ![控制面板中的 Supabase Pod 和 studio 终端图标](/images/manual/use-cases/rerun-studio-terminal.png#bordered)
-
-4. 运行以下命令查看密钥。
+4. 运行以下命令，复制输出的完整密钥。
 
    ```bash
    . /runtime/keys.env && printf '%s\n' "$SERVICE_ROLE_KEY"
@@ -119,26 +116,24 @@ Rerun 为首个工作区提供一个内置浏览器引擎。请每次使用同�
 3. 打开 Rerun，输入邮箱地址，点击 **Continue with email**。
 4. 输入邮件中的六位验证码，进入 **My workspace**。
 
-## 检查聊天连接
+如果没有收到验证码，请先检查垃圾邮件文件夹和 [SMTP 设置](../manual/configure-smtp.md#填写系统-smtp-变量)，再重新获取验证码。
+
+## 用简单任务测试 Rerun
 
 1. 在 **My workspace** 中，点击右下角的紫色机器人头像，打开与 Chief of Staff 的对话。
-2. 在 **Ask** 选项卡中，保留默认选项 **Default · Rerun**，发送一条简短的测试消息。
+2. 在 **Ask** 选项卡中，保留默认选项 **Default · Rerun**。使用示例会议记录测试时，发送以下消息：
+
+   ```text
+   请将会议记录整理成待办清单，列出每项任务的负责人和截止日期。
+
+   小林将在 2027 年 1 月 12 日前汇总用户反馈，小陈将在 1 月 14 日前更新产品介绍。
+   ```
+
+   如果会议记录已保存为文本文件，点击输入框中的回形针图标，选择文件，等上传完成后只发送上面的第一句话。
+
+3. 对照会议记录核对回复中的负责人和截止日期。在本例中，小林应在 1 月 12 日前汇总用户反馈，小陈应在 1 月 14 日前更新产品介绍。
 
 如果没有收到回复，请打开 [Olares Router](olares-router.md#选择系统默认名)，确认 **Default models** > **Chat** 的状态为 `Callable`。
-
-## 常见问题
-
-### 为什么没有收到登录验证码？
-
-先检查垃圾邮件文件夹。然后在 [SMTP 设置](../manual/configure-smtp.md#填写系统-smtp-变量)中确认 `OLARES_USER_SMTP_ENABLED` 为 `true`。如有修改，点击**应用**，然后重新获取验证码。
-
-### Router 中没有可选的聊天模型怎么办？
-
-从应用市场安装兼容的聊天模型，例如 Qwen3.8-27B (llama.cpp)。返回 Router，在 **Default models** > **Chat** 中选择该模型，等待状态变为 `Callable` 后再发送消息。
-
-### 为什么找不到 Chief of Staff 的聊天入口？
-
-如果看板右下角没有紫色机器人头像，请确认你是否进入了首个工作区。打开 **My workspace** > **Servers**，查看当前工作区是否已分配服务器。如果只看到 **Add a server**，请向配置 Rerun 的人确认应使用哪个工作区。
 
 ## 备份 Rerun
 
@@ -147,6 +142,16 @@ Rerun 为首个工作区提供一个内置浏览器引擎。请每次使用同�
 - Supabase 中的 Rerun 专用数据库。
 - 分别存储工作区文件和浏览器数据的两个持久卷，每个容量为 8 GiB。
 - 保存 Supabase 服务角色密钥的 Kubernetes Secret `rerun-installer`。
+
+## 常见问题
+
+### 为什么找不到 Chief of Staff 的聊天入口？
+
+如果看板右下角没有紫色机器人头像，请确认你是否进入了首个工作区。打开 **My workspace** > **Servers**，查看当前工作区是否已分配服务器。如果只看到 **Add a server**，请向配置 Rerun 的人确认应使用哪个工作区。
+
+### 如何查看之前的对话？
+
+使用同一个邮箱地址登录 Rerun，打开与 Chief of Staff 的对话，点击 **Conversations**，选择要查看的对话。默认对话为 **General**。
 
 ## 了解更多
 
