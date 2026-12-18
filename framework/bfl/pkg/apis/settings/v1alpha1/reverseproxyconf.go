@@ -254,11 +254,11 @@ func (configurator *ReverseProxyConfigurator) Configure(ctx context.Context) (er
 	if err := conf.readFromReverseProxyConfigMapData(cm.Data); err != nil {
 		return errors.Wrap(err, "failed to read reverse proxy configmap data")
 	}
+	if err := conf.Check(); err != nil {
+		log.Warn("invalid reverse proxy config, skip configuring", err)
+		return nil
+	}
 	shouldConfigure := func() bool {
-		if err := conf.Check(); err != nil {
-			log.Warn("invalid reverse proxy config, skip configuring", err)
-			return false
-		}
 		if cm.Annotations == nil {
 			return true
 		}
@@ -280,11 +280,13 @@ func (configurator *ReverseProxyConfigurator) Configure(ctx context.Context) (er
 		return false
 	}()
 	if !shouldConfigure {
-		if !conf.ExternalNetworkOff && (conf.EnableFRP || conf.EnableCloudFlareTunnel) {
-			return configurator.reconcileTunnelIdentity(ctx)
+		if conf.ExternalNetworkOff || (!conf.EnableFRP && !conf.EnableCloudFlareTunnel) {
+			return nil
 		}
-		log.Info("current applied reverse proxy config is already the expected one")
-		return nil
+		// A missing workload requires a fresh apply even when the saved config matches.
+		if err := configurator.reconcileTunnelIdentity(ctx); !apierrors.IsNotFound(err) {
+			return err
+		}
 	}
 	var proxyType, publicIP, localIP, publicCName string
 	defer func() {
@@ -310,9 +312,8 @@ func (configurator *ReverseProxyConfigurator) Configure(ctx context.Context) (er
 		return errors.Wrap(err, "failed to mark reverse proxy configmap as applying")
 	}
 	if conf.ExternalNetworkOff {
-		err := configurator.kubeClient.AppsV1().Deployments(constants.Namespace).Delete(ctx, ReverseProxyAgentDeploymentName, metav1.DeleteOptions{})
-		if err != nil && !apierrors.IsNotFound(err) {
-			return errors.Wrap(err, "failed to delete existing reverse proxy agent")
+		if err := configurator.deleteTunnel(ctx); err != nil {
+			return err
 		}
 		proxyType = constants.ReverseProxyTypeExternalNetworkOff
 		return nil
@@ -327,9 +328,8 @@ func (configurator *ReverseProxyConfigurator) Configure(ctx context.Context) (er
 	if !conf.EnableCloudFlareTunnel && !conf.EnableFRP {
 		// the public IP DNS record is handled by the ip watching mechanism
 		// delete the reverse proxy agent, if existing
-		err := configurator.kubeClient.AppsV1().Deployments(constants.Namespace).Delete(ctx, ReverseProxyAgentDeploymentName, metav1.DeleteOptions{})
-		if err != nil && !apierrors.IsNotFound(err) {
-			return errors.Wrap(err, "failed to delete existing reverse proxy agent")
+		if err := configurator.deleteTunnel(ctx); err != nil {
+			return err
 		}
 		proxyType = constants.ReverseProxyTypePublic
 		return nil
@@ -377,21 +377,40 @@ func (configurator *ReverseProxyConfigurator) Configure(ctx context.Context) (er
 		setReverseProxyAgentDeploymentToCloudFlare(reverseProxyDeployment, responseData.Data.Token)
 		proxyType = constants.ReverseProxyTypeCloudflare
 	}
-	_, err = configurator.kubeClient.AppsV1().Deployments(constants.Namespace).Apply(ctx,
-		reverseProxyDeployment, metav1.ApplyOptions{Force: true, FieldManager: constants.ApplyPatchFieldManager})
-	if err != nil {
-		return errors.Wrap(err, "failed to apply reverse proxy agent")
-	}
-	return nil
+	return configurator.applyTunnel(ctx, reverseProxyDeployment)
 }
 
-// An already applied tunnel needs only an identity rollout. Replaying
-// Configure would rotate the tunnel credentials and rewrite DNS.
-func (configurator *ReverseProxyConfigurator) reconcileTunnelIdentity(ctx context.Context) error {
-	ds := configurator.kubeClient.AppsV1().Deployments(constants.Namespace)
-	d, err := ds.Get(ctx, ReverseProxyAgentDeploymentName, metav1.GetOptions{})
+func (configurator *ReverseProxyConfigurator) applyTunnel(ctx context.Context, desired *applyAppsv1.DeploymentApplyConfiguration) error {
+	d, err := configurator.tunnel(ctx)
+	if err != nil && !apierrors.IsNotFound(err) {
+		return err
+	}
+	if d != nil {
+		desired.WithUID(d.UID).WithResourceVersion(d.ResourceVersion)
+	}
+	_, err = configurator.kubeClient.AppsV1().Deployments(constants.Namespace).Apply(ctx, desired, metav1.ApplyOptions{Force: true, FieldManager: constants.ApplyPatchFieldManager})
+	return errors.Wrap(err, "failed to apply reverse proxy agent")
+}
+
+func (configurator *ReverseProxyConfigurator) deleteTunnel(ctx context.Context) error {
+	d, err := configurator.tunnel(ctx)
+	if apierrors.IsNotFound(err) {
+		return nil
+	}
 	if err != nil {
 		return err
+	}
+	err = configurator.kubeClient.AppsV1().Deployments(constants.Namespace).Delete(ctx, d.Name, metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &d.UID, ResourceVersion: &d.ResourceVersion}})
+	if apierrors.IsNotFound(err) {
+		return nil
+	}
+	return errors.Wrap(err, "failed to delete reverse proxy agent")
+}
+
+func (configurator *ReverseProxyConfigurator) tunnel(ctx context.Context) (*appsv1.Deployment, error) {
+	d, err := configurator.kubeClient.AppsV1().Deployments(constants.Namespace).Get(ctx, ReverseProxyAgentDeploymentName, metav1.GetOptions{})
+	if err != nil {
+		return nil, err
 	}
 	pod := &d.Spec.Template.Spec
 	if d.DeletionTimestamp != nil || d.UID == "" || d.ResourceVersion == "" ||
@@ -399,15 +418,26 @@ func (configurator *ReverseProxyConfigurator) reconcileTunnelIdentity(ctx contex
 		d.Labels["applications.app.bytetrade.io/owner"] != constants.Username ||
 		len(pod.Containers) != 1 || pod.Containers[0].Name != "agent" ||
 		(pod.ServiceAccountName != "bytetrade-controller" && pod.ServiceAccountName != ReverseProxyAgentDeploymentName) {
-		return errors.New("unexpected reverse proxy deployment")
+		return nil, errors.New("unexpected reverse proxy deployment")
 	}
+	return d, nil
+}
+
+// An already applied tunnel needs only an identity rollout. Replaying
+// Configure would rotate the tunnel credentials and rewrite DNS.
+func (configurator *ReverseProxyConfigurator) reconcileTunnelIdentity(ctx context.Context) error {
+	d, err := configurator.tunnel(ctx)
+	if err != nil {
+		return err
+	}
+	pod := &d.Spec.Template.Spec
 	if pod.ServiceAccountName == ReverseProxyAgentDeploymentName && pod.AutomountServiceAccountToken != nil && !*pod.AutomountServiceAccountToken {
 		return nil
 	}
 	pod.ServiceAccountName = ReverseProxyAgentDeploymentName
 	pod.DeprecatedServiceAccount = ReverseProxyAgentDeploymentName
 	pod.AutomountServiceAccountToken = pointer.Bool(false)
-	_, err = ds.Update(ctx, d, metav1.UpdateOptions{})
+	_, err = configurator.kubeClient.AppsV1().Deployments(constants.Namespace).Update(ctx, d, metav1.UpdateOptions{})
 	return err
 }
 
