@@ -38,6 +38,11 @@ func TestAuthority(t *testing.T) {
 	app.Target.InstallationUID = app.Target.WorkloadUID
 	app.Source.NamespaceType = ""
 	i := app.Source
+	for _, instance := range []Instance{i, app.Target.Instance} {
+		require.NoError(t, k.Tracker().Add(&core.Namespace{ObjectMeta: metav1.ObjectMeta{
+			Name: instance.Namespace, UID: instance.NamespaceUID, Labels: map[string]string{"bytetrade.io/ns-owner": i.Owner},
+		}}))
+	}
 	dep := work(i, i.Application, map[string]string{"app": i.Application})
 	require.NoError(t, k.Tracker().Add(&core.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: i.Account, Namespace: i.Namespace, UID: i.AccountUID}}))
 	src := &unstructured.Unstructured{Object: map[string]any{"spec": map[string]any{"name": i.Application, "namespace": i.Namespace, "owner": i.Owner, "deployment": dep.Name}}}
@@ -53,7 +58,7 @@ func TestAuthority(t *testing.T) {
 	for _, role := range WriterRoles() {
 		a.Writers[role.Name] = types.UID(role.Name)
 	}
-	a.Writers[Approver] = receipt.ApproverUID
+	a.Writers[Executor] = receipt.ApproverUID
 	admit := func(writer, sub string, obj, old *unstructured.Unstructured) bool {
 		t.Helper()
 		resource := map[string]string{"AppCapabilitySet": "appcapabilitysets", "AppAccessRequest": "appaccessrequests", "AppAccessPolicy": "appaccesspolicies"}[obj.GetKind()]
@@ -109,24 +114,53 @@ func TestAuthority(t *testing.T) {
 	require.False(t, admit(Registrar, "", pending, nil))
 	require.NoError(t, k.AppsV1().StatefulSets(i.Namespace).Delete(ctx, dep.Name, metav1.DeleteOptions{}))
 	pending.SetUID(app.Request.GetUID())
-	require.False(t, admit(Approver, "status", app.Request, pending))
+	require.False(t, admit("admin", "status", app.Request, pending))
 	require.NoError(t, dc.Tracker().Add(pending))
 	require.NoError(t, r.approve(ctx, app, receipt, receipt.ApproverUID, now))
 	app.Request, err = r.Read(ctx, "appaccessrequests", pending.GetName())
 	require.NoError(t, err)
-	require.True(t, admit(Approver, "status", app.Request, pending))
+	require.False(t, admit("admin", "status", app.Request, pending))
+	a.approvalMode = "automatic"
+	require.False(t, admit("admin", "status", app.Request, pending))
+	require.False(t, admit(Executor, "status", app.Request, pending))
+	a.approvalMode = "manual"
+	require.False(t, admit(Executor, "status", app.Request, pending))
+	require.True(t, admit("admin", "status", app.Request, pending))
+	// A valid receipt cannot be used after the tenant binding changes.
+	ns, err := k.CoreV1().Namespaces().Get(ctx, i.Namespace, metav1.GetOptions{})
+	require.NoError(t, err)
+	ns.Labels["bytetrade.io/ns-owner"] = "mallory"
+	ns, err = k.CoreV1().Namespaces().Update(ctx, ns, metav1.UpdateOptions{})
+	require.NoError(t, err)
+	require.False(t, admit("admin", "status", app.Request, pending))
+	ns.Labels["bytetrade.io/ns-owner"] = i.Owner
+	_, err = k.CoreV1().Namespaces().Update(ctx, ns, metav1.UpdateOptions{})
+	require.NoError(t, err)
+	reserved := app.Request.DeepCopy()
+	require.NoError(t, unstructured.SetNestedField(reserved.Object, "Reserved", "status", "issuance", "phase"))
+	require.False(t, admit("admin", "status", reserved, app.Request))
+	require.False(t, admit(Executor, "status", reserved, pending))
+	require.True(t, admit(Executor, "status", reserved, app.Request))
+	require.False(t, admit(Executor, "status", reserved, reserved))
+	forged := reserved.DeepCopy()
+	require.NoError(t, unstructured.SetNestedField(forged.Object, "Bound", "status", "issuance", "phase"))
+	require.NoError(t, unstructured.SetNestedField(forged.Object, "invented", "status", "issuance", "policyUID"))
+	require.False(t, admit(Executor, "status", forged, reserved))
 	issued, err := app.Issue(receipt, receipt.ApproverUID, now, nil)
 	require.NoError(t, err)
-	require.False(t, admit(Issuer, "", issued, nil))
+	require.False(t, admit(Executor, "", issued, nil))
 	_, err = r.status(ctx, "appaccessrequests", app.Request, "issuance", map[string]any{"phase": "Reserved"})
 	require.NoError(t, err)
-	require.True(t, admit(Issuer, "", issued, nil))
+	require.True(t, admit(Executor, "", issued, nil))
 	require.False(t, admit("admin", "", issued, nil))
 	issued.SetName("different")
-	require.False(t, admit(Issuer, "", issued, nil))
-	a.Writers[Approver] = "replaced"
-	require.False(t, admit(Approver, "status", app.Request, pending))
+	require.False(t, admit(Executor, "", issued, nil))
+	a.Writers[Executor] = "replaced"
+	require.False(t, admit("admin", "status", app.Request, pending))
 	pending = app.Request.DeepCopy()
 	require.NoError(t, unstructured.SetNestedField(app.Request.Object, "Withdrawn", "status", "decision", "outcome"))
-	require.True(t, admit(Approver, "status", app.Request, pending))
+	require.False(t, admit(Executor, "status", app.Request, pending))
+	require.True(t, admit("admin", "status", app.Request, pending))
+	require.NoError(t, unstructured.SetNestedField(app.Request.Object, "tampered", "status", "decision", "receiptRef"))
+	require.False(t, admit("admin", "status", app.Request, pending))
 }

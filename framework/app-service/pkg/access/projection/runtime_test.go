@@ -18,8 +18,38 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes/fake"
 	kt "k8s.io/client-go/testing"
+	"sigs.k8s.io/controller-runtime/pkg/event"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 )
+
+func TestRouteRequestEvents(t *testing.T) {
+	filter := meshRequestEvents()
+	request := func(outcome, phase string) *unstructured.Unstructured {
+		obj := &unstructured.Unstructured{Object: map[string]any{}}
+		if outcome != "" {
+			require.NoError(t, unstructured.SetNestedField(obj.Object, outcome, "status", "decision", "outcome"))
+		}
+		if phase != "" {
+			require.NoError(t, unstructured.SetNestedField(obj.Object, phase, "status", "issuance", "phase"))
+		}
+		return obj
+	}
+	pending, approved := request("", ""), request("Approved", "")
+	reserved, bound := request("Approved", "Reserved"), request("Approved", "Bound")
+	require.False(t, filter.Create(event.CreateEvent{Object: pending}))
+	require.True(t, filter.Create(event.CreateEvent{Object: bound}))
+	update := func(a, b *unstructured.Unstructured) bool {
+		return filter.Update(event.UpdateEvent{ObjectOld: a, ObjectNew: b})
+	}
+	require.False(t, update(pending, approved))
+	require.False(t, update(approved, reserved))
+	require.False(t, update(pending, request("Denied", "")))
+	require.True(t, update(reserved, bound))
+	require.True(t, update(bound, request("Withdrawn", "Bound")))
+	require.True(t, update(bound, request("Approved", "Revoked")))
+	require.True(t, update(bound, pending))
+	require.True(t, filter.Delete(event.DeleteEvent{Object: bound}))
+}
 
 func TestLoadInstallation(t *testing.T) {
 	n := &core.Namespace{ObjectMeta: metav1.ObjectMeta{Name: access.Namespace, UID: "pin", Annotations: map[string]string{}}}

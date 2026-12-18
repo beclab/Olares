@@ -153,6 +153,7 @@ func TestPackagedMeshStorage(t *testing.T) {
 		_, err = k.AdmissionregistrationV1().ValidatingWebhookConfigurations().Create(ctx, &reg.ValidatingWebhookConfiguration{ObjectMeta: metav1.ObjectMeta{Name: access.GuardName, Annotations: a.Pins(control.UID, digest)}, Webhooks: []reg.ValidatingWebhook{hook}}, metav1.CreateOptions{})
 		require.NoError(t, err)
 		require.ErrorContains(t, Run(ctx, cfg, control.UID), "dedicated executor")
+		require.ErrorContains(t, runManager(ctx, restricted, control.UID, "stale", "invalid"), "dedicated executor")
 		limited, err := kubernetes.NewForConfig(restricted)
 		require.NoError(t, err)
 		_, err = limited.CoreV1().Secrets(access.Namespace).List(ctx, metav1.ListOptions{})
@@ -179,7 +180,7 @@ func TestPackagedMeshStorage(t *testing.T) {
 				// Controller metric names are process-global. Use a new name
 				// when restarting against the same installation and API server.
 				if restart {
-					done <- runManager(runCtx, restricted, control.UID, access.Executor+"-restart")
+					done <- runManager(runCtx, restricted, control.UID, a.Writers[access.Executor], access.Executor+"-restart")
 					return
 				}
 				done <- Run(runCtx, restricted, control.UID)

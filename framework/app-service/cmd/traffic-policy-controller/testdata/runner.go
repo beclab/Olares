@@ -29,7 +29,7 @@ func main() {
 	cfg := &rest.Config{Host: input.Host, TLSClientConfig: rest.TLSClientConfig{CAData: input.CA}, BearerToken: input.Token, QPS: 60, Burst: 120}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM)
 	defer stop()
-	go projection.RunEnrolled(ctx, cfg, input.Identity.Installation)
+	go projection.RunEnrolled(ctx, cfg, input.Identity.Installation, input.Identity.Account)
 	if err := network.Run(ctx, cfg, input.Identity, os.Getenv("LOCAL_PROBE_ADDRESS")); err != nil {
 		log.Fatal(err)
 	}

@@ -25,11 +25,13 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 	"sigs.k8s.io/yaml"
 )
 
@@ -40,6 +42,10 @@ func TestIsolatedWriterAdmission(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, paths, 3)
 	env.CRDDirectoryPaths = append(paths, "../../.olares/config/cluster/crds/app.bytetrade.io_applications.yaml")
+	for _, name := range []string{"servers.policy.linkerd.io", "authorizationpolicies.policy.linkerd.io", "meshtlsauthentications.policy.linkerd.io",
+		"serverauthorizations.policy.linkerd.io", "httproutes.gateway.networking.k8s.io", "grpcroutes.gateway.networking.k8s.io"} {
+		env.CRDDirectoryPaths = append(env.CRDDirectoryPaths, "../../../app-gateway/.olares/config/cluster/crds/"+name+".yaml")
+	}
 	cfg, err := env.Start()
 	t.Cleanup(func() { require.NoError(t, env.Stop()) })
 	require.NoError(t, err)
@@ -55,7 +61,7 @@ func TestIsolatedWriterAdmission(t *testing.T) {
 	r := access.Registry{Client: k, Dynamic: dc}
 	workload := func(space, name, account string) access.Instance {
 		t.Helper()
-		namespace, err := k.CoreV1().Namespaces().Create(ctx, &core.Namespace{ObjectMeta: metav1.ObjectMeta{Name: space}}, create)
+		namespace, err := k.CoreV1().Namespaces().Create(ctx, &core.Namespace{ObjectMeta: metav1.ObjectMeta{Name: space, Labels: map[string]string{"bytetrade.io/ns-owner": "alice"}}}, create)
 		require.NoError(t, err)
 		d, sa := accessWorkload(space, name, account)
 		sa, err = k.CoreV1().ServiceAccounts(space).Create(ctx, sa, create)
@@ -92,7 +98,7 @@ func TestIsolatedWriterAdmission(t *testing.T) {
 	require.NoError(t, err)
 
 	scope := fmt.Sprintf("{%q:%q,%q:%q}", src.Namespace, string(src.NamespaceUID)+"/false", dst.Namespace, string(dst.NamespaceUID)+"/true")
-	control, err := k.CoreV1().Namespaces().Create(ctx, &core.Namespace{ObjectMeta: metav1.ObjectMeta{Name: ns, Annotations: map[string]string{access.NamespacesKey: scope}}}, create)
+	control, err := k.CoreV1().Namespaces().Create(ctx, &core.Namespace{ObjectMeta: metav1.ObjectMeta{Name: ns, Labels: map[string]string{access.ManagedKey: "true"}, Annotations: map[string]string{access.NamespacesKey: scope}}}, create)
 	require.NoError(t, err)
 	t.Setenv("TRAFFIC_GUARD_UID", string(control.UID))
 	accounts := k.CoreV1().ServiceAccounts(ns)
@@ -125,12 +131,17 @@ func TestIsolatedWriterAdmission(t *testing.T) {
 	}
 	_, err = k.AdmissionregistrationV1().ValidatingWebhookConfigurations().Create(ctx, hooks, create)
 	require.NoError(t, err)
-	writer := func(name string) access.Registry {
+	credentials := func(name string) *rest.Config {
 		t.Helper()
 		token, err := accounts.CreateToken(ctx, name, &auth.TokenRequest{Spec: auth.TokenRequestSpec{ExpirationSeconds: ptr.To(int64(600))}}, create)
 		require.NoError(t, err)
 		limited := rest.AnonymousClientConfig(cfg)
 		limited.BearerToken = token.Status.Token
+		return limited
+	}
+	writer := func(name string) access.Registry {
+		t.Helper()
+		limited := credentials(name)
 		pk, err := kubernetes.NewForConfig(limited)
 		require.NoError(t, err)
 		pd, err := dynamic.NewForConfig(limited)
@@ -162,7 +173,7 @@ func TestIsolatedWriterAdmission(t *testing.T) {
 	})
 	exec := writer(access.Executor)
 	h := projection.Handoff{Name: dst.Namespace, UID: dst.NamespaceUID, Exclusive: true}
-	permissions, err := (projection.Installation{Network: []projection.Handoff{h}, Mesh: []projection.MeshHandoff{{Handoff: h}}}).Permissions()
+	permissions, err := (projection.Installation{Network: []projection.Handoff{h, {Name: src.Namespace, UID: src.NamespaceUID, Exclusive: true}}, Mesh: []projection.MeshHandoff{{Handoff: h}}}).Permissions()
 	require.NoError(t, err)
 	for j, role := range permissions.Roles {
 		_, err = k.RbacV1().Roles(role.Namespace).Create(ctx, &role, create)
@@ -170,6 +181,10 @@ func TestIsolatedWriterAdmission(t *testing.T) {
 		_, err = k.RbacV1().RoleBindings(role.Namespace).Create(ctx, &permissions.Bindings[j], create)
 		require.NoError(t, err)
 	}
+	_, err = k.RbacV1().ClusterRoles().Create(ctx, &permissions.Namespaces, create)
+	require.NoError(t, err)
+	_, err = k.RbacV1().ClusterRoleBindings().Create(ctx, &permissions.Reader, create)
+	require.NoError(t, err)
 	policies := dc.Resource(schema.GroupVersionResource{Group: access.Group, Version: access.Version, Resource: "appaccesspolicies"}).Namespace(ns)
 	// Exercise kubectl's default client-side apply with the temporary
 	// control plane's own kubeconfig, then verify server-side apply too.
@@ -233,7 +248,7 @@ func TestIsolatedWriterAdmission(t *testing.T) {
 	_, err = exec.Client.CoreV1().ConfigMaps(ns).List(ctx, metav1.ListOptions{})
 	require.True(t, apierrors.IsForbidden(err))
 	t.Run("separate request approval and issuance", func(t *testing.T) {
-		registrar, approver, issuer, executor := writer(access.Registrar), writer(access.Approver), writer(access.Issuer), writer(access.Executor)
+		registrar := writer(access.Registrar)
 		resource := func(r access.Registry, plural string) dynamic.ResourceInterface {
 			return r.Dynamic.Resource(schema.GroupVersionResource{Group: access.Group, Version: access.Version, Resource: plural}).Namespace(ns)
 		}
@@ -250,12 +265,14 @@ func TestIsolatedWriterAdmission(t *testing.T) {
 		_, err = requests.Create(ctx, unsupported, dry)
 		require.True(t, apierrors.IsForbidden(err), "%v", err)
 		require.ErrorContains(t, err, "objects."+access.Group)
+		_, err = resource(exec, "appaccessrequests").Create(ctx, req, dry)
+		require.True(t, apierrors.IsForbidden(err))
 		request, err := requests.Create(ctx, req, create)
 		require.NoError(t, err)
 		_, err = requests.UpdateStatus(ctx, request, metav1.UpdateOptions{})
 		require.True(t, apierrors.IsForbidden(err))
 		app := access.Application{Request: request, Set: current.Set, Source: source.Instance, Target: target}
-		receipt := access.Receipt{Reference: "approval-1", ApproverUID: a.Writers[access.Approver]}
+		receipt := access.Receipt{Reference: "approval-1", ApproverUID: a.Writers[access.Executor]}
 		receipt.Scope, err = app.Scope()
 		require.NoError(t, err)
 		updateRequest := func(as access.Registry, field string, value map[string]any) (*unstructured.Unstructured, error) {
@@ -265,38 +282,78 @@ func TestIsolatedWriterAdmission(t *testing.T) {
 			return resource(as, "appaccessrequests").UpdateStatus(ctx, next, metav1.UpdateOptions{})
 		}
 		reservation := map[string]any{"phase": "Reserved"}
-		_, err = updateRequest(issuer, "issuance", reservation)
-		require.True(t, apierrors.IsInvalid(err), "issuer must wait for approval: %v", err)
+		_, err = updateRequest(exec, "issuance", reservation)
+		require.True(t, apierrors.IsInvalid(err), "executor must wait for approval: %v", err)
 		require.ErrorContains(t, err, "reservation after a recorded approval")
-		request, err = updateRequest(approver, "decision", map[string]any{
+		approval := map[string]any{
 			"outcome": "Approved", "receiptRef": receipt.Reference,
 			"approverUID": string(receipt.ApproverUID), "scopeDigest": hex.EncodeToString(receipt.Scope[:]),
-		})
+		}
+		mode := func(value string) {
+			t.Helper()
+			control.Annotations[access.ApprovalModeKey] = value
+			control, err = k.CoreV1().Namespaces().Update(ctx, control, metav1.UpdateOptions{})
+			require.NoError(t, err)
+		}
+		key := reconcile.Request{NamespacedName: types.NamespacedName{Namespace: ns, Name: request.GetName()}}
+		worker := access.RequestReconciler{Registry: exec, Installation: control.UID, Executor: a.Writers[access.Executor]}
+		stale := worker
+		stale.Executor = "replaced"
+		_, err = stale.Reconcile(ctx, key)
+		require.ErrorContains(t, err, "identity changed")
+		_, err = updateRequest(r, "decision", approval)
+		require.True(t, apierrors.IsForbidden(err), "manual approval in automatic mode: %v", err)
+		_, err = updateRequest(exec, "decision", approval)
+		require.True(t, apierrors.IsForbidden(err), "forged automatic receipt: %v", err)
+		for _, value := range []string{"invalid", "manual"} {
+			mode(value)
+			result, err := worker.Reconcile(ctx, key)
+			require.NoError(t, err)
+			require.Positive(t, result.RequeueAfter)
+			stored, err := exec.Read(ctx, "appaccessrequests", key.Name)
+			require.NoError(t, err)
+			require.NotContains(t, stored.Object, "status")
+			approval["receiptRef"] = "auto-" + string(request.GetUID())
+			for _, actor := range []access.Registry{r, exec} {
+				_, err = updateRequest(actor, "decision", approval)
+				require.True(t, apierrors.IsForbidden(err), "%v", err)
+			}
+		}
+		approval["receiptRef"] = receipt.Reference
+		approval["scopeDigest"] = strings.Repeat("0", 64)
+		_, err = updateRequest(r, "decision", approval)
+		require.True(t, apierrors.IsForbidden(err), "manual scope mismatch: %v", err)
+		approval["scopeDigest"] = hex.EncodeToString(receipt.Scope[:])
+		request, err = updateRequest(r, "decision", approval)
 		require.NoError(t, err)
-		request, err = updateRequest(issuer, "issuance", reservation)
+		_, err = updateRequest(r, "issuance", reservation)
+		require.True(t, apierrors.IsForbidden(err), "admin cannot issue: %v", err)
+		request, err = updateRequest(exec, "issuance", reservation)
 		require.NoError(t, err)
 		app.Request = request
 		want, err := app.Issue(receipt, receipt.ApproverUID, time.Now(), nil)
 		require.NoError(t, err)
-		issuedPolicies := resource(issuer, "appaccesspolicies")
+		issuedPolicies := resource(exec, "appaccesspolicies")
+		_, err = resource(registrar, "appaccesspolicies").Create(ctx, want, dry)
+		require.True(t, apierrors.IsForbidden(err))
 		policy, err := issuedPolicies.Create(ctx, want, create)
 		require.NoError(t, err)
-		request, err = updateRequest(issuer, "issuance", map[string]any{"phase": "Bound", "policyUID": string(policy.GetUID())})
+		request, err = updateRequest(exec, "issuance", map[string]any{"phase": "Bound", "policyUID": string(policy.GetUID())})
 		require.NoError(t, err)
 		// Retrying reads the original binding and cannot reserve a second grant.
-		request, err = issuer.Read(ctx, "appaccessrequests", request.GetName())
+		request, err = exec.Read(ctx, "appaccessrequests", request.GetName())
 		require.NoError(t, err)
 		record, err := access.Issued(request)
 		require.NoError(t, err)
-		policy, err = issuer.Read(ctx, "appaccesspolicies", "request-"+string(request.GetUID()))
+		policy, err = exec.Read(ctx, "appaccesspolicies", "request-"+string(request.GetUID()))
 		require.NoError(t, err)
 		require.Equal(t, record.PolicyUID, policy.GetUID())
 		app.Request = request
 		_, err = app.InstanceScope(policy, record, receipt.ApproverUID, time.Now())
 		require.NoError(t, err)
-		_, err = updateRequest(issuer, "issuance", reservation)
+		_, err = updateRequest(exec, "issuance", reservation)
 		require.True(t, apierrors.IsInvalid(err) || apierrors.IsForbidden(err))
-		status := resource(executor, "appaccesspolicies")
+		status := resource(exec, "appaccesspolicies")
 		require.NoError(t, unstructured.SetNestedField(policy.Object, "Verified", "status", "phase"))
 		_, err = status.UpdateStatus(ctx, policy, metav1.UpdateOptions{})
 		require.True(t, apierrors.IsInvalid(err), "%v", err)
@@ -308,7 +365,7 @@ func TestIsolatedWriterAdmission(t *testing.T) {
 		require.NoError(t, unstructured.SetNestedStringMap(policy.Object, map[string]string{source.Instance.Namespace: strings.Repeat("a", 64)}, "status", "identities"))
 		policy, err = status.UpdateStatus(ctx, policy, metav1.UpdateOptions{})
 		require.NoError(t, err)
-		request, err = updateRequest(issuer, "issuance", map[string]any{"phase": "Revoked", "policyUID": string(policy.GetUID())})
+		request, err = updateRequest(exec, "issuance", map[string]any{"phase": "Revoked", "policyUID": string(policy.GetUID())})
 		require.NoError(t, err)
 		revoked, err := access.Issued(request)
 		require.NoError(t, err)
@@ -320,8 +377,89 @@ func TestIsolatedWriterAdmission(t *testing.T) {
 		require.NoError(t, unstructured.SetNestedField(policy.Object, "Revoked", "spec", "desiredState"))
 		_, err = issuedPolicies.Update(ctx, policy, metav1.UpdateOptions{})
 		require.NoError(t, err)
-		_, err = updateRequest(issuer, "issuance", reservation)
+		_, err = updateRequest(exec, "issuance", reservation)
 		require.True(t, apierrors.IsInvalid(err) || apierrors.IsForbidden(err))
+		_, err = worker.Reconcile(ctx, key)
+		require.NoError(t, err)
+		stored, err := exec.Read(ctx, "appaccessrequests", key.Name)
+		require.NoError(t, err)
+		require.Equal(t, request.GetResourceVersion(), stored.GetResourceVersion())
+
+		req.SetName("automatic")
+		mode("")
+		// Start the actual manager with its restricted identity. Its shared
+		// watch must process requests even while Mesh lacks ready endpoints.
+		restricted := credentials(access.Executor)
+		run, stop := context.WithCancel(ctx)
+		done := make(chan error, 1)
+		go func() { done <- projection.Run(run, restricted, worker.Installation) }()
+		defer func() {
+			stop()
+			select {
+			case err := <-done:
+				require.NoError(t, err)
+			case <-time.After(5 * time.Second):
+				t.Error("controller did not stop")
+			}
+		}()
+		waitBound := func(name string) *unstructured.Unstructured {
+			t.Helper()
+			var bound *unstructured.Unstructured
+			require.Eventually(t, func() bool {
+				obj, e := exec.Read(ctx, "appaccessrequests", name)
+				if e != nil {
+					return false
+				}
+				record, e := access.Issued(obj)
+				if e != nil || record.Revoked {
+					return false
+				}
+				saved, e := exec.Read(ctx, "appaccesspolicies", "request-"+string(obj.GetUID()))
+				if e != nil || saved == nil || saved.GetUID() != record.PolicyUID {
+					return false
+				}
+				bound = obj
+				return true
+			}, 12*time.Second, 100*time.Millisecond)
+			return bound
+		}
+		request, err = requests.Create(ctx, req, create)
+		require.NoError(t, err)
+		request = waitBound(request.GetName())
+		auto, err := access.Issued(request)
+		require.NoError(t, err)
+		require.Equal(t, "auto-"+string(request.GetUID()), auto.Receipt.Reference)
+		require.Equal(t, a.Writers[access.Executor], auto.Receipt.ApproverUID)
+		proof, _, err := unstructured.NestedMap(request.Object, "status", "decision")
+		require.NoError(t, err)
+		proof["outcome"] = "Withdrawn"
+		request, err = updateRequest(r, "decision", proof)
+		require.NoError(t, err)
+		_, ok := access.ApprovalReference(request, time.Now())
+		require.False(t, ok)
+		mode("manual")
+		req.SetName("denied")
+		request, err = requests.Create(ctx, req, create)
+		require.NoError(t, err)
+		request, err = updateRequest(r, "decision", map[string]any{"outcome": "Denied"})
+		require.NoError(t, err)
+		denied := request
+		req.SetName("reviewed")
+		request, err = requests.Create(ctx, req, create)
+		require.NoError(t, err)
+		app.Request = request
+		scope, err := app.Scope()
+		require.NoError(t, err)
+		approval["scopeDigest"] = hex.EncodeToString(scope[:])
+		approval["receiptRef"] = "review-2"
+		request, err = updateRequest(r, "decision", approval)
+		require.NoError(t, err)
+		manual, err := access.Issued(waitBound(request.GetName()))
+		require.NoError(t, err)
+		require.Equal(t, "review-2", manual.Receipt.Reference)
+		deniedPolicy, err := exec.Read(ctx, "appaccesspolicies", "request-"+string(denied.GetUID()))
+		require.NoError(t, err)
+		require.Nil(t, deniedPolicy)
 	})
 	server.Close()
 	_, err = sets.Create(ctx, bad, dry)

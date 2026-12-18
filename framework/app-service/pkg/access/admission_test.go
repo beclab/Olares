@@ -12,19 +12,13 @@ import (
 
 func TestWriterIsolation(t *testing.T) {
 	roles := WriterRoles()
-	require.Len(t, roles, 4)
+	require.Len(t, roles, 2)
 	guard := WriterGuard{}
 	for _, role := range roles {
 		require.Equal(t, Namespace, role.Namespace)
 		guard[role.Name] = types.UID("uid-" + role.Name)
 		for _, rule := range role.Rules {
 			require.Equal(t, []string{Group}, rule.APIGroups)
-			if len(rule.Verbs) > 0 && (rule.Verbs[0] == "get" || rule.Verbs[0] == "list") {
-				require.Subset(t, []string{"get", "list", "watch"}, rule.Verbs)
-				require.Subset(t, []string{"appcapabilitysets", "appaccessrequests", "appaccesspolicies"}, rule.Resources)
-				require.Contains(t, []string{Approver, Issuer}, role.Name)
-				continue
-			}
 			require.Subset(t, []string{"create", "update"}, rule.Verbs)
 		}
 	}
@@ -35,10 +29,10 @@ func TestWriterIsolation(t *testing.T) {
 		{"appcapabilitysets", "AppCapabilitySet", "status", Executor, "{}", admission.Update},
 		{"appcapabilitysets", "AppCapabilitySet", "", "admin", "{}", admission.Create},
 		{"appaccessrequests", "AppAccessRequest", "", Registrar, "{}", admission.Create},
-		{"appaccessrequests", "AppAccessRequest", "status", Approver, "{}", admission.Update},
+		{"appaccessrequests", "AppAccessRequest", "status", Executor, "{}", admission.Update},
 		{"appaccesspolicies", "AppAccessPolicy", "status", Executor, "{}", admission.Update},
 		{"appaccesspolicies", "AppAccessPolicy", "", "admin", `{"system":{}}`, admission.Create},
-		{"appaccesspolicies", "AppAccessPolicy", "", Issuer, `{"requestRef":"r"}`, admission.Update},
+		{"appaccesspolicies", "AppAccessPolicy", "", Executor, `{"requestRef":"r"}`, admission.Update},
 		{"appaccesspolicies", "AppAccessPolicy", "", "", `{"requestRef":"r","system":{}}`, admission.Create},
 		{"appaccesspolicies", "AppAccessPolicy", "", "", "{}", admission.Delete},
 	} {
@@ -47,7 +41,7 @@ func TestWriterIsolation(t *testing.T) {
 		for actor, uid := range guard {
 			req.UserInfo.Username = "system:serviceaccount:" + Namespace + ":" + actor
 			req.UserInfo.UID = string(uid)
-			if actor == tc.writer || tc.writer == Approver && actor == Issuer {
+			if actor == tc.writer {
 				require.NoError(t, guard.Check(req))
 				foreign := req
 				foreign.Namespace = "foreign"
@@ -56,12 +50,18 @@ func TestWriterIsolation(t *testing.T) {
 				if req.Operation == admission.Create {
 					fake := req
 					fake.Object.Raw = []byte(string(req.Object.Raw[:len(req.Object.Raw)-1]) + `,"status":{}}`)
-					require.ErrorContains(t, guard.Check(fake), "separate writer")
+					require.ErrorContains(t, guard.Check(fake), "status subresource")
 				}
 			} else {
 				require.Error(t, guard.Check(req))
 			}
 			req.UserInfo.UID = "replaced"
+			require.Error(t, guard.Check(req))
+		}
+		for _, old := range []string{"access-approver", "access-issuer"} {
+			req.UserInfo.Username = "system:serviceaccount:" + Namespace + ":" + old
+			req.UserInfo.UID = string(guard[Executor])
+			req.UserInfo.Groups = []string{"system:masters"}
 			require.Error(t, guard.Check(req))
 		}
 		req.Namespace = "other"

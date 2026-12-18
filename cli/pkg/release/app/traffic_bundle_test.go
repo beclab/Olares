@@ -167,7 +167,9 @@ func TestTrafficBundle(t *testing.T) {
 					}
 				}
 				switch key {
-				case "Deployment/system-server", "ServiceAccount/user-backend", "ClusterRole/olares-legacy-ingress", "Namespace/os-app-access", "ServiceAccount/olares-traffic-policy-controller":
+				case "Deployment/access-approver", "Deployment/access-issuer", "ServiceAccount/access-approver", "ServiceAccount/access-issuer",
+					"Role/access-approver", "Role/access-issuer", "RoleBinding/access-approver", "RoleBinding/access-issuer",
+					"Deployment/system-server", "ServiceAccount/user-backend", "ClusterRole/olares-legacy-ingress", "Namespace/os-app-access", "ServiceAccount/olares-traffic-policy-controller":
 					t.Fatalf("duplicate bootstrap or retired resource %s in %s", key, tc.path)
 				case "Lease/olares-traffic-policy-controller":
 					t.Fatalf("%s upgrade=%t must not install a traffic executor Lease", tc.path, upgrade)
@@ -176,7 +178,7 @@ func TestTrafficBundle(t *testing.T) {
 				}
 			}
 			if tc.path == "os-framework" {
-				required := []string{"ClusterRole/olares-application-credentials", "ServiceAccount/app-service-runtime", "Deployment/access-approver", "Deployment/access-issuer", "ServiceAccount/authelia-backend"}
+				required := []string{"ClusterRole/olares-application-credentials", "ServiceAccount/app-service-runtime", "ServiceAccount/access-registrar", "Role/olares-traffic-policy-controller", "RoleBinding/olares-traffic-policy-controller", "ServiceAccount/authelia-backend"}
 				for _, guard := range guards {
 					required = append(required, "ValidatingAdmissionPolicy/"+guard, "ValidatingAdmissionPolicyBinding/"+guard)
 				}

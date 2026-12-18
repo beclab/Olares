@@ -37,6 +37,12 @@ func TestExecutorScope(t *testing.T) {
 			require.NotContains(t, r.Resources, "leases")
 			require.NotContains(t, r.Resources, "events")
 			if role.Namespace == access.Namespace {
+				if slices.Contains(r.Resources, "serviceaccounts") {
+					require.Equal(t, []string{access.Registrar, access.Executor}, r.ResourceNames)
+				} else {
+					require.ElementsMatch(t, []string{"appaccessrequests", "appaccesspolicies", "appcapabilitysets"}, r.Resources)
+					require.ElementsMatch(t, []string{"get", "list", "watch"}, r.Verbs)
+				}
 				for _, verb := range r.Verbs {
 					require.Contains(t, []string{"get", "list", "watch"}, verb)
 				}

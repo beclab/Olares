@@ -31,7 +31,7 @@ func TestBindFrameworkPinsAllReceivers(t *testing.T) {
 	require.Nil(t, r.PlatformValues())
 	require.NoError(t, os.WriteFile(filepath.Join(deploy, "entry-channel.yaml"), []byte("entry"), 0600))
 	require.Error(t, r.BindFramework(dir, items, images))
-	require.NoError(t, os.WriteFile(filepath.Join(deploy, "access-workers.yaml"), []byte("workers"), 0600))
+	require.NoError(t, os.WriteFile(filepath.Join(deploy, "traffic-controller.yaml"), []byte("rbac"), 0600))
 	require.NoError(t, r.BindFramework(dir, items, images))
 	require.Equal(t, "beclab/middleware-operator@"+digest, r.PlatformValues()["trafficMiddleware"].(map[string]any)["image"])
 	require.Equal(t, "beclab/linkerd-pki-guardian@"+digest, r.FrameworkValues()["trafficEntry"].(map[string]any)["guardianImage"])
