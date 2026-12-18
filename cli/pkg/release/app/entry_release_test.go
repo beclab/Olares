@@ -79,8 +79,17 @@ func checkEntryFramework(t *testing.T, dist string, framework *chart.Chart, inst
 	for _, body := range files {
 		combined += body
 	}
-	require.Equal(t, 3, strings.Count(combined, image(framework, "linkerd-pki-guardian")))
-	require.NotContains(t, combined, "beclab/linkerd-pki-guardian@sha256:50b18ca1")
+	require.NotContains(t, combined, "beclab/linkerd-pki-guardian")
+	mesh, err := loader.Load(filepath.Join(dist, "wizard/config/linkerd"))
+	require.NoError(t, err)
+	meshFiles, err := render(mesh, "linkerd", "os-mesh", nil, upgrade)
+	require.NoError(t, err)
+	var controlPlane string
+	for _, body := range meshFiles {
+		controlPlane += body
+	}
+	require.Equal(t, 3, strings.Count(controlPlane, image(mesh, "linkerd-pki-guardian")))
+	require.NotContains(t, controlPlane, "beclab/linkerd-pki-guardian@sha256:50b18ca1")
 	require.Contains(t, combined, image(framework, "integration-server"))
 	require.Contains(t, combined, image(framework, "files-server"))
 	require.Contains(t, combined, image(framework, "market-backend"))

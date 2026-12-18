@@ -109,3 +109,25 @@ func TestLinuxBuildPlacesHFCacheBeforeInstalledModule(t *testing.T) {
 		t.Fatalf("HF cache module appears after InstalledModule: hfCache=%d installed=%d", hfCache, installed)
 	}
 }
+
+func TestTrafficPolicyAndLinkerdPrecedeSystemCharts(t *testing.T) {
+	for os, modules := range map[string]phase{
+		"linux": (&linuxInstallPhaseBuilder{runtime: runtimeOn("")}).installTerminus(),
+		"macos": (&macosInstallPhaseBuilder{}).installTerminus(),
+	} {
+		var traffic, mesh, system int
+		for i, m := range modules {
+			switch m.(type) {
+			case *terminus.InstallTrafficPolicyModule:
+				traffic = i + 1
+			case *terminus.InstallLinkerdModule:
+				mesh = i + 1
+			case *terminus.InstallOsSystemModule:
+				system = i + 1
+			}
+		}
+		if traffic == 0 || traffic+1 != mesh || mesh+1 != system {
+			t.Fatalf("%s: traffic=%d linkerd=%d system=%d", os, traffic, mesh, system)
+		}
+	}
+}

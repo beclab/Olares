@@ -28,7 +28,7 @@ func TestLinkerdControlPlaneIngress(t *testing.T) {
 	rules, err := c.Compile(Inputs{Namespace: ns, NodeHosts: hosts, Tunnels: []string{"10.1.0.1/32"}})
 	require.NoError(t, err)
 	require.Len(t, rules, 3)
-	raw, err := os.ReadFile("../../../../app-gateway/.olares/config/cluster/deploy/linkerd-control-plane.yaml")
+	raw, err := os.ReadFile("../../../../app-gateway/.olares/config/linkerd/templates/linkerd-control-plane.yaml")
 	require.NoError(t, err)
 	got := map[string][]int32{}
 	for _, doc := range strings.Split(string(raw), "\n---") {

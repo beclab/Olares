@@ -148,12 +148,15 @@ func TestMeshReleaseCharts(t *testing.T) {
 	if !reflect.DeepEqual(auth.Object["data"], upgraded.object(t, "auth_backend_deploy.yaml", "Secret", "authelia-secrets").Object["data"]) {
 		t.Fatal("upgrade changed authentication secrets")
 	}
-	for _, m := range []renderedChart{installed, upgraded} {
+	for i, m := range []renderedChart{installed, upgraded} {
 		m.require(t, "activation-guard.yaml", "launcher-activation.olares.io", "validationActions: [Deny]", "beclab/l4-bfl-proxy@sha256:")
 		m.require(t, "entry-channel.yaml", "olares-entry-release", "installation-a", "mode: RequireAndVerify")
 		m.require(t, "gateway.yaml", "name: l4-mtls", "name: l4-authz")
 		m.require(t, "envoyproxy.yaml", "10080,19001,8443,9444")
-		m.require(t, "linkerd-pki-guardian-deployment.yaml", "TRAFFIC_ENTRY_MTLS")
+		if _, ok := m["linkerd-pki-guardian-deployment.yaml"]; ok {
+			t.Fatal("guardian still owned by framework")
+		}
+		render("linkerd", "os-mesh", nil, i == 1, "").require(t, "linkerd-pki-guardian-deployment.yaml", "TRAFFIC_ENTRY_MTLS")
 		m.require(t, "appadmission_deploy.yaml", "TRAFFIC_ENTRY_UID", "installation-a")
 		m.require(t, "appservice_deploy.yaml", "TRAFFIC_ENTRY_UID", "TRAFFIC_DESKTOP_UID", "TRAFFIC_BFL_LIST_UID", "TRAFFIC_INSTALLATION_UID", "installation-a")
 		m.require(t, "auth_backend_deploy.yaml", "OLARES_ENTRY_VERIFY")

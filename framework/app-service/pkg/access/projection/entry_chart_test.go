@@ -19,7 +19,11 @@ func entryChart(t *testing.T, values map[string]any) (map[string]*unstructured.U
 	t.Helper()
 	ch := &chart.Chart{Metadata: &chart.Metadata{Name: "os-framework"}}
 	for _, name := range []string{"entry-channel", "gateway", "envoyproxy", "linkerd-pki-guardian-deployment"} {
-		data, err := os.ReadFile("../../../../app-gateway/.olares/config/cluster/deploy/" + name + ".yaml")
+		dir := "cluster/deploy"
+		if name == "linkerd-pki-guardian-deployment" {
+			dir = "linkerd/templates"
+		}
+		data, err := os.ReadFile("../../../../app-gateway/.olares/config/" + dir + "/" + name + ".yaml")
 		require.NoError(t, err)
 		ch.Templates = append(ch.Templates, &chart.File{Name: "templates/" + name + ".yaml", Data: data})
 	}

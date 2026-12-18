@@ -35,7 +35,7 @@ func TestLinkerdRelease(t *testing.T) {
 		}
 	}
 	want := map[string]bool{"linkerd-config": true, "linkerd-identity": true, "linkerd-destination": true, "linkerd-proxy-injector": true}
-	docs := kyaml.NewYAMLOrJSONDecoder(bytes.NewReader(read("config/cluster/deploy/linkerd-control-plane.yaml")), 4096)
+	docs := kyaml.NewYAMLOrJSONDecoder(bytes.NewReader(read("config/linkerd/templates/linkerd-control-plane.yaml")), 4096)
 	for {
 		var obj struct {
 			appsv1.Deployment
