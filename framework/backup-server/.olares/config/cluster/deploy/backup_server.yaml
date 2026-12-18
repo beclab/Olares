@@ -182,7 +182,7 @@ spec:
           name: check-nats
       containers:
       - name: api
-        image: beclab/backup-server@sha256:fa1fb8b575a731107aa25e0b28c1e11ac600c5be4de57aecdd94073810169800
+        image: beclab/backup-server@sha256:ed433943fc991e34bb58e8339fcfcb2f978171c7db2d5074570752bf48ea28d7
         imagePullPolicy: IfNotPresent
         securityContext:
           allowPrivilegeEscalation: true
@@ -240,7 +240,7 @@ spec:
           mountPropagation: Bidirectional
           name: shares
       - name: controller
-        image: beclab/backup-server@sha256:fa1fb8b575a731107aa25e0b28c1e11ac600c5be4de57aecdd94073810169800
+        image: beclab/backup-server@sha256:ed433943fc991e34bb58e8339fcfcb2f978171c7db2d5074570752bf48ea28d7
         imagePullPolicy: IfNotPresent
         securityContext:
           allowPrivilegeEscalation: true

@@ -50,7 +50,7 @@ spec:
             limits:
               cpu: "500m"
               memory: 350Mi
-        - image: beclab/integration-server:0.0.4
+        - image: beclab/integration-server@sha256:162b4997b0558d3c3b86088cf29a5522fdf72341ee9044083a4a7fe65cfa6b2d
           imagePullPolicy: IfNotPresent
           name: integration
           ports:
