@@ -129,11 +129,9 @@ spec:
       app: infisical
   template:
     metadata:
-      {{- if .Values.trafficIntegration }}
       annotations:
         linkerd.io/inject: enabled
         config.linkerd.io/default-inbound-policy: all-authenticated
-      {{- end }}
       labels:
         app: infisical
         io.bytetrade.app: "true"

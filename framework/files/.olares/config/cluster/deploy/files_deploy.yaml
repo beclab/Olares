@@ -1,4 +1,3 @@
-{{- $files := (default dict .Values.trafficIntegration).files -}}
 
 {{- $namespace := printf "%s" "os-framework" -}}
 {{- $files_secret := (lookup "v1" "Secret" $namespace "files-secrets") -}}
@@ -51,12 +50,10 @@ spec:
       labels:
         app: files
       annotations:
-        {{- if $files }}
         linkerd.io/inject: enabled
         config.linkerd.io/default-inbound-policy: all-authenticated
         config.linkerd.io/proxy-enable-native-sidecar: "true"
         config.linkerd.io/opaque-ports: "445"
-        {{- end }}
 {{ if .Values.telemetry }}
         instrumentation.opentelemetry.io/inject-nginx: "olares-instrumentation"
         instrumentation.opentelemetry.io/inject-nginx-container-names: "nginx"    
@@ -65,9 +62,7 @@ spec:
         instrumentation.opentelemetry.io/otel-go-auto-target-exe: "/filebrowser"
 {{ end }}
     spec:
-      {{- if $files }}
       serviceAccountName: files-server
-      {{- end }}
       priorityClassName: "system-cluster-critical"
       securityContext:
         runAsUser: 0
@@ -257,11 +252,9 @@ spec:
             runAsUser: 0
             privileged: true
           volumeMounts:
-            {{- if $files }}
             - name: integration-token
               mountPath: /var/run/secrets/olares-integration
               readOnly: true
-            {{- end }}
             - mountPath: /data/appcache/
               name: upload-appdata
             - name: fb-data
@@ -441,9 +434,7 @@ spec:
             runAsNonRoot: false
             runAsUser: 0
           ports:
-            {{- if $files }}
             - {name: lifecycle, containerPort: 8189}
-            {{- end }}
             - containerPort: 80
               protocol: TCP
           resources:
@@ -474,7 +465,6 @@ spec:
           imagePullPolicy: IfNotPresent
 
       volumes:
-        {{- if $files }}
         - name: integration-token
           projected:
             sources:
@@ -482,7 +472,6 @@ spec:
                   audience: olares-integration-files
                   expirationSeconds: 600
                   path: token
-        {{- end }}
         - name: userspace-dir
           hostPath:
             type: Directory
@@ -730,7 +719,6 @@ data:
       gzip_types text/plain application/javascript text/css;
       gzip_comp_level 2;
 
-      {{- if $files }}
       # The inbound proxy authenticates the peer. Only the tenant frontend
       # can select its own Files principal; public requests remain visitors.
       map $http_l5d_client_id $files_desktop_tenant {
@@ -750,12 +738,10 @@ data:
         "~^(desktop|private):" 1;
         "client:GET:/seahub/api/v2.1/search-file/" 1;
       }
-      {{- end }}
       include /etc/nginx/conf.d/*.conf;
     }
 
   default.conf: |-
-    {{- if $files }}
     server {
       listen 8189;
       access_log off;
@@ -806,16 +792,13 @@ data:
         proxy_pass http://127.0.0.1:80;
       }
     }
-    {{- end }}
     server {
       listen 80 default_server;
-      {{- if $files }}
       # The installer must use its dedicated routes on the shared listener.
       if ($http_l5d_client_id = "app-service-runtime.os-framework.serviceaccount.identity.os-mesh.cluster.local") { return 403; }
       # Desktop callers must use the identity-bound listener, even when the
       # legacy Files profile permits cluster-authenticated traffic on port 80.
       if ($files_desktop_tenant != "") { return 403; }
-      {{- end }}
 
       # Gzip Settings
       gzip on;
