@@ -8,6 +8,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -32,6 +33,27 @@ import (
 //
 //go:embed desktop_operations.yaml
 var DesktopOperations string
+
+//go:embed auth-access.yaml
+var authAccess string
+
+//go:embed market-api.yaml
+var marketAPI string
+
+//go:embed market-charts.yaml
+var marketCharts string
+
+//go:embed market-progress.yaml
+var marketProgress string
+
+//go:embed application-api.yaml
+var platformAPI string
+
+// SystemGrants contains one reviewed capability set and its system policies
+// per stream. Ship the bootstrap callers before restricting the desktop.
+func SystemGrants() []string {
+	return []string{platformAPI, marketCharts, marketAPI, authAccess, DesktopRead, LauncherRead, DesktopOperations + marketProgress, DesktopVault, WizardVault}
+}
 
 // DesktopRead authorizes the bootstrap environment read.
 // Only the controller may populate publication and observed identity fields.
@@ -165,30 +187,19 @@ func Install(ctx context.Context, c client.Client, user string) error {
 // InstallUser also handles upgrades. A completed user's wizard may have been uninstalled. Still publish the
 // global grant for the next tenant without requiring an absent caller.
 func InstallUser(ctx context.Context, c client.Client, user string, completedWizard bool) error {
-	return installUserGrants(ctx, c, user, 2*time.Second, completedWizard, DesktopRead, LauncherRead, DesktopOperations, DesktopVault, WizardVault)
+	return installUserGrants(ctx, c, user, 2*time.Second, completedWizard, SystemGrants()...)
 }
 
 func installUserGrants(ctx context.Context, c client.Client, user string, interval time.Duration, completedWizard bool, grants ...string) error {
 	if len(grants) == 0 {
 		return fmt.Errorf("empty platform release")
 	}
-	installs := make([]installation, len(grants))
-	if len(validation.IsDNS1123Label(user)) != 0 || len(validation.IsDNS1123Label("user-system-"+user)) != 0 {
-		return fmt.Errorf("invalid desktop owner")
-	}
-	for index, raw := range grants {
-		i := &installs[index]
-		i.caller = "user-space-" + user
-		i.completedWizard = completedWizard && raw == WizardVault
-		dec := yaml.NewYAMLOrJSONDecoder(strings.NewReader(raw), 4096)
-		for _, obj := range []*unstructured.Unstructured{&i.set, &i.policy} {
-			if err := dec.Decode(obj); err != nil {
-				return fmt.Errorf("decode platform grant: %w", err)
-			}
-		}
+	installs, err := parseGrants(user, completedWizard, grants)
+	if err != nil {
+		return err
 	}
 	var pending string
-	err := wait.PollUntilContextCancel(ctx, interval, true, func(ctx context.Context) (bool, error) {
+	err = wait.PollUntilContextCancel(ctx, interval, true, func(ctx context.Context) (bool, error) {
 		var err error
 		pending = ""
 		for j := range installs {
@@ -221,6 +232,49 @@ func installUserGrants(ctx context.Context, c client.Client, user string, interv
 	return nil
 }
 
+func parseGrants(user string, completed bool, grants []string) ([]installation, error) {
+	if len(validation.IsDNS1123Label(user)) != 0 || len(validation.IsDNS1123Label("user-system-"+user)) != 0 {
+		return nil, fmt.Errorf("invalid desktop owner")
+	}
+	var installs []installation
+	for _, raw := range grants {
+		dec := yaml.NewYAMLOrJSONDecoder(strings.NewReader(raw), 4096)
+		var set unstructured.Unstructured
+		if err := dec.Decode(&set); err != nil || set.GetKind() != "AppCapabilitySet" || set.GetNamespace() != "os-app-access" {
+			return nil, fmt.Errorf("invalid platform capability set")
+		}
+		start := len(installs)
+		for {
+			i := installation{caller: "user-space-" + user, set: set}
+			if err := dec.Decode(&i.policy); err == io.EOF {
+				break
+			} else if err != nil {
+				return nil, fmt.Errorf("decode platform grant: %w", err)
+			}
+			if i.policy.GetKind() != "AppAccessPolicy" || i.policy.GetNamespace() != set.GetNamespace() || field(&i.policy, "spec", "system", "targetRef") != set.GetName() {
+				return nil, fmt.Errorf("invalid grant for %s", set.GetName())
+			}
+			source, _, _ := unstructured.NestedStringMap(i.policy.Object, "spec", "system", "source")
+			switch source["namespaceType"] {
+			case "Platform":
+				i.caller = source["namespace"]
+				if i.caller != "os-framework" && i.caller != "os-gateway" {
+					return nil, fmt.Errorf("unexpected platform namespace")
+				}
+			case "UserSpace":
+				i.completedWizard = completed && source["application"] == "wizard" && source["serviceAccount"] == "bfl-wizard"
+			default:
+				return nil, fmt.Errorf("unexpected system caller")
+			}
+			installs = append(installs, i)
+		}
+		if len(installs) == start {
+			return nil, fmt.Errorf("empty grant for %s", set.GetName())
+		}
+	}
+	return installs, nil
+}
+
 // An existing inventory must agree before the installer fills in either
 // object. Never apply over a revoked grant, adopt a new UID or write status.
 func (i *installation) step(ctx context.Context, c client.Client) (string, error) {
@@ -250,7 +304,11 @@ func (i *installation) step(ctx context.Context, c client.Client) (string, error
 	if spaces["os-framework"] == "" || spaces[i.caller] == "" {
 		return "framework and desktop enrollment", nil
 	}
-	for name, pin := range map[string]*types.UID{"os-framework": &i.frameworkUID, i.caller: &i.callerUID} {
+	pins := map[string]*types.UID{"os-framework": &i.frameworkUID}
+	if i.caller != "os-framework" {
+		pins[i.caller] = &i.callerUID
+	}
+	for name, pin := range pins {
 		id, mesh, _ := strings.Cut(spaces[name], "/")
 		var live core.Namespace
 		if err := c.Get(ctx, client.ObjectKey{Name: name}, &live); err != nil {
@@ -346,15 +404,29 @@ func (i *installation) applied(set, policy *unstructured.Unstructured, now time.
 		return false
 	}
 	until, err := time.Parse(time.RFC3339, field(policy, "status", "validUntil"))
-	expected := int64(6755)
-	if field(set, "spec", "target", "service") == "vault-server" {
-		expected = 3000
+	var expected, backend int64
+	switch field(set, "spec", "target", "service") + "/" + field(set, "spec", "target", "portName") {
+	case "app-service/api":
+		expected, backend = 6755, 6755
+	case "vault-server/server":
+		expected, backend = 3000, 3000
+	case "authelia-backend/authelia":
+		expected, backend = 9091, 9091
+	case "appstore-service/appstore-backend":
+		expected, backend = 81, 8080
+	case "appstore-service/chart-repo":
+		expected, backend = 82, 82
+	default:
+		return false
+	}
+	if field(policy, "spec", "system", "source", "namespaceType") == "Platform" && (len(ids[i.caller]) != 64 || ids[i.caller] != field(policy, "status", "publication", "sourceDigest")) {
+		return false
 	}
 	applied := err == nil && now.Before(until) && field(policy, "status", "phase") == "Applied" && (ids[i.caller] != "" || i.completedWizard && count > 0)
 	if i.completedWizard && count == 0 && field(policy, "status", "phase") == "Blocked" && field(policy, "status", "reason") == "NoVerifiedBinding" {
 		applied = true
 	}
-	return applied && len(selector) != 0 && port == expected && target == expected && field(set, "status", "publication", "receiver", "namespaceUID") == string(i.frameworkUID) &&
+	return applied && len(selector) != 0 && port == expected && target == backend && field(set, "status", "publication", "receiver", "namespaceUID") == string(i.frameworkUID) &&
 		gen > 0 && gen == policy.GetGeneration() &&
 		field(set, "status", "publication", "uid") == string(i.setUID) &&
 		field(policy, "status", "publication", "uid") == string(i.policyUID) &&
