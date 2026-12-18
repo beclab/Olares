@@ -178,18 +178,18 @@ func runTrafficInstall(t *testing.T, seed bool) []map[string]net.NetworkPolicySp
 	}
 	reuse := false
 	var stableZot string
-	business := func(version string) {
+	business := func(version string, legacy bool) {
 		for _, ns := range []string{"os-platform", "os-framework"} {
 			h, s, err := utils.InitConfig(cfg, ns)
 			require.NoError(t, err)
-			require.NoError(t, utils.UpgradeCharts(ctx, h, s, ns, filepath.Join("testdata/network", version, ns), "", ns, nil, reuse))
+			require.NoError(t, utils.UpgradeCharts(ctx, h, s, ns, filepath.Join("testdata/network", version, ns), "", ns, map[string]interface{}{"legacyGateway": legacy}, reuse))
 		}
 		reuse = true
 	}
 	require.DirExists(t, dir)
 
 	if seed {
-		business("old")
+		business("old", true)
 		old, err := k.NetworkingV1().NetworkPolicies("").List(ctx, meta.ListOptions{})
 		require.NoError(t, err)
 		require.Len(t, old.Items, 7)
@@ -343,25 +343,34 @@ func runTrafficInstall(t *testing.T, seed bool) []map[string]net.NetworkPolicySp
 		require.NoError(t, err)
 		for _, np := range all.Items {
 			require.Equal(t, policy.Name, np.Labels["app.kubernetes.io/managed-by"])
+			require.NotContains(t, np.Name, "app-gateway-mesh-np")
 		}
 		for _, name := range []string{"os-platform", "os-framework", "os-protected", "os-mesh", "os-network", "os-gateway", "kube-system"} {
 			policies, err := k.NetworkingV1().NetworkPolicies(name).List(ctx, meta.ListOptions{})
 			require.NoError(t, err)
 			require.NotEmpty(t, policies.Items)
 		}
-		// One extra control-plane grant and one deny-only protected baseline.
+		// Separate control-plane and webhook grants and one deny-only protected baseline.
 		// Late user-space enrollment replaces one isolated policy with two.
-		const nativePolicies = 31
+		const nativePolicies = 32
 		if attempt == 1 {
+			for _, ns := range []string{"os-mesh", "os-gateway"} {
+				old := &net.NetworkPolicy{ObjectMeta: meta.ObjectMeta{Name: "app-gateway-mesh-np", Namespace: ns, Labels: map[string]string{"app.kubernetes.io/managed-by": "Helm"}, Annotations: map[string]string{"meta.helm.sh/release-name": "os-framework", "meta.helm.sh/release-namespace": "os-framework"}}}
+				old.Spec.PolicyTypes = []net.PolicyType{net.PolicyTypeIngress}
+				old.Spec.Ingress = []net.NetworkPolicyIngressRule{{From: []net.NetworkPolicyPeer{{NamespaceSelector: &meta.LabelSelector{MatchLabels: map[string]string{"kubernetes.io/metadata.name": "os-gateway"}}}}}}
+				_, err := k.NetworkingV1().NetworkPolicies(ns).Create(ctx, old, meta.CreateOptions{})
+				require.True(t, apierrors.IsForbidden(err), "%s: %v", ns, err)
+				require.ErrorContains(t, err, "olares-network-writer")
+			}
 			rules := k.NetworkingV1().NetworkPolicies("os-platform")
 			if !seed {
 				require.Len(t, all.Items, nativePolicies-1)
 				for _, np := range all.Items {
 					require.False(t, strings.HasPrefix(np.Name, "olares-"))
 				}
-				t.Log("fresh: 30 baseline and runtime policies before Helm, no component grant")
+				t.Log("fresh: 31 baseline and runtime policies before Helm, no component grant")
 			} else {
-				require.Len(t, all.Items, nativePolicies-1+7)
+				require.Len(t, all.Items, nativePolicies-1+5)
 			}
 			wanted, err := rules.Get(ctx, "os-system-np", meta.GetOptions{})
 			require.NoError(t, err)
@@ -402,7 +411,7 @@ func runTrafficInstall(t *testing.T, seed bool) []map[string]net.NetworkPolicySp
 			return err == nil && cm.Data["ns."+lateName] == string(late.UID)
 		}, 15*time.Second, 100*time.Millisecond)
 		version := "old"
-		wantCount := nativePolicies + 7
+		wantCount := nativePolicies + 5
 		wantPort := int32(0)
 		if attempt == 2 {
 			version = "added"
@@ -419,7 +428,7 @@ func runTrafficInstall(t *testing.T, seed bool) []map[string]net.NetworkPolicySp
 			require.NoError(t, err)
 			t.Log("prior component survives an incomplete release")
 		}
-		business(version)
+		business(version, false)
 		values, e := FrameworkTrafficValues(action.PipelineCache, nil)
 		require.NoError(t, e)
 		entry := values["trafficEntry"].(map[string]any)
@@ -654,7 +663,7 @@ func runTrafficInstall(t *testing.T, seed bool) []map[string]net.NetworkPolicySp
 				want = "non-mesh/none"
 			case "system-middleware-np", "olares-fixture":
 				want = "non-mesh/mixed"
-			case "mesh-control", "integration-mesh-inbound", "infisical-mesh-inbound", "mesh-inbound", "others-np", "olares-app-gateway-mesh-np":
+			case "mesh-control", "integration-mesh-inbound", "infisical-mesh-inbound", "mesh-inbound", "others-np", "mesh-webhooks":
 				want = "baseline/none"
 			case "underlayer-system-np", "os-system-np", "os-network-np", "os-protected-np", "user-space-np", "user-system-np", "allow-app-gateway-caller-jwt-jwks":
 				want = "baseline/mixed"

@@ -1,6 +1,7 @@
 package network
 
 import (
+	"encoding/json"
 	"os"
 	"strings"
 	"testing"
@@ -8,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 	apps "k8s.io/api/apps/v1"
 	core "k8s.io/api/core/v1"
+	net "k8s.io/api/networking/v1"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
 	"sigs.k8s.io/yaml"
@@ -107,4 +109,27 @@ func TestLinkerdControlPlaneIngress(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, plan.policies["mesh-webhooks"].Spec.Ingress)
 	require.Empty(t, plan.policies["others-np"].Spec.Ingress)
+}
+
+// A partial reconcile can see an old receipt before the namespace watch.
+func TestGatewayGrantCannotReturnFromHelmReceipt(t *testing.T) {
+	cat, err := Load()
+	require.NoError(t, err)
+	e := executor{catalog: cat, Identity: Identity{Installation: "installation", Revision: "current"}}
+	state := helmInventory{Installation: e.Installation, Revision: "previous", Grants: map[string]helmGrant{}}
+	for _, ns := range []string{"os-gateway", "os-mesh"} {
+		p := net.NetworkPolicy{ObjectMeta: meta.ObjectMeta{Name: "app-gateway-mesh-np", Namespace: ns}}
+		p.Spec.PolicyTypes = []net.PolicyType{net.PolicyTypeIngress}
+		p.Spec.Ingress = []net.NetworkPolicyIngressRule{{From: []net.NetworkPolicyPeer{{NamespaceSelector: &meta.LabelSelector{MatchLabels: map[string]string{core.LabelMetadataName: "os-gateway"}}}}}}
+		state.Grants[ns+"/"+p.Name] = helmGrant{Policy: p, Scope: "scope", Source: "source", Revision: state.Revision}
+	}
+	raw, err := json.Marshal(state)
+	require.NoError(t, err)
+	cm := &core.ConfigMap{Data: map[string]string{inventoryKey: string(raw), inventoryHash: digest(string(raw))}}
+	var batch changeSet
+	batch.enqueue("os-platform")
+	c, updated, err := e.components(cm, nil, nil, batch)
+	require.NoError(t, err)
+	require.Empty(t, c.components)
+	require.NotContains(t, updated, "app-gateway-mesh-np")
 }
