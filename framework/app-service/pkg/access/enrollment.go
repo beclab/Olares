@@ -27,7 +27,7 @@ func (r Registry) Bind(ctx context.Context, a Authority, c Catalog) error {
 		objects[o.GetName()] = saved
 	}
 	for _, set := range c.Sets {
-		if publishedUID(set) != "" || !Current(set, "AppCapabilitySet") {
+		if publishedUID(set) != "" || !Current(set, "AppCapabilitySet") || a.Replaced(set) {
 			continue
 		}
 		ns := stringAt(set, "spec", "target", "namespace")
@@ -47,12 +47,12 @@ func (r Registry) Bind(ctx context.Context, a Authority, c Catalog) error {
 		pin("appcapabilitysets", c.Sets, set, map[string]any{"receiver": target.Pin()})
 	}
 	for _, policy := range c.Policies {
-		if publishedUID(policy) != "" || !Current(policy, "AppAccessPolicy") || stringAt(policy, "spec", "desiredState") != "Active" {
+		if publishedUID(policy) != "" || !Current(policy, "AppAccessPolicy") || a.Replaced(policy) || stringAt(policy, "spec", "desiredState") != "Active" {
 			continue
 		}
 		ref := stringAt(policy, "spec", "system", "targetRef")
 		set := c.Sets[ref]
-		if ref == "" || !Published(set) {
+		if ref == "" || !Published(set) || a.Replaced(set) {
 			continue
 		}
 		if _, err := systemMatches(set, policy); err != nil {

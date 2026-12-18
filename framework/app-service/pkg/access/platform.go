@@ -21,7 +21,7 @@ func platformNamespace(name string) bool {
 	return name == "os-framework" || name == "os-gateway"
 }
 
-// Only administrator-published system policies enter this path. An application
+// Only admitted system policies enter this path. An application
 // request cannot select a platform principal through its namespace.
 func (r Registry) platformSource(ctx context.Context, ns string, uid types.UID, name, sa string) (ReservedWorkload, error) {
 	var none ReservedWorkload
