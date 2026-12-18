@@ -14,11 +14,11 @@ import (
 
 func oneNodeSnapshot(threshold float64, u prometheus.NodeResourceUsage) (PressureSnapshot, Node) {
 	return PressureSnapshot{
-			Threshold:   threshold,
-			UsageByNode: map[string]prometheus.NodeResourceUsage{"n1": u},
-		}, Node{
-			NodeName: "n1",
-		}
+		Threshold:   threshold,
+		UsageByNode: map[string]prometheus.NodeResourceUsage{"n1": u},
+	}, Node{
+		NodeName: "n1",
+	}
 }
 
 // Each dimension has room for exactly 400 more units.

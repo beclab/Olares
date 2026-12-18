@@ -55,3 +55,18 @@ func TestDeviceFitsLevelIgnoresTimeSliceCardMemory(t *testing.T) {
 		t.Fatal("a request larger than the node's headroom must still be rejected")
 	}
 }
+
+func TestPickSingleSelectionReservesFittingGPULevel(t *testing.T) {
+	const gib = 1 << 30
+	req := Requirement{Mode: utils.NvidiaCardType, RequiredGPU: 2 * gib, LimitedGPU: 6 * gib}
+	for _, tc := range []struct{ capacity, want int64 }{
+		{8 * gib, req.LimitedGPU},
+		{4 * gib, req.RequiredGPU},
+	} {
+		device := DeviceOption{Operable: true, Capacity: tc.capacity, Available: tc.capacity, SupportType: SupportTypeMemorySlice}
+		got, ok := pickSingleSelection(req, []NodeOption{{Devices: []DeviceOption{device}}}, PressureSnapshot{}, allocationOptions{})
+		if !ok || len(got) != 1 || got[0].Memory != tc.want {
+			t.Errorf("capacity %d: selected %+v, want one reservation of %d", tc.capacity, got, tc.want)
+		}
+	}
+}
