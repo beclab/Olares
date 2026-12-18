@@ -94,8 +94,8 @@ func NamespaceHasDecideTrueCaller(ctx context.Context, c client.Client, namespac
 	return false, nil
 }
 
-// EnsureCallerNamespaceMeshAccess labels the caller namespace so static
-// app-gateway-mesh-np (os-mesh) admits its proxies to the control plane.
+// EnsureCallerNamespaceMeshAccess marks callers for gateway discovery.
+// Only meshed Pods receive control-plane access, independently of this label.
 // It does not set namespace-scoped linkerd.io/inject; workload templates own inject.
 // When enable is true, any stale NS inject annotation is deleted (non-Shared only).
 // When enable is false, the in-cluster-caller label and inject annotation are cleared.
