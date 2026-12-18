@@ -88,21 +88,13 @@ func CompleteSystemCharts(ctx context.Context, cfg *rest.Config, pipeline *cache
 	return rollout.Complete(ctx, k)
 }
 
-// Use the same rollout for new installations and upgrades. Never infer a
-// privileged cutover from a tag, an unrelated release or a stale Helm value.
-func FrameworkTrafficValues(pipeline *cache.Cache, values map[string]any) (map[string]any, error) {
+// RequireTrafficRollout keeps system charts behind the controller readiness gate.
+func RequireTrafficRollout(pipeline *cache.Cache) error {
 	stored, _ := pipeline.Get(policy.Name)
-	rollout, ok := stored.(*policy.Rollout)
-	if !ok || rollout == nil {
-		return nil, fmt.Errorf("missing traffic policy rollout")
+	if rollout, ok := stored.(*policy.Rollout); !ok || rollout == nil {
+		return fmt.Errorf("missing traffic policy rollout")
 	}
-	if values == nil {
-		values = map[string]any{}
-	}
-	for key, value := range rollout.FrameworkValues() {
-		values[key] = value
-	}
-	return values, nil
+	return nil
 }
 
 // HasTrafficRelease distinguishes an older wizard from an incomplete access release.
