@@ -231,6 +231,9 @@ metadata:
     applications.app.bytetrade.io/author: bytetrade.io
 spec:
   replicas: 1
+  strategy:
+    type: Recreate
+    rollingUpdate: null
   selector:
     matchLabels:
       app: authelia-backend
@@ -239,8 +242,7 @@ spec:
       labels:
         app: authelia-backend
     spec:
-      serviceAccountName: os-internal
-      serviceAccount: os-internal
+      serviceAccountName: authelia-backend
       priorityClassName: "system-cluster-critical"
       affinity:
         nodeAffinity:
@@ -271,6 +273,16 @@ spec:
             value: {{ $pg_password | b64dec }}
           - name: PGDB
             value: os_framework_authelia
+      - name: wait-for-lldap
+        image: 'busybox:1.28'
+        command:
+          - sh
+          - '-c'
+          - |
+            until wget -q -T 5 -O /dev/null http://lldap-service.os-platform.svc.cluster.local:17170/health; do
+              echo "Waiting for LLDAP to become ready"
+              sleep 2
+            done
       - name: setsysctl
         image: 'busybox:1.28'
         command:
@@ -289,6 +301,24 @@ spec:
         imagePullPolicy: IfNotPresent
         ports:
         - containerPort: 9091
+        startupProbe:
+          httpGet:
+            path: /livez
+            port: 9091
+          periodSeconds: 5
+          failureThreshold: 60
+        livenessProbe:
+          httpGet:
+            path: /livez
+            port: 9091
+          periodSeconds: 10
+          failureThreshold: 6
+        readinessProbe:
+          httpGet:
+            path: /readyz
+            port: 9091
+          periodSeconds: 5
+          failureThreshold: 3
         env:
         - name: TZ
           value: UTC
