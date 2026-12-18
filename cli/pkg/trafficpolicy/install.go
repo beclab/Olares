@@ -35,10 +35,14 @@ var imageDigest = regexp.MustCompile(`^sha256:[a-f0-9]{64}$`)
 // The release manifest identifies the image. Its archive checksums are not
 // OCI digests, so pin the exact preloaded containerd image on this platform.
 func ResolveImage(items manifest.InstallationManifest, images string) (string, error) {
-	return resolveReleaseImage(items, images, "beclab/app-service")
+	ref, err := releaseReference(items, "beclab/app-service", false)
+	if err != nil {
+		return "", err
+	}
+	return resolveReleaseImage(ref, images, "beclab/app-service")
 }
 
-func resolveReleaseImage(items manifest.InstallationManifest, images, repo string) (string, error) {
+func releaseReference(items manifest.InstallationManifest, repo string, mesh bool) (string, error) {
 	var tag string
 	for _, item := range items {
 		if item == nil {
@@ -51,11 +55,18 @@ func resolveReleaseImage(items manifest.InstallationManifest, images, repo strin
 		if tag != "" && tag != ref {
 			return "", fmt.Errorf("ambiguous %s release", strings.TrimPrefix(repo, "beclab/"))
 		}
+		if mesh && (strings.TrimSpace(item.URL.AMD64.Checksum) == "" || strings.TrimSpace(item.URL.ARM64.Checksum) == "") {
+			return "", fmt.Errorf("missing Mesh archive checksum for %s", repo)
+		}
 		tag = ref
 	}
 	if tag == "" || tag == repo+":latest" || tag == repo+":" {
 		return "", fmt.Errorf("missing versioned %s release", strings.TrimPrefix(repo, "beclab/"))
 	}
+	return tag, nil
+}
+
+func resolveReleaseImage(tag, images, repo string) (string, error) {
 	pinned := strings.TrimPrefix(tag, repo+"@")
 	if pinned != tag && !imageDigest.MatchString(pinned) {
 		return "", fmt.Errorf("invalid image reference for %s", repo)
