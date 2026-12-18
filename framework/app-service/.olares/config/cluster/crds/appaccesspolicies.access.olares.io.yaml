@@ -63,7 +63,7 @@ spec:
                         type: string
                       namespace:
                         type: string
-                        enum: [os-framework, os-gateway]
+                        enum: [os-framework, os-gateway, os-protected]
                       serviceAccount:
                         maxLength: 253
                         minLength: 1

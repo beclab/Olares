@@ -66,17 +66,45 @@ func CheckTransport(ctx context.Context, r access.Registry, ns string, namespace
 	return ValidateTransport(list, ns, namespaceUID, installation)
 }
 
+func transports(ns string) ([]net.NetworkPolicy, error) {
+	if ns == "os-protected" {
+		return network.ProtectedIngress()
+	}
+	return []net.NetworkPolicy{meshIngress(ns)}, nil
+}
+
+func accessNetwork(ns string) ([]net.NetworkPolicy, error) {
+	policies, err := transports(ns)
+	if err != nil {
+		return nil, err
+	}
+	base, err := Baseline(ns)
+	if err != nil {
+		return nil, err
+	}
+	return append(policies, base), nil
+}
+
 // ValidateTransport checks every additive ingress policy, including unmanaged ones.
 func ValidateTransport(list *net.NetworkPolicyList, ns string, namespaceUID, installation types.UID) error {
 	if list == nil || list.Continue != "" {
 		return fmt.Errorf("incomplete policy inventory in %s", ns)
 	}
-	want := meshIngress(ns)
-	found := false
+	want, err := transports(ns)
+	if err != nil {
+		return err
+	}
+	pending := map[string]net.NetworkPolicySpec{}
+	for _, p := range want {
+		pending[p.Name] = p.Spec
+	}
 	for i := range list.Items {
 		p := &list.Items[i]
-		if p.Name == want.Name {
-			found = ownedPolicy(p, namespaceUID, installation) && equality.Semantic.DeepEqual(p.Spec, want.Spec)
+		if spec, ok := pending[p.Name]; ok {
+			if p.Namespace != ns || !ownedPolicy(p, namespaceUID, installation) || !equality.Semantic.DeepEqual(p.Spec, spec) {
+				return fmt.Errorf("unverified transport %s/%s", ns, p.Name)
+			}
+			delete(pending, p.Name)
 			continue
 		}
 		if len(p.Spec.Ingress) == 0 || excludesMesh(p.Spec.PodSelector) {
@@ -86,7 +114,7 @@ func ValidateTransport(list *net.NetworkPolicyList, ns string, namespaceUID, ins
 			return fmt.Errorf("overlapping mesh ingress %s/%s", ns, p.Name)
 		}
 	}
-	if !found {
+	if len(pending) > 0 {
 		return fmt.Errorf("mesh-inbound transport not ready in %s", ns)
 	}
 	return nil

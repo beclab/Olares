@@ -127,6 +127,9 @@ func policyMutation(req admission.AdmissionRequest, executor bool) bool {
 		if executor {
 			return IngressOnly(p.Spec)
 		}
+		if req.Namespace == "os-protected" && (p.Name == "infisical-mesh-inbound" || p.Name == "integration-mesh-inbound") {
+			return false
+		}
 		return !slices.Contains([]string{"mesh-inbound", "allow-same-namespace", "entry-l4"}, p.Name) && len(p.Spec.PolicyTypes) == 1 && p.Spec.PolicyTypes[0] == net.PolicyTypeEgress && len(p.Spec.Ingress) == 0
 	}
 	switch req.Operation {
