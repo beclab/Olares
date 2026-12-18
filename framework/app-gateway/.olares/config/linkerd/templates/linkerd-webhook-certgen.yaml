@@ -1,8 +1,6 @@
-{{- if include "olares.linkerd.render" . }}
 # Linkerd admission webhook TLS.
 #
 # - The standalone chart leaves caBundle to the certificate job.
-# - Keep the previous placeholder in legacy manifests so Helm does not remove live trust.
 # - *-k8s-tls Secret: Job-generated only (do not bake PEMs into the chart).
 # - The certificate job runs after the webhook configurations exist.
 #
@@ -40,9 +38,6 @@ webhooks:
     - key: linkerd.io/cni-resource
       operator: DoesNotExist
   clientConfig:
-    {{- if eq .Release.Name "os-framework" }}
-    caBundle: Cg==
-    {{- end }}
     service:
       name: linkerd-proxy-injector
       namespace: os-mesh
@@ -76,9 +71,6 @@ webhooks:
       values:
       - disabled
   clientConfig:
-    {{- if eq .Release.Name "os-framework" }}
-    caBundle: Cg==
-    {{- end }}
     service:
       name: linkerd-sp-validator
       namespace: os-mesh
@@ -110,9 +102,6 @@ webhooks:
       values:
       - disabled
   clientConfig:
-    {{- if eq .Release.Name "os-framework" }}
-    caBundle: Cg==
-    {{- end }}
     service:
       name: linkerd-policy-validator
       namespace: os-mesh
@@ -284,4 +273,3 @@ spec:
             capabilities:
               drop:
                 - ALL
-{{- end }}
