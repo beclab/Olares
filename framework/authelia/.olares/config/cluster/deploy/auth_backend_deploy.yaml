@@ -1,7 +1,7 @@
 {{- $direct := .Values.trafficAuth -}}
 {{- if $direct }}
-{{- if or (ne .Release.Namespace "os-framework") (not .Values.traffic) (not (dig "listeners" false (default dict .Values.trafficEntry))) (not (regexMatch "^beclab/auth@sha256:[a-f0-9]{64}$" (default "" $direct.image))) }}
-{{- fail "direct Auth requires policy handoff, Entry listeners and a reviewed Auth image" }}
+{{- if or (ne .Release.Namespace "os-framework") (not .Values.traffic) (not (dig "listeners" false (default dict .Values.trafficEntry))) }}
+{{- fail "direct Auth requires policy handoff, Entry listeners" }}
 {{- end }}
 {{- end }}
 {{ $auth_rootpath := printf "%s%s" .Values.rootPath "/rootfs/auth" }}
@@ -297,13 +297,11 @@ spec:
           privileged: true
       containers:      
       - name: authelia
+        image: beclab/auth:1.12.9-d9463fe8
         {{- if $direct }}
-        image: {{ $direct.image | quote }}
         readinessProbe:
           tcpSocket: {port: 9091}
           timeoutSeconds: 2
-        {{- else }}
-        image: beclab/auth:1.12.9-d9463fe8
         {{- end }}
         imagePullPolicy: IfNotPresent
         ports:

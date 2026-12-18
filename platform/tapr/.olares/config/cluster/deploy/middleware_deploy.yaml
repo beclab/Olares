@@ -68,13 +68,10 @@ spec:
           path: '{{ $dbbackup_rootpath }}/pg_backup'
       containers:
       - name: operator-api
-        {{- with .Values.trafficMiddleware }}
-        {{- if not (regexMatch "^beclab/middleware-operator@sha256:[a-f0-9]{64}$" (default "" .image)) }}{{ fail "middleware requires a reviewed digest" }}{{ end }}
-        image: {{ .image | quote }}
+        image: beclab/middleware-operator@sha256:98dc30e4455bd01bb67b048169c397be4720fab0c6a84645ce6e33e9bba677f6
+        {{- if .Values.trafficMiddleware }}
         env:
           - {name: TRAFFIC_MIDDLEWARE, value: "true"}
-        {{- else }}
-        image: beclab/middleware-operator:1.12.9-65458d3a3
         {{- end }}
         imagePullPolicy: IfNotPresent
         ports:
