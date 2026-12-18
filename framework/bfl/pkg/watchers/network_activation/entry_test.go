@@ -175,3 +175,39 @@ func TestEntryWaitsForCLIAndRetriesOnlyIdentityMigration(t *testing.T) {
 		t.Fatalf("unexpected second rollout, writes=%d err=%v", writes, err)
 	}
 }
+
+func TestEntryTenantOnlyWaitsForOwner(t *testing.T) {
+	t.Setenv("L4_PROXY_NAMESPACE", "os-network")
+	t.Setenv("TRAFFIC_ENTRY_L4_READ_ONLY", "true")
+	image := "beclab/l4-bfl-proxy@sha256:" + strings.Repeat("a", 64)
+	t.Setenv("TRAFFIC_ENTRY_L4_IMAGE", image)
+	k := fake.NewSimpleClientset()
+	s := Subscriber{client: entryClient{k: k}}
+	check := func(ready bool) {
+		k.ClearActions()
+		err := s.ensureL4ProxyDeployment(t.Context())
+		if (err == nil) != ready || len(k.Actions()) != 1 || k.Actions()[0].GetVerb() != "get" {
+			t.Fatalf("ready=%v err=%v actions=%v", ready, err, k.Actions())
+		}
+	}
+	check(false)
+	d := &apps.Deployment{ObjectMeta: metav1.ObjectMeta{Name: "l4-bfl-proxy", Namespace: "os-network", UID: "global", ResourceVersion: "1", Labels: map[string]string{"app": "l4-bfl-proxy", "tier": "bfl"}}}
+	d.Spec.Template.Spec = core.PodSpec{HostNetwork: true, ServiceAccountName: "os-network-internal", Containers: []core.Container{{Name: "proxy", Image: image, Command: []string{"/l4-bfl-proxy"}}}}
+	ds := k.AppsV1().Deployments(d.Namespace)
+	if _, err := ds.Create(t.Context(), d, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	check(false)
+	if changed, err := upgradeEntry(d, image); err != nil || !changed {
+		t.Fatal(err)
+	}
+	if _, err := ds.Update(t.Context(), d, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	check(false)
+	d.Status = apps.DeploymentStatus{Replicas: 1, AvailableReplicas: 1, UpdatedReplicas: 1}
+	if _, err := ds.UpdateStatus(t.Context(), d, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	check(true)
+}
