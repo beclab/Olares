@@ -95,7 +95,11 @@ func (r Registry) Guarded(ctx context.Context, uid types.UID) (Authority, error)
 	if err != nil {
 		return Authority{}, err
 	}
-	if err = CheckGuard(g, a.Pins(uid, digest)); err != nil {
+	if err = a.checkGuard(g, uid, digest); err != nil {
+		if err == ErrGuardDrift {
+			a.withdrawOnly = true
+			return a, err
+		}
 		return Authority{}, err
 	}
 	return a, nil
@@ -105,6 +109,9 @@ func (r Registry) Guarded(ctx context.Context, uid types.UID) (Authority, error)
 // mutations never require a full scan of applications or Pods.
 func (r Registry) Admission(ctx context.Context, uid types.UID, req admission.AdmissionRequest) (Authority, error) {
 	a, err := r.Guarded(ctx, uid)
+	if err == ErrGuardDrift && withdrawal(req) {
+		return a, nil
+	}
 	if err != nil {
 		return a, err
 	}
