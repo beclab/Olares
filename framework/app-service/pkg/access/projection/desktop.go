@@ -99,17 +99,12 @@ func (read systemRead) authorize(ctx context.Context, reader client.Reader, pin 
 	}
 	set, policy := live("AppCapabilitySet", read.set), live("AppAccessPolicy", read.policy)
 	target, err := access.PublishedReceiver(set)
-	if err != nil || !access.Published(policy) || target.Namespace != "os-framework" || target.Service != "app-service" || target.Account != "app-service-runtime" || target.PortName != "api" || target.Port != 6755 || target.TargetPort != 6755 || !fences[target.Namespace].Mesh || target.NamespaceUID != fences[target.Namespace].UID {
+	if err != nil || target.Namespace != "os-framework" || target.Service != "app-service" || target.Account != "app-service-runtime" || target.PortName != "api" || target.Port != 6755 || target.TargetPort != 6755 || !fences[target.Namespace].Mesh || target.NamespaceUID != fences[target.Namespace].UID {
 		return ""
 	}
-	ref, _, _ := unstructured.NestedString(policy.Object, "status", "publication", "targetUID")
-	phase, _, _ := unstructured.NestedString(policy.Object, "status", "phase")
-	observed, _, _ := unstructured.NestedInt64(policy.Object, "status", "observedGeneration")
-	count, _, _ := unstructured.NestedInt64(policy.Object, "status", "matchedInstances")
-	ids, _, _ := unstructured.NestedStringMap(policy.Object, "status", "identities")
-	until, _, _ := unstructured.NestedString(policy.Object, "status", "validUntil")
-	expiry, err := time.Parse(time.RFC3339, until)
-	if err != nil || !now.Before(expiry) || ref != string(set.GetUID()) || phase != "Applied" || observed <= 0 || observed != policy.GetGeneration() || count != int64(len(ids)) || ids[name] == "" {
+	release := access.SystemRelease{Set: set, Policy: policy}
+	ids, current := release.ObservedBindings(now)
+	if !current || ids[name] == "" {
 		return ""
 	}
 	app := &unstructured.Unstructured{}
@@ -139,7 +134,6 @@ func (read systemRead) authorize(ctx context.Context, reader client.Reader, pin 
 	if ids[name] != callerDigest(i) {
 		return ""
 	}
-	release := access.SystemRelease{Set: set, Policy: policy}
 	matches, callers, err := release.SystemScope(set, policy, map[types.UID]access.Instance{i.InstallationUID: i}, []access.Instance{i})
 	if err != nil || len(callers) != 1 || !allowed(matches) {
 		return ""
