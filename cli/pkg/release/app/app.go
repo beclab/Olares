@@ -92,21 +92,9 @@ func (m *Manager) packageModule(mod string) error {
 
 		// Package user app charts
 		chartPath := filepath.Join(path, "config/user/helm-charts")
-		charts, err := os.ReadDir(chartPath)
-		if err != nil && !os.IsNotExist(err) {
-			return err
-		}
-		for _, chart := range charts {
-			if !chart.IsDir() {
-				continue
-			}
-			source := filepath.Join(chartPath, chart.Name())
-			if _, err := os.Stat(filepath.Join(source, "Chart.yaml")); os.IsNotExist(err) {
-				continue
-			} else if err != nil {
-				return err
-			}
-			if err := util.CopyDirectory(source, filepath.Join(m.distPath, "wizard/config/apps", chart.Name())); err != nil {
+		// The retired tenant proxy still has Helm metadata, but no chart.
+		if path != filepath.Join(m.olaresRepoRoot, "framework/system-server/.olares") {
+			if err := util.CopyDirectoryIfExists(chartPath, filepath.Join(m.distPath, "wizard/config/apps")); err != nil {
 				return err
 			}
 		}
