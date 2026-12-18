@@ -1,5 +1,3 @@
-{{- with .Values.trafficEntry }}
-{{- if .automatic }}
 # Named apply permissions alone cannot restrict the Pod template or identity.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
@@ -55,5 +53,3 @@ metadata: {name: launcher-activation.olares.io}
 spec:
   policyName: launcher-activation.olares.io
   validationActions: [Deny]
-{{- end }}
-{{- end }}

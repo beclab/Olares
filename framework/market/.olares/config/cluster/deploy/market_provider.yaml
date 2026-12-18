@@ -44,7 +44,7 @@ metadata:
 data:
   market.conf: |-
     server {
-        listen {{ if .Values.trafficAuth }}127.0.0.1:{{ end }}8080;
+        listen 127.0.0.1:8080;
         server_name  market-provider-svc.{{ .Release.Namespace }};
         # Gzip Settings
         gzip on;
