@@ -7,7 +7,6 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/beclab/Olares/framework/app-service/pkg/access"
 	"github.com/beclab/Olares/framework/app-service/pkg/access/projection"
 	"github.com/beclab/Olares/framework/app-service/pkg/trafficpolicy/network"
 	"k8s.io/apimachinery/pkg/types"
@@ -16,13 +15,6 @@ import (
 )
 
 func start(ctx context.Context, args []string, config func() (*rest.Config, error)) error {
-	if len(args) == 1 && (args[0] == access.Approver || args[0] == access.Issuer) {
-		cfg, err := config()
-		if err != nil {
-			return err
-		}
-		return access.RunWriter(ctx, cfg, args[0])
-	}
 	if len(args) != 0 {
 		return fmt.Errorf("usage: traffic-policy-controller")
 	}
@@ -44,7 +36,7 @@ func start(ctx context.Context, args []string, config func() (*rest.Config, erro
 	cfg.Burst = 120
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	go projection.RunEnrolled(ctx, cfg, id.Installation)
+	go projection.RunEnrolled(ctx, cfg, id.Installation, id.Account)
 	return network.Run(ctx, cfg, id, ":8081")
 }
 
