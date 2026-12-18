@@ -38,7 +38,7 @@ type helmInventory struct {
 
 // Admission binds new writes to the installer. Check the object again on
 // readback, including old system releases that predate the admission policy.
-func helmSource(p *net.NetworkPolicy, legacy bool) bool {
+func helmSource(p *net.NetworkPolicy) bool {
 	if p.UID == "" || p.ResourceVersion == "" || p.DeletionTimestamp != nil ||
 		len(p.OwnerReferences)+len(p.Finalizers) != 0 || p.Labels[ManagedBy] == Executor {
 		return false
@@ -48,14 +48,8 @@ func helmSource(p *net.NetworkPolicy, legacy bool) bool {
 		return hook == "pre-install,pre-upgrade" && (deletion == "" || deletion == "before-hook-creation")
 	}
 	release := p.Annotations["meta.helm.sh/release-name"]
-	if p.Labels[ManagedBy] == "Helm" && (release == "os-platform" || release == "os-framework") &&
-		p.Annotations["meta.helm.sh/release-namespace"] == release {
-		return true
-	}
-	// 1.12.9 mesh injection sometimes replaced the original Helm labels.
-	return legacy && (p.Namespace == "os-mesh" || p.Namespace == "os-gateway") &&
-		p.Labels[ManagedBy] == "app-service" && p.Labels["app.kubernetes.io/component"] == "linkerd-mesh" &&
-		p.Labels["app.kubernetes.io/name"] == "app-gateway"
+	return p.Labels[ManagedBy] == "Helm" && (release == "os-platform" || release == "os-framework") &&
+		p.Annotations["meta.helm.sh/release-namespace"] == release
 }
 
 func validComponent(p *net.NetworkPolicy) bool {
@@ -106,6 +100,11 @@ func (e *executor) components(cm *core.ConfigMap, spaces []core.Namespace, live 
 	scopes := make(map[string]types.UID)
 	for i := range spaces {
 		ns := &spaces[i]
+		// Never replay the old namespace-wide gateway grants from live Helm
+		// objects or a prior receipt. The native baseline owns both scopes.
+		if ns.Name == "os-mesh" || ns.Name == "os-gateway" {
+			continue
+		}
 		if selected.includes(ns.Name) && active(ns) && slices.Contains(platformNamespaces, ns.Name) {
 			if owner := ns.Annotations["meta.helm.sh/release-name"]; owner != "" && (owner != "settings" || ns.Annotations["meta.helm.sh/release-namespace"] != "default") {
 				return nil, "", fmt.Errorf("untrusted platform namespace %s", ns.Name)
@@ -114,7 +113,7 @@ func (e *executor) components(cm *core.ConfigMap, spaces []core.Namespace, live 
 		}
 	}
 	for key, g := range state.Grants {
-		if selected.includes(g.Policy.Namespace) && scopes[g.Policy.Namespace] != g.Scope {
+		if g.Policy.Namespace == "os-mesh" || g.Policy.Namespace == "os-gateway" || (selected.includes(g.Policy.Namespace) && scopes[g.Policy.Namespace] != g.Scope) {
 			delete(state.Grants, key)
 		}
 	}
@@ -127,7 +126,7 @@ func (e *executor) components(cm *core.ConfigMap, spaces []core.Namespace, live 
 			if state.Revision == "" && p.Labels[ManagedBy] == Executor && p.Annotations[InstallationKey] == string(e.Installation) && strings.HasPrefix(p.Name, componentPrefix) {
 				return nil, "", fmt.Errorf("missing inventory for managed policy %s/%s", ns, p.Name)
 			}
-			if p.Namespace != ns || !helmSource(p, state.Revision == "") || !validComponent(p) {
+			if p.Namespace != ns || !helmSource(p) || !validComponent(p) {
 				continue
 			}
 			key := ns + "/" + p.Name
