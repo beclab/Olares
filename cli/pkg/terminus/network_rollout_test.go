@@ -429,11 +429,12 @@ func runTrafficInstall(t *testing.T, seed bool) []map[string]net.NetworkPolicySp
 			t.Log("prior component survives an incomplete release")
 		}
 		business(version, false)
-		values, e := FrameworkTrafficValues(action.PipelineCache, nil)
-		require.NoError(t, e)
+		require.NoError(t, RequireTrafficRollout(action.PipelineCache))
 		accessNS, err := k.CoreV1().Namespaces().Get(ctx, policy.Namespace, meta.GetOptions{})
 		require.NoError(t, err)
-		require.Equal(t, map[string]any{"traffic": map[string]any{"uid": string(accessNS.UID)}}, values)
+		status, err := k.CoreV1().ConfigMaps(control).Get(ctx, "traffic-policy-status", meta.GetOptions{})
+		require.NoError(t, err)
+		require.Equal(t, string(accessNS.UID), status.Annotations["access.olares.io/network-installation"])
 		require.NoError(t, CompleteSystemCharts(ctx, cfg, action.PipelineCache))
 		require.Eventually(t, func() bool {
 			all, err := k.NetworkingV1().NetworkPolicies("").List(ctx, meta.ListOptions{})

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/beclab/Olares/cli/pkg/internal/meshtest"
 	"helm.sh/helm/v3/pkg/chart"
 	"helm.sh/helm/v3/pkg/chart/loader"
 	"helm.sh/helm/v3/pkg/chartutil"
@@ -44,11 +45,10 @@ func TestTrafficImagesAreDiscoveredFromComponentManifests(t *testing.T) {
 		t.Fatal(err)
 	}
 	rendered := renderTestChart(t, controller, "os-app-access", map[string]any{
-		"installationUID": "release-uid",
-		"accountUID":      "executor-uid",
-		"revision":        "revision",
-		"helmInstaller":   "system:admin|",
-		"image":           "image-override-must-be-ignored",
+		"accountUID":    "executor-uid",
+		"revision":      "revision",
+		"helmInstaller": "system:admin|",
+		"image":         "image-override-must-be-ignored",
 	})
 	image := renderedImage(t, rendered, "image:")
 	if !strings.HasPrefix(image, "beclab/app-service@sha256:") || !slices.Contains(manager.extractedImages, image) {
@@ -120,7 +120,8 @@ func renderTestChart(t *testing.T, c *chart.Chart, namespace string, values map[
 	if err != nil {
 		t.Fatal(err)
 	}
-	files, err := engine.Render(c, vals)
+	lookup := meshtest.NewLookup(meshtest.Namespace("release-uid"), meshtest.Account("release-uid", "executor-uid"), meshtest.Status("release-uid"))
+	files, err := engine.RenderWithClientProvider(c, vals, lookup)
 	if err != nil {
 		t.Fatal(err)
 	}

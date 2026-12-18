@@ -9,29 +9,15 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/beclab/Olares/cli/pkg/internal/meshtest"
 	"helm.sh/helm/v3/pkg/chart/loader"
 	"helm.sh/helm/v3/pkg/chartutil"
 	"helm.sh/helm/v3/pkg/engine"
 	"helm.sh/helm/v3/pkg/releaseutil"
-	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/apimachinery/pkg/runtime/schema"
-	"k8s.io/client-go/dynamic"
-	"k8s.io/client-go/dynamic/fake"
 	"sigs.k8s.io/yaml"
 )
-
-type installedSettings struct{ dynamic.Interface }
-
-func (s installedSettings) GetClientFor(version, kind string) (dynamic.NamespaceableResourceInterface, bool, error) {
-	gv, err := schema.ParseGroupVersion(version)
-	if err != nil {
-		return nil, false, err
-	}
-	resource, _ := meta.UnsafeGuessKindToResource(gv.WithKind(kind))
-	return s.Resource(resource), kind != "CustomResourceDefinition", nil
-}
 
 // This test needs a full release checkout. Exercise the actual packager and
 // Helm sorting, which can drop or overwrite resources before installation.
@@ -49,6 +35,7 @@ func TestTrafficBundle(t *testing.T) {
 		t.Fatalf("retired proxy chart packaged: %v", err)
 	}
 	var installed []runtime.Object
+	var entry, launcher *unstructured.Unstructured
 	guards := []string{"access-storage.olares.io", "lifecycle-credentials.olares.io"}
 	values := map[string]any{"rootPath": "/data", "sharedlib": "/lib", "userspace": map[string]any{}, "bfl": map[string]any{"username": "alice"}}
 	for _, tc := range []struct{ path, ns, resource string }{
@@ -112,9 +99,18 @@ func TestTrafficBundle(t *testing.T) {
 			}
 			var files map[string]string
 			if tc.path == "os-framework" {
-				checkEntryFramework(t, dist, c, installed, upgrade)
-				// The framework follows settings. Only the installed CRDs exist.
-				files, err = engine.RenderWithClientProvider(c, v, installedSettings{fake.NewSimpleDynamicClient(runtime.NewScheme(), installed...)})
+				_, err = engine.RenderWithClientProvider(c, v, meshtest.NewLookup(installed...))
+				if err == nil {
+					t.Fatal("framework accepted missing controller identity")
+				}
+				files, entry = checkEntryFramework(t, dist, c, installed, upgrade)
+				err = nil
+			} else if tc.path == "launcher" || tc.path == "apps/system-apps" {
+				objects := []runtime.Object{meshtest.Namespace("test-install"), entry}
+				if tc.path == "launcher" && upgrade {
+					objects = append(objects, launcher)
+				}
+				files, err = engine.RenderWithClientProvider(c, v, meshtest.NewLookup(objects...))
 			} else {
 				files, err = engine.Render(c, v)
 			}
@@ -138,6 +134,15 @@ func TestTrafficBundle(t *testing.T) {
 					continue
 				}
 				key := m.Head.Kind + "/" + m.Head.Metadata.Name
+				if key == "StatefulSet/bfl" && !upgrade {
+					launcher = new(unstructured.Unstructured)
+					if err := yaml.Unmarshal([]byte(m.Content), launcher); err != nil {
+						t.Fatal(err)
+					}
+					a := launcher.GetAnnotations()
+					a["meta.helm.sh/release-name"] = opts.Name
+					launcher.SetAnnotations(a)
+				}
 				if key == tc.resource {
 					n++
 				}
@@ -173,7 +178,11 @@ func TestTrafficBundle(t *testing.T) {
 					t.Fatalf("duplicate bootstrap or retired resource %s in %s", key, tc.path)
 				case "Lease/olares-traffic-policy-controller":
 					t.Fatalf("%s upgrade=%t must not install a traffic executor Lease", tc.path, upgrade)
-				case "Deployment/olares-traffic-policy-controller", "Service/app-gateway-l4-mtls", "Service/market-open", "ServiceAccount/access-publisher":
+				case "Service/app-gateway-l4-mtls", "Service/market-open":
+					if entry == nil || (key == "Service/app-gateway-l4-mtls" && tc.path != "os-framework") || (key == "Service/market-open" && tc.path != "apps/system-apps") {
+						t.Fatalf("unexpected %s in %s", key, tc.path)
+					}
+				case "Deployment/olares-traffic-policy-controller", "ServiceAccount/access-publisher":
 					t.Fatalf("%s activated without approved installation inputs", key)
 				}
 			}

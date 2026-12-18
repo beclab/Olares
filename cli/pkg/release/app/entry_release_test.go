@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/beclab/Olares/cli/pkg/internal/meshtest"
 	"github.com/stretchr/testify/require"
 	"helm.sh/helm/v3/pkg/chart"
 	"helm.sh/helm/v3/pkg/chart/loader"
@@ -16,21 +17,16 @@ import (
 	"helm.sh/helm/v3/pkg/releaseutil"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/client-go/dynamic/fake"
 	"sigs.k8s.io/yaml"
 )
 
-func checkEntryFramework(t *testing.T, dist string, framework *chart.Chart, installed []runtime.Object, upgrade bool) {
+func checkEntryFramework(t *testing.T, dist string, framework *chart.Chart, installed []runtime.Object, upgrade bool) (map[string]string, *unstructured.Unstructured) {
 	t.Helper()
 	const ns = "os-framework"
 	pin := "test-install"
-	values := map[string]any{"rootPath": "/data", "sharedlib": "/lib", "userspace": map[string]any{}, "bfl": map[string]any{"username": "alice"},
-		"traffic":            map[string]any{"uid": pin, "desktopRead": true, "bflAppList": true},
-		"trafficDesktop":     map[string]any{"marketOpen": true},
-		"trafficIntegration": map[string]any{"files": true},
-		"trafficEntry":       map[string]any{"automatic": true, "listeners": true, "routes": true},
-		"trafficMarketOpen":  true, "trafficAuth": true, "trafficAdmission": true,
-	}
+	values := map[string]any{"rootPath": "/data", "sharedlib": "/lib", "userspace": map[string]any{}, "bfl": map[string]any{"username": "alice"}}
+	access := meshtest.Namespace(pin)
+	installed = append(installed, access, meshtest.Status(pin))
 	// Compare packaged and rendered images without supplying image overrides.
 	image := func(c *chart.Chart, repo string) string {
 		t.Helper()
@@ -46,7 +42,7 @@ func checkEntryFramework(t *testing.T, dist string, framework *chart.Chart, inst
 	render := func(c *chart.Chart, name, namespace string, v map[string]any, up bool, objects ...runtime.Object) (map[string]string, error) {
 		vals, e := chartutil.ToRenderValues(c, v, chartutil.ReleaseOptions{Name: name, Namespace: namespace, Revision: 1, IsInstall: !up, IsUpgrade: up}, nil)
 		require.NoError(t, e)
-		return engine.RenderWithClientProvider(c, vals, installedSettings{fake.NewSimpleDynamicClient(runtime.NewScheme(), objects...)})
+		return engine.RenderWithClientProvider(c, vals, meshtest.NewLookup(objects...))
 	}
 	if upgrade {
 		_, err := render(framework, ns, ns, values, true, installed...)
@@ -96,7 +92,6 @@ func checkEntryFramework(t *testing.T, dist string, framework *chart.Chart, inst
 	a["meta.helm.sh/release-name"] = ns
 	a["meta.helm.sh/release-namespace"] = ns
 	cfg.SetAnnotations(a)
-	access := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "v1", "kind": "Namespace", "metadata": map[string]any{"name": "os-app-access", "uid": pin}}}
 	launcher, err := loader.Load(filepath.Join(dist, "wizard/config/launcher"))
 	require.NoError(t, err)
 	l4 := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "apps/v1", "kind": "Deployment", "metadata": map[string]any{"name": "l4-bfl-proxy", "namespace": "os-network", "uid": "old-proxy"}}}
@@ -131,7 +126,7 @@ func checkEntryFramework(t *testing.T, dist string, framework *chart.Chart, inst
 		require.Contains(t, out, image(launcher, "bfl"))
 		require.Contains(t, out, cfg.Object["data"].(map[string]any)["proxyImage"].(string))
 		require.Contains(t, out, "TRAFFIC_ENTRY_L4_TAG")
-		require.Regexp(t, `beclab/l4-bfl-proxy:1[.]12[.]9-[a-f0-9]{9}`, out)
+		require.Regexp(t, `beclab/l4-bfl-proxy:1[.]12[.]9-mesh-[a-f0-9]{9}`, out)
 		require.Contains(t, out, "TRAFFIC_BFL_LIST")
 		require.Equal(t, admin, strings.Contains(out, "TRAFFIC_ENTRY_DEPLOYMENT_UID"))
 		desktop, e := loader.Load(filepath.Join(dist, "wizard/config/apps/system-apps"))
@@ -154,4 +149,5 @@ func checkEntryFramework(t *testing.T, dist string, framework *chart.Chart, inst
 		require.ErrorContains(t, err, "does not belong")
 		access.SetUID("test-install")
 	}
+	return files, cfg
 }

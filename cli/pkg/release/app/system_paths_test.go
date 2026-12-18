@@ -16,7 +16,7 @@ import (
 // Validate the direct receiver addresses in the rendered tenant charts.
 func checkSystemAppPaths(t *testing.T, chart string, manifests []releaseutil.Manifest, user string) {
 	t.Helper()
-	space, system := "user-space-"+user, "user-system-"+user
+	space := "user-space-" + user
 	get := func(kind, name string, into any) {
 		t.Helper()
 		var matches []string
@@ -58,11 +58,10 @@ func checkSystemAppPaths(t *testing.T, chart string, manifests []releaseutil.Man
 		get("Deployment", "olares-app-deployment", &desktop)
 		require.Equal(t, space, desktop.Namespace)
 		direct(desktop.Spec.Template.Spec, "user-service")
-		var role struct {
-			Metadata struct{ Annotations map[string]string }
+		// Direct callers must not regain the retired provider role or binding.
+		for _, m := range manifests {
+			require.NotContains(t, m.Content, user+":app-service-provider-svc")
+			require.NotContains(t, m.Content, "provider-service-ref: app-service.os-framework:6755")
 		}
-		get("ClusterRole", user+":app-service-provider-svc", &role)
-		require.Equal(t, system+"/app-service", role.Metadata.Annotations["provider-registry-ref"])
-		require.Equal(t, "app-service.os-framework:6755", role.Metadata.Annotations["provider-service-ref"])
 	}
 }

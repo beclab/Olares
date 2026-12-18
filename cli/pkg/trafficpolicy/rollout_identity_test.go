@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/beclab/Olares/cli/pkg/internal/meshtest"
 	"helm.sh/helm/v3/pkg/chart/loader"
 	admission "k8s.io/api/admissionregistration/v1"
 	apps "k8s.io/api/apps/v1"
@@ -60,10 +61,26 @@ func TestRolloutIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	vals := r.Values()
-	if vals["installationUID"] != "installation-a" || vals["accountUID"] != "account-a" || vals["helmInstaller"] != "installer|installer-id" || r.revision == "" {
-		t.Fatal("controller values lost the installation, account or installer binding")
+	if _, supplied := vals["installationUID"]; supplied || vals["accountUID"] != "account-a" || vals["helmInstaller"] != "installer|installer-id" || r.revision == "" {
+		t.Fatal("unexpected controller identity inputs")
 	}
-	release := renderRelease(t, wizard, nil, Chart, Namespace, vals, false, "")
+	vals["installationUID"] = "stale"
+	renderRelease(t, wizard, nil, Chart, Namespace, vals, false, "missing or terminating traffic namespace")
+	ns := meshtest.Namespace(string(r.uid))
+	sa := meshtest.Account(string(r.uid), string(r.account))
+	objects := []runtime.Object{ns, sa}
+	ns.Object["metadata"].(map[string]any)["deletionTimestamp"] = "2026-01-01T00:00:00Z"
+	renderRelease(t, wizard, objects, Chart, Namespace, vals, true, "missing or terminating traffic namespace")
+	delete(ns.Object["metadata"].(map[string]any), "deletionTimestamp")
+	sa.SetUID("replaced")
+	renderRelease(t, wizard, objects, Chart, Namespace, vals, false, "missing or replaced traffic executor")
+	sa.SetUID(r.account)
+	ns.SetUID("recreated")
+	renderRelease(t, wizard, objects, Chart, Namespace, vals, false, "belongs to another installation")
+	ns.SetUID(r.uid)
+	renderRelease(t, wizard, objects, Chart, Namespace, vals, true, "").require(t, "controller.yaml", "installation-a")
+	delete(vals, "installationUID")
+	release := renderRelease(t, wizard, objects, Chart, Namespace, vals, false, "")
 	var d apps.Deployment
 	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(release.object(t, "controller.yaml", "Deployment", Name).Object, &d); err != nil {
 		t.Fatal(err)

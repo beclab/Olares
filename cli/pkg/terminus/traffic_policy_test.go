@@ -5,7 +5,9 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/beclab/Olares/cli/pkg/core/cache"
 	"github.com/beclab/Olares/cli/pkg/core/task"
+	"github.com/beclab/Olares/cli/pkg/trafficpolicy"
 	"github.com/stretchr/testify/require"
 )
 
@@ -56,4 +58,13 @@ func TestSystemChartsAndInitialAccessBarrier(t *testing.T) {
 		}
 	}
 	require.Equal(t, 1, barriers)
+}
+
+func TestRequireTrafficRollout(t *testing.T) {
+	pipeline := cache.NewCache()
+	require.ErrorContains(t, RequireTrafficRollout(pipeline), "missing traffic policy rollout")
+	pipeline.Set(trafficpolicy.Name, (*trafficpolicy.Rollout)(nil))
+	require.Error(t, RequireTrafficRollout(pipeline))
+	pipeline.Set(trafficpolicy.Name, new(trafficpolicy.Rollout))
+	require.NoError(t, RequireTrafficRollout(pipeline))
 }

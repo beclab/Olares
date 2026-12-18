@@ -7,27 +7,16 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/beclab/Olares/cli/pkg/internal/meshtest"
 	"github.com/beclab/Olares/cli/pkg/release/app"
 	"helm.sh/helm/v3/pkg/chart/loader"
 	"helm.sh/helm/v3/pkg/chartutil"
 	"helm.sh/helm/v3/pkg/engine"
 	"helm.sh/helm/v3/pkg/releaseutil"
-	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/apimachinery/pkg/runtime/schema"
-	"k8s.io/client-go/dynamic"
-	"k8s.io/client-go/dynamic/fake"
 	"sigs.k8s.io/yaml"
 )
-
-// Exercise the same Helm lookups as installation without contacting a cluster.
-type chartLookup struct{ dynamic.Interface }
-
-func (c chartLookup) GetClientFor(apiVersion, kind string) (dynamic.NamespaceableResourceInterface, bool, error) {
-	gvr, _ := meta.UnsafeGuessKindToResource(schema.FromAPIVersionAndKind(apiVersion, kind))
-	return c.Resource(gvr), kind != "Namespace" && kind != "CustomResourceDefinition", nil
-}
 
 type renderedChart map[string]string
 
@@ -73,7 +62,7 @@ func renderRelease(t *testing.T, dir string, objects []runtime.Object, chartName
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := chartLookup{fake.NewSimpleDynamicClient(runtime.NewScheme(), objects...)}
+	c := meshtest.NewLookup(objects...)
 	output, err := engine.RenderWithClientProvider(chart, values, c)
 	if wantErr != "" {
 		if err == nil || !strings.Contains(err.Error(), wantErr) {
@@ -123,15 +112,31 @@ func TestMeshReleaseCharts(t *testing.T) {
 		return renderRelease(t, dir, objects, chartName, ns, vals, upgrade, wantErr)
 	}
 	const framework = "os-framework"
-	render(framework, framework, nil, false, "missing traffic installation")
-	render(framework, framework, rollout.FrameworkValues(), true, "cannot rotate missing installation secrets")
-	render(framework, framework, map[string]any{"traffic": map[string]any{"uid": true}}, false, "invalid traffic installation UID")
-	installed := render(framework, framework, rollout.FrameworkValues(), false, "")
+	legacy := map[string]any{"traffic": map[string]any{"uid": "stale"}}
+	render(framework, framework, legacy, false, "missing or terminating traffic namespace")
+	access := meshtest.Namespace(string(rollout.uid))
+	objects = append(objects, access)
+	render(framework, framework, nil, false, "missing traffic controller status")
+	status := meshtest.Status(string(rollout.uid))
+	objects = append(objects, status)
+	owner := status.GetAnnotations()
+	status.SetAnnotations(map[string]string{"access.olares.io/network-installation": string(rollout.uid), "meta.helm.sh/release-name": "foreign", "meta.helm.sh/release-namespace": Namespace})
+	render(framework, framework, legacy, false, "does not belong to this installation")
+	status.SetAnnotations(owner)
+	access.SetUID("recreated")
+	render(framework, framework, legacy, false, "does not belong to this installation")
+	access.SetUID(rollout.uid)
+	labels := access.GetLabels()
+	access.SetLabels(nil)
+	render(framework, framework, nil, false, "unmanaged traffic namespace")
+	access.SetLabels(labels)
+	render(framework, framework, nil, true, "cannot rotate missing installation secrets")
+	installed := render(framework, framework, nil, false, "")
 	auth := installed.object(t, "auth_backend_deploy.yaml", "Secret", "authelia-secrets")
 	objects = append(objects, auth)
 	// Helm upgrades reuse old values. None of these obsolete switches may disable the released policy.
 	stale := map[string]any{
-		"traffic":            map[string]any{"uid": string(rollout.uid), "desktopRead": false, "bflAppList": false},
+		"traffic":            map[string]any{"uid": "stale", "desktopRead": false, "bflAppList": false},
 		"trafficEntry":       map[string]any{"automatic": false, "routes": false, "listeners": false},
 		"trafficIntegration": map[string]any{"files": false}, "trafficDesktop": map[string]any{"marketOpen": false},
 		"trafficAdmission": false, "trafficMarketOpen": false, "trafficAuth": false,
@@ -163,13 +168,13 @@ func TestMeshReleaseCharts(t *testing.T) {
 	annotations["meta.helm.sh/release-name"] = framework
 	annotations["meta.helm.sh/release-namespace"] = framework
 	entry.SetAnnotations(annotations)
-	access := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "v1", "kind": "Namespace", "metadata": map[string]any{"name": Namespace, "uid": "foreign"}}}
+	access.SetUID("foreign")
 	const ns = "user-space-alice"
 	const desktop = "apps/system-apps"
 	user := map[string]any{"bfl": map[string]any{"username": "alice", "admin_user": true}, "trafficEntry": false, "trafficDesktop": false}
 	render("launcher", ns, user, false, "missing launcher Entry release")
 	render(desktop, ns, user, false, "missing desktop Entry release")
-	objects = append(objects, entry, access)
+	objects = append(objects, entry)
 	render("launcher", ns, user, false, "does not belong to this installation")
 	render(desktop, ns, user, false, "does not belong to this installation")
 	access.SetUID(rollout.uid)

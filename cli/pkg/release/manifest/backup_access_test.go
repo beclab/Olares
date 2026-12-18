@@ -8,14 +8,24 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/beclab/Olares/cli/pkg/internal/meshtest"
 	"helm.sh/helm/v3/pkg/chart"
 	"helm.sh/helm/v3/pkg/chartutil"
 	"helm.sh/helm/v3/pkg/engine"
 	core "k8s.io/api/core/v1"
 	rbac "k8s.io/api/rbac/v1"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/util/yaml"
 )
+
+func backupLookup() meshtest.Lookup {
+	entry := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "v1", "kind": "ConfigMap", "metadata": map[string]any{"name": "olares-entry-release", "namespace": "os-framework",
+			"annotations": map[string]any{"access.olares.io/installation": "release-uid", "meta.helm.sh/release-name": "os-framework", "meta.helm.sh/release-namespace": "os-framework"}},
+		"data": map[string]any{"proxyImage": "beclab/l4-bfl-proxy@sha256:" + strings.Repeat("a", 64)}}}
+	return meshtest.NewLookup(meshtest.Namespace("release-uid"), entry)
+}
 
 func TestBackupIntegrationGrants(t *testing.T) {
 	const framework = "os-framework"
@@ -44,11 +54,19 @@ func TestBackupIntegrationGrants(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err = engine.Render(c, wrong); err == nil || !strings.Contains(err.Error(), "requires the tenant namespace") {
+			if _, err = engine.RenderWithClientProvider(c, wrong, backupLookup()); err == nil || !strings.Contains(err.Error(), "requires the tenant namespace") {
 				t.Fatalf("wrong tenant accepted or unexpected error: %v", err)
 			}
 		}
-		decoder := yaml.NewYAMLOrJSONDecoder(strings.NewReader(renderTestChart(t, c, ns, values)), 4096)
+		vals, err := chartutil.ToRenderValues(c, values, chartutil.ReleaseOptions{Namespace: ns}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rendered, err := engine.RenderWithClientProvider(c, vals, backupLookup())
+		if err != nil {
+			t.Fatal(err)
+		}
+		decoder := yaml.NewYAMLOrJSONDecoder(strings.NewReader(rendered["backup/templates/service.yaml"]), 4096)
 		seen := map[string]bool{}
 		for {
 			var obj struct {
