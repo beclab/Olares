@@ -1,4 +1,4 @@
-package systemaccess
+package webhook
 
 import (
 	"context"
@@ -6,7 +6,7 @@ import (
 	"maps"
 	"slices"
 
-	"github.com/beclab/Olares/cli/pkg/systemcomponents"
+	"github.com/beclab/Olares/framework/app-service/pkg/access"
 	apps "k8s.io/api/apps/v1"
 	core "k8s.io/api/core/v1"
 	discovery "k8s.io/api/discovery/v1"
@@ -37,16 +37,20 @@ func builtinServices(user string) []builtin {
 	}
 }
 
-func checkBuiltins(ctx context.Context, c client.Reader, user string) (string, error) {
+func checkBuiltins(ctx context.Context, c client.Reader, user string, completed bool) (string, error) {
 	var bfl apps.StatefulSet
 	key := client.ObjectKey{Namespace: "user-space-" + user, Name: "bfl"}
 	if err := c.Get(ctx, key, &bfl); err != nil {
 		return key.String(), err
 	}
-	if bfl.UID == "" || bfl.DeletionTimestamp != nil || systemcomponents.AssertStatefulSetReady(&bfl) != nil {
+	if !access.LauncherOwned(bfl.ObjectMeta, user) || !rolloutReady(bfl.Generation, bfl.Status.ObservedGeneration, bfl.Spec.Replicas, bfl.Status.UpdatedReplicas, bfl.Status.ReadyReplicas) || bfl.Status.UpdateRevision != "" && bfl.Status.CurrentRevision != bfl.Status.UpdateRevision {
 		return key.String(), nil
 	}
-	return checkReceivers(ctx, c, builtinServices(user))
+	services := builtinServices(user)
+	if !completed {
+		services = append(services, builtin{key.Namespace, "wizard", "bfl-wizard", "wizard", 80, 80})
+	}
+	return checkReceivers(ctx, c, services)
 }
 
 // MiddlewareReady uses the same live Service, ReplicaSet, Pod and proxy
@@ -69,14 +73,14 @@ func checkReceivers(ctx context.Context, c client.Reader, receivers []builtin) (
 				return key.String(), err
 			}
 			owner, template, selector = &ds, ds.Spec.Template, ds.Spec.Selector
-			ready = ds.Status.DesiredNumberScheduled > 0 && systemcomponents.AssertDaemonSetReady(&ds) == nil
+			ready = rolloutReady(ds.Generation, ds.Status.ObservedGeneration, &ds.Status.DesiredNumberScheduled, ds.Status.UpdatedNumberScheduled, ds.Status.NumberReady)
 		} else {
 			var d apps.Deployment
 			if err := c.Get(ctx, key, &d); err != nil {
 				return key.String(), err
 			}
 			owner, template, selector = &d, d.Spec.Template, d.Spec.Selector
-			ready = d.Status.Replicas <= d.Status.UpdatedReplicas && systemcomponents.AssertDeploymentReady(&d) == nil
+			ready = d.Status.Replicas <= d.Status.UpdatedReplicas && rolloutReady(d.Generation, d.Status.ObservedGeneration, d.Spec.Replicas, d.Status.UpdatedReplicas, d.Status.ReadyReplicas)
 		}
 		if owner.GetUID() == "" || owner.GetDeletionTimestamp() != nil || !ready {
 			return key.String(), nil
@@ -97,8 +101,10 @@ func checkReceivers(ctx context.Context, c client.Reader, receivers []builtin) (
 		if b.service == "integration-api" {
 			port = intstr.FromString("http")
 		}
-		if service.UID == "" || service.DeletionTimestamp != nil || service.Spec.Type != core.ServiceTypeClusterIP || service.Spec.PublishNotReadyAddresses || !maps.Equal(service.Spec.Selector, expected) || !slices.ContainsFunc(service.Spec.Ports, func(p core.ServicePort) bool {
-			return p.Protocol == core.ProtocolTCP && p.Port == b.port && p.TargetPort == port
+		// The initial Wizard chart exposes its HTTP listener on node port 30180.
+		wizardNodePort := b.service == "wizard" && service.Spec.Type == core.ServiceTypeNodePort
+		if service.UID == "" || service.DeletionTimestamp != nil || service.Spec.Type != core.ServiceTypeClusterIP && !wizardNodePort || service.Spec.PublishNotReadyAddresses || !maps.Equal(service.Spec.Selector, expected) || !slices.ContainsFunc(service.Spec.Ports, func(p core.ServicePort) bool {
+			return p.Protocol == core.ProtocolTCP && p.Port == b.port && p.TargetPort == port && (!wizardNodePort || p.NodePort == 30180)
 		}) {
 			return key.String(), fmt.Errorf("invalid receiver service")
 		}
@@ -188,4 +194,12 @@ func receiverReady(ctx context.Context, c client.Reader, server client.Object, a
 		}
 	}
 	return ready, nil
+}
+
+func rolloutReady(generation, observed int64, replicas *int32, updated, ready int32) bool {
+	want := int32(1)
+	if replicas != nil {
+		want = *replicas
+	}
+	return observed >= generation && want > 0 && updated >= want && ready >= want
 }
