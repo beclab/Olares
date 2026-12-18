@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/beclab/Olares/framework/app-service/pkg/internal/meshtest"
 	"github.com/stretchr/testify/require"
 	"helm.sh/helm/v3/pkg/chart"
 	"helm.sh/helm/v3/pkg/engine"
@@ -22,10 +23,12 @@ func TestSettingsNativeRoutes(t *testing.T) {
 	data, err := os.ReadFile("../../../../apps/.olares/config/user/helm-charts/system-apps/templates/olares-app.yaml")
 	require.NoError(t, err)
 	ch := &chart.Chart{Metadata: &chart.Metadata{Name: "desktop"}, Templates: []*chart.File{{Name: "templates/app.yaml", Data: data}}}
-	files, err := engine.Render(ch, map[string]any{"Values": map[string]any{"rootPath": "/data", "userspace": map[string]any{}, "bfl": map[string]any{"username": "alice"}}, "Release": map[string]any{"Namespace": "user-space-alice"}})
+	lookup := meshtest.Lookup(t, meshtest.Entry("beclab/l4-bfl-proxy@sha256:"+strings.Repeat("a", 64)))
+	files, err := engine.RenderWithClientProvider(ch, map[string]any{"Values": map[string]any{"rootPath": "/data", "userspace": map[string]any{}, "bfl": map[string]any{"username": "alice"}}, "Release": map[string]any{"Namespace": "user-space-alice"}}, lookup)
 	require.NoError(t, err)
 	var init core.Container
 	var config core.ConfigMap
+	var deny bool
 	for _, doc := range releaseutil.SplitManifests(files["desktop/templates/app.yaml"]) {
 		var obj struct {
 			Kind     string
@@ -34,6 +37,14 @@ func TestSettingsNativeRoutes(t *testing.T) {
 		require.NoError(t, yaml.Unmarshal([]byte(doc), &obj))
 		if obj.Kind == "ConfigMap" && obj.Metadata.Name == "olares-app-nginx-config" {
 			require.NoError(t, yaml.Unmarshal([]byte(doc), &config))
+		}
+		if obj.Kind == "HTTPRouteFilter" && obj.Metadata.Name == "settings-deny" {
+			var filter struct {
+				Spec struct{ DirectResponse struct{ StatusCode int } }
+			}
+			require.NoError(t, yaml.Unmarshal([]byte(doc), &filter))
+			require.Equal(t, 404, filter.Spec.DirectResponse.StatusCode)
+			deny = true
 		}
 		if obj.Kind == "Deployment" && obj.Metadata.Name == "olares-app-deployment" {
 			var deploy apps.Deployment
@@ -45,20 +56,32 @@ func TestSettingsNativeRoutes(t *testing.T) {
 			}
 			for _, c := range deploy.Spec.Template.Spec.Containers {
 				if c.Name == "olares-app" {
-					require.Contains(t, c.VolumeMounts, core.VolumeMount{Name: "olares-app-nginx-config", MountPath: "/etc/nginx/settings-owner.inc", SubPath: "settings-owner.inc"})
+					for _, mount := range c.VolumeMounts {
+						require.NotEqual(t, "settings-owner.inc", mount.SubPath)
+						if mount.Name == "olares-app-nginx-config" {
+							var projected bool
+							for _, vol := range deploy.Spec.Template.Spec.Volumes {
+								if vol.Name != mount.Name {
+									continue
+								}
+								require.NotNil(t, vol.ConfigMap)
+								for _, item := range vol.ConfigMap.Items {
+									projected = projected || item.Path == mount.SubPath && item.Key == mount.SubPath
+								}
+							}
+							require.True(t, projected, "missing subPath %s", mount.SubPath)
+						}
+					}
 				}
 			}
 		}
 	}
+	require.True(t, deny)
 	require.Len(t, init.Command, 5)
 	require.Equal(t, "/www", init.Command[4])
-	require.Contains(t, config.Data["nginx.conf"], "~^GET:/vault/trust_device/alice$ 1;")
-	require.Contains(t, config.Data["nginx.conf"], "~^GET:/admin/permission/")
-	require.Contains(t, config.Data["nginx.conf"], "~^(GET|POST|PUT|DELETE):/admin/secret/")
-	owner := config.Data["settings-owner.inc"]
-	for _, rule := range []string{`if ($http_remote_user != "alice") { return 403; }`, "if ($http_l5d_client_id != ", "if ($settings_allowed = 0)", "if ($settings_json = 0)", "proxy_pass_request_headers off;", `proxy_set_header X-Bfl-User "alice";`} {
-		require.Contains(t, owner, rule)
-	}
+	require.NotEmpty(t, config.Data["nginx.conf"])
+	require.NotContains(t, config.Data, "settings-owner.inc")
+	require.NotContains(t, config.Data["nginx.conf"], "$settings_")
 	root := t.TempDir()
 	dir := filepath.Join(root, "nginxs")
 	require.NoError(t, os.Mkdir(dir, 0700))
@@ -103,11 +126,13 @@ func TestSettingsNativeRoutes(t *testing.T) {
 	out, err := stage(settings)
 	require.NoError(t, err, out)
 	require.NotContains(t, out, ":28080")
-	require.Equal(t, 3, strings.Count(out, "include /etc/nginx/settings-owner.inc;"))
-	require.Equal(t, 2, strings.Count(out, "proxy_pass http://infisical-service.os-protected.svc.cluster.local:8080;"))
-	require.Contains(t, out, "proxy_pass http://vault-server.os-framework.svc.cluster.local:3010;")
-	require.Equal(t, 2, strings.Count(out, "l5d-require-id infisical-sa.os-protected.serviceaccount.identity.os-mesh.cluster.local;"))
-	require.Contains(t, out, "l5d-require-id bfl-vault.os-framework.serviceaccount.identity.os-mesh.cluster.local;")
+	for _, forbidden := range []string{"settings-owner.inc", "InfisicalServer", "infisical-service", "vault-server", "infisical-sa.", "bfl-vault."} {
+		require.NotContains(t, out, forbidden)
+	}
+	for _, path := range []string{"/admin/permission/", "/admin/secret/", "/vault"} {
+		require.NotContains(t, out, "location ^~ "+path)
+		require.NotContains(t, out, "location "+path)
+	}
 	require.Contains(t, out, "location ^~ /apis/backup { return 403; }")
 	require.Contains(t, out, "http://127.0.0.1:3010/monitoring$request_uri")
 	require.Contains(t, out, "http://127.0.0.1:3010;")

@@ -56,8 +56,11 @@ func handoffEndpoints(b builtin) []runtime.Object {
 		port.NodePort = 30180
 	case "authelia-backend":
 		port.Name = "authelia"
+	case "infisical-service":
+		port.Name = "sidecar"
 	case "vault-server":
 		port.Name = "server"
+		service.Spec.Ports = append(service.Spec.Ports, core.ServicePort{Name: "admin", Protocol: core.ProtocolTCP, Port: 3010, TargetPort: intstr.FromInt(3010)})
 	case "app-service":
 		port.Name = "api"
 	case "integration-api":
@@ -66,7 +69,7 @@ func handoffEndpoints(b builtin) []runtime.Object {
 	case "files-desktop", "market-desktop":
 		service.Spec.Selector["linkerd.io/control-plane-ns"] = "os-mesh"
 	}
-	service.Spec.Ports = []core.ServicePort{port}
+	service.Spec.Ports = append(service.Spec.Ports, port)
 	pod := &core.Pod{ObjectMeta: newMeta(name + "-pod"), Spec: template.Spec, Status: core.PodStatus{Phase: core.PodRunning,
 		PodIPs: []core.PodIP{{IP: "10.1.0.1"}}, Conditions: []core.PodCondition{{Type: core.PodReady, Status: core.ConditionTrue}},
 		InitContainerStatuses: []core.ContainerStatus{{Name: "linkerd-proxy", Ready: true}}}}
@@ -148,12 +151,12 @@ func TestFirstTenantHandoff(t *testing.T) {
 	const space = "user-space-alice"
 	control := &core.Namespace{ObjectMeta: handoffMeta("", access.Namespace)}
 	control.Labels = map[string]string{access.ManagedKey: "true"}
-	control.Annotations = map[string]string{access.NamespacesKey: `{"os-framework":"os-framework-uid/true","os-gateway":"os-gateway-uid/false","user-space-alice":"user-space-alice-uid/false"}`}
+	control.Annotations = map[string]string{access.NamespacesKey: `{"os-framework":"os-framework-uid/true","os-gateway":"os-gateway-uid/false","os-protected":"os-protected-uid/true","user-space-alice":"user-space-alice-uid/false"}`}
 	objects := []runtime.Object{control}
 	for _, name := range []string{access.Executor, access.Registrar} {
 		objects = append(objects, &core.ServiceAccount{ObjectMeta: handoffMeta(access.Namespace, name)})
 	}
-	for name, kind := range map[string]string{space: security.UserSpace, "user-system-alice": security.Internal, "os-framework": "", "os-gateway": ""} {
+	for name, kind := range map[string]string{space: security.UserSpace, "user-system-alice": security.Internal, "os-framework": "", "os-gateway": "", "os-protected": ""} {
 		ns := &core.Namespace{ObjectMeta: handoffMeta("", name), Status: core.NamespaceStatus{Phase: core.NamespaceActive}}
 		if kind != "" {
 			ns.Labels = map[string]string{security.NamespaceOwnerLabel: "alice", security.TenantUID: "alice-uid", security.NamespaceTypeLabel: kind}
@@ -171,6 +174,7 @@ func TestFirstTenantHandoff(t *testing.T) {
 		builtin{space, "wizard", "bfl-wizard", "wizard", 80, 80},
 		builtin{"os-framework", "app-service", "app-service-runtime", "app-service", 6755, 6755},
 		builtin{"os-framework", "system-provider", "provider-sa", "auth-provider-svc", 28080, 28080},
+		builtin{"os-framework", "tapr-sysevent", "tapr-sysevent", "sys-event-svc", 80, 8080},
 		builtin{"os-gateway", "gateway", "app-gateway-proxy", "gateway-service", 80, 80})
 	for _, b := range services {
 		objects = append(objects, handoffEndpoints(b)...)
@@ -228,7 +232,7 @@ func TestFirstTenantHandoff(t *testing.T) {
 	require.NoError(t, err)
 	catalog, err := r.Catalog(ctx)
 	require.NoError(t, err)
-	require.Len(t, catalog.Policies, 19)
+	require.Len(t, catalog.Policies, 26)
 	require.NoError(t, r.Bind(ctx, a, catalog))
 	guard, err = configs.Get(ctx, access.GuardName, meta.GetOptions{})
 	require.NoError(t, err)

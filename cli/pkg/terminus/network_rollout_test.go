@@ -372,26 +372,39 @@ func runTrafficInstall(t *testing.T, seed bool) []map[string]net.NetworkPolicySp
 			require.Len(t, rule.Ports, 1)
 			require.Equal(t, int32(4143), rule.Ports[0].Port.IntVal)
 			require.Equal(t, core.ProtocolTCP, *rule.Ports[0].Protocol)
-			require.Len(t, rule.From, 3)
-			for _, peer := range rule.From {
+			peers := rule.From
+			if receiver == "infisical" {
+				require.Len(t, peers, 4)
+				require.Equal(t, map[string]string{"kubernetes.io/metadata.name": "os-gateway"}, peers[0].NamespaceSelector.MatchLabels)
+				require.Equal(t, map[string]string{
+					"app.kubernetes.io/component":                    "proxy",
+					"app.kubernetes.io/managed-by":                   "envoy-gateway",
+					"gateway.envoyproxy.io/owning-gateway-name":      "app-gateway",
+					"gateway.envoyproxy.io/owning-gateway-namespace": "os-gateway",
+					"linkerd.io/control-plane-ns":                    "os-mesh",
+				}, peers[0].PodSelector.MatchLabels)
+				peers = peers[1:]
+			}
+			require.Len(t, peers, 3)
+			for _, peer := range peers {
 				require.NotNil(t, peer.NamespaceSelector)
 				require.NotEmpty(t, peer.NamespaceSelector.MatchLabels)
 				require.Equal(t, "os-mesh", peer.PodSelector.MatchLabels["linkerd.io/control-plane-ns"])
 				require.Len(t, peer.PodSelector.MatchLabels, 2)
 			}
 			if receiver == "integration-api" {
-				require.Equal(t, map[string]string{"bytetrade.io/ns-type": "user-space"}, rule.From[0].NamespaceSelector.MatchLabels)
-				require.Equal(t, "bfl", rule.From[0].PodSelector.MatchLabels["tier"])
-				for _, source := range rule.From[1:] {
+				require.Equal(t, map[string]string{"bytetrade.io/ns-type": "user-space"}, peers[0].NamespaceSelector.MatchLabels)
+				require.Equal(t, "bfl", peers[0].PodSelector.MatchLabels["tier"])
+				for _, source := range peers[1:] {
 					require.Equal(t, map[string]string{"kubernetes.io/metadata.name": "os-framework"}, source.NamespaceSelector.MatchLabels)
 				}
-				require.Equal(t, "files", rule.From[1].PodSelector.MatchLabels["app"])
-				require.Equal(t, "backup", rule.From[2].PodSelector.MatchLabels["tier"])
+				require.Equal(t, "files", peers[1].PodSelector.MatchLabels["app"])
+				require.Equal(t, "backup", peers[2].PodSelector.MatchLabels["tier"])
 			} else {
-				require.Equal(t, "integration-api", rule.From[0].PodSelector.MatchLabels["app"])
-				require.Equal(t, "olares-app", rule.From[1].PodSelector.MatchLabels["app"])
-				require.Equal(t, map[string]string{"kubernetes.io/metadata.name": "os-framework"}, rule.From[2].NamespaceSelector.MatchLabels)
-				require.Equal(t, "tapr-sysevent", rule.From[2].PodSelector.MatchLabels["app"])
+				require.Equal(t, "integration-api", peers[0].PodSelector.MatchLabels["app"])
+				require.Equal(t, "olares-app", peers[1].PodSelector.MatchLabels["app"])
+				require.Equal(t, map[string]string{"kubernetes.io/metadata.name": "os-framework"}, peers[2].NamespaceSelector.MatchLabels)
+				require.Equal(t, "tapr-sysevent", peers[2].PodSelector.MatchLabels["app"])
 			}
 		}
 		z, err := k.NetworkingV1().NetworkPolicies("os-platform").Get(ctx, "olares-zot-from-l4-gateway", meta.GetOptions{})

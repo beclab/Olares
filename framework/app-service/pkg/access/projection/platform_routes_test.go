@@ -20,7 +20,7 @@ func platformRoutes(t *testing.T) []unstructured.Unstructured {
 	t.Helper()
 	files, err := filepath.Glob("../builtin/*.yaml")
 	require.NoError(t, err)
-	require.Len(t, files, 9)
+	require.Len(t, files, 10)
 	c := access.Catalog{Sets: map[string]*unstructured.Unstructured{}, Policies: map[string]*unstructured.Unstructured{}}
 	for _, file := range files {
 		b, err := os.ReadFile(file)
@@ -45,12 +45,15 @@ func platformRoutes(t *testing.T) []unstructured.Unstructured {
 	lookup := map[string]Listener{}
 	for name, s := range c.Sets {
 		target, _, _ := unstructured.NestedStringMap(s.Object, "spec", "target")
-		port := map[string]int32{"chart-repo": 82, "appstore-backend": 8080, "authelia": 9091, "api": 6755, "server": 3000}[target["portName"]]
+		port := map[string]int32{"chart-repo": 82, "appstore-backend": 8080, "authelia": 9091, "api": 6755, "server": 3000, "admin": 3010, "sidecar": 8080}[target["portName"]]
 		app := target["service"]
+		if app == "infisical-service" {
+			app = "infisical"
+		}
 		if app == "appstore-service" {
 			app = "appstore"
 		}
-		r := access.Receiver{Instance: access.Instance{Namespace: "os-framework"}, Service: target["service"], PortName: target["portName"], TargetPort: port}
+		r := access.Receiver{Instance: access.Instance{Namespace: target["namespace"]}, Service: target["service"], PortName: target["portName"], TargetPort: port}
 		require.NoError(t, c.CheckSources(s, r), name)
 		selector := map[string]string{"app": app}
 		if port == 6755 {
@@ -172,6 +175,20 @@ func TestPlatformRoutes(t *testing.T) {
 		case "/app-store/api/v2/market/data":
 			owner := m["headers"].([]any)[0].(object)["value"].(string)
 			require.Equal(t, []string{"user-space-" + owner + "/system-frontend"}, ids)
+		case "^/admin/permission/[a-z0-9][a-z0-9-]*$", "^/admin/secret/[a-z0-9][a-z0-9-]*$", "^/vault/trust_device/[a-z0-9]([-a-z0-9]*[a-z0-9])?$":
+			require.Equal(t, []string{"os-gateway/app-gateway-proxy"}, ids)
+		case "/vault/trust_device/alice", "/vault/trust_device/bob":
+			owner := strings.TrimPrefix(path, "/vault/trust_device/")
+			require.Equal(t, "Exact", m["path"].(object)["type"])
+			require.Equal(t, owner, o.GetAnnotations()[tenantAnnotation])
+			require.ElementsMatch(t, []string{"os-gateway/app-gateway-proxy", "user-space-" + owner + "/system-frontend"}, ids)
+		case "/callback/delete", "/user/create", "/user/delete":
+			require.Equal(t, "POST", m["method"])
+			require.Equal(t, []string{"os-framework/tapr-sysevent"}, ids)
+		case "/RetrieveSecret", "/ListSecret":
+			require.ElementsMatch(t, []string{"os-protected/integration", "user-space-alice/system-frontend", "user-space-bob/system-frontend"}, ids)
+		case "/CreateSecret", "/UpdateSecret", "/DeleteSecret":
+			require.ElementsMatch(t, []string{"user-space-alice/system-frontend", "user-space-bob/system-frontend"}, ids)
 		case "/app-store/api/v2/apps/open":
 			require.Equal(t, []string{"os-gateway/app-gateway-proxy"}, ids)
 		case marketCancel:
@@ -186,7 +203,27 @@ func TestPlatformRoutes(t *testing.T) {
 	require.Equal(t, 7, found["^/api/verify/tenants/[a-z0-9]([-a-z0-9]*[a-z0-9])?$"])
 	require.Equal(t, 7, found["/api/verify"])
 	require.Equal(t, 2, found["/app-store/api/v2/market/data"])
-	for _, p := range []string{marketCancel, "/api/reset/alice/password", "/app-store/api/v2/apps/open", "/api/secondfactor/totp/identity/bind", "^/static-index\\.yaml$"} {
+	require.Equal(t, 4, found["^/admin/secret/[a-z0-9][a-z0-9-]*$"])
+	for _, p := range []string{"^/admin/permission/[a-z0-9][a-z0-9-]*$", "^/vault/trust_device/[a-z0-9]([-a-z0-9]*[a-z0-9])?$", "/user/create", "/user/delete", "/callback/delete", "/RetrieveSecret", "/ListSecret", "/CreateSecret", "/DeleteSecret", "/UpdateSecret"} {
 		require.Equal(t, 1, found[p], p)
+	}
+	for _, p := range []string{marketCancel, "/vault/trust_device/alice", "/vault/trust_device/bob", "/api/reset/alice/password", "/app-store/api/v2/apps/open", "/api/secondfactor/totp/identity/bind", "^/static-index\\.yaml$"} {
+		require.Equal(t, 1, found[p], p)
+	}
+}
+
+func TestVaultDeviceGrantWithdrawal(t *testing.T) {
+	l := Listener{Namespace: "os-framework", Workload: "vault", Port: 3010, Selector: map[string]string{"app": "vault-server"}}
+	m := access.HTTPMatch{Method: "GET", PathType: "RegularExpression", Path: tenantDevices}
+	desktop := Grant{l, m, "user-space-alice", "system-frontend"}
+	gateway := Grant{l, m, "os-gateway", "app-gateway-proxy"}
+	for _, grant := range []Grant{desktop, gateway} {
+		items, err := Mesh([]Listener{l}, []Grant{grant})
+		require.NoError(t, err)
+		objects := indexMesh(items)
+		require.Len(t, objects, 4)
+		refs, _, err := unstructured.NestedSlice(objects["MeshTLSAuthentication/"+grant.routeName()].Object, "spec", "identityRefs")
+		require.NoError(t, err)
+		require.Equal(t, []any{object{"kind": "ServiceAccount", "namespace": grant.Namespace, "name": grant.Account}}, refs)
 	}
 }

@@ -53,7 +53,7 @@ func TestAutomaticSystemEntry(t *testing.T) {
 		for i := 0; i < len(pairs); i += 2 {
 			svc.Spec.Ports = append(svc.Spec.Ports, core.ServicePort{Port: pairs[i], TargetPort: intstr.FromInt32(pairs[i+1]), Protocol: core.ProtocolTCP})
 		}
-		if name == marketBackend {
+		if name == marketBackend || name == "settings-secrets" || name == "settings-vault" {
 			svc.Spec.Selector["linkerd.io/control-plane-ns"] = "os-mesh"
 		}
 		create(svc)
@@ -62,6 +62,36 @@ func TestAutomaticSystemEntry(t *testing.T) {
 	service(authNamespace, marketBackend, "appstore", 81, 8080)
 	receiver(authNamespace, authBackend, authBackend, authBackend)
 	service(authNamespace, authBackend, authBackend, 9091, 9091)
+	create(&core.Namespace{ObjectMeta: meta.ObjectMeta{Name: defaultGatewayNS, UID: "gateway-space"}, Status: core.NamespaceStatus{Phase: core.NamespaceActive}})
+	proxySA := &core.ServiceAccount{ObjectMeta: meta.ObjectMeta{Namespace: defaultGatewayNS, Name: "app-gateway-proxy", UID: "proxy-sa"}}
+	create(proxySA)
+	create(&apps.Deployment{ObjectMeta: meta.ObjectMeta{Namespace: defaultGatewayNS, Name: "proxy", UID: "proxy-work", Labels: map[string]string{
+		"gateway.envoyproxy.io/owning-gateway-name": "app-gateway", "gateway.envoyproxy.io/owning-gateway-namespace": defaultGatewayNS,
+		"app.kubernetes.io/managed-by": "envoy-gateway", "app.kubernetes.io/component": "proxy",
+	}}, Spec: apps.DeploymentSpec{Template: core.PodTemplateSpec{ObjectMeta: meta.ObjectMeta{Annotations: map[string]string{"linkerd.io/inject": "enabled"}}, Spec: core.PodSpec{ServiceAccountName: proxySA.Name}}}})
+	digest := (access.Instance{Namespace: defaultGatewayNS, NamespaceUID: "gateway-space", NamespaceType: "Platform", Owner: "platform", Application: "app-gateway", Account: proxySA.Name, AccountUID: proxySA.UID, WorkloadUID: "proxy-work", InstallationUID: "proxy-work"}).Digest()
+	for _, dst := range settingsTargets {
+		want := entryReceivers[dst.service]
+		receiver(dst.namespace, want.deployment, want.app, want.account)
+		service(dst.namespace, dst.service, want.app, dst.port, want.target)
+		create(&core.ServiceAccount{ObjectMeta: meta.ObjectMeta{Namespace: dst.namespace, Name: want.account}})
+		release, err := access.GatewayRelease(dst.policy)
+		require.NoError(t, err)
+		for _, o := range []*unstructured.Unstructured{release.Set, release.Policy} {
+			o.SetUID(types.UID(o.GetName()))
+			o.SetGeneration(1)
+			o.Object["status"] = map[string]any{"publication": map[string]any{"uid": o.GetName()}}
+		}
+		receiverPin := map[string]any{"workloadUID": dst.namespace + "-" + want.deployment, "accountUID": dst.namespace + "-" + want.account, "namespaceUID": "namespace", "serviceUID": "svc", "port": int64(dst.port), "targetPort": int64(dst.port), "selector": map[string]any{"app": want.app}}
+		require.NoError(t, unstructured.SetNestedMap(release.Set.Object, receiverPin, "status", "publication", "receiver"))
+		release.Policy.Object["status"] = map[string]any{
+			"publication": map[string]any{"uid": dst.policy, "targetUID": release.Set.GetName(), "sourceDigest": digest},
+			"phase":       "Applied", "observedGeneration": int64(1), "matchedInstances": int64(1),
+			"validUntil": now.Add(8 * time.Minute).Format(time.RFC3339), "identities": map[string]any{"os-gateway": digest},
+		}
+		create(release.Set)
+		create(release.Policy)
+	}
 	users := []string{"alice", "bob", "guest"}
 	names := map[string]string{}
 	for _, user := range users {
@@ -160,11 +190,37 @@ func TestAutomaticSystemEntry(t *testing.T) {
 		_, err := entryDependencies(ctx, c, &r, ctl.UID, now.Add(5*time.Minute))
 		return err
 	}
+	secrets, err := access.GatewayRelease("gateway-settings-secrets")
+	require.NoError(t, err)
+	policy := secrets.Policy
+	require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(policy), policy))
+	for _, phase := range []string{"Blocked", "Applied"} {
+		require.NoError(t, unstructured.SetNestedField(policy.Object, phase, "status", "phase"))
+		require.NoError(t, c.Update(ctx, policy))
+		if phase == "Blocked" {
+			require.ErrorContains(t, get("bob"), "not applied")
+		} else {
+			require.NoError(t, get("bob"))
+		}
+	}
+	g := new(unstructured.Unstructured)
+	g.SetGroupVersionKind(referenceGrantGVK)
+	require.NoError(t, c.Get(ctx, client.ObjectKey{Namespace: "os-protected", Name: "entry-settings-secrets-user-space-bob"}, g))
+	wantGrant := g.DeepCopy()
+	g.Object["spec"] = entryServiceGrant("user-space-bob", "infisical-service")
+	require.NoError(t, c.Update(ctx, g))
+	require.ErrorContains(t, get("bob"), "unbound Settings grant")
+	g.Object["spec"] = wantGrant.Object["spec"]
+	require.NoError(t, c.Update(ctx, g))
+	require.NoError(t, get("bob"))
 	require.Error(t, get("alice"))
 	require.NoError(t, get("bob"))
 	require.NoError(t, SyncSystemEntries(ctx, c, ctl, names, now.Add(5*time.Minute)))
 	require.NotContains(t, grant().GetAnnotations(), access.Group+"/user-space-alice-sys-settings")
 	require.NoError(t, get("bob"))
+	require.NoError(t, c.Delete(ctx, proxySA))
+	create(&core.ServiceAccount{ObjectMeta: meta.ObjectMeta{Namespace: defaultGatewayNS, Name: proxySA.Name, UID: "replaced"}})
+	require.ErrorContains(t, get("bob"), "not applied")
 	// Pod labels or a forged owner name alone cannot publish a node IP.
 	spec := core.PodSpec{HostNetwork: true, NodeName: "node", ServiceAccountName: entryProxy, Containers: []core.Container{{Name: "proxy", Command: []string{"/l4-bfl-proxy"}, Image: image, Env: []core.EnvVar{{Name: "TRAFFIC_ENTRY_MTLS", Value: "true"}}}}}
 	d := &apps.Deployment{ObjectMeta: meta.ObjectMeta{Name: entryProxy, Namespace: "os-network"}, Spec: apps.DeploymentSpec{Template: core.PodTemplateSpec{Spec: spec}}}

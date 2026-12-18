@@ -27,8 +27,8 @@ import (
 func TestBuiltinCatalog(t *testing.T) {
 	d, err := builtins()
 	require.NoError(t, err)
-	require.Len(t, d.sets, 8)
-	require.Len(t, d.policies, 19)
+	require.Len(t, d.sets, 10)
+	require.Len(t, d.policies, 26)
 	for _, input := range []string{"", "not: [valid", "kind: Unknown", "kind: AppAccessPolicy"} {
 		_, err = loadBuiltins(fstest.MapFS{"builtin/invalid.yaml": {Data: []byte(input)}})
 		require.Error(t, err)
@@ -99,7 +99,7 @@ func TestBuiltinReconcileAndRecovery(t *testing.T) {
 	require.NoError(t, run())
 	c, err := r.systemCatalog(ctx)
 	require.NoError(t, err)
-	require.Len(t, c.Sets, 7)
+	require.Len(t, c.Sets, 9)
 	require.NotNil(t, c.Policies["desktop-vault"])
 	require.Nil(t, c.Policies["desktop-auth-access"])
 	require.NoError(t, r.RecordBuiltins(ctx, "installation", "r1"))
@@ -109,8 +109,8 @@ func TestBuiltinReconcileAndRecovery(t *testing.T) {
 	a, err := r.Guarded(ctx, "installation")
 	require.NoError(t, err)
 	require.Equal(t, "r1", a.inventory.Revision)
-	require.Len(t, a.inventory.Sets, 8)
-	require.Len(t, a.inventory.Policies, 19)
+	require.Len(t, a.inventory.Sets, 10)
+	require.Len(t, a.inventory.Policies, 26)
 	dc.ClearActions()
 	require.NoError(t, run())
 	for _, op := range dc.Actions() {
@@ -272,8 +272,8 @@ func TestBuiltinReceiptRequiresPublishedUIDs(t *testing.T) {
 	}
 	grants, err := a.BuiltinPolicies(ctx, r, "r1")
 	require.NoError(t, err)
-	require.Len(t, grants.Sets, 8)
-	require.Len(t, grants.Policies, 19)
+	require.Len(t, grants.Sets, 10)
+	require.Len(t, grants.Policies, 26)
 	a.inventory.Policies["desktop-vault"] = "another-uid"
 	_, err = a.BuiltinPolicies(ctx, r, "r1")
 	require.ErrorContains(t, err, "desktop-vault")

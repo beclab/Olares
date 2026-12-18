@@ -153,3 +153,14 @@ func TestFencedMutations(t *testing.T) {
 	delete(a.Fences, r.Namespace)
 	require.False(t, allowed(in))
 }
+
+func TestProtectedIngressNames(t *testing.T) {
+	for _, name := range []string{"infisical-mesh-inbound", "integration-mesh-inbound", "independent"} {
+		req := admission.AdmissionRequest{Operation: admission.Create, Namespace: "os-protected"}
+		p := net.NetworkPolicy{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: req.Namespace}, Spec: net.NetworkPolicySpec{PolicyTypes: []net.PolicyType{net.PolicyTypeEgress}}}
+		raw, err := json.Marshal(p)
+		require.NoError(t, err)
+		req.Object.Raw = raw
+		require.Equal(t, name == "independent", policyMutation(req, false))
+	}
+}

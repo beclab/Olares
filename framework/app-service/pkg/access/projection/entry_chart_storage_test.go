@@ -30,7 +30,7 @@ func TestEntryChartStorage(t *testing.T) {
 	require.NoError(t, err)
 	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
 	defer cancel()
-	for _, ns := range []string{"os-gateway", "os-network", "os-mesh"} {
+	for _, ns := range []string{"os-gateway", "os-network", "os-mesh", "os-framework"} {
 		require.NoError(t, c.Create(ctx, &core.Namespace{ObjectMeta: metav1.ObjectMeta{Name: ns}}))
 	}
 	entries, err := entryChart(t, map[string]any{"traffic": map[string]any{"uid": "pin"}, "trafficEntry": map[string]any{"guardianImage": "beclab/linkerd-pki-guardian@sha256:" + strings.Repeat("a", 64), "listeners": true}})
