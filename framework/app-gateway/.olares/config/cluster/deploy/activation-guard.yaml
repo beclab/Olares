@@ -1,0 +1,59 @@
+{{- with .Values.trafficEntry }}
+{{- if .automatic }}
+# Named apply permissions alone cannot restrict the Pod template or identity.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata: {name: launcher-activation.olares.io}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [apps]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [deployments]
+  matchConditions:
+    - name: launcher
+      expression: >-
+        request.userInfo.username.startsWith('system:serviceaccount:user-space-') &&
+        request.userInfo.username.endsWith(':bytetrade-controller')
+  variables:
+    - name: pod
+      expression: object.spec.template.spec
+    - name: container
+      expression: variables.pod.containers[0]
+  validations:
+    - expression: >-
+        object.spec.template.metadata.labels['app'] == object.metadata.name &&
+        variables.pod.serviceAccountName == object.metadata.name &&
+        size(variables.pod.containers) == 1 &&
+        !has(variables.pod.initContainers) && !has(variables.pod.volumes) &&
+        (!has(variables.pod.hostPID) || !variables.pod.hostPID) &&
+        (!has(variables.pod.hostIPC) || !variables.pod.hostIPC) &&
+        !has(variables.container.securityContext) && !has(variables.container.envFrom) &&
+        !has(variables.container.lifecycle) && !has(variables.container.volumeMounts)
+      message: The launcher may only deploy an isolated activation workload.
+    - expression: >-
+        (request.namespace == 'os-network' && object.metadata.name == 'l4-bfl-proxy' &&
+         variables.pod.hostNetwork && variables.pod.automountServiceAccountToken &&
+         variables.container.name == 'proxy' && variables.container.command[0] == '/l4-bfl-proxy' &&
+         (variables.container.image == {{ .proxyImage | toJson }} ||
+          (oldObject != null && variables.container.image == oldObject.spec.template.spec.containers[0].image &&
+           variables.container.image == {{ default "" .proxyTag | toJson }})) &&
+         variables.container.env.exists_one(e, e.name == 'TRAFFIC_ENTRY_MTLS' && e.value == 'true') &&
+         variables.container.env.all(e, !has(e.valueFrom) || (e.name == 'NODE_IP' && has(e.valueFrom.fieldRef)))) ||
+        (request.userInfo.username == 'system:serviceaccount:' + request.namespace + ':bytetrade-controller' &&
+         object.metadata.name == 'reverse-proxy-agent' && (!has(variables.pod.hostNetwork) || !variables.pod.hostNetwork) &&
+         !variables.pod.automountServiceAccountToken && variables.container.name == 'agent' &&
+         variables.container.image.startsWith('beclab/reverse-proxy:') && !has(variables.container.command) &&
+         (!has(variables.container.env) || variables.container.env.all(e, !has(e.valueFrom))))
+      message: Expected the release L4 entry or a tokenless tenant tunnel.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata: {name: launcher-activation.olares.io}
+spec:
+  policyName: launcher-activation.olares.io
+  validationActions: [Deny]
+{{- end }}
+{{- end }}
