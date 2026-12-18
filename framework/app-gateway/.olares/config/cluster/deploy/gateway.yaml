@@ -12,7 +12,6 @@ spec:
       group: gateway.envoyproxy.io
       kind: EnvoyProxy
       name: app-gateway-envoy-proxy
-  {{- if (default dict .Values.trafficEntry).listeners }}
   tls:
     frontend:
       default: {}
@@ -25,7 +24,6 @@ spec:
               caCertificateRefs:
                 - {group: "", kind: Secret, name: olares-l4-agw-mtls}
         {{- end }}
-  {{- end }}
   listeners:
     - name: http
       protocol: HTTP
@@ -47,7 +45,6 @@ spec:
           - kind: Secret
             group: ""
             name: app-gateway-tls
-    {{- if (default dict .Values.trafficEntry).listeners }}
     - name: l4-mtls
       protocol: HTTPS
       port: 8443
@@ -84,4 +81,3 @@ spec:
           - kind: Secret
             group: ""
             name: olares-l4-agw-mtls
-    {{- end }}
