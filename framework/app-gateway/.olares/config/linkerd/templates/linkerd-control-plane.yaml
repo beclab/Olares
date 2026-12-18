@@ -1,26 +1,3 @@
-{{- /* Keep the original Helm owner on existing installations until migration is available. */ -}}
-{{- define "olares.linkerd.render" -}}
-{{- if eq .Chart.Name "linkerd" -}}
-  {{- if or (ne .Release.Name "linkerd") (ne .Release.Namespace "os-mesh") -}}
-    {{- fail "Linkerd requires release linkerd in os-mesh" -}}
-  {{- end -}}
-  true
-{{- else if and .Release.IsUpgrade (eq .Release.Name "os-framework") (eq .Release.Namespace "os-framework") -}}
-  {{- $identity := lookup "apps/v1" "Deployment" "os-mesh" "linkerd-identity" | default dict -}}
-  {{- $metadata := $identity.metadata | default dict -}}
-  {{- $annotations := $metadata.annotations | default dict -}}
-  {{- $owner := index $annotations "meta.helm.sh/release-name" -}}
-  {{- $namespace := index $annotations "meta.helm.sh/release-namespace" -}}
-  {{- if or $metadata.deletionTimestamp (ne (index ($metadata.labels | default dict) "app.kubernetes.io/managed-by") "Helm") -}}
-    {{- fail "Cannot verify Linkerd ownership" -}}
-  {{- else if and (eq $owner "os-framework") (eq $namespace "os-framework") -}}
-    true
-  {{- else if not (and (eq $owner "linkerd") (eq $namespace "os-mesh")) -}}
-    {{- fail "Unexpected Linkerd owner" -}}
-  {{- end -}}
-{{- end -}}
-{{- end -}}
-{{- if include "olares.linkerd.render" . }}
 ---
 # Source: linkerd-control-plane/templates/destination-rbac.yaml
 kind: ServiceAccount
@@ -1998,4 +1975,3 @@ spec:
       - emptyDir:
           medium: Memory
         name: linkerd-identity-end-entity
-{{- end }}
