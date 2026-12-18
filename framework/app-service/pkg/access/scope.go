@@ -57,6 +57,7 @@ type Authority struct {
 	Writers      WriterGuard
 	approvalMode string
 	withdrawOnly bool
+	inventory    builtinInventory
 }
 
 func (r Registry) Platform(ctx context.Context, uid types.UID) (Authority, string, error) {
