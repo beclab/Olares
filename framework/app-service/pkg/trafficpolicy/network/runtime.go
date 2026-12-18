@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"net/netip"
 	"reflect"
 	"slices"
 	"strings"
@@ -332,7 +333,7 @@ func (s *networkState) changed(batch *changeSet, x Index, spaces []core.Namespac
 	s.initialized = true
 }
 
-func (state *networkState) invalidateNodes(batch *changeSet, nodes *core.NodeList, tunnels []string) {
+func (state *networkState) invalidateNodes(batch *changeSet, nodes *core.NodeList, tunnels []string) []string {
 	var addresses []string
 	for _, node := range nodes.Items {
 		if node.UID == "" || node.DeletionTimestamp != nil {
@@ -340,7 +341,9 @@ func (state *networkState) invalidateNodes(batch *changeSet, nodes *core.NodeLis
 		}
 		for _, addr := range node.Status.Addresses {
 			if addr.Type == core.NodeInternalIP {
-				addresses = append(addresses, addr.Address)
+				if ip, err := netip.ParseAddr(addr.Address); err == nil && ip.IsGlobalUnicast() {
+					addresses = append(addresses, netip.PrefixFrom(ip, ip.BitLen()).String())
+				}
 			}
 		}
 	}
@@ -351,8 +354,10 @@ func (state *networkState) invalidateNodes(batch *changeSet, nodes *core.NodeLis
 	}
 	if hash := digest(addresses); hash != state.addresses {
 		batch.enqueue("os-gateway")
+		batch.enqueue(security.MeshControlPlaneNamespace)
 		state.addresses = hash
 	}
+	return slices.Compact(addresses)
 }
 
 func (e *executor) namespaces(ctx context.Context, batch changeSet, state *networkState) ([]core.Namespace, error) {
@@ -421,7 +426,7 @@ func (e *executor) sync(ctx context.Context, batch changeSet) (syncResult, error
 	if err != nil {
 		return syncResult{}, err
 	}
-	state.invalidateNodes(&batch, nodes, tunnels)
+	hosts := state.invalidateNodes(&batch, nodes, tunnels)
 	if !batch.all && !batch.dependencies && len(batch.names) == 0 {
 		return syncResult{baseline: baselineReady(state.system, current.Data), awaitingHelm: !completed}, nil
 	}
@@ -459,7 +464,7 @@ func (e *executor) sync(ctx context.Context, batch changeSet) (syncResult, error
 		return syncResult{}, err
 	}
 	state.completed = completed
-	snapshot := networkSnapshot{spaces: spaces, grouped: grouped, index: x, tunnels: tunnels, gateway: gateway, dependencyErr: dependencyErr, state: state}
+	snapshot := networkSnapshot{spaces: spaces, grouped: grouped, index: x, tunnels: tunnels, hosts: hosts, gateway: gateway, dependencyErr: dependencyErr, state: state}
 	result, err := e.applyBatch(ctx, batch, current, snapshot)
 	if err == nil || !result.retry.empty() {
 		if !wide && dependencyErr == nil {
@@ -484,13 +489,13 @@ func (s *networkState) recordLocal(x Index, spaces []core.Namespace, pending *ch
 }
 
 type networkSnapshot struct {
-	spaces        []core.Namespace
-	grouped       map[string]*net.NetworkPolicyList
-	index         Index
-	tunnels       []string
-	gateway       bool
-	dependencyErr error
-	state         networkState
+	spaces         []core.Namespace
+	grouped        map[string]*net.NetworkPolicyList
+	index          Index
+	tunnels, hosts []string
+	gateway        bool
+	dependencyErr  error
+	state          networkState
 }
 
 func (e *executor) applyBatch(ctx context.Context, batch changeSet, current *core.ConfigMap, view networkSnapshot) (syncResult, error) {
@@ -701,6 +706,7 @@ func (e *executor) applySpace(ctx context.Context, ns *core.Namespace, view netw
 	}
 	in.Callers = x.callers
 	in.Tunnels = view.tunnels
+	in.NodeHosts = view.hosts
 	in.JWKS = e.JWKS
 	if ns.Name == "os-framework" {
 		in.JWKS, err = e.jwksPort(ctx)
