@@ -191,6 +191,14 @@ metadata:
   name: bytetrade-controller
   namespace: {{ .Release.Namespace }}
 
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: reverse-proxy-agent
+  namespace: {{ .Release.Namespace }}
+automountServiceAccountToken: false
+
 # The BFL informer watches shared inventories. User mutations are pinned to
 # the account that owns this launcher. Credential reads use a RoleBinding.
 ---
@@ -226,9 +234,7 @@ roleRef:
   name: {{ .Release.Namespace }}:bfl
 subjects:
   - {kind: ServiceAccount, name: bytetrade-controller, namespace: {{ .Release.Namespace }}}
-{{- $targets := list .Release.Namespace "os-platform" }}
-{{- if .Values.bfl.admin_user }}{{- $targets = append $targets "os-network" }}{{- end }}
-{{- range $target := $targets }}
+{{- range $target := list .Release.Namespace "os-platform" "os-network" }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
@@ -245,11 +251,16 @@ rules:
   - apiGroups: [apps]
     resources: [deployments]
     resourceNames: [l4-bfl-proxy]
-    verbs: [get, update, patch]
+{{- if $.Values.bfl.admin_user }}
+    # Initial server-side apply checks create on the named PATCH target.
+    verbs: [get, create, update, patch]
   - apiGroups: [""]
     resources: [configmaps]
     resourceNames: [external-network-switch]
     verbs: [get, update, patch]
+{{- else }}
+    verbs: [get]
+{{- end }}
 {{- else }}
   - apiGroups: [sys.bytetrade.io]
     resources: [userenvs]
@@ -271,7 +282,11 @@ rules:
   - apiGroups: [apps]
     resources: [deployments]
     resourceNames: [reverse-proxy-agent]
-    verbs: [update, patch, delete]
+    verbs: [create, update, patch, delete]
+  - apiGroups: [apps]
+    resources: [deployments]
+    resourceNames: [wizard]
+    verbs: [delete]
 {{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -465,6 +480,10 @@ spec:
               fieldPath: metadata.namespace
         - name: BACKUP_SERVER
           value: backup-server.os-framework:8082
+        {{- if not .Values.bfl.admin_user }}
+        - name: TRAFFIC_ENTRY_L4_READ_ONLY
+          value: "true"
+        {{- end }}
         {{- with .Values.trafficEntry }}
         {{- if hasKey . "bflAppList" }}
         {{- if not (kindIs "bool" .bflAppList) }}{{ fail "bflAppList must be boolean" }}{{ end }}
