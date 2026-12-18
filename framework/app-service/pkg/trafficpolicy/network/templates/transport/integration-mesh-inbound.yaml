@@ -16,5 +16,9 @@ spec:
             matchLabels: {kubernetes.io/metadata.name: os-framework}
           podSelector:
             matchLabels: {app: files, linkerd.io/control-plane-ns: os-mesh}
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: os-framework}
+          podSelector:
+            matchLabels: {tier: backup, linkerd.io/control-plane-ns: os-mesh}
       ports:
         - {protocol: TCP, port: 4143}
