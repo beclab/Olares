@@ -1,20 +1,12 @@
-{{- $desktop := .Values.trafficDesktop -}}
 {{- $entry := lookup "v1" "ConfigMap" "os-framework" "olares-entry-release" -}}
-{{- if $entry -}}
+{{- if not $entry }}{{ fail "missing desktop Entry release" }}{{ end }}
 {{- $access := lookup "v1" "Namespace" "" "os-app-access" -}}
 {{- $ref := default dict $entry.metadata.annotations -}}
 {{- if or (not $access) $access.metadata.deletionTimestamp (not $access.metadata.uid) $entry.metadata.deletionTimestamp (ne (index $ref "access.olares.io/installation") $access.metadata.uid) (ne (index $ref "meta.helm.sh/release-name") "os-framework") (ne (index $ref "meta.helm.sh/release-namespace") "os-framework") -}}
 {{- fail "desktop Entry release does not belong to this installation" -}}
 {{- end -}}
-{{- $desktop = dict "marketOpen" true -}}
-{{- end -}}
 {{- if ne .Release.Namespace (printf "user-space-%s" .Values.bfl.username) }}
 {{- fail "desktop access requires the tenant namespace" }}
-{{- end }}
-{{- if $desktop -}}
-{{- if and (hasKey ($desktop | toJson | fromJson) "marketOpen") (not (kindIs "bool" $desktop.marketOpen)) }}
-{{- fail "marketOpen must be a boolean" }}
-{{- end }}
 {{- end }}
 {{- $namespace := printf "%s%s" "user-system-" .Values.bfl.username -}}
 {{- $userspacenamespace := printf "%s%s" "user-space-" .Values.bfl.username -}}
@@ -560,19 +552,15 @@ spec:
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 3000
-            {{- if and $desktop $desktop.marketOpen }}
             - name: market-launch
               containerPort: 3011
               protocol: TCP
-            {{- end }}
           env:
             - name: DEV_MODE
               value: ''
 
-            {{- if and $desktop $desktop.marketOpen }}
             - name: TRAFFIC_MARKET_OPEN
               value: "true"
-            {{- end }}
             - name: TRAFFIC_DESKTOP_READ
               value: "true"
             - name: OLARES_DESKTOP_MESH_NAMESPACE
@@ -1080,7 +1068,6 @@ spec:
       port: 8080
       targetPort: 8080
 
-{{- if and $desktop $desktop.marketOpen }}
 ---
 apiVersion: v1
 kind: Service
@@ -1094,4 +1081,3 @@ spec:
     - name: http-market
       port: 3010
       targetPort: 3011
-{{- end }}

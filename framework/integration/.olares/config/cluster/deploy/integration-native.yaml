@@ -1,7 +1,3 @@
-{{- with .Values.trafficIntegration }}
-{{- if not $.Values.traffic }}
-{{- fail "native Integration requires policy handoff" }}
-{{- end }}
 ---
 apiVersion: v1
 kind: ServiceAccount
@@ -72,4 +68,3 @@ spec:
   selector: {app: infisical, linkerd.io/control-plane-ns: os-mesh}
   ports:
     - {name: sidecar, port: 8080, targetPort: 8080, appProtocol: http}
-{{- end }}
