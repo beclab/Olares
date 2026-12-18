@@ -121,10 +121,7 @@ func Mesh(listeners []Listener, grants []Grant) ([]unstructured.Unstructured, er
 			refs = append(refs, group.identities[id])
 		}
 		authn := resource(policyGroup+"/v1alpha1", "MeshTLSAuthentication", ns, key, object{"identityRefs": refs})
-		authz := resource(policyGroup+"/v1alpha1", "AuthorizationPolicy", ns, key, object{
-			"targetRef":                  object{"group": gatewayGroup, "kind": "HTTPRoute", "name": key},
-			"requiredAuthenticationRefs": []any{object{"group": policyGroup, "kind": "MeshTLSAuthentication", "name": key}},
-		})
+		authz := authorization(ns, key)
 		if group.tenant != "" {
 			for _, o := range []*unstructured.Unstructured{&route, &authn, &authz} {
 				o.SetAnnotations(map[string]string{tenantAnnotation: group.tenant})
@@ -133,4 +130,11 @@ func Mesh(listeners []Listener, grants []Grant) ([]unstructured.Unstructured, er
 		result = append(result, route, authn, authz)
 	}
 	return result, nil
+}
+
+func authorization(ns, key string) unstructured.Unstructured {
+	return resource(policyGroup+"/v1alpha1", "AuthorizationPolicy", ns, key, object{
+		"targetRef":                  object{"group": gatewayGroup, "kind": "HTTPRoute", "name": key},
+		"requiredAuthenticationRefs": []any{object{"group": policyGroup, "kind": "MeshTLSAuthentication", "name": key}},
+	})
 }
