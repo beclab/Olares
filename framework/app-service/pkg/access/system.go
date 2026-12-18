@@ -60,7 +60,11 @@ func (r SystemRelease) SystemScope(set, policy *unstructured.Unstructured, regis
 		if !i.complete() || registered[i.InstallationUID] != i {
 			continue
 		}
-		if i.NamespaceType == source["namespaceType"] && i.Namespace == "user-space-"+i.Owner &&
+		valid := i.NamespaceType == "UserSpace" && i.Namespace == "user-space-"+i.Owner
+		if i.NamespaceType == "Platform" {
+			valid = i.Owner == "platform" && i.Namespace == source["namespace"] && i.Digest() == stringAt(policy, "status", "publication", "sourceDigest")
+		}
+		if valid && i.NamespaceType == source["namespaceType"] &&
 			i.Application == source["application"] && i.Account == source["serviceAccount"] {
 			callers = append(callers, i)
 		}
@@ -76,12 +80,19 @@ func systemMatches(set, policy *unstructured.Unstructured) ([]HTTPMatch, error) 
 	system, _, _ := unstructured.NestedMap(policy.Object, "spec", "system")
 	source, _, _ := unstructured.NestedStringMap(system, "source")
 	names, _, _ := unstructured.NestedStringSlice(system, "capabilities")
-	if system["targetRef"] != set.GetName() || source["namespaceType"] != "UserSpace" ||
-		source["application"] == "" || source["serviceAccount"] == "" {
+	if system["targetRef"] != set.GetName() || source["application"] == "" || source["serviceAccount"] == "" || source["serviceAccount"] == "default" {
 		return nil, fmt.Errorf("invalid system scope")
 	}
-	// Only the platform system grant path constructs a system selector.
-	return resolveFor(set, names, &sourceRule{kind: "SystemApp", application: source["application"], account: source["serviceAccount"]})
+	rule := sourceRule{application: source["application"], account: source["serviceAccount"]}
+	switch {
+	case source["namespaceType"] == "UserSpace" && len(source) == 3:
+		rule.kind = "SystemApp"
+	case source["namespaceType"] == "Platform" && len(source) == 4 && platformNamespace(source["namespace"]):
+		rule.kind, rule.namespace = "Platform", source["namespace"]
+	default:
+		return nil, fmt.Errorf("invalid system source")
+	}
+	return resolveFor(set, names, &rule)
 }
 
 func capabilityIndex(set *unstructured.Unstructured) (map[string]capability, error) {
