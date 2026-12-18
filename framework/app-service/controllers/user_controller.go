@@ -141,7 +141,7 @@ func (r *UserController) SetupWithManager(mgr ctrl.Manager) error {
 		return fmt.Errorf("register active-users handler failed %w", err)
 	}
 
-	return nil
+	return r.watchProxyDomains(mgr)
 }
 
 func (r *UserController) registerActiveUsersHandler(mgr ctrl.Manager) error {
