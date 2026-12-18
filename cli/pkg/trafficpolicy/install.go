@@ -34,13 +34,14 @@ var imageDigest = regexp.MustCompile(`^sha256:[a-f0-9]{64}$`)
 type Rollout struct {
 	uid, account               types.UID
 	revision, image, installer string
-	framework, platform        map[string]any
+	framework                  bool
 }
 
 func (r *Rollout) Values() map[string]any {
 	return map[string]any{
-		"installationUID": string(r.uid), "accountUID": string(r.account),
-		"revision": r.revision, "helmInstaller": r.installer,
+		"accountUID":    string(r.account),
+		"revision":      r.revision,
+		"helmInstaller": r.installer,
 	}
 }
 
