@@ -39,6 +39,10 @@ func (r Registry) workload(ctx context.Context, i Instance, name string) (Reserv
 	if name == "" || i.Account == "" || i.Account == "default" || i.NamespaceUID == "" {
 		return out, nil
 	}
+	// The stable Market Service and its Deployment have different release names.
+	if i.Namespace == "os-framework" && name == "appstore-service" && i.Account == "market-sa" {
+		name = "market-deployment"
+	}
 	d, err := k.AppsV1().Deployments(i.Namespace).Get(ctx, name, metav1.GetOptions{})
 	if err != nil && !apierrors.IsNotFound(err) {
 		return out, err
@@ -62,6 +66,9 @@ func (r Registry) workload(ctx context.Context, i Instance, name string) (Reserv
 	}
 	if i.WorkloadUID != "" && i.WorkloadUID != id || selector == nil || len(selector.MatchLabels) == 0 || len(selector.MatchExpressions) > 0 || !labels.SelectorFromSet(selector.MatchLabels).Matches(labels.Set(spec.Labels)) ||
 		spec.Spec.HostNetwork || spec.Spec.ServiceAccountName != i.Account {
+		return ReservedWorkload{}, nil
+	}
+	if i.NamespaceType == "Platform" && spec.Annotations["linkerd.io/inject"] != "enabled" {
 		return ReservedWorkload{}, nil
 	}
 	sa, err := k.CoreV1().ServiceAccounts(i.Namespace).Get(ctx, i.Account, metav1.GetOptions{})
@@ -91,22 +98,29 @@ func (r Registry) Source(ctx context.Context, ns string, uid types.UID, source m
 		(!system && ns != source["namespace"]) {
 		return zero, nil
 	}
+	if source["namespaceType"] == "Platform" {
+		return r.platformSource(ctx, ns, uid, name, sa)
+	}
 	key := app.AppResourceName(name, ns)
 	o, err := r.Dynamic.Resource(Applications).Get(ctx, key, metav1.GetOptions{})
-	if missingObject(err, Applications.Group, Applications.Resource, key) && system && name == "wizard" && sa == "bfl-wizard" {
+	if missingObject(err, Applications.Group, Applications.Resource, key) && system && (name == "wizard" && sa == "bfl-wizard" || name == "authelia" && sa == "bfl-login") {
+		deploy, chart := name, name
+		if name == "authelia" {
+			deploy, chart = "authelia-deployment", "auth"
+		}
 		// Installer and UserController use different Helm release names.
-		d, e := r.Client.AppsV1().Deployments(ns).Get(ctx, name, metav1.GetOptions{})
+		d, e := r.Client.AppsV1().Deployments(ns).Get(ctx, deploy, metav1.GetOptions{})
 		if e != nil {
-			return zero, absent(e, "apps", "deployments", name)
+			return zero, absent(e, "apps", "deployments", deploy)
 		}
 		owner := strings.TrimPrefix(ns, "user-space-")
 		release := d.Annotations["meta.helm.sh/release-name"]
 		if owner == "" || d.UID == "" || d.DeletionTimestamp != nil || d.Labels["app.kubernetes.io/managed-by"] != "Helm" ||
-			d.Annotations["meta.helm.sh/release-namespace"] != ns || (release != "wizard" && release != "wizard-"+owner) ||
-			d.Spec.Template.Labels["app"] != "wizard" || d.Spec.Template.Annotations["linkerd.io/inject"] != "enabled" {
+			d.Annotations["meta.helm.sh/release-namespace"] != ns || (release != chart && release != chart+"-"+owner) ||
+			d.Spec.Template.Labels["app"] != name || d.Spec.Template.Annotations["linkerd.io/inject"] != "enabled" {
 			return zero, nil
 		}
-		return r.workload(ctx, Instance{Namespace: ns, NamespaceUID: uid, NamespaceType: "UserSpace", Owner: owner, Application: name, Account: sa, InstallationUID: d.UID, WorkloadUID: d.UID}, name)
+		return r.workload(ctx, Instance{Namespace: ns, NamespaceUID: uid, NamespaceType: "UserSpace", Owner: owner, Application: name, Account: sa, InstallationUID: d.UID, WorkloadUID: d.UID}, deploy)
 	}
 	if missingObject(err, Applications.Group, Applications.Resource, key) && system && name == "bfl" && sa == "bytetrade-controller" {
 		// The launcher is installed before ApplicationReconciler. Only its
