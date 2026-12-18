@@ -37,9 +37,9 @@ spec:
         (request.namespace == 'os-network' && object.metadata.name == 'l4-bfl-proxy' &&
          variables.pod.hostNetwork && variables.pod.automountServiceAccountToken &&
          variables.container.name == 'proxy' && variables.container.command[0] == '/l4-bfl-proxy' &&
-         (variables.container.image == {{ .proxyImage | toJson }} ||
+         (variables.container.image == {{ include "olares.entry.proxyImage" $ | toJson }} ||
           (oldObject != null && variables.container.image == oldObject.spec.template.spec.containers[0].image &&
-           variables.container.image == {{ default "" .proxyTag | toJson }})) &&
+           variables.container.image == {{ include "olares.entry.proxyTag" $ | toJson }})) &&
          variables.container.env.exists_one(e, e.name == 'TRAFFIC_ENTRY_MTLS' && e.value == 'true') &&
          variables.container.env.all(e, !has(e.valueFrom) || (e.name == 'NODE_IP' && has(e.valueFrom.fieldRef)))) ||
         (request.userInfo.username == 'system:serviceaccount:' + request.namespace + ':bytetrade-controller' &&
