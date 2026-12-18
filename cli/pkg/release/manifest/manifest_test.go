@@ -1,6 +1,7 @@
 package manifest
 
 import (
+	"crypto/md5"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -148,4 +149,49 @@ func TestDailyReleaseUsesSourceRepository(t *testing.T) {
 	got, err := m.patchComponent(BinaryOutput{ID: "olaresd", Name: "olaresd-#__VERSION__#__RELEASE_ID_SUFFIX__"})
 	require.NoError(t, err)
 	require.Equal(t, "olaresd-1.12.9-20261215."+git("rev-parse", "--short=7", oid), got.Name)
+}
+
+func TestMeshManifestRequiresBothArchitectures(t *testing.T) {
+	root := t.TempDir()
+	writeInput(t, root, "framework/app-service/.olares/config/cluster/deploy/traffic-controller.yaml", "kind: Deployment")
+	writeInput(t, root, "framework/app-gateway/.olares/config/cluster/deploy/entry-channel.yaml", "kind: Service")
+	repos := []string{"app-service", "app-admission", "linkerd-pki-guardian", "bfl", "l4-bfl-proxy", "auth", "market-backend", "user-service", "integration-server", "files-server", "middleware-operator", "sys-event"}
+	var data strings.Builder
+	for _, repo := range repos {
+		fmt.Fprintf(&data, "image: beclab/%s:mesh-test\n", repo)
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/arm64/") && strings.Contains(r.URL.Path, fmt.Sprintf("%x", md5.Sum([]byte("beclab/auth:mesh-test")))) {
+			http.NotFound(w, r)
+			return
+		}
+		fmt.Fprintln(w, "0123456789abcdef0123456789abcdef")
+	}))
+	defer server.Close()
+	path := "framework/.olares/config/mesh.yaml"
+	writeInput(t, root, path, data.String())
+	out := t.TempDir()
+	require.ErrorContains(t, NewManager(root, out, server.URL, true).Generate(), "ARM64 checksum for image beclab/auth")
+	require.NoFile(t, filepath.Join(out, "installation.manifest"))
+	writeInput(t, root, path, strings.ReplaceAll(data.String(), "image: beclab/bfl:mesh-test", ""))
+	require.ErrorContains(t, NewManager(root, t.TempDir(), server.URL, true).Generate(), "beclab/bfl")
+	writeInput(t, root, path, data.String()+"image: beclab/bfl:other\n")
+	require.ErrorContains(t, NewManager(root, t.TempDir(), server.URL, true).Generate(), "ambiguous")
+}
+
+func TestKubeSphereReleaseInput(t *testing.T) {
+	root := t.TempDir()
+	writeInput(t, root, "cli/pkg/kubesphere/plugins/files/build/ks-core/templates/ks-apiserver.yml", "image: beclab/ks-apiserver:sample")
+	m := NewManager(root, t.TempDir(), "", false)
+	require.NoError(t, m.scan())
+	require.Equal(t, []string{"beclab/ks-apiserver:sample"}, m.extractedImages)
+}
+
+func TestMeshCheckoutIncludesReleaseArtifacts(t *testing.T) {
+	root, err := filepath.Abs("../../../..")
+	require.NoError(t, err)
+	m := NewManager(root, t.TempDir(), "", false)
+	require.NoError(t, m.scan())
+	require.Len(t, m.meshImages, 12)
+	require.Contains(t, m.extractedImages, "beclab/ks-apiserver:0.0.37")
 }

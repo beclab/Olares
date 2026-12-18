@@ -53,3 +53,27 @@ func TestChartCredentialBoundary(t *testing.T) {
 		t.Error("external index acquired Market credentials")
 	}
 }
+
+func TestExternalChartRedirect(t *testing.T) {
+	var hits atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		for _, name := range []string{"Authorization", "l5d-require-id", constants.MarketUser, constants.MarketSource} {
+			if r.Header.Get(name) != "" {
+				t.Errorf("unexpected %s on redirected package", name)
+			}
+		}
+		if r.URL.Path == "/stable" {
+			http.Redirect(w, r, "/chart", http.StatusFound)
+			return
+		}
+		hits.Add(1)
+		w.Write([]byte("chart"))
+	}))
+	defer server.Close()
+	o := opts("notes")
+	o.RepoURL = server.URL
+	data, err := fetchChartPackage(t.Context(), o, server.URL+"/stable")
+	if err != nil || string(data) != "chart" || hits.Load() != 1 {
+		t.Fatal("external repository redirect failed", err)
+	}
+}

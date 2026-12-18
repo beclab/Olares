@@ -208,3 +208,21 @@ func TestTrafficBundle(t *testing.T) {
 		}
 	}
 }
+
+func TestTrafficBundleKeepsUnrelatedChartInputs(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "framework/other/.olares/config/user/helm-charts/sample")
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "values.yaml"), []byte("defaults: true"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	out := t.TempDir()
+	if err := NewManager(root, out).packageModule("framework"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(out, "wizard/config/apps/sample/values.yaml")); err != nil {
+		t.Fatal(err)
+	}
+}
