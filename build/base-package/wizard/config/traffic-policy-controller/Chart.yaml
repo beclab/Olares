@@ -3,4 +3,4 @@ name: traffic-policy-controller
 description: Exclusive native network policy writer for enrolled Olares namespaces
 version: 1.0.0
 type: application
-appVersion: "sha256:5fad344fc61949e905099443db2832d3975f26a4ba62ef271eb546247cc5b054"
+appVersion: "sha256:c8118926a5ed5f3876590bef29b8a7f2625e1ae139d4f52304c4b9f42a6a6fb2"
