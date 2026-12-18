@@ -48,7 +48,7 @@ for mod in "${PACKAGE_MODULE[@]}";do
         if [ -d ${chart_path} ]; then
             ls ${chart_path} | while read chart; do
                 # Do not ship a retired chart's leftover Helm metadata.
-                [ -f "${chart_path}/${chart}/Chart.yaml" ] || continue
+                [ "$chart_path/$chart" != "framework/system-server/.olares/config/user/helm-charts/systemserver" ] || continue
                 run_cmd "cp -rf ${chart_path}/${chart} ${APP_DIST}"
             done
         fi
