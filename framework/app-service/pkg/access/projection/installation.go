@@ -2,6 +2,7 @@ package projection
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -202,6 +203,9 @@ func (i Installation) Step(ctx context.Context, r access.Registry, now time.Time
 		if err != nil || !stable {
 			return false, err
 		}
+	}
+	if errors.Is(i.bindingErr, access.ErrGuardDrift) {
+		return false, access.ErrGuardDrift
 	}
 	// Only the native writer may create the mTLS ingress. Verify its
 	// exact live spec before publishing any dependent authorizations.
