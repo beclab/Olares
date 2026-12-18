@@ -384,6 +384,7 @@ func renewCertCronJob(namespace, schedule string) *batchapply.CronJobApplyConfig
 	template.WithLabels(map[string]string{"app.kubernetes.io/name": certmanager.RefreshServiceAccount}).
 		WithAnnotations(map[string]string{
 			"linkerd.io/inject":                             "enabled",
+			"config.linkerd.io/default-inbound-policy":      "deny",
 			"config.linkerd.io/proxy-enable-native-sidecar": "true",
 		})
 	template.Spec = applyCorev1.PodSpec().WithServiceAccountName(certmanager.RefreshServiceAccount)
