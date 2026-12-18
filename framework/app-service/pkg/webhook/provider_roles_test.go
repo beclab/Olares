@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/beclab/Olares/framework/app-service/pkg/internal/meshtest"
 	"github.com/stretchr/testify/require"
 	"helm.sh/helm/v3/pkg/chart"
 	"helm.sh/helm/v3/pkg/engine"
@@ -22,8 +23,9 @@ func tenantProviderRBAC(t *testing.T, user string) ([]rbac.ClusterRole, []rbac.C
 	ns := "user-space-" + user
 	values := map[string]any{
 		"rootPath": "/data", "userspace": map[string]any{}, "bfl": map[string]any{"username": user},
-		"trafficEntry": map[string]any{"bflAppList": true, "proxyImage": "beclab/l4-bfl-proxy@sha256:" + strings.Repeat("a", 64)},
 	}
+	entry := meshtest.Entry("beclab/l4-bfl-proxy@sha256:" + strings.Repeat("a", 64))
+	lookup := meshtest.Lookup(t, entry)
 	var roles []rbac.ClusterRole
 	var bindings []rbac.ClusterRoleBinding
 	for _, pattern := range []string{
@@ -38,7 +40,7 @@ func tenantProviderRBAC(t *testing.T, user string) ([]rbac.ClusterRole, []rbac.C
 			data, err := os.ReadFile(path)
 			require.NoError(t, err)
 			ch := &chart.Chart{Metadata: &chart.Metadata{Name: "test"}, Templates: []*chart.File{{Name: "templates/role.yaml", Data: data}}}
-			files, err := engine.Render(ch, map[string]any{"Values": values, "Release": map[string]any{"Namespace": ns, "Name": "tenant-" + user, "IsInstall": true}})
+			files, err := engine.RenderWithClientProvider(ch, map[string]any{"Values": values, "Release": map[string]any{"Namespace": ns, "Name": "tenant-" + user, "IsInstall": true}}, lookup)
 			require.NoError(t, err, path)
 			for _, doc := range releaseutil.SplitManifests(files["test/templates/role.yaml"]) {
 				var typ metav1.TypeMeta

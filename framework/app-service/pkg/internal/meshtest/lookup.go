@@ -29,16 +29,21 @@ func (c chartLookup) GetClientFor(version, kind string) (dynamic.NamespaceableRe
 	return c.Resource(gv.WithResource(resource)), namespaced, err
 }
 
-func Lookup(t *testing.T, extra ...runtime.Object) chartLookup {
+func Bootstrap(t *testing.T, extra ...runtime.Object) chartLookup {
 	t.Helper()
 	scheme := runtime.NewScheme()
 	require.NoError(t, core.AddToScheme(scheme))
 	require.NoError(t, apps.AddToScheme(scheme))
 	const controller = "olares-traffic-policy-controller"
-	ns := &core.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "os-app-access", UID: "pin", Labels: map[string]string{"access.olares.io/managed": "true", "pod-security.kubernetes.io/enforce": "restricted"}, Annotations: map[string]string{"access.olares.io/controller-owner": controller}}}
+	ns := &core.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "os-app-access", UID: "pin", Labels: map[string]string{"access.olares.io/managed": "true", "pod-security.kubernetes.io/enforce": "restricted"}, Annotations: map[string]string{"access.olares.io/controller-owner": controller, "access.olares.io/executor-uid": "account"}}}
 	account := &core.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: controller, Namespace: ns.Name, UID: "account", Annotations: map[string]string{"access.olares.io/controller-owner": controller, "access.olares.io/network-installation": "pin"}}}
-	status := &core.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "traffic-policy-status", Namespace: ns.Name, Annotations: map[string]string{"meta.helm.sh/release-name": "traffic-policy-controller", "meta.helm.sh/release-namespace": ns.Name, "access.olares.io/network-installation": "pin"}}}
-	return chartLookup{fake.NewSimpleDynamicClient(scheme, append(extra, ns, account, status)...)}
+	return chartLookup{fake.NewSimpleDynamicClient(scheme, append(extra, ns, account)...)}
+}
+
+func Lookup(t *testing.T, extra ...runtime.Object) chartLookup {
+	t.Helper()
+	status := &core.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "traffic-policy-status", Namespace: "os-app-access", Annotations: map[string]string{"meta.helm.sh/release-name": "traffic-policy-controller", "meta.helm.sh/release-namespace": "os-app-access", "access.olares.io/network-installation": "pin"}}}
+	return Bootstrap(t, append(extra, status)...)
 }
 
 func Entry(image string) *core.ConfigMap {

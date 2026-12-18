@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/beclab/Olares/framework/app-service/pkg/access/internal/meshtest"
+	"github.com/beclab/Olares/framework/app-service/pkg/internal/meshtest"
 	"github.com/stretchr/testify/require"
 	"helm.sh/helm/v3/pkg/chart"
 	"helm.sh/helm/v3/pkg/chartutil"

@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/beclab/Olares/framework/app-service/pkg/access/internal/meshtest"
+	"github.com/beclab/Olares/framework/app-service/pkg/internal/meshtest"
 	"github.com/stretchr/testify/require"
 	"helm.sh/helm/v3/pkg/chart"
 	"helm.sh/helm/v3/pkg/chart/loader"
@@ -56,9 +56,9 @@ func TestLauncherActivationPermissions(t *testing.T) {
 	ch := &chart.Chart{Metadata: &chart.Metadata{Name: "launcher"}, Templates: []*chart.File{{Name: "templates/bfl_deploy.yaml", Data: data}}}
 	controller, err := loader.Load("../../../../../build/base-package/wizard/config/traffic-policy-controller")
 	must(err)
-	values, err := chartutil.ToRenderValues(controller, map[string]any{"accountUID": "account", "revision": "unit", "image": "beclab/app-service@sha256:" + strings.Repeat("a", 64), "helmInstaller": "installer|uid"}, chartutil.ReleaseOptions{Name: "traffic-policy-controller", Namespace: "os-app-access", IsInstall: true}, nil)
+	values, err := chartutil.ToRenderValues(controller, map[string]any{"helmInstaller": "installer|uid"}, chartutil.ReleaseOptions{Name: "traffic-policy-controller", Namespace: "os-app-access", IsInstall: true, Revision: 1}, nil)
 	must(err)
-	files, err := engine.RenderWithClientProvider(controller, values, meshtest.Lookup(t))
+	files, err := engine.RenderWithClientProvider(controller, values, meshtest.Bootstrap(t))
 	must(err)
 	const deploy = "../../../../app-gateway/.olares/config/cluster/deploy/"
 	guard, err := os.ReadFile("../../../../bfl/.olares/config/cluster/deploy/activation-guard.yaml")
