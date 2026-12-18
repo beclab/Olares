@@ -2,4 +2,4 @@ apiVersion: v1
 target: prebuilt
 output:
   containers:
-    - name: beclab/bfl@sha256:3e8a95aff2f8e9ce5db3e02f9cf3d0dcc4606b8900af9046288f419ed6d94592
+    - name: beclab/bfl@sha256:c386282597fbe3fba19506dfa5efe5e7811c326f88117221ac07197b8e7665d1
