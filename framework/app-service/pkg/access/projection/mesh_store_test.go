@@ -126,3 +126,101 @@ func TestMeshHandoff(t *testing.T) {
 	objects[1].Object["spec"] = object{}
 	require.ErrorIs(t, run(h, h.Catalog), conflict)
 }
+
+func TestWithdrawalDuringInventoryDrift(t *testing.T) {
+	h := meshFixture(t, "uid")
+	k := fake.NewClientset(&core.Namespace{ObjectMeta: metav1.ObjectMeta{Name: h.Name, UID: h.UID}, Status: core.NamespaceStatus{Phase: core.NamespaceActive}})
+	lists := map[schema.GroupVersionResource]string{}
+	for kind, gvr := range meshResources {
+		lists[gvr] = kind + "List"
+	}
+	objects, err := Mesh(h.Listeners, h.Catalog)
+	require.NoError(t, err)
+	for j := range objects {
+		objects[j].SetUID(types.UID(objects[j].GetKind()))
+		objects[j].SetResourceVersion("4")
+	}
+	foreign := objects[1].DeepCopy()
+	foreign.SetName("unregistered")
+	foreign.SetUID("unrelated")
+	for _, scenario := range []string{"withdraw", "no new grant", "foreign spec", "foreign tenant", "replaced", "partial", "conflict", "still active", "one caller withdrawn", "guard drift", "guard no grants"} {
+		t.Run(scenario, func(t *testing.T) {
+			dc := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), lists)
+			var deletes, reads int
+			dc.PrependReactor("list", "*", func(a kt.Action) (bool, runtime.Object, error) {
+				kind := lists[a.GetResource()]
+				l := new(unstructured.UnstructuredList)
+				l.SetKind(kind)
+				l.SetResourceVersion("9")
+				if kind == "AuthorizationPolicyList" {
+					reads++
+				}
+				for _, obj := range objects {
+					if meshResources[obj.GetKind()] != a.GetResource() {
+						continue
+					}
+					copy := obj.DeepCopy()
+					if obj.GetKind() == "AuthorizationPolicy" {
+						switch scenario {
+						case "no new grant", "guard no grants":
+							continue
+						case "foreign tenant":
+							copy.SetAnnotations(map[string]string{tenantAnnotation: "other"})
+						case "foreign spec":
+							copy.Object["spec"] = object{}
+						case "replaced":
+							if reads > 1 {
+								copy.SetUID("replacement")
+							}
+						}
+					}
+					l.Items = append(l.Items, *copy)
+				}
+				if kind == "HTTPRouteList" && scenario != "guard drift" && scenario != "guard no grants" {
+					l.Items = append(l.Items, *foreign.DeepCopy())
+				}
+				if scenario == "partial" && kind == "ServerList" {
+					l.SetContinue("more")
+				}
+				return true, l, nil
+			})
+			conflict := errors.New("resource changed")
+			dc.PrependReactor("delete", "*", func(a kt.Action) (bool, runtime.Object, error) {
+				d := a.(kt.DeleteAction)
+				require.Equal(t, "authorizationpolicies", a.GetResource().Resource)
+				require.Equal(t, h.Catalog[0].routeName(), d.GetName())
+				p := d.GetDeleteOptions().Preconditions
+				require.EqualValues(t, "AuthorizationPolicy", *p.UID)
+				require.Equal(t, "4", *p.ResourceVersion)
+				deletes++
+				if scenario == "conflict" {
+					return true, nil, conflict
+				}
+				return true, nil, nil
+			})
+			var active []Grant
+			if scenario == "still active" || scenario == "no new grant" || scenario == "guard no grants" {
+				active = h.Catalog
+			}
+			if scenario == "one caller withdrawn" {
+				active = h.Catalog[:1]
+			}
+			scope := h
+			scope.withdrawOnly = scenario == "guard drift" || scenario == "guard no grants"
+			stable, err := scope.Reconcile(t.Context(), k, dc, active)
+			require.Error(t, err)
+			require.False(t, stable)
+			if scenario == "conflict" {
+				require.ErrorIs(t, err, conflict)
+			}
+			if scenario == "withdraw" || scenario == "conflict" || scenario == "one caller withdrawn" || scenario == "guard drift" {
+				require.Equal(t, 1, deletes)
+			} else {
+				require.Zero(t, deletes)
+			}
+			for _, a := range dc.Actions() {
+				require.Contains(t, []string{"list", "delete"}, a.GetVerb())
+			}
+		})
+	}
+}
