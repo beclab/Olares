@@ -260,7 +260,7 @@ spec:
          (namespaceObject != null && has(namespaceObject.metadata.labels) && ['applications.app.bytetrade.io/name','bytetrade.io/ns-owner',
          'bytetrade.io/ns-shared','app.bytetrade.io/app-shared'].exists(k, k in namespaceObject.metadata.labels))) &&
         ((has(object.spec.serviceAccountName) &&
-          ((request.namespace == 'os-framework' && object.spec.serviceAccountName in ['app-service-runtime','bfl-vault','authelia-backend','market-sa','provider-sa','files-server']) ||
+          ((request.namespace == 'os-framework' && object.spec.serviceAccountName in ['app-service-runtime','bfl-vault','authelia-backend','market-sa','provider-sa','files-server','backup-cluster-view']) ||
            (request.namespace == 'os-protected' && object.spec.serviceAccountName in ['infisical-sa','integration']) ||
            (request.namespace.startsWith('user-space-') && object.spec.serviceAccountName in ['bfl-login','bfl-wizard','system-frontend','bytetrade-controller']) ||
            variables.gateway)) ||
