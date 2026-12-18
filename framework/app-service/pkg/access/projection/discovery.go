@@ -17,7 +17,7 @@ import (
 // published listener and every route name, even after the last caller
 // leaves. This lets revocation proceed without a running source workload.
 func discover(ctx context.Context, r access.Registry, a access.Authority, uid types.UID, now time.Time) (Installation, error) {
-	i := Installation{Approver: a.Writers[access.Approver], EvidenceUntil: now.UTC().Truncate(5 * time.Minute).Add(10 * time.Minute)}
+	i := Installation{Approver: a.Writers[access.Executor], EvidenceUntil: now.UTC().Truncate(5 * time.Minute).Add(10 * time.Minute)}
 	spaces := slices.Sorted(maps.Keys(a.Fences))
 	mesh := map[string]*MeshHandoff{}
 	for _, ns := range spaces {

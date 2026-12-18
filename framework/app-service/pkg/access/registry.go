@@ -49,7 +49,7 @@ func stringAt(o *unstructured.Unstructured, path ...string) string {
 }
 
 // status writes use the resourceVersion from the corresponding read. Admission
-// separates the approver's decision from the issuer's single assignment.
+// separates the decision from the single policy assignment.
 func (r Registry) status(ctx context.Context, plural string, o *unstructured.Unstructured, key string, value map[string]any) (*unstructured.Unstructured, error) {
 	next := o.DeepCopy()
 	if err := unstructured.SetNestedMap(next.Object, value, "status", key); err != nil {

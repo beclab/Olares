@@ -78,7 +78,7 @@ spec:
             properties:
               issuance:
                 type: object
-                description: Issuer reservation followed by a single policy binding or final revocation.
+                description: Controller reservation followed by a single policy binding or final revocation.
                 required: [phase]
                 properties:
                   phase: {type: string, enum: [Reserved, Bound, Revoked]}
@@ -100,7 +100,7 @@ spec:
                      (!has(self.policyUID) || self.policyUID == oldSelf.policyUID))
                   message: An issuance can only be bound once or revoked.
               decision:
-                description: Approver-owned decision. Withdrawal retains the complete approval receipt.
+                description: Automatic or manual decision. Withdrawal retains the complete approval receipt.
                 properties:
                   outcome:
                     enum:
@@ -109,7 +109,7 @@ spec:
                     - Withdrawn
                     type: string
                   approverUID:
-                    description: UID of the enrolled approval service account.
+                    description: UID of the enrolled traffic controller for this approval.
                     type: string
                     minLength: 1
                     maxLength: 128

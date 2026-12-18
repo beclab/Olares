@@ -189,15 +189,15 @@ rules:
   - {apiGroups: [rbac.authorization.k8s.io], resources: [roles, rolebindings, clusterroles, clusterrolebindings], verbs: [create]}
   - apiGroups: [rbac.authorization.k8s.io]
     resources: [clusterroles]
-    resourceNames: [olares-traffic-policy-controller-runtime, olares-access-identity-reader]
+    resourceNames: [olares-traffic-policy-controller-runtime]
     verbs: [get, update]
   - apiGroups: [rbac.authorization.k8s.io]
     resources: [roles]
-    resourceNames: [olares-traffic-policy-controller-runtime, olares-access-identity-reader]
+    resourceNames: [olares-traffic-policy-controller-runtime]
     verbs: [get, update, escalate, bind]
   - apiGroups: [rbac.authorization.k8s.io]
     resources: [rolebindings, clusterrolebindings]
-    resourceNames: [olares-traffic-policy-controller-runtime, olares-access-identity-reader]
+    resourceNames: [olares-traffic-policy-controller-runtime]
     verbs: [get, update]
   - {apiGroups: [rbac.authorization.k8s.io], resources: [clusterroles], resourceNames: [olares-application-credentials, olares-application-releases, olares-tenant-inputs], verbs: [bind]}
   - {apiGroups: [rbac.authorization.k8s.io], resources: [rolebindings], resourceNames: [olares-application-credentials, olares-application-releases, olares-tenant-inputs], verbs: [list, get, delete]}
