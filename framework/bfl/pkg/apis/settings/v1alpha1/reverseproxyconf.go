@@ -17,7 +17,6 @@ import (
 	"bytetrade.io/web3os/bfl/pkg/utils"
 	"bytetrade.io/web3os/bfl/pkg/utils/certmanager"
 	"bytetrade.io/web3os/bfl/pkg/utils/k8sutil"
-	appv1alpha1 "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
 
 	iamV1alpha2 "github.com/beclab/api/iam/v1alpha2"
 	"github.com/emicklei/go-restful"
@@ -33,12 +32,10 @@ import (
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	"k8s.io/utils/pointer"
-	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 type ReverseProxyConfigurator struct {
 	kubeClient   kubernetes.Interface
-	ctrlClient   ctrlclient.Client
 	userOp       *operator.UserOperator
 	cm           certmanager.Interface
 	user         *iamV1alpha2.User
@@ -102,17 +99,9 @@ func NewReverseProxyConfigurator() (*ReverseProxyConfigurator, error) {
 	if err != nil {
 		return nil, errors.Wrap(err, "failed to get kubernetes client")
 	}
-	controllerClient, err := ctrlclient.New(restConfig, ctrlclient.Options{})
-	if err != nil {
-		return nil, errors.Wrap(err, "failed to get controller client")
-	}
-	if err = appv1alpha1.AddToScheme(controllerClient.Scheme()); err != nil {
-		return nil, errors.Wrap(err, "failed to add apps to scheme")
-	}
 	cm := certmanager.NewCertManager(constants.TerminusName(terminusName))
 	return &ReverseProxyConfigurator{
 		kubeClient:   kubeClient,
-		ctrlClient:   controllerClient,
 		userOp:       userOp,
 		cm:           cm,
 		user:         user,
@@ -246,74 +235,6 @@ func (configurator *ReverseProxyConfigurator) markApplied(ctx context.Context, c
 	return err
 }
 
-func (configurator *ReverseProxyConfigurator) setProxyTypeForRelevantComponents(ctx context.Context, proxyType string) error {
-	if configurator.userOp.GetUserAnnotation(configurator.user, constants.UserAnnotationReverseProxyType) != proxyType {
-		err := configurator.userOp.UpdateAnnotation(configurator.user, constants.UserAnnotationReverseProxyType, proxyType)
-		if err != nil {
-			return errors.Wrap(err, "failed to set reverse proxy type annotation to user")
-		}
-	}
-	appList := &appv1alpha1.ApplicationList{}
-	err := configurator.ctrlClient.List(ctx, appList)
-	if err != nil {
-		return errors.Wrap(err, "failed to list applications")
-	}
-	for i := range appList.Items {
-		app := &appList.Items[i]
-		isShared := appv1alpha1.IsShared(app)
-		// v1/v2: only this user's apps. shared: every app, but we only care
-		// when this user has a customDomain overlay.
-		if !isShared && app.Spec.Owner != constants.Username {
-			continue
-		}
-
-		effSettings := app.EffectiveSettings(constants.Username)
-		customDomainSettingsStr, ok := effSettings[constants.ApplicationCustomDomain]
-		if !ok || customDomainSettingsStr == "" {
-			continue
-		}
-		customDomainSettings := make(map[string]map[string]string)
-		err = json.Unmarshal([]byte(customDomainSettingsStr), &customDomainSettings)
-		if err != nil {
-			log.Errorf("failed to unmarshal custom domain settings of app %s: %w", app.Name, err)
-			continue
-		}
-		for _, entry := range customDomainSettings {
-			// if the app does not have a custom domain, a reverse proxy type switch wouldn't matter
-			if thirdPartyDomain, ok := entry[constants.ApplicationThirdPartyDomain]; !ok || thirdPartyDomain == "" {
-				continue
-			}
-			// if the app has already been synced with the same type of reverse proxy, e.g., a change of the FRP server
-			// no need to sync again
-			if entry[constants.ApplicationReverseProxyType] == proxyType {
-				continue
-			}
-			entry[constants.ApplicationReverseProxyType] = proxyType
-			entry[constants.ApplicationCustomDomainCnameStatus] = constants.CustomDomainCnameStatusPending
-		}
-		customDomainSettingsByte, err := json.Marshal(customDomainSettings)
-		if err != nil {
-			return errors.Wrapf(err, "failed to marshal custom domain settings of app %s", app.Name)
-		}
-
-		if isShared {
-			if app.Spec.UserSettings == nil {
-				app.Spec.UserSettings = make(map[string]map[string]string)
-			}
-			if app.Spec.UserSettings[constants.Username] == nil {
-				app.Spec.UserSettings[constants.Username] = make(map[string]string)
-			}
-			app.Spec.UserSettings[constants.Username][constants.ApplicationCustomDomain] = string(customDomainSettingsByte)
-		} else {
-			app.Spec.Settings[constants.ApplicationCustomDomain] = string(customDomainSettingsByte)
-		}
-		if err := configurator.ctrlClient.Update(ctx, app); err != nil {
-			return errors.Wrapf(err, "failed to update reverse proxy type to application %s", app.Name)
-		}
-	}
-	return nil
-}
-
 func (configurator *ReverseProxyConfigurator) Configure(ctx context.Context) (err error) {
 	configurator.user, err = configurator.userOp.GetUser("")
 	if err != nil {
@@ -370,9 +291,11 @@ func (configurator *ReverseProxyConfigurator) Configure(ctx context.Context) (er
 		if err != nil {
 			return
 		}
-		err = configurator.setProxyTypeForRelevantComponents(ctx, proxyType)
-		if err != nil {
-			return
+		// The app-service watcher synchronizes affected domain settings.
+		if configurator.userOp.GetUserAnnotation(configurator.user, constants.UserAnnotationReverseProxyType) != proxyType {
+			if err = configurator.userOp.UpdateAnnotation(configurator.user, constants.UserAnnotationReverseProxyType, proxyType); err != nil {
+				return
+			}
 		}
 		if !conf.ExternalNetworkOff {
 			err = errors.Wrap(configurator.configureDNS(publicIP, localIP, publicCName), "failed to configure DNS")
