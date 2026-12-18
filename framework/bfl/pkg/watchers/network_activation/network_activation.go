@@ -258,6 +258,7 @@ func (s *Subscriber) ensureL4ProxyDeployment(ctx context.Context) error {
 	return s.waitDeploymentReadyOnce(ctx, namespace, settingsv1alpha1.L4ProxyDeploymentName, settingsv1alpha1.L4ProxyDeploymentReplicas)
 }
 
+var entryTag = regexp.MustCompile("^beclab/l4-bfl-proxy:[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}$")
 var entryImage = regexp.MustCompile("^beclab/l4-bfl-proxy@sha256:[a-f0-9]{64}$")
 
 // A legacy Deployment must still be the BFL-owned host-network proxy. Keep
@@ -271,6 +272,10 @@ func upgradeEntry(d *appsv1.Deployment, image string) (bool, error) {
 		return false, fmt.Errorf("unexpected L4 deployment")
 	}
 	c := &p.Containers[0]
+	// The CLI owns image upgrades. Only migrate the selected release in place.
+	if c.Image != image && (c.Image != os.Getenv("TRAFFIC_ENTRY_L4_TAG") || !entryTag.MatchString(c.Image) || c.Image == "beclab/l4-bfl-proxy:latest") {
+		return false, fmt.Errorf("waiting for the release L4 image")
+	}
 	found := false
 	for _, e := range c.Env {
 		if e.Name == "TRAFFIC_ENTRY_MTLS" {
@@ -280,13 +285,12 @@ func upgradeEntry(d *appsv1.Deployment, image string) (bool, error) {
 			found = true
 		}
 	}
-	if found && c.Image == image && p.ServiceAccountName == name && p.AutomountServiceAccountToken != nil && *p.AutomountServiceAccountToken {
+	if found && p.ServiceAccountName == name && p.AutomountServiceAccountToken != nil && *p.AutomountServiceAccountToken {
 		return false, nil
 	}
 	if !found {
 		c.Env = append(c.Env, corev1.EnvVar{Name: "TRAFFIC_ENTRY_MTLS", Value: "true"})
 	}
-	c.Image = image
 	p.ServiceAccountName = name
 	p.DeprecatedServiceAccount = name
 	p.AutomountServiceAccountToken = pointer.Bool(true)
