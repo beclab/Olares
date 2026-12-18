@@ -94,6 +94,7 @@ func (l *linuxInstallPhaseBuilder) installTerminus() phase {
 		&terminus.InstallAccountModule{},
 		&terminus.InstallSettingsModule{},
 		&terminus.InstallTrafficPolicyModule{},
+		&terminus.InstallLinkerdModule{},
 		&terminus.InstallOsSystemModule{},
 		// WSL shares this builder but is not a preinstall target: its system
 		// phase publishes no declaration, so a materialized cache would have
