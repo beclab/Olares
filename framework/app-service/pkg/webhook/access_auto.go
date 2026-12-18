@@ -208,7 +208,8 @@ func (wh *Webhook) syncAccess(ctx context.Context, c client.Client, ca []byte, u
 // chains. Once enrolled a namespace survives application uninstall so that
 // the executor can revoke grants. A recreated namespace never inherits it.
 func managedSpaces(ctx context.Context, r access.Registry, scope map[string]access.Fence, uidOfControl types.UID) (map[string]string, error) {
-	candidates := map[string]bool{frameworkNS: true}
+	const protected = "os-protected"
+	candidates := map[string]bool{frameworkNS: true, protected: true}
 	for ns, f := range scope {
 		candidates[ns] = f.Mesh
 	}
@@ -264,7 +265,7 @@ func managedSpaces(ctx context.Context, r access.Registry, scope map[string]acce
 		if ns.UID == "" || ns.DeletionTimestamp != nil || ns.Status.Phase != core.NamespaceActive || scope[name].UID != "" && scope[name].UID != ns.UID {
 			return nil, fmt.Errorf("unstable namespace %s", name)
 		}
-		if name != frameworkNS && scope[name].UID == "" {
+		if name != frameworkNS && name != protected && scope[name].UID == "" {
 			registered := false
 			for _, src := range sources[name] {
 				w, err := r.Source(ctx, name, ns.UID, src)
