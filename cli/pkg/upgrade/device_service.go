@@ -11,6 +11,7 @@ import (
 	"github.com/beclab/Olares/cli/pkg/core/connector"
 	"github.com/beclab/Olares/cli/pkg/core/logger"
 	"github.com/beclab/Olares/cli/pkg/core/task"
+	"github.com/google/uuid"
 	appsv1 "k8s.io/api/apps/v1"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -32,16 +33,16 @@ const (
 	deviceContainer      = "device"
 	deviceImportSA       = "device-import"
 	settingsSecret       = "user-service-secrets"
-	projectedAnnotation  = "lldap.bytetrade.io/projected"
+	userUUIDAnnotation   = "bytetrade.io/lldap-user-uuid"
 	lldapSwitchesConfig  = "lldap-switches"
 	lldapSwitchNamespace = common.NamespaceOsPlatform
 )
 
-// Keep the LLDAP-specific steps disabled until their counterparts ship.
+// User CRD projection is independent of the later LLDAP switch update.
 var deviceUpgradeGates = struct {
 	projection    bool
 	lldapSwitches bool
-}{}
+}{projection: true}
 
 var iamUsersGVR = schema.GroupVersionResource{Group: "iam.kubesphere.io", Version: "v1alpha2", Resource: "users"}
 
@@ -166,7 +167,7 @@ type waitForSessionProjection struct {
 
 func (a *waitForSessionProjection) Execute(runtime connector.Runtime) error {
 	if !deviceUpgradeGates.projection {
-		logger.Info("session projection check is not enabled in this release, skipping")
+		logger.Info("User CRD projection check is not enabled in this release, skipping")
 		return nil
 	}
 	c, err := newDeviceClients()
@@ -178,7 +179,7 @@ func (a *waitForSessionProjection) Execute(runtime connector.Runtime) error {
 	return checkSessionProjection(ctx, c.dyn)
 }
 
-// checkSessionProjection fails until every user carries the projector's mark.
+// checkSessionProjection fails until every User CRD carries a canonical, non-zero LLDAP UUID.
 func checkSessionProjection(ctx context.Context, dyn dynamic.Interface) error {
 	list, err := dyn.Resource(iamUsersGVR).List(ctx, metav1.ListOptions{})
 	if err != nil {
@@ -186,12 +187,14 @@ func checkSessionProjection(ctx context.Context, dyn dynamic.Interface) error {
 	}
 	var pending []string
 	for _, u := range list.Items {
-		if u.GetAnnotations()[projectedAnnotation] != "true" {
+		value := u.GetAnnotations()[userUUIDAnnotation]
+		id, err := uuid.Parse(value)
+		if err != nil || id == uuid.Nil || id.String() != value {
 			pending = append(pending, u.GetName())
 		}
 	}
 	if len(pending) > 0 {
-		return fmt.Errorf("sessions of %d user(s) not projected yet: %s", len(pending), strings.Join(pending, ", "))
+		return fmt.Errorf("%d User CRD(s) missing a valid LLDAP UUID: %s", len(pending), strings.Join(pending, ", "))
 	}
 	return nil
 }

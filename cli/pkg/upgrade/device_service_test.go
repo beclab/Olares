@@ -44,12 +44,9 @@ func TestAutheliaTakesOverAfterFrameworkAndBeforeUserUpgrade(t *testing.T) {
 	}
 }
 
-// The gated steps wait for components that have not shipped; until then they
-// must do nothing, not even reach for a cluster.
-func TestGatedDeviceStepsAreSkippedWhileTheirGatesAreOff(t *testing.T) {
-	require.False(t, deviceUpgradeGates.projection)
+func TestDeviceUpgradeEnablesOnlyUserProjection(t *testing.T) {
+	require.True(t, deviceUpgradeGates.projection)
 	require.False(t, deviceUpgradeGates.lldapSwitches)
-	assert.NoError(t, new(waitForSessionProjection).Execute(nil))
 	assert.NoError(t, new(enableLLDAPSwitches).Execute(nil))
 }
 
@@ -104,11 +101,35 @@ func usersClient(objs ...runtime.Object) *dynfake.FakeDynamicClient {
 
 func TestSessionProjectionWaitsForEveryUser(t *testing.T) {
 	ctx := context.Background()
-	done := map[string]string{projectedAnnotation: "true"}
-	err := checkSessionProjection(ctx, usersClient(iamUser("alice", done), iamUser("bob", nil)))
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "bob")
-	assert.NoError(t, checkSessionProjection(ctx, usersClient(iamUser("alice", done), iamUser("bob", done))))
+	const key = "bytetrade.io/lldap-user-uuid"
+	alice := iamUser("alice", map[string]string{key: "70fdc7c7-b099-3a9f-a0ce-916a88690cee"})
+	for name, annotations := range map[string]map[string]string{
+		"missing":       nil,
+		"legacy marker": {"lldap.bytetrade.io/projected": "true"},
+		"empty":         {key: ""},
+		"invalid":       {key: "true"},
+		"nil UUID":      {key: "00000000-0000-0000-0000-000000000000"},
+		"compact":       {key: "70fdc7c7b0993a9fa0ce916a88690cee"},
+		"uppercase":     {key: "70FDC7C7-B099-3A9F-A0CE-916A88690CEE"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := checkSessionProjection(ctx, usersClient(alice, iamUser("bob", annotations)))
+			require.ErrorContains(t, err, "bob")
+			assert.NotContains(t, err.Error(), "alice")
+		})
+	}
+	bob := iamUser("bob", map[string]string{key: "b5e06100-30a2-35a2-8a8b-48fc7cbdc00b"})
+	require.NoError(t, checkSessionProjection(ctx, usersClient(alice, bob)))
+	require.NoError(t, checkSessionProjection(ctx, usersClient()))
+}
+
+func TestSessionProjectionPropagatesListFailure(t *testing.T) {
+	dyn := usersClient()
+	expected := errors.New("cannot list users")
+	dyn.PrependReactor("list", "users", func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, expected
+	})
+	require.ErrorIs(t, checkSessionProjection(context.Background(), dyn), expected)
 }
 
 func devicePod(name string, ready bool) *corev1.Pod {
