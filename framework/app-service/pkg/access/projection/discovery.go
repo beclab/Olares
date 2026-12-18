@@ -16,7 +16,7 @@ import (
 // Build a bounded snapshot from the current protected scope. Keep every
 // published listener and every route name, even after the last caller
 // leaves. This lets revocation proceed without a running source workload.
-func discover(ctx context.Context, r access.Registry, a access.Authority, uid types.UID, now time.Time) (Installation, error) {
+func discoverFrom(ctx context.Context, r access.Registry, a access.Authority, uid types.UID, now time.Time, c access.Catalog) (Installation, error) {
 	i := Installation{Approver: a.Writers[access.Executor], EvidenceUntil: now.UTC().Truncate(5 * time.Minute).Add(10 * time.Minute)}
 	spaces := slices.Sorted(maps.Keys(a.Fences))
 	mesh := map[string]*MeshHandoff{}
@@ -40,10 +40,6 @@ func discover(ctx context.Context, r access.Registry, a access.Authority, uid ty
 		if f.Mesh {
 			mesh[ns] = &MeshHandoff{Handoff: h, EntryRoutes: f.EntryRoutes}
 		}
-	}
-	c, err := r.Catalog(ctx)
-	if err != nil {
-		return Installation{}, err
 	}
 	i.bindingErr = r.Bind(ctx, a, c)
 	targets := map[string]access.Receiver{}
@@ -84,7 +80,6 @@ func discover(ctx context.Context, r access.Registry, a access.Authority, uid ty
 		for _, m := range matches {
 			route := Grant{Listener: listeners[set.GetName()], Match: m}
 			h.Routes = append(h.Routes, route.routeName())
-
 		}
 		// Retain the listener and obsolete route names for revocation, but
 		// never project a caller from conflicting published catalogs.
@@ -120,10 +115,11 @@ func discover(ctx context.Context, r access.Registry, a access.Authority, uid ty
 		if h == nil || len(h.Listeners) == 0 {
 			continue
 		}
-		h.Digest, err = h.CatalogDigest()
+		digest, err := h.CatalogDigest()
 		if err != nil {
 			return Installation{}, err
 		}
+		h.Digest = digest
 		i.Mesh = append(i.Mesh, *h)
 	}
 	return i, nil
