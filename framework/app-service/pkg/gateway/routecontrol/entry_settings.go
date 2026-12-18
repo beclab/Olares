@@ -149,6 +149,7 @@ func (b EntryBinding) settingsRules(route, policy *unstructured.Unstructured) er
 		rules = append(rules, map[string]any{
 			"matches":     matches,
 			"backendRefs": []any{entryBackend(dst.namespace, dst.service, dst.port)},
+			"timeouts":    businessTimeouts(),
 			"filters": []any{
 				map[string]any{"type": "RequestHeaderModifier", "requestHeaderModifier": map[string]any{
 					"remove": []any{"authorization", "cookie", "x-authorization", "proxy-authorization", "remote-user", "remote-groups", "x-original-url", "x-original-method", "x-forwarded-user", "x-http-method-override", "x-method-override", "x-http-method", "l5d-dst-override", "l5d-client-id", "x-envoy-original-path", "x-rewrite-url"},
