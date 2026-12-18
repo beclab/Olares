@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strings"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/access"
 	apps "k8s.io/api/apps/v1"
@@ -18,6 +19,20 @@ import (
 const entryProxy = "l4-bfl-proxy"
 
 var entryProxyImage = regexp.MustCompile("^beclab/l4-bfl-proxy@sha256:[a-f0-9]{64}$")
+
+var entryProxyTag = regexp.MustCompile("^beclab/l4-bfl-proxy:[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}$")
+
+// The 1.12.9 CLI updates the Deployment by tag. Only advertise nodes
+// actually running the digest the installer resolved for that tag.
+func proxyDigest(status core.PodStatus, image string) bool {
+	for _, container := range status.ContainerStatuses {
+		if container.Name == "proxy" {
+			id := strings.TrimPrefix(container.ImageID, "docker-pullable://")
+			return strings.TrimPrefix(id, "docker.io/") == image || id == strings.TrimPrefix(image, "beclab/l4-bfl-proxy@")
+		}
+	}
+	return false
+}
 
 func proxySpec(p *core.PodSpec, image string) bool {
 	if !p.HostNetwork || p.ServiceAccountName != entryProxy || len(p.Containers) != 1 {
@@ -53,7 +68,11 @@ func entryHosts(ctx context.Context, c client.Reader, pin types.UID) ([]string, 
 	if err := c.Get(ctx, client.ObjectKey{Namespace: ns, Name: entryProxy}, &deploy); err != nil {
 		return nil, client.IgnoreNotFound(err)
 	}
-	if deploy.UID == "" || deploy.DeletionTimestamp != nil || !proxySpec(&deploy.Spec.Template.Spec, image) {
+	ref := image
+	if tag := release.Data["proxyTag"]; tag != "beclab/l4-bfl-proxy:latest" && entryProxyTag.MatchString(tag) && proxySpec(&deploy.Spec.Template.Spec, tag) {
+		ref = tag
+	}
+	if deploy.UID == "" || deploy.DeletionTimestamp != nil || !proxySpec(&deploy.Spec.Template.Spec, ref) {
 		return nil, nil
 	}
 	var list core.PodList
@@ -66,7 +85,7 @@ func entryHosts(ctx context.Context, c client.Reader, pin types.UID) ([]string, 
 	var hosts []string
 	for i := range list.Items {
 		p := &list.Items[i]
-		if p.UID == "" || p.DeletionTimestamp != nil || p.Status.Phase != core.PodRunning || p.Spec.NodeName == "" || p.Status.HostIP == "" || p.Status.HostIP != p.Status.PodIP || !proxySpec(&p.Spec, image) {
+		if p.UID == "" || p.DeletionTimestamp != nil || p.Status.Phase != core.PodRunning || p.Spec.NodeName == "" || p.Status.HostIP == "" || p.Status.HostIP != p.Status.PodIP || !proxySpec(&p.Spec, ref) || (ref != image && !proxyDigest(p.Status, image)) {
 			continue
 		}
 		ref := meta.GetControllerOf(p)
