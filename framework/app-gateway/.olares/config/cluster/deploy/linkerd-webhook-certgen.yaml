@@ -257,7 +257,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: webhook-certgen
-          image: beclab/linkerd-pki-guardian@sha256:cb033b1226ec9de34a0300524e8bed16676ee6bc34c1aae88b221064657846e6
+          image: beclab/linkerd-pki-guardian@sha256:3ba030f72c0eaaca050271d0270c13b18daf7dc8d930ee04bc9344ed763de2cb
           imagePullPolicy: IfNotPresent
           command:
             - /usr/local/bin/linkerd-pki-guardian

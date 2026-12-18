@@ -106,7 +106,7 @@ spec:
         runAsUser: 0
       containers:
       - name: tapr-sysevent
-        image: beclab/sys-event@sha256:06fbec6b5a1aaae695a31735058bfa8dc173266514908b4f95b88aba6dedf135
+        image: beclab/sys-event@sha256:6effa26c8eb6b9303ee0f4703dc91e10c072fcf21d4f9e490b355652c561d3aa
         imagePullPolicy: IfNotPresent
 
 ---
