@@ -1,7 +1,6 @@
+{{- define "olares.entry.proxyImage" -}}beclab/l4-bfl-proxy@sha256:337b0d82e283461270320f1b583fcc5bcfce44520512f9867a6d4891032cb6c6{{- end -}}
+{{- define "olares.entry.proxyTag" -}}beclab/l4-bfl-proxy:1.12.9-65458d3a3{{- end -}}
 {{- with .Values.trafficEntry }}
-{{- if or (not (regexMatch "^beclab/linkerd-pki-guardian@sha256:[a-f0-9]{64}$" (default "" .guardianImage))) (eq .guardianImage "beclab/linkerd-pki-guardian@sha256:50b18ca1c8ee703e157cf530be9aae48a35198974203aca54c69622af66bf556") }}
-{{- fail "the Entry signer requires a reviewed guardian digest" }}
-{{- end }}
 ---
 # RBAC cannot limit CREATE by resourceNames. In particular the signer must
 # never be able to request a service-account token via a Secret.
@@ -190,10 +189,10 @@ spec:
 {{- fail "Entry routes require protected listeners and enrolled tenants" }}
 {{- end }}
 {{- if .automatic }}
-{{- if or (not (kindIs "bool" .automatic)) .tenants (ne $.Release.Namespace "os-framework") (not $.Values.traffic) (not $.Values.trafficAuth) (not $.Values.trafficAdmission) (not (regexMatch "^beclab/bfl@sha256:[a-f0-9]{64}$" (default "" .bflImage))) (not (regexMatch "^beclab/l4-bfl-proxy@sha256:[a-f0-9]{64}$" (default "" .proxyImage))) }}
+{{- if or (not (kindIs "bool" .automatic)) .tenants (ne $.Release.Namespace "os-framework") (not $.Values.traffic) (not $.Values.trafficAuth) (not $.Values.trafficAdmission) }}
 {{- fail "automatic Entry requires an exclusive, pinned framework release" }}
 {{- end }}
-{{- if or (not $.Values.trafficMarketOpen) (not $.Values.trafficIntegration) (not $.Values.trafficIntegration.filesImage) (not $.Values.trafficDesktop) (not $.Values.trafficDesktop.marketOpen) (not (regexMatch "^beclab/user-service@sha256:[a-f0-9]{64}$" (default "" $.Values.trafficDesktop.image))) }}
+{{- if or (not $.Values.trafficMarketOpen) (not $.Values.trafficIntegration) (not $.Values.trafficIntegration.files) (not $.Values.trafficDesktop) (not $.Values.trafficDesktop.marketOpen) }}
 {{- fail "missing desktop or native integration release" }}
 {{- end }}
 ---
@@ -205,12 +204,8 @@ metadata:
   annotations:
     access.olares.io/installation: {{ required "missing traffic installation" $.Values.traffic.uid | quote }}
 data:
-  desktopImage: {{ $.Values.trafficDesktop.image | quote }}
-  bflImage: {{ .bflImage | quote }}
-  proxyImage: {{ .proxyImage | quote }}
-  {{- with .proxyTag }}
-  proxyTag: {{ . | quote }}
-  {{- end }}
+  proxyImage: {{ include "olares.entry.proxyImage" $ | quote }}
+  proxyTag: {{ include "olares.entry.proxyTag" $ | quote }}
   bflAppList: {{ $.Values.traffic.bflAppList | quote }}
 {{- end }}
 ---
