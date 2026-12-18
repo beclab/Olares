@@ -15,9 +15,11 @@ import (
 	"github.com/beclab/Olares/cli/pkg/core/task"
 	"github.com/beclab/Olares/cli/pkg/core/util"
 	settingstemplates "github.com/beclab/Olares/cli/pkg/terminus/templates"
+	"github.com/beclab/Olares/cli/pkg/trafficpolicy"
 	"github.com/beclab/Olares/cli/pkg/utils"
 	"github.com/pkg/errors"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 type SetSettingsValues struct {
@@ -102,8 +104,15 @@ func (t *InstallSettings) Execute(runtime connector.Runtime) error {
 	if err := utils.UpgradeCharts(ctx, actionConfig, settings, common.ChartNameSettings, settingsPath, "", ns, nil, false); err != nil {
 		return err
 	}
-
-	return nil
+	enabled, err := HasTrafficRelease(runtime.GetInstallerDir())
+	if err != nil || !enabled {
+		return err
+	}
+	c, err := client.New(config, client.Options{})
+	if err != nil {
+		return err
+	}
+	return trafficpolicy.BindFirstTenant(ctx, c, t.KubeConf.Arg.User.UserName)
 }
 
 type InstallSettingsModule struct {
