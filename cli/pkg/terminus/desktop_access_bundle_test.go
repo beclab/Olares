@@ -18,6 +18,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/apimachinery/pkg/util/yaml"
 	"k8s.io/client-go/tools/clientcmd"
 	"k8s.io/utils/ptr"
@@ -91,15 +92,37 @@ func TestPackagedDesktopAccess(t *testing.T) {
 			if key.Name == "market-api-v1" {
 				port, _, _ := unstructured.NestedString(obj.Object, "spec", "target", "portName")
 				require.Equal(t, "appstore-backend", port)
-				for _, name := range []string{strings.Repeat("a", 63), strings.Repeat("a", 64), "invalid_port"} {
-					cp := obj.DeepCopy()
-					require.NoError(t, unstructured.SetNestedField(cp.Object, name, "spec", "target", "portName"))
-					err := c.Create(ctx, cp, client.DryRunAll)
-					if len(name) == 63 {
-						require.NoError(t, err)
-					} else {
-						require.True(t, apierrors.IsInvalid(err), "%v", err)
-					}
+				// A ServicePort name and a named targetPort use different Kubernetes validators.
+				for _, tc := range []struct {
+					name            string
+					service, target bool
+				}{
+					{strings.Repeat("a", 15), true, true},
+					{port, true, false},
+					{strings.Repeat("a", 63), true, false},
+					{strings.Repeat("a", 64), false, false},
+					{"invalid_port", false, false},
+				} {
+					t.Run("port-"+tc.name, func(t *testing.T) {
+						check := func(o client.Object, allowed bool, field string) {
+							err := c.Create(ctx, o, client.DryRunAll, &client.CreateOptions{FieldValidation: metav1.FieldValidationStrict})
+							if allowed {
+								require.NoError(t, err)
+								return
+							}
+							require.True(t, apierrors.IsInvalid(err), "%v", err)
+							require.ErrorContains(t, err, field)
+						}
+						cp := obj.DeepCopy()
+						require.NoError(t, unstructured.SetNestedField(cp.Object, tc.name, "spec", "target", "portName"))
+						check(cp, tc.service, "spec.target.portName")
+						svc := &core.Service{ObjectMeta: metav1.ObjectMeta{Name: "port-contract", Namespace: "os-app-access"},
+							Spec: core.ServiceSpec{Ports: []core.ServicePort{{Name: tc.name, Port: 81, TargetPort: intstr.FromInt(8080)}}}}
+						check(svc.DeepCopy(), tc.service, "spec.ports[0].name")
+						svc.Spec.Ports[0].Name = "http"
+						svc.Spec.Ports[0].TargetPort = intstr.FromString(tc.name)
+						check(svc, tc.target, "spec.ports[0].targetPort")
+					})
 				}
 			}
 			if key.Name == "vault-auth-access" {
