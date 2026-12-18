@@ -6,6 +6,7 @@ metadata:
 spec:
   policyTypes: [Ingress]
   podSelector:
+    matchLabels: {linkerd.io/control-plane-ns: os-mesh}
     matchExpressions:
       - {key: linkerd.io/control-plane-component, operator: In, values: [identity, destination]}
   ingress:
@@ -14,7 +15,8 @@ spec:
           podSelector:
             matchLabels: {linkerd.io/control-plane-ns: os-mesh}
       ports:
-        - {protocol: TCP, port: 8080}
-        - {protocol: TCP, port: 8086}
-        - {protocol: TCP, port: 8090}
+        - {protocol: TCP, port: ident-grpc}
+        - {protocol: TCP, port: dest-grpc}
+        - {protocol: TCP, port: policy-grpc}
+        # Native sidecars declare this listener in initContainers.
         - {protocol: TCP, port: 4143}
