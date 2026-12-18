@@ -152,6 +152,9 @@ spec:
     kind: Gateway
     name: app-gateway
     sectionName: l4-mtls
+  timeout:
+    http:
+      streamIdleTimeout: 3600s
   headers:
     earlyRequestHeaders:
       remove: [x-bfl-user, x-caller-user, x-caller-appid, x-olares-caller-jwt, remote-user, remote-groups, remote-name, remote-email, remote-access-token, authelia-nonce]
