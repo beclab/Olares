@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -28,7 +29,6 @@ import (
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/metadata"
 	"k8s.io/client-go/rest"
-	"k8s.io/klog/v2"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
@@ -47,6 +47,7 @@ type executor struct {
 	catalog *Catalog
 	kube    kubernetes.Interface
 	reader  client.Reader
+	state   networkState
 }
 
 func Run(ctx context.Context, cfg *rest.Config, id Identity, probeAddress string) error {
@@ -75,7 +76,7 @@ func Run(ctx context.Context, cfg *rest.Config, id Identity, probeAddress string
 	if err != nil {
 		return err
 	}
-	e := executor{id, c, k, r}
+	e := executor{Identity: id, catalog: c, kube: k, reader: r}
 	// No inventory is acknowledged until the API server rejects the executor's
 	// own invalid dry run. This also catches disabled admission plugins.
 	probe := &net.NetworkPolicy{ObjectMeta: meta.ObjectMeta{Name: "olares-guard-probe", Namespace: ControlNamespace}}
@@ -92,7 +93,7 @@ func Run(ctx context.Context, cfg *rest.Config, id Identity, probeAddress string
 	serverErr := make(chan error, 1)
 	go func() { serverErr <- server.ListenAndServe() }()
 
-	events := make(chan struct{}, 1)
+	events := &namespaceQueue{}
 	run, cancel := context.WithCancel(ctx)
 	defer cancel()
 	for _, resource := range []schema.GroupVersionResource{
@@ -101,60 +102,33 @@ func Run(ctx context.Context, cfg *rest.Config, id Identity, probeAddress string
 		app.GroupVersion.WithResource("applications"), app.GroupVersion.WithResource("applicationmanagers"),
 		route.GroupVersion.WithResource("sharedrouteregistries"), gatewayAPI,
 	} {
-		go observe(run, m.Resource(resource), events)
+		go observe(run, m.Resource(resource), resource, events)
 	}
-	go observe(run, m.Resource(endpointSlices).Namespace("os-framework"), events)
-	for ctx.Err() == nil {
-		attempt, end := context.WithTimeout(ctx, syncTimeout)
-		result, err := e.sync(attempt)
-		ready.set(result.baseline && attempt.Err() == nil)
-		end()
-		delay := resyncInterval
-		if err != nil {
-			klog.ErrorS(err, "Network inventory blocked")
-			delay = 5 * time.Second
-		} else if result.awaitingHelm && result.complete {
-			delay = 3 * time.Second
-		} else if !result.complete {
-			delay = 300 * time.Millisecond
-		}
-		select {
-		case err := <-serverErr:
-			return fmt.Errorf("serve readiness: %w", err)
-		case <-ctx.Done():
-			return nil
-		case <-time.After(delay):
-		case <-events:
-			select {
-			case <-time.After(250 * time.Millisecond):
-			case <-ctx.Done():
-				return nil
-			}
-		}
-	}
-	return nil
+	go observe(run, m.Resource(endpointSlices).Namespace("os-framework"), endpointSlices, events)
+	return e.process(run, events, ready, serverErr)
 }
 
 var gatewayAPI = schema.GroupVersionResource{Group: "gateway.networking.k8s.io", Version: "v1", Resource: "gateways"}
 
-// Watches are hints. Any event, reconnect or periodic tick triggers a fresh
-// complete read; an incomplete list is never interpreted as deletion.
-func observe(ctx context.Context, r metadata.ResourceInterface, events chan<- struct{}) {
-	signal := func() {
-		select {
-		case events <- struct{}{}:
-		default:
-		}
-	}
+// The initial watch and reconnects close the gap between snapshots.
+func observe(ctx context.Context, r metadata.ResourceInterface, resource schema.GroupVersionResource, events *namespaceQueue) {
 	for ctx.Err() == nil {
 		w, err := r.Watch(ctx, meta.ListOptions{TimeoutSeconds: ptr.To(int64(300))})
 		if err == nil {
-			signal()
+			events.invalidate()
 			for event := range w.ResultChan() {
 				if event.Type == watch.Error {
 					break
 				}
-				signal()
+				if event.Type == watch.Bookmark {
+					continue
+				}
+				obj, ok := event.Object.(*meta.PartialObjectMetadata)
+				if !ok {
+					events.invalidate()
+					continue
+				}
+				events.add(resource.Resource, obj)
 			}
 			w.Stop()
 		}
@@ -181,13 +155,6 @@ func (e *executor) verify(ctx context.Context) error {
 	}
 	if ns.UID != e.Installation || ns.DeletionTimestamp != nil {
 		return fmt.Errorf("installation replaced")
-	}
-	receipt, err := e.kube.CoreV1().ConfigMaps(ControlNamespace).Get(ctx, Receipt, meta.GetOptions{})
-	if err != nil {
-		return err
-	}
-	if receipt.DeletionTimestamp != nil || receipt.Annotations[InstallationKey] != string(e.Installation) || receipt.Annotations["revision"] != e.Revision {
-		return fmt.Errorf("stale executor revision")
 	}
 	api := e.kube.AdmissionregistrationV1()
 	for _, name := range []string{Guard, meshGuard} {
@@ -254,11 +221,21 @@ func emptySelector(s *meta.LabelSelector) bool {
 	return s == nil || len(s.MatchLabels)+len(s.MatchExpressions) == 0
 }
 
-func (e *executor) inputs(ctx context.Context) (Index, error) {
+func (e *executor) inputs(ctx context.Context, batch changeSet, spaces []core.Namespace) (Index, error) {
 	var apps app.ApplicationList
 	var mgrs app.ApplicationManagerList
 	var routes route.SharedRouteRegistryList
-	for _, l := range []client.ObjectList{&apps, &mgrs, &routes} {
+	// Platform and internal tenant baselines do not consume application
+	// records. Gateway peer selection and cluster-scoped changes do.
+	lists := []client.ObjectList{&routes}
+	wide := batch.all || batch.dependencies || batch.includes("os-gateway")
+	if wide || slices.ContainsFunc(spaces, func(ns core.Namespace) bool {
+		user, _ := security.IsUserInternalNamespaces(ns.Name)
+		return !user && !isInfrastructure(ns.Name)
+	}) {
+		lists = append(lists, &apps, &mgrs)
+	}
+	for _, l := range lists {
 		err := e.reader.List(ctx, l)
 		if apiMeta.IsNoMatchError(err) || apierrors.IsNotFound(err) {
 			return Index{}, fmt.Errorf("application inventory unavailable: %w", err)
@@ -270,6 +247,32 @@ func (e *executor) inputs(ctx context.Context) (Index, error) {
 			return Index{}, fmt.Errorf("partial dependency list")
 		}
 	}
+	if !wide {
+		// The upstream may be in another namespace than the route itself.
+		// Fetch only referenced Services in the selected namespaces.
+		var services []core.Service
+		seen := map[types.NamespacedName]bool{}
+		for i := range routes.Items {
+			r := &routes.Items[i]
+			key := types.NamespacedName{Namespace: r.Spec.Upstream.ServiceNamespace, Name: r.Spec.Upstream.ServiceName}
+			if key.Namespace == "" {
+				key.Namespace = r.Namespace
+			}
+			if !batch.includes(key.Namespace) || seen[key] || key.Name == "" {
+				continue
+			}
+			seen[key] = true
+			svc, err := e.kube.CoreV1().Services(key.Namespace).Get(ctx, key.Name, meta.GetOptions{})
+			if apierrors.IsNotFound(err) {
+				continue
+			}
+			if err != nil {
+				return Index{}, err
+			}
+			services = append(services, *svc)
+		}
+		return BuildIndex(apps.Items, mgrs.Items, routes.Items, services), nil
+	}
 	services, err := e.kube.CoreV1().Services("").List(ctx, meta.ListOptions{})
 	if err != nil {
 		return Index{}, err
@@ -280,40 +283,115 @@ func (e *executor) inputs(ctx context.Context) (Index, error) {
 	return BuildIndex(apps.Items, mgrs.Items, routes.Items, services.Items), nil
 }
 
-func (e *executor) sync(ctx context.Context) (syncResult, error) {
+// Cached values are invalidation hints only. Never authorize from a prior
+// application, route or node snapshot.
+type networkState struct {
+	initialized, completed bool
+	dependencies           map[string]dependency
+	tunnels, addresses     string
+	system                 []core.Namespace
+}
+
+// Application and manager resources are cluster-scoped. A route can also
+// move across namespaces. Compare both sides, including removals and
+// shared chart dependencies, rather than trusting the event namespace.
+type dependency struct {
+	identities          []appIdentity
+	references          []string
+	routes, proxyRoutes map[string]string
+	invalid             bool
+}
+
+func (x Index) dependencyFor(ns *core.Namespace) dependency {
+	in, err := x.For(ns)
+	slices.Sort(in.References)
+	return dependency{x.identities[ns.Name], in.References, in.Routes, in.ProxyRoutes, err != nil}
+}
+
+func (s *networkState) changed(batch *changeSet, x Index, spaces []core.Namespace) {
+	next := make(map[string]dependency, len(spaces))
+	for i := range spaces {
+		ns := &spaces[i]
+		value := x.dependencyFor(ns)
+		next[ns.Name] = value
+		old, ok := s.dependencies[ns.Name]
+		if !ok || !reflect.DeepEqual(old, value) {
+			batch.enqueue(ns.Name)
+		}
+		if !slices.Equal(old.identities, value.identities) {
+			batch.enqueue("os-gateway")
+		}
+	}
+	for ns := range s.dependencies {
+		if _, ok := next[ns]; !ok {
+			batch.enqueue(ns)
+			batch.enqueue("os-gateway")
+		}
+	}
+	s.dependencies = next
+	s.initialized = true
+}
+
+func (state *networkState) invalidateNodes(batch *changeSet, nodes *core.NodeList, tunnels []string) {
+	var addresses []string
+	for _, node := range nodes.Items {
+		if node.UID == "" || node.DeletionTimestamp != nil {
+			continue
+		}
+		for _, addr := range node.Status.Addresses {
+			if addr.Type == core.NodeInternalIP {
+				addresses = append(addresses, addr.Address)
+			}
+		}
+	}
+	slices.Sort(addresses)
+	if hash := digest(tunnels); hash != state.tunnels {
+		batch.all = true
+		state.tunnels = hash
+	}
+	if hash := digest(addresses); hash != state.addresses {
+		batch.enqueue("os-gateway")
+		state.addresses = hash
+	}
+}
+
+func (e *executor) namespaces(ctx context.Context, batch changeSet, state *networkState) ([]core.Namespace, error) {
+	var spaces []core.Namespace
+	if batch.all || batch.dependencies || batch.includes("os-gateway") {
+		list, err := e.kube.CoreV1().Namespaces().List(ctx, meta.ListOptions{})
+		if err != nil {
+			return nil, err
+		}
+		if list.Continue != "" || list.ResourceVersion == "" {
+			return nil, fmt.Errorf("partial namespace inventory")
+		}
+		spaces = list.Items
+		state.system = nil
+		for i := range spaces {
+			ns := &spaces[i]
+			if isInfrastructure(ns.Name) {
+				state.system = append(state.system, core.Namespace{ObjectMeta: meta.ObjectMeta{Name: ns.Name, UID: ns.UID, DeletionTimestamp: ns.DeletionTimestamp}, Status: core.NamespaceStatus{Phase: ns.Status.Phase}})
+			}
+		}
+	} else {
+		for _, name := range slices.Sorted(maps.Keys(batch.names)) {
+			ns, err := e.kube.CoreV1().Namespaces().Get(ctx, name, meta.GetOptions{})
+			if apierrors.IsNotFound(err) {
+				continue
+			}
+			if err != nil {
+				return nil, err
+			}
+			spaces = append(spaces, *ns)
+		}
+	}
+	return spaces, nil
+}
+
+func (e *executor) sync(ctx context.Context, batch changeSet) (syncResult, error) {
 	if err := e.verify(ctx); err != nil {
 		return syncResult{}, err
 	}
-	spaces, err := e.kube.CoreV1().Namespaces().List(ctx, meta.ListOptions{})
-	if err != nil {
-		return syncResult{}, err
-	}
-	if spaces.ResourceVersion == "" || spaces.Continue != "" {
-		return syncResult{}, fmt.Errorf("partial namespace inventory")
-	}
-	nodes, err := e.kube.CoreV1().Nodes().List(ctx, meta.ListOptions{})
-	if err != nil {
-		return syncResult{}, err
-	}
-	tunnels, err := Tunnels(nodes)
-	if err != nil {
-		return syncResult{}, err
-	}
-	x, dependencyErr := e.inputs(ctx)
-	gw := &meta.PartialObjectMetadata{}
-	gw.SetGroupVersionKind(gatewayAPI.GroupVersion().WithKind("Gateway"))
-	err = e.reader.Get(ctx, client.ObjectKey{Namespace: "os-gateway", Name: "app-gateway"}, gw)
-	if err != nil && !apierrors.IsNotFound(err) && !apiMeta.IsNoMatchError(err) {
-		return syncResult{}, err
-	}
-	gateway := err == nil && gw.DeletionTimestamp == nil
-	if gateway {
-		x.entryHosts, x.entryErr = e.entrySources(ctx, spaces.Items, nodes.Items)
-	}
-	return e.applyAll(ctx, spaces.Items, x, tunnels, gateway, dependencyErr)
-}
-
-func (e *executor) applyAll(ctx context.Context, spaces []core.Namespace, x Index, tunnels []string, gateway bool, dependencyErr error) (syncResult, error) {
 	// Read the completion fence before listing policies. A completion that
 	// races this scan will conflict on update or be observed next time.
 	cm := e.kube.CoreV1().ConfigMaps(ControlNamespace)
@@ -324,23 +402,102 @@ func (e *executor) applyAll(ctx context.Context, spaces []core.Namespace, x Inde
 	if current.DeletionTimestamp != nil || current.Annotations[InstallationKey] != string(e.Installation) || current.Annotations["revision"] != e.Revision {
 		return syncResult{}, fmt.Errorf("stale receipt owner")
 	}
-	// Take one complete policy snapshot for this turn. Check live namespace
-	// identity immediately before writes and fence updates/deletes by version.
-	all, err := e.kube.NetworkingV1().NetworkPolicies("").List(ctx, meta.ListOptions{})
+	state := e.state
+	completed := current.Annotations[completedKey] == e.Revision
+	if !state.initialized || completed != state.completed || current.Data["revision"] != e.Revision || current.Data["templates"] != e.catalog.Digest {
+		batch.all = true
+	}
+	if !batch.all && !batch.dependencies && !batch.nodes && len(batch.names) == 0 {
+		return syncResult{baseline: baselineReady(state.system, current.Data), awaitingHelm: !completed}, nil
+	}
+	nodes, err := e.kube.CoreV1().Nodes().List(ctx, meta.ListOptions{})
 	if err != nil {
 		return syncResult{}, err
 	}
-	if all.Continue != "" || all.ResourceVersion == "" {
-		return syncResult{}, fmt.Errorf("partial policy inventory")
+	if nodes.ResourceVersion == "" {
+		return syncResult{}, fmt.Errorf("missing node inventory version")
 	}
-	grouped := make(map[string][]net.NetworkPolicy)
-	for i := range all.Items {
-		p := &all.Items[i]
-		grouped[p.Namespace] = append(grouped[p.Namespace], *p)
+	tunnels, err := Tunnels(nodes)
+	if err != nil {
+		return syncResult{}, err
 	}
-	x.callers = x.gatewayCallers(spaces)
+	state.invalidateNodes(&batch, nodes, tunnels)
+	if !batch.all && !batch.dependencies && len(batch.names) == 0 {
+		return syncResult{baseline: baselineReady(state.system, current.Data), awaitingHelm: !completed}, nil
+	}
+	spaces, err := e.namespaces(ctx, batch, &state)
+	if err != nil {
+		return syncResult{}, err
+	}
+	x, dependencyErr := e.inputs(ctx, batch, spaces)
+	wide := batch.all || batch.dependencies || batch.includes("os-gateway")
+	if wide {
+		if dependencyErr != nil {
+			// Avoid missing a dependency change after the API recovers.
+			state.initialized = false
+			batch.all = true
+		} else {
+			state.changed(&batch, x, spaces)
+		}
+	}
+	gateway := false
+	if batch.includes("os-gateway") {
+		gw := &meta.PartialObjectMetadata{}
+		gw.SetGroupVersionKind(gatewayAPI.GroupVersion().WithKind("Gateway"))
+		err = e.reader.Get(ctx, client.ObjectKey{Namespace: "os-gateway", Name: "app-gateway"}, gw)
+		if err != nil && !apierrors.IsNotFound(err) && !apiMeta.IsNoMatchError(err) {
+			return syncResult{}, err
+		}
+		gateway = err == nil && gw.DeletionTimestamp == nil
+		if gateway {
+			x.callers = x.gatewayCallers(spaces)
+			x.entryHosts, x.entryErr = e.entrySources(ctx, spaces, nodes.Items)
+		}
+	}
+	grouped, err := e.readPolicies(ctx, batch, spaces)
+	if err != nil {
+		return syncResult{}, err
+	}
+	state.completed = completed
+	snapshot := networkSnapshot{spaces: spaces, grouped: grouped, index: x, tunnels: tunnels, gateway: gateway, dependencyErr: dependencyErr, state: state}
+	result, err := e.applyBatch(ctx, batch, current, snapshot)
+	if err == nil || !result.retry.empty() {
+		if !wide && dependencyErr == nil {
+			state.recordLocal(x, spaces, &result.pending)
+		}
+		e.state = state
+	}
+	return result, err
+}
+
+// A local read can precede the manager watch. Remember the applied view
+// (including A -> B -> A transitions) without losing a gateway update.
+func (s *networkState) recordLocal(x Index, spaces []core.Namespace, pending *changeSet) {
+	for i := range spaces {
+		ns := &spaces[i]
+		value := x.dependencyFor(ns)
+		if !slices.Equal(s.dependencies[ns.Name].identities, value.identities) {
+			pending.enqueue("os-gateway")
+		}
+		s.dependencies[ns.Name] = value
+	}
+}
+
+type networkSnapshot struct {
+	spaces        []core.Namespace
+	grouped       map[string]*net.NetworkPolicyList
+	index         Index
+	tunnels       []string
+	gateway       bool
+	dependencyErr error
+	state         networkState
+}
+
+func (e *executor) applyBatch(ctx context.Context, batch changeSet, current *core.ConfigMap, view networkSnapshot) (syncResult, error) {
+	cm := e.kube.CoreV1().ConfigMaps(ControlNamespace)
+	spaces, grouped := view.spaces, view.grouped
 	turn := *e
-	catalog, inventory, err := e.components(current, spaces, grouped)
+	catalog, inventory, err := e.components(current, spaces, grouped, batch)
 	if err != nil {
 		return syncResult{}, err
 	}
@@ -358,28 +515,37 @@ func (e *executor) applyAll(ctx context.Context, spaces []core.Namespace, x Inde
 			return syncResult{}, fmt.Errorf("persist Helm policy inventory: %w", err)
 		}
 	}
-	status := map[string]string{"revision": e.Revision, "installation": string(e.Installation), "templates": e.catalog.Digest,
-		inventoryKey: inventory, inventoryHash: current.Data[inventoryHash]}
+	status := maps.Clone(current.Data)
+	if batch.all {
+		status = map[string]string{"revision": e.Revision, "installation": string(e.Installation), "templates": e.catalog.Digest,
+			inventoryKey: inventory, inventoryHash: current.Data[inventoryHash]}
+	} else {
+		for ns := range batch.names {
+			delete(status, "ns."+ns)
+			delete(status, "policies."+ns)
+		}
+	}
+	var retry, pending changeSet
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 	var failures []error
-	complete := true
 	limit := make(chan struct{}, 6)
 	for i := range spaces {
 		ns := &spaces[i]
-		if !active(ns) {
+		if !batch.includes(ns.Name) || !active(ns) {
 			continue
 		}
-		list := &net.NetworkPolicyList{ListMeta: all.ListMeta, Items: grouped[ns.Name]}
+		list := grouped[ns.Name]
 		if !managed(ns) {
 			if err := e.withdrawOrphans(ctx, ns, list); err != nil {
 				mu.Lock()
 				failures = append(failures, fmt.Errorf("withdraw %s: %w", ns.Name, err))
 				status["ns."+ns.Name] = "blocked"
+				retry.enqueue(ns.Name)
 				mu.Unlock()
 				continue
 			}
-			if !x.awaitingLabels(ns) {
+			if !view.index.awaitingLabels(ns) {
 				continue
 			}
 		}
@@ -395,19 +561,20 @@ func (e *executor) applyAll(ctx context.Context, spaces []core.Namespace, x Inde
 			defer func() { <-limit }()
 			sub, end := context.WithTimeout(ctx, 20*time.Second)
 			defer end()
-			stable, err := turn.applySpace(sub, ns, x, tunnels, gateway, dependencyErr, list)
+			stable, err := turn.applySpace(sub, ns, view, list)
 			mu.Lock()
 			defer mu.Unlock()
 			switch {
 			case err != nil:
 				failures = append(failures, fmt.Errorf("space %s: %w", ns.Name, err))
 				status["ns."+ns.Name] = "blocked"
+				retry.enqueue(ns.Name)
 			case stable:
 				status["ns."+ns.Name] = string(ns.UID)
 				status["policies."+ns.Name] = policyRefs(ns.Name, list.Items)
 			default:
-				complete = false
 				status["ns."+ns.Name] = "pending"
+				pending.enqueue(ns.Name)
 			}
 		}()
 	}
@@ -418,7 +585,53 @@ func (e *executor) applyAll(ctx context.Context, spaces []core.Namespace, x Inde
 			return syncResult{}, err
 		}
 	}
-	return syncResult{baseline: baselineReady(spaces, status), complete: complete, awaitingHelm: current.Annotations[completedKey] != e.Revision}, errors.Join(failures...)
+	return syncResult{baseline: baselineReady(view.state.system, status), awaitingHelm: !view.state.completed, retry: retry, pending: pending}, errors.Join(failures...)
+}
+
+// Scoped reads never supply an empty list for an unrelated namespace.
+func (e *executor) readPolicies(ctx context.Context, batch changeSet, spaces []core.Namespace) (map[string]*net.NetworkPolicyList, error) {
+	api := e.kube.NetworkingV1()
+	grouped := map[string]*net.NetworkPolicyList{}
+	read := func(ns string) (*net.NetworkPolicyList, error) {
+		list, err := api.NetworkPolicies(ns).List(ctx, meta.ListOptions{})
+		if err != nil {
+			return nil, err
+		}
+		if list.Continue != "" || list.ResourceVersion == "" {
+			return nil, fmt.Errorf("partial policy inventory")
+		}
+		return list, nil
+	}
+	if batch.all {
+		all, err := read("")
+		if err != nil {
+			return nil, err
+		}
+		for i := range all.Items {
+			p := &all.Items[i]
+			if grouped[p.Namespace] == nil {
+				grouped[p.Namespace] = &net.NetworkPolicyList{ListMeta: all.ListMeta}
+			}
+			grouped[p.Namespace].Items = append(grouped[p.Namespace].Items, *p)
+		}
+		for _, ns := range spaces {
+			if grouped[ns.Name] == nil {
+				grouped[ns.Name] = &net.NetworkPolicyList{ListMeta: all.ListMeta}
+			}
+		}
+	} else {
+		for _, ns := range spaces {
+			if !batch.includes(ns.Name) || !active(&ns) {
+				continue
+			}
+			list, err := read(ns.Name)
+			if err != nil {
+				return nil, err
+			}
+			grouped[ns.Name] = list
+		}
+	}
+	return grouped, nil
 }
 
 // Record only the objects the controller owns in the underlying namespaces.
@@ -436,7 +649,8 @@ func policyRefs(ns string, items []net.NetworkPolicy) string {
 	return strings.Join(refs, ",")
 }
 
-func (e *executor) applySpace(ctx context.Context, ns *core.Namespace, x Index, tunnels []string, gateway bool, dependencyErr error, list *net.NetworkPolicyList) (bool, error) {
+func (e *executor) applySpace(ctx context.Context, ns *core.Namespace, view networkSnapshot, list *net.NetworkPolicyList) (bool, error) {
+	x, gateway, dependencyErr := view.index, view.gateway, view.dependencyErr
 	user, owner := security.IsUserInternalNamespaces(ns.Name)
 	infra := isInfrastructure(ns.Name)
 	release := ns.Annotations["meta.helm.sh/release-name"]
@@ -447,6 +661,12 @@ func (e *executor) applySpace(ctx context.Context, ns *core.Namespace, x Index, 
 	invalidOwner := user && release == "settings" && (releaseNS != "default" || ns.Annotations["kubesphere.io/creator"] != owner)
 	// A partial inventory must not revoke existing grants. A newly created
 	// application namespace still needs isolation before the CRDs are ready.
+	if dependencyErr != nil && slices.ContainsFunc(list.Items, func(p net.NetworkPolicy) bool {
+		return p.Name == UpstreamIngress || p.Name == ProxyIngress
+	}) {
+		// A failed route or Service read is not proof of withdrawal.
+		return false, dependencyErr
+	}
 	unknownApp := dependencyErr != nil && !infra && !user
 	if (dependencyErr != nil && ns.Name == "os-gateway" && gateway) || (unknownApp && len(list.Items) > 0) {
 		return false, dependencyErr
@@ -480,7 +700,7 @@ func (e *executor) applySpace(ctx context.Context, ns *core.Namespace, x Index, 
 		in.EntryHosts = x.entryHosts
 	}
 	in.Callers = x.callers
-	in.Tunnels = tunnels
+	in.Tunnels = view.tunnels
 	in.JWKS = e.JWKS
 	if ns.Name == "os-framework" {
 		in.JWKS, err = e.jwksPort(ctx)
