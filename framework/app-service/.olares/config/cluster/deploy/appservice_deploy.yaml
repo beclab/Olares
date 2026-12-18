@@ -196,7 +196,7 @@ spec:
         - name: {{ $key }}
           value: {{ $val | quote }}
         {{- end }}
-        {{- $uid := required "missing traffic installation" (default dict .Values.traffic).uid }}
+        {{- $uid := include "olares.entry.installationUID" . }}
         - name: TRAFFIC_ENTRY_UID
           value: {{ $uid | quote }}
         - name: TRAFFIC_DESKTOP_UID
