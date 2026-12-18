@@ -396,6 +396,10 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
               collapsed: true,
               items: [
                 {
+                  text: "ACE Music",
+                  link: "/zh/use-cases/ace-music",
+                },
+                {
                   text: "IndexTTS2",
                   link: "/zh/use-cases/indextts2",
                 },

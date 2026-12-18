@@ -88,6 +88,7 @@ export const useCases: UseCase[] = [
   { title: "Presenton", link: "/use-cases/presenton", category: "Creative media", description: "Generate, edit and export presentations with AI Router", descriptionZh: "使用 AI Router 生成、编辑并导出演示文稿" },
   { title: "Speaches", link: "/use-cases/speaches", category: "Creative media", description: "Speech-to-text, text-to-speech, and voice chat", descriptionZh: "语音转文字、文字转语音与语音对话" },
   { title: "IndexTTS2", link: "/use-cases/indextts2", category: "Creative media", description: "Text-to-speech with zero-shot voice cloning", descriptionZh: "支持零样本声音克隆的文字转语音" },
+  { title: "ACE Music", link: "/use-cases/ace-music", category: "Creative media", description: "Generate songs, make covers, and edit scores locally", descriptionZh: "在本地生成歌曲、改编曲风并编辑曲谱" },
   { title: "YuE2 Studio", link: "/use-cases/yue2-studio", category: "Creative media", description: "Generate, edit, and restyle songs locally", descriptionZh: "在本地生成、编辑歌曲并改变曲风" },
   { title: "Bifrost", link: "/use-cases/bifrost", category: "Model services", description: "AI gateway that aggregates models behind one endpoint", descriptionZh: "将多个模型聚合到单一端点的 AI 网关" },
   { title: "Colibri", link: "/use-cases/colibri", category: "Model services", description: "Run a larger MoE model locally in Colibri", descriptionZh: "在 Colibri 中本地运行较大的 MoE 模型" },
