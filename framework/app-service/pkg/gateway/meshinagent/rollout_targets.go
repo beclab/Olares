@@ -54,14 +54,15 @@ func ListSharedInjectWorkloads(ctx context.Context, c client.Client) ([]Workload
 		return nil, nil
 	}
 	var nss corev1.NamespaceList
-	if err := c.List(ctx, &nss, client.MatchingLabels{security.NamespaceSharedLabel: "true"}); err != nil {
+	if err := c.List(ctx, &nss); err != nil {
 		klog.Errorf("mesh-in-rollout: list shared namespaces failed: %v", err)
 		return nil, err
 	}
 	var out []WorkloadRef
 	for i := range nss.Items {
 		ns := &nss.Items[i]
-		if ns.Annotations[mesh.LinkerdInjectAnnotation] != mesh.LinkerdInjectEnabled {
+		shared := ns.Labels[security.NamespaceSharedLabel] == "true" || ns.Labels[constants.AppSharedLabel] == constants.AppSharedTrue
+		if !shared || ns.DeletionTimestamp != nil || ns.Annotations[mesh.LinkerdInjectAnnotation] != mesh.LinkerdInjectEnabled {
 			continue
 		}
 		refs, err := listAllWorkloadsInNamespace(ctx, c, ns.Name)
@@ -198,6 +199,11 @@ func podNeedsInjectChange(pod *corev1.Pod, want InjectSpec) bool {
 		case ContainerName:
 			has.MeshIn = true
 		case linkerdProxyContainerName:
+			has.Linkerd = true
+		}
+	}
+	for _, ctr := range pod.Spec.InitContainers {
+		if ctr.Name == linkerdProxyContainerName && ctr.RestartPolicy != nil && *ctr.RestartPolicy == corev1.ContainerRestartPolicyAlways {
 			has.Linkerd = true
 		}
 	}
