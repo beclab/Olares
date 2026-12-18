@@ -100,7 +100,7 @@ spec:
                             maxProperties: 4
                           - properties:
                               type: {enum: [Platform]}
-                              namespace: {enum: [os-framework, os-gateway]}
+                              namespace: {enum: [os-framework, os-gateway, os-protected]}
                             required: [namespace, application, serviceAccount]
                             maxProperties: 4
                   oneOf:
