@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"context"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -40,13 +41,17 @@ const gatewayReadyCacheTTL = 30 * time.Second
 // ComputeRouteModePatch decides whether the Application needs a route-mode
 // annotation patch and what value to set.
 //
-// Priority: explicit annotation (P0, never overwritten) > manifest settings
+// Managed shared HTTP entrances always use the gateway. Legacy priority:
+// explicit annotation (P0, never overwritten) > manifest settings
 // gatewayRouteMode (P1) > automatic gateway for shared apps when the cluster
 // gate is on, the platform domain resolves and the app-gateway Gateway is
 // ready. Everything else is left untouched (direct semantics).
 func ComputeRouteModePatch(ctx context.Context, c client.Client, app *appv1alpha1.Application) (needsPatch bool, mode string, err error) {
 	if app == nil {
 		return false, "", nil
+	}
+	if _, managed := os.LookupEnv("TRAFFIC_ENTRY_UID"); managed && (appcfg.IsGatewaySharedApp(app) || len(app.Spec.SharedEntrances) > 0) {
+		return !IsOptedIn(app), AnnotationRouteModeGateway, nil
 	}
 	if v, ok := explicitRouteModeAnnotation(app); ok {
 		return false, v, nil
@@ -90,7 +95,7 @@ func ApplyRouteModeAnnotation(ctx context.Context, c client.Client, app *appv1al
 // EnsureRouteModeAnnotation persists the route-mode annotation when the
 // automation policy requires it. It is the convergence path for Applications
 // whose annotation was removed or that were created before app-gateway became
-// ready; explicit operator annotations are never overwritten.
+// ready. Managed shared HTTP entrances also migrate from direct mode.
 func EnsureRouteModeAnnotation(ctx context.Context, c client.Client, app *appv1alpha1.Application) error {
 	need, mode, err := ComputeRouteModePatch(ctx, c, app)
 	if err != nil || !need {

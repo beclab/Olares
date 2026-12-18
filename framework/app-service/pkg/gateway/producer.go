@@ -3,21 +3,20 @@ package gateway
 import (
 	"context"
 	"fmt"
-	iam "github.com/beclab/api/iam/v1alpha2"
 	"os"
 	"strings"
 	"time"
 
+	"github.com/beclab/Olares/framework/app-service/pkg/cluster"
+	srrv1alpha1 "github.com/beclab/Olares/framework/app-service/pkg/gateway/v1alpha1"
 	appv1alpha1 "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
+	iam "github.com/beclab/api/iam/v1alpha2"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/klog/v2"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
-
-	"github.com/beclab/Olares/framework/app-service/pkg/cluster"
-	srrv1alpha1 "github.com/beclab/Olares/framework/app-service/pkg/gateway/v1alpha1"
 )
 
 // SharedRouteProducerReconciler turns shared gateway-mode Applications into
@@ -54,7 +53,7 @@ func (r *SharedRouteProducerReconciler) reconcileApp(ctx context.Context, app *a
 	// gateway annotation on the next Application event. The patch triggers
 	// another reconcile that then passes the opt-in check below.
 	if err := EnsureRouteModeAnnotation(ctx, r.Client, app); err != nil {
-		klog.Warningf("ensure gateway route-mode for app %s err=%v", app.Spec.Name, err)
+		return fmt.Errorf("ensure gateway route-mode for app %s: %w", app.Spec.Name, err)
 	}
 	if !IsOptedIn(app) && !entryApplication(app) {
 		return DeleteAllForApp(ctx, r.Client, app)
