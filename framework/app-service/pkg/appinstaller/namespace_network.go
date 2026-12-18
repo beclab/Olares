@@ -3,10 +3,12 @@ package appinstaller
 import (
 	"fmt"
 	"maps"
+	"os"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/appcfg"
 	"github.com/beclab/Olares/framework/app-service/pkg/constants"
 	"github.com/beclab/Olares/framework/app-service/pkg/helm"
+	"github.com/beclab/Olares/framework/app-service/pkg/mesh"
 	"github.com/beclab/Olares/framework/app-service/pkg/security"
 	"github.com/beclab/Olares/framework/app-service/pkg/trafficpolicy/network"
 	apputils "github.com/beclab/Olares/framework/app-service/pkg/utils/app"
@@ -41,6 +43,7 @@ func (h *HelmOps) appNamespace(name string, sharedChart bool) (*core.Namespace, 
 		return nil, err
 	}
 	before := maps.Clone(ns.Labels)
+	annotations := maps.Clone(ns.Annotations)
 	if ns.Labels == nil {
 		ns.Labels = map[string]string{}
 	}
@@ -64,9 +67,12 @@ func (h *HelmOps) appNamespace(name string, sharedChart bool) (*core.Namespace, 
 	if h.app.IsShared() {
 		ns.Labels[constants.AppSharedLabel] = constants.AppSharedTrue
 	}
+	if _, managed := os.LookupEnv("TRAFFIC_ENTRY_UID"); managed && (sharedChart || h.app.IsShared()) {
+		mesh.SecureSharedNamespace(ns)
+	}
 	if create {
 		ns, err = api.Create(h.ctx, ns, meta.CreateOptions{})
-	} else if !maps.Equal(before, ns.Labels) {
+	} else if !maps.Equal(before, ns.Labels) || !maps.Equal(annotations, ns.Annotations) {
 		ns, err = api.Update(h.ctx, ns, meta.UpdateOptions{})
 	}
 	if err != nil {
