@@ -86,6 +86,42 @@ func TestPackagedMeshStorage(t *testing.T) {
 	require.Equal(t, old.GetResourceVersion(), get().GetResourceVersion())
 	converge(nil, 3)
 	converge(nil, 0)
+	t.Run("large revocation keeps the readback barrier between layers", func(t *testing.T) {
+		original := h
+		defer func() { h = original }()
+		h.Catalog = nil
+		for i := range 33 {
+			g := original.Catalog[0]
+			g.Match.Path = fmt.Sprintf("/items/%d", i)
+			h.Catalog = append(h.Catalog, g)
+		}
+		h.Digest, err = h.CatalogDigest()
+		require.NoError(t, err)
+		converge(h.Catalog, 6)
+		// Change the shared identities across all routes in two bounded
+		// passes without detaching any still-valid authorization.
+		two := append([]Grant{}, h.Catalog...)
+		for _, g := range h.Catalog {
+			g.Namespace = "user-space-bob"
+			two = append(two, g)
+		}
+		h.Catalog = two
+		h.Digest, err = h.CatalogDigest()
+		require.NoError(t, err)
+		converge(two, 2)
+		converge(two[:33], 2)
+		for _, want := range [][3]int{{1, 33, 33}, {0, 33, 33}, {0, 1, 33}, {0, 0, 33}, {0, 0, 1}, {0, 0, 0}} {
+			stable, err := h.Reconcile(ctx, k, dc, nil)
+			require.NoError(t, err)
+			require.False(t, stable)
+			for i, kind := range []string{"AuthorizationPolicy", "MeshTLSAuthentication", "HTTPRoute"} {
+				list, err := dc.Resource(meshResources[kind]).Namespace(ns.Name).List(ctx, metav1.ListOptions{})
+				require.NoError(t, err)
+				require.Len(t, list.Items, want[i])
+			}
+		}
+		converge(nil, 0)
+	})
 	t.Run("same path keeps separate method grants", func(t *testing.T) {
 		original := h
 		defer func() { h = original }()
@@ -107,7 +143,7 @@ func TestPackagedMeshStorage(t *testing.T) {
 			require.Equal(t, []any{object{"matches": []any{object{"method": g.Match.Method, "path": object{"type": "Exact", "value": "/items"}}}}}, rules)
 		}
 		converge(h.Catalog[1:], 3)
-		converge(nil, 6)
+		converge(nil, 3) // both obsolete grants are detached in the same layer
 		converge(nil, 0)
 	})
 	t.Run("path matchers retain distinct authorization and withdraw cleanly", func(t *testing.T) {
@@ -128,7 +164,7 @@ func TestPackagedMeshStorage(t *testing.T) {
 		converge(h.Catalog, 3) // one readback barrier per dependency layer
 		converge(h.Catalog, 0)
 		converge(h.Catalog[1:], 3)
-		converge(nil, 6)
+		converge(nil, 3) // both obsolete grants are detached in the same layer
 		converge(nil, 0)
 	})
 	t.Run("watch repair and restart", func(t *testing.T) {

@@ -104,17 +104,25 @@ func TestRuntimeSnapshotSafety(t *testing.T) {
 	ctx := t.Context()
 	h, _, _ := inventory(t)
 	c, k := nativeRuntime(t, h)
-	_, err := c.Reconcile(ctx, reconcile.Request{})
+	c.dispatch = make(chan event.GenericEvent, 1)
+	audit, err := c.Reconcile(ctx, reconcile.Request{})
+	require.NoError(t, err)
+	require.Positive(t, audit.RequeueAfter)
+	require.LessOrEqual(t, audit.RequeueAfter, 30*time.Second)
+	require.Len(t, c.dispatch, 1)
+	job := <-c.dispatch
+	require.Equal(t, h.Name, job.Object.GetNamespace())
+	key := meshKey(h.Name, access.Executor)
+	_, err = c.Reconcile(ctx, key)
 	require.ErrorContains(t, err, "mesh-inbound")
 	transport := meshIngress(h.Name)
 	transport.Labels = map[string]string{"app.kubernetes.io/managed-by": access.Executor, "access.olares.io/network-uid": string(h.UID)}
 	transport.Annotations = map[string]string{"access.olares.io/network-installation": string(c.uid)}
 	transport.UID = "network"
 	require.NoError(t, k.Tracker().Add(&transport))
-	result, err := c.Reconcile(ctx, reconcile.Request{})
+	result, err := c.Reconcile(ctx, key)
 	require.NoError(t, err)
-	require.Positive(t, result.RequeueAfter)
-	require.LessOrEqual(t, result.RequeueAfter, 30*time.Second)
+	require.Zero(t, result.RequeueAfter, "audit scheduling belongs to the index")
 	for _, action := range k.Actions() {
 		if action.GetResource().Resource == "networkpolicies" {
 			require.Equal(t, "list", action.GetVerb())
@@ -126,12 +134,12 @@ func TestRuntimeSnapshotSafety(t *testing.T) {
 	overlap.UID = "overlap"
 	overlap.Spec.Ingress[0].Ports = nil
 	require.NoError(t, k.Tracker().Add(overlap))
-	_, err = c.Reconcile(ctx, reconcile.Request{})
+	_, err = c.Reconcile(ctx, key)
 	require.ErrorContains(t, err, "overlapping mesh ingress")
 	require.NoError(t, k.NetworkingV1().NetworkPolicies(h.Name).Delete(ctx, overlap.Name, metav1.DeleteOptions{}))
-	_, err = c.Reconcile(ctx, reconcile.Request{})
+	_, err = c.Reconcile(ctx, key)
 	require.NoError(t, err)
 	require.NoError(t, k.CoreV1().Namespaces().Delete(ctx, access.Namespace, metav1.DeleteOptions{}))
-	_, err = c.Reconcile(ctx, reconcile.Request{})
+	_, err = c.Reconcile(ctx, key)
 	require.Error(t, err)
 }

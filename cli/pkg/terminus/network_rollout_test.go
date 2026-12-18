@@ -700,6 +700,13 @@ func runTrafficInstall(t *testing.T, seed bool) []map[string]net.NetworkPolicySp
 		require.NoError(t, err)
 		require.Len(t, allDeployments.Items, 1)
 		require.Equal(t, policy.Name, allDeployments.Items[0].Name)
+		containers := allDeployments.Items[0].Spec.Template.Spec.Containers
+		require.Len(t, containers, 1)
+		resources := containers[0].Resources
+		require.EqualValues(t, 45, resources.Requests.Cpu().MilliValue())
+		require.EqualValues(t, 128<<20, resources.Requests.Memory().Value())
+		require.EqualValues(t, 512<<20, resources.Limits.Memory().Value())
+		require.NotContains(t, resources.Limits, core.ResourceCPU)
 		_, err = k.CoreV1().ServiceAccounts(control).Get(ctx, "olares-network-registrar", meta.GetOptions{})
 		require.True(t, apierrors.IsNotFound(err))
 		require.Contains(t, wizard.host.command, "-p olares ssh")

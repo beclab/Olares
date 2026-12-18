@@ -3,10 +3,12 @@
 package projection
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -14,9 +16,11 @@ import (
 	"github.com/beclab/Olares/framework/app-service/pkg/access"
 	app "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
 	"github.com/stretchr/testify/require"
+	reg "k8s.io/api/admissionregistration/v1"
 	apps "k8s.io/api/apps/v1"
 	core "k8s.io/api/core/v1"
 	discovery "k8s.io/api/discovery/v1"
+	rbac "k8s.io/api/rbac/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -190,6 +194,79 @@ func TestNativeDesktopPublication(t *testing.T) {
 	api := dc.Resource(access.Applications)
 	application, err = api.Create(ctx, application, create)
 	require.NoError(t, err)
+	converge("Applied", 1)
+	t.Run("watch caller readiness and revoke before the next audit", func(t *testing.T) {
+		network := Handoff{Name: dst.Name, UID: dst.UID, Exclusive: true}
+		i := Installation{Network: []Handoff{network, {Name: src.Name, UID: src.UID, Exclusive: true}}, Mesh: []MeshHandoff{{Handoff: network}}}
+		limited := executorConfig(t, ctx, k, cfg, &i)
+		// Match the controller entrypoint, independently of the test driver.
+		limited.QPS, limited.Burst = 60, 120
+		_, err := k.CoreV1().ServiceAccounts(access.Namespace).Create(ctx, &core.ServiceAccount{ObjectMeta: meta(access.Namespace, access.Registrar)}, create)
+		require.NoError(t, err)
+		for _, role := range access.WriterRoles() {
+			if role.Name != access.Executor {
+				continue
+			}
+			_, err = k.RbacV1().Roles(access.Namespace).Create(ctx, &role, create)
+			require.NoError(t, err)
+			_, err = k.RbacV1().RoleBindings(access.Namespace).Create(ctx, &rbac.RoleBinding{ObjectMeta: role.ObjectMeta, RoleRef: rbac.RoleRef{APIGroup: rbac.GroupName, Kind: "Role", Name: role.Name}, Subjects: []rbac.Subject{{Kind: "ServiceAccount", Namespace: access.Namespace, Name: role.Name}}}, create)
+			require.NoError(t, err)
+		}
+		authority, digest, err := r.Platform(ctx, control.UID)
+		require.NoError(t, err)
+		// Pin the controller scope. Admission itself is covered by the
+		// separate TLS webhook test, not by this non-matching registration.
+		hook := reg.ValidatingWebhook{Name: "objects.access.olares.io", ClientConfig: reg.WebhookClientConfig{URL: ptr.To("https://127.0.0.1:1/")}, SideEffects: ptr.To(reg.SideEffectClassNone), AdmissionReviewVersions: []string{"v1"}}
+		_, err = k.AdmissionregistrationV1().ValidatingWebhookConfigurations().Create(ctx, &reg.ValidatingWebhookConfiguration{ObjectMeta: metav1.ObjectMeta{Name: access.GuardName, Annotations: authority.Pins(control.UID, digest)}, Webhooks: []reg.ValidatingWebhook{hook}}, create)
+		require.NoError(t, err)
+		run, stop := context.WithCancel(ctx)
+		done := make(chan error, 1)
+		go func() {
+			done <- runManager(run, limited, control.UID, authority.Writers[access.Executor], "indexed-desktop")
+		}()
+		defer func() {
+			stop()
+			select {
+			case err := <-done:
+				require.NoError(t, err)
+			case <-time.After(8 * time.Second):
+				t.Error("controller did not stop")
+			}
+		}()
+		pods := k.CoreV1().Pods(src.Name)
+		auth := dc.Resource(meshResources["AuthorizationPolicy"]).Namespace(dst.Name)
+		services := k.CoreV1().Services(src.Name)
+		noise, err := services.Create(ctx, &core.Service{ObjectMeta: meta(src.Name, "unrelated"), Spec: core.ServiceSpec{Ports: []core.ServicePort{{Port: 8080}}}}, create)
+		require.NoError(t, err)
+		defer func() { require.NoError(t, services.Delete(ctx, noise.Name, metav1.DeleteOptions{})) }()
+		var times []time.Duration
+		for n := range 32 {
+			for _, ready := range []bool{false, true} {
+				live, err := pods.Get(ctx, "system-frontend", metav1.GetOptions{})
+				require.NoError(t, err)
+				live.Status.ContainerStatuses[0].Ready = ready
+				start := time.Now()
+				_, err = pods.UpdateStatus(ctx, live, metav1.UpdateOptions{})
+				require.NoError(t, err)
+				// Interleave four unrelated watched changes per transition.
+				for j := range 4 {
+					noise.Annotations = map[string]string{"iteration": fmt.Sprintf("%d-%t-%d", n, ready, j)}
+					updated, err := services.Update(ctx, noise, metav1.UpdateOptions{})
+					require.NoError(t, err)
+					noise = updated
+				}
+				require.Eventually(t, func() bool {
+					list, e := auth.List(ctx, metav1.ListOptions{})
+					return e == nil && ((!ready && len(list.Items) == 0) || (ready && len(list.Items) == 1))
+				}, 6*time.Second, 15*time.Millisecond, "caller ready=%t cycle=%d", ready, n)
+				if !ready {
+					times = append(times, time.Since(start))
+				}
+			}
+		}
+		slices.Sort(times)
+		t.Logf("watch revocations n=%d median=%s p95=%s max=%s, observed at API storage", len(times), (times[len(times)/2-1]+times[len(times)/2])/2, times[(95*len(times)+99)/100-1], times[len(times)-1])
+	})
 	converge("Applied", 1)
 	t.Run("a conflicting stored alias withdraws the grant until removed", func(t *testing.T) {
 		// Model an inconsistent persisted catalog independently of admission.
