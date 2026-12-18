@@ -7,25 +7,27 @@
 {{- fail "invalid executor release or image digest" }}
 {{- end }}
 {{- $ns := lookup "v1" "Namespace" "" "os-app-access" }}
-{{- if or (not $ns) $ns.metadata.deletionTimestamp (not $ns.metadata.uid) }}
+{{- $nsMeta := default dict $ns.metadata }}
+{{- if or (not $ns) $nsMeta.deletionTimestamp (not $nsMeta.uid) }}
 {{- fail "missing or terminating traffic namespace" }}
 {{- end }}
-{{- $labels := default dict $ns.metadata.labels }}
-{{- $owner := default dict $ns.metadata.annotations }}
+{{- $labels := default dict $nsMeta.labels }}
+{{- $owner := default dict $nsMeta.annotations }}
 {{- if or (ne (index $labels "access.olares.io/managed") "true") (ne (index $labels "pod-security.kubernetes.io/enforce") "restricted") (ne (index $owner "access.olares.io/controller-owner") "olares-traffic-policy-controller") }}
 {{- fail "unmanaged traffic namespace" }}
 {{- end }}
-{{- $uid := $ns.metadata.uid }}
+{{- $uid := $nsMeta.uid }}
 {{- $sa := lookup "v1" "ServiceAccount" "os-app-access" "olares-traffic-policy-controller" }}
-{{- if or (not $sa) $sa.metadata.deletionTimestamp (not (regexMatch "^[a-zA-Z0-9-]+$" (default "" $sa.metadata.uid))) }}
+{{- $saMeta := default dict $sa.metadata }}
+{{- if or (not $sa) $saMeta.deletionTimestamp (not (regexMatch "^[a-zA-Z0-9-]+$" (default "" $saMeta.uid))) }}
 {{- fail "missing or invalid traffic executor" }}
 {{- end }}
-{{- $account := $sa.metadata.uid }}
+{{- $account := $saMeta.uid }}
 {{- if ne (index $owner "access.olares.io/executor-uid") $account }}
 {{- fail "missing or replaced traffic executor" }}
 {{- end }}
-{{- $ref := default dict $sa.metadata.annotations }}
-{{- if or (ne (index $ref "access.olares.io/network-installation") $uid) (ne (index $ref "access.olares.io/controller-owner") $sa.metadata.name) }}
+{{- $ref := default dict $saMeta.annotations }}
+{{- if or (ne (index $ref "access.olares.io/network-installation") $uid) (ne (index $ref "access.olares.io/controller-owner") $saMeta.name) }}
 {{- fail "traffic executor belongs to another installation" }}
 {{- end }}
 {{- /* Revision numbers restart at one after uninstall. Never inherit a prior receipt. */}}
