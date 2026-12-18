@@ -53,7 +53,7 @@ func allowedSources(def map[string]any) (map[sourceRule]struct{}, error) {
 			valid = len(validation.IsDNS1123Subdomain(rule.application)) == 0 &&
 				len(validation.IsDNS1123Subdomain(rule.account)) == 0 && rule.account != "default"
 			if rule.kind == "Platform" {
-				valid = valid && len(fields) == 4 && platformNamespace(rule.namespace)
+				valid = valid && len(fields) == 4 && platformIdentity(rule.namespace, rule.application, rule.account)
 			} else if rule.kind == "SystemApp" {
 				valid = valid && len(fields) == 3
 			} else {
