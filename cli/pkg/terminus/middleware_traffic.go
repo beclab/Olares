@@ -7,13 +7,11 @@ import (
 
 	"github.com/beclab/Olares/cli/pkg/common"
 	"github.com/beclab/Olares/cli/pkg/core/cache"
-	"github.com/beclab/Olares/cli/pkg/systemaccess"
 	"github.com/beclab/Olares/cli/pkg/systemcomponents"
 	policy "github.com/beclab/Olares/cli/pkg/trafficpolicy"
 	"github.com/beclab/Olares/cli/pkg/utils"
 	apps "k8s.io/api/apps/v1"
 	core "k8s.io/api/core/v1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/client-go/rest"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -63,17 +61,8 @@ func FinishSystemCharts(ctx context.Context, cfg *rest.Config, pipeline *cache.C
 		if err = utils.UpgradeCharts(ctx, config, settings, common.ChartNameOSPlatform, platformChart, "", common.NamespaceOsPlatform, values, true); err != nil {
 			return err
 		}
-		// Old EndpointSlices may outlive the bootstrap ReplicaSet briefly.
-		var last error
-		if err = wait.PollUntilContextCancel(ctx, 2*time.Second, true, func(ctx context.Context) (bool, error) {
-			ready, err := systemaccess.MiddlewareReady(ctx, c)
-			last = err
-			if apierrors.IsForbidden(err) || apierrors.IsUnauthorized(err) {
-				return false, err
-			}
-			return ready && err == nil, nil
-		}); err != nil {
-			return fmt.Errorf("waiting for the authenticated middleware receiver (%v): %w", last, err)
+		if err = rollout.WaitForMiddleware(ctx, c); err != nil {
+			return fmt.Errorf("waiting for the authenticated middleware receiver: %w", err)
 		}
 	}
 	return CompleteSystemCharts(ctx, cfg, pipeline)

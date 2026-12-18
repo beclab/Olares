@@ -12,7 +12,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/beclab/Olares/cli/pkg/systemaccess"
+	"github.com/beclab/Olares/cli/pkg/trafficpolicy"
 	"helm.sh/helm/v3/pkg/action"
 	"helm.sh/helm/v3/pkg/release"
 	"helm.sh/helm/v3/pkg/releaseutil"
@@ -20,6 +20,7 @@ import (
 	rbac "k8s.io/api/rbac/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/sets"
 	"k8s.io/apimachinery/pkg/util/validation"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -132,10 +133,7 @@ func credentialGuard(ctx context.Context, c client.Reader) error {
 	return nil
 }
 
-func retireTenantProxy(ctx context.Context, c client.Client, cfg *action.Configuration, user, admin string, completedWizard bool) error {
-	if err := systemaccess.InstallUser(ctx, c, user, completedWizard); err != nil {
-		return err
-	}
+func retireTenantProxy(ctx context.Context, c client.Client, cfg *action.Configuration, user, admin string, uid types.UID) error {
 	name := "systemserver"
 	if user != admin {
 		name += "-" + user
@@ -152,6 +150,9 @@ func retireTenantProxy(ctx context.Context, c client.Client, cfg *action.Configu
 	}
 	remaining, err := proxyInventory(ctx, c, name, user)
 	if err != nil || missing && len(remaining) == 0 {
+		return err
+	}
+	if err = trafficpolicy.WaitForTenantUpgrade(ctx, c, user, uid); err != nil {
 		return err
 	}
 	if err = credentialGuard(ctx, c); err != nil {
