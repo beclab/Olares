@@ -3,10 +3,28 @@
 {{- if ne .Release.Namespace "os-framework" }}
 {{- fail "Entry must be installed in os-framework" }}
 {{- end }}
-{{- $uid := required "missing traffic installation" (default dict .Values.traffic).uid }}
-{{- if not (kindIs "string" $uid) }}
-{{- fail "invalid traffic installation UID" }}
+{{- /* Ignore reused Helm values. Only accept the current controller release. */}}
+{{- define "olares.entry.installationUID" -}}
+{{- $ns := lookup "v1" "Namespace" "" "os-app-access" }}
+{{- if or (not $ns) $ns.metadata.deletionTimestamp (not $ns.metadata.uid) }}
+{{- fail "missing or terminating traffic namespace" }}
 {{- end }}
+{{- $labels := default dict $ns.metadata.labels }}
+{{- $owner := default dict $ns.metadata.annotations }}
+{{- if or (ne (index $labels "access.olares.io/managed") "true") (ne (index $labels "pod-security.kubernetes.io/enforce") "restricted") (ne (index $owner "access.olares.io/controller-owner") "olares-traffic-policy-controller") }}
+{{- fail "unmanaged traffic namespace" }}
+{{- end }}
+{{- $status := lookup "v1" "ConfigMap" "os-app-access" "traffic-policy-status" }}
+{{- if or (not $status) $status.metadata.deletionTimestamp }}
+{{- fail "missing traffic controller status" }}
+{{- end }}
+{{- $ref := default dict $status.metadata.annotations }}
+{{- if or (ne (index $ref "access.olares.io/network-installation") $ns.metadata.uid) (ne (index $ref "meta.helm.sh/release-name") "traffic-policy-controller") (ne (index $ref "meta.helm.sh/release-namespace") "os-app-access") }}
+{{- fail "traffic controller status does not belong to this installation" }}
+{{- end }}
+{{- $ns.metadata.uid -}}
+{{- end }}
+{{- $uid := include "olares.entry.installationUID" . }}
 ---
 # RBAC cannot limit CREATE by resourceNames. In particular the signer must
 # never be able to request a service-account token via a Secret.
