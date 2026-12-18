@@ -6,35 +6,14 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/beclab/Olares/framework/app-service/pkg/access/internal/meshtest"
 	"github.com/stretchr/testify/require"
 	"helm.sh/helm/v3/pkg/chart"
 	"helm.sh/helm/v3/pkg/chartutil"
 	"helm.sh/helm/v3/pkg/engine"
-	core "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/yaml"
-	"k8s.io/client-go/dynamic"
-	"k8s.io/client-go/dynamic/fake"
 )
-
-type chartLookup struct{ dynamic.Interface }
-
-func (c chartLookup) GetClientFor(version, kind string) (dynamic.NamespaceableResourceInterface, bool, error) {
-	gv, err := schema.ParseGroupVersion(version)
-	namespaced := true
-	switch kind {
-	case "Namespace", "ValidatingWebhookConfiguration", "ValidatingAdmissionPolicyBinding", "ValidatingAdmissionPolicy", "ApplicationManager":
-		namespaced = false
-	}
-	resource := strings.ToLower(kind) + "s"
-	if kind == "ValidatingAdmissionPolicy" {
-		resource = "validatingadmissionpolicies"
-	}
-	return c.Resource(gv.WithResource(resource)), namespaced, err
-}
 
 func entryChart(t *testing.T, values map[string]any) (map[string]*unstructured.Unstructured, error) {
 	t.Helper()
@@ -44,10 +23,7 @@ func entryChart(t *testing.T, values map[string]any) (map[string]*unstructured.U
 		require.NoError(t, err)
 		ch.Templates = append(ch.Templates, &chart.File{Name: "templates/" + name + ".yaml", Data: data})
 	}
-	scheme := runtime.NewScheme()
-	require.NoError(t, core.AddToScheme(scheme))
-	ns := &core.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "user-space-alice", UID: "alice-id", Labels: map[string]string{"gateway.olares.io/entry-enabled": "true"}}}
-	files, err := engine.RenderWithClientProvider(ch, chartutil.Values{"Values": values}, chartLookup{fake.NewSimpleDynamicClient(scheme, ns)})
+	files, err := engine.RenderWithClientProvider(ch, chartutil.Values{"Values": values, "Release": map[string]any{"Namespace": "os-framework"}}, meshtest.Lookup(t))
 	if err != nil {
 		return nil, err
 	}
@@ -78,19 +54,18 @@ func TestEntryChartStages(t *testing.T) {
 		require.Len(t, ls, n)
 		return got
 	}
-	require.Len(t, render(2), 3)
+	require.Equal(t, "pin", render(4)["ConfigMap/olares-entry-release"].GetAnnotations()["access.olares.io/installation"])
 	entry := map[string]any{"guardianImage": "beclab/linkerd-pki-guardian@sha256:" + strings.Repeat("b", 64)}
 	values["trafficEntry"] = entry
-	prep := render(2)
-	require.NotContains(t, prep, "Service/app-gateway-l4-mtls")
+	prep := render(4)
+	require.Contains(t, prep, "Service/app-gateway-l4-mtls")
 	require.Contains(t, prep, "ValidatingAdmissionPolicyBinding/entry-signer.olares.io")
 	rules, _, _ := unstructured.NestedSlice(prep["Role/olares-entry-mtls-reader"].Object, "rules")
 	require.Equal(t, []any{map[string]any{"apiGroups": []any{""}, "resources": []any{"secrets"}, "resourceNames": []any{"olares-l4-agw-client"}, "verbs": []any{"get"}}}, rules)
-	entry["listeners"] = true
-	_, err := entryChart(t, values)
-	require.ErrorContains(t, err, "handoff")
-	values["traffic"] = map[string]any{"uid": "pin"}
+	entry["listeners"] = false
+	values["traffic"] = map[string]any{"uid": "stale"}
 	got := render(4)
+	require.Equal(t, "pin", got["ConfigMap/olares-entry-release"].GetAnnotations()["access.olares.io/installation"])
 	kube, _, _ := unstructured.NestedMap(got["EnvoyProxy/app-gateway-envoy-proxy"].Object, "spec", "provider", "kubernetes")
 	require.Equal(t, map[string]any{"name": "app-gateway-proxy"}, kube["envoyServiceAccount"])
 	require.Equal(t, map[string]any{"type": "ClusterIP"}, kube["envoyService"])
@@ -125,18 +100,17 @@ func TestEntryChartStages(t *testing.T) {
 func TestEntryGrantScope(t *testing.T) {
 	entry := map[string]any{"guardianImage": "beclab/linkerd-pki-guardian@sha256:" + strings.Repeat("c", 64), "listeners": true, "routes": true}
 	values := map[string]any{"trafficEntry": entry, "traffic": map[string]any{"uid": "pin"}}
-	for _, tenants := range []map[string]string{nil, {"user-space-alice": "changed"}, {"user-space-bob": "alice-id"}, {"os-framework": "id"}} {
+	// Helm inputs cannot grant cross-namespace access, even for a valid tenant.
+	for _, tenants := range []map[string]string{nil, {"user-space-alice": "alice-id"}, {"user-space-alice": "changed"}, {"user-space-bob": "alice-id"}, {"os-framework": "id"}} {
 		entry["tenants"] = tenants
-		_, err := entryChart(t, values)
-		require.Error(t, err)
+		got, err := entryChart(t, values)
+		require.NoError(t, err)
+		for _, obj := range got {
+			require.NotEqual(t, "ReferenceGrant", obj.GetKind())
+		}
 	}
-	entry["tenants"] = map[string]string{"user-space-alice": "alice-id"}
 	got, err := entryChart(t, values)
 	require.NoError(t, err)
-	grant := got["ReferenceGrant/entry-auth-user-space-alice"]
-	require.Equal(t, "os-framework", grant.GetNamespace())
-	to, _, _ := unstructured.NestedSlice(grant.Object, "spec", "to")
-	require.Equal(t, []any{map[string]any{"group": "", "kind": "Service", "name": "authelia-backend"}}, to)
 	rules, _, _ := unstructured.NestedSlice(got["ClusterRole/olares-l4-entry-reader"].Object, "rules")
 	require.NotEmpty(t, rules)
 	for _, raw := range rules {

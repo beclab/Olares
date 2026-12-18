@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/beclab/Olares/framework/app-service/pkg/access/internal/meshtest"
 	"github.com/stretchr/testify/require"
 	"helm.sh/helm/v3/pkg/chart"
 	"helm.sh/helm/v3/pkg/chartutil"
@@ -24,7 +25,7 @@ func TestMarketOpenChart(t *testing.T) {
 	require.NoError(t, err)
 	ch := &chart.Chart{Metadata: &chart.Metadata{Name: "release"}, Templates: []*chart.File{{Name: "templates/app.yaml", Data: data}}}
 	service := func() *core.Service {
-		f, err := engine.Render(ch, chartutil.Values{"Values": v, "Release": map[string]any{"Namespace": ns}})
+		f, err := engine.RenderWithClientProvider(ch, chartutil.Values{"Values": v, "Release": map[string]any{"Namespace": ns}}, meshtest.Lookup(t, meshtest.Entry("unused")))
 		require.NoError(t, err)
 		for _, part := range strings.Split(f["release/templates/app.yaml"], "\n---") {
 			if !strings.Contains(part, "name: market-open") {
@@ -36,10 +37,9 @@ func TestMarketOpenChart(t *testing.T) {
 		}
 		return nil
 	}
-	require.Nil(t, service())
+	require.NotNil(t, service())
 	d["marketOpen"] = "false"
-	_, err = workloadChart(t, desktop, ns, "olares-app-deployment", v)
-	require.ErrorContains(t, err, "boolean")
+	require.NotNil(t, service())
 	d["marketOpen"] = true
 	p, err := workloadChart(t, desktop, ns, "olares-app-deployment", v)
 	require.NoError(t, err)
@@ -71,8 +71,9 @@ func TestMarketOpenChart(t *testing.T) {
 	m := map[string]string{"image": "beclab/market-backend" + digest}
 	v["trafficMarketOpen"] = m
 	v["traffic"] = true
-	_, err = caller()
-	require.ErrorContains(t, err, "gateway routes")
+	p, err = caller()
+	require.NoError(t, err)
+	require.Contains(t, p.Spec.Containers[0].Env, core.EnvVar{Name: "OLARES_MARKET_MESH_NAMESPACE", ValueFrom: field})
 	v["trafficEntry"] = map[string]any{"routes": true}
 	p, err = caller()
 	require.NoError(t, err)

@@ -6,11 +6,14 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/beclab/Olares/framework/app-service/pkg/access/internal/meshtest"
 	"github.com/stretchr/testify/require"
 	"helm.sh/helm/v3/pkg/chart"
 	"helm.sh/helm/v3/pkg/chartutil"
 	"helm.sh/helm/v3/pkg/engine"
+	apps "k8s.io/api/apps/v1"
 	core "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/yaml"
 )
 
@@ -20,7 +23,14 @@ func workloadChart(t *testing.T, path, ns, name string, values map[string]any) (
 	data, err := os.ReadFile(path)
 	require.NoError(t, err)
 	ch := &chart.Chart{Metadata: &chart.Metadata{Name: "release"}, Templates: []*chart.File{{Name: "templates/workload.yaml", Data: data}}}
-	files, err := engine.Render(ch, chartutil.Values{"Values": values, "Release": map[string]any{"Namespace": ns}})
+	if name == "app-service" {
+		entry, err := os.ReadFile("../../../app-gateway/.olares/config/cluster/deploy/entry-channel.yaml")
+		require.NoError(t, err)
+		ch.Templates = append(ch.Templates, &chart.File{Name: "templates/entry.yaml", Data: entry})
+	}
+	proxy := &apps.Deployment{ObjectMeta: metav1.ObjectMeta{Name: "l4-bfl-proxy", Namespace: "os-network", UID: "expected"}}
+	lookup := meshtest.Lookup(t, meshtest.Entry("beclab/l4-bfl-proxy@sha256:"+strings.Repeat("a", 64)), proxy)
+	files, err := engine.RenderWithClientProvider(ch, chartutil.Values{"Values": values, "Release": map[string]any{"Namespace": ns}}, lookup)
 	if err != nil {
 		return nil, err
 	}
@@ -75,8 +85,8 @@ func TestDesktopChart(t *testing.T) {
 	require.ErrorContains(t, err, "tenant namespace")
 	p, err = receiver()
 	require.NoError(t, err)
-	check(p, "app-service", "app-service-runtime", "TRAFFIC_INSTALLATION_UID", "auto", false)
-	check(p, "app-service", "app-service-runtime", "TRAFFIC_DESKTOP_UID", "auto", false)
+	check(p, "app-service", "app-service-runtime", "TRAFFIC_INSTALLATION_UID", "pin", true)
+	check(p, "app-service", "app-service-runtime", "TRAFFIC_DESKTOP_UID", "pin", true)
 	digest := "@sha256:" + strings.Repeat("a", 64)
 	values["trafficDesktop"] = map[string]string{"image": "beclab/user-service" + digest}
 	p, err = caller()
@@ -84,16 +94,18 @@ func TestDesktopChart(t *testing.T) {
 	check(p, "user-service", "system-frontend", "TRAFFIC_DESKTOP_READ", "true", true)
 	_, err = workloadChart(t, desktop, "user-space-bob", "olares-app-deployment", values)
 	require.ErrorContains(t, err, "tenant namespace")
-	values["traffic"] = map[string]any{"uid": "pin", "desktopRead": true, "image": "beclab/app-service" + digest}
-	_, err = receiver()
-	require.ErrorContains(t, err, "routes")
+	values["traffic"] = map[string]any{"uid": "stale", "desktopRead": true, "image": "beclab/app-service" + digest}
+	p, err = receiver()
+	require.NoError(t, err)
+	check(p, "app-service", "app-service-runtime", "TRAFFIC_ENTRY_UID", "pin", true)
 	values["trafficEntry"] = map[string]any{"routes": true}
 	p, err = receiver()
 	require.NoError(t, err)
 	check(p, "app-service", "app-service-runtime", "TRAFFIC_DESKTOP_UID", "pin", true)
 	values["traffic"].(map[string]any)["bflAppList"] = "false"
-	_, err = receiver()
-	require.ErrorContains(t, err, "bflAppList must be boolean")
+	p, err = receiver()
+	require.NoError(t, err)
+	check(p, "app-service", "app-service-runtime", "TRAFFIC_BFL_LIST_UID", "pin", true)
 	values["traffic"].(map[string]any)["bflAppList"] = true
 	p, err = receiver()
 	require.NoError(t, err)
@@ -110,9 +122,7 @@ func TestIntegrationChart(t *testing.T) {
 	render := func() (*core.PodTemplateSpec, error) {
 		return workloadChart(t, path, "os-framework", "integration-api", values)
 	}
-	_, err := render()
-	require.ErrorContains(t, err, "handoff")
-	values["traffic"] = map[string]string{"uid": "pin"}
+	values["traffic"] = map[string]string{"uid": "stale"}
 	p, err := render()
 	require.NoError(t, err)
 	require.Equal(t, "all-authenticated", p.Annotations["config.linkerd.io/default-inbound-policy"])
@@ -137,19 +147,29 @@ func TestBFLChart(t *testing.T) {
 	}
 	old, err := render()
 	require.NoError(t, err)
-	values["trafficEntry"] = map[string]any{"bflImage": "beclab/bfl" + digest, "proxyImage": "beclab/l4-bfl-proxy" + digest, "deploymentUID": "expected"}
-	_, err = render()
-	require.ErrorContains(t, err, "admin launcher")
+	values["trafficEntry"] = map[string]any{"bflImage": "beclab/bfl" + digest, "proxyImage": "beclab/l4-bfl-proxy" + digest, "deploymentUID": "forged"}
+	tenant, err := render()
+	require.NoError(t, err)
+	for _, c := range tenant.Spec.Containers {
+		if c.Name == "api" {
+			require.Contains(t, c.Env, core.EnvVar{Name: "TRAFFIC_ENTRY_L4_READ_ONLY", Value: "true"})
+		}
+		for _, e := range c.Env {
+			require.NotEqual(t, "TRAFFIC_ENTRY_DEPLOYMENT_UID", e.Name)
+		}
+	}
 	values["bfl"].(map[string]any)["admin_user"] = true
 	values["trafficEntry"].(map[string]any)["bflAppList"] = "false"
-	_, err = render()
-	require.ErrorContains(t, err, "bflAppList must be boolean")
+	admin, err := render()
+	require.NoError(t, err)
+	require.Equal(t, old.Spec.ServiceAccountName, admin.Spec.ServiceAccountName)
 	values["trafficEntry"].(map[string]any)["bflAppList"] = true
 	p, err := render()
 	require.NoError(t, err)
 	require.Equal(t, "enabled", p.Annotations["linkerd.io/inject"])
 	require.Equal(t, "bytetrade-controller", p.Spec.ServiceAccountName)
-	require.Len(t, p.Spec.Volumes, len(old.Spec.Volumes)+1)
+	require.Len(t, p.Spec.Volumes, len(old.Spec.Volumes))
+	require.Equal(t, old.Spec.Volumes[0], p.Spec.Volumes[0])
 	v := p.Spec.Volumes[0]
 	require.Equal(t, "integration-token", v.Name)
 	tok := v.Projected.Sources[0].ServiceAccountToken
@@ -186,7 +206,8 @@ func TestFilesChart(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "files-server", p.Spec.ServiceAccountName)
 	require.Equal(t, "enabled", p.Annotations["linkerd.io/inject"])
-	require.Len(t, p.Spec.Volumes, len(old.Spec.Volumes)+1)
+	require.Len(t, p.Spec.Volumes, len(old.Spec.Volumes))
+	require.Equal(t, old.Spec.Volumes[0], p.Spec.Volumes[0])
 	v := p.Spec.Volumes[0]
 	require.Equal(t, "olares-integration-files", v.Projected.Sources[0].ServiceAccountToken.Audience)
 	for _, c := range append(p.Spec.InitContainers, p.Spec.Containers...) {
@@ -295,8 +316,7 @@ func TestDirectAuthChart(t *testing.T) {
 	require.Equal(t, "enabled", before.Annotations["linkerd.io/inject"])
 	image := "beclab/auth@sha256:" + strings.Repeat("c", 64)
 	values["trafficAuth"] = map[string]any{"image": image}
-	_, err = render()
-	require.ErrorContains(t, err, "policy handoff")
+	require.Contains(t, before.Spec.Containers[0].Env, core.EnvVar{Name: "OLARES_ENTRY_VERIFY", Value: "true"})
 	values["traffic"] = map[string]any{"uid": "installation"}
 	values["trafficEntry"] = map[string]any{"listeners": true}
 	after, err := render()

@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/beclab/Olares/framework/app-service/pkg/access/internal/meshtest"
 	"github.com/stretchr/testify/require"
 	"helm.sh/helm/v3/pkg/chart"
 	"helm.sh/helm/v3/pkg/chartutil"
@@ -12,7 +13,6 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/util/yaml"
-	"k8s.io/client-go/dynamic/fake"
 )
 
 func TestLauncherChartUpgrade(t *testing.T) {
@@ -23,8 +23,8 @@ func TestLauncherChartUpgrade(t *testing.T) {
 	bfl := map[string]any{"username": "alice"}
 	v := map[string]any{"bfl": bfl, "rootPath": "/data"}
 	render := func(objects ...runtime.Object) (*unstructured.Unstructured, error) {
-		c := fake.NewSimpleDynamicClient(runtime.NewScheme(), objects...)
-		files, err := engine.RenderWithClientProvider(ch, chartutil.Values{"Release": release, "Values": v}, chartLookup{c})
+		c := meshtest.Lookup(t, append(objects, meshtest.Entry("beclab/l4-bfl-proxy@sha256:"+strings.Repeat("b", 64)))...)
+		files, err := engine.RenderWithClientProvider(ch, chartutil.Values{"Release": release, "Values": v}, c)
 		if err != nil {
 			return nil, err
 		}

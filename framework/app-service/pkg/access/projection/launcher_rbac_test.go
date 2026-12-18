@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/beclab/Olares/framework/app-service/pkg/access/internal/meshtest"
 	"github.com/stretchr/testify/require"
 	"helm.sh/helm/v3/pkg/chart"
 	"helm.sh/helm/v3/pkg/chart/loader"
@@ -55,12 +56,12 @@ func TestLauncherActivationPermissions(t *testing.T) {
 	ch := &chart.Chart{Metadata: &chart.Metadata{Name: "launcher"}, Templates: []*chart.File{{Name: "templates/bfl_deploy.yaml", Data: data}}}
 	controller, err := loader.Load("../../../../../build/base-package/wizard/config/traffic-policy-controller")
 	must(err)
-	values, err := chartutil.ToRenderValues(controller, map[string]any{"installationUID": "fixture", "accountUID": "account", "revision": "unit", "image": "beclab/app-service@sha256:" + strings.Repeat("a", 64), "helmInstaller": "installer|uid"}, chartutil.ReleaseOptions{Name: "traffic-policy-controller", Namespace: "os-app-access", IsInstall: true}, nil)
+	values, err := chartutil.ToRenderValues(controller, map[string]any{"accountUID": "account", "revision": "unit", "image": "beclab/app-service@sha256:" + strings.Repeat("a", 64), "helmInstaller": "installer|uid"}, chartutil.ReleaseOptions{Name: "traffic-policy-controller", Namespace: "os-app-access", IsInstall: true}, nil)
 	must(err)
-	files, err := engine.Render(controller, values)
+	files, err := engine.RenderWithClientProvider(controller, values, meshtest.Lookup(t))
 	must(err)
 	const deploy = "../../../../app-gateway/.olares/config/cluster/deploy/"
-	guard, err := os.ReadFile(deploy + "activation-guard.yaml")
+	guard, err := os.ReadFile("../../../../bfl/.olares/config/cluster/deploy/activation-guard.yaml")
 	must(err)
 	channel, err := os.ReadFile(deploy + "entry-channel.yaml")
 	must(err)
@@ -69,7 +70,7 @@ func TestLauncherActivationPermissions(t *testing.T) {
 		{Name: "templates/entry-channel.yaml", Data: channel},
 		{Name: "templates/image.txt", Data: []byte(`{{ include "olares.entry.proxyImage" . }}`)},
 	}}
-	rendered, err := engine.Render(guardChart, chartutil.Values{"Values": map[string]any{"trafficEntry": map[string]any{"automatic": true}}})
+	rendered, err := engine.RenderWithClientProvider(guardChart, chartutil.Values{"Release": map[string]any{"Namespace": "os-framework"}}, meshtest.Lookup(t))
 	must(err)
 	digest := rendered["entry/templates/image.txt"]
 	require.Regexp(t, "^beclab/l4-bfl-proxy@sha256:[a-f0-9]{64}$", digest)
@@ -99,7 +100,7 @@ func TestLauncherActivationPermissions(t *testing.T) {
 		ns := "user-space-" + name
 		suffix := "@sha256:" + strings.Repeat("a", 64)
 		vals := map[string]any{"rootPath": "/data", "userspace": map[string]any{}, "bfl": map[string]any{"admin_user": name == "alice", "username": name}, "trafficEntry": map[string]any{"bflImage": "beclab/bfl" + suffix, "proxyImage": digest, "bflAppList": true}}
-		out, err := engine.Render(ch, chartutil.Values{"Values": vals, "Release": map[string]any{"Name": "launcher-" + name, "Namespace": ns, "IsInstall": true, "IsUpgrade": false}})
+		out, err := engine.RenderWithClientProvider(ch, chartutil.Values{"Values": vals, "Release": map[string]any{"Name": "launcher-" + name, "Namespace": ns, "IsInstall": true, "IsUpgrade": false}}, meshtest.Lookup(t, meshtest.Entry(digest)))
 		must(err)
 		sa := ""
 		agent := false
