@@ -297,7 +297,7 @@ spec:
           privileged: true
       containers:      
       - name: authelia
-        image: beclab/auth:1.12.9-d9463fe8
+        image: beclab/auth@sha256:5829064f5c213fae3e1967286f5cf21409863e57a27616dc2ea4613c0d97e61f
         {{- if $direct }}
         readinessProbe:
           tcpSocket: {port: 9091}

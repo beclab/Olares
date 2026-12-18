@@ -1,5 +1,5 @@
-{{- define "olares.entry.proxyImage" -}}beclab/l4-bfl-proxy@sha256:337b0d82e283461270320f1b583fcc5bcfce44520512f9867a6d4891032cb6c6{{- end -}}
-{{- define "olares.entry.proxyTag" -}}beclab/l4-bfl-proxy:1.12.9-65458d3a3{{- end -}}
+{{- define "olares.entry.proxyImage" -}}beclab/l4-bfl-proxy@sha256:3234b3c9f659eee448c78e4103f46294e8ada285a5fc66b777137c1247f97fdb{{- end -}}
+{{- define "olares.entry.proxyTag" -}}beclab/l4-bfl-proxy:1.12.9-mesh-1879c7d72{{- end -}}
 {{- with .Values.trafficEntry }}
 ---
 # RBAC cannot limit CREATE by resourceNames. In particular the signer must
