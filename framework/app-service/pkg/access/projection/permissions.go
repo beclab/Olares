@@ -35,7 +35,10 @@ func (i Installation) Permissions() (Permissions, error) {
 		p.Roles = append(p.Roles, rbac.Role{ObjectMeta: m, Rules: rules})
 		p.Bindings = append(p.Bindings, rbac.RoleBinding{ObjectMeta: m, Subjects: subject, RoleRef: rbac.RoleRef{APIGroup: rbac.GroupName, Kind: "Role", Name: meta.Name}})
 	}
+	// These runtime permissions are installed only after access-guard
+	// is registered and verified. Admission restricts creates to built-ins.
 	add(access.Namespace,
+		rule(access.Group, []string{"appcapabilitysets"}, []string{"create"}),
 		rule(access.Group, []string{"appcapabilitysets", "appaccesspolicies", "appaccessrequests"}, read),
 		rule("", []string{"serviceaccounts"}, []string{"get"}, access.Registrar, access.Executor))
 	var spaces []string

@@ -1,0 +1,35 @@
+apiVersion: access.olares.io/v1alpha2
+kind: AppCapabilitySet
+metadata:
+  name: bfl-app-list-v1
+  namespace: os-app-access
+spec:
+  target:
+    namespace: os-framework
+    service: app-service
+    portName: api
+    serviceAccount: app-service-runtime
+  capabilities:
+    - name: list-own-apps
+      method: GET
+      path: /app-service/v1/tenant/apps
+      pathType: Exact
+      allowedSources:
+        - type: SystemApp
+          application: bfl
+          serviceAccount: bytetrade-controller
+---
+apiVersion: access.olares.io/v1alpha2
+kind: AppAccessPolicy
+metadata:
+  name: bfl-list-own-apps
+  namespace: os-app-access
+spec:
+  system:
+    source:
+      namespaceType: UserSpace
+      application: bfl
+      serviceAccount: bytetrade-controller
+    targetRef: bfl-app-list-v1
+    capabilities: [list-own-apps]
+  desiredState: Active
