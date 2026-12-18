@@ -1,13 +1,16 @@
-// Package linkerd bootstraps the standalone control plane on new installations.
+// Package linkerd installs the control plane and transfers the original
+// os-framework objects without recreating their service or workload identities.
 package linkerd
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 
 	"helm.sh/helm/v3/pkg/chart"
 	"helm.sh/helm/v3/pkg/chartutil"
 	"helm.sh/helm/v3/pkg/engine"
+	"helm.sh/helm/v3/pkg/kube"
 	"helm.sh/helm/v3/pkg/releaseutil"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"sigs.k8s.io/yaml"
@@ -16,12 +19,14 @@ import (
 const (
 	Name             = "linkerd"
 	Namespace        = "os-mesh"
+	framework        = "os-framework"
 	releaseName      = "meta.helm.sh/release-name"
 	releaseNamespace = "meta.helm.sh/release-namespace"
+	keep             = "helm.sh/resource-policy"
 )
 
-// Hooks create PKI separately. Secrets and CRDs must never be ordinary
-// resources in this release, including during retries.
+// Only these objects are shared with the old release. In particular, neither
+// chart hooks nor PKI material, CRDs, the namespace or Prometheus RBAC transfer.
 var managed = inventory()
 
 func inventory() map[string]unstructured.Unstructured {
@@ -58,24 +63,40 @@ func key(o *unstructured.Unstructured) string {
 
 type resources map[string]*unstructured.Unstructured
 
-func collect(manifest string) (resources, error) {
+// Framework manifests contain other applications and potentially credentials.
+// Decode only object identities until the allowlist matches.
+func collect(manifest string, shared bool) (resources, error) {
 	out := resources{}
 	for _, raw := range releaseutil.SplitManifests(manifest) {
-		var o unstructured.Unstructured
-		if err := yaml.Unmarshal([]byte(raw), &o); err != nil {
-			return nil, fmt.Errorf("invalid Linkerd resource")
+		var id struct {
+			APIVersion string
+			Kind       string
+			Metadata   struct{ Name, Namespace string }
 		}
-		if o.GetKind() == "" {
+		if err := yaml.Unmarshal([]byte(raw), &id); err != nil {
+			return nil, fmt.Errorf("invalid Helm resource header")
+		}
+		if id.Kind == "" {
 			continue
 		}
-		k := key(&o)
+		k := id.Kind + "/" + id.Metadata.Namespace + "/" + id.Metadata.Name
 		want, ok := managed[k]
-		if !ok || o.GetAPIVersion() != want.GetAPIVersion() || out[k] != nil || o.GetAnnotations()["helm.sh/hook"] != "" {
+		if !ok && shared {
+			continue
+		}
+		if !ok || id.APIVersion != want.GetAPIVersion() || out[k] != nil {
 			return nil, fmt.Errorf("unexpected or duplicate Linkerd resource %s", k)
+		}
+		var o unstructured.Unstructured
+		if err := yaml.Unmarshal([]byte(raw), &o); err != nil {
+			return nil, fmt.Errorf("invalid resource %s", k)
+		}
+		if o.GetAnnotations()["helm.sh/hook"] != "" {
+			return nil, fmt.Errorf("unexpected hook %s", k)
 		}
 		out[k] = &o
 	}
-	if len(out) != len(managed) {
+	if len(out) != len(managed) && !(shared && len(out) == 0) {
 		return nil, fmt.Errorf("incomplete Linkerd inventory: %d of %d objects", len(out), len(managed))
 	}
 	return out, nil
@@ -127,5 +148,30 @@ func render(ch *chart.Chart) (resources, error) {
 	if len(hooks) > 0 {
 		return nil, fmt.Errorf("incomplete Linkerd certificate hooks")
 	}
-	return collect(strings.Join(main, "\n---\n"))
+	return collect(strings.Join(main, "\n---\n"), false)
+}
+
+// The old desired state is only a three-way patch base. Do not publish
+// an intermediate release or treat the old CA placeholder as desired state.
+func patchBase(c kube.Interface, old resources) (kube.ResourceList, error) {
+	var docs []string
+	for _, o := range old {
+		copy := o.DeepCopy()
+		if strings.HasSuffix(copy.GetKind(), "WebhookConfiguration") {
+			hooks, ok, err := unstructured.NestedSlice(copy.Object, "webhooks")
+			if !ok || err != nil || len(hooks) != 1 {
+				return nil, fmt.Errorf("invalid webhook %s", key(copy))
+			}
+			hook, _ := hooks[0].(map[string]any)
+			unstructured.RemoveNestedField(hook, "clientConfig", "caBundle")
+			copy.Object["webhooks"] = hooks
+		}
+		raw, err := yaml.Marshal(copy.Object)
+		if err != nil {
+			return nil, err
+		}
+		docs = append(docs, string(raw))
+	}
+	sort.Strings(docs)
+	return c.Build(strings.NewReader(strings.Join(docs, "---\n")), false)
 }
