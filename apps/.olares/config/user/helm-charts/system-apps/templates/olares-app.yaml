@@ -545,7 +545,7 @@ spec:
             - name: NATS_SUBJECT_VAULT
               value: os.vault.{{ .Values.bfl.username}}
         - name: user-service
-          image: beclab/user-service@sha256:45927f424192bc815bc96230d45ebff0a2f5184672ebb6145b632b9222876681
+          image: beclab/user-service@sha256:c3d2423c54378c58e5c6f47fb0e51c8f0a56704435f217a4e2b2836a2513ebf9
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 3000
