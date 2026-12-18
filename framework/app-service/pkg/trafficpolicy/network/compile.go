@@ -176,11 +176,7 @@ func (c *Catalog) Compile(in Inputs) ([]net.NetworkPolicy, error) {
 	// The protected namespace also contains unmeshed infrastructure.
 	// Limit transport to the receiving proxies and their actual callers.
 	if ns.Name == "os-protected" {
-		for _, name := range []string{"integration-mesh-inbound", "infisical-mesh-inbound"} {
-			p := c.policies[name]
-			p.Namespace = ns.Name
-			out = append(out, *p.DeepCopy())
-		}
+		out = append(out, c.protectedIngress()...)
 	}
 	for i, k := range keys {
 		base := c.policies[k]
