@@ -39,7 +39,10 @@ func (r Registry) workload(ctx context.Context, i Instance, name string) (Reserv
 	if name == "" || i.Account == "" || i.Account == "default" || i.NamespaceUID == "" {
 		return out, nil
 	}
-	// The stable Market Service and its Deployment have different release names.
+	// These stable Services and their Deployments have different release names.
+	if i.Namespace == "os-protected" && name == "infisical-service" && i.Account == "infisical-sa" {
+		name = "infisical-deployment"
+	}
 	if i.Namespace == "os-framework" && name == "appstore-service" && i.Account == "market-sa" {
 		name = "market-deployment"
 	}
