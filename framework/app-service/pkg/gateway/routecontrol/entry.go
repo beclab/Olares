@@ -66,6 +66,11 @@ func entryBackend(ns, name string, port int32) map[string]any {
 	return map[string]any{"group": "", "kind": "Service", "namespace": ns, "name": name, "port": int64(port), "weight": int64(1)}
 }
 
+// L4 owns the request deadline. The l4-mtls ClientTrafficPolicy bounds idle streams.
+func businessTimeouts() map[string]any {
+	return map[string]any{"request": "0s", "backendRequest": "0s"}
+}
+
 func (b EntryBinding) compile(r *srr.SharedRouteRegistry, now time.Time) (entryPlan, error) {
 	ref := r.Spec.Upstream
 	if b.OwnerUID == "" || r.UID == "" || r.Generation <= 0 || b.Generation != r.Generation || r.DeletionTimestamp != nil || b.NamespaceUID == "" || b.ServiceUID == "" ||
@@ -111,6 +116,9 @@ func (b EntryBinding) compile(r *srr.SharedRouteRegistry, now time.Time) (entryP
 		setOwnerSRR(o, r)
 		o.SetLabels(map[string]string{entryLabel: string(r.UID)})
 		rule := map[string]any{"matches": []any{map[string]any{"path": map[string]any{"type": "PathPrefix", "value": path}}}, "backendRefs": []any{target}}
+		if section == businessSection {
+			rule["timeouts"] = businessTimeouts()
+		}
 		if len(filters) > 0 {
 			rule["filters"] = filters
 		}
@@ -170,6 +178,7 @@ func (b EntryBinding) compile(r *srr.SharedRouteRegistry, now time.Time) (entryP
 		rules = append(rules, map[string]any{
 			"matches":     []any{map[string]any{"method": "POST", "path": map[string]any{"type": "Exact", "value": marketOpenPath}}},
 			"backendRefs": []any{entryBackend(authNamespace, marketBackend, 81)},
+			"timeouts":    businessTimeouts(),
 		})
 		if err := unstructured.SetNestedSlice(business.Object, rules, "spec", "rules"); err != nil {
 			return entryPlan{}, err
