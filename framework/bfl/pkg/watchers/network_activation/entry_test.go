@@ -1,17 +1,20 @@
 package network_activation
 
 import (
-	v1alpha1client "bytetrade.io/web3os/bfl/pkg/client/clientset/v1alpha1"
-	"bytetrade.io/web3os/bfl/pkg/constants"
-	iam "github.com/beclab/api/iam/v1alpha2"
-	"k8s.io/client-go/kubernetes"
-	"k8s.io/client-go/kubernetes/fake"
+	"errors"
 	"strings"
 	"testing"
 
+	v1alpha1client "bytetrade.io/web3os/bfl/pkg/client/clientset/v1alpha1"
+	"bytetrade.io/web3os/bfl/pkg/constants"
+	iam "github.com/beclab/api/iam/v1alpha2"
 	apps "k8s.io/api/apps/v1"
 	core "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/kubernetes/fake"
+	kt "k8s.io/client-go/testing"
 )
 
 func TestEntryUpgrade(t *testing.T) {
@@ -113,5 +116,62 @@ func TestPinnedEntryUpgrade(t *testing.T) {
 	}
 	if err = s.ensureL4ProxyDeployment(t.Context()); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestEntryWaitsForCLIAndRetriesOnlyIdentityMigration(t *testing.T) {
+	const tag = "beclab/l4-bfl-proxy:1.12.9-candidate"
+	const name = "l4-bfl-proxy"
+	ctx := t.Context()
+	t.Setenv("L4_PROXY_NAMESPACE", "os-network")
+	t.Setenv("TRAFFIC_ENTRY_DEPLOYMENT_UID", "original")
+	t.Setenv("TRAFFIC_ENTRY_L4_IMAGE", "beclab/l4-bfl-proxy@sha256:"+strings.Repeat("a", 64))
+	t.Setenv("TRAFFIC_ENTRY_L4_TAG", tag)
+	d := &apps.Deployment{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "os-network", UID: "original", ResourceVersion: "1", Labels: map[string]string{"app": name, "tier": "bfl"}}}
+	d.Spec.Template.Spec = core.PodSpec{ServiceAccountName: "os-network-internal", HostNetwork: true, Containers: []core.Container{{Name: "proxy", Command: []string{"/l4-bfl-proxy"}, Image: "beclab/l4-bfl-proxy:previous"}}}
+	k := fake.NewSimpleClientset(d)
+	s := Subscriber{client: entryClient{k: k}}
+	if s.ensureL4ProxyDeployment(ctx) == nil || len(k.Actions()) != 1 || k.Actions()[0].GetVerb() != "get" {
+		t.Fatal("BFL must wait for the CLI to set the release tag")
+	}
+	ds := k.AppsV1().Deployments(d.Namespace)
+	d.Spec.Template.Spec.Containers[0].Image = tag
+	d.ResourceVersion = "2"
+	if _, err := ds.Update(ctx, d, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	conflict := errors.New("concurrent update")
+	writes := 0
+	k.PrependReactor("update", "deployments", func(a kt.Action) (bool, runtime.Object, error) {
+		if a.GetSubresource() != "" {
+			return false, nil, nil
+		}
+		obj := a.(kt.UpdateAction).GetObject().(*apps.Deployment)
+		p := obj.Spec.Template.Spec
+		if obj.UID != d.UID || obj.ResourceVersion != "2" || p.Containers[0].Image != tag || p.ServiceAccountName != name || len(p.Containers[0].Env) != 1 || p.Containers[0].Env[0].Name != "TRAFFIC_ENTRY_MTLS" || p.Containers[0].Env[0].Value != "true" {
+			t.Fatal("unexpected mutation during enrollment")
+		}
+		writes++
+		if writes == 1 {
+			return true, nil, conflict
+		}
+		return false, nil, nil
+	})
+	if err := s.ensureL4ProxyDeployment(ctx); !errors.Is(err, conflict) {
+		t.Fatalf("expected conflict, got %v", err)
+	}
+	if s.ensureL4ProxyDeployment(ctx) == nil || writes != 2 {
+		t.Fatal("missing guarded retry")
+	}
+	live, err := ds.Get(ctx, name, metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	live.Status = apps.DeploymentStatus{ObservedGeneration: live.Generation, Replicas: 1, AvailableReplicas: 1, UpdatedReplicas: 1}
+	if _, err = ds.UpdateStatus(ctx, live, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.ensureL4ProxyDeployment(ctx); err != nil || writes != 2 {
+		t.Fatalf("unexpected second rollout, writes=%d err=%v", writes, err)
 	}
 }
