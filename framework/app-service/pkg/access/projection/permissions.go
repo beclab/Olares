@@ -37,7 +37,7 @@ func (i Installation) Permissions() (Permissions, error) {
 	}
 	add(access.Namespace,
 		rule(access.Group, []string{"appcapabilitysets", "appaccesspolicies", "appaccessrequests"}, read),
-		rule("", []string{"serviceaccounts"}, []string{"get"}, access.Registrar, access.Approver, access.Issuer, access.Executor))
+		rule("", []string{"serviceaccounts"}, []string{"get"}, access.Registrar, access.Executor))
 	var spaces []string
 	for _, h := range i.Network {
 		if !h.Exclusive || h.UID == "" || len(validation.IsDNS1123Label(h.Name)) != 0 || h.Name == access.Namespace || slices.Contains(spaces, h.Name) {
