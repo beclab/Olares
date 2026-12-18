@@ -3,13 +3,10 @@
 package terminus
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
-	stdnet "net"
-	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -22,13 +19,13 @@ import (
 	"github.com/beclab/Olares/cli/pkg/core/cache"
 	"github.com/beclab/Olares/cli/pkg/core/connector"
 	"github.com/beclab/Olares/cli/pkg/core/task"
+	"github.com/beclab/Olares/cli/pkg/internal/meshtest"
 
 	"github.com/beclab/Olares/cli/pkg/release/app"
 	policy "github.com/beclab/Olares/cli/pkg/trafficpolicy"
 	"github.com/beclab/Olares/cli/pkg/utils"
 	"github.com/stretchr/testify/require"
 	apps "k8s.io/api/apps/v1"
-	auth "k8s.io/api/authentication/v1"
 	core "k8s.io/api/core/v1"
 	net "k8s.io/api/networking/v1"
 	rbac "k8s.io/api/rbac/v1"
@@ -78,12 +75,7 @@ func TestTrafficPolicyHelmInstallAndUpgrade(t *testing.T) {
 }
 func runTrafficInstall(t *testing.T, seed bool) []map[string]net.NetworkPolicySpec {
 	var snapshots []map[string]net.NetworkPolicySpec
-	// The CLI and app-service live in separate Go modules.
-	binary := filepath.Join(t.TempDir(), "envtest-controller")
-	build := exec.CommandContext(t.Context(), "go", "build", "-race", "-o", binary, "./cmd/traffic-policy-controller/testdata/runner.go")
-	build.Dir = "../../../framework/app-service"
-	output, err := build.CombinedOutput()
-	require.NoError(t, err, "%s", output)
+	binary := meshtest.BuildController(t, "../../../framework/app-service")
 	env := &envtest.Environment{UseExistingCluster: ptr.To(false)}
 	cfg, err := env.Start()
 	require.NoError(t, err)
@@ -114,18 +106,7 @@ func runTrafficInstall(t *testing.T, seed bool) []map[string]net.NetworkPolicySp
 	action.KubeConf = &common.KubeConf{Arg: &common.Argument{MinikubeProfile: "olares"}}
 	require.NoFileExists(t, filepath.Join(wizard.dir, "wizard/config/traffic-policy-controller/components.json"))
 	const control = policy.Namespace
-	ds := k.AppsV1().DaemonSets("kube-system")
-	agent, err := ds.Create(ctx, &apps.DaemonSet{ObjectMeta: meta.ObjectMeta{Name: "calico-node"}, Spec: apps.DaemonSetSpec{Selector: &meta.LabelSelector{MatchLabels: map[string]string{"app": "test"}}, Template: core.PodTemplateSpec{ObjectMeta: meta.ObjectMeta{Labels: map[string]string{"app": "test"}}, Spec: core.PodSpec{Containers: []core.Container{{Name: "mock", Image: "test"}}}}}}, meta.CreateOptions{})
-	require.NoError(t, err)
-	agent.Status = apps.DaemonSetStatus{ObservedGeneration: agent.Generation, DesiredNumberScheduled: 1, NumberReady: 1}
-	_, err = ds.UpdateStatus(ctx, agent, meta.UpdateOptions{})
-	require.NoError(t, err)
-	dc := k.AppsV1().Deployments("kube-system")
-	dns, err := dc.Create(ctx, &apps.Deployment{ObjectMeta: meta.ObjectMeta{Name: "coredns"}, Spec: apps.DeploymentSpec{Selector: agent.Spec.Selector, Template: agent.Spec.Template}}, meta.CreateOptions{})
-	require.NoError(t, err)
-	dns.Status = apps.DeploymentStatus{Replicas: 1, AvailableReplicas: 1, ReadyReplicas: 1}
-	_, err = dc.UpdateStatus(ctx, dns, meta.UpdateOptions{})
-	require.NoError(t, err)
+	meshtest.NetworkPrerequisites(t, ctx, k)
 	dir := filepath.Join(root, "wizard/config")
 	func() {
 		origin, e := os.Getwd()
@@ -208,21 +189,6 @@ func runTrafficInstall(t *testing.T, seed bool) []map[string]net.NetworkPolicySp
 	}
 	var headscaleUID, writerUID, revision string
 	for attempt := 1; attempt <= 4; attempt++ {
-		var process *exec.Cmd
-		var writeClient kubernetes.Interface
-		listener, err := stdnet.Listen("tcp", "127.0.0.1:0")
-		require.NoError(t, err)
-		address := listener.Addr().String()
-		require.NoError(t, listener.Close())
-		probe := func() int {
-			client := http.Client{Timeout: time.Second}
-			resp, err := client.Get("http://" + address + "/readyz")
-			if err != nil {
-				return 0
-			}
-			resp.Body.Close()
-			return resp.StatusCode
-		}
 		lateName := "user-space-late1"
 		var late *core.Namespace
 		if attempt == 1 {
@@ -243,75 +209,13 @@ func runTrafficInstall(t *testing.T, seed bool) []map[string]net.NetworkPolicySp
 		}
 		result := make(chan error, 1)
 		go func() { result <- action.Execute(wizard) }()
-		deployments := k.AppsV1().Deployments(control)
-		for {
-			select {
-			case err := <-result:
-				require.NoError(t, err)
-				t.Fatal("installer accepted stale status")
-			case <-ctx.Done():
-				t.Fatal(ctx.Err())
-			case <-time.After(150 * time.Millisecond):
-			}
-			d, err := deployments.Get(ctx, policy.Name, meta.GetOptions{})
-			if apierrors.IsNotFound(err) {
-				continue
-			}
-			require.NoError(t, err)
-			sa, err := k.CoreV1().ServiceAccounts(control).Get(ctx, policy.Name, meta.GetOptions{})
-			require.NoError(t, err)
-			require.False(t, *sa.AutomountServiceAccountToken)
-			if writerUID == "" {
-				writerUID = string(sa.UID)
-			} else {
-				require.Equal(t, writerUID, string(sa.UID))
-			}
-			cms := k.CoreV1().ConfigMaps(control)
-			cm, err := cms.Get(ctx, "traffic-policy-status", meta.GetOptions{})
-			if apierrors.IsForbidden(err) || apierrors.IsNotFound(err) {
-				continue
-			}
-			require.NoError(t, err)
-			next := cm.Annotations["revision"]
-			if next == revision || d.Spec.Template.Spec.Containers[0].Env[2].Value != next {
-				continue
-			}
-			require.NotEmpty(t, next)
-			revision = next
-			c := d.Spec.Template.Spec.Containers[0]
-			require.NotNil(t, c.ReadinessProbe)
-			require.Equal(t, "/readyz", c.ReadinessProbe.HTTPGet.Path)
-			require.Equal(t, int32(8081), c.ReadinessProbe.HTTPGet.Port.IntVal)
-			d.Status = apps.DeploymentStatus{ObservedGeneration: d.Generation, Replicas: 1, UpdatedReplicas: 1}
-			_, err = deployments.UpdateStatus(ctx, d, meta.UpdateOptions{})
-			require.NoError(t, err)
-			token, err := k.CoreV1().ServiceAccounts(control).CreateToken(ctx, policy.Name, &auth.TokenRequest{Spec: auth.TokenRequestSpec{ExpirationSeconds: ptr.To(int64(600))}}, meta.CreateOptions{})
-			require.NoError(t, err)
-			tokenConfig := rest.AnonymousClientConfig(cfg)
-			tokenConfig.BearerToken = token.Status.Token
-			writer, err := kubernetes.NewForConfig(tokenConfig)
-			require.NoError(t, err)
-			require.Eventually(t, func() bool {
-				_, err := writer.NetworkingV1().NetworkPolicies(control).Create(ctx, &net.NetworkPolicy{ObjectMeta: meta.ObjectMeta{Name: "probe"}}, meta.CreateOptions{DryRun: []string{meta.DryRunAll}})
-				return apierrors.IsForbidden(err) && strings.Contains(err.Error(), "olares-network-writer")
-			}, 10*time.Second, 150*time.Millisecond)
-			input, err := json.Marshal(map[string]any{"Host": cfg.Host, "CA": cfg.CAData, "Token": token.Status.Token,
-				"Identity": map[string]any{"Installation": cm.Annotations["access.olares.io/network-installation"], "Account": sa.UID, "Revision": revision, "HelmInstaller": d.Spec.Template.Spec.Containers[0].Env[3].Value, "JWKS": 8444}})
-			require.NoError(t, err)
-			process = exec.CommandContext(ctx, binary)
-			writeClient = writer
-			process.Env = append(os.Environ(), "LOCAL_PROBE_ADDRESS="+address)
-			process.Stdin = bytes.NewReader(input)
-			process.Stderr = os.Stderr
-			require.NoError(t, process.Start())
-			t.Cleanup(func() {
-				if process.ProcessState == nil {
-					_ = process.Process.Signal(syscall.SIGTERM)
-					_ = process.Wait()
-				}
-			})
-			break
+		writer := meshtest.StartController(t, ctx, cfg, k, binary, result, revision)
+		if writerUID != "" {
+			require.Equal(t, writerUID, writer.Account)
 		}
+		writerUID, revision = writer.Account, writer.Revision
+		process, probe, writeClient := writer.Process, writer.Probe, writer.Client
+		deployments := k.AppsV1().Deployments(control)
 		// A missing required system namespace must gate readiness and the CLI.
 		if attempt == 1 {
 			require.Eventually(t, func() bool {

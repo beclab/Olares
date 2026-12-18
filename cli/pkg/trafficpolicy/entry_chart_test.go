@@ -58,6 +58,9 @@ func renderRelease(t *testing.T, dir string, objects []runtime.Object, chartName
 		name = "launcher-alice"
 	}
 	opts := chartutil.ReleaseOptions{Name: name, Namespace: ns, IsUpgrade: upgrade, IsInstall: !upgrade, Revision: 1}
+	if upgrade {
+		opts.Revision = 2
+	}
 	values, err := chartutil.ToRenderValues(chart, vals, opts, nil)
 	if err != nil {
 		t.Fatal(err)

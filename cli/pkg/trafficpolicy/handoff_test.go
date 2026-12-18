@@ -97,7 +97,7 @@ func installerObjects() (*unstructured.Unstructured, *core.Namespace, *core.Name
 
 func TestInitialTenantBindingAndHandoff(t *testing.T) {
 	ctx := t.Context()
-	r := &Rollout{uid: "install", revision: "current"}
+	r := &Rollout{uid: "install", receiptUID: "receipt", revision: "current"}
 	account, space, internal := installerObjects()
 	cm := handoffStatus()
 	base := fake.NewClientBuilder().WithObjects(account, space, internal, cm).Build()
@@ -111,7 +111,8 @@ func TestInitialTenantBindingAndHandoff(t *testing.T) {
 	}
 	require.Error(t, r.WaitForFirstTenant(ctx, c, "bob"))
 	require.Error(t, r.WaitForFirstTenant(ctx, c, ""))
-	require.Error(t, (&Rollout{uid: "other", revision: "current"}).WaitForFirstTenant(ctx, c, "alice"))
+	require.Error(t, (&Rollout{uid: "other", receiptUID: "receipt", revision: "current"}).WaitForFirstTenant(ctx, c, "alice"))
+	require.Error(t, (&Rollout{uid: "install", receiptUID: "old-receipt", revision: "current"}).WaitForFirstTenant(ctx, c, "alice"))
 	require.NoError(t, r.WaitForFirstTenant(ctx, c, "alice"))
 	require.NoError(t, base.Get(ctx, client.ObjectKeyFromObject(cm), cm))
 	require.True(t, strings.HasSuffix(cm.Annotations["access.olares.io/handoff-request"], "/install/alice/alice-id"))
@@ -161,7 +162,7 @@ func TestOnlyMiddlewareMayPrecedeHelmCompletion(t *testing.T) {
 	cm := handoffStatus()
 	delete(cm.Annotations, "access.olares.io/helm-complete")
 	c := handoffClient{Client: fake.NewClientBuilder().WithObjects(cm).Build(), t: t}
-	r := &Rollout{uid: "install", revision: "current"}
+	r := &Rollout{uid: "install", receiptUID: "receipt", revision: "current"}
 	require.Error(t, WaitForTenantUpgrade(t.Context(), c, "alice", "alice-id"))
 	require.NoError(t, r.WaitForMiddleware(t.Context(), c))
 	require.NoError(t, c.Get(t.Context(), client.ObjectKeyFromObject(cm), cm))

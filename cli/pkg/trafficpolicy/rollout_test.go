@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/beclab/Olares/cli/pkg/internal/meshtest"
 	"github.com/stretchr/testify/require"
 	"helm.sh/helm/v3/pkg/chart/loader"
 	"helm.sh/helm/v3/pkg/chartutil"
@@ -59,12 +60,12 @@ func TestTrafficRolloutAcrossRevisions(t *testing.T) {
 		if prev != nil {
 			require.Equal(t, prev.uid, r.uid)
 			require.Equal(t, prev.account, r.account)
-			require.NotEqual(t, prev.revision, r.revision)
 			require.ErrorContains(t, r.ready(ctx, k), "stale executor")
 		}
 		values, err := chartutil.ToRenderValues(chart, r.Values(), chartutil.ReleaseOptions{Name: Chart, Namespace: Namespace, Revision: i + 1, IsUpgrade: i > 0, IsInstall: i == 0}, nil)
 		require.NoError(t, err)
-		files, err := engine.Render(chart, values)
+		lookup := meshtest.NewLookup(meshtest.ControllerNamespace(string(r.uid), string(r.account)), meshtest.Account(string(r.uid), string(r.account)))
+		files, err := engine.RenderWithClientProvider(chart, values, lookup)
 		require.NoError(t, err)
 		var d apps.Deployment
 		var cm core.ConfigMap
@@ -81,6 +82,9 @@ func TestTrafficRolloutAcrossRevisions(t *testing.T) {
 		require.Equal(t, Name, d.Name)
 		require.Equal(t, image, d.Spec.Template.Spec.Containers[0].Image)
 		require.Equal(t, "traffic-policy-status", cm.Name)
+		cm.UID = "receipt-a"
+		cm.Annotations["meta.helm.sh/release-name"] = Chart
+		cm.Annotations["meta.helm.sh/release-namespace"] = Namespace
 		d.Annotations["meta.helm.sh/release-name"] = Chart
 		d.Annotations["meta.helm.sh/release-namespace"] = Namespace
 		d.Generation = int64(i + 1)
@@ -98,8 +102,9 @@ func TestTrafficRolloutAcrossRevisions(t *testing.T) {
 		d.Status = apps.DeploymentStatus{ObservedGeneration: d.Generation, ReadyReplicas: 1, UpdatedReplicas: 1, AvailableReplicas: 1, Replicas: 1}
 		_, err = ds.UpdateStatus(ctx, &d, meta.UpdateOptions{})
 		require.NoError(t, err)
-		require.NoError(t, r.Wait(ctx, k))
+		require.NoError(t, r.Wait(ctx, k, i+1))
 		if prev != nil {
+			require.NotEqual(t, prev.revision, r.revision)
 			require.Error(t, prev.Complete(ctx, k))
 		}
 		require.NoError(t, r.Complete(ctx, k))

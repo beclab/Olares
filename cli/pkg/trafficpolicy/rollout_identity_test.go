@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/beclab/Olares/cli/pkg/internal/meshtest"
+	"github.com/stretchr/testify/require"
 	"helm.sh/helm/v3/pkg/chart/loader"
 	admission "k8s.io/api/admissionregistration/v1"
 	apps "k8s.io/api/apps/v1"
@@ -61,26 +62,58 @@ func TestRolloutIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	vals := r.Values()
-	if _, supplied := vals["installationUID"]; supplied || vals["accountUID"] != "account-a" || vals["helmInstaller"] != "installer|installer-id" || r.revision == "" {
-		t.Fatal("unexpected controller identity inputs")
-	}
+	require.Equal(t, map[string]any{"helmInstaller": "installer|installer-id"}, vals)
+	require.Empty(t, r.revision)
+	require.Error(t, r.Complete(ctx, k))
 	vals["installationUID"] = "stale"
+	vals["accountUID"] = "stale-account"
+	vals["revision"] = "stale-revision"
 	renderRelease(t, wizard, nil, Chart, Namespace, vals, false, "missing or terminating traffic namespace")
-	ns := meshtest.Namespace(string(r.uid))
+	ns := meshtest.ControllerNamespace(string(r.uid), string(r.account))
 	sa := meshtest.Account(string(r.uid), string(r.account))
 	objects := []runtime.Object{ns, sa}
 	ns.Object["metadata"].(map[string]any)["deletionTimestamp"] = "2026-01-01T00:00:00Z"
 	renderRelease(t, wizard, objects, Chart, Namespace, vals, true, "missing or terminating traffic namespace")
 	delete(ns.Object["metadata"].(map[string]any), "deletionTimestamp")
+	sa.SetUID("")
+	renderRelease(t, wizard, objects, Chart, Namespace, vals, false, "missing or invalid traffic executor")
 	sa.SetUID("replaced")
 	renderRelease(t, wizard, objects, Chart, Namespace, vals, false, "missing or replaced traffic executor")
+	renderRelease(t, wizard, objects, Chart, Namespace, vals, true, "missing or replaced traffic executor")
 	sa.SetUID(r.account)
 	ns.SetUID("recreated")
 	renderRelease(t, wizard, objects, Chart, Namespace, vals, false, "belongs to another installation")
 	ns.SetUID(r.uid)
-	renderRelease(t, wizard, objects, Chart, Namespace, vals, true, "").require(t, "controller.yaml", "installation-a")
-	delete(vals, "installationUID")
+	upgrade := renderRelease(t, wizard, objects, Chart, Namespace, vals, true, "")
+	upgrade.require(t, "controller.yaml", "installation-a", "account-a")
+	require.NotContains(t, upgrade["controller.yaml"], "stale-")
+	vals = r.Values()
 	release := renderRelease(t, wizard, objects, Chart, Namespace, vals, false, "")
+	var cm core.ConfigMap
+	require.NoError(t, runtime.DefaultUnstructuredConverter.FromUnstructured(release.object(t, "controller.yaml", "ConfigMap", "traffic-policy-status").Object, &cm))
+	cm.UID = "receipt-a"
+	cm.Annotations["meta.helm.sh/release-name"] = Chart
+	cm.Annotations["meta.helm.sh/release-namespace"] = Namespace
+	require.Equal(t, "1", cm.Annotations["revision"])
+	require.NotEqual(t, cm.Annotations["revision"], upgrade.object(t, "controller.yaml", "ConfigMap", "traffic-policy-status").GetAnnotations()["revision"])
+	configs := k.CoreV1().ConfigMaps(Namespace)
+	require.ErrorContains(t, r.Wait(ctx, k, 1), "read traffic receipt")
+	for key, value := range map[string]string{
+		"revision": "invalid", installation: "foreign",
+		"meta.helm.sh/release-name": "other", "meta.helm.sh/release-namespace": "other",
+		"access.olares.io/helm-complete": cm.Annotations["revision"],
+	} {
+		bad := cm.DeepCopy()
+		bad.Annotations[key] = value
+		_, err = configs.Create(ctx, bad, meta.CreateOptions{})
+		require.NoError(t, err)
+		require.ErrorContains(t, r.Wait(ctx, k, 1), "stale traffic receipt")
+		require.Empty(t, r.revision)
+		require.NoError(t, configs.Delete(ctx, cm.Name, meta.DeleteOptions{}))
+	}
+	renderRelease(t, wizard, append(objects, meshtest.Status(string(r.uid))), Chart, Namespace, vals, false, "cannot adopt an existing traffic receipt")
+	_, err = configs.Create(ctx, &cm, meta.CreateOptions{})
+	require.NoError(t, err)
 	var d apps.Deployment
 	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(release.object(t, "controller.yaml", "Deployment", Name).Object, &d); err != nil {
 		t.Fatal(err)
@@ -91,9 +124,12 @@ func TestRolloutIdentity(t *testing.T) {
 	if _, err = k.AppsV1().Deployments(Namespace).Create(ctx, &d, meta.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	if err = r.Wait(ctx, k); err != nil {
+	require.ErrorContains(t, r.Wait(ctx, k, 2), "stale traffic receipt")
+	require.Empty(t, r.revision)
+	if err = r.Wait(ctx, k, 1); err != nil {
 		t.Fatal(err)
 	}
+	require.Equal(t, cm.Annotations["revision"], r.revision)
 	stale := *r
 	stale.account = "replaced"
 	if stale.ready(ctx, k) == nil {
@@ -103,17 +139,11 @@ func TestRolloutIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if next.uid != r.uid || next.account != r.account || next.revision == r.revision || next.ready(ctx, k) == nil {
-		t.Fatal("upgrade must reuse identities but require its own rollout")
-	}
-	var cm core.ConfigMap
-	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(release.object(t, "controller.yaml", "ConfigMap", "traffic-policy-status").Object, &cm); err != nil {
-		t.Fatal(err)
-	}
-	configs := k.CoreV1().ConfigMaps(Namespace)
-	if _, err = configs.Create(ctx, &cm, meta.CreateOptions{}); err != nil {
-		t.Fatal(err)
-	}
+	require.Equal(t, r.uid, next.uid)
+	require.Equal(t, r.account, next.account)
+	require.ErrorContains(t, next.Wait(ctx, k, 1), "stale traffic receipt")
+	require.Empty(t, next.revision)
+	require.ErrorContains(t, next.ready(ctx, k), "stale executor")
 	if next.Complete(ctx, k) == nil {
 		t.Fatal("marked an unrelated Helm release complete")
 	}
@@ -124,6 +154,27 @@ func TestRolloutIdentity(t *testing.T) {
 	if err != nil || saved.Annotations["access.olares.io/helm-complete"] != r.revision {
 		t.Fatalf("missing release marker: %v", err)
 	}
+	// A reinstall may have the same namespace and Helm revision but never
+	// the UID of the receipt that was removed with the old release.
+	require.NoError(t, configs.Delete(ctx, cm.Name, meta.DeleteOptions{}))
+	cm.UID = "replacement-receipt"
+	_, err = configs.Create(ctx, &cm, meta.CreateOptions{})
+	require.NoError(t, err)
+	require.Error(t, r.Complete(ctx, k))
+	newStatus, err := configs.Get(ctx, cm.Name, meta.GetOptions{})
+	require.NoError(t, err)
+	require.NotContains(t, newStatus.Annotations, "access.olares.io/helm-complete")
+	accounts := k.CoreV1().ServiceAccounts(Namespace)
+	replacement, err := accounts.Get(ctx, Name, meta.GetOptions{})
+	require.NoError(t, err)
+	replacement.UID = "other-account"
+	_, err = accounts.Update(ctx, replacement, meta.UpdateOptions{})
+	require.NoError(t, err)
+	_, err = Prepare(ctx, k, image)
+	require.ErrorContains(t, err, "account was replaced")
+	replacement.UID = r.account
+	_, err = accounts.Update(ctx, replacement, meta.UpdateOptions{})
+	require.NoError(t, err)
 	d.Annotations[installation] = "replaced"
 	if _, err := k.AppsV1().Deployments(Namespace).Update(ctx, &d, meta.UpdateOptions{}); err != nil {
 		t.Fatal(err)
@@ -155,7 +206,7 @@ func (c rolloutHandoffClient) Patch(ctx context.Context, obj client.Object, patc
 func TestTenantHandoffUsesCurrentInstallation(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	r := &Rollout{uid: "installation-a", revision: "revision-a"}
+	r := &Rollout{uid: "installation-a", receiptUID: "status", revision: "revision-a"}
 	user := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "iam.kubesphere.io/v1alpha2", "kind": "User", "metadata": map[string]any{"name": "alice", "uid": "alice-id"}}}
 	user.SetAnnotations(map[string]string{"meta.helm.sh/release-name": "account", "meta.helm.sh/release-namespace": "default", "bytetrade.io/owner-role": "owner"})
 	namespace := func(name, kind string) *core.Namespace {

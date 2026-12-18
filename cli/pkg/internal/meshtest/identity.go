@@ -20,6 +20,14 @@ func Namespace(uid string) *unstructured.Unstructured {
 			"annotations": map[string]any{"access.olares.io/controller-owner": executor}}}}
 }
 
+func ControllerNamespace(uid, account string) *unstructured.Unstructured {
+	ns := Namespace(uid)
+	a := ns.GetAnnotations()
+	a["access.olares.io/executor-uid"] = account
+	ns.SetAnnotations(a)
+	return ns
+}
+
 func Status(uid string) *unstructured.Unstructured {
 	return &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": "v1", "kind": "ConfigMap", "metadata": map[string]any{"name": "traffic-policy-status", "namespace": namespace,

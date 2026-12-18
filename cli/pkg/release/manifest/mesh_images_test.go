@@ -45,8 +45,6 @@ func TestTrafficImagesAreDiscoveredFromComponentManifests(t *testing.T) {
 		t.Fatal(err)
 	}
 	rendered := renderTestChart(t, controller, "os-app-access", map[string]any{
-		"accountUID":    "executor-uid",
-		"revision":      "revision",
 		"helmInstaller": "system:admin|",
 		"image":         "image-override-must-be-ignored",
 	})
@@ -116,11 +114,14 @@ func renderedImage(t *testing.T, manifest, field string) string {
 
 func renderTestChart(t *testing.T, c *chart.Chart, namespace string, values map[string]any) string {
 	t.Helper()
-	vals, err := chartutil.ToRenderValues(c, values, chartutil.ReleaseOptions{Name: namespace, Namespace: namespace}, nil)
+	vals, err := chartutil.ToRenderValues(c, values, chartutil.ReleaseOptions{Name: c.Name(), Namespace: namespace, Revision: 1, IsInstall: true}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	lookup := meshtest.NewLookup(meshtest.Namespace("release-uid"), meshtest.Account("release-uid", "executor-uid"), meshtest.Status("release-uid"))
+	lookup := meshtest.NewLookup(meshtest.Namespace("release-uid"), meshtest.Status("release-uid"))
+	if namespace == "os-app-access" {
+		lookup = meshtest.NewLookup(meshtest.ControllerNamespace("release-uid", "executor-uid"), meshtest.Account("release-uid", "executor-uid"))
+	}
 	files, err := engine.RenderWithClientProvider(c, vals, lookup)
 	if err != nil {
 		t.Fatal(err)
