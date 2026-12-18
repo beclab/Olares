@@ -187,18 +187,19 @@ func (e *executor) verify(ctx context.Context) error {
 		return fmt.Errorf("stale executor revision")
 	}
 	api := e.kube.AdmissionregistrationV1()
-	p, err := api.ValidatingAdmissionPolicies().Get(ctx, Guard, meta.GetOptions{})
-	if err != nil {
-		return err
-	}
-	b, err := api.ValidatingAdmissionPolicyBindings().Get(ctx, Guard, meta.GetOptions{})
-	if err != nil {
-		return err
-	}
-	if !validWriter(p, string(e.Account), e.HelmInstaller) || p.DeletionTimestamp != nil || b.DeletionTimestamp != nil || p.Spec.FailurePolicy == nil || *p.Spec.FailurePolicy != admission.Fail ||
-		p.Annotations[InstallationKey] != string(ns.UID) || p.Spec.MatchConstraints == nil || len(p.Spec.MatchConstraints.ResourceRules) != 1 ||
-		len(p.Spec.Validations) != 1 || b.Spec.PolicyName != Guard || len(b.Spec.ValidationActions) != 1 || b.Spec.ValidationActions[0] != admission.Deny || b.Spec.MatchResources != nil {
-		return fmt.Errorf("invalid policy admission guard")
+	for _, name := range []string{Guard, meshGuard} {
+		p, err := api.ValidatingAdmissionPolicies().Get(ctx, name, meta.GetOptions{})
+		if err != nil {
+			return err
+		}
+		b, err := api.ValidatingAdmissionPolicyBindings().Get(ctx, name, meta.GetOptions{})
+		if err != nil {
+			return err
+		}
+		if !validGuard(p, string(e.Account), e.HelmInstaller) || p.DeletionTimestamp != nil || b.DeletionTimestamp != nil || p.Spec.FailurePolicy == nil || *p.Spec.FailurePolicy != admission.Fail ||
+			p.Annotations[InstallationKey] != string(ns.UID) || b.Spec.PolicyName != name || len(b.Spec.ValidationActions) != 1 || b.Spec.ValidationActions[0] != admission.Deny || b.Spec.MatchResources != nil || b.Spec.ParamRef != nil {
+			return fmt.Errorf("invalid admission guard %s", name)
+		}
 	}
 	return nil
 }
@@ -226,13 +227,25 @@ func writerPolicyDigest(p *admission.ValidatingAdmissionPolicy, sa, installer st
 	}
 	return digest(values)
 }
-func validWriter(p *admission.ValidatingAdmissionPolicy, sa, installer string) bool {
+
+const meshGuard = "olares-mesh-transport"
+
+func validGuard(p *admission.ValidatingAdmissionPolicy, sa, installer string) bool {
 	m := p.Spec.MatchConstraints
-	if m == nil || len(m.ResourceRules) != 1 || len(m.ExcludeResourceRules)+len(p.Spec.MatchConditions) > 0 || !emptySelector(m.NamespaceSelector) || !emptySelector(m.ObjectSelector) {
+	if p.Spec.ParamKind != nil || m == nil || len(m.ResourceRules) != 1 || len(m.ExcludeResourceRules)+len(p.Spec.MatchConditions) > 0 || !emptySelector(m.NamespaceSelector) || !emptySelector(m.ObjectSelector) {
 		return false
 	}
 	r := m.ResourceRules[0]
-	return len(r.ResourceNames) == 0 && slices.Equal(r.APIGroups, []string{"networking.k8s.io"}) && slices.Equal(r.APIVersions, []string{"v1"}) && slices.Equal(r.Resources, []string{"networkpolicies"}) && slices.Equal(r.Operations, []admission.OperationType{admission.Create, admission.Update, admission.Delete}) && writerPolicyDigest(p, sa, installer) == "43ef2a3c9ce9eeb9964acd5158e3e65d801666f35ceb0be40097300f56810183"
+	if r.Scope != nil && *r.Scope != admission.AllScopes && *r.Scope != admission.NamespacedScope {
+		return false
+	}
+	if p.Name == meshGuard {
+		return len(p.Spec.Validations) == 3 && len(r.ResourceNames) == 0 && slices.Equal(r.APIGroups, []string{""}) &&
+			slices.Equal(r.APIVersions, []string{"v1"}) && slices.Equal(r.Resources, []string{"pods", "pods/ephemeralcontainers"}) &&
+			slices.Equal(r.Operations, []admission.OperationType{admission.Create, admission.Update}) &&
+			writerPolicyDigest(p, sa, installer) == "6cd637575897fec09e57931a5d4d3ce4103250d14fe9c9694f4a40dcf27965ef"
+	}
+	return p.Name == Guard && len(p.Spec.Validations) == 1 && len(r.ResourceNames) == 0 && slices.Equal(r.APIGroups, []string{"networking.k8s.io"}) && slices.Equal(r.APIVersions, []string{"v1"}) && slices.Equal(r.Resources, []string{"networkpolicies"}) && slices.Equal(r.Operations, []admission.OperationType{admission.Create, admission.Update, admission.Delete}) && writerPolicyDigest(p, sa, installer) == "43ef2a3c9ce9eeb9964acd5158e3e65d801666f35ceb0be40097300f56810183"
 }
 func emptySelector(s *meta.LabelSelector) bool {
 	return s == nil || len(s.MatchLabels)+len(s.MatchExpressions) == 0
