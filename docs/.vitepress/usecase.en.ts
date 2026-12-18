@@ -421,6 +421,10 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
                   link: "/use-cases/indextts2",
                 },
                 {
+                  text: "Qwen3-TTS",
+                  link: "/use-cases/qwen3-tts",
+                },
+                {
                   text: "Speaches",
                   link: "/use-cases/speaches",
                 },
