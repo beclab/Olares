@@ -14,7 +14,9 @@ import (
 	core "k8s.io/api/core/v1"
 	net "k8s.io/api/networking/v1"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/apimachinery/pkg/util/validation"
+	"k8s.io/utils/ptr"
 )
 
 const (
@@ -30,6 +32,7 @@ const (
 type Inputs struct {
 	Namespace   *core.Namespace
 	Tunnels     []string
+	NodeHosts   []string
 	References  []string
 	Routes      map[string]string
 	ProxyRoutes map[string]string
@@ -71,6 +74,8 @@ func target(in Inputs) ([]string, error) {
 		return nil, fmt.Errorf("invalid namespace owner")
 	}
 	switch {
+	case ns.Name == security.MeshControlPlaneNamespace:
+		return []string{"others-np"}, nil
 	case security.IsUnderLayerNamespace(ns.Name):
 		return []string{"underlayer-system-np"}, nil
 	case ns.Name == "os-platform":
@@ -197,6 +202,9 @@ func (c *Catalog) Compile(in Inputs) ([]net.NetworkPolicy, error) {
 		}
 		out = append(out, p)
 	}
+	if ns.Name == security.MeshControlPlaneNamespace {
+		out = append(out, meshWebhooks(in))
+	}
 	if in.Gateway && ns.Name == "os-gateway" {
 		if len(in.EntryHosts) > 0 {
 			entry, err := access.EntryIngress(in.EntryHosts)
@@ -254,12 +262,43 @@ func (c *Catalog) Compile(in Inputs) ([]net.NetworkPolicy, error) {
 	return out, nil
 }
 
-func addTunnels(p *net.NetworkPolicy, cidrs []string) {
+// K3s can reach admission endpoints from node or Calico tunnel addresses.
+// Bind only the serving containers' named ports, never Service port 443.
+func meshWebhooks(in Inputs) net.NetworkPolicy {
+	p := net.NetworkPolicy{
+		ObjectMeta: meta.ObjectMeta{Name: "mesh-webhooks", Namespace: security.MeshControlPlaneNamespace},
+		Spec: net.NetworkPolicySpec{
+			PolicyTypes: []net.PolicyType{net.PolicyTypeIngress},
+			PodSelector: meta.LabelSelector{
+				MatchLabels: map[string]string{"linkerd.io/control-plane-ns": security.MeshControlPlaneNamespace},
+				MatchExpressions: []meta.LabelSelectorRequirement{{
+					Key: "linkerd.io/control-plane-component", Operator: meta.LabelSelectorOpIn,
+					Values: []string{"proxy-injector", "destination"},
+				}},
+			},
+		},
+	}
+	peers := hostPeers(slices.Concat(in.NodeHosts, in.Tunnels))
+	if len(peers) > 0 {
+		rule := net.NetworkPolicyIngressRule{From: peers}
+		for _, name := range []string{"proxy-injector", "sp-validator", "policy-https"} {
+			rule.Ports = append(rule.Ports, net.NetworkPolicyPort{Protocol: ptr.To(core.ProtocolTCP), Port: ptr.To(intstr.FromString(name))})
+		}
+		p.Spec.Ingress = []net.NetworkPolicyIngressRule{rule}
+	}
+	return p
+}
+
+func hostPeers(cidrs []string) []net.NetworkPolicyPeer {
 	var peers []net.NetworkPolicyPeer
 	for _, s := range cidrs {
 		peers = append(peers, net.NetworkPolicyPeer{IPBlock: &net.IPBlock{CIDR: s}})
 	}
-	if len(peers) > 0 {
+	return peers
+}
+
+func addTunnels(p *net.NetworkPolicy, cidrs []string) {
+	if peers := hostPeers(cidrs); len(peers) > 0 {
 		p.Spec.Ingress = append(p.Spec.Ingress, net.NetworkPolicyIngressRule{From: peers})
 	}
 }
@@ -276,7 +315,7 @@ func bind(p *net.NetworkPolicy, in Inputs, main bool) error {
 		}
 		return nil
 	}
-	if p.Name == "middleware-np" {
+	if p.Name == "middleware-np" || in.Namespace.Name == security.MeshControlPlaneNamespace {
 		return nil
 	}
 	if len(p.Spec.Ingress) == 0 {
