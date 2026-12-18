@@ -1,4 +1,3 @@
-{{- if include "olares.linkerd.render" . }}
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -104,4 +103,3 @@ spec:
             capabilities:
               drop:
                 - ALL
-{{- end }}
