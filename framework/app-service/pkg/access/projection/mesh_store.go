@@ -23,9 +23,10 @@ import (
 type MeshHandoff struct {
 	EntryRoutes access.EntryRoutes
 	Handoff
-	Listeners []Listener
-	Catalog   []Grant
-	Routes    []string
+	Listeners    []Listener
+	Catalog      []Grant
+	Routes       []string
+	withdrawOnly bool
 }
 
 var meshResources = map[string]schema.GroupVersionResource{
@@ -81,6 +82,7 @@ func (h MeshHandoff) retired(o *unstructured.Unstructured) bool {
 
 func (h MeshHandoff) inventory(ctx context.Context, dc dynamic.Interface, catalog meshObjects) (meshObjects, error) {
 	live := meshObjects{}
+	var blocked error
 	for _, kind := range slices.Sorted(maps.Keys(meshResources)) {
 		gvr := meshResources[kind]
 		list, err := dc.Resource(gvr).Namespace(h.Name).List(ctx, metav1.ListOptions{})
@@ -97,14 +99,104 @@ func (h MeshHandoff) inventory(ctx context.Context, dc dynamic.Interface, catalo
 				continue
 			}
 			retired := catalog[key] == nil && (kind == "HTTPRoute" || kind == "MeshTLSAuthentication" || kind == "AuthorizationPolicy") && h.retired(o)
-			if catalog[key] == nil && !retired || live[key] != nil || o.GetNamespace() != h.Name || o.GetKind() != kind || o.GetAPIVersion() != gvr.GroupVersion().String() ||
+			if catalog[key] == nil && !retired {
+				// Drift blocks publication, but finish all reads for independent revocations.
+				blocked = fmt.Errorf("unrecognized or unstable %s in handed-over namespace", kind)
+				continue
+			}
+			if live[key] != nil || o.GetNamespace() != h.Name || o.GetKind() != kind || o.GetAPIVersion() != gvr.GroupVersion().String() ||
 				o.GetUID() == "" || o.GetResourceVersion() == "" || o.GetDeletionTimestamp() != nil || len(o.GetOwnerReferences()) != 0 || len(o.GetFinalizers()) != 0 {
 				return nil, fmt.Errorf("unrecognized or unstable %s in handed-over namespace", kind)
 			}
 			live[key] = o
 		}
 	}
-	return live, nil
+	return live, blocked
+}
+
+// With an incomplete trust boundary, never create, update or prune dependencies.
+// Only detach an exact, previously reviewed binding that lost a caller. A shared
+// route must be detached as a unit until its identity set can safely be rebuilt.
+func (h MeshHandoff) withdraw(ctx context.Context, dc dynamic.Interface, catalog, live, want meshObjects) error {
+	api := dc.Resource(meshResources["AuthorizationPolicy"]).Namespace(h.Name)
+	removed := 0
+	for _, key := range slices.Sorted(maps.Keys(live)) {
+		o := live[key]
+		if o.GetKind() != "AuthorizationPolicy" {
+			continue
+		}
+		name := o.GetName()
+		ref := "MeshTLSAuthentication/" + name
+		if want[key] != nil && !lostCaller(live[ref], want[ref]) {
+			continue
+		}
+		if reviewed := catalog[key]; reviewed != nil && reviewed.GetAnnotations()[tenantAnnotation] != o.GetAnnotations()[tenantAnnotation] {
+			continue
+		}
+		expected := authorization(h.Name, name)
+		if !reflect.DeepEqual(o.Object["spec"], expected.Object["spec"]) {
+			continue
+		}
+		// The scoped role has list but no get. Recheck only this binding, including
+		// its UID, before the conditional delete. A replacement must be reviewed.
+		list, err := api.List(ctx, metav1.ListOptions{FieldSelector: "metadata.name=" + name})
+		if err != nil {
+			return err
+		}
+		if list == nil || list.GetContinue() != "" || list.GetResourceVersion() == "" || len(list.Items) != 1 {
+			return fmt.Errorf("incomplete authorization readback")
+		}
+		current := &list.Items[0]
+		uid, rv := o.GetUID(), o.GetResourceVersion()
+		if current.GetName() != name || current.GetNamespace() != h.Name || current.GetUID() != uid || current.GetResourceVersion() != rv {
+			return fmt.Errorf("authorization changed during withdrawal")
+		}
+		if err := api.Delete(ctx, name, metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &uid, ResourceVersion: &rv}}); err != nil {
+			return err
+		}
+		removed++
+		if removed >= maxLayerWrites {
+			break
+		}
+	}
+	return nil
+}
+
+func lostCaller(live, want *unstructured.Unstructured) bool {
+	if live == nil || want == nil {
+		return false
+	}
+	identities := func(o *unstructured.Unstructured) (map[string]bool, bool) {
+		refs, ok, err := unstructured.NestedSlice(o.Object, "spec", "identityRefs")
+		if !ok || err != nil || len(refs) == 0 {
+			return nil, false
+		}
+		ids := make(map[string]bool, len(refs))
+		for _, ref := range refs {
+			id, ok := ref.(object)
+			ns, _ := id["namespace"].(string)
+			name, _ := id["name"].(string)
+			if !ok || id["kind"] != "ServiceAccount" || name == "" || ns == "" {
+				return nil, false
+			}
+			ids[ns+"/"+name] = true
+		}
+		return ids, true
+	}
+	old, ok := identities(live)
+	if !ok {
+		return false
+	}
+	next, ok := identities(want)
+	if !ok {
+		return false
+	}
+	for id := range old {
+		if !next[id] {
+			return true
+		}
+	}
+	return false
 }
 
 const maxLayerWrites = 32
@@ -143,14 +235,24 @@ func (h MeshHandoff) Reconcile(ctx context.Context, k kubernetes.Interface, dc d
 	if err = h.verify(ctx, ns); err != nil {
 		return false, err
 	}
-	live, err := h.inventory(ctx, dc, indexMesh(catalog))
-	if err != nil {
-		return false, err
+	reviewed := indexMesh(catalog)
+	live, blocked := h.inventory(ctx, dc, reviewed)
+	if live == nil {
+		return false, blocked
 	}
 	if err = h.verify(ctx, ns); err != nil {
 		return false, err
 	}
 	want := indexMesh(items)
+	if blocked != nil || h.withdrawOnly {
+		if err := h.withdraw(ctx, dc, reviewed, live, want); err != nil {
+			return false, err
+		}
+		if blocked != nil {
+			return false, blocked
+		}
+		return false, access.ErrGuardDrift
+	}
 	same := func(key string) bool {
 		return live[key] != nil && want[key] != nil && live[key].GetAnnotations()[tenantAnnotation] == want[key].GetAnnotations()[tenantAnnotation] && reflect.DeepEqual(live[key].Object["spec"], want[key].Object["spec"])
 	}
