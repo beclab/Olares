@@ -307,19 +307,42 @@ subjects:
 {{- fail "BFL requires the tenant namespace" }}
 {{- end }}
 ---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: backup-password-reader, namespace: {{ .Release.Namespace }}}
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: backup-password-token, namespace: {{ .Release.Namespace }}}
+rules:
+  - apiGroups: [""]
+    resources: [serviceaccounts/token]
+    resourceNames: [backup-password-reader]
+    verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: backup-password-token, namespace: {{ .Release.Namespace }}}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: backup-password-token}
+subjects:
+  - {kind: ServiceAccount, name: backup-cluster-view, namespace: os-framework}
+{{- range $operation, $reader := dict "space-account" "bytetrade-controller" "backup-password" "backup-password-reader" }}
+---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
-metadata: {name: "{{ .Release.Namespace }}:space-account"}
+metadata: {name: "{{ $.Release.Namespace }}:{{ $operation }}"}
 rules:
-  - nonResourceURLs: ["/olares/integration/native/tenant/{{ .Values.bfl.username }}/space-account"]
+  - nonResourceURLs: ["/olares/integration/native/tenant/{{ $.Values.bfl.username }}/{{ $operation }}"]
     verbs: [post]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
-metadata: {name: "{{ .Release.Namespace }}:space-account"}
-roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: "{{ .Release.Namespace }}:space-account"}
+metadata: {name: "{{ $.Release.Namespace }}:{{ $operation }}"}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: "{{ $.Release.Namespace }}:{{ $operation }}"}
 subjects:
-  - {kind: ServiceAccount, name: bytetrade-controller, namespace: {{ .Release.Namespace }}}
+  - {kind: ServiceAccount, name: {{ $reader }}, namespace: {{ $.Release.Namespace }}}
+{{- end }}
 {{- end }}
 ---
 apiVersion: apps/v1
