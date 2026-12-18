@@ -1,9 +1,12 @@
 package upgrade
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/Masterminds/semver/v3"
+	"github.com/beclab/Olares/cli/pkg/common"
 	"github.com/beclab/Olares/cli/pkg/core/task"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -420,5 +423,28 @@ func TestFixedMemoryPolicyUpgradeStages(t *testing.T) {
 		require.True(t, ok, version)
 		assert.Equal(t, PlacementAllNodes, plan.Stages[node].Placement)
 		assert.Less(t, cluster, node)
+	}
+}
+
+func TestDailyControlPlaneUpgrade(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("PATH", dir)
+	for _, tc := range []struct {
+		kubeVersion string
+		restart     []string
+	}{
+		{"v1.33.3+k3s1", []string{"RegenerateK3sService", "RestartK3sService", "WaitForKubeAPIServerUp", "WaitForK3sKubeletProxy"}},
+		{"v1.33.3", nil},
+	} {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "kubectl"), []byte("#!/bin/sh\necho "+tc.kubeVersion+"\n"), 0755))
+		plan, err := BuildPlan(semver.MustParse("1.12.9-20261218"))
+		require.NoError(t, err)
+		stage, ok := plan.Stage(StageVerifyCluster)
+		require.True(t, ok)
+		require.Equal(t, PlacementAdmin, stage.Placement)
+		want := append([]string{"RegenerateEtcdConfig"}, tc.restart...)
+		want = append(want, "EnsureSystemComponentsUpAndRunningAgain", "EnsureMasterCalicoMark")
+		require.Equal(t, want, stage.Tasks, tc.kubeVersion)
+		require.IsType(t, new(common.OnlyK3s), stage.tasks[0].(*task.LocalTask).Prepare)
 	}
 }
