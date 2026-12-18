@@ -208,6 +208,9 @@ data:
   desktopImage: {{ $.Values.trafficDesktop.image | quote }}
   bflImage: {{ .bflImage | quote }}
   proxyImage: {{ .proxyImage | quote }}
+  {{- with .proxyTag }}
+  proxyTag: {{ . | quote }}
+  {{- end }}
   bflAppList: {{ $.Values.traffic.bflAppList | quote }}
 {{- end }}
 ---

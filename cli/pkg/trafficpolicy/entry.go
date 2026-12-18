@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/beclab/Olares/cli/pkg/manifest"
 )
@@ -35,6 +36,7 @@ func (r *Rollout) BindFramework(dir string, items manifest.InstallationManifest,
 		return fmt.Errorf("incomplete traffic release")
 	}
 	pins := map[string]string{}
+	var proxyTag string
 	for _, repo := range []string{"app-service", "app-admission", "linkerd-pki-guardian", "bfl", "l4-bfl-proxy", "auth", "market-backend", "user-service", "integration-server", "files-server", "middleware-operator", "sys-event"} {
 		ref, err := releaseReference(items, "beclab/"+repo, true)
 		if err != nil {
@@ -45,6 +47,9 @@ func (r *Rollout) BindFramework(dir string, items manifest.InstallationManifest,
 			return err
 		}
 		pins[repo] = image
+		if repo == "l4-bfl-proxy" && strings.HasPrefix(ref, "beclab/l4-bfl-proxy:") {
+			proxyTag = ref
+		}
 	}
 	// The 1.12.9 guardian cannot issue the L4 client and gateway certificates.
 	if pins["linkerd-pki-guardian"] == "beclab/linkerd-pki-guardian@sha256:50b18ca1c8ee703e157cf530be9aae48a35198974203aca54c69622af66bf556" {
@@ -57,7 +62,7 @@ func (r *Rollout) BindFramework(dir string, items manifest.InstallationManifest,
 	r.framework = map[string]any{
 		"traffic":            map[string]any{"uid": string(r.uid), "image": r.image, "desktopRead": true, "bflAppList": true},
 		"trafficAdmission":   map[string]any{"image": pins["app-admission"]},
-		"trafficEntry":       map[string]any{"automatic": true, "listeners": true, "routes": true, "guardianImage": pins["linkerd-pki-guardian"], "bflImage": pins["bfl"], "proxyImage": pins["l4-bfl-proxy"]},
+		"trafficEntry":       map[string]any{"automatic": true, "listeners": true, "routes": true, "guardianImage": pins["linkerd-pki-guardian"], "bflImage": pins["bfl"], "proxyImage": pins["l4-bfl-proxy"], "proxyTag": proxyTag},
 		"trafficDesktop":     map[string]any{"image": pins["user-service"], "marketOpen": true},
 		"trafficIntegration": map[string]any{"image": pins["integration-server"], "filesImage": pins["files-server"]},
 		"trafficMarketOpen":  map[string]any{"image": pins["market-backend"]},
