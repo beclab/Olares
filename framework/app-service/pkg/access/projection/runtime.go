@@ -22,6 +22,7 @@ import (
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
+	"k8s.io/client-go/util/workqueue"
 	"k8s.io/klog/v2"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
@@ -312,6 +313,16 @@ func runManager(ctx context.Context, cfg *rest.Config, uid, account types.UID, c
 	worker := access.RequestReconciler{Registry: c.registry, Installation: uid, Executor: c.executor}
 	if err = ctrl.NewControllerManagedBy(mgr).Named(controllerName+"-requests").
 		Watches(request, &handler.EnqueueRequestForObject{}).Complete(worker); err != nil {
+		return err
+	}
+	// Bootstrap runs on its own queue, even when the catalog starts empty.
+	// It must never block network readiness or request/withdrawal workers.
+	start := make(chan event.GenericEvent, 1)
+	start <- projectionEvent(access.Namespace)
+	grants := access.SystemGrantReconciler{Registry: c.registry, Installation: uid, Executor: c.executor}
+	if err = ctrl.NewControllerManagedBy(mgr).Named(controllerName + "-system-grants").
+		WithOptions(controller.Options{RateLimiter: workqueue.NewTypedItemExponentialFailureRateLimiter[reconcile.Request](time.Second, 10*time.Second)}).
+		WatchesRawSource(source.Channel(start, &handler.EnqueueRequestForObject{})).Complete(grants); err != nil {
 		return err
 	}
 	err = mgr.Start(ctx)
