@@ -20,6 +20,14 @@ type Catalog struct {
 }
 
 func (r Registry) Catalog(ctx context.Context) (Catalog, error) {
+	return r.readCatalog(ctx, true)
+}
+
+func (r Registry) systemCatalog(ctx context.Context) (Catalog, error) {
+	return r.readCatalog(ctx, false)
+}
+
+func (r Registry) readCatalog(ctx context.Context, requests bool) (Catalog, error) {
 	read := func(plural string) (map[string]*unstructured.Unstructured, error) {
 		list, err := r.resource(plural).List(ctx, metav1.ListOptions{})
 		if err != nil {
@@ -43,8 +51,10 @@ func (r Registry) Catalog(ctx context.Context) (Catalog, error) {
 	if c.Sets, err = read("appcapabilitysets"); err != nil {
 		return c, err
 	}
-	if c.Requests, err = read("appaccessrequests"); err != nil {
-		return c, err
+	if requests {
+		if c.Requests, err = read("appaccessrequests"); err != nil {
+			return c, err
+		}
 	}
 	c.Policies, err = read("appaccesspolicies")
 	return c, err
@@ -101,6 +111,11 @@ func (r Registry) Guarded(ctx context.Context, uid types.UID) (Authority, error)
 			return a, err
 		}
 		return Authority{}, err
+	}
+	a.inventory, err = readInventory(g.Annotations[builtinKey])
+	if err != nil {
+		a.withdrawOnly = true
+		return a, ErrGuardDrift
 	}
 	return a, nil
 }
