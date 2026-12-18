@@ -2,12 +2,13 @@ package routecontrol
 
 import (
 	"context"
-	"github.com/beclab/Olares/framework/app-service/pkg/trafficpolicy/network"
-	core "k8s.io/api/core/v1"
-	net "k8s.io/api/networking/v1"
 	"os"
 	"time"
 
+	srrv1alpha1 "github.com/beclab/Olares/framework/app-service/pkg/gateway/v1alpha1"
+	"github.com/beclab/Olares/framework/app-service/pkg/trafficpolicy/network"
+	core "k8s.io/api/core/v1"
+	net "k8s.io/api/networking/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -16,8 +17,6 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
-
-	srrv1alpha1 "github.com/beclab/Olares/framework/app-service/pkg/gateway/v1alpha1"
 )
 
 // SharedRouteReconciler turns each SharedRouteRegistry into an HTTPRoute (plus
@@ -46,6 +45,12 @@ func (r *SharedRouteReconciler) Reconcile(ctx context.Context, req reconcile.Req
 	if enabled && (srr.Spec.EntranceClass != "" && srr.Spec.EntranceClass != srrv1alpha1.EntranceClassShared || srr.Labels["gateway.olares.io/system-plane"] == "true") {
 		res, rerr = reconcileEntry(ctx, r.Client, srr, types.UID(pin), time.Now())
 		result.RequeueAfter = 15 * time.Second
+	} else if enabled {
+		res, rerr = reconcileMeshedShared(ctx, r.Client, srr, types.UID(pin))
+		result.RequeueAfter = 15 * time.Second
+		if res.Status != metav1.ConditionTrue {
+			result.RequeueAfter = 3 * time.Second
+		}
 	} else {
 		res, rerr = ReconcileSharedRoute(ctx, r.Client, GatewayRef{}, srr)
 	}
