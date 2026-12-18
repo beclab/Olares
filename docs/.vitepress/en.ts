@@ -308,6 +308,17 @@ const side = {
         {
           text: "Set system environment variables",
           link: "/manual/manage-system-env",
+          collapsed: true,
+          items: [
+            {
+              text: "Configure SMTP for outgoing email",
+              link: "/manual/configure-smtp",
+            },
+            {
+              text: "Set up Hugging Face access",
+              link: "/manual/hugging-face-access",
+            },
+          ],
         },
         {
           text: "Allocate accelerator resources to an app",

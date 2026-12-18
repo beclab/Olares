@@ -1,12 +1,15 @@
 package middlewarerequest
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
+	"unicode/utf8"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/klog/v2"
@@ -97,6 +100,10 @@ func (c *controller) deleteElasticsearchRequest(req *aprv1.MiddlewareRequest) er
 		return fmt.Errorf("failed to delete role %s %v", roleName, err)
 	}
 	for _, idx := range req.Spec.Elasticsearch.Indexes {
+		if err := wes.CheckIndexName(idx.Name); err != nil {
+			klog.Errorf("skip deleting elasticsearch index %q: %v", idx.Name, err)
+			continue
+		}
 		err = esDeleteIndex(es, wes.GetIndexName(req.Spec.AppNamespace, idx.Name))
 		if err != nil {
 			return fmt.Errorf("failed to delete index %v", err)
@@ -256,9 +263,30 @@ func esDeleteRole(es *elastic.Client, role string) error {
 	return nil
 }
 
+// esPutUserBody builds the put-user body. The password used to be spliced
+// into the JSON string unescaped, so a value that was already a valid JSON
+// string body is decoded first and keeps the meaning it had.
+func esPutUserBody(password string) ([]byte, error) {
+	if !utf8.ValidString(password) {
+		return nil, errors.New("password is not valid UTF-8")
+	}
+	var decoded string
+	if json.Unmarshal([]byte(`"`+password+`"`), &decoded) == nil {
+		password = decoded
+	}
+	return json.Marshal(map[string]any{"password": password, "roles": []string{}})
+}
+
+func esPutUserRoleBody(role string) ([]byte, error) {
+	return json.Marshal(map[string]any{"roles": []string{role}})
+}
+
 func esPutUser(es *elastic.Client, user, password string) error {
-	body := fmt.Sprintf(`{"password":"%s","roles":[]}`, password)
-	req := esapi.SecurityPutUserRequest{Username: user, Body: strings.NewReader(body)}
+	body, err := esPutUserBody(password)
+	if err != nil {
+		return err
+	}
+	req := esapi.SecurityPutUserRequest{Username: user, Body: bytes.NewReader(body)}
 	res, err := req.Do(context.Background(), es)
 	if err != nil {
 		return err
@@ -285,8 +313,11 @@ func esDeleteUser(es *elastic.Client, user string) error {
 }
 
 func esPutUserRole(es *elastic.Client, user, role string) error {
-	body := fmt.Sprintf(`{"roles":[%q]}`, role)
-	req := esapi.SecurityPutUserRequest{Username: user, Body: strings.NewReader(body)}
+	body, err := esPutUserRoleBody(role)
+	if err != nil {
+		return err
+	}
+	req := esapi.SecurityPutUserRequest{Username: user, Body: bytes.NewReader(body)}
 	res, err := req.Do(context.Background(), es)
 	if err != nil {
 		return err

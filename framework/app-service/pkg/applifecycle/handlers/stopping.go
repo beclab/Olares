@@ -3,10 +3,12 @@ package handlers
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	appv1 "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	"github.com/beclab/Olares/framework/app-service/pkg/apiserver/api"
 	"github.com/beclab/Olares/framework/app-service/pkg/applifecycle/domain"
 	"github.com/beclab/Olares/framework/app-service/pkg/constants"
 )
@@ -40,6 +42,8 @@ func legacyStoppedReason(current string) (string, bool) {
 		string(constants.DiskPressure),
 		string(constants.SystemCPUPressure),
 		string(constants.SystemMemoryPressure),
+		string(constants.NodePressure),
+		string(constants.MetricsUnavailable),
 		string(constants.K8sRequestMemoryPressure),
 		constants.AppStopDueToStartUpFailed:
 		return current, true
@@ -50,6 +54,26 @@ func legacyStoppedReason(current string) (string, bool) {
 	default:
 		return "", false
 	}
+}
+
+// stopCause returns the message that explains an automatic stop
+// (unschedulable, evicted, init or startup failure, resource
+// pressure), or "" for a user stop or a reason that is not carried
+// onto Stopped. The state that routed into Stopping wrote that
+// message; Stopping keeps it so Stopped can still say why.
+func stopCause(am *appv1.ApplicationManager) string {
+	if am == nil {
+		return ""
+	}
+	carried, ok := legacyStoppedReason(am.Status.Reason)
+	if !ok || carried == constants.AppStopByUser {
+		return ""
+	}
+	msg := strings.TrimSpace(am.Status.Message)
+	if msg == stoppingMsgScaleStarted {
+		return ""
+	}
+	return msg
 }
 
 // registerStopping wires the Stopping-state handlers into the
@@ -205,13 +229,19 @@ func OnStoppingWorkloadFailed(_ context.Context, w domain.World) domain.Result {
 
 // startHelmStop is the effect bundle for the fresh-entry branch
 // of OnStoppingTick.
-func startHelmStop(_ domain.World) domain.Result {
+func startHelmStop(w domain.World) domain.Result {
+	// An automatic stop keeps the message that explains it; a user
+	// stop shows the progress message.
+	statusMsg := stoppingMsgScaleStarted
+	if cause := stopCause(w.AM); cause != "" {
+		statusMsg = cause
+	}
 	return domain.Result{
 		Next: "",
 		Effects: []domain.Effect{
 			domain.PatchAM{Status: appv1.ApplicationManagerStatus{
 				State:   appv1.Stopping,
-				Message: stoppingMsgScaleStarted,
+				Message: statusMsg,
 				// Leave Reason alone. The value that entered Stopping
 				// (StopByUser, Evicted, Unschedulable, ...) is what
 				// finishToStopped publishes, matching the pre-refactor
@@ -246,6 +276,10 @@ func stopWorkload() domain.CallWorkload {
 // advances to Stopped.
 func finishToStopped(w domain.World) domain.Result {
 	successMsg := fmt.Sprintf(constants.StopOperationCompletedTpl, w.AM.Spec.AppName)
+	if cause := stopCause(w.AM); cause != "" {
+		// "<app> stopped." would read like a normal stop. Say why.
+		successMsg = fmt.Sprintf("%s: %s", strings.TrimSuffix(successMsg, "."), cause)
+	}
 	now := metav1.NewTime(w.Now)
 
 	// See installing.go for the "OpRecord.Version left empty at
@@ -266,7 +300,7 @@ func finishToStopped(w domain.World) domain.Result {
 		eventReason = carried
 	}
 
-	return domain.Result{
+	res := domain.Result{
 		Next: appv1.Stopped,
 		Effects: []domain.Effect{
 			domain.AppendOpRecord{Record: opRecord},
@@ -283,6 +317,14 @@ func finishToStopped(w domain.World) domain.Result {
 			},
 		},
 	}
+	scope := []string{api.AppStopAllKey, api.AppResumeAllKey, api.AppStopByControllerDuePendingPod}
+	for _, key := range scope {
+		if _, ok := w.AM.Annotations[key]; ok {
+			res.Effects = append([]domain.Effect{domain.PatchSpec{DeleteAnnotations: scope}}, res.Effects...)
+			break
+		}
+	}
+	return res
 }
 
 // stoppingPhase reads Payload[PayloadStoppingPhase] with the

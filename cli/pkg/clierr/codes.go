@@ -39,6 +39,11 @@ const (
 	// login` or `profile import` -- there is nothing to repair yet.
 	CodeAuthNoProfile = "auth_no_profile"
 
+	// CodeAuthProfileNotFound: `--profile` named a profile that is not in
+	// config.json. Other profiles may well be usable; `profile list`
+	// shows which.
+	CodeAuthProfileNotFound = "auth_profile_not_found"
+
 	// CodeAuthNotLoggedIn: a profile exists with no usable token. For a
 	// platform-issued credential the recovery is to repair the
 	// application that requested it, not to log in.

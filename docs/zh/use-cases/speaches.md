@@ -168,7 +168,7 @@ Audio Chat 默认使用预装的 `Systran/faster-whisper-small` 语音转文本�
    hf download Systran/faster-whisper-large-v3
    ```
    
-   如果你看到关于 `HF_TOKEN` 的警告，可以忽略它。即使不设置此项，模型下载仍然可以继续。
+   这是公开模型。下载此模型时，可以忽略缺少 `HF_TOKEN` 的提示。
 
 2. 前往 **Settings** > **Applications** > **Speaches** > **Manage environment variables**。
 3. 点击 `SPEACHES_WHISPER_MODEL` 旁边的 <i class="material-symbols-outlined">edit_square</i>。
@@ -252,6 +252,8 @@ hf cache list
 ```
 
 ### 下载新模型
+
+如果选择了受限模型，请先[申请模型访问权限并配置 Hugging Face 令牌](../manual/hugging-face-access.md)。
 
 1. 打开 Speaches Terminal 并运行：
 

@@ -9,18 +9,20 @@ head:
 
 Starting from Olares version 1.12.2, you can configure system-level environment variables for applications. This allows you to apply common settings globally without having to configure them for each application individually.
 
+To set up outgoing email, see [Configure SMTP for outgoing email](/manual/configure-smtp) for complete Gmail, iCloud Mail, Yahoo Mail, and Fastmail settings.
+
 The variables are divided into two main categories:
 
 | Category | Description | Permissions |
 |:-------- |:----------- |:----------- |
-| System config | Predefined variables required<br> for core system operations. <br><br>Example: `OLARES_SYSTEM_CDN_SERVICE` | You cannot delete them. The system locks and grays out some variables to ensure stability, but you can edit the values of others. |
+| System configuration | Predefined variables required<br> for core system operations. <br><br>Example: `OLARES_SYSTEM_CDN_SERVICE` | You cannot delete them. The system locks and grays out some variables to ensure stability, but you can edit the values of others. |
 | User information | Custom or predefined user-level<br> variables, such as third-party API keys.<br><br>Example: `OLARES_USER_CUSTOM_OPENAI_APIKEY`| You can add, edit, and delete them. The system automatically applies the `OLARES_USER_` prefix to any custom keys you create. |
 
 To manage environment variables:
 
-1. Go to **Settings** > **Advanced** > **System environment variables**.
+1. Go to **Settings** > **Advanced** > **Manage system environment variables**.
 
-    ![System system-level environment variables](/images/manual/olares/sys-env-var1.png#bordered){width=65%}
+    ![System environment variables in Settings](/images/manual/olares/sys-env-var1.png#bordered){width=65%}
 
 2. To add a new custom variable:
 
@@ -36,7 +38,7 @@ To manage environment variables:
 
     f. Click **Save**.
 
-    g. Click **Apply** at the bottom of **System environment variables**.
+    g. Click **Apply** at the bottom of the page.
 
 3. To modify a variable:
 
@@ -46,7 +48,7 @@ To manage environment variables:
 
     c. Click **Confirm** to save your changes.
 
-    d. Click **Apply** at the bottom of **System environment variables**.
+    d. Click **Apply** at the bottom of the page.
 
 4. To delete a variable:
 
@@ -54,4 +56,9 @@ To manage environment variables:
 
     b. Click **Confirm**.
 
-    c. Click **Apply** at the bottom of **System environment variables**.
+    c. Click **Apply** at the bottom of the page.
+
+## Learn more
+
+- To change settings for a single app, see [Configure environment variables for an app](olares/settings/manage-app-env.md).
+- To download gated or private models, see [Set up Hugging Face access](hugging-face-access.md).

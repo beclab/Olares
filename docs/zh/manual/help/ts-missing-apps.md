@@ -13,7 +13,7 @@ head:
 
 ## 适用情况
 
-- 官方 [Olares 应用市场](https://market.olares.com)上列出的部分应用在当前设备的应用市场中不显示。
+- 官方 [Olares 应用市场](https://www.olares.com/market/)上列出的部分应用在当前设备的应用市场中不显示。
 - 设备已持续运行超过 2 小时，这些应用仍然缺失。
 
 ## 原因

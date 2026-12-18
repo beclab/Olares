@@ -196,7 +196,7 @@ Karakeep 可以使用 `yt-dlp` 自动从保存的链接下载视频到 Olares。
 
 要通过电子邮件邀请用户，请在 Olares 中配置系统 SMTP 设置。Karakeep 默认使用系统 SMTP 设置。
 
-1. 打开**设置**，然后前往**高级** > **系统环境变量**。
+1. 打开**设置**，然后前往**高级** > **管理系统环境变量**。
 2. 根据邮件提供商提供的 SMTP 设置配置以下系统 SMTP 变量：
 
    - `OLARES_USER_SMTP_ENABLED`：设置为 `true`。
@@ -206,7 +206,7 @@ Karakeep 可以使用 `yt-dlp` 自动从保存的链接下载视频到 Olares。
    - `OLARES_USER_SMTP_PASSWORD`：SMTP 密码或应用密码。
    - `OLARES_USER_SMTP_FROM_ADDRESS`：发件人电子邮件地址。
 
-   对于大多数邮件提供商，这些变量已足够。如果你的提供商需要特定的 SSL/TLS 设置，请按照提供商的说明配置相关的 SMTP 安全变量。
+   同时设置与端口配套的加密变量。完整填写表和应用密码获取步骤见[配置 SMTP 发信](/zh/manual/configure-smtp)。
 
 3. 点击**应用**。Karakeep 将重启以使新的 SMTP 设置生效。
 

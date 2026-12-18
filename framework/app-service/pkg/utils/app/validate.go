@@ -16,6 +16,7 @@ import (
 	v1alpha1client "github.com/beclab/Olares/framework/app-service/pkg/client/clientset/v1alpha1"
 	"github.com/beclab/Olares/framework/app-service/pkg/constants"
 	"github.com/beclab/Olares/framework/app-service/pkg/kubesphere"
+	"github.com/beclab/Olares/framework/app-service/pkg/nodememory"
 	"github.com/beclab/Olares/framework/app-service/pkg/prometheus"
 	"github.com/beclab/Olares/framework/app-service/pkg/tapr"
 	"github.com/beclab/Olares/framework/app-service/pkg/users/userspace"
@@ -34,6 +35,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/sets"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
+	podresources "k8s.io/component-helpers/resource"
 	"k8s.io/klog/v2"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -79,6 +81,7 @@ func metricRequirementFailure(err error, op v1alpha1.OpType) (constants.Resource
 
 type ResourcePressure struct {
 	Resource  string `json:"resource"`
+	Source    string `json:"source,omitempty"`
 	Required  int64  `json:"required"`
 	Used      int64  `json:"used"`
 	Capacity  int64  `json:"capacity"`
@@ -132,7 +135,14 @@ func EvaluateClusterPressure(required ResourceState, metrics *prometheus.Cluster
 	}
 	disk := resourcePressure(string(constants.Disk), required.Disk, diskUsed, thresholdValue(diskTotal), false)
 	disk.Pressured = disk.Pressured && dimensions.Disk || disk.Available < minimumDiskAvailable
-	memory := resourcePressure(string(constants.Memory), required.Memory, memoryUsed, thresholdValue(memoryTotal), false)
+	var reserve int64
+	if dimensions.Memory {
+		if metrics.MemoryAdmissionReserve == nil {
+			return nil, &MetricsUnavailableError{Resource: constants.Memory, Detail: "live admission reserve"}
+		}
+		reserve = *metrics.MemoryAdmissionReserve
+	}
+	memory := resourcePressure(string(constants.Memory), required.Memory, memoryUsed, max(0, memoryTotal-reserve), false)
 	cpu := resourcePressure(string(constants.CPU), required.CPU, cpuUsed, thresholdValue(cpuTotal), false)
 	var out []ResourcePressure
 	appendPressure(&out, disk, true)
@@ -406,9 +416,29 @@ func CheckUserRole(appConfig *appcfg.ApplicationConfig, owner string) error {
 	return nil
 }
 
-// CheckAppRequirement check if the cluster has enough resources for application install/upgrade.
+// CheckAppRequirement checks cluster resources using the monitoring service.
 func CheckAppRequirement(token string, appConfig *appcfg.ApplicationConfig, op v1alpha1.OpType) (constants.ResourceType, constants.ResourceConditionType, error) {
-	metrics, _, err := GetClusterResource(token)
+	ctx := context.Background()
+	if _, dimensions := resourceStateFromConfig(appConfig); dimensions.Memory {
+		config, err := ctrl.GetConfig()
+		if err != nil {
+			return "", "", err
+		}
+		ctx = NewAdmissionSampler(config)(ctx)
+	}
+	return CheckAppRequirementWithContext(ctx, token, appConfig, op)
+}
+
+// CheckAppRequirementWithContext uses the live sample shared by the admission checks.
+func CheckAppRequirementWithContext(ctx context.Context, token string, appConfig *appcfg.ApplicationConfig, op v1alpha1.OpType) (constants.ResourceType, constants.ResourceConditionType, error) {
+	required, dimensions := resourceStateFromConfig(appConfig)
+	var metrics *prometheus.ClusterMetrics
+	var err error
+	if dimensions.Memory {
+		metrics, err = GetAdmissionMetrics(ctx, token)
+	} else {
+		metrics, err = getClusterMetrics(ctx, token, nil)
+	}
 	if err != nil {
 		return "", "", err
 	}
@@ -417,7 +447,6 @@ func CheckAppRequirement(token string, appConfig *appcfg.ApplicationConfig, op v
 	klog.Infof("Current resource=%s", utils.PrettyJSON(metrics))
 	klog.Infof("App required resource=%s", utils.PrettyJSON(appConfig.Requirement))
 
-	required, dimensions := resourceStateFromConfig(appConfig)
 	pressure, err := EvaluateClusterPressure(required, metrics, dimensions)
 	if err != nil {
 		if resourceType, reason, responseErr, ok := metricRequirementFailure(err, op); ok {
@@ -453,21 +482,11 @@ func GetRequestResources() (map[string]resources, error) {
 	}
 	allocatedResources := make(map[string]resources)
 	for _, node := range nodes.Items {
-		allocatedResources[node.Name] = resources{cpu: usage{allocatable: node.Status.Allocatable.Cpu()},
-			memory: usage{allocatable: node.Status.Allocatable.Memory()}}
-		fieldSelector := fmt.Sprintf("spec.nodeName=%s,status.phase!=Failed,status.phase!=Succeeded", node.Name)
-		pods, err := client.CoreV1().Pods("").List(context.TODO(), metav1.ListOptions{
-			FieldSelector: fieldSelector,
-		})
+		remaining, err := nodeRequestResources(context.TODO(), client, &node)
 		if err != nil {
 			return nil, err
 		}
-		for _, pod := range pods.Items {
-			for _, container := range pod.Spec.Containers {
-				allocatedResources[node.Name].cpu.allocatable.Sub(*container.Resources.Requests.Cpu())
-				allocatedResources[node.Name].memory.allocatable.Sub(*container.Resources.Requests.Memory())
-			}
-		}
+		allocatedResources[node.Name] = remaining
 	}
 	return allocatedResources, nil
 }
@@ -477,15 +496,33 @@ type resources struct {
 	memory usage
 }
 
+func nodeRequestResources(ctx context.Context, client kubernetes.Interface, node *corev1.Node) (resources, error) {
+	selector := fmt.Sprintf("spec.nodeName=%s,status.phase!=Failed,status.phase!=Succeeded", node.Name)
+	pods, err := client.CoreV1().Pods("").List(ctx, metav1.ListOptions{FieldSelector: selector})
+	if err != nil {
+		return resources{}, err
+	}
+	remaining := resources{cpu: usage{node.Status.Allocatable.Cpu()}, memory: usage{node.Status.Allocatable.Memory()}}
+	remaining.subtractPodRequests(pods.Items)
+	return remaining, nil
+}
+
+func (r resources) subtractPodRequests(pods []corev1.Pod) {
+	for i := range pods {
+		// CPU admission counts the requests of regular containers.
+		for _, container := range pods[i].Spec.Containers {
+			r.cpu.allocatable.Sub(*container.Resources.Requests.Cpu())
+		}
+		requests := podresources.PodRequests(&pods[i], podresources.PodResourcesOptions{UseStatusResources: true})
+		r.memory.allocatable.Sub(*requests.Memory())
+	}
+}
+
 type usage struct {
 	allocatable *resource.Quantity
 }
 
-// GetClusterResource returns cluster resource metrics and cluster arches.
-func GetClusterResource(token string) (*prometheus.ClusterMetrics, []string, error) {
-	supportArch := make([]string, 0)
-	arches := sets.String{}
-
+func getClusterMetrics(ctx context.Context, token string, memory nodememory.Snapshot) (*prometheus.ClusterMetrics, error) {
 	config := rest.Config{
 		Host:        constants.KubeSphereAPIHost,
 		BearerToken: token,
@@ -501,28 +538,32 @@ func GetClusterResource(token string) (*prometheus.ClusterMetrics, []string, err
 
 	client, err := rest.RESTClientFor(&config)
 	if err != nil {
-		return nil, supportArch, err
+		return nil, err
 	}
 
 	metricParam := "cluster_cpu_usage|cluster_cpu_total|cluster_memory_usage_wo_cache|cluster_memory_total|cluster_disk_size_usage|cluster_disk_size_capacity|cluster_pod_running_count|cluster_pod_quota$"
 
+	if nodememory.Enabled(ctx) {
+		metricParam = "cluster_cpu_usage|cluster_cpu_total|cluster_disk_size_usage|cluster_disk_size_capacity$"
+	}
+
 	client.Client.Timeout = 2 * time.Second
 	res := client.Get().Resource("cluster").
-		Param("metrics_filter", metricParam).Do(context.TODO())
+		Param("metrics_filter", metricParam).Do(ctx)
 
 	if res.Error() != nil {
-		return nil, supportArch, res.Error()
+		return nil, res.Error()
 	}
 
 	var metrics Metrics
 	data, err := res.Raw()
 	if err != nil {
-		return nil, supportArch, err
+		return nil, err
 	}
 
 	err = json.Unmarshal(data, &metrics)
 	if err != nil {
-		return nil, supportArch, err
+		return nil, err
 	}
 
 	var clusterMetrics prometheus.ClusterMetrics
@@ -543,6 +584,36 @@ func GetClusterResource(token string) (*prometheus.ClusterMetrics, []string, err
 		case "cluster_memory_usage_wo_cache":
 			clusterMetrics.Memory.Usage = getValue(&m)
 		}
+	}
+
+	if memory != nil {
+		total := memory.Cluster()
+		clusterMetrics.MemoryAdmissionReserve = new(total.Available - memory.Headroom())
+		clusterMetrics.Memory = prometheus.Value{Total: float64(total.Total), Usage: float64(total.Total - total.Available)}
+	}
+	return &clusterMetrics, nil
+}
+
+// GetAdmissionMetrics returns cluster facts for a preflight using the operation's shared sample.
+func GetAdmissionMetrics(ctx context.Context, token string) (*prometheus.ClusterMetrics, error) {
+	memory, err := nodememory.FromContext(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if memory == nil {
+		return nil, errors.New("missing live memory sample for admission")
+	}
+	return getClusterMetrics(ctx, token, memory)
+}
+
+// GetClusterResource returns cluster resource metrics and cluster arches.
+func GetClusterResource(token string) (*prometheus.ClusterMetrics, []string, error) {
+	supportArch := make([]string, 0)
+	arches := sets.String{}
+
+	clusterMetrics, err := getClusterMetrics(context.Background(), token, nil)
+	if err != nil {
+		return nil, supportArch, err
 	}
 
 	// get k8s client with node list privileges
@@ -586,7 +657,7 @@ func GetClusterResource(token string) (*prometheus.ClusterMetrics, []string, err
 	for arch := range arches {
 		supportArch = append(supportArch, arch)
 	}
-	return &clusterMetrics, supportArch, nil
+	return clusterMetrics, supportArch, nil
 }
 
 func getValue(m *kubesphere.Metric) float64 {
@@ -884,6 +955,54 @@ func CheckCloneEntrances(ctrlClient client.Client, appConfig *appcfg.Application
 }
 
 func GetClusterAvailableResource() (*resources, error) {
+	available, err := GetSchedulableRequestAvailability(context.Background())
+	if err != nil {
+		return nil, err
+	}
+	return &resources{cpu: usage{&available.CPU}, memory: usage{&available.Memory}}, nil
+}
+
+// RequestAvailability contains the capacity left for new Pod requests on ready, schedulable nodes.
+type RequestAvailability struct {
+	Nodes        []*corev1.Node
+	CPU, Memory  resource.Quantity
+	MemoryByNode map[string]int64
+}
+
+type requestAvailabilityKey struct{}
+
+// NewAdmissionSampler reuses Kubernetes connections across operations. Measurements and
+// Pod requests are read lazily and shared only within the returned operation context.
+func NewAdmissionSampler(cfg *rest.Config) func(context.Context) context.Context {
+	kube := sync.OnceValues(func() (*kubernetes.Clientset, error) {
+		if cfg == nil {
+			return nil, errors.New("missing Kubernetes configuration for admission")
+		}
+		return kubernetes.NewForConfig(cfg)
+	})
+	return func(ctx context.Context) context.Context {
+		sample := nodememory.WithSample(ctx, func(ctx context.Context) (nodememory.Snapshot, error) {
+			client, err := kube()
+			if err != nil {
+				return nil, err
+			}
+			return nodememory.Collect(ctx, cfg, client)
+		})
+		read := sync.OnceValues(func() (*RequestAvailability, error) {
+			client, err := kube()
+			if err != nil {
+				return nil, err
+			}
+			return clusterAvailableResource(ctx, client)
+		})
+		return context.WithValue(sample, requestAvailabilityKey{}, read)
+	}
+}
+
+func GetSchedulableRequestAvailability(ctx context.Context) (*RequestAvailability, error) {
+	if read, ok := ctx.Value(requestAvailabilityKey{}).(func() (*RequestAvailability, error)); ok {
+		return read()
+	}
 	config, err := ctrl.GetConfig()
 	if err != nil {
 		return nil, err
@@ -892,44 +1011,47 @@ func GetClusterAvailableResource() (*resources, error) {
 	if err != nil {
 		return nil, err
 	}
-	nodes, err := client.CoreV1().Nodes().List(context.TODO(), metav1.ListOptions{})
+	return clusterAvailableResource(ctx, client)
+}
+
+func clusterAvailableResource(ctx context.Context, client kubernetes.Interface) (*RequestAvailability, error) {
+	nodes, err := client.CoreV1().Nodes().List(ctx, metav1.ListOptions{})
 	if err != nil {
 		return nil, err
 	}
-	initAllocatableCPU := resource.MustParse("0")
-	initAllocatableMemory := resource.MustParse("0")
-	availableResources := resources{
-		cpu:    usage{allocatable: &initAllocatableCPU},
-		memory: usage{allocatable: &initAllocatableMemory},
+	pods, err := client.CoreV1().Pods("").List(ctx, metav1.ListOptions{FieldSelector: "spec.nodeName!=,status.phase!=Failed,status.phase!=Succeeded"})
+	if err != nil {
+		return nil, err
 	}
-	nodeList := make([]corev1.Node, 0)
-	for _, node := range nodes.Items {
-		if !utils.IsNodeReady(&node) || node.Spec.Unschedulable {
+	byNode := make(map[string][]corev1.Pod)
+	for _, pod := range pods.Items {
+		byNode[pod.Spec.NodeName] = append(byNode[pod.Spec.NodeName], pod)
+	}
+	available := &RequestAvailability{MemoryByNode: make(map[string]int64)}
+	hasSchedulableNode := false
+	for i := range nodes.Items {
+		node := &nodes.Items[i]
+		if node.Spec.Unschedulable || !utils.IsNodeReady(node) {
 			continue
 		}
-		nodeList = append(nodeList, node)
+		hasSchedulableNode = true
+		remaining := resources{cpu: usage{node.Status.Allocatable.Cpu()}, memory: usage{node.Status.Allocatable.Memory()}}
+		remaining.subtractPodRequests(byNode[node.Name])
+		available.CPU.Add(*remaining.cpu.allocatable)
+		if !nodememory.Eligible(node) {
+			continue
+		}
+		mem := remaining.memory.allocatable
+		available.MemoryByNode[node.Name] = max(0, mem.Value())
+		available.Nodes = append(available.Nodes, node)
+		if mem.Sign() > 0 {
+			available.Memory.Add(*mem)
+		}
 	}
-	if len(nodeList) == 0 {
+	if !hasSchedulableNode {
 		return nil, errors.New("cluster has no suitable node to schedule")
 	}
-	for _, node := range nodeList {
-		availableResources.cpu.allocatable.Add(*node.Status.Allocatable.Cpu())
-		availableResources.memory.allocatable.Add(*node.Status.Allocatable.Memory())
-		fieldSelector := fmt.Sprintf("spec.nodeName=%s,status.phase!=Failed,status.phase!=Succeeded", node.Name)
-		pods, err := client.CoreV1().Pods("").List(context.TODO(), metav1.ListOptions{
-			FieldSelector: fieldSelector,
-		})
-		if err != nil {
-			return nil, err
-		}
-		for _, pod := range pods.Items {
-			for _, container := range pod.Spec.Containers {
-				availableResources.cpu.allocatable.Sub(*container.Resources.Requests.Cpu())
-				availableResources.memory.allocatable.Sub(*container.Resources.Requests.Memory())
-			}
-		}
-	}
-	return &availableResources, nil
+	return available, nil
 }
 
 func GetClusterAvailableResourceQuantities() (resource.Quantity, resource.Quantity, error) {
@@ -941,7 +1063,11 @@ func GetClusterAvailableResourceQuantities() (resource.Quantity, resource.Quanti
 }
 
 func CheckAppK8sRequestResource(appConfig *appcfg.ApplicationConfig, op v1alpha1.OpType) (constants.ResourceType, constants.ResourceConditionType, error) {
-	availableResources, err := GetClusterAvailableResource()
+	return CheckAppK8sRequestResourceWithContext(context.Background(), appConfig, op)
+}
+
+func CheckAppK8sRequestResourceWithContext(ctx context.Context, appConfig *appcfg.ApplicationConfig, op v1alpha1.OpType) (constants.ResourceType, constants.ResourceConditionType, error) {
+	availableResources, err := GetSchedulableRequestAvailability(ctx)
 	if err != nil {
 		return "", "", err
 	}
@@ -950,7 +1076,7 @@ func CheckAppK8sRequestResource(appConfig *appcfg.ApplicationConfig, op v1alpha1
 	}
 
 	required, dimensions := resourceStateFromConfig(appConfig)
-	pressure, err := EvaluateK8sRequest(required, dimensions, *availableResources.cpu.allocatable, *availableResources.memory.allocatable)
+	pressure, err := EvaluateK8sRequest(required, dimensions, availableResources.CPU, availableResources.Memory)
 	if err != nil {
 		return "", "", err
 	}

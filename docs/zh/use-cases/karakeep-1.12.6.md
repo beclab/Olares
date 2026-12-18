@@ -10,8 +10,8 @@ head:
     - name: keywords
       content: Olares, Karakeep, Hoarder, bookmark manager, self-hosted, AI auto-tag, mobile app, Ollama, video download
 app_version: "1.0.4"
-doc_version: "1.1"
-doc_updated: "2026-07-29"
+doc_version: "1.2"
+doc_updated: "2026-12-16"
 ---
 
 :::warning
@@ -212,7 +212,7 @@ Karakeep 可以使用 `yt-dlp` 自动从保存的链接下载视频到 Olares。
    - `OLARES_USER_SMTP_PASSWORD`：SMTP 密码或应用密码。
    - `OLARES_USER_SMTP_FROM_ADDRESS`：发件人电子邮件地址。
 
-   对于大多数邮件提供商，这些变量已足够。如果你的提供商需要特定的 SSL/TLS 设置，请按照提供商的说明配置相关的 SMTP 安全变量。
+   同时设置与端口配套的加密变量。完整填写表和应用密码获取步骤见[配置 SMTP 发信](/zh/manual/configure-smtp)。
 
 3. 点击**应用**。Karakeep 将重启以使新的 SMTP 设置生效。
 

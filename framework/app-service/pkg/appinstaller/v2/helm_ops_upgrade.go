@@ -2,7 +2,6 @@ package v2
 
 import (
 	"errors"
-	"fmt"
 	"github.com/beclab/Olares/framework/app-service/pkg/appcfg"
 	v1 "github.com/beclab/Olares/framework/app-service/pkg/appinstaller"
 	"github.com/beclab/Olares/framework/app-service/pkg/errcode"
@@ -95,8 +94,8 @@ func (h *HelmOpsV2) Upgrade() error {
 	}
 
 	if !ok {
-		klog.Errorf("Failed to wait for app %s startup", h.App().AppName)
-		return fmt.Errorf("app %s failed to start up", h.App().AppName)
+		klog.Errorf("Failed to wait for app %s startup err=%v", h.App().AppName, err)
+		return v1.StartUpFailed(h.App().AppName, err)
 	}
 
 	klog.Infof("App (V2) %s upgraded successfully", h.App().AppName)

@@ -13,7 +13,7 @@ Use this guide when an app listed on the official Market website is missing from
 
 ## Condition
 
-- Some apps listed on the official [Olares Market website](https://market.olares.com) are missing from the Market on your device.
+- Some apps listed on the official [Olares Market website](https://www.olares.com/market/) are missing from the Market on your device.
 - Your device has been running for more than 2 hours and the apps are still missing.
 
 ## Cause

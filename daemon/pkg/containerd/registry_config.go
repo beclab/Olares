@@ -113,6 +113,10 @@ func saveRegistryTree(registry string, tree *toml.Tree, endpoints []string) erro
 		b.WriteString("\n")
 		b.WriteString(strings.Replace(s, "[host]\n", "", 1))
 	}
+	return replaceRegistryHostsFile(registry, []byte(b.String()))
+}
+
+func replaceRegistryHostsFile(registry string, contents []byte) error {
 	if err := os.MkdirAll(registryDir(registry), 0755); err != nil {
 		return err
 	}
@@ -122,7 +126,7 @@ func saveRegistryTree(registry string, tree *toml.Tree, endpoints []string) erro
 		return err
 	}
 	defer os.Remove(file.Name())
-	if _, err = file.WriteString(b.String()); err != nil {
+	if _, err = file.Write(contents); err != nil {
 		file.Close()
 		return err
 	}
@@ -278,6 +282,9 @@ func UpdateRegistryConfig(ctx *fiber.Ctx) (*RegistryConfig, error) {
 	if len(fields) == 0 {
 		return registryConfigView(registry, tree, endpoints), nil
 	}
+	if err := ensureRegistryNotZotManaged(registry); err != nil {
+		return nil, err
+	}
 	if replacements != nil {
 		// Imported hosts files may store upstream credentials/TLS only in a
 		// host table. Clearing mirrors must not clear those omitted entries.
@@ -359,5 +366,8 @@ func DeleteRegistryConfig(ctx *fiber.Ctx) error {
 	}
 	registryConfigMu.Lock()
 	defer registryConfigMu.Unlock()
+	if err := ensureRegistryNotZotManaged(registry); err != nil {
+		return err
+	}
 	return os.RemoveAll(filepath.Join(certsDDir, registry))
 }

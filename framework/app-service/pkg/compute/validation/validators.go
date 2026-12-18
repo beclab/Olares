@@ -8,8 +8,10 @@ import (
 	"github.com/beclab/Olares/framework/app-service/pkg/appcfg"
 	"github.com/beclab/Olares/framework/app-service/pkg/compute"
 	"github.com/beclab/Olares/framework/app-service/pkg/constants"
+	"github.com/beclab/Olares/framework/app-service/pkg/nodememory"
 	"github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -17,18 +19,10 @@ import (
 	apputils "github.com/beclab/Olares/framework/app-service/pkg/utils/app"
 )
 
-// clusterMetricsProvider is the indirection clusterCapacityValidator
-// uses to fetch the kubesphere-reported cluster totals. It exists as a
-// package-level variable so unit tests can swap in a deterministic
-// stub without needing a live kubesphere instance or an HTTP-level
-// mock; production callers get the real GetClusterResource by default.
-//
-// Mirroring apputils.GetClusterResource's signature exactly keeps the
-// indirection lossless — same return shape, same error semantics.
-var clusterMetricsProvider = apputils.GetClusterResource
-var checkAppRequirement = apputils.CheckAppRequirement
+var clusterMetricsProvider = apputils.GetAdmissionMetrics
+var checkAppRequirement = apputils.CheckAppRequirementWithContext
 var checkUserResRequirement = apputils.CheckUserResRequirement
-var checkAppK8sRequestResource = apputils.CheckAppK8sRequestResource
+var checkAppK8sRequestResource = apputils.CheckAppK8sRequestResourceWithContext
 
 // kubeClientset builds the client used to inspect a deployed workload
 // directly. Kept as a variable for the same reason as the providers
@@ -113,7 +107,7 @@ func (clusterCapacityValidator) Validate(ctx context.Context, in Input) (Decisio
 		return ok(), nil
 	}
 
-	metrics, _, err := clusterMetricsProvider(in.Token)
+	metrics, err := clusterMetricsProvider(ctx, in.Token)
 	if err != nil {
 		return Decision{}, fmt.Errorf("fetch cluster metrics for cluster-capacity check: %w", err)
 	}
@@ -200,7 +194,19 @@ func (clusterPressureValidator) Validate(ctx context.Context, in Input) (Decisio
 	if skip {
 		return ok(), nil
 	}
-	resource, reason, err := checkAppRequirement(in.Token, cfg, in.Op)
+	if cfg != nil && (cfg.HasGPUConsumers() || len(cfg.Accelerator) > 0) {
+		// The cluster gate reads app-level quantities. Include the selected mode
+		// and every workload replica in its memory demand.
+		total := compute.AddedResourcesFromAppConfig(cfg).Memory
+		projected := *cfg
+		if total > 0 {
+			projected.Requirement.Memory = resource.NewQuantity(total, resource.BinarySI)
+		} else {
+			projected.Requirement.Memory = nil
+		}
+		cfg = &projected
+	}
+	resource, reason, err := checkAppRequirement(ctx, in.Token, cfg, in.Op)
 	if err != nil {
 		// CheckAppRequirement returns an empty resource/reason only when
 		// the check itself couldn't be evaluated (e.g. the kubesphere
@@ -297,7 +303,7 @@ func (k8sRequestValidator) Validate(ctx context.Context, in Input) (Decision, er
 	if skip {
 		return ok(), nil
 	}
-	resource, reason, err := checkAppK8sRequestResource(cfg, in.Op)
+	resource, reason, err := checkAppK8sRequestResource(ctx, cfg, in.Op)
 	if err != nil {
 		// Empty resource/reason means the node/allocatable lookup failed
 		// (or appConfig was nil), not that the cluster lacks room. Surface
@@ -316,11 +322,44 @@ func (k8sRequestValidator) Validate(ctx context.Context, in Input) (Decision, er
 	return ok(), nil
 }
 
+// CheckMemoryHeadroom checks install and upgrade submissions before their lifecycle operation starts.
+func CheckMemoryHeadroom(ctx context.Context, in Input) (Decision, error) {
+	cfg, skip, err := requirementConfigForOp(ctx, in)
+	if err != nil {
+		return Decision{}, err
+	}
+	if skip {
+		return ok(), nil
+	}
+	required := compute.AddedResourcesFromAppConfig(cfg).Memory
+	if required <= 0 && len(in.PodTemplates) == 0 {
+		return ok(), nil
+	}
+	sample, err := nodememory.FromContext(ctx)
+	if err != nil {
+		return Decision{}, err
+	}
+	if sample == nil {
+		return Decision{}, errors.New("missing live memory sample")
+	}
+	if required > sample.Headroom() {
+		return Decision{Resource: constants.Memory, Reason: constants.SystemMemoryPressure,
+			Message: fmt.Sprintf(constants.SystemMemoryPressureMessage, in.Op)}, nil
+	}
+	if len(in.PodTemplates) == 0 {
+		return ok(), nil
+	}
+	decision, _, err := checkPodMemory(ctx, in.PodTemplates, sample, in.AppConfig)
+	return decision, err
+}
+
 // requirementConfigForOp returns the ApplicationConfig whose declared
-// Requirement should be checked. For install/resume that is AppConfig
-// as-is. For upgrade it is a shallow copy with Requirement set to
-// max(0, new−old) when the previous version still holds its requests
-// (see upgradePrevHoldsRequests). skip is true when:
+// Requirement should be checked. For install that is AppConfig as-is.
+// For resume it is a shallow copy with Requirement.Disk cleared, because
+// a stopped app's data is already on disk and resume should not
+// double-count requiredDisk. For upgrade it is a shallow copy with
+// Requirement set to max(0, new−old) when the previous version still
+// holds its requests (see upgradePrevHoldsRequests). skip is true when:
 //
 //   - the upgrade starts from Stopped, or UpgradeFailed with
 //     pre-upgrade-state=stopped (no live headroom check; resume gates later)
@@ -331,6 +370,14 @@ func (k8sRequestValidator) Validate(ctx context.Context, in Input) (Decision, er
 // with no usable annotation and no scheduled pods), the new chart's
 // absolute requirements are checked.
 func requirementConfigForOp(ctx context.Context, in Input) (cfg *appcfg.ApplicationConfig, skip bool, err error) {
+	if in.Op == v1alpha1.ResumeOp {
+		if in.AppConfig == nil {
+			return nil, false, nil
+		}
+		resumeCfg := *in.AppConfig
+		resumeCfg.Requirement.Disk = nil
+		return &resumeCfg, false, nil
+	}
 	if in.Op != v1alpha1.UpgradeOp {
 		return in.AppConfig, false, nil
 	}
@@ -377,9 +424,8 @@ func skipUpgradeResourceCheck(in Input) bool {
 //
 //   - Running → delta (pods are expected to be up)
 //   - Stopped → callers should use skipUpgradeResourceCheck (no check)
-//   - UpgradeFailed + preUpgradeSteadyState running → delta
 //   - UpgradeFailed + preUpgradeSteadyState stopped → skipUpgradeResourceCheck
-//   - UpgradeFailed with missing/illegal preUpgradeSteadyState, and every
+//   - Other UpgradeFailed retries, and every
 //     other state → live-pod probe in the previous config's namespace.
 //     Terminated and unscheduled pods hold nothing, so Failed,
 //     Succeeded and pods without a NodeName are excluded.
@@ -396,10 +442,7 @@ func upgradePrevHoldsRequests(ctx context.Context, cfg *appcfg.ApplicationConfig
 	case v1alpha1.Stopped:
 		return false, nil
 	case v1alpha1.UpgradeFailed:
-		switch preUpgradeSteadyState {
-		case string(v1alpha1.Running):
-			return true, nil
-		case string(v1alpha1.Stopped):
+		if preUpgradeSteadyState == string(v1alpha1.Stopped) {
 			return false, nil
 		}
 	}
@@ -516,10 +559,41 @@ func (nodePressureValidator) Validate(ctx context.Context, in Input) (Decision, 
 		return Decision{}, err
 	}
 	added := compute.AddedResourcesFromAppConfig(in.AppConfig)
+	if cfg := in.AppConfig; cfg != nil && nodememory.Enabled(ctx) {
+		templates := in.PodTemplates
+		if templates == nil {
+			templates, err = PendingPodTemplates(ctx, in.Client, cfg, false)
+			if err != nil {
+				return Decision{}, err
+			}
+		}
+		memory, err := nodememory.FromContext(ctx)
+		if err != nil {
+			return Decision{}, err
+		}
+		decision, remainder, err := checkPodMemory(ctx, templates, memory, cfg)
+		if err != nil || !decision.OK {
+			return decision, err
+		}
+		added.Memory = remainder
+	}
+	var missing string
 	for _, n := range nodes {
-		if !snap.WouldPressure(n, added) {
+		dims := snap.PressuredDimensions(n, added)
+		if len(dims) == 0 {
 			return ok(), nil
 		}
+		if missing == "" {
+			for _, d := range dims {
+				if d.Source == compute.PreflightReasonMetricsUnavailable {
+					missing = fmt.Sprintf("%s metrics for node %s are unavailable", d.Resource, n.NodeName)
+					break
+				}
+			}
+		}
+	}
+	if missing != "" {
+		return Decision{Resource: constants.Node, Reason: constants.MetricsUnavailable, Message: missing}, nil
 	}
 	return Decision{
 		OK:       false,

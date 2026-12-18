@@ -86,4 +86,4 @@ OpenCode 要代替你运行 Olares CLI Agent Skills，需要先用你的 Olares 
 ## 了解更多
 
 - [设置 OpenCode 作为 AI 编码 Agent](opencode.md)：安装 OpenCode 并连接模型。
-- [Olares CLI 与 AI Agent，原理解析](https://www.olares.com/blog/olares-cli-ai-agents-explained)：Agent 如何通过 Olares CLI 管理你的系统。
+- [Olares CLI 与 AI Agent，原理解析](https://www.olares.com/blog/olares-cli-ai-agents-explained/)：Agent 如何通过 Olares CLI 管理你的系统。

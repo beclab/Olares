@@ -127,6 +127,8 @@ func rebuildInformers() {
 	appsSynced = nil
 	userLister = nil
 	usersSynced = nil
+	zotService = nil
+	zotSecret = nil
 	informersStarted = false
 
 	if informerCtxCreator != nil {
@@ -218,6 +220,7 @@ func startInformersIfNeeded() {
 		usersSynced = userInformer.Informer().HasSynced
 
 		stop := informerCtx.Done()
+		startZotRegistryInformers(kubeClient, userInformer.Informer(), stop)
 		coreFactory.Start(stop)
 		appFactory.Start(stop)
 		dynFactory.Start(stop)

@@ -152,7 +152,9 @@ func SuspendOrResumeApp(ctx context.Context, cli client.Client, am *appv1alpha1.
 			}
 		}
 
-		if am.Annotations != nil {
+		// A replayed stop still needs stop-all to wait for the shared pods and
+		// release their allocation. The Stopped transition consumes the flag.
+		if replicas > 0 && am.Annotations != nil {
 			if err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
 				var latest appv1alpha1.ApplicationManager
 				if err := cli.Get(ctx, types.NamespacedName{Name: am.Name}, &latest); err != nil {

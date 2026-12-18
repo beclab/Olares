@@ -3,9 +3,11 @@ package helmops
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/beclab/Olares/framework/app-service/pkg/appcfg"
 	appv1alpha1 "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
 
 	corev1 "k8s.io/api/core/v1"
@@ -30,23 +32,43 @@ type podStopBlocker struct {
 // ListAppPods returns every pod in the app's namespace. Olares gives
 // each app its own namespace. Restored from pkg/appstate/utils.go.
 func ListAppPods(am *appv1alpha1.ApplicationManager, cli client.Client) ([]corev1.Pod, error) {
-	var pods corev1.PodList
-	if err := cli.List(context.TODO(), &pods, client.InNamespace(am.Spec.AppNamespace)); err != nil {
-		return nil, err
+	return listPodsInNamespaces(context.Background(), cli, []string{am.Spec.AppNamespace})
+}
+
+func listPodsInNamespaces(ctx context.Context, cli client.Client, namespaces []string) ([]corev1.Pod, error) {
+	var pods []corev1.Pod
+	for _, ns := range namespaces {
+		var list corev1.PodList
+		if err := cli.List(ctx, &list, client.InNamespace(ns)); err != nil {
+			return nil, err
+		}
+		pods = append(pods, list.Items...)
 	}
-	return pods.Items, nil
+	return pods, nil
 }
 
 // WaitForPodsGone blocks until the app namespace has no non-terminal
 // pods, or a non-terminating blocker outlives PodStopGrace.
 // Restored from pkg/appstate/suspending_app.go:waitForPodsGone.
 func WaitForPodsGone(ctx context.Context, am *appv1alpha1.ApplicationManager, cli client.Client) error {
-	start := time.Now()
-	return utilwait.PollImmediate(time.Second, 30*time.Minute, func() (bool, error) {
-		if err := ctx.Err(); err != nil {
-			return false, err
+	namespaces := []string{am.Spec.AppNamespace}
+	if stopAllRequested(am) {
+		var cfg appcfg.ApplicationConfig
+		if err := appcfg.GetAppConfig(am, &cfg); err != nil {
+			return err
 		}
-		pods, err := ListAppPods(am, cli)
+		if cfg.IsV2() {
+			for _, chart := range cfg.SubCharts {
+				ns := appcfg.ChartNamespace(&chart, am.Spec.AppOwner)
+				if chart.Shared && !slices.Contains(namespaces, ns) {
+					namespaces = append(namespaces, ns)
+				}
+			}
+		}
+	}
+	start := time.Now()
+	return utilwait.PollUntilContextTimeout(ctx, time.Second, 30*time.Minute, true, func(ctx context.Context) (bool, error) {
+		pods, err := listPodsInNamespaces(ctx, cli, namespaces)
 		if err != nil {
 			klog.Errorf("list pods while suspending app %s failed %v", am.Spec.AppName, err)
 			return false, err
@@ -56,8 +78,8 @@ func WaitForPodsGone(ctx context.Context, am *appv1alpha1.ApplicationManager, cl
 			return true, nil
 		}
 		if len(blockers) > 0 && time.Since(start) >= PodStopGrace {
-			return false, fmt.Errorf("suspend app %s blocked by pod(s) that are not terminating in namespace %s: %s",
-				am.Spec.AppName, am.Spec.AppNamespace, formatPodStopBlockers(blockers))
+			return false, fmt.Errorf("suspend app %s blocked by pod(s) that are not terminating in %s: %s",
+				am.Spec.AppName, strings.Join(namespaces, ", "), formatPodStopBlockers(blockers))
 		}
 		klog.Infof("suspend app %s waiting for %d terminating and %d running pod(s) in namespace %s",
 			am.Spec.AppName, terminating, len(blockers), am.Spec.AppNamespace)

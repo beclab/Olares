@@ -9,6 +9,7 @@ import (
 	"k8s.io/klog/v2"
 	"net/http/httputil"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/appcfg"
@@ -30,6 +31,7 @@ import (
 	"helm.sh/helm/v3/pkg/cli"
 	helmrelease "helm.sh/helm/v3/pkg/release"
 	"helm.sh/helm/v3/pkg/storage/driver"
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -385,7 +387,12 @@ func (h *HelmOps) status() (*helmrelease.Release, error) {
 	statusClient := action.NewStatus(h.actionConfig)
 	status, err := statusClient.Run(h.app.AppName)
 	if err != nil {
-		klog.Errorf("Failed to get status for release %s: %v", h.app.AppName, err)
+		// Not found is the normal answer before an install.
+		if errors.Is(err, driver.ErrReleaseNotFound) {
+			klog.Infof("release %s not found", h.app.AppName)
+		} else {
+			klog.Errorf("Failed to get status for release %s: %v", h.app.AppName, err)
+		}
 		return nil, err
 	}
 	return status, nil
@@ -556,6 +563,16 @@ func (h *HelmOps) ownerNamespace() string {
 	return utils.UserspaceName(h.app.OwnerName)
 }
 
+func oidcValues(id, secret, userZone string) map[string]interface{} {
+	return map[string]interface{}{
+		"client": map[string]interface{}{
+			"id":     id,
+			"secret": secret,
+		},
+		"issuer": "https://auth." + userZone,
+	}
+}
+
 func (h *HelmOps) createOIDCClient(values map[string]interface{}, userZone, namespace string) error {
 	client, err := kubernetes.NewForConfig(h.kubeConfig)
 	if err != nil {
@@ -565,13 +582,7 @@ func (h *HelmOps) createOIDCClient(values map[string]interface{}, userZone, name
 	id := h.app.AppID + "." + h.app.OwnerName
 	secret := utils.GetRandomCharacters()
 
-	values["oidc"] = map[string]interface{}{
-		"client": map[string]interface{}{
-			"id":     id,
-			"secret": secret,
-		},
-		"issuer": "https://auth." + userZone,
-	}
+	values["oidc"] = oidcValues(id, secret, userZone)
 
 	oidcSecret := &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{
@@ -677,6 +688,14 @@ func (h *HelmOps) WaitForStartUp() (bool, error) {
 
 func (h *HelmOps) isStartUp() (bool, error) {
 	if h.app.IsV2() && h.app.IsMultiCharts() {
+		rolled, err := h.workloadsRolledOut(h.serverNamespaces()...)
+		if err != nil {
+			return false, err
+		}
+		if !rolled {
+			klog.Infof("v2 app %s server workloads not rolled out yet, waiting...", h.app.AppName)
+			return false, nil
+		}
 		serverPods, err := h.findServerPods()
 		if err != nil {
 			return false, err
@@ -699,6 +718,15 @@ func (h *HelmOps) isStartUp() (bool, error) {
 		}
 
 		klog.Infof("v2 app %s server pods started, checking client pods", h.app.AppName)
+	}
+
+	rolled, err := h.workloadsRolledOut(h.app.Namespace)
+	if err != nil {
+		return false, err
+	}
+	if !rolled {
+		klog.Infof("app %s workloads not rolled out yet, waiting...", h.app.AppName)
+		return false, nil
 	}
 
 	clientPods, err := h.findV1OrClientPods()
@@ -746,27 +774,109 @@ func (h *HelmOps) findV1OrClientPods() ([]corev1.Pod, error) {
 		klog.Errorf("app %s get pods err %v", h.app.AppName, err)
 		return nil, err
 	}
-	return podList.Items, nil
+	return livePods(podList.Items), nil
 
+}
+
+func (h *HelmOps) serverNamespaces() []string {
+	var out []string
+	for _, c := range h.app.SubCharts {
+		if !c.Shared {
+			continue
+		}
+		out = append(out, appcfg.ChartNamespace(&c, h.app.OwnerName))
+	}
+	return out
 }
 
 func (h *HelmOps) findServerPods() ([]corev1.Pod, error) {
 	pods := make([]corev1.Pod, 0)
 
-	for _, c := range h.app.SubCharts {
-		if !c.Shared {
-			continue
-		}
-		ns := appcfg.ChartNamespace(&c, h.app.OwnerName)
+	for _, ns := range h.serverNamespaces() {
 		podList, err := h.client.KubeClient.Kubernetes().CoreV1().Pods(ns).List(h.ctx, metav1.ListOptions{})
 		if err != nil {
 			klog.Errorf("app %s get pods err %v", h.app.AppName, err)
 			return nil, err
 		}
-		pods = append(pods, podList.Items...)
+		pods = append(pods, livePods(podList.Items)...)
 	}
 
 	return pods, nil
+}
+
+// livePods drops pods that are being deleted. Right after a helm
+// upgrade the old pods of a Recreate (or rolling) update are still listed
+// with their containers marked started; counting them reported an app as
+// started before its new pods existed.
+func livePods(pods []corev1.Pod) []corev1.Pod {
+	out := pods[:0:0]
+	for _, p := range pods {
+		if p.DeletionTimestamp == nil {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// workloadsRolledOut reports whether every Deployment and StatefulSet in
+// namespaces has picked up its latest spec and has all its replicas on
+// it. Until then the pods that exist may all belong to the previous
+// revision, so "every pod started" says nothing about the new one.
+func (h *HelmOps) workloadsRolledOut(namespaces ...string) (bool, error) {
+	kc := h.client.KubeClient.Kubernetes()
+	for _, ns := range namespaces {
+		deps, err := kc.AppsV1().Deployments(ns).List(h.ctx, metav1.ListOptions{})
+		if err != nil {
+			return false, err
+		}
+		stss, err := kc.AppsV1().StatefulSets(ns).List(h.ctx, metav1.ListOptions{})
+		if err != nil {
+			return false, err
+		}
+		if !rolledOut(deps.Items, stss.Items) {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
+func rolledOut(deps []appsv1.Deployment, stss []appsv1.StatefulSet) bool {
+	for _, d := range deps {
+		want := int32(1)
+		if d.Spec.Replicas != nil {
+			want = *d.Spec.Replicas
+		}
+		if want == 0 || d.DeletionTimestamp != nil || d.Spec.Paused {
+			continue
+		}
+		if d.Status.ObservedGeneration < d.Generation || d.Status.UpdatedReplicas < want {
+			return false
+		}
+	}
+	for _, s := range stss {
+		want := int32(1)
+		if s.Spec.Replicas != nil {
+			want = *s.Spec.Replicas
+		}
+		if want == 0 || s.DeletionTimestamp != nil {
+			continue
+		}
+		// OnDelete and partitioned updates never bring every replica to
+		// the new revision on their own; only require the spec be seen.
+		if s.Status.ObservedGeneration < s.Generation {
+			return false
+		}
+		if s.Spec.UpdateStrategy.Type == appsv1.OnDeleteStatefulSetStrategyType {
+			continue
+		}
+		if ru := s.Spec.UpdateStrategy.RollingUpdate; ru != nil && ru.Partition != nil && *ru.Partition > 0 {
+			continue
+		}
+		if s.Status.UpdatedReplicas < want {
+			return false
+		}
+	}
+	return true
 }
 
 func (h *HelmOps) checkIfStartup(pods []corev1.Pod, isServerSide bool) (bool, error) {
@@ -776,7 +886,7 @@ func (h *HelmOps) checkIfStartup(pods []corev1.Pod, isServerSide bool) (bool, er
 	for _, pod := range pods {
 		creationTime := pod.GetCreationTimestamp()
 		pendingDuration := time.Since(creationTime.Time)
-		pendingKind, err := h.getPendingKind(&pod)
+		pendingKind, err := h.getPendingKind(pod)
 		if err != nil {
 			return false, err
 		}
@@ -794,51 +904,73 @@ func (h *HelmOps) checkIfStartup(pods []corev1.Pod, isServerSide bool) (bool, er
 	return podhealth.AllPodsStarted(pods), nil
 }
 
-// startupPendingErr reports a pod that will not leave Pending.
-//
-// A scheduler rejection (PodScheduled=False, Reason=Unschedulable)
-// returns immediately. A pod that is already scheduled stays Pending
-// while its image pulls, and fails only after it has been Pending
-// for more than 1 minute.
+// startupPendingErr allows image startup time after placement. An explicit
+// scheduling failure can be acted on as soon as its scheduling grace expires.
 func startupPendingErr(pod *corev1.Pod, pendingFor time.Duration, isServerSide bool) error {
 	if pod.Status.Phase != corev1.PodPending {
 		return nil
 	}
-	if podUnschedulable(pod) || pendingFor > time.Minute {
-		if isServerSide {
-			return errcode.ErrServerSidePodPending
+	var message string
+	if condition := podhealth.UnschedulableCondition(pod); condition != nil {
+		if pendingFor < podhealth.SchedulingGrace(condition, 0) {
+			return nil
 		}
-		return errcode.ErrPodPending
+		message = strings.TrimSpace(condition.Message)
+	} else {
+		// A long scheduling wait should not use up the time to start a
+		// container on the node that finally accepted it.
+		for _, c := range pod.Status.Conditions {
+			if c.Type == corev1.PodScheduled && c.Status == corev1.ConditionTrue &&
+				!pod.CreationTimestamp.IsZero() && c.LastTransitionTime.After(pod.CreationTimestamp.Time) {
+				pendingFor -= c.LastTransitionTime.Sub(pod.CreationTimestamp.Time)
+				break
+			}
+		}
+		if pendingFor <= time.Minute {
+			return nil
+		}
+		message = containerWaitingSummary(pod)
 	}
-	return nil
+	err := errcode.ErrPodPending
+	if isServerSide {
+		err = errcode.ErrServerSidePodPending
+	}
+	if message != "" {
+		return fmt.Errorf("%w: %s", err, message)
+	}
+	return err
 }
 
-func podUnschedulable(pod *corev1.Pod) bool {
-	for _, cond := range pod.Status.Conditions {
-		if cond.Type == corev1.PodScheduled && cond.Status == corev1.ConditionFalse &&
-			cond.Reason == corev1.PodReasonUnschedulable {
-			return true
+// containerWaitingSummary says why a scheduled pod is still Pending: the
+// first container (init containers first) waiting for a reason other
+// than plain creation, e.g. "container web: ImagePullBackOff (Back-off
+// pulling image ...)". Empty when there is nothing more specific.
+func containerWaitingSummary(pod *corev1.Pod) string {
+	statuses := append(append([]corev1.ContainerStatus{}, pod.Status.InitContainerStatuses...), pod.Status.ContainerStatuses...)
+	for _, cs := range statuses {
+		w := cs.State.Waiting
+		if w == nil || w.Reason == "" || w.Reason == "ContainerCreating" || w.Reason == "PodInitializing" {
+			continue
 		}
+		if msg := strings.TrimSpace(w.Message); msg != "" {
+			return fmt.Sprintf("container %s: %s (%s)", cs.Name, w.Reason, msg)
+		}
+		return fmt.Sprintf("container %s: %s", cs.Name, w.Reason)
 	}
-	return false
+	return ""
 }
 
-func (h *HelmOps) getPendingKind(pod *corev1.Pod) (string, error) {
-	fieldSelector := fields.OneTermEqualSelector("involvedObject.name", pod.Name).String()
-	events, err := h.client.KubeClient.Kubernetes().CoreV1().Events(pod.Namespace).List(h.ctx, metav1.ListOptions{
-		FieldSelector: fieldSelector,
-	})
+func (h *HelmOps) getPendingKind(pod corev1.Pod) (string, error) {
+	events, err := h.podEvents(pod)
 	if err != nil {
 		return "", err
 	}
-	pendingKind := ""
-	for _, event := range events.Items {
+	for _, event := range events {
 		if event.Reason == utils.PendingKindInSufficientGPU {
-			pendingKind = utils.PendingKindInSufficientGPU
-			break
+			return utils.PendingKindInSufficientGPU, nil
 		}
 	}
-	return pendingKind, nil
+	return "", nil
 }
 
 type applicationSettingsSubPolicy struct {
@@ -1089,17 +1221,19 @@ func (h *HelmOps) podHealthInput() (podhealth.Input, bool) {
 		return podhealth.Input{}, false
 	}
 	return podhealth.Input{
-		Pods: pods.Items,
-		FetchEvents: func(pod corev1.Pod) ([]corev1.Event, error) {
-			fieldSelector := fields.OneTermEqualSelector("involvedObject.name", pod.Name).String()
-			events, err := h.client.KubeClient.Kubernetes().CoreV1().Events(pod.Namespace).
-				List(h.ctx, metav1.ListOptions{FieldSelector: fieldSelector})
-			if err != nil {
-				return nil, err
-			}
-			return events.Items, nil
-		},
+		Pods:        pods.Items,
+		FetchEvents: h.podEvents,
 	}, true
+}
+
+func (h *HelmOps) podEvents(pod corev1.Pod) ([]corev1.Event, error) {
+	selector := fields.OneTermEqualSelector(utils.EventInvolvedObjectUIDField, string(pod.UID))
+	events, err := h.client.KubeClient.Kubernetes().CoreV1().Events(pod.Namespace).
+		List(h.ctx, metav1.ListOptions{FieldSelector: selector.String()})
+	if err != nil {
+		return nil, err
+	}
+	return events.Items, nil
 }
 
 func (h *HelmOps) App() *appcfg.ApplicationConfig {
