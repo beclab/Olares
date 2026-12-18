@@ -20,11 +20,14 @@ import (
 	"helm.sh/helm/v3/pkg/action"
 	"helm.sh/helm/v3/pkg/chart/loader"
 	"helm.sh/helm/v3/pkg/release"
+	core "k8s.io/api/core/v1"
 	extensions "k8s.io/apiextensions-apiserver/pkg/client/clientset/clientset"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
 )
 
@@ -92,7 +95,19 @@ func TestTrafficFreshInstall(t *testing.T) {
 	require.NoError(t, (&terminus.SetAccountValues{KubeAction: input}).Execute(run))
 	require.NoError(t, (&terminus.InstallAccount{}).Execute(run))
 	require.NoError(t, (&terminus.SetSettingsValues{KubeAction: input}).Execute(run))
-	require.NoError(t, (&terminus.InstallSettings{}).Execute(run))
+	require.NoError(t, (&terminus.InstallSettings{KubeAction: input}).Execute(run))
+	direct, err := client.New(cfg, client.Options{})
+	require.NoError(t, err)
+	owner := new(unstructured.Unstructured)
+	owner.SetAPIVersion("iam.kubesphere.io/v1alpha2")
+	owner.SetKind("User")
+	require.NoError(t, direct.Get(t.Context(), client.ObjectKey{Name: "alice"}, owner))
+	require.NotEmpty(t, owner.GetUID())
+	for _, name := range []string{"user-space-alice", "user-system-alice"} {
+		var ns core.Namespace
+		require.NoError(t, direct.Get(t.Context(), client.ObjectKey{Name: name}, &ns))
+		require.Equal(t, string(owner.GetUID()), ns.Labels["access.olares.io/tenant-uid"])
+	}
 	helm, _, err := utils.InitConfig(cfg, "default")
 	require.NoError(t, err)
 	for _, name := range []string{common.ChartNameAccount, common.ChartNameSettings} {

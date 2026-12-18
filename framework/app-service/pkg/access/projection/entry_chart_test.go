@@ -108,9 +108,18 @@ func TestEntryChartStages(t *testing.T) {
 		mode, _, _ := unstructured.NestedString(spec, "tls", "clientValidation", "mode")
 		require.Equal(t, "RequireAndVerify", mode)
 	}
+	guardian := func(objects map[string]*unstructured.Unstructured) string {
+		d := objects["Deployment/linkerd-pki-guardian"]
+		require.NotNil(t, d)
+		containers, _, err := unstructured.NestedSlice(d.Object, "spec", "template", "spec", "containers")
+		require.NoError(t, err)
+		return containers[0].(map[string]any)["image"].(string)
+	}
+	pinned := guardian(got)
+	require.Regexp(t, `^beclab/linkerd-pki-guardian@sha256:[0-9a-f]{64}$`, pinned)
+	require.NotEqual(t, entry["guardianImage"], pinned)
 	entry["guardianImage"] = "latest"
-	_, err = entryChart(t, values)
-	require.ErrorContains(t, err, "digest")
+	require.Equal(t, pinned, guardian(render(4)))
 }
 
 func TestEntryGrantScope(t *testing.T) {

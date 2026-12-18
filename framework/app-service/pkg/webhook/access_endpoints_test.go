@@ -1,4 +1,4 @@
-package systemaccess
+package webhook
 
 import (
 	"testing"
@@ -20,12 +20,13 @@ func builtinObjects(fault string) []client.Object {
 		return metav1.ObjectMeta{Namespace: ns, Name: name, UID: types.UID(ns + "-" + name), Generation: 1}
 	}
 	bfl := &apps.StatefulSet{ObjectMeta: meta("user-space-alice", "bfl")}
+	bfl.Annotations = map[string]string{"username": "alice", "meta.helm.sh/release-name": "launcher-alice", "meta.helm.sh/release-namespace": "user-space-alice"}
 	bfl.Status = apps.StatefulSetStatus{ObservedGeneration: 1, UpdatedReplicas: 1, ReadyReplicas: 1}
 	if fault == "bfl" {
 		bfl.Status.ObservedGeneration = 0
 	}
 	objects := []client.Object{bfl}
-	for _, b := range append(builtinServices("alice"), builtin{"os-platform", "tapr-middleware", "middleware-operator", "middleware-service", 80, 9080}) {
+	for _, b := range append(builtinServices("alice"), builtin{"user-space-alice", "wizard", "bfl-wizard", "wizard", 80, 80}, builtin{"os-platform", "tapr-middleware", "middleware-operator", "middleware-service", 80, 9080}) {
 		ns := b.namespace
 		own := func(kind, name string) []metav1.OwnerReference {
 			return []metav1.OwnerReference{{Kind: kind, Name: name, UID: meta(ns, name).UID, Controller: ptr.To(true)}}
@@ -96,19 +97,19 @@ func TestBuiltinsRequireRealMeshEndpoints(t *testing.T) {
 	fixture := func(fault string) client.Client {
 		return fake.NewClientBuilder().WithObjects(builtinObjects(fault)...).Build()
 	}
-	pending, err := checkBuiltins(t.Context(), fixture(""), "alice")
+	pending, err := checkBuiltins(t.Context(), fixture(""), "alice", false)
 	require.NoError(t, err)
 	require.Empty(t, pending)
-	for _, fault := range []string{"bfl", "authelia-backend", "market-deployment", "olares-app-deployment", "authelia-deployment", "files", "integration-api", "vault-server", "infisical-deployment"} {
+	for _, fault := range []string{"bfl", "wizard", "authelia-backend", "market-deployment", "olares-app-deployment", "authelia-deployment", "files", "integration-api", "vault-server", "infisical-deployment"} {
 		t.Run(fault, func(t *testing.T) {
-			pending, err := checkBuiltins(t.Context(), fixture(fault), "alice")
+			pending, err := checkBuiltins(t.Context(), fixture(fault), "alice", false)
 			require.NoError(t, err)
 			require.NotEmpty(t, pending)
 		})
 	}
 	for _, fault := range []string{"owner", "account", "service", "port", "slice", "address", "stale", "tenant", "unmeshed"} {
 		t.Run(fault, func(t *testing.T) {
-			pending, err := checkBuiltins(t.Context(), fixture(fault), "alice")
+			pending, err := checkBuiltins(t.Context(), fixture(fault), "alice", false)
 			require.Error(t, err)
 			require.Contains(t, pending, "user-space-alice/")
 		})

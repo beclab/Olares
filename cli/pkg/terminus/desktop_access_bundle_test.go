@@ -10,9 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/beclab/Olares/cli/pkg/common"
 	"github.com/beclab/Olares/cli/pkg/release/app"
-	"github.com/beclab/Olares/cli/pkg/systemaccess"
 	"github.com/stretchr/testify/require"
 	core "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -20,7 +18,6 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/apimachinery/pkg/util/yaml"
-	"k8s.io/client-go/tools/clientcmd"
 	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -34,16 +31,15 @@ func TestPackagedDesktopAccess(t *testing.T) {
 	root, err := filepath.Abs("../../..")
 	require.NoError(t, err)
 	t.Chdir(root)
-	run := desktopRuntime{dir: t.TempDir()}
-	require.NoError(t, app.NewManager(root, run.dir).Package())
-	bundled, err := systemaccess.Bundled(run.dir)
+	dir := t.TempDir()
+	require.NoError(t, app.NewManager(root, dir).Package())
+	bundled, err := HasTrafficRelease(dir)
 	require.NoError(t, err)
 	require.True(t, bundled)
-	require.ErrorContains(t, new(InstallDesktopAccess).Execute(run), "missing desktop owner")
 
 	env := &envtest.Environment{UseExistingCluster: ptr.To(false), ErrorIfCRDPathMissing: true}
 	for _, name := range []string{"appcapabilitysets", "appaccessrequests", "appaccesspolicies"} {
-		env.CRDDirectoryPaths = append(env.CRDDirectoryPaths, filepath.Join(run.dir,
+		env.CRDDirectoryPaths = append(env.CRDDirectoryPaths, filepath.Join(dir,
 			"wizard/config/settings/templates/crds", name+".access.olares.io.yaml"))
 	}
 	cfg, err := env.Start()
@@ -67,21 +63,24 @@ func TestPackagedDesktopAccess(t *testing.T) {
 	ctx := t.Context()
 	require.NoError(t, c.Create(ctx, &core.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "os-app-access"}}))
 
-	action := &InstallDesktopAccess{KubeAction: common.KubeAction{KubeConf: &common.KubeConf{
-		Arg: &common.Argument{User: &common.User{UserName: "alice"}},
-	}}}
-	require.ErrorContains(t, action.Execute(run), "unmanaged or replaced namespace")
-	for _, raw := range systemaccess.SystemGrants() {
-		dec := yaml.NewYAMLOrJSONDecoder(strings.NewReader(raw), 4096)
+	files, err := filepath.Glob("framework/app-service/pkg/access/builtin/*.yaml")
+	require.NoError(t, err)
+	require.Len(t, files, 9)
+	counts := map[string]int{}
+	for _, file := range files {
+		raw, err := os.ReadFile(file)
+		require.NoError(t, err)
+		dec := yaml.NewYAMLOrJSONDecoder(strings.NewReader(string(raw)), 4096)
 		for index := 0; ; index++ {
 			obj := &unstructured.Unstructured{}
 			err := dec.Decode(obj)
 			if err == io.EOF {
-				require.GreaterOrEqual(t, index, 2)
+				require.Positive(t, index)
 				break
 			}
 			require.NoError(t, err)
-			if index == 0 {
+			counts[obj.GetKind()]++
+			if index == 0 && filepath.Base(file) != "market-progress.yaml" {
 				require.Equal(t, "AppCapabilitySet", obj.GetKind())
 			} else {
 				require.Equal(t, "AppAccessPolicy", obj.GetKind())
@@ -152,14 +151,5 @@ func TestPackagedDesktopAccess(t *testing.T) {
 		}
 
 	}
-	// Do not use any other credentials when the installer's trust data is broken.
-	broken, err := clientcmd.Load(env.KubeConfig)
-	require.NoError(t, err)
-	for _, cluster := range broken.Clusters {
-		cluster.CertificateAuthorityData = []byte("invalid CA")
-	}
-	require.NoError(t, clientcmd.WriteToFile(*broken, kube))
-	require.ErrorContains(t, action.Execute(run), "create desktop installer client")
-	require.NoError(t, os.WriteFile(kube, []byte("invalid: ["), 0600))
-	require.ErrorContains(t, action.Execute(run), "load desktop installer kubeconfig")
+	require.Equal(t, map[string]int{"AppCapabilitySet": 8, "AppAccessPolicy": 19}, counts)
 }

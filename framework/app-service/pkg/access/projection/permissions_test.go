@@ -16,6 +16,7 @@ func TestExecutorScope(t *testing.T) {
 	require.Len(t, p.Namespaces.Rules, 3)
 	require.Equal(t, []string{"os-app-access", "os-framework", "user-space-alice", "user-space-bob"}, p.Namespaces.Rules[0].ResourceNames)
 	require.Equal(t, []string{"get"}, p.Namespaces.Rules[0].Verbs)
+	creates := 0
 	for j, role := range p.Roles {
 		b := p.Bindings[j]
 		require.Equal(t, role.Namespace, b.Namespace)
@@ -37,6 +38,13 @@ func TestExecutorScope(t *testing.T) {
 			require.NotContains(t, r.Resources, "leases")
 			require.NotContains(t, r.Resources, "events")
 			if role.Namespace == access.Namespace {
+				if slices.Contains(r.Verbs, "create") {
+					require.Equal(t, []string{access.Group}, r.APIGroups)
+					require.Equal(t, []string{"appcapabilitysets"}, r.Resources)
+					require.Equal(t, []string{"create"}, r.Verbs)
+					creates++
+					continue
+				}
 				if slices.Contains(r.Resources, "serviceaccounts") {
 					require.Equal(t, []string{access.Registrar, access.Executor}, r.ResourceNames)
 				} else {
@@ -49,6 +57,7 @@ func TestExecutorScope(t *testing.T) {
 			}
 		}
 	}
+	require.Equal(t, 1, creates)
 	i.Network[0].Exclusive = false
 	_, err = i.Permissions()
 	require.Error(t, err)

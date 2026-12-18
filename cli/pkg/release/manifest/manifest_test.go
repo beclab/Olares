@@ -1,7 +1,6 @@
 package manifest
 
 import (
-	"crypto/md5"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -151,33 +150,38 @@ func TestDailyReleaseUsesSourceRepository(t *testing.T) {
 	require.Equal(t, "olaresd-1.12.9-20261215."+git("rev-parse", "--short=7", oid), got.Name)
 }
 
-func TestMeshManifestRequiresBothArchitectures(t *testing.T) {
+func TestControllerManifestRequiresBothArchitectures(t *testing.T) {
+	const image = "beclab/app-service@sha256:" + "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	root := t.TempDir()
-	writeInput(t, root, "framework/app-service/.olares/config/cluster/deploy/traffic-controller.yaml", "kind: Deployment")
-	writeInput(t, root, "framework/app-gateway/.olares/config/cluster/deploy/entry-channel.yaml", "kind: Service")
-	repos := []string{"app-service", "app-admission", "linkerd-pki-guardian", "bfl", "l4-bfl-proxy", "auth", "market-backend", "user-service", "integration-server", "files-server", "middleware-operator", "sys-event"}
-	var data strings.Builder
-	for _, repo := range repos {
-		fmt.Fprintf(&data, "image: beclab/%s:mesh-test\n", repo)
+	writeInput(t, root, "framework/app-service/.olares/config/cluster/deploy/appservice_deploy.yaml", "image: "+image+"\n")
+	for _, missing := range []string{"amd64", "arm64", ""} {
+		t.Run("missing-"+missing, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				arch := "amd64"
+				if strings.HasPrefix(r.URL.Path, "/arm64/") {
+					arch = "arm64"
+				}
+				if arch == missing {
+					http.NotFound(w, r)
+					return
+				}
+				fmt.Fprintln(w, "0123456789abcdef0123456789abcdef")
+			}))
+			defer server.Close()
+			out := t.TempDir()
+			err := NewManager(root, out, server.URL, true).Generate()
+			if missing != "" {
+				require.ErrorContains(t, err, "checksum for image "+image)
+				require.NoFileExists(t, filepath.Join(out, "installation.manifest"))
+				return
+			}
+			require.NoError(t, err)
+			raw, err := os.ReadFile(filepath.Join(out, "installation.manifest"))
+			require.NoError(t, err)
+			require.Contains(t, string(raw), image)
+			require.Equal(t, 2, strings.Count(string(raw), "0123456789abcdef0123456789abcdef"))
+		})
 	}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasPrefix(r.URL.Path, "/arm64/") && strings.Contains(r.URL.Path, fmt.Sprintf("%x", md5.Sum([]byte("beclab/auth:mesh-test")))) {
-			http.NotFound(w, r)
-			return
-		}
-		fmt.Fprintln(w, "0123456789abcdef0123456789abcdef")
-	}))
-	defer server.Close()
-	path := "framework/.olares/config/mesh.yaml"
-	writeInput(t, root, path, data.String())
-	out := t.TempDir()
-	require.ErrorContains(t, NewManager(root, out, server.URL, true).Generate(), "ARM64 checksum for image beclab/auth")
-	_, err := os.Stat(filepath.Join(out, "installation.manifest"))
-	require.True(t, os.IsNotExist(err))
-	writeInput(t, root, path, strings.ReplaceAll(data.String(), "image: beclab/bfl:mesh-test", ""))
-	require.ErrorContains(t, NewManager(root, t.TempDir(), server.URL, true).Generate(), "beclab/bfl")
-	writeInput(t, root, path, data.String()+"image: beclab/bfl:other\n")
-	require.ErrorContains(t, NewManager(root, t.TempDir(), server.URL, true).Generate(), "ambiguous")
 }
 
 func TestKubeSphereReleaseInput(t *testing.T) {
@@ -193,6 +197,17 @@ func TestMeshCheckoutIncludesReleaseArtifacts(t *testing.T) {
 	require.NoError(t, err)
 	m := NewManager(root, t.TempDir(), "", false)
 	require.NoError(t, m.scan())
-	require.Len(t, m.meshImages, 12)
+	for _, repo := range []string{"app-service", "app-admission", "linkerd-pki-guardian", "bfl", "l4-bfl-proxy", "auth", "market-backend", "user-service", "integration-server", "files-server", "middleware-operator", "sys-event", "backup-server"} {
+		found := false
+		for _, image := range m.extractedImages {
+			name, _, _ := strings.Cut(image, "@")
+			name, _, _ = strings.Cut(name, ":")
+			if name == "beclab/"+repo {
+				found = true
+				break
+			}
+		}
+		require.True(t, found, "missing archive input for %s", repo)
+	}
 	require.Contains(t, m.extractedImages, "beclab/ks-apiserver:0.0.37")
 }

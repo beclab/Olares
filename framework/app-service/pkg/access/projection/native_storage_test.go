@@ -353,7 +353,7 @@ func TestNativeDesktopPublication(t *testing.T) {
 		backend("authelia-backend", "authelia-backend", "authelia-backend", "10.1.1.4", core.ServicePort{Name: "authelia", Port: 9091, TargetPort: intstr.FromInt(9091)})
 		backend("market-deployment", "appstore", "market-sa", "10.1.1.5", core.ServicePort{Name: "appstore-backend", Port: 81, TargetPort: intstr.FromInt(8080)}, core.ServicePort{Name: "chart-repo", Port: 82, TargetPort: intstr.FromInt(82)})
 		for _, file := range []string{"auth-access", "market-api", "market-charts", "application-api"} {
-			contents, err := os.ReadFile("../../../../../cli/pkg/systemaccess/" + file + ".yaml")
+			contents, err := os.ReadFile("../builtin/" + file + ".yaml")
 			require.NoError(t, err)
 			dec := yaml.NewYAMLOrJSONDecoder(strings.NewReader(string(contents)), 4096)
 			for {

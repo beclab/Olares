@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"time"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
@@ -25,6 +26,42 @@ func (i Instance) complete() bool {
 // SystemRelease is the bound snapshot checked against a second live read.
 type SystemRelease struct {
 	Set, Policy *unstructured.Unstructured
+}
+
+// ObservedBindings validates the projection report shared by the installer and
+// runtime checks. A current NoVerifiedBinding report has no callers. Consumers
+// must still match a live identity before granting access.
+func (r SystemRelease) ObservedBindings(now time.Time) (map[string]string, bool) {
+	p := r.Policy
+	if now.IsZero() || !Current(r.Set, setKind) || !Current(p, policyKind) || !Published(r.Set) || !Published(p) ||
+		stringAt(p, "spec", "desiredState") != "Active" || stringAt(p, "spec", "system", "targetRef") != r.Set.GetName() ||
+		stringAt(p, "status", "publication", "targetUID") != string(r.Set.GetUID()) {
+		return nil, false
+	}
+	gen, _, _ := unstructured.NestedInt64(p.Object, "status", "observedGeneration")
+	count, found, err := unstructured.NestedInt64(p.Object, "status", "matchedInstances")
+	if gen <= 0 || gen != p.GetGeneration() || !found || err != nil {
+		return nil, false
+	}
+	ids, present, err := unstructured.NestedStringMap(p.Object, "status", "identities")
+	if err != nil || count != int64(len(ids)) {
+		return nil, false
+	}
+	phase := stringAt(p, "status", "phase")
+	if count == 0 {
+		return nil, !present && phase == "Blocked" && stringAt(p, "status", "reason") == "NoVerifiedBinding"
+	}
+	until, err := time.Parse(time.RFC3339, stringAt(p, "status", "validUntil"))
+	if err != nil || !now.Before(until) || phase != "Applied" {
+		return nil, false
+	}
+	if stringAt(p, "spec", "system", "source", "namespaceType") == "Platform" {
+		ns := stringAt(p, "spec", "system", "source", "namespace")
+		if count != 1 || ids[ns] == "" || ids[ns] != stringAt(p, "status", "publication", "sourceDigest") {
+			return nil, false
+		}
+	}
+	return ids, true
 }
 
 // Recreated objects require fresh enrollment even if the spec is identical.

@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/beclab/Olares/cli/pkg/trafficpolicy"
 	"github.com/stretchr/testify/require"
 	"helm.sh/helm/v3/pkg/chart"
 	"helm.sh/helm/v3/pkg/chartutil"
@@ -112,15 +113,15 @@ func TestUpgradeTenantPin(t *testing.T) {
 	space, system := ns(bfl.Namespace, "user-space"), ns("user-system-alice", "user-internal")
 	system.Labels["bytetrade.io/ns-owner"] = "bob"
 	c := fake.NewClientBuilder().WithObjects(space, system, u).Build()
-	require.Error(t, pinTenant(ctx, c, "alice", "current", bfl))
+	require.Error(t, trafficpolicy.BindUpgradeTenant(ctx, c, "alice", "current", bfl))
 	require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(space), space))
 	require.Empty(t, space.Labels["access.olares.io/tenant-uid"])
 	require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(system), system))
 	system.Labels["bytetrade.io/ns-owner"] = "alice"
 	require.NoError(t, c.Update(ctx, system))
-	require.Error(t, pinTenant(ctx, c, "alice", "old", bfl))
-	require.NoError(t, pinTenant(ctx, c, "alice", "current", bfl))
-	require.NoError(t, pinTenant(ctx, c, "alice", "current", bfl))
+	require.Error(t, trafficpolicy.BindUpgradeTenant(ctx, c, "alice", "old", bfl))
+	require.NoError(t, trafficpolicy.BindUpgradeTenant(ctx, c, "alice", "current", bfl))
+	require.NoError(t, trafficpolicy.BindUpgradeTenant(ctx, c, "alice", "current", bfl))
 	for _, n := range []*core.Namespace{space, system} {
 		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(n), n))
 		require.Equal(t, "current", n.Labels["access.olares.io/tenant-uid"])

@@ -97,7 +97,7 @@ func TestDashboardHAMIDeniesUnapprovedOperationsBeforeDialing(t *testing.T) {
 }
 
 func TestHAMIDashboardReleaseMatchesFixedOperations(t *testing.T) {
-	data, err := os.ReadFile("../../../../cli/pkg/systemaccess/desktop_operations.yaml")
+	data, err := os.ReadFile("../access/builtin/desktop_operations.yaml")
 	require.NoError(t, err)
 	raw := string(data)
 	dec := yaml.NewYAMLOrJSONDecoder(strings.NewReader(raw), 4096)

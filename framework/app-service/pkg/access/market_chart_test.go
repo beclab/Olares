@@ -66,7 +66,8 @@ func TestMarketOpenChart(t *testing.T) {
 	}
 	p, err = caller()
 	require.NoError(t, err)
-	require.Equal(t, "beclab/market-backend:v0.6.145", p.Spec.Containers[0].Image)
+	release := p.Spec.Containers[0].Image
+	require.Regexp(t, `^beclab/market-backend(:v[0-9]+\.[0-9]+\.[0-9]+[^ ]*|@sha256:[0-9a-f]{64})$`, release)
 	m := map[string]string{"image": "beclab/market-backend" + digest}
 	v["trafficMarketOpen"] = m
 	v["traffic"] = true
@@ -75,9 +76,10 @@ func TestMarketOpenChart(t *testing.T) {
 	v["trafficEntry"] = map[string]any{"routes": true}
 	p, err = caller()
 	require.NoError(t, err)
-	require.Equal(t, m["image"], p.Spec.Containers[0].Image)
+	require.Equal(t, release, p.Spec.Containers[0].Image)
 	require.Contains(t, p.Spec.Containers[0].Env, core.EnvVar{Name: "OLARES_MARKET_MESH_NAMESPACE", ValueFrom: field})
 	m["image"] = "beclab/market-backend:latest"
-	_, err = caller()
-	require.ErrorContains(t, err, "digest")
+	p, err = caller()
+	require.NoError(t, err)
+	require.Equal(t, release, p.Spec.Containers[0].Image)
 }

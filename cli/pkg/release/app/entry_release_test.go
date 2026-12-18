@@ -4,6 +4,7 @@ package app
 
 import (
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -23,15 +24,24 @@ func checkEntryFramework(t *testing.T, dist string, framework *chart.Chart, inst
 	t.Helper()
 	const ns = "os-framework"
 	pin := "test-install"
-	digest := "@sha256:" + strings.Repeat("a", 64)
 	values := map[string]any{"rootPath": "/data", "sharedlib": "/lib", "userspace": map[string]any{}, "bfl": map[string]any{"username": "alice"},
-		"traffic":            map[string]any{"uid": pin, "image": "beclab/app-service" + digest, "desktopRead": true, "bflAppList": true},
-		"trafficDesktop":     map[string]any{"image": "beclab/user-service" + digest, "marketOpen": true},
-		"trafficIntegration": map[string]any{"image": "beclab/integration-server" + digest, "filesImage": "beclab/files-server" + digest},
-		"trafficEntry":       map[string]any{"automatic": true, "listeners": true, "routes": true, "bflImage": "beclab/bfl" + digest, "proxyImage": "beclab/l4-bfl-proxy" + digest, "proxyTag": "beclab/l4-bfl-proxy:v1", "guardianImage": "beclab/linkerd-pki-guardian" + digest},
+		"traffic":            map[string]any{"uid": pin, "desktopRead": true, "bflAppList": true},
+		"trafficDesktop":     map[string]any{"marketOpen": true},
+		"trafficIntegration": map[string]any{"files": true},
+		"trafficEntry":       map[string]any{"automatic": true, "listeners": true, "routes": true},
+		"trafficMarketOpen":  true, "trafficAuth": true, "trafficAdmission": true,
 	}
-	for key, repo := range map[string]string{"trafficMarketOpen": "market-backend", "trafficAuth": "auth", "trafficAdmission": "app-admission"} {
-		values[key] = map[string]any{"image": "beclab/" + repo + digest}
+	// Compare packaged and rendered images without supplying image overrides.
+	image := func(c *chart.Chart, repo string) string {
+		t.Helper()
+		re := regexp.MustCompile("beclab/" + repo + `(@sha256:[0-9a-f]{64}|:v?[0-9]+[.][0-9]+[.][0-9]+[-a-zA-Z0-9.]*)`)
+		for _, tpl := range c.Templates {
+			if ref := re.FindString(string(tpl.Data)); ref != "" {
+				return ref
+			}
+		}
+		t.Fatalf("no fixed %s image in %s", repo, c.Name())
+		return ""
 	}
 	render := func(c *chart.Chart, name, namespace string, v map[string]any, up bool, objects ...runtime.Object) (map[string]string, error) {
 		vals, e := chartutil.ToRenderValues(c, v, chartutil.ReleaseOptions{Name: name, Namespace: namespace, Revision: 1, IsInstall: !up, IsUpgrade: up}, nil)
@@ -65,7 +75,7 @@ func checkEntryFramework(t *testing.T, dist string, framework *chart.Chart, inst
 		if (m.Head.Kind == "Deployment" && name == "app-admission") || (m.Head.Kind == "StatefulSet" && name == "app-service") {
 			require.Contains(t, m.Content, "TRAFFIC_ENTRY_UID")
 			require.Contains(t, m.Content, pin)
-			require.Contains(t, m.Content, "beclab/"+name+digest)
+			require.Contains(t, m.Content, image(framework, name))
 			seen[name] = true
 		}
 	}
@@ -73,11 +83,11 @@ func checkEntryFramework(t *testing.T, dist string, framework *chart.Chart, inst
 	for _, body := range files {
 		combined += body
 	}
-	require.Equal(t, 3, strings.Count(combined, "beclab/linkerd-pki-guardian"+digest))
+	require.Equal(t, 3, strings.Count(combined, image(framework, "linkerd-pki-guardian")))
 	require.NotContains(t, combined, "beclab/linkerd-pki-guardian@sha256:50b18ca1")
-	require.Contains(t, combined, "beclab/integration-server"+digest)
-	require.Contains(t, combined, "beclab/files-server"+digest)
-	require.Contains(t, combined, "beclab/market-backend"+digest)
+	require.Contains(t, combined, image(framework, "integration-server"))
+	require.Contains(t, combined, image(framework, "files-server"))
+	require.Contains(t, combined, image(framework, "market-backend"))
 	require.Contains(t, combined, "http://infisical-integration-reader.os-protected:8080")
 	require.Len(t, seen, 2)
 	require.NotNil(t, cfg)
@@ -92,7 +102,7 @@ func checkEntryFramework(t *testing.T, dist string, framework *chart.Chart, inst
 	l4 := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "apps/v1", "kind": "Deployment", "metadata": map[string]any{"name": "l4-bfl-proxy", "namespace": "os-network", "uid": "old-proxy"}}}
 	platform, err := loader.Load(filepath.Join(dist, "wizard/config/os-platform"))
 	require.NoError(t, err)
-	platformValues := map[string]any{"rootPath": "/data", "trafficMiddleware": map[string]any{"image": "beclab/middleware-operator" + digest, "eventImage": "beclab/sys-event" + digest}}
+	platformValues := map[string]any{"rootPath": "/data", "trafficMiddleware": true}
 	_, err = render(platform, "os-platform", "os-platform", platformValues, true)
 	require.ErrorContains(t, err, "bootstrap Citus")
 	secret := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "v1", "kind": "Secret", "metadata": map[string]any{"name": "pgcluster-admin", "namespace": "os-platform"}}}
@@ -105,8 +115,8 @@ func checkEntryFramework(t *testing.T, dist string, framework *chart.Chart, inst
 		components += file
 	}
 	require.Contains(t, components, "serviceAccountName: middleware-operator")
-	require.Contains(t, components, "beclab/middleware-operator"+digest)
-	require.Contains(t, components, "beclab/sys-event"+digest)
+	require.Contains(t, components, image(platform, "middleware-operator"))
+	require.Contains(t, components, image(platform, "sys-event"))
 	operator := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "v1", "kind": "ServiceAccount", "metadata": map[string]any{"name": "middleware-operator", "namespace": "os-platform", "annotations": map[string]any{"meta.helm.sh/release-name": "os-platform", "meta.helm.sh/release-namespace": "os-platform"}}}}
 	for _, admin := range []bool{true, false} {
 		input := func() map[string]any {
@@ -118,10 +128,10 @@ func checkEntryFramework(t *testing.T, dist string, framework *chart.Chart, inst
 		for _, body := range files {
 			out += body
 		}
-		require.Contains(t, out, "beclab/bfl"+digest)
-		require.Contains(t, out, "beclab/l4-bfl-proxy"+digest)
+		require.Contains(t, out, image(launcher, "bfl"))
+		require.Contains(t, out, cfg.Object["data"].(map[string]any)["proxyImage"].(string))
 		require.Contains(t, out, "TRAFFIC_ENTRY_L4_TAG")
-		require.Contains(t, out, "beclab/l4-bfl-proxy:v1")
+		require.Regexp(t, `beclab/l4-bfl-proxy:1[.]12[.]9-[a-f0-9]{9}`, out)
 		require.Contains(t, out, "TRAFFIC_BFL_LIST")
 		require.Equal(t, admin, strings.Contains(out, "TRAFFIC_ENTRY_DEPLOYMENT_UID"))
 		desktop, e := loader.Load(filepath.Join(dist, "wizard/config/apps/system-apps"))
@@ -132,7 +142,7 @@ func checkEntryFramework(t *testing.T, dist string, framework *chart.Chart, inst
 		for _, file := range desktopFiles {
 			desktopOut += file
 		}
-		require.Contains(t, desktopOut, "beclab/user-service"+digest)
+		require.Contains(t, desktopOut, image(desktop, "user-service"))
 		require.Contains(t, desktopOut, "TRAFFIC_MARKET_OPEN")
 		require.Contains(t, desktopOut, "name: market-open")
 		require.Contains(t, desktopOut, "name: olares-middleware-user-space")

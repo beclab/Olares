@@ -120,9 +120,12 @@ func TestIntegrationChart(t *testing.T) {
 	require.Equal(t, "integration-api", p.Labels["app"])
 	require.Len(t, p.Spec.Containers, 1)
 	require.Equal(t, "http://infisical-integration-reader.os-protected:8080", p.Spec.Containers[0].Env[0].Value)
+	release := p.Spec.Containers[0].Image
+	require.Regexp(t, `^beclab/integration-server(:[0-9]+\.[0-9]+\.[0-9]+[^ ]*|@sha256:[0-9a-f]{64})$`, release)
 	config["image"] = "beclab/integration-server:latest"
-	_, err = render()
-	require.ErrorContains(t, err, "digest")
+	p, err = render()
+	require.NoError(t, err)
+	require.Equal(t, release, p.Spec.Containers[0].Image)
 }
 
 func TestBFLChart(t *testing.T) {
@@ -174,7 +177,7 @@ func TestBFLChart(t *testing.T) {
 func TestFilesChart(t *testing.T) {
 	const path = "../../../files/.olares/config/cluster/deploy/files_deploy.yaml"
 	values := map[string]any{"rootPath": "/data"}
-	config := map[string]any{"filesImage": "beclab/files-server@sha256:" + strings.Repeat("b", 64)}
+	config := map[string]any{"files": true, "filesImage": "beclab/files-server@sha256:" + strings.Repeat("b", 64)}
 	render := func() (*core.PodTemplateSpec, error) { return workloadChart(t, path, "os-framework", "files", values) }
 	old, err := render()
 	require.NoError(t, err)
@@ -199,8 +202,17 @@ func TestFilesChart(t *testing.T) {
 		}
 	}
 	config["filesImage"] = "latest"
-	_, err = render()
-	require.ErrorContains(t, err, "digest")
+	again, err := render()
+	require.NoError(t, err)
+	for i, c := range p.Spec.Containers {
+		if c.Name == "files" {
+			require.Regexp(t, `^beclab/files-server(:v[0-9]+\.[0-9]+\.[0-9]+[^ ]*|@sha256:[0-9a-f]{64})$`, c.Image)
+			require.Equal(t, old.Spec.Containers[i].Image, c.Image)
+			require.Equal(t, c.Image, again.Spec.Containers[i].Image)
+			return
+		}
+	}
+	t.Fatal("missing Files receiver")
 }
 
 func TestFilesLifecycleChart(t *testing.T) {
@@ -210,7 +222,7 @@ func TestFilesLifecycleChart(t *testing.T) {
 		require.NoError(t, err)
 		ch.Templates = append(ch.Templates, &chart.File{Name: "templates/" + name + ".yaml", Data: b})
 	}
-	values := map[string]any{"rootPath": "/data", "trafficIntegration": map[string]string{"filesImage": "beclab/files-server@sha256:" + strings.Repeat("a", 64)}}
+	values := map[string]any{"rootPath": "/data", "trafficIntegration": map[string]any{"files": true}}
 	files, err := engine.Render(ch, chartutil.Values{"Values": values, "Release": map[string]any{"Namespace": "os-framework"}})
 	require.NoError(t, err)
 	var conf string
@@ -265,7 +277,8 @@ func TestInstallerReceiverCharts(t *testing.T) {
 		require.Equal(t, "enabled", p.Annotations["linkerd.io/inject"])
 		if tc.flag != "" {
 			require.Contains(t, p.Spec.Containers[0].Env, core.EnvVar{Name: tc.flag, Value: "true"})
-			require.Contains(t, p.Spec.Containers[0].Image, digest)
+			require.Regexp(t, `^beclab/middleware-operator@sha256:[0-9a-f]{64}$`, p.Spec.Containers[0].Image)
+			require.NotContains(t, p.Spec.Containers[0].Image, digest)
 		}
 	}
 }
@@ -291,7 +304,8 @@ func TestDirectAuthChart(t *testing.T) {
 	require.Equal(t, "authelia-backend", after.Spec.ServiceAccountName)
 	require.Equal(t, "enabled", after.Annotations["linkerd.io/inject"])
 	c := after.Spec.Containers[0]
-	require.Equal(t, image, c.Image)
+	require.Equal(t, before.Spec.Containers[0].Image, c.Image)
+	require.Regexp(t, `^beclab/auth(:1\.12\.9-[0-9a-f]+|@sha256:[0-9a-f]{64})$`, c.Image)
 	require.Contains(t, c.Env, core.EnvVar{Name: "OLARES_ENTRY_VERIFY", Value: "true"})
 	require.Equal(t, "metadata.labels['linkerd.io/control-plane-ns']", c.Env[1].ValueFrom.FieldRef.FieldPath)
 	deploy, err := os.ReadFile(base + "auth_backend_deploy.yaml")
@@ -300,8 +314,9 @@ func TestDirectAuthChart(t *testing.T) {
 	_, err = engine.Render(upgrade, chartutil.Values{"Values": values, "Release": map[string]any{"Namespace": "os-framework", "IsUpgrade": true}})
 	require.ErrorContains(t, err, "missing installation secrets")
 	values["trafficAuth"] = map[string]any{"image": "beclab/auth:latest"}
-	_, err = render()
-	require.ErrorContains(t, err, "reviewed Auth image")
+	after, err = render()
+	require.NoError(t, err)
+	require.Equal(t, c.Image, after.Spec.Containers[0].Image)
 	data, err := os.ReadFile(base + "auth_backend_identity.yaml")
 	require.NoError(t, err)
 	ch := &chart.Chart{Metadata: &chart.Metadata{Name: "release"}, Templates: []*chart.File{{Name: "templates/roles.yaml", Data: data}}}

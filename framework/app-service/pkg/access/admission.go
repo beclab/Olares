@@ -92,19 +92,24 @@ func (g WriterGuard) Check(req admission.AdmissionRequest) error {
 			}
 		}
 	}
-	// The native K3s administrator may apply reviewed specs. Never treat
-	// an in-cluster service account as an interactive administrator.
-	if system {
-		if !administrator(req) {
-			return fmt.Errorf("system grants require a platform administrator")
-		}
-	} else if actor == "" || g[actor] == "" || string(g[actor]) != req.UserInfo.UID || req.UserInfo.Username != "system:serviceaccount:"+Namespace+":"+actor {
-		return fmt.Errorf("access writer is not enrolled for this operation")
-	}
-	if req.SubResource == "" {
-		if _, found := obj.Object["status"]; found && req.Operation == admission.Create {
+	// The enrolled executor can only create exact built-ins. Administrative
+	// changes (including revocation) still require the native administrator.
+	if req.SubResource == "" && req.Operation == admission.Create {
+		if _, found := obj.Object["status"]; found {
 			return fmt.Errorf("status requires the status subresource")
 		}
+	}
+	if system {
+		if administrator(req) {
+			return nil
+		}
+		if req.Operation != admission.Create || !matchesBuiltin(&obj) {
+			return fmt.Errorf("system grants require a platform administrator")
+		}
+		actor = Executor
+	}
+	if actor == "" || g[actor] == "" || string(g[actor]) != req.UserInfo.UID || req.UserInfo.Username != "system:serviceaccount:"+Namespace+":"+actor {
+		return fmt.Errorf("access writer is not enrolled for this operation")
 	}
 	return nil
 }

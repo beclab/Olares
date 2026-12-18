@@ -22,7 +22,7 @@ import (
 	"github.com/beclab/Olares/cli/pkg/core/cache"
 	"github.com/beclab/Olares/cli/pkg/core/connector"
 	"github.com/beclab/Olares/cli/pkg/core/task"
-	"github.com/beclab/Olares/cli/pkg/manifest"
+
 	"github.com/beclab/Olares/cli/pkg/release/app"
 	policy "github.com/beclab/Olares/cli/pkg/trafficpolicy"
 	"github.com/beclab/Olares/cli/pkg/utils"
@@ -50,8 +50,6 @@ type wizardRuntime struct {
 	host *wizardHost
 }
 
-var releaseImages = []string{"app-service", "app-admission", "market-backend", "user-service", "integration-server", "files-server", "middleware-operator", "sys-event", "auth", "linkerd-pki-guardian", "bfl", "l4-bfl-proxy"}
-
 type wizardHost struct {
 	connector.Host
 	command string
@@ -60,11 +58,7 @@ type wizardHost struct {
 func (h *wizardHost) SudoPrefixIfNecessary(s string) string { return s }
 func (h *wizardHost) CmdExtWithContext(_ context.Context, cmd string, _ bool, _ bool) (string, error) {
 	h.command = cmd
-	var images []string
-	for _, repo := range releaseImages {
-		images = append(images, "docker.io/beclab/"+repo+":candidate index sha256:"+strings.Repeat("b", 64))
-	}
-	return strings.Join(images, "\n"), nil
+	return "", fmt.Errorf("unexpected runtime image lookup")
 }
 
 type wizardOS struct{ connector.Systems }
@@ -112,13 +106,7 @@ func runTrafficInstall(t *testing.T, seed bool) []map[string]net.NetworkPolicySp
 	ctx, cancel := context.WithTimeout(t.Context(), 148*time.Second)
 	defer cancel()
 	wizard := wizardRuntime{dir: root, host: &wizardHost{}}
-	items := manifest.InstallationManifest{}
-	for _, repo := range releaseImages {
-		item, err := manifest.ReadItem("image,images,images.mf,amd.tar.gz,amd-check,arm.tar.gz,arm-check,beclab/" + repo + ":candidate")
-		require.NoError(t, err)
-		items[repo] = item
-	}
-	mod := &InstallTrafficPolicyModule{Manifest: items}
+	mod := &InstallTrafficPolicyModule{}
 	mod.Init()
 	require.Len(t, mod.Tasks, 1)
 	action := mod.Tasks[0].(*task.LocalTask).Action.(*InstallTrafficPolicy)
@@ -216,8 +204,7 @@ func runTrafficInstall(t *testing.T, seed bool) []map[string]net.NetworkPolicySp
 			}
 		}
 		t.Log("seeded old 1.12.9 Helm and hook policies with app-service ownership on both gateway objects")
-		action.Manifest = nil
-		action.PipelineCache.Set(manifest.CacheKey, items)
+
 	}
 	var headscaleUID, writerUID, revision string
 	for attempt := 1; attempt <= 4; attempt++ {
@@ -251,8 +238,8 @@ func runTrafficInstall(t *testing.T, seed bool) []map[string]net.NetworkPolicySp
 			action = &InstallTrafficPolicy{}
 			action.KubeConf = &common.KubeConf{Arg: &common.Argument{MinikubeProfile: "olares"}}
 			action.PipelineCache = cache.NewCache()
-			require.ErrorContains(t, action.Execute(wizard), "installation manifest")
-			action.PipelineCache.Set(manifest.CacheKey, items)
+			require.ErrorContains(t, action.Execute(wizardRuntime{dir: t.TempDir(), host: wizard.host}), "load traffic policy chart")
+
 		}
 		result := make(chan error, 1)
 		go func() { result <- action.Execute(wizard) }()
@@ -439,8 +426,8 @@ func runTrafficInstall(t *testing.T, seed bool) []map[string]net.NetworkPolicySp
 		require.Equal(t, true, entry["automatic"])
 		require.Equal(t, true, entry["listeners"])
 		require.Equal(t, true, entry["routes"])
-		require.Equal(t, "beclab/l4-bfl-proxy@sha256:"+strings.Repeat("b", 64), entry["proxyImage"])
-		require.Equal(t, "beclab/market-backend@sha256:"+strings.Repeat("b", 64), values["trafficMarketOpen"].(map[string]any)["image"])
+		require.NotContains(t, entry, "proxyImage")
+		require.Equal(t, true, values["trafficMarketOpen"])
 		require.NoError(t, CompleteSystemCharts(ctx, cfg, action.PipelineCache))
 		require.Eventually(t, func() bool {
 			all, err := k.NetworkingV1().NetworkPolicies("").List(ctx, meta.ListOptions{})
@@ -474,11 +461,7 @@ func runTrafficInstall(t *testing.T, seed bool) []map[string]net.NetworkPolicySp
 			require.Len(t, rule.Ports, 1)
 			require.Equal(t, int32(4143), rule.Ports[0].Port.IntVal)
 			require.Equal(t, core.ProtocolTCP, *rule.Ports[0].Protocol)
-			expectedSources := 2
-			if receiver == "infisical" {
-				expectedSources++
-			}
-			require.Len(t, rule.From, expectedSources)
+			require.Len(t, rule.From, 3)
 			for _, peer := range rule.From {
 				require.NotNil(t, peer.NamespaceSelector)
 				require.NotEmpty(t, peer.NamespaceSelector.MatchLabels)
@@ -486,8 +469,13 @@ func runTrafficInstall(t *testing.T, seed bool) []map[string]net.NetworkPolicySp
 				require.Len(t, peer.PodSelector.MatchLabels, 2)
 			}
 			if receiver == "integration-api" {
+				require.Equal(t, map[string]string{"bytetrade.io/ns-type": "user-space"}, rule.From[0].NamespaceSelector.MatchLabels)
 				require.Equal(t, "bfl", rule.From[0].PodSelector.MatchLabels["tier"])
+				for _, source := range rule.From[1:] {
+					require.Equal(t, map[string]string{"kubernetes.io/metadata.name": "os-framework"}, source.NamespaceSelector.MatchLabels)
+				}
 				require.Equal(t, "files", rule.From[1].PodSelector.MatchLabels["app"])
+				require.Equal(t, "backup", rule.From[2].PodSelector.MatchLabels["tier"])
 			} else {
 				require.Equal(t, "integration-api", rule.From[0].PodSelector.MatchLabels["app"])
 				require.Equal(t, "olares-app", rule.From[1].PodSelector.MatchLabels["app"])
@@ -711,7 +699,8 @@ func runTrafficInstall(t *testing.T, seed bool) []map[string]net.NetworkPolicySp
 		require.NotContains(t, resources.Limits, core.ResourceCPU)
 		_, err = k.CoreV1().ServiceAccounts(control).Get(ctx, "olares-network-registrar", meta.GetOptions{})
 		require.True(t, apierrors.IsNotFound(err))
-		require.Contains(t, wizard.host.command, "-p olares ssh")
+		require.Empty(t, wizard.host.command)
+		require.Regexp(t, `^beclab/app-service@sha256:[0-9a-f]{64}$`, containers[0].Image)
 		require.Equal(t, 200, probeBeforeShutdown)
 		_, err = k.CoreV1().Secrets(control).Get(ctx, fmt.Sprintf("sh.helm.release.v1.%s.v%d", policy.Chart, attempt), meta.GetOptions{})
 		require.NoError(t, err)

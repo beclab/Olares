@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/beclab/Olares/cli/pkg/manifest"
 	"github.com/stretchr/testify/require"
 	"helm.sh/helm/v3/pkg/chart/loader"
 	"helm.sh/helm/v3/pkg/chartutil"
@@ -53,13 +52,8 @@ func TestTrafficRolloutAcrossRevisions(t *testing.T) {
 	var prev *Rollout
 	for i, hex := range []string{"a", "b"} {
 		digest := "sha256:" + strings.Repeat(hex, 64)
-		tag := "beclab/app-service:v" + hex
-		items := manifest.InstallationManifest{"app": {ImageName: tag}}
-		_, err = ResolveImage(items, "")
-		require.Error(t, err)
-		image, err := ResolveImage(items, "docker.io/"+tag+" index "+digest)
-		require.NoError(t, err)
-		require.Equal(t, "beclab/app-service@"+digest, image)
+		chart.Metadata.AppVersion = digest
+		image := "beclab/app-service@" + digest
 		r, err := Prepare(ctx, k, image)
 		require.NoError(t, err)
 		if prev != nil {
@@ -85,6 +79,7 @@ func TestTrafficRolloutAcrossRevisions(t *testing.T) {
 			}
 		}
 		require.Equal(t, Name, d.Name)
+		require.Equal(t, image, d.Spec.Template.Spec.Containers[0].Image)
 		require.Equal(t, "traffic-policy-status", cm.Name)
 		d.Annotations["meta.helm.sh/release-name"] = Chart
 		d.Annotations["meta.helm.sh/release-namespace"] = Namespace

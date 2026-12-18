@@ -18,9 +18,9 @@ import (
 
 func platformRoutes(t *testing.T) []unstructured.Unstructured {
 	t.Helper()
-	files, err := filepath.Glob("../../../../../cli/pkg/systemaccess/*.yaml")
+	files, err := filepath.Glob("../builtin/*.yaml")
 	require.NoError(t, err)
-	require.Len(t, files, 6)
+	require.Len(t, files, 9)
 	c := access.Catalog{Sets: map[string]*unstructured.Unstructured{}, Policies: map[string]*unstructured.Unstructured{}}
 	for _, file := range files {
 		b, err := os.ReadFile(file)
@@ -45,7 +45,7 @@ func platformRoutes(t *testing.T) []unstructured.Unstructured {
 	lookup := map[string]Listener{}
 	for name, s := range c.Sets {
 		target, _, _ := unstructured.NestedStringMap(s.Object, "spec", "target")
-		port := map[string]int32{"chart-repo": 82, "appstore-backend": 8080, "authelia": 9091, "api": 6755}[target["portName"]]
+		port := map[string]int32{"chart-repo": 82, "appstore-backend": 8080, "authelia": 9091, "api": 6755, "server": 3000}[target["portName"]]
 		app := target["service"]
 		if app == "appstore-service" {
 			app = "appstore"

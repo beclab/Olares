@@ -1,7 +1,7 @@
 {{- $uid := required "installation UID required" .Values.installationUID }}
 {{- $account := required "executor UID required" .Values.accountUID }}
 {{- $rev := required "rollout identity required" .Values.revision }}
-{{- $image := required "controller image required" .Values.image }}
+{{- $image := printf "beclab/app-service@%s" .Chart.AppVersion }}
 {{- $installer := required "missing Helm installer identity" .Values.helmInstaller }}
 {{- if not (regexMatch "^[a-zA-Z0-9._:@-]+[|][a-zA-Z0-9._:@-]*$" $installer) }}
 {{- fail "invalid Helm installer identity" }}
@@ -260,7 +260,7 @@ spec:
          (namespaceObject != null && has(namespaceObject.metadata.labels) && ['applications.app.bytetrade.io/name','bytetrade.io/ns-owner',
          'bytetrade.io/ns-shared','app.bytetrade.io/app-shared'].exists(k, k in namespaceObject.metadata.labels))) &&
         ((has(object.spec.serviceAccountName) &&
-          ((request.namespace == 'os-framework' && object.spec.serviceAccountName in ['app-service-runtime','bfl-vault','authelia-backend','market-sa','provider-sa','files-server']) ||
+          ((request.namespace == 'os-framework' && object.spec.serviceAccountName in ['app-service-runtime','bfl-vault','authelia-backend','market-sa','provider-sa','files-server','backup-cluster-view']) ||
            (request.namespace == 'os-protected' && object.spec.serviceAccountName in ['infisical-sa','integration']) ||
            (request.namespace.startsWith('user-space-') && object.spec.serviceAccountName in ['bfl-login','bfl-wizard','system-frontend','bytetrade-controller']) ||
            variables.gateway)) ||

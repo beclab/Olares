@@ -11,8 +11,8 @@ import (
 	"github.com/beclab/Olares/cli/pkg/core/logger"
 	"github.com/beclab/Olares/cli/pkg/core/task"
 	"github.com/beclab/Olares/cli/pkg/gpu"
-	"github.com/beclab/Olares/cli/pkg/systemaccess"
 	"github.com/beclab/Olares/cli/pkg/terminus"
+	"github.com/beclab/Olares/cli/pkg/trafficpolicy"
 	"github.com/beclab/Olares/cli/pkg/utils"
 	iamv1alpha2 "github.com/beclab/api/iam/v1alpha2"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -178,7 +178,7 @@ func (u upgraderBase) UpgradeSystemComponents() []task.Interface {
 		},
 		&task.LocalTask{
 			Name:   "UpgradeL4BFLProxy",
-			Action: &upgradeL4BFLProxy{Tag: "1.12.9-65458d3a3"},
+			Action: &upgradeL4BFLProxy{Image: "beclab/l4-bfl-proxy@sha256:337b0d82e283461270320f1b583fcc5bcfce44520512f9867a6d4891032cb6c6"},
 			Retry:  6,
 			Delay:  15 * time.Second,
 		},
@@ -327,7 +327,7 @@ func (u *upgradeUserComponents) Execute(runtime connector.Runtime) error {
 	bflChartPath := path.Join(runtime.GetInstallerDir(), "wizard/config/launcher")
 
 	appsChartDir := path.Join(runtime.GetInstallerDir(), "wizard", "config", "apps")
-	accessRelease, err := systemaccess.Bundled(runtime.GetInstallerDir())
+	accessRelease, err := terminus.HasTrafficRelease(runtime.GetInstallerDir())
 	if err != nil {
 		return err
 	}
@@ -338,11 +338,10 @@ func (u *upgradeUserComponents) Execute(runtime connector.Runtime) error {
 			return err
 		}
 	}
-	apps, err := systemaccess.UserCharts(appsChartDir, accessRelease)
+	apps, err := terminus.UserCharts(appsChartDir, accessRelease)
 	if err != nil {
 		return err
 	}
-
 	for _, user := range users {
 		logger.Infof("upgrading for user: %s", user.Name)
 		ns := fmt.Sprintf("user-space-%s", user.Name)
@@ -356,7 +355,7 @@ func (u *upgradeUserComponents) Execute(runtime connector.Runtime) error {
 			return fmt.Errorf("bfl statefulset for user %s not found", user.Name)
 		}
 		if accessRelease {
-			if err := pinTenant(ctx, direct, user.Name, user.UID, sts); err != nil {
+			if err := trafficpolicy.BindUpgradeTenant(ctx, direct, user.Name, user.UID, sts); err != nil {
 				return err
 			}
 		}
@@ -405,7 +404,7 @@ func (u *upgradeUserComponents) Execute(runtime connector.Runtime) error {
 		}
 		if accessRelease {
 			ready, stop := context.WithTimeout(context.Background(), 5*time.Minute)
-			err := retireTenantProxy(ready, direct, actionConfig, user.Name, adminUser, !wizardNeedUpgrade)
+			err := retireTenantProxy(ready, direct, actionConfig, user.Name, adminUser, user.UID)
 			stop()
 			if err != nil {
 				return fmt.Errorf("switch %s to direct receivers: %w", ns, err)

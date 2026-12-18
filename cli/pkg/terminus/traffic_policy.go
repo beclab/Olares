@@ -3,17 +3,19 @@ package terminus
 import (
 	"context"
 	"fmt"
+	"os"
 	"path"
-	"regexp"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/beclab/Olares/cli/pkg/common"
 	"github.com/beclab/Olares/cli/pkg/core/cache"
 	"github.com/beclab/Olares/cli/pkg/core/connector"
 	"github.com/beclab/Olares/cli/pkg/core/task"
-	"github.com/beclab/Olares/cli/pkg/manifest"
 	policy "github.com/beclab/Olares/cli/pkg/trafficpolicy"
 	"github.com/beclab/Olares/cli/pkg/utils"
+	"helm.sh/helm/v3/pkg/chart/loader"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -21,30 +23,18 @@ import (
 
 type InstallTrafficPolicyModule struct {
 	common.KubeModule
-	Manifest manifest.InstallationManifest
 }
 type InstallTrafficPolicy struct {
 	common.KubeAction
-	Manifest manifest.InstallationManifest
 }
 
 func (m *InstallTrafficPolicyModule) Init() {
 	m.Name = "InstallTrafficPolicy"
-	m.Tasks = []task.Interface{&task.LocalTask{Name: m.Name, Action: &InstallTrafficPolicy{Manifest: m.Manifest}}}
+	m.Tasks = []task.Interface{&task.LocalTask{Name: m.Name, Action: new(InstallTrafficPolicy)}}
 }
 
 func (t *InstallTrafficPolicy) Execute(runtime connector.Runtime) error {
 	dir := path.Join(runtime.GetInstallerDir(), "wizard", "config")
-	// Fresh installs supply the manifest in the module. Upgrade stages
-	// already loaded the target release into their shared pipeline cache.
-	var err error
-	items := t.Manifest
-	if items == nil {
-		items, err = manifest.FromCache(t.PipelineCache)
-		if err != nil {
-			return err
-		}
-	}
 	cfg, err := ctrl.GetConfig()
 	if err != nil {
 		return err
@@ -55,26 +45,12 @@ func (t *InstallTrafficPolicy) Execute(runtime connector.Runtime) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Minute)
 	defer cancel()
-	cmd := "ctr -n k8s.io images list"
-	if runtime.GetSystemInfo().IsDarwin() {
-		binary, _ := t.PipelineCache.GetMustString(common.CacheCommandMinikubePath)
-		if binary == "" {
-			binary = common.CommandMinikube
-		}
-		profile := t.KubeConf.Arg.MinikubeProfile
-		if !regexp.MustCompile(`^[a-zA-Z0-9_./-]+$`).MatchString(binary) || !regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]*$`).MatchString(profile) {
-			return fmt.Errorf("invalid minikube configuration")
-		}
-		cmd = fmt.Sprintf("%s -p %s ssh --native-ssh=false 'sudo %s'", binary, profile, cmd)
-	}
-	images, err := runtime.GetRunner().SudoCmdContext(ctx, cmd, false, false)
+	chartPath := path.Join(dir, policy.Chart)
+	chart, err := loader.Load(chartPath)
 	if err != nil {
-		return err
+		return fmt.Errorf("load traffic policy chart: %w", err)
 	}
-	image, err := policy.ResolveImage(items, images)
-	if err != nil {
-		return err
-	}
+	image := "beclab/app-service@" + chart.Metadata.AppVersion
 	if err = policy.WaitPrerequisites(ctx, k); err != nil {
 		return err
 	}
@@ -82,14 +58,14 @@ func (t *InstallTrafficPolicy) Execute(runtime connector.Runtime) error {
 	if err != nil {
 		return err
 	}
-	if err = rollout.BindFramework(dir, items, images); err != nil {
+	if err = rollout.BindFramework(dir); err != nil {
 		return err
 	}
 	config, settings, err := utils.InitConfig(cfg, policy.Namespace)
 	if err != nil {
 		return err
 	}
-	if err = utils.UpgradeCharts(ctx, config, settings, policy.Chart, path.Join(dir, policy.Chart), "", policy.Namespace, rollout.Values(), false); err != nil {
+	if err = utils.UpgradeCharts(ctx, config, settings, policy.Chart, chartPath, "", policy.Namespace, rollout.Values(), false); err != nil {
 		return err
 	}
 	if err := rollout.Wait(ctx, k); err != nil {
@@ -127,4 +103,55 @@ func FrameworkTrafficValues(pipeline *cache.Cache, values map[string]any) (map[s
 		values[key] = value
 	}
 	return values, nil
+}
+
+// HasTrafficRelease distinguishes an older wizard from an incomplete access release.
+func HasTrafficRelease(dir string) (bool, error) {
+	root := filepath.Join(dir, "wizard/config")
+	// The settings chart exists even in releases predating access control.
+	// A missing installer directory must not look like a legacy release.
+	if info, err := os.Stat(filepath.Join(root, "settings/Chart.yaml")); err != nil {
+		return false, err
+	} else if !info.Mode().IsRegular() || info.Size() == 0 {
+		return false, fmt.Errorf("invalid settings chart")
+	}
+	files := []string{
+		"os-framework/templates/deploy/traffic-controller.yaml",
+		"settings/templates/crds/appcapabilitysets.access.olares.io.yaml",
+		"settings/templates/crds/appaccessrequests.access.olares.io.yaml",
+		"settings/templates/crds/appaccesspolicies.access.olares.io.yaml",
+	}
+	var found int
+	for _, file := range files {
+		info, err := os.Stat(filepath.Join(root, file))
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			return false, err
+		}
+		if !info.Mode().IsRegular() || info.Size() == 0 {
+			return false, fmt.Errorf("invalid access template %s", file)
+		}
+		found++
+	}
+	if found != 0 && found != len(files) {
+		return false, fmt.Errorf("incomplete access release")
+	}
+	return found != 0, nil
+}
+
+// UserCharts excludes stale proxy charts only when installing a traffic release.
+func UserCharts(dir string, bundled bool) ([]string, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, fmt.Errorf("list system charts: %w", err)
+	}
+	var charts []string
+	for _, entry := range entries {
+		if entry.IsDir() && !strings.HasPrefix(entry.Name(), ".") && (!bundled || entry.Name() != "systemserver") {
+			charts = append(charts, entry.Name())
+		}
+	}
+	return charts, nil
 }
