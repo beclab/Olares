@@ -114,7 +114,9 @@ func runTrafficInstall(t *testing.T, seed bool) []map[string]net.NetworkPolicySp
 	wizard := wizardRuntime{dir: root, host: &wizardHost{}}
 	items := manifest.InstallationManifest{}
 	for _, repo := range releaseImages {
-		items[repo] = &manifest.ManifestItem{ImageName: "beclab/" + repo + ":candidate"}
+		item, err := manifest.ReadItem("image,images,images.mf,amd.tar.gz,amd-check,arm.tar.gz,arm-check,beclab/" + repo + ":candidate")
+		require.NoError(t, err)
+		items[repo] = item
 	}
 	mod := &InstallTrafficPolicyModule{Manifest: items}
 	mod.Init()

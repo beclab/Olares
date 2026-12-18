@@ -22,7 +22,9 @@ func TestBindFrameworkPinsAllReceivers(t *testing.T) {
 		if x == "linkerd-pki-guardian" {
 			ref = "beclab/" + x + "@" + digest
 		}
-		items[x] = &manifest.ManifestItem{ImageName: ref}
+		item, err := manifest.ReadItem("image,images,images.mf,amd.tar.gz,amd-check,arm.tar.gz,arm-check," + ref)
+		require.NoError(t, err)
+		items[x] = item
 		images += "docker.io/" + ref + " index " + digest + "\n"
 	}
 	r := Rollout{uid: "install", image: "beclab/app-service@" + digest}
@@ -43,6 +45,16 @@ func TestBindFrameworkPinsAllReceivers(t *testing.T) {
 	require.Nil(t, r.PlatformValues())
 	items["linkerd-pki-guardian"].ImageName = old
 	for repo, x := range items {
+		for _, arch := range []string{"amd64", "arm64"} {
+			file := x.GetItemUrlForHost(arch)
+			sum := file.Checksum
+			file.Checksum = ""
+			require.ErrorContains(t, r.BindFramework(dir, items, images), "checksum", "%s %s", repo, arch)
+			require.Nil(t, r.FrameworkValues())
+			require.Nil(t, r.PlatformValues())
+			file.Checksum = sum
+			require.NoError(t, r.BindFramework(dir, items, images))
+		}
 		delete(items, repo)
 		require.Error(t, r.BindFramework(dir, items, images), repo)
 		require.Nil(t, r.FrameworkValues())
