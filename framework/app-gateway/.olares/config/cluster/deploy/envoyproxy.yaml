@@ -11,22 +11,16 @@ spec:
   provider:
     type: Kubernetes
     kubernetes:
-      {{- if (default dict .Values.trafficEntry).listeners }}
       envoyServiceAccount:
         name: app-gateway-proxy
       envoyService:
         type: ClusterIP
-      {{- end }}
       envoyDeployment:
         pod:
           priorityClassName: system-cluster-critical
           annotations:
             linkerd.io/inject: enabled
-            {{- if (default dict .Values.trafficEntry).listeners }}
             config.linkerd.io/opaque-ports: "10080,19001,8443,9444"
-            {{- else }}
-            config.linkerd.io/opaque-ports: "10080,19001"
-            {{- end }}
   telemetry:
     accessLog:
       settings:
