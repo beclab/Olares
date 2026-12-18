@@ -87,7 +87,7 @@ func (t *InstallOsSystem) Execute(runtime connector.Runtime) error {
 		return err
 	}
 
-	return FinishSystemCharts(ctx, config, t.PipelineCache, platformPath)
+	return FinishSystemCharts(config, t.PipelineCache, platformPath)
 }
 
 type CreateBackupConfigMap struct {

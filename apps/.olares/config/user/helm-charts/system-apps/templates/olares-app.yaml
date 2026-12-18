@@ -161,6 +161,13 @@ spec:
       port: 80
       targetPort: 86
 ---
+# Invalid sensitive requests must never fall through to the Settings SPA.
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: HTTPRouteFilter
+metadata: {name: settings-deny, namespace: {{ .Release.Namespace }}}
+spec:
+  directResponse: {statusCode: 404}
+---
 apiVersion: v1
 kind: Service
 metadata:
@@ -309,16 +316,16 @@ spec:
                 END { if (changed != 1) { print "Unexpected Vault frontend RPC configuration" > "/dev/stderr"; exit 1 } }
               ' nginxs/vault.conf > "$1/nginxs/vault.conf"
               # These image-owned sites also contain unrelated business routes.
-              # Replace one reviewed location and stop staging if its contract changed.
+              # Drop retired locations or replace their action after verifying the image contract.
               replace_location() {
                 conf="$dest/nginxs/$1"
-                awk -v path="$2" -v upstream="$3" -v action="$4" '
+                awk -v path="$2" -v upstream="$3" -v action="${4:-}" '
                   $1 == "location" && (($2 == path && $3 == "{") ||
                                        ($2 == "^~" && $3 == path && $4 == "{")) {
                     if (inside) exit 1
                     inside = 1
                     count++
-                    print "    location ^~ " path " { " action " }"
+                    if (action != "") print "    location ^~ " path " { " action " }"
                     next
                   }
                   inside && $1 == "}" { inside = 0; next }
@@ -334,10 +341,10 @@ spec:
               }
               dest=$1
               replace_location settings.conf /apis/backup 'http://BackupServer;' 'return 403;'
-              secrets='include /etc/nginx/settings-owner.inc; proxy_set_header l5d-require-id infisical-sa.os-protected.serviceaccount.identity.os-mesh.cluster.local; proxy_pass http://infisical-service.os-protected.svc.cluster.local:8080;'
-              replace_location settings.conf /admin/permission/ 'http://InfisicalServer;' "$secrets"
-              replace_location settings.conf /admin/secret/ 'http://InfisicalServer;' "$secrets"
-              replace_location settings.conf /vault 'http://vault:28080;' 'include /etc/nginx/settings-owner.inc; proxy_set_header l5d-require-id bfl-vault.os-framework.serviceaccount.identity.os-mesh.cluster.local; proxy_pass http://vault-server.os-framework.svc.cluster.local:3010;'
+              # Remove the image's obsolete Settings proxies without installing replacements.
+              replace_location settings.conf /admin/permission/ 'http://InfisicalServer;'
+              replace_location settings.conf /admin/secret/ 'http://InfisicalServer;'
+              replace_location settings.conf /vault 'http://vault:28080;'
               replace_location dashboard-control-hub.conf /middleware 'http://Middleware;' 'return 403;'
               replace_location market.conf /app-store/ 'http://AppstoreBackendServer;' 'include /etc/nginx/market-desktop.inc;'
               # Static upstreams are resolved on nginx startup, even without a live location.
@@ -491,9 +498,6 @@ spec:
             - name: olares-app-nginx-config
               mountPath: /etc/nginx/market-desktop.inc
               subPath: market-desktop.inc
-            - name: olares-app-nginx-config
-              mountPath: /etc/nginx/settings-owner.inc
-              subPath: settings-owner.inc
             - name: olares-app-nginx-config
               mountPath: /etc/nginx/conf.d/headscale.conf
               subPath: headscale.conf
@@ -893,18 +897,6 @@ data:
         ''      close;
         }
 
-        # Match the original request target to reject aliases, extra path segments and query overrides.
-        map "$request_method:$request_uri" $settings_allowed {
-            default 0;
-            ~^GET:/admin/permission/[a-z0-9][a-z0-9-]*$ 1;
-            ~^(GET|POST|PUT|DELETE):/admin/secret/[a-z0-9][a-z0-9-]*$ 1;
-            ~^GET:/vault/trust_device/{{ .Values.bfl.username | regexQuoteMeta }}$ 1;
-        }
-        map "$request_method:$http_content_type" $settings_json {
-            default 0;
-            ~^GET: 1;
-            "~*^(POST|PUT|DELETE):application/json( *;.*)?$" 1;
-        }
         map "$request_method:$uri" $market_desktop_allowed {
             default 0;
             ~^GET:(/market-backend)?/app-store/api/v2/market/(data|hash|state|statesimple|pages|categories|search)$ 1;
@@ -919,16 +911,6 @@ data:
         }
         include /etc/nginx/conf.d/*.conf;
     }
-  settings-owner.inc: |-
-    # Secret management trusts X-Bfl-User. Vault reads the account from the path.
-    if ($http_l5d_client_id != "app-gateway-proxy.os-gateway.serviceaccount.identity.os-mesh.cluster.local") { return 403; }
-    if ($http_remote_user != {{ .Values.bfl.username | quote }}) { return 403; }
-    if ($settings_allowed = 0) { return 403; }
-    if ($settings_json = 0) { return 415; }
-    proxy_pass_request_headers off;
-    proxy_set_header X-Bfl-User {{ .Values.bfl.username | quote }};
-    proxy_set_header Content-Type $content_type;
-    add_header Cache-Control "no-store" always;
   market-desktop.inc: |-
     # Linkerd supplies the gateway peer. Authelia supplies the session principal.
     if ($http_l5d_client_id != "app-gateway-proxy.os-gateway.serviceaccount.identity.os-mesh.cluster.local") { return 403; }

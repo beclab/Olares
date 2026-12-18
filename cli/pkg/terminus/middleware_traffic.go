@@ -38,7 +38,11 @@ func middlewarePrerequisites(ctx context.Context, c client.Reader) (bool, error)
 	return true, nil
 }
 
-func FinishSystemCharts(ctx context.Context, cfg *rest.Config, pipeline *cache.Cache, platformChart string) error {
+// Start a new budget after Framework. Its Helm deadline must not truncate
+// bootstrap, the second Platform release or the five-minute handoff.
+func FinishSystemCharts(cfg *rest.Config, pipeline *cache.Cache, platformChart string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Minute)
+	defer cancel()
 	stored, _ := pipeline.Get(policy.Name)
 	rollout, ok := stored.(*policy.Rollout)
 	if !ok || rollout == nil {
@@ -49,7 +53,7 @@ func FinishSystemCharts(ctx context.Context, cfg *rest.Config, pipeline *cache.C
 		if err != nil {
 			return err
 		}
-		if err = wait.PollUntilContextCancel(ctx, 2*time.Second, true, func(ctx context.Context) (bool, error) {
+		if err = wait.PollUntilContextTimeout(ctx, 2*time.Second, 3*time.Minute, true, func(ctx context.Context) (bool, error) {
 			return middlewarePrerequisites(ctx, c)
 		}); err != nil {
 			return fmt.Errorf("waiting for Citus and the Linkerd injector: %w", err)
@@ -58,7 +62,10 @@ func FinishSystemCharts(ctx context.Context, cfg *rest.Config, pipeline *cache.C
 		if err != nil {
 			return err
 		}
-		if err = utils.UpgradeCharts(ctx, config, settings, common.ChartNameOSPlatform, platformChart, "", common.NamespaceOsPlatform, values, true); err != nil {
+		upgradeCtx, stopUpgrade := context.WithTimeout(ctx, 3*time.Minute)
+		err = utils.UpgradeCharts(upgradeCtx, config, settings, common.ChartNameOSPlatform, platformChart, "", common.NamespaceOsPlatform, values, true)
+		stopUpgrade()
+		if err != nil {
 			return err
 		}
 		if err = rollout.WaitForMiddleware(ctx, c); err != nil {
