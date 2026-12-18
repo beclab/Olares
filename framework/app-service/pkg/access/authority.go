@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"reflect"
+	"strings"
 	"time"
 
 	admission "k8s.io/api/admission/v1"
@@ -83,7 +84,7 @@ func (a Authority) Admit(ctx context.Context, r Registry, req admission.Admissio
 			return false
 		}
 		if req.SubResource == "status" {
-			if !reflect.DeepEqual(old.Object["spec"], obj.Object["spec"]) || !a.statusChange(ctx, r, req, old, obj) {
+			if !reflect.DeepEqual(old.Object["spec"], obj.Object["spec"]) || !a.statusChange(ctx, r, req, old, obj, now) {
 				return false
 			}
 		} else {
@@ -100,35 +101,19 @@ func (a Authority) Admit(ctx context.Context, r Registry, req admission.Admissio
 			return reflect.DeepEqual(old.Object["spec"], obj.Object["spec"])
 		}
 	}
-	if req.SubResource == "status" && req.UserInfo.UID == string(a.Writers[Issuer]) && stringAt(obj, "status", "issuance", "phase") == "Revoked" {
-		return true
-	}
 	switch obj.GetKind() {
 	case "AppCapabilitySet":
 		return a.release(ctx, r, obj)
 	case "AppAccessRequest":
 		if req.SubResource == "status" {
-			outcome, _, _ := unstructured.NestedString(obj.Object, "status", "decision", "outcome")
-			if outcome == "Denied" || outcome == "Withdrawn" {
-				return true
-			}
+			return true // Already validated against the stored request.
 		}
-		if req.Operation == admission.Create {
-			raw, _, _ := unstructured.NestedString(obj.Object, "spec", "expiresAt")
-			expires, err := time.Parse(time.RFC3339, raw)
-			if err != nil || !now.Before(expires) {
-				return false
-			}
-		}
-		app, err := a.application(ctx, r, obj)
-		if err != nil {
+		expires, err := time.Parse(time.RFC3339, stringAt(obj, "spec", "expiresAt"))
+		if err != nil || !now.Before(expires) {
 			return false
 		}
-		if req.Operation == admission.Create {
-			return true
-		}
-		rec, err := decision(obj)
-		return err == nil && app.Approved(rec, a.Writers[Approver], now)
+		_, err = a.application(ctx, r, obj)
+		return err == nil
 	case "AppAccessPolicy":
 		if req.SubResource == "status" {
 			phase, _, _ := unstructured.NestedString(obj.Object, "status", "phase")
@@ -142,7 +127,7 @@ func (a Authority) Admit(ctx context.Context, r Registry, req admission.Admissio
 		if err != nil || !Current(request, "AppAccessRequest") {
 			return false
 		}
-		app, err := a.application(ctx, r, request)
+		app, err := a.liveApplication(ctx, r, request)
 		if err != nil {
 			return false
 		}
@@ -153,52 +138,108 @@ func (a Authority) Admit(ctx context.Context, r Registry, req admission.Admissio
 		if stringAt(request, "status", "issuance", "phase") != "Reserved" {
 			return false
 		}
-		want, err := app.Issue(receipt, a.Writers[Approver], now, nil)
+		want, err := app.Issue(receipt, a.Writers[Executor], now, nil)
 		return err == nil && want.GetName() == obj.GetName() && SameSpec(want, obj)
 	}
 	return false
 }
 
-// Validate the field boundary even when two writers share /status.
-func (a Authority) statusChange(ctx context.Context, r Registry, req admission.AdmissionRequest, old, next *unstructured.Unstructured) bool {
+// A shared service account still has to perform one transition per write.
+func (a Authority) statusChange(ctx context.Context, r Registry, req admission.AdmissionRequest, old, next *unstructured.Unstructured, now time.Time) bool {
 	before, _, _ := unstructured.NestedMap(old.Object, "status")
 	after, _, _ := unstructured.NestedMap(next.Object, "status")
-	writer := types.UID(req.UserInfo.UID)
-	switch writer {
-	case a.Writers[Executor]:
-		if reflect.DeepEqual(before["publication"], after["publication"]) {
-			return next.GetKind() == "AppAccessPolicy" && (Published(old) || stringAt(old, "spec", "requestRef") != "")
-		}
-		if before["publication"] != nil || len(after) != 1 || !Published(next) || !a.release(ctx, r, next) {
+	executor := a.Writers[Executor]
+	controller := executor != "" && types.UID(req.UserInfo.UID) == executor && !administrator(req)
+	if next.GetKind() == "AppAccessRequest" {
+		decisionChanged := !reflect.DeepEqual(before["decision"], after["decision"])
+		issuanceChanged := !reflect.DeepEqual(before["issuance"], after["issuance"])
+		if decisionChanged == issuanceChanged {
 			return false
 		}
-		if next.GetKind() == "AppCapabilitySet" {
-			return true
+		if decisionChanged {
+			return a.admitDecision(ctx, r, old, next, administrator(req), now)
 		}
-		digest, err := a.sourceDigest(ctx, r, next)
-		if err != nil || digest != stringAt(next, "status", "publication", "sourceDigest") {
+		return controller && a.admitIssuance(ctx, r, old, next, now)
+	}
+	if !controller {
+		return false
+	}
+	if reflect.DeepEqual(before["publication"], after["publication"]) {
+		return next.GetKind() == "AppAccessPolicy" && (Published(old) || stringAt(old, "spec", "requestRef") != "")
+	}
+	if before["publication"] != nil || len(after) != 1 || !Published(next) || !a.release(ctx, r, next) {
+		return false
+	}
+	if next.GetKind() == "AppCapabilitySet" {
+		return true
+	}
+	digest, err := a.sourceDigest(ctx, r, next)
+	if err != nil || digest != stringAt(next, "status", "publication", "sourceDigest") {
+		return false
+	}
+	name := stringAt(next, "spec", "system", "targetRef")
+	set, err := r.Read(ctx, "appcapabilitysets", name)
+	return name != "" && err == nil && Published(set) && string(set.GetUID()) == stringAt(next, "status", "publication", "targetUID")
+}
+
+// Denial and withdrawal must remain available even after a receiver is lost.
+// The CRD also enforces receipt immutability and terminal transitions.
+func (a Authority) admitDecision(ctx context.Context, r Registry, old, next *unstructured.Unstructured, manual bool, now time.Time) bool {
+	prior := stringAt(old, "status", "decision", "outcome")
+	switch stringAt(next, "status", "decision", "outcome") {
+	case "Denied":
+		return manual && prior == ""
+	case "Withdrawn":
+		before, err := decision(old)
+		after, e := decision(next)
+		return manual && prior == "Approved" && err == nil && e == nil && before == after
+	case "Approved":
+		if prior != "" || stringAt(old, "status", "issuance", "phase") != "" {
 			return false
 		}
-		name := stringAt(next, "spec", "system", "targetRef")
-		set, err := r.Read(ctx, "appcapabilitysets", name)
-		return name != "" && err == nil && Published(set) && string(set.GetUID()) == stringAt(next, "status", "publication", "targetUID")
-	case a.Writers[Approver]:
-		return next.GetKind() == "AppAccessRequest" && reflect.DeepEqual(before["issuance"], after["issuance"])
-	case a.Writers[Issuer]:
-		if next.GetKind() != "AppAccessRequest" || !reflect.DeepEqual(before["decision"], after["decision"]) || stringAt(next, "status", "issuance", "phase") != "Revoked" && stringAt(next, "status", "decision", "outcome") != "Approved" {
+	default:
+		return false
+	}
+	app, err := a.liveApplication(ctx, r, next)
+	if err != nil {
+		return false
+	}
+	executor := a.Writers[Executor]
+	if manual {
+		rec, err := decision(next)
+		return a.approvalMode == "manual" && err == nil && !strings.HasPrefix(rec.Reference, "auto-") && app.Approved(rec, executor, now)
+	}
+	// Recompute from the pre-update snapshot. An executor cannot use a
+	// manual receipt to bypass an explicit AppInstance allow-list.
+	app.Request = old
+	expected, err := app.automatic(executor, now)
+	actual, _, _ := unstructured.NestedMap(next.Object, "status", "decision")
+	return a.approvalMode == "automatic" && err == nil && expected != nil && reflect.DeepEqual(expected, actual)
+}
+
+func (a Authority) admitIssuance(ctx context.Context, r Registry, old, next *unstructured.Unstructured, now time.Time) bool {
+	from, to := stringAt(old, "status", "issuance", "phase"), stringAt(next, "status", "issuance", "phase")
+	prior, uid := stringAt(old, "status", "issuance", "policyUID"), stringAt(next, "status", "issuance", "policyUID")
+	if to == "Revoked" {
+		return (from == "Reserved" || from == "Bound") && uid == prior
+	}
+	rec, err := decision(old)
+	if err != nil {
+		return false
+	}
+	app, err := a.liveApplication(ctx, r, old)
+	if err != nil || !app.Approved(rec, a.Writers[Executor], now) {
+		return false
+	}
+	switch to {
+	case "Reserved":
+		return from == "" && uid == ""
+	case "Bound":
+		if from != "Reserved" || uid == "" {
 			return false
 		}
-		from, to := stringAt(old, "status", "issuance", "phase"), stringAt(next, "status", "issuance", "phase")
-		prior, uid := stringAt(old, "status", "issuance", "policyUID"), stringAt(next, "status", "issuance", "policyUID")
-		switch to {
-		case "Reserved":
-			return from == "" && uid == ""
-		case "Revoked":
-			return (from == "Reserved" || from == "Bound") && uid == prior
-		case "Bound":
-			policy, err := r.Read(ctx, "appaccesspolicies", "request-"+string(next.GetUID()))
-			return err == nil && from == "Reserved" && Current(policy, "AppAccessPolicy") && string(policy.GetUID()) == uid && stringAt(policy, "spec", "requestRef") == next.GetName() && stringAt(policy, "spec", "desiredState") == "Active"
-		}
+		policy, err := r.Read(ctx, "appaccesspolicies", "request-"+string(next.GetUID()))
+		return err == nil && Current(policy, "AppAccessPolicy") && string(policy.GetUID()) == uid && stringAt(policy, "spec", "requestRef") == next.GetName() && stringAt(policy, "spec", "desiredState") == "Active"
 	}
 	return false
 }
