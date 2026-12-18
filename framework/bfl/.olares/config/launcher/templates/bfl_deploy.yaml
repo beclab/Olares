@@ -454,7 +454,7 @@ spec:
 
       containers:
       - name: api
-        image: beclab/bfl@sha256:27a73c7edcf2c417b1c3a3a06d9d78cddd8575252018c9b559345c144c334c4d
+        image: beclab/bfl@sha256:3e8a95aff2f8e9ce5db3e02f9cf3d0dcc4606b8900af9046288f419ed6d94592
         imagePullPolicy: IfNotPresent
         securityContext:
           runAsUser: 1000
@@ -536,7 +536,7 @@ spec:
             fieldRef:
               fieldPath: metadata.labels['linkerd.io/control-plane-ns']
         - name: L4_PROXY_IMAGE_VERSION
-          value: 1.12.9-65458d3a3
+          value: 1.12.9-mesh-1879c7d72
         - name: L4_PROXY_SERVICE_ACCOUNT
           value: os-network-internal
         {{- end }}
