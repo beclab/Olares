@@ -524,6 +524,7 @@ func TestPublishSupportsNestedChartPaths(t *testing.T) {
 // still declares the catalog apps for the release it installs, and carries no
 // payload at all: the charts are on the network.
 func TestPublishWithNoMediumDeclaresTheCatalogAppsAlone(t *testing.T) {
+	withCatalogApps(t, fixtureCatalogApps())
 	baseDir := canonicalTempDir(t)
 
 	if err := Publish("", baseDir, testNextOSTrunk+"-20260731", ProfileSelections{}, DeclareCatalogApps); err != nil {
@@ -555,6 +556,7 @@ func TestPublishWithNoMediumDeclaresTheCatalogAppsAlone(t *testing.T) {
 // directory produces a relative path, and a bundle the upgrade knows nothing
 // about would then decide what the release declares.
 func TestPublishWithNoMediumIgnoresABundleInTheWorkingDirectory(t *testing.T) {
+	withCatalogApps(t, fixtureCatalogApps())
 	installerDir, baseDir := writeStaticBundle(t)
 	t.Chdir(installerDir)
 
@@ -725,5 +727,20 @@ func assertMode(t *testing.T, path string, want os.FileMode) {
 	}
 	if got := info.Mode().Perm(); got != want {
 		t.Fatalf("%s mode = %o, want %o", path, got, want)
+	}
+}
+
+// An upgrade with nothing to declare writes no declaration: an empty list says
+// no more than an absent file, and the next release stays free to write its own.
+func TestPublishWithNoMediumAndNoCatalogAppsWritesNothing(t *testing.T) {
+	withCatalogApps(t, nil)
+	baseDir := canonicalTempDir(t)
+
+	if err := Publish("", baseDir, testNextOSTrunk+"-20260731", ProfileSelections{}, DeclareCatalogApps); err != nil {
+		t.Fatalf("Publish() error = %v", err)
+	}
+
+	if _, err := os.Stat(filepath.Join(baseDir, RuntimeRelativeDir, DeclarationFileName(testNextOSTrunk))); !os.IsNotExist(err) {
+		t.Fatalf("declaration stat error = %v, want it absent", err)
 	}
 }
