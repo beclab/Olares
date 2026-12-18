@@ -191,6 +191,26 @@ func (p *Plan) apply(ctx context.Context, k kubernetes.Interface, list *net.Netw
 
 var releaseCatalog = sync.OnceValues(Load)
 
+// ProtectedIngress returns fresh copies of the two restricted transports.
+// The protected namespace must never receive the generic mesh-wide rule.
+func ProtectedIngress() ([]net.NetworkPolicy, error) {
+	c, err := releaseCatalog()
+	if err != nil {
+		return nil, err
+	}
+	return c.protectedIngress(), nil
+}
+
+func (c *Catalog) protectedIngress() []net.NetworkPolicy {
+	var out []net.NetworkPolicy
+	for _, name := range []string{"integration-mesh-inbound", "infisical-mesh-inbound"} {
+		p := c.policies[name]
+		p.Namespace = "os-protected"
+		out = append(out, *p.DeepCopy())
+	}
+	return out
+}
+
 // MatchesTransportException compares the complete peer, target and port
 // selectors with the release templates. The native writer separately binds
 // the JWKS port to the live Service and L4 hosts to enrolled node addresses.

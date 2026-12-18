@@ -9,6 +9,15 @@ spec:
   ingress:
     - from:
         - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: os-gateway}
+          podSelector:
+            matchLabels:
+              gateway.envoyproxy.io/owning-gateway-name: app-gateway
+              gateway.envoyproxy.io/owning-gateway-namespace: os-gateway
+              app.kubernetes.io/component: proxy
+              app.kubernetes.io/managed-by: envoy-gateway
+              linkerd.io/control-plane-ns: os-mesh
+        - namespaceSelector:
             matchLabels: {kubernetes.io/metadata.name: os-protected}
           podSelector:
             matchLabels: {app: integration-api, linkerd.io/control-plane-ns: os-mesh}

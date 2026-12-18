@@ -23,6 +23,10 @@ func expectedPort(r access.Receiver) bool {
 	switch r.Service + "/" + r.PortName {
 	case "app-service/api":
 		return r.Port == 6755 && r.TargetPort == 6755
+	case "infisical-service/sidecar":
+		return r.Namespace == "os-protected" && r.Account == "infisical-sa" && r.Port == 8080 && r.TargetPort == 8080
+	case "vault-server/admin":
+		return r.Namespace == "os-framework" && r.Account == "bfl-vault" && r.Port == 3010 && r.TargetPort == 3010
 	case "vault-server/server":
 		return r.Port == 3000 && r.TargetPort == 3000
 	case "authelia-backend/authelia":
@@ -108,7 +112,7 @@ func tenantHandoff(ctx context.Context, c client.Reader, r access.Registry, a ac
 		return fmt.Errorf("handoff tenant changed")
 	}
 	space := "user-space-" + user
-	for _, name := range []string{space, "user-system-" + user, "os-framework", "os-gateway"} {
+	for _, name := range []string{space, "user-system-" + user, "os-framework", "os-gateway", "os-protected"} {
 		var ns core.Namespace
 		if err := c.Get(ctx, client.ObjectKey{Name: name}, &ns); err != nil {
 			return err
