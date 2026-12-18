@@ -15,7 +15,7 @@ func (r *Rollout) BindFramework(dir string, items manifest.InstallationManifest,
 	r.platform = nil
 	deploy := filepath.Join(dir, "os-framework", "templates", "deploy")
 	var markers int
-	for _, file := range []string{"entry-channel.yaml", "access-workers.yaml"} {
+	for _, file := range []string{"entry-channel.yaml", "traffic-controller.yaml"} {
 		info, err := os.Stat(filepath.Join(deploy, file))
 		if os.IsNotExist(err) {
 			continue

@@ -8,7 +8,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 )
 
-// Issuance is stored on the request. The issuer must reserve the
+// Issuance is stored on the request. The controller must reserve the
 // request once with compare-and-swap before creating the policy, then
 // persist the UID returned by Create. An ambiguous create stays blocked.
 type Issuance struct {
