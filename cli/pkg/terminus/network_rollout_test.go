@@ -531,6 +531,24 @@ func runTrafficInstall(t *testing.T, seed bool) []map[string]net.NetworkPolicySp
 			zot, err := rules.Get(ctx, "olares-zot-from-l4-gateway", meta.GetOptions{})
 			require.NoError(t, err)
 			saved := zot.DeepCopy()
+			// A metadata or spec repair may require a complete inventory read.
+			// Assert that it does not rewrite any unrelated stored policy.
+			otherVersions := func() map[string]string {
+				t.Helper()
+				list, err := k.NetworkingV1().NetworkPolicies("").List(ctx, meta.ListOptions{})
+				require.NoError(t, err)
+				versions := make(map[string]string)
+				for _, np := range list.Items {
+					if np.Namespace == saved.Namespace && np.Name == saved.Name {
+						continue
+					}
+					require.NotEmpty(t, np.ResourceVersion)
+					versions[np.Namespace+"/"+np.Name] = np.ResourceVersion
+				}
+				return versions
+			}
+			before := otherVersions()
+			require.Len(t, before, wantCount-1)
 			raw := &net.NetworkPolicy{ObjectMeta: meta.ObjectMeta{Name: "zot-from-l4-gateway", Namespace: "os-platform", Labels: map[string]string{"app.kubernetes.io/managed-by": "Helm"}, Annotations: map[string]string{"meta.helm.sh/release-name": "os-platform", "meta.helm.sh/release-namespace": "os-platform"}}, Spec: *saved.Spec.DeepCopy()}
 			other := rest.CopyConfig(cfg)
 			other.Impersonate = rest.ImpersonationConfig{UserName: "test-other-actor", Groups: []string{"system:masters"}}
@@ -565,6 +583,8 @@ func runTrafficInstall(t *testing.T, seed bool) []map[string]net.NetworkPolicySp
 			require.NoError(t, err)
 			require.Equal(t, saved.UID, zot.UID)
 			require.Equal(t, saved.Spec, zot.Spec)
+			require.NotEqual(t, saved.ResourceVersion, zot.ResourceVersion)
+			require.Equal(t, before, otherVersions())
 			t.Log("repaired label-only drift in place")
 
 			zot.Spec.Ingress = nil
@@ -578,6 +598,8 @@ func runTrafficInstall(t *testing.T, seed bool) []map[string]net.NetworkPolicySp
 			require.NoError(t, err)
 			require.Equal(t, saved.UID, fixed.UID)
 			require.Equal(t, saved.Spec, fixed.Spec)
+			require.NotEqual(t, zot.ResourceVersion, fixed.ResourceVersion)
+			require.Equal(t, before, otherVersions())
 			extra := saved.DeepCopy()
 			extra.Name = "temporary-drift"
 			extra.UID = ""
@@ -588,7 +610,8 @@ func runTrafficInstall(t *testing.T, seed bool) []map[string]net.NetworkPolicySp
 				_, err := rules.Get(ctx, extra.Name, meta.GetOptions{})
 				return apierrors.IsNotFound(err) && probe() == 200
 			}, 15*time.Second, 100*time.Millisecond)
-			t.Log("controller repaired changed spec and pruned an extra policy after CLI exit")
+			require.Equal(t, before, otherVersions())
+			t.Logf("repaired drift and pruned an extra policy after CLI exit without changing %d unrelated resource versions", len(before))
 		}
 		if attempt == 2 {
 			rules := k.NetworkingV1().NetworkPolicies("os-platform")
