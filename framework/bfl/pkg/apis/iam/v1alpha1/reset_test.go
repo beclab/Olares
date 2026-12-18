@@ -1,6 +1,8 @@
 package v1alpha1
 
 import (
+	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -9,6 +11,7 @@ import (
 
 	"bytetrade.io/web3os/bfl/internal/log"
 	"bytetrade.io/web3os/bfl/pkg/constants"
+	"bytetrade.io/web3os/bfl/pkg/utils/wizard"
 	iam "github.com/beclab/api/iam/v1alpha2"
 	"github.com/emicklei/go-restful/v3"
 	apps "k8s.io/api/apps/v1"
@@ -48,14 +51,23 @@ func TestResetPasswordBoundary(t *testing.T) {
 		{"redirect", "alice", "os-mesh", []string{"test"}, 307, 1},
 		{"denied", "alice", "os-mesh", []string{"test"}, 403, 1},
 		{"replaced", "alice", "os-mesh", []string{"test"}, 200, 1},
+		{"cleanup conflict", "alice", "os-mesh", []string{"test"}, 200, 1},
+		{"foreign release", "alice", "os-mesh", []string{"test"}, 200, 1},
 		{"accepted", "alice", "os-mesh", []string{"test"}, 200, 1},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Setenv("OLARES_MESH_NAMESPACE", tt.mesh)
 			u := &iam.User{ObjectMeta: metav1.ObjectMeta{Name: "alice", UID: "user"}}
-			w := &apps.Deployment{ObjectMeta: metav1.ObjectMeta{Name: "wizard", Namespace: "user-space-alice", UID: "wizard"}}
+			w := &apps.Deployment{ObjectMeta: metav1.ObjectMeta{Name: "wizard", Namespace: "user-space-alice", UID: "wizard", Labels: map[string]string{"app": "wizard"}, Annotations: map[string]string{"meta.helm.sh/release-namespace": "user-space-alice", "meta.helm.sh/release-name": "wizard-alice"}}}
+			w.Spec.Template.Spec.ServiceAccountName = "bfl-wizard"
+			if tt.name == "foreign release" {
+				w.Annotations["meta.helm.sh/release-name"] = "wizard-bob"
+			}
 			c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(u, w).Build()
 			h := New(c)
+			if tt.name == "cleanup conflict" {
+				h.ctrlClient = failWizardDelete{c}
+			}
 			if h.auth.Transport.(*http.Transport).Proxy != nil {
 				t.Fatal("proxy enabled")
 			}
@@ -115,7 +127,28 @@ func TestResetPasswordBoundary(t *testing.T) {
 				t.Fatal(err)
 			}
 			err := c.Get(t.Context(), client.ObjectKeyFromObject(w), w)
-			if tt.name == "accepted" {
+			if tt.name == "cleanup conflict" || tt.name == "foreign release" {
+				requireResetValue(t, string(constants.Completed), u.Annotations[constants.UserTerminusWizardStatus])
+				if err != nil || rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "failed") {
+					t.Fatalf("accepted password must not be retried, response %d: %s", rec.Code, rec.Body.String())
+				}
+				if err := wizard.Cleanup(t.Context(), c, "stale"); err != nil && tt.name == "cleanup conflict" {
+					t.Fatal(err)
+				}
+				if err := c.Get(t.Context(), client.ObjectKeyFromObject(w), w); err != nil {
+					t.Fatal("stale user removed wizard")
+				}
+				if tt.name == "cleanup conflict" {
+					for i := 0; i < 2; i++ {
+						if err := wizard.Cleanup(t.Context(), c, u.UID); err != nil {
+							t.Fatal(err)
+						}
+					}
+					if !apierrors.IsNotFound(c.Get(t.Context(), client.ObjectKeyFromObject(w), w)) || calls != 1 {
+						t.Fatal("cleanup did not converge independently")
+					}
+				}
+			} else if tt.name == "accepted" {
 				requireResetValue(t, string(constants.Completed), u.Annotations[constants.UserTerminusWizardStatus])
 				if !apierrors.IsNotFound(err) {
 					t.Fatal("wizard was not deleted")
@@ -128,4 +161,10 @@ func TestResetPasswordBoundary(t *testing.T) {
 			}
 		})
 	}
+}
+
+type failWizardDelete struct{ client.Client }
+
+func (c failWizardDelete) Delete(context.Context, client.Object, ...client.DeleteOption) error {
+	return errors.New("unavailable")
 }
