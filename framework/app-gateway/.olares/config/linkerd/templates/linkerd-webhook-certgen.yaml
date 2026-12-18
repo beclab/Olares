@@ -1,12 +1,12 @@
+{{- if include "olares.linkerd.render" . }}
 # Linkerd admission webhook TLS.
 #
-# - Webhook CR: main release (Helm owns; placeholder caBundle).
+# - The standalone chart leaves caBundle to the certificate job.
+# - Keep the previous placeholder in legacy manifests so Helm does not remove live trust.
 # - *-k8s-tls Secret: Job-generated only (do not bake PEMs into the chart).
-# - Job/SA/RBAC: post-install,post-upgrade — needs Webhook CR from the main
-#   release, and must run after Helm may orphan-delete old baked Secrets.
+# - The certificate job runs after the webhook configurations exist.
 #
 # Do not put webhook TLS Secrets or these Webhook CRs in linkerd-control-plane.yaml.
----
 apiVersion: admissionregistration.k8s.io/v1
 kind: MutatingWebhookConfiguration
 metadata:
@@ -40,11 +40,13 @@ webhooks:
     - key: linkerd.io/cni-resource
       operator: DoesNotExist
   clientConfig:
+    {{- if eq .Release.Name "os-framework" }}
+    caBundle: Cg==
+    {{- end }}
     service:
       name: linkerd-proxy-injector
       namespace: os-mesh
       path: "/"
-    caBundle: Cg==
   failurePolicy: Ignore
   admissionReviewVersions: ["v1", "v1beta1"]
   rules:
@@ -74,11 +76,13 @@ webhooks:
       values:
       - disabled
   clientConfig:
+    {{- if eq .Release.Name "os-framework" }}
+    caBundle: Cg==
+    {{- end }}
     service:
       name: linkerd-sp-validator
       namespace: os-mesh
       path: "/"
-    caBundle: Cg==
   failurePolicy: Ignore
   admissionReviewVersions: ["v1", "v1beta1"]
   rules:
@@ -106,11 +110,13 @@ webhooks:
       values:
       - disabled
   clientConfig:
+    {{- if eq .Release.Name "os-framework" }}
+    caBundle: Cg==
+    {{- end }}
     service:
       name: linkerd-policy-validator
       namespace: os-mesh
       path: "/"
-    caBundle: Cg==
   failurePolicy: Ignore
   admissionReviewVersions: ["v1", "v1beta1"]
   rules:
@@ -278,3 +284,4 @@ spec:
             capabilities:
               drop:
                 - ALL
+{{- end }}
