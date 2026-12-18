@@ -65,10 +65,14 @@ func (t *InstallTrafficPolicy) Execute(runtime connector.Runtime) error {
 	if err != nil {
 		return err
 	}
+	version, err := policy.NextHelmVersion(config.Releases)
+	if err != nil {
+		return err
+	}
 	if err = utils.UpgradeCharts(ctx, config, settings, policy.Chart, chartPath, "", policy.Namespace, rollout.Values(), false); err != nil {
 		return err
 	}
-	if err := rollout.Wait(ctx, k); err != nil {
+	if err := rollout.Wait(ctx, k, version); err != nil {
 		return err
 	}
 	t.PipelineCache.Set(policy.Name, rollout)
