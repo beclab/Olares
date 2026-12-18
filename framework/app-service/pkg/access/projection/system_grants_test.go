@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/access"
+	appapi "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
 	"github.com/stretchr/testify/require"
 	core "k8s.io/api/core/v1"
 	discovery "k8s.io/api/discovery/v1"
@@ -17,6 +18,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/apimachinery/pkg/util/yaml"
 	"k8s.io/utils/ptr"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 )
 
 // Compile the shipped declarations through the normal receiver and caller checks.
@@ -59,6 +61,8 @@ func systemBinding(t *testing.T, file, policy string, callers ...access.Instance
 	port := int32(9091)
 	if svc == "vault-server" {
 		port = 3000
+	} else if svc == "app-service" {
+		port = 6755
 	}
 	selector := map[string]string{"app": svc}
 	b.Target = access.Receiver{Instance: access.Instance{Namespace: ns, NamespaceUID: "framework", Application: svc, Owner: "platform",
@@ -133,6 +137,47 @@ func TestTenantResetAndRevocation(t *testing.T) {
 	require.Len(t, out.Mesh, 1)
 	require.Equal(t, "Server", out.Mesh[0].GetKind())
 	require.Equal(t, "deny", out.Mesh[0].Object["spec"].(object)["accessPolicy"])
+}
+
+func TestDesktopChecksLiveTenantBinding(t *testing.T) {
+	ctx := t.Context()
+	now := time.Now().UTC().Truncate(time.Second)
+	alice := tenantCaller("alice", "olares-app", "system-frontend")
+	const peer = "system-frontend.user-space-alice.serviceaccount.identity.os-mesh.cluster.local"
+	control := &core.Namespace{ObjectMeta: meta.ObjectMeta{Name: access.Namespace, UID: "install",
+		Annotations: map[string]string{access.NamespacesKey: `{"os-framework":"framework/true","user-space-alice":"alice/false"}`}}}
+	ns := &core.Namespace{ObjectMeta: meta.ObjectMeta{Name: alice.Namespace, UID: alice.NamespaceUID}, Status: core.NamespaceStatus{Phase: core.NamespaceActive}}
+	sa := &core.ServiceAccount{ObjectMeta: meta.ObjectMeta{Name: alice.Account, Namespace: alice.Namespace, UID: alice.AccountUID}}
+	app := &unstructured.Unstructured{}
+	app.SetGroupVersionKind(access.Applications.GroupVersion().WithKind("Application"))
+	app.SetName(appapi.AppResourceName(alice.Application, alice.Namespace))
+	app.SetUID(alice.InstallationUID)
+	app.SetAnnotations(map[string]string{access.AccountKey: string(alice.AccountUID), access.WorkloadKey: string(alice.WorkloadUID)})
+	app.Object["spec"] = map[string]any{"namespace": alice.Namespace, "name": alice.Application, "owner": alice.Owner, "isSysApp": true}
+	objects := fake.NewClientBuilder().WithObjects(control, ns, sa, app)
+	for file, policy := range map[string]string{"desktop-read": "desktop-read-system-envs", "desktop_operations": "desktop-operations"} {
+		_, b := systemBinding(t, file, policy, alice)
+		b.Set.Object["status"] = object{"publication": object{"uid": string(b.Set.GetUID()), "receiver": b.Target.Pin()}}
+		b.Policy.SetGeneration(1)
+		b.Policy.Object["status"] = object{
+			"publication": object{"uid": string(b.Policy.GetUID()), "targetUID": string(b.Set.GetUID())},
+			"phase":       "Applied", "observedGeneration": int64(1), "validUntil": now.Add(time.Minute).Format(time.RFC3339),
+			"matchedInstances": int64(1), "identities": object{alice.Namespace: alice.Digest()},
+		}
+		objects.WithObjects(b.Set, b.Policy)
+	}
+	c := objects.Build()
+	require.Equal(t, alice.Owner, DesktopOwner(ctx, c, control.UID, peer, now))
+	require.Empty(t, DesktopOwner(ctx, c, control.UID, "system-frontend.user-space-bob.serviceaccount.identity.os-mesh.cluster.local", now))
+	require.Empty(t, DesktopOwner(ctx, c, control.UID, peer, now.Add(time.Minute)))
+	const path = "/app-service/v1/hami/api/vgpu/v1/gpus"
+	require.Equal(t, alice.Owner, DesktopOperationOwner(ctx, c, control.UID, peer, "POST", path, now))
+	require.Empty(t, DesktopOperationOwner(ctx, c, control.UID, peer, "DELETE", path, now))
+	require.NoError(t, c.Delete(ctx, sa))
+	sa.UID, sa.ResourceVersion = "replacement", ""
+	require.NoError(t, c.Create(ctx, sa))
+	require.Empty(t, DesktopOwner(ctx, c, control.UID, peer, now))
+	require.Empty(t, DesktopOperationOwner(ctx, c, control.UID, peer, "POST", path, now))
 }
 
 func TestActivationGrants(t *testing.T) {
