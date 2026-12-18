@@ -59,7 +59,16 @@ func (r Registry) Bind(ctx context.Context, a Authority, c Catalog) error {
 			failures = append(failures, err)
 			continue
 		}
-		pin("appaccesspolicies", c.Policies, policy, map[string]any{"targetUID": string(set.GetUID())})
+		publication := map[string]any{"targetUID": string(set.GetUID())}
+		digest, err := a.sourceDigest(ctx, r, policy)
+		if err != nil {
+			failures = append(failures, err)
+			continue
+		}
+		if digest != "" {
+			publication["sourceDigest"] = digest
+		}
+		pin("appaccesspolicies", c.Policies, policy, publication)
 	}
 	return errors.Join(failures...)
 }
