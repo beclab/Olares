@@ -59,12 +59,20 @@ func TestLauncherActivationPermissions(t *testing.T) {
 	must(err)
 	files, err := engine.Render(controller, values)
 	must(err)
-	guard, err := os.ReadFile("../../../../app-gateway/.olares/config/cluster/deploy/activation-guard.yaml")
+	const deploy = "../../../../app-gateway/.olares/config/cluster/deploy/"
+	guard, err := os.ReadFile(deploy + "activation-guard.yaml")
 	must(err)
-	digest := "beclab/l4-bfl-proxy@sha256:" + strings.Repeat("a", 64)
-	guardChart := &chart.Chart{Metadata: &chart.Metadata{Name: "entry"}, Templates: []*chart.File{{Name: "templates/guard.yaml", Data: guard}}}
-	rendered, err := engine.Render(guardChart, chartutil.Values{"Values": map[string]any{"trafficEntry": map[string]any{"automatic": true, "proxyImage": digest, "proxyTag": "beclab/l4-bfl-proxy:test"}}})
+	channel, err := os.ReadFile(deploy + "entry-channel.yaml")
 	must(err)
+	guardChart := &chart.Chart{Metadata: &chart.Metadata{Name: "entry"}, Templates: []*chart.File{
+		{Name: "templates/guard.yaml", Data: guard},
+		{Name: "templates/entry-channel.yaml", Data: channel},
+		{Name: "templates/image.txt", Data: []byte(`{{ include "olares.entry.proxyImage" . }}`)},
+	}}
+	rendered, err := engine.Render(guardChart, chartutil.Values{"Values": map[string]any{"trafficEntry": map[string]any{"automatic": true}}})
+	must(err)
+	digest := rendered["entry/templates/image.txt"]
+	require.Regexp(t, "^beclab/l4-bfl-proxy@sha256:[a-f0-9]{64}$", digest)
 	for _, doc := range releaseutil.SplitManifests(files[controller.Name()+"/templates/controller.yaml"] + "\n---\n" + rendered["entry/templates/guard.yaml"]) {
 		var obj struct {
 			Kind     string
@@ -90,7 +98,7 @@ func TestLauncherActivationPermissions(t *testing.T) {
 	for _, name := range []string{"alice", "bob"} {
 		ns := "user-space-" + name
 		suffix := "@sha256:" + strings.Repeat("a", 64)
-		vals := map[string]any{"rootPath": "/data", "userspace": map[string]any{}, "bfl": map[string]any{"admin_user": name == "alice", "username": name}, "trafficEntry": map[string]any{"bflImage": "beclab/bfl" + suffix, "proxyImage": "beclab/l4-bfl-proxy" + suffix, "bflAppList": true}}
+		vals := map[string]any{"rootPath": "/data", "userspace": map[string]any{}, "bfl": map[string]any{"admin_user": name == "alice", "username": name}, "trafficEntry": map[string]any{"bflImage": "beclab/bfl" + suffix, "proxyImage": digest, "bflAppList": true}}
 		out, err := engine.Render(ch, chartutil.Values{"Values": vals, "Release": map[string]any{"Name": "launcher-" + name, "Namespace": ns, "IsInstall": true, "IsUpgrade": false}})
 		must(err)
 		sa := ""
