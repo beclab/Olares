@@ -49,6 +49,10 @@ func (m *Manager) Package() error {
 		}
 	}
 
+	if err := m.packageLinkerd(); err != nil {
+		return err
+	}
+
 	// Package launcher and GPU
 	if err := m.packageLauncher(); err != nil {
 		return err
@@ -115,6 +119,16 @@ func (m *Manager) packageModule(mod string) error {
 	})
 
 	return err
+}
+
+func (m *Manager) packageLinkerd() error {
+	src := filepath.Join(m.olaresRepoRoot, "framework/app-gateway/.olares/config/linkerd")
+	config := filepath.Join(m.distPath, "wizard/config")
+	if err := util.CopyDirectory(src, filepath.Join(config, "linkerd")); err != nil {
+		return err
+	}
+	// Match build/package.sh, including upgrades of framework-owned clusters.
+	return util.CopyDirectory(filepath.Join(src, "templates"), filepath.Join(config, "os-framework/templates/deploy"))
 }
 
 func (m *Manager) packageLauncher() error {
