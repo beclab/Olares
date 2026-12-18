@@ -271,6 +271,10 @@ spec:
           valueFrom:
             fieldRef:
               fieldPath: status.podIP
+        - name: POD_UID
+          valueFrom:
+            fieldRef:
+              fieldPath: metadata.uid
         - name: OLARESD_HOST
           value: master-node:18088
         volumeMounts:

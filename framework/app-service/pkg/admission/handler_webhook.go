@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/beclab/Olares/framework/app-service/pkg/apiserver/api"
+	"slices"
 	"strings"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/appcfg"
@@ -1498,13 +1499,30 @@ func (h *Handler) validateUser(ctx context.Context, req *admissionv1.AdmissionRe
 
 	if req.Operation == admissionv1.Delete {
 		if user.Annotations[users.UserAnnotationOwnerRole] == "owner" {
-			resp.Allowed = false
-			resp.Result = &metav1.Status{
-				Message: fmt.Sprintf("user %s with role[owner] can not be deleted", user.Name),
+			return rejectUserChange(req, fmt.Sprintf("owner %s cannot be deleted", user.Name))
+		}
+		if isDirectoryUser(&user) || user.Annotations[users.UserAnnotationSyncToLldapKey] == "true" {
+			if !validDirectoryUUID(user.Annotations[users.DirectoryUUIDAnnotation]) {
+				return rejectUserChange(req, "directory users require a linked LLDAP UUID before deletion")
 			}
-			return resp
+			if !slices.Contains(user.Finalizers, users.UserFinalizer) {
+				return rejectUserChange(req, "directory users require the app-service finalizer before deletion")
+			}
 		}
 		return resp
+	}
+	if req.Operation == admissionv1.Update {
+		var old iamv1alpha2.User
+		if err := json.Unmarshal(req.OldObject.Raw, &old); err != nil {
+			return h.sidecarWebhook.AdmissionError(req.UID, err)
+		}
+		if reason := userUpdateDenial(req.UserInfo.Username, &old, &user); reason != "" {
+			return rejectUserChange(req, reason)
+		}
+		return resp
+	}
+	if reason := userCreateDenial(req, &user); reason != "" {
+		return rejectUserChange(req, reason)
 	}
 
 	// Check if user already exists
@@ -1525,6 +1543,9 @@ func (h *Handler) validateUser(ctx context.Context, req *admissionv1.AdmissionRe
 		}
 	}
 	if v, _ := user.Annotations[users.UserAnnotationIsEphemeral]; v == "false" || v == "" {
+		return resp
+	}
+	if v, _ := user.Annotations[users.UserAnnotationSyncedToLldapKeyy]; v == "true" {
 		return resp
 	}
 
@@ -1562,14 +1583,6 @@ func (h *Handler) validateUser(ctx context.Context, req *admissionv1.AdmissionRe
 		resp.Allowed = false
 		resp.Result = &metav1.Status{
 			Message: fmt.Sprintf("invalid owner role: %s", ownerRole),
-		}
-		return resp
-	}
-	err = users.ValidateResourceLimits(&user)
-	if err != nil {
-		resp.Allowed = false
-		resp.Result = &metav1.Status{
-			Message: fmt.Sprintf("invalid cpu or memory limit: %s", err),
 		}
 		return resp
 	}

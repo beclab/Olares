@@ -3,7 +3,7 @@ package apiserver
 import (
 	"context"
 	"fmt"
-	"os"
+	"net/http"
 	"strings"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/apiserver/api"
@@ -16,9 +16,9 @@ import (
 	iamv1alpha2 "github.com/beclab/api/iam/v1alpha2"
 	"github.com/beclab/api/users/reserved"
 	"github.com/emicklei/go-restful/v3"
+	"github.com/google/uuid"
 	"github.com/pkg/errors"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
@@ -27,9 +27,6 @@ import (
 	"k8s.io/klog/v2"
 	"k8s.io/utils/pointer"
 )
-
-const userAnnotationLimitsCpuKey = "bytetrade.io/user-cpu-limit"
-const userAnnotationLimitsMemoryKey = "bytetrade.io/user-memory-limit"
 
 func (h *Handler) userResourceStatus(req *restful.Request, resp *restful.Response) {
 	username := req.PathParameter(ParamUserName)
@@ -85,163 +82,181 @@ type UserCreateRequest struct {
 	Email       string `json:"email"`
 	Password    string `json:"password"`
 	Description string `json:"description"`
-	MemoryLimit string `json:"memory_limit"`
-	CpuLimit    string `json:"cpu_limit"`
 }
 
-type UserCreateOption struct {
-	UserCreateRequest
-	TerminusName string
+func (h *Handler) authorizeUserWrite(req *restful.Request, resp *restful.Response) (string, bool) {
+	actor, _ := req.Attribute(constants.UserContextAttribute).(string)
+	if actor == "" {
+		api.HandleUnauthorized(resp, req, errors.New("no authenticated user"))
+		return "", false
+	}
+	var user iamv1alpha2.User
+	if err := h.ctrlClient.Get(req.Request.Context(), types.NamespacedName{Name: actor}, &user); err != nil {
+		if apierrors.IsNotFound(err) {
+			api.HandleForbidden(resp, req, errors.New("user management requires an owner or admin"))
+		} else {
+			api.HandleError(resp, req, err)
+		}
+		return "", false
+	}
+	role := user.Annotations[users.UserAnnotationOwnerRole]
+	if !user.DeletionTimestamp.IsZero() || (role != "owner" && role != "admin") {
+		api.HandleForbidden(resp, req, errors.New("user management requires an owner or admin"))
+		return "", false
+	}
+	return actor, true
+}
+
+func handleDirectoryUserError(req *restful.Request, resp *restful.Response, err error) {
+	var status *users.DirectoryStatusError
+	if errors.As(err, &status) {
+		switch status.Status {
+		case http.StatusBadRequest, http.StatusForbidden, http.StatusNotFound, http.StatusConflict, http.StatusServiceUnavailable:
+			api.HandleError(resp, req, restful.NewError(status.Status, status.Error()))
+			return
+		}
+	}
+	api.HandleError(resp, req, restful.NewError(http.StatusBadGateway, "Authelia user API request failed"))
 }
 
 func (h *Handler) createUser(req *restful.Request, resp *restful.Response) {
-	owner := req.Attribute(constants.UserContextAttribute).(string)
-
+	creator, allowed := h.authorizeUserWrite(req, resp)
+	if !allowed {
+		return
+	}
 	var userReq UserCreateRequest
-	err := req.ReadEntity(&userReq)
-	if err != nil {
-		api.HandleBadRequest(resp, req, errors.Errorf("user create: %v", err))
+	if err := req.ReadEntity(&userReq); err != nil {
+		api.HandleBadRequest(resp, req, errors.New("invalid user create request"))
 		return
 	}
-
-	//// Basic field validation
-	if userReq.Name == "" || userReq.Password == "" {
-		api.HandleBadRequest(resp, req, errors.New("user create: no username or password provided"))
-		return
-	}
-
-	if userReq.MemoryLimit == "" {
-		api.HandleBadRequest(resp, req, errors.New("user create: memory_limit cannot be empty"))
-		return
-	}
-
-	if userReq.CpuLimit == "" {
-		api.HandleBadRequest(resp, req, errors.New("user create: cpu_limit cannot be empty"))
-		return
-	}
-
-	if userReq.OwnerRole == "" || (userReq.OwnerRole != "owner" && userReq.OwnerRole != "admin" && userReq.OwnerRole != "normal") {
-		api.HandleBadRequest(resp, req, errors.New("user create: invalid owner_role"))
-		return
-	}
-
 	username, _, _ := strings.Cut(userReq.Name, "@")
+	if username == "" || len(userReq.Password) < 8 {
+		api.HandleBadRequest(resp, req, errors.New("username and an initial password of at least 8 characters are required"))
+		return
+	}
+	if userReq.OwnerRole != "admin" && userReq.OwnerRole != "normal" {
+		api.HandleBadRequest(resp, req, errors.New("owner_role must be admin or normal"))
+		return
+	}
 	if err := reserved.ValidateUsername(username); err != nil {
 		api.HandleBadRequest(resp, req, fmt.Errorf("user create: %w", err))
 		return
 	}
-
-	var olaresName users.OlaresName
-	if strings.Contains(userReq.Name, "@") {
-		olaresName = users.OlaresName(strings.ToLower(userReq.Name))
-	} else {
-		olares, err := utils.GetTerminus(req.Request.Context(), h.ctrlClient)
-		if err != nil {
-			api.HandleError(resp, req, err)
-			return
-		}
-		domainName := olares.Spec.Settings["domainName"]
-		if domainName == "" {
-			api.HandleError(resp, req, errors.New("empty domainName"))
-			return
-		}
-		olaresName = users.NewOlaresName(username, domainName)
-	}
-
-	user := iamv1alpha2.User{
-		TypeMeta: metav1.TypeMeta{
-			APIVersion: iamv1alpha2.SchemeGroupVersion.String(),
-			Kind:       iamv1alpha2.ResourceKindUser,
-		},
-		ObjectMeta: metav1.ObjectMeta{
-			Name: username,
-			Annotations: map[string]string{
-				"iam.kubesphere.io/uninitialized":   "true",
-				users.AnnotationUserCreator:         owner,
-				users.UserAnnotationUninitialized:   "true",
-				users.UserAnnotationOwnerRole:       userReq.OwnerRole,
-				users.UserAnnotationIsEphemeral:     "true", // add is-ephemeral flag, 'true' it means need temporary domain
-				users.UserAnnotationTerminusNameKey: string(olaresName),
-				users.UserLauncherAuthPolicy:        "two_factor",
-				users.UserLauncherAccessLevel:       "1",
-				users.UserAnnotationLimitsMemoryKey: userReq.MemoryLimit,
-				users.UserAnnotationLimitsCpuKey:    userReq.CpuLimit,
-				"iam.kubesphere.io/sync-to-lldap":   "true",
-				"iam.kubesphere.io/synced-to-lldap": "false",
-			},
-		},
-		Spec: iamv1alpha2.UserSpec{
-			DisplayName:     userReq.DisplayName,
-			Email:           string(olaresName),
-			InitialPassword: userReq.Password,
-			Description:     userReq.Description,
-		},
-	}
-	if userReq.OwnerRole == "owner" || userReq.OwnerRole == "admin" {
-		user.Spec.Groups = append(user.Spec.Groups, "lldap_admin")
-	}
-	err = h.ctrlClient.Create(req.Request.Context(), &user)
+	ctx := req.Request.Context()
+	olaresName, err := utils.ResolveOlaresName(ctx, h.ctrlClient, userReq.Name)
 	if err != nil {
 		api.HandleError(resp, req, err)
 		return
 	}
-
+	if userReq.Email == "" {
+		userReq.Email = string(olaresName)
+	}
+	capacity, err := users.CheckClusterPodCapacity(ctx, h.ctrlClient)
+	if err != nil {
+		api.HandleError(resp, req, err)
+		return
+	}
+	if !capacity {
+		api.HandleBadRequest(resp, req, errors.New("insufficient cluster pod capacity to create a user"))
+		return
+	}
+	user, err := h.userDirectory.Create(ctx, users.DirectoryCreateRequest{
+		Source: users.DirectorySourceAppService, Username: username, OlaresName: string(olaresName), Email: userReq.Email,
+		DisplayName: userReq.DisplayName, Role: userReq.OwnerRole, Creator: creator, Password: userReq.Password,
+	})
+	if err != nil {
+		handleDirectoryUserError(req, resp, err)
+		return
+	}
 	resp.WriteAsJson(map[string]interface{}{
 		"code": 200,
-		"data": map[string]string{
-			"name": username,
-		},
+		"data": map[string]string{"name": user.Username, "uuid": user.UUID},
 	})
-	return
 }
 
 func (h *Handler) deleteUser(req *restful.Request, resp *restful.Response) {
-	owner := req.Attribute(constants.UserContextAttribute).(string)
-
-	username := req.PathParameter("user")
+	deleter, allowed := h.authorizeUserWrite(req, resp)
+	if !allowed {
+		return
+	}
+	username := req.PathParameter(ParamUserName)
 	if username == "" {
 		api.HandleBadRequest(resp, req, errors.New("user delete: no username provided"))
 		return
 	}
-
+	ctx := req.Request.Context()
+	expectedUUID := req.QueryParameter("uuid")
+	if expectedUUID != "" {
+		parsed, err := uuid.Parse(expectedUUID)
+		if err != nil || parsed.String() != expectedUUID || parsed == uuid.Nil {
+			api.HandleBadRequest(resp, req, errors.New("uuid must be a valid directory user UUID"))
+			return
+		}
+	}
 	var user iamv1alpha2.User
-	err := h.ctrlClient.Get(req.Request.Context(), types.NamespacedName{Name: username}, &user)
-	if err != nil && !apierrors.IsNotFound(err) {
-		api.HandleError(resp, req, err)
+	crErr := h.ctrlClient.Get(ctx, types.NamespacedName{Name: username}, &user)
+	if crErr != nil && !apierrors.IsNotFound(crErr) {
+		api.HandleError(resp, req, crErr)
 		return
 	}
-	if err != nil {
-		api.HandleBadRequest(resp, req, fmt.Errorf("user %s not found", username))
-		return
-	}
+	crUUID := user.Annotations[users.DirectoryUUIDAnnotation]
 	if user.Annotations[users.UserAnnotationOwnerRole] == "owner" {
-		api.HandleForbidden(resp, req, fmt.Errorf("user %s with role[owner] can not be deleted", user.Name))
+		api.HandleForbidden(resp, req, fmt.Errorf("owner %s cannot be deleted", username))
 		return
 	}
-
-	user.Annotations[users.AnnotationUserDeleter] = owner
-	err = h.ctrlClient.Update(req.Request.Context(), &user)
+	if expectedUUID != "" && crUUID != "" && expectedUUID != crUUID {
+		api.HandleConflict(resp, req, errors.New("directory user UUID changed"))
+		return
+	}
+	directoryUser, err := h.userDirectory.Get(ctx, username)
 	if err != nil {
-		api.HandleError(resp, req, err)
+		var status *users.DirectoryStatusError
+		if errors.As(err, &status) && status.Status == http.StatusNotFound && crErr == nil {
+			if !user.DeletionTimestamp.IsZero() && crUUID != "" && (expectedUUID == "" || expectedUUID == crUUID) {
+				writeUserDeleteResponse(resp, username)
+			} else {
+				api.HandleConflict(resp, req, errors.New("directory user is pending synchronization or deletion"))
+			}
+			return
+		}
+		handleDirectoryUserError(req, resp, err)
 		return
 	}
+	if directoryUser.Role == "owner" {
+		api.HandleForbidden(resp, req, fmt.Errorf("owner %s cannot be deleted", username))
+		return
+	}
+	if crErr != nil || crUUID == "" || crUUID != directoryUser.UUID ||
+		(expectedUUID != "" && expectedUUID != directoryUser.UUID) {
+		api.HandleConflict(resp, req, errors.New("unable to match the User CR to the directory user"))
+		return
+	}
+	if user.DeletionTimestamp.IsZero() && (user.Status.State == "Creating" || user.Status.State == "") {
+		api.HandleConflict(resp, req, fmt.Errorf("user %s is being created", username))
+		return
+	}
+	if user.DeletionTimestamp.IsZero() && user.Annotations[users.AnnotationUserDeleter] != deleter {
+		if user.Annotations == nil {
+			user.Annotations = make(map[string]string)
+		}
+		user.Annotations[users.AnnotationUserDeleter] = deleter
+		if err := h.ctrlClient.Update(ctx, &user); err != nil {
+			api.HandleError(resp, req, err)
+			return
+		}
+	}
+	if err := h.userDirectory.Delete(ctx, username, directoryUser.UUID); err != nil {
+		handleDirectoryUserError(req, resp, err)
+		return
+	}
+	writeUserDeleteResponse(resp, username)
+}
 
-	if user.Status.State == "Creating" {
-		api.HandleBadRequest(resp, req, fmt.Errorf("user %s is under creating", username))
-		return
-	}
-	err = h.ctrlClient.Delete(req.Request.Context(), &user)
-	if err != nil && !apierrors.IsNotFound(err) {
-		api.HandleError(resp, req, err)
-		return
-	}
+func writeUserDeleteResponse(resp *restful.Response, username string) {
 	resp.WriteAsJson(map[string]interface{}{
 		"code": 200,
-		"data": map[string]string{
-			"name": username,
-		},
+		"data": map[string]string{"name": username},
 	})
-	return
 }
 
 func (h *Handler) userStatus(req *restful.Request, resp *restful.Response) {
@@ -311,66 +326,6 @@ func (h *Handler) getUserDomainType(user *iamv1alpha2.User) (bool, string, error
 	return false, "", nil
 }
 
-type UserResourceLimit struct {
-	MemoryLimit string `json:"memory_limit"`
-	CpuLimit    string `json:"cpu_limit"`
-}
-
-func (h *Handler) handleUpdateUserLimits(req *restful.Request, resp *restful.Response) {
-	var userResourceLimits UserResourceLimit
-	if err := req.ReadEntity(&userResourceLimits); err != nil {
-		api.HandleBadRequest(resp, req, errors.Errorf("update user's resource limit: %v", err))
-		return
-	}
-
-	memory, err := resource.ParseQuantity(userResourceLimits.MemoryLimit)
-	if err != nil {
-		api.HandleBadRequest(resp, req, errors.New("user create: invalid format of memory limit"))
-		return
-	}
-
-	cpu, err := resource.ParseQuantity(userResourceLimits.CpuLimit)
-	if err != nil {
-		api.HandleBadRequest(resp, req, errors.New("user create: invalid format of cpu limit"))
-		return
-	}
-
-	defaultMemoryLimit, _ := resource.ParseQuantity(os.Getenv("USER_DEFAULT_MEMORY_LIMIT"))
-	defaultCpuLimit, _ := resource.ParseQuantity(os.Getenv("USER_DEFAULT_CPU_LIMIT"))
-
-	if defaultMemoryLimit.CmpInt64(int64(memory.AsApproximateFloat64())) > 0 {
-		api.HandleBadRequest(resp, req, errors.Errorf("user create: memory limit can not less than %s",
-			defaultMemoryLimit.String()))
-		return
-	}
-
-	if defaultCpuLimit.CmpInt64(int64(cpu.AsApproximateFloat64())) > 0 {
-		api.HandleBadRequest(resp, req, errors.Errorf("user create: cpu limit can not less than %s core",
-			defaultCpuLimit.String()))
-		return
-	}
-
-	username := req.PathParameter("user")
-	var user iamv1alpha2.User
-	err = h.ctrlClient.Get(req.Request.Context(), types.NamespacedName{Name: username}, &user)
-	if err != nil {
-		api.HandleError(resp, req, errors.Errorf("get user err: %v", err))
-		return
-	}
-
-	user.Annotations[userAnnotationLimitsMemoryKey] = userResourceLimits.MemoryLimit
-	user.Annotations[userAnnotationLimitsCpuKey] = userResourceLimits.CpuLimit
-	err = h.ctrlClient.Update(req.Request.Context(), &user)
-	if err != nil {
-		api.HandleError(resp, req, errors.Errorf("update user err: %v", err))
-		return
-	}
-	resp.WriteAsJson(map[string]interface{}{
-		"code": 200,
-	})
-
-}
-
 func (h *Handler) handleUsers(req *restful.Request, resp *restful.Response) {
 	var userList iamv1alpha2.UserList
 	err := h.ctrlClient.List(req.Request.Context(), &userList)
@@ -400,13 +355,6 @@ func (h *Handler) handleUsers(req *restful.Request, resp *restful.Response) {
 
 		if avatar, ok := user.Annotations[users.UserAvatar]; ok {
 			u.Avatar = avatar
-		}
-
-		if memoryLimit, ok := user.Annotations[users.UserAnnotationLimitsMemoryKey]; ok {
-			u.MemoryLimit = memoryLimit
-		}
-		if cpuLimit, ok := user.Annotations[users.UserAnnotationLimitsCpuKey]; ok {
-			u.CpuLimit = cpuLimit
 		}
 
 		if user.Status.LastLoginTime != nil {
@@ -443,6 +391,7 @@ func (h *Handler) handleUser(req *restful.Request, resp *restful.Response) {
 
 	u := UserInfo{
 		UID:               string(user.UID),
+		UUID:              user.Annotations[users.DirectoryUUIDAnnotation],
 		Name:              user.Name,
 		DisplayName:       user.Spec.DisplayName,
 		Description:       user.Spec.Description,
@@ -457,13 +406,6 @@ func (h *Handler) handleUser(req *restful.Request, resp *restful.Response) {
 
 	if avatar, ok := user.Annotations[users.UserAvatar]; ok {
 		u.Avatar = avatar
-	}
-
-	if memoryLimit, ok := user.Annotations[users.UserAnnotationLimitsMemoryKey]; ok {
-		u.MemoryLimit = memoryLimit
-	}
-	if cpuLimit, ok := user.Annotations[users.UserAnnotationLimitsCpuKey]; ok {
-		u.CpuLimit = cpuLimit
 	}
 
 	if user.Status.LastLoginTime != nil {
@@ -512,6 +454,7 @@ func getWizardComplete(user *iamv1alpha2.User) bool {
 
 type UserInfo struct {
 	UID               string `json:"uid"`
+	UUID              string `json:"uuid,omitempty"`
 	Name              string `json:"name"`
 	DisplayName       string `json:"display_name"`
 	Description       string `json:"description"`
@@ -526,7 +469,4 @@ type UserInfo struct {
 	WizardComplete bool   `json:"wizard_complete"`
 
 	Roles []string `json:"roles"`
-
-	MemoryLimit string `json:"memory_limit"`
-	CpuLimit    string `json:"cpu_limit"`
 }

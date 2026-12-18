@@ -64,8 +64,7 @@ func (h *HelmOpsV3) Install() error {
 		return err
 	}
 
-	if err = h.EnsureOlaresCLICredential(); err != nil {
-		klog.Errorf("Failed to provision olares-cli credential err=%v", err)
+	if err = h.PrepareAppPermissions(); err != nil {
 		return err
 	}
 

@@ -133,8 +133,12 @@ func (h *HelmOps) Uninstall_(client kubernetes.Interface, actionConfig *action.C
 	// Also covers the install-failure path, which tears down through the same
 	// call, so a grant minted for an install that never finished is revoked
 	// instead of outliving it.
-	h.ReleaseOlaresCLICredential()
-
+	if namespace == h.app.Namespace && releaseName == h.app.AppName {
+		if err := h.ReleaseOlaresCLICredential(); err != nil {
+			return err
+		}
+		return h.setUserDirectoryPermission(client, false)
+	}
 	return nil
 }
 

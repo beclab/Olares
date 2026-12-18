@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"reflect"
 
 	admissionregv1 "k8s.io/api/admissionregistration/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -37,7 +38,8 @@ func (wh *Webhook) registrations() []registration {
 	}
 }
 
-// Register creates missing configurations, upgrades versioned policies and repairs target/CA drift.
+// Register creates missing managed configurations, upgrades versioned policies,
+// and repairs target/CA drift and outdated rules on the managed User webhook.
 // Unchanged configurations and third-party objects are never rewritten.
 func (wh *Webhook) Register(ctx context.Context) error {
 	clone := *wh
@@ -120,6 +122,10 @@ func (wh *Webhook) registrationNeeded(ctx context.Context, item registration, ca
 			return false, err
 		}
 		for _, entry := range current.Webhooks {
+			if item.name == userValidatingWebhookName && entry.Name == userValidatingWebhookFullName &&
+				!reflect.DeepEqual(entry.Rules, userValidationRules()) {
+				return true, nil
+			}
 			configs = append(configs, entry.ClientConfig)
 		}
 	}
@@ -135,8 +141,8 @@ func (wh *Webhook) registrationNeeded(ctx context.Context, item registration, ca
 	return false, nil
 }
 
-// Existing policy, rules, selectors and metadata remain intact. Only clientConfig
-// is repaired; the full builders are used when a managed object/entry is missing.
+// Existing policies, selectors and metadata remain intact. ClientConfig and
+// the managed User webhook rules are repaired in place.
 func (wh *Webhook) repairRegistration(ctx context.Context, item registration, ca []byte) error {
 	port := int32(8433)
 	path := "/app-service/v1" + item.path
@@ -172,6 +178,9 @@ func (wh *Webhook) repairRegistration(ctx context.Context, item registration, ca
 	}
 	for i := range current.Webhooks {
 		current.Webhooks[i].ClientConfig = desired
+		if item.name == userValidatingWebhookName && current.Webhooks[i].Name == userValidatingWebhookFullName {
+			current.Webhooks[i].Rules = userValidationRules()
+		}
 	}
 	_, err = resources.Update(ctx, current, metav1.UpdateOptions{})
 	return err

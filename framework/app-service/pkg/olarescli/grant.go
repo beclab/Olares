@@ -1,22 +1,27 @@
 package olarescli
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net/http"
 	"strings"
+	"sync"
 
+	"github.com/google/uuid"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/client-go/kubernetes"
-	"k8s.io/klog/v2"
+	"k8s.io/client-go/util/retry"
 )
 
 const (
 	// CredentialSecretName is the Secret the pod webhook mounts. It lives in
-	// the app's own namespace; uninstall revokes by presenting the same
-	// refresh_token that the mount exposes.
+	// the app's own namespace.
 	CredentialSecretName = "olares-cli-credential"
 
 	// CredentialMountPath is where the Secret is mounted, read-only.
@@ -35,9 +40,16 @@ const (
 	managedByLabel = "app.kubernetes.io/managed-by"
 	managedByValue = "app-service"
 	appLabel       = "applications.app.bytetrade.io/name"
+
+	installationIDAnnotation = "bytetrade.io/installation-id"
+	credentialSIDAnnotation  = "bytetrade.io/credential-sid"
+	clientIDAnnotation       = "bytetrade.io/client_id"
 )
 
-// Store reads and writes the credential Secret that backs a grant.
+// The StatefulSet has one app-service replica. Coordinate credential writes,
+// revocation and orphan scans across all Store instances in that replica.
+var credentialOperations sync.Mutex
+
 type Store struct {
 	client kubernetes.Interface
 	cli    *Client
@@ -47,141 +59,199 @@ func NewStore(client kubernetes.Interface, cli *Client) *Store {
 	return &Store{client: client, cli: cli}
 }
 
-// EnsureCredential returns the app's existing grant Secret, minting one if
-// there is none. The Secret is written into the app's own namespace so the
-// pod webhook can mount it directly.
-//
-// Reusing the existing grant matters: install is a retry path, and a fresh
-// token on every attempt would leave the earlier ones valid for a decade with
-// nothing left pointing at them.
-func (s *Store) EnsureCredential(ctx context.Context, app, owner, olaresID, appNamespace string) (*Grant, error) {
-	app = strings.TrimSpace(app)
-	olaresID = strings.TrimSpace(olaresID)
-	if app == "" {
-		return nil, fmt.Errorf("olares-cli credential: empty appName")
-	}
-	if olaresID == "" {
-		return nil, fmt.Errorf("olares-cli credential: empty olaresId for user %s", owner)
-	}
-
-	secrets := s.client.CoreV1().Secrets(appNamespace)
-
-	existing, err := secrets.Get(ctx, CredentialSecretName, metav1.GetOptions{})
-	replaceIncomplete := false
-	if err == nil {
-		if grant, ok := grantFromSecret(existing); ok {
-			return grant, nil
-		}
-		klog.Warningf("olares-cli credential secret %s/%s is incomplete, re-deriving",
-			appNamespace, CredentialSecretName)
-		replaceIncomplete = true
-	} else if !apierrors.IsNotFound(err) {
-		return nil, err
-	}
-
-	grant, err := s.cli.Derive(ctx, owner, fmt.Sprintf("app:%s:%s", app, owner))
-	if err != nil {
-		return nil, err
-	}
-	grant.OlaresID = olaresID
-	grant.AppName = app
-
-	if err = s.writeSecret(ctx, existing, app, appNamespace, grant, replaceIncomplete); err != nil {
-		s.revokeQuietly(ctx, grant.RefreshToken)
-		return nil, err
-	}
-	return grant, nil
+func credentialIdentity(app, owner, olaresID string) bool {
+	username, domain, ok := strings.Cut(olaresID, "@")
+	return len(validation.IsDNS1123Subdomain(app)) == 0 && len(validation.IsDNS1123Subdomain(owner)) == 0 &&
+		ok && username == owner && domain != ""
 }
 
-func (s *Store) writeSecret(ctx context.Context, existing *corev1.Secret, app, appNamespace string, grant *Grant, update bool) error {
-	raw, err := encodeCredentialFile(grant)
-	if err != nil {
-		return err
+func (s *Store) EnsureCredential(ctx context.Context, app, owner, olaresID, namespace string) (*Grant, error) {
+	if !credentialIdentity(app, owner, olaresID) {
+		return nil, fmt.Errorf("invalid application or owner identity for application credential")
 	}
-	secret := &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      CredentialSecretName,
-			Namespace: appNamespace,
-			Labels: map[string]string{
-				managedByLabel: managedByValue,
-				appLabel:       app,
-			},
-		},
-		Type: corev1.SecretTypeOpaque,
-		Data: map[string][]byte{
-			KeyCredentialFile: raw,
-		},
+	credentialOperations.Lock()
+	defer credentialOperations.Unlock()
+
+	secret, err := s.installationSecret(ctx, namespace, app)
+	if err != nil {
+		return nil, err
+	}
+	input := credentialRequest{Username: owner, AppName: app, InstallationID: secret.Annotations[installationIDAnnotation]}
+	stored, complete := grantFromSecret(secret)
+	if complete && ((stored.AppName != "" && stored.AppName != app) || !credentialIdentity(app, owner, stored.OlaresID)) {
+		return nil, fmt.Errorf("credential Secret does not belong to this application and owner")
+	}
+	active, err := s.cli.list(ctx, owner)
+	if err != nil {
+		return nil, err
+	}
+	bound, err := findInstallation(active, input, secret.Annotations[credentialSIDAnnotation])
+	if err != nil {
+		return nil, err
+	}
+	if complete && stored.SID == "" {
+		// The active install request supplies the name for old files missing it.
+		// Authelia still checks the original credential before it can be kept.
+		claimed, err := s.claim(ctx, secret, input, stored)
+		if err == nil || bound != "" || !expiredLegacyCredential(err) {
+			return claimed, err
+		}
+	}
+	if complete && stored.SID != "" && stored.SID == bound {
+		stored.ClientID = input.clientID()
+		raw := secret.Data[KeyCredentialFile]
+		missingAppName := stored.AppName == ""
+		if missingAppName {
+			stored.AppName = app
+			raw, err = encodeCredentialFile(stored)
+			if err != nil {
+				return nil, err
+			}
+		}
+		if missingAppName || secret.Annotations[clientIDAnnotation] != stored.ClientID {
+			if err := s.saveCredential(ctx, secret, app, stored.SID, stored.ClientID, raw); err != nil {
+				return nil, err
+			}
+		}
+		return stored, nil
 	}
 
-	secrets := s.client.CoreV1().Secrets(appNamespace)
-	if update {
-		secret.ObjectMeta.ResourceVersion = existing.ResourceVersion
+	// A live binding without a usable Secret can be left by an interrupted
+	// issue or write. Replace it through Authelia so only one SID remains valid.
+	input.PreviousSID = bound
+	issued, err := s.cli.submit(ctx, input)
+	if err != nil {
+		return nil, err
+	}
+	issued.OlaresID, issued.AppName = olaresID, app
+	raw, err := encodeCredentialFile(issued)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.saveCredential(ctx, secret, app, issued.SID, issued.ClientID, raw); err != nil {
+		// A timed-out Secret update can have committed. The next attempt
+		// checks both the stored Secret and the active installation binding.
+		return nil, err
+	}
+	return issued, nil
+}
+
+func expiredLegacyCredential(err error) bool {
+	var status *credentialAPIError
+	return errors.As(err, &status) && status.Status == http.StatusNotFound
+}
+
+func findInstallation(active []Grant, input credentialRequest, storedSID string) (string, error) {
+	var bound string
+	for _, grant := range active {
+		if grant.SID == storedSID && grant.ClientID != input.clientID() {
+			return "", fmt.Errorf("stored SID belongs to a different application installation")
+		}
+		if grant.ClientID == input.clientID() {
+			if bound != "" {
+				return "", fmt.Errorf("multiple credentials are bound to this application installation")
+			}
+			bound = grant.SID
+		}
+	}
+	return bound, nil
+}
+
+func (s *Store) installationSecret(ctx context.Context, namespace, app string) (*corev1.Secret, error) {
+	secrets := s.client.CoreV1().Secrets(namespace)
+	var secret *corev1.Secret
+	err := retry.OnError(retry.DefaultRetry, func(err error) bool {
+		return apierrors.IsConflict(err) || apierrors.IsAlreadyExists(err)
+	}, func() error {
+		var err error
+		secret, err = secrets.Get(ctx, CredentialSecretName, metav1.GetOptions{})
+		if apierrors.IsNotFound(err) {
+			secret, err = secrets.Create(ctx, &corev1.Secret{
+				ObjectMeta: metav1.ObjectMeta{
+					Name: CredentialSecretName, Namespace: namespace,
+					Labels:      map[string]string{managedByLabel: managedByValue, appLabel: app},
+					Annotations: map[string]string{installationIDAnnotation: uuid.NewString()},
+				},
+				Type: corev1.SecretTypeOpaque,
+			}, metav1.CreateOptions{})
+			return err
+		}
+		if err != nil {
+			return err
+		}
+		if !secret.DeletionTimestamp.IsZero() || (secret.Labels[appLabel] != "" && secret.Labels[appLabel] != app) {
+			return fmt.Errorf("credential Secret cannot be used by this installation")
+		}
+		if id := secret.Annotations[installationIDAnnotation]; id != "" {
+			if len(validation.IsDNS1123Label(id)) != 0 {
+				return fmt.Errorf("credential Secret has an invalid installation identifier")
+			}
+			return nil
+		}
+		if secret.Annotations == nil {
+			secret.Annotations = make(map[string]string)
+		}
+		secret.Annotations[installationIDAnnotation] = uuid.NewString()
+		secret, err = secrets.Update(ctx, secret, metav1.UpdateOptions{})
+		return err
+	})
+	return secret, err
+}
+
+func (s *Store) claim(ctx context.Context, secret *corev1.Secret, input credentialRequest, stored *Grant) (*Grant, error) {
+	input.RefreshToken = stored.RefreshToken
+	claimed, err := s.cli.submit(ctx, input)
+	if err != nil {
+		return nil, err
+	}
+	raw := secret.Data[KeyCredentialFile]
+	if stored.AppName == "" {
+		stored.AppName = input.AppName
+		raw, err = encodeCredentialFile(stored)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if err := s.saveCredential(ctx, secret, input.AppName, claimed.SID, claimed.ClientID, raw); err != nil {
+		return nil, err
+	}
+	claimed.OlaresID, claimed.AppName, claimed.RefreshToken = stored.OlaresID, stored.AppName, stored.RefreshToken
+	return claimed, nil
+}
+
+func (s *Store) saveCredential(ctx context.Context, before *corev1.Secret, app, sid, clientID string, raw []byte) error {
+	secrets := s.client.CoreV1().Secrets(before.Namespace)
+	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		secret, err := secrets.Get(ctx, before.Name, metav1.GetOptions{})
+		if err != nil {
+			return err
+		}
+		if secret.UID != before.UID || !secret.DeletionTimestamp.IsZero() ||
+			secret.Annotations[installationIDAnnotation] != before.Annotations[installationIDAnnotation] {
+			return fmt.Errorf("application credential Secret installation changed")
+		}
+		if secret.Annotations[credentialSIDAnnotation] == sid && secret.Annotations[clientIDAnnotation] == clientID &&
+			bytes.Equal(secret.Data[KeyCredentialFile], raw) {
+			return nil
+		}
+		if secret.Annotations[credentialSIDAnnotation] != before.Annotations[credentialSIDAnnotation] ||
+			secret.Annotations[clientIDAnnotation] != before.Annotations[clientIDAnnotation] ||
+			!bytes.Equal(secret.Data[KeyCredentialFile], before.Data[KeyCredentialFile]) {
+			return fmt.Errorf("application credential Secret contents changed")
+		}
+		secret.Annotations[credentialSIDAnnotation] = sid
+		secret.Annotations[clientIDAnnotation] = clientID
+		if secret.Labels == nil {
+			secret.Labels = make(map[string]string)
+		}
+		secret.Labels[managedByLabel], secret.Labels[appLabel] = managedByValue, app
+		if secret.Data == nil {
+			secret.Data = make(map[string][]byte)
+		}
+		secret.Data[KeyCredentialFile] = raw
 		_, err = secrets.Update(ctx, secret, metav1.UpdateOptions{})
 		return err
-	}
-
-	if _, err = secrets.Create(ctx, secret, metav1.CreateOptions{}); err == nil {
-		return nil
-	}
-	if !apierrors.IsAlreadyExists(err) {
-		return err
-	}
-	_, err = secrets.Update(ctx, secret, metav1.UpdateOptions{})
-	return err
-}
-
-// LoadCredential reads the app's credential Secret. A missing Secret is not
-// an error: uninstall runs for apps that never had a grant.
-func (s *Store) LoadCredential(ctx context.Context, appNamespace string) (*Grant, bool, error) {
-	secret, err := s.client.CoreV1().Secrets(appNamespace).
-		Get(ctx, CredentialSecretName, metav1.GetOptions{})
-	if err != nil {
-		if apierrors.IsNotFound(err) {
-			return nil, false, nil
-		}
-		return nil, false, err
-	}
-	grant, ok := grantFromSecret(secret)
-	if !ok {
-		return nil, false, fmt.Errorf("olares-cli credential secret %s/%s is incomplete",
-			secret.Namespace, secret.Name)
-	}
-	return grant, true, nil
-}
-
-// Release revokes the grant in lldap and deletes the credential Secret. It
-// reports the first error but always attempts every step, so a failure to
-// reach lldap still cleans up the Kubernetes side.
-func (s *Store) Release(ctx context.Context, app, owner, appNamespace string) error {
-	var firstErr error
-	fail := func(err error) {
-		if err != nil && firstErr == nil {
-			firstErr = err
-		}
-	}
-
-	if appNamespace == "" {
-		return firstErr
-	}
-
-	grant, found, err := s.LoadCredential(ctx, appNamespace)
-	fail(err)
-	if found {
-		fail(s.cli.Revoke(ctx, grant.RefreshToken))
-	}
-
-	err = s.client.CoreV1().Secrets(appNamespace).
-		Delete(ctx, CredentialSecretName, metav1.DeleteOptions{})
-	if err != nil && !apierrors.IsNotFound(err) {
-		fail(err)
-	}
-	return firstErr
-}
-
-func (s *Store) revokeQuietly(ctx context.Context, refreshToken string) {
-	if err := s.cli.Revoke(ctx, refreshToken); err != nil {
-		klog.Errorf("Failed to revoke orphaned olares-cli grant: %v", err)
-	}
+	})
 }
 
 func encodeCredentialFile(grant *Grant) ([]byte, error) {
@@ -216,10 +286,8 @@ func grantFromSecret(secret *corev1.Secret) (*Grant, bool) {
 	if file.OlaresID == "" {
 		return nil, false
 	}
-	if file.AppName == "" {
-		return nil, false
-	}
 	return &Grant{
+		SID:          secret.Annotations[credentialSIDAnnotation],
 		RefreshToken: token,
 		OlaresID:     file.OlaresID,
 		AppName:      strings.TrimSpace(file.AppName),

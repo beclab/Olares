@@ -9,12 +9,10 @@ import (
 	"time"
 
 	apiserver_api "github.com/beclab/Olares/framework/app-service/pkg/apiserver/api"
-	"github.com/beclab/Olares/framework/app-service/pkg/kubesphere"
 	"github.com/beclab/Olares/framework/app-service/pkg/nodememory"
 	"github.com/prometheus/client_golang/api"
 	apiv1 "github.com/prometheus/client_golang/api/prometheus/v1"
 	"github.com/prometheus/common/model"
-	"k8s.io/apimachinery/pkg/api/resource"
 )
 
 const MeteringDefaultTimeout = 20 * time.Second
@@ -333,27 +331,7 @@ func GetCurUserResource(ctx context.Context, username string) (*ClusterMetrics, 
 		UserName: username,
 	}
 	metrics := p.GetNamedMetrics(ctx, []string{"user_cpu_usage", "user_memory_usage"}, time.Now(), opts)
-	cpuS, err := kubesphere.GetUserCPULimit(ctx, username)
-	if err != nil && err.Error() != "user annotation bytetrade.io/user-cpu-limit not found" {
-		return nil, err
-	}
-	memoryS, err := kubesphere.GetUserMemoryLimit(ctx, username)
-	if err != nil && err.Error() != "user annotation bytetrade.io/user-memory-limit not found" {
-		return nil, err
-	}
-	cpuLimit, memoryLimit := float64(0), float64(0)
-	if cpuS != "" {
-		c, _ := resource.ParseQuantity(cpuS)
-		cpuLimit = c.AsApproximateFloat64()
-	}
-	if memoryS != "" {
-		m, _ := resource.ParseQuantity(memoryS)
-		memoryLimit = m.AsApproximateFloat64()
-	}
 	var userMetrics ClusterMetrics
-	userMetrics.CPU.Total = cpuLimit
-	userMetrics.Memory.Total = memoryLimit
-
 	for _, m := range metrics {
 		switch m.MetricName {
 		case "user_cpu_usage":
@@ -369,13 +347,9 @@ func GetCurUserResource(ctx context.Context, username string) (*ClusterMetrics, 
 	for _, m := range cMetrics {
 		switch m.MetricName {
 		case "cluster_cpu_total":
-			if userMetrics.CPU.Total == 0 {
-				userMetrics.CPU.Total = GetValue(&m)
-			}
+			userMetrics.CPU.Total = GetValue(&m)
 		case "cluster_memory_total":
-			if userMetrics.Memory.Total == 0 {
-				userMetrics.Memory.Total = GetValue(&m)
-			}
+			userMetrics.Memory.Total = GetValue(&m)
 		}
 	}
 

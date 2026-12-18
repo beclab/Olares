@@ -47,12 +47,13 @@ func (h *HelmOpsV2) Upgrade() error {
 		return err
 	}
 
-	err = h.upgrade(values)
+	err = h.UpgradeWithAppPermissions(func() error {
+		return h.upgrade(values)
+	})
 	if err != nil {
 		klog.Errorf("Failed to upgrade app %s err=%v", h.App().AppName, err)
 		return err
 	}
-
 	// just need to add labels to the main ( client ) chart's deployment
 	err = h.AddApplicationLabelsToDeployment()
 	if err != nil {

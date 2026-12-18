@@ -168,6 +168,9 @@ type ApplicationConfig struct {
 	// field to an allowlist, so by the time it reaches here the app has
 	// already been vetted.
 	LoginOlaresCLI bool
+
+	// UserDirectory mirrors permission.userDirectory in OlaresManifest.yaml.
+	UserDirectory bool
 }
 
 func (c *ApplicationConfig) IsMiddleware() bool {

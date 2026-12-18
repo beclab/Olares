@@ -266,6 +266,22 @@ func GetTerminus(ctx context.Context, ctrlClient client.Client) (*sysv1alpha1.Te
 	return &terminus, nil
 }
 
+func ResolveOlaresName(ctx context.Context, ctrlClient client.Client, name string) (users.OlaresName, error) {
+	name = strings.ToLower(name)
+	if strings.Contains(name, "@") {
+		return users.OlaresName(name), nil
+	}
+	olares, err := GetTerminus(ctx, ctrlClient)
+	if err != nil {
+		return "", err
+	}
+	domainName := olares.Spec.Settings["domainName"]
+	if domainName == "" {
+		return "", errors.New("empty domainName")
+	}
+	return users.NewOlaresName(name, domainName), nil
+}
+
 var ArchNameMap = map[int64]string{
 	2:  "Kepler",
 	3:  "Maxwell",

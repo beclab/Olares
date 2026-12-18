@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
-	"strconv"
 	"time"
 
 	natsevent "github.com/beclab/Olares/framework/app-service/pkg/event"
@@ -13,22 +12,14 @@ import (
 	"github.com/beclab/Olares/framework/app-service/pkg/users/activeusers"
 	"github.com/beclab/Olares/framework/app-service/pkg/users/userspace/v1"
 	"github.com/beclab/Olares/framework/app-service/pkg/utils"
-	apputils "github.com/beclab/Olares/framework/app-service/pkg/utils/app"
 	"github.com/beclab/Olares/framework/app-service/pkg/utils/sliceutil"
 
 	iamv1alpha2 "github.com/beclab/api/iam/v1alpha2"
-	"github.com/beclab/lldap-client/pkg/cache/memory"
-	lclient "github.com/beclab/lldap-client/pkg/client"
-	lconfig "github.com/beclab/lldap-client/pkg/config"
-	lapierrors "github.com/beclab/lldap-client/pkg/errors"
-	"github.com/beclab/lldap-client/pkg/generated"
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
-	"k8s.io/apimachinery/pkg/util/sets"
 	"k8s.io/apimachinery/pkg/util/validation"
 	utilwait "k8s.io/apimachinery/pkg/util/wait"
 	applyCorev1 "k8s.io/client-go/applyconfigurations/core/v1"
@@ -49,23 +40,23 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/source"
 )
 
-const (
-	needSyncToLLdapAna = "iam.kubesphere.io/sync-to-lldap"
-	syncedToLLdapAna   = "iam.kubesphere.io/synced-to-lldap"
-	userIndexAna       = "bytetrade.io/user-index"
-	interval           = time.Second
-	timeout            = 15 * time.Second
-)
+var errUserDeletionSuperseded = errors.New("original deleting User no longer matches")
 
-// UserController reconciles a User object
+// UserController reconciles a User object.
 type UserController struct {
 	client.Client
-	KubeConfig  *rest.Config
-	LLdapClient *lclient.Client
+	KubeConfig *rest.Config
+	apiReader  client.Reader
+	directory  interface {
+		Create(context.Context, users.DirectoryCreateRequest) (users.DirectoryUser, error)
+		Delete(context.Context, string, string) error
+	}
 }
 
 // SetupWithManager sets up the controller with the Manager.
 func (r *UserController) SetupWithManager(mgr ctrl.Manager) error {
+	r.directory = users.NewDirectoryClient(r.KubeConfig)
+	r.apiReader = mgr.GetAPIReader()
 	c, err := controller.New("user-controller", mgr, controller.Options{
 		MaxConcurrentReconciles: 1,
 		Reconciler:              r,
@@ -96,14 +87,12 @@ func (r *UserController) SetupWithManager(mgr ctrl.Manager) error {
 			UpdateFunc: func(e event.TypedUpdateEvent[*iamv1alpha2.User]) bool {
 				oldObj := e.ObjectOld
 				newObj := e.ObjectNew
-				oldObj.Spec.InitialPassword = newObj.Spec.InitialPassword
-
-				isDeletionUpdate := newObj.DeletionTimestamp != nil
-				specChanged := !reflect.DeepEqual(oldObj.Spec, newObj.Spec)
-
-				shouldReconcile := isDeletionUpdate || specChanged
-				return shouldReconcile
-				//return true
+				oldSpec := oldObj.Spec
+				if newObj.Spec.InitialPassword == "" {
+					oldSpec.InitialPassword = ""
+				}
+				return newObj.DeletionTimestamp != nil || !reflect.DeepEqual(oldSpec, newObj.Spec) ||
+					oldObj.Annotations[users.UserAnnotationSyncToLldapKey] != newObj.Annotations[users.UserAnnotationSyncToLldapKey]
 			},
 			DeleteFunc: func(e event.TypedDeleteEvent[*iamv1alpha2.User]) bool {
 				return true
@@ -195,57 +184,30 @@ func (r *UserController) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.
 	}
 
 	if user.ObjectMeta.DeletionTimestamp.IsZero() {
-		if !sliceutil.HasString(user.Finalizers, userFinalizer) {
-			user.ObjectMeta.Finalizers = append(user.ObjectMeta.Finalizers, userFinalizer)
+		if !sliceutil.HasString(user.Finalizers, users.UserFinalizer) {
+			user.ObjectMeta.Finalizers = append(user.ObjectMeta.Finalizers, users.UserFinalizer)
 			if updateErr := r.Update(ctx, user); updateErr != nil {
-				klog.Errorf("failed to update user %v", err)
-				return ctrl.Result{}, err
+				klog.Errorf("failed to update user %v", updateErr)
+				return ctrl.Result{}, updateErr
 			}
 		}
 	} else {
-		// The object is being deleted
-		if sliceutil.HasString(user.ObjectMeta.Finalizers, userFinalizer) {
-			if r.LLdapClient != nil {
-				if err = r.waitForDeleteFromLLDAP(user.Name); err != nil {
-					klog.Infof("wait for delete user from lldap failed %v", err)
-					return ctrl.Result{}, err
+		if sliceutil.HasString(user.ObjectMeta.Finalizers, users.UserFinalizer) {
+			if err := r.reconcileUserDeletion(ctx, user); err != nil {
+				if errors.Is(err, errUserDeletionSuperseded) {
+					klog.InfoS("Stopped cleanup for superseded User", "user", user.Name, "uid", user.UID,
+						"directoryUUID", user.Annotations[users.DirectoryUUIDAnnotation])
+					return ctrl.Result{}, nil
 				}
-			}
-			if err = r.deleteRoleBindings(ctx, user); err != nil {
-				klog.V(0).Infof("delete rolebinding failed %v", err)
+				klog.ErrorS(err, "User cleanup will retry", "user", user.Name, "uid", user.UID,
+					"directoryUUID", user.Annotations[users.DirectoryUUIDAnnotation])
 				return ctrl.Result{}, err
 			}
-			err = r.handleUserDeletion(ctx, user)
-			if err != nil {
-				klog.Errorf("failed to delete user resource %v", err)
-				return ctrl.Result{}, err
-			}
-
-			user.Finalizers = sliceutil.RemoveString(user.ObjectMeta.Finalizers, func(item string) bool {
-				return item == userFinalizer
-			})
-			if updateErr := r.Update(ctx, user, &client.UpdateOptions{}); updateErr != nil {
-				klog.Infof("update user failed %v", updateErr)
-				return ctrl.Result{}, updateErr
-			}
-			r.publish("Delete", user.Name, user.Annotations[users.AnnotationUserDeleter])
 		}
 		return ctrl.Result{}, nil
 	}
-	if r.LLdapClient == nil {
-		lldapClient, err := r.getLLdapClient()
-		if err != nil {
-			return ctrl.Result{}, err
-		}
-		r.LLdapClient = lldapClient
-	}
-
-	if r.LLdapClient != nil {
-		if err = r.waitForSyncToLLDAP(user); err != nil {
-			klog.V(0).Infof("wait for sync to lldap failed %v", err)
-			return ctrl.Result{RequeueAfter: time.Second}, nil
-		}
-		klog.V(0).Infof("user %s sync to lldap successes", user.Name)
+	if err = r.syncDirectoryUser(ctx, user); err != nil {
+		return ctrl.Result{}, err
 	}
 
 	if user.Status.State == "" || user.Status.State == "Creating" {
@@ -258,6 +220,72 @@ func (r *UserController) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.
 	return ctrl.Result{}, nil
 }
 
+func (r *UserController) reconcileUserDeletion(ctx context.Context, user *iamv1alpha2.User) error {
+	if _, err := r.readDeletingUser(ctx, user); err != nil {
+		return err
+	}
+	if err := r.deleteDirectoryUser(ctx, user); err != nil {
+		return err
+	}
+	if err := r.deleteRoleBindings(ctx, user); err != nil {
+		return err
+	}
+	if err := r.handleUserDeletion(ctx, user); err != nil {
+		return err
+	}
+	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		latest, err := r.readDeletingUser(ctx, user)
+		if err != nil {
+			return err
+		}
+		latest.Finalizers = sliceutil.RemoveString(latest.Finalizers, func(item string) bool {
+			return item == users.UserFinalizer
+		})
+		if err := r.Update(ctx, latest); err != nil {
+			return err
+		}
+		klog.InfoS("App-service user resource cleanup completed", "user", user.Name, "uid", user.UID,
+			"directoryUUID", user.Annotations[users.DirectoryUUIDAnnotation])
+		r.publish("Delete", latest.Name, latest.Annotations[users.AnnotationUserDeleter])
+		return nil
+	})
+}
+
+func (r *UserController) readDeletingUser(ctx context.Context, original *iamv1alpha2.User) (*iamv1alpha2.User, error) {
+	var current iamv1alpha2.User
+	if err := r.apiReader.Get(ctx, client.ObjectKeyFromObject(original), &current); err != nil {
+		if apierrors.IsNotFound(err) {
+			return nil, errUserDeletionSuperseded
+		}
+		return nil, err
+	}
+	if current.UID != original.UID || current.DeletionTimestamp.IsZero() ||
+		!current.DeletionTimestamp.Equal(original.DeletionTimestamp) ||
+		current.Annotations[users.DirectoryUUIDAnnotation] != original.Annotations[users.DirectoryUUIDAnnotation] ||
+		!sliceutil.HasString(current.Finalizers, users.UserFinalizer) {
+		return nil, errUserDeletionSuperseded
+	}
+	return &current, nil
+}
+
+func (r *UserController) deleteDirectoryUser(ctx context.Context, user *iamv1alpha2.User) error {
+	if user.Annotations[users.UserAnnotationOwnerRole] == "owner" {
+		return fmt.Errorf("owner %s cannot be deleted", user.Name)
+	}
+	uuid := user.Annotations[users.DirectoryUUIDAnnotation]
+	if uuid == "" && user.Annotations[users.UserAnnotationSyncedToLldapKeyy] != "true" &&
+		user.Annotations[users.UserAnnotationSyncToLldapKey] != "true" {
+		return nil
+	}
+	if uuid == "" {
+		return fmt.Errorf("user %s is missing the directory UUID required for deletion", user.Name)
+	}
+	if err := r.directory.Delete(ctx, user.Name, uuid); err != nil {
+		return fmt.Errorf("delete directory user %s through Authelia: %w", user.Name, err)
+	}
+	return nil
+}
+
 func (r *UserController) deleteRoleBindings(ctx context.Context, user *iamv1alpha2.User) error {
 	if len(user.Name) > validation.LabelValueMaxLength {
 		// ignore invalid label value error
@@ -265,6 +293,9 @@ func (r *UserController) deleteRoleBindings(ctx context.Context, user *iamv1alph
 	}
 
 	clusterRoleBinding := &rbacv1.ClusterRoleBinding{}
+	if _, err := r.readDeletingUser(ctx, user); err != nil {
+		return err
+	}
 	err := r.Client.DeleteAllOf(ctx, clusterRoleBinding, client.MatchingLabels{iamv1alpha2.UserReferenceLabel: user.Name})
 	if err != nil {
 		klog.Errorf("failed to delete all of clusterrolebinding %v", err)
@@ -279,8 +310,10 @@ func (r *UserController) deleteRoleBindings(ctx context.Context, user *iamv1alph
 	}
 
 	for _, roleBinding := range roleBindingList.Items {
-		err = r.Client.Delete(ctx, &roleBinding)
-		if err != nil {
+		if _, err := r.readDeletingUser(ctx, user); err != nil {
+			return err
+		}
+		if err := r.Client.Delete(ctx, &roleBinding, client.Preconditions{UID: &roleBinding.UID}); client.IgnoreNotFound(err) != nil {
 			klog.Errorf("failed to delete rolebinding %v", err)
 			return err
 		}
@@ -320,32 +353,6 @@ func (r *UserController) handleUserCreation(ctx context.Context, user *iamv1alph
 		return ctrl.Result{}, updateErr
 	}
 
-	// Validate resource limits
-	klog.Infof("start to validate resource limits.....")
-
-	err = r.validateResourceLimits(user)
-	// invalid resource limit, no need to requeue
-	if err != nil {
-		klog.Errorf("failed to validate resource limits %v", err)
-		updateErr := r.updateUserStatus(ctx, user, "Failed", err.Error())
-		if updateErr != nil {
-			klog.Errorf("failed to update user status: %v", updateErr)
-		}
-		return ctrl.Result{}, updateErr
-	}
-
-	klog.Infof("start to checkResource.....")
-
-	err = r.checkResource(user)
-	if err != nil {
-		klog.Errorf("failed to checkResource %v", err)
-		updateErr := r.updateUserStatus(ctx, user, "Failed", err.Error())
-		if updateErr != nil {
-			klog.Errorf("failed to update user status to Failed %v", updateErr)
-		}
-		return ctrl.Result{}, updateErr
-	}
-
 	// Create user resources
 	err = r.createUserResources(ctx, user)
 	if err != nil {
@@ -371,30 +378,20 @@ func (r *UserController) publish(topic, user, operator string) {
 	natsevent.PublishUserEventToQueue(topic, user, operator)
 }
 
-func (r *UserController) checkResource(user *iamv1alpha2.User) error {
-	metrics, _, err := apputils.GetClusterResource("")
-	if err != nil {
-		return err
-	}
-	memoryLimit := user.Annotations[users.UserAnnotationLimitsMemoryKey]
-
-	memory, _ := resource.ParseQuantity(memoryLimit)
-	if memory.CmpInt64(int64(metrics.Memory.Total-metrics.Memory.Usage)) >= 0 {
-		return fmt.Errorf("unable to create user: Insufficient memory available in the cluster to meet the quota, required is: %.0f bytes, but available is: %.0f bytes", memory.AsApproximateFloat64(), metrics.Memory.Total-metrics.Memory.Usage)
-	}
-	return nil
-}
-
 func (r *UserController) handleUserDeletion(ctx context.Context, user *iamv1alpha2.User) error {
 	klog.Infof("starting user deletion for %s", user.Name)
 
 	// Update status to Deleting if not already
-	if user.Status.State != "Deleting" {
-		updateErr := r.updateUserStatus(ctx, user, "Deleting", "Starting user deletion process")
-		if updateErr != nil {
-			klog.Errorf("failed to update user %v", updateErr)
-			return updateErr
+	if err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		current, err := r.readDeletingUser(ctx, user)
+		if err != nil || current.Status.State == "Deleting" {
+			return err
 		}
+		current.Status.State = "Deleting"
+		current.Status.Reason = "Starting user deletion process"
+		return r.Update(ctx, current)
+	}); err != nil {
+		return err
 	}
 
 	// Clean up user resources
@@ -406,44 +403,18 @@ func (r *UserController) handleUserDeletion(ctx context.Context, user *iamv1alph
 	// wait for user-space, user-system namespace to be deleted
 	userspaceNs := fmt.Sprintf("user-space-%s", user.Name)
 	userSystemNs := fmt.Sprintf("user-system-%s", user.Name)
-	userspaceExist, userSystemExist := true, true
-	err = utilwait.PollImmediate(2*time.Second, 5*time.Minute, func() (done bool, err error) {
-		var ns corev1.Namespace
-		err = r.Get(ctx, types.NamespacedName{Name: userspaceNs}, &ns)
-		if apierrors.IsNotFound(err) {
-			userspaceExist = false
-		}
-		err = r.Get(ctx, types.NamespacedName{Name: userSystemNs}, &ns)
-		if apierrors.IsNotFound(err) {
-			userSystemExist = false
-		}
-		if !userspaceExist && !userSystemExist {
-			return true, nil
-		}
-		return false, nil
-
-	})
-	if err != nil {
-		klog.Errorf("wait for user namespace to deleted failed %v", err)
-		return err
-	}
-	return nil
-}
-
-func (r *UserController) validateResourceLimits(user *iamv1alpha2.User) error {
-	return users.ValidateResourceLimits(user)
-}
-
-func (r *UserController) waitForDeleteFromLLDAP(username string) error {
-	err := utilwait.PollImmediate(interval, timeout, func() (done bool, err error) {
-		err = r.LLdapClient.Users().Delete(context.TODO(), username)
-		if err != nil && lapierrors.IsNotFound(err) {
-			klog.Error(err)
+	return utilwait.PollUntilContextTimeout(ctx, 2*time.Second, 5*time.Minute, true, func(ctx context.Context) (bool, error) {
+		if _, err := r.readDeletingUser(ctx, user); err != nil {
 			return false, err
+		}
+		for _, name := range []string{userspaceNs, userSystemNs} {
+			err := r.apiReader.Get(ctx, types.NamespacedName{Name: name}, &corev1.Namespace{})
+			if !apierrors.IsNotFound(err) {
+				return false, err
+			}
 		}
 		return true, nil
 	})
-	return err
 }
 
 func (r *UserController) createUserResources(ctx context.Context, user *iamv1alpha2.User) error {
@@ -584,13 +555,10 @@ func (r *UserController) createUserApps(ctx context.Context, user *iamv1alpha2.U
 
 func (r *UserController) cleanupUserResources(ctx context.Context, user *iamv1alpha2.User) error {
 	deleter := userspace.NewDeleter(r.Client, r.KubeConfig, user.Name)
-	err := deleter.DeleteUserResource(ctx)
-	if err != nil {
-		klog.Errorf("failed to delete user %v", err)
+	return deleter.DeleteUserResource(ctx, func(ctx context.Context) error {
+		_, err := r.readDeletingUser(ctx, user)
 		return err
-	}
-
-	return nil
+	})
 }
 
 func (r *UserController) checkClusterPodCapacity(ctx context.Context) (bool, error) {
@@ -614,185 +582,67 @@ func (r *UserController) updateUserStatus(ctx context.Context, user *iamv1alpha2
 
 }
 
-func (r *UserController) getCredentialVal(ctx context.Context, key string) (string, error) {
-	var secret corev1.Secret
-	k := types.NamespacedName{Name: "lldap-credentials", Namespace: "os-platform"}
-	err := r.Client.Get(ctx, k, &secret)
-	if err != nil {
-		return "", err
-	}
-	if value, ok := secret.Data[key]; ok {
-		return string(value), nil
-	}
-	return "", fmt.Errorf("can not find credentialval for key %s", key)
-
-}
-
-func (r *UserController) getLLdapClient() (*lclient.Client, error) {
-	bindUsername, err := r.getCredentialVal(context.TODO(), "lldap-ldap-user-dn")
-	if err != nil {
-		klog.Infof("get lldap secret failed %v", err)
-		return nil, err
-	}
-	bindPassword, err := r.getCredentialVal(context.TODO(), "lldap-ldap-user-pass")
-	if err != nil {
-		klog.Infof("get lldap secret failed %v", err)
-		return nil, err
-	}
-
-	lldapClient, err := lclient.New(&lconfig.Config{
-		Host:       "http://lldap-service.os-platform:17170",
-		Username:   bindUsername,
-		Password:   bindPassword,
-		TokenCache: memory.New(),
-	})
-	if err != nil {
-		klog.Infof("get lldap client failed %v", err)
-		return nil, err
-	}
-	return lldapClient, nil
-}
-
-func (r *UserController) waitForSyncToLLDAP(user *iamv1alpha2.User) error {
-	ana := user.Annotations
-	if ana == nil {
-		return nil
-	}
-	isNeedSyncToLLDap, _ := strconv.ParseBool(ana[needSyncToLLdapAna])
-	//synced, _ := strconv.ParseBool(ana[syncedToLLdapAna])
-	if !isNeedSyncToLLDap {
-		return nil
-	}
-	var userIndex int
-
-	err := utilwait.PollImmediate(interval, timeout, func() (done bool, err error) {
-		klog.Infof("poll info from lldap...")
-		_, err = r.LLdapClient.Users().Get(context.TODO(), user.Name)
-
+func (r *UserController) directorySyncRequest(ctx context.Context, user *iamv1alpha2.User) (users.DirectoryCreateRequest, error) {
+	olaresName := user.Annotations[users.UserAnnotationTerminusNameKey]
+	if olaresName == "" {
+		name, err := utils.ResolveOlaresName(ctx, r.Client, user.Name)
 		if err != nil {
-			// user not synced to lldap
-			if lapierrors.IsNotFound(err) {
-				u := generated.CreateUserInput{
-					Id:          user.Name,
-					Email:       user.Spec.Email,
-					DisplayName: user.Name,
-				}
-				userRes, err := r.LLdapClient.Users().Create(context.TODO(), &u, user.Spec.InitialPassword)
-				if err != nil && !lapierrors.IsAlreadyExists(err) {
-					return false, err
-				}
-				// user created success in lldap
-
-				userIndex = userRes.CreateUser.UserIndex
-
-				for _, groupName := range user.Spec.Groups {
-					var gid int
-					g, err := r.LLdapClient.Groups().GetByName(context.TODO(), groupName)
-					if err != nil && !lapierrors.IsNotFound(err) {
-						return false, err
-					}
-
-					if err == nil {
-						// group already exist in lldap
-						gid = g.Id
-					}
-
-					// group does not exist in lldap, so create it
-					if lapierrors.IsNotFound(err) {
-						newGroup, err := r.LLdapClient.Groups().Create(context.TODO(), groupName, "")
-						if err != nil && !lapierrors.IsAlreadyExists(err) {
-							return false, err
-						}
-
-						if err == nil {
-							gid = newGroup.Id
-						}
-					}
-					if gid == 0 {
-						return false, errors.New("invalid group id")
-					}
-					err = r.LLdapClient.Groups().AddUser(context.TODO(), user.Name, gid)
-					if err != nil && !lapierrors.IsAlreadyExists(err) {
-						return false, err
-					}
-				}
-
-			} else {
-				return false, err
-			}
-		} else {
-			// user already exists in lldap, should add/remove group
-			u, err := r.LLdapClient.Users().Get(context.TODO(), user.Name)
-			if err != nil {
-				return false, err
-			}
-			userIndex = u.UserIndex
-
-			getGroups := func(u *generated.GetUserDetailsUser) (groups []string) {
-				for _, group := range u.Groups {
-					groups = append(groups, group.DisplayName)
-				}
-				return groups
-			}
-			oldGroups := sets.NewString(getGroups(u)...)
-			curGroups := sets.NewString(user.Spec.Groups...)
-			groupToDelete := oldGroups.Difference(curGroups)
-			groupToAdd := curGroups.Difference(oldGroups)
-
-			for groupName := range groupToDelete {
-				group, err := r.LLdapClient.Groups().GetByName(context.TODO(), groupName)
-				if err != nil {
-					return false, err
-				}
-				err = r.LLdapClient.Groups().RemoveUser(context.TODO(), user.Name, group.Id)
-				if err != nil {
-					return false, err
-				}
-			}
-			for groupName := range groupToAdd {
-				groupId := 0
-				group, err := r.LLdapClient.Groups().GetByName(context.TODO(), groupName)
-				if err != nil {
-					if !lapierrors.IsNotFound(err) {
-						return false, err
-					}
-					groupNew, err := r.LLdapClient.Groups().Create(context.TODO(), groupName, "")
-					if err != nil && !lapierrors.IsAlreadyExists(err) {
-						return false, err
-					}
-					groupId = groupNew.Id
-				} else {
-					groupId = group.Id
-				}
-				err = r.LLdapClient.Groups().AddUser(context.TODO(), user.Name, groupId)
-				if err != nil && !lapierrors.IsAlreadyExists(err) {
-					return false, err
-				}
-			}
+			return users.DirectoryCreateRequest{}, fmt.Errorf("resolve Olares Name for %s: %w", user.Name, err)
 		}
-		err = retry.RetryOnConflict(retry.DefaultRetry, func() error {
-			var u iamv1alpha2.User
-			err = r.Get(context.TODO(), types.NamespacedName{Name: user.Name}, &u)
-			if err != nil {
-				return err
-			}
-			u.Annotations[syncedToLLdapAna] = "true"
-			u.Annotations[userIndexAna] = strconv.FormatInt(int64(userIndex-2), 10)
-			u.Spec.InitialPassword = ""
-			err = r.Update(context.TODO(), &u, &client.UpdateOptions{})
-			if err != nil {
-				return err
-			}
+		olaresName = string(name)
+	}
+	return users.DirectoryCreateRequest{
+		Source: users.DirectorySourceCRDSync, Username: user.Name, OlaresName: olaresName, Email: user.Spec.Email,
+		DisplayName: user.Spec.DisplayName, Role: user.Annotations[users.UserAnnotationOwnerRole],
+		Creator: user.Annotations[users.AnnotationUserCreator], Password: user.Spec.InitialPassword, CRDUID: string(user.UID),
+	}, nil
+}
+
+func (r *UserController) syncDirectoryUser(ctx context.Context, user *iamv1alpha2.User) error {
+	if user.Annotations[users.UserAnnotationSyncToLldapKey] != "true" ||
+		(user.Annotations[users.UserAnnotationSyncedToLldapKeyy] == "true" && user.Spec.InitialPassword == "") {
+		return nil
+	}
+	request, err := r.directorySyncRequest(ctx, user)
+	if err != nil {
+		return err
+	}
+	created, err := r.directory.Create(ctx, request)
+	if err != nil {
+		return fmt.Errorf("sync user %s through Authelia: %w", user.Name, err)
+	}
+	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		var current iamv1alpha2.User
+		if err := r.Get(ctx, client.ObjectKey{Name: user.Name}, &current); err != nil {
+			return err
+		}
+		if current.UID != user.UID || !current.DeletionTimestamp.IsZero() ||
+			current.Annotations[users.UserAnnotationSyncToLldapKey] != "true" {
+			return fmt.Errorf("user %s changed during directory sync", user.Name)
+		}
+		if existing := current.Annotations[users.DirectoryUUIDAnnotation]; existing != "" && existing != created.UUID {
+			return fmt.Errorf("LLDAP UUID changed during sync for %s", user.Name)
+		}
+		if current.Annotations[users.UserAnnotationSyncedToLldapKeyy] == "true" &&
+			current.Annotations[users.DirectoryUUIDAnnotation] == created.UUID && current.Spec.InitialPassword == "" {
 			return nil
-		})
-		if err != nil {
-			return false, err
 		}
-
-		return true, nil
+		currentRequest, err := r.directorySyncRequest(ctx, &current)
+		if err != nil {
+			return err
+		}
+		if currentRequest != request {
+			return fmt.Errorf("user %s attributes changed during directory sync", user.Name)
+		}
+		current.Annotations[users.DirectoryUUIDAnnotation] = created.UUID
+		current.Annotations[users.UserAnnotationSyncedToLldapKeyy] = "true"
+		current.Spec.InitialPassword = ""
+		if err := r.Update(ctx, &current); err != nil {
+			return err
+		}
+		*user = current
+		return nil
 	})
-	klog.V(0).Infof("poll result %v", err)
-	return err
 }
 
 // UserCreateOption represents the options for creating a user
@@ -804,8 +654,6 @@ type UserCreateOption struct {
 	Password     string
 	Description  string
 	TerminusName string
-	MemoryLimit  string
-	CpuLimit     string
 }
 
 func NewApplyConfigmap(namespace string, data map[string]string) *applyCorev1.ConfigMapApplyConfiguration {

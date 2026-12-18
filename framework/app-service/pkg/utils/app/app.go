@@ -1179,7 +1179,35 @@ func getAppConfigFromConfigurationFile(opt *ConfigOptions, chartPath string) (*a
 	if err != nil {
 		return nil, chartPath, err
 	}
-	return toApplicationConfig(opt, chartPath, cfg)
+	app, chart, err := toApplicationConfig(opt, chartPath, cfg)
+	if err != nil {
+		return app, chart, err
+	}
+	// The pinned manifest module predates permission.userDirectory. Decode the
+	// new field from modern manifests until the API upgrade lands. Legacy
+	// template manifests are already handled by OAC.
+	raw, err := os.ReadFile(filepath.Join(chartPath, oac.ManifestFileName))
+	if err != nil {
+		return nil, chart, err
+	}
+	versions, err := oac.PeekManifestVersions(raw)
+	if err != nil {
+		return nil, chart, err
+	}
+	version, err := semver.NewVersion(versions.OlaresManifestVersion)
+	if err != nil || version.LessThan(semver.MustParse("0.12.0")) {
+		return app, chart, nil
+	}
+	var manifest struct {
+		Permission struct {
+			UserDirectory bool `json:"userDirectory"`
+		} `json:"permission"`
+	}
+	if err := yaml.Unmarshal(raw, &manifest); err != nil {
+		return nil, chart, fmt.Errorf("parse user directory permission: %w", err)
+	}
+	app.UserDirectory = manifest.Permission.UserDirectory
+	return app, chart, nil
 }
 
 func checkVersionFormat(constraint string) error {
