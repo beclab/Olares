@@ -87,7 +87,7 @@ func discoverFrom(ctx context.Context, r access.Registry, a access.Authority, ui
 		}
 		// Retain the listener and obsolete route names for revocation, but
 		// never project a caller from conflicting published catalogs.
-		if blocked[set.GetName()] {
+		if blocked[set.GetName()] || a.Replaced(set) || a.Replaced(policy) {
 			i.Registrations = append(i.Registrations, g)
 			continue
 		}
