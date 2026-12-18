@@ -31,7 +31,7 @@ import (
 )
 
 // The existing admission process owns the bootstrap. Keep the executor
-// unprivileged: it cannot enroll namespaces, alter RBAC or write specs.
+// unprivileged: it cannot enroll namespaces, alter RBAC or publish arbitrary system grants.
 func (wh *Webhook) SyncAccess(ctx context.Context, c client.Client) {
 	uid := types.UID(os.Getenv("TRAFFIC_GUARD_UID"))
 	wait.UntilWithContext(ctx, func(ctx context.Context) {
@@ -191,6 +191,14 @@ func (wh *Webhook) syncAccess(ctx context.Context, c client.Client, ca []byte, u
 		}
 		if _, err = r.Guarded(ctx, uid); err != nil {
 			return err
+		}
+	}
+	for _, v := range containers[0].Env {
+		if v.Name == "RELEASE_REVISION" && v.Value != "" {
+			if err := r.RecordBuiltins(ctx, uid, v.Value); err != nil {
+				return err
+			}
+			return checkHandoff(ctx, c, r, uid, v.Value)
 		}
 	}
 	return nil
