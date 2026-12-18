@@ -1,30 +1,6 @@
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
-  name: {{ .Values.bfl.username }}:market-frontend-svc
-  annotations:
-    provider-registry-ref: user-space-{{ .Values.bfl.username }}/market
-    provider-service-ref: appstore-svc.os-framework:81
-rules:
-- nonResourceURLs: ["/app-store/*"]
-  verbs: ["get", "post", "put", "patch", "delete", "head", "options"]
-
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRole
-metadata:
-  name: {{ .Values.bfl.username }}:market-frontend-domain
-  annotations:
-    provider-registry-ref: {{ .Values.bfl.username }}/market
-    provider-service-ref: appstore-svc.os-framework:81
-rules:
-- nonResourceURLs: ["/app-store/*"]
-  verbs: ["get", "post", "put", "patch", "delete", "head", "options"]
-
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRole
-metadata:
   name: {{ .Values.bfl.username }}:market-provider-svc
   annotations:
     provider-registry-ref: user-system-{{ .Values.bfl.username }}/market
@@ -32,30 +8,3 @@ metadata:
 rules:
 - nonResourceURLs: ["/app-store/*"]
   verbs: ["get", "post", "put", "patch", "delete", "head", "options"]
-
-
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRoleBinding
-metadata:
-  name: user:{{ .Values.bfl.username }}:market-frontend-svc
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: ClusterRole
-  name: {{ .Values.bfl.username }}:market-frontend-svc
-subjects:
-- kind: User
-  name: '{{ .Values.bfl.username }}'
-
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRoleBinding
-metadata:
-  name: user:{{ .Values.bfl.username }}:market-frontend-domain
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: ClusterRole
-  name: {{ .Values.bfl.username }}:market-frontend-domain
-subjects:
-- kind: User
-  name: '{{ .Values.bfl.username }}'
