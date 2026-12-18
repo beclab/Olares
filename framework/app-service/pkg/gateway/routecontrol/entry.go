@@ -13,6 +13,8 @@ import (
 )
 
 const (
+	marketBackend   = "market-desktop"
+	marketOpenPath  = "/app-store/api/v2/apps/open"
 	entryLabel      = "gateway.olares.io/entry-registry"
 	businessSection = "l4-mtls"
 	authSection     = "l4-authz"
@@ -47,6 +49,7 @@ var systems = map[string]systemTarget{
 // and its mesh dependencies. The SRR spec (pinned by UID and generation)
 // remains the single source of host and backend configuration.
 type EntryBinding struct {
+	MarketUID, LaunchUID, MarketGrantUID        types.UID
 	Owner, Zone                                 string
 	OwnerUID, CreatorUID                        types.UID
 	NamespaceUID, ServiceUID, AuthUID, GrantUID types.UID
@@ -149,5 +152,21 @@ func (b EntryBinding) compile(r *srr.SharedRouteRegistry, now time.Time) (entryP
 			},
 		},
 	}
-	return entryPlan{business: route(r.Name, businessSection, "/", target), auth: check, policy: policy}, nil
+	business := route(r.Name, businessSection, "/", target)
+	if r.Name == "sys-market" {
+		if b.MarketUID == "" || b.MarketGrantUID == "" || b.LaunchUID == "" {
+			return entryPlan{}, fmt.Errorf("missing Market launch binding")
+		}
+		// Keep the session token on the authenticated gateway hop. The
+		// desktop catalog proxy deliberately strips credentials.
+		rules, _, _ := unstructured.NestedSlice(business.Object, "spec", "rules")
+		rules = append(rules, map[string]any{
+			"matches":     []any{map[string]any{"method": "POST", "path": map[string]any{"type": "Exact", "value": marketOpenPath}}},
+			"backendRefs": []any{backend(authNamespace, marketBackend, 81)},
+		})
+		if err := unstructured.SetNestedSlice(business.Object, rules, "spec", "rules"); err != nil {
+			return entryPlan{}, err
+		}
+	}
+	return entryPlan{business: business, auth: check, policy: policy}, nil
 }

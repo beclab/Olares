@@ -203,6 +203,23 @@ func entryDependencies(ctx context.Context, c client.Reader, r *srr.SharedRouteR
 			return entryPlan{}, err
 		}
 	}
+	if r.Name == "sys-market" {
+		market := new(unstructured.Unstructured)
+		market.SetGroupVersionKind(referenceGrantGVK)
+		if err := c.Get(ctx, client.ObjectKey{Namespace: authNamespace, Name: "entry-market-" + ns.Name}, market); err != nil {
+			return entryPlan{}, err
+		}
+		g, e := checkReceiverGrant(market, &ns, owner, pin, marketGrantSpec(ns.Name))
+		if e != nil || g.GetUID() != b.MarketGrantUID {
+			return entryPlan{}, fmt.Errorf("unbound Market grant")
+		}
+		if id, e := receiverUID(ctx, c, authNamespace, marketBackend, 81); e != nil || id != b.MarketUID {
+			return entryPlan{}, fmt.Errorf("unbound Market backend")
+		}
+		if id, e := receiverUID(ctx, c, r.Namespace, "market-open", 3010); e != nil || id != b.LaunchUID {
+			return entryPlan{}, fmt.Errorf("unbound Market launcher")
+		}
+	}
 	if err = entryGatewayReady(ctx, c, plan.auth != nil); err != nil {
 		return entryPlan{}, err
 	}
@@ -244,7 +261,9 @@ func reconcileEntry(ctx context.Context, c client.Client, r *srr.SharedRouteRegi
 			// An unattached policy cannot become Accepted until its HTTPRoute
 			// exists. Stage a rule without a backend, including on loss of trust.
 			rules, _, _ := unstructured.NestedSlice(p.business.Object, "spec", "rules")
-			delete(rules[0].(map[string]any), "backendRefs")
+			for _, raw := range rules {
+				delete(raw.(map[string]any), "backendRefs")
+			}
 			if err := unstructured.SetNestedSlice(p.business.Object, rules, "spec", "rules"); err != nil {
 				return pending, err
 			}
