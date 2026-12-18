@@ -17,11 +17,11 @@ import (
 	app_service "bytetrade.io/web3os/bfl/pkg/app_service/v1"
 	"bytetrade.io/web3os/bfl/pkg/constants"
 	"bytetrade.io/web3os/bfl/pkg/utils/httpclient"
+	"bytetrade.io/web3os/bfl/pkg/utils/wizard"
 	iamV1alpha2 "github.com/beclab/api/iam/v1alpha2"
 	"github.com/emicklei/go-restful/v3"
 	"github.com/pkg/errors"
 	"go.uber.org/atomic"
-	appsv1 "k8s.io/api/apps/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/util/sets"
 	"k8s.io/apimachinery/pkg/util/validation"
@@ -234,14 +234,8 @@ func (h *Handler) resetPassword(ctx context.Context, owner, token string, passwo
 	if err != nil {
 		return errors.New("password changed but wizard status was not saved")
 	}
-	var wizard appsv1.Deployment
-	key := client.ObjectKey{Namespace: "user-space-" + owner, Name: "wizard"}
-	err = h.ctrlClient.Get(cleanup, key, &wizard)
-	if err == nil {
-		err = h.ctrlClient.Delete(cleanup, &wizard, client.Preconditions{UID: &wizard.UID, ResourceVersion: &wizard.ResourceVersion})
-	}
-	if err != nil && !apierrors.IsNotFound(err) {
-		return errors.New("password changed but wizard cleanup failed")
+	if err := wizard.Cleanup(cleanup, h.ctrlClient, user.UID); err != nil {
+		log.Warn("wizard cleanup deferred to user watcher", err)
 	}
 	return nil
 }

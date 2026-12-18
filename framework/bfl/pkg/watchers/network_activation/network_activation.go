@@ -2,9 +2,8 @@ package network_activation
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	appsv1 "k8s.io/api/apps/v1"
-	"k8s.io/apimachinery/pkg/api/errors"
 	"os"
 	"regexp"
 	"strconv"
@@ -17,11 +16,14 @@ import (
 	"bytetrade.io/web3os/bfl/pkg/constants"
 	"bytetrade.io/web3os/bfl/pkg/utils"
 	"bytetrade.io/web3os/bfl/pkg/utils/certmanager"
+	"bytetrade.io/web3os/bfl/pkg/utils/wizard"
 	"bytetrade.io/web3os/bfl/pkg/watchers"
 
 	iamV1alpha2 "github.com/beclab/api/iam/v1alpha2"
+	appsv1 "k8s.io/api/apps/v1"
 	batchV1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	batchapply "k8s.io/client-go/applyconfigurations/batch/v1"
@@ -64,7 +66,7 @@ func (s *Subscriber) Handler() cache.ResourceEventHandler {
 			if u.Name != constants.Username {
 				return false
 			}
-			return isNetworkActivating(u) || reconcileExistingEntry(u)
+			return isNetworkActivating(u) || reconcileExistingEntry(u) || completedWizard(u)
 		},
 		Handler: cache.ResourceEventHandlerFuncs{
 			AddFunc:    handle,
@@ -88,12 +90,19 @@ func (s *Subscriber) Do(ctx context.Context, obj interface{}, _ watchers.Action)
 	if err != nil {
 		return fmt.Errorf("get user failed: %w", err)
 	}
+	if current.UID != u.UID || current.DeletionTimestamp != nil {
+		return nil
+	}
+	var cleanupErr error
+	if completedWizard(current) {
+		cleanupErr = wizard.Cleanup(ctx, s.client.CtrlClient(), current.UID)
+	}
 	if reconcileExistingEntry(current) {
 		// An upgrade must not rerun certificate issuance or the setup wizard.
-		return s.ensureL4ProxyDeployment(ctx)
+		return errors.Join(s.ensureL4ProxyDeployment(ctx), cleanupErr)
 	}
 	if !isNetworkActivating(current) {
-		return nil
+		return cleanupErr
 	}
 
 	terminusName := current.Annotations[constants.UserAnnotationTerminusNameKey]
@@ -175,6 +184,11 @@ func reconcileExistingEntry(user *iamV1alpha2.User) bool {
 	return state == constants.WaitResetPassword || state == constants.Completed
 }
 
+func completedWizard(user *iamV1alpha2.User) bool {
+	return user != nil && user.Name == constants.Username && user.DeletionTimestamp == nil &&
+		user.Annotations[constants.UserTerminusWizardStatus] == string(constants.Completed)
+}
+
 func isNetworkActivating(user *iamV1alpha2.User) bool {
 	if user == nil {
 		return false
@@ -224,7 +238,7 @@ func (s *Subscriber) ensureL4ProxyDeployment(ctx context.Context) error {
 		}
 	}
 	readOnly := os.Getenv("TRAFFIC_ENTRY_L4_READ_ONLY") == "true"
-	if !readOnly && errors.IsNotFound(err) {
+	if !readOnly && apierrors.IsNotFound(err) {
 		apply := settingsv1alpha1.NewL4ProxyDeploymentApplyConfiguration(namespace, serviceAccount, port)
 		if entry {
 			pod := apply.Spec.Template.Spec
