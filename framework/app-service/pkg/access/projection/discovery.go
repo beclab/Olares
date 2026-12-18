@@ -38,10 +38,14 @@ func discoverFrom(ctx context.Context, r access.Registry, a access.Authority, ui
 		h := Handoff{Name: ns, UID: f.UID, Exclusive: true, Release: string(uid), Digest: Digest(policies)}
 		i.Network = append(i.Network, h)
 		if f.Mesh {
-			mesh[ns] = &MeshHandoff{Handoff: h, EntryRoutes: f.EntryRoutes}
+			mesh[ns] = &MeshHandoff{Handoff: h, EntryRoutes: f.EntryRoutes, withdrawOnly: a.WithdrawOnly()}
 		}
 	}
-	i.bindingErr = r.Bind(ctx, a, c)
+	if a.WithdrawOnly() {
+		i.bindingErr = access.ErrGuardDrift
+	} else {
+		i.bindingErr = r.Bind(ctx, a, c)
+	}
 	targets := map[string]access.Receiver{}
 	listeners := map[string]Listener{}
 	blocked := map[string]bool{}

@@ -62,10 +62,14 @@ func (a Authority) release(ctx context.Context, r Registry, obj *unstructured.Un
 	return err == nil
 }
 
+func withdrawal(req admission.AdmissionRequest) bool {
+	return req.Operation == admission.Delete && req.Resource.Group == "policy.linkerd.io" && req.Resource.Resource == "authorizationpolicies" && req.SubResource == ""
+}
+
 // Admit is read-only. Schema and transition validation remain mandatory
 // in the API server. A denial or withdrawal never needs a live receiver.
 func (a Authority) Admit(ctx context.Context, r Registry, req admission.AdmissionRequest, now time.Time) bool {
-	if ctx.Err() != nil || now.IsZero() {
+	if ctx.Err() != nil || now.IsZero() || a.withdrawOnly && !withdrawal(req) {
 		return false
 	}
 	if req.Resource.Group != Group {
