@@ -843,9 +843,10 @@ spec:
       linkerd.io/control-plane-ns: os-mesh
       linkerd.io/proxy-deployment: linkerd-destination
   strategy:
+    type: RollingUpdate
     rollingUpdate:
-      maxSurge: 25%
-      maxUnavailable: 25%
+      maxSurge: 1
+      maxUnavailable: 0
   template:
     metadata:
       annotations:
@@ -1290,9 +1291,10 @@ spec:
       linkerd.io/control-plane-ns: os-mesh
       linkerd.io/proxy-deployment: linkerd-identity
   strategy:
+    type: RollingUpdate
     rollingUpdate:
-      maxSurge: 25%
-      maxUnavailable: 25%
+      maxSurge: 1
+      maxUnavailable: 0
   template:
     metadata:
       annotations:
@@ -1645,9 +1647,10 @@ spec:
     matchLabels:
       linkerd.io/control-plane-component: proxy-injector
   strategy:
+    type: RollingUpdate
     rollingUpdate:
-      maxSurge: 25%
-      maxUnavailable: 25%
+      maxSurge: 1
+      maxUnavailable: 0
   template:
     metadata:
       annotations:

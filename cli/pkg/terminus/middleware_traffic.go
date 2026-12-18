@@ -18,7 +18,7 @@ import (
 )
 
 // Citus creates its credentials during the initial platform release. The
-// Linkerd injector is installed by the subsequent framework release. Only
+// Linkerd injector is installed before the platform release. Only
 // switch to the dedicated receiver when both prerequisites are available.
 func middlewarePrerequisites(ctx context.Context, c client.Reader) (bool, error) {
 	var injector apps.Deployment

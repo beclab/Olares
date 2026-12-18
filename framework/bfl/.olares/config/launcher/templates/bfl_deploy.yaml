@@ -7,9 +7,10 @@
 {{- /* Later users are installed independently of the framework Helm release. */}}
 {{- $entry := lookup "v1" "ConfigMap" "os-framework" "olares-entry-release" }}
 {{- if not $entry }}{{ fail "missing launcher Entry release" }}{{ end }}
+{{- $entryMeta := default dict $entry.metadata }}
 {{- $access := lookup "v1" "Namespace" "" "os-app-access" }}
-{{- $ref := default dict $entry.metadata.annotations }}
-{{- if or (not $access) $access.metadata.deletionTimestamp (not $access.metadata.uid) $entry.metadata.deletionTimestamp (ne (index $ref "access.olares.io/installation") $access.metadata.uid) (ne (index $ref "meta.helm.sh/release-name") "os-framework") (ne (index $ref "meta.helm.sh/release-namespace") "os-framework") }}
+{{- $ref := default dict $entryMeta.annotations }}
+{{- if or (not $access) $access.metadata.deletionTimestamp (not $access.metadata.uid) $entryMeta.deletionTimestamp (ne (index $ref "access.olares.io/installation") $access.metadata.uid) (ne (index $ref "meta.helm.sh/release-name") "os-framework") (ne (index $ref "meta.helm.sh/release-namespace") "os-framework") }}
 {{- fail "launcher Entry release does not belong to this installation" }}
 {{- end }}
 {{- $proxy := dict }}
@@ -491,7 +492,8 @@ spec:
         - name: TRAFFIC_ENTRY_L4_READ_ONLY
           value: "true"
         {{- end }}
-        {{- if not (regexMatch "^beclab/l4-bfl-proxy@sha256:[a-f0-9]{64}$" (default "" $entry.data.proxyImage)) }}
+        {{- $entryData := default dict $entry.data }}
+        {{- if not (regexMatch "^beclab/l4-bfl-proxy@sha256:[a-f0-9]{64}$" (default "" $entryData.proxyImage)) }}
         {{- fail "L4 Entry requires the release image digest" }}
         {{- end }}
         - name: TRAFFIC_BFL_LIST
@@ -506,12 +508,12 @@ spec:
         - name: TRAFFIC_ENTRY_DEPLOYMENT_UID
           value: {{ required "missing L4 deployment UID" $proxy.metadata.uid | quote }}
         {{- end }}
-        {{- with $entry.data.proxyTag }}
+        {{- with $entryData.proxyTag }}
         - name: TRAFFIC_ENTRY_L4_TAG
           value: {{ . | quote }}
         {{- end }}
         - name: TRAFFIC_ENTRY_L4_IMAGE
-          value: {{ $entry.data.proxyImage | quote }}
+          value: {{ $entryData.proxyImage | quote }}
         - name: L4_PROXY_NAMESPACE
           value: os-network
         - name: REVERSE_PROXY_AGENT_IMAGE_VERSION

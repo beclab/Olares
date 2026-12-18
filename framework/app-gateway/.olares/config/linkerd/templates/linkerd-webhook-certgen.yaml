@@ -1,12 +1,10 @@
 # Linkerd admission webhook TLS.
 #
-# - Webhook CR: main release (Helm owns; placeholder caBundle).
+# - The standalone chart leaves caBundle to the certificate job.
 # - *-k8s-tls Secret: Job-generated only (do not bake PEMs into the chart).
-# - Job/SA/RBAC: post-install,post-upgrade — needs Webhook CR from the main
-#   release, and must run after Helm may orphan-delete old baked Secrets.
+# - The certificate job runs after the webhook configurations exist.
 #
 # Do not put webhook TLS Secrets or these Webhook CRs in linkerd-control-plane.yaml.
----
 apiVersion: admissionregistration.k8s.io/v1
 kind: MutatingWebhookConfiguration
 metadata:
@@ -44,7 +42,6 @@ webhooks:
       name: linkerd-proxy-injector
       namespace: os-mesh
       path: "/"
-    caBundle: Cg==
   failurePolicy: Ignore
   admissionReviewVersions: ["v1", "v1beta1"]
   rules:
@@ -78,7 +75,6 @@ webhooks:
       name: linkerd-sp-validator
       namespace: os-mesh
       path: "/"
-    caBundle: Cg==
   failurePolicy: Ignore
   admissionReviewVersions: ["v1", "v1beta1"]
   rules:
@@ -110,7 +106,6 @@ webhooks:
       name: linkerd-policy-validator
       namespace: os-mesh
       path: "/"
-    caBundle: Cg==
   failurePolicy: Ignore
   admissionReviewVersions: ["v1", "v1beta1"]
   rules:
