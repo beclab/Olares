@@ -471,7 +471,7 @@ func (u *upgradeSystemComponents) Execute(runtime connector.Runtime) error {
 		return err
 	}
 
-	return terminus.FinishSystemCharts(ctx, config, u.PipelineCache, platformChartPath)
+	return terminus.FinishSystemCharts(config, u.PipelineCache, platformChartPath)
 }
 
 type updateOlaresVersion struct {
