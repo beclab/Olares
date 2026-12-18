@@ -82,10 +82,10 @@ func (a *WaitForDesktopAccess) Execute(runtime connector.Runtime) error {
 	}
 	stored, _ := a.PipelineCache.Get(trafficpolicy.Name)
 	rollout, _ := stored.(*trafficpolicy.Rollout)
-	if !enabled && (rollout == nil || len(rollout.FrameworkValues()) == 0) {
+	if !enabled && !rollout.HasFramework() {
 		return nil
 	}
-	if !enabled || rollout == nil || len(rollout.FrameworkValues()) == 0 || a.KubeConf == nil || a.KubeConf.Arg == nil || a.KubeConf.Arg.User == nil {
+	if !enabled || !rollout.HasFramework() || a.KubeConf == nil || a.KubeConf.Arg == nil || a.KubeConf.Arg.User == nil {
 		return fmt.Errorf("missing initial tenant or traffic rollout")
 	}
 	cfg, err := ctrl.GetConfig()
