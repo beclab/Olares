@@ -171,8 +171,7 @@ spec:
               - matchExpressions:
                   - key: node-role.kubernetes.io/control-plane
                     operator: Exists
-      serviceAccountName: os-internal
-      serviceAccount: os-internal
+      serviceAccountName: app-service-runtime
       priorityClassName: "system-cluster-critical"
       containers:
       - name: app-service

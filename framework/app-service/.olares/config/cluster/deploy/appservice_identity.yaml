@@ -1,0 +1,25 @@
+{{- if ne .Release.Namespace "os-framework" -}}
+{{- fail "App Service runtime identity belongs in os-framework" -}}
+{{- end }}
+# Authelia authorizes this identity for directory user operations.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: app-service-runtime
+  namespace: os-framework
+
+---
+# Preserve the existing privileges for cross-namespace Helm and RBAC
+# reconciliation while separating App Service from the shared os-internal SA.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: os-framework:app-service-runtime
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: cluster-admin
+subjects:
+  - kind: ServiceAccount
+    name: app-service-runtime
+    namespace: os-framework
