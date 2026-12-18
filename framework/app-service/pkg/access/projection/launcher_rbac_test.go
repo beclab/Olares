@@ -4,6 +4,7 @@ package projection
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"testing"
 
@@ -58,13 +59,19 @@ func TestLauncherActivationPermissions(t *testing.T) {
 	must(err)
 	files, err := engine.Render(controller, values)
 	must(err)
-	for _, doc := range releaseutil.SplitManifests(files[controller.Name()+"/templates/controller.yaml"]) {
+	guard, err := os.ReadFile("../../../../app-gateway/.olares/config/cluster/deploy/activation-guard.yaml")
+	must(err)
+	digest := "beclab/l4-bfl-proxy@sha256:" + strings.Repeat("a", 64)
+	guardChart := &chart.Chart{Metadata: &chart.Metadata{Name: "entry"}, Templates: []*chart.File{{Name: "templates/guard.yaml", Data: guard}}}
+	rendered, err := engine.Render(guardChart, chartutil.Values{"Values": map[string]any{"trafficEntry": map[string]any{"automatic": true, "proxyImage": digest, "proxyTag": "beclab/l4-bfl-proxy:test"}}})
+	must(err)
+	for _, doc := range releaseutil.SplitManifests(files[controller.Name()+"/templates/controller.yaml"] + "\n---\n" + rendered["entry/templates/guard.yaml"]) {
 		var obj struct {
 			Kind     string
 			Metadata struct{ Name string }
 		}
 		must(yaml.Unmarshal([]byte(doc), &obj))
-		if obj.Metadata.Name != "olares-mesh-transport" {
+		if obj.Metadata.Name != "olares-mesh-transport" && obj.Metadata.Name != "launcher-activation.olares.io" {
 			continue
 		}
 		switch obj.Kind {
@@ -177,6 +184,34 @@ func TestLauncherActivationPermissions(t *testing.T) {
 			s, n := tc.space, tc.resource
 			body := []byte(fmt.Sprintf(`{"apiVersion":"apps/v1","kind":"Deployment","metadata":{"name":"%s","namespace":"%s"},"spec":{"selector":{"matchLabels":{"app":"probe"}},"template":{"metadata":{"labels":{"app":"probe"}},"spec":{"containers":[{"name":"probe","image":"local/probe:v1"}]}}}}`, n, s))
 			opts := metav1.PatchOptions{FieldManager: "probe", DryRun: []string{metav1.DryRunAll}}
+			if tc.want && n != "wizard" {
+				require.Eventually(t, func() bool {
+					_, err := client.AppsV1().Deployments(s).Patch(ctx, n, types.ApplyPatchType, body, opts)
+					return err != nil && strings.Contains(err.Error(), "launcher-activation.olares.io")
+				}, 6*time.Second, 100*time.Millisecond, "untrusted deployment admitted")
+				var target apps.Deployment
+				must(json.Unmarshal(body, &target))
+				target.Labels = map[string]string{"app": n, "applications.app.bytetrade.io/owner": name}
+				target.Spec.Selector.MatchLabels["app"] = n
+				target.Spec.Template.Labels["app"] = n
+				spec := &target.Spec.Template.Spec
+				spec.ServiceAccountName = n
+				spec.AutomountServiceAccountToken = ptr.To(false)
+				spec.Containers = []core.Container{{Name: "agent", Image: "beclab/reverse-proxy:v0.1.12"}}
+				if n == "l4-bfl-proxy" {
+					spec.HostNetwork = true
+					spec.AutomountServiceAccountToken = ptr.To(true)
+					spec.Containers = []core.Container{{Name: "proxy", Image: digest, Command: []string{"/l4-bfl-proxy"}, Env: []core.EnvVar{{Name: "TRAFFIC_ENTRY_MTLS", Value: "true"}}}}
+				}
+				body, err = json.Marshal(target)
+				must(err)
+				bad := target.DeepCopy()
+				bad.Spec.Template.Spec.ServiceAccountName = "bytetrade-controller"
+				forged, err := json.Marshal(bad)
+				must(err)
+				_, err = client.AppsV1().Deployments(s).Patch(ctx, n, types.ApplyPatchType, forged, opts)
+				require.ErrorContains(t, err, "launcher-activation.olares.io")
+			}
 			_, e = k.AppsV1().Deployments(s).Patch(ctx, n, types.ApplyPatchType, body, opts)
 			must(e)
 			if n == "wizard" {
