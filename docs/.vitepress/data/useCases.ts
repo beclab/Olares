@@ -118,6 +118,7 @@ export const useCases: UseCase[] = [
   { title: "Global Situation Dashboard", link: "/use-cases/global-situation-dashboard", category: "Productivity", description: "Query global news and country indicators in Lares", descriptionZh: "在 Lares 中查询全球新闻和国家指标" },
   { title: "Karakeep", link: "/use-cases/karakeep", category: "Productivity", description: "Save and organize bookmarks, notes, and PDFs", descriptionZh: "保存并整理书签、笔记与 PDF" },
   { title: "Linkwarden", link: "/use-cases/linkwarden", category: "Productivity", description: "Collect, organize and preserve useful web pages", descriptionZh: "收集、整理和保存实用网页" },
+  { title: "Mautic", link: "/use-cases/mautic", category: "Productivity", description: "Set up email marketing and prepare drafts with Lares", descriptionZh: "配置邮件营销，通过 Lares 准备邮件草稿" },
   { title: "n8n", link: "/use-cases/n8n", category: "Productivity", description: "Build self-hosted visual workflow automations", descriptionZh: "构建自托管的可视化自动化工作流" },
   { title: "NocoDB", link: "/use-cases/nocodb", category: "Productivity", description: "Manage data in a self-hosted smart spreadsheet", descriptionZh: "使用自托管智能表格管理数据" },
   { title: "Obsidian LiveSync", link: "/use-cases/obsidian-livesync", category: "Productivity", description: "Sync Markdown notes across devices", descriptionZh: "跨设备同步 Markdown 笔记" },
