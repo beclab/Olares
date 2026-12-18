@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"strings"
 
-	reg "k8s.io/api/admissionregistration/v1"
 	core "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -47,12 +46,17 @@ func Scope(ns *core.Namespace, uid types.UID) (map[string]Fence, string, error) 
 	return result, fmt.Sprintf("%x", sha256.Sum256(data)), err
 }
 
+// WithdrawOnly allows a verified executor to detach stale policies during
+// admission repair. It cannot publish a new binding or issue a grant.
+func (a Authority) WithdrawOnly() bool { return a.withdrawOnly }
+
 // Authority is rebuilt from the guarded scope and native workload identities.
 type Authority struct {
 	Fences       map[string]Fence
 	EntryHosts   []string
 	Writers      WriterGuard
 	approvalMode string
+	withdrawOnly bool
 }
 
 func (r Registry) Platform(ctx context.Context, uid types.UID) (Authority, string, error) {
@@ -112,18 +116,6 @@ func (a Authority) Pins(uid types.UID, digest string) map[string]string {
 		pins[Group+"/"+name] = string(id)
 	}
 	return pins
-}
-
-func CheckGuard(g *reg.ValidatingWebhookConfiguration, pins map[string]string) error {
-	if g == nil || g.Name != GuardName || g.DeletionTimestamp != nil || len(g.Webhooks) == 0 {
-		return fmt.Errorf("unavailable access guard")
-	}
-	for key, v := range pins {
-		if v == "" || g.Annotations[key] != v {
-			return fmt.Errorf("unbound access guard: %s", key)
-		}
-	}
-	return nil
 }
 
 func hasEntry(fences map[string]Fence) bool {

@@ -75,7 +75,7 @@ func Relinquished(ctx context.Context, r client.Reader, namespace string) (bool,
 
 func (c *runtimeController) authority(ctx context.Context) (access.Authority, error) {
 	a, err := c.registry.Guarded(ctx, c.uid)
-	if err != nil {
+	if err != nil && !(err == access.ErrGuardDrift && a.WithdrawOnly()) {
 		return access.Authority{}, err
 	}
 	if c.executor == "" || a.Writers[access.Executor] != c.executor {
