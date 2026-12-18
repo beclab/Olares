@@ -1,0 +1,35 @@
+apiVersion: access.olares.io/v1alpha2
+kind: AppCapabilitySet
+metadata:
+  name: app-service-api-v1
+  namespace: os-app-access
+spec:
+  target:
+    namespace: os-framework
+    service: app-service
+    portName: api
+    serviceAccount: app-service-runtime
+  capabilities:
+    - name: read-system-envs
+      method: GET
+      path: /app-service/v1/systemenvs
+      pathType: Exact
+      allowedSources:
+        - type: SystemApp
+          application: olares-app
+          serviceAccount: system-frontend
+---
+apiVersion: access.olares.io/v1alpha2
+kind: AppAccessPolicy
+metadata:
+  name: desktop-read-system-envs
+  namespace: os-app-access
+spec:
+  system:
+    source:
+      namespaceType: UserSpace
+      application: olares-app
+      serviceAccount: system-frontend
+    targetRef: app-service-api-v1
+    capabilities: [read-system-envs]
+  desiredState: Active
