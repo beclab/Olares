@@ -42,7 +42,7 @@ spec:
           {{- with .Values.trafficEntry }}
           image: {{ .guardianImage | quote }}
           {{- else }}
-          image: beclab/linkerd-pki-guardian@sha256:50b18ca1c8ee703e157cf530be9aae48a35198974203aca54c69622af66bf556
+          image: beclab/linkerd-pki-guardian@sha256:cb033b1226ec9de34a0300524e8bed16676ee6bc34c1aae88b221064657846e6
           {{- end }}
           imagePullPolicy: IfNotPresent
           ports:
