@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/Masterminds/semver/v3"
+	install "github.com/beclab/Olares/cli/pkg/manifest"
 	dockerref "github.com/containerd/containerd/reference/docker"
 	"sigs.k8s.io/kustomize/kyaml/yaml"
 )
@@ -46,6 +47,7 @@ type Manager struct {
 	cdnURL              string
 	ignoreMissingImages bool
 	extractedImages     []string
+	meshImages          map[string]bool
 	extractedComponents []BinaryOutput
 }
 
@@ -63,6 +65,15 @@ func (m *Manager) Generate() error {
 		return fmt.Errorf("failed to scan Olares repository for images and components: %v", err)
 	}
 
+	// Do not append a partial release when a required archive is missing.
+	var entries bytes.Buffer
+	if err := m.writeComponents(&entries); err != nil {
+		return err
+	}
+	if err := m.writeImages(&entries); err != nil {
+		return err
+	}
+
 	manifestPath := filepath.Join(m.distPath, "installation.manifest")
 	f, err := os.OpenFile(manifestPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
 	if err != nil {
@@ -70,11 +81,8 @@ func (m *Manager) Generate() error {
 	}
 	defer f.Close()
 
-	if err := m.writeComponents(f); err != nil {
-		return err
-	}
-
-	return m.writeImages(f)
+	_, err = entries.WriteTo(f)
+	return err
 }
 
 func (m *Manager) downloadChecksum(name string) (string, error) {
@@ -159,7 +167,7 @@ func (m *Manager) writeImages(out io.Writer) error {
 			return fmt.Errorf("failed to download AMD64 checksum for %s: %v", image, err)
 		}
 		// The controller runs before the framework and has no image fallback.
-		required := strings.HasPrefix(strings.TrimPrefix(image, "docker.io/"), "beclab/app-service:")
+		required := m.meshImages[image] || strings.HasPrefix(strings.TrimPrefix(image, "docker.io/"), "beclab/app-service:")
 		if checksumAMD64 == "" {
 			if m.ignoreMissingImages && !required {
 				fmt.Printf("skipping image %s due to missing checksum\n", image)
@@ -188,6 +196,7 @@ func (m *Manager) writeImages(out io.Writer) error {
 
 func (m *Manager) scan() error {
 	var images []string
+	var meshTemplates int
 	uniqueComponents := make(map[string]BinaryOutput)
 
 	err := filepath.WalkDir(m.olaresRepoRoot, func(filePath string, info os.DirEntry, err error) error {
@@ -213,7 +222,13 @@ func (m *Manager) scan() error {
 		if err != nil {
 			return err
 		}
-		if !strings.Contains(filepath.ToSlash(rel), "/.olares/") {
+		rel = filepath.ToSlash(rel)
+		switch rel {
+		case "framework/app-gateway/.olares/config/cluster/deploy/entry-channel.yaml", "framework/app-service/.olares/config/cluster/deploy/traffic-controller.yaml":
+			meshTemplates++
+		}
+		// KubeSphere bundles these charts directly into the CLI.
+		if !strings.Contains(rel, "/.olares/") && !strings.HasPrefix(rel, "cli/pkg/kubesphere/plugins/files/build/") {
 			return nil
 		}
 		content, err := os.ReadFile(filePath)
@@ -292,6 +307,34 @@ func (m *Manager) scan() error {
 		sortedImages = append(sortedImages, image)
 	}
 	sort.Strings(sortedImages)
+	m.meshImages = nil
+	if meshTemplates != 0 {
+		if meshTemplates != 2 {
+			return fmt.Errorf("incomplete Mesh templates")
+		}
+		m.meshImages = make(map[string]bool)
+		for _, name := range install.MeshRepositories() {
+			repo := "beclab/" + name
+			var match string
+			for _, image := range sortedImages {
+				ref := strings.TrimPrefix(image, "docker.io/")
+				if !strings.HasPrefix(ref, repo+":") && !strings.HasPrefix(ref, repo+"@") {
+					continue
+				}
+				if match != "" {
+					return fmt.Errorf("ambiguous Mesh release for %s", repo)
+				}
+				if ref == repo+":latest" {
+					return fmt.Errorf("unversioned Mesh release for %s", repo)
+				}
+				match = image
+			}
+			if match == "" {
+				return fmt.Errorf("missing Mesh release for %s", repo)
+			}
+			m.meshImages[match] = true
+		}
+	}
 	var components []BinaryOutput
 	for _, component := range uniqueComponents {
 		component, err := m.patchComponent(component)
