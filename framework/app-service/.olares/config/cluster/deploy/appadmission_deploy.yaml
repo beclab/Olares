@@ -90,7 +90,7 @@ spec:
         {{- end }}
         image: {{ .Values.trafficAdmission.image | quote }}
         {{- else }}
-        image: beclab/app-admission:1.12.9-26c28ec00
+        image: beclab/app-admission:1.12.9-65458d3a3
         {{- end }}
         ports:
         - name: webhook
