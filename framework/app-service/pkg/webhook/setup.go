@@ -10,6 +10,7 @@ import (
 	"github.com/beclab/Olares/framework/app-service/pkg/security"
 
 	admissionregv1 "k8s.io/api/admissionregistration/v1"
+	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/version"
@@ -44,6 +45,8 @@ const (
 	mutatingWebhookMacvlanInitName         = "macvlan-init-inject-webhook.bytetrade.io"
 	macvlanAnnotationWebhookName           = "macvlan-annotation-webhook"
 	validatingWebhookMacvlanAnnotationName = "macvlan-annotation-validating-webhook.bytetrade.io"
+	overlayGatewayVersionAnnotation        = "app.bytetrade.io/overlay-gateway-version"
+	overlayGatewayVersion                  = "1"
 
 	podArchWebhookName         = "pod-arch-nodeselector-webhook"
 	mutatingWebhookPodArchName = "pod-arch-nodeselector-inject-webhook.bytetrade.io"
@@ -1266,6 +1269,45 @@ func (wh *Webhook) CreateOrUpdateArgoResourceValidatingWebhook() error {
 	return nil
 }
 
+// Keep unrelated metadata and the resource version when upgrading an existing webhook.
+func macvlanWebhookMetadata(meta metav1.ObjectMeta) metav1.ObjectMeta {
+	metav1.SetMetaDataLabel(&meta, "velero.io/exclude-from-backup", "true")
+	metav1.SetMetaDataAnnotation(&meta, overlayGatewayVersionAnnotation, overlayGatewayVersion)
+	return meta
+}
+
+// mergeMacvlanWebhook installs the policy and its version together. Within the
+// same version only the client target and CA are managed, so operator overrides
+// and API server defaults are preserved. Other named entries are left alone.
+func mergeMacvlanWebhook[T any](meta *metav1.ObjectMeta, hooks []T, desired T,
+	fields func(*T) (string, *admissionregv1.WebhookClientConfig),
+) ([]T, bool) {
+	name, target := fields(&desired)
+	for i := range hooks {
+		entryName, config := fields(&hooks[i])
+		if entryName != name {
+			continue
+		}
+		if meta.Annotations[overlayGatewayVersionAnnotation] != overlayGatewayVersion {
+			hooks[i] = desired
+			*meta = macvlanWebhookMetadata(*meta)
+			return hooks, true
+		}
+		if equality.Semantic.DeepEqual(*config, *target) {
+			return hooks, false
+		}
+		*config = *target
+		return hooks, true
+	}
+	*meta = macvlanWebhookMetadata(*meta)
+	return append(hooks, desired), true
+}
+
+// Rolling replicas can race on both creation and update.
+func macvlanRegistrationConflict(err error) bool {
+	return apierrors.IsAlreadyExists(err) || apierrors.IsConflict(err)
+}
+
 // CreateOrUpdateMacvlanInitMutatingWebhook creates or updates the macvlan init container mutating webhook.
 // It fires on pod Create for pods that either carry the
 // applications.app.bytetrade.io/macvlan-init label or already declare a Multus
@@ -1284,17 +1326,12 @@ func (wh *Webhook) CreateOrUpdateMacvlanInitMutatingWebhook() error {
 	reinvocationPolicy := admissionregv1.IfNeededReinvocationPolicy
 	webhookTimeout := int32(30)
 
-	mwhLabels := map[string]string{"velero.io/exclude-from-backup": "true"}
 	caBundle, err := ioutil.ReadFile(wh.caPath())
 	if err != nil {
 		return err
 	}
 	mwh := admissionregv1.MutatingWebhookConfiguration{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:        macvlanInitWebhookName,
-			Labels:      mwhLabels,
-			Annotations: map[string]string{"app.bytetrade.io/overlay-gateway-version": "1"},
-		},
+		ObjectMeta: macvlanWebhookMetadata(metav1.ObjectMeta{Name: macvlanInitWebhookName}),
 		Webhooks: []admissionregv1.MutatingWebhook{
 			{
 				Name: mutatingWebhookMacvlanInitName,
@@ -1364,35 +1401,28 @@ func (wh *Webhook) CreateOrUpdateMacvlanInitMutatingWebhook() error {
 			},
 		},
 	}
-	if _, err = wh.kubeClient.AdmissionregistrationV1().MutatingWebhookConfigurations().Create(wh.registrationCtx(), &mwh, metav1.CreateOptions{}); err != nil {
-		if apierrors.IsAlreadyExists(err) {
-			existing, err := wh.kubeClient.AdmissionregistrationV1().MutatingWebhookConfigurations().Get(wh.registrationCtx(), mwh.Name, metav1.GetOptions{})
-			if err != nil {
-				klog.Errorf("Failed to get MutatingWebhookConfiguration name=%s err=%v", mwh.Name, err)
-				return err
-			}
-			err = retry.RetryOnConflict(retry.DefaultRetry, func() error {
-				mwh.ObjectMeta.ResourceVersion = existing.ObjectMeta.ResourceVersion
-				_, updateErr := wh.kubeClient.AdmissionregistrationV1().MutatingWebhookConfigurations().Update(wh.registrationCtx(), &mwh, metav1.UpdateOptions{})
-				if apierrors.IsConflict(updateErr) {
-					existing, updateErr = wh.kubeClient.AdmissionregistrationV1().MutatingWebhookConfigurations().Get(wh.registrationCtx(), mwh.Name, metav1.GetOptions{})
-					if updateErr == nil {
-						mwh.ObjectMeta.ResourceVersion = existing.ObjectMeta.ResourceVersion
-					}
-				}
-				return updateErr
-			})
-			if err != nil {
-				klog.Errorf("Failed to update MutatingWebhookConfiguration name=%s err=%v", mwh.Name, err)
-				return err
-			}
-		} else {
-			klog.Errorf("Failed to create MutatingWebhookConfiguration name=%s err=%v", mwh.Name, err)
+	ctx := wh.registrationCtx()
+	resources := wh.kubeClient.AdmissionregistrationV1().MutatingWebhookConfigurations()
+	return retry.OnError(retry.DefaultBackoff, macvlanRegistrationConflict, func() error {
+		current, err := resources.Get(ctx, mwh.Name, metav1.GetOptions{})
+		if apierrors.IsNotFound(err) {
+			_, err = resources.Create(ctx, &mwh, metav1.CreateOptions{})
 			return err
 		}
-	}
-	klog.Infof("Finished creating MutatingWebhookConfiguration %s", macvlanInitWebhookName)
-	return nil
+		if err != nil {
+			return err
+		}
+		hooks, changed := mergeMacvlanWebhook(&current.ObjectMeta, current.Webhooks, mwh.Webhooks[0],
+			func(h *admissionregv1.MutatingWebhook) (string, *admissionregv1.WebhookClientConfig) {
+				return h.Name, &h.ClientConfig
+			})
+		if !changed {
+			return nil
+		}
+		current.Webhooks = hooks
+		_, err = resources.Update(ctx, current, metav1.UpdateOptions{})
+		return err
+	})
 }
 
 // CreateOrUpdateMacvlanAnnotationValidatingWebhook guards the outcome of the
@@ -1425,11 +1455,7 @@ func (wh *Webhook) CreateOrUpdateMacvlanAnnotationValidatingWebhook() error {
 		return err
 	}
 	vwc := admissionregv1.ValidatingWebhookConfiguration{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:        macvlanAnnotationWebhookName,
-			Labels:      map[string]string{"velero.io/exclude-from-backup": "true"},
-			Annotations: map[string]string{"app.bytetrade.io/overlay-gateway-version": "1"},
-		},
+		ObjectMeta: macvlanWebhookMetadata(metav1.ObjectMeta{Name: macvlanAnnotationWebhookName}),
 		Webhooks: []admissionregv1.ValidatingWebhook{
 			{
 				Name: validatingWebhookMacvlanAnnotationName,
@@ -1501,27 +1527,28 @@ func (wh *Webhook) CreateOrUpdateMacvlanAnnotationValidatingWebhook() error {
 			},
 		},
 	}
-	if _, err = wh.kubeClient.AdmissionregistrationV1().ValidatingWebhookConfigurations().Create(wh.registrationCtx(), &vwc, metav1.CreateOptions{}); err != nil {
-		if !apierrors.IsAlreadyExists(err) {
-			klog.Errorf("Failed to create ValidatingWebhookConfiguration name=%s err=%v", vwc.Name, err)
+	ctx := wh.registrationCtx()
+	resources := wh.kubeClient.AdmissionregistrationV1().ValidatingWebhookConfigurations()
+	return retry.OnError(retry.DefaultBackoff, macvlanRegistrationConflict, func() error {
+		current, err := resources.Get(ctx, vwc.Name, metav1.GetOptions{})
+		if apierrors.IsNotFound(err) {
+			_, err = resources.Create(ctx, &vwc, metav1.CreateOptions{})
 			return err
 		}
-		err = retry.RetryOnConflict(retry.DefaultRetry, func() error {
-			existing, getErr := wh.kubeClient.AdmissionregistrationV1().ValidatingWebhookConfigurations().Get(wh.registrationCtx(), vwc.Name, metav1.GetOptions{})
-			if getErr != nil {
-				return getErr
-			}
-			vwc.ResourceVersion = existing.ResourceVersion
-			_, updateErr := wh.kubeClient.AdmissionregistrationV1().ValidatingWebhookConfigurations().Update(wh.registrationCtx(), &vwc, metav1.UpdateOptions{})
-			return updateErr
-		})
 		if err != nil {
-			klog.Errorf("Failed to update ValidatingWebhookConfiguration name=%s err=%v", vwc.Name, err)
 			return err
 		}
-	}
-	klog.Infof("Finished creating ValidatingWebhookConfiguration %s", macvlanAnnotationWebhookName)
-	return nil
+		hooks, changed := mergeMacvlanWebhook(&current.ObjectMeta, current.Webhooks, vwc.Webhooks[0],
+			func(h *admissionregv1.ValidatingWebhook) (string, *admissionregv1.WebhookClientConfig) {
+				return h.Name, &h.ClientConfig
+			})
+		if !changed {
+			return nil
+		}
+		current.Webhooks = hooks
+		_, err = resources.Update(ctx, current, metav1.UpdateOptions{})
+		return err
+	})
 }
 
 // CreateOrUpdatePodArchNodeSelectorMutatingWebhook creates or updates the pod
