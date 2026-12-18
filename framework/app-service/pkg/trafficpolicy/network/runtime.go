@@ -80,8 +80,11 @@ func Run(ctx context.Context, cfg *rest.Config, id Identity, probeAddress string
 	// own invalid dry run. This also catches disabled admission plugins.
 	probe := &net.NetworkPolicy{ObjectMeta: meta.ObjectMeta{Name: "olares-guard-probe", Namespace: ControlNamespace}}
 	_, err = k.NetworkingV1().NetworkPolicies(probe.Namespace).Create(ctx, probe, meta.CreateOptions{DryRun: []string{meta.DryRunAll}})
+	if err == nil {
+		return fmt.Errorf("write guard accepted an invalid policy")
+	}
 	if !apierrors.IsForbidden(err) || !strings.Contains(err.Error(), Guard) {
-		return fmt.Errorf("write guard not active: %v", err)
+		return fmt.Errorf("write guard not active: %w", err)
 	}
 	ready := &readiness{}
 	server := &http.Server{Addr: probeAddress, Handler: ready, ReadHeaderTimeout: 3 * time.Second, WriteTimeout: 3 * time.Second, IdleTimeout: 10 * time.Second}
