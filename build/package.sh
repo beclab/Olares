@@ -72,6 +72,14 @@ for mod in "${PACKAGE_MODULE[@]}";do
     done
 done
 
+echo "packaging linkerd ..."
+LINKERD_CHART=framework/app-gateway/.olares/config/linkerd
+mkdir -p "$DIST/wizard/config/linkerd"
+cp -R "$LINKERD_CHART/." "$DIST/wizard/config/linkerd/"
+# Overwrite earlier wizard templates in place. They render for Framework
+# only when upgrading a cluster where it still owns the control plane.
+cp "$LINKERD_CHART"/templates/*.yaml "$DIST/wizard/config/os-framework/templates/deploy/"
+
 echo "packaging launcher ..."
 run_cmd "cp -rf framework/bfl/.olares/config/launcher ${DIST}/wizard/config/"
 
