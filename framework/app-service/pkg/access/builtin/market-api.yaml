@@ -1,0 +1,176 @@
+apiVersion: access.olares.io/v1alpha2
+kind: AppCapabilitySet
+metadata: {name: market-api-v1, namespace: os-app-access}
+spec:
+  target: {namespace: os-framework, service: appstore-service, portName: appstore-backend, serviceAccount: market-sa}
+  capabilities:
+    - name: market-desktop-read-hash
+      method: GET
+      path: '/app-store/api/v2/market/hash'
+      pathType: Exact
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: market-desktop-read-data
+      method: GET
+      path: '/app-store/api/v2/market/data'
+      pathType: Exact
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: market-desktop-read-state
+      method: GET
+      path: '/app-store/api/v2/market/state'
+      pathType: Exact
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: market-desktop-read-statesimple
+      method: GET
+      path: '/app-store/api/v2/market/statesimple'
+      pathType: Exact
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: market-desktop-read-pages
+      method: GET
+      path: '/app-store/api/v2/market/pages'
+      pathType: Exact
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: market-desktop-read-categories
+      method: GET
+      path: '/app-store/api/v2/market/categories'
+      pathType: Exact
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: market-desktop-read-search
+      method: GET
+      path: '/app-store/api/v2/market/search'
+      pathType: Exact
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: market-desktop-system-status
+      method: GET
+      path: '/app-store/api/v2/settings/system-status'
+      pathType: Exact
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: market-desktop-settings
+      method: GET
+      path: '/app-store/api/v2/settings/market-settings'
+      pathType: Exact
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: market-desktop-source
+      method: GET
+      path: '/app-store/api/v2/settings/market-source'
+      pathType: Exact
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: market-desktop-read-apps
+      method: POST
+      path: '/app-store/api/v2/apps'
+      pathType: Exact
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: market-desktop-write-list
+      method: POST
+      path: '^/app-store/api/v2/apps/[a-z0-9][a-z0-9-]*/install$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: market-directory-list
+      method: GET
+      path: '/app-store/api/v2/llm-providers'
+      pathType: Exact
+      allowedSources:
+        - {type: Platform, namespace: os-framework, application: system-provider, serviceAccount: provider-sa}
+    - name: market-directory-archive
+      method: GET
+      path: '/app-store/api/v2/installed-apps'
+      pathType: Exact
+      allowedSources:
+        - {type: Platform, namespace: os-framework, application: system-provider, serviceAccount: provider-sa}
+    - name: provider-applications
+      method: GET
+      path: '/app-store/api/v2/applications'
+      pathType: Exact
+      allowedSources:
+        - {type: Platform, namespace: os-framework, application: system-provider, serviceAccount: provider-sa}
+    - name: provider-install
+      method: POST
+      path: '^/app-store/api/v2/applications/[a-zA-Z0-9_-]+/install$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: Platform, namespace: os-framework, application: system-provider, serviceAccount: provider-sa}
+    - name: provider-upgrade
+      method: POST
+      path: '^/app-store/api/v2/applications/[a-zA-Z0-9_-]+/upgrade$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: Platform, namespace: os-framework, application: system-provider, serviceAccount: provider-sa}
+    - name: provider-uninstall
+      method: POST
+      path: '^/app-store/api/v2/applications/[a-zA-Z0-9_-]+/uninstall$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: Platform, namespace: os-framework, application: system-provider, serviceAccount: provider-sa}
+    - name: provider-task
+      method: GET
+      path: '^/app-store/api/v2/tasks/[a-zA-Z0-9_-]+$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: Platform, namespace: os-framework, application: system-provider, serviceAccount: provider-sa}
+    - name: market-open
+      method: POST
+      path: '/app-store/api/v2/apps/open'
+      pathType: Exact
+      allowedSources:
+        - {type: Platform, namespace: os-gateway, application: app-gateway, serviceAccount: app-gateway-proxy}
+---
+apiVersion: access.olares.io/v1alpha2
+kind: AppAccessPolicy
+metadata: {name: desktop-market-api, namespace: os-app-access}
+spec:
+  desiredState: Active
+  system:
+    source: {namespaceType: UserSpace, application: olares-app, serviceAccount: system-frontend}
+    targetRef: market-api-v1
+    capabilities:
+      - market-desktop-read-hash
+      - market-desktop-read-data
+      - market-desktop-read-state
+      - market-desktop-read-statesimple
+      - market-desktop-read-pages
+      - market-desktop-read-categories
+      - market-desktop-read-search
+      - market-desktop-system-status
+      - market-desktop-settings
+      - market-desktop-source
+      - market-desktop-read-apps
+      - market-desktop-write-list
+---
+apiVersion: access.olares.io/v1alpha2
+kind: AppAccessPolicy
+metadata: {name: provider-market-api, namespace: os-app-access}
+spec:
+  desiredState: Active
+  system:
+    source: {namespaceType: Platform, namespace: os-framework, application: system-provider, serviceAccount: provider-sa}
+    targetRef: market-api-v1
+    capabilities:
+      - market-directory-list
+      - market-directory-archive
+      - provider-applications
+      - provider-install
+      - provider-upgrade
+      - provider-uninstall
+      - provider-task
+---
+apiVersion: access.olares.io/v1alpha2
+kind: AppAccessPolicy
+metadata: {name: gateway-market-api, namespace: os-app-access}
+spec:
+  desiredState: Active
+  system:
+    source: {namespaceType: Platform, namespace: os-gateway, application: app-gateway, serviceAccount: app-gateway-proxy}
+    targetRef: market-api-v1
+    capabilities:
+      - market-open
