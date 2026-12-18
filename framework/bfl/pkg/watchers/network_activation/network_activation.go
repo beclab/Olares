@@ -223,7 +223,8 @@ func (s *Subscriber) ensureL4ProxyDeployment(ctx context.Context) error {
 			return fmt.Errorf("L4 upgrade target changed")
 		}
 	}
-	if errors.IsNotFound(err) {
+	readOnly := os.Getenv("TRAFFIC_ENTRY_L4_READ_ONLY") == "true"
+	if !readOnly && errors.IsNotFound(err) {
 		apply := settingsv1alpha1.NewL4ProxyDeploymentApplyConfiguration(namespace, serviceAccount, port)
 		if entry {
 			pod := apply.Spec.Template.Spec
@@ -244,6 +245,9 @@ func (s *Subscriber) ensureL4ProxyDeployment(ctx context.Context) error {
 			return err
 		}
 		if changed {
+			if readOnly {
+				return fmt.Errorf("waiting for the admin launcher to migrate L4")
+			}
 			if _, err = deployments.Update(ctx, deploy, metav1.UpdateOptions{}); err != nil {
 				return err
 			}
