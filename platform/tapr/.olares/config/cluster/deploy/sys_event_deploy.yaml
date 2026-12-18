@@ -106,12 +106,7 @@ spec:
         runAsUser: 0
       containers:
       - name: tapr-sysevent
-        {{- with .Values.trafficMiddleware }}
-        {{- if not (regexMatch "^beclab/sys-event@sha256:[a-f0-9]{64}$" (default "" .eventImage)) }}{{ fail "sys-event requires a reviewed digest" }}{{ end }}
-        image: {{ .eventImage | quote }}
-        {{- else }}
-        image: beclab/sys-event:1.12.9-65458d3a3
-        {{- end }}
+        image: beclab/sys-event@sha256:06fbec6b5a1aaae695a31735058bfa8dc173266514908b4f95b88aba6dedf135
         imagePullPolicy: IfNotPresent
 
 ---
