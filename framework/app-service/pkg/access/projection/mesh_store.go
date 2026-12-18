@@ -12,6 +12,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 )
@@ -65,6 +66,19 @@ func indexMesh(items []unstructured.Unstructured) meshObjects {
 	return result
 }
 
+// Withdrawal must survive deletion of the caller namespace. A tenant
+// annotation can only derive a deletion key from an enrolled base route.
+// It never adds an active grant to the reviewed catalog.
+func (h MeshHandoff) retired(o *unstructured.Unstructured) bool {
+	if slices.Contains(h.Routes, o.GetName()) {
+		return true
+	}
+	tenant := o.GetAnnotations()[tenantAnnotation]
+	return tenant != "" && len(validation.IsDNS1123Label(tenant)) == 0 && slices.ContainsFunc(h.Routes, func(base string) bool {
+		return tenantRoute(base, tenant) == o.GetName()
+	})
+}
+
 func (h MeshHandoff) inventory(ctx context.Context, dc dynamic.Interface, catalog meshObjects) (meshObjects, error) {
 	live := meshObjects{}
 	for _, kind := range slices.Sorted(maps.Keys(meshResources)) {
@@ -82,7 +96,7 @@ func (h MeshHandoff) inventory(ctx context.Context, dc dynamic.Interface, catalo
 			if kind == "HTTPRoute" && catalog[key] == nil && o.GetNamespace() == h.Name && h.EntryRoutes.Owns(o) {
 				continue
 			}
-			retired := (kind == "HTTPRoute" || kind == "MeshTLSAuthentication" || kind == "AuthorizationPolicy") && slices.Contains(h.Routes, o.GetName())
+			retired := catalog[key] == nil && (kind == "HTTPRoute" || kind == "MeshTLSAuthentication" || kind == "AuthorizationPolicy") && h.retired(o)
 			if catalog[key] == nil && !retired || live[key] != nil || o.GetNamespace() != h.Name || o.GetKind() != kind || o.GetAPIVersion() != gvr.GroupVersion().String() ||
 				o.GetUID() == "" || o.GetResourceVersion() == "" || o.GetDeletionTimestamp() != nil || len(o.GetOwnerReferences()) != 0 || len(o.GetFinalizers()) != 0 {
 				return nil, fmt.Errorf("unrecognized or unstable %s in handed-over namespace", kind)
@@ -93,7 +107,8 @@ func (h MeshHandoff) inventory(ctx context.Context, dc dynamic.Interface, catalo
 	return live, nil
 }
 
-// Reconcile makes one conditional write, then requires a fresh snapshot.
+// Each pass changes one dependency layer. Independent creates are bounded
+// and all parents are read back before any authorization is attached.
 // Never remove a deny listener. Detach stale grants before changing a
 // route or repairing its parent. A pure identity change is one atomic
 // replacement so that another tenant's grant stays in effect.
@@ -135,7 +150,7 @@ func (h MeshHandoff) Reconcile(ctx context.Context, k kubernetes.Interface, dc d
 	}
 	want := indexMesh(items)
 	same := func(key string) bool {
-		return live[key] != nil && want[key] != nil && reflect.DeepEqual(live[key].Object["spec"], want[key].Object["spec"])
+		return live[key] != nil && want[key] != nil && live[key].GetAnnotations()[tenantAnnotation] == want[key].GetAnnotations()[tenantAnnotation] && reflect.DeepEqual(live[key].Object["spec"], want[key].Object["spec"])
 	}
 	for _, kind := range []string{"AuthorizationPolicy", "MeshTLSAuthentication", "HTTPRoute"} {
 		for _, key := range slices.Sorted(maps.Keys(live)) {
@@ -156,6 +171,7 @@ func (h MeshHandoff) Reconcile(ctx context.Context, k kubernetes.Interface, dc d
 		}
 	}
 	for _, kind := range []string{"Server", "MeshTLSAuthentication", "HTTPRoute", "AuthorizationPolicy"} {
+		created := 0
 		for _, key := range slices.Sorted(maps.Keys(want)) {
 			o := want[key]
 			if o.GetKind() != kind || same(key) {
@@ -164,12 +180,29 @@ func (h MeshHandoff) Reconcile(ctx context.Context, k kubernetes.Interface, dc d
 			resource := dc.Resource(meshResources[kind]).Namespace(h.Name)
 			if live[key] == nil {
 				_, err = resource.Create(ctx, o, metav1.CreateOptions{FieldValidation: metav1.FieldValidationStrict})
-			} else {
-				current := live[key]
-				current.Object["spec"] = o.Object["spec"]
-				_, err = resource.Update(ctx, current, metav1.UpdateOptions{FieldValidation: metav1.FieldValidationStrict})
+				created++
+				if err != nil || created >= 32 {
+					return false, err
+				}
+				continue
 			}
+			current := live[key]
+			a := current.GetAnnotations()
+			if tenant := o.GetAnnotations()[tenantAnnotation]; tenant != "" {
+				if a == nil {
+					a = map[string]string{}
+				}
+				a[tenantAnnotation] = tenant
+			} else {
+				delete(a, tenantAnnotation)
+			}
+			current.SetAnnotations(a)
+			current.Object["spec"] = o.Object["spec"]
+			_, err = resource.Update(ctx, current, metav1.UpdateOptions{FieldValidation: metav1.FieldValidationStrict})
 			return false, err
+		}
+		if created > 0 {
+			return false, nil
 		}
 	}
 	return true, nil
