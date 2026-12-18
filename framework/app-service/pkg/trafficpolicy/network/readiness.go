@@ -21,16 +21,16 @@ var platformNamespaces = slices.Concat(security.OSSystemNamespaces, security.OSN
 // Tenant failures still trigger isolation and retries. Only the system
 // baseline gates installation of the platform and framework charts.
 type syncResult struct {
-	baseline     bool
-	complete     bool
-	awaitingHelm bool
+	baseline       bool
+	awaitingHelm   bool
+	retry, pending changeSet
 }
 
 // A namespace UID is recorded only on a subsequent read that matched every
 // desired policy and found no stale policies left to remove.
 func baselineReady(spaces []core.Namespace, status map[string]string) bool {
 	for _, name := range platformNamespaces {
-		if status["ns."+name] == "" {
+		if value := status["ns."+name]; value == "" || value == "blocked" || value == "pending" {
 			return false
 		}
 	}
