@@ -50,6 +50,11 @@ func TestPackagedMeshStorage(t *testing.T) {
 	defer cancel()
 	ns, err := k.CoreV1().Namespaces().Create(ctx, &core.Namespace{ObjectMeta: metav1.ObjectMeta{Name: apiListener().Namespace}}, metav1.CreateOptions{})
 	require.NoError(t, err)
+	for _, o := range platformRoutes(t) {
+		o.SetNamespace(ns.Name)
+		_, err := dc.Resource(meshResources[o.GetKind()]).Namespace(ns.Name).Create(ctx, &o, metav1.CreateOptions{DryRun: []string{metav1.DryRunAll}, FieldValidation: metav1.FieldValidationStrict})
+		require.NoError(t, err, o.GetKind())
+	}
 	h := meshFixture(t, ns.UID)
 	converge := func(grants []Grant, writes int) {
 		t.Helper()
@@ -92,7 +97,7 @@ func TestPackagedMeshStorage(t *testing.T) {
 		}
 		h.Digest, err = h.CatalogDigest()
 		require.NoError(t, err)
-		converge(h.Catalog, 9)
+		converge(h.Catalog, 3) // one readback barrier per dependency layer
 		routes := dc.Resource(meshResources["HTTPRoute"]).Namespace(ns.Name)
 		for _, g := range h.Catalog {
 			route, err := routes.Get(ctx, g.routeName(), metav1.GetOptions{})
@@ -120,7 +125,7 @@ func TestPackagedMeshStorage(t *testing.T) {
 		}
 		h.Digest, err = h.CatalogDigest()
 		require.NoError(t, err)
-		converge(h.Catalog, 9)
+		converge(h.Catalog, 3) // one readback barrier per dependency layer
 		converge(h.Catalog, 0)
 		converge(h.Catalog[1:], 3)
 		converge(nil, 6)

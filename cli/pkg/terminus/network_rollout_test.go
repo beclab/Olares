@@ -517,6 +517,7 @@ func runTrafficInstall(t *testing.T, seed bool) []map[string]net.NetworkPolicySp
 		require.True(t, apierrors.IsForbidden(err), "%v", err)
 		require.ErrorContains(t, err, "Only the network executor may publish a network receipt")
 		require.ErrorContains(t, err, "olares-network-receipt")
+		verifyMeshAdmission(t, k)
 		if attempt == 1 {
 			rules := writeClient.NetworkingV1().NetworkPolicies("os-platform")
 			zot, err := rules.Get(ctx, "olares-zot-from-l4-gateway", meta.GetOptions{})
@@ -677,4 +678,57 @@ func runTrafficInstall(t *testing.T, seed bool) []map[string]net.NetworkPolicySp
 	}
 	require.NoFileExists(t, filepath.Join(wizard.dir, "wizard/config/traffic-policy-controller/components.json"))
 	return snapshots
+}
+
+func verifyMeshAdmission(t *testing.T, k kubernetes.Interface) {
+	t.Helper()
+	ctx := t.Context()
+	ns := "os-framework"
+	vap, err := k.AdmissionregistrationV1().ValidatingAdmissionPolicies().Get(ctx, "olares-mesh-transport", meta.GetOptions{})
+	require.NoError(t, err)
+	if vap.Status.TypeChecking != nil {
+		require.Empty(t, vap.Status.TypeChecking.ExpressionWarnings)
+	}
+	_, err = k.CoreV1().ServiceAccounts(ns).Create(ctx, &core.ServiceAccount{ObjectMeta: meta.ObjectMeta{Name: "mesh-probe"}}, meta.CreateOptions{})
+	if !apierrors.IsAlreadyExists(err) {
+		require.NoError(t, err)
+	}
+	p := &core.Pod{ObjectMeta: meta.ObjectMeta{Name: "mesh-probe", Labels: map[string]string{"linkerd.io/control-plane-ns": "os-mesh"}, Annotations: map[string]string{"linkerd.io/inject": "enabled", "linkerd.io/proxy-version": "test", "config.linkerd.io/default-inbound-policy": "all-authenticated"}}, Spec: core.PodSpec{ServiceAccountName: "mesh-probe", Containers: []core.Container{{Name: "app", Image: "test"}, {Name: "linkerd-proxy", Image: "test", Ports: []core.ContainerPort{{ContainerPort: 4143, Protocol: core.ProtocolTCP}}}}}}
+	submit := func(p *core.Pod) error {
+		_, err := k.CoreV1().Pods(ns).Create(ctx, p, meta.CreateOptions{DryRun: []string{meta.DryRunAll}})
+		return err
+	}
+	require.NoError(t, submit(p))
+	bare := p.DeepCopy()
+	bare.Labels = nil
+	bare.Annotations = nil
+	bare.Spec.Containers = bare.Spec.Containers[:1]
+	require.NoError(t, submit(bare))
+	_, err = k.CoreV1().ServiceAccounts(ns).Create(ctx, &core.ServiceAccount{ObjectMeta: meta.ObjectMeta{Name: "market-sa"}}, meta.CreateOptions{})
+	if !apierrors.IsAlreadyExists(err) {
+		require.NoError(t, err)
+	}
+	bare.Spec.ServiceAccountName = "market-sa"
+	require.ErrorContains(t, submit(bare), "olares-mesh-transport")
+	native := p.DeepCopy()
+	native.Spec.InitContainers = native.Spec.Containers[1:]
+	restart := core.ContainerRestartPolicyAlways
+	native.Spec.InitContainers[0].RestartPolicy = &restart
+	native.Spec.Containers = native.Spec.Containers[:1]
+	require.NoError(t, submit(native))
+	for index, change := range []func(*core.Pod){
+		func(p *core.Pod) { p.Spec.HostNetwork = true },
+		func(p *core.Pod) { p.Spec.Containers = p.Spec.Containers[:1] },
+		func(p *core.Pod) { p.Labels = nil },
+		func(p *core.Pod) { p.Annotations["linkerd.io/inject"] = "disabled" },
+		func(p *core.Pod) { p.Annotations["config.linkerd.io/default-inbound-policy"] = "all-unauthenticated" },
+		func(p *core.Pod) { p.Annotations["config.linkerd.io/skip-inbound-ports"] = "9091" },
+		func(p *core.Pod) { p.Annotations["config.linkerd.io/skip-outbound-ports"] = "81" },
+		func(p *core.Pod) { p.Annotations["config.linkerd.io/opaque-ports"] = "8080" },
+		func(p *core.Pod) { p.Annotations["config.linkerd.io/skip-subnets"] = "10.0.0.0/8" },
+	} {
+		bad := p.DeepCopy()
+		change(bad)
+		require.ErrorContains(t, submit(bad), "olares-mesh-transport", "mutation %d", index)
+	}
 }

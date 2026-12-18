@@ -63,7 +63,7 @@ func fixture(t *testing.T) (*installation, *core.Namespace, *admission.Validatin
 	dec := yaml.NewYAMLOrJSONDecoder(strings.NewReader(DesktopRead), 4096)
 	require.NoError(t, dec.Decode(&i.set))
 	require.NoError(t, dec.Decode(&i.policy))
-	raw := `{"os-framework":"target/true","user-space-alice":"source/false"}`
+	raw := `{"os-framework":"target/true","os-gateway":"edge/false","user-space-alice":"source/false"}`
 	ns := &core.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "os-app-access", UID: "protected", Labels: map[string]string{group + "/managed": "true"}, Annotations: map[string]string{group + "/namespaces": raw}}}
 	guard := &admission.ValidatingWebhookConfiguration{ObjectMeta: metav1.ObjectMeta{Name: "access-guard", UID: "guard", Annotations: map[string]string{
 		group + "/installation": "protected", group + "/scope": fmt.Sprintf("%x", sha256.Sum256([]byte(raw))),
@@ -118,7 +118,7 @@ func (c *recordingClient) Create(ctx context.Context, obj client.Object, opts ..
 }
 
 func testingClient(objects ...client.Object) *recordingClient {
-	for name, id := range map[string]types.UID{"user-space-alice": "source", "os-framework": "target"} {
+	for name, id := range map[string]types.UID{"user-space-alice": "source", "os-framework": "target", "os-gateway": "edge"} {
 		objects = append(objects, &core.Namespace{ObjectMeta: metav1.ObjectMeta{Name: name, UID: id}, Status: core.NamespaceStatus{Phase: core.NamespaceActive}})
 	}
 	return &recordingClient{Client: fake.NewClientBuilder().WithObjects(objects...).Build()}
@@ -266,6 +266,58 @@ func TestInstallWaitsAndResumes(t *testing.T) {
 			require.NoError(t, c.Client.Update(ctx, next))
 		}
 	}
+	require.Equal(t, []string{"app-service-api-v1", "desktop-read-system-envs", "bfl-app-list-v1", "desktop-operations-v1", "vault-rpc-v1", "wizard-vault", "bfl-list-own-apps", "desktop-operations", "desktop-vault"}, c.writes)
+	installs, err := parseGrants("alice", false, SystemGrants())
+	require.NoError(t, err)
+	require.Greater(t, len(installs), 10)
+	for n := range installs {
+		grant := &installs[n]
+		for range 3 {
+			_, err := grant.step(ctx, c)
+			require.NoError(t, err)
+		}
+		for _, old := range []*unstructured.Unstructured{set, policy} {
+			next := &unstructured.Unstructured{}
+			next.SetGroupVersionKind(old.GroupVersionKind())
+			name := grant.set.GetName()
+			if old.GetKind() == "AppAccessPolicy" {
+				name = grant.policy.GetName()
+			}
+			require.NoError(t, c.Get(ctx, client.ObjectKey{Namespace: "os-app-access", Name: name}, next))
+			if next.Object["status"] != nil {
+				continue
+			}
+			state, _, err := unstructured.NestedMap(old.Object, "status")
+			require.NoError(t, err)
+			pub := state["publication"].(map[string]any)
+			pub["uid"] = string(next.GetUID())
+			if next.GetKind() == "AppCapabilitySet" {
+				p := map[string][2]int64{"api": {6755, 6755}, "authelia": {9091, 9091}, "appstore-backend": {81, 8080}, "chart-repo": {82, 82}}[field(next, "spec", "target", "portName")]
+				require.Positive(t, p[0])
+				rx := pub["receiver"].(map[string]any)
+				rx["port"], rx["targetPort"] = p[0], p[1]
+			} else {
+				pub["targetUID"] = "uid-" + grant.set.GetName()
+				state["identities"] = map[string]any{grant.caller: strings.Repeat("a", 64)}
+				if grant.caller != "user-space-alice" {
+					pub["sourceDigest"] = strings.Repeat("a", 64)
+				}
+			}
+			next.Object["status"] = state
+			require.NoError(t, c.Client.Update(ctx, next))
+		}
+		wait, err := grant.step(ctx, c)
+		require.NoError(t, err)
+		require.Empty(t, wait, grant.policy.GetName())
+		if grant.caller != "user-space-alice" {
+			target, err := read(ctx, c, &grant.set, &grant.setUID)
+			require.NoError(t, err)
+			source, err := read(ctx, c, &grant.policy, &grant.policyUID)
+			require.NoError(t, err)
+			require.NoError(t, unstructured.SetNestedField(source.Object, strings.Repeat("b", 64), "status", "publication", "sourceDigest"))
+			require.False(t, grant.applied(target, source, time.Now()))
+		}
+	}
 	both, stopBoth := context.WithTimeout(ctx, time.Second)
 	defer stopBoth()
 	require.NoError(t, Install(both, c, "alice"))
@@ -274,7 +326,7 @@ func TestInstallWaitsAndResumes(t *testing.T) {
 	revoke := &revokingClient{Client: c, policy: policy}
 	require.ErrorContains(t, install(bounded, revoke, "alice", time.Millisecond), "permanently revoked")
 	require.Nil(t, revoke.policy)
-	require.Equal(t, []string{"app-service-api-v1", "desktop-read-system-envs", "bfl-app-list-v1", "desktop-operations-v1", "vault-rpc-v1", "wizard-vault", "bfl-list-own-apps", "desktop-operations", "desktop-vault"}, c.writes)
+
 }
 
 func TestRejectUnsafeBootstrap(t *testing.T) {

@@ -3,6 +3,7 @@
 package terminus
 
 import (
+	"io"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -69,15 +70,43 @@ func TestPackagedDesktopAccess(t *testing.T) {
 		Arg: &common.Argument{User: &common.User{UserName: "alice"}},
 	}}}
 	require.ErrorContains(t, action.Execute(run), "unmanaged or replaced namespace")
-	for _, raw := range []string{systemaccess.DesktopRead, systemaccess.LauncherRead, systemaccess.DesktopOperations, systemaccess.DesktopVault, systemaccess.WizardVault} {
+	for _, raw := range systemaccess.SystemGrants() {
 		dec := yaml.NewYAMLOrJSONDecoder(strings.NewReader(raw), 4096)
-		for _, kind := range []string{"AppCapabilitySet", "AppAccessPolicy"} {
+		for index := 0; ; index++ {
 			obj := &unstructured.Unstructured{}
-			require.NoError(t, dec.Decode(obj))
-			require.Equal(t, kind, obj.GetKind())
+			err := dec.Decode(obj)
+			if err == io.EOF {
+				require.GreaterOrEqual(t, index, 2)
+				break
+			}
+			require.NoError(t, err)
+			if index == 0 {
+				require.Equal(t, "AppCapabilitySet", obj.GetKind())
+			} else {
+				require.Equal(t, "AppAccessPolicy", obj.GetKind())
+			}
 			key := client.ObjectKeyFromObject(obj)
 			require.NoError(t, c.Create(ctx, obj.DeepCopy(), client.DryRunAll, &client.CreateOptions{FieldValidation: metav1.FieldValidationStrict}))
 			require.True(t, apierrors.IsNotFound(c.Get(ctx, key, obj)))
+			if key.Name == "market-api-v1" {
+				port, _, _ := unstructured.NestedString(obj.Object, "spec", "target", "portName")
+				require.Equal(t, "appstore-backend", port)
+				for _, name := range []string{strings.Repeat("a", 63), strings.Repeat("a", 64), "invalid_port"} {
+					cp := obj.DeepCopy()
+					require.NoError(t, unstructured.SetNestedField(cp.Object, name, "spec", "target", "portName"))
+					err := c.Create(ctx, cp, client.DryRunAll)
+					if len(name) == 63 {
+						require.NoError(t, err)
+					} else {
+						require.True(t, apierrors.IsInvalid(err), "%v", err)
+					}
+				}
+			}
+			if key.Name == "vault-auth-access" {
+				cp := obj.DeepCopy()
+				require.NoError(t, unstructured.SetNestedField(cp.Object, "user-space-bob", "spec", "system", "source", "namespace"))
+				require.True(t, apierrors.IsInvalid(c.Create(ctx, cp, client.DryRunAll)))
+			}
 			if key.Name == "vault-rpc-v1" {
 				caps, found, err := unstructured.NestedSlice(obj.Object, "spec", "capabilities")
 				require.NoError(t, err)

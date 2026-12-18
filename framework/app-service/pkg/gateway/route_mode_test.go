@@ -184,3 +184,16 @@ func TestApplyRouteModeAnnotation_mutatesApp(t *testing.T) {
 		t.Fatalf("annotation = %q, want gateway", got)
 	}
 }
+
+func TestSharedHTTPRequiresManagedGateway(t *testing.T) {
+	t.Setenv("TRAFFIC_ENTRY_UID", "instance")
+	a := newSharedApp()
+	a.Annotations = map[string]string{AnnotationRouteMode: AnnotationRouteModeDirect}
+	a.Spec.Settings = map[string]string{SettingGatewayRouteMode: AnnotationRouteModeDirect}
+	if err := ApplyRouteModeAnnotation(t.Context(), nil, a); err != nil || !IsOptedIn(a) {
+		t.Fatalf("shared route bypass: %v", err)
+	}
+	if change, _, err := ComputeRouteModePatch(t.Context(), nil, a); change || err != nil {
+		t.Fatal("route mode did not stabilize")
+	}
+}

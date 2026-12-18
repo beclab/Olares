@@ -53,8 +53,13 @@ func TestAutomaticSystemEntry(t *testing.T) {
 		for i := 0; i < len(pairs); i += 2 {
 			svc.Spec.Ports = append(svc.Spec.Ports, core.ServicePort{Port: pairs[i], TargetPort: intstr.FromInt32(pairs[i+1]), Protocol: core.ProtocolTCP})
 		}
+		if name == marketBackend {
+			svc.Spec.Selector["linkerd.io/control-plane-ns"] = "os-mesh"
+		}
 		create(svc)
 	}
+	receiver(authNamespace, "market-deployment", "appstore", "market-sa")
+	service(authNamespace, marketBackend, "appstore", 81, 8080)
 	receiver(authNamespace, authBackend, authBackend, authBackend)
 	service(authNamespace, authBackend, authBackend, 9091, 9091)
 	users := []string{"alice", "bob", "guest"}
@@ -79,6 +84,7 @@ func TestAutomaticSystemEntry(t *testing.T) {
 		for name, target := range map[string]int32{"edge-desktop": 91, "settings-service": 86, "headscale-svc": 85, "files-fe-service": 88, "vault-service": 89, "appstore-fe-service": 90, "dashboard-service": 81, "share-fe-service": 92, "control-hub-service": 82} {
 			service(ns, name, "olares-app", 80, target)
 		}
+		service(ns, "market-open", "olares-app", 3010, 3011)
 		service(ns, "profile-service", "olares-app", 80, 83, 3000, 8090)
 	}
 	require.NoError(t, SyncSystemEntries(ctx, c, ctl, names, now))
@@ -118,6 +124,15 @@ func TestAutomaticSystemEntry(t *testing.T) {
 			p, err := entryDependencies(ctx, c, r, ctl.UID, now)
 			require.NoError(t, err, r.Name)
 			require.NotNil(t, p.business)
+			if r.Name == "sys-market" {
+				rules, _, err := unstructured.NestedSlice(p.business.Object, "spec", "rules")
+				require.NoError(t, err)
+				require.Len(t, rules, 2)
+				open := rules[1].(map[string]any)
+				require.Equal(t, []any{map[string]any{"method": "POST", "path": map[string]any{"type": "Exact", "value": "/app-store/api/v2/apps/open"}}}, open["matches"])
+				require.Equal(t, []any{map[string]any{"group": "", "kind": "Service", "name": "market-desktop", "namespace": "os-framework", "port": int64(81), "weight": int64(1)}}, open["backendRefs"])
+				require.NotNil(t, p.policy)
+			}
 			if r.Name != "sys-auth" && r.Name != "sys-wizard" {
 				require.NotNil(t, p.policy)
 			}

@@ -4,6 +4,8 @@ package projection
 
 import (
 	"fmt"
+	"io"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -98,6 +100,7 @@ func TestNativeDesktopPublication(t *testing.T) {
 	}
 	front := template(src.Name, "system-frontend", "app", "olares-app")
 	back := template(dst.Name, "app-service-runtime", "tier", "app-service")
+	back.Annotations = map[string]string{"linkerd.io/inject": "enabled"}
 	selector := func(p core.PodTemplateSpec) *metav1.LabelSelector {
 		return &metav1.LabelSelector{MatchLabels: p.Labels}
 	}
@@ -115,7 +118,7 @@ func TestNativeDesktopPublication(t *testing.T) {
 	svc, err := k.CoreV1().Services(dst.Name).Create(ctx, &core.Service{ObjectMeta: meta(dst.Name, "app-service"), Spec: core.ServiceSpec{Selector: back.Labels, Ports: []core.ServicePort{{Name: "api", Port: 6755, TargetPort: intstr.FromInt(6755)}}}}, create)
 	require.NoError(t, err)
 	pod := func(ns string, tmp core.PodTemplateSpec, refs []metav1.OwnerReference, ip string) *core.Pod {
-		p := &core.Pod{ObjectMeta: meta(ns, "api"), Spec: tmp.Spec}
+		p := &core.Pod{ObjectMeta: meta(ns, tmp.Spec.ServiceAccountName), Spec: tmp.Spec}
 		p.Labels = meshed(tmp.Labels).MatchLabels
 		p.Annotations = map[string]string{"linkerd.io/proxy-version": "stable"}
 		p.OwnerReferences = refs
@@ -234,4 +237,112 @@ func TestNativeDesktopPublication(t *testing.T) {
 	_, err = dc.Resource(policy.GroupVersionKind().GroupVersion().WithResource("appaccesspolicies")).Namespace(access.Namespace).Update(ctx, policy, metav1.UpdateOptions{})
 	require.NoError(t, err)
 	converge("Revoked", 0)
+
+	t.Run("platform publication and tenant withdrawal", func(t *testing.T) {
+		backend := func(name, app, account, ip string, ports ...core.ServicePort) {
+			tmp := template(dst.Name, account, "app", app)
+			tmp.Annotations = map[string]string{"linkerd.io/inject": "enabled"}
+			tmp.Spec.Containers[0].Ports = nil
+			for _, port := range ports {
+				tmp.Spec.Containers[0].Ports = append(tmp.Spec.Containers[0].Ports, core.ContainerPort{ContainerPort: port.TargetPort.IntVal})
+			}
+			d, err := k.AppsV1().Deployments(dst.Name).Create(ctx, &apps.Deployment{ObjectMeta: meta(dst.Name, name), Spec: apps.DeploymentSpec{Selector: selector(tmp), Template: tmp}}, create)
+			require.NoError(t, err)
+			rs := &apps.ReplicaSet{ObjectMeta: meta(dst.Name, name), Spec: apps.ReplicaSetSpec{Selector: selector(tmp), Template: tmp}}
+			rs.OwnerReferences = owner("Deployment", d.Name, d.UID)
+			rs, err = k.AppsV1().ReplicaSets(dst.Name).Create(ctx, rs, create)
+			require.NoError(t, err)
+			p := pod(dst.Name, tmp, owner("ReplicaSet", rs.Name, rs.UID), ip)
+			if len(ports) == 0 {
+				return
+			}
+			if name == "market-deployment" {
+				name = "appstore-service"
+			}
+			svc, err := k.CoreV1().Services(dst.Name).Create(ctx, &core.Service{ObjectMeta: meta(dst.Name, name), Spec: core.ServiceSpec{Selector: tmp.Labels, Ports: ports}}, create)
+			require.NoError(t, err)
+			ep := sl.DeepCopy()
+			ep.ObjectMeta = meta(dst.Name, name)
+			ep.Labels = map[string]string{discovery.LabelServiceName: name}
+			ep.OwnerReferences = owner("Service", name, svc.UID)
+			ep.OwnerReferences[0].APIVersion = "v1"
+			ep.Endpoints[0].Addresses = []string{ip}
+			ep.Endpoints[0].TargetRef = &core.ObjectReference{Kind: "Pod", Name: p.Name, Namespace: dst.Name, UID: p.UID}
+			ep.Ports = nil
+			for _, port := range svc.Spec.Ports {
+				ep.Ports = append(ep.Ports, discovery.EndpointPort{Name: ptr.To(port.Name), Protocol: ptr.To(core.ProtocolTCP), Port: ptr.To(port.TargetPort.IntVal)})
+			}
+			_, err = k.DiscoveryV1().EndpointSlices(dst.Name).Create(ctx, ep, create)
+			require.NoError(t, err)
+		}
+		backend("vault-server", "vault-server", "bfl-vault", "10.1.1.3")
+		backend("authelia-backend", "authelia-backend", "authelia-backend", "10.1.1.4", core.ServicePort{Name: "authelia", Port: 9091, TargetPort: intstr.FromInt(9091)})
+		backend("market-deployment", "appstore", "market-sa", "10.1.1.5", core.ServicePort{Name: "appstore-backend", Port: 81, TargetPort: intstr.FromInt(8080)}, core.ServicePort{Name: "chart-repo", Port: 82, TargetPort: intstr.FromInt(82)})
+		for _, file := range []string{"auth-access", "market-api", "market-charts", "application-api"} {
+			contents, err := os.ReadFile("../../../../../cli/pkg/systemaccess/" + file + ".yaml")
+			require.NoError(t, err)
+			dec := yaml.NewYAMLOrJSONDecoder(strings.NewReader(string(contents)), 4096)
+			for {
+				o := new(unstructured.Unstructured)
+				err := dec.Decode(o)
+				if err == io.EOF {
+					break
+				}
+				require.NoError(t, err)
+				plural := "appcapabilitysets"
+				if o.GetKind() == "AppAccessPolicy" {
+					plural = "appaccesspolicies"
+					switch o.GetName() {
+					case "vault-auth-access", "desktop-market-api", "installer-market-charts", "market-application-api":
+					default:
+						continue
+					}
+				}
+				res := dc.Resource(o.GroupVersionKind().GroupVersion().WithResource(plural)).Namespace(access.Namespace)
+				_, err = res.Create(ctx, o, create)
+				require.NoError(t, err)
+			}
+		}
+		sync := func() {
+			t.Helper()
+			for range 64 {
+				i, err := discover(ctx, r, a, control.UID, time.Now())
+				require.NoError(t, err)
+				require.NoError(t, i.bindingErr)
+				done, err := i.Step(ctx, r, time.Now())
+				require.NoError(t, err)
+				if done {
+					return
+				}
+			}
+			t.Fatal("platform projections failed to converge")
+		}
+		phase := func(policy, want string) {
+			t.Helper()
+			p, err := r.Read(ctx, "appaccesspolicies", policy)
+			require.NoError(t, err)
+			got, _, _ := unstructured.NestedString(p.Object, "status", "phase")
+			require.Equal(t, want, got, policy)
+		}
+		sync()
+		for _, policy := range []string{"vault-auth-access", "desktop-market-api", "installer-market-charts", "market-application-api"} {
+			phase(policy, "Applied")
+		}
+		delete(a.Fences, src.Name)
+		sync()
+		phase("desktop-market-api", "Blocked")
+		phase("vault-auth-access", "Applied")
+		routes, err := dc.Resource(meshResources["HTTPRoute"]).Namespace(dst.Name).List(ctx, metav1.ListOptions{})
+		require.NoError(t, err)
+		for _, route := range routes.Items {
+			require.Empty(t, route.GetAnnotations()[tenantAnnotation])
+		}
+		accounts := k.CoreV1().ServiceAccounts(dst.Name)
+		require.NoError(t, accounts.Delete(ctx, "bfl-vault", metav1.DeleteOptions{}))
+		_, err = accounts.Create(ctx, &core.ServiceAccount{ObjectMeta: meta(dst.Name, "bfl-vault")}, create)
+		require.NoError(t, err)
+		sync()
+		phase("vault-auth-access", "Blocked")
+		phase("installer-market-charts", "Applied")
+	})
 }
