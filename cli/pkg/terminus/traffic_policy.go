@@ -3,7 +3,10 @@ package terminus
 import (
 	"context"
 	"fmt"
+	"os"
 	"path"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/beclab/Olares/cli/pkg/common"
@@ -100,4 +103,55 @@ func FrameworkTrafficValues(pipeline *cache.Cache, values map[string]any) (map[s
 		values[key] = value
 	}
 	return values, nil
+}
+
+// HasTrafficRelease distinguishes an older wizard from an incomplete access release.
+func HasTrafficRelease(dir string) (bool, error) {
+	root := filepath.Join(dir, "wizard/config")
+	// The settings chart exists even in releases predating access control.
+	// A missing installer directory must not look like a legacy release.
+	if info, err := os.Stat(filepath.Join(root, "settings/Chart.yaml")); err != nil {
+		return false, err
+	} else if !info.Mode().IsRegular() || info.Size() == 0 {
+		return false, fmt.Errorf("invalid settings chart")
+	}
+	files := []string{
+		"os-framework/templates/deploy/traffic-controller.yaml",
+		"settings/templates/crds/appcapabilitysets.access.olares.io.yaml",
+		"settings/templates/crds/appaccessrequests.access.olares.io.yaml",
+		"settings/templates/crds/appaccesspolicies.access.olares.io.yaml",
+	}
+	var found int
+	for _, file := range files {
+		info, err := os.Stat(filepath.Join(root, file))
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			return false, err
+		}
+		if !info.Mode().IsRegular() || info.Size() == 0 {
+			return false, fmt.Errorf("invalid access template %s", file)
+		}
+		found++
+	}
+	if found != 0 && found != len(files) {
+		return false, fmt.Errorf("incomplete access release")
+	}
+	return found != 0, nil
+}
+
+// UserCharts excludes stale proxy charts only when installing a traffic release.
+func UserCharts(dir string, bundled bool) ([]string, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, fmt.Errorf("list system charts: %w", err)
+	}
+	var charts []string
+	for _, entry := range entries {
+		if entry.IsDir() && !strings.HasPrefix(entry.Name(), ".") && (!bundled || entry.Name() != "systemserver") {
+			charts = append(charts, entry.Name())
+		}
+	}
+	return charts, nil
 }
