@@ -127,8 +127,22 @@ func (m *Manager) packageLinkerd() error {
 	if err := util.CopyDirectory(src, filepath.Join(config, "linkerd")); err != nil {
 		return err
 	}
-	// Match build/package.sh, including upgrades of framework-owned clusters.
-	return util.CopyDirectory(filepath.Join(src, "templates"), filepath.Join(config, "os-framework/templates/deploy"))
+	// Match build/package.sh when a wizard is extracted over a previous release.
+	files, err := filepath.Glob(filepath.Join(src, "templates", "linkerd-*.yaml"))
+	if err != nil {
+		return err
+	}
+	ignore, err := os.OpenFile(filepath.Join(config, "os-framework/.helmignore"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0644)
+	if err != nil {
+		return err
+	}
+	for _, file := range files {
+		if _, err := fmt.Fprintf(ignore, "\ntemplates/deploy/%s\n", filepath.Base(file)); err != nil {
+			ignore.Close()
+			return err
+		}
+	}
+	return ignore.Close()
 }
 
 func (m *Manager) packageLauncher() error {
