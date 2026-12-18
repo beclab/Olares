@@ -98,7 +98,7 @@ func readInventory(cm *core.ConfigMap, installation types.UID) (helmInventory, e
 // Only a successful full system release can retire a previously approved
 // grant by omission. An interrupted upgrade, Hook recreation or lost watch
 // must not remove the last known good grant. Each namespace UID is isolated.
-func (e *executor) components(cm *core.ConfigMap, spaces []core.Namespace, live map[string][]net.NetworkPolicy) (*Catalog, string, error) {
+func (e *executor) components(cm *core.ConfigMap, spaces []core.Namespace, live map[string]*net.NetworkPolicyList, selected changeSet) (*Catalog, string, error) {
 	state, err := readInventory(cm, e.Installation)
 	if err != nil {
 		return nil, "", err
@@ -106,7 +106,7 @@ func (e *executor) components(cm *core.ConfigMap, spaces []core.Namespace, live 
 	scopes := make(map[string]types.UID)
 	for i := range spaces {
 		ns := &spaces[i]
-		if active(ns) && slices.Contains(platformNamespaces, ns.Name) {
+		if selected.includes(ns.Name) && active(ns) && slices.Contains(platformNamespaces, ns.Name) {
 			if owner := ns.Annotations["meta.helm.sh/release-name"]; owner != "" && (owner != "settings" || ns.Annotations["meta.helm.sh/release-namespace"] != "default") {
 				return nil, "", fmt.Errorf("untrusted platform namespace %s", ns.Name)
 			}
@@ -114,13 +114,16 @@ func (e *executor) components(cm *core.ConfigMap, spaces []core.Namespace, live 
 		}
 	}
 	for key, g := range state.Grants {
-		if scopes[g.Policy.Namespace] != g.Scope {
+		if selected.includes(g.Policy.Namespace) && scopes[g.Policy.Namespace] != g.Scope {
 			delete(state.Grants, key)
 		}
 	}
 	for ns, uid := range scopes {
-		for i := range live[ns] {
-			p := &live[ns][i]
+		if live[ns] == nil {
+			return nil, "", fmt.Errorf("missing policy inventory for %s", ns)
+		}
+		for i := range live[ns].Items {
+			p := &live[ns].Items[i]
 			if state.Revision == "" && p.Labels[ManagedBy] == Executor && p.Annotations[InstallationKey] == string(e.Installation) && strings.HasPrefix(p.Name, componentPrefix) {
 				return nil, "", fmt.Errorf("missing inventory for managed policy %s/%s", ns, p.Name)
 			}
@@ -150,7 +153,7 @@ func (e *executor) components(cm *core.ConfigMap, spaces []core.Namespace, live 
 	turn.profiles = maps.Clone(required)
 	for _, key := range slices.Sorted(maps.Keys(state.Grants)) {
 		g := state.Grants[key]
-		if cm.Annotations[completedKey] == e.Revision && g.Revision != e.Revision {
+		if selected.includes(g.Policy.Namespace) && cm.Annotations[completedKey] == e.Revision && g.Revision != e.Revision {
 			delete(state.Grants, key)
 			continue
 		}
