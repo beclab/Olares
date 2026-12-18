@@ -20,7 +20,14 @@ func TestMeshGuardDetectsChartDrift(t *testing.T) {
 			break
 		}
 	}
-	require.True(t, validGuard(&p, "controller", "installer"))
+	require.True(t, validGuard(&p, "controller", "installer"), "chart policy digest %s", writerPolicyDigest(&p, "controller", "installer"))
+	prior := p.DeepCopy()
+	for i := range prior.Spec.Variables {
+		v := &prior.Spec.Variables[i]
+		v.Expression = strings.ReplaceAll(v.Expression, ",'backup-cluster-view'", "")
+	}
+	require.NotEqual(t, p.Spec.Variables, prior.Spec.Variables)
+	require.False(t, validGuard(prior, "controller", "installer"), "a guard without the Backup identity must be rejected")
 	for name, mutate := range map[string]func(*admission.ValidatingAdmissionPolicy){
 		"wrong scope": func(x *admission.ValidatingAdmissionPolicy) {
 			s := admission.ClusterScope
