@@ -1,5 +1,13 @@
 {{- $namespace := "os-protected" -}}
 ---
+# The compatibility provider only needs its own review permissions. It
+# must not inherit the secret reader or the identity of either mesh API.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: integration-provider
+  namespace: {{ $namespace }}
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -73,8 +81,7 @@ spec:
       restartPolicy: Always
       schedulerName: default-scheduler
       securityContext: {}
-      serviceAccount: infisical-sa
-      serviceAccountName: infisical-sa
+      serviceAccountName: integration-provider
       terminationGracePeriodSeconds: 30
 
 ---
@@ -128,5 +135,5 @@ roleRef:
   name: backend:protected:integration-provider
 subjects:
   - kind: ServiceAccount
-    name: infisical-sa
+    name: integration-provider
     namespace: {{ $namespace }}
