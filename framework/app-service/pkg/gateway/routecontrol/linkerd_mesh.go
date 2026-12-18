@@ -2,6 +2,8 @@ package routecontrol
 
 import (
 	"context"
+	"maps"
+	"os"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -9,6 +11,8 @@ import (
 	"k8s.io/klog/v2"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	"github.com/beclab/Olares/framework/app-service/pkg/constants"
+	"github.com/beclab/Olares/framework/app-service/pkg/gateway/meshinagent"
 	"github.com/beclab/Olares/framework/app-service/pkg/mesh"
 	"github.com/beclab/Olares/framework/app-service/pkg/security"
 )
@@ -27,6 +31,20 @@ func ensureSharedNamespaceLinkerdInject(ctx context.Context, c client.Client, na
 		}
 		klog.Errorf("mesh-xport: get ns %s failed: %v", namespace, err)
 		return err
+	}
+	if _, managed := os.LookupEnv("TRAFFIC_ENTRY_UID"); managed && sharedNamespace(&ns) {
+		before := maps.Clone(ns.Annotations)
+		mesh.SecureSharedNamespace(&ns)
+		if maps.Equal(before, ns.Annotations) {
+			return nil
+		}
+		if err := c.Update(ctx, &ns); err != nil {
+			return err
+		}
+		if worker := meshinagent.DefaultWorker(); worker != nil {
+			return worker.EnqueueSharedNamespace(ctx, ns.Name)
+		}
+		return nil
 	}
 	if !isSharedWorkloadNamespace(&ns) {
 		klog.V(2).Infof("mesh-xport: skip inject on ns %q: missing %s=true",
@@ -50,6 +68,10 @@ func ensureSharedNamespaceLinkerdInject(ctx context.Context, c client.Client, na
 	}
 	klog.Infof("mesh-xport: ns=%s linkerd.io/inject=%s", namespace, desired)
 	return nil
+}
+
+func sharedNamespace(ns *corev1.Namespace) bool {
+	return ns != nil && (isSharedWorkloadNamespace(ns) || ns.Labels[constants.AppSharedLabel] == constants.AppSharedTrue)
 }
 
 func isSharedWorkloadNamespace(ns *corev1.Namespace) bool {
