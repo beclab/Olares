@@ -37,7 +37,7 @@ func (r *Rollout) BindFramework(dir string, items manifest.InstallationManifest,
 	}
 	pins := map[string]string{}
 	var proxyTag string
-	for _, repo := range []string{"app-service", "app-admission", "linkerd-pki-guardian", "bfl", "l4-bfl-proxy", "auth", "market-backend", "user-service", "integration-server", "files-server", "middleware-operator", "sys-event"} {
+	for _, repo := range manifest.MeshRepositories() {
 		ref, err := releaseReference(items, "beclab/"+repo, true)
 		if err != nil {
 			return err
