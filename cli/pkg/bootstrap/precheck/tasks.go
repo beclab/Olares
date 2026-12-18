@@ -35,7 +35,6 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 
 	"github.com/beclab/Olares/cli/pkg/common"
-	"github.com/beclab/Olares/cli/pkg/core/action"
 	"github.com/beclab/Olares/cli/pkg/core/connector"
 	"github.com/beclab/Olares/cli/pkg/core/logger"
 	"github.com/beclab/Olares/cli/pkg/core/util"
@@ -483,19 +482,6 @@ func (r *RocmChecker) Check(runtime connector.Runtime) error {
 
 //////////////////////////////////////////////
 // precheck - task
-
-type GreetingsTask struct {
-	action.BaseAction
-}
-
-func (h *GreetingsTask) Execute(runtime connector.Runtime) error {
-	_, err := runtime.GetRunner().Cmd("echo 'Greetings, Olares'", false, true)
-	if err != nil {
-		return err
-	}
-
-	return nil
-}
 
 type NodePreCheck struct {
 	common.KubeAction
