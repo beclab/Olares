@@ -2,8 +2,6 @@ package projection
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/json"
 	"fmt"
 	"reflect"
 	"time"
@@ -18,6 +16,7 @@ import (
 // report runs only after every output was observed in storage. Applied
 // makes no statement about proxy readiness or data-plane verification.
 func (i Installation) report(ctx context.Context, r access.Registry, matched map[types.UID]map[string]string) (bool, error) {
+	updated := 0
 	for _, g := range i.Registrations {
 		pin := g.Policy
 		if !access.Current(pin, "AppAccessPolicy") {
@@ -74,12 +73,14 @@ func (i Installation) report(ctx context.Context, r access.Registry, matched map
 		p.Object["status"] = status
 		policies := schema.GroupVersionResource{Group: access.Group, Version: access.Version, Resource: "appaccesspolicies"}
 		_, err = r.Dynamic.Resource(policies).Namespace(access.Namespace).UpdateStatus(ctx, p, metav1.UpdateOptions{FieldValidation: metav1.FieldValidationStrict})
-		return false, err
+		updated++
+		if err != nil || updated >= 32 {
+			return false, err
+		}
 	}
-	return true, nil
+	return updated == 0, nil
 }
 
 func callerDigest(i access.Instance) string {
-	b, _ := json.Marshal(i)
-	return fmt.Sprintf("%x", sha256.Sum256(b))
+	return i.Digest()
 }
