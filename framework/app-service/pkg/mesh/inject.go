@@ -43,12 +43,25 @@ func AnnotatePodForLinkerdInject(pod *corev1.Pod, enable bool) {
 	if pod.Annotations == nil {
 		pod.Annotations = map[string]string{}
 	}
-	pod.Annotations[LinkerdInjectAnnotation] = LinkerdInjectEnabled
+	requireAuthenticatedProxy(pod.Annotations)
+}
+
+// SecureSharedNamespace is applied before Helm creates the first Pod and
+// again when an older shared application is enrolled.
+func SecureSharedNamespace(ns *corev1.Namespace) {
+	if ns.Annotations == nil {
+		ns.Annotations = map[string]string{}
+	}
+	requireAuthenticatedProxy(ns.Annotations)
+}
+
+func requireAuthenticatedProxy(annotations map[string]string) {
+	annotations[LinkerdInjectAnnotation] = LinkerdInjectEnabled
 	const policy = "config.linkerd.io/default-inbound-policy"
-	switch pod.Annotations[policy] {
+	switch annotations[policy] {
 	case "deny", "cluster-authenticated", "all-authenticated":
 	default:
-		pod.Annotations[policy] = "all-authenticated"
+		annotations[policy] = "all-authenticated"
 	}
 }
 
@@ -102,7 +115,7 @@ func EnsureCallerNamespaceMeshAccess(ctx context.Context, c client.Client, names
 		klog.Errorf("mesh-xport: get caller ns %s failed: %v", namespace, err)
 		return err
 	}
-	isSharedNS := ns.Labels[security.NamespaceSharedLabel] == "true"
+	isSharedNS := ns.Labels[security.NamespaceSharedLabel] == "true" || ns.Labels[constants.AppSharedLabel] == constants.AppSharedTrue
 	if ns.Labels == nil {
 		ns.Labels = map[string]string{}
 	}
