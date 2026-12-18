@@ -6,16 +6,9 @@ import (
 	"reflect"
 	"time"
 
-	auth "k8s.io/api/authentication/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
-	"k8s.io/client-go/dynamic"
-	"k8s.io/client-go/kubernetes"
-	"k8s.io/client-go/rest"
-	ctrl "sigs.k8s.io/controller-runtime"
-	"sigs.k8s.io/controller-runtime/pkg/cache"
-	metrics "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 )
 
@@ -119,116 +112,60 @@ func (r Registry) issue(ctx context.Context, app Application, approver types.UID
 	return err
 }
 
-type requestWorker struct {
-	registry              Registry
-	writer                string
-	account, installation types.UID
+// RequestReconciler reads through the API server, including after every
+// decision. Only the persisted approval may start a reservation.
+type RequestReconciler struct {
+	Registry               Registry
+	Installation, Executor types.UID
 }
 
-func (w requestWorker) Reconcile(ctx context.Context, key reconcile.Request) (reconcile.Result, error) {
+func (w RequestReconciler) Reconcile(ctx context.Context, key reconcile.Request) (reconcile.Result, error) {
+	var done reconcile.Result
+	if key.Namespace != Namespace {
+		return done, nil
+	}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	var done reconcile.Result
-	r := w.registry
+	r := w.Registry
 	req, err := r.Read(ctx, "appaccessrequests", key.Name)
 	if err != nil || req == nil {
 		return done, err
 	}
-	if !Current(req, "AppAccessRequest") || req.GetResourceVersion() == "" || key.Namespace != Namespace {
+	if !Current(req, "AppAccessRequest") || req.GetResourceVersion() == "" {
 		return done, fmt.Errorf("invalid stored request")
-	}
-	now := time.Now()
-	expires, err := time.Parse(time.RFC3339, stringAt(req, "spec", "expiresAt"))
-	if err != nil || !now.Before(expires) {
-		return done, err
 	}
 	outcome := stringAt(req, "status", "decision", "outcome")
 	phase := stringAt(req, "status", "issuance", "phase")
-	if w.writer == Approver && (outcome != "" || phase != "") || w.writer == Issuer && (outcome != "Approved" || phase != "" && phase != "Reserved") {
+	pending := outcome == "" && phase == ""
+	if !pending && (outcome != "Approved" || (phase != "" && phase != "Reserved")) {
 		return done, nil
 	}
-	a, err := r.Guarded(ctx, w.installation)
+	expires, err := time.Parse(time.RFC3339, stringAt(req, "spec", "expiresAt"))
+	if err != nil || !time.Now().Before(expires) {
+		return done, err
+	}
+	a, err := r.Guarded(ctx, w.Installation)
 	if err != nil {
 		return done, err
 	}
-	if w.account == "" || a.Writers[w.writer] != w.account {
-		return done, fmt.Errorf("access writer identity changed")
+	if w.Executor == "" || a.Writers[Executor] != w.Executor {
+		return done, fmt.Errorf("access executor identity changed")
 	}
-	if w.writer == Approver {
-		control, err := r.Client.CoreV1().Namespaces().Get(ctx, Namespace, metav1.GetOptions{})
-		if err != nil {
-			return done, err
-		}
-		if control.UID != w.installation || control.DeletionTimestamp != nil || control.Labels[ManagedKey] != "true" {
-			return done, fmt.Errorf("unmanaged approval scope")
-		}
-		if mode := control.Annotations[ApprovalModeKey]; mode != "" && mode != "automatic" {
-			return done, nil
-		}
+	if pending && a.approvalMode != "automatic" {
+		// Namespace mode changes do not produce a request event.
+		return reconcile.Result{RequeueAfter: 30 * time.Second}, nil
 	}
 	app, err := a.liveApplication(ctx, r, req)
 	if err != nil {
 		return done, err
 	}
-	switch w.writer {
-	case Approver:
-		value, err := app.automatic(w.account, time.Now())
-		if err != nil || value == nil {
-			return done, err
-		}
-		_, err = r.status(ctx, "appaccessrequests", req, "decision", value)
+	if !pending {
+		return done, r.issue(ctx, app, w.Executor, time.Now())
+	}
+	value, err := app.automatic(w.Executor, time.Now())
+	if err != nil || value == nil {
 		return done, err
-	case Issuer:
-		return done, r.issue(ctx, app, a.Writers[Approver], time.Now())
-	default:
-		return done, fmt.Errorf("unsupported access writer")
 	}
-}
-
-// RunWriter uses the caller's own credentials. Neither writer can mint a
-// token for the other or change the registration of an application.
-func RunWriter(ctx context.Context, cfg *rest.Config, role string) error {
-	if role != Approver && role != Issuer {
-		return fmt.Errorf("unsupported access writer")
-	}
-	k, err := kubernetes.NewForConfig(cfg)
-	if err != nil {
-		return err
-	}
-	dc, err := dynamic.NewForConfig(cfg)
-	if err != nil {
-		return err
-	}
-	init, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	review, err := k.AuthenticationV1().SelfSubjectReviews().Create(init, &auth.SelfSubjectReview{}, metav1.CreateOptions{})
-	if err != nil {
-		return err
-	}
-	user := review.Status.UserInfo
-	if user.Username != "system:serviceaccount:"+Namespace+":"+role || user.UID == "" {
-		return fmt.Errorf("expected dedicated access writer")
-	}
-	control, err := k.CoreV1().Namespaces().Get(init, Namespace, metav1.GetOptions{})
-	if err != nil {
-		return err
-	}
-	if control.UID == "" || control.DeletionTimestamp != nil || control.Labels[ManagedKey] != "true" {
-		return fmt.Errorf("missing access namespace")
-	}
-	worker := requestWorker{Registry{Client: k, Dynamic: dc}, role, types.UID(user.UID), control.UID}
-	mgr, err := ctrl.NewManager(cfg, ctrl.Options{
-		Cache:   cache.Options{DefaultNamespaces: map[string]cache.Config{Namespace: {}}, ReaderFailOnMissingInformer: true},
-		Metrics: metrics.Options{BindAddress: "0"}, HealthProbeBindAddress: "0",
-	})
-	if err != nil {
-		return err
-	}
-	request := &unstructured.Unstructured{}
-	request.SetAPIVersion(Group + "/" + Version)
-	request.SetKind("AppAccessRequest")
-	if err = ctrl.NewControllerManagedBy(mgr).Named(role).For(request).Complete(worker); err != nil {
-		return err
-	}
-	return mgr.Start(ctx)
+	_, err = r.status(ctx, "appaccessrequests", req, "decision", value)
+	return done, err
 }
