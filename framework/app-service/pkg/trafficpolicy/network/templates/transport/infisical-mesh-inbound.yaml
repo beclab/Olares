@@ -16,5 +16,10 @@ spec:
             matchLabels: {bytetrade.io/ns-type: user-space}
           podSelector:
             matchLabels: {app: olares-app, linkerd.io/control-plane-ns: os-mesh}
+        # SysEventRegistry sends user creation and deletion callbacks.
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: os-framework}
+          podSelector:
+            matchLabels: {app: tapr-sysevent, linkerd.io/control-plane-ns: os-mesh}
       ports:
         - {protocol: TCP, port: 4143}
