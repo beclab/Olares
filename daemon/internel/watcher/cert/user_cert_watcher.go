@@ -148,6 +148,7 @@ func newDownloadUserCertJob(namespace string, mesh bool) *batchv1.Job {
 		job.Spec.Template.Labels = map[string]string{"app.kubernetes.io/name": certRefreshServiceAccount}
 		job.Spec.Template.Annotations = map[string]string{
 			"linkerd.io/inject":                             "enabled",
+			"config.linkerd.io/default-inbound-policy":      "deny",
 			"config.linkerd.io/proxy-enable-native-sidecar": "true",
 		}
 	}
