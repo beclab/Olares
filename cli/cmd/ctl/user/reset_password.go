@@ -95,7 +95,10 @@ func (o *resetPasswordOptions) Run(ctx context.Context) error {
 		return fmt.Errorf("failed to create k8s client: %w", err)
 	}
 
-	httpClient := resetHTTPClient()
+	httpClient, err := providerClient(ctx, k8s, restCfg)
+	if err != nil {
+		return fmt.Errorf("select reset provider: %w", err)
+	}
 	defer httpClient.CloseIdleConnections()
 	return o.sendReset(ctx, k8s, httpClient)
 }
