@@ -31,6 +31,7 @@ import (
 	auth "k8s.io/api/authentication/v1"
 	core "k8s.io/api/core/v1"
 	net "k8s.io/api/networking/v1"
+	rbac "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/yaml"
@@ -471,7 +472,11 @@ func runTrafficInstall(t *testing.T, seed bool) []map[string]net.NetworkPolicySp
 			require.Len(t, rule.Ports, 1)
 			require.Equal(t, int32(4143), rule.Ports[0].Port.IntVal)
 			require.Equal(t, core.ProtocolTCP, *rule.Ports[0].Protocol)
-			require.Len(t, rule.From, 2)
+			expectedSources := 2
+			if receiver == "infisical" {
+				expectedSources++
+			}
+			require.Len(t, rule.From, expectedSources)
 			for _, peer := range rule.From {
 				require.NotNil(t, peer.NamespaceSelector)
 				require.NotEmpty(t, peer.NamespaceSelector.MatchLabels)
@@ -484,6 +489,8 @@ func runTrafficInstall(t *testing.T, seed bool) []map[string]net.NetworkPolicySp
 			} else {
 				require.Equal(t, "integration-api", rule.From[0].PodSelector.MatchLabels["app"])
 				require.Equal(t, "olares-app", rule.From[1].PodSelector.MatchLabels["app"])
+				require.Equal(t, map[string]string{"kubernetes.io/metadata.name": "os-framework"}, rule.From[2].NamespaceSelector.MatchLabels)
+				require.Equal(t, "tapr-sysevent", rule.From[2].PodSelector.MatchLabels["app"])
 			}
 		}
 		z, err := k.NetworkingV1().NetworkPolicies("os-platform").Get(ctx, "olares-zot-from-l4-gateway", meta.GetOptions{})
@@ -518,6 +525,7 @@ func runTrafficInstall(t *testing.T, seed bool) []map[string]net.NetworkPolicySp
 		require.ErrorContains(t, err, "Only the network executor may publish a network receipt")
 		require.ErrorContains(t, err, "olares-network-receipt")
 		verifyMeshAdmission(t, k)
+		verifyIntegrationProvider(t, k, wizard.dir)
 		if attempt == 1 {
 			rules := writeClient.NetworkingV1().NetworkPolicies("os-platform")
 			zot, err := rules.Get(ctx, "olares-zot-from-l4-gateway", meta.GetOptions{})
@@ -731,4 +739,47 @@ func verifyMeshAdmission(t *testing.T, k kubernetes.Interface) {
 		change(bad)
 		require.ErrorContains(t, submit(bad), "olares-mesh-transport", "mutation %d", index)
 	}
+}
+
+// Exercise the packaged Pod template against the active admission guards.
+// The pre-mesh provider must never use Infisical's service account.
+func verifyIntegrationProvider(t *testing.T, k kubernetes.Interface, dir string) {
+	t.Helper()
+	const ns = "os-protected"
+	const account = "integration-provider"
+	raw, err := os.ReadFile(filepath.Join(dir, "wizard/config/os-framework/templates/deploy/integration_deploy.yaml"))
+	require.NoError(t, err)
+	s := strings.ReplaceAll(string(raw), "{{ $namespace }}", ns)
+	docs := strings.Split(s, "\n---\n")
+	require.Len(t, docs, 6)
+	decode := func(i int, v any) {
+		require.NoError(t, yaml.NewYAMLOrJSONDecoder(strings.NewReader(docs[i]), 4096).Decode(v))
+	}
+	var sa core.ServiceAccount
+	decode(1, &sa)
+	require.Equal(t, ns, sa.Namespace)
+	require.Equal(t, account, sa.Name)
+	_, err = k.CoreV1().ServiceAccounts(ns).Create(t.Context(), &sa, meta.CreateOptions{})
+	if !apierrors.IsAlreadyExists(err) {
+		require.NoError(t, err)
+	}
+	var d apps.Deployment
+	decode(2, &d)
+	require.Equal(t, ns, d.Namespace)
+	require.Equal(t, account, d.Spec.Template.Spec.ServiceAccountName)
+	var binding rbac.ClusterRoleBinding
+	decode(5, &binding)
+	require.Equal(t, []rbac.Subject{{Kind: "ServiceAccount", Namespace: ns, Name: account}}, binding.Subjects)
+	require.Equal(t, "backend:protected:integration-provider", binding.RoleRef.Name)
+	p := &core.Pod{ObjectMeta: d.Spec.Template.ObjectMeta, Spec: d.Spec.Template.Spec}
+	p.Name = "integration-provider-probe"
+	_, err = k.CoreV1().Pods(ns).Create(t.Context(), p, meta.CreateOptions{DryRun: []string{meta.DryRunAll}, FieldValidation: meta.FieldValidationStrict})
+	require.NoError(t, err)
+	_, err = k.CoreV1().ServiceAccounts(ns).Create(t.Context(), &core.ServiceAccount{ObjectMeta: meta.ObjectMeta{Name: "infisical-sa"}}, meta.CreateOptions{})
+	if !apierrors.IsAlreadyExists(err) {
+		require.NoError(t, err)
+	}
+	p.Spec.ServiceAccountName = "infisical-sa"
+	_, err = k.CoreV1().Pods(ns).Create(t.Context(), p, meta.CreateOptions{DryRun: []string{meta.DryRunAll}})
+	require.ErrorContains(t, err, "olares-mesh-transport")
 }
