@@ -84,7 +84,7 @@ func (s *APIServer) PrepareRun(ksHost string, kubeConfig *rest.Config, client cl
 		if pin == "" || pin == "auto" || pin != installation {
 			return errors.New("desktop reads require the pinned traffic installation")
 		}
-		s.Server.Handler = apiHandler.desktopReads(s.container, types.UID(pin))
+		s.Server.Handler = apiHandler.marketRequests(apiHandler.desktopReads(s.container, types.UID(pin)), types.UID(pin))
 	}
 	if pin, enabled := os.LookupEnv("TRAFFIC_BFL_LIST_UID"); enabled {
 		if pin == "auto" {

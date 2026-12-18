@@ -311,6 +311,7 @@ spec:
                   print "        limit_except POST { deny all; }"
                   print "        proxy_pass_request_headers off;"
                   print "        proxy_set_header Content-Type $content_type;"
+                  print "        proxy_set_header l5d-require-id bfl-vault.os-framework.serviceaccount.identity.os-mesh.cluster.local;"
                   print "        proxy_pass http://vault-server.os-framework.svc.cluster.local:3000;"
                   changed++
                   next
@@ -924,6 +925,7 @@ data:
     proxy_set_header X-Bfl-User $http_remote_user;
     proxy_set_header Content-Type $content_type;
     rewrite ^/market-backend(/app-store/.*)$ $1 break;
+    proxy_set_header l5d-require-id market-sa.os-framework.serviceaccount.identity.os-mesh.cluster.local;
     proxy_pass http://market-desktop.os-framework.svc.cluster.local:81;
   headscale.conf: |-
     server {
