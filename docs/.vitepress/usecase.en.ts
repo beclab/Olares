@@ -388,24 +388,12 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
               ],
             },
             {
-              text: "Audio",
+              text: "Music",
               collapsed: true,
               items: [
                 {
                   text: "ACE Music",
                   link: "/use-cases/ace-music",
-                },
-                {
-                  text: "IndexTTS2",
-                  link: "/use-cases/indextts2",
-                },
-                {
-                  text: "Speaches",
-                  link: "/use-cases/speaches",
-                },
-                {
-                  text: "Whisper-WebUI",
-                  link: "/use-cases/whisper-webui",
                 },
                 {
                   text: "YuE2 Studio",
@@ -417,6 +405,24 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
                       link: "/use-cases/yue2-studio-mcp-auth",
                     },
                   ],
+                },
+              ],
+            },
+            {
+              text: "Audio",
+              collapsed: true,
+              items: [
+                {
+                  text: "IndexTTS2",
+                  link: "/use-cases/indextts2",
+                },
+                {
+                  text: "Speaches",
+                  link: "/use-cases/speaches",
+                },
+                {
+                  text: "Whisper-WebUI",
+                  link: "/use-cases/whisper-webui",
                 },
               ],
             },
