@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"regexp"
+	"regexp/syntax"
 	"strings"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -48,10 +49,12 @@ func allowedSources(def map[string]any) (map[sourceRule]struct{}, error) {
 		switch rule.kind {
 		case "AnySystemApp":
 			valid = len(fields) == 1
-		case "SystemApp", "AppInstance":
+		case "SystemApp", "AppInstance", "Platform":
 			valid = len(validation.IsDNS1123Subdomain(rule.application)) == 0 &&
 				len(validation.IsDNS1123Subdomain(rule.account)) == 0 && rule.account != "default"
-			if rule.kind == "SystemApp" {
+			if rule.kind == "Platform" {
+				valid = valid && len(fields) == 4 && platformNamespace(rule.namespace)
+			} else if rule.kind == "SystemApp" {
 				valid = valid && len(fields) == 3
 			} else {
 				valid = valid && len(fields) == 4 && len(validation.IsDNS1123Label(rule.namespace)) == 0
@@ -67,7 +70,7 @@ func allowedSources(def map[string]any) (map[sourceRule]struct{}, error) {
 
 func (c capability) allows(source sourceRule) bool {
 	if c.sources == nil {
-		return true
+		return source.kind != "Platform"
 	}
 	_, exact := c.sources[source]
 	_, system := c.sources[sourceRule{kind: "AnySystemApp"}]
@@ -92,9 +95,87 @@ func (c capability) conflicts(other capability) bool {
 		ok, err := regexp.MatchString(b.Path, a.Path)
 		return err != nil || ok
 	}
+	if a.PathType == "RegularExpression" && b.PathType == "RegularExpression" {
+		ap, as, ax := literalBounds(a.Path)
+		bp, bs, bx := literalBounds(b.Path)
+		// With a single variable segment, crossing literal prefixes and
+		// suffixes leave at most one candidate (e.g. /providers/status).
+		if ax && bx {
+			if strings.Count(ap, "/")+strings.Count(as, "/") != strings.Count(bp, "/")+strings.Count(bs, "/") {
+				return false
+			}
+			if strings.Count(ap, "/") != strings.Count(bp, "/") {
+				if len(ap) < len(bp) {
+					ap, as, bp, bs = bp, bs, ap, as
+				}
+				if strings.Count(ap, "/") == strings.Count(bp, "/")+1 && strings.HasSuffix(ap, "/") && strings.HasPrefix(bs, "/") {
+					path := strings.TrimSuffix(ap, "/") + bs
+					left, e1 := regexp.MatchString(a.Path, path)
+					right, e2 := regexp.MatchString(b.Path, path)
+					return e1 != nil || e2 != nil || left && right
+				}
+			}
+		}
+		if (!strings.HasPrefix(ap, bp) && !strings.HasPrefix(bp, ap)) || (!strings.HasSuffix(as, bs) && !strings.HasSuffix(bs, as)) {
+			return false
+		}
+	}
 	return a.Path == b.Path || a.PathType == "RegularExpression" || b.PathType == "RegularExpression" ||
 		(a.PathType == "PathPrefix" && strings.HasPrefix(b.Path, a.Path+"/")) ||
 		(b.PathType == "PathPrefix" && strings.HasPrefix(a.Path, b.Path+"/"))
+}
+
+// Disjoint mandatory prefixes or suffixes prove two anchored routes cannot
+// intersect. Never reason about optional, folded or alternative fragments.
+func literalBounds(path string) (string, string, bool) {
+	tree, err := syntax.Parse(path, syntax.Perl)
+	if err != nil || tree.Op != syntax.OpConcat || len(tree.Sub) < 3 || tree.Sub[0].Op != syntax.OpBeginText || tree.Sub[len(tree.Sub)-1].Op != syntax.OpEndText {
+		return "", "", false
+	}
+	literal := func(r *syntax.Regexp) string {
+		if r.Op != syntax.OpLiteral || r.Flags&syntax.FoldCase != 0 {
+			return ""
+		}
+		return string(r.Rune)
+	}
+	prefix := literal(tree.Sub[1])
+	last := len(tree.Sub) - 2
+	if last == 1 {
+		return prefix, prefix, false
+	}
+	suffix := literal(tree.Sub[last])
+	if suffix != "" {
+		last--
+	}
+	single := strings.HasSuffix(prefix, "/") && (suffix == "" || strings.HasPrefix(suffix, "/"))
+	for i := 2; single && i <= last; i++ {
+		single = !matchesSlash(tree.Sub[i])
+	}
+	return prefix, suffix, single
+}
+
+func matchesSlash(r *syntax.Regexp) bool {
+	switch r.Op {
+	case syntax.OpEmptyMatch:
+		return false
+	case syntax.OpCharClass:
+		for j := 0; j < len(r.Rune); j += 2 {
+			if r.Rune[j] <= '/' && '/' <= r.Rune[j+1] {
+				return true
+			}
+		}
+	case syntax.OpLiteral:
+		return strings.ContainsRune(string(r.Rune), '/')
+	case syntax.OpConcat, syntax.OpAlternate, syntax.OpRepeat, syntax.OpStar, syntax.OpPlus, syntax.OpQuest, syntax.OpCapture:
+		for _, sub := range r.Sub {
+			if matchesSlash(sub) {
+				return true
+			}
+		}
+	default:
+		return true
+	}
+	return false
 }
 
 func restrictedOverlap(left, right map[string]capability) bool {

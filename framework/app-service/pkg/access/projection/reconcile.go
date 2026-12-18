@@ -63,7 +63,12 @@ func CheckTransport(ctx context.Context, r access.Registry, ns string, namespace
 	if err != nil {
 		return err
 	}
-	if list.Continue != "" {
+	return ValidateTransport(list, ns, namespaceUID, installation)
+}
+
+// ValidateTransport checks every additive ingress policy, including unmanaged ones.
+func ValidateTransport(list *net.NetworkPolicyList, ns string, namespaceUID, installation types.UID) error {
+	if list == nil || list.Continue != "" {
 		return fmt.Errorf("incomplete policy inventory in %s", ns)
 	}
 	want := meshIngress(ns)
