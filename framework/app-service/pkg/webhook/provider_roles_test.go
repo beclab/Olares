@@ -44,6 +44,10 @@ func tenantProviderRBAC(t *testing.T, user string) ([]rbac.ClusterRole, []rbac.C
 				var typ metav1.TypeMeta
 				require.NoError(t, yaml.Unmarshal([]byte(doc), &typ), path)
 				switch typ.Kind {
+				case "Service":
+					var svc metav1.PartialObjectMetadata
+					require.NoError(t, yaml.Unmarshal([]byte(doc), &svc), path)
+					require.NotContains(t, []string{"infisical", "monitoring", "vault"}, svc.Name, path)
 				case "ClusterRole":
 					var role rbac.ClusterRole
 					require.NoError(t, yaml.Unmarshal([]byte(doc), &role), path)
