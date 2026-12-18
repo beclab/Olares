@@ -306,10 +306,25 @@ func TestEmbeddedCatalogAppsAreDeclarable(t *testing.T) {
 		Apps:          catalogDeclarationApps(),
 	}
 
+	// The list may be empty: since #4115 an upgrade declares no catalog apps.
+	// Whatever it holds has to be declarable.
 	if err := ValidateDeclaration(&declaration); err != nil {
 		t.Fatalf("embedded catalog apps are not declarable: %v", err)
 	}
-	if len(declaration.Apps) == 0 {
-		t.Fatal("no catalog apps are compiled in")
-	}
+}
+
+// withCatalogApps stands in for the compiled-in list, so the publish tests do
+// not depend on what one release happens to ship.
+func withCatalogApps(t *testing.T, apps []DeclarationAppV2) {
+	t.Helper()
+	previous := catalogApps
+	catalogApps = apps
+	t.Cleanup(func() { catalogApps = previous })
+}
+
+func fixtureCatalogApps() []DeclarationAppV2 {
+	return []DeclarationAppV2{{
+		AppID: "f3395cd5", AppName: "router", InstallScope: InstallScopeShared,
+		InstallOrder: 20, ChartSource: ChartSourceCatalog,
+	}}
 }
