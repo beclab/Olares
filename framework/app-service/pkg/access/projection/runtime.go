@@ -22,10 +22,13 @@ import (
 	"k8s.io/client-go/rest"
 	"k8s.io/klog/v2"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/event"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 	metrics "sigs.k8s.io/controller-runtime/pkg/metrics/server"
+	"sigs.k8s.io/controller-runtime/pkg/predicate"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 )
 
@@ -128,19 +131,36 @@ func (c *runtimeController) Reconcile(ctx context.Context, _ reconcile.Request) 
 	return reconcile.Result{RequeueAfter: max(time.Millisecond, delay-time.Since(now))}, i.bindingErr
 }
 
-// Run watches metadata only. Authorization and cleanup always use direct
-// reads. Run a single executor per installation. One queue key serializes
-// reconciliation inside that process.
-func Run(ctx context.Context, cfg *rest.Config, uid types.UID) error {
-	return runManager(ctx, cfg, uid, access.Executor)
+// Only a bound request can contribute a grant. Check both snapshots so
+// withdrawal, revocation and name reuse also wake the projection queue.
+// Delete and generic events always trigger a fresh check.
+func meshRequestEvents() predicate.Funcs {
+	bound := func(obj client.Object) bool {
+		u, ok := obj.(*unstructured.Unstructured)
+		if !ok {
+			return true
+		}
+		phase, _, err := unstructured.NestedString(u.Object, "status", "issuance", "phase")
+		return err != nil || phase == "Bound" || phase == "Revoked"
+	}
+	return predicate.Funcs{
+		CreateFunc: func(e event.CreateEvent) bool { return bound(e.Object) },
+		UpdateFunc: func(e event.UpdateEvent) bool { return bound(e.ObjectOld) || bound(e.ObjectNew) },
+	}
 }
 
-func RunEnrolled(ctx context.Context, cfg *rest.Config, uid types.UID) {
+// Run shares a single request informer between per-request processing and
+// installation-wide projection. Authority and cleanup always use live reads.
+func Run(ctx context.Context, cfg *rest.Config, uid types.UID) error {
+	return runManager(ctx, cfg, uid, "", access.Executor)
+}
+
+func RunEnrolled(ctx context.Context, cfg *rest.Config, uid, account types.UID) {
 	// The NP writer is available before os-framework. Retry enrollment
 	// independently, and rebuild namespaced watches on a scope change.
 	for revision := 0; ctx.Err() == nil; revision++ {
 		name := fmt.Sprintf("%s-mesh-%d", access.Executor, revision)
-		if err := runManager(ctx, cfg, uid, name); err != nil && ctx.Err() == nil {
+		if err := runManager(ctx, cfg, uid, account, name); err != nil && ctx.Err() == nil {
 			klog.V(2).InfoS("Mesh registration pending", "error", err)
 		}
 		select {
@@ -150,7 +170,7 @@ func RunEnrolled(ctx context.Context, cfg *rest.Config, uid types.UID) {
 	}
 }
 
-func runManager(ctx context.Context, cfg *rest.Config, uid types.UID, controllerName string) error {
+func runManager(ctx context.Context, cfg *rest.Config, uid, account types.UID, controllerName string) error {
 	k, err := kubernetes.NewForConfig(cfg)
 	if err != nil {
 		return err
@@ -169,7 +189,7 @@ func runManager(ctx context.Context, cfg *rest.Config, uid types.UID, controller
 		return err
 	}
 	user := identity.Status.UserInfo
-	if user.Username != "system:serviceaccount:"+access.Namespace+":"+access.Executor || user.UID == "" {
+	if user.Username != "system:serviceaccount:"+access.Namespace+":"+access.Executor || user.UID == "" || (account != "" && account != types.UID(user.UID)) {
 		return fmt.Errorf("expected dedicated executor identity")
 	}
 	c.executor = types.UID(user.UID)
@@ -198,9 +218,21 @@ func runManager(ctx context.Context, cfg *rest.Config, uid types.UID, controller
 	watch(discovery.SchemeGroupVersion.WithKind("EndpointSlice"), managed)
 	watch(net.SchemeGroupVersion.WithKind("NetworkPolicy"), managed)
 	watch(access.Applications.GroupVersion().WithKind("Application"), nil)
-	for _, kind := range []string{"AppCapabilitySet", "AppAccessRequest", "AppAccessPolicy"} {
-		watch(schema.GroupVersionKind{Group: access.Group, Version: access.Version, Kind: kind}, protected)
-	}
+	gv := schema.GroupVersion{Group: access.Group, Version: access.Version}
+	watch(gv.WithKind("AppCapabilitySet"), protected)
+	watch(gv.WithKind("AppAccessPolicy"), protected)
+	request := &unstructured.Unstructured{}
+	request.SetGroupVersionKind(gv.WithKind("AppAccessRequest"))
+	// Keep only event routing data. Never cache request purposes or use
+	// informer data for an authorization decision.
+	byObject[request] = cache.ByObject{Namespaces: protected, Transform: func(obj any) (any, error) {
+		if u, ok := obj.(*unstructured.Unstructured); ok {
+			delete(u.Object, "spec")
+			u.SetManagedFields(nil)
+			u.SetAnnotations(nil)
+		}
+		return obj, nil
+	}}
 	for kind, gvr := range meshResources {
 		watch(gvr.GroupVersion().WithKind(kind), managed)
 	}
@@ -218,7 +250,13 @@ func runManager(ctx context.Context, cfg *rest.Config, uid types.UID, controller
 	for _, obj := range watches {
 		b = b.WatchesMetadata(obj, enqueue)
 	}
+	b = b.Watches(request, enqueue, builder.WithPredicates(meshRequestEvents()))
 	if err = b.Complete(c); err != nil {
+		return err
+	}
+	worker := access.RequestReconciler{Registry: c.registry, Installation: uid, Executor: c.executor}
+	if err = ctrl.NewControllerManagedBy(mgr).Named(controllerName+"-requests").
+		Watches(request, &handler.EnqueueRequestForObject{}).Complete(worker); err != nil {
 		return err
 	}
 	err = mgr.Start(ctx)
