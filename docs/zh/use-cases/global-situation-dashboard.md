@@ -1,178 +1,63 @@
 ---
 outline: [2, 3]
-description: 在 Olares 上把 Global Situation Dashboard 接入 Lares，用本地模型筛选德国相关新闻、核对事件时间，再将带来源和待确认事项的出行简报保存到文件中。
+description: 将 Global Situation Dashboard 接入 Lares，通过对话查询新闻和各地动态。
 head:
   - - meta
     - name: keywords
-      content: "Olares, Global Situation Dashboard, World Monitor, Lares, Olares Router, MCP, 本地模型, 出行简报"
+      content: "Olares, Global Situation Dashboard, World Monitor, 新闻看板, Olares Router, Lares, MCP"
 app_version: "1.0.2"
-doc_version: "2.2"
-doc_updated: "2026-12-16"
+doc_version: "3.0"
+doc_updated: "2026-12-18"
 ---
 
-[English](../../use-cases/global-situation-dashboard.md)
+:::warning
+本文档由 AI 自动翻译，仅供参考。涉及关键操作或信息时，请以[英文原文](../../use-cases/global-situation-dashboard.md)为准。
+:::
 
-# 用 Lares 查询 Global Situation Dashboard，整理出行简报
+# 在 Lares 中使用 Global Situation Dashboard
 
-<VersionRouteSelect />
-
-明天去德国出差，你打算从法兰克福机场坐火车去科隆。地图上有两篇报道提到德国铁路，你想知道它们说的是不是同一件事，影响的区间有没有覆盖这段行程。等你落地后，还想从手机上找到原文，看看有没有更新。
-
-在 Olares 上，你可以把 Global Situation Dashboard（下称“看板”）接入 Lares。看板在后台采集新闻和各地的观测数据，Lares 通过 MCP 向看板查询，再用 Olares Router 提供的本地模型整理中文简报。保存到 Olares 文件后，即使看板上的头条已经换了，你也能找到当时的报道和待确认事项。
-
-## 学习目标
-
-- 在 Lares 中连接看板，确认模型实际调用了查询工具。
-- 对照新闻原文、国家指标和网络观测，分清哪些信息与行程有关。
-- 将简报保存到 Olares 文件，方便出发前复查。
+Global Situation Dashboard 在交互式地图上汇集公开新闻、冲突、灾害、市场和基础设施信息。将 Global Situation Dashboard 的 MCP 工具接入 Lares 后，你可以通过对话查询这些数据，并查看返回的来源和更新时间。
 
 ## 前提条件
 
 - 一台运行 Olares 1.12.7 或更高版本的 AMD64 设备。
-- 已安装 [Olares Router](./olares-router.md) 和 [Lares](./lares.md)，并在 Router 中准备好支持工具调用的本地对话模型。本文使用 Qwen4-35B-A3B。
-- 如需保存简报，Lares 需要能写入工作区并使用 Olares 文件工具。只查询看板时无需写入文件。
+- 已在同一台 Olares 设备上安装 [Olares Router](./olares-router.md) 和 [Lares](lares.md#准备模型)，并为 Lares 准备好支持工具调用的模型。
 
-## 先在地图上找一条新闻
+## 将 Global Situation Dashboard 接入 Lares
 
-1. 在 Market 搜索 **Global Situation Dashboard**，点击**获取**，然后点击**安装**。
-2. 从启动台打开看板，搜索 Germany，选择德国并放大地图。
-3. 避开事件标记，点击德国的陆地区域。打开国家简报中的**头条新闻**，挑一条报道，记下标题、媒体和发布时间。
+首次安装 Global Situation Dashboard 时，系统会自动生成一把 MCP 密钥，连接 Lares 无需先创建自定义密钥。
 
-稍后可以用这条报道对照 Lares 的回答。地图和工具返回的新闻可能在不同时间更新，先对照标题和来源，再比较时间。
+1. 在 Market 搜索 Global Situation Dashboard，点击**获取**，然后点击**安装**，等待安装完成。
+2. 从启动台打开 Global Situation Dashboard，点击右上角的 **MCP 接入**。窗口较窄时，可在设置齿轮旁找到插头图标。
+3. 在 Lares 中进入 **Settings** > **MCP**，点击 **Add server**。在 **Server name** 中输入 `gsd-dashboard`，在 **Transport** 中选择 **Streamable HTTP**。
+4. 回到 Global Situation Dashboard 的 **MCP 接入**窗口，点击**复制地址**，粘贴到 Lares 的 **MCP URL**。复制的地址已包含 `/api/mcp`。
+5. 在 Global Situation Dashboard 中点击**复制 JSON**。在 Lares 的 **Headers** 中全选原有的 `{}`，粘贴完整的 JSON。该 JSON 包含自动生成的密钥。
+6. 在 Lares 中点击 **Save**，确认该服务的工具列表中出现了 Global Situation Dashboard 的查询工具。
 
-:::tip 刚安装时内容较少
-看板会在后台继续采集，关掉浏览器也不影响。测试环境中完成首轮采集约需 90 到 100 分钟。看到相关新闻后就可以继续，部分数据源还需要单独配置密钥。
+连接后，新建对话并选择支持工具调用的模型。你可以直接描述需求，例如：“用 Global Situation Dashboard 帮我整理德国最近的新闻，附上原文链接。”查看回答中的来源和时间，需要进一步了解时打开原文。
+
+如果粘贴后字段为空或仍显示旧内容，请在 **MCP 接入**窗口中点击**无法粘贴？在独立窗口打开**。从独立窗口逐项复制，每次粘贴后先核对内容。不要将 Headers JSON 发进对话或共享文档。
+
+:::details 可选：使用不同的 MCP 密钥
+如需为多个智能体分别计算 MCP 调用额度，按照[编辑应用专属变量](../manual/olares/settings/manage-app-env.md#编辑应用专属变量)的步骤，打开 Global Situation Dashboard 的环境变量设置。在 `WORLDMONITOR_VALID_KEYS` 中填入以英文逗号分隔的密钥并保存，同时保留仍在使用的自定义密钥。
+
+自定义密钥会替换自动生成的密钥，并启用 REST API 访问。**MCP 接入**只显示第一把自定义密钥。如需使用其他密钥，只替换相应客户端 **Headers** 中 `X-WorldMonitor-Key` 的值。原来使用自动密钥的客户端也需要更新。
 :::
-
-## 把看板接入 Lares
-
-### 打开看板的 MCP 接入窗口
-
-请在同一台 Olares 设备上使用看板和 Lares。首次安装看板时，系统会自动生成一把 MCP 密钥。连接 Lares 时可以直接使用。
-
-点击看板右上角的 **MCP 接入**。如果窗口较窄，按钮只显示插头图标，位于设置齿轮旁边。
-
-![看板右上角的 MCP 接入按钮和插头图标](/images/manual/use-cases/gsd-toolbar-zh.jpg#bordered)
-
-在**连接 Lares 或其他 MCP 客户端**窗口中，找到 **MCP URL** 和 **Lares · Headers JSON**。保留这个窗口，稍后逐项复制。密钥和 JSON 默认隐藏，无需先显示就能复制。
-
-![密钥和 Headers JSON 默认隐藏，右侧提供复制按钮，底部可在独立窗口打开](/images/manual/use-cases/gsd-headers-zh.jpg#bordered)
-
-### 在 Lares 添加 MCP 服务
-
-1. 打开 Lares，进入 **Settings** > **Models**，确认 Olares Router 中有支持工具调用的可用模型。
-2. 进入 **Settings** > **MCP**，点击 **Add server**。在 **Server name** 中输入 `gsd-dashboard`，在 **Transport** 中选择 **Streamable HTTP**。
-3. 回到看板，点击**复制地址**，粘贴到 Lares 的 **MCP URL**。地址已包含 `/api/mcp`。
-4. 回到看板，点击**复制 JSON**。在 Lares 的 **Headers** 中全选原有的 `{}`，粘贴完整的 JSON。下图使用示例地址和占位密钥，请使用自己看板里的值。
-
-   ![Lares 添加 MCP 服务表单中的服务名称、连接方式、地址和请求头示例](/images/manual/use-cases/gsd-lares-mcp.jpg#bordered)
-
-5. 点击 **Save**，新建对话并选择可用的本地模型。如果使用了其他服务名称，请把下文提问中的 `gsd-dashboard` 换成你的服务名称。
-
-:::tip 粘贴后为空或仍是旧内容
-点击看板弹窗底部的**无法粘贴？在独立窗口打开**，从独立窗口逐项复制。每次粘贴后先核对内容，再复制下一项。
-:::
-
-Headers JSON 包含密钥。只把它粘贴到连接设置中，避免发进对话或写进简报。看板的 MCP 密钥只能访问已采集的数据，部分数据源仍需单独配置凭据。
-
-:::details 可选：给多个智能体分配独立密钥
-如需让多个智能体分别计算 MCP 调用额度，在 Olares 的 **Settings** > **Applications** > **Global Situation Dashboard** > **Environment variables** 中设置 `WORLDMONITOR_VALID_KEYS`。用密码管理器为每个智能体生成不同的随机密钥，保留仍在使用的自定义密钥，用英文逗号分隔。
-
-保存后等待应用恢复运行。自定义密钥会替换自动密钥，同时启用 REST API 访问。弹窗只提供第一把自定义密钥。使用其他密钥时，在相应客户端的 **Headers** 中只替换 `X-WorldMonitor-Key` 的值。原来使用自动密钥的客户端也需要更新。
-:::
-
-### 用一次对比查询检查连接
-
-在 Lares 中发送以下消息。
-
-> 只用 gsd-dashboard 的 get_country_risk，分别查询德国（DE）和法国（FR）的国家不稳定指数。列出两国的 combinedScore 和数据时间，注明时区。若 upstreamUnavailable 为 true，写“数据未就绪”。不要搜索网页或用常识补全。
-
-展开回复中的执行记录，确认有两次 `get_country_risk` 调用，`country_code` 分别为 `DE` 和 `FR`。如果两个分数相同，先核对国家代码和计算时间，确认 Lares 分别查了两个国家。
-
-例如，2026 年 12 月 16 日 10:05:27 UTC 的一次查询中，德国和法国的 `combinedScore` 都是 12。两次调用返回的国家代码不同，数据时间相同。这个分数反映国家层面的情况，无法告诉你某趟列车是否停靠机场。
-
-## 整理一份德国出行简报
-
-### 找出报道中与行程有关的细节
-
-在同一个对话里继续问。看板会同时返回新闻和公告。只想看媒体报道时，可以让 Lares 从新闻条目里筛选，找不到两条也不必凑数。
-
-> 只用 gsd-dashboard 的 get_news_intelligence，country="DE"，limit=3。仅从返回的 gdelt-intel.topics 下的 articles 中选最多两条标题明确提到德国、法兰克福或科隆的新闻。不要把公告当新闻，不足两条就少列。列出标题、来源、原文链接、条目时间和 stale，不把收录时间当作原始发布时间。有没有提到法兰克福机场到科隆的列车？缺少证据就写无法确认。不要查网页。
-
-这次查询中，Lares 最初把一条两周前的使馆公告也列了出来。按上面的条件筛选后，只剩一篇 APA 关于德国核聚变发电计划的报道。条目时间为 2026 年 12 月 16 日 07:00 UTC，缓存已过期。报道没有提到这条线路。
-
-在简报里，可以把这次查询的结论写成“本次报道未提及机场至科隆的列车，出发前按车次核对运营方公告”。如果需要引用报道的发布时间，请打开原文核实。
-
-### 补查目的地的网络状况
-
-如果出差当天要开视频会议，可以再问一句。
-
-> 只调用一次 gsd-dashboard 的 get_infrastructure_status，使用 dataset=["outages","connectivity"]、country="DE"、limit=2。列出 outages、countries 和 stale 的值。如果数据缺失或过期，写“无法确认”。不要推测监测名单或会场 Wi-Fi 的状态。
-
-本次德国查询返回了 `outages: null`、`countries: []` 和 `stale: true`。看板没有提供可用的德国网络观测。简报里应保留“无法确认”。即使以后看到全国观测结果为 `normal`，会场的 Wi-Fi 仍需单独确认。
-
-### 把结果保存到 Olares 文件
-
-检查标题、来源和时间后，选择允许工作区写入的 **Workspace Write**。把下面文件名中的日期改成当天日期，再发送消息。
-
-> 用本对话中已核实的真实查询结果生成中文 Markdown 简报，只包含德法 combinedScore 和时间、筛选后的德国新闻（标题、来源、原文链接、条目时间、缓存是否过期）、列车和网络待确认项。排除模拟公告、使馆公告、监测名单猜测及其他话题。用 Olares 文件工具保存到 drive/Home/Documents/Lares-Germany-brief-20261216.md。同名文件存在则停止，不覆盖。只可在工作区暂存本简报，不访问外部网站，不写其他文档，完成后告诉我实际路径。
-
-打开 Olares 的**文件**，进入 **Home** > **Documents**，打开简报。Lares 的聊天预览可能指向工作区，直接在 **Documents** 中打开就能确认文件已上传。
-
-这次保存的简报包含三部分。
-
-| 部分 | 打开文件后可以核对的内容 |
-| --- | --- |
-| 国家指标 | 德国和法国各有一行，分数旁标有计算时间和时区。 |
-| 德国新闻 | 一条报道，保留了来源、原文链接、条目时间和缓存过期提示。 |
-| 出发前待确认 | 列车是否停靠机场、德国网络状况均标为“无法确认”。 |
-
-第二天出发前，把昨天的简报附到新对话，重新查询相关新闻，让 Lares 只列出有新来源支持的变化。换一个日期保存，就能保留两次查询的结果。
-
-## 用模拟公告练习核对停靠站
-
-下面两则公告完全虚构，仅供练习。另开一个对话，把这段话发给 Lares。
-
-> 仅根据以下两份模拟公告回答，不调用外部工具，不写入正式简报。我的行程是法兰克福机场长途站到科隆中央站。
->
-> 公告甲“08:20 起，法兰克福机场长途站至科隆中央站区间暂停运行。”
->
-> 公告乙“10:40 起，法兰克福中央站至科隆中央站恢复运行，列车暂不停靠法兰克福机场长途站。”
->
-> 请引用原文说明 10:40 后我能否在原定站上车，有没有给出恢复停靠时间。
-
-Lares 引用了“列车暂不停靠法兰克福机场长途站”。公告乙恢复的是从**法兰克福中央站**出发的服务。按这两份模拟公告，你仍无法在**机场长途站**上车，恢复停靠时间也没有公布。
-
-## 换个问题继续用
-
-### 查看指数和欧元兑美元汇率
-
-> 只用 gsd-dashboard。get_market_data 查 ^GSPC、^IXIC，get_economic_data 查 ecb-fx-rates 中的 EURUSD。只输出三行，每行只含代码、数值、单位和 UTC 时间。指数用 priceAt，汇率用参考日期。不要输出涨跌幅、缓存时间或其他信息。
-
-下面是一次查询的结果。即使在同一条消息里查询，两项指数的报价时间也可能不同。
-
-| 项目 | 数值 | 报价时间或参考日期 |
-| --- | --- | --- |
-| 标普 500（`^GSPC`） | 6,893.46 点 | 2026-12-15 21:34 UTC |
-| 纳斯达克综合指数（`^IXIC`） | 23,106.43 点 | 2026-12-15 22:15 UTC |
-| 欧元兑美元（`EURUSD`） | 1 欧元兑 1.0733 美元 | 2026-12-15 |
-
-### 核对地震发生时间
-
-> 只用 gsd-dashboard 的 get_natural_disasters，设置 dataset=["earthquakes"]、since_days=1、limit=2。列出最近一天内最多两条地震记录，包括地点、震级、发生时间和来源。用 occurredAt 表示事件发生时间，另列 cached_at 作为缓存更新时间。
-
-这条查询覆盖全球。一次查询返回了巴布亚新几内亚和墨西哥的两条 USGS 记录，均不在德国。第一条地震发生于 2026 年 12 月 16 日 08:09 UTC，本次查询显示的缓存更新时间为 10:05 UTC。整理时间线时，应把这条事件放在 08:09。
 
 ## 常见问题
 
-### Lares 能聊天，为什么看不到工具调用？
+### Lares 能聊天，为什么看不到 Global Situation Dashboard 的工具调用？
 
-确认当前对话选中的模型支持工具调用，且服务名称与提问中的名称一致。保存 MCP 设置后，新建对话，重新发送上面的德法对比问题。展开执行记录查看工具名称和参数。
+检查 Lares 当前选择的模型是否支持工具调用。检查 MCP 服务的工具列表是否已加载。保存后新建对话，并在提问中说明要使用 Global Situation Dashboard。
 
-### 连接返回登录页面或 401，怎么办？
+### 为什么会看到登录页面或收到 401 响应？
 
-如果看到登录页面，重新从**MCP 接入**复制 **MCP URL**。看板网页和密钥窗口的地址都需要登录。若返回 `401`，请重新复制完整的 **Headers JSON**，替换 Lares 中的 **Headers**，保存后新建对话。使用自定义密钥时，确认该密钥仍在 `WORLDMONITOR_VALID_KEYS` 中。
+看到登录页面通常说明填入的是 Global Situation Dashboard 网页或密钥窗口地址，而不是从 **MCP 接入**复制的 **MCP URL**。请重新复制地址。收到 `401` 时，重新将完整的 **Headers JSON** 复制到 Lares。如果配置了自定义密钥，请确认客户端使用的密钥仍在 `WORLDMONITOR_VALID_KEYS` 中。
 
-### 为什么只查网络中断会返回 data fetch failed？
+### 为什么面板或工具结果为空？
 
-当所选数据集的缓存全都缺失时，看板也可能返回这个错误。先用德法对比查询检查连接，再按上文同时查询中断和连通性。若仍没有对应国家的有效记录，在简报中保留“无法确认”，并检查数据源是否需要额外密钥。
+Global Situation Dashboard 关闭窗口后仍会在后台采集数据。首次采集期间，部分结果可能暂时为空，稍后可重试。如果该面板依赖需要密钥的数据源，请在 Global Situation Dashboard 的[应用环境变量](../manual/olares/settings/manage-app-env.md#编辑应用专属变量)中添加相应凭据。MCP 连接成功不代表所有上游数据源都已返回记录。
+
+## 了解更多
+
+- [World Monitor MCP 工具参考](https://github.com/koala73/worldmonitor/blob/main/docs/mcp-tools-reference.mdx)：查看工具用途、参数和数据更新时间说明。可用工具以 Lares 中加载的列表为准。
