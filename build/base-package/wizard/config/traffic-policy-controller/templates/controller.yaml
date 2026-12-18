@@ -1,4 +1,3 @@
-{{- $uid := required "installation UID required" .Values.installationUID }}
 {{- $account := required "executor UID required" .Values.accountUID }}
 {{- $rev := required "rollout identity required" .Values.revision }}
 {{- $image := printf "beclab/app-service@%s" .Chart.AppVersion }}
@@ -8,6 +7,24 @@
 {{- end }}
 {{- if or (ne .Release.Namespace "os-app-access") (not (regexMatch "^beclab/app-service@sha256:[a-f0-9]{64}$" $image)) (not (regexMatch "^[a-zA-Z0-9-]+$" $account)) }}
 {{- fail "invalid executor namespace, account or image digest" }}
+{{- end }}
+{{- $ns := lookup "v1" "Namespace" "" "os-app-access" }}
+{{- if or (not $ns) $ns.metadata.deletionTimestamp (not $ns.metadata.uid) }}
+{{- fail "missing or terminating traffic namespace" }}
+{{- end }}
+{{- $labels := default dict $ns.metadata.labels }}
+{{- $owner := default dict $ns.metadata.annotations }}
+{{- if or (ne (index $labels "access.olares.io/managed") "true") (ne (index $labels "pod-security.kubernetes.io/enforce") "restricted") (ne (index $owner "access.olares.io/controller-owner") "olares-traffic-policy-controller") }}
+{{- fail "unmanaged traffic namespace" }}
+{{- end }}
+{{- $uid := $ns.metadata.uid }}
+{{- $sa := lookup "v1" "ServiceAccount" "os-app-access" "olares-traffic-policy-controller" }}
+{{- if or (not $sa) $sa.metadata.deletionTimestamp (ne $sa.metadata.uid $account) }}
+{{- fail "missing or replaced traffic executor" }}
+{{- end }}
+{{- $ref := default dict $sa.metadata.annotations }}
+{{- if or (ne (index $ref "access.olares.io/network-installation") $uid) (ne (index $ref "access.olares.io/controller-owner") $sa.metadata.name) }}
+{{- fail "traffic executor belongs to another installation" }}
 {{- end }}
 apiVersion: v1
 kind: ConfigMap

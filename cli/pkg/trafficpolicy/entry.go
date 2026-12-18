@@ -8,8 +8,7 @@ import (
 
 // Enable the framework cutover only when both of its templates are present.
 func (r *Rollout) BindFramework(dir string) error {
-	r.framework = nil
-	r.platform = nil
+	r.framework = false
 	deploy := filepath.Join(dir, "os-framework", "templates", "deploy")
 	var markers int
 	for _, file := range []string{"entry-channel.yaml", "traffic-controller.yaml"} {
@@ -31,11 +30,15 @@ func (r *Rollout) BindFramework(dir string) error {
 	if markers != 2 || r.uid == "" {
 		return fmt.Errorf("incomplete traffic release")
 	}
-	r.platform = map[string]any{"trafficMiddleware": true}
-	r.framework = map[string]any{"traffic": map[string]any{"uid": string(r.uid)}}
+	r.framework = true
 	return nil
 }
 
-func (r *Rollout) FrameworkValues() map[string]any { return r.framework }
+func (r *Rollout) HasFramework() bool { return r != nil && r.framework }
 
-func (r *Rollout) PlatformValues() map[string]any { return r.platform }
+func (r *Rollout) PlatformValues() map[string]any {
+	if !r.HasFramework() {
+		return nil
+	}
+	return map[string]any{"trafficMiddleware": true}
+}
