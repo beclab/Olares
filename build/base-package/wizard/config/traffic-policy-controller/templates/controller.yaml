@@ -63,7 +63,7 @@ rules:
     verbs: [list, watch]
   - apiGroups: [admissionregistration.k8s.io]
     resources: [validatingadmissionpolicies, validatingadmissionpolicybindings]
-    resourceNames: [olares-network-writer]
+    resourceNames: [olares-network-writer, olares-mesh-transport]
     verbs: [get]
   - apiGroups: [authentication.k8s.io]
     resources: [selfsubjectreviews]
@@ -227,6 +227,81 @@ metadata:
   name: olares-network-classification
 spec:
   policyName: olares-network-classification
+  validationActions: [Deny]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: olares-mesh-transport
+  annotations:
+    access.olares.io/network-installation: {{ $uid | quote }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [pods, pods/ephemeralcontainers]
+  variables:
+    - name: pod
+      expression: "has(object.metadata.annotations) ? object.metadata.annotations : {}"
+    - name: ns
+      expression: "namespaceObject != null && has(namespaceObject.metadata.annotations) ? namespaceObject.metadata.annotations : {}"
+    - name: policy
+      expression: "'config.linkerd.io/default-inbound-policy'"
+    - name: gateway
+      expression: "request.namespace == 'os-gateway' && object.spec.serviceAccountName == 'app-gateway-proxy'"
+    - name: required
+      expression: >-
+        request.namespace != 'os-mesh' &&
+        (request.namespace in ['os-framework','os-platform','os-protected','os-gateway'] ||
+         request.namespace.startsWith('user-space-') ||
+         (namespaceObject != null && has(namespaceObject.metadata.labels) && ['applications.app.bytetrade.io/name','bytetrade.io/ns-owner',
+         'bytetrade.io/ns-shared','app.bytetrade.io/app-shared'].exists(k, k in namespaceObject.metadata.labels))) &&
+        ((has(object.spec.serviceAccountName) &&
+          ((request.namespace == 'os-framework' && object.spec.serviceAccountName in ['app-service-runtime','bfl-vault','authelia-backend','market-sa','provider-sa','files-server']) ||
+           (request.namespace == 'os-protected' && object.spec.serviceAccountName in ['infisical-sa','integration']) ||
+           (request.namespace.startsWith('user-space-') && object.spec.serviceAccountName in ['bfl-login','bfl-wizard','system-frontend','bytetrade-controller']) ||
+           variables.gateway)) ||
+         ('linkerd.io/inject' in variables.ns && variables.ns['linkerd.io/inject'] == 'enabled') ||
+         ('linkerd.io/inject' in variables.pod && variables.pod['linkerd.io/inject'] == 'enabled') ||
+         (has(object.metadata.labels) && 'linkerd.io/control-plane-ns' in object.metadata.labels && object.metadata.labels['linkerd.io/control-plane-ns'] == 'os-mesh') ||
+         (oldObject != null && has(oldObject.metadata.labels) && 'linkerd.io/control-plane-ns' in oldObject.metadata.labels &&
+          oldObject.metadata.labels['linkerd.io/control-plane-ns'] == 'os-mesh'))
+  validations:
+    - expression: >-
+        !variables.required ||
+        (!has(object.spec.hostNetwork) || !object.spec.hostNetwork) &&
+        has(object.metadata.labels) && 'linkerd.io/control-plane-ns' in object.metadata.labels &&
+        object.metadata.labels['linkerd.io/control-plane-ns'] == 'os-mesh' &&
+        'linkerd.io/proxy-version' in variables.pod && variables.pod['linkerd.io/proxy-version'] != '' &&
+        (!('linkerd.io/inject' in variables.pod) || variables.pod['linkerd.io/inject'] == 'enabled') &&
+        (object.spec.containers.exists(c, c.name == 'linkerd-proxy' && has(c.ports) && c.ports.exists(p, p.containerPort == 4143 && p.protocol == 'TCP')) ||
+         (has(object.spec.initContainers) && object.spec.initContainers.exists(c, c.name == 'linkerd-proxy' && has(c.restartPolicy) && c.restartPolicy == 'Always' &&
+          has(c.ports) && c.ports.exists(p, p.containerPort == 4143 && p.protocol == 'TCP'))))
+      message: Mesh workloads require an injected inbound proxy on TCP 4143.
+    - expression: >-
+        !variables.required ||
+        [dyn(variables.pod), dyn(variables.ns)].all(a,
+          ['config.linkerd.io/skip-inbound-ports','config.linkerd.io/skip-outbound-ports','config.linkerd.io/skip-subnets'].all(k, !(k in a) || a[k] == '') &&
+          (!('config.linkerd.io/opaque-ports' in a) || a['config.linkerd.io/opaque-ports'] == '' ||
+            (variables.gateway && a['config.linkerd.io/opaque-ports'] in ['10080,19001','10080,19001,8443,9444']) ||
+            (request.namespace == 'os-framework' && object.spec.serviceAccountName == 'files-server' && a['config.linkerd.io/opaque-ports'] == '445')))
+      message: Mesh HTTP ports cannot be skipped or marked opaque.
+    - expression: >-
+        !variables.required ||
+        variables.gateway ||
+        (variables.policy in variables.pod ? variables.pod[variables.policy] :
+          (variables.policy in variables.ns ? variables.ns[variables.policy] : '')) in ['deny','cluster-authenticated','all-authenticated']
+      message: Mesh backends must reject unauthenticated inbound connections.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: olares-mesh-transport
+spec:
+  policyName: olares-mesh-transport
   validationActions: [Deny]
 ---
 apiVersion: admissionregistration.k8s.io/v1
