@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/access"
-	net "k8s.io/api/networking/v1"
 	"k8s.io/apimachinery/pkg/types"
 )
 
@@ -22,11 +21,10 @@ func discoverFrom(ctx context.Context, r access.Registry, a access.Authority, ui
 	mesh := map[string]*MeshHandoff{}
 	for _, ns := range spaces {
 		f := a.Fences[ns]
-		base, err := Baseline(ns)
+		policies, err := accessNetwork(ns)
 		if err != nil {
 			return Installation{}, err
 		}
-		policies := []net.NetworkPolicy{base, meshIngress(ns)}
 		if ns == "os-gateway" && len(a.EntryHosts) > 0 {
 			i.EntryHosts = a.EntryHosts
 			entry, err := access.EntryIngress(i.EntryHosts)
