@@ -32,15 +32,7 @@ func (r *Rollout) BindFramework(dir string) error {
 		return fmt.Errorf("incomplete traffic release")
 	}
 	r.platform = map[string]any{"trafficMiddleware": true}
-	r.framework = map[string]any{
-		"traffic":            map[string]any{"uid": string(r.uid), "desktopRead": true, "bflAppList": true},
-		"trafficAdmission":   true,
-		"trafficEntry":       map[string]any{"automatic": true, "listeners": true, "routes": true},
-		"trafficDesktop":     map[string]any{"marketOpen": true},
-		"trafficIntegration": map[string]any{"files": true},
-		"trafficMarketOpen":  true,
-		"trafficAuth":        true,
-	}
+	r.framework = map[string]any{"traffic": map[string]any{"uid": string(r.uid)}}
 	return nil
 }
 

@@ -196,36 +196,15 @@ spec:
         - name: {{ $key }}
           value: {{ $val | quote }}
         {{- end }}
-        {{- with .Values.traffic }}
-        {{- if (default dict $.Values.trafficEntry).routes }}
+        {{- $uid := required "missing traffic installation" (default dict .Values.traffic).uid }}
         - name: TRAFFIC_ENTRY_UID
-          value: {{ .uid | quote }}
-        {{- end }}
-        {{- if hasKey . "desktopRead" }}
-        {{- if not (kindIs "bool" .desktopRead) }}{{ fail "desktopRead must be boolean" }}{{ end }}
-        {{- if .desktopRead }}
-        {{- if not (default dict $.Values.trafficEntry).routes }}{{ fail "desktopRead requires authenticated entry routes" }}{{ end }}
+          value: {{ $uid | quote }}
         - name: TRAFFIC_DESKTOP_UID
-          value: {{ .uid | quote }}
-        {{- end }}
-        {{- end }}
-        {{- if hasKey . "bflAppList" }}
-        {{- if not (kindIs "bool" .bflAppList) }}{{ fail "bflAppList must be boolean" }}{{ end }}
-        {{- if .bflAppList }}
+          value: {{ $uid | quote }}
         - name: TRAFFIC_BFL_LIST_UID
-          value: {{ .uid | quote }}
-        {{- end }}
-        {{- end }}
+          value: {{ $uid | quote }}
         - name: TRAFFIC_INSTALLATION_UID
-          value: {{ .uid | quote }}
-        {{- else }}
-        - name: TRAFFIC_INSTALLATION_UID
-          value: "auto"
-        - name: TRAFFIC_DESKTOP_UID
-          value: "auto"
-        - name: TRAFFIC_BFL_LIST_UID
-          value: "auto"
-        {{- end }}
+          value: {{ $uid | quote }}
         - name: KS_APISERVER_SERVICE_HOST
           value: 'ks-apiserver.kubesphere-system'
         - name: KS_APISERVER_SERVICE_PORT
