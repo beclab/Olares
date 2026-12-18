@@ -422,7 +422,7 @@ spec:
         {{- end }}
         image: {{ .Values.trafficEntry.bflImage | quote }}
         {{- else }}
-        image: beclab/bfl:v0.4.60
+        image: beclab/bfl:1.12.9-65458d3a3
         {{- end }}
         imagePullPolicy: IfNotPresent
         securityContext:
@@ -494,7 +494,7 @@ spec:
             fieldRef:
               fieldPath: metadata.labels['linkerd.io/control-plane-ns']
         - name: L4_PROXY_IMAGE_VERSION
-          value: 1.12.9-02ed13191
+          value: 1.12.9-65458d3a3
         - name: L4_PROXY_SERVICE_ACCOUNT
           value: os-network-internal
         {{- end }}
