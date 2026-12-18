@@ -52,6 +52,12 @@ func TestProxyDomainsTenantIsolation(t *testing.T) {
 		require.NoError(t, json.Unmarshal([]byte(value), &domain))
 		require.Equal(t, map[string]string{"reverse_proxy_type": "frp", "cname_status": "pending", "third_party_domain": "custom.example"}, domain["entry"])
 	}
+	malformed := app("malformed", "alice")
+	malformed.Spec.Settings["customDomain"] = "{"
+	require.NoError(t, c.Create(t.Context(), malformed))
+	plain := app("plain", "alice")
+	plain.Spec.Settings = nil
+	require.Empty(t, domainTenants(plain))
 	ver := shared.ResourceVersion
 	run()
 	read(shared)
@@ -66,5 +72,11 @@ func TestProxyDomainsTenantIsolation(t *testing.T) {
 	run()
 	read(shared)
 	require.Contains(t, shared.Spec.UserSettings["alice"]["customDomain"], "cloudflare")
+	require.Equal(t, original, shared.Spec.UserSettings["bob"]["customDomain"])
+	read(malformed)
+	require.Equal(t, "{", malformed.Spec.Settings["customDomain"])
+	require.NoError(t, c.Delete(t.Context(), u))
+	run()
+	read(shared)
 	require.Equal(t, original, shared.Spec.UserSettings["bob"]["customDomain"])
 }

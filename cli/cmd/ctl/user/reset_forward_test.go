@@ -3,11 +3,15 @@ package user
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"encoding/pem"
 	"fmt"
 	"io"
+	"k8s.io/client-go/tools/clientcmd"
+	config "k8s.io/client-go/tools/clientcmd/api"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -28,10 +32,63 @@ import (
 )
 
 func TestResetViaAuthenticatedProvider(t *testing.T) {
-	for _, tc := range []string{"ok", "redirect", "denied", "wrong-sa", "wrong-owner", "not-ready", "old-release", "missing-proxy", "cancel"} {
+	for _, tc := range []string{"ok", "cli", "redirect", "denied", "wrong-sa", "wrong-owner", "not-ready", "old-release", "missing-proxy", "cancel"} {
 		t.Run(tc, func(t *testing.T) {
+			svc := &core.Service{ObjectMeta: metav1.ObjectMeta{Name: resetServiceName, Namespace: resetNamespace}, Spec: core.ServiceSpec{Type: core.ServiceTypeClusterIP, ClusterIP: "10.0.0.8", Selector: map[string]string{"app": "system-provider"}, Ports: []core.ServicePort{{Name: "server", Port: 28080, Protocol: core.ProtocolTCP}}}}
+			d := &apps.Deployment{ObjectMeta: metav1.ObjectMeta{Name: "system-provider", Namespace: resetNamespace, UID: "d"}}
+			d.Spec.Template.Spec.ServiceAccountName = "provider-sa"
+			d.Spec.Template.Annotations = map[string]string{"linkerd.io/inject": "enabled", "config.linkerd.io/default-inbound-policy": "all-authenticated"}
+			rs := &apps.ReplicaSet{ObjectMeta: metav1.ObjectMeta{Name: "provider-rs", Namespace: resetNamespace, UID: "rs", OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(d, apps.SchemeGroupVersion.WithKind("Deployment"))}}}
+			p := &core.Pod{ObjectMeta: metav1.ObjectMeta{Name: "provider-pod", Namespace: resetNamespace, UID: "p", Labels: map[string]string{"app": "system-provider", "linkerd.io/control-plane-ns": "os-mesh"}, OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(rs, apps.SchemeGroupVersion.WithKind("ReplicaSet"))}}}
+			p.Spec.ServiceAccountName = "provider-sa"
+			p.Spec.Containers = []core.Container{{Name: "provider-proxy"}}
+			p.Spec.InitContainers = []core.Container{{Name: "linkerd-proxy"}}
+			p.Status.Phase = core.PodRunning
+			p.Status.Conditions = []core.PodCondition{{Type: core.PodReady, Status: core.ConditionTrue}}
+			switch tc {
+			case "wrong-sa":
+				p.Spec.ServiceAccountName = "other"
+			case "wrong-owner":
+				rs.OwnerReferences[0].UID = "other"
+			case "not-ready":
+				p.Status.Conditions = nil
+			case "missing-proxy":
+				p.Spec.InitContainers = nil
+			case "old-release":
+				d.Spec.Template.Annotations = nil
+			}
 			var forwards, requests atomic.Int32
 			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if tc == "cli" && !strings.HasSuffix(r.URL.Path, "/portforward") {
+					if r.Header.Get("Authorization") != "Bearer operator" {
+						t.Error("missing operator credential")
+					}
+					var result any
+					switch r.URL.Path {
+					case "/apis/apps/v1/namespaces/os-framework/deployments/system-provider":
+						result = d
+					case "/apis/apps/v1/namespaces/os-framework/replicasets/provider-rs":
+						result = rs
+					case "/api/v1/namespaces/os-framework/pods":
+						result = &core.PodList{Items: []core.Pod{*p}}
+					case "/api/v1/namespaces/os-framework/services/auth-provider-svc":
+						result = svc
+					case "/api/v1/namespaces/os-framework/serviceaccounts/olares-cli-sa/token":
+						if r.Method != http.MethodPost {
+							t.Error("expected token request")
+						}
+						result = &auth.TokenRequest{Status: auth.TokenRequestStatus{Token: "fixture"}}
+					default:
+						t.Errorf("unexpected API path %s", r.URL.Path)
+						w.WriteHeader(404)
+						return
+					}
+					w.Header().Set("Content-Type", "application/json")
+					if err := json.NewEncoder(w).Encode(result); err != nil {
+						t.Error(err)
+					}
+					return
+				}
 				if r.URL.Path != "/api/v1/namespaces/os-framework/pods/provider-pod/portforward" || r.Method != "POST" || r.Header.Get("Authorization") != "Bearer operator" || r.Header.Get(cliAuthHeader) != "" {
 					t.Error("unexpected tunnel target or credentials")
 					w.WriteHeader(400)
@@ -95,28 +152,19 @@ func TestResetViaAuthenticatedProvider(t *testing.T) {
 			}))
 			defer server.Close()
 			cfg := &rest.Config{Host: server.URL, BearerToken: "operator", TLSClientConfig: rest.TLSClientConfig{CAData: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw})}}
-			svc := &core.Service{ObjectMeta: metav1.ObjectMeta{Name: resetServiceName, Namespace: resetNamespace}, Spec: core.ServiceSpec{Type: core.ServiceTypeClusterIP, ClusterIP: "10.0.0.8", Selector: map[string]string{"app": "system-provider"}, Ports: []core.ServicePort{{Name: "server", Port: 28080, Protocol: core.ProtocolTCP}}}}
-			d := &apps.Deployment{ObjectMeta: metav1.ObjectMeta{Name: "system-provider", Namespace: resetNamespace, UID: "d"}}
-			d.Spec.Template.Spec.ServiceAccountName = "provider-sa"
-			d.Spec.Template.Annotations = map[string]string{"linkerd.io/inject": "enabled", "config.linkerd.io/default-inbound-policy": "all-authenticated"}
-			rs := &apps.ReplicaSet{ObjectMeta: metav1.ObjectMeta{Name: "provider-rs", Namespace: resetNamespace, UID: "rs", OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(d, apps.SchemeGroupVersion.WithKind("Deployment"))}}}
-			p := &core.Pod{ObjectMeta: metav1.ObjectMeta{Name: "provider-pod", Namespace: resetNamespace, UID: "p", Labels: map[string]string{"app": "system-provider", "linkerd.io/control-plane-ns": "os-mesh"}, OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(rs, apps.SchemeGroupVersion.WithKind("ReplicaSet"))}}}
-			p.Spec.ServiceAccountName = "provider-sa"
-			p.Spec.Containers = []core.Container{{Name: "provider-proxy"}}
-			p.Spec.InitContainers = []core.Container{{Name: "linkerd-proxy"}}
-			p.Status.Phase = core.PodRunning
-			p.Status.Conditions = []core.PodCondition{{Type: core.PodReady, Status: core.ConditionTrue}}
-			switch tc {
-			case "wrong-sa":
-				p.Spec.ServiceAccountName = "other"
-			case "wrong-owner":
-				rs.OwnerReferences[0].UID = "other"
-			case "not-ready":
-				p.Status.Conditions = nil
-			case "missing-proxy":
-				p.Spec.InitContainers = nil
-			case "old-release":
-				d.Spec.Template.Annotations = nil
+			if tc == "cli" {
+				path := filepath.Join(t.TempDir(), "fixture")
+				kube := config.Config{
+					CurrentContext: "test", Contexts: map[string]*config.Context{"test": {Cluster: "local", AuthInfo: "cli"}},
+					Clusters:  map[string]*config.Cluster{"local": {Server: cfg.Host, CertificateAuthorityData: cfg.CAData}},
+					AuthInfos: map[string]*config.AuthInfo{"cli": {Token: "operator"}},
+				}
+				require.NoError(t, clientcmd.WriteToFile(kube, path))
+				o := resetPasswordOptions{username: "alice", password: "test", kubeConfig: path}
+				require.NoError(t, o.Run(t.Context()))
+				require.EqualValues(t, 1, forwards.Load())
+				require.EqualValues(t, 1, requests.Load())
+				return
 			}
 			k := fake.NewSimpleClientset(d, rs, p, svc)
 			k.PrependReactor("create", "serviceaccounts", func(kt.Action) (bool, runtime.Object, error) {
