@@ -184,8 +184,8 @@ func inNamespace(network []net.NetworkPolicy, name string) []net.NetworkPolicy {
 	return out
 }
 
-// Step converges authorization before touching shared transport. A
-// successful write ends the step and invalidates the entire snapshot.
+// Step converges authorization before touching shared transport. Re-read
+// each dependency layer before attaching its authorizations.
 func (i Installation) Step(ctx context.Context, r access.Registry, now time.Time) (bool, error) {
 	out, err := i.desired(ctx, r, now)
 	if err != nil {
