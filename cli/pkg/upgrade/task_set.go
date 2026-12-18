@@ -512,10 +512,15 @@ func regenerateKubeFilesOnControlNode() []task.Interface {
 
 type upgradeL4BFLProxy struct {
 	common.KubeAction
-	Tag string
+	Tag   string
+	Image string
 }
 
 func (u *upgradeL4BFLProxy) Execute(runtime connector.Runtime) error {
+	image := u.Image
+	if image == "" {
+		image = "beclab/l4-bfl-proxy:" + u.Tag
+	}
 	kube, err := kubeClientFromRuntime()
 	if err != nil {
 		return errors.Wrap(errors.WithStack(err), "failed to create kubernetes client")
@@ -527,17 +532,17 @@ func (u *upgradeL4BFLProxy) Execute(runtime connector.Runtime) error {
 		return err
 	}
 	if !exists {
-		logger.Infof("%s deployment not found in namespace %s, skipping L4 upgrade to version %s",
-			l4ProxyDeploymentName, l4ProxyNamespace, u.Tag)
+		logger.Infof("%s deployment not found in namespace %s, skipping L4 upgrade to %s",
+			l4ProxyDeploymentName, l4ProxyNamespace, image)
 		return nil
 	}
 
 	if _, err := runtime.GetRunner().SudoCmd(fmt.Sprintf(
-		"/usr/local/bin/kubectl set image deployment/l4-bfl-proxy proxy=beclab/l4-bfl-proxy:%s -n os-network", u.Tag), false, true); err != nil {
-		return errors.Wrapf(errors.WithStack(err), "failed to upgrade L4 network proxy to version %s", u.Tag)
+		"/usr/local/bin/kubectl set image deployment/l4-bfl-proxy proxy=%s -n os-network", image), false, true); err != nil {
+		return errors.Wrapf(errors.WithStack(err), "failed to upgrade L4 network proxy to image %s", image)
 	}
 
-	logger.Infof("L4 upgrade to version %s completed successfully", u.Tag)
+	logger.Infof("L4 upgrade to %s completed successfully", image)
 	return nil
 }
 
