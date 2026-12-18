@@ -2,9 +2,11 @@ package projection
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"os"
+	"sync/atomic"
 	"time"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/access"
@@ -25,19 +27,24 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/controller"
 	"sigs.k8s.io/controller-runtime/pkg/event"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 	metrics "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
+	"sigs.k8s.io/controller-runtime/pkg/source"
 )
 
 type runtimeController struct {
-	registry access.Registry
-	uid      types.UID
-	executor types.UID
-	spaces   map[string]types.UID
-	restart  context.CancelFunc
+	registry  access.Registry
+	uid       types.UID
+	executor  types.UID
+	spaces    map[string]types.UID
+	restart   context.CancelFunc
+	index     atomic.Pointer[dependencyIndex]
+	dispatch  chan event.GenericEvent
+	nextAudit time.Time
 }
 
 // Relinquished lets legacy reconcilers keep their other responsibilities.
@@ -66,17 +73,16 @@ func Relinquished(ctx context.Context, r client.Reader, namespace string) (bool,
 	return true, nil
 }
 
-func (c *runtimeController) load(ctx context.Context) (Installation, error) {
-
+func (c *runtimeController) authority(ctx context.Context) (access.Authority, error) {
 	a, err := c.registry.Guarded(ctx, c.uid)
 	if err != nil {
-		return Installation{}, err
+		return access.Authority{}, err
 	}
 	if c.executor == "" || a.Writers[access.Executor] != c.executor {
-		return Installation{}, fmt.Errorf("executor identity changed")
+		return access.Authority{}, fmt.Errorf("executor identity changed")
 	}
 	if len(a.Fences) == 0 {
-		return Installation{}, fmt.Errorf("missing executor namespace")
+		return access.Authority{}, fmt.Errorf("missing executor namespace")
 	}
 	spaces := map[string]types.UID{}
 	for name, f := range a.Fences {
@@ -88,9 +94,9 @@ func (c *runtimeController) load(ctx context.Context) (Installation, error) {
 		if c.restart != nil {
 			c.restart()
 		}
-		return Installation{}, fmt.Errorf("installation scope changed; restart required")
+		return access.Authority{}, fmt.Errorf("installation scope changed; restart required")
 	}
-	return discover(ctx, c.registry, a, c.uid, time.Now())
+	return a, nil
 }
 
 func (i Installation) recheck(now time.Time) time.Duration {
@@ -111,24 +117,58 @@ func (i Installation) recheck(now time.Time) time.Duration {
 	return delay
 }
 
-func (c *runtimeController) Reconcile(ctx context.Context, _ reconcile.Request) (reconcile.Result, error) {
+func (c *runtimeController) Reconcile(ctx context.Context, key reconcile.Request) (reconcile.Result, error) {
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	i, err := c.load(ctx)
+	a, err := c.authority(ctx)
+	if err != nil {
+		return reconcile.Result{}, err
+	}
+	if key.Namespace == "" {
+		return c.refresh(ctx, a)
+	}
+	index := c.index.Load()
+	if index == nil || index.targets[key.Namespace] == nil {
+		return reconcile.Result{}, nil
+	}
+	target := index.targets[key.Namespace]
+	catalog, err := target.read(ctx, c.registry)
+	if errors.Is(err, errStaleBinding) {
+		// Final deletes need not have a deletion timestamp. Refresh the
+		// graph immediately, even if the watch still had the old UID.
+		select {
+		case c.dispatch <- projectionEvent(""):
+		case <-ctx.Done():
+			return reconcile.Result{}, ctx.Err()
+		}
+	}
+	if err != nil {
+		return reconcile.Result{}, err
+	}
+	a.Fences = target.scope(a.Fences)
+	i, err := discoverFrom(ctx, c.registry, a, c.uid, time.Now(), catalog)
 	if err != nil {
 		return reconcile.Result{}, err
 	}
 	now := time.Now()
+	delay := i.recheck(now)
 	stable, err := i.Step(ctx, c.registry, now)
 	if err != nil {
 		return reconcile.Result{}, err
 	}
 	if !stable {
-		return reconcile.Result{RequeueAfter: 100 * time.Millisecond}, nil
+		return reconcile.Result{RequeueAfter: max(time.Millisecond, min(100*time.Millisecond, delay-time.Since(now)))}, nil
 	}
-	delay := i.recheck(now)
-	delay = min(delay, 30*time.Second)
-	return reconcile.Result{RequeueAfter: max(time.Millisecond, delay-time.Since(now))}, i.bindingErr
+	// Keep a request's exact deadline even if a busy audit is delayed.
+	// Returning an error would discard RequeueAfter in controller-runtime.
+	if i.bindingErr != nil {
+		klog.ErrorS(i.bindingErr, "Mesh binding pending", "receiver", key.Namespace)
+		delay = min(delay, 5*time.Second)
+	}
+	if delay < 5*time.Minute {
+		return reconcile.Result{RequeueAfter: max(time.Millisecond, delay-time.Since(now))}, nil
+	}
+	return reconcile.Result{}, nil
 }
 
 // Only a bound request can contribute a grant. Check both snapshots so
@@ -150,7 +190,7 @@ func meshRequestEvents() predicate.Funcs {
 }
 
 // Run shares a single request informer between per-request processing and
-// installation-wide projection. Authority and cleanup always use live reads.
+// receiver-scoped projection. Authority and cleanup always use live reads.
 func Run(ctx context.Context, cfg *rest.Config, uid types.UID) error {
 	return runManager(ctx, cfg, uid, "", access.Executor)
 }
@@ -193,7 +233,7 @@ func runManager(ctx context.Context, cfg *rest.Config, uid, account types.UID, c
 		return fmt.Errorf("expected dedicated executor identity")
 	}
 	c.executor = types.UID(user.UID)
-	if _, err = c.load(initCtx); err != nil {
+	if _, err = c.authority(initCtx); err != nil {
 		return err
 	}
 	managed := map[string]cache.Config{}
@@ -243,14 +283,29 @@ func runManager(ctx context.Context, cfg *rest.Config, uid, account types.UID, c
 	if err != nil {
 		return err
 	}
-	b := ctrl.NewControllerManagedBy(mgr).Named(controllerName)
-	enqueue := handler.EnqueueRequestsFromMapFunc(func(context.Context, client.Object) []reconcile.Request {
-		return []reconcile.Request{{NamespacedName: types.NamespacedName{Namespace: access.Namespace, Name: access.Executor}}}
-	})
+	c.dispatch = make(chan event.GenericEvent, 1)
+	c.dispatch <- projectionEvent("")
+	b := ctrl.NewControllerManagedBy(mgr).Named(controllerName).
+		WithOptions(controller.Options{MaxConcurrentReconciles: 3}).
+		WatchesRawSource(source.Channel(c.dispatch, &handler.EnqueueRequestForObject{}))
+	route := func(kind string) handler.EventHandler {
+		// Metadata-only informers can report PartialObjectMetadata as the
+		// event kind. Route by the registered watch instead.
+		return handler.EnqueueRequestsFromMapFunc(func(_ context.Context, obj client.Object) []reconcile.Request {
+			return c.route(kind, obj)
+		})
+	}
 	for _, obj := range watches {
+		kind := obj.GetObjectKind().GroupVersionKind().Kind
+		enqueue := route(kind)
+		if kind == "AppAccessPolicy" {
+			// Reporting Applied/Blocked must not enqueue the entire receiver.
+			b = b.WatchesMetadata(obj, enqueue, builder.WithPredicates(predicate.GenerationChangedPredicate{}))
+			continue
+		}
 		b = b.WatchesMetadata(obj, enqueue)
 	}
-	b = b.Watches(request, enqueue, builder.WithPredicates(meshRequestEvents()))
+	b = b.Watches(request, route("AppAccessRequest"), builder.WithPredicates(meshRequestEvents()))
 	if err = b.Complete(c); err != nil {
 		return err
 	}
