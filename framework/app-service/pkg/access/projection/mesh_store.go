@@ -107,7 +107,9 @@ func (h MeshHandoff) inventory(ctx context.Context, dc dynamic.Interface, catalo
 	return live, nil
 }
 
-// Each pass changes one dependency layer. Independent creates are bounded
+const maxLayerWrites = 32
+
+// Each pass changes one dependency layer. Independent writes are bounded
 // and all parents are read back before any authorization is attached.
 // Never remove a deny listener. Detach stale grants before changing a
 // route or repairing its parent. A pure identity change is one atomic
@@ -152,7 +154,10 @@ func (h MeshHandoff) Reconcile(ctx context.Context, k kubernetes.Interface, dc d
 	same := func(key string) bool {
 		return live[key] != nil && want[key] != nil && live[key].GetAnnotations()[tenantAnnotation] == want[key].GetAnnotations()[tenantAnnotation] && reflect.DeepEqual(live[key].Object["spec"], want[key].Object["spec"])
 	}
+	// Drain obsolete authorizations before dependencies. Keep a barrier
+	// between layers and share the readback across all revoked identities.
 	for _, kind := range []string{"AuthorizationPolicy", "MeshTLSAuthentication", "HTTPRoute"} {
+		removed := 0
 		for _, key := range slices.Sorted(maps.Keys(live)) {
 			o := live[key]
 			if o.GetKind() != kind {
@@ -166,12 +171,19 @@ func (h MeshHandoff) Reconcile(ctx context.Context, k kubernetes.Interface, dc d
 			}
 			if remove {
 				uid, rv := o.GetUID(), o.GetResourceVersion()
-				return false, dc.Resource(meshResources[kind]).Namespace(h.Name).Delete(ctx, o.GetName(), metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &uid, ResourceVersion: &rv}})
+				err = dc.Resource(meshResources[kind]).Namespace(h.Name).Delete(ctx, o.GetName(), metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &uid, ResourceVersion: &rv}})
+				removed++
+				if err != nil || removed >= maxLayerWrites {
+					return false, err
+				}
 			}
+		}
+		if removed > 0 {
+			return false, nil
 		}
 	}
 	for _, kind := range []string{"Server", "MeshTLSAuthentication", "HTTPRoute", "AuthorizationPolicy"} {
-		created := 0
+		written := 0
 		for _, key := range slices.Sorted(maps.Keys(want)) {
 			o := want[key]
 			if o.GetKind() != kind || same(key) {
@@ -180,8 +192,8 @@ func (h MeshHandoff) Reconcile(ctx context.Context, k kubernetes.Interface, dc d
 			resource := dc.Resource(meshResources[kind]).Namespace(h.Name)
 			if live[key] == nil {
 				_, err = resource.Create(ctx, o, metav1.CreateOptions{FieldValidation: metav1.FieldValidationStrict})
-				created++
-				if err != nil || created >= 32 {
+				written++
+				if err != nil || written >= maxLayerWrites {
 					return false, err
 				}
 				continue
@@ -199,9 +211,12 @@ func (h MeshHandoff) Reconcile(ctx context.Context, k kubernetes.Interface, dc d
 			current.SetAnnotations(a)
 			current.Object["spec"] = o.Object["spec"]
 			_, err = resource.Update(ctx, current, metav1.UpdateOptions{FieldValidation: metav1.FieldValidationStrict})
-			return false, err
+			written++
+			if err != nil || written >= maxLayerWrites {
+				return false, err
+			}
 		}
-		if created > 0 {
+		if written > 0 {
 			return false, nil
 		}
 	}
