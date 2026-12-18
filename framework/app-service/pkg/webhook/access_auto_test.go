@@ -401,49 +401,26 @@ func runtimePermissions(t *testing.T, c client.Client, k kubernetes.Interface) f
 // A ClusterRole CREATE permission alone is insufficient to install providers.
 func verifyProviderRoles(t *testing.T, k kubernetes.Interface) {
 	t.Helper()
-	var paths []string
-	for _, pattern := range []string{
-		"../../../../apps/.olares/config/user/helm-charts/system-apps/templates/*-provider.yaml",
-		"../../../*/.olares/config/user/helm-charts/*/templates/provider.yaml",
-		"../../../bfl/.olares/config/launcher/templates/provider.yaml",
-	} {
-		matches, err := filepath.Glob(pattern)
-		require.NoError(t, err)
-		require.NotEmpty(t, matches)
-		paths = append(paths, matches...)
-	}
+	roles, bindings := tenantProviderRBAC(t, "bob")
 	api := k.RbacV1().ClusterRoles()
-	count := 0
-	for _, path := range paths {
-		data, err := os.ReadFile(path)
-		require.NoError(t, err)
-		chart := &chart.Chart{Metadata: &chart.Metadata{Name: "test"}, Templates: []*chart.File{{Name: "templates/provider.yaml", Data: data}}}
-		files, err := engine.Render(chart, map[string]any{"Values": map[string]any{"bfl": map[string]any{"username": "bob"}}, "Release": map[string]any{"Namespace": "user-space-bob"}})
-		require.NoError(t, err)
-		dec := yaml.NewYAMLOrJSONDecoder(strings.NewReader(files["test/templates/provider.yaml"]), 4096)
-		for {
-			var role rbac.ClusterRole
-			err = dec.Decode(&role)
-			if err == io.EOF {
-				break
-			}
-			require.NoError(t, err)
-			if role.Kind != "ClusterRole" {
-				continue
-			}
-			for _, rule := range role.Rules {
-				require.NotContains(t, rule.NonResourceURLs, "*", path)
-				require.NotContains(t, rule.Verbs, "*", path)
-			}
-			_, err = api.Create(t.Context(), &role, metav1.CreateOptions{})
-			require.NoError(t, err, path)
-			count++
-		}
+	for i := range roles {
+		_, err := api.Create(t.Context(), &roles[i], metav1.CreateOptions{})
+		require.NoError(t, err, roles[i].Name)
 	}
-	require.Greater(t, count, 20)
+	for i := range bindings {
+		_, err := k.RbacV1().ClusterRoleBindings().Create(t.Context(), &bindings[i], metav1.CreateOptions{})
+		require.NoError(t, err, bindings[i].Name)
+	}
 	bad := &rbac.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: "unrestricted-provider"}, Rules: []rbac.PolicyRule{{NonResourceURLs: []string{"*"}, Verbs: []string{"*"}}}}
 	for _, rule := range []rbac.PolicyRule{
 		bad.Rules[0],
+		{NonResourceURLs: []string{"/app-store/*"}, Verbs: []string{"*"}},
+		{NonResourceURLs: []string{"/admin/*"}, Verbs: []string{"get"}},
+		{NonResourceURLs: []string{"/app-service/*"}, Verbs: []string{"get"}},
+		{NonResourceURLs: []string{"/server/other"}, Verbs: []string{"post"}},
+		{NonResourceURLs: []string{"/RetrieveSecret?workspace=other"}, Verbs: []string{"get"}},
+		{NonResourceURLs: []string{"/headscale/policy/self-mesh"}, Verbs: []string{"post"}},
+		{NonResourceURLs: []string{"/olares/integration/native/tenant/bob/backup-password"}, Verbs: []string{"get"}},
 		{NonResourceURLs: []string{"/app-service/*"}, Verbs: []string{"*"}},
 		{NonResourceURLs: []string{"*"}, Verbs: []string{"get"}},
 		{NonResourceURLs: []string{"/debug/pprof/*", "/logs/*", "/metrics"}, Verbs: []string{"get"}},

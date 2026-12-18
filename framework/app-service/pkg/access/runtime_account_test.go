@@ -52,14 +52,17 @@ func TestRuntimeAccount(t *testing.T) {
 		// Kubernetes must authorize every provider path before allowing the
 		// installer to publish tenant ClusterRoles. Pin both methods and paths.
 		require.ElementsMatch(t, []rbac.PolicyRule{
-			{NonResourceURLs: strings.Fields(`/admin/* /api/* /apis/* /app-service/* /app-store/*
-/bfl/* /capi/* /document/search* /file/* /gpus*
-/headscale/* /CreateSecret?workspace=* /DeleteSecret?workspace=* /ListSecret?workspace=* /RetrieveSecret?workspace=*
-/UpdateSecret?workspace=* /kapis/* /middleware/* /monitorsetting/* /notification/*
-/olares/integration/native/tenant/* /provider/* /rag/* /seafhttp/* /seahub/*
-/search/* /search3/config/options /server* /system/configuration/encoding /System/Configuration/encoding
-/task/* /upload/* /v1/retrieval/* /vault* /videos/*`), Verbs: strings.Fields("get post put patch delete head options")},
-			{NonResourceURLs: []string{"/headscale/policy/self-mesh"}, Verbs: []string{"update"}},
+			{NonResourceURLs: strings.Fields(`/api/* /app-store/* /upload/* /videos/*
+/server/intent/send /server/ai_message
+/bfl/app_store/v1alpha1/applications/installdev /bfl/backend/v1/myapps
+/headscale/node /headscale/node/* /headscale/olares-users
+/headscale/policy/exit-users /headscale/policy/exit-users/*
+/headscale/policy/subnet-router/routes /headscale/policy/subnet-router/access
+/headscale/policy/lan-groups /headscale/policy/lan-groups/*
+/CreateSecret?workspace=settings /DeleteSecret?workspace=settings /ListSecret?workspace=settings /RetrieveSecret?workspace=settings /UpdateSecret?workspace=settings
+/CreateSecret?workspace=dashboard /DeleteSecret?workspace=dashboard /ListSecret?workspace=dashboard /RetrieveSecret?workspace=dashboard /UpdateSecret?workspace=dashboard`), Verbs: strings.Fields("get post put patch delete head options")},
+			{NonResourceURLs: []string{"/headscale/policy/self-mesh"}, Verbs: []string{"get", "update"}},
+			{NonResourceURLs: []string{"/olares/integration/native/tenant/*"}, Verbs: []string{"post"}},
 		}, providerRules)
 		var binding rbac.ClusterRoleBinding
 		require.NoError(t, d.Decode(&binding))
