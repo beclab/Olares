@@ -235,9 +235,30 @@ func (w *RolloutWorker) EnqueueMeshReadySweep(ctx context.Context, epoch string)
 	if err != nil {
 		klog.Errorf("mesh-in-rollout: mesh-ready sweep eg failed: %v", err)
 	}
+	n := w.enqueueDataplane(ctx, append(shared, eg...), epoch)
+	klog.Infof("mesh-in-rollout: sweep enqueued epoch=%s apps=%d dataplane=%d",
+		epoch, len(apps), n)
+}
+
+// EnqueueSharedNamespace covers upgrades that enable injection after the
+// initial ready sweep. If Linkerd is still starting, that sweep will handle it.
+func (w *RolloutWorker) EnqueueSharedNamespace(ctx context.Context, ns string) error {
+	ready, epoch, err := LoadMeshInjectRolloutState(ctx, w.Client)
+	if err != nil || !ready {
+		return err
+	}
+	refs, err := listAllWorkloadsInNamespace(ctx, w.Client, ns)
+	if err != nil {
+		return err
+	}
+	w.enqueueDataplane(ctx, refs, epoch)
+	return nil
+}
+
+func (w *RolloutWorker) enqueueDataplane(ctx context.Context, refs []WorkloadRef, epoch string) int {
 	// One job per workload keeps a large Shared namespace from occupying a whole
 	// slot and rolling every workload in it at once.
-	dataplane := FilterWorkloadsNeedingInject(ctx, w.Client, append(shared, eg...), LinkerdOnlyInject())
+	dataplane := FilterWorkloadsNeedingInject(ctx, w.Client, refs, LinkerdOnlyInject())
 	for _, ref := range dataplane {
 		w.Enqueue(RolloutJob{
 			Key:        "dataplane/" + epoch + "/" + ref.Key(),
@@ -246,8 +267,7 @@ func (w *RolloutWorker) EnqueueMeshReadySweep(ctx context.Context, epoch string)
 			ReadyEpoch: epoch,
 		})
 	}
-	klog.Infof("mesh-in-rollout: sweep enqueued epoch=%s apps=%d dataplane=%d",
-		epoch, len(apps), len(dataplane))
+	return len(dataplane)
 }
 
 // runJob bumps the pod templates once, then polls until the replacement pods are
