@@ -234,3 +234,17 @@ metadata: {name: olares-admission-probes, namespace: os-framework}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: olares-admission-probes}
 subjects:
   - {kind: ServiceAccount, name: app-admission, namespace: os-framework}
+---
+# Enrollment creates one immutable ReferenceGrant per tenant in the receiver namespace.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: olares-settings-grants, namespace: os-protected}
+rules:
+  - {apiGroups: [gateway.networking.k8s.io], resources: [referencegrants], verbs: [get, create]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: olares-settings-grants, namespace: os-protected}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: olares-settings-grants}
+subjects:
+  - {kind: ServiceAccount, name: app-admission, namespace: os-framework}

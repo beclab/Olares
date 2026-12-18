@@ -50,6 +50,7 @@ var systems = map[string]systemTarget{
 // remains the single source of host and backend configuration.
 type EntryBinding struct {
 	MarketUID, LaunchUID, MarketGrantUID        types.UID
+	Settings                                    [len(settingsTargets)]settingsBinding `json:",omitzero"`
 	Owner, Zone                                 string
 	OwnerUID, CreatorUID                        types.UID
 	NamespaceUID, ServiceUID, AuthUID, GrantUID types.UID
@@ -59,6 +60,10 @@ type EntryBinding struct {
 
 type entryPlan struct {
 	business, auth, policy *unstructured.Unstructured
+}
+
+func entryBackend(ns, name string, port int32) map[string]any {
+	return map[string]any{"group": "", "kind": "Service", "namespace": ns, "name": name, "port": int64(port), "weight": int64(1)}
 }
 
 func (b EntryBinding) compile(r *srr.SharedRouteRegistry, now time.Time) (entryPlan, error) {
@@ -98,9 +103,6 @@ func (b EntryBinding) compile(r *srr.SharedRouteRegistry, now time.Time) (entryP
 	if !public && (b.AuthUID == "" || b.GrantUID == "") {
 		return entryPlan{}, fmt.Errorf("missing verification receiver")
 	}
-	backend := func(ns, name string, port int32) map[string]any {
-		return map[string]any{"group": "", "kind": "Service", "namespace": ns, "name": name, "port": int64(port), "weight": int64(1)}
-	}
 	route := func(name, section, path string, target map[string]any, filters ...any) *unstructured.Unstructured {
 		o := &unstructured.Unstructured{}
 		o.SetGroupVersionKind(gatewayGVK.GroupVersion().WithKind("HTTPRoute"))
@@ -124,11 +126,11 @@ func (b EntryBinding) compile(r *srr.SharedRouteRegistry, now time.Time) (entryP
 		"type":                  "RequestHeaderModifier",
 		"requestHeaderModifier": map[string]any{"set": []any{map[string]any{"name": "X-BFL-USER", "value": b.Owner}}},
 	}
-	target := backend(r.Namespace, ref.ServiceName, ref.Port)
+	target := entryBackend(r.Namespace, ref.ServiceName, ref.Port)
 	if public {
 		return entryPlan{business: route(r.Name, businessSection, "/", target, stamp)}, nil
 	}
-	verifier := backend(authNamespace, authBackend, 9091)
+	verifier := entryBackend(authNamespace, authBackend, 9091)
 	rewrite := map[string]any{
 		"type":       "URLRewrite",
 		"urlRewrite": map[string]any{"path": map[string]any{"type": "ReplaceFullPath", "replaceFullPath": verifyPath}},
@@ -147,12 +149,17 @@ func (b EntryBinding) compile(r *srr.SharedRouteRegistry, now time.Time) (entryP
 			"headersToExtAuth": []any{"authorization", "cookie", "x-forwarded-for", "x-authorization", "accept", "x-original-url", "x-original-method"},
 			"http": map[string]any{
 				"pathOverride":     verifyPath + "/tenants/" + b.Owner,
-				"backendRefs":      []any{backend(authNamespace, authBackend, 9091)},
+				"backendRefs":      []any{entryBackend(authNamespace, authBackend, 9091)},
 				"headersToBackend": []any{"x-bfl-user", "remote-user", "remote-groups"},
 			},
 		},
 	}
 	business := route(r.Name, businessSection, "/", target)
+	if r.Name == "sys-settings" {
+		if err := b.settingsRules(business, policy); err != nil {
+			return entryPlan{}, err
+		}
+	}
 	if r.Name == "sys-market" {
 		if b.MarketUID == "" || b.MarketGrantUID == "" || b.LaunchUID == "" {
 			return entryPlan{}, fmt.Errorf("missing Market launch binding")
@@ -162,7 +169,7 @@ func (b EntryBinding) compile(r *srr.SharedRouteRegistry, now time.Time) (entryP
 		rules, _, _ := unstructured.NestedSlice(business.Object, "spec", "rules")
 		rules = append(rules, map[string]any{
 			"matches":     []any{map[string]any{"method": "POST", "path": map[string]any{"type": "Exact", "value": marketOpenPath}}},
-			"backendRefs": []any{backend(authNamespace, marketBackend, 81)},
+			"backendRefs": []any{entryBackend(authNamespace, marketBackend, 81)},
 		})
 		if err := unstructured.SetNestedSlice(business.Object, rules, "spec", "rules"); err != nil {
 			return entryPlan{}, err
