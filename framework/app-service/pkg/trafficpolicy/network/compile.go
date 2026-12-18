@@ -115,7 +115,7 @@ func meshNamespace(ns *core.Namespace) bool {
 		return security.IsOSSystemNamespace(ns.Name) || ns.Name == "os-gateway" || ns.Name == "os-protected"
 	}
 	return !security.IsUserSystemNamespaces(ns.Name) && (security.IsUserSpaceNamespaces(ns.Name) ||
-		ns.Labels[security.NamespaceOwnerLabel] != "" || ns.Labels[security.NamespaceSharedLabel] == "true")
+		ns.Labels[security.NamespaceOwnerLabel] != "" || ns.Labels[security.NamespaceSharedLabel] == "true" || ns.Labels[constants.AppSharedLabel] == constants.AppSharedTrue)
 }
 
 // Kubernetes unions every matching ingress grant. Apply the exclusion last,
@@ -128,6 +128,12 @@ func partitionIngress(p *net.NetworkPolicy, ns *core.Namespace) {
 	case "mesh-inbound", "integration-mesh-inbound", "infisical-mesh-inbound",
 		"entry-l4", KeysIngress, "files-np":
 		// Explicit transport, TLS listeners, and SMB only.
+		return
+	}
+	// Never leave a legacy direct grant for a stale unmeshed replica
+	// while a shared namespace rolls over to mandatory injection.
+	if ns.Annotations["linkerd.io/inject"] == "enabled" && ns.Annotations["config.linkerd.io/default-inbound-policy"] != "" && (ns.Labels[security.NamespaceSharedLabel] == "true" || ns.Labels[constants.AppSharedLabel] == constants.AppSharedTrue) {
+		p.Spec.Ingress = nil
 		return
 	}
 	p.Spec.PodSelector.MatchExpressions = append(p.Spec.PodSelector.MatchExpressions, meta.LabelSelectorRequirement{
