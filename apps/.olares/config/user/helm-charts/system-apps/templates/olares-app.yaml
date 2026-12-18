@@ -1,8 +1,9 @@
 {{- $entry := lookup "v1" "ConfigMap" "os-framework" "olares-entry-release" -}}
 {{- if not $entry }}{{ fail "missing desktop Entry release" }}{{ end }}
+{{- $entryMeta := default dict $entry.metadata -}}
 {{- $access := lookup "v1" "Namespace" "" "os-app-access" -}}
-{{- $ref := default dict $entry.metadata.annotations -}}
-{{- if or (not $access) $access.metadata.deletionTimestamp (not $access.metadata.uid) $entry.metadata.deletionTimestamp (ne (index $ref "access.olares.io/installation") $access.metadata.uid) (ne (index $ref "meta.helm.sh/release-name") "os-framework") (ne (index $ref "meta.helm.sh/release-namespace") "os-framework") -}}
+{{- $ref := default dict $entryMeta.annotations -}}
+{{- if or (not $access) $access.metadata.deletionTimestamp (not $access.metadata.uid) $entryMeta.deletionTimestamp (ne (index $ref "access.olares.io/installation") $access.metadata.uid) (ne (index $ref "meta.helm.sh/release-name") "os-framework") (ne (index $ref "meta.helm.sh/release-namespace") "os-framework") -}}
 {{- fail "desktop Entry release does not belong to this installation" -}}
 {{- end -}}
 {{- if ne .Release.Namespace (printf "user-space-%s" .Values.bfl.username) }}
