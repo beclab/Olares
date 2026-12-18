@@ -1,12 +1,17 @@
 package v1alpha1
 
 import (
+	"encoding/json"
+	"testing"
+
 	"bytetrade.io/web3os/bfl/pkg/constants"
 	apps "k8s.io/api/apps/v1"
 	core "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes/fake"
-	"testing"
+	kt "k8s.io/client-go/testing"
 )
 
 func TestTunnelHasNoLauncherToken(t *testing.T) {
@@ -47,5 +52,72 @@ func TestTunnelUpgradePreservesConfiguration(t *testing.T) {
 		if pod.ServiceAccountName != ReverseProxyAgentDeploymentName || pod.AutomountServiceAccountToken == nil || *pod.AutomountServiceAccountToken || pod.Containers[0].Args[0] != "existing-tunnel" {
 			t.Fatal("unexpected migration")
 		}
+	}
+}
+
+func TestTunnelLifecycle(t *testing.T) {
+	oldName, oldNS := constants.Username, constants.Namespace
+	constants.Username, constants.Namespace = "alice", "user-space-alice"
+	t.Cleanup(func() { constants.Username, constants.Namespace = oldName, oldNS })
+	k := fake.NewSimpleClientset()
+	c := ReverseProxyConfigurator{kubeClient: k}
+	ctx := t.Context()
+	ds := k.AppsV1().Deployments(constants.Namespace)
+	k.PrependReactor("patch", "deployments", func(a kt.Action) (bool, runtime.Object, error) {
+		var d apps.Deployment
+		if err := json.Unmarshal(a.(kt.PatchAction).GetPatch(), &d); err != nil {
+			t.Fatal(err)
+		}
+		if d.Spec.Template.Spec.ServiceAccountName != "reverse-proxy-agent" || d.Spec.Template.Spec.AutomountServiceAccountToken == nil || *d.Spec.Template.Spec.AutomountServiceAccountToken {
+			t.Fatal("unsafe tunnel")
+		}
+		live, err := k.Tracker().Get(a.GetResource(), constants.Namespace, d.Name)
+		if apierrors.IsNotFound(err) {
+			d.UID = "new"
+			d.ResourceVersion = "1"
+			return true, &d, k.Tracker().Create(a.GetResource(), &d, d.Namespace)
+		}
+		if err != nil || d.ResourceVersion != live.(*apps.Deployment).ResourceVersion || d.UID != live.(*apps.Deployment).UID {
+			t.Fatal("unguarded tunnel update", err)
+		}
+		return true, &d, k.Tracker().Update(a.GetResource(), &d, d.Namespace)
+	})
+	run := func(mode string) {
+		d := newDefaultReverseProxyAgentDeploymentApplyConfiguration()
+		if mode == "frp" {
+			setReverseProxyAgentDeploymentToFRP(d, FRPConfig{FRPServer: "example.test"})
+		} else {
+			setReverseProxyAgentDeploymentToCloudFlare(d, "fixture")
+		}
+		if err := c.applyTunnel(ctx, d); err != nil {
+			t.Fatal(err)
+		}
+		live, err := ds.Get(ctx, ReverseProxyAgentDeploymentName, metav1.GetOptions{})
+		if err != nil || len(live.Spec.Template.Spec.Containers[0].Args) == 0 {
+			t.Fatal("tunnel not applied", err)
+		}
+	}
+	run("frp")
+	run("cloudflare")
+	if err := c.deleteTunnel(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ds.Get(ctx, ReverseProxyAgentDeploymentName, metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+		t.Fatal("tunnel not deleted")
+	}
+	if err := c.deleteTunnel(ctx); err != nil {
+		t.Fatal(err)
+	}
+	run("frp")
+	replaced, err := ds.Get(ctx, ReverseProxyAgentDeploymentName, metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	replaced.Labels["applications.app.bytetrade.io/owner"] = "bob"
+	if _, err = ds.Update(ctx, replaced, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if c.applyTunnel(ctx, newDefaultReverseProxyAgentDeploymentApplyConfiguration()) == nil || c.deleteTunnel(ctx) == nil {
+		t.Fatal("foreign deployment changed")
 	}
 }

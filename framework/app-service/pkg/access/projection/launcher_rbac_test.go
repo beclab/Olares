@@ -184,6 +184,14 @@ func TestLauncherActivationPermissions(t *testing.T) {
 			s, n := tc.space, tc.resource
 			body := []byte(fmt.Sprintf(`{"apiVersion":"apps/v1","kind":"Deployment","metadata":{"name":"%s","namespace":"%s"},"spec":{"selector":{"matchLabels":{"app":"probe"}},"template":{"metadata":{"labels":{"app":"probe"}},"spec":{"containers":[{"name":"probe","image":"local/probe:v1"}]}}}}`, n, s))
 			opts := metav1.PatchOptions{FieldManager: "probe", DryRun: []string{metav1.DryRunAll}}
+			if n == "l4-bfl-proxy" && !tc.want {
+				live, err := client.AppsV1().Deployments(s).Get(ctx, n, metav1.GetOptions{})
+				must(err)
+				require.Equal(t, digest, live.Spec.Template.Spec.Containers[0].Image)
+				_, err = client.AppsV1().Deployments(s).Update(ctx, live, metav1.UpdateOptions{})
+				require.True(t, kerrors.IsForbidden(err))
+				continue
+			}
 			if tc.want && n != "wizard" {
 				require.Eventually(t, func() bool {
 					_, err := client.AppsV1().Deployments(s).Patch(ctx, n, types.ApplyPatchType, body, opts)
@@ -211,13 +219,41 @@ func TestLauncherActivationPermissions(t *testing.T) {
 				must(err)
 				_, err = client.AppsV1().Deployments(s).Patch(ctx, n, types.ApplyPatchType, forged, opts)
 				require.ErrorContains(t, err, "launcher-activation.olares.io")
+				ds := client.AppsV1().Deployments(s)
+				opts.DryRun = nil
+				created, err := ds.Patch(ctx, n, types.ApplyPatchType, body, opts)
+				must(err)
+				require.NotEmpty(t, created.UID)
+				target.UID, target.ResourceVersion = created.UID, created.ResourceVersion
+				if n == "reverse-proxy-agent" {
+					spec.Containers[0].Args = []string{"tunnel", "run"}
+				}
+				update, err := json.Marshal(target)
+				must(err)
+				live, err := ds.Patch(ctx, n, types.ApplyPatchType, update, opts)
+				must(err)
+				require.Equal(t, created.UID, live.UID)
+				if n == "reverse-proxy-agent" {
+					require.Equal(t, []string{"tunnel", "run"}, live.Spec.Template.Spec.Containers[0].Args)
+					must(ds.Delete(ctx, n, metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &live.UID, ResourceVersion: &live.ResourceVersion}}))
+					next, err := ds.Patch(ctx, n, types.ApplyPatchType, body, opts)
+					must(err)
+					require.NotEqual(t, live.UID, next.UID)
+					_, err = ds.Patch(ctx, n, types.ApplyPatchType, update, opts)
+					require.Error(t, err)
+				}
+				continue
 			}
 			_, e = k.AppsV1().Deployments(s).Patch(ctx, n, types.ApplyPatchType, body, opts)
 			must(e)
 			if n == "wizard" {
 				_, e = k.AppsV1().Deployments(s).Patch(ctx, n, types.ApplyPatchType, body, metav1.PatchOptions{FieldManager: "probe"})
 				must(e)
-				e = client.AppsV1().Deployments(s).Delete(ctx, n, metav1.DeleteOptions{DryRun: []string{metav1.DryRunAll}})
+				e = client.AppsV1().Deployments(s).Delete(ctx, n, metav1.DeleteOptions{})
+				if tc.want {
+					_, err := client.AppsV1().Deployments(s).Get(ctx, n, metav1.GetOptions{})
+					require.True(t, kerrors.IsNotFound(err))
+				}
 			} else {
 				_, e = client.AppsV1().Deployments(s).Patch(ctx, n, types.ApplyPatchType, body, opts)
 			}
