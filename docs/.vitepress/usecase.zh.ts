@@ -392,6 +392,27 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
               ],
             },
             {
+              text: "音乐",
+              collapsed: true,
+              items: [
+                {
+                  text: "ACE Music",
+                  link: "/zh/use-cases/ace-music",
+                },
+                {
+                  text: "YuE2 Studio",
+                  link: "/zh/use-cases/yue2-studio",
+                  collapsed: true,
+                  items: [
+                    {
+                      text: "启用 MCP 令牌认证",
+                      link: "/zh/use-cases/yue2-studio-mcp-auth",
+                    },
+                  ],
+                },
+              ],
+            },
+            {
               text: "音频",
               collapsed: true,
               items: [
@@ -406,17 +427,6 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
                 {
                   text: "Whisper-WebUI",
                   link: "/zh/use-cases/whisper-webui",
-                },
-                {
-                  text: "YuE2 Studio",
-                  link: "/zh/use-cases/yue2-studio",
-                  collapsed: true,
-                  items: [
-                    {
-                      text: "启用 MCP 令牌认证",
-                      link: "/zh/use-cases/yue2-studio-mcp-auth",
-                    },
-                  ],
                 },
               ],
             },
