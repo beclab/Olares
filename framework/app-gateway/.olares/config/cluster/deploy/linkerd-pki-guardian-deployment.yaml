@@ -46,10 +46,8 @@ spec:
               containerPort: 8080
               protocol: TCP
           env:
-            {{- with .Values.trafficEntry }}
             - name: TRAFFIC_ENTRY_MTLS
               value: "true"
-            {{- end }}
             - name: GUARDIAN_INTERVAL
               value: "24h"
             - name: GUARDIAN_LINKERD_NS
