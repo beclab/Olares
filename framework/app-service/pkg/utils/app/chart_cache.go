@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"net/url"
 	"os"
 	"path"
@@ -145,7 +146,17 @@ func chartClient(options *ConfigOptions, target string) (*resty.Client, error) {
 			(market.Host == "appstore-service.os-framework:82" && v.Host == "appstore-service:82"))
 	}
 	repo, err := url.Parse(options.RepoURL)
-	if err != nil || !internal(repo) || !internal(u) {
+	if !internal(u) {
+		// Public chart repositories may redirect a download. Never forward
+		// Market metadata or cross the trust boundary on a redirect.
+		return resty.New().SetRedirectPolicy(resty.RedirectPolicyFunc(func(next *http.Request, via []*http.Request) error {
+			if len(via) >= 10 || next.URL.User != nil || next.URL.Scheme != u.Scheme || next.URL.Host != u.Host {
+				return errors.New("unsafe external chart redirect")
+			}
+			return nil
+		})), nil
+	}
+	if err != nil || !internal(repo) {
 		return c, nil
 	}
 	user := options.Owner
