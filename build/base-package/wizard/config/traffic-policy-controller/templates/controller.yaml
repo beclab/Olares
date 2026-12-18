@@ -1,7 +1,7 @@
 {{- $uid := required "installation UID required" .Values.installationUID }}
 {{- $account := required "executor UID required" .Values.accountUID }}
 {{- $rev := required "rollout identity required" .Values.revision }}
-{{- $image := required "controller image required" .Values.image }}
+{{- $image := printf "beclab/app-service@%s" .Chart.AppVersion }}
 {{- $installer := required "missing Helm installer identity" .Values.helmInstaller }}
 {{- if not (regexMatch "^[a-zA-Z0-9._:@-]+[|][a-zA-Z0-9._:@-]*$" $installer) }}
 {{- fail "invalid Helm installer identity" }}

@@ -39,11 +39,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: guardian
-          {{- with .Values.trafficEntry }}
-          image: {{ .guardianImage | quote }}
-          {{- else }}
           image: beclab/linkerd-pki-guardian@sha256:cb033b1226ec9de34a0300524e8bed16676ee6bc34c1aae88b221064657846e6
-          {{- end }}
           imagePullPolicy: IfNotPresent
           ports:
             - name: http
