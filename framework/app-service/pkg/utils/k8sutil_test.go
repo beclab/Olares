@@ -3,12 +3,37 @@ package utils
 import (
 	"testing"
 
+	sysv1alpha1 "github.com/beclab/api/api/sys.bytetrade.io/v1alpha1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 )
+
+func TestResolveOlaresName(t *testing.T) {
+	name, err := ResolveOlaresName(t.Context(), nil, "Alice@Custom.Example")
+	if err != nil || name != "alice@custom.example" {
+		t.Fatalf("qualified name = %q, %v", name, err)
+	}
+	scheme := runtime.NewScheme()
+	if err := sysv1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ domain, want string }{
+		{"olares.cn", "alice@olares.cn"},
+		{"", ""},
+	} {
+		terminus := &sysv1alpha1.Terminus{ObjectMeta: metav1.ObjectMeta{Name: "terminus"}}
+		terminus.Spec.Settings = map[string]string{"domainName": tc.domain}
+		c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(terminus).Build()
+		name, err := ResolveOlaresName(t.Context(), c, "Alice")
+		if string(name) != tc.want || (err != nil) != (tc.domain == "") {
+			t.Fatalf("short name with domain %q = %q, %v", tc.domain, name, err)
+		}
+	}
+}
 
 func TestGetPendingKindAfterPodRecreation(t *testing.T) {
 	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "vllm-1", Namespace: "vllm-shared", UID: "new-uid"}}

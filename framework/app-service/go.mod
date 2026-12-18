@@ -8,7 +8,6 @@ require (
 	github.com/apecloud/kubeblocks v1.0.0
 	github.com/argoproj/argo-workflows/v3 v3.7.10
 	github.com/beclab/api v0.0.29-0.20261222113036-0a2bdc7d2299
-	github.com/beclab/lldap-client v0.0.11
 	github.com/beclab/oac v0.0.7
 	github.com/containerd/containerd/v2 v2.1.3
 	github.com/containerd/errdefs v1.0.0

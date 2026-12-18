@@ -86,15 +86,16 @@ func addServiceToContainer(c *restful.Container, handler *Handler) error {
 	// handler_user
 	ws.Route(ws.POST("/users").
 		To(handler.createUser).
-		Doc("create new user's launcher and apps").
-		Param(ws.PathParameter(ParamAppName, "the name of the user")).
+		Doc("create a directory user through Authelia").
+		Reads(UserCreateRequest{}).
 		Metadata(restfulspec.KeyOpenAPITags, MODULE_TAGS).
 		Returns(http.StatusOK, "Success to create", nil))
 
 	ws.Route(ws.DELETE("/users/{"+ParamUserName+"}").
 		To(handler.deleteUser).
-		Doc("delete a user's launcher and apps").
+		Doc("delete a directory user through Authelia and queue resource cleanup").
 		Param(ws.PathParameter(ParamUserName, "the name of the user")).
+		Param(ws.QueryParameter("uuid", "expected directory UUID to use on deletion retries")).
 		Metadata(restfulspec.KeyOpenAPITags, MODULE_TAGS).
 		Returns(http.StatusOK, "Success to delete", nil))
 
@@ -118,14 +119,6 @@ func addServiceToContainer(c *restful.Container, handler *Handler) error {
 		Param(ws.PathParameter(ParamUserName, "the name of the user")).
 		Metadata(restfulspec.KeyOpenAPITags, MODULE_TAGS).
 		Returns(http.StatusOK, "Success to get", nil))
-
-	ws.Route(ws.POST("/users/{user}/limits").
-		To(handler.handleUpdateUserLimits).
-		Doc("update user limits").
-		Param(ws.PathParameter(ParamUserName, "the name of the user")).
-		Metadata(restfulspec.KeyOpenAPITags, MODULE_TAGS).
-		Returns(http.StatusOK, "update success", nil)).
-		Consumes(restful.MIME_JSON)
 
 	ws.Route(ws.GET("/user-info").
 		To(handler.userInfo).

@@ -5,13 +5,12 @@ import (
 
 	"github.com/beclab/Olares/framework/app-service/pkg/kubesphere"
 	"github.com/beclab/Olares/framework/app-service/pkg/olarescli"
-	"github.com/beclab/Olares/framework/app-service/pkg/utils"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
-	"k8s.io/klog/v2"
+	"k8s.io/client-go/rest"
 )
 
 // EnsureOlaresCLICredential mints (or reuses) the owner's long-lived Olares
@@ -54,26 +53,13 @@ func (h *HelmOps) EnsureOlaresCLICredential() error {
 	return err
 }
 
-// ReleaseOlaresCLICredential revokes the app's grant and removes the Secret.
-//
-// Uninstall must not fail on this: the release is already gone by the time it
-// runs, and refusing to finish teardown because lldap was briefly unreachable
-// would leave the app stuck. A grant that outlives its app is a real (if
-// bounded) exposure, so the failure is logged loudly rather than swallowed.
-func (h *HelmOps) ReleaseOlaresCLICredential() {
-	if !h.app.LoginOlaresCLI {
-		return
-	}
+// ReleaseOlaresCLICredential runs even if a later manifest disabled the permission.
+func (h *HelmOps) ReleaseOlaresCLICredential() error {
 	store, err := h.olaresCLIStore()
 	if err != nil {
-		klog.Errorf("Failed to build olares-cli client while uninstalling %s: %v", h.app.AppName, err)
-		return
+		return err
 	}
-	if err = store.Release(h.ctx, h.app.AppName, h.app.OwnerName, h.app.Namespace); err != nil {
-		klog.Errorf("Failed to revoke olares-cli credential of app %s (user %s); "+
-			"the grant may outlive the app and has to be revoked by hand: %v",
-			h.app.AppName, h.app.OwnerName, err)
-	}
+	return store.Release(h.ctx, h.app.AppName, h.app.OwnerName, h.app.Namespace)
 }
 
 func (h *HelmOps) olaresCLIStore() (*olarescli.Store, error) {
@@ -81,14 +67,11 @@ func (h *HelmOps) olaresCLIStore() (*olarescli.Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	// app-service's own ServiceAccount token, not h.token: lldap authorizes
-	// the derive endpoints by TokenReview against a list of platform service
-	// accounts, and h.token belongs to the user's namespace.
-	saToken, err := utils.GetServerServiceAccountToken()
+	serviceConfig, err := rest.InClusterConfig()
 	if err != nil {
 		return nil, err
 	}
-	return olarescli.NewStore(client, olarescli.NewClient(saToken)), nil
+	return olarescli.NewStore(client, olarescli.NewClient(serviceConfig)), nil
 }
 
 // ensureNamespace creates the app namespace when it does not exist yet. On the

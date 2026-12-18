@@ -14,14 +14,12 @@ import (
 )
 
 var (
-	annotationGroup              = "bytetrade.io"
-	userAnnotationZoneKey        = fmt.Sprintf("%s/zone", annotationGroup)
-	userAnnotationOwnerRole      = fmt.Sprintf("%s/owner-role", annotationGroup)
-	userAnnotationWizardStatus   = fmt.Sprintf("%s/wizard-status", annotationGroup)
-	userAnnotationOlaresName     = fmt.Sprintf("%s/terminus-name", annotationGroup)
-	userAnnotationCPULimitKey    = "bytetrade.io/user-cpu-limit"
-	userAnnotationMemoryLimitKey = "bytetrade.io/user-memory-limit"
-	userIndex                    = "bytetrade.io/user-index"
+	annotationGroup            = "bytetrade.io"
+	userAnnotationZoneKey      = fmt.Sprintf("%s/zone", annotationGroup)
+	userAnnotationOwnerRole    = fmt.Sprintf("%s/owner-role", annotationGroup)
+	userAnnotationWizardStatus = fmt.Sprintf("%s/wizard-status", annotationGroup)
+	userAnnotationOlaresName   = fmt.Sprintf("%s/terminus-name", annotationGroup)
+	userIndex                  = "bytetrade.io/user-index"
 )
 
 const (
@@ -91,16 +89,6 @@ func GetUserAnnotation(ctx context.Context, username, annotation string) (string
 	}
 
 	return a, nil
-}
-
-// GetUserCPULimit returns user cpu limit value, an error if there is any.
-func GetUserCPULimit(ctx context.Context, username string) (string, error) {
-	return GetUserAnnotation(ctx, username, userAnnotationCPULimitKey)
-}
-
-// GetUserMemoryLimit returns user memory limit value, an error if there is any.
-func GetUserMemoryLimit(ctx context.Context, username string) (string, error) {
-	return GetUserAnnotation(ctx, username, userAnnotationMemoryLimitKey)
 }
 
 // GetAdminUsername returns admin username, an error if there is any.

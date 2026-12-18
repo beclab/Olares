@@ -74,6 +74,9 @@ func (h *HelmOpsV2) Install() error {
 		return err
 	}
 
+	if err := h.PrepareAppPermissions(); err != nil {
+		return err
+	}
 	err, sharedInstalled := h.install(values)
 	clear := func() {
 		if sharedInstalled {

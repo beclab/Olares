@@ -1018,6 +1018,23 @@ func (wh *Webhook) CreateOrUpdateAppLabelMutatingWebhook() error {
 	return nil
 }
 
+func userValidationRules() []admissionregv1.RuleWithOperations {
+	scope := admissionregv1.AllScopes
+	return []admissionregv1.RuleWithOperations{{
+		Operations: []admissionregv1.OperationType{
+			admissionregv1.Create,
+			admissionregv1.Update,
+			admissionregv1.Delete,
+		},
+		Rule: admissionregv1.Rule{
+			APIGroups:   []string{"iam.kubesphere.io"},
+			APIVersions: []string{"v1alpha2"},
+			Resources:   []string{"users", "users/status"},
+			Scope:       &scope,
+		},
+	}}
+}
+
 // CreateOrUpdateUserValidatingWebhook creates or updates user validating webhook.
 func (wh *Webhook) CreateOrUpdateUserValidatingWebhook() error {
 	webhookPath := "/app-service/v1/user/validate"
@@ -1054,19 +1071,7 @@ func (wh *Webhook) CreateOrUpdateUserValidatingWebhook() error {
 				},
 				FailurePolicy: &failurePolicy,
 				MatchPolicy:   &matchPolicy,
-				Rules: []admissionregv1.RuleWithOperations{
-					{
-						Operations: []admissionregv1.OperationType{
-							admissionregv1.Create,
-							admissionregv1.Delete,
-						},
-						Rule: admissionregv1.Rule{
-							APIGroups:   []string{"iam.kubesphere.io"},
-							APIVersions: []string{"v1alpha2"},
-							Resources:   []string{"users"},
-						},
-					},
-				},
+				Rules:         userValidationRules(),
 				SideEffects: func() *admissionregv1.SideEffectClass {
 					sideEffect := admissionregv1.SideEffectClassNoneOnDryRun
 					return &sideEffect

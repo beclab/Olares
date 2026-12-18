@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/beclab/Olares/framework/app-service/pkg/kubesphere"
 	"github.com/beclab/Olares/framework/app-service/pkg/prometheus"
 	"github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
 
@@ -15,7 +14,6 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
-	"k8s.io/apimachinery/pkg/api/resource"
 	"k8s.io/klog/v2"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
@@ -211,33 +209,14 @@ func getUserTopLoadApps(ctx context.Context, applications map[string]*v1alpha1.A
 		klog.Errorf("Failed to connect to prometheus service err=%v", err)
 		return nil, err
 	}
-	opts := prometheus.QueryOptions{
-		Level:    prometheus.LevelUser,
-		UserName: user,
-	}
-	userCpuLimitStr, err := kubesphere.GetUserCPULimit(ctx, user)
+	userMetrics, err := prometheus.GetCurUserResource(ctx, user)
 	if err != nil {
 		return nil, err
 	}
-	cpuLimit, _ := resource.ParseQuantity(userCpuLimitStr)
-	userMemoryLimitStr, err := kubesphere.GetUserMemoryLimit(ctx, user)
-	if err != nil {
-		return nil, err
-	}
-	memoryLimit, _ := resource.ParseQuantity(userMemoryLimitStr)
+	disableCpuMonitor := userMetrics.CPU.Usage < userMetrics.CPU.Total*float64(userCpuThreshold)*0.01
+	disableMemoryMonitor := userMetrics.Memory.Usage < userMetrics.Memory.Total*float64(userMemoryThreshold)*0.01
 
-	metrics := prom.GetNamedMetrics(ctx, []string{"user_cpu_usage", "user_memory_usage"}, time.Now(), opts)
-	disableCpuMonitor := false
-	disableMemoryMonitor := false
-	for _, m := range metrics {
-		if m.MetricName == "user_cpu_usage" && prometheus.GetValue(&m) < cpuLimit.AsApproximateFloat64()*float64(userCpuThreshold)*0.01 {
-			disableCpuMonitor = true
-		}
-		if m.MetricName == "user_memory_usage" && prometheus.GetValue(&m) < memoryLimit.AsApproximateFloat64()*float64(userMemoryThreshold)*0.01 {
-			disableMemoryMonitor = true
-		}
-	}
-	metrics = prom.GetNamedMetrics(ctx, []string{"namespaces_memory_usage", "namespaces_cpu_usage"}, time.Now(), prometheus.QueryOptions{Level: prometheus.LevelCluster})
+	metrics := prom.GetNamedMetrics(ctx, []string{"namespaces_memory_usage", "namespaces_cpu_usage"}, time.Now(), prometheus.QueryOptions{Level: prometheus.LevelCluster})
 	klog.Infof("disableCpuMonitor:%v,disableMemoryMonitor:%v", disableCpuMonitor, disableMemoryMonitor)
 	namespaces := make(map[string]bool)
 	for _, m := range metrics {
