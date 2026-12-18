@@ -3,6 +3,7 @@ package routecontrol
 import (
 	"context"
 	"fmt"
+	"os"
 	"reflect"
 	"strings"
 	"time"
@@ -226,6 +227,10 @@ func resolveServicePort(svc *corev1.Service, ref srrv1alpha1.UpstreamRef) (int32
 }
 
 func applyHTTPRoute(ctx context.Context, c client.Client, gw GatewayRef, srr *srrv1alpha1.SharedRouteRegistry, port int32) (string, error) {
+	return publishSharedRoute(ctx, c, gw, srr, port, true)
+}
+
+func publishSharedRoute(ctx context.Context, c client.Client, gw GatewayRef, srr *srrv1alpha1.SharedRouteRegistry, port int32, attach bool) (string, error) {
 	name := httpRouteName(srr)
 	hosts := HTTPRouteHostnames(srr.Spec.HostPatterns)
 	headerMatches := HTTPRouteHostHeaderMatches(srr.Spec.HostPatterns)
@@ -292,6 +297,9 @@ func applyHTTPRoute(ctx context.Context, c client.Client, gw GatewayRef, srr *sr
 			},
 		},
 	}
+	if !attach {
+		delete(rule, "backendRefs")
+	}
 	desired := &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": "gateway.networking.k8s.io/v1",
 		"kind":       "HTTPRoute",
@@ -320,6 +328,9 @@ func applyHTTPRoute(ctx context.Context, c client.Client, gw GatewayRef, srr *sr
 		return name, nil
 	case getErr != nil:
 		return "", getErr
+	}
+	if _, managed := os.LookupEnv("TRAFFIC_ENTRY_UID"); managed && (srr.UID == "" || !metav1.IsControlledBy(current, srr)) {
+		return "", fmt.Errorf("foreign shared HTTPRoute")
 	}
 	specChanged := !reflect.DeepEqual(current.Object["spec"], desired.Object["spec"])
 	prevFloor := strings.TrimSpace(current.GetAnnotations()[TimeoutFloorAnnotation])
@@ -535,7 +546,14 @@ func deleteHTTPRoute(ctx context.Context, c client.Client, srr *srrv1alpha1.Shar
 	obj.SetGroupVersionKind(schema.GroupVersionKind{Group: "gateway.networking.k8s.io", Version: "v1", Kind: "HTTPRoute"})
 	obj.SetName(httpRouteName(srr))
 	obj.SetNamespace(srr.Namespace)
-	if err := c.Delete(ctx, obj); err != nil && !apierrors.IsNotFound(err) {
+	if err := c.Get(ctx, client.ObjectKeyFromObject(obj), obj); err != nil {
+		return client.IgnoreNotFound(err)
+	}
+	if srr.UID == "" || !metav1.IsControlledBy(obj, srr) {
+		return fmt.Errorf("refusing to delete foreign HTTPRoute")
+	}
+	uid, rv := obj.GetUID(), obj.GetResourceVersion()
+	if err := c.Delete(ctx, obj, client.Preconditions{UID: &uid, ResourceVersion: &rv}); err != nil && !apierrors.IsNotFound(err) {
 		return err
 	}
 	return nil
