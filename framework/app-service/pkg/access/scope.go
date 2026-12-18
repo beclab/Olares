@@ -49,9 +49,10 @@ func Scope(ns *core.Namespace, uid types.UID) (map[string]Fence, string, error) 
 
 // Authority is rebuilt from the guarded scope and native workload identities.
 type Authority struct {
-	Fences     map[string]Fence
-	EntryHosts []string
-	Writers    WriterGuard
+	Fences       map[string]Fence
+	EntryHosts   []string
+	Writers      WriterGuard
+	approvalMode string
 }
 
 func (r Registry) Platform(ctx context.Context, uid types.UID) (Authority, string, error) {
@@ -66,6 +67,12 @@ func (r Registry) Platform(ctx context.Context, uid types.UID) (Authority, strin
 		return a, "", err
 	}
 	a.Fences = fences
+	if ns.Labels[ManagedKey] == "true" {
+		a.approvalMode = ns.Annotations[ApprovalModeKey]
+		if a.approvalMode == "" {
+			a.approvalMode = "automatic"
+		}
+	}
 	if hosts := ns.Annotations[Group+"/entry-hosts"]; hosts != "" {
 		a.EntryHosts = strings.Split(hosts, ",")
 	}
