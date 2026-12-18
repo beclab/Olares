@@ -295,11 +295,38 @@ func managedSpaces(ctx context.Context, r access.Registry, scope map[string]acce
 }
 
 func ensureAccessObject(ctx context.Context, c client.Client, uid types.UID, want client.Object) error {
+	if uid == "" {
+		return fmt.Errorf("missing access installation UID")
+	}
 	want.SetAnnotations(map[string]string{access.InstallationKey: string(uid)})
+	key := client.ObjectKeyFromObject(want)
 	live := want.DeepCopyObject().(client.Object)
-	err := c.Get(ctx, client.ObjectKeyFromObject(want), live)
+	// Never seed a read with the desired ownership or grants. An interrupted
+	// bootstrap may have persisted a Role with no rules.
+	live.SetAnnotations(nil)
+	if role, ok := live.(*rbac.Role); ok {
+		if key.Namespace == "" || key.Name != access.Executor+"-runtime" {
+			return fmt.Errorf("unexpected runtime role %s", key)
+		}
+		role.Rules = nil
+	}
+	err := c.Get(ctx, key, live)
 	if apierrors.IsNotFound(err) {
-		return c.Create(ctx, want)
+		role, ok := want.(*rbac.Role)
+		if !ok {
+			return c.Create(ctx, want)
+		}
+		// A collection POST has no resource name for the scoped escalate
+		// check. Bootstrap without grants, then use the named update below.
+		empty := role.DeepCopy()
+		empty.Rules = nil
+		if err := c.Create(ctx, empty); err != nil && !apierrors.IsAlreadyExists(err) {
+			return err
+		}
+		// A concurrent creator may have won. Verify the stored object before
+		// granting anything and use its resourceVersion for the update.
+		live = &rbac.Role{}
+		err = c.Get(ctx, key, live)
 	}
 	if err != nil {
 		return err
