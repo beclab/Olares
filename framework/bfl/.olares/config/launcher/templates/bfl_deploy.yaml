@@ -6,26 +6,21 @@
 
 {{- /* Later users are installed independently of the framework Helm release. */}}
 {{- $entry := lookup "v1" "ConfigMap" "os-framework" "olares-entry-release" }}
-{{- if $entry }}
+{{- if not $entry }}{{ fail "missing launcher Entry release" }}{{ end }}
 {{- $access := lookup "v1" "Namespace" "" "os-app-access" }}
 {{- $ref := default dict $entry.metadata.annotations }}
 {{- if or (not $access) $access.metadata.deletionTimestamp (not $access.metadata.uid) $entry.metadata.deletionTimestamp (ne (index $ref "access.olares.io/installation") $access.metadata.uid) (ne (index $ref "meta.helm.sh/release-name") "os-framework") (ne (index $ref "meta.helm.sh/release-namespace") "os-framework") }}
 {{- fail "launcher Entry release does not belong to this installation" }}
 {{- end }}
-{{- $settings := dict "proxyImage" $entry.data.proxyImage "proxyTag" (default "" $entry.data.proxyTag) "bflAppList" (eq $entry.data.bflAppList "true") }}
+{{- $proxy := dict }}
 {{- if .Values.bfl.admin_user }}
-{{- $proxy := lookup "apps/v1" "Deployment" "os-network" "l4-bfl-proxy" }}
-{{- if $proxy }}
-{{- if $proxy.metadata.deletionTimestamp }}{{ fail "L4 is being removed" }}{{ end }}
-{{- $_ := set $settings "deploymentUID" $proxy.metadata.uid }}
-{{- end }}
-{{- end }}
-{{- $_ := set .Values "trafficEntry" $settings }}
+{{- $proxy = lookup "apps/v1" "Deployment" "os-network" "l4-bfl-proxy" }}
+{{- if and $proxy $proxy.metadata.deletionTimestamp }}{{ fail "L4 is being removed" }}{{ end }}
 {{- end }}
 {{- /* Never generate new claim names when enabling Entry on an installed launcher. */}}
 {{- $storage := deepCopy .Values.bfl }}
 {{- $live := lookup "apps/v1" "StatefulSet" .Release.Namespace "bfl" }}
-{{- if and .Release.IsUpgrade .Values.trafficEntry (not $live) }}
+{{- if and .Release.IsUpgrade (not $live) }}
 {{- fail "cannot upgrade Entry without the installed launcher" }}
 {{- end }}
 {{- if $live }}
@@ -302,7 +297,6 @@ subjects:
   - {kind: ServiceAccount, name: bytetrade-controller, namespace: {{ $.Release.Namespace }}}
 {{- end }}
 
-{{- if .Values.trafficEntry }}
 {{- if ne .Release.Namespace (printf "user-space-%s" .Values.bfl.username) }}
 {{- fail "BFL requires the tenant namespace" }}
 {{- end }}
@@ -342,7 +336,6 @@ metadata: {name: "{{ $.Release.Namespace }}:{{ $operation }}"}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: "{{ $.Release.Namespace }}:{{ $operation }}"}
 subjects:
   - {kind: ServiceAccount, name: {{ $reader }}, namespace: {{ $.Release.Namespace }}}
-{{- end }}
 {{- end }}
 ---
 apiVersion: apps/v1
@@ -459,11 +452,9 @@ spec:
         securityContext:
           runAsUser: 1000
         volumeMounts:
-        {{- if .Values.trafficEntry }}
         - name: integration-token
           mountPath: /var/run/secrets/olares-integration
           readOnly: true
-        {{- end }}
         - name: userspace-dir
           mountPath: /userspace
         - name: appcache-dir
@@ -500,46 +491,27 @@ spec:
         - name: TRAFFIC_ENTRY_L4_READ_ONLY
           value: "true"
         {{- end }}
-        {{- with .Values.trafficEntry }}
-        {{- if not (regexMatch "^beclab/l4-bfl-proxy@sha256:[a-f0-9]{64}$" (default "" .proxyImage)) }}
+        {{- if not (regexMatch "^beclab/l4-bfl-proxy@sha256:[a-f0-9]{64}$" (default "" $entry.data.proxyImage)) }}
         {{- fail "L4 Entry requires the release image digest" }}
         {{- end }}
-        {{- if hasKey . "bflAppList" }}
-        {{- if not (kindIs "bool" .bflAppList) }}{{ fail "bflAppList must be boolean" }}{{ end }}
-        {{- if .bflAppList }}
         - name: TRAFFIC_BFL_LIST
           value: "true"
-        {{- end }}
-        {{- end }}
         - name: OLARES_MESH_NAMESPACE
           valueFrom:
             fieldRef:
               fieldPath: metadata.labels['linkerd.io/control-plane-ns']
         - name: TRAFFIC_INTEGRATION_NATIVE
           value: "true"
-        {{- if hasKey . "deploymentUID" }}
-        {{- if not $.Values.bfl.admin_user }}{{ fail "only the admin launcher may upgrade L4" }}{{ end }}
+        {{- if $proxy }}
         - name: TRAFFIC_ENTRY_DEPLOYMENT_UID
-          value: {{ required "missing L4 deployment UID" .deploymentUID | quote }}
+          value: {{ required "missing L4 deployment UID" $proxy.metadata.uid | quote }}
         {{- end }}
-        {{- with .proxyTag }}
+        {{- with $entry.data.proxyTag }}
         - name: TRAFFIC_ENTRY_L4_TAG
           value: {{ . | quote }}
         {{- end }}
         - name: TRAFFIC_ENTRY_L4_IMAGE
-          value: {{ .proxyImage | quote }}
-        {{- else }}
-        - name: TRAFFIC_BFL_LIST
-          value: "true"
-        - name: OLARES_MESH_NAMESPACE
-          valueFrom:
-            fieldRef:
-              fieldPath: metadata.labels['linkerd.io/control-plane-ns']
-        - name: L4_PROXY_IMAGE_VERSION
-          value: 1.12.9-mesh-1879c7d72
-        - name: L4_PROXY_SERVICE_ACCOUNT
-          value: os-network-internal
-        {{- end }}
+          value: {{ $entry.data.proxyImage | quote }}
         - name: L4_PROXY_NAMESPACE
           value: os-network
         - name: REVERSE_PROXY_AGENT_IMAGE_VERSION
@@ -550,7 +522,6 @@ spec:
               apiVersion: v1
               fieldPath: spec.nodeName
       volumes:
-      {{- if .Values.trafficEntry }}
       - name: integration-token
         projected:
           sources:
@@ -558,7 +529,6 @@ spec:
                 audience: olares-integration-space-account
                 expirationSeconds: 600
                 path: token
-      {{- end }}
       - name: ngxlog
         emptyDir: {}
       - name: userspace-dir
