@@ -70,8 +70,6 @@ func componentProfile(p *net.NetworkPolicy) policyProfile {
 	}
 	match := p.Spec.PodSelector.MatchLabels
 	switch {
-	case p.Namespace == "os-mesh" || p.Namespace == "os-gateway":
-		return policyProfile{baseline, "none"}
 	case match["app"] == "citus" || match["app.kubernetes.io/name"] == "nats":
 		return policyProfile{nonMesh, "none"}
 	case match["app"] == "headscale" || match["app"] == "lldap" || match["app"] == "zot":
