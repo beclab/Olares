@@ -110,7 +110,7 @@ spec:
         {{- if not (regexMatch "^beclab/sys-event@sha256:[a-f0-9]{64}$" (default "" .eventImage)) }}{{ fail "sys-event requires a reviewed digest" }}{{ end }}
         image: {{ .eventImage | quote }}
         {{- else }}
-        image: beclab/sys-event:0.2.30
+        image: beclab/sys-event:1.12.9-65458d3a3
         {{- end }}
         imagePullPolicy: IfNotPresent
 
