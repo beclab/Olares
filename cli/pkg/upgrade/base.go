@@ -158,6 +158,7 @@ func (u upgraderBase) UpgradeSystemComponents() []task.Interface {
 			Delay:  15 * time.Second,
 		},
 		&task.LocalTask{Name: "UpgradeTrafficPolicy", Action: new(terminus.InstallTrafficPolicy)},
+		&task.LocalTask{Name: "UpgradeLinkerd", Action: new(upgradeLinkerd), Retry: 3, Delay: 15 * time.Second},
 		&task.LocalTask{
 			Name:   "UpgradeSystemEnvs",
 			Action: new(terminus.ApplySystemEnv),
@@ -457,17 +458,13 @@ func (u *upgradeSystemComponents) Execute(runtime connector.Runtime) error {
 		return err
 	}
 
-	actionConfig, settings, err = utils.InitConfig(config, common.NamespaceOsFramework)
-	if err != nil {
-		return err
-	}
 	ctx, cancelFramework := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancelFramework()
 	frameworkChartPath := path.Join(runtime.GetInstallerDir(), "wizard", "config", "os-framework")
 	if err := terminus.RequireTrafficRollout(u.PipelineCache); err != nil {
 		return err
 	}
-	if err := utils.UpgradeCharts(ctx, actionConfig, settings, common.ChartNameOSFramework, frameworkChartPath, "", common.NamespaceOsFramework, nil, true); err != nil {
+	if err := upgradeFramework(ctx, u.PipelineCache, frameworkChartPath); err != nil {
 		return err
 	}
 

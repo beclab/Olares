@@ -13,7 +13,6 @@ import (
 	"helm.sh/helm/v3/pkg/storage/driver"
 	core "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
@@ -29,6 +28,10 @@ func Install(ctx context.Context, c client.Client, cfg *action.Configuration, di
 		return fmt.Errorf("validate Linkerd package: %w", err)
 	}
 	return exclusive(ctx, c, func(ctx context.Context) error {
+		cfg, err := tracked(ctx, cfg, Name, Namespace, Name)
+		if err != nil {
+			return err
+		}
 		r, err := cfg.Releases.Last(Name)
 		fresh := errors.Is(err, driver.ErrReleaseNotFound)
 		if !fresh {
@@ -38,6 +41,11 @@ func Install(ctx context.Context, c client.Client, cfg *action.Configuration, di
 			if err := validateRelease(r, ch.Metadata.Version); err != nil {
 				return err
 			}
+		}
+		if cp, _, err := loadCheckpoint(ctx, c); err != nil {
+			return err
+		} else if cp != nil {
+			return fmt.Errorf("Linkerd upgrade in progress")
 		}
 		if fresh || r.Info.Status == release.StatusFailed {
 			if !fresh {
@@ -64,7 +72,7 @@ func Install(ctx context.Context, c client.Client, cfg *action.Configuration, di
 				return err
 			}
 		}
-		if err := await(ctx, c, target); err != nil {
+		if err := await(ctx, c, target, order...); err != nil {
 			return err
 		}
 		for k := range managed {
@@ -72,11 +80,11 @@ func Install(ctx context.Context, c client.Client, cfg *action.Configuration, di
 			if err != nil {
 				return err
 			}
-			if !owned(o) {
+			if !owner(o, Name, Namespace) {
 				return fmt.Errorf("foreign Linkerd resource %s", k)
 			}
 		}
-		if _, err := trust(ctx, c); err != nil {
+		if err := syncBundles(ctx, c); err != nil {
 			return err
 		}
 		deployed, err := cfg.Releases.Last(Name)
@@ -101,25 +109,8 @@ func validateRelease(r *release.Release, version string) error {
 	if r.Info.Status != release.StatusDeployed && r.Info.Status != release.StatusFailed {
 		return fmt.Errorf("Linkerd release is %s", r.Info.Status)
 	}
-	_, err := collect(r.Manifest)
+	_, err := collect(r.Manifest, false)
 	return err
-}
-
-func owned(o *unstructured.Unstructured) bool {
-	a := o.GetAnnotations()
-	return o.GetLabels()["app.kubernetes.io/managed-by"] == "Helm" && a[releaseName] == Name && a[releaseNamespace] == Namespace
-}
-
-func readObject(ctx context.Context, c client.Reader, k string) (*unstructured.Unstructured, error) {
-	ref := managed[k]
-	o := ref.DeepCopy()
-	if err := c.Get(ctx, client.ObjectKeyFromObject(o), o); err != nil {
-		return nil, err
-	}
-	if o.GetUID() == "" || o.GetResourceVersion() == "" || o.GetDeletionTimestamp() != nil || key(o) != k {
-		return nil, fmt.Errorf("invalid Linkerd resource %s", k)
-	}
-	return o, nil
 }
 
 // Allow a clean reinstall to reuse a complete retained PKI. A failed first
@@ -139,12 +130,12 @@ func checkBootstrap(ctx context.Context, c client.Reader, retry bool) error {
 		if err != nil {
 			return err
 		}
-		if !retry || empty || !owned(o) {
+		if !retry || empty || !owner(o, Name, Namespace) {
 			return fmt.Errorf("unexpected existing Linkerd object %s", k)
 		}
 	}
 	if !empty {
-		_, err := credentials(ctx, c, false, retry)
+		_, err := credentials(ctx, c, nil, retry)
 		return err
 	}
 	for _, name := range append([]string{"linkerd-identity-issuer"}, webhookSecrets()...) {
@@ -166,8 +157,8 @@ func checkBootstrap(ctx context.Context, c client.Reader, retry bool) error {
 
 func webhookSecrets() []string {
 	var names []string
-	for _, name := range webhooks {
-		names = append(names, name+"-k8s-tls")
+	for _, hook := range webhooks {
+		names = append(names, hook.service+"-k8s-tls")
 	}
 	return names
 }
