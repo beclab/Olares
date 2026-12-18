@@ -464,6 +464,9 @@ func (u *upgradeSystemComponents) Execute(runtime connector.Runtime) error {
 	if err := terminus.RequireTrafficRollout(u.PipelineCache); err != nil {
 		return err
 	}
+	if err := terminus.EnsureFilesMediaConfig(ctx, config); err != nil {
+		return err
+	}
 	if err := upgradeFramework(ctx, u.PipelineCache, frameworkChartPath); err != nil {
 		return err
 	}
