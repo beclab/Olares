@@ -1,12 +1,10 @@
-{{- $account := required "executor UID required" .Values.accountUID }}
-{{- $rev := required "rollout identity required" .Values.revision }}
 {{- $image := printf "beclab/app-service@%s" .Chart.AppVersion }}
 {{- $installer := required "missing Helm installer identity" .Values.helmInstaller }}
 {{- if not (regexMatch "^[a-zA-Z0-9._:@-]+[|][a-zA-Z0-9._:@-]*$" $installer) }}
 {{- fail "invalid Helm installer identity" }}
 {{- end }}
-{{- if or (ne .Release.Namespace "os-app-access") (not (regexMatch "^beclab/app-service@sha256:[a-f0-9]{64}$" $image)) (not (regexMatch "^[a-zA-Z0-9-]+$" $account)) }}
-{{- fail "invalid executor namespace, account or image digest" }}
+{{- if or (ne .Release.Name "traffic-policy-controller") (ne .Release.Namespace "os-app-access") (not (regexMatch "^beclab/app-service@sha256:[a-f0-9]{64}$" $image)) }}
+{{- fail "invalid executor release or image digest" }}
 {{- end }}
 {{- $ns := lookup "v1" "Namespace" "" "os-app-access" }}
 {{- if or (not $ns) $ns.metadata.deletionTimestamp (not $ns.metadata.uid) }}
@@ -19,12 +17,20 @@
 {{- end }}
 {{- $uid := $ns.metadata.uid }}
 {{- $sa := lookup "v1" "ServiceAccount" "os-app-access" "olares-traffic-policy-controller" }}
-{{- if or (not $sa) $sa.metadata.deletionTimestamp (ne $sa.metadata.uid $account) }}
+{{- if or (not $sa) $sa.metadata.deletionTimestamp (not (regexMatch "^[a-zA-Z0-9-]+$" (default "" $sa.metadata.uid))) }}
+{{- fail "missing or invalid traffic executor" }}
+{{- end }}
+{{- $account := $sa.metadata.uid }}
+{{- if ne (index $owner "access.olares.io/executor-uid") $account }}
 {{- fail "missing or replaced traffic executor" }}
 {{- end }}
 {{- $ref := default dict $sa.metadata.annotations }}
 {{- if or (ne (index $ref "access.olares.io/network-installation") $uid) (ne (index $ref "access.olares.io/controller-owner") $sa.metadata.name) }}
 {{- fail "traffic executor belongs to another installation" }}
+{{- end }}
+{{- /* Revision numbers restart at one after uninstall. Never inherit a prior receipt. */}}
+{{- if and .Release.IsInstall (lookup "v1" "ConfigMap" "os-app-access" "traffic-policy-status") }}
+{{- fail "cannot adopt an existing traffic receipt on install" }}
 {{- end }}
 apiVersion: v1
 kind: ConfigMap
@@ -33,7 +39,7 @@ metadata:
   namespace: os-app-access
   annotations:
     access.olares.io/network-installation: {{ $uid | quote }}
-    revision: {{ $rev | quote }}
+    revision: {{ .Release.Revision | quote }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
@@ -397,7 +403,7 @@ spec:
             - name: EXECUTOR_UID
               value: {{ $account | quote }}
             - name: RELEASE_REVISION
-              value: {{ $rev | quote }}
+              value: {{ .Release.Revision | quote }}
             - name: HELM_INSTALLER
               value: {{ $installer | quote }}
           securityContext:
