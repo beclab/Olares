@@ -328,7 +328,7 @@ func (configurator *ReverseProxyConfigurator) Configure(ctx context.Context) (er
 		log.Error(err, "failed to get reverse proxy configmap")
 		return errors.Wrap(err, "failed to get the configmap for reverse proxy config")
 	}
-	log.Infof("reverse proxy configmap found: %#v", cm)
+	log.Info("reverse proxy configmap found")
 	conf := &ReverseProxyConfig{}
 	if err := conf.readFromReverseProxyConfigMapData(cm.Data); err != nil {
 		return errors.Wrap(err, "failed to read reverse proxy configmap data")
@@ -359,6 +359,9 @@ func (configurator *ReverseProxyConfigurator) Configure(ctx context.Context) (er
 		return false
 	}()
 	if !shouldConfigure {
+		if !conf.ExternalNetworkOff && (conf.EnableFRP || conf.EnableCloudFlareTunnel) {
+			return configurator.reconcileTunnelIdentity(ctx)
+		}
 		log.Info("current applied reverse proxy config is already the expected one")
 		return nil
 	}
@@ -459,6 +462,32 @@ func (configurator *ReverseProxyConfigurator) Configure(ctx context.Context) (er
 	return nil
 }
 
+// An already applied tunnel needs only an identity rollout. Replaying
+// Configure would rotate the tunnel credentials and rewrite DNS.
+func (configurator *ReverseProxyConfigurator) reconcileTunnelIdentity(ctx context.Context) error {
+	ds := configurator.kubeClient.AppsV1().Deployments(constants.Namespace)
+	d, err := ds.Get(ctx, ReverseProxyAgentDeploymentName, metav1.GetOptions{})
+	if err != nil {
+		return err
+	}
+	pod := &d.Spec.Template.Spec
+	if d.DeletionTimestamp != nil || d.UID == "" || d.ResourceVersion == "" ||
+		d.Labels["app"] != ReverseProxyAgentDeploymentName || constants.Username == "" ||
+		d.Labels["applications.app.bytetrade.io/owner"] != constants.Username ||
+		len(pod.Containers) != 1 || pod.Containers[0].Name != "agent" ||
+		(pod.ServiceAccountName != "bytetrade-controller" && pod.ServiceAccountName != ReverseProxyAgentDeploymentName) {
+		return errors.New("unexpected reverse proxy deployment")
+	}
+	if pod.ServiceAccountName == ReverseProxyAgentDeploymentName && pod.AutomountServiceAccountToken != nil && !*pod.AutomountServiceAccountToken {
+		return nil
+	}
+	pod.ServiceAccountName = ReverseProxyAgentDeploymentName
+	pod.DeprecatedServiceAccount = ReverseProxyAgentDeploymentName
+	pod.AutomountServiceAccountToken = pointer.Bool(false)
+	_, err = ds.Update(ctx, d, metav1.UpdateOptions{})
+	return err
+}
+
 func newDefaultReverseProxyAgentDeploymentApplyConfiguration() *applyAppsv1.DeploymentApplyConfiguration {
 	imageVersion := utils.EnvOrDefault("REVERSE_PROXY_AGENT_IMAGE_VERSION", constants.ReverseProxyAgentImageVersion)
 	imageName := fmt.Sprintf("%s:%s", utils.EnvOrDefault("REVERSE_PROXY_AGENT_IMAGE_NAME", constants.ReverseProxyAgentImage), imageVersion)
@@ -497,8 +526,9 @@ func newDefaultReverseProxyAgentDeploymentApplyConfiguration() *applyAppsv1.Depl
 						name := "system-cluster-critical"
 						return &name
 					}(),
-					SchedulerName:      pointer.String("default-scheduler"),
-					ServiceAccountName: pointer.String("bytetrade-controller"),
+					SchedulerName:                pointer.String("default-scheduler"),
+					ServiceAccountName:           pointer.String(ReverseProxyAgentDeploymentName),
+					AutomountServiceAccountToken: pointer.Bool(false),
 					Containers: []applyCorev1.ContainerApplyConfiguration{
 						{
 							Name:            pointer.String("agent"),
