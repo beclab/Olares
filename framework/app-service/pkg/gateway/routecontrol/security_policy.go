@@ -3,6 +3,7 @@ package routecontrol
 import (
 	"context"
 	"fmt"
+	"os"
 	"reflect"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -138,6 +139,9 @@ func applySecurityPolicy(ctx context.Context, c client.Client, srr *srrv1alpha1.
 		return c.Create(ctx, desired)
 	case getErr != nil:
 		return getErr
+	}
+	if _, managed := os.LookupEnv("TRAFFIC_ENTRY_UID"); managed && (srr.UID == "" || !metav1.IsControlledBy(current, srr)) {
+		return fmt.Errorf("foreign shared JWT policy")
 	}
 	specChanged := !reflect.DeepEqual(current.Object["spec"], desired.Object["spec"])
 	metaChanged := mergeSecurityPolicyMetadata(current, desired)
