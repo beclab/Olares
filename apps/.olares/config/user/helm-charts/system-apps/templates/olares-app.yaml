@@ -6,7 +6,7 @@
 {{- if or (not $access) $access.metadata.deletionTimestamp (not $access.metadata.uid) $entry.metadata.deletionTimestamp (ne (index $ref "access.olares.io/installation") $access.metadata.uid) (ne (index $ref "meta.helm.sh/release-name") "os-framework") (ne (index $ref "meta.helm.sh/release-namespace") "os-framework") -}}
 {{- fail "desktop Entry release does not belong to this installation" -}}
 {{- end -}}
-{{- $desktop = dict "image" $entry.data.desktopImage "marketOpen" true -}}
+{{- $desktop = dict "marketOpen" true -}}
 {{- end -}}
 {{- if ne .Release.Namespace (printf "user-space-%s" .Values.bfl.username) }}
 {{- fail "desktop access requires the tenant namespace" }}
@@ -14,9 +14,6 @@
 {{- if $desktop -}}
 {{- if and (hasKey ($desktop | toJson | fromJson) "marketOpen") (not (kindIs "bool" $desktop.marketOpen)) }}
 {{- fail "marketOpen must be a boolean" }}
-{{- end }}
-{{- if not (regexMatch "^beclab/user-service@sha256:[a-f0-9]{64}$" (default "" $desktop.image)) }}
-{{- fail "desktop access requires the tenant namespace and reviewed user-service digest" }}
 {{- end }}
 {{- end }}
 {{- $namespace := printf "%s%s" "user-system-" .Values.bfl.username -}}
@@ -548,11 +545,7 @@ spec:
             - name: NATS_SUBJECT_VAULT
               value: os.vault.{{ .Values.bfl.username}}
         - name: user-service
-          {{- if $desktop }}
-          image: {{ $desktop.image | quote }}
-          {{- else }}
           image: beclab/user-service@sha256:45927f424192bc815bc96230d45ebff0a2f5184672ebb6145b632b9222876681
-          {{- end }}
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 3000

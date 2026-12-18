@@ -1,7 +1,7 @@
 {{- $open := .Values.trafficMarketOpen -}}
 {{- if $open -}}
-{{- if or (ne .Release.Namespace "os-framework") (not .Values.traffic) (not (and .Values.trafficEntry (eq .Values.trafficEntry.routes true))) (not (regexMatch "^beclab/market-backend@sha256:[a-f0-9]{64}$" (default "" $open.image))) }}
-{{- fail "market open requires os-framework, gateway routes and a reviewed market-backend digest" }}
+{{- if or (ne .Release.Namespace "os-framework") (not .Values.traffic) (not (and .Values.trafficEntry (eq .Values.trafficEntry.routes true))) }}
+{{- fail "market open requires os-framework, policy handoff and gateway routes" }}
 {{- end }}
 {{- end }}
 {{- $market_backend_nats_secret := (lookup "v1" "Secret" .Release.Namespace "market-backend-nats-secret") -}}
@@ -164,11 +164,7 @@ spec:
           name: check-appservice
       containers:
       - name: appstore-backend
-        {{- if $open }}
-        image: {{ $open.image | quote }}
-        {{- else }}
         image: beclab/market-backend:v0.6.145
-        {{- end }}
         imagePullPolicy: IfNotPresent
         ports:
           - {name: http, containerPort: 8080}
