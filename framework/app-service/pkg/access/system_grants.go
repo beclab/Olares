@@ -104,6 +104,22 @@ func loadBuiltins(files fs.FS) (declarations, error) {
 	return d, err
 }
 
+// GatewayRelease returns an isolated copy of the reviewed CRs. The route
+// writer never takes an HTTP match or a backend from a mutable live spec.
+func GatewayRelease(name string) (SystemRelease, error) {
+	d, err := builtins()
+	if err != nil {
+		return SystemRelease{}, err
+	}
+	p := d.policies[name]
+	if p == nil || stringAt(p, "spec", "system", "source", "namespace") != "os-gateway" ||
+		stringAt(p, "spec", "system", "source", "application") != "app-gateway" ||
+		stringAt(p, "spec", "system", "source", "serviceAccount") != "app-gateway-proxy" {
+		return SystemRelease{}, fmt.Errorf("unknown Gateway grant %s", name)
+	}
+	return SystemRelease{Set: d.sets[stringAt(p, "spec", "system", "targetRef")].DeepCopy(), Policy: p.DeepCopy()}, nil
+}
+
 func matchesBuiltin(obj *unstructured.Unstructured) bool {
 	d, err := builtins()
 	if err != nil || obj == nil || obj.GetNamespace() != Namespace || obj.GetAPIVersion() != Group+"/"+Version ||

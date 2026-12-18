@@ -163,8 +163,8 @@ func (i Installation) desired(ctx context.Context, r access.Registry, now time.T
 		network = append(network, entry)
 	}
 	for _, h := range i.Network {
-		base, err := Baseline(h.Name)
-		if err != nil || h.Digest != Digest(append(inNamespace(network, h.Name), meshIngress(h.Name), base)) {
+		policies, err := accessNetwork(h.Name)
+		if err != nil || h.Digest != Digest(append(inNamespace(network, h.Name), policies...)) {
 			return Output{}, fmt.Errorf("network catalog differs from handoff")
 		}
 	}

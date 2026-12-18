@@ -419,3 +419,13 @@ spec:
   type: subscriber
   event: user.delete
   callback: http://infisical-service.{{ $namespace }}:8080/user/delete
+---
+# A ReferenceGrant is Service-wide. Expose only the meshed Settings listener.
+apiVersion: v1
+kind: Service
+metadata: {name: settings-secrets, namespace: os-protected}
+spec:
+  type: ClusterIP
+  selector: {app: infisical, linkerd.io/control-plane-ns: os-mesh}
+  ports:
+    - {name: http, port: 8080, targetPort: 8080, protocol: TCP, appProtocol: http}
