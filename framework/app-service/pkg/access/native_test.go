@@ -6,7 +6,6 @@ import (
 	app "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
 	"github.com/stretchr/testify/require"
 	admission "k8s.io/api/admission/v1"
-	reg "k8s.io/api/admissionregistration/v1"
 	apps "k8s.io/api/apps/v1"
 	core "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -68,7 +67,8 @@ func TestNativeAuthorityAndPublication(t *testing.T) {
 	r := Registry{Client: k, Dynamic: dc}
 	a, digest, err := r.Platform(ctx, control.UID)
 	require.NoError(t, err)
-	guard := &reg.ValidatingWebhookConfiguration{ObjectMeta: metav1.ObjectMeta{Name: GuardName, Annotations: a.Pins(control.UID, digest)}, Webhooks: []reg.ValidatingWebhook{{Name: "objects.access.olares.io"}}}
+	guard, err := a.Registration([]byte("fixture-ca"), control.UID, digest)
+	require.NoError(t, err)
 	require.NoError(t, k.Tracker().Add(guard))
 	a, err = r.Guarded(ctx, control.UID)
 	require.NoError(t, err)

@@ -16,7 +16,6 @@ import (
 	"github.com/beclab/Olares/framework/app-service/pkg/access"
 	app "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
 	"github.com/stretchr/testify/require"
-	reg "k8s.io/api/admissionregistration/v1"
 	apps "k8s.io/api/apps/v1"
 	core "k8s.io/api/core/v1"
 	discovery "k8s.io/api/discovery/v1"
@@ -195,6 +194,8 @@ func TestNativeDesktopPublication(t *testing.T) {
 	application, err = api.Create(ctx, application, create)
 	require.NoError(t, err)
 	converge("Applied", 1)
+	// Later subtests share the same API server and registration.
+	fixture := t
 	t.Run("watch caller readiness and revoke before the next audit", func(t *testing.T) {
 		network := Handoff{Name: dst.Name, UID: dst.UID, Exclusive: true}
 		i := Installation{Network: []Handoff{network, {Name: src.Name, UID: src.UID, Exclusive: true}}, Mesh: []MeshHandoff{{Handoff: network}}}
@@ -214,11 +215,7 @@ func TestNativeDesktopPublication(t *testing.T) {
 		}
 		authority, digest, err := r.Platform(ctx, control.UID)
 		require.NoError(t, err)
-		// Pin the controller scope. Admission itself is covered by the
-		// separate TLS webhook test, not by this non-matching registration.
-		hook := reg.ValidatingWebhook{Name: "objects.access.olares.io", ClientConfig: reg.WebhookClientConfig{URL: ptr.To("https://127.0.0.1:1/")}, SideEffects: ptr.To(reg.SideEffectClassNone), AdmissionReviewVersions: []string{"v1"}}
-		_, err = k.AdmissionregistrationV1().ValidatingWebhookConfigurations().Create(ctx, &reg.ValidatingWebhookConfiguration{ObjectMeta: metav1.ObjectMeta{Name: access.GuardName, Annotations: authority.Pins(control.UID, digest)}, Webhooks: []reg.ValidatingWebhook{hook}}, create)
-		require.NoError(t, err)
+		projectionGuard(fixture, ctx, k, limited, authority, control.UID, digest)
 		run, stop := context.WithCancel(ctx)
 		done := make(chan error, 1)
 		go func() {

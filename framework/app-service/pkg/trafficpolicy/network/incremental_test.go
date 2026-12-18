@@ -11,7 +11,6 @@ import (
 	route "github.com/beclab/Olares/framework/app-service/pkg/gateway/v1alpha1"
 	app "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
 	"github.com/stretchr/testify/require"
-	reg "k8s.io/api/admissionregistration/v1"
 	core "k8s.io/api/core/v1"
 	discovery "k8s.io/api/discovery/v1"
 	net "k8s.io/api/networking/v1"
@@ -220,7 +219,9 @@ func TestGatewayNodeChangeRequiresLiveEnrollment(t *testing.T) {
 	require.Error(t, err, "cannot use an unguarded scope")
 	authority, hash, err := (access.Registry{Client: k}).Platform(t.Context(), control.UID)
 	require.NoError(t, err)
-	require.NoError(t, k.Tracker().Add(&reg.ValidatingWebhookConfiguration{ObjectMeta: meta.ObjectMeta{Name: access.GuardName, Annotations: authority.Pins(control.UID, hash)}, Webhooks: []reg.ValidatingWebhook{{Name: "objects.access.olares.io"}}}))
+	guard, err := authority.Registration([]byte("fixture-ca"), control.UID, hash)
+	require.NoError(t, err)
+	require.NoError(t, k.Tracker().Add(guard))
 	state := networkState{}
 	state.invalidateNodes(&changeSet{}, nodes, nil)
 	got, err := e.entrySources(t.Context(), spaces, nodes.Items)

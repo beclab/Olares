@@ -5,7 +5,6 @@ package webhook
 import (
 	"context"
 	"encoding/hex"
-	"encoding/pem"
 	"fmt"
 	"net/http/httptest"
 	"os"
@@ -16,6 +15,7 @@ import (
 
 	"github.com/beclab/Olares/framework/app-service/pkg/access"
 	"github.com/beclab/Olares/framework/app-service/pkg/access/projection"
+	"github.com/beclab/Olares/framework/app-service/pkg/access/testdata/guard"
 	appapi "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
 	"github.com/stretchr/testify/require"
 	auth "k8s.io/api/authentication/v1"
@@ -118,17 +118,14 @@ func TestIsolatedWriterAdmission(t *testing.T) {
 	wh := &Webhook{kubeClient: k, allocationClient: dc}
 	server := httptest.NewTLSServer(wh.AccessValidator())
 	defer server.Close()
-	ca := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw})
 	a, digest, err := r.Platform(ctx, control.UID)
 	require.NoError(t, err)
-	hooks, err := AccessRegistration(ca, a.Fences)
+	hooks, local := guard.Install(t, a, control.UID, digest, server)
+	local(cfg)
+	k, err = kubernetes.NewForConfig(cfg)
 	require.NoError(t, err)
-	hooks.Annotations = a.Pins(control.UID, digest)
-	for j := range hooks.Webhooks {
-		c := &hooks.Webhooks[j].ClientConfig
-		c.URL = ptr.To(server.URL + *c.Service.Path)
-		c.Service = nil
-	}
+	wh.kubeClient = k
+	r.Client = k
 	_, err = k.AdmissionregistrationV1().ValidatingWebhookConfigurations().Create(ctx, hooks, create)
 	require.NoError(t, err)
 	credentials := func(name string) *rest.Config {
@@ -136,6 +133,7 @@ func TestIsolatedWriterAdmission(t *testing.T) {
 		token, err := accounts.CreateToken(ctx, name, &auth.TokenRequest{Spec: auth.TokenRequestSpec{ExpirationSeconds: ptr.To(int64(600))}}, create)
 		require.NoError(t, err)
 		limited := rest.AnonymousClientConfig(cfg)
+		local(limited)
 		limited.BearerToken = token.Status.Token
 		return limited
 	}

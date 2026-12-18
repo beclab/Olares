@@ -4,22 +4,27 @@ package projection
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/access"
+	"github.com/beclab/Olares/framework/app-service/pkg/access/testdata/guard"
 	"github.com/stretchr/testify/require"
-	reg "k8s.io/api/admissionregistration/v1"
+	admission "k8s.io/api/admission/v1"
 	auth "k8s.io/api/authentication/v1"
 	core "k8s.io/api/core/v1"
 	net "k8s.io/api/networking/v1"
-
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
@@ -185,9 +190,7 @@ func TestPackagedMeshStorage(t *testing.T) {
 		}
 		a, digest, err := (access.Registry{Client: k}).Platform(ctx, control.UID)
 		require.NoError(t, err)
-		hook := reg.ValidatingWebhook{Name: "objects.access.olares.io", ClientConfig: reg.WebhookClientConfig{URL: ptr.To("https://127.0.0.1:1/")}, SideEffects: ptr.To(reg.SideEffectClassNone), AdmissionReviewVersions: []string{"v1"}}
-		_, err = k.AdmissionregistrationV1().ValidatingWebhookConfigurations().Create(ctx, &reg.ValidatingWebhookConfiguration{ObjectMeta: metav1.ObjectMeta{Name: access.GuardName, Annotations: a.Pins(control.UID, digest)}, Webhooks: []reg.ValidatingWebhook{hook}}, metav1.CreateOptions{})
-		require.NoError(t, err)
+		projectionGuard(t, ctx, k, restricted, a, control.UID, digest)
 		require.ErrorContains(t, Run(ctx, cfg, control.UID), "dedicated executor")
 		require.ErrorContains(t, runManager(ctx, restricted, control.UID, "stale", "invalid"), "dedicated executor")
 		limited, err := kubernetes.NewForConfig(restricted)
@@ -276,4 +279,40 @@ func executorConfig(t *testing.T, ctx context.Context, k kubernetes.Interface, c
 	restricted.BearerToken = token.Status.Token
 	restricted.QPS, restricted.Burst = 100, 100
 	return restricted
+}
+
+// Projection fixtures supply the workload status normally written by a kubelet.
+// The separate writer admission test exercises the real admission handler.
+func projectionGuard(t *testing.T, ctx context.Context, k kubernetes.Interface, cfg *rest.Config, a access.Authority, uid types.UID, digest string) {
+	t.Helper()
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var review admission.AdmissionReview
+		if json.NewDecoder(r.Body).Decode(&review) != nil || review.Request == nil {
+			http.Error(w, "invalid review", 400)
+			return
+		}
+		// Only the isolated fixture administrator may seed data. Every
+		// projection from the executor uses the enrolled account and fence.
+		request := review.Request
+		caller := request.UserInfo
+		allowed := slices.Contains(caller.Groups, "system:masters")
+		if caller.Username == "system:serviceaccount:"+access.Namespace+":"+access.Executor && caller.UID == string(a.Writers[access.Executor]) {
+			if request.Resource.Group == access.Group {
+				allowed = a.Writers.Check(*request) == nil
+			} else {
+				allowed = a.Admit(r.Context(), access.Registry{Client: k}, *request, time.Now())
+			}
+		}
+		review.Response = &admission.AdmissionResponse{UID: request.UID, Allowed: allowed}
+		review.Request = nil
+		w.Header().Set("Content-Type", "application/json")
+		if err := json.NewEncoder(w).Encode(review); err != nil {
+			t.Error(err)
+		}
+	}))
+	t.Cleanup(server.Close)
+	hooks, local := guard.Install(t, a, uid, digest, server)
+	local(cfg)
+	_, err := k.AdmissionregistrationV1().ValidatingWebhookConfigurations().Create(ctx, hooks, metav1.CreateOptions{})
+	require.NoError(t, err)
 }

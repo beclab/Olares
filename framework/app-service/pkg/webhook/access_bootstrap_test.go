@@ -7,6 +7,7 @@ import (
 
 	"github.com/beclab/Olares/framework/app-service/pkg/access"
 	"github.com/stretchr/testify/require"
+	reg "k8s.io/api/admissionregistration/v1"
 	core "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -47,8 +48,37 @@ func TestAccessBootstrap(t *testing.T) {
 	for name, id := range writers {
 		require.Equal(t, string(id), obj.Annotations[access.Group+"/"+name])
 	}
+	registry := access.Registry{Client: c}
+	for name, change := range map[string]func(*reg.ValidatingWebhook){
+		"rules":   func(w *reg.ValidatingWebhook) { w.Rules = nil },
+		"status":  func(w *reg.ValidatingWebhook) { w.Rules[0].Resources = w.Rules[0].Resources[:5] },
+		"ignore":  func(w *reg.ValidatingWebhook) { *w.FailurePolicy = reg.Ignore },
+		"ca":      func(w *reg.ValidatingWebhook) { w.ClientConfig.CABundle = []byte("unexpected") },
+		"service": func(w *reg.ValidatingWebhook) { w.ClientConfig.Service.Name = "other" },
+		"selector": func(w *reg.ValidatingWebhook) {
+			w.ObjectSelector = &metav1.LabelSelector{MatchLabels: map[string]string{"skip": "true"}}
+		},
+		"conditions": func(w *reg.ValidatingWebhook) {
+			w.MatchConditions = []reg.MatchCondition{{Name: "bypass", Expression: "false"}}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			live, e := client.Get(ctx, access.GuardName, metav1.GetOptions{})
+			require.NoError(t, e)
+			change(&live.Webhooks[0])
+			_, e = client.Update(ctx, live, metav1.UpdateOptions{})
+			require.NoError(t, e)
+			_, e = registry.Guarded(ctx, uid)
+			require.Error(t, e)
+			require.NoError(t, wh.registerAccess(ctx, []byte("ca"), uid))
+			_, e = registry.Guarded(ctx, uid)
+			require.NoError(t, e)
+		})
+	}
 	require.NoError(t, os.WriteFile(wh.caFile, []byte("rotated"), 0600))
 	require.NoError(t, register(uid))
+	_, err = registry.Guarded(ctx, uid)
+	require.NoError(t, err)
 	obj, err = client.Get(ctx, "access-guard", metav1.GetOptions{})
 	require.NoError(t, err)
 	require.Len(t, obj.Webhooks, 1)

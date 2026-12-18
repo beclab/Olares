@@ -2,7 +2,6 @@ package projection
 
 import (
 	"fmt"
-	reg "k8s.io/api/admissionregistration/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	"testing"
@@ -10,6 +9,8 @@ import (
 
 	"github.com/beclab/Olares/framework/app-service/pkg/access"
 	"github.com/stretchr/testify/require"
+	admission "k8s.io/api/admission/v1"
+	auth "k8s.io/api/authentication/v1"
 	core "k8s.io/api/core/v1"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -82,7 +83,9 @@ func nativeRuntime(t *testing.T, h Handoff) (*runtimeController, *fake.Clientset
 	r := access.Registry{Client: k, Dynamic: dc}
 	a, digest, err := r.Platform(t.Context(), n.UID)
 	require.NoError(t, err)
-	require.NoError(t, k.Tracker().Add(&reg.ValidatingWebhookConfiguration{ObjectMeta: metav1.ObjectMeta{Name: access.GuardName, Annotations: a.Pins(n.UID, digest)}, Webhooks: []reg.ValidatingWebhook{{Name: "objects.access.olares.io"}}}))
+	guard, err := a.Registration([]byte("fixture-ca"), n.UID, digest)
+	require.NoError(t, err)
+	require.NoError(t, k.Tracker().Add(guard))
 	return &runtimeController{uid: n.UID, executor: types.UID(access.Executor), registry: r}, k
 }
 
@@ -142,4 +145,44 @@ func TestRuntimeSnapshotSafety(t *testing.T) {
 	require.NoError(t, k.CoreV1().Namespaces().Delete(ctx, access.Namespace, metav1.DeleteOptions{}))
 	_, err = c.Reconcile(ctx, key)
 	require.Error(t, err)
+}
+
+func TestGuardDriftStopsPublicationButAllowsBoundWithdrawals(t *testing.T) {
+	ctx := t.Context()
+	h, _, _ := inventory(t)
+	c, k := nativeRuntime(t, h)
+	c.dispatch = make(chan event.GenericEvent, 1)
+	_, err := c.Reconcile(ctx, reconcile.Request{})
+	require.NoError(t, err)
+	client := k.AdmissionregistrationV1().ValidatingWebhookConfigurations()
+	guard, err := client.Get(ctx, access.GuardName, metav1.GetOptions{})
+	require.NoError(t, err)
+	broken := guard.DeepCopy()
+	broken.Webhooks = broken.Webhooks[:1]
+	_, err = client.Update(ctx, broken, metav1.UpdateOptions{})
+	require.NoError(t, err)
+	_, err = c.Reconcile(ctx, meshKey(h.Name, access.Executor))
+	require.ErrorIs(t, err, access.ErrGuardDrift)
+	req := admission.AdmissionRequest{Operation: admission.Delete, Namespace: h.Name, Resource: metav1.GroupVersionResource{Group: policyGroup, Resource: "authorizationpolicies", Version: "v1alpha1"}, UserInfo: auth.UserInfo{Username: "system:serviceaccount:" + access.Namespace + ":" + access.Executor, UID: string(c.executor)}}
+	a, err := c.registry.Admission(ctx, c.uid, req)
+	require.NoError(t, err)
+	require.True(t, a.WithdrawOnly())
+	require.True(t, a.Admit(ctx, c.registry, req, time.Now()))
+	req.UserInfo.UID = "replaced"
+	require.False(t, a.Admit(ctx, c.registry, req, time.Now()))
+	req.UserInfo.UID = string(c.executor)
+	req.Operation = admission.Update
+	require.False(t, a.Admit(ctx, c.registry, req, time.Now()))
+	_, err = c.registry.Admission(ctx, c.uid, req)
+	require.ErrorIs(t, err, access.ErrGuardDrift)
+	broken.Annotations[access.Group+"/"+access.Executor] = "replaced"
+	_, err = client.Update(ctx, broken, metav1.UpdateOptions{})
+	require.NoError(t, err)
+	_, err = c.authority(ctx)
+	require.ErrorContains(t, err, "unbound access guard")
+	_, err = client.Update(ctx, guard, metav1.UpdateOptions{})
+	require.NoError(t, err)
+	a, err = c.authority(ctx)
+	require.NoError(t, err)
+	require.False(t, a.WithdrawOnly())
 }
