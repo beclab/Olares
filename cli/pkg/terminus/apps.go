@@ -14,7 +14,7 @@ import (
 	"github.com/beclab/Olares/cli/pkg/core/connector"
 	"github.com/beclab/Olares/cli/pkg/core/task"
 	"github.com/beclab/Olares/cli/pkg/core/util"
-	"github.com/beclab/Olares/cli/pkg/systemaccess"
+	"github.com/beclab/Olares/cli/pkg/trafficpolicy"
 	"github.com/beclab/Olares/cli/pkg/utils"
 	"github.com/pkg/errors"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -66,39 +66,42 @@ func (i *InstallAppsModule) Init() {
 		clearAppsValues,
 		copyFiles,
 		&task.LocalTask{
-			Name:   "InstallDesktopAccess",
-			Desc:   "Authorize desktop reads and verify system application endpoints",
-			Action: new(InstallDesktopAccess),
+			Name:   "WaitForDesktopAccess",
+			Desc:   "Verify the initial tenant's login, wizard and desktop access",
+			Action: new(WaitForDesktopAccess),
 		},
 	}
-
 }
 
-// Run once during system installation, after the desktop is registered.
-// The standard settings release still owns only the definitions.
-type InstallDesktopAccess struct {
-	common.KubeAction
-}
+type WaitForDesktopAccess struct{ common.KubeAction }
 
-func (a *InstallDesktopAccess) Execute(runtime connector.Runtime) error {
-	bundled, err := systemaccess.Bundled(runtime.GetInstallerDir())
-	if err != nil || !bundled {
+func (a *WaitForDesktopAccess) Execute(runtime connector.Runtime) error {
+	enabled, err := HasTrafficRelease(runtime.GetInstallerDir())
+	if err != nil {
 		return err
 	}
-	if a.KubeConf == nil || a.KubeConf.Arg == nil || a.KubeConf.Arg.User == nil {
-		return fmt.Errorf("missing desktop owner")
+	stored, _ := a.PipelineCache.Get(trafficpolicy.Name)
+	rollout, _ := stored.(*trafficpolicy.Rollout)
+	if !enabled && (rollout == nil || len(rollout.FrameworkValues()) == 0) {
+		return nil
+	}
+	if !enabled || rollout == nil || len(rollout.FrameworkValues()) == 0 || a.KubeConf == nil || a.KubeConf.Arg == nil || a.KubeConf.Arg.User == nil {
+		return fmt.Errorf("missing initial tenant or traffic rollout")
 	}
 	cfg, err := ctrl.GetConfig()
 	if err != nil {
-		return fmt.Errorf("load desktop installer kubeconfig: %w", err)
+		return err
 	}
 	c, err := client.New(cfg, client.Options{})
 	if err != nil {
-		return fmt.Errorf("create desktop installer client: %w", err)
+		return err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	return systemaccess.Install(ctx, c, a.KubeConf.Arg.User.UserName)
+	if err := rollout.WaitForFirstTenant(ctx, c, a.KubeConf.Arg.User.UserName); err != nil {
+		return fmt.Errorf("waiting for initial tenant access: %w", err)
+	}
+	return nil
 }
 
 type PrepareAppValues struct {
@@ -173,15 +176,14 @@ type InstallApps struct {
 
 func (i *InstallApps) Execute(runtime connector.Runtime) error {
 	var appPath = path.Join(runtime.GetInstallerDir(), "wizard", "config", "apps")
-	bundled, err := systemaccess.Bundled(runtime.GetInstallerDir())
+	accessRelease, err := HasTrafficRelease(runtime.GetInstallerDir())
 	if err != nil {
 		return err
 	}
-	apps, err := systemaccess.UserCharts(appPath, bundled)
+	apps, err := UserCharts(appPath, accessRelease)
 	if err != nil {
 		return err
 	}
-
 	var ns = fmt.Sprintf("user-space-%s", i.KubeConf.Arg.User.UserName)
 	config, err := ctrl.GetConfig()
 	if err != nil {
