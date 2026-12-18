@@ -30,6 +30,9 @@ func TestCertificateRefreshDuringTenantUpgrade(t *testing.T) {
 		if pod.Spec.ServiceAccountName != wantSA || (pod.Annotations["linkerd.io/inject"] == "enabled") != (wantSA != "") {
 			t.Fatal("wrong refresh identity")
 		}
+		if (wantSA != "" && pod.Annotations["config.linkerd.io/default-inbound-policy"] != "deny") || (wantSA == "" && len(pod.Annotations) != 0) {
+			t.Fatal("only the injected refresh Job should deny inbound traffic")
+		}
 		if wantSA != "" && pod.Annotations["config.linkerd.io/proxy-enable-native-sidecar"] != "true" {
 			t.Fatal("expected a terminating native sidecar")
 		}

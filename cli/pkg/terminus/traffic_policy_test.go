@@ -9,6 +9,7 @@ import (
 	"github.com/beclab/Olares/cli/pkg/core/task"
 	"github.com/beclab/Olares/cli/pkg/trafficpolicy"
 	"github.com/stretchr/testify/require"
+	"k8s.io/client-go/rest"
 )
 
 func TestSystemChartsAndInitialAccessBarrier(t *testing.T) {
@@ -58,6 +59,16 @@ func TestSystemChartsAndInitialAccessBarrier(t *testing.T) {
 		}
 	}
 	require.Equal(t, 1, barriers)
+}
+
+func TestFinishSystemChartsOwnsDeadline(t *testing.T) {
+	// Callers cannot pass the expired Framework Helm context to this phase.
+	pipeline := cache.NewCache()
+	require.ErrorContains(t, FinishSystemCharts(nil, pipeline, ""), "missing traffic policy rollout")
+	pipeline.Set(trafficpolicy.Name, (*trafficpolicy.Rollout)(nil))
+	require.ErrorContains(t, FinishSystemCharts(nil, pipeline, ""), "missing traffic policy rollout")
+	pipeline.Set(trafficpolicy.Name, new(trafficpolicy.Rollout))
+	require.ErrorContains(t, FinishSystemCharts(&rest.Config{Host: "https://localhost"}, pipeline, ""), "missing traffic rollout receipt")
 }
 
 func TestRequireTrafficRollout(t *testing.T) {
