@@ -36,7 +36,11 @@ func (r *Rollout) BindFramework(dir string, items manifest.InstallationManifest,
 	}
 	pins := map[string]string{}
 	for _, repo := range []string{"app-service", "app-admission", "linkerd-pki-guardian", "bfl", "l4-bfl-proxy", "auth", "market-backend", "user-service", "integration-server", "files-server", "middleware-operator", "sys-event"} {
-		image, err := resolveReleaseImage(items, images, "beclab/"+repo)
+		ref, err := releaseReference(items, "beclab/"+repo, true)
+		if err != nil {
+			return err
+		}
+		image, err := resolveReleaseImage(ref, images, "beclab/"+repo)
 		if err != nil {
 			return err
 		}
