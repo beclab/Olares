@@ -171,7 +171,8 @@ spec:
         {{- end }}
         imagePullPolicy: IfNotPresent
         ports:
-          - containerPort: 81
+          - {name: http, containerPort: 8080}
+          - {name: chart-repo, containerPort: 82}
         envFrom:
           - configMapRef:
               name: login-olares-cli-allow-list

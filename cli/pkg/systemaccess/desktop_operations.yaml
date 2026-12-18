@@ -118,9 +118,10 @@ spec:
       pathType: RegularExpression
       allowedSources:
         - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    # RE2 has no lookahead. Exclude the reserved literal "status" from this DNS label.
     - name: settings-app-providers
       method: GET
-      path: '^/app-service/v1/apps/provider-registry/[a-z0-9]([a-z0-9-]*[a-z0-9])?$'
+      path: '^/app-service/v1/apps/provider-registry/(s|st|sta|stat|statu|([0-9a-rt-z]|s[0-9a-su-z]|st[0-9b-z]|sta[0-9a-su-z]|stat[0-9a-tv-z]|statu[0-9a-rt-z])([a-z0-9-]*[a-z0-9])?|(s|st|sta|stat|statu)-[a-z0-9-]*[a-z0-9]|status[a-z0-9-]*[a-z0-9])$'
       pathType: RegularExpression
       allowedSources:
         - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
@@ -190,9 +191,11 @@ spec:
       pathType: RegularExpression
       allowedSources:
         - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+        - {type: Platform, namespace: os-framework, application: market-deployment, serviceAccount: market-sa}
+    # RE2 has no lookahead. Exclude the reserved literal "admins" from this DNS label.
     - name: settings-user
       method: GET
-      path: '^/app-service/v1/users/[a-z0-9]([a-z0-9-]*[a-z0-9])?$'
+      path: '^/app-service/v1/users/(a|ad|adm|admi|admin|([0-9b-z]|a[0-9a-ce-z]|ad[0-9a-ln-z]|adm[0-9a-hj-z]|admi[0-9a-mo-z]|admin[0-9a-rt-z])([a-z0-9-]*[a-z0-9])?|(a|ad|adm|admi|admin)-[a-z0-9-]*[a-z0-9]|admins[a-z0-9-]*[a-z0-9])$'
       pathType: RegularExpression
       allowedSources:
         - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
