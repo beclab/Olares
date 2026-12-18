@@ -107,7 +107,7 @@ spec:
         request.userInfo.username == 'system:serviceaccount:os-app-access:olares-traffic-policy-controller'
     - name: systemTarget
       expression: >-
-        request.namespace in ['os-network','os-framework','os-platform','os-gateway','os-mesh','os-protected']
+        request.namespace in ['os-network','os-framework','os-platform','os-protected']
     - name: helmPolicy
       expression: >-
         object != null && object.spec.policyTypes == ['Ingress'] &&
