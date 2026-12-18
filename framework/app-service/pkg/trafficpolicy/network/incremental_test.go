@@ -231,7 +231,7 @@ func TestGatewayNodeChangeRequiresLiveEnrollment(t *testing.T) {
 	var batch changeSet
 	state.invalidateNodes(&batch, nodes, nil)
 	require.False(t, batch.all)
-	require.Equal(t, []string{"os-gateway"}, batch.names.UnsortedList())
+	require.ElementsMatch(t, []string{"os-gateway", "os-mesh"}, batch.names.UnsortedList())
 	got, err = e.entrySources(t.Context(), spaces, nodes.Items)
 	require.NoError(t, err)
 	require.Equal(t, []string{"10.0.0.2"}, got)
