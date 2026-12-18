@@ -75,7 +75,7 @@ func TestColdStartRequiresCNIThenCurrentController(t *testing.T) {
 	require.Error(t, r.BindFramework(root))
 	require.NoError(t, os.WriteFile(filepath.Join(deploy, "entry-channel.yaml"), []byte("entry"), 0600))
 	require.NoError(t, r.BindFramework(root))
-	require.Equal(t, true, r.FrameworkValues()["trafficAdmission"])
+	require.Equal(t, map[string]any{"traffic": map[string]any{"uid": string(r.uid)}}, r.FrameworkValues())
 	require.Equal(t, true, r.PlatformValues()["trafficMiddleware"])
 	cm := handoffStatus()
 	cm.Annotations = map[string]string{installation: string(r.uid), "revision": r.revision}

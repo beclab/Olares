@@ -56,8 +56,8 @@ func TestTrafficImagesAreDiscoveredFromComponentManifests(t *testing.T) {
 	}
 
 	entry := &chart.Chart{Metadata: &chart.Metadata{Name: "entry"}}
-	for _, filename := range []string{"entry-channel.yaml", "activation-guard.yaml"} {
-		raw, err := os.ReadFile(filepath.Join(root, "framework/app-gateway/.olares/config/cluster/deploy", filename))
+	for filename, component := range map[string]string{"entry-channel.yaml": "app-gateway", "activation-guard.yaml": "bfl"} {
+		raw, err := os.ReadFile(filepath.Join(root, "framework", component, ".olares/config/cluster/deploy", filename))
 		if err != nil {
 			t.Fatal(err)
 		}
