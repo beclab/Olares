@@ -254,7 +254,7 @@ spec:
           command:
             - /samba_share
         - name: files
-          image: beclab/files-server:v0.2.224
+          image: beclab/files-server@sha256:ef6651c6ef3565b4fe76ccbaf7d6cfa286842ba3cfb4d716715048483a08ddc7
           imagePullPolicy: IfNotPresent
           ports:
             # The internal listener: routes only services call, served
