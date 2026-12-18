@@ -33,6 +33,8 @@ type entryReceiver struct {
 }
 
 var entryReceivers = map[string]entryReceiver{
+	marketBackend:         {"market-deployment", "market-sa", "appstore", 8080},
+	"market-open":         {"olares-app-deployment", "system-frontend", "olares-app", 3011},
 	"dashboard-service":   {"olares-app-deployment", "system-frontend", "olares-app", 81},
 	"control-hub-service": {"olares-app-deployment", "system-frontend", "olares-app", 82},
 	"headscale-svc":       {"olares-app-deployment", "system-frontend", "olares-app", 85},
@@ -69,8 +71,12 @@ func receiverUID(ctx context.Context, c client.Reader, ns, service string, port 
 		return "", fmt.Errorf("invalid system frontend owner")
 	}
 	tpl := d.Spec.Template
+	selector := map[string]string{"app": want.app}
+	if service == marketBackend {
+		selector["linkerd.io/control-plane-ns"] = "os-mesh"
+	}
 	if d.UID == "" || d.DeletionTimestamp != nil || tpl.Spec.ServiceAccountName != want.account || tpl.Annotations["linkerd.io/inject"] != "enabled" || tpl.Labels["app"] != want.app ||
-		svc.UID == "" || svc.DeletionTimestamp != nil || svc.Spec.Type == core.ServiceTypeExternalName || !maps.Equal(svc.Spec.Selector, map[string]string{"app": want.app}) ||
+		svc.UID == "" || svc.DeletionTimestamp != nil || svc.Spec.Type == core.ServiceTypeExternalName || !maps.Equal(svc.Spec.Selector, selector) ||
 		!slices.ContainsFunc(svc.Spec.Ports, func(p core.ServicePort) bool {
 			return p.Port == port && p.Protocol == core.ProtocolTCP && p.TargetPort == intstr.FromInt32(want.target)
 		}) {
@@ -81,30 +87,50 @@ func receiverUID(ctx context.Context, c client.Reader, ns, service string, port 
 
 const entryOwnerKey = access.Group + "/entry-owner"
 
-// Do not transfer the grant to a same-name replacement tenant. Kubernetes
-// collects the cross-namespace grant with its cluster-scoped Namespace owner.
-func enrollGrant(ctx context.Context, c client.Client, ns *core.Namespace, owner EntryBinding, pin, auth types.UID, now time.Time, previous access.EntryRoutes) (access.EntryRoutes, error) {
+func boundReceiverGrant(ctx context.Context, c client.Client, ns *core.Namespace, owner EntryBinding, pin types.UID, name string, spec map[string]any) (*unstructured.Unstructured, error) {
 	grant := new(unstructured.Unstructured)
 	grant.SetGroupVersionKind(referenceGrantGVK)
-	key := client.ObjectKey{Namespace: authNamespace, Name: "entry-auth-" + ns.Name}
+	key := client.ObjectKey{Namespace: authNamespace, Name: name}
 	err := c.Get(ctx, key, grant)
 	if apierrors.IsNotFound(err) {
 		grant.SetNamespace(key.Namespace)
 		grant.SetName(key.Name)
 		grant.SetOwnerReferences([]meta.OwnerReference{{APIVersion: "v1", Kind: "Namespace", Name: ns.Name, UID: ns.UID}})
 		grant.SetAnnotations(map[string]string{access.InstallationKey: string(pin), entryOwnerKey: string(owner.OwnerUID)})
-		grant.Object["spec"] = entryGrantSpec(ns.Name)
+		grant.Object["spec"] = spec
 		if err = c.Create(ctx, grant); err != nil {
 			return nil, err
 		}
 	} else if err != nil {
 		return nil, err
 	}
+	return checkReceiverGrant(grant, ns, owner, pin, spec)
+}
+
+func checkReceiverGrant(grant *unstructured.Unstructured, ns *core.Namespace, owner EntryBinding, pin types.UID, spec map[string]any) (*unstructured.Unstructured, error) {
 	refs := grant.GetOwnerReferences()
 	a := grant.GetAnnotations()
-	if grant.GetUID() == "" || grant.GetDeletionTimestamp() != nil || len(refs) != 1 || refs[0].Kind != "Namespace" || refs[0].APIVersion != "v1" || refs[0].Name != ns.Name || refs[0].UID != ns.UID || a[access.InstallationKey] != string(pin) || a[entryOwnerKey] != string(owner.OwnerUID) || !reflect.DeepEqual(grant.Object["spec"], entryGrantSpec(ns.Name)) {
+	if grant.GetUID() == "" || grant.GetDeletionTimestamp() != nil || len(refs) != 1 || refs[0].Kind != "Namespace" || refs[0].APIVersion != "v1" || refs[0].Name != ns.Name || refs[0].UID != ns.UID || a[access.InstallationKey] != string(pin) || a[entryOwnerKey] != string(owner.OwnerUID) || !reflect.DeepEqual(grant.Object["spec"], spec) {
 		return nil, fmt.Errorf("foreign Entry verification grant")
 	}
+	return grant, nil
+}
+
+func marketGrantSpec(ns string) map[string]any {
+	return map[string]any{
+		"from": []any{map[string]any{"group": gatewayGVK.Group, "kind": "HTTPRoute", "namespace": ns}},
+		"to":   []any{map[string]any{"group": "", "kind": "Service", "name": marketBackend}},
+	}
+}
+
+// Do not transfer the grant to a same-name replacement tenant. Kubernetes
+// collects the cross-namespace grant with its cluster-scoped Namespace owner.
+func enrollGrant(ctx context.Context, c client.Client, ns *core.Namespace, owner EntryBinding, pin, auth types.UID, now time.Time, previous access.EntryRoutes) (access.EntryRoutes, error) {
+	grant, err := boundReceiverGrant(ctx, c, ns, owner, pin, "entry-auth-"+ns.Name, entryGrantSpec(ns.Name))
+	if err != nil {
+		return nil, err
+	}
+	a := grant.GetAnnotations()
 	next := map[string]string{access.InstallationKey: string(pin), entryOwnerKey: string(owner.OwnerUID)}
 	ids := access.EntryRoutes{}
 	var routes srr.SharedRouteRegistryList
@@ -116,6 +142,12 @@ func enrollGrant(ctx context.Context, c client.Client, ns *core.Namespace, owner
 	}
 	for i := range routes.Items {
 		r := &routes.Items[i]
+		if r.Spec.EntranceClass == srr.EntranceClassShared && strings.HasPrefix(r.Name, "shared-") {
+			if r.UID != "" && (previous[r.Name] == r.UID || sharedRegistration(ctx, c, r)) {
+				ids[r.Name] = r.UID
+			}
+			continue
+		}
 		_, fixed := systems[r.Name]
 		tenantSpace := ns.Name == "user-space-"+owner.Owner
 		if fixed != tenantSpace || r.UID == "" || !fixed && r.Spec.EntranceClass != srr.EntranceClassApplication {
@@ -134,6 +166,21 @@ func enrollGrant(ctx context.Context, c client.Client, ns *core.Namespace, owner
 			continue
 		}
 		b := owner
+		if r.Name == "sys-market" {
+			b.MarketUID, err = receiverUID(ctx, c, authNamespace, marketBackend, 81)
+			if err != nil {
+				continue
+			}
+			b.LaunchUID, err = receiverUID(ctx, c, ns.Name, "market-open", 3010)
+			if err != nil {
+				continue
+			}
+			g, err := boundReceiverGrant(ctx, c, ns, owner, pin, "entry-market-"+ns.Name, marketGrantSpec(ns.Name))
+			if err != nil {
+				return nil, err
+			}
+			b.MarketGrantUID = g.GetUID()
+		}
 		b.NamespaceUID, b.ServiceUID, b.AuthUID, b.GrantUID, b.Generation = ns.UID, uid, auth, grant.GetUID(), r.Generation
 		b.Until = now.Add(5 * time.Minute).UTC()
 		if _, err = b.compile(r, now); err != nil {
