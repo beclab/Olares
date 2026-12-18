@@ -12,7 +12,7 @@
 {{- if or (not $access) $access.metadata.deletionTimestamp (not $access.metadata.uid) $entry.metadata.deletionTimestamp (ne (index $ref "access.olares.io/installation") $access.metadata.uid) (ne (index $ref "meta.helm.sh/release-name") "os-framework") (ne (index $ref "meta.helm.sh/release-namespace") "os-framework") }}
 {{- fail "launcher Entry release does not belong to this installation" }}
 {{- end }}
-{{- $settings := dict "bflImage" $entry.data.bflImage "proxyImage" $entry.data.proxyImage "bflAppList" (eq $entry.data.bflAppList "true") }}
+{{- $settings := dict "bflImage" $entry.data.bflImage "proxyImage" $entry.data.proxyImage "proxyTag" (default "" $entry.data.proxyTag) "bflAppList" (eq $entry.data.bflAppList "true") }}
 {{- if .Values.bfl.admin_user }}
 {{- $proxy := lookup "apps/v1" "Deployment" "os-network" "l4-bfl-proxy" }}
 {{- if $proxy }}
@@ -483,6 +483,10 @@ spec:
         {{- if not $.Values.bfl.admin_user }}{{ fail "only the admin launcher may upgrade L4" }}{{ end }}
         - name: TRAFFIC_ENTRY_DEPLOYMENT_UID
           value: {{ required "missing L4 deployment UID" .deploymentUID | quote }}
+        {{- end }}
+        {{- with .proxyTag }}
+        - name: TRAFFIC_ENTRY_L4_TAG
+          value: {{ . | quote }}
         {{- end }}
         - name: TRAFFIC_ENTRY_L4_IMAGE
           value: {{ .proxyImage | quote }}
