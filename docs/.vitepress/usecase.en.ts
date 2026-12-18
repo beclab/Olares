@@ -392,6 +392,10 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
               collapsed: true,
               items: [
                 {
+                  text: "Breeze TTS 2",
+                  link: "/use-cases/breeze-tts",
+                },
+                {
                   text: "IndexTTS2",
                   link: "/use-cases/indextts2",
                 },
