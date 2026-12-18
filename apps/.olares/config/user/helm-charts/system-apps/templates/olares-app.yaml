@@ -319,8 +319,10 @@ spec:
               # These image-owned sites also contain unrelated business routes.
               # Replace one reviewed location and stop staging if its contract changed.
               replace_location() {
+                conf="$dest/nginxs/$1"
                 awk -v path="$2" -v upstream="$3" -v action="$4" '
-                  $1 == "location" && $2 == path && $3 == "{" {
+                  $1 == "location" && (($2 == path && $3 == "{") ||
+                                       ($2 == "^~" && $3 == path && $4 == "{")) {
                     if (inside) exit 1
                     inside = 1
                     count++
@@ -335,10 +337,15 @@ spec:
                   }
                   { print }
                   END { if (inside || count != 1 || matched != 1) exit 1 }
-                ' "nginxs/$1" > "$dest/nginxs/$1" || { echo "Unexpected frontend location $1 $2" >&2; return 1; }
+                ' "$conf" > "$conf.staged" || { echo "Unexpected frontend location $1 $2" >&2; return 1; }
+                mv "$conf.staged" "$conf"
               }
               dest=$1
               replace_location settings.conf /apis/backup 'http://BackupServer;' 'return 403;'
+              secrets='include /etc/nginx/settings-owner.inc; proxy_set_header l5d-require-id infisical-sa.os-protected.serviceaccount.identity.os-mesh.cluster.local; proxy_pass http://infisical-service.os-protected.svc.cluster.local:8080;'
+              replace_location settings.conf /admin/permission/ 'http://InfisicalServer;' "$secrets"
+              replace_location settings.conf /admin/secret/ 'http://InfisicalServer;' "$secrets"
+              replace_location settings.conf /vault 'http://vault:28080;' 'include /etc/nginx/settings-owner.inc; proxy_set_header l5d-require-id bfl-vault.os-framework.serviceaccount.identity.os-mesh.cluster.local; proxy_pass http://vault-server.os-framework.svc.cluster.local:3010;'
               replace_location dashboard-control-hub.conf /middleware 'http://Middleware;' 'return 403;'
               replace_location market.conf /app-store/ 'http://AppstoreBackendServer;' 'include /etc/nginx/market-desktop.inc;'
               # Static upstreams are resolved on nginx startup, even without a live location.
@@ -360,6 +367,7 @@ spec:
               }
               retire_upstream market.conf AppstoreBackendServer market:28080
               retire_upstream settings.conf BackupServer backup:28080
+              retire_upstream settings.conf InfisicalServer infisical:28080
               retire_upstream dashboard-control-hub.conf Middleware middleware:28080
 
               monitor_site() {
@@ -384,10 +392,6 @@ spec:
               monitor_site desktop.conf DesktopMonitoringServer
               monitor_site settings.conf SettingsServer_Monitoring
               monitor_site dashboard-control-hub.conf SettingsServer
-              if grep -F 'monitoring:28080' "$dest"/nginxs/*.conf >/dev/null; then
-                echo 'Unexpected legacy Monitoring upstream' >&2
-                exit 1
-              fi
               # The release image owns the location bodies (including upload and range
               # settings). Change only the known Files upstream and its identity headers.
               stage_files() {
@@ -450,6 +454,10 @@ spec:
                 ' "$conf" > "$conf.staged"
                 mv "$conf.staged" "$conf"
               done
+              if grep -E '(^|[[:space:]/])(monitoring|vault|infisical|files):28080' "$dest"/nginxs/*.conf >/dev/null; then
+                echo 'Unexpected tenant Provider upstream' >&2
+                exit 1
+              fi
             - olares-app-init
             - /www
           workingDir: /apps
@@ -491,6 +499,9 @@ spec:
             - name: olares-app-nginx-config
               mountPath: /etc/nginx/market-desktop.inc
               subPath: market-desktop.inc
+            - name: olares-app-nginx-config
+              mountPath: /etc/nginx/settings-owner.inc
+              subPath: settings-owner.inc
             - name: olares-app-nginx-config
               mountPath: /etc/nginx/conf.d/headscale.conf
               subPath: headscale.conf
@@ -894,6 +905,18 @@ data:
         ''      close;
         }
 
+        # Match the original request target to reject aliases, extra path segments and query overrides.
+        map "$request_method:$request_uri" $settings_allowed {
+            default 0;
+            ~^GET:/admin/permission/[a-z0-9][a-z0-9-]*$ 1;
+            ~^(GET|POST|PUT|DELETE):/admin/secret/[a-z0-9][a-z0-9-]*$ 1;
+            ~^GET:/vault/trust_device/{{ .Values.bfl.username | regexQuoteMeta }}$ 1;
+        }
+        map "$request_method:$http_content_type" $settings_json {
+            default 0;
+            ~^GET: 1;
+            "~*^(POST|PUT|DELETE):application/json( *;.*)?$" 1;
+        }
         map "$request_method:$uri" $market_desktop_allowed {
             default 0;
             ~^GET:(/market-backend)?/app-store/api/v2/market/(data|hash|state|statesimple|pages|categories|search)$ 1;
@@ -908,6 +931,16 @@ data:
         }
         include /etc/nginx/conf.d/*.conf;
     }
+  settings-owner.inc: |-
+    # Secret management trusts X-Bfl-User. Vault reads the account from the path.
+    if ($http_l5d_client_id != "app-gateway-proxy.os-gateway.serviceaccount.identity.os-mesh.cluster.local") { return 403; }
+    if ($http_remote_user != {{ .Values.bfl.username | quote }}) { return 403; }
+    if ($settings_allowed = 0) { return 403; }
+    if ($settings_json = 0) { return 415; }
+    proxy_pass_request_headers off;
+    proxy_set_header X-Bfl-User {{ .Values.bfl.username | quote }};
+    proxy_set_header Content-Type $content_type;
+    add_header Cache-Control "no-store" always;
   market-desktop.inc: |-
     # Linkerd supplies the gateway peer. Authelia supplies the session principal.
     if ($http_l5d_client_id != "app-gateway-proxy.os-gateway.serviceaccount.identity.os-mesh.cluster.local") { return 403; }
