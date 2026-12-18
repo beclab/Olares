@@ -18,6 +18,9 @@ import (
 // native sidecars. A Pod UID alone survives a proxy restart.
 type Evidence map[types.UID]string
 
+// ReadyProxy verifies both injection and the live container, including native sidecars.
+func ReadyProxy(p *core.Pod) bool { return p != nil && Evidence(nil).covered(p) }
+
 func (e Evidence) covered(p *core.Pod) bool {
 	if e == nil {
 		// Admission reserves the workload and its account. Verify actual injected
@@ -49,6 +52,11 @@ func (e Evidence) covered(p *core.Pod) bool {
 
 func bypassesProxy(p *core.Pod) bool {
 	for _, key := range []string{"skip-inbound-ports", "skip-outbound-ports", "skip-subnets", "opaque-ports"} {
+		// Gateway opaque inbound TLS listeners do not exempt any HTTP
+		// backend or outbound port from proxy interception.
+		if key == "opaque-ports" && p.Namespace == "os-gateway" && p.Spec.ServiceAccountName == "app-gateway-proxy" && p.Annotations["config.linkerd.io/opaque-ports"] == "10080,19001,8443,9444" {
+			continue
+		}
 		if p.Annotations["config.linkerd.io/"+key] != "" {
 			return true
 		}
