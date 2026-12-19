@@ -265,7 +265,7 @@ spec:
           subPath: nginx.conf
 
       - name: tapr-sidecar
-        image: beclab/secret-vault:0.1.17
+        image: beclab/secret-vault@sha256:0a6fc728c6dd161d8b3aa0b36add136efa9ebc955366fec21aefe63cfe436a89
         imagePullPolicy: IfNotPresent
         ports:
         - name: proxy
