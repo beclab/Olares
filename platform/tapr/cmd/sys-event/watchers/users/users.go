@@ -292,6 +292,9 @@ func (w *watcher) invokeUserCreatedCB(callbacks *aprv1.SysEventRegistryList, use
 			return cb.Spec.Type == aprv1.Subscriber && cb.Spec.Event == aprv1.UserCreate
 		},
 		func(cb *aprv1.SysEventRegistry) error {
+			if cb.Namespace == "os-protected" && cb.Name == "infisical-user-create-cb" {
+				return vaultCallback(w.ctx, cb.Spec.Callback, "create", user)
+			}
 			klog.Info("start to send event to [", cb.Spec.Type, ", ", cb.Spec.Event, "], ", cb.Spec.Callback)
 
 			postUserInfo := &struct {
@@ -332,6 +335,9 @@ func (w *watcher) invokeUserDeletedCB(callbacks *aprv1.SysEventRegistryList, use
 			return cb.Spec.Type == aprv1.Subscriber && cb.Spec.Event == aprv1.UserDelete
 		},
 		func(cb *aprv1.SysEventRegistry) error {
+			if cb.Namespace == "os-protected" && cb.Name == "infisical-user-delete-cb" {
+				return vaultCallback(w.ctx, cb.Spec.Callback, "delete", user)
+			}
 			klog.Info("start to send event to [", cb.Spec.Type, ", ", cb.Spec.Event, "], ", cb.Spec.Callback)
 
 			postUserInfo := &struct {
