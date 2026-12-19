@@ -2,11 +2,13 @@ package infisical
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"time"
 
 	"bytetrade.io/web3os/tapr/pkg/constants"
+	"bytetrade.io/web3os/tapr/pkg/kubesphere"
 	"github.com/gofiber/fiber/v2"
 	"github.com/golang-jwt/jwt/v4"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -26,6 +28,11 @@ type tokenClaims struct {
 	OrganizationId string `json:"organizationId"`
 	AuthMethod     string `json:"authMethod"`
 }
+
+type SubjectKey struct{}
+type RemovalKey struct{}
+
+var errPending = errors.New("vault account pending")
 
 type tokenIssuer struct {
 	kubeconfig    *rest.Config
@@ -55,18 +62,19 @@ func (t *tokenIssuer) IssueInfisicalToken(next func(c *fiber.Ctx) error) func(c 
 		}
 
 		ctx := c.UserContext()
-		user, session, err := t.getUserFromInfisicalPostgres(ctx, email)
+		subject, _ := c.Locals(SubjectKey{}).(*kubesphere.User)
+		removal, _ := c.Locals(RemovalKey{}).(*Removal)
+		user, session, err := t.getUserFromInfisicalPostgres(ctx, email, subject, removal)
 		if err != nil {
-			return c.JSON(fiber.Map{
-				"code":    http.StatusUnauthorized,
-				"message": fmt.Sprintf("get user from infisical error, %s, %s", err.Error(), email),
-				"data":    nil,
-			})
+			status := http.StatusServiceUnavailable
+			if errors.Is(err, ErrOwnership) {
+				status = http.StatusForbidden
+			}
+			return c.Status(status).JSON(fiber.Map{"code": status, "message": "vault account unavailable"})
 		}
 		c.Context().SetUserValueBytes(constants.UserCtxKey, user)
 		c.Context().SetUserValueBytes(constants.UserOrganizationIdCtxKey, *user.OrgId)
 		uid := user.UserID
-		klog.Info("get user id, ", uid)
 
 		authKey, _, err := t.getJwtSecret(ctx)
 		if err != nil {
@@ -148,7 +156,7 @@ func (t *tokenIssuer) getUserFromInfisicalMongoDB(ctx context.Context, email str
 	return mongo.GetUser(ctx, email)
 }
 
-func (t *tokenIssuer) getUserFromInfisicalPostgres(ctx context.Context, email string) (*UserEncryptionKeysPG, *AuthTokenSessionsPG, error) {
+func (t *tokenIssuer) getUserFromInfisicalPostgres(ctx context.Context, email string, subject *kubesphere.User, removal *Removal) (*UserEncryptionKeysPG, *AuthTokenSessionsPG, error) {
 	user, password, err := t.getUserAndPwd(ctx)
 	if err != nil {
 		return nil, nil, err
@@ -165,13 +173,26 @@ func (t *tokenIssuer) getUserFromInfisicalPostgres(ctx context.Context, email st
 
 	userEnc, err := pg.GetUser(ctx, email)
 	if err != nil {
-		klog.Error("get user encrypted key error, ", err)
 		return nil, nil, err
 	}
 
 	if userEnc == nil {
-		klog.Error("get user encrypted key is nil, ", email)
-		return nil, nil, fmt.Errorf("user %s not found", email)
+		return nil, nil, errPending
+	}
+	if userEnc.OrgId == nil || *userEnc.OrgId != Org {
+		return nil, nil, ErrOwnership
+	}
+	if removal != nil {
+		if removal.Account != userEnc.UserID {
+			return nil, nil, ErrOwnership
+		}
+	} else {
+		if subject == nil || subject.UID == "" || subject.DeletionTimestamp != nil || subject.Spec.Email != email {
+			return nil, nil, ErrOwnership
+		}
+		if err := pg.Enroll(ctx, string(subject.UID), subject.Name, email, userEnc.UserID, subject.CreationTimestamp.Time); err != nil {
+			return nil, nil, err
+		}
 	}
 
 	session, err := pg.GetUserTokenSession(ctx, userEnc.UserID, "localhost", "tapr-sidecar")
@@ -180,6 +201,9 @@ func (t *tokenIssuer) getUserFromInfisicalPostgres(ctx context.Context, email st
 		return nil, nil, err
 	}
 
+	if session == nil || session.ID == nil || *session.ID == "" {
+		return nil, nil, errPending
+	}
 	return userEnc, session, nil
 }
 
