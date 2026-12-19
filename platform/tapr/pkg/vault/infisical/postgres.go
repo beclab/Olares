@@ -2,6 +2,7 @@ package infisical
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"strings"
@@ -241,6 +242,7 @@ func (c *PostgresClient) GetUser(basectx context.Context, email string) (*UserEn
 		return nil, err
 	}
 
+	defer res.Close()
 	var user UserEncryptionKeysPG
 	if res.Next() {
 		err = res.StructScan(&user)
@@ -251,7 +253,7 @@ func (c *PostgresClient) GetUser(basectx context.Context, email string) (*UserEn
 		return &user, nil
 	}
 
-	return nil, nil
+	return nil, res.Err()
 }
 
 func (c *PostgresClient) GetUserTokenSession(basectx context.Context, userId, ip, userAgent string) (*AuthTokenSessionsPG, error) {
@@ -275,6 +277,7 @@ func (c *PostgresClient) GetUserTokenSession(basectx context.Context, userId, ip
 		return nil, err
 	}
 
+	defer res.Close()
 	var session AuthTokenSessionsPG
 	if res.Next() {
 		err = res.StructScan(&session)
@@ -285,6 +288,9 @@ func (c *PostgresClient) GetUserTokenSession(basectx context.Context, userId, ip
 		return &session, nil
 	}
 
+	if err := res.Err(); err != nil {
+		return nil, err
+	}
 	session.UserId = userId
 	session.IP = ip
 	session.UserAgent = &userAgent
@@ -300,59 +306,6 @@ func (c *PostgresClient) GetUserTokenSession(basectx context.Context, userId, ip
 	session.ID = &sid
 
 	return &session, nil
-}
-
-func (c *PostgresClient) SaveUser(basectx context.Context, orgId string, user *UserPG, userEnc *UserEncryptionKeysPG) (string, error) {
-	if user == nil {
-		return "", errors.New("user is empty")
-	}
-
-	uid, err := user.Create(basectx, c)
-	if err != nil {
-		return "", err
-	}
-
-	if userEnc != nil {
-		userEnc.UserID = uid
-		_, err := userEnc.Create(basectx, c)
-		if err != nil {
-			return "", err
-		}
-	}
-
-	member := OrgMembershipsPG{
-		OrgId:  orgId,
-		UserId: uid,
-		Role:   "admin",
-		Status: "accepted",
-	}
-
-	_, err = member.Create(basectx, c)
-	if err != nil {
-		return "", err
-	}
-
-	return uid, nil
-}
-
-func (c *PostgresClient) DeleteUser(basectx context.Context, userId string) error {
-	err := delete(basectx, c, "user", fmt.Sprintf("id = %s", userId))
-	if err != nil {
-		klog.Error("delete user error, ", err)
-		return err
-	}
-
-	err = delete(basectx, c, "user_encryption_keys", fmt.Sprintf("userId = %s", userId))
-	if err != nil {
-		klog.Error("delete user encryption keys error, ", err)
-	}
-
-	err = delete(basectx, c, "org_memberships", fmt.Sprintf("userId = %s", userId))
-	if err != nil {
-		klog.Error("delete org memberships error, ", err)
-	}
-
-	return nil
 }
 
 func ValueMapper[T interface{}](obj T) (fields, namedKeys []string, err error) {
@@ -374,6 +327,14 @@ func ValueMapper[T interface{}](obj T) (fields, namedKeys []string, err error) {
 }
 
 func insert[T interface{}](basectx context.Context, client *PostgresClient, table string, obj T, setId func(T, string) T) (id string, err error) {
+	return insertRow(basectx, client.DB, table, obj, setId)
+}
+
+type namedWriter interface {
+	NamedExecContext(context.Context, string, interface{}) (sql.Result, error)
+}
+
+func insertRow[T any](basectx context.Context, db namedWriter, table string, obj T, setId func(T, string) T) (id string, err error) {
 	id = uuid.New().String()
 
 	obj = setId(obj, id)
@@ -387,7 +348,7 @@ func insert[T interface{}](basectx context.Context, client *PostgresClient, tabl
 	ctx, cancel := context.WithTimeout(basectx, 10*time.Second)
 	defer cancel()
 
-	_, err = client.DB.NamedExecContext(ctx, sql, obj)
+	_, err = db.NamedExecContext(ctx, sql, obj)
 	if err != nil {
 		klog.Error("create error, ", err, ", ", table)
 		return
@@ -395,21 +356,6 @@ func insert[T interface{}](basectx context.Context, client *PostgresClient, tabl
 
 	return
 
-}
-
-func delete(basectx context.Context, client *PostgresClient, table string, whereClause string) error {
-	sql := fmt.Sprintf("delete from %s %s", table, whereClause)
-
-	ctx, cancel := context.WithTimeout(basectx, 10*time.Second)
-	defer cancel()
-
-	_, err := client.DB.ExecContext(ctx, sql)
-	if err != nil {
-		klog.Error("delete error, ", err, ", ", table)
-		return err
-	}
-
-	return nil
 }
 
 func (u *UserPG) Create(basectx context.Context, client *PostgresClient) (id string, err error) {
