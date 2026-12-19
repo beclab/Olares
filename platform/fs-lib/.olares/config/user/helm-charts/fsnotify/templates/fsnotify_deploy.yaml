@@ -39,6 +39,16 @@ spec:
     namespace: jfsnotify
 
 ---
+# fsnotify-proxy initializes an in-cluster client before opening port 5079.
+# Keep credentials opt-in and local to this tenant.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: jfsnotify-proxy
+  namespace: {{ $namespace }}
+automountServiceAccountToken: false
+
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -59,7 +69,8 @@ spec:
       labels:
         app: jfsnotify-proxy
     spec:
-      automountServiceAccountToken: false
+      serviceAccountName: jfsnotify-proxy
+      automountServiceAccountToken: true
       priorityClassName: "system-cluster-critical"
       containers:
       - name: proxy
