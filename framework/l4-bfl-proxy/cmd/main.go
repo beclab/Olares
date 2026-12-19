@@ -15,6 +15,7 @@ import (
 	appv1alpha1 "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
 	sysv1alpha1 "github.com/beclab/api/api/sys.bytetrade.io/v1alpha1"
 	iamv1alpha2 "github.com/beclab/api/iam/v1alpha2"
+	"github.com/beclab/l4-bfl-proxy/internal/entryreadiness"
 	"github.com/beclab/l4-bfl-proxy/internal/envoy"
 	"github.com/beclab/l4-bfl-proxy/internal/message"
 	"github.com/beclab/l4-bfl-proxy/internal/provider"
@@ -94,20 +95,18 @@ func main() {
 	xdsIR := &message.XdsIR{}
 	xdsResources := &message.XdsResources{}
 
+	mode, entry := os.LookupEnv("TRAFFIC_ENTRY_MTLS")
+	if entry && mode != "true" {
+		klog.Fatal("TRAFFIC_ENTRY_MTLS must be true when set")
+	}
 	prov := provider.New(mgr.GetCache(), mgr.GetAPIReader(), providerResources, &provider.Config{
+		EntryMTLS:           entry,
 		UserNamespacePrefix: userNamespacePrefix,
 		SSLServerPort:       sslServerPort,
 		SSLProxyServerPort:  sslProxyServerPort,
 	})
 	if err := prov.SetupWithManager(ctx); err != nil {
 		klog.Fatalf("setup provider failed: %v", err)
-	}
-
-	fsReconciler := provider.NewFileserverReconciler(mgr.GetCache(), mgr.GetClient())
-	fsReconciler.OnReconciled = prov.NotifyChanged
-
-	if err := fsReconciler.SetupWithManager(ctx); err != nil {
-		klog.Fatalf("setup fileserver reconciler failed: %v", err)
 	}
 
 	xdsSrv := server.New(xdsResources, &server.Config{
@@ -121,19 +120,25 @@ func main() {
 	if err := mgr.AddReadyzCheck("cache-synced", cacheReadyCheck(mgr)); err != nil {
 		klog.Fatalf("set up ready check failed: %v", err)
 	}
-	// Fail readiness when Envoy rejects the pushed xDS config (e.g. a bad
-	// listener that leaves ports 443/444 not listening).
-	//if err := mgr.AddReadyzCheck("envoy-config", xdsSrv.ReadyCheck); err != nil {
-	//	klog.Fatalf("set up envoy-config ready check failed: %v", err)
-	//}
+	cfg := &translator.Config{
+		SSLServerPort:      sslServerPort,
+		SSLProxyServerPort: sslProxyServerPort,
+		AppGatewayMTLS:     entry,
+	}
+	if entry {
+		gw := entryreadiness.Gateway{Host: translator.DefaultAppGatewayHost,
+			EntryPort: translator.DefaultAppGatewayPort, AuthPort: translator.DefaultAppGatewayAuthPort}
+		if err := mgr.AddReadyzCheck("envoy-config", xdsSrv.ReadyCheck); err != nil {
+			klog.Fatalf("set up Envoy readiness: %v", err)
+		}
+		if err := mgr.AddReadyzCheck("entry-routes", entryreadiness.Checker(providerResources, mgr.GetAPIReader(), gw)); err != nil {
+			klog.Fatalf("set up Entry readiness: %v", err)
+		}
+	}
 
 	runners := []runner.Runner{
 		prov,
-		fsReconciler,
-		translator.New(providerResources, xdsIR, &translator.Config{
-			SSLServerPort:      sslServerPort,
-			SSLProxyServerPort: sslProxyServerPort,
-		}),
+		translator.New(providerResources, xdsIR, cfg),
 		xdstranslator.New(xdsIR, xdsResources),
 		xdsSrv,
 	}

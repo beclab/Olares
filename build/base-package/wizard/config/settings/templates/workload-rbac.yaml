@@ -1,0 +1,250 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: search3, namespace: os-framework}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: search3-monitor, namespace: os-framework}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: search3-validation, namespace: os-framework}
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: olares-search3-settings-reader}
+rules:
+  - apiGroups: [sys.bytetrade.search3]
+    resources: [sharedmonitorsettings, specializedmonitorsettings, ragglobalsettings, search3globalsettings]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: olares-search3-settings-reader}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: olares-search3-settings-reader}
+subjects:
+  - {kind: ServiceAccount, name: search3, namespace: os-framework}
+  - {kind: ServiceAccount, name: search3-monitor, namespace: os-framework}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: osnode-init, namespace: os-framework}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: olares-osnode-init}
+rules:
+  - apiGroups: [""]
+    resources: [nodes]
+    verbs: [get, list, watch]
+  - apiGroups: ["iam.kubesphere.io"]
+    resources: [users]
+    verbs: [get, list, watch]
+  - apiGroups: ["sys.bytetrade.io"]
+    resources: [systemenvs]
+    verbs: [get, list, watch]
+  - apiGroups: ["apps"]
+    resources: [statefulsets]
+    verbs: [get, list, watch]
+  - apiGroups: ["sys.bytetrade.io"]
+    resources: [terminus]
+    resourceNames: [terminus]
+    verbs: [get, update]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: olares-osnode-init}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: olares-osnode-init}
+subjects:
+  - {kind: ServiceAccount, name: osnode-init, namespace: os-framework}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: image-service, namespace: os-framework}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: olares-image-service}
+rules:
+  - apiGroups: [""]
+    resources: [nodes]
+    verbs: [get, list, watch]
+  - apiGroups: ["sys.bytetrade.io"]
+    resources: [systemenvs]
+    verbs: [get, list, watch]
+  - apiGroups: ["app.bytetrade.io"]
+    resources: [applications, applicationmanagers, appimages, imagemanagers]
+    verbs: [get, list, watch]
+  - apiGroups: ["app.bytetrade.io"]
+    resources: [appimages/status, imagemanagers/status]
+    verbs: [get, patch, update]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: olares-image-service}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: olares-image-service}
+subjects:
+  - {kind: ServiceAccount, name: image-service, namespace: os-framework}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: lldap, namespace: os-platform}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: olares-lldap}
+rules:
+  - apiGroups: ["authentication.k8s.io"]
+    resources: [tokenreviews]
+    verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: olares-lldap}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: olares-lldap}
+subjects:
+  - {kind: ServiceAccount, name: lldap, namespace: os-platform}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: fsnotify, namespace: os-platform}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: olares-fsnotify}
+rules:
+  - apiGroups: [""]
+    resources: [nodes]
+    verbs: [get, list, watch]
+  - apiGroups: ["iam.kubesphere.io"]
+    resources: [users]
+    verbs: [get, list, watch]
+  - apiGroups: ["apps"]
+    resources: [statefulsets]
+    verbs: [get, list, watch]
+  - apiGroups: [""]
+    resources: [pods, services, endpoints]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: olares-fsnotify}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: olares-fsnotify}
+subjects:
+  - {kind: ServiceAccount, name: fsnotify, namespace: os-platform}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: app-admission, namespace: os-framework}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: olares-app-admission}
+rules:
+  - apiGroups: ["iam.kubesphere.io"]
+    resources: [users]
+    verbs: [get, list, watch]
+  - apiGroups: ["sys.bytetrade.io"]
+    resources: [systemenvs]
+    verbs: [get, list, watch]
+  - apiGroups: [""]
+    resources: [pods, namespaces, nodes, services, configmaps, persistentvolumeclaims]
+    verbs: [get, list, watch]
+  - apiGroups: ["apps"]
+    resources: [statefulsets, deployments, daemonsets, replicasets]
+    verbs: [get, list, watch]
+  - apiGroups: ["app.bytetrade.io"]
+    resources: [applications, applicationmanagers, deviceaccessgrants, bluetoothsessions, overlaymacallocations]
+    verbs: [get, list, watch]
+  - apiGroups: ["sys.bytetrade.io"]
+    resources: [appenvs, userenvs, providerregistries]
+    verbs: [get, list, watch]
+  - apiGroups: ["access.olares.io"]
+    resources: [appcapabilitysets, appaccessrequests, appaccesspolicies]
+    verbs: [get, list, watch]
+  - apiGroups: ["admissionregistration.k8s.io"]
+    resources: [mutatingwebhookconfigurations, validatingwebhookconfigurations]
+    verbs: [create]
+  - apiGroups: ["admissionregistration.k8s.io"]
+    resources: [mutatingwebhookconfigurations]
+    resourceNames: [sandbox-webhook, gpu-limit-webhook, cron-workflow-webhook, run-as-user-webhook, olares-cli-credential-webhook, app-label-webhook, macvlan-init-webhook, pod-arch-nodeselector-webhook]
+    verbs: [get, update, patch]
+  - apiGroups: ["admissionregistration.k8s.io"]
+    resources: [validatingwebhookconfigurations]
+    resourceNames: [appns-validating-webhook, tls-replica-mount-guard, provider-validating-webhook, user-validating-webhook, applicationmanager-validating-webhook, argo-resource-validating-webhook, macvlan-annotation-webhook, access-guard]
+    verbs: [get, update, patch]
+  - apiGroups: ["admissionregistration.k8s.io"]
+    resources: [mutatingwebhookconfigurations, validatingwebhookconfigurations]
+    resourceNames: [applicationmanager-mutating-webhook, kubelet-eviction-webhook]
+    verbs: [get, delete]
+  - {apiGroups: [""], resources: [serviceaccounts], verbs: [get]}
+  - {apiGroups: [gateway.networking.k8s.io], resources: [gateways], resourceNames: [app-gateway], verbs: [get]}
+  - {apiGroups: [gateway.envoyproxy.io], resources: [clienttrafficpolicies], verbs: [get]}
+  - {apiGroups: [""], resources: [namespaces], verbs: [update]}
+  - {apiGroups: [networking.k8s.io], resources: [networkpolicies], verbs: [get, list]}
+  - {apiGroups: [discovery.k8s.io], resources: [endpointslices], verbs: [list, watch]}
+  - {apiGroups: [gateway.olares.io], resources: [sharedrouteregistries], verbs: [get, list]}
+  - {apiGroups: [app.bytetrade.io], resources: [overlaymacallocations], verbs: [create, patch, update, delete]}
+  - {apiGroups: [rbac.authorization.k8s.io], resources: [roles, rolebindings, clusterroles, clusterrolebindings], verbs: [create]}
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [clusterroles]
+    resourceNames: [olares-traffic-policy-controller-runtime]
+    verbs: [get, update]
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [roles]
+    resourceNames: [olares-traffic-policy-controller-runtime]
+    verbs: [get, update, escalate, bind]
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [rolebindings, clusterrolebindings]
+    resourceNames: [olares-traffic-policy-controller-runtime]
+    verbs: [get, update]
+  - {apiGroups: [rbac.authorization.k8s.io], resources: [clusterroles], resourceNames: [olares-application-credentials, olares-application-releases, olares-tenant-inputs], verbs: [bind]}
+  - {apiGroups: [rbac.authorization.k8s.io], resources: [rolebindings], resourceNames: [olares-application-credentials, olares-application-releases, olares-tenant-inputs], verbs: [list, get, delete]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: olares-app-admission}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: olares-app-admission}
+subjects:
+  - {kind: ServiceAccount, name: app-admission, namespace: os-framework}
+---
+{{- $switch := lookup "v1" "ConfigMap" "os-network" "external-network-switch" }}
+{{- if or (not $switch) (eq (index ($switch.metadata.annotations | default dict) "meta.helm.sh/release-name") .Release.Name) }}
+# BFL can patch this object by name without create in the shared namespace.
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: external-network-switch, namespace: os-network}
+{{- end }}
+---
+# Probe signing reads exactly one object in the framework namespace.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: olares-admission-probes, namespace: os-framework}
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [authelia-secrets]
+    verbs: [get]
+  - {apiGroups: [gateway.networking.k8s.io], resources: [referencegrants], verbs: [get, create, update]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: olares-admission-probes, namespace: os-framework}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: olares-admission-probes}
+subjects:
+  - {kind: ServiceAccount, name: app-admission, namespace: os-framework}
+---
+# Enrollment creates one immutable ReferenceGrant per tenant in the receiver namespace.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: olares-settings-grants, namespace: os-protected}
+rules:
+  - {apiGroups: [gateway.networking.k8s.io], resources: [referencegrants], verbs: [get, create]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: olares-settings-grants, namespace: os-protected}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: olares-settings-grants}
+subjects:
+  - {kind: ServiceAccount, name: app-admission, namespace: os-framework}

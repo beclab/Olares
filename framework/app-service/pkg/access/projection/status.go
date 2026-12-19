@@ -1,0 +1,86 @@
+package projection
+
+import (
+	"context"
+	"fmt"
+	"reflect"
+	"time"
+
+	"github.com/beclab/Olares/framework/app-service/pkg/access"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
+)
+
+// report runs only after every output was observed in storage. Applied
+// makes no statement about proxy readiness or data-plane verification.
+func (i Installation) report(ctx context.Context, r access.Registry, matched map[types.UID]map[string]string) (bool, error) {
+	updated := 0
+	for _, g := range i.Registrations {
+		pin := g.Policy
+		if !access.Current(pin, "AppAccessPolicy") {
+			return false, fmt.Errorf("missing enrolled policy")
+		}
+		p, err := r.Read(ctx, "appaccesspolicies", pin.GetName())
+		if err != nil {
+			return false, err
+		}
+		if !access.Current(p, "AppAccessPolicy") || p.GetUID() != pin.GetUID() {
+			continue
+		}
+		identities := matched[pin.GetUID()]
+		count := int64(len(identities))
+		state, _, _ := unstructured.NestedString(p.Object, "spec", "desiredState")
+		phase, reason := "Blocked", "NoVerifiedBinding"
+		if state == "Revoked" {
+			if count != 0 {
+				return false, nil
+			}
+			phase, reason = "Revoked", "AuthorizationRemoved"
+		} else if count > 0 {
+			if state != "Active" || !reflect.DeepEqual(p.Object["spec"], pin.Object["spec"]) {
+				return false, fmt.Errorf("policy changed during reconciliation")
+			}
+			phase, reason = "Applied", "ResourcesConverged"
+		}
+		status := object{"phase": phase, "reason": reason, "matchedInstances": count, "observedGeneration": p.GetGeneration()}
+		if count > 0 {
+			raw := object{}
+			for name, digest := range identities {
+				raw[name] = digest
+			}
+			status["identities"] = raw
+			until := i.EvidenceUntil
+			if g.Request != nil {
+				raw, _, _ := unstructured.NestedString(g.Request.Object, "spec", "expiresAt")
+				expiry, err := time.Parse(time.RFC3339, raw)
+				if err != nil {
+					return false, fmt.Errorf("invalid registered request expiration: %w", err)
+				}
+				if expiry.Before(until) {
+					until = expiry
+				}
+			}
+			status["validUntil"] = until.UTC().Format(time.RFC3339)
+		}
+		if publication, ok, _ := unstructured.NestedMap(p.Object, "status", "publication"); ok {
+			status["publication"] = publication
+		}
+		if reflect.DeepEqual(p.Object["status"], status) {
+			continue
+		}
+		p.Object["status"] = status
+		policies := schema.GroupVersionResource{Group: access.Group, Version: access.Version, Resource: "appaccesspolicies"}
+		_, err = r.Dynamic.Resource(policies).Namespace(access.Namespace).UpdateStatus(ctx, p, metav1.UpdateOptions{FieldValidation: metav1.FieldValidationStrict})
+		updated++
+		if err != nil || updated >= 32 {
+			return false, err
+		}
+	}
+	return updated == 0, nil
+}
+
+func callerDigest(i access.Instance) string {
+	return i.Digest()
+}

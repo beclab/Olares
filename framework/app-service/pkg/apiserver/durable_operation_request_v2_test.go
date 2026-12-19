@@ -102,7 +102,7 @@ func TestV2OperationsPersistDurableRequestID(t *testing.T) {
 			invoke: func(t *testing.T) map[string]string {
 				f := newApplyEnvV2Fixture(t, appv1alpha1.Running)
 				f.handler.deliverApplyEnvV2(context.Background(), f.req, f.resp,
-					f.am.Name, f.am, "token")
+					f.am.Name, f.am)
 				return f.currentAM().Annotations
 			},
 		},

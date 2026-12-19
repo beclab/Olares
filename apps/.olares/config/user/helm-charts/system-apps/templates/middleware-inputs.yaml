@@ -1,0 +1,26 @@
+{{- $operator := lookup "v1" "ServiceAccount" "os-platform" "middleware-operator" }}
+{{- if $operator }}
+{{- $owner := default dict $operator.metadata.annotations }}
+{{- if or $operator.metadata.deletionTimestamp (ne (index $owner "meta.helm.sh/release-name") "os-platform") (ne (index $owner "meta.helm.sh/release-namespace") "os-platform") }}
+{{- fail "foreign middleware operator" }}
+{{- end }}
+{{- end }}
+{{- if or .Values.trafficMiddleware $operator }}
+{{- if ne .Release.Namespace (printf "user-space-%s" .Values.bfl.username) }}
+{{- fail "unexpected tenant for middleware inputs" }}
+{{- end }}
+{{- range $scope := list "user-space" "user-system" }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: olares-middleware-inputs
+  namespace: {{ $scope }}-{{ $.Values.bfl.username }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: olares-middleware-{{ $scope }}
+subjects:
+  - {kind: ServiceAccount, name: middleware-operator, namespace: os-platform}
+{{- end }}
+{{- end }}

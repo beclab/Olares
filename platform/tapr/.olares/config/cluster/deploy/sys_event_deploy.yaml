@@ -86,6 +86,11 @@ spec:
     metadata:
       labels:
         app: tapr-sysevent
+      {{- if .Values.trafficMiddleware }}
+      annotations:
+        linkerd.io/inject: enabled
+        config.linkerd.io/default-inbound-policy: all-authenticated
+      {{- end }}
     spec:
       serviceAccountName: tapr-sysevent
       serviceAccount: tapr-sysevent
@@ -99,9 +104,21 @@ spec:
                     operator: Exists
       securityContext:
         runAsUser: 0
+      volumes:
+        - name: vault-identity
+          projected:
+            sources:
+              - serviceAccountToken:
+                  path: token
+                  audience: settings-secrets.os-protected
+                  expirationSeconds: 600
       containers:
       - name: tapr-sysevent
-        image: beclab/sys-event:0.2.30
+        volumeMounts:
+          - name: vault-identity
+            mountPath: /var/run/olares/vault
+            readOnly: true
+        image: beclab/sys-event@sha256:59a0909d2d8caef1f251e862a1282bdd448b30fd3324462ddb4166c4e443b8c6
         imagePullPolicy: IfNotPresent
 
 ---

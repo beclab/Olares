@@ -1,13 +1,16 @@
 package controllers
 
 import (
+	"context"
 	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
+	"time"
 
 	"bytetrade.io/web3os/tapr/pkg/utils"
 	"bytetrade.io/web3os/tapr/pkg/vault/infisical"
@@ -24,7 +27,8 @@ type workspaceController struct {
 }
 
 type workspaceClient struct {
-	mu sync.Mutex
+	RecordWorkspace func(string, string) error
+	mu              sync.Mutex
 }
 
 func (w *workspaceClient) CreateWorkspace(user *infisical.UserEncryptionKeysPG, token, orgId, workspace, password string) (string, error) {
@@ -63,7 +67,15 @@ func (w *workspaceClient) CreateWorkspace(user *infisical.UserEncryptionKeysPG, 
 	}
 
 	result := resp.Result().(*map[string]*Workspace)
+	if (*result)["project"] == nil {
+		return "", errors.New("missing workspace")
+	}
 	workspaceId = (*result)["project"].Id
+	if w.RecordWorkspace != nil {
+		if err := w.RecordWorkspace(user.UserID, workspaceId); err != nil {
+			return "", err
+		}
+	}
 
 	// unnecessary in v2
 	// upload key to workspace to finish creating
@@ -141,27 +153,27 @@ func (w *workspaceClient) ListWorkspace(token, orgId string) ([]string, error) {
 	return ret, nil
 }
 
-func (w *workspaceClient) DeleteWorkspace(token, workspaceId string) error {
-	url := infisical.InfisicalAddr + "/api/v1/workspace/" + workspaceId
-
-	client := NewHttpClient()
-	resp, err := client.R().
-		SetHeader("Authorization", "Bearer "+token).
-		SetResult(&Workspaces{}).
-		Delete(url)
-
+func (w *workspaceClient) DeleteOwnedWorkspace(ctx context.Context, token, id string) error {
+	if id == "" || id == "." || id == ".." || url.PathEscape(id) != id {
+		return errors.New("invalid workspace ID")
+	}
+	return deleteWorkspace(ctx, &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, token, id)
+}
+func deleteWorkspace(ctx context.Context, client *http.Client, token, id string) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, infisical.InfisicalAddr+"/api/v1/workspace/"+id, nil)
 	if err != nil {
-		klog.Error("delete user workspace error, ", err)
 		return err
 	}
-
-	if resp.StatusCode() != http.StatusOK {
-		klog.Error("delete user workspace error, ", string(resp.Body()))
-		return errors.New(string(resp.Body()))
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := client.Do(req)
+	if err != nil {
+		return errors.New("workspace removal unavailable")
 	}
-
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusNoContent && resp.StatusCode != http.StatusNotFound {
+		return errors.New("workspace removal rejected")
+	}
 	return nil
-
 }
 
 // IsNotFound reports whether err means the workspace simply is not there yet,

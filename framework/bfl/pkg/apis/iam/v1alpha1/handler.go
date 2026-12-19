@@ -1,10 +1,13 @@
 package v1alpha1
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"os"
+	"strings"
 	"time"
 
 	"bytetrade.io/web3os/bfl/internal/log"
@@ -14,16 +17,15 @@ import (
 	app_service "bytetrade.io/web3os/bfl/pkg/app_service/v1"
 	"bytetrade.io/web3os/bfl/pkg/constants"
 	"bytetrade.io/web3os/bfl/pkg/utils/httpclient"
+	"bytetrade.io/web3os/bfl/pkg/utils/wizard"
 	iamV1alpha2 "github.com/beclab/api/iam/v1alpha2"
 	"github.com/emicklei/go-restful/v3"
-	"github.com/go-resty/resty/v2"
 	"github.com/pkg/errors"
 	"go.uber.org/atomic"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/sets"
-	"k8s.io/klog/v2"
+	"k8s.io/apimachinery/pkg/util/validation"
+	"k8s.io/client-go/util/retry"
 	"k8s.io/utils/pointer"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
@@ -45,12 +47,14 @@ var defaultGlobalRoles = []string{
 type Handler struct {
 	userCreatingCount *atomic.Int32
 	ctrlClient        client.Client
+	auth              *http.Client
 }
 
 func New(ctrlClient client.Client) *Handler {
 	return &Handler{
 		userCreatingCount: &atomic.Int32{},
 		ctrlClient:        ctrlClient,
+		auth:              &http.Client{Timeout: 15 * time.Second, Transport: &http.Transport{IdleConnTimeout: 90 * time.Second}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
 	}
 }
 
@@ -157,85 +161,83 @@ func (h *Handler) handleListUserRoles(_ *restful.Request, resp *restful.Response
 func (h *Handler) handleResetUserPassword(req *restful.Request, resp *restful.Response) {
 	var passwordReset PasswordReset
 	if err := req.ReadEntity(&passwordReset); err != nil {
-		response.HandleBadRequest(resp, errors.Errorf("reset password: %v", err))
+		response.HandleBadRequest(resp, errors.New("invalid password reset body"))
 		return
 	}
-	token := req.HeaderParameter(constants.UserAuthorizationTokenKey)
-
-	if passwordReset.Password == "" {
-		response.HandleError(resp, errors.New("reset password: new password is empty"))
-		return
-	}
-
-	if passwordReset.Password == passwordReset.CurrentPassword {
-		response.HandleBadRequest(resp, errors.New("reset password: the tow passwords must be different"))
-		return
-	}
-
-	log.Info("start reset user password")
-
 	userName := req.PathParameter("user")
-	var user iamV1alpha2.User
-	err := h.ctrlClient.Get(req.Request.Context(), types.NamespacedName{Name: userName}, &user)
-	if err != nil {
-		response.HandleError(resp, errors.Errorf("reset password: get user err, %v", err))
+	tokens := req.Request.Header.Values(constants.UserAuthorizationTokenKey)
+	if os.Getenv("OLARES_MESH_NAMESPACE") != "os-mesh" || len(tokens) != 1 || strings.TrimSpace(tokens[0]) == "" || strings.ContainsAny(tokens[0], ",\r\n") ||
+		userName != constants.Username || constants.Namespace != "user-space-"+userName || len(validation.IsDNS1123Label(constants.Namespace)) != 0 || len(validation.IsDNS1123Label(userName)) != 0 {
+		response.HandleForbidden(resp, errors.New("invalid password reset identity"))
 		return
 	}
-
-	// Reset Password
-	//user.Spec.EncryptedPassword = passwordReset.Password
-	if user.Annotations[constants.UserTerminusWizardStatus] != string(constants.Completed) {
-		// only initializing in progress
-		user.Annotations[constants.UserTerminusWizardStatus] = string(constants.Completed)
-
-		// init completed, user's wizard will be closed
-		go func() {
-			kubeClient, err := runtime.NewKubeClientWithToken(token)
-			if err != nil {
-				klog.Errorf("get kubeClient failed %v", err)
-				return
-			}
-			deploy := kubeClient.Kubernetes().AppsV1().Deployments(constants.Namespace)
-			ctx := context.Background()
-			wizard, err := deploy.Get(ctx, "wizard", metav1.GetOptions{})
-			if err != nil {
-				klog.Error("find wizard deployment error, ", err)
-				return
-			}
-
-			err = deploy.Delete(ctx, wizard.Name, metav1.DeleteOptions{})
-			if err != nil && !apierrors.IsNotFound(err) {
-				klog.Error("delete deployment wizard error, ", err)
-				return
-			}
-
-			klog.Info("success to delete wizard")
-		}()
-		err = h.ctrlClient.Update(req.Request.Context(), &user)
-		if err != nil {
-			response.HandleError(resp, errors.Errorf("reset password: update user err, %v", err))
-			return
-		}
-
-	}
-	url := fmt.Sprintf("http://authelia-backend-provider.user-system-%s:28080/api/reset/%s/password", userName, userName)
-	client := resty.New()
-	res, err := client.R().
-		SetHeader("Content-Type", "application/json").
-		SetHeader(constants.UserAuthorizationTokenKey, token).
-		SetHeader(constants.HeaderBflUserKey, userName).
-		SetBody(&passwordReset).
-		Post(url)
-	if err != nil {
-		response.HandleError(resp, errors.Errorf("reset password: request authelia failed %v", err))
+	if passwordReset.Password == "" || passwordReset.Password == passwordReset.CurrentPassword {
+		response.HandleBadRequest(resp, errors.New("a different non-empty password is required"))
 		return
 	}
-	if res.StatusCode() != http.StatusOK {
-		response.HandleError(resp, errors.New(res.String()))
+	if err := h.resetPassword(req.Request.Context(), userName, tokens[0], passwordReset); err != nil {
+		response.HandleError(resp, err)
 		return
 	}
-
 	response.SuccessNoData(resp)
+}
+
+// The tenant and target are bound before sending the credential. Never replay a
+// password change if a later Kubernetes update fails.
+func (h *Handler) resetPassword(ctx context.Context, owner, token string, password PasswordReset) error {
+	var user iamV1alpha2.User
+	if err := h.ctrlClient.Get(ctx, client.ObjectKey{Name: owner}, &user); err != nil || user.DeletionTimestamp != nil {
+		return errors.New("password reset account unavailable")
+	}
+	body, err := json.Marshal(password)
+	if err != nil {
+		return errors.New("invalid password reset data")
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://authelia-backend.os-framework:9091/api/reset/"+owner+"/password", bytes.NewReader(body))
+	if err != nil {
+		return errors.New("invalid password reset request")
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(constants.UserAuthorizationTokenKey, token)
+	req.Header.Set(constants.HeaderBflUserKey, owner)
+	req.Header.Set("l5d-require-id", "authelia-backend.os-framework.serviceaccount.identity.os-mesh.cluster.local")
+	res, err := h.auth.Do(req)
+	if err != nil {
+		return errors.New("password reset service unavailable")
+	}
+	res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return errors.New("password change rejected")
+	}
+	if user.Annotations[constants.UserTerminusWizardStatus] == string(constants.Completed) {
+		return nil
+	}
+
+	// The password change invalidates the session. Limit cleanup to the
+	// recorded tenant and the exact Deployment observed after acceptance.
+	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	err = retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		var current iamV1alpha2.User
+		if err := h.ctrlClient.Get(cleanup, client.ObjectKeyFromObject(&user), &current); err != nil {
+			return err
+		}
+		if current.UID != user.UID || current.DeletionTimestamp != nil || current.Annotations[constants.UserTerminusWizardStatus] != user.Annotations[constants.UserTerminusWizardStatus] {
+			return errors.New("wizard ownership or state changed")
+		}
+		if current.Annotations == nil {
+			current.Annotations = make(map[string]string)
+		}
+		current.Annotations[constants.UserTerminusWizardStatus] = string(constants.Completed)
+		return h.ctrlClient.Update(cleanup, &current)
+	})
+	if err != nil {
+		return errors.New("password changed but wizard status was not saved")
+	}
+	if err := wizard.Cleanup(cleanup, h.ctrlClient, user.UID); err != nil {
+		log.Warn("wizard cleanup deferred to user watcher", err)
+	}
+	return nil
 }
 
 func RequestToken(token string, data map[string]string) (*TokenResponse, int, error) {

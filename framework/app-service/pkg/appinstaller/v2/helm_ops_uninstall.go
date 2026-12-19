@@ -61,7 +61,7 @@ func (h *HelmOpsV2) UninstallAll() error {
 
 			err = h.ClearCache(client, appCacheDirs)
 			if err != nil {
-				klog.Errorf("Failed to clear app cache dirs %v err=%v", appCacheDirs, err)
+				klog.Errorf("Failed to clear app cache: %v", err)
 				return err
 			}
 

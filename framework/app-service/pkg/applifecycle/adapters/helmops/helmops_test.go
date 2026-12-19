@@ -92,19 +92,17 @@ type fakeFactory struct {
 
 type factoryCall struct {
 	AppName    string
-	Token      string
 	Source     string
 	MarketSrc  string
 	KubeConfig *rest.Config
 }
 
 func (ff *fakeFactory) fn() helmops.HelmOpsFactory {
-	return func(_ context.Context, kc *rest.Config, app *appcfg.ApplicationConfig, token string, opt appinstaller.Opt) (appinstaller.HelmOpsInterface, error) {
+	return func(_ context.Context, kc *rest.Config, app *appcfg.ApplicationConfig, opt appinstaller.Opt) (appinstaller.HelmOpsInterface, error) {
 		ff.mu.Lock()
 		defer ff.mu.Unlock()
 		ff.calls = append(ff.calls, factoryCall{
 			AppName:    app.AppName,
-			Token:      token,
 			Source:     opt.Source,
 			MarketSrc:  opt.MarketSource,
 			KubeConfig: kc,
@@ -125,7 +123,7 @@ func (ff *fakeFactory) recorded() []factoryCall {
 }
 
 // baseAM returns an AM with the minimum shape resolveAppCfg /
-// resolveToken / resolveOpt need to succeed against fakeFactory.
+// resolveOpt need to succeed against fakeFactory.
 func baseAMWithReplicas(t *testing.T, name string) *appv1.ApplicationManager {
 	t.Helper()
 	am := baseAM(t, name)
@@ -264,9 +262,10 @@ func TestBuildHelmOps_PrefersReqAppCfg_OverSpecConfig(t *testing.T) {
 	o := helmops.New(testutil.NewFakeClient(), &rest.Config{},
 		helmops.WithHelmOpsFactory(ff.fn()))
 	am := baseAM(t, "app-x")
-	// AM.Spec.Config unmarshals to AppName=app-x; req.AppCfg
-	// overrides to app-y. Factory should see app-y.
-	overrideCfg := &appcfg.ApplicationConfig{AppName: "app-y"}
+	// A verified override may replace stale serialized config, but the
+	// manager must already identify the new release.
+	am.Spec.AppName = "app-y"
+	overrideCfg := &appcfg.ApplicationConfig{AppName: "app-y", OwnerName: am.Spec.AppOwner, Namespace: am.Spec.AppNamespace}
 	res := o.Install(context.Background(), ports.WorkloadRequest{
 		AM:     am,
 		AppCfg: overrideCfg,
@@ -347,34 +346,20 @@ func TestBuildHelmOps_WrongReqKubeConfigType_Errors(t *testing.T) {
 	}
 }
 
-func TestBuildHelmOps_PrefersReqToken_OverAnnotation(t *testing.T) {
-	ff := &fakeFactory{ops: &fakeHelmOps{}}
-	o := helmops.New(testutil.NewFakeClient(), &rest.Config{},
-		helmops.WithHelmOpsFactory(ff.fn()))
-	am := baseAM(t, "app-x") // annotation token = "tok-app-x"
-	res := o.Install(context.Background(), ports.WorkloadRequest{
-		AM:    am,
-		Token: "explicit-tok",
-	})
-	if res.Err != nil {
-		t.Fatalf("Install: %v", res.Err)
-	}
-	if ff.recorded()[0].Token != "explicit-tok" {
-		t.Errorf("token: %q want explicit-tok", ff.recorded()[0].Token)
-	}
-}
-
-func TestBuildHelmOps_FallsBackToAnnotationToken(t *testing.T) {
-	ff := &fakeFactory{ops: &fakeHelmOps{}}
-	o := helmops.New(testutil.NewFakeClient(), &rest.Config{},
-		helmops.WithHelmOpsFactory(ff.fn()))
-	am := baseAM(t, "app-x")
-	res := o.Install(context.Background(), ports.WorkloadRequest{AM: am})
-	if res.Err != nil {
-		t.Fatalf("Install: %v", res.Err)
-	}
-	if ff.recorded()[0].Token != "tok-app-x" {
-		t.Errorf("token: %q want tok-app-x", ff.recorded()[0].Token)
+func TestBuildHelmOpsNeverUsesTenantCredentials(t *testing.T) {
+	for _, legacy := range []string{"", "stale-tenant-token"} {
+		ff := &fakeFactory{ops: &fakeHelmOps{}}
+		kc := &rest.Config{BearerToken: "workload"}
+		o := helmops.New(testutil.NewFakeClient(), kc, helmops.WithHelmOpsFactory(ff.fn()))
+		am := baseAM(t, "app-x")
+		delete(am.Annotations, "bytetrade.io/token")
+		if legacy != "" {
+			am.Annotations["bytetrade.io/token"] = legacy
+		}
+		res := o.Install(context.Background(), ports.WorkloadRequest{AM: am})
+		if res.Err != nil || len(ff.recorded()) != 1 || ff.recorded()[0].KubeConfig.BearerToken != "workload" {
+			t.Fatalf("expected workload credentials only: %v", res.Err)
+		}
 	}
 }
 
@@ -472,4 +457,19 @@ func (fc *fakeClock) Set(t time.Time) {
 	fc.mu.Lock()
 	defer fc.mu.Unlock()
 	fc.now = t
+}
+
+func TestBuildHelmOpsRefusesCrossTenantOrRelease(t *testing.T) {
+	for _, cfg := range []*appcfg.ApplicationConfig{{AppName: "app-x", OwnerName: "user-x", Namespace: "foreign"}, {AppName: "app-x"}, {AppName: "app-x", OwnerName: "user-y"}, {AppName: "app-y", OwnerName: "user-x"}} {
+		ff := &fakeFactory{ops: &fakeHelmOps{}}
+		o := helmops.New(testutil.NewFakeClient(), &rest.Config{}, helmops.WithHelmOpsFactory(ff.fn()))
+		am := baseAM(t, "app-x")
+		if cfg.Namespace == "" {
+			cfg.Namespace = am.Spec.AppNamespace
+		}
+		res := o.Install(context.Background(), ports.WorkloadRequest{AM: am, AppCfg: cfg})
+		if res.Err == nil || len(ff.recorded()) != 0 {
+			t.Fatal("mismatched release reached Helm")
+		}
+	}
 }

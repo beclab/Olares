@@ -1,0 +1,153 @@
+package terminus
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/beclab/Olares/cli/pkg/common"
+	"github.com/beclab/Olares/cli/pkg/core/cache"
+	"github.com/beclab/Olares/cli/pkg/core/connector"
+	"github.com/beclab/Olares/cli/pkg/core/task"
+	policy "github.com/beclab/Olares/cli/pkg/trafficpolicy"
+	"github.com/beclab/Olares/cli/pkg/utils"
+	"helm.sh/helm/v3/pkg/chart/loader"
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/rest"
+	ctrl "sigs.k8s.io/controller-runtime"
+)
+
+type InstallTrafficPolicyModule struct {
+	common.KubeModule
+}
+type InstallTrafficPolicy struct {
+	common.KubeAction
+}
+
+func (m *InstallTrafficPolicyModule) Init() {
+	m.Name = "InstallTrafficPolicy"
+	m.Tasks = []task.Interface{&task.LocalTask{Name: m.Name, Action: new(InstallTrafficPolicy)}}
+}
+
+func (t *InstallTrafficPolicy) Execute(runtime connector.Runtime) error {
+	dir := path.Join(runtime.GetInstallerDir(), "wizard", "config")
+	cfg, err := ctrl.GetConfig()
+	if err != nil {
+		return err
+	}
+	k, err := kubernetes.NewForConfig(cfg)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Minute)
+	defer cancel()
+	chartPath := path.Join(dir, policy.Chart)
+	chart, err := loader.Load(chartPath)
+	if err != nil {
+		return fmt.Errorf("load traffic policy chart: %w", err)
+	}
+	image := "beclab/app-service@" + chart.Metadata.AppVersion
+	if err = policy.WaitPrerequisites(ctx, k); err != nil {
+		return err
+	}
+	rollout, err := policy.Prepare(ctx, k, image)
+	if err != nil {
+		return err
+	}
+	if err = rollout.BindFramework(dir); err != nil {
+		return err
+	}
+	config, settings, err := utils.InitConfig(cfg, policy.Namespace)
+	if err != nil {
+		return err
+	}
+	version, err := policy.NextHelmVersion(config.Releases)
+	if err != nil {
+		return err
+	}
+	if err = utils.UpgradeCharts(ctx, config, settings, policy.Chart, chartPath, "", policy.Namespace, rollout.Values(), false); err != nil {
+		return err
+	}
+	if err := rollout.Wait(ctx, k, version); err != nil {
+		return err
+	}
+	t.PipelineCache.Set(policy.Name, rollout)
+	return nil
+}
+
+func CompleteSystemCharts(ctx context.Context, cfg *rest.Config, pipeline *cache.Cache) error {
+	stored, _ := pipeline.Get(policy.Name)
+	rollout, ok := stored.(*policy.Rollout)
+	if !ok {
+		return fmt.Errorf("missing traffic policy rollout")
+	}
+	k, err := kubernetes.NewForConfig(cfg)
+	if err != nil {
+		return err
+	}
+	return rollout.Complete(ctx, k)
+}
+
+// RequireTrafficRollout keeps system charts behind the controller readiness gate.
+func RequireTrafficRollout(pipeline *cache.Cache) error {
+	stored, _ := pipeline.Get(policy.Name)
+	if rollout, ok := stored.(*policy.Rollout); !ok || rollout == nil {
+		return fmt.Errorf("missing traffic policy rollout")
+	}
+	return nil
+}
+
+// HasTrafficRelease distinguishes an older wizard from an incomplete access release.
+func HasTrafficRelease(dir string) (bool, error) {
+	root := filepath.Join(dir, "wizard/config")
+	// The settings chart exists even in releases predating access control.
+	// A missing installer directory must not look like a legacy release.
+	if info, err := os.Stat(filepath.Join(root, "settings/Chart.yaml")); err != nil {
+		return false, err
+	} else if !info.Mode().IsRegular() || info.Size() == 0 {
+		return false, fmt.Errorf("invalid settings chart")
+	}
+	files := []string{
+		"os-framework/templates/deploy/traffic-controller.yaml",
+		"settings/templates/crds/appcapabilitysets.access.olares.io.yaml",
+		"settings/templates/crds/appaccessrequests.access.olares.io.yaml",
+		"settings/templates/crds/appaccesspolicies.access.olares.io.yaml",
+	}
+	var found int
+	for _, file := range files {
+		info, err := os.Stat(filepath.Join(root, file))
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			return false, err
+		}
+		if !info.Mode().IsRegular() || info.Size() == 0 {
+			return false, fmt.Errorf("invalid access template %s", file)
+		}
+		found++
+	}
+	if found != 0 && found != len(files) {
+		return false, fmt.Errorf("incomplete access release")
+	}
+	return found != 0, nil
+}
+
+// UserCharts excludes stale proxy charts only when installing a traffic release.
+func UserCharts(dir string, bundled bool) ([]string, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, fmt.Errorf("list system charts: %w", err)
+	}
+	var charts []string
+	for _, entry := range entries {
+		if entry.IsDir() && !strings.HasPrefix(entry.Name(), ".") && (!bundled || entry.Name() != "systemserver") {
+			charts = append(charts, entry.Name())
+		}
+	}
+	return charts, nil
+}

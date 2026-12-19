@@ -33,14 +33,18 @@ spec:
 
   template:
     metadata:
+      {{- if .Values.trafficMiddleware }}
+      annotations:
+        linkerd.io/inject: enabled
+        config.linkerd.io/default-inbound-policy: all-authenticated
+      {{- end }}
       labels:
         app: tapr-middleware
     spec:
       securityContext:
         runAsUser: 0
       # terminationGracePeriodSeconds: 0
-      serviceAccountName: os-internal
-      serviceAccount: os-internal
+      serviceAccountName: middleware-operator
       priorityClassName: "system-cluster-critical"
       affinity:
         nodeAffinity:
@@ -64,7 +68,11 @@ spec:
           path: '{{ $dbbackup_rootpath }}/pg_backup'
       containers:
       - name: operator-api
-        image: beclab/middleware-operator:1.12.9-854859118
+        image: beclab/middleware-operator@sha256:895de4c9fbb80ba8f46122df5cd21d044bc69ca6683dc2cc39cad00ecb9d3264
+        {{- if .Values.trafficMiddleware }}
+        env:
+          - {name: TRAFFIC_MIDDLEWARE, value: "true"}
+        {{- end }}
         imagePullPolicy: IfNotPresent
         ports:
         - containerPort: 9080

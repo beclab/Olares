@@ -1,6 +1,10 @@
-package security
+package security_test
 
 import (
+	"github.com/beclab/Olares/framework/app-service/pkg/security"
+	"github.com/beclab/Olares/framework/app-service/pkg/trafficpolicy/network"
+	"github.com/stretchr/testify/require"
+	core "k8s.io/api/core/v1"
 	"reflect"
 	"slices"
 	"testing"
@@ -11,89 +15,93 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-func TestSharedEntranceOSNamespacesFrozen(t *testing.T) {
-	want := []string{
-		"os-framework",
-		"os-platform",
-		"os-network",
-		"os-gateway",
-		"os-mesh",
-		"os-protected",
-		"os-gpu",
+func sharedInputs() network.Inputs {
+	return network.Inputs{Namespace: &core.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "shared-app", UID: "uid", Labels: map[string]string{security.NamespaceSharedLabel: "true", security.NamespaceOwnerLabel: "alice", constants.AppSharedLabel: constants.AppSharedTrue}}, Status: core.NamespaceStatus{Phase: core.NamespaceActive}}}
+}
+
+func policies(t *testing.T, in network.Inputs) map[string]netv1.NetworkPolicy {
+	t.Helper()
+	catalog, err := network.Load()
+	require.NoError(t, err)
+	list, err := catalog.Compile(in)
+	require.NoError(t, err)
+	result := map[string]netv1.NetworkPolicy{}
+	for _, p := range list {
+		require.NotContains(t, result, p.Name)
+		result[p.Name] = p
 	}
-	if !reflect.DeepEqual(SharedEntranceOSNamespaces, want) {
-		t.Fatalf("SharedEntranceOSNamespaces=%v, want %v", SharedEntranceOSNamespaces, want)
-	}
-	if slices.Contains(SharedEntranceOSNamespaces, "os-mesh-viz") {
-		t.Fatal("os-mesh-viz must not be in the os-* allow-list")
-	}
+	return result
 }
 
 func TestExcludeSharedEntrancePodsNil(t *testing.T) {
-	ExcludeSharedEntrancePods(nil)
+	c, err := network.Load()
+	require.NoError(t, err)
+	_, err = c.Compile(network.Inputs{})
+	require.Error(t, err)
 }
 
 func TestExcludeSharedEntrancePodsIdempotent(t *testing.T) {
-	sel := &metav1.LabelSelector{}
-	ExcludeSharedEntrancePods(sel)
-	ExcludeSharedEntrancePods(sel)
-	if !hasSharedEntranceNotIn(sel) {
-		t.Fatal("expected NotIn shared-entrance after exclude")
-	}
-	if n := countSharedEntranceNotIn(sel); n != 1 {
-		t.Fatalf("expected one NotIn expression, got %d", n)
+	in := sharedInputs()
+	for range 2 {
+		result := policies(t, in)
+		for _, key := range []string{"app-np", "shared-np"} {
+			p := result[key]
+			require.Equal(t, 1, countSharedEntranceNotIn(&p.Spec.PodSelector))
+		}
 	}
 }
 
 func TestAppendNodeTunnelIngressRuleIdempotent(t *testing.T) {
-	np := NPSharedEntrance.DeepCopy()
-	peers := []netv1.NetworkPolicyPeer{
-		{IPBlock: &netv1.IPBlock{CIDR: "10.233.98.1/32"}},
-		{IPBlock: &netv1.IPBlock{CIDR: "10.233.87.0/32"}},
-		{IPBlock: &netv1.IPBlock{CIDR: "10.233.110.0/32"}},
-	}
-
-	AppendNodeTunnelIngressRule(np, peers)
-	AppendNodeTunnelIngressRule(np, peers)
-
-	if len(np.Spec.Ingress) != 2 {
-		t.Fatalf("ingress rules=%d, want 2", len(np.Spec.Ingress))
-	}
-	if !reflect.DeepEqual(np.Spec.Ingress[1].From, peers) {
-		t.Fatalf("node tunnel peers=%v, want %v", np.Spec.Ingress[1].From, peers)
+	in := sharedInputs()
+	in.Tunnels = []string{"10.0.0.1/32", "10.0.0.2/32"}
+	for range 2 {
+		np := policies(t, in)["shared-entrance-np"]
+		require.Len(t, np.Spec.Ingress, 2)
+		require.Len(t, np.Spec.Ingress[1].From, len(in.Tunnels))
+		for i, v := range in.Tunnels {
+			require.Equal(t, netv1.NetworkPolicyPeer{IPBlock: &netv1.IPBlock{CIDR: v}}, np.Spec.Ingress[1].From[i])
+		}
 	}
 }
-
 func TestAppendNodeTunnelIngressRuleNilAndEmpty(t *testing.T) {
-	AppendNodeTunnelIngressRule(nil, []netv1.NetworkPolicyPeer{
-		{IPBlock: &netv1.IPBlock{CIDR: "10.233.98.1/32"}},
-	})
-
-	np := NPSharedEntrance.DeepCopy()
-	AppendNodeTunnelIngressRule(np, nil)
-	if len(np.Spec.Ingress) != 1 {
-		t.Fatalf("ingress rules=%d, want 1", len(np.Spec.Ingress))
+	in := sharedInputs()
+	for _, v := range [][]string{nil, {}} {
+		in.Tunnels = v
+		require.Len(t, policies(t, in)["shared-entrance-np"].Spec.Ingress, 1)
 	}
 }
-
 func TestNPAppSpaceTemplateUnchanged(t *testing.T) {
-	if hasSharedEntranceNotIn(&NPAppSpace.Spec.PodSelector) {
-		t.Fatal("NPAppSpace package template must stay empty (regular app NS)")
+	c, err := network.Load()
+	require.NoError(t, err)
+	in := sharedInputs()
+	_, err = c.Compile(in)
+	require.NoError(t, err)
+	delete(in.Namespace.Labels, constants.AppSharedLabel)
+	delete(in.Namespace.Labels, security.NamespaceSharedLabel)
+	list, err := c.Compile(in)
+	require.NoError(t, err)
+	for _, p := range list {
+		if p.Name == "app-np" {
+			require.Zero(t, countSharedEntranceNotIn(&p.Spec.PodSelector))
+			return
+		}
 	}
-	if hasSharedEntranceNotIn(&NPSharedSpace.Spec.PodSelector) {
-		t.Fatal("NPSharedSpace package template must stay empty")
+	t.Fatal("missing ordinary app policy")
+}
+func TestSharedNamespacePoliciesExcludeEntrance(t *testing.T) {
+	result := policies(t, sharedInputs())
+	for _, key := range []string{"app-np", "shared-np"} {
+		p := result[key]
+		require.Contains(t, p.Spec.PodSelector.MatchExpressions, metav1.LabelSelectorRequirement{Key: constants.AppSharedEntrancesLabel, Operator: metav1.LabelSelectorOpNotIn, Values: []string{"true"}})
 	}
-	_ = SharedNamespacePolicies()
-	if hasSharedEntranceNotIn(&NPAppSpace.Spec.PodSelector) {
-		t.Fatal("SharedNamespacePolicies mutated NPAppSpace template")
-	}
-	if hasSharedEntranceNotIn(&NPSharedSpace.Spec.PodSelector) {
-		t.Fatal("SharedNamespacePolicies mutated NPSharedSpace template")
-	}
+	require.Equal(t, "true", result["shared-entrance-np"].Spec.PodSelector.MatchLabels[constants.AppSharedEntrancesLabel])
 }
 
 func TestNPSharedEntranceAllowList(t *testing.T) {
-	np := NPSharedEntrance
+	np := policies(t, sharedInputs())["shared-entrance-np"]
+	SharedEntranceOSNamespaces := []string{"os-framework", "os-platform", "os-network", "os-gateway", "os-mesh", "os-protected", "os-gpu"}
+	const L4ProxyNamespace = "os-network"
+	const L4ProxyAppLabel = "l4-bfl-proxy"
 	if got := np.Spec.PodSelector.MatchLabels[constants.AppSharedEntrancesLabel]; got != "true" {
 		t.Fatalf("podSelector shared-entrance=%q, want true", got)
 	}
@@ -146,49 +154,6 @@ func TestNPSharedEntranceAllowList(t *testing.T) {
 	}
 	if isEmptyIngressRule(np.Spec.Ingress[0]) {
 		t.Fatal("shared-entrance-np must not use empty {} allow-all")
-	}
-}
-
-func TestSharedNamespacePoliciesExcludeEntrance(t *testing.T) {
-	nps := SharedNamespacePolicies()
-	if len(nps) != 4 {
-		t.Fatalf("policies=%d, want 4", len(nps))
-	}
-	appNP := nps.Main()
-	if appNP == nil {
-		t.Fatal("missing app-np main")
-	}
-	if !hasSharedEntranceNotIn(&appNP.Spec.PodSelector) {
-		t.Fatal("app-np copy must exclude shared-entrance")
-	}
-
-	var sharedNP, providerNP, entranceNP *netv1.NetworkPolicy
-	for _, np := range nps.Additional() {
-		switch np.Name {
-		case "shared-np":
-			sharedNP = np
-		case "system-provider-np":
-			providerNP = np
-		case "shared-entrance-np":
-			entranceNP = np
-		}
-	}
-	if sharedNP == nil || !hasSharedEntranceNotIn(&sharedNP.Spec.PodSelector) {
-		t.Fatal("shared-np copy must exclude shared-entrance")
-	}
-	if providerNP == nil || hasSharedEntranceNotIn(&providerNP.Spec.PodSelector) {
-		t.Fatal("system-provider-np must not get the entrance exclude")
-	}
-	if entranceNP == nil {
-		t.Fatal("missing shared-entrance-np")
-	}
-	if isEmptyIngressRule(entranceNP.Spec.Ingress[0]) {
-		t.Fatal("shared-entrance-np must keep the tightened From list")
-	}
-	for i, peer := range entranceNP.Spec.Ingress[0].From {
-		if peer.IPBlock != nil {
-			t.Fatalf("entrance peer%d must not set IPBlock, got %+v", i, peer.IPBlock)
-		}
 	}
 }
 

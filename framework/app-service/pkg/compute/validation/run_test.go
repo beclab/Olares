@@ -179,7 +179,7 @@ func TestRuntimePressureRunsK8sAfterClusterPressurePasses(t *testing.T) {
 	})
 
 	var clusterCalls, k8sCalls int
-	checkAppRequirement = func(context.Context, string, *appcfg.ApplicationConfig, v1alpha1.OpType) (constants.ResourceType, constants.ResourceConditionType, error) {
+	checkAppRequirement = func(context.Context, *appcfg.ApplicationConfig, v1alpha1.OpType) (constants.ResourceType, constants.ResourceConditionType, error) {
 		clusterCalls++
 		return "", "", nil
 	}
@@ -212,7 +212,7 @@ func TestMetricUnavailableValidatorsReturnFriendlyDecision(t *testing.T) {
 	})
 
 	message := errors.New("Resource metrics are temporarily unavailable. Unable to install the application. Please try again later.")
-	checkAppRequirement = func(context.Context, string, *appcfg.ApplicationConfig, v1alpha1.OpType) (constants.ResourceType, constants.ResourceConditionType, error) {
+	checkAppRequirement = func(context.Context, *appcfg.ApplicationConfig, v1alpha1.OpType) (constants.ResourceType, constants.ResourceConditionType, error) {
 		return constants.CPU, constants.MetricsUnavailable, message
 	}
 	checkUserResRequirement = func(context.Context, *appcfg.ApplicationConfig, v1alpha1.OpType) (constants.ResourceType, constants.ResourceConditionType, error) {
@@ -590,7 +590,7 @@ func TestUpgradeStoppedSkipsResourceChecks(t *testing.T) {
 	})
 
 	var calls int
-	checkAppRequirement = func(context.Context, string, *appcfg.ApplicationConfig, v1alpha1.OpType) (constants.ResourceType, constants.ResourceConditionType, error) {
+	checkAppRequirement = func(context.Context, *appcfg.ApplicationConfig, v1alpha1.OpType) (constants.ResourceType, constants.ResourceConditionType, error) {
 		calls++
 		return "", "", nil
 	}
@@ -598,7 +598,7 @@ func TestUpgradeStoppedSkipsResourceChecks(t *testing.T) {
 		calls++
 		return "", "", nil
 	}
-	clusterMetricsProvider = func(context.Context, string) (*prometheus.ClusterMetrics, error) {
+	clusterMetricsProvider = func(context.Context) (*prometheus.ClusterMetrics, error) {
 		calls++
 		return nil, errors.New("metrics should not be called")
 	}
@@ -710,7 +710,7 @@ func TestUpgradeDeltaFeedsPressureChecks(t *testing.T) {
 			gotCPU = cfg.Requirement.CPU.MilliValue()
 		}
 	}
-	checkAppRequirement = func(_ context.Context, _ string, cfg *appcfg.ApplicationConfig, _ v1alpha1.OpType) (constants.ResourceType, constants.ResourceConditionType, error) {
+	checkAppRequirement = func(_ context.Context, cfg *appcfg.ApplicationConfig, _ v1alpha1.OpType) (constants.ResourceType, constants.ResourceConditionType, error) {
 		capture(cfg)
 		return "", "", nil
 	}
@@ -756,7 +756,7 @@ func TestUpgradeZeroDeltaShortCircuits(t *testing.T) {
 	})
 
 	var calls int
-	checkAppRequirement = func(context.Context, string, *appcfg.ApplicationConfig, v1alpha1.OpType) (constants.ResourceType, constants.ResourceConditionType, error) {
+	checkAppRequirement = func(context.Context, *appcfg.ApplicationConfig, v1alpha1.OpType) (constants.ResourceType, constants.ResourceConditionType, error) {
 		calls++
 		return "", "", nil
 	}
@@ -811,7 +811,7 @@ func TestUpgradeWithoutLivePodsChecksAbsolute(t *testing.T) {
 			gotCPU = cfg.Requirement.CPU.MilliValue()
 		}
 	}
-	checkAppRequirement = func(_ context.Context, _ string, cfg *appcfg.ApplicationConfig, _ v1alpha1.OpType) (constants.ResourceType, constants.ResourceConditionType, error) {
+	checkAppRequirement = func(_ context.Context, cfg *appcfg.ApplicationConfig, _ v1alpha1.OpType) (constants.ResourceType, constants.ResourceConditionType, error) {
 		capture(cfg)
 		return "", "", nil
 	}
@@ -866,7 +866,7 @@ func TestUpgradeAbortsWhenPreviousWorkloadUnknown(t *testing.T) {
 	})
 
 	var calls int
-	checkAppRequirement = func(context.Context, string, *appcfg.ApplicationConfig, v1alpha1.OpType) (constants.ResourceType, constants.ResourceConditionType, error) {
+	checkAppRequirement = func(context.Context, *appcfg.ApplicationConfig, v1alpha1.OpType) (constants.ResourceType, constants.ResourceConditionType, error) {
 		calls++
 		return "", "", nil
 	}
@@ -915,7 +915,7 @@ func TestResumeClusterPressureIgnoresRequiredDisk(t *testing.T) {
 	t.Cleanup(func() { checkAppRequirement = original })
 
 	var seen *appcfg.ApplicationConfig
-	checkAppRequirement = func(_ context.Context, _ string, cfg *appcfg.ApplicationConfig, _ v1alpha1.OpType) (constants.ResourceType, constants.ResourceConditionType, error) {
+	checkAppRequirement = func(_ context.Context, cfg *appcfg.ApplicationConfig, _ v1alpha1.OpType) (constants.ResourceType, constants.ResourceConditionType, error) {
 		seen = cfg
 		return "", "", nil
 	}

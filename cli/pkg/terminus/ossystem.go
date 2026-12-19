@@ -31,6 +31,8 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	kruntime "k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	coreclient "k8s.io/client-go/kubernetes/typed/core/v1"
+	"k8s.io/client-go/rest"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
@@ -40,6 +42,9 @@ type InstallOsSystem struct {
 }
 
 func (t *InstallOsSystem) Execute(runtime connector.Runtime) error {
+	if err := RequireLinkerd(t.PipelineCache); err != nil {
+		return err
+	}
 	config, err := ctrl.GetConfig()
 	if err != nil {
 		return err
@@ -80,10 +85,43 @@ func (t *InstallOsSystem) Execute(runtime connector.Runtime) error {
 	ctx, cancel = context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	var frameworkPath = path.Join(runtime.GetInstallerDir(), "wizard", "config", "os-framework")
+	if err := RequireTrafficRollout(t.PipelineCache); err != nil {
+		return err
+	}
+	if err := EnsureFilesMediaConfig(ctx, config); err != nil {
+		return err
+	}
 	if err := utils.UpgradeCharts(ctx, actionConfig, settings, common.ChartNameOSFramework, frameworkPath, "", common.NamespaceOsFramework, vals, false); err != nil {
 		return err
 	}
 
+	return FinishSystemCharts(config, t.PipelineCache, platformPath)
+}
+
+// EnsureFilesMediaConfig seeds the one ConfigMap Files can update by name.
+// Files owns its contents, so neither Helm nor a retry should replace them.
+func EnsureFilesMediaConfig(ctx context.Context, cfg *rest.Config) error {
+	const name = "media-server-config"
+	c, err := coreclient.NewForConfig(cfg)
+	if err != nil {
+		return fmt.Errorf("initialize Files ConfigMap client: %w", err)
+	}
+	maps := c.ConfigMaps(common.NamespaceOsFramework)
+	cm, err := maps.Get(ctx, name, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		cm, err = maps.Create(ctx, &corev1.ConfigMap{
+			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: common.NamespaceOsFramework},
+		}, metav1.CreateOptions{})
+		if apierrors.IsAlreadyExists(err) {
+			cm, err = maps.Get(ctx, name, metav1.GetOptions{})
+		}
+	}
+	if err != nil {
+		return fmt.Errorf("prepare Files ConfigMap %s: %w", name, err)
+	}
+	if cm.DeletionTimestamp != nil || (cm.Immutable != nil && *cm.Immutable) {
+		return fmt.Errorf("Files ConfigMap %s is terminating or immutable", name)
+	}
 	return nil
 }
 

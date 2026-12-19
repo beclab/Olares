@@ -27,13 +27,16 @@ COPY pkg/ github.com/beclab/Olares/framework/app-service/pkg/
 
 # Build
 RUN cd github.com/beclab/Olares/framework/app-service && \
-    CGO_ENABLED=0 go build -ldflags="-s -w" -a -o app-service cmd/app-service/main.go
+    CGO_ENABLED=0 go build -ldflags="-s -w" -a -o app-service cmd/app-service/main.go && \
+    CGO_ENABLED=0 go build -ldflags="-s -w" -o traffic-policy-controller ./cmd/traffic-policy-controller
 
 # Use distroless as minimal base image to package the manager binary
 # Refer to https://github.com/GoogleContainerTools/distroless for more details
 FROM beclab/distroless-static:debug
 WORKDIR /
 COPY --from=builder /workspace/github.com/beclab/Olares/framework/app-service/app-service .
+
+COPY --from=builder /workspace/github.com/beclab/Olares/framework/app-service/traffic-policy-controller .
 
 ENTRYPOINT ["/app-service"]
 USER 65532:65532

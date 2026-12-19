@@ -1,0 +1,30 @@
+apiVersion: access.olares.io/v1alpha2
+kind: AppCapabilitySet
+metadata: {name: market-charts-v1, namespace: os-app-access}
+spec:
+  target: {namespace: os-framework, service: appstore-service, portName: chart-repo, serviceAccount: market-sa}
+  capabilities:
+    - name: market-chart-list
+      method: GET
+      path: '^/static-index\.yaml$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: Platform, namespace: os-framework, application: app-service, serviceAccount: app-service-runtime}
+    - name: market-chart-archive
+      method: GET
+      path: '^/charts/[A-Za-z0-9][A-Za-z0-9._+-]*\.tgz$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: Platform, namespace: os-framework, application: app-service, serviceAccount: app-service-runtime}
+---
+apiVersion: access.olares.io/v1alpha2
+kind: AppAccessPolicy
+metadata: {name: installer-market-charts, namespace: os-app-access}
+spec:
+  desiredState: Active
+  system:
+    source: {namespaceType: Platform, namespace: os-framework, application: app-service, serviceAccount: app-service-runtime}
+    targetRef: market-charts-v1
+    capabilities:
+      - market-chart-list
+      - market-chart-archive

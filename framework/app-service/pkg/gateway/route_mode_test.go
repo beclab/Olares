@@ -95,6 +95,8 @@ func TestComputeRouteModePatch_settingsOverride(t *testing.T) {
 
 func TestComputeRouteModePatch_autoGatewayForSharedApp(t *testing.T) {
 	resetGatewayReadyCacheForTest()
+	cluster.PrimePlatformDomainForTest("example.test")
+	defer cluster.ResetPlatformDomainForTest()
 	cluster.PrimeInClusterGatewayEnabledForTest(true)
 	defer cluster.ResetInClusterGatewayEnabledForTest()
 
@@ -109,6 +111,8 @@ func TestComputeRouteModePatch_autoGatewayForSharedApp(t *testing.T) {
 
 func TestComputeRouteModePatch_skipsNonSharedApp(t *testing.T) {
 	resetGatewayReadyCacheForTest()
+	cluster.PrimePlatformDomainForTest("example.test")
+	defer cluster.ResetPlatformDomainForTest()
 	cluster.PrimeInClusterGatewayEnabledForTest(true)
 	defer cluster.ResetInClusterGatewayEnabledForTest()
 
@@ -148,6 +152,8 @@ func TestComputeRouteModePatch_gateDisabled(t *testing.T) {
 
 func TestComputeRouteModePatch_gatewayNotReady(t *testing.T) {
 	resetGatewayReadyCacheForTest()
+	cluster.PrimePlatformDomainForTest("example.test")
+	defer cluster.ResetPlatformDomainForTest()
 	cluster.PrimeInClusterGatewayEnabledForTest(true)
 	defer cluster.ResetInClusterGatewayEnabledForTest()
 
@@ -162,6 +168,8 @@ func TestComputeRouteModePatch_gatewayNotReady(t *testing.T) {
 
 func TestApplyRouteModeAnnotation_mutatesApp(t *testing.T) {
 	resetGatewayReadyCacheForTest()
+	cluster.PrimePlatformDomainForTest("example.test")
+	defer cluster.ResetPlatformDomainForTest()
 	cluster.PrimeInClusterGatewayEnabledForTest(true)
 	defer cluster.ResetInClusterGatewayEnabledForTest()
 

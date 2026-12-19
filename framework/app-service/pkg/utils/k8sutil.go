@@ -19,7 +19,6 @@ import (
 	sysv1alpha1 "github.com/beclab/api/api/sys.bytetrade.io/v1alpha1"
 	iamv1alpha2 "github.com/beclab/api/iam/v1alpha2"
 
-	authv1 "k8s.io/api/authentication/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -29,7 +28,6 @@ import (
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	"k8s.io/klog/v2"
-	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
@@ -70,37 +68,6 @@ func GetAllNodesPodCIDRs() (cidrs []string) {
 			cidrs = append(cidrs, node.Spec.PodCIDR)
 		}
 	}
-	return cidrs
-}
-
-// GetAllNodesTunnelIPCIDRs returns all node tunnel's ip cidr.
-func GetAllNodesTunnelIPCIDRs() (cidrs []string) {
-	cidrs = make([]string, 0)
-
-	config, err := ctrl.GetConfig()
-	if err != nil {
-		klog.Errorf("Failed to get kube config: %v", err)
-		return
-	}
-	c, err := clientset.New(config)
-	if err != nil {
-		klog.Errorf("Failed to create new client: %v", err)
-		return
-	}
-
-	nodes, err := c.KubeClient.Kubernetes().CoreV1().Nodes().
-		List(context.TODO(), metav1.ListOptions{})
-	if err != nil {
-		klog.Errorf("Failed to list nodes err=%v", err)
-		return
-	}
-
-	for _, node := range nodes.Items {
-		if ip, ok := node.Annotations[CalicoTunnelAddrAnnotation]; ok {
-			cidrs = append(cidrs, ip+"/32")
-		}
-	}
-
 	return cidrs
 }
 
@@ -195,41 +162,17 @@ func GetDeploymentName(pod *corev1.Pod) string {
 	return strings.Split(pod.GenerateName, replicaSetSuffix)[0] // pod.name not exists
 }
 
-var serviceAccountToken string
-
+// Read the rotating installer credential at use time. Never reuse an expired
+// bearer across reconciliations or share mutable state between workers.
 func GetServerServiceAccountToken() (string, error) {
-	if serviceAccountToken != "" {
-		return serviceAccountToken, nil
-	}
-
-	config, err := ctrl.GetConfig()
+	config, err := rest.InClusterConfig()
 	if err != nil {
-		klog.Errorf("Failed to get config: %v", err)
 		return "", err
 	}
-
-	serviceAccountToken = config.BearerToken
-
-	return serviceAccountToken, nil
-}
-
-func GetUserServiceAccountToken(ctx context.Context, client kubernetes.Interface, user string) (string, error) {
-	namespace := fmt.Sprintf("user-system-%s", user)
-	tr := &authv1.TokenRequest{
-		Spec: authv1.TokenRequestSpec{
-			Audiences:         []string{"https://kubernetes.default.svc.cluster.local"},
-			ExpirationSeconds: ptr.To[int64](86400), // one day
-		},
+	if config.BearerToken == "" {
+		return "", fmt.Errorf("installer credential unavailable")
 	}
-
-	token, err := client.CoreV1().ServiceAccounts(namespace).
-		CreateToken(ctx, "user-backend", tr, metav1.CreateOptions{})
-	if err != nil {
-		klog.Errorf("Failed to create token for user %s in namespace %s: %v", user, namespace, err)
-		return "", err
-	}
-
-	return token.Status.Token, nil
+	return config.BearerToken, nil
 }
 
 func GetTerminusVersion(ctx context.Context, config *rest.Config) (*sysv1alpha1.Terminus, error) {

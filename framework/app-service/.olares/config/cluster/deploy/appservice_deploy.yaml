@@ -161,6 +161,9 @@ spec:
   serviceName: "app-service"
   template:
     metadata:
+      annotations:
+        linkerd.io/inject: enabled
+        config.linkerd.io/default-inbound-policy: all-authenticated
       labels:
         tier: app-service
     spec:
@@ -171,12 +174,11 @@ spec:
               - matchExpressions:
                   - key: node-role.kubernetes.io/control-plane
                     operator: Exists
-      serviceAccountName: os-internal
-      serviceAccount: os-internal
+      serviceAccountName: app-service-runtime
       priorityClassName: "system-cluster-critical"
       containers:
       - name: app-service
-        image: beclab/app-service:1.12.9-45f06afdb
+        image: beclab/app-service@sha256:c488da6f33f6b021c8be21c4b4710ba9c8290a46f04d6290f83cc62c9394baae
         imagePullPolicy: IfNotPresent
         ports:
         - containerPort: 6755
@@ -190,9 +192,19 @@ spec:
             name: login-olares-cli-allow-list
         env:
         {{- range $key, $val := .Values.terminusGlobalEnvs }}
+        {{- if hasPrefix "TRAFFIC_" $key }}{{ fail "reserved traffic environment variable" }}{{ end }}
         - name: {{ $key }}
           value: {{ $val | quote }}
         {{- end }}
+        {{- $uid := include "olares.entry.installationUID" . }}
+        - name: TRAFFIC_ENTRY_UID
+          value: {{ $uid | quote }}
+        - name: TRAFFIC_DESKTOP_UID
+          value: {{ $uid | quote }}
+        - name: TRAFFIC_BFL_LIST_UID
+          value: {{ $uid | quote }}
+        - name: TRAFFIC_INSTALLATION_UID
+          value: {{ $uid | quote }}
         - name: KS_APISERVER_SERVICE_HOST
           value: 'ks-apiserver.kubesphere-system'
         - name: KS_APISERVER_SERVICE_PORT
@@ -200,7 +212,7 @@ spec:
         - name: REQUIRE_PERMISSION_APPS
           value: "vault,desktop,message,search,appstore,notification,dashboard,settings,profile"
         - name: SYS_APPS
-          value: "market,auth,citus,desktop,did,docs,files,fsnotify,headscale,infisical,intentprovider,ksserver,message,mongo,monitoring,notifications,profile,redis,recommend,seafile,search,search-admin,settings,systemserver,tapr,vault,video,zinc,accounts,control-hub,dashboard,nitro,olares-app"
+          value: "market,auth,citus,desktop,did,docs,files,fsnotify,headscale,infisical,intentprovider,ksserver,message,mongo,monitoring,notifications,profile,redis,recommend,seafile,search,search-admin,settings,tapr,vault,video,zinc,accounts,control-hub,dashboard,nitro,olares-app"
         - name: KB_MIDDLEWARES
           value: "mongodb,minio,mysql,mariadb,elasticsearch,rabbitmq,clickhouse"
         - name: GENERATED_APPS
@@ -347,8 +359,8 @@ spec:
       labels:
         tier: image-service
     spec:
-      serviceAccount: os-internal
-      serviceAccountName: os-internal
+      serviceAccount: image-service
+      serviceAccountName: image-service
       priorityClassName: "system-cluster-critical"
       containers:
         - name: image-service
@@ -363,7 +375,7 @@ spec:
                 fieldRef:
                   fieldPath: spec.nodeName
             - name: SYS_APPS
-              value: "market,auth,citus,desktop,did,docs,files,fsnotify,headscale,infisical,intentprovider,ksserver,message,mongo,monitoring,notifications,profile,redis,recommend,seafile,search,nitro,search-admin,settings,systemserver,tapr,vault,video,zinc,accounts,control-hub,dashboard"
+              value: "market,auth,citus,desktop,did,docs,files,fsnotify,headscale,infisical,intentprovider,ksserver,message,mongo,monitoring,notifications,profile,redis,recommend,seafile,search,nitro,search-admin,settings,tapr,vault,video,zinc,accounts,control-hub,dashboard"
           volumeMounts:
             - mountPath: /var/run/containerd
               mountPropagation: Bidirectional

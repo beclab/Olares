@@ -1,6 +1,3 @@
-
-
-{{ $backupVersion := "0.3.75" }}
 {{ $backup_server_rootpath := printf "%s%s" .Values.rootPath "/rootfs/backup-server" }}
 
 {{- $backup_nats_secret := (lookup "v1" "Secret" .Release.Namespace "backup-nats-secret") -}}
@@ -51,13 +48,25 @@ metadata:
 
 ---
 apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRoleBinding
+kind: Role
 metadata:
-  name: backend:{{ .Release.Namespace }}:backup:integration-provider-svc
+  name: backup-integration-token
+  namespace: {{ .Release.Namespace }}
+rules:
+  - apiGroups: [""]
+    resources: [serviceaccounts/token]
+    resourceNames: [backup-cluster-view]
+    verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: backup-integration-token
+  namespace: {{ .Release.Namespace }}
 roleRef:
   apiGroup: rbac.authorization.k8s.io
-  kind: ClusterRole
-  name: backend:integration-provider-svc-account
+  kind: Role
+  name: backup-integration-token
 subjects:
   - kind: ServiceAccount
     name: backup-cluster-view
@@ -85,12 +94,10 @@ rules:
     verbs:
       - list
       - watch
-  - apiGroups:
-      - "*"
-    resources:
-      - serviceaccounts/token
-    verbs:
-      - create
+  - nonResourceURLs:
+      - /olares/integration/native/api/account/list
+      - /olares/integration/native/api/account/retrieve
+    verbs: [post]
   - apiGroups:
       - "*"
     resources:
@@ -135,6 +142,11 @@ spec:
     metadata:
       labels:
         tier: backup
+      annotations:
+        linkerd.io/inject: enabled
+        config.linkerd.io/proxy-enable-native-sidecar: "true"
+        # Only outbound Integration access is enrolled. Keep the user API closed.
+        config.linkerd.io/default-inbound-policy: deny
     spec:
       dnsPolicy: ClusterFirstWithHostNet
       affinity:
@@ -170,7 +182,7 @@ spec:
           name: check-nats
       containers:
       - name: api
-        image: beclab/backup-server:v{{ $backupVersion }}
+        image: beclab/backup-server@sha256:ed433943fc991e34bb58e8339fcfcb2f978171c7db2d5074570752bf48ea28d7
         imagePullPolicy: IfNotPresent
         securityContext:
           allowPrivilegeEscalation: true
@@ -228,7 +240,7 @@ spec:
           mountPropagation: Bidirectional
           name: shares
       - name: controller
-        image: beclab/backup-server:v{{ $backupVersion }}
+        image: beclab/backup-server@sha256:ed433943fc991e34bb58e8339fcfcb2f978171c7db2d5074570752bf48ea28d7
         imagePullPolicy: IfNotPresent
         securityContext:
           allowPrivilegeEscalation: true

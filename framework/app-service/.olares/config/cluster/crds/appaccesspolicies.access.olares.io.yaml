@@ -1,0 +1,163 @@
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: appaccesspolicies.access.olares.io
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  conversion:
+    strategy: None
+  group: access.olares.io
+  names:
+    kind: AppAccessPolicy
+    listKind: AppAccessPolicyList
+    plural: appaccesspolicies
+    singular: appaccesspolicy
+  scope: Namespaced
+  versions:
+  - name: v1alpha2
+    schema:
+      openAPIV3Schema:
+        properties:
+          spec:
+            properties:
+              desiredState:
+                description: Desired authorization state. Revocation is permanent for this policy.
+                enum:
+                - Active
+                - Revoked
+                type: string
+                x-kubernetes-validations:
+                - message: Revocation is final.
+                  rule: oldSelf != 'Revoked' || self == 'Revoked'
+              requestRef:
+                description: Name of the approved AppAccessRequest. Its issuance binds this policy UID.
+                maxLength: 253
+                minLength: 1
+                type: string
+                x-kubernetes-validations:
+                - message: Issue a new object to change the binding.
+                  rule: self == oldSelf
+              system:
+                description: Platform grant for eligible system installations in user spaces or explicitly named platform workloads.
+                properties:
+                  capabilities:
+                    items:
+                      maxLength: 63
+                      minLength: 1
+                      pattern: ^[a-z][a-z0-9-]*$
+                      type: string
+                    minItems: 1
+                    type: array
+                    x-kubernetes-list-type: set
+                  source:
+                    properties:
+                      application:
+                        maxLength: 253
+                        minLength: 1
+                        type: string
+                      namespaceType:
+                        enum:
+                        - UserSpace
+                        - Platform
+                        type: string
+                      namespace:
+                        type: string
+                        enum: [os-framework, os-gateway, os-protected]
+                      serviceAccount:
+                        maxLength: 253
+                        minLength: 1
+                        type: string
+                    required:
+                    - namespaceType
+                    - application
+                    - serviceAccount
+                    type: object
+                    x-kubernetes-validations:
+                    - rule: "(self.namespaceType == 'Platform') == has(self.namespace)"
+                      message: Only a platform source must identify its namespace.
+                  targetRef:
+                    maxLength: 253
+                    minLength: 1
+                    type: string
+                required:
+                - source
+                - targetRef
+                - capabilities
+                type: object
+                x-kubernetes-validations:
+                - message: Issue a new object to change the binding.
+                  rule: self == oldSelf
+            required:
+            - desiredState
+            type: object
+            x-kubernetes-validations:
+            - message: Supply exactly one of system and requestRef.
+              rule: has(self.system) != has(self.requestRef)
+            - message: The authorization source cannot change.
+              rule: has(self.system) == has(oldSelf.system)
+          status:
+            properties:
+              publication:
+                type: object
+                description: Controller binding of this system policy UID to the capability set UID.
+                required: [uid, targetUID]
+                properties:
+                  sourceDigest: {type: string, pattern: '^[a-f0-9]{64}$'}
+                  targetUID: {type: string, minLength: 1, maxLength: 128}
+                  uid: {type: string, minLength: 1, maxLength: 128}
+                x-kubernetes-validations:
+                - rule: self == oldSelf
+                  message: Publication is immutable.
+              identities:
+                type: object
+                description: Verified namespace to installation-bound caller digest. Never a source of grants.
+                additionalProperties: {type: string, pattern: '^[a-f0-9]{64}$'}
+              validUntil:
+                description: Exclusive freshness deadline for observed identities. Never extends a request deadline.
+                type: string
+                format: date-time
+              matchedInstances:
+                description: Number of verified caller namespaces in identities.
+                minimum: 0
+                type: integer
+              observedGeneration:
+                description: Policy generation used to compute this report.
+                format: int64
+                minimum: 0
+                type: integer
+              phase:
+                description: Applied records resource readback only. Data plane verification is separate.
+                enum:
+                - Pending
+                - Blocked
+                - Applied
+                - Revoked
+                type: string
+              reason:
+                description: Short controller reason for the reported phase.
+                maxLength: 128
+                type: string
+            type: object
+            x-kubernetes-validations:
+            - message: Applied requires fresh identity evidence for every matched instance.
+              rule: >-
+                !has(self.phase) || self.phase != 'Applied' ||
+                (has(self.observedGeneration) && has(self.validUntil) && has(self.identities) &&
+                 has(self.matchedInstances) && self.matchedInstances > 0 && self.matchedInstances == size(self.identities))
+            - message: Only Applied can report matched instances and identity evidence.
+              rule: >-
+                (has(self.phase) && self.phase == 'Applied') ||
+                (!has(self.identities) && !has(self.validUntil) && (!has(self.matchedInstances) || self.matchedInstances == 0))
+        required:
+        - spec
+        type: object
+        x-kubernetes-validations:
+        - rule: '!has(self.status) || !has(self.status.publication) || has(self.spec.system)'
+          message: Publication is reserved for system policies.
+        - rule: '!has(oldSelf.status) || !has(oldSelf.status.publication) || (has(self.status) && has(self.status.publication))'
+          message: Publication cannot be cleared.
+    served: true
+    storage: true
+    subresources:
+      status: {}

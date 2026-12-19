@@ -25,10 +25,9 @@ import (
 )
 
 const (
-	entranceTLSListenerFieldManager = "app-service-entrance-tls-listener"
-	entranceTLSRequeueDelay         = 30 * time.Second
-	customDomainTLSPrefix           = "shared-entrance-tls-custom-"
-	labelTLSCustomDomain            = "gateway.olares.io/tls-custom-domain"
+	entranceTLSRequeueDelay = 30 * time.Second
+	customDomainTLSPrefix   = "shared-entrance-tls-custom-"
+	labelTLSCustomDomain    = "gateway.olares.io/tls-custom-domain"
 )
 
 var gatewayGVK = schema.GroupVersionKind{Group: "gateway.networking.k8s.io", Version: "v1", Kind: "Gateway"}
@@ -47,7 +46,8 @@ func (r *EntranceTLSListenerReconciler) Reconcile(ctx context.Context, req recon
 	platformDomain := cluster.GetPlatformDomain(ctx)
 	if platformDomain == "" {
 		klog.V(2).Info("entrance-tls-listener: platform domain empty, requeue")
-		return reconcile.Result{RequeueAfter: entranceTLSRequeueDelay}, nil
+		// Upgrades can retain a Helm-owned placeholder before activation.
+		return reconcile.Result{RequeueAfter: entranceTLSRequeueDelay}, applyGatewayHTTPSListeners(ctx, r.Client, nil, nil, "")
 	}
 	viewers, err := listViewerTLSSecrets(ctx, r.Client)
 	if err != nil {
@@ -132,21 +132,46 @@ func applyGatewayHTTPSListeners(ctx context.Context, c client.Client, viewers []
 	}
 
 	current, _, _ := unstructured.NestedSlice(gw.Object, "spec", "listeners")
-	preserved := preserveNonHTTPSListeners(current)
-	desired := append(preserved, buildHTTPSListeners(viewers, platformDomain)...)
-	desired = append(desired, buildCustomDomainHTTPSListeners(custom)...)
-
+	// Entry already has its own authenticated listeners. A missing or empty
+	// certificate reference on 443 can invalidate the entire Gateway.
+	entry := false
+	for _, raw := range current {
+		l, _ := raw.(map[string]interface{})
+		if l["name"] == businessSection && l["port"] == int64(8443) {
+			entry = true
+		}
+	}
+	desired := preserveNonHTTPSListeners(current)
+	if platformDomain == "" {
+		// Domain discovery can be transient. Retain real certificates and
+		// remove only the old, unresolved bootstrap reference.
+		if !entry {
+			return nil
+		}
+		desired = nil
+		for _, raw := range current {
+			l, _ := raw.(map[string]interface{})
+			if l["name"] == defaultGatewaySectN && l["protocol"] == "HTTPS" && l["port"] == int64(443) && listenerCertRef(l) == gatewayTLSSecretName {
+				continue
+			}
+			desired = append(desired, raw)
+		}
+	} else {
+		if len(viewers) != 0 || !entry {
+			desired = append(desired, buildHTTPSListeners(viewers, platformDomain)...)
+		}
+		desired = append(desired, buildCustomDomainHTTPSListeners(custom)...)
+	}
 	if listenerSlicesEqual(current, desired) {
 		return nil
 	}
-	patch := &unstructured.Unstructured{}
-	patch.SetGroupVersionKind(gatewayGVK)
-	patch.SetNamespace(key.Namespace)
-	patch.SetName(key.Name)
-	if err := unstructured.SetNestedSlice(patch.Object, desired, "spec", "listeners"); err != nil {
+	// SSA omission cannot remove a list item owned by Helm. Replace just
+	// the listener list and retry on concurrent Gateway updates.
+	patch := client.MergeFromWithOptions(gw.DeepCopy(), client.MergeFromWithOptimisticLock{})
+	if err := unstructured.SetNestedSlice(gw.Object, desired, "spec", "listeners"); err != nil {
 		return err
 	}
-	return c.Patch(ctx, patch, client.Apply, client.FieldOwner(entranceTLSListenerFieldManager), client.ForceOwnership)
+	return c.Patch(ctx, gw, patch)
 }
 
 func preserveNonHTTPSListeners(listeners []interface{}) []interface{} {

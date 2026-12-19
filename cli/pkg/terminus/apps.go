@@ -3,7 +3,6 @@ package terminus
 import (
 	"context"
 	"fmt"
-	"os"
 	"path"
 	"time"
 
@@ -15,9 +14,11 @@ import (
 	"github.com/beclab/Olares/cli/pkg/core/connector"
 	"github.com/beclab/Olares/cli/pkg/core/task"
 	"github.com/beclab/Olares/cli/pkg/core/util"
+	"github.com/beclab/Olares/cli/pkg/trafficpolicy"
 	"github.com/beclab/Olares/cli/pkg/utils"
 	"github.com/pkg/errors"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
@@ -64,8 +65,43 @@ func (i *InstallAppsModule) Init() {
 		installApps,
 		clearAppsValues,
 		copyFiles,
+		&task.LocalTask{
+			Name:   "WaitForDesktopAccess",
+			Desc:   "Verify the initial tenant's login, wizard and desktop access",
+			Action: new(WaitForDesktopAccess),
+		},
 	}
+}
 
+type WaitForDesktopAccess struct{ common.KubeAction }
+
+func (a *WaitForDesktopAccess) Execute(runtime connector.Runtime) error {
+	enabled, err := HasTrafficRelease(runtime.GetInstallerDir())
+	if err != nil {
+		return err
+	}
+	stored, _ := a.PipelineCache.Get(trafficpolicy.Name)
+	rollout, _ := stored.(*trafficpolicy.Rollout)
+	if !enabled && !rollout.HasFramework() {
+		return nil
+	}
+	if !enabled || !rollout.HasFramework() || a.KubeConf == nil || a.KubeConf.Arg == nil || a.KubeConf.Arg.User == nil {
+		return fmt.Errorf("missing initial tenant or traffic rollout")
+	}
+	cfg, err := ctrl.GetConfig()
+	if err != nil {
+		return err
+	}
+	c, err := client.New(cfg, client.Options{})
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	if err := rollout.WaitForFirstTenant(ctx, c, a.KubeConf.Arg.User.UserName); err != nil {
+		return fmt.Errorf("waiting for initial tenant access: %w", err)
+	}
+	return nil
 }
 
 type PrepareAppValues struct {
@@ -140,17 +176,14 @@ type InstallApps struct {
 
 func (i *InstallApps) Execute(runtime connector.Runtime) error {
 	var appPath = path.Join(runtime.GetInstallerDir(), "wizard", "config", "apps")
-	appsDirEntries, err := os.ReadDir(appPath)
+	accessRelease, err := HasTrafficRelease(runtime.GetInstallerDir())
 	if err != nil {
-		return errors.Wrapf(err, "failed to list %s", appPath)
+		return err
 	}
-	var apps []string
-	for _, entry := range appsDirEntries {
-		if entry.IsDir() {
-			apps = append(apps, entry.Name())
-		}
+	apps, err := UserCharts(appPath, accessRelease)
+	if err != nil {
+		return err
 	}
-
 	var ns = fmt.Sprintf("user-space-%s", i.KubeConf.Arg.User.UserName)
 	config, err := ctrl.GetConfig()
 	if err != nil {

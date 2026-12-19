@@ -1,0 +1,15 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: system-middleware-np
+spec:
+  ingress:
+  - from:
+    - namespaceSelector:
+        matchLabels:
+          bytetrade.io/ns-shared: "true"
+  podSelector:
+    matchLabels:
+      app.bytetrade.io/middleware: "true"
+  policyTypes:
+  - Ingress

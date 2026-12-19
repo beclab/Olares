@@ -47,6 +47,8 @@ for mod in "${PACKAGE_MODULE[@]}";do
         chart_path="${app}/config/user/helm-charts"
         if [ -d ${chart_path} ]; then
             ls ${chart_path} | while read chart; do
+                # Do not ship a retired chart's leftover Helm metadata.
+                [ "$chart_path/$chart" != "framework/system-server/.olares/config/user/helm-charts/systemserver" ] || continue
                 run_cmd "cp -rf ${chart_path}/${chart} ${APP_DIST}"
             done
         fi
@@ -68,6 +70,17 @@ for mod in "${PACKAGE_MODULE[@]}";do
         fi
 
     done
+done
+
+echo "packaging linkerd ..."
+LINKERD_CHART=framework/app-gateway/.olares/config/linkerd
+mkdir -p "$DIST/wizard/config/linkerd"
+cp -R "$LINKERD_CHART/." "$DIST/wizard/config/linkerd/"
+# Unpacking over an old wizard must not restore a second owner.
+ignore="$DIST/wizard/config/os-framework/.helmignore"
+for template in "$LINKERD_CHART"/templates/linkerd-*.yaml; do
+    legacy="templates/deploy/${template##*/}"
+    grep -Fqx "$legacy" "$ignore" || printf '\n%s\n' "$legacy" >> "$ignore"
 done
 
 echo "packaging launcher ..."

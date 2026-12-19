@@ -41,8 +41,8 @@ type HelmOpsV3 struct {
 // NewHelmOps constructs a v3 HelmOps. It delegates to v1.NewHelmOps for the
 // heavy lifting and wraps the result so the dispatcher in
 // pkg/appinstaller/versioned can return a typed v3 value.
-func NewHelmOps(ctx context.Context, kubeConfig *rest.Config, app *appcfg.ApplicationConfig, token string, options v1.Opt) (v1.HelmOpsInterface, error) {
-	v1Ops, err := v1.NewHelmOps(ctx, kubeConfig, app, token, options)
+func NewHelmOps(ctx context.Context, kubeConfig *rest.Config, app *appcfg.ApplicationConfig, options v1.Opt) (v1.HelmOpsInterface, error) {
+	v1Ops, err := v1.NewHelmOps(ctx, kubeConfig, app, options)
 	if err != nil {
 		klog.Errorf("Failed to create v3 HelmOps: %v", err)
 		return nil, err
@@ -69,6 +69,9 @@ func (h *HelmOpsV3) Install() error {
 		return err
 	}
 
+	if err = h.PrepareApplicationNetwork(h.App().Namespace, false); err != nil {
+		return err
+	}
 	err = h.InstallChart(values)
 	if err != nil && !errors.Is(err, driver.ErrReleaseExists) {
 		klog.Errorf("Failed to install chart err=%v", err)
@@ -108,7 +111,7 @@ func (h *HelmOpsV3) Install() error {
 		}
 	}
 
-	if err = h.RegisterOrUnregisterAppProvider(v1.Register); err != nil {
+	if err = h.RegisterProviderAccess(); err != nil {
 		klog.Errorf("Failed to register app provider err=%v", err)
 		h.Uninstall()
 		return err

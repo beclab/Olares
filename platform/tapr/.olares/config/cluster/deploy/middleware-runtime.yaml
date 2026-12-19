@@ -1,0 +1,160 @@
+{{- if .Values.trafficMiddleware }}
+{{- if or (ne .Release.Namespace "os-platform") (not (lookup "v1" "Secret" "os-platform" "pgcluster-admin")) }}
+{{- fail "bootstrap Citus before enabling middleware traffic" }}
+{{- end }}
+{{- end }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: middleware-operator, namespace: os-platform}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: olares-middleware-operator}
+rules:
+  - apiGroups: ["iam.kubesphere.io"]
+    resources: [users]
+    verbs: [get, list, watch]
+  - apiGroups: ["sys.bytetrade.io"]
+    resources: [systemenvs]
+    verbs: [get, list, watch]
+  - apiGroups: [""]
+    resources: [nodes, pods, services, configmaps, namespaces, persistentvolumes, persistentvolumeclaims]
+    verbs: [get, list, watch]
+  - apiGroups: ["apps"]
+    resources: [statefulsets, deployments]
+    verbs: [get, list, watch]
+  - apiGroups: ["apr.bytetrade.io"]
+    resources: [middlewarerequests, middlewarerequests/status, pgclusters, pgclusters/status, redixclusters, redixclusters/status, pgclusterbackups, pgclusterbackups/status, pgclusterrestores, pgclusterrestores/status, kvrocksbackups, kvrocksbackups/status, kvrocksrestores, kvrocksrestores/status]
+    verbs: [get, list, watch, update, patch]
+  - apiGroups: ["apps.kubeblocks.io"]
+    resources: [clusters, components]
+    verbs: [get, list, watch]
+  - apiGroups: ["psmdb.percona.com"]
+    resources: [perconaservermongodbs]
+    verbs: [get, list, watch]
+  # Optional managed databases are installed in separate middleware namespaces.
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [elasticsearch-mdit-account-elastic, minio-minio-account-root, rabbitmq-rabbitmq-account-root, mysql-mysql-account-root, mariadb-mariadb-account-root, mongodb-mongodb-account-root, clickhouse-account-info]
+    verbs: [get]
+  - apiGroups: ["batch"]
+    resources: [jobs]
+    verbs: [get, list, watch]
+  - apiGroups: ["authentication.k8s.io"]
+    resources: [tokenreviews]
+    verbs: [create]
+  - apiGroups: ["authorization.k8s.io"]
+    resources: [subjectaccessreviews]
+    verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: olares-middleware-operator}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: olares-middleware-operator}
+subjects:
+  - {kind: ServiceAccount, name: middleware-operator, namespace: os-platform}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: olares-middleware-maintenance, namespace: os-platform}
+rules:
+  {{- if not .Values.trafficMiddleware }}
+  # The bootstrap operator initializes the database credentials. The
+  # post-Citus rollout removes its create permission.
+  - {apiGroups: [""], resources: [secrets], verbs: [create]}
+  {{- end }}
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [pgcluster-admin, redix-cluster-admin, nats-secrets, lldap-pg-secrets, argopg-secrets, ks-component-secrets, jfsnotify-secrets]
+    verbs: [get]
+  - apiGroups: [""]
+    resources: [configmaps, services]
+    verbs: [create, update, patch, delete]
+  - apiGroups: [apps]
+    resources: [statefulsets, statefulsets/scale]
+    verbs: [get, create, update, patch, delete]
+  - apiGroups: [apps]
+    resources: [deployments]
+    verbs: [update]
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [delete]
+  - apiGroups: [batch]
+    resources: [jobs]
+    verbs: [create, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: olares-middleware-maintenance, namespace: os-platform}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: olares-middleware-maintenance}
+subjects:
+  - {kind: ServiceAccount, name: middleware-operator, namespace: os-platform}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: olares-middleware-inputs, namespace: os-framework}
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [app-service-nats-secret, authelia-secrets, backup-nats-secret, download-secrets, files-secrets, files-nats-secrets, market-pg-secrets, market-backend-nats-secret, notifications-secrets, seafile-secrets, seahub-nats-secrets, search3-secrets, search-server-nats-secret, vault-secrets, vault-server-nats-secret]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: olares-middleware-inputs, namespace: os-framework}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: olares-middleware-inputs}
+subjects:
+  - {kind: ServiceAccount, name: middleware-operator, namespace: os-platform}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: olares-middleware-inputs, namespace: os-network}
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [headscale-postgres-secret, headscale-user-sync-nats-secret]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: olares-middleware-inputs, namespace: os-network}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: olares-middleware-inputs}
+subjects:
+  - {kind: ServiceAccount, name: middleware-operator, namespace: os-platform}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: olares-middleware-inputs, namespace: os-protected}
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [infisical-postgres]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: olares-middleware-inputs, namespace: os-protected}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: olares-middleware-inputs}
+subjects:
+  - {kind: ServiceAccount, name: middleware-operator, namespace: os-platform}
+---
+# Bound only by the tenant system-apps release in its matching namespace.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: olares-middleware-user-space}
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [user-service-nats-secret]
+    verbs: [get]
+---
+# Bound only by the tenant system-apps release in its matching namespace.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: olares-middleware-user-system}
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [zinc-files-secrets, files-frontend-nats-secrets, user-service-secrets, jfsnotify-secrets]
+    verbs: [get]

@@ -10,7 +10,9 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/beclab/Olares/framework/app-service/pkg/access"
 	"github.com/beclab/Olares/framework/app-service/pkg/admission"
+	srr "github.com/beclab/Olares/framework/app-service/pkg/gateway/v1alpha1"
 	"github.com/beclab/Olares/framework/app-service/pkg/utils"
 	"github.com/beclab/Olares/framework/app-service/pkg/webhook"
 	appv1alpha1 "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
@@ -51,13 +53,17 @@ func run(ctx context.Context) error {
 	ctx, stopProcess := context.WithCancel(ctx)
 	defer stopProcess()
 	scheme := runtime.NewScheme()
-	for _, add := range []func(*runtime.Scheme) error{clientgoscheme.AddToScheme, appv1alpha1.AddToScheme, sysv1alpha1.AddToScheme, iamv1alpha2.AddToScheme} {
+	for _, add := range []func(*runtime.Scheme) error{clientgoscheme.AddToScheme, appv1alpha1.AddToScheme, sysv1alpha1.AddToScheme, iamv1alpha2.AddToScheme, srr.AddToScheme} {
 		if err := add(scheme); err != nil {
 			return err
 		}
 	}
 	c, err := client.New(config, client.Options{Scheme: scheme})
 	if err != nil {
+		return err
+	}
+	automatic := os.Getenv("TRAFFIC_GUARD_UID") == "auto"
+	if err := access.ResolveInstallation(ctx, c, "TRAFFIC_GUARD_UID"); err != nil {
 		return err
 	}
 	initCtx, stopInit := context.WithTimeout(ctx, 60*time.Second)
@@ -86,7 +92,13 @@ func run(ctx context.Context) error {
 		return err
 	}
 	s.OnStarted = func(ctx context.Context) error {
-		return admission.RegisterOnStart(ctx, wh.Register)
+		if err := admission.RegisterOnStart(ctx, wh.Register); err != nil {
+			return err
+		}
+		if automatic {
+			go wh.SyncAccess(ctx, c)
+		}
+		return nil
 	}
 	serverErr := make(chan error, 1)
 	go func() { serverErr <- s.Run(ctx) }()

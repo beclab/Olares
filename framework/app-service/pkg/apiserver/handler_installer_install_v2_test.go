@@ -81,7 +81,6 @@ func baseInstallReq() *api.InstallRequest {
 
 func baseInstallOpts() installV2Options {
 	return installV2Options{
-		Token:        "sa-token",
 		MarketSource: "market-a",
 		ChartOwner:   "alice",
 		ExtraLabels:  nil,
@@ -135,7 +134,6 @@ func TestInstallV2_CreatesFreshAM(t *testing.T) {
 	}
 
 	wantAnn := map[string]string{
-		api.AppTokenKey:                     "sa-token",
 		api.AppRepoURLKey:                   "https://example.com/charts",
 		api.AppVersionKey:                   "1.2.3",
 		api.AppMarketSourceKey:              "market-a",
@@ -254,10 +252,9 @@ func TestInstallV2_PatchesReinstallableAM(t *testing.T) {
 	if v := got.Annotations["unrelated.example.com/keep-me"]; v != "yes" {
 		t.Errorf("unrelated annotation lost: got %q", v)
 	}
-	// AppTokenKey annotation was overwritten (not appended) with the
-	// new value.
-	if v := got.Annotations[api.AppTokenKey]; v != "sa-token" {
-		t.Errorf("Annotations[%q] = %q, want %q", api.AppTokenKey, v, "sa-token")
+	// A reinstall must also erase a legacy credential.
+	if _, ok := got.Annotations[api.AppTokenKey]; ok {
+		t.Fatal("reinstall retained the legacy credential")
 	}
 	requireDurableRequestID(t, got.Annotations)
 }

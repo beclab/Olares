@@ -3,12 +3,12 @@ package routecontrol
 import (
 	"context"
 	"fmt"
+	"os"
 	"reflect"
 	"strings"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
-	networkingv1 "k8s.io/api/networking/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -27,7 +27,6 @@ const (
 	ManagedByValue         = "app-service"
 	InstanceLabel          = "app.kubernetes.io/instance"
 	TimeoutFloorAnnotation = "app-service.olares.com/timeout-floor"
-	NetworkPolicyName      = "app-gateway-shared-ingress-np"
 	defaultGatewayNS       = "os-gateway"
 	defaultGatewayName     = "app-gateway"
 	defaultGatewaySectN    = "https"
@@ -93,11 +92,11 @@ type ReconcileResult struct {
 	HTTPRouteName string
 }
 
-// ReconcileSharedRoute applies the HTTPRoute (and companion NetworkPolicy +
+// ReconcileSharedRoute applies the HTTPRoute (and companion
 // ReferenceGrant + Linkerd mesh inject) for one SRR.
 //
 //   - routeMode=direct  -> remove route objects, Ready=True/DirectMode
-//   - routeMode=gateway -> ensure HTTPRoute + NetworkPolicy + mesh inject, Ready per outcome
+//   - routeMode=gateway -> ensure HTTPRoute + mesh inject, Ready per outcome
 func ReconcileSharedRoute(ctx context.Context, c client.Client, gw GatewayRef, srr *srrv1alpha1.SharedRouteRegistry) (ReconcileResult, error) {
 	if srr == nil {
 		return ReconcileResult{}, fmt.Errorf("srr is nil")
@@ -106,12 +105,6 @@ func ReconcileSharedRoute(ctx context.Context, c client.Client, gw GatewayRef, s
 	case srrv1alpha1.RouteModeDirect:
 		if err := deleteHTTPRoute(ctx, c, srr); err != nil {
 			return ReconcileResult{}, fmt.Errorf("delete HTTPRoute: %w", err)
-		}
-		if err := deleteNetworkPolicy(ctx, c, srr); err != nil {
-			return ReconcileResult{}, fmt.Errorf("delete NetworkPolicy: %w", err)
-		}
-		if err := deleteSharedLinkerdMeshNetworkPolicy(ctx, c, srr); err != nil {
-			return ReconcileResult{}, fmt.Errorf("delete shared linkerd mesh NetworkPolicy: %w", err)
 		}
 		if err := deleteReferenceGrant(ctx, c, srr); err != nil {
 			return ReconcileResult{}, fmt.Errorf("delete ReferenceGrant: %w", err)
@@ -126,13 +119,17 @@ func ReconcileSharedRoute(ctx context.Context, c client.Client, gw GatewayRef, s
 		if disableNS == "" {
 			disableNS = srr.Namespace
 		}
-		if err := ensureSharedNamespaceLinkerdInject(ctx, c, disableNS, false); err != nil {
+		needed, err := hasOtherGatewayModeSRRForUpstream(ctx, c, srr, disableNS)
+		if err != nil {
+			return ReconcileResult{}, err
+		}
+		if err := ensureSharedNamespaceLinkerdInject(ctx, c, disableNS, needed); err != nil {
 			return ReconcileResult{}, fmt.Errorf("disable shared namespace linkerd inject: %w", err)
 		}
 		return ReconcileResult{
 			Status:  metav1.ConditionTrue,
 			Reason:  ReasonDirectMode,
-			Message: "Direct mode: HTTPRoute and NetworkPolicy removed.",
+			Message: "Direct mode: HTTPRoute removed.",
 		}, nil
 	case "", srrv1alpha1.RouteModeGateway:
 		return reconcileGatewayMode(ctx, c, gw, srr)
@@ -187,14 +184,7 @@ func reconcileGatewayMode(ctx context.Context, c client.Client, gw GatewayRef, s
 	if err := applyReferenceGrant(ctx, c, srr, upstreamNS, srr.Spec.Upstream.ServiceName); err != nil {
 		return ReconcileResult{}, fmt.Errorf("apply ReferenceGrant: %w", err)
 	}
-	if err := applyNetworkPolicy(ctx, c, gw, srr, svc, port); err != nil {
-		return ReconcileResult{}, fmt.Errorf("apply NetworkPolicy: %w", err)
-	}
-	if err := applySharedLinkerdMeshNetworkPolicy(ctx, c, srr, svc); err != nil {
-		return ReconcileResult{}, fmt.Errorf("apply shared linkerd mesh NetworkPolicy: %w", err)
-	}
-	injectNS := networkPolicyNamespace(srr, svc)
-	if err := ensureSharedNamespaceLinkerdInject(ctx, c, injectNS, true); err != nil {
+	if err := ensureSharedNamespaceLinkerdInject(ctx, c, upstreamNS, true); err != nil {
 		return ReconcileResult{}, fmt.Errorf("enable shared namespace linkerd inject: %w", err)
 	}
 	if err := applySecurityPolicy(ctx, c, srr); err != nil {
@@ -206,7 +196,7 @@ func reconcileGatewayMode(ctx context.Context, c client.Client, gw GatewayRef, s
 	return ReconcileResult{
 		Status:        metav1.ConditionTrue,
 		Reason:        ReasonReconciled,
-		Message:       "HTTPRoute and NetworkPolicy reconciled",
+		Message:       "HTTPRoute reconciled",
 		HTTPRouteName: routeName,
 	}, nil
 }
@@ -237,6 +227,10 @@ func resolveServicePort(svc *corev1.Service, ref srrv1alpha1.UpstreamRef) (int32
 }
 
 func applyHTTPRoute(ctx context.Context, c client.Client, gw GatewayRef, srr *srrv1alpha1.SharedRouteRegistry, port int32) (string, error) {
+	return publishSharedRoute(ctx, c, gw, srr, port, true)
+}
+
+func publishSharedRoute(ctx context.Context, c client.Client, gw GatewayRef, srr *srrv1alpha1.SharedRouteRegistry, port int32, attach bool) (string, error) {
 	name := httpRouteName(srr)
 	hosts := HTTPRouteHostnames(srr.Spec.HostPatterns)
 	headerMatches := HTTPRouteHostHeaderMatches(srr.Spec.HostPatterns)
@@ -303,6 +297,9 @@ func applyHTTPRoute(ctx context.Context, c client.Client, gw GatewayRef, srr *sr
 			},
 		},
 	}
+	if !attach {
+		delete(rule, "backendRefs")
+	}
 	desired := &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": "gateway.networking.k8s.io/v1",
 		"kind":       "HTTPRoute",
@@ -331,6 +328,9 @@ func applyHTTPRoute(ctx context.Context, c client.Client, gw GatewayRef, srr *sr
 		return name, nil
 	case getErr != nil:
 		return "", getErr
+	}
+	if _, managed := os.LookupEnv("TRAFFIC_ENTRY_UID"); managed && (srr.UID == "" || !metav1.IsControlledBy(current, srr)) {
+		return "", fmt.Errorf("foreign shared HTTPRoute")
 	}
 	specChanged := !reflect.DeepEqual(current.Object["spec"], desired.Object["spec"])
 	prevFloor := strings.TrimSpace(current.GetAnnotations()[TimeoutFloorAnnotation])
@@ -546,109 +546,15 @@ func deleteHTTPRoute(ctx context.Context, c client.Client, srr *srrv1alpha1.Shar
 	obj.SetGroupVersionKind(schema.GroupVersionKind{Group: "gateway.networking.k8s.io", Version: "v1", Kind: "HTTPRoute"})
 	obj.SetName(httpRouteName(srr))
 	obj.SetNamespace(srr.Namespace)
-	if err := c.Delete(ctx, obj); err != nil && !apierrors.IsNotFound(err) {
+	if err := c.Get(ctx, client.ObjectKeyFromObject(obj), obj); err != nil {
+		return client.IgnoreNotFound(err)
+	}
+	if srr.UID == "" || !metav1.IsControlledBy(obj, srr) {
+		return fmt.Errorf("refusing to delete foreign HTTPRoute")
+	}
+	uid, rv := obj.GetUID(), obj.GetResourceVersion()
+	if err := c.Delete(ctx, obj, client.Preconditions{UID: &uid, ResourceVersion: &rv}); err != nil && !apierrors.IsNotFound(err) {
 		return err
-	}
-	return nil
-}
-
-// networkPolicyNamespace is the namespace where the ingress NetworkPolicy must
-// live. It follows the backend Service (upstream).
-func networkPolicyNamespace(srr *srrv1alpha1.SharedRouteRegistry, svc *corev1.Service) string {
-	if svc != nil && svc.Namespace != "" {
-		return svc.Namespace
-	}
-	if ns := srr.Spec.Upstream.ServiceNamespace; ns != "" {
-		return ns
-	}
-	return srr.Namespace
-}
-
-// networkPolicyNamespacesToClean returns namespaces that may hold a gateway NP
-// for this SRR (upstream plus the SRR namespace after cross-ns placement).
-func networkPolicyNamespacesToClean(srr *srrv1alpha1.SharedRouteRegistry) []string {
-	upstream := srr.Spec.Upstream.ServiceNamespace
-	if upstream == "" {
-		upstream = srr.Namespace
-	}
-	if upstream == srr.Namespace {
-		return []string{upstream}
-	}
-	return []string{upstream, srr.Namespace}
-}
-
-// applyNetworkPolicy reconciles a single ingress NetworkPolicy per upstream
-// namespace that admits app-gateway traffic into the shared workload namespace.
-// PodSelector and Ports are intentionally empty so any pod/port in the upstream
-// namespace is reachable from the gateway namespace.
-func applyNetworkPolicy(ctx context.Context, c client.Client, gw GatewayRef, srr *srrv1alpha1.SharedRouteRegistry, svc *corev1.Service, port int32) error {
-	npNS := networkPolicyNamespace(srr, svc)
-	desired := &networkingv1.NetworkPolicy{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      NetworkPolicyName,
-			Namespace: npNS,
-			Labels: map[string]string{
-				ManagedByLabel:             ManagedByValue,
-				RouteControlComponentLabel: RouteControlComponentValue,
-			},
-		},
-		Spec: networkingv1.NetworkPolicySpec{
-			PolicyTypes: []networkingv1.PolicyType{networkingv1.PolicyTypeIngress},
-			PodSelector: metav1.LabelSelector{},
-			Ingress: []networkingv1.NetworkPolicyIngressRule{
-				{
-					From: []networkingv1.NetworkPolicyPeer{
-						{
-							NamespaceSelector: &metav1.LabelSelector{
-								MatchLabels: map[string]string{
-									"kubernetes.io/metadata.name": gw.gatewayNamespace(),
-								},
-							},
-						},
-					},
-				},
-			},
-		},
-	}
-
-	current := &networkingv1.NetworkPolicy{}
-	err := c.Get(ctx, types.NamespacedName{Namespace: npNS, Name: NetworkPolicyName}, current)
-	switch {
-	case apierrors.IsNotFound(err):
-		return c.Create(ctx, desired)
-	case err != nil:
-		return err
-	}
-	current.Spec = desired.Spec
-	if current.Labels == nil {
-		current.Labels = map[string]string{}
-	}
-	current.Labels[ManagedByLabel] = ManagedByValue
-	delete(current.Labels, InstanceLabel)
-	current.SetOwnerReferences(nil)
-	return c.Update(ctx, current)
-}
-
-// deleteNetworkPolicy removes the per-NS shared ingress NP only when no other
-// gateway-mode SRR still targets the same upstream namespace.
-func deleteNetworkPolicy(ctx context.Context, c client.Client, srr *srrv1alpha1.SharedRouteRegistry) error {
-	for _, ns := range networkPolicyNamespacesToClean(srr) {
-		stillNeeded, err := hasOtherGatewayModeSRRForUpstream(ctx, c, srr, ns)
-		if err != nil {
-			return err
-		}
-		if stillNeeded {
-			continue
-		}
-		obj := &networkingv1.NetworkPolicy{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      NetworkPolicyName,
-				Namespace: ns,
-			},
-		}
-		if err := c.Delete(ctx, obj); err != nil && !apierrors.IsNotFound(err) {
-			return err
-		}
 	}
 	return nil
 }
@@ -660,7 +566,7 @@ func hasOtherGatewayModeSRRForUpstream(ctx context.Context, c client.Client, sel
 	}
 	for i := range list.Items {
 		other := &list.Items[i]
-		if other.UID == self.UID {
+		if other.DeletionTimestamp != nil || other.UID == self.UID {
 			continue
 		}
 		switch other.Spec.RouteMode {
@@ -703,7 +609,7 @@ func UpdateSRRStatus(ctx context.Context, c client.Client, srr *srrv1alpha1.Shar
 	if statusEqual(srr.Status, patched.Status) {
 		return nil
 	}
-	return c.Status().Patch(ctx, patched, client.MergeFrom(srr))
+	return c.Status().Patch(ctx, patched, client.MergeFromWithOptions(srr, client.MergeFromWithOptimisticLock{}))
 }
 
 func upsertCondition(in []metav1.Condition, c metav1.Condition) []metav1.Condition {

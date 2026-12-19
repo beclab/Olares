@@ -1,0 +1,188 @@
+package routecontrol
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	srr "github.com/beclab/Olares/framework/app-service/pkg/gateway/v1alpha1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/validation"
+)
+
+const (
+	marketBackend   = "market-desktop"
+	marketOpenPath  = "/app-store/api/v2/apps/open"
+	entryLabel      = "gateway.olares.io/entry-registry"
+	businessSection = "l4-mtls"
+	authSection     = "l4-authz"
+	authBackend     = "authelia-backend"
+	authNamespace   = "os-framework"
+	verifyPath      = "/api/verify"
+	desktopReady    = "DesktopEntryAuthorizationReady"
+)
+
+type systemTarget struct {
+	host, service string
+	port          int32
+}
+
+var systems = map[string]systemTarget{
+	"sys-auth":           {"auth.", "authelia-svc", 80},
+	"sys-desktop":        {"desktop.", "edge-desktop", 80},
+	"sys-wizard":         {"wizard.", "wizard", 80},
+	"sys-profile":        {"", "profile-service", 3000},
+	"sys-dashboard":      {"dashboard.", "dashboard-service", 80},
+	"sys-control-hub":    {"control-hub.", "control-hub-service", 80},
+	"sys-profile-editor": {"profile.", "profile-service", 80},
+	"sys-headscale":      {"headscale.", "headscale-svc", 80},
+	"sys-settings":       {"settings.", "settings-service", 80},
+	"sys-files":          {"files.", "files-fe-service", 80},
+	"sys-vault":          {"vault.", "vault-service", 80},
+	"sys-market":         {"market.", "appstore-fe-service", 80},
+	"sys-share":          {"share.", "share-fe-service", 80},
+}
+
+// EntryBinding is a short-lived attestation of the enrolled route, receiver
+// and its mesh dependencies. The SRR spec (pinned by UID and generation)
+// remains the single source of host and backend configuration.
+type EntryBinding struct {
+	MarketUID, LaunchUID, MarketGrantUID        types.UID
+	Settings                                    [len(settingsTargets)]settingsBinding `json:",omitzero"`
+	Owner, Zone                                 string
+	OwnerUID, CreatorUID                        types.UID
+	NamespaceUID, ServiceUID, AuthUID, GrantUID types.UID
+	Generation                                  int64
+	Until                                       time.Time
+}
+
+type entryPlan struct {
+	business, auth, policy *unstructured.Unstructured
+}
+
+func entryBackend(ns, name string, port int32) map[string]any {
+	return map[string]any{"group": "", "kind": "Service", "namespace": ns, "name": name, "port": int64(port), "weight": int64(1)}
+}
+
+// L4 owns the request deadline. The l4-mtls ClientTrafficPolicy bounds idle streams.
+func businessTimeouts() map[string]any {
+	return map[string]any{"request": "0s", "backendRequest": "0s"}
+}
+
+func (b EntryBinding) compile(r *srr.SharedRouteRegistry, now time.Time) (entryPlan, error) {
+	ref := r.Spec.Upstream
+	if b.OwnerUID == "" || r.UID == "" || r.Generation <= 0 || b.Generation != r.Generation || r.DeletionTimestamp != nil || b.NamespaceUID == "" || b.ServiceUID == "" ||
+		now.IsZero() || !now.Before(b.Until) || r.Spec.EntranceClass != srr.EntranceClassApplication || r.Spec.RouteMode != srr.RouteModeGateway ||
+		len(validation.IsDNS1123Label(b.Owner)) != 0 || len(validation.IsDNS1123Subdomain(b.Zone)) != 0 ||
+		r.Annotations["gateway.olares.io/extauth-user"] != b.Owner || len(r.Spec.HostPatterns) == 0 ||
+		(ref.ServiceNamespace != "" && ref.ServiceNamespace != r.Namespace) || len(validation.IsDNS1035Label(ref.ServiceName)) != 0 ||
+		ref.Port < 1 || ref.Port > 65535 || ref.PortName != "" {
+		return entryPlan{}, fmt.Errorf("unbound Entry registry")
+	}
+	system, fixed := systems[r.Name]
+	if b.CreatorUID != "" {
+		if r.Name != "sys-wizard" {
+			return entryPlan{}, fmt.Errorf("guest is limited to activation")
+		}
+		system.host = "wizard-" + b.Owner + "."
+	}
+	if fixed && (r.Namespace != "user-space-"+b.Owner || r.Labels["gateway.olares.io/system-plane"] != "true" ||
+		r.Labels[ManagedByLabel] != ManagedByValue || ref.ServiceName != system.service || ref.Port != system.port) {
+		return entryPlan{}, fmt.Errorf("system receiver differs from release")
+	}
+	hosts := slices.Clone(r.Spec.HostPatterns)
+	slices.Sort(hosts)
+	local, _, _ := strings.Cut(b.Zone, ".")
+	for idx, host := range hosts {
+		if len(validation.IsDNS1123Subdomain(host)) != 0 || idx > 0 && hosts[idx-1] == host ||
+			fixed && host != system.host+b.Zone && host != system.host+local+".olares.local" {
+			return entryPlan{}, fmt.Errorf("invalid Entry authority")
+		}
+	}
+	if fixed && !slices.Contains(hosts, system.host+b.Zone) {
+		return entryPlan{}, fmt.Errorf("missing primary authority")
+	}
+	public := r.Name == "sys-auth" || r.Name == "sys-wizard"
+	if !public && (b.AuthUID == "" || b.GrantUID == "") {
+		return entryPlan{}, fmt.Errorf("missing verification receiver")
+	}
+	route := func(name, section, path string, target map[string]any, filters ...any) *unstructured.Unstructured {
+		o := &unstructured.Unstructured{}
+		o.SetGroupVersionKind(gatewayGVK.GroupVersion().WithKind("HTTPRoute"))
+		o.SetName(name)
+		o.SetNamespace(r.Namespace)
+		setOwnerSRR(o, r)
+		o.SetLabels(map[string]string{entryLabel: string(r.UID)})
+		rule := map[string]any{"matches": []any{map[string]any{"path": map[string]any{"type": "PathPrefix", "value": path}}}, "backendRefs": []any{target}}
+		if section == businessSection {
+			rule["timeouts"] = businessTimeouts()
+		}
+		if len(filters) > 0 {
+			rule["filters"] = filters
+		}
+		parent := map[string]any{
+			"group": gatewayGVK.Group, "kind": "Gateway", "name": defaultGatewayName,
+			"namespace": defaultGatewayNS, "sectionName": section,
+		}
+		o.Object["spec"] = map[string]any{"parentRefs": []any{parent}, "rules": []any{rule}}
+		_ = unstructured.SetNestedStringSlice(o.Object, hosts, "spec", "hostnames")
+		return o
+	}
+	stamp := map[string]any{
+		"type":                  "RequestHeaderModifier",
+		"requestHeaderModifier": map[string]any{"set": []any{map[string]any{"name": "X-BFL-USER", "value": b.Owner}}},
+	}
+	target := entryBackend(r.Namespace, ref.ServiceName, ref.Port)
+	if public {
+		return entryPlan{business: route(r.Name, businessSection, "/", target, stamp)}, nil
+	}
+	verifier := entryBackend(authNamespace, authBackend, 9091)
+	rewrite := map[string]any{
+		"type":       "URLRewrite",
+		"urlRewrite": map[string]any{"path": map[string]any{"type": "ReplaceFullPath", "replaceFullPath": verifyPath}},
+	}
+	check := route(r.Name+"-l4-authz", authSection, verifyPath, verifier, rewrite, stamp)
+	policy := &unstructured.Unstructured{}
+	policy.SetGroupVersionKind(securityPolicyGVK)
+	policy.SetName(r.Name + "-entry-auth")
+	policy.SetNamespace(r.Namespace)
+	setOwnerSRR(policy, r)
+	policy.SetLabels(map[string]string{entryLabel: string(r.UID)})
+	policy.Object["spec"] = map[string]any{
+		"targetRef": map[string]any{"group": gatewayGVK.Group, "kind": "HTTPRoute", "name": r.Name},
+		"extAuth": map[string]any{
+			"failOpen":         false,
+			"headersToExtAuth": []any{"authorization", "cookie", "x-forwarded-for", "x-authorization", "accept", "x-original-url", "x-original-method"},
+			"http": map[string]any{
+				"pathOverride":     verifyPath + "/tenants/" + b.Owner,
+				"backendRefs":      []any{entryBackend(authNamespace, authBackend, 9091)},
+				"headersToBackend": []any{"x-bfl-user", "remote-user", "remote-groups"},
+			},
+		},
+	}
+	business := route(r.Name, businessSection, "/", target)
+	if r.Name == "sys-settings" {
+		if err := b.settingsRules(business, policy); err != nil {
+			return entryPlan{}, err
+		}
+	}
+	if r.Name == "sys-market" {
+		if b.MarketUID == "" || b.MarketGrantUID == "" || b.LaunchUID == "" {
+			return entryPlan{}, fmt.Errorf("missing Market launch binding")
+		}
+		// Keep the session token on the authenticated gateway hop. The
+		// desktop catalog proxy deliberately strips credentials.
+		rules, _, _ := unstructured.NestedSlice(business.Object, "spec", "rules")
+		rules = append(rules, map[string]any{
+			"matches":     []any{map[string]any{"method": "POST", "path": map[string]any{"type": "Exact", "value": marketOpenPath}}},
+			"backendRefs": []any{entryBackend(authNamespace, marketBackend, 81)},
+			"timeouts":    businessTimeouts(),
+		})
+		if err := unstructured.SetNestedSlice(business.Object, rules, "spec", "rules"); err != nil {
+			return entryPlan{}, err
+		}
+	}
+	return entryPlan{business: business, auth: check, policy: policy}, nil
+}

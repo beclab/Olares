@@ -23,6 +23,10 @@ spec:
         app: system-provider
         io.bytetrade.app: "true"
         provider: "true"
+      annotations:
+        linkerd.io/inject: enabled
+        config.linkerd.io/default-inbound-policy: all-authenticated
+        config.linkerd.io/proxy-enable-native-sidecar: "true"
     spec:
       containers:
         - name: provider-proxy
@@ -43,7 +47,6 @@ spec:
             limits:
               cpu: "500m"
               memory: 350Mi
-          resources: {}
           terminationMessagePath: /dev/termination-log
           terminationMessagePolicy: File
         - name: system-apps

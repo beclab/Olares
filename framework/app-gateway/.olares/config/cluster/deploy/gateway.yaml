@@ -12,6 +12,18 @@ spec:
       group: gateway.envoyproxy.io
       kind: EnvoyProxy
       name: app-gateway-envoy-proxy
+  tls:
+    frontend:
+      default: {}
+      perPort:
+        {{- range $port := list 8443 9444 }}
+        - port: {{ $port }}
+          tls:
+            validation:
+              mode: AllowValidOnly
+              caCertificateRefs:
+                - {group: "", kind: Secret, name: olares-l4-agw-mtls}
+        {{- end }}
   listeners:
     - name: http
       protocol: HTTP
@@ -19,17 +31,40 @@ spec:
       allowedRoutes:
         namespaces:
           from: All
-    - name: https
+    # app-service adds public HTTPS only after a viewer or custom certificate exists.
+    - name: l4-mtls
       protocol: HTTPS
-      port: 443
+      port: 8443
       allowedRoutes:
+        kinds:
+          - group: gateway.networking.k8s.io
+            kind: HTTPRoute
         namespaces:
-          from: All
+          from: Selector
+          selector:
+            matchLabels:
+              gateway.olares.io/entry-enabled: "true"
       tls:
         mode: Terminate
-        # Placeholder cert ref so the Gateway is accepted before app-service syncs
-        # the per-viewer entrance TLS Secret onto this listener.
         certificateRefs:
           - kind: Secret
             group: ""
-            name: app-gateway-tls
+            name: olares-l4-agw-mtls
+    - name: l4-authz
+      protocol: HTTPS
+      port: 9444
+      allowedRoutes:
+        kinds:
+          - group: gateway.networking.k8s.io
+            kind: HTTPRoute
+        namespaces:
+          from: Selector
+          selector:
+            matchLabels:
+              gateway.olares.io/entry-enabled: "true"
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - kind: Secret
+            group: ""
+            name: olares-l4-agw-mtls

@@ -4,13 +4,16 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"os"
 	"time"
 
+	"github.com/beclab/Olares/framework/app-service/pkg/access/projection"
 	"github.com/beclab/Olares/framework/app-service/pkg/constants"
 
 	restfulspec "github.com/emicklei/go-restful-openapi/v2"
 	"github.com/emicklei/go-restful/v3"
 	"github.com/go-openapi/spec"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/rest"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
@@ -73,6 +76,27 @@ func (s *APIServer) PrepareRun(ksHost string, kubeConfig *rest.Config, client cl
 	s.installAPIDocs()
 
 	s.Server.Handler = s.container
+	if pin, enabled := os.LookupEnv("TRAFFIC_DESKTOP_UID"); enabled {
+		installation := os.Getenv("TRAFFIC_INSTALLATION_UID")
+		if pin == "auto" {
+			pin = installation
+		}
+		if pin == "" || pin == "auto" || pin != installation {
+			return errors.New("desktop reads require the pinned traffic installation")
+		}
+		s.Server.Handler = apiHandler.marketRequests(apiHandler.desktopReads(s.container, types.UID(pin)), types.UID(pin))
+	}
+	if pin, enabled := os.LookupEnv("TRAFFIC_BFL_LIST_UID"); enabled {
+		if pin == "auto" {
+			pin = os.Getenv("TRAFFIC_INSTALLATION_UID")
+		}
+		if pin == "" || pin == "auto" || pin != os.Getenv("TRAFFIC_INSTALLATION_UID") {
+			return errors.New("BFL reads require the pinned traffic installation")
+		}
+		s.Server.Handler = bflAppList(s.Server.Handler, func(ctx context.Context, peer string) string {
+			return projection.BFLOwner(ctx, apiHandler.identityReader, types.UID(pin), peer, time.Now())
+		})
+	}
 
 	return nil
 }

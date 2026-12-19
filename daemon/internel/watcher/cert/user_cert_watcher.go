@@ -3,6 +3,7 @@ package cert
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/beclab/Olares/daemon/internel/watcher"
@@ -60,7 +61,7 @@ func (u *userCertWatcher) Watch(ctx context.Context) {
 				continue
 			}
 
-			// Check if the certificate will expire within 10 days
+			// Check if the certificate will expire within five days.
 			if expiredTime.Before(time.Now().Add(5 * 24 * time.Hour)) {
 				klog.Info("user cert expired, ", user.GetName())
 				err = createOrUpdateJob(ctx, kubeClient, namespace)
@@ -75,6 +76,10 @@ func (u *userCertWatcher) Watch(ctx context.Context) {
 }
 
 func createOrUpdateJob(ctx context.Context, kubeClient kubernetes.Interface, namespace string) error {
+	mesh, err := hasCertRefreshServiceAccount(ctx, kubeClient, namespace)
+	if err != nil {
+		return err
+	}
 	currentJob, err := kubeClient.BatchV1().Jobs(namespace).Get(ctx, jobDownloadUserCert.Name, metav1.GetOptions{})
 	if err != nil {
 		if kubeErr.IsNotFound(err) {
@@ -99,8 +104,7 @@ func createOrUpdateJob(ctx context.Context, kubeClient kubernetes.Interface, nam
 		}
 	}
 
-	job := jobDownloadUserCert.DeepCopy()
-	job.Namespace = namespace
+	job := newDownloadUserCertJob(namespace, mesh)
 	_, err = kubeClient.BatchV1().Jobs(job.Namespace).Create(ctx, job, metav1.CreateOptions{})
 	if err != nil {
 		return fmt.Errorf("failed to create job: %w", err)
@@ -108,6 +112,47 @@ func createOrUpdateJob(ctx context.Context, kubeClient kubernetes.Interface, nam
 
 	klog.Info("Job created: ", job.Name)
 	return nil
+}
+
+const certRefreshServiceAccount = "bfl-cert-refresh"
+
+func hasCertRefreshServiceAccount(ctx context.Context, kubeClient kubernetes.Interface, namespace string) (bool, error) {
+	account, err := kubeClient.CoreV1().ServiceAccounts(namespace).Get(ctx, certRefreshServiceAccount, metav1.GetOptions{})
+	if kubeErr.IsNotFound(err) {
+		// The node daemon can be upgraded before the tenant's launcher.
+		// Only the original unmeshed 1.12.9 StatefulSet may use the old Job.
+		bfl, e := kubeClient.AppsV1().StatefulSets(namespace).Get(ctx, "bfl", metav1.GetOptions{})
+		if e != nil {
+			return false, fmt.Errorf("resolve launcher for certificate refresh: %w", e)
+		}
+		if bfl.UID != "" && bfl.DeletionTimestamp == nil && bfl.Spec.Template.Spec.ServiceAccountName == "bytetrade-controller" &&
+			bfl.Spec.Template.Annotations["linkerd.io/inject"] == "" &&
+			bfl.Annotations["meta.helm.sh/release-namespace"] == namespace && bfl.Annotations["meta.helm.sh/release-name"] == "launcher-"+strings.TrimPrefix(namespace, "user-space-") {
+			return false, nil
+		}
+	}
+	if err != nil {
+		return false, fmt.Errorf("get BFL certificate refresh ServiceAccount: %w", err)
+	}
+	if account.DeletionTimestamp != nil || account.UID == "" {
+		return false, fmt.Errorf("unavailable certificate refresh account in %s", namespace)
+	}
+	return true, nil
+}
+
+func newDownloadUserCertJob(namespace string, mesh bool) *batchv1.Job {
+	job := jobDownloadUserCert.DeepCopy()
+	job.Namespace = namespace
+	if mesh {
+		job.Spec.Template.Spec.ServiceAccountName = certRefreshServiceAccount
+		job.Spec.Template.Labels = map[string]string{"app.kubernetes.io/name": certRefreshServiceAccount}
+		job.Spec.Template.Annotations = map[string]string{
+			"linkerd.io/inject":                             "enabled",
+			"config.linkerd.io/default-inbound-policy":      "deny",
+			"config.linkerd.io/proxy-enable-native-sidecar": "true",
+		}
+	}
+	return job
 }
 
 var jobDownloadUserCert = batchv1.Job{
@@ -126,7 +171,7 @@ var jobDownloadUserCert = batchv1.Job{
 						Command: []string{"wget",
 							"--header",
 							"X-FROM-CRONJOB: true",
-							"-qSO -",
+							"-qS", "-O", "/dev/null",
 							"http://bfl/bfl/backend/v1/re-download-cert",
 						},
 					},

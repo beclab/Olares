@@ -1,0 +1,158 @@
+package projection
+
+import (
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+
+	"github.com/beclab/Olares/framework/app-service/pkg/access"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/util/validation"
+)
+
+const gatewayGroup = "gateway.networking.k8s.io"
+
+type Grant struct {
+	Listener           Listener
+	Match              access.HTTPMatch
+	Namespace, Account string
+}
+
+type routeGroup struct {
+	listener   Listener
+	match      object
+	identities map[string]object
+	tenant     string
+}
+
+func (g Grant) canonical() Grant {
+	if g.Match.PathType == "Exact" {
+		g.Match.PathType = ""
+	}
+	return g
+}
+
+const tenantDevices = "^/vault/trust_device/[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
+const tenantReset = "^/api/reset/[a-z0-9]([-a-z0-9]*[a-z0-9])?/password$"
+const marketCancel = "^/app-service/v1/apps/[a-z0-9]([a-z0-9-]*[a-z0-9])?/cancel$"
+
+// Tenant-dependent predicates must participate in the route identity.
+// Combining identities before binding the path or header would give one
+// tenant every other tenant's route.
+func (g Grant) tenant() string {
+	if g.Listener.Namespace != "os-framework" {
+		return ""
+	}
+	owner, ok := strings.CutPrefix(g.Namespace, "user-space-")
+	if !ok || owner == "" {
+		return ""
+	}
+	app := g.Listener.Selector["app"]
+	if (app == "authelia-backend" && g.Listener.Port == 9091 && g.Match.Path == tenantReset) ||
+		(app == "vault-server" && g.Listener.Port == 3010 && g.Match.Path == tenantDevices) ||
+		(app == "appstore" && g.Listener.Port == 8080) {
+		return owner
+	}
+	return ""
+}
+
+const tenantAnnotation = access.Group + "/route-tenant"
+
+func (g Grant) routeName() string {
+	base := objectName("route", []any{g.Listener.name(), g.canonical().Match})
+	if owner := g.tenant(); owner != "" {
+		return tenantRoute(base, owner)
+	}
+	return base
+}
+
+func tenantRoute(base, owner string) string { return objectName("route", []string{base, owner}) }
+
+// Mesh compiles a complete listener inventory and the current grants.
+// Authentication is scoped to a single approved route, never to the Server.
+func Mesh(listeners []Listener, grants []Grant) ([]unstructured.Unstructured, error) {
+	result, err := Servers(listeners)
+	if err != nil {
+		return nil, err
+	}
+	known := map[string]Listener{}
+	for _, l := range listeners {
+		known[l.name()] = l
+	}
+	groups := map[string]*routeGroup{}
+	for _, g := range grants {
+		l, ok := known[g.Listener.name()]
+		if !ok || !maps.Equal(l.Selector, g.Listener.Selector) {
+			return nil, fmt.Errorf("unknown grant listener")
+		}
+		if len(validation.IsDNS1123Label(g.Namespace)) > 0 || len(validation.IsDNS1123Subdomain(g.Account)) > 0 {
+			return nil, fmt.Errorf("invalid workload identity")
+		}
+		key := g.routeName()
+		if groups[key] == nil {
+			kind, value, err := g.Match.GatewayPath()
+			if err != nil {
+				return nil, err
+			}
+			match := object{"method": g.Match.Method, "path": object{"type": kind, "value": value}}
+			if owner := g.tenant(); owner != "" {
+				if len(validation.IsDNS1123Label(owner)) != 0 {
+					return nil, fmt.Errorf("invalid tenant")
+				}
+				switch value {
+				case tenantDevices:
+					match["path"] = object{"type": "Exact", "value": "/vault/trust_device/" + owner}
+				case tenantReset:
+					match["path"] = object{"type": "Exact", "value": "/api/reset/" + owner + "/password"}
+				default:
+					match["headers"] = []any{object{"type": "Exact", "name": "X-Bfl-User", "value": owner}}
+				}
+			}
+			if value == marketCancel && g.Match.Method == "POST" {
+				match["queryParams"] = []any{object{"type": "Exact", "name": "type", "value": "operate"}}
+			}
+			groups[key] = &routeGroup{l, match, map[string]object{}, g.tenant()}
+		}
+		groups[key].identities[g.Namespace+"/"+g.Account] = object{"kind": "ServiceAccount", "namespace": g.Namespace, "name": g.Account}
+	}
+	// A tenant's exact device route takes precedence over the Gateway regex.
+	// Include the Gateway only while its independent grant is active.
+	for _, g := range grants {
+		if g.Match.Path != tenantDevices || g.tenant() == "" {
+			continue
+		}
+		gateway := g
+		gateway.Namespace, gateway.Account = "os-gateway", "app-gateway-proxy"
+		id := gateway.Namespace + "/" + gateway.Account
+		if shared := groups[gateway.routeName()]; shared != nil && shared.identities[id] != nil {
+			groups[g.routeName()].identities[id] = shared.identities[id]
+		}
+	}
+	for _, key := range slices.Sorted(maps.Keys(groups)) {
+		group := groups[key]
+		ns := group.listener.Namespace
+		parent := object{"group": policyGroup, "kind": "Server", "name": group.listener.name()}
+		route := resource(gatewayGroup+"/v1", "HTTPRoute", ns, key, object{"parentRefs": []any{parent}, "rules": []any{object{"matches": []any{group.match}}}})
+		refs := make([]any, 0, len(group.identities))
+		for _, id := range slices.Sorted(maps.Keys(group.identities)) {
+			refs = append(refs, group.identities[id])
+		}
+		authn := resource(policyGroup+"/v1alpha1", "MeshTLSAuthentication", ns, key, object{"identityRefs": refs})
+		authz := authorization(ns, key)
+		if group.tenant != "" {
+			for _, o := range []*unstructured.Unstructured{&route, &authn, &authz} {
+				o.SetAnnotations(map[string]string{tenantAnnotation: group.tenant})
+			}
+		}
+		result = append(result, route, authn, authz)
+	}
+	return result, nil
+}
+
+func authorization(ns, key string) unstructured.Unstructured {
+	return resource(policyGroup+"/v1alpha1", "AuthorizationPolicy", ns, key, object{
+		"targetRef":                  object{"group": gatewayGroup, "kind": "HTTPRoute", "name": key},
+		"requiredAuthenticationRefs": []any{object{"group": policyGroup, "kind": "MeshTLSAuthentication", "name": key}},
+	})
+}

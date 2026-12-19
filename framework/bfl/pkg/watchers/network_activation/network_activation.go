@@ -2,7 +2,10 @@ package network_activation
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"os"
+	"regexp"
 	"strconv"
 	"time"
 
@@ -13,11 +16,14 @@ import (
 	"bytetrade.io/web3os/bfl/pkg/constants"
 	"bytetrade.io/web3os/bfl/pkg/utils"
 	"bytetrade.io/web3os/bfl/pkg/utils/certmanager"
+	"bytetrade.io/web3os/bfl/pkg/utils/wizard"
 	"bytetrade.io/web3os/bfl/pkg/watchers"
 
 	iamV1alpha2 "github.com/beclab/api/iam/v1alpha2"
+	appsv1 "k8s.io/api/apps/v1"
 	batchV1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	batchapply "k8s.io/client-go/applyconfigurations/batch/v1"
@@ -60,7 +66,7 @@ func (s *Subscriber) Handler() cache.ResourceEventHandler {
 			if u.Name != constants.Username {
 				return false
 			}
-			return isNetworkActivating(u)
+			return isNetworkActivating(u) || reconcileExistingEntry(u) || completedWizard(u)
 		},
 		Handler: cache.ResourceEventHandlerFuncs{
 			AddFunc:    handle,
@@ -84,8 +90,19 @@ func (s *Subscriber) Do(ctx context.Context, obj interface{}, _ watchers.Action)
 	if err != nil {
 		return fmt.Errorf("get user failed: %w", err)
 	}
-	if !isNetworkActivating(current) {
+	if current.UID != u.UID || current.DeletionTimestamp != nil {
 		return nil
+	}
+	var cleanupErr error
+	if completedWizard(current) {
+		cleanupErr = wizard.Cleanup(ctx, s.client.CtrlClient(), current.UID)
+	}
+	if reconcileExistingEntry(current) {
+		// An upgrade must not rerun certificate issuance or the setup wizard.
+		return errors.Join(s.ensureL4ProxyDeployment(ctx), cleanupErr)
+	}
+	if !isNetworkActivating(current) {
+		return cleanupErr
 	}
 
 	terminusName := current.Annotations[constants.UserAnnotationTerminusNameKey]
@@ -157,6 +174,21 @@ func (s *Subscriber) markSuccess(ctx context.Context, user *iamV1alpha2.User, zo
 	})
 }
 
+func reconcileExistingEntry(user *iamV1alpha2.User) bool {
+	if user == nil || user.DeletionTimestamp != nil || user.Name != constants.Username || user.Name == "" ||
+		os.Getenv("TRAFFIC_ENTRY_DEPLOYMENT_UID") == "" || user.Annotations[constants.UserAnnotationZoneKey] == "" ||
+		user.Annotations[constants.UserAnnotationIsEphemeral] != "false" {
+		return false
+	}
+	state := constants.WizardStatus(user.Annotations[constants.UserTerminusWizardStatus])
+	return state == constants.WaitResetPassword || state == constants.Completed
+}
+
+func completedWizard(user *iamV1alpha2.User) bool {
+	return user != nil && user.Name == constants.Username && user.DeletionTimestamp == nil &&
+		user.Annotations[constants.UserTerminusWizardStatus] == string(constants.Completed)
+}
+
 func isNetworkActivating(user *iamV1alpha2.User) bool {
 	if user == nil {
 		return false
@@ -187,18 +219,100 @@ func (s *Subscriber) ensureL4ProxyDeployment(ctx context.Context) error {
 	namespace := utils.EnvOrDefault("L4_PROXY_NAMESPACE", constants.OSSystemNamespace)
 	serviceAccount := utils.EnvOrDefault("L4_PROXY_SERVICE_ACCOUNT", constants.L4ProxyServiceAccountName)
 	portStr := utils.EnvOrDefault("L4_PROXY_LISTEN", constants.L4ListenSSLPort)
-	port, _ := strconv.Atoi(portStr)
-
-	deploy, err := s.client.Kubernetes().AppsV1().Deployments(namespace).Get(ctx, settingsv1alpha1.L4ProxyDeploymentName, metav1.GetOptions{})
-	if err != nil || deploy == nil {
-		// apply and requeue
+	port, err := strconv.Atoi(portStr)
+	if err != nil || port < 1 || port > 65535 {
+		return fmt.Errorf("invalid L4 port")
+	}
+	image, entry := os.LookupEnv("TRAFFIC_ENTRY_L4_IMAGE")
+	if entry && (namespace != "os-network" || !entryImage.MatchString(image)) {
+		return fmt.Errorf("invalid Entry deployment")
+	}
+	deployments := s.client.Kubernetes().AppsV1().Deployments(namespace)
+	deploy, err := deployments.Get(ctx, settingsv1alpha1.L4ProxyDeploymentName, metav1.GetOptions{})
+	if pin, upgrading := os.LookupEnv("TRAFFIC_ENTRY_DEPLOYMENT_UID"); upgrading {
+		if err != nil {
+			return err
+		}
+		if !entry || pin == "" || string(deploy.UID) != pin {
+			return fmt.Errorf("L4 upgrade target changed")
+		}
+	}
+	readOnly := os.Getenv("TRAFFIC_ENTRY_L4_READ_ONLY") == "true"
+	if !readOnly && apierrors.IsNotFound(err) {
 		apply := settingsv1alpha1.NewL4ProxyDeploymentApplyConfiguration(namespace, serviceAccount, port)
-		if _, e := s.client.Kubernetes().AppsV1().Deployments(namespace).Apply(ctx, &apply, metav1.ApplyOptions{Force: true, FieldManager: constants.ApplyPatchFieldManager}); e != nil {
-			return fmt.Errorf("apply l4 proxy failed: %w", e)
+		if entry {
+			pod := apply.Spec.Template.Spec
+			pod.WithServiceAccountName(settingsv1alpha1.L4ProxyDeploymentName).WithAutomountServiceAccountToken(true)
+			pod.Containers[0].WithImage(image).WithEnv(applyCorev1.EnvVar().WithName("TRAFFIC_ENTRY_MTLS").WithValue("true"))
+		}
+		if _, err = deployments.Apply(ctx, &apply, metav1.ApplyOptions{FieldManager: constants.ApplyPatchFieldManager}); err != nil {
+			return fmt.Errorf("apply l4 proxy failed: %w", err)
 		}
 		return fmt.Errorf("l4 proxy applied, waiting for ready")
 	}
+	if err != nil {
+		return err
+	}
+	if entry {
+		changed, err := upgradeEntry(deploy, image)
+		if err != nil {
+			return err
+		}
+		if changed {
+			if readOnly {
+				return fmt.Errorf("waiting for the admin launcher to migrate L4")
+			}
+			if _, err = deployments.Update(ctx, deploy, metav1.UpdateOptions{}); err != nil {
+				return err
+			}
+			return fmt.Errorf("waiting for L4 Entry rollout")
+		}
+		if deploy.Status.ObservedGeneration != deploy.Generation || deploy.Status.Replicas != settingsv1alpha1.L4ProxyDeploymentReplicas ||
+			deploy.Status.UpdatedReplicas != deploy.Status.Replicas || deploy.Status.AvailableReplicas != deploy.Status.Replicas {
+			return fmt.Errorf("stale L4 status")
+		}
+		return nil
+	}
 	return s.waitDeploymentReadyOnce(ctx, namespace, settingsv1alpha1.L4ProxyDeploymentName, settingsv1alpha1.L4ProxyDeploymentReplicas)
+}
+
+var entryTag = regexp.MustCompile("^beclab/l4-bfl-proxy:[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}$")
+var entryImage = regexp.MustCompile("^beclab/l4-bfl-proxy@sha256:[a-f0-9]{64}$")
+
+// A legacy Deployment must still be the BFL-owned host-network proxy. Keep
+// its resourceVersion so a concurrent upgrade cannot silently lose changes.
+func upgradeEntry(d *appsv1.Deployment, image string) (bool, error) {
+	name := settingsv1alpha1.L4ProxyDeploymentName
+	p := &d.Spec.Template.Spec
+	if d.Namespace != "os-network" || d.Name != name || d.UID == "" || d.ResourceVersion == "" || d.DeletionTimestamp != nil || d.Labels["app"] != name || d.Labels["tier"] != "bfl" ||
+		!entryImage.MatchString(image) || !p.HostNetwork || len(p.Containers) != 1 || p.Containers[0].Name != "proxy" || len(p.Containers[0].Command) == 0 || p.Containers[0].Command[0] != "/l4-bfl-proxy" ||
+		(p.ServiceAccountName != "os-network-internal" && p.ServiceAccountName != name) {
+		return false, fmt.Errorf("unexpected L4 deployment")
+	}
+	c := &p.Containers[0]
+	// The CLI owns image upgrades. Only migrate the selected release in place.
+	if c.Image != image && (c.Image != os.Getenv("TRAFFIC_ENTRY_L4_TAG") || !entryTag.MatchString(c.Image) || c.Image == "beclab/l4-bfl-proxy:latest") {
+		return false, fmt.Errorf("waiting for the release L4 image")
+	}
+	found := false
+	for _, e := range c.Env {
+		if e.Name == "TRAFFIC_ENTRY_MTLS" {
+			if found || e.Value != "true" || e.ValueFrom != nil {
+				return false, fmt.Errorf("invalid L4 Entry mode")
+			}
+			found = true
+		}
+	}
+	if found && p.ServiceAccountName == name && p.AutomountServiceAccountToken != nil && *p.AutomountServiceAccountToken {
+		return false, nil
+	}
+	if !found {
+		c.Env = append(c.Env, corev1.EnvVar{Name: "TRAFFIC_ENTRY_MTLS", Value: "true"})
+	}
+	p.ServiceAccountName = name
+	p.DeprecatedServiceAccount = name
+	p.AutomountServiceAccountToken = pointer.Bool(true)
+	return true, nil
 }
 
 func (s *Subscriber) waitDeploymentReadyOnce(ctx context.Context, ns, name string, replicas int32) error {
@@ -234,9 +348,6 @@ func (s *Subscriber) applySSLConfigMap(ctx context.Context, c *certmanager.Respo
 }
 
 func (s *Subscriber) applyRenewCertCronJob(ctx context.Context, expiredAt string) error {
-	forbidConcurrent := batchV1.ForbidConcurrent
-	restartOnFailure := corev1.RestartPolicyOnFailure
-
 	parsedTime, err := time.Parse(certmanager.CertExpiredDateTimeLayout, expiredAt)
 	if err != nil {
 		return fmt.Errorf("parse expired time err, %v", err)
@@ -245,7 +356,22 @@ func (s *Subscriber) applyRenewCertCronJob(ctx context.Context, expiredAt string
 	expiredTime := parsedTime.AddDate(0, 0, certmanager.DefaultAheadRenewalCertDays)
 	schedule := fmt.Sprintf(certmanager.ReDownloadCertCronJobScheduleFormat, expiredTime.Minute(), expiredTime.Hour(), expiredTime.Day(), int(expiredTime.Month()))
 
-	cronjob := batchapply.CronJob(certmanager.ReDownloadCertCronJobName, constants.Namespace)
+	account, err := s.client.Kubernetes().CoreV1().ServiceAccounts(constants.Namespace).Get(ctx, certmanager.RefreshServiceAccount, metav1.GetOptions{})
+	if err != nil {
+		return fmt.Errorf("get BFL certificate refresh ServiceAccount: %w", err)
+	}
+	if account.DeletionTimestamp != nil || account.UID == "" {
+		return fmt.Errorf("unavailable certificate refresh account in %s", constants.Namespace)
+	}
+	cronjob := renewCertCronJob(constants.Namespace, schedule)
+	_, err = s.client.Kubernetes().BatchV1().CronJobs(constants.Namespace).Apply(ctx, cronjob, metav1.ApplyOptions{FieldManager: constants.ApplyPatchFieldManager})
+	return err
+}
+
+func renewCertCronJob(namespace, schedule string) *batchapply.CronJobApplyConfiguration {
+	forbidConcurrent := batchV1.ForbidConcurrent
+	restartOnFailure := corev1.RestartPolicyOnFailure
+	cronjob := batchapply.CronJob(certmanager.ReDownloadCertCronJobName, namespace)
 	cronjob.Spec = &batchapply.CronJobSpecApplyConfiguration{
 		ConcurrencyPolicy:       &forbidConcurrent,
 		Schedule:                pointer.String(schedule),
@@ -253,21 +379,27 @@ func (s *Subscriber) applyRenewCertCronJob(ctx context.Context, expiredAt string
 	}
 	cronjob.Spec.JobTemplate = batchapply.JobTemplateSpec()
 	cronjob.Spec.JobTemplate.Spec = batchapply.JobSpec()
-	cronjob.Spec.JobTemplate.Spec.Template = applyCorev1.PodTemplateSpec()
-	cronjob.Spec.JobTemplate.Spec.Template.Spec = applyCorev1.PodSpec()
-	cronjob.Spec.JobTemplate.Spec.Template.Spec.RestartPolicy = &restartOnFailure
-	cronjob.Spec.JobTemplate.Spec.Template.Spec.Containers = []applyCorev1.ContainerApplyConfiguration{{
+	template := applyCorev1.PodTemplateSpec()
+	cronjob.Spec.JobTemplate.Spec.Template = template
+	template.WithLabels(map[string]string{"app.kubernetes.io/name": certmanager.RefreshServiceAccount}).
+		WithAnnotations(map[string]string{
+			"linkerd.io/inject":                             "enabled",
+			"config.linkerd.io/default-inbound-policy":      "deny",
+			"config.linkerd.io/proxy-enable-native-sidecar": "true",
+		})
+	template.Spec = applyCorev1.PodSpec().WithServiceAccountName(certmanager.RefreshServiceAccount)
+	template.Spec.RestartPolicy = &restartOnFailure
+	template.Spec.Containers = []applyCorev1.ContainerApplyConfiguration{{
 		Name:  pointer.String("trigger"),
 		Image: pointer.String("busybox:1.28"),
 		Command: []string{
 			"wget",
 			"--header",
 			"X-FROM-CRONJOB: true",
-			"-qSO - ",
-			fmt.Sprintf(certmanager.ReDownloadCertificateAPIFormat, constants.Namespace),
+			"-qS", "-O", "/dev/null",
+			fmt.Sprintf(certmanager.ReDownloadCertificateAPIFormat, namespace),
 		},
 	}}
 
-	_, err = s.client.Kubernetes().BatchV1().CronJobs(constants.Namespace).Apply(ctx, cronjob, metav1.ApplyOptions{FieldManager: constants.ApplyPatchFieldManager})
-	return err
+	return cronjob
 }

@@ -60,6 +60,11 @@ spec:
       - name: vault
 
 ---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: bfl-vault, namespace: {{ .Release.Namespace }}}
+automountServiceAccountToken: false
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -79,7 +84,12 @@ spec:
     metadata:
       labels:
         app: vault-server
+      annotations:
+        linkerd.io/inject: enabled
+        config.linkerd.io/default-inbound-policy: all-authenticated
+        config.linkerd.io/proxy-enable-native-sidecar: "true"
     spec:
+      serviceAccountName: bfl-vault
       priorityClassName: "system-cluster-critical"
       affinity:
         nodeAffinity:
@@ -258,4 +268,13 @@ spec:
           pub: allow
           sub: deny
     user: os-vault-server
-
+---
+# A ReferenceGrant is Service-wide. Expose only the meshed Settings listener.
+apiVersion: v1
+kind: Service
+metadata: {name: settings-vault, namespace: os-framework}
+spec:
+  type: ClusterIP
+  selector: {app: vault-server, linkerd.io/control-plane-ns: os-mesh}
+  ports:
+    - {name: http, port: 3010, targetPort: 3010, protocol: TCP, appProtocol: http}

@@ -3,18 +3,20 @@ package gateway
 import (
 	"context"
 	"fmt"
+	"os"
 	"strings"
+	"time"
 
+	"github.com/beclab/Olares/framework/app-service/pkg/cluster"
+	srrv1alpha1 "github.com/beclab/Olares/framework/app-service/pkg/gateway/v1alpha1"
 	appv1alpha1 "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
+	iam "github.com/beclab/api/iam/v1alpha2"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/klog/v2"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
-
-	"github.com/beclab/Olares/framework/app-service/pkg/cluster"
-	srrv1alpha1 "github.com/beclab/Olares/framework/app-service/pkg/gateway/v1alpha1"
 )
 
 // SharedRouteProducerReconciler turns shared gateway-mode Applications into
@@ -35,7 +37,11 @@ func (r *SharedRouteProducerReconciler) Reconcile(ctx context.Context, req recon
 		// Application gone: owner-ref GC removes the SRRs, nothing to do.
 		return reconcile.Result{}, client.IgnoreNotFound(err)
 	}
-	return reconcile.Result{}, r.reconcileApp(ctx, app)
+	result := reconcile.Result{}
+	if entryApplication(app) {
+		result.RequeueAfter = time.Minute
+	}
+	return result, r.reconcileApp(ctx, app)
 }
 
 func (r *SharedRouteProducerReconciler) reconcileApp(ctx context.Context, app *appv1alpha1.Application) error {
@@ -47,9 +53,9 @@ func (r *SharedRouteProducerReconciler) reconcileApp(ctx context.Context, app *a
 	// gateway annotation on the next Application event. The patch triggers
 	// another reconcile that then passes the opt-in check below.
 	if err := EnsureRouteModeAnnotation(ctx, r.Client, app); err != nil {
-		klog.Warningf("ensure gateway route-mode for app %s err=%v", app.Spec.Name, err)
+		return fmt.Errorf("ensure gateway route-mode for app %s: %w", app.Spec.Name, err)
 	}
-	if !IsOptedIn(app) {
+	if !IsOptedIn(app) && !entryApplication(app) {
 		return DeleteAllForApp(ctx, r.Client, app)
 	}
 
@@ -101,6 +107,17 @@ func (r *SharedRouteProducerReconciler) reconcileApp(ctx context.Context, app *a
 			spec.Upstream.ServiceNamespace, spec.Upstream.ServiceName, spec.Upstream.Port)
 	}
 
+	var zone string
+	if entryApplication(app) && len(app.Spec.Entrances) > 0 {
+		var owner iam.User
+		if err := r.Client.Get(ctx, client.ObjectKey{Name: app.Spec.Owner}, &owner); err != nil {
+			return err
+		}
+		zone = owner.Annotations["bytetrade.io/zone"]
+		if zone == "" || owner.UID == "" || owner.DeletionTimestamp != nil {
+			return fmt.Errorf("missing tenant zone")
+		}
+	}
 	for i := range app.Spec.Entrances {
 		entrance := app.Spec.Entrances[i]
 		if entrance.Name == "" {
@@ -119,6 +136,12 @@ func (r *SharedRouteProducerReconciler) reconcileApp(ctx context.Context, app *a
 			srrv1alpha1.EntranceClassApplication)
 		if err != nil {
 			return fmt.Errorf("build SRR spec for application entrance %q: %w", entrance.Name, err)
+		}
+		if zone != "" {
+			spec.HostPatterns, err = ApplicationAuthorities(app, i, zone)
+			if err != nil {
+				return err
+			}
 		}
 		name := ResourceNameForEntranceApp(appid, entrance.Name)
 		for _, hp := range spec.HostPatterns {
@@ -171,4 +194,8 @@ func (r *SharedRouteProducerReconciler) SetupWithManager(mgr ctrl.Manager) error
 		Named("shared-route-producer").
 		For(&appv1alpha1.Application{}).
 		Complete(r)
+}
+
+func entryApplication(app *appv1alpha1.Application) bool {
+	return os.Getenv("TRAFFIC_ENTRY_UID") != "" && !app.Spec.IsSysApp && app.Spec.Owner != "" && !strings.HasPrefix(app.Spec.Namespace, "user-") && !strings.HasPrefix(app.Spec.Namespace, "os-")
 }

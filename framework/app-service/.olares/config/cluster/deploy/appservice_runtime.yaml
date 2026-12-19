@@ -1,0 +1,152 @@
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: app-service-runtime, namespace: os-framework}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: olares-app-service-runtime}
+rules:
+  # Kubernetes checks these grants when installing tenant ClusterRoles and bindings.
+  # Auth and Files sharing still require /api/*, which also covers /api/v1/*.
+  - nonResourceURLs:
+      - "/api/*"
+      - "/app-store/*"
+      - "/upload/*"
+      - "/videos/*"
+      - "/server/intent/send"
+      - "/server/ai_message"
+      - "/bfl/app_store/v1alpha1/applications/installdev"
+      - "/bfl/backend/v1/myapps"
+      - "/headscale/node"
+      - "/headscale/node/*"
+      - "/headscale/olares-users"
+      - "/headscale/policy/exit-users"
+      - "/headscale/policy/exit-users/*"
+      - "/headscale/policy/subnet-router/routes"
+      - "/headscale/policy/subnet-router/access"
+      - "/headscale/policy/lan-groups"
+      - "/headscale/policy/lan-groups/*"
+      - "/CreateSecret?workspace=settings"
+      - "/DeleteSecret?workspace=settings"
+      - "/ListSecret?workspace=settings"
+      - "/RetrieveSecret?workspace=settings"
+      - "/UpdateSecret?workspace=settings"
+      - "/CreateSecret?workspace=dashboard"
+      - "/DeleteSecret?workspace=dashboard"
+      - "/ListSecret?workspace=dashboard"
+      - "/RetrieveSecret?workspace=dashboard"
+      - "/UpdateSecret?workspace=dashboard"
+    verbs: ["get", "post", "put", "patch", "delete", "head", "options"]
+  - nonResourceURLs: ["/headscale/policy/self-mesh"]
+    verbs: [get, update]
+  - nonResourceURLs: ["/olares/integration/native/tenant/*"]
+    verbs: [post]
+  - apiGroups: ["access.olares.io"]
+    resources: [appcapabilitysets, appaccesspolicies]
+    verbs: [get]
+  # SecurityReconciler watches middleware clusters across namespaces.
+  - apiGroups: ["apps.kubeblocks.io"]
+    resources: [clusters]
+    verbs: [get, list, watch]
+  - apiGroups: [""]
+    resources: [namespaces, pods, services, endpoints, serviceaccounts, configmaps, persistentvolumes, persistentvolumeclaims, resourcequotas, limitranges]
+    verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups: [""]
+    resources: [pods/log]
+    verbs: [get]
+  - apiGroups: [""]
+    resources: [serviceaccounts/token]
+    resourceNames: [backup-password-reader]
+    verbs: [create]
+  - apiGroups: [""]
+    resources: [nodes]
+    verbs: [get, list, watch]
+  - apiGroups: [""]
+    resources: [events]
+    verbs: [create, patch, update, get, list, watch]
+  - apiGroups: ["discovery.k8s.io"]
+    resources: [endpointslices]
+    verbs: [get, list, watch]
+  - apiGroups: ["apps"]
+    resources: [deployments, deployments/scale, statefulsets, statefulsets/scale, daemonsets, replicasets]
+    verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups: ["batch"]
+    resources: [jobs, cronjobs]
+    verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups: ["coordination.k8s.io"]
+    resources: [leases]
+    verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups: ["storage.k8s.io"]
+    resources: [storageclasses]
+    verbs: [get, list, watch]
+  - apiGroups: ["networking.k8s.io"]
+    resources: [networkpolicies]
+    verbs: [get, list, watch]
+  - apiGroups: ["networking.k8s.io"]
+    resources: [ingresses]
+    verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups: ["policy.linkerd.io"]
+    resources: [servers, meshtlsauthentications, authorizationpolicies]
+    verbs: [get, list, watch]
+  - apiGroups: ["app.bytetrade.io"]
+    resources: [applications, applications/status, applications/finalizers, applicationmanagers, applicationmanagers/status, imagemanagers, appimages, bluetoothsessions, bluetoothsessions/status, deviceaccessgrants, deviceaccessgrants/status, overlaymacallocations]
+    verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups: ["sys.bytetrade.io"]
+    resources: [appenvs, appenvs/status, systemenvs, systemenvs/status, userenvs, userenvs/status, providerregistries]
+    verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups: ["sys.bytetrade.io"]
+    resources: [terminus]
+    verbs: [get, list, watch]
+  - apiGroups: ["iam.kubesphere.io"]
+    resources: [users, users/status, globalrolebindings]
+    verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups: ["iam.kubesphere.io"]
+    resources: [globalroles, workspaceroles, workspacerolebindings]
+    verbs: [get, list, watch]
+  - apiGroups: ["gateway.networking.k8s.io"]
+    resources: [referencegrants]
+    verbs: [get, list, watch]
+  - apiGroups: ["gateway.olares.io"]
+    resources: [sharedrouteregistries, sharedrouteregistries/status]
+    verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups: ["gateway.networking.k8s.io"]
+    resources: [httproutes, gateways, backendtlspolicies]
+    verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups: ["gateway.envoyproxy.io"]
+    resources: [envoypatchpolicies, securitypolicies, backendtrafficpolicies, httproutefilters]
+    verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups: ["gateway.envoyproxy.io"]
+    resources: [clienttrafficpolicies]
+    verbs: [get, list, watch]
+  - apiGroups: ["apr.bytetrade.io"]
+    resources: [middlewarerequests, syseventregistries]
+    verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups: ["opentelemetry.io"]
+    resources: [instrumentations]
+    verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups: ["argoproj.io"]
+    resources: [workflows, workflowtemplates, cronworkflows]
+    verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources: [roles, rolebindings, clusterroles, clusterrolebindings]
+    verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups: ["admissionregistration.k8s.io"]
+    resources: [validatingwebhookconfigurations, mutatingwebhookconfigurations, validatingadmissionpolicies, validatingadmissionpolicybindings]
+    verbs: [get, list, watch]
+  - apiGroups: ["apiextensions.k8s.io"]
+    resources: [customresourcedefinitions]
+    verbs: [get, list, watch]
+  - apiGroups: ["authentication.k8s.io"]
+    resources: [tokenreviews]
+    verbs: [create]
+  - apiGroups: ["authorization.k8s.io"]
+    resources: [subjectaccessreviews]
+    verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: olares-app-service-runtime}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: olares-app-service-runtime}
+subjects:
+  - {kind: ServiceAccount, name: app-service-runtime, namespace: os-framework}

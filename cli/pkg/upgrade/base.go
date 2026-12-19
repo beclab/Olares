@@ -3,7 +3,6 @@ package upgrade
 import (
 	"context"
 	"fmt"
-	"os"
 	"path"
 	"time"
 
@@ -13,6 +12,7 @@ import (
 	"github.com/beclab/Olares/cli/pkg/core/task"
 	"github.com/beclab/Olares/cli/pkg/gpu"
 	"github.com/beclab/Olares/cli/pkg/terminus"
+	"github.com/beclab/Olares/cli/pkg/trafficpolicy"
 	"github.com/beclab/Olares/cli/pkg/utils"
 	iamv1alpha2 "github.com/beclab/api/iam/v1alpha2"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -157,6 +157,8 @@ func (u upgraderBase) UpgradeSystemComponents() []task.Interface {
 			Retry:  10,
 			Delay:  15 * time.Second,
 		},
+		&task.LocalTask{Name: "UpgradeTrafficPolicy", Action: new(terminus.InstallTrafficPolicy)},
+		&task.LocalTask{Name: "UpgradeLinkerd", Action: new(upgradeLinkerd), Retry: 3, Delay: 15 * time.Second},
 		&task.LocalTask{
 			Name:   "UpgradeSystemEnvs",
 			Action: new(terminus.ApplySystemEnv),
@@ -177,7 +179,7 @@ func (u upgraderBase) UpgradeSystemComponents() []task.Interface {
 		},
 		&task.LocalTask{
 			Name:   "UpgradeL4BFLProxy",
-			Action: &upgradeL4BFLProxy{Tag: "1.12.9-c7b490200"},
+			Action: &upgradeL4BFLProxy{Image: "beclab/l4-bfl-proxy@sha256:3234b3c9f659eee448c78e4103f46294e8ada285a5fc66b777137c1247f97fdb"},
 			Retry:  6,
 			Delay:  15 * time.Second,
 		},
@@ -326,17 +328,21 @@ func (u *upgradeUserComponents) Execute(runtime connector.Runtime) error {
 	bflChartPath := path.Join(runtime.GetInstallerDir(), "wizard/config/launcher")
 
 	appsChartDir := path.Join(runtime.GetInstallerDir(), "wizard", "config", "apps")
-	appEntries, err := os.ReadDir(appsChartDir)
+	accessRelease, err := terminus.HasTrafficRelease(runtime.GetInstallerDir())
 	if err != nil {
-		return fmt.Errorf("failed to list %s: %v", appsChartDir, err)
+		return err
 	}
-	var apps []string
-	for _, entry := range appEntries {
-		if entry.IsDir() {
-			apps = append(apps, entry.Name())
+	var direct ctrlclient.Client
+	if accessRelease {
+		direct, err = ctrlclient.New(config, ctrlclient.Options{})
+		if err != nil {
+			return err
 		}
 	}
-
+	apps, err := terminus.UserCharts(appsChartDir, accessRelease)
+	if err != nil {
+		return err
+	}
 	for _, user := range users {
 		logger.Infof("upgrading for user: %s", user.Name)
 		ns := fmt.Sprintf("user-space-%s", user.Name)
@@ -348,6 +354,11 @@ func (u *upgradeUserComponents) Execute(runtime connector.Runtime) error {
 		}
 		if sts == nil {
 			return fmt.Errorf("bfl statefulset for user %s not found", user.Name)
+		}
+		if accessRelease {
+			if err := trafficpolicy.BindUpgradeTenant(ctx, direct, user.Name, user.UID, sts); err != nil {
+				return err
+			}
 		}
 		bflVals := make(map[string]interface{})
 		bflInnerVals := make(map[string]interface{})
@@ -392,7 +403,14 @@ func (u *upgradeUserComponents) Execute(runtime connector.Runtime) error {
 				return fmt.Errorf("failed to upgrade app %s: %v", app, err)
 			}
 		}
-
+		if accessRelease {
+			ready, stop := context.WithTimeout(context.Background(), 5*time.Minute)
+			err := retireTenantProxy(ready, direct, actionConfig, user.Name, adminUser, user.UID)
+			stop()
+			if err != nil {
+				return fmt.Errorf("switch %s to direct receivers: %w", ns, err)
+			}
+		}
 	}
 	return nil
 }
@@ -440,18 +458,20 @@ func (u *upgradeSystemComponents) Execute(runtime connector.Runtime) error {
 		return err
 	}
 
-	actionConfig, settings, err = utils.InitConfig(config, common.NamespaceOsFramework)
-	if err != nil {
-		return err
-	}
 	ctx, cancelFramework := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancelFramework()
 	frameworkChartPath := path.Join(runtime.GetInstallerDir(), "wizard", "config", "os-framework")
-	if err := utils.UpgradeCharts(ctx, actionConfig, settings, common.ChartNameOSFramework, frameworkChartPath, "", common.NamespaceOsFramework, nil, true); err != nil {
+	if err := terminus.RequireTrafficRollout(u.PipelineCache); err != nil {
+		return err
+	}
+	if err := terminus.EnsureFilesMediaConfig(ctx, config); err != nil {
+		return err
+	}
+	if err := upgradeFramework(ctx, u.PipelineCache, frameworkChartPath); err != nil {
 		return err
 	}
 
-	return nil
+	return terminus.FinishSystemCharts(config, u.PipelineCache, platformChartPath)
 }
 
 type updateOlaresVersion struct {

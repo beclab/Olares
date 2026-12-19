@@ -12,6 +12,7 @@ import (
 	iamv1alpha2 "github.com/beclab/api/iam/v1alpha2"
 
 	"github.com/beclab/Olares/framework/app-service/controllers"
+	"github.com/beclab/Olares/framework/app-service/pkg/access"
 	"github.com/beclab/Olares/framework/app-service/pkg/admission/bootstrap"
 	"github.com/beclab/Olares/framework/app-service/pkg/apiserver"
 	"github.com/beclab/Olares/framework/app-service/pkg/appcfg"
@@ -50,6 +51,7 @@ import (
 	// Import all Kubernetes client auth plugins (e.g. Azure, GCP, OIDC, etc.)
 	// to ensure that exec-entrypoint and run can make use of them.
 	"go.uber.org/zap/zapcore"
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 
@@ -59,6 +61,7 @@ import (
 	"k8s.io/client-go/rest"
 	"k8s.io/klog/v2"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/cache"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
@@ -114,6 +117,12 @@ func main() {
 	config := ctrl.GetConfigOrDie()
 
 	mgr, err := ctrl.NewManager(config, ctrl.Options{
+		// The TLS listener watches only the gateway. Other credential
+		// reads must use the API and their namespace-scoped permissions.
+		Cache: cache.Options{ByObject: map[client.Object]cache.ByObject{
+			&corev1.Secret{}: {Namespaces: map[string]cache.Config{"os-gateway": {}}},
+		}},
+		Client:                 client.Options{Cache: &client.CacheOptions{DisableFor: []client.Object{&corev1.Secret{}}}},
 		Scheme:                 scheme,
 		HealthProbeBindAddress: probeAddr,
 		LeaderElection:         enableLeaderElection,
@@ -146,6 +155,20 @@ func main() {
 	if initEnvErr := controllers.InitializeSystemEnvProcessEnv(initEnvCtx, initEnvClient); initEnvErr != nil {
 		setupLog.Error(initEnvErr, "Failed to initialize process env from SystemEnv")
 		os.Exit(1)
+	}
+
+	if err := access.ResolveInstallation(initEnvCtx, initEnvClient, "TRAFFIC_INSTALLATION_UID"); err != nil {
+		setupLog.Error(err, "Unable to resolve access installation")
+		os.Exit(1)
+	}
+	if _, enabled := os.LookupEnv("TRAFFIC_INSTALLATION_UID"); enabled {
+		cleanup, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		err := k8sstore.RemoveLegacyCredentials(cleanup, initEnvClient)
+		cancel()
+		if err != nil {
+			setupLog.Error(err, "Unable to retire lifecycle credentials")
+			os.Exit(1)
+		}
 	}
 
 	appClient := versioned.NewForConfigOrDie(config)
@@ -465,11 +488,6 @@ func main() {
 
 	if err = (&routecontrol.CustomDomainTLSReconciler{Client: mgr.GetClient()}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "Unable to create controller", "controller", "CustomDomainTLS")
-		os.Exit(1)
-	}
-
-	if err = (&routecontrol.GatewayInClusterIngressNPReconciler{Client: mgr.GetClient()}).SetupWithManager(mgr); err != nil {
-		setupLog.Error(err, "Unable to create controller", "controller", "GatewayInClusterIngressNP")
 		os.Exit(1)
 	}
 
