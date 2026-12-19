@@ -1,0 +1,22 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: desktop-kvrocks
+spec:
+  policyTypes: [Ingress]
+  podSelector:
+    matchLabels: {app.bytetrade.io/middleware: "true", app: kvrocks, app.kubernetes.io/name: kvrocks}
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: {bytetrade.io/ns-type: user-space}
+            matchExpressions:
+              - {key: access.olares.io/tenant-uid, operator: Exists}
+              - {key: bytetrade.io/ns-owner, operator: Exists}
+          podSelector:
+            matchLabels:
+              app: olares-app
+              linkerd.io/control-plane-ns: os-mesh
+              linkerd.io/proxy-deployment: olares-app-deployment
+      ports:
+        - {protocol: TCP, port: 6666}

@@ -320,6 +320,24 @@ spec:
         (variables.policy in variables.pod ? variables.pod[variables.policy] :
           (variables.policy in variables.ns ? variables.ns[variables.policy] : '')) in ['deny','cluster-authenticated','all-authenticated']
       message: Mesh backends must reject unauthenticated inbound connections.
+    # NetworkPolicy cannot select a service account. Reserve the desktop label
+    # even before the workload inventory has converged in access-guard.
+    - expression: >-
+        namespaceObject == null || !has(namespaceObject.metadata.labels) ||
+        namespaceObject.metadata.labels[?'bytetrade.io/ns-type'].orValue('') != 'user-space' ||
+        !has(object.metadata.labels) || object.metadata.labels[?'app'].orValue('') != 'olares-app' ||
+        (has(object.spec.serviceAccountName) && object.spec.serviceAccountName == 'system-frontend' &&
+         namespaceObject.metadata.labels[?'bytetrade.io/ns-owner'].orValue('') != '' &&
+         request.namespace == 'user-space-' + namespaceObject.metadata.labels['bytetrade.io/ns-owner'] &&
+         namespaceObject.metadata.labels[?'access.olares.io/tenant-uid'].orValue('') != '' &&
+         has(object.metadata.ownerReferences) && object.metadata.ownerReferences.exists(o,
+           has(o.controller) && o.controller && o.kind == 'ReplicaSet' && o.apiVersion == 'apps/v1' &&
+           o.name.startsWith('olares-app-deployment-')) &&
+         (request.operation == 'CREATE' ?
+           request.userInfo.username == 'system:serviceaccount:kube-system:replicaset-controller' :
+           (has(oldObject.metadata.labels) && oldObject.metadata.labels[?'app'].orValue('') == 'olares-app' &&
+            oldObject.metadata.ownerReferences == object.metadata.ownerReferences)))
+      message: Desktop middleware access requires the tenant frontend and its ReplicaSet controller.
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding
