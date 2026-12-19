@@ -118,7 +118,7 @@ spec:
           - name: vault-identity
             mountPath: /var/run/olares/vault
             readOnly: true
-        image: beclab/sys-event@sha256:6effa26c8eb6b9303ee0f4703dc91e10c072fcf21d4f9e490b355652c561d3aa
+        image: beclab/sys-event@sha256:59a0909d2d8caef1f251e862a1282bdd448b30fd3324462ddb4166c4e443b8c6
         imagePullPolicy: IfNotPresent
 
 ---
