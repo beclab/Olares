@@ -60,8 +60,7 @@ func InitSuperAdmin(ctx context.Context, pg *PostgresClient) error {
 	return nil
 }
 
-func InsertKsUserToPostgres(ctx context.Context, pg *PostgresClient, username, email, password string) error {
-	klog.Info("insert user: ", username, ", email: ", email)
+func InsertKsUserToPostgres(ctx context.Context, pg *PostgresClient, uid, username, email, password string) error {
 
 	publicKeyBytes, privateKeyBytes, err := box.GenerateKey(rand.Reader)
 	if err != nil {
@@ -88,13 +87,13 @@ func InsertKsUserToPostgres(ctx context.Context, pg *PostgresClient, username, e
 	cmd.Stdout = resBuf
 
 	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("jsrp-client: %v: %s", err, cmd.Stderr)
+		return fmt.Errorf("jsrp-client: %w", err)
 	}
 
 	resStr := resBuf.String()
 	res := strings.Split(resStr, ":")
 	if len(res) < 2 {
-		return fmt.Errorf("jsrp-client: return invalid, %s", resStr)
+		return fmt.Errorf("jsrp-client: invalid output")
 	}
 	salt := res[0]
 	verifier := res[1]
@@ -116,14 +115,7 @@ func InsertKsUserToPostgres(ctx context.Context, pg *PostgresClient, username, e
 		EncryptionVersion:   1,
 	}
 
-	userid, err := pg.SaveUser(ctx, Org, dbUser, dbUserEnc)
-	if err != nil {
-		return err
-	}
-
-	klog.Info("init user id, ", userid)
-
-	return nil
+	return pg.saveOwner(ctx, uid, dbUser, dbUserEnc)
 
 }
 
@@ -185,8 +177,4 @@ func InsertKsUserToMongo(ctx context.Context, mongo *MongoClient, username, emai
 	klog.Info("init user id, ", userid)
 
 	return nil
-}
-
-func DeleteUserFromPostgres(ctx context.Context, pg *PostgresClient, userId string) error {
-	return pg.DeleteUser(ctx, userId)
 }
