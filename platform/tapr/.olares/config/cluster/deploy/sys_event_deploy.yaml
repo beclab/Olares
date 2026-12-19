@@ -104,8 +104,20 @@ spec:
                     operator: Exists
       securityContext:
         runAsUser: 0
+      volumes:
+        - name: vault-identity
+          projected:
+            sources:
+              - serviceAccountToken:
+                  path: token
+                  audience: settings-secrets.os-protected
+                  expirationSeconds: 600
       containers:
       - name: tapr-sysevent
+        volumeMounts:
+          - name: vault-identity
+            mountPath: /var/run/olares/vault
+            readOnly: true
         image: beclab/sys-event@sha256:6effa26c8eb6b9303ee0f4703dc91e10c072fcf21d4f9e490b355652c561d3aa
         imagePullPolicy: IfNotPresent
 
