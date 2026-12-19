@@ -79,7 +79,8 @@ func target(in Inputs) ([]string, error) {
 	case security.IsUnderLayerNamespace(ns.Name):
 		return []string{"underlayer-system-np"}, nil
 	case ns.Name == "os-platform":
-		return []string{"os-system-np", "system-provider-np", "system-middleware-np", "opentelemetry-collector-np"}, nil
+		return []string{"os-system-np", "system-provider-np", "system-middleware-np", "opentelemetry-collector-np",
+			"desktop-citus", "desktop-nats", "desktop-kvrocks"}, nil
 	case security.IsOSSystemNamespace(ns.Name):
 		return []string{"os-system-np", "files-np", "system-provider-np", "system-middleware-np", "opentelemetry-collector-np"}, nil
 	case security.IsOSProtectedNamespace(ns.Name):
