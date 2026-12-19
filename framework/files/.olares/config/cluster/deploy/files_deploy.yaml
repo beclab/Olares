@@ -725,6 +725,22 @@ data:
         default "";
         "~^system-frontend\.user-space-(?<files_peer_tenant>[a-z0-9-]+)\.serviceaccount\.identity\.os-mesh\.cluster\.local$" $files_peer_tenant;
       }
+      # Internal calls carry no session header. Browser entries still require
+      # the authenticated owner stamped by the desktop proxy.
+      map "$http_x_olares_files_entry:$request_method:$uri" $files_client_allowed {
+        default 0;
+        "~^client:GET:/seahub/api/v2[.]1/search-file/$" 1;
+        "~^client:(GET|POST):/system/configuration/encoding$" 1;
+        "~^client:(GET|POST|DELETE):/api/share/smb_share_user/$" 1;
+        "~^client:GET:/api/search/get_directory/$" 1;
+        "~^client:POST:/provider/(get_(search|dataset)_folder_status|update_(search|dataset)_folder_paths)$" 1;
+        "~^client:POST:/api/search/sync_search/$" 1;
+      }
+      map "$http_x_olares_files_entry:$files_client_allowed:$http_x_bfl_user" $files_claim {
+        default $http_x_bfl_user;
+        "~*^client:0:" "";
+        "~^client:1:$" $files_desktop_tenant;
+      }
       map "$http_x_olares_files_entry:$http_x_forwarded_host" $files_origin {
         default "";
         "client:" files.internal;
@@ -779,7 +795,7 @@ data:
       location ^~ /internal/ { return 404; }
       location /seahub/ {
         if ($files_desktop_tenant = "") { return 403; }
-        if ($http_x_bfl_user != $files_desktop_tenant) { return 403; }
+        if ($files_claim != $files_desktop_tenant) { return 403; }
         if ($files_origin = "") { return 403; }
         if ($seahub_allowed = 0) { return 403; }
         client_max_body_size 2000M;
@@ -787,7 +803,7 @@ data:
       }
       location / {
         if ($files_desktop_tenant = "") { return 403; }
-        if ($http_x_bfl_user != $files_desktop_tenant) { return 403; }
+        if ($files_claim != $files_desktop_tenant) { return 403; }
         if ($files_origin = "") { return 403; }
         proxy_pass http://127.0.0.1:80;
       }
