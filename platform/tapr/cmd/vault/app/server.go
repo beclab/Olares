@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"bytetrade.io/web3os/tapr/pkg/app/middleware"
+	"bytetrade.io/web3os/tapr/pkg/kubesphere"
 	"bytetrade.io/web3os/tapr/pkg/vault/infisical"
 	"bytetrade.io/web3os/tapr/pkg/vault/infisical/controllers"
 	"github.com/gofiber/fiber/v2"
@@ -19,6 +20,7 @@ import (
 
 type Server struct {
 	KubeConfig *rest.Config
+	owners     *infisical.PostgresClient
 }
 
 func (s *Server) Init() error {
@@ -43,11 +45,16 @@ func (s *Server) Init() error {
 			}
 		}
 	}()
-	defer client.Close()
+	s.owners = client
 
+	if err := client.InitOwnership(ctx); err != nil {
+		client.Close()
+		return err
+	}
 	// init user
 	err = infisical.InitSuperAdmin(ctx, client)
 	if err != nil {
+		client.Close()
 		klog.Error("init user error, ", err)
 		return err
 	}
@@ -58,6 +65,13 @@ func (s *Server) Init() error {
 func (s *Server) ServerRun() {
 	// create new fiber instance  and use across whole app
 	app := fiber.New()
+	verify := verifier{
+		kube:    kubernetes.NewForConfigOrDie(s.KubeConfig),
+		objects: dynamic.NewForConfigOrDie(s.KubeConfig),
+		user: func(ctx context.Context, name string) (*kubesphere.User, error) {
+			return kubesphere.GetUser(ctx, s.KubeConfig, name)
+		},
+	}
 
 	// middleware to allow all clients to communicate using http and allow cors
 	app.Use(cors.New())
@@ -67,6 +81,7 @@ func (s *Server) ServerRun() {
 	//
 	routes := controllers.New()
 	clientSet := controllers.NewClientset()
+	clientSet.RecordWorkspace = s.owners.RecordWorkspace
 	routes.WithClientset(clientSet).
 		WithDynamicClient(dynamic.NewForConfigOrDie(s.KubeConfig))
 
@@ -82,35 +97,35 @@ func (s *Server) ServerRun() {
 
 	// put secret in workspace
 	app.Post("/CreateSecret",
-		middleware.GetUserInfo(s.KubeConfig,
+		verify.guard("/CreateSecret", "create",
 			tokenIssuer.IssueInfisicalToken(
 				controllers.FetchUserPrivateKey(clientSet,
 					controllers.FetchUserOrganizationId(clientSet, routes.CreateSecret)))))
 
 	// delete secret in workspace
 	app.Post("/DeleteSecret",
-		middleware.GetUserInfo(s.KubeConfig,
+		verify.guard("/DeleteSecret", "delete",
 			tokenIssuer.IssueInfisicalToken(
 				controllers.FetchUserPrivateKey(clientSet,
 					controllers.FetchUserOrganizationId(clientSet, routes.DeleteSecret)))))
 
 	// update secret in workspace
 	app.Post("/UpdateSecret",
-		middleware.GetUserInfo(s.KubeConfig,
+		verify.guard("/UpdateSecret", "update",
 			tokenIssuer.IssueInfisicalToken(
 				controllers.FetchUserPrivateKey(clientSet,
 					controllers.FetchUserOrganizationId(clientSet, routes.UpdateSecret)))))
 
 	// get secret in workspace
 	app.Post("/RetrieveSecret",
-		middleware.GetUserInfo(s.KubeConfig,
+		verify.guard("/RetrieveSecret", "retrieve",
 			tokenIssuer.IssueInfisicalToken(
 				controllers.FetchUserPrivateKey(clientSet,
 					controllers.FetchUserOrganizationId(clientSet, routes.RetrieveSecret)))))
 
 	// list secrets in workspace
 	app.Post("/ListSecret",
-		middleware.GetUserInfo(s.KubeConfig,
+		verify.guard("/ListSecret", "list",
 			tokenIssuer.IssueInfisicalToken(
 				controllers.FetchUserPrivateKey(clientSet,
 					controllers.FetchUserOrganizationId(clientSet, routes.ListSecret)))))
@@ -151,16 +166,9 @@ func (s *Server) ServerRun() {
 				controllers.FetchUserPrivateKey(clientSet,
 					controllers.FetchUserOrganizationId(clientSet, routes.UpdateAppSecret)))))
 
-	// user callback
-	app.Post("/user/create", func(ctx *fiber.Ctx) error {
-		return routes.CreateUser(s.getPostgresUserAndPwd, ctx)
-	})
-
-	app.Post("/user/delete", middleware.GetUserInfo(s.KubeConfig,
-		tokenIssuer.IssueInfisicalToken(func(ctx *fiber.Ctx) error {
-			return routes.DeleteUser(s.getPostgresUserAndPwd, ctx)
-		}),
-	))
+	events := lifecycle{lookup: verify.user, owners: s.owners, drop: clientSet.DeleteOwnedWorkspace}
+	app.Post("/user/create", verify.guard("/user/create", "user-create", events.create))
+	app.Post("/user/delete", verify.guard("/user/delete", "user-delete", events.remove(tokenIssuer.IssueInfisicalToken(events.finish))))
 
 	klog.Info("secret-vault http server listening on 8080 ")
 	klog.Fatal(app.Listen(":8080"))
