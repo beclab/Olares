@@ -42,7 +42,9 @@ metadata:
   name: {{ .Values.bfl.username }}:files-provider-svc
   annotations:
     provider-registry-ref: user-system-{{ .Values.bfl.username }}/files
-    provider-service-ref: files-service.os-framework:80
+    # Services (user-service) call Files' internal port, which also serves
+    # the routes only services may use, e.g. /api/search/get_directory/.
+    provider-service-ref: files-service.os-framework:8081
 rules:
 - nonResourceURLs: 
   - "/provider/query_file"

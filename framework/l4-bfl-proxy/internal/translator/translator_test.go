@@ -920,78 +920,74 @@ func TestBuildCustomDomainVirtualHosts_SharedApp_OpenToAllUsers(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// buildFileserverRoutes
+// files / settings entrances
 // ---------------------------------------------------------------------------
 
-// Regression: a non-master node's scoped prefix (e.g.
-// /api/resources/external/olares-work/) overlaps with the master node's
-// generic catch-all prefix (/api/resources/external/). Envoy matches routes
-// top-to-bottom and stops at the first match, so every node-scoped route MUST
-// be emitted before the generic master routes — otherwise the master prefix
-// swallows the request and misroutes it to the master node.
-func TestBuildFileserverRoutes_NodeScopedBeforeMasterGeneric(t *testing.T) {
+// The files and settings vhosts send a fixed, node-free set of Files API
+// prefixes to the user's system-server (which authorizes and forwards to
+// files-service), ahead of the "/" default route. Other apps get none.
+func TestBuildAppVirtualHosts_FilesAPIRoutes(t *testing.T) {
 	tr := &Translator{cfg: &Config{}}
-
-	// "olares" sorts first and is the master; "olares-work" is a worker node.
-	// (buildFileserverRoutes relies on FileserverNodes being pre-sorted, which
-	// is what triggered the original bug — the master's generic routes landed
-	// ahead of the worker's scoped routes.)
-	user := &message.UserInfo{
-		Name: "testip162",
-		FileserverNodes: []*message.FileserverNodeInfo{
-			{NodeName: "olares", IsMaster: true},
-			{NodeName: "olares-work", IsMaster: false},
-		},
+	user := &message.UserInfo{Name: "alice"}
+	want := map[string][]string{
+		"files":    {"/api/", "/upload/", "/videos/", "/seafhttp/", "/provider/", "/share_link"},
+		"settings": {"/api/resources/", "/api/preview/"},
+		"other":    nil,
 	}
-
-	clusterSet := make(map[string]*ir.ClusterIR)
-	routes := tr.buildFileserverRoutes(user, clusterSet)
-
-	indexOfPrefix := func(prefix string) int {
-		for i, r := range routes {
-			if r.PathPrefix == prefix {
-				return i
+	for name, prefixes := range want {
+		t.Run(name, func(t *testing.T) {
+			app := &message.AppInfo{
+				Name: name, Appid: name, Namespace: "user-space-alice", IsSysApp: true,
+				Entrances: []*message.EntranceInfo{{Name: name, Host: name + "-svc", Port: 80}},
 			}
-		}
-		return -1
-	}
+			clusterSet := make(map[string]*ir.ClusterIR)
+			vhosts := tr.buildAppVirtualHosts(user, app, "alice.example.com", false, clusterSet)
+			require.Len(t, vhosts, 1)
+			vh := vhosts[0]
+			assert.Equal(t, name != "other", vh.IsFileserver)
 
-	nodeExternal := indexOfPrefix("/api/resources/external/olares-work/")
-	masterExternal := indexOfPrefix("/api/resources/external/")
-	require.GreaterOrEqual(t, nodeExternal, 0, "olares-work node route must exist")
-	require.GreaterOrEqual(t, masterExternal, 0, "master generic route must exist")
-	assert.Less(t, nodeExternal, masterExternal,
-		"node-scoped /api/resources/external/olares-work/ must be ordered before the generic /api/resources/external/")
+			appCluster := fmt.Sprintf("app_alice_%s_%s", name, name)
+			require.Len(t, vh.Routes, len(prefixes)+1)
+			for i, pfx := range prefixes {
+				r := vh.Routes[i]
+				assert.Equal(t, fmt.Sprintf("files_alice_%s_%s", name, sanitizeName(pfx)), r.Name)
+				assert.Equal(t, pfx, r.PathPrefix)
+				assert.Empty(t, r.PathRegex)
+				assert.Empty(t, r.PathExact)
+				assert.Equal(t, "files_alice", r.Cluster)
+				assert.Equal(t, map[string]string{"X-Provider-Proxy": "files.alice"}, r.RequestHeaders)
+				assert.NotContains(t, r.RequestHeaders, "X-Terminus-Node")
+				assert.True(t, r.WebSocketUpgrade)
+				assert.Equal(t, buildAppExtAuthConfig(user), r.ExtAuth)
+				// Settings only reads Files; the files entrance takes every method.
+				if name == "settings" {
+					assert.Equal(t, []ir.HeaderMatchIR{{Name: ":method", SafeRegex: "GET|HEAD"}}, r.HeaderMatches)
+				} else {
+					assert.Empty(t, r.HeaderMatches)
+				}
+			}
 
-	// The node-scoped route must target the worker node's cluster, and the
-	// generic master route the master node's cluster.
-	assert.Equal(t, "files_testip162_olares-work", routes[nodeExternal].Cluster)
-	assert.Equal(t, "files_testip162_olares", routes[masterExternal].Cluster)
-	assert.Equal(t, "olares-work", routes[nodeExternal].RequestHeaders["X-Terminus-Node"])
-	_, hasOutboundBFL := routes[nodeExternal].RequestHeaders["X-BFL-USER"]
-	assert.False(t, hasOutboundBFL, "fileserver must not stamp outbound zone-owner X-BFL-USER")
-	require.NotNil(t, routes[nodeExternal].ExtAuth)
-	assert.Equal(t, autheliaVerifyPathPrefix, routes[nodeExternal].ExtAuth.PathPrefix)
-	require.NotNil(t, routes[masterExternal].ExtAuth)
-	assert.Equal(t, autheliaVerifyPathPrefix, routes[masterExternal].ExtAuth.PathPrefix)
-	_, hasMasterBFL := routes[masterExternal].RequestHeaders["X-BFL-USER"]
-	assert.False(t, hasMasterBFL, "fileserver master route must not stamp outbound X-BFL-USER")
+			def := vh.Routes[len(prefixes)]
+			assert.Equal(t, "/", def.PathPrefix)
+			assert.Equal(t, appCluster, def.Cluster)
+			assert.Empty(t, def.RequestHeaders)
+			assert.True(t, def.WebSocketUpgrade)
+			assert.Equal(t, buildAppExtAuthConfig(user), def.ExtAuth)
 
-	// Every node-scoped prefix that overlaps a master prefix must precede ALL
-	// master generic routes. Compute the first master-route index and assert
-	// no node-scoped route appears after it.
-	firstMaster := len(routes)
-	for i, r := range routes {
-		if strings.HasPrefix(r.Name, "files_master_") {
-			firstMaster = i
-			break
-		}
-	}
-	for i, r := range routes {
-		if strings.HasPrefix(r.Name, "files_node_") {
-			assert.Less(t, i, firstMaster,
-				"node-scoped route %q must come before any master generic route", r.Name)
-		}
+			if prefixes == nil {
+				require.Len(t, clusterSet, 1)
+				assert.Contains(t, clusterSet, appCluster)
+				return
+			}
+			require.Len(t, clusterSet, 2)
+			assert.Contains(t, clusterSet, appCluster)
+			assert.Equal(t, &ir.ClusterIR{
+				Name:   "files_alice",
+				Host:   "system-server.user-system-alice.svc.cluster.local",
+				Port:   28080,
+				UseDNS: true,
+			}, clusterSet["files_alice"])
+		})
 	}
 }
 
@@ -1042,45 +1038,4 @@ func TestBuildUserVirtualHosts_ProfileRootVerify(t *testing.T) {
 	require.NotNil(t, profile.Routes[0].ExtAuth, "zone root profile must attach ExtAuth")
 	assert.Equal(t, autheliaVerifyPathPrefix, profile.Routes[0].ExtAuth.PathPrefix)
 	assert.Nil(t, profile.Routes[0].RequestHeaders, "profile must not stamp outbound zone-owner X-BFL-USER")
-}
-
-// The share API goes to the master, whose files alone can reach Seafile,
-// except shares made on a node's own Cache or External, which go to that
-// node ahead of the master's catch-all.
-func TestBuildFileserverRoutes_ShareAPIOnMaster(t *testing.T) {
-	tr := &Translator{cfg: &Config{}}
-	user := &message.UserInfo{
-		Name: "testip162",
-		FileserverNodes: []*message.FileserverNodeInfo{
-			{NodeName: "olares", IsMaster: false},
-			{NodeName: "olares-worker", IsMaster: true},
-		},
-	}
-	routes := tr.buildFileserverRoutes(user, make(map[string]*ir.ClusterIR))
-
-	// route returns the first route matching path, as Envoy picks it.
-	route := func(path string) *ir.HTTPRouteIR {
-		for _, r := range routes {
-			if r.PathPrefix != "" && strings.HasPrefix(path, r.PathPrefix) {
-				return r
-			}
-		}
-		return nil
-	}
-	for path, cluster := range map[string]string{
-		"/api/share/share_path/":                                       "files_testip162_olares-worker",
-		"/api/share/share_path/share_members/":                         "files_testip162_olares-worker",
-		"/api/share/share_member/":                                     "files_testip162_olares-worker",
-		"/api/share/smb_share_member/":                                 "files_testip162_olares-worker",
-		"/api/share/share_path/sync/repo-id/dir/":                      "files_testip162_olares-worker",
-		"/api/share/share_path/drive/Home/dir/":                        "files_testip162_olares-worker",
-		"/api/share/share_path/external/olares/USB-0/dir/":             "files_testip162_olares",
-		"/api/share/share_path/cache/olares/dir/":                      "files_testip162_olares",
-		"/api/share/share_path/external/olares-worker/nas/":            "files_testip162_olares-worker",
-		"/api/share/get_share_internal_smb/external/olares/USB-0/dir/": "files_testip162_olares",
-	} {
-		r := route(path)
-		require.NotNil(t, r, "no route for %s", path)
-		assert.Equal(t, cluster, r.Cluster, "route for %s", path)
-	}
 }

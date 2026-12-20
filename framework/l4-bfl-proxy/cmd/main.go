@@ -103,12 +103,14 @@ func main() {
 		klog.Fatalf("setup provider failed: %v", err)
 	}
 
-	fsReconciler := provider.NewFileserverReconciler(mgr.GetCache(), mgr.GetClient())
-	fsReconciler.OnReconciled = prov.NotifyChanged
-
-	if err := fsReconciler.SetupWithManager(ctx); err != nil {
-		klog.Fatalf("setup fileserver reconciler failed: %v", err)
+	// l4 no longer routes Files; remove the per-node Services, ClusterRoles
+	// and bindings the old fileserver reconciler left behind. Uses the
+	// uncached reader, so it can run before the manager starts. Best effort.
+	cleanupCtx, cancelCleanup := context.WithTimeout(ctx, 30*time.Second)
+	if err := provider.CleanupLegacyFileserverObjects(cleanupCtx, mgr.GetAPIReader(), mgr.GetClient()); err != nil {
+		klog.Warningf("legacy fileserver cleanup incomplete, continuing: %v", err)
 	}
+	cancelCleanup()
 
 	xdsSrv := server.New(xdsResources, &server.Config{
 		Address: "127.0.0.1",
@@ -129,7 +131,6 @@ func main() {
 
 	runners := []runner.Runner{
 		prov,
-		fsReconciler,
 		translator.New(providerResources, xdsIR, &translator.Config{
 			SSLServerPort:      sslServerPort,
 			SSLProxyServerPort: sslProxyServerPort,
