@@ -3,7 +3,6 @@ package apiserver
 import (
 	"context"
 	"net/http"
-	"net/netip"
 	"net/url"
 	"path"
 	"strings"
@@ -41,9 +40,8 @@ func (h *Handler) marketRequests(next http.Handler, pin types.UID) http.Handler 
 }
 
 func (h *Handler) validMarketRequest(r *http.Request, pin types.UID) bool {
-	addr, err := netip.ParseAddrPort(r.RemoteAddr)
 	u := r.URL
-	if err != nil || !addr.Addr().Unmap().IsLoopback() || pin == "" || u.RawPath != "" || u.EscapedPath() != u.Path || path.Clean(u.Path) != u.Path || strings.ContainsAny(u.Path, "%;\\") || r.RequestURI != u.RequestURI() || u.ForceQuery || len(u.RawQuery) > 8192 {
+	if pin == "" || u.RawPath != "" || u.EscapedPath() != u.Path || path.Clean(u.Path) != u.Path || strings.ContainsAny(u.Path, "%;\\") || r.RequestURI != u.RequestURI() || u.ForceQuery || len(u.RawQuery) > 8192 {
 		return false
 	}
 	for _, key := range []string{"Remote-User", "X-Caller-User", "X-Caller-Appid", "X-Olares-Caller-Jwt", "X-HTTP-Method-Override", "X-Method-Override"} {
