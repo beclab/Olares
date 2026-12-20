@@ -220,7 +220,7 @@ func (v verifier) guard(path, capability string, next fiber.Handler) fiber.Handl
 		h := &c.Request().Header
 		ctx, cancel := context.WithTimeout(c.UserContext(), 2*time.Second)
 		defer cancel()
-		if !c.Context().RemoteIP().IsLoopback() || len(h.PeekAll("l5d-client-id")) != 1 {
+		if len(h.PeekAll("l5d-client-id")) != 1 {
 			return reject(c, denied)
 		}
 		peer := c.Get("l5d-client-id")
