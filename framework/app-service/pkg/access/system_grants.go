@@ -4,13 +4,13 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"embed"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"maps"
+	"os"
 	"slices"
 	"sync"
 	"time"
@@ -22,12 +22,6 @@ import (
 	"k8s.io/apimachinery/pkg/util/yaml"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 )
-
-// Both binaries compile the same reviewed declarations. Never take a desired
-// spec from a live object, Helm values or an application request.
-//
-//go:embed builtin/*.yaml
-var builtinFiles embed.FS
 
 const (
 	builtinKey = Group + "/builtin-grants"
@@ -41,10 +35,30 @@ type declarations struct {
 }
 
 var builtins = sync.OnceValues(func() (declarations, error) {
-	return loadBuiltins(builtinFiles)
+	root := os.Getenv("TRAFFIC_RULES_ROOT")
+	if root == "" {
+		root = "/etc/olares/access"
+	}
+	return verifiedBuiltins(os.DirFS(root), os.Getenv("TRAFFIC_RULES_SHA256"))
 })
 
-func loadBuiltins(files fs.FS) (declarations, error) {
+// ValidateBuiltins fails startup before either writer uses a partial release.
+func ValidateBuiltins() error {
+	_, err := builtins()
+	return err
+}
+
+func verifiedBuiltins(files fs.FS, expected string) (declarations, error) {
+	if len(expected) != sha256.Size*2 {
+		return declarations{}, fmt.Errorf("missing access rule digest")
+	}
+	return decodeBuiltins(files, expected)
+}
+
+func decodeBuiltins(files fs.FS, expected string) (declarations, error) {
+	// Hash exactly the bytes decoded below, including file names. The
+	// second digest is over defaulted CR specs for the UID-pinned inventory.
+	dataByName := map[string]string{}
 	d := declarations{sets: map[string]*unstructured.Unstructured{}, policies: map[string]*unstructured.Unstructured{}}
 	paths, err := fs.Glob(files, "builtin/*.yaml")
 	if err != nil {
@@ -55,6 +69,7 @@ func loadBuiltins(files fs.FS) (declarations, error) {
 		if err != nil {
 			return d, err
 		}
+		dataByName[path[len("builtin/"):]] = string(data)
 		dec := yaml.NewYAMLOrJSONDecoder(bytes.NewReader(data), 4096)
 		for {
 			obj := new(unstructured.Unstructured)
@@ -73,6 +88,12 @@ func loadBuiltins(files fs.FS) (declarations, error) {
 				return d, fmt.Errorf("invalid or duplicate system grant in %s", path)
 			}
 			dst[obj.GetName()] = obj
+		}
+	}
+	{
+		raw, err := json.Marshal(dataByName)
+		if err != nil || fmt.Sprintf("%x", sha256.Sum256(raw)) != expected {
+			return declarations{}, fmt.Errorf("access rule catalog digest mismatch")
 		}
 	}
 	if len(d.policies) == 0 {
@@ -175,6 +196,16 @@ func (i builtinInventory) pin(obj *unstructured.Unstructured) types.UID {
 func (a Authority) Replaced(obj *unstructured.Unstructured) bool {
 	id := a.inventory.pin(obj)
 	return id != "" && obj.GetUID() != id
+}
+
+// Retain immutable published CRs and their UID pins for safe rollback and
+// withdrawal. Only the currently installed catalog can contribute callers
+// for a pinned system policy. Independent administrative grants are separate.
+func (a Authority) RetiredBuiltin(set, policy *unstructured.Unstructured) bool {
+	if policy == nil || a.inventory.Policies[policy.GetName()] == "" {
+		return false
+	}
+	return !matchesBuiltin(policy) || !matchesBuiltin(set)
 }
 
 // Observe the entire release independently of the executor. A revision is a
