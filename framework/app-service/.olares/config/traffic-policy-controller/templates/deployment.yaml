@@ -1,0 +1,59 @@
+{{- $id := include "traffic.identity" . | mustFromJson -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: olares-traffic-policy-controller
+  namespace: os-app-access
+  annotations:
+    access.olares.io/network-installation: {{ $id.uid | quote }}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: olares-traffic-policy-controller
+  template:
+    metadata:
+      labels:
+        app: olares-traffic-policy-controller
+      annotations:
+        linkerd.io/inject: disabled
+    spec:
+      serviceAccountName: olares-traffic-policy-controller
+      automountServiceAccountToken: true
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: executor
+          image: {{ $id.image | quote }}
+          imagePullPolicy: IfNotPresent
+          command: ["/traffic-policy-controller"]
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: 8081
+            periodSeconds: 2
+            timeoutSeconds: 2
+            failureThreshold: 1
+          env:
+            - name: TRAFFIC_INSTALLATION_UID
+              value: {{ $id.uid | quote }}
+            - name: EXECUTOR_UID
+              value: {{ $id.account | quote }}
+            - name: RELEASE_REVISION
+              value: {{ .Release.Revision | quote }}
+            - name: WIZARD_NAMESPACE
+              value: {{ $id.wizard | quote }}
+            - name: HELM_INSTALLER
+              value: {{ $id.installer | quote }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests: {cpu: 45m, memory: 128Mi}
+            limits: {memory: 512Mi}
