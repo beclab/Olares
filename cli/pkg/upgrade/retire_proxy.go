@@ -6,10 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	"k8s.io/apimachinery/pkg/util/wait"
 	"maps"
+	"net/netip"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/beclab/Olares/cli/pkg/trafficpolicy"
@@ -17,12 +17,15 @@ import (
 	"helm.sh/helm/v3/pkg/release"
 	"helm.sh/helm/v3/pkg/releaseutil"
 	"helm.sh/helm/v3/pkg/storage/driver"
+	core "k8s.io/api/core/v1"
 	rbac "k8s.io/api/rbac/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/sets"
 	"k8s.io/apimachinery/pkg/util/validation"
+	"k8s.io/apimachinery/pkg/util/wait"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/yaml"
 )
@@ -172,12 +175,12 @@ func retireTenantProxy(ctx context.Context, c client.Client, cfg *action.Configu
 
 // Inspect the entire tenant inventory before deleting anything. A missing
 // release record never authorizes name-only deletion of a replacement.
-func proxyInventory(ctx context.Context, c client.Reader, name, user string) ([]*unstructured.Unstructured, error) {
+func proxyInventory(ctx context.Context, c client.Reader, name, user string) ([]client.Object, error) {
 	if len(validation.IsDNS1123Label(user)) != 0 || (name != "systemserver" && name != "systemserver-"+user) {
 		return nil, fmt.Errorf("invalid legacy tenant")
 	}
 	ns := "user-system-" + user
-	var found []*unstructured.Unstructured
+	var found []client.Object
 	roles := proxyRoles(user)
 	for _, group := range []struct {
 		version, kind, namespace string
@@ -219,14 +222,75 @@ func proxyInventory(ctx context.Context, c client.Reader, name, user string) ([]
 			found = append(found, o)
 		}
 	}
-	return found, nil
+	legacy, err := legacyFilesInventory(ctx, c, user)
+	if err != nil {
+		return nil, err
+	}
+	return append(found, legacy...), nil
+}
+
+// The Mesh entry reader cannot delete cluster RBAC. Retire the old node
+// routes under the same tenant handoff and UID checks as the Helm proxy.
+func legacyFilesInventory(ctx context.Context, c client.Reader, user string) ([]client.Object, error) {
+	ns, prefix := "user-system-"+user, user+":files-frontend-domain-"
+	var roles rbac.ClusterRoleList
+	if err := c.List(ctx, &roles); err != nil {
+		return nil, err
+	}
+	var stale []client.Object
+	for i := range roles.Items {
+		role := &roles.Items[i]
+		node, match := strings.CutPrefix(role.Name, prefix)
+		if !match || len(validation.IsDNS1123Subdomain(node)) != 0 ||
+			role.Annotations["provider-registry-ref"] != ns+"/files-"+node {
+			continue
+		}
+		host, ok := strings.CutSuffix(role.Annotations["provider-service-ref"], ":80")
+		if _, err := netip.ParseAddr(host); !ok || err != nil {
+			return nil, fmt.Errorf("unexpected legacy Files target for %s", role.Name)
+		}
+		var binding rbac.ClusterRoleBinding
+		err := c.Get(ctx, client.ObjectKey{Name: "user:" + role.Name}, &binding)
+		if err == nil {
+			if binding.RoleRef != (rbac.RoleRef{APIGroup: rbac.GroupName, Kind: "ClusterRole", Name: role.Name}) ||
+				len(binding.Subjects) != 1 || binding.Subjects[0].Kind != "User" || binding.Subjects[0].Name != user {
+				return nil, fmt.Errorf("unexpected legacy Files binding %s", binding.Name)
+			}
+			stale = append(stale, &binding)
+		} else if !apierrors.IsNotFound(err) {
+			return nil, err
+		}
+		stale = append(stale, role)
+	}
+	var services core.ServiceList
+	if err := c.List(ctx, &services, client.InNamespace(ns)); err != nil {
+		return nil, err
+	}
+	for i := range services.Items {
+		svc := &services.Items[i]
+		if !strings.HasPrefix(svc.Name, "files-") || svc.Annotations["olare/files-node-server"] != "true" {
+			continue
+		}
+		if !maps.Equal(svc.Spec.Selector, map[string]string{"app": "systemserver"}) ||
+			len(svc.Spec.Ports) != 1 || svc.Spec.Ports[0].Port != 28080 || svc.Spec.Ports[0].Name != "rbac-proxy" {
+			return nil, fmt.Errorf("unexpected legacy Files service %s/%s", ns, svc.Name)
+		}
+		stale = append(stale, svc)
+	}
+	for _, o := range stale {
+		if o.GetUID() == "" || o.GetResourceVersion() == "" || len(o.GetOwnerReferences()) != 0 ||
+			o.GetAnnotations()["meta.helm.sh/release-name"] != "" || o.GetAnnotations()["helm.sh/resource-policy"] == "keep" {
+			return nil, fmt.Errorf("unverified legacy Files resource %s", o.GetName())
+		}
+	}
+	return stale, nil
 }
 
 func (r proxyRole) matches(b *rbac.ClusterRoleBinding, ns string) bool {
 	return b.RoleRef == (rbac.RoleRef{Kind: "ClusterRole", Name: r.role, APIGroup: rbac.GroupName}) && len(b.Subjects) == 1 && b.Subjects[0] == (rbac.Subject{Kind: "ServiceAccount", Name: r.account, Namespace: ns})
 }
 
-func removeProxyRemainder(ctx context.Context, c client.Client, name, user string, before []*unstructured.Unstructured) error {
+func removeProxyRemainder(ctx context.Context, c client.Client, name, user string, before []client.Object) error {
 	for _, o := range before {
 		if o.GetDeletionTimestamp() != nil {
 			continue
