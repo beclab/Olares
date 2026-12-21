@@ -192,7 +192,7 @@ func (c *runtimeController) route(kind string, obj client.Object) []reconcile.Re
 		return lookup(ns, "service/"+name)
 	case "EndpointSlice":
 		return lookup(ns, "service/"+obj.GetLabels()[discovery.LabelServiceName])
-	case "Deployment", "StatefulSet", "ReplicaSet", "Pod":
+	case "Deployment", "StatefulSet", "DaemonSet", "ReplicaSet", "Pod":
 		return lookup(ns, "workloads")
 	case "NetworkPolicy":
 		keys := lookup(ns, "workloads")

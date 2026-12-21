@@ -255,6 +255,9 @@ func runManager(ctx context.Context, cfg *rest.Config, uid, account types.UID, c
 	for _, kind := range []string{"Deployment", "ReplicaSet", "StatefulSet"} {
 		watch(apps.SchemeGroupVersion.WithKind(kind), managed)
 	}
+	if ns, ok := managed["os-framework"]; ok {
+		watch(apps.SchemeGroupVersion.WithKind("DaemonSet"), map[string]cache.Config{"os-framework": ns})
+	}
 	watch(discovery.SchemeGroupVersion.WithKind("EndpointSlice"), managed)
 	watch(net.SchemeGroupVersion.WithKind("NetworkPolicy"), managed)
 	watch(access.Applications.GroupVersion().WithKind("Application"), nil)
