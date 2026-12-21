@@ -1,0 +1,4 @@
+app-service-api-v1: [desktop-read-system-envs]
+bfl-app-list-v1: [bfl-list-own-apps]
+desktop-operations-v1: [desktop-operations, market-progress]
+platform-app-api-v1: [market-application-api, gateway-application-api]

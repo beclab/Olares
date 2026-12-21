@@ -17,6 +17,11 @@ echo ${DIST}
 set -o pipefail
 set -e
 
+if [[ "$DIST" -ef "$BUILD_TEMPLATE" ]]; then
+    echo "Package output cannot replace the build template" >&2
+    exit 1
+fi
+
 if [ ! -d ${DIST} ]; then
     mkdir -p ${DIST}
     cp -rf ${BUILD_TEMPLATE}/* ${DIST}/.
@@ -25,17 +30,6 @@ if [ ! -d ${DIST} ]; then
     cp -rf ${BUILD_TEMPLATE}/wizard/config/os-chart-template ${DIST}/wizard/config/os-platform
     rm -rf ${DIST}/wizard/config/os-chart-template
 fi
-
-# Refresh generated grant directories so incremental builds cannot retain
-# permissions from removed components or superseded built-in declarations.
-traffic_chart=wizard/config/traffic-policy-controller
-if [[ "$BUILD_TEMPLATE/$traffic_chart" -ef "$DIST/$traffic_chart" ]]; then
-    echo "Package output cannot replace the traffic chart source" >&2
-    exit 1
-fi
-rm -rf -- "$DIST/$traffic_chart/components" "$DIST/$traffic_chart/builtin"
-mkdir -p "$DIST/$traffic_chart"
-cp -R "$BUILD_TEMPLATE/$traffic_chart/." "$DIST/$traffic_chart/"
 
 APP_DIST=${DIST}/wizard/config/apps
 SETTINGS_DIST=${DIST}/wizard/config/settings/templates
@@ -72,14 +66,6 @@ for mod in "${PACKAGE_MODULE[@]}";do
             done
         fi
 
-        # System components contribute declarations, never executable Helm templates.
-        access_path="$app/config/cluster/access"
-        if [ -d "$access_path" ]; then
-            target="$DIST/$traffic_chart/components/${app%/.olares}"
-            mkdir -p "$target"
-            cp -R "$access_path/." "$target/"
-        fi
-
         # package cluster deployments to install wizard's system chart
         deploy_path="${app}/config/cluster/deploy"
         if [ -d ${deploy_path} ]; then
@@ -90,6 +76,9 @@ for mod in "${PACKAGE_MODULE[@]}";do
 
     done
 done
+
+# Use the same release compiler as olares-cli, including on cross-builds.
+env -u GOOS -u GOARCH go -C "$(dirname "$0")/../cli" run -mod=readonly ./cmd/package-traffic "$PWD" "$(cd "$DIST" && pwd)"
 
 echo "packaging linkerd ..."
 LINKERD_CHART=framework/app-gateway/.olares/config/linkerd
