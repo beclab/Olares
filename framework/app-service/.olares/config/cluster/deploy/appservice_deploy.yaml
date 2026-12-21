@@ -1,3 +1,6 @@
+{{- $receipt := lookup "v1" "ConfigMap" "os-app-access" "traffic-policy-status" -}}
+{{- $rulesHash := dig "metadata" "annotations" "access.olares.io/rules-sha256" "" $receipt -}}
+{{- if not (regexMatch "^[a-f0-9]{64}$" $rulesHash) }}{{ fail "missing traffic release rules digest" }}{{ end -}}
 {{ $charts_rootpath := printf "%s%s" .Values.rootPath "/rootfs/charts" }}
 {{ $usertmpl_rootpath := printf "%s%s" .Values.rootPath "/rootfs/usertemplate" }}
 {{ $charts_pv := "pv-charts" }}
@@ -191,6 +194,8 @@ spec:
         - configMapRef:
             name: login-olares-cli-allow-list
         env:
+        - name: TRAFFIC_RULES_SHA256
+          value: {{ $rulesHash | quote }}
         {{- range $key, $val := .Values.terminusGlobalEnvs }}
         {{- if hasPrefix "TRAFFIC_" $key }}{{ fail "reserved traffic environment variable" }}{{ end }}
         - name: {{ $key }}
@@ -265,6 +270,7 @@ spec:
         - name: OLARESD_HOST
           value: master-node:18088
         volumeMounts:
+        - {name: access-rules, mountPath: /etc/olares/access/builtin, readOnly: true}
         - mountPath: /charts
           name: charts-store
         - mountPath: /userapps
@@ -298,6 +304,9 @@ spec:
           - name: certs
             mountPath: /etc/certs
       volumes:
+      - name: access-rules
+        configMap:
+          name: access-rules-{{ $rulesHash }}
       - name: app-cache
         hostPath:
           path: '{{ .Values.rootPath }}/userdata/Cache'
