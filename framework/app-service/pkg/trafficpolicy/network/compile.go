@@ -30,6 +30,7 @@ const (
 )
 
 type Inputs struct {
+	wizard      *net.NetworkPolicy
 	Namespace   *core.Namespace
 	Tunnels     []string
 	NodeHosts   []string
@@ -131,7 +132,7 @@ func partitionIngress(p *net.NetworkPolicy, ns *core.Namespace) {
 		return
 	}
 	switch p.Name {
-	case "mesh-inbound", "integration-mesh-inbound", "infisical-mesh-inbound",
+	case wizardPolicy, "mesh-inbound", "integration-mesh-inbound", "infisical-mesh-inbound",
 		"entry-l4", KeysIngress, "files-np":
 		// Explicit transport, TLS listeners, and SMB only.
 		return
@@ -245,6 +246,9 @@ func (c *Catalog) Compile(in Inputs) ([]net.NetworkPolicy, error) {
 		p.Namespace = ns.Name
 		p.Annotations = annotations
 		out = append(out, p)
+	}
+	if in.wizard != nil {
+		out = append(out, *in.wizard)
 	}
 	for i := range out {
 		p := &out[i]

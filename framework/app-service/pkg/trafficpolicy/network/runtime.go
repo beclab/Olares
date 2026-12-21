@@ -27,6 +27,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/watch"
+	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/metadata"
 	"k8s.io/client-go/rest"
@@ -38,6 +39,7 @@ const Receipt = "traffic-policy-status"
 const Guard = "olares-network-writer"
 
 type Identity struct {
+	WizardNamespace       string
 	Installation, Account types.UID
 	Revision              string
 	HelmInstaller         string
@@ -45,6 +47,7 @@ type Identity struct {
 }
 type executor struct {
 	Identity
+	mesh    dynamic.Interface
 	catalog *Catalog
 	kube    kubernetes.Interface
 	reader  client.Reader
@@ -77,7 +80,11 @@ func Run(ctx context.Context, cfg *rest.Config, id Identity, probeAddress string
 	if err != nil {
 		return err
 	}
-	e := executor{Identity: id, catalog: c, kube: k, reader: r}
+	dc, err := dynamic.NewForConfig(cfg)
+	if err != nil {
+		return err
+	}
+	e := executor{Identity: id, mesh: dc, catalog: c, kube: k, reader: r}
 	// No inventory is acknowledged until the API server rejects the executor's
 	// own invalid dry run. This also catches disabled admission plugins.
 	probe := &net.NetworkPolicy{ObjectMeta: meta.ObjectMeta{Name: "olares-guard-probe", Namespace: ControlNamespace}}
@@ -94,7 +101,7 @@ func Run(ctx context.Context, cfg *rest.Config, id Identity, probeAddress string
 	serverErr := make(chan error, 1)
 	go func() { serverErr <- server.ListenAndServe() }()
 
-	events := &namespaceQueue{}
+	events := &namespaceQueue{wizardNamespace: id.WizardNamespace}
 	run, cancel := context.WithCancel(ctx)
 	defer cancel()
 	for _, resource := range []schema.GroupVersionResource{
@@ -106,6 +113,9 @@ func Run(ctx context.Context, cfg *rest.Config, id Identity, probeAddress string
 		go observe(run, m.Resource(resource), resource, events)
 	}
 	go observe(run, m.Resource(endpointSlices).Namespace("os-framework"), endpointSlices, events)
+	if id.WizardNamespace != "" {
+		go observe(run, m.Resource(endpointSlices).Namespace(id.WizardNamespace), endpointSlices, events)
+	}
 	return e.process(run, events, ready, serverErr)
 }
 
@@ -464,7 +474,7 @@ func (e *executor) sync(ctx context.Context, batch changeSet) (syncResult, error
 		return syncResult{}, err
 	}
 	state.completed = completed
-	snapshot := networkSnapshot{spaces: spaces, grouped: grouped, index: x, tunnels: tunnels, hosts: hosts, gateway: gateway, dependencyErr: dependencyErr, state: state}
+	snapshot := networkSnapshot{nodes: nodes.Items, spaces: spaces, grouped: grouped, index: x, tunnels: tunnels, hosts: hosts, gateway: gateway, dependencyErr: dependencyErr, state: state}
 	result, err := e.applyBatch(ctx, batch, current, snapshot)
 	if err == nil || !result.retry.empty() {
 		if !wide && dependencyErr == nil {
@@ -489,6 +499,7 @@ func (s *networkState) recordLocal(x Index, spaces []core.Namespace, pending *ch
 }
 
 type networkSnapshot struct {
+	nodes          []core.Node
 	spaces         []core.Namespace
 	grouped        map[string]*net.NetworkPolicyList
 	index          Index
@@ -714,9 +725,14 @@ func (e *executor) applySpace(ctx context.Context, ns *core.Namespace, view netw
 			return false, err
 		}
 	}
+	var wizardErr error
+	if ns.Name == e.WizardNamespace && strings.HasPrefix(ns.Name, "user-space-") && e.mesh != nil {
+		in.wizard, wizardErr = e.wizardEntry(ctx, ns, view.nodes, list)
+	}
 	plan, err := e.catalog.Plan(in, e.Installation)
 	if err != nil {
 		return false, err
 	}
-	return plan.apply(ctx, e.kube, list)
+	stable, err := plan.apply(ctx, e.kube, list)
+	return stable && wizardErr == nil, errors.Join(err, wizardErr)
 }

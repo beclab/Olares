@@ -107,6 +107,15 @@ func (r Receiver) accepts(p core.Pod, target intstr.IntOrString, live Endpoints)
 	return false
 }
 
+// WizardReady validates the sole local activation endpoint. This does not
+// relax the ClusterIP-only validation for ordinary capability receivers.
+func (r Receiver) WizardReady(live Endpoints) bool {
+	if r.Service != "wizard" || r.Account != "bfl-wizard" || r.TargetPort != 80 || len(live.Pods) != 1 || len(live.Slices) != 1 || len(live.Slices[0].Endpoints) != 1 || len(live.Slices[0].Ports) != 1 {
+		return false
+	}
+	return r.accepts(live.Pods[0], intstr.FromInt32(80), live) && r.checkSlices(live) == nil
+}
+
 func (r Receiver) checkSlices(live Endpoints) error {
 	pods := map[types.UID]*core.Pod{}
 	for i := range live.Pods {
