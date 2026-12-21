@@ -1,3 +1,4 @@
+{{- $pin := include "olares.entry.rulesDigest" . -}}
 {{ $charts_rootpath := printf "%s%s" .Values.rootPath "/rootfs/charts" }}
 {{ $usertmpl_rootpath := printf "%s%s" .Values.rootPath "/rootfs/usertemplate" }}
 {{ $charts_pv := "pv-charts" }}
@@ -162,6 +163,7 @@ spec:
   template:
     metadata:
       annotations:
+        access.olares.io/rules-sha256: {{ $pin | quote }}
         linkerd.io/inject: enabled
         config.linkerd.io/default-inbound-policy: all-authenticated
       labels:
@@ -265,7 +267,7 @@ spec:
         - name: OLARESD_HOST
           value: master-node:18088
         volumeMounts:
-        - {name: access-rules, mountPath: /etc/olares/access/e4dd14888820a20a06ab02ba7ae3b5a750a7a0cbbac561c320f3c184984d387d/builtin, readOnly: true}
+        - {name: access-rules, mountPath: /etc/olares/access/builtin, readOnly: true}
         - mountPath: /charts
           name: charts-store
         - mountPath: /userapps
@@ -303,8 +305,15 @@ spec:
             mountPath: /etc/certs
       volumes:
       - name: access-rules
-        configMap:
-          name: access-rules-e4dd14888820a20a06ab02ba7ae3b5a750a7a0cbbac561c320f3c184984d387d
+        projected:
+          sources:
+            - configMap:
+                name: access-rules-{{ $pin }}
+            - downwardAPI:
+                items:
+                  - path: .sha256
+                    fieldRef:
+                      fieldPath: metadata.annotations['access.olares.io/rules-sha256']
       - name: app-cache
         hostPath:
           path: '{{ .Values.rootPath }}/userdata/Cache'
