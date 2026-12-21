@@ -1,83 +1,74 @@
-{{/* Carry the last catalog across the gap between the traffic and framework
-     releases. Helm can prune earlier versions on a subsequent upgrade once
-     all consumers have switched and the previous handoff is complete. */}}
-{{- define "traffic.retainCatalogs" -}}
-{{- $receipt := lookup "v1" "ConfigMap" "os-app-access" "traffic-policy-status" -}}
-{{- $ref := dig "metadata" "annotations" (dict) $receipt -}}
-{{- if and $receipt (or $receipt.metadata.deletionTimestamp
-    (ne (index $ref "access.olares.io/network-installation") .uid)
-    (ne (index $ref "meta.helm.sh/release-name") "traffic-policy-controller")
-    (ne (index $ref "meta.helm.sh/release-namespace") "os-app-access")) -}}
-  {{- fail "invalid access catalog receipt" -}}
-{{- end -}}
-{{- $last := default "" (index $ref "access.olares.io/rules-sha256") -}}
-{{- $ready := and (ne $last "") (not (empty $ref.revision)) (eq $ref.revision (index $ref "access.olares.io/helm-complete")) -}}
-{{- $needed := dict -}}
-{{- if $last }}{{ $_ := set $needed $last true }}{{ end -}}
-{{- $consumers := list
-    (list "Deployment" "os-app-access" "olares-traffic-policy-controller")
-    (list "Deployment" "os-framework" "app-admission")
-    (list "StatefulSet" "os-framework" "app-service") -}}
-{{- range $w := $consumers -}}
-  {{- $obj := lookup "apps/v1" (index $w 0) (index $w 1) (index $w 2) -}}
-  {{- $status := default dict $obj.status -}}
-  {{- $spec := dig "spec" "template" "spec" (dict) $obj -}}
-  {{- $digest := include "traffic.volumeDigest" $spec -}}
-  {{- if $digest }}{{ $_ := set $needed $digest true }}{{ end -}}
-  {{- if or (not $obj) $obj.metadata.deletionTimestamp (ne $digest $last)
-      (not $status.observedGeneration) (ne (int64 $status.observedGeneration) (int64 $obj.metadata.generation))
-      (ne (int $obj.spec.replicas) 1) (ne (int $status.replicas) 1)
-      (ne (int $status.updatedReplicas) 1) (ne (int $status.readyReplicas) 1)
-      (ne (int $status.availableReplicas) 1) -}}
-    {{- $ready = false -}}
-  {{- end -}}
-{{- end -}}
-{{- $history := default "" (index $ref "access.olares.io/rules-history") -}}
-{{- if $history -}}
-  {{- $live := dict -}}
-  {{- if $ready -}}
-    {{- range $ns := list "os-app-access" "os-framework" -}}
-      {{- range $pod := (lookup "v1" "Pod" $ns "").items -}}
-        {{- $digest := include "traffic.volumeDigest" $pod.spec -}}
-        {{- if $digest }}{{ $_ := set $live $digest true }}{{ end -}}
-      {{- end -}}
-    {{- end -}}
-  {{- end -}}
-  {{- /* A Pod can delay pruning a known digest, never nominate a new one. */ -}}
-  {{- range $digest := splitList "," $history -}}
-    {{- if or (not $ready) (hasKey $live $digest) }}{{ $_ := set $needed $digest true }}{{ end -}}
-  {{- end -}}
-{{- end -}}
-{{- range $digest, $_ := $needed -}}
-  {{- if not (regexMatch "^[a-f0-9]{64}$" $digest) }}{{ fail "invalid retained access catalog digest" }}{{ end -}}
-  {{- if not (hasKey $.catalogs $digest) -}}
-    {{- $name := printf "access-rules-%s" $digest -}}
-    {{- range $ns := list "os-app-access" "os-framework" -}}
-      {{- $cm := lookup "v1" "ConfigMap" $ns $name -}}
-      {{- if $cm -}}
-        {{- $owner := default dict $cm.metadata.annotations -}}
-        {{- if or $cm.metadata.deletionTimestamp (not $cm.immutable)
-            (ne (index $owner "meta.helm.sh/release-name") "traffic-policy-controller")
-            (ne (index $owner "meta.helm.sh/release-namespace") "os-app-access")
-            (ne (mustToJson $cm.data | sha256sum) $digest) -}}
-          {{- fail "missing or unverified retained access catalog" -}}
+{{/* Helm owns the immutable declarations. The receipt records only names and
+     canonical spec hashes. Publication and revocation stay with the guard. */}}
+{{- define "traffic.grants" -}}
+{{- $objects := dict -}}
+{{- $core := dict -}}
+{{- $files := .root.Files -}}
+{{- if not ($files.Glob "builtin/*.yaml") }}{{ fail "missing built-in access rules" }}{{ end -}}
+{{- range $pattern := list "builtin/*.yaml" "components/**/*.yaml" -}}
+  {{- range $path, $_ := $files.Glob $pattern -}}
+    {{- range $raw := regexSplit "(?m)^---[ \\t]*\\r?$" ($files.Get $path) -1 -}}
+      {{- if trim $raw -}}
+        {{- $o := fromYaml $raw -}}
+        {{- if or $o.Error (ne $o.apiVersion "access.olares.io/v1alpha2") (not (has $o.kind (list "AppCapabilitySet" "AppAccessPolicy")))
+            (not $o.metadata.name) (ne $o.metadata.namespace "os-app-access") (not $o.spec)
+            (ne (len $o) 4) (ne (len $o.metadata) 2) -}}
+          {{- fail (printf "invalid access declaration in %s" $path) -}}
         {{- end -}}
-        {{- $_ := set $.catalogs $digest $cm.data -}}
+        {{- $key := printf "%s/%s" $o.kind $o.metadata.name -}}
+        {{- if hasKey $objects $key }}{{ fail (printf "duplicate access declaration %s" $key) }}{{ end -}}
+        {{- if eq $o.kind "AppCapabilitySet" -}}
+          {{- range $c := $o.spec.capabilities -}}
+            {{- if not (hasKey $c "pathType") }}{{ $_ := set $c "pathType" "Exact" }}{{ end -}}
+          {{- end -}}
+        {{- else if or (not $o.spec.system) (hasKey $o.spec "requestRef") (ne $o.spec.desiredState "Active") -}}
+          {{- fail (printf "invalid system policy %s" $key) -}}
+        {{- end -}}
+        {{- $_ := set $objects $key $o -}}
+        {{- $_ := set $core $key (hasPrefix "builtin/" $path) -}}
       {{- end -}}
     {{- end -}}
-    {{- if not (hasKey $.catalogs $digest) }}{{ fail "missing or unverified retained access catalog" }}{{ end -}}
   {{- end -}}
 {{- end -}}
-{{- end -}}
-
-{{/* Support both the original direct ConfigMap and the projected mount. */}}
-{{- define "traffic.volumeDigest" -}}
-{{- range $volume := .volumes -}}
-  {{- if eq $volume.name "access-rules" -}}
-    {{- range $source := prepend (dig "projected" "sources" (list) $volume) $volume -}}
-      {{- $name := dig "configMap" "name" "" $source -}}
-      {{- if regexMatch "^access-rules-[a-f0-9]{64}$" $name }}{{ trimPrefix "access-rules-" $name }}{{ end -}}
+{{- $used := dict -}}
+{{- range $key, $o := $objects -}}
+  {{- if eq $o.kind "AppAccessPolicy" -}}
+    {{- $ref := printf "AppCapabilitySet/%s" $o.spec.system.targetRef -}}
+    {{- $target := index $objects $ref -}}
+    {{- if or (not $target) (and (index $core $key) (not (index $core $ref))) }}{{ fail (printf "invalid target for %s" $key) }}{{ end -}}
+    {{- $_ := set $used $ref true -}}
+    {{- $available := list -}}
+    {{- range $cap := $target.spec.capabilities }}{{ $available = append $available $cap.name }}{{ end -}}
+    {{- range $cap := $o.spec.system.capabilities -}}
+      {{- if not (has $cap $available) }}{{ fail (printf "unknown capability in %s" $key) }}{{ end -}}
     {{- end -}}
+  {{- end -}}
+{{- end -}}
+{{- $pins := dict -}}
+{{- if .root.Release.IsUpgrade -}}
+  {{- $guard := lookup "admissionregistration.k8s.io/v1" "ValidatingWebhookConfiguration" "" "access-guard" -}}
+  {{- $raw := dig "metadata" "annotations" "access.olares.io/builtin-grants" "" $guard -}}
+  {{- if $raw }}{{ $pins = mustFromJson $raw }}{{ end -}}
+{{- end -}}
+{{- range $key, $o := $objects -}}
+  {{- if and (eq $o.kind "AppCapabilitySet") (index $core $key) (not (hasKey $used $key)) }}{{ fail (printf "unused core set %s" $key) }}{{ end -}}
+  {{- $entry := dict "hash" (mustToJson $o.spec | sha256sum) "core" (index $core $key) -}}
+  {{- $ids := default dict (index $pins (ternary "sets" "policies" (eq $o.kind "AppCapabilitySet"))) -}}
+  {{- $id := index $ids $o.metadata.name -}}
+  {{- if $id -}}
+    {{- $live := lookup $o.apiVersion $o.kind "os-app-access" $o.metadata.name -}}
+    {{- if or (not $live) $live.metadata.deletionTimestamp (ne $live.metadata.uid $id) (ne (mustToJson $live.spec | sha256sum) $entry.hash) -}}
+      {{- fail (printf "changed, missing or revoked access grant %s: use a new versioned name" $key) -}}
+    {{- end -}}
+    {{- if not (dig "metadata" "annotations" "meta.helm.sh/release-name" "" $live) -}}
+      {{- /* Never take ownership of a pre-Helm publication or replace its UID. */ -}}
+      {{- $_ := set $entry "legacy" $id -}}
+    {{- end -}}
+  {{- end -}}
+  {{- $_ := set $.index $key $entry -}}
+  {{- if not $entry.legacy -}}
+    {{- $_ := set $o.metadata "annotations" (dict "helm.sh/resource-policy" "keep" "access.olares.io/network-installation" $.uid) -}}
+    {{- $_ := set $.objects $key $o -}}
   {{- end -}}
 {{- end -}}
 {{- end -}}

@@ -20,7 +20,7 @@ func (a Authority) application(ctx context.Context, r Registry, req *unstructure
 	}
 	target, err := PublishedReceiver(set)
 	fence := a.Fences[target.Namespace]
-	if err != nil || !fence.Mesh || fence.UID != target.NamespaceUID || !r.checkSources(ctx, set, target) {
+	if err != nil || a.inactive(set) || !fence.Mesh || fence.UID != target.NamespaceUID || !r.checkSources(ctx, set, target) {
 		return Application{}, fmt.Errorf("unbound target")
 	}
 	src, _, _ := unstructured.NestedStringMap(req.Object, "spec", "source")
@@ -34,7 +34,7 @@ func (a Authority) application(ctx context.Context, r Registry, req *unstructure
 }
 
 func (a Authority) release(ctx context.Context, r Registry, obj *unstructured.Unstructured) bool {
-	if a.Replaced(obj) {
+	if a.inactive(obj) {
 		return false
 	}
 	if obj.GetKind() == "AppCapabilitySet" {
@@ -52,17 +52,17 @@ func (a Authority) release(ctx context.Context, r Registry, obj *unstructured.Un
 		}
 		return r.checkSources(ctx, obj, live)
 	}
-	return a.releasePolicy(ctx, r, obj, false)
+	return a.releasePolicy(ctx, r, obj)
 }
 
-func (a Authority) releasePolicy(ctx context.Context, r Registry, obj *unstructured.Unstructured, builtin bool) bool {
+func (a Authority) releasePolicy(ctx context.Context, r Registry, obj *unstructured.Unstructured) bool {
 	name := stringAt(obj, "spec", "system", "targetRef")
 	if name == "" || stringAt(obj, "spec", "desiredState") != "Active" {
 		return false
 	}
 	set, err := r.Read(ctx, "appcapabilitysets", name)
 	// Both specs can arrive in one apply, before the first status update.
-	if err != nil || !Current(set, setKind) || builtin && !matchesBuiltin(set) || !a.release(ctx, r, set) {
+	if err != nil || !Current(set, setKind) || !a.release(ctx, r, set) {
 		return false
 	}
 	_, err = systemMatches(set, obj)
@@ -82,23 +82,18 @@ func (a Authority) Admit(ctx context.Context, r Registry, req admission.Admissio
 	if req.Resource.Group != Group {
 		return a.fenced(ctx, r, req)
 	}
-	if a.Writers.Check(req) != nil {
-		return false
-	}
 	obj := new(unstructured.Unstructured)
 	if obj.UnmarshalJSON(req.Object.Raw) != nil || obj.GetName() == "" || obj.GetName() != req.Name || len(obj.GetOwnerReferences()) != 0 || len(obj.GetFinalizers()) != 0 {
 		return false
 	}
-	if req.SubResource == "" && req.Operation == admission.Create {
-		if a.inventory.pin(obj) != "" {
-			return false
-		}
-		if !administrator(req) && (obj.GetKind() == setKind || stringAt(obj, "spec", "system", "targetRef") != "") {
-			d, err := builtins()
-			if err != nil || a.inventory.Digest != d.digest {
-				return false
-			}
-		}
+	if req.SubResource == "" && req.Operation == admission.Create && a.inventory.pin(obj) != "" {
+		return false
+	}
+	if req.SubResource == "" && helmOwner(obj) && (req.Operation == admission.Create || !administrator(req)) {
+		return a.admitDeclaration(ctx, r, req, obj)
+	}
+	if a.Writers.Check(req) != nil {
+		return false
 	}
 	if req.Operation == admission.Update {
 		old := new(unstructured.Unstructured)
@@ -143,7 +138,7 @@ func (a Authority) Admit(ctx context.Context, r Registry, req admission.Admissio
 		}
 		name, _, _ := unstructured.NestedString(obj.Object, "spec", "requestRef")
 		if name == "" {
-			return a.releasePolicy(ctx, r, obj, !administrator(req))
+			return a.releasePolicy(ctx, r, obj)
 		}
 		request, err := r.Read(ctx, "appaccessrequests", name)
 		if err != nil || !Current(request, "AppAccessRequest") {

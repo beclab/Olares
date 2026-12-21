@@ -1,178 +1,153 @@
 package access
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"io"
-	"io/fs"
-	"maps"
-	"os"
-	"slices"
-	"sync"
-	"time"
+	"reflect"
+	"strings"
 
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	admission "k8s.io/api/admission/v1"
+	core "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
-	"k8s.io/apimachinery/pkg/util/yaml"
-	"sigs.k8s.io/controller-runtime/pkg/reconcile"
+	"k8s.io/apimachinery/pkg/util/validation"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 const (
-	builtinKey = Group + "/builtin-grants"
-	setKind    = "AppCapabilitySet"
-	policyKind = "AppAccessPolicy"
+	builtinKey   = Group + "/builtin-grants"
+	setKind      = "AppCapabilitySet"
+	policyKind   = "AppAccessPolicy"
+	grantReceipt = "traffic-policy-status"
+	releaseName  = "traffic-policy-controller"
+	installation = Group + "/network-installation"
 )
 
-type declarations struct {
-	sets, policies map[string]*unstructured.Unstructured
-	digest         string
+// The protected network receipt contains an index, never a second copy of
+// the rules. Historical UIDs stay pinned even after Helm drops a declaration.
+type grantEntry struct {
+	Hash   string    `json:"hash"`
+	Core   bool      `json:"core"`
+	Legacy types.UID `json:"legacy,omitempty"`
 }
 
-// Helm pins the Pod template to the catalog digest. The downward API
-// projects it alongside the rule files, independently of ConfigMap data.
-var builtins = sync.OnceValues(func() (declarations, error) {
-	return mountedBuiltins(os.DirFS("/etc/olares/access"))
-})
+type grantIndex map[string]grantEntry
 
-func mountedBuiltins(root fs.FS) (declarations, error) {
-	pin, err := fs.ReadFile(root, "builtin/.sha256")
+func hashJSON(v any) string {
+	raw, err := json.Marshal(v)
 	if err != nil {
-		return declarations{}, fmt.Errorf("read access catalog pin: %w", err)
+		return ""
 	}
-	return verifiedBuiltins(root, string(pin))
+	return fmt.Sprintf("%x", sha256.Sum256(raw))
 }
 
-// ValidateBuiltins fails startup before either writer uses a partial release.
-func ValidateBuiltins() error {
-	_, err := builtins()
-	return err
+func helmOwner(o metav1.Object) bool {
+	return o.GetLabels()["app.kubernetes.io/managed-by"] == "Helm" &&
+		o.GetAnnotations()["meta.helm.sh/release-name"] == releaseName &&
+		o.GetAnnotations()["meta.helm.sh/release-namespace"] == Namespace
 }
 
-func verifiedBuiltins(files fs.FS, expected string) (declarations, error) {
-	if len(expected) != sha256.Size*2 {
-		return declarations{}, fmt.Errorf("missing access rule digest")
+func releaseIndex(cm *core.ConfigMap, uid types.UID, revision string) (grantIndex, error) {
+	var index grantIndex
+	if uid == "" || cm.Namespace != Namespace || cm.Name != grantReceipt || cm.DeletionTimestamp != nil || !helmOwner(cm) ||
+		cm.Annotations[installation] != string(uid) || cm.Annotations["revision"] == "" ||
+		revision != "" && revision != cm.Annotations["revision"] ||
+		json.Unmarshal([]byte(cm.Annotations[Group+"/grant-index"]), &index) != nil {
+		return nil, fmt.Errorf("invalid Helm access receipt")
 	}
-	return decodeBuiltins(files, expected)
+	coreSet, corePolicy := false, false
+	for key, e := range index {
+		kind, name, _ := strings.Cut(key, "/")
+		if (kind != setKind && kind != policyKind) || len(validation.IsDNS1123Subdomain(name)) > 0 || len(e.Hash) != 64 || strings.Trim(e.Hash, "0123456789abcdef") != "" {
+			return nil, fmt.Errorf("invalid grant index key %q", key)
+		}
+		if e.Core {
+			coreSet = coreSet || kind == setKind
+			corePolicy = corePolicy || kind == policyKind
+		}
+	}
+	if !coreSet || !corePolicy {
+		return nil, fmt.Errorf("missing core access declarations")
+	}
+	return index, nil
 }
 
-func decodeBuiltins(files fs.FS, expected string) (declarations, error) {
-	// Hash exactly the bytes decoded below, including file names. The
-	// second digest is over defaulted CR specs for the UID-pinned inventory.
-	dataByName := map[string]string{}
-	d := declarations{sets: map[string]*unstructured.Unstructured{}, policies: map[string]*unstructured.Unstructured{}}
-	paths, err := fs.Glob(files, "builtin/*.yaml")
-	if err != nil {
-		return d, err
-	}
-	for _, path := range paths {
-		data, err := fs.ReadFile(files, path)
-		if err != nil {
-			return d, err
-		}
-		dataByName[path[len("builtin/"):]] = string(data)
-		dec := yaml.NewYAMLOrJSONDecoder(bytes.NewReader(data), 4096)
-		for {
-			obj := new(unstructured.Unstructured)
-			if err := dec.Decode(obj); err == io.EOF {
-				break
-			} else if err != nil {
-				return d, fmt.Errorf("decode %s: %w", path, err)
-			}
-			dst := d.sets
-			if obj.GetKind() == policyKind {
-				dst = d.policies
-			} else if obj.GetKind() != setKind {
-				return d, fmt.Errorf("unexpected kind in %s", path)
-			}
-			if obj.GetAPIVersion() != Group+"/"+Version || obj.GetNamespace() != Namespace || obj.GetName() == "" || dst[obj.GetName()] != nil {
-				return d, fmt.Errorf("invalid or duplicate system grant in %s", path)
-			}
-			dst[obj.GetName()] = obj
-		}
-	}
-	{
-		raw, err := json.Marshal(dataByName)
-		if err != nil || fmt.Sprintf("%x", sha256.Sum256(raw)) != expected {
-			return declarations{}, fmt.Errorf("access rule catalog digest mismatch")
-		}
-	}
-	if len(d.policies) == 0 {
-		return d, fmt.Errorf("empty system grants")
-	}
-	used := map[string]bool{}
-	for name, p := range d.policies {
-		ref := stringAt(p, "spec", "system", "targetRef")
-		if d.sets[ref] == nil || stringAt(p, "spec", "desiredState") != "Active" || stringAt(p, "spec", "requestRef") != "" {
-			return d, fmt.Errorf("invalid system policy %s", name)
-		}
-		if _, err := systemMatches(d.sets[ref], p); err != nil {
-			return d, fmt.Errorf("invalid system policy %s: %w", name, err)
-		}
-		used[ref] = true
-	}
-	if len(used) != len(d.sets) {
-		return d, fmt.Errorf("unused system capability set")
-	}
-	specs := map[string]any{}
-	for name, obj := range d.sets {
-		specs[setKind+"/"+name] = defaultedSpec(obj)
-	}
-	for name, obj := range d.policies {
-		specs[policyKind+"/"+name] = obj.Object["spec"]
-	}
-	raw, err := json.Marshal(specs)
-	d.digest = fmt.Sprintf("%x", sha256.Sum256(raw))
-	return d, err
-}
+func grantKey(o *unstructured.Unstructured) string { return o.GetKind() + "/" + o.GetName() }
 
-// GatewayRelease returns an isolated copy of the reviewed CRs. The route
-// writer never takes an HTTP match or a backend from a mutable live spec.
-func GatewayRelease(name string) (SystemRelease, error) {
-	d, err := builtins()
-	if err != nil {
-		return SystemRelease{}, err
-	}
-	p := d.policies[name]
-	if p == nil || stringAt(p, "spec", "system", "source", "namespace") != "os-gateway" ||
-		stringAt(p, "spec", "system", "source", "application") != "app-gateway" ||
-		stringAt(p, "spec", "system", "source", "serviceAccount") != "app-gateway-proxy" {
-		return SystemRelease{}, fmt.Errorf("unknown Gateway grant %s", name)
-	}
-	return SystemRelease{Set: d.sets[stringAt(p, "spec", "system", "targetRef")].DeepCopy(), Policy: p.DeepCopy()}, nil
-}
-
-func matchesBuiltin(obj *unstructured.Unstructured) bool {
-	d, err := builtins()
-	if err != nil || obj == nil || obj.GetNamespace() != Namespace || obj.GetAPIVersion() != Group+"/"+Version ||
-		obj.GetDeletionTimestamp() != nil || len(obj.GetOwnerReferences()) != 0 || len(obj.GetFinalizers()) != 0 {
+func (e grantEntry) matches(o *unstructured.Unstructured, uid types.UID) bool {
+	if o == nil || e.Hash == "" || o.GetNamespace() != Namespace || o.GetAPIVersion() != Group+"/"+Version || o.GetDeletionTimestamp() != nil ||
+		len(o.GetOwnerReferences()) != 0 || len(o.GetFinalizers()) != 0 || hashJSON(defaultedSpec(o)) != e.Hash {
 		return false
 	}
-	if obj.GetKind() == setKind {
-		return SameSpec(d.sets[obj.GetName()], obj)
+	if e.Legacy != "" {
+		return o.GetUID() == e.Legacy
 	}
-	return obj.GetKind() == policyKind && SameSpec(d.policies[obj.GetName()], obj)
+	return uid != "" && helmOwner(o) && o.GetAnnotations()[installation] == string(uid) && o.GetAnnotations()["helm.sh/resource-policy"] == "keep"
+}
+
+// Helm may submit policies before their sets or workloads exist. This only
+// admits immutable specs. Bind and status admission verify live identities.
+func (a Authority) admitDeclaration(ctx context.Context, r Registry, req admission.AdmissionRequest, o *unstructured.Unstructured) bool {
+	if req.Namespace != Namespace || req.Resource.Version != Version || req.SubResource != "" || req.UserInfo.Username == "" {
+		return false
+	}
+	switch req.Resource.Resource {
+	case "appcapabilitysets":
+		if o.GetKind() != setKind {
+			return false
+		}
+	case "appaccesspolicies":
+		if o.GetKind() != policyKind || stringAt(o, "spec", "system", "targetRef") == "" ||
+			stringAt(o, "spec", "requestRef") != "" || stringAt(o, "spec", "desiredState") != "Active" {
+			return false
+		}
+	default:
+		return false
+	}
+	switch req.Operation {
+	case admission.Create:
+		if _, ok := o.Object["status"]; ok {
+			return false
+		}
+	case admission.Update:
+		old := new(unstructured.Unstructured)
+		if old.UnmarshalJSON(req.OldObject.Raw) != nil || !sameObject(o, old, o.GetKind()) || a.Replaced(o) ||
+			!helmOwner(old) || !SameSpec(o, old) || !reflect.DeepEqual(o.Object["status"], old.Object["status"]) {
+			return false
+		}
+	default:
+		return false
+	}
+	cm, err := r.Client.CoreV1().ConfigMaps(Namespace).Get(ctx, grantReceipt, metav1.GetOptions{})
+	if err != nil || cm.Annotations[Group+"/grant-installer"] != req.UserInfo.Username+"|"+req.UserInfo.UID {
+		return false
+	}
+	index, err := releaseIndex(cm, a.installation, "")
+	e := index[grantKey(o)]
+	return err == nil && e.Legacy == "" && e.matches(o, a.installation)
 }
 
 // Only the admission registration owner records object UIDs. Keep pins across
 // upgrades, including revoked policies. The executor cannot replace the record.
 type builtinInventory struct {
+	Active   grantIndex           `json:"active,omitempty"`
 	Digest   string               `json:"digest"`
 	Revision string               `json:"revision,omitempty"`
 	Sets     map[string]types.UID `json:"sets"`
 	Policies map[string]types.UID `json:"policies"`
 }
 
+func newInventory() builtinInventory {
+	return builtinInventory{Sets: map[string]types.UID{}, Policies: map[string]types.UID{}}
+}
+
 func readInventory(raw string) (builtinInventory, error) {
 	var i builtinInventory
 	if raw == "" {
-		i.Sets, i.Policies = map[string]types.UID{}, map[string]types.UID{}
-		return i, nil
+		return newInventory(), nil
 	}
 	if json.Unmarshal([]byte(raw), &i) != nil || i.Digest == "" || i.Sets == nil || i.Policies == nil {
 		return i, fmt.Errorf("invalid system grant inventory")
@@ -185,6 +160,13 @@ func readInventory(raw string) (builtinInventory, error) {
 		}
 	}
 	return i, nil
+}
+
+func (i builtinInventory) objects(c Catalog, kind string) (map[string]*unstructured.Unstructured, map[string]types.UID) {
+	if kind == policyKind {
+		return c.Policies, i.Policies
+	}
+	return c.Sets, i.Sets
 }
 
 func (i builtinInventory) pin(obj *unstructured.Unstructured) types.UID {
@@ -204,14 +186,66 @@ func (a Authority) Replaced(obj *unstructured.Unstructured) bool {
 	return id != "" && obj.GetUID() != id
 }
 
-// Retain immutable published CRs and their UID pins for safe rollback and
-// withdrawal. Only the currently installed catalog can contribute callers
-// for a pinned system policy. Independent administrative grants are separate.
-func (a Authority) RetiredBuiltin(set, policy *unstructured.Unstructured) bool {
-	if policy == nil || a.inventory.Policies[policy.GetName()] == "" {
+func (a Authority) inactive(o *unstructured.Unstructured) bool {
+	if o == nil {
 		return false
 	}
-	return !matchesBuiltin(policy) || !matchesBuiltin(set)
+	if a.inventory.pin(o) == "" {
+		return helmOwner(o) || o.GetAnnotations()[installation] != ""
+	}
+	return a.Replaced(o) || !a.inventory.Active[grantKey(o)].matches(o, a.installation)
+}
+
+func (a Authority) RetiredBuiltin(set, policy *unstructured.Unstructured) bool {
+	return a.inactive(set) || a.inactive(policy)
+}
+
+func (r Registry) grantIndex(ctx context.Context, uid types.UID, revision string) (grantIndex, error) {
+	cm, err := r.Client.CoreV1().ConfigMaps(Namespace).Get(ctx, grantReceipt, metav1.GetOptions{})
+	if err != nil {
+		return nil, err
+	}
+	return releaseIndex(cm, uid, revision)
+}
+
+// BootstrapGrants runs before the first webhook registration. Only the
+// exact, unpublished Helm declarations can predate admission. Pin their
+// UIDs in the initial guard without granting any authority yet.
+func (r Registry) BootstrapGrants(ctx context.Context, uid types.UID, annotations map[string]string) error {
+	c, err := r.Catalog(ctx)
+	if err != nil {
+		return err
+	}
+	if len(c.Requests) != 0 {
+		return fmt.Errorf("access requests predate admission")
+	}
+	if len(c.Sets)+len(c.Policies) == 0 {
+		return nil
+	}
+	index, err := r.grantIndex(ctx, uid, "")
+	if err != nil {
+		return err
+	}
+	if len(index) != len(c.Sets)+len(c.Policies) {
+		return fmt.Errorf("unexpected access resources before admission")
+	}
+	i := newInventory()
+	i.Digest = hashJSON(index)
+	for key, e := range index {
+		kind, name, _ := strings.Cut(key, "/")
+		live, pins := i.objects(c, kind)
+		o := live[name]
+		if e.Legacy != "" || !Current(o, kind) || o.Object["status"] != nil || !e.matches(o, uid) {
+			return fmt.Errorf("unverified pre-admission grant %s", key)
+		}
+		pins[name] = o.GetUID()
+	}
+	raw, err := json.Marshal(i)
+	if err != nil {
+		return err
+	}
+	annotations[builtinKey] = string(raw)
+	return nil
 }
 
 // Observe the entire release independently of the executor. A revision is a
@@ -229,7 +263,8 @@ func (r Registry) RecordBuiltins(ctx context.Context, uid types.UID, revision st
 	if err = a.checkGuard(g, uid, scope); err != nil {
 		return err
 	}
-	d, err := builtins()
+
+	index, err := r.grantIndex(ctx, uid, revision)
 	if err != nil {
 		return err
 	}
@@ -241,31 +276,53 @@ func (r Registry) RecordBuiltins(ctx context.Context, uid types.UID, revision st
 	if err != nil {
 		return err
 	}
-	i.Digest, i.Revision = d.digest, revision
-	for _, group := range []struct {
-		want, live map[string]*unstructured.Unstructured
-		pins       map[string]types.UID
-	}{{d.sets, c.Sets, i.Sets}, {d.policies, c.Policies, i.Policies}} {
-		for name, want := range group.want {
-			obj := group.live[name]
-			if !Current(obj, want.GetKind()) || group.pins[name] != "" && group.pins[name] != obj.GetUID() {
+	i.Digest, i.Revision, i.Active = hashJSON(index), revision, grantIndex{}
+	for key, e := range index {
+		kind, name, _ := strings.Cut(key, "/")
+		live, pins := i.objects(c, kind)
+		o := live[name]
+		if !Current(o, kind) || pins[name] != "" && pins[name] != o.GetUID() || e.Legacy != "" && e.Legacy != pins[name] {
+			if e.Core {
 				i.Revision = ""
+			}
+			continue
+		}
+		revoked := kind == policyKind && stringAt(o, "spec", "desiredState") == "Revoked"
+		if revoked {
+			o = o.DeepCopy()
+			if err := unstructured.SetNestedField(o.Object, "Active", "spec", "desiredState"); err != nil {
+				return err
+			}
+		}
+		if !e.matches(o, uid) {
+			if e.Core {
+				i.Revision = ""
+			}
+			continue
+		}
+		pins[name] = o.GetUID()
+		if !revoked {
+			i.Active[key] = e
+		} else if e.Core {
+			i.Revision = ""
+		}
+	}
+	for name, p := range c.Policies {
+		key := policyKind + "/" + name
+		e, ok := i.Active[key]
+		if !ok {
+			continue
+		}
+		ref := stringAt(p, "spec", "system", "targetRef")
+		target, ok := i.Active[setKind+"/"+ref]
+		if ok && (!e.Core || target.Core) && stringAt(p, "spec", "desiredState") == "Active" && stringAt(p, "spec", "requestRef") == "" {
+			if _, err := systemMatches(c.Sets[ref], p); err == nil {
 				continue
 			}
-			// An upgrade may first observe a previously revoked policy. Pin
-			// its UID too, without declaring that release ready.
-			if obj.GetKind() == policyKind && stringAt(obj, "spec", "desiredState") == "Revoked" {
-				i.Revision = ""
-				obj = obj.DeepCopy()
-				if err := unstructured.SetNestedField(obj.Object, "Active", "spec", "desiredState"); err != nil {
-					return err
-				}
-			}
-			if !matchesBuiltin(obj) {
-				i.Revision = ""
-				continue
-			}
-			group.pins[name] = obj.GetUID()
+		}
+		delete(i.Active, key)
+		if e.Core {
+			i.Revision = ""
 		}
 	}
 	raw, err := json.Marshal(i)
@@ -277,93 +334,11 @@ func (r Registry) RecordBuiltins(ctx context.Context, uid types.UID, revision st
 	return err
 }
 
-// SystemGrantReconciler runs separately from projection so a temporarily
-// unavailable receiver never delays withdrawals or the network readiness probe.
-type SystemGrantReconciler struct {
-	Registry               Registry
-	Installation, Executor types.UID
-}
-
-func (w SystemGrantReconciler) Reconcile(ctx context.Context, _ reconcile.Request) (reconcile.Result, error) {
-	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
-	defer cancel()
-	a, err := w.Registry.Guarded(ctx, w.Installation)
-	if err != nil {
-		return reconcile.Result{}, err
-	}
-	if w.Executor == "" || a.Writers[Executor] != w.Executor || a.WithdrawOnly() {
-		return reconcile.Result{}, fmt.Errorf("invalid system grant executor")
-	}
-	d, err := builtins()
-	if err != nil {
-		return reconcile.Result{}, err
-	}
-	if a.inventory.Digest != d.digest || !a.Fences["os-framework"].Mesh {
-		return reconcile.Result{RequeueAfter: 3 * time.Second}, nil
-	}
-	c, err := w.Registry.systemCatalog(ctx)
-	if err != nil {
-		return reconcile.Result{}, err
-	}
-	pending, err := w.Registry.ensureBuiltins(ctx, d, c, a.inventory)
-	if err != nil {
-		return reconcile.Result{}, err
-	}
-	if pending {
-		return reconcile.Result{RequeueAfter: 3 * time.Second}, nil
-	}
-	return reconcile.Result{RequeueAfter: 30 * time.Second}, nil
-}
-
-func (r Registry) ensureBuiltins(ctx context.Context, d declarations, c Catalog, pins builtinInventory) (bool, error) {
-	var failures []error
-	pending := false
-	ensure := func(resource string, want, live *unstructured.Unstructured) bool {
-		id := pins.pin(want)
-		if live == nil && id == "" {
-			if resource == "appcapabilitysets" {
-				for _, p := range c.Policies {
-					if stringAt(p, "spec", "system", "targetRef") == want.GetName() {
-						failures = append(failures, fmt.Errorf("missing referenced capability set %s", want.GetName()))
-						return false
-					}
-				}
-			}
-			obj, err := r.resource(resource).Create(ctx, want.DeepCopy(), metav1.CreateOptions{FieldValidation: metav1.FieldValidationStrict})
-			if err != nil {
-				if apierrors.IsAlreadyExists(err) || apierrors.IsServiceUnavailable(err) || apierrors.IsTimeout(err) {
-					pending = true
-				} else {
-					failures = append(failures, fmt.Errorf("create %s %s: %w", resource, want.GetName(), err))
-				}
-				return false
-			}
-			live = obj
-		}
-		if !Current(live, want.GetKind()) || live.GetName() != want.GetName() || id != "" && live.GetUID() != id || !matchesBuiltin(live) {
-			failures = append(failures, fmt.Errorf("missing, conflicting or revoked system grant %s", want.GetName()))
-			return false
-		}
-		return true
-	}
-	for _, name := range slices.Sorted(maps.Keys(d.sets)) {
-		if !ensure("appcapabilitysets", d.sets[name], c.Sets[name]) {
-			continue
-		}
-		for _, key := range slices.Sorted(maps.Keys(d.policies)) {
-			if stringAt(d.policies[key], "spec", "system", "targetRef") == name {
-				ensure("appaccesspolicies", d.policies[key], c.Policies[key])
-			}
-		}
-	}
-	return pending, errors.Join(failures...)
-}
-
-// BuiltinPolicies returns only the reviewed, UID-pinned declarations for the
-// current release. Consumers must still check each caller and its live status.
+// Only core declarations participate in the installation handoff. Components
+// can ship before their own services are ready without blocking activation.
 func (a Authority) BuiltinPolicies(ctx context.Context, r Registry, revision string) (Catalog, error) {
-	d, err := builtins()
-	if err != nil || revision == "" || a.withdrawOnly || a.inventory.Revision != revision || a.inventory.Digest != d.digest {
+	index, err := r.grantIndex(ctx, a.installation, revision)
+	if err != nil || revision == "" || a.withdrawOnly || a.inventory.Revision != revision || a.inventory.Digest != hashJSON(index) {
 		return Catalog{}, fmt.Errorf("waiting for system grant registration")
 	}
 	c, err := r.systemCatalog(ctx)
@@ -371,16 +346,64 @@ func (a Authority) BuiltinPolicies(ctx context.Context, r Registry, revision str
 		return Catalog{}, err
 	}
 	out := Catalog{Sets: map[string]*unstructured.Unstructured{}, Policies: map[string]*unstructured.Unstructured{}}
-	for _, group := range []struct {
-		want, live, result map[string]*unstructured.Unstructured
-	}{{d.sets, c.Sets, out.Sets}, {d.policies, c.Policies, out.Policies}} {
-		for name, want := range group.want {
-			o := group.live[name]
-			if !Current(o, want.GetKind()) || !matchesBuiltin(o) || !Published(o) || a.inventory.pin(want) != o.GetUID() {
-				return Catalog{}, fmt.Errorf("unavailable system grant %s", name)
-			}
-			group.result[name] = o
+	for key, e := range index {
+		if !e.Core {
+			continue
 		}
+		kind, name, _ := strings.Cut(key, "/")
+		live, result := c.Sets, out.Sets
+		if kind == policyKind {
+			live, result = c.Policies, out.Policies
+		}
+		o := live[name]
+		if !Current(o, kind) || !Published(o) || a.inventory.pin(o) != o.GetUID() || a.inventory.Active[key] != e || !e.matches(o, a.installation) {
+			return Catalog{}, fmt.Errorf("unavailable system grant %s", key)
+		}
+		result[name] = o
 	}
 	return out, nil
+}
+
+// ReadGatewayRelease verifies both live specs against the installer's index
+// before any route is compiled from their HTTP matches.
+func ReadGatewayRelease(ctx context.Context, c client.Reader, uid types.UID, name string) (SystemRelease, error) {
+	var cm core.ConfigMap
+	if err := c.Get(ctx, client.ObjectKey{Namespace: Namespace, Name: grantReceipt}, &cm); err != nil {
+		return SystemRelease{}, err
+	}
+	index, err := releaseIndex(&cm, uid, "")
+	if err != nil {
+		return SystemRelease{}, err
+	}
+	read := func(kind, name string) (*unstructured.Unstructured, error) {
+		e := index[kind+"/"+name]
+		if !e.Core {
+			return nil, fmt.Errorf("unknown Gateway grant %s", name)
+		}
+		o := new(unstructured.Unstructured)
+		o.SetAPIVersion(Group + "/" + Version)
+		o.SetKind(kind)
+		if err := c.Get(ctx, client.ObjectKey{Namespace: Namespace, Name: name}, o); err != nil {
+			return nil, err
+		}
+		if !Current(o, kind) || !e.matches(o, uid) {
+			return nil, fmt.Errorf("unexpected Gateway grant %s", name)
+		}
+		return o, nil
+	}
+	p, err := read(policyKind, name)
+	if err != nil {
+		return SystemRelease{}, err
+	}
+	if stringAt(p, "spec", "system", "source", "namespace") != "os-gateway" || stringAt(p, "spec", "system", "source", "application") != "app-gateway" || stringAt(p, "spec", "system", "source", "serviceAccount") != "app-gateway-proxy" || stringAt(p, "spec", "desiredState") != "Active" {
+		return SystemRelease{}, fmt.Errorf("unexpected Gateway caller for %s", name)
+	}
+	s, err := read(setKind, stringAt(p, "spec", "system", "targetRef"))
+	if err != nil {
+		return SystemRelease{}, err
+	}
+	if _, err = systemMatches(s, p); err != nil {
+		return SystemRelease{}, err
+	}
+	return SystemRelease{Set: s, Policy: p}, nil
 }

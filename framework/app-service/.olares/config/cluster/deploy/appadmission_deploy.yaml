@@ -1,4 +1,3 @@
-{{- $pin := include "olares.entry.rulesDigest" . -}}
 ---
 apiVersion: v1
 kind: ConfigMap
@@ -43,8 +42,6 @@ spec:
       tier: app-admission
   template:
     metadata:
-      annotations:
-        access.olares.io/rules-sha256: {{ $pin | quote }}
       labels:
         tier: app-admission
     spec:
@@ -137,21 +134,10 @@ spec:
         - name: MESH_OUT_AGENT_IMAGE
           value: "beclab/mesh-out-agent:1.30.0-r4"
         volumeMounts:
-        - {name: access-rules, mountPath: /etc/olares/access/builtin, readOnly: true}
         - name: certs
           mountPath: /etc/certs
           readOnly: true
       volumes:
-      - name: access-rules
-        projected:
-          sources:
-            - configMap:
-                name: access-rules-{{ $pin }}
-            - downwardAPI:
-                items:
-                  - path: .sha256
-                    fieldRef:
-                      fieldPath: metadata.annotations['access.olares.io/rules-sha256']
       - name: config-san
         configMap:
           name: app-admission-san-cnf
