@@ -19,11 +19,17 @@ func (wh *Webhook) registerAccess(ctx context.Context, ca []byte, uid string) er
 	if supported, err := admissionMatchConditionsSupported(info.GitVersion); err != nil || !supported {
 		return fmt.Errorf("access admission requires webhook match conditions")
 	}
-	authority, digest, err := (access.Registry{Client: wh.kubeClient}).Platform(ctx, types.UID(uid))
+	return reconcileRegistration(access.GuardName, func() error {
+		return wh.syncAccessRegistration(ctx, ca, types.UID(uid))
+	})
+}
+
+func (wh *Webhook) syncAccessRegistration(ctx context.Context, ca []byte, uid types.UID) error {
+	authority, digest, err := (access.Registry{Client: wh.kubeClient}).Platform(ctx, uid)
 	if err != nil {
 		return err
 	}
-	desired, err := authority.Registration(ca, types.UID(uid), digest)
+	desired, err := authority.Registration(ca, uid, digest)
 	if err != nil {
 		return err
 	}
@@ -32,7 +38,7 @@ func (wh *Webhook) registerAccess(ctx context.Context, ca []byte, uid string) er
 	if apierrors.IsNotFound(err) {
 		if wh.allocationClient != nil {
 			r := access.Registry{Client: wh.kubeClient, Dynamic: wh.allocationClient}
-			if err := r.BootstrapGrants(ctx, types.UID(uid), desired.Annotations); err != nil {
+			if err := r.BootstrapGrants(ctx, uid, desired.Annotations); err != nil {
 				return err
 			}
 		}
@@ -42,14 +48,18 @@ func (wh *Webhook) registerAccess(ctx context.Context, ca []byte, uid string) er
 	if err != nil {
 		return err
 	}
-	pins := authority.Pins(types.UID(uid), digest)
+	pins := authority.Pins(uid, digest)
 	delete(pins, access.ScopeKey)
 	if access.CheckGuardOwner(live, pins) != nil {
 		return fmt.Errorf("foreign access guard or replaced writer")
 	}
-	if live.Annotations[access.ScopeKey] == digest && live.Annotations[access.GuardCAKey] == desired.Annotations[access.GuardCAKey] && reflect.DeepEqual(live.Webhooks, desired.Webhooks) {
+	// Retire the pre-upgrade snapshot without touching Helm's inventory or receipt.
+	const legacyEntry = access.Group + "/entry-digest"
+	_, legacy := live.Annotations[legacyEntry]
+	if !legacy && live.Annotations[access.ScopeKey] == digest && live.Annotations[access.GuardCAKey] == desired.Annotations[access.GuardCAKey] && reflect.DeepEqual(live.Webhooks, desired.Webhooks) {
 		return nil
 	}
+	delete(live.Annotations, legacyEntry)
 	live.Annotations[access.ScopeKey] = digest
 	live.Annotations[access.GuardCAKey] = desired.Annotations[access.GuardCAKey]
 	live.Webhooks = desired.Webhooks
