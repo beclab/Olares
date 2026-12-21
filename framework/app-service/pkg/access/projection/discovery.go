@@ -64,8 +64,7 @@ func discoverFrom(ctx context.Context, r access.Registry, a access.Authority, ui
 		h.Listeners = append(h.Listeners, l)
 		targets[name], listeners[name] = t, l
 	}
-	type sourceKey struct{ ns, app, account, kind string }
-	observed := map[sourceKey]access.ReservedWorkload{}
+	observed := map[[6]string]access.ReservedWorkload{}
 	for _, name := range slices.Sorted(maps.Keys(c.Policies)) {
 		policy := c.Policies[name]
 		set, req, source := c.Resolve(policy)
@@ -90,13 +89,13 @@ func discoverFrom(ctx context.Context, r access.Registry, a access.Authority, ui
 			continue
 		}
 		for _, ns := range spaces {
-			key := sourceKey{ns, source["application"], source["serviceAccount"], source["namespaceType"]}
-			if source["namespace"] != "" && ns != source["namespace"] {
+			key := source.Key(ns)
+			if source.Namespace != "" && ns != source.Namespace {
 				continue
 			}
 			w, ok := observed[key]
 			if !ok {
-				w, err = r.Source(ctx, ns, a.Fences[ns].UID, source)
+				w, err = r.ResolveSource(ctx, ns, a.Fences[ns].UID, source)
 				if err != nil {
 					return Installation{}, err
 				}

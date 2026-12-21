@@ -41,6 +41,7 @@ type runtimeController struct {
 	uid       types.UID
 	executor  types.UID
 	spaces    map[string]types.UID
+	daemons   map[string]bool
 	restart   context.CancelFunc
 	index     atomic.Pointer[dependencyIndex]
 	dispatch  chan event.GenericEvent
@@ -90,7 +91,8 @@ func (c *runtimeController) authority(ctx context.Context) (access.Authority, er
 	}
 	if c.spaces == nil {
 		c.spaces = spaces
-	} else if !maps.Equal(c.spaces, spaces) {
+		c.daemons = a.DaemonNamespaces()
+	} else if !maps.Equal(c.spaces, spaces) || !maps.Equal(c.daemons, a.DaemonNamespaces()) {
 		if c.restart != nil {
 			c.restart()
 		}
@@ -255,8 +257,14 @@ func runManager(ctx context.Context, cfg *rest.Config, uid, account types.UID, c
 	for _, kind := range []string{"Deployment", "ReplicaSet", "StatefulSet"} {
 		watch(apps.SchemeGroupVersion.WithKind(kind), managed)
 	}
-	if ns, ok := managed["os-framework"]; ok {
-		watch(apps.SchemeGroupVersion.WithKind("DaemonSet"), map[string]cache.Config{"os-framework": ns})
+	daemons := map[string]cache.Config{}
+	for name := range c.daemons {
+		if ns, ok := managed[name]; ok {
+			daemons[name] = ns
+		}
+	}
+	if len(daemons) > 0 {
+		watch(apps.SchemeGroupVersion.WithKind("DaemonSet"), daemons)
 	}
 	watch(discovery.SchemeGroupVersion.WithKind("EndpointSlice"), managed)
 	watch(net.SchemeGroupVersion.WithKind("NetworkPolicy"), managed)

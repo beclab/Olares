@@ -104,7 +104,8 @@ func (wh *Webhook) syncAccess(ctx context.Context, c client.Client, ca []byte, u
 	if err = wh.registerAccess(ctx, ca, string(uid)); err != nil {
 		return err
 	}
-	if _, err = r.Guarded(ctx, uid); err != nil {
+	authority, err := r.Guarded(ctx, uid)
+	if err != nil {
 		return err
 	}
 	image, err := executorImage(ctx, c)
@@ -157,7 +158,7 @@ func (wh *Webhook) syncAccess(ctx context.Context, c client.Client, ca []byte, u
 	if err != nil {
 		return err
 	}
-	var install projection.Installation
+	install := projection.Installation{DaemonNamespaces: authority.DaemonNamespaces()}
 	for _, ns := range slices.Sorted(maps.Keys(next)) {
 		f := next[ns]
 		h := projection.Handoff{Name: ns, UID: f.UID, Exclusive: true, Release: string(uid)}

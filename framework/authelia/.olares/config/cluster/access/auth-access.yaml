@@ -1,8 +1,15 @@
 apiVersion: access.olares.io/v1alpha2
 kind: AppCapabilitySet
-metadata: {name: auth-api-v1, namespace: os-app-access}
+metadata: {name: auth-api-v2, namespace: os-app-access}
 spec:
-  target: {namespace: os-framework, service: authelia-backend, portName: authelia, serviceAccount: authelia-backend}
+  target:
+    namespace: os-framework
+    service: authelia-backend
+    serviceAccount: authelia-backend
+    workloadRef: {apiVersion: apps/v1, kind: Deployment, name: authelia-backend}
+    portName: authelia
+    port: 9091
+    targetPort: 9091
   capabilities:
     - name: auth-vault-verify
       method: GET
@@ -146,24 +153,42 @@ spec:
 ---
 apiVersion: access.olares.io/v1alpha2
 kind: AppAccessPolicy
-metadata: {name: vault-auth-access, namespace: os-app-access}
+metadata: {name: vault-auth-access-v2, namespace: os-app-access}
 spec:
   desiredState: Active
   system:
-    source: {namespaceType: Platform, namespace: os-framework, application: vault-server, serviceAccount: bfl-vault}
-    targetRef: auth-api-v1
+    source:
+      namespaceType: Platform
+      namespace: os-framework
+      application: vault-server
+      serviceAccount: bfl-vault
+      workloadRef: {apiVersion: apps/v1, kind: Deployment, name: vault-server}
+    targetRef: auth-api-v2
     capabilities:
       - auth-vault-verify
       - auth-vault-totp-bind
 ---
 apiVersion: access.olares.io/v1alpha2
 kind: AppAccessPolicy
-metadata: {name: gateway-auth-access, namespace: os-app-access}
+metadata: {name: gateway-auth-access-v2, namespace: os-app-access}
 spec:
   desiredState: Active
   system:
-    source: {namespaceType: Platform, namespace: os-gateway, application: app-gateway, serviceAccount: app-gateway-proxy}
-    targetRef: auth-api-v1
+    source:
+      namespaceType: Platform
+      namespace: os-gateway
+      application: app-gateway
+      serviceAccount: app-gateway-proxy
+      workloadRef:
+        apiVersion: apps/v1
+        kind: Deployment
+        selector:
+          matchLabels:
+            gateway.envoyproxy.io/owning-gateway-name: app-gateway
+            gateway.envoyproxy.io/owning-gateway-namespace: os-gateway
+            app.kubernetes.io/managed-by: envoy-gateway
+            app.kubernetes.io/component: proxy
+    targetRef: auth-api-v2
     capabilities:
       - auth-vault-verify
       - entry-session-head
@@ -182,23 +207,28 @@ spec:
 ---
 apiVersion: access.olares.io/v1alpha2
 kind: AppAccessPolicy
-metadata: {name: provider-auth-access, namespace: os-app-access}
+metadata: {name: provider-auth-access-v2, namespace: os-app-access}
 spec:
   desiredState: Active
   system:
-    source: {namespaceType: Platform, namespace: os-framework, application: system-provider, serviceAccount: provider-sa}
-    targetRef: auth-api-v1
+    source:
+      namespaceType: Platform
+      namespace: os-framework
+      application: system-provider
+      serviceAccount: provider-sa
+      workloadRef: {apiVersion: apps/v1, kind: Deployment, name: system-provider}
+    targetRef: auth-api-v2
     capabilities:
       - auth-cli-password
 ---
 apiVersion: access.olares.io/v1alpha2
 kind: AppAccessPolicy
-metadata: {name: login-auth-access, namespace: os-app-access}
+metadata: {name: login-auth-access-v2, namespace: os-app-access}
 spec:
   desiredState: Active
   system:
     source: {namespaceType: UserSpace, application: authelia, serviceAccount: bfl-login}
-    targetRef: auth-api-v1
+    targetRef: auth-api-v2
     capabilities:
       - auth-frontend-state
       - auth-frontend-firstfactor
@@ -208,12 +238,12 @@ spec:
 ---
 apiVersion: access.olares.io/v1alpha2
 kind: AppAccessPolicy
-metadata: {name: wizard-auth-access, namespace: os-app-access}
+metadata: {name: wizard-auth-access-v2, namespace: os-app-access}
 spec:
   desiredState: Active
   system:
     source: {namespaceType: UserSpace, application: wizard, serviceAccount: bfl-wizard}
-    targetRef: auth-api-v1
+    targetRef: auth-api-v2
     capabilities:
       - auth-frontend-firstfactor
       - auth-frontend-totp
@@ -221,12 +251,12 @@ spec:
 ---
 apiVersion: access.olares.io/v1alpha2
 kind: AppAccessPolicy
-metadata: {name: desktop-auth-access, namespace: os-app-access}
+metadata: {name: desktop-auth-access-v2, namespace: os-app-access}
 spec:
   desiredState: Active
   system:
     source: {namespaceType: UserSpace, application: olares-app, serviceAccount: system-frontend}
-    targetRef: auth-api-v1
+    targetRef: auth-api-v2
     capabilities:
       - auth-frontend-firstfactor
       - auth-frontend-refresh
@@ -234,11 +264,11 @@ spec:
 ---
 apiVersion: access.olares.io/v1alpha2
 kind: AppAccessPolicy
-metadata: {name: launcher-auth-access, namespace: os-app-access}
+metadata: {name: launcher-auth-access-v2, namespace: os-app-access}
 spec:
   desiredState: Active
   system:
     source: {namespaceType: UserSpace, application: bfl, serviceAccount: bytetrade-controller}
-    targetRef: auth-api-v1
+    targetRef: auth-api-v2
     capabilities:
       - auth-reset-own-password

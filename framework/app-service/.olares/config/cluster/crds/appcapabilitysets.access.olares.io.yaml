@@ -121,7 +121,26 @@ spec:
                 - name
                 x-kubernetes-list-type: map
               target:
+                x-kubernetes-validations:
+                - rule: "has(self.workloadRef) == has(self.port) && has(self.port) == has(self.targetPort)"
+                  message: Declare workloadRef, port and targetPort together.
                 properties:
+                  workloadRef:
+                    type: object
+                    required: [apiVersion, kind, name]
+                    properties:
+                      apiVersion: {type: string, enum: [apps/v1]}
+                      kind: {type: string, enum: [Deployment, StatefulSet, DaemonSet]}
+                      name: {type: string, minLength: 1, maxLength: 253, pattern: '^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$'}
+                  port: {type: integer, minimum: 1, maximum: 65535}
+                  targetPort:
+                    x-kubernetes-int-or-string: true
+                    anyOf:
+                    - type: integer
+                    - type: string
+                    x-kubernetes-validations:
+                    - rule: "type(self) == int ? self > 0 && self <= 65535 : size(self) <= 15 && self.matches('^[a-z0-9]([-a-z0-9]*[a-z0-9])?$') && self.matches('[a-z]') && !self.contains('--')"
+                      message: Use a valid TCP port number or name.
                   namespace:
                     maxLength: 63
                     minLength: 1

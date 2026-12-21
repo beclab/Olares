@@ -75,24 +75,28 @@ func PolicyMatches(set, policy, request *unstructured.Unstructured) ([]HTTPMatch
 	return resolveCapabilities(set, names)
 }
 
-func (c Catalog) Resolve(policy *unstructured.Unstructured) (set, req *unstructured.Unstructured, source map[string]string) {
+func (c Catalog) Resolve(policy *unstructured.Unstructured) (set, req *unstructured.Unstructured, source SourceSpec) {
 	name := stringAt(policy, "spec", "requestRef")
 	if name != "" {
 		req = c.Requests[name]
 		if req == nil || policy.GetName() != "request-"+string(req.GetUID()) {
-			return nil, nil, nil
+			return nil, nil, SourceSpec{}
 		}
-		source, _, _ = unstructured.NestedStringMap(req.Object, "spec", "source")
+		raw, _, _ := unstructured.NestedStringMap(req.Object, "spec", "source")
+		source = sourceSpec(raw)
 		return c.Sets[stringAt(req, "spec", "targetRef")], req, source
 	}
 	if !Published(policy) {
-		return nil, nil, nil
+		return nil, nil, SourceSpec{}
 	}
 	set = c.Sets[stringAt(policy, "spec", "system", "targetRef")]
 	if set == nil || stringAt(policy, "status", "publication", "targetUID") != string(set.GetUID()) {
-		return nil, nil, nil
+		return nil, nil, SourceSpec{}
 	}
-	source, _, _ = unstructured.NestedStringMap(policy.Object, "spec", "system", "source")
+	source, err := SystemSource(policy)
+	if err != nil {
+		return nil, nil, SourceSpec{}
+	}
 	return set, nil, source
 }
 
@@ -182,14 +186,18 @@ func (r Registry) Admission(ctx context.Context, uid types.UID, req admission.Ad
 		return nil
 	}
 	for _, set := range c.Sets {
-		if !Published(set) || stringAt(set, "spec", "target", "namespace") != req.Namespace {
+		if !Published(set) || a.inactive(set) || stringAt(set, "spec", "target", "namespace") != req.Namespace {
 			continue
 		}
 		t, err := PublishedReceiver(set)
 		if err != nil {
 			return a, err
 		}
-		w, err := r.workload(ctx, t.Instance, t.Service)
+		target, err := Target(set)
+		if err != nil {
+			return a, err
+		}
+		w, err := r.resolveWorkload(ctx, t.Instance, t.Service, target.Workload)
 		if err != nil || w.Instance != t.Instance || !maps.Equal(w.Selector, t.Selector) {
 			return a, fmt.Errorf("unbound receiver")
 		}
@@ -199,10 +207,10 @@ func (r Registry) Admission(ctx context.Context, uid types.UID, req admission.Ad
 	}
 	for _, key := range slices.Sorted(maps.Keys(c.Policies)) {
 		set, _, src := c.Resolve(c.Policies[key])
-		if set == nil || !Published(set) {
+		if set == nil || !Published(set) || a.RetiredBuiltin(set, c.Policies[key]) {
 			continue
 		}
-		w, err := r.Source(ctx, req.Namespace, f.UID, src)
+		w, err := r.ResolveSource(ctx, req.Namespace, f.UID, src)
 		if err != nil {
 			return a, err
 		}
@@ -210,9 +218,9 @@ func (r Registry) Admission(ctx context.Context, uid types.UID, req admission.Ad
 			if err = add(w); err != nil {
 				return a, err
 			}
-		} else if src["namespace"] == req.Namespace || src["namespaceType"] == "UserSpace" && strings.HasPrefix(req.Namespace, "user-space-") {
+		} else if src.Namespace == req.Namespace || src.NamespaceType == "UserSpace" && strings.HasPrefix(req.Namespace, "user-space-") {
 			// Reserve the account during deletion, replacement and cache gaps.
-			f.Workloads = append(f.Workloads, ReservedWorkload{Instance: Instance{Account: src["serviceAccount"]}})
+			f.Workloads = append(f.Workloads, ReservedWorkload{Instance: Instance{Account: src.Account}})
 		}
 	}
 	a.Fences[req.Namespace] = f

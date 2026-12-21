@@ -1,2 +1,4 @@
-settings-vault-v1: [gateway-settings-vault, desktop-vault-devices, sysevent-vault-users]
-vault-rpc-v1: [desktop-vault, wizard-vault]
+schemaVersion: 2
+grants:
+  settings-vault-v2: [gateway-settings-vault-v2, desktop-vault-devices-v2, sysevent-vault-users-v2]
+  vault-rpc-v2: [desktop-vault-v2, wizard-vault-v2]

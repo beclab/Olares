@@ -1,8 +1,15 @@
 apiVersion: access.olares.io/v1alpha2
 kind: AppCapabilitySet
-metadata: {name: market-api-v1, namespace: os-app-access}
+metadata: {name: market-api-v2, namespace: os-app-access}
 spec:
-  target: {namespace: os-framework, service: appstore-service, portName: appstore-backend, serviceAccount: market-sa}
+  target:
+    namespace: os-framework
+    service: appstore-service
+    serviceAccount: market-sa
+    workloadRef: {apiVersion: apps/v1, kind: Deployment, name: market-deployment}
+    portName: appstore-backend
+    port: 81
+    targetPort: 8080
   capabilities:
     - name: market-desktop-read-hash
       method: GET
@@ -127,12 +134,12 @@ spec:
 ---
 apiVersion: access.olares.io/v1alpha2
 kind: AppAccessPolicy
-metadata: {name: desktop-market-api, namespace: os-app-access}
+metadata: {name: desktop-market-api-v2, namespace: os-app-access}
 spec:
   desiredState: Active
   system:
     source: {namespaceType: UserSpace, application: olares-app, serviceAccount: system-frontend}
-    targetRef: market-api-v1
+    targetRef: market-api-v2
     capabilities:
       - market-desktop-read-hash
       - market-desktop-read-data
@@ -149,12 +156,17 @@ spec:
 ---
 apiVersion: access.olares.io/v1alpha2
 kind: AppAccessPolicy
-metadata: {name: provider-market-api, namespace: os-app-access}
+metadata: {name: provider-market-api-v2, namespace: os-app-access}
 spec:
   desiredState: Active
   system:
-    source: {namespaceType: Platform, namespace: os-framework, application: system-provider, serviceAccount: provider-sa}
-    targetRef: market-api-v1
+    source:
+      namespaceType: Platform
+      namespace: os-framework
+      application: system-provider
+      serviceAccount: provider-sa
+      workloadRef: {apiVersion: apps/v1, kind: Deployment, name: system-provider}
+    targetRef: market-api-v2
     capabilities:
       - market-directory-list
       - market-directory-archive
@@ -166,11 +178,24 @@ spec:
 ---
 apiVersion: access.olares.io/v1alpha2
 kind: AppAccessPolicy
-metadata: {name: gateway-market-api, namespace: os-app-access}
+metadata: {name: gateway-market-api-v2, namespace: os-app-access}
 spec:
   desiredState: Active
   system:
-    source: {namespaceType: Platform, namespace: os-gateway, application: app-gateway, serviceAccount: app-gateway-proxy}
-    targetRef: market-api-v1
+    source:
+      namespaceType: Platform
+      namespace: os-gateway
+      application: app-gateway
+      serviceAccount: app-gateway-proxy
+      workloadRef:
+        apiVersion: apps/v1
+        kind: Deployment
+        selector:
+          matchLabels:
+            gateway.envoyproxy.io/owning-gateway-name: app-gateway
+            gateway.envoyproxy.io/owning-gateway-namespace: os-gateway
+            app.kubernetes.io/managed-by: envoy-gateway
+            app.kubernetes.io/component: proxy
+    targetRef: market-api-v2
     capabilities:
       - market-open

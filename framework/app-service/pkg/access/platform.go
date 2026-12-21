@@ -64,7 +64,8 @@ func GatewayDigest(ctx context.Context, c client.Reader) (string, error) {
 
 // Only admitted system policies enter this path. An application
 // request cannot select a platform principal through its namespace.
-func (r Registry) platformSource(ctx context.Context, ns string, uid types.UID, name, sa string) (ReservedWorkload, error) {
+func (r Registry) platformSource(ctx context.Context, ns string, uid types.UID, source SourceSpec) (ReservedWorkload, error) {
+	name, sa := source.Application, source.Account
 	var none ReservedWorkload
 	if !platformIdentity(ns, name, sa) || sa == "default" || sa == "" || name == "" || uid == "" {
 		return none, nil
@@ -91,28 +92,32 @@ func (r Registry) platformSource(ctx context.Context, ns string, uid types.UID, 
 			return none, nil
 		}
 		name, i.WorkloadUID = d.Name, d.UID
+		source.Workload = &WorkloadRef{APIVersion: "apps/v1", Kind: "Deployment", Name: name}
 	}
-	return r.workload(ctx, i, name)
+	return r.resolveWorkload(ctx, i, name, source.Workload)
 }
 
 // The immutable publication is populated only after both ends exist. A
 // same-name replacement requires a new system grant.
 func (a Authority) sourceDigest(ctx context.Context, r Registry, policy *unstructured.Unstructured) (string, error) {
-	source, _, _ := unstructured.NestedStringMap(policy.Object, "spec", "system", "source")
-	if source["namespaceType"] != "Platform" {
+	source, err := SystemSource(policy)
+	if err != nil {
+		return "", err
+	}
+	if source.NamespaceType != "Platform" {
 		return "", nil
 	}
-	ns := source["namespace"]
+	ns := source.Namespace
 	fence := a.Fences[ns]
 	if !fence.Ready || fence.UID == "" {
 		return "", fmt.Errorf("source namespace not enrolled")
 	}
-	w, err := r.Source(ctx, ns, fence.UID, source)
+	w, err := r.ResolveSource(ctx, ns, fence.UID, source)
 	if err != nil {
 		return "", err
 	}
 	if !w.Instance.complete() {
-		return "", fmt.Errorf("unavailable platform source %s", source["application"])
+		return "", fmt.Errorf("unavailable platform source %s", source.Application)
 	}
 	return w.Instance.Digest(), nil
 }

@@ -24,14 +24,15 @@ type Registration struct {
 // Evidence expires independently of the grants. No new grants may be
 // inferred from unreviewed objects found in the cluster.
 type Installation struct {
-	bindingErr    error
-	EntryHosts    []string
-	Network       []Handoff
-	Mesh          []MeshHandoff
-	Registrations []Registration
-	Approver      types.UID
-	Evidence      access.Evidence
-	EvidenceUntil time.Time
+	DaemonNamespaces map[string]bool
+	bindingErr       error
+	EntryHosts       []string
+	Network          []Handoff
+	Mesh             []MeshHandoff
+	Registrations    []Registration
+	Approver         types.UID
+	Evidence         access.Evidence
+	EvidenceUntil    time.Time
 }
 
 func (g Registration) binding(ctx context.Context, r access.Registry, e access.Evidence, approver types.UID, now time.Time) (Binding, error) {

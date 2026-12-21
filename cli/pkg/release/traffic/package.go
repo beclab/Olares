@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"gopkg.in/yaml.v3"
+	"k8s.io/apimachinery/pkg/util/validation"
 )
 
 const chart = "traffic-policy-controller"
@@ -23,7 +24,7 @@ type object = map[string]any
 
 type bundle struct {
 	objects      map[string]object
-	capabilities map[string]map[string]bool
+	capabilities map[string]map[string]object
 }
 
 // Package validates the full release before replacing any previous output.
@@ -75,7 +76,13 @@ func Package(root, dist string) error {
 	return os.Rename(tmp, dst)
 }
 
-func requirements(root, src string) (map[string]string, error) {
+type dependencies struct {
+	Schema    int                 `yaml:"schemaVersion"`
+	Grants    map[string][]string `yaml:"grants"`
+	Receivers []object            `yaml:"receivers"`
+}
+
+func (d *declarations) requirements(root, src string, extras map[string][]object) (map[string]string, error) {
 	core := map[string]string{}
 	list, err := os.ReadFile(filepath.Join(src, "required.txt"))
 	if err != nil {
@@ -91,7 +98,30 @@ func requirements(root, src string) (map[string]string, error) {
 			return nil, err
 		}
 		var required map[string][]string
-		if err = yaml.Unmarshal(data, &required); err != nil || len(required) == 0 {
+		if err = yaml.Unmarshal(data, &required); err != nil {
+			var dep dependencies
+			dec := yaml.NewDecoder(bytes.NewReader(data))
+			dec.KnownFields(true)
+			if err = dec.Decode(&dep); err != nil || dep.Schema != 2 || len(dep.Grants) == 0 {
+				return nil, fmt.Errorf("invalid requirements in %s: %v", p, err)
+			}
+			required = dep.Grants
+			for _, v := range dep.Receivers {
+				t := maps.Clone(v)
+				delete(t, "phases")
+				phases, _ := v["phases"].([]any)
+				if len(phases) == 0 || len(phases) > 2 || slices.ContainsFunc(phases, func(x any) bool { return x != "install" && x != "upgrade" }) || len(phases) == 2 && phases[0] == phases[1] {
+					return nil, fmt.Errorf("invalid receiver phases in %s", p)
+				}
+				if _, err = d.target(t); err != nil {
+					return nil, fmt.Errorf("invalid required receiver in %s: %w", p, err)
+				}
+			}
+			if len(dep.Receivers) > 0 {
+				extras["AppCapabilitySet/"+slices.Sorted(maps.Keys(required))[0]] = dep.Receivers
+			}
+		}
+		if len(required) == 0 {
 			return nil, fmt.Errorf("invalid requirements in %s: %v", p, err)
 		}
 		for set, names := range required {
@@ -115,11 +145,16 @@ func requirements(root, src string) (map[string]string, error) {
 }
 
 func compile(root, src string) ([]byte, error) {
-	core, err := requirements(root, src)
+	d, err := loadDeclarations(src)
 	if err != nil {
 		return nil, err
 	}
-	b := bundle{objects: map[string]object{}, capabilities: map[string]map[string]bool{}}
+	extras := map[string][]object{}
+	core, err := d.requirements(root, src, extras)
+	if err != nil {
+		return nil, err
+	}
+	b := bundle{objects: map[string]object{}, capabilities: map[string]map[string]object{}}
 	for _, module := range []string{"apps", "framework", "daemon", "infrastructure", "platform", "vendor"} {
 		err = filepath.WalkDir(filepath.Join(root, module), func(path string, d fs.DirEntry, err error) error {
 			if err != nil {
@@ -168,6 +203,7 @@ func compile(root, src string) ([]byte, error) {
 	result := map[string]object{}
 	for key, obj := range b.objects {
 		spec, _ := obj["spec"].(object)
+		identity := child(spec, "target")
 		if obj["kind"] == "AppAccessPolicy" {
 			system, _ := spec["system"].(object)
 			target, _ := system["targetRef"].(string)
@@ -182,10 +218,29 @@ func compile(root, src string) ([]byte, error) {
 			if available == nil {
 				return nil, fmt.Errorf("invalid target for %s", key)
 			}
+			identity = child(system, "source")
+			if err = d.source(identity); err != nil || len(system) != 3 {
+				return nil, fmt.Errorf("invalid system source for %s: %v", key, err)
+			}
+			seen := map[string]bool{}
 			for _, value := range caps {
 				name, _ := value.(string)
-				if !available[name] {
+				if available[name] == nil {
 					return nil, fmt.Errorf("unknown capability %v in %s targeting %s", value, key, target)
+				}
+				if seen[name] || !eligible(available[name], identity) {
+					return nil, fmt.Errorf("duplicate or ineligible capability %s in %s", name, key)
+				}
+				seen[name] = true
+			}
+		} else {
+			listener, err := d.target(identity)
+			if err != nil || len(spec) != 2 {
+				return nil, fmt.Errorf("invalid receiver for %s: %v", key, err)
+			}
+			for _, cap := range b.capabilities[strings.TrimPrefix(key, "AppCapabilitySet/")] {
+				if err = d.capability(listener, cap); err != nil {
+					return nil, fmt.Errorf("%s: %w", key, err)
 				}
 			}
 		}
@@ -193,7 +248,18 @@ func compile(root, src string) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		result[key] = object{"entry": object{"hash": fmt.Sprintf("%x", sha256.Sum256(raw)), "core": core[key] != ""}, "object": obj}
+		entry := object{"hash": fmt.Sprintf("%x", sha256.Sum256(raw)), "core": core[key] != "", "schema": 2}
+		if child(identity, "workloadRef")["kind"] == "DaemonSet" {
+			entry["daemonNamespace"] = identity["namespace"]
+		}
+		if extra := extras[key]; len(extra) > 0 {
+			data, err := json.Marshal(extra)
+			if err != nil {
+				return nil, err
+			}
+			entry["receivers"] = string(data)
+		}
+		result[key] = object{"entry": entry, "object": obj}
 	}
 	return json.Marshal(result)
 }
@@ -218,7 +284,7 @@ func (b bundle) read(path string) error {
 		spec, _ := obj["spec"].(object)
 		kind, _ := obj["kind"].(string)
 		name, _ := meta["name"].(string)
-		if obj["apiVersion"] != "access.olares.io/v1alpha2" || len(obj) != 4 || len(meta) != 2 || name == "" || meta["namespace"] != "os-app-access" || len(spec) == 0 || kind != "AppCapabilitySet" && kind != "AppAccessPolicy" {
+		if obj["apiVersion"] != "access.olares.io/v1alpha2" || len(obj) != 4 || len(meta) != 2 || !dns(name) || meta["namespace"] != "os-app-access" || len(spec) == 0 || kind != "AppCapabilitySet" && kind != "AppAccessPolicy" {
 			return fmt.Errorf("invalid access declaration")
 		}
 		key := kind + "/" + name
@@ -230,14 +296,14 @@ func (b bundle) read(path string) error {
 			if len(caps) == 0 {
 				return fmt.Errorf("empty capabilities in %s", key)
 			}
-			seen := map[string]bool{}
+			seen := map[string]object{}
 			for _, v := range caps {
 				cap, _ := v.(object)
 				n, _ := cap["name"].(string)
-				if n == "" || seen[n] {
+				if len(n) > 63 || len(validation.IsDNS1035Label(n)) != 0 || seen[n] != nil {
 					return fmt.Errorf("invalid or duplicate capability in %s", key)
 				}
-				seen[n] = true
+				seen[n] = cap
 				if _, ok := cap["pathType"]; !ok {
 					cap["pathType"] = "Exact"
 				}

@@ -1,1 +1,12 @@
-settings-secrets-v1: [gateway-settings-secrets, desktop-secret-workspace, integration-secret-read, sysevent-secret-users]
+schemaVersion: 2
+grants:
+  settings-secrets-v2: [gateway-settings-secrets-v2, desktop-secret-workspace-v2, integration-secret-read-v2, sysevent-secret-users-v2]
+receivers:
+  - phases: [install, upgrade]
+    namespace: os-protected
+    service: integration-api
+    serviceAccount: integration
+    workloadRef: {apiVersion: apps/v1, kind: Deployment, name: integration-api}
+    portName: http
+    port: 8090
+    targetPort: http

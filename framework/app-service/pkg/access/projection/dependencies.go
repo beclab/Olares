@@ -96,19 +96,19 @@ func buildDependencies(fences map[string]access.Fence, catalog access.Catalog) *
 			target.requests[ref] = sourceObj.GetUID()
 			idx.link(access.Namespace, "AppAccessRequest/"+ref, dest)
 		}
-		src, _, _ := unstructured.NestedStringMap(sourceObj.Object, append(path, "source")...)
+		src := func(field string) string { return dependencyField(sourceObj, append(path, "source", field)...) }
 		add := func(ns string) {
 			if _, ok := fences[ns]; !ok {
 				return
 			}
 			target.spaces.Insert(ns)
 			idx.link(ns, "workloads", dest)
-			idx.link(ns, "account/"+src["serviceAccount"], dest)
-			idx.link("", "app/"+app.AppResourceName(src["application"], ns), dest)
+			idx.link(ns, "account/"+src("serviceAccount"), dest)
+			idx.link("", "app/"+app.AppResourceName(src("application"), ns), dest)
 		}
-		if ns := src["namespace"]; ns != "" {
+		if ns := src("namespace"); ns != "" {
 			add(ns)
-		} else if src["namespaceType"] == "UserSpace" {
+		} else if src("namespaceType") == "UserSpace" {
 			// Include future callers even if no workload is running yet.
 			for ns := range fences {
 				if strings.HasPrefix(ns, "user-space-") {

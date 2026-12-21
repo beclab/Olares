@@ -27,6 +27,7 @@ type ReservedWorkload struct {
 	Creator     string
 	CreatorUID  types.UID
 	ReplicaSets []types.UID
+	Template    *core.PodTemplateSpec
 }
 
 var Applications = app.GroupVersion.WithResource("applications")
@@ -39,24 +40,34 @@ func filesIdentity(ns, account string) bool {
 // Lookup the supported controller kinds. A duplicate name is ambiguous even if
 // only one of the controllers currently has ready Pods.
 func (r Registry) workload(ctx context.Context, i Instance, name string) (ReservedWorkload, error) {
+	return r.resolveWorkload(ctx, i, name, nil)
+}
+
+func (r Registry) resolveWorkload(ctx context.Context, i Instance, name string, ref *WorkloadRef) (ReservedWorkload, error) {
 	var out ReservedWorkload
 	k := r.Client
 	if name == "" || i.Account == "" || i.Account == "default" || i.NamespaceUID == "" {
 		return out, nil
 	}
-	// These stable Services and their Deployments have different release names.
-	if i.Namespace == "os-protected" && name == "infisical-service" && i.Account == "infisical-sa" {
-		name = "infisical-deployment"
-	}
-	if i.Namespace == "os-framework" && name == "appstore-service" && i.Account == "market-sa" {
-		name = "market-deployment"
-	}
-	files := filesIdentity(i.Namespace, i.Account)
-	if files {
-		if name != "files-service" && name != "files" {
-			return out, nil
+	kind := ""
+	if ref != nil {
+		if !ref.Static() {
+			return out, fmt.Errorf("invalid workload reference")
 		}
-		name = "files"
+		name, kind = ref.Name, ref.Kind
+	} else {
+		// Preserve published registrations from the original catalog.
+		switch {
+		case i.Namespace == "os-protected" && name == "infisical-service" && i.Account == "infisical-sa":
+			name = "infisical-deployment"
+		case i.Namespace == "os-framework" && name == "appstore-service" && i.Account == "market-sa":
+			name = "market-deployment"
+		case filesIdentity(i.Namespace, i.Account):
+			if name != "files-service" && name != "files" {
+				return out, nil
+			}
+			name, kind = "files", "DaemonSet"
+		}
 	}
 	d, err := k.AppsV1().Deployments(i.Namespace).Get(ctx, name, metav1.GetOptions{})
 	if err != nil && !apierrors.IsNotFound(err) {
@@ -70,7 +81,7 @@ func (r Registry) workload(ctx context.Context, i Instance, name string) (Reserv
 	var selector *metav1.LabelSelector
 	var id types.UID
 	switch {
-	case files:
+	case kind == "DaemonSet":
 		if d != nil && d.UID != "" || s != nil && s.UID != "" {
 			return out, nil
 		}
@@ -83,10 +94,10 @@ func (r Registry) workload(ctx context.Context, i Instance, name string) (Reserv
 		}
 		spec, selector, id = &ds.Spec.Template, ds.Spec.Selector, ds.UID
 		out.Creator = "system:serviceaccount:kube-system:daemon-set-controller"
-	case d != nil && d.UID != "" && d.DeletionTimestamp == nil && (s == nil || s.UID == ""):
+	case (kind == "" || kind == "Deployment") && d != nil && d.UID != "" && d.DeletionTimestamp == nil && (s == nil || s.UID == ""):
 		spec, selector, id = &d.Spec.Template, d.Spec.Selector, d.UID
 		out.Creator = "system:serviceaccount:kube-system:replicaset-controller"
-	case s != nil && s.UID != "" && s.DeletionTimestamp == nil && (d == nil || d.UID == ""):
+	case (kind == "" || kind == "StatefulSet") && s != nil && s.UID != "" && s.DeletionTimestamp == nil && (d == nil || d.UID == ""):
 		spec, selector, id = &s.Spec.Template, s.Spec.Selector, s.UID
 		out.Creator = "system:serviceaccount:kube-system:statefulset-controller"
 	default:
@@ -96,7 +107,7 @@ func (r Registry) workload(ctx context.Context, i Instance, name string) (Reserv
 		spec.Spec.HostNetwork || spec.Spec.ServiceAccountName != i.Account {
 		return ReservedWorkload{}, nil
 	}
-	if i.NamespaceType == "Platform" && spec.Annotations["linkerd.io/inject"] != "enabled" {
+	if (ref != nil || i.NamespaceType == "Platform") && (spec.Annotations["linkerd.io/inject"] != "enabled" || bypassesTransport(i.Namespace, i.Account, spec.Annotations)) {
 		return ReservedWorkload{}, nil
 	}
 	sa, err := k.CoreV1().ServiceAccounts(i.Namespace).Get(ctx, i.Account, metav1.GetOptions{})
@@ -110,6 +121,7 @@ func (r Registry) workload(ctx context.Context, i Instance, name string) (Reserv
 	if i.InstallationUID == "" {
 		i.InstallationUID = id
 	}
+	out.Template = spec
 	out.Instance = i
 	out.Selector = maps.Clone(selector.MatchLabels)
 	return out, nil
@@ -118,16 +130,24 @@ func (r Registry) workload(ctx context.Context, i Instance, name string) (Reserv
 // Source joins the cluster-scoped Application with the controller recorded
 // by ApplicationReconciler. A Pod label cannot create an application.
 func (r Registry) Source(ctx context.Context, ns string, uid types.UID, source map[string]string) (ReservedWorkload, error) {
+	return r.ResolveSource(ctx, ns, uid, sourceSpec(source))
+}
+
+func sourceSpec(src map[string]string) SourceSpec {
+	return SourceSpec{NamespaceType: src["namespaceType"], Namespace: src["namespace"], Application: src["application"], Account: src["serviceAccount"]}
+}
+
+func (r Registry) ResolveSource(ctx context.Context, ns string, uid types.UID, source SourceSpec) (ReservedWorkload, error) {
 	var zero ReservedWorkload
-	name, sa := source["application"], source["serviceAccount"]
-	system := source["namespaceType"] == "UserSpace"
+	name, sa := source.Application, source.Account
+	system := source.NamespaceType == "UserSpace"
 	if name == "" || sa == "" ||
 		(system && !strings.HasPrefix(ns, "user-space-")) ||
-		(!system && ns != source["namespace"]) {
+		(!system && ns != source.Namespace) {
 		return zero, nil
 	}
-	if source["namespaceType"] == "Platform" {
-		return r.platformSource(ctx, ns, uid, name, sa)
+	if source.NamespaceType == "Platform" {
+		return r.platformSource(ctx, ns, uid, source)
 	}
 	key := app.AppResourceName(name, ns)
 	o, err := r.Dynamic.Resource(Applications).Get(ctx, key, metav1.GetOptions{})
@@ -174,20 +194,22 @@ func (r Registry) Source(ctx context.Context, ns string, uid types.UID, source m
 		(system && (!isSystem || ns != "user-space-"+owner)) {
 		return zero, nil
 	}
-	i := Instance{Namespace: ns, NamespaceUID: uid, NamespaceType: source["namespaceType"], Owner: owner, InstallationUID: o.GetUID(), Application: name, Account: sa, AccountUID: account, WorkloadUID: work}
+	i := Instance{Namespace: ns, NamespaceUID: uid, NamespaceType: source.NamespaceType, Owner: owner, InstallationUID: o.GetUID(), Application: name, Account: sa, AccountUID: account, WorkloadUID: work}
 	return r.workload(ctx, i, stringAt(o, "spec", "deployment"))
 }
 
-// Receiver resolves a named TCP listener on the platform workload with the
-// same name. The publisher binds its UID, account and Service at publication.
+// Receiver verifies the selected Service listener before publishing its UIDs.
 func (r Registry) Receiver(ctx context.Context, set *unstructured.Unstructured, uid types.UID) (Receiver, error) {
 	var zero Receiver
-	v, _, _ := unstructured.NestedStringMap(set.Object, "spec", "target")
-	ns, name := v["namespace"], v["service"]
+	v, err := Target(set)
+	if err != nil {
+		return Receiver{}, err
+	}
+	ns, name := v.Namespace, v.Service
 	if uid == "" || ns == "" || name == "" {
 		return zero, fmt.Errorf("missing receiver scope")
 	}
-	w, err := r.workload(ctx, Instance{Namespace: ns, NamespaceUID: uid, Application: name, Owner: "platform", Account: v["serviceAccount"]}, name)
+	w, err := r.resolveWorkload(ctx, Instance{Namespace: ns, NamespaceUID: uid, Application: name, Owner: "platform", Account: v.Account}, name, v.Workload)
 	if err != nil {
 		return zero, err
 	}
@@ -201,12 +223,34 @@ func (r Registry) Receiver(ctx context.Context, set *unstructured.Unstructured, 
 	if svc.UID == "" || svc.DeletionTimestamp != nil || svc.Spec.Type != core.ServiceTypeClusterIP || svc.Spec.PublishNotReadyAddresses || !maps.Equal(w.Selector, svc.Spec.Selector) {
 		return zero, fmt.Errorf("unbound service")
 	}
-	for _, p := range svc.Spec.Ports {
-		if p.Name == v["portName"] && p.Protocol == core.ProtocolTCP && p.TargetPort.IntVal > 0 && p.Port > 0 {
-			return Receiver{Instance: w.Instance, Service: name, ServiceUID: svc.UID, PortName: p.Name, Port: p.Port, TargetPort: p.TargetPort.IntVal, Selector: w.Selector}, nil
+	var found *core.ServicePort
+	for j := range svc.Spec.Ports {
+		p := &svc.Spec.Ports[j]
+		if p.Name != v.PortName {
+			continue
+		}
+		if found != nil || p.Protocol != core.ProtocolTCP || p.Port < 1 || p.Port > 65535 {
+			return zero, fmt.Errorf("invalid service port")
+		}
+		found = p
+	}
+	if found == nil {
+		return zero, fmt.Errorf("unverified service port")
+	}
+	target := found.TargetPort.IntVal
+	if v.Workload != nil {
+		if found.Port != v.Port || found.TargetPort != v.TargetPort {
+			return zero, fmt.Errorf("service listener differs from declaration")
+		}
+		target, err = ContainerPort(w.Template.Spec.Containers, found.TargetPort)
+		if err != nil {
+			return zero, err
 		}
 	}
-	return zero, fmt.Errorf("unverified service port")
+	if target < 1 || target > 65535 || opaquePort(w.Template.Annotations["config.linkerd.io/opaque-ports"], target) {
+		return zero, fmt.Errorf("invalid HTTP listener")
+	}
+	return Receiver{Instance: w.Instance, Service: name, ServiceUID: svc.UID, PortName: found.Name, Port: found.Port, TargetPort: target, Selector: w.Selector}, nil
 }
 
 func (r Receiver) Pin() map[string]any {
@@ -221,14 +265,17 @@ func PublishedReceiver(set *unstructured.Unstructured) (Receiver, error) {
 	if !Current(set, "AppCapabilitySet") || !Published(set) {
 		return Receiver{}, fmt.Errorf("unpublished set")
 	}
-	v, _, _ := unstructured.NestedStringMap(set.Object, "spec", "target")
+	v, err := Target(set)
+	if err != nil {
+		return Receiver{}, err
+	}
 	pin, _, _ := unstructured.NestedMap(set.Object, "status", "publication", "receiver")
 	id := func(k string) types.UID { s, _, _ := unstructured.NestedString(pin, k); return types.UID(s) }
 	port, _, _ := unstructured.NestedInt64(pin, "port")
 	target, _, _ := unstructured.NestedInt64(pin, "targetPort")
 	sel, _, _ := unstructured.NestedStringMap(pin, "selector")
-	i := Instance{Namespace: v["namespace"], NamespaceUID: id("namespaceUID"), Application: v["service"], Owner: "platform", Account: v["serviceAccount"], AccountUID: id("accountUID"), WorkloadUID: id("workloadUID"), InstallationUID: id("workloadUID")}
-	r := Receiver{Instance: i, Service: v["service"], PortName: v["portName"], Port: int32(port), TargetPort: int32(target), ServiceUID: id("serviceUID"), Selector: sel}
+	i := Instance{Namespace: v.Namespace, NamespaceUID: id("namespaceUID"), Application: v.Service, Owner: "platform", Account: v.Account, AccountUID: id("accountUID"), WorkloadUID: id("workloadUID"), InstallationUID: id("workloadUID")}
+	r := Receiver{Instance: i, Service: v.Service, PortName: v.PortName, Port: int32(port), TargetPort: int32(target), ServiceUID: id("serviceUID"), Selector: sel}
 	return r, r.registration(set)
 }
 

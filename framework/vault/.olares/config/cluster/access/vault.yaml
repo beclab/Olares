@@ -1,8 +1,15 @@
 apiVersion: access.olares.io/v1alpha2
 kind: AppCapabilitySet
-metadata: {name: vault-rpc-v1, namespace: os-app-access}
+metadata: {name: vault-rpc-v2, namespace: os-app-access}
 spec:
-  target: {namespace: os-framework, service: vault-server, portName: server, serviceAccount: bfl-vault}
+  target:
+    namespace: os-framework
+    service: vault-server
+    serviceAccount: bfl-vault
+    workloadRef: {apiVersion: apps/v1, kind: Deployment, name: vault-server}
+    portName: server
+    port: 3000
+    targetPort: 3000
   capabilities:
     - name: rpc
       method: POST
@@ -20,20 +27,20 @@ spec:
 ---
 apiVersion: access.olares.io/v1alpha2
 kind: AppAccessPolicy
-metadata: {name: desktop-vault, namespace: os-app-access}
+metadata: {name: desktop-vault-v2, namespace: os-app-access}
 spec:
   desiredState: Active
   system:
     source: {namespaceType: UserSpace, application: olares-app, serviceAccount: system-frontend}
-    targetRef: vault-rpc-v1
+    targetRef: vault-rpc-v2
     capabilities: [rpc]
 ---
 apiVersion: access.olares.io/v1alpha2
 kind: AppAccessPolicy
-metadata: {name: wizard-vault, namespace: os-app-access}
+metadata: {name: wizard-vault-v2, namespace: os-app-access}
 spec:
   desiredState: Active
   system:
     source: {namespaceType: UserSpace, application: wizard, serviceAccount: bfl-wizard}
-    targetRef: vault-rpc-v1
+    targetRef: vault-rpc-v2
     capabilities: [rpc, preflight]
