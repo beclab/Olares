@@ -2,6 +2,7 @@ package utils
 
 import (
 	"context"
+	"fmt"
 	"net"
 	"net/http"
 	"slices"
@@ -78,12 +79,21 @@ func NotifyBrokenMounts(ctx context.Context) {
 				return
 			}
 
-			// send notification to the files pod, and let it handle the broken mount point.
-			// Mount reports are an internal route of files: it serves them on its
-			// internal port, straight from the backend, and refuses them on the
-			// port the user entrances reach. Connect from this node's IP, which
-			// files expects for mount reports. A files pod without the internal
-			// port (an older release) takes them on port 80, through its nginx.
+			// A meshed Files Pod accepts host reports only through the local socket.
+			if mode, ok := pod.Annotations["files.olares.io/mount-reports"]; ok {
+				if mode != "unix" || pod.Spec.ServiceAccountName != "files-server" || pod.UID == "" || strings.Trim(string(pod.UID), "0123456789abcdef-") != "" {
+					klog.Error("unverified Files mount reporter")
+					return
+				}
+				if mountedPath == nil {
+					mountedPath = []*MountedPathDetail{}
+				}
+				if err := reportLocalMounts(ctx, "/run/olares-files/"+string(pod.UID)+".sock", mountedPath); err != nil {
+					klog.Errorf("local Files mount report failed: %v", err)
+				}
+				return
+			}
+			// Older DaemonSets during an upgrade still use #4705's TCP listener.
 			dialer := &net.Dialer{Timeout: 5 * time.Second}
 			if local := net.ParseIP(nodeIP); local != nil {
 				dialer.LocalAddr = &net.TCPAddr{IP: local}
@@ -119,6 +129,23 @@ func NotifyBrokenMounts(ctx context.Context) {
 	}
 
 	klog.Warning("no files pod found on this node to notify")
+}
+
+// The kernel restricts the local socket to root. Never retry this request
+// over TCP if the new Files listener is unavailable.
+func reportLocalMounts(ctx context.Context, socket string, paths []*MountedPathDetail) error {
+	transport := &http.Transport{DisableKeepAlives: true, DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, "unix", socket)
+	}}
+	resp, err := resty.New().SetTransport(transport).SetTimeout(5 * time.Second).SetRedirectPolicy(resty.NoRedirectPolicy()).R().
+		SetContext(ctx).SetBody(paths).Post("http://localhost/api/mounted_states/")
+	if err != nil {
+		return err
+	}
+	if resp.StatusCode() != http.StatusOK {
+		return fmt.Errorf("Files returned HTTP %d", resp.StatusCode())
+	}
+	return nil
 }
 
 // filesInternalPort is the files pod's internal listener (files-service port

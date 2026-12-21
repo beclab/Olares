@@ -52,9 +52,13 @@ func (i Installation) Permissions() (Permissions, error) {
 				mesh = project
 			}
 		}
+		workloads := []string{"deployments", "replicasets", "statefulsets"}
+		if h.Name == "os-framework" {
+			workloads = append(workloads, "daemonsets")
+		}
 		add(h.Name,
 			rule("", []string{"pods", "services", "serviceaccounts"}, read),
-			rule("apps", []string{"deployments", "replicasets", "statefulsets"}, read),
+			rule("apps", workloads, read),
 			rule("discovery.k8s.io", []string{"endpointslices"}, []string{"list", "watch"}),
 			rule("networking.k8s.io", []string{"networkpolicies"}, read),
 			rule(policyGroup, []string{"servers", "meshtlsauthentications", "authorizationpolicies"}, mesh),
