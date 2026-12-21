@@ -37,6 +37,13 @@ func (wh *Webhook) registrations() []registration {
 	}
 }
 
+func reconcileRegistration(name string, sync func() error) error {
+	if err := retry.RetryOnConflict(retry.DefaultBackoff, sync); err != nil {
+		return fmt.Errorf("register %s: %w", name, err)
+	}
+	return nil
+}
+
 // Register creates missing configurations, upgrades versioned policies and repairs target/CA drift.
 // Unchanged configurations and third-party objects are never rewritten.
 func (wh *Webhook) Register(ctx context.Context) error {
@@ -56,7 +63,7 @@ func (wh *Webhook) Register(ctx context.Context) error {
 		}
 	}
 	for _, item := range wh.registrations() {
-		err := retry.RetryOnConflict(retry.DefaultBackoff, func() error {
+		err := reconcileRegistration(item.name, func() error {
 			needed, err := wh.registrationNeeded(ctx, item, ca)
 			if err != nil || !needed {
 				return err
@@ -74,7 +81,7 @@ func (wh *Webhook) Register(ctx context.Context) error {
 			return nil
 		})
 		if err != nil {
-			return fmt.Errorf("register %s: %w", item.name, err)
+			return err
 		}
 	}
 	// The fixed-MAC upgrade requires both the version annotation and the full

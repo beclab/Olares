@@ -97,13 +97,22 @@ func (c Catalog) Resolve(policy *unstructured.Unstructured) (set, req *unstructu
 }
 
 func (r Registry) Guarded(ctx context.Context, uid types.UID) (Authority, error) {
-	a, digest, err := r.Platform(ctx, uid)
+	return r.guarded(ctx, uid, true)
+}
+
+func (r Registry) guarded(ctx context.Context, uid types.UID, includeEntry bool) (Authority, error) {
+	a, digest, err := r.platform(ctx, uid, includeEntry)
 	if err != nil {
 		return Authority{}, err
 	}
 	g, err := r.Client.AdmissionregistrationV1().ValidatingWebhookConfigurations().Get(ctx, GuardName, metav1.GetOptions{})
 	if err != nil {
 		return Authority{}, err
+	}
+	// Only the optional trailing Envoy SecurityPolicy webhook depends on
+	// Entry routes. Still check every core hook, the CA, scope and writer UIDs.
+	if n := len(g.Webhooks); !includeEntry && n > 0 && g.Webhooks[n-1].Name == "entry."+Group {
+		g.Webhooks = g.Webhooks[:n-1]
 	}
 	if err = a.checkGuard(g, uid, digest); err != nil {
 		if err == ErrGuardDrift {
@@ -123,7 +132,8 @@ func (r Registry) Guarded(ctx context.Context, uid types.UID) (Authority, error)
 // Only the referenced source is resolved for a request. Network and mesh
 // mutations never require a full scan of applications or Pods.
 func (r Registry) Admission(ctx context.Context, uid types.UID, req admission.AdmissionRequest) (Authority, error) {
-	a, err := r.Guarded(ctx, uid)
+	workload := req.Resource.Group == "" || req.Resource.Group == "apps"
+	a, err := r.guarded(ctx, uid, !workload)
 	if err == ErrGuardDrift && withdrawal(req) {
 		return a, nil
 	}
@@ -134,7 +144,7 @@ func (r Registry) Admission(ctx context.Context, uid types.UID, req admission.Ad
 		return a, nil
 	}
 	f, ok := a.Fences[req.Namespace]
-	if !ok || req.Resource.Group != "" && req.Resource.Group != "apps" {
+	if !ok || !workload {
 		return a, nil
 	}
 	c, err := r.Catalog(ctx)
