@@ -56,10 +56,14 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
               collapsed: false,
               items: [
                 {
-                  text: "OpenClaw",
+                  text: "OpenClaw (Chart 2.x)",
                   link: "/use-cases/openclaw",
                   collapsed: true,
                   items: [
+                    {
+                      text: "Legacy guide (Chart 1.x)",
+                      link: "/use-cases/openclaw-1x",
+                    },
                     {
                       text: "Connect using OpenClaw mobile clients",
                       link: "/use-cases/openclaw-mobile",
@@ -104,10 +108,14 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
                   ]
                 },
                 {
-                  text: "Hermes Agent",
+                  text: "Hermes Agent (Chart 2.x)",
                   link: "/use-cases/hermes",
                   collapsed: true,
                   items: [
+                    {
+                      text: "Legacy guide (Chart 1.x)",
+                      link: "/use-cases/hermes-1x",
+                    },
                     {
                       text: "Manage LAN computers over SSH",
                       link: "/use-cases/hermes-ssh",

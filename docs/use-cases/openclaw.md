@@ -1,309 +1,144 @@
 ---
-connectionVersion: "1.12.7"
-connectionLatestPath: /use-cases/openclaw
 outline: [2, 3]
-title: Run a self-hosted OpenClaw AI agent
-description: Run OpenClaw on Olares as a self-hosted personal AI agent. Connect Discord or Slack while keeping the assistant and its data on your device.
+description: Set up OpenClaw with Router, personalize replies, connect messaging channels and configure web search.
 head:
   - - meta
     - name: keywords
-      content: Olares, OpenClaw, self-hosted ai agent, personal ai agent, local ai agent, openclaw on olares
-app_version: "1.0.57"
-doc_version: "3.2"
-doc_updated: "2026-11-18"
+      content: "Olares, OpenClaw, Router, default-chat, SSH sandbox, web terminal"
+app_version: "2.0.1"
+doc_version: "4.2"
+doc_updated: "2026-12-20"
 ---
 
-# Run OpenClaw as your self-hosted personal AI agent
+# Set up OpenClaw on Olares (Chart 2.x)
 
-<VersionRouteSelect />
+OpenClaw can help you plan a purchase and adjust the quantities as your plans change. A fresh installation of Chart 2.0.1 uses the chat model you choose in Router. For a first chat in the Olares web interface, you can skip the setup wizard, Gateway Token and device approval steps in the [1.x guide](openclaw-1x.md).
 
-OpenClaw is a personal AI assistant that is designed to run on your local device. It connects directly to messaging apps like Discord and Slack, and allows you to interact with it right in the app.
-
-It acts as an "always-on" operator that can execute real tasks, such as searching and sending documents, managing calendars, or browsing web pages.
+:::tip
+Already using 1.x? Read the upgrade section below and back up your data before upgrading.
+:::
 
 ## Learning objectives
 
-In this guide, you will learn how to:
-- Install and initialize the OpenClaw environment.
-- Integrate OpenClaw with channels like Discord.
-- Optional: Enable the web search capability.
-- Manage skills and plugins.
-- Manage Olares with your OpenClaw agent.
-- Optional: Enable the sandbox for secure code execution.
+- Choose a chat model in Router and start a conversation.
+- Revise a request without repeating the original details.
+- Find the terminal and check the model and command settings.
+- Save preferences and configure messaging and search.
 
-## Prerequisites
+## Prepare the model
 
-Before you begin, you need:
+Use Olares 1.12.8 or later and a chat model available in Router. For a local model, install a [model app](llm-base-apps.md) and let it finish loading.
 
-- Discord account: Required to create the bot application.
-- Discord server: A server where you have permissions to add bots.
-- The following model:
+1. Open **Router** from Launchpad and go to **Default models**.
+2. Select your running model for `default-chat`. Wait until the status shows **Callable**. If the current model is already callable, leave it selected.
 
-  | Model type | Model | How to get it |
-  | :--- | :--- | :--- |
-  | Chat | Qwen3.8-27B (llama.cpp) | Install from Market |
+Choose a model that supports tools.
 
-  :::tip Model provider
-  This tutorial uses Qwen3.8-27B (llama.cpp) through Router's OpenAI-compatible API. If you use a different provider or local proxy, see the [OpenClaw documentation on custom providers](https://docs.openclaw.ai/concepts/model-providers#providers-via-models-providers-custom%2Fbase-url).
-  :::
+## Install and open OpenClaw
 
-## Upgrade notes
+1. In Market, search for **OpenClaw**. Check **Chart version** on the app page. The steps below use a fresh installation of Chart 2.0.1.
+2. Click **Get**, then **Install**. Wait for OpenClaw to appear in Launchpad.
+3. Open **OpenClaw** and go to **Chat**. Save **OpenClaw CLI** for configuration tasks.
 
-If you are upgrading an existing OpenClaw installation, review the version-specific changes and troubleshooting steps before proceeding. For more information, see [Upgrade OpenClaw](openclaw-upgrade.md).
-
-## Install OpenClaw
-
-1. From the Olares Market, search for "OpenClaw".
-
-    ![Search for OpenClaw from Market](/images/manual/use-cases/find-openclaw1.png#bordered){width=90%}
-
-2. Click **Get**, and then click **Install**. When the installation finishes, two shortcuts appear in the Launchpad:
-    - **OpenClaw CLI**: The command line interface
-    - **Control UI**: The graphical dashboard
-
-    ![OpenClaw entry points](/images/manual/use-cases/openclaw-entry-points1.png#bordered){width=30%}
-
-:::tip Run multiple OpenClaw agents
-Olares supports app cloning. If you want to run multiple independent AI agents for different tasks, you can clone the OpenClaw app. For more information, see [Clone applications](../manual/olares/market/clone-apps.md).
+:::warning
+Only open files and run code you trust. Code in the SSH sandbox can act on your behalf in OpenClaw. The app does not block connections to internal services. The web terminal can also read credentials and change your settings.
 :::
 
-## Initialize OpenClaw
+## Update a shopping list
 
-Run a quick setup for the agent.
+Send this example in the chat.
 
-### Step 1: Get model connection details
+> On Saturday I have 12 guests. Each needs 2 bottles of water. I have 8 bottles. How many more should I buy?
 
-This tutorial uses Qwen3.8-27B (llama.cpp), a tool-capable model available from Market.
+You need 16 more bottles. In the same conversation, send a follow-up.
 
-:::tip
-OpenClaw requires a large "context window" (that is the AI's short-term memory) to handle complex tasks without forgetting your previous instructions. If you are using local models, it is recommended to select a model that natively supports a context window of at least 64K tokens.
-:::
+> Three more guests are coming. Everything else stays the same. How many bottles should I buy now?
 
-1. Open Router from Launchpad. On **Default models**, set Qwen3.8-27B (llama.cpp) as the default chat model and wait until `default-chat` shows **Callable**.
-2. <!--@include: ../reusables/ai-service-connections.md#router-openai-base-url-->
+The updated total is 22 more bottles. If the assistant asks for the original quantities, check that both messages are in the same conversation.
 
-### Step 2: Run onboarding wizard
+## Check your settings
 
-Set up OpenClaw using the step-by-step interactive wizard.
+Open **OpenClaw CLI** from Launchpad. Run each command separately.
 
-1. Open the OpenClaw CLI app from the Launchpad.
-2. Enter the following command to start the interactive onboarding wizard:
+```bash
+openclaw config get agents.defaults.model.primary
+openclaw config get agents.defaults.sandbox.backend
+openclaw config validate
+```
 
-    ```bash
-    openclaw onboard --classic
-    ```
+The first two commands should return `olares/default-chat` and `ssh`. The last command checks the configuration file. Use `openclaw onboard --classic` only if you intend to change the setup.
 
-    :::tip Do not run `openclaw onboard`
-    Do not run `openclaw onboard` on its own. It launches a conversational TUI that requires an API key configured in the environment variables. Since no API key is configured there, this path is unusable. For the interactive wizard, use `openclaw onboard --classic` instead.
+## Personalize OpenClaw
 
-    If you accidentally entered the TUI, type `/quit` and press **Enter** to exit.
-    :::
+In **Chat**, ask OpenClaw to save a preference. For example:
 
-3. The wizard guides you through a series of steps. Use the arrow keys to navigate and press **Enter** to confirm.
+> Call me Alex. Use short lists for shopping plans. Save this in USER.md, then tell me what changed.
 
-    :::tip Note on configurations
-    To get you started quickly, this tutorial skips several advanced settings in the wizard. You can configure or modify them later.
-    :::
+Open **OpenClaw CLI** and run `cd ~/.openclaw/live/workspace && ls -l USER.md IDENTITY.md SOUL.md`. Read the relevant file with `cat USER.md`. Keep personal preferences in `USER.md`, the assistant's name in `IDENTITY.md` and its tone and boundaries in `SOUL.md`. If the change is missing, ask for the specific file to be updated. Start a new conversation to see whether the preference carries over.
 
-    :::info API key required by OpenClaw
-    Enter `olares` in the API key field, even though the prompt says it can be left blank. OpenClaw 2026.11.3 requires a non-empty value for this connection.
+## Configure optional features
 
-    If the live completion test reports `No API key found for provider "router"`, select **Fix model/auth setup**, enter `olares`, and retry.
-    :::
+Use **OpenClaw CLI** for these tasks. You can change one section at a time without repeating onboarding.
 
-    | Settings   | Option   |
-    |:-----------|:---------|
-    | Personal-by-default acknowledgment | Select **Yes**.  |
-    | Help make OpenClaw better   | Select as needed.   |
-    | <nobr>Setup mode</nobr>   | Select **QuickStart**.   |
-    | Model/auth provider | Select **Custom Provider**. |
-    | API Base URL | Paste the Router Base URL from Step 1, including `/v1`. |
-    | How do you want to provide this API key? | Select **Paste API key now** if this prompt appears. |
-    | API Key (leave blank if not required) | Enter `olares`. |
-    | Endpoint compatibility | Select **OpenAI-compatible**. |
-    | Model ID | Enter `default-chat`. The wizard may verify the endpoint before continuing. |
-    | Endpoint ID | Enter `router`. The model reference is `router/default-chat`. |
-    | Model alias (optional) | Leave blank. |
-    | Does this model support image input? | If prompted, select **Yes** for Qwen3.8-27B (llama.cpp). For another model, check its capabilities in Router. |
-    | Test AI access now with a live completion | Select **Yes**.<br>The message `AI access works` indicates that OpenClaw can successfully connect to the model. |
-    | Remaining settings (channels, search provider,<br>and skill dependencies) | Select **Skip for now**.<br>You can configure them later. |
+### Connect a messaging account
 
-    Once you complete the onboarding wizard, OpenClaw opens the Terminal User Interface (TUI) automatically.
+1. Create a bot with your messaging provider. For Discord, use the [Discord Developer Portal](https://discord.com/developers/applications) to create an application, configure the bot and invite it to a private test server. Give it only the channel permissions it needs.
+2. Run `openclaw configure --section channels`. Choose your provider and supply the credentials in the terminal. Restrict access to your account or a private channel before enabling it.
+3. Run `openclaw channels status --probe`. Send the bot a message from the allowed account. If the provider requests a pairing approval, verify the sender first. Signing in to Olares does not authorize external chat accounts.
 
-    :::tip If the TUI opened by onboarding reports HTTP 403
-    In OpenClaw 2026.9.6, the wizard can open the TUI using the container's LAN address. With the Olares proxy configuration, this connection can fail with `proxy_attribution_required` even though the model is configured correctly.
+### Enable search and inspect skills
 
-    Enter `/quit` to leave that TUI, then run `openclaw tui` in the same OpenClaw CLI terminal. Check that the heading shows `ws://127.0.0.1:18789`. This local connection uses the existing configuration and credentials. For this specific error on the onboarding path, you do not need to add `gateway.remote.edgeAuth` or change the mobile Gateway URL.
-    :::
+- **Web search**. Run `openclaw configure --section web`, choose a provider and follow its credential prompts. Ask for a recent result with a source link. A working chat model alone does not confirm that search is available.
+- **Skills**. Run `openclaw skills list` and `openclaw skills check`. Use `openclaw skills info NAME` with the name from the list to identify missing requirements. Check `openclaw skills install --help` before installing a trusted skill.
+- **Plugins**. Run `openclaw plugins list`. To adjust the enabled plugins, run `openclaw configure --section plugins`. Install dependencies in the environment where the tool runs. The CLI and the SSH sandbox have separate filesystems.
 
-    ![OpenClaw TUI after setup](/images/manual/use-cases/router-client-connect-openclaw.png#bordered)
+### Check the model and device connection
 
-4. Type `/quit` and press **Enter** to exit.
+For long tasks, prefer a model with at least 64K context and tool support. Check the actual context limit in **Router** > **LLM** on the model card. If a request exceeds the limit, shorten the conversation or choose a model with more capacity. To change the shared default, use Router. Changing it can affect other apps.
 
-    <!--![OpenClaw TUI first chat](/images/manual/use-cases/openclaw-tui-firstchat.png#bordered)-->
+The Olares web entrance uses trusted proxy authentication. A mobile client can require a different connection method. The [older mobile instructions](openclaw-mobile.md) describe a separate pairing flow. Do not change Gateway authentication or expose the port to reproduce that flow.
 
-5. Keep the OpenClaw CLI window open. You need it in the next step.
+## Restart the OpenClaw Gateway
 
-### Step 3: Pair device
+If a configuration change requires a Gateway restart, wait for active tasks to finish. Open **OpenClaw CLI** from Launchpad and run the following command.
 
-Connect the Control UI to the OpenClaw CLI to use the graphical dashboard.
+```bash
+openclaw gateway restart
+```
 
-<Tabs>
-<template #(Recommended)-Pair-device-automatically>
+The terminal and SSH sandbox stay open. Chat may disconnect briefly. When it reconnects, send a short message to check that OpenClaw responds.
 
-1. Open the Control UI app from the Launchpad. The **OpenClaw Gateway Dashboard** opens.
+## Give the assistant access to Olares (optional)
 
-    The `Auth required` error appears. This is expected and means you have not provided your access token yet.
+Open **OpenClaw CLI** in Launchpad. The app includes Olares CLI and 12 Olares skills. Check the version and list the skills.
 
-    ![Gateway dashboard](/images/manual/use-cases/gateway-dashboard5.png#bordered)
+```bash
+olares-cli version
+olares-cli skills list
+```
 
-2. Locate the **Paste the token from** line, and then copy the provided command `openclaw gateway auth-token --show`.
-3. Return to the OpenClaw CLI window, run the copied command, and then copy the access token displayed.
-4. Go to the OpenClaw Gateway Dashboard, locate the **Gateway Token** field, paste the copied access token, and then click **Connect**.
+Chat works without a CLI login. To let the assistant use Olares, replace `USER@DOMAIN` with the Olares ID of a dedicated account with limited permissions. Enter the password and verification code only at the terminal prompts.
 
-    The `Device pairing required` error appears. This is expected and means the device connection is waiting for approval.
+```bash
+olares-cli profile login --olares-id USER@DOMAIN
+olares-cli profile whoami
+```
 
-    ![Device pairing required](/images/manual/use-cases/gateway-device-pairing-required2.png#bordered)
+Check the account shown. The terminal CLI and assistant share a login in this app’s SSH sandbox. It persists across restarts. Your computer and other apps have separate logins. Scripts in the sandbox can use the account too. Run only trusted code. To remove local access, run `olares-cli profile list`, then run `olares-cli profile remove NAME` with the matching profile name.
 
-5. In the `Device pairing required` error message, locate the `Approve this request:` line, and then copy the command shown under it.
-6. Return to the OpenClaw CLI window, and then run the copied command to authorize the Control UI.
+## Upgrade from Chart 1.x
 
-    :::tip Note on timeout errors
-    The approval command has a short time limit. If you receive an `unknown requestId` error, the request has expired. Refresh the Control UI, copy the newly generated command, and then run it in OpenClaw CLI again.
+Before upgrading, back up `Data/clawdbot/` in Files to a location outside that folder. Save the app settings and old installer separately. Upgrade the main installation first, followed by each [clone](../manual/olares/market/clone-apps.md). Use each clone's own app ID for its data folder.
 
-    ```text
-    [openclaw] The CLI command failed.
-    [openclaw] Reason: unknown requestId
-    ```
-    :::
+On first start, the app reads supported data from `config/` into `agent/live/`. An existing new profile skips the import. Check `migration/result.json`, chat history, channels, schedules and skills. Compatible enabled channels and jobs can resume immediately. New changes do not sync back to the old folder.
 
-7. When the terminal displays the approval message, return to the Control UI. You will be logged in and directed to the **Home** page automatically. For example,
+If import fails, keep the data and check `reason` in the report. Correct the issue and stop and start the app. Contact the maintainer for database errors or repeated failures. Do not delete app data or recreate clones. Before rolling back, back up new data and confirm a recovery plan that preserves instance IDs with the maintainer.
 
-    ```text
-    Approved 005748253152b66dc0f5f6a801f35617db043f107972f259630a6bd098d5f790 (82e0f4ac-ed44-477e-8c6c-c3d2f4eeedaf)
-    ```
+## Control file access
 
-    ![Health OK](/images/manual/use-cases/openclaw-connected5.png#bordered)
-</template>
-<template #(Optional)-Pair-device-manually>
+In Olares Settings, go to **Applications** > **OpenClaw** > **Manage environment variables**. Enable `ALLOW_HOME_DIR_ACCESS` or `ALLOW_EXTERNAL_DIR_ACCESS` only when needed and apply the change. Basic chat requires neither permission.
 
-:::tip When to use manual pairing
-The quick setup in the automatic device pairing section approves the most recent pairing request. If you have multiple pending requests and need to manually select which device to approve, follow the steps in this section instead.
-:::
+## If the assistant does not reply
 
-1. Open the Control UI app from the Launchpad. The **OpenClaw Gateway Dashboard** opens.
-
-    The `Auth required` error appears. This is expected and means you have not provided your access token yet.
-
-    ![Gateway dashboard](/images/manual/use-cases/gateway-dashboard5.png#bordered)
-
-2. Locate the **Paste the token from** line, and then copy the provided command `openclaw gateway auth-token --show`.
-3. Return to the OpenClaw CLI window, run the copied command, and then copy the access token displayed.
-4. Go to the OpenClaw Gateway Dashboard, locate the **Gateway Token** field, paste the copied access token, and then click **Connect**.
-
-    The `Device pairing required` error appears. This is expected and means the device connection is waiting for approval.
-
-    ![Device pairing required](/images/manual/use-cases/gateway-device-pairing-required2.png#bordered)
-
-5. Return to the OpenClaw CLI window and run the following command:
-    ```bash
-    openclaw devices list
-    ```
-6. In the **Pending** table, find the **Request** ID associated with your current device.
-
-    :::info
-    The Request ID has a time limit. If the authorization fails, re-run `openclaw devices list` to obtain a new valid ID.
-    :::
-
-    ![View pending device request](/images/manual/use-cases/pending-request.png#bordered)
-    
-7. Authorize the device by entering the following command:
-
-    ```bash
-    openclaw devices approve {RequestID}
-    ```
-
-8. When the terminal displays the approval message, return to the Control UI. You will be logged in and directed to the **Home** page by default.
-
-    ![Health OK](/images/manual/use-cases/openclaw-connected5.png#bordered)
-</template>
-</Tabs>
-
-### Step 4: Personalize OpenClaw
-
-To make your OpenClaw bot more personalized, it is highly recommended to complete the persona setup process.
-
-This process establishes the agent's identity, behavioral boundaries, and long-term memory through persona files. These files keep your agent's behavior consistent across all platforms and channels.
-
-1. In the chat area, ensure your model is selected.
-
-   The indicator in the bottom-right corner (for example, `default-chat · Off`) shows the current model and reasoning status. `Off` means reasoning is disabled, not that the model is unavailable.
-
-2. (Optional) Enable reasoning.
-
-   By default, reasoning is off for faster responses. To enable or adjust it, drag the **Effort** slider to an appropriate position between **Faster** and **Smarter**.
-
-   ![Model selection panel](/images/manual/use-cases/openclaw-enable-model1.png#bordered)
-
-3. Type and send a simple message to start. For example:
-
-    ```text
-    Wake up please!
-    ```
-4. The agent responds and starts interviewing you. You can establish rules, personality traits, and preferences. For example:
-
-    ```text
-    - Call me Bella. I like simple language without technical jargon and 
-    concise bulleted answers.
-    - You are John, a witty assistant who uses emojis.
-    - Never access my calendar without asking first, and never execute any 
-    financial operations.
-    ```
-
-5. As you chat with the agent, the agent writes your preferences to its core persona files, such as `IDENTITY.md`, `USER.md`, and `SOUL.md`.
-6. (Optional) If the agent fails to update the persona files, explicitly instruct it to do so in the chat. 
-
-    If the issue persists, resolve it using one of the following methods:
-    - **Check the context window**: [Read the configured context size in Router](/use-cases/llm-base-apps.md#view-model-details-in-router). In Files, open **Data** > **clawdbot** > **config** > **openclaw.json** and set `contextWindow` to a value supported by the engine. For example, if **Engine args** shows `-c 104448`, use no more than `104448`.
-    
-        :::tip
-        Changing `contextWindow` in OpenClaw does not increase the engine's context capacity. If you need a larger context, first configure the engine in Router for a value that the model and hardware support, then update the client.
-        :::
-
-    - **Change the model**: Switch to a model with better tool-calling and instruction-following capabilities.
-
-7. Continue the conversation until the agent gathers enough information.
-8. Verify that the persona files were successfully updated:
-
-    a. Open the Files app from the Launchpad.
-    
-    b. Go to **Data** > **clawdbot** > **config** > **workspace**.
-    
-    c. Check the modified time of the `.md` files to identify which ones were recently updated, such as `USER.md`, `IDENTITY.md`, and `SOUL.md`.
-
-    ![Persona files generated by OpenClaw](/images/manual/use-cases/openclaw-persona-files2.png#bordered)
-
-    d. (Optional) Download a file to view it in a supported text editor, and verify that it contains your newly established rules, such as your name, language style, and restrictions.
-
-    e. If the temporary `BOOTSTRAP.md` file exists, delete it.
-
-    :::tip Modify persona settings
-    To change these settings in the future, use one of the following methods:
-    - Ask the agent in the chat to update its rules.
-    - Download the `.md` files from this folder, edit them in a text editor, and re-upload them to overwrite the old ones. 
-    :::
-
-## Next steps
-
-1. [Integrate with Discord](openclaw-integration.md) to chat with your agent remotely.
-2. [Enable web search](openclaw-web-access.md) to give your agent access to the live internet information.
-3. [Install skills and plugins](openclaw-skills.md) to enhance your agent's capabilities.
-4. [Connect using OpenClaw mobile clients](openclaw-mobile.md) using QR or manual pairing over LarePass VPN.
-
-## Troubleshooting and FAQs
-
-Find solutions to common errors and behavioral issues in [Common issues](openclaw-common-issues.md).
-
-## Learn more
-
-- [How do I create a server in Discord](https://support.discord.com/hc/en-us/articles/204849977-How-do-I-create-a-server)
+- Return to **Router** > **Default models**. If `default-chat` is unavailable, wait for the selected model to start or select a running model. Retry after **Callable** appears.
+- If the web page asks for a token, check the chart version and reopen **OpenClaw** from Launchpad while signed in to Olares. Do not paste a token into chat.
