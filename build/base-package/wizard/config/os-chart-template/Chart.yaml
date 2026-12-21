@@ -1,5 +1,9 @@
 apiVersion: v2
 name: system
+# Release capability of the pinned Files image. Only a Mesh-compatible
+# noderoute build can serve the internal listener and validate its callers.
+annotations:
+  olares.io/files-api: lifecycle
 description: A Helm chart for Kubernetes
 maintainers:
 - name: bytetrade

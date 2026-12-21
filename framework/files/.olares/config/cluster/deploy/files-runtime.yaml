@@ -37,6 +37,11 @@ rules:
     resources: [configmaps]
     resourceNames: [media-server-config]
     verbs: [get, update]
+{{- if eq (index (.Chart.Annotations | default dict) "olares.io/files-api") "noderoute" }}
+  - apiGroups: [discovery.k8s.io]
+    resources: [endpointslices]
+    verbs: [list, watch]
+{{- end }}
   - apiGroups: [sys.bytetrade.io]
     resources: [sharesambas]
     verbs: [list, create, delete]
