@@ -1,0 +1,2 @@
+settings-vault-v1: [gateway-settings-vault, desktop-vault-devices, sysevent-vault-users]
+vault-rpc-v1: [desktop-vault, wizard-vault]

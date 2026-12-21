@@ -1,0 +1,36 @@
+{{- $identity := include "traffic.identity" . | mustFromJson -}}
+{{- $raw := .Files.Get "grants.json" -}}
+{{- if or (not $raw) (ne (sha256sum $raw) (index (.Chart.Annotations | default dict) "access.olares.io/bundle")) -}}
+  {{- fail "missing or changed access bundle: package the release first" -}}
+{{- end -}}
+{{- $index := dict -}}
+{{- $pins := dict -}}
+{{- if .Release.IsUpgrade -}}
+  {{- $guard := lookup "admissionregistration.k8s.io/v1" "ValidatingWebhookConfiguration" "" "access-guard" -}}
+  {{- $raw := dig "metadata" "annotations" "access.olares.io/builtin-grants" "" $guard -}}
+  {{- if $raw }}{{ $pins = mustFromJson $raw }}{{ end -}}
+{{- end -}}
+{{- range $key, $record := mustFromJson $raw -}}
+  {{- $o := $record.object -}}
+  {{- $entry := $record.entry -}}
+  {{- $ids := default dict (index $pins (ternary "sets" "policies" (eq $o.kind "AppCapabilitySet"))) -}}
+  {{- $id := index $ids $o.metadata.name -}}
+  {{- if $id -}}
+    {{- $live := lookup $o.apiVersion $o.kind "os-app-access" $o.metadata.name -}}
+    {{- if or (not $live) $live.metadata.deletionTimestamp (ne $live.metadata.uid $id) (ne (mustToJson $live.spec | sha256sum) $entry.hash) -}}
+      {{- fail (printf "changed, missing or revoked access grant %s: use a new versioned name" $key) -}}
+    {{- end -}}
+    {{- if not (dig "metadata" "annotations" "meta.helm.sh/release-name" "" $live) -}}
+      {{- /* Never take ownership of a pre-Helm publication or replace its UID. */ -}}
+      {{- $_ := set $entry "legacy" $id -}}
+    {{- end -}}
+  {{- end -}}
+  {{- $_ := set $index $key $entry -}}
+  {{- if not $entry.legacy }}
+    {{- $_ := set $o.metadata "annotations" (dict "helm.sh/resource-policy" "keep" "access.olares.io/network-installation" $identity.uid) }}
+---
+{{ mustToJson $o }}
+  {{- end }}
+{{- end }}
+---
+{{ include "traffic.receipt" (dict "uid" $identity.uid "installer" $identity.installer "index" $index "Release" .Release) }}

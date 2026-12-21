@@ -1,0 +1,86 @@
+{{- $id := include "traffic.identity" . | mustFromJson -}}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: olares-wizard-entry
+  annotations:
+    access.olares.io/network-installation: {{ $id.uid | quote }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [services, pods]
+      - apiGroups: [apps]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [deployments, replicasets]
+      - apiGroups: [policy.linkerd.io]
+        apiVersions: ["*"]
+        operations: [CREATE, UPDATE]
+        resources: [servers, serverauthorizations, networkauthentications, meshtlsauthentications, authorizationpolicies, httproutes]
+      - apiGroups: [gateway.networking.k8s.io]
+        apiVersions: ["*"]
+        operations: [CREATE, UPDATE]
+        resources: [httproutes, grpcroutes]
+  matchConditions:
+    - name: tenant
+      expression: "request.namespace != '' && request.namespace == '{{ $id.wizard }}'"
+  variables:
+    - name: installer
+      expression: >-
+        request.userInfo.username + '|' + (has(request.userInfo.uid) ? request.userInfo.uid : '') == '{{ $id.installer }}'
+    - name: executor
+      expression: >-
+        request.userInfo.username == 'system:serviceaccount:os-app-access:olares-traffic-policy-controller' &&
+        request.userInfo.uid == '{{ $id.account }}'
+    - name: reserved
+      expression: "object.metadata.name in ['wizard-entry', 'wizard-entry-index']"
+  validations:
+    - expression: >-
+        request.resource.resource != 'services' ||
+        (object.metadata.?annotations[?'access.olares.io/wizard-entry'].orValue('') ==
+        (oldObject == null ? '' : oldObject.metadata.?annotations[?'access.olares.io/wizard-entry'].orValue(''))) ||
+        (variables.installer && request.operation == 'UPDATE' && request.name == 'wizard')
+      message: Only the installer may register the initial activation service.
+    - expression: >-
+        request.resource.resource != 'pods' ||
+        object.metadata.?labels[?'app'].orValue('') != 'wizard' ||
+        (object.spec.serviceAccountName == 'bfl-wizard' &&
+         ((request.operation == 'UPDATE' && oldObject.metadata.?labels[?'app'].orValue('') == 'wizard') ||
+          (request.operation == 'CREATE' &&
+           request.userInfo.username in ['system:kube-controller-manager','system:serviceaccount:kube-system:replicaset-controller'] &&
+           has(object.metadata.ownerReferences) && object.metadata.ownerReferences.exists(o,
+             has(o.controller) && o.controller && o.kind == 'ReplicaSet' && o.name.startsWith('wizard-')))))
+      message: The Wizard selector is reserved for the initial activation replica.
+    - expression: >-
+        request.resource.resource != 'replicasets' ||
+        object.spec.template.metadata.?labels[?'app'].orValue('') != 'wizard' ||
+        (request.userInfo.username in ['system:kube-controller-manager','system:serviceaccount:kube-system:deployment-controller'] &&
+         has(object.metadata.ownerReferences) && object.metadata.ownerReferences.exists(o,
+           has(o.controller) && o.controller && o.kind == 'Deployment' && o.name == 'wizard'))
+      message: Wizard replicas require the initial deployment.
+    - expression: >-
+        request.resource.resource != 'deployments' ||
+        (request.name != 'wizard' && object.spec.template.metadata.?labels[?'app'].orValue('') != 'wizard') ||
+        (request.name == 'wizard' && (variables.installer ||
+         (request.operation == 'UPDATE' && object.spec == oldObject.spec &&
+          request.userInfo.username in ['system:kube-controller-manager','system:serviceaccount:kube-system:deployment-controller'])))
+      message: Only the installer manages the initial Wizard deployment.
+    - expression: >-
+        request.resource.resource in ['services','pods','deployments','replicasets'] ||
+        (variables.reserved ? (variables.executor && request.operation == 'CREATE') :
+         (request.resource.group != 'policy.linkerd.io' &&
+          (!has(object.spec.parentRefs) || object.spec.parentRefs.all(p,
+           !has(p.group) || p.group != 'policy.linkerd.io'))))
+      message: Only the verified traffic executor may publish activation routes and Linkerd policy in a user space.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: olares-wizard-entry
+spec:
+  policyName: olares-wizard-entry
+  validationActions: [Deny]

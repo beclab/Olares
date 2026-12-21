@@ -1,0 +1,39 @@
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: olares-network-classification
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [namespaces]
+  validations:
+    - expression: >-
+        request.userInfo.username == 'system:serviceaccount:os-framework:app-service-runtime' ||
+        request.userInfo.groups.exists(g, g in ['system:masters','kubeadm:cluster-admins']) ||
+        ['access.olares.io/tenant-uid','bytetrade.io/ns-owner','bytetrade.io/ns-type','bytetrade.io/ns-shared','bytetrade.io/ns-middleware',
+         'app.bytetrade.io/app-shared','applications.app.bytetrade.io/name','applications.app.bytetrade.io/install_user',
+         'gateway.olares.io/in-cluster-caller'].all(key,
+          (has(object.metadata.labels) && key in object.metadata.labels ? object.metadata.labels[key] : '') ==
+          (oldObject != null && has(oldObject.metadata.labels) && key in oldObject.metadata.labels ? oldObject.metadata.labels[key] : ''))
+      message: Network scope and classification are platform managed.
+    # The registration service owns the live handoff, including host changes
+    # before a tenant has a zone. Other namespace updates must preserve it.
+    - expression: >-
+        object.metadata.name != 'os-app-access' ||
+        request.userInfo.username == 'system:serviceaccount:os-framework:app-admission' ||
+        ['access.olares.io/namespaces','access.olares.io/entry-hosts','access.olares.io/entry-routes','access.olares.io/entry-writer'].all(key,
+          (has(object.metadata.annotations) && key in object.metadata.annotations ? object.metadata.annotations[key] : '') ==
+          (oldObject != null && has(oldObject.metadata.annotations) && key in oldObject.metadata.annotations ? oldObject.metadata.annotations[key] : ''))
+      message: Only app-admission may change the access scope and gateway enrollment.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: olares-network-classification
+spec:
+  policyName: olares-network-classification
+  validationActions: [Deny]
