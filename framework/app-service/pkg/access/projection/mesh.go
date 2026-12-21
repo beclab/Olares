@@ -34,6 +34,7 @@ func (g Grant) canonical() Grant {
 }
 
 const tenantDevices = "^/vault/trust_device/[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
+const tenantMonitoring = "^/kapis/monitoring[.]kubesphere[.]io/v1alpha3/users/[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
 const tenantReset = "^/api/reset/[a-z0-9]([-a-z0-9]*[a-z0-9])?/password$"
 const marketCancel = "^/app-service/v1/apps/[a-z0-9]([a-z0-9-]*[a-z0-9])?/cancel$"
 
@@ -49,7 +50,8 @@ func (g Grant) tenant() string {
 		return ""
 	}
 	app := g.Listener.Selector["app"]
-	if (app == "authelia-backend" && g.Listener.Port == 9091 && g.Match.Path == tenantReset) ||
+	if g.Match.Path == tenantMonitoring ||
+		(app == "authelia-backend" && g.Listener.Port == 9091 && g.Match.Path == tenantReset) ||
 		(app == "vault-server" && g.Listener.Port == 3010 && g.Match.Path == tenantDevices) ||
 		(app == "appstore" && g.Listener.Port == 8080) {
 		return owner
@@ -101,6 +103,8 @@ func Mesh(listeners []Listener, grants []Grant) ([]unstructured.Unstructured, er
 					return nil, fmt.Errorf("invalid tenant")
 				}
 				switch value {
+				case tenantMonitoring:
+					match["path"] = object{"type": "Exact", "value": "/kapis/monitoring.kubesphere.io/v1alpha3/users/" + owner}
 				case tenantDevices:
 					match["path"] = object{"type": "Exact", "value": "/vault/trust_device/" + owner}
 				case tenantReset:

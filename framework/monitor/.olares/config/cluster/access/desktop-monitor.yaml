@@ -1,0 +1,65 @@
+apiVersion: access.olares.io/v1alpha2
+kind: AppCapabilitySet
+metadata: {name: desktop-monitor-v1, namespace: os-app-access}
+spec:
+  target:
+    namespace: os-framework
+    service: monitoring-server
+    serviceAccount: monitoring-server
+    workloadRef: {apiVersion: apps/v1, kind: Deployment, name: monitoring-server-deployment}
+    portName: monitoring-server
+    port: 80
+    targetPort: 8000
+  capabilities:
+    - name: cluster
+      method: GET
+      path: '^/kapis/monitoring[.]kubesphere[.]io/v1alpha3/cluster/?$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: nodes
+      method: GET
+      path: '^/kapis/monitoring[.]kubesphere[.]io/v1alpha3/nodes$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: user
+      method: GET
+      path: '^/kapis/monitoring[.]kubesphere[.]io/v1alpha3/users/[a-z0-9]([-a-z0-9]*[a-z0-9])?$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: app-detail
+      method: GET
+      path: '/capi/app/detail'
+      pathType: Exact
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: groups
+      method: GET
+      path: '/capi/namespaces/group'
+      pathType: Exact
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: cluster-summary
+      method: GET
+      path: '^/capi/monitoring[.]kubesphere[.]io/v1alpha3/cluster$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: interfaces
+      method: GET
+      path: '/capi/system/ifs'
+      pathType: Exact
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+---
+apiVersion: access.olares.io/v1alpha2
+kind: AppAccessPolicy
+metadata: {name: desktop-monitor, namespace: os-app-access}
+spec:
+  desiredState: Active
+  system:
+    source: {namespaceType: UserSpace, application: olares-app, serviceAccount: system-frontend}
+    targetRef: desktop-monitor-v1
+    capabilities: [cluster, nodes, user, app-detail, groups, cluster-summary, interfaces]
