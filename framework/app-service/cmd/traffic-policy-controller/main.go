@@ -7,7 +7,6 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/beclab/Olares/framework/app-service/pkg/access"
 	"github.com/beclab/Olares/framework/app-service/pkg/access/projection"
 	"github.com/beclab/Olares/framework/app-service/pkg/trafficpolicy/network"
 	"k8s.io/apimachinery/pkg/types"
@@ -29,9 +28,6 @@ func start(ctx context.Context, args []string, config func() (*rest.Config, erro
 	}
 	if id.Installation == "" || id.Account == "" || id.Revision == "" {
 		return fmt.Errorf("missing installation identity")
-	}
-	if err := access.ValidateBuiltins(); err != nil {
-		return fmt.Errorf("invalid Helm access catalog: %w", err)
 	}
 	cfg, err := config()
 	if err != nil {
