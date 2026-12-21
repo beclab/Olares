@@ -22,7 +22,6 @@ const (
 // says that no better than an absent file does. The apps this release expects
 // from the catalog are declared by the first upgrade instead.
 func TestPublishOnAnInstallWithoutABundleWritesNoDeclaration(t *testing.T) {
-	withCatalogApps(t, fixtureCatalogApps())
 	root := t.TempDir()
 	baseDir := filepath.Join(root, "base")
 
@@ -41,7 +40,6 @@ func TestPublishOnAnInstallWithoutABundleWritesNoDeclaration(t *testing.T) {
 // be assumed to reach the catalog, so the release's catalog apps wait for the
 // upgrade, which runs on a device that is already up.
 func TestPublishOnAnInstallDeclaresTheMediumAloneWithoutTheCatalogApps(t *testing.T) {
-	withCatalogApps(t, fixtureCatalogApps())
 	installerDir, baseDir := writeStaticBundle(t)
 
 	if err := Publish(installerDir, baseDir, testOSVersion, ProfileSelections{}, OmitCatalogApps); err != nil {
