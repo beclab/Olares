@@ -158,6 +158,8 @@ spec:
               value: "1001"
             - name: LLDAP_USER_CRD_PROJECTION_ENABLED
               value: "true"
+            - name: LLDAP_PASSWORD_UPDATE_ONLY
+              value: "true"
             - name: LLDAP_JWT_SECRET
               valueFrom:
                 secretKeyRef:
