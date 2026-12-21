@@ -21,6 +21,8 @@ import (
 
 func expectedPort(r access.Receiver) bool {
 	switch r.Service + "/" + r.PortName {
+	case "files-service/internal":
+		return r.Namespace == "os-framework" && r.Account == "files-server" && r.Port == 8081 && r.TargetPort == 8081
 	case "app-service/api":
 		return r.Port == 6755 && r.TargetPort == 6755
 	case "infisical-service/sidecar":
