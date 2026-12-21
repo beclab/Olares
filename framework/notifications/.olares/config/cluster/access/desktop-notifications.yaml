@@ -1,0 +1,35 @@
+apiVersion: access.olares.io/v1alpha2
+kind: AppCapabilitySet
+metadata: {name: desktop-notifications-v1, namespace: os-app-access}
+spec:
+  target:
+    namespace: os-framework
+    service: notifications-server
+    serviceAccount: notifications-server
+    workloadRef: {apiVersion: apps/v1, kind: Deployment, name: notifications-server}
+    portName: server
+    port: 80
+    targetPort: 3010
+  capabilities:
+    - name: find-template
+      method: POST
+      path: '/notification/findTemplateByName'
+      pathType: Exact
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: template
+      method: GET
+      path: '^/notification/templateContent/[A-Za-z0-9_-]+$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+---
+apiVersion: access.olares.io/v1alpha2
+kind: AppAccessPolicy
+metadata: {name: desktop-notifications, namespace: os-app-access}
+spec:
+  desiredState: Active
+  system:
+    source: {namespaceType: UserSpace, application: olares-app, serviceAccount: system-frontend}
+    targetRef: desktop-notifications-v1
+    capabilities: [find-template, template]
