@@ -190,8 +190,7 @@ const (
 
 	DependencyTypeSystem = "system"
 	DependencyTypeApp    = "application"
-	AppCacheDirURL       = "http://files-lifecycle.os-framework:8189/internal/lifecycle/cache"
-	AppDataDirURL        = "http://files-lifecycle.os-framework:8189/internal/lifecycle/data"
+	AppDataDirURL        = "http://files-service.os-framework/api/resources/drive/Data/"
 
 	// AppCacheDeleteURL is the Files endpoint that deletes app cache dirs on
 	// every node in one call, on Files' internal port.

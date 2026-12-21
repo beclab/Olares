@@ -55,6 +55,10 @@ func (e Evidence) proxyReady(p *core.Pod) bool {
 
 func bypassesProxy(p *core.Pod) bool {
 	for _, key := range []string{"skip-inbound-ports", "skip-outbound-ports", "skip-subnets", "opaque-ports"} {
+		// SMB is the sole opaque Files port. Both HTTP listeners stay meshed.
+		if key == "opaque-ports" && filesIdentity(p.Namespace, p.Spec.ServiceAccountName) && p.Annotations["config.linkerd.io/opaque-ports"] == "445" {
+			continue
+		}
 		// Gateway opaque inbound TLS listeners do not exempt any HTTP
 		// backend or outbound port from proxy interception.
 		if key == "opaque-ports" && p.Namespace == "os-gateway" && p.Spec.ServiceAccountName == "app-gateway-proxy" && p.Annotations["config.linkerd.io/opaque-ports"] == "10080,19001,8443,9444" {
@@ -73,6 +77,13 @@ func (i Instance) controls(ctx context.Context, k kubernetes.Interface, p *core.
 		return false, nil
 	}
 	apps := k.AppsV1()
+	if filesIdentity(i.Namespace, i.Account) {
+		if owner.Kind != "DaemonSet" || owner.UID != i.WorkloadUID || owner.Name != "files" {
+			return false, nil
+		}
+		ds, err := apps.DaemonSets(i.Namespace).Get(ctx, owner.Name, metav1.GetOptions{})
+		return err == nil && ds.UID == i.WorkloadUID && ds.DeletionTimestamp == nil && ds.Spec.Template.Spec.ServiceAccountName == i.Account && ds.Spec.Template.Annotations["linkerd.io/inject"] == "enabled", absent(err, "apps", "daemonsets", owner.Name)
+	}
 	if owner.Kind == "ReplicaSet" {
 		rs, err := apps.ReplicaSets(i.Namespace).Get(ctx, owner.Name, metav1.GetOptions{})
 		if err != nil {
