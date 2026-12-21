@@ -38,23 +38,27 @@
 {{- if and .Release.IsInstall (lookup "v1" "ConfigMap" "os-app-access" "traffic-policy-status") }}
 {{- fail "cannot adopt an existing traffic receipt on install" }}
 {{- end }}
-{{- /* Rules are opaque data, never Helm templates or overridable values. */}}
-{{- $rules := dict }}
-{{- range $path, $_ := .Files.Glob "builtin/*.yaml" }}
-{{- $_ := set $rules (base $path) ($.Files.Get $path) }}
+{{- /* AsConfig trims its final newline. Restore it before verifying the file bytes. */}}
+{{- if not (.Files.Glob "builtin/*.yaml") }}{{ fail "missing built-in access rules" }}{{ end }}
+{{- if ne ((.Files.Glob "builtin/*.yaml").AsConfig | printf "%s\n" | fromYaml | mustToJson | sha256sum) "e4dd14888820a20a06ab02ba7ae3b5a750a7a0cbbac561c320f3c184984d387d" }}
+{{- fail "built-in access rules do not match the pinned release" }}
 {{- end }}
-{{- if not $rules }}{{ fail "missing built-in access rules" }}{{ end }}
-{{- $hash := mustToJson $rules | sha256sum }}
-{{- range $namespace := list "os-app-access" "os-framework" }}
 ---
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: access-rules-{{ $hash }}
-  namespace: {{ $namespace }}
+  name: access-rules-e4dd14888820a20a06ab02ba7ae3b5a750a7a0cbbac561c320f3c184984d387d
+  namespace: os-app-access
+data:{{ (.Files.Glob "builtin/*.yaml").AsConfig | nindent 2 }}
 immutable: true
-data: {{ $rules | mustToJson }}
-{{- end }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: access-rules-e4dd14888820a20a06ab02ba7ae3b5a750a7a0cbbac561c320f3c184984d387d
+  namespace: os-framework
+data:{{ (.Files.Glob "builtin/*.yaml").AsConfig | nindent 2 }}
+immutable: true
 ---
 apiVersion: v1
 kind: ConfigMap
@@ -64,7 +68,6 @@ metadata:
   annotations:
     access.olares.io/network-installation: {{ $uid | quote }}
     revision: {{ .Release.Revision | quote }}
-    access.olares.io/rules-sha256: {{ $hash | quote }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
@@ -388,7 +391,7 @@ spec:
         request.namespace != 'os-app-access' ||
         (request.userInfo.username == 'system:serviceaccount:os-app-access:olares-traffic-policy-controller'
          && request.userInfo.uid == '{{ $account }}' && oldObject != null &&
-         object.metadata.annotations['access.olares.io/rules-sha256'] == oldObject.metadata.annotations['access.olares.io/rules-sha256']) ||
+         object.metadata.annotations == oldObject.metadata.annotations) ||
         (request.userInfo.username + '|' + (has(request.userInfo.uid) ? request.userInfo.uid : '') == '{{ $installer }}' &&
          (has(object.data) ? object.data : {}) == (oldObject != null && has(oldObject.data) ? oldObject.data : {}))
       reason: Forbidden
@@ -432,11 +435,11 @@ spec:
       volumes:
         - name: access-rules
           configMap:
-            name: access-rules-{{ $hash }}
+            name: access-rules-e4dd14888820a20a06ab02ba7ae3b5a750a7a0cbbac561c320f3c184984d387d
       containers:
         - name: executor
           volumeMounts:
-            - {name: access-rules, mountPath: /etc/olares/access/builtin, readOnly: true}
+            - {name: access-rules, mountPath: /etc/olares/access/e4dd14888820a20a06ab02ba7ae3b5a750a7a0cbbac561c320f3c184984d387d/builtin, readOnly: true}
           image: {{ $image | quote }}
           imagePullPolicy: IfNotPresent
           command: ["/traffic-policy-controller"]
@@ -448,8 +451,6 @@ spec:
             timeoutSeconds: 2
             failureThreshold: 1
           env:
-            - name: TRAFFIC_RULES_SHA256
-              value: {{ $hash | quote }}
             - name: TRAFFIC_INSTALLATION_UID
               value: {{ $uid | quote }}
             - name: EXECUTOR_UID
