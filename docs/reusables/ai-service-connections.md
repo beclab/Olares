@@ -13,11 +13,11 @@ Copy the Router address from your browser. Keep only the protocol and domain, th
 
    ![Open a model card from the Router LLM list](/images/manual/use-cases/router-model-card-entry.png#bordered)
 
-2. Review **Context window** and **Engine args**. For the llama.cpp model shown below, `-c 104448` gives the configured context size: **104448 tokens**. The list and model card display this as **102K**. Use the exact value from **Engine args** when a client asks for a token count.
+2. Review **Context window** and **Engine args**. The llama.cpp model below uses `-c 104448` and `-np 1`: a 104448-token context budget for one request at a time. The card abbreviates this as 102K. For this instance, enter `104448` when a client asks for the token count.
 
    ![Read the exact llama.cpp context size in Router Engine args](/images/manual/use-cases/router-model-card-context.png#bordered)
 
 :::tip Match the client's context setting
-Set the client's context length to the value configured in your model instance's **Engine args**, or lower. Review this value when changing the model behind `default-chat`. Each engine uses its own context parameter, such as `-c` for llama.cpp.
+Set the client's context length to the model's effective per-request limit or lower. With parallel requests, llama.cpp's `-c` budget may be divided between slots or shared, depending on its cache settings. Check the per-request context reported by the running engine rather than assuming that each request gets the full budget. Review this setting when changing the model behind `default-chat`.
 :::
 <!-- #endregion model-context-window -->

@@ -520,18 +520,15 @@ Use the model instance's environment settings to adjust its minimum GPU memory r
 
 ### Check the engine's context length {#view-model-details-in-router}
 
-If your client asks for a context length, check the actual setting in Router. These screenshots use Qwen3.8-27B (llama.cpp). Read the value for your own instance.
-
-<!--@include: ../reusables/ai-service-connections.md#model-context-window-->
+See [Check the context length in Router](olares-router.md#check-the-context-length) for the model card, exact token values, and client settings.
 
 For Basalt, read **BASALT_MAX_CONTEXT** in the instance's **Manage environment variables**. If you have set `--max-context` in **ENGINE_ARGS**, use that value for your client's context length instead.
 
 ### Change context length or GPU memory usage
 
-1. On Router's **LLM** page, find the model and click its information icon to open **Model card**.
-2. Click **Edit** and update the engine arguments. For example, llama.cpp uses `-c` for context length, and vLLM uses `--gpu-memory-utilization` for GPU memory fraction. For other engines, see [Inference engine startup parameters](#engine-tuning-arguments) below.
-3. Save your changes. This restarts the engine. Wait for the model to become available before sending requests.
-4. If you changed the context length, set the client's value to the engine's configured length or lower.
+For local models with editable **Engine args**, follow [Change engine startup arguments in Router](olares-router.md#change-engine-startup-arguments). The procedure covers saving arguments, waiting for the engine restart, and updating the client’s context setting.
+
+To expose selectable reasoning levels to clients, see [Configure thinking effort in Router](olares-router.md#configure-thinking-effort).
 
 For Basalt, context length, KV cache precision, and extra engine arguments use defaults during creation. To adjust them after installation:
 
