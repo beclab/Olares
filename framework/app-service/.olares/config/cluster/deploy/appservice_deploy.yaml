@@ -1,4 +1,3 @@
-{{- $nodeRoute := eq (index (.Chart.Annotations | default dict) "olares.io/files-api") "noderoute" -}}
 {{ $charts_rootpath := printf "%s%s" .Values.rootPath "/rootfs/charts" }}
 {{ $usertmpl_rootpath := printf "%s%s" .Values.rootPath "/rootfs/usertemplate" }}
 {{ $charts_pv := "pv-charts" }}
@@ -198,10 +197,6 @@ spec:
           value: {{ $val | quote }}
         {{- end }}
         {{- $uid := include "olares.entry.installationUID" . }}
-        {{- if not $nodeRoute }}
-        - name: TRAFFIC_FILES_CACHE_MODE
-          value: lifecycle
-        {{- end }}
         - name: TRAFFIC_ENTRY_UID
           value: {{ $uid | quote }}
         - name: TRAFFIC_DESKTOP_UID
@@ -280,11 +275,9 @@ spec:
           name: configtoml
         - mountPath: /Cache
           name: app-cache
-{{- if $nodeRoute }}
         - mountPath: /var/run/secrets/noderoute
           name: noderoute-token
           readOnly: true
-{{- end }}
       initContainers:
       - name: generate-certs
         image: beclab/openssl:v3
@@ -330,7 +323,6 @@ spec:
               path: san.cnf
       - name: certs
         emptyDir: {}
-{{- if $nodeRoute }}
       # Token sent to Files' internal APIs; kubelet rotates it.
       - name: noderoute-token
         projected:
@@ -339,7 +331,6 @@ spec:
               audience: noderoute/os-framework/files-service
               expirationSeconds: 600
               path: token
-{{- end }}
 
 ---
 apiVersion: v1

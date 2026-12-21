@@ -57,7 +57,12 @@ spec:
           ['config.linkerd.io/skip-inbound-ports','config.linkerd.io/skip-outbound-ports','config.linkerd.io/skip-subnets'].all(k, !(k in a) || a[k] == '') &&
           (!('config.linkerd.io/opaque-ports' in a) || a['config.linkerd.io/opaque-ports'] == '' ||
             (variables.gateway && a['config.linkerd.io/opaque-ports'] in ['10080,19001','10080,19001,8443,9444']) ||
-            (request.namespace == 'os-framework' && object.spec.serviceAccountName == 'files-server' && a['config.linkerd.io/opaque-ports'] == '445')))
+            (request.namespace == 'os-framework' && object.spec.serviceAccountName == 'files-server' &&
+             a['config.linkerd.io/opaque-ports'] == '445' && has(object.metadata.ownerReferences) &&
+             object.metadata.ownerReferences.exists(o, has(o.controller) && o.controller &&
+               o.kind == 'DaemonSet' && o.apiVersion == 'apps/v1' && o.name == 'files') &&
+             object.spec.containers.exists(c, c.name == 'samba-server' && has(c.ports) &&
+               c.ports.exists(p, p.containerPort == 445 && p.protocol == 'TCP')))))
       message: Mesh HTTP ports cannot be skipped or marked opaque.
     - expression: >-
         !variables.required ||

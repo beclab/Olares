@@ -31,7 +31,12 @@ type ReservedWorkload struct {
 
 var Applications = app.GroupVersion.WithResource("applications")
 
-// Lookup both controller kinds. A duplicate name is ambiguous even if
+// Files uses a DaemonSet. Its stable Service and workload share one SA.
+func filesIdentity(ns, account string) bool {
+	return ns == "os-framework" && account == "files-server"
+}
+
+// Lookup the supported controller kinds. A duplicate name is ambiguous even if
 // only one of the controllers currently has ready Pods.
 func (r Registry) workload(ctx context.Context, i Instance, name string) (ReservedWorkload, error) {
 	var out ReservedWorkload
@@ -46,6 +51,13 @@ func (r Registry) workload(ctx context.Context, i Instance, name string) (Reserv
 	if i.Namespace == "os-framework" && name == "appstore-service" && i.Account == "market-sa" {
 		name = "market-deployment"
 	}
+	files := filesIdentity(i.Namespace, i.Account)
+	if files {
+		if name != "files-service" && name != "files" {
+			return out, nil
+		}
+		name = "files"
+	}
 	d, err := k.AppsV1().Deployments(i.Namespace).Get(ctx, name, metav1.GetOptions{})
 	if err != nil && !apierrors.IsNotFound(err) {
 		return out, err
@@ -58,6 +70,19 @@ func (r Registry) workload(ctx context.Context, i Instance, name string) (Reserv
 	var selector *metav1.LabelSelector
 	var id types.UID
 	switch {
+	case files:
+		if d != nil && d.UID != "" || s != nil && s.UID != "" {
+			return out, nil
+		}
+		ds, e := k.AppsV1().DaemonSets(i.Namespace).Get(ctx, name, metav1.GetOptions{})
+		if e != nil {
+			return out, absent(e, "apps", "daemonsets", name)
+		}
+		if ds.UID == "" || ds.DeletionTimestamp != nil || ds.Spec.Template.Annotations["linkerd.io/inject"] != "enabled" {
+			return out, nil
+		}
+		spec, selector, id = &ds.Spec.Template, ds.Spec.Selector, ds.UID
+		out.Creator = "system:serviceaccount:kube-system:daemon-set-controller"
 	case d != nil && d.UID != "" && d.DeletionTimestamp == nil && (s == nil || s.UID == ""):
 		spec, selector, id = &d.Spec.Template, d.Spec.Selector, d.UID
 		out.Creator = "system:serviceaccount:kube-system:replicaset-controller"

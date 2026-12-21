@@ -1,5 +1,3 @@
-{{- $nodeRoute := eq (index (.Chart.Annotations | default dict) "olares.io/files-api") "noderoute" -}}
-
 {{- $namespace := printf "%s" "os-framework" -}}
 {{- $files_secret := (lookup "v1" "Secret" $namespace "files-secrets") -}}
 
@@ -52,6 +50,7 @@ spec:
         app: files
       annotations:
         linkerd.io/inject: enabled
+        files.olares.io/mount-reports: unix
         config.linkerd.io/default-inbound-policy: all-authenticated
         config.linkerd.io/proxy-enable-native-sidecar: "true"
         config.linkerd.io/opaque-ports: "445"
@@ -252,14 +251,12 @@ spec:
         - name: files
           image: beclab/files-server@sha256:ef6651c6ef3565b4fe76ccbaf7d6cfa286842ba3cfb4d716715048483a08ddc7
           imagePullPolicy: IfNotPresent
-{{- if $nodeRoute }}
           ports:
             # The internal listener: routes only services call, served
             # straight by the backend; the user entrances reach port 80.
             - name: internal
               containerPort: 8081
               protocol: TCP
-{{- end }}
           securityContext:
             allowPrivilegeEscalation: true
             runAsUser: 0
@@ -268,11 +265,11 @@ spec:
             - name: files-kube-api-access
               mountPath: /var/run/secrets/kubernetes.io/serviceaccount
               readOnly: true
-{{- if $nodeRoute }}
+            - name: mount-reports
+              mountPath: /run/olares-files
             - name: noderoute-token
               mountPath: /var/run/secrets/noderoute
               readOnly: true
-{{- end }}
             - name: integration-token
               mountPath: /var/run/secrets/olares-integration
               readOnly: true
@@ -293,8 +290,7 @@ spec:
               mountPath: /data/External
               mountPropagation: Bidirectional
 {{ end }}
-          # The backend listens on 127.0.0.1:8080 only (FB_ADDRESS); every
-          # request, probes included, goes through the nginx sidecar.
+          # The public backend stays on loopback. Internal callers use 8081.
           resources:
             requests:
               cpu: 100m
@@ -320,17 +316,16 @@ spec:
                   key: files_secret_key
             - name: FB_ADDRESS
               value: "127.0.0.1"
-            # files matches mount state reports against this node's IP.
-            - name: NODE_IP
+            - name: FILES_POD_UID
               valueFrom:
                 fieldRef:
-                  fieldPath: status.hostIP
-{{ if .Values.sharedlib }}        
+                  fieldPath: metadata.uid
             - name: NODE_NAME
               valueFrom:
                 fieldRef:
                   apiVersion: v1
                   fieldPath: spec.nodeName
+{{ if .Values.sharedlib }}
             - name: TERMINUSD_HOST
               value: master-node:18088  
 {{ end }}
@@ -455,7 +450,7 @@ spec:
             runAsNonRoot: false
             runAsUser: 0
           ports:
-            - {name: lifecycle, containerPort: 8189}
+            - {name: http-desktop, containerPort: 8189}
             - containerPort: 80
               protocol: TCP
           resources:
@@ -486,6 +481,10 @@ spec:
           imagePullPolicy: IfNotPresent
 
       volumes:
+        - name: mount-reports
+          hostPath:
+            path: /run/olares-files
+            type: DirectoryOrCreate
         - name: integration-token
           projected:
             sources:
@@ -544,7 +543,6 @@ spec:
                       fieldRef:
                         apiVersion: v1
                         fieldPath: metadata.namespace
-{{- if $nodeRoute }}
         # Identifies this pod to peer Files and is checked by them; kubelet
         # rotates it.
         - name: noderoute-token
@@ -554,7 +552,6 @@ spec:
                   audience: noderoute/os-framework/files-service
                   expirationSeconds: 600
                   path: token
-{{- end }}
         
 {{ if .Values.sharedlib }}        
         - name: shared-lib
@@ -596,15 +593,13 @@ spec:
       name: files
       port: 80
       targetPort: 80
-{{- if $nodeRoute }}
     # For services in the cluster and the other files pods: app-service,
-    # olaresd, the user event callbacks, user-service. Not routed from any
+    # the user event callbacks, user-service. Not routed from any
     # user entrance.
     - protocol: TCP
       name: internal
       port: 8081
       targetPort: 8081
-{{- end }}
 
 ---
 apiVersion: v1
@@ -780,6 +775,36 @@ data:
 
       # The inbound proxy authenticates the peer. Only the tenant frontend
       # can select its own Files principal; public requests remain visitors.
+      # Preserve #4705's public Data endpoint for explicit data deletion.
+      map_hash_bucket_size 256;
+      map "$http_l5d_client_id:$request_method:$request_uri" $files_installer_denied {
+        default 0;
+        "app-service-runtime.os-framework.serviceaccount.identity.os-mesh.cluster.local:DELETE:/api/resources/drive/Data/" 0;
+        "~^app-service-runtime[.]os-framework[.]serviceaccount[.]identity[.]os-mesh[.]cluster[.]local:" 1;
+      }
+      # Only trusted platform senders, peer Files and the tenant's own BFL
+      # can reach the public backend directly. Local 8189 traffic is already
+      # checked and forwarded over the loopback listener only.
+      map "$server_port:$http_l5d_client_id" $files_public_peer {
+        default "";
+        "8188:" local;
+        "80:provider-sa.os-framework.serviceaccount.identity.os-mesh.cluster.local" provider;
+        "80:files-server.os-framework.serviceaccount.identity.os-mesh.cluster.local" peer;
+        "80:app-service-runtime.os-framework.serviceaccount.identity.os-mesh.cluster.local" installer;
+        "~^80:bytetrade-controller\.user-space-(?<files_bfl_tenant>[a-z0-9-]+)\.serviceaccount\.identity\.os-mesh\.cluster\.local$" bfl;
+      }
+      map $files_public_peer $files_required_user {
+        default $http_x_bfl_user;
+        bfl $files_bfl_tenant;
+      }
+      map $files_public_peer $files_forwarded_host {
+        default $host;
+        peer $http_x_forwarded_host;
+      }
+      map $uri $files_search_identity {
+        default "";
+        /api/search/get_directory/ $http_l5d_client_id;
+      }
       map $http_l5d_client_id $files_desktop_tenant {
         default "";
         "~^system-frontend\.user-space-(?<files_peer_tenant>[a-z0-9-]+)\.serviceaccount\.identity\.os-mesh\.cluster\.local$" $files_peer_tenant;
@@ -837,28 +862,19 @@ data:
       proxy_set_header Host $files_origin;
       proxy_set_header X-Forwarded-Host $files_origin;
       proxy_set_header X-Bfl-User $files_desktop_tenant;
-      proxy_set_header l5d-client-id "";
+      proxy_set_header l5d-client-id $files_search_identity;
       proxy_set_header X-Olares-Files-Entry "";
-      # Only the installer may select an application owner on these exact paths.
-      {{- range $op := list "cache" "data" }}
-      location = /internal/lifecycle/{{ $op }} {
-        if ($http_l5d_client_id != "app-service-runtime.os-framework.serviceaccount.identity.os-mesh.cluster.local") { return 403; }
-        if ($request_method != DELETE) { return 403; }
-        if ($request_uri != "/internal/lifecycle/{{ $op }}") { return 403; }
-        if ($http_x_bfl_user !~ "^[a-z0-9][a-z0-9-]*$") { return 403; }
-        client_max_body_size 1k;
-        proxy_pass_request_headers off;
-        proxy_set_header Content-Type application/json;
-        proxy_set_header X-Bfl-User $http_x_bfl_user;
-        {{- if eq $op "cache" }}
-        if ($http_x_terminus_node !~ "^[a-z0-9][a-z0-9.-]*$") { return 403; }
-        proxy_set_header X-Terminus-Node $http_x_terminus_node;
-        proxy_pass http://127.0.0.1:8080/api/resources/cache/$http_x_terminus_node/;
-        {{- else }}
-        proxy_pass http://127.0.0.1:8080/api/resources/drive/Data/;
-        {{- end }}
+      proxy_set_header X-Noderoute-Token "";
+      proxy_set_header X-Noderoute-Hop "";
+      proxy_set_header X-Noderoute-Origin "";
+      # Only the user-service path can enter the internal search API.
+      location = /api/search/get_directory/ {
+        if ($files_desktop_tenant = "") { return 403; }
+        if ($files_claim != $files_desktop_tenant) { return 403; }
+        if ($http_x_olares_files_entry != "client") { return 403; }
+        if ($request_method != GET) { return 403; }
+        proxy_pass http://127.0.0.1:8081;
       }
-      {{- end }}
       location ^~ /internal/ { return 404; }
       location /seahub/ {
         if ($files_desktop_tenant = "") { return 403; }
@@ -872,16 +888,17 @@ data:
         if ($files_desktop_tenant = "") { return 403; }
         if ($files_claim != $files_desktop_tenant) { return 403; }
         if ($files_origin = "") { return 403; }
-        proxy_pass http://127.0.0.1:80;
+        proxy_pass http://127.0.0.1:8188;
       }
     }
     server {
       listen 80 default_server;
-      # The installer must use its dedicated routes on the shared listener.
-      if ($http_l5d_client_id = "app-service-runtime.os-framework.serviceaccount.identity.os-mesh.cluster.local") { return 403; }
-      # Desktop callers must use the identity-bound listener, even when the
-      # legacy Files profile permits cluster-authenticated traffic on port 80.
-      if ($files_desktop_tenant != "") { return 403; }
+      listen 127.0.0.1:8188;
+      # Kubelet probes do not carry a workload identity.
+      if ($request_uri = "/healthz") { set $files_public_peer probe; }
+      if ($files_public_peer = "") { return 403; }
+      if ($files_required_user != $http_x_bfl_user) { return 403; }
+      if ($files_installer_denied) { return 403; }
 
       # Gzip Settings
       gzip on;
@@ -916,7 +933,7 @@ data:
           # Add original-request-related headers
           proxy_set_header X-Real-IP $remote_addr;
           proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-          proxy_set_header X-Forwarded-Host $host;
+          proxy_set_header X-Forwarded-Host $files_forwarded_host;
 
           client_body_timeout 600s;
           client_max_body_size 100M;
@@ -933,7 +950,7 @@ data:
           # Add original-request-related headers
           proxy_set_header X-Real-IP $remote_addr;
           proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-          proxy_set_header X-Forwarded-Host $host;
+          proxy_set_header X-Forwarded-Host $files_forwarded_host;
 
           client_body_timeout 1800s;
           client_max_body_size 100M;
@@ -950,7 +967,7 @@ data:
           # Add original-request-related headers
           proxy_set_header X-Real-IP $remote_addr;
           proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-          proxy_set_header X-Forwarded-Host $host;
+          proxy_set_header X-Forwarded-Host $files_forwarded_host;
 
           client_body_timeout 1800s;
           client_max_body_size 100M;
@@ -966,7 +983,7 @@ data:
           # Add original-request-related headers
           proxy_set_header X-Real-IP $remote_addr;
           proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-          proxy_set_header X-Forwarded-Host $host;
+          proxy_set_header X-Forwarded-Host $files_forwarded_host;
           add_header Accept-Ranges bytes;
           client_body_timeout 1800s;
           client_max_body_size 100M;
@@ -982,7 +999,7 @@ data:
           # Add original-request-related headers
           proxy_set_header X-Real-IP $remote_addr;
           proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-          proxy_set_header X-Forwarded-Host $host;
+          proxy_set_header X-Forwarded-Host $files_forwarded_host;
           add_header Accept-Ranges bytes;
           client_body_timeout 1800s;
           client_max_body_size 100M;
@@ -998,7 +1015,7 @@ data:
           # Add original-request-related headers
           proxy_set_header X-Real-IP $remote_addr;
           proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-          proxy_set_header X-Forwarded-Host $host;
+          proxy_set_header X-Forwarded-Host $files_forwarded_host;
           add_header Accept-Ranges bytes;
           client_body_timeout 1800s;
           client_max_body_size 100M;
@@ -1015,7 +1032,7 @@ data:
           # Add original-request-related headers
           proxy_set_header X-Real-IP $remote_addr;
           proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-          proxy_set_header X-Forwarded-Host $host;
+          proxy_set_header X-Forwarded-Host $files_forwarded_host;
 
           client_body_timeout 60s;
           client_max_body_size 100M;
@@ -1032,7 +1049,7 @@ data:
           # Add original-request-related headers
           proxy_set_header X-Real-IP $remote_addr;
           proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-          proxy_set_header X-Forwarded-Host $host;
+          proxy_set_header X-Forwarded-Host $files_forwarded_host;
 
           add_header Accept-Ranges bytes;
 
@@ -1051,7 +1068,7 @@ data:
           # Add original-request-related headers
           proxy_set_header X-Real-IP $remote_addr;
           proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-          proxy_set_header X-Forwarded-Host $host;
+          proxy_set_header X-Forwarded-Host $files_forwarded_host;
 
           add_header Accept-Ranges bytes;
 
@@ -1087,7 +1104,7 @@ data:
           proxy_set_header Host $host;
           proxy_set_header X-Real-IP $remote_addr;
           proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-          proxy_set_header X-Forwarded-Host $host;
+          proxy_set_header X-Forwarded-Host $files_forwarded_host;
 
           add_header Accept-Ranges bytes;
       }
@@ -1098,7 +1115,7 @@ data:
           # Add original-request-related headers
           proxy_set_header X-Real-IP $remote_addr;
           proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-          proxy_set_header X-Forwarded-Host $host;
+          proxy_set_header X-Forwarded-Host $files_forwarded_host;
 
           add_header Accept-Ranges bytes;
 
@@ -1117,7 +1134,7 @@ data:
           # Add original-request-related headers
           proxy_set_header X-Real-IP $remote_addr;
           proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-          proxy_set_header X-Forwarded-Host $host;
+          proxy_set_header X-Forwarded-Host $files_forwarded_host;
 
           add_header Accept-Ranges bytes;
 
@@ -1136,7 +1153,7 @@ data:
           # Add original-request-related headers
           proxy_set_header X-Real-IP $remote_addr;
           proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-          proxy_set_header X-Forwarded-Host $host;
+          proxy_set_header X-Forwarded-Host $files_forwarded_host;
 
           add_header Accept-Ranges bytes;
 
@@ -1155,7 +1172,7 @@ data:
           # Add original-request-related headers
           proxy_set_header X-Real-IP $remote_addr;
           proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-          proxy_set_header X-Forwarded-Host $host;
+          proxy_set_header X-Forwarded-Host $files_forwarded_host;
 
           add_header Accept-Ranges bytes;
 
@@ -1174,7 +1191,7 @@ data:
           # Add original-request-related headers
           proxy_set_header X-Real-IP $remote_addr;
           proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-          proxy_set_header X-Forwarded-Host $host;
+          proxy_set_header X-Forwarded-Host $files_forwarded_host;
 
           add_header Accept-Ranges bytes;
 

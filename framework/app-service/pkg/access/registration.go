@@ -59,7 +59,7 @@ func AccessRegistration(ca []byte, fences map[string]Fence) (*reg.ValidatingWebh
 	// policy, including authenticated Helm upgrades and hook deletions.
 	pods := validate("workloads", "", "v1", []string{"pods", "pods/ephemeralcontainers", "serviceaccounts/token"})
 	pods.Rules[0].Operations = []reg.OperationType{reg.Create, reg.Update}
-	controllers := validate("controllers", "apps", "v1", []string{"deployments", "replicasets", "statefulsets"})
+	controllers := validate("controllers", "apps", "v1", []string{"deployments", "replicasets", "statefulsets", "daemonsets"})
 	controllers.Rules[0].Operations = []reg.OperationType{reg.Update}
 	pods.Rules = append(pods.Rules, controllers.Rules...)
 	add(managed, pods)

@@ -1,4 +1,3 @@
-{{- $nodeRoute := eq (index (.Chart.Annotations | default dict) "olares.io/files-api") "noderoute" -}}
 
 {{ $seafile_application_rootpath := printf "%s%s" .Values.rootPath "/rootfs/Application/seafile" }}
 {{ $seafile_appcache_rootpath := printf "%s%s" .Values.rootPath "/userdata/Cache/seafile" }}
@@ -373,7 +372,7 @@ metadata:
 spec:
   type: subscriber
   event: user.create
-  callback: http://files-service.os-framework{{ if $nodeRoute }}:8081{{ end }}/callback/create
+  callback: http://files-service.os-framework:8081/callback/create
 
 ---
 apiVersion: apr.bytetrade.io/v1alpha1
@@ -384,7 +383,7 @@ metadata:
 spec:
   type: subscriber
   event: user.delete
-  callback: http://files-service.os-framework{{ if $nodeRoute }}:8081{{ end }}/callback/delete
+  callback: http://files-service.os-framework:8081/callback/delete
 ---
 apiVersion: apr.bytetrade.io/v1alpha1
 kind: MiddlewareRequest
