@@ -78,6 +78,12 @@ func (r Receiver) Validate(set *unstructured.Unstructured, live Endpoints) error
 	return r.checkSlices(live)
 }
 
+func podReady(p *core.Pod) bool {
+	return slices.ContainsFunc(p.Status.Conditions, func(c core.PodCondition) bool {
+		return c.Type == core.PodReady && c.Status == core.ConditionTrue
+	})
+}
+
 func (r Receiver) accepts(p core.Pod, target intstr.IntOrString, live Endpoints) bool {
 	owner := metav1.GetControllerOf(&p)
 	if !live.MeshPods[p.UID] || p.UID == "" || p.Namespace != r.Namespace || p.DeletionTimestamp != nil || p.Spec.HostNetwork || p.Spec.ServiceAccountName != r.Account || owner == nil || (owner.UID != r.WorkloadUID && live.parents[owner.UID] != r.WorkloadUID) || p.Labels["linkerd.io/control-plane-ns"] != "os-mesh" || p.Annotations["config.linkerd.io/skip-inbound-ports"] != "" {
@@ -88,8 +94,7 @@ func (r Receiver) accepts(p core.Pod, target intstr.IntOrString, live Endpoints)
 			return false
 		}
 	}
-	ready := slices.ContainsFunc(p.Status.Conditions, func(c core.PodCondition) bool { return c.Type == core.PodReady && c.Status == core.ConditionTrue })
-	if !ready {
+	if !podReady(&p) {
 		return false
 	}
 	for _, c := range p.Spec.Containers {

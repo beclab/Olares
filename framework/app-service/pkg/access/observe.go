@@ -18,10 +18,14 @@ import (
 // native sidecars. A Pod UID alone survives a proxy restart.
 type Evidence map[types.UID]string
 
-// ReadyProxy verifies both injection and the live container, including native sidecars.
-func ReadyProxy(p *core.Pod) bool { return p != nil && Evidence(nil).covered(p) }
+// ReadyProxy checks a shared backend's Pod and its injected Linkerd proxy.
+func ReadyProxy(p *core.Pod) bool { return p != nil && Evidence(nil).receiverReady(p) }
 
-func (e Evidence) covered(p *core.Pod) bool {
+func (e Evidence) receiverReady(p *core.Pod) bool {
+	return podReady(p) && e.proxyReady(p)
+}
+
+func (e Evidence) proxyReady(p *core.Pod) bool {
 	if e == nil {
 		// Admission reserves the workload and its account. Verify actual injected
 		// proxy configuration and the live container, including native sidecars.
@@ -46,8 +50,7 @@ func (e Evidence) covered(p *core.Pod) bool {
 	ready := func(s core.ContainerStatus) bool {
 		return s.Name == "linkerd-proxy" && s.Ready && s.State.Running != nil && s.ContainerID != "" && (e == nil || s.ContainerID == e[p.UID])
 	}
-	return slices.ContainsFunc(p.Status.Conditions, func(c core.PodCondition) bool { return c.Type == core.PodReady && c.Status == core.ConditionTrue }) &&
-		(slices.ContainsFunc(p.Status.InitContainerStatuses, ready) || slices.ContainsFunc(p.Status.ContainerStatuses, ready))
+	return slices.ContainsFunc(p.Status.InitContainerStatuses, ready) || slices.ContainsFunc(p.Status.ContainerStatuses, ready)
 }
 
 func bypassesProxy(p *core.Pod) bool {
@@ -92,10 +95,16 @@ func (i Instance) controls(ctx context.Context, k kubernetes.Interface, p *core.
 	return err == nil && sts.UID == i.WorkloadUID && sts.DeletionTimestamp == nil, absent(err, "apps", "statefulsets", owner.Name)
 }
 
-// Observe checks every Pod using either the reserved selector or the
-// dedicated account. A foreign Pod using only one of them invalidates
-// the binding. Incomplete reads are never interpreted as revocations.
+// Observe verifies a caller. Its proxy must be ready, but the application
+// may need this grant to finish initialization and become ready itself.
 func (i Instance) Observe(ctx context.Context, k kubernetes.Interface, selector map[string]string, e Evidence) (Endpoints, bool, error) {
+	return i.observe(ctx, k, selector, e.proxyReady)
+}
+
+// Check every Pod using either the reserved selector or the dedicated account.
+// A foreign Pod using only one of them invalidates the binding. Incomplete
+// reads are never interpreted as revocations.
+func (i Instance) observe(ctx context.Context, k kubernetes.Interface, selector map[string]string, ready func(*core.Pod) bool) (Endpoints, bool, error) {
 	var live Endpoints
 	if !i.complete() || len(selector) == 0 {
 		return live, false, fmt.Errorf("incomplete workload registration")
@@ -131,7 +140,7 @@ func (i Instance) Observe(ctx context.Context, k kubernetes.Interface, selector 
 		if !selected && !uses {
 			continue
 		}
-		if !selected || !uses || p.Namespace != i.Namespace || !e.covered(p) {
+		if !selected || !uses || p.Namespace != i.Namespace || !ready(p) {
 			return Endpoints{}, false, nil
 		}
 		ok, err := i.controls(ctx, k, p)
@@ -153,7 +162,7 @@ func absent(err error, group, plural, name string) error {
 }
 
 func (r Receiver) Observe(ctx context.Context, k kubernetes.Interface, e Evidence) (Endpoints, bool, error) {
-	live, ok, err := r.Instance.Observe(ctx, k, r.Selector, e)
+	live, ok, err := r.Instance.observe(ctx, k, r.Selector, e.receiverReady)
 	if err != nil || !ok {
 		return Endpoints{}, false, err
 	}
