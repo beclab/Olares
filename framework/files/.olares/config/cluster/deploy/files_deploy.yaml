@@ -1,3 +1,4 @@
+{{- $nodeRoute := eq (index (.Chart.Annotations | default dict) "olares.io/files-api") "noderoute" -}}
 
 {{- $namespace := printf "%s" "os-framework" -}}
 {{- $files_secret := (lookup "v1" "Secret" $namespace "files-secrets") -}}
@@ -251,12 +252,14 @@ spec:
         - name: files
           image: beclab/files-server@sha256:ef6651c6ef3565b4fe76ccbaf7d6cfa286842ba3cfb4d716715048483a08ddc7
           imagePullPolicy: IfNotPresent
+{{- if $nodeRoute }}
           ports:
             # The internal listener: routes only services call, served
             # straight by the backend; the user entrances reach port 80.
             - name: internal
               containerPort: 8081
               protocol: TCP
+{{- end }}
           securityContext:
             allowPrivilegeEscalation: true
             runAsUser: 0
@@ -265,9 +268,11 @@ spec:
             - name: files-kube-api-access
               mountPath: /var/run/secrets/kubernetes.io/serviceaccount
               readOnly: true
+{{- if $nodeRoute }}
             - name: noderoute-token
               mountPath: /var/run/secrets/noderoute
               readOnly: true
+{{- end }}
             - name: integration-token
               mountPath: /var/run/secrets/olares-integration
               readOnly: true
@@ -539,6 +544,7 @@ spec:
                       fieldRef:
                         apiVersion: v1
                         fieldPath: metadata.namespace
+{{- if $nodeRoute }}
         # Identifies this pod to peer Files and is checked by them; kubelet
         # rotates it.
         - name: noderoute-token
@@ -548,6 +554,7 @@ spec:
                   audience: noderoute/os-framework/files-service
                   expirationSeconds: 600
                   path: token
+{{- end }}
         
 {{ if .Values.sharedlib }}        
         - name: shared-lib
@@ -589,6 +596,7 @@ spec:
       name: files
       port: 80
       targetPort: 80
+{{- if $nodeRoute }}
     # For services in the cluster and the other files pods: app-service,
     # olaresd, the user event callbacks, user-service. Not routed from any
     # user entrance.
@@ -596,6 +604,7 @@ spec:
       name: internal
       port: 8081
       targetPort: 8081
+{{- end }}
 
 ---
 apiVersion: v1
@@ -799,6 +808,13 @@ data:
         "~^settings:(?<files_settings_host>settings\.[a-z0-9.-]+)$" $files_settings_host;
         "~^share:(?<files_share_host>share\.[a-z0-9.-]+)$" $files_share_host;
       }
+      # Mesh traffic bypasses the legacy L4 Files table. Keep the Settings
+      # entrance read-only at the receiving service as well.
+      map "$http_x_olares_files_entry:$request_method" $files_settings_write {
+        default 0;
+        "~^settings:(GET|HEAD)$" 0;
+        "~^settings:" 1;
+      }
       map "$http_x_olares_files_entry:$request_method:$uri" $seahub_allowed {
         default 0;
         "~^(desktop|private):" 1;
@@ -810,6 +826,7 @@ data:
   default.conf: |-
     server {
       listen 8189;
+      if ($files_settings_write) { return 403; }
       access_log off;
       client_max_body_size 4000M;
       proxy_http_version 1.1;
