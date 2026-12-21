@@ -1,0 +1,1 @@
+settings-secrets-v1: [gateway-settings-secrets, desktop-secret-workspace, integration-secret-read, sysevent-secret-users]
