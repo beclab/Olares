@@ -5,9 +5,9 @@ head:
   - - meta
     - name: keywords
       content: Olares, Open WebUI, common issues, troubleshooting, model download
-app_version: "1.0.38"
-doc_version: "1.1"
-doc_updated: "2026-07-31"
+app_version: "1.0.56"
+doc_version: "1.2"
+doc_updated: "2026-12-21"
 ---
 
 # Open WebUI common issues
@@ -45,13 +45,13 @@ If the AI response does not include web search results, work through the followi
    In the chat area, click the **Integrations** icon, and make sure **Web Search** is enabled.
 
 2. **The embedding model is configured and reachable.**  
-   Go to **Admin Panel** > **Settings** > **Tools** > **Documents**,  and verify the embedding model settings. If the embedding model is missing or unreachable, Open WebUI cannot process web search results.
+   Go to **Admin Panel** > **Settings** > **Capabilities** > **Documents**,  and verify the embedding model settings. If the embedding model is missing or unreachable, Open WebUI cannot process web search results.
 
 3. **SearXNG returns results for your query.**  
    Open SearXNG from the Launchpad and run the same search. If SearXNG returns no results, check that its search engines are enabled and working in **Preferences** > **ENGINES**.
 
 4. **The web loader is being blocked.**  
-   If you need full-page content and the default web loader fails because of anti-scraping measures, go to **Admin Panel** > **Settings** > **Tools** > **Web Search**, and then enable **Bypass Web Loader**. This uses search result summaries instead of fetching full pages.
+   If you need full-page content and the default web loader fails because of anti-scraping measures, go to **Admin Panel** > **Settings** > **Capabilities** > **Web Search**, and then enable **Bypass Web Loader**. This uses search result summaries instead of fetching full pages.
 
    :::tip
    For reliable full-page retrieval, install and configure Firecrawl as the web loader. See [Use Firecrawl as a web page loader](firecrawl.md#configure-open-webui).
