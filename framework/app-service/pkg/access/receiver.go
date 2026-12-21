@@ -39,8 +39,9 @@ func (r Receiver) registration(set *unstructured.Unstructured) error {
 	if !Current(set, "AppCapabilitySet") || !r.complete() || r.ServiceUID == "" || len(r.Selector) == 0 || r.TargetPort < 1 || r.TargetPort > 65535 {
 		return fmt.Errorf("incomplete receiver registration")
 	}
-	target, _, _ := unstructured.NestedStringMap(set.Object, "spec", "target")
-	if !maps.Equal(target, map[string]string{"namespace": r.Namespace, "service": r.Service, "portName": r.PortName, "serviceAccount": r.Account}) {
+	target, err := Target(set)
+	if err != nil || target.Namespace != r.Namespace || target.Service != r.Service || target.PortName != r.PortName || target.Account != r.Account ||
+		target.Workload != nil && (target.Port != r.Port || target.TargetPort.Type == intstr.Int && target.TargetPort.IntVal != r.TargetPort) {
 		return fmt.Errorf("capability target differs from registration")
 	}
 	return nil
@@ -57,12 +58,16 @@ func (r Receiver) Validate(set *unstructured.Unstructured, live Endpoints) error
 	if svc.Namespace != ns.Name || svc.Name != r.Service || svc.UID != r.ServiceUID || svc.DeletionTimestamp != nil || svc.Spec.Type != core.ServiceTypeClusterIP || !maps.Equal(svc.Spec.Selector, r.Selector) || svc.Spec.PublishNotReadyAddresses {
 		return fmt.Errorf("unrecognized receiver service")
 	}
+	target, err := Target(set)
+	if err != nil {
+		return err
+	}
 	found := false
 	for _, p := range svc.Spec.Ports {
 		if p.Name != r.PortName {
 			continue
 		}
-		if found || p.Protocol != core.ProtocolTCP || p.Port != r.Port || p.Port < 1 || p.Port > 65535 {
+		if (target.Workload != nil && p.TargetPort != target.TargetPort) || found || p.Protocol != core.ProtocolTCP || p.Port != r.Port || p.Port < 1 || p.Port > 65535 {
 			return fmt.Errorf("invalid service listener")
 		}
 		found = true
@@ -97,14 +102,8 @@ func (r Receiver) accepts(p core.Pod, target intstr.IntOrString, live Endpoints)
 	if !podReady(&p) {
 		return false
 	}
-	for _, c := range p.Spec.Containers {
-		for _, port := range c.Ports {
-			if port.Protocol == core.ProtocolTCP && port.ContainerPort == r.TargetPort && (target == intstr.FromInt32(r.TargetPort) || (port.Name != "" && target == intstr.FromString(port.Name))) {
-				return true
-			}
-		}
-	}
-	return false
+	port, err := ContainerPort(p.Spec.Containers, target)
+	return err == nil && port == r.TargetPort && !opaquePort(p.Annotations["config.linkerd.io/opaque-ports"], port)
 }
 
 // WizardReady validates the sole local activation endpoint. This does not

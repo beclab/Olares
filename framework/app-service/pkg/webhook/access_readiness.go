@@ -19,6 +19,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
+// Legacy grants predate the declarative port contract.
 func expectedPort(r access.Receiver) bool {
 	switch r.Service + "/" + r.PortName {
 	case "files-service/internal":
@@ -133,7 +134,15 @@ func tenantHandoff(ctx context.Context, c client.Reader, r access.Registry, a ac
 		}
 	}
 	completed := upgrade && u.Annotations["bytetrade.io/wizard-status"] == "completed"
-	if pending, err := checkBuiltins(ctx, c, user, completed); err != nil {
+	phase := "install"
+	if upgrade {
+		phase = "upgrade"
+	}
+	extra, err := a.RequiredReceivers(phase)
+	if err != nil {
+		return err
+	}
+	if pending, err := checkBuiltins(ctx, c, user, completed, extra...); err != nil {
 		return err
 	} else if pending != "" {
 		return fmt.Errorf("waiting for %s", pending)
@@ -150,22 +159,26 @@ func tenantHandoff(ctx context.Context, c client.Reader, r access.Registry, a ac
 			return err
 		}
 		live, err := r.Receiver(ctx, set, a.Fences[pin.Namespace].UID)
-		if err != nil || !expectedPort(live) || !reflect.DeepEqual(live, pin) {
+		target, parseErr := access.Target(set)
+		if err != nil || parseErr != nil || target.Workload == nil && !expectedPort(live) || !reflect.DeepEqual(live, pin) {
 			return fmt.Errorf("handoff receiver changed for %s", name)
 		}
 	}
-	digests := map[[3]string]string{}
+	digests := map[[6]string]string{}
 	for name, p := range grants.Policies {
 		ref, _, _ := unstructured.NestedString(p.Object, "spec", "system", "targetRef")
-		source, _, _ := unstructured.NestedStringMap(p.Object, "spec", "system", "source")
-		caller := space
-		if source["namespaceType"] == "Platform" {
-			caller = source["namespace"]
+		source, err := access.SystemSource(p)
+		if err != nil {
+			return err
 		}
-		wizard := completed && source["application"] == "wizard" && source["serviceAccount"] == "bfl-wizard"
-		key := [3]string{caller, source["application"], source["serviceAccount"]}
+		caller := space
+		if source.NamespaceType == "Platform" {
+			caller = source.Namespace
+		}
+		wizard := completed && source.Application == "wizard" && source.Account == "bfl-wizard"
+		key := source.Key(caller)
 		if !wizard && digests[key] == "" {
-			w, err := r.Source(ctx, caller, a.Fences[caller].UID, source)
+			w, err := r.ResolveSource(ctx, caller, a.Fences[caller].UID, source)
 			if err != nil || w.Instance.AccountUID == "" || w.Instance.WorkloadUID == "" {
 				return fmt.Errorf("unavailable handoff caller for %s", name)
 			}
