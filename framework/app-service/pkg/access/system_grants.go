@@ -34,13 +34,27 @@ type declarations struct {
 	digest         string
 }
 
+// The read-only volume is mounted under its release digest. The expected
+// digest comes from the Pod spec, never from the ConfigMap being verified.
 var builtins = sync.OnceValues(func() (declarations, error) {
-	root := os.Getenv("TRAFFIC_RULES_ROOT")
-	if root == "" {
-		root = "/etc/olares/access"
-	}
-	return verifiedBuiltins(os.DirFS(root), os.Getenv("TRAFFIC_RULES_SHA256"))
+	return mountedBuiltins(os.DirFS("/etc/olares/access"))
 })
+
+func mountedBuiltins(root fs.FS) (declarations, error) {
+	entries, err := fs.ReadDir(root, ".")
+	if err != nil {
+		return declarations{}, fmt.Errorf("read access catalog mount: %w", err)
+	}
+	if len(entries) != 1 || !entries[0].IsDir() {
+		return declarations{}, fmt.Errorf("expected one access catalog mount")
+	}
+	pin := entries[0].Name()
+	files, err := fs.Sub(root, pin)
+	if err != nil {
+		return declarations{}, err
+	}
+	return verifiedBuiltins(files, pin)
+}
 
 // ValidateBuiltins fails startup before either writer uses a partial release.
 func ValidateBuiltins() error {
