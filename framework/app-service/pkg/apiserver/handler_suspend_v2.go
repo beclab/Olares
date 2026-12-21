@@ -287,6 +287,12 @@ func (h *Handler) deliverResumeV2(
 	// is cheap and keeps deliverResumeV2 usable as a stand-alone
 	// unit-test target.
 	if blockIfRequestPending(resp, req, &am, v1alpha1.ResumeOp) {
+		if pending, ok := domain.UnconsumedOperation(&am); ok {
+			return explainRequestPending(pending, v1alpha1.ResumeOp)
+		}
+		if reusedID, ok := reusedOperationRequestID(req, &am); ok {
+			return explainReusedOperationRequestID(reusedID)
+		}
 		return explainRequestPending(am.Spec.OpType, v1alpha1.ResumeOp)
 	}
 	if !domain.DefaultTable.AllowsOp(am.Status.State, v1alpha1.ResumeOp) {

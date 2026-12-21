@@ -217,3 +217,139 @@ func TestSuspendV2_MalformedConfigPreservesLastOperation(t *testing.T) {
 		t.Fatalf("malformed stop changed the last operation: op=%s id=%q", updated.Spec.OpType, got)
 	}
 }
+
+func TestV2OperationsRejectReusedStatusOpID(t *testing.T) {
+	reusedID := uuid.NewString()
+
+	tests := []struct {
+		name   string
+		invoke func(t *testing.T, headerID string) (statusCode int, specOp appv1alpha1.OpType, wantSpecOp appv1alpha1.OpType)
+	}{
+		{
+			name: "upgrade",
+			invoke: func(t *testing.T, headerID string) (int, appv1alpha1.OpType, appv1alpha1.OpType) {
+				f := newUpgradeV2Fixture(t, appv1alpha1.Running)
+				f.am.Status.OpID = reusedID
+				f.am.Annotations[domain.AnnotationOperationRequestID] = reusedID
+				origOp := f.am.Spec.OpType
+				if err := f.handler.ctrlClient.Update(context.Background(), f.am); err != nil {
+					t.Fatalf("seed AM: %v", err)
+				}
+				setOperationRequestID(f.req, headerID)
+				f.handler.deliverUpgradeV2(context.Background(), f.req, f.resp,
+					f.am.Name, f.am, f.am.Spec.AppName, fullUpgradeOpts())
+				return f.rec.Code, f.currentAM().Spec.OpType, origOp
+			},
+		},
+		{
+			name: "uninstall",
+			invoke: func(t *testing.T, headerID string) (int, appv1alpha1.OpType, appv1alpha1.OpType) {
+				f := newUninstallV2Fixture(t, appv1alpha1.Running)
+				f.am.Status.OpID = reusedID
+				f.am.Annotations[domain.AnnotationOperationRequestID] = reusedID
+				origOp := f.am.Spec.OpType
+				if err := f.handler.ctrlClient.Update(context.Background(), f.am); err != nil {
+					t.Fatalf("seed AM: %v", err)
+				}
+				setOperationRequestID(f.req, headerID)
+				f.handler.deliverUninstallV2(context.Background(), f.req, f.resp,
+					f.am.Name, f.am, f.am.Spec.AppName, defaultUninstallOpts())
+				return f.rec.Code, f.currentAM().Spec.OpType, origOp
+			},
+		},
+		{
+			name: "cancel",
+			invoke: func(t *testing.T, headerID string) (int, appv1alpha1.OpType, appv1alpha1.OpType) {
+				f := newCancelV2Fixture(t, appv1alpha1.Installing)
+				f.am.Status.OpID = reusedID
+				if f.am.Annotations == nil {
+					f.am.Annotations = make(map[string]string)
+				}
+				f.am.Annotations[domain.AnnotationOperationRequestID] = reusedID
+				origOp := f.am.Spec.OpType
+				if err := f.handler.ctrlClient.Update(context.Background(), f.am); err != nil {
+					t.Fatalf("seed AM: %v", err)
+				}
+				setOperationRequestID(f.req, headerID)
+				f.handler.deliverCancelV2(context.Background(), f.req, f.resp,
+					f.am.Name, f.am, f.am.Spec.AppName)
+				return f.rec.Code, f.currentAM().Spec.OpType, origOp
+			},
+		},
+		{
+			name: "stop",
+			invoke: func(t *testing.T, headerID string) (int, appv1alpha1.OpType, appv1alpha1.OpType) {
+				f := newSuspendResumeV2Fixture(t, appv1alpha1.Running)
+				f.am.Status.OpID = reusedID
+				f.am.Annotations[domain.AnnotationOperationRequestID] = reusedID
+				origOp := f.am.Spec.OpType
+				if err := f.handler.ctrlClient.Update(context.Background(), f.am); err != nil {
+					t.Fatalf("seed AM: %v", err)
+				}
+				setOperationRequestID(f.req, headerID)
+				f.handler.deliverSuspendV2(context.Background(), f.req, f.resp,
+					f.am, f.am.Spec.AppName, false)
+				return f.rec.Code, f.currentAM().Spec.OpType, origOp
+			},
+		},
+		{
+			name: "resume",
+			invoke: func(t *testing.T, headerID string) (int, appv1alpha1.OpType, appv1alpha1.OpType) {
+				f := newSuspendResumeV2Fixture(t, appv1alpha1.Stopped)
+				f.am.Status.OpID = reusedID
+				f.am.Annotations[domain.AnnotationOperationRequestID] = reusedID
+				origOp := f.am.Spec.OpType
+				if err := f.handler.ctrlClient.Update(context.Background(), f.am); err != nil {
+					t.Fatalf("seed AM: %v", err)
+				}
+				setOperationRequestID(f.req, headerID)
+				err := f.handler.deliverResumeV2(context.Background(), f.req, f.resp,
+					f.am.Name, f.am, f.am.Spec.AppName, false)
+				if err == nil {
+					t.Fatalf("deliverResumeV2 returned nil error, want conflict error")
+				}
+				if !strings.Contains(err.Error(), reusedID) {
+					t.Fatalf("deliverResumeV2 error = %q, want it to mention %q", err.Error(), reusedID)
+				}
+				return f.rec.Code, f.currentAM().Spec.OpType, origOp
+			},
+		},
+		{
+			name: "apply-env",
+			invoke: func(t *testing.T, headerID string) (int, appv1alpha1.OpType, appv1alpha1.OpType) {
+				f := newApplyEnvV2Fixture(t, appv1alpha1.Running)
+				f.am.Status.OpID = reusedID
+				f.am.Annotations[domain.AnnotationOperationRequestID] = reusedID
+				origOp := f.am.Spec.OpType
+				if err := f.handler.ctrlClient.Update(context.Background(), f.am); err != nil {
+					t.Fatalf("seed AM: %v", err)
+				}
+				setOperationRequestID(f.req, headerID)
+				f.handler.deliverApplyEnvV2(context.Background(), f.req, f.resp,
+					f.am.Name, f.am, "token")
+				return f.rec.Code, f.currentAM().Spec.OpType, origOp
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name+"/canonical", func(t *testing.T) {
+			code, gotOp, wantOp := tc.invoke(t, reusedID)
+			if code != http.StatusConflict {
+				t.Fatalf("status = %d, want 409 Conflict", code)
+			}
+			if gotOp != wantOp {
+				t.Fatalf("Spec.OpType = %s, want unchanged %s", gotOp, wantOp)
+			}
+		})
+		t.Run(tc.name+"/uppercase", func(t *testing.T) {
+			code, gotOp, wantOp := tc.invoke(t, strings.ToUpper(reusedID))
+			if code != http.StatusConflict {
+				t.Fatalf("status = %d, want 409 Conflict", code)
+			}
+			if gotOp != wantOp {
+				t.Fatalf("Spec.OpType = %s, want unchanged %s", gotOp, wantOp)
+			}
+		})
+	}
+}
