@@ -162,10 +162,6 @@ func main() {
 		os.Exit(1)
 	}
 	if _, enabled := os.LookupEnv("TRAFFIC_INSTALLATION_UID"); enabled {
-		if err := access.ValidateBuiltins(); err != nil {
-			setupLog.Error(err, "Invalid Helm access catalog")
-			os.Exit(1)
-		}
 		cleanup, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		err := k8sstore.RemoveLegacyCredentials(cleanup, initEnvClient)
 		cancel()
