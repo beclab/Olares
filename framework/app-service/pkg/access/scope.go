@@ -62,6 +62,10 @@ type Authority struct {
 }
 
 func (r Registry) Platform(ctx context.Context, uid types.UID) (Authority, string, error) {
+	return r.platform(ctx, uid, true)
+}
+
+func (r Registry) platform(ctx context.Context, uid types.UID, includeEntry bool) (Authority, string, error) {
 	var a Authority
 	k := r.Client.CoreV1()
 	ns, err := k.Namespaces().Get(ctx, Namespace, metav1.GetOptions{})
@@ -80,22 +84,9 @@ func (r Registry) Platform(ctx context.Context, uid types.UID) (Authority, strin
 			a.approvalMode = "automatic"
 		}
 	}
-	if hosts := ns.Annotations[Group+"/entry-hosts"]; hosts != "" {
-		a.EntryHosts = strings.Split(hosts, ",")
-	}
-	if routes := ns.Annotations[Group+"/entry-routes"]; routes != "" {
-		var entries map[string]EntryRoutes
-		if issues, e := strict.UnmarshalStrict([]byte(routes), &entries); e != nil || len(issues) > 0 {
-			return a, "", fmt.Errorf("invalid Entry routes")
-		}
-		for name, ids := range entries {
-			f := fences[name]
-			if !f.Mesh || len(ids) == 0 {
-				return a, "", fmt.Errorf("unmanaged Entry namespace")
-			}
-			f.EntryRoutes = ids
-			f.EntryWriterUID = types.UID(ns.Annotations[Group+"/entry-writer"])
-			fences[name] = f
+	if includeEntry {
+		if err := a.loadEntry(ns); err != nil {
+			return Authority{}, "", err
 		}
 	}
 	a.Writers = WriterGuard{}
@@ -111,21 +102,37 @@ func (r Registry) Platform(ctx context.Context, uid types.UID) (Authority, strin
 
 func (a Authority) Pins(uid types.UID, digest string) map[string]string {
 	pins := map[string]string{InstallationKey: string(uid), ScopeKey: digest}
-	if len(a.EntryHosts) > 0 || hasEntry(a.Fences) {
-		data, _ := json.Marshal([]any{a.EntryHosts, a.Fences})
-		pins[Group+"/entry-digest"] = fmt.Sprintf("%x", sha256.Sum256(data))
-	}
 	for name, id := range a.Writers {
 		pins[Group+"/"+name] = string(id)
 	}
 	return pins
 }
 
-func hasEntry(fences map[string]Fence) bool {
-	for _, f := range fences {
-		if len(f.EntryRoutes) > 0 {
-			return true
+// Entry metadata is written exclusively by app-admission. It is not
+// installation identity and must not be a prerequisite for Pod credentials.
+func (a *Authority) loadEntry(ns *core.Namespace) error {
+	if hosts := ns.Annotations[Group+"/entry-hosts"]; hosts != "" {
+		a.EntryHosts = strings.Split(hosts, ",")
+	}
+	if routes := ns.Annotations[Group+"/entry-routes"]; routes != "" {
+		var entries map[string]EntryRoutes
+		if issues, e := strict.UnmarshalStrict([]byte(routes), &entries); e != nil || len(issues) > 0 || entries == nil {
+			return fmt.Errorf("invalid Entry routes")
+		}
+		for name, ids := range entries {
+			f := a.Fences[name]
+			if !f.Mesh || len(ids) == 0 {
+				return fmt.Errorf("unmanaged Entry namespace")
+			}
+			for registry, uid := range ids {
+				if registry == "" || uid == "" {
+					return fmt.Errorf("incomplete Entry registry identity")
+				}
+			}
+			f.EntryRoutes = ids
+			f.EntryWriterUID = types.UID(ns.Annotations[Group+"/entry-writer"])
+			a.Fences[name] = f
 		}
 	}
-	return false
+	return nil
 }
