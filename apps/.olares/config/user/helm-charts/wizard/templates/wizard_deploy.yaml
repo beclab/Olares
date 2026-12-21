@@ -79,3 +79,31 @@ spec:
       {{- if eq .Release.Name "wizard" }}
       nodePort: 30180
       {{- end }}
+{{- if eq .Release.Name "wizard" }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: wizard-entry
+  namespace: {{ .Release.Namespace }}
+rules:
+  - apiGroups: [policy.linkerd.io]
+    resources: [servers, networkauthentications, authorizationpolicies]
+    verbs: [create]
+  - apiGroups: [gateway.networking.k8s.io]
+    resources: [httproutes]
+    verbs: [create]
+  - apiGroups: [policy.linkerd.io, gateway.networking.k8s.io]
+    resources: [servers, networkauthentications, authorizationpolicies, httproutes]
+    resourceNames: [wizard-entry, wizard-entry-index]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: wizard-entry
+  namespace: {{ .Release.Namespace }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: wizard-entry}
+subjects:
+  - {kind: ServiceAccount, name: olares-traffic-policy-controller, namespace: os-app-access}
+{{- end }}
