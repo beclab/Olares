@@ -26,6 +26,17 @@ if [ ! -d ${DIST} ]; then
     rm -rf ${DIST}/wizard/config/os-chart-template
 fi
 
+# Refresh generated grant directories so incremental builds cannot retain
+# permissions from removed components or superseded built-in declarations.
+traffic_chart=wizard/config/traffic-policy-controller
+if [[ "$BUILD_TEMPLATE/$traffic_chart" -ef "$DIST/$traffic_chart" ]]; then
+    echo "Package output cannot replace the traffic chart source" >&2
+    exit 1
+fi
+rm -rf -- "$DIST/$traffic_chart/components" "$DIST/$traffic_chart/builtin"
+mkdir -p "$DIST/$traffic_chart"
+cp -R "$BUILD_TEMPLATE/$traffic_chart/." "$DIST/$traffic_chart/"
+
 APP_DIST=${DIST}/wizard/config/apps
 SETTINGS_DIST=${DIST}/wizard/config/settings/templates
 CRD_DIST=${SETTINGS_DIST}/crds
@@ -59,6 +70,14 @@ for mod in "${PACKAGE_MODULE[@]}";do
             ls ${crd_path} | while read crd; do
                 run_cmd "cp -rf ${crd_path}/${crd} ${CRD_DIST}"
             done
+        fi
+
+        # System components contribute declarations, never executable Helm templates.
+        access_path="$app/config/cluster/access"
+        if [ -d "$access_path" ]; then
+            target="$DIST/$traffic_chart/components/${app%/.olares}"
+            mkdir -p "$target"
+            cp -R "$access_path/." "$target/"
         fi
 
         # package cluster deployments to install wizard's system chart

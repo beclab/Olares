@@ -66,11 +66,6 @@ func run(ctx context.Context) error {
 	if err := access.ResolveInstallation(ctx, c, "TRAFFIC_GUARD_UID"); err != nil {
 		return err
 	}
-	if _, enabled := os.LookupEnv("TRAFFIC_GUARD_UID"); enabled {
-		if err := access.ValidateBuiltins(); err != nil {
-			return fmt.Errorf("invalid Helm access catalog: %w", err)
-		}
-	}
 	initCtx, stopInit := context.WithTimeout(ctx, 60*time.Second)
 	defer stopInit()
 	// Run the dedicated environment manager for the process lifetime; wait for successful initial reconciles.

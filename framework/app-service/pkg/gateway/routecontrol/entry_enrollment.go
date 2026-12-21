@@ -199,7 +199,7 @@ func enrollGrant(ctx context.Context, c client.Client, ns *core.Namespace, owner
 		}
 		b.NamespaceUID, b.ServiceUID, b.AuthUID, b.GrantUID, b.Generation = ns.UID, uid, auth, grant.GetUID(), r.Generation
 		b.Until = now.Add(5 * time.Minute).UTC()
-		if _, err = b.compile(r, now); err != nil {
+		if _, err = b.compileWithGrants(r, now, func(name string) (access.SystemRelease, error) { return access.ReadGatewayRelease(ctx, c, pin, name) }); err != nil {
 			continue
 		}
 		ids[r.Name] = r.UID
