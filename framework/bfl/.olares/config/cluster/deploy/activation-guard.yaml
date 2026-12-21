@@ -42,10 +42,22 @@ spec:
          variables.container.env.all(e, !has(e.valueFrom) || (e.name == 'NODE_IP' && has(e.valueFrom.fieldRef)))) ||
         (request.userInfo.username == 'system:serviceaccount:' + request.namespace + ':bytetrade-controller' &&
          object.metadata.name == 'reverse-proxy-agent' && (!has(variables.pod.hostNetwork) || !variables.pod.hostNetwork) &&
-         !variables.pod.automountServiceAccountToken && variables.container.name == 'agent' &&
-         variables.container.image.startsWith('beclab/reverse-proxy:') && !has(variables.container.command) &&
-         (!has(variables.container.env) || variables.container.env.all(e, !has(e.valueFrom))))
-      message: Expected the release L4 entry or a tokenless tenant tunnel.
+         variables.container.name == 'agent' && !has(variables.container.command) &&
+         variables.container.image == 'beclab/reverse-proxy:v0.1.12' &&
+         size(variables.container.env) == 1 && variables.container.env[0].name == 'ReverseProxy' &&
+         !has(variables.container.env[0].valueFrom) &&
+         variables.pod.automountServiceAccountToken &&
+         request.namespace == 'user-space-' + object.metadata.labels['applications.app.bytetrade.io/owner'] &&
+         ((variables.container.env[0].value == 'CLOUDFLARE' && size(variables.container.args) == 4 &&
+           variables.container.args[0] == 'tunnel' && variables.container.args[1] == 'run' &&
+           variables.container.args[2] == '--token' && variables.container.args[3] != '') ||
+          (variables.container.env[0].value == 'FRP' && size(variables.container.args) in [4, 6, 8, 10] &&
+           variables.container.args[0] == '-server' && variables.container.args[2] == '-username' &&
+           request.namespace == 'user-space-' + variables.container.args[3] &&
+           (size(variables.container.args) < 6 || variables.container.args[4] in ['-port', '-auth-method']) &&
+           (size(variables.container.args) < 8 || variables.container.args[6] in ['-auth-method', '-auth-token']) &&
+           (size(variables.container.args) < 10 || variables.container.args[8] == '-auth-token'))))
+      message: Expected the release L4 entry or a tenant tunnel with the dedicated service account.
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding
