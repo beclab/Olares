@@ -42,6 +42,7 @@ func administrator(req admission.AdmissionRequest) bool {
 }
 
 // WriterGuard maps trusted service account names to their enrolled UIDs.
+// Helm declarations use the separate installer receipt in Authority.Admit.
 // Admission must separately check release contents and cross-object bindings.
 type WriterGuard map[string]types.UID
 
@@ -92,8 +93,6 @@ func (g WriterGuard) Check(req admission.AdmissionRequest) error {
 			}
 		}
 	}
-	// The enrolled executor can only create exact built-ins. Administrative
-	// changes (including revocation) still require the native administrator.
 	if req.SubResource == "" && req.Operation == admission.Create {
 		if _, found := obj.Object["status"]; found {
 			return fmt.Errorf("status requires the status subresource")
@@ -103,10 +102,7 @@ func (g WriterGuard) Check(req admission.AdmissionRequest) error {
 		if administrator(req) {
 			return nil
 		}
-		if req.Operation != admission.Create || !matchesBuiltin(&obj) {
-			return fmt.Errorf("system grants require a platform administrator")
-		}
-		actor = Executor
+		return fmt.Errorf("system grants require a platform administrator")
 	}
 	if actor == "" || g[actor] == "" || string(g[actor]) != req.UserInfo.UID || req.UserInfo.Username != "system:serviceaccount:"+Namespace+":"+actor {
 		return fmt.Errorf("access writer is not enrolled for this operation")

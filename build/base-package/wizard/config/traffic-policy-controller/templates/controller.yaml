@@ -38,28 +38,12 @@
 {{- if and .Release.IsInstall (lookup "v1" "ConfigMap" "os-app-access" "traffic-policy-status") }}
 {{- fail "cannot adopt an existing traffic receipt on install" }}
 {{- end }}
-{{- /* Read the reviewed files literally. No Helm values or tpl expansion. */}}
-{{- $rules := dict }}
-{{- range $path, $_ := .Files.Glob "builtin/*.yaml" }}
-{{- $_ := set $rules (base $path) ($.Files.Get $path) }}
-{{- end }}
-{{- if not $rules }}{{ fail "missing built-in access rules" }}{{ end }}
-{{- $pin := mustToJson $rules | sha256sum }}
-{{- $catalogs := dict $pin $rules }}
-{{- if .Release.IsUpgrade }}
-{{- include "traffic.retainCatalogs" (dict "catalogs" $catalogs "uid" $uid) }}
-{{- end }}
-{{- range $digest, $files := $catalogs }}
-{{- range $ns := list "os-app-access" "os-framework" }}
+{{- $objects := dict }}
+{{- $index := dict }}
+{{- include "traffic.grants" (dict "root" . "uid" $uid "objects" $objects "index" $index) }}
+{{- range $key, $object := $objects }}
 ---
-apiVersion: v1
-kind: ConfigMap
-metadata:
-  name: access-rules-{{ $digest }}
-  namespace: {{ $ns }}
-immutable: true
-data: {{ $files | mustToJson }}
-{{- end }}
+{{ mustToJson $object }}
 {{- end }}
 ---
 apiVersion: v1
@@ -70,8 +54,8 @@ metadata:
   annotations:
     access.olares.io/network-installation: {{ $uid | quote }}
     revision: {{ .Release.Revision | quote }}
-    access.olares.io/rules-sha256: {{ $pin | quote }}
-    access.olares.io/rules-history: {{ keys (omit $catalogs $pin) | sortAlpha | join "," | quote }}
+    access.olares.io/grant-index: {{ mustToJson $index | quote }}
+    access.olares.io/grant-installer: {{ $installer | quote }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
@@ -428,7 +412,6 @@ spec:
       labels:
         app: olares-traffic-policy-controller
       annotations:
-        access.olares.io/rules-sha256: {{ $pin | quote }}
         linkerd.io/inject: disabled
     spec:
       serviceAccountName: olares-traffic-policy-controller
@@ -437,21 +420,8 @@ spec:
         runAsNonRoot: true
         seccompProfile:
           type: RuntimeDefault
-      volumes:
-        - name: access-rules
-          projected:
-            sources:
-              - configMap:
-                  name: access-rules-{{ $pin }}
-              - downwardAPI:
-                  items:
-                    - path: .sha256
-                      fieldRef:
-                        fieldPath: metadata.annotations['access.olares.io/rules-sha256']
       containers:
         - name: executor
-          volumeMounts:
-            - {name: access-rules, mountPath: /etc/olares/access/builtin, readOnly: true}
           image: {{ $image | quote }}
           imagePullPolicy: IfNotPresent
           command: ["/traffic-policy-controller"]
