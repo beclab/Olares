@@ -31,7 +31,7 @@ func (f Fence) reserved(p *core.Pod) (*ReservedWorkload, bool) {
 	for j := range f.Workloads {
 		w := &f.Workloads[j]
 		same := p.Spec.ServiceAccountName == w.Instance.Account
-		selected := labels.SelectorFromSet(w.Selector).Matches(labels.Set(p.Labels))
+		selected := len(w.Selector) > 0 && labels.SelectorFromSet(w.Selector).Matches(labels.Set(p.Labels))
 		if !same && !selected {
 			continue
 		}

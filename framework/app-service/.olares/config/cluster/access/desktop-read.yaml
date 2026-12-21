@@ -1,14 +1,17 @@
 apiVersion: access.olares.io/v1alpha2
 kind: AppCapabilitySet
 metadata:
-  name: app-service-api-v1
+  name: app-service-api-v2
   namespace: os-app-access
 spec:
   target:
     namespace: os-framework
     service: app-service
-    portName: api
     serviceAccount: app-service-runtime
+    workloadRef: {apiVersion: apps/v1, kind: StatefulSet, name: app-service}
+    portName: api
+    port: 6755
+    targetPort: 6755
   capabilities:
     - name: read-system-envs
       method: GET
@@ -22,7 +25,7 @@ spec:
 apiVersion: access.olares.io/v1alpha2
 kind: AppAccessPolicy
 metadata:
-  name: desktop-read-system-envs
+  name: desktop-read-system-envs-v2
   namespace: os-app-access
 spec:
   system:
@@ -30,6 +33,6 @@ spec:
       namespaceType: UserSpace
       application: olares-app
       serviceAccount: system-frontend
-    targetRef: app-service-api-v1
+    targetRef: app-service-api-v2
     capabilities: [read-system-envs]
   desiredState: Active

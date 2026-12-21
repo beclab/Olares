@@ -1,2 +1,13 @@
-market-api-v1: [desktop-market-api, provider-market-api, gateway-market-api]
-market-charts-v1: [installer-market-charts]
+schemaVersion: 2
+grants:
+  market-api-v2: [desktop-market-api-v2, provider-market-api-v2, gateway-market-api-v2]
+  market-charts-v2: [installer-market-charts-v2]
+receivers:
+  - phases: [install, upgrade]
+    namespace: os-framework
+    service: market-desktop
+    serviceAccount: market-sa
+    workloadRef: {apiVersion: apps/v1, kind: Deployment, name: market-deployment}
+    portName: http
+    port: 81
+    targetPort: 8080
