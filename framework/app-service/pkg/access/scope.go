@@ -52,6 +52,7 @@ func (a Authority) WithdrawOnly() bool { return a.withdrawOnly }
 
 // Authority is rebuilt from the guarded scope and native workload identities.
 type Authority struct {
+	installation types.UID
 	Fences       map[string]Fence
 	EntryHosts   []string
 	Writers      WriterGuard
@@ -72,6 +73,7 @@ func (r Registry) Platform(ctx context.Context, uid types.UID) (Authority, strin
 		return a, "", err
 	}
 	a.Fences = fences
+	a.installation = uid
 	if ns.Labels[ManagedKey] == "true" {
 		a.approvalMode = ns.Annotations[ApprovalModeKey]
 		if a.approvalMode == "" {
