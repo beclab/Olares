@@ -213,7 +213,7 @@ spec:
             - name: LLDAP_MAX_DERIVED_TOKEN_EXPIRY_DAYS
               value: "3650"
 
-          image: beclab/lldap:0.0.22-1.12.8-9d45e32
+          image: beclab/lldap:0.0.22-1.12.9-87192bd8b
           imagePullPolicy: IfNotPresent
           name: lldap
           ports:
