@@ -32,7 +32,7 @@ func newAppCacheDeleter() *appCacheDeleter {
 		URL:       constants.AppCacheDeleteURL,
 		TokenPath: constants.NoderouteTokenPath,
 		Client: &http.Client{
-			Timeout:       30 * time.Second,
+			Timeout:       65 * time.Second, // Files allows 60s for the entire fan-out.
 			Transport:     &http.Transport{DisableKeepAlives: true},
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},

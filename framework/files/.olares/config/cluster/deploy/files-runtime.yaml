@@ -11,7 +11,7 @@ rules:
     resources: [users]
     verbs: [get, list, watch]
   - apiGroups: [""]
-    resources: [nodes, pods, namespaces]
+    resources: [nodes]
     verbs: [list, watch]
   - apiGroups: ["apps"]
     resources: [statefulsets]
@@ -37,11 +37,9 @@ rules:
     resources: [configmaps]
     resourceNames: [media-server-config]
     verbs: [get, update]
-{{- if eq (index (.Chart.Annotations | default dict) "olares.io/files-api") "noderoute" }}
   - apiGroups: [discovery.k8s.io]
     resources: [endpointslices]
     verbs: [list, watch]
-{{- end }}
   - apiGroups: [sys.bytetrade.io]
     resources: [sharesambas]
     verbs: [list, create, delete]
@@ -60,11 +58,3 @@ spec:
   selector: {app: files, linkerd.io/control-plane-ns: os-mesh}
   ports:
     - {name: http, port: 8189, targetPort: 8189, appProtocol: http}
----
-apiVersion: v1
-kind: Service
-metadata: {name: files-lifecycle, namespace: os-framework}
-spec:
-  selector: {app: files, linkerd.io/control-plane-ns: os-mesh}
-  ports:
-    - {name: lifecycle, port: 8189, targetPort: lifecycle, appProtocol: http}
