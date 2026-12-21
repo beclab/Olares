@@ -372,7 +372,7 @@ func (h *Handler) deliverUpgradeV2(
 	// stopped snapshot so the retry still lands at replicas=0.
 	api.SnapshotPreUpgradeState(patched.Annotations, am.Status.State)
 	var opID string
-	patched.Annotations, opID = stampDurableOperationRequest(patched.Annotations)
+	patched.Annotations, opID = stampDurableOperationRequest(patched.Annotations, req)
 
 	if err := h.ctrlClient.Patch(ctx, patched, client.MergeFromWithOptions(&am, client.MergeFromWithOptimisticLock{})); err != nil {
 		api.HandleError(resp, req, err)

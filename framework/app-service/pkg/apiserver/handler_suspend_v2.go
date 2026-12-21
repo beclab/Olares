@@ -85,7 +85,7 @@ func (h *Handler) deliverSuspendV2(
 	}
 	patched.Annotations[api.AppStopAllKey] = fmt.Sprintf("%t", stopAll)
 	var opID string
-	patched.Annotations, opID = stampDurableOperationRequest(patched.Annotations)
+	patched.Annotations, opID = stampDurableOperationRequest(patched.Annotations, req)
 	if err := h.ctrlClient.Patch(ctx, patched, client.MergeFromWithOptions(&am, client.MergeFromWithOptimisticLock{})); err != nil {
 		api.HandleError(resp, req, err)
 		return
@@ -304,7 +304,7 @@ func (h *Handler) deliverResumeV2(
 	delete(patched.Annotations, api.AppStopByControllerDuePendingPod)
 	patched.Annotations[api.AppResumeAllKey] = fmt.Sprintf("%t", includeSharedServer)
 	var opID string
-	patched.Annotations, opID = stampDurableOperationRequest(patched.Annotations)
+	patched.Annotations, opID = stampDurableOperationRequest(patched.Annotations, req)
 	if err := h.ctrlClient.Patch(ctx, patched, client.MergeFrom(&am)); err != nil {
 		api.HandleError(resp, req, err)
 		return err

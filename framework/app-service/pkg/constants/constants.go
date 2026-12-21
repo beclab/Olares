@@ -60,6 +60,9 @@ const (
 	StudioSource                      = "devbox"
 	ApplicationInstallUserLabel       = "applications.app.bytetrade.io/install_user"
 	BflUserKey                        = "X-Bfl-User"
+	// OperationRequestIDHeader lets a caller choose the durable request ID of
+	// the operation it sends (a UUID); see stampDurableOperationRequest.
+	OperationRequestIDHeader = "X-Operation-Request-Id"
 
 	InstanceIDLabel         = "workflows.argoproj.io/controller-instanceid"
 	WorkflowOwnerLabel      = "workflows.app.bytetrade.io/owner"

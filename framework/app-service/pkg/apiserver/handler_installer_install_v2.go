@@ -369,7 +369,7 @@ func (h *Handler) deliverInstallV2(
 		annotations[api.AppChartURLKey] = insReq.ChartURL
 		annotations[api.AppChartDigestKey] = insReq.ChartDigest
 	}
-	annotations, opID := stampDurableOperationRequest(annotations)
+	annotations, opID := stampDurableOperationRequest(annotations, req)
 
 	desiredSpec := appv1alpha1.ApplicationManagerSpec{
 		AppName:      opts.App,
