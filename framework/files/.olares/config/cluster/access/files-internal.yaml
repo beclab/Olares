@@ -1,0 +1,60 @@
+apiVersion: access.olares.io/v1alpha2
+kind: AppCapabilitySet
+metadata: {name: files-internal-v1, namespace: os-app-access}
+spec:
+  target: {namespace: os-framework, service: files-service, portName: internal, serviceAccount: files-server}
+  capabilities:
+    - name: cache-delete
+      method: POST
+      path: /api/internal/app-cache/delete
+      pathType: Exact
+      allowedSources:
+        - {type: Platform, namespace: os-framework, application: app-service, serviceAccount: app-service-runtime}
+    - name: cache-delete-local
+      method: POST
+      path: /api/internal/app-cache/delete-local
+      pathType: Exact
+      allowedSources:
+        - {type: Platform, namespace: os-framework, application: files, serviceAccount: files-server}
+    - name: user-create
+      method: POST
+      path: /callback/create
+      pathType: Exact
+      allowedSources:
+        - {type: Platform, namespace: os-framework, application: tapr-sysevent, serviceAccount: tapr-sysevent}
+    - name: user-delete
+      method: POST
+      path: /callback/delete
+      pathType: Exact
+      allowedSources:
+        - {type: Platform, namespace: os-framework, application: tapr-sysevent, serviceAccount: tapr-sysevent}
+---
+apiVersion: access.olares.io/v1alpha2
+kind: AppAccessPolicy
+metadata: {name: installer-files-cache, namespace: os-app-access}
+spec:
+  desiredState: Active
+  system:
+    source: {namespaceType: Platform, namespace: os-framework, application: app-service, serviceAccount: app-service-runtime}
+    targetRef: files-internal-v1
+    capabilities: [cache-delete]
+---
+apiVersion: access.olares.io/v1alpha2
+kind: AppAccessPolicy
+metadata: {name: files-node-cache, namespace: os-app-access}
+spec:
+  desiredState: Active
+  system:
+    source: {namespaceType: Platform, namespace: os-framework, application: files, serviceAccount: files-server}
+    targetRef: files-internal-v1
+    capabilities: [cache-delete-local]
+---
+apiVersion: access.olares.io/v1alpha2
+kind: AppAccessPolicy
+metadata: {name: sysevent-files-users, namespace: os-app-access}
+spec:
+  desiredState: Active
+  system:
+    source: {namespaceType: Platform, namespace: os-framework, application: tapr-sysevent, serviceAccount: tapr-sysevent}
+    targetRef: files-internal-v1
+    capabilities: [user-create, user-delete]
