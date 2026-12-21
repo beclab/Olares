@@ -9,7 +9,6 @@ import (
 	"strconv"
 	"time"
 
-	"bytetrade.io/web3os/bfl/internal/log"
 	"bytetrade.io/web3os/bfl/pkg/apis/iam/v1alpha1/operator"
 	settingsv1alpha1 "bytetrade.io/web3os/bfl/pkg/apis/settings/v1alpha1"
 	v1alpha1client "bytetrade.io/web3os/bfl/pkg/client/clientset/v1alpha1"
@@ -105,73 +104,126 @@ func (s *Subscriber) Do(ctx context.Context, obj interface{}, _ watchers.Action)
 		return cleanupErr
 	}
 
-	terminusName := current.Annotations[constants.UserAnnotationTerminusNameKey]
-	// this should never happen
-	if terminusName == "" {
-		// terminal failure: update status only
-		return s.markFailed(ctx, current, "no terminus name found")
-	}
-
-	if err := s.ensureL4ProxyDeployment(ctx); err != nil {
+	cm := certmanager.NewCertManager(constants.TerminusName(current.Annotations[constants.UserAnnotationTerminusNameKey]))
+	patch, err := s.activationStep(ctx, current, cm)
+	if err != nil {
 		return err
 	}
+	return userOp.UpdateUser(current, []func(*iamV1alpha2.User){patch})
+}
 
-	proxyType := current.Annotations[constants.UserAnnotationReverseProxyType]
-	if proxyType == "" {
-		return fmt.Errorf("reverse proxy type not set yet")
+func (s *Subscriber) activationStep(ctx context.Context, current *iamV1alpha2.User, cm certmanager.Interface) (func(*iamV1alpha2.User), error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
-	if proxyType == constants.ReverseProxyTypeFRP || proxyType == constants.ReverseProxyTypeCloudflare {
-		if err := s.waitDeploymentReadyOnce(ctx, constants.Namespace, settingsv1alpha1.ReverseProxyAgentDeploymentName, settingsv1alpha1.ReverseProxyAgentDeploymentReplicas); err != nil {
-			return err
+	now := time.Now()
+	started, err := time.Parse(time.RFC3339Nano, current.Annotations[wizard.NetworkStartedAt])
+	if err != nil || started.After(now) {
+		// An activation already in progress when BFL was upgraded has no timestamp.
+		return wizard.StartNetwork(current, now), nil
+	}
+
+	if current.Annotations[constants.UserAnnotationTerminusNameKey] == "" {
+		return wizard.FinishNetwork(current, "", "no terminus name found"), nil
+	}
+	failure, err := s.checkNetwork(ctx, current.Annotations[constants.UserAnnotationReverseProxyType], now.Sub(started))
+	if err != nil {
+		return nil, err
+	}
+	if failure != "" {
+		return wizard.FinishNetwork(current, "", failure), nil
+	}
+
+	if time.Since(started) >= certificateDeadline {
+		return wizard.FinishNetwork(current, "", wizard.CertificateTimeout), nil
+	}
+	zone, err := s.issueCertificate(ctx, cm)
+	if err != nil {
+		if time.Since(started) < certificateDeadline || ctx.Err() != nil {
+			return nil, err
+		}
+		return wizard.FinishNetwork(current, "", wizard.CertificateTimeout), nil
+	}
+	return wizard.FinishNetwork(current, zone, ""), nil
+}
+
+const (
+	crashLoopGrace      = 2 * time.Minute
+	proxyDeadline       = 10 * time.Minute
+	certificateDeadline = 20 * time.Minute
+)
+
+// A transient error is requeued by the watcher. A terminal code is persisted
+// once and requires a new activation request with a fresh deadline.
+func (s *Subscriber) checkNetwork(ctx context.Context, proxyType string, elapsed time.Duration) (string, error) {
+	if err := s.ensureL4ProxyDeployment(ctx); err != nil {
+		if elapsed >= proxyDeadline && ctx.Err() == nil {
+			return wizard.EntryTimeout, nil
+		}
+		return "", err
+	}
+	if proxyType == "" {
+		if elapsed >= proxyDeadline {
+			return wizard.ProxyTimeout, nil
+		}
+		return "", fmt.Errorf("reverse proxy type not set yet")
+	}
+	if proxyType != constants.ReverseProxyTypeFRP && proxyType != constants.ReverseProxyTypeCloudflare {
+		return "", nil
+	}
+	name := settingsv1alpha1.ReverseProxyAgentDeploymentName
+	dep, err := s.client.Kubernetes().AppsV1().Deployments(constants.Namespace).Get(ctx, name, metav1.GetOptions{})
+	if err == nil {
+		// Do not accept the old replica while rolling out a new tunnel identity.
+		current := dep.DeletionTimestamp == nil && dep.Status.ObservedGeneration == dep.Generation &&
+			dep.Status.UpdatedReplicas == settingsv1alpha1.ReverseProxyAgentDeploymentReplicas &&
+			dep.Status.Replicas == dep.Status.UpdatedReplicas
+		if current && dep.Status.AvailableReplicas == dep.Status.UpdatedReplicas {
+			return "", nil
+		}
+		if current && elapsed >= crashLoopGrace && s.agentCrashLoop(ctx, name) {
+			return wizard.ProxyCrashLoop, nil
+		}
+		err = fmt.Errorf("deployment %s/%s not ready", constants.Namespace, name)
+	}
+	if elapsed >= proxyDeadline && ctx.Err() == nil {
+		return wizard.ProxyTimeout, nil
+	}
+	return "", err
+}
+
+func (s *Subscriber) agentCrashLoop(ctx context.Context, name string) bool {
+	pods, err := s.client.Kubernetes().CoreV1().Pods(constants.Namespace).List(ctx, metav1.ListOptions{LabelSelector: "app=" + name})
+	if err != nil || len(pods.Items) != 1 {
+		return false
+	}
+	p := &pods.Items[0]
+	if p.DeletionTimestamp != nil || p.Spec.ServiceAccountName != name {
+		return false
+	}
+	for _, c := range p.Status.ContainerStatuses {
+		if c.Name == "agent" && c.RestartCount >= 3 && c.State.Waiting != nil && c.State.Waiting.Reason == "CrashLoopBackOff" {
+			return true
 		}
 	}
+	return false
+}
 
-	cm := certmanager.NewCertManager(constants.TerminusName(terminusName))
+func (s *Subscriber) issueCertificate(ctx context.Context, cm certmanager.Interface) (string, error) {
 	if err := cm.GenerateCert(); err != nil {
-		return err
+		return "", err
 	}
 	c, err := cm.DownloadCert()
 	if err != nil {
-		return err
+		return "", err
 	}
-
 	if err := s.applyRenewCertCronJob(ctx, c.ExpiredAt); err != nil {
-		return err
+		return "", err
 	}
-
 	if err := s.applySSLConfigMap(ctx, c); err != nil {
-		return err
+		return "", err
 	}
-
-	if err := s.markSuccess(ctx, current, c.Zone); err != nil {
-		return err
-	}
-
-	log.Info("Network activation completed, moved wizard status to wait_reset_password")
-	return nil
-}
-
-func (s *Subscriber) markSuccess(ctx context.Context, user *iamV1alpha2.User, zone string) error {
-	userOp, err := operator.NewUserOperatorWithContext(ctx)
-	if err != nil {
-		return err
-	}
-	return userOp.UpdateUser(user, []func(*iamV1alpha2.User){
-		func(u *iamV1alpha2.User) {
-			if !isNetworkActivating(u) {
-				return
-			}
-			if u.Annotations == nil {
-				u.Annotations = map[string]string{}
-			}
-			if zone != "" {
-				u.Annotations[constants.UserAnnotationZoneKey] = zone
-				u.Annotations[constants.UserAnnotationIsEphemeral] = "false"
-			}
-			u.Annotations[constants.UserTerminusWizardStatus] = string(constants.WaitResetPassword)
-			u.Annotations[constants.UserTerminusWizardError] = ""
-		},
-	})
+	return c.Zone, nil
 }
 
 func reconcileExistingEntry(user *iamV1alpha2.User) bool {
@@ -194,25 +246,6 @@ func isNetworkActivating(user *iamV1alpha2.User) bool {
 		return false
 	}
 	return user.Annotations[constants.UserTerminusWizardStatus] == string(constants.NetworkActivating)
-}
-
-func (s *Subscriber) markFailed(ctx context.Context, user *iamV1alpha2.User, errorMsg string) error {
-	userOp, err := operator.NewUserOperatorWithContext(ctx)
-	if err != nil {
-		return err
-	}
-	return userOp.UpdateUser(user, []func(*iamV1alpha2.User){
-		func(u *iamV1alpha2.User) {
-			if !isNetworkActivating(u) {
-				return
-			}
-			if u.Annotations == nil {
-				u.Annotations = map[string]string{}
-			}
-			u.Annotations[constants.UserTerminusWizardStatus] = string(constants.NetworkActivateFailed)
-			u.Annotations[constants.UserTerminusWizardError] = errorMsg
-		},
-	})
 }
 
 func (s *Subscriber) ensureL4ProxyDeployment(ctx context.Context) error {
