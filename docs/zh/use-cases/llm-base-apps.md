@@ -524,18 +524,15 @@ Basalt 就绪后，从 Launchpad 打开创建时命名的 UI 快捷方式，例�
 
 ### 查看引擎的上下文长度 {#在-router-中查看模型详情}
 
-客户端需要填写上下文长度时，从 Router 查看模型实例的配置。以下以 Qwen3.8-27B (llama.cpp) 为例。
-
-<!--@include: ../reusables/ai-service-connections.md#model-context-window-->
+有关模型卡片、精确 token 数值和客户端设置，请参见[在 Router 中查看上下文长度](olares-router.md#查看上下文长度)。
 
 使用 Basalt 时，在实例的 **Manage environment variables** 中查看 **BASALT_MAX_CONTEXT**。如果已经在 **ENGINE_ARGS** 中设置了 `--max-context`，则用该参数的值设置客户端上下文长度。
 
 ### 修改上下文长度或引擎显存比例
 
-1. 在 Router 的 **LLM** 页面找到模型，点击信息图标，打开 **Model card**。
-2. 点击 **Edit**，修改引擎参数。例如，llama.cpp 使用 `-c` 设置上下文长度，vLLM 使用 `--gpu-memory-utilization` 设置显存比例。其他引擎的参数见下方[推理引擎启动参数参考](#引擎调优参数)。
-3. 保存修改。引擎会重新启动，等待模型恢复可用后再发送请求。
-4. 如果调整了上下文长度，将客户端的值设为引擎配置的长度或更小。
+对于提供可编辑 **Engine args** 的本地模型，按[在 Router 中修改引擎启动参数](olares-router.md#修改引擎启动参数)操作，包括保存参数、等待引擎重启和同步客户端上下文设置。
+
+需要让客户端选择推理档位时，请参见[在 Router 中配置推理强度](olares-router.md#配置推理强度-thinking-effort)。
 
 Basalt 的上下文长度、KV 缓存精度和额外引擎参数在创建时使用默认值。安装后可按以下步骤调整：
 

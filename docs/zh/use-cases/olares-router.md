@@ -1,7 +1,7 @@
 ---
 outline: [2, 3]
 title: 使用 Olares Router 作为你的 AI 网关
-description: 通过 Olares Router 将 AI 应用连接到本地模型和云服务，选择模型名称，并根据应用运行位置获取地址和认证信息。
+description: 在 Olares Router 中管理 AI 模型、创建 API 密钥、连接应用，并调整本地模型的上下文、引擎启动参数和推理强度。
 head:
   - - meta
     - name: keywords
@@ -16,7 +16,7 @@ head:
 
 Olares Router 为应用提供统一入口，用于访问已接入 Olares 的本地模型和云服务。在 Router 中配置提供商后，兼容的应用即可调用其模型，无需在每个应用中重复填写提供商凭证。Router 适用于 Olares v1.12.7 及更高版本。
 
-本指南介绍如何准备模型、选择模型名称，以及为运行在 Olares 内或电脑上的应用获取连接信息。
+通过 Router，你可以选择默认模型、连接应用、创建 API 密钥，以及调整本地模型的启动参数和推理设置。
 
 ## 准备模型
 
@@ -32,8 +32,9 @@ Olares Router 为应用提供统一入口，用于访问已接入 Olares 的本�
 ### 使用云端模型
 
 1. 打开对应能力页面，例如 **LLM**，点击 **Manage providers** 并选择提供商。
-2. 填写所需凭证和连接设置，保存提供商。
-3. 添加要使用的该提供商模型。
+2. 填写 **Provider name**，以及该提供商要求的凭证和连接设置，然后点击 **Add**。
+3. 在提供商的模型列表中，从 **Available** 找到所需模型，点击 **Add this model**。对于从自身端点发现模型的提供商，使用 **Fetch models**。
+4. 返回能力页面，确认已添加的模型出现在列表中。
 
 提供商的 API 密钥填写在 Router 中。应用连接 Router 时，使用[下文](#从-router-获取连接信息)介绍的认证方式。
 
@@ -57,7 +58,7 @@ Router 按能力将模型和服务分为四个页面：
 ### 选择系统默认名
 
 1. 打开 **Default models**，找到应用需要的能力。
-2. 检查当前选中的模型或服务。要使用其他模型，修改该能力的选择。
+2. 检查当前选中的模型或服务。要修改，点击该行的 **Edit route**，选择 **Target model**，然后点击 **Save**。如果希望 Router 自动选择可用的兼容模型，保留 **Automatic**。
 3. 等待对应行显示为 **Callable**，然后在应用中填写该系统默认名。
 
 常用系统默认名如下：
@@ -82,7 +83,28 @@ Router 按能力将模型和服务分为四个页面：
 2. 找到模型，点击 **View connection example**。
 3. 在 **How to call this model** 窗口中复制包含提供商前缀的完整模型名称，填入应用的模型字段。
 
-有关提供商前缀、别名和模型组的说明，请参见[模型命名规范](#理解模型命名规范)。
+例如，`Olares/unsloth/Qwen3.5-27B-GGUF:Q4_K_M` 是完整模型名称。请从 Router 复制你所用模型的名称，不要填写 Market 中的显示名称或 Hugging Face 仓库路径。
+
+## 创建 API 密钥
+
+电脑或其他外部设备上的客户端需要 Router API 密钥。运行在 Olares 内的应用使用平台身份，无需创建密钥。
+
+1. 打开 **API keys**，点击 **Create a key**。
+2. 填写密钥设置：
+
+   | 字段 | 填写方式 |
+   | --- | --- |
+   | **Key name** | 填写能识别客户端的名称，例如 `OpenCode on my laptop` |
+   | **Owner** | 为自己的客户端创建密钥时，保留当前账号 |
+   | **Available models** | 保留 **All models**，或选择客户端所需的模型或路由。客户端使用 `default-chat` 时，将该路由包含在内 |
+   | **Expiration** | 选择有效期。不设置到期时间时，选择 **Never** |
+   | **Quota limits (optional)** | 按需设置用量限制，也可以留空 |
+
+3. 点击 **Create**。
+4. 在 **API key created** 窗口中点击 **Copy**，关闭窗口前保存完整密钥。Router 只会显示一次完整密钥。
+5. [配置客户端连接](#连接电脑上的应用)时，将该密钥填入客户端的 API 密钥字段。
+
+后续需要修改名称、模型访问范围或有效期时，点击密钥所在行的 **Edit**。需要停止该密钥的访问时，使用 **Revoke**。正在使用它的客户端需要换用新密钥才能重新连接。
 
 ## 从 Router 获取连接信息
 
@@ -114,7 +136,7 @@ Router 按能力将模型和服务分为四个页面：
    | **Devices in LAN** | 确保电脑和 Olares 位于同一局域网，复制与你的操作系统对应的 Base URL。 |
    | **Remote** | 在电脑上启用 [LarePass VPN](../manual/larepass/private-network.md#在-larepass-中启用专用网络)，然后复制远程 Base URL。 |
 
-3. 在 **API keys** 页面为该客户端创建 Router API 密钥。
+3. 为客户端[创建 Router API 密钥](#创建-api-密钥)，或使用允许访问所选模型或路由的现有密钥。
 4. 在客户端中填写复制的 Base URL、上文选定的模型名称和 Router API 密钥。地址格式需要符合客户端要求。OpenAI 兼容客户端使用带 `/v1` 的 Base URL，Claude Code 使用不带 `/v1` 的 Router 地址。
 5. 保存连接配置，然后[检查连接](#检查连接)。
 
@@ -134,47 +156,61 @@ Router 按能力将模型和服务分为四个页面：
 - 检查 Base URL 是否符合客户端的 API 格式和连接位置。
 - 对于电脑上的客户端，检查 Router API 密钥和网络连接。局域网域名无法解析时，请参见[通过本地网络访问 Olares](../manual/get-started/local-access.md)。
 
-## 什么是 Olares Router
 
-Router 位于调用方与实际处理请求的模型或服务之间，负责鉴权、访问控制、配额管理和路由，并按调用方记录使用情况。
+## 配置本地模型
 
-![Olares Router 架构](/images/manual/use-cases/router-archi2.png#bordered)
+在 Router 中打开本地模型的 **Model card**，可以修改引擎参数、能力声明和采样参数。这些设置会影响所有调用该模型的应用。修改 `default-chat` 只会切换所选模型，不会改变模型本身的配置。
 
-- 调用方包括 Olares 内的应用、携带 Olares 用户平台身份的请求，以及使用 Router API 密钥的外部客户端。
-- Router 根据请求中的模型名称或路由选择后端。云服务提供商的凭证保存在 Router 中，无需分发给每个客户端。
-- 后端执行实际任务。本地 LLM 和音频引擎由 Model Console 管理，FlowStudio 运行工作流，已安装的工具应用提供搜索等服务。云端模型由外部提供商运行。
+编辑模型卡片前，模型应用必须处于运行状态。如果 Router 显示 **App is paused**，从 **Market** > **My Olares** 恢复应用，等待 Model Console 显示 **Model: Ready** 和 **Engine: Running**。
 
-### 调用方如何向 Router 鉴权
+### 查看上下文长度
 
-| 请求来源 | Router 如何识别调用方 | 调用方需要提供什么 |
-| --- | --- | --- |
-| 运行在 Olares 内的应用 | 平台提供应用身份 | 无需 Router API 密钥 |
-| 携带已认证 Olares 用户平台身份的请求 | 平台提供用户身份 | 无需 Router API 密钥 |
-| 电脑或其他外部设备上独立运行的客户端 | Router 验证 API 密钥，并将用量记在密钥所有者名下 | Router 签发的 API 密钥，通过 `Authorization: Bearer <api-key>` 发送 |
+<!--@include: ../reusables/ai-service-connections.md#model-context-window-->
 
-删除 Router API 密钥后，使用该密钥的访问随即终止。
+### 修改引擎启动参数
 
-## 理解模型命名规范
+修改 **Engine args** 会重启推理引擎，期间模型暂时无法使用。保存前，先等待正在进行的请求结束。
 
-### 带斜杠的名字
+1. 在 **LLM** 页面找到本地模型，点击信息图标，打开 **Model card**。
+2. 点击 **Edit**，在 **Engine args** 中修改已有的对应参数，保留其他参数。例如：
 
-Router 在第一个斜杠处拆分完整模型名称。斜杠前的部分标识提供商，后面的全部内容都是模型名称，包括其他斜杠和后缀。
+   | 要修改的设置 | 引擎 | 示例 |
+   | --- | --- | --- |
+   | 上下文长度 | llama.cpp | 将现有 `-c` 的值改为 `-c 65536`，设置 65,536 token 的上下文预算 |
+   | 并发请求数 | llama.cpp | 将现有 `-np` 的值改为 `-np 1`，每次处理一个请求 |
+   | GPU 显存使用比例 | vLLM | 设置 `--gpu-memory-utilization 0.9`，最多使用引擎可见 GPU 显存的 90% |
 
-| 示例 | 提供商 | 模型名称 |
-| --- | --- | --- |
-| `deepseek/deepseek-v4-flash` | `deepseek` | `deepseek-v4-flash` |
-| `Olares/unsloth/Qwen3.5-27B-GGUF:Q4_K_M` | `Olares`，表示本地工作负载 | `unsloth/Qwen3.5-27B-GGUF:Q4_K_M` |
+   以上仅为示例，不是所有模型都应使用的配置。更长的上下文和更多并发请求需要更多内存。其他引擎的可用选项请参见[引擎参数参考](llm-base-apps.md#引擎调优参数)。
 
-以上仅为命名示例。请从 Router 复制模型的完整名称，不要根据 Market 中的名称或 Hugging Face 仓库路径自行拼接。
+3. 点击 **Save**。打开模型的 Model Console，等待 **Engine** 恢复为 **Running**。如果 Router 提示需要重启应用，按提示重启模型应用。
+4. 重新打开 **Model card**，检查保存的参数和上下文。修改上下文长度后，将客户端的上下文设置同步设为模型的单请求上限或更小，再发送一条简短请求。
 
-### 不带斜杠的名字
+只需重启推理引擎、不修改参数时，在 **Model card** 中点击 **Restart engine**，等待恢复为 **Running**。
 
-不带斜杠的名称指向 Router 中配置的路由：
+实例预留的最小 GPU 显存另在[模型应用的环境变量设置](llm-base-apps.md#调整实例的-gpu-显存需求)中配置。Basalt 的上下文和 KV 缓存设置请按 [Basalt 环境变量步骤](llm-base-apps.md#修改上下文长度或引擎显存比例)调整。
 
-| 路由 | 用途 |
-| --- | --- |
-| 系统默认名 | `default-chat`、`default-tts` 等系统定义的名称，指向为该能力选定的模型 |
-| 模型组 | 用一个名称调用一组模型，用于负载均衡 |
-| 别名 | 为模型设置的自定义短名称 |
+### 配置推理强度（thinking effort）
 
-模型组或别名必须先在 Router 中配置，应用才能使用。一般接入场景使用系统默认名或复制完整模型名称即可。
+对于支持选择推理档位的模型，在模型卡片中配置 `reasoning_effort`，兼容的客户端就可以提供相应选项。可用值取决于模型和引擎。勾选能力声明不会让原本不支持该能力的模型获得这项功能。
+
+1. 打开模型的 **Model card**，点击 **Edit**。
+2. 在 **Capabilities** 中启用 **reasoning_effort**。
+3. 在 **Sampling parameters** 中找到 `reasoning_effort`。已有该参数时，编辑现有行。没有时，点击 **Add parameter**。
+4. 设置参数类型、默认值和支持的选项。例如，Qwen4-35B-A3B 的 llama.cpp 配置使用以下值：
+
+   | 字段 | 示例值 |
+   | --- | --- |
+   | **Name** | `reasoning_effort` |
+   | **Type** | `string` |
+   | **Default** | `high` |
+   | **Min** / **Max** | 留空 |
+   | **Options** | `none,low,high,xhigh` |
+
+   要将默认值改为 `low`，修改 **Default**，并确保 **Options** 包含 `low`。请使用当前模型支持的值，不要将这组示例直接用于所有模型。
+
+5. 点击 **Save**，重新打开模型卡片，在 **Tunable parameters** 中检查 `reasoning_effort`。
+6. 在 Lares 中新建对话，选择该模型，再从模型选择器旁的推理菜单中选择 **Low** 等档位。其他客户端使用各自的推理设置，或通过 API 请求的 `reasoning_effort` 字段指定。
+
+要检查 Lares 实际发送的设置，发送一条简短消息，打开 **Trajectory**，选择对应请求，查看 **Options**。选择 Low 时，会显示 `"reasoningEffort": "low"`。这表示请求中携带了该设置。客户端可以明确选择与模型卡片默认值不同的档位。
+
+完整的模型配置示例请参见[在 Olares 上使用 llama.cpp 运行 Qwen4-35B-A3B（英文）](https://www.olares.com/blog/how-to-use-llama-cpp-olares/)。

@@ -1,7 +1,7 @@
 ---
 outline: [2, 3]
 title: Use Olares Router as your AI gateway
-description: Connect AI apps to local and cloud models through Olares Router. Choose a model name and get the right URL and credentials for your app.
+description: Manage AI models in Olares Router, create API keys, connect apps, and adjust local model context, engine arguments, and reasoning effort.
 head:
   - - meta
     - name: keywords
@@ -12,7 +12,7 @@ head:
 
 Olares Router gives your apps one gateway to the local models and cloud services connected to Olares. Configure a provider in Router, then use its models from compatible apps without entering the provider's credentials in each app. Router is available on Olares v1.12.7 and later.
 
-This guide covers preparing a model, choosing its name, and getting connection details for apps running in Olares or on your computer.
+Use Router to select default models, connect apps, create API keys, and adjust a local model’s startup arguments and reasoning settings.
 
 ## Prepare a model
 
@@ -28,8 +28,9 @@ If a model is already available for the capability you need, continue to [Choose
 ### Use a cloud model
 
 1. On the relevant capability page, such as **LLM**, click **Manage providers** and select the provider.
-2. Enter its required credentials and connection settings, then save the provider.
-3. Add the models you want to use from that provider.
+2. Enter a **Provider name** and the credentials and connection settings required by that provider, then click **Add**.
+3. In the provider’s model list, find a model under **Available** and click **Add this model**. For a provider that discovers models from its own endpoint, use **Fetch models** instead.
+4. Return to the capability page and check that the models you added appear.
 
 The provider's API key belongs in Router. Apps connecting to Router use the credentials described [below](#get-connection-details-from-router).
 
@@ -53,7 +54,7 @@ Use a default system name when you want an app to follow Router's default select
 ### Choose a default system name
 
 1. Open **Default models** and find the capability your app needs.
-2. Check the selected model or service. To use a different one, change the selection for that capability.
+2. Check the selected model or service. To change it, click **Edit route** on that row, choose a **Target model**, and click **Save**. Keep **Automatic** if you want Router to choose an available compatible model.
 3. Wait until the row shows **Callable**, then use its system name in your app.
 
 Common system names include:
@@ -78,7 +79,28 @@ Changing a default affects apps that use that name. Apps configured with a full 
 2. Find the model and click **View connection example**.
 3. In **How to call this model**, copy the complete model name, including the provider prefix. Use that name in your app's model field.
 
-The [naming reference](#understand-model-naming-conventions) explains provider prefixes, aliases, and model groups.
+For example, `Olares/unsloth/Qwen3.5-27B-GGUF:Q4_K_M` is a complete model name. Copy your own model’s name from Router rather than entering its Market display name or a Hugging Face repository path.
+
+## Create an API key
+
+Create a Router API key for a client running on your computer or another external device. Apps running inside Olares use their platform identity and do not need one.
+
+1. Open **API keys** and click **Create a key**.
+2. Fill in the key settings:
+
+   | Field | What to enter |
+   | --- | --- |
+   | **Key name** | A name that identifies the client, such as `OpenCode on my laptop` |
+   | **Owner** | Keep your own account selected for your client |
+   | **Available models** | Keep **All models**, or select the models or routes the client needs. Include `default-chat` if the client uses that route |
+   | **Expiration** | Choose an expiry period, or **Never** if the key should not expire |
+   | **Quota limits (optional)** | Set usage limits if needed, or leave them unset |
+
+3. Click **Create**.
+4. In **API key created**, click **Copy** and save the full key before closing the window. Router shows it only once.
+5. Paste this key into your client’s API key field when [configuring its connection](#connect-an-app-running-on-your-computer).
+
+To change the key’s name, model access, or expiry later, use **Edit** in its row. Use **Revoke** to stop access through that key. Clients using it will need a new key to connect again.
 
 ## Get connection details from Router
 
@@ -110,7 +132,7 @@ If the app already supplies a working Router connection, keep it. For an app tha
    | **Devices in LAN** | Keep your computer on the same local network as Olares. Copy the Base URL shown for your operating system. |
    | **Remote** | Enable [LarePass VPN](../manual/larepass/private-network.md#enable-vpn-on-larepass) on your computer, then copy the remote Base URL. |
 
-3. On **API keys**, create a Router API key for the client.
+3. [Create a Router API key](#create-an-api-key) for the client, or use an existing key that allows the selected model or route.
 4. In the client, enter the copied Base URL, the model name you chose above, and the Router API key. Use the URL format required by the client. OpenAI-compatible clients use the `/v1` Base URL. Claude Code uses the Router address without `/v1`.
 5. Save the connection and [check that it works](#check-the-connection).
 
@@ -130,47 +152,61 @@ If the request fails:
 - Check that the Base URL matches the client's API format and connection location.
 - For a client on your computer, check its Router API key and network connection. If a LAN hostname does not resolve, see [Access Olares over your local network](../manual/get-started/local-access.md).
 
-## What is Olares Router
 
-Router sits between callers and the models or services that perform their requests. It handles authentication, access control, quotas, and routing, and records usage by caller.
+## Configure a local model
 
-![Olares Router architecture](/images/manual/use-cases/router-archi2.png#bordered)
+Open a local model’s **Model card** in Router to change its engine arguments, declared capabilities, and sampling parameters. These settings apply to that model wherever it is used. Changing `default-chat` only selects a model; it does not change that model’s configuration.
 
-- Callers include apps in Olares, requests carrying an Olares user's platform identity, and external clients using Router API keys.
-- Router selects the backend from the requested model name or route. Cloud provider credentials stay in Router rather than being distributed to each client.
-- Backends perform the work. Local LLM and audio engines are managed through Model Console, FlowStudio runs its workflows, and installed tool apps provide services such as search. Cloud models run at their external providers.
+The model app must be running before you can edit its card. If Router shows **App is paused**, resume the app from **Market** > **My Olares** and wait for Model Console to show **Model: Ready** and **Engine: Running**.
 
-### How callers authenticate with Router
+### Check the context length
 
-| Request source | How Router identifies the caller | What the caller supplies |
-| --- | --- | --- |
-| App running inside Olares | The platform supplies the app identity | No Router API key |
-| Request carrying an authenticated Olares user's platform identity | The platform supplies the user identity | No Router API key |
-| Independent client on your computer or another external device | Router validates the API key and attributes usage to its owner | A Router-issued API key, sent as `Authorization: Bearer <api-key>` |
+<!--@include: ../reusables/ai-service-connections.md#model-context-window-->
 
-Deleting a Router API key ends access through that key.
+### Change engine startup arguments
 
-## Understand model naming conventions
+Changing **Engine args** restarts the inference engine and temporarily interrupts access to the model. Finish active requests before saving.
 
-### Names with a slash
+1. On **LLM**, find the local model and click its information icon to open **Model card**.
+2. Click **Edit**. In **Engine args**, change the relevant existing option while keeping the other arguments. For example:
 
-Router splits a qualified model name at the first slash. The part before it identifies the provider. Everything after it is the model name, including any additional slashes or suffixes.
+   | What to change | Engine | Example |
+   | --- | --- | --- |
+   | Context length | llama.cpp | Replace the existing `-c` value with `-c 65536` for a 65,536-token context budget |
+   | Concurrent requests | llama.cpp | Replace the existing `-np` value with `-np 1` to process one request at a time |
+   | GPU memory fraction | vLLM | Set `--gpu-memory-utilization 0.9` to use up to 90% of the GPU memory visible to the engine |
 
-| Example | Provider | Model name |
-| --- | --- | --- |
-| `deepseek/deepseek-v4-flash` | `deepseek` | `deepseek-v4-flash` |
-| `Olares/unsloth/Qwen3.5-27B-GGUF:Q4_K_M` | `Olares`, for a local workload | `unsloth/Qwen3.5-27B-GGUF:Q4_K_M` |
+   These are examples, not settings to copy into every model. Larger contexts and more concurrent requests need more memory. See the [engine parameter reference](llm-base-apps.md#engine-tuning-arguments) for your engine’s options.
 
-These are naming examples. Copy your model's complete name from Router rather than reconstructing it from a Market title or a Hugging Face repository path.
+3. Click **Save**. Open the model’s Model Console and wait for **Engine** to return to **Running**. If Router reports that an application restart is required, restart the model app as instructed by the message.
+4. Reopen **Model card** to check the saved arguments and context. After changing context length, update your client’s context setting to the model’s per-request limit or lower, then send a short request.
 
-### Names without a slash
+To restart the inference engine without changing its arguments, use **Restart engine** in **Model card** and wait for it to return to **Running**.
 
-Names without a slash refer to routes configured in Router:
+The minimum GPU memory reserved for an instance is configured separately in [the model app’s environment settings](llm-base-apps.md#adjust-the-instance-s-gpu-memory-requirement). For Basalt’s context and KV cache settings, follow [the Basalt environment steps](llm-base-apps.md#change-context-length-or-gpu-memory-usage).
 
-| Route | Purpose |
-| --- | --- |
-| System default | A system-defined name such as `default-chat` or `default-tts` that resolves to the model selected for that capability |
-| Model group | One name for a group of models used for load balancing |
-| Alias | A custom short name for a model |
+### Configure thinking effort
 
-A group or alias must exist in Router before an app can use it. For ordinary app setup, use a system default or copy the full model name.
+For a model that supports selectable reasoning levels, configure `reasoning_effort` in its model card so compatible clients can offer those choices. The available values depend on the model and engine. Declaring a capability does not add it to a model that does not support it.
+
+1. Open the model’s **Model card** and click **Edit**.
+2. Under **Capabilities**, enable **reasoning_effort**.
+3. Under **Sampling parameters**, find `reasoning_effort`. Edit its existing row, or click **Add parameter** if it is missing.
+4. Set its type, default, and supported options. For example, the Qwen4-35B-A3B llama.cpp setup uses:
+
+   | Field | Example value |
+   | --- | --- |
+   | **Name** | `reasoning_effort` |
+   | **Type** | `string` |
+   | **Default** | `high` |
+   | **Min** / **Max** | Leave blank |
+   | **Options** | `none,low,high,xhigh` |
+
+   To change the default to `low`, update **Default** while keeping `low` in **Options**. Use the values supported by your model rather than applying this example to every model.
+
+5. Click **Save**. Reopen the card and check `reasoning_effort` under **Tunable parameters**.
+6. In Lares, start a new conversation, select the model, and choose a level such as **Low** from the reasoning menu beside the model selector. In other clients, use their reasoning setting or the API request’s `reasoning_effort` field.
+
+To check what Lares sends, submit a short message, open **Trajectory**, select the request, and find **Options**. A Low selection appears as `"reasoningEffort": "low"`. This confirms the request’s setting; a client may explicitly choose a level different from the model card’s default.
+
+For a complete model-specific example, see [Use llama.cpp on Olares with Qwen4-35B-A3B](https://www.olares.com/blog/how-to-use-llama-cpp-olares/).
