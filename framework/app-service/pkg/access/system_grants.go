@@ -34,26 +34,18 @@ type declarations struct {
 	digest         string
 }
 
-// The read-only volume is mounted under its release digest. The expected
-// digest comes from the Pod spec, never from the ConfigMap being verified.
+// Helm pins the Pod template to the catalog digest. The downward API
+// projects it alongside the rule files, independently of ConfigMap data.
 var builtins = sync.OnceValues(func() (declarations, error) {
 	return mountedBuiltins(os.DirFS("/etc/olares/access"))
 })
 
 func mountedBuiltins(root fs.FS) (declarations, error) {
-	entries, err := fs.ReadDir(root, ".")
+	pin, err := fs.ReadFile(root, "builtin/.sha256")
 	if err != nil {
-		return declarations{}, fmt.Errorf("read access catalog mount: %w", err)
+		return declarations{}, fmt.Errorf("read access catalog pin: %w", err)
 	}
-	if len(entries) != 1 || !entries[0].IsDir() {
-		return declarations{}, fmt.Errorf("expected one access catalog mount")
-	}
-	pin := entries[0].Name()
-	files, err := fs.Sub(root, pin)
-	if err != nil {
-		return declarations{}, err
-	}
-	return verifiedBuiltins(files, pin)
+	return verifiedBuiltins(root, string(pin))
 }
 
 // ValidateBuiltins fails startup before either writer uses a partial release.
