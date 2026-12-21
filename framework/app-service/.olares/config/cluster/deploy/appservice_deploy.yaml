@@ -133,6 +133,27 @@ data:
   LOGIN_OLARES_CLI_ALLOW_LIST: "lares"
 
 ---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: app-service
+  namespace: {{ .Release.Namespace }}
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: os-framework:app-service-rb
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: cluster-admin
+subjects:
+  - kind: ServiceAccount
+    name: app-service
+    namespace: {{ .Release.Namespace }}
+
+---
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
@@ -171,8 +192,8 @@ spec:
               - matchExpressions:
                   - key: node-role.kubernetes.io/control-plane
                     operator: Exists
-      serviceAccountName: os-internal
-      serviceAccount: os-internal
+      serviceAccountName: app-service
+      serviceAccount: app-service
       priorityClassName: "system-cluster-critical"
       containers:
       - name: app-service
@@ -263,6 +284,9 @@ spec:
           name: configtoml
         - mountPath: /Cache
           name: app-cache
+        - mountPath: /var/run/secrets/noderoute
+          name: noderoute-token
+          readOnly: true
       initContainers:
       - name: generate-certs
         image: beclab/openssl:v3
@@ -308,6 +332,14 @@ spec:
               path: san.cnf
       - name: certs
         emptyDir: {}
+      # Token sent to Files' internal APIs; kubelet rotates it.
+      - name: noderoute-token
+        projected:
+          sources:
+          - serviceAccountToken:
+              audience: noderoute/os-framework/files-service
+              expirationSeconds: 600
+              path: token
 
 ---
 apiVersion: v1

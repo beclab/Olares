@@ -17,6 +17,7 @@ import (
 	"github.com/go-resty/resty/v2"
 	"helm.sh/helm/v3/pkg/action"
 	"helm.sh/helm/v3/pkg/storage/driver"
+	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	utilwait "k8s.io/apimachinery/pkg/util/wait"
@@ -169,36 +170,56 @@ func (h *HelmOps) WaitForPodsDeleted(client kubernetes.Interface, namespace stri
 	})
 }
 
+// ClearCache asks Files to delete the app cache dirs on every node. Failures
+// never block uninstall; nodes still failing after retries are logged and
+// recorded as a Warning event on the ApplicationManager.
 func (h *HelmOps) ClearCache(client kubernetes.Interface, appCacheDirs []string) error {
-	if len(appCacheDirs) > 0 {
-		klog.Infof("clear app cache dirs: %v", appCacheDirs)
+	if len(appCacheDirs) == 0 {
+		return nil
+	}
+	klog.Infof("clear app cache dirs: %v", appCacheDirs)
 
-		c := resty.New().SetTimeout(2 * time.Second).
-			SetAuthToken(h.token)
-		nodes, e := client.CoreV1().Nodes().List(h.ctx, metav1.ListOptions{})
+	err := cacheDeleterFactory().Delete(h.ctx, h.app.OwnerName, appCacheDirs)
+	if err == nil {
+		return nil
+	}
+	klog.Errorf("app cache not fully cleared app=%s owner=%s dirs=%v: %v", h.app.AppName, h.app.OwnerName, appCacheDirs, err)
+	h.recordCacheClearFailure(client, err)
+	return nil
+}
 
-		if e == nil {
-			formattedAppCacheDirs := apputils.FormatCacheDirs(appCacheDirs)
-
-			for _, n := range nodes.Items {
-				URL := fmt.Sprintf(constants.AppCacheDirURL, n.Name)
-				c.SetHeader("X-Terminus-Node", n.Name)
-				c.SetHeader("X-Bfl-User", h.app.OwnerName)
-				res, e := c.R().SetBody(map[string]interface{}{
-					"dirents": formattedAppCacheDirs,
-				}).Delete(URL)
-				if e != nil {
-					klog.Errorf("Failed to delete dir err=%v", e)
-				}
-				if res.StatusCode() != http.StatusOK {
-					klog.Infof("delete app cache failed with: %v", res.String())
-				}
-			}
-		} else {
-			klog.Errorf("Failed to get nodes err=%v", e)
+// recordCacheClearFailure leaves a Warning event on the (cluster-scoped)
+// ApplicationManager so leftover cache is visible after uninstall.
+func (h *HelmOps) recordCacheClearFailure(client kubernetes.Interface, cause error) {
+	amName := fmt.Sprintf("%s-%s", h.app.Namespace, h.app.AppName)
+	ref := corev1.ObjectReference{
+		Kind:       "ApplicationManager",
+		APIVersion: "app.bytetrade.io/v1alpha1",
+		Name:       amName,
+	}
+	if h.client != nil && h.client.AppClient != nil {
+		if am, err := h.client.AppClient.AppV1alpha1().ApplicationManagers().Get(h.ctx, amName, metav1.GetOptions{}); err == nil {
+			ref.UID = am.UID
 		}
 	}
-	return nil
+	now := metav1.Now()
+	ev := &corev1.Event{
+		ObjectMeta: metav1.ObjectMeta{
+			GenerateName: amName + "-cache-",
+			Namespace:    metav1.NamespaceDefault,
+		},
+		InvolvedObject: ref,
+		Reason:         "AppCacheClearFailed",
+		Message:        fmt.Sprintf("app cache dirs not cleared, left on disk: %v", cause),
+		Type:           corev1.EventTypeWarning,
+		Source:         corev1.EventSource{Component: "app-service"},
+		FirstTimestamp: now,
+		LastTimestamp:  now,
+		Count:          1,
+	}
+	if _, err := client.CoreV1().Events(metav1.NamespaceDefault).Create(h.ctx, ev, metav1.CreateOptions{}); err != nil {
+		klog.Warningf("failed to record cache clear event am=%s err=%v", amName, err)
+	}
 }
 
 func (h *HelmOps) ClearData(client kubernetes.Interface, appDataDirs []string) error {
