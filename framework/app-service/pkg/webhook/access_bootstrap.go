@@ -30,14 +30,10 @@ func (wh *Webhook) registerAccess(ctx context.Context, ca []byte, uid string) er
 	configs := wh.kubeClient.AdmissionregistrationV1().ValidatingWebhookConfigurations()
 	live, err := configs.Get(ctx, desired.Name, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
-		// Never sign an inventory written before this admission boundary existed.
 		if wh.allocationClient != nil {
-			catalog, err := (access.Registry{Dynamic: wh.allocationClient}).Catalog(ctx)
-			if err != nil {
+			r := access.Registry{Client: wh.kubeClient, Dynamic: wh.allocationClient}
+			if err := r.BootstrapGrants(ctx, types.UID(uid), desired.Annotations); err != nil {
 				return err
-			}
-			if len(catalog.Sets)+len(catalog.Policies)+len(catalog.Requests) != 0 {
-				return fmt.Errorf("access resources predate admission")
 			}
 		}
 		_, err = configs.Create(ctx, desired, metav1.CreateOptions{FieldValidation: metav1.FieldValidationStrict})

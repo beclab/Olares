@@ -4,7 +4,7 @@
 {{- fail "Entry must be installed in os-framework" }}
 {{- end }}
 {{- /* Ignore reused Helm values. Only accept the current controller release. */}}
-{{- define "olares.entry.trafficReceipt" -}}
+{{- define "olares.entry.installationUID" -}}
 {{- $ns := lookup "v1" "Namespace" "" "os-app-access" }}
 {{- $nsMeta := default dict $ns.metadata }}
 {{- if or (not $ns) $nsMeta.deletionTimestamp (not $nsMeta.uid) }}
@@ -24,17 +24,7 @@
 {{- if or (ne (index $ref "access.olares.io/network-installation") $nsMeta.uid) (ne (index $ref "meta.helm.sh/release-name") "traffic-policy-controller") (ne (index $ref "meta.helm.sh/release-namespace") "os-app-access") }}
 {{- fail "traffic controller status does not belong to this installation" }}
 {{- end }}
-{{- mustToJson $ref -}}
-{{- end }}
-{{- define "olares.entry.installationUID" -}}
-{{- index (include "olares.entry.trafficReceipt" . | mustFromJson) "access.olares.io/network-installation" -}}
-{{- end }}
-{{- define "olares.entry.rulesDigest" -}}
-{{- $pin := default "" (index (include "olares.entry.trafficReceipt" . | mustFromJson) "access.olares.io/rules-sha256") -}}
-{{- if not (regexMatch "^[a-f0-9]{64}$" $pin) -}}
-{{- fail "missing or invalid traffic access catalog digest" -}}
-{{- end -}}
-{{- $pin -}}
+{{- $nsMeta.uid -}}
 {{- end }}
 {{- $uid := include "olares.entry.installationUID" . }}
 ---

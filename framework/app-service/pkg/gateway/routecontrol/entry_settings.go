@@ -63,7 +63,7 @@ func (b EntryBinding) verifySettings(ctx context.Context, c client.Reader, ns *c
 		if id, err := receiverUID(ctx, c, dst.namespace, dst.service, dst.port); err != nil || id != b.Settings[i].ServiceUID {
 			return fmt.Errorf("unbound Settings Service %s", dst.service)
 		}
-		if err := dst.applied(ctx, c, digest, now); err != nil {
+		if err := dst.applied(ctx, c, pin, digest, now); err != nil {
 			return err
 		}
 	}
@@ -71,21 +71,10 @@ func (b EntryBinding) verifySettings(ctx context.Context, c client.Reader, ns *c
 }
 
 // Do not expose a new route while Linkerd is still using the workload default.
-func (dst settingsTarget) applied(ctx context.Context, c client.Reader, digest string, now time.Time) error {
-	release, err := access.GatewayRelease(dst.policy)
+func (dst settingsTarget) applied(ctx context.Context, c client.Reader, pin types.UID, digest string, now time.Time) error {
+	release, err := access.ReadGatewayRelease(ctx, c, pin, dst.policy)
 	if err != nil {
 		return err
-	}
-	for _, obj := range []*unstructured.Unstructured{release.Set, release.Policy} {
-		expected := *obj
-		*obj = unstructured.Unstructured{}
-		obj.SetGroupVersionKind(expected.GroupVersionKind())
-		if err := c.Get(ctx, client.ObjectKeyFromObject(&expected), obj); err != nil {
-			return err
-		}
-		if obj.GetDeletionTimestamp() != nil || !access.SameSpec(&expected, obj) {
-			return fmt.Errorf("unexpected Settings grant %s", obj.GetName())
-		}
 	}
 	ids, current := release.ObservedBindings(now)
 	published, err := access.PublishedReceiver(release.Set)
@@ -108,7 +97,7 @@ func (dst settingsTarget) applied(ctx context.Context, c client.Reader, digest s
 	return nil
 }
 
-func (b EntryBinding) settingsRules(route, policy *unstructured.Unstructured) error {
+func (b EntryBinding) settingsRules(route, policy *unstructured.Unstructured, resolve func(string) (access.SystemRelease, error)) error {
 	// The Entry listener removes client identity headers before ext_authz.
 	// RBAC runs after ext_authz, so require both authenticated claims.
 	headers := []any{}
@@ -129,7 +118,7 @@ func (b EntryBinding) settingsRules(route, policy *unstructured.Unstructured) er
 		if b.Settings[i].ServiceUID == "" || b.Settings[i].GrantUID == "" {
 			return fmt.Errorf("missing Settings receiver %s", dst.service)
 		}
-		release, err := access.GatewayRelease(dst.policy)
+		release, err := resolve(dst.policy)
 		if err != nil {
 			return err
 		}

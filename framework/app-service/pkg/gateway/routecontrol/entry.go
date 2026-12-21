@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/beclab/Olares/framework/app-service/pkg/access"
 	srr "github.com/beclab/Olares/framework/app-service/pkg/gateway/v1alpha1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
@@ -71,7 +72,7 @@ func businessTimeouts() map[string]any {
 	return map[string]any{"request": "0s", "backendRequest": "0s"}
 }
 
-func (b EntryBinding) compile(r *srr.SharedRouteRegistry, now time.Time) (entryPlan, error) {
+func (b EntryBinding) compileWithGrants(r *srr.SharedRouteRegistry, now time.Time, resolve func(string) (access.SystemRelease, error)) (entryPlan, error) {
 	ref := r.Spec.Upstream
 	if b.OwnerUID == "" || r.UID == "" || r.Generation <= 0 || b.Generation != r.Generation || r.DeletionTimestamp != nil || b.NamespaceUID == "" || b.ServiceUID == "" ||
 		now.IsZero() || !now.Before(b.Until) || r.Spec.EntranceClass != srr.EntranceClassApplication || r.Spec.RouteMode != srr.RouteModeGateway ||
@@ -164,7 +165,7 @@ func (b EntryBinding) compile(r *srr.SharedRouteRegistry, now time.Time) (entryP
 	}
 	business := route(r.Name, businessSection, "/", target)
 	if r.Name == "sys-settings" {
-		if err := b.settingsRules(business, policy); err != nil {
+		if err := b.settingsRules(business, policy, resolve); err != nil {
 			return entryPlan{}, err
 		}
 	}
