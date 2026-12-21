@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"regexp"
 	"sync"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 )
@@ -25,6 +27,8 @@ const AdmissionReserve int64 = 3584 << 20
 var errNegativeCache = errors.New("exporter reported Cached below Shmem")
 
 const exporterNamespace = "kubesphere-monitoring-system"
+
+var exporterPod = regexp.MustCompile(`^node-exporter-[a-z0-9]{5}$`)
 
 type Memory struct{ Total, Available int64 }
 type Snapshot map[string]Memory
@@ -83,17 +87,46 @@ func Collect(ctx context.Context, cfg *rest.Config, kube kubernetes.Interface) (
 	if err != nil {
 		return nil, fmt.Errorf("list node exporter endpoints: %w", err)
 	}
+	daemon, err := kube.AppsV1().DaemonSets(exporterNamespace).Get(ctx, "node-exporter", metav1.GetOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("read node exporter owner: %w", err)
+	}
+	if daemon.UID == "" || daemon.DeletionTimestamp != nil || slices.Continue != "" {
+		return nil, fmt.Errorf("incomplete node exporter inventory")
+	}
 	targets := map[string]string{}
+	type endpoint struct {
+		uid  types.UID
+		node string
+	}
+	refs := map[string]endpoint{}
 	for _, slice := range slices.Items {
 		for _, ep := range slice.Endpoints {
 			if ep.NodeName == nil || ep.TargetRef == nil || ep.TargetRef.Kind != "Pod" || ep.TargetRef.Name == "" ||
 				(ep.Conditions.Ready != nil && !*ep.Conditions.Ready) || (ep.Conditions.Terminating != nil && *ep.Conditions.Terminating) {
 				continue
 			}
-			targets[*ep.NodeName] = ep.TargetRef.Name
+			ref := *ep.TargetRef
+			if ref.Namespace != exporterNamespace || ref.UID == "" || !exporterPod.MatchString(ref.Name) {
+				return nil, fmt.Errorf("invalid exporter reference on %s", *ep.NodeName)
+			}
+			if old, ok := refs[ref.Name]; ok && (old.uid != ref.UID || old.node != *ep.NodeName) {
+				return nil, fmt.Errorf("inconsistent exporter reference")
+			}
+			refs[ref.Name] = endpoint{ref.UID, *ep.NodeName}
+			targets[*ep.NodeName] = ref.Name
 		}
 	}
 	return sampleNodes(ctx, nodes.Items, targets, func(ctx context.Context, pod string) (Memory, error) {
+		p, err := kube.CoreV1().Pods(exporterNamespace).Get(ctx, pod, metav1.GetOptions{})
+		if err != nil {
+			return Memory{}, err
+		}
+		ref := refs[pod]
+		if p.UID != ref.uid || p.Spec.NodeName != ref.node || p.DeletionTimestamp != nil ||
+			p.Spec.ServiceAccountName != "node-exporter" || !metav1.IsControlledBy(p, daemon) {
+			return Memory{}, fmt.Errorf("unverified node exporter pod")
+		}
 		target := kube.CoreV1().RESTClient().Get().Namespace(exporterNamespace).Resource("pods").Name(pod).SubResource("portforward").URL()
 		return scrape(ctx, cfg, target)
 	})
