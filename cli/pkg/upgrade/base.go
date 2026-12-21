@@ -179,7 +179,7 @@ func (u upgraderBase) UpgradeSystemComponents() []task.Interface {
 		},
 		&task.LocalTask{
 			Name:   "UpgradeL4BFLProxy",
-			Action: &upgradeL4BFLProxy{Image: "beclab/l4-bfl-proxy@sha256:3234b3c9f659eee448c78e4103f46294e8ada285a5fc66b777137c1247f97fdb"},
+			Action: &upgradeL4BFLProxy{Image: "beclab/l4-bfl-proxy@sha256:359c9460c52dc5151effa219604840e38596a42fa15c04b573b1c2d670cbd5fa"},
 			Retry:  6,
 			Delay:  15 * time.Second,
 		},
