@@ -33,8 +33,9 @@ func (s *changeSet) enqueue(name string) {
 }
 
 type namespaceQueue struct {
-	mu      sync.Mutex
-	pending changeSet
+	wizardNamespace string
+	mu              sync.Mutex
+	pending         changeSet
 }
 
 func (q *namespaceQueue) invalidate() {
@@ -55,11 +56,16 @@ func (q *namespaceQueue) add(resource string, o *meta.PartialObjectMetadata) {
 		s.enqueue("os-gateway")
 	case "nodes":
 		s.nodes = true
+		s.enqueue(q.wizardNamespace)
 	case "gateways":
 		if o.Namespace == "os-gateway" && o.Name == "app-gateway" {
 			s.enqueue(o.Namespace)
 		}
 	case "endpointslices":
+		if q.wizardNamespace != "" && o.Namespace == q.wizardNamespace {
+			s.enqueue(o.Namespace)
+			break
+		}
 		// Label removal must invalidate the old JWKS binding as well.
 		s.enqueue("os-framework")
 	case "applications", "applicationmanagers", "sharedrouteregistries":

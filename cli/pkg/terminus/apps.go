@@ -21,6 +21,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes"
 )
 
 var BuiltInApps = []string{"portfolio", "vault", "desktop", "message", "wise", "search", "appstore", "notification", "dashboard", "settings", "profile", "agent", "files", "studio"}
@@ -101,7 +102,11 @@ func (a *WaitForDesktopAccess) Execute(runtime connector.Runtime) error {
 	if err := rollout.WaitForFirstTenant(ctx, c, a.KubeConf.Arg.User.UserName); err != nil {
 		return fmt.Errorf("waiting for initial tenant access: %w", err)
 	}
-	return nil
+	k, err := kubernetes.NewForConfig(cfg)
+	if err != nil {
+		return err
+	}
+	return rollout.RegisterWizard(ctx, k, a.KubeConf.Arg.User.UserName, runtime.GetSystemInfo().GetLocalIp())
 }
 
 type PrepareAppValues struct {
