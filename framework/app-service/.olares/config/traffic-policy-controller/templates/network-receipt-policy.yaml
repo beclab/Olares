@@ -1,0 +1,32 @@
+{{- $id := include "traffic.identity" . | mustFromJson -}}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: olares-network-receipt
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [configmaps]
+        resourceNames: [traffic-policy-status]
+  validations:
+    - expression: >-
+        request.namespace != 'os-app-access' ||
+        (request.userInfo.username == 'system:serviceaccount:os-app-access:olares-traffic-policy-controller'
+         && request.userInfo.uid == '{{ $id.account }}' && oldObject != null &&
+         object.metadata.annotations == oldObject.metadata.annotations) ||
+        (request.userInfo.username + '|' + (has(request.userInfo.uid) ? request.userInfo.uid : '') == '{{ $id.installer }}' &&
+         (has(object.data) ? object.data : {}) == (oldObject != null && has(oldObject.data) ? oldObject.data : {}))
+      reason: Forbidden
+      message: Only the network executor may publish a network receipt.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: olares-network-receipt
+spec:
+  policyName: olares-network-receipt
+  validationActions: [Deny]
