@@ -3,13 +3,14 @@
 		<div
 			class="q-pa-md wrap account_center"
 			style="word-wrap: break-word"
-			v-if="!wizardStatus || wizardStatus != 'network_activate_failed'"
+			v-if="wizardStatus !== 'network_activate_failed'"
+			role="status"
 		>
 			<div class="boot_justify">
 				<animationPage
 					:picture="pictureImg"
 					:certificate="certificateImg"
-					:isAnimated="request_https_certificate"
+					:isAnimated="true"
 				/>
 			</div>
 			<p class="get-text">{{ t('network_title') }}</p>
@@ -18,12 +19,10 @@
 					{{ t('network_content') }}
 				</p>
 			</div>
-			<template v-if="state">
-				<p class="State_text">State {{ state }}</p>
-			</template>
 		</div>
 		<div
-			class="q-pa-md;wrap account_center"
+			class="q-pa-md wrap account_center"
+			role="alert"
 			style="word-wrap: break-word; min-height: auto"
 			v-else
 		>
@@ -34,6 +33,9 @@
 				/>
 			</div>
 			<p class="get-text">{{ t('network_failed_title') }}</p>
+			<p v-if="failure" class="account_please_text please_text">
+				{{ failure }}
+			</p>
 			<p class="account_please_text please_text">
 				{{ t('network_failed_content') }}
 			</p>
@@ -42,17 +44,13 @@
 </template>
 
 <script lang="ts" setup>
-import { ref } from 'vue';
-// import axios from 'axios';
+import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import animationPage from '../animation.vue';
 
-defineProps({
-	wizardStatus: {
-		type: String,
-		default: '',
-		required: false
-	}
+const props = defineProps({
+	wizardStatus: String,
+	networkError: String
 });
 
 const pictureImg = require('../../../../assets/wizard-web/wizard_waikuang.png');
@@ -60,6 +58,18 @@ const certificateImg = require('../../../../assets/wizard-web/wizard_certificate
 
 const { t } = useI18n();
 
-const state = ref<string | null>(null);
-const request_https_certificate = ref(true);
+const failure = computed(() => {
+	switch (props.networkError) {
+		case 'proxy_crash_loop':
+			return t('network_proxy_crash_loop');
+		case 'proxy_timeout':
+			return t('network_proxy_timeout');
+		case 'entry_timeout':
+			return t('network_entry_timeout');
+		case 'certificate_timeout':
+			return t('network_certificate_timeout');
+		default:
+			return '';
+	}
+});
 </script>

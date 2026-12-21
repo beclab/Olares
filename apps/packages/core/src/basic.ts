@@ -13,6 +13,7 @@ export interface TerminusInfo {
 }
 
 export interface OlaresInfo extends TerminusInfo {
+	networkError?: string;
 	olaresId: string;
 	id: string;
 	olaresd: string;

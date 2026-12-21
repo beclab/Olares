@@ -15,6 +15,8 @@
 			"
 		/>
 		<CheckNetwork
+			:wizard-status="tokenStore.user.wizardStatus"
+			:network-error="tokenStore.user.networkError"
 			v-if="
 				tokenStore.user.wizardStatus == 'wait_activate_network' ||
 				tokenStore.user.wizardStatus == 'network_activating' ||
