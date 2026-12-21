@@ -19,11 +19,12 @@ func start(ctx context.Context, args []string, config func() (*rest.Config, erro
 		return fmt.Errorf("usage: traffic-policy-controller")
 	}
 	id := network.Identity{
-		Installation:  types.UID(os.Getenv("TRAFFIC_INSTALLATION_UID")),
-		Account:       types.UID(os.Getenv("EXECUTOR_UID")),
-		Revision:      os.Getenv("RELEASE_REVISION"),
-		HelmInstaller: os.Getenv("HELM_INSTALLER"),
-		JWKS:          8444,
+		Installation:    types.UID(os.Getenv("TRAFFIC_INSTALLATION_UID")),
+		Account:         types.UID(os.Getenv("EXECUTOR_UID")),
+		Revision:        os.Getenv("RELEASE_REVISION"),
+		HelmInstaller:   os.Getenv("HELM_INSTALLER"),
+		WizardNamespace: os.Getenv("WIZARD_NAMESPACE"),
+		JWKS:            8444,
 	}
 	if id.Installation == "" || id.Account == "" || id.Revision == "" {
 		return fmt.Errorf("missing installation identity")
