@@ -6,9 +6,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"regexp"
+	"slices"
 	"strings"
 
 	admission "k8s.io/api/admission/v1"
+	reg "k8s.io/api/admissionregistration/v1"
 	core "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -29,9 +32,12 @@ const (
 // The protected network receipt contains an index, never a second copy of
 // the rules. Historical UIDs stay pinned even after Helm drops a declaration.
 type grantEntry struct {
-	Hash   string    `json:"hash"`
-	Core   bool      `json:"core"`
-	Legacy types.UID `json:"legacy,omitempty"`
+	Schema          int       `json:"schema,omitempty"`
+	DaemonNamespace string    `json:"daemonNamespace,omitempty"`
+	Receivers       string    `json:"receivers,omitempty"`
+	Hash            string    `json:"hash"`
+	Core            bool      `json:"core"`
+	Legacy          types.UID `json:"legacy,omitempty"`
 }
 
 type grantIndex map[string]grantEntry
@@ -64,6 +70,9 @@ func releaseIndex(cm *core.ConfigMap, uid types.UID, revision string) (grantInde
 		if (kind != setKind && kind != policyKind) || len(validation.IsDNS1123Subdomain(name)) > 0 || len(e.Hash) != 64 || strings.Trim(e.Hash, "0123456789abcdef") != "" {
 			return nil, fmt.Errorf("invalid grant index key %q", key)
 		}
+		if e.Schema != 0 && e.Schema != 2 || e.Receivers != "" && (!e.Core || kind != setKind) || e.DaemonNamespace != "" && e.DaemonNamespace != "os-framework" && e.DaemonNamespace != "os-protected" {
+			return nil, fmt.Errorf("invalid scope for %s", key)
+		}
 		if e.Core {
 			coreSet = coreSet || kind == setKind
 			corePolicy = corePolicy || kind == policyKind
@@ -81,6 +90,32 @@ func (e grantEntry) matches(o *unstructured.Unstructured, uid types.UID) bool {
 	if o == nil || e.Hash == "" || o.GetNamespace() != Namespace || o.GetAPIVersion() != Group+"/"+Version || o.GetDeletionTimestamp() != nil ||
 		len(o.GetOwnerReferences()) != 0 || len(o.GetFinalizers()) != 0 || hashJSON(defaultedSpec(o)) != e.Hash {
 		return false
+	}
+	if e.Schema == 2 {
+		var daemon string
+		switch o.GetKind() {
+		case setKind:
+			t, err := Target(o)
+			if err != nil || t.Workload == nil {
+				return false
+			}
+			if t.Workload.Kind == "DaemonSet" {
+				daemon = t.Namespace
+			}
+		case policyKind:
+			s, err := SystemSource(o)
+			if err != nil || s.NamespaceType == "Platform" && s.Workload == nil {
+				return false
+			}
+			if s.Workload != nil && s.Workload.Kind == "DaemonSet" {
+				daemon = s.Namespace
+			}
+		default:
+			return false
+		}
+		if daemon != e.DaemonNamespace {
+			return false
+		}
 	}
 	if e.Legacy != "" {
 		return o.GetUID() == e.Legacy
@@ -127,7 +162,7 @@ func (a Authority) admitDeclaration(ctx context.Context, r Registry, req admissi
 	}
 	index, err := releaseIndex(cm, a.installation, "")
 	e := index[grantKey(o)]
-	return err == nil && e.Legacy == "" && e.matches(o, a.installation)
+	return err == nil && (req.Operation != admission.Create || e.Schema == 2) && e.Legacy == "" && e.matches(o, a.installation)
 }
 
 // Only the admission registration owner records object UIDs. Keep pins across
@@ -235,7 +270,7 @@ func (r Registry) BootstrapGrants(ctx context.Context, uid types.UID, annotation
 		kind, name, _ := strings.Cut(key, "/")
 		live, pins := i.objects(c, kind)
 		o := live[name]
-		if e.Legacy != "" || !Current(o, kind) || o.Object["status"] != nil || !e.matches(o, uid) {
+		if e.Schema != 2 || e.Legacy != "" || !Current(o, kind) || o.Object["status"] != nil || !e.matches(o, uid) {
 			return fmt.Errorf("unverified pre-admission grant %s", key)
 		}
 		pins[name] = o.GetUID()
@@ -281,7 +316,7 @@ func (r Registry) RecordBuiltins(ctx context.Context, uid types.UID, revision st
 		kind, name, _ := strings.Cut(key, "/")
 		live, pins := i.objects(c, kind)
 		o := live[name]
-		if !Current(o, kind) || pins[name] != "" && pins[name] != o.GetUID() || e.Legacy != "" && e.Legacy != pins[name] {
+		if e.Schema == 0 && pins[name] == "" || !Current(o, kind) || pins[name] != "" && pins[name] != o.GetUID() || e.Legacy != "" && e.Legacy != pins[name] {
 			if e.Core {
 				i.Revision = ""
 			}
@@ -364,6 +399,97 @@ func (a Authority) BuiltinPolicies(ctx context.Context, r Registry, revision str
 	return out, nil
 }
 
+// Derive both RBAC and watches from verified active declarations.
+func (a Authority) DaemonNamespaces() map[string]bool {
+	out := map[string]bool{}
+	for key, e := range a.inventory.Active {
+		ns := e.DaemonNamespace
+		if e.Schema == 0 && key == setKind+"/files-internal-v1" {
+			ns = "os-framework"
+		}
+		if ns != "" && a.Fences[ns].Mesh && a.Fences[ns].UID != "" {
+			out[ns] = true
+		}
+	}
+	return out
+}
+
+type RequiredReceiver struct {
+	TargetSpec
+	Phases []string `json:"phases"`
+}
+
+func (a Authority) RequiredReceivers(phase string) ([]RequiredReceiver, error) {
+	var out []RequiredReceiver
+	for key, e := range a.inventory.Active {
+		if e.Receivers == "" {
+			continue
+		}
+		var receivers []RequiredReceiver
+		if json.Unmarshal([]byte(e.Receivers), &receivers) != nil || len(receivers) == 0 {
+			return nil, fmt.Errorf("invalid receivers for %s", key)
+		}
+		for _, r := range receivers {
+			fence := a.Fences[r.Namespace]
+			if !fence.Mesh || fence.UID == "" || r.Workload == nil || !r.Workload.Static() ||
+				r.Account == "" || r.Account == "default" || r.PortName == "" || r.Service == "" ||
+				r.Port < 1 || r.Port > 65535 || !validPort(r.TargetPort) || len(r.Phases) == 0 ||
+				slices.ContainsFunc(r.Phases, func(p string) bool { return p != "install" && p != "upgrade" }) {
+				return nil, fmt.Errorf("unverified receiver for %s", key)
+			}
+			if slices.Contains(r.Phases, phase) {
+				out = append(out, r)
+			}
+		}
+	}
+	return out, nil
+}
+
+var releaseSuffix = regexp.MustCompile("-v[1-9][0-9]*$")
+
+// The active release must select one version. Never pick the newest by name.
+func (index grantIndex) policy(base string) (string, error) {
+	name := ""
+	for key, e := range index {
+		candidate, policy := strings.CutPrefix(key, policyKind+"/")
+		if !policy || !e.Core || candidate != base && releaseSuffix.ReplaceAllString(candidate, "") != base {
+			continue
+		}
+		if name != "" {
+			return "", fmt.Errorf("ambiguous active policy %s", base)
+		}
+		name = candidate
+	}
+	if name == "" {
+		return "", fmt.Errorf("no active policy %s", base)
+	}
+	return name, nil
+}
+
+// ReadActiveRelease binds an operation to the registration owner's version,
+// exact Helm specs and UIDs, including revocations during an upgrade.
+func ReadActiveRelease(ctx context.Context, c client.Reader, uid types.UID, base string) (SystemRelease, error) {
+	var guard reg.ValidatingWebhookConfiguration
+	if err := c.Get(ctx, client.ObjectKey{Name: GuardName}, &guard); err != nil {
+		return SystemRelease{}, err
+	}
+	if uid == "" || guard.DeletionTimestamp != nil || guard.Annotations[InstallationKey] != string(uid) {
+		return SystemRelease{}, fmt.Errorf("invalid access guard")
+	}
+	i, err := readInventory(guard.Annotations[builtinKey])
+	if err != nil {
+		return SystemRelease{}, err
+	}
+	r, err := i.Active.read(ctx, c, uid, base)
+	if err != nil {
+		return SystemRelease{}, err
+	}
+	if i.pin(r.Set) != r.Set.GetUID() || i.pin(r.Policy) != r.Policy.GetUID() {
+		return SystemRelease{}, fmt.Errorf("replaced system release")
+	}
+	return r, nil
+}
+
 // ReadGatewayRelease verifies both live specs against the installer's index
 // before any route is compiled from their HTTP matches.
 func ReadGatewayRelease(ctx context.Context, c client.Reader, uid types.UID, name string) (SystemRelease, error) {
@@ -375,10 +501,26 @@ func ReadGatewayRelease(ctx context.Context, c client.Reader, uid types.UID, nam
 	if err != nil {
 		return SystemRelease{}, err
 	}
+	release, err := index.read(ctx, c, uid, name)
+	if err != nil {
+		return SystemRelease{}, err
+	}
+	source, err := SystemSource(release.Policy)
+	if err != nil || source.Namespace != "os-gateway" || source.Application != "app-gateway" || source.Account != "app-gateway-proxy" {
+		return SystemRelease{}, fmt.Errorf("unexpected Gateway caller for %s", name)
+	}
+	return release, nil
+}
+
+func (index grantIndex) read(ctx context.Context, c client.Reader, uid types.UID, base string) (SystemRelease, error) {
+	name, err := index.policy(base)
+	if err != nil {
+		return SystemRelease{}, err
+	}
 	read := func(kind, name string) (*unstructured.Unstructured, error) {
 		e := index[kind+"/"+name]
 		if !e.Core {
-			return nil, fmt.Errorf("unknown Gateway grant %s", name)
+			return nil, fmt.Errorf("unknown core grant %s", name)
 		}
 		o := new(unstructured.Unstructured)
 		o.SetAPIVersion(Group + "/" + Version)
@@ -387,7 +529,7 @@ func ReadGatewayRelease(ctx context.Context, c client.Reader, uid types.UID, nam
 			return nil, err
 		}
 		if !Current(o, kind) || !e.matches(o, uid) {
-			return nil, fmt.Errorf("unexpected Gateway grant %s", name)
+			return nil, fmt.Errorf("unexpected core grant %s", name)
 		}
 		return o, nil
 	}
@@ -395,8 +537,8 @@ func ReadGatewayRelease(ctx context.Context, c client.Reader, uid types.UID, nam
 	if err != nil {
 		return SystemRelease{}, err
 	}
-	if stringAt(p, "spec", "system", "source", "namespace") != "os-gateway" || stringAt(p, "spec", "system", "source", "application") != "app-gateway" || stringAt(p, "spec", "system", "source", "serviceAccount") != "app-gateway-proxy" || stringAt(p, "spec", "desiredState") != "Active" {
-		return SystemRelease{}, fmt.Errorf("unexpected Gateway caller for %s", name)
+	if stringAt(p, "spec", "desiredState") != "Active" {
+		return SystemRelease{}, fmt.Errorf("inactive system policy %s", name)
 	}
 	s, err := read(setKind, stringAt(p, "spec", "system", "targetRef"))
 	if err != nil {

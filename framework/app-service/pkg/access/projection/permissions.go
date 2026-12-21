@@ -47,13 +47,15 @@ func (i Installation) Permissions() (Permissions, error) {
 		}
 		spaces = append(spaces, h.Name)
 		mesh := []string{"list", "watch"}
+		managedMesh := false
 		for _, m := range i.Mesh {
 			if m.Name == h.Name && m.UID == h.UID && m.Exclusive && m.Release == h.Release {
 				mesh = project
+				managedMesh = true
 			}
 		}
 		workloads := []string{"deployments", "replicasets", "statefulsets"}
-		if h.Name == "os-framework" {
+		if i.DaemonNamespaces[h.Name] && managedMesh && (h.Name == "os-framework" || h.Name == "os-protected") {
 			workloads = append(workloads, "daemonsets")
 		}
 		add(h.Name,
