@@ -195,6 +195,52 @@ metadata:
   namespace: {{ .Release.Namespace }}
 automountServiceAccountToken: false
 
+# Both tunnel modes use the dedicated identity. The released FRPC starts
+# unfiltered User and Terminus informers before looking up its own User.
+# Restrict direct reads by name and keep all controller writes on BFL.
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ .Release.Namespace }}:frpc
+rules:
+  - apiGroups: [iam.kubesphere.io]
+    resources: [users]
+    resourceNames: [{{ .Values.bfl.username | quote }}]
+    verbs: [get]
+  - apiGroups: [iam.kubesphere.io]
+    resources: [users]
+    verbs: [list, watch]
+  - apiGroups: [sys.bytetrade.io]
+    resources: [terminus]
+    verbs: [list, watch]
+  - apiGroups: [app.bytetrade.io]
+    resources: [applications]
+    verbs: [list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ .Release.Namespace }}:frpc
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: {{ .Release.Namespace }}:frpc}
+subjects:
+  - {kind: ServiceAccount, name: reverse-proxy-agent, namespace: {{ .Release.Namespace }}}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: {{ .Release.Namespace }}:frpc, namespace: os-network}
+rules:
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: {{ .Release.Namespace }}:frpc, namespace: os-network}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ .Release.Namespace }}:frpc}
+subjects:
+  - {kind: ServiceAccount, name: reverse-proxy-agent, namespace: {{ .Release.Namespace }}}
+
 # The BFL informer watches shared inventories. User mutations are pinned to
 # the account that owns this launcher. Credential reads use a RoleBinding.
 ---

@@ -284,7 +284,7 @@ func (configurator *ReverseProxyConfigurator) Configure(ctx context.Context) (er
 			return nil
 		}
 		// A missing workload requires a fresh apply even when the saved config matches.
-		if err := configurator.reconcileTunnelIdentity(ctx); !apierrors.IsNotFound(err) {
+		if err := configurator.reconcileTunnelIdentity(ctx, conf.EnableFRP); !apierrors.IsNotFound(err) {
 			return err
 		}
 	}
@@ -425,18 +425,27 @@ func (configurator *ReverseProxyConfigurator) tunnel(ctx context.Context) (*apps
 
 // An already applied tunnel needs only an identity rollout. Replaying
 // Configure would rotate the tunnel credentials and rewrite DNS.
-func (configurator *ReverseProxyConfigurator) reconcileTunnelIdentity(ctx context.Context) error {
+func (configurator *ReverseProxyConfigurator) reconcileTunnelIdentity(ctx context.Context, frp bool) error {
 	d, err := configurator.tunnel(ctx)
 	if err != nil {
 		return err
 	}
 	pod := &d.Spec.Template.Spec
-	if pod.ServiceAccountName == ReverseProxyAgentDeploymentName && pod.AutomountServiceAccountToken != nil && !*pod.AutomountServiceAccountToken {
+	// Never grant credentials to an unknown or mismatched tunnel on upgrade.
+	mode := ReverseProxyAgentSelectCloudFlareEnvVal
+	if frp {
+		mode = ReverseProxyAgentSelectFRPEnvVal
+	}
+	env := pod.Containers[0].Env
+	if len(env) != 1 || env[0].Name != ReverseProxyAgentSelectEnvKey || env[0].Value != mode || env[0].ValueFrom != nil {
+		return errors.New("reverse proxy mode does not match the applied configuration")
+	}
+	if pod.ServiceAccountName == ReverseProxyAgentDeploymentName && pod.AutomountServiceAccountToken != nil && *pod.AutomountServiceAccountToken {
 		return nil
 	}
 	pod.ServiceAccountName = ReverseProxyAgentDeploymentName
 	pod.DeprecatedServiceAccount = ReverseProxyAgentDeploymentName
-	pod.AutomountServiceAccountToken = pointer.Bool(false)
+	pod.AutomountServiceAccountToken = pointer.Bool(true)
 	_, err = configurator.kubeClient.AppsV1().Deployments(constants.Namespace).Update(ctx, d, metav1.UpdateOptions{})
 	return err
 }
@@ -481,7 +490,7 @@ func newDefaultReverseProxyAgentDeploymentApplyConfiguration() *applyAppsv1.Depl
 					}(),
 					SchedulerName:                pointer.String("default-scheduler"),
 					ServiceAccountName:           pointer.String(ReverseProxyAgentDeploymentName),
-					AutomountServiceAccountToken: pointer.Bool(false),
+					AutomountServiceAccountToken: pointer.Bool(true),
 					Containers: []applyCorev1.ContainerApplyConfiguration{
 						{
 							Name:            pointer.String("agent"),
