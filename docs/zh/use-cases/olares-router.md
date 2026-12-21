@@ -1,7 +1,7 @@
 ---
 outline: [2, 3]
 title: 使用 Olares Router 作为你的 AI 网关
-description: 了解 Olares Router 是什么，如何通过一个统一访问层调用 LLM、音频、创意和工具能力，以及不同调用方应使用哪种凭证。
+description: 通过 Olares Router 将 AI 应用连接到本地模型和云服务，选择模型名称，并根据应用运行位置获取地址和认证信息。
 head:
   - - meta
     - name: keywords
@@ -14,101 +14,56 @@ head:
 
 # 使用 Olares Router 作为你的 AI 网关
 
-Olares Router 是内置于 Olares 的 AI 网关，随 v1.12.7 版本提供。它将 Olares 上的所有 AI 能力，无论本地还是云端，都通过同一个访问层暴露出来。客户端从不直接连接本地模型或云厂商，而是连接 Router，由 Router 将每个请求路由到正确的后端。
+Olares Router 为应用提供统一入口，用于访问已接入 Olares 的本地模型和云服务。在 Router 中配置提供商后，兼容的应用即可调用其模型，无需在每个应用中重复填写提供商凭证。Router 适用于 Olares v1.12.7 及更高版本。
 
-## 学习目标
+本指南介绍如何准备模型、选择模型名称，以及为运行在 Olares 内或电脑上的应用获取连接信息。
 
-通过本指南，你将学会：
+## 准备模型
 
-- 选择 Router 提供的模型和能力。
-- 使用系统默认名或完整模型名称。
-- 获取应用所需的地址和认证信息。
+从 Launchpad 打开 Router。管理提供商和配置模型需要管理员账号。
 
-## 什么是 Olares Router
+如果所需能力已有可用模型，继续[选择模型名称](#选择模型名称)。否则，先准备本地模型或接入云服务：
 
-要理解 Router 如何简化你的 AI 工作流，可以先看它在平台中的位置，以及它如何把不同的 AI 工作负载统一成标准能力。
+### 使用本地模型
 
-### Router 的位置
+1. 从 Market 安装模型应用。要自定义 LLM，请参见[通过 Engine Base 应用运行本地 LLM](llm-base-apps.md)。
+2. 打开模型的 Model Console，等待 **Model** 显示为 **Ready**，且 **Engine** 显示为 **Running**。Router 会发现已安装模型应用提供的模型。
 
-Router 是整个 AI 生态的中央调度层。所有流量都经由这一个网关，而不是直接面对分散的后端。
+### 使用云端模型
 
-![Olares Router 架构](/images/manual/use-cases/router-archi2.png#bordered)
+1. 打开对应能力页面，例如 **LLM**，点击 **Manage providers** 并选择提供商。
+2. 填写所需凭证和连接设置，保存提供商。
+3. 添加要使用的该提供商模型。
 
-如架构图所示，整个系统分为三层：
+提供商的 API 密钥填写在 Router 中。应用连接 Router 时，使用[下文](#从-router-获取连接信息)介绍的认证方式。
 
-1. **调用方**：无论请求来自 Olares 内的应用、已登录的 Olares 用户，还是 Olares 之外的第三方，都连接到 Router。调用方从不与后端直接交互。
+### 查找所需能力
 
-2. **Router**：每个调用都经由这一个网关进入。Router 负责调用方鉴权、访问控制和配额管理。它将不同来源、不同模态的接口归一化成同一种标准 API，再按名字把调用路由到对应的能力。
+Router 按能力将模型和服务分为四个页面：
 
-3. **后端能力**：Router 将每个请求分发到对应的目的地：
-   - **本地能力**：本地工作负载的请求按任务路由到对应的后端能力。LLM 和 Audio 运行在由 Model Console 管理的本地推理引擎上，FlowStudio 运行在自己的工作流运行时上，Tools 由安装的工具应用提供服务。
-   - **外部提供商**：远程模型的请求被路由到云平台，如 OpenAI、ElevenLabs、Google Vertex AI 和 Tavily。
-
-### 一个网关覆盖所有 AI 能力
-
-LLM 之所以能收敛到标准 API，是因为单个模型通常就能完成任务，而多模态和功能性工具缺少这样的标准化。以音频工作流为例，它通常需要语音分离、增强、语音识别、文字转语音等多个模型。这些模型来自不同厂商，API 结构各不相同，也不存在通用接口。
-
-Router 通过作为覆盖整个 AI 生态的抽象层解决了这种碎片化。它把语言模型、音频和视频模型、实用工具统一暴露为同一个网关后面的系统能力，为所有 AI 工作负载提供一种标准格式。
-
-为了让整个生态井然有序、易于触达，Router 把这些统一的能力划分为四大类：
-
-| 分类 | 包含内容 | 示例 |
+| 页面 | 能力 | 示例 |
 | --- | --- | --- |
-| **LLM** | 聊天和响应模型，本地或远程 | DeepSeek、OpenAI、Anthropic、Google Gemini，以及运行在你自己 GPU 上的本地 Qwen 模型 |
-| **Audio** | 语音识别、合成以及音频管线的其余部分 | 语音转文字（STT）、文字转语音（TTS）、语音活动检测（VAD）、说话人分离、对齐、说话人嵌入、音频增强、音效、变声 |
-| **Creative** | 图像和视频生成 | 文生图、文生视频、音乐生成、3D |
-| **Tools** | 智能体在模型之外用到的一切 | 嵌入、网页搜索、网页抓取、重排序、光学字符识别（OCR）、翻译 |
+| **LLM** | 聊天和响应 | 本地 Qwen 模型，以及 OpenAI、Anthropic、DeepSeek、Google Gemini 等提供商的模型 |
+| **Audio** | 语音和音频处理 | 语音转文字、文字转语音、语音活动检测、说话人分离、对齐、音频增强和变声 |
+| **Creative** | 图像、视频、音乐和 3D 生成 | 文生图、文生视频、音乐生成和 3D 生成 |
+| **Tools** | AI 应用所需的辅助服务 | 嵌入、网页搜索、网页读取、重排序、OCR 和翻译 |
 
-![Router 的能力分类](/images/manual/use-cases/router-capabilities.png#bordered)
+统一网关中的不同能力仍使用各自的请求格式。应用需要支持对应能力的 Router API。例如，仅配置聊天连接并不会同时完成网页搜索或语音合成的配置。
 
-## 为什么选择 Olares Router
+## 选择模型名称
 
-Router 直接集成在 Olares 平台中，与你的应用和模型同处一套系统。它是一个平台级网关，统一管理访问、生命周期和多模态路由：
-
-- **身份与访问**：Router 复用 Olares 的身份体系。内部调用方使用平台身份完成鉴权，外部调用方使用 Router 签发的 API 密钥。底层云厂商的凭证隔离保存在 Router 内部，不会暴露给调用方。
-- **模型可观测性**：Router 与 Model Console 自动同步，发现已安装的模型。它提供界面调整或重启底层引擎，并在 Usage 页面按调用方追踪所有请求指标。
-- **统一的多模态能力**：Router 把语言、音频、视频模型以及搜索、嵌入等实用工具聚合在同一个访问层后面。客户端使用一种标准接口，按名字调用任何系统能力。
-
-## 调用方如何向 Router 鉴权
-
-通过 Router 的每一次调用都有明确的调用方，调用方需要提供什么，取决于它是谁。
-
-| 调用方 | Router 如何识别 | <nobr>所需凭证</nobr> |
-| --- | --- | --- |
-| <nobr>**Olares 应用**</nobr> | 平台会在来自 Olares 内应用的每个请求上盖一个身份头 `X-Olares-App-ID`，调用方无需再提供其他任何东西。 | 无 |
-| <nobr>**Olares 用户**</nobr> | 平台会在来自已登录 Olares 用户的每个请求上盖一个身份头 `X-BFL-USER`，调用方无需再提供其他任何东西。 | 无 |
-| <nobr>**第三方**</nobr> | 既不是 Olares 应用也不是 Olares 用户的调用方，需要出示 Router 签发的 API 密钥（`Authorization: Bearer <api-key>`）。Router 验证密钥并将调用记到密钥所有者名下。删除密钥，访问随即终止。<br><br>你自己在 Olares 之外的设备，以及任何 Olares 之外的人，都是通过这种方式访问你的模型。 | Router 签发的<br>API 密钥 |
-
-## 理解模型命名规范
-
-在 Router 中查看或配置模型时，你会注意到不同的命名格式。Router 用这些名字来标识模型的提供商、来源和路由逻辑。理解这些规则对配置 API 请求和排查连接问题至关重要。
-
-### 带斜杠的名字
-
-如果模型名包含一个或多个斜杠，Router 会在第一个斜杠处拆分字符串来解析它：
-
-- **Provider**：第一个斜杠之前的部分
-- **Model Name**：第一个斜杠之后的全部内容
-
-例如：
-
-- `deepseek/deepseek-v4-flash`：Provider 是 `deepseek`，模型名是 `deepseek-v4-flash`。
-- `Olares/unsloth/Qwen3.5-27B-GGUF:Q4_K_M`：Provider 是 `Olares`，表示本地工作负载。剩余的字符串 `unsloth/Qwen3.5-27B-GGUF:Q4_K_M` 就是精确的模型名，对应它在 Hugging Face 上的仓库路径。
-
-### 不带斜杠的名字
-
-如果模型名不包含斜杠，它就不直接对应某个提供商的某个模型。它表示一种自定义的路由配置，只会属于以下三类之一：
-
-- **系统默认名**：以 `default-` 前缀开头的名字，如 `default-chat` 或 `default-tts`，是系统级名称。它们会自动把请求路由到当前分配给该能力的模型。
-- **模型组**：为负载均衡创建的统一名称。例如，你可以创建一个名为 `DeepSeek-V4` 的组，把请求分发到本地模型和远端服务。组名本身不包含斜杠。
-- **别名**：为方便而创建的自定义短名称。例如，把一个冗长的模型名改成简单的名字。
+如果希望应用跟随 Router 的默认选择，使用系统默认名。如果希望该应用始终调用某个指定模型，使用完整模型名称。
 
 ### 选择系统默认名
 
-在 **Default models** 页面为所需能力选择模型或服务，等待对应行显示为 **Callable**。在支持 Router 相应接口的应用中，填写以下名称：
+1. 打开 **Default models**，找到应用需要的能力。
+2. 检查当前选中的模型或服务。要使用其他模型，修改该能力的选择。
+3. 等待对应行显示为 **Callable**，然后在应用中填写该系统默认名。
+
+常用系统默认名如下：
 
 | 能力 | 名称 |
-| :--- | :--- |
+| --- | --- |
 | 聊天 | `default-chat` |
 | 嵌入 | `default-embedding` |
 | 重排序 | `default-rerank` |
@@ -117,23 +72,109 @@ Router 直接集成在 Olares 平台中，与你的应用和模型同处一套�
 | 语音合成 | `default-tts` |
 | 语音转文字 | `default-stt` |
 
-这些名称会跟随 Router 中的默认选择。更换默认嵌入模型后，使用该默认模型的知识库需要为已有内容重新建立索引。
+更换默认模型会影响使用该名称的应用。已填写完整模型名称的应用仍调用原先指定的模型。更换默认嵌入模型后，使用该默认模型的知识库需要为已有内容重新建立索引。
 
 `default-search` 是 Router 的路由名称。只有应用通过 Router 的搜索接口调用时才能使用它。Open WebUI 和 Vane 的 SearXNG 配置仍填写 SearXNG 入口地址。
 
+### 使用指定模型
+
+1. 打开模型所属的能力页面，例如聊天模型所在的 **LLM** 页面，或嵌入模型所在的 **Tools** 页面。
+2. 找到模型，点击 **View connection example**。
+3. 在 **How to call this model** 窗口中复制包含提供商前缀的完整模型名称，填入应用的模型字段。
+
+有关提供商前缀、别名和模型组的说明，请参见[模型命名规范](#理解模型命名规范)。
+
 ## 从 Router 获取连接信息
 
-Olares 内的应用使用以下连接信息。聊天、嵌入等能力共用 Router 地址，无需为每个模型分别复制。
+根据应用运行的位置选择以下步骤。安装在 Olares 内的应用和运行在电脑上的客户端可以使用同一个模型，但连接地址和认证要求有所不同。
+
+### 连接 Olares 内的应用
+
+如果应用已提供可用的 Router 连接，保留现有配置。需要手动配置时：
 
 1. 打开 Router。<!--@include: ../reusables/ai-service-connections.md#router-openai-base-url-->
 
-   请使用你自己的 Router 域名。Claude Code 等 Anthropic 兼容应用会自行添加 `/v1/messages`，其 Base URL 不包含 `/v1`：
+   这是 OpenAI 兼容应用使用的 Base URL。Claude Code 等 Anthropic 兼容应用会自行添加 `/v1/messages`，其 Base URL 使用你自己的 Router 域名，不包含 `/v1`：
 
    ```text
    https://router.laresprime.olares.com
    ```
 
-2. 模型名称填写所需能力的系统默认名，例如 `default-chat`。要固定使用某个模型，在 **LLM** 或 **Tools** 页面点击该模型的 **View connection example**，从 **How to call this model** 窗口复制完整的 **Model name**。
-3. API 密钥可留空。应用要求此字段必填时，填写 `olares`。
+2. 在应用的模型字段中填写上文选定的名称，例如 `default-chat` 或完整模型名称。
+3. API 密钥可留空。应用要求此字段必填时，填写 `olares`。Olares 会向 Router 提供应用身份。
+4. 保存应用中的连接配置，然后[检查连接](#检查连接)。
 
-从电脑上的应用连接 Router 时，打开 **How to call this model**，根据所在网络选择 **Devices in LAN** 或 **Remote**，复制该方式的 Base URL，并使用在 **API keys** 页面创建的密钥。远程访问还需要 LarePass VPN。
+### 连接电脑上的应用
+
+1. 在 Router 的对应能力页面找到模型，点击 **View connection example**。
+2. 在 **How to call this model** 窗口中，根据所在网络选择连接方式：
+
+   | 连接方式 | 使用方法 |
+   | --- | --- |
+   | **Devices in LAN** | 确保电脑和 Olares 位于同一局域网，复制与你的操作系统对应的 Base URL。 |
+   | **Remote** | 在电脑上启用 [LarePass VPN](../manual/larepass/private-network.md#在-larepass-中启用专用网络)，然后复制远程 Base URL。 |
+
+3. 在 **API keys** 页面为该客户端创建 Router API 密钥。
+4. 在客户端中填写复制的 Base URL、上文选定的模型名称和 Router API 密钥。地址格式需要符合客户端要求。OpenAI 兼容客户端使用带 `/v1` 的 Base URL，Claude Code 使用不带 `/v1` 的 Router 地址。
+5. 保存连接配置，然后[检查连接](#检查连接)。
+
+局域网和远程客户端都需要 Router API 密钥。在浏览器中登录 Olares 或连接 LarePass VPN，并不会把登录身份传给独立运行的客户端。Olares 内应用使用的占位值 `olares` 不能用作外部客户端的 API 密钥。
+
+完整的客户端配置示例请参见[在电脑上运行 OpenCode CLI](opencode.md#从你的计算机运行-opencode)。
+
+## 检查连接
+
+对于聊天模型，在应用中选择配置好的连接，发送一条简短消息。然后打开 Router 的 **Usage** 页面，根据请求时间和调用方找到对应记录，确认使用的是预期模型，且 **Status** 显示为 **Success**。
+
+对于其他能力，在应用中执行对应操作，例如生成语音或为文档生成嵌入，然后在 **Usage** 中查看请求记录。
+
+如果请求失败：
+
+- 检查选定模型是否可用。本地模型尚未完成启动时，请参见[模型或引擎未就绪](../manual/help/ts-model-engine-not-ready.md)。
+- 检查 Base URL 是否符合客户端的 API 格式和连接位置。
+- 对于电脑上的客户端，检查 Router API 密钥和网络连接。局域网域名无法解析时，请参见[通过本地网络访问 Olares](../manual/get-started/local-access.md)。
+
+## 什么是 Olares Router
+
+Router 位于调用方与实际处理请求的模型或服务之间，负责鉴权、访问控制、配额管理和路由，并按调用方记录使用情况。
+
+![Olares Router 架构](/images/manual/use-cases/router-archi2.png#bordered)
+
+- 调用方包括 Olares 内的应用、携带 Olares 用户平台身份的请求，以及使用 Router API 密钥的外部客户端。
+- Router 根据请求中的模型名称或路由选择后端。云服务提供商的凭证保存在 Router 中，无需分发给每个客户端。
+- 后端执行实际任务。本地 LLM 和音频引擎由 Model Console 管理，FlowStudio 运行工作流，已安装的工具应用提供搜索等服务。云端模型由外部提供商运行。
+
+### 调用方如何向 Router 鉴权
+
+| 请求来源 | Router 如何识别调用方 | 调用方需要提供什么 |
+| --- | --- | --- |
+| 运行在 Olares 内的应用 | 平台提供应用身份 | 无需 Router API 密钥 |
+| 携带已认证 Olares 用户平台身份的请求 | 平台提供用户身份 | 无需 Router API 密钥 |
+| 电脑或其他外部设备上独立运行的客户端 | Router 验证 API 密钥，并将用量记在密钥所有者名下 | Router 签发的 API 密钥，通过 `Authorization: Bearer <api-key>` 发送 |
+
+删除 Router API 密钥后，使用该密钥的访问随即终止。
+
+## 理解模型命名规范
+
+### 带斜杠的名字
+
+Router 在第一个斜杠处拆分完整模型名称。斜杠前的部分标识提供商，后面的全部内容都是模型名称，包括其他斜杠和后缀。
+
+| 示例 | 提供商 | 模型名称 |
+| --- | --- | --- |
+| `deepseek/deepseek-v4-flash` | `deepseek` | `deepseek-v4-flash` |
+| `Olares/unsloth/Qwen3.5-27B-GGUF:Q4_K_M` | `Olares`，表示本地工作负载 | `unsloth/Qwen3.5-27B-GGUF:Q4_K_M` |
+
+以上仅为命名示例。请从 Router 复制模型的完整名称，不要根据 Market 中的名称或 Hugging Face 仓库路径自行拼接。
+
+### 不带斜杠的名字
+
+不带斜杠的名称指向 Router 中配置的路由：
+
+| 路由 | 用途 |
+| --- | --- |
+| 系统默认名 | `default-chat`、`default-tts` 等系统定义的名称，指向为该能力选定的模型 |
+| 模型组 | 用一个名称调用一组模型，用于负载均衡 |
+| 别名 | 为模型设置的自定义短名称 |
+
+模型组或别名必须先在 Router 中配置，应用才能使用。一般接入场景使用系统默认名或复制完整模型名称即可。
