@@ -1,0 +1,46 @@
+# node-exporter exposes its raw metrics only on loopback. The sampler uses
+# a WebSocket GET, never the legacy POST/SPDY fallback.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: olares-node-memory
+  namespace: kubesphere-monitoring-system
+rules:
+  - apiGroups: [""]
+    resources: ["pods/portforward"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: olares-node-memory
+  namespace: kubesphere-monitoring-system
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: olares-node-memory}
+subjects:
+  - {kind: ServiceAccount, name: app-service-runtime, namespace: os-framework}
+---
+# RBAC resourceNames cannot express the generated DaemonSet pod suffix.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata: {name: olares-node-memory}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CONNECT"]
+        resources: ["pods/portforward"]
+  matchConditions:
+    - name: runtime
+      expression: "request.userInfo.username == 'system:serviceaccount:os-framework:app-service-runtime'"
+  validations:
+    - expression: "request.namespace == 'kubesphere-monitoring-system' && request.name.matches('^node-exporter-[a-z0-9]{5}$')"
+      message: "Live memory sampling is restricted to node-exporter pods."
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata: {name: olares-node-memory}
+spec:
+  policyName: olares-node-memory
+  validationActions: [Deny]
