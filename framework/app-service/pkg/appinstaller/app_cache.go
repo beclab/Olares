@@ -31,8 +31,12 @@ func newAppCacheDeleter() *appCacheDeleter {
 	return &appCacheDeleter{
 		URL:       constants.AppCacheDeleteURL,
 		TokenPath: constants.NoderouteTokenPath,
-		Client:    &http.Client{Timeout: 30 * time.Second},
-		Backoff:   []time.Duration{1 * time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second},
+		Client: &http.Client{
+			Timeout:       30 * time.Second,
+			Transport:     &http.Transport{DisableKeepAlives: true},
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		},
+		Backoff: []time.Duration{1 * time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second},
 	}
 }
 
@@ -46,9 +50,8 @@ type appCacheDeleteRequest struct {
 
 // appCacheNodeResult is one node's outcome as reported by Files.
 type appCacheNodeResult struct {
-	Node    string `json:"node"`
-	Status  string `json:"status"`
-	Message string `json:"message,omitempty"`
+	Node   string `json:"node"`
+	Status string `json:"status"`
 }
 
 type appCacheDeleteResponse struct {
@@ -78,11 +81,7 @@ func (e *appCacheDeleteError) Error() string {
 	if len(e.Nodes) > 0 {
 		parts := make([]string, 0, len(e.Nodes))
 		for _, n := range e.Nodes {
-			s := n.Node + "=" + n.Status
-			if n.Message != "" {
-				s += " (" + n.Message + ")"
-			}
-			parts = append(parts, s)
+			parts = append(parts, n.Node+"="+n.Status)
 		}
 		if b.Len() > 0 {
 			b.WriteString("; ")
@@ -154,7 +153,12 @@ func (d *appCacheDeleter) once(ctx context.Context, body []byte) (*appCacheDelet
 		return &appCacheDeleteError{Err: err}, false
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set(constants.NoderouteTokenHeader, strings.TrimSpace(string(token)))
+	credential := strings.TrimSpace(string(token))
+	if credential == "" {
+		return &appCacheDeleteError{Err: errors.New("empty noderoute token")}, false
+	}
+	req.Header.Set("l5d-require-id", "files-server.os-framework.serviceaccount.identity.os-mesh.cluster.local")
+	req.Header.Set(constants.NoderouteTokenHeader, credential)
 
 	resp, err := d.Client.Do(req)
 	if err != nil {
@@ -167,6 +171,7 @@ func (d *appCacheDeleter) once(ctx context.Context, body []byte) (*appCacheDelet
 		return nil, false
 	}
 	e := &appCacheDeleteError{Status: resp.StatusCode}
+	// Only structured node outcomes belong in Kubernetes Warning events.
 	var parsed appCacheDeleteResponse
 	if json.Unmarshal(raw, &parsed) == nil && len(parsed.Nodes) > 0 {
 		for _, n := range parsed.Nodes {
@@ -174,8 +179,6 @@ func (d *appCacheDeleter) once(ctx context.Context, body []byte) (*appCacheDelet
 				e.Nodes = append(e.Nodes, n)
 			}
 		}
-	} else if msg := strings.TrimSpace(string(raw)); msg != "" {
-		e.Err = errors.New(msg)
 	}
 	return e, resp.StatusCode >= 500
 }

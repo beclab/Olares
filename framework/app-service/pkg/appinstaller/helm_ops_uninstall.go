@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"time"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/constants"
@@ -154,15 +155,40 @@ func (h *HelmOps) ClearCache(client kubernetes.Interface, appCacheDirs []string)
 	if len(appCacheDirs) == 0 {
 		return nil
 	}
-	klog.Infof("clear app cache dirs: %v", appCacheDirs)
-
-	err := cacheDeleterFactory().Delete(h.ctx, h.app.OwnerName, appCacheDirs)
+	if err := h.validateCleanup(appCacheDirs); err != nil {
+		return err
+	}
+	// Select the API before dispatch. A rejected or failed token request
+	// must never be retried on the older, per-node listener.
+	var err error
+	if os.Getenv("TRAFFIC_FILES_CACHE_MODE") == "lifecycle" {
+		err = h.clearLegacyCache(client, appCacheDirs)
+	} else {
+		err = cacheDeleterFactory().Delete(h.ctx, h.app.OwnerName, appCacheDirs)
+	}
 	if err == nil {
 		return nil
 	}
 	klog.Errorf("app cache not fully cleared app=%s owner=%s dirs=%v: %v", h.app.AppName, h.app.OwnerName, appCacheDirs, err)
 	h.recordCacheClearFailure(client, err)
 	return nil
+}
+
+func (h *HelmOps) clearLegacyCache(client kubernetes.Interface, dirs []string) error {
+	nodes, err := client.CoreV1().Nodes().List(h.ctx, metav1.ListOptions{})
+	if err != nil {
+		return fmt.Errorf("list cache nodes: %w", err)
+	}
+	var failures []error
+	for _, node := range nodes.Items {
+		if node.Name == "" {
+			return errors.New("empty cache node")
+		}
+		if err := h.clearFiles(constants.AppCacheDirURL, node.Name, dirs); err != nil {
+			failures = append(failures, err)
+		}
+	}
+	return errors.Join(failures...)
 }
 
 // recordCacheClearFailure leaves a Warning event on the (cluster-scoped)
@@ -206,9 +232,8 @@ func (h *HelmOps) ClearData(_ kubernetes.Interface, dirs []string) error {
 	return h.clearFiles(constants.AppDataDirURL, "", dirs)
 }
 
-func (h *HelmOps) clearFiles(endpoint, node string, dirs []string) error {
-	if len(validation.IsDNS1123Label(h.app.OwnerName)) != 0 || len(validation.IsDNS1123Label(h.app.AppName)) != 0 ||
-		(node != "" && len(validation.IsDNS1123Subdomain(node)) != 0) || len(dirs) == 0 {
+func (h *HelmOps) validateCleanup(dirs []string) error {
+	if len(dirs) == 0 || len(validation.IsDNS1123Label(h.app.OwnerName)) != 0 || len(validation.IsDNS1123Label(h.app.AppName)) != 0 {
 		return errors.New("invalid Files cleanup identity")
 	}
 	// A chart can mount arbitrary directories. Only its own release directory
@@ -217,6 +242,16 @@ func (h *HelmOps) clearFiles(endpoint, node string, dirs []string) error {
 		if dir != h.app.AppName {
 			return errors.New("unsafe Files cleanup directory")
 		}
+	}
+	return nil
+}
+
+func (h *HelmOps) clearFiles(endpoint, node string, dirs []string) error {
+	if err := h.validateCleanup(dirs); err != nil {
+		return err
+	}
+	if node != "" && len(validation.IsDNS1123Subdomain(node)) != 0 {
+		return errors.New("invalid cache node")
 	}
 	paths := apputils.FormatCacheDirs([]string{h.app.AppName})
 	req := meshhttp.New("files-server", "os-framework").R().
