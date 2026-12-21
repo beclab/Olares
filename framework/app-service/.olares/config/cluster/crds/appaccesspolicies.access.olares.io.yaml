@@ -52,6 +52,25 @@ spec:
                     x-kubernetes-list-type: set
                   source:
                     properties:
+                      workloadRef:
+                        type: object
+                        required: [apiVersion, kind]
+                        x-kubernetes-validations:
+                        - rule: "has(self.name) != has(self.selector)"
+                          message: Specify one workload name or managed selector.
+                        properties:
+                          selector:
+                            type: object
+                            required: [matchLabels]
+                            properties:
+                              matchLabels:
+                                type: object
+                                minProperties: 1
+                                maxProperties: 8
+                                additionalProperties: {type: string, minLength: 1, maxLength: 63}
+                          apiVersion: {type: string, enum: [apps/v1]}
+                          kind: {type: string, enum: [Deployment, StatefulSet, DaemonSet]}
+                          name: {type: string, minLength: 1, maxLength: 253, pattern: '^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$'}
                       application:
                         maxLength: 253
                         minLength: 1
@@ -76,6 +95,8 @@ spec:
                     x-kubernetes-validations:
                     - rule: "(self.namespaceType == 'Platform') == has(self.namespace)"
                       message: Only a platform source must identify its namespace.
+                    - rule: "!has(self.workloadRef) || (self.namespaceType == 'Platform' && ((self.namespace == 'os-gateway') == has(self.workloadRef.selector)))"
+                      message: Only a managed platform gateway may select a dynamic workload.
                   targetRef:
                     maxLength: 253
                     minLength: 1
