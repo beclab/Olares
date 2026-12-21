@@ -1,3 +1,6 @@
+{{- $receipt := lookup "v1" "ConfigMap" "os-app-access" "traffic-policy-status" -}}
+{{- $rulesHash := dig "metadata" "annotations" "access.olares.io/rules-sha256" "" $receipt -}}
+{{- if not (regexMatch "^[a-f0-9]{64}$" $rulesHash) }}{{ fail "missing traffic release rules digest" }}{{ end -}}
 ---
 apiVersion: v1
 kind: ConfigMap
@@ -119,6 +122,8 @@ spec:
         - configMapRef:
             name: login-olares-cli-allow-list
         env:
+        - name: TRAFFIC_RULES_SHA256
+          value: {{ $rulesHash | quote }}
         - name: TRAFFIC_ENTRY_UID
           value: {{ include "olares.entry.installationUID" . | quote }}
         - name: TRAFFIC_GUARD_UID
@@ -134,10 +139,14 @@ spec:
         - name: MESH_OUT_AGENT_IMAGE
           value: "beclab/mesh-out-agent:1.30.0-r4"
         volumeMounts:
+        - {name: access-rules, mountPath: /etc/olares/access/builtin, readOnly: true}
         - name: certs
           mountPath: /etc/certs
           readOnly: true
       volumes:
+      - name: access-rules
+        configMap:
+          name: access-rules-{{ $rulesHash }}
       - name: config-san
         configMap:
           name: app-admission-san-cnf
