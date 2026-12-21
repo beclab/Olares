@@ -1,0 +1,1 @@
+auth-api-v1: [vault-auth-access, gateway-auth-access, provider-auth-access, login-auth-access, wizard-auth-access, desktop-auth-access, launcher-auth-access]
