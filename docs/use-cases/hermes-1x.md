@@ -1,6 +1,6 @@
 ---
 outline: [2,3]
-description: Chart 1.x | Connect Hermes Agent to a local model on Olares, chat in its browser workspace, delegate tasks, and manage files and applications with Olares skills.
+description: hermesagent 1.x | Connect Hermes Agent to a local model on Olares, chat in its browser workspace, delegate tasks, and manage files and applications with Olares skills.
 head:
   - - meta
     - name: keywords
@@ -10,10 +10,10 @@ doc_version: "3.5"
 doc_updated: "2026-12-20"
 ---
 
-# Set up a self-directed AI agent with Hermes (Chart 1.x)
+# Set up a self-directed AI agent with Hermes (hermesagent 1.x)
 
-:::warning Chart 1.x
-This guide covers Chart 1.x and uses 1.3.51. For Chart 2.x, open the [current guide](hermes.md). For Olares 1.12.6, use the [earlier guide](hermes-1.12.6.md).
+:::warning hermesagent 1.x
+This guide covers hermesagent 1.x and uses 1.3.51. For Hermes Agent 2, open the [current guide](hermes.md). For Olares 1.12.6, use the [earlier guide](hermes-1.12.6.md).
 :::
 
 :::info App version

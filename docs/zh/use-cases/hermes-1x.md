@@ -1,6 +1,6 @@
 ---
 outline: [2,3]
-description: Chart 1.x | 在 Olares 上将 Hermes Agent 连接到本地模型，在浏览器工作区中聊天、委派任务，并使用 Olares 技能管理文件和应用程序。
+description: hermesagent 1.x | 在 Olares 上将 Hermes Agent 连接到本地模型，在浏览器工作区中聊天、委派任务，并使用 Olares 技能管理文件和应用程序。
 head:
   - - meta
     - name: keywords
@@ -14,10 +14,10 @@ doc_updated: "2026-12-20"
 本文档由 AI 自动翻译，仅供参考。涉及关键操作或信息时，请以[英文原文](../../use-cases/hermes-1x.md)为准。
 :::
 
-# 用 Hermes 搭建一个自主工作的 AI 助手 (Chart 1.x)
+# 用 Hermes 搭建一个自主工作的 AI 助手 (hermesagent 1.x)
 
-:::warning Chart 1.x
-本文仅适用于 Chart 1.x，步骤以 1.3.51 为准。使用 Chart 2.x 时，请打开[新版教程](hermes.md)。使用 Olares 1.12.6 时，请参阅[对应版本](hermes-1.12.6.md)。
+:::warning hermesagent 1.x
+本文仅适用于 hermesagent 1.x，步骤以 1.3.51 为准。使用 Hermes Agent 2 时，请打开[新版教程](hermes.md)。使用 Olares 1.12.6 时，请参阅[对应版本](hermes-1.12.6.md)。
 :::
 
 :::info 应用版本

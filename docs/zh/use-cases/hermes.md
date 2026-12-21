@@ -5,21 +5,21 @@ head:
   - - meta
     - name: keywords
       content: "Olares, Hermes Agent, Router, default-chat, SSH 沙盒, 网页终端"
-app_version: "2.0.2"
-doc_version: "4.2"
-doc_updated: "2026-12-20"
+app_version: "1.0.0"
+doc_version: "5.0"
+doc_updated: "2026-12-22"
 ---
 
 :::warning
 本文档由 AI 自动翻译，仅供参考。涉及关键操作或信息时，请以[英文原文](../../use-cases/hermes.md)为准。
 :::
 
-# Hermes Agent 使用指南（Chart 2.x）
+# Hermes Agent 2 使用指南
 
-用 Hermes Agent 规划聚会采购时，你可以在同一段对话里补充人数变化，让助手更新采购清单。全新安装的 Chart 2.0.2 会自动使用 Router 中的默认聊天模型。打开网页就能聊天，无需运行 `hermes setup` 或手填 API 密钥。[旧版教程](hermes-1x.md)中的多个快捷方式已经合并为一个入口。
+用 Hermes Agent 规划聚会采购时，你可以在同一段对话里补充人数变化，让助手更新采购清单。全新安装的 Chart 1.0.0 会自动使用 Router 中的默认聊天模型。打开网页就能聊天，无需运行 `hermes setup` 或手填 API 密钥。[旧版教程](hermes-1x.md)中的多个快捷方式已经合并为一个入口。
 
 :::tip
-已安装 1.x？先阅读下方的升级说明并备份数据，再进行升级。
+本文适用于 **Hermes Agent 2**（`hermesagent2`）。安装后旧应用 `hermesagent` 仍然保留。需要带入旧数据时，请按下文主动迁移。
 :::
 
 ## 学习目标
@@ -40,9 +40,9 @@ doc_updated: "2026-12-20"
 
 ## 安装并打开 Hermes Agent
 
-1. 在应用市场搜索 **Hermes Agent**，在详情页查看 **Chart version**。下文以全新安装 Chart 2.0.2 为例。
+1. 在应用市场搜索 **Hermes Agent 2**，在详情页查看 **Chart version**。下文以全新安装 Chart 1.0.0 为例。
 2. 点击**获取**，然后点击**安装**。等待启动台出现 Hermes Agent。
-3. 打开 **Hermes Agent**，开始新对话。网页终端也在这个入口里。
+3. 打开 **Hermes Agent 2**，开始新对话。网页终端也在这个入口里。
 
 :::warning
 请只打开可信文件、执行可信代码。SSH 沙盒中的代码可以在 Hermes Agent 中代你执行操作。应用不会阻止沙盒连接内网服务。网页终端还可以读取凭据和修改配置。
@@ -147,26 +147,40 @@ olares-cli profile whoami
 
 Gateway API 默认关闭。持有密钥且能访问入口的客户端可调用助手及其工具，包括已登录的 Olares CLI。仅向可信客户端提供密钥。
 
-1. 在**设置** > **应用** > **Hermes Agent** 中，用密码管理器生成 64 位随机十六进制字符串，填入 `GATEWAY_CHAT_KEY`。旧版密钥不会自动生效。
+1. 在**设置** > **应用** > **Hermes Agent 2** 中，用密码管理器生成 64 位随机十六进制字符串，填入 `GATEWAY_CHAT_KEY`。旧版密钥不会自动生效。
 2. 将 `API_SERVER_ENABLED` 设为 `true`，保存并等应用就绪。复制 **Hermes Gateway API** 的内部入口地址。
 3. 选择客户端并配置连接。
    - **Open WebUI**。添加 OpenAI 兼容连接，在入口地址末尾加上 `/v1`，将新密钥填入 API Key，选择 `hermes-agent`。
    - **Hermes Workspace**。将入口原地址填入 `HERMES_GATEWAY_URL`，不加 `/v1`。将密钥填入 `HERMES_API_TOKEN`，留空 Dashboard 地址。该连接只提供聊天，不同步 Dashboard 会话、任务和配置。
 4. 发送一道简单算术题。若返回 401，请核对密钥和大小写。若返回 404，请核对开关、密钥格式和地址。停用时将开关改为 `false` 并保存。
 
-## 从 Chart 1.x 升级
+## 从旧应用迁移数据（可选）
 
-升级前，将文件管理器中的 `Data/hermesagent/` 备份到该目录以外，另存应用设置和旧安装包。先升级主实例，再逐个升级[克隆实例](../manual/olares/market/clone-apps.md)。克隆实例请用自己的应用 ID 查找目录。
+先安装并打开 **Hermes Agent 2**。只支持主实例 `hermesagent` 1.x → `hermesagent2`，不支持克隆。先备份文件管理器中的 `Data/hermesagent/`、`Data/hermesagent2/` 和应用设置。迁移会停止两个应用，用旧版的部分数据替换新版当前档案，并保留一份可回退的副本。两个应用的聊天记录不会合并。旧版保持停止，避免重复执行定时任务。
 
-首次启动会从 `home/` 读取支持的数据，写入 `agent/live/`。已有新档案时会跳过导入。查看 `migration/result.json`，核对历史消息、渠道、定时任务和技能。原先启用的兼容渠道和任务可能立即恢复。新数据不会写回旧目录。
+请保留两个应用。迁移要求旧版已有聊天数据库 `Data/hermesagent/home/state.db`，快照解压后不超过 1 GiB，条目不超过 20,000。请预留额外空间用于临时副本。没有历史记录时可直接使用新版。快照可能包含密钥，请勿分享。不要同时从两个入口执行迁移。
 
-如果迁移失败，请保留原数据，查看报告的 `reason`。修正问题后停止再启动应用。遇到数据库错误或反复失败时请联系维护者。不要删除应用数据或重建克隆。需要回退时，先备份新版数据，并与维护者确认保留实例 ID 的恢复方案。
+下载并解压[迁移工具和 Lares 技能](/skills/olares-agent-migration.zip)，选择一种方式。
+
+- **Lares**。将解压后的 `olares-agent-migration` 文件夹上传到文件管理器的 `Data/lares/data/lares/skills/`，新建对话。确认备份后发送“我已备份，同意停机并替换新版档案，请用 olares-agent-migration 把 hermesagent 的数据迁移到 hermesagent2。”
+- **电脑**。用有权管理这两个应用和读写其数据的账号登录 Olares CLI。在解压后的 `scripts` 目录用 Python 3 运行以下命令。Windows 可将 `python3` 换成 `python`。
+
+```bash
+python3 migrate.py hermes status
+python3 migrate.py hermes migrate --confirm
+```
+
+看到 `IMPORTED` 后，检查 `Data/hermesagent2/migration/result.json`、历史对话、工作区和自定义技能。部分凭据、渠道、任务和技能可能需要重新配置。兼容的任务和渠道可能立即恢复。旧版的软件安装和容器环境不会复制。
+
+网络中断后，先查状态。确认没有迁移正在运行后，用相同命令重试。已完成的导入不会覆盖新改动。若报告为 `REJECTED`，保留数据并联系维护者。
+
+要恢复新版迁移前的档案，先备份新改动，运行 `python3 migrate.py hermes rollback --confirm`。确认 `ROLLED_BACK` 后，导入后的档案保存在 `Data/hermesagent2/agent/rolled-back/`。回退后工具会阻止再次导入。若想继续使用旧版，先停止新版，再启动旧版。新改动不会同步回旧版。
 
 ## 控制文件访问
 
-在 Olares 设置中打开**应用**，选择 **Hermes Agent**，进入**管理环境变量**。仅在确有需要时开启 `ALLOW_HOME_DIR_ACCESS` 或 `ALLOW_EXTERNAL_DIR_ACCESS` 并应用更改。普通聊天无需开启。
+在 Olares 设置中打开**应用**，选择 **Hermes Agent 2**，进入**管理环境变量**。仅在确有需要时开启 `ALLOW_HOME_DIR_ACCESS` 或 `ALLOW_EXTERNAL_DIR_ACCESS` 并应用更改。普通聊天无需开启。
 
 ## 助手没有回复怎么办？
 
 - 回到 **Router** 的 **Default models** 页面。如果 `default-chat` 不可用，等待模型启动，或选择已运行的模型。看到 **Callable** 后重新发送消息。
-- 找不到 **Terminal** 时，请先进入聊天页并展开右侧栏。如果终端连接失败，确认已登录 Olares，再从启动台重新打开 **Hermes Agent**。
+- 找不到 **Terminal** 时，请先进入聊天页并展开右侧栏。如果终端连接失败，确认已登录 Olares，再从启动台重新打开 **Hermes Agent 2**。

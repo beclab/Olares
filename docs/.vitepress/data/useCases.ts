@@ -48,8 +48,8 @@ export const categoryLabelsZh: Record<string, string> = {
 
 export const useCases: UseCase[] = [
   { title: "Hermes Workspace", link: "/use-cases/hermes-workspace", category: "AI workbench", description: "Chat, save files, and take actions", descriptionZh: "对话、存文件、执行操作" },
-  { title: "OpenClaw (Chart 2.x)", link: "/use-cases/openclaw", category: "AI agent", description: "Personalize your assistant and set up search and channels", descriptionZh: "设置助手偏好、搜索和消息渠道" },
-  { title: "Hermes Agent (Chart 2.x)", link: "/use-cases/hermes", category: "AI agent", description: "Delegate tasks and manage Discord, skills and plugins", descriptionZh: "委派任务，配置 Discord、技能和插件" },
+  { title: "OpenClaw (SSH)", link: "/use-cases/openclaw", category: "AI agent", description: "Personalize your assistant and set up search and channels", descriptionZh: "设置助手偏好、搜索和消息渠道" },
+  { title: "Hermes Agent 2", link: "/use-cases/hermes", category: "AI agent", description: "Delegate tasks and manage Discord, skills and plugins", descriptionZh: "委派任务，配置 Discord、技能和插件" },
   { title: "MemPalace", link: "/use-cases/mempalace", category: "AI agent", description: "Keep original project notes and share local memory between AI agents", descriptionZh: "保留项目原文，通过 MCP 在不同 AI Agent 之间共享本地记忆" },
   { title: "OpenCode", link: "/use-cases/opencode", category: "AI agent", description: "AI coding agent driven by natural language", descriptionZh: "通过自然语言驱动的 AI 编程智能体" },
   { title: "OpenMausBot", link: "/use-cases/openmausbot", category: "AI agent", description: "Build a writing assistant and reuse its instructions across chats", descriptionZh: "创建写作助手，在不同会话中复用写作指令" },

@@ -56,12 +56,12 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
               collapsed: false,
               items: [
                 {
-                  text: "OpenClaw (Chart 2.x)",
+                  text: "OpenClaw (SSH)",
                   link: "/use-cases/openclaw",
                   collapsed: true,
                   items: [
                     {
-                      text: "Legacy guide (Chart 1.x)",
+                      text: "Legacy guide (clawdbot)",
                       link: "/use-cases/openclaw-1x",
                     },
                     {
@@ -108,12 +108,12 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
                   ]
                 },
                 {
-                  text: "Hermes Agent (Chart 2.x)",
+                  text: "Hermes Agent 2",
                   link: "/use-cases/hermes",
                   collapsed: true,
                   items: [
                     {
-                      text: "Legacy guide (Chart 1.x)",
+                      text: "Legacy guide (hermesagent)",
                       link: "/use-cases/hermes-1x",
                     },
                     {

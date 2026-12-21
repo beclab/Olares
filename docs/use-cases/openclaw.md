@@ -5,17 +5,17 @@ head:
   - - meta
     - name: keywords
       content: "Olares, OpenClaw, Router, default-chat, SSH sandbox, web terminal"
-app_version: "2.0.1"
-doc_version: "4.2"
-doc_updated: "2026-12-20"
+app_version: "1.0.0"
+doc_version: "5.0"
+doc_updated: "2026-12-22"
 ---
 
-# Set up OpenClaw on Olares (Chart 2.x)
+# Set up OpenClaw (SSH) on Olares
 
-OpenClaw can help you plan a purchase and adjust the quantities as your plans change. A fresh installation of Chart 2.0.1 uses the chat model you choose in Router. For a first chat in the Olares web interface, you can skip the setup wizard, Gateway Token and device approval steps in the [1.x guide](openclaw-1x.md).
+OpenClaw can help you plan a purchase and adjust the quantities as your plans change. A fresh installation of Chart 1.0.0 uses the chat model you choose in Router. For a first chat in the Olares web interface, you can skip the setup wizard, Gateway Token and device approval steps in the [legacy clawdbot guide](openclaw-1x.md).
 
 :::tip
-Already using 1.x? Read the upgrade section below and back up your data before upgrading.
+This guide covers **OpenClaw (SSH)** (`openclaw`). Installing it leaves `clawdbot` untouched. See the optional transfer steps below.
 :::
 
 ## Learning objectives
@@ -36,9 +36,9 @@ Choose a model that supports tools.
 
 ## Install and open OpenClaw
 
-1. In Market, search for **OpenClaw**. Check **Chart version** on the app page. The steps below use a fresh installation of Chart 2.0.1.
+1. In Market, search for **OpenClaw (SSH)**. Check **Chart version** on the app page. The steps below use a fresh installation of Chart 1.0.0.
 2. Click **Get**, then **Install**. Wait for OpenClaw to appear in Launchpad.
-3. Open **OpenClaw** and go to **Chat**. Save **OpenClaw CLI** for configuration tasks.
+3. Open **OpenClaw (SSH)** and go to **Chat**. Save **OpenClaw CLI (SSH)** for configuration tasks.
 
 :::warning
 Only open files and run code you trust. Code in the SSH sandbox can act on your behalf in OpenClaw. The app does not block connections to internal services. The web terminal can also read credentials and change your settings.
@@ -58,7 +58,7 @@ The updated total is 22 more bottles. If the assistant asks for the original qua
 
 ## Check your settings
 
-Open **OpenClaw CLI** from Launchpad. Run each command separately.
+Open **OpenClaw CLI (SSH)** from Launchpad. Run each command separately.
 
 ```bash
 openclaw config get agents.defaults.model.primary
@@ -74,11 +74,11 @@ In **Chat**, ask OpenClaw to save a preference. For example:
 
 > Call me Alex. Use short lists for shopping plans. Save this in USER.md, then tell me what changed.
 
-Open **OpenClaw CLI** and run `cd ~/.openclaw/live/workspace && ls -l USER.md IDENTITY.md SOUL.md`. Read the relevant file with `cat USER.md`. Keep personal preferences in `USER.md`, the assistant's name in `IDENTITY.md` and its tone and boundaries in `SOUL.md`. If the change is missing, ask for the specific file to be updated. Start a new conversation to see whether the preference carries over.
+Open **OpenClaw CLI (SSH)** and run `cd ~/.openclaw/live/workspace && ls -l USER.md IDENTITY.md SOUL.md`. Read the relevant file with `cat USER.md`. Keep personal preferences in `USER.md`, the assistant's name in `IDENTITY.md` and its tone and boundaries in `SOUL.md`. If the change is missing, ask for the specific file to be updated. Start a new conversation to see whether the preference carries over.
 
 ## Configure optional features
 
-Use **OpenClaw CLI** for these tasks. You can change one section at a time without repeating onboarding.
+Use **OpenClaw CLI (SSH)** for these tasks. You can change one section at a time without repeating onboarding.
 
 ### Connect a messaging account
 
@@ -100,7 +100,7 @@ The Olares web entrance uses trusted proxy authentication. A mobile client can r
 
 ## Restart the OpenClaw Gateway
 
-If a configuration change requires a Gateway restart, wait for active tasks to finish. Open **OpenClaw CLI** from Launchpad and run the following command.
+If a configuration change requires a Gateway restart, wait for active tasks to finish. Open **OpenClaw CLI (SSH)** from Launchpad and run the following command.
 
 ```bash
 openclaw gateway restart
@@ -110,7 +110,7 @@ The terminal and SSH sandbox stay open. Chat may disconnect briefly. When it rec
 
 ## Give the assistant access to Olares (optional)
 
-Open **OpenClaw CLI** in Launchpad. The app includes Olares CLI and 12 Olares skills. Check the version and list the skills.
+Open **OpenClaw CLI (SSH)** in Launchpad. The app includes Olares CLI and 12 Olares skills. Check the version and list the skills.
 
 ```bash
 olares-cli version
@@ -126,19 +126,33 @@ olares-cli profile whoami
 
 Check the account shown. The terminal CLI and assistant share a login in this app’s SSH sandbox. It persists across restarts. Your computer and other apps have separate logins. Scripts in the sandbox can use the account too. Run only trusted code. To remove local access, run `olares-cli profile list`, then run `olares-cli profile remove NAME` with the matching profile name.
 
-## Upgrade from Chart 1.x
+## Transfer data from the legacy app (optional)
 
-Before upgrading, back up `Data/clawdbot/` in Files to a location outside that folder. Save the app settings and old installer separately. Upgrade the main installation first, followed by each [clone](../manual/olares/market/clone-apps.md). Use each clone's own app ID for its data folder.
+Install and open **OpenClaw (SSH)** first. Only the primary installations of `clawdbot` 1.x and `openclaw` are supported. Back up `Data/clawdbot/`, `Data/openclaw/` and app settings. Transfer stops both apps and replaces the destination profile with selected legacy data. It keeps a rollback copy and does not merge histories. The old app stays stopped to prevent duplicate jobs.
 
-On first start, the app reads supported data from `config/` into `agent/live/`. An existing new profile skips the import. Check `migration/result.json`, chat history, channels, schedules and skills. Compatible enabled channels and jobs can resume immediately. New changes do not sync back to the old folder.
+Keep both apps installed. Transfer requires an existing chat database at `Data/clawdbot/config/agents/main/agent/openclaw-agent.sqlite`. The snapshot must fit within 1 GiB uncompressed and 20,000 entries. Allow extra storage for working copies. If you have no history, start fresh. Snapshots may contain secrets. Never share them or run both methods at once.
 
-If import fails, keep the data and check `reason` in the report. Correct the issue and stop and start the app. Contact the maintainer for database errors or repeated failures. Do not delete app data or recreate clones. Before rolling back, back up new data and confirm a recovery plan that preserves instance IDs with the maintainer.
+Download and extract the [migration tool and Lares skill](/skills/olares-agent-migration.zip). Choose one method.
+
+- **Lares**. Upload the extracted `olares-agent-migration` folder to `Data/lares/data/lares/skills/` in Files. Start a new chat. After backing up, say “I have backups and approve downtime and profile replacement. Use olares-agent-migration to move clawdbot to openclaw.”
+- **Computer**. Sign in to Olares CLI with access to both apps and their data. Run these Python 3 commands from the extracted `scripts` directory. On Windows, you can use `python` instead of `python3`.
+
+```bash
+python3 migrate.py openclaw status
+python3 migrate.py openclaw migrate --confirm
+```
+
+After `IMPORTED`, check `Data/openclaw/migration/result.json`, chat history, workspace files and custom skills. Review credentials, channels, schedules and skills. Some need reconfiguration. Compatible jobs and channels can start immediately. Installed packages and container environments stay behind.
+
+After a connection failure, check status first. Retry the same command once the original process has exited. Repeating a completed import preserves subsequent edits. For `REJECTED`, keep the data and contact support.
+
+To restore the destination profile, back up recent changes and run `python3 migrate.py openclaw rollback --confirm`. After `ROLLED_BACK`, the imported profile remains in `Data/openclaw/agent/rolled-back/`. The tool blocks another import to protect this archive. To use the original app, stop the new app before starting the old one. Changes do not sync back.
 
 ## Control file access
 
-In Olares Settings, go to **Applications** > **OpenClaw** > **Manage environment variables**. Enable `ALLOW_HOME_DIR_ACCESS` or `ALLOW_EXTERNAL_DIR_ACCESS` only when needed and apply the change. Basic chat requires neither permission.
+In Olares Settings, go to **Applications** > **OpenClaw (SSH)** > **Manage environment variables**. Enable `ALLOW_HOME_DIR_ACCESS` or `ALLOW_EXTERNAL_DIR_ACCESS` only when needed and apply the change. Basic chat requires neither permission.
 
 ## If the assistant does not reply
 
 - Return to **Router** > **Default models**. If `default-chat` is unavailable, wait for the selected model to start or select a running model. Retry after **Callable** appears.
-- If the web page asks for a token, check the chart version and reopen **OpenClaw** from Launchpad while signed in to Olares. Do not paste a token into chat.
+- If the web page asks for a token, check the chart version and reopen **OpenClaw (SSH)** from Launchpad while signed in to Olares. Do not paste a token into chat.

@@ -1,7 +1,7 @@
 ---
 outline: [2, 3]
-title: 将 OpenClaw 作为自托管个人 AI 助手运行 (Chart 1.x)
-description: Chart 1.x | 在 Olares 上将 OpenClaw 作为自托管个人 AI 助手运行。连接 Discord 或 Slack，同时让助手和数据保留在你的设备上。
+title: 将 OpenClaw 作为自托管个人 AI 助手运行 (clawdbot 1.x)
+description: clawdbot 1.x | 在 Olares 上将 OpenClaw 作为自托管个人 AI 助手运行。连接 Discord 或 Slack，同时让助手和数据保留在你的设备上。
 head:
   - - meta
     - name: keywords
@@ -15,10 +15,10 @@ doc_updated: "2026-12-20"
 本文档由 AI 自动翻译，仅供参考。涉及关键操作或信息时，请以[英文原文](../../use-cases/openclaw-1x.md)为准。
 :::
 
-# 将 OpenClaw 作为你的自托管个人 AI 助手运行 (Chart 1.x)
+# 将 OpenClaw 作为你的自托管个人 AI 助手运行 (clawdbot 1.x)
 
-:::warning Chart 1.x
-本文仅适用于 Chart 1.x，步骤以 1.0.57 为准。使用 Chart 2.x 时，请打开[新版教程](openclaw.md)。使用 Olares 1.12.6 时，请参阅[对应版本](openclaw-1.12.6.md)。
+:::warning clawdbot 1.x
+本文仅适用于 clawdbot 1.x，步骤以 1.0.57 为准。使用 OpenClaw (SSH) 时，请打开[新版教程](openclaw.md)。使用 Olares 1.12.6 时，请参阅[对应版本](openclaw-1.12.6.md)。
 :::
 
 OpenClaw 是一款专为本地设备设计的个人 AI 助手。它可以直接接入 Discord、Slack 等消息应用，让你在这些应用中与其交互。

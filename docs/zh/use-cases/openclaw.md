@@ -5,21 +5,21 @@ head:
   - - meta
     - name: keywords
       content: "Olares, OpenClaw, Router, default-chat, SSH 沙盒, 网页终端"
-app_version: "2.0.1"
-doc_version: "4.2"
-doc_updated: "2026-12-20"
+app_version: "1.0.0"
+doc_version: "5.0"
+doc_updated: "2026-12-22"
 ---
 
 :::warning
 本文档由 AI 自动翻译，仅供参考。涉及关键操作或信息时，请以[英文原文](../../use-cases/openclaw.md)为准。
 :::
 
-# OpenClaw 使用指南（Chart 2.x）
+# OpenClaw (SSH) 使用指南
 
-用 OpenClaw 准备聚会采购清单时，人数变了，你只要告诉它新增几位客人，就能重新计算采购量。全新安装的 Chart 2.0.1 会自动使用 Router 中的默认聊天模型。通过 Olares 网页首次聊天，可以跳过[旧版教程](openclaw-1x.md)里的初始化向导、复制 Gateway Token 和设备配对步骤。
+用 OpenClaw 准备聚会采购清单时，人数变了，你只要告诉它新增几位客人，就能重新计算采购量。全新安装的 Chart 1.0.0 会自动使用 Router 中的默认聊天模型。通过 Olares 网页首次聊天，可以跳过[旧版教程](openclaw-1x.md)里的初始化向导、复制 Gateway Token 和设备配对步骤。
 
 :::tip
-已安装 1.x？先阅读下方的升级说明并备份数据，再进行升级。
+本文适用于 **OpenClaw (SSH)**（`openclaw`）。安装后旧应用 `clawdbot` 仍然保留。需要带入旧数据时，请按下文主动迁移。
 :::
 
 ## 学习目标
@@ -40,9 +40,9 @@ doc_updated: "2026-12-20"
 
 ## 安装并打开 OpenClaw
 
-1. 在应用市场搜索 **OpenClaw**，在详情页查看 **Chart version**。下文以全新安装 Chart 2.0.1 为例。
+1. 在应用市场搜索 **OpenClaw (SSH)**，在详情页查看 **Chart version**。下文以全新安装 Chart 1.0.0 为例。
 2. 点击**获取**，然后点击**安装**。等待启动台出现 OpenClaw。
-3. 打开 **OpenClaw**，进入 **Chat**。需要查看或修改配置时，再打开 **OpenClaw CLI**。
+3. 打开 **OpenClaw (SSH)**，进入 **Chat**。需要查看或修改配置时，再打开 **OpenClaw CLI (SSH)**。
 
 :::warning
 请只打开可信文件、执行可信代码。SSH 沙盒中的代码可以在 OpenClaw 中代你执行操作。应用不会阻止沙盒连接内网服务。网页终端还可以读取凭据和修改配置。
@@ -62,7 +62,7 @@ doc_updated: "2026-12-20"
 
 ## 查看当前设置
 
-从启动台打开 **OpenClaw CLI**，逐条运行以下命令。
+从启动台打开 **OpenClaw CLI (SSH)**，逐条运行以下命令。
 
 ```bash
 openclaw config get agents.defaults.model.primary
@@ -78,11 +78,11 @@ openclaw config validate
 
 > 请叫我小林。以后列采购清单时用简短的项目符号。把这两条偏好写到 USER.md，并告诉我改了什么。
 
-打开 **OpenClaw CLI**，运行 `cd ~/.openclaw/live/workspace && ls -l USER.md IDENTITY.md SOUL.md`，再用 `cat USER.md` 查看内容。个人偏好写在 `USER.md`，助手的名字写在 `IDENTITY.md`，语气和行为边界写在 `SOUL.md`。如果没有保存，请明确指定要更新的文件。新建一段对话，看看助手是否沿用了这些偏好。
+打开 **OpenClaw CLI (SSH)**，运行 `cd ~/.openclaw/live/workspace && ls -l USER.md IDENTITY.md SOUL.md`，再用 `cat USER.md` 查看内容。个人偏好写在 `USER.md`，助手的名字写在 `IDENTITY.md`，语气和行为边界写在 `SOUL.md`。如果没有保存，请明确指定要更新的文件。新建一段对话，看看助手是否沿用了这些偏好。
 
 ## 按需配置其他功能
 
-以下操作都在 **OpenClaw CLI** 中完成。每次只配置需要的部分，无需重跑初始化向导。
+以下操作都在 **OpenClaw CLI (SSH)** 中完成。每次只配置需要的部分，无需重跑初始化向导。
 
 ### 连接消息渠道
 
@@ -104,7 +104,7 @@ Olares 网页入口通过受信任代理认证。手机客户端可能需要另�
 
 ## 重启 OpenClaw Gateway
 
-如果修改配置后提示需要重启 Gateway，请先等正在运行的任务完成。从启动台打开 **OpenClaw CLI**，执行以下命令。
+如果修改配置后提示需要重启 Gateway，请先等正在运行的任务完成。从启动台打开 **OpenClaw CLI (SSH)**，执行以下命令。
 
 ```bash
 openclaw gateway restart
@@ -114,7 +114,7 @@ openclaw gateway restart
 
 ## 让助手使用 Olares（可选）
 
-从启动台打开 **OpenClaw CLI**。应用已预装 Olares CLI 和 12 个 Olares Skills。先检查版本和技能列表。
+从启动台打开 **OpenClaw CLI (SSH)**。应用已预装 Olares CLI 和 12 个 Olares Skills。先检查版本和技能列表。
 
 ```bash
 olares-cli version
@@ -130,19 +130,33 @@ olares-cli profile whoami
 
 确认显示的是预期账号。网页终端中的 Olares CLI 和助手共用本应用的 SSH 沙盒登录状态，重启后仍保留。电脑和其他应用的登录不会自动带入。沙盒内的脚本也能使用该账号。请勿运行不可信代码。要移除授权，运行 `olares-cli profile list`，再将 `olares-cli profile remove NAME` 中的 `NAME` 替换成对应的配置名并执行。
 
-## 从 Chart 1.x 升级
+## 从旧应用迁移数据（可选）
 
-升级前，将文件管理器中的 `Data/clawdbot/` 备份到该目录以外，另存应用设置和旧安装包。先升级主实例，再逐个升级[克隆实例](../manual/olares/market/clone-apps.md)。克隆实例请用自己的应用 ID 查找目录。
+先安装并打开 **OpenClaw (SSH)**。只支持主实例 `clawdbot` 1.x → `openclaw`，不支持克隆。先备份文件管理器中的 `Data/clawdbot/`、`Data/openclaw/` 和应用设置。迁移会停止两个应用，用旧版的部分数据替换新版当前档案，并保留一份可回退的副本。两个应用的聊天记录不会合并。旧版保持停止，避免重复执行定时任务。
 
-首次启动会从 `config/` 读取支持的数据，写入 `agent/live/`。已有新档案时会跳过导入。查看 `migration/result.json`，核对历史消息、渠道、定时任务和技能。原先启用的兼容渠道和任务可能立即恢复。新数据不会写回旧目录。
+请保留两个应用。迁移要求旧版已有聊天数据库 `Data/clawdbot/config/agents/main/agent/openclaw-agent.sqlite`，快照解压后不超过 1 GiB，条目不超过 20,000。请预留额外空间用于临时副本。没有历史记录时可直接使用新版。快照可能包含密钥，请勿分享。不要同时从两个入口执行迁移。
 
-如果迁移失败，请保留原数据，查看报告的 `reason`。修正问题后停止再启动应用。遇到数据库错误或反复失败时请联系维护者。不要删除应用数据或重建克隆。需要回退时，先备份新版数据，并与维护者确认保留实例 ID 的恢复方案。
+下载并解压[迁移工具和 Lares 技能](/skills/olares-agent-migration.zip)，选择一种方式。
+
+- **Lares**。将解压后的 `olares-agent-migration` 文件夹上传到文件管理器的 `Data/lares/data/lares/skills/`，新建对话。确认备份后发送“我已备份，同意停机并替换新版档案，请用 olares-agent-migration 把 clawdbot 的数据迁移到 openclaw。”
+- **电脑**。用有权管理这两个应用和读写其数据的账号登录 Olares CLI。在解压后的 `scripts` 目录用 Python 3 运行以下命令。Windows 可将 `python3` 换成 `python`。
+
+```bash
+python3 migrate.py openclaw status
+python3 migrate.py openclaw migrate --confirm
+```
+
+看到 `IMPORTED` 后，检查 `Data/openclaw/migration/result.json`、历史对话、工作区和自定义技能。部分凭据、渠道、任务和技能可能需要重新配置。兼容的任务和渠道可能立即恢复。旧版的软件安装和容器环境不会复制。
+
+网络中断后，先查状态。确认没有迁移正在运行后，用相同命令重试。已完成的导入不会覆盖新改动。若报告为 `REJECTED`，保留数据并联系维护者。
+
+要恢复新版迁移前的档案，先备份新改动，运行 `python3 migrate.py openclaw rollback --confirm`。确认 `ROLLED_BACK` 后，导入后的档案保存在 `Data/openclaw/agent/rolled-back/`。回退后工具会阻止再次导入。若想继续使用旧版，先停止新版，再启动旧版。新改动不会同步回旧版。
 
 ## 控制文件访问
 
-在 Olares 设置中打开**应用**，选择 **OpenClaw**，进入**管理环境变量**。仅在确有需要时开启 `ALLOW_HOME_DIR_ACCESS` 或 `ALLOW_EXTERNAL_DIR_ACCESS` 并应用更改。普通聊天无需开启。
+在 Olares 设置中打开**应用**，选择 **OpenClaw (SSH)**，进入**管理环境变量**。仅在确有需要时开启 `ALLOW_HOME_DIR_ACCESS` 或 `ALLOW_EXTERNAL_DIR_ACCESS` 并应用更改。普通聊天无需开启。
 
 ## 助手没有回复怎么办？
 
 - 回到 **Router** 的 **Default models** 页面。如果 `default-chat` 不可用，等待模型启动，或选择已运行的模型。看到 **Callable** 后重新发送消息。
-- 如果页面要求输入令牌，请核对 Chart 版本，确认已登录 Olares，再从启动台重新打开 **OpenClaw**。不要把令牌粘贴到聊天框。
+- 如果页面要求输入令牌，请核对 Chart 版本，确认已登录 Olares，再从启动台重新打开 **OpenClaw (SSH)**。不要把令牌粘贴到聊天框。

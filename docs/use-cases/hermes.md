@@ -5,17 +5,17 @@ head:
   - - meta
     - name: keywords
       content: "Olares, Hermes Agent, Router, default-chat, SSH sandbox, web terminal"
-app_version: "2.0.2"
-doc_version: "4.2"
-doc_updated: "2026-12-20"
+app_version: "1.0.0"
+doc_version: "5.0"
+doc_updated: "2026-12-22"
 ---
 
-# Set up Hermes Agent on Olares (Chart 2.x)
+# Set up Hermes Agent 2 on Olares
 
-Hermes Agent can update a shopping list as you give it more information in the same conversation. A fresh installation of Chart 2.0.2 uses the chat model you choose in Router. You can start in the browser without running `hermes setup` or entering an API key. The [1.x guide](hermes-1x.md) describes an older layout with separate shortcuts.
+Hermes Agent can update a shopping list as you give it more information in the same conversation. A fresh installation of Chart 1.0.0 uses the chat model you choose in Router. You can start in the browser without running `hermes setup` or entering an API key. The [legacy hermesagent guide](hermes-1x.md) describes an older layout with separate shortcuts.
 
 :::tip
-Already using 1.x? Read the upgrade section below and back up your data before upgrading.
+This guide covers **Hermes Agent 2** (`hermesagent2`). Installing it leaves `hermesagent` untouched. See the optional transfer steps below.
 :::
 
 ## Learning objectives
@@ -36,9 +36,9 @@ Choose a model with a context window of at least 64K tokens.
 
 ## Install and open Hermes Agent
 
-1. In Market, search for **Hermes Agent**. Check **Chart version** on the app page. The steps below use a fresh installation of Chart 2.0.2.
+1. In Market, search for **Hermes Agent 2**. Check **Chart version** on the app page. The steps below use a fresh installation of Chart 1.0.0.
 2. Click **Get**, then **Install**. Wait for Hermes Agent to appear in Launchpad.
-3. Open **Hermes Agent** and start a new chat. This single shortcut also gives you access to the terminal.
+3. Open **Hermes Agent 2** and start a new chat. This single shortcut also gives you access to the terminal.
 
 :::warning
 Only open files and run code you trust. Code in the SSH sandbox can act on your behalf in Hermes Agent. The app does not block connections to internal services. The web terminal can also read credentials and change your settings.
@@ -143,26 +143,40 @@ Check the account shown. The terminal CLI and assistant share a login in this ap
 
 The Gateway API is off by default. Clients with the key and access to the endpoint can invoke the assistant and its tools, including a signed-in Olares CLI. Share the key only with trusted clients.
 
-1. Go to **Settings** > **Applications** > **Hermes Agent**. Use a password manager to generate 64 random hexadecimal characters for `GATEWAY_CHAT_KEY`. Legacy keys do not activate this API.
+1. Go to **Settings** > **Applications** > **Hermes Agent 2**. Use a password manager to generate 64 random hexadecimal characters for `GATEWAY_CHAT_KEY`. Legacy keys do not activate this API.
 2. Set `API_SERVER_ENABLED` to `true`, save and wait for the app to start. Copy the internal **Hermes Gateway API** endpoint.
 3. Configure your client.
    - **Open WebUI**. Add an OpenAI-compatible connection. Append `/v1` to the endpoint, enter the new API key and select `hermes-agent`.
    - **Hermes Workspace**. Set `HERMES_GATEWAY_URL` to the endpoint without `/v1` and `HERMES_API_TOKEN` to the key. Leave the Dashboard URL blank. This connection supports chat only. It does not sync Dashboard sessions, jobs or settings.
 4. Ask a simple arithmetic question. For a 401 error, check the key including letter case. For a 404, check the switch, key format and URL. To disable access, set the switch to `false` and save.
 
-## Upgrade from Chart 1.x
+## Transfer data from the legacy app (optional)
 
-Before upgrading, back up `Data/hermesagent/` in Files to a location outside that folder. Save the app settings and old installer separately. Upgrade the main installation first, followed by each [clone](../manual/olares/market/clone-apps.md). Use each clone's own app ID for its data folder.
+Install and open **Hermes Agent 2** first. Only the primary installations of `hermesagent` 1.x and `hermesagent2` are supported. Back up `Data/hermesagent/`, `Data/hermesagent2/` and app settings. Transfer stops both apps and replaces the destination profile with selected legacy data. It keeps a rollback copy and does not merge histories. The old app stays stopped to prevent duplicate jobs.
 
-On first start, the app reads supported data from `home/` into `agent/live/`. An existing new profile skips the import. Check `migration/result.json`, chat history, channels, schedules and skills. Compatible enabled channels and jobs can resume immediately. New changes do not sync back to the old folder.
+Keep both apps installed. Transfer requires an existing chat database at `Data/hermesagent/home/state.db`. The snapshot must fit within 1 GiB uncompressed and 20,000 entries. Allow extra storage for working copies. If you have no history, start fresh. Snapshots may contain secrets. Never share them or run both methods at once.
 
-If import fails, keep the data and check `reason` in the report. Correct the issue and stop and start the app. Contact the maintainer for database errors or repeated failures. Do not delete app data or recreate clones. Before rolling back, back up new data and confirm a recovery plan that preserves instance IDs with the maintainer.
+Download and extract the [migration tool and Lares skill](/skills/olares-agent-migration.zip). Choose one method.
+
+- **Lares**. Upload the extracted `olares-agent-migration` folder to `Data/lares/data/lares/skills/` in Files. Start a new chat. After backing up, say “I have backups and approve downtime and profile replacement. Use olares-agent-migration to move hermesagent to hermesagent2.”
+- **Computer**. Sign in to Olares CLI with access to both apps and their data. Run these Python 3 commands from the extracted `scripts` directory. On Windows, you can use `python` instead of `python3`.
+
+```bash
+python3 migrate.py hermes status
+python3 migrate.py hermes migrate --confirm
+```
+
+After `IMPORTED`, check `Data/hermesagent2/migration/result.json`, chat history, workspace files and custom skills. Review credentials, channels, schedules and skills. Some need reconfiguration. Compatible jobs and channels can start immediately. Installed packages and container environments stay behind.
+
+After a connection failure, check status first. Retry the same command once the original process has exited. Repeating a completed import preserves subsequent edits. For `REJECTED`, keep the data and contact support.
+
+To restore the destination profile, back up recent changes and run `python3 migrate.py hermes rollback --confirm`. After `ROLLED_BACK`, the imported profile remains in `Data/hermesagent2/agent/rolled-back/`. The tool blocks another import to protect this archive. To use the original app, stop the new app before starting the old one. Changes do not sync back.
 
 ## Control file access
 
-In Olares Settings, go to **Applications** > **Hermes Agent** > **Manage environment variables**. Enable `ALLOW_HOME_DIR_ACCESS` or `ALLOW_EXTERNAL_DIR_ACCESS` only when needed and apply the change. Basic chat requires neither permission.
+In Olares Settings, go to **Applications** > **Hermes Agent 2** > **Manage environment variables**. Enable `ALLOW_HOME_DIR_ACCESS` or `ALLOW_EXTERNAL_DIR_ACCESS` only when needed and apply the change. Basic chat requires neither permission.
 
 ## If the assistant does not reply
 
 - Return to **Router** > **Default models**. If `default-chat` is unavailable, wait for the selected model to start or select a running model. Retry after **Callable** appears.
-- If you cannot find **Terminal**, open a chat and expand its right sidebar. If the terminal fails to connect, reopen **Hermes Agent** from Launchpad while signed in to Olares.
+- If you cannot find **Terminal**, open a chat and expand its right sidebar. If the terminal fails to connect, reopen **Hermes Agent 2** from Launchpad while signed in to Olares.
