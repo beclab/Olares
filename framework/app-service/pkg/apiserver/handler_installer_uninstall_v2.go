@@ -131,7 +131,7 @@ func (h *Handler) deliverUninstallV2(
 	patched.Annotations[api.AppUninstallAllKey] = fmt.Sprintf("%t", opts.UninstallAll)
 	patched.Annotations[api.AppDeleteDataKey] = fmt.Sprintf("%t", opts.DeleteData)
 	var opID string
-	patched.Annotations, opID = stampDurableOperationRequest(patched.Annotations)
+	patched.Annotations, opID = stampDurableOperationRequest(patched.Annotations, req)
 
 	if err := h.ctrlClient.Patch(ctx, patched, client.MergeFrom(&am)); err != nil {
 		api.HandleError(resp, req, err)

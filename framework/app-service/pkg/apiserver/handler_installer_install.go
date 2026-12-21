@@ -553,7 +553,7 @@ func (h *installHandlerHelper) applyAppMgr(name string, extraLabels map[string]s
 		appMgr.Annotations[api.AppChartDigestKey] = h.insReq.ChartDigest
 	}
 	appMgr.Labels = labels
-	appMgr.Annotations, opID = stampDurableOperationRequest(appMgr.Annotations)
+	appMgr.Annotations, opID = stampDurableOperationRequest(appMgr.Annotations, h.req)
 
 	a, err := h.client.AppV1alpha1().ApplicationManagers().Get(h.req.Request.Context(), name, metav1.GetOptions{})
 	if err != nil {
