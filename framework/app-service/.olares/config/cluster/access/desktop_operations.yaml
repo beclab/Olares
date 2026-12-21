@@ -1,14 +1,17 @@
 apiVersion: access.olares.io/v1alpha2
 kind: AppCapabilitySet
 metadata:
-  name: desktop-operations-v1
+  name: desktop-operations-v2
   namespace: os-app-access
 spec:
   target:
     namespace: os-framework
     service: app-service
-    portName: api
     serviceAccount: app-service-runtime
+    workloadRef: {apiVersion: apps/v1, kind: StatefulSet, name: app-service}
+    portName: api
+    port: 6755
+    targetPort: 6755
   capabilities:
     - name: hami-gpu-list
       method: POST
@@ -203,12 +206,12 @@ spec:
 apiVersion: access.olares.io/v1alpha2
 kind: AppAccessPolicy
 metadata:
-  name: desktop-operations
+  name: desktop-operations-v2
   namespace: os-app-access
 spec:
   system:
     source: {namespaceType: UserSpace, application: olares-app, serviceAccount: system-frontend}
-    targetRef: desktop-operations-v1
+    targetRef: desktop-operations-v2
     capabilities:
       - hami-gpu-list
       - hami-gpu-detail

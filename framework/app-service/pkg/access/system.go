@@ -87,8 +87,11 @@ func (r SystemRelease) SystemScope(set, policy *unstructured.Unstructured, regis
 	if state != "Active" {
 		return nil, nil, fmt.Errorf("inactive or mismatched system policy")
 	}
-	source, _, _ := unstructured.NestedStringMap(policy.Object, "spec", "system", "source")
-	routes, err := systemMatches(set, policy)
+	source, err := SystemSource(policy)
+	if err != nil {
+		return nil, nil, err
+	}
+	routes, err := source.matches(set, policy)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -99,10 +102,10 @@ func (r SystemRelease) SystemScope(set, policy *unstructured.Unstructured, regis
 		}
 		valid := i.NamespaceType == "UserSpace" && i.Namespace == "user-space-"+i.Owner
 		if i.NamespaceType == "Platform" {
-			valid = i.Owner == "platform" && i.Namespace == source["namespace"] && i.Digest() == stringAt(policy, "status", "publication", "sourceDigest")
+			valid = i.Owner == "platform" && i.Namespace == source.Namespace && i.Digest() == stringAt(policy, "status", "publication", "sourceDigest")
 		}
-		if valid && i.NamespaceType == source["namespaceType"] &&
-			i.Application == source["application"] && i.Account == source["serviceAccount"] {
+		if valid && i.NamespaceType == source.NamespaceType &&
+			i.Application == source.Application && i.Account == source.Account {
 			callers = append(callers, i)
 		}
 	}
@@ -114,20 +117,21 @@ func (r SystemRelease) SystemScope(set, policy *unstructured.Unstructured, regis
 }
 
 func systemMatches(set, policy *unstructured.Unstructured) ([]HTTPMatch, error) {
-	system, _, _ := unstructured.NestedMap(policy.Object, "spec", "system")
-	source, _, _ := unstructured.NestedStringMap(system, "source")
-	names, _, _ := unstructured.NestedStringSlice(system, "capabilities")
-	if system["targetRef"] != set.GetName() || source["application"] == "" || source["serviceAccount"] == "" || source["serviceAccount"] == "default" {
+	source, err := SystemSource(policy)
+	if err != nil {
+		return nil, err
+	}
+	return source.matches(set, policy)
+}
+func (source SourceSpec) matches(set, policy *unstructured.Unstructured) ([]HTTPMatch, error) {
+	names, _, _ := unstructured.NestedStringSlice(policy.Object, "spec", "system", "capabilities")
+	if stringAt(policy, "spec", "system", "targetRef") != set.GetName() {
 		return nil, fmt.Errorf("invalid system scope")
 	}
-	rule := sourceRule{application: source["application"], account: source["serviceAccount"]}
-	switch {
-	case source["namespaceType"] == "UserSpace" && len(source) == 3:
-		rule.kind = "SystemApp"
-	case source["namespaceType"] == "Platform" && len(source) == 4 && platformIdentity(source["namespace"], rule.application, rule.account):
-		rule.kind, rule.namespace = "Platform", source["namespace"]
-	default:
-		return nil, fmt.Errorf("invalid system source")
+	rule := sourceRule{application: source.Application, account: source.Account}
+	rule.kind = "SystemApp"
+	if source.NamespaceType == "Platform" {
+		rule.kind, rule.namespace = "Platform", source.Namespace
 	}
 	return resolveFor(set, names, &rule)
 }
