@@ -1,0 +1,2 @@
+market-api-v1: [desktop-market-api, provider-market-api, gateway-market-api]
+market-charts-v1: [installer-market-charts]

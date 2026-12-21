@@ -1,0 +1,12 @@
+{{- define "traffic.receipt" -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: traffic-policy-status
+  namespace: os-app-access
+  annotations:
+    access.olares.io/network-installation: {{ .uid | quote }}
+    revision: {{ .Release.Revision | quote }}
+    access.olares.io/grant-index: {{ mustToJson .index | quote }}
+    access.olares.io/grant-installer: {{ .installer | quote }}
+{{- end -}}

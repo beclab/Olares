@@ -8,6 +8,7 @@ import (
 
 	"github.com/beclab/Olares/cli/pkg/common"
 	"github.com/beclab/Olares/cli/pkg/core/util"
+	"github.com/beclab/Olares/cli/pkg/release/traffic"
 )
 
 type Manager struct {
@@ -26,17 +27,10 @@ func (m *Manager) Package() error {
 	modules := []string{"apps", "framework", "daemon", "infrastructure", "platform", "vendor"}
 	buildTemplate := "build/base-package"
 
-	// Rebuild the generated grant directories from this release only.
-	const chart = "wizard/config/traffic-policy-controller"
-	if src, err := os.Stat(filepath.Join(buildTemplate, chart)); err != nil {
+	if src, err := os.Stat(buildTemplate); err != nil {
 		return err
-	} else if dst, err := os.Stat(filepath.Join(m.distPath, chart)); err == nil && os.SameFile(src, dst) {
-		return fmt.Errorf("package output cannot replace the traffic chart source")
-	}
-	for _, dir := range []string{"components", "builtin"} {
-		if err := util.RemoveDir(filepath.Join(m.distPath, chart, dir)); err != nil {
-			return err
-		}
+	} else if dst, e := os.Stat(m.distPath); e == nil && os.SameFile(src, dst) {
+		return fmt.Errorf("package output cannot replace the build template")
 	}
 
 	// Copy template files
@@ -62,6 +56,9 @@ func (m *Manager) Package() error {
 		}
 	}
 
+	if err := traffic.Package(m.olaresRepoRoot, m.distPath); err != nil {
+		return err
+	}
 	if err := m.packageLinkerd(); err != nil {
 		return err
 	}
@@ -119,15 +116,6 @@ func (m *Manager) packageModule(mod string) error {
 		// Package cluster CRDs
 		crdPath := filepath.Join(path, "config/cluster/crds")
 		if err := util.CopyDirectoryIfExists(crdPath, filepath.Join(m.distPath, "wizard/config/settings/templates/crds")); err != nil {
-			return err
-		}
-
-		component, err := filepath.Rel(m.olaresRepoRoot, filepath.Dir(path))
-		if err != nil {
-			return err
-		}
-		if err := util.CopyDirectoryIfExists(filepath.Join(path, "config/cluster/access"),
-			filepath.Join(m.distPath, "wizard/config/traffic-policy-controller/components", component)); err != nil {
 			return err
 		}
 

@@ -1,0 +1,121 @@
+{{- $id := include "traffic.identity" . | mustFromJson -}}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: olares-network-writer
+  annotations:
+    access.olares.io/network-installation: {{ $id.uid | quote }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [networking.k8s.io]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE, DELETE]
+        resources: [networkpolicies]
+  variables:
+    - name: managed
+      expression: >-
+        !(request.namespace in ['os-app-access','os-gpu']) &&
+        (request.namespace in ['os-network','os-framework','os-platform','os-gateway','os-mesh','os-protected'] ||
+         request.namespace.startsWith('user-space-') || request.namespace.startsWith('user-system-') ||
+         (namespaceObject != null && has(namespaceObject.metadata.labels) &&
+          ['bytetrade.io/ns-owner','bytetrade.io/ns-shared','bytetrade.io/ns-middleware',
+           'app.bytetrade.io/app-shared','applications.app.bytetrade.io/name'].exists(k,
+           k in namespaceObject.metadata.labels && namespaceObject.metadata.labels[k] != '' &&
+           (k in ['bytetrade.io/ns-owner','applications.app.bytetrade.io/name'] || namespaceObject.metadata.labels[k] == 'true'))))
+    - name: executor
+      expression: >-
+        request.userInfo.username == 'system:serviceaccount:os-app-access:olares-traffic-policy-controller'
+    - name: systemTarget
+      expression: >-
+        request.namespace in ['os-network','os-framework','os-platform','os-protected']
+    - name: helmPolicy
+      expression: >-
+        object != null && object.spec.policyTypes == ['Ingress'] &&
+        has(object.spec.ingress) && size(object.spec.ingress) > 0 &&
+        object.spec.ingress.all(r, has(r.from) && size(r.from) > 0 &&
+          r.from.all(p, !has(p.ipBlock) &&
+            ((!has(p.namespaceSelector) && has(p.podSelector)) ||
+             (has(p.namespaceSelector) &&
+              ((has(p.namespaceSelector.matchLabels) && size(p.namespaceSelector.matchLabels) > 0) ||
+               (has(p.namespaceSelector.matchExpressions) && size(p.namespaceSelector.matchExpressions) > 0)))))) &&
+        (!has(object.spec.egress) || size(object.spec.egress) == 0) &&
+        (!has(object.metadata.ownerReferences) || size(object.metadata.ownerReferences) == 0) &&
+        (!has(object.metadata.finalizers) || size(object.metadata.finalizers) == 0) &&
+        has(object.metadata.annotations) &&
+        (!has(object.metadata.labels) ||
+          object.metadata.labels[?'app.kubernetes.io/managed-by'].orValue('') != 'olares-traffic-policy-controller') &&
+        ((request.operation == 'CREATE' &&
+          object.metadata.annotations[?'helm.sh/hook'].orValue('') == 'pre-install,pre-upgrade' &&
+          object.metadata.annotations[?'helm.sh/hook-delete-policy'].orValue('before-hook-creation') == 'before-hook-creation') ||
+         (has(object.metadata.labels) &&
+          object.metadata.labels[?'app.kubernetes.io/managed-by'].orValue('') == 'Helm' &&
+          object.metadata.annotations[?'meta.helm.sh/release-name'].orValue('') in ['os-platform','os-framework'] &&
+          object.metadata.annotations[?'meta.helm.sh/release-namespace'].orValue('') ==
+            object.metadata.annotations[?'meta.helm.sh/release-name'].orValue('')))
+    - name: helmHookDelete
+      expression: >-
+        request.operation == 'DELETE' && oldObject != null && has(oldObject.metadata.annotations) &&
+        oldObject.metadata.annotations[?'helm.sh/hook'].orValue('') == 'pre-install,pre-upgrade' &&
+        oldObject.metadata.annotations[?'helm.sh/hook-delete-policy'].orValue('before-hook-creation') == 'before-hook-creation'
+    - name: underlay
+      expression: >-
+        request.namespace in ['default','kube-node-lease','kube-public','kube-system','kubekey-system',
+        'kubesphere-controls-system','kubesphere-monitoring-federated','kubesphere-monitoring-system','kubesphere-system']
+  validations:
+    - expression: >-
+        variables.executor
+        ? (request.userInfo.uid == '{{ $id.account }}' &&
+           (oldObject == null || (oldObject.spec.policyTypes == ['Ingress'] &&
+            (!has(oldObject.spec.egress) || size(oldObject.spec.egress) == 0))) &&
+           (object == null || (object.spec.policyTypes == ['Ingress'] &&
+            (!has(object.spec.egress) || size(object.spec.egress) == 0))) &&
+           (variables.underlay ? request.name == 'underlayer-system-np' :
+            (variables.managed ||
+             (request.operation == 'CREATE' && request.name == 'others-np' &&
+              !(request.namespace in ['os-app-access','os-gpu']) &&
+              namespaceObject != null && has(namespaceObject.metadata.labels) &&
+              'name' in namespaceObject.metadata.labels && namespaceObject.metadata.labels['name'] == request.namespace &&
+              !has(object.spec.podSelector.matchLabels) && !has(object.spec.podSelector.matchExpressions) &&
+              (!has(object.spec.ingress) || size(object.spec.ingress) == 0)) ||
+             (request.operation == 'UPDATE' &&
+             !(request.namespace in ['os-app-access','os-gpu']) &&
+             has(oldObject.metadata.labels) && has(oldObject.metadata.annotations) &&
+             'app.kubernetes.io/managed-by' in oldObject.metadata.labels &&
+             oldObject.metadata.labels['app.kubernetes.io/managed-by'] == 'olares-traffic-policy-controller' &&
+             'access.olares.io/network-installation' in oldObject.metadata.annotations &&
+             oldObject.metadata.annotations['access.olares.io/network-installation'] == '{{ $id.uid }}' &&
+             object.spec.podSelector == oldObject.spec.podSelector &&
+             (!has(object.spec.ingress) || size(object.spec.ingress) == 0)))) &&
+           (request.operation == 'DELETE' || (has(object.metadata.labels) &&
+            'access.olares.io/network-uid' in object.metadata.labels &&
+            object.metadata.labels['access.olares.io/network-uid'] != '' &&
+            'app.kubernetes.io/managed-by' in object.metadata.labels &&
+            object.metadata.labels['app.kubernetes.io/managed-by'] == 'olares-traffic-policy-controller' &&
+            has(object.metadata.annotations) &&
+            'access.olares.io/network-installation' in object.metadata.annotations &&
+            object.metadata.annotations['access.olares.io/network-installation'] == '{{ $id.uid }}')))
+        : ((request.userInfo.username + '|' + (has(request.userInfo.uid) ? request.userInfo.uid : '') == '{{ $id.installer }}' &&
+            variables.systemTarget &&
+            (oldObject == null || (oldObject.spec.policyTypes == ['Ingress'] &&
+             (!has(oldObject.metadata.labels) ||
+              oldObject.metadata.labels[?'app.kubernetes.io/managed-by'].orValue('') != 'olares-traffic-policy-controller') &&
+             (!has(oldObject.spec.egress) || size(oldObject.spec.egress) == 0))) &&
+            (variables.helmPolicy || variables.helmHookDelete)) ||
+           ((variables.underlay ? request.name != 'underlayer-system-np' : !variables.managed) &&
+            (object == null || !has(object.metadata.labels) ||
+             !('app.kubernetes.io/managed-by' in object.metadata.labels) ||
+             object.metadata.labels['app.kubernetes.io/managed-by'] != 'olares-traffic-policy-controller')) ||
+           (request.operation == 'DELETE' && namespaceObject != null && namespaceObject.status.phase == 'Terminating' &&
+           request.userInfo.username in ['system:serviceaccount:kube-system:namespace-controller','system:kube-controller-manager']))
+      reason: Forbidden
+      message: Managed network policies require the registered executor or an approved Helm handoff.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: olares-network-writer
+spec:
+  policyName: olares-network-writer
+  validationActions: [Deny]

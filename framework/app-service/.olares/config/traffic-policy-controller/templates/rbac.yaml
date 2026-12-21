@@ -1,0 +1,58 @@
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: traffic-policy-status
+  namespace: os-app-access
+rules:
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [traffic-policy-status]
+    verbs: [get, update]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: traffic-policy-status
+  namespace: os-app-access
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: traffic-policy-status}
+subjects:
+  - {kind: ServiceAccount, name: olares-traffic-policy-controller, namespace: os-app-access}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: olares-traffic-policy-controller
+rules:
+  - apiGroups: [""]
+    resources: [namespaces, nodes, services]
+    verbs: [get, list, watch]
+  - apiGroups: [networking.k8s.io]
+    resources: [networkpolicies]
+    verbs: [get, list, watch, create, update, delete]
+  - apiGroups: [discovery.k8s.io]
+    resources: [endpointslices]
+    verbs: [list, watch]
+  - apiGroups: [gateway.networking.k8s.io]
+    resources: [gateways]
+    verbs: [get, watch]
+  - apiGroups: [gateway.olares.io]
+    resources: [sharedrouteregistries]
+    verbs: [list, watch]
+  - apiGroups: [app.bytetrade.io]
+    resources: [applications, applicationmanagers]
+    verbs: [list, watch]
+  - apiGroups: [admissionregistration.k8s.io]
+    resources: [validatingadmissionpolicies, validatingadmissionpolicybindings]
+    resourceNames: [olares-network-writer, olares-mesh-transport, olares-wizard-entry]
+    verbs: [get]
+  - apiGroups: [authentication.k8s.io]
+    resources: [selfsubjectreviews]
+    verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: olares-traffic-policy-controller
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: olares-traffic-policy-controller}
+subjects:
+  - {kind: ServiceAccount, name: olares-traffic-policy-controller, namespace: os-app-access}
