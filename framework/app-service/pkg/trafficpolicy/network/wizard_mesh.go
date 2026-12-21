@@ -1,0 +1,115 @@
+package network
+
+import (
+	"context"
+	"fmt"
+	"net/netip"
+	"reflect"
+
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
+)
+
+const wizardGroup = "policy.linkerd.io"
+const wizardGateway = "gateway.networking.k8s.io"
+
+type wizardResource struct {
+	gvr schema.GroupVersionResource
+	obj *unstructured.Unstructured
+}
+
+func wizardObjects(namespace, owner string, uid types.UID, lan, tunnel string) []wizardResource {
+	type obj = map[string]any
+	var resources []wizardResource
+	add := func(group, version, kind, plural, name string, spec obj) {
+		u := &unstructured.Unstructured{Object: obj{"apiVersion": group + "/" + version, "kind": kind, "spec": spec}}
+		u.SetName(name)
+		u.SetNamespace(namespace)
+		u.SetLabels(map[string]string{ManagedBy: Executor})
+		u.SetOwnerReferences([]meta.OwnerReference{{APIVersion: "apps/v1", Kind: "Deployment", Name: "wizard", UID: uid}})
+		resources = append(resources, wizardResource{schema.GroupVersionResource{Group: group, Version: version, Resource: plural}, u})
+	}
+	ref := func(group, kind, name string) obj { return obj{"group": group, "kind": kind, "name": name} }
+	route := func(name string, nets, rules []any) {
+		add(wizardGroup, "v1alpha1", "NetworkAuthentication", "networkauthentications", name, obj{"networks": nets})
+		add(wizardGateway, "v1", "HTTPRoute", "httproutes", name, obj{
+			"parentRefs": []any{ref(wizardGroup, "Server", wizardPolicy)}, "rules": rules})
+		add(wizardGroup, "v1alpha1", "AuthorizationPolicy", "authorizationpolicies", name, obj{
+			"targetRef": ref(wizardGateway, "HTTPRoute", name), "requiredAuthenticationRefs": []any{ref(wizardGroup, "NetworkAuthentication", name)}})
+	}
+	rule := func(method, kind string, paths ...string) obj {
+		matches := []any{}
+		for _, path := range paths {
+			matches = append(matches, obj{"method": method, "path": obj{"type": kind, "value": path}})
+		}
+		return obj{"matches": matches}
+	}
+	// Keep the kubelet's node-side probe separate from the activation APIs.
+	nets := []any{obj{"cidr": lan}, obj{"cidr": "127.0.0.1/32"}}
+	probes := append([]any{}, nets...)
+	if ip, err := netip.ParseAddr(tunnel); err == nil && ip.Is4() && ip.IsGlobalUnicast() {
+		probes = append(probes, obj{"cidr": ip.String() + "/32"})
+	}
+	route("wizard-entry-index", probes, []any{rule("GET", "Exact", "/"), rule("HEAD", "Exact", "/")})
+	const assets = "^/((js|css|img|icons|fonts|auth/icons)/([a-zA-Z0-9_@-]+/)*[a-zA-Z0-9_@-][a-zA-Z0-9_.@-]*[.](js|css|png|jpg|jpeg|svg|webp|ico|woff2?|ttf|wasm)|[a-f0-9]{32}[.]js)$"
+	reads := []string{"/bfl/info/v1/olares-info", "/bfl/backend/v1/ip", "/bfl/settings/v1alpha1/ssl/task-state"}
+	posts := []string{"/bfl/settings/v1alpha1/activate", "/api/firstfactor", "/api/secondfactor/totp", "/api/refresh", "/server", "/server/"}
+	password := "/bfl/iam/v1alpha1/users/" + owner + "/password"
+	route(wizardPolicy, nets, []any{
+		rule("GET", "Exact", "/index.html", "/favicon.ico"), rule("GET", "RegularExpression", assets), rule("HEAD", "RegularExpression", assets),
+		rule("GET", "Exact", reads...), rule("POST", "Exact", posts...), rule("PUT", "Exact", password),
+		rule("OPTIONS", "Exact", append(reads, password)...), rule("OPTIONS", "Exact", "/bfl/settings/v1alpha1/activate", "/server", "/server/"),
+	})
+	// Install the deny-by-default Server last to preserve probe availability.
+	add(wizardGroup, "v1beta3", "Server", "servers", wizardPolicy, obj{"port": int64(80), "proxyProtocol": "HTTP/1", "accessPolicy": "deny", "podSelector": obj{"matchLabels": obj{"app": "wizard", "linkerd.io/control-plane-ns": "os-mesh"}}})
+	return resources
+}
+
+// Only create missing resources. Never adopt a foreign policy or merge
+// arbitrary live routes into the approved manifest.
+func (e *executor) ensureWizard(ctx context.Context, objects []wizardResource, open bool) (bool, error) {
+	accepted := true
+	for _, item := range objects {
+		want := item.obj
+		api := e.mesh.Resource(item.gvr).Namespace(want.GetNamespace())
+		live, err := api.Get(ctx, want.GetName(), meta.GetOptions{})
+		if apierrors.IsNotFound(err) {
+			if open {
+				return false, nil
+			}
+			live, err = api.Create(ctx, want, meta.CreateOptions{})
+		}
+		if err != nil {
+			return false, err
+		}
+		if live.GetDeletionTimestamp() != nil || live.GetLabels()[ManagedBy] != Executor || !reflect.DeepEqual(live.GetOwnerReferences(), want.GetOwnerReferences()) || !reflect.DeepEqual(live.Object["spec"], want.Object["spec"]) {
+			return false, fmt.Errorf("wizard entry conflict: %s/%s", want.GetKind(), want.GetName())
+		}
+		if want.GetKind() == "HTTPRoute" && !wizardAccepted(live) {
+			accepted = false
+		}
+	}
+	return accepted, nil
+}
+
+func wizardAccepted(route *unstructured.Unstructured) bool {
+	parents, _, _ := unstructured.NestedSlice(route.Object, "status", "parents")
+	for _, v := range parents {
+		p, _ := v.(map[string]any)
+		parent, _, _ := unstructured.NestedMap(p, "parentRef")
+		if p["controllerName"] != "linkerd.io/policy-controller" || parent["name"] != wizardPolicy || parent["group"] != wizardGroup || parent["kind"] != "Server" || (parent["namespace"] != nil && parent["namespace"] != route.GetNamespace()) {
+			continue
+		}
+		conditions, _, _ := unstructured.NestedSlice(p, "conditions")
+		for _, raw := range conditions {
+			c, _ := raw.(map[string]any)
+			if c["type"] == "Accepted" && c["status"] == "True" && (c["observedGeneration"] == nil || c["observedGeneration"] == route.GetGeneration()) {
+				return true
+			}
+		}
+	}
+	return false
+}

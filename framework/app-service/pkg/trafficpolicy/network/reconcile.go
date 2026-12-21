@@ -224,6 +224,16 @@ func MatchesTransportException(p *net.NetworkPolicy) bool {
 	}
 	var want net.NetworkPolicy
 	rule := p.Spec.Ingress[0]
+	if p.Name == wizardPolicy {
+		if len(rule.From) != 1 || rule.From[0].IPBlock == nil {
+			return false
+		}
+		cidr := rule.From[0].IPBlock.CIDR
+		if !validLAN(cidr) || !strings.HasPrefix(p.Namespace, "user-space-") {
+			return false
+		}
+		return equality.Semantic.DeepEqual(p.Spec, wizardIngress(p.Namespace, cidr).Spec)
+	}
 	switch p.Namespace + "/" + p.Name {
 	case "os-framework/files-np":
 		want = c.policies["files-np"]
