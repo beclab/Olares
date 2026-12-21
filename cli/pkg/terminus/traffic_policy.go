@@ -69,7 +69,11 @@ func (t *InstallTrafficPolicy) Execute(runtime connector.Runtime) error {
 	if err != nil {
 		return err
 	}
-	if err = utils.UpgradeCharts(ctx, config, settings, policy.Chart, chartPath, "", policy.Namespace, rollout.Values(), false); err != nil {
+	values := rollout.Values()
+	if t.KubeConf.Arg.User != nil && t.KubeConf.Arg.User.UserName != "" {
+		values["wizardNamespace"] = "user-space-" + t.KubeConf.Arg.User.UserName
+	}
+	if err = utils.UpgradeCharts(ctx, config, settings, policy.Chart, chartPath, "", policy.Namespace, values, false); err != nil {
 		return err
 	}
 	if err := rollout.Wait(ctx, k, version); err != nil {
