@@ -132,7 +132,7 @@ func entryDependencies(ctx context.Context, c client.Reader, r *srr.SharedRouteR
 	if issues, e := json.UnmarshalStrict([]byte(data), &b); e != nil || len(issues) > 0 || grant.GetDeletionTimestamp() != nil || grant.GetUID() == "" || b.GrantUID != grant.GetUID() || grant.GetAnnotations()[access.InstallationKey] != string(pin) {
 		return entryPlan{}, fmt.Errorf("invalid Entry enrollment")
 	}
-	plan, err := b.compile(r, now)
+	plan, err := b.compileWithGrants(r, now, func(name string) (access.SystemRelease, error) { return access.ReadGatewayRelease(ctx, c, pin, name) })
 	if err != nil {
 		return entryPlan{}, err
 	}
