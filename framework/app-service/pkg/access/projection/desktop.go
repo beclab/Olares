@@ -22,15 +22,15 @@ const DesktopReadPath = "/app-service/v1/systemenvs"
 const BFLListPath = "/app-service/v1/tenant/apps"
 
 type systemRead struct {
-	policy, set, application, account, path string
+	policy, application, account, path string
 }
 
 func DesktopOwner(ctx context.Context, reader client.Reader, pin types.UID, peer string, now time.Time) string {
-	return (systemRead{"desktop-read-system-envs", "app-service-api-v1", "olares-app", "system-frontend", DesktopReadPath}).owner(ctx, reader, pin, peer, now)
+	return (systemRead{"desktop-read-system-envs", "olares-app", "system-frontend", DesktopReadPath}).owner(ctx, reader, pin, peer, now)
 }
 
 func BFLOwner(ctx context.Context, reader client.Reader, pin types.UID, peer string, now time.Time) string {
-	return (systemRead{"bfl-list-own-apps", "bfl-app-list-v1", "bfl", "bytetrade-controller", BFLListPath}).owner(ctx, reader, pin, peer, now)
+	return (systemRead{"bfl-list-own-apps", "bfl", "bytetrade-controller", BFLListPath}).owner(ctx, reader, pin, peer, now)
 }
 
 // owner resolves a verified mesh identity, never an HTTP user claim.
@@ -45,7 +45,7 @@ func (read systemRead) owner(ctx context.Context, reader client.Reader, pin type
 // DesktopOperationOwner checks this tenant's publication and a specific
 // operation. A grant for a different path on the same listener is insufficient.
 func DesktopOperationOwner(ctx context.Context, reader client.Reader, pin types.UID, peer, method, path string, now time.Time) string {
-	read := systemRead{policy: "desktop-operations", set: "desktop-operations-v1", application: "olares-app", account: "system-frontend"}
+	read := systemRead{policy: "desktop-operations", application: "olares-app", account: "system-frontend"}
 	return read.authorize(ctx, reader, pin, peer, now, func(matches []access.HTTPMatch) bool {
 		for _, match := range matches {
 			if match.Method != method {
@@ -88,21 +88,24 @@ func (read systemRead) authorize(ctx context.Context, reader client.Reader, pin 
 		reader.Get(ctx, client.ObjectKey{Namespace: name, Name: read.account}, &sa) != nil || sa.UID == "" || sa.DeletionTimestamp != nil {
 		return ""
 	}
-	live := func(kind, key string) *unstructured.Unstructured {
-		o := &unstructured.Unstructured{}
-		o.SetAPIVersion(access.Group + "/" + access.Version)
-		o.SetKind(kind)
-		if reader.Get(ctx, client.ObjectKey{Namespace: access.Namespace, Name: key}, o) != nil {
-			return nil
-		}
-		return o
-	}
-	set, policy := live("AppCapabilitySet", read.set), live("AppAccessPolicy", read.policy)
-	target, err := access.PublishedReceiver(set)
-	if err != nil || target.Namespace != "os-framework" || target.Service != "app-service" || target.Account != "app-service-runtime" || target.PortName != "api" || target.Port != 6755 || target.TargetPort != 6755 || !fences[target.Namespace].Mesh || target.NamespaceUID != fences[target.Namespace].UID {
+	release, err := access.ReadActiveRelease(ctx, reader, pin, read.policy)
+	if err != nil {
 		return ""
 	}
-	release := access.SystemRelease{Set: set, Policy: policy}
+	set, policy := release.Set, release.Policy
+	spec, err := access.Target(set)
+	if err != nil {
+		return ""
+	}
+	target, err := access.PublishedReceiver(set)
+	if err != nil || target.Namespace != "os-framework" || target.Service != "app-service" ||
+		target.Account != "app-service-runtime" || target.PortName != "api" || !fences[target.Namespace].Mesh ||
+		target.NamespaceUID != fences[target.Namespace].UID {
+		return ""
+	}
+	if spec.Workload == nil && (target.Port != 6755 || target.TargetPort != 6755) {
+		return ""
+	}
 	ids, current := release.ObservedBindings(now)
 	if !current || ids[name] == "" {
 		return ""

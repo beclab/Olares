@@ -207,13 +207,12 @@ func (c Catalog) CheckSources(set *unstructured.Unstructured, target Receiver) e
 		if name == set.GetName() || (Published(set) && !Published(other)) {
 			continue
 		}
-		if stringAt(other, "spec", "target", "namespace") != target.Namespace ||
-			stringAt(other, "spec", "target", "service") != target.Service {
+		if stringAt(other, "spec", "target", "namespace") != target.Namespace {
 			continue
 		}
-		if stringAt(other, "spec", "target", "portName") != target.PortName {
+		if stringAt(other, "spec", "target", "service") != target.Service || stringAt(other, "spec", "target", "portName") != target.PortName {
 			receiver, err := PublishedReceiver(other)
-			if err != nil || receiver.TargetPort != target.TargetPort {
+			if err != nil || receiver.NamespaceUID != target.NamespaceUID || receiver.WorkloadUID != target.WorkloadUID || receiver.TargetPort != target.TargetPort {
 				continue
 			}
 		}

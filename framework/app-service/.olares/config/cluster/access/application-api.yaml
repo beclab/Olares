@@ -1,8 +1,15 @@
 apiVersion: access.olares.io/v1alpha2
 kind: AppCapabilitySet
-metadata: {name: platform-app-api-v1, namespace: os-app-access}
+metadata: {name: platform-app-api-v2, namespace: os-app-access}
 spec:
-  target: {namespace: os-framework, service: app-service, portName: api, serviceAccount: app-service-runtime}
+  target:
+    namespace: os-framework
+    service: app-service
+    serviceAccount: app-service-runtime
+    workloadRef: {apiVersion: apps/v1, kind: StatefulSet, name: app-service}
+    portName: api
+    port: 6755
+    targetPort: 6755
   capabilities:
     - name: market-chart-admins
       method: GET
@@ -115,12 +122,17 @@ spec:
 ---
 apiVersion: access.olares.io/v1alpha2
 kind: AppAccessPolicy
-metadata: {name: market-application-api, namespace: os-app-access}
+metadata: {name: market-application-api-v2, namespace: os-app-access}
 spec:
   desiredState: Active
   system:
-    source: {namespaceType: Platform, namespace: os-framework, application: market-deployment, serviceAccount: market-sa}
-    targetRef: platform-app-api-v1
+    source:
+      namespaceType: Platform
+      namespace: os-framework
+      application: market-deployment
+      serviceAccount: market-sa
+      workloadRef: {apiVersion: apps/v1, kind: Deployment, name: market-deployment}
+    targetRef: platform-app-api-v2
     capabilities:
       - market-chart-admins
       - market-cluster-apps
@@ -142,11 +154,24 @@ spec:
 ---
 apiVersion: access.olares.io/v1alpha2
 kind: AppAccessPolicy
-metadata: {name: gateway-application-api, namespace: os-app-access}
+metadata: {name: gateway-application-api-v2, namespace: os-app-access}
 spec:
   desiredState: Active
   system:
-    source: {namespaceType: Platform, namespace: os-gateway, application: app-gateway, serviceAccount: app-gateway-proxy}
-    targetRef: platform-app-api-v1
+    source:
+      namespaceType: Platform
+      namespace: os-gateway
+      application: app-gateway
+      serviceAccount: app-gateway-proxy
+      workloadRef:
+        apiVersion: apps/v1
+        kind: Deployment
+        selector:
+          matchLabels:
+            gateway.envoyproxy.io/owning-gateway-name: app-gateway
+            gateway.envoyproxy.io/owning-gateway-namespace: os-gateway
+            app.kubernetes.io/managed-by: envoy-gateway
+            app.kubernetes.io/component: proxy
+    targetRef: platform-app-api-v2
     capabilities:
       - settings-system-envs-gateway-save
