@@ -1,0 +1,51 @@
+# Keep browser grants separate from device and lifecycle operations.
+apiVersion: access.olares.io/v1alpha2
+kind: AppCapabilitySet
+metadata: {name: settings-vault-v1, namespace: os-app-access}
+spec:
+  target: {namespace: os-framework, service: vault-server, portName: admin, serviceAccount: bfl-vault}
+  capabilities:
+    - name: trust-device
+      method: GET
+      pathType: RegularExpression
+      path: '^/vault/trust_device/[a-z0-9]([-a-z0-9]*[a-z0-9])?$'
+      allowedSources:
+        - {type: Platform, namespace: os-gateway, application: app-gateway, serviceAccount: app-gateway-proxy}
+        # user-service assembles /api/device/vault for its own tenant.
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: user-delete
+      method: POST
+      pathType: Exact
+      path: '/callback/delete'
+      allowedSources:
+        - {type: Platform, namespace: os-framework, application: tapr-sysevent, serviceAccount: tapr-sysevent}
+---
+apiVersion: access.olares.io/v1alpha2
+kind: AppAccessPolicy
+metadata: {name: gateway-settings-vault, namespace: os-app-access}
+spec:
+  desiredState: Active
+  system:
+    source: {namespaceType: Platform, namespace: os-gateway, application: app-gateway, serviceAccount: app-gateway-proxy}
+    targetRef: settings-vault-v1
+    capabilities: [trust-device]
+---
+apiVersion: access.olares.io/v1alpha2
+kind: AppAccessPolicy
+metadata: {name: desktop-vault-devices, namespace: os-app-access}
+spec:
+  desiredState: Active
+  system:
+    source: {namespaceType: UserSpace, application: olares-app, serviceAccount: system-frontend}
+    targetRef: settings-vault-v1
+    capabilities: [trust-device]
+---
+apiVersion: access.olares.io/v1alpha2
+kind: AppAccessPolicy
+metadata: {name: sysevent-vault-users, namespace: os-app-access}
+spec:
+  desiredState: Active
+  system:
+    source: {namespaceType: Platform, namespace: os-framework, application: tapr-sysevent, serviceAccount: tapr-sysevent}
+    targetRef: settings-vault-v1
+    capabilities: [user-delete]

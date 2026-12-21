@@ -2,41 +2,63 @@
      canonical spec hashes. Publication and revocation stay with the guard. */}}
 {{- define "traffic.grants" -}}
 {{- $objects := dict -}}
-{{- $core := dict -}}
 {{- $files := .root.Files -}}
-{{- if not ($files.Glob "builtin/*.yaml") }}{{ fail "missing built-in access rules" }}{{ end -}}
-{{- range $pattern := list "builtin/*.yaml" "components/**/*.yaml" -}}
-  {{- range $path, $_ := $files.Glob $pattern -}}
-    {{- range $raw := regexSplit "(?m)^---[ \\t]*\\r?$" ($files.Get $path) -1 -}}
-      {{- if trim $raw -}}
-        {{- $o := fromYaml $raw -}}
-        {{- if or $o.Error (ne $o.apiVersion "access.olares.io/v1alpha2") (not (has $o.kind (list "AppCapabilitySet" "AppAccessPolicy")))
-            (not $o.metadata.name) (ne $o.metadata.namespace "os-app-access") (not $o.spec)
-            (ne (len $o) 4) (ne (len $o.metadata) 2) -}}
-          {{- fail (printf "invalid access declaration in %s" $path) -}}
-        {{- end -}}
-        {{- $key := printf "%s/%s" $o.kind $o.metadata.name -}}
-        {{- if hasKey $objects $key }}{{ fail (printf "duplicate access declaration %s" $key) }}{{ end -}}
-        {{- if eq $o.kind "AppCapabilitySet" -}}
-          {{- range $c := $o.spec.capabilities -}}
-            {{- if not (hasKey $c "pathType") }}{{ $_ := set $c "pathType" "Exact" }}{{ end -}}
-          {{- end -}}
-        {{- else if or (not $o.spec.system) (hasKey $o.spec "requestRef") (ne $o.spec.desiredState "Active") -}}
-          {{- fail (printf "invalid system policy %s" $key) -}}
-        {{- end -}}
-        {{- $_ := set $objects $key $o -}}
-        {{- $_ := set $core $key (hasPrefix "builtin/" $path) -}}
+{{- range $path, $_ := $files.Glob "components/**/*.yaml" -}}
+  {{- range $raw := regexSplit "(?m)^---[ \\t]*\\r?$" ($files.Get $path) -1 -}}
+    {{- if trim $raw -}}
+      {{- $o := fromYaml $raw -}}
+      {{- if or $o.Error (ne $o.apiVersion "access.olares.io/v1alpha2") (not (has $o.kind (list "AppCapabilitySet" "AppAccessPolicy")))
+          (not $o.metadata.name) (ne $o.metadata.namespace "os-app-access") (not $o.spec)
+          (ne (len $o) 4) (ne (len $o.metadata) 2) -}}
+        {{- fail (printf "invalid access declaration in %s" $path) -}}
       {{- end -}}
+      {{- $key := printf "%s/%s" $o.kind $o.metadata.name -}}
+      {{- if hasKey $objects $key }}{{ fail (printf "duplicate access declaration %s" $key) }}{{ end -}}
+      {{- if eq $o.kind "AppCapabilitySet" -}}
+        {{- range $c := $o.spec.capabilities -}}
+          {{- if not (hasKey $c "pathType") }}{{ $_ := set $c "pathType" "Exact" }}{{ end -}}
+        {{- end -}}
+      {{- else if or (not $o.spec.system) (hasKey $o.spec "requestRef") (ne $o.spec.desiredState "Active") -}}
+        {{- fail (printf "invalid system policy %s" $key) -}}
+      {{- end -}}
+      {{- $_ := set $objects $key $o -}}
     {{- end -}}
   {{- end -}}
 {{- end -}}
-{{- $used := dict -}}
+{{- /* Installation dependencies are identified by CR name, independent of
+       packaging paths and document order. Additional grants are optional. */ -}}
+{{- $required := dict
+    "app-service-api-v1" (list "desktop-read-system-envs")
+    "auth-api-v1" (list "vault-auth-access" "gateway-auth-access" "provider-auth-access"
+                       "login-auth-access" "wizard-auth-access" "desktop-auth-access" "launcher-auth-access")
+    "bfl-app-list-v1" (list "bfl-list-own-apps")
+    "desktop-operations-v1" (list "desktop-operations" "market-progress")
+    "market-api-v1" (list "desktop-market-api" "provider-market-api" "gateway-market-api")
+    "market-charts-v1" (list "installer-market-charts")
+    "platform-app-api-v1" (list "market-application-api" "gateway-application-api")
+    "settings-secrets-v1" (list "gateway-settings-secrets" "desktop-secret-workspace"
+                               "integration-secret-read" "sysevent-secret-users")
+    "settings-vault-v1" (list "gateway-settings-vault" "desktop-vault-devices" "sysevent-vault-users")
+    "vault-rpc-v1" (list "desktop-vault" "wizard-vault")
+-}}
+{{- $core := dict -}}
+{{- range $set, $policies := $required -}}
+  {{- $key := printf "AppCapabilitySet/%s" $set -}}
+  {{- if not (hasKey $objects $key) }}{{ fail (printf "missing required access declaration %s" $key) }}{{ end -}}
+  {{- $_ := set $core $key true -}}
+  {{- range $name := $policies -}}
+    {{- $policy := printf "AppAccessPolicy/%s" $name -}}
+    {{- $o := index $objects $policy -}}
+    {{- if not $o }}{{ fail (printf "missing required access declaration %s" $policy) }}{{ end -}}
+    {{- if ne $o.spec.system.targetRef $set }}{{ fail (printf "expected %s to target %s" $policy $set) }}{{ end -}}
+    {{- $_ := set $core $policy true -}}
+  {{- end -}}
+{{- end -}}
 {{- range $key, $o := $objects -}}
   {{- if eq $o.kind "AppAccessPolicy" -}}
     {{- $ref := printf "AppCapabilitySet/%s" $o.spec.system.targetRef -}}
     {{- $target := index $objects $ref -}}
-    {{- if or (not $target) (and (index $core $key) (not (index $core $ref))) }}{{ fail (printf "invalid target for %s" $key) }}{{ end -}}
-    {{- $_ := set $used $ref true -}}
+    {{- if not $target }}{{ fail (printf "invalid target for %s" $key) }}{{ end -}}
     {{- $available := list -}}
     {{- range $cap := $target.spec.capabilities }}{{ $available = append $available $cap.name }}{{ end -}}
     {{- range $cap := $o.spec.system.capabilities -}}
@@ -51,8 +73,7 @@
   {{- if $raw }}{{ $pins = mustFromJson $raw }}{{ end -}}
 {{- end -}}
 {{- range $key, $o := $objects -}}
-  {{- if and (eq $o.kind "AppCapabilitySet") (index $core $key) (not (hasKey $used $key)) }}{{ fail (printf "unused core set %s" $key) }}{{ end -}}
-  {{- $entry := dict "hash" (mustToJson $o.spec | sha256sum) "core" (index $core $key) -}}
+  {{- $entry := dict "hash" (mustToJson $o.spec | sha256sum) "core" (hasKey $core $key) -}}
   {{- $ids := default dict (index $pins (ternary "sets" "policies" (eq $o.kind "AppCapabilitySet"))) -}}
   {{- $id := index $ids $o.metadata.name -}}
   {{- if $id -}}
