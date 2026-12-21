@@ -86,7 +86,7 @@ func (a Authority) Admit(ctx context.Context, r Registry, req admission.Admissio
 	if obj.UnmarshalJSON(req.Object.Raw) != nil || obj.GetName() == "" || obj.GetName() != req.Name || len(obj.GetOwnerReferences()) != 0 || len(obj.GetFinalizers()) != 0 {
 		return false
 	}
-	if req.SubResource == "" && req.Operation == admission.Create && a.inventory.pin(obj) != "" {
+	if req.SubResource == "" && req.Operation == admission.Create && (a.inventory.pin(obj) != "" || !declared(obj)) {
 		return false
 	}
 	if req.SubResource == "" && helmOwner(obj) && (req.Operation == admission.Create || !administrator(req)) {

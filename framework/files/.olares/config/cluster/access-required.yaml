@@ -1,1 +1,12 @@
-files-internal-v1: [installer-files-cache, files-node-cache, sysevent-files-users]
+schemaVersion: 2
+grants:
+  files-internal-v2: [installer-files-cache-v2, files-node-cache-v2, sysevent-files-users-v2]
+receivers:
+  - phases: [install, upgrade]
+    namespace: os-framework
+    service: files-desktop
+    serviceAccount: files-server
+    workloadRef: {apiVersion: apps/v1, kind: DaemonSet, name: files}
+    portName: http
+    port: 8189
+    targetPort: 8189
