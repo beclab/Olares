@@ -19,7 +19,6 @@ const (
 	vpnCIDR                  = "100.64.0.0/16"
 	autheliaClusterPrefix    = "authelia_backend"
 	autheliaHostFormat       = "authelia-backend.user-system-%s.svc.cluster.local"
-	fileserverHostFormat     = "files-%s.user-system-%s.svc.cluster.local"
 	autheliaPort             = uint32(9091)
 	autheliaVerifyPathPrefix = "/api/verify/"
 	registryTokenCluster     = "system_registry_token"
@@ -38,69 +37,6 @@ const (
 	systemServicePriority = 100
 )
 
-var nodeLocationPrefixes = []string{
-	"/api/resources/cache/",
-	"/api/preview/cache/",
-	"/api/raw/cache/",
-	"/api/tree/cache/",
-	"/api/resources/external/",
-	"/api/preview/external/",
-	"/api/raw/external/",
-	"/api/tree/external/",
-	"/api/mount/",
-	"/api/unmount/external/",
-	"/api/smb_history/",
-	"/upload/upload-link/",
-	"/upload/file-uploaded-bytes/",
-	"/api/paste/",
-	"/videos/",
-	"/api/md5/cache/",
-	"/api/md5/external/",
-	"/api/permission/cache/",
-	"/api/permission/external/",
-	"/api/task/",
-	"/api/archive/",
-	// Shares made on a node's own storage: the node checks and marks the
-	// directory, which only it can see.
-	"/api/share/share_path/cache/",
-	"/api/share/share_path/external/",
-	"/api/share/get_share_internal_smb/cache/",
-	"/api/share/get_share_internal_smb/external/",
-}
-
-var masterLocationPrefixes = []string{
-	"/api/resources/cache/",
-	"/api/preview/cache/",
-	"/api/resources/external/",
-	"/api/preview/external/",
-	"/api/paste/",
-	"/api/task/",
-	"/api/repos/",
-	"/seafhttp/",
-	"/api/resources/share/",
-	"/api/preview/share/",
-	"/api/tree/share/",
-	"/api/raw/share/",
-	"/api/resources/sync/",
-	"/api/preview/sync/",
-	"/api/tree/sync/",
-	"/api/raw/sync/",
-	"/api/md5/sync/",
-	"/api/sync/account/info/",
-	"/api/search/sync_search/",
-	// The rest of the share API: creating, changing and removing a Sync
-	// share talks to Seafile, which only the master's files can reach.
-	// Shares on node-local storage are matched above, by node.
-	"/api/share/",
-}
-
-var nodeRegexSharePrefixes = []string{
-	"/api/resources/share/",
-	"/api/preview/share/",
-	"/api/tree/share/",
-	"/api/raw/share/",
-}
-
 type systemServiceDef struct {
 	Name      string
 	SvcFormat string
@@ -112,10 +48,47 @@ var systemServices = []systemServiceDef{
 	{Name: "wizard", SvcFormat: "wizard.%s.svc.cluster.local"},
 }
 
-var fileserverPatchApps = map[string]bool{
+// filesCORSApps are the app entrances whose vhost gets Envoy-level CORS
+// response headers (see ir.VirtualHostIR.IsFileserver).
+var filesCORSApps = map[string]bool{
 	"files":    true,
 	"settings": true,
 }
+
+// filesAPIPrefixes are the Files API paths each files/settings entrance sends
+// straight to the user's system-server, which authorizes the request (via the
+// X-Provider-Proxy provider ref) and forwards it to files-service. The table
+// is node-free: Files pods forward between nodes themselves.
+var filesAPIPrefixes = map[string][]string{
+	"files": {
+		"/api/",
+		"/upload/",
+		"/videos/",
+		"/seafhttp/",
+		"/provider/",
+		"/share_link",
+	},
+	// What the settings app calls on its own origin: directory listings
+	// (developer logs, knowledge sources) and wallpaper previews. Choosing a
+	// folder opens the picker on the files entrance instead (TermiPass
+	// utils/files/picker.ts), so its Files paths need no route here.
+	"settings": {
+		"/api/resources/",
+		"/api/preview/",
+	},
+}
+
+// filesAPIMethods limits an entrance's Files routes to these request
+// methods (an Envoy safe regex on :method). Settings only reads Files; any
+// other method falls through to the default route.
+var filesAPIMethods = map[string]string{
+	"settings": "GET|HEAD",
+}
+
+const (
+	filesSystemServerHostFormat = "system-server.user-system-%s.svc.cluster.local"
+	filesSystemServerPort       = uint32(28080)
+)
 
 type Config struct {
 	SSLServerPort      int
@@ -625,15 +598,13 @@ func (t *Translator) buildAppVirtualHosts(user *message.UserInfo, app *message.A
 			UserZone:              zone,
 			UserName:              user.Name,
 			// Only the (files,settings apps) vhost needs Envoy-level CORS
-			IsFileserver: fileserverPatchApps[prefix],
+			IsFileserver: filesCORSApps[prefix],
 			Priority:     systemAppPriority(app.Name),
 		}
 
 		var routes []*ir.HTTPRouteIR
 
-		if fileserverPatchApps[prefix] {
-			routes = append(routes, t.buildFileserverRoutes(user, clusterSet)...)
-		}
+		routes = append(routes, buildFilesAPIRoutes(user, prefix, clusterSet)...)
 
 		if user.DenyAll &&
 			app.IsSysApp &&
@@ -693,95 +664,40 @@ func buildAppExtAuthConfig(user *message.UserInfo) *ir.ExtAuthConfigIR {
 	}
 }
 
-func (t *Translator) buildFileserverRoutes(user *message.UserInfo, clusterSet map[string]*ir.ClusterIR) []*ir.HTTPRouteIR {
-	var routes []*ir.HTTPRouteIR
-
-	autheliaClName := fmt.Sprintf("%s_%s", autheliaClusterPrefix, user.Name)
-	extAuthCfg := &ir.ExtAuthConfigIR{
-		Cluster:    autheliaClName,
-		PathPrefix: autheliaVerifyPathPrefix,
-		RequestHeaders: []string{
-			"X-Original-URL",
-			"X-Original-Method",
-			"X-Forwarded-For",
-			"X-BFL-USER",
-			"X-Authorization",
-			"Cookie",
-		},
+// buildFilesAPIRoutes returns the Files API routes for a files/settings
+// entrance (nil for any other entrance). They all go to the user's
+// system-server, with X-Provider-Proxy naming the provider "files.<user>"
+// (ref <user>/files), and are emitted before the vhost's default route.
+func buildFilesAPIRoutes(user *message.UserInfo, app string, clusterSet map[string]*ir.ClusterIR) []*ir.HTTPRouteIR {
+	prefixes := filesAPIPrefixes[app]
+	if len(prefixes) == 0 {
+		return nil
 	}
-
-	// Pass 1: node-scoped routes for every node. These carry the node name in
-	// the path (e.g. /api/resources/external/<node>/ or the regex share form
-	// ^/api/resources/share/<node>_.*) and are the MORE SPECIFIC matches.
-	//
-	// They MUST all be emitted before the master's generic catch-all prefixes
-	// (pass 2), because Envoy evaluates routes top-to-bottom and stops at the
-	// first match. A generic master prefix like /api/resources/external/ is a
-	// strict prefix of /api/resources/external/<node>/, so if it came first it
-	// would swallow every non-master node's request and misroute it to the
-	// master node. The old single-pass loop emitted the master routes right
-	// after the master node's own scoped routes, which — since FileserverNodes
-	// is sorted by name and the master usually sorts first — placed them ahead
-	// of later nodes' scoped routes and caused exactly that misrouting.
-	for _, node := range user.FileserverNodes {
-		proxyCluster := fmt.Sprintf("files_%s_%s", user.Name, node.NodeName)
-		proxyHost := fmt.Sprintf(fileserverHostFormat, node.NodeName, user.Name)
-		clusterSet[proxyCluster] = &ir.ClusterIR{
-			Name: proxyCluster, Host: proxyHost, Port: 28080, UseDNS: true,
-		}
-
-		for _, pfx := range nodeLocationPrefixes {
-			routes = append(routes, &ir.HTTPRouteIR{
-				Name:       fmt.Sprintf("files_node_%s_%s_%s", user.Name, node.NodeName, sanitizeName(pfx)),
-				PathPrefix: fmt.Sprintf("%s%s/", pfx, node.NodeName),
-				Cluster:    proxyCluster,
-				RequestHeaders: map[string]string{
-					"X-Terminus-Node":  node.NodeName,
-					"X-Provider-Proxy": proxyHost,
-				},
-				ExtAuth:          extAuthCfg,
-				WebSocketUpgrade: true,
-			})
-		}
-
-		for _, pfx := range nodeRegexSharePrefixes {
-			routes = append(routes, &ir.HTTPRouteIR{
-				Name:      fmt.Sprintf("files_node_%s_%s_share_%s", user.Name, node.NodeName, sanitizeName(pfx)),
-				PathRegex: fmt.Sprintf("^%s%s_.*", pfx, node.NodeName),
-				Cluster:   proxyCluster,
-				RequestHeaders: map[string]string{
-					"X-Terminus-Node":  node.NodeName,
-					"X-Provider-Proxy": proxyHost,
-				},
-				ExtAuth:          extAuthCfg,
-				WebSocketUpgrade: true,
-			})
-		}
+	clusterName := "files_" + user.Name
+	clusterSet[clusterName] = &ir.ClusterIR{
+		Name:   clusterName,
+		Host:   fmt.Sprintf(filesSystemServerHostFormat, user.Name),
+		Port:   filesSystemServerPort,
+		UseDNS: true,
 	}
-
-	// Pass 2: master node generic catch-all prefixes (no node name), emitted
-	// last so the node-scoped routes above always take precedence.
-	for _, node := range user.FileserverNodes {
-		if !node.IsMaster {
-			continue
-		}
-		proxyCluster := fmt.Sprintf("files_%s_%s", user.Name, node.NodeName)
-		proxyHost := fmt.Sprintf(fileserverHostFormat, node.NodeName, user.Name)
-		for _, pfx := range masterLocationPrefixes {
-			routes = append(routes, &ir.HTTPRouteIR{
-				Name:       fmt.Sprintf("files_master_%s_%s", user.Name, sanitizeName(pfx)),
-				PathPrefix: pfx,
-				Cluster:    proxyCluster,
-				RequestHeaders: map[string]string{
-					"X-Terminus-Node":  node.NodeName,
-					"X-Provider-Proxy": proxyHost,
-				},
-				ExtAuth:          extAuthCfg,
-				WebSocketUpgrade: true,
-			})
-		}
+	var methods []ir.HeaderMatchIR
+	if m := filesAPIMethods[app]; m != "" {
+		methods = []ir.HeaderMatchIR{{Name: ":method", SafeRegex: m}}
 	}
-
+	routes := make([]*ir.HTTPRouteIR, 0, len(prefixes))
+	for _, pfx := range prefixes {
+		routes = append(routes, &ir.HTTPRouteIR{
+			Name:       fmt.Sprintf("files_%s_%s_%s", user.Name, app, sanitizeName(pfx)),
+			PathPrefix: pfx,
+			Cluster:    clusterName,
+			RequestHeaders: map[string]string{
+				"X-Provider-Proxy": "files." + user.Name,
+			},
+			HeaderMatches:    methods,
+			ExtAuth:          buildAppExtAuthConfig(user),
+			WebSocketUpgrade: true,
+		})
+	}
 	return routes
 }
 
