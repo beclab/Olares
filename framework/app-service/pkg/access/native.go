@@ -151,7 +151,7 @@ func (r Registry) ResolveSource(ctx context.Context, ns string, uid types.UID, s
 	}
 	key := app.AppResourceName(name, ns)
 	o, err := r.Dynamic.Resource(Applications).Get(ctx, key, metav1.GetOptions{})
-	if missingObject(err, Applications.Group, Applications.Resource, key) && system && (name == "wizard" && sa == "bfl-wizard" || name == "authelia" && sa == "bfl-login") {
+	if MissingObject(err, Applications.Group, Applications.Resource, key) && system && (name == "wizard" && sa == "bfl-wizard" || name == "authelia" && sa == "bfl-login") {
 		deploy, chart := name, name
 		if name == "authelia" {
 			deploy, chart = "authelia-deployment", "auth"
@@ -170,7 +170,7 @@ func (r Registry) ResolveSource(ctx context.Context, ns string, uid types.UID, s
 		}
 		return r.workload(ctx, Instance{Namespace: ns, NamespaceUID: uid, NamespaceType: "UserSpace", Owner: owner, Application: name, Account: sa, InstallationUID: d.UID, WorkloadUID: d.UID}, deploy)
 	}
-	if missingObject(err, Applications.Group, Applications.Resource, key) && system && name == "bfl" && sa == "bytetrade-controller" {
+	if MissingObject(err, Applications.Group, Applications.Resource, key) && system && name == "bfl" && sa == "bytetrade-controller" {
 		// The launcher is installed before ApplicationReconciler. Only its
 		// release-owned StatefulSet may serve as the pinned registration.
 		owner := strings.TrimPrefix(ns, "user-space-")
