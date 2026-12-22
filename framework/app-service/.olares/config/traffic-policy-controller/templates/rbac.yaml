@@ -23,6 +23,12 @@ kind: ClusterRole
 metadata:
   name: olares-traffic-policy-controller
 rules:
+{{- with .Values.wizardNamespace }}
+  - apiGroups: [iam.kubesphere.io]
+    resources: [users]
+    resourceNames: [{{ trimPrefix "user-space-" . | quote }}]
+    verbs: [get, watch]
+{{- end }}
   - apiGroups: [""]
     resources: [namespaces, nodes, services]
     verbs: [get, list, watch]
