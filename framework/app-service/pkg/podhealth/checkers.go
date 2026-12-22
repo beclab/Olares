@@ -102,9 +102,19 @@ func (containerWaitingChecker) Check(in Input) (Signal, bool) {
 	return Signal{}, false
 }
 
-// crashLoopChecker flags containers in CrashLoopBackOff that have restarted at
-// least CrashLoopRestartThreshold times, which distinguishes a persistently
-// failing dependency from a slow first start.
+// crashLoopChecker flags containers that have restarted at least
+// CrashLoopRestartThreshold times and are still crash looping, which
+// distinguishes a persistently failing dependency from a slow first start.
+//
+// CrashLoopBackOff is only the Waiting part of each cycle. When a back-off
+// ends the kubelet starts the container, which runs, exits, and stays
+// Terminated until the next sync writes CrashLoopBackOff again. Those ticks
+// must keep the signal or its grace window restarts every cycle. A container
+// that has just exited still counts while that exit is within
+// CrashLoopRecency. One that is running still counts for CrashLoopRunWindow
+// after StartedAt, unless it is Ready (recovered) or the kubelet will not
+// restart it (a finished Job or init container). A longer run is this
+// attempt staying up.
 type crashLoopChecker struct{}
 
 func (crashLoopChecker) Name() string { return "crashloop" }
@@ -112,22 +122,82 @@ func (crashLoopChecker) Name() string { return "crashloop" }
 func (crashLoopChecker) Check(in Input) (Signal, bool) {
 	for i := range in.Pods {
 		pod := &in.Pods[i]
-		for _, cs := range allContainerStatuses(pod) {
-			waiting := cs.State.Waiting
-			if waiting == nil {
-				continue
+		for _, cs := range pod.Status.InitContainerStatuses {
+			if sig, ok := crashLooping(in, pod, cs, true); ok {
+				return sig, true
 			}
-			if waiting.Reason == "CrashLoopBackOff" && cs.RestartCount >= in.CrashLoopRestartThreshold {
-				return Signal{
-					Reason: ReasonCrashLoop,
-					Message: fmt.Sprintf("pod %s container %s: CrashLoopBackOff after %d restarts (%s)",
-						pod.Name, cs.Name, cs.RestartCount, waiting.Message),
-					Grace: HardErrorGrace,
-				}, true
+		}
+		for _, cs := range pod.Status.ContainerStatuses {
+			if sig, ok := crashLooping(in, pod, cs, false); ok {
+				return sig, true
 			}
 		}
 	}
 	return Signal{}, false
+}
+
+func crashLooping(in Input, pod *corev1.Pod, cs corev1.ContainerStatus, init bool) (Signal, bool) {
+	if cs.RestartCount < in.CrashLoopRestartThreshold {
+		return Signal{}, false
+	}
+	var detail string
+	switch {
+	case cs.State.Waiting != nil:
+		if cs.State.Waiting.Reason != "CrashLoopBackOff" {
+			return Signal{}, false
+		}
+		detail = cs.State.Waiting.Message
+	case cs.State.Terminated != nil:
+		t := cs.State.Terminated
+		if !restartsAfterExit(pod, cs.Name, init, t.ExitCode) {
+			return Signal{}, false
+		}
+		if !t.FinishedAt.IsZero() && in.Now.Sub(t.FinishedAt.Time) > in.CrashLoopRecency {
+			return Signal{}, false
+		}
+		detail = fmt.Sprintf("exited: %s, code %d", t.Reason, t.ExitCode)
+	case cs.State.Running != nil:
+		last := cs.LastTerminationState.Terminated
+		started := cs.State.Running.StartedAt
+		if cs.Ready || last == nil || last.FinishedAt.IsZero() || started.IsZero() {
+			return Signal{}, false
+		}
+		runFor := in.Now.Sub(started.Time)
+		if runFor > CrashLoopRunWindow {
+			return Signal{}, false
+		}
+		detail = fmt.Sprintf("running again for %s, not ready; last exit %s ago",
+			runFor.Round(time.Second), in.Now.Sub(last.FinishedAt.Time).Round(time.Second))
+	default:
+		return Signal{}, false
+	}
+	return Signal{
+		Reason: ReasonCrashLoop,
+		Message: fmt.Sprintf("pod %s container %s: CrashLoopBackOff after %d restarts (%s)",
+			pod.Name, cs.Name, cs.RestartCount, detail),
+		Grace: HardErrorGrace,
+	}, true
+}
+
+// restartsAfterExit reports whether the kubelet starts the container again
+// after it exited with exitCode. An init container reruns until it succeeds,
+// except a sidecar (restartPolicy Always), which always restarts.
+func restartsAfterExit(pod *corev1.Pod, name string, init bool, exitCode int32) bool {
+	if init {
+		for _, c := range pod.Spec.InitContainers {
+			if c.Name == name && c.RestartPolicy != nil && *c.RestartPolicy == corev1.ContainerRestartPolicyAlways {
+				return true
+			}
+		}
+		return exitCode != 0 && pod.Spec.RestartPolicy != corev1.RestartPolicyNever
+	}
+	switch pod.Spec.RestartPolicy {
+	case corev1.RestartPolicyNever:
+		return false
+	case corev1.RestartPolicyOnFailure:
+		return exitCode != 0
+	}
+	return true
 }
 
 // permanentMountChecker flags a deterministic, non-self-healing FailedMount

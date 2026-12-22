@@ -7,6 +7,8 @@ import (
 
 	"github.com/beclab/Olares/framework/app-service/pkg/appcfg"
 	"gotest.tools/v3/assert"
+	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
 )
 
 func TestGetFirstSubDir(t *testing.T) {
@@ -105,6 +107,36 @@ func TestGetFirstSubDir(t *testing.T) {
 // A caller who sets Version there gets whatever the last download left on disk
 // while believing it pinned a version, which is how a versioned upgrade came to
 // deploy a different version's templates.
+func TestCollectAppHostDirsIncludesSiblingDeployment(t *testing.T) {
+	const (
+		cache = "/olares/userdata/Cache/pvc/"
+		data  = "/olares/rootfs/userspace/pvc/Data/"
+	)
+	host := func(path string) corev1.Volume {
+		return corev1.Volume{VolumeSource: corev1.VolumeSource{HostPath: &corev1.HostPathVolumeSource{Path: path}}}
+	}
+	deployments := []appsv1.Deployment{
+		{Spec: appsv1.DeploymentSpec{Template: corev1.PodTemplateSpec{Spec: corev1.PodSpec{}}}},
+		{Spec: appsv1.DeploymentSpec{Template: corev1.PodTemplateSpec{Spec: corev1.PodSpec{Volumes: []corev1.Volume{
+			host(data + "source/chart"),
+			host(data + "source/imagecache"),
+		}}}}},
+	}
+	statefulSets := []appsv1.StatefulSet{
+		{Spec: appsv1.StatefulSetSpec{Template: corev1.PodTemplateSpec{Spec: corev1.PodSpec{Volumes: []corev1.Volume{
+			host(cache + "source/db"),
+		}}}}},
+	}
+
+	cacheDirs, dataDirs := collectAppHostDirs(deployments, statefulSets, cache, data, true)
+	assert.DeepEqual(t, cacheDirs, []string{"source"})
+	assert.DeepEqual(t, dataDirs, []string{"source"})
+
+	cacheDirs, dataDirs = collectAppHostDirs(deployments, statefulSets, cache, data, false)
+	assert.DeepEqual(t, cacheDirs, []string{"source"})
+	assert.DeepEqual(t, dataDirs, []string(nil))
+}
+
 func TestVersionIsInertWithoutNeedDownloadChart(t *testing.T) {
 	// A missing manifest is fine: getAppConfigFromConfigurationFile returns the
 	// resolved chartPath alongside the error, which is the value under test.

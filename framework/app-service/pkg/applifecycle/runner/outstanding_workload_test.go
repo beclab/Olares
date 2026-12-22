@@ -433,7 +433,7 @@ func TestLaunchCallWorkload_PreemptingCallRunsWhileAnotherIsInFlight(t *testing.
 	if !r.workloads.outstanding("app1") {
 		t.Fatal("cancel's callback claim was released by the preempted goroutine")
 	}
-	if !r.workloads.consumeQueuedResult("app1") {
+	if _, consumed := r.workloads.consumeQueuedResult("app1"); !consumed {
 		t.Fatal("queued callback is not the cancel's; the preempted result overwrote it")
 	}
 }
