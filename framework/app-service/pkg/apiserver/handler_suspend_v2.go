@@ -85,7 +85,7 @@ func (h *Handler) deliverSuspendV2(
 	}
 	patched.Annotations[api.AppStopAllKey] = fmt.Sprintf("%t", stopAll)
 	var opID string
-	patched.Annotations, opID = stampDurableOperationRequest(patched.Annotations)
+	patched.Annotations, opID = stampDurableOperationRequest(patched.Annotations, req)
 	if err := h.ctrlClient.Patch(ctx, patched, client.MergeFromWithOptions(&am, client.MergeFromWithOptimisticLock{})); err != nil {
 		api.HandleError(resp, req, err)
 		return
@@ -287,6 +287,12 @@ func (h *Handler) deliverResumeV2(
 	// is cheap and keeps deliverResumeV2 usable as a stand-alone
 	// unit-test target.
 	if blockIfRequestPending(resp, req, &am, v1alpha1.ResumeOp) {
+		if pending, ok := domain.UnconsumedOperation(&am); ok {
+			return explainRequestPending(pending, v1alpha1.ResumeOp)
+		}
+		if reusedID, ok := reusedOperationRequestID(req, &am); ok {
+			return explainReusedOperationRequestID(reusedID)
+		}
 		return explainRequestPending(am.Spec.OpType, v1alpha1.ResumeOp)
 	}
 	if !domain.DefaultTable.AllowsOp(am.Status.State, v1alpha1.ResumeOp) {
@@ -304,7 +310,7 @@ func (h *Handler) deliverResumeV2(
 	delete(patched.Annotations, api.AppStopByControllerDuePendingPod)
 	patched.Annotations[api.AppResumeAllKey] = fmt.Sprintf("%t", includeSharedServer)
 	var opID string
-	patched.Annotations, opID = stampDurableOperationRequest(patched.Annotations)
+	patched.Annotations, opID = stampDurableOperationRequest(patched.Annotations, req)
 	if err := h.ctrlClient.Patch(ctx, patched, client.MergeFrom(&am)); err != nil {
 		api.HandleError(resp, req, err)
 		return err
