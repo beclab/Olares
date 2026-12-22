@@ -20,7 +20,7 @@ spec:
       openAPIV3Schema:
         properties:
           spec:
-            description: Immutable catalog for one receiver. A declaration alone never grants access.
+            description: Capability catalog for one immutable receiver. A declaration alone never grants access.
             properties:
               capabilities:
                 items:
@@ -64,9 +64,10 @@ spec:
                             description: >-
                               AnySystemApp and SystemApp require a platform system grant and
                               a verified UserSpace system installation. AppInstance requires
-                              an approved request for the named installation. Platform pins an exact service identity.
+                              an approved request for the named installation. AnyUserApp only
+                              permits requests for manual review of individual installations. Platform pins an exact service identity.
                             type: string
-                            enum: [AnySystemApp, SystemApp, AppInstance, Platform]
+                            enum: [AnySystemApp, AnyUserApp, SystemApp, AppInstance, Platform]
                           application:
                             description: Exact registered Application name.
                             type: string
@@ -88,7 +89,7 @@ spec:
                             pattern: '^[a-z0-9]([-a-z0-9]*[a-z0-9])?$'
                         oneOf:
                           - properties:
-                              type: {enum: [AnySystemApp]}
+                              type: {enum: [AnySystemApp, AnyUserApp]}
                             maxProperties: 1
                           - properties:
                               type: {enum: [SystemApp]}
@@ -170,11 +171,16 @@ spec:
             - capabilities
             type: object
             x-kubernetes-validations:
-            - message: Issue a new object to change the binding.
-              rule: self == oldSelf
+            - message: Receiver identity and legacy bindings are immutable.
+              rule: self == oldSelf || (has(oldSelf.target.workloadRef) && self.target == oldSelf.target)
           status:
             type: object
             properties:
+              routeHistory:
+                description: Controller-verified deletion keys only. Never a grant.
+                type: object
+                maxProperties: 2048
+                additionalProperties: {type: boolean}
               publication:
                 description: Controller-published set UID and complete receiver binding, recorded together once.
                 type: object

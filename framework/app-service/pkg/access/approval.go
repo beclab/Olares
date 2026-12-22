@@ -4,10 +4,17 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"strconv"
+	"strings"
 	"time"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
+)
+
+const (
+	PermanentExpiry     = "9999-12-31T23:59:59Z"
+	TargetGenerationKey = Group + "/target-generation"
 )
 
 // Application is resolved from current, schema-validated resources after
@@ -36,6 +43,9 @@ func (a Application) validate() error {
 		return fmt.Errorf("application does not match registered resources")
 	}
 	pins := a.Request.GetAnnotations()
+	if gen, ok := pins[TargetGenerationKey]; ok && gen != strconv.FormatInt(a.Set.GetGeneration(), 10) {
+		return fmt.Errorf("requested capabilities changed")
+	}
 	for key, id := range map[string]types.UID{WorkloadKey: a.Source.WorkloadUID, AccountKey: a.Source.AccountUID, Group + "/source-uid": a.Source.InstallationUID, Group + "/target-uid": a.Set.GetUID()} {
 		if v, present := pins[key]; present && (id == "" || v != string(id)) {
 			return fmt.Errorf("request registration changed")
@@ -60,9 +70,9 @@ func (a Application) Scope() ([sha256.Size]byte, error) {
 		return zero, err
 	}
 	spec := a.Request.Object["spec"]
-	// Exclude status and resourceVersion. Include both immutable specs,
-	// purpose, expiration, named service, listener and all resolved UIDs.
-	raw, err := json.Marshal([]any{Group, Version, Namespace, a.Request.GetName(), a.Request.GetUID(), spec, a.Set.GetUID(), defaultedSpec(a.Set), a.Source, a.Target})
+	// Include the revision so a rollback also needs an independent review.
+	scope := []any{Group, Version, Namespace, a.Request.GetName(), a.Request.GetUID(), spec, a.Set.GetUID(), a.Set.GetGeneration(), defaultedSpec(a.Set), a.Source, a.Target}
+	raw, err := json.Marshal(scope)
 	if err != nil {
 		return zero, err
 	}
@@ -71,7 +81,7 @@ func (a Application) Scope() ([sha256.Size]byte, error) {
 
 func (a Application) Approved(receipt Receipt, approver types.UID, now time.Time) bool {
 	ref, ok := ApprovalReference(a.Request, now)
-	if !ok || approver == "" || receipt.ApproverUID != approver || ref != receipt.Reference {
+	if !ok || approver == "" || receipt.ApproverUID != approver || ref != receipt.Reference || strings.HasPrefix(ref, "auto-") {
 		return false
 	}
 	digest, err := a.Scope()

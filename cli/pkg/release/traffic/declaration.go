@@ -209,12 +209,13 @@ func (d *declarations) capability(listener string, cap object) error {
 			return fmt.Errorf("empty allowedSources")
 		}
 		rules := []string{}
+		var wildcard, instance bool
 		for _, v := range sources {
 			src, ok := v.(object)
 			if !ok {
 				return fmt.Errorf("invalid source eligibility")
 			}
-			if src["type"] != "AnySystemApp" && (!dns(field(src, "serviceAccount")) || field(src, "serviceAccount") == "default" || !dns(field(src, "application"))) {
+			if src["type"] != "AnySystemApp" && src["type"] != "AnyUserApp" && (!dns(field(src, "serviceAccount")) || field(src, "serviceAccount") == "default" || !dns(field(src, "application"))) {
 				return fmt.Errorf("invalid eligible identity")
 			}
 			switch src["type"] {
@@ -223,10 +224,12 @@ func (d *declarations) capability(listener string, cap object) error {
 					return fmt.Errorf("invalid system eligibility")
 				}
 			case "AppInstance", "Platform":
+				instance = instance || src["type"] == "AppInstance"
 				if len(src) != 4 || len(validation.IsDNS1123Label(field(src, "namespace"))) != 0 {
 					return fmt.Errorf("invalid scoped eligibility")
 				}
-			case "AnySystemApp":
+			case "AnySystemApp", "AnyUserApp":
+				wildcard = wildcard || src["type"] == "AnyUserApp"
 				if len(src) != 1 {
 					return fmt.Errorf("invalid wildcard eligibility")
 				}
@@ -240,7 +243,10 @@ func (d *declarations) capability(listener string, cap object) error {
 			rules = append(rules, string(raw))
 		}
 		slices.Sort(rules)
-		r.sources = strings.Join(slices.Compact(rules), "\n")
+		if wildcard && instance || len(slices.Compact(rules)) != len(rules) {
+			return fmt.Errorf("duplicate or conflicting eligible sources")
+		}
+		r.sources = strings.Join(rules, "\n")
 	}
 	key := listener + " " + method
 	for _, prev := range d.routes[key] {
