@@ -14,7 +14,6 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/api/resource"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/klog/v2"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
@@ -70,6 +69,10 @@ func createHAMIBinding(ctx context.Context, c client.Client, allocation Allocati
 			current.SetKind(hamiGPUBindingKind)
 			if getErr := c.Get(ctx, client.ObjectKey{Name: name}, current); getErr != nil {
 				return getErr
+			}
+			labels := current.GetLabels()
+			if labels[managedByLabelKey] != managedByAppService || labels[constants.ApplicationNameLabel] != allocation.AppName || labels[constants.ApplicationOwnerLabel] != allocation.Owner {
+				return fmt.Errorf("GPU binding %s has a different owner", name)
 			}
 			current.SetLabels(obj.GetLabels())
 			current.Object["spec"] = obj.Object["spec"]
@@ -127,8 +130,9 @@ func deleteHAMIBindingsForApp(ctx context.Context, c client.Client, appName, own
 	}
 	for i := range list.Items {
 		item := &list.Items[i]
-		if err := c.Delete(ctx, item); err != nil && !apierrors.IsNotFound(err) {
-			klog.Warningf("failed to delete GPUBinding %s for app %s owned by %s: %v", item.GetName(), appName, owner, err)
+		uid, rv := item.GetUID(), item.GetResourceVersion()
+		if err := c.Delete(ctx, item, client.Preconditions{UID: &uid, ResourceVersion: &rv}); err != nil && !apierrors.IsNotFound(err) {
+			return fmt.Errorf("delete GPU binding %s: %w", item.GetName(), err)
 		}
 	}
 	return nil

@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/access"
+	"github.com/beclab/Olares/framework/app-service/pkg/constants"
 	"github.com/beclab/Olares/framework/app-service/pkg/security"
 	"github.com/beclab/Olares/framework/app-service/pkg/trafficpolicy/network"
 	appv1 "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
@@ -29,6 +30,7 @@ func syncDependencies(ctx context.Context, c client.Client, uid types.UID) error
 	const credentials = "olares-application-credentials"
 	const revisions = "olares-application-releases"
 	const inputs = "olares-tenant-inputs"
+	const router = "olares-router-installer"
 	var managers appv1.ApplicationManagerList
 	if err := c.List(ctx, &managers); err != nil {
 		return err
@@ -49,9 +51,11 @@ func syncDependencies(ctx context.Context, c client.Client, uid types.UID) error
 	}
 	for i := range tenants.Items {
 		u := &tenants.Items[i]
-		users[u.Name] = u.UID
+		if u.DeletionTimestamp == nil {
+			users[u.Name] = u.UID
+		}
 	}
-	wanted := map[string]map[string]bool{credentials: {}, revisions: {}, inputs: {}}
+	wanted := map[string]map[string]bool{credentials: {}, revisions: {}, inputs: {}, router: {}}
 	for i := range spaces.Items {
 		ns := &spaces.Items[i]
 		n, l := ns.Name, ns.Labels
@@ -74,6 +78,9 @@ func syncDependencies(ctx context.Context, c client.Client, uid types.UID) error
 			}
 		}
 		if index.HelmNamespace(ns) {
+			if n == "router-shared" && l[constants.ApplicationNameLabel] == "router" && l[constants.AppSharedLabel] == constants.AppSharedTrue && users[l[constants.ApplicationInstallUserLabel]] != "" {
+				wanted[router][n] = true
+			}
 			wanted[revisions][n] = true
 			continue
 		}
