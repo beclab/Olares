@@ -170,6 +170,12 @@ spec:
       pathType: Exact
       allowedSources:
         - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: settings-system-env-save
+      method: PUT
+      path: '/app-service/v1/systemenvs'
+      pathType: Exact
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
     - name: settings-user-create
       method: POST
       path: '/app-service/v1/users'
@@ -239,6 +245,7 @@ spec:
       - settings-app-workloads
       - app-env-remote-options
       - users
+      - settings-system-env-save
       - settings-user-create
       - settings-user-create-status
       - settings-user-delete
