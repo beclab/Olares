@@ -17,8 +17,22 @@
   {{- $id := index $ids $o.metadata.name -}}
   {{- if $id -}}
     {{- $live := lookup $o.apiVersion $o.kind "os-app-access" $o.metadata.name -}}
-    {{- if or (not $live) $live.metadata.deletionTimestamp (ne $live.metadata.uid $id) (ne (mustToJson $live.spec | sha256sum) $entry.hash) -}}
-      {{- fail (printf "changed, missing or revoked access grant %s: use a new versioned name" $key) -}}
+    {{- if or (not $live) $live.metadata.deletionTimestamp (ne $live.metadata.uid $id) -}}
+      {{- fail (printf "missing or replaced access grant %s" $key) -}}
+    {{- end -}}
+    {{- $hash := mustToJson $live.spec | sha256sum -}}
+    {{- if ne $hash $entry.hash -}}
+      {{- $prior := dig "active" $key (dict) $pins -}}
+      {{- if or (ne $hash ($prior.hash | default "")) $prior.legacy (ne ($prior.schema | default 0 | int) 2) -}}
+        {{- fail (printf "unverified previous access grant %s" $key) -}}
+      {{- end -}}
+      {{- if eq $o.kind "AppCapabilitySet" -}}
+        {{- if or (not (deepEqual $live.spec.target $o.spec.target)) (not (dig "status" "routeHistory" (dict) $live)) -}}
+          {{- fail (printf "receiver changed or route history pending for %s" $key) -}}
+        {{- end -}}
+      {{- else if or (ne $live.spec.desiredState "Active") (ne $live.spec.system.targetRef $o.spec.system.targetRef) (not (deepEqual $live.spec.system.source $o.spec.system.source)) -}}
+        {{- fail (printf "changed source, target or revoked access grant %s" $key) -}}
+      {{- end -}}
     {{- end -}}
     {{- if not (dig "metadata" "annotations" "meta.helm.sh/release-name" "" $live) -}}
       {{- /* Never take ownership of a pre-Helm publication or replace its UID. */ -}}

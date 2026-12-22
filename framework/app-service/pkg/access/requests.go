@@ -12,41 +12,17 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 )
 
-const ApprovalModeKey = Group + "/approval-mode"
-
-// Automatic decisions require an explicit AppInstance match for every
-// capability. Older catalogs without restrictions remain available for
-// manual review. No request field can switch the approval mode.
-func (app Application) automatic(approver types.UID, now time.Time) (map[string]any, error) {
-	req := app.Request
-	if approver == "" || now.IsZero() || !Current(req, "AppAccessRequest") {
-		return nil, fmt.Errorf("invalid approval identity")
-	}
-	if _, ok, _ := unstructured.NestedFieldNoCopy(req.Object, "status", "decision"); ok {
-		return nil, nil
-	}
-	if _, ok, _ := unstructured.NestedFieldNoCopy(req.Object, "status", "issuance"); ok {
-		return nil, nil
-	}
-	expiry, err := time.Parse(time.RFC3339, stringAt(req, "spec", "expiresAt"))
-	if err != nil || !now.Before(expiry) {
-		return nil, nil
+// A review identifies the exact scope for a manual decision. A stale
+// preview cannot authorize a changed scope.
+func (app Application) review(executor types.UID) (map[string]any, error) {
+	if executor == "" {
+		return nil, fmt.Errorf("missing approval identity")
 	}
 	digest, err := app.Scope()
 	if err != nil {
 		return nil, err
 	}
-	defs, err := capabilityIndex(app.Set)
-	if err != nil {
-		return nil, err
-	}
-	names, _, _ := unstructured.NestedStringSlice(req.Object, "spec", "capabilities")
-	for _, name := range names {
-		if len(defs[name].sources) == 0 {
-			return nil, nil
-		}
-	}
-	return map[string]any{"outcome": "Approved", "approverUID": string(approver), "scopeDigest": fmt.Sprintf("%x", digest), "receiptRef": "auto-" + string(req.GetUID())}, nil
+	return map[string]any{"approverUID": string(executor), "scopeDigest": fmt.Sprintf("%x", digest)}, nil
 }
 
 func (a Authority) liveApplication(ctx context.Context, r Registry, req *unstructured.Unstructured) (Application, error) {
@@ -151,9 +127,8 @@ func (w RequestReconciler) Reconcile(ctx context.Context, key reconcile.Request)
 	if w.Executor == "" || a.Writers[Executor] != w.Executor {
 		return done, fmt.Errorf("access executor identity changed")
 	}
-	if pending && a.approvalMode != "automatic" {
-		// Namespace mode changes do not produce a request event.
-		return reconcile.Result{RequeueAfter: 30 * time.Second}, nil
+	if pending && stringAt(req, "status", "review", "scopeDigest") != "" {
+		return done, nil
 	}
 	app, err := a.liveApplication(ctx, r, req)
 	if err != nil {
@@ -162,10 +137,10 @@ func (w RequestReconciler) Reconcile(ctx context.Context, key reconcile.Request)
 	if !pending {
 		return done, r.issue(ctx, app, w.Executor, time.Now())
 	}
-	value, err := app.automatic(w.Executor, time.Now())
-	if err != nil || value == nil {
+	preview, err := app.review(w.Executor)
+	if err != nil {
 		return done, err
 	}
-	_, err = r.status(ctx, "appaccessrequests", req, "decision", value)
+	_, err = r.status(ctx, "appaccessrequests", req, "review", preview)
 	return done, err
 }

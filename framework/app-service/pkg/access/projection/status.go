@@ -33,6 +33,9 @@ func (i Installation) report(ctx context.Context, r access.Registry, matched map
 		count := int64(len(identities))
 		state, _, _ := unstructured.NestedString(p.Object, "spec", "desiredState")
 		phase, reason := "Blocked", "NoVerifiedBinding"
+		if state != "Revoked" && p.GetGeneration() != pin.GetGeneration() {
+			return false, nil
+		}
 		if state == "Revoked" {
 			if count != 0 {
 				return false, nil
@@ -45,6 +48,9 @@ func (i Installation) report(ctx context.Context, r access.Registry, matched map
 			phase, reason = "Applied", "ResourcesConverged"
 		}
 		status := object{"phase": phase, "reason": reason, "matchedInstances": count, "observedGeneration": p.GetGeneration()}
+		if g.Set != nil && g.Set.GetGeneration() > 0 {
+			status["observedTargetGeneration"] = g.Set.GetGeneration()
+		}
 		if count > 0 {
 			raw := object{}
 			for name, digest := range identities {

@@ -62,7 +62,7 @@ func (g Grant) tenant() string {
 const tenantAnnotation = access.Group + "/route-tenant"
 
 func (g Grant) routeName() string {
-	base := objectName("route", []any{g.Listener.name(), g.canonical().Match})
+	base := access.RouteName(g.Listener.name(), g.Match)
 	if owner := g.tenant(); owner != "" {
 		return tenantRoute(base, owner)
 	}

@@ -45,7 +45,7 @@ func (g Registration) binding(ctx context.Context, r access.Registry, e access.E
 		if err != nil || live == nil {
 			return nil, err
 		}
-		if !access.Current(live, pin.GetKind()) || live.GetUID() != pin.GetUID() || !access.SameSpec(live, pin) {
+		if !access.Current(live, pin.GetKind()) || live.GetUID() != pin.GetUID() || live.GetGeneration() != pin.GetGeneration() || !access.SameSpec(live, pin) {
 			return nil, nil
 		}
 		return live, nil

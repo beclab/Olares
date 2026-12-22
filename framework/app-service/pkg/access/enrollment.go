@@ -46,6 +46,28 @@ func (r Registry) Bind(ctx context.Context, a Authority, c Catalog) error {
 		}
 		pin("appcapabilitysets", c.Sets, set, map[string]any{"receiver": target.Pin()})
 	}
+	// Persist deletion keys before accepting a change to a published set.
+	// On an older CRD the status write fails closed for revisions only.
+	for name, set := range c.Sets {
+		if !Published(set) || !declared(set) || a.inactive(set) || set.GetGeneration() < 1 {
+			continue
+		}
+		history, pending, err := routeHistory(set)
+		if err != nil {
+			failures = append(failures, err)
+			continue
+		}
+		if pending {
+			saved, err := r.status(ctx, "appcapabilitysets", set, "routeHistory", history)
+			if err != nil {
+				failures = append(failures, err)
+			} else if !sameObject(saved, set, setKind) || !SameSpec(saved, set) || !Published(saved) {
+				failures = append(failures, fmt.Errorf("lost route inventory for %s", name))
+			} else {
+				c.Sets[name] = saved
+			}
+		}
+	}
 	for _, policy := range c.Policies {
 		if publishedUID(policy) != "" || !Current(policy, "AppAccessPolicy") || a.inactive(policy) || stringAt(policy, "spec", "desiredState") != "Active" {
 			continue

@@ -124,7 +124,7 @@ func (e grantEntry) matches(o *unstructured.Unstructured, uid types.UID) bool {
 }
 
 // Helm may submit policies before their sets or workloads exist. This only
-// admits immutable specs. Bind and status admission verify live identities.
+// accepts declarations bound to the current release receipt. Bind and status admission verify live identities.
 func (a Authority) admitDeclaration(ctx context.Context, r Registry, req admission.AdmissionRequest, o *unstructured.Unstructured) bool {
 	if req.Namespace != Namespace || req.Resource.Version != Version || req.SubResource != "" || req.UserInfo.Username == "" {
 		return false
@@ -150,7 +150,8 @@ func (a Authority) admitDeclaration(ctx context.Context, r Registry, req admissi
 	case admission.Update:
 		old := new(unstructured.Unstructured)
 		if old.UnmarshalJSON(req.OldObject.Raw) != nil || !sameObject(o, old, o.GetKind()) || a.Replaced(o) ||
-			!helmOwner(old) || !SameSpec(o, old) || !reflect.DeepEqual(o.Object["status"], old.Object["status"]) {
+			!helmOwner(old) || old.GetAnnotations()[installation] != string(a.installation) || !reflect.DeepEqual(o.Object["status"], old.Object["status"]) ||
+			(!SameSpec(o, old) && (a.inventory.pin(old) != old.GetUID() || !canRevise(old, o))) {
 			return false
 		}
 	default:

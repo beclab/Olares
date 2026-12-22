@@ -191,7 +191,8 @@ func (r Registry) ResolveSource(ctx context.Context, ns string, uid types.UID, s
 	work := types.UID(o.GetAnnotations()[WorkloadKey])
 	account := types.UID(o.GetAnnotations()[AccountKey])
 	if account == "" || work == "" || o.GetUID() == "" || o.GetDeletionTimestamp() != nil || o.GetName() != key || stringAt(o, "spec", "namespace") != ns || stringAt(o, "spec", "name") != name || owner == "" ||
-		(system && (!isSystem || ns != "user-space-"+owner)) {
+		(system && (!isSystem || ns != "user-space-"+owner)) ||
+		(!system && (isSystem || sa == "default" || strings.HasPrefix(ns, "user-space-") || strings.HasPrefix(ns, "os-"))) {
 		return zero, nil
 	}
 	i := Instance{Namespace: ns, NamespaceUID: uid, NamespaceType: source.NamespaceType, Owner: owner, InstallationUID: o.GetUID(), Application: name, Account: sa, AccountUID: account, WorkloadUID: work}
