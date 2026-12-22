@@ -165,7 +165,9 @@ spec:
 # Invalid sensitive requests must never fall through to the Settings SPA.
 apiVersion: gateway.envoyproxy.io/v1alpha1
 kind: HTTPRouteFilter
-metadata: {name: settings-deny, namespace: {{ .Release.Namespace }}}
+metadata:
+  name: settings-deny
+  namespace: {{ .Release.Namespace }}
 spec:
   directResponse: {statusCode: 404}
 ---

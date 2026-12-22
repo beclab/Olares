@@ -62,7 +62,9 @@ spec:
 ---
 apiVersion: v1
 kind: ServiceAccount
-metadata: {name: bfl-vault, namespace: {{ .Release.Namespace }}}
+metadata:
+  name: bfl-vault
+  namespace: {{ .Release.Namespace }}
 automountServiceAccountToken: false
 ---
 apiVersion: apps/v1
