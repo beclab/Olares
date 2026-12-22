@@ -79,7 +79,31 @@ spec:
         - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
     - name: market-desktop-write-list
       method: POST
-      path: '^/app-store/api/v2/apps/[a-z0-9][a-z0-9-]*/install$'
+      path: '^/app-store/api/v2/apps/[a-z0-9]([a-z0-9-]*[a-z0-9])?/install$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: market-desktop-clone
+      method: POST
+      path: '^/app-store/api/v2/apps/[a-z0-9]([a-z0-9-]*[a-z0-9])?/clone$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: market-desktop-cancel-install
+      method: DELETE
+      path: '^/app-store/api/v2/apps/[a-z0-9]([a-z0-9-]*[a-z0-9])?/install$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: market-desktop-validate-bindings
+      method: POST
+      path: '^/app-store/api/v2/apps/[a-z0-9]([a-z0-9-]*[a-z0-9])?/bindings/validate$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: market-desktop-runtime
+      method: POST
+      path: '^/app-store/api/v2/apps/(resume|stop|restart)$'
       pathType: RegularExpression
       allowedSources:
         - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
@@ -153,6 +177,10 @@ spec:
       - market-desktop-source
       - market-desktop-read-apps
       - market-desktop-write-list
+      - market-desktop-clone
+      - market-desktop-cancel-install
+      - market-desktop-validate-bindings
+      - market-desktop-runtime
 ---
 apiVersion: access.olares.io/v1alpha2
 kind: AppAccessPolicy

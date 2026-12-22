@@ -914,12 +914,14 @@ data:
             ~^GET:(/market-backend)?/app-store/api/v2/market/(data|hash|state|statesimple|pages|categories|search)$ 1;
             ~^GET:(/market-backend)?/app-store/api/v2/settings/(system-status|market-settings|market-source)$ 1;
             ~^POST:(/market-backend)?/app-store/api/v2/apps$ 1;
-            ~^POST:(/market-backend)?/app-store/api/v2/apps/[a-z0-9][a-z0-9-]*/install$ 1;
+            ~^POST:(/market-backend)?/app-store/api/v2/apps/(resume|stop|restart)$ 1;
+            ~^POST:(/market-backend)?/app-store/api/v2/apps/[a-z0-9]([a-z0-9-]*[a-z0-9])?/(install|clone|bindings/validate)$ 1;
+            ~^DELETE:(/market-backend)?/app-store/api/v2/apps/[a-z0-9]([a-z0-9-]*[a-z0-9])?/install$ 1;
         }
         map "$request_method:$http_content_type" $market_desktop_json {
             default 0;
             ~^GET: 1;
-            "~*^POST:application/json( *;.*)?$" 1;
+            "~*^(POST|DELETE):application/json( *;.*)?$" 1;
         }
         include /etc/nginx/conf.d/*.conf;
     }
@@ -934,6 +936,7 @@ data:
     proxy_set_header Content-Type $content_type;
     rewrite ^/market-backend(/app-store/.*)$ $1 break;
     proxy_set_header l5d-require-id market-sa.os-framework.serviceaccount.identity.os-mesh.cluster.local;
+    proxy_read_timeout 75s;
     proxy_pass http://market-desktop.os-framework.svc.cluster.local:81;
   headscale.conf: |-
     server {
