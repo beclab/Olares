@@ -81,7 +81,10 @@ func (a Application) Scope() ([sha256.Size]byte, error) {
 
 func (a Application) Approved(receipt Receipt, approver types.UID, now time.Time) bool {
 	ref, ok := ApprovalReference(a.Request, now)
-	if !ok || approver == "" || receipt.ApproverUID != approver || ref != receipt.Reference || strings.HasPrefix(ref, "auto-") {
+	if !ok || approver == "" || receipt.ApproverUID != approver || ref != receipt.Reference {
+		return false
+	}
+	if strings.HasPrefix(ref, "auto-") && (ref != "auto-"+string(a.Request.GetUID()) || !a.exactInstance()) {
 		return false
 	}
 	digest, err := a.Scope()
