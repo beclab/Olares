@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/netip"
+	"slices"
 	"sort"
 	"strings"
 
@@ -26,10 +27,6 @@ const (
 	settingsCustomDomain                 = "customDomain"
 	settingsCustomDomainThirdLevelDomain = "third_level_domain"
 	settingsCustomDomainThirdPartyDomain = "third_party_domain"
-
-	// entranceTypeDev marks a development entrance, which gets an extra
-	// `<appid>-<port>.<zone>` alias routed to the same upstream.
-	entranceTypeDev = "dev"
 
 	// systemServicePriority makes system-service virtual hosts (auth/desktop/
 	// wizard) outrank apps and custom domains when a domain is claimed by more
@@ -525,6 +522,7 @@ func (t *Translator) buildAppVirtualHosts(user *message.UserInfo, app *message.A
 	}
 
 	customDomainMap := parseSettingsJSON(app.Settings, settingsCustomDomain)
+	prefixes := appv1alpha1.EffectiveEntrancePrefixes(app.Entrances, app.Appid)
 
 	for index, entrance := range app.Entrances {
 		if entrance.Host == "" {
@@ -532,40 +530,31 @@ func (t *Translator) buildAppVirtualHosts(user *message.UserInfo, app *message.A
 			continue
 		}
 
-		prefix := appv1alpha1.ResolveEntranceIDWithDefaultThirdLevelDomainOverride(app.Entrances, index, app.Appid, appDomainConfigs)
-
-		hostname := fmt.Sprintf("%s.%s", prefix, zone)
-		if isEphemeral {
-			hostname = fmt.Sprintf("%s-%s.%s", prefix, user.Name, zone)
+		defaultPrefix := prefixes[index]
+		prefix := appv1alpha1.ApplyDefaultThirdLevelDomainOverride(entrance.Name, defaultPrefix, appDomainConfigs)
+		var domains []string
+		addDomain := func(label string) {
+			if isEphemeral {
+				label += "-" + user.Name
+			}
+			hostname := label + "." + zone
+			for _, domain := range []string{hostname, toLocalDomain(hostname)} {
+				if !slices.Contains(domains, domain) {
+					domains = append(domains, domain)
+				}
+			}
 		}
-
-		localHost := toLocalDomain(hostname)
-		domains := []string{hostname}
-		if localHost != hostname {
-			domains = append(domains, localHost)
-		}
+		addDomain(prefix)
 
 		if entranceMap, ok := customDomainMap[entrance.Name]; ok {
 			if thirdLevel := entranceMap[settingsCustomDomainThirdLevelDomain]; thirdLevel != "" {
-				extHostname := fmt.Sprintf("%s.%s", thirdLevel, zone)
-				if isEphemeral {
-					extHostname = fmt.Sprintf("%s-%s.%s", thirdLevel, user.Name, zone)
-				}
-				domains = append(domains, extHostname, toLocalDomain(extHostname))
+				addDomain(thirdLevel)
 			}
 		}
 
-		// A "dev" entrance additionally answers on `<appid>-<port>.<zone>`
-		// (plus its .olares.local alias), routed to the same upstream as the
-		// entrance's primary hostname.
-		if entrance.Type == entranceTypeDev {
-			devPrefix := fmt.Sprintf("%s-%d", app.Appid, entrance.Port)
-			devHostname := fmt.Sprintf("%s.%s", devPrefix, zone)
-
-			domains = append(domains, devHostname)
-			if devLocal := toLocalDomain(devHostname); devLocal != devHostname {
-				domains = append(domains, devLocal)
-			}
+		// Retain the port-based address when a configured domain takes precedence.
+		if entrance.Type == appv1alpha1.EntranceTypeDev && prefix != defaultPrefix {
+			addDomain(defaultPrefix)
 		}
 
 		clusterName := fmt.Sprintf("app_%s_%s_%s", user.Name, app.Name, entrance.Name)
@@ -581,7 +570,7 @@ func (t *Translator) buildAppVirtualHosts(user *message.UserInfo, app *message.A
 		// stable/ready service endpoint, which makes a STRICT_DNS cluster
 		// resolve to nothing and return 503 no_healthy_upstream; hitting the
 		// pod IP directly avoids that.
-		if entrance.Type == entranceTypeDev {
+		if entrance.Type == appv1alpha1.EntranceTypeDev {
 			cluster.Host = entrance.Host
 			cluster.UseDNS = false
 		}
