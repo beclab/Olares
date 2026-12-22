@@ -25,6 +25,42 @@ func (app Application) review(executor types.UID) (map[string]any, error) {
 	return map[string]any{"approverUID": string(executor), "scopeDigest": fmt.Sprintf("%x", digest)}, nil
 }
 
+// Eligibility is broader than automatic approval. A wildcard, omitted
+// allow-list or mixed request always needs a separate human decision.
+func (app Application) exactInstance() bool {
+	if app.Set == nil || app.Request == nil || app.Source.NamespaceType != "" {
+		return false
+	}
+	defs, err := capabilityIndex(app.Set)
+	names, _, e := unstructured.NestedStringSlice(app.Request.Object, "spec", "capabilities")
+	if err != nil || e != nil || len(names) == 0 {
+		return false
+	}
+	src := sourceRule{kind: "AppInstance", namespace: app.Source.Namespace, application: app.Source.Application, account: app.Source.Account}
+	for _, name := range names {
+		if _, ok := defs[name].sources[src]; !ok {
+			return false
+		}
+	}
+	return true
+}
+
+func (a Authority) proposal(app Application) (string, map[string]any, error) {
+	if a.approvalMode != "automatic" && a.approvalMode != "manual" {
+		return "", nil, fmt.Errorf("unknown access approval mode")
+	}
+	value, err := app.review(a.Writers[Executor])
+	if err != nil {
+		return "", nil, err
+	}
+	if a.approvalMode == "automatic" && app.exactInstance() {
+		value["outcome"] = "Approved"
+		value["receiptRef"] = "auto-" + string(app.Request.GetUID())
+		return "decision", value, nil
+	}
+	return "review", value, nil
+}
+
 func (a Authority) liveApplication(ctx context.Context, r Registry, req *unstructured.Unstructured) (Application, error) {
 	app, err := a.application(ctx, r, req)
 	if err != nil {
@@ -137,10 +173,10 @@ func (w RequestReconciler) Reconcile(ctx context.Context, key reconcile.Request)
 	if !pending {
 		return done, r.issue(ctx, app, w.Executor, time.Now())
 	}
-	preview, err := app.review(w.Executor)
+	field, preview, err := a.proposal(app)
 	if err != nil {
 		return done, err
 	}
-	_, err = r.status(ctx, "appaccessrequests", req, "review", preview)
+	_, err = r.status(ctx, "appaccessrequests", req, field, preview)
 	return done, err
 }

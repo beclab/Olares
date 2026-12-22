@@ -111,7 +111,7 @@ spec:
                      (!has(self.policyUID) || self.policyUID == oldSelf.policyUID))
                   message: An issuance can only be bound once or revoked.
               decision:
-                description: Administrator decision. Withdrawal retains the complete approval receipt.
+                description: Exact-instance or administrator decision. Withdrawal retains the complete approval receipt.
                 properties:
                   outcome:
                     enum:
