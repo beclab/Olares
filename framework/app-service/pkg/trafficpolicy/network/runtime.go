@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/beclab/Olares/framework/app-service/pkg/access"
 	route "github.com/beclab/Olares/framework/app-service/pkg/gateway/v1alpha1"
 	"github.com/beclab/Olares/framework/app-service/pkg/security"
 	app "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
@@ -115,6 +116,7 @@ func Run(ctx context.Context, cfg *rest.Config, id Identity, probeAddress string
 	go observe(run, m.Resource(endpointSlices).Namespace("os-framework"), endpointSlices, events)
 	if id.WizardNamespace != "" {
 		go observe(run, m.Resource(endpointSlices).Namespace(id.WizardNamespace), endpointSlices, events)
+		go observe(run, m.Resource(access.WizardUsers), access.WizardUsers, events)
 	}
 	return e.process(run, events, ready, serverErr)
 }
@@ -123,8 +125,12 @@ var gatewayAPI = schema.GroupVersionResource{Group: "gateway.networking.k8s.io",
 
 // The initial watch and reconnects close the gap between snapshots.
 func observe(ctx context.Context, r metadata.ResourceInterface, resource schema.GroupVersionResource, events *namespaceQueue) {
+	opts := meta.ListOptions{TimeoutSeconds: ptr.To(int64(300))}
+	if resource == access.WizardUsers {
+		opts.FieldSelector = "metadata.name=" + strings.TrimPrefix(events.wizardNamespace, "user-space-")
+	}
 	for ctx.Err() == nil {
-		w, err := r.Watch(ctx, meta.ListOptions{TimeoutSeconds: ptr.To(int64(300))})
+		w, err := r.Watch(ctx, opts)
 		if err == nil {
 			events.invalidate()
 			for event := range w.ResultChan() {

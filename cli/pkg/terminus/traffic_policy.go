@@ -70,8 +70,15 @@ func (t *InstallTrafficPolicy) Execute(runtime connector.Runtime) error {
 		return err
 	}
 	values := rollout.Values()
-	if t.KubeConf.Arg.User != nil && t.KubeConf.Arg.User.UserName != "" {
-		values["wizardNamespace"] = "user-space-" + t.KubeConf.Arg.User.UserName
+	if _, bound := values["wizardNamespace"]; !bound {
+		owner, _ := t.PipelineCache.Get(common.CacheUpgradeAdminUser)
+		name, _ := owner.(string)
+		if name == "" && t.KubeConf.Arg.User != nil {
+			name = t.KubeConf.Arg.User.UserName
+		}
+		if name != "" {
+			values["wizardNamespace"] = "user-space-" + name
+		}
 	}
 	if err = utils.UpgradeCharts(ctx, config, settings, policy.Chart, chartPath, "", policy.Namespace, values, false); err != nil {
 		return err

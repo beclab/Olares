@@ -1,0 +1,38 @@
+{{- if .Values.bfl.admin_user }}
+# Launcher upgrades still run for activated tenants whose Wizard chart is skipped.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: wizard-cleanup
+  namespace: {{ .Release.Namespace }}
+rules:
+  - apiGroups: [""]
+    resources: [services]
+    resourceNames: [wizard]
+    verbs: [update]
+  - apiGroups: [apps]
+    resources: [deployments]
+    resourceNames: [wizard]
+    verbs: [delete]
+  - apiGroups: [policy.linkerd.io]
+    resources: [servers]
+    resourceNames: [wizard-entry]
+    verbs: [get, delete]
+  - apiGroups: [policy.linkerd.io]
+    resources: [networkauthentications, authorizationpolicies]
+    resourceNames: [wizard-entry, wizard-entry-index]
+    verbs: [get, delete]
+  - apiGroups: [gateway.networking.k8s.io]
+    resources: [httproutes]
+    resourceNames: [wizard-entry, wizard-entry-index]
+    verbs: [get, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: wizard-cleanup
+  namespace: {{ .Release.Namespace }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: wizard-cleanup}
+subjects:
+  - {kind: ServiceAccount, name: olares-traffic-policy-controller, namespace: os-app-access}
+{{- end }}
