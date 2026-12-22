@@ -161,7 +161,7 @@ func UpgradeReleaseChartsWithRenderer(ctx context.Context, actionConfig *action.
 	client.MaxHistory = 10
 	client.Recreate = false
 	client.ReuseValues = true
-	client.PostRenderer = renderer
+	client.PostRenderer = releaseRenderer(namespace, appName, renderer)
 
 	if err := reclaimPendingRelease(actionConfig, appName); err != nil {
 		return err
@@ -264,6 +264,7 @@ func runUpgrade(ctx context.Context, args []string, client *action.Upgrade, sett
 			}
 		}
 	}
+	client.PostRenderer = releaseRenderer(client.Namespace, args[0], client.PostRenderer)
 	return client.RunWithContext(ctx, args[0], chartRequested, vals)
 
 }
@@ -316,6 +317,7 @@ func runInstall(ctx context.Context, args []string, client *action.Install, sett
 		}
 	}
 
+	client.PostRenderer = releaseRenderer(client.Namespace, name, client.PostRenderer)
 	return client.RunWithContext(ctx, chartRequested, vals)
 }
 

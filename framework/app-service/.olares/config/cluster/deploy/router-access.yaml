@@ -1,0 +1,43 @@
+# Bound only inside the verified shared Router namespace by app-admission.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: olares-router-installer}
+rules:
+  - apiGroups: [""]
+    resources: [serviceaccounts/token]
+    resourceNames: [default]
+    verbs: [create]
+---
+# Named bind alone would let the installer choose any subject.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata: {name: olares-router-provider-binding}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [rbac.authorization.k8s.io]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [clusterrolebindings, rolebindings]
+  matchConditions:
+    - name: installer
+      expression: "request.userInfo.username == 'system:serviceaccount:os-framework:app-service-runtime'"
+    - name: providers
+      expression: "object.roleRef.kind == 'ClusterRole' && object.roleRef.name in ['backend:market-provider', 'backend:lldap-provider']"
+  validations:
+    - expression: >-
+        request.resource.resource == 'clusterrolebindings' &&
+        object.metadata.name == (object.roleRef.name == 'backend:market-provider' ? 'router-cluster-view:market' : 'router-cluster-view:lldap') &&
+        object.metadata.annotations['meta.helm.sh/release-name'] == 'router' &&
+        object.metadata.annotations['meta.helm.sh/release-namespace'] == 'router-shared' &&
+        size(object.subjects) == 1 && object.subjects[0].kind == 'ServiceAccount' &&
+        object.subjects[0].namespace == 'router-shared' && object.subjects[0].name == 'default'
+      message: "Provider delegation is restricted to the Router release identity."
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata: {name: olares-router-provider-binding}
+spec:
+  policyName: olares-router-provider-binding
+  validationActions: [Deny]
