@@ -50,9 +50,10 @@ func (u upgrader_1_12_9) UpgradeSystemComponents() []task.Interface {
 	return tasks
 }
 
-// Apply reclaim and kubelet settings on each upgraded node.
+// Apply host settings on each upgraded node.
 func (u upgrader_1_12_9) PostUpgradeNode() []task.Interface {
-	return append(memoryPolicyNodeTasks(), u.upgraderBase.PostUpgradeNode()...)
+	tasks := append(memoryPolicyNodeTasks(), hostLogrotateTask())
+	return append(tasks, u.upgraderBase.PostUpgradeNode()...)
 }
 
 func init() {
