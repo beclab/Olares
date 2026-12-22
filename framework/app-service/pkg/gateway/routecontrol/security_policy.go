@@ -26,9 +26,8 @@ const (
 	CallerJWTAppidClaim       = callerjwt.ClaimAppid
 	CallerJWTClientAppidClaim = callerjwt.ClaimClientAppid
 	// CallerJWTViewerHeader is filled from the verified JWT viewer claim after
-	// gateway authn. A client-supplied X-CALLER-USER is stripped before authn
-	// and must not be trusted as identity on its own; a caller's own
-	// X-BFL-USER is passed through untouched.
+	// gateway authn. Client-supplied X-CALLER-USER and X-BFL-USER are stripped
+	// before authn. X-BFL-USER is not rewritten from the token.
 	CallerJWTViewerHeader = "X-CALLER-USER"
 	// CallerJWTAppidHeader and CallerJWTClientAppidHeader both map to
 	// X-Caller-Appid: Shared tokens carry olares.caller.appid, ordinary
