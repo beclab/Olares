@@ -54,6 +54,7 @@ spec:
         app: search3-validation
     spec:
       serviceAccountName: search3-validation
+      automountServiceAccountToken: true
       priorityClassName: "system-cluster-critical"
       affinity:
         nodeAffinity:

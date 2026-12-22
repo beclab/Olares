@@ -11,6 +11,23 @@ kind: ServiceAccount
 metadata: {name: search3-validation, namespace: os-framework}
 automountServiceAccountToken: false
 ---
+# The two node discovery clients read their Pod by its generated name.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: search3-pod-reader, namespace: os-framework}
+rules:
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: search3-pod-reader, namespace: os-framework}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: search3-pod-reader}
+subjects:
+  - {kind: ServiceAccount, name: search3, namespace: os-framework}
+  - {kind: ServiceAccount, name: search3-validation, namespace: os-framework}
+---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata: {name: olares-search3-settings-reader}
