@@ -42,7 +42,7 @@ Windows 在 Olares Market 中作为应用提供。
 
 1. 在 `VERSION` 中选择 ARM64 镜像，例如 **Windows 11 Pro**。设置 `USERNAME` 和 `PASSWORD`，按设备可用资源配置 `RAM_SIZE`、`CPU_CORES` 和 `DISK_SIZE`。
 2. 从启动台打开刚安装的实例，通过浏览器中的 VNC 界面查看系统安装进度。进入 Windows 后，用安装时设置的账号和密码登录。
-3. 要使用远程桌面，请直接转到下方的[访问 Windows VM](#访问-windows-vm)。在**设置** > **应用**中选择对应的 **Windows ARM64** 实例，在**权限** > **ACLs** 下查看分配的端口。虚拟机内的 RDP 服务使用 `3389`，客户端应填写该实例实际分配的端口。
+3. 要使用远程桌面，请直接转到下方的[访问 Windows VM](#访问-windows-vm)。在**设置** > **应用**中选择对应的 **Windows ARM64** 实例，在**权限** > **ACLs** 下查看分配的端口。[Windows ARM64 远程桌面指南](https://github.com/dockur/windows-arm#how-do-i-connect-using-rdp)中的端口为 `3389`。在 Olares 上，请在客户端填写该实例实际分配的端口。
 
 ### 安装 Windows
 1. 打开 Market，搜索 "Windows"。

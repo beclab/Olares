@@ -41,7 +41,7 @@ If you have a website or feed URL, you can subscribe using **Add Link**.
 RSSHub turns website content into feeds. To use your own instance alongside the **RSS Subscribe** plugin, follow these steps.
 
 1. Install **RSSHub** from Market. In **Settings** > **Applications** > **RSSHub**, select its entrance and copy the HTTPS **Endpoint**.
-2. Find a route in the [RSSHub documentation](https://docs.rsshub.app/) and append its path to the endpoint. For example, to follow open issues in the Olares GitHub repository, replace the hostname in `https://<rsshub-host>/github/issue/beclab/Olares/open` with your RSSHub hostname.
+2. Follow [RSSHub’s guide to generating a feed](https://docs.rsshub.app/guide/#getting-started-generate-a-feed) and append the route path to your endpoint. For example, to use the [GitHub route](https://docs.rsshub.app/routes/github) for open issues in the Olares repository, replace the hostname in `https://<rsshub-host>/github/issue/beclab/Olares/open` with your RSSHub hostname.
 3. Open the complete URL in a browser. If you see feed entries or RSS XML, paste that URL into **Add Link** in Wise and subscribe.
 4. Open the subscription in **Feeds**, click **Refresh**, and check the latest entries. If Wise can't detect a feed, check that your URL includes the full route path.
 

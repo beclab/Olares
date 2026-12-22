@@ -6,7 +6,7 @@ head:
     - name: keywords
       content: "Olares, LocalAI, 模型库, Hugging Face 缓存"
 app_version: "1.0.19"
-doc_version: "1.0"
+doc_version: "1.1"
 doc_updated: "2026-12-22"
 ---
 
@@ -32,3 +32,7 @@ LocalAI 在 Olares 设备上运行模型。可以先选一个小型文本模型�
 3. 打开 **Chat**，选择刚安装的模型，发送一个简短问题。首次回复需要加载模型，可能稍慢。
 
 如果下载失败，请检查模型授权和下载来源。如果安装完成后无法加载，可以换一个更小的模型。
+
+## 了解更多
+
+- [使用 LocalAI API 发送文本生成请求](https://localai.io/docs/start/try-it-out/)

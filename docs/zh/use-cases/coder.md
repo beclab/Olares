@@ -6,7 +6,7 @@ head:
     - name: keywords
       content: "Olares, Coder, Docker, 开发环境"
 app_version: "1.0.23"
-doc_version: "1.0"
+doc_version: "1.1"
 doc_updated: "2026-12-22"
 ---
 
@@ -17,6 +17,8 @@ doc_updated: "2026-12-22"
 # 在 Coder 中创建开发工作区
 
 Coder 可以在 Olares 设备上运行开发环境。应用市场提供的安装包已包含 Docker 服务，并会自动配置 Coder 的访问地址。
+
+## 配置 Docker 工作区模板
 
 1. 在 Olares 1.12.6 或更高版本的应用市场安装 **Coder**，从启动台打开应用。
 2. 首次使用时，创建管理员账号并登录 Coder 控制台。
@@ -34,4 +36,8 @@ Coder 可以在 Olares 设备上运行开发环境。应用市场提供的安装
 
 3. 关闭终端，在 **Workspaces** 中找到同一个工作区，重新打开终端，运行 `cat ~/projects/hello.txt` 查看文件内容。
 
-不同模板保存文件的位置可能不同。删除工作区前，请先了解[工作区的生命周期](https://coder.com/docs/workspaces/workspace-management)，并备份项目文件。
+不同模板保存文件的位置可能不同。删除工作区前，请先确认项目文件的存储位置并做好备份。
+
+## 了解更多
+
+- [启动和停止 Coder 工作区](https://coder.com/docs/workspaces/workspace-management#start-and-stop-workspaces)

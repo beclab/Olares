@@ -6,7 +6,7 @@ head:
     - name: keywords
       content: "Olares, LocalAI, model gallery, Hugging Face cache"
 app_version: "1.0.19"
-doc_version: "1.0"
+doc_version: "1.1"
 doc_updated: "2026-12-22"
 ---
 
@@ -28,3 +28,7 @@ LocalAI stores installed models in `/models` inside the app. Its Hugging Face ca
 3. Open **Chat**, select the installed model, and ask a short question. The first reply can take longer while LocalAI loads the model.
 
 If downloading fails, check the model's access requirements and the configured download source. If loading fails after installation, try a smaller model.
+
+## Learn more
+
+- [Send text generation requests to the LocalAI API](https://localai.io/docs/start/try-it-out/)

@@ -6,7 +6,7 @@ head:
     - name: keywords
       content: Olares, download clients, qBittorrent, NZBGet, Transmission, Deluge, update, 1.12.6
 app_version: "1.0.x"
-doc_version: "1.1"
+doc_version: "1.2"
 doc_updated: "2026-12-22"
 ---
 
@@ -22,9 +22,9 @@ For these package versions, check the default destination in Files after your fi
 
 | Client and package version | Default destination in the app | Location in Files |
 |:---|:---|:---|
-| Deluge 1.0.18 | `/olares/userdata/home/Downloads/deluge` | `Home/Downloads/deluge` |
-| NZBGet 1.0.27 | `/olares/userdata/home/Downloads/nzbget` | `Home/Downloads/nzbget` |
-| Transmission 1.0.24 | `/olares/userdata/home/Downloads/transmission` | `Home/Downloads/transmission` |
+| [Deluge](https://deluge.readthedocs.io/en/deluge-2.2.0/modules/deluge.core.html#deluge.core.torrent.Torrent.set_download_location) 1.0.18 | `/olares/userdata/home/Downloads/deluge` | `Home/Downloads/deluge` |
+| [NZBGet](https://nzbget.com/documentation/nzbget-path-and-folder-structure-guide/) 1.0.27 | `/olares/userdata/home/Downloads/nzbget` | `Home/Downloads/nzbget` |
+| [Transmission](https://github.com/transmission/transmission/blob/main/docs/Editing-Configuration-Files.md#files-and-locations) 1.0.24 | `/olares/userdata/home/Downloads/transmission` | `Home/Downloads/transmission` |
 
 After a small download finishes, look for the filename in Files. If it's missing, check the destination set for that task. Under `Home/Downloads`, NZBGet uses `nzbget/inter` for intermediate files and Transmission uses `transmission/incomplete` for temporary files.
 

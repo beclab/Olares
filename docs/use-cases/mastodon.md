@@ -6,7 +6,7 @@ head:
     - name: keywords
       content: "Olares, Mastodon, MinIO, SMTP, instance domain"
 app_version: "1.0.26"
-doc_version: "1.0"
+doc_version: "1.1"
 doc_updated: "2026-12-22"
 ---
 
@@ -26,3 +26,7 @@ Your Mastodon address includes the instance domain. Olares uses the Mastodon web
 3. Open your profile. Check that the domain in `@mastodon@<instance-domain>` matches the Mastodon entrance in **Settings** > **Applications** > **Mastodon**. Confirm that you can open **Preferences** > **Administration**.
 
 Before inviting others, check who can reach the [Olares entrance](../manual/olares/settings/manage-entrance.md). A successful local sign-in only confirms access to your own instance.
+
+## Learn more
+
+- [Add server information to a new Mastodon instance](https://docs.joinmastodon.org/admin/setup/#info)

@@ -6,7 +6,7 @@ head:
     - name: keywords
       content: "Olares, AdGuard Home 和 Unbound, 局域网 DNS, 广告过滤"
 app_version: "AdGuard Home 1.0.12, Unbound 1.0.10"
-doc_version: "1.0"
+doc_version: "1.1"
 doc_updated: "2026-12-22"
 ---
 
@@ -42,4 +42,7 @@ AdGuard Home 可以过滤 DNS 请求，Unbound 可以递归解析域名。两个
 
 记下这台设备原来的 DNS 设置。AdGuard Home 测试成功后，再将这台设备的 DNS 服务器改为 Olares 的局域网 IP。大多数设备默认使用端口 `53`，无法直接指定 Unbound 的 `5335` 端口。如果网页无法打开，请恢复原来的 DNS 设置。
 
-更多选项请参阅 [AdGuard Home 设置指南](https://adguard-dns.io/kb/adguard-home/getting-started/)和 [Unbound 配置说明](https://unbound.docs.nlnetlabs.nl/en/latest/manpages/unbound.conf.html)。
+## 了解更多
+
+- [在设备上使用 AdGuard Home 过滤 DNS 请求](https://adguard-dns.io/kb/adguard-home/getting-started/)
+- [用 unbound.conf 配置 Unbound 解析服务](https://unbound.docs.nlnetlabs.nl/en/latest/manpages/unbound.conf.html)

@@ -6,7 +6,7 @@ head:
     - name: keywords
       content: "Olares, Langfuse, Python SDK, 调用追踪, OpenTelemetry"
 app_version: "1.0.17"
-doc_version: "1.0"
+doc_version: "1.1"
 doc_updated: "2026-12-22"
 ---
 
@@ -49,3 +49,7 @@ client.flush()
 ```
 
 回到项目的 **Tracing** 页面，查找 `olares-test`。如果没有看到记录，请核对两项密钥是否属于当前项目，以及基础地址是否指向 Olares 上的实例。
+
+## 了解更多
+
+- [用 Langfuse 追踪模型调用](https://langfuse.com/docs/observability/get-started#ingest-your-first-trace)

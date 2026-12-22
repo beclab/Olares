@@ -6,7 +6,7 @@ head:
     - name: keywords
       content: "Olares, Langfuse, Python SDK, LLM tracing, OpenTelemetry"
 app_version: "1.0.17"
-doc_version: "1.0"
+doc_version: "1.1"
 doc_updated: "2026-12-22"
 ---
 
@@ -45,3 +45,7 @@ client.flush()
 ```
 
 Open **Tracing** in the project and look for `olares-test`. If it's missing, check that both keys belong to this project and the base URL points to Olares.
+
+## Learn more
+
+- [Trace model calls with Langfuse](https://langfuse.com/docs/observability/get-started#ingest-your-first-trace)

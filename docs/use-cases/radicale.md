@@ -6,13 +6,13 @@ head:
     - name: keywords
       content: "Olares, Radicale, CalDAV, CardDAV, calendar sync"
 app_version: "1.0.16"
-doc_version: "1.0"
+doc_version: "1.1"
 doc_updated: "2026-12-22"
 ---
 
 # Sync calendars and contacts with Radicale
 
-Radicale supports CalDAV for calendars and CardDAV for contacts. [DAVx⁵](https://radicale.org/v3.html) can discover both collections at the same server address.
+Radicale supports CalDAV for calendars and CardDAV for contacts. [DAVx⁵](https://radicale.org/v3.html#davx⁵) can discover both collections at the same server address.
 
 :::warning Check access before adding data
 The default Market installation accepts arbitrary usernames and passwords. The username selects a collection space. A password alone won't protect it. Only use this setup if you trust everyone who can reach the entrance. Keep the entrance off the public internet.
@@ -29,3 +29,8 @@ The default Market installation accepts arbitrary usernames and passwords. The u
 1. Enable [LarePass VPN](../manual/larepass/private-network.md) on the phone. For background sync, the entrance needs to allow the client through without a browser sign-in. Review the [entrance access policy](../manual/olares/settings/manage-entrance.md). If the access scope is appropriate, set the authentication level to **Internal**.
 2. In DAVx⁵, add an account using the base URL and username. Enter the endpoint and the same Radicale credentials. Select `Test` for synchronization.
 3. Create a test event or contact in that collection on your phone. Sync a second client with the same account and check for the item. Edit it there and sync again on the phone.
+
+## Learn more
+
+- [Connect other calendar and contact apps to Radicale](https://radicale.org/v3.html#supported-clients)
+- [Understand Radicale access rights](https://radicale.org/v3.html#authorization-and-rights)

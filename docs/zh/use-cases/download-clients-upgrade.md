@@ -6,7 +6,7 @@ head:
     - name: keywords
       content: Olares, 下载客户端, qBittorrent, NZBGet, Transmission, Deluge, 更新, 1.12.6
 app_version: "1.0.x"
-doc_version: "1.1"
+doc_version: "1.2"
 doc_updated: "2026-12-22"
 ---
 
@@ -26,9 +26,9 @@ doc_updated: "2026-12-22"
 
 | 客户端和应用包版本 | 应用内的默认下载目录 | 文件管理器中的位置 |
 |:---|:---|:---|
-| Deluge 1.0.18 | `/olares/userdata/home/Downloads/deluge` | `Home/Downloads/deluge` |
-| NZBGet 1.0.27 | `/olares/userdata/home/Downloads/nzbget` | `Home/Downloads/nzbget` |
-| Transmission 1.0.24 | `/olares/userdata/home/Downloads/transmission` | `Home/Downloads/transmission` |
+| [Deluge](https://deluge.readthedocs.io/en/deluge-2.2.0/modules/deluge.core.html#deluge.core.torrent.Torrent.set_download_location) 1.0.18 | `/olares/userdata/home/Downloads/deluge` | `Home/Downloads/deluge` |
+| [NZBGet](https://nzbget.com/documentation/nzbget-path-and-folder-structure-guide/) 1.0.27 | `/olares/userdata/home/Downloads/nzbget` | `Home/Downloads/nzbget` |
+| [Transmission](https://github.com/transmission/transmission/blob/main/docs/Editing-Configuration-Files.md#files-and-locations) 1.0.24 | `/olares/userdata/home/Downloads/transmission` | `Home/Downloads/transmission` |
 
 完成一次小文件下载后，核对文件管理器中的文件名。如果找不到文件，请检查任务的实际保存位置。NZBGet 的中间目录为 `nzbget/inter`，Transmission 的临时目录为 `transmission/incomplete`，两者都位于 `Home/Downloads` 下。
 

@@ -6,7 +6,7 @@ head:
     - name: keywords
       content: "Olares, MTranServer, 沉浸式翻译, 翻译接口"
 app_version: "1.1.16"
-doc_version: "1.0"
+doc_version: "1.1"
 doc_updated: "2026-12-22"
 ---
 
@@ -32,3 +32,7 @@ MTranServer 在 Olares 设备上使用 CPU 翻译文本。这个共享服务由 
 4. 选择自定义翻译服务，试着把一小段英文翻译成中文。
 
 如果插件收到 Olares 登录页，请检查 VPN 连接，并确认填写的是自己账号的 HTTPS 端点地址。
+
+## 了解更多
+
+- [查看 MTranServer 4.0.33 支持的翻译接口](https://github.com/xxnuo/MTranServer/blob/v4.0.33/README.md#兼容接口)

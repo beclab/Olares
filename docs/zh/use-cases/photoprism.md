@@ -6,7 +6,7 @@ head:
     - name: keywords
       content: "Olares, PhotoPrism, 照片库, 索引"
 app_version: "1.0.23"
-doc_version: "1.0"
+doc_version: "1.1"
 doc_updated: "2026-12-22"
 ---
 
@@ -17,6 +17,8 @@ doc_updated: "2026-12-22"
 # 用 PhotoPrism 索引 Olares 中的照片
 
 Olares 文件管理器中主目录下的 `Pictures` 文件夹，对应 PhotoPrism 的 `/photoprism/originals/Pictures`。你可以直接为其中的照片建立索引，无需再导入一份。
+
+## 配置 PhotoPrism 并添加测试照片
 
 1. 在 Olares 1.12.7 或更高版本的应用市场安装 **PhotoPrism**，设置管理员用户名 `PHOTOPRISM_ADMIN_USERNAME` 和密码 `PHOTOPRISM_ADMIN_PASSWORD`。
 2. 打开文件管理器，在主目录下的 `Pictures` 中放一张文件名容易辨认的 JPEG 照片。
@@ -29,3 +31,7 @@ Olares 文件管理器中主目录下的 `Pictures` 文件夹，对应 PhotoPris
 3. 索引完成后，在 **Search** 中找到这张照片，打开详情核对文件名。
 
 后续通过文件管理器添加照片后，如果照片没有出现，可以再次运行索引。修改这里的原图也会影响 Olares 中的同一份文件。
+
+## 了解更多
+
+- [使用 PhotoPrism 搜索筛选条件查找照片](https://docs.photoprism.app/user-guide/search/filters/#filter-reference)

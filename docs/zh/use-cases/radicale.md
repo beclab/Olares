@@ -6,7 +6,7 @@ head:
     - name: keywords
       content: "Olares, Radicale, CalDAV, CardDAV, 日历同步"
 app_version: "1.0.16"
-doc_version: "1.0"
+doc_version: "1.1"
 doc_updated: "2026-12-22"
 ---
 
@@ -16,7 +16,7 @@ doc_updated: "2026-12-22"
 
 # 用 Radicale 同步日历和通讯录
 
-Radicale 通过 CalDAV 同步日历，通过 CardDAV 同步通讯录。[DAVx⁵](https://radicale.org/v3.html) 可以通过同一个服务器地址发现这两类数据。
+Radicale 通过 CalDAV 同步日历，通过 CardDAV 同步通讯录。[DAVx⁵](https://radicale.org/v3.html#davx⁵) 可以通过同一个服务器地址发现这两类数据。
 
 :::warning 添加数据前先检查访问权限
 应用市场提供的默认配置接受任意用户名和密码。用户名用于区分数据空间，单靠密码无法保护数据。仅在你信任所有能访问该入口的用户时使用此配置。请勿将入口设为公开。
@@ -33,3 +33,8 @@ Radicale 通过 CalDAV 同步日历，通过 CardDAV 同步通讯录。[DAVx⁵]
 1. 在手机上开启 [LarePass VPN](../manual/larepass/private-network.md)。后台同步需要客户端能直接访问入口，无需在浏览器中登录。请先了解[内部入口的访问权限](../manual/olares/settings/manage-entrance.md)，确认适用后将认证级别设为**内部**。
 2. 在 DAVx⁵ 中选择用基础地址和用户名添加账号。填写端点地址和刚才使用的 Radicale 用户名及密码，勾选 `Test` 进行同步。
 3. 在手机的 `Test` 中新建一个测试日程或联系人。用相同账号在另一台设备上同步，找到并修改该条目，再在手机上同步查看变化。
+
+## 了解更多
+
+- [将其他日历和通讯录客户端连接到 Radicale](https://radicale.org/v3.html#supported-clients)
+- [了解 Radicale 的访问控制规则](https://radicale.org/v3.html#authorization-and-rights)

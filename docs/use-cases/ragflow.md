@@ -6,7 +6,7 @@ head:
     - name: keywords
       content: "Olares, RAGFlow, MCP, knowledge retrieval, API key"
 app_version: "1.0.38"
-doc_version: "1.0"
+doc_version: "1.1"
 doc_updated: "2026-12-22"
 ---
 
@@ -21,8 +21,12 @@ RAGFlow has two entrances on Olares. Use **RAGFlow** to manage knowledge bases i
 3. In Olares Settings, open [RAGFlow's environment variables](../manual/olares/settings/manage-app-env.md), set `MCP_ENABLED` to `true`, and save. Wait for RAGFlow to restart.
 4. Go to **Settings** > **Applications** > **RAGFlow** > **Entrances**. Select **RAGFlow MCP** and copy its HTTPS **Endpoint**. This entrance is hidden from Launchpad. If you upgraded, check the current web entrance too, as its address may have changed.
 
-## Connect the client
+## Connect the client and check the retrieval tool
 
 1. For a desktop client, enable [LarePass VPN](../manual/larepass/private-network.md). Add a Streamable HTTP server at `https://<ragflow-mcp-host>/mcp` using the MCP endpoint hostname. For an SSE client, use `/sse` instead.
 2. Set the `Authorization` header to `Bearer <ragflow-api-key>` using your RAGFlow key. Save and refresh the tool list.
 3. Look for `ragflow_retrieval`. If you have indexed documents, ask the assistant to find a fact from one of them.
+
+## Learn more
+
+- [Choose an MCP endpoint and authenticate with RAGFlow](https://ragflow.io/docs/use_ragflow_as_mcp_server#choose-an-endpoint)

@@ -6,7 +6,7 @@ head:
     - name: keywords
       content: "Olares, Owncast, RTMP, OBS Studio, live streaming"
 app_version: "1.0.24"
-doc_version: "1.0"
+doc_version: "1.1"
 doc_updated: "2026-12-22"
 ---
 
@@ -28,3 +28,7 @@ Open **Owncast** from Launchpad to watch your channel. You manage the channel at
 4. Open the channel in Launchpad and check for the image. Click **Stop Streaming** in OBS when you're done.
 
 If OBS can't connect, check that the hostname resolves locally and TCP port `1935` is reachable from the computer.
+
+## Learn more
+
+- [Connect broadcasting software to Owncast](https://owncast.online/docs/broadcasting/#pointing-your-software-to-owncast)

@@ -6,7 +6,7 @@ head:
     - name: keywords
       content: "Olares, Nextcloud, 外部存储, 文件访问"
 app_version: "1.0.34"
-doc_version: "1.0"
+doc_version: "1.1"
 doc_updated: "2026-12-22"
 ---
 
@@ -36,4 +36,8 @@ Olares 上的 Nextcloud 会自动挂载主目录和外部存储。在 Nextcloud 
 2. 添加其他 Nextcloud 用户前，检查这两行的 **Available for** 设置。如果只有自己需要访问，请只选择自己的账号并保存。若允许所有人访问，其他 Nextcloud 用户也可能看到整个目录。
 3. 在 Olares 文件管理器的主目录下放一个测试文件。回到 Nextcloud，打开 **Files** > **Home Storage**，确认能看到这个文件。
 
-如果从旧版本升级，原有的[本地存储挂载](https://docs.nextcloud.com/server/latest/admin_manual/configuration_files/external_storage/local.html)可能沿用之前的名称。添加新挂载前，请先核对已有的本地路径和访问权限。
+如果从旧版本升级，原有的[本地存储挂载](https://docs.nextcloud.com/server/stable/admin_manual/configuration_files/external_storage/local.html)可能沿用之前的名称。添加新挂载前，请先核对已有的本地路径和访问权限。
+
+## 了解更多
+
+- [管理 Nextcloud 用户和群组对外部存储的访问权限](https://docs.nextcloud.com/server/stable/admin_manual/configuration_files/external_storage_configuration_gui.html#user-and-group-permissions)

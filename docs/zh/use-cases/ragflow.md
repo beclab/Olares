@@ -6,7 +6,7 @@ head:
     - name: keywords
       content: "Olares, RAGFlow, MCP, 知识检索, API 密钥"
 app_version: "1.0.38"
-doc_version: "1.0"
+doc_version: "1.1"
 doc_updated: "2026-12-22"
 ---
 
@@ -25,8 +25,12 @@ RAGFlow 在 Olares 上有两个入口。通过 **RAGFlow** 网页入口管理知
 3. 在 Olares 设置中打开 [RAGFlow 的环境变量](../manual/olares/settings/manage-app-env.md)，将 `MCP_ENABLED` 设为 `true`，保存后等待应用重启。
 4. 打开**设置** > **应用** > **RAGFlow** > **入口**，选择 **RAGFlow MCP**，复制**端点**中的 HTTPS 地址。这个入口不会显示在启动台。如果刚升级应用，也请核对当前网页入口，原来的地址可能已变更。
 
-## 连接客户端
+## 连接客户端并检查检索工具
 
 1. 使用桌面客户端时，先开启 [LarePass VPN](../manual/larepass/private-network.md)。添加 Streamable HTTP 服务器，地址填 `https://<ragflow-mcp-host>/mcp`，将域名替换为 MCP 端点的域名。使用 SSE 客户端时，将末尾路径改为 `/sse`。
 2. 将 `Authorization` 请求头设为 `Bearer <ragflow-api-key>`，把 `<ragflow-api-key>` 替换为刚创建的 RAGFlow 密钥。保存并刷新工具列表。
 3. 确认列表中出现 `ragflow_retrieval`。如果知识库中已有完成索引的文档，可以让助手查找其中的一条具体信息。
+
+## 了解更多
+
+- [选择 RAGFlow MCP 端点并配置认证](https://ragflow.io/docs/use_ragflow_as_mcp_server#choose-an-endpoint)

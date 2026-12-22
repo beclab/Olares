@@ -6,7 +6,7 @@ head:
     - name: keywords
       content: "Olares, MTranServer, Immersive Translate, translation API"
 app_version: "1.1.16"
-doc_version: "1.0"
+doc_version: "1.1"
 doc_updated: "2026-12-22"
 ---
 
@@ -28,3 +28,7 @@ MTranServer translates text on your Olares device using the CPU. An Olares admin
 4. Select the custom service and translate a short English paragraph into Chinese.
 
 If the extension receives an Olares sign-in page, check the VPN connection and confirm you're using your HTTPS endpoint.
+
+## Learn more
+
+- [Choose a compatible translation interface in MTranServer 4.0.33](https://github.com/xxnuo/MTranServer/blob/v4.0.33/docs/README_en.md#compatible-interfaces)

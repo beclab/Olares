@@ -6,7 +6,7 @@ head:
     - name: keywords
       content: "Olares, Owncast, RTMP, OBS Studio, 直播推流"
 app_version: "1.0.24"
-doc_version: "1.0"
+doc_version: "1.1"
 doc_updated: "2026-12-22"
 ---
 
@@ -32,3 +32,7 @@ doc_updated: "2026-12-22"
 4. 从启动台打开频道，确认能看到图片。测试结束后，在 OBS 中点击**停止直播**。
 
 如果 OBS 无法连接，请检查域名能否解析到本地地址，以及电脑能否访问 TCP 端口 `1935`。
+
+## 了解更多
+
+- [将推流软件连接到 Owncast](https://owncast.online/docs/broadcasting/#pointing-your-software-to-owncast)

@@ -7,7 +7,7 @@ head:
     - name: keywords
       content: Olares, *Arrs, *Arr, Starr, Starrs, Sonarr, Radarr, Prowlarr, Bazarr, qBittorrent, media server, self-hosted, Jackett, SickChill, Lidarr
 app_version: "1.0.x"
-doc_version: "1.2"
+doc_version: "1.3"
 doc_updated: "2026-12-22"
 ---
 
@@ -190,7 +190,7 @@ The following steps demonstrate how to connect Prowlarr to Sonarr. You can apply
 If you already use Jackett, you can connect an individual indexer directly to Sonarr or Radarr.
 
 1. Install **Jackett** from Market. In Jackett, add an indexer you have permission to use. Test it, then copy its **Torznab Feed** URL and the Jackett **API Key**.
-2. Get Jackett's internal entrance URL as described above. If the feed uses `localhost`, replace the scheme, host, and port with that entrance URL. Keep the entire `/api/v2.0/indexers/...` path.
+2. Get Jackett's internal entrance URL as described above. If the feed uses `localhost`, replace the scheme, host, and port with that entrance URL. Keep the entire `/api/v2.0/indexers/...` path from the [Jackett Torznab URL](https://github.com/Jackett/Jackett#jackett-torznab-query-syntax).
 3. In Sonarr or Radarr, go to **Settings** > **Indexers**, add **Torznab**, and select **Custom**. Enter a name, the feed URL, and the API key. Click **Test** and save after the test succeeds.
 
 ### Choose a library folder
@@ -199,9 +199,9 @@ Create a library folder under **Home** in Files. Keep it separate from the [down
 
 | App | Example in Files | Path to enter in the app |
 |:---|:---|:---|
-| Radarr | `Home/Movies` | `/olares/userdata/home/Movies` |
-| Lidarr | `Home/Music` | `/olares/userdata/home/Music` |
-| SickChill | `Home/TV` | `/home/TV` |
+| [Radarr](https://wiki.servarr.com/radarr/quick-start-guide#root-folders) | `Home/Movies` | `/olares/userdata/home/Movies` |
+| [Lidarr](https://wiki.servarr.com/lidarr/quick-start-guide#media-management) | `Home/Music` | `/olares/userdata/home/Music` |
+| [SickChill](https://github.com/SickChill/sickchill/wiki/Show-settings-explained#adding-an-existing-show) | `Home/TV` | `/home/TV` |
 
 In Radarr or Lidarr, add the corresponding root folder under **Settings** > **Media Management**. In SickChill, select `/home/TV` when adding a series. If your download client saves files under `Home/Downloads`, look for the same files in `/home/Downloads` in SickChill. Its `/downloads` and `/tv` folders use separate app storage.
 

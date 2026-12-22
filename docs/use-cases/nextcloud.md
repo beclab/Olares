@@ -6,7 +6,7 @@ head:
     - name: keywords
       content: "Olares, Nextcloud, external storage, file access"
 app_version: "1.0.34"
-doc_version: "1.0"
+doc_version: "1.1"
 doc_updated: "2026-12-22"
 ---
 
@@ -32,4 +32,8 @@ Nextcloud on Olares sets up two local storage mounts for you. Files in these fol
 2. Before adding other Nextcloud users, review **Available for** on both rows. If only you need access, select your account and save. A mount available to everyone can expose the entire folder to other Nextcloud users.
 3. In Olares Files, place a test file in **Home**. In Nextcloud, open **Files** > **Home Storage** and look for the file.
 
-If you upgraded, existing [local storage mounts](https://docs.nextcloud.com/server/latest/admin_manual/configuration_files/external_storage/local.html) may have different names. Check the local path and access rules before adding another mount.
+If you upgraded, existing [local storage mounts](https://docs.nextcloud.com/server/stable/admin_manual/configuration_files/external_storage/local.html) may have different names. Check the local path and access rules before adding another mount.
+
+## Learn more
+
+- [Manage user and group access to external storage in Nextcloud](https://docs.nextcloud.com/server/stable/admin_manual/configuration_files/external_storage_configuration_gui.html#user-and-group-permissions)

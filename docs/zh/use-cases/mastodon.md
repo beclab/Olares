@@ -6,7 +6,7 @@ head:
     - name: keywords
       content: "Olares, Mastodon, MinIO, SMTP, 实例域名"
 app_version: "1.0.26"
-doc_version: "1.0"
+doc_version: "1.1"
 doc_updated: "2026-12-22"
 ---
 
@@ -30,3 +30,7 @@ Mastodon 账号地址包含实例域名。Olares 使用 Mastodon 网页入口的
 3. 打开个人资料，核对 `@mastodon@<instance-domain>` 中的域名是否与**设置** > **应用** > **Mastodon** 中的网页入口域名一致。确认可以打开 **Preferences** > **Administration**。
 
 邀请其他人之前，请先检查 [Olares 入口的访问权限](../manual/olares/settings/manage-entrance.md)。在本地成功登录只说明你可以访问自己的实例。
+
+## 了解更多
+
+- [填写 Mastodon 实例的站点信息](https://docs.joinmastodon.org/admin/setup/#info)

@@ -6,13 +6,15 @@ head:
     - name: keywords
       content: "Olares, ntfy, push notifications, topics"
 app_version: "1.0.16"
-doc_version: "1.0"
+doc_version: "1.1"
 doc_updated: "2026-12-22"
 ---
 
 # Receive notifications from ntfy on Olares
 
 ntfy delivers messages to everyone subscribed to a topic on the same server. Choose a long, random topic name and keep it private. Anyone who can reach this server and knows the topic may be able to read or send messages.
+
+## Get the ntfy server address
 
 1. Install **ntfy** from Market on Olares 1.12.6 or later.
 2. In **Settings** > **Applications** > **ntfy**, open the entrance and copy the HTTPS **Endpoint**.
@@ -25,3 +27,7 @@ ntfy delivers messages to everyone subscribed to a topic on the same server. Cho
 3. Send a short test message. Check for it in the Android app.
 
 If only the browser receives the message, compare the server hostname and topic on both devices. The phone may still be using the default `ntfy.sh` server.
+
+## Learn more
+
+- [Publish messages to ntfy from scripts and apps](https://docs.ntfy.sh/publish/)
