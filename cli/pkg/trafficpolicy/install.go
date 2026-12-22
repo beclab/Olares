@@ -36,14 +36,18 @@ const (
 var imageDigest = regexp.MustCompile(`^sha256:[a-f0-9]{64}$`)
 
 type Rollout struct {
-	uid, account, receiptUID   types.UID
-	revision, image, installer string
-	previousRevision           string
-	framework                  bool
+	uid, account, receiptUID          types.UID
+	revision, image, installer        string
+	previousRevision, wizardNamespace string
+	framework                         bool
 }
 
 func (r *Rollout) Values() map[string]any {
-	return map[string]any{"helmInstaller": r.installer}
+	values := map[string]any{"helmInstaller": r.installer}
+	if r.wizardNamespace != "" {
+		values["wizardNamespace"] = r.wizardNamespace
+	}
+	return values
 }
 
 // NextHelmVersion identifies the release to wait for, including retries after
@@ -145,6 +149,7 @@ func Prepare(ctx context.Context, k kubernetes.Interface, image string) (*Rollou
 			return nil, fmt.Errorf("existing executor account was replaced")
 		}
 		r.previousRevision = env["RELEASE_REVISION"]
+		r.wizardNamespace = env["WIZARD_NAMESPACE"]
 	}
 	// Bind the narrow Helm exception to the installer, not to labels that
 	// another writer can set. Certificate authentication may omit the UID.
