@@ -53,7 +53,8 @@ func (g Grant) tenant() string {
 	if g.Match.Path == tenantMonitoring ||
 		(app == "authelia-backend" && g.Listener.Port == 9091 && g.Match.Path == tenantReset) ||
 		(app == "vault-server" && g.Listener.Port == 3010 && g.Match.Path == tenantDevices) ||
-		(app == "appstore" && g.Listener.Port == 8080) {
+		(app == "appstore" && g.Listener.Port == 8080) ||
+		(g.Listener.Selector["tier"] == "backup" && g.Listener.Port == 8082) {
 		return owner
 	}
 	return ""
