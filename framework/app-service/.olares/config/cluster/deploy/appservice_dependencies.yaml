@@ -4,7 +4,9 @@
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
-metadata: {name: olares-app-service-credentials, namespace: {{ $ns }}}
+metadata:
+  name: olares-app-service-credentials
+  namespace: {{ $ns }}
 rules:
 {{- if eq $ns "os-gateway" }}
   - {apiGroups: [""], resources: [secrets], verbs: [get, list, watch, create, update, delete]}
@@ -17,7 +19,9 @@ rules:
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
-metadata: {name: olares-app-service-credentials, namespace: {{ $ns }}}
+metadata:
+  name: olares-app-service-credentials
+  namespace: {{ $ns }}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: olares-app-service-credentials}
 subjects: [{kind: ServiceAccount, name: app-service-runtime, namespace: os-framework}]
 {{- end }}
