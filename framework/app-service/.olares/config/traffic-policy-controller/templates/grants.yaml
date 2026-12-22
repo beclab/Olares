@@ -27,7 +27,8 @@
         {{- fail (printf "unverified previous access grant %s" $key) -}}
       {{- end -}}
       {{- if eq $o.kind "AppCapabilitySet" -}}
-        {{- if or (not (deepEqual $live.spec.target $o.spec.target)) (not (dig "status" "routeHistory" (dict) $live)) -}}
+        {{- /* lookup and mustFromJson use different Go types for identical numeric ports. */ -}}
+        {{- if or (ne (mustToJson $live.spec.target) (mustToJson $o.spec.target)) (not (dig "status" "routeHistory" (dict) $live)) -}}
           {{- fail (printf "receiver changed or route history pending for %s" $key) -}}
         {{- end -}}
       {{- else if or (ne $live.spec.desiredState "Active") (ne $live.spec.system.targetRef $o.spec.system.targetRef) (not (deepEqual $live.spec.system.source $o.spec.system.source)) -}}
