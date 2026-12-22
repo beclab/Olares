@@ -4,7 +4,7 @@ description: Subscribe to RSS feeds in Wise, choose content to save, and manage 
 head:
   - - meta
     - name: keywords
-      content: Olares, Wise, RSS feeds, subscribe feeds, OPML import, LarePass extension
+      content: Olares, Wise, RSS feeds, subscribe feeds, OPML import, LarePass extension, RSSHub
 ---
 
 # Subscribe and manage feeds <Badge type="tip" text="Olares 1.12.8+" />
@@ -35,6 +35,15 @@ If you have a website or feed URL, you can subscribe using **Add Link**.
 3. Click <i class="material-symbols-outlined">bookmark_add</i> next to the feed you want to subscribe to.
 
     ![Subscribe to RSS feed](/images/manual/olares/wise-add-link-subscribe1.png#bordered){width=400}
+
+### Subscribe through your own RSSHub instance
+
+RSSHub turns website content into feeds. To use your own instance alongside the **RSS Subscribe** plugin, follow these steps.
+
+1. Install **RSSHub** from Market. In **Settings** > **Applications** > **RSSHub**, select its entrance and copy the HTTPS **Endpoint**.
+2. Find a route in the [RSSHub documentation](https://docs.rsshub.app/) and append its path to the endpoint. For example, to follow open issues in the Olares GitHub repository, replace the hostname in `https://<rsshub-host>/github/issue/beclab/Olares/open` with your RSSHub hostname.
+3. Open the complete URL in a browser. If you see feed entries or RSS XML, paste that URL into **Add Link** in Wise and subscribe.
+4. Open the subscription in **Feeds**, click **Refresh**, and check the latest entries. If Wise can't detect a feed, check that your URL includes the full route path.
 
 ### Import subscriptions from OPML
 

@@ -4,10 +4,10 @@ description: 了解如何在 Olares 上连接和配置 *Arrs 系列应用（Sona
 head:
   - - meta
     - name: keywords
-      content: Olares, *Arrs, *Arr, Starr, Starrs, Sonarr, Radarr, Prowlarr, Bazarr, qBittorrent, media server, self-hosted
+      content: Olares, *Arrs, *Arr, Starr, Starrs, Sonarr, Radarr, Prowlarr, Bazarr, qBittorrent, media server, self-hosted, Jackett, SickChill, Lidarr
 app_version: "1.0.x"
-doc_version: "1.1"
-doc_updated: "2026-07-03"
+doc_version: "1.2"
+doc_updated: "2026-12-22"
 ---
 
 :::warning
@@ -185,6 +185,28 @@ doc_updated: "2026-07-03"
    ![Prowlarr Sonarr 同步验证](/images/manual/use-cases/arrs-prowlarr-sync-verify.png#bordered)
 
    现在当你在 Sonarr 中添加新电视节目时，它会搜索这些索引器以获取可用文件，并触发 qBittorrent 下载它们。
+
+## 使用 Jackett 和其他媒体管理器
+
+### 通过 Jackett 添加索引器
+
+如果已在使用 Jackett，可以将其中一个索引器直接连接到 Sonarr 或 Radarr。
+
+1. 从应用市场安装 **Jackett**。打开 Jackett，添加一个你有权使用的索引器，测试通过后复制它的 **Torznab Feed** 地址和 Jackett 的 **API Key**。
+2. 按上文的方法获取 Jackett 的内部入口 URL。如果复制的地址使用 `localhost`，请用入口 URL 替换协议、主机名和端口，保留完整的 `/api/v2.0/indexers/...` 路径。
+3. 在 Sonarr 或 Radarr 的 **Settings** > **Indexers** 中添加 **Torznab**，选择 **Custom**。填写名称、订阅地址和 API 密钥，点击 **Test**，测试成功后保存。
+
+### 选择媒体库目录
+
+在文件管理器的主目录下创建媒体库文件夹。将媒体库和下载客户端的[下载目录](download-clients-upgrade.md)分开，避免在导入时混用两者。
+
+| 应用 | 文件管理器中的示例位置 | 应用内填写的路径 |
+|:---|:---|:---|
+| Radarr | `Home/Movies` | `/olares/userdata/home/Movies` |
+| Lidarr | `Home/Music` | `/olares/userdata/home/Music` |
+| SickChill | `Home/TV` | `/home/TV` |
+
+在 Radarr 或 Lidarr 的 **Settings** > **Media Management** 中添加对应的根文件夹。使用 SickChill 时，在添加剧集时选择 `/home/TV`。如果下载客户端将文件保存在 `Home/Downloads` 下，请在 SickChill 中通过 `/home/Downloads` 查找同一批文件。应用内的 `/downloads` 和 `/tv` 使用独立的应用数据目录。
 
 ## 将字幕管理器连接到媒体管理器
 

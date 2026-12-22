@@ -4,7 +4,7 @@ description: 在 Olares 上安装和运行 Windows 虚拟机的综合指南。�
 head:
   - - meta
     - name: keywords
-      content: Olares, Windows VM, run Windows on Olares, Windows virtual machine, self-hosted Windows, Windows RDP, Windows VM on Olares
+      content: Olares, Windows VM, run Windows on Olares, Windows virtual machine, self-hosted Windows, Windows RDP, Windows VM on Olares, Windows ARM64
 ---
 
 :::warning
@@ -35,6 +35,14 @@ Olares 允许您直接在设备上运行完整的 Windows 虚拟机，为您提�
 ## 安装和配置 Windows VM
 
 Windows 在 Olares Market 中作为应用提供。
+
+### 在 ARM64 设备上安装 Windows
+
+在支持 KVM 的 ARM64 设备上，请从应用市场安装 **Windows ARM64**。检查设备能否分配至少 4 个 CPU 核心、6 GiB 内存和 128 GiB 磁盘空间。本文的 Intel 核显直通步骤不适用于 ARM64。
+
+1. 在 `VERSION` 中选择 ARM64 镜像，例如 **Windows 11 Pro**。设置 `USERNAME` 和 `PASSWORD`，按设备可用资源配置 `RAM_SIZE`、`CPU_CORES` 和 `DISK_SIZE`。
+2. 从启动台打开刚安装的实例，通过浏览器中的 VNC 界面查看系统安装进度。进入 Windows 后，用安装时设置的账号和密码登录。
+3. 要使用远程桌面，请直接转到下方的[访问 Windows VM](#访问-windows-vm)。在**设置** > **应用**中选择对应的 **Windows ARM64** 实例，在**权限** > **ACLs** 下查看分配的端口。虚拟机内的 RDP 服务使用 `3389`，客户端应填写该实例实际分配的端口。
 
 ### 安装 Windows
 1. 打开 Market，搜索 "Windows"。
@@ -86,7 +94,7 @@ RDP（Remote Desktop Protocol）提供更流畅、类似原生的体验，具有
 :::info
 以下步骤显示 macOS 界面，但所有平台上的工作流程类似。
 :::
-1. 在您的设备上[在 LarePass 上启用 VPN](../manual/larepass/private-network.md#enable-vpn-on-larepass)。
+1. 在设备上[开启 LarePass VPN](../manual/larepass/private-network.md#在-larepass-中启用专用网络)。
 
     当 VPN 连接状态显示 **P2P** 或 **Intranet** 时，安全网络已激活并准备好进行远程访问。
 

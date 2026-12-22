@@ -4,7 +4,7 @@ description: Install and run a Windows VM on Olares. Set credentials, connect wi
 head:
   - - meta
     - name: keywords
-      content: Olares, Windows VM, run Windows on Olares, Windows virtual machine, self-hosted Windows, Windows RDP, Windows VM on Olares
+      content: Olares, Windows VM, run Windows on Olares, Windows virtual machine, self-hosted Windows, Windows RDP, Windows VM on Olares, Windows ARM64
 ---
 
 # Run a Windows VM on your Olares device
@@ -31,6 +31,14 @@ By the end of this tutorial, you will learn how to:
 ## Install and configure Windows VM
 
 Windows is available as an app in the Olares Market.
+
+### Install Windows on an ARM64 device
+
+On an ARM64 device with KVM support, install **Windows ARM64** from Market. Make sure you can allocate at least 4 CPU cores, 6 GiB of memory, and 128 GiB of disk space. The Intel GPU passthrough instructions don't apply to ARM64.
+
+1. In `VERSION`, select an ARM64 image such as **Windows 11 Pro**. Set `USERNAME` and `PASSWORD`, then configure `RAM_SIZE`, `CPU_CORES`, and `DISK_SIZE` for your device.
+2. Open this instance from Launchpad to follow the installation in the browser's VNC viewer. Sign in to Windows with the credentials you set.
+3. For Remote Desktop, skip to [Access the Windows VM](#access-the-windows-vm). Select your **Windows ARM64** instance in **Settings** > **Applications** and check **Permissions** > **ACLs**. RDP uses `3389` inside the VM. Enter the port assigned to your instance in the client.
 
 ### Install Windows
 1. Open the Market, and search for "Windows".

@@ -5,10 +5,10 @@ description: Configure Sonarr, Radarr, Prowlarr, Bazarr, and qBittorrent on Olar
 head:
   - - meta
     - name: keywords
-      content: Olares, *Arrs, *Arr, Starr, Starrs, Sonarr, Radarr, Prowlarr, Bazarr, qBittorrent, media server, self-hosted
+      content: Olares, *Arrs, *Arr, Starr, Starrs, Sonarr, Radarr, Prowlarr, Bazarr, qBittorrent, media server, self-hosted, Jackett, SickChill, Lidarr
 app_version: "1.0.x"
-doc_version: "1.1"
-doc_updated: "2026-06-30"
+doc_version: "1.2"
+doc_updated: "2026-12-22"
 ---
 
 # Manage your media library with the *Arrs ecosystem
@@ -182,6 +182,28 @@ The following steps demonstrate how to connect Prowlarr to Sonarr. You can apply
    ![Prowlarr Sonarr sync verify](/images/manual/use-cases/arrs-prowlarr-sync-verify.png#bordered)
 
    Now when you add a new TV show in Sonarr, it searches these indexers for available files and triggers qBittorrent to download them.
+
+## Use Jackett and other media managers
+
+### Add an indexer from Jackett
+
+If you already use Jackett, you can connect an individual indexer directly to Sonarr or Radarr.
+
+1. Install **Jackett** from Market. In Jackett, add an indexer you have permission to use. Test it, then copy its **Torznab Feed** URL and the Jackett **API Key**.
+2. Get Jackett's internal entrance URL as described above. If the feed uses `localhost`, replace the scheme, host, and port with that entrance URL. Keep the entire `/api/v2.0/indexers/...` path.
+3. In Sonarr or Radarr, go to **Settings** > **Indexers**, add **Torznab**, and select **Custom**. Enter a name, the feed URL, and the API key. Click **Test** and save after the test succeeds.
+
+### Choose a library folder
+
+Create a library folder under **Home** in Files. Keep it separate from the [download client's destination](download-clients-upgrade.md) so you can distinguish completed downloads from imported media.
+
+| App | Example in Files | Path to enter in the app |
+|:---|:---|:---|
+| Radarr | `Home/Movies` | `/olares/userdata/home/Movies` |
+| Lidarr | `Home/Music` | `/olares/userdata/home/Music` |
+| SickChill | `Home/TV` | `/home/TV` |
+
+In Radarr or Lidarr, add the corresponding root folder under **Settings** > **Media Management**. In SickChill, select `/home/TV` when adding a series. If your download client saves files under `Home/Downloads`, look for the same files in `/home/Downloads` in SickChill. Its `/downloads` and `/tv` folders use separate app storage.
 
 ## Connect a subtitle manager to a media manager
 

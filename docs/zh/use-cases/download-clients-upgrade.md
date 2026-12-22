@@ -1,13 +1,13 @@
 ---
 outline: deep
-description: 更新到 Olares 1.12.6 后，修改 qBittorrent、NZBGet、Transmission 和 Deluge 下载路径的方法。
+description: 查看 Deluge、NZBGet 和 Transmission 的默认下载目录，或在升级 Olares 后更新下载客户端的旧路径。
 head:
   - - meta
     - name: keywords
       content: Olares, 下载客户端, qBittorrent, NZBGet, Transmission, Deluge, 更新, 1.12.6
 app_version: "1.0.x"
-doc_version: "1.0"
-doc_updated: "2026-07-06"
+doc_version: "1.1"
+doc_updated: "2026-12-22"
 ---
 
 :::warning
@@ -19,6 +19,18 @@ doc_updated: "2026-07-06"
 本文介绍更新到 Olares V1.12.6 后，如何修改下载客户端的默认下载路径。新的统一目录挂载结构让 *Arr 应用和下载客户端使用相同的路径，因此你可能需要修改原有的下载位置。
 
 如果你还使用 Sonarr 或 Radarr 等 *Arr 应用，请参阅 [*Arr 应用更新说明](./arrs-upgrade.md)，了解应用连接和根文件夹的变化。
+
+## 查看新安装应用的默认下载目录
+
+如果刚安装以下版本，可以在文件管理器中直接查看下载结果。后文的路径调整步骤适用于沿用旧配置的实例。
+
+| 客户端和应用包版本 | 应用内的默认下载目录 | 文件管理器中的位置 |
+|:---|:---|:---|
+| Deluge 1.0.18 | `/olares/userdata/home/Downloads/deluge` | `Home/Downloads/deluge` |
+| NZBGet 1.0.27 | `/olares/userdata/home/Downloads/nzbget` | `Home/Downloads/nzbget` |
+| Transmission 1.0.24 | `/olares/userdata/home/Downloads/transmission` | `Home/Downloads/transmission` |
+
+完成一次小文件下载后，核对文件管理器中的文件名。如果找不到文件，请检查任务的实际保存位置。NZBGet 的中间目录为 `nzbget/inter`，Transmission 的临时目录为 `transmission/incomplete`，两者都位于 `Home/Downloads` 下。
 
 ## qBittorrent
 

@@ -1,13 +1,13 @@
 ---
 outline: deep
-description: Update notes for qBittorrent, NZBGet, Transmission, and Deluge when moving to Olares 1.12.6.
+description: Find default download folders for Deluge, NZBGet, and Transmission or update older download paths after upgrading Olares.
 head:
   - - meta
     - name: keywords
       content: Olares, download clients, qBittorrent, NZBGet, Transmission, Deluge, update, 1.12.6
 app_version: "1.0.x"
-doc_version: "1.0"
-doc_updated: "2026-07-02"
+doc_version: "1.1"
+doc_updated: "2026-12-22"
 ---
 
 # Update notes for download clients
@@ -15,6 +15,18 @@ doc_updated: "2026-07-02"
 This page describes how to update the default download paths in your download clients after upgrading Olares to V1.12.6. The new unified directory mount structure means the same paths are visible to both *Arr apps and download clients, so you might need to update your existing download locations.
 
 If you also use *Arr apps such as Sonarr or Radarr, see [Update notes for *Arr apps](./arrs-upgrade.md) for the app connection and root folder changes.
+
+## Find downloads on a fresh installation
+
+For these package versions, check the default destination in Files after your first download. The migration steps below apply to installations that still use older paths.
+
+| Client and package version | Default destination in the app | Location in Files |
+|:---|:---|:---|
+| Deluge 1.0.18 | `/olares/userdata/home/Downloads/deluge` | `Home/Downloads/deluge` |
+| NZBGet 1.0.27 | `/olares/userdata/home/Downloads/nzbget` | `Home/Downloads/nzbget` |
+| Transmission 1.0.24 | `/olares/userdata/home/Downloads/transmission` | `Home/Downloads/transmission` |
+
+After a small download finishes, look for the filename in Files. If it's missing, check the destination set for that task. Under `Home/Downloads`, NZBGet uses `nzbget/inter` for intermediate files and Transmission uses `transmission/incomplete` for temporary files.
 
 ## qBittorrent
 

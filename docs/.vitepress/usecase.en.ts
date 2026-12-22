@@ -241,6 +241,10 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
                   ]
                 },
                 {
+                  text: "LibreChat",
+                  link: "/use-cases/librechat",
+                },
+                {
                   text: "LobeHub (LobeChat)",
                   link: "/use-cases/lobechat",
                 },
@@ -261,6 +265,10 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
                   link: "/use-cases/open-notebook",
                 },
                 {
+                  text: "RAGFlow",
+                  link: "/use-cases/ragflow",
+                },
+                {
                   text: "TrustGraph",
                   link: "/use-cases/trustgraph",
                 },
@@ -269,8 +277,16 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
                   link: "/use-cases/perplexica",
                 },
                 {
+                  text: "LangBot",
+                  link: "/use-cases/langbot",
+                },
+                {
                   text: "Dify",
                   link: "/use-cases/dify",
+                },
+                {
+                  text: "LLaMA Factory",
+                  link: "/use-cases/llama-factory",
                 },
                 {
                   text: "Unsloth",
@@ -293,6 +309,10 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
                 {
                   text: "LiteLLM",
                   link: "/use-cases/litellm",
+                },
+                {
+                  text: "LocalAI",
+                  link: "/use-cases/localai",
                 },
                 {
                   text: "TensorZero",
@@ -525,6 +545,14 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
               link: "/use-cases/navidrome",
             },
             {
+              text: "PhotoPrism",
+              link: "/use-cases/photoprism",
+            },
+            {
+              text: "Owncast",
+              link: "/use-cases/owncast",
+            },
+            {
               text: "Plex",
               link: "/use-cases/plex",
             },
@@ -601,6 +629,10 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
           collapsed: false,
           items: [
             {
+              text: "AFFiNE",
+              link: "/use-cases/affine",
+            },
+            {
               text: "Excalidraw",
               link: "/use-cases/excalidraw",
             },
@@ -617,6 +649,10 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
               link: "/use-cases/linkwarden",
             },
             {
+              text: "Mastodon",
+              link: "/use-cases/mastodon",
+            },
+            {
               text: "Mautic",
               link: "/use-cases/mautic",
             },
@@ -625,8 +661,16 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
               link: "/use-cases/n8n",
             },
             {
+              text: "Nextcloud",
+              link: "/use-cases/nextcloud",
+            },
+            {
               text: "NocoDB",
               link: "/use-cases/nocodb",
+            },
+            {
+              text: "ntfy",
+              link: "/use-cases/ntfy",
             },
             {
               text: "Obsidian LiveSync",
@@ -641,8 +685,16 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
               link: "/use-cases/plane",
             },
             {
+              text: "Radicale",
+              link: "/use-cases/radicale",
+            },
+            {
               text: "RNA Sequencing",
               link: "/use-cases/rna-sequencing",
+            },
+            {
+              text: "ShowDoc",
+              link: "/use-cases/showdoc",
             },
             {
               text: "Sim",
@@ -674,8 +726,16 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
           collapsed: false,
           items: [
             {
+              text: "Coder",
+              link: "/use-cases/coder",
+            },
+            {
               text: "JupyterHub",
               link: "/use-cases/jupyterhub",
+            },
+            {
+              text: "Langfuse",
+              link: "/use-cases/langfuse",
             },
             {
               text: "Supabase",
@@ -687,6 +747,14 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
           text: "Utilities",
           collapsed: false,
           items: [
+            {
+              text: "AdGuard Home and Unbound",
+              link: "/use-cases/adguard-home-unbound",
+            },
+            {
+              text: "MTranServer",
+              link: "/use-cases/mtranserver",
+            },
             {
               text: "PDFMathTranslate",
               link: "/use-cases/pdfmathtranslate",
@@ -725,6 +793,10 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
                   link: "/use-cases/searxng-migration",
                 },
               ],
+            },
+            {
+              text: "Frigate NVR",
+              link: "/use-cases/frigate",
             },
             {
               text: "Home Assistant",
