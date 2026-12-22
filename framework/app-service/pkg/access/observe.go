@@ -170,7 +170,7 @@ func (i Instance) observe(ctx context.Context, k kubernetes.Interface, selector 
 }
 
 func absent(err error, group, plural, name string) error {
-	if missingObject(err, group, plural, name) {
+	if MissingObject(err, group, plural, name) {
 		return nil
 	}
 	return err

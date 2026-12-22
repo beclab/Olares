@@ -148,7 +148,7 @@ func (r Registry) Admission(ctx context.Context, uid types.UID, req admission.Ad
 		return a, nil
 	}
 	f, ok := a.Fences[req.Namespace]
-	if !ok || !workload {
+	if !ok || !workload || wizardMutation(req) {
 		return a, nil
 	}
 	c, err := r.Catalog(ctx)

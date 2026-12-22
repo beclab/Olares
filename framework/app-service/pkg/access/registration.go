@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"strings"
 
 	reg "k8s.io/api/admissionregistration/v1"
 	core "k8s.io/api/core/v1"
@@ -31,7 +32,7 @@ func AccessRegistration(ca []byte, fences map[string]Fence) (*reg.ValidatingWebh
 	}
 	objects := validate("objects", Group, Version, []string{"appcapabilitysets", "appcapabilitysets/status", "appaccessrequests", "appaccessrequests/status", "appaccesspolicies", "appaccesspolicies/status"})
 	result := &reg.ValidatingWebhookConfiguration{ObjectMeta: metav1.ObjectMeta{Name: GuardName}, Webhooks: []reg.ValidatingWebhook{objects}}
-	var managed, mesh, entry []string
+	var managed, mesh, entry, spaces []string
 	for ns, f := range fences {
 		if ns == Namespace || len(validation.IsDNS1123Label(ns)) != 0 || f.UID == "" {
 			return nil, fmt.Errorf("invalid access fence")
@@ -43,6 +44,9 @@ func AccessRegistration(ca []byte, fences map[string]Fence) (*reg.ValidatingWebh
 			entry = append(entry, ns)
 		}
 		managed = append(managed, ns)
+		if strings.HasPrefix(ns, "user-space-") {
+			spaces = append(spaces, ns)
+		}
 		if f.Mesh {
 			mesh = append(mesh, ns)
 		}
@@ -65,6 +69,24 @@ func AccessRegistration(ca []byte, fences map[string]Fence) (*reg.ValidatingWebh
 	add(managed, pods)
 	add(mesh, validate("mesh", "policy.linkerd.io", "*", []string{"servers", "serverauthorizations", "meshtlsauthentications", "authorizationpolicies"}))
 	add(mesh, validate("routes", "gateway.networking.k8s.io", "*", []string{"httproutes", "grpcroutes"}))
+	// User spaces can host the initial Wizard before a general mesh handoff.
+	// Only intercept the executor's named mutations, never tenant Helm releases.
+	wizard := validate("wizard", "", "v1", []string{"services"})
+	wizard.MatchConditions = []reg.MatchCondition{
+		{Name: "executor", Expression: "request.userInfo.username == 'system:serviceaccount:" + Namespace + ":" + Executor + "'"},
+		{Name: "reserved", Expression: "request.resource.resource in ['services','deployments'] ? request.name == 'wizard' : request.name in ['wizard-entry','wizard-entry-index']"},
+	}
+	wizard.Rules[0].Operations = []reg.OperationType{reg.Update}
+	remove := func(group string, resources ...string) {
+		rule := validate("wizard", group, "*", resources).Rules[0]
+		rule.Operations = []reg.OperationType{reg.Delete}
+		wizard.Rules = append(wizard.Rules, rule)
+	}
+	remove("apps", "deployments")
+	remove("networking.k8s.io", "networkpolicies")
+	remove("policy.linkerd.io", "servers", "networkauthentications", "authorizationpolicies")
+	remove("gateway.networking.k8s.io", "httproutes")
+	add(spaces, wizard)
 	add(entry, validate("entry", "gateway.envoyproxy.io", "*", []string{"securitypolicies"}))
 	return result, nil
 }
