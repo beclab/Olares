@@ -1,11 +1,13 @@
 package access
 
 import (
+	"context"
 	"fmt"
 	"slices"
 	"strings"
 
 	admission "k8s.io/api/admission/v1"
+	authz "k8s.io/api/authorization/v1"
 	rbac "k8s.io/api/rbac/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -47,6 +49,10 @@ func administrator(req admission.AdmissionRequest) bool {
 type WriterGuard map[string]types.UID
 
 func (g WriterGuard) Check(req admission.AdmissionRequest) error {
+	return g.check(req, nil)
+}
+
+func (g WriterGuard) check(req admission.AdmissionRequest, review func() bool) error {
 	if req.Namespace != Namespace || req.Resource.Group != Group || req.Resource.Version != Version || (req.Operation != admission.Create && req.Operation != admission.Update) {
 		return fmt.Errorf("unsupported access mutation")
 	}
@@ -77,7 +83,7 @@ func (g WriterGuard) Check(req admission.AdmissionRequest) error {
 		if req.Operation == admission.Update && obj.GetKind() == "AppAccessRequest" {
 			// Only the decision may be reviewed manually. Authority.Admit
 			// checks the exact transition, mode and receipt.
-			if administrator(req) {
+			if administrator(req) || review != nil && review() {
 				return nil
 			}
 			actor = Executor
@@ -111,4 +117,29 @@ func (g WriterGuard) Check(req admission.AdmissionRequest) error {
 		return fmt.Errorf("access writer is not enrolled for this operation")
 	}
 	return nil
+}
+
+// Permission to patch status alone is insufficient. Check the authenticated
+// caller's approval verb on this request, never on behalf of a workload.
+func (r Registry) canReview(ctx context.Context, req admission.AdmissionRequest) bool {
+	u := req.UserInfo
+	if u.Username == "" || strings.HasPrefix(u.Username, "system:") || !slices.Contains(u.Groups, "system:authenticated") {
+		return false
+	}
+	spec := authz.SubjectAccessReviewSpec{
+		User: u.Username, UID: u.UID, Groups: u.Groups,
+		ResourceAttributes: &authz.ResourceAttributes{
+			Namespace: Namespace, Group: Group, Version: Version,
+			Resource: "appaccessrequests", Name: req.Name, Verb: "approve",
+		},
+	}
+	if len(u.Extra) != 0 {
+		spec.Extra = make(map[string]authz.ExtraValue, len(u.Extra))
+		for k, v := range u.Extra {
+			spec.Extra[k] = authz.ExtraValue(v)
+		}
+	}
+	result, err := r.Client.AuthorizationV1().LocalSubjectAccessReviews(Namespace).Create(ctx,
+		&authz.LocalSubjectAccessReview{Spec: spec}, metav1.CreateOptions{})
+	return err == nil && result.Status.Allowed && !result.Status.Denied && result.Status.EvaluationError == ""
 }
