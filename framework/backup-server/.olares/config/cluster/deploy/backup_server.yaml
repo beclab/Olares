@@ -145,7 +145,7 @@ spec:
       annotations:
         linkerd.io/inject: enabled
         config.linkerd.io/proxy-enable-native-sidecar: "true"
-        # Only outbound Integration access is enrolled. Keep the user API closed.
+        # Keep all listeners closed unless explicitly granted by Mesh.
         config.linkerd.io/default-inbound-policy: deny
     spec:
       dnsPolicy: ClusterFirstWithHostNet
@@ -304,7 +304,8 @@ metadata:
   namespace: {{ .Release.Namespace }}
 spec:
   ports:
-  - port: 8082
+  - name: backup-api
+    port: 8082
     targetPort: 8082
     protocol: TCP
   selector:

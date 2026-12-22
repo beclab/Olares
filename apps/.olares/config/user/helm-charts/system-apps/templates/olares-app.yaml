@@ -343,12 +343,12 @@ spec:
                 mv "$conf.staged" "$conf"
               }
               dest=$1
-              replace_location settings.conf /apis/backup 'http://BackupServer;' 'return 403;'
+              replace_location settings.conf /apis/backup 'http://BackupServer;' 'proxy_pass http://127.0.0.1:3010/monitoring$request_uri;'
               # Remove the image's obsolete Settings proxies without installing replacements.
               replace_location settings.conf /admin/permission/ 'http://InfisicalServer;'
               replace_location settings.conf /admin/secret/ 'http://InfisicalServer;'
               replace_location settings.conf /vault 'http://vault:28080;'
-              replace_location dashboard-control-hub.conf /middleware 'http://Middleware;' 'return 403;'
+              replace_location dashboard-control-hub.conf /middleware 'http://Middleware;' 'proxy_pass http://127.0.0.1:3010/monitoring$request_uri;'
               replace_location market.conf /app-store/ 'http://AppstoreBackendServer;' 'include /etc/nginx/market-desktop.inc;'
               # Static upstreams are resolved on nginx startup, even without a live location.
               retire_upstream() {
@@ -918,12 +918,13 @@ data:
             ~^POST:(/market-backend)?/app-store/api/v2/apps$ 1;
             ~^POST:(/market-backend)?/app-store/api/v2/apps/(resume|stop|restart)$ 1;
             ~^POST:(/market-backend)?/app-store/api/v2/apps/[a-z0-9]([a-z0-9-]*[a-z0-9])?/(install|clone|bindings/validate)$ 1;
-            ~^DELETE:(/market-backend)?/app-store/api/v2/apps/[a-z0-9]([a-z0-9-]*[a-z0-9])?/install$ 1;
+            ~^DELETE:(/market-backend)?/app-store/api/v2/apps/[a-z0-9]([a-z0-9-]*[a-z0-9])?(/install)?$ 1;
+            ~^PUT:(/market-backend)?/app-store/api/v2/apps/[a-z0-9]([a-z0-9-]*[a-z0-9])?/upgrade$ 1;
         }
         map "$request_method:$http_content_type" $market_desktop_json {
             default 0;
             ~^GET: 1;
-            "~*^(POST|DELETE):application/json( *;.*)?$" 1;
+            "~*^(POST|PUT|DELETE):application/json( *;.*)?$" 1;
         }
         include /etc/nginx/conf.d/*.conf;
     }
