@@ -30,7 +30,7 @@ rules:
   verbs: ["get"]
 - apiGroups: ["access.olares.io"]
   resources: ["appcapabilitysets"]
-  resourceNames: ["settings-secrets-v1"]
+  resourceNames: ["settings-secrets"]
   verbs: ["get"]
 - apiGroups:
   - "*"

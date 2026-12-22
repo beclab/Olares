@@ -1,6 +1,6 @@
 apiVersion: access.olares.io/v1alpha2
 kind: AppCapabilitySet
-metadata: {name: platform-app-api-v2, namespace: os-app-access}
+metadata: {name: platform-app-api, namespace: os-app-access}
 spec:
   target:
     namespace: os-framework
@@ -122,7 +122,7 @@ spec:
 ---
 apiVersion: access.olares.io/v1alpha2
 kind: AppAccessPolicy
-metadata: {name: market-application-api-v2, namespace: os-app-access}
+metadata: {name: market-application-api, namespace: os-app-access}
 spec:
   desiredState: Active
   system:
@@ -132,7 +132,7 @@ spec:
       application: market-deployment
       serviceAccount: market-sa
       workloadRef: {apiVersion: apps/v1, kind: Deployment, name: market-deployment}
-    targetRef: platform-app-api-v2
+    targetRef: platform-app-api
     capabilities:
       - market-chart-admins
       - market-cluster-apps
@@ -154,7 +154,7 @@ spec:
 ---
 apiVersion: access.olares.io/v1alpha2
 kind: AppAccessPolicy
-metadata: {name: gateway-application-api-v2, namespace: os-app-access}
+metadata: {name: gateway-application-api, namespace: os-app-access}
 spec:
   desiredState: Active
   system:
@@ -172,6 +172,6 @@ spec:
             gateway.envoyproxy.io/owning-gateway-namespace: os-gateway
             app.kubernetes.io/managed-by: envoy-gateway
             app.kubernetes.io/component: proxy
-    targetRef: platform-app-api-v2
+    targetRef: platform-app-api
     capabilities:
       - settings-system-envs-gateway-save

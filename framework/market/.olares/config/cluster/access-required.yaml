@@ -1,7 +1,7 @@
 schemaVersion: 2
 grants:
-  market-api-v2: [desktop-market-api-v2, provider-market-api-v2, gateway-market-api-v2]
-  market-charts-v2: [installer-market-charts-v2]
+  market-api: [desktop-market-api, provider-market-api, gateway-market-api]
+  market-charts: [installer-market-charts]
 receivers:
   - phases: [install, upgrade]
     namespace: os-framework

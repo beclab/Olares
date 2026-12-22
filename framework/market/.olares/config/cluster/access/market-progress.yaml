@@ -1,7 +1,7 @@
 ---
 apiVersion: access.olares.io/v1alpha2
 kind: AppAccessPolicy
-metadata: {name: market-progress-v2, namespace: os-app-access}
+metadata: {name: market-progress, namespace: os-app-access}
 spec:
   desiredState: Active
   system:
@@ -11,6 +11,6 @@ spec:
       application: market-deployment
       serviceAccount: market-sa
       workloadRef: {apiVersion: apps/v1, kind: Deployment, name: market-deployment}
-    targetRef: desktop-operations-v2
+    targetRef: desktop-operations
     capabilities:
       - market-app-progress

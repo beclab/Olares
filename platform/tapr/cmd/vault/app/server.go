@@ -63,8 +63,6 @@ func (s *Server) Init() error {
 }
 
 func (s *Server) ServerRun() {
-	// create new fiber instance  and use across whole app
-	app := fiber.New()
 	verify := verifier{
 		kube:    kubernetes.NewForConfigOrDie(s.KubeConfig),
 		objects: dynamic.NewForConfigOrDie(s.KubeConfig),
@@ -73,7 +71,13 @@ func (s *Server) ServerRun() {
 		},
 	}
 
-	// middleware to allow all clients to communicate using http and allow cors
+	app := s.routes(verify)
+	klog.Info("secret-vault http server listening on 8080 ")
+	klog.Fatal(app.Listen(":8080"))
+}
+
+func (s *Server) routes(verify verifier) *fiber.App {
+	app := fiber.New()
 	app.Use(cors.New())
 
 	//
@@ -169,9 +173,7 @@ func (s *Server) ServerRun() {
 	events := lifecycle{lookup: verify.user, owners: s.owners, drop: clientSet.DeleteOwnedWorkspace}
 	app.Post("/user/create", verify.guard("/user/create", "user-create", events.create))
 	app.Post("/user/delete", verify.guard("/user/delete", "user-delete", events.remove(tokenIssuer.IssueInfisicalToken(events.finish))))
-
-	klog.Info("secret-vault http server listening on 8080 ")
-	klog.Fatal(app.Listen(":8080"))
+	return app
 }
 
 func (s *Server) getSecretPwd(ctx context.Context, secretName string, secretKey string) (pwd string, err error) {

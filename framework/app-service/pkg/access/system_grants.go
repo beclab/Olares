@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
-	"regexp"
 	"slices"
 	"strings"
 
@@ -403,11 +402,8 @@ func (a Authority) BuiltinPolicies(ctx context.Context, r Registry, revision str
 // Derive both RBAC and watches from verified active declarations.
 func (a Authority) DaemonNamespaces() map[string]bool {
 	out := map[string]bool{}
-	for key, e := range a.inventory.Active {
+	for _, e := range a.inventory.Active {
 		ns := e.DaemonNamespace
-		if e.Schema == 0 && key == setKind+"/files-internal-v1" {
-			ns = "os-framework"
-		}
 		if ns != "" && a.Fences[ns].Mesh && a.Fences[ns].UID != "" {
 			out[ns] = true
 		}
@@ -446,30 +442,9 @@ func (a Authority) RequiredReceivers(phase string) ([]RequiredReceiver, error) {
 	return out, nil
 }
 
-var releaseSuffix = regexp.MustCompile("-v[1-9][0-9]*$")
-
-// The active release must select one version. Never pick the newest by name.
-func (index grantIndex) policy(base string) (string, error) {
-	name := ""
-	for key, e := range index {
-		candidate, policy := strings.CutPrefix(key, policyKind+"/")
-		if !policy || !e.Core || candidate != base && releaseSuffix.ReplaceAllString(candidate, "") != base {
-			continue
-		}
-		if name != "" {
-			return "", fmt.Errorf("ambiguous active policy %s", base)
-		}
-		name = candidate
-	}
-	if name == "" {
-		return "", fmt.Errorf("no active policy %s", base)
-	}
-	return name, nil
-}
-
 // ReadActiveRelease binds an operation to the registration owner's version,
 // exact Helm specs and UIDs, including revocations during an upgrade.
-func ReadActiveRelease(ctx context.Context, c client.Reader, uid types.UID, base string) (SystemRelease, error) {
+func ReadActiveRelease(ctx context.Context, c client.Reader, uid types.UID, name string) (SystemRelease, error) {
 	var guard reg.ValidatingWebhookConfiguration
 	if err := c.Get(ctx, client.ObjectKey{Name: GuardName}, &guard); err != nil {
 		return SystemRelease{}, err
@@ -481,7 +456,7 @@ func ReadActiveRelease(ctx context.Context, c client.Reader, uid types.UID, base
 	if err != nil {
 		return SystemRelease{}, err
 	}
-	r, err := i.Active.read(ctx, c, uid, base)
+	r, err := i.Active.read(ctx, c, uid, name)
 	if err != nil {
 		return SystemRelease{}, err
 	}
@@ -513,11 +488,7 @@ func ReadGatewayRelease(ctx context.Context, c client.Reader, uid types.UID, nam
 	return release, nil
 }
 
-func (index grantIndex) read(ctx context.Context, c client.Reader, uid types.UID, base string) (SystemRelease, error) {
-	name, err := index.policy(base)
-	if err != nil {
-		return SystemRelease{}, err
-	}
+func (index grantIndex) read(ctx context.Context, c client.Reader, uid types.UID, name string) (SystemRelease, error) {
 	read := func(kind, name string) (*unstructured.Unstructured, error) {
 		e := index[kind+"/"+name]
 		if !e.Core {

@@ -1,6 +1,6 @@
 schemaVersion: 2
 grants:
-  files-internal-v2: [installer-files-cache-v2, files-node-cache-v2, sysevent-files-users-v2]
+  files-internal: [installer-files-cache, files-node-cache, sysevent-files-users]
 receivers:
   - phases: [install, upgrade]
     namespace: os-framework

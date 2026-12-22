@@ -67,7 +67,7 @@ func (v verifier) published(ctx context.Context, b binding, policy, capability s
 		}
 		return obj, nil
 	}
-	set, err := fetch("appcapabilitysets", "settings-secrets-v1")
+	set, err := fetch("appcapabilitysets", "settings-secrets")
 	if err != nil {
 		return err
 	}

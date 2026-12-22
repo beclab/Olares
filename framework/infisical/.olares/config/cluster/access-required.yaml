@@ -1,6 +1,6 @@
 schemaVersion: 2
 grants:
-  settings-secrets-v2: [gateway-settings-secrets-v2, desktop-secret-workspace-v2, integration-secret-read-v2, sysevent-secret-users-v2]
+  settings-secrets: [gateway-settings-secrets, desktop-secret-workspace, integration-secret-read, sysevent-secret-users]
 receivers:
   - phases: [install, upgrade]
     namespace: os-protected
