@@ -1,0 +1,29 @@
+apiVersion: access.olares.io/v1alpha2
+kind: AppCapabilitySet
+metadata: {name: desktop-backup, namespace: os-app-access}
+spec:
+  target:
+    namespace: os-framework
+    service: backup-server
+    serviceAccount: backup-cluster-view
+    workloadRef: {apiVersion: apps/v1, kind: Deployment, name: backup}
+    portName: backup-api
+    port: 8082
+    targetPort: 8082
+  capabilities:
+    - name: list-plans
+      method: GET
+      path: '^/apis/backup/v1/plans/(backup|restore)$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+---
+apiVersion: access.olares.io/v1alpha2
+kind: AppAccessPolicy
+metadata: {name: desktop-backup, namespace: os-app-access}
+spec:
+  desiredState: Active
+  system:
+    source: {namespaceType: UserSpace, application: olares-app, serviceAccount: system-frontend}
+    targetRef: desktop-backup
+    capabilities: [list-plans]

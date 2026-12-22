@@ -95,6 +95,18 @@ spec:
       pathType: RegularExpression
       allowedSources:
         - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: market-desktop-uninstall
+      method: DELETE
+      path: '^/app-store/api/v2/apps/[a-z0-9]([a-z0-9-]*[a-z0-9])?$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: market-desktop-upgrade
+      method: PUT
+      path: '^/app-store/api/v2/apps/[a-z0-9]([a-z0-9-]*[a-z0-9])?/upgrade$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
     - name: market-desktop-validate-bindings
       method: POST
       path: '^/app-store/api/v2/apps/[a-z0-9]([a-z0-9-]*[a-z0-9])?/bindings/validate$'
@@ -179,6 +191,8 @@ spec:
       - market-desktop-write-list
       - market-desktop-clone
       - market-desktop-cancel-install
+      - market-desktop-uninstall
+      - market-desktop-upgrade
       - market-desktop-validate-bindings
       - market-desktop-runtime
 ---
