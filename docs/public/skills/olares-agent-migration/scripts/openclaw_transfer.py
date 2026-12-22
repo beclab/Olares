@@ -44,9 +44,20 @@ def cli(*args):
     return result.stdout.decode("utf-8").strip()
 
 
+def valid_installation(app, row):
+    old, new, *_ = next(iter(PAIRS.values()))
+    version = row.get("version")
+    return (
+        row.get("name") == app
+        and isinstance(version, str)
+        and bool(version.strip())
+        and (app == old or (app == new and re.fullmatch(r"1\.\d+\.\d+", version) is not None))
+    )
+
+
 def state(app):
     row = json.loads(cli("market", "status", app, "-a", "-o", "json"))
-    require(row["name"] == app and row["version"].startswith("1."), "Unexpected app or version")
+    require(valid_installation(app, row), "Unexpected app or version")
     return row["state"]
 
 
@@ -283,8 +294,8 @@ def verify_pair(old, new):
         require(
             row.get("title") == title
             and row.get("source") in ("market.olares", "market.test", "upload")
-            and re.fullmatch(r"1\.\d+\.\d+", row.get("version") or ""),
-            f"Check {title} ({app}) in Market. Use the original 1.x source and the separate supported destination. Do not downgrade.",
+            and valid_installation(app, row),
+            f"Check {title} ({app}) in Market. Select the original source and its supported standalone destination. Do not downgrade.",
         )
         selected.append([app, title, row["version"], row["source"], row["state"]])
     info = cli("market", "get", new, "-s", selected[1][3], "-o", "json")

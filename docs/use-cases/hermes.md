@@ -5,14 +5,14 @@ head:
   - - meta
     - name: keywords
       content: "Olares, Hermes Agent, Router, default-chat, SSH sandbox, web terminal"
-app_version: "1.0.0"
+app_version: "1.0.1"
 doc_version: "5.0"
 doc_updated: "2026-12-22"
 ---
 
 # Set up Hermes Agent 2 on Olares
 
-Hermes Agent can update a shopping list as you give it more information in the same conversation. A fresh installation of Chart 1.0.0 uses the chat model you choose in Router. You can start in the browser without running `hermes setup` or entering an API key. The [legacy hermesagent guide](hermes-1x.md) describes an older layout with separate shortcuts.
+Hermes Agent can update a shopping list as you give it more information in the same conversation. A fresh installation of Chart 1.0.1 uses the chat model you choose in Router. You can start in the browser without running `hermes setup` or entering an API key. The [legacy hermesagent guide](hermes-1x.md) describes an older layout with separate shortcuts.
 
 :::tip
 This guide covers **Hermes Agent 2** (`hermesagent2`). Installing it leaves `hermesagent` untouched. See the optional transfer steps below.
@@ -36,7 +36,7 @@ Choose a model with a context window of at least 64K tokens.
 
 ## Install and open Hermes Agent
 
-1. In Market, search for **Hermes Agent 2**. Check **Chart version** on the app page. The steps below use a fresh installation of Chart 1.0.0.
+1. In Market, search for **Hermes Agent 2**. Check **Chart version** on the app page. The steps below use a fresh installation of Chart 1.0.1.
 2. Click **Get**, then **Install**. Wait for Hermes Agent to appear in Launchpad.
 3. Open **Hermes Agent 2** and start a new chat. This single shortcut also gives you access to the terminal.
 
@@ -152,7 +152,11 @@ The Gateway API is off by default. Clients with the key and access to the endpoi
 
 ## Transfer data from the legacy app (optional)
 
-Install and open **Hermes Agent 2** first. Only the primary installations of `hermesagent` 1.x and `hermesagent2` are supported. Back up `Data/hermesagent/`, `Data/hermesagent2/` and app settings. Transfer stops both apps and replaces the destination profile with selected legacy data. It keeps a rollback copy and does not merge histories.
+Install and open **Hermes Agent 2** first. Only the original `hermesagent` and `hermesagent2` installations are supported. You cannot transfer from a clone. The tool checks the source app ID and the original chat database without restricting the source chart version. This includes 1.3.54 from the stable market and 2.0.3 from the test market, which restored the original layout.
+
+If the tool cannot find the chat database, check the source installation, data directory, and file permissions. If you have no history, start using the new app without transferring data. Do not create an empty database or overwrite files manually.
+
+Back up `Data/hermesagent/`, `Data/hermesagent2/` and app settings. Transfer stops both apps and replaces the destination profile with selected legacy data. It keeps a rollback copy and does not merge histories.
 
 Keep both apps installed. Transfer requires an existing chat database at `Data/hermesagent/home/state.db`. The snapshot must fit within 1 GiB uncompressed and 20,000 entries. Allow extra storage for working copies. If you have no history, start fresh. Snapshots may contain secrets. Never share them or run both methods at once.
 

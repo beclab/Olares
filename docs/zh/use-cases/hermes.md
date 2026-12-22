@@ -5,7 +5,7 @@ head:
   - - meta
     - name: keywords
       content: "Olares, Hermes Agent, Router, default-chat, SSH 沙盒, 网页终端"
-app_version: "1.0.0"
+app_version: "1.0.1"
 doc_version: "5.0"
 doc_updated: "2026-12-22"
 ---
@@ -16,7 +16,7 @@ doc_updated: "2026-12-22"
 
 # Hermes Agent 2 使用指南
 
-用 Hermes Agent 规划聚会采购时，你可以在同一段对话里补充人数变化，让助手更新采购清单。全新安装的 Chart 1.0.0 会自动使用 Router 中的默认聊天模型。打开网页就能聊天，无需运行 `hermes setup` 或手填 API 密钥。[旧版教程](hermes-1x.md)中的多个快捷方式已经合并为一个入口。
+用 Hermes Agent 规划聚会采购时，你可以在同一段对话里补充人数变化，让助手更新采购清单。全新安装的 Chart 1.0.1 会自动使用 Router 中的默认聊天模型。打开网页就能聊天，无需运行 `hermes setup` 或手填 API 密钥。[旧版教程](hermes-1x.md)中的多个快捷方式已经合并为一个入口。
 
 :::tip
 本文适用于 **Hermes Agent 2**（`hermesagent2`）。安装后旧应用 `hermesagent` 仍然保留。需要带入旧数据时，请按下文主动迁移。
@@ -40,7 +40,7 @@ doc_updated: "2026-12-22"
 
 ## 安装并打开 Hermes Agent
 
-1. 在应用市场搜索 **Hermes Agent 2**，在详情页查看 **Chart version**。下文以全新安装 Chart 1.0.0 为例。
+1. 在应用市场搜索 **Hermes Agent 2**，在详情页查看 **Chart version**。下文以全新安装 Chart 1.0.1 为例。
 2. 点击**获取**，然后点击**安装**。等待启动台出现 Hermes Agent。
 3. 打开 **Hermes Agent 2**，开始新对话。网页终端也在这个入口里。
 
@@ -156,7 +156,11 @@ Gateway API 默认关闭。持有密钥且能访问入口的客户端可调用�
 
 ## 从旧应用迁移数据（可选）
 
-先安装并打开 **Hermes Agent 2**。只支持主实例 `hermesagent` 1.x → `hermesagent2`，不支持克隆。先备份文件管理器中的 `Data/hermesagent/`、`Data/hermesagent2/` 和应用设置。迁移会停止两个应用，用旧版的部分数据替换新版当前档案，并保留一份可回退的副本。两个应用的聊天记录不会合并。
+先安装并打开 **Hermes Agent 2**。仅支持从原版主实例 `hermesagent` 迁移至 `hermesagent2`，不支持克隆。迁移工具按 AppID 和原版聊天数据库识别来源，不限制来源的 Chart 版本。正式市场的 1.3.54 和测试市场恢复原版后的 2.0.3 都可以使用。
+
+如果提示找不到聊天数据库，请检查原版实例、数据目录和文件访问权限。没有历史记录时可直接使用新版，无需迁移。请勿创建空数据库或手动覆盖文件。
+
+先备份文件管理器中的 `Data/hermesagent/`、`Data/hermesagent2/` 和应用设置。迁移会停止两个应用，用旧版的部分数据替换新版当前档案，并保留一份可回退的副本。两个应用的聊天记录不会合并。
 
 请保留两个应用。迁移要求旧版已有聊天数据库 `Data/hermesagent/home/state.db`，快照解压后不超过 1 GiB，条目不超过 20,000。请预留额外空间用于临时副本。没有历史记录时可直接使用新版。快照可能包含密钥，请勿分享。不要同时从两个入口执行迁移。
 
