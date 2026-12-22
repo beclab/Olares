@@ -14,12 +14,12 @@ doc_updated: "2026-12-22"
 本文档由 AI 自动翻译，仅供参考。涉及关键操作或信息时，请以[英文原文](../../use-cases/openclaw.md)为准。
 :::
 
-# OpenClaw (SSH) 使用指南
+# OpenClaw 2 使用指南
 
 用 OpenClaw 准备聚会采购清单时，人数变了，你只要告诉它新增几位客人，就能重新计算采购量。全新安装的 Chart 1.0.0 会自动使用 Router 中的默认聊天模型。通过 Olares 网页首次聊天，可以跳过[旧版教程](openclaw-1x.md)里的初始化向导、复制 Gateway Token 和设备配对步骤。
 
 :::tip
-本文适用于 **OpenClaw (SSH)**（`openclaw`）。安装后旧应用 `clawdbot` 仍然保留。需要带入旧数据时，请按下文主动迁移。
+本文适用于 **OpenClaw 2**（`openclaw`）。安装后旧应用 `clawdbot` 仍然保留。需要带入旧数据时，请按下文主动迁移。
 :::
 
 ## 学习目标
@@ -40,9 +40,9 @@ doc_updated: "2026-12-22"
 
 ## 安装并打开 OpenClaw
 
-1. 在应用市场搜索 **OpenClaw (SSH)**，在详情页查看 **Chart version**。下文以全新安装 Chart 1.0.0 为例。
+1. 在应用市场搜索 **OpenClaw 2**，在详情页查看 **Chart version**。下文以全新安装 Chart 1.0.0 为例。
 2. 点击**获取**，然后点击**安装**。等待启动台出现 OpenClaw。
-3. 打开 **OpenClaw (SSH)**，进入 **Chat**。需要查看或修改配置时，再打开 **OpenClaw CLI (SSH)**。
+3. 打开 **OpenClaw 2**，进入 **Chat**。需要查看或修改配置时，再打开 **OpenClaw CLI (SSH)**。
 
 :::warning
 请只打开可信文件、执行可信代码。SSH 沙盒中的代码可以在 OpenClaw 中代你执行操作。应用不会阻止沙盒连接内网服务。网页终端还可以读取凭据和修改配置。
@@ -132,7 +132,7 @@ olares-cli profile whoami
 
 ## 从旧应用迁移数据（可选）
 
-先安装并打开 **OpenClaw (SSH)**。只支持主实例 `clawdbot` 1.x → `openclaw`，不支持克隆。先备份文件管理器中的 `Data/clawdbot/`、`Data/openclaw/` 和应用设置。迁移会停止两个应用，用旧版的部分数据替换新版当前档案，并保留一份可回退的副本。两个应用的聊天记录不会合并。旧版保持停止，避免重复执行定时任务。
+先安装并打开 **OpenClaw 2**。只支持主实例 `clawdbot` 1.x → `openclaw`，不支持克隆。先备份文件管理器中的 `Data/clawdbot/`、`Data/openclaw/` 和应用设置。迁移会停止两个应用，用旧版的部分数据替换新版当前档案，并保留一份可回退的副本。两个应用的聊天记录不会合并。旧版保持停止，避免重复执行定时任务。
 
 请保留两个应用。迁移要求旧版已有聊天数据库 `Data/clawdbot/config/agents/main/agent/openclaw-agent.sqlite`，快照解压后不超过 1 GiB，条目不超过 20,000。请预留额外空间用于临时副本。没有历史记录时可直接使用新版。快照可能包含密钥，请勿分享。不要同时从两个入口执行迁移。
 
@@ -142,7 +142,7 @@ olares-cli profile whoami
 
 > 我已备份，同意停机、替换新版档案并导入模型密钥与渠道设置，请按应用市场 openclaw 的迁移说明把 clawdbot 迁移到 openclaw。
 
-Lares 会根据应用市场公布的 SHA-256 校验脚本。如果校验失败，请停止操作，核对安装版本和市场来源。
+Lares 默认读取英文说明 `Data/openclaw/migration/README.md`。Lares 会根据应用市场公布的 SHA-256 校验脚本。如果校验失败，请停止操作，核对安装版本和市场来源。
 
 ### 在电脑上用 Olares CLI 迁移
 
@@ -169,9 +169,9 @@ python3 migrate.py openclaw migrate --confirm
 
 ## 控制文件访问
 
-在 Olares 设置中打开**应用**，选择 **OpenClaw (SSH)**，进入**管理环境变量**。仅在确有需要时开启 `ALLOW_HOME_DIR_ACCESS` 或 `ALLOW_EXTERNAL_DIR_ACCESS` 并应用更改。普通聊天无需开启。
+在 Olares 设置中打开**应用**，选择 **OpenClaw 2**，进入**管理环境变量**。仅在确有需要时开启 `ALLOW_HOME_DIR_ACCESS` 或 `ALLOW_EXTERNAL_DIR_ACCESS` 并应用更改。普通聊天无需开启。
 
 ## 助手没有回复怎么办？
 
 - 回到 **Router** 的 **Default models** 页面。如果 `default-chat` 不可用，等待模型启动，或选择已运行的模型。看到 **Callable** 后重新发送消息。
-- 如果页面要求输入令牌，请核对 Chart 版本，确认已登录 Olares，再从启动台重新打开 **OpenClaw (SSH)**。不要把令牌粘贴到聊天框。
+- 如果页面要求输入令牌，请核对 Chart 版本，确认已登录 Olares，再从启动台重新打开 **OpenClaw 2**。不要把令牌粘贴到聊天框。

@@ -18,7 +18,7 @@ doc_updated: "2026-12-20"
 # 将 OpenClaw 作为你的自托管个人 AI 助手运行 (clawdbot 1.x)
 
 :::warning clawdbot 1.x
-本文仅适用于 clawdbot 1.x，步骤以 1.0.57 为准。使用 OpenClaw (SSH) 时，请打开[新版教程](openclaw.md)。使用 Olares 1.12.6 时，请参阅[对应版本](openclaw-1.12.6.md)。
+本文仅适用于 clawdbot 1.x，步骤以 1.0.57 为准。使用 OpenClaw 2 时，请打开[新版教程](openclaw.md)。使用 Olares 1.12.6 时，请参阅[对应版本](openclaw-1.12.6.md)。
 :::
 
 OpenClaw 是一款专为本地设备设计的个人 AI 助手。它可以直接接入 Discord、Slack 等消息应用，让你在这些应用中与其交互。

@@ -56,7 +56,7 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
               collapsed: false,
               items: [
                 {
-                  text: "OpenClaw (SSH)",
+                  text: "OpenClaw 2",
                   link: "/zh/use-cases/openclaw",
                   collapsed: true,
                   items: [

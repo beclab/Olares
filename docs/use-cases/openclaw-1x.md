@@ -14,7 +14,7 @@ doc_updated: "2026-12-20"
 # Run OpenClaw as your self-hosted personal AI agent (clawdbot 1.x)
 
 :::warning clawdbot 1.x
-This guide covers clawdbot 1.x and uses 1.0.57. For OpenClaw (SSH), open the [current guide](openclaw.md). For Olares 1.12.6, use the [earlier guide](openclaw-1.12.6.md).
+This guide covers clawdbot 1.x and uses 1.0.57. For OpenClaw 2, open the [current guide](openclaw.md). For Olares 1.12.6, use the [earlier guide](openclaw-1.12.6.md).
 :::
 
 OpenClaw is a personal AI assistant that is designed to run on your local device. It connects directly to messaging apps like Discord and Slack, and allows you to interact with it right in the app.

@@ -162,7 +162,7 @@ You don't need to install a migration skill. Sign in with an account that can ma
 
 > I've backed up both apps. I approve downtime, profile replacement and importing model keys and channel settings. Follow the hermesagent2 Market instructions to migrate hermesagent to hermesagent2.
 
-Lares checks the script against the SHA-256 published in Market. If the check fails, stop and check the installed version and market source.
+Lares reads the English guide at `Data/hermesagent2/migration/README.md` by default. Lares checks the script against the SHA-256 published in Market. If the check fails, stop and check the installed version and market source.
 
 ### Use Olares CLI from a computer
 

@@ -166,7 +166,7 @@ Gateway API 默认关闭。持有密钥且能访问入口的客户端可调用�
 
 > 我已备份，同意停机、替换新版档案并导入模型密钥与渠道设置，请按应用市场 hermesagent2 的迁移说明把 hermesagent 迁移到 hermesagent2。
 
-Lares 会根据应用市场公布的 SHA-256 校验脚本。如果校验失败，请停止操作，核对安装版本和市场来源。
+Lares 默认读取英文说明 `Data/hermesagent2/migration/README.md`。Lares 会根据应用市场公布的 SHA-256 校验脚本。如果校验失败，请停止操作，核对安装版本和市场来源。
 
 ### 在电脑上用 Olares CLI 迁移
 
