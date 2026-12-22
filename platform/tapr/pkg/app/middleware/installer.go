@@ -22,3 +22,19 @@ func Installer(c *fiber.Ctx) error {
 	}
 	return c.Next()
 }
+
+// The same-port middleware API also serves the installer. Do not let
+// another meshed client choose an administrator via X-Bfl-User.
+func DesktopInventory(c *fiber.Ctx) error {
+	h := &c.Request().Header
+	owners := h.PeekAll(constants.WsHeaderBflUser)
+	if len(owners) != 1 || len(owners[0]) > 51 || len(validation.IsDNS1123Label(string(owners[0]))) != 0 {
+		return fiber.ErrForbidden
+	}
+	want := "system-frontend.user-space-" + string(owners[0]) + ".serviceaccount.identity.os-mesh.cluster.local"
+	peers := h.PeekAll("L5d-Client-Id")
+	if len(peers) != 1 || string(peers[0]) != want || c.Method() != "GET" || c.OriginalURL() != "/middleware/v1/list" {
+		return fiber.ErrForbidden
+	}
+	return c.Next()
+}
