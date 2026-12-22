@@ -196,21 +196,21 @@ Router 按能力将模型和服务分为四个页面：
 1. 打开模型的 **Model card**，点击 **Edit**。
 2. 在 **Capabilities** 中启用 **reasoning_effort**。
 3. 在 **Sampling parameters** 中找到 `reasoning_effort`。已有该参数时，编辑现有行。没有时，点击 **Add parameter**。
-4. 设置参数类型、默认值和支持的选项。例如，Qwen4-35B-A3B 的 llama.cpp 配置使用以下值：
+4. 设置参数类型、默认值和支持的选项。例如，Glimmer 1.5 NVFP4 (Basalt)使用以下值：
 
    | 字段 | 示例值 |
    | --- | --- |
    | **Name** | `reasoning_effort` |
    | **Type** | `string` |
-   | **Default** | `high` |
+   | **Default** | `low` |
    | **Min** / **Max** | 留空 |
-   | **Options** | `none,low,high,xhigh` |
+   | **Options** | `low,medium,high,xhigh` |
 
-   要将默认值改为 `low`，修改 **Default**，并确保 **Options** 包含 `low`。请使用当前模型支持的值，不要将这组示例直接用于所有模型。
+   要将默认值改为 `medium`，修改 **Default**，并确保 **Options** 包含 `medium`。请使用当前模型支持的值，不要将这组示例直接用于所有模型。
 
 5. 点击 **Save**，重新打开模型卡片，在 **Tunable parameters** 中检查 `reasoning_effort`。
 6. 在 Lares 中新建对话，选择该模型，再从模型选择器旁的推理菜单中选择 **Low** 等档位。其他客户端使用各自的推理设置，或通过 API 请求的 `reasoning_effort` 字段指定。
 
 要检查 Lares 实际发送的设置，发送一条简短消息，打开 **Trajectory**，选择对应请求，查看 **Options**。选择 Low 时，会显示 `"reasoningEffort": "low"`。这表示请求中携带了该设置。客户端可以明确选择与模型卡片默认值不同的档位。
 
-完整的模型配置示例请参见[在 Olares 上使用 llama.cpp 运行 Qwen4-35B-A3B（英文）](https://www.olares.com/blog/how-to-use-llama-cpp-olares/)。
+市场中的 [Glimmer 1.5 NVFP4 (Basalt)](https://www.olares.com/market/app/market.olares/basaltmuseglimmer15nvfp4) 应用使用上述推理档位，默认为 `low`。

@@ -30,8 +30,6 @@ Preparation depends on your starting point. Find yours in the following table.
 | Olares One v1.12.7 factory image<br>(new device) | <ul><li>Lares</li><li>Router</li><li><nobr>Qwen3.8-27B (llama.cpp)</nobr></li></ul> | Install Glimmer 1.5 NVFP4 (Basalt) from Market for this guide. |
 | <ul><li>Self-hosted Olares v1.12.7<br>(fresh install or upgrade)</li> <li><nobr>Olares One upgraded to v1.12.7</nobr></li></ul> | None | Install Router, Lares, and [Glimmer 1.5 NVFP4 (Basalt)](https://www.olares.com/market/app/market.olares/basaltmuseglimmer15nvfp4) from Market. |
 
-This guide uses Muse Glimmer 1.5. Before installing, check the hardware requirements on its Market page, including an NVIDIA Blackwell GPU with 24 GB of VRAM and an R580 or newer driver.
-
 ## Step 2: Start your first Lares conversation
 
 1. Open Lares from the Launchpad.

@@ -72,9 +72,9 @@ The engine needs to support the model architecture and quantization method. Chec
 
    | Field | Example name | Purpose |
    | --- | --- | --- |
-   | **New app name** | `Qwen4-35B-A3B` | Identify the instance in Market and Settings |
-   | **Shortcut name for [client]**<br>For Basalt: **Shortcut name for [basaltclient]** | `Qwen4-Console` | Open the model console from Launchpad to follow downloads and engine status |
-   | Strata: **Shortcut name for [strataui]**<br>Basalt: **Shortcut name for [basaltui]** | `Qwen4-UI` | Open the chat UI from Launchpad to talk to the model |
+   | **New app name** | `Muse-Glimmer-1.5` | Identify the instance in Market and Settings |
+   | **Shortcut name for [client]**<br>For Basalt: **Shortcut name for [basaltclient]** | `Muse-Console` | Open the model console from Launchpad to follow downloads and engine status |
+   | Strata: **Shortcut name for [strataui]**<br>Basalt: **Shortcut name for [basaltui]** | `Muse-UI` | Open the chat UI from Launchpad to talk to the model |
 
 3. Click **Create** to open **Configure environment variables for [New-app-name]**.
 
@@ -436,8 +436,8 @@ Fill in the six fields in the creation window:
 
 | Field | What to enter |
 | --- | --- |
-| **MODEL_SOURCE** | Select a model pack from the dropdown, such as **Qwen4-35B-A3B NVFP4 (32 GiB)** |
-| **MODEL_NAME** | Enter a name for your model service, such as `qwen4-35b-a3b` |
+| **MODEL_SOURCE** | Select a model pack from the dropdown, such as **Muse-Glimmer-1.5-30B NVFP4 (18.0 GiB)** |
+| **MODEL_NAME** | Enter a name for your model service, such as `muse-glimmer-1.5` |
 | **MODEL_SUPPORTS** | Select the pack's supported capabilities: **Vision**, **Tools**, or **Thinking**. You can select more than one. Use **None** alone for a model with no additional capabilities |
 | **BASALT_CPU_LIMIT** | Set the maximum CPU cores Basalt can use, from `1` to `20` |
 | **BASALT_MEMORY_LIMIT** | Set Basalt's system memory limit, from `2Gi` to `84Gi`. Leave room for Olares and other apps |
@@ -446,21 +446,23 @@ Fill in the six fields in the creation window:
 For image input, choose a pack that includes a vision projector and select **Vision**. The base app enables image processing automatically.
 
 <details>
-<summary>Example: Qwen4-35B-A3B NVFP4</summary>
+<summary>Example: Muse Glimmer 1.5 NVFP4</summary>
 
-In **MODEL_SOURCE**, select **Qwen4-35B-A3B NVFP4 (32 GiB)**. You do not need to copy a Hugging Face URL. This pack supports image input without a separate projector download.
+This example requires Basalt Engine Base 0.2.7 or later.
+
+In **MODEL_SOURCE**, select **Muse-Glimmer-1.5-30B NVFP4 (18.0 GiB)**. You do not need to copy a Hugging Face URL. This pack supports image input without a separate projector download.
 
 Fill in the remaining fields using the example below. The resource values are for a device with 64 GiB of system RAM, 24 GiB of GPU memory, and 19 available CPU cores. Adjust them for your device, leaving resources for Olares and other apps.
 
 | Field | Example value |
 | --- | --- |
-| **MODEL_NAME** | `qwen4-35b-a3b` |
+| **MODEL_NAME** | `muse-glimmer-1.5` |
 | **MODEL_SUPPORTS** | Select **Vision**, **Tools**, and **Thinking** |
-| **BASALT_CPU_LIMIT** | `19` |
-| **BASALT_MEMORY_LIMIT** | `56Gi` |
+| **BASALT_CPU_LIMIT** | `8` |
+| **BASALT_MEMORY_LIMIT** | `40Gi` |
 | **BASALT_REQUIRED_GPU_MEMORY** | `23Gi` |
 
-Continue with installation below. To change the context length or KV cache precision afterward, use the instance's [environment settings](#change-context-length-or-gpu-memory-usage).
+After installation, open the instance's [environment settings](#change-context-length-or-gpu-memory-usage) and set **BASALT_KV** to `nvfp4`. In time slicing mode, set **ENGINE_ARGS** to `--max-context 73728 --max-running 4 --reasoning-effort low --vram-reserve-mib 256`.
 
 </details>
 
@@ -490,7 +492,7 @@ For Basalt, use the model console shortcut you named in **Shortcut name for [bas
 
 Model loading and initialization can continue after the download finishes, including with Basalt. Wait for **Engine** to show **Running**. If either status does not become ready, see [Model or engine is not ready](/manual/help/ts-model-engine-not-ready.md).
 
-Once Basalt is ready, open its UI shortcut from Launchpad, such as **Qwen4-UI**, to chat with the model.
+Once Basalt is ready, open its UI shortcut from Launchpad, such as **Muse-UI**, to chat with the model.
 
 ## Connect AI apps through Olares Router {#connect-client-apps-to-the-model-service}
 
@@ -538,7 +540,7 @@ For Basalt, context length, KV cache precision, and extra engine arguments use d
    | Field | What to change |
    | --- | --- |
    | **BASALT_MAX_CONTEXT** | Defaults to `262144` tokens. Choose a value from `32768` to `262144`. For a shorter context that uses less memory, enter `32768` |
-   | **BASALT_KV** | Defaults to `fp16`. For the Qwen4 example, select `int8` to reduce cache memory use. For other models, check which cache types they support |
+   | **BASALT_KV** | Defaults to `fp16`. For the Muse Glimmer example, select `nvfp4` to reduce cache memory use. For other models, check which cache types they support |
    | **ENGINE_ARGS** | Empty by default. Add space-separated options for tasks such as [serving concurrent requests](#basalt-tuning) |
 
 3. If you changed **BASALT_MAX_CONTEXT** or **BASALT_KV**, remove the corresponding `--max-context` or `--kv` option from **ENGINE_ARGS** so it does not override the field you changed.
@@ -621,24 +623,24 @@ Separate arguments with spaces. Drafter, KV cache, and expert-loading options de
 
 ### Basalt {#basalt-tuning}
 
-To serve several apps at once with the Qwen4 configuration above, enter `--max-running 4` in **ENGINE_ARGS**. This allows up to four concurrent requests. Increase concurrency only when you have memory to spare.
+The Muse Glimmer example uses `--max-running 4` to allow up to four concurrent requests. When adjusting concurrency in **ENGINE_ARGS**, keep the other arguments. Increase concurrency only when you have memory to spare.
 
 Separate additional arguments with spaces. Choose the model in **MODEL_SOURCE** and enter its name in **MODEL_NAME**. Leave service addresses, GPU selection, and networking to the base app.
 
 | Argument | Purpose and scope | Example value |
 | --- | --- | --- |
 | `--max-context` | Set the context length in tokens. This takes precedence over `BASALT_MAX_CONTEXT` | `32768` |
-| `--kv` | Choose a KV cache precision supported by your model. This takes precedence over `BASALT_KV` | `int8` for Qwen4-35B-A3B |
+| `--kv` | Choose a KV cache precision supported by your model. This takes precedence over `BASALT_KV` | `nvfp4` for Muse Glimmer 1.5 |
 | `--max-running` | Set the maximum concurrent requests on models that support batching. Keep `1` to process one request at a time | `4` |
 | `--spec` | Set to `0` to turn off speculative decoding on models that support this option | `0` |
-| `--ple-io` | For Qwen4-35B-A3B, DeepSeek, or Hy4-flash, keep `direct` to read the n-gram table from SSD. Choose `ram` to keep the table in system memory for faster access, allowing enough RAM for the whole table | `direct` |
+| `--ple-io` | For DeepSeek or Hy4-flash, keep `direct` to read the n-gram table from SSD. Choose `ram` to keep the table in system memory for faster access, allowing enough RAM for the whole table | `direct` |
 
-Before adding model-specific options, check your model's [Basalt guide](https://github.com/jesdga95/basalt/blob/main/docs/models/index.md). For the full parameter list, see the [Basalt 0.7.3 configuration reference](https://github.com/jesdga95/basalt/blob/v0.7.3/docs/configuration/index.md).
+Before adding model-specific options, check your model's [Basalt guide](https://github.com/jesdga95/basalt/blob/main/docs/models/index.md). For the full parameter list, see the [Basalt 0.10.0 configuration reference](https://github.com/jesdga95/basalt/blob/v0.10.0/docs/configuration/index.md).
 
 ## Learn more
 
 - [Connect AI apps through Olares Router](olares-router.md#get-connection-details-from-router): Get the connection details for your AI client.
 - [Troubleshoot model or engine readiness](/manual/help/ts-model-engine-not-ready.md): Find out why a model has not become ready.
 - [How to read Qwen model names](https://www.olares.com/blog/qwen-model-names-explained/): Learn what parameter counts and labels such as `35B-A3B`, `Flash-Next`, and `Thinking` mean.
-- [How to use llama.cpp on Olares with Qwen4-35B-A3B](https://www.olares.com/blog/how-to-use-llama-cpp-olares/): Follow a walkthrough of GGUF selection, model setup, and context and image-input settings.
+- [Muse Glimmer 1.5 in Basalt](https://github.com/jesdga95/basalt/blob/main/docs/models/museglimmer.md): Check supported context, KV cache formats, image input, and reasoning levels.
 - [How to use Strata Engine Base on Olares](https://www.olares.com/blog/how-to-use-strata-olares/): Set up Inkling 2 Mini, chat in Strata UI, and connect Cline through Router.

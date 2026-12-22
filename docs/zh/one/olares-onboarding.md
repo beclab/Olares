@@ -30,8 +30,6 @@ Lares 是 Olares 内置的 AI 助手。借助 Router 和已连接的模型，它
 | Olares One v1.12.7 出厂镜像<br>（新设备） | <ul><li>Lares</li><li>Router</li><li><nobr>Qwen3.8-27B (llama.cpp)</nobr></li></ul> | 从 Market 安装 Glimmer 1.5 NVFP4 (Basalt)，用于本指南的示例 |
 | <ul><li>自托管 Olares v1.12.7<br>（全新安装或升级）</li><li><nobr>Olares One 升级至 v1.12.7</nobr></li></ul> | 无 | 从 Market 安装 Router、Lares 和 [Glimmer 1.5 NVFP4 (Basalt)](https://www.olares.com/market/app/market.olares/basaltmuseglimmer15nvfp4) |
 
-本指南使用 Muse Glimmer 1.5。安装前请检查市场页面中的硬件要求，包括 NVIDIA Blackwell GPU、24 GB 显存及 R580 或更新版本的驱动。
-
 ## 步骤 2：开始第一次 Lares 对话
 
 1. 从启动台打开 Lares。

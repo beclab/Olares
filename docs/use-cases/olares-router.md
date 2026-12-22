@@ -192,21 +192,21 @@ For a model that supports selectable reasoning levels, configure `reasoning_effo
 1. Open the model’s **Model card** and click **Edit**.
 2. Under **Capabilities**, enable **reasoning_effort**.
 3. Under **Sampling parameters**, find `reasoning_effort`. Edit its existing row, or click **Add parameter** if it is missing.
-4. Set its type, default, and supported options. For example, the Qwen4-35B-A3B llama.cpp setup uses:
+4. Set its type, default, and supported options. For example, Glimmer 1.5 NVFP4 (Basalt) uses:
 
    | Field | Example value |
    | --- | --- |
    | **Name** | `reasoning_effort` |
    | **Type** | `string` |
-   | **Default** | `high` |
+   | **Default** | `low` |
    | **Min** / **Max** | Leave blank |
-   | **Options** | `none,low,high,xhigh` |
+   | **Options** | `low,medium,high,xhigh` |
 
-   To change the default to `low`, update **Default** while keeping `low` in **Options**. Use the values supported by your model rather than applying this example to every model.
+   To change the default to `medium`, update **Default** while keeping `medium` in **Options**. Use the values supported by your model rather than applying this example to every model.
 
 5. Click **Save**. Reopen the card and check `reasoning_effort` under **Tunable parameters**.
 6. In Lares, start a new conversation, select the model, and choose a level such as **Low** from the reasoning menu beside the model selector. In other clients, use their reasoning setting or the API request’s `reasoning_effort` field.
 
 To check what Lares sends, submit a short message, open **Trajectory**, select the request, and find **Options**. A Low selection appears as `"reasoningEffort": "low"`. This confirms the request’s setting; a client may explicitly choose a level different from the model card’s default.
 
-For a complete model-specific example, see [Use llama.cpp on Olares with Qwen4-35B-A3B](https://www.olares.com/blog/how-to-use-llama-cpp-olares/).
+The packaged [Glimmer 1.5 NVFP4 (Basalt)](https://www.olares.com/market/app/market.olares/basaltmuseglimmer15nvfp4) app uses these reasoning levels with `low` as the default.
