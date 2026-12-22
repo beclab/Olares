@@ -224,7 +224,9 @@ metadata:
   name: {{ .Release.Namespace }}:frpc
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: {{ .Release.Namespace }}:frpc}
 subjects:
-  - {kind: ServiceAccount, name: reverse-proxy-agent, namespace: {{ .Release.Namespace }}}
+  - kind: ServiceAccount
+    name: reverse-proxy-agent
+    namespace: {{ .Release.Namespace }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
@@ -239,7 +241,9 @@ kind: RoleBinding
 metadata: {name: {{ .Release.Namespace }}:frpc, namespace: os-network}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ .Release.Namespace }}:frpc}
 subjects:
-  - {kind: ServiceAccount, name: reverse-proxy-agent, namespace: {{ .Release.Namespace }}}
+  - kind: ServiceAccount
+    name: reverse-proxy-agent
+    namespace: {{ .Release.Namespace }}
 
 # The BFL informer watches shared inventories. User mutations are pinned to
 # the account that owns this launcher. Credential reads use a RoleBinding.
@@ -275,7 +279,9 @@ roleRef:
   kind: ClusterRole
   name: {{ .Release.Namespace }}:bfl
 subjects:
-  - {kind: ServiceAccount, name: bytetrade-controller, namespace: {{ .Release.Namespace }}}
+  - kind: ServiceAccount
+    name: bytetrade-controller
+    namespace: {{ .Release.Namespace }}
 {{- range $target := list .Release.Namespace "os-platform" "os-network" }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -343,7 +349,9 @@ roleRef:
   kind: Role
   name: {{ $.Release.Namespace }}:bfl:{{ $target }}
 subjects:
-  - {kind: ServiceAccount, name: bytetrade-controller, namespace: {{ $.Release.Namespace }}}
+  - kind: ServiceAccount
+    name: bytetrade-controller
+    namespace: {{ $.Release.Namespace }}
 {{- end }}
 
 {{- if ne .Release.Namespace (printf "user-space-%s" .Values.bfl.username) }}
@@ -352,12 +360,16 @@ subjects:
 ---
 apiVersion: v1
 kind: ServiceAccount
-metadata: {name: backup-password-reader, namespace: {{ .Release.Namespace }}}
+metadata:
+  name: backup-password-reader
+  namespace: {{ .Release.Namespace }}
 automountServiceAccountToken: false
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
-metadata: {name: backup-password-token, namespace: {{ .Release.Namespace }}}
+metadata:
+  name: backup-password-token
+  namespace: {{ .Release.Namespace }}
 rules:
   - apiGroups: [""]
     resources: [serviceaccounts/token]
@@ -366,7 +378,9 @@ rules:
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
-metadata: {name: backup-password-token, namespace: {{ .Release.Namespace }}}
+metadata:
+  name: backup-password-token
+  namespace: {{ .Release.Namespace }}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: backup-password-token}
 subjects:
   - {kind: ServiceAccount, name: backup-cluster-view, namespace: os-framework}
@@ -384,7 +398,9 @@ kind: ClusterRoleBinding
 metadata: {name: "{{ $.Release.Namespace }}:{{ $operation }}"}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: "{{ $.Release.Namespace }}:{{ $operation }}"}
 subjects:
-  - {kind: ServiceAccount, name: {{ $reader }}, namespace: {{ $.Release.Namespace }}}
+  - kind: ServiceAccount
+    name: {{ $reader }}
+    namespace: {{ $.Release.Namespace }}
 {{- end }}
 ---
 apiVersion: apps/v1
