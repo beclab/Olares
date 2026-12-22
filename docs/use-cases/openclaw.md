@@ -132,15 +132,30 @@ Install and open **OpenClaw (SSH)** first. Only the primary installations of `cl
 
 Keep both apps installed. Transfer requires an existing chat database at `Data/clawdbot/config/agents/main/agent/openclaw-agent.sqlite`. The snapshot must fit within 1 GiB uncompressed and 20,000 entries. Allow extra storage for working copies. If you have no history, start fresh. Snapshots may contain secrets. Never share them or run both methods at once.
 
-Download and extract the [migration tool and Lares skill](/skills/olares-agent-migration.zip). Choose one method.
+### Use Lares
 
-- **Lares**. Upload the extracted `olares-agent-migration` folder to `Data/lares/data/lares/skills/` in Files. Start a new chat. After backing up, say “I have backups and approve downtime and profile replacement. Use olares-agent-migration to move clawdbot to openclaw.”
-- **Computer**. Sign in to Olares CLI with access to both apps and their data. Run these Python 3 commands from the extracted `scripts` directory. On Windows, you can use `python` instead of `python3`.
+You don't need to install a migration skill. Sign in with an account that can manage both apps and access their files. After you back up your data, send this message to Lares.
+
+> I've backed up both apps. I approve downtime, profile replacement and importing model keys and channel settings. Follow the openclaw Market instructions to migrate clawdbot to openclaw.
+
+Lares checks the script against the SHA-256 published in Market. If the check fails, stop and check the installed version and market source.
+
+### Use Olares CLI from a computer
+
+Alternatively, download and extract the [migration tool](/skills/olares-agent-migration.zip). Sign in to Olares CLI with access to both apps and their data. Run these Python 3 commands in the extracted `scripts` directory. On Windows, you can use `python` instead of `python3`.
 
 ```bash
 python3 migrate.py openclaw status
 python3 migrate.py openclaw migrate --confirm
 ```
+
+### Check the result or roll back
+
+Compatible model settings, API keys and valid app-managed sign-ins can transfer. Sign in again if a session expired or was stored only in an external CLI. Check the migrated settings before using an external account.
+
+For supported configurations, migration installs missing Slack or Feishu plugins as needed. Internet access is required for downloads. Check the allowlist and original on/off state. If a plugin is unavailable or permissions conflict, review the saved settings before enabling the channel. Pair WhatsApp again.
+
+If another Olares operation blocks startup during migration or rollback, the tool waits 25 seconds, checks the same app and retries once if the conflict persists. For other failures, check the app status before retrying. In Lares, ask it to resume or roll back the migration from `clawdbot` to `openclaw`.
 
 After `IMPORTED`, check `Data/openclaw/migration/result.json`, chat history, workspace files and custom skills. Review credentials, channels, schedules and skills. Some need reconfiguration. Compatible jobs and channels can start immediately. Installed packages and container environments stay behind.
 

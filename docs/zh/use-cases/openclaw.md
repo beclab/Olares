@@ -136,15 +136,30 @@ olares-cli profile whoami
 
 请保留两个应用。迁移要求旧版已有聊天数据库 `Data/clawdbot/config/agents/main/agent/openclaw-agent.sqlite`，快照解压后不超过 1 GiB，条目不超过 20,000。请预留额外空间用于临时副本。没有历史记录时可直接使用新版。快照可能包含密钥，请勿分享。不要同时从两个入口执行迁移。
 
-下载并解压[迁移工具和 Lares 技能](/skills/olares-agent-migration.zip)，选择一种方式。
+### 用 Lares 迁移
 
-- **Lares**。将解压后的 `olares-agent-migration` 文件夹上传到文件管理器的 `Data/lares/data/lares/skills/`，新建对话。确认备份后发送“我已备份，同意停机并替换新版档案，请用 olares-agent-migration 把 clawdbot 的数据迁移到 openclaw。”
-- **电脑**。用有权管理这两个应用和读写其数据的账号登录 Olares CLI。在解压后的 `scripts` 目录用 Python 3 运行以下命令。Windows 可将 `python3` 换成 `python`。
+无需提前安装迁移技能。使用有权管理两个应用和读写其文件的账号登录。备份完成后，向 Lares 发送以下消息。
+
+> 我已备份，同意停机、替换新版档案并导入模型密钥与渠道设置，请按应用市场 openclaw 的迁移说明把 clawdbot 迁移到 openclaw。
+
+Lares 会根据应用市场公布的 SHA-256 校验脚本。如果校验失败，请停止操作，核对安装版本和市场来源。
+
+### 在电脑上用 Olares CLI 迁移
+
+也可以下载并解压[迁移工具](/skills/olares-agent-migration.zip)。用有权管理两个应用和读写其数据的账号登录 Olares CLI。在解压后的 `scripts` 目录用 Python 3 运行以下命令。Windows 可将 `python3` 换成 `python`。
 
 ```bash
 python3 migrate.py openclaw status
 python3 migrate.py openclaw migrate --confirm
 ```
+
+### 检查结果或回退
+
+兼容的模型配置、API Key 和应用内保存的有效登录信息可以迁移。授权过期或仅保存在外部 CLI 中时，请重新登录。使用第三方账号前，请先核对设置。
+
+配置兼容时，迁移工具会按需安装缺少的 Slack 或飞书插件，下载需要联网。请核对原来的启用状态和白名单。插件不可用或权限冲突时，请先复核保留的配置再启用渠道。WhatsApp 需要重新配对。
+
+迁移或回退期间，如果 Olares 提示有其他操作正在进行，导致应用无法恢复启动，工具会等待 25 秒。确认同一应用仍有相同冲突后，工具会重试一次。遇到其他错误，请先检查应用状态。使用 Lares 时，可以要求它继续或回退从 `clawdbot` 到 `openclaw` 的迁移。
 
 看到 `IMPORTED` 后，检查 `Data/openclaw/migration/result.json`、历史对话、工作区和自定义技能。部分凭据、渠道、任务和技能可能需要重新配置。兼容的任务和渠道可能立即恢复。旧版的软件安装和容器环境不会复制。
 
