@@ -47,7 +47,7 @@ func allowedSources(def map[string]any) (map[sourceRule]struct{}, error) {
 		rule.namespace, _ = fields["namespace"].(string)
 		valid := false
 		switch rule.kind {
-		case "AnySystemApp":
+		case "AnySystemApp", "AnyUserApp":
 			valid = len(fields) == 1
 		case "SystemApp", "AppInstance", "Platform":
 			valid = len(validation.IsDNS1123Subdomain(rule.application)) == 0 &&
@@ -65,6 +65,13 @@ func allowedSources(def map[string]any) (map[sourceRule]struct{}, error) {
 		}
 		rules[rule] = struct{}{}
 	}
+	if _, wildcard := rules[sourceRule{kind: "AnyUserApp"}]; wildcard {
+		for r := range rules {
+			if r.kind == "AppInstance" {
+				return nil, fmt.Errorf("AnyUserApp cannot be combined with AppInstance")
+			}
+		}
+	}
 	return rules, nil
 }
 
@@ -74,7 +81,8 @@ func (c capability) allows(source sourceRule) bool {
 	}
 	_, exact := c.sources[source]
 	_, system := c.sources[sourceRule{kind: "AnySystemApp"}]
-	return exact || (system && source.kind == "SystemApp")
+	_, user := c.sources[sourceRule{kind: "AnyUserApp"}]
+	return exact || system && source.kind == "SystemApp" || user && source.kind == "AppInstance"
 }
 
 // Multiple capability names or catalogs can feed one mesh listener. Do not

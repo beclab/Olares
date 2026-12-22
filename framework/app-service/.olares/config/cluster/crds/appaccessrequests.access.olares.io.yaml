@@ -32,6 +32,7 @@ spec:
                 type: array
                 x-kubernetes-list-type: set
               expiresAt:
+                default: '9999-12-31T23:59:59Z'
                 description: Exclusive RFC 3339 deadline checked at admission and reconciliation.
                 format: date-time
                 type: string
@@ -76,6 +77,16 @@ spec:
               rule: self == oldSelf
           status:
             properties:
+              review:
+                type: object
+                description: Pending scope checked by the controller. This is never an approval.
+                required: [approverUID, scopeDigest]
+                properties:
+                  approverUID: {type: string, minLength: 1, maxLength: 128}
+                  scopeDigest: {type: string, pattern: '^[a-f0-9]{64}$'}
+                x-kubernetes-validations:
+                - rule: self == oldSelf
+                  message: Submit a new request if the reviewed scope changes.
               issuance:
                 type: object
                 description: Controller reservation followed by a single policy binding or final revocation.
@@ -100,7 +111,7 @@ spec:
                      (!has(self.policyUID) || self.policyUID == oldSelf.policyUID))
                   message: An issuance can only be bound once or revoked.
               decision:
-                description: Automatic or manual decision. Withdrawal retains the complete approval receipt.
+                description: Administrator decision. Withdrawal retains the complete approval receipt.
                 properties:
                   outcome:
                     enum:
