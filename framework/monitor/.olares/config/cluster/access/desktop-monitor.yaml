@@ -1,6 +1,6 @@
 apiVersion: access.olares.io/v1alpha2
 kind: AppCapabilitySet
-metadata: {name: desktop-monitor-v1, namespace: os-app-access}
+metadata: {name: desktop-monitor, namespace: os-app-access}
 spec:
   target:
     namespace: os-framework
@@ -73,5 +73,5 @@ spec:
   desiredState: Active
   system:
     source: {namespaceType: UserSpace, application: olares-app, serviceAccount: system-frontend}
-    targetRef: desktop-monitor-v1
+    targetRef: desktop-monitor
     capabilities: [cluster, nodes, user, namespace-metrics, resource-lists, app-detail, groups, cluster-summary, interfaces]
