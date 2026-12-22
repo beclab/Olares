@@ -2,7 +2,6 @@ package app_service
 
 import (
 	"fmt"
-	appv1alpha1 "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
 	"os"
 	"strings"
 
@@ -15,7 +14,7 @@ import (
 )
 
 type URLGenerator func(appname, appid string) string
-type URLGeneratorMultiEntrance func(appname, appid string, index int, entrances []*appv1alpha1.Entrance, appDomainConfigs []appv1alpha1.DefaultThirdLevelDomainConfig) string
+type URLGeneratorMultiEntrance func(appname, prefix string) string
 
 func AppUrlGenerator(req *restful.Request, user string) (URLGenerator, error) {
 	host := req.Request.Host
@@ -145,22 +144,13 @@ func AppUrlGeneratorMultiEntrance(req *restful.Request, user string) (URLGenerat
 		if err != nil {
 			klog.Error("get user crd error ", user, err)
 			return nil, err
-		} else {
+		}
+		appURL = func(_, prefix string) string {
+			// Ephemeral users share the creator's zone and have a user-specific label.
 			if isEphemeral {
-				// Found the new user without zone binding, we need proxy user's apps routes via
-				// the zone of the user's creator.
-				// At the meanwhile, the zone returned by the function is creator's zone.
-				klog.Info("new user: ", user)
-				appURL = func(appname, appid string, index int, entrances []*appv1alpha1.Entrance, appDomainConfigs []appv1alpha1.DefaultThirdLevelDomainConfig) string {
-					return fmt.Sprintf("%s%d-%s.%s", appid, index, user, zone)
-				}
-			} else {
-				appURL = func(appname, appid string, index int, entrances []*appv1alpha1.Entrance, appDomainConfigs []appv1alpha1.DefaultThirdLevelDomainConfig) string {
-					prefix := appv1alpha1.ResolveEntranceIDWithDefaultThirdLevelDomainOverride(entrances, index, appid, appDomainConfigs)
-					return fmt.Sprintf("%s.%s", prefix, zone)
-				}
+				prefix += "-" + user
 			}
-
+			return prefix + "." + zone
 		}
 
 	} else {
@@ -194,7 +184,7 @@ func AppUrlGeneratorMultiEntrance(req *restful.Request, user string) (URLGenerat
 			appUrlMap[sp.Name] = fmt.Sprintf("%s:%d", ip, sp.Port)
 		}
 
-		appURL = func(appname, appid string, index int, entrances []*appv1alpha1.Entrance, appDomainConfigs []appv1alpha1.DefaultThirdLevelDomainConfig) string {
+		appURL = func(appname, _ string) string {
 			url, ok := appUrlMap["app-"+appname]
 			if !ok {
 				klog.Errorf("app [ %s ]'s ServicePort not found !", appname)
