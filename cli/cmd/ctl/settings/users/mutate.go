@@ -16,6 +16,7 @@ import (
 	"github.com/beclab/Olares/cli/cmd/ctl/settings/me"
 	"github.com/beclab/Olares/cli/pkg/cmdutil"
 	"github.com/beclab/Olares/cli/pkg/whoami"
+	"github.com/beclab/api/users/reserved"
 )
 
 // NewCreateCommand implements `settings users create`.
@@ -59,12 +60,12 @@ Not the same as "olares-cli user create" (kube / cluster API).
 		Args: cobra.ExactArgs(1),
 		RunE: func(c *cobra.Command, args []string) error {
 			ctx := c.Context()
+			nameArg := strings.TrimSpace(args[0])
+			if err := reserved.ValidateUsername(nameArg); err != nil {
+				return fmt.Errorf("invalid username: %w", err)
+			}
 			if err := preflight.Gate(ctx, f, whoami.RoleAdmin, "create user"); err != nil {
 				return err
-			}
-			nameArg := strings.TrimSpace(args[0])
-			if nameArg == "" {
-				return fmt.Errorf("username is required")
 			}
 
 			var ownerRole string
