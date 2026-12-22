@@ -15,6 +15,7 @@ import (
 )
 
 const (
+	ApprovalModeKey = Group + "/approval-mode"
 	GuardName       = "access-guard"
 	InstallationKey = Group + "/installation"
 	ScopeKey        = Group + "/scope"
@@ -57,6 +58,7 @@ type Authority struct {
 	EntryHosts   []string
 	Writers      WriterGuard
 	withdrawOnly bool
+	approvalMode string
 	inventory    builtinInventory
 }
 
@@ -77,6 +79,12 @@ func (r Registry) platform(ctx context.Context, uid types.UID, includeEntry bool
 	}
 	a.Fences = fences
 	a.installation = uid
+	if ns.Labels[ManagedKey] == "true" {
+		a.approvalMode = ns.Annotations[ApprovalModeKey]
+		if a.approvalMode == "" {
+			a.approvalMode = "automatic"
+		}
+	}
 	if includeEntry {
 		if err := a.loadEntry(ns); err != nil {
 			return Authority{}, "", err
