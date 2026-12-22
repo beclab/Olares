@@ -1,7 +1,7 @@
 # Keep browser grants separate from device and lifecycle operations.
 apiVersion: access.olares.io/v1alpha2
 kind: AppCapabilitySet
-metadata: {name: settings-vault-v2, namespace: os-app-access}
+metadata: {name: settings-vault, namespace: os-app-access}
 spec:
   target:
     namespace: os-framework
@@ -29,7 +29,7 @@ spec:
 ---
 apiVersion: access.olares.io/v1alpha2
 kind: AppAccessPolicy
-metadata: {name: gateway-settings-vault-v2, namespace: os-app-access}
+metadata: {name: gateway-settings-vault, namespace: os-app-access}
 spec:
   desiredState: Active
   system:
@@ -47,22 +47,22 @@ spec:
             gateway.envoyproxy.io/owning-gateway-namespace: os-gateway
             app.kubernetes.io/managed-by: envoy-gateway
             app.kubernetes.io/component: proxy
-    targetRef: settings-vault-v2
+    targetRef: settings-vault
     capabilities: [trust-device]
 ---
 apiVersion: access.olares.io/v1alpha2
 kind: AppAccessPolicy
-metadata: {name: desktop-vault-devices-v2, namespace: os-app-access}
+metadata: {name: desktop-vault-devices, namespace: os-app-access}
 spec:
   desiredState: Active
   system:
     source: {namespaceType: UserSpace, application: olares-app, serviceAccount: system-frontend}
-    targetRef: settings-vault-v2
+    targetRef: settings-vault
     capabilities: [trust-device]
 ---
 apiVersion: access.olares.io/v1alpha2
 kind: AppAccessPolicy
-metadata: {name: sysevent-vault-users-v2, namespace: os-app-access}
+metadata: {name: sysevent-vault-users, namespace: os-app-access}
 spec:
   desiredState: Active
   system:
@@ -72,5 +72,5 @@ spec:
       application: tapr-sysevent
       serviceAccount: tapr-sysevent
       workloadRef: {apiVersion: apps/v1, kind: Deployment, name: tapr-sysevent}
-    targetRef: settings-vault-v2
+    targetRef: settings-vault
     capabilities: [user-delete]

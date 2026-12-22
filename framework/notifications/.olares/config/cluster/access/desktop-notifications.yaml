@@ -1,6 +1,6 @@
 apiVersion: access.olares.io/v1alpha2
 kind: AppCapabilitySet
-metadata: {name: desktop-notifications-v1, namespace: os-app-access}
+metadata: {name: desktop-notifications, namespace: os-app-access}
 spec:
   target:
     namespace: os-framework
@@ -31,5 +31,5 @@ spec:
   desiredState: Active
   system:
     source: {namespaceType: UserSpace, application: olares-app, serviceAccount: system-frontend}
-    targetRef: desktop-notifications-v1
+    targetRef: desktop-notifications
     capabilities: [find-template, template]
