@@ -10,7 +10,30 @@ spec:
         apiVersions: [v1]
         operations: [CREATE, UPDATE]
         resources: [namespaces]
+  variables:
+    - name: mode
+      expression: >-
+        has(object.metadata.annotations) && 'access.olares.io/approval-mode' in object.metadata.annotations
+          ? object.metadata.annotations['access.olares.io/approval-mode'] : null
+    - name: previousMode
+      expression: >-
+        oldObject != null && has(oldObject.metadata.annotations) && 'access.olares.io/approval-mode' in oldObject.metadata.annotations
+          ? oldObject.metadata.annotations['access.olares.io/approval-mode'] : null
   validations:
+    - expression: >-
+        object.metadata.name != 'os-app-access' || variables.mode == variables.previousMode ||
+        (variables.mode in ['automatic', 'manual'] &&
+         !request.userInfo.username.startsWith('system:serviceaccount:') &&
+         request.userInfo.username != 'system:anonymous' &&
+         authorizer.group('access.olares.io').resource('appaccessrequests').namespace('os-app-access').check('configure-approval').allowed())
+      message: Changing the access approval mode requires configure-approval and an explicit automatic or manual value.
+    - expression: >-
+        object.metadata.name != 'os-app-access' || oldObject == null ||
+        !has(oldObject.metadata.labels) || !('access.olares.io/managed' in oldObject.metadata.labels) ||
+        oldObject.metadata.labels['access.olares.io/managed'] != 'true' ||
+        (has(object.metadata.labels) && 'access.olares.io/managed' in object.metadata.labels &&
+         object.metadata.labels['access.olares.io/managed'] == 'true')
+      message: The access namespace must remain managed.
     - expression: >-
         request.userInfo.username == 'system:serviceaccount:os-framework:app-service-runtime' ||
         request.userInfo.groups.exists(g, g in ['system:masters','kubeadm:cluster-admins']) ||

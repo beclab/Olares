@@ -1,5 +1,26 @@
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
+metadata: {name: access-request-approver, namespace: os-app-access}
+rules:
+  - {apiGroups: [access.olares.io], resources: [appaccessrequests, appcapabilitysets, appaccesspolicies], verbs: [get, list]}
+  - {apiGroups: [access.olares.io], resources: [appaccessrequests/status], verbs: [patch]}
+  - {apiGroups: [access.olares.io], resources: [appaccessrequests], verbs: [approve]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: access-approval-check, namespace: os-app-access}
+rules:
+  - {apiGroups: [authorization.k8s.io], resources: [localsubjectaccessreviews], verbs: [create]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: access-approval-check, namespace: os-app-access}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: access-approval-check}
+subjects:
+  - {kind: ServiceAccount, name: app-admission, namespace: os-framework}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
 metadata:
   name: traffic-policy-status
   namespace: os-app-access
