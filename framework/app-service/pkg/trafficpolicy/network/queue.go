@@ -54,6 +54,8 @@ func (q *namespaceQueue) add(resource string, o *meta.PartialObjectMetadata) {
 	case "namespaces":
 		s.enqueue(o.Name)
 		s.enqueue("os-gateway")
+	case "users":
+		s.enqueue(q.wizardNamespace)
 	case "nodes":
 		s.nodes = true
 		s.enqueue(q.wizardNamespace)
