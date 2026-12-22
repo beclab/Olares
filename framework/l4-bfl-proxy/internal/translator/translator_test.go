@@ -802,9 +802,7 @@ func TestBuildAppVirtualHosts_NoUnauthenticatedExactRoute(t *testing.T) {
 	assert.Equal(t, autheliaVerifyPathPrefix, r.ExtAuth.PathPrefix)
 }
 
-// A "dev" entrance answers on both its normal hostname and a
-// `<appid>-<port>.<zone>` alias, both routed to the same upstream cluster.
-func TestBuildAppVirtualHosts_DevEntranceAlias(t *testing.T) {
+func TestBuildAppVirtualHosts_DevEntrancePortHostname(t *testing.T) {
 	tr := &Translator{cfg: &Config{}}
 	user := &message.UserInfo{Name: "alice", Language: "en"}
 	clusterSet := make(map[string]*ir.ClusterIR)
@@ -822,11 +820,16 @@ func TestBuildAppVirtualHosts_DevEntranceAlias(t *testing.T) {
 	vhosts := tr.buildAppVirtualHosts(user, app, "alice.example.com", false, clusterSet)
 	require.Len(t, vhosts, 1)
 
-	assert.Contains(t, vhosts[0].Domains, "28f57292.alice.example.com", "primary hostname must remain")
-	assert.Contains(t, vhosts[0].Domains, "28f57292-9999.alice.example.com", "dev alias must be added")
+	assert.Equal(t, []string{"28f57292-9999.alice.example.com", "28f57292-9999.alice.olares.local"}, vhosts[0].Domains)
 
-	// The alias shares the single upstream cluster of the entrance, which points
-	// straight at the pod IP as a STATIC cluster.
+	app.Settings = map[string]string{
+		"defaultThirdLevelDomainConfig": `[{"appName":"devapp","entranceName":"web","thirdLevelDomain":"preview"}]`,
+	}
+	withOverride := tr.buildAppVirtualHosts(user, app, "alice.example.com", false, clusterSet)
+	require.Len(t, withOverride, 1)
+	assert.Equal(t, []string{"preview.alice.example.com", "preview.alice.olares.local", "28f57292-9999.alice.example.com", "28f57292-9999.alice.olares.local"}, withOverride[0].Domains)
+
+	// Both addresses use the same upstream cluster, backed by the pod IP.
 	require.Len(t, vhosts[0].Routes, 1)
 	cl := clusterSet[vhosts[0].Routes[0].Cluster]
 	require.NotNil(t, cl)

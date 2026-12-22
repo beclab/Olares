@@ -707,13 +707,6 @@ func (p *Provider) listApplicationDetails(username string, appList []*appv1alpha
 	var customDomainApps []string
 	customDomainAppsWithUsers := make(map[string][]string)
 
-	getAppPrefix := func(entranceCount, index int, appid string) string {
-		if entranceCount == 1 {
-			return appid
-		}
-		return fmt.Sprintf("%s%d", appid, index)
-	}
-
 	for _, app := range appList {
 		effectiveEntrances := app.EffectiveEntrances(username)
 		if len(effectiveEntrances) == 0 {
@@ -722,7 +715,13 @@ func (p *Provider) listApplicationDetails(username string, appList []*appv1alpha
 
 		var customDomains []string
 		var customDomainsPrefix []string
-		entranceCount := len(effectiveEntrances)
+		prefixes := appv1alpha1.Entrances(effectiveEntrances).EffectivePrefixes(app.Spec.Appid)
+		var domainConfigs []appv1alpha1.DefaultThirdLevelDomainConfig
+		if raw := app.EffectiveSettings(username)["defaultThirdLevelDomainConfig"]; raw != "" {
+			if err := json.Unmarshal([]byte(raw), &domainConfigs); err != nil {
+				klog.Warningf("listApplicationDetails: defaultThirdLevelDomainConfig unmarshal error: %v", err)
+			}
+		}
 		// For v3 the install-owner is irrelevant — every user observing
 		// the app gets their own customDomain bucket. For v1/v2 keep
 		// the legacy behaviour: customDomain is keyed by install-owner.
@@ -733,7 +732,6 @@ func (p *Provider) listApplicationDetails(username string, appList []*appv1alpha
 		customDomainEntrancesMap := getSettingsKeyMap(app, username, settingsCustomDomain)
 
 		for index, entrance := range effectiveEntrances {
-			prefix := getAppPrefix(entranceCount, index, app.Spec.Appid)
 			authLevel := entrance.AuthLevel
 
 			if cdEntrance, ok := customDomainEntrancesMap[entrance.Name]; ok {
@@ -755,7 +753,12 @@ func (p *Provider) listApplicationDetails(username string, appList []*appv1alpha
 			}
 
 			if authLevel == applicationAuthLevelPublic {
+				defaultPrefix := prefixes[index]
+				prefix := appv1alpha1.ApplyDefaultThirdLevelDomainOverride(entrance.Name, defaultPrefix, domainConfigs)
 				publicApps = append(publicApps, prefix)
+				if entrance.Type == appv1alpha1.EntranceTypeDev && prefix != defaultPrefix {
+					publicApps = append(publicApps, defaultPrefix)
+				}
 			}
 		}
 
