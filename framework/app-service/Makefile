@@ -59,9 +59,9 @@ test: manifests generate fmt vet envtest ## Run tests.
 	KUBEBUILDER_ASSETS="$(shell $(ENVTEST) use $(ENVTEST_K8S_VERSION) -p path)" go test ./... -coverprofile cover.out
 
 # Packages with reliable, cluster-independent tests. Other packages
-# (pkg/kubesphere, pkg/task) require a live cluster and pkg/utils carries a
-# pre-existing environment-dependent test, so they are excluded from CI.
-TEST_UNIT_PKGS ?= ./controllers/... ./pkg/apiserver/... ./pkg/admission/... ./pkg/systemenv/... ./pkg/webhook/... ./pkg/attachments/... ./pkg/appcfg/... ./pkg/appinstaller/... ./pkg/compute/... ./pkg/tapr/... ./pkg/utils/app/... ./pkg/gateway/callerjwt/...
+# (pkg/kubesphere, pkg/task) require a live cluster, so they are excluded
+# from CI.
+TEST_UNIT_PKGS ?= ./controllers/... ./pkg/apiserver/... ./pkg/admission/... ./pkg/systemenv/... ./pkg/webhook/... ./pkg/attachments/... ./pkg/appcfg/... ./pkg/appinstaller/... ./pkg/compute/... ./pkg/tapr/... ./pkg/utils/... ./pkg/gateway/callerjwt/...
 
 .PHONY: test-unit
 test-unit: envtest handler-contract-check ## Run the curated unit + integration suite with the race detector (skips manifests/generate/fmt/vet regeneration).
