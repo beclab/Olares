@@ -3,7 +3,6 @@ package network
 import (
 	"context"
 	"fmt"
-	"maps"
 	"net/netip"
 	"slices"
 	"strings"
@@ -12,16 +11,13 @@ import (
 	admission "k8s.io/api/admissionregistration/v1"
 	core "k8s.io/api/core/v1"
 	net "k8s.io/api/networking/v1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
-	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/utils/ptr"
 )
 
 const wizardPolicy = "wizard-entry"
-const wizardPin = "access.olares.io/wizard-entry"
+const wizardPin = access.WizardPin
 
 const wizardGuard = "olares-wizard-entry"
 
@@ -61,7 +57,7 @@ func (e *executor) checkWizardGuard(ctx context.Context) error {
 	}
 	if p.DeletionTimestamp != nil || b.DeletionTimestamp != nil || p.Annotations[InstallationKey] != string(e.Installation) ||
 		p.Spec.FailurePolicy == nil || *p.Spec.FailurePolicy != admission.Fail || b.Spec.PolicyName != wizardGuard || b.Spec.ParamRef != nil || b.Spec.MatchResources != nil || !slices.Equal(b.Spec.ValidationActions, []admission.ValidationAction{admission.Deny}) ||
-		wizardGuardDigest(p, e.Identity) != "fa929470a3c5b8b3f32ad342fb280aa01f4bcf2df86f2bf52fc11663febdbf3a" {
+		wizardGuardDigest(p, e.Identity) != "9261df191ced4ff7cc215b446f090b8812b7cb63017d47242b7b6d04e79c3adf" {
 		return fmt.Errorf("unverified Wizard admission guard")
 	}
 	return nil
@@ -126,16 +122,8 @@ func wizardLAN(node string, nodes []core.Node, pin string) (string, string) {
 	return lan, tunnel
 }
 
-func wizardRelease(o meta.Object, ns string) bool {
-	return o.GetUID() != "" && o.GetNamespace() == ns && o.GetDeletionTimestamp() == nil && o.GetLabels()[ManagedBy] == "Helm" && o.GetAnnotations()["meta.helm.sh/release-name"] == "wizard" && o.GetAnnotations()["meta.helm.sh/release-namespace"] == ns
-}
-
 func wizardService(s *core.Service) bool {
-	if !wizardRelease(s, s.Namespace) || s.Spec.Type != core.ServiceTypeNodePort || s.Spec.ExternalTrafficPolicy != core.ServiceExternalTrafficPolicyLocal || len(s.Spec.ExternalIPs) != 0 || s.Spec.PublishNotReadyAddresses || len(s.Spec.Ports) != 1 || !maps.Equal(s.Spec.Selector, map[string]string{"app": "wizard"}) {
-		return false
-	}
-	p := s.Spec.Ports[0]
-	return p.Protocol == core.ProtocolTCP && p.Port == 80 && p.TargetPort == intstr.FromInt32(80) && p.NodePort == 30180
+	return access.WizardService(s) && s.Spec.Type == core.ServiceTypeNodePort
 }
 
 // Enrollment is written by the installer after the first tenant handoff.
@@ -143,43 +131,44 @@ func wizardService(s *core.Service) bool {
 // must never allow a new deployment to inherit the activation grant.
 func (e *executor) wizardEntry(ctx context.Context, ns *core.Namespace, nodes []core.Node, list *net.NetworkPolicyList) (*net.NetworkPolicy, error) {
 	svc, err := e.kube.CoreV1().Services(ns.Name).Get(ctx, "wizard", meta.GetOptions{})
-	if apierrors.IsNotFound(err) {
+	if access.MissingObject(err, "", "services", "wizard") {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	pin := svc.Annotations[wizardPin]
-	if pin == "" {
-		return nil, nil
-	}
-	owner := strings.TrimPrefix(ns.Name, "user-space-")
-	fields := strings.SplitN(pin, "/", 7)
-	if len(fields) != 7 || len(validation.IsDNS1123Label(owner)) != 0 ||
-		fields[0] != string(e.Installation) || fields[1] != string(ns.UID) ||
-		fields[2] == "" || fields[2] != ns.Labels["access.olares.io/tenant-uid"] ||
-		fields[3] != string(svc.UID) || fields[4] == "" || fields[5] == "" ||
-		ns.Labels["bytetrade.io/ns-owner"] != owner || !wizardService(svc) {
+	if svc.Annotations[wizardPin] == "" {
 		return nil, nil
 	}
 	if err := e.checkWizardGuard(ctx); err != nil {
 		return nil, err
 	}
-	uid := types.UID(fields[4])
+	registry := access.Registry{Client: e.kube, Dynamic: e.mesh}
+	binding, completed, err := registry.Wizard(ctx, ns, svc, e.Installation)
+	if err != nil {
+		return nil, err
+	}
+	if completed {
+		return nil, e.retireWizard(ctx, registry, ns, svc, binding, list)
+	}
+	if !wizardService(svc) {
+		return nil, nil
+	}
+	owner, uid := binding.Owner, binding.Deployment
 	d, err := e.kube.AppsV1().Deployments(ns.Name).Get(ctx, "wizard", meta.GetOptions{})
-	if apierrors.IsNotFound(err) {
+	if access.MissingObject(err, "apps", "deployments", "wizard") {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	if !wizardRelease(d, ns.Name) || d.UID != uid || d.Spec.Template.Spec.ServiceAccountName != "bfl-wizard" || d.Spec.Template.Labels["app"] != "wizard" {
+	if !binding.OwnsDeployment(d) {
 		return nil, nil
 	}
 	r := access.Receiver{
 		Instance: access.Instance{
 			Namespace: ns.Name, NamespaceType: "UserSpace", Owner: owner, NamespaceUID: ns.UID,
-			Application: "wizard", Account: "bfl-wizard", AccountUID: types.UID(fields[5]),
+			Application: "wizard", Account: "bfl-wizard", AccountUID: binding.Account,
 			InstallationUID: uid, WorkloadUID: uid,
 		},
 		Service: "wizard", ServiceUID: svc.UID, Port: 80, PortName: svc.Spec.Ports[0].Name,
@@ -189,10 +178,10 @@ func (e *executor) wizardEntry(ctx context.Context, ns *core.Namespace, nodes []
 	if err != nil {
 		return nil, err
 	}
-	if !ok || !wizardRelease(&live.Account, ns.Name) || live.Service.ResourceVersion != svc.ResourceVersion || !r.WizardReady(live) {
+	if !ok || !access.WizardRelease(&live.Account, ns.Name) || live.Service.ResourceVersion != svc.ResourceVersion || !r.WizardReady(live) {
 		return nil, nil
 	}
-	lan, tunnel := wizardLAN(live.Pods[0].Spec.NodeName, nodes, fields[6])
+	lan, tunnel := wizardLAN(live.Pods[0].Spec.NodeName, nodes, binding.Node)
 	if lan == "" {
 		return nil, fmt.Errorf("wizard entry requires the enrolled local management network")
 	}
@@ -210,5 +199,7 @@ func (e *executor) wizardEntry(ctx context.Context, ns *core.Namespace, nodes []
 	if !ready {
 		return nil, fmt.Errorf("awaiting Wizard route acceptance")
 	}
-	return wizardIngress(ns.Name, lan), nil
+	p := wizardIngress(ns.Name, lan)
+	p.Annotations = map[string]string{access.WorkloadKey: string(uid)}
+	return p, nil
 }

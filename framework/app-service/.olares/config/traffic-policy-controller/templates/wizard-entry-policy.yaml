@@ -43,8 +43,17 @@ spec:
         request.resource.resource != 'services' ||
         (object.metadata.?annotations[?'access.olares.io/wizard-entry'].orValue('') ==
         (oldObject == null ? '' : oldObject.metadata.?annotations[?'access.olares.io/wizard-entry'].orValue(''))) ||
-        (variables.installer && request.operation == 'UPDATE' && request.name == 'wizard')
+        (variables.installer && request.operation == 'UPDATE' && request.name == 'wizard' &&
+         oldObject.metadata.?annotations[?'access.olares.io/wizard-entry'].orValue('') == '')
       message: Only the installer may register the initial activation service.
+    - expression: >-
+        request.resource.resource != 'services' || request.name != 'wizard' || oldObject == null ||
+        oldObject.metadata.?annotations[?'access.olares.io/wizard-entry'].orValue('') == '' ||
+        (oldObject.spec.type == 'NodePort' &&
+          ((variables.installer && object.spec.type == 'NodePort') ||
+           (variables.executor && object.spec.type == 'ClusterIP'))) ||
+        oldObject.spec == object.spec
+      message: The enrolled Wizard NodePort can only be closed by the traffic executor and cannot reopen.
     - expression: >-
         request.resource.resource != 'pods' ||
         object.metadata.?labels[?'app'].orValue('') != 'wizard' ||

@@ -325,10 +325,12 @@ rules:
     resources: [deployments]
     resourceNames: [reverse-proxy-agent]
     verbs: [create, update, patch, delete]
+{{- if not $.Values.bfl.admin_user }}
   - apiGroups: [apps]
     resources: [deployments]
     resourceNames: [wizard]
     verbs: [delete]
+{{- end }}
 {{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
