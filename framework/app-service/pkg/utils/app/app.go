@@ -19,6 +19,7 @@ import (
 	"github.com/beclab/Olares/framework/app-service/pkg/appcfg"
 	"github.com/beclab/Olares/framework/app-service/pkg/constants"
 	"github.com/beclab/Olares/framework/app-service/pkg/kubesphere"
+	"github.com/beclab/Olares/framework/app-service/pkg/security"
 	"github.com/beclab/Olares/framework/app-service/pkg/users/userspace"
 	"github.com/beclab/Olares/framework/app-service/pkg/utils"
 	"github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
@@ -294,6 +295,9 @@ func PlanAppEnv(ctx context.Context, c client.Reader, appConfig *appcfg.Applicat
 			}
 			merged.Envs[i].Default = env.Default
 		}
+		if existing.AppOwner != desired.AppOwner || existing.AppName != desired.AppName {
+			return nil, fmt.Errorf("application environment identity conflict in %s", desired.Namespace)
+		}
 		desired = merged
 	}
 	if _, err := ResolveAppEnvReferences(ctx, c, desired); err != nil {
@@ -319,16 +323,44 @@ func (p *AppEnvPlan) Apply(ctx context.Context, c client.Client) error {
 	if p.Desired == nil {
 		return nil
 	}
-	if p.original == nil {
-		ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: p.Desired.Namespace}}
-		if err := c.Create(ctx, ns); err != nil && !apierrors.IsAlreadyExists(err) {
-			return err
-		}
-		return c.Create(ctx, p.Desired)
+	if p.Desired.AppName == "" || p.Desired.AppOwner == "" || p.Desired.Namespace == "" || IsProtectedNamespace(p.Desired.Namespace) {
+		return fmt.Errorf("invalid application environment identity")
 	}
-	// Even an otherwise empty patch must check the version used for rendering.
-	// A concurrent value edit can change the chart's memory or GPU request.
-	return c.Patch(ctx, p.Desired, client.MergeFromWithOptions(p.original, client.MergeFromWithOptimisticLock{}))
+	if p.original != nil {
+		// Even an otherwise empty patch must check the version used for rendering.
+		// A concurrent value edit can change the chart's memory or GPU request.
+		return c.Patch(ctx, p.Desired, client.MergeFromWithOptions(p.original, client.MergeFromWithOptimisticLock{}))
+	}
+	// AppEnv is written before Helm and sometimes before ApplicationManager.
+	// Stamp only a newly created namespace. Never relabel an existing tenant.
+	desiredNS := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: p.Desired.Namespace, Labels: map[string]string{
+		"name":                                p.Desired.Namespace,
+		constants.ApplicationNameLabel:        p.Desired.AppName,
+		constants.ApplicationInstallUserLabel: p.Desired.AppOwner,
+	}}}
+	if err := c.Create(ctx, desiredNS); err == nil {
+		return c.Create(ctx, p.Desired)
+	} else if !apierrors.IsAlreadyExists(err) {
+		return err
+	}
+	var ns corev1.Namespace
+	if err := c.Get(ctx, client.ObjectKey{Name: p.Desired.Namespace}, &ns); err != nil {
+		return err
+	}
+	if ns.DeletionTimestamp != nil || !MatchesAppNamespace(&ns, p.Desired.AppName, p.Desired.AppOwner, false) {
+		return fmt.Errorf("application namespace identity conflict in %s", ns.Name)
+	}
+	return c.Create(ctx, p.Desired)
+}
+
+// MatchesAppNamespace checks the installed app and original installer. A
+// shared subchart can outlive the user who installed its last client.
+func MatchesAppNamespace(ns *corev1.Namespace, app, user string, sharedChart bool) bool {
+	installer := ns.Labels[constants.ApplicationInstallUserLabel]
+	owner := ns.Labels[security.NamespaceOwnerLabel]
+	shared := sharedChart && ns.Labels[security.NamespaceSharedLabel] == "true"
+	return app != "" && user != "" && ns.Labels[constants.ApplicationNameLabel] == app &&
+		installer != "" && (owner == "" || owner == installer) && (shared || installer == user)
 }
 
 // Restore reverses an applied plan if its exact revision is still current.
