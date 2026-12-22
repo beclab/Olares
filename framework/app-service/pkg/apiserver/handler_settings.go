@@ -619,8 +619,6 @@ func findEntranceDomainConflict(apps []v1alpha1.Application, caller, currentApp,
 func (h *Handler) getAppEntrances(req *restful.Request, resp *restful.Response) {
 	app, err := getAppByName(req, resp)
 	if err != nil {
-		klog.Errorf("Failed to get app name=%s err=%v", app.Spec.Name, err)
-		// if error, response in function. Do nothing
 		return
 	}
 	caller := req.Attribute(constants.UserContextAttribute).(string)
@@ -630,8 +628,6 @@ func (h *Handler) getAppEntrances(req *restful.Request, resp *restful.Response) 
 func (h *Handler) getAppEntrancesSettings(req *restful.Request, resp *restful.Response) {
 	app, err := getAppByName(req, resp)
 	if err != nil {
-		klog.Errorf("Failed to get app name=%s err=%v", app.Spec.Name, err)
-		// if error, response in function. Do nothing
 		return
 	}
 	caller := req.Attribute(constants.UserContextAttribute).(string)
@@ -641,8 +637,6 @@ func (h *Handler) getAppEntrancesSettings(req *restful.Request, resp *restful.Re
 func (h *Handler) getAppSettings(req *restful.Request, resp *restful.Response) {
 	app, err := getAppByName(req, resp)
 	if err != nil {
-		klog.Errorf("Failed to get app name=%s err=%v", app.Spec.Name, err)
-		// if error, response in function. Do nothing
 		return
 	}
 	caller := req.Attribute(constants.UserContextAttribute).(string)
@@ -794,8 +788,6 @@ func (h *Handler) setupAppAuthLevel(req *restful.Request, resp *restful.Response
 func (h *Handler) setupAppEntrancePolicy(req *restful.Request, resp *restful.Response) {
 	app, err := getAppByName(req, resp)
 	if err != nil {
-		klog.Errorf("Failed to get app name=%s err=%v", app.Spec.Name, err)
-		// if error, response in function. Do nothing
 		return
 	}
 
@@ -989,65 +981,61 @@ func (h *Handler) applicationPermissionList(req *restful.Request, resp *restful.
 	resp.WriteAsJson(ret)
 }
 
-func (h *Handler) getApplicationPermission(req *restful.Request, resp *restful.Response) {
+// Recheck the fetched manager. A shared-looking resource name alone does
+// not prove that a different tenant has shared this application.
+func visibleSettingsApp(am *v1alpha1.ApplicationManager, app, owner string) bool {
+	return owner != "" && app != "" && am.Spec.AppName == app &&
+		(am.Spec.AppOwner == owner || appcfg.IsShared(am))
+}
+
+func (h *Handler) settingsAppConfig(req *restful.Request, resp *restful.Response) (*appcfg.ApplicationConfig, string) {
 	app := req.PathParameter(ParamAppName)
 	owner := req.Attribute(constants.UserContextAttribute).(string)
-	// Use ResolveAppMgrName so shared apps installed under a different admin
-	// are still found by their canonical {app}-shared-{app} name.
-	name, _, err := apputils.ResolveAppMgrName(req.Request.Context(), app, owner)
+	ctx := req.Request.Context()
+	name, _, err := apputils.ResolveAppMgrName(ctx, app, owner)
 	if err != nil {
 		api.HandleError(resp, req, err)
-		return
+		return nil, ""
 	}
 	var am v1alpha1.ApplicationManager
-	err = h.ctrlClient.Get(req.Request.Context(), types.NamespacedName{Name: name}, &am)
-	if err != nil {
+	if err := h.ctrlClient.Get(ctx, types.NamespacedName{Name: name}, &am); err != nil {
 		api.HandleError(resp, req, err)
-		return
+		return nil, ""
 	}
-
-	// sys app does not have app config
-	if am.Spec.Config == "" {
-		ret := &applicationPermission{
-			App:         am.Spec.AppName,
-			Owner:       owner,
-			Permissions: []permission{},
+	if !visibleSettingsApp(&am, app, owner) {
+		api.HandleNotFound(resp, req, errors.New("application not found"))
+		return nil, ""
+	}
+	// System apps have no catalog manifest.
+	var cfg appcfg.ApplicationConfig
+	if am.Spec.Config != "" {
+		if err := appcfg.GetAppConfig(&am, &cfg); err != nil {
+			api.HandleError(resp, req, err)
+			return nil, ""
 		}
+	}
+	return &cfg, am.Spec.AppNamespace
+}
 
-		resp.WriteAsJson(ret)
+func (h *Handler) getApplicationPermission(req *restful.Request, resp *restful.Response) {
+	cfg, _ := h.settingsAppConfig(req, resp)
+	if cfg == nil {
 		return
 	}
-
-	var appConfig appcfg.ApplicationConfig
-	err = appcfg.GetAppConfig(&am, &appConfig)
-	if err != nil {
-		klog.Errorf("Failed to get app config err=%v", err)
-		api.HandleError(resp, req, err)
-		return
+	ret := applicationPermission{
+		App:         req.PathParameter(ParamAppName),
+		Owner:       req.Attribute(constants.UserContextAttribute).(string),
+		Permissions: []permission{},
 	}
-
-	var ret *applicationPermission
-	permissions := appinstaller.ParseAppPermission(appConfig.Permission)
-	for _, ap := range permissions {
+	for _, ap := range appinstaller.ParseAppPermission(cfg.Permission) {
 		if perms, ok := ap.([]appcfg.ProviderPermission); ok {
-			permissions := make([]permission, 0)
 			for _, p := range perms {
-				permissions = append(permissions, permission{
+				ret.Permissions = append(ret.Permissions, permission{
 					DataType: p.ProviderName,
 					Group:    p.AppName,
 				})
 			}
-			ret = &applicationPermission{
-				App:         am.Spec.AppName,
-				Owner:       owner,
-				Permissions: permissions,
-			}
-			break
 		}
-	}
-	if ret == nil {
-		api.HandleNotFound(resp, req, errors.New("application permission not found"))
-		return
 	}
 	resp.WriteAsJson(ret)
 }
@@ -1134,39 +1122,11 @@ func (h *Handler) getProviderRegistry(req *restful.Request, resp *restful.Respon
 }
 
 func (h *Handler) getApplicationProviderList(req *restful.Request, resp *restful.Response) {
-	owner := req.Attribute(constants.UserContextAttribute).(string)
-	app := req.PathParameter(ParamAppName)
-
-	// Use ResolveAppMgrName so shared apps installed under a different admin
-	// are still found by their canonical {app}-shared-{app} name.
-	name, _, err := apputils.ResolveAppMgrName(req.Request.Context(), app, owner)
-	if err != nil {
-		api.HandleError(resp, req, err)
+	appConfig, ns := h.settingsAppConfig(req, resp)
+	if appConfig == nil {
 		return
 	}
-	var am v1alpha1.ApplicationManager
-	err = h.ctrlClient.Get(req.Request.Context(), types.NamespacedName{Name: name}, &am)
-	if err != nil {
-		api.HandleError(resp, req, err)
-		return
-	}
-
-	// sys app does not have app config
-	if am.Spec.Config == "" {
-		resp.WriteAsJson([]providerRegistry{})
-		return
-	}
-
-	var appConfig appcfg.ApplicationConfig
-	err = appcfg.GetAppConfig(&am, &appConfig)
-	if err != nil {
-		klog.Errorf("Failed to get app config err=%v", err)
-		api.HandleError(resp, req, err)
-		return
-	}
-
-	ret := make([]providerRegistry, 0)
-	ns := am.Spec.AppNamespace
+	ret := make([]providerRegistry, 0, len(appConfig.Provider))
 	for _, ap := range appConfig.Provider {
 		dataType := ap.Name
 		endpoint := ap.Entrance
