@@ -1,7 +1,7 @@
 apiVersion: access.olares.io/v1alpha2
 kind: AppCapabilitySet
 metadata:
-  name: bfl-app-list-v2
+  name: bfl-app-list
   namespace: os-app-access
 spec:
   target:
@@ -25,7 +25,7 @@ spec:
 apiVersion: access.olares.io/v1alpha2
 kind: AppAccessPolicy
 metadata:
-  name: bfl-list-own-apps-v2
+  name: bfl-list-own-apps
   namespace: os-app-access
 spec:
   system:
@@ -33,6 +33,6 @@ spec:
       namespaceType: UserSpace
       application: bfl
       serviceAccount: bytetrade-controller
-    targetRef: bfl-app-list-v2
+    targetRef: bfl-app-list
     capabilities: [list-own-apps]
   desiredState: Active
