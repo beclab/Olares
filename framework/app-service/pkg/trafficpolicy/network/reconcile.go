@@ -115,6 +115,9 @@ func (p *Plan) inventory(list *net.NetworkPolicyList) (map[string]*net.NetworkPo
 			}
 			continue
 		}
+		if v.Name == wizardPolicy && (v.Labels[ManagedBy] != Executor || v.Labels[ScopeLabel] != string(p.namespace.UID) || v.Annotations[InstallationKey] != string(p.installation)) {
+			return nil, fmt.Errorf("foreign Wizard network policy")
+		}
 		if p.policies[v.Name] != nil && (v.Annotations["meta.helm.sh/release-name"] != "" || v.Annotations["helm.sh/hook"] != "") {
 			return nil, fmt.Errorf("release name collision %s", v.Name)
 		}
