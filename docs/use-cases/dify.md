@@ -1,77 +1,90 @@
 ---
 connectionVersion: "1.12.7"
 connectionLatestPath: /use-cases/dify
-description: Self-host Dify on Olares to build local AI apps and assistants. Deploy Dify, connect models through Router, and add a personal knowledge base for private RAG workflows.
+outline: [2, 3]
+description: Connect Dify to a local chat model on Olares, import a document into a knowledge base, and test a chatbot that answers questions from the file.
 head:
   - - meta
     - name: keywords
-      content: Olares, Dify, dify self hosted, dify vs n8n, dify ollama, dify on olares
+      content: "Olares, Dify, chatbot, knowledge base, local model, Router"
+app_version: "1.1.18"
+doc_version: "2.0"
+doc_updated: "2026-12-22"
 ---
-# Customize your local AI assistant using Dify
+
+# Build a Dify chatbot that answers questions from your documents
 
 <VersionRouteSelect />
 
-Dify is an AI application development platform. It's one of the key open-source projects that Olares integrates to help you build and manage AI applications while maintaining full data ownership. Additionally, you can integrate your personal knowledge base documents into Dify for more personalized interactions.
+Dify can look up passages in a knowledge base and send them to a chat model to answer a question. In this tutorial, you'll use a one-line file to check whether your chatbot can find a workshop pickup code.
 
 ## Learning objectives
 
-In this guide, you will learn how to:
+- Connect Dify to a local chat model through Olares Router.
+- Create a knowledge base and test a chatbot against an uploaded file.
 
-- Connect Dify to a local chat model through Router.
-- Create an assistant and add documents to its knowledge base.
+<!-- #region dify-workspace -->
+## Install Dify and sign in
 
-## Before you begin
-
-- Install [Glimmer 1.5 NVFP4 (Basalt)](https://www.olares.com/market/app/market.olares/basaltmuseglimmer15nvfp4) from Market.
-
-## Install Dify
-:::info
-Starting from Olares 1.11.6, if "Dify For Cluster" or "Dify" was previously installed, uninstall them before proceeding.
+:::warning Export your data before uninstalling an older version
+If you still use the Dify app from before Olares 1.12.6, follow the [migration guide](dify-upgrade.md) to export each user's app configurations and original knowledge base files before uninstalling it. The new app can't reuse the old indexes.
 :::
 
-1. Install "Dify Shared" from Olares Market. 
-2. Launch Dify from your desktop. Please ensure the admin has already installed Dify Shared.
+1. Ask an Olares administrator to install [Dify](https://www.olares.com/market/app/market.olares/difyv3) from Market. As a [shared app](../manual/olares/market/shared-apps.md), Dify only needs to be installed once.
+2. Open Dify from Launchpad. On first setup, follow the prompts to create the workspace owner account. For an existing workspace, ask the owner to invite you and sign in with the invited account.
+<!-- #endregion dify-workspace -->
 
-## Create an AI assistant app
+## Connect a local chat model
 
-1. Open Dify, navigate to the **Studio** tab, and select **Create from Blank** to create an app for the AI assistant. Here, we created an agent named "Ashia".
-   ![Create App](/images/manual/use-cases/dify-create-app.png#bordered)
+### Get the connection details from Router
 
-2. Click **Go to settings** on the right to access the model provider configuration page. You can choose between remote models or locally hosted models. 
-   ![App initial age](/images/manual/use-cases/dify-app-init.png#bordered)
+Use a running local chat model or install one from Market that fits your device.
 
-## Add a chat model through Router
-
-### Get model connection details
-
-1. Open Router from Launchpad. On **Default models**, set Glimmer 1.5 NVFP4 (Basalt) as the default chat model and wait until `default-chat` shows **Callable**.
+1. Open Router from Launchpad. Under **Default models**, check which model `default-chat` points to. If needed, ask an administrator to [select a local chat model](olares-router.md#choose-a-default-system-name). This change affects all apps that use `default-chat`. Wait for **Callable**.
 2. <!--@include: ../reusables/ai-service-connections.md#router-openai-base-url-->
 
-### Configure the model in Dify
+### Add the model in Dify
 
-1. In Dify, open **Settings** > **Model Provider**, then install and select the **OpenAI-API-compatible** provider plugin.
-2. Add a model with **Model Name** set to `default-chat` and the model type set to chat or **LLM**.
-3. Set **Base URL** to the URL copied from Router, including `/v1`. Leave the API key empty if allowed, or enter `olares` if required.
-4. Save the configuration.
+A Dify workspace owner or administrator can configure the provider. If the workspace already has a suitable local chat model, skip to creating the knowledge base.
 
-## Configure Ashia
+1. Open **Integrations** > **Model Provider**. If needed, install [OpenAI-API-compatible](https://marketplace.dify.ai/plugin/langgenius/openai_api_compatible) from Dify Marketplace.
+2. Under **OpenAI-API-compatible**, click **Add Model**, enter the following settings, and save.
 
-1. Navigate to Dify's **Studio** tab and enter Ashia.  
-2. From the model list on the right, select the `default-chat` model you just configured.
+   | Field | Value |
+   | --- | --- |
+   | Model type | `LLM` |
+   | Model Name | `default-chat` |
+   | API Base URL | The Router URL ending in `/v1` from the previous step. |
+   | API Key | Leave blank. Apps in Olares use their platform identity. If the plugin requires a value, enter `olares`. |
+   | Completion mode | **Chat** |
+   | Model context size | Use a value within the [model's context limit](olares-router.md#check-the-context-length). |
 
-   <!-- ![Select model](/images/manual/use-cases/dify-select-model.png#bordered) -->
+<!-- #region dify-chatbot -->
+## Import a test file
 
-3. Click **Publish**. Now you can chat with Ashia in the **Debug & Preview** window. 
+1. Create a text file named `pickup.txt` on your computer. Save this sentence in it.
 
-   ![Chat](/images/manual/use-cases/dify-chat-with-ashia.png#bordered)
+   `The pickup code for the Harbor workshop is MAPLE-42.`
 
-## Set up local knowledge base
-1. In Dify, navigate to the **Knowledge** tab.
-2. Locate your default knowledge base. It will be named after your Olares ID and monitors the `/Documents` folder in Files.
-   ![Default KB](/images/manual/use-cases/dify-default-knowledge-base.png#bordered)
-3. Enter `/Documents` and add documents to the knowledge base.
-   ![Default KB](/images/manual/use-cases/dify-add-kb-file.png#bordered)
-4. In Ashia's orchestration page, click **<i class="material-symbols-outlined">add</i>Add** to add context support for Ashia.
-    ![Add KB](/images/manual/use-cases/dify-add-knowledge-base.png#bordered){width=70%}
-5. Click **Publish**. Now try asking a domain-specific question with the help of the knowledge base.
-    ![Add KB](/images/manual/use-cases/dify-chat-kb.png#bordered)
+   To use a document from Olares Files, [download it to your computer](../manual/olares/files/add-edit-download.md#download-files) first. Dify imports a copy. If you change the original, import it again.
+2. In Dify, open **Knowledge** > **Create** > **Create a ready-to-use knowledge base**.
+3. Select **Import from file**, upload `pickup.txt`, and click **Next**.
+4. Choose **General** for chunking and **Economical** for indexing. This indexing method uses keywords, so you don't need an embedding model.
+5. Click **Save & Process**. Wait for indexing to finish and note the knowledge base name.
+
+## Create and test the chatbot
+
+1. Open **Studio** > **Create from Blank**. Expand **More basic app types**, select **Chatbot**, enter `Workshop FAQ`, and click **Create**.
+2. In **Debug & Preview**, select the chat model you configured.
+3. In the editor, click **Add** next to **Knowledge**, select your new knowledge base, and confirm.
+4. In **Instructions**, enter `Answer only from the knowledge base. If the answer is missing, say "The document doesn't say."`
+5. In **Debug & Preview**, ask `What is the pickup code for the Harbor workshop?` Check that the answer includes `MAPLE-42`.
+
+If the code is missing, [test retrieval](https://docs.dify.ai/en/self-host/use-dify/knowledge/test-retrieval) in the knowledge base with the same question. If the test returns the code, check that the chatbot uses the correct knowledge base. Once the chatbot answers correctly, you can click **Publish**.
+
+## Learn more
+
+- [Configure model providers in Dify](https://docs.dify.ai/en/self-host/use-dify/workspace/model-providers)
+- [Choose a knowledge base indexing method](https://docs.dify.ai/en/self-host/use-dify/knowledge/create-knowledge/setting-indexing-methods)
+- [Configure a chatbot in Dify](https://docs.dify.ai/en/self-host/use-dify/build/chatbot)
+<!-- #endregion dify-chatbot -->

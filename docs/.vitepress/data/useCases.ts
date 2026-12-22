@@ -75,7 +75,7 @@ export const useCases: UseCase[] = [
   { title: "TrustGraph", link: "/use-cases/trustgraph", category: "AI workbench", description: "Ask questions about documents and explore their connections", descriptionZh: "围绕文档提问，探索内容之间的联系" },
   { title: "Vane (Perplexica)", link: "/use-cases/perplexica", category: "AI workbench", description: "Private, AI-powered search and Q&A", descriptionZh: "注重隐私的 AI 搜索与问答" },
   { title: "LangBot", link: "/use-cases/langbot", category: "AI workbench", description: "Connect a Telegram bot to a chat model", descriptionZh: "让 Telegram 机器人调用对话模型" },
-  { title: "Dify", link: "/use-cases/dify", category: "AI workbench", description: "Build AI apps and agents with a shared workspace", descriptionZh: "在共享工作空间中构建 AI 应用与智能体" },
+  { title: "Dify", link: "/use-cases/dify", category: "AI workbench", description: "Build a chatbot that answers questions from your documents", descriptionZh: "让聊天助手根据你的文档回答问题" },
   { title: "LLaMA Factory", link: "/use-cases/llama-factory", category: "AI workbench", description: "Load a local checkpoint before fine-tuning", descriptionZh: "在微调前加载本地模型" },
   { title: "Unsloth", link: "/use-cases/unsloth", category: "AI workbench", description: "Run, fine-tune, and export open models locally", descriptionZh: "在本地运行、微调和导出开源模型" },
   { title: "Blender", link: "/use-cases/blender", category: "Creative media", description: "Run Blender and save projects on Olares", descriptionZh: "在 Olares 上运行 Blender 并保存项目" },
