@@ -18,6 +18,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/scheme"
@@ -28,21 +29,14 @@ import (
 )
 
 const (
-	deviceNamespace      = common.NamespaceOsFramework
-	deviceDeployment     = "device"
-	deviceContainer      = "device"
-	deviceImportSA       = "device-import"
-	settingsSecret       = "user-service-secrets"
-	userUUIDAnnotation   = "bytetrade.io/lldap-user-uuid"
-	lldapSwitchesConfig  = "lldap-switches"
-	lldapSwitchNamespace = common.NamespaceOsPlatform
+	deviceNamespace    = common.NamespaceOsFramework
+	deviceDeployment   = "device"
+	deviceContainer    = "device"
+	deviceImportSA     = "device-import"
+	settingsSecret     = "user-service-secrets"
+	userUUIDAnnotation = "bytetrade.io/lldap-user-uuid"
+	lldapName          = "lldap"
 )
-
-// User CRD projection is independent of the later LLDAP switch update.
-var deviceUpgradeGates = struct {
-	projection    bool
-	lldapSwitches bool
-}{projection: true}
 
 var iamUsersGVR = schema.GroupVersionResource{Group: "iam.kubesphere.io", Version: "v1alpha2", Resource: "users"}
 
@@ -166,10 +160,6 @@ type waitForSessionProjection struct {
 }
 
 func (a *waitForSessionProjection) Execute(runtime connector.Runtime) error {
-	if !deviceUpgradeGates.projection {
-		logger.Info("User CRD projection check is not enabled in this release, skipping")
-		return nil
-	}
 	c, err := newDeviceClients()
 	if err != nil {
 		return err
@@ -391,41 +381,74 @@ type enableLLDAPSwitches struct {
 }
 
 func (a *enableLLDAPSwitches) Execute(runtime connector.Runtime) error {
-	if !deviceUpgradeGates.lldapSwitches {
-		logger.Info("lldap switches are not enabled in this release, skipping")
-		return nil
-	}
-	c, err := newDeviceClients()
+	cfg, err := ctrl.GetConfig()
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	kube, err := kubernetes.NewForConfig(cfg)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	return setLLDAPSwitches(ctx, c.kube)
+	return setLLDAPSwitches(ctx, kube, 5*time.Second)
 }
 
-// setLLDAPSwitches stops lldap from storing token text and lets only
-// authelia write sessions. lldap rereads the ConfigMap without a restart.
-func setLLDAPSwitches(ctx context.Context, kube kubernetes.Interface) error {
-	want := map[string]string{"store_token_text": "false", "writes_only_authelia": "true"}
-	cms := kube.CoreV1().ConfigMaps(lldapSwitchNamespace)
-	cm, err := cms.Get(ctx, lldapSwitchesConfig, metav1.GetOptions{})
-	if apierrors.IsNotFound(err) {
-		_, err = cms.Create(ctx, &corev1.ConfigMap{
-			ObjectMeta: metav1.ObjectMeta{Name: lldapSwitchesConfig, Namespace: lldapSwitchNamespace},
-			Data:       want,
-		}, metav1.CreateOptions{})
-		return err
-	}
+// LLDAP reads these options at startup. Never erase historical plaintext here:
+// that separate, irreversible operation requires an explicit maintenance decision.
+func setLLDAPSwitches(ctx context.Context, kube kubernetes.Interface, interval time.Duration) error {
+	deployments := kube.AppsV1().Deployments(common.NamespaceOsPlatform)
+	d, err := deployments.Get(ctx, lldapName, metav1.GetOptions{})
 	if err != nil {
 		return err
 	}
-	if cm.Data == nil {
-		cm.Data = map[string]string{}
+	c, err := lldapContainer(d)
+	if err != nil {
+		return err
 	}
-	for k, v := range want {
-		cm.Data[k] = v
+	changed := false
+	for _, name := range []string{"LLDAP_DISABLE_LEGACY_TOKEN_LIST", "LLDAP_AUTHELIA_SERVICE_ACCOUNT_ONLY"} {
+		found := false
+		for i, env := range c.Env {
+			if env.Name != name {
+				continue
+			}
+			found = true
+			if env.Value != "true" || env.ValueFrom != nil {
+				c.Env[i] = corev1.EnvVar{Name: name, Value: "true"}
+				changed = true
+			}
+		}
+		if !found {
+			c.Env = append(c.Env, corev1.EnvVar{Name: name, Value: "true"})
+			changed = true
+		}
 	}
-	_, err = cms.Update(ctx, cm, metav1.UpdateOptions{})
-	return err
+	if changed {
+		d, err = deployments.Update(ctx, d, metav1.UpdateOptions{})
+		if err != nil {
+			return err
+		}
+	}
+	// Also wait on retries after a successful write and an interrupted rollout.
+	return wait.PollUntilContextCancel(ctx, interval, true, func(ctx context.Context) (bool, error) {
+		current, err := deployments.Get(ctx, lldapName, metav1.GetOptions{})
+		if err != nil {
+			return false, err
+		}
+		if current.UID != d.UID || current.Generation != d.Generation {
+			return false, fmt.Errorf("LLDAP deployment changed during security rollout")
+		}
+		return deploymentReady(current), nil
+	})
+}
+
+func lldapContainer(d *appsv1.Deployment) (*corev1.Container, error) {
+	for i := range d.Spec.Template.Spec.Containers {
+		c := &d.Spec.Template.Spec.Containers[i]
+		if c.Name == lldapName {
+			return c, nil
+		}
+	}
+	return nil, fmt.Errorf("LLDAP deployment has no %q container", lldapName)
 }

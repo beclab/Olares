@@ -83,6 +83,10 @@ spec:
           key: nats_password
           name: authelia-secrets
     subjects:
+      - name: "auth.*"
+        permission:
+          pub: allow
+          sub: deny
       - name: "notification.*"
         permission:
           pub: allow
@@ -335,8 +339,6 @@ spec:
               name: authelia-secrets
         - name: NATS_SUBJECT
           value: "os.notification"
-        - name: NATS_SUBJECT_FOR_USERS
-          value: "os.users"
         - name: NATS_SUBJECT_FOR_GROUPS
           value: "os.groups"
 

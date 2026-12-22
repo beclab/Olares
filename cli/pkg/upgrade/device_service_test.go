@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/Masterminds/semver/v3"
+	"github.com/beclab/Olares/cli/pkg/common"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	appsv1 "k8s.io/api/apps/v1"
@@ -42,12 +43,6 @@ func TestAutheliaTakesOverAfterFrameworkAndBeforeUserUpgrade(t *testing.T) {
 	for i := 1; i < len(order); i++ {
 		assert.Less(t, index(order[i-1]), index(order[i]), "%s before %s", order[i-1], order[i])
 	}
-}
-
-func TestDeviceUpgradeEnablesOnlyUserProjection(t *testing.T) {
-	require.True(t, deviceUpgradeGates.projection)
-	require.False(t, deviceUpgradeGates.lldapSwitches)
-	assert.NoError(t, new(enableLLDAPSwitches).Execute(nil))
 }
 
 func TestWaitForAutheliaReady(t *testing.T) {
@@ -224,17 +219,43 @@ func TestImportJobNameFitsALabel(t *testing.T) {
 }
 
 func TestLLDAPSwitches(t *testing.T) {
-	ctx := context.Background()
-	kube := fake.NewClientset()
-	require.NoError(t, setLLDAPSwitches(ctx, kube))
-	cm, err := kube.CoreV1().ConfigMaps(lldapSwitchNamespace).Get(ctx, lldapSwitchesConfig, metav1.GetOptions{})
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	d := &appsv1.Deployment{
+		ObjectMeta: metav1.ObjectMeta{Name: "lldap", Namespace: common.NamespaceOsPlatform, Generation: 3},
+		Status:     appsv1.DeploymentStatus{ObservedGeneration: 3, Replicas: 1, ReadyReplicas: 1, UpdatedReplicas: 1, AvailableReplicas: 1},
+	}
+	d.Spec.Template.Spec.Containers = []corev1.Container{
+		{Name: "sidecar"},
+		{Name: "lldap", Env: []corev1.EnvVar{{Name: "LLDAP_PASSWORD_UPDATE_ONLY", Value: "true"}, {Name: "LLDAP_DISABLE_LEGACY_TOKEN_LIST", Value: "false"}}},
+	}
+	kube := fake.NewClientset(d)
+	for range 2 {
+		require.NoError(t, setLLDAPSwitches(ctx, kube, time.Millisecond))
+	}
+	writes := 0
+	for _, a := range kube.Actions() {
+		require.Equal(t, "deployments", a.GetResource().Resource)
+		if a.GetVerb() == "update" {
+			writes++
+		}
+	}
+	require.Equal(t, 1, writes)
+	got, err := kube.AppsV1().Deployments(common.NamespaceOsPlatform).Get(ctx, "lldap", metav1.GetOptions{})
 	require.NoError(t, err)
-	assert.Equal(t, map[string]string{"store_token_text": "false", "writes_only_authelia": "true"}, cm.Data)
+	require.Empty(t, got.Spec.Template.Spec.Containers[0].Env)
+	require.ElementsMatch(t, []corev1.EnvVar{
+		{Name: "LLDAP_PASSWORD_UPDATE_ONLY", Value: "true"},
+		{Name: "LLDAP_DISABLE_LEGACY_TOKEN_LIST", Value: "true"},
+		{Name: "LLDAP_AUTHELIA_SERVICE_ACCOUNT_ONLY", Value: "true"},
+	}, got.Spec.Template.Spec.Containers[1].Env)
 
-	cm.Data = map[string]string{"store_token_text": "true", "other": "x"}
-	_, err = kube.CoreV1().ConfigMaps(lldapSwitchNamespace).Update(ctx, cm, metav1.UpdateOptions{})
-	require.NoError(t, err)
-	require.NoError(t, setLLDAPSwitches(ctx, kube))
-	cm, _ = kube.CoreV1().ConfigMaps(lldapSwitchNamespace).Get(ctx, lldapSwitchesConfig, metav1.GetOptions{})
-	assert.Equal(t, map[string]string{"store_token_text": "false", "writes_only_authelia": "true", "other": "x"}, cm.Data)
+	// A retry with the right flags must still wait for the new generation.
+	got.Generation++
+	pending, stop := context.WithTimeout(ctx, 30*time.Millisecond)
+	defer stop()
+	require.ErrorIs(t, setLLDAPSwitches(pending, fake.NewClientset(got), time.Millisecond), context.DeadlineExceeded)
+	got.Spec.Template.Spec.Containers = got.Spec.Template.Spec.Containers[:1]
+	require.ErrorContains(t, setLLDAPSwitches(ctx, fake.NewClientset(got), time.Millisecond), "no \"lldap\" container")
+	require.Error(t, setLLDAPSwitches(ctx, fake.NewClientset(), time.Millisecond))
 }
