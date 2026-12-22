@@ -68,6 +68,9 @@ func (g WriterGuard) Check(req admission.AdmissionRequest) error {
 		}
 	case "appaccessrequests/":
 		if req.Operation == admission.Create && obj.GetKind() == "AppAccessRequest" {
+			if administrator(req) {
+				return nil
+			}
 			actor = Registrar
 		}
 	case "appaccessrequests/status":

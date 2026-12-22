@@ -107,14 +107,16 @@ spec:
                 - capabilities
                 type: object
                 x-kubernetes-validations:
-                - message: Issue a new object to change the binding.
-                  rule: self == oldSelf
+                - message: The source and target reference are immutable.
+                  rule: self.source == oldSelf.source && self.targetRef == oldSelf.targetRef
             required:
             - desiredState
             type: object
             x-kubernetes-validations:
             - message: Supply exactly one of system and requestRef.
               rule: has(self.system) != has(self.requestRef)
+            - message: Revocation cannot change the binding.
+              rule: "!has(self.system) || !has(oldSelf.system) || self.desiredState == 'Active' || self.system == oldSelf.system"
             - message: The authorization source cannot change.
               rule: has(self.system) == has(oldSelf.system)
           status:
@@ -142,6 +144,11 @@ spec:
                 description: Number of verified caller namespaces in identities.
                 minimum: 0
                 type: integer
+              observedTargetGeneration:
+                description: Generation of the bound capability set used for this report.
+                type: integer
+                minimum: 1
+                format: int64
               observedGeneration:
                 description: Policy generation used to compute this report.
                 format: int64
