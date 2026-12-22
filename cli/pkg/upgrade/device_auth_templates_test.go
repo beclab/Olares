@@ -73,3 +73,35 @@ func TestDeviceAuthTemplates(t *testing.T) {
 		}
 	}
 }
+
+func TestAppServiceIdentityTemplates(t *testing.T) {
+	helm, err := exec.LookPath("helm")
+	if err != nil {
+		t.Skip("helm is required to render the app-service chart")
+	}
+	chart := t.TempDir()
+	require.NoError(t, os.Mkdir(filepath.Join(chart, "templates"), 0755))
+	require.NoError(t, os.WriteFile(filepath.Join(chart, "Chart.yaml"), []byte("apiVersion: v2\nname: test\nversion: 0.1.0\n"), 0600))
+	for _, name := range []string{"appservice_deploy.yaml", "appservice_identity.yaml"} {
+		src, err := os.ReadFile("../../../framework/app-service/.olares/config/cluster/deploy/" + name)
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(filepath.Join(chart, "templates", name), src, 0600))
+	}
+	for _, mode := range []string{"install", "upgrade"} {
+		t.Run(mode, func(t *testing.T) {
+			args := []string{"template", "test", chart, "--namespace", "os-framework", "--set", "rootPath=/test"}
+			if mode == "upgrade" {
+				args = append(args, "--is-upgrade")
+			}
+			out, err := exec.Command(helm, args...).CombinedOutput()
+			require.NoError(t, err, string(out))
+			manifest := string(out)
+			require.NotContains(t, manifest, "app-service-runtime")
+			require.Contains(t, manifest, "kind: ServiceAccount\nmetadata:\n  name: app-service\n  namespace: os-framework")
+			require.Contains(t, manifest, "kind: ClusterRoleBinding\nmetadata:\n  name: os-framework:app-service\n")
+			require.Contains(t, manifest, "kind: ClusterRole\n  name: cluster-admin\nsubjects:\n  - kind: ServiceAccount\n    name: app-service\n    namespace: os-framework")
+			require.Contains(t, manifest, "serviceAccountName: app-service\n")
+			require.Contains(t, manifest, "serviceAccountName: os-internal\n")
+		})
+	}
+}
