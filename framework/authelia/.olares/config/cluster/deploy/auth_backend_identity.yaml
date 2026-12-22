@@ -18,7 +18,7 @@ rules:
     verbs: ["list"]
   - apiGroups: ["iam.kubesphere.io"]
     resources: ["users"]
-    verbs: ["list"]
+    verbs: ["get", "list", "watch"]
   - apiGroups: [""]
     resources: ["nodes"]
     verbs: ["list"]

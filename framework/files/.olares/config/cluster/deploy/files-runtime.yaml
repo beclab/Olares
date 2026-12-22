@@ -16,7 +16,7 @@ rules:
   - apiGroups: ["apps"]
     resources: [statefulsets]
     resourceNames: [bfl]
-    verbs: [get]
+    verbs: [get, list, watch]
   - nonResourceURLs:
       - /olares/integration/native/api/account/list
       - /olares/integration/native/api/account/retrieve
@@ -42,7 +42,7 @@ rules:
     verbs: [list, watch]
   - apiGroups: [sys.bytetrade.io]
     resources: [sharesambas]
-    verbs: [list, create, delete]
+    verbs: [list, watch, create, delete]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
