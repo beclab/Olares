@@ -40,7 +40,7 @@ TrustGraph 是一个开源平台，可以从文档中构建和查询知识图谱
 
   | 模型类型 | 模型 | 获取方式 |
   | :--- | :--- | :--- |
-  | 聊天 | Qwen3.8-27B (llama.cpp) | 从 Market 安装 |
+  | 聊天 | [Glimmer 1.5 NVFP4 (Basalt)](https://www.olares.com/market/app/market.olares/basaltmuseglimmer15nvfp4) | 从 Market 安装 |
   | 嵌入 | EmbeddingGemma | 从 Market 安装 |
   | 重排序 | BGE-Reranker-v2-m3 | 从 Market 安装 |
 
@@ -49,7 +49,7 @@ TrustGraph 是一个开源平台，可以从文档中构建和查询知识图谱
 TrustGraph 需要聊天模型来提取知识和回答问题，嵌入模型来查找相关内容，重排序模型来对检索结果排序。安装前，这三个模型都应能通过 Router 正常调用。
 
 1. 从启动台打开 Router，进入 **Default models** 页面。
-2. 将 Qwen3.8-27B (llama.cpp) 设为默认聊天模型，将 EmbeddingGemma 设为默认嵌入模型，将 BGE-Reranker-v2-m3 设为默认重排序模型。如果已选中这三个模型，确认选择无误，并检查三者是否都显示 **Callable**。
+2. 将 Glimmer 1.5 NVFP4 (Basalt) 设为默认聊天模型，将 EmbeddingGemma 设为默认嵌入模型，将 BGE-Reranker-v2-m3 设为默认重排序模型。如果已选中这三个模型，确认选择无误，并检查三者是否都显示 **Callable**。
 
 ## 安装 TrustGraph
 

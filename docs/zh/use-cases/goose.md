@@ -33,7 +33,7 @@ Goose 是一个开源的通用 AI 智能体，可用于研究、写作、编程�
 
   | 模型类型 | 模型 | 获取方式 |
   | :--- | :--- | :--- |
-  | 聊天 | Qwen3.8-27B (llama.cpp) | 从 Market 安装 |
+  | 聊天 | [Glimmer 1.5 NVFP4 (Basalt)](https://www.olares.com/market/app/market.olares/basaltmuseglimmer15nvfp4) | 从 Market 安装 |
 
 ## 安装 Goose
 
@@ -42,7 +42,7 @@ Goose 是一个开源的通用 AI 智能体，可用于研究、写作、编程�
 
 ## 使用 Goose Terminal
 
-从启动台打开 Router，在 **Default models** 页面将 Qwen3.8-27B (llama.cpp) 设为默认聊天模型，等待 `default-chat` 显示 **Callable**。Goose Terminal 已配置为使用此默认模型。
+从启动台打开 Router，在 **Default models** 页面将 Glimmer 1.5 NVFP4 (Basalt) 设为默认聊天模型，等待 `default-chat` 显示 **Callable**。Goose Terminal 已配置为使用此默认模型。
 
 Goose Terminal 在浏览器中打开，直接连接 Goose 服务，无需安装客户端，也无需配置连接。
 

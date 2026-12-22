@@ -44,7 +44,7 @@ Speaches 是一个兼容 OpenAI API 的语音服务器，支持语音转文本�
 
   | 模型类型 | 模型 | 获取方式 |
   | :--- | :--- | :--- |
-  | 聊天 | Qwen3.8-27B (llama.cpp) | 从应用市场安装 |
+  | 聊天 | [Glimmer 1.5 NVFP4 (Basalt)](https://www.olares.com/market/app/market.olares/basaltmuseglimmer15nvfp4) | 从应用市场安装 |
 
 ## 安装 Speaches
 
@@ -123,9 +123,9 @@ Speaches 可以自动检测音频语言并将其翻译为英文。
 
 #### 获取模型连接信息
 
-本指南使用 Qwen3.8-27B (llama.cpp) 作为 Audio Chat 的聊天模型，并使用 **OpenAI-Compatible** API 格式。
+本指南使用 Glimmer 1.5 NVFP4 (Basalt) 作为 Audio Chat 的聊天模型，并使用 **OpenAI-Compatible** API 格式。
 
-1. 从启动台打开 Router。在 **LLM** 页面找到 Qwen3.8-27B (llama.cpp)，等待其显示 **Callable**。
+1. 从启动台打开 Router。在 **LLM** 页面找到 Glimmer 1.5 NVFP4 (Basalt)，等待其显示 **Callable**。
 2. <!--@include: ../reusables/ai-service-connections.md#router-openai-base-url-->
 
 #### 配置 Speaches
@@ -140,7 +140,7 @@ Speaches 会自动重启，并加载该 endpoint 提供的模型。
 #### 开始语音对话
 
 1. 打开 Speaches 并点击 **Audio Chat** 标签页。
-2. 在 **Chat Model** 下，选择 Router 返回的 Qwen3.8-27B 条目，例如 `Olares/unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_XL`。此选择器列出具体模型，不包含 `default-chat`。
+2. 在 **Chat Model** 下，选择 Router 返回的 Muse Glimmer 1.5 条目。此选择器列出具体模型，不包含 `default-chat`。
 3. 使用以下任一方式发送消息：
    - **Audio file**：上传一个音频文件。
    - **Text**：在麦克风图标旁的输入框中输入你的消息并发送。

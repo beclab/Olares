@@ -35,7 +35,7 @@ PDFMathTranslate 是一款用于翻译学术 PDF 文档的应用，能够在保�
 
   | 用途 | 模型 | 获取方式 |
   | :--- | :--- | :--- |
-  | 翻译 | Qwen3.8-27B (llama.cpp) | 从 Market 安装 |
+  | 翻译 | [Glimmer 1.5 NVFP4 (Basalt)](https://www.olares.com/market/app/market.olares/basaltmuseglimmer15nvfp4) | 从 Market 安装 |
 
 ## 安装 PDFMathTranslate
 
@@ -67,9 +67,9 @@ PDFMathTranslate 是一款用于翻译学术 PDF 文档的应用，能够在保�
 
 ### 获取模型连接信息
 
-PDFMathTranslate 通过 Qwen3.8-27B 的 OpenAI-compatible API 与其连接。
+PDFMathTranslate 通过 Muse Glimmer 1.5 的 OpenAI-compatible API 与其连接。
 
-1. 从启动台打开 Router。在 **Default models** 页面将 Qwen3.8-27B (llama.cpp) 设为默认聊天模型，等待 `default-chat` 显示 **Callable**。
+1. 从启动台打开 Router。在 **Default models** 页面将 Glimmer 1.5 NVFP4 (Basalt) 设为默认聊天模型，等待 `default-chat` 显示 **Callable**。
 2. <!--@include: ../reusables/ai-service-connections.md#router-openai-base-url-->
 
 ### 配置翻译服务

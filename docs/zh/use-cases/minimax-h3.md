@@ -46,12 +46,12 @@ MiniMax H3 是 Olares 维护的视频创作应用，通过本地运行的 MiniMa
 
 ## （可选）配置用于 AI 优化的文本模型
 
-自己撰写提示词，或让 **AI 优化**用 AI 改写，组织成清晰的结构并翻译成英文。使用 **AI 优化**需要通过 Router 连接一个文本模型。下面的步骤使用 Qwen3.8-27B (llama.cpp)。
+自己撰写提示词，或让 **AI 优化**用 AI 改写，组织成清晰的结构并翻译成英文。使用 **AI 优化**需要通过 Router 连接一个文本模型。下面的步骤使用 [Glimmer 1.5 NVFP4 (Basalt)](https://www.olares.com/market/app/market.olares/basaltmuseglimmer15nvfp4)。
 
-1. 在应用市场安装“Qwen3.8-27B (llama.cpp)”。安装完成后，打开它的模型控制台，等待 **Model** 显示 **Ready**、**Engine** 显示 **Running**。
+1. 在应用市场安装“Glimmer 1.5 NVFP4 (Basalt)”。安装完成后，打开它的模型控制台，等待 **Model** 显示 **Ready**、**Engine** 显示 **Running**。
 
    如需其他模型，可安装对应的模型应用，或参考[通过引擎基座应用运行本地大模型](llm-base-apps.md)。
-2. 从启动台打开 Router，进入 **Default models**，为 `default-chat` 选择 Qwen3.8-27B 模型。等待该行显示 **Callable**。
+2. 从启动台打开 Router，进入 **Default models**，为 `default-chat` 选择 Muse Glimmer 1.5 模型。等待该行显示 **Callable**。
 3. 在 MiniMax H3 中进入**设置** > **AI optimize**，点击**刷新**，重新加载 Router 中的文本模型。
 4. 在**对话模型**中，保留 **Router 默认（default-chat）**以跟随 Router 的默认设置，或从列表中选择模型。确认状态显示**可用**。
 

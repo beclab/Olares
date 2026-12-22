@@ -36,7 +36,7 @@ Before you begin, you need:
 - The following model:
    | Model type | Model | How to get it |
    | :--- | :--- | :--- |
-   | Chat | Qwen3.8-27B (llama.cpp) | Install from Market |
+   | Chat | [Glimmer 1.5 NVFP4 (Basalt)](https://www.olares.com/market/app/market.olares/basaltmuseglimmer15nvfp4) | Install from Market |
 
 ## Install Open WebUI
 
@@ -60,7 +60,7 @@ The first time you launch Open WebUI, you need to create a local administrator a
 
 To connect Open WebUI to a model, you first need to collect the model's connection information from Router.
 
-1. Open Router from Launchpad. On **Default models**, set Qwen3.8-27B (llama.cpp) as the default chat model and wait until `default-chat` shows **Callable**.
+1. Open Router from Launchpad. On **Default models**, set Glimmer 1.5 NVFP4 (Basalt) as the default chat model and wait until `default-chat` shows **Callable**.
 2. <!--@include: ../reusables/ai-service-connections.md#router-openai-base-url-->
 
 ## Configure the connection in Open WebUI

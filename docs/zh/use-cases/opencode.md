@@ -6,7 +6,7 @@ description: 在 Olares 上设置 OpenCode 以运行 AI 编码代理。将其连
 head:
   - - meta
     - name: keywords
-      content: Olares, OpenCode, AI coding agent, Qwen3.8, OpenAI, ChatGPT, self-hosted, code generation, TUI
+      content: Olares, OpenCode, AI coding agent, Muse Glimmer 1.5, OpenAI, ChatGPT, self-hosted, code generation, TUI
 app_version: "1.0.11"
 doc_version: "1.4"
 doc_updated: "2026-11-18"
@@ -44,7 +44,7 @@ OpenCode 是一个 AI 驱动的编码代理，允许你通过自然语言编写�
 
    | 使用方式 | 所需条件 |
    | :--- | :--- |
-   | 在浏览器中使用本地模型 | 从 Market 安装 Qwen3.8-27B (llama.cpp) |
+   | 在浏览器中使用本地模型 | 从 Market 安装 [Glimmer 1.5 NVFP4 (Basalt)](https://www.olares.com/market/app/market.olares/basaltmuseglimmer15nvfp4) |
    | 在浏览器中使用 OpenAI | ChatGPT Plus/Pro 账号或 OpenAI API key |
    | 在计算机上使用 OpenCode CLI | Olares 上已配置 Router 默认聊天模型，并已创建 Router API 密钥。 |
 
@@ -67,14 +67,14 @@ OpenCode 是一个 AI 驱动的编码代理，允许你通过自然语言编写�
 
 配置 [oh-my-openagent](opencode-omo.md) 的多个本地模型时，在同一个 Router 提供方下添加各模型的完整 ID，即可分别配置并发限制等参数。
 
-本示例中，OpenCode 通过 OpenAI-compatible API 格式连接 Qwen3.8-27B：
+本示例中，OpenCode 通过 OpenAI-compatible API 格式连接 Muse Glimmer 1.5：
 
-1. 从启动台打开 Router。在 **Default models** 页面将 Qwen3.8-27B (llama.cpp) 设为默认聊天模型，等待 `default-chat` 显示 **Callable**。
+1. 从启动台打开 Router。在 **Default models** 页面将 Glimmer 1.5 NVFP4 (Basalt) 设为默认聊天模型，等待 `default-chat` 显示 **Callable**。
 2. <!--@include: ../reusables/ai-service-connections.md#router-openai-base-url-->
 
 ### 连接到自定义提供方
 
-在 OpenCode 中将 Qwen3.8-27B 添加为自定义提供方。
+在 OpenCode 中将 Muse Glimmer 1.5 添加为自定义提供方。
 
 1. 在 OpenCode 中，点击左下角的 <i class="material-symbols-outlined">settings</i>。
    ![Open OpenCode settings](/images/manual/use-cases/opencode-settings.png#bordered)
@@ -291,7 +291,7 @@ OpenCode 还提供基于终端的 UI（TUI）。你可以通过两种方式启�
 
 ### 获取 Router 连接信息
 
-1. 打开 Router，在 **Default models** 页面将 Qwen3.8-27B (llama.cpp) 设为默认聊天模型。然后在 **LLM** 页面找到该模型，点击 **View connection example**。
+1. 打开 Router，在 **Default models** 页面将 Glimmer 1.5 NVFP4 (Basalt) 设为默认聊天模型。然后在 **LLM** 页面找到该模型，点击 **View connection example**。
 2. 在 **How to call this model** 窗口选择 **Devices in LAN** 或 **Remote**，复制 Base URL。
 3. 在 **API keys** 页面创建密钥，供电脑上的 OpenCode 使用。使用 VPN 也需要此密钥。
 

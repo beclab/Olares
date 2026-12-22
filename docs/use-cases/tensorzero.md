@@ -38,7 +38,7 @@ Before you begin, you need:
 
   | Model type | Model | How to get it |
   | :--- | :--- | :--- |
-  | Chat | Qwen3.8-27B (llama.cpp) | Install from Market |
+  | Chat | [Glimmer 1.5 NVFP4 (Basalt)](https://www.olares.com/market/app/market.olares/basaltmuseglimmer15nvfp4) | Install from Market |
 
 - Ensure your client applications, such as OpenCode and AgentZero, are already installed and fully functional. This guide covers only the specific settings required to connect them to TensorZero.
 
@@ -55,7 +55,7 @@ Before you begin, you need:
 TensorZero does not provide a graphical interface for configuring models. You manage all settings by editing its configuration file in Files.
 
 Before you edit the file, review the following rules to avoid errors:
-- **Strict permission**: TensorZero rejects direct requests to raw model names like `gpt-4o` and `Qwen3.8-27B`. You must define an alias for every model you want to use. Do not use dots or colons in your alias names. For example, use `router_chat`, not `qwen3.8:27b`.
+- **Strict permission**: TensorZero rejects direct requests to raw model names like `gpt-4o` and `Muse Glimmer 1.5`. You must define an alias for every model you want to use. Do not use dots or colons in your alias names. For example, use `router_chat`, not `muse.glimmer:1.5`.
 - **Exact naming**: When you connect other apps to TensorZero, you must prepend your model aliases with specific prefixes, such as `tensorzero::model_name::<alias>` and `tensorzero::function_name::<alias>`.
 
     :::tip
@@ -66,7 +66,7 @@ Before you edit the file, review the following rules to avoid errors:
 
 ## Get the Router address
 
-1. Open Router from Launchpad. On **Default models**, set Qwen3.8-27B (llama.cpp) as the default chat model and wait until `default-chat` shows **Callable**.
+1. Open Router from Launchpad. On **Default models**, set Glimmer 1.5 NVFP4 (Basalt) as the default chat model and wait until `default-chat` shows **Callable**.
 2. <!--@include: ../reusables/ai-service-connections.md#router-openai-base-url-->
 
 Use this address for `<router-base-url>` in both the chat and embedding configurations below.
@@ -77,7 +77,7 @@ To make TensorZero work, you need two things: a model to act as the AI engine, a
 
 You define the model to tell TensorZero where the AI is, and then you link it to a function to handle the requests. 
 
-This example connects Qwen3.8-27B (llama.cpp).
+This example connects Glimmer 1.5 NVFP4 (Basalt).
 
 1. Open Files, and then go to **Data** > **tensorzero** > **config**.
 2. Right-click `tensorzero.toml`, and then click <i class="material-symbols-outlined">edit_square</i>.
@@ -181,7 +181,7 @@ Construct the correct model name using the following prefixes based on the resou
 | **Embedding** | `tensorzero::embedding_model_name::<alias>` | `tensorzero::embedding_model_name::embeddinggemma` |
 
 :::tip
-- Do not use dots or colons in your alias names. For example, use `router_chat`, not `qwen3.8:27b`.
+- Do not use dots or colons in your alias names. For example, use `router_chat`, not `muse.glimmer:1.5`.
 - If the model name does not work, prepend `openai/` to satisfy the LiteLLM framework and try again. For example, use `openai/tensorzero::embedding_model_name::embeddinggemma`.
 :::
 
@@ -346,7 +346,7 @@ For example, if the error mentions `model=tensorzero::embedding_model_name::embe
 3. Look for the following common errors:
 
     - `Failed to parse tensorzero.toml`: Syntax error. Ensure you have exactly one empty line between every section block (`# models`, `# functions`, `# embedding_models`). If you deleted the empty lines when pasting the code, the application will fail to start.
-    - `unknown field`: Incorrect setting name, such as dots or colons in aliases. Use underscores, like `router_chat`, not `qwen3.8:27b`.
+    - `unknown field`: Incorrect setting name, such as dots or colons in aliases. Use underscores, like `router_chat`, not `muse.glimmer:1.5`.
     - `provider...not found`: The provider name in your `routing = ["name"]` line does not match the block defined immediately below it `[models.alias.providers.name]`. For example, if you write `routing = ["qwen"]`, you must have a matching `[models.xxx.providers.qwen]` block.
 
 4. After fixing the syntax, restart the TensorZero container.

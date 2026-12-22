@@ -51,9 +51,9 @@ INT8 和 NVFP4 是模型权重的两种格式。INT8 为默认，在画质、生
 
 你可以直接输入自己的提示词来生成和编辑图片，也可以连接文本模型，通过 **AI 润色**完善描述。
 
-本教程使用 Qwen3.8-27B (llama.cpp)。它在本地运行，也能接收参考图片。
+本教程使用 [Glimmer 1.5 NVFP4 (Basalt)](https://www.olares.com/market/app/market.olares/basaltmuseglimmer15nvfp4)。它在本地运行，也能接收参考图片。
 
-1. 在应用市场安装“Qwen3.8-27B (llama.cpp)”。安装完成后，打开它的模型控制台，等待 **Model** 显示 **Ready**、**Engine** 显示 **Running**。
+1. 在应用市场安装“Glimmer 1.5 NVFP4 (Basalt)”。安装完成后，打开它的模型控制台，等待 **Model** 显示 **Ready**、**Engine** 显示 **Running**。
 
    如需其他模型，可安装对应的模型应用，或参考[通过引擎基座应用运行本地大模型](llm-base-apps.md)。
 

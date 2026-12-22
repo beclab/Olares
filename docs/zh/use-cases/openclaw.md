@@ -45,10 +45,10 @@ OpenClaw 是一款专为本地设备设计的个人 AI 助手。它可以直接�
 
   | 模型类型 | 模型 | 获取方式 |
   | :--- | :--- | :--- |
-  | 聊天 | Qwen3.8-27B (llama.cpp) | 从 Market 安装 |
+  | 聊天 | [Glimmer 1.5 NVFP4 (Basalt)](https://www.olares.com/market/app/market.olares/basaltmuseglimmer15nvfp4) | 从 Market 安装 |
 
   :::tip 模型提供方
-  本教程通过 Router 的 OpenAI 兼容 API 使用 Qwen3.8-27B (llama.cpp)。如使用其他提供方或本地代理，请参阅 [OpenClaw 关于自定义模型提供方的文档](https://docs.openclaw.ai/concepts/model-providers#providers-via-models-providers-custom%2Fbase-url)。
+  本教程通过 Router 的 OpenAI 兼容 API 使用 Glimmer 1.5 NVFP4 (Basalt)。如使用其他提供方或本地代理，请参阅 [OpenClaw 关于自定义模型提供方的文档](https://docs.openclaw.ai/concepts/model-providers#providers-via-models-providers-custom%2Fbase-url)。
   :::
 
 ## 升级说明
@@ -77,13 +77,13 @@ Olares 支持应用克隆。如果你希望同时运行多个独立的 AI 助手
 
 ### 步骤 1：获取模型连接信息
 
-本教程使用 Qwen3.8-27B (llama.cpp)，这是一款可从 Market 获取的支持工具调用的模型。
+本教程使用 Glimmer 1.5 NVFP4 (Basalt)，这是一款可从 Market 获取的支持工具调用的模型。
 
 :::tip
 OpenClaw 需要较大的"上下文窗口"（即 AI 的短期记忆）来处理复杂任务而不会忘记之前的指令。如使用本地模型，建议选择原生支持至少 64K token 上下文窗口的模型。
 :::
 
-1. 从启动台打开 Router。在 **Default models** 页面将 Qwen3.8-27B (llama.cpp) 设为默认聊天模型，等待 `default-chat` 显示 **Callable**。
+1. 从启动台打开 Router。在 **Default models** 页面将 Glimmer 1.5 NVFP4 (Basalt) 设为默认聊天模型，等待 `default-chat` 显示 **Callable**。
 2. <!--@include: ../reusables/ai-service-connections.md#router-openai-base-url-->
 
 ### 步骤 2：运行安装向导
@@ -128,7 +128,7 @@ OpenClaw 需要较大的"上下文窗口"（即 AI 的短期记忆）来处理�
     | Model ID | 填写 `default-chat`。向导可能先验证端点，再进入下一项。 |
     | Endpoint ID | 填写 `router`。模型引用为 `router/default-chat`。 |
     | Model alias (optional) | 留空。 |
-    | Does this model support image input? | 如果出现此提示，Qwen3.8-27B (llama.cpp) 选择 **Yes**。使用其他模型时，以 Router 显示的能力为准。 |
+    | Does this model support image input? | 如果出现此提示，Glimmer 1.5 NVFP4 (Basalt) 选择 **Yes**。使用其他模型时，以 Router 显示的能力为准。 |
     | Test AI access now with a live completion | 选择 **Yes**。<br>出现 `AI access works` 消息表示 OpenClaw 已成功连接到模型。 |
     | Remaining settings (channels, search provider,<br>and skill dependencies) | 选择 **Skip for now**。<br>你可以稍后配置它们。 |
 

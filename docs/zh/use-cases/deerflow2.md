@@ -38,7 +38,7 @@ DeerFlow 2.0 是原版 [DeerFlow](https://github.com/bytedance/deer-flow) 的彻
 
   | 模型类型 | 模型 | 获取方式 |
   | :--- | :--- | :--- |
-  | 聊天 | Qwen3.8-27B (llama.cpp) | 从 Market 安装 |
+  | 聊天 | [Glimmer 1.5 NVFP4 (Basalt)](https://www.olares.com/market/app/market.olares/basaltmuseglimmer15nvfp4) | 从 Market 安装 |
 
 ## 安装 DeerFlow 2.0
 
@@ -53,7 +53,7 @@ DeerFlow 2.0 使用 `config.yaml` 文件作为核心配置。要将其连接到�
 
 ### 获取模型连接信息
 
-1. 从启动台打开 Router。在 **Default models** 页面将 Qwen3.8-27B (llama.cpp) 设为默认聊天模型，等待 `default-chat` 显示 **Callable**。
+1. 从启动台打开 Router。在 **Default models** 页面将 Glimmer 1.5 NVFP4 (Basalt) 设为默认聊天模型，等待 `default-chat` 显示 **Callable**。
 2. <!--@include: ../reusables/ai-service-connections.md#router-openai-base-url-->
 
 ### 编辑 config.yaml
@@ -65,7 +65,7 @@ DeerFlow 2.0 使用 `config.yaml` 文件作为核心配置。要将其连接到�
    ```yaml
    models:
      - name: default-chat      # 模型的唯一标识符
-       display_name: Qwen3.8-27B      # UI 中显示的名称
+       display_name: Muse Glimmer 1.5      # UI 中显示的名称
        use: langchain_openai:ChatOpenAI      # 用于 OpenAI-compatible API 的 LangChain 类
        model: default-chat      # 模型 ID
        api_key: olares      # 使用任意非空文本

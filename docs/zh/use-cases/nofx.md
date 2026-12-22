@@ -216,9 +216,9 @@ NOFX 需要两个不同的钱包用于不同的目的：
 
 连接本地模型前，你需要：
 
-- 已从应用市场安装 Qwen3.8-27B (llama.cpp)。
+- 已从应用市场安装 [Glimmer 1.5 NVFP4 (Basalt)](https://www.olares.com/market/app/market.olares/basaltmuseglimmer15nvfp4)。
 
-1. 从启动台打开 Router。在 **Default models** 页面将 Qwen3.8-27B (llama.cpp) 设为默认聊天模型，等待 `default-chat` 显示 **Callable**。
+1. 从启动台打开 Router。在 **Default models** 页面将 Glimmer 1.5 NVFP4 (Basalt) 设为默认聊天模型，等待 `default-chat` 显示 **Callable**。
 2. <!--@include: ../reusables/ai-service-connections.md#router-openai-base-url-->
 3. 打开 NOFX，然后点击 **Config** 页面上的 **+ MODELS_CONFIG**。
 4. 点击 **Other API Providers**，然后选择 **OpenAI**。

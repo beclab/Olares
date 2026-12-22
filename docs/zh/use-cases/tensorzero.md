@@ -41,7 +41,7 @@ TensorZero 是一个一体化平台，用于管理、连接和监控你的 AI �
 
   | 模型类型 | 模型 | 获取方式 |
   | :--- | :--- | :--- |
-  | 聊天 | Qwen3.8-27B (llama.cpp) | 从 Market 安装 |
+  | 聊天 | [Glimmer 1.5 NVFP4 (Basalt)](https://www.olares.com/market/app/market.olares/basaltmuseglimmer15nvfp4) | 从 Market 安装 |
   | 嵌入 | EmbeddingGemma | 从 Market 安装。如果客户端应用不需要嵌入功能，则无需安装 |
 
 - 确保你的客户端应用（如 OpenCode 和 AgentZero）已经安装并完全可用。本指南仅涵盖将它们连接到 TensorZero 所需的特定设置。
@@ -59,7 +59,7 @@ TensorZero 是一个一体化平台，用于管理、连接和监控你的 AI �
 TensorZero 不提供图形界面来配置模型。你需要在 Files 中编辑它的配置文件来管理所有设置。
 
 在编辑文件之前，请查看以下规则以避免错误：
-- **严格的权限控制**：TensorZero 拒绝直接请求原始模型名称，如 `gpt-4o` 和 `Qwen3.8-27B`。你必须为每个要使用的模型定义一个别名。不要在别名中使用点号或冒号。例如，使用 `router_chat`，而不是 `qwen3.8:27b`。
+- **严格的权限控制**：TensorZero 拒绝直接请求原始模型名称，如 `gpt-4o` 和 `Muse Glimmer 1.5`。你必须为每个要使用的模型定义一个别名。不要在别名中使用点号或冒号。例如，使用 `router_chat`，而不是 `muse.glimmer:1.5`。
 - **精确命名**：当你将其他应用连接到 TensorZero 时，必须在模型别名前添加特定前缀，例如 `tensorzero::model_name::<alias>` 和 `tensorzero::function_name::<alias>`。
 
     :::tip
@@ -70,7 +70,7 @@ TensorZero 不提供图形界面来配置模型。你需要在 Files 中编辑�
 
 ## 获取 Router 地址
 
-1. 从启动台打开 Router。在 **Default models** 页面将 Qwen3.8-27B (llama.cpp) 设为默认聊天模型，等待 `default-chat` 行显示为 **Callable**。
+1. 从启动台打开 Router。在 **Default models** 页面将 Glimmer 1.5 NVFP4 (Basalt) 设为默认聊天模型，等待 `default-chat` 行显示为 **Callable**。
 2. <!--@include: ../reusables/ai-service-connections.md#router-openai-base-url-->
 
 下方聊天和嵌入配置中的 `<router-base-url>` 均使用这个地址。
@@ -81,7 +81,7 @@ TensorZero 不提供图形界面来配置模型。你需要在 Files 中编辑�
 
 你需要定义模型来告诉 TensorZero AI 在哪里，然后将它链接到一个功能来处理请求。
 
-本示例连接 Qwen3.8-27B (llama.cpp)。
+本示例连接 Glimmer 1.5 NVFP4 (Basalt)。
 
 1. 打开 Files，然后进入 **Data** > **tensorzero** > **config**。
 2. 右键点击 `tensorzero.toml`，然后点击 <i class="material-symbols-outlined">edit_square</i>。
@@ -185,7 +185,7 @@ Playground 需要至少一个测试用例（称为 Datapoint）来显示聊天�
 | **嵌入** | `tensorzero::embedding_model_name::<alias>` | `tensorzero::embedding_model_name::embeddinggemma` |
 
 :::tip
-- 不要在别名中使用点号或冒号。例如，使用 `router_chat`，而不是 `qwen3.8:27b`。
+- 不要在别名中使用点号或冒号。例如，使用 `router_chat`，而不是 `muse.glimmer:1.5`。
 - 如果模型名称不起作用，请在前面添加 `openai/` 以满足 LiteLLM 框架的要求，然后重试。例如，使用 `openai/tensorzero::embedding_model_name::embeddinggemma`。
 :::
 
@@ -350,7 +350,7 @@ TensorZero 在 `/mcp` 端点包含一个内置的 Model Context Protocol (MCP) �
 3. 查找以下常见错误：
 
     - `Failed to parse tensorzero.toml`：语法错误。确保在每个部分块（`# models`、`# functions`、`# embedding_models`）之间恰好有一个空行。如果你在粘贴代码时删除了空行，应用将无法启动。
-    - `unknown field`：设置名称不正确，例如别名中包含点号或冒号。使用下划线，如 `router_chat`，而不是 `qwen3.8:27b`。
+    - `unknown field`：设置名称不正确，例如别名中包含点号或冒号。使用下划线，如 `router_chat`，而不是 `muse.glimmer:1.5`。
     - `provider...not found`：`routing = ["name"]` 行中的提供商名称与紧接其下方定义的块 `[models.alias.providers.name]` 不匹配。例如，如果你写 `routing = ["qwen"]`，则必须有对应的 `[models.xxx.providers.qwen]` 配置块。
 
 4. 修复语法后，重启 TensorZero 容器。

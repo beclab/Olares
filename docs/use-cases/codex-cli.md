@@ -6,7 +6,7 @@ description: Run Codex CLI on Olares to inspect repositories, edit code, execute
 head:
   - - meta
     - name: keywords
-      content: Olares, Codex CLI, OpenAI, AI coding agent, browser terminal, ChatGPT, local LLM, Qwen3.8, self-hosted
+      content: Olares, Codex CLI, OpenAI, AI coding agent, browser terminal, ChatGPT, local LLM, Muse Glimmer 1.5, self-hosted
 app_version: "1.0.18"
 doc_version: "1.1"
 doc_updated: "2026-11-18"
@@ -38,7 +38,7 @@ Depending on how you connect, prepare one of the following:
 
 - **ChatGPT**: A ChatGPT account with Codex access.
 - **OpenAI Platform**: An OpenAI API key.
-- **Local model**: Qwen3.8-27B (llama.cpp) installed from Market.
+- **Local model**: [Glimmer 1.5 NVFP4 (Basalt)](https://www.olares.com/market/app/market.olares/basaltmuseglimmer15nvfp4) installed from Market.
 
 ## Install Codex CLI
 
@@ -102,11 +102,11 @@ Use this method to bill Codex usage through your OpenAI Platform account.
 
 ### Connect with a local model
 
-This example connects Codex CLI to Qwen3.8-27B (llama.cpp) through its OpenAI-compatible API.
+This example connects Codex CLI to Glimmer 1.5 NVFP4 (Basalt) through its OpenAI-compatible API.
 
 #### Get the model connection details
 
-1. Open Router from Launchpad. On **Default models**, set Qwen3.8-27B (llama.cpp) as the default chat model and wait until `default-chat` shows **Callable**.
+1. Open Router from Launchpad. On **Default models**, set Glimmer 1.5 NVFP4 (Basalt) as the default chat model and wait until `default-chat` shows **Callable**.
 2. <!--@include: ../reusables/ai-service-connections.md#router-openai-base-url-->
 
 #### Configure Codex CLI

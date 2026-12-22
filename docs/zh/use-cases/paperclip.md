@@ -185,9 +185,9 @@ OpenCode 可以通过 Olares Router 调用兼容 OpenAI API 的本地模型。�
 
 ### 准备本地模型
 
-从 Market 安装并启动 Qwen3.8-27B (llama.cpp)，然后在 Router 中获取连接信息。
+从 Market 安装并启动 [Glimmer 1.5 NVFP4 (Basalt)](https://www.olares.com/market/app/market.olares/basaltmuseglimmer15nvfp4)，然后在 Router 中获取连接信息。
 
-1. 从启动台打开 Router。在 **Default models** 页面将 Qwen3.8-27B (llama.cpp) 设为默认聊天模型，等待 `default-chat` 显示 **Callable**。
+1. 从启动台打开 Router。在 **Default models** 页面将 Glimmer 1.5 NVFP4 (Basalt) 设为默认聊天模型，等待 `default-chat` 显示 **Callable**。
 2. <!--@include: ../reusables/ai-service-connections.md#router-openai-base-url-->
 
 ### 配置 OpenCode

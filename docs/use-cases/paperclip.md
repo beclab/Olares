@@ -179,9 +179,9 @@ OpenCode can call an OpenAI-compatible local model through Olares Router. This O
 
 ### Prepare the local model
 
-Install and start Qwen3.8-27B (llama.cpp) from Market, then get its connection details from Router.
+Install and start [Glimmer 1.5 NVFP4 (Basalt)](https://www.olares.com/market/app/market.olares/basaltmuseglimmer15nvfp4) from Market, then get its connection details from Router.
 
-1. Open Router from Launchpad. On **Default models**, set Qwen3.8-27B (llama.cpp) as the default chat model and wait until `default-chat` shows **Callable**.
+1. Open Router from Launchpad. On **Default models**, set Glimmer 1.5 NVFP4 (Basalt) as the default chat model and wait until `default-chat` shows **Callable**.
 2. <!--@include: ../reusables/ai-service-connections.md#router-openai-base-url-->
 
 ### Configure OpenCode

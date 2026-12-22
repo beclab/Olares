@@ -32,20 +32,16 @@ doc_updated: "2026-11-07"
 
 - Olares OS 1.12.7 或更高版本。
 - 已从 Market 安装 FlowStudio、Router 和 Lares。已安装的应用需更新至最新可用版本。
-- 已安装 Qwen3.8-27B (llama.cpp)，并完成模型下载。
+- 已安装 [Glimmer 1.5 NVFP4 (Basalt)](https://www.olares.com/market/app/market.olares/basaltmuseglimmer15nvfp4)，并完成模型下载。
 - 已创建所需的 FlowStudio 场景，并完成模型下载和初始化。具体操作请参阅[在 FlowStudio 中生成图片和视频](flowstudio.md)。
 
-:::warning 重要：一次只运行一个任务
-在 Olares One 上运行 Qwen3.8-27B (llama.cpp) 时，建议一次只处理一个请求，以在 102K 上下文窗口和当前模型精度下获得最佳体验。
-:::
-
-:::warning 避免同时运行 FlowStudio 生成任务和 Qwen3.8-27B 对话
-在 Lares 中使用 Qwen3.8-27B (llama.cpp) 时，请等待直接在 FlowStudio 中启动的图片或视频生成任务完成，再发送消息。同时运行两者可能导致显存冲突，使模型无法响应。
+:::warning 避免同时运行 FlowStudio 生成任务和 Muse Glimmer 1.5 对话
+在 Lares 中使用 Glimmer 1.5 NVFP4 (Basalt) 时，请等待直接在 FlowStudio 中启动的图片或视频生成任务完成，再发送消息。同时运行两者可能导致显存冲突，使模型无法响应。
 :::
 
 ## 开始使用
 
-1. 打开 Lares，选择 **Qwen3.8-27B (llama.cpp)**，并确认权限级别。
+1. 打开 Lares，选择 **Glimmer 1.5 NVFP4 (Basalt)**，并确认权限级别。
 
    ![Lares 对话界面](/images/manual/use-cases/lares1.png#bordered)
 

@@ -40,7 +40,7 @@ Before you begin, you need:
 
   | Model type | Model | How to get it |
   | :--- | :--- | :--- |
-  | Chat | Qwen3.8-27B (llama.cpp) | Install from Market |
+  | Chat | [Glimmer 1.5 NVFP4 (Basalt)](https://www.olares.com/market/app/market.olares/basaltmuseglimmer15nvfp4) | Install from Market |
 
 ## Install Speaches
 
@@ -119,9 +119,9 @@ Use **Audio Chat** to talk to an AI model with voice, text, or an audio file. Sp
 
 #### Get model connection details
 
-In this guide, Audio Chat uses Qwen3.8-27B (llama.cpp) with the **OpenAI-Compatible** API format.
+In this guide, Audio Chat uses Glimmer 1.5 NVFP4 (Basalt) with the **OpenAI-Compatible** API format.
 
-1. Open Router from Launchpad. On **LLM**, find Qwen3.8-27B (llama.cpp) and wait until it shows **Callable**.
+1. Open Router from Launchpad. On **LLM**, find Glimmer 1.5 NVFP4 (Basalt) and wait until it shows **Callable**.
 2. <!--@include: ../reusables/ai-service-connections.md#router-openai-base-url-->
 
 #### Configure Speaches
@@ -136,7 +136,7 @@ Speaches restarts automatically and loads the models available from the configur
 #### Start a voice conversation
 
 1. Open Speaches and click the **Audio Chat** tab.
-2. Under **Chat Model**, select the Qwen3.8-27B entry returned by Router, such as `Olares/unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_XL`. This selector lists individual models rather than `default-chat`.
+2. Under **Chat Model**, select the Muse Glimmer 1.5 entry returned by Router. This selector lists individual models rather than `default-chat`.
 3. Send a message using one of these methods:
    - **Audio file**: Upload an audio file.
    - **Text**: Type your message in the input field next to the microphone icon and send it.

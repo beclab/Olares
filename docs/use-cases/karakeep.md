@@ -39,7 +39,7 @@ Before you begin, you need:
 
   | Model type | Model | How to get it |
   | :--- | :--- | :--- |
-  | Chat | Qwen3.8-27B (llama.cpp) | Install from Market |
+  | Chat | [Glimmer 1.5 NVFP4 (Basalt)](https://www.olares.com/market/app/market.olares/basaltmuseglimmer15nvfp4) | Install from Market |
 
 ## Install Karakeep
 
@@ -125,11 +125,11 @@ Karakeep also supports browser extensions and other clients. For the full list, 
 
 Karakeep can use a local model hosted on Olares to generate tags for your saved content. This example uses Router’s OpenAI-compatible API.
 
-This guide uses the pre-built Qwen3.8-27B (llama.cpp) model app from Market.
+This guide uses the pre-built Glimmer 1.5 NVFP4 (Basalt) model app from Market.
 
 ### Get the model connection details
 
-1. Open Router from Launchpad. On **Default models**, set Qwen3.8-27B (llama.cpp) as the default chat model and wait until `default-chat` shows **Callable**.
+1. Open Router from Launchpad. On **Default models**, set Glimmer 1.5 NVFP4 (Basalt) as the default chat model and wait until `default-chat` shows **Callable**.
 2. <!--@include: ../reusables/ai-service-connections.md#router-openai-base-url-->
 
 ### Connect Karakeep to the local model

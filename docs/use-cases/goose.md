@@ -33,7 +33,7 @@ Before you begin, you need:
 
   | Model type | Model | How to get it |
   | :--- | :--- | :--- |
-  | Chat | Qwen3.8-27B (llama.cpp) | Install from Market |
+  | Chat | [Glimmer 1.5 NVFP4 (Basalt)](https://www.olares.com/market/app/market.olares/basaltmuseglimmer15nvfp4) | Install from Market |
 
 ## Install Goose
 
@@ -42,7 +42,7 @@ Before you begin, you need:
 
 ## Use Goose Terminal
 
-Open Router from Launchpad. On **Default models**, set Qwen3.8-27B (llama.cpp) as the default chat model and wait until `default-chat` shows **Callable**. Goose Terminal is already configured to use this default.
+Open Router from Launchpad. On **Default models**, set Glimmer 1.5 NVFP4 (Basalt) as the default chat model and wait until `default-chat` shows **Callable**. Goose Terminal is already configured to use this default.
 
 Goose Terminal opens in your browser and connects to the Goose service directly. No client installation or connection setup is needed.
 

@@ -42,12 +42,12 @@ The first generation can take longer while the models load into memory. Follow i
 
 ## (Optional) Configure a chat model for AI optimization
 
-Write prompts yourself, or let **AI optimize** rewrite them with AI, structured and translated to English. To use **AI optimize**, you need a chat model connected through Router. The steps below use Qwen3.8-27B (llama.cpp).
+Write prompts yourself, or let **AI optimize** rewrite them with AI, structured and translated to English. To use **AI optimize**, you need a chat model connected through Router. The steps below use [Glimmer 1.5 NVFP4 (Basalt)](https://www.olares.com/market/app/market.olares/basaltmuseglimmer15nvfp4).
 
-1. Install "Qwen3.8-27B (llama.cpp)" from Market. When the installation completes, open its Model Console and wait for **Model** to show **Ready** and **Engine** to show **Running**.
+1. Install "Glimmer 1.5 NVFP4 (Basalt)" from Market. When the installation completes, open its Model Console and wait for **Model** to show **Ready** and **Engine** to show **Running**.
 
    For another model, install its packaged app or follow [Run local LLMs with Engine Base apps](llm-base-apps.md).
-2. Open Router from Launchpad, go to **Default models**, and select the Qwen3.8-27B model for `default-chat`. Wait until its row shows **Callable**.
+2. Open Router from Launchpad, go to **Default models**, and select the Muse Glimmer 1.5 model for `default-chat`. Wait until its row shows **Callable**.
 3. In MiniMax H3, go to **Settings** > **AI optimize**, and click **Refresh** to reload the chat models from Router.
 4. In **Chat model**, keep **Router default (default-chat)** to follow Router's default, or select a model from the list. Confirm that the status shows **Ready**.
 

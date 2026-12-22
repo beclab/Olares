@@ -47,7 +47,7 @@ Hermes Agent 是一个能够自主执行任务的 AI 助手。接入本地模型
 - 以下模型：
     | 模型类型 | 模型 | 获取方式 |
     | :--- | :--- | :--- |
-    | 聊天 | Qwen3.8-27B (llama.cpp) | 从应用市场安装 |
+    | 聊天 | [Glimmer 1.5 NVFP4 (Basalt)](https://www.olares.com/market/app/market.olares/basaltmuseglimmer15nvfp4) | 从应用市场安装 |
     :::tip
     Hermes Agent 要求模型的上下文窗口至少为 64K tokens。
     :::
@@ -80,10 +80,10 @@ Olares 支持克隆应用。如果你想同时运行多个独立的 AI 助手，
 
 ### 第 1 步：获取模型连接信息
 
-1. 从启动台打开 Router。在 **Default models** 页面将 Qwen3.8-27B (llama.cpp) 设为默认聊天模型，等待 `default-chat` 显示 **Callable**。
+1. 从启动台打开 Router。在 **Default models** 页面将 Glimmer 1.5 NVFP4 (Basalt) 设为默认聊天模型，等待 `default-chat` 显示 **Callable**。
 2. <!--@include: ../reusables/ai-service-connections.md#router-openai-base-url-->
 
-3. 在 Router 的 **LLM** 页面，点击 Qwen3.8-27B (llama.cpp) 所在行的信息图标，打开 **Model card**。在 **Engine args** 中读取 `-c` 后的数值。例如，`-c 104448` 表示下一步应填写 `104448`。截图说明见[查看实际上下文大小](llm-base-apps.md#在-router-中查看模型详情)。
+3. 打开 **Settings** > **Applications**，选择 Glimmer 1.5 NVFP4 (Basalt)，打开 **Manage environment variables**，在 **ENGINE_ARGS** 中读取 `--max-context` 后的数值。下一步填写这个 token 数。详见[查看引擎上下文长度](llm-base-apps.md#在-router-中查看模型详情)。
 
 ### 第 2 步：运行设置向导
 
@@ -108,7 +108,7 @@ Olares 支持克隆应用。如果你想同时运行多个独立的 AI 助手，
     | Use this model? [Y/n] — 仅检测到一个模型时出现 | 输入 `n`，然后在接下来的 **Model name** 提示中填写 `default-chat`。确认提示只接受是/否，不是在这里输入模型名。 |
     | Select model [1-N] or type name — 检测到多个模型时出现 | 直接输入 `default-chat`，不要选择列表中的编号。 |
     | Model name — 未检测到模型时出现 | 输入 `default-chat`。 |
-    | Context length in tokens | 填写 Router 的 **Model card > Engine args** 中的精确上下文大小。例如，`-c 104448` 对应填写 `104448`。Hermes 要求至少 `65536` token，且填写值不能超过引擎实际配置。 |
+    | Context length in tokens | 填写上一步读取的上下文大小，例如 `--max-context 73728` 对应填写 `73728`。Hermes 要求至少 `65536` token，且填写值不能超过引擎实际配置。 |
     | Display name | 输入一个便于识别该模型的名称，例如 `router-chat`。|
     | Select terminal backend | 选择 **Local - run directly on this machine**。 |
     | Select platforms to configure | 按**回车**键暂时跳过。 |
