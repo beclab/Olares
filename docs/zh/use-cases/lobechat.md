@@ -43,7 +43,7 @@ LobeHub 是官方平台名称，但应用目前在 Olares Market 中列为 "Lobe
 
   | 模型类型 | 模型 | 获取方式 |
   | :--- | :--- | :--- |
-  | 聊天 | Qwen3.8-27B (llama.cpp) | 从应用市场安装 |
+  | 聊天 | [Glimmer 1.5 NVFP4 (Basalt)](https://www.olares.com/market/app/market.olares/basaltmuseglimmer15nvfp4) | 从应用市场安装 |
 
 ## 安装 LobeHub
 
@@ -66,7 +66,7 @@ LobeHub 是官方平台名称，但应用目前在 Olares Market 中列为 "Lobe
 
 ### 获取模型连接信息
 
-1. 从启动台打开 Router。在 **Default models** 页面将 Qwen3.8-27B (llama.cpp) 设为默认聊天模型，等待 `default-chat` 显示 **Callable**。
+1. 从启动台打开 Router。在 **Default models** 页面将 Glimmer 1.5 NVFP4 (Basalt) 设为默认聊天模型，等待 `default-chat` 显示 **Callable**。
 2. <!--@include: ../reusables/ai-service-connections.md#router-openai-base-url-->
 
 ### 在 LobeHub 中配置连接

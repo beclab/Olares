@@ -109,7 +109,7 @@ func (h *Handler) deliverApplyEnvV2(
 	// Running cannot reuse a leftover stopped value and shut the app
 	// down. Failed retries keep the prior steady intent.
 	api.SnapshotPreUpgradeState(patched.Annotations, am.Status.State)
-	patched.Annotations, _ = stampDurableOperationRequest(patched.Annotations)
+	patched.Annotations, _ = stampDurableOperationRequest(patched.Annotations, req)
 	if err := h.ctrlClient.Patch(ctx, patched, client.MergeFrom(&am)); err != nil {
 		api.HandleError(resp, req, err)
 		return

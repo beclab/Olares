@@ -97,6 +97,8 @@ func (c *Client) getAppListFromData(apps []appv1.Application) ([]*AppInfo, error
 			appEntrance.Name = entrance.Name
 			appEntrance.Title = entrance.Title
 			appEntrance.Icon = entrance.Icon
+			appEntrance.Type = entrance.Type
+			appEntrance.Port = entrance.Port
 			if entrance.Invisible {
 				appEntrance.Invisible = true
 			}

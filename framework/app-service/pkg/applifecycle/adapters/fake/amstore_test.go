@@ -65,7 +65,7 @@ func TestAMStore_PatchStatus_OK(t *testing.T) {
 	s := fake.NewAMStore()
 	rv := s.Add(newAM("app1", "Pending"))
 
-	err := s.PatchStatus(context.Background(), "app1", rv, ports.StatusPatch{
+	_, err := s.PatchStatus(context.Background(), "app1", rv, ports.StatusPatch{
 		State:   "Downloading",
 		Message: "starting image pull",
 	})
@@ -92,10 +92,10 @@ func TestAMStore_PatchStatus_Conflict(t *testing.T) {
 
 	// First patch succeeds; second with the ORIGINAL rv must
 	// conflict.
-	if err := s.PatchStatus(context.Background(), "app1", rv, ports.StatusPatch{State: "Downloading"}); err != nil {
+	if _, err := s.PatchStatus(context.Background(), "app1", rv, ports.StatusPatch{State: "Downloading"}); err != nil {
 		t.Fatalf("first patch: %v", err)
 	}
-	err := s.PatchStatus(context.Background(), "app1", rv, ports.StatusPatch{State: "Installing"})
+	_, err := s.PatchStatus(context.Background(), "app1", rv, ports.StatusPatch{State: "Installing"})
 	if !apierrors.IsConflict(err) {
 		t.Fatalf("second patch with stale RV err = %v, want IsConflict", err)
 	}
@@ -113,7 +113,7 @@ func TestAMStore_PatchStatus_MergeSemantic(t *testing.T) {
 	rv := s.Add(am)
 
 	// Patch only State; Message + Reason must survive.
-	if err := s.PatchStatus(context.Background(), "app1", rv, ports.StatusPatch{State: "Running"}); err != nil {
+	if _, err := s.PatchStatus(context.Background(), "app1", rv, ports.StatusPatch{State: "Running"}); err != nil {
 		t.Fatalf("PatchStatus: %v", err)
 	}
 	got, _ := s.Get(context.Background(), "app1")
@@ -133,7 +133,7 @@ func TestAMStore_PatchStatus_OpRecordPrepend(t *testing.T) {
 	am.Status.OpRecords = []appv1.OpRecord{{OpID: "old"}}
 	rv := s.Add(am)
 
-	if err := s.PatchStatus(context.Background(), "app1", rv, ports.StatusPatch{
+	if _, err := s.PatchStatus(context.Background(), "app1", rv, ports.StatusPatch{
 		OpRecord: &appv1.OpRecord{OpID: "new"},
 	}); err != nil {
 		t.Fatalf("PatchStatus: %v", err)
@@ -169,7 +169,7 @@ func TestAMStore_PatchStatus_PayloadClearVsMerge(t *testing.T) {
 	rv := s.Add(am)
 
 	t.Run("nil leaves map untouched", func(t *testing.T) {
-		if err := s.PatchStatus(context.Background(), "app1", rv, ports.StatusPatch{
+		if _, err := s.PatchStatus(context.Background(), "app1", rv, ports.StatusPatch{
 			Message: "unrelated update",
 		}); err != nil {
 			t.Fatalf("PatchStatus: %v", err)
@@ -182,7 +182,7 @@ func TestAMStore_PatchStatus_PayloadClearVsMerge(t *testing.T) {
 
 	t.Run("non-empty merges key-by-key", func(t *testing.T) {
 		got, _ := s.Get(context.Background(), "app1")
-		if err := s.PatchStatus(context.Background(), "app1", got.ResourceVersion, ports.StatusPatch{
+		if _, err := s.PatchStatus(context.Background(), "app1", got.ResourceVersion, ports.StatusPatch{
 			Payload: map[string]string{"phase": "done"},
 		}); err != nil {
 			t.Fatalf("PatchStatus: %v", err)
@@ -198,7 +198,7 @@ func TestAMStore_PatchStatus_PayloadClearVsMerge(t *testing.T) {
 
 	t.Run("delete keys removes only named entries", func(t *testing.T) {
 		got, _ := s.Get(context.Background(), "app1")
-		if err := s.PatchStatus(context.Background(), "app1", got.ResourceVersion, ports.StatusPatch{
+		if _, err := s.PatchStatus(context.Background(), "app1", got.ResourceVersion, ports.StatusPatch{
 			Payload:           map[string]string{"cleanup": "done"},
 			DeletePayloadKeys: []string{"phase"},
 		}); err != nil {
@@ -215,7 +215,7 @@ func TestAMStore_PatchStatus_PayloadClearVsMerge(t *testing.T) {
 
 	t.Run("empty non-nil clears the entire map", func(t *testing.T) {
 		got, _ := s.Get(context.Background(), "app1")
-		if err := s.PatchStatus(context.Background(), "app1", got.ResourceVersion, ports.StatusPatch{
+		if _, err := s.PatchStatus(context.Background(), "app1", got.ResourceVersion, ports.StatusPatch{
 			Payload: map[string]string{},
 		}); err != nil {
 			t.Fatalf("PatchStatus: %v", err)
@@ -247,7 +247,7 @@ func TestAMStore_List(t *testing.T) {
 func TestAMStore_MutationsLog(t *testing.T) {
 	s := fake.NewAMStore()
 	rv := s.Add(newAM("app1", "Pending"))
-	_ = s.PatchStatus(context.Background(), "app1", rv, ports.StatusPatch{State: "Downloading"})
+	_, _ = s.PatchStatus(context.Background(), "app1", rv, ports.StatusPatch{State: "Downloading"})
 
 	got := s.Mutations()
 	if len(got) != 2 {

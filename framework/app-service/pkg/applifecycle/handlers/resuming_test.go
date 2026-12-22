@@ -284,7 +284,7 @@ func TestResuming_QueuedScaleResultHonorsPendingStop(t *testing.T) {
 				api.AppStopReasonKey:                tc.reason,
 				api.AppStopMessageKey:               "pod could not be scheduled",
 			}}
-			if err := h.amStore.PatchSpecAndAnnotations(ctx, am.Name, am.ResourceVersion, stop, annotations); err != nil {
+			if _, err := h.amStore.PatchSpecAndAnnotations(ctx, am.Name, am.ResourceVersion, stop, annotations); err != nil {
 				t.Fatal(err)
 			}
 			// Event delivery follows the status write that consumes the stop.

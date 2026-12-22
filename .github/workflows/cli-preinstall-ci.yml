@@ -1,0 +1,54 @@
+name: Test olares-cli preinstall
+
+# The OS side of Market preinstall: the declaration publish, its validation and
+# the packaging checks (cli/pkg/preinstall), the chart packaging it builds on
+# (cli/pkg/chart), and where install and upgrade wire it in. These tests ran in
+# no workflow, so a signature change in pkg/chart left the whole package
+# uncompilable and an emptied catalog-apps.json left three tests failing, both
+# for months, with every PR green. Any change under cli/ can break them, so any
+# change under cli/ runs them.
+
+on:
+  pull_request:
+    paths:
+      - "cli/**"
+      - ".github/workflows/cli-preinstall-ci.yml"
+  push:
+    branches:
+      - main
+      - "release-*"
+    paths:
+      - "cli/**"
+      - ".github/workflows/cli-preinstall-ci.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: cli/go.mod
+          cache-dependency-path: cli/go.sum
+
+      # Prefer GIT_CONFIG_* over `git config --global` so the PAT is never
+      # written to ~/.gitconfig on the runner.
+      - name: Test preinstall and the packages it builds on
+        working-directory: cli
+        env:
+          GOPRIVATE: github.com/beclab/oac,github.com/beclab/backup
+          GONOSUMDB: github.com/beclab/oac,github.com/beclab/backup
+          GONOPROXY: github.com/beclab/oac,github.com/beclab/backup
+          GIT_CONFIG_COUNT: "1"
+          GIT_CONFIG_KEY_0: "url.https://x-access-token:${{ secrets.GO_PRIVATE_TOKEN }}@github.com/beclab/.insteadof"
+          GIT_CONFIG_VALUE_0: "https://github.com/beclab/"
+        run: |
+          go vet ./pkg/preinstall/... ./pkg/chart/...
+          go test -count=1 ./pkg/preinstall/... ./pkg/chart/...
+          go test -count=1 ./pkg/upgrade/ -run 'Preinstall|OneTwelveSeven'
+          go test -count=1 ./pkg/phase/system/ -run 'Preinstall'

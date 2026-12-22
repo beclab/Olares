@@ -37,7 +37,7 @@ Hindsight 是开源的智能体记忆服务，让 AI 在不同对话中记住并
 
   | 模型类型 | 模型 | 获取方式 |
   | :--- | :--- | :--- |
-  | 聊天 | Qwen3.8-27B (llama.cpp) | 从市场安装 |
+  | 聊天 | [Glimmer 1.5 NVFP4 (Basalt)](https://www.olares.com/market/app/market.olares/basaltmuseglimmer15nvfp4) | 从市场安装 |
   | 嵌入 | EmbeddingGemma | 从市场安装 |
 
 ## 检查模型是否可用
@@ -49,9 +49,9 @@ Hindsight 需要聊天模型来整理记忆，嵌入模型来检索记忆。安�
 :::
 
 1. 从启动台打开 Router，进入 **Default models** 页面。
-2. 将 Qwen3.8-27B (llama.cpp) 设为默认聊天模型，将 EmbeddingGemma 设为默认嵌入模型。如果已选中这两个模型，确认选择无误，并检查两者是否都显示 **Callable**。
+2. 将 Glimmer 1.5 NVFP4 (Basalt) 设为默认聊天模型，将 EmbeddingGemma 设为默认嵌入模型。如果已选中这两个模型，确认选择无误，并检查两者是否都显示 **Callable**。
 
-   ![Router 默认模型页面中的 Qwen3.8-27B 和 EmbeddingGemma 均显示 Callable](/images/manual/use-cases/hindsight-router-default-models.png#bordered)
+   ![Router 默认模型页面中的 Muse Glimmer 1.5 和 EmbeddingGemma 均显示 Callable](/images/manual/use-cases/hindsight-router-default-models.png#bordered)
 
 ## 安装 Hindsight
 

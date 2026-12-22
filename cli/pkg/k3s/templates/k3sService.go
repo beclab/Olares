@@ -30,6 +30,10 @@ Description=Lightweight Kubernetes
 Documentation=https://k3s.io
 Wants=network-online.target
 After=network-online.target
+{{- if .IsMaster }}
+Wants=etcd.service
+After=etcd.service
+{{- end }}
 StartLimitIntervalSec=0
 {{ if .JuiceFSPreCheckEnabled }}
 After={{ .JuiceFSServiceUnit }}
@@ -42,7 +46,7 @@ WantedBy=multi-user.target
 Type=notify
 EnvironmentFile=/etc/systemd/system/k3s.service.env
 {{ if .IsMaster }}
-Environment="K3S_ARGS= {{ range .CertSANs }} --tls-san={{ . }}{{- end }} {{ range .ApiserverArgs }} --kube-apiserver-arg={{ . }}{{- end }} {{ range .ControllerManager }} --kube-controller-manager-arg={{ . }}{{- end }} {{ range .SchedulerArgs }} --kube-scheduler-arg={{ . }}{{- end }} --cluster-cidr={{ .PodSubnet }} --service-cidr={{ .ServiceSubnet }} --cluster-dns={{ .ClusterDns }} --disable=coredns --flannel-backend=none --disable-network-policy --disable-cloud-controller --disable=servicelb,traefik,metrics-server,local-storage  --kube-controller-manager-arg=leader-elect-renew-deadline=30s  --kube-controller-manager-arg=leader-elect-lease-duration=60s  --kube-cloud-controller-manager-arg=leader-elect-renew-deadline=30s  --kube-cloud-controller-manager-arg=leader-elect-lease-duration=60s  --kube-scheduler-arg=leader-elect-renew-deadline=30s  --kube-scheduler-arg=leader-elect-lease-duration=60s"
+Environment="K3S_ARGS= {{ range .CertSANs }} --tls-san={{ . }}{{- end }} {{ range .ApiserverArgs }} --kube-apiserver-arg={{ . }}{{- end }} {{ range .ControllerManager }} --kube-controller-manager-arg={{ . }}{{- end }} {{ range .SchedulerArgs }} --kube-scheduler-arg={{ . }}{{- end }} --cluster-cidr={{ .PodSubnet }} --service-cidr={{ .ServiceSubnet }} --cluster-dns={{ .ClusterDns }} --disable=coredns --flannel-backend=none --disable-network-policy --disable-cloud-controller --disable=servicelb,traefik,metrics-server,local-storage  --kube-controller-manager-arg=leader-elect=false  --kube-cloud-controller-manager-arg=leader-elect-renew-deadline=10s  --kube-cloud-controller-manager-arg=leader-elect-lease-duration=20s  --kube-scheduler-arg=leader-elect=false"
 {{ end }}
 Environment="K3S_EXTRA_ARGS=--node-name={{ .HostName }}  --node-ip={{ .NodeIP }}  --pause-image={{ .PauseImage }} --container-runtime-endpoint={{ .Container }} {{ range .KubeletArgs }} --kubelet-arg={{ . }}{{- end }} {{ range .KubeProxyArgs }} --kube-proxy-arg={{ . }}{{- end }} "
 Environment="K3S_ROLE={{ if .IsMaster }}server{{ else }}agent{{ end }}"
@@ -58,6 +62,12 @@ Restart=always
 RestartSec=5s
 ExecStartPre=-/sbin/modprobe br_netfilter
 ExecStartPre=-/sbin/modprobe overlay
+{{- if .IsMaster }}
+ExecStartPre=:/usr/bin/timeout --verbose 30s /bin/sh -eu -c '\
+    until ETCDCTL_API=3 /usr/local/bin/etcdctl --endpoints="$K3S_DATASTORE_ENDPOINT" \
+        --cacert="$K3S_DATASTORE_CAFILE" --cert="$K3S_DATASTORE_CERTFILE" --key="$K3S_DATASTORE_KEYFILE" \
+        --dial-timeout=1s --command-timeout=2s endpoint health; do sleep 0.5; done'
+{{- end }}
 {{ if .JuiceFSPreCheckEnabled }}
 ExecStartPre={{ .JuiceFSBinPath }} summary {{ .JuiceFSMountPoint }}
 {{ end }}

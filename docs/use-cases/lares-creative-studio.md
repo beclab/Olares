@@ -31,16 +31,16 @@ In this guide, you will learn how to:
 
 - Olares 1.12.8 or later.
 - [Lares](lares.md) and [Router](olares-router.md) installed from Market. Update existing installations to the latest available versions.
-- Qwen4-35B-A3B UD-IQ4_XS installed from Market, with the model download complete.
+- [Glimmer 1.5 NVFP4 (Basalt)](https://www.olares.com/market/app/market.olares/basaltmuseglimmer15nvfp4) installed from Market, with the model download complete.
 - Studio apps installed from Market with model downloads complete. This guide uses [Qwen Image 2.1](qwen-image-2.1.md) and [MiniMax H3](minimax-h3.md).
 
 :::warning Run one task at a time
-Qwen4-35B-A3B UD-IQ4_XS reserves 23 GiB of GPU memory by default on NVIDIA devices, and each of the image and video apps requests 22 GiB. On a single-GPU device such as Olares One, wait for the current chat response or generation task to finish before starting another. Concurrent workloads can exceed available GPU memory and make a model unresponsive.
+On a single-GPU device such as Olares One, wait for the current chat response or generation task to finish before starting another. Concurrent workloads can exceed available GPU memory and make a model unresponsive.
 :::
 
 ## Check which models Lares can use
 
-1. Open Lares, select **Qwen4-35B-A3B UD-IQ4_XS**, and confirm the permission level.
+1. Open Lares, select **Glimmer 1.5 NVFP4 (Basalt)**, and confirm the permission level.
 
    ![Lares chat interface](/images/manual/use-cases/lares2.png#bordered)
 

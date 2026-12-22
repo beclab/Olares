@@ -45,6 +45,7 @@ func TestStartupPendingErr(t *testing.T) {
 		conditions []corev1.PodCondition
 		pendingFor time.Duration
 		serverSide bool
+		init       []corev1.ContainerStatus
 		want       error
 	}{
 		{
@@ -81,6 +82,28 @@ func TestStartupPendingErr(t *testing.T) {
 			want:       errcode.ErrPodPending,
 		},
 		{
+			name:       "running init container keeps the pod pending without failing",
+			phase:      corev1.PodPending,
+			conditions: scheduled,
+			pendingFor: 10 * time.Minute,
+			init: []corev1.ContainerStatus{{
+				Name:  "dependencies",
+				State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}},
+			}},
+		},
+		{
+			name:       "pod initializing keeps waiting",
+			phase:      corev1.PodPending,
+			conditions: scheduled,
+			pendingFor: 10 * time.Minute,
+			init: []corev1.ContainerStatus{{
+				Name: "dependencies",
+				State: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{
+					Reason: "PodInitializing",
+				}},
+			}},
+		},
+		{
 			name:       "running pod is not a pending failure",
 			phase:      corev1.PodRunning,
 			conditions: scheduled,
@@ -93,8 +116,9 @@ func TestStartupPendingErr(t *testing.T) {
 			pod := &corev1.Pod{
 				ObjectMeta: metav1.ObjectMeta{Name: "gcont"},
 				Status: corev1.PodStatus{
-					Phase:      tc.phase,
-					Conditions: tc.conditions,
+					Phase:                 tc.phase,
+					Conditions:            tc.conditions,
+					InitContainerStatuses: tc.init,
 				},
 			}
 			err := startupPendingErr(pod, tc.pendingFor, tc.serverSide)

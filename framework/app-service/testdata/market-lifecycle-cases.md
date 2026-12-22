@@ -35,7 +35,7 @@ Test-image timeouts, when a shortened image is in use. Repository backdates (1 m
 |---|---|---|
 | `downloading`, `upgradeDownloading` | 24h | 24h, unchanged. Backdate those timeout edges by 25h. |
 | `installing` | 30m | 5m |
-| `initializing` | 1h | 8m |
+| `initializing` | 1h | 20m |
 | `upgrading` | 1h | 5m |
 | `applyingEnv` | 30m | 3m |
 | `resuming` | 1h | 5m |
@@ -43,7 +43,7 @@ Test-image timeouts, when a shortened image is in use. Repository backdates (1 m
 | `uninstalling` | 30m | 3m |
 | nine `*Canceling` states | 10m | 90s |
 
-`initializing` is 8 minutes because `HardErrorGrace` in `pkg/podhealth/podhealth.go` is 5 minutes. A shorter window reaches `initializingCanceling` before `InitFailed`. A normal `fault-good` install must finish inside the new `installing` and `initializing` windows. If it does not, raise only those two numbers. Leave the download timeout at 24h.
+`initializing` is 20 minutes. `stopinit` must restart 5 times before `HardErrorGrace` (5 minutes in `pkg/podhealth/podhealth.go`) starts, and CrashLoopBackOff stretches that to about 16 minutes from install to `stopped`. A shorter window reaches `initializingCanceling` with `initializeCancelBySystem` before `InitFailed`. A normal `fault-good` install must finish inside the new `installing` and `initializing` windows. If it does not, raise only those two numbers. Leave the download timeout at 24h.
 
 ## Charts
 
@@ -55,16 +55,17 @@ Charts live in `testdata/fault-charts/`. The directory name can differ from the 
 | `fault-good-upgrade` | `faultgood` 0.2.0 | Unknown kind `NoSuch`. Upload render succeeds; the upgrade apply fails. `upgrading` to `upgradeFailed`. |
 | `fault-pull` | `faultpull` | Missing image. `downloadFailed`. |
 | `fault-install` | `faultinstall` | `NoSuch` CR. Helm fails, then `installingCanceling` to `installFailed`. |
-| `holdinst` | `holdinst` | `nodeSelector` matches nothing. Park `installing` on scheduling. |
-| `stopinit` | `stopinit` | Container exits. Stop reason `InitFailed`. |
-| `stopdisk` / `stopmem` / `stopk8scpu` / `stopcpu` | same name | Stop reasons after resource validation. |
+| `holdinst` | `holdinst` | `nodeSelector` `kubernetes.io/hostname: nosuchnode`. Install admission rejects it, so T44 does not use this chart. |
+| `stopinit` | `stopinit` | Container exits. Stop reason `InitFailed`. The script waits 20 minutes (`WAIT_INITFAILED`) for the restarts, the 5-minute grace, and teardown. |
+| `stopdisk` / `stopmem` / `stopk8scpu` / `stopcpu` | same name | Stop reasons after resource validation. `stopmem` may be rejected at install with `Insufficient system memory`; that is the expected `SystemMemoryPressure` result. |
 | `upgradetest` | `upgradetest` | Version comparison. |
-| `ginit` / `gpull` / `gcont` / `applyenv` | same name | Hold an in-progress state. |
-| `fault-unready` | `faultunready` | Pod mounts a Secret that does not exist and stays `Pending`. After 1 minute, T35: `installing` wait-startup returns `ErrPodPending` and enters `stopping` with reason `Unschedulable`. |
+| `ginit` / `gpull` / `applyenv` | same name | Hold an in-progress state. `ginit` is also installed while `faultpull` holds the download slot, then canceled from `pending`. |
+| `gcont` | `gcont` | `nodeSelector` `kubernetes.io/hostname: nosuchnode`. Install admission rejects it, so the lifecycle script does not use this chart. |
+| `fault-unready` | `faultunready` | Pod mounts a Secret that does not exist and stays `Pending`. After 1 minute, T35: `installing` wait-startup returns `ErrPodPending` and enters `stopping` with reason `Unschedulable`. The script installs it again for that same edge. |
 | `fault-hanginit` | `faulthanginit` | Container `sleep 3600`, no listen port, no failing probe. T46: sit in `initializing` until timeout. If it becomes `InitFailed` first, record the actual edge. |
-| `fault-slowhelm` | `faultslowhelm` | pre-install / pre-upgrade hook `sleep 2100` (35 minutes, longer than the repository 30-minute installing timeout). T45. |
+| `fault-slowhelm` | `faultslowhelm` | pre-install / pre-upgrade hook `sleep 2100` (35 minutes, longer than the repository 30-minute installing timeout). Required memory is 64Mi and the pod can schedule. T44 and T45. |
 | `fault-good-missimg` | `faultgood` 0.2.0 | Missing image, template still renders. Same 0.2.0 as `fault-good-upgrade`; upload only one of them at a time. T38. |
-| `fault-delete-hook` | `faultdelhook` | pre-delete hook `exit 1`. T42, and the cleanup uninstall failure in T36. |
+| `fault-delete-hook` | `faultdelhook` | pre-delete hook `exit 1`. The hook Job and the Deployment set `linkerd.io/inject: disabled` and `gateway.olares.io/shared-caller-outbound: "false"`, so mesh sidecars do not keep the Job active after the container exits. T42, and the cleanup uninstall failure in T36. |
 | `fault-mw` | `faultmw` | `olaresManifest.type: middleware`. T03. If upload rejects middleware, set `spec.type` to `middleware` once `installing` phase is `wait-launch`. |
 | `fault-gpu` | `faultgpu` | Manifest `requiredGpu: 1Gi`. The pod requests `nvidia.com/gpu: 64` and sets `gpu.bytetrade.io/app-pod-consume-policy: single`, so HAMi records `InsufficientGPU` when fewer GPUs are bound than requested. Deployment annotation `applications.app.bytetrade.io/gpu-inject: "false"` so the webhook does not rewrite that request down to one card. Stop reason is `HamiUnschedulable` in the stop-reason table. |
 
@@ -128,7 +129,7 @@ Every row must be entered, and must leave through the exits listed here. The ent
 | T01 | `empty-install` | no AM | `install` | `pending` | natural. `market install` creates the AM. |
 | T02 | `installs Pending through Running` | `pending` | tick through pull, expose-ports, validate, helm, scale-up, wait-startup, launch | `downloading` to `installing` to `initializing` to `running`; a further tick stays `running` | `fault-good`. Middleware may go `installing` straight to `running`; that edge is T03, not a substitute for T02. |
 | T03 | `mw-running` | `installing`, phase `wait-launch`, type `middleware` | WorkloadReady | `running` | `fault-mw` |
-| T44 | `keeps a fresh Installing state inside its deadline` | `installing` | tick after backdating `statusTime` by 1 minute | still `installing` | Park `holdinst` in `installing`, then backdate. With a 5-minute installing timeout, 1 minute is still inside the deadline. |
+| T44 | `keeps a fresh Installing state inside its deadline` | `installing` | tick after backdating `statusTime` by 1 minute | still `installing` | Install `fault-slowhelm`. The pre-install hook holds helm in `installing`. Backdate 1 minute. That is inside the installing deadline, so the state stays `installing`. Then T14 cancels it. |
 
 ### Steady operations
 
@@ -149,9 +150,9 @@ After the terminal state, `install` must be able to enter `pending` again (T77â€
 
 | ID | Test name | From | Trigger | To | How |
 |---|---|---|---|---|---|
-| T12 | `cancels Pending` | `pending` | `cancel`, then wait-ns completes | `pendingCanceling` to `pendingCanceled`, namespace deleted | Another app holds `downloading`, so this app stays in `pending`. |
+| T12 | `cancels Pending` | `pending` | `cancel`, then wait-ns completes | `pendingCanceling` to `pendingCanceled`, namespace deleted | `faultpull` holds `downloading`, so `ginit` stays in `pending`. Cancel it immediately. |
 | T13 | `cancels an in-progress download` | `downloading` | `cancel`, cancel the pull, then wait-ns | `downloadingCanceling` to `downloadingCanceled`, namespace deleted. A late pull callback after the terminal state must not move the state. | `fault-pull` or a large image. Cancel while the pull is in progress. |
-| T14 | `cancels an in-progress helm install` | `installing` | `cancel`, uninstall the release, then wait-ns | `installingCanceling` to `installingCanceled`, namespace deleted | `fault-slowhelm` or `holdinst`. Cancel after helm has started. |
+| T14 | `cancels an in-progress helm install` | `installing` | `cancel`, uninstall the release, then wait-ns | `installingCanceling` to `installingCanceled`, namespace deleted | `fault-slowhelm`. Cancel after helm has started. |
 
 ### Cancel that hands off to stop
 
@@ -214,7 +215,7 @@ Backdate by the repository timeout. After the test image shortens a timeout, bac
 
 | ID | Test name | From | Repository backdate | To | How |
 |---|---|---|---|---|---|
-| T45 | `times out a parked helm install` | `installing`, helm still held | 31m | `installingCanceling`, payload terminal `installFailed`, then `installFailed`, namespace deleted | `fault-slowhelm`, or backdate while helm is in progress. |
+| T45 | `times out a parked helm install` | `installing`, helm still held | 31m | `installingCanceling`, payload terminal `installFailed`, then `installFailed`, then `uninstalled` (T62, reason `InstallFailureCleanedUp`). Ending at `uninstalled` is expected. | `fault-slowhelm`, or backdate while helm is in progress. The wait accepts `installFailed`, `installingCancelFailed`, `installingCanceled`, `stopped`, or `uninstalled`. |
 | T46 | `times out a parked launch` | `initializing`, launch still held | 2h | `initializingCanceling` to `stopping` to `stopped` | `fault-hanginit`. Reason is `initializeCancelBySystem`, not `InitFailed`. |
 | T47 | `times out Stopping` | `stopping` | 31m | `stopFailed`, reason `StopTimedOut` | Hold scale-down with a namespace finalizer, then backdate. |
 | T48 | `times out Uninstalling` | `uninstalling` | 31m | `uninstallFailed`, reason `UninstallTimedOut` | Same, blocked in `wait-ns`. |
@@ -236,7 +237,7 @@ Backdate by the repository timeout. After the test image shortens a timeout, bac
 
 | ID | Test name | From | Trigger | To | How |
 |---|---|---|---|---|---|
-| T62 | `instfail-done` | `installFailed`, payload `install-failed.cleanup=done` | tick | `uninstalled` | Natural next tick after T34 cleanup, reason `InstallFailureCleanedUp`. Also: if cleanup is not done yet, backdate `statusTime` by 11 minutes, reason `InstallCleanupTimedOut`, and the state is still `uninstalled`. That second path is handler behavior. The integration-test edge only asserts cleanup done. |
+| T62 | `instfail-done` | `installFailed`, payload `install-failed.cleanup=done` | tick | `uninstalled` | Natural next tick after T34 or T45 cleanup, reason `InstallFailureCleanedUp`. Also: if cleanup is not done yet, backdate `statusTime` by 11 minutes, reason `InstallCleanupTimedOut`, and the state is still `uninstalled`. That second path is handler behavior. The integration-test edge only asserts cleanup done. |
 | T63 | `keeps ResumingCancelFailed terminal on Tick` | `resumingCancelFailed` | empty tick | still `resumingCancelFailed` | After T53, send nothing and reconcile once more. |
 
 ### Next operation from a terminal state
@@ -296,10 +297,10 @@ A change of phase inside `installing` does not change the state name and is not 
 |---|---|---|---|
 | expose-ports | `expose-ports` | `installingCanceling`, terminal `installFailed` | Record not tested when there is no natural fault. |
 | validate | `validate` | `installingCanceling`, terminal `installFailed` | A requirement rejected at submit time for exceeding cluster capacity never enters the lifecycle, so it does not count. |
-| helm-install | `helm-install` | usually T34; `stopping` when the adapter treats it as unschedulable | `fault-install`; unschedulable uses `holdinst` |
+| helm-install | `helm-install` | usually T34; `stopping` when the adapter treats it as unschedulable | `fault-install`. A hostname selector that matches no node is rejected before install, so it does not produce this phase. |
 | post-validate | `post-validate` | `stopping` | `stopdisk`, `stopmem`, `stopk8scpu`, and the same family. Reason matches the stop-reason table. |
 | scale-up | `scale-up` | `installingCanceling`, terminal `installFailed` | Record not tested when there is no natural fault. |
-| wait-startup | `wait-startup` | `stopping` when the pod is still `Pending` after 1 minute, or immediately when it is `Unschedulable` (`ErrPodPending` or `ErrServerSidePodPending`; `HamiUnschedulable` only changes the stop reason). `installingCanceling`, reason `StartUpFailed`, only when the error is not a pending error. | T35, `fault-unready`. Also `gcont` and `faultgpu`. |
+| wait-startup | `wait-startup` | `stopping` when the pod is still `Pending` after 1 minute, or immediately when it is `Unschedulable` (`ErrPodPending` or `ErrServerSidePodPending`; `HamiUnschedulable` only changes the stop reason). `installingCanceling`, reason `StartUpFailed`, only when the error is not a pending error. | T35, `fault-unready`, and `faultgpu`. A hostname selector that matches no node is rejected before install. |
 | wait-launch | `wait-launch` | success is T03 `running`. Failure enters `installingCanceling` without an installFailed terminal, and cleanup lands on the user-cancel terminal `installingCanceled`. | Failure uses a middleware chart that cannot start. If middleware cannot be uploaded, record not tested. |
 | cleanup | `cleanup` | `installFailed` | T36 |
 
@@ -392,10 +393,10 @@ When the state becomes `stopped`, the reason must be one of the stop reasons bel
 |---|---|---|
 | `StopByUser` | T04: `market stop` | `running -> stopping reason=StopRequested`, then `stopping -> stopped reason=StopByUser` |
 | `Evicted` | On a `running` pod, set `status.reason` to `Evicted` | The controller writes `stopping` / `Evicted`. Then `stopping -> stopped reason=Evicted`. |
-| `InitFailed` | `stopinit`: helm succeeds, the container exits immediately, and the failure signal lasts more than 5 minutes | `initializing` to `initializingCanceling`, then `stopping`, then `stopped`, and all three hops use reason `InitFailed`. This is a different edge from T46 `initializeCancelBySystem`. |
-| `Unschedulable` | `fault-unready`: the pod stays `Pending` because its Secret does not exist, and `WaitForStartUp` returns `ErrPodPending` after 1 minute. `gcont`: `nodeSelector` names a node that does not exist, so the pod is `Pending` with `PodScheduled=False` / `Unschedulable` and the same error returns on that observation. The same reason also comes from a permanently Pending pod after the app is up. | During install the next state is `stopping`. Terminal state `stopped`, reason `Unschedulable`. A leftover Pending pod blocks scale-down; delete it after asserting `stopping`, or the app becomes `stopFailed` after about 2 minutes. |
+| `InitFailed` | `stopinit`: helm succeeds, the container exits immediately, CrashLoopBackOff reaches 5 restarts, and that signal then lasts 5 minutes. The script waits 20 minutes. | `initializing` to `initializingCanceling`, then `stopping`, then `stopped`, and all three hops use reason `InitFailed`. This is a different edge from T46 `initializeCancelBySystem`. |
+| `Unschedulable` | `fault-unready`: the pod stays `Pending` because its Secret does not exist, and `WaitForStartUp` returns `ErrPodPending` after 1 minute. A hostname selector that matches no node is rejected at install admission and does not reach this reason. The same reason also comes from a permanently Pending pod after the app is up. | During install the next state is `stopping`. Terminal state `stopped`, reason `Unschedulable`. A leftover Pending pod blocks scale-down; delete it after asserting `stopping`, or the app becomes `stopFailed` after about 2 minutes. |
 | `HamiUnschedulable` | `faultgpu`. The pod requests 64 cards and sets consume policy `single`. HAMi records `InsufficientGPU` when fewer GPUs are bound than requested, and `WaitForStartUp` returns `ErrHamiUnschedulable`. If the event reason is `FailedScheduling`, record `Unschedulable`. That does not pass this row. | During install the next state is `stopping`, not `installingCanceling`. Terminal state `stopped`, reason `HamiUnschedulable`. |
-| `DiskPressure` / `SystemCPUPressure` / `SystemMemoryPressure` | Raise the requirement above the cluster's current headroom, but not so high that submit-time total capacity rejects it | `installing` to `stopping`, then `stopped`. The reason matches the resource that is actually short. |
+| `DiskPressure` / `SystemCPUPressure` / `SystemMemoryPressure` | Raise the requirement above the cluster's current headroom, but not so high that submit-time total capacity rejects it | `installing` to `stopping`, then `stopped`. The reason matches the resource that is actually short. `stopmem` is compared with live headroom at install admission. A 400 `Insufficient system memory. Unable to install the application...` is the expected `SystemMemoryPressure` result when that check rejects the install. |
 | `K8sRequestCPUPressure` / `K8sRequestMemoryPressure` | The pod request exceeds node allocatable, and requirement validation did not reject it first | Terminal state `stopped`, reason is one of these two. The emitted spelling is `K8sRequestCPUPressure`. |
 
 A stop reason that was not produced is not tested. A produced stop reason that does not match is a failure.

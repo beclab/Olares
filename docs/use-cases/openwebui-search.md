@@ -7,9 +7,9 @@ head:
   - - meta
     - name: keywords
       content: Olares, Open WebUI, web search, SearXNG, embedding, RAG
-app_version: "1.0.38"
-doc_version: "2.1"
-doc_updated: "2026-11-18"
+app_version: "1.0.56"
+doc_version: "2.2"
+doc_updated: "2026-12-21"
 ---
 
 # Enable web search in Open WebUI
@@ -58,7 +58,7 @@ Open WebUI connects directly to SearXNG for search results. Use the SearXNG entr
    ![SearXNG endpoint](/images/manual/use-cases/openwebui-searxng-shared-endpoint1.png#bordered){width=70%}
 
 3. In Open WebUI, open **Admin Panel** > **Settings**.
-4. On the left sidebar, find **Tools** and select **Web Search**.
+4. On the left sidebar, find **Capabilities** and select **Web Search**.
 5. Set the following fields:
 
    - **Web Search**: Enable.

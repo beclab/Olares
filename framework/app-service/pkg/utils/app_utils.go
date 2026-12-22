@@ -11,6 +11,7 @@ import (
 	"github.com/beclab/Olares/framework/app-service/pkg/constants"
 	"github.com/beclab/Olares/framework/app-service/pkg/users/userspace"
 	"github.com/beclab/api/pkg/generated/clientset/versioned"
+	"github.com/beclab/oac"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	ctrl "sigs.k8s.io/controller-runtime"
 )
@@ -32,6 +33,23 @@ func MatchVersion(version, constraint string) bool {
 	}
 
 	return c.Check(v)
+}
+
+// MatchOlaresVersion reports whether the cluster's Olares version meets an
+// app's system dependency range. It uses oac.OlaresVersionSatisfies, which
+// compares only the cluster's major.minor.patch, so a daily or rc build counts
+// as its release and Market, the source and app-service give the same answer.
+// An unknown (empty) cluster version passes, as MatchVersion has always done.
+func MatchOlaresVersion(olaresVersion, versionRange string) bool {
+	if len(olaresVersion) == 0 {
+		return true
+	}
+	ok, err := oac.OlaresVersionSatisfies(olaresVersion, versionRange)
+	if err != nil {
+		klog.Errorf("Failed to check olares version=%s against range=%s err=%v", olaresVersion, versionRange, err)
+		return false
+	}
+	return ok
 }
 
 // AppNamespace returns the namespace of an application.

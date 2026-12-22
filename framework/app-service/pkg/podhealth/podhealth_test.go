@@ -56,6 +56,180 @@ func TestRun_PodStatusTiers(t *testing.T) {
 	}
 }
 
+// crashLoopPod is one container between two CrashLoopBackOff waits: it
+// is running or has just exited, so it is not Waiting.
+func crashLoopPod(policy corev1.RestartPolicy, restarts int32, state corev1.ContainerState, last *corev1.ContainerStateTerminated, ready bool) corev1.Pod {
+	cs := corev1.ContainerStatus{Name: "c", RestartCount: restarts, State: state, Ready: ready}
+	if last != nil {
+		cs.LastTerminationState = corev1.ContainerState{Terminated: last}
+	}
+	return corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: "p"},
+		Spec:       corev1.PodSpec{RestartPolicy: policy, Containers: []corev1.Container{{Name: "c"}}},
+		Status:     corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{cs}},
+	}
+}
+
+func exited(code int32, at time.Time) *corev1.ContainerStateTerminated {
+	reason := "Completed"
+	if code != 0 {
+		reason = "Error"
+	}
+	return &corev1.ContainerStateTerminated{ExitCode: code, Reason: reason, FinishedAt: metav1.NewTime(at)}
+}
+
+// After each back-off the kubelet starts the container; it runs, exits,
+// and stays Terminated until the next sync writes CrashLoopBackOff
+// again (about 12s on a real node). Those ticks must keep reporting the
+// crash loop, or the grace window restarts every cycle. Back-off caps
+// at 5 minutes, the same as HardErrorGrace, so the signal would never
+// outlast its grace.
+func TestRun_CrashLoopBetweenBackOffs(t *testing.T) {
+	now := time.Date(2026, 12, 17, 3, 4, 30, 0, time.UTC)
+	ago := func(d time.Duration) time.Time { return now.Add(-d) }
+	running := func(d time.Duration) corev1.ContainerState {
+		return corev1.ContainerState{Running: &corev1.ContainerStateRunning{StartedAt: metav1.NewTime(ago(d))}}
+	}
+	terminated := func(t *corev1.ContainerStateTerminated) corev1.ContainerState {
+		return corev1.ContainerState{Terminated: t}
+	}
+
+	tests := []struct {
+		name   string
+		pod    corev1.Pod
+		wantOK bool
+	}{
+		{"just exited with code 0",
+			crashLoopPod(corev1.RestartPolicyAlways, 12, terminated(exited(0, ago(12*time.Second))), exited(0, ago(5*time.Minute)), false), true},
+		{"just exited with an error",
+			crashLoopPod("", 6, terminated(exited(1, ago(3*time.Second))), nil, false), true},
+		{"exit time not reported yet",
+			crashLoopPod(corev1.RestartPolicyAlways, 6, terminated(&corev1.ContainerStateTerminated{Reason: "Completed"}), nil, false), true},
+		{"running again, not ready, crashed 30s ago",
+			crashLoopPod(corev1.RestartPolicyAlways, 6, running(20*time.Second), exited(1, ago(30*time.Second)), false), true},
+		{"just started after a 5 minute back-off",
+			crashLoopPod(corev1.RestartPolicyAlways, 6, running(0), exited(1, ago(5*time.Minute)), false), true},
+		{"this attempt has been up for 2 minutes",
+			crashLoopPod(corev1.RestartPolicyAlways, 6, running(2*time.Minute), exited(1, ago(4*time.Minute)), false), false},
+		{"below the restart threshold",
+			crashLoopPod(corev1.RestartPolicyAlways, 4, terminated(exited(1, ago(3*time.Second))), nil, false), false},
+		{"recovered and ready",
+			crashLoopPod(corev1.RestartPolicyAlways, 6, running(20*time.Second), exited(1, ago(30*time.Second)), true), false},
+		{"running for longer than the back-off cap since the last crash",
+			crashLoopPod(corev1.RestartPolicyAlways, 6, running(7*time.Minute), exited(1, ago(7*time.Minute)), false), false},
+		{"exited long ago",
+			crashLoopPod(corev1.RestartPolicyAlways, 6, terminated(exited(1, ago(7*time.Minute))), nil, false), false},
+		{"OnFailure job that finally succeeded",
+			crashLoopPod(corev1.RestartPolicyOnFailure, 6, terminated(exited(0, ago(3*time.Second))), exited(1, ago(time.Minute)), false), false},
+		{"OnFailure job that failed again",
+			crashLoopPod(corev1.RestartPolicyOnFailure, 6, terminated(exited(1, ago(3*time.Second))), nil, false), true},
+		{"restartPolicy Never",
+			crashLoopPod(corev1.RestartPolicyNever, 6, terminated(exited(1, ago(3*time.Second))), nil, false), false},
+		{"waiting for another reason",
+			crashLoopPod(corev1.RestartPolicyAlways, 6, corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "ContainerCreating"}}, exited(1, ago(30*time.Second)), false), false},
+		{"running with no exit on record",
+			crashLoopPod(corev1.RestartPolicyAlways, 6, running(20*time.Second), nil, false), false},
+		{"running, last exit time missing",
+			crashLoopPod(corev1.RestartPolicyAlways, 6, running(20*time.Second), &corev1.ContainerStateTerminated{Reason: "Error", ExitCode: 1}, false), false},
+		{"no state reported",
+			crashLoopPod(corev1.RestartPolicyAlways, 6, corev1.ContainerState{}, nil, false), false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			sig, ok := Run(Input{Pods: []corev1.Pod{tt.pod}, Now: now})
+			if ok != tt.wantOK {
+				t.Fatalf("Run ok = %v (%+v), want %v", ok, sig, tt.wantOK)
+			}
+			if ok && (sig.Reason != ReasonCrashLoop || sig.Grace != HardErrorGrace) {
+				t.Fatalf("Run = %+v, want reason %s with grace %s", sig, ReasonCrashLoop, HardErrorGrace)
+			}
+		})
+	}
+}
+
+// An init container is rerun until it exits 0, whatever the pod's
+// restartPolicy. One that has succeeded stays Terminated for good.
+func TestRun_CrashLoopInitContainer(t *testing.T) {
+	now := time.Date(2026, 12, 17, 3, 4, 30, 0, time.UTC)
+	initPod := func(code int32, sidecar bool) corev1.Pod {
+		c := corev1.Container{Name: "init"}
+		if sidecar {
+			always := corev1.ContainerRestartPolicyAlways
+			c.RestartPolicy = &always
+		}
+		return corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{Name: "p"},
+			Spec:       corev1.PodSpec{RestartPolicy: corev1.RestartPolicyAlways, InitContainers: []corev1.Container{c}},
+			Status: corev1.PodStatus{InitContainerStatuses: []corev1.ContainerStatus{{
+				Name:         "init",
+				RestartCount: 6,
+				State:        corev1.ContainerState{Terminated: exited(code, now.Add(-3*time.Second))},
+			}}},
+		}
+	}
+	for _, tc := range []struct {
+		name    string
+		code    int32
+		sidecar bool
+		wantOK  bool
+	}{
+		{"failed init container is rerun", 1, false, true},
+		{"succeeded init container is done", 0, false, false},
+		{"sidecar init container restarts after exit 0", 0, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, ok := Run(Input{Pods: []corev1.Pod{initPod(tc.code, tc.sidecar)}, Now: now}); ok != tc.wantOK {
+				t.Fatalf("Run ok = %v, want %v", ok, tc.wantOK)
+			}
+		})
+	}
+
+	// An init container stays unready until it exits 0. One that has
+	// already been running for minutes is this attempt, not the gap
+	// between back-offs.
+	runningInit := initPod(1, false)
+	runningInit.Status.InitContainerStatuses[0].State = corev1.ContainerState{
+		Running: &corev1.ContainerStateRunning{StartedAt: metav1.NewTime(now.Add(-2 * time.Minute))},
+	}
+	runningInit.Status.InitContainerStatuses[0].LastTerminationState = corev1.ContainerState{
+		Terminated: exited(1, now.Add(-4*time.Minute)),
+	}
+	if _, ok := Run(Input{Pods: []corev1.Pod{runningInit}, Now: now}); ok {
+		t.Fatal("init container running for 2 minutes still counted as crash looping")
+	}
+}
+
+// One back-off cycle as seen on 197 for stopinit: the grace window
+// opened in CrashLoopBackOff must survive the run and exit in between.
+func TestRun_CrashLoopCycleKeepsGraceWindow(t *testing.T) {
+	now := time.Date(2026, 12, 17, 3, 4, 24, 0, time.UTC)
+	cycle := []corev1.ContainerStatus{
+		{Name: "c", RestartCount: 11, State: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "CrashLoopBackOff"}},
+			LastTerminationState: corev1.ContainerState{Terminated: exited(0, now.Add(-5*time.Minute))}},
+		{Name: "c", RestartCount: 12, State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{StartedAt: metav1.NewTime(now)}},
+			LastTerminationState: corev1.ContainerState{Terminated: exited(0, now.Add(-5*time.Minute))}},
+		{Name: "c", RestartCount: 12, State: corev1.ContainerState{Terminated: exited(0, now)},
+			LastTerminationState: corev1.ContainerState{Terminated: exited(0, now.Add(-5*time.Minute))}},
+		{Name: "c", RestartCount: 12, State: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "CrashLoopBackOff"}},
+			LastTerminationState: corev1.ContainerState{Terminated: exited(0, now)}},
+	}
+	var g GraceTracker
+	for i, cs := range cycle {
+		pod := corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{Name: "p"},
+			Spec:       corev1.PodSpec{Containers: []corev1.Container{{Name: "c"}}},
+			Status:     corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{cs}},
+		}
+		sig, ok := Run(Input{Pods: []corev1.Pod{pod}, Now: now.Add(time.Duration(i) * 6 * time.Second)})
+		if !ok {
+			t.Fatalf("tick %d (%+v): crash loop not detected; the grace window would restart", i, cs.State)
+		}
+		if _, _, started := g.Observe(sig, ok); started != (i == 0) {
+			t.Fatalf("tick %d: started = %v; only the first tick may open the window", i, started)
+		}
+	}
+}
+
 func TestRun_Unschedulable(t *testing.T) {
 	pod := corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{Name: "p"},

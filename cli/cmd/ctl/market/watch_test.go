@@ -279,9 +279,9 @@ func TestClassifierCancelBroadTerminalSet(t *testing.T) {
 		{"pendingCanceled", statusRow{State: "pendingCanceled", OpType: "install"}, "success"},
 		{"downloadingCanceled", statusRow{State: "downloadingCanceled", OpType: "install"}, "success"},
 		{"installingCanceled", statusRow{State: "installingCanceled", OpType: "install"}, "success"},
-		{"upgradingCanceled", statusRow{State: "upgradingCanceled", OpType: "upgrade"}, "success"},
-		{"applyingEnvCanceled", statusRow{State: "applyingEnvCanceled", OpType: "applyEnv"}, "success"},
-		{"resumingCanceled", statusRow{State: "resumingCanceled", OpType: "resume"}, "success"},
+		// app-service has no upgradingCanceled / applyingEnvCanceled /
+		// resumingCanceled: those cancels land in upgradeFailed, stopping
+		// or the prior stable state, all covered below.
 
 		// The new expansion: underlying op died terminally before /
 		// during cancel — cancel won by default, must not hang.

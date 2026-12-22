@@ -42,12 +42,12 @@ Before you begin, you need:
 
   | Used for | Model | How to get it |
   | :--- | :--- | :--- |
-  | Core agents | Qwen3.8-27B (llama.cpp) | Install from Market |
+  | Core agents | [Glimmer 1.5 NVFP4 (Basalt)](https://www.olares.com/market/app/market.olares/basaltmuseglimmer15nvfp4) | Install from Market |
   | Lightweight subagents | Qwen3.5-9B (Ollama) | [Create with an Ollama Engine Base app](llm-base-apps.md#create-a-new-model-instance) |
 
 Before configuring OMO, [connect both models to OpenCode](opencode.md#connect-to-a-custom-provider).
 
-On Router's **Default models** page, set Qwen3.8-27B (llama.cpp) as the default chat model. Use one OpenCode provider with ID `olares` and the Router Base URL. Add `default-chat` for core agents. For lightweight tasks, find Qwen3.5-9B in Router, copy its full **Model name**, and add that name as a second model under the same provider.
+On Router's **Default models** page, set Glimmer 1.5 NVFP4 (Basalt) as the default chat model. Use one OpenCode provider with ID `olares` and the Router Base URL. Add `default-chat` for core agents. For lightweight tasks, find Qwen3.5-9B in Router, copy its full **Model name**, and add that name as a second model under the same provider.
 
 In every example below, replace `<lightweight-model-name>` with that full Router model name, including its `Olares/` prefix. This pins lightweight tasks to Qwen3.5-9B while core agents follow the default chat model.
 
@@ -149,7 +149,7 @@ Configure `~/.config/opencode/oh-my-openagent.json` so OMO delegates work to you
 OMO uses models in two places:
 
 - **Main agent**: Select its model separately in the OpenCode model selector. This section does not change that selection.
-- **Subagents and task categories**: Assign Qwen3.8-27B to core agents and demanding tasks. Use Qwen3.5-9B for Explore, Librarian, and lightweight tasks.
+- **Subagents and task categories**: Assign Muse Glimmer 1.5 to core agents and demanding tasks. Use Qwen3.5-9B for Explore, Librarian, and lightweight tasks.
 
 :::tip Restart required
 Restart OpenCode after every edit to `oh-my-openagent.json` to apply the changes.
@@ -164,7 +164,7 @@ Restart OpenCode after every edit to `oh-my-openagent.json` to apply the changes
 
    a. Set each agent's `model` field. The value must include the provider prefix used in OpenCode, followed by the exact model name.
 
-   b. Assign Qwen3.8-27B to the core agents and Qwen3.5-9B to Explore and Librarian.
+   b. Assign Muse Glimmer 1.5 to the core agents and Qwen3.5-9B to Explore and Librarian.
 
    For example, using the `olares` provider and the two models configured above:
 
@@ -181,7 +181,7 @@ Restart OpenCode after every edit to `oh-my-openagent.json` to apply the changes
    }
    ```
 
-4. In the `categories` section, use Qwen3.5-9B for `quick` and `writing`. Use Qwen3.8-27B for the other categories. Keep the existing `fallback_models` entries unchanged. For example:
+4. In the `categories` section, use Qwen3.5-9B for `quick` and `writing`. Use Muse Glimmer 1.5 for the other categories. Keep the existing `fallback_models` entries unchanged. For example:
 
    ```jsonc
    {

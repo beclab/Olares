@@ -33,13 +33,11 @@ func (wh *Webhook) registrations() []registration {
 		{userValidatingWebhookName, "/user/validate", false, wh.CreateOrUpdateUserValidatingWebhook},
 		{applicationManagerValidatingWebhookName, "/applicationmanager/validate", false, wh.CreateOrUpdateApplicationManagerValidatingWebhook},
 		{argoResourceValidatingWebhookName, "/workflow/validate", false, wh.CreateOrUpdateArgoResourceValidatingWebhook},
-		{macvlanInitWebhookName, "/macvlan-init/inject", true, wh.CreateOrUpdateMacvlanInitMutatingWebhook},
-		{macvlanAnnotationWebhookName, "/macvlan-init/validate", false, wh.CreateOrUpdateMacvlanAnnotationValidatingWebhook},
 		{podArchWebhookName, "/podarch/inject", true, wh.CreateOrUpdatePodArchNodeSelectorMutatingWebhook},
 	}
 }
 
-// Register creates missing managed configurations and repairs target/CA drift.
+// Register creates missing configurations, upgrades versioned policies and repairs target/CA drift.
 // Unchanged configurations and third-party objects are never rewritten.
 func (wh *Webhook) Register(ctx context.Context) error {
 	clone := *wh
@@ -53,14 +51,6 @@ func (wh *Webhook) Register(ctx context.Context) error {
 		return fmt.Errorf("empty admission CA bundle")
 	}
 	for _, item := range wh.registrations() {
-		if item.name == macvlanAnnotationWebhookName {
-			// Keep the existing compatibility rule on API servers without CEL match conditions.
-			if info, err := wh.kubeClient.Discovery().ServerVersion(); err == nil {
-				if supported, err := admissionMatchConditionsSupported(info.GitVersion); err == nil && !supported {
-					continue
-				}
-			}
-		}
 		err := retry.RetryOnConflict(retry.DefaultBackoff, func() error {
 			needed, err := wh.registrationNeeded(ctx, item, ca)
 			if err != nil || !needed {
@@ -81,6 +71,14 @@ func (wh *Webhook) Register(ctx context.Context) error {
 		if err != nil {
 			return fmt.Errorf("register %s: %w", item.name, err)
 		}
+	}
+	// The fixed-MAC upgrade requires both the version annotation and the full
+	// admission policy, even when an earlier rollout already repaired the target.
+	if err := wh.CreateOrUpdateMacvlanInitMutatingWebhook(); err != nil {
+		return fmt.Errorf("register %s: %w", macvlanInitWebhookName, err)
+	}
+	if err := wh.CreateOrUpdateMacvlanAnnotationValidatingWebhook(); err != nil {
+		return fmt.Errorf("register %s: %w", macvlanAnnotationWebhookName, err)
 	}
 	// Read before deleting retired objects so steady-state checks perform no writes.
 	if _, err := wh.kubeClient.AdmissionregistrationV1().ValidatingWebhookConfigurations().Get(ctx, evictionWebhookName, metav1.GetOptions{}); err == nil {

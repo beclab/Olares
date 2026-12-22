@@ -29,7 +29,6 @@ type UserInfo struct {
 	CustomDomainCerts []*CertInfo
 	SSL               *SSLConfig
 	Apps              []*AppInfo
-	FileserverNodes   []*FileserverNodeInfo
 	MasterNodeCIDR    string
 }
 
@@ -57,12 +56,6 @@ type PortInfo struct {
 	ExposePort int32
 	Protocol   string
 }
-type FileserverNodeInfo struct {
-	NodeName string
-	PodIP    string
-	IsMaster bool
-}
-
 type CertInfo struct {
 	Domain   string
 	CertData string
@@ -106,13 +99,6 @@ func (r *Resources) DeepCopy() *Resources {
 					uc.CustomDomainCerts = append(uc.CustomDomainCerts, &cp)
 				}
 			}
-			if u.FileserverNodes != nil {
-				uc.FileserverNodes = make([]*FileserverNodeInfo, 0, len(u.FileserverNodes))
-				for _, fn := range u.FileserverNodes {
-					cp := *fn
-					uc.FileserverNodes = append(uc.FileserverNodes, &cp)
-				}
-			}
 			if u.SSL != nil {
 				cp := *u.SSL
 				uc.SSL = &cp
@@ -140,9 +126,6 @@ func (r *Resources) Sort() {
 		sort.Strings(u.ServerNameDomains)
 		sort.Slice(u.CustomDomainCerts, func(i, j int) bool {
 			return u.CustomDomainCerts[i].Domain < u.CustomDomainCerts[j].Domain
-		})
-		sort.Slice(u.FileserverNodes, func(i, j int) bool {
-			return u.FileserverNodes[i].NodeName < u.FileserverNodes[j].NodeName
 		})
 		sort.Slice(u.Apps, func(i, j int) bool {
 			return u.Apps[i].Name < u.Apps[j].Name

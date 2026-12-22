@@ -32,6 +32,13 @@ type AMStore interface {
 	// via apierrors.IsNotFound.
 	Get(ctx context.Context, name string) (*appv1.ApplicationManager, error)
 
+	// GetLive returns the AM from the API server when the adapter has a
+	// live reader, and from the same source as Get otherwise. A caller
+	// that is about to patch with the returned ResourceVersion must use
+	// this: Get is the cache, and a patch treats a cache version equal
+	// to the caller's version as current.
+	GetLive(ctx context.Context, name string) (*appv1.ApplicationManager, error)
+
 	// List enumerates all AMs. HANDLER-SAFE READ used exclusively by
 	// the Runner to compute domain.World.ClusterStats (e.g.
 	// DownloadingCount for the "at most one Downloading" guard).
@@ -61,7 +68,12 @@ type AMStore interface {
 	//     next Reconcile re-materializes World and re-runs the handler
 	//   * a DeepEqual-with-current short-circuit is enforced by the
 	//     adapter, not the caller
-	PatchStatus(ctx context.Context, name, curResourceVersion string, patch StatusPatch) error
+	//   * the returned ResourceVersion is the object's version after
+	//     the write. It equals curResourceVersion when nothing was
+	//     written: the patch changed no field, or shadow mode.
+	//   * a WriteNotSent error means the Patch request was not sent.
+	//     The caller's ResourceVersion is still current.
+	PatchStatus(ctx context.Context, name, curResourceVersion string, patch StatusPatch) (string, error)
 
 	// PatchSpecAndAnnotations updates spec fields and object-meta
 	// annotations under optimistic concurrency. RUNNER-ONLY WRITE.
@@ -73,8 +85,11 @@ type AMStore interface {
 	//   * installing_app.go:76 persisting expose-port assignment
 	//   * suspending_app.go stop-all annotation flip
 	// Any new spec write requires reviewer sign-off.
+	//
+	// Returns the object's ResourceVersion after the write, with the
+	// same meaning as PatchStatus.
 	PatchSpecAndAnnotations(ctx context.Context, name, curResourceVersion string,
-		spec *SpecPatch, ann *AnnotationPatch) error
+		spec *SpecPatch, ann *AnnotationPatch) (string, error)
 
 	// UpdateFull replaces the entire AM object using an Update RPC.
 	// RUNNER-ONLY WRITE. Kept as an escape hatch for the

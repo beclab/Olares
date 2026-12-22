@@ -29,6 +29,7 @@ import (
 	"helm.sh/helm/v3/pkg/action"
 	"helm.sh/helm/v3/pkg/chart"
 	"helm.sh/helm/v3/pkg/repo"
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -707,90 +708,55 @@ func TryToGetAppdataDirFromDeployment(ctx context.Context, namespace, name, owne
 		appDataPath += "/"
 	}
 
-	deploymentName := name
-	deployment, err := clientset.AppsV1().Deployments(namespace).
-		Get(context.Background(), deploymentName, metav1.GetOptions{})
+	// Host paths often live on a sibling workload. source mounts Data on
+	// source-server, while the Deployment named source has no volumes.
+	deployments, err := clientset.AppsV1().Deployments(namespace).List(ctx, metav1.ListOptions{})
 	if err != nil {
-		if apierrors.IsNotFound(err) {
-			return tryToGetAppdataDirFromSts(ctx, namespace, deploymentName, appCachePath, appDataPath)
-		}
 		return
 	}
-	appDirSet := sets.NewString()
-	for _, v := range deployment.Spec.Template.Spec.Volumes {
-		if v.HostPath != nil && strings.HasPrefix(v.HostPath.Path, appCachePath) && len(v.HostPath.Path) > len(appCachePath) {
-			appDir := GetFirstSubDir(v.HostPath.Path, appCachePath)
-			if appDir != "" {
-				if appDirSet.Has(appDir) {
-					continue
-				}
-				appCacheDirs = append(appCacheDirs, appDir)
-				appDirSet.Insert(appDir)
-			}
-		}
+	statefulSets, err := clientset.AppsV1().StatefulSets(namespace).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return
 	}
-	if appData {
-		appDirSet := sets.NewString()
-
-		for _, v := range deployment.Spec.Template.Spec.Volumes {
-			if v.HostPath != nil && strings.HasPrefix(v.HostPath.Path, appDataPath) && len(v.HostPath.Path) > len(appDataPath) {
-				appDir := GetFirstSubDir(v.HostPath.Path, appDataPath)
-				if appDir != "" {
-					if appDirSet.Has(appDir) {
-						continue
-					}
-					appDataDirs = append(appDataDirs, appDir)
-					appDirSet.Insert(appDir)
-				}
-			}
-		}
-	}
+	appCacheDirs, appDataDirs = collectAppHostDirs(deployments.Items, statefulSets.Items, appCachePath, appDataPath, appData)
+	klog.Infof("app %s host dirs cache=%v data=%v includeData=%v", name, appCacheDirs, appDataDirs, appData)
 	return appCacheDirs, appDataDirs, nil
 }
 
-func tryToGetAppdataDirFromSts(ctx context.Context, namespace, stsName, appCacheDir, appDataDir string) (appCacheDirs []string, appDataDirs []string, err error) {
-	config, err := ctrl.GetConfig()
-	if err != nil {
-		return
-	}
-	clientset, err := kubernetes.NewForConfig(config)
-	if err != nil {
-		return
-	}
-
-	sts, err := clientset.AppsV1().StatefulSets(namespace).
-		Get(ctx, stsName, metav1.GetOptions{})
-	if err != nil {
-		return
-	}
-	appDirSet := sets.NewString()
-	for _, v := range sts.Spec.Template.Spec.Volumes {
-		if v.HostPath != nil && strings.HasPrefix(v.HostPath.Path, appCacheDir) && len(v.HostPath.Path) > len(appCacheDir) {
-			appDir := GetFirstSubDir(v.HostPath.Path, appCacheDir)
-			if appDir != "" {
-				if appDirSet.Has(appDir) {
-					continue
-				}
-				appCacheDirs = append(appCacheDirs, appDir)
-				appDirSet.Insert(appDir)
+// collectAppHostDirs returns the first path segment under the cache and,
+// when includeData is set, Data host roots mounted by any of these workloads.
+func collectAppHostDirs(deployments []appsv1.Deployment, statefulSets []appsv1.StatefulSet, cachePath, dataPath string, includeData bool) (cacheDirs, dataDirs []string) {
+	cacheSeen := sets.NewString()
+	dataSeen := sets.NewString()
+	add := func(volumes []corev1.Volume) {
+		for _, v := range volumes {
+			if dir := hostPathSubdir(v, cachePath); dir != "" && !cacheSeen.Has(dir) {
+				cacheSeen.Insert(dir)
+				cacheDirs = append(cacheDirs, dir)
+			}
+			if !includeData {
+				continue
+			}
+			if dir := hostPathSubdir(v, dataPath); dir != "" && !dataSeen.Has(dir) {
+				dataSeen.Insert(dir)
+				dataDirs = append(dataDirs, dir)
 			}
 		}
 	}
-	appDirSet = sets.NewString()
-
-	for _, v := range sts.Spec.Template.Spec.Volumes {
-		if v.HostPath != nil && strings.HasPrefix(v.HostPath.Path, appDataDir) && len(v.HostPath.Path) > len(appDataDir) {
-			appDir := GetFirstSubDir(v.HostPath.Path, appDataDir)
-			if appDir != "" {
-				if appDirSet.Has(appDir) {
-					continue
-				}
-				appDataDirs = append(appDataDirs, appDir)
-				appDirSet.Insert(appDir)
-			}
-		}
+	for i := range deployments {
+		add(deployments[i].Spec.Template.Spec.Volumes)
 	}
-	return appCacheDirs, appDataDirs, nil
+	for i := range statefulSets {
+		add(statefulSets[i].Spec.Template.Spec.Volumes)
+	}
+	return cacheDirs, dataDirs
+}
+
+func hostPathSubdir(v corev1.Volume, base string) string {
+	if v.HostPath == nil {
+		return ""
+	}
+	return GetFirstSubDir(v.HostPath.Path, base)
 }
 
 func GetFirstSubDir(fullPath, basePath string) string {

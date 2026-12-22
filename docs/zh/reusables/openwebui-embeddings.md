@@ -9,7 +9,7 @@ Open WebUI 使用嵌入模型将文档文本转换成向量，以便检索。`de
 2. <!--@include: ./ai-service-connections.md#router-openai-base-url-->
 
 3. 在 Open WebUI 中点击头像图标，进入 **Admin Panel** > **Settings**。
-4. 在左侧边栏找到 **Tools**，选择 **Documents**。
+4. 在左侧边栏找到 **Capabilities**，选择 **Documents**。
 5. 在 **Embedding** 区域填写以下设置：
 
    | 字段 | 值 |
@@ -17,9 +17,10 @@ Open WebUI 使用嵌入模型将文档文本转换成向量，以便检索。`de
    | **Embedding Model Engine** | **OpenAI** |
    | **API Base URL** | 步骤 2 中的 Router Base URL，包含 `/v1` |
    | **Embedding Model** | `default-embedding` |
+   | **Embedding Concurrent Requests** | `1` |
 
-   如果 API 密钥字段要求必填，填写 `olares`。
+   如果 API 密钥字段要求必填，填写 `olares`。将并发请求数设为 `1`，可避免批量处理文档时同时向本地模型发送过多请求。
 
-6. 滚动到页面底部，点击右下角的 **Reindex** 以应用更改。
-7. 点击 **Save**。
+6. 点击 **Save**。
+7. 如果已有文档使用其他嵌入模型建立了索引，滚动到 **Danger Zone**，点击 **Reindex Vectors** 旁的 **Reindex** 并确认。等待显示 **Reindex complete** 后，再检索这些文档。
 <!-- #endregion configure-embeddings -->

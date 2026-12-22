@@ -85,8 +85,8 @@ func TestDesiredSharedRouteSecurityPolicyJWTAuthn(t *testing.T) {
 	if claimMap["claim"] != CallerJWTViewerClaim || claimMap["header"] != CallerJWTViewerHeader {
 		t.Fatalf("claimToHeaders[0] = %#v", claimMap)
 	}
-	// The verified viewer is written to X-CALLER-USER after JWT authn; a caller's
-	// own X-BFL-USER is no longer the platform identity header on this path.
+	// The verified viewer is written to X-CALLER-USER after JWT authn.
+	// Client-supplied X-BFL-USER is stripped on the gateway and not rewritten.
 	if claimMap["header"] != "X-CALLER-USER" {
 		t.Fatalf("viewer header must be X-CALLER-USER, got %#v", claimMap["header"])
 	}

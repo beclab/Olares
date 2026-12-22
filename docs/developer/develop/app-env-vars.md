@@ -150,6 +150,8 @@ The following table lists system-level environment variables that can be referen
 | Variable | Type | Default | Editable | Required | Description |
 | --- | --- | --- | --- | --- | --- |
 | `OLARES_SYSTEM_REMOTE_SERVICE` | `url` | `https://api.olares.com` | Yes | Yes | Remote service endpoint for Olares, such as Market and Olares Space. |
+| `OLARES_SYSTEM_DID_SERVICE` | `url` | None | Yes | No | DID resolution endpoint used by olaresd. Falls back to `OLARES_SYSTEM_REMOTE_SERVICE` when empty. |
+| `OLARES_SYSTEM_CERT_SERVICE` | `url` | None | Yes | No | Certificate service endpoint used by BFL. Falls back to `OLARES_SYSTEM_REMOTE_SERVICE` when empty. |
 | `OLARES_SYSTEM_CDN_SERVICE` | `url` | `https://cdn.olares.com` | Yes | Yes | CDN endpoint for system resources. |
 | `OLARES_SYSTEM_DOCKERHUB_SERVICE` | `url` | None | Yes | No | Docker Hub mirror or accelerator endpoint. |
 | `OLARES_SYSTEM_ROOT_PATH` | `string` | `/olares` | No | Yes | Olares root directory path. |

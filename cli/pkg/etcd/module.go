@@ -170,14 +170,10 @@ func (i *InstallETCDBinaryModule) Init() {
 	}
 
 	generateETCDService := &task.RemoteTask{
-		Name:  "GenerateETCDService",
-		Desc:  "Generate etcd service",
-		Hosts: i.Runtime.GetHostsByRole(common.ETCD),
-		Action: &action.Template{
-			Name:     "GenerateETCDService",
-			Template: templates.ETCDService,
-			Dst:      "/etc/systemd/system/etcd.service",
-		},
+		Name:     "GenerateETCDService",
+		Desc:     "Generate etcd service",
+		Hosts:    i.Runtime.GetHostsByRole(common.ETCD),
+		Action:   etcdServiceTemplate(i.KubeConf),
 		Parallel: true,
 		Retry:    1,
 	}

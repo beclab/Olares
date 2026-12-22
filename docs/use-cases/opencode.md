@@ -6,7 +6,7 @@ description: Set up OpenCode on Olares to run an AI coding agent. Connect it to 
 head:
   - - meta
     - name: keywords
-      content: Olares, OpenCode, AI coding agent, Qwen3.8, OpenAI, ChatGPT, self-hosted, code generation, TUI
+      content: Olares, OpenCode, AI coding agent, Muse Glimmer 1.5, OpenAI, ChatGPT, self-hosted, code generation, TUI
 app_version: "1.0.11"
 doc_version: "1.4"
 doc_updated: "2026-11-18"
@@ -40,7 +40,7 @@ Before you begin, you need:
 
    | Usage | Requirements |
    | :--- | :--- |
-   | Browser with a local model | Qwen3.8-27B (llama.cpp) installed from Market |
+   | Browser with a local model | [Glimmer 1.5 NVFP4 (Basalt)](https://www.olares.com/market/app/market.olares/basaltmuseglimmer15nvfp4) installed from Market |
    | Browser with OpenAI | A ChatGPT Plus/Pro account or an OpenAI API key |
    | OpenCode CLI on your computer | A default chat model configured in Router and a Router-issued API key. |
 
@@ -63,14 +63,14 @@ After installation, you will see two icons on Launchpad:
 
 For a multi-model [oh-my-openagent](opencode-omo.md) setup, add each model's full ID under the same Router provider to configure settings such as concurrency separately.
 
-In this example, OpenCode connects to Qwen3.8-27B using the OpenAI-compatible API format:
+In this example, OpenCode connects to Muse Glimmer 1.5 using the OpenAI-compatible API format:
 
-1. Open Router from Launchpad. On **Default models**, set Qwen3.8-27B (llama.cpp) as the default chat model and wait until `default-chat` shows **Callable**.
+1. Open Router from Launchpad. On **Default models**, set Glimmer 1.5 NVFP4 (Basalt) as the default chat model and wait until `default-chat` shows **Callable**.
 2. <!--@include: ../reusables/ai-service-connections.md#router-openai-base-url-->
 
 ### Connect to a custom provider
 
-Add Qwen3.8-27B as a custom provider in OpenCode.
+Add Muse Glimmer 1.5 as a custom provider in OpenCode.
 
 1. In OpenCode, click <i class="material-symbols-outlined">settings</i> in the bottom-left corner.
    ![Open OpenCode settings](/images/manual/use-cases/opencode-settings.png#bordered)
@@ -287,7 +287,7 @@ This optional workflow installs OpenCode CLI on your computer and connects it to
 
 ### Get Router connection details
 
-1. Open Router and set Qwen3.8-27B (llama.cpp) as the default chat model on **Default models**. Then find the model on **LLM** and click **View connection example**.
+1. Open Router and set Glimmer 1.5 NVFP4 (Basalt) as the default chat model on **Default models**. Then find the model on **LLM** and click **View connection example**.
 2. In **How to call this model**, select **Devices in LAN** or **Remote** and copy the Base URL.
 3. Create a key on **API keys** for OpenCode on your computer. A VPN connection does not replace this key.
 

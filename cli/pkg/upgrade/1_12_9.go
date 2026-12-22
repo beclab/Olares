@@ -42,6 +42,7 @@ func (u upgrader_1_12_9) PrepareForUpgrade() []task.Interface {
 func (u upgrader_1_12_9) UpgradeSystemComponents() []task.Interface {
 	tasks := upgradePrometheus()
 	tasks = append(tasks, memoryPolicyClusterTasks()...)
+	tasks = append(tasks, regenerateEtcdConfigTask())
 	tasks = append(tasks, upgradeNodeExporter()...)
 	tasks = append(tasks, u.upgraderBase.systemComponentTasks(autheliaReadyTask())...)
 	tasks = append(tasks, fixedMACTasks()...)
@@ -49,9 +50,10 @@ func (u upgrader_1_12_9) UpgradeSystemComponents() []task.Interface {
 	return tasks
 }
 
-// Apply reclaim and kubelet settings on each upgraded node.
+// Apply host settings on each upgraded node.
 func (u upgrader_1_12_9) PostUpgradeNode() []task.Interface {
-	return append(memoryPolicyNodeTasks(), u.upgraderBase.PostUpgradeNode()...)
+	tasks := append(memoryPolicyNodeTasks(), hostLogrotateTask())
+	return append(tasks, u.upgraderBase.PostUpgradeNode()...)
 }
 
 // The device migration runs once every component, including each user's

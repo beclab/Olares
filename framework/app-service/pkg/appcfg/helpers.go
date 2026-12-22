@@ -161,14 +161,11 @@ func GenEntranceURL(ctx context.Context, app *Application) ([]Entrance, error) {
 		}
 
 		appid := strings.ToLower(strings.TrimSpace(app.Spec.Appid))
-		apiEntrances := make([]*appv1alpha1.Entrance, len(app.Spec.Entrances))
-		for k := range app.Spec.Entrances {
-			entrance := app.Spec.Entrances[k]
-			apiEntrances[k] = &entrance
-		}
+		prefixes := appv1alpha1.Entrances(app.Spec.Entrances).EffectivePrefixes(appid)
 		for i := range app.Spec.Entrances {
-			prefix := appv1alpha1.ResolveEntranceIDWithDefaultThirdLevelDomainOverride(apiEntrances, i, appid, appDomainConfigs)
-			app.Spec.Entrances[i].URL = fmt.Sprintf("%s.%s", prefix, zone)
+			entrance := &app.Spec.Entrances[i]
+			prefix := appv1alpha1.ApplyDefaultThirdLevelDomainOverride(entrance.Name, prefixes[i], appDomainConfigs)
+			entrance.URL = fmt.Sprintf("%s.%s", prefix, zone)
 		}
 	}
 	return app.Spec.Entrances, nil

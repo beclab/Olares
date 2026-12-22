@@ -10,6 +10,11 @@ metadata:
 spec:
   backoffLimit: 0
   template:
+    metadata:
+      labels:
+        gateway.olares.io/shared-caller-outbound: "false"
+      annotations:
+        linkerd.io/inject: disabled
     spec:
       restartPolicy: Never
       containers:
@@ -31,6 +36,9 @@ spec:
     metadata:
       labels:
         app: faultdelhook
+        gateway.olares.io/shared-caller-outbound: "false"
+      annotations:
+        linkerd.io/inject: disabled
     spec:
       affinity:
         nodeAffinity:

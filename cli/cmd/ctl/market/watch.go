@@ -9,6 +9,9 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	appsv1 "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
+	"github.com/beclab/api/pkg/applifecycle"
 )
 
 // watchOp is the lifecycle the user-facing CLI command kicked off and that we
@@ -33,41 +36,20 @@ const (
 	watchStatus watchOp = "status"
 )
 
-// State classification mirrors apps/packages/app/src/constant/config.ts.
-// progressingStates are merely informational — we never declare them
-// terminal; their main use is so a future caller could ask "is this row
-// still in motion?". The terminal classification is done per-op via
-// successSet / failureSet on watchTarget.
+// State classification comes from github.com/beclab/api/pkg/applifecycle, the
+// table app-service's state machine is built on, so it cannot drift from what
+// the backend reports. (It used to mirror the frontend's config.ts by hand and
+// had drifted: three cancel-failed states were missing, so a failed cancel in
+// one of them was only noticed at --watch-timeout.) Retired spellings older
+// app-service releases still report are included. The terminal classification
+// is done per-op via successSet / failureSet on watchTarget.
 var (
-	canceledStates = map[string]bool{
-		"pendingCanceled":      true,
-		"downloadingCanceled":  true,
-		"installingCanceled":   true,
-		"initializingCanceled": true,
-		"upgradingCanceled":    true,
-		"applyingEnvCanceled":  true,
-		"resumingCanceled":     true,
-	}
-
-	cancelFailedStates = map[string]bool{
-		"pendingCancelFailed":     true,
-		"downloadingCancelFailed": true,
-		"installingCancelFailed":  true,
-		"upgradingCancelFailed":   true,
-		"applyingEnvCancelFailed": true,
-		"resumingCancelFailed":    true,
-	}
-
-	operationFailedStates = map[string]bool{
-		"downloadFailed":  true,
-		"installFailed":   true,
-		"uninstallFailed": true,
-		"upgradeFailed":   true,
-		"stopFailed":      true,
-		"resumeFailed":    true,
-		"applyEnvFailed":  true,
-		"failed":          true,
-	}
+	canceledStates        = statesInClass(applifecycle.Canceled)
+	cancelFailedStates    = statesInClass(applifecycle.CancelFailed)
+	operationFailedStates = withStates(statesInClass(applifecycle.Failed),
+		// "failed" is a generic failure some code paths report; it is not
+		// an ApplicationManager state of the lifecycle table.
+		string(appsv1.Failed))
 
 	// upgradeCanceledReasons are the two Status.Reason tags app-service
 	// stamps when an upgrade is cancelled — by the user through
@@ -761,4 +743,27 @@ func runWithWatch(opts *MarketOptions, mc *MarketClient, accepted OperationResul
 		opts.printResult(final)
 	}
 	return nil
+}
+
+// statesInClass returns every state, current or retired, that has class c.
+func statesInClass(c applifecycle.Class) map[string]bool {
+	out := map[string]bool{}
+	for _, s := range applifecycle.States() {
+		if applifecycle.ClassOf(s).Has(c) {
+			out[string(s)] = true
+		}
+	}
+	for _, r := range applifecycle.Retired() {
+		if applifecycle.ClassOf(r.State).Has(c) {
+			out[string(r.State)] = true
+		}
+	}
+	return out
+}
+
+func withStates(set map[string]bool, states ...string) map[string]bool {
+	for _, s := range states {
+		set[s] = true
+	}
+	return set
 }

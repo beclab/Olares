@@ -10,7 +10,9 @@ func TestMatchVersion(t *testing.T) {
 		constraint string
 		expected   bool
 	}{
-		{"latest", ">=0.3.2-beta.2", true},
+		// A version that is not semver never matches: MatchVersion guards
+		// against downgrades (prepare_upgrade.go), so "latest" must not pass.
+		{"latest", ">=0.3.2-beta.2", false},
 		{"1.0.0", "1.0.0", true},
 		{"1.0.0", ">=1.0.0", true},
 		{"1.0.0", ">1.0.0", false},

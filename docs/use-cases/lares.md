@@ -28,7 +28,7 @@ In this guide, you will learn how to:
 
 - Olares 1.12.7 or later.
 - Lares 0.26.60 and Router installed from Market.
-- A chat model that supports tool calls, installed and available in Router. This guide uses Qwen4-35B-A3B UD-IQ4_XS.
+- A chat model that supports tool calls, installed and available in Router. This guide uses [Glimmer 1.5 NVFP4 (Basalt)](https://www.olares.com/market/app/market.olares/basaltmuseglimmer15nvfp4).
 
 ## Understand how Lares connects to Olares
 
@@ -45,7 +45,7 @@ Router supplies the model, while Lares decides when to call an available tool. Y
 ## Prepare the model
 
 1. Open Router from Launchpad and go to **Default models**.
-2. Select Qwen4-35B-A3B UD-IQ4_XS, or another tool-capable model, as the default chat model.
+2. Select Glimmer 1.5 NVFP4 (Basalt), or another tool-capable model, as the default chat model.
 3. Confirm the model shows **Callable** before opening Lares.
 
 If you use another model, check that it supports tool calls. A chat-only model can answer questions but cannot reliably operate Olares or a connected MCP server.

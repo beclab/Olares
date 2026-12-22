@@ -35,7 +35,7 @@ Before you begin, you need:
 
   | Model type | Model | How to get it |
   | :--- | :--- | :--- |
-  | Chat | Qwen3.8-27B (llama.cpp) | Install from Market |
+  | Chat | [Glimmer 1.5 NVFP4 (Basalt)](https://www.olares.com/market/app/market.olares/basaltmuseglimmer15nvfp4) | Install from Market |
 
 ## Install DeerFlow 2.0
 
@@ -50,7 +50,7 @@ DeerFlow 2.0 uses a `config.yaml` file for its core configuration. To connect it
 
 ### Get model connection details
 
-1. Open Router from Launchpad. On **Default models**, set Qwen3.8-27B (llama.cpp) as the default chat model and wait until `default-chat` shows **Callable**.
+1. Open Router from Launchpad. On **Default models**, set Glimmer 1.5 NVFP4 (Basalt) as the default chat model and wait until `default-chat` shows **Callable**.
 2. <!--@include: ../reusables/ai-service-connections.md#router-openai-base-url-->
 
 ### Edit config.yaml
@@ -62,7 +62,7 @@ DeerFlow 2.0 uses a `config.yaml` file for its core configuration. To connect it
    ```yaml
    models:
      - name: default-chat      # Unique identifier for the model
-       display_name: Qwen3.8-27B      # Name shown in the UI
+       display_name: Muse Glimmer 1.5      # Name shown in the UI
        use: langchain_openai:ChatOpenAI      # LangChain class for OpenAI-compatible APIs
        model: default-chat      # Model ID
        api_key: olares      # Use any non-empty text

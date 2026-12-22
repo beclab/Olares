@@ -150,6 +150,10 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
                   link: "/zh/use-cases/openmausbot",
                 },
                 {
+                  text: "Rerun",
+                  link: "/zh/use-cases/rerun",
+                },
+                {
                   text: "Claude Code",
                   link: "/zh/use-cases/claude-code",
                 },
@@ -388,20 +392,12 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
               ],
             },
             {
-              text: "音频",
+              text: "音乐",
               collapsed: true,
               items: [
                 {
-                  text: "IndexTTS2",
-                  link: "/zh/use-cases/indextts2",
-                },
-                {
-                  text: "Speaches",
-                  link: "/zh/use-cases/speaches",
-                },
-                {
-                  text: "Whisper-WebUI",
-                  link: "/zh/use-cases/whisper-webui",
+                  text: "ACE Music",
+                  link: "/zh/use-cases/ace-music",
                 },
                 {
                   text: "YuE2 Studio",
@@ -413,6 +409,32 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
                       link: "/zh/use-cases/yue2-studio-mcp-auth",
                     },
                   ],
+                },
+              ],
+            },
+            {
+              text: "音频",
+              collapsed: true,
+              items: [
+                {
+                  text: "Breeze TTS 2",
+                  link: "/zh/use-cases/breeze-tts",
+                },
+                {
+                  text: "IndexTTS2",
+                  link: "/zh/use-cases/indextts2",
+                },
+                {
+                  text: "Qwen3-TTS",
+                  link: "/zh/use-cases/qwen3-tts",
+                },
+                {
+                  text: "Speaches",
+                  link: "/zh/use-cases/speaches",
+                },
+                {
+                  text: "Whisper-WebUI",
+                  link: "/zh/use-cases/whisper-webui",
                 },
               ],
             },
@@ -591,12 +613,20 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
               link: "/zh/use-cases/excalidraw",
             },
             {
+              text: "Global Situation Dashboard",
+              link: "/zh/use-cases/global-situation-dashboard",
+            },
+            {
               text: "Karakeep",
               link: "/zh/use-cases/karakeep",
             },
             {
               text: "Linkwarden",
               link: "/zh/use-cases/linkwarden",
+            },
+            {
+              text: "Mautic",
+              link: "/zh/use-cases/mautic",
             },
             {
               text: "n8n",

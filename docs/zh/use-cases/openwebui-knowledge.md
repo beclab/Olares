@@ -6,10 +6,10 @@ description: 在 Olares 上通过 Open WebUI 上传文档并创建知识库，�
 head:
   - - meta
     - name: keywords
-      content: Olares, Open WebUI, 知识库, RAG, 文档上传, PDF
-app_version: "1.0.38"
-doc_version: "2.1"
-doc_updated: "2026-11-18"
+      content: Olares, Open WebUI, 知识库, RAG, 文档上传, PDF, 混合检索, 重排序
+app_version: "1.0.56"
+doc_version: "2.2"
+doc_updated: "2026-12-21"
 ---
 
 :::warning
@@ -29,6 +29,7 @@ Open WebUI 支持检索增强生成（RAG），可帮助本地 AI 模型基于�
 在本指南中，你将学习如何：
 
 - 配置嵌入模型来处理文档文本。
+- （可选）配置混合检索和重排序，筛选与问题相关的段落。
 - 在聊天会话中上传并分析单个文档。
 - 构建和管理持久知识库。
 - （可选）为复杂文档版式配置高级内容提取引擎。
@@ -48,6 +49,32 @@ Open WebUI 支持检索增强生成（RAG），可帮助本地 AI 模型基于�
 ## 配置嵌入模型
 
 <!--@include: ../reusables/openwebui-embeddings.md#configure-embeddings-->
+
+## （可选）配置检索和重排序 {#configure-retrieval-and-reranking}
+
+混合检索结合关键词检索和向量检索来查找候选段落。重排序模型会根据段落与问题的相关性重新排序，再将选中的段落交给聊天模型。
+
+1. 从应用市场安装一个重排序模型，例如 **BGE-Reranker-v2-m3**。如需使用其他模型，也可以[通过 Engine Base 部署](llm-base-apps.md)。
+2. 打开 **Router** > **Default models**，将该模型设为默认重排序模型。等待 `default-rerank` 显示 **Callable**。
+3. 在 Open WebUI 中，前往 **Admin Panel** > **Settings**，在 **Capabilities** 下选择 **Documents**。
+4. 在 **Retrieval** 区域填写以下设置。这组配置从候选段落中保留重排序后排名最高的三个段落：
+
+   | 字段 | 值 |
+   | :--- | :--- |
+   | **Full Text Threshold (Characters)** | `0`，使短文档也使用检索 |
+   | **Always Use Full Text** | 关闭 |
+   | **Hybrid Search** | 开启 |
+   | **Reranking Engine** | **External** |
+   | **API Base URL** | 将前面配置的 Router Base URL 末尾的 `/v1` 改为 `/v1/rerank`，例如 `https://router.laresprime.olares.com/v1/rerank` |
+   | **API Key** | 留空。如果字段要求必填，填写 `olares` |
+   | **Reranking Model** | `default-rerank` |
+   | **Top K** | `10`，每次检索返回的候选段落数 |
+   | **Top K Reranker** | `3`，重排序后保留的段落数 |
+
+   将示例 URL 中的域名替换为你的 Router 域名，保留完整的 `/v1/rerank` 路径。其他检索选项保持默认值。
+
+5. 点击 **Save**。启用混合检索或更换重排序模型无需重建文档索引。
+6. 在聊天中附加文档或知识库后，保持附件的 **Full text** 选项关闭，以使用检索。你可以在 **Router** > **Usage** 中按 **Rerank** 筛选，查看调用的模型和请求状态。
 
 ## 分析单个文档
 
@@ -118,7 +145,7 @@ PaddleOCR 需要更多 GPU VRAM，处理文档也比默认引擎更慢。仅在�
    b. 点击 **PaddleOCR**，然后复制端点 URL。例如：`https://17b4c78a.laresprime.olares.com`。
 
 3. 在 Open WebUI 中，前往 **Admin Panel** > **Settings**。
-4. 在左侧边栏中，找到 **Tools** 部分，然后选择 **Documents**。
+4. 在左侧边栏中，找到 **Capabilities** 部分，然后选择 **Documents**。
 5. 在 **Content Extraction** 区域中，按如下方式配置：
 
    a. **Content Extraction Engine**：在下拉列表中选择 **PaddleOCR-vl**。

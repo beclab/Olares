@@ -42,7 +42,7 @@ Open Notebook 是一个 AI 驱动的研究工作空间，用于收集来源材�
 
   | 模型类型 | 模型 | 获取方式 |
   | :--- | :--- | :--- |
-  | 聊天 | Qwen3.8-27B (llama.cpp) | 从 Market 安装 |
+  | 聊天 | [Glimmer 1.5 NVFP4 (Basalt)](https://www.olares.com/market/app/market.olares/basaltmuseglimmer15nvfp4) | 从 Market 安装 |
   | 嵌入 | EmbeddingGemma | 从 Market 安装 |
   | TTS | `speaches-ai/Kokoro-82M-v1.0-ONNX` | 从 Market 安装 [Speaches](speaches.md) |
   | STT | `Systran/faster-whisper-small` | 从 Market 安装 Speaches。如果不处理音频或视频来源，则为可选项 |
@@ -76,7 +76,7 @@ Open Notebook 使用 AI 模型进行摘要、聊天、检索和播客生成。�
 
 ### 获取模型连接信息
 
-1. 从启动台打开 Router，在 **Default models** 页面将 Qwen3.8-27B (llama.cpp) 设为默认聊天模型，将 EmbeddingGemma 设为默认嵌入模型。等待 `default-chat` 和 `default-embedding` 两行均显示为 **Callable**。
+1. 从启动台打开 Router，在 **Default models** 页面将 Glimmer 1.5 NVFP4 (Basalt) 设为默认聊天模型，将 EmbeddingGemma 设为默认嵌入模型。等待 `default-chat` 和 `default-embedding` 两行均显示为 **Callable**。
 2. <!--@include: ../reusables/ai-service-connections.md#router-openai-base-url-->
 
 3. 打开 Olares **Settings** > **Applications** > **Speaches** > **Entrances**，选择 **Speaches API** 并复制 **Endpoint** URL，用于语音模型。
@@ -87,7 +87,7 @@ Open Notebook 使用 AI 模型进行摘要、聊天、检索和播客生成。�
 
 | 服务 | 提供方 | 配置名称 | Base URL |
 | :-- | :-- | :-- | :-- |
-| Qwen3.8-27B (llama.cpp) | **OpenAI Compatible** | 任意容易识别的名称，例如 `Qwen3.8-27B` | 同一个 Router Base URL，包含 `/v1` |
+| Glimmer 1.5 NVFP4 (Basalt) | **OpenAI Compatible** | 任意容易识别的名称，例如 `Muse Glimmer 1.5` | 同一个 Router Base URL，包含 `/v1` |
 | EmbeddingGemma | **OpenAI Compatible** | 任意容易识别的名称，例如 `EmbeddingGemma` | 同一个 Router Base URL，包含 `/v1` |
 | Speaches | **OpenAI Compatible** | 任意容易识别的名称，例如 `Speaches` | Speaches API endpoint，并在末尾添加 `/v1` |
 
@@ -99,7 +99,7 @@ Open Notebook 使用 AI 模型进行摘要、聊天、检索和播客生成。�
 
 | 配置 | 类型 | Model ID |
 | :-- | :-- | :-- |
-| Qwen3.8-27B (llama.cpp) | **Language** | `default-chat` |
+| Glimmer 1.5 NVFP4 (Basalt) | **Language** | `default-chat` |
 | EmbeddingGemma | **Embedding** | `default-embedding` |
 | Speaches | **TTS** | `speaches-ai/Kokoro-82M-v1.0-ONNX` |
 | Speaches | **STT** | `Systran/faster-whisper-small` |

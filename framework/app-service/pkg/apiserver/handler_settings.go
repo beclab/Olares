@@ -354,7 +354,7 @@ func (h *Handler) setupAppEntranceDomain(req *restful.Request, resp *restful.Res
 		appMgrCopy.Spec.OpType = v1alpha1.UpgradeOp
 		appMgrCopy.Annotations[api.AppTokenKey] = token
 		api.SnapshotPreUpgradeState(appMgrCopy.Annotations, appMgr.Status.State)
-		appMgrCopy.Annotations, _ = stampDurableOperationRequest(appMgrCopy.Annotations)
+		appMgrCopy.Annotations, _ = stampDurableOperationRequest(appMgrCopy.Annotations, nil)
 
 		err = h.ctrlClient.Patch(req.Request.Context(), appMgrCopy, client.MergeFrom(appMgr))
 		if err != nil {

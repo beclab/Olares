@@ -39,14 +39,14 @@ Local Deep Research 是一个结合网页搜索与语言模型的开源 AI 研�
 
   | 模型类型 | 模型 | 获取方式 |
   | :--- | :--- | :--- |
-  | 聊天 | Qwen3.8-27B (llama.cpp) | 从 Market 安装 |
+  | 聊天 | [Glimmer 1.5 NVFP4 (Basalt)](https://www.olares.com/market/app/market.olares/basaltmuseglimmer15nvfp4) | 从 Market 安装 |
 
 ## 检查模型是否可用
 
 Local Deep Research 通过 Router 的 `default-chat` 路由调用聊天模型。
 
 1. 从启动台打开 Router，进入 **Default models** 页面。
-2. 确认 Qwen3.8-27B (llama.cpp) 已设为默认聊天模型，且显示 **Callable**。
+2. 确认 Glimmer 1.5 NVFP4 (Basalt) 已设为默认聊天模型，且显示 **Callable**。
 
 ## 准备 SearXNG 连接
 

@@ -906,6 +906,9 @@ func (h *HelmOps) checkIfStartup(pods []corev1.Pod, isServerSide bool) (bool, er
 
 // startupPendingErr allows image startup time after placement. An explicit
 // scheduling failure can be acted on as soon as its scheduling grace expires.
+// A scheduled pod whose containers are still starting — including an init
+// container, which keeps the pod Pending for its whole run — is not a
+// failure; the install deadline bounds that wait.
 func startupPendingErr(pod *corev1.Pod, pendingFor time.Duration, isServerSide bool) error {
 	if pod.Status.Phase != corev1.PodPending {
 		return nil
@@ -926,7 +929,7 @@ func startupPendingErr(pod *corev1.Pod, pendingFor time.Duration, isServerSide b
 				break
 			}
 		}
-		if pendingFor <= time.Minute {
+		if pendingFor <= time.Minute || podStartingNormally(pod) {
 			return nil
 		}
 		message = containerWaitingSummary(pod)
@@ -939,6 +942,27 @@ func startupPendingErr(pod *corev1.Pod, pendingFor time.Duration, isServerSide b
 		return fmt.Errorf("%w: %s", err, message)
 	}
 	return err
+}
+
+// podStartingNormally reports a scheduled pod that is still coming up.
+// Init containers leave the pod Pending until they finish, and that is
+// ordinary startup rather than a scheduling failure. A hard waiting
+// reason (ImagePullBackOff, CrashLoopBackOff, ...) is not normal startup.
+func podStartingNormally(pod *corev1.Pod) bool {
+	statuses := append(append([]corev1.ContainerStatus{}, pod.Status.InitContainerStatuses...), pod.Status.ContainerStatuses...)
+	if len(statuses) == 0 {
+		return false
+	}
+	for _, cs := range statuses {
+		waiting := cs.State.Waiting
+		if waiting == nil {
+			continue
+		}
+		if waiting.Reason != "" && waiting.Reason != "ContainerCreating" && waiting.Reason != "PodInitializing" {
+			return false
+		}
+	}
+	return true
 }
 
 // containerWaitingSummary says why a scheduled pod is still Pending: the

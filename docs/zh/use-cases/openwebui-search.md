@@ -7,9 +7,9 @@ head:
   - - meta
     - name: keywords
       content: Olares, Open WebUI, 网页搜索, SearXNG, 嵌入模型, RAG
-app_version: "1.0.38"
-doc_version: "2.1"
-doc_updated: "2026-11-18"
+app_version: "1.0.56"
+doc_version: "2.2"
+doc_updated: "2026-12-21"
 ---
 
 :::warning
@@ -62,7 +62,7 @@ Open WebUI 直接连接 SearXNG 获取搜索结果。此处使用 SearXNG 入口
    ![SearXNG 入口](/images/manual/use-cases/openwebui-searxng-shared-endpoint1.png#bordered){width=70%}
 
 3. 在 Open WebUI 中打开 **Admin Panel** > **Settings**。
-4. 在左侧边栏找到 **Tools**，选择 **Web Search**。
+4. 在左侧边栏找到 **Capabilities**，选择 **Web Search**。
 5. 填写以下设置：
 
    - **Web Search**：启用。
