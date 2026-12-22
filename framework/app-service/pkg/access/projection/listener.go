@@ -5,6 +5,8 @@ import (
 	"maps"
 	"slices"
 
+	"github.com/beclab/Olares/framework/app-service/pkg/access"
+
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/validation"
@@ -22,7 +24,7 @@ type Listener struct {
 }
 
 func (l Listener) name() string {
-	return objectName("server", []any{l.Namespace, l.Workload, l.Port})
+	return access.ListenerName(l.Namespace, l.Workload, l.Port)
 }
 
 func resource(version, kind, namespace, name string, spec object) unstructured.Unstructured {

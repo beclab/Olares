@@ -61,6 +61,11 @@ func discoverFrom(ctx context.Context, r access.Registry, a access.Authority, ui
 			i.bindingErr = errors.Join(i.bindingErr, err)
 		}
 		l := Listener{Namespace: t.Namespace, Workload: t.WorkloadUID, Port: t.TargetPort, Selector: t.Selector}
+		routes, err := access.RetainedRoutes(set)
+		if err != nil {
+			return Installation{}, err
+		}
+		h.Routes = append(h.Routes, routes...)
 		h.Listeners = append(h.Listeners, l)
 		targets[name], listeners[name] = t, l
 	}
@@ -73,14 +78,13 @@ func discoverFrom(ctx context.Context, r access.Registry, a access.Authority, ui
 		}
 		t := targets[set.GetName()]
 		h := mesh[t.Namespace]
+		g := Registration{Set: set, Policy: policy, Request: req, Target: t}
 		matches, err := access.PolicyMatches(set, policy, req)
 		if err != nil {
-			return Installation{}, err
-		}
-		g := Registration{Set: set, Policy: policy, Request: req, Target: t}
-		for _, m := range matches {
-			route := Grant{Listener: listeners[set.GetName()], Match: m}
-			h.Routes = append(h.Routes, route.routeName())
+			// A removed capability invalidates the entire grant. Keep
+			// reconciling so obsolete authorizations are actually deleted.
+			i.Registrations = append(i.Registrations, g)
+			continue
 		}
 		// Retain the listener and obsolete route names for revocation, but
 		// never project a caller from conflicting published catalogs.
@@ -116,6 +120,8 @@ func discoverFrom(ctx context.Context, r access.Registry, a access.Authority, ui
 		if h == nil || len(h.Listeners) == 0 {
 			continue
 		}
+		slices.Sort(h.Routes)
+		h.Routes = slices.Compact(h.Routes)
 		digest, err := h.CatalogDigest()
 		if err != nil {
 			return Installation{}, err
