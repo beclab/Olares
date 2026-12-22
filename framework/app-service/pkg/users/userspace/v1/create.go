@@ -12,7 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"helm.sh/helm/v3/pkg/storage/driver"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/types"
@@ -25,6 +24,8 @@ import (
 	"github.com/beclab/Olares/framework/app-service/pkg/users/userspace"
 	"github.com/beclab/Olares/framework/app-service/pkg/utils"
 
+	"helm.sh/helm/v3/pkg/release"
+	"helm.sh/helm/v3/pkg/storage/driver"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/rest"
@@ -287,22 +288,9 @@ func (c *Creator) installSysApps(ctx context.Context, bflPod *corev1.Pod) error 
 		return err
 	}
 	for _, appname := range sysApps {
-		name := helm.ReleaseName(appname, c.user)
-		_, err = c.helmCfg.ActionCfg.Releases.Last(name)
-		if err != nil {
-			if errors.Is(err, driver.ErrReleaseNotFound) {
-				installErr := helm.InstallCharts(ctx, c.helmCfg.ActionCfg, c.helmCfg.Settings,
-					name, constants.UserChartsPath+"/apps/"+appname, "", bflPod.Namespace, vals)
-				if installErr != nil && !errors.Is(installErr, driver.ErrReleaseExists) {
-					klog.Errorf("failed to install sys app:%s, %v", name, installErr)
-					return installErr
-				}
-			} else {
-				klog.Errorf("failed to get last release for %s", name)
-				return err
-			}
+		if err := c.ensureChart(ctx, appname, constants.UserChartsPath+"/apps/"+appname, bflPod.Namespace, vals); err != nil {
+			return fmt.Errorf("install system chart %s: %w", appname, err)
 		}
-
 	}
 	return nil
 }
@@ -322,21 +310,35 @@ func (c *Creator) installLauncher(ctx context.Context, userspace string) (string
 	}
 	vals["rootPath"] = rootPath
 	name := helm.ReleaseName("launcher", c.user)
-	_, err := c.helmCfg.ActionCfg.Releases.Last(name)
-	if err != nil {
-		if errors.Is(err, driver.ErrReleaseNotFound) {
-			installErr := helm.InstallCharts(ctx, c.helmCfg.ActionCfg, c.helmCfg.Settings, name, constants.UserChartsPath+"/launcher", "", userspace, vals)
-			if installErr != nil && !errors.Is(installErr, driver.ErrReleaseExists) {
-				klog.Errorf("failed to install launcher %v", err)
-				return "", installErr
-			}
-		} else {
-			klog.Errorf("failed to get last release for %s", name)
-			return "", err
-		}
-	}
+	return name, c.ensureChart(ctx, "launcher", constants.UserChartsPath+"/launcher", userspace, vals)
+}
 
-	return name, nil
+// Namespace ownership has already been checked against the current user UID.
+// Never adopt an unrelated release or treat a pending operation as successful.
+func (c *Creator) ensureChart(ctx context.Context, app, path, ns string, vals map[string]interface{}) error {
+	cfg := c.helmCfg
+	name := helm.ReleaseName(app, c.user)
+	last, err := cfg.ActionCfg.Releases.Last(name)
+	if errors.Is(err, driver.ErrReleaseNotFound) {
+		return helm.InstallCharts(ctx, cfg.ActionCfg, cfg.Settings, name, path, "", ns, vals)
+	}
+	if err != nil {
+		return err
+	}
+	if last == nil || last.Info == nil || last.Name != name || last.Namespace != ns || last.Chart == nil || last.Chart.Metadata == nil {
+		return fmt.Errorf("invalid user release %s", name)
+	}
+	switch last.Info.Status {
+	case release.StatusDeployed:
+		return nil
+	case release.StatusFailed:
+		if app != "tapr" || last.Chart.Metadata.Name != app {
+			return fmt.Errorf("unexpected chart for %s", name)
+		}
+		return helm.UpgradeCharts(ctx, cfg.ActionCfg, cfg.Settings, name, path, "", ns, vals, helm.ResetThenReuseValues)
+	default:
+		return fmt.Errorf("release %s is %s", name, last.Info.Status)
+	}
 }
 
 func (c *Creator) findBflAPIPort(ctx context.Context, namespace string) (int32, error) {
