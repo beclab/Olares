@@ -162,6 +162,10 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
                   link: "/use-cases/codex-cli",
                 },
                 {
+                  text: "Agent Zero",
+                  link: "/use-cases/agent-zero",
+                },
+                {
                   text: "Goose",
                   link: "/use-cases/goose",
                 },
@@ -265,6 +269,14 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
                   link: "/use-cases/open-notebook",
                 },
                 {
+                  text: "BISHENG",
+                  link: "/use-cases/bisheng",
+                },
+                {
+                  text: "MaxKB",
+                  link: "/use-cases/maxkb",
+                },
+                {
                   text: "RAGFlow",
                   link: "/use-cases/ragflow",
                 },
@@ -275,6 +287,14 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
                 {
                   text: "Vane (Perplexica)",
                   link: "/use-cases/perplexica",
+                },
+                {
+                  text: "ChatGPT Web Midjourney Proxy",
+                  link: "/use-cases/chatgpt-web-midjourney-proxy",
+                },
+                {
+                  text: "SillyTavern",
+                  link: "/use-cases/sillytavern",
                 },
                 {
                   text: "LangBot",
@@ -433,6 +453,10 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
               collapsed: true,
               items: [
                 {
+                  text: "Fish Speech",
+                  link: "/use-cases/fish-speech",
+                },
+                {
                   text: "Breeze TTS 2",
                   link: "/use-cases/breeze-tts",
                 },
@@ -533,6 +557,10 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
               ]
             },
             {
+              text: "Audiobookshelf",
+              link: "/use-cases/audiobookshelf",
+            },
+            {
               text: "Jellyfin",
               link: "/use-cases/jellyfin",
             },
@@ -551,6 +579,10 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
             {
               text: "Owncast",
               link: "/use-cases/owncast",
+            },
+            {
+              text: "Photoview",
+              link: "/use-cases/photoview",
             },
             {
               text: "Plex",
@@ -633,12 +665,28 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
               link: "/use-cases/affine",
             },
             {
+              text: "Cloudreve",
+              link: "/use-cases/cloudreve",
+            },
+            {
+              text: "Blinko",
+              link: "/use-cases/blinko",
+            },
+            {
               text: "Excalidraw",
               link: "/use-cases/excalidraw",
             },
             {
               text: "Global Situation Dashboard",
               link: "/use-cases/global-situation-dashboard",
+            },
+            {
+              text: "FreshRSS",
+              link: "/use-cases/freshrss",
+            },
+            {
+              text: "Ghost",
+              link: "/use-cases/ghost",
             },
             {
               text: "Karakeep",
@@ -653,6 +701,10 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
               link: "/use-cases/mastodon",
             },
             {
+              text: "Mattermost",
+              link: "/use-cases/mattermost",
+            },
+            {
               text: "Mautic",
               link: "/use-cases/mautic",
             },
@@ -663,6 +715,10 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
             {
               text: "Nextcloud",
               link: "/use-cases/nextcloud",
+            },
+            {
+              text: "Medusa",
+              link: "/use-cases/medusa",
             },
             {
               text: "NocoDB",
@@ -701,6 +757,10 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
               link: "/use-cases/sim",
             },
             {
+              text: "WordPress",
+              link: "/use-cases/wordpress",
+            },
+            {
               text: "OnlyOffice",
               link: "/use-cases/onlyoffice",
               collapsed: true,
@@ -726,8 +786,20 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
           collapsed: false,
           items: [
             {
+              text: "Code Server",
+              link: "/use-cases/code-server",
+            },
+            {
               text: "Coder",
               link: "/use-cases/coder",
+            },
+            {
+              text: "Jupyter Notebook",
+              link: "/use-cases/jupyter-notebook",
+            },
+            {
+              text: "Hoppscotch",
+              link: "/use-cases/hoppscotch",
             },
             {
               text: "JupyterHub",
@@ -756,6 +828,10 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
               link: "/use-cases/mtranserver",
             },
             {
+              text: "DeepSeek-OCR2 WebUI V3",
+              link: "/use-cases/deepseek-ocr",
+            },
+            {
               text: "PDFMathTranslate",
               link: "/use-cases/pdfmathtranslate",
             },
@@ -772,12 +848,20 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
               link: "/use-cases/falco",
             },
             {
+              text: "Crawl4AI",
+              link: "/use-cases/crawl4ai",
+            },
+            {
               text: "Firecrawl",
               link: "/use-cases/firecrawl",
             },
             {
               text: "FlareSolverr",
               link: "/use-cases/flaresolverr",
+            },
+            {
+              text: "JDownloader 2",
+              link: "/use-cases/jdownloader-2",
             },
             {
               text: "RustDesk Server",
