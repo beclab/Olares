@@ -38,6 +38,10 @@ func (r SystemRelease) ObservedBindings(now time.Time) (map[string]string, bool)
 		stringAt(p, "status", "publication", "targetUID") != string(r.Set.GetUID()) {
 		return nil, false
 	}
+	targetGen, recorded, err := unstructured.NestedInt64(p.Object, "status", "observedTargetGeneration")
+	if err != nil || (recorded || r.Set.GetGeneration() > 1) && targetGen != r.Set.GetGeneration() {
+		return nil, false
+	}
 	gen, _, _ := unstructured.NestedInt64(p.Object, "status", "observedGeneration")
 	count, found, err := unstructured.NestedInt64(p.Object, "status", "matchedInstances")
 	if gen <= 0 || gen != p.GetGeneration() || !found || err != nil {
@@ -81,7 +85,7 @@ func (r SystemRelease) SystemScope(set, policy *unstructured.Unstructured, regis
 	if state == "Revoked" {
 		return nil, nil, nil
 	}
-	if !reflect.DeepEqual(policy.Object["spec"], r.Policy.Object["spec"]) || !SameSpec(set, r.Set) {
+	if policy.GetGeneration() != r.Policy.GetGeneration() || set.GetGeneration() != r.Set.GetGeneration() || !SameSpec(policy, r.Policy) || !SameSpec(set, r.Set) {
 		return nil, nil, fmt.Errorf("scope differs from reviewed release")
 	}
 	if state != "Active" {
