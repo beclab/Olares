@@ -84,6 +84,16 @@ func (h *HelmOps) appNamespace(name string, sharedChart bool) (*core.Namespace, 
 	return ns, nil
 }
 
+// Only an installed chart owned by this manager may be torn down. A shared
+// subchart may still be owned by its original installer.
+func (h *HelmOps) checkRemoval(ns *core.Namespace) error {
+	shared := h.installNamespace(ns.Name, true)
+	if (!shared && !h.installNamespace(ns.Name, false)) || !apputils.MatchesAppNamespace(ns, h.app.AppName, h.app.OwnerName, shared) {
+		return fmt.Errorf("application namespace identity conflict in %s", ns.Name)
+	}
+	return nil
+}
+
 // PrepareApplicationNetwork runs before Helm can submit the first workload.
 func (h *HelmOps) PrepareApplicationNetwork(name string, sharedChart bool) error {
 	ns, err := h.appNamespace(name, sharedChart)

@@ -700,6 +700,7 @@ func (r *Runner) dispatchWorkloadKind(ctx context.Context, kind domain.WorkloadK
 		return r.workloadOps.WaitForLaunch(ctx, req)
 	case domain.WorkloadWaitNamespaceGone:
 		nsReq := ports.NamespaceWaitRequest{
+			AM:       req.AM,
 			Primary:  req.Namespace,
 			SharedNS: sharedNamespaces(req),
 			Timeout:  req.Timeout,
@@ -1184,6 +1185,7 @@ func (r *Runner) dispatchCleanupInstallFailure(ctx context.Context, req ports.Wo
 		return un
 	}
 	return r.workloadOps.WaitForNamespaceDeleted(ctx, ports.NamespaceWaitRequest{
+		AM:       req.AM,
 		Primary:  req.Namespace,
 		SharedNS: req.SharedNS,
 		Timeout:  req.Timeout,
