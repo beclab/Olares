@@ -83,6 +83,7 @@ func (h *HelmOps) RegisterProviderAccess() error {
 	}
 	requested := map[string][]string{}
 	pins := map[string]string{}
+	generations := map[string]int64{}
 	for _, p := range permissions {
 		if len(p.PodSelectors) > 0 || p.AppName == "" || p.ProviderName == "" {
 			return fmt.Errorf("provider permission requires a named capability")
@@ -94,6 +95,7 @@ func (h *HelmOps) RegisterProviderAccess() error {
 		}
 		requested[target.GetName()] = append(requested[target.GetName()], p.ProviderName)
 		pins[target.GetName()] = string(target.GetUID())
+		generations[target.GetName()] = target.GetGeneration()
 	}
 	// Use a short-lived credential restricted to creating registration requests.
 	// The runtime never holds an approval or issuance credential.
@@ -130,15 +132,16 @@ func (h *HelmOps) RegisterProviderAccess() error {
 		for set, names := range requested {
 			slices.Sort(names)
 			names = slices.Compact(names)
-			digest := sha256.Sum256([]byte(fmt.Sprintf("%s/%s/%s/%s/%q", o.GetUID(), ids[access.WorkloadKey], ids[access.AccountKey], pins[set], names)))
+			generation := fmt.Sprint(generations[set])
+			digest := sha256.Sum256([]byte(fmt.Sprintf("%s/%s/%s/%s/%s/%q", o.GetUID(), ids[access.WorkloadKey], ids[access.AccountKey], pins[set], generation, names)))
 			req := &unstructured.Unstructured{Object: map[string]any{
 				"apiVersion": access.Group + "/" + access.Version, "kind": "AppAccessRequest",
 				"spec": map[string]any{"targetRef": set, "source": map[string]any{"application": h.app.AppName, "namespace": h.app.Namespace, "serviceAccount": *h.app.ServiceAccountName},
-					"purpose": "Installed application provider access", "expiresAt": time.Now().UTC().Add(30 * 24 * time.Hour).Format(time.RFC3339)},
+					"purpose": "Installed application provider access", "expiresAt": access.PermanentExpiry},
 			}}
 			req.SetName(fmt.Sprintf("install-%x", digest[:20]))
 			req.SetNamespace(access.Namespace)
-			req.SetAnnotations(map[string]string{access.WorkloadKey: ids[access.WorkloadKey], access.AccountKey: ids[access.AccountKey], access.Group + "/source-uid": string(o.GetUID()), access.Group + "/target-uid": pins[set]})
+			req.SetAnnotations(map[string]string{access.WorkloadKey: ids[access.WorkloadKey], access.AccountKey: ids[access.AccountKey], access.Group + "/source-uid": string(o.GetUID()), access.Group + "/target-uid": pins[set], access.TargetGenerationKey: generation})
 			if err := unstructured.SetNestedStringSlice(req.Object, names, "spec", "capabilities"); err != nil {
 				return false, err
 			}
@@ -189,8 +192,6 @@ func checkExistingRequest(live, want *unstructured.Unstructured, now time.Time) 
 	if !ok || err != nil {
 		return invalid
 	}
-	delete(spec, "expiresAt")
-	delete(expected, "expiresAt")
 	if !reflect.DeepEqual(spec, expected) {
 		return invalid
 	}

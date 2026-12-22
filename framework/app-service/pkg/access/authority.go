@@ -89,7 +89,7 @@ func (a Authority) Admit(ctx context.Context, r Registry, req admission.Admissio
 	if req.SubResource == "" && req.Operation == admission.Create && (a.inventory.pin(obj) != "" || !declared(obj)) {
 		return false
 	}
-	if req.SubResource == "" && helmOwner(obj) && (req.Operation == admission.Create || !administrator(req)) {
+	if req.SubResource == "" && helmOwner(obj) && (req.Operation == admission.Create || !administrator(req) || stringAt(obj, "spec", "desiredState") != "Revoked") {
 		return a.admitDeclaration(ctx, r, req, obj)
 	}
 	if a.Writers.Check(req) != nil {
@@ -105,12 +105,15 @@ func (a Authority) Admit(ctx context.Context, r Registry, req admission.Admissio
 				return false
 			}
 		} else {
+			if helmOwner(old) != helmOwner(obj) || old.GetAnnotations()[installation] != obj.GetAnnotations()[installation] || !reflect.DeepEqual(old.Object["status"], obj.Object["status"]) {
+				return false
+			}
 			if reflect.DeepEqual(old.Object["spec"], obj.Object["spec"]) {
 				return obj.GetKind() == "AppCapabilitySet" || stringAt(obj, "spec", "system", "targetRef") != ""
 			}
 			state, _, _ := unstructured.NestedString(obj.Object, "spec", "desiredState")
 			if state != "Revoked" {
-				return false
+				return a.inventory.pin(old) == "" && canRevise(old, obj) && a.release(ctx, r, obj)
 			}
 			if unstructured.SetNestedField(old.Object, "Revoked", "spec", "desiredState") != nil {
 				return false
@@ -129,7 +132,7 @@ func (a Authority) Admit(ctx context.Context, r Registry, req admission.Admissio
 		if err != nil || !now.Before(expires) {
 			return false
 		}
-		_, err = a.application(ctx, r, obj)
+		_, err = a.liveApplication(ctx, r, obj)
 		return err == nil
 	case "AppAccessPolicy":
 		if req.SubResource == "status" {
@@ -170,6 +173,17 @@ func (a Authority) statusChange(ctx context.Context, r Registry, req admission.A
 	if next.GetKind() == "AppAccessRequest" {
 		decisionChanged := !reflect.DeepEqual(before["decision"], after["decision"])
 		issuanceChanged := !reflect.DeepEqual(before["issuance"], after["issuance"])
+		if !reflect.DeepEqual(before["review"], after["review"]) {
+			if !controller || len(before) != 0 || len(after) != 1 || after["review"] == nil {
+				return false
+			}
+			app, err := a.liveApplication(ctx, r, old)
+			if err != nil {
+				return false
+			}
+			want, err := app.review(executor)
+			return err == nil && reflect.DeepEqual(want, after["review"])
+		}
 		if decisionChanged == issuanceChanged {
 			return false
 		}
@@ -182,6 +196,10 @@ func (a Authority) statusChange(ctx context.Context, r Registry, req admission.A
 		return false
 	}
 	if reflect.DeepEqual(before["publication"], after["publication"]) {
+		if next.GetKind() == setKind {
+			history, pending, err := routeHistory(old)
+			return err == nil && pending && Published(old) && len(after) == 2 && reflect.DeepEqual(history, after["routeHistory"])
+		}
 		return next.GetKind() == "AppAccessPolicy" && (Published(old) || stringAt(old, "spec", "requestRef") != "")
 	}
 	if before["publication"] != nil || len(after) != 1 || !Published(next) || !a.release(ctx, r, next) {
@@ -222,16 +240,16 @@ func (a Authority) admitDecision(ctx context.Context, r Registry, old, next *uns
 		return false
 	}
 	executor := a.Writers[Executor]
-	if manual {
-		rec, err := decision(next)
-		return a.approvalMode == "manual" && err == nil && !strings.HasPrefix(rec.Reference, "auto-") && app.Approved(rec, executor, now)
+	review, found, err := unstructured.NestedMap(old.Object, "status", "review")
+	if !manual || !found || err != nil {
+		return false
 	}
-	// Recompute from the pre-update snapshot. An executor cannot use a
-	// manual receipt to bypass an explicit AppInstance allow-list.
-	app.Request = old
-	expected, err := app.automatic(executor, now)
-	actual, _, _ := unstructured.NestedMap(next.Object, "status", "decision")
-	return a.approvalMode == "automatic" && err == nil && expected != nil && reflect.DeepEqual(expected, actual)
+	want, err := app.review(executor)
+	if err != nil || !reflect.DeepEqual(review, want) {
+		return false
+	}
+	rec, err := decision(next)
+	return err == nil && !strings.HasPrefix(rec.Reference, "auto-") && app.Approved(rec, executor, now)
 }
 
 func (a Authority) admitIssuance(ctx context.Context, r Registry, old, next *unstructured.Unstructured, now time.Time) bool {

@@ -56,7 +56,6 @@ type Authority struct {
 	Fences       map[string]Fence
 	EntryHosts   []string
 	Writers      WriterGuard
-	approvalMode string
 	withdrawOnly bool
 	inventory    builtinInventory
 }
@@ -78,12 +77,6 @@ func (r Registry) platform(ctx context.Context, uid types.UID, includeEntry bool
 	}
 	a.Fences = fences
 	a.installation = uid
-	if ns.Labels[ManagedKey] == "true" {
-		a.approvalMode = ns.Annotations[ApprovalModeKey]
-		if a.approvalMode == "" {
-			a.approvalMode = "automatic"
-		}
-	}
 	if includeEntry {
 		if err := a.loadEntry(ns); err != nil {
 			return Authority{}, "", err
