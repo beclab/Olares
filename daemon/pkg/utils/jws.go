@@ -3,7 +3,6 @@ package utils
 import (
 	"encoding/json"
 	"fmt"
-	"net/url"
 	"strings"
 	"time"
 
@@ -26,9 +25,9 @@ type SignedRequest struct {
 // ValidateJWSDetail verifies a JWS and reports both who signed it and what
 // their key covered.
 func ValidateJWSDetail(token string) (SignedRequest, error) {
-	didServiceURL, err := url.JoinPath(commands.OLARES_REMOTE_SERVICE, "/did/1.0/name/")
+	didServiceURL, err := commands.DIDGateURL()
 	if err != nil {
-		klog.Errorf("failed to parse DID gate service URL: %v, Olares remote service: %s", err, commands.OLARES_REMOTE_SERVICE)
+		klog.Errorf("failed to get DID gate URL: %v", err)
 		return SignedRequest{}, err
 	}
 

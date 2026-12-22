@@ -39,7 +39,7 @@ func (s *Subscriber) Handler() cache.ResourceEventHandler {
 			m := *mPtr
 			// SystemEnv inlines EnvVarSpec keys at top level
 			if envName, ok := m["envName"].(string); ok {
-				return envName == constants.EnvOlaresSystemRemoteService
+				return envName == constants.EnvOlaresSystemRemoteService || envName == constants.EnvOlaresSystemCertService
 			}
 			return false
 		},
@@ -51,7 +51,7 @@ func (s *Subscriber) Handler() cache.ResourceEventHandler {
 	}
 }
 
-func (s *Subscriber) Do(_ context.Context, obj interface{}, _ watchers.Action) error {
+func (s *Subscriber) Do(_ context.Context, obj interface{}, action watchers.Action) error {
 	mPtr, ok := obj.(*map[string]interface{})
 	if !ok || mPtr == nil {
 		return fmt.Errorf("invalid object type")
@@ -65,16 +65,29 @@ func (s *Subscriber) Do(_ context.Context, obj interface{}, _ watchers.Action) e
 	} else if d, ok := m["default"].(string); ok && d != "" {
 		newValue = d
 	}
-	if newValue == "" {
+
+	envName, _ := m["envName"].(string)
+	switch envName {
+	case constants.EnvOlaresSystemCertService:
+		// An empty or deleted override falls back to OlaresRemoteService.
+		if action == watchers.DELETE {
+			newValue = ""
+		}
+		if constants.OlaresCertService == newValue {
+			return nil
+		}
+		klog.Infof("updating OlaresCertService from %s to %s", constants.OlaresCertService, newValue)
+		constants.OlaresCertService = newValue
+	case constants.EnvOlaresSystemRemoteService:
+		if newValue == "" || constants.OlaresRemoteService == newValue {
+			return nil
+		}
+		klog.Infof("updating OlaresRemoteService from %s to %s", constants.OlaresRemoteService, newValue)
+		constants.OlaresRemoteService = newValue
+	default:
 		return nil
 	}
 
-	if constants.OlaresRemoteService == newValue {
-		return nil
-	}
-
-	klog.Infof("updating OlaresRemoteService from %s to %s", constants.OlaresRemoteService, newValue)
-	constants.OlaresRemoteService = newValue
 	if err := constants.ReloadEnvDependantVars(); err != nil {
 		return fmt.Errorf("reload env-dependent vars failed: %w", err)
 	}

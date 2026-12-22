@@ -78,6 +78,8 @@ Olares ships these system-level variables. Reference them via `valueFrom.envName
 | Variable | Type | Default | Editable | Required |
 |---|---|---|---|---|
 | `OLARES_SYSTEM_REMOTE_SERVICE` | url | `https://api.olares.com` | yes | yes |
+| `OLARES_SYSTEM_DID_SERVICE` | url | — | yes | no |
+| `OLARES_SYSTEM_CERT_SERVICE` | url | — | yes | no |
 | `OLARES_SYSTEM_CDN_SERVICE` | url | `https://cdn.olares.com` | yes | yes |
 | `OLARES_SYSTEM_DOCKERHUB_SERVICE` | url | — | yes | no |
 | `OLARES_SYSTEM_ROOT_PATH` | — | `/olares` | no | yes |
@@ -86,7 +88,7 @@ Olares ships these system-level variables. Reference them via `valueFrom.envName
 | `OLARES_SYSTEM_HUGGINGFACE_SERVICE` | url | `https://huggingface.co/` | yes | no |
 | `OLARES_SYSTEM_HUGGINGFACE_TOKEN` | password | — | yes | no |
 
-`REMOTE_SERVICE` is the unified base for several legacy endpoints (DID, Olares Space, FRP, Tailscale control plane, Market provider, cert/DNS service). `ROOT_PATH` / `ROOTFS_TYPE` / `CUDA_VERSION` are also read directly at render time by app-service (e.g. `.Values.rootPath`, `.Values.GPU.Cuda`).
+`REMOTE_SERVICE` is the unified base for several legacy endpoints (DID, Olares Space, FRP, Tailscale control plane, Market provider, cert/DNS service). `DID_SERVICE` and `CERT_SERVICE`, when set, replace it for olaresd's DID resolution and BFL's certificate API only. `ROOT_PATH` / `ROOTFS_TYPE` / `CUDA_VERSION` are also read directly at render time by app-service (e.g. `.Values.rootPath`, `.Values.GPU.Cuda`).
 
 ## Default user-level variables
 

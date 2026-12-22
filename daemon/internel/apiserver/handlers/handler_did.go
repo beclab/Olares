@@ -2,7 +2,6 @@ package handlers
 
 import (
 	"net/http"
-	"net/url"
 
 	"github.com/beclab/Olares/cli/pkg/web5/jws"
 	"github.com/beclab/Olares/daemon/pkg/commands"
@@ -68,9 +67,9 @@ func (h *Handlers) CheckJWS(c *fiber.Ctx) error {
 }
 
 func getDidGateURL() (string, error) {
-	didServiceURL, err := url.JoinPath(commands.OLARES_REMOTE_SERVICE, "/did/1.0/name/")
+	didServiceURL, err := commands.DIDGateURL()
 	if err != nil {
-		klog.Errorf("failed to parse DID gate service URL: %v, Olares remote service: %s", err, commands.OLARES_REMOTE_SERVICE)
+		klog.Errorf("failed to get DID gate URL: %v", err)
 		return "", err
 	}
 	return didServiceURL, nil

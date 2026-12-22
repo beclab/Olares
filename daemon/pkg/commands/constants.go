@@ -3,6 +3,7 @@ package commands
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -17,6 +18,9 @@ var (
 	COMMAND_BASE_DIR      = "" // deprecated shell command base dir
 	OLARES_CDN_SERVICE    = "https://cdn.olares.com"
 	OLARES_REMOTE_SERVICE = "https://api.olares.com"
+	// OLARES_DID_SERVICE overrides OLARES_REMOTE_SERVICE for DID resolution
+	// only; empty means use OLARES_REMOTE_SERVICE.
+	OLARES_DID_SERVICE = ""
 
 	OS_ROOT_DIR            = "/olares"
 	INSTALLING_PID_FILE    = "installing.pid"
@@ -74,6 +78,19 @@ func Init() {
 	klog.Info("var LOG_FILE, ", LOG_FILE)
 	klog.Info("var MOUNT_BASE_DIR, ", MOUNT_BASE_DIR)
 	klog.Info("var CLUSTER_OPERATIONS_DIR, ", CLUSTER_OPERATIONS_DIR)
+}
+
+// DIDGateURL is the URL olaresd resolves Olares names against.
+func DIDGateURL() (string, error) {
+	base := OLARES_DID_SERVICE
+	if base == "" {
+		base = OLARES_REMOTE_SERVICE
+	}
+	u, err := url.JoinPath(base, "/did/1.0/name/")
+	if err != nil {
+		return "", fmt.Errorf("invalid DID service URL %q: %w", base, err)
+	}
+	return u, nil
 }
 
 func mustEnv(env string) string {

@@ -76,6 +76,10 @@ var (
 var (
 	OlaresRemoteService = "https://api.olares.com"
 
+	// OlaresCertService overrides OlaresRemoteService for the certificate
+	// API only; empty means use OlaresRemoteService.
+	OlaresCertService = ""
+
 	APIPrefixCertService string
 
 	APIPrefixDNSOPService string
@@ -105,6 +109,7 @@ var (
 
 const (
 	EnvOlaresSystemRemoteService = "OLARES_SYSTEM_REMOTE_SERVICE"
+	EnvOlaresSystemCertService   = "OLARES_SYSTEM_CERT_SERVICE"
 	UserAuthorizationTokenKey    = "X-Authorization"
 	HeaderBflUserKey             = "X-BFL-USER"
 )
@@ -312,7 +317,11 @@ const (
 )
 
 func ReloadEnvDependantVars() error {
-	APIPrefixCertService, err := url.JoinPath(OlaresRemoteService, "/cert")
+	certService := OlaresCertService
+	if certService == "" {
+		certService = OlaresRemoteService
+	}
+	APIPrefixCertService, err := url.JoinPath(certService, "/cert")
 	if err != nil {
 		return err
 	}
