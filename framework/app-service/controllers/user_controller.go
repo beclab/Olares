@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"reflect"
 	"strconv"
+	"strings"
 	"time"
 
 	natsevent "github.com/beclab/Olares/framework/app-service/pkg/event"
@@ -89,7 +90,7 @@ func (r *UserController) SetupWithManager(mgr ctrl.Manager) error {
 		predicate.TypedFuncs[*iamv1alpha2.User]{
 			CreateFunc: func(e event.TypedCreateEvent[*iamv1alpha2.User]) bool {
 				obj := e.Object
-				if obj.Status.State == "Failed" {
+				if obj.Status.State == "Failed" && !failedUploaderInstall(obj) {
 					return false
 				}
 				klog.Infof("create enque name: %s, state: %s", obj.Name, obj.Status.State)
@@ -103,7 +104,8 @@ func (r *UserController) SetupWithManager(mgr ctrl.Manager) error {
 				isDeletionUpdate := newObj.DeletionTimestamp != nil
 				specChanged := !reflect.DeepEqual(oldObj.Spec, newObj.Spec)
 
-				shouldReconcile := isDeletionUpdate || specChanged
+				retry := oldObj.Status.State == "Failed" && newObj.Status.State == "Creating"
+				shouldReconcile := isDeletionUpdate || specChanged || retry
 				return shouldReconcile
 				//return true
 			},
@@ -182,6 +184,13 @@ func (r *UserController) registerActiveUsersHandler(mgr ctrl.Manager) error {
 	return err
 }
 
+// Resume only the known partial install on controller startup. A status-only
+// failure event must not continuously retry a broken chart.
+func failedUploaderInstall(user *iamv1alpha2.User) bool {
+	return user.Status.State == "Failed" && strings.HasPrefix(user.Status.Reason, "Failed to create user resources:") &&
+		strings.Contains(user.Status.Reason, `clusterrolebindings.rbac.authorization.k8s.io "user-system-`+user.Name+`:tapr-images" is forbidden`)
+}
+
 func (r *UserController) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	klog.Infof("start reconcile user %s", req.Name)
 
@@ -250,7 +259,7 @@ func (r *UserController) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.
 		klog.V(0).Infof("user %s sync to lldap successes", user.Name)
 	}
 
-	if user.Status.State == "" || user.Status.State == "Creating" {
+	if user.Status.State == "" || user.Status.State == "Creating" || failedUploaderInstall(user) {
 		ret, err := r.handleUserCreation(ctx, user)
 		time.Sleep(time.Second)
 		return ret, err
@@ -266,15 +275,18 @@ func (r *UserController) deleteRoleBindings(ctx context.Context, user *iamv1alph
 		return nil
 	}
 
-	clusterRoleBinding := &rbacv1.ClusterRoleBinding{}
-	err := r.Client.DeleteAllOf(ctx, clusterRoleBinding, client.MatchingLabels{iamv1alpha2.UserReferenceLabel: user.Name})
-	if err != nil {
-		klog.Errorf("failed to delete all of clusterrolebinding %v", err)
+	var bindings rbacv1.ClusterRoleBindingList
+	if err := r.List(ctx, &bindings, client.MatchingLabels{iamv1alpha2.UserReferenceLabel: user.Name}); err != nil {
 		return err
 	}
-
+	for i := range bindings.Items {
+		b := &bindings.Items[i]
+		if err := r.Delete(ctx, b, client.Preconditions{UID: &b.UID, ResourceVersion: &b.ResourceVersion}); err != nil && !apierrors.IsNotFound(err) {
+			return err
+		}
+	}
 	roleBindingList := &rbacv1.RoleBindingList{}
-	err = r.Client.List(ctx, roleBindingList, client.MatchingLabels{iamv1alpha2.UserReferenceLabel: user.Name})
+	err := r.Client.List(ctx, roleBindingList, client.MatchingLabels{iamv1alpha2.UserReferenceLabel: user.Name})
 	if err != nil {
 		klog.Errorf("failed to get rolebindinglist %v", err)
 		return err
@@ -601,6 +613,9 @@ func (r *UserController) updateUserStatus(ctx context.Context, user *iamv1alpha2
 			return err
 		}
 
+		if latestUser.UID != user.UID || (latestUser.DeletionTimestamp != nil && state != "Deleting") {
+			return fmt.Errorf("user identity changed during provisioning")
+		}
 		latestUser.Status.State = iamv1alpha2.UserState(state)
 		latestUser.Status.Reason = reason
 
