@@ -1,6 +1,6 @@
 apiVersion: access.olares.io/v1alpha2
 kind: AppCapabilitySet
-metadata: {name: market-charts-v2, namespace: os-app-access}
+metadata: {name: market-charts, namespace: os-app-access}
 spec:
   target:
     namespace: os-framework
@@ -26,7 +26,7 @@ spec:
 ---
 apiVersion: access.olares.io/v1alpha2
 kind: AppAccessPolicy
-metadata: {name: installer-market-charts-v2, namespace: os-app-access}
+metadata: {name: installer-market-charts, namespace: os-app-access}
 spec:
   desiredState: Active
   system:
@@ -36,7 +36,7 @@ spec:
       application: app-service
       serviceAccount: app-service-runtime
       workloadRef: {apiVersion: apps/v1, kind: StatefulSet, name: app-service}
-    targetRef: market-charts-v2
+    targetRef: market-charts
     capabilities:
       - market-chart-list
       - market-chart-archive
