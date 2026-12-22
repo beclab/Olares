@@ -5,17 +5,19 @@ description: Move legacy OpenClaw or Hermes Agent data to a separately installed
 
 # Transfer an Olares agent profile
 
-Use only the bundled Python 3 script in the scripts directory next to this file. Never copy files by hand or use cluster access. Use the signed-in user's olares-cli. Never ask for credentials.
+Only use the installed original pair. For openclaw, use clawdbot to openclaw. For hermes, use hermesagent to hermesagent2. Never infer direction from version numbers. Use separate single-select cards with exact app IDs if ambiguous. Never copy files manually, use cluster access or expose secrets.
 
-- openclaw selects clawdbot → openclaw. hermes selects hermesagent → hermesagent2.
-- If the pair or intent is unclear, ask. For read-only checks run `python3 scripts/migrate.py APP status`.
-- For migration, require an explicit request confirming backup, downtime and replacement of the destination profile. Explain that this does not merge histories, stops both apps and leaves the old app stopped. If already confirmed in the prompt, proceed without asking again.
-- For rollback require explicit permission to stop and restore the destination. The imported profile is archived. Never restart the original while the new app is running.
-- Change to the directory containing this SKILL.md or use an absolute script path. Replace APP with openclaw or hermes. Run exactly one command with a long timeout (up to 20 minutes).
+1. Follow the destination's Market guide and verify the script SHA-256 before execution. In Lares, run the verified preview in its current session. If verification or the session check fails, stop. In other environments ask the user to run the signed-in interactive CLI personally.
+2. Explain profile replacement without merging histories, downtime, model and channel credentials, and possible immediate activation of scheduled jobs. Ask the user to back up both apps themselves. There is no automatic independent backup.
+3. AWAITING_USER_CONFIRMATION means no execution yet. End the turn. Only repeat the verified command after a separate direct confirmation within ten minutes. Never treat a selection as consent or simulate terminal input.
+4. Use the extracted scripts directory. Replace APP with openclaw or hermes, and run only one action at a time.
 
 ```bash
-python3 scripts/migrate.py APP migrate --confirm
-python3 scripts/migrate.py APP rollback --confirm
+python3 migrate.py APP status
+python3 migrate.py APP migrate
+python3 migrate.py APP rollback
 ```
 
-Only report success on exit 0 and final IMPORTED or ROLLED_BACK. An unchanged result means no second copy. On timeout check status before retrying the same operation. Never issue parallel commands. Leave failures intact and report the status without disclosing personal data. Review migration/result.json, history, credentials, channels, jobs and custom skills before use. Compatible automations can start immediately.
+Report success only for verified IMPORTED or ROLLED_BACK. The old app stays stopped with its data intact to prevent duplicate replies and jobs. To switch back, stop the new app before starting the original. No changes sync back. Rollback restores the prior target and archives imported changes.
+
+On failure give the failed step and suggested action. Preserve both apps, check status and wait for prior operations to exit before retrying a transient error. Stop on REJECTED or a receipt mismatch. Contact support with status and step only.

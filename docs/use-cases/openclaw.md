@@ -128,17 +128,19 @@ Check the account shown. The terminal CLI and assistant share a login in this ap
 
 ## Transfer data from the legacy app (optional)
 
-Install and open **OpenClaw 2** first. Only the primary installations of `clawdbot` 1.x and `openclaw` are supported. Back up `Data/clawdbot/`, `Data/openclaw/` and app settings. Transfer stops both apps and replaces the destination profile with selected legacy data. It keeps a rollback copy and does not merge histories. The old app stays stopped to prevent duplicate jobs.
+Install and open **OpenClaw 2** first. Only the primary installations of `clawdbot` 1.x and `openclaw` are supported. Back up `Data/clawdbot/`, `Data/openclaw/` and app settings. Transfer stops both apps and replaces the destination profile with selected legacy data. It keeps a rollback copy and does not merge histories.
 
 Keep both apps installed. Transfer requires an existing chat database at `Data/clawdbot/config/agents/main/agent/openclaw-agent.sqlite`. The snapshot must fit within 1 GiB uncompressed and 20,000 entries. Allow extra storage for working copies. If you have no history, start fresh. Snapshots may contain secrets. Never share them or run both methods at once.
 
 ### Use Lares
 
-You don't need to install a migration skill. Sign in with an account that can manage both apps and access their files. After you back up your data, send this message to Lares.
+No migration skill is required. Sign in with an account that can manage both apps and access their files. The transfer does not create independent backups. The temporary ZIP is deleted after import.
 
-> I've backed up both apps. I approve downtime, profile replacement and importing model keys and channel settings. Follow the openclaw Market instructions to migrate clawdbot to openclaw.
+> Migrate my old OpenClaw data to OpenClaw 2. Let me select the source and destination from the installed OpenClaw apps. Preview the transfer using the destination's Market instructions and wait for my separate confirmation.
 
-Lares reads the English guide at `Data/openclaw/migration/README.md` by default. Lares checks the script against the SHA-256 published in Market. If the check fails, stop and check the installed version and market source.
+1. Check that the source is `clawdbot` and the destination is `openclaw`. The list may include other instances. If either is unclear or missing, stop and check Market.
+2. Lares should read the English guide at `Data/openclaw/migration/README.md` and verify the script against the Market SHA-256. Stop if it proposes a manual copy or another tool.
+3. Review the names, downtime, profile replacement and credentials. Selection alone does not authorize a transfer. After backing up, send `confirm` as a separate message in the same chat within 10 minutes. Preview again if time expires or the plan changes.
 
 ### Use Olares CLI from a computer
 
@@ -146,22 +148,34 @@ Alternatively, download and extract the [migration tool](/skills/olares-agent-mi
 
 ```bash
 python3 migrate.py openclaw status
-python3 migrate.py openclaw migrate --confirm
+python3 migrate.py openclaw migrate
 ```
 
-### Check the result or roll back
+Use an interactive terminal. Check the source and destination, then type `MIGRATE openclaw` for import or `ROLLBACK openclaw` for rollback. Press Enter to cancel. Piped input and confirmation flags are not accepted.
+
+### Check the result
 
 Compatible model settings, API keys and valid app-managed sign-ins can transfer. Sign in again if a session expired or was stored only in an external CLI. Check the migrated settings before using an external account.
 
 For supported configurations, migration installs missing Slack or Feishu plugins as needed. Internet access is required for downloads. Check the allowlist and original on/off state. If a plugin is unavailable or permissions conflict, review the saved settings before enabling the channel. Pair WhatsApp again.
 
-If another Olares operation blocks startup during migration or rollback, the tool waits 25 seconds, checks the same app and retries once if the conflict persists. For other failures, check the app status before retrying. In Lares, ask it to resume or roll back the migration from `clawdbot` to `openclaw`.
+**Why is the original app stopped?** The new app starts after a successful import. The original retains its data and stays stopped to avoid duplicate replies and scheduled jobs. To switch back, stop the new app before starting the original. Later changes do not sync back.
 
 After `IMPORTED`, check `Data/openclaw/migration/result.json`, chat history, workspace files and custom skills. Review credentials, channels, schedules and skills. Some need reconfiguration. Compatible jobs and channels can start immediately. Installed packages and container environments stay behind.
 
-After a connection failure, check status first. Retry the same command once the original process has exited. Repeating a completed import preserves subsequent edits. For `REJECTED`, keep the data and contact support.
+### If the transfer stops
 
-To restore the destination profile, back up recent changes and run `python3 migrate.py openclaw rollback --confirm`. After `ROLLED_BACK`, the imported profile remains in `Data/openclaw/agent/rolled-back/`. The tool blocks another import to protect this archive. To use the original app, stop the new app before starting the old one. Changes do not sync back.
+Keep both apps and all migration files. Check both apps in Market. Ask Lares to check the transfer status or run `python3 migrate.py openclaw status`.
+
+- **Preflight failed.** This attempt did not stop either app. Check your account, app sources, versions, script digest and chat database. If you have no history, you can start fresh.
+- **Interrupted after shutdown.** Both apps may be stopped. Check connectivity, free space and app status. Wait for the previous command to exit before retrying the same operation. Never run transfers in parallel or delete requests or snapshots manually. Repeating a completed import preserves later edits.
+- **`REJECTED` or a receipt mismatch.** Stop retrying and preserve the files. Contact support with the failed step and status only. Keep archives, keys and full logs private.
+
+### Restore the destination profile
+
+You can ask Lares to preview a data rollback using the destination's Market instructions and send `confirm` separately after checking the preview. Rollback leaves the original stopped.
+
+To restore the destination profile, back up recent changes and run `python3 migrate.py openclaw rollback`. After `ROLLED_BACK`, the imported profile remains in `Data/openclaw/agent/rolled-back/`. The tool blocks another import to protect this archive.
 
 ## Control file access
 
