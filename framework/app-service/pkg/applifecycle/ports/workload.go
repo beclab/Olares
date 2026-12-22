@@ -99,10 +99,9 @@ type WorkloadOpt struct {
 }
 
 // NamespaceWaitRequest is the input DTO for WaitForNamespaceDeleted.
-// Isolated from WorkloadRequest because it needs neither AppCfg nor
-// helm state — only the namespace name + optional list of "shared"
-// namespaces to also wait on.
+// AM identifies managed installs. Orphan cleanup has no surviving manager.
 type NamespaceWaitRequest struct {
+	AM       *appv1.ApplicationManager
 	Primary  string
 	SharedNS []string
 	Timeout  time.Duration

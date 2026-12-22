@@ -85,13 +85,29 @@ func (h *HelmOps) UninstallAll() error {
 
 func (h *HelmOps) Uninstall_(client kubernetes.Interface, actionConfig *action.Configuration,
 	namespace, releaseName string) error {
+	// A previous rollback can have completed Helm and namespace deletion
+	// before a later cleanup step failed. Its local Secret grant is gone.
+	ns, lookupErr := client.CoreV1().Namespaces().Get(h.ctx, namespace, metav1.GetOptions{})
+	if apierrors.IsNotFound(lookupErr) {
+		return nil
+	}
+	if lookupErr != nil {
+		return lookupErr
+	}
 	if !apputils.IsProtectedNamespace(namespace) {
+		if err := h.checkRemoval(ns); err != nil {
+			return err
+		}
+		if ns.DeletionTimestamp != nil {
+			h.ReleaseOlaresCLICredential()
+			return nil
+		}
 		pvcs, err := client.CoreV1().PersistentVolumeClaims(namespace).List(h.ctx, metav1.ListOptions{})
 		if err != nil {
 			return err
 		}
 		for _, pvc := range pvcs.Items {
-			err = client.CoreV1().PersistentVolumeClaims(pvc.Namespace).Delete(h.ctx, pvc.Name, metav1.DeleteOptions{})
+			err = client.CoreV1().PersistentVolumeClaims(pvc.Namespace).Delete(h.ctx, pvc.Name, metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &pvc.UID}})
 			if err != nil && !apierrors.IsNotFound(err) {
 				return err
 			}
@@ -252,7 +268,17 @@ func (h *HelmOps) ClearMiddlewareRequests(middlewareNamespace string) {
 func (h *HelmOps) DeleteNamespace(client kubernetes.Interface, namespace string) error {
 	if !apputils.IsProtectedNamespace(namespace) {
 		klog.Infof("deleting namespace %s", namespace)
-		err := client.CoreV1().Namespaces().Delete(h.ctx, namespace, metav1.DeleteOptions{})
+		ns, err := client.CoreV1().Namespaces().Get(h.ctx, namespace, metav1.GetOptions{})
+		if apierrors.IsNotFound(err) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if err := h.checkRemoval(ns); err != nil {
+			return err
+		}
+		err = client.CoreV1().Namespaces().Delete(h.ctx, namespace, metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &ns.UID, ResourceVersion: &ns.ResourceVersion}})
 		if apierrors.IsNotFound(err) {
 			return nil
 		}
