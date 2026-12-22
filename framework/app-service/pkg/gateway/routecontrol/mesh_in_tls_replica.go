@@ -152,6 +152,54 @@ func certViewerForCallerNamespace(ns *corev1.Namespace, apps []appv1alpha1.Appli
 	return ""
 }
 
+// The Secret driver is namespace-scoped. Only look for orphan replicas in
+// enrolled user spaces and application namespaces; an expired grant remains
+// a hard authorization error. Never list credentials cluster-wide.
+func listTLSReplicas(ctx context.Context, c client.Client, viewer string) ([]corev1.Secret, error) {
+	var spaces corev1.NamespaceList
+	if err := c.List(ctx, &spaces); err != nil {
+		return nil, err
+	}
+	var replicas []corev1.Secret
+	for i := range spaces.Items {
+		ns := &spaces.Items[i]
+		l := ns.Labels
+		tenant := l[security.TenantUID] != "" && l[security.NamespaceTypeLabel] == security.UserSpace && ns.Name == "user-space-"+l[security.NamespaceOwnerLabel]
+		app := l[constants.ApplicationNameLabel] != "" && l[constants.ApplicationInstallUserLabel] != ""
+		if ns.Name == "" || ns.DeletionTimestamp != nil || (!tenant && !app) {
+			continue
+		}
+		var list corev1.SecretList
+		if viewer != "" {
+			var sec corev1.Secret
+			err := c.Get(ctx, client.ObjectKey{Namespace: ns.Name, Name: meshInTLSSecretName(viewer)}, &sec)
+			if apierrors.IsNotFound(err) {
+				continue
+			}
+			if err != nil {
+				return nil, err
+			}
+			list.Items = []corev1.Secret{sec}
+		} else if err := c.List(ctx, &list, client.InNamespace(ns.Name), client.MatchingLabels{labelTLSReplica: "true"}); err != nil {
+			if apierrors.IsNotFound(err) {
+				continue
+			}
+			return nil, err
+		}
+		for j := range list.Items {
+			sec := &list.Items[j]
+			owner := sec.Labels[labelTLSViewer]
+			if owner == "" {
+				owner, _ = viewerFromSecretName(sec.Name)
+			}
+			if owner != "" && (viewer == "" || viewer == owner) && sec.Labels[labelTLSReplica] == "true" && sec.Name == meshInTLSSecretName(owner) && sec.Namespace == ns.Name {
+				replicas = append(replicas, *sec)
+			}
+		}
+	}
+	return replicas, nil
+}
+
 // ReconcileReplica reconciles one replica target from app-gateway source Secret.
 func ReconcileReplica(ctx context.Context, c client.Client, target ReplicaTarget) (bool, error) {
 	if c == nil || target.CallerNamespace == "" || target.CertViewer == "" {
@@ -247,19 +295,16 @@ func SyncReplicasForViewer(ctx context.Context, c client.Client, certViewer stri
 		}
 		_ = changed
 	}
-	var list corev1.SecretList
-	if err := c.List(ctx, &list, client.MatchingLabels{
-		labelTLSReplica: "true",
-		labelTLSViewer:  certViewer,
-	}); err != nil {
+	list, err := listTLSReplicas(ctx, c, certViewer)
+	if err != nil {
 		errs = append(errs, err)
 	} else {
-		for i := range list.Items {
-			sec := &list.Items[i]
+		for i := range list {
+			sec := &list[i]
 			if _, ok := desiredNamespaces[sec.Namespace]; ok {
 				continue
 			}
-			if err := c.Delete(ctx, sec); err != nil && !apierrors.IsNotFound(err) {
+			if err := c.Delete(ctx, sec, client.Preconditions{UID: &sec.UID, ResourceVersion: &sec.ResourceVersion}); err != nil && !apierrors.IsNotFound(err) {
 				errs = append(errs, err)
 				continue
 			}
@@ -363,15 +408,15 @@ func sweepOrphanReplicas(ctx context.Context, c client.Client, currentDemand []R
 		demandSet[replicaTargetKey(target.CallerNamespace, target.CertViewer)] = struct{}{}
 	}
 
-	var list corev1.SecretList
-	if err := c.List(ctx, &list, client.MatchingLabels{labelTLSReplica: "true"}); err != nil {
+	list, err := listTLSReplicas(ctx, c, "")
+	if err != nil {
 		recordReplicaError("gc_list_failed", replicaDemandSourceServer)
 		return err
 	}
 
 	deleted := 0
-	for i := range list.Items {
-		sec := &list.Items[i]
+	for i := range list {
+		sec := &list[i]
 		viewer := strings.TrimSpace(sec.Labels[labelTLSViewer])
 		if viewer == "" {
 			derived, ok := viewerFromSecretName(sec.Name)
@@ -383,7 +428,7 @@ func sweepOrphanReplicas(ctx context.Context, c client.Client, currentDemand []R
 		if _, keep := demandSet[replicaTargetKey(sec.Namespace, viewer)]; keep {
 			continue
 		}
-		if err := c.Delete(ctx, sec); err != nil && !apierrors.IsNotFound(err) {
+		if err := c.Delete(ctx, sec, client.Preconditions{UID: &sec.UID, ResourceVersion: &sec.ResourceVersion}); err != nil && !apierrors.IsNotFound(err) {
 			recordReplicaError("gc_delete_failed", metricDemandSource(sec.Labels[labelReplicaDemandSource]))
 			return err
 		}
