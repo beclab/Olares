@@ -28,8 +28,13 @@ func Cleanup(ctx context.Context, c client.Client, uid types.UID) error {
 		return nil
 	}
 	release := d.Annotations["meta.helm.sh/release-name"]
+	// Only the initial release owns a NodePort and registered entry policies.
+	// Its controller also handles recovery after the password request returns.
+	if release == "wizard" {
+		return nil
+	}
 	if d.UID == "" || d.ResourceVersion == "" || d.Labels["app"] != "wizard" || d.Annotations["meta.helm.sh/release-namespace"] != ns ||
-		(release != "wizard" && release != "wizard-"+owner) || d.Spec.Template.Spec.ServiceAccountName != "bfl-wizard" {
+		release != "wizard-"+owner || d.Spec.Template.Spec.ServiceAccountName != "bfl-wizard" {
 		return fmt.Errorf("unexpected wizard deployment")
 	}
 	var u iam.User
