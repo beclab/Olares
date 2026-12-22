@@ -1,6 +1,6 @@
 apiVersion: access.olares.io/v1alpha2
 kind: AppCapabilitySet
-metadata: {name: files-internal-v2, namespace: os-app-access}
+metadata: {name: files-internal, namespace: os-app-access}
 spec:
   target:
     namespace: os-framework
@@ -38,7 +38,7 @@ spec:
 ---
 apiVersion: access.olares.io/v1alpha2
 kind: AppAccessPolicy
-metadata: {name: installer-files-cache-v2, namespace: os-app-access}
+metadata: {name: installer-files-cache, namespace: os-app-access}
 spec:
   desiredState: Active
   system:
@@ -48,12 +48,12 @@ spec:
       application: app-service
       serviceAccount: app-service-runtime
       workloadRef: {apiVersion: apps/v1, kind: StatefulSet, name: app-service}
-    targetRef: files-internal-v2
+    targetRef: files-internal
     capabilities: [cache-delete]
 ---
 apiVersion: access.olares.io/v1alpha2
 kind: AppAccessPolicy
-metadata: {name: files-node-cache-v2, namespace: os-app-access}
+metadata: {name: files-node-cache, namespace: os-app-access}
 spec:
   desiredState: Active
   system:
@@ -63,12 +63,12 @@ spec:
       application: files
       serviceAccount: files-server
       workloadRef: {apiVersion: apps/v1, kind: DaemonSet, name: files}
-    targetRef: files-internal-v2
+    targetRef: files-internal
     capabilities: [cache-delete-local]
 ---
 apiVersion: access.olares.io/v1alpha2
 kind: AppAccessPolicy
-metadata: {name: sysevent-files-users-v2, namespace: os-app-access}
+metadata: {name: sysevent-files-users, namespace: os-app-access}
 spec:
   desiredState: Active
   system:
@@ -78,5 +78,5 @@ spec:
       application: tapr-sysevent
       serviceAccount: tapr-sysevent
       workloadRef: {apiVersion: apps/v1, kind: Deployment, name: tapr-sysevent}
-    targetRef: files-internal-v2
+    targetRef: files-internal
     capabilities: [user-create, user-delete]
