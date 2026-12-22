@@ -80,8 +80,9 @@ func (r Registry) platform(ctx context.Context, uid types.UID, includeEntry bool
 	a.Fences = fences
 	a.installation = uid
 	if ns.Labels[ManagedKey] == "true" {
-		a.approvalMode = ns.Annotations[ApprovalModeKey]
-		if a.approvalMode == "" {
+		var configured bool
+		a.approvalMode, configured = ns.Annotations[ApprovalModeKey]
+		if !configured {
 			a.approvalMode = "automatic"
 		}
 	}

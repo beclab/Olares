@@ -84,8 +84,13 @@ func (a Application) Approved(receipt Receipt, approver types.UID, now time.Time
 	if !ok || approver == "" || receipt.ApproverUID != approver || ref != receipt.Reference {
 		return false
 	}
-	if strings.HasPrefix(ref, "auto-") && (ref != "auto-"+string(a.Request.GetUID()) || !a.exactInstance()) {
-		return false
+	// The mode controls new decisions. Existing grants remain bound to their
+	// approved scope until withdrawal, expiry or a change in identity.
+	if strings.HasPrefix(ref, "auto-") {
+		_, reviewed, err := unstructured.NestedFieldNoCopy(a.Request.Object, "status", "review")
+		if err != nil || reviewed || ref != "auto-"+string(a.Request.GetUID()) || !a.autoEligible() {
+			return false
+		}
 	}
 	digest, err := a.Scope()
 	proof, e := decision(a.Request)
