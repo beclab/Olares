@@ -25,9 +25,9 @@ func (app Application) review(executor types.UID) (map[string]any, error) {
 	return map[string]any{"approverUID": string(executor), "scopeDigest": fmt.Sprintf("%x", digest)}, nil
 }
 
-// Eligibility is broader than automatic approval. A wildcard, omitted
-// allow-list or mixed request always needs a separate human decision.
-func (app Application) exactInstance() bool {
+// Every requested capability must explicitly allow the registered instance.
+// An omitted allow-list permits review only, even in an otherwise eligible batch.
+func (app Application) autoEligible() bool {
 	if app.Set == nil || app.Request == nil || app.Source.NamespaceType != "" {
 		return false
 	}
@@ -38,7 +38,8 @@ func (app Application) exactInstance() bool {
 	}
 	src := sourceRule{kind: "AppInstance", namespace: app.Source.Namespace, application: app.Source.Application, account: app.Source.Account}
 	for _, name := range names {
-		if _, ok := defs[name].sources[src]; !ok {
+		c := defs[name]
+		if c.sources == nil || !c.allows(src) {
 			return false
 		}
 	}
@@ -53,7 +54,7 @@ func (a Authority) proposal(app Application) (string, map[string]any, error) {
 	if err != nil {
 		return "", nil, err
 	}
-	if a.approvalMode == "automatic" && app.exactInstance() {
+	if a.approvalMode == "automatic" && app.autoEligible() {
 		value["outcome"] = "Approved"
 		value["receiptRef"] = "auto-" + string(app.Request.GetUID())
 		return "decision", value, nil
