@@ -181,8 +181,8 @@ func (a Authority) statusChange(ctx context.Context, r Registry, req admission.A
 			if err != nil {
 				return false
 			}
-			want, err := app.review(executor)
-			return err == nil && reflect.DeepEqual(want, after["review"])
+			field, want, err := a.proposal(app)
+			return err == nil && field == "review" && reflect.DeepEqual(want, after["review"])
 		}
 		if decisionChanged == issuanceChanged {
 			return false
@@ -241,7 +241,19 @@ func (a Authority) admitDecision(ctx context.Context, r Registry, old, next *uns
 	}
 	executor := a.Writers[Executor]
 	review, found, err := unstructured.NestedMap(old.Object, "status", "review")
-	if !manual || !found || err != nil {
+	if err != nil || (a.approvalMode != "manual" && a.approvalMode != "automatic") {
+		return false
+	}
+	if !manual {
+		// Recompute from the stored request. A pending review is never
+		// converted into an automatic approval by a mode change.
+		app.Request = old
+		field, want, err := a.proposal(app)
+		actual, _, _ := unstructured.NestedMap(next.Object, "status", "decision")
+		expires, parseErr := time.Parse(time.RFC3339, stringAt(old, "spec", "expiresAt"))
+		return !found && parseErr == nil && now.Before(expires) && err == nil && field == "decision" && reflect.DeepEqual(want, actual)
+	}
+	if !found {
 		return false
 	}
 	want, err := app.review(executor)
