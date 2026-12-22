@@ -220,3 +220,34 @@ spec:
       protocol: TCP
       port: 80
       targetPort: 8080
+
+{{- /* user-service shares the olares-app Pod. Match the destination Pod port, not the Service port. */}}
+{{- range $app, $port := dict "device" 8080 "authelia-backend" 9091 }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-user-service-to-{{ $app }}
+  namespace: {{ $.Release.Namespace }}
+  # Keep these policies during app-service security controller reconciliation.
+  labels:
+    app.kubernetes.io/managed-by: app-service
+    app.kubernetes.io/component: route-control
+spec:
+  podSelector:
+    matchLabels:
+      app: {{ $app }}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              bytetrade.io/ns-type: user-space
+          podSelector:
+            matchLabels:
+              app: olares-app
+              io.bytetrade.app: "true"
+      ports:
+        - protocol: TCP
+          port: {{ $port }}
+{{- end }}
