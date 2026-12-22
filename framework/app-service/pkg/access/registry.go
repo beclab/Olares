@@ -23,9 +23,9 @@ func (r Registry) resource(plural string) dynamic.ResourceInterface {
 	return r.Dynamic.Resource(runtimeSchema.GroupVersionResource{Group: Group, Version: Version, Resource: plural}).Namespace(Namespace)
 }
 
-// A missing API endpoint can also produce a 404. Only accept the
+// MissingObject distinguishes a missing named object from an unavailable API. Only accept the
 // structured response for the requested resource and object.
-func missingObject(err error, group, plural, name string) bool {
+func MissingObject(err error, group, plural, name string) bool {
 	var status apierrors.APIStatus
 	if !apierrors.IsNotFound(err) || !errors.As(err, &status) || apierrors.HasStatusCause(err, metav1.CauseTypeUnexpectedServerResponse) {
 		return false
@@ -37,7 +37,7 @@ func missingObject(err error, group, plural, name string) bool {
 // Read returns nil only for an authoritative NotFound.
 func (r Registry) Read(ctx context.Context, plural, name string) (*unstructured.Unstructured, error) {
 	obj, err := r.resource(plural).Get(ctx, name, metav1.GetOptions{})
-	if missingObject(err, Group, plural, name) {
+	if MissingObject(err, Group, plural, name) {
 		return nil, nil
 	}
 	return obj, err

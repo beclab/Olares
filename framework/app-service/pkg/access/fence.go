@@ -153,6 +153,9 @@ func (a Authority) fenced(ctx context.Context, r Registry, req admission.Admissi
 		return false
 	}
 	executor := req.SubResource == "" && a.Writers[Executor] != "" && req.UserInfo.Username == "system:serviceaccount:"+Namespace+":"+Executor && req.UserInfo.UID == string(a.Writers[Executor])
+	if wizardMutation(req) {
+		return executor && a.admitWizard(ctx, r, ns, req)
+	}
 	switch req.Resource.Group {
 	case "":
 		switch req.Resource.Resource {
