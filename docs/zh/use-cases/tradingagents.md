@@ -48,7 +48,7 @@ TradingAgents 项目开发者、贡献者和 Olares 对因使用本项目而导�
 
   | 模型类型 | 模型 | 获取方式 |
   | :--- | :--- | :--- |
-  | 聊天 | Qwen3.8-27B (llama.cpp) | 从 Market 安装 |
+  | 聊天 | [Glimmer 1.5 NVFP4 (Basalt)](https://www.olares.com/market/app/market.olares/basaltmuseglimmer15nvfp4) | 从 Market 安装 |
 
 ## 安装 TradingAgents
 
@@ -64,7 +64,7 @@ TradingAgents 项目开发者、贡献者和 Olares 对因使用本项目而导�
 
 ### 获取模型连接信息
 
-1. 从启动台打开 Router。在 **Default models** 页面将 Qwen3.8-27B (llama.cpp) 设为默认聊天模型，等待 `default-chat` 显示 **Callable**。
+1. 从启动台打开 Router。在 **Default models** 页面将 Glimmer 1.5 NVFP4 (Basalt) 设为默认聊天模型，等待 `default-chat` 显示 **Callable**。
 2. <!--@include: ../reusables/ai-service-connections.md#router-openai-base-url-->
 
 ### 配置 TradingAgents

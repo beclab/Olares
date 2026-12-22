@@ -68,10 +68,10 @@ Claude Code 是一个 AI 编码助手，帮助你使用自然语言编写、测�
 
 ### 使用本地模型连接
 
-本例使用从应用市场安装的 Qwen3.8-27B (llama.cpp)。
+本例使用从应用市场安装的 [Glimmer 1.5 NVFP4 (Basalt)](https://www.olares.com/market/app/market.olares/basaltmuseglimmer15nvfp4)。
 
-1. 从启动台打开 Router。在 **Default models** 页面将 Qwen3.8-27B (llama.cpp) 设为默认聊天模型。
-2. 进入 **LLM**，找到 Qwen3.8-27B (llama.cpp)，点击 **View model card**。
+1. 从启动台打开 Router。在 **Default models** 页面将 Glimmer 1.5 NVFP4 (Basalt) 设为默认聊天模型。
+2. 进入 **LLM**，找到 Glimmer 1.5 NVFP4 (Basalt)，点击 **View model card**。
 3. 点击 **Edit**。在 **Context & Rate Limits** 下，将 **Max output tokens** 设为 `32000`，然后点击 **Save**。
 4. 等待模型显示为 **Callable**。
 

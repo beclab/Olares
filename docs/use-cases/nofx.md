@@ -213,9 +213,9 @@ Yes, you can use a local model, but ensure it meets the following requirements:
 
 Before connecting a local model, you need:
 
-- Qwen3.8-27B (llama.cpp) installed from Market.
+- [Glimmer 1.5 NVFP4 (Basalt)](https://www.olares.com/market/app/market.olares/basaltmuseglimmer15nvfp4) installed from Market.
 
-1. Open Router from Launchpad. On **Default models**, set Qwen3.8-27B (llama.cpp) as the default chat model and wait until `default-chat` shows **Callable**.
+1. Open Router from Launchpad. On **Default models**, set Glimmer 1.5 NVFP4 (Basalt) as the default chat model and wait until `default-chat` shows **Callable**.
 2. <!--@include: ../reusables/ai-service-connections.md#router-openai-base-url-->
 3. Open NOFX, and click **+ MODELS_CONFIG** on the **Config** page.
 4. Click **Other API Providers**, and then select **OpenAI**.

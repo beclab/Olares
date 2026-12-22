@@ -58,7 +58,7 @@ YuE2 Studio 默认允许客户端连接内部 MCP 入口，无需提供应用专
    ```
 
 4. 点击 **Save**。
-5. 使用 Qwen3.8-27B (llama.cpp) 新建对话，并[检查音乐引擎](yue2-studio-lares.md#检查音乐引擎)。
+5. 使用 [Glimmer 1.5 NVFP4 (Basalt)](https://www.olares.com/market/app/market.olares/basaltmuseglimmer15nvfp4) 新建对话，并[检查音乐引擎](yue2-studio-lares.md#检查音乐引擎)。
 
 令牌认证对使用该入口的所有客户端生效。在其他 MCP 客户端中，请将同一个 `Authorization` 请求头添加到 Streamable HTTP 连接。
 

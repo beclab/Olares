@@ -27,19 +27,15 @@ Lares 是 Olares 内置的 AI 助手。借助 Router 和已连接的模型，它
 
 | 起点 | 预装应用 | 下一步 |
 | --- | --- | --- |
-| Olares One v1.12.7 出厂镜像<br>（新设备） | <ul><li>Lares</li><li>Router</li><li><nobr>Qwen3.8-27B (llama.cpp)</nobr></li></ul> | 打开 Lares 即可开始 |
-| <ul><li>自托管 Olares v1.12.7<br>（全新安装或升级）</li><li><nobr>Olares One 升级至 v1.12.7</nobr></li></ul> | 无 | 从 Market 安装 Router、Lares 和 Qwen3.8-27B (llama.cpp) |
-
-:::warning 重要：一次只运行一个任务
-在 Olares One 上运行 Qwen3.8-27B (llama.cpp) 时，我们建议一次只运行一个请求，以保证 100K 上下文窗口和模型精度下的最佳体验。
-:::
+| Olares One v1.12.7 出厂镜像<br>（新设备） | <ul><li>Lares</li><li>Router</li><li><nobr>Qwen3.8-27B (llama.cpp)</nobr></li></ul> | 从 Market 安装 Glimmer 1.5 NVFP4 (Basalt)，用于本指南的示例 |
+| <ul><li>自托管 Olares v1.12.7<br>（全新安装或升级）</li><li><nobr>Olares One 升级至 v1.12.7</nobr></li></ul> | 无 | 从 Market 安装 Router、Lares 和 [Glimmer 1.5 NVFP4 (Basalt)](https://www.olares.com/market/app/market.olares/basaltmuseglimmer15nvfp4) |
 
 ## 步骤 2：开始第一次 Lares 对话
 
 1. 从启动台打开 Lares。
 2. 保留默认工作区，或选择其他工作区。
 3. 保留默认的写入权限，或选择只读或完全访问。
-4. 确认已选中 Qwen3.8-27B 模型。
+4. 确认已选中 Muse Glimmer 1.5 模型。
 
    ![Lares 聊天界面](/images/one/lares-chat1.png#bordered)
 

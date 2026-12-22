@@ -185,9 +185,9 @@ Structured JSON and summary output require a configured LLM provider. Local Olla
 
 ### Configure model access
 
-This example uses Qwen3.8-27B (llama.cpp) through its OpenAI-compatible API. Install the model from Market and wait until it is ready.
+This example uses [Glimmer 1.5 NVFP4 (Basalt)](https://www.olares.com/market/app/market.olares/basaltmuseglimmer15nvfp4) through its OpenAI-compatible API. Install the model from Market and wait until it is ready.
 
-1. Open Router from Launchpad. On **Default models**, set Qwen3.8-27B (llama.cpp) as the default chat model and wait until `default-chat` shows **Callable**.
+1. Open Router from Launchpad. On **Default models**, set Glimmer 1.5 NVFP4 (Basalt) as the default chat model and wait until `default-chat` shows **Callable**.
 2. <!--@include: ../reusables/ai-service-connections.md#router-openai-base-url-->
 
 To configure Firecrawl:

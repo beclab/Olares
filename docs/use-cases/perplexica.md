@@ -17,7 +17,7 @@ doc_updated: "2026-11-18"
 
 Vane (previously Perplexica) is an open-source AI-powered answering engine. It combines web search with local or cloud LLMs to deliver cited, conversational answers while keeping your queries private.
 
-This guide uses Qwen3.8-27B (llama.cpp) through Olares Router for answers and SearXNG for web search. Vane connects directly to SearXNG to retrieve sources.
+This guide uses [Glimmer 1.5 NVFP4 (Basalt)](https://www.olares.com/market/app/market.olares/basaltmuseglimmer15nvfp4) through Olares Router for answers and SearXNG for web search. Vane connects directly to SearXNG to retrieve sources.
 
 ## Learning objectives
 
@@ -36,7 +36,7 @@ Before you begin, you need:
 
   | Model type | Model | How to get it |
   | :--- | :--- | :--- |
-  | Chat | Qwen3.8-27B (llama.cpp) | Install from Market |
+  | Chat | Glimmer 1.5 NVFP4 (Basalt) | Install from Market |
   | Embedding | all-MiniLM-L6-v2 | Built into Vane |
 
 ## Install Vane
@@ -50,7 +50,7 @@ Before you begin, you need:
 
 Vane uses Router for chat and its built-in all-MiniLM-L6-v2 model for embeddings.
 
-1. Open Router from Launchpad. On **Default models**, set Qwen3.8-27B (llama.cpp) as the default chat model. Wait until the `default-chat` row on the same page shows **Callable**.
+1. Open Router from Launchpad. On **Default models**, set Glimmer 1.5 NVFP4 (Basalt) as the default chat model. Wait until the `default-chat` row on the same page shows **Callable**.
 2. <!--@include: ../reusables/ai-service-connections.md#router-openai-base-url-->
 
 3. Open Vane from Launchpad. Use the setup wizard on first launch, or open the bottom-left **Settings** > **Models** for an existing setup.

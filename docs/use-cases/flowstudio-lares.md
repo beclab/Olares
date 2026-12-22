@@ -28,20 +28,16 @@ In this guide, you will learn how to:
 
 - Olares OS 1.12.7 or later.
 - FlowStudio, Router, and Lares installed from Market. Update existing installations to the latest available versions.
-- Qwen3.8-27B (llama.cpp) installed, with the model download complete.
+- [Glimmer 1.5 NVFP4 (Basalt)](https://www.olares.com/market/app/market.olares/basaltmuseglimmer15nvfp4) installed, with the model download complete.
 - Required FlowStudio scenes created, with model downloads and initialization complete. For setup instructions, see [Generate images and videos in FlowStudio](flowstudio.md).
 
-:::warning Important: Run one task at a time
-When running Qwen3.8-27B (llama.cpp) on Olares One, we recommend running only one request at a time to ensure the best experience with the 102K context window and model precision.
-:::
-
-:::warning Avoid running FlowStudio generation and Qwen3.8-27B chats at the same time
-When using Qwen3.8-27B (llama.cpp) in Lares, wait for any image or video generation task started directly in FlowStudio to finish before sending a message. Running both at the same time can cause GPU memory conflicts and make the model unresponsive.
+:::warning Avoid running FlowStudio generation and Muse Glimmer 1.5 chats at the same time
+When using Glimmer 1.5 NVFP4 (Basalt) in Lares, wait for any image or video generation task started directly in FlowStudio to finish before sending a message. Running both at the same time can cause GPU memory conflicts and make the model unresponsive.
 :::
 
 ## Get started
 
-1. Open Lares, select **Qwen3.8-27B (llama.cpp)**, and confirm the permission level.
+1. Open Lares, select **Glimmer 1.5 NVFP4 (Basalt)**, and confirm the permission level.
 
    ![Lares chat interface](/images/manual/use-cases/lares1.png#bordered)
 

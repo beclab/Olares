@@ -6,7 +6,7 @@ description: 在 Olares 上运行 Codex CLI，检查代码仓库、编辑代码�
 head:
   - - meta
     - name: keywords
-      content: Olares, Codex CLI, OpenAI, AI 编程智能体, 浏览器终端, ChatGPT, 本地大语言模型, Qwen3.8, 自托管
+      content: Olares, Codex CLI, OpenAI, AI 编程智能体, 浏览器终端, ChatGPT, 本地大语言模型, Muse Glimmer 1.5, 自托管
 app_version: "1.0.18"
 doc_version: "1.1"
 doc_updated: "2026-11-18"
@@ -42,7 +42,7 @@ Codex CLI 是 OpenAI 开源的终端编程智能体。你可以使用自然语�
 
 - **ChatGPT**：具有 Codex 使用权限的 ChatGPT 账户。
 - **OpenAI Platform**：OpenAI API 密钥。
-- **本地模型**：从应用市场安装 Qwen3.8-27B (llama.cpp)。
+- **本地模型**：从应用市场安装 [Glimmer 1.5 NVFP4 (Basalt)](https://www.olares.com/market/app/market.olares/basaltmuseglimmer15nvfp4)。
 
 ## 安装 Codex CLI
 
@@ -106,11 +106,11 @@ Codex 的标准浏览器登录流程会将凭据返回到 `localhost:1455` 上�
 
 ### 使用本地模型连接
 
-本示例通过 OpenAI 兼容 API 将 Codex CLI 连接到 Qwen3.8-27B (llama.cpp)。
+本示例通过 OpenAI 兼容 API 将 Codex CLI 连接到 Glimmer 1.5 NVFP4 (Basalt)。
 
 #### 获取模型连接信息
 
-1. 从启动台打开 Router。在 **Default models** 页面将 Qwen3.8-27B (llama.cpp) 设为默认聊天模型，等待 `default-chat` 显示 **Callable**。
+1. 从启动台打开 Router。在 **Default models** 页面将 Glimmer 1.5 NVFP4 (Basalt) 设为默认聊天模型，等待 `default-chat` 显示 **Callable**。
 2. <!--@include: ../reusables/ai-service-connections.md#router-openai-base-url-->
 
 #### 配置 Codex CLI

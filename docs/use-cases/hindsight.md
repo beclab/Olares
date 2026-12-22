@@ -33,7 +33,7 @@ In this guide, you will learn how to:
 
   | Model type | Model | How to get it |
   | :--- | :--- | :--- |
-  | Chat | Qwen3.8-27B (llama.cpp) | Install from Market |
+  | Chat | [Glimmer 1.5 NVFP4 (Basalt)](https://www.olares.com/market/app/market.olares/basaltmuseglimmer15nvfp4) | Install from Market |
   | Embedding | EmbeddingGemma | Install from Market |
 
 ## Check model availability
@@ -45,9 +45,9 @@ If the default embedding model is not configured or cannot be called, Hindsight 
 :::
 
 1. Open Router from Launchpad and go to **Default models**.
-2. Set Qwen3.8-27B (llama.cpp) as the default chat model and EmbeddingGemma as the default embedding model, or confirm they are already selected. Check that both show **Callable**.
+2. Set Glimmer 1.5 NVFP4 (Basalt) as the default chat model and EmbeddingGemma as the default embedding model, or confirm they are already selected. Check that both show **Callable**.
 
-   ![Router default models with Qwen3.8-27B and EmbeddingGemma both showing Callable](/images/manual/use-cases/hindsight-router-default-models.png#bordered)
+   ![Router default models with Muse Glimmer 1.5 and EmbeddingGemma both showing Callable](/images/manual/use-cases/hindsight-router-default-models.png#bordered)
 
 ## Install Hindsight
 

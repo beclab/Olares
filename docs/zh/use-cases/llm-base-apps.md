@@ -76,9 +76,9 @@ Olares 版本需为 1.12.7 或更高版本。使用 1.12.6 时，请切换到页
 
    | 字段 | 名称示例 | 用途 |
    | --- | --- | --- |
-   | **New app name** | `Qwen4-35B-A3B` | 在 Market 和 Settings 中识别该实例 |
-   | **Shortcut name for [client]**<br>Basalt 对应字段为 **Shortcut name for [basaltclient]** | `Qwen4-Console` | 从 Launchpad 打开模型控制台，查看下载进度和引擎状态 |
-   | Strata：**Shortcut name for [strataui]**<br>Basalt：**Shortcut name for [basaltui]** | `Qwen4-UI` | 从 Launchpad 打开聊天界面，与模型对话 |
+   | **New app name** | `Muse-Glimmer-1.5` | 在 Market 和 Settings 中识别该实例 |
+   | **Shortcut name for [client]**<br>Basalt 对应字段为 **Shortcut name for [basaltclient]** | `Muse-Console` | 从 Launchpad 打开模型控制台，查看下载进度和引擎状态 |
+   | Strata：**Shortcut name for [strataui]**<br>Basalt：**Shortcut name for [basaltui]** | `Muse-UI` | 从 Launchpad 打开聊天界面，与模型对话 |
 
 3. 点击 **Create**，进入 **Configure environment variables for [New-app-name]** 窗口。
 
@@ -440,8 +440,8 @@ Basalt 需要 NVIDIA GeForce RTX 50 系列或 RTX PRO Blackwell 显卡。Olares 
 
 | 字段 | 填写内容 |
 | --- | --- |
-| **MODEL_SOURCE** | 从下拉列表选择模型包，例如 **Qwen4-35B-A3B NVFP4 (32 GiB)** |
-| **MODEL_NAME** | 为模型服务填写名称，例如 `qwen4-35b-a3b` |
+| **MODEL_SOURCE** | 从下拉列表选择模型包，例如 **Muse-Glimmer-1.5-30B NVFP4 (18.0 GiB)** |
+| **MODEL_NAME** | 为模型服务填写名称，例如 `muse-glimmer-1.5` |
 | **MODEL_SUPPORTS** | 按模型包支持的能力选择 **Vision**、**Tools** 或 **Thinking**，可多选。无额外能力时仅选 **None** |
 | **BASALT_CPU_LIMIT** | 设置 Basalt 最多可使用的 CPU 核数，范围为 `1` 到 `20` |
 | **BASALT_MEMORY_LIMIT** | 设置 Basalt 的系统内存上限，范围为 `2Gi` 到 `84Gi`。请为 Olares 和其他应用留出余量 |
@@ -450,21 +450,23 @@ Basalt 需要 NVIDIA GeForce RTX 50 系列或 RTX PRO Blackwell 显卡。Olares 
 需要图片输入时，选择包含视觉投影器的模型包，并勾选 **Vision**。基座会自动启用图片处理。
 
 <details>
-<summary>示例：Qwen4-35B-A3B NVFP4</summary>
+<summary>示例：Muse Glimmer 1.5 NVFP4</summary>
 
-在 **MODEL_SOURCE** 中选择 **Qwen4-35B-A3B NVFP4 (32 GiB)**，无需复制 Hugging Face 地址。该模型包支持图片输入，无需单独下载视觉投影文件。
+此示例需要 Basalt Engine Base 0.2.7 或更高版本。
+
+在 **MODEL_SOURCE** 中选择 **Muse-Glimmer-1.5-30B NVFP4 (18.0 GiB)**，无需复制 Hugging Face 地址。该模型包支持图片输入，无需单独下载视觉投影文件。
 
 参考下表填写其余字段。资源值以 64 GiB 系统内存、24 GiB 显存和 19 个可用 CPU 核的设备为例。请按自己的设备调整，为 Olares 和其他应用留出余量。
 
 | 字段 | 示例值 |
 | --- | --- |
-| **MODEL_NAME** | `qwen4-35b-a3b` |
+| **MODEL_NAME** | `muse-glimmer-1.5` |
 | **MODEL_SUPPORTS** | 选择 **Vision**、**Tools** 和 **Thinking** |
-| **BASALT_CPU_LIMIT** | `19` |
-| **BASALT_MEMORY_LIMIT** | `56Gi` |
+| **BASALT_CPU_LIMIT** | `8` |
+| **BASALT_MEMORY_LIMIT** | `40Gi` |
 | **BASALT_REQUIRED_GPU_MEMORY** | `23Gi` |
 
-然后继续下方的安装步骤。安装后如需调整上下文长度或 KV 缓存精度，可进入实例的[环境变量设置](#修改上下文长度或引擎显存比例)。
+安装完成后，在实例的[环境变量设置](#修改上下文长度或引擎显存比例)中，将 **BASALT_KV** 设为 `nvfp4`。分时模式下，将 **ENGINE_ARGS** 设为 `--max-context 73728 --max-running 4 --reasoning-effort low --vram-reserve-mib 256`。
 
 </details>
 
@@ -494,7 +496,7 @@ Basalt 需要 NVIDIA GeForce RTX 50 系列或 RTX PRO Blackwell 显卡。Olares 
 
 下载完成后，引擎可能仍在加载模型和初始化，Basalt 也需要这一过程。请等待 **Engine** 显示 **Running**。如果任一状态一直未就绪，参见[模型或引擎未就绪](/zh/manual/help/ts-model-engine-not-ready.md)。
 
-Basalt 就绪后，从 Launchpad 打开创建时命名的 UI 快捷方式，例如 **Qwen4-UI**，即可与模型对话。
+Basalt 就绪后，从 Launchpad 打开创建时命名的 UI 快捷方式，例如 **Muse-UI**，即可与模型对话。
 
 ## 通过 Olares Router 连接 AI 应用 {#将客户端应用连接到模型服务}
 
@@ -542,7 +544,7 @@ Basalt 的上下文长度、KV 缓存精度和额外引擎参数在创建时使�
    | 字段 | 调整方式 |
    | --- | --- |
    | **BASALT_MAX_CONTEXT** | 默认为 `262144` token，可设置为 `32768` 到 `262144`。希望缩短上下文、减少内存占用时，可填 `32768` |
-   | **BASALT_KV** | 默认为 `fp16`。上方的 Qwen4 示例可选 `int8`，减少缓存占用。其他模型需先确认支持的缓存类型 |
+   | **BASALT_KV** | 默认为 `fp16`。上方的 Muse Glimmer 示例可选 `nvfp4`，减少缓存占用。其他模型需先确认支持的缓存类型 |
    | **ENGINE_ARGS** | 默认留空。可添加[并发请求](#basalt-tuning)等推理选项，多个参数用空格分隔 |
 
 3. 修改 **BASALT_MAX_CONTEXT** 或 **BASALT_KV** 后，删除 **ENGINE_ARGS** 中对应的 `--max-context` 或 `--kv` 参数，避免其覆盖刚修改的字段。
@@ -625,24 +627,24 @@ Basalt 的上下文长度、KV 缓存精度和额外引擎参数在创建时使�
 
 ### Basalt {#basalt-tuning}
 
-需要让多个应用同时使用上方的 Qwen4 模型时，在 **ENGINE_ARGS** 中填写 `--max-running 4`，即可允许最多四个请求并发运行。有足够的内存余量时再增加并发数。
+上方的 Muse Glimmer 示例通过 `--max-running 4` 允许最多四个请求并发运行。在 **ENGINE_ARGS** 中调整并发数时，保留其他参数。有足够的内存余量时再增加并发数。
 
 添加其他参数时，用空格分隔。在 **MODEL_SOURCE** 中选择模型，在 **MODEL_NAME** 中填写名称。服务地址、GPU 选择和网络由基座自动管理。
 
 | 参数 | 用途和适用范围 | 示例值 |
 | --- | --- | --- |
 | `--max-context` | 设置上下文长度，单位为 token。该参数优先于 `BASALT_MAX_CONTEXT` | `32768` |
-| `--kv` | 选择模型支持的 KV 缓存精度。该参数优先于 `BASALT_KV` | Qwen4-35B-A3B 可用 `int8` |
+| `--kv` | 选择模型支持的 KV 缓存精度。该参数优先于 `BASALT_KV` | Muse Glimmer 1.5 可用 `nvfp4` |
 | `--max-running` | 设置支持批处理的模型的并发请求数上限。保留 `1` 时，每次处理一个请求 | `4` |
 | `--spec` | 对支持此选项的模型，设为 `0` 可关闭推测解码 | `0` |
-| `--ple-io` | 使用 Qwen4-35B-A3B、DeepSeek 或 Hy4-flash 时，保留 `direct` 可从 SSD 读取 n-gram 表。选择 `ram` 可将整张表保留在系统内存中，加快访问，但需预留足够内存 | `direct` |
+| `--ple-io` | 使用 DeepSeek 或 Hy4-flash 时，保留 `direct` 可从 SSD 读取 n-gram 表。选择 `ram` 可将整张表保留在系统内存中，加快访问，但需预留足够内存 | `direct` |
 
-添加模型专用参数前，先查看对应的 [Basalt 模型指南](https://github.com/jesdga95/basalt/blob/main/docs/models/index.md)。完整参数列表见 [Basalt 0.7.3 配置参考](https://github.com/jesdga95/basalt/blob/v0.7.3/docs/configuration/index.md)。
+添加模型专用参数前，先查看对应的 [Basalt 模型指南](https://github.com/jesdga95/basalt/blob/main/docs/models/index.md)。完整参数列表见 [Basalt 0.10.0 配置参考](https://github.com/jesdga95/basalt/blob/v0.10.0/docs/configuration/index.md)。
 
 ## 了解更多
 
 - [通过 Olares Router 连接 AI 应用](olares-router.md#从-router-获取连接信息)：获取 AI 客户端所需的连接信息。
 - [排查模型或引擎未就绪](/zh/manual/help/ts-model-engine-not-ready.md)：查找模型迟迟未就绪的原因。
 - [读懂 Qwen 模型名称（英文）](https://www.olares.com/blog/qwen-model-names-explained/)：了解参数量以及 `35B-A3B`、`Flash-Next`、`Thinking` 等标识的含义。
-- [在 Olares 上使用 llama.cpp 运行 Qwen4-35B-A3B（英文）](https://www.olares.com/blog/how-to-use-llama-cpp-olares/)：从选择 GGUF 文件到部署模型，再调整上下文和图像输入设置。
+- [Basalt 的 Muse Glimmer 1.5 模型指南（英文）](https://github.com/jesdga95/basalt/blob/main/docs/models/museglimmer.md)：查看支持的上下文、KV 缓存格式、图片输入和推理档位。
 - [在 Olares 上使用 Strata 引擎基座（英文）](https://www.olares.com/blog/how-to-use-strata-olares/)：部署 Inkling 2 Mini，在 Strata UI 中对话，并通过 Router 连接 Cline。

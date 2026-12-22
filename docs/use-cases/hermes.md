@@ -45,7 +45,7 @@ Before you begin, you need:
 
     | Model type | Model | How to get it |
     | :--- | :--- | :--- |
-    | Chat | Qwen3.8-27B (llama.cpp) | Install from Market |
+    | Chat | [Glimmer 1.5 NVFP4 (Basalt)](https://www.olares.com/market/app/market.olares/basaltmuseglimmer15nvfp4) | Install from Market |
 
     :::tip
     Hermes Agent requires a model with a context window of at least 64K tokens.
@@ -79,10 +79,10 @@ Run a quick setup to connect Hermes Agent to your local model.
 
 ### Step 1: Get model connection details
 
-1. Open Router from Launchpad. On **Default models**, set Qwen3.8-27B (llama.cpp) as the default chat model and wait until `default-chat` shows **Callable**.
+1. Open Router from Launchpad. On **Default models**, set Glimmer 1.5 NVFP4 (Basalt) as the default chat model and wait until `default-chat` shows **Callable**.
 2. <!--@include: ../reusables/ai-service-connections.md#router-openai-base-url-->
 
-3. In Router, open **LLM** and click the information icon on the Qwen3.8-27B (llama.cpp) row to open **Model card**. Under **Engine args**, read the number after `-c`. For example, `-c 104448` means you should enter `104448` in the next step. See [Check the configured context size](llm-base-apps.md#view-model-details-in-router) for screenshots.
+3. Open **Settings** > **Applications**, select Glimmer 1.5 NVFP4 (Basalt), and open **Manage environment variables**. Under **ENGINE_ARGS**, read the number after `--max-context`. Enter this token count in the next step. See [Check the engine’s context length](llm-base-apps.md#view-model-details-in-router).
 
 ### Step 2: Run the setup wizard
 
@@ -107,7 +107,7 @@ Run a quick setup to connect Hermes Agent to your local model.
     | Use this model? [Y/n] — only when one model is detected | Enter `n`. At the following **Model name** prompt, enter `default-chat`. This confirmation accepts yes/no, not a model name. |
     | Select model [1-N] or type name — only when multiple models are detected | Type `default-chat` instead of selecting a numbered model. |
     | Model name — when no model is detected | Enter `default-chat`. |
-    | Context length in tokens | Enter the exact context size from Router's **Model card > Engine args**, such as `104448` for `-c 104448`. Hermes requires at least `65536` tokens. The value must not exceed the engine configuration. |
+    | Context length in tokens | Enter the context size read in the previous step, such as `73728` for `--max-context 73728`. Hermes requires at least `65536` tokens. The value must not exceed the engine configuration. |
     | Display name |  Enter a name to identify this model, such as `router-chat`.|
     | Select terminal backend | Select **Local - run directly on this machine**. |
     | Select platforms to configure | Press **Enter** to skip for now. |

@@ -36,7 +36,7 @@ Before you begin, you need:
 
   | Used for | Model | How to get it |
   | :--- | :--- | :--- |
-  | Local model connection | Qwen3.8-27B (llama.cpp) | Install from Market |
+  | Local model connection | [Glimmer 1.5 NVFP4 (Basalt)](https://www.olares.com/market/app/market.olares/basaltmuseglimmer15nvfp4) | Install from Market |
 
 ## Install Pool CLI
 
@@ -101,11 +101,11 @@ Before you begin, create a Poolside account and obtain an API key.
 
 ### Connect using a local model
 
-Use this method to run Pool CLI entirely offline with Qwen3.8-27B.
+Use this method to run Pool CLI entirely offline with Muse Glimmer 1.5.
 
 #### Get model connection details
 
-1. Open Router from Launchpad. On **Default models**, set Qwen3.8-27B (llama.cpp) as the default chat model and wait until `default-chat` shows **Callable**.
+1. Open Router from Launchpad. On **Default models**, set Glimmer 1.5 NVFP4 (Basalt) as the default chat model and wait until `default-chat` shows **Callable**.
 2. <!--@include: ../reusables/ai-service-connections.md#router-openai-base-url-->
 
 #### Configure Pool CLI

@@ -32,7 +32,7 @@ Lares 是 Olares 官方 AI 助手。它使用 Router 连接的模型，并通过
 
 - Olares 1.12.7 或更高版本。
 - 已从 Market 安装 Lares 0.26.60 和 Router。
-- 已安装支持工具调用的对话模型，且模型在 Router 中可用。本指南使用 Qwen4-35B-A3B UD-IQ4_XS。
+- 已安装支持工具调用的对话模型，且模型在 Router 中可用。本指南使用 [Glimmer 1.5 NVFP4 (Basalt)](https://www.olares.com/market/app/market.olares/basaltmuseglimmer15nvfp4)。
 
 ## 了解 Lares 如何连接 Olares
 
@@ -49,7 +49,7 @@ Router 提供模型，Lares 判断何时调用可用工具。你选择的访问�
 ## 准备模型
 
 1. 从 Launchpad 打开 Router，进入 **Default models**。
-2. 将 Qwen4-35B-A3B UD-IQ4_XS 或其他支持工具调用的模型设为默认对话模型。
+2. 将 Glimmer 1.5 NVFP4 (Basalt) 或其他支持工具调用的模型设为默认对话模型。
 3. 打开 Lares 前，确认模型显示 **Callable**。
 
 如果使用其他模型，请确认它支持工具调用。仅支持对话的模型可以回答问题，但无法可靠地操作 Olares 或已连接的 MCP 服务。

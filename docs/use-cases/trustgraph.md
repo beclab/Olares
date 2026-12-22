@@ -36,7 +36,7 @@ Before you begin, you need:
 
   | Model type | Model | How to get it |
   | :--- | :--- | :--- |
-  | Chat | Qwen3.8-27B (llama.cpp) | Install from Market |
+  | Chat | [Glimmer 1.5 NVFP4 (Basalt)](https://www.olares.com/market/app/market.olares/basaltmuseglimmer15nvfp4) | Install from Market |
   | Embedding | EmbeddingGemma | Install from Market |
   | Reranking | BGE-Reranker-v2-m3 | Install from Market |
 
@@ -45,7 +45,7 @@ Before you begin, you need:
 TrustGraph needs a chat model to extract knowledge and answer questions, an embedding model to find relevant content, and a reranking model to rank search results. All three models must be available through Router before installation.
 
 1. Open Router from Launchpad and go to **Default models**.
-2. Set Qwen3.8-27B (llama.cpp) as the default chat model, EmbeddingGemma as the default embedding model, and BGE-Reranker-v2-m3 as the default reranking model, or confirm they are already selected. Check that all of them show **Callable**.
+2. Set Glimmer 1.5 NVFP4 (Basalt) as the default chat model, EmbeddingGemma as the default embedding model, and BGE-Reranker-v2-m3 as the default reranking model, or confirm they are already selected. Check that all of them show **Callable**.
 
 ## Install TrustGraph
 

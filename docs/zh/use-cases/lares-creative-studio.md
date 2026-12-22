@@ -35,16 +35,16 @@ Olares Studio 应用在本地运行图片和视频生成，并将模型注册到
 
 - Olares 1.12.8 或更高版本。
 - 已从 Market 安装 [Lares](lares.md) 和 [Router](olares-router.md)。已有安装请更新到最新版本。
-- 已从 Market 安装 Qwen4-35B-A3B UD-IQ4_XS，且模型下载完成。
+- 已从 Market 安装 [Glimmer 1.5 NVFP4 (Basalt)](https://www.olares.com/market/app/market.olares/basaltmuseglimmer15nvfp4)，且模型下载完成。
 - 已从 Market 安装 Studio 应用，且模型下载完成。本指南使用 [Qwen Image 2.1](qwen-image-2.1.md) 和 [MiniMax H3](minimax-h3.md)。
 
 :::warning 一次只运行一个任务
-在 NVIDIA 设备上，Qwen4-35B-A3B UD-IQ4_XS 默认预留 23 GiB GPU 显存，每个图片和视频应用各需 22 GiB。在 Olares One 等单 GPU 设备上，请等待当前对话回复或生成任务完成后再启动下一个任务。并发工作负载可能超出可用 GPU 显存，导致模型无响应。
+在 Olares One 等单 GPU 设备上，请等待当前对话回复或生成任务完成后再启动下一个任务。并发工作负载可能超出可用 GPU 显存，导致模型无响应。
 :::
 
 ## 检查 Lares 可用的模型
 
-1. 打开 Lares，选择 **Qwen4-35B-A3B UD-IQ4_XS**，并确认权限级别。
+1. 打开 Lares，选择 **Glimmer 1.5 NVFP4 (Basalt)**，并确认权限级别。
 
    ![Lares 对话界面](/images/manual/use-cases/lares2.png#bordered)
 

@@ -41,9 +41,9 @@ W4A8 and INT8 are the two model precision options in H3 Image. W4A8 is the defau
 
 You can enter your own prompts to generate or edit images. To refine a prompt with **AI enhance**, connect a chat model through Router.
 
-This guide uses Qwen3.8-27B (llama.cpp) as an example. If you already have a chat model available in Router, skip to step 2.
+This guide uses [Glimmer 1.5 NVFP4 (Basalt)](https://www.olares.com/market/app/market.olares/basaltmuseglimmer15nvfp4) as an example. If you already have a chat model available in Router, skip to step 2.
 
-1. To use the example model, install "Qwen3.8-27B (llama.cpp)" from Market. Open its Model Console and wait for **Model** to show **Ready** and **Engine** to show **Running**.
+1. To use the example model, install "Glimmer 1.5 NVFP4 (Basalt)" from Market. Open its Model Console and wait for **Model** to show **Ready** and **Engine** to show **Running**.
 
    To use a different model, install its packaged app from Market or follow [Run local LLMs with Engine Base apps](./llm-base-apps.md).
 

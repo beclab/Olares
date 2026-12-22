@@ -22,7 +22,7 @@ doc_updated: "2026-11-18"
 
 Vane（前身为 Perplexica）是一款开源 AI 问答引擎。它结合网络搜索与本地或云端大语言模型，在保护查询隐私的同时，提供带有来源引用的对话式回答。
 
-本指南通过 Olares Router 使用 Qwen3.8-27B (llama.cpp) 生成回答，并让 Vane 直接连接 SearXNG 获取网络搜索结果。
+本指南通过 Olares Router 使用 [Glimmer 1.5 NVFP4 (Basalt)](https://www.olares.com/market/app/market.olares/basaltmuseglimmer15nvfp4) 生成回答，并让 Vane 直接连接 SearXNG 获取网络搜索结果。
 
 ## 学习目标
 
@@ -41,7 +41,7 @@ Vane（前身为 Perplexica）是一款开源 AI 问答引擎。它结合网络�
 
   | 模型类型 | 模型 | 获取方式 |
   | :--- | :--- | :--- |
-  | 聊天 | Qwen3.8-27B (llama.cpp) | 从应用市场安装 |
+  | 聊天 | Glimmer 1.5 NVFP4 (Basalt) | 从应用市场安装 |
   | 嵌入 | all-MiniLM-L6-v2 | Vane 内置 |
 
 ## 安装 Vane
@@ -55,7 +55,7 @@ Vane（前身为 Perplexica）是一款开源 AI 问答引擎。它结合网络�
 
 Vane 通过 Router 调用聊天模型，并使用内置的 all-MiniLM-L6-v2 作为嵌入模型。
 
-1. 从启动台打开 Router。在 **Default models** 页面将 Qwen3.8-27B (llama.cpp) 设为默认聊天模型。等待同一页面中的 `default-chat` 行显示为 **Callable**。
+1. 从启动台打开 Router。在 **Default models** 页面将 Glimmer 1.5 NVFP4 (Basalt) 设为默认聊天模型。等待同一页面中的 `default-chat` 行显示为 **Callable**。
 2. <!--@include: ../reusables/ai-service-connections.md#router-openai-base-url-->
 
 3. 从启动台打开 Vane。首次打开时使用设置向导，已完成设置的用户可打开左下角的 **Settings** > **Models**。

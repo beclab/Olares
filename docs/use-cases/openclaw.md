@@ -41,10 +41,10 @@ Before you begin, you need:
 
   | Model type | Model | How to get it |
   | :--- | :--- | :--- |
-  | Chat | Qwen3.8-27B (llama.cpp) | Install from Market |
+  | Chat | [Glimmer 1.5 NVFP4 (Basalt)](https://www.olares.com/market/app/market.olares/basaltmuseglimmer15nvfp4) | Install from Market |
 
   :::tip Model provider
-  This tutorial uses Qwen3.8-27B (llama.cpp) through Router's OpenAI-compatible API. If you use a different provider or local proxy, see the [OpenClaw documentation on custom providers](https://docs.openclaw.ai/concepts/model-providers#providers-via-models-providers-custom%2Fbase-url).
+  This tutorial uses Glimmer 1.5 NVFP4 (Basalt) through Router's OpenAI-compatible API. If you use a different provider or local proxy, see the [OpenClaw documentation on custom providers](https://docs.openclaw.ai/concepts/model-providers#providers-via-models-providers-custom%2Fbase-url).
   :::
 
 ## Upgrade notes
@@ -73,13 +73,13 @@ Run a quick setup for the agent.
 
 ### Step 1: Get model connection details
 
-This tutorial uses Qwen3.8-27B (llama.cpp), a tool-capable model available from Market.
+This tutorial uses Glimmer 1.5 NVFP4 (Basalt), a tool-capable model available from Market.
 
 :::tip
 OpenClaw requires a large "context window" (that is the AI's short-term memory) to handle complex tasks without forgetting your previous instructions. If you are using local models, it is recommended to select a model that natively supports a context window of at least 64K tokens.
 :::
 
-1. Open Router from Launchpad. On **Default models**, set Qwen3.8-27B (llama.cpp) as the default chat model and wait until `default-chat` shows **Callable**.
+1. Open Router from Launchpad. On **Default models**, set Glimmer 1.5 NVFP4 (Basalt) as the default chat model and wait until `default-chat` shows **Callable**.
 2. <!--@include: ../reusables/ai-service-connections.md#router-openai-base-url-->
 
 ### Step 2: Run onboarding wizard
@@ -124,7 +124,7 @@ Set up OpenClaw using the step-by-step interactive wizard.
     | Model ID | Enter `default-chat`. The wizard may verify the endpoint before continuing. |
     | Endpoint ID | Enter `router`. The model reference is `router/default-chat`. |
     | Model alias (optional) | Leave blank. |
-    | Does this model support image input? | If prompted, select **Yes** for Qwen3.8-27B (llama.cpp). For another model, check its capabilities in Router. |
+    | Does this model support image input? | If prompted, select **Yes** for Glimmer 1.5 NVFP4 (Basalt). For another model, check its capabilities in Router. |
     | Test AI access now with a live completion | Select **Yes**.<br>The message `AI access works` indicates that OpenClaw can successfully connect to the model. |
     | Remaining settings (channels, search provider,<br>and skill dependencies) | Select **Skip for now**.<br>You can configure them later. |
 

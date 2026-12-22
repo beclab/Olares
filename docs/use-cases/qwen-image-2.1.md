@@ -45,9 +45,9 @@ INT8 and NVFP4 are two formats of the model weights. INT8 is the default and bal
 
 Use your own prompts directly to generate and edit pictures, or connect a chat model to refine your descriptions with **AI enhance**.
 
-This guide uses Qwen3.8-27B (llama.cpp), a local chat model that can also receive reference images.
+This guide uses [Glimmer 1.5 NVFP4 (Basalt)](https://www.olares.com/market/app/market.olares/basaltmuseglimmer15nvfp4), a local chat model that can also receive reference images.
 
-1. Install "Qwen3.8-27B (llama.cpp)" from Market. When the installation completes, open its Model Console and wait for **Model** to show **Ready** and **Engine** to show **Running**.
+1. Install "Glimmer 1.5 NVFP4 (Basalt)" from Market. When the installation completes, open its Model Console and wait for **Model** to show **Ready** and **Engine** to show **Running**.
 
    For another model, install its packaged app or follow [Run local LLMs with Engine Base apps](llm-base-apps.md).
 

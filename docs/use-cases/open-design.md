@@ -6,7 +6,7 @@ description: Use Open Design on Olares to turn prompts into HTML prototypes, lan
 head:
   - - meta
     - name: keywords
-      content: Olares, Open Design, AI design studio, AI prototyping, landing page generator, presentation generator, OpenAI-compatible, local LLM, Qwen3.8, self-hosted
+      content: Olares, Open Design, AI design studio, AI prototyping, landing page generator, presentation generator, OpenAI-compatible, local LLM, Muse Glimmer 1.5, self-hosted
 app_version: "0.22.1"
 doc_version: "1.1"
 doc_updated: "2026-11-18"
@@ -41,7 +41,7 @@ Before you begin, you need:
 
   | Model type | Model | How to get it |
   | :--- | :--- | :--- |
-  | Chat | Qwen3.8-27B (llama.cpp) | Install from Market |
+  | Chat | [Glimmer 1.5 NVFP4 (Basalt)](https://www.olares.com/market/app/market.olares/basaltmuseglimmer15nvfp4) | Install from Market |
 
 ## Install Open Design
 
@@ -52,9 +52,9 @@ Before you begin, you need:
 
 ### Get the model connection details
 
-In this guide, Open Design connects to Qwen3.8-27B (llama.cpp) using the **OpenAI-Compatible** API format:
+In this guide, Open Design connects to Glimmer 1.5 NVFP4 (Basalt) using the **OpenAI-Compatible** API format:
 
-1. Open Router from Launchpad. On **Default models**, set Qwen3.8-27B (llama.cpp) as the default chat model and wait until `default-chat` shows **Callable**.
+1. Open Router from Launchpad. On **Default models**, set Glimmer 1.5 NVFP4 (Basalt) as the default chat model and wait until `default-chat` shows **Callable**.
 2. <!--@include: ../reusables/ai-service-connections.md#router-openai-base-url-->
 
 ### Add the model to Open Design

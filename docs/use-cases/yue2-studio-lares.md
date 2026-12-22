@@ -27,12 +27,12 @@ In this guide, you will learn how to:
 ## Prerequisites
 
 - [YuE2 Studio installed with one model set](yue2-studio.md#download-a-model-set). Keep the app running and wait for **Engine ready**.
-- [Lares prepared with Qwen3.8-27B (llama.cpp)](lares.md), installed on the same Olares device.
+- [Lares prepared with Glimmer 1.5 NVFP4 (Basalt)](lares.md), installed on the same Olares device.
 - Enough accelerator memory for the chat model and YuE2 Studio. Run one music-generation request at a time when both use the same GPU.
 
 ## Connect YuE2 Studio to Lares
 
-Add YuE2 Studio's MCP endpoint to Lares so Qwen3.8-27B can call its music tools and create songs from the conversation.
+Add YuE2 Studio's MCP endpoint to Lares so Muse Glimmer 1.5 can call its music tools and create songs from the conversation.
 
 1. Open Olares **Settings** > **Applications** > **YuE2 Studio** > **Entrances**.
 2. Select **YuE2 Studio MCP & API** and copy its **Endpoint** URL.
@@ -46,7 +46,7 @@ Add YuE2 Studio's MCP endpoint to Lares so Qwen3.8-27B can call its music tools 
 
 ## Generate a song
 
-1. Start a new Lares conversation and select **Qwen3.8-27B (llama.cpp)**.
+1. Start a new Lares conversation and select **Glimmer 1.5 NVFP4 (Basalt)**.
 2. Describe the song you want in plain language. You can mention its style, mood, theme, vocals, or instruments. For example:
 
    ```text
@@ -69,5 +69,5 @@ Confirm YuE2 Studio is running, the transport is **Streamable HTTP**, and the UR
 
 - [Create and edit a song with YuE2 Studio](yue2-studio.md): Use the Studio interface to compose, edit, and export music.
 - [Protect YuE2 Studio MCP with token authentication](yue2-studio-mcp-auth.md): Require a Bearer token for Lares and other MCP clients.
-- [Get started with Lares](lares.md): Prepare Qwen3.8-27B (llama.cpp) and review how app connections work.
+- [Get started with Lares](lares.md): Prepare Glimmer 1.5 NVFP4 (Basalt) and review how app connections work.
 - [Manage application environment variables](../manual/olares/settings/manage-app-env.md): Change an app setting and apply the restart.
