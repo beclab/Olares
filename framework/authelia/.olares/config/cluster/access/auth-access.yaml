@@ -122,6 +122,12 @@ spec:
         - {type: SystemApp, application: authelia, serviceAccount: bfl-login}
         - {type: SystemApp, application: wizard, serviceAccount: bfl-wizard}
         - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: auth-frontend-termipass
+      method: POST
+      path: '/api/secondfactor/termipass'
+      pathType: Exact
+      allowedSources:
+        - {type: SystemApp, application: authelia, serviceAccount: bfl-login}
     - name: auth-frontend-totp
       method: POST
       path: '/api/secondfactor/totp'
@@ -232,6 +238,7 @@ spec:
     capabilities:
       - auth-frontend-state
       - auth-frontend-firstfactor
+      - auth-frontend-termipass
       - auth-frontend-totp
       - auth-frontend-refresh
       - auth-frontend-logout

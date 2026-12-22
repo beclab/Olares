@@ -90,7 +90,7 @@ func bflAppList(next http.Handler, owner func(context.Context, string) string) h
 func verifiedOperation(r *http.Request, peers []string) bool {
 	u := r.URL
 	if len(peers) != 1 || peers[0] == "" ||
-		!strings.HasPrefix(u.Path, "/app-service/v1/") || u.Path == projection.DesktopReadPath ||
+		!strings.HasPrefix(u.Path, "/app-service/v1/") || (u.Path == projection.DesktopReadPath && (r.Method != http.MethodPut || u.RawQuery != "")) ||
 		u.RawPath != "" || u.EscapedPath() != u.Path || path.Clean(u.Path) != u.Path || strings.ContainsAny(u.Path, "%;\\") ||
 		u.ForceQuery || len(u.RawQuery) > 8192 || r.RequestURI != u.RequestURI() {
 		return false
