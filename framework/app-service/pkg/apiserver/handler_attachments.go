@@ -84,6 +84,12 @@ func (h *Handler) getAttachmentCapabilities(req *restful.Request, resp *restful.
 	if err != nil {
 		return
 	}
+	// The system desktop is installed by the tenant chart and declares no
+	// user-managed attachment capabilities in a catalog manifest.
+	if app.Spec.IsSysApp && app.Spec.Name == "olares-app" {
+		resp.WriteAsJson(AttachmentCapabilitiesResponse{Workloads: []AttachmentCapabilityWorkload{}})
+		return
+	}
 	_, cfg, _, _, err := h.sidecarWebhook.GetAppConfig(app.Spec.Namespace)
 	if err != nil {
 		api.HandleError(resp, req, err)

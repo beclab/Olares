@@ -343,11 +343,24 @@ func makeEntranceState(pod *corev1.Pod) (v1alpha1.EntranceState, string, string)
 	if pod.Status.Message != "" {
 		message = pod.Status.Message
 	}
+	sidecars := make(map[string]bool)
+	for _, c := range pod.Spec.InitContainers {
+		if c.RestartPolicy != nil && *c.RestartPolicy == corev1.ContainerRestartPolicyAlways {
+			sidecars[c.Name] = true
+		}
+	}
 	initializing := false
 	for i := range pod.Status.InitContainerStatuses {
 		container := pod.Status.InitContainerStatuses[i]
+		// Native sidecars stay running after startup. A failed readiness
+		// probe must still block the entrance, including after a restart.
+		if sidecars[container.Name] && container.State.Running != nil &&
+			container.Started != nil && *container.Started && container.Ready {
+			delete(sidecars, container.Name)
+			continue
+		}
 		switch {
-		case container.State.Terminated != nil && container.State.Terminated.ExitCode == 0:
+		case container.State.Terminated != nil && container.State.Terminated.ExitCode == 0 && !sidecars[container.Name]:
 			continue
 		case container.State.Terminated != nil:
 			if len(container.State.Terminated.Reason) == 0 {
@@ -406,7 +419,12 @@ func makeEntranceState(pod *corev1.Pod) (v1alpha1.EntranceState, string, string)
 			}
 		}
 	}
-	if readyContainers == totalContainers && readyContainers != 0 {
+	if readyContainers == totalContainers && readyContainers != 0 && len(sidecars) == 0 && pod.DeletionTimestamp == nil {
+		for _, c := range pod.Status.Conditions {
+			if c.Type == corev1.PodReady && c.Status != corev1.ConditionTrue {
+				return v1alpha1.EntranceNotReady, c.Reason, c.Message
+			}
+		}
 		return v1alpha1.EntranceRunning, reason, message
 	}
 
