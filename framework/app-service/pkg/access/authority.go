@@ -92,7 +92,7 @@ func (a Authority) Admit(ctx context.Context, r Registry, req admission.Admissio
 	if req.SubResource == "" && helmOwner(obj) && (req.Operation == admission.Create || !administrator(req) || stringAt(obj, "spec", "desiredState") != "Revoked") {
 		return a.admitDeclaration(ctx, r, req, obj)
 	}
-	if a.Writers.Check(req) != nil {
+	if a.Writers.check(req, func() bool { return r.canReview(ctx, req) }) != nil {
 		return false
 	}
 	if req.Operation == admission.Update {
@@ -169,7 +169,8 @@ func (a Authority) statusChange(ctx context.Context, r Registry, req admission.A
 	before, _, _ := unstructured.NestedMap(old.Object, "status")
 	after, _, _ := unstructured.NestedMap(next.Object, "status")
 	executor := a.Writers[Executor]
-	controller := executor != "" && types.UID(req.UserInfo.UID) == executor && !administrator(req)
+	controller := executor != "" && types.UID(req.UserInfo.UID) == executor &&
+		req.UserInfo.Username == "system:serviceaccount:"+Namespace+":"+Executor
 	if next.GetKind() == "AppAccessRequest" {
 		decisionChanged := !reflect.DeepEqual(before["decision"], after["decision"])
 		issuanceChanged := !reflect.DeepEqual(before["issuance"], after["issuance"])
@@ -188,7 +189,8 @@ func (a Authority) statusChange(ctx context.Context, r Registry, req admission.A
 			return false
 		}
 		if decisionChanged {
-			return a.admitDecision(ctx, r, old, next, administrator(req), now)
+			// The writer guard admitted only the enrolled executor or a reviewer.
+			return a.admitDecision(ctx, r, old, next, !controller, now)
 		}
 		return controller && a.admitIssuance(ctx, r, old, next, now)
 	}
