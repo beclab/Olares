@@ -265,24 +265,6 @@ const (
 	CustomDomainCnameStatusError        = "error"   // error
 )
 
-var SystemReservedKeyWords = []string{
-	"user",
-	"system",
-	"space",
-	"default",
-	"os",
-	"kubesphere",
-	"kube",
-	"kubekey",
-	"kubernetes",
-	"gpu",
-	"tapr",
-	"bfl",
-	"bytetrade",
-	"project",
-	"pod",
-}
-
 // format: user-name@domain-name
 type TerminusName string
 
