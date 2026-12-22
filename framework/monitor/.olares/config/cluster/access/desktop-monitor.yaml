@@ -29,6 +29,18 @@ spec:
       pathType: RegularExpression
       allowedSources:
         - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: namespace-metrics
+      method: POST
+      path: '^/kapis/monitoring[.]kubesphere[.]io/v1alpha3/namespaces$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: resource-lists
+      method: GET
+      path: '^/kapis/resources[.]kubesphere[.]io/v1alpha3/(nodes|pods|namespaces|persistentvolumeclaims|networkpolicies|cronjobs|customresourcedefinitions)$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
     - name: app-detail
       method: GET
       path: '/capi/app/detail'
@@ -62,4 +74,4 @@ spec:
   system:
     source: {namespaceType: UserSpace, application: olares-app, serviceAccount: system-frontend}
     targetRef: desktop-monitor-v1
-    capabilities: [cluster, nodes, user, app-detail, groups, cluster-summary, interfaces]
+    capabilities: [cluster, nodes, user, namespace-metrics, resource-lists, app-detail, groups, cluster-summary, interfaces]
