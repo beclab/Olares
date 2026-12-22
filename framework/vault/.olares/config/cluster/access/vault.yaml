@@ -1,6 +1,6 @@
 apiVersion: access.olares.io/v1alpha2
 kind: AppCapabilitySet
-metadata: {name: vault-rpc-v2, namespace: os-app-access}
+metadata: {name: vault-rpc, namespace: os-app-access}
 spec:
   target:
     namespace: os-framework
@@ -27,20 +27,20 @@ spec:
 ---
 apiVersion: access.olares.io/v1alpha2
 kind: AppAccessPolicy
-metadata: {name: desktop-vault-v2, namespace: os-app-access}
+metadata: {name: desktop-vault, namespace: os-app-access}
 spec:
   desiredState: Active
   system:
     source: {namespaceType: UserSpace, application: olares-app, serviceAccount: system-frontend}
-    targetRef: vault-rpc-v2
+    targetRef: vault-rpc
     capabilities: [rpc]
 ---
 apiVersion: access.olares.io/v1alpha2
 kind: AppAccessPolicy
-metadata: {name: wizard-vault-v2, namespace: os-app-access}
+metadata: {name: wizard-vault, namespace: os-app-access}
 spec:
   desiredState: Active
   system:
     source: {namespaceType: UserSpace, application: wizard, serviceAccount: bfl-wizard}
-    targetRef: vault-rpc-v2
+    targetRef: vault-rpc
     capabilities: [rpc, preflight]
