@@ -25,6 +25,8 @@ type MeshInjectRolloutReconciler struct {
 	Kube         kubernetes.Interface
 	Worker       *meshinagent.RolloutWorker
 	requeueAfter time.Duration
+	// Recheck caller Pods on upgrade even when the mesh never lost readiness.
+	nextCallerCheck time.Time
 }
 
 // Reconcile polls mesh control-plane readiness and persists epoch in a ConfigMap.
@@ -64,7 +66,16 @@ func (r *MeshInjectRolloutReconciler) Reconcile(ctx context.Context, req ctrl.Re
 		}
 		klog.Warningf("mesh-in-rollout: mesh control plane became not-ready (epoch=%s retained)", epoch)
 	case ready && wasReady:
-		// Already tracked.
+		if worker != nil && meshinagent.HTTPOnly() && time.Now().After(r.nextCallerCheck) {
+			apps, err := meshinagent.ListDecideTrueApplications(ctx, r.Client)
+			if err != nil {
+				return ctrl.Result{}, err
+			}
+			for i := range apps {
+				worker.EnqueueAppRollout(ctx, &apps[i], meshinagent.ReasonMeshReady, epoch)
+			}
+			r.nextCallerCheck = time.Now().Add(10 * time.Minute)
+		}
 	default:
 		if epoch == "" || epoch == "0" {
 			_ = meshinagent.StoreMeshInjectRolloutState(ctx, r.Client, false, "0")
