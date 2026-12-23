@@ -52,3 +52,10 @@ rules:
     resourceNames: [zinc-files-secrets, files-frontend-nats-secrets, user-service-secrets, jfsnotify-secrets]
     verbs: [get, update, patch, delete]
   - {apiGroups: [""], resources: [secrets], verbs: [create]}
+---
+# Receiver-owned grants only in verified shared subchart namespaces.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: olares-shared-receiver}
+rules:
+  - {apiGroups: [gateway.networking.k8s.io], resources: [referencegrants], verbs: [get, list, create, delete]}

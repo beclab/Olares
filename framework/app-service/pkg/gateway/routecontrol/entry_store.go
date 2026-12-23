@@ -132,6 +132,9 @@ func entryDependencies(ctx context.Context, c client.Reader, r *srr.SharedRouteR
 	if issues, e := json.UnmarshalStrict([]byte(data), &b); e != nil || len(issues) > 0 || grant.GetDeletionTimestamp() != nil || grant.GetUID() == "" || b.GrantUID != grant.GetUID() || grant.GetAnnotations()[access.InstallationKey] != string(pin) {
 		return entryPlan{}, fmt.Errorf("invalid Entry enrollment")
 	}
+	if _, system := systems[r.Name]; !system && (grant.GetAnnotations()[entryOwnerKey] == "" || b.Registry != r.Name || b.Backend.Controller == "" || !routeNetworkReady(ctx, c, r)) {
+		return entryPlan{}, fmt.Errorf("unverified application Entry")
+	}
 	plan, err := b.compileWithGrants(r, now, func(name string) (access.SystemRelease, error) { return access.ReadGatewayRelease(ctx, c, pin, name) })
 	if err != nil {
 		return entryPlan{}, err
@@ -146,6 +149,14 @@ func entryDependencies(ctx context.Context, c client.Reader, r *srr.SharedRouteR
 	}
 	if ns.Labels[entryNamespaceLabel] != "true" || ns.UID != b.NamespaceUID || ns.DeletionTimestamp != nil || ns.Status.Phase != core.NamespaceActive {
 		return entryPlan{}, fmt.Errorf("unbound Entry namespace")
+	}
+	if _, system := systems[r.Name]; !system {
+		if _, err := checkReceiverGrant(grant, &ns, owner, pin, entryGrantSpec(ns.Name)); err != nil {
+			return entryPlan{}, err
+		}
+		if err := checkedTransport(ctx, c, &ns, pin); err != nil {
+			return entryPlan{}, err
+		}
 	}
 	var registries srr.SharedRouteRegistryList
 	if err = c.List(ctx, &registries); err != nil {
@@ -172,7 +183,11 @@ func entryDependencies(ctx context.Context, c client.Reader, r *srr.SharedRouteR
 			var actual types.UID
 			var err error
 			if namespace == r.Namespace {
-				actual, err = routeReceiver(ctx, c, r, b)
+				live := b
+				actual, err = routeReceiver(ctx, c, r, &ns, &live)
+				if live.Backend != b.Backend {
+					return fmt.Errorf("changed Entry backend")
+				}
 			} else {
 				actual, err = receiverUID(ctx, c, namespace, name, port)
 			}

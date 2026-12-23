@@ -50,6 +50,9 @@ var systems = map[string]systemTarget{
 // and its mesh dependencies. The SRR spec (pinned by UID and generation)
 // remains the single source of host and backend configuration.
 type EntryBinding struct {
+	Registry                                    string          `json:",omitempty"`
+	Backend                                     backendIdentity `json:",omitzero"`
+	UpstreamGrantUID                            types.UID       `json:",omitempty"`
 	MarketUID, LaunchUID, MarketGrantUID        types.UID
 	Settings                                    [len(settingsTargets)]settingsBinding `json:",omitzero"`
 	Owner, Zone                                 string
