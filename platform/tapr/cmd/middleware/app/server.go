@@ -64,16 +64,17 @@ func (s *Server) ServerRun() {
 	} else {
 		app.Post("/middleware/v1/request/info", info)
 	}
-	app.Get("/middleware/v1/requests", middleware.GetUserInfo(s.KubeConfig,
-		middleware.RequireAdmin(s.KubeConfig, s.handleListMiddlewareRequests)))
+	requests := middleware.GetUserInfo(s.KubeConfig, middleware.RequireAdmin(s.KubeConfig, s.handleListMiddlewareRequests))
 
 	app.Get("/middleware/v1/:middleware/list", middleware.GetUserInfo(s.KubeConfig,
 		middleware.RequireAdmin(s.KubeConfig, s.handleListMiddlewares)))
 	list := middleware.GetUserInfo(s.KubeConfig, middleware.RequireAdmin(s.KubeConfig, s.handleListMiddlewaresAll))
 	if _, enabled := os.LookupEnv("TRAFFIC_MIDDLEWARE"); enabled {
 		app.Get("/middleware/v1/list", middleware.DesktopInventory, list)
+		app.Get("/middleware/v1/requests/summary", middleware.DesktopInventory, requests)
 	} else {
 		app.Get("/middleware/v1/list", list)
+		app.Get("/middleware/v1/requests", requests)
 	}
 	app.Post("/middleware/v1/:middleware/scale", middleware.GetUserInfo(s.KubeConfig,
 		middleware.RequireAdmin(s.KubeConfig, s.handleScaleMiddleware)))

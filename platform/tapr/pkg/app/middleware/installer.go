@@ -33,7 +33,9 @@ func DesktopInventory(c *fiber.Ctx) error {
 	}
 	want := "system-frontend.user-space-" + string(owners[0]) + ".serviceaccount.identity.os-mesh.cluster.local"
 	peers := h.PeekAll("L5d-Client-Id")
-	if len(peers) != 1 || string(peers[0]) != want || c.Method() != "GET" || c.OriginalURL() != "/middleware/v1/list" {
+	if len(peers) != 1 || string(peers[0]) != want || c.Method() != "GET" ||
+		(c.OriginalURL() != "/middleware/v1/list" && c.OriginalURL() != "/middleware/v1/requests/summary") ||
+		len(h.PeekAll("Authorization"))+len(h.PeekAll("Cookie"))+len(h.PeekAll("X-Authorization")) != 0 {
 		return fiber.ErrForbidden
 	}
 	return c.Next()
