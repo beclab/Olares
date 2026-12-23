@@ -16,6 +16,7 @@ import (
 	"k8s.io/klog/v2"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 )
 
@@ -101,11 +102,16 @@ func (r *SharedRouteReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	ownedRoute.SetGroupVersionKind(schema.GroupVersionKind{
 		Group: "gateway.networking.k8s.io", Version: "v1", Kind: "HTTPRoute",
 	})
-	return ctrl.NewControllerManagedBy(mgr).
+	builder := ctrl.NewControllerManagedBy(mgr).
 		Named("shared-route").
 		For(&srrv1alpha1.SharedRouteRegistry{}).
-		Owns(ownedRoute).
-		Complete(r)
+		Owns(ownedRoute)
+	if _, enabled := os.LookupEnv("TRAFFIC_ENTRY_UID"); enabled {
+		grant := new(unstructured.Unstructured)
+		grant.SetGroupVersionKind(referenceGrantGVK)
+		builder.Watches(grant, handler.EnqueueRequestsFromMapFunc(wizardGrantRequests))
+	}
+	return builder.Complete(r)
 }
 
 // Re-read the service and both independently managed policy receipts. Service
