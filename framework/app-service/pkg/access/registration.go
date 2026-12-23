@@ -16,6 +16,12 @@ import (
 	"k8s.io/utils/ptr"
 )
 
+// ApplicationNamespace excludes the platform and per-user system namespaces.
+// It only narrows a verified mesh handoff and cannot establish ownership.
+func ApplicationNamespace(ns string) bool {
+	return ns != "" && !strings.HasPrefix(ns, "os-") && !strings.HasPrefix(ns, "user-")
+}
+
 // AccessRegistration is installed only after provisioning the access namespace,
 // writer identities and namespace handoffs. Match conditions are mandatory.
 // Never downgrade to Ignore or rely on a caller-controlled object selector.
@@ -32,7 +38,7 @@ func AccessRegistration(ca []byte, fences map[string]Fence) (*reg.ValidatingWebh
 	}
 	objects := validate("objects", Group, Version, []string{"appcapabilitysets", "appcapabilitysets/status", "appaccessrequests", "appaccessrequests/status", "appaccesspolicies", "appaccesspolicies/status"})
 	result := &reg.ValidatingWebhookConfiguration{ObjectMeta: metav1.ObjectMeta{Name: GuardName}, Webhooks: []reg.ValidatingWebhook{objects}}
-	var managed, mesh, entry, spaces []string
+	var managed, mesh, entry, spaces, applications []string
 	for ns, f := range fences {
 		if ns == Namespace || len(validation.IsDNS1123Label(ns)) != 0 || f.UID == "" {
 			return nil, fmt.Errorf("invalid access fence")
@@ -49,6 +55,9 @@ func AccessRegistration(ca []byte, fences map[string]Fence) (*reg.ValidatingWebh
 		}
 		if f.Mesh {
 			mesh = append(mesh, ns)
+			if ApplicationNamespace(ns) {
+				applications = append(applications, ns)
+			}
 		}
 	}
 	add := func(names []string, w reg.ValidatingWebhook) {
@@ -68,6 +77,7 @@ func AccessRegistration(ca []byte, fences map[string]Fence) (*reg.ValidatingWebh
 	pods.Rules = append(pods.Rules, controllers.Rules...)
 	add(managed, pods)
 	add(mesh, validate("mesh", "policy.linkerd.io", "*", []string{"servers", "serverauthorizations", "meshtlsauthentications", "authorizationpolicies"}))
+	add(applications, validate("entrance", "policy.linkerd.io", "*", []string{"networkauthentications"}))
 	add(mesh, validate("routes", "gateway.networking.k8s.io", "*", []string{"httproutes", "grpcroutes"}))
 	// User spaces can host the initial Wizard before a general mesh handoff.
 	// Only intercept the executor's named mutations, never tenant Helm releases.

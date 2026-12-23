@@ -18,6 +18,7 @@ import (
 	"github.com/beclab/Olares/framework/app-service/pkg/security"
 	app "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
 	admission "k8s.io/api/admissionregistration/v1"
+	apps "k8s.io/api/apps/v1"
 	auth "k8s.io/api/authentication/v1"
 	core "k8s.io/api/core/v1"
 	net "k8s.io/api/networking/v1"
@@ -64,7 +65,7 @@ func Run(ctx context.Context, cfg *rest.Config, id Identity, probeAddress string
 		return err
 	}
 	scheme := runtime.NewScheme()
-	for _, register := range []func(*runtime.Scheme) error{app.AddToScheme, route.AddToScheme} {
+	for _, register := range []func(*runtime.Scheme) error{app.AddToScheme, route.AddToScheme, core.AddToScheme, apps.AddToScheme} {
 		if err := register(scheme); err != nil {
 			return err
 		}
@@ -332,6 +333,7 @@ type networkState struct {
 // shared chart dependencies, rather than trusting the event namespace.
 type dependency struct {
 	identities          []appIdentity
+	pendingEntrance     bool
 	references          []string
 	routes, proxyRoutes map[string]string
 	direct              []directTarget
@@ -343,7 +345,7 @@ func (x Index) dependencyFor(ns *core.Namespace) dependency {
 	in, err := x.For(ns)
 	slices.Sort(in.References)
 	return dependency{
-		identities: x.identities[ns.Name], references: in.References, routes: in.Routes,
+		pendingEntrance: x.pendingEntrance(ns), identities: x.identities[ns.Name], references: in.References, routes: in.Routes,
 		proxyRoutes: in.ProxyRoutes, direct: in.direct, entryHosts: in.EntryHosts, invalid: err != nil,
 	}
 }
@@ -392,6 +394,11 @@ func (state *networkState) invalidateNodes(batch *changeSet, nodes *core.NodeLis
 		state.tunnels = hash
 	}
 	if hash := digest(addresses); hash != state.addresses {
+		for name, dep := range state.dependencies {
+			if len(dep.routes) > 0 {
+				batch.enqueue(name)
+			}
+		}
 		batch.enqueue("os-gateway")
 		batch.enqueue(security.MeshControlPlaneNamespace)
 		state.addresses = hash
@@ -517,7 +524,15 @@ func (e *executor) sync(ctx context.Context, batch changeSet) (syncResult, error
 		return syncResult{}, err
 	}
 	state.completed = completed
-	snapshot := networkSnapshot{nodes: nodes.Items, spaces: spaces, grouped: grouped, index: x, tunnels: tunnels, hosts: hosts, gateway: gateway, dependencyErr: dependencyErr, state: state}
+	var entrances map[string]map[string]Entrance
+	var entranceErr error
+	if e.mesh != nil && slices.ContainsFunc(spaces, func(ns core.Namespace) bool { return batch.includes(ns.Name) && x.applicationSpace(&ns) }) {
+		entrances, entranceErr = e.entranceCatalog(ctx, spaces)
+		if entranceErr == nil {
+			entranceErr = e.validateEntrances(ctx, entrances)
+		}
+	}
+	snapshot := networkSnapshot{entrances: entrances, entranceErr: entranceErr, nodes: nodes.Items, spaces: spaces, grouped: grouped, index: x, tunnels: tunnels, hosts: hosts, gateway: gateway, dependencyErr: dependencyErr, state: state}
 	result, err := e.applyBatch(ctx, batch, current, snapshot)
 	if err == nil || !result.retry.empty() {
 		if !wide && dependencyErr == nil {
@@ -542,6 +557,8 @@ func (s *networkState) recordLocal(x Index, spaces []core.Namespace, pending *ch
 }
 
 type networkSnapshot struct {
+	entrances      map[string]map[string]Entrance
+	entranceErr    error
 	nodes          []core.Node
 	spaces         []core.Namespace
 	grouped        map[string]*net.NetworkPolicyList
@@ -778,7 +795,36 @@ func (e *executor) applySpace(ctx context.Context, ns *core.Namespace, view netw
 	if err != nil {
 		return false, err
 	}
+	var entranceErr error
+	ready := true
+	if e.mesh != nil && x.applicationSpace(ns) && plan.policies["mesh-inbound"] != nil {
+		listeners := view.entrances[ns.Name]
+		pending := x.pendingEntrance(ns)
+		ready, entranceErr = len(in.Routes) == 0 && !pending, view.entranceErr
+		if entranceErr == nil && listeners != nil {
+			ready, entranceErr = e.reconcileEntrances(ctx, ns, listeners, in.Routes, view.hosts)
+		}
+		if pending || len(in.Routes) > 0 || len(listeners) > 0 {
+			// Legacy ingress must never admit a replica without its proxy.
+			for _, p := range plan.policies {
+				if p.Name != "mesh-inbound" && p.Name != UpstreamIngress && p.Name != ProxyIngress && !isDirect(p) {
+					p.Spec.Ingress = nil
+				}
+			}
+		}
+		if !ready || pending {
+			restrictEntrance(plan.policies["mesh-inbound"])
+		}
+	}
 	stable, err := plan.apply(ctx, e.kube, list)
+	if !ready && err == nil && stable {
+		if entranceErr != nil {
+			return false, entranceErr
+		}
+		if view.entrances[ns.Name] != nil {
+			return false, nil
+		}
+	}
 	if len(in.direct) > 0 && x.entryErr != nil {
 		return false, errors.Join(err, x.entryErr)
 	}
