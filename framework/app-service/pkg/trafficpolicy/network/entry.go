@@ -6,6 +6,8 @@ import (
 
 	"github.com/beclab/Olares/framework/app-service/pkg/access"
 	core "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/sets"
 )
@@ -55,4 +57,20 @@ func enrolledNodeAddresses(hosts []string, nodes []core.Node) []string {
 		}
 	}
 	return sets.List(addresses.Intersection(sets.New(hosts...)))
+}
+
+// A scoped Service event does not include the control and gateway namespaces.
+func (e *executor) localEntrySources(ctx context.Context, nodes []core.Node) ([]string, error) {
+	var spaces []core.Namespace
+	for _, name := range []string{ControlNamespace, "os-gateway"} {
+		ns, err := e.kube.CoreV1().Namespaces().Get(ctx, name, meta.GetOptions{})
+		if apierrors.IsNotFound(err) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		spaces = append(spaces, *ns)
+	}
+	return e.entrySources(ctx, spaces, nodes)
 }

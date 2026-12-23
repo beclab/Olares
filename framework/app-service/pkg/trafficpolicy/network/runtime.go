@@ -230,7 +230,7 @@ func validGuard(p *admission.ValidatingAdmissionPolicy, sa, installer string) bo
 		return len(p.Spec.Validations) == 4 && len(r.ResourceNames) == 0 && slices.Equal(r.APIGroups, []string{""}) &&
 			slices.Equal(r.APIVersions, []string{"v1"}) && slices.Equal(r.Resources, []string{"pods", "pods/ephemeralcontainers"}) &&
 			slices.Equal(r.Operations, []admission.OperationType{admission.Create, admission.Update}) &&
-			writerPolicyDigest(p, sa, installer) == "db6637798edaf263d1c97f3a893921180c13b1fb215bd022241b3f10887ba2f1"
+			writerPolicyDigest(p, sa, installer) == "7488ab0a9cd6470b24bd1873df6285786e6345650adbe315e55dd6e489c3f788"
 	}
 	return p.Name == Guard && len(p.Spec.Validations) == 1 && len(r.ResourceNames) == 0 && slices.Equal(r.APIGroups, []string{"networking.k8s.io"}) && slices.Equal(r.APIVersions, []string{"v1"}) && slices.Equal(r.Resources, []string{"networkpolicies"}) && slices.Equal(r.Operations, []admission.OperationType{admission.Create, admission.Update, admission.Delete}) && writerPolicyDigest(p, sa, installer) == "1507b0a5e05390ff84a62550dba25241b02e90bb07d70abf71925914df2fe504"
 }
@@ -266,16 +266,34 @@ func (e *executor) inputs(ctx context.Context, batch changeSet, spaces []core.Na
 	}
 	if !wide {
 		// The upstream may be in another namespace than the route itself.
-		// Fetch only referenced Services in the selected namespaces.
+		// Limit Service inventory to the affected namespaces.
 		var services []core.Service
 		seen := map[types.NamespacedName]bool{}
+		// Check every HTTP alias and L4 Service in each affected app namespace.
+		listed := map[string]bool{}
+		for i := range apps.Items {
+			a := &apps.Items[i]
+			ns := a.Spec.Namespace
+			if !batch.includes(ns) || listed[ns] || !hasDirectPorts(a) {
+				continue
+			}
+			list, err := e.kube.CoreV1().Services(ns).List(ctx, meta.ListOptions{})
+			if err != nil {
+				return Index{}, err
+			}
+			if list.Continue != "" || list.ResourceVersion == "" {
+				return Index{}, fmt.Errorf("partial application services")
+			}
+			services = append(services, list.Items...)
+			listed[ns] = true
+		}
 		for i := range routes.Items {
 			r := &routes.Items[i]
 			key := types.NamespacedName{Namespace: r.Spec.Upstream.ServiceNamespace, Name: r.Spec.Upstream.ServiceName}
 			if key.Namespace == "" {
 				key.Namespace = r.Namespace
 			}
-			if !batch.includes(key.Namespace) || seen[key] || key.Name == "" {
+			if !batch.includes(key.Namespace) || listed[key.Namespace] || seen[key] || key.Name == "" {
 				continue
 			}
 			seen[key] = true
@@ -316,13 +334,18 @@ type dependency struct {
 	identities          []appIdentity
 	references          []string
 	routes, proxyRoutes map[string]string
+	direct              []directTarget
+	entryHosts          []string
 	invalid             bool
 }
 
 func (x Index) dependencyFor(ns *core.Namespace) dependency {
 	in, err := x.For(ns)
 	slices.Sort(in.References)
-	return dependency{x.identities[ns.Name], in.References, in.Routes, in.ProxyRoutes, err != nil}
+	return dependency{
+		identities: x.identities[ns.Name], references: in.References, routes: in.Routes,
+		proxyRoutes: in.ProxyRoutes, direct: in.direct, entryHosts: in.EntryHosts, invalid: err != nil,
+	}
 }
 
 func (s *networkState) changed(batch *changeSet, x Index, spaces []core.Namespace) {
@@ -452,6 +475,18 @@ func (e *executor) sync(ctx context.Context, batch changeSet) (syncResult, error
 	}
 	x, dependencyErr := e.inputs(ctx, batch, spaces)
 	wide := batch.all || batch.dependencies || batch.includes("os-gateway")
+	// Bind the current entry hosts before comparing dependencies. This
+	// covers replacement, loss and recovery, including local Service events.
+	streams := slices.ContainsFunc(spaces, func(ns core.Namespace) bool {
+		return slices.ContainsFunc(x.apps[ns.Name], hasDirectPorts)
+	})
+	if streams {
+		if wide {
+			x.entryHosts, x.entryErr = e.entrySources(ctx, spaces, nodes.Items)
+		} else {
+			x.entryHosts, x.entryErr = e.localEntrySources(ctx, nodes.Items)
+		}
+	}
 	if wide {
 		if dependencyErr != nil {
 			// Avoid missing a dependency change after the API recovers.
@@ -472,7 +507,9 @@ func (e *executor) sync(ctx context.Context, batch changeSet) (syncResult, error
 		gateway = err == nil && gw.DeletionTimestamp == nil
 		if gateway {
 			x.callers = x.gatewayCallers(spaces)
-			x.entryHosts, x.entryErr = e.entrySources(ctx, spaces, nodes.Items)
+			if !streams {
+				x.entryHosts, x.entryErr = e.entrySources(ctx, spaces, nodes.Items)
+			}
 		}
 	}
 	grouped, err := e.readPolicies(ctx, batch, spaces)
@@ -740,5 +777,8 @@ func (e *executor) applySpace(ctx context.Context, ns *core.Namespace, view netw
 		return false, err
 	}
 	stable, err := plan.apply(ctx, e.kube, list)
+	if len(in.direct) > 0 && x.entryErr != nil {
+		return false, errors.Join(err, x.entryErr)
+	}
 	return stable && wizardErr == nil, errors.Join(err, wizardErr)
 }

@@ -3,6 +3,7 @@ package network
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/constants"
@@ -10,12 +11,12 @@ import (
 	"github.com/beclab/Olares/framework/app-service/pkg/security"
 	app "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
 	core "k8s.io/api/core/v1"
-	"k8s.io/apimachinery/pkg/types"
 )
 
 // Index is rebuilt from complete snapshots. Removing one route never removes
 // the other routes to that backend. Rebuild also invalidates the old target.
 type Index struct {
+	services    map[string]map[string]*core.Service
 	entryHosts  []string
 	entryErr    error
 	identities  map[string][]appIdentity
@@ -27,11 +28,17 @@ type Index struct {
 }
 
 func BuildIndex(apps []app.Application, managers []app.ApplicationManager, routes []route.SharedRouteRegistry, services []core.Service) Index {
-	x := Index{proxyRoutes: map[string]map[string]string{}, apps: map[string][]*app.Application{}, managers: map[string][]*app.ApplicationManager{}, routes: map[string]map[string]string{}, identities: map[string][]appIdentity{}}
-	backends := map[types.NamespacedName]*core.Service{}
+	x := Index{
+		services: map[string]map[string]*core.Service{}, apps: map[string][]*app.Application{},
+		managers: map[string][]*app.ApplicationManager{}, identities: map[string][]appIdentity{},
+		routes: map[string]map[string]string{}, proxyRoutes: map[string]map[string]string{},
+	}
 	for i := range services {
 		s := &services[i]
-		backends[types.NamespacedName{Namespace: s.Namespace, Name: s.Name}] = s
+		if x.services[s.Namespace] == nil {
+			x.services[s.Namespace] = map[string]*core.Service{}
+		}
+		x.services[s.Namespace][s.Name] = s
 	}
 	for i := range apps {
 		a := &apps[i]
@@ -53,7 +60,7 @@ func BuildIndex(apps []app.Application, managers []app.ApplicationManager, route
 		if ns == "" {
 			ns = r.Namespace
 		}
-		svc := backends[types.NamespacedName{Namespace: ns, Name: ref.ServiceName}]
+		svc := x.services[ns][ref.ServiceName]
 		if proof, ok := RouteEvidence(r, svc); ok {
 			if x.routes[ns] == nil {
 				x.routes[ns] = map[string]string{}
@@ -100,6 +107,12 @@ func (x Index) For(ns *core.Namespace) (Inputs, error) {
 			}
 			in.References = append(in.References, name)
 			in.References = append(in.References, config.AppScope.AppRef...)
+		}
+	}
+	if slices.ContainsFunc(x.apps[ns.Name], hasDirectPorts) {
+		in.direct = x.directTargets(ns)
+		if len(in.direct) > 0 {
+			in.EntryHosts = x.entryHosts
 		}
 	}
 	return in, nil
