@@ -240,8 +240,6 @@ spec:
               value: "3650"
             - name: LLDAP_PASSWORD_UPDATE_ONLY
               value: "true"
-            - name: LLDAP_USER_CRD_PROJECTION_ENABLED
-              value: "true"
           image: beclab/lldap:1.12.9-aa939634f
           imagePullPolicy: IfNotPresent
           name: lldap
