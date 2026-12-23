@@ -7,8 +7,8 @@ head:
     - name: keywords
       content: "Olares, OpenClaw 2, Router, default-chat, SSH sandbox, web terminal"
 app_version: "1.0.1"
-doc_version: "5.0"
-doc_updated: "2026-12-22"
+doc_version: "1.0"
+doc_updated: "2026-12-23"
 ---
 
 # Set up OpenClaw 2 on Olares
@@ -16,7 +16,7 @@ doc_updated: "2026-12-22"
 OpenClaw can help you plan a purchase and adjust the quantities as your plans change. A fresh installation of Chart 1.0.1 uses the chat model you choose in Router. For a first chat in the Olares web interface, you can skip the setup wizard, Gateway Token and device approval steps in the [legacy clawdbot guide](openclaw.md).
 
 :::tip
-This guide covers **OpenClaw 2** (`openclaw`). Installing it leaves `clawdbot` untouched. See the optional transfer steps below.
+The **2** identifies a separate Olares app. OpenClaw now runs tools in an SSH sandbox instead of a privileged Docker environment. To let you try the updated upstream software without overwriting your working setup, Olares gives **OpenClaw 2** (`openclaw`) its own data directory. You can keep `clawdbot` installed and transfer selected data when ready.
 :::
 
 ## Learning objectives
@@ -35,10 +35,14 @@ Use Olares 1.12.8 or later and a chat model available in Router. For a local mod
 
 Choose a model that supports tools.
 
-## Install and open OpenClaw
+### Use a cloud model
+
+As an administrator, in [Router](olares-router.md), open **LLM** > **Manage providers**, choose a provider and enter its API key. Select the model for `default-chat` in **Default models**. This affects every app using that default. Note the previous selection so you can switch back. A transferred profile that names a provider directly may still use that provider.
+
+## Install and open OpenClaw 2
 
 1. In Market, search for **OpenClaw 2**. Check **Chart version** on the app page. The steps below use a fresh installation of Chart 1.0.1.
-2. Click **Get**, then **Install**. Wait for OpenClaw to appear in Launchpad.
+2. Click **Get**, then **Install**. Wait for OpenClaw 2 to appear in Launchpad.
 3. Open **OpenClaw 2** and go to **Chat**. Save **OpenClaw CLI (SSH)** for configuration tasks.
 
 :::warning
@@ -129,44 +133,58 @@ Check the account shown. The terminal CLI and assistant share a login in this ap
 
 ## Transfer data from the legacy app (optional)
 
-Install and open **OpenClaw 2** first. Only the original `clawdbot` and `openclaw` installations are supported. You cannot transfer from a clone. The tool checks the source app ID and the original chat database without restricting the source chart version. This includes 1.0.58 from the stable market and 2.0.2 from the test market, which restored the original layout.
+Install and open **OpenClaw 2** first. Use the original installations, `clawdbot` → `openclaw`. Clones are unsupported. The tool checks the source app ID and database layout. The stable Market version 1.0.58 and test Market version 2.0.2 both use this layout. The two apps can come from different supported sources. If you have no old chats, you can skip the transfer.
 
-If the tool cannot find the chat database, check the source installation, data directory, and file permissions. If you have no history, start using the new app without transferring data. Do not create an empty database or overwrite files manually.
+:::warning
+Transfer stops both apps and **replaces the active profile in OpenClaw 2**. Histories do not merge. The original data stays in place. Import only trusted data. Compatible channels and scheduled jobs can resume immediately. Disable any you want to review before you back up.
+:::
 
-Back up `Data/clawdbot/`, `Data/openclaw/` and app settings. Transfer stops both apps and replaces the destination profile with selected legacy data. It keeps a rollback copy and does not merge histories.
+| Data | What to expect |
+| --- | --- |
+| Conversations and files | Check chats, workspace files, memory and compatible custom skills. Review conflicts and tasks that need extra permissions. |
+| Models | Compatible provider settings, API keys and valid app-managed sessions can transfer. Sign in again for expired sessions or credentials held only by an external CLI. |
+| Channels | Check Telegram, Discord, Slack and Feishu credentials, allowed users and enabled states. Compatible settings carry over. Pair WhatsApp again. |
+| Tools | Reinstall required Homebrew, pip and npm packages. Docker environments stay with the old app. |
 
-Keep both apps installed. Transfer requires an existing chat database at `Data/clawdbot/config/agents/main/agent/openclaw-agent.sqlite`. The snapshot must fit within 1 GiB uncompressed and 20,000 entries. Allow extra storage for working copies. If you have no history, start fresh. Snapshots may contain secrets. Never share them or run both methods at once.
+For supported configurations, the tool can download missing Slack and Feishu plugins. Check internet access and confirm each channel is enabled after installation.
+
+### Back up both apps
+
+1. Use an account that can manage both apps and read their files. Save their settings securely. Wait for active tasks to finish, stop both apps in Market and wait for both to show **Stopped**.
+2. In Files, **copy** the entire `Data/clawdbot/` and `Data/openclaw/` folders, including hidden files, into separate folders in a private dated location outside both apps. Protect the copies as you would a password.
+3. Check that nothing was skipped. In the copies, verify that `clawdbot/config/agents/main/agent/openclaw-agent.sqlite` has a nonzero size and that you can read a known file from `openclaw/`. If access is denied or the copy is incomplete, stop and ask your administrator for help. Never create an empty database.
+4. Allow extra space for working copies. The `Data/clawdbot/config/` snapshot must fit within 1 GiB both packed and unpacked, with at most 20,000 entries. The temporary ZIP is removed after import. Keep your own backups even though the tool saves a rollback copy.
 
 ### Use Lares
 
-No migration skill is required. Sign in with an account that can manage both apps and access their files. The transfer does not create independent backups. The temporary ZIP is deleted after import.
+Choose one method per operation. Lares needs no additional skill. Start a new chat and send:
 
-> Migrate my old OpenClaw data to OpenClaw 2. Let me select the source and destination from the installed OpenClaw apps. Preview the transfer using the destination's Market instructions and wait for my separate confirmation.
+> Migrate my old OpenClaw data to OpenClaw 2.
 
-1. Check that the source is `clawdbot` and the destination is `openclaw`. The list may include other instances. If either is unclear or missing, stop and check Market.
-2. Lares should read the English guide at `Data/openclaw/migration/README.md` and verify the script against the Market SHA-256. Stop if it proposes a manual copy or another tool.
-3. Review the names, downtime, profile replacement and credentials. Selection alone does not authorize a transfer. After backing up, send `confirm` as a separate message in the same chat within 10 minutes. Preview again if time expires or the plan changes.
+If Lares cannot find the apps, try this more specific request:
+
+> Migrate OpenClaw (clawdbot) to OpenClaw 2 (openclaw). Read the destination's Market instructions and Data/openclaw/migration/README.md and preview the transfer.
+
+1. If prompted, select `clawdbot` as the source and `openclaw` as the destination. Check the IDs in the option labels. Stop if the selection is ambiguous.
+2. Lares should verify the script's SHA-256 against the installed app's Market listing. Reject manual copying or a failed check.
+3. Review the direction, downtime, credentials and profile replacement. After backing up, send `confirm` separately in the same conversation within 10 minutes. Request another preview if the plan changes or expires. If session verification fails, start a fresh chat or use the CLI.
 
 ### Use Olares CLI from a computer
 
-Alternatively, download and extract the [migration tool](/skills/olares-agent-migration.zip). Sign in to Olares CLI with access to both apps and their data. Run these Python 3 commands in the extracted `scripts` directory. On Windows, you can use `python` instead of `python3`.
+Alternatively, sign in to Olares CLI, extract the [migration tool](/skills/olares-agent-migration.zip) and open an interactive terminal in `olares-agent-migration/scripts`. Use Python 3. On Windows, `python` may replace `python3`.
 
 ```bash
 python3 migrate.py openclaw status
 python3 migrate.py openclaw migrate
 ```
 
-Use an interactive terminal. Check the source and destination, then type `MIGRATE openclaw` for import or `ROLLBACK openclaw` for rollback. Press Enter to cancel. Piped input and confirmation flags are not accepted.
+Check the preview and type `MIGRATE openclaw` within 10 minutes. Press Enter alone to cancel. Piped input and confirmation flags are unsupported. Stop if verification fails.
 
 ### Check the result
 
-Compatible model settings, API keys and valid app-managed sign-ins can transfer. Sign in again if a session expired or was stored only in an external CLI. Check the migrated settings before using an external account.
+If another Olares operation holds a lock, the tool retries once. Wait for it to finish before trying again.
 
-For supported configurations, migration installs missing Slack or Feishu plugins as needed. Internet access is required for downloads. Check the allowlist and original on/off state. If a plugin is unavailable or permissions conflict, review the saved settings before enabling the channel. Pair WhatsApp again.
-
-**Why is the original app stopped?** The new app starts after a successful import. The original retains its data and stays stopped to avoid duplicate replies and scheduled jobs. To switch back, stop the new app before starting the original. Later changes do not sync back.
-
-After `IMPORTED`, check `Data/openclaw/migration/result.json`, chat history, workspace files and custom skills. Review credentials, channels, schedules and skills. Some need reconfiguration. Compatible jobs and channels can start immediately. Installed packages and container environments stay behind.
+After `IMPORTED`, **OpenClaw 2** starts. The original stays stopped to prevent duplicate replies and scheduled jobs. Open `Data/openclaw/migration/result.json`. Check `history` and any `review` entries for reasons and suggested actions. Open a known chat, send a harmless test message and verify the model, files, skills, channel permissions and schedules.
 
 ### If the transfer stops
 
@@ -176,17 +194,33 @@ Keep both apps and all migration files. Check both apps in Market. Ask Lares to 
 - **Interrupted after shutdown.** Both apps may be stopped. Check connectivity, free space and app status. Wait for the previous command to exit before retrying the same operation. Never run transfers in parallel or delete requests or snapshots manually. Repeating a completed import preserves later edits.
 - **`REJECTED` or a receipt mismatch.** Stop retrying and preserve the files. Contact support with the failed step and status only. Keep archives, keys and full logs private.
 
-### Restore the destination profile
+### Switch back or undo the transfer
 
-You can ask Lares to preview a data rollback using the destination's Market instructions and send `confirm` separately after checking the preview. Rollback leaves the original stopped.
+**To use the original again**, back up recent changes, stop **OpenClaw 2** and start the original. No rollback is needed. Later changes do not sync between apps.
 
-To restore the destination profile, back up recent changes and run `python3 migrate.py openclaw rollback`. After `ROLLED_BACK`, the imported profile remains in `Data/openclaw/agent/rolled-back/`. The tool blocks another import to protect this archive.
+**To restore the pre-transfer profile in OpenClaw 2**, first back up its current data. Keep the original stopped. Choose one method.
+
+- In Lares, request a preview with the message below. Check the destination and send `confirm` separately within 10 minutes.
+- In the CLI, run `python3 migrate.py openclaw rollback` and type `ROLLBACK openclaw` after checking the preview.
+
+> Restore OpenClaw 2 to its state before the transfer.
+
+After `ROLLED_BACK`, the new app runs with its previous profile. The original stays stopped. The imported profile is archived under `Data/openclaw/agent/rolled-back/`. Keep this archive. The tool blocks another import to protect it.
 
 ## Control file access
 
 In Olares Settings, go to **Applications** > **OpenClaw 2** > **Manage environment variables**. Enable `ALLOW_HOME_DIR_ACCESS` or `ALLOW_EXTERNAL_DIR_ACCESS` only when needed and apply the change. Basic chat requires neither permission.
 
+These permissions give the SSH sandbox read and write access to `/home/userdata/home/` and `/home/userdata/external/` respectively. Grant only what the task needs.
+
+### Exchange a file with the sandbox
+
+For a single file, open **Attachments** and select **Upload to sandbox**. Choose a non-sensitive CSV file up to 8 MiB. Click **Copy path**, paste it into chat and ask the assistant to summarize the file in `/home/sandbox/workspace/exchange/result.csv`. Enter `result.csv` in the panel and click **Download**. The exchange folder is shared across chats.
+
+To check Homebrew, ask the assistant to run `brew --version` in the SSH sandbox. The web terminal uses a separate environment. Install only trusted dependencies with Homebrew, pip, uv or npm.
+
 ## If the assistant does not reply
 
 - Return to **Router** > **Default models**. If `default-chat` is unavailable, wait for the selected model to start or select a running model. Retry after **Callable** appears.
 - If the web page asks for a token, check the chart version and reopen **OpenClaw 2** from Launchpad while signed in to Olares. Do not paste a token into chat.
+- If chat works but the terminal returns `503`, sign in again. Ask your administrator to check whether the app's ingress can resolve and reach the app domain over HTTPS. Keep the terminal private.

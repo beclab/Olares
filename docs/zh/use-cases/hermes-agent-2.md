@@ -7,8 +7,8 @@ head:
     - name: keywords
       content: "Olares, Hermes Agent 2, Router, default-chat, SSH 沙盒, 网页终端"
 app_version: "1.0.1"
-doc_version: "5.0"
-doc_updated: "2026-12-22"
+doc_version: "1.0"
+doc_updated: "2026-12-23"
 ---
 
 :::warning
@@ -20,7 +20,7 @@ doc_updated: "2026-12-22"
 用 Hermes Agent 规划聚会采购时，你可以在同一段对话里补充人数变化，让助手更新采购清单。全新安装的 Chart 1.0.1 会自动使用 Router 中的默认聊天模型。打开网页就能聊天，无需运行 `hermes setup` 或手填 API 密钥。[旧版教程](hermes.md)中的多个快捷方式已经合并为一个入口。
 
 :::tip
-本文适用于 **Hermes Agent 2**（`hermesagent2`）。安装后旧应用 `hermesagent` 仍然保留。需要带入旧数据时，请按下文主动迁移。
+名称中的 **2** 用来区分 Olares 上的新旧应用。Hermes 新版内置了网页终端，渠道插件的加载方式也有变化。为避免适配上游新版本时覆盖你正在使用的配置，Olares 为 **Hermes Agent 2**（`hermesagent2`）分配了独立的数据目录。你可以保留旧版（`hermesagent`），先试用新版，再决定是否迁移。
 :::
 
 ## 学习目标
@@ -39,10 +39,14 @@ doc_updated: "2026-12-22"
 
 请选择上下文窗口至少为 64K 的模型。
 
-## 安装并打开 Hermes Agent
+### 使用云端模型
+
+使用管理员账号，在 [Router](olares-router.md) 中打开 **LLM** > **Manage providers**，选择服务商并填写 API 密钥。记下 **Default models** 中的原选项，再为 `default-chat` 选择云端模型。所有使用该默认模型的应用都会受影响，需要时可切回原选项。迁移后，如果档案中直接指定了模型服务商，应用可能仍会使用该服务商。
+
+## 安装并打开 Hermes Agent 2
 
 1. 在应用市场搜索 **Hermes Agent 2**，在详情页查看 **Chart version**。下文以全新安装 Chart 1.0.1 为例。
-2. 点击**获取**，然后点击**安装**。等待启动台出现 Hermes Agent。
+2. 点击**获取**，然后点击**安装**。等待启动台出现 Hermes Agent 2。
 3. 打开 **Hermes Agent 2**，开始新对话。网页终端也在这个入口里。
 
 :::warning
@@ -157,44 +161,60 @@ Gateway API 默认关闭。持有密钥且能访问入口的客户端可调用�
 
 ## 从旧应用迁移数据（可选）
 
-先安装并打开 **Hermes Agent 2**。仅支持从原版主实例 `hermesagent` 迁移至 `hermesagent2`，不支持克隆。迁移工具按 AppID 和原版聊天数据库识别来源，不限制来源的 Chart 版本。正式市场的 1.3.54 和测试市场恢复原版后的 2.0.3 都可以使用。
+先安装并打开 **Hermes Agent 2**。仅支持原始实例 `hermesagent` → `hermesagent2`，不支持克隆实例。工具会核对旧版应用 ID 和数据库目录结构。正式市场 1.3.54 和测试市场 2.0.3 均使用该结构。只要来源受支持，两个应用可以来自不同市场。没有旧聊天记录时可跳过迁移。
 
-如果提示找不到聊天数据库，请检查原版实例、数据目录和文件访问权限。没有历史记录时可直接使用新版，无需迁移。请勿创建空数据库或手动覆盖文件。
+:::warning
+迁移会停止两个应用，**替换 Hermes Agent 2 当前使用的档案**，不会合并聊天记录。旧版数据保留在原处。只导入可信数据。兼容的渠道和定时任务可能立即恢复运行，需要先审核的请在备份前停用。
+:::
 
-先备份文件管理器中的 `Data/hermesagent/`、`Data/hermesagent2/` 和应用设置。迁移会停止两个应用，用旧版的部分数据替换新版当前档案，并保留一份可回退的副本。两个应用的聊天记录不会合并。
+| 数据 | 迁移后需要核对的内容 |
+| --- | --- |
+| 对话和文件 | 检查聊天记录、工作区文件、记忆和兼容的自定义技能。检查有冲突的项目和需要额外权限的任务。 |
+| 模型 | 兼容的服务商配置、API 密钥和应用管理的有效登录状态可以迁移。会话已过期或仅在外部 CLI 中登录时，需重新登录。 |
+| 渠道 | 核对 Telegram、Discord、Slack 和飞书的凭据、允许名单和启用状态。兼容的设置会保留。WhatsApp 需重新配对。 |
+| 工具 | 按需重新安装 Homebrew、pip 和 npm 软件包。 |
 
-请保留两个应用。迁移要求旧版已有聊天数据库 `Data/hermesagent/home/state.db`，快照解压后不超过 1 GiB，条目不超过 20,000。请预留额外空间用于临时副本。没有历史记录时可直接使用新版。快照可能包含密钥，请勿分享。不要同时从两个入口执行迁移。
+Hermes 还会读取旧版的渠道设置，请确保账号有相应权限。在**设置** > **应用** > **Hermes Agent 2** > **管理环境变量**中，先核对全局允许名单 `GATEWAY_ALLOWED_USERS`，再检查 `TELEGRAM_ALLOWED_USERS` 和 `DISCORD_ALLOWED_USERS`。多个用户 ID 用英文逗号分隔。
 
-### 用 Lares 迁移
+如果密钥有冲突，优先使用 Olares 集成管理的 `OPENAI_API_KEY` 和 `ANTHROPIC_API_KEY`，请核对旧版 `.env` 中的值是否仍适用。API 客户端需改用新版 Gateway API 密钥。Slack 插件已内置。若已启用飞书且允许自动安装，迁移时需联网下载官方插件。
 
-无需安装迁移技能。请使用有权管理两个应用并访问其文件的账号。迁移不会自动为两个应用创建独立备份，临时压缩包也不能用作备份。
+### 备份两个应用
 
-> 请把旧版 Hermes Agent 的数据迁移到 Hermes Agent 2。请先用选项卡列出已安装的 Hermes Agent 应用，让我选择来源和目标。按目标应用的商店迁移说明预览，等我另发消息确认。
+1. 使用能管理两个应用并读取其文件的账号，妥善保存两边的应用设置。等任务结束后，在应用市场停止两个应用，确认都显示**已停止**。
+2. 打开**文件**，将 `Data/hermesagent/` 和 `Data/hermesagent2/` 两个完整目录连同隐藏文件分别**复制**到两个应用目录以外、按日期命名的私密备份目录。保留原文件。备份可能包含密钥，请勿分享。
+3. 确认没有跳过文件。在备份中检查 `hermesagent/home/state.db` 的大小大于零，再从 `hermesagent2/` 读取一个已知文件。如果权限不足或复制不完整，先联系管理员处理。不要创建空数据库。
+4. 为临时文件预留额外空间。`Data/hermesagent/home/` 的快照在压缩前后均不能超过 1 GiB，最多包含 20,000 个条目。导入后工具会清理临时 ZIP。即使工具保留了回退副本，也请保管好自己的备份。
 
-1. 核对来源 `hermesagent` 和目标 `hermesagent2`。选项可能包含其他实例。若名称不清楚或目标缺失，先停下来核对应用市场，不要猜选。
-2. Lares 应读取 `Data/hermesagent2/migration/README.md` 中的英文说明，并对照应用市场的 SHA-256 校验脚本。若它建议直接复制文件或改用其他工具，请停止操作。
-3. 确认预览中的两个应用、停机影响、档案替换和凭据转移。选中应用不会授权迁移。完成备份后，在同一会话中于 10 分钟内单独回复“开始迁移”。超时或状态变化后，重新预览。
+### 通过 Lares 迁移
 
-### 在电脑上用 Olares CLI 迁移
+每次操作只选一种方式。无需额外安装技能。在 Lares 新建对话，发送下面这句话。
 
-也可以下载并解压[迁移工具](/skills/olares-agent-migration.zip)。用有权管理两个应用和读写其数据的账号登录 Olares CLI。在解压后的 `scripts` 目录用 Python 3 运行以下命令。Windows 可将 `python3` 换成 `python`。
+> 帮我把旧版 Hermes Agent 的数据迁移到 Hermes Agent 2。
+
+如果 Lares 没找到应用，可明确指定两个应用。
+
+> 帮我把 Hermes Agent（hermesagent）迁移到 Hermes Agent 2（hermesagent2）。请读取目标应用的市场说明和 Data/hermesagent2/migration/README.md，预览迁移方案。
+
+1. 如果出现选项卡，核对选项名称中的应用 ID。来源选 `hermesagent`，目标选 `hermesagent2`。无法区分时先停止。
+2. Lares 应对照已安装应用对应的市场说明校验脚本的 SHA-256。如果校验失败或 Lares 建议直接复制文件，请停止操作。
+3. 核对方向、停机范围、凭据和档案替换提示。确认已备份后，在同一对话中于 10 分钟内单独回复“开始迁移”。预览过期或方案变化时，重新预览。会话校验失败时可新建对话或改用 CLI。
+
+### 在电脑上通过 Olares CLI 迁移
+
+也可以登录 Olares CLI，下载并解压[迁移工具](/skills/olares-agent-migration.zip)，在 `olares-agent-migration/scripts` 目录打开交互式终端。请使用 Python 3。Windows 上可将 `python3` 换成 `python`。
 
 ```bash
 python3 migrate.py hermes status
 python3 migrate.py hermes migrate
 ```
 
-请在交互式终端中核对来源和目标。迁移时输入 `MIGRATE hermesagent2`，回退时输入 `ROLLBACK hermesagent2`。直接按回车取消。不要通过管道或命令行参数代替确认。
+核对预览后，在 10 分钟内输入 `MIGRATE hermesagent2`。直接按回车可取消。工具不接受管道输入或免确认参数。校验失败时请停止操作。
 
-### 检查迁移结果
+### 验证迁移结果
 
-兼容的模型配置、API Key 和应用内保存的有效登录信息可以迁移。授权过期或仅保存在外部 CLI 中时，请重新登录。Hermes 还会读取旧应用设置中的 Telegram 和 Discord 白名单。使用第三方账号前，请先核对设置。
+若其他 Olares 操作占用锁，工具会自动重试一次。请等当前操作结束后再尝试。
 
-Slack 使用内置插件。飞书配置兼容且允许自动安装时，迁移工具会联网安装官方飞书插件。请核对原来的启用状态和白名单。插件不可用或权限冲突时，请先复核保留的配置再启用渠道。WhatsApp 需要重新配对。
-
-**为什么旧版没有自动启动？** 新版导入成功后会自动启动。旧版数据仍保留，旧版保持停止，避免两个版本同时接收消息、重复回复或重复执行定时任务。要切回旧版，先停止新版，再启动旧版。新版中的后续改动不会同步回去。
-
-看到 `IMPORTED` 后，检查 `Data/hermesagent2/migration/result.json`、历史对话、工作区和自定义技能。部分凭据、渠道、任务和技能可能需要重新配置。兼容的任务和渠道可能立即恢复。旧版的软件安装和容器环境不会复制。
+看到 `IMPORTED` 后，**Hermes Agent 2** 会自动启动。旧版保持停止，避免重复回复消息或执行定时任务。打开 `Data/hermesagent2/migration/result.json`，核对 `history`，查看 `review` 中列出的原因和处理建议。打开一条熟悉的旧对话，发送一条无敏感信息的测试消息，并核对模型、文件、技能、渠道权限和定时任务。
 
 ### 迁移没有完成怎么办？
 
@@ -204,17 +224,33 @@ Slack 使用内置插件。飞书配置兼容且允许自动安装时，迁移�
 - **停机后中断**时，两边可能都没有运行。检查网络、存储空间和应用状态。确认上一次命令已经结束，排除临时故障后再重试同一操作。不要并行迁移，也不要手工删除请求和快照。重复导入不会覆盖迁移后新增的数据。
 - **出现 `REJECTED` 或回执不一致**时，停止重试。保留现场，联系支持人员，仅提供失败阶段和状态。不要发送压缩包、密钥或完整日志。
 
-### 恢复新版迁移前的档案
+### 切回旧版或撤销迁移
 
-可让 Lares 按目标应用的商店说明预览数据回退，核对后另发“开始回退”。回退不会启动旧版。
+**只想继续用旧版**时，先备份最近的改动，停止 **Hermes Agent 2**，再启动旧版即可，无需回退。两个应用后续的改动不会互相同步。
 
-要恢复新版迁移前的档案，先备份新改动，运行 `python3 migrate.py hermes rollback`。确认 `ROLLED_BACK` 后，导入后的档案保存在 `Data/hermesagent2/agent/rolled-back/`。回退后工具会阻止再次导入。
+**想恢复 Hermes Agent 2 迁移前的档案**时，先备份新版当前数据，保持旧版停止。任选一种方式撤销迁移。
+
+- 使用 Lares 时，发送下方消息。核对预览中的目标应用后，在 10 分钟内单独回复“开始回退”。
+- 使用 CLI 时，运行 `python3 migrate.py hermes rollback`，核对预览后输入 `ROLLBACK hermesagent2`。
+
+> 帮我把 Hermes Agent 2 回退到迁移前的状态。
+
+看到 `ROLLED_BACK` 后，新版会使用迁移前的档案运行，旧版仍保持停止。导入后的档案保存在 `Data/hermesagent2/agent/rolled-back/`。请保留该目录。为保护这份归档，工具会阻止再次导入。
 
 ## 控制文件访问
 
 在 Olares 设置中打开**应用**，选择 **Hermes Agent 2**，进入**管理环境变量**。仅在确有需要时开启 `ALLOW_HOME_DIR_ACCESS` 或 `ALLOW_EXTERNAL_DIR_ACCESS` 并应用更改。普通聊天无需开启。
 
+这两项权限分别允许 SSH 沙盒读写 `/home/userdata/home/` 和 `/home/userdata/external/`。请按需授权。
+
+### 与沙盒交换文件
+
+只需处理单个文件时，打开**沙盒附件**，点击**上传到沙盒**，选择不含敏感信息且不超过 8 MiB 的 CSV 文件。点击**复制路径**，将路径粘贴到聊天中，让助手汇总文件内容并保存到 `/home/sandbox/workspace/exchange/result.csv`。在面板中输入 `result.csv`，点击**下载文件**。不同对话共用这个交换目录。
+
+要检查 Homebrew，可让助手在 SSH 沙盒中运行 `brew --version`。网页终端使用独立的运行环境。通过 Homebrew、pip、uv 或 npm 安装依赖时，只选择可信的软件包。
+
 ## 助手没有回复怎么办？
 
 - 回到 **Router** 的 **Default models** 页面。如果 `default-chat` 不可用，等待模型启动，或选择已运行的模型。看到 **Callable** 后重新发送消息。
 - 找不到 **Terminal** 时，请先进入聊天页并展开右侧栏。如果终端连接失败，确认已登录 Olares，再从启动台重新打开 **Hermes Agent 2**。
+- 如果聊天正常，但终端返回 `503`，请重新登录。若问题仍在，请管理员检查应用入口服务能否解析应用域名并通过 HTTPS 访问。不要公开终端端口。
