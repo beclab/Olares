@@ -26,18 +26,27 @@ func EntryIngress(hosts []string) (net.NetworkPolicy, error) {
 		}},
 		PolicyTypes: []net.PolicyType{net.PolicyTypeIngress},
 	}}
-	rule := net.NetworkPolicyIngressRule{Ports: append(entryPorts(8443), entryPorts(9444)...)}
+	peers, err := EntryPeers(hosts)
+	if err != nil {
+		return net.NetworkPolicy{}, err
+	}
+	if len(peers) > 0 {
+		p.Spec.Ingress = []net.NetworkPolicyIngressRule{{From: peers, Ports: append(entryPorts(8443), entryPorts(9444)...)}}
+	}
+	return p, nil
+}
+
+// EntryPeers never expands an enrolled host into a network range.
+func EntryPeers(hosts []string) ([]net.NetworkPolicyPeer, error) {
+	var peers []net.NetworkPolicyPeer
 	for _, host := range slices.Compact(slices.Sorted(slices.Values(hosts))) {
 		ip, err := netip.ParseAddr(host)
 		if err != nil || ip.Zone() != "" || !ip.IsGlobalUnicast() || ip.Is4In6() || ip.String() != host {
-			return net.NetworkPolicy{}, fmt.Errorf("invalid Entry source address")
+			return nil, fmt.Errorf("invalid Entry source address")
 		}
-		rule.From = append(rule.From, net.NetworkPolicyPeer{IPBlock: &net.IPBlock{CIDR: netip.PrefixFrom(ip, ip.BitLen()).String()}})
+		peers = append(peers, net.NetworkPolicyPeer{IPBlock: &net.IPBlock{CIDR: netip.PrefixFrom(ip, ip.BitLen()).String()}})
 	}
-	if len(rule.From) > 0 {
-		p.Spec.Ingress = []net.NetworkPolicyIngressRule{rule}
-	}
-	return p, nil
+	return peers, nil
 }
 
 func entryPorts(port int32) []net.NetworkPolicyPort {

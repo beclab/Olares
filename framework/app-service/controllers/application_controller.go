@@ -401,18 +401,23 @@ func (r *ApplicationReconciler) createApplication(ctx context.Context, req ctrl.
 // Bind only once per controller UID. A ServiceAccount recreated under
 // the same name must not inherit the previous workload's authorization.
 func (r *ApplicationReconciler) bindAccessAccount(ctx context.Context, work client.Object, annotations map[string]string) error {
-	if os.Getenv("TRAFFIC_INSTALLATION_UID") == "" || work.GetUID() == "" || annotations[access.WorkloadKey] == string(work.GetUID()) {
+	if os.Getenv("TRAFFIC_INSTALLATION_UID") == "" || work.GetUID() == "" {
 		return nil
 	}
-	var name string
+	var template *corev1.PodTemplateSpec
 	switch o := work.(type) {
 	case *appsv1.Deployment:
-		name = o.Spec.Template.Spec.ServiceAccountName
+		template = &o.Spec.Template
 	case *appsv1.StatefulSet:
-		name = o.Spec.Template.Spec.ServiceAccountName
+		template = &o.Spec.Template
 	default:
 		return fmt.Errorf("unsupported application controller")
 	}
+	access.RecordDirectPorts(annotations, template)
+	if annotations[access.WorkloadKey] == string(work.GetUID()) {
+		return nil
+	}
+	name := template.Spec.ServiceAccountName
 	delete(annotations, access.AccountKey)
 	delete(annotations, access.AccountNameKey)
 	if name != "" && name != "default" {

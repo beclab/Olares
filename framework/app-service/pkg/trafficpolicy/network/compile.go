@@ -31,6 +31,7 @@ const (
 
 type Inputs struct {
 	wizard      *net.NetworkPolicy
+	direct      []directTarget
 	Namespace   *core.Namespace
 	Tunnels     []string
 	NodeHosts   []string
@@ -251,8 +252,20 @@ func (c *Catalog) Compile(in Inputs) ([]net.NetworkPolicy, error) {
 		out = append(out, *in.wizard)
 	}
 	for i := range out {
+		partitionIngress(&out[i], ns)
+	}
+	// Keep verified L4 grants separate from legacy and mesh-wide rules.
+	if len(in.direct) > 0 && len(in.EntryHosts) > 0 {
+		peers, err := access.EntryPeers(in.EntryHosts)
+		if err != nil {
+			return nil, err
+		}
+		for _, t := range in.direct {
+			out = append(out, t.policy(ns.Name, peers))
+		}
+	}
+	for i := range out {
 		p := &out[i]
-		partitionIngress(p, ns)
 		if err := validateSpec(p); err != nil {
 			return nil, fmt.Errorf("compile %s: %w", p.Name, err)
 		}
