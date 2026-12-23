@@ -238,8 +238,11 @@ spec:
               value: "17171"
             - name: LLDAP_MAX_DERIVED_TOKEN_EXPIRY_DAYS
               value: "3650"
-
-          image: beclab/lldap:0.0.22-1.12.9-87192bd8b
+            - name: LLDAP_PASSWORD_UPDATE_ONLY
+              value: "true"
+            - name: LLDAP_USER_CRD_PROJECTION_ENABLED
+              value: "true"
+          image: beclab/lldap:1.12.9-aa939634f
           imagePullPolicy: IfNotPresent
           name: lldap
           readinessProbe:
