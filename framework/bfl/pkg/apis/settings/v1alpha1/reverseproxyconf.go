@@ -289,6 +289,14 @@ func (configurator *ReverseProxyConfigurator) Configure(ctx context.Context) (er
 		}
 	}
 	var proxyType, publicIP, localIP, publicCName string
+	// The same worker creates L4 during activation. Yield before marking
+	// the config as applying so retries do not enqueue ConfigMap updates.
+	if !conf.ExternalNetworkOff {
+		localIP, err = configurator.l4HostIP(ctx)
+		if err != nil {
+			return err
+		}
+	}
 	defer func() {
 		if err != nil {
 			return
@@ -318,11 +326,6 @@ func (configurator *ReverseProxyConfigurator) Configure(ctx context.Context) (er
 		proxyType = constants.ReverseProxyTypeExternalNetworkOff
 		return nil
 	}
-	localL4ProxyIP, err := k8sutil.GetL4ProxyNodeIP(ctx, 30*time.Second)
-	if err != nil {
-		return errors.Wrap(err, "failed to get local l4 proxy ip")
-	}
-	localIP = *localL4ProxyIP
 	localPort := utils.EnvOrDefault("L4_PROXY_LISTEN", constants.L4ListenSSLPort)
 
 	if !conf.EnableCloudFlareTunnel && !conf.EnableFRP {
@@ -611,4 +614,25 @@ func (conf *ReverseProxyConfig) writeToReverseProxyConfigMap(ctx context.Context
 	cmData[ReverseProxyConfigKeyExternalNetworkOff] = offVal
 	e := k8sutil.WriteConfigMapData(ctx, constants.Namespace, constants.ReverseProxyConfigMapName, cmData)
 	return errors.Wrap(e, "error writing configmap")
+}
+
+// Only a live, ready L4 replica can supply the local DNS target.
+func (configurator *ReverseProxyConfigurator) l4HostIP(ctx context.Context) (string, error) {
+	ns := utils.EnvOrDefault("L4_PROXY_NAMESPACE", constants.OSSystemNamespace)
+	pods, err := configurator.kubeClient.CoreV1().Pods(ns).List(ctx, metav1.ListOptions{LabelSelector: "app=l4-bfl-proxy"})
+	if err != nil {
+		return "", errors.Wrap(err, "list L4 proxy pods")
+	}
+	for i := range pods.Items {
+		pod := &pods.Items[i]
+		if pod.DeletionTimestamp != nil || pod.Status.Phase != corev1.PodRunning || net.ParseIP(pod.Status.HostIP) == nil {
+			continue
+		}
+		for _, cond := range pod.Status.Conditions {
+			if cond.Type == corev1.PodReady && cond.Status == corev1.ConditionTrue {
+				return pod.Status.HostIP, nil
+			}
+		}
+	}
+	return "", fmt.Errorf("L4 proxy: %w", constants.ErrNetworkPending)
 }

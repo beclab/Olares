@@ -2,9 +2,11 @@ package watchers
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
+	"bytetrade.io/web3os/bfl/pkg/constants"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -115,6 +117,10 @@ func (l *Watchers) processNextWorkItem() bool {
 		// Run the syncHandler, passing it the namespace/name string of the
 		// Foo resource to be synced.
 		if err := eobj.Subscribe.Do(l.ctx, eobj.Obj, eobj.Action); err != nil {
+			if errors.Is(err, constants.ErrNetworkPending) {
+				l.workqueue.AddAfter(eobj, 2*time.Second)
+				return nil
+			}
 			// Put the item back on the workqueue to handle any transient errors.
 			l.workqueue.AddAfter(eobj, applicationQueueDelay)
 			return fmt.Errorf("error syncing '%v': %s, requeuing", eobj, err.Error())

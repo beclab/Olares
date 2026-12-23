@@ -1,12 +1,15 @@
 package constants
 
 import (
+	"errors"
 	"fmt"
 	"net/url"
 	"strings"
 )
 
 var (
+	ErrNetworkPending = errors.New("network dependency not ready")
+
 	// Username current userspace username
 	Username string
 
