@@ -30,6 +30,7 @@ type Entrance struct {
 	NamespaceUID, Workload types.UID
 	Selector               map[string]string
 	Port                   int32
+	Owner                  string   `json:",omitempty"`
 	Probes                 []string `json:",omitempty"`
 	Proof                  string
 }
@@ -84,14 +85,35 @@ func (l Entrance) Policies(pin types.UID, nodes []string) []*unstructured.Unstru
 	selector["linkerd.io/control-plane-ns"] = "os-mesh"
 	add(serverKind, "Server", name, fields{"port": int64(l.Port), "podSelector": fields{"matchLabels": selector}, "accessPolicy": "deny", "proxyProtocol": "unknown"})
 	add(meshAuthn, "MeshTLSAuthentication", name, fields{"identityRefs": []any{fields{"kind": "ServiceAccount", "namespace": "os-gateway", "name": "app-gateway-proxy"}}})
-	add(authz, "AuthorizationPolicy", name, fields{"targetRef": server, "requiredAuthenticationRefs": []any{ref(wizardGroup, "MeshTLSAuthentication", name)}})
+	// On a private Shared entrance require the session headers returned by
+	// Auth after AGW has removed inbound identity headers. A server-wide
+	// grant would also authorize anonymous requests on the same port.
+	target := server
+	var headers []any
+	if l.Owner != "" {
+		target = ref(wizardGateway, "HTTPRoute", name)
+		for _, h := range []string{"x-bfl-user", "remote-user"} {
+			headers = append(headers, fields{"name": h, "type": "Exact", "value": l.Owner})
+		}
+	}
+	add(authz, "AuthorizationPolicy", name, fields{"targetRef": target, "requiredAuthenticationRefs": []any{ref(wizardGroup, "MeshTLSAuthentication", name)}})
 	// Explicit routes suppress Linkerd's default probe exception (including
 	// GET / on applications with a root probe). Only kubelet addresses may
 	// use the exact probe paths without the gateway's mTLS identity.
 	route := func(key string, matches []any) {
 		add(httpRoute, "HTTPRoute", key, fields{"parentRefs": []any{server}, "rules": []any{fields{"matches": matches}}})
 	}
-	route(name, []any{fields{"path": fields{"type": "PathPrefix", "value": "/"}}})
+	root := fields{"path": fields{"type": "PathPrefix", "value": "/"}}
+	matches := []any{root}
+	if l.Owner != "" {
+		root["headers"] = headers
+		// Exact GET probes take precedence over prefixes. Keep authenticated
+		// requests to those paths (including GET /) on the owner route.
+		for _, path := range l.Probes {
+			matches = append(matches, fields{"method": "GET", "path": fields{"type": "Exact", "value": path}, "headers": headers})
+		}
+	}
+	route(name, matches)
 	if len(l.Probes) > 0 {
 		key := name + "-probe"
 		var nets, matches []any
