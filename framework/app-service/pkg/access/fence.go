@@ -42,7 +42,8 @@ func (f Fence) reserved(p *core.Pod) (*ReservedWorkload, bool) {
 		if owner == nil || owner.Kind == "ReplicaSet" && !slices.Contains(w.ReplicaSets, owner.UID) {
 			return nil, false
 		}
-		if p.Spec.HostNetwork || len(p.Spec.EphemeralContainers) > 0 || p.Labels["linkerd.io/control-plane-ns"] != "os-mesh" || bypassesProxy(p) {
+		if p.Spec.HostNetwork || len(p.Spec.EphemeralContainers) > 0 || p.Labels["linkerd.io/control-plane-ns"] != "os-mesh" ||
+			bypassesProxy(p) && !(w.applicationCaller && applicationPorts(p, 0, 0, 0)) {
 			return nil, false
 		}
 		match = w
