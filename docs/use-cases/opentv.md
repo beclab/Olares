@@ -1,6 +1,6 @@
 ---
 outline: [2, 3]
-description: Deploy OpenTV on Olares and use local multimodal models via Olares Router to plan storyboards, generate images, video clips, and voiceovers, and export videos on an infinite canvas.
+description: Create a three-shot science fiction film with local AI models in OpenTV on Olares. Trim the clips, sync the narration, and export the video.
 head:
   - - meta
     - name: keywords
@@ -12,9 +12,9 @@ doc_updated: "2026-12-23"
 
 # Create AI videos with OpenTV on Olares
 
-OpenTV is an open-source AI video studio for short dramas, motion comics, and creative shorts. You can break down stories into shots, generate keyframes, animate video clips, synthesize voiceovers on an infinite canvas, and assemble the final video locally with the built-in multi-track editor and FFmpeg.
+Make a short film about an astronaut crossing a red desert. You'll use a single prompt to plan three shots, create images and video clips, and add an English voiceover. Then you'll trim the footage to about 12 seconds and export the film.
 
-On Olares, OpenTV comes preconfigured with Olares Router as an OpenAI-compatible provider and includes built-in official templates. You can run local text, image, video, and speech models end to end without relying on cloud services. This guide uses a local multimodal model stack in Olares Router to walk through the complete workflow from installation to video export.
+OpenTV connects to Olares Router automatically. You can use local models for every step without entering an API URL or key in OpenTV.
 
 ## Learning objectives
 
@@ -28,9 +28,11 @@ In this guide, you will learn how to:
 
 ## Prerequisites
 
-- Olares 1.12.7 or later.
-- Olares Router installed with at least one chat model configured.
-- Local image, video, and TTS model apps installed from Market and enabled in Olares Router, such as H3 Image, MiniMax H3, and Qwen3-TTS.
+- An amd64 device running Olares 1.12.7 or later.
+- Olares Router 1.0.0 or later with a chat model that supports tool calls.
+- For this project, models for image generation, video generation, and text to speech (TTS) available through Router.
+
+The local examples below use [H3 Image](h3-image.md) and [MiniMax H3](minimax-h3.md). Installing these two apps requires Olares 1.12.8 or later, an administrator account, and a supported NVIDIA GPU. Each app requests 22 GiB of GPU memory. Check the linked guides for system memory and storage requirements before installing them.
 
 ## Install OpenTV
 
@@ -41,74 +43,75 @@ After installation finishes, open OpenTV from Launchpad.
 
 ## Verify local model configuration
 
-OpenTV connects to Olares Router automatically on Olares, so no manual API URL or key setup is required. Models installed from Market or added in Olares Router appear in OpenTV automatically.
-
-1. In OpenTV, click the settings icon in the bottom-left corner to open **Settings**.
-2. In the left sidebar, click **Default Agent & models**.
-3. Under **Default multimodal models**, confirm that each modality points to your Olares Router model.
+1. Open Router from Launchpad. If you use the default chat model, go to **Default models** and check that `default-chat` shows **Callable**.
+2. In OpenTV, click the settings icon in the lower left and select **Default Agent & models**.
+3. Under **Default multimodal models**, open each list and choose an available model for the task. The examples below are optional. Router might show the model identifier instead of the Market name.
 
 | Model category | Purpose | Local model examples |
 | :--- | :--- | :--- |
-| **Text & script model** | Story planning, shot breakdown, and AI Director orchestration | `Qwen4-35B-A3B` or `Glimmer 1.5` |
+| **Text & script model** | Plan shots and direct the workflow | Qwen4-35B-A3B or [Glimmer 1.5 NVFP4 (Basalt)](https://www.olares.com/market/app/market.olares/basaltmuseglimmer15nvfp4) |
 | **Image generation model** | Character sheets, scene references, and storyboard keyframes | `H3 Image` |
 | **Video generation model** | Image-to-video motion clips | `MiniMax H3` |
 | **Audio & voice model** | Narration and character dialogue TTS | `Qwen3-TTS` |
 
+![Four model selectors in Default multimodal models](/images/manual/use-cases/opentv-model-settings.png#bordered)
+
 :::tip Cloud models are also supported
-If you also configure cloud API providers in Olares Router, those models appear in the same dropdown menus. You can mix local and cloud models on a per-node basis.
+If you choose a cloud model for a node, OpenTV sends that node’s input to the provider through Router. To keep the project local, check the model selected for each node before you run it.
 :::
 
 ## Use OpenTV to create videos
 
 ### Generate a short film on the infinite canvas
 
-1. On the **Create** home page, check the model selector at the bottom of the prompt box to confirm your local chat model is selected.
-2. Enter your video idea and click the send button. You can use the following 3-shot sci-fi example as a starting point and replace the setting, duration, and narration with your own story:
+1. On the **Create** page, select your local chat model at the bottom of the prompt box.
+
+   ![Prompt box and chat model selector on the Create page](/images/manual/use-cases/opentv-create.png#bordered)
+2. Paste the following prompt and click the arrow to start the project. To tell a different story, replace the setting and the action in each shot.
 
    ```text
    Create a 12-second 16:9 cinematic sci-fi short film with 3 shots and an English voiceover. A lone astronaut stands on a misty red desert planet at dusk, holding a glowing glass lantern as a massive ringed planet rises on the horizon. Shot 1: wide establishing shot of the red canyon and rising ringed planet with drifting dust. Shot 2: close-up of the astronaut's visor reflecting the warm lantern light. Shot 3: slow pull-back as the astronaut walks toward a distant beacon on the ridge. Calm, atmospheric narration in English.
    ```
 
-3. Wait for AI Director to create the project and arrange the workflow nodes. The canvas populates with script breakdown, keyframe images, video clips, voiceover audio, and a **Final Stitch** node.
-4. Click **Run All** in the bottom canvas toolbar, or select an individual node to regenerate a specific shot or audio track.
+3. Follow the agent's progress. In **Step-by-step** mode, review each request and approve the actions you want to run. If you see only an idle **AI Director** node with your prompt, click **Build Workflow** to create the shot nodes.
+4. Check the canvas for three shots and a voiceover. If generation is already in progress, wait for it to finish. If the workflow is ready but the nodes have no output, click **Run All** in the bottom toolbar and review any prompts before proceeding.
+5. Check that each shot has a playable clip and that you can hear the narration. If only one shot needs work, open that node and regenerate it individually.
 
 ![OpenTV infinite canvas workflow](/images/manual/use-cases/opentv-canvas-workflow.png#bordered)
 
-:::info Generation time
-Keyframe and video generation times depend on the selected models and your hardware. You can monitor each node directly on the canvas. Completed nodes stay cached, so updating one shot does not require re-running the entire workflow.
-:::
+The canvas might look different for each run. In this example, three video clips and one voiceover feed into the **Final Stitch** node.
 
 ### Start from a built-in template
 
-To start from an existing shot structure, use the built-in templates on the home page.
+If you already generated the astronaut scenes, skip to [editing and export](#edit-and-export-in-the-multi-track-editor). To start a different project with a predefined shot structure, use a template.
 
 1. Scroll down to **Featured templates** on the home page and filter by **Short Drama**, **Motion Comic**, **Commercial**, or **Workflows**.
 2. Hover over a template card and click **Use template**.
-3. On the canvas, edit the story premise or character prompt nodes, then click **Run All** to generate a new version.
+3. Edit the story or character prompts on the canvas. Check the selected models, then click **Run All** to generate the clips.
 
 ### Edit and export in the multi-track editor
 
 Once your video clips and voiceover nodes finish generating, assemble and export the final cut in the built-in editor.
 
-1. On the canvas, select the **Final Stitch** node, then click **Open Video Editor**.
-2. In the top toolbar, choose the aspect ratio (such as **16:9** or **9:16**) and resolution (**720P** or **1080P**).
-3. Review the video track (**V1 Video**) and voiceover track (**A1 Voiceover**) on the timeline. Use the right panel to adjust clip duration, speed, audio level, or transitions.
-4. Click **Preview Cut** to check the assembled result, then click **Download Video** in the top-right corner to export the file.
+1. Double-click the editor node on the canvas. In this example, the node is named **Final Stitch**.
+2. In the top toolbar, select **16:9** and **720P** for this film.
+3. Check **V1 Video** and **A1 Voiceover** on the timeline. The screenshot shows about 15.5 seconds of footage and 10.9 seconds of narration. A duration in the prompt is a target. The generated clips can be longer.
+4. Select each clip on **V1 Video** and adjust **Clip Duration** in the right panel to about 4 seconds. If trimming leaves gaps, click **Close Gaps**. Check that the timeline ends near 12 seconds.
+5. Click **Preview Cut**. Listen for the last word of the narration and check that it finishes before the picture ends. Adjust the clips if needed, then click **Download Video** in the upper right.
 
 ![OpenTV multi-track video editor](/images/manual/use-cases/opentv-video-editor.png#bordered)
 
-OpenTV saves projects and exported videos under `Home/OpenTV` in Files. Application settings and caches persist in application data.
+Open the downloaded video and check the picture and sound. You can also find your project and its exports under `Home/OpenTV` in Files.
 
 ## Optional: set a token for the internal MCP entrance
 
 OpenTV exposes an internal hidden entrance named **OpenTV MCP** at `/mcp`. Other apps in the same Olares cluster, such as Lares, can call this endpoint to build and run video workflows automatically. The Web entrance does not serve `/mcp`.
 
-- When `OPENTV_MCP_TOKEN` is empty, any app that can reach the internal entrance can call MCP without authentication.
-- To require token authentication:
+If you leave `OPENTV_MCP_TOKEN` empty, any app that can reach the internal entrance can call MCP without authentication. To require a token, follow these steps.
 
 1. Navigate to **Settings** > **Applications** > **OpenTV** > **Environment variables**.
-2. Set `OPENTV_MCP_TOKEN` to your token value, save the change, and wait for OpenTV to restart.
-3. After enabling the token, every request to `/mcp` must include the header `Authorization: Bearer <OPENTV_MCP_TOKEN>`.
+2. Set `OPENTV_MCP_TOKEN` to a random token of 24–128 characters. Use only ASCII letters, digits, and the characters `.`, `_`, `~`, and `-`. Save the change and wait for OpenTV to restart.
+3. Configure each client to send `Authorization: Bearer <OPENTV_MCP_TOKEN>` with every request to `/mcp`. Replace `<OPENTV_MCP_TOKEN>` with the token you saved.
 
 ## FAQs
 
@@ -131,8 +134,8 @@ On workflows with many shots or chained tool calls, lightweight or heavily quant
 
 #### Solution
 
-1. Split the prompt into 1–2 shots at a time, or start from a built-in template on the canvas.
-2. Open **Settings** > **Default Agent & models** and switch to a chat model with more reliable tool calling, such as `Qwen4-35B-A3B` or `Glimmer 1.5`.
+1. Ask for one or two shots at a time, or start from a built-in template on the home page.
+2. In **Settings** > **Default Agent & models**, choose a chat model that supports tool calls. Check the model selector in the current project before you retry.
 
 ## Learn more
 
