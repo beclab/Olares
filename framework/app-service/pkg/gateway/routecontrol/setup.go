@@ -2,13 +2,17 @@ package routecontrol
 
 import (
 	"context"
+	"encoding/json"
 	"os"
+	"strings"
 	"time"
 
+	"github.com/beclab/Olares/framework/app-service/pkg/access"
 	srrv1alpha1 "github.com/beclab/Olares/framework/app-service/pkg/gateway/v1alpha1"
 	"github.com/beclab/Olares/framework/app-service/pkg/trafficpolicy/network"
 	core "k8s.io/api/core/v1"
 	net "k8s.io/api/networking/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -76,6 +80,11 @@ func (r *SharedRouteReconciler) Reconcile(ctx context.Context, req reconcile.Req
 	if statusErr := UpdateSRRStatus(ctx, r.Client, srr, res); statusErr != nil {
 		return reconcile.Result{}, statusErr
 	}
+	if enabled && (apierrors.IsNotFound(rerr) || apierrors.IsForbidden(rerr)) {
+		// Dependencies can appear without an SRR event. Honor the bounded
+		// retry interval even after a long outage (errors override RequeueAfter).
+		return reconcile.Result{RequeueAfter: 10 * time.Second}, nil
+	}
 	return result, rerr
 }
 
@@ -109,9 +118,38 @@ func (r *SharedRouteReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	if _, enabled := os.LookupEnv("TRAFFIC_ENTRY_UID"); enabled {
 		grant := new(unstructured.Unstructured)
 		grant.SetGroupVersionKind(referenceGrantGVK)
-		builder.Watches(grant, handler.EnqueueRequestsFromMapFunc(wizardGrantRequests))
+		builder.Watches(grant, handler.EnqueueRequestsFromMapFunc(entryGrantRequests))
 	}
 	return builder.Complete(r)
+}
+
+// Grant creation, renewal and withdrawal must wake existing registries,
+// including those in workqueue backoff. This hint never authorizes a route.
+func entryGrantRequests(ctx context.Context, obj client.Object) []reconcile.Request {
+	if wizard := wizardGrantRequests(ctx, obj); len(wizard) > 0 {
+		return wizard
+	}
+	refs := obj.GetOwnerReferences()
+	if obj.GetNamespace() != authNamespace || len(refs) != 1 || refs[0].Kind != "Namespace" || refs[0].UID == "" {
+		return nil
+	}
+	ns := refs[0].Name
+	prefix := "app-"
+	switch obj.GetName() {
+	case "entry-auth-" + ns:
+	case "entry-jwks-" + ns:
+		prefix = "shared-"
+	default:
+		return nil
+	}
+	var requests []reconcile.Request
+	for key, raw := range obj.GetAnnotations() {
+		var b EntryBinding
+		if strings.HasPrefix(key, access.Group+"/") && json.Unmarshal([]byte(raw), &b) == nil && b.NamespaceUID == refs[0].UID && b.GrantUID == obj.GetUID() && strings.HasPrefix(b.Registry, prefix) {
+			requests = append(requests, reconcile.Request{NamespacedName: types.NamespacedName{Namespace: ns, Name: b.Registry}})
+		}
+	}
+	return requests
 }
 
 // Re-read the service and both independently managed policy receipts. Service

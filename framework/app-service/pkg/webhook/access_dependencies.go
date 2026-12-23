@@ -6,14 +6,17 @@ import (
 
 	"github.com/beclab/Olares/framework/app-service/pkg/access"
 	"github.com/beclab/Olares/framework/app-service/pkg/constants"
+	"github.com/beclab/Olares/framework/app-service/pkg/gateway/routecontrol"
 	"github.com/beclab/Olares/framework/app-service/pkg/security"
 	"github.com/beclab/Olares/framework/app-service/pkg/trafficpolicy/network"
 	appv1 "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
 	iam "github.com/beclab/api/iam/v1alpha2"
 	core "k8s.io/api/core/v1"
 	rbac "k8s.io/api/rbac/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/klog/v2"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
@@ -31,6 +34,7 @@ func syncDependencies(ctx context.Context, c client.Client, uid types.UID) error
 	const revisions = "olares-application-releases"
 	const inputs = "olares-tenant-inputs"
 	const router = "olares-router-installer"
+	const receiver = "olares-shared-receiver"
 	var managers appv1.ApplicationManagerList
 	if err := c.List(ctx, &managers); err != nil {
 		return err
@@ -55,7 +59,7 @@ func syncDependencies(ctx context.Context, c client.Client, uid types.UID) error
 			users[u.Name] = u.UID
 		}
 	}
-	wanted := map[string]map[string]bool{credentials: {}, revisions: {}, inputs: {}, router: {}}
+	wanted := map[string]map[string]bool{credentials: {}, revisions: {}, inputs: {}, router: {}, receiver: {}}
 	for i := range spaces.Items {
 		ns := &spaces.Items[i]
 		n, l := ns.Name, ns.Labels
@@ -78,6 +82,9 @@ func syncDependencies(ctx context.Context, c client.Client, uid types.UID) error
 			}
 		}
 		if index.HelmNamespace(ns) {
+			if l[security.NamespaceSharedLabel] == "true" && l[constants.AppSharedLabel] != constants.AppSharedTrue && users[l[constants.ApplicationInstallUserLabel]] != "" {
+				wanted[receiver][n] = true
+			}
 			if n == "router-shared" && l[constants.ApplicationNameLabel] == "router" && l[constants.AppSharedLabel] == constants.AppSharedTrue && users[l[constants.ApplicationInstallUserLabel]] != "" {
 				wanted[router][n] = true
 			}
@@ -93,6 +100,12 @@ func syncDependencies(ctx context.Context, c client.Client, uid types.UID) error
 	for role, names := range wanted {
 		var bindings rbac.RoleBindingList
 		if err := c.List(ctx, &bindings, client.MatchingFields{"metadata.name": role}); err != nil {
+			// A rolling settings upgrade may not have installed this optional
+			// role yet. Keep independent handoffs running without granting access.
+			if role == receiver && apierrors.IsForbidden(err) {
+				klog.ErrorS(err, "Waiting for shared receiver RBAC")
+				continue
+			}
 			return err
 		}
 		if bindings.Continue != "" || bindings.ResourceVersion == "" {
@@ -100,10 +113,22 @@ func syncDependencies(ctx context.Context, c client.Client, uid types.UID) error
 		}
 		ref := rbac.RoleRef{APIGroup: rbac.GroupName, Kind: "ClusterRole", Name: role}
 		subject := rbac.Subject{Kind: "ServiceAccount", Name: "app-service-runtime", Namespace: frameworkNS}
+		if role == receiver {
+			subject.Name = "app-admission"
+		}
 		for i := range bindings.Items {
 			b := &bindings.Items[i]
 			if b.Annotations[access.InstallationKey] != string(uid) || b.RoleRef != ref || len(b.Subjects) != 1 || b.Subjects[0] != subject || len(b.OwnerReferences) != 0 {
 				return fmt.Errorf("foreign access binding %s/%s", b.Namespace, role)
+			}
+			if role == receiver {
+				if err := routecontrol.PruneSharedGrants(ctx, c, b.Namespace, uid, names[b.Namespace]); err != nil {
+					klog.ErrorS(err, "Shared grant cleanup pending", "namespace", b.Namespace)
+					// Keep the receiver's cleanup permission until the sweep
+					// succeeds. Never transfer it to the route writer.
+					delete(names, b.Namespace)
+					continue
+				}
 			}
 			if !names[b.Namespace] {
 				if err := c.Delete(ctx, b, client.Preconditions{UID: &b.UID, ResourceVersion: &b.ResourceVersion}); err != nil {
