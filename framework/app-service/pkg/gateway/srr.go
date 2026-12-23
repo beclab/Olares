@@ -7,7 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"k8s.io/apimachinery/pkg/util/validation"
+	"reflect"
 	"strings"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/appcfg"
@@ -16,6 +16,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/klog/v2"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -180,7 +181,11 @@ func applicationEntranceHostPrefix(app *appv1alpha1.Application, entranceIndex i
 	}
 
 	var cfgs []appv1alpha1.DefaultThirdLevelDomainConfig
-	if raw := app.Spec.Settings["defaultThirdLevelDomainConfig"]; raw != "" {
+	settings := app.Spec.Settings
+	if entryApplication(app) && appcfg.IsShared(app) {
+		settings = app.EffectiveSettings(app.Spec.Owner)
+	}
+	if raw := settings["defaultThirdLevelDomainConfig"]; raw != "" {
 		if err := json.Unmarshal([]byte(raw), &cfgs); err != nil {
 			klog.Warningf("applicationEntranceHostPrefix: defaultThirdLevelDomainConfig unmarshal error app=%s: %v",
 				app.Spec.Name, err)
@@ -267,10 +272,12 @@ func ReconcileForEntrance(ctx context.Context, c client.Client, app *appv1alpha1
 	}
 
 	patched := got.DeepCopy()
-	if owned {
+	if owned || entryApplication(app) && spec.EntranceClass == srrv1alpha1.EntranceClassShared {
 		if !metav1.IsControlledBy(got, app) || len(got.OwnerReferences) != 1 || got.Labels["app.kubernetes.io/managed-by"] != "app-service" {
 			return nil, fmt.Errorf("foreign application entrance")
 		}
+	}
+	if owned {
 		if patched.Annotations == nil {
 			patched.Annotations = map[string]string{}
 		}
@@ -288,7 +295,10 @@ func ReconcileForEntrance(ctx context.Context, c client.Client, app *appv1alpha1
 	patched.Labels["gateway.olares.io/appid"] = appid
 	patched.Labels["gateway.olares.io/entrance"] = entrance.Name
 
-	if err := c.Patch(ctx, patched, client.MergeFrom(got)); err != nil {
+	if reflect.DeepEqual(patched, got) {
+		return got, nil
+	}
+	if err := c.Patch(ctx, patched, client.MergeFromWithOptions(got, client.MergeFromWithOptimisticLock{})); err != nil {
 		return nil, fmt.Errorf("patch SRR %s/%s: %w", ns, name, err)
 	}
 	return patched, nil
@@ -435,7 +445,7 @@ func ApplicationAuthorities(app *appv1alpha1.Application, index int, zone string
 			return nil, err
 		}
 	}
-	if raw := app.Spec.Settings["customDomain"]; raw != "" {
+	if raw := app.EffectiveSettings(app.Spec.Owner)["customDomain"]; raw != "" {
 		var custom map[string]map[string]string
 		if json.Unmarshal([]byte(raw), &custom) != nil {
 			return nil, errors.New("invalid custom domain")
