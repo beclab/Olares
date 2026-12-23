@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/beclab/Olares/framework/app-service/pkg/gateway/meshinagent"
 	"github.com/beclab/Olares/framework/app-service/pkg/security"
 	appv1alpha1 "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
 	corev1 "k8s.io/api/core/v1"
@@ -51,6 +52,14 @@ func (r *EntranceTLSReconciler) Reconcile(ctx context.Context, req reconcile.Req
 		return reconcile.Result{}, nil
 	}
 
+	// Rotate a certificate still referenced by a legacy listener during
+	// upgrade, but never start new public TLS distribution in Entry mode.
+	if meshinagent.HTTPOnly() {
+		needed, err := legacyGatewayReference(ctx, r.Client, sharedEntranceTLSName(viewer))
+		if err != nil || !needed {
+			return reconcile.Result{}, err
+		}
+	}
 	cm := &corev1.ConfigMap{}
 	if err := r.Client.Get(ctx, req.NamespacedName, cm); err != nil {
 		if apierrors.IsNotFound(err) {
@@ -147,12 +156,18 @@ func deletePerViewerTLSSecret(ctx context.Context, c client.Client, viewer strin
 	if err := client.IgnoreNotFound(c.Delete(ctx, sec)); err != nil {
 		return err
 	}
+	if meshinagent.HTTPOnly() {
+		return nil
+	}
 	return SyncReplicasForViewer(ctx, c, viewer, nil)
 }
 
 // fanOutMeshInTLSReplicas copies the gateway per-viewer TLS Secret into caller
 // namespaces as olares-mesh-in-tls-<viewer>.
 func fanOutMeshInTLSReplicas(ctx context.Context, c client.Client, viewer string) error {
+	if meshinagent.HTTPOnly() {
+		return nil
+	}
 	index, err := BuildDemandIndex(ctx, c, "")
 	if err != nil {
 		klog.Warningf("mesh-in tls replica: BuildDemandIndex failed viewer=%s: %v", viewer, err)
@@ -196,11 +211,14 @@ func (r *EntranceTLSReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	onlyZoneSSL := predicate.NewPredicateFuncs(func(o client.Object) bool {
 		return o.GetName() == zoneSSLConfigMapName
 	})
-	return ctrl.NewControllerManagedBy(mgr).
+	b := ctrl.NewControllerManagedBy(mgr).
 		Named("entrance-tls").
-		For(&corev1.ConfigMap{}, builder.WithPredicates(onlyZoneSSL)).
-		Watches(&corev1.Namespace{}, handler.EnqueueRequestsFromMapFunc(r.mapCallerNamespaceToZoneSSL),
-			builder.WithPredicates(inClusterCallerNamespacePredicate())).
+		For(&corev1.ConfigMap{}, builder.WithPredicates(onlyZoneSSL))
+	if meshinagent.HTTPOnly() {
+		return b.Complete(r)
+	}
+	return b.Watches(&corev1.Namespace{}, handler.EnqueueRequestsFromMapFunc(r.mapCallerNamespaceToZoneSSL),
+		builder.WithPredicates(inClusterCallerNamespacePredicate())).
 		Complete(r)
 }
 
