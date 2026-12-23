@@ -4,7 +4,7 @@ description: 在 Wise 中订阅 RSS 来源、挑选要保存的内容，并管�
 head:
   - - meta
     - name: keywords
-      content: Olares, Wise, RSS 订阅, 订阅源管理, OPML, LarePass 浏览器扩展
+      content: Olares, Wise, RSS 订阅, 订阅源管理, OPML, LarePass 浏览器扩展, RSSHub
 ---
 
 # 订阅和管理订阅源 <Badge type="tip" text="Olares 1.12.8+" />
@@ -35,6 +35,15 @@ head:
 3. 点击目标订阅源旁的 <i class="material-symbols-outlined">bookmark_add</i>。
 
     ![通过链接订阅 RSS 源](/images/zh/manual/olares/wise-add-link-subscribe1.png#bordered){width=400}
+
+### 订阅自建 RSSHub 的内容
+
+RSSHub 可以将网站内容转换为订阅源。安装 **RSS Subscribe** 插件后，如果还需要自建 RSSHub，请按以下步骤操作。
+
+1. 从应用市场安装 **RSSHub**。打开**设置** > **应用** > **RSSHub**，选择应用入口，复制**端点**中的 HTTPS 地址。
+2. 按 [RSSHub 生成订阅源的说明](https://docs.rsshub.app/zh/guide/#kai-shi-shi-yong-sheng-cheng-ding-yue-yuan)，在端点地址末尾加上路由路径。例如，要通过 [GitHub 路由](https://docs.rsshub.app/zh/routes/github)订阅 Olares 项目中尚未关闭的议题，请将 `https://<rsshub-host>/github/issue/beclab/Olares/open` 中的域名替换为 RSSHub 端点的域名。
+3. 在浏览器中打开完整地址，确认能看到订阅内容或 RSS XML。回到 Wise，选择**添加链接**，粘贴完整地址并订阅。
+4. 在**订阅源**中打开该来源，点击**刷新**，核对最近的条目。如果 Wise 没有识别出订阅源，请检查是否粘贴了包含路由路径的完整地址。
 
 ### 从 OPML 导入订阅源
 

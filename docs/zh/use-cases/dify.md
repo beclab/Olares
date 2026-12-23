@@ -1,77 +1,94 @@
 ---
 connectionVersion: "1.12.7"
 connectionLatestPath: /zh/use-cases/dify
-description: 在 Olares 上自托管 Dify，构建本地 AI 应用与助手。部署 Dify、通过 Router 接入模型，并添加个人知识库，实现私有的 RAG 工作流。
+outline: [2, 3]
+description: 在 Olares 上通过 Router 接入本地对话模型，将文档导入 Dify 知识库，创建聊天助手并验证回答。
 head:
   - - meta
     - name: keywords
-      content: Olares, Dify, dify self hosted, dify vs n8n, dify ollama, dify on olares
+      content: "Olares, Dify, 聊天助手, 知识库, 本地模型, Router"
+app_version: "1.1.18"
+doc_version: "2.0"
+doc_updated: "2026-12-22"
 ---
-# Dify 定制 AI 助手
+
+:::warning
+本文档由 AI 自动翻译，仅供参考。涉及关键操作或信息时，请以[英文原文](../../use-cases/dify.md)为准。
+:::
+
+# 用 Dify 搭建文档问答助手
 
 <VersionRouteSelect />
-Dify 是一个 AI 应用开发平台。它是 Olares 集成的关键开源项目之一，帮助你构建和管理 AI 应用，同时确保数据完全由自己掌控。
-此外，你也可以在 Dify 中接入个人知识库文档，让 AI 应用更懂你。
+
+Dify 可以从知识库中检索相关段落，再交给对话模型生成回答。本教程以查询工作坊取件码为例，带你用一份文本文件验证整个流程。
 
 ## 学习目标
 
-本教程将介绍如何：
+- 通过 Router 将 Dify 连接到 Olares 上的本地对话模型。
+- 创建知识库，让聊天助手根据上传的文件回答问题。
 
-- 通过 Router 将 Dify 连接到本地聊天模型。
-- 创建助手，并向知识库添加文档。
+<!-- #region dify-workspace -->
+## 安装并登录 Dify
 
-## 开始之前
-
-- 从应用市场安装 [Glimmer 1.5 NVFP4 (Basalt)](https://www.olares.com/market/app/market.olares/basaltmuseglimmer15nvfp4)。
-
-## 安装 Dify
-:::info
-从 Olares 1.11.6 开始，如果已安装 "Dify For Cluster" 或 "Dify"，需先卸载这些版本。
+:::warning 先导出旧版数据
+如果你还在使用 Olares 1.12.6 之前的旧版 Dify，请在卸载前按照[迁移指南](dify-upgrade.md)导出每位用户的应用配置和知识库原始文件。新版无法直接复用旧索引。
 :::
 
-1. 从应用市场中安装 “Dify 共享版”。
-2. 从桌面打开 Dify。请确保管理员已安装 Dify 共享版。
+1. 请 Olares 管理员在应用市场安装 [Dify](https://www.olares.com/market/app/market.olares/difyv3)。Dify 是[共享应用](../manual/olares/market/shared-apps.md)，只需安装一次。
+2. 从启动台打开 Dify。首次设置时，按提示创建工作空间所有者账号。如果已有工作空间，请让所有者邀请你，再用受邀账号登录。
+<!-- #endregion dify-workspace -->
 
-## 创建 AI 助手应用
+## 连接本地对话模型
 
-1. 打开 Dify，在**工作室**选项卡下，点击**创建空白应用**创建一个 AI 助手应用。这里我们创建一个名为 “Ashia” 的 Agent。
-   ![创建应用](/images/zh/manual/use-cases/dify-create-app.png#bordered)
+### 获取 Router 连接信息
 
-2. 右侧点击**去设置**，进入模型供应商配置页面。你可以选择远程模型或本地托管模型。
-   ![应用初始页面](/images/zh/manual/use-cases/dify-app-init.png#bordered)
+先在应用市场安装适合你设备的本地对话模型，等待模型运行。如果已有可用的模型，可以直接使用。
 
-## 通过 Router 添加聊天模型
-
-### 获取模型连接信息
-
-1. 从启动台打开 Router。在 **Default models** 页面将 Glimmer 1.5 NVFP4 (Basalt) 设为默认聊天模型，等待 `default-chat` 显示 **Callable**。
+1. 从启动台打开 Router，在 **Default models** 中检查 `default-chat` 指向的模型。如果需要更改，请让管理员[选择本地对话模型](olares-router.md#选择系统默认名)。更改会影响所有使用 `default-chat` 的应用。等待状态变为 **Callable**。
 2. <!--@include: ../reusables/ai-service-connections.md#router-openai-base-url-->
 
-### 在 Dify 中配置模型
+### 在 Dify 中添加模型
 
-1. 在 Dify 中打开 **Settings** > **Model Provider**，安装并选择 **OpenAI-API-compatible** 提供商插件。
-2. 添加模型，**Model Name** 填写 `default-chat`，模型类型选择聊天或 **LLM**。
-3. **Base URL** 填写从 Router 复制的地址，保留 `/v1`。API 密钥允许留空时留空，必填时填写 `olares`。
-4. 保存配置。
+请 Dify 工作空间所有者或管理员完成以下配置。如果工作空间已有可用的本地对话模型，可以直接创建知识库。
 
-## 配置 Ashia
+1. 打开**集成** > **模型供应商**。如果尚未安装 [OpenAI-API-compatible](https://marketplace.dify.ai/plugin/langgenius/openai_api_compatible) 插件，先从 Dify 插件市场安装。
+2. 在 **OpenAI-API-compatible** 下点击**添加模型**，按下表填写并保存。
 
-1. 切换至 Dify 的**工作室**选项，并进入 **Ashia** 应用。
-2. 从右侧模型列表中选择刚刚配置的 `default-chat` 模型。
+   | 字段 | 设置 |
+   | --- | --- |
+   | 模型类型 | `LLM` |
+   | 模型名称 | `default-chat` |
+   | API Base URL | 上一步获取的 Router 地址，以 `/v1` 结尾。 |
+   | API Key | Olares 内的应用使用平台身份，留空即可。如果插件要求必填，输入 `olares`。 |
+   | 对话类型 | **对话** |
+   | 模型上下文长度 | 不超过[模型支持的上下文长度](olares-router.md#查看上下文长度)。 |
 
-   <!-- ![Select model](/images/zh/manual/use-cases/dify-select-model.png#bordered) -->
+<!-- #region dify-chatbot -->
+## 导入测试文件
 
-3. 点击**发布**。现在可以在**调试与预览**窗口与 Ashia 聊天了。
+1. 在电脑上创建文本文件 `pickup.txt`，写入以下内容并保存。
 
-   ![聊天](/images/zh/manual/use-cases/dify-chat-with-ashia.png#bordered)
+   `海港工作坊的取件码是 MAPLE-42。`
 
-## 设置本地知识库
-1. 在 Dify 中，进入**知识库**选项卡。
-2. 找到你的默认知识库。Dify 会监听你 Olares ID 名下的 `/Documents` 文件夹，作为其默认知识库。
-    ![默认知识库](/images/zh/manual/use-cases/dify-default-knowledge-base.png#bordered)
-3. 进入 `/Documents` 文件夹，添加文档至知识库。
-   ![添加文档](/images/zh/manual/use-cases/dify-add-kb-file.png#bordered)
-4. 在 Ashia 的编排页面中，点击 **<i class="material-symbols-outlined">add</i>添加**，选择创建的知识库，为 Ashia 添加上下文支持。
-   ![添加知识库](/images/zh/manual/use-cases/dify-add-knowledge-base.png#bordered)
-5. 点击**发布**。现在有了知识库的帮助，你可以试着向助手问一个专业问题：
-   ![知识库聊天](/images/zh/manual/use-cases/dify-chat-kb.png#bordered)
+   如果使用 Olares 文件管理器中的文档，请先[下载到电脑](../manual/olares/files/add-edit-download.md#下载文件)。Dify 导入的是文件副本，原文件更新后需要重新导入。
+2. 在 Dify 中打开**知识库** > **创建** > **创建即用型知识库**。
+3. 选择**导入已有文本**，上传 `pickup.txt`，点击**下一步**。
+4. 分段模式选择**通用**，索引方式选择**经济**。这种方式按关键词检索，无需配置嵌入模型。
+5. 点击**保存并处理**。等待索引完成，记下知识库名称。
+
+## 创建并测试聊天助手
+
+1. 打开**工作室** > **创建空白应用**。展开**新手适用**，选择**聊天助手**，输入名称 `工作坊问答`，点击**创建**。
+2. 在**调试与预览**中选择刚才配置的对话模型。
+3. 在编辑区的**知识库**旁点击**添加**，选择刚才创建的知识库并确认。
+4. 在**提示词**中输入 `只根据知识库内容回答。如果找不到答案，请说“文档中没有相关信息”。`
+5. 在**调试与预览**中提问 `海港工作坊的取件码是什么？`，检查回答中是否包含 `MAPLE-42`。
+
+如果回答中没有取件码，请在知识库中用同一个问题[测试检索](https://docs.dify.ai/zh/self-host/use-dify/knowledge/test-retrieval)。如果能检索到取件码，请检查助手是否关联了正确的知识库。验证通过后，你可以点击**发布**。
+
+## 了解更多
+
+- [在 Dify 中配置模型供应商](https://docs.dify.ai/zh/self-host/use-dify/workspace/model-providers)
+- [选择知识库索引方式](https://docs.dify.ai/zh/self-host/use-dify/knowledge/create-knowledge/setting-indexing-methods)
+- [在 Dify 中配置聊天助手](https://docs.dify.ai/zh/self-host/use-dify/build/chatbot)
+<!-- #endregion dify-chatbot -->
