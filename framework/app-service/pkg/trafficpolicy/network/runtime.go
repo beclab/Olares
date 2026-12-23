@@ -227,12 +227,12 @@ func validGuard(p *admission.ValidatingAdmissionPolicy, sa, installer string) bo
 		return false
 	}
 	if p.Name == meshGuard {
-		return len(p.Spec.Validations) == 4 && len(r.ResourceNames) == 0 && slices.Equal(r.APIGroups, []string{""}) &&
+		return len(p.Spec.Validations) == 5 && len(r.ResourceNames) == 0 && slices.Equal(r.APIGroups, []string{""}) &&
 			slices.Equal(r.APIVersions, []string{"v1"}) && slices.Equal(r.Resources, []string{"pods", "pods/ephemeralcontainers"}) &&
 			slices.Equal(r.Operations, []admission.OperationType{admission.Create, admission.Update}) &&
-			writerPolicyDigest(p, sa, installer) == "7488ab0a9cd6470b24bd1873df6285786e6345650adbe315e55dd6e489c3f788"
+			writerPolicyDigest(p, sa, installer) == "32617e181267a94df0de7fe750c7c8458ac5ef01fedcd5a3013fc4a02928fbb4"
 	}
-	return p.Name == Guard && len(p.Spec.Validations) == 1 && len(r.ResourceNames) == 0 && slices.Equal(r.APIGroups, []string{"networking.k8s.io"}) && slices.Equal(r.APIVersions, []string{"v1"}) && slices.Equal(r.Resources, []string{"networkpolicies"}) && slices.Equal(r.Operations, []admission.OperationType{admission.Create, admission.Update, admission.Delete}) && writerPolicyDigest(p, sa, installer) == "1507b0a5e05390ff84a62550dba25241b02e90bb07d70abf71925914df2fe504"
+	return p.Name == Guard && len(p.Spec.Validations) == 1 && len(r.ResourceNames) == 0 && slices.Equal(r.APIGroups, []string{"networking.k8s.io"}) && slices.Equal(r.APIVersions, []string{"v1"}) && slices.Equal(r.Resources, []string{"networkpolicies"}) && slices.Equal(r.Operations, []admission.OperationType{admission.Create, admission.Update, admission.Delete}) && writerPolicyDigest(p, sa, installer) == "5a05ab9d083465ee1cdfc1b68be5fcf040cdb392945fbb573b86512e740ddd89"
 }
 func emptySelector(s *meta.LabelSelector) bool {
 	return s == nil || len(s.MatchLabels)+len(s.MatchExpressions) == 0
@@ -700,7 +700,9 @@ func policyRefs(ns string, items []net.NetworkPolicy) string {
 	for i := range items {
 		p := &items[i]
 		if security.IsUnderLayerNamespace(ns) && p.Name != "underlayer-system-np" {
-			continue
+			if _, ok := required[ns+"/"+p.Name]; !ok {
+				continue
+			}
 		}
 		refs = append(refs, p.Name+"@"+string(p.UID)+"/"+p.ResourceVersion)
 	}

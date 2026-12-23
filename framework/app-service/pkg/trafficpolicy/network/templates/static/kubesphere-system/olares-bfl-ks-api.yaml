@@ -1,0 +1,24 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: olares-bfl-ks-api
+  namespace: kubesphere-system
+spec:
+  policyTypes: [Ingress]
+  podSelector:
+    matchLabels: {app: ks-apiserver, tier: backend}
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: {bytetrade.io/ns-type: user-space}
+            matchExpressions:
+              - {key: access.olares.io/tenant-uid, operator: Exists}
+              - {key: bytetrade.io/ns-owner, operator: Exists}
+          podSelector:
+            matchLabels:
+              tier: bfl
+              statefulset.kubernetes.io/pod-name: bfl-0
+              linkerd.io/proxy-statefulset: bfl
+              linkerd.io/control-plane-ns: os-mesh
+      ports:
+        - {protocol: TCP, port: 9090}
