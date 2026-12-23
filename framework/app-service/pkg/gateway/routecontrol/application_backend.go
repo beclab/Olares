@@ -201,6 +201,22 @@ func (i *installation) backend(ctx context.Context, c client.Reader, space *core
 		return id, fmt.Errorf("unbound application service")
 	}
 	listener := network.Entrance{Namespace: space.Name, NamespaceUID: space.UID, Selector: maps.Clone(svc.Spec.Selector)}
+	var private []privatePort
+	if appcfg.IsShared(&i.app) && space.Name == i.app.Spec.Namespace {
+		switch r.Spec.EntranceClass {
+		case srr.EntranceClassApplication:
+			listener.Owner = i.app.Spec.Owner
+			if listener.Owner == "" {
+				return id, fmt.Errorf("missing private entrance owner")
+			}
+		case srr.EntranceClassShared:
+			var err error
+			private, err = i.privatePorts(ctx, c)
+			if err != nil {
+				return id, err
+			}
+		}
+	}
 	var account string
 	controllers := map[types.UID]meta.OwnerReference{}
 	ready, err := meshedEndpoints(ctx, c, svc, r.Spec.Upstream, func(p *core.Pod) error {
@@ -231,6 +247,11 @@ func (i *installation) backend(ctx context.Context, c client.Reader, space *core
 	}, func(p *core.Pod, port int32) error {
 		if listener.Port != 0 && listener.Port != port {
 			return fmt.Errorf("inconsistent entrance port")
+		}
+		for _, ui := range private {
+			if err := ui.check(p, port); err != nil {
+				return err
+			}
 		}
 		listener.Port = port
 		for _, ctr := range p.Spec.Containers {
@@ -278,4 +299,59 @@ func (i *installation) backend(ctx context.Context, c client.Reader, space *core
 	listener.Proof, _ = network.RouteEvidence(r, svc)
 	id.Listener = listener
 	return id, nil
+}
+
+// Two Services can select the same Pod and translate different public
+// ports to one listener. Resolve against the live Pod, including named ports.
+// A shared root route cannot safely expose an owner's private listener.
+type privatePort struct {
+	selector labels.Selector
+	target   intstr.IntOrString
+}
+
+func (i *installation) privatePorts(ctx context.Context, c client.Reader) ([]privatePort, error) {
+	var out []privatePort
+	for _, e := range i.app.Spec.Entrances {
+		var svc core.Service
+		if err := c.Get(ctx, client.ObjectKey{Namespace: i.app.Spec.Namespace, Name: e.Host}, &svc); err != nil {
+			return nil, err
+		}
+		found := false
+		for _, sp := range svc.Spec.Ports {
+			if sp.Protocol != core.ProtocolTCP || sp.Port != e.Port {
+				continue
+			}
+			if found || len(svc.Spec.Selector) == 0 || svc.DeletionTimestamp != nil {
+				return nil, fmt.Errorf("ambiguous private service")
+			}
+			target := sp.TargetPort
+			if target == (intstr.IntOrString{}) {
+				target = intstr.FromInt32(sp.Port)
+			}
+			out = append(out, privatePort{labels.SelectorFromSet(svc.Spec.Selector), target})
+			found = true
+		}
+		if !found {
+			return nil, fmt.Errorf("missing private service port")
+		}
+	}
+	return out, nil
+}
+
+func (p privatePort) check(pod *core.Pod, port int32) error {
+	if !p.selector.Matches(labels.Set(pod.Labels)) {
+		return nil
+	}
+	target := p.target.IntVal
+	if p.target.Type == intstr.String {
+		var err error
+		target, err = access.ContainerPort(pod.Spec.Containers, p.target)
+		if err != nil {
+			return err
+		}
+	}
+	if target == port {
+		return fmt.Errorf("shared API overlaps private entrance port")
+	}
+	return nil
 }
