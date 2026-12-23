@@ -20,6 +20,12 @@ spec:
         - {type: Platform, namespace: os-gateway, application: app-gateway, serviceAccount: app-gateway-proxy}
         # user-service assembles /api/device/vault for its own tenant.
         - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: verify-termipass
+      method: POST
+      pathType: RegularExpression
+      path: '^/verify/[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$'
+      allowedSources:
+        - {type: Platform, namespace: os-framework, application: authelia-backend, serviceAccount: authelia-backend}
     - name: user-delete
       method: POST
       pathType: Exact
@@ -74,3 +80,18 @@ spec:
       workloadRef: {apiVersion: apps/v1, kind: Deployment, name: tapr-sysevent}
     targetRef: settings-vault
     capabilities: [user-delete]
+---
+apiVersion: access.olares.io/v1alpha2
+kind: AppAccessPolicy
+metadata: {name: auth-vault-termipass, namespace: os-app-access}
+spec:
+  desiredState: Active
+  system:
+    source:
+      namespaceType: Platform
+      namespace: os-framework
+      application: authelia-backend
+      serviceAccount: authelia-backend
+      workloadRef: {apiVersion: apps/v1, kind: Deployment, name: authelia-backend}
+    targetRef: settings-vault
+    capabilities: [verify-termipass]
