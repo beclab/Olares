@@ -58,12 +58,16 @@ func (i Installation) Permissions() (Permissions, error) {
 		if i.DaemonNamespaces[h.Name] && managedMesh && (h.Name == "os-framework" || h.Name == "os-protected") {
 			workloads = append(workloads, "daemonsets")
 		}
+		resources := []string{"servers", "meshtlsauthentications", "authorizationpolicies"}
+		if managedMesh && access.ApplicationNamespace(h.Name) {
+			resources = append(resources, "networkauthentications")
+		}
 		add(h.Name,
 			rule("", []string{"pods", "services", "serviceaccounts"}, read),
 			rule("apps", workloads, read),
 			rule("discovery.k8s.io", []string{"endpointslices"}, []string{"list", "watch"}),
 			rule("networking.k8s.io", []string{"networkpolicies"}, read),
-			rule(policyGroup, []string{"servers", "meshtlsauthentications", "authorizationpolicies"}, mesh),
+			rule(policyGroup, resources, mesh),
 			rule(gatewayGroup, []string{"httproutes"}, mesh),
 			rule(policyGroup, []string{"serverauthorizations"}, []string{"list", "watch"}),
 			rule(gatewayGroup, []string{"grpcroutes"}, []string{"list", "watch"}))
