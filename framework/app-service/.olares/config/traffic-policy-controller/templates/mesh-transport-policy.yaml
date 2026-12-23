@@ -18,6 +18,25 @@ spec:
       expression: "has(object.metadata.annotations) ? object.metadata.annotations : {}"
     - name: ns
       expression: "namespaceObject != null && has(namespaceObject.metadata.annotations) ? namespaceObject.metadata.annotations : {}"
+    # Only the installer can assign application identity. A Pod label, a
+    # namespace annotation or a namespace name alone cannot opt in.
+    - name: labels
+      expression: "namespaceObject != null && has(namespaceObject.metadata.labels) ? namespaceObject.metadata.labels : {}"
+    - name: installer
+      expression: "variables.labels[?'applications.app.bytetrade.io/install_user'].orValue('')"
+    - name: application
+      expression: >-
+        variables.labels[?'applications.app.bytetrade.io/name'].orValue('') != '' &&
+        variables.installer != '' &&
+        variables.labels[?'bytetrade.io/ns-owner'].orValue(variables.installer) == variables.installer &&
+        variables.labels[?'bytetrade.io/ns-type'].orValue('') == '' &&
+        !('bytetrade.io/ns-middleware' in variables.labels) &&
+        !['os-', 'user-space-', 'user-system-', 'kube-', 'kubesphere-', 'kubekey-'].exists(p, request.namespace.startsWith(p)) &&
+        (request.namespace.endsWith('-' + variables.installer) ||
+         (request.namespace.endsWith('-shared') &&
+          ['bytetrade.io/ns-shared','app.bytetrade.io/app-shared'].exists(k, variables.labels[?k].orValue('') == 'true')))
+    - name: skipPorts
+      expression: "['config.linkerd.io/skip-inbound-ports','config.linkerd.io/skip-outbound-ports']"
     - name: policy
       expression: "'config.linkerd.io/default-inbound-policy'"
     - name: gateway
@@ -53,8 +72,16 @@ spec:
       message: Mesh workloads require an injected inbound proxy on TCP 4143.
     - expression: >-
         !variables.required ||
+        variables.skipPorts.all(k,
+          variables.ns[?k].orValue('') == '' &&
+          (oldObject == null || variables.pod[?k].orValue('') ==
+            (has(oldObject.metadata.annotations) ? oldObject.metadata.annotations[?k].orValue('') : '')) &&
+          (variables.pod[?k].orValue('') == '' ||
+           (variables.application && size(variables.pod[k]) <= 384 &&
+            variables.pod[k].split(',').all(port, port.matches('^[1-9][0-9]{0,4}$') &&
+              int(port) <= 65535 && !(port in ['4140','4143','4190','4191']))))) &&
         [dyn(variables.pod), dyn(variables.ns)].all(a,
-          ['config.linkerd.io/skip-inbound-ports','config.linkerd.io/skip-outbound-ports','config.linkerd.io/skip-subnets'].all(k, !(k in a) || a[k] == '') &&
+          a[?'config.linkerd.io/skip-subnets'].orValue('') == '' &&
           (!('config.linkerd.io/opaque-ports' in a) || a['config.linkerd.io/opaque-ports'] == '' ||
             (variables.gateway && a['config.linkerd.io/opaque-ports'] in ['10080,19001','10080,19001,8443,9444']) ||
             (request.namespace == 'os-framework' && object.spec.serviceAccountName == 'files-server' &&
@@ -63,7 +90,7 @@ spec:
                o.kind == 'DaemonSet' && o.apiVersion == 'apps/v1' && o.name == 'files') &&
              object.spec.containers.exists(c, c.name == 'samba-server' && has(c.ports) &&
                c.ports.exists(p, p.containerPort == 445 && p.protocol == 'TCP')))))
-      message: Mesh HTTP ports cannot be skipped or marked opaque.
+      message: Mesh HTTP ports are protected. Only application Pods may declare explicit skip ports.
     - expression: >-
         !variables.required ||
         variables.gateway ||

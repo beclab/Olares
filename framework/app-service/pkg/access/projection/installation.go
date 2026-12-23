@@ -86,7 +86,12 @@ func (g Registration) binding(ctx context.Context, r access.Registry, e access.E
 		b.Approval = &Approval{Request: request, Record: record, Approver: approver}
 	}
 	for _, c := range g.Callers {
-		_, ok, err := c.Instance.Observe(ctx, r.Client, c.Selector, e)
+		var ok bool
+		if g.Request != nil {
+			_, ok, err = c.Instance.ObserveApplication(ctx, r.Client, c.Selector, e, g.Target)
+		} else {
+			_, ok, err = c.Instance.Observe(ctx, r.Client, c.Selector, e)
+		}
 		if err != nil {
 			return empty, err
 		}

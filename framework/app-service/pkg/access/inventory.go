@@ -206,7 +206,7 @@ func (r Registry) Admission(ctx context.Context, uid types.UID, req admission.Ad
 		}
 	}
 	for _, key := range slices.Sorted(maps.Keys(c.Policies)) {
-		set, _, src := c.Resolve(c.Policies[key])
+		set, request, src := c.Resolve(c.Policies[key])
 		if set == nil || !Published(set) || a.RetiredBuiltin(set, c.Policies[key]) {
 			continue
 		}
@@ -215,6 +215,7 @@ func (r Registry) Admission(ctx context.Context, uid types.UID, req admission.Ad
 			return a, err
 		}
 		if w.Instance.complete() {
+			w.applicationCaller = request != nil && src.NamespaceType == ""
 			if err = add(w); err != nil {
 				return a, err
 			}
