@@ -183,8 +183,13 @@ func (w *RolloutWorker) EnqueueAppRollout(ctx context.Context, app *appv1alpha1.
 	if edges == "" && app.Annotations != nil {
 		edges = strings.TrimSpace(app.Annotations[AnnotDecideEdges])
 	}
+	if HTTPOnly() && inject {
+		readyEpoch += "/shared-http"
+	}
 	fp := RolloutFingerprint(inject, edges, readyEpoch)
-	if app.Annotations != nil &&
+	// A previous upgrade may have completed while an older admission
+	// replica was still serving. Recheck actual Pods during recovery.
+	if !(HTTPOnly() && inject && reason == ReasonMeshReady) && app.Annotations != nil &&
 		app.Annotations[AnnotRolloutFingerprint] == fp &&
 		app.Annotations[AnnotRolloutStatus] == RolloutStatusOK {
 		klog.V(2).Infof("mesh-in-rollout: skip app %s fp unchanged", app.Name)

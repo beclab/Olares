@@ -197,6 +197,13 @@ func podNeedsInjectChange(pod *corev1.Pod, want InjectSpec) bool {
 	for _, ctr := range pod.Spec.Containers {
 		switch ctr.Name {
 		case ContainerName:
+			if want.MeshIn && HTTPOnly() {
+				for _, m := range ctr.VolumeMounts {
+					if m.Name == CertsVolumeName {
+						return true
+					}
+				}
+			}
 			has.MeshIn = true
 		case linkerdProxyContainerName:
 			has.Linkerd = true
