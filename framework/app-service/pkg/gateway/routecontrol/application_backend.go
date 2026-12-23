@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/access"
@@ -12,6 +14,7 @@ import (
 	"github.com/beclab/Olares/framework/app-service/pkg/constants"
 	srr "github.com/beclab/Olares/framework/app-service/pkg/gateway/v1alpha1"
 	"github.com/beclab/Olares/framework/app-service/pkg/security"
+	"github.com/beclab/Olares/framework/app-service/pkg/trafficpolicy/network"
 	app "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
 	apps "k8s.io/api/apps/v1"
 	core "k8s.io/api/core/v1"
@@ -19,12 +22,14 @@ import (
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/intstr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 // Receiver identity is local to one route. It never authorizes an API caller.
 type backendIdentity struct {
 	Manager, Application, Primary, Namespace, Controller, Account types.UID
+	Listener                                                      network.Entrance
 }
 
 type installation struct {
@@ -147,7 +152,7 @@ func receiverTemplate(t *core.PodTemplateSpec, selector *meta.LabelSelector, p *
 
 // Resolve each selected Pod through its controller chain, not a Pod label
 // or the assumption that every entrance targets the primary Deployment.
-func backendController(ctx context.Context, c client.Reader, p *core.Pod, space *core.Namespace, release string) (types.UID, error) {
+func backendController(ctx context.Context, c client.Reader, p *core.Pod, space *core.Namespace, release string, selector *map[string]string) (types.UID, error) {
 	ref := meta.GetControllerOf(p)
 	if ref == nil || ref.APIVersion != "apps/v1" || ref.UID == "" {
 		return "", fmt.Errorf("unowned backend Pod")
@@ -168,6 +173,9 @@ func backendController(ctx context.Context, c client.Reader, p *core.Pod, space 
 			return "", err
 		}
 		if releaseObject(&d, release) && ref.UID == d.UID && receiverTemplate(&d.Spec.Template, d.Spec.Selector, p, space) {
+			if len(d.Spec.Selector.MatchLabels) != 0 && len(d.Spec.Selector.MatchExpressions) == 0 {
+				*selector = maps.Clone(d.Spec.Selector.MatchLabels)
+			}
 			return d.UID, nil
 		}
 	} else if ref.Kind == "StatefulSet" {
@@ -176,6 +184,9 @@ func backendController(ctx context.Context, c client.Reader, p *core.Pod, space 
 			return "", err
 		}
 		if releaseObject(&s, release) && ref.UID == s.UID && receiverTemplate(&s.Spec.Template, s.Spec.Selector, p, space) {
+			if len(s.Spec.Selector.MatchLabels) != 0 && len(s.Spec.Selector.MatchExpressions) == 0 {
+				*selector = maps.Clone(s.Spec.Selector.MatchLabels)
+			}
 			return s.UID, nil
 		}
 	}
@@ -189,6 +200,7 @@ func (i *installation) backend(ctx context.Context, c client.Reader, space *core
 		svc.Spec.Type != core.ServiceTypeClusterIP || svc.Spec.PublishNotReadyAddresses || len(svc.Spec.Selector) == 0 {
 		return id, fmt.Errorf("unbound application service")
 	}
+	listener := network.Entrance{Namespace: space.Name, NamespaceUID: space.UID, Selector: maps.Clone(svc.Spec.Selector)}
 	var account string
 	controllers := map[types.UID]meta.OwnerReference{}
 	ready, err := meshedEndpoints(ctx, c, svc, r.Spec.Upstream, func(p *core.Pod) error {
@@ -201,7 +213,7 @@ func (i *installation) backend(ctx context.Context, c client.Reader, space *core
 				return fmt.Errorf("inconsistent backend controller")
 			}
 		} else {
-			uid, err := backendController(ctx, c, p, space, release)
+			uid, err := backendController(ctx, c, p, space, release, &listener.Selector)
 			if err != nil {
 				return err
 			}
@@ -216,11 +228,40 @@ func (i *installation) backend(ctx context.Context, c client.Reader, space *core
 		}
 		account = p.Spec.ServiceAccountName
 		return nil
+	}, func(p *core.Pod, port int32) error {
+		if listener.Port != 0 && listener.Port != port {
+			return fmt.Errorf("inconsistent entrance port")
+		}
+		listener.Port = port
+		for _, ctr := range p.Spec.Containers {
+			for _, probe := range []*core.Probe{ctr.StartupProbe, ctr.LivenessProbe, ctr.ReadinessProbe} {
+				if probe == nil || probe.HTTPGet == nil {
+					continue
+				}
+				get := probe.HTTPGet
+				target := get.Port.IntVal
+				if get.Port.Type == intstr.String {
+					target, _ = access.ContainerPort([]core.Container{ctr}, get.Port)
+				}
+				if target != port {
+					continue
+				}
+				path, _, _ := strings.Cut(get.Path, "?")
+				if path == "" {
+					path = "/"
+				}
+				if !strings.HasPrefix(path, "/") || len(path) > 1024 || get.Scheme == core.URISchemeHTTPS {
+					return fmt.Errorf("unsupported entrance probe")
+				}
+				listener.Probes = append(listener.Probes, path)
+			}
+		}
+		return nil
 	})
 	if err != nil {
 		return id, err
 	}
-	if !ready {
+	if !ready || listener.Port <= 0 || listener.Port > 65535 {
 		return id, fmt.Errorf("waiting for ready meshed endpoints")
 	}
 	var sa core.ServiceAccount
@@ -231,5 +272,10 @@ func (i *installation) backend(ctx context.Context, c client.Reader, space *core
 		return id, fmt.Errorf("unavailable receiver identity")
 	}
 	id.Account = sa.UID
+	slices.Sort(listener.Probes)
+	listener.Probes = slices.Compact(listener.Probes)
+	listener.Workload = id.Controller
+	listener.Proof, _ = network.RouteEvidence(r, svc)
+	id.Listener = listener
 	return id, nil
 }

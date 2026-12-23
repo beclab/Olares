@@ -185,8 +185,11 @@ func entryDependencies(ctx context.Context, c client.Reader, r *srr.SharedRouteR
 			if namespace == r.Namespace {
 				live := b
 				actual, err = routeReceiver(ctx, c, r, &ns, &live)
-				if live.Backend != b.Backend {
+				if !reflect.DeepEqual(live.Backend, b.Backend) {
 					return fmt.Errorf("changed Entry backend")
+				}
+				if err == nil && b.Backend.Controller != "" {
+					err = b.Backend.Listener.Ready(ctx, c, pin)
 				}
 			} else {
 				actual, err = receiverUID(ctx, c, namespace, name, port)

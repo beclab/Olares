@@ -96,11 +96,15 @@ func (e *executor) ensureWizard(ctx context.Context, objects []wizardResource, o
 }
 
 func wizardAccepted(route *unstructured.Unstructured) bool {
+	return acceptedMeshRoute(route, wizardPolicy)
+}
+
+func acceptedMeshRoute(route *unstructured.Unstructured, name string) bool {
 	parents, _, _ := unstructured.NestedSlice(route.Object, "status", "parents")
 	for _, v := range parents {
 		p, _ := v.(map[string]any)
 		parent, _, _ := unstructured.NestedMap(p, "parentRef")
-		if p["controllerName"] != "linkerd.io/policy-controller" || parent["name"] != wizardPolicy || parent["group"] != wizardGroup || parent["kind"] != "Server" || (parent["namespace"] != nil && parent["namespace"] != route.GetNamespace()) {
+		if p["controllerName"] != "linkerd.io/policy-controller" || parent["name"] != name || parent["group"] != wizardGroup || parent["kind"] != "Server" || (parent["namespace"] != nil && parent["namespace"] != route.GetNamespace()) {
 			continue
 		}
 		conditions, _, _ := unstructured.NestedSlice(p, "conditions")

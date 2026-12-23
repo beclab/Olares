@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"reflect"
 	"slices"
+	"strings"
 
 	admission "k8s.io/api/admission/v1"
 	auth "k8s.io/api/authentication/v1"
@@ -188,6 +189,9 @@ func (a Authority) fenced(ctx context.Context, r Registry, req admission.Admissi
 		}
 		return req.Resource.Resource == "networkpolicies" && req.SubResource == "" && policyMutation(req, executor)
 	case "policy.linkerd.io":
+		if req.Resource.Resource == "networkauthentications" {
+			return executor && f.Mesh && ApplicationNamespace(req.Namespace) && strings.HasPrefix(req.Name, "route-agw-")
+		}
 		if !f.Mesh || !slices.Contains([]string{"servers", "meshtlsauthentications", "authorizationpolicies"}, req.Resource.Resource) {
 			return false
 		}
