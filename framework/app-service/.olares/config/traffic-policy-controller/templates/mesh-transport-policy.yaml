@@ -72,6 +72,10 @@ spec:
       message: Mesh workloads require an injected inbound proxy on TCP 4143.
     - expression: >-
         !variables.required ||
+        (!has(object.metadata.labels) || object.metadata.labels.all(k,
+          !k.startsWith('access.olares.io/direct-port-') ||
+          (variables.application && object.metadata.labels[k] == 'true' &&
+           k.substring(size('access.olares.io/direct-port-')) in variables.pod[?'config.linkerd.io/skip-inbound-ports'].orValue('').split(',')))) &&
         variables.skipPorts.all(k,
           variables.ns[?k].orValue('') == '' &&
           (oldObject == null || variables.pod[?k].orValue('') ==
