@@ -56,25 +56,43 @@ func verifiedRead(r *http.Request, peers []string, path string) bool {
 	return ok
 }
 
-// Only the registered identity supplies the owner. Reuse the existing list
-// handler, including its shared application visibility checks.
-func bflAppList(next http.Handler, owner func(context.Context, string) string) http.Handler {
+// Authenticate the tenant route before dispatching to the existing
+// handlers. Only the registered identity can supply the owner.
+func bflRequests(next http.Handler, owner func(context.Context, string, string, string) string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		peers := r.Header.Values("L5d-Client-Id")
 		bfl := false
 		for _, id := range peers {
 			bfl = bfl || strings.Contains(id, "bytetrade-controller.")
 		}
-		if !bfl && r.URL.Path != projection.BFLListPath {
+		if !bfl && !strings.HasPrefix(r.URL.Path, projection.BFLPrefix) {
 			next.ServeHTTP(w, r)
 			return
 		}
-		if bfl && verifiedRead(r, peers, projection.BFLListPath) {
+		read := r.Method == http.MethodGet && r.ContentLength == 0 && len(r.TransferEncoding) == 0
+		if bfl && strings.HasPrefix(r.URL.Path, projection.BFLPrefix) && (read || r.Method == http.MethodPost && r.URL.Path != projection.BFLListPath) &&
+			r.URL.RawQuery == "" && len(r.Header.Values("X-Authorization")) == 0 && verifiedOperation(r, peers) {
 			ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 			defer cancel()
-			if user := owner(ctx, peers[0]); user != "" {
+			if user := owner(ctx, peers[0], r.Method, r.URL.Path); user != "" {
 				local := r.Clone(r.Context())
-				local.URL.Path = "/app-service/v1/user-apps/" + user
+				resource := strings.TrimPrefix(r.URL.Path, projection.BFLPrefix)
+				const api = "/app-service/v1/"
+				switch {
+				case resource == "apps":
+					local.URL.Path = api + "user-apps/" + user
+				case resource == "metrics":
+					local.URL.Path = api + "users/" + user + "/metrics"
+				case strings.HasPrefix(resource, "subjects/"):
+					local.URL.Path = api + "apps/" + strings.TrimPrefix(resource, "subjects/") + "/subject"
+				case strings.HasPrefix(resource, "providers/"):
+					local.URL.Path = api + "apps/provider-registry/" + strings.TrimPrefix(resource, "providers/")
+				case strings.HasPrefix(resource, "applications/"), resource == "perms", strings.HasPrefix(resource, "perms/"):
+					local.URL.Path = api + resource
+				default:
+					http.Error(w, "Forbidden", http.StatusForbidden)
+					return
+				}
 				local.RequestURI = local.URL.Path
 				local.Header.Set(constants.BflUserKey, user)
 				next.ServeHTTP(w, local)
