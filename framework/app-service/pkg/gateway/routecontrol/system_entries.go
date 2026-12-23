@@ -17,10 +17,16 @@ import (
 	"k8s.io/apimachinery/pkg/util/validation"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 )
 
 func entryOwner(ctx context.Context, c client.Reader, name string) (EntryBinding, error) {
+	b, _, err := entryOwnerState(ctx, c, name)
+	return b, err
+}
+
+func entryOwnerState(ctx context.Context, c client.Reader, name string) (EntryBinding, *iam.User, error) {
 	var b EntryBinding
 	read := func(name string) (*iam.User, bool, error) {
 		var u iam.User
@@ -41,29 +47,30 @@ func entryOwner(ctx context.Context, c client.Reader, name string) (EntryBinding
 		return &u, guest, nil
 	}
 	u, guest, err := read(name)
+	owner := u
 	if err != nil {
-		return b, err
+		return b, nil, err
 	}
 	b.Owner, b.OwnerUID = u.Name, u.UID
 	if guest {
 		u, guest, err = read(u.Annotations["bytetrade.io/creator"])
 		if err != nil || guest || u.UID == b.OwnerUID {
-			return b, fmt.Errorf("invalid guest creator")
+			return b, nil, fmt.Errorf("invalid guest creator")
 		}
 		b.CreatorUID = u.UID
 	}
 	b.Zone = u.Annotations["bytetrade.io/zone"]
 	if b.Zone != "" && len(validation.IsDNS1123Subdomain(b.Zone)) != 0 {
-		return b, fmt.Errorf("invalid owner zone")
+		return b, nil, fmt.Errorf("invalid owner zone")
 	}
-	return b, nil
+	return b, owner, nil
 }
 
 // Create intent only. Service and registry UIDs must be approved independently
 // before publication. Never adopt a preexisting object or change its receiver.
 func seedSystemEntries(ctx context.Context, c client.Client, req reconcile.Request) (reconcile.Result, error) {
 	retry := reconcile.Result{RequeueAfter: time.Minute}
-	b, err := entryOwner(ctx, c, req.Name)
+	b, owner, err := entryOwnerState(ctx, c, req.Name)
 	if err != nil {
 		return reconcile.Result{}, client.IgnoreNotFound(err)
 	}
@@ -77,10 +84,11 @@ func seedSystemEntries(ctx context.Context, c client.Client, req reconcile.Reque
 	if ns.DeletionTimestamp != nil || ns.Status.Phase != core.NamespaceActive || ns.Labels[entryNamespaceLabel] != "true" {
 		return retry, nil
 	}
+	completed := b.CreatorUID == "" && owner.Annotations["bytetrade.io/wizard-status"] == "completed"
 	for _, name := range slices.Sorted(maps.Keys(systems)) {
 		entry := systems[name]
 		if b.CreatorUID != "" {
-			if name != "sys-wizard" {
+			if name != wizardEntry {
 				continue
 			}
 			entry.host = "wizard-" + b.Owner + "."
@@ -88,6 +96,15 @@ func seedSystemEntries(ctx context.Context, c client.Client, req reconcile.Reque
 		key := client.ObjectKey{Namespace: ns.Name, Name: name}
 		var existing srr.SharedRouteRegistry
 		err = c.Get(ctx, key, &existing)
+		if name == wizardEntry && completed {
+			if err == nil {
+				err = retireWizard(ctx, c, &ns, b, owner.Annotations["bytetrade.io/creator"], &existing)
+			}
+			if client.IgnoreNotFound(err) != nil {
+				return retry, err
+			}
+			continue
+		}
 		if err == nil {
 			continue
 		}
@@ -110,6 +127,7 @@ func seedSystemEntries(ctx context.Context, c client.Client, req reconcile.Reque
 
 func setupSystemEntries(mgr ctrl.Manager, c client.Client) error {
 	return ctrl.NewControllerManagedBy(mgr).Named("system-entries").For(&iam.User{}).
+		Watches(&core.Namespace{}, handler.EnqueueRequestsFromMapFunc(entryNamespaceRequests)).
 		Complete(reconcile.Func(func(ctx context.Context, req reconcile.Request) (reconcile.Result, error) {
 			return seedSystemEntries(ctx, c, req)
 		}))
