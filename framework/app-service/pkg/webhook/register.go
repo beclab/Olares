@@ -23,7 +23,6 @@ func (wh *Webhook) registrations() []registration {
 	return []registration{
 		{sandboxWebhookName, "/sandbox/inject", true, wh.CreateOrUpdateSandboxMutatingWebhook},
 		{appNsWebhookName, "/appns/validate", false, wh.CreateOrUpdateAppNamespaceValidatingWebhook},
-		{tlsReplicaMountWebhookName, "/tls-replica-mount/validate", false, wh.CreateOrUpdateTLSReplicaMountValidatingWebhook},
 		{gpuLimitWebhookName, "/gpulimit/inject", true, wh.CreateOrUpdateGpuLimitMutatingWebhook},
 		{providerRegistryWebhookName, "/provider-registry/validate", false, wh.CreateOrUpdateProviderRegistryValidatingWebhook},
 		{"cron-workflow-webhook", "/workflow/inject", true, wh.CreateOrUpdateCronWorkflowMutatingWebhook},
@@ -61,6 +60,10 @@ func (wh *Webhook) Register(ctx context.Context) error {
 		if err := wh.registerAccess(ctx, ca, uid); err != nil {
 			return err
 		}
+	}
+	// Upgrade the credential guard's rules as well as its client configuration.
+	if err := reconcileRegistration(tlsReplicaMountWebhookName, wh.CreateOrUpdateTLSReplicaMountValidatingWebhook); err != nil {
+		return err
 	}
 	for _, item := range wh.registrations() {
 		err := reconcileRegistration(item.name, func() error {

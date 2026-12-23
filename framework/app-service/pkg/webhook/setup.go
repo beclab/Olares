@@ -287,11 +287,7 @@ func (wh *Webhook) CreateOrUpdateAppNamespaceValidatingWebhook() error {
 	return nil
 }
 
-// CreateOrUpdateTLSReplicaMountValidatingWebhook creates or updates the WI-T1-8
-// validating webhook that blocks cross-tenant tls-replica private-key bypass
-// mounts. It is scoped to opted-in caller namespaces via namespaceSelector and
-// uses failurePolicy=Fail so a webhook outage fail-closes admission (private-key
-// red line over availability) without affecting non-caller namespaces.
+// Protect caller credentials on the final Pod and the debug subresource.
 func (wh *Webhook) CreateOrUpdateTLSReplicaMountValidatingWebhook() error {
 	webhookPath := "/app-service/v1/tls-replica-mount/validate"
 	port, err := strconv.Atoi(strings.Split(constants.WebhookServerListenAddress, ":")[1])
@@ -340,7 +336,7 @@ func (wh *Webhook) CreateOrUpdateTLSReplicaMountValidatingWebhook() error {
 						Rule: admissionregv1.Rule{
 							APIGroups:   []string{""},
 							APIVersions: []string{"v1"},
-							Resources:   []string{"pods"},
+							Resources:   []string{"pods", "pods/ephemeralcontainers"},
 						},
 					},
 				},
@@ -350,31 +346,34 @@ func (wh *Webhook) CreateOrUpdateTLSReplicaMountValidatingWebhook() error {
 			},
 		},
 	}
-	if _, err = wh.kubeClient.AdmissionregistrationV1().ValidatingWebhookConfigurations().
-		Create(wh.registrationCtx(), &vwc, metav1.CreateOptions{}); err != nil {
-		if apierrors.IsAlreadyExists(err) {
-			existing, err := wh.kubeClient.AdmissionregistrationV1().ValidatingWebhookConfigurations().
-				Get(wh.registrationCtx(), vwc.Name, metav1.GetOptions{})
-			if err != nil {
-				klog.Errorf("Failed to get ValidatingWebhookConfiguration name=%s err=%v", vwc.Name, err)
-				return err
-			}
-			vwc.ObjectMeta = existing.ObjectMeta
-			if _, err := wh.kubeClient.AdmissionregistrationV1().ValidatingWebhookConfigurations().
-				Update(wh.registrationCtx(), &vwc, metav1.UpdateOptions{}); err != nil {
-				if !apierrors.IsConflict(err) {
-					klog.Errorf("Failed to update ValidatingWebhookConfiguration name=%s err=%v", vwc.Name, err)
-					return err
-				}
-			}
-		} else {
-			klog.Errorf("Failed to create ValidatingWebhookConfiguration name=%s err=%v", vwc.Name, err)
-			return err
-		}
+	// The first ReplicaSet may race namespace enrollment. Cover installed apps
+	// before enrollment and after opt-out without invoking both hooks.
+	scope := admissionregv1.AllScopes
+	vwc.Webhooks[0].Rules[0].Scope = &scope
+	vwc.Webhooks[0].ObjectSelector = &metav1.LabelSelector{}
+	apps := vwc.Webhooks[0]
+	apps.Name = "application-credentials.gateway.olares.io"
+	apps.NamespaceSelector = &metav1.LabelSelector{MatchExpressions: []metav1.LabelSelectorRequirement{
+		{Key: constants.ApplicationNameLabel, Operator: metav1.LabelSelectorOpExists},
+		{Key: security.NamespaceInClusterCallerLabel, Operator: metav1.LabelSelectorOpNotIn, Values: []string{"true"}},
+	}}
+	vwc.Webhooks = append(vwc.Webhooks, apps)
+	ctx := wh.registrationCtx()
+	configs := wh.kubeClient.AdmissionregistrationV1().ValidatingWebhookConfigurations()
+	existing, err := configs.Get(ctx, vwc.Name, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		_, err = configs.Create(ctx, &vwc, metav1.CreateOptions{})
+		return err
 	}
-	klog.Info("Finished creating tls-replica-mount ValidatingWebhookConfiguration")
-
-	return nil
+	if err != nil {
+		return err
+	}
+	if equality.Semantic.DeepEqual(existing.Webhooks, vwc.Webhooks) {
+		return nil
+	}
+	existing.Webhooks = vwc.Webhooks
+	_, err = configs.Update(ctx, existing, metav1.UpdateOptions{})
+	return err
 }
 
 // CreateOrUpdateGpuLimitMutatingWebhook creates or updates gpu limit mutating webhook.
