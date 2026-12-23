@@ -364,7 +364,7 @@ func (h *Handler) apps(req *restful.Request, resp *restful.Response) {
 				Appid:           appcfg.AppName(am.Spec.AppName).GetAppID(),
 				IsSysApp:        appcfg.AppName(am.Spec.AppName).IsSysApp(),
 				Namespace:       am.Spec.AppNamespace,
-				Owner:           owner,
+				Owner:           am.Spec.AppOwner,
 				Entrances:       appconfig.Entrances,
 				SharedEntrances: appconfig.SharedEntrances,
 				Ports:           appconfig.Ports,
@@ -415,7 +415,7 @@ func (h *Handler) apps(req *restful.Request, resp *restful.Response) {
 			marketSource := v.Spec.Settings["market_source"]
 			version := v.Spec.Settings["version"]
 
-			v.Spec.Settings = a.Spec.Settings
+			v.Spec.Settings = a.EffectiveSettings(owner)
 			if v.Spec.Settings == nil {
 				v.Spec.Settings = map[string]string{}
 			}
@@ -428,9 +428,6 @@ func (h *Handler) apps(req *restful.Request, resp *restful.Response) {
 			if v.Spec.Settings["version"] != version && version != "" {
 				v.Spec.Settings["version"] = version
 			}
-			// Resolve the effective view for the request viewer (owner), not the
-			// app's install owner, so a non-owner listing a shared app sees their
-			// own authLevel / added-entrance overlays — matching handler_service.
 			v.Spec.Entrances = a.EffectiveEntrances(owner)
 			v.Spec.Ports = a.Spec.Ports
 			v.Labels = a.Labels
@@ -440,6 +437,7 @@ func (h *Handler) apps(req *restful.Request, resp *restful.Response) {
 		if v, ok := appsEntranceMap[app.Name]; ok {
 			app.Status.EntranceStatuses = v.Status.EntranceStatuses
 		}
+		filterEntranceView(app, owner)
 		filteredApps = append(filteredApps, *app)
 	}
 
@@ -753,6 +751,8 @@ func (h *Handler) listUsersApps(req *restful.Request, resp *restful.Response, ow
 			app.Status.EntranceStatuses = v.Status.EntranceStatuses
 		}
 
+		viewer, _ := req.Attribute(constants.UserContextAttribute).(string)
+		filterEntranceView(app, viewer)
 		filteredApps = append(filteredApps, *app)
 	}
 

@@ -52,6 +52,7 @@ func (h *Handler) list(req *restful.Request, resp *restful.Response) {
 		a.Spec.Settings = a.EffectiveSettings(owner)
 		a.Spec.Entrances = a.EffectiveEntrances(owner)
 
+		filterEntranceView(&a, owner)
 		filteredApps = append(filteredApps, a)
 	}
 
@@ -82,11 +83,15 @@ func (h *Handler) list(req *restful.Request, resp *restful.Response) {
 					Appid:           appcfg.AppName(am.Spec.AppName).GetAppID(),
 					IsSysApp:        appcfg.AppName(am.Spec.AppName).IsSysApp(),
 					Namespace:       am.Spec.AppNamespace,
-					Owner:           owner,
+					Owner:           am.Spec.AppOwner,
 					Entrances:       appconfig.Entrances,
 					SharedEntrances: appconfig.SharedEntrances,
 					Icon:            appconfig.Icon,
 				},
+			}
+			if appcfg.IsShared(&am) {
+				app.Labels = map[string]string{constants.AppSharedLabel: constants.AppSharedTrue}
+				filterEntranceView(&app, owner)
 			}
 			filteredApps = append(filteredApps, app)
 		}
@@ -189,6 +194,9 @@ func (h *Handler) listBackend(req *restful.Request, resp *restful.Response) {
 		// Mirror the AM's clone-origin label onto the synthesized ("fake")
 		// Application so callers see it before the real Application CR exists.
 		appLabels := map[string]string{}
+		if appcfg.IsShared(am) {
+			appLabels[constants.AppSharedLabel] = constants.AppSharedTrue
+		}
 		if v, ok := am.Labels[constants.AppClonedFromKey]; ok {
 			appLabels[constants.AppClonedFromKey] = v
 		}
@@ -230,8 +238,6 @@ func (h *Handler) listBackend(req *restful.Request, resp *restful.Response) {
 
 		switch {
 		case appcfg.IsShared(am):
-			// Shared apps expose the full entrance list to every viewer;
-			// lifecycle handlers enforce admin-only management.
 			appsMap[app.Name] = app
 		case am.Spec.AppOwner != owner:
 			// Per-user non-owner: legacy SharedEntrances behaviour — only
@@ -308,6 +314,7 @@ func (h *Handler) listBackend(req *restful.Request, resp *restful.Response) {
 		if v, ok := appsEntranceMap[app.Name]; ok {
 			app.Status.EntranceStatuses = v.Status.EntranceStatuses
 		}
+		filterEntranceView(app, owner)
 		filteredApps = append(filteredApps, *app)
 	}
 
