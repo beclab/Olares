@@ -951,7 +951,7 @@ spec:
               mountPath: /etc/nginx/conf.d
               readOnly: true
         - name: headscale-api-wrapper
-          image: beclab/headscale-api-wrapper:v0.2.13
+          image: beclab/headscale-api-wrapper:v0.2.14
           imagePullPolicy: IfNotPresent
           command: [/bin/sh, -ec]
           args:
