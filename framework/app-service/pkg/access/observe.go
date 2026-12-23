@@ -46,7 +46,7 @@ func applicationPorts(p *core.Pod, inbound, service, target int32) bool {
 		}
 		for item := range strings.SplitSeq(raw, ",") {
 			port, err := strconv.ParseUint(item, 10, 16)
-			if err != nil || port == 0 || item[0] == '0' || port == 4140 || port == 4143 || port == 4190 || port == 4191 {
+			if err != nil || !validApplicationPort(int32(port)) || item[0] == '0' {
 				return false
 			}
 			if direction == "inbound" && int32(port) == inbound ||

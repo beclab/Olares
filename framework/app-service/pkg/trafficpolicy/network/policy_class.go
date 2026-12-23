@@ -90,6 +90,9 @@ func (c *Catalog) stamp(p *net.NetworkPolicy, ns *core.Namespace) error {
 	if p.Name == wizardPolicy || (p.Namespace == "os-gateway" && p.Name == "entry-l4") || (p.Namespace == "os-mesh" && p.Name == "mesh-webhooks") {
 		profile, ok = policyProfile{baseline, "none"}, true
 	}
+	if isDirect(p) {
+		profile, ok = policyProfile{nonMesh, "none"}, true
+	}
 	if !ok {
 		profile, ok = c.profiles[p.Namespace+"/"+p.Name]
 	}

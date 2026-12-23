@@ -109,14 +109,15 @@ func (p *Plan) inventory(list *net.NetworkPolicyList) (map[string]*net.NetworkPo
 		}
 		// A deny policy cannot override an existing allow. Withdraw both
 		// current and recognized pre-controller grants after installing it.
-		if p.isolate && !p.priorGrant(v) && (v.Labels[ManagedBy] != Executor || v.Labels[ScopeLabel] != string(p.namespace.UID) || v.Annotations[InstallationKey] != string(p.installation)) {
+		owned := v.Labels[ManagedBy] == Executor && v.Labels[ScopeLabel] == string(p.namespace.UID) && v.Annotations[InstallationKey] == string(p.installation)
+		if p.isolate && !p.priorGrant(v) && !owned {
 			if p.policies[v.Name] != nil {
 				return nil, fmt.Errorf("foreign policy %s during isolation", v.Name)
 			}
 			continue
 		}
-		if v.Name == wizardPolicy && (v.Labels[ManagedBy] != Executor || v.Labels[ScopeLabel] != string(p.namespace.UID) || v.Annotations[InstallationKey] != string(p.installation)) {
-			return nil, fmt.Errorf("foreign Wizard network policy")
+		if !owned && (v.Name == wizardPolicy || strings.HasPrefix(v.Name, directPrefix)) {
+			return nil, fmt.Errorf("foreign network policy %s", v.Name)
 		}
 		if p.policies[v.Name] != nil && (v.Annotations["meta.helm.sh/release-name"] != "" || v.Annotations["helm.sh/hook"] != "") {
 			return nil, fmt.Errorf("release name collision %s", v.Name)
@@ -146,6 +147,15 @@ func (p *Plan) apply(ctx context.Context, k kubernetes.Interface, list *net.Netw
 	live, err := p.inventory(list)
 	if err != nil {
 		return false, err
+	}
+	// Direct grants are additive. Once mesh isolation is live, withdraw
+	// removed listeners before publishing replacements, even on retries.
+	if base := live["mesh-inbound"]; base != nil && p.policies[base.Name] != nil && equality.Semantic.DeepEqual(base.Spec, p.policies[base.Name].Spec) {
+		for name, old := range live {
+			if isDirect(old) && p.policies[name] == nil {
+				return false, p.remove(ctx, k, old)
+			}
+		}
 	}
 	changed := false
 	for _, key := range slices.Sorted(maps.Keys(p.policies)) {
@@ -183,13 +193,16 @@ func (p *Plan) apply(ctx context.Context, k kubernetes.Interface, list *net.Netw
 	if len(live) == 0 {
 		return true, nil
 	}
+	return false, p.remove(ctx, k, live[slices.Min(slices.Collect(maps.Keys(live)))])
+}
+
+func (p *Plan) remove(ctx context.Context, k kubernetes.Interface, old *net.NetworkPolicy) error {
 	if err := p.check(ctx, k); err != nil {
-		return false, err
+		return err
 	}
-	name := slices.Min(slices.Collect(maps.Keys(live)))
-	extra := live[name]
-	err = api.Delete(ctx, name, meta.DeleteOptions{Preconditions: &meta.Preconditions{UID: &extra.UID, ResourceVersion: &extra.ResourceVersion}})
-	return false, err
+	return k.NetworkingV1().NetworkPolicies(p.namespace.Name).Delete(ctx, old.Name, meta.DeleteOptions{
+		Preconditions: &meta.Preconditions{UID: &old.UID, ResourceVersion: &old.ResourceVersion},
+	})
 }
 
 var releaseCatalog = sync.OnceValues(Load)
@@ -227,6 +240,9 @@ func MatchesTransportException(p *net.NetworkPolicy) bool {
 	}
 	var want net.NetworkPolicy
 	rule := p.Spec.Ingress[0]
+	if isDirect(p) {
+		return validDirectPolicy(p)
+	}
 	if p.Name == wizardPolicy {
 		if len(rule.From) != 1 || rule.From[0].IPBlock == nil {
 			return false

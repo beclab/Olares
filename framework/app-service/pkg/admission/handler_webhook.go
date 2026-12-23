@@ -8,6 +8,7 @@ import (
 	"github.com/beclab/Olares/framework/app-service/pkg/apiserver/api"
 	"strings"
 
+	"github.com/beclab/Olares/framework/app-service/pkg/access"
 	"github.com/beclab/Olares/framework/app-service/pkg/appcfg"
 	"github.com/beclab/Olares/framework/app-service/pkg/applifecycle/domain"
 	"github.com/beclab/Olares/framework/app-service/pkg/compute"
@@ -1202,10 +1203,8 @@ func (h *Handler) podArchInject(req *restful.Request, resp *restful.Response) {
 	klog.Infof("Done[pod-arch inject] with uuid=%s in namespace=%s", proxyUUID, requestForNamespace)
 }
 
-// podArchMutate injects a kubernetes.io/arch nodeSelector into the pod when its
-// owning app's OlaresManifest declares exactly one spec.supportArch. Apps that
-// declare zero or multiple architectures are left untouched, as are pods whose
-// namespace has no resolvable app config or that already pin an arch selector.
+// Reuse the application Pod CREATE hook and its existing config lookup.
+// A rollout creates new Pods even when the workload UID does not change.
 func (h *Handler) podArchMutate(ctx context.Context, req *admissionv1.AdmissionRequest, proxyUUID uuid.UUID) *admissionv1.AdmissionResponse {
 	if req == nil {
 		klog.Error("Failed to get admission request err=admission request is nil")
@@ -1225,36 +1224,35 @@ func (h *Handler) podArchMutate(ctx context.Context, req *admissionv1.AdmissionR
 	if appCfg == nil {
 		return resp
 	}
-	// len==0: covers apps installed before the SupportArch field existed, whose
-	// ApplicationManager.Spec.Config has no supportArch — leave them
-	// unpinned for backward compatibility. len==2: dual-arch (amd64+arm64),
-	// no single node arch to select.
-	if len(appCfg.SupportArch) == 0 || len(appCfg.SupportArch) == 2 {
-		return resp
-	}
-
-	arch := appCfg.SupportArch[0]
-	if _, ok := pod.Spec.NodeSelector[constants.ArchLabelKey]; ok {
-		// Respect an explicit arch nodeSelector already set by the chart.
-		return resp
-	}
-	if pod.Spec.NodeSelector == nil {
-		pod.Spec.NodeSelector = make(map[string]string)
-	}
-	pod.Spec.NodeSelector[constants.ArchLabelKey] = arch
-
-	current, err := json.Marshal(&pod)
+	patch, err := appPodPatch(&pod, appCfg.SupportArch)
 	if err != nil {
 		return h.sidecarWebhook.AdmissionError(req.UID, err)
 	}
-	admissionResp := admission.PatchResponseFromRaw(req.Object.Raw, current)
-	patchBytes, err := json.Marshal(admissionResp.Patches)
-	if err != nil {
-		return h.sidecarWebhook.AdmissionError(req.UID, err)
+	if len(patch) > 0 {
+		h.sidecarWebhook.PatchAdmissionResponse(resp, patch)
 	}
-	h.sidecarWebhook.PatchAdmissionResponse(resp, patchBytes)
-	klog.Infof("Injected arch nodeSelector=%s for pod uuid=%s namespace=%s", arch, proxyUUID, req.Namespace)
 	return resp
+}
+
+// Patch only the two maps we own. Re-encoding the whole Pod risks removing
+// fields added by a newer API server or an earlier admission webhook.
+func appPodPatch(pod *corev1.Pod, arch []string) ([]byte, error) {
+	var patch []byte
+	var err error
+	if access.LabelDirectPorts(pod) {
+		patch, err = appendJSONPatch(patch, map[string]any{"op": "add", "path": "/metadata/labels", "value": pod.Labels})
+		if err != nil {
+			return nil, err
+		}
+	}
+	if _, pinned := pod.Spec.NodeSelector[constants.ArchLabelKey]; !pinned && len(arch) == 1 {
+		if pod.Spec.NodeSelector == nil {
+			pod.Spec.NodeSelector = make(map[string]string)
+		}
+		pod.Spec.NodeSelector[constants.ArchLabelKey] = arch[0]
+		return appendJSONPatch(patch, map[string]any{"op": "add", "path": "/spec/nodeSelector", "value": pod.Spec.NodeSelector})
+	}
+	return patch, nil
 }
 
 func (h *Handler) appLabelInject(req *restful.Request, resp *restful.Response) {
