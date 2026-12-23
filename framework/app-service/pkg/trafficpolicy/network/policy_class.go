@@ -36,6 +36,10 @@ var required = map[string]policyProfile{
 	ProxyIngress:                  {baseline, "none"},
 	"os-framework/" + KeysIngress: {baseline, "mixed"},
 
+	// Direct metrics clients use the receiver's Pod port.
+	"kubesphere-system/olares-bfl-ks-api":                {httpCompat, "direct"},
+	"kubesphere-monitoring-system/olares-bfl-prometheus": {httpCompat, "direct"},
+
 	// Namespace isolation and legacy grants share a selector. These include
 	// the dynamic owner, dependency and tunnel bindings in bind().
 	"underlayer-system-np": {baseline, "mixed"},

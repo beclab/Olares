@@ -194,13 +194,7 @@ func (c *Catalog) Compile(in Inputs) ([]net.NetworkPolicy, error) {
 	if err != nil {
 		return nil, err
 	}
-	for _, p := range fixed {
-		// Never reuse a name retained in a Helm release's old manifest.
-		if p.Name != KeysIngress && p.Name != "mesh-control" {
-			p.Name = componentPrefix + p.Name
-		}
-		out = append(out, p)
-	}
+	out = append(out, fixed...)
 	if ns.Name == security.MeshControlPlaneNamespace {
 		out = append(out, meshWebhooks(in))
 	}
@@ -342,10 +336,6 @@ func bind(p *net.NetworkPolicy, in Inputs, main bool) error {
 		}
 		labels := peer.NamespaceSelector.MatchLabels
 		if _, ok := labels[security.NamespaceOwnerLabel]; !ok {
-			continue
-		}
-		if v3 && labels[security.NamespaceTypeLabel] == security.UserSpace {
-			delete(labels, security.NamespaceOwnerLabel)
 			continue
 		}
 		if l[security.NamespaceOwnerLabel] == "" {
