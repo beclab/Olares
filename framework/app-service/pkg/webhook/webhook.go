@@ -310,17 +310,19 @@ func (wh *Webhook) CreatePatch(
 		}
 
 		if injectMeshInAgent {
+			if meshinagent.HTTPOnly() && pod.Spec.HostNetwork {
+				return nil, fmt.Errorf("mesh-in requires a dedicated network namespace")
+			}
 			// Conf is materialized at sidecar start (base64 → /tmp/mesh-in); do not
 			// mount an emptyDir over /etc/nginx (would hide image modules path).
-			viewer := ""
-			if appConfig != nil {
-				viewer = appConfig.OwnerName
+			pod.Spec.Volumes = append(pod.Spec.Volumes, meshinagent.JWTSecretVolume(), meshinagent.SharedHostsVolume())
+			if !meshinagent.HTTPOnly() {
+				viewer := ""
+				if appConfig != nil {
+					viewer = appConfig.OwnerName
+				}
+				pod.Spec.Volumes = append(pod.Spec.Volumes, meshinagent.CertsVolumeForViewer(viewer))
 			}
-			pod.Spec.Volumes = append(pod.Spec.Volumes,
-				meshinagent.JWTSecretVolume(),
-				meshinagent.CertsVolumeForViewer(viewer),
-				meshinagent.SharedHostsVolume(),
-			)
 			gatewayIPs := wh.lookupMeshInGatewayIPs(ctx)
 			pod.Spec.InitContainers = append(pod.Spec.InitContainers, meshinagent.InitContainerSpecWithGatewayIPs(gatewayIPs))
 			pod.Spec.Containers = append(pod.Spec.Containers, meshinagent.ContainerSpec())

@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -17,6 +18,8 @@ import (
 	appv1alpha1 "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
 	"github.com/prometheus/client_golang/prometheus"
 	corev1 "k8s.io/api/core/v1"
+	apimeta "k8s.io/apimachinery/pkg/api/meta"
+	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/klog/v2"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/event"
@@ -64,6 +67,7 @@ const (
 	// is unresolvable, so a caller installed during that window converges
 	// without operator action.
 	sharedHostsPlatformDomainRequeue = 15 * time.Second
+	sharedHostsRefresh               = 5 * time.Minute
 	// platformDomainWarnInterval throttles the unavailability warning: the
 	// condition fans out over every opt-in namespace on each retry.
 	platformDomainWarnInterval = time.Minute
@@ -382,7 +386,15 @@ func buildSharedHostsConfigMapData(targets []SharedHostsTarget) map[string]strin
 			allTLS[h] = struct{}{}
 		}
 	}
-	data[constants.MeshInSharedHostsFileName] = sharedHostsFileText(sortedKeys(allAuth))
+	auth := sharedHostsFileText(sortedKeys(allAuth))
+	if meshinagent.HTTPOnly() && len(allAuth) > 0 {
+		// Bucket renewals so repeated events do not rewrite the ConfigMap.
+		// Old agents ignore comments. New agents stop using stale projections
+		// if updates or volume refreshes fail for two consecutive intervals.
+		until := time.Now().Truncate(sharedHostsRefresh).Add(3 * sharedHostsRefresh)
+		auth = "# expires-ms=" + strconv.FormatInt(until.UnixMilli(), 10) + "\n" + auth
+	}
+	data[constants.MeshInSharedHostsFileName] = auth
 	data[constants.MeshInTLSHostsFileName] = sharedHostsFileText(sortedKeys(allTLS))
 	for viewer, set := range perViewer {
 		data[viewer] = sharedHostsFileText(sortedKeys(set))
@@ -446,6 +458,9 @@ type sharedGatewaySRRIndex struct {
 }
 
 func buildSharedGatewaySRRIndex(srrs []srrv1alpha1.SharedRouteRegistry, apps []appv1alpha1.Application) sharedGatewaySRRIndex {
+	if meshinagent.HTTPOnly() {
+		return sharedAPIIndex(srrs, apps)
+	}
 	refsByNS := map[string][]string{}
 	for i := range apps {
 		app := apps[i]
@@ -511,4 +526,50 @@ func clearSharedHostsHashState(callerNS string) {
 	delete(sharedHostsHashState, callerNS)
 	sharedHostsHashStateMu.Unlock()
 	sharedHostsContentHashAgeSeconds.DeleteLabelValues(hashCallerNS(callerNS))
+}
+
+// Index the declared API authorities once. In managed mode neither a matching
+// namespace nor a historical application wildcard qualifies for a caller JWT.
+func sharedAPIIndex(routes []srrv1alpha1.SharedRouteRegistry, apps []appv1alpha1.Application) sharedGatewaySRRIndex {
+	type authority struct {
+		app            *appv1alpha1.Application
+		entrance, host string
+	}
+	expected := map[client.ObjectKey]authority{}
+	owners := map[string]int{}
+	for i := range apps {
+		app := &apps[i]
+		if app.UID == "" || app.DeletionTimestamp != nil || !gateway.IsOptedIn(app) || app.Spec.Namespace == "" {
+			continue
+		}
+		for j, e := range app.Spec.SharedEntrances {
+			host, err := appcfg.LogicalHostPattern(app.Spec.Appid, j, len(app.Spec.SharedEntrances), "", appcfg.IsShared(app))
+			if err != nil || e.Name == "" {
+				continue
+			}
+			owners[host]++
+			key := client.ObjectKey{Namespace: app.Spec.Namespace, Name: gateway.ResourceNameForEntrance(app.Spec.Appid, e.Name)}
+			expected[key] = authority{app, e.Name, host}
+		}
+	}
+	idx := sharedGatewaySRRIndex{byAppRef: map[string][]srrv1alpha1.SharedRouteRegistry{}}
+	for i := range routes {
+		r := &routes[i]
+		ready := apimeta.FindStatusCondition(r.Status.Conditions, ConditionReady)
+		if r.Generation <= 0 || r.Status.ObservedGeneration != r.Generation || ready == nil || ready.Status != meta.ConditionTrue || ready.ObservedGeneration != r.Generation {
+			continue
+		}
+		a, ok := expected[client.ObjectKeyFromObject(r)]
+		if !ok || owners[a.host] != 1 || r.DeletionTimestamp != nil || r.UID == "" || r.Spec.RouteMode != srrv1alpha1.RouteModeGateway ||
+			r.Spec.EntranceClass != srrv1alpha1.EntranceClassShared || len(r.Spec.HostPatterns) != 1 || r.Spec.HostPatterns[0] != a.host ||
+			len(r.OwnerReferences) != 1 || !meta.IsControlledBy(r, a.app) || r.OwnerReferences[0].Name != a.app.Name ||
+			r.OwnerReferences[0].Kind != "Application" || r.OwnerReferences[0].APIVersion != appv1alpha1.GroupVersion.String() ||
+			r.Labels[ManagedByLabel] != ManagedByValue || r.Labels["gateway.olares.io/entrance"] != a.entrance || r.Labels["gateway.olares.io/appid"] != strings.ToLower(a.app.Spec.Appid) {
+			continue
+		}
+		idx.all = append(idx.all, *r)
+		name := a.app.Spec.Name
+		idx.byAppRef[name] = append(idx.byAppRef[name], *r)
+	}
+	return idx
 }
