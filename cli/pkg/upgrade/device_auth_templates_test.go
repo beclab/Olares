@@ -17,12 +17,13 @@ func TestDeviceAuthTemplates(t *testing.T) {
 	}
 	for _, tc := range []struct{ name, namespace, path string }{
 		{"authelia", "os-framework", "framework/authelia/.olares/config/cluster/deploy/auth_backend_deploy.yaml"},
+		{"notifications", "os-framework", "framework/notifications/.olares/config/cluster/deploy/notification_deploy.yaml"},
 		{"lldap", "os-platform", "platform/tapr/.olares/config/cluster/deploy/lldap-deployment.yaml"},
 	} {
 		template, err := os.ReadFile("../../../" + tc.path)
 		require.NoError(t, err)
 		for _, mode := range []string{"install", "upgrade", "repeat"} {
-			if tc.name == "authelia" && mode == "repeat" {
+			if tc.name != "lldap" && mode == "repeat" {
 				continue
 			}
 			t.Run(tc.name+"/"+mode, func(t *testing.T) {
@@ -54,10 +55,25 @@ func TestDeviceAuthTemplates(t *testing.T) {
 				out, err := exec.Command(helm, args...).CombinedOutput()
 				require.NoError(t, err, string(out))
 				yaml := string(out)
-				if tc.name == "authelia" {
-					require.NotContains(t, yaml, "NATS_SUBJECT_FOR_USERS")
-					require.Contains(t, yaml, `name: "auth.*"`+"\n        permission:\n          pub: allow\n          sub: deny")
-					require.Contains(t, yaml, "NATS_SUBJECT_FOR_GROUPS")
+				if tc.name != "lldap" {
+					require.Contains(t, yaml, "appNamespace: os\n  middleware: nats")
+					require.Equal(t, 1, strings.Count(yaml, `name: "auth.*"`))
+					require.NotContains(t, yaml, `name: "os.auth.*"`)
+					require.NotContains(t, yaml, "NATS_AUTH_ACCEPT_LEGACY")
+					if tc.name == "authelia" {
+						require.Contains(t, yaml, "user: os-authelia\n")
+						require.NotContains(t, yaml, "NATS_SUBJECT_FOR_USERS")
+						require.Contains(t, yaml, `name: "auth.*"`+"\n        permission:\n          pub: allow\n          sub: deny")
+						require.Contains(t, yaml, "NATS_SUBJECT_FOR_GROUPS")
+					} else {
+						require.Contains(t, yaml, "user: notification-server\n")
+						require.Contains(t, yaml, `name: "auth.*"`+"\n        permission:\n          pub: deny\n          sub: allow")
+						for name, subject := range map[string]string{"SYSTEM_AUTH": "os.auth.*", "SYSTEM_USERS": "os.users", "DEVICE_INVENTORY": "os.device.inventory.*"} {
+							key := "name: NATS_SUBJECT_" + name + "\n"
+							require.Equal(t, 1, strings.Count(yaml, key))
+							require.Contains(t, yaml, key+`          value: "`+subject+`"`)
+						}
+					}
 					return
 				}
 				require.NotContains(t, yaml, "LLDAP_CLEAR_LEGACY_TOKEN_PLAINTEXT")
