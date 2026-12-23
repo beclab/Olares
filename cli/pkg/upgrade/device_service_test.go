@@ -13,6 +13,7 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -118,6 +119,26 @@ func TestSessionProjectionWaitsForEveryUser(t *testing.T) {
 	require.NoError(t, checkSessionProjection(ctx, usersClient()))
 }
 
+func deletingUsers(t *testing.T) (*unstructured.Unstructured, *unstructured.Unstructured) {
+	t.Helper()
+	bob := iamUser("bob", nil)
+	now := metav1.Now()
+	bob.SetDeletionTimestamp(&now)
+	carol := iamUser("carol", map[string]string{userUUIDAnnotation: "invalid"})
+	require.NoError(t, unstructured.SetNestedField(carol.Object, "Deleting", "status", "state"))
+	return bob, carol
+}
+
+func TestSessionProjectionSkipsDeletingUsers(t *testing.T) {
+	ctx := context.Background()
+	bob, carol := deletingUsers(t)
+	require.NoError(t, checkSessionProjection(ctx, usersClient(bob, carol)))
+	alice := iamUser("alice", nil)
+	require.EqualError(t, checkSessionProjection(ctx, usersClient(alice, bob, carol)), "1 User CRD(s) missing a valid LLDAP UUID: alice")
+	alice.SetAnnotations(map[string]string{userUUIDAnnotation: "70fdc7c7-b099-3a9f-a0ce-916a88690cee"})
+	require.NoError(t, checkSessionProjection(ctx, usersClient(alice, bob, carol)))
+}
+
 func TestSessionProjectionPropagatesListFailure(t *testing.T) {
 	dyn := usersClient()
 	expected := errors.New("cannot list users")
@@ -196,6 +217,63 @@ func TestLegacyDevicesAreImportedForActivatedUsers(t *testing.T) {
 	// A rerun finds the finished Job and creates nothing.
 	require.NoError(t, importAllLegacyDevices(ctx, kube, usersClient(iamUser("alice", nil)), time.Millisecond))
 	assert.Len(t, created, 1)
+}
+
+func TestLegacyDevicesSkipDeletingUsers(t *testing.T) {
+	bob, carol := deletingUsers(t)
+	dyn := usersClient(iamUser("alice", nil), bob, carol)
+	objects := []runtime.Object{deviceDeploymentObj()}
+	for _, name := range []string{"alice", "bob", "carol"} {
+		objects = append(objects, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: settingsSecret, Namespace: "user-space-" + name}})
+	}
+	kube := fake.NewClientset(objects...)
+	var created []string
+	completeJobsOnCreate(kube, &created)
+	require.NoError(t, importAllLegacyDevices(context.Background(), kube, dyn, time.Millisecond))
+	assert.Equal(t, []string{"device-import-alice"}, created)
+	for _, action := range kube.Actions() {
+		if action.GetResource().Resource == "secrets" {
+			assert.Equal(t, "user-space-alice", action.GetNamespace())
+		}
+	}
+}
+
+func TestLegacyDevicesRecheckUserBeforeImport(t *testing.T) {
+	alice := iamUser("alice", nil)
+	alice.SetUID("original")
+	deleting := alice.DeepCopy()
+	now := metav1.Now()
+	deleting.SetDeletionTimestamp(&now)
+	replaced := alice.DeepCopy()
+	replaced.SetUID("replacement")
+	unavailable := errors.New("cannot get user")
+	for _, tc := range []struct {
+		name    string
+		current runtime.Object
+		err     error
+	}{
+		{"deleting", deleting, nil},
+		{"deleted", nil, apierrors.NewNotFound(iamUsersGVR.GroupResource(), "alice")},
+		{"recreated", replaced, nil},
+		{"unavailable", nil, unavailable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dyn := usersClient(alice)
+			dyn.PrependReactor("get", "users", func(k8stesting.Action) (bool, runtime.Object, error) {
+				return true, tc.current, tc.err
+			})
+			kube := fake.NewClientset(deviceDeploymentObj(), &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: settingsSecret, Namespace: "user-space-alice"}})
+			var created []string
+			completeJobsOnCreate(kube, &created)
+			err := importAllLegacyDevices(context.Background(), kube, dyn, time.Millisecond)
+			if tc.err == unavailable {
+				require.ErrorIs(t, err, unavailable)
+			} else {
+				require.NoError(t, err)
+			}
+			assert.Empty(t, created)
+		})
+	}
 }
 
 func TestAFailedImportJobIsReplaced(t *testing.T) {

@@ -17,6 +17,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/client-go/dynamic"
@@ -169,7 +170,13 @@ func (a *waitForSessionProjection) Execute(runtime connector.Runtime) error {
 	return checkSessionProjection(ctx, c.dyn)
 }
 
-// checkSessionProjection fails until every User CRD carries a canonical, non-zero LLDAP UUID.
+// Match listUsersToUpgrade even before Kubernetes sets deletionTimestamp.
+func isDeletingUser(u *unstructured.Unstructured) bool {
+	state, _, _ := unstructured.NestedString(u.Object, "status", "state")
+	return u.GetDeletionTimestamp() != nil || state == "Deleting"
+}
+
+// checkSessionProjection requires a canonical, non-zero LLDAP UUID for each non-deleting user.
 func checkSessionProjection(ctx context.Context, dyn dynamic.Interface) error {
 	list, err := dyn.Resource(iamUsersGVR).List(ctx, metav1.ListOptions{})
 	if err != nil {
@@ -177,6 +184,9 @@ func checkSessionProjection(ctx context.Context, dyn dynamic.Interface) error {
 	}
 	var pending []string
 	for _, u := range list.Items {
+		if isDeletingUser(&u) {
+			continue
+		}
 		value := u.GetAnnotations()[userUUIDAnnotation]
 		id, err := uuid.Parse(value)
 		if err != nil || id == uuid.Nil || id.String() != value {
@@ -284,6 +294,9 @@ func importAllLegacyDevices(ctx context.Context, kube kubernetes.Interface, dyn 
 		return err
 	}
 	for _, u := range users.Items {
+		if isDeletingUser(&u) {
+			continue
+		}
 		user := u.GetName()
 		_, err := kube.CoreV1().Secrets("user-space-"+user).Get(ctx, settingsSecret, metav1.GetOptions{})
 		if apierrors.IsNotFound(err) {
@@ -292,6 +305,17 @@ func importAllLegacyDevices(ctx context.Context, kube kubernetes.Interface, dyn 
 		}
 		if err != nil {
 			return err
+		}
+		// Earlier imports can take minutes. Never import for a deleted or replaced user.
+		current, err := dyn.Resource(iamUsersGVR).Get(ctx, user, metav1.GetOptions{})
+		if apierrors.IsNotFound(err) {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("recheck user %s before devices2 import: %w", user, err)
+		}
+		if current.GetUID() != u.GetUID() || isDeletingUser(current) {
+			continue
 		}
 		if err := runImportJob(ctx, kube, importJob(user, tmpl), poll); err != nil {
 			return fmt.Errorf("import devices2 of %s: %w", user, err)
