@@ -101,7 +101,7 @@ func ValidateTransport(list *net.NetworkPolicyList, ns string, namespaceUID, ins
 	for i := range list.Items {
 		p := &list.Items[i]
 		if spec, ok := pending[p.Name]; ok {
-			if p.Namespace != ns || !ownedPolicy(p, namespaceUID, installation) || !equality.Semantic.DeepEqual(p.Spec, spec) {
+			if p.Namespace != ns || !ownedPolicy(p, namespaceUID, installation) || (!equality.Semantic.DeepEqual(p.Spec, spec) && !network.RestrictedEntrance(p, spec)) {
 				return fmt.Errorf("unverified transport %s/%s", ns, p.Name)
 			}
 			delete(pending, p.Name)

@@ -13,6 +13,7 @@ import (
 	"github.com/beclab/Olares/framework/app-service/pkg/access"
 	gateway "github.com/beclab/Olares/framework/app-service/pkg/gateway"
 	srr "github.com/beclab/Olares/framework/app-service/pkg/gateway/v1alpha1"
+	"github.com/beclab/Olares/framework/app-service/pkg/trafficpolicy/network"
 	application "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
 
 	apps "k8s.io/api/apps/v1"
@@ -202,7 +203,7 @@ func enrollGrant(ctx context.Context, c client.Client, ns *core.Namespace, owner
 	return ids, writeBindings(ctx, c, grant, bindings, now)
 }
 
-func entryTenant(ctx context.Context, c client.Client, ns *core.Namespace, scope string, pin, auth types.UID, now time.Time, previous access.EntryRoutes) (access.EntryRoutes, error) {
+func entryTenant(ctx context.Context, c client.Client, ns *core.Namespace, scope string, pin, auth types.UID, now time.Time, previous access.EntryRoutes, listeners map[types.UID]network.Entrance) (access.EntryRoutes, error) {
 	name := ns.Name
 	uid, _, _ := strings.Cut(scope, "/")
 	tenant := ns.Labels["bytetrade.io/ns-owner"]
@@ -215,7 +216,7 @@ func entryTenant(ctx context.Context, c client.Client, ns *core.Namespace, scope
 		return previous, err
 	}
 	if !userSpace {
-		return enrollApplications(ctx, c, ns, b, pin, auth, now, previous)
+		return enrollApplications(ctx, c, ns, b, pin, auth, now, previous, listeners)
 	}
 	if ns.Labels[entryNamespaceLabel] != "true" {
 		ns.Labels[entryNamespaceLabel] = "true"
@@ -277,6 +278,7 @@ func SyncSystemEntries(ctx context.Context, c client.Client, control *core.Names
 			candidates[r.Namespace] = ""
 		}
 	}
+	listeners := map[types.UID]network.Entrance{}
 	for name, v := range candidates {
 		if strings.HasPrefix(name, "os-") || strings.HasPrefix(name, "user-system-") {
 			continue
@@ -290,7 +292,7 @@ func SyncSystemEntries(ctx context.Context, c client.Client, control *core.Names
 		if v == "" {
 			v = string(ns.UID) + "/false"
 		}
-		ids, err := entryTenant(ctx, c, &ns, v, control.UID, auth, now, routes[name])
+		ids, err := entryTenant(ctx, c, &ns, v, control.UID, auth, now, routes[name], listeners)
 		if err != nil {
 			// A pending tenant may not delay admission or renewal for its peers.
 			klog.ErrorS(err, "Gateway entry pending", "namespace", name)
@@ -304,6 +306,13 @@ func SyncSystemEntries(ctx context.Context, c client.Client, control *core.Names
 			delete(routes, name)
 		}
 	}
+	for _, l := range listeners {
+		names[l.Namespace] = string(l.NamespaceUID) + "/true"
+	}
+	published, err := json.Marshal(listeners)
+	if err != nil {
+		return err
+	}
 	data, err := json.Marshal(routes)
 	if err != nil {
 		return err
@@ -311,6 +320,7 @@ func SyncSystemEntries(ctx context.Context, c client.Client, control *core.Names
 	if control.Annotations == nil {
 		control.Annotations = map[string]string{}
 	}
+	control.Annotations[network.EntrancesKey] = string(published)
 	control.Annotations[access.Group+"/entry-routes"] = string(data)
 	control.Annotations[access.Group+"/entry-writer"] = string(sa.UID)
 	control.Annotations[access.Group+"/entry-hosts"] = strings.Join(hosts, ",")

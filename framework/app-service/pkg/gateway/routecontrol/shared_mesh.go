@@ -84,7 +84,7 @@ func sharedRegistration(ctx context.Context, c client.Client, r *srr.SharedRoute
 
 // Check every address, including terminating or not-yet-ready replicas. A
 // selector alone cannot vouch for manually supplied EndpointSlices.
-func meshedEndpoints(ctx context.Context, c client.Reader, svc *core.Service, upstream srr.UpstreamRef, verify func(*core.Pod) error) (bool, error) {
+func meshedEndpoints(ctx context.Context, c client.Reader, svc *core.Service, upstream srr.UpstreamRef, verify func(*core.Pod) error, onPort func(*core.Pod, int32) error) (bool, error) {
 	var pods core.PodList
 	if err := c.List(ctx, &pods, client.InNamespace(svc.Namespace), client.MatchingLabels(svc.Spec.Selector)); err != nil {
 		return false, err
@@ -137,8 +137,13 @@ func meshedEndpoints(ctx context.Context, c client.Reader, svc *core.Service, up
 					return false, nil
 				}
 			}
-			if p.Annotations["config.linkerd.io/skip-inbound-ports"] != "" && !access.ReadySharedProxy(p, port) {
+			if !access.ReadySharedProxy(p, port) {
 				return false, nil
+			}
+			if onPort != nil {
+				if err := onPort(p, port); err != nil {
+					return false, err
+				}
 			}
 			for _, addr := range ep.Addresses {
 				match := addr != "" && p.Status.PodIP == addr

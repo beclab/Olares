@@ -6,16 +6,21 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/beclab/Olares/framework/app-service/pkg/access"
 	"github.com/beclab/Olares/framework/app-service/pkg/constants"
+	"github.com/beclab/Olares/framework/app-service/pkg/gateway"
 	route "github.com/beclab/Olares/framework/app-service/pkg/gateway/v1alpha1"
 	"github.com/beclab/Olares/framework/app-service/pkg/security"
 	app "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
 	core "k8s.io/api/core/v1"
+	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 )
 
 // Index is rebuilt from complete snapshots. Removing one route never removes
 // the other routes to that backend. Rebuild also invalidates the old target.
 type Index struct {
+	registries  map[types.UID]map[string]bool
 	services    map[string]map[string]*core.Service
 	entryHosts  []string
 	entryErr    error
@@ -29,7 +34,7 @@ type Index struct {
 
 func BuildIndex(apps []app.Application, managers []app.ApplicationManager, routes []route.SharedRouteRegistry, services []core.Service) Index {
 	x := Index{
-		services: map[string]map[string]*core.Service{}, apps: map[string][]*app.Application{},
+		registries: map[types.UID]map[string]bool{}, services: map[string]map[string]*core.Service{}, apps: map[string][]*app.Application{},
 		managers: map[string][]*app.ApplicationManager{}, identities: map[string][]appIdentity{},
 		routes: map[string]map[string]string{}, proxyRoutes: map[string]map[string]string{},
 	}
@@ -66,6 +71,12 @@ func BuildIndex(apps []app.Application, managers []app.ApplicationManager, route
 				x.routes[ns] = map[string]string{}
 			}
 			x.routes[ns][string(r.UID)] = proof
+			if owner := meta.GetControllerOf(r); owner != nil && owner.Kind == "Application" {
+				if x.registries[owner.UID] == nil {
+					x.registries[owner.UID] = map[string]bool{}
+				}
+				x.registries[owner.UID][r.Name] = true
+			}
 			// Only Services targeting pods require ingress from the mesh control plane.
 			if len(svc.Spec.Selector) > 0 {
 				if x.proxyRoutes[ns] == nil {
@@ -124,4 +135,31 @@ func routeAnnotations(routes map[string]string) (map[string]string, error) {
 		return nil, fmt.Errorf("invalid or oversized route inventory")
 	}
 	return map[string]string{RouteKey: string(b)}, nil
+}
+
+func (x Index) applicationSpace(ns *core.Namespace) bool {
+	return !isInfrastructure(ns.Name) && access.ApplicationNamespace(ns.Name) && x.verified(ns)
+}
+
+// Require the registry of each declared entrance. A second alias for one
+// Service cannot make up for a missing registry for another listener.
+func (x Index) pendingEntrance(ns *core.Namespace) bool {
+	if !x.applicationSpace(ns) {
+		return false
+	}
+	for _, a := range x.apps[ns.Name] {
+		if !a.Spec.IsSysApp {
+			for _, e := range a.Spec.Entrances {
+				if e.Host != "" && !x.registries[a.UID][gateway.ResourceNameForEntranceApp(a.Spec.Appid, e.Name)] {
+					return true
+				}
+			}
+		}
+		for _, e := range a.Spec.SharedEntrances {
+			if e.Host != "" && !x.registries[a.UID][gateway.ResourceNameForEntrance(a.Spec.Appid, e.Name)] {
+				return true
+			}
+		}
+	}
+	return false
 }

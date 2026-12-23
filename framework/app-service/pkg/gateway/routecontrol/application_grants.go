@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"reflect"
 	"strings"
 	"time"
 
@@ -12,6 +13,7 @@ import (
 	srr "github.com/beclab/Olares/framework/app-service/pkg/gateway/v1alpha1"
 	"github.com/beclab/Olares/framework/app-service/pkg/mesh"
 	"github.com/beclab/Olares/framework/app-service/pkg/security"
+	"github.com/beclab/Olares/framework/app-service/pkg/trafficpolicy/network"
 	core "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -143,13 +145,13 @@ func verifySharedEntry(ctx context.Context, c client.Client, r *srr.SharedRouteR
 	if err = sharedTarget(ctx, c, r, &ns, &owner, pin, false); err != nil {
 		return err
 	}
-	if owner != b {
+	if !reflect.DeepEqual(owner, b) {
 		return fmt.Errorf("changed shared receiver")
 	}
-	return nil
+	return b.Backend.Listener.Ready(ctx, c, pin)
 }
 
-func enrollApplications(ctx context.Context, c client.Client, ns *core.Namespace, owner EntryBinding, pin, auth types.UID, now time.Time, previous access.EntryRoutes) (access.EntryRoutes, error) {
+func enrollApplications(ctx context.Context, c client.Client, ns *core.Namespace, owner EntryBinding, pin, auth types.UID, now time.Time, previous access.EntryRoutes, listeners map[types.UID]network.Entrance) (access.EntryRoutes, error) {
 	var routes srr.SharedRouteRegistryList
 	if err := c.List(ctx, &routes, client.InNamespace(ns.Name)); err != nil {
 		return nil, err
@@ -212,6 +214,13 @@ func enrollApplications(ctx context.Context, c client.Client, ns *core.Namespace
 	}
 	if err := syncApplicationGrant(ctx, c, ns, owner, pin, now, "entry-jwks-"+ns.Name, jwksSpec(ns.Name), shared); err != nil {
 		return nil, err
+	}
+	if listeners != nil {
+		for _, bindings := range []map[types.UID]EntryBinding{web, shared} {
+			for uid, b := range bindings {
+				listeners[uid] = b.Backend.Listener
+			}
+		}
 	}
 	return ids, nil
 }
@@ -309,7 +318,7 @@ func writeBindings(ctx context.Context, c client.Client, g *unstructured.Unstruc
 		if json.Unmarshal([]byte(prior[key]), &old) == nil && old.Until.After(now.Add(2*time.Minute)) && !old.Until.After(b.Until) {
 			check := b
 			check.Until = old.Until
-			if check == old {
+			if reflect.DeepEqual(check, old) {
 				next[key] = prior[key]
 				continue
 			}
