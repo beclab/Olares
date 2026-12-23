@@ -544,6 +544,7 @@ func (h *HelmOps) createOIDCClient(values map[string]interface{}, userZone, name
 	return nil
 }
 
+var errCredentialAdmission = errors.New("mesh credential admission denied Pod creation. Check protected Secret references and app-admission version")
 var errMeshAdmission = errors.New("mesh admission denied Pod creation. Check Linkerd injection and port annotations")
 
 func (h *HelmOps) WaitForStartUp() (bool, error) {
@@ -577,8 +578,12 @@ func (h *HelmOps) WaitForStartUp() (bool, error) {
 				return false, err
 			}
 
-			if _, fatal, _ := admission.Observe(podhealth.Signal{Reason: "MeshAdmissionDenied", Grace: 15 * time.Second}, errors.Is(err, errMeshAdmission)); fatal {
-				return false, errMeshAdmission
+			reason := "MeshAdmissionDenied"
+			if errors.Is(err, errCredentialAdmission) {
+				reason = "CredentialAdmissionDenied"
+			}
+			if _, fatal, _ := admission.Observe(podhealth.Signal{Reason: reason, Grace: 15 * time.Second}, errors.Is(err, errMeshAdmission) || errors.Is(err, errCredentialAdmission)); fatal {
+				return false, err
 			}
 			if in, ok := h.podHealthInput(); ok {
 				sig, fatal, started := health.Observe(podhealth.Run(in))
@@ -751,8 +756,8 @@ func (h *HelmOps) workloadsRolledOut(namespaces ...string) (bool, error) {
 		}
 		if !rolledOut(deps.Items, stss.Items) {
 			for i := range deps.Items {
-				if meshAdmissionDenied(&deps.Items[i]) {
-					return false, errMeshAdmission
+				if denial := meshAdmissionError(&deps.Items[i]); denial != nil {
+					return false, denial
 				}
 			}
 			return false, nil
@@ -763,21 +768,28 @@ func (h *HelmOps) workloadsRolledOut(namespaces ...string) (bool, error) {
 
 // A rejected Pod never reaches pod-health checks. Only act on this
 // generation's persistent policy denial, not quota or webhook outages.
-func meshAdmissionDenied(d *appsv1.Deployment) bool {
+func meshAdmissionError(d *appsv1.Deployment) error {
 	want := int32(1)
 	if d.Spec.Replicas != nil {
 		want = *d.Spec.Replicas
 	}
 	if d.Spec.Paused || d.DeletionTimestamp != nil || d.Status.ObservedGeneration < d.Generation || d.Status.UpdatedReplicas >= want {
-		return false
+		return nil
 	}
 	for _, c := range d.Status.Conditions {
-		if c.Type == appsv1.DeploymentReplicaFailure && c.Status == corev1.ConditionTrue && c.Reason == "FailedCreate" &&
-			strings.Contains(c.Message, "ValidatingAdmissionPolicy 'olares-mesh-transport'") && strings.Contains(c.Message, "denied request") {
-			return true
+		if c.Type != appsv1.DeploymentReplicaFailure || c.Status != corev1.ConditionTrue || c.Reason != "FailedCreate" {
+			continue
+		}
+		if strings.Contains(c.Message, "ValidatingAdmissionPolicy 'olares-mesh-transport'") && strings.Contains(c.Message, "denied request") {
+			return errMeshAdmission
+		}
+		if (strings.Contains(c.Message, `admission webhook "tls-replica-mount-guard.gateway.olares.io" denied the request:`) ||
+			strings.Contains(c.Message, `admission webhook "application-credentials.gateway.olares.io" denied the request:`)) &&
+			(strings.HasSuffix(c.Message, "MESH_IN_TLS_REPLICA_LABEL_LOOKUP_FAILED") || strings.HasSuffix(c.Message, "MESH_IN_TLS_REPLICA_MOUNT_DENIED")) {
+			return errCredentialAdmission
 		}
 	}
-	return false
+	return nil
 }
 
 func rolledOut(deps []appsv1.Deployment, stss []appsv1.StatefulSet) bool {

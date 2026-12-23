@@ -58,8 +58,8 @@ func TestRegistrationTargetsAdmissionAndIsIdempotent(t *testing.T) {
 			check(entry.ClientConfig)
 		}
 	}
-	if count != 15 {
-		t.Fatalf("registered %d webhooks, want 15", count)
+	if count != 16 {
+		t.Fatalf("registered %d webhooks, want 16", count)
 	}
 }
 
