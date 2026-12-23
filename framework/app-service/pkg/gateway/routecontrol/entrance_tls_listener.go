@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/cluster"
+	"github.com/beclab/Olares/framework/app-service/pkg/gateway/meshinagent"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -42,6 +43,9 @@ type EntranceTLSListenerReconciler struct {
 func (r *EntranceTLSListenerReconciler) Reconcile(ctx context.Context, req reconcile.Request) (reconcile.Result, error) {
 	if r == nil || r.Client == nil {
 		return reconcile.Result{}, nil
+	}
+	if meshinagent.HTTPOnly() {
+		return r.retireHTTPS(ctx)
 	}
 	platformDomain := cluster.GetPlatformDomain(ctx)
 	if platformDomain == "" {

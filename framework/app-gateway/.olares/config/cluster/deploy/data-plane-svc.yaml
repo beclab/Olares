@@ -22,10 +22,18 @@ spec:
       port: 80
       targetPort: 10080
       protocol: TCP
+    {{- /* Retain the previous Service port while an older Gateway still serves HTTPS. */}}
+    {{- $gw := lookup "gateway.networking.k8s.io/v1" "Gateway" "os-gateway" "app-gateway" | default dict }}
+    {{- $legacy := false }}
+    {{- range (dig "spec" "listeners" (list) $gw) }}
+    {{- if eq (int .port) 443 }}{{ $legacy = true }}{{ end }}
+    {{- end }}
+    {{- if $legacy }}
     - name: https
       port: 443
       targetPort: 10443
       protocol: TCP
+    {{- end }}
     - name: incluster-strong
       port: 8081
       targetPort: 10080
