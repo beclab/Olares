@@ -175,7 +175,10 @@ func (c *Catalog) fixed(ns string, jwksPort int32) ([]net.NetworkPolicy, error) 
 		out = append(out, *p)
 	}
 	for i := range c.components[ns] {
-		out = append(out, *c.components[ns][i].DeepCopy())
+		// Only adopted Helm grants need a name distinct from the original.
+		p := c.components[ns][i].DeepCopy()
+		p.Name = componentPrefix + p.Name
+		out = append(out, *p)
 	}
 	return out, nil
 }

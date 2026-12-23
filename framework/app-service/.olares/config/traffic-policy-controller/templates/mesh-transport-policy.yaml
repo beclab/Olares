@@ -119,6 +119,19 @@ spec:
            (has(oldObject.metadata.labels) && oldObject.metadata.labels[?'app'].orValue('') == 'olares-app' &&
             oldObject.metadata.ownerReferences == object.metadata.ownerReferences)))
       message: Desktop middleware access requires the tenant frontend and its ReplicaSet controller.
+    # Reserve the source label used by the direct BFL network policies.
+    - expression: >-
+        (!request.namespace.startsWith('user-space-') && variables.labels[?'bytetrade.io/ns-type'].orValue('') != 'user-space') ||
+        !has(object.metadata.labels) || object.metadata.labels[?'tier'].orValue('') != 'bfl' ||
+        (object.metadata.name == 'bfl-0' && object.spec.serviceAccountName == 'bytetrade-controller' &&
+         has(object.metadata.ownerReferences) && object.metadata.ownerReferences.exists(o,
+           has(o.controller) && o.controller && o.kind == 'StatefulSet' && o.apiVersion == 'apps/v1' && o.name == 'bfl') &&
+         (request.operation == 'CREATE' ?
+           request.userInfo.username in ['system:serviceaccount:kube-system:statefulset-controller','system:kube-controller-manager'] :
+           (has(oldObject.metadata.labels) && oldObject.metadata.labels[?'tier'].orValue('') == 'bfl' &&
+            oldObject.metadata.ownerReferences == object.metadata.ownerReferences)))
+      reason: Forbidden
+      message: Only the tenant BFL StatefulSet may use the BFL network identity.
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding
