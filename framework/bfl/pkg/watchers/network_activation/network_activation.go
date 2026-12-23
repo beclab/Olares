@@ -118,7 +118,7 @@ func (s *Subscriber) Do(ctx context.Context, obj interface{}, _ watchers.Action)
 
 	proxyType := current.Annotations[constants.UserAnnotationReverseProxyType]
 	if proxyType == "" {
-		return fmt.Errorf("reverse proxy type not set yet")
+		return fmt.Errorf("reverse proxy type not set yet: %w", constants.ErrNetworkPending)
 	}
 	if proxyType == constants.ReverseProxyTypeFRP || proxyType == constants.ReverseProxyTypeCloudflare {
 		if err := s.waitDeploymentReadyOnce(ctx, constants.Namespace, settingsv1alpha1.ReverseProxyAgentDeploymentName, settingsv1alpha1.ReverseProxyAgentDeploymentReplicas); err != nil {
@@ -248,7 +248,7 @@ func (s *Subscriber) ensureL4ProxyDeployment(ctx context.Context) error {
 		if _, err = deployments.Apply(ctx, &apply, metav1.ApplyOptions{FieldManager: constants.ApplyPatchFieldManager}); err != nil {
 			return fmt.Errorf("apply l4 proxy failed: %w", err)
 		}
-		return fmt.Errorf("l4 proxy applied, waiting for ready")
+		return fmt.Errorf("l4 proxy applied, waiting for ready: %w", constants.ErrNetworkPending)
 	}
 	if err != nil {
 		return err
@@ -265,11 +265,11 @@ func (s *Subscriber) ensureL4ProxyDeployment(ctx context.Context) error {
 			if _, err = deployments.Update(ctx, deploy, metav1.UpdateOptions{}); err != nil {
 				return err
 			}
-			return fmt.Errorf("waiting for L4 Entry rollout")
+			return fmt.Errorf("waiting for L4 Entry rollout: %w", constants.ErrNetworkPending)
 		}
 		if deploy.Status.ObservedGeneration != deploy.Generation || deploy.Status.Replicas != settingsv1alpha1.L4ProxyDeploymentReplicas ||
 			deploy.Status.UpdatedReplicas != deploy.Status.Replicas || deploy.Status.AvailableReplicas != deploy.Status.Replicas {
-			return fmt.Errorf("stale L4 status")
+			return fmt.Errorf("stale L4 status: %w", constants.ErrNetworkPending)
 		}
 		return nil
 	}
@@ -321,7 +321,7 @@ func (s *Subscriber) waitDeploymentReadyOnce(ctx context.Context, ns, name strin
 		return err
 	}
 	if dep == nil || dep.Status.AvailableReplicas < replicas {
-		return fmt.Errorf("deployment %s/%s not ready", ns, name)
+		return fmt.Errorf("deployment %s/%s not ready: %w", ns, name, constants.ErrNetworkPending)
 	}
 	return nil
 }
