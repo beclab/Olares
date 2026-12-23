@@ -101,6 +101,14 @@ func (h *Handler) mutate(ctx context.Context, req *admissionv1.AdmissionRequest,
 		Allowed: true,
 		UID:     req.UID,
 	}
+	// Only the platform injector can introduce the agent, never a workload template.
+	if req.Operation == admissionv1.Create {
+		for _, c := range pod.Spec.Containers {
+			if c.Name == constants.MeshInAgentContainerName {
+				return h.sidecarWebhook.AdmissionError(req.UID, errors.New("reserved mesh-in container"))
+			}
+		}
+	}
 	if pod.Spec.HostNetwork && !strings.HasPrefix(req.Namespace, "user-space-") {
 		klog.Errorf("Pod with uid=%s namespace=%s has HostNetwork enabled, that's DENIED", proxyUUID, req.Namespace)
 		return h.sidecarWebhook.AdmissionError(req.UID, errors.New("HostNetwork Enabled Unsupported"))
