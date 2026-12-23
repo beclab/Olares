@@ -544,12 +544,16 @@ func (h *HelmOps) createOIDCClient(values map[string]interface{}, userZone, name
 	return nil
 }
 
+var errMeshAdmission = errors.New("mesh admission denied Pod creation. Check Linkerd injection and port annotations")
+
 func (h *HelmOps) WaitForStartUp() (bool, error) {
 	if h.options.Source == constants.StudioSource {
 		time.Sleep(5 * time.Second)
 		return true, nil
 	}
 	timer := time.NewTicker(1 * time.Second)
+	defer timer.Stop()
+	var admission podhealth.GraceTracker
 	// health fast-fails startup once a pod hits a condition that will not
 	// self-heal and it persists past that signal's grace, instead of polling
 	// until the outer installing TTL expires (which left CrashLoopBackOff apps
@@ -573,6 +577,9 @@ func (h *HelmOps) WaitForStartUp() (bool, error) {
 				return false, err
 			}
 
+			if _, fatal, _ := admission.Observe(podhealth.Signal{Reason: "MeshAdmissionDenied", Grace: 15 * time.Second}, errors.Is(err, errMeshAdmission)); fatal {
+				return false, errMeshAdmission
+			}
 			if in, ok := h.podHealthInput(); ok {
 				sig, fatal, started := health.Observe(podhealth.Run(in))
 				if fatal {
@@ -743,10 +750,34 @@ func (h *HelmOps) workloadsRolledOut(namespaces ...string) (bool, error) {
 			return false, err
 		}
 		if !rolledOut(deps.Items, stss.Items) {
+			for i := range deps.Items {
+				if meshAdmissionDenied(&deps.Items[i]) {
+					return false, errMeshAdmission
+				}
+			}
 			return false, nil
 		}
 	}
 	return true, nil
+}
+
+// A rejected Pod never reaches pod-health checks. Only act on this
+// generation's persistent policy denial, not quota or webhook outages.
+func meshAdmissionDenied(d *appsv1.Deployment) bool {
+	want := int32(1)
+	if d.Spec.Replicas != nil {
+		want = *d.Spec.Replicas
+	}
+	if d.Spec.Paused || d.DeletionTimestamp != nil || d.Status.ObservedGeneration < d.Generation || d.Status.UpdatedReplicas >= want {
+		return false
+	}
+	for _, c := range d.Status.Conditions {
+		if c.Type == appsv1.DeploymentReplicaFailure && c.Status == corev1.ConditionTrue && c.Reason == "FailedCreate" &&
+			strings.Contains(c.Message, "ValidatingAdmissionPolicy 'olares-mesh-transport'") && strings.Contains(c.Message, "denied request") {
+			return true
+		}
+	}
+	return false
 }
 
 func rolledOut(deps []appsv1.Deployment, stss []appsv1.StatefulSet) bool {
