@@ -52,6 +52,10 @@ func (q *namespaceQueue) add(resource string, o *meta.PartialObjectMetadata) {
 	case "networkpolicies", "services":
 		s.enqueue(o.Namespace)
 	case "namespaces":
+		if o.Name == ControlNamespace {
+			s.all = true
+			return
+		}
 		s.enqueue(o.Name)
 		s.enqueue("os-gateway")
 	case "users":
