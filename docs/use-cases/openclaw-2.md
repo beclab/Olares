@@ -15,8 +15,10 @@ doc_updated: "2026-12-23"
 
 OpenClaw can help you plan a purchase and adjust the quantities as your plans change. A fresh installation of Chart 1.0.1 uses the chat model you choose in Router. For a first chat in the Olares web interface, you can skip the setup wizard, Gateway Token and device approval steps in the [legacy clawdbot guide](openclaw.md).
 
-:::tip
-The **2** identifies a separate Olares app. OpenClaw now runs tools in an SSH sandbox instead of a privileged Docker environment. To let you try the updated upstream software without overwriting your working setup, Olares gives **OpenClaw 2** (`openclaw`) its own data directory. You can keep `clawdbot` installed and transfer selected data when ready.
+:::tip Why is OpenClaw 2 a separate app?
+As the upstream project has evolved, the way OpenClaw runs, handles configuration, isolates tools and manages plugins has changed significantly. An in-place upgrade could invalidate existing settings, prevent older data from loading or interrupt services you rely on.
+
+To protect your data and keep your current setup working, Olares offers **OpenClaw 2** (`openclaw`) as a separate app. You can install it alongside the original app (`clawdbot`). Each app stores its data separately. Try the new app first, then use Lares to transfer selected data and decide whether to keep using the original.
 :::
 
 ## Learning objectives

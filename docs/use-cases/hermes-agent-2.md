@@ -15,8 +15,10 @@ doc_updated: "2026-12-23"
 
 Hermes Agent can update a shopping list as you give it more information in the same conversation. A fresh installation of Chart 1.0.1 uses the chat model you choose in Router. You can start in the browser without running `hermes setup` or entering an API key. The [legacy hermesagent guide](hermes.md) describes an older layout with separate shortcuts.
 
-:::tip
-The **2** identifies a separate Olares app. Hermes now includes its own web terminal and loads channel plugins differently. To let you try the updated upstream software without overwriting your working setup, Olares gives **Hermes Agent 2** (`hermesagent2`) its own data directory. You can keep `hermesagent` installed and transfer selected data when ready.
+:::tip Why is Hermes Agent 2 a separate app?
+As the upstream project has evolved, the way Hermes Agent runs, handles configuration, isolates tools and manages plugins has changed significantly. An in-place upgrade could invalidate existing settings, prevent older data from loading or interrupt services you rely on.
+
+To protect your data and keep your current setup working, Olares offers **Hermes Agent 2** (`hermesagent2`) as a separate app. You can install it alongside the original app (`hermesagent`). Each app stores its data separately. Try the new app first, then use Lares to transfer selected data and decide whether to keep using the original.
 :::
 
 ## Learning objectives
