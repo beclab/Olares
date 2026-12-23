@@ -1,0 +1,235 @@
+package routecontrol
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+
+	"github.com/beclab/Olares/framework/app-service/pkg/access"
+	"github.com/beclab/Olares/framework/app-service/pkg/access/projection"
+	"github.com/beclab/Olares/framework/app-service/pkg/appcfg"
+	"github.com/beclab/Olares/framework/app-service/pkg/constants"
+	srr "github.com/beclab/Olares/framework/app-service/pkg/gateway/v1alpha1"
+	"github.com/beclab/Olares/framework/app-service/pkg/security"
+	app "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
+	apps "k8s.io/api/apps/v1"
+	core "k8s.io/api/core/v1"
+	net "k8s.io/api/networking/v1"
+	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/labels"
+	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+)
+
+// Receiver identity is local to one route. It never authorizes an API caller.
+type backendIdentity struct {
+	Manager, Application, Primary, Namespace, Controller, Account types.UID
+}
+
+type installation struct {
+	app     app.Application
+	manager app.ApplicationManager
+}
+
+func installedApp(ctx context.Context, c client.Reader, ns *core.Namespace) (*installation, error) {
+	name, owner := ns.Labels[constants.ApplicationNameLabel], ns.Labels[security.NamespaceOwnerLabel]
+	if name == "" || owner == "" || ns.Labels[constants.ApplicationInstallUserLabel] != owner || ns.Labels[security.NamespaceTypeLabel] != "" ||
+		strings.HasPrefix(ns.Name, "os-") || strings.HasPrefix(ns.Name, "user-") || security.IsPublicNamespace(ns.Name) ||
+		ns.UID == "" || ns.DeletionTimestamp != nil || ns.Status.Phase != core.NamespaceActive {
+		return nil, fmt.Errorf("invalid application space")
+	}
+	key := client.ObjectKey{Name: app.AppResourceName(name, ns.Name)}
+	var i installation
+	if err := c.Get(ctx, key, &i.manager); err != nil {
+		return nil, err
+	}
+	m := &i.manager
+	if m.UID == "" || m.DeletionTimestamp != nil || m.Spec.Type != app.App || m.Spec.AppName != name || m.Spec.AppOwner != owner || m.Spec.AppNamespace != ns.Name {
+		return nil, fmt.Errorf("unregistered installation")
+	}
+	if err := c.Get(ctx, key, &i.app); err != nil {
+		return nil, err
+	}
+	a := &i.app
+	if a.UID == "" || a.DeletionTimestamp != nil || a.Spec.IsSysApp || a.Spec.Namespace != ns.Name || a.Spec.Name != name || a.Spec.Owner != owner || a.Spec.DeploymentName == "" || a.Annotations[access.WorkloadKey] == "" {
+		return nil, fmt.Errorf("unregistered application")
+	}
+	return &i, nil
+}
+
+func releaseObject(o meta.Object, release string) bool {
+	return o.GetUID() != "" && o.GetDeletionTimestamp() == nil && o.GetLabels()["app.kubernetes.io/managed-by"] == "Helm" &&
+		o.GetAnnotations()["meta.helm.sh/release-name"] == release && o.GetAnnotations()["meta.helm.sh/release-namespace"] == o.GetNamespace()
+}
+
+// A v2 shared subchart is a separate Helm release. A same-name Service
+// found by scanning unrelated shared namespaces is not proof of ownership.
+func (i *installation) release(ns *core.Namespace) string {
+	if ns.Name == i.app.Spec.Namespace {
+		return i.app.Spec.Name
+	}
+	var cfg struct{ SubCharts []appcfg.Chart }
+	if !isSharedWorkloadNamespace(ns) || ns.Labels[constants.AppSharedLabel] == constants.AppSharedTrue ||
+		ns.Labels[constants.ApplicationNameLabel] != i.app.Spec.Name || ns.Labels[constants.ApplicationInstallUserLabel] == "" ||
+		ns.Status.Phase != core.NamespaceActive || json.Unmarshal([]byte(i.manager.Spec.Config), &cfg) != nil {
+		return ""
+	}
+	for _, chart := range cfg.SubCharts {
+		if chart.Shared && appcfg.ChartNamespace(&chart, i.app.Spec.Owner) == ns.Name {
+			return chart.Name
+		}
+	}
+	return ""
+}
+
+func checkedTransport(ctx context.Context, c client.Reader, ns *core.Namespace, pin types.UID) error {
+	var policies net.NetworkPolicyList
+	if err := c.List(ctx, &policies, client.InNamespace(ns.Name)); err != nil {
+		return err
+	}
+	return projection.ValidateTransport(&policies, ns.Name, ns.UID, pin)
+}
+
+// Validate the primary even when a Service selects an auxiliary release
+// workload. Never silently fall back to default after losing an account pin.
+func (i *installation) primary(ctx context.Context, c client.Reader) error {
+	a := &i.app
+	key := client.ObjectKey{Namespace: a.Spec.Namespace, Name: a.Spec.DeploymentName}
+	var d apps.Deployment
+	var s apps.StatefulSet
+	if err := client.IgnoreNotFound(c.Get(ctx, key, &d)); err != nil {
+		return err
+	}
+	if err := client.IgnoreNotFound(c.Get(ctx, key, &s)); err != nil {
+		return err
+	}
+	var work meta.Object = &d
+	account := d.Spec.Template.Spec.ServiceAccountName
+	if s.UID != "" {
+		if d.UID != "" {
+			return fmt.Errorf("ambiguous primary workload")
+		}
+		work, account = &s, s.Spec.Template.Spec.ServiceAccountName
+	}
+	if !releaseObject(work, a.Spec.Name) || string(work.GetUID()) != a.Annotations[access.WorkloadKey] {
+		return fmt.Errorf("unbound primary workload")
+	}
+	name, uid := a.Annotations[access.AccountNameKey], a.Annotations[access.AccountKey]
+	if (account == "" || account == "default") && name == "" && uid == "" {
+		return nil
+	}
+	if name == "" || name == "default" || name != account || uid == "" {
+		return fmt.Errorf("invalid application account")
+	}
+	var sa core.ServiceAccount
+	if err := c.Get(ctx, client.ObjectKey{Namespace: key.Namespace, Name: name}, &sa); err != nil {
+		return err
+	}
+	if sa.DeletionTimestamp != nil || string(sa.UID) != uid {
+		return fmt.Errorf("application account changed")
+	}
+	return nil
+}
+
+func receiverTemplate(t *core.PodTemplateSpec, selector *meta.LabelSelector, p *core.Pod, ns *core.Namespace) bool {
+	account := t.Spec.ServiceAccountName
+	if account == "" {
+		account = "default"
+	}
+	inject := t.Annotations["linkerd.io/inject"]
+	if inject == "" {
+		inject = ns.Annotations["linkerd.io/inject"]
+	}
+	sel, err := meta.LabelSelectorAsSelector(selector)
+	return !t.Spec.HostNetwork && inject == "enabled" && account == p.Spec.ServiceAccountName && err == nil && selector != nil && !sel.Empty() && sel.Matches(labels.Set(t.Labels)) && sel.Matches(labels.Set(p.Labels))
+}
+
+// Resolve each selected Pod through its controller chain, not a Pod label
+// or the assumption that every entrance targets the primary Deployment.
+func backendController(ctx context.Context, c client.Reader, p *core.Pod, space *core.Namespace, release string) (types.UID, error) {
+	ref := meta.GetControllerOf(p)
+	if ref == nil || ref.APIVersion != "apps/v1" || ref.UID == "" {
+		return "", fmt.Errorf("unowned backend Pod")
+	}
+	key := client.ObjectKey{Namespace: p.Namespace, Name: ref.Name}
+	if ref.Kind == "ReplicaSet" {
+		var rs apps.ReplicaSet
+		if err := c.Get(ctx, key, &rs); err != nil {
+			return "", err
+		}
+		ref = meta.GetControllerOf(&rs)
+		if rs.DeletionTimestamp != nil || !meta.IsControlledBy(p, &rs) || ref == nil || ref.APIVersion != "apps/v1" || ref.Kind != "Deployment" || ref.UID == "" {
+			return "", fmt.Errorf("unbound backend ReplicaSet")
+		}
+		key.Name = ref.Name
+		var d apps.Deployment
+		if err := c.Get(ctx, key, &d); err != nil {
+			return "", err
+		}
+		if releaseObject(&d, release) && ref.UID == d.UID && receiverTemplate(&d.Spec.Template, d.Spec.Selector, p, space) {
+			return d.UID, nil
+		}
+	} else if ref.Kind == "StatefulSet" {
+		var s apps.StatefulSet
+		if err := c.Get(ctx, key, &s); err != nil {
+			return "", err
+		}
+		if releaseObject(&s, release) && ref.UID == s.UID && receiverTemplate(&s.Spec.Template, s.Spec.Selector, p, space) {
+			return s.UID, nil
+		}
+	}
+	return "", fmt.Errorf("foreign backend controller")
+}
+
+func (i *installation) backend(ctx context.Context, c client.Reader, space *core.Namespace, svc *core.Service, r *srr.SharedRouteRegistry) (backendIdentity, error) {
+	id := backendIdentity{Manager: i.manager.UID, Application: i.app.UID, Primary: types.UID(i.app.Annotations[access.WorkloadKey]), Namespace: space.UID}
+	release := i.release(space)
+	if release == "" || !releaseObject(svc, release) || svc.Namespace != space.Name || space.UID == "" || space.DeletionTimestamp != nil || space.Status.Phase != core.NamespaceActive ||
+		svc.Spec.Type != core.ServiceTypeClusterIP || svc.Spec.PublishNotReadyAddresses || len(svc.Spec.Selector) == 0 {
+		return id, fmt.Errorf("unbound application service")
+	}
+	var account string
+	controllers := map[types.UID]meta.OwnerReference{}
+	ready, err := meshedEndpoints(ctx, c, svc, r.Spec.Upstream, func(p *core.Pod) error {
+		ref := meta.GetControllerOf(p)
+		if ref == nil || ref.UID == "" || p.Spec.ServiceAccountName == "" || !labels.SelectorFromSet(svc.Spec.Selector).Matches(labels.Set(p.Labels)) {
+			return fmt.Errorf("unbound receiver Pod")
+		}
+		if prior, ok := controllers[ref.UID]; ok {
+			if prior.APIVersion != ref.APIVersion || prior.Kind != ref.Kind || prior.Name != ref.Name {
+				return fmt.Errorf("inconsistent backend controller")
+			}
+		} else {
+			uid, err := backendController(ctx, c, p, space, release)
+			if err != nil {
+				return err
+			}
+			if id.Controller != "" && id.Controller != uid {
+				return fmt.Errorf("ambiguous application receiver")
+			}
+			id.Controller = uid
+			controllers[ref.UID] = *ref
+		}
+		if account != "" && account != p.Spec.ServiceAccountName {
+			return fmt.Errorf("ambiguous receiver account")
+		}
+		account = p.Spec.ServiceAccountName
+		return nil
+	})
+	if err != nil {
+		return id, err
+	}
+	if !ready {
+		return id, fmt.Errorf("waiting for ready meshed endpoints")
+	}
+	var sa core.ServiceAccount
+	if err = c.Get(ctx, client.ObjectKey{Namespace: space.Name, Name: account}, &sa); err != nil {
+		return id, err
+	}
+	if sa.UID == "" || sa.DeletionTimestamp != nil {
+		return id, fmt.Errorf("unavailable receiver identity")
+	}
+	id.Account = sa.UID
+	return id, nil
+}
