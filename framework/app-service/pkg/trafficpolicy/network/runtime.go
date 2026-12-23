@@ -230,7 +230,7 @@ func validGuard(p *admission.ValidatingAdmissionPolicy, sa, installer string) bo
 		return len(p.Spec.Validations) == 4 && len(r.ResourceNames) == 0 && slices.Equal(r.APIGroups, []string{""}) &&
 			slices.Equal(r.APIVersions, []string{"v1"}) && slices.Equal(r.Resources, []string{"pods", "pods/ephemeralcontainers"}) &&
 			slices.Equal(r.Operations, []admission.OperationType{admission.Create, admission.Update}) &&
-			writerPolicyDigest(p, sa, installer) == "0e3e4a98badf56399ed1122f7788ef6770369f3a002e7e64dad26678406e654b"
+			writerPolicyDigest(p, sa, installer) == "db6637798edaf263d1c97f3a893921180c13b1fb215bd022241b3f10887ba2f1"
 	}
 	return p.Name == Guard && len(p.Spec.Validations) == 1 && len(r.ResourceNames) == 0 && slices.Equal(r.APIGroups, []string{"networking.k8s.io"}) && slices.Equal(r.APIVersions, []string{"v1"}) && slices.Equal(r.Resources, []string{"networkpolicies"}) && slices.Equal(r.Operations, []admission.OperationType{admission.Create, admission.Update, admission.Delete}) && writerPolicyDigest(p, sa, installer) == "1507b0a5e05390ff84a62550dba25241b02e90bb07d70abf71925914df2fe504"
 }
