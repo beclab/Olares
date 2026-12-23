@@ -23,6 +23,9 @@ const (
 // meshInRedirectPorts lists the mesh-in listeners whose OUTPUT redirects are
 // mirrored onto nested ifaces, so guest traffic to the gateway gets a caller JWT.
 func meshInRedirectPorts() string {
+	if meshinagent.HTTPOnly() {
+		return fmt.Sprint(meshinagent.HTTPListenPort)
+	}
 	return fmt.Sprintf("%d,%d", meshinagent.HTTPListenPort, meshinagent.HTTPSListenPort)
 }
 
@@ -230,8 +233,8 @@ verify() {
   echo "$dump" | grep -Fq -- "-A $c $d $iface -j ACCEPT" || {
     echo "nested-iface-bypass: missing ACCEPT $iface on $t/$c" >&2; exit 1
   }
-  first=$(printf '%s\n' "$dump" | awk -v t="$t" -v c="$c" -v expect="$expect" '
-    BEGIN { n = split(expect, a, "\n"); for (i = 1; i <= n; i++) if (a[i] != "") skip[a[i]] = 1 }
+  first=$(printf '%s\n' "$dump" | EXPECTED_REDIRECTS="$expect" awk -v t="$t" -v c="$c" '
+    BEGIN { n = split(ENVIRON["EXPECTED_REDIRECTS"], a, "\n"); for (i = 1; i <= n; i++) if (a[i] != "") skip[a[i]] = 1 }
     /^-A / { if (t == "nat" && c == "PREROUTING" && ($0 in skip)) next; print; exit }
   ')
   want="-A $c $d $last -j ACCEPT"
