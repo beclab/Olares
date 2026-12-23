@@ -63,6 +63,12 @@ spec:
       expression: >-
         request.namespace in ['default','kube-node-lease','kube-public','kube-system','kubekey-system',
         'kubesphere-controls-system','kubesphere-monitoring-federated','kubesphere-monitoring-system','kubesphere-system']
+    - name: bflMetrics
+      expression: >-
+        (request.namespace == 'kubesphere-system' && request.name == 'olares-bfl-ks-api') ||
+        (request.namespace == 'kubesphere-monitoring-system' && request.name == 'olares-bfl-prometheus')
+    - name: reserved
+      expression: "request.name == 'underlayer-system-np' || variables.bflMetrics"
   validations:
     - expression: >-
         variables.executor
@@ -71,7 +77,11 @@ spec:
             (!has(oldObject.spec.egress) || size(oldObject.spec.egress) == 0))) &&
            (object == null || (object.spec.policyTypes == ['Ingress'] &&
             (!has(object.spec.egress) || size(object.spec.egress) == 0))) &&
-           (variables.underlay ? request.name == 'underlayer-system-np' :
+           (!variables.bflMetrics || oldObject == null ||
+            (has(oldObject.metadata.labels) && has(oldObject.metadata.annotations) &&
+             oldObject.metadata.labels[?'app.kubernetes.io/managed-by'].orValue('') == 'olares-traffic-policy-controller' &&
+             oldObject.metadata.annotations[?'access.olares.io/network-installation'].orValue('') == '{{ $id.uid }}')) &&
+           (variables.underlay ? variables.reserved :
             (variables.managed ||
              (request.operation == 'CREATE' && request.name == 'others-np' &&
               !(request.namespace in ['os-app-access','os-gpu']) &&
@@ -103,7 +113,7 @@ spec:
               oldObject.metadata.labels[?'app.kubernetes.io/managed-by'].orValue('') != 'olares-traffic-policy-controller') &&
              (!has(oldObject.spec.egress) || size(oldObject.spec.egress) == 0))) &&
             (variables.helmPolicy || variables.helmHookDelete)) ||
-           ((variables.underlay ? request.name != 'underlayer-system-np' : !variables.managed) &&
+           ((variables.underlay ? !variables.reserved : !variables.managed) &&
             (object == null || !has(object.metadata.labels) ||
              !('app.kubernetes.io/managed-by' in object.metadata.labels) ||
              object.metadata.labels['app.kubernetes.io/managed-by'] != 'olares-traffic-policy-controller')) ||

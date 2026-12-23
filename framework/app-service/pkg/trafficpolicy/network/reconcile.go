@@ -116,7 +116,9 @@ func (p *Plan) inventory(list *net.NetworkPolicyList) (map[string]*net.NetworkPo
 			}
 			continue
 		}
-		if !owned && (v.Name == wizardPolicy || strings.HasPrefix(v.Name, directPrefix)) {
+		// Only the legacy underlay baseline predates controller ownership.
+		if !owned && (v.Name == wizardPolicy || strings.HasPrefix(v.Name, directPrefix) ||
+			(security.IsUnderLayerNamespace(p.namespace.Name) && v.Name != "underlayer-system-np")) {
 			return nil, fmt.Errorf("foreign network policy %s", v.Name)
 		}
 		if p.policies[v.Name] != nil && (v.Annotations["meta.helm.sh/release-name"] != "" || v.Annotations["helm.sh/hook"] != "") {

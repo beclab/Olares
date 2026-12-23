@@ -7,9 +7,6 @@ spec:
   - from:
     - namespaceSelector:
         matchLabels:
-          bytetrade.io/ns-type: user-internal
-    - namespaceSelector:
-        matchLabels:
           bytetrade.io/ns-type: system
   podSelector: {}
   policyTypes:
