@@ -31,7 +31,6 @@ spec:
       allowedRoutes:
         namespaces:
           from: All
-    # app-service adds public HTTPS only after a viewer or custom certificate exists.
     - name: l4-mtls
       protocol: HTTPS
       port: 8443

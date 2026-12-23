@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/beclab/Olares/framework/app-service/pkg/gateway/meshinagent"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -42,6 +43,14 @@ func (r *CustomDomainTLSReconciler) Reconcile(ctx context.Context, req reconcile
 		return reconcile.Result{}, nil
 	}
 
+	// Rotate a certificate still referenced by a legacy listener during
+	// upgrade, but never start new public TLS distribution in Entry mode.
+	if meshinagent.HTTPOnly() {
+		needed, err := legacyGatewayReference(ctx, r.Client, customDomainTLSName(req.Name))
+		if err != nil || !needed {
+			return reconcile.Result{}, err
+		}
+	}
 	cm := &corev1.ConfigMap{}
 	if err := r.Client.Get(ctx, req.NamespacedName, cm); err != nil {
 		if apierrors.IsNotFound(err) {
