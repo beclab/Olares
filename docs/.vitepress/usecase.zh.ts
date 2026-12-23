@@ -425,6 +425,10 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
                   text: "MiniMax H3",
                   link: "/zh/use-cases/minimax-h3",
                 },
+                {
+                  text: "OpenTV",
+                  link: "/zh/use-cases/opentv",
+                },
                 /*{
                   text: "Duix.Avatar",
                   link: "/zh/use-cases/duix-avatar",
