@@ -8,6 +8,7 @@ import (
 
 	"github.com/beclab/Olares/framework/app-service/pkg/apiserver/api"
 	"github.com/beclab/Olares/framework/app-service/pkg/constants"
+	"github.com/beclab/Olares/framework/app-service/pkg/gateway/routecontrol"
 	"github.com/beclab/Olares/framework/app-service/pkg/prometheus"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/users"
@@ -342,16 +343,25 @@ func (h *Handler) userStatus(req *restful.Request, resp *restful.Response) {
 		return
 	}
 	var address string
-	if isEphemeral {
-		address = fmt.Sprintf("wizard-%s.%s", username, zone)
+	state := string(user.Status.State)
+	if isEphemeral && state == "Created" && !getWizardComplete(&user) {
+		host := fmt.Sprintf("wizard-%s.%s", username, zone)
+		if _, managed := os.LookupEnv("TRAFFIC_ENTRY_UID"); !managed || routecontrol.WizardReady(req.Request.Context(), h.identityReader, username, host) {
+			address = host
+		} else {
+			// Older Settings clients display the link immediately on Created.
+			// Preserve the persisted user state while the entry converges.
+			state = "Creating"
+		}
 	}
 
 	resp.WriteAsJson(map[string]interface{}{
 		"code": 200,
 		"data": map[string]interface{}{
-			"name":    username,
-			"status":  user.Status.State,
-			"message": user.Status.Reason,
+			"name":        username,
+			"status":      state,
+			"wizardReady": address != "",
+			"message":     user.Status.Reason,
 			"address": map[string]string{
 				"wizard": address,
 			},
