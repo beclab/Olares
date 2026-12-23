@@ -1,6 +1,6 @@
 schemaVersion: 2
 grants:
   app-service-api: [desktop-read-system-envs]
-  bfl-app-list: [bfl-list-own-apps]
+  bfl-app-list: [bfl-list-own-apps, bfl-application-operations]
   desktop-operations: [desktop-operations, market-progress]
   platform-app-api: [market-application-api, gateway-application-api]

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	"bytetrade.io/web3os/bfl/pkg/constants"
@@ -78,6 +79,28 @@ func NewAppServiceClient() *Client {
 }
 
 func (c *Client) url(templ string, a ...any) string {
+	if _, mesh := os.LookupEnv("TRAFFIC_BFL_LIST"); mesh {
+		for _, arg := range a {
+			v, ok := arg.(string)
+			if !ok || v == "" || v == "." || v == ".." || strings.ContainsAny(v, "/%?#;\\") {
+				return ""
+			}
+		}
+		switch templ {
+		case AppServiceAppProviderRegistryListTempl:
+			templ = "http://%s:%s/app-service/v1/providers/%s"
+		case AppServiceAppSubjectListTempl:
+			templ = "http://%s:%s/app-service/v1/subjects/%s"
+		case AppServiceUserMetricsURLTempl:
+			if len(a) != 1 || a[0] != constants.Username {
+				return ""
+			}
+			templ = "http://%s:%s/app-service/v1/metrics"
+			a = nil
+		}
+		templ = strings.Replace(templ, "/app-service/v1/", "/app-service/v1/tenant/", 1)
+		return fmt.Sprintf(templ, append([]any{"app-service.os-framework.svc.cluster.local", "6755"}, a...)...)
+	}
 	appServiceHost := os.Getenv(AppServiceHostEnv)
 	appServicePort := os.Getenv(AppServicePortEnv)
 	return fmt.Sprintf(templ, append([]any{appServiceHost, appServicePort}, a...)...)
@@ -93,17 +116,15 @@ func (c *Client) ListAppInfosByUser(user string) ([]*AppInfo, error) {
 }
 
 func (c *Client) FetchUserAppList(user string) ([]appv1.Application, error) {
-	if enabled, present := os.LookupEnv("TRAFFIC_BFL_LIST"); present {
-		if enabled != "true" || user == "" || user != constants.Username || os.Getenv("OLARES_MESH_NAMESPACE") != "os-mesh" {
+	if _, present := os.LookupEnv("TRAFFIC_BFL_LIST"); present {
+		if user == "" || user != constants.Username {
 			return nil, fmt.Errorf("unverified BFL application list caller")
 		}
-		req, err := http.NewRequest(http.MethodGet, "http://app-service.os-framework.svc.cluster.local:6755/app-service/v1/tenant/apps", nil)
+		req, err := http.NewRequest(http.MethodGet, c.url(AppServiceListURLTempl), nil)
 		if err != nil {
 			return nil, err
 		}
-		req.Header.Set("L5d-Require-Id", "app-service-runtime.os-framework.serviceaccount.identity.os-mesh.cluster.local")
-		direct := http.Client{Timeout: c.httpClient.Timeout, Transport: c.httpClient.Transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-		return applicationList(direct.Do(req))
+		return applicationList(c.send(req, ""))
 	}
 	return applicationList(c.doHttpGetResponse(c.url(AppServiceUserAppListURLTempl, user), ""))
 }
