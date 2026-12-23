@@ -125,12 +125,12 @@ func sharedBackend(ctx context.Context, c client.Reader, r *srr.SharedRouteRegis
 	if svc.Spec.Type != core.ServiceTypeClusterIP || svc.UID == "" || svc.DeletionTimestamp != nil || len(svc.Spec.Selector) == 0 || svc.Spec.PublishNotReadyAddresses {
 		return false, nil
 	}
-	return meshedEndpoints(ctx, c, &svc)
+	return meshedEndpoints(ctx, c, &svc, r.Spec.Upstream)
 }
 
 // Check every address, including terminating or not-yet-ready replicas. A
 // selector alone cannot vouch for manually supplied EndpointSlices.
-func meshedEndpoints(ctx context.Context, c client.Reader, svc *core.Service) (bool, error) {
+func meshedEndpoints(ctx context.Context, c client.Reader, svc *core.Service, upstream srr.UpstreamRef) (bool, error) {
 	var pods core.PodList
 	if err := c.List(ctx, &pods, client.InNamespace(svc.Namespace), client.MatchingLabels(svc.Spec.Selector)); err != nil {
 		return false, err
@@ -141,7 +141,7 @@ func meshedEndpoints(ctx context.Context, c client.Reader, svc *core.Service) (b
 	byID := map[types.UID]*core.Pod{}
 	for i := range pods.Items {
 		p := &pods.Items[i]
-		if !access.ReadyProxy(p) {
+		if !access.ReadySharedProxy(p, 0) {
 			return false, nil
 		}
 		byID[p.UID] = p
@@ -159,6 +159,7 @@ func meshedEndpoints(ctx context.Context, c client.Reader, svc *core.Service) (b
 		if !meta.IsControlledBy(s, svc) || s.DeletionTimestamp != nil {
 			return false, nil
 		}
+		port := sharedEndpointPort(svc, upstream, s)
 		for _, ep := range s.Endpoints {
 			ref := ep.TargetRef
 			if ref == nil || ref.Kind != "Pod" || ref.Namespace != svc.Namespace || len(ep.Addresses) == 0 {
@@ -166,6 +167,9 @@ func meshedEndpoints(ctx context.Context, c client.Reader, svc *core.Service) (b
 			}
 			p := byID[ref.UID]
 			if p == nil || p.Name != ref.Name {
+				return false, nil
+			}
+			if p.Annotations["config.linkerd.io/skip-inbound-ports"] != "" && !access.ReadySharedProxy(p, port) {
 				return false, nil
 			}
 			for _, addr := range ep.Addresses {
@@ -184,4 +188,33 @@ func meshedEndpoints(ctx context.Context, c client.Reader, svc *core.Service) (b
 		}
 	}
 	return ready, nil
+}
+
+// EndpointSlice names refer to Service ports. The intercepted port can
+// differ from the Service port and can vary between named-port replicas.
+func sharedEndpointPort(svc *core.Service, upstream srr.UpstreamRef, slice *discovery.EndpointSlice) int32 {
+	for _, sp := range svc.Spec.Ports {
+		if sp.Protocol != core.ProtocolTCP || (upstream.Port > 0 && sp.Port != upstream.Port) ||
+			(upstream.Port == 0 && (upstream.PortName == "" || sp.Name != upstream.PortName)) {
+			continue
+		}
+		var port int32
+		for _, ep := range slice.Ports {
+			name := ""
+			if ep.Name != nil {
+				name = *ep.Name
+			}
+			if name != sp.Name || ep.Protocol != nil && *ep.Protocol != core.ProtocolTCP {
+				continue
+			}
+			if port != 0 || ep.Port == nil || *ep.Port < 1 || *ep.Port > 65535 {
+				return -1
+			}
+			port = *ep.Port
+		}
+		if port > 0 && (sp.TargetPort.IntVal == 0 || sp.TargetPort.IntVal == port) {
+			return port
+		}
+	}
+	return -1
 }

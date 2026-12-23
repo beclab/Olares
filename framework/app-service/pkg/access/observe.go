@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strconv"
+	"strings"
 
 	core "k8s.io/api/core/v1"
 	discovery "k8s.io/api/discovery/v1"
@@ -18,14 +20,53 @@ import (
 // native sidecars. A Pod UID alone survives a proxy restart.
 type Evidence map[types.UID]string
 
-// ReadyProxy checks a shared backend's Pod and its injected Linkerd proxy.
+// ReadyProxy requires full interception for a protected backend.
 func ReadyProxy(p *core.Pod) bool { return p != nil && Evidence(nil).receiverReady(p) }
+
+// ReadySharedProxy checks the actual EndpointSlice port used by a shared
+// HTTP route. An unresolved port cannot attest to coverage if ingress skips exist.
+func ReadySharedProxy(p *core.Pod, port int32) bool {
+	return p != nil && podReady(p) && applicationPorts(p, port, 0, 0) && Evidence(nil).runningProxy(p)
+}
+
+// Application charts may opt individual ports out of interception. This
+// never qualifies a skipped port for a grant or relaxes a platform binding.
+func applicationPorts(p *core.Pod, inbound, service, target int32) bool {
+	a := p.Annotations
+	if a["config.linkerd.io/opaque-ports"] != "" || a["config.linkerd.io/skip-subnets"] != "" {
+		return false
+	}
+	for _, direction := range []string{"inbound", "outbound"} {
+		raw := a["config.linkerd.io/skip-"+direction+"-ports"]
+		if raw == "" {
+			continue
+		}
+		if len(raw) > 384 || direction == "inbound" && inbound < 0 {
+			return false
+		}
+		for item := range strings.SplitSeq(raw, ",") {
+			port, err := strconv.ParseUint(item, 10, 16)
+			if err != nil || port == 0 || item[0] == '0' || port == 4140 || port == 4143 || port == 4190 || port == 4191 {
+				return false
+			}
+			if direction == "inbound" && int32(port) == inbound ||
+				direction == "outbound" && (int32(port) == service || int32(port) == target) {
+				return false
+			}
+		}
+	}
+	return true
+}
 
 func (e Evidence) receiverReady(p *core.Pod) bool {
 	return podReady(p) && e.proxyReady(p)
 }
 
 func (e Evidence) proxyReady(p *core.Pod) bool {
+	return !bypassesProxy(p) && e.runningProxy(p)
+}
+
+func (e Evidence) runningProxy(p *core.Pod) bool {
 	if e == nil {
 		// Admission reserves the workload and its account. Verify actual injected
 		// proxy configuration and the live container, including native sidecars.
@@ -42,9 +83,6 @@ func (e Evidence) proxyReady(p *core.Pod) bool {
 		}
 	}
 	if e != nil && e[p.UID] == "" || p.Labels["linkerd.io/control-plane-ns"] != "os-mesh" || p.Spec.HostNetwork || p.DeletionTimestamp != nil {
-		return false
-	}
-	if bypassesProxy(p) {
 		return false
 	}
 	ready := func(s core.ContainerStatus) bool {
@@ -108,6 +146,17 @@ func (i Instance) controls(ctx context.Context, k kubernetes.Interface, p *core.
 	}
 	sts, err := apps.StatefulSets(i.Namespace).Get(ctx, owner.Name, metav1.GetOptions{})
 	return err == nil && sts.UID == i.WorkloadUID && sts.DeletionTimestamp == nil, absent(err, "apps", "statefulsets", owner.Name)
+}
+
+// ObserveApplication is limited to approved AppAccessRequests. System
+// grants and capability providers always require complete interception.
+func (i Instance) ObserveApplication(ctx context.Context, k kubernetes.Interface, selector map[string]string, e Evidence, dst Receiver) (Endpoints, bool, error) {
+	if i.NamespaceType != "" || dst.Port <= 0 || dst.TargetPort <= 0 {
+		return Endpoints{}, false, nil
+	}
+	return i.observe(ctx, k, selector, func(p *core.Pod) bool {
+		return applicationPorts(p, 0, dst.Port, dst.TargetPort) && e.runningProxy(p)
+	})
 }
 
 // Observe verifies a caller. Its proxy must be ready, but the application
