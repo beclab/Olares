@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -232,24 +233,46 @@ func RegenerateCorefile(ctx context.Context, kubeClient kubernetes.Interface, dy
 		klog.V(2).Infof("skip shared incluster templates, app-gateway-data ClusterIP unavailable: %v", gatewayDataIPErr)
 	}
 
+	var managedApps *unstructured.UnstructuredList
+	if managedEntry() {
+		managedApps, err = dynamicClient.Resource(application.GVR).List(ctx, metav1.ListOptions{})
+		if err != nil {
+			return fmt.Errorf("load managed applications: %w", err)
+		}
+		if managedApps.GetContinue() != "" {
+			return fmt.Errorf("partial application inventory")
+		}
+	}
 	var sharedInclusterTemplatePlugins []*corefile.Plugin
 	if inClusterGatewayEnabled(ctx, dynamicClient) {
-		srrEntrances, err := sharedInclusterEntrancesFromCluster(ctx, kubeClient, dynamicClient)
+		srrEntrances, aliases, err := sharedInclusterEntrancesFromCluster(ctx, kubeClient, dynamicClient, managedApps)
 		if err != nil {
+			if managedEntry() {
+				return fmt.Errorf("load managed Shared DNS: %w", err)
+			}
 			// degrade: skip shared templates, keep regenerating the rest.
 			// A transient SRR list failure (e.g. RBAC lag, informer thrash)
 			// must not freeze the whole Corefile. Leave the shared template
 			// plugins nil so user wildcard and other zones still update this
 			// round; the shared enhancement converges on the next reconcile.
 			klog.Errorf("degrade: skip shared incluster templates, list SRR error: %v", err)
-		} else if gatewayDataIP != "" {
-			sharedInclusterTemplatePlugins = buildSharedInclusterTemplates(srrEntrances, gatewayDataIP, userList.Items)
+		} else {
+			if gatewayDataIP != "" {
+				sharedInclusterTemplatePlugins = buildSharedInclusterTemplates(srrEntrances, gatewayDataIP, userList.Items)
+			} else if managedEntry() && len(srrEntrances) > 0 {
+				return fmt.Errorf("waiting for app-gateway-data address")
+			}
+			if len(aliases) > 0 && ingressIp != "" {
+				sharedInclusterTemplatePlugins = append(sharedInclusterTemplatePlugins, addressTemplates(aliases, ingressIp)...)
+			}
 		}
+	} else if managedEntry() {
+		klog.Warning("Shared DNS disabled by inClusterGatewayEnabled=false")
 	} else {
 		klog.V(2).Info("skip shared incluster CoreDNS templates: inClusterGatewayEnabled=false")
 	}
 
-	v2DirectSharedTemplatePlugins, v2Err := v2DirectSharedTemplatesFromCluster(ctx, kubeClient, dynamicClient, userList.Items)
+	v2DirectSharedTemplatePlugins, v2Err := v2DirectSharedTemplates(ctx, kubeClient, dynamicClient, userList.Items, managedApps)
 	if v2Err != nil {
 		klog.Errorf("degrade: skip v2 direct shared templates, scan applications error: %v", v2Err)
 	}
@@ -558,6 +581,13 @@ func getUserIngressIP(ctx context.Context, kubeClient kubernetes.Interface) (str
 		klog.Error("get l4 pod error, ", err)
 		return "", err
 	}
+	if managedEntry() {
+		control, err := kubeClient.CoreV1().Namespaces().Get(ctx, "os-app-access", metav1.GetOptions{})
+		if err != nil {
+			return "", err
+		}
+		return readyEntryIP(pods.Items, control.Annotations["access.olares.io/entry-hosts"])
+	}
 	if len(pods.Items) == 0 {
 		klog.Info("no l4 proxy pod found, users are not initialized yet")
 		return "", nil
@@ -758,8 +788,12 @@ func buildSharedInclusterTemplates(entrances []SharedInclusterEntrance, gatewayD
 	if len(matches) == 0 {
 		return nil
 	}
-	sort.Strings(matches)
+	return addressTemplates(matches, gatewayDataIP)
+}
 
+func addressTemplates(matches []string, gatewayDataIP string) []*corefile.Plugin {
+	sort.Strings(matches)
+	matches = slices.Compact(matches)
 	plugins := make([]*corefile.Plugin, 0, len(matches))
 	for _, match := range matches {
 		answerArg := `"{{ .Name }} 15 IN A ` + gatewayDataIP + `"`
@@ -890,16 +924,24 @@ func sharedInclusterEntrancesFromCluster(
 	ctx context.Context,
 	kubeClient kubernetes.Interface,
 	dynamicClient dynamic.Interface,
-) ([]SharedInclusterEntrance, error) {
+	apps *unstructured.UnstructuredList,
+) ([]SharedInclusterEntrance, []string, error) {
 	passthrough, err := namespacesWithDNSPassthrough(ctx, kubeClient)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	srrList, err := dynamicClient.Resource(sharedRouteRegistryGVR).List(ctx, metav1.ListOptions{})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return sharedInclusterEntrancesFromSRRItems(srrList.Items, passthrough), nil
+	var aliases []string
+	if apps != nil {
+		if srrList.GetContinue() != "" {
+			return nil, nil, fmt.Errorf("partial route inventory")
+		}
+		srrList.Items, aliases = managedDNSRoutes(srrList.Items, apps.Items, passthrough)
+	}
+	return sharedInclusterEntrancesFromSRRItems(srrList.Items, passthrough), aliases, nil
 }
 
 func normalizeReloadInDefaultPlugins(defaultPlugins []*corefile.Plugin) []*corefile.Plugin {
@@ -991,6 +1033,10 @@ func v2DirectSharedTemplatesFromCluster(
 	dynamicClient dynamic.Interface,
 	users []unstructured.Unstructured,
 ) ([]*corefile.Plugin, error) {
+	return v2DirectSharedTemplates(ctx, kubeClient, dynamicClient, users, nil)
+}
+
+func v2DirectSharedTemplates(ctx context.Context, kubeClient kubernetes.Interface, dynamicClient dynamic.Interface, users []unstructured.Unstructured, appList *unstructured.UnstructuredList) ([]*corefile.Plugin, error) {
 	if len(users) == 0 {
 		klog.Info("no users found, skip adding shared entrance dns records")
 		return nil, nil
@@ -1009,10 +1055,12 @@ func v2DirectSharedTemplatesFromCluster(
 	tokens[0] = "shared"
 	sharedZone := strings.Join(tokens, ".")
 
-	appList, err := dynamicClient.Resource(application.GVR).List(ctx, metav1.ListOptions{})
-	if err != nil {
-		klog.Error("get applications error, ", err)
-		return nil, err
+	if appList == nil {
+		var err error
+		appList, err = dynamicClient.Resource(application.GVR).List(ctx, metav1.ListOptions{})
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	nsList, err := kubeClient.CoreV1().Namespaces().List(ctx, metav1.ListOptions{})
@@ -1222,10 +1270,10 @@ type CorefileSRRSubscriber struct {
 }
 
 func (s *CorefileSRRSubscriber) HandleEvent() cache.ResourceEventHandler {
-	enqueue := func(obj interface{}) {
+	enqueue := func(_ interface{}) {
 		s.Watchers.Enqueue(EnqueueObj{
 			Subscribe: s,
-			Obj:       obj,
+			Obj:       "corefile",
 			Action:    UPDATE,
 		})
 	}
@@ -1249,5 +1297,11 @@ func RegisterCorefileSRRWatcher(w *Watchers, kubeClient kubernetes.Interface, dy
 		kubeClient:    kubeClient,
 		dynamicClient: dynamicClient,
 	}
-	return AddToWatchers[unstructured.Unstructured](w, sharedRouteRegistryGVR, sub.HandleEvent())
+	if managedEntry() {
+		if err := watchEntryDNS(w, sub); err != nil {
+			return err
+		}
+	}
+	_, err := w.informerFactory.ForResource(sharedRouteRegistryGVR).Informer().AddEventHandler(sub.HandleEvent())
+	return err
 }

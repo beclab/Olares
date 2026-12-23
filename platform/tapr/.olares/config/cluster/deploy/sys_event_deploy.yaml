@@ -114,6 +114,11 @@ spec:
                   expirationSeconds: 600
       containers:
       - name: tapr-sysevent
+        {{- if .Values.trafficMiddleware }}
+        env:
+        - name: TRAFFIC_ENTRY_MTLS
+          value: "true"
+        {{- end }}
         volumeMounts:
           - name: vault-identity
             mountPath: /var/run/olares/vault
