@@ -54,6 +54,14 @@ const (
 	ExistCluster = "existing"
 )
 
+func defaultEtcdName(host connector.Host) string {
+	return "etcd-" + host.GetName()
+}
+
+func (cluster *EtcdCluster) addPeer(host connector.Host, name string) {
+	cluster.peerAddresses = append(cluster.peerAddresses, fmt.Sprintf("%s=https://%s:2380", name, host.GetInternalAddress()))
+}
+
 type GetStatus struct {
 	common.KubeAction
 }
@@ -85,17 +93,17 @@ func (g *GetStatus) Execute(runtime connector.Runtime) error {
 
 		if v, ok := g.PipelineCache.Get(common.ETCDCluster); ok {
 			c := v.(*EtcdCluster)
-			c.peerAddresses = append(c.peerAddresses, fmt.Sprintf("%s=https://%s:2380", etcdName, host.GetInternalAddress()))
+			c.addPeer(host, etcdName)
 			c.clusterExist = true
 			// type: *EtcdCluster
 			g.PipelineCache.Set(common.ETCDCluster, c)
 		} else {
-			cluster.peerAddresses = append(cluster.peerAddresses, fmt.Sprintf("%s=https://%s:2380", etcdName, host.GetInternalAddress()))
+			cluster.addPeer(host, etcdName)
 			cluster.clusterExist = true
 			g.PipelineCache.Set(common.ETCDCluster, cluster)
 		}
 	} else {
-		host.GetCache().Set(common.ETCDName, fmt.Sprintf("etcd-%s", host.GetName()))
+		host.GetCache().Set(common.ETCDName, defaultEtcdName(host))
 		host.GetCache().Set(common.ETCDExist, false)
 
 		if _, ok := g.PipelineCache.Get(common.ETCDCluster); !ok {
@@ -227,22 +235,12 @@ func (g *GenerateConfig) Execute(runtime connector.Runtime) error {
 	if v, ok := g.PipelineCache.Get(common.ETCDCluster); ok {
 		cluster := v.(*EtcdCluster)
 
-		cluster.peerAddresses = append(cluster.peerAddresses, fmt.Sprintf("%s=https://%s:2380", etcdName, host.GetInternalAddress()))
+		cluster.addPeer(host, etcdName)
 		g.PipelineCache.Set(common.ETCDCluster, cluster)
 
-		if !cluster.clusterExist {
-			if err := refreshConfig(runtime, cluster.peerAddresses, NewCluster, etcdName); err != nil {
-				return err
-			}
-		} else {
-			if err := refreshConfig(runtime, cluster.peerAddresses, ExistCluster, etcdName); err != nil {
-				return err
-			}
-		}
-		return nil
-	} else {
-		return errors.New("get etcd cluster status by pipeline cache failed")
+		return cluster.refreshConfig(runtime, g.KubeConf, etcdName, false)
 	}
+	return errors.New("get etcd cluster status by pipeline cache failed")
 }
 
 type RefreshConfig struct {
@@ -260,33 +258,39 @@ func (r *RefreshConfig) Execute(runtime connector.Runtime) error {
 	if v, ok := r.PipelineCache.Get(common.ETCDCluster); ok {
 		cluster := v.(*EtcdCluster)
 
-		if r.ToExisting {
-			if err := refreshConfig(runtime, cluster.peerAddresses, ExistCluster, etcdName); err != nil {
-				return err
-			}
-			return nil
-		}
-
-		if !cluster.clusterExist {
-			if err := refreshConfig(runtime, cluster.peerAddresses, NewCluster, etcdName); err != nil {
-				return err
-			}
-		} else {
-			if err := refreshConfig(runtime, cluster.peerAddresses, ExistCluster, etcdName); err != nil {
-				return err
-			}
-		}
-		return nil
+		return cluster.refreshConfig(runtime, r.KubeConf, etcdName, r.ToExisting)
 	}
 	return errors.New("get etcd cluster status by pipeline cache failed")
 }
 
-func refreshConfig(runtime connector.Runtime, endpoints []string, state, etcdName string) error {
-	host := runtime.RemoteHost()
+func etcdServiceTemplate(conf *common.KubeConf) *action.Template {
+	return &action.Template{
+		Name:     "GenerateETCDService",
+		Template: templates.ETCDService,
+		Dst:      "/etc/systemd/system/etcd.service",
+		Data:     util.Data{"IsK3s": conf.Cluster.Kubernetes.Type == common.K3s},
+	}
+}
 
-	UnsupportedArch := false
-	if host.GetArch() != "amd64" {
-		UnsupportedArch = true
+// RegenerateConfig rewrites the installed node's etcd environment and unit without the install cache.
+type RegenerateConfig struct{ common.KubeAction }
+
+func (r *RegenerateConfig) Execute(runtime connector.Runtime) error {
+	host := runtime.RemoteHost()
+	name := defaultEtcdName(host)
+	cluster := &EtcdCluster{}
+	cluster.addPeer(host, name)
+	if err := cluster.refreshConfig(runtime, r.KubeConf, name, true); err != nil {
+		return err
+	}
+	return etcdServiceTemplate(r.KubeConf).Execute(runtime)
+}
+
+func (cluster *EtcdCluster) refreshConfig(runtime connector.Runtime, conf *common.KubeConf, etcdName string, toExisting bool) error {
+	host := runtime.RemoteHost()
+	state := NewCluster
+	if cluster.clusterExist || toExisting {
+		state = ExistCluster
 	}
 
 	templateAction := action.Template{
@@ -299,8 +303,9 @@ func refreshConfig(runtime connector.Runtime, endpoints []string, state, etcdNam
 			"Ip":              host.GetInternalAddress(),
 			"Hostname":        host.GetName(),
 			"State":           state,
-			"peerAddresses":   strings.Join(endpoints, ","),
-			"UnsupportedArch": UnsupportedArch,
+			"peerAddresses":   strings.Join(cluster.peerAddresses, ","),
+			"IsK3s":           conf.Cluster.Kubernetes.Type == common.K3s,
+			"UnsupportedArch": host.GetArch() != "amd64",
 			"Arch":            host.GetArch(),
 		},
 	}

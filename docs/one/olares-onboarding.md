@@ -27,19 +27,15 @@ Preparation depends on your starting point. Find yours in the following table.
 
 | Starting point | <nobr>What's preinstalled</nobr> | Next step |
 | --- | --- | --- |
-| Olares One v1.12.7 factory image<br>(new device) | <ul><li>Lares</li><li>Router</li><li><nobr>Qwen3.8-27B (llama.cpp)</nobr></li></ul> | Open Lares and start. |
-| <ul><li>Self-hosted Olares v1.12.7<br>(fresh install or upgrade)</li> <li><nobr>Olares One upgraded to v1.12.7</nobr></li></ul> | None | Install Router, Lares, and Qwen3.8-27B (llama.cpp) from Market. |
-
-:::warning Important: Run one task at a time
-When running Qwen3.8-27B (llama.cpp) on Olares One, we recommend running only one request at a time to ensure the best experience with the 100K context window and model precision.
-:::
+| Olares One v1.12.7 factory image<br>(new device) | <ul><li>Lares</li><li>Router</li><li><nobr>Qwen3.8-27B (llama.cpp)</nobr></li></ul> | Install Glimmer 1.5 NVFP4 (Basalt) from Market for this guide. |
+| <ul><li>Self-hosted Olares v1.12.7<br>(fresh install or upgrade)</li> <li><nobr>Olares One upgraded to v1.12.7</nobr></li></ul> | None | Install Router, Lares, and [Glimmer 1.5 NVFP4 (Basalt)](https://www.olares.com/market/app/market.olares/basaltmuseglimmer15nvfp4) from Market. |
 
 ## Step 2: Start your first Lares conversation
 
 1. Open Lares from the Launchpad.
 2. Keep the default workspace, or select another one.
 3. Keep the default write permission, or choose read-only or full access.
-4. Check that the Qwen3.8-27B model is selected.
+4. Check that the Muse Glimmer 1.5 model is selected.
 
     ![Lares chat interface](/images/one/lares-chat1.png#bordered)
 

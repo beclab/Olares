@@ -84,6 +84,27 @@ func TestGenEntranceURLPreservesCustomThirdLevelDomain(t *testing.T) {
 	}
 }
 
+func TestGenEntranceURLWithAddedDevEntrance(t *testing.T) {
+	restore := withMockZone("one.example.com")
+	defer restore()
+	app := &Application{Spec: ApplicationSpec{
+		Appid: "ff9b1299", Owner: "one",
+		Entrances: []Entrance{{Name: "terminal"}},
+		Settings: map[string]string{
+			"addedEntrances": `[{"name":"dev-1455","type":"dev","port":1455,"invisible":true}]`,
+		},
+	}}
+	view := app.DeepCopy()
+	view.Spec.Entrances = app.EffectiveEntrances(app.Spec.Owner)
+	got, err := GenEntranceURL(context.Background(), view)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0].URL != "ff9b1299.one.example.com" || got[1].URL != "ff9b1299-1455.one.example.com" {
+		t.Fatalf("unexpected effective entrance URLs: %+v", got)
+	}
+}
+
 func TestApplicationConfigGenURLPassesAppID(t *testing.T) {
 	restore := withMockZone("alice.olares.com")
 	defer restore()

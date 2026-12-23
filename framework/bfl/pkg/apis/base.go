@@ -72,29 +72,22 @@ func (h *Base) GetAppListAndServicePort(req *restful.Request, appService *app_se
 		for k := range apps[i].Entrances {
 			e := apps[i].Entrances[k]
 			apiEntrances[k] = &appv1alpha1.Entrance{
-				Name:       e.Name,
-				Icon:       e.Icon,
-				Title:      e.Title,
-				AuthLevel:  e.AuthLevel,
-				Invisible:  e.Invisible,
-				URL:        e.URL,
-				OpenMethod: e.OpenMethod,
+				Name: e.Name,
+				Type: e.Type,
+				Port: e.Port,
 			}
 		}
 
-		// return all entrances, let the frontend filter invisible or not
-		// filteredEntrances := make([]app_service.Entrance, 0)
+		prefixes := appv1alpha1.EffectiveEntrancePrefixes(apiEntrances, app.ID)
+		// Return every entrance so the frontend can apply visibility rules.
 		for j := range apps[i].Entrances {
-			apps[i].Entrances[j].ID = appv1alpha1.ResolveEntranceIDWithDefaultThirdLevelDomainOverride(apiEntrances, j, app.ID, appDomainConfigs)
-			apps[i].Entrances[j].URL = appURLMulti(app.Name, app.ID, j, apiEntrances, appDomainConfigs)
-			if apps[i].Entrances[j].Icon == "" {
-				apps[i].Entrances[j].Icon = app.Icon
+			entrance := &apps[i].Entrances[j]
+			entrance.ID = appv1alpha1.ApplyDefaultThirdLevelDomainOverride(entrance.Name, prefixes[j], appDomainConfigs)
+			entrance.URL = appURLMulti(app.Name, entrance.ID)
+			if entrance.Icon == "" {
+				entrance.Icon = app.Icon
 			}
-			// if !apps[i].Entrances[j].Invisible {
-			// 	filteredEntrances = append(filteredEntrances, apps[i].Entrances[j])
-			// }
 		}
-		//		apps[i].Entrances = filteredEntrances
 	}
 
 	return apps, nil

@@ -40,7 +40,7 @@ Pool CLI 是一个基于终端的编码助手，可以帮助你通过自然语�
 
   | 用途 | 模型 | 获取方式 |
   | :--- | :--- | :--- |
-  | 连接本地模型 | Qwen3.8-27B (llama.cpp) | 从 Market 安装 |
+  | 连接本地模型 | [Glimmer 1.5 NVFP4 (Basalt)](https://www.olares.com/market/app/market.olares/basaltmuseglimmer15nvfp4) | 从 Market 安装 |
 
 ## 安装 Pool CLI
 
@@ -105,11 +105,11 @@ Pool CLI 是一个基于终端的编码助手，可以帮助你通过自然语�
 
 ### 使用本地模型连接
 
-使用此方法可以通过 Qwen3.8-27B 完全离线运行 Pool CLI。
+使用此方法可以通过 Muse Glimmer 1.5 完全离线运行 Pool CLI。
 
 #### 获取模型连接信息
 
-1. 从启动台打开 Router。在 **Default models** 页面将 Qwen3.8-27B (llama.cpp) 设为默认聊天模型，等待 `default-chat` 显示 **Callable**。
+1. 从启动台打开 Router。在 **Default models** 页面将 Glimmer 1.5 NVFP4 (Basalt) 设为默认聊天模型，等待 `default-chat` 显示 **Callable**。
 2. <!--@include: ../reusables/ai-service-connections.md#router-openai-base-url-->
 
 #### 配置 Pool CLI

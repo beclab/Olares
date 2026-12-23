@@ -313,7 +313,7 @@ func (h *Handler) commitStopForBoundApps(ctx context.Context, apps []stoppableAp
 			patched.Annotations[api.AppStopAllKey] = fmt.Sprintf("%t", a.managesSharedServer)
 			patched.Annotations[api.AppStopReasonKey] = constants.AppStopByUser
 			patched.Annotations[api.AppStopMessageKey] = fmt.Sprintf("app %s was stopped before compute device mode switch", a.appName)
-			patched.Annotations, _ = stampDurableOperationRequest(patched.Annotations)
+			patched.Annotations, _ = stampDurableOperationRequest(patched.Annotations, nil)
 			if err := h.ctrlClient.Patch(ctx, patched, client.MergeFrom(base)); err != nil {
 				return stopped, err
 			}

@@ -22,7 +22,7 @@ Dify 是一个 AI 应用开发平台。它是 Olares 集成的关键开源项目
 
 ## 开始之前
 
-- 从应用市场安装 Qwen3.8-27B (llama.cpp)。
+- 从应用市场安装 [Glimmer 1.5 NVFP4 (Basalt)](https://www.olares.com/market/app/market.olares/basaltmuseglimmer15nvfp4)。
 
 ## 安装 Dify
 :::info
@@ -44,7 +44,7 @@ Dify 是一个 AI 应用开发平台。它是 Olares 集成的关键开源项目
 
 ### 获取模型连接信息
 
-1. 从启动台打开 Router。在 **Default models** 页面将 Qwen3.8-27B (llama.cpp) 设为默认聊天模型，等待 `default-chat` 显示 **Callable**。
+1. 从启动台打开 Router。在 **Default models** 页面将 Glimmer 1.5 NVFP4 (Basalt) 设为默认聊天模型，等待 `default-chat` 显示 **Callable**。
 2. <!--@include: ../reusables/ai-service-connections.md#router-openai-base-url-->
 
 ### 在 Dify 中配置模型

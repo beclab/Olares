@@ -54,7 +54,7 @@ Keep this token out of chat prompts and shared screenshots.
    ```
 
 4. Click **Save**.
-5. Start a conversation with Qwen3.8-27B (llama.cpp) and [check the music engine](yue2-studio-lares.md#check-the-music-engine).
+5. Start a conversation with [Glimmer 1.5 NVFP4 (Basalt)](https://www.olares.com/market/app/market.olares/basaltmuseglimmer15nvfp4) and [check the music engine](yue2-studio-lares.md#check-the-music-engine).
 
 Token authentication applies to every client that uses this entrance. In another MCP client, add the same `Authorization` header to its Streamable HTTP connection.
 

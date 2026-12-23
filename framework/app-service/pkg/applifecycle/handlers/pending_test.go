@@ -373,7 +373,7 @@ func TestPending_EndToEnd_SlotDrained_ThenAdvances(t *testing.T) {
 	// Use PatchStatus directly (as the completing peer's
 	// Reconcile would).
 	current, _ := h.amStore.Get(context.Background(), "holder")
-	if err := h.amStore.PatchStatus(context.Background(), "holder", current.ResourceVersion,
+	if _, err := h.amStore.PatchStatus(context.Background(), "holder", current.ResourceVersion,
 		ports.StatusPatch{State: appv1.Installing}); err != nil {
 		t.Fatalf("simulate holder advance: %v", err)
 	}

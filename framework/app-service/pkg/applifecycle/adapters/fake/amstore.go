@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	appv1 "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
+	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -120,6 +121,12 @@ func (s *AMStore) Get(_ context.Context, name string) (*appv1.ApplicationManager
 	return am.DeepCopy(), nil
 }
 
+// GetLive implements ports.AMStore. The fake store has one copy of
+// each object, so a live read is the same as Get.
+func (s *AMStore) GetLive(ctx context.Context, name string) (*appv1.ApplicationManager, error) {
+	return s.Get(ctx, name)
+}
+
 // List implements ports.AMStore.
 func (s *AMStore) List(_ context.Context) ([]appv1.ApplicationManager, error) {
 	s.mu.Lock()
@@ -144,38 +151,48 @@ func (s *AMStore) GetApplication(_ context.Context, name string) (*appv1.Applica
 
 // PatchStatus implements ports.AMStore. Applies the patch under
 // optimistic concurrency: returns Conflict if curResourceVersion !=
-// stored RV; returns NotFound if the AM does not exist.
-func (s *AMStore) PatchStatus(_ context.Context, name, curRV string, patch ports.StatusPatch) error {
+// stored RV; returns NotFound if the AM does not exist. A patch that
+// changes no field keeps the ResourceVersion, as the API server does.
+func (s *AMStore) PatchStatus(_ context.Context, name, curRV string, patch ports.StatusPatch) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	am, ok := s.ams[name]
 	if !ok {
-		return newNotFoundAM(name)
+		return curRV, newNotFoundAM(name)
 	}
 	if am.ResourceVersion != curRV {
-		return newConflictAM(name, am.ResourceVersion, curRV)
+		return curRV, newConflictAM(name, am.ResourceVersion, curRV)
 	}
+	before := am.DeepCopy()
 	applyStatusPatch(&am.Status, patch)
-	s.nextRV++
-	am.ResourceVersion = strconv.FormatInt(s.nextRV, 10)
+	s.bumpIfChanged(before, am)
 	s.mutations = append(s.mutations, Mutation{
 		Kind: "PatchStatus", Name: name, StatusPatch: &patch, Snapshot: am.DeepCopy(),
 	})
-	return nil
+	return am.ResourceVersion, nil
+}
+
+func (s *AMStore) bumpIfChanged(before, after *appv1.ApplicationManager) {
+	if equality.Semantic.DeepEqual(before, after) {
+		return
+	}
+	s.nextRV++
+	after.ResourceVersion = strconv.FormatInt(s.nextRV, 10)
 }
 
 // PatchSpecAndAnnotations implements ports.AMStore.
 func (s *AMStore) PatchSpecAndAnnotations(_ context.Context, name, curRV string,
-	spec *ports.SpecPatch, ann *ports.AnnotationPatch) error {
+	spec *ports.SpecPatch, ann *ports.AnnotationPatch) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	am, ok := s.ams[name]
 	if !ok {
-		return newNotFoundAM(name)
+		return curRV, newNotFoundAM(name)
 	}
 	if am.ResourceVersion != curRV {
-		return newConflictAM(name, am.ResourceVersion, curRV)
+		return curRV, newConflictAM(name, am.ResourceVersion, curRV)
 	}
+	before := am.DeepCopy()
 	if spec != nil {
 		if spec.Config != "" {
 			am.Spec.Config = spec.Config
@@ -195,12 +212,11 @@ func (s *AMStore) PatchSpecAndAnnotations(_ context.Context, name, curRV string,
 			delete(am.Annotations, k)
 		}
 	}
-	s.nextRV++
-	am.ResourceVersion = strconv.FormatInt(s.nextRV, 10)
+	s.bumpIfChanged(before, am)
 	s.mutations = append(s.mutations, Mutation{
 		Kind: "PatchSpecAndAnnotations", Name: name, SpecPatch: spec, AnnotationPatch: ann, Snapshot: am.DeepCopy(),
 	})
-	return nil
+	return am.ResourceVersion, nil
 }
 
 // UpdateFull implements ports.AMStore. Requires am.ResourceVersion

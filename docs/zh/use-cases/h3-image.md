@@ -49,9 +49,9 @@ H3 Image 提供 W4A8 和 INT8 两种模型精度。默认使用 W4A8，首次下
 
 你可以直接输入提示词来生成或编辑图片。如果想使用 **AI enhance** 润色提示词，请先通过 Router 接入对话模型。
 
-本教程以 Qwen3.8-27B (llama.cpp) 为例。如果 Router 中已有可用的对话模型，可直接从第 2 步开始。
+本教程以 [Glimmer 1.5 NVFP4 (Basalt)](https://www.olares.com/market/app/market.olares/basaltmuseglimmer15nvfp4) 为例。如果 Router 中已有可用的对话模型，可直接从第 2 步开始。
 
-1. 如需使用示例模型，请在应用市场安装 Qwen3.8-27B (llama.cpp)。打开该应用的模型控制台，等待 **Model** 显示 **Ready**、**Engine** 显示 **Running**。
+1. 如需使用示例模型，请在应用市场安装 Glimmer 1.5 NVFP4 (Basalt)。打开该应用的模型控制台，等待 **Model** 显示 **Ready**、**Engine** 显示 **Running**。
 
    如需其他模型，可在应用市场安装对应的模型应用，或参考[通过引擎基座应用运行本地大模型](./llm-base-apps.md)。
 

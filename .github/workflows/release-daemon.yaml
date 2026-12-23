@@ -69,6 +69,12 @@ jobs:
         env:
           GORELEASER_CURRENT_TAG: ${{ inputs.version }}
           OLARES_RELEASE_ID: ${{ inputs.release-id }}
+          GOPRIVATE: github.com/beclab/oac,github.com/beclab/backup
+          GONOSUMDB: github.com/beclab/oac,github.com/beclab/backup
+          GONOPROXY: github.com/beclab/oac,github.com/beclab/backup
+          GIT_CONFIG_COUNT: "1"
+          GIT_CONFIG_KEY_0: "url.https://x-access-token:${{ secrets.GO_PRIVATE_TOKEN }}@github.com/beclab/.insteadof"
+          GIT_CONFIG_VALUE_0: "https://github.com/beclab/"
         with:
           distribution: goreleaser
           workdir: './daemon'

@@ -42,6 +42,8 @@ type Entrance struct {
 	Invisible  bool   `json:"invisible"`
 	AuthLevel  string `json:"authLevel"`
 	OpenMethod string `json:"openMethod"`
+	Type       string `json:"-"`
+	Port       int32  `json:"-"`
 
 	State   string `json:"state"`
 	Reason  string `json:"reason,omitempty"`

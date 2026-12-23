@@ -60,6 +60,9 @@ const (
 	StudioSource                      = "devbox"
 	ApplicationInstallUserLabel       = "applications.app.bytetrade.io/install_user"
 	BflUserKey                        = "X-Bfl-User"
+	// OperationRequestIDHeader lets a caller choose the durable request ID of
+	// the operation it sends (a UUID); see stampDurableOperationRequest.
+	OperationRequestIDHeader = "X-Operation-Request-Id"
 
 	InstanceIDLabel         = "workflows.argoproj.io/controller-instanceid"
 	WorkflowOwnerLabel      = "workflows.app.bytetrade.io/owner"
@@ -188,8 +191,15 @@ const (
 
 	DependencyTypeSystem = "system"
 	DependencyTypeApp    = "application"
-	AppCacheDirURL       = "http://files-service.os-framework/api/resources/cache/%s/"
 	AppDataDirURL        = "http://files-service.os-framework/api/resources/drive/Data/"
+
+	// AppCacheDeleteURL is the Files endpoint that deletes app cache dirs on
+	// every node in one call, on Files' internal port.
+	AppCacheDeleteURL = "http://files-service.os-framework:8081/api/internal/app-cache/delete"
+	// NoderouteTokenPath is the projected SA token (audience
+	// noderoute/os-framework/files-service) sent to Files; kubelet rotates it.
+	NoderouteTokenPath   = "/var/run/secrets/noderoute/token"
+	NoderouteTokenHeader = "X-Noderoute-Token"
 
 	UserSpaceDirKey   = "userspace_hostpath"
 	UserAppDataDirKey = "appcache_hostpath"

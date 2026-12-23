@@ -284,7 +284,7 @@ func CheckDependencies(ctx context.Context, ctrlClient client.Client, deps []app
 				return unSatisfiedDeps, err
 			}
 
-			if !utils.MatchVersion(terminus.Spec.Version, dep.Version) {
+			if !utils.MatchOlaresVersion(terminus.Spec.Version, dep.Version) {
 				unSatisfiedDeps = append(unSatisfiedDeps, dep)
 				if !checkAll {
 					return unSatisfiedDeps, fmt.Errorf("terminus version %s not match dependency %s", terminus.Spec.Version, dep.Version)

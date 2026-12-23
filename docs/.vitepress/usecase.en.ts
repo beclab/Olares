@@ -56,14 +56,10 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
               collapsed: false,
               items: [
                 {
-                  text: "OpenClaw 2",
+                  text: "OpenClaw",
                   link: "/use-cases/openclaw",
                   collapsed: true,
                   items: [
-                    {
-                      text: "Legacy guide (clawdbot)",
-                      link: "/use-cases/openclaw-1x",
-                    },
                     {
                       text: "Connect using OpenClaw mobile clients",
                       link: "/use-cases/openclaw-mobile",
@@ -108,19 +104,23 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
                   ]
                 },
                 {
-                  text: "Hermes Agent 2",
+                  text: "OpenClaw 2",
+                  link: "/use-cases/openclaw-2",
+                },
+                {
+                  text: "Hermes Agent",
                   link: "/use-cases/hermes",
                   collapsed: true,
                   items: [
-                    {
-                      text: "Legacy guide (hermesagent)",
-                      link: "/use-cases/hermes-1x",
-                    },
                     {
                       text: "Manage LAN computers over SSH",
                       link: "/use-cases/hermes-ssh",
                     },
                   ],
+                },
+                {
+                  text: "Hermes Agent 2",
+                  link: "/use-cases/hermes-agent-2",
                 },
                 {
                   text: "MemPalace",
@@ -427,6 +427,10 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
                 {
                   text: "IndexTTS2",
                   link: "/use-cases/indextts2",
+                },
+                {
+                  text: "Qwen3-TTS",
+                  link: "/use-cases/qwen3-tts",
                 },
                 {
                   text: "Speaches",

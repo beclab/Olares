@@ -13,6 +13,10 @@ import (
 	"time"
 
 	appv1alpha1 "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
+	"github.com/beclab/l4-bfl-proxy/internal/ir"
+	"github.com/beclab/l4-bfl-proxy/internal/message"
+	"github.com/beclab/l4-bfl-proxy/internal/translator"
+	"github.com/stretchr/testify/require"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -294,5 +298,75 @@ func TestListApplicationDetails_NoImplicitHeadscalePublicApp(t *testing.T) {
 	publicApps, _, _, _ := p.listApplicationDetails("alice", nil)
 	if len(publicApps) != 0 {
 		t.Fatalf("publicApps = %v, want empty", publicApps)
+	}
+}
+
+func TestAddedDevEntranceKeepsApplicationRoute(t *testing.T) {
+	const zone = "one.example.com"
+	const namespace = "codex-one"
+	app := nonSharedApp("codex", "ff9b1299", "one", map[string]string{})
+	app.Spec.Namespace = namespace
+	app.Spec.Entrances = []appv1alpha1.Entrance{
+		{Name: "terminal", Host: "terminal", Port: 80, AuthLevel: "public"},
+	}
+	p := &Provider{}
+	tr := translator.New(nil, nil, &translator.Config{SSLServerPort: 443, SSLProxyServerPort: 444})
+	for _, tc := range []struct {
+		name  string
+		podIP string
+	}{
+		{name: "before"},
+		{name: "added", podIP: "10.233.98.171"},
+		{name: "removed"},
+		{name: "reopened in another pod", podIP: "10.233.98.172"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			wantPrefixes := []string{"ff9b1299"}
+			if tc.podIP == "" {
+				delete(app.Spec.Settings, "addedEntrances")
+			} else {
+				added, err := json.Marshal([]appv1alpha1.Entrance{
+					{Name: "dev-1455", Type: "dev", Host: tc.podIP, Port: 1455, AuthLevel: "public"},
+				})
+				require.NoError(t, err)
+				app.Spec.Settings["addedEntrances"] = string(added)
+				wantPrefixes = append(wantPrefixes, "ff9b1299-1455")
+			}
+
+			apps := []*appv1alpha1.Application{app}
+			publicPrefixes, _, _, _ := p.listApplicationDetails("one", apps)
+			require.Equal(t, wantPrefixes, publicPrefixes)
+			user := &message.UserInfo{
+				Name: "one", Namespace: "user-system-one", DenyAll: true,
+				Apps: p.buildAppInfos("one", apps), ServerNameDomains: []string{zone},
+				SSL: &message.SSLConfig{Zone: zone, CertData: "test"},
+			}
+			for _, prefix := range publicPrefixes {
+				user.AllowedDomains = append(user.AllowedDomains, prefix+"."+zone)
+			}
+			xds := tr.Translate(&message.Resources{Users: []*message.UserInfo{user}})
+			require.NotEmpty(t, xds.HTTPListeners)
+			vhosts := map[string]*ir.VirtualHostIR{}
+			for _, vh := range xds.HTTPListeners[0].VirtualHosts {
+				vhosts[vh.Name] = vh
+			}
+			terminal := vhosts["app_one_codex_terminal"]
+			require.NotNil(t, terminal)
+			require.Equal(t, []string{"ff9b1299." + zone, "ff9b1299.one.olares.local"}, terminal.Domains)
+			require.Empty(t, terminal.SourceCIDRs)
+			require.Equal(t, "app_one_codex_terminal", terminal.Routes[0].Cluster)
+
+			dev := vhosts["app_one_codex_dev-1455"]
+			if tc.podIP == "" {
+				require.Nil(t, dev)
+				return
+			}
+			require.NotNil(t, dev)
+			require.Equal(t, []string{"ff9b1299-1455." + zone, "ff9b1299-1455.one.olares.local"}, dev.Domains)
+			require.Empty(t, dev.SourceCIDRs)
+			require.Contains(t, xds.Clusters, &ir.ClusterIR{
+				Name: dev.Routes[0].Cluster, Host: tc.podIP, Port: 1455,
+			})
+		})
 	}
 }

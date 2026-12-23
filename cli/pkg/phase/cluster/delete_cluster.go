@@ -78,10 +78,6 @@ func (p *phaseBuilder) phaseInstall() *phaseBuilder {
 	if p.convert() >= PhaseInstall {
 		// _ = (&kubesphere.GetKubeType{}).Execute(p.runtime)
 
-		p.modules = []module.Module{
-			&precheck.GreetingsModule{},
-		}
-
 		if p.runtime.Arg.SystemInfo.IsWsl() {
 			p.modules = append(p.modules, &precheck.RemoveChattrModule{})
 		}
@@ -149,9 +145,6 @@ func (p *phaseBuilder) phasePrepare() *phaseBuilder {
 }
 
 func (p *phaseBuilder) phaseMacos() {
-	p.modules = []module.Module{
-		&precheck.GreetingsModule{},
-	}
 	if p.convert() >= PhasePrepare {
 		p.modules = append(p.modules, &kubesphere.DeleteMinikubeModule{}, &certs.UninstallCertsFilesModule{})
 	}

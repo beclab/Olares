@@ -56,14 +56,10 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
               collapsed: false,
               items: [
                 {
-                  text: "OpenClaw 2",
+                  text: "OpenClaw",
                   link: "/zh/use-cases/openclaw",
                   collapsed: true,
                   items: [
-                    {
-                      text: "旧版指南（clawdbot）",
-                      link: "/zh/use-cases/openclaw-1x",
-                    },
                     {
                       text: "使用 Openclaw 移动客户端连接",
                       link: "/zh/use-cases/openclaw-mobile",
@@ -108,19 +104,23 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
                   ]
                 },
                 {
-                  text: "Hermes Agent 2",
+                  text: "OpenClaw 2",
+                  link: "/zh/use-cases/openclaw-2",
+                },
+                {
+                  text: "Hermes Agent",
                   link: "/zh/use-cases/hermes",
                   collapsed: true,
                   items: [
-                    {
-                      text: "旧版指南（hermesagent）",
-                      link: "/zh/use-cases/hermes-1x",
-                    },
                     {
                       text: "通过 SSH 管理局域网主机",
                       link: "/zh/use-cases/hermes-ssh",
                     },
                   ],
+                },
+                {
+                  text: "Hermes Agent 2",
+                  link: "/zh/use-cases/hermes-agent-2",
                 },
                 {
                   text: "MemPalace",
@@ -431,6 +431,10 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
                 {
                   text: "IndexTTS2",
                   link: "/zh/use-cases/indextts2",
+                },
+                {
+                  text: "Qwen3-TTS",
+                  link: "/zh/use-cases/qwen3-tts",
                 },
                 {
                   text: "Speaches",

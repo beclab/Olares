@@ -17,10 +17,7 @@
 package precheck
 
 import (
-	"time"
-
 	"github.com/beclab/Olares/cli/pkg/common"
-	"github.com/beclab/Olares/cli/pkg/core/module"
 	"github.com/beclab/Olares/cli/pkg/core/task"
 	"github.com/beclab/Olares/cli/pkg/manifest"
 )
@@ -93,32 +90,6 @@ func (m *RunPrechecksModule) Init() {
 
 	m.Tasks = []task.Interface{
 		runPreChecks,
-	}
-}
-
-type GreetingsModule struct {
-	module.BaseTaskModule
-}
-
-func (h *GreetingsModule) Init() {
-	h.Name = "GreetingsModule"
-
-	var timeout int64
-
-	for _, v := range h.Runtime.GetAllHosts() {
-		timeout += v.GetTimeout()
-	}
-
-	hello := &task.RemoteTask{
-		Name:     "Greetings",
-		Hosts:    h.Runtime.GetAllHosts(),
-		Action:   new(GreetingsTask),
-		Parallel: false,
-		Timeout:  time.Duration(timeout) * time.Second,
-	}
-
-	h.Tasks = []task.Interface{
-		hello,
 	}
 }
 

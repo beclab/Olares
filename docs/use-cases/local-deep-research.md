@@ -36,14 +36,14 @@ Before you begin, you need:
 
   | Model type | Model | How to get it |
   | :--- | :--- | :--- |
-  | Chat | Qwen3.8-27B (llama.cpp) | Install from Market |
+  | Chat | [Glimmer 1.5 NVFP4 (Basalt)](https://www.olares.com/market/app/market.olares/basaltmuseglimmer15nvfp4) | Install from Market |
 
 ## Check model availability
 
 Local Deep Research calls the chat model through Router's `default-chat` route.
 
 1. Open Router from Launchpad and go to **Default models**.
-2. Confirm Qwen3.8-27B (llama.cpp) is selected as the default chat model and shows **Callable**.
+2. Confirm Glimmer 1.5 NVFP4 (Basalt) is selected as the default chat model and shows **Callable**.
 
 ## Prepare the SearXNG connection
 

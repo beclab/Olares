@@ -1,7 +1,6 @@
 package containerd
 
 import (
-	"context"
 	"fmt"
 	"net/url"
 	"os"
@@ -9,10 +8,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/containerd/containerd/reference"
 	"github.com/gofiber/fiber/v2"
 	"github.com/pelletier/go-toml"
-	"k8s.io/klog/v2"
 )
 
 const (
@@ -125,149 +122,36 @@ func normalizeEndpoint(endpoint string) (string, error) {
 	if endpoint == "" {
 		return "", fmt.Errorf("endpoint is required")
 	}
-	u, err := url.ParseRequestURI(endpoint)
-	if err != nil || u == nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
-		return "", fmt.Errorf("invalid mirror endpoint: %s", endpoint)
+	u, err := url.Parse(endpoint)
+	if err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || (u.Scheme != "http" && u.Scheme != "https") {
+		return "", fmt.Errorf("mirror endpoint must be an HTTP or HTTPS URL without user information, query or fragment")
 	}
 	return u.String(), nil
 }
 
-// GetRegistryMirrors returns all configured registry mirrors keyed by registry
-// namespace (from every certs.d/<registry>/hosts.toml).
-func GetRegistryMirrors(ctx *fiber.Ctx) (map[string]Mirror, error) {
-	entries, err := os.ReadDir(certsDDir)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return map[string]Mirror{}, nil
-		}
-		return nil, err
+// Imported configuration can contain credentials in URL components. Keep
+// those files intact while returning only the endpoint address to clients.
+func publicRegistryURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Hostname() == "" || (u.Scheme != "https" && u.Scheme != "http") {
+		return ""
 	}
-	mirrors := make(map[string]Mirror)
-	for _, e := range entries {
-		if !e.IsDir() {
-			continue
-		}
-		eps, err := readRegistryMirror(e.Name())
-		if err != nil {
-			klog.Errorf("read hosts.toml for %s failed: %v", e.Name(), err)
-			continue
-		}
-		if len(eps) == 0 {
-			continue
-		}
-		mirrors[e.Name()] = Mirror{Endpoints: eps}
-	}
-	return mirrors, nil
+	u.User, u.RawQuery, u.ForceQuery, u.Fragment, u.RawFragment = nil, "", false, "", ""
+	return u.String()
 }
 
-// EnsureRegistryMirror ensures endpoint is configured as a mirror host for
-// registry: if it is already present (in any position) the list is left
-// unchanged; otherwise it is prepended as the highest-priority host. Returns
-// updated=true if it changed.
-func EnsureRegistryMirror(ctx context.Context, registry, endpoint string) (bool, error) {
-	return ReconcileMirrorEndpoint(ctx, registry, endpoint, true)
-}
-
-// ReconcileMirrorEndpoint reconciles a single mirror host for registry:
-//   - present=true: if endpoint is already in the list (any position) the list is
-//     left as-is; if absent it is prepended as the highest-priority host.
-//   - present=false: endpoint is removed, preserving the order of the rest.
-//
-// Returns updated=true if the hosts.toml changed. Useful for runtime reconcilers
-// that add/withdraw a single mirror endpoint.
-func ReconcileMirrorEndpoint(ctx context.Context, registry, endpoint string, present bool) (bool, error) {
-	if registry == "" {
-		registry = DefaultRegistryName
-	}
-	endpoint, err := normalizeEndpoint(endpoint)
-	if err != nil {
-		return false, err
-	}
-	registry, err = normalizeRegistryName(registry)
-	if err != nil {
-		return false, err
-	}
-	registryConfigMu.Lock()
-	defer registryConfigMu.Unlock()
-	existing, err := readRegistryMirror(registry)
-	if err != nil {
-		return false, err
-	}
-	found := false
-	for _, ep := range existing {
-		if ep == endpoint {
-			found = true
-			break
-		}
-	}
-
-	var next []string
-	if present {
-		if found {
-			// already configured (in any position): keep the list untouched.
-			return false, nil
-		}
-		// absent: prepend as the highest-priority host.
-		next = append([]string{endpoint}, existing...)
-	} else {
-		if !found {
-			return false, nil
-		}
-		next = make([]string, 0, len(existing))
-		for _, ep := range existing {
-			if ep != endpoint {
-				next = append(next, ep)
-			}
-		}
-	}
-	return true, writeRegistryMirrorLocked(registry, next)
-}
-
-// ListRegistries merges configured mirrors with registries discovered from
-// locally cached images.
-func ListRegistries(ctx *fiber.Ctx) ([]*Registry, error) {
-	nameToRegistries := make(map[string]*Registry)
-	mirrors, err := GetRegistryMirrors(ctx)
-	if err != nil {
-		return nil, err
-	}
+// ListRegistries combines the cluster configuration with images discovered
+// by the local runtime. A stale node file cannot reintroduce a deleted source.
+func ListRegistries(ctx *fiber.Ctx, configs map[string]*RegistryConfig) ([]*Registry, error) {
+	nameToRegistries := make(map[string]*Registry, len(configs))
 	mirrorEndpointHosts := make(map[string]struct{})
-	for registryName, mirror := range mirrors {
-		nameToRegistries[registryName] = &Registry{Name: registryName, Endpoints: mirror.Endpoints}
-		for _, ep := range mirror.Endpoints {
-			u, perr := url.Parse(ep)
-			if perr != nil || u == nil {
-				klog.Errorf("failed to parse mirror endpoint %q for registry %q: %v", ep, registryName, perr)
-				continue
+	for name, cfg := range configs {
+		nameToRegistries[name] = &Registry{Name: name, Endpoints: cfg.Endpoints}
+		for _, ep := range cfg.Endpoints {
+			if u, err := url.Parse(ep); err == nil {
+				mirrorEndpointHosts[u.Hostname()] = struct{}{}
+				mirrorEndpointHosts[u.Host] = struct{}{}
 			}
-			if hn := u.Hostname(); hn != "" {
-				mirrorEndpointHosts[hn] = struct{}{}
-			}
-			if h := u.Host; h != "" {
-				mirrorEndpointHosts[h] = struct{}{}
-			}
-		}
-	}
-	entries, err := os.ReadDir(certsDDir)
-	if err != nil && !os.IsNotExist(err) {
-		return nil, err
-	}
-	for _, entry := range entries {
-		if !entry.IsDir() {
-			continue
-		}
-		if _, err := os.Stat(registryHostsPath(entry.Name())); err == nil {
-			if _, exists := nameToRegistries[entry.Name()]; !exists {
-				nameToRegistries[entry.Name()] = &Registry{Name: entry.Name()}
-			}
-		}
-	}
-	for host := range mirrorEndpointHosts {
-		if _, configured := nameToRegistries[host]; !configured {
-			continue
-		}
-		if _, err := os.Stat(registryHostsPath(host)); os.IsNotExist(err) {
-			delete(nameToRegistries, host)
 		}
 	}
 	images, err := ListImages(ctx, "")
@@ -275,21 +159,11 @@ func ListRegistries(ctx *fiber.Ctx) ([]*Registry, error) {
 		return nil, err
 	}
 	for _, image := range images {
-		for _, tag := range image.RepoTags {
-			refspec, err := reference.Parse(tag)
-			if err != nil {
-				klog.Errorf("failed to parse image tag %s: %v", tag, err)
-				continue
-			}
-			host := refspec.Hostname()
+		for _, host := range imageRegistries(image) {
 			if _, isMirrorEndpoint := mirrorEndpointHosts[host]; isMirrorEndpoint {
 				if _, configured := nameToRegistries[host]; !configured {
 					continue
 				}
-			}
-			if host == "" {
-				klog.Errorf("failed to parse image tag %s: empty host", tag)
-				continue
 			}
 			if registry, ok := nameToRegistries[host]; !ok || registry == nil {
 				nameToRegistries[host] = &Registry{Name: host}

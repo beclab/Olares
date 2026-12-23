@@ -1,219 +1,429 @@
 ---
-outline: [2, 3]
-description: 在 Olares 上使用 Hermes Agent 对话，配置 Discord、委派任务、管理技能和插件。
+connectionVersion: "1.12.7"
+connectionLatestPath: /zh/use-cases/hermes
+outline: [2,3]
+description: 在 Olares 上将 Hermes Agent 连接到本地模型，在浏览器工作区中聊天、委派任务，并使用 Olares 技能管理文件和应用程序。
 head:
   - - meta
     - name: keywords
-      content: "Olares, Hermes Agent, Router, default-chat, SSH 沙盒, 网页终端"
-app_version: "1.0.1"
-doc_version: "5.0"
-doc_updated: "2026-12-22"
+      content: Olares, Hermes, Hermes Agent, Webapp, 委派, 本地模型, Discord 机器人, 自托管
+app_version: "1.3.51"
+doc_version: "3.4"
+doc_updated: "2026-11-18"
 ---
 
 :::warning
 本文档由 AI 自动翻译，仅供参考。涉及关键操作或信息时，请以[英文原文](../../use-cases/hermes.md)为准。
 :::
 
-# Hermes Agent 2 使用指南
+# 用 Hermes 搭建一个自主工作的 AI 助手
 
-用 Hermes Agent 规划聚会采购时，你可以在同一段对话里补充人数变化，让助手更新采购清单。全新安装的 Chart 1.0.1 会自动使用 Router 中的默认聊天模型。打开网页就能聊天，无需运行 `hermes setup` 或手填 API 密钥。[旧版教程](hermes-1x.md)中的多个快捷方式已经合并为一个入口。
+<VersionRouteSelect />
 
-:::tip
-本文适用于 **Hermes Agent 2**（`hermesagent2`）。安装后旧应用 `hermesagent` 仍然保留。需要带入旧数据时，请按下文主动迁移。
+:::info 应用版本
+下文介绍的 Hermes Webapp 入口及内置的委派插件需要 Chart 1.3.51（Hermes Agent 0.22.7）。请在应用市场的应用详情页查看 **Chart version**。旧版本只有两个快捷方式：Hermes CLI 和仪表盘。
 :::
+
+Hermes Agent 是一个能够自主执行任务的 AI 助手。接入本地模型后，它可以执行系统任务、编写代码、管理工作流程。它能够在多次对话之间保持记忆，还能根据与你的互动，自动生成可复用的技能。
+
+在 Olares 中，你可以使用内置的 Olares 技能，让助手管理设备上的文件和应用程序。你还可以通过 Discord 等聊天软件远程与它对话，或将其接入 Open WebUI 等其他应用。
 
 ## 学习目标
 
-- 在 Router 中选择聊天模型并开始对话。
-- 在同一段对话中补充信息，让助手更新结果。
-- 找到网页终端，查看模型和命令执行设置。
-- 连接 Discord，委派任务并管理技能和插件。
+- 在 Olares 上安装 Hermes Agent
+- 配置 Hermes Agent，连接本地模型
+- 通过 Hermes CLI 或 Hermes Webapp 与助手对话
+- 将任务委派给子代理并查看结果
+- 接入 Discord，实现远程聊天
+- 使用 Olares 技能，让助手帮你管理文件和应用程序
+- 开启 Gateway API，将 Hermes Agent 与 Open WebUI 等应用对接
 
-## 准备聊天模型
+## 前提条件
 
-请使用 Olares 1.12.8 或更高版本，并准备一个 Router 可用的聊天模型。使用本地模型时，先安装[模型应用](llm-base-apps.md)，等待模型加载完成。
+开始前，你需要：
 
-1. 从启动台打开 **Router**，进入 **Default models**。
-2. 为 `default-chat` 选择已启动的模型，等待状态变为 **Callable**。如果当前模型已经可用，保留原选择即可。
+- **Discord 账号**：用来创建机器人应用。
+- **Discord 服务器**：确保你在这个服务器上有添加机器人的权限。
+- 以下模型：
+    | 模型类型 | 模型 | 获取方式 |
+    | :--- | :--- | :--- |
+    | 聊天 | [Glimmer 1.5 NVFP4 (Basalt)](https://www.olares.com/market/app/market.olares/basaltmuseglimmer15nvfp4) | 从应用市场安装 |
+    :::tip
+    Hermes Agent 要求模型的上下文窗口至少为 64K tokens。
+    :::
 
-请选择上下文窗口至少为 64K 的模型。
+## 安装 Hermes Agent
 
-## 安装并打开 Hermes Agent
+1. 打开应用市场，搜索 “Hermes”。
 
-1. 在应用市场搜索 **Hermes Agent 2**，在详情页查看 **Chart version**。下文以全新安装 Chart 1.0.1 为例。
-2. 点击**获取**，然后点击**安装**。等待启动台出现 Hermes Agent。
-3. 打开 **Hermes Agent 2**，开始新对话。网页终端也在这个入口里。
+   ![安装 Hermes Agent](/images/zh/manual/use-cases/hermes-agent.png#bordered)
 
-:::warning
-请只打开可信文件、执行可信代码。SSH 沙盒中的代码可以在 Hermes Agent 中代你执行操作。应用不会阻止沙盒连接内网服务。网页终端还可以读取凭据和修改配置。
+2. 点击**获取**，然后点击**安装**，等待安装完成。
+
+Chart 1.3.51 在启动台提供三个快捷方式：
+
+| 快捷方式 | 用途 |
+| --- | --- |
+| Hermes CLI | 运行初始设置、输入命令和排查问题。 |
+| Hermes Dashboard | 管理模型、技能、消息渠道和网关设置。 |
+| Hermes Webapp | 在浏览器中聊天、继续已保存的会话、跟进委派的任务。 |
+
+先在下方完成模型配置，再开始你的第一次 Hermes Webapp 对话。
+
+:::tip 运行多个 Hermes 实例
+Olares 支持克隆应用。如果你想同时运行多个独立的 AI 助手，分别处理不同的任务，可以克隆 Hermes Agent 这个应用。具体步骤，见[克隆应用](/zh/manual/olares/market/clone-apps.md)。
 :::
 
-## 更新采购清单
+## 配置 Hermes Agent
 
-在聊天框中发送下面的问题。
+按照快速设置向导，将 Hermes Agent 连接到你本地的模型。
 
-> 周六有 12 位客人，每位需要 2 瓶水。现有 8 瓶，还要买几瓶？
+### 第 1 步：获取模型连接信息
 
-还需要买 16 瓶。留在这段对话里，接着问。
+1. 从启动台打开 Router。在 **Default models** 页面将 Glimmer 1.5 NVFP4 (Basalt) 设为默认聊天模型，等待 `default-chat` 显示 **Callable**。
+2. <!--@include: ../reusables/ai-service-connections.md#router-openai-base-url-->
 
-> 又来 3 位客人，其他条件不变。现在还要买几瓶？
+3. 打开 **Settings** > **Applications**，选择 Glimmer 1.5 NVFP4 (Basalt)，打开 **Manage environment variables**，在 **ENGINE_ARGS** 中读取 `--max-context` 后的数值。下一步填写这个 token 数。详见[查看引擎上下文长度](llm-base-apps.md#在-router-中查看模型详情)。
 
-现在还需要买 22 瓶。如果助手反过来询问原来的人数或库存，请确认两条消息发在同一段对话里。
+### 第 2 步：运行设置向导
 
-## 查看当前设置
+1. 从启动台打开 Hermes CLI。
+2. 输入以下命令，启动配置向导：
 
-在聊天页展开右侧栏，点击 **+**，选择 **Terminal**，逐条运行以下命令。
+   ```bash
+   hermes setup
+   ```
 
-```bash
-hermes config get model.default
-hermes config get terminal.backend
+3. 向导会逐步引导你完成设置。使用方向键移动，按**回车**键确认。
+
+    下表中的模型选择提示是不同分支。根据检测到的模型数量完成对应分支，再继续填写 **Context length in tokens**。
+
+    | 配置   | 选项   |
+    |:-----------|:---------|
+    | How would you like to set up Hermes | 选择 **Full setup — configure every provider, tool & option yourself (bring your own keys)**。 |
+    | Select provider | 选择 **Custom endpoint (enter URL manually)**。  |
+    | API base URL  | 输入从 Router 复制的 **Base URL**。  |
+    | API key  | 填写 `olares`。<br>出于安全考虑，输入内容会被隐藏。 |
+    | Select API compatibility mode | 输入 `1`，选择 **Auto-detect**。 |
+    | Use this model? [Y/n] — 仅检测到一个模型时出现 | 输入 `n`，然后在接下来的 **Model name** 提示中填写 `default-chat`。确认提示只接受是/否，不是在这里输入模型名。 |
+    | Select model [1-N] or type name — 检测到多个模型时出现 | 直接输入 `default-chat`，不要选择列表中的编号。 |
+    | Model name — 未检测到模型时出现 | 输入 `default-chat`。 |
+    | Context length in tokens | 填写上一步读取的上下文大小，例如 `--max-context 73728` 对应填写 `73728`。Hermes 要求至少 `65536` token，且填写值不能超过引擎实际配置。 |
+    | Display name | 输入一个便于识别该模型的名称，例如 `router-chat`。|
+    | Select terminal backend | 选择 **Local - run directly on this machine**。 |
+    | Select platforms to configure | 按**回车**键暂时跳过。 |
+    | Tools for CLI | 按**回车**键暂时跳过。 |
+    | Choose a provider | 选择 **Skip - keep defaults / configure later**。 |
+    | Select Search Provider | 选择 **Skip - keep defaults / configure later**。 |
+
+4. 继续完成其余可选服务的提示。没有配置的服务可以直接跳过。在用量统计提示处，选择 **No thanks**，不共享统计信息。
+5. 等待向导显示 `Ready to go`。保持 Hermes CLI 窗口开启，后续步骤仍需使用。
+
+## 与 Hermes Agent 对话
+
+### 方式 A：在文本用户界面中对话
+
+文本用户界面（TUI）直接在 Hermes CLI 里运行，无需额外配置，适合快速体验。
+
+1. 设置向导完成后，会显示 `Ready to go` 及以下可用命令：
+
+    - `hermes`：开始聊天。
+    - `hermes gateway`：启动消息网关。
+    - `hermes doctor`：检查问题。
+
+2. 输入 `hermes` 并按**回车**键启动 TUI。
+
+   :::tip
+   如果你退出了向导，也可以在 Hermes CLI 里手动输入 `hermes` 命令来启动聊天。
+   :::
+
+3. 发一条消息，例如 `你当前使用的模型是哪个`，查看助手是否回复正常。
+
+    ![Hermes TUI 聊天界面](/images/manual/use-cases/hermes-tui1.png#bordered)
+
+4. 如需退出 TUI 回到普通命令行，输入 `/exit` 并按**回车**键。
+
+### 方式 B：通过 Hermes Webapp 在浏览器中对话
+
+Hermes Webapp 为同一个 Hermes Agent 安装实例提供浏览器工作区。它与其他入口共享模型配置和已保存的会话。
+
+1. 从启动台打开 Hermes CLI。如果有聊天正在运行，输入 `/exit` 回到命令行。
+2. 运行以下命令，查看本次安装生成的 Webapp 登录凭据：
+
+   ```bash
+   cat /opt/data/webapp/olares-login.txt
+   ```
+
+   如果你在升级前已经配置过 Hermes 的用户名和密码认证，请继续使用原凭据。升级会保留这些凭据，不会为该账号生成新的登录文件。
+
+3. 从启动台打开 Hermes Webapp。输入用户名和密码，点击 **Sign in**。这个登录与 Olares 账号相互独立。
+4. 点击 **New session**，输入并发送一条消息。例如，让助手帮你规划每周一次的文件清理。先检查它建议的操作，确认无误后再让它执行更改。
+
+   按照上述 Router 配置，模型选择器会显示 **Default Chat**。助手会使用 Router 中为 `default-chat` 选择的模型。
+
+5. 想继续之前的对话时，在侧边栏的 **Sessions** 中选择对应会话。
+
+生成的登录信息和对话记录在应用重启后仍会保留。
+
+:::tip 启动台中找不到 Hermes Webapp
+请检查你的安装是否为 Chart 1.3.51。如果你之前显式禁用过 Webapp，升级后会保留该设置。要重新启用，请在 Hermes CLI 中先运行 `hermes config set webapp.enabled true`，再运行 `hermes gateway restart`。
+:::
+
+### 方式 C：通过 Discord 远程对话
+
+如果你想在手机或其他设备上与助手聊天，可以将其接入 Discord 机器人。
+
+#### 第 1 步：创建一个 Discord 机器人
+
+1. 用你的 Discord 账号登录 [Discord Developer Portal](https://discord.com/developers/home)。
+2. 点击右上角的用户头像，将**语言**设置为**中文**。
+3. 从左侧边栏中，选择 **APP**，然后点击**新 APP**。
+
+    ![Discord 开发者门户新建应用](/images/zh/manual/use-cases/hermes-new-app.png#bordered)
+
+4. 为新应用命名（例如 `Cool-hermes`），选择同意条款，然后点击**创建**。
+
+    ![创建一个新 APP 窗口](/images/zh/manual/use-cases/hermes-create-app.png#bordered){width=40%}
+
+5. 从左侧边栏中，选择**机器人**。
+6. 向下滚动页面至 **Privileged Gateway Intents** 部分，打开以下三个选项：
+
+    - Presence Intent
+    - Server Members Intent
+    - Message Content Intent
+
+    ![特权网关意图](/images/zh/manual/use-cases/hermes-privileged-gateway-intents.png#bordered)
+
+7. 点击**保存更改**。
+8. 向上滚动页面至**令牌**部分，点击**重置令牌**，然后复制生成的令牌。后续配置消息平台时需提供该令牌。
+
+    ![重置令牌](/images/zh/manual/use-cases/hermes-reset-token.png#bordered)
+
+#### 第 2 步：将机器人添加到你的服务器
+
+1. 从左侧边栏中，选择 **OAuth2**，找到 **OAuth2 URL 生成器**部分：
+
+    a. 在**范围**区域，勾选 **bot** 和 **applications.commands**。
+
+    ![OAuth2 URL 生成器](/images/zh/manual/use-cases/hermes-oauth21.png#bordered)
+
+    b. 向下滚动页面至**机器人权限**部分，按下面图示勾选权限。后续可以再调整。
+
+    ![机器人权限](/images/zh/manual/use-cases/hermes-bot-permissions.png#bordered)
+
+2. 复制页面最底部**已生成的 URL**。
+3. 将这个 URL 粘贴到浏览器的新标签页中，在**添加至服务器**的下拉框中，选择你的 Discord 服务器，点击**继续**，再点击**授权**。
+
+    ![将 Discord 机器人添加到服务器](/images/zh/manual/use-cases/hermes-add-bot.png#bordered)
+
+    添加完成后，机器人就会出现在你对应的服务器中。
+
+#### 第 3 步：配置消息平台
+
+配置并运行 Hermes gateway，将 Hermes Agent 接入你的 Discord 机器人。
+
+1. 打开 Hermes CLI，输入以下命令，启动配置向导：
+
+   ```bash
+   hermes gateway setup
+   ```
+
+2. **Select a platform to configure** 一项，选择 **Discord**。
+3. 按提示填好机器人集成信息：
+
+   - **Discord bot token**：填写你从 Discord Developer Portal 复制的令牌。注意：输入的内容是隐藏的。
+   - **Allowed user IDs or usernames**：填写你的 Discord 用户 ID，仅限你自己使用。
+   - （可选）**Home channel ID**：填写机器人所在频道的 ID。
+
+4. 选择 **Done**。
+5. 当提示 **Restart the gateway to pick up changes** 时，输入 `y`。
+6. 前往 Discord 查看机器人状态。如果图标为绿色，表示机器人已在线，说明网关重启成功、配置正确。
+
+#### 第 4 步：授权你的账号
+
+出于安全考虑，机器人不会回应未授权用户。你需要将自己的 Discord 账号与机器人配对。
+
+1. 向你的新机器人发送一条私信。机器人会回复一条错误消息，其中包含一个配对码。
+2. 打开 Hermes CLI，输入以下命令，将配对码替换为你的实际配对码：
+
+    ```bash
+    hermes pairing approve discord {你的配对码}
+    ```
+
+3. 授权成功后，你就可以在 Discord 中与助手聊天了。如果在频道中发言，需要先 @ 提及机器人。
+
+## 将任务委派给子代理
+
+子代理可以独立处理一个任务，并把结果返回给主对话。advanced-delegation 插件提供了下文使用的 `/delegation` 命令。
+
+:::info 首次安装插件
+当插件缺失时，Chart 1.3.51 会自动安装 advanced-delegation 插件。这次安装需要访问 GitHub。如果你之前禁用过该插件，请在开始新对话前，在 Hermes CLI 中运行 `hermes plugins enable advanced-delegation`。
+:::
+
+1. 在 Hermes CLI 中开始一段对话，或在 Hermes Dashboard 中打开 **Chat**。
+2. 输入以下命令，让新会话使用默认的委派模式：
+
+   ```text
+   /delegation default
+   ```
+
+3. 输入 `/new` 以该设置开始新会话。在默认模式下，子代理使用你的主模型，除非你配置了单独的委派模型。
+4. 让助手委派一个小任务。例如：
+
+   ```text
+   让子代理核对一笔订单总额：137 件商品，每件 283。完成后报告总额。
+   ```
+
+   助手会启动子代理，任务完成后把结果返回到对话中。你也可以在 Hermes Webapp 中跟进委派的任务。
+
+:::details 选择命名模型路由
+要配置单独的模型路由，请在 Hermes CLI 中运行 `hermes delegation config`。切换到 `model_map` 之前，至少先配置一条路由。如需通过 Router 接入，使用前面获取的 **Apps in Olares** Base URL，模型名填 `default-chat`。如果需要密钥，填写 `olares`。
+
+在对话中，`/delegation model_map` 会保存该模式供下一个会话使用。`/delegation model_map --now` 还会将其应用到当前对话。用 `/delegation default` 可以切回默认模式。
+
+路由编辑器和更多选项，请参阅 [advanced-delegation 官方指南](https://hermes-agent.nousresearch.com/marketplace/advanced-delegation)。
+:::
+
+## 用 Hermes Agent 管理 Olares
+
+Hermes Agent 可以直接使用预装的 Olares CLI 技能，帮你管理 Olares 设备上的文件和应用程序。例如，列出文件、查看日志，或者从应用市场中安装应用。
+
+1. 从启动台打开 Hermes CLI。
+2. 依次运行下面两条命令，确认 olares-cli 和它的技能都已经正确安装并启用：
+
+   ```bash
+   olares-cli -v
+   hermes skills list
+   ```
+   
+3. 使用技能之前，先登录你的 Olares 账号。将 `{你的olares-ID}` 替换为你的 Olares ID，例如 olaresdemo@olares.com：
+
+   ```bash
+   olares-cli profile login --olares-id {你的olares-ID}
+   ```
+
+4. 根据提示输入你的 Olares 登录密码。注意：输入的内容是隐藏的。
+5. 现在你可以进入 TUI 聊天界面，让助手与 Olares 环境互动了。例如，让它从应用市场安装一个应用。
+
+## 通过 SSH 管理内网主机
+
+你还可以让 Hermes 通过 SSH 在局域网主机上运行命令和脚本。有关密钥配置、单机和多机磁盘空间检查示例，以及连接排障，请参阅[使用 Hermes Agent 通过 SSH 管理局域网主机](hermes-ssh.md)。
+
+## 将 Hermes Agent 接入其他应用
+
+Hermes Agent 提供了兼容 OpenAI 的 API，你可以将其接入 Open WebUI 或 Hermes Workspace 等其他应用。
+
+### 第 1 步：开启 Gateway API
+
+1. 打开设置，进入**应用** > **Hermes Agent** > **管理环境变量**。
+
+    ![Hermes Agent 环境变量](/images/zh/manual/use-cases/hermes-env-var.png#bordered){width=70%}
+
+2. 找到 **API_SERVER_ENABLED**，点击 <i class="material-symbols-outlined">edit_square</i>，将其值设为 `true`。
+3. 点 **确认**。
+4. 找到 **HERMES_API_SERVER_KEY**，点击 <i class="material-symbols-outlined">edit_square</i>，填写一个密钥。密钥需要满足以下要求：
+
+    - 长度至少 16 个字符
+    - 只能包含字母、数字和常见符号
+    - 不能是常见的占位符，比如 `your_API_key`
+  
+5. 点击**确认**，然后点击**应用**。
+
+### 第 2 步：获取 Gateway API 的端点
+
+1. 进入**应用** > **Hermes Agent** > **Hermes Gateway API**。
+2. 复制端点 URL。例如：
+   ```
+   https://baf3d7172.olaresdemo.olares.com
+   ```
+
+### 第 3 步：验证 Gateway API 是否正常运行
+
+在浏览器中访问刚才获取的 Gateway API URL，后面加上 `/health`：
+
+```
+https://{Hermes-Gateway-API-URL}/health
 ```
 
-两条命令应分别显示 `default-chat` 和 `ssh`。保留 SSH 设置，让助手在沙盒中执行命令。按旧向导选择 **Local** 会改变命令的执行位置。
+如果 API 已成功启用，页面会返回服务正常的响应，例如 `{"status": "ok", "platform": "hermes-agent"}`。
 
-## 继续对话和委派任务
+### 第 4 步：接入应用
 
-- 在网页侧栏重新打开已保存的对话。在终端中运行 `hermes chat` 也可以聊天，输入 `/exit` 返回命令行。已知终端会话 ID 时，将 `hermes chat --resume SESSION_ID` 中的 `SESSION_ID` 换成该 ID 即可继续。
-- 运行 `hermes plugins list`，确认默认委派插件已启用。新建对话，让助手把一项只读任务交给子智能体，例如独立复核采购数量。授权修改前先查看子任务结果。仅收到普通回复无法确认委派已执行。
+下面以 Open WebUI 为例，演示如何对接。
 
-## 连接 Discord
+1. 在 Open WebUI 里，点击用户头像，选择 **Admin Panel**。
+2. 进入 **Settings** > **Connections**。
+3. 在 **Manage OpenAI API Connections** 右侧，点击 <i class="material-symbols-outlined">add</i> 添加一个新连接。
 
-1. 在 [Discord 开发者门户](https://discord.com/developers/applications)创建应用。在 **Bot** 页面开启读取消息内容所需的 Message Content Intent，妥善保存机器人令牌。
-2. 在 **OAuth2** 页面选择机器人和应用命令两个授权范围，允许机器人在私人测试频道查看和发送消息。打开生成的链接，邀请它加入服务器。
-3. 在 **Terminal** 中运行 `hermes gateway setup`，选择 Discord，在终端里输入令牌。将允许访问的账号限制为[你的 Discord 用户 ID](https://support.discord.com/hc/en-us/articles/206346498-Where-can-I-find-my-User-Server-Message-ID)。保存设置。如果提示需要重启 Gateway，请参阅[重启 Hermes Gateway](#重启-hermes-gateway)。
-4. 给机器人发私信。如果收到配对码，运行 `hermes pairing list` 核对发送人。将 `hermes pairing approve discord CODE` 中的 `CODE` 换成你收到的配对码。再发一条消息，确认机器人能回复。
+    ![在 Open WebUI 里配置 Hermes Agent](/images/manual/use-cases/hermes-integrate-openwebui.png#bordered)
 
-## 管理技能和插件
+4. 按照下面这样填：
 
-- 运行 `hermes skills list` 查看已有技能。在 `hermes skills search` 后加关键词搜索，在 `hermes skills inspect` 后加技能标识查看内容。确认可信后，再用 `hermes skills install` 加同一标识安装。
-- 全新安装默认关闭 Google Gemini、Hermes Mobile、QQ Bot 和微信插件。以 QQ Bot 为例，运行 `hermes plugins install qqbot --enable` 安装并启用，再用 `hermes plugins list` 查看状态。账号需要另外配置。不用的插件可以保持关闭。
-- 运行 `hermes config path` 查找生效的配置文件，用 `hermes config check` 检查配置。先备份档案，再用 `hermes config edit` 编辑。终端执行环境请保留 SSH。
+    - **API Base URL**：填写你的 Hermes Gateway API URL，末尾加上 `/v1`。例如 `https://baf3d7172.olaresdemo.olares.com/v1`。
+    - **Auth**：选 **Bearer**，然后填写你之前设置的 `HERMES_API_SERVER_KEY`。
 
-## 核对旧版集成的兼容性
+5. 点击<i class="material-symbols-outlined">refresh</i> 测试连接，然后点击 **Save**。
+6. 进入 **New chat** 页面，查看模型下拉列表中是否出现 **hermes-agent**。如果出现，就可以开始聊天了。
 
-- **局域网电脑**。默认 SSH 连接让工具在应用沙盒中运行，不能直接登录另一台电脑。[局域网教程](hermes-ssh.md)介绍的是另一条 SSH 连接，沿用前请核对路径和权限。
+    ![在 Open WebUI 里配置完 Hermes Agent](/images/zh/manual/use-cases/hermes-openwebui-integrated.png#bordered)
 
-## 重启 Hermes Gateway
+## 高级配置
 
-如果修改配置后提示需要重启 Gateway，请先等正在运行的任务完成。进入聊天页，展开右侧栏，点击 **+**，选择 **Terminal**。
+如果想手动调整参数，可以直接编辑配置文件，然后重启 Hermes CLI 使更改生效。
 
-重启 Gateway 会断开网页终端连接，SSH 沙盒会继续运行。请先保存工作。如果想保留终端会话，请在开始工作前先进入 tmux。
+1. 从启动台打开文件管理器。
+2. 进入**数据** > **hermesagent** > **home**，找到配置文件，比如 `config.yaml` 和 `.env`。
 
-### 用 tmux 保留终端会话
+文件的结构和配置选项与官方默认配置一致。具体参数的含义，可参阅 [Hermes 官方配置指南](https://hermes-agent.nousresearch.com/docs/zh-Hans/user-guide/configuration)。
 
-Hermes Agent 已预装 tmux。执行以下命令，创建名为 `work` 的会话。如果会话已存在，会直接进入该会话。
+## 常见问题
 
-```bash
-tmux new -As work
-```
+### 如何手动重启 Hermes 网关？
 
-在这个会话中运行需要保留的命令。进入 tmux 之前已经启动的任务不会自动转入会话。
+可以用下面几种方法之一手动重启：
 
-### 重启并恢复会话
+- **使用 Hermes CLI**
 
-在 **Terminal** 中执行以下命令。如果无需保留终端会话，可以跳过 tmux 步骤，直接执行这条命令。
+    此方法速度最快。从启动台打开 Hermes CLI，运行以下命令：
 
-```bash
-hermes gateway restart
-```
+    ```bash
+    restart-gateway
+    ```
+- **使用 Hermes 仪表盘**
 
-等聊天恢复连接后，重新打开 **Terminal**。如果之前创建了 `work` 会话，执行以下命令回到原会话。
+    此方法最为直观。从启动台打开 Hermes 的仪表盘，然后在左侧边栏中，选择 **Restart Gateway**。
 
-```bash
-tmux attach -t work
-```
+- **使用控制面板**
 
-此时应能看到之前的终端环境。如果提示找不到会话，执行 `tmux ls` 核对会话名称。重启或升级整个应用可能会替换容器，导致 tmux 会话结束。操作前请另行保存工作。
+    从启动台打开控制面板，进入**浏览** > **{用户名}** > **hermesagent-{用户名}** > **部署** > **hermesagent**，然后点击右上角的**重启**。此方法会完全重启整个服务，耗时稍长。
 
-## 让助手使用 Olares（可选）
+### 配置 API 后网关无法启动怎么办？
 
-打开对话，展开右侧栏并点击 **Terminal**。应用已预装 Olares CLI 和 12 个 Olares Skills。先检查版本和技能列表。
+如果配置的 API 密钥不符合 Hermes 的安全要求，网关将无法启动。此时：
+- Gateway API 会返回 `upstream connect error`。
+- 系统日志中会出现 `[Api_Server] Refusing to start: API_SERVER_KEY is set to a placeholder value`。
 
-```bash
-olares-cli version
-olares-cli skills list
-```
+解决办法是重新设置 `HERMES_API_SERVER_KEY`：
+1. 打开设置，进入**应用** > **Hermes Agent** > **管理环境变量**。
+2. 为 `HERMES_API_SERVER_KEY` 设置一个新值，需满足以下条件：
 
-普通聊天无需登录 CLI。若希望助手操作 Olares，请使用权限受限的专用账号，将下面的 `USER@DOMAIN` 换成该账号的 Olares ID。只在终端按提示输入密码和验证码。
+    - 长度至少 16 个字符
+    - 只能包含字母、数字和常见符号
+    - 不能是常见的占位符，比如 `your_API_key`
+    
+3. 点击**保存**，再点击**应用**。
 
-```bash
-olares-cli profile login --olares-id USER@DOMAIN
-olares-cli profile whoami
-```
+## 了解更多
 
-确认显示的是预期账号。网页终端中的 Olares CLI 和助手共用本应用的 SSH 沙盒登录状态，重启后仍保留。电脑和其他应用的登录不会自动带入。沙盒内的脚本也能使用该账号。请勿运行不可信代码。要移除授权，运行 `olares-cli profile list`，再将 `olares-cli profile remove NAME` 中的 `NAME` 替换成对应的配置名并执行。
+:::info 关于 sudo 命令的说明
+Hermes 容器以普通用户运行，不适用需要在容器内执行本地 `sudo` 的操作说明。通过 SSH 执行的命令取决于远端账号的权限，详见[通过 SSH 管理局域网主机](hermes-ssh.md)。
+:::
 
-## 连接 Open WebUI 或 Hermes Workspace（可选）
-
-Gateway API 默认关闭。持有密钥且能访问入口的客户端可调用助手及其工具，包括已登录的 Olares CLI。仅向可信客户端提供密钥。
-
-1. 在**设置** > **应用** > **Hermes Agent 2** 中，用密码管理器生成 64 位随机十六进制字符串，填入 `GATEWAY_CHAT_KEY`。旧版密钥不会自动生效。
-2. 将 `API_SERVER_ENABLED` 设为 `true`，保存并等应用就绪。复制 **Hermes Gateway API** 的内部入口地址。
-3. 选择客户端并配置连接。
-   - **Open WebUI**。添加 OpenAI 兼容连接，在入口地址末尾加上 `/v1`，将新密钥填入 API Key，选择 `hermes-agent`。
-   - **Hermes Workspace**。将入口原地址填入 `HERMES_GATEWAY_URL`，不加 `/v1`。将密钥填入 `HERMES_API_TOKEN`，留空 Dashboard 地址。该连接只提供聊天，不同步 Dashboard 会话、任务和配置。
-4. 发送一道简单算术题。若返回 401，请核对密钥和大小写。若返回 404，请核对开关、密钥格式和地址。停用时将开关改为 `false` 并保存。
-
-## 从旧应用迁移数据（可选）
-
-先安装并打开 **Hermes Agent 2**。仅支持从原版主实例 `hermesagent` 迁移至 `hermesagent2`，不支持克隆。迁移工具按 AppID 和原版聊天数据库识别来源，不限制来源的 Chart 版本。正式市场的 1.3.54 和测试市场恢复原版后的 2.0.3 都可以使用。
-
-如果提示找不到聊天数据库，请检查原版实例、数据目录和文件访问权限。没有历史记录时可直接使用新版，无需迁移。请勿创建空数据库或手动覆盖文件。
-
-先备份文件管理器中的 `Data/hermesagent/`、`Data/hermesagent2/` 和应用设置。迁移会停止两个应用，用旧版的部分数据替换新版当前档案，并保留一份可回退的副本。两个应用的聊天记录不会合并。
-
-请保留两个应用。迁移要求旧版已有聊天数据库 `Data/hermesagent/home/state.db`，快照解压后不超过 1 GiB，条目不超过 20,000。请预留额外空间用于临时副本。没有历史记录时可直接使用新版。快照可能包含密钥，请勿分享。不要同时从两个入口执行迁移。
-
-### 用 Lares 迁移
-
-无需安装迁移技能。请使用有权管理两个应用并访问其文件的账号。迁移不会自动为两个应用创建独立备份，临时压缩包也不能用作备份。
-
-> 请把旧版 Hermes Agent 的数据迁移到 Hermes Agent 2。请先用选项卡列出已安装的 Hermes Agent 应用，让我选择来源和目标。按目标应用的商店迁移说明预览，等我另发消息确认。
-
-1. 核对来源 `hermesagent` 和目标 `hermesagent2`。选项可能包含其他实例。若名称不清楚或目标缺失，先停下来核对应用市场，不要猜选。
-2. Lares 应读取 `Data/hermesagent2/migration/README.md` 中的英文说明，并对照应用市场的 SHA-256 校验脚本。若它建议直接复制文件或改用其他工具，请停止操作。
-3. 确认预览中的两个应用、停机影响、档案替换和凭据转移。选中应用不会授权迁移。完成备份后，在同一会话中于 10 分钟内单独回复“开始迁移”。超时或状态变化后，重新预览。
-
-### 在电脑上用 Olares CLI 迁移
-
-也可以下载并解压[迁移工具](/skills/olares-agent-migration.zip)。用有权管理两个应用和读写其数据的账号登录 Olares CLI。在解压后的 `scripts` 目录用 Python 3 运行以下命令。Windows 可将 `python3` 换成 `python`。
-
-```bash
-python3 migrate.py hermes status
-python3 migrate.py hermes migrate
-```
-
-请在交互式终端中核对来源和目标。迁移时输入 `MIGRATE hermesagent2`，回退时输入 `ROLLBACK hermesagent2`。直接按回车取消。不要通过管道或命令行参数代替确认。
-
-### 检查迁移结果
-
-兼容的模型配置、API Key 和应用内保存的有效登录信息可以迁移。授权过期或仅保存在外部 CLI 中时，请重新登录。Hermes 还会读取旧应用设置中的 Telegram 和 Discord 白名单。使用第三方账号前，请先核对设置。
-
-Slack 使用内置插件。飞书配置兼容且允许自动安装时，迁移工具会联网安装官方飞书插件。请核对原来的启用状态和白名单。插件不可用或权限冲突时，请先复核保留的配置再启用渠道。WhatsApp 需要重新配对。
-
-**为什么旧版没有自动启动？** 新版导入成功后会自动启动。旧版数据仍保留，旧版保持停止，避免两个版本同时接收消息、重复回复或重复执行定时任务。要切回旧版，先停止新版，再启动旧版。新版中的后续改动不会同步回去。
-
-看到 `IMPORTED` 后，检查 `Data/hermesagent2/migration/result.json`、历史对话、工作区和自定义技能。部分凭据、渠道、任务和技能可能需要重新配置。兼容的任务和渠道可能立即恢复。旧版的软件安装和容器环境不会复制。
-
-### 迁移没有完成怎么办？
-
-先保留两个应用及迁移文件，在应用市场查看运行状态。请 Lares 检查迁移状态，或运行 `python3 migrate.py hermes status`。
-
-- **预检查失败**时，本次操作尚未停机。核对账号、应用来源、版本、脚本校验值和聊天数据库。没有历史记录时可以直接使用新版。
-- **停机后中断**时，两边可能都没有运行。检查网络、存储空间和应用状态。确认上一次命令已经结束，排除临时故障后再重试同一操作。不要并行迁移，也不要手工删除请求和快照。重复导入不会覆盖迁移后新增的数据。
-- **出现 `REJECTED` 或回执不一致**时，停止重试。保留现场，联系支持人员，仅提供失败阶段和状态。不要发送压缩包、密钥或完整日志。
-
-### 恢复新版迁移前的档案
-
-可让 Lares 按目标应用的商店说明预览数据回退，核对后另发“开始回退”。回退不会启动旧版。
-
-要恢复新版迁移前的档案，先备份新改动，运行 `python3 migrate.py hermes rollback`。确认 `ROLLED_BACK` 后，导入后的档案保存在 `Data/hermesagent2/agent/rolled-back/`。回退后工具会阻止再次导入。
-
-## 控制文件访问
-
-在 Olares 设置中打开**应用**，选择 **Hermes Agent 2**，进入**管理环境变量**。仅在确有需要时开启 `ALLOW_HOME_DIR_ACCESS` 或 `ALLOW_EXTERNAL_DIR_ACCESS` 并应用更改。普通聊天无需开启。
-
-## 助手没有回复怎么办？
-
-- 回到 **Router** 的 **Default models** 页面。如果 `default-chat` 不可用，等待模型启动，或选择已运行的模型。看到 **Callable** 后重新发送消息。
-- 找不到 **Terminal** 时，请先进入聊天页并展开右侧栏。如果终端连接失败，确认已登录 Olares，再从启动台重新打开 **Hermes Agent 2**。
+- [CLI 界面](https://hermes-agent.nousresearch.com/docs/zh-Hans/user-guide/cli)：了解高级命令行操作。
+- [消息网关](https://hermes-agent.nousresearch.com/docs/zh-Hans/user-guide/messaging/)：接入 Slack、Telegram 等平台。
+- [Skills 系统](https://hermes-agent.nousresearch.com/docs/zh-Hans/user-guide/features/skills)：安装和管理技能。
+- [工具与工具集](https://hermes-agent.nousresearch.com/docs/zh-Hans/user-guide/features/tools)：配置助手可用的工具。
+- [技巧与最佳实践](https://hermes-agent.nousresearch.com/docs/zh-Hans/guides/tips)：优化助手的配置和工作流程。
+- [在 Discord 中创建服务器](https://support.discord.com/hc/en-us/articles/204849977-How-do-I-create-a-server)：为机器人创建服务器。
+- [查找 Discord ID](https://support.discord.com/hc/en-us/articles/206346498-Where-can-I-find-my-User-Server-Message-ID)：获取配置机器人所需的用户、服务器和频道 ID。
+- [OpenClaw](/zh/use-cases/openclaw.md)：在 Olares 上配置另一款 AI 助手。

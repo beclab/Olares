@@ -34,6 +34,11 @@ StartLimitIntervalSec=0
 User=root
 Type=notify
 EnvironmentFile=/etc/etcd.env
+{{- if .IsK3s }}
+ExecStartPre=:/usr/bin/timeout --verbose 30s /bin/sh -eu -c '\
+    peer=${ETCD_LISTEN_PEER_URLS#https://}; \
+    until ip -o -4 address show up to "${peer%%:*}/32" | grep -q .; do sleep 0.2; done'
+{{- end }}
 ExecStart=/usr/local/bin/etcd
 NotifyAccess=all
 RestartSec=10s

@@ -48,8 +48,10 @@ export const categoryLabelsZh: Record<string, string> = {
 
 export const useCases: UseCase[] = [
   { title: "Hermes Workspace", link: "/use-cases/hermes-workspace", category: "AI workbench", description: "Chat, save files, and take actions", descriptionZh: "对话、存文件、执行操作" },
-  { title: "OpenClaw 2", link: "/use-cases/openclaw", category: "AI agent", description: "Personalize your assistant and set up search and channels", descriptionZh: "设置助手偏好、搜索和消息渠道" },
-  { title: "Hermes Agent 2", link: "/use-cases/hermes", category: "AI agent", description: "Delegate tasks and manage Discord, skills and plugins", descriptionZh: "委派任务，配置 Discord、技能和插件" },
+  { title: "OpenClaw", link: "/use-cases/openclaw", category: "AI agent", description: "Personal AI assistant that integrates with Discord and runs tasks", descriptionZh: "可集成 Discord 并执行任务的个人 AI 助手" },
+  { title: "OpenClaw 2", link: "/use-cases/openclaw-2", category: "AI agent", description: "Personalize your assistant and set up search and channels", descriptionZh: "设置助手偏好、搜索和消息渠道" },
+  { title: "Hermes Agent", link: "/use-cases/hermes", category: "AI agent", description: "Self-directed agent with Olares skills and a Gateway API", descriptionZh: "具备 Olares 技能和 Gateway API 的自主智能体" },
+  { title: "Hermes Agent 2", link: "/use-cases/hermes-agent-2", category: "AI agent", description: "Delegate tasks and manage Discord, skills and plugins", descriptionZh: "委派任务，配置 Discord、技能和插件" },
   { title: "MemPalace", link: "/use-cases/mempalace", category: "AI agent", description: "Keep original project notes and share local memory between AI agents", descriptionZh: "保留项目原文，通过 MCP 在不同 AI Agent 之间共享本地记忆" },
   { title: "OpenCode", link: "/use-cases/opencode", category: "AI agent", description: "AI coding agent driven by natural language", descriptionZh: "通过自然语言驱动的 AI 编程智能体" },
   { title: "OpenMausBot", link: "/use-cases/openmausbot", category: "AI agent", description: "Build a writing assistant and reuse its instructions across chats", descriptionZh: "创建写作助手，在不同会话中复用写作指令" },
@@ -88,6 +90,7 @@ export const useCases: UseCase[] = [
   { title: "Presenton", link: "/use-cases/presenton", category: "Creative media", description: "Generate, edit and export presentations with AI Router", descriptionZh: "使用 AI Router 生成、编辑并导出演示文稿" },
   { title: "Speaches", link: "/use-cases/speaches", category: "Creative media", description: "Speech-to-text, text-to-speech, and voice chat", descriptionZh: "语音转文字、文字转语音与语音对话" },
   { title: "Breeze TTS 2", link: "/use-cases/breeze-tts", category: "Creative media", description: "Generate speech and create voices from descriptions or recordings", descriptionZh: "生成语音，通过文字描述或录音创建音色" },
+  { title: "Qwen3-TTS", link: "/use-cases/qwen3-tts", category: "Creative media", description: "Create multilingual narration with preset, designed, or cloned voices", descriptionZh: "使用预设、设计或克隆音色制作多语言旁白" },
   { title: "IndexTTS2", link: "/use-cases/indextts2", category: "Creative media", description: "Text-to-speech with zero-shot voice cloning", descriptionZh: "支持零样本声音克隆的文字转语音" },
   { title: "ACE Music", link: "/use-cases/ace-music", category: "Creative media", description: "Generate songs, make covers, and edit scores locally", descriptionZh: "在本地生成歌曲、改编曲风并编辑曲谱" },
   { title: "YuE2 Studio", link: "/use-cases/yue2-studio", category: "Creative media", description: "Generate, edit, and restyle songs locally", descriptionZh: "在本地生成、编辑歌曲并改变曲风" },

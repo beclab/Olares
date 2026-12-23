@@ -43,7 +43,7 @@ Karakeep（前身为 Hoarder）是一个自托管的书签和内容管理应用�
 
   | 模型类型 | 模型 | 获取方式 |
   | :--- | :--- | :--- |
-  | 聊天 | Qwen3.8-27B (llama.cpp) | 从 Market 安装 |
+  | 聊天 | [Glimmer 1.5 NVFP4 (Basalt)](https://www.olares.com/market/app/market.olares/basaltmuseglimmer15nvfp4) | 从 Market 安装 |
 
 ## 安装 Karakeep
 
@@ -129,11 +129,11 @@ Karakeep 还支持浏览器扩展和其他客户端。有关完整列表，请�
 
 Karakeep 可以使用 Olares 上托管的本地模型为保存的内容生成标签。本示例通过 Router 的 OpenAI 兼容 API 连接模型。
 
-本指南使用 Market 中预构建的 Qwen3.8-27B (llama.cpp) 模型应用。
+本指南使用 Market 中预构建的 Glimmer 1.5 NVFP4 (Basalt) 模型应用。
 
 ### 获取模型连接信息
 
-1. 从启动台打开 Router。在 **Default models** 页面将 Qwen3.8-27B (llama.cpp) 设为默认聊天模型，等待 `default-chat` 显示 **Callable**。
+1. 从启动台打开 Router。在 **Default models** 页面将 Glimmer 1.5 NVFP4 (Basalt) 设为默认聊天模型，等待 `default-chat` 显示 **Callable**。
 2. <!--@include: ../reusables/ai-service-connections.md#router-openai-base-url-->
 
 ### 将 Karakeep 连接到本地模型

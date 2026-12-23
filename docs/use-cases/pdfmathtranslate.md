@@ -32,7 +32,7 @@ Before you begin, you need:
 
   | Used for | Model | How to get it |
   | :--- | :--- | :--- |
-  | Translation | Qwen3.8-27B (llama.cpp) | Install from Market |
+  | Translation | [Glimmer 1.5 NVFP4 (Basalt)](https://www.olares.com/market/app/market.olares/basaltmuseglimmer15nvfp4) | Install from Market |
 
 ## Install PDFMathTranslate
 
@@ -64,9 +64,9 @@ In the **File** area, select your input **Type**:
 
 ### Get model connection details
 
-PDFMathTranslate connects to Qwen3.8-27B through its OpenAI-compatible API.
+PDFMathTranslate connects to Muse Glimmer 1.5 through its OpenAI-compatible API.
 
-1. Open Router from Launchpad. On **Default models**, set Qwen3.8-27B (llama.cpp) as the default chat model and wait until `default-chat` shows **Callable**.
+1. Open Router from Launchpad. On **Default models**, set Glimmer 1.5 NVFP4 (Basalt) as the default chat model and wait until `default-chat` shows **Callable**.
 2. <!--@include: ../reusables/ai-service-connections.md#router-openai-base-url-->
 
 ### Configure the translation service

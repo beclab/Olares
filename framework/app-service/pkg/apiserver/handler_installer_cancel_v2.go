@@ -105,7 +105,7 @@ func (h *Handler) deliverCancelV2(
 		patched.Annotations = make(map[string]string)
 	}
 	var opID string
-	patched.Annotations, opID = stampDurableOperationRequest(patched.Annotations)
+	patched.Annotations, opID = stampDurableOperationRequest(patched.Annotations, req)
 	if err := h.ctrlClient.Patch(ctx, patched, client.MergeFrom(&am)); err != nil {
 		api.HandleError(resp, req, err)
 		return

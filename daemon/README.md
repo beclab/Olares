@@ -98,7 +98,10 @@ The daemon provides an authenticated REST API (using signature-based auth):
 | GET    | `/containerd/registry/configs/`           | List saved registry configurations  |
 | GET    | `/containerd/registry/configs/:registry`  | Get registry configuration          |
 | PUT    | `/containerd/registry/configs/:registry`  | Update supplied configuration entries |
-| DELETE | `/containerd/registry/configs/:registry`  | Delete complete registry configuration |
+| DELETE | `/containerd/registry/configs/:registry`  | Delete a cluster image source |
+| GET | `/containerd/registry/sync` | Report per-source and per-node issues |
+| POST | `/containerd/registry/configs/:registry/retry` | Reapply one source to one named node |
+| POST | `/containerd/registry/configs/:registry/test` | Probe the upstream and mirrors on each node |
 
 **Image Management**
 
@@ -107,6 +110,10 @@ The daemon provides an authenticated REST API (using signature-based auth):
 | GET    | `/containerd/images/`            | List container images          |
 | DELETE | `/containerd/images/:image`      | Delete specific image          |
 | POST   | `/containerd/images/prune`       | Remove unused images           |
+| GET | `/containerd/nodes/:node/images/` | List images, origins, running pods and container usage |
+| DELETE | `/containerd/nodes/:node/images/:image` | Remove an unused image by ID |
+| POST | `/containerd/nodes/:node/images/prune/preview` | Preview eligible images and get a node-specific `revision` |
+| POST | `/containerd/nodes/:node/images/prune` | Submit `{"revision":"..."}` from the preview. HTTP 409 requires a new preview |
 
 
 ## Build from source
@@ -170,9 +177,12 @@ To add a new command API:
    ```
 ### Registry configuration
 
-Olaresd manages registry settings on the node receiving the request. Settings
-must apply the configuration to every node that may run the application. These
-routes require authorization and apply only to the local node:
+Settings sends one authorized request to the master olaresd. Owner and Admin
+sessions use X-Authorization. The master stores image source settings in the
+os-platform/olares-containerd-mirrors Secret and asks each daemon to reconcile
+locally. Each daemon checks every 15 seconds to catch up after an outage or join.
+Inspect per-node results even on HTTP 200. The legacy /containerd/images routes
+continue to address the local runtime.
 
 - `GET /containerd/registry/configs/`: return saved configurations keyed by
   registry hostname, including registries without mirrors or downloaded images.
@@ -181,8 +191,21 @@ routes require authorization and apply only to the local node:
   Authorization header are never returned.
 - `PUT /containerd/registry/configs/:registry`: create or update the supplied
   configuration entries and return the resulting complete configuration.
-- `DELETE /containerd/registry/configs/:registry`: remove the complete registry
-  configuration, including upstream, mirrors, and credentials.
+- `DELETE /containerd/registry/configs/:registry` removes the source and its
+  credentials from the cluster. Each node deletes the corresponding hosts.toml.
+  The response includes pending deletions for offline nodes.
+
+The master imports its existing registries into the Secret once. Each worker
+waits for that snapshot. Invalid settings abort the entire import. The
+`os-platform/olares-containerd-mirrors-initialized` ConfigMap records only the
+initialization version so losing the Secret cannot trigger a stale import.
+Configuration requests return 503 until the Secret is available.
+
+At initialization, a Terminus domain ending in `.cn` selects
+`https://mirrors.olares.cn`. Other domains select `https://mirrors.olares.com`.
+The master prepends that Docker Hub mirror only if absent. Subsequent restarts
+respect custom ordering and removals. The daemon ignores the Docker Hub
+SystemEnv setting.
 
 The path parameter is normalized to a hostname with an optional port. URL-style
 input such as `https://gitlab.example.com:5050` is accepted: its scheme is stripped
@@ -268,12 +291,15 @@ A successful PUT/GET response uses the standard olaresd response envelope:
     "server": "https://gitlab.example.com",
     "skip_verify": false,
     "has_auth": true,
-    "endpoint": ["https://mirror.example.com"]
+    "endpoint": ["https://mirror.example.com"],
+    "nodes": [{"name": "master", "master": true, "issues": {}}],
+    "failedNodes": 0,
+    "pendingDeletes": []
   }
 }
 ```
 
-The collection GET uses the same configuration objects under registry keys:
+The collection GET returns the configuration fields under registry keys without node results.
 `{"code":200,"message":"success","data":{"gitlab.example.com":{...}}}`.
 An empty collection is `{}` in `data`; empty mirror lists are always `[]`.
 
@@ -283,8 +309,11 @@ hosts' TLS, headers, and capabilities are preserved. Clearing mirror endpoints
 no longer deletes separately configured upstream credentials. Configured
 registries appear in `/containerd/registries` before any image has been pulled.
 
-Registry credentials are stored only in the upstream's `hosts.toml` Authorization
-header as `Basic base64(username:password-or-token)`. Hosts files have mode `0600`.
+Cluster credentials are stored in the `os-platform/olares-containerd-mirrors`
+Kubernetes Secret. Each daemon renders the upstream Authorization header as
+`Basic base64(username:password-or-token)` in a mode `0600` hosts.toml file.
+Node operations carry the source name only. Admin-facing configuration responses
+include `has_auth` and omit the credential itself.
 Containerd reads hosts configuration on every pull; adding, updating, or removing
 credentials does not write CRI auth drop-ins or restart containerd. Olares ships
 containerd 2.1.3, which also passes hosts headers to Bearer token requests. This

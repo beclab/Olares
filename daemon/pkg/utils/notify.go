@@ -79,10 +79,11 @@ func NotifyBrokenMounts(ctx context.Context) {
 			}
 
 			// send notification to the files pod, and let it handle the broken mount point.
-			// The pod's backend only listens on loopback, so go through its nginx
-			// on port 80, and connect from this node's IP, which files expects
-			// for mount reports.
-			url := "http://" + ip + "/api/mounted_states/"
+			// Mount reports are an internal route of files: it serves them on its
+			// internal port, straight from the backend, and refuses them on the
+			// port the user entrances reach. Connect from this node's IP, which
+			// files expects for mount reports. A files pod without the internal
+			// port (an older release) takes them on port 80, through its nginx.
 			dialer := &net.Dialer{Timeout: 5 * time.Second}
 			if local := net.ParseIP(nodeIP); local != nil {
 				dialer.LocalAddr = &net.TCPAddr{IP: local}
@@ -90,10 +91,17 @@ func NotifyBrokenMounts(ctx context.Context) {
 			httpClient := resty.New().
 				SetTimeout(5 * time.Second).
 				SetTransport(&http.Transport{DialContext: dialer.DialContext})
-			res, err := httpClient.R().
-				SetContext(ctx).
-				SetHeader("Content-Type", "application/json").
-				SetBody(mountedPath).Post(url)
+			post := func(hostPort string) (*resty.Response, error) {
+				return httpClient.R().
+					SetContext(ctx).
+					SetHeader("Content-Type", "application/json").
+					SetBody(mountedPath).Post("http://" + hostPort + "/api/mounted_states/")
+			}
+			res, err := post(net.JoinHostPort(ip, filesInternalPort))
+			if err != nil {
+				klog.Warningf("files internal port unreachable, trying port 80: %v", err)
+				res, err = post(ip)
+			}
 
 			if err != nil {
 				klog.Error("failed to send notification: ", err)
@@ -112,6 +120,10 @@ func NotifyBrokenMounts(ctx context.Context) {
 
 	klog.Warning("no files pod found on this node to notify")
 }
+
+// filesInternalPort is the files pod's internal listener (files-service port
+// "internal"), where files takes mount reports.
+const filesInternalPort = "8081"
 
 func GetMountedPathDetail(ctx context.Context, mutate func(*disk.UsageStat) *disk.UsageStat) ([]*MountedPathDetail, error) {
 	paths, err := MountedPath(ctx)

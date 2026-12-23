@@ -1,9 +1,10 @@
 package containerd
 
 import (
+	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
-	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -23,6 +24,7 @@ type RegistryConfig struct {
 	Server     string   `json:"server"`
 	SkipVerify bool     `json:"skip_verify"`
 	HasAuth    bool     `json:"has_auth"`
+	ReadOnly   bool     `json:"read_only,omitempty"`
 	Endpoints  []string `json:"endpoint"`
 }
 
@@ -56,7 +58,8 @@ func normalizeRegistryName(registry string) (string, error) {
 	return registry, nil
 }
 
-func requestRegistryName(ctx *fiber.Ctx) (string, error) {
+// RequestRegistryName resolves both named and legacy scheme-prefixed registry paths.
+func RequestRegistryName(ctx *fiber.Ctx) (string, error) {
 	registry := ctx.Params(ParamRegistryName, ctx.Params("+"))
 	registry, err := url.PathUnescape(registry)
 	if err != nil {
@@ -78,10 +81,18 @@ func readRegistryTree(registry string) (*toml.Tree, error) {
 
 // Preserve table order: marshaling the whole tree would alphabetize mirror hosts.
 func saveRegistryTree(registry string, tree *toml.Tree, endpoints []string) error {
+	data, err := renderRegistryTree(tree, endpoints)
+	if err != nil {
+		return err
+	}
+	return replaceRegistryHostsFile(registry, data)
+}
+
+func renderRegistryTree(tree *toml.Tree, endpoints []string) ([]byte, error) {
 	hostTree, _ := tree.Get("host").(*toml.Tree)
 	root, err := toml.Load("")
 	if err != nil {
-		return err
+		return nil, err
 	}
 	for _, key := range tree.Keys() {
 		if key != "host" {
@@ -90,7 +101,7 @@ func saveRegistryTree(registry string, tree *toml.Tree, endpoints []string) erro
 	}
 	data, err := root.ToTomlString()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var b strings.Builder
 	b.WriteString(data)
@@ -108,12 +119,12 @@ func saveRegistryTree(registry string, tree *toml.Tree, endpoints []string) erro
 		entry.SetPath([]string{"host", endpoint}, host)
 		s, err := entry.ToTomlString()
 		if err != nil {
-			return err
+			return nil, err
 		}
 		b.WriteString("\n")
 		b.WriteString(strings.Replace(s, "[host]\n", "", 1))
 	}
-	return replaceRegistryHostsFile(registry, []byte(b.String()))
+	return []byte(b.String()), nil
 }
 
 func replaceRegistryHostsFile(registry string, contents []byte) error {
@@ -156,15 +167,29 @@ func registryConfigView(registry string, tree *toml.Tree, endpoints []string) *R
 }
 
 func readRegistryConfig(registry string) (*RegistryConfig, error) {
-	tree, err := readRegistryTree(registry)
+	raw, err := readMirrorFile(registryHostsPath(registry))
 	if err != nil {
-		return nil, err
+		return nil, fiber.NewError(422, "could not read registry configuration")
 	}
-	endpoints, err := readRegistryMirror(registry)
+	tree, err := toml.LoadBytes(raw)
 	if err != nil {
-		return nil, err
+		return nil, fiber.NewError(422, "could not read registry configuration")
 	}
-	return registryConfigView(registry, tree, endpoints), nil
+	endpoints, err := parseHostsTOMLMirrors(raw)
+	if err != nil {
+		return nil, fiber.NewError(422, "could not read registry endpoints")
+	}
+	view := publicRegistryConfig(registryConfigView(registry, tree, endpoints))
+	view.ReadOnly = bytes.HasPrefix(raw, []byte(zotHostsMarker))
+	return view, nil
+}
+
+func publicRegistryConfig(view *RegistryConfig) *RegistryConfig {
+	view.Server = publicRegistryURL(view.Server)
+	for i, endpoint := range view.Endpoints {
+		view.Endpoints[i] = publicRegistryURL(endpoint)
+	}
+	return view
 }
 
 // GetRegistryConfigs returns saved registry configuration without exposing credentials.
@@ -198,7 +223,7 @@ func GetRegistryConfigs(ctx *fiber.Ctx) (map[string]*RegistryConfig, error) {
 }
 
 func GetRegistryConfig(ctx *fiber.Ctx) (*RegistryConfig, error) {
-	registry, err := requestRegistryName(ctx)
+	registry, err := RequestRegistryName(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -210,10 +235,38 @@ func GetRegistryConfig(ctx *fiber.Ctx) (*RegistryConfig, error) {
 // UpdateRegistryConfig replaces supplied entries and preserves omitted entries.
 // Auth is a complete credential pair or null; endpoint replaces the ordered list.
 func UpdateRegistryConfig(ctx *fiber.Ctx) (*RegistryConfig, error) {
-	registry, err := requestRegistryName(ctx)
+	registry, err := RequestRegistryName(ctx)
 	if err != nil {
 		return nil, err
 	}
+	registryConfigMu.Lock()
+	defer registryConfigMu.Unlock()
+	if err := ensureRegistryNotZotManaged(registry); err != nil {
+		return nil, err
+	}
+	tree, err := readRegistryTree(registry)
+	if err != nil {
+		return nil, err
+	}
+	endpoints, err := readRegistryMirror(registry)
+	if err != nil {
+		return nil, err
+	}
+	next, err := applyRegistryPatch(ctx.UserContext(), registry, ctx.Body(), tree, endpoints, true)
+	if err != nil {
+		return nil, err
+	}
+	if next != nil {
+		if err := replaceRegistryHostsFile(registry, next); err != nil {
+			return nil, err
+		}
+	}
+	return readRegistryConfig(registry)
+}
+
+// applyRegistryPatch merges supplied fields into an independently parsed copy.
+// Nodes check syntax locally. Only the accepting master probes upstream credentials.
+func applyRegistryPatch(ctx context.Context, registry string, body []byte, tree *toml.Tree, endpoints []string, verify bool) ([]byte, error) {
 	var request struct {
 		Server     *string       `json:"server"`
 		SkipVerify *bool         `json:"skip_verify"`
@@ -221,10 +274,10 @@ func UpdateRegistryConfig(ctx *fiber.Ctx) (*RegistryConfig, error) {
 		Endpoints  []string      `json:"endpoint"`
 	}
 	var fields map[string]json.RawMessage
-	if err := ctx.BodyParser(&request); err != nil {
+	if err := json.Unmarshal(body, &request); err != nil {
 		return nil, fiber.NewError(400, "invalid request body")
 	}
-	if err := ctx.BodyParser(&fields); err != nil || fields == nil {
+	if err := json.Unmarshal(body, &fields); err != nil || fields == nil {
 		return nil, fiber.NewError(400, "request body must be an object")
 	}
 	if _, supplied := fields["server"]; supplied && request.Server == nil {
@@ -269,21 +322,8 @@ func UpdateRegistryConfig(ctx *fiber.Ctx) (*RegistryConfig, error) {
 			replacements = append(replacements, normalized)
 		}
 	}
-	registryConfigMu.Lock()
-	defer registryConfigMu.Unlock()
-	tree, err := readRegistryTree(registry)
-	if err != nil {
-		return nil, err
-	}
-	endpoints, err := readRegistryMirror(registry)
-	if err != nil {
-		return nil, err
-	}
 	if len(fields) == 0 {
-		return registryConfigView(registry, tree, endpoints), nil
-	}
-	if err := ensureRegistryNotZotManaged(registry); err != nil {
-		return nil, err
+		return nil, nil
 	}
 	if replacements != nil {
 		// Imported hosts files may store upstream credentials/TLS only in a
@@ -348,19 +388,16 @@ func UpdateRegistryConfig(ctx *fiber.Ctx) (*RegistryConfig, error) {
 	if replacements != nil {
 		endpoints = replacements
 	}
-	if request.Auth != nil {
-		if err := verifyRegistryAuth(ctx.UserContext(), registry, tree, request.Auth); err != nil {
+	if verify && request.Auth != nil {
+		if err := verifyRegistryAuth(ctx, registry, tree, request.Auth); err != nil {
 			return nil, err
 		}
 	}
-	if err := saveRegistryTree(registry, tree, endpoints); err != nil {
-		return nil, fmt.Errorf("save registry config: %w", err)
-	}
-	return readRegistryConfig(registry)
+	return renderRegistryTree(tree, endpoints)
 }
 
 func DeleteRegistryConfig(ctx *fiber.Ctx) error {
-	registry, err := requestRegistryName(ctx)
+	registry, err := RequestRegistryName(ctx)
 	if err != nil {
 		return err
 	}

@@ -18,6 +18,10 @@ import (
 type Store struct {
 	c client.Client
 
+	// live reads the API server directly, bypassing the cache c
+	// serves. Nil disables the fallback in writeBase.
+	live client.Reader
+
 	// shadowMode is 0/1, accessed via atomic so SetShadowMode is
 	// safe to call from any goroutine without gating writes on a
 	// mutex. Zero value = real writes; the constructor defaults to
@@ -39,6 +43,15 @@ type Option func(*Store)
 func WithShadowMode(enabled bool) Option {
 	return func(s *Store) {
 		s.SetShadowMode(enabled)
+	}
+}
+
+// WithLiveReader sets the reader a write falls back to when the
+// cached AM is older than the version the caller wrote against
+// (main.go passes mgr.GetAPIReader()).
+func WithLiveReader(r client.Reader) Option {
+	return func(s *Store) {
+		s.live = r
 	}
 }
 
@@ -79,6 +92,21 @@ func (s *Store) InShadowMode() bool {
 func (s *Store) Get(ctx context.Context, name string) (*appv1.ApplicationManager, error) {
 	am := &appv1.ApplicationManager{}
 	if err := s.c.Get(ctx, types.NamespacedName{Name: name}, am); err != nil {
+		return nil, err
+	}
+	return am, nil
+}
+
+// GetLive implements ports.AMStore. The version comes from the live
+// reader when one is configured, so a spec patch can target the
+// apiserver's current object while the cache still shows an older one.
+func (s *Store) GetLive(ctx context.Context, name string) (*appv1.ApplicationManager, error) {
+	var reader client.Reader = s.c
+	if s.live != nil {
+		reader = s.live
+	}
+	am := &appv1.ApplicationManager{}
+	if err := reader.Get(ctx, types.NamespacedName{Name: name}, am); err != nil {
 		return nil, err
 	}
 	return am, nil

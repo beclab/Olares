@@ -64,10 +64,10 @@ Use this method if you hold an active Claude Pro or Max subscription.
 
 ### Connect using a local model
 
-This example uses Qwen3.8-27B (llama.cpp), installed from Market.
+This example uses [Glimmer 1.5 NVFP4 (Basalt)](https://www.olares.com/market/app/market.olares/basaltmuseglimmer15nvfp4), installed from Market.
 
-1. Open Router from Launchpad. On **Default models**, set Qwen3.8-27B (llama.cpp) as the default chat model.
-2. Go to **LLM**, find Qwen3.8-27B (llama.cpp), and click **View model card**.
+1. Open Router from Launchpad. On **Default models**, set Glimmer 1.5 NVFP4 (Basalt) as the default chat model.
+2. Go to **LLM**, find Glimmer 1.5 NVFP4 (Basalt), and click **View model card**.
 3. Click **Edit**. Under **Context & Rate Limits**, set **Max output tokens** to `32000`, then click **Save**.
 4. Wait until the model shows **Callable**.
 

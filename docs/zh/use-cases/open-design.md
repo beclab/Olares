@@ -6,7 +6,7 @@ description: 在 Olares 上使用 Open Design，通过本地或云端 AI 模型�
 head:
   - - meta
     - name: keywords
-      content: Olares, Open Design, AI 设计工作室, AI 原型, 落地页生成, 演示文稿生成, OpenAI 兼容, 本地大模型, Qwen3.8, 自托管
+      content: Olares, Open Design, AI 设计工作室, AI 原型, 落地页生成, 演示文稿生成, OpenAI 兼容, 本地大模型, Muse Glimmer 1.5, 自托管
 app_version: "0.22.1"
 doc_version: "1.1"
 doc_updated: "2026-11-18"
@@ -45,7 +45,7 @@ Olares 上的 Open Design 0.22.1 暂不支持通过文本直接生成独立图�
 
   | 模型类型 | 模型 | 获取方式 |
   | :--- | :--- | :--- |
-  | 对话 | Qwen3.8-27B (llama.cpp) | 从 Market 安装 |
+  | 对话 | [Glimmer 1.5 NVFP4 (Basalt)](https://www.olares.com/market/app/market.olares/basaltmuseglimmer15nvfp4) | 从 Market 安装 |
 
 ## 安装 Open Design
 
@@ -56,9 +56,9 @@ Olares 上的 Open Design 0.22.1 暂不支持通过文本直接生成独立图�
 
 ### 获取模型连接信息
 
-本指南使用 **OpenAI-Compatible** API 格式，将 Open Design 连接到 Qwen3.8-27B (llama.cpp)：
+本指南使用 **OpenAI-Compatible** API 格式，将 Open Design 连接到 Glimmer 1.5 NVFP4 (Basalt)：
 
-1. 从启动台打开 Router。在 **Default models** 页面将 Qwen3.8-27B (llama.cpp) 设为默认聊天模型，等待 `default-chat` 显示 **Callable**。
+1. 从启动台打开 Router。在 **Default models** 页面将 Glimmer 1.5 NVFP4 (Basalt) 设为默认聊天模型，等待 `default-chat` 显示 **Callable**。
 2. <!--@include: ../reusables/ai-service-connections.md#router-openai-base-url-->
 
 ### 在 Open Design 中添加模型

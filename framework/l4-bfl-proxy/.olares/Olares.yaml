@@ -2,6 +2,6 @@ apiVersion: v1
 target: prebuilt
 output:
   containers:
-    - 
-      name: beclab/l4-bfl-proxy:1.12.9-c7b490200
+    -
+      name: beclab/l4-bfl-proxy:1.12.9-02ed13191
 # must have blank new line            

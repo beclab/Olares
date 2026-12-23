@@ -33,6 +33,99 @@
 {{- end -}}
 
 ---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: files
+  namespace: {{ .Release.Namespace }}
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: os-framework:files
+rules:
+  - apiGroups: [""]
+    resources: ["pods", "namespaces", "nodes"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["apps"]
+    resources: ["statefulsets"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["iam.kubesphere.io"]
+    resources: ["users"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["sys.bytetrade.io"]
+    resources: ["sharesambas"]
+    verbs: ["get", "list", "watch"]
+  # Files creates the share entrance ClusterRoles, which grant
+  # nonResourceURLs "*", so it holds that rule as well.
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources: ["clusterroles", "clusterrolebindings"]
+    verbs: ["get", "create"]
+  - nonResourceURLs: ["*"]
+    verbs: ["*"]
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: os-framework:files
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: os-framework:files
+subjects:
+  - kind: ServiceAccount
+    name: files
+    namespace: {{ .Release.Namespace }}
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: files
+  namespace: {{ .Release.Namespace }}
+rules:
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["get", "create", "update"]
+  - apiGroups: ["discovery.k8s.io"]
+    resources: ["endpointslices"]
+    verbs: ["list", "watch"]
+  - apiGroups: ["sys.bytetrade.io"]
+    resources: ["sharesambas"]
+    verbs: ["create", "delete"]
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: files
+  namespace: {{ .Release.Namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: files
+subjects:
+  - kind: ServiceAccount
+    name: files
+    namespace: {{ .Release.Namespace }}
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: backend:os-framework:files:integration-provider-svc
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: backend:integration-provider-svc-account
+subjects:
+  - kind: ServiceAccount
+    name: files
+    namespace: {{ .Release.Namespace }}
+
+---
 apiVersion: apps/v1
 kind: DaemonSet
 metadata:
@@ -58,8 +151,11 @@ spec:
         instrumentation.opentelemetry.io/otel-go-auto-target-exe: "/filebrowser"
 {{ end }}
     spec:
-      serviceAccount: os-internal
-      serviceAccountName: os-internal
+      serviceAccount: files
+      serviceAccountName: files
+      # Only files and samba-server talk to the API server; they mount
+      # files-kube-api-access explicitly.
+      automountServiceAccountToken: false
       priorityClassName: "system-cluster-critical"
       securityContext:
         runAsUser: 0
@@ -155,6 +251,9 @@ spec:
             runAsUser: 0
             privileged: true
           volumeMounts:
+            - name: files-kube-api-access
+              mountPath: /var/run/secrets/kubernetes.io/serviceaccount
+              readOnly: true
             - mountPath: /appcommon/
               name: common-data
             - mountPath: /data/appcache/
@@ -244,11 +343,23 @@ spec:
         - name: files
           image: beclab/files-server:v0.2.224
           imagePullPolicy: IfNotPresent
+          ports:
+            # The internal listener: routes only services call, served
+            # straight by the backend; the user entrances reach port 80.
+            - name: internal
+              containerPort: 8081
+              protocol: TCP
           securityContext:
             allowPrivilegeEscalation: true
             runAsUser: 0
             privileged: true
           volumeMounts:
+            - name: files-kube-api-access
+              mountPath: /var/run/secrets/kubernetes.io/serviceaccount
+              readOnly: true
+            - name: noderoute-token
+              mountPath: /var/run/secrets/noderoute
+              readOnly: true
             - mountPath: /data/appcache/
               name: upload-appdata
             - name: fb-data
@@ -491,6 +602,33 @@ spec:
           hostPath:
             type: Directory
             path: '{{ .Values.rootPath }}/rootfs/Common'
+        - name: files-kube-api-access
+          projected:
+            defaultMode: 420
+            sources:
+              - serviceAccountToken:
+                  expirationSeconds: 3607
+                  path: token
+              - configMap:
+                  name: kube-root-ca.crt
+                  items:
+                    - key: ca.crt
+                      path: ca.crt
+              - downwardAPI:
+                  items:
+                    - path: namespace
+                      fieldRef:
+                        apiVersion: v1
+                        fieldPath: metadata.namespace
+        # Identifies this pod to peer Files and is checked by them; kubelet
+        # rotates it.
+        - name: noderoute-token
+          projected:
+            sources:
+              - serviceAccountToken:
+                  audience: noderoute/os-framework/files-service
+                  expirationSeconds: 600
+                  path: token
         
 {{ if .Values.sharedlib }}        
         - name: shared-lib
@@ -532,6 +670,13 @@ spec:
       name: files
       port: 80
       targetPort: 80
+    # For services in the cluster and the other files pods: app-service,
+    # olaresd, the user event callbacks, user-service. Not routed from any
+    # user entrance.
+    - protocol: TCP
+      name: internal
+      port: 8081
+      targetPort: 8081
 
 ---
 apiVersion: v1

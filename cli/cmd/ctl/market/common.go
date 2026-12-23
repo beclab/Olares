@@ -154,6 +154,76 @@ func (e *appNotInSourceError) Error() string {
 	return fmt.Sprintf("app '%s' not found in source '%s'", e.App, e.Source)
 }
 
+// notAvailableCode is the code Market gives an app whose source withholds it
+// from this cluster's Olares version.
+const notAvailableCode = "not_available_for_olares_version"
+
+// appNotAvailableError says the source has the app but will not serve it to
+// this cluster's Olares version (its blacklist withholds the chart). Market
+// still lists such an app under not_found, and names it again under
+// not_available with its own message; read as "not found" it sent the reader
+// looking for a typo, and no --version can reach a version that is withheld.
+type appNotAvailableError struct {
+	App     string
+	Source  string
+	Version string
+	Message string
+}
+
+func (e *appNotAvailableError) Error() string {
+	if strings.TrimSpace(e.Message) != "" {
+		return e.Message
+	}
+	return fmt.Sprintf("app '%s' %s from source '%s' is not available for this Olares version", e.App, e.Version, e.Source)
+}
+
+// notAvailableEntry is one element of not_available in the /apps reply.
+//
+// Market names the app and source app_id and source_data_name there, while
+// not_found in the same reply says appid and sourceDataName. Both spellings
+// are read, so the match survives Market settling on either one.
+type notAvailableEntry struct {
+	AppID               string `json:"app_id"`
+	AppIDCamel          string `json:"appid"`
+	SourceDataName      string `json:"source_data_name"`
+	SourceDataNameCamel string `json:"sourceDataName"`
+	Version             string `json:"version"`
+	Code                string `json:"code"`
+	Message             string `json:"message"`
+}
+
+func (e notAvailableEntry) app() string {
+	if e.AppID != "" {
+		return e.AppID
+	}
+	return e.AppIDCamel
+}
+
+func (e notAvailableEntry) source() string {
+	if e.SourceDataName != "" {
+		return e.SourceDataName
+	}
+	return e.SourceDataNameCamel
+}
+
+// findNotAvailable returns the not_available entry for appName in source, if
+// the reply has one. A Market without the field answers nil, which leaves the
+// caller's not-found handling as it was.
+func findNotAvailable(raw json.RawMessage, appName, source string) *appNotAvailableError {
+	var reply struct {
+		NotAvailable []notAvailableEntry `json:"not_available"`
+	}
+	if err := json.Unmarshal(raw, &reply); err != nil {
+		return nil
+	}
+	for _, e := range reply.NotAvailable {
+		if e.Code == notAvailableCode && strings.EqualFold(e.app(), appName) && strings.EqualFold(e.source(), source) {
+			return &appNotAvailableError{App: appName, Source: source, Version: e.Version, Message: e.Message}
+		}
+	}
+	return nil
+}
+
 // knownSources returns the source ids this cluster actually has, read from the
 // per-user source map of /market/data -- the same keys `market list -a`
 // iterates. Nothing is hardcoded on purpose: --help used to publish a closed
@@ -201,12 +271,13 @@ func resolveVersionInSource(mc *MarketClient, appName, source string, versionFla
 		err = fmt.Errorf("app '%s' version not found in source '%s'", appName, source)
 	}
 
-	// A missing source or a missing app is the whole reason no version came
+	// A missing source, a missing app or a withheld one is the whole reason no version came
 	// back, so it is reported as itself. Wrapping it in "cannot determine
 	// version" buries the cause under a symptom.
 	var unknownSource *unknownSourceError
 	var notInSource *appNotInSourceError
-	if errors.As(err, &unknownSource) || errors.As(err, &notInSource) {
+	var notAvailable *appNotAvailableError
+	if errors.As(err, &unknownSource) || errors.As(err, &notInSource) || errors.As(err, &notAvailable) {
 		return "", err
 	}
 	if versionFlagNarrows {
@@ -228,6 +299,11 @@ func fetchAppInfo(ctx context.Context, mc *MarketClient, appName, source string)
 
 	apps, _ := result["apps"].([]interface{})
 	if len(apps) == 0 {
+		// The source has the app but withholds it from this Olares version:
+		// say that, not "not found".
+		if notAvailable := findNotAvailable(resp.Data, appName, source); notAvailable != nil {
+			return nil, notAvailable
+		}
 		// An empty result is the same reply for "no such source" and "no such
 		// app in it", so ask the cluster which of the two it was. A source
 		// list we cannot obtain leaves the app-level answer, which is the

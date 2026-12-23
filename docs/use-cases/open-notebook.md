@@ -38,7 +38,7 @@ Before you begin, you need:
 
   | Model type | Model | How to get it |
   | :--- | :--- | :--- |
-  | Chat | Qwen3.8-27B (llama.cpp) | Install from Market |
+  | Chat | [Glimmer 1.5 NVFP4 (Basalt)](https://www.olares.com/market/app/market.olares/basaltmuseglimmer15nvfp4) | Install from Market |
   | Embedding | EmbeddingGemma | Install from Market |
   | TTS | `speaches-ai/Kokoro-82M-v1.0-ONNX` | Install [Speaches](speaches.md) from Market |
   | STT | `Systran/faster-whisper-small` | Install Speaches from Market. Optional if you will not process audio or video sources |
@@ -72,7 +72,7 @@ Open Notebook uses AI models for summaries, chat, retrieval, and podcast generat
 
 ### Get model connection details
 
-1. Open Router from Launchpad. On **Default models**, set Qwen3.8-27B (llama.cpp) as the default chat model and EmbeddingGemma as the default embedding model. Wait until both `default-chat` and `default-embedding` show **Callable**.
+1. Open Router from Launchpad. On **Default models**, set Glimmer 1.5 NVFP4 (Basalt) as the default chat model and EmbeddingGemma as the default embedding model. Wait until both `default-chat` and `default-embedding` show **Callable**.
 2. <!--@include: ../reusables/ai-service-connections.md#router-openai-base-url-->
 
 3. Open Olares **Settings** > **Applications** > **Speaches** > **Entrances**. Select **Speaches API** and copy its **Endpoint** URL for the speech models.
@@ -83,7 +83,7 @@ On Open Notebook, go to **Manage** > **Models**. For each service, find the matc
 
 | Service | Provider | Configuration name | Base URL |
 | :-- | :-- | :-- | :-- |
-| Qwen3.8-27B (llama.cpp) | **OpenAI Compatible** | Any recognizable name, e.g. `Qwen3.8-27B` | The same Router Base URL, including `/v1` |
+| Glimmer 1.5 NVFP4 (Basalt) | **OpenAI Compatible** | Any recognizable name, e.g. `Muse Glimmer 1.5` | The same Router Base URL, including `/v1` |
 | EmbeddingGemma | **OpenAI Compatible** | Any recognizable name, e.g. `EmbeddingGemma` | The same Router Base URL, including `/v1` |
 | Speaches | **OpenAI Compatible** | Any recognizable name, e.g. `Speaches` | Speaches API endpoint with `/v1` appended |
 
@@ -95,7 +95,7 @@ In each configuration, click **Models** and add the following models:
 
 | Configuration | Type | Model ID |
 | :-- | :-- | :-- |
-| Qwen3.8-27B (llama.cpp) | **Language** | `default-chat` |
+| Glimmer 1.5 NVFP4 (Basalt) | **Language** | `default-chat` |
 | EmbeddingGemma | **Embedding** | `default-embedding` |
 | Speaches | **TTS** | `speaches-ai/Kokoro-82M-v1.0-ONNX` |
 | Speaches | **STT** | `Systran/faster-whisper-small` |

@@ -7,10 +7,10 @@ description: Upload documents and create a knowledge base in Open WebUI on Olare
 head:
   - - meta
     - name: keywords
-      content: Olares, Open WebUI, knowledge base, RAG, document upload, PDF
-app_version: "1.0.38"
-doc_version: "2.1"
-doc_updated: "2026-11-18"
+      content: Olares, Open WebUI, knowledge base, RAG, document upload, PDF, hybrid search, reranking
+app_version: "1.0.56"
+doc_version: "2.2"
+doc_updated: "2026-12-21"
 ---
 
 # Chat with documents and knowledge bases in Open WebUI
@@ -26,6 +26,7 @@ This guide explains how to analyze individual documents during a chat session an
 In this guide, you will learn how to:
 
 - Configure an embedding model to process document text.
+- (Optional) Configure hybrid search and reranking to select relevant passages.
 - Upload and analyze individual documents in a chat session.
 - Build and manage a persistent knowledge base.
 - (Optional) Configure an advanced content extraction engine for complex document layouts.
@@ -44,6 +45,32 @@ Before you begin, ensure you have the following in place:
 ## Configure embedding model
 
 <!--@include: ../reusables/openwebui-embeddings.md#configure-embeddings-->
+
+## (Optional) Configure retrieval and reranking {#configure-retrieval-and-reranking}
+
+Hybrid search combines keyword and vector search to find candidate passages. A reranking model scores those passages against your question before the selected passages reach the chat model.
+
+1. Install a reranking model, such as **BGE-Reranker-v2-m3**, from Market. To use another model, you can also [deploy it with Engine Base](llm-base-apps.md).
+2. Open **Router** > **Default models** and select it as the default reranking model. Wait until `default-rerank` shows **Callable**.
+3. In Open WebUI, go to **Admin Panel** > **Settings**, then select **Documents** under **Capabilities**.
+4. Under **Retrieval**, enter the following settings. This configuration keeps the three highest-ranked passages from the retrieved candidates:
+
+   | Field | Value |
+   | :--- | :--- |
+   | **Full Text Threshold (Characters)** | `0` to use retrieval for short documents too |
+   | **Always Use Full Text** | Off |
+   | **Hybrid Search** | On |
+   | **Reranking Engine** | **External** |
+   | **API Base URL** | Replace the trailing `/v1` in your Router Base URL with `/v1/rerank`, for example `https://router.laresprime.olares.com/v1/rerank` |
+   | **API Key** | Leave empty. If required, enter `olares` |
+   | **Reranking Model** | `default-rerank` |
+   | **Top K** | `10` candidate passages per search |
+   | **Top K Reranker** | `3` passages to keep after reranking |
+
+   Replace the example domain with your Router domain and keep the complete `/v1/rerank` path. Leave the other retrieval options at their defaults.
+
+5. Click **Save**. Enabling hybrid search or changing the reranking model does not require reindexing your documents.
+6. When you attach a document or knowledge base to a chat, leave its **Full text** option off to use retrieval. In **Router** > **Usage**, filter by **Rerank** to review the model used and request status.
 
 ## Analyze individual documents
 
@@ -114,7 +141,7 @@ PaddleOCR requires more GPU VRAM and processes documents slower than the default
    b. Click **PaddleOCR**, and then copy the endpoint URL. For example, `https://17b4c78a.laresprime.olares.com`.
 
 3. In Open WebUI, go to **Admin Panel** > **Settings**.
-4. On the left sidebar, locate the **Tools** section, and then select **Documents**.
+4. On the left sidebar, locate the **Capabilities** section, and then select **Documents**.
 5. Under the **Content Extraction** section, configure as follows:
 
    a. **Content Extraction Engine**: Select **PaddleOCR-vl** in the drop-down list.
