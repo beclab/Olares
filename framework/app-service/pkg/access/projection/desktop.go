@@ -19,7 +19,8 @@ import (
 )
 
 const DesktopReadPath = "/app-service/v1/systemenvs"
-const BFLListPath = "/app-service/v1/tenant/apps"
+const BFLPrefix = "/app-service/v1/tenant/"
+const BFLListPath = BFLPrefix + "apps"
 
 type systemRead struct {
 	policy, application, account, path string
@@ -46,6 +47,21 @@ func (read systemRead) owner(ctx context.Context, reader client.Reader, pin type
 // operation. A grant for a different path on the same listener is insufficient.
 func DesktopOperationOwner(ctx context.Context, reader client.Reader, pin types.UID, peer, method, path string, now time.Time) string {
 	read := systemRead{policy: "desktop-operations", application: "olares-app", account: "system-frontend"}
+	return read.operation(ctx, reader, pin, peer, method, path, now)
+}
+
+func BFLRequestOwner(ctx context.Context, reader client.Reader, pin types.UID, peer, method, path string, now time.Time) string {
+	if path == BFLListPath {
+		if method != "GET" {
+			return ""
+		}
+		return BFLOwner(ctx, reader, pin, peer, now)
+	}
+	read := systemRead{policy: "bfl-application-operations", application: "bfl", account: "bytetrade-controller"}
+	return read.operation(ctx, reader, pin, peer, method, path, now)
+}
+
+func (read systemRead) operation(ctx context.Context, reader client.Reader, pin types.UID, peer, method, path string, now time.Time) string {
 	return read.authorize(ctx, reader, pin, peer, now, func(matches []access.HTTPMatch) bool {
 		for _, match := range matches {
 			if match.Method != method {
