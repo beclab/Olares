@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"io/ioutil"
+	"maps"
+	"os"
 	"strings"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/apiserver/api"
@@ -32,6 +34,49 @@ import (
 	"k8s.io/klog/v2"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
+
+// Shared discovery does not grant access to another user's UI or credentials.
+func privateSharedEntrance(app *v1alpha1.Application, viewer string) bool {
+	_, managed := os.LookupEnv("TRAFFIC_ENTRY_UID")
+	return managed && appcfg.IsShared(app) && (viewer == "" || app.Spec.Owner != viewer)
+}
+
+func entranceSetting(key string) bool {
+	switch key {
+	case "authLevel", "policy", "customDomain", "defaultThirdLevelDomainConfig", "addedEntrances", "entranceOverrides":
+		return true
+	}
+	return false
+}
+
+func filterEntranceView(app *v1alpha1.Application, viewer string) {
+	if _, managed := os.LookupEnv("TRAFFIC_ENTRY_UID"); !managed || !appcfg.IsShared(app) {
+		return
+	}
+	// Effective settings have already been projected for the request.
+	app.Spec.UserSettings = nil
+	if !privateSharedEntrance(app, viewer) {
+		return
+	}
+	app.Spec.Entrances = nil
+	app.Status.EntranceStatuses = nil
+	app.Spec.Settings = maps.Clone(app.Spec.Settings)
+	maps.DeleteFunc(app.Spec.Settings, func(k, v string) bool { return entranceSetting(k) })
+}
+
+func ownedEntranceApp(req *restful.Request, resp *restful.Response) (*v1alpha1.Application, error) {
+	app, err := getAppByName(req, resp)
+	if err != nil {
+		return nil, err
+	}
+	viewer, _ := req.Attribute(constants.UserContextAttribute).(string)
+	if privateSharedEntrance(app, viewer) {
+		err = errors.New("only the installation owner can access this entrance")
+		api.HandleForbidden(resp, req, err)
+		return nil, err
+	}
+	return app, nil
+}
 
 // appLevelSettingKeys lists Spec.Settings keys whose values are scoped
 // to the Application as a whole — shared by every user — rather than
@@ -61,20 +106,15 @@ func isAppLevelSettingKey(k string) bool {
 // the overrides from, so writes and reads stay consistent. A merge-patch on the
 // scoped sub-map keeps other users' entries and other keys untouched.
 func overridePatch(app *v1alpha1.Application, caller string, kv map[string]string) map[string]interface{} {
+	spec := map[string]any{"settings": kv}
 	if v1alpha1.IsShared(app) {
-		return map[string]interface{}{
-			"spec": map[string]interface{}{
-				"userSettings": map[string]interface{}{
-					caller: kv,
-				},
-			},
-		}
+		spec = map[string]any{"userSettings": map[string]any{caller: kv}}
 	}
-	return map[string]interface{}{
-		"spec": map[string]interface{}{
-			"settings": kv,
-		},
+	patch := map[string]any{"spec": spec}
+	if _, managed := os.LookupEnv("TRAFFIC_ENTRY_UID"); managed && app.ResourceVersion != "" {
+		patch["metadata"] = map[string]any{"resourceVersion": app.ResourceVersion}
 	}
+	return patch
 }
 
 func (h *Handler) setupApp(req *restful.Request, resp *restful.Response) {
@@ -108,6 +148,10 @@ func (h *Handler) setupApp(req *restful.Request, resp *restful.Response) {
 
 	// TODO: validate settings keys
 	for k, v := range settings {
+		if privateSharedEntrance(app, caller) && entranceSetting(k) {
+			api.HandleForbidden(resp, req, errors.New("only the installation owner can modify entrance settings"))
+			return
+		}
 		var str []byte
 		switch v.(type) {
 		case map[string]interface{}:
@@ -147,19 +191,18 @@ func (h *Handler) setupApp(req *restful.Request, resp *restful.Response) {
 	// both the global Spec.Settings and any per-user overlay just
 	// written. For v1/v2 apps EffectiveSettings is just a copy of
 	// Spec.Settings, so v1/v2 callers see the same shape as before.
-	resp.WriteAsJson(appUpdated.EffectiveSettings(caller))
+	appUpdated.Spec.Settings = appUpdated.EffectiveSettings(caller)
+	filterEntranceView(appUpdated, caller)
+	resp.WriteAsJson(appUpdated.Spec.Settings)
 }
 
 func (h *Handler) setupAppEntranceDomain(req *restful.Request, resp *restful.Response) {
-	app, err := getAppByName(req, resp)
+	app, err := ownedEntranceApp(req, resp)
 	if err != nil {
 		klog.Errorf("Failed to get app name=%s err=%v", req.PathParameter(ParamAppName), err)
 		// if error, response in function. Do nothing
 		return
 	}
-	// Per-user settings handlers do NOT call gateSharedAppWrite: every
-	// authenticated user may set their own customDomain for a v3 shared
-	// app. Global Settings mutations stay admin-only via setupApp.
 	caller := req.Attribute(constants.UserContextAttribute).(string)
 	entranceName := req.PathParameter(ParamEntranceName)
 	// Validate against the caller's effective entrances so user-added entrances
@@ -617,7 +660,7 @@ func findEntranceDomainConflict(apps []v1alpha1.Application, caller, currentApp,
 }
 
 func (h *Handler) getAppEntrances(req *restful.Request, resp *restful.Response) {
-	app, err := getAppByName(req, resp)
+	app, err := ownedEntranceApp(req, resp)
 	if err != nil {
 		return
 	}
@@ -626,7 +669,7 @@ func (h *Handler) getAppEntrances(req *restful.Request, resp *restful.Response) 
 }
 
 func (h *Handler) getAppEntrancesSettings(req *restful.Request, resp *restful.Response) {
-	app, err := getAppByName(req, resp)
+	app, err := ownedEntranceApp(req, resp)
 	if err != nil {
 		return
 	}
@@ -640,7 +683,9 @@ func (h *Handler) getAppSettings(req *restful.Request, resp *restful.Response) {
 		return
 	}
 	caller := req.Attribute(constants.UserContextAttribute).(string)
-	resp.WriteAsJson(app.EffectiveSettings(caller))
+	app.Spec.Settings = app.EffectiveSettings(caller)
+	filterEntranceView(app, caller)
+	resp.WriteAsJson(app.Spec.Settings)
 }
 
 func getRepoURL() string {
@@ -648,7 +693,7 @@ func getRepoURL() string {
 }
 
 func (h *Handler) setupAppAuthLevel(req *restful.Request, resp *restful.Response) {
-	app, err := getAppByName(req, resp)
+	app, err := ownedEntranceApp(req, resp)
 	if err != nil {
 		klog.Errorf("Failed to get app name=%s err=%v", req.PathParameter(ParamAppName), err)
 		// if error, response in function. Do nothing
@@ -705,6 +750,9 @@ func (h *Handler) setupAppAuthLevel(req *restful.Request, resp *restful.Response
 		current, err := kclient.AppClient.AppV1alpha1().Applications().Get(req.Request.Context(), app.Name, metav1.GetOptions{})
 		if err != nil {
 			return err
+		}
+		if current.UID != app.UID || privateSharedEntrance(current, caller) {
+			return errors.New("application identity changed")
 		}
 		appCopy := current.DeepCopy()
 
@@ -786,7 +834,7 @@ func (h *Handler) setupAppAuthLevel(req *restful.Request, resp *restful.Response
 }
 
 func (h *Handler) setupAppEntrancePolicy(req *restful.Request, resp *restful.Response) {
-	app, err := getAppByName(req, resp)
+	app, err := ownedEntranceApp(req, resp)
 	if err != nil {
 		return
 	}
@@ -816,6 +864,9 @@ func (h *Handler) setupAppEntrancePolicy(req *restful.Request, resp *restful.Res
 		current, err := client.AppClient.AppV1alpha1().Applications().Get(req.Request.Context(), app.Name, metav1.GetOptions{})
 		if err != nil {
 			return err
+		}
+		if current.UID != app.UID || privateSharedEntrance(current, caller) {
+			return errors.New("application identity changed")
 		}
 		appCopy := current.DeepCopy()
 
