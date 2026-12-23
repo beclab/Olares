@@ -28,6 +28,9 @@ type ReservedWorkload struct {
 	CreatorUID  types.UID
 	ReplicaSets []types.UID
 	Template    *core.PodTemplateSpec
+
+	// Set only for callers registered through a user application request.
+	applicationCaller bool
 }
 
 var Applications = app.GroupVersion.WithResource("applications")
