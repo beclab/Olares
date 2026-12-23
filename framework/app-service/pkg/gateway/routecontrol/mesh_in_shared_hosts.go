@@ -68,7 +68,7 @@ func (r *MeshInSharedHostsReconciler) Reconcile(ctx context.Context, req reconci
 		return reconcile.Result{}, nil
 	}
 	platformDomain := r.resolvePlatformDomain(ctx)
-	if platformDomain == "" {
+	if platformDomain == "" && !meshinagent.HTTPOnly() {
 		// Materializing with an empty domain drops every SRR pattern as
 		// non-platform, which would blank an already correct allowlist and send
 		// mesh-in back to SNI passthrough. Retry instead of writing that.
@@ -91,7 +91,11 @@ func (r *MeshInSharedHostsReconciler) Reconcile(ctx context.Context, req reconci
 	}
 	sharedHostsTargetCount.WithLabelValues(hashCallerNS(req.Namespace)).Set(float64(len(nsTargets)))
 	noteEmptySharedHostsTargets(req.Namespace, nsTargets)
-	return reconcile.Result{}, r.ReconcileNamespace(ctx, req.Namespace, nsTargets)
+	var result reconcile.Result
+	if meshinagent.HTTPOnly() {
+		result.RequeueAfter = sharedHostsRefresh
+	}
+	return result, r.ReconcileNamespace(ctx, req.Namespace, nsTargets)
 }
 
 // resolvePlatformDomain returns the domain used to materialize viewer hosts.
@@ -157,7 +161,7 @@ func (r *MeshInSharedHostsReconciler) ReconcileNamespace(ctx context.Context, ca
 	desiredData := buildSharedHostsConfigMapData(targets)
 	desiredHash := sharedHostsContentHash(desiredData)
 	desiredHostsCount := countSharedHostsRows(targets)
-	if cm.Annotations != nil && cm.Annotations[sharedHostsContentHashAnnotation] == desiredHash {
+	if cm.Annotations != nil && cm.Annotations[sharedHostsContentHashAnnotation] == desiredHash && sharedHostsContentHash(cm.Data) == desiredHash {
 		sharedHostsReconcileTotal.WithLabelValues(rResSkipped).Inc()
 		updateSharedHostsHashAge(callerNS, desiredHash, false)
 		sharedHostsCount.WithLabelValues(hashCallerNS(callerNS)).Set(float64(desiredHostsCount))

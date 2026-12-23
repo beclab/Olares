@@ -206,21 +206,26 @@ func validMeshCredentials(spec *corev1.PodSpec) (used, valid bool) {
 	if !jwt && !certs {
 		return false, true
 	}
-	if !jwt || !certs || !hosts || agent == nil || spec.ShareProcessNamespace != nil && *spec.ShareProcessNamespace {
+	if !jwt || certs == meshinagent.HTTPOnly() || !hosts || agent == nil || spec.ShareProcessNamespace != nil && *spec.ShareProcessNamespace {
 		return true, false
 	}
 	pod := &corev1.Pod{Spec: *spec}
-	return true, isLegitMeshInReplicaVolume(pod, meshinagent.CertsVolumeName) &&
+	return true, (!certs || isLegitMeshInReplicaVolume(pod, meshinagent.CertsVolumeName)) &&
 		isLegitMeshInReplicaVolume(pod, meshinagent.JWTSecretVolumeName) && trustedAgent(*agent)
 }
 
 // Process configuration is immutable. Render the embedded NGINX script only once.
 var credentialAgent = sync.OnceValue(meshinagent.ContainerSpec)
+var httpCredentialAgent = sync.OnceValue(meshinagent.ContainerSpec)
 
 // Compare the executable and inputs, not just the container name. Account
 // for API defaulting and the read-only service-account mount.
 func trustedAgent(c corev1.Container) bool {
-	want := credentialAgent()
+	render := credentialAgent
+	if meshinagent.HTTPOnly() {
+		render = httpCredentialAgent
+	}
+	want := render()
 	if len(c.VolumeMounts) == len(want.VolumeMounts)+1 {
 		m := c.VolumeMounts[len(want.VolumeMounts)]
 		if !m.ReadOnly || m.MountPath != "/var/run/secrets/kubernetes.io/serviceaccount" || !strings.HasPrefix(m.Name, "kube-api-access-") {
