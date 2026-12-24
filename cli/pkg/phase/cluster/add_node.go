@@ -25,6 +25,7 @@ func AddNodePhase(runtime *common.KubeRuntime) *pipeline.Pipeline {
 	m = append(m,
 		&terminus.GetMasterInfoModule{},
 		&terminus.CheckPreparedModule{Force: true, ForJoin: true},
+		&terminus.WaitTimeSyncModule{},
 		&storage.InstallJuiceFsModule{
 			ManifestModule: manifest.ManifestModule{
 				Manifest: manifestMap,
