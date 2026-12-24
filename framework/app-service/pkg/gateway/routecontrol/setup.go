@@ -126,17 +126,24 @@ func (r *SharedRouteReconciler) SetupWithManager(mgr ctrl.Manager) error {
 // Grant creation, renewal and withdrawal must wake existing registries,
 // including those in workqueue backoff. This hint never authorizes a route.
 func entryGrantRequests(ctx context.Context, obj client.Object) []reconcile.Request {
-	if wizard := wizardGrantRequests(ctx, obj); len(wizard) > 0 {
-		return wizard
-	}
 	refs := obj.GetOwnerReferences()
-	if obj.GetNamespace() != authNamespace || len(refs) != 1 || refs[0].Kind != "Namespace" || refs[0].UID == "" {
+	if obj.GetNamespace() != authNamespace || len(refs) != 1 || refs[0].APIVersion != "v1" || refs[0].Kind != "Namespace" || refs[0].UID == "" {
 		return nil
 	}
 	ns := refs[0].Name
 	prefix := "app-"
 	switch obj.GetName() {
 	case "entry-auth-" + ns:
+		if requests := wizardGrantRequests(ctx, obj); len(requests) > 0 {
+			// System bindings predate the Registry field. A renewed grant
+			// must wake Auth and Desktop too, even after a long outage.
+			for name := range systems {
+				if name != wizardEntry {
+					requests = append(requests, reconcile.Request{NamespacedName: types.NamespacedName{Namespace: ns, Name: name}})
+				}
+			}
+			return requests
+		}
 	case "entry-jwks-" + ns:
 		prefix = "shared-"
 	default:

@@ -145,14 +145,65 @@ func policyMutation(req admission.AdmissionRequest, executor bool) bool {
 	return false
 }
 
+// The namespace controller uses DeleteCollection (empty request name)
+// as well as named DELETE. The API server supplies each stored object.
+// Retain the namespace and registry pins until the namespace disappears.
+func (f Fence) cleanup(ctx context.Context, r Registry, req admission.AdmissionRequest) bool {
+	if !f.Mesh || req.Operation != admission.Delete || req.SubResource != "" || len(req.Object.Raw) != 0 ||
+		(!ApplicationNamespace(req.Namespace) && !strings.HasPrefix(req.Namespace, "user-space-")) {
+		return false
+	}
+	switch req.UserInfo.Username {
+	case "system:serviceaccount:kube-system:namespace-controller":
+		sa, err := r.Client.CoreV1().ServiceAccounts("kube-system").Get(ctx, "namespace-controller", metav1.GetOptions{})
+		if err != nil || sa.DeletionTimestamp != nil || sa.UID == "" || string(sa.UID) != req.UserInfo.UID {
+			return false
+		}
+	case "system:kube-controller-manager":
+		// Clusters without per-controller credentials use this principal.
+	default:
+		return false
+	}
+	var old unstructured.Unstructured
+	if old.UnmarshalJSON(req.OldObject.Raw) != nil || old.GetUID() == "" || old.GetResourceVersion() == "" ||
+		old.GetNamespace() != req.Namespace || old.GetName() == "" || req.Name != "" && req.Name != old.GetName() ||
+		old.GetKind() != req.Kind.Kind || old.GroupVersionKind().Group != req.Resource.Group ||
+		old.GroupVersionKind().Version != req.Resource.Version || req.Kind.Group != req.Resource.Group || req.Kind.Version != req.Resource.Version {
+		return false
+	}
+	switch req.Resource.Group {
+	case "gateway.envoyproxy.io":
+		return req.Resource.Resource == "securitypolicies" && f.EntryRoutes.Owns(&old)
+	case "gateway.networking.k8s.io":
+		if req.Resource.Resource == "httproutes" && old.GetKind() == "HTTPRoute" {
+			if f.EntryRoutes.Owns(&old) {
+				return true
+			}
+			parents, _, _ := unstructured.NestedSlice(old.Object, "spec", "parentRefs")
+			return len(parents) == 1 && meshParent(parents[0], req.Namespace)
+		}
+		return req.Resource.Resource == "grpcroutes" && old.GetKind() == "GRPCRoute"
+	case "policy.linkerd.io":
+		switch req.Resource.Resource + "/" + old.GetKind() {
+		case "servers/Server", "serverauthorizations/ServerAuthorization", "meshtlsauthentications/MeshTLSAuthentication",
+			"authorizationpolicies/AuthorizationPolicy", "networkauthentications/NetworkAuthentication":
+			return true
+		}
+	}
+	return false
+}
+
 func (a Authority) fenced(ctx context.Context, r Registry, req admission.AdmissionRequest) bool {
 	f, found := a.Fences[req.Namespace]
 	if !found || f.UID == "" || req.Namespace == Namespace {
 		return false
 	}
 	ns, err := r.Client.CoreV1().Namespaces().Get(ctx, req.Namespace, metav1.GetOptions{})
-	if err != nil || ns.UID != f.UID || ns.DeletionTimestamp != nil || ns.Status.Phase != core.NamespaceActive {
+	if err != nil || ns.UID != f.UID {
 		return false
+	}
+	if ns.DeletionTimestamp != nil || ns.Status.Phase != core.NamespaceActive {
+		return ns.DeletionTimestamp != nil && ns.Status.Phase == core.NamespaceTerminating && f.cleanup(ctx, r, req)
 	}
 	executor := req.SubResource == "" && a.Writers[Executor] != "" && req.UserInfo.Username == "system:serviceaccount:"+Namespace+":"+Executor && req.UserInfo.UID == string(a.Writers[Executor])
 	if wizardMutation(req) {

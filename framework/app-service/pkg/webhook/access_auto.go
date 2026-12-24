@@ -130,7 +130,8 @@ func (wh *Webhook) syncAccess(ctx context.Context, c client.Client, ca []byte, u
 		!slices.Equal(containers[0].Command, []string{"/traffic-policy-controller"}) {
 		return fmt.Errorf("waiting for the release traffic controller")
 	}
-	names, err := managedSpaces(ctx, r, scope, uid)
+	paused := make(map[string]bool)
+	names, err := managedSpaces(ctx, r, scope, uid, paused)
 	if err != nil {
 		return errors.Join(err, syncDependencies(ctx, c, uid))
 	}
@@ -140,6 +141,10 @@ func (wh *Webhook) syncAccess(ctx context.Context, c client.Client, ca []byte, u
 			return fmt.Errorf("wrong Entry installation")
 		}
 		if err := syncSystemEntries(ctx, c, r, &control, names); err != nil {
+			// Never commit a smaller scope alongside stale route owner UIDs.
+			if control.Annotations[access.Group+"/entry-routes"] != "" {
+				return errors.Join(err, syncDependencies(ctx, c, uid))
+			}
 			// Bootstrap credentials and independent tenant handoffs must still proceed
 			// while the new gateway and its signer are being installed.
 			klog.ErrorS(err, "Waiting for authenticated system entry")
@@ -173,6 +178,9 @@ func (wh *Webhook) syncAccess(ctx context.Context, c client.Client, ca []byte, u
 	}
 	objects := []client.Object{&perms.Namespaces, &perms.Reader}
 	for j := range perms.Roles {
+		if paused[perms.Roles[j].Namespace] {
+			continue
+		}
 		objects = append(objects, &perms.Roles[j], &perms.Bindings[j])
 	}
 	for _, obj := range objects {
@@ -208,7 +216,7 @@ func (wh *Webhook) syncAccess(ctx context.Context, c client.Client, ca []byte, u
 // Membership comes from platform-owned Applications and their real owner
 // chains. Once enrolled a namespace survives application uninstall so that
 // the executor can revoke grants. A recreated namespace never inherits it.
-func managedSpaces(ctx context.Context, r access.Registry, scope map[string]access.Fence, uidOfControl types.UID) (map[string]string, error) {
+func managedSpaces(ctx context.Context, r access.Registry, scope map[string]access.Fence, uidOfControl types.UID, paused map[string]bool) (map[string]string, error) {
 	const protected = "os-protected"
 	candidates := map[string]bool{frameworkNS: true, protected: true}
 	for ns, f := range scope {
@@ -256,22 +264,40 @@ func managedSpaces(ctx context.Context, r access.Registry, scope map[string]acce
 	}
 	result := map[string]string{}
 	for name, mesh := range candidates {
+		pin := scope[name].UID
+		tenant := strings.HasPrefix(name, "user-space-") || access.ApplicationNamespace(name)
 		ns, err := r.Client.CoreV1().Namespaces().Get(ctx, name, metav1.GetOptions{})
 		if name != frameworkNS && apierrors.IsNotFound(err) {
 			continue
 		}
-		if err != nil {
+		if err != nil && (!tenant || ctx.Err() != nil) {
 			return nil, err
 		}
-		if ns.UID == "" || ns.DeletionTimestamp != nil || ns.Status.Phase != core.NamespaceActive || scope[name].UID != "" && scope[name].UID != ns.UID {
-			return nil, fmt.Errorf("unstable namespace %s", name)
+		if err != nil || ns.UID == "" || ns.DeletionTimestamp != nil || ns.Status.Phase != core.NamespaceActive || pin != "" && pin != ns.UID {
+			if !tenant {
+				return nil, fmt.Errorf("unstable namespace %s", name)
+			}
+			// Retain the fence for deletion, but never recreate RBAC in
+			// a draining namespace or transfer its pins to a replacement.
+			if err != nil {
+				klog.ErrorS(err, "Tenant namespace pending", "namespace", name)
+			}
+			paused[name] = true
+			if pin != "" && (err != nil || ns.UID == "" || ns.UID == pin) {
+				result[name] = fmt.Sprintf("%s/%t", pin, mesh)
+			}
+			continue
 		}
 		if name != frameworkNS && name != protected && scope[name].UID == "" {
 			registered := false
 			for _, src := range sources[name] {
 				w, err := r.Source(ctx, name, ns.UID, src)
 				if err != nil {
-					return nil, err
+					if ctx.Err() != nil {
+						return nil, ctx.Err()
+					}
+					klog.ErrorS(err, "Source enrollment pending", "namespace", name)
+					continue
 				}
 				if w.Instance.WorkloadUID != "" && ns.Labels["bytetrade.io/ns-owner"] == w.Instance.Owner && (src["namespaceType"] != "UserSpace" || ns.Labels["bytetrade.io/ns-type"] == "user-space") {
 					registered = true
