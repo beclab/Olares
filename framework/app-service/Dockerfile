@@ -28,6 +28,7 @@ COPY pkg/ github.com/beclab/Olares/framework/app-service/pkg/
 # Build
 RUN cd github.com/beclab/Olares/framework/app-service && \
     CGO_ENABLED=0 go build -ldflags="-s -w" -a -o app-service cmd/app-service/main.go && \
+    CGO_ENABLED=0 go build -ldflags="-s -w" -o wait-access ./cmd/wait-access && \
     CGO_ENABLED=0 go build -ldflags="-s -w" -o traffic-policy-controller ./cmd/traffic-policy-controller
 
 # Use distroless as minimal base image to package the manager binary
@@ -37,6 +38,8 @@ WORKDIR /
 COPY --from=builder /workspace/github.com/beclab/Olares/framework/app-service/app-service .
 
 COPY --from=builder /workspace/github.com/beclab/Olares/framework/app-service/traffic-policy-controller .
+
+COPY --from=builder /workspace/github.com/beclab/Olares/framework/app-service/wait-access .
 
 ENTRYPOINT ["/app-service"]
 USER 65532:65532
