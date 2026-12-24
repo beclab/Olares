@@ -85,6 +85,8 @@ func (c *Client) getAppListFromData(apps []appv1.Application) ([]*AppInfo, error
 			}
 		}
 
+		thirdLevelByEntrance := thirdLevelDomainsFromSettings(settingsMap)
+
 		entranceStatusesMap := make(map[string]appv1.EntranceStatus)
 		state = app.Status.State
 		for _, es := range app.Status.EntranceStatuses {
@@ -115,6 +117,7 @@ func (c *Client) getAppListFromData(apps []appv1.Application) ([]*AppInfo, error
 			} else {
 				appEntrance.State = state
 			}
+			appEntrance.ThirdLevelDomain = thirdLevelByEntrance[entrance.Name]
 
 			appEntrances = append(appEntrances, appEntrance)
 		}
@@ -189,6 +192,29 @@ func (c *Client) getAppListFromData(apps []appv1.Application) ([]*AppInfo, error
 
 	return res, nil
 
+}
+
+func thirdLevelDomainsFromSettings(settings map[string]string) map[string]string {
+	out := make(map[string]string)
+	if settings == nil {
+		return out
+	}
+	blob := settings[constants.ApplicationCustomDomain]
+	if blob == "" {
+		return out
+	}
+	var customDomain map[string]map[string]string
+	if err := json.Unmarshal([]byte(blob), &customDomain); err != nil {
+		klog.Errorf("unmarshal customDomain error %v", err)
+		return out
+	}
+	for entrance, cfg := range customDomain {
+		if cfg == nil {
+			continue
+		}
+		out[entrance] = cfg[constants.ApplicationThirdLevelDomain]
+	}
+	return out
 }
 
 func (c *Client) addTokenHeader(req *http.Request, token string) (*http.Request, error) {

@@ -48,6 +48,8 @@ type Entrance struct {
 	State   string `json:"state"`
 	Reason  string `json:"reason,omitempty"`
 	Message string `json:"message,omitempty"`
+
+	ThirdLevelDomain string `json:"thirdLevelDomain"`
 }
 type ServicePort struct {
 	Name string `json:"name"`
