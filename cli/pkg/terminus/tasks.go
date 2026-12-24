@@ -47,6 +47,7 @@ import (
 	"github.com/beclab/Olares/cli/pkg/core/logger"
 	"github.com/beclab/Olares/cli/pkg/core/util"
 	"github.com/beclab/Olares/cli/pkg/files"
+	"github.com/beclab/Olares/cli/pkg/release/download"
 	"github.com/beclab/Olares/cli/pkg/utils"
 
 	"github.com/pkg/errors"
@@ -276,31 +277,37 @@ func (t *Download) Execute(runtime connector.Runtime) error {
 	} else {
 		wizard.CheckMd5Sum = false
 		wizard.Url = t.UrlOverride
-		util.RemoveFile(wizard.Path())
 	}
 
 	if err := wizard.CreateBaseDir(); err != nil {
 		return errors.Wrapf(errors.WithStack(err), "create file %s base dir failed", wizard.FileName)
 	}
 
-	var exists = util.IsExist(wizard.Path())
-	if exists {
-		if err := wizard.Md5Check(); err == nil {
-			// file exists, re-unpack
-			return util.Untar(wizard.Path(), wizard.BaseDir)
-		} else {
-			logger.Error(err)
-		}
+	return fetchWizard(wizard)
+}
 
-		util.RemoveFile(wizard.Path())
+func fetchWizard(wizard *files.KubeBinary) error {
+	source := download.Source{Path: wizard.Path(), URL: wizard.Url}
+	if wizard.CheckMd5Sum {
+		if util.IsExist(wizard.Path()) && wizard.Md5Check() == nil {
+			return util.Untar(wizard.Path(), wizard.BaseDir)
+		}
+	} else if source.Matches(wizard.Path()) {
+		logger.Info("reusing install-wizard from the selected release")
+		return util.Untar(wizard.Path(), wizard.BaseDir)
 	}
 
 	logger.Infof("%s downloading %s %s ...", common.LocalHost, wizard.ID, wizard.Version)
 	if err := wizard.Download(); err != nil {
-		return fmt.Errorf("Failed to download %s binary: %s error: %w ", wizard.ID, wizard.Url, err)
+		return fmt.Errorf("failed to download %s: %w", wizard.ID, err)
 	}
-
-	return util.Untar(wizard.Path(), wizard.BaseDir)
+	if err := util.Untar(wizard.Path(), wizard.BaseDir); err != nil {
+		return err
+	}
+	if !wizard.CheckMd5Sum {
+		return source.Record()
+	}
+	return nil
 }
 
 func copyWizard(wizardPath string, np string, runtime connector.Runtime) {
