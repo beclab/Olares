@@ -3,6 +3,7 @@ package network
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"reflect"
@@ -22,6 +23,8 @@ import (
 
 const EntrancesKey = access.Group + "/entry-listeners"
 const entrancePrefix = "route-agw-"
+
+var errEntrancePending = errors.New("entrance enrollment pending")
 
 // Admission derives this from verified Pods and EndpointSlices, never from a
 // request header, an application annotation or an unverified route.
@@ -348,7 +351,7 @@ func (e *executor) reconcileEntrances(ctx context.Context, ns *core.Namespace, l
 		return false, nil
 	}
 	if !complete {
-		return false, fmt.Errorf("entrance enrollment pending")
+		return false, errEntrancePending
 	}
 	return true, nil
 }
