@@ -6,13 +6,9 @@ head:
     - name: keywords
       content: "Olares, OpenTV, AI, 视频制作, 无限画布, 短剧, 漫剧, 本地模型, Olares Router, FFmpeg"
 app_version: "0.0.15"
-doc_version: "1.0"
-doc_updated: "2026-12-23"
+doc_version: "1.1"
+doc_updated: "2026-12-24"
 ---
-
-:::warning
-本文档由 AI 自动翻译，仅供参考。涉及关键操作或信息时，请以[英文原文](../../use-cases/opentv.md)为准。
-:::
 
 # 使用 OpenTV 在 Olares 上制作 AI 视频
 
@@ -47,7 +43,7 @@ OpenTV 已自动连接 Olares Router。你可以全程使用本地模型，无�
 
 ## 确认本地模型配置
 
-1. 从启动台打开 Router。如果使用默认对话模型，进入 **Default models**，确认 `default-chat` 一行显示 **Callable**。
+1. 从启动台打开 Router。如果使用默认对话模型，进入 **Default models**，确认 `default-chat` 一行显示 **Callable**。如需修改默认模型，参考[选择系统默认名](olares-router.md#选择系统默认名)。
 2. 在 OpenTV 中点击左下角的设置图标，选择 **Default Agent & models**。
 3. 在 **Default multimodal models** 下，依次打开各个下拉列表，为每项任务选择可用模型。下表仅列出一些示例。Router 显示的模型标识可能与应用市场中的名称不同。
 
@@ -56,7 +52,7 @@ OpenTV 已自动连接 Olares Router。你可以全程使用本地模型，无�
 | **Text & script model** | 规划分镜、安排生成任务 | Qwen4-35B-A3B 或 [Glimmer 1.5 NVFP4 (Basalt)](https://www.olares.com/market/app/market.olares/basaltmuseglimmer15nvfp4) |
 | **Image generation model** | 角色设定、场景参考与分镜关键帧 | `H3 Image` |
 | **Video generation model** | 根据关键帧生成视频片段 | `MiniMax H3` |
-| **Audio & voice model** | 旁白配音与角色对话合成 | `Qwen3-TTS` |
+| **Audio & voice model** | 旁白配音与角色对话合成 | [Qwen3-TTS](qwen3-tts.md) |
 
 ![默认多模态模型设置中的四个模型选择框](/images/manual/use-cases/opentv-model-settings.png#bordered)
 
@@ -87,7 +83,7 @@ OpenTV 已自动连接 Olares Router。你可以全程使用本地模型，无�
 
 ### 使用内置模板快速开始
 
-如果已生成宇航员短片的素材，请直接[剪辑并导出](#在多轨编辑器中剪辑并导出)。如果想用现成的分镜结构创建另一个项目，可以从模板开始。
+如果已生成宇航员短片的素材，请直接[剪辑并导出](#在多轨编辑器中剪辑并导出)。如果想用现成的分镜结构创建另一个项目，可以从模板开始。[官方模板库](https://open-design.ai/zh/templates/tv/)提供了更多示例。
 
 1. 在首页向下滚动至 **Featured templates** 区域，按分类筛选 **Short Drama**、**Motion Comic**、**Commercial** 或 **Workflows**。
 2. 将鼠标悬停在任意模板卡片上，点击 **Use template**。
@@ -127,14 +123,14 @@ OpenTV 默认按节点类型调用对应模态的模型。如果 Olares Router �
 
 #### 解决方法
 
-1. 在应用市场安装所需的本地模型（如 H3 Image、MiniMax H3、Qwen3-TTS），或在 Olares Router 中添加云端多媒体模型。
+1. 在应用市场安装所需的本地模型（如 H3 Image、MiniMax H3、Qwen3-TTS），或[在 Olares Router 中添加云端模型](olares-router.md#使用云端模型)。
 2. 在 OpenTV 中进入 **Settings** > **Default Agent & models**，为对应模态重新选择可用模型后，回到画布重新运行该节点。
 
-### 小型本地对话模型在生成多个镜头时中途停止
+### 对话模型在生成多个镜头时中途停止
 
 #### 原因
 
-任务包含多个镜头或需要连续调用工具时，小型模型或经过高度量化的模型可能会生成格式错误的工具参数，或达到输出长度上限，导致工作流提前停止。
+查看工具调用记录中是否有参数格式错误或达到输出长度上限的提示。这些错误可能中断包含多个镜头或连续工具调用的工作流。
 
 #### 解决方法
 
@@ -143,6 +139,7 @@ OpenTV 默认按节点类型调用对应模态的模型。如果 Olares Router �
 
 ## 了解更多
 
+- [OpenTV 官网](https://open-design.ai/zh/open-tv/)：查看视频创作流程和示例。
 - [H3 Image](h3-image.md)：在本地生成和编辑分镜关键帧。
 - [MiniMax H3](minimax-h3.md)：通过文字与首尾帧在本地生成有声视频片段。
 - [文件管理](../manual/olares/files/index.md)：浏览、整理和分享保存在 `Home/OpenTV` 下的导出视频。

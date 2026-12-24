@@ -6,8 +6,8 @@ head:
     - name: keywords
       content: "Olares, OpenTV, AI, video studio, infinite canvas, short drama, motion comic, local models, Olares Router, FFmpeg"
 app_version: "0.0.15"
-doc_version: "1.0"
-doc_updated: "2026-12-23"
+doc_version: "1.1"
+doc_updated: "2026-12-24"
 ---
 
 # Create AI videos with OpenTV on Olares
@@ -43,7 +43,7 @@ After installation finishes, open OpenTV from Launchpad.
 
 ## Verify local model configuration
 
-1. Open Router from Launchpad. If you use the default chat model, go to **Default models** and check that `default-chat` shows **Callable**.
+1. Open Router from Launchpad. If you use the default chat model, go to **Default models** and check that `default-chat` shows **Callable**. To change the default, follow [Choose a default system name](olares-router.md#choose-a-default-system-name).
 2. In OpenTV, click the settings icon in the lower left and select **Default Agent & models**.
 3. Under **Default multimodal models**, open each list and choose an available model for the task. The examples below are optional. Router might show the model identifier instead of the Market name.
 
@@ -52,7 +52,7 @@ After installation finishes, open OpenTV from Launchpad.
 | **Text & script model** | Plan shots and direct the workflow | Qwen4-35B-A3B or [Glimmer 1.5 NVFP4 (Basalt)](https://www.olares.com/market/app/market.olares/basaltmuseglimmer15nvfp4) |
 | **Image generation model** | Character sheets, scene references, and storyboard keyframes | `H3 Image` |
 | **Video generation model** | Image-to-video motion clips | `MiniMax H3` |
-| **Audio & voice model** | Narration and character dialogue TTS | `Qwen3-TTS` |
+| **Audio & voice model** | Narration and character dialogue TTS | [Qwen3-TTS](qwen3-tts.md) |
 
 ![Four model selectors in Default multimodal models](/images/manual/use-cases/opentv-model-settings.png#bordered)
 
@@ -83,7 +83,7 @@ The canvas might look different for each run. In this example, three video clips
 
 ### Start from a built-in template
 
-If you already generated the astronaut scenes, skip to [editing and export](#edit-and-export-in-the-multi-track-editor). To start a different project with a predefined shot structure, use a template.
+If you already generated the astronaut scenes, skip to [editing and export](#edit-and-export-in-the-multi-track-editor). To start a different project with a predefined shot structure, use a template. Browse the [official template library](https://open-design.ai/templates/tv/) for more examples.
 
 1. Scroll down to **Featured templates** on the home page and filter by **Short Drama**, **Motion Comic**, **Commercial**, or **Workflows**.
 2. Hover over a template card and click **Use template**.
@@ -123,14 +123,14 @@ OpenTV routes each node type to its matching modality. If Olares Router only has
 
 #### Solution
 
-1. Install the required local models from Market (such as H3 Image, MiniMax H3, and Qwen3-TTS), or add cloud multimedia models in Olares Router.
+1. Install the required local models from Market (such as H3 Image, MiniMax H3, and Qwen3-TTS), or [add cloud models in Olares Router](olares-router.md#use-a-cloud-model).
 2. Open **Settings** > **Default Agent & models** in OpenTV, select an available model for each modality, and re-run the node on the canvas.
 
-### A small local chat model stops midway during a multi-shot workflow
+### The chat model stops midway during a multi-shot workflow
 
 #### Cause
 
-On workflows with many shots or chained tool calls, lightweight or heavily quantized local models might produce malformed tool arguments or hit the output length limit, causing orchestration to stop early.
+Check the tool history for malformed tool arguments or an output length limit. These errors can interrupt a workflow with multiple shots or chained tool calls.
 
 #### Solution
 
@@ -139,6 +139,7 @@ On workflows with many shots or chained tool calls, lightweight or heavily quant
 
 ## Learn more
 
+- [OpenTV official website](https://open-design.ai/open-tv/): Explore video workflows and examples.
 - [H3 Image](h3-image.md): Generate and edit storyboard keyframes locally.
 - [MiniMax H3](minimax-h3.md): Generate local video clips with sound from text and frames.
 - [Files](../manual/olares/files/index.md): Browse, organize, and share exported videos saved under `Home/OpenTV`.
