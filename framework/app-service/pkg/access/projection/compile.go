@@ -84,6 +84,7 @@ func (b Binding) resolve(now time.Time) ([]access.HTTPMatch, []Caller, error) {
 
 type Output struct {
 	matched map[types.UID]map[string]string
+	routes  map[types.UID][]string
 	grants  []Grant
 	Network []net.NetworkPolicy
 	Mesh    []unstructured.Unstructured
@@ -117,6 +118,7 @@ func Compile(namespaces map[string]types.UID, listeners []Listener, bindings []B
 		}
 		if result.matched == nil {
 			result.matched = map[types.UID]map[string]string{}
+			result.routes = map[types.UID][]string{}
 		}
 		id := b.Policy.GetUID()
 		if _, duplicate := result.matched[id]; duplicate {
@@ -141,7 +143,11 @@ func Compile(namespaces map[string]types.UID, listeners []Listener, bindings []B
 				return Output{}, fmt.Errorf("unbound source")
 			}
 			for _, m := range matches {
-				grants = append(grants, Grant{Listener: l, Match: m, Namespace: i.Namespace, Account: i.Account})
+				g := Grant{Listener: l, Match: m, Namespace: i.Namespace, Account: i.Account}
+				grants = append(grants, g)
+				if b.Release != nil {
+					result.routes[id] = append(result.routes[id], g.routeName())
+				}
 			}
 		}
 	}

@@ -207,6 +207,10 @@ const maxLayerWrites = 32
 // route or repairing its parent. A pure identity change is one atomic
 // replacement so that another tenant's grant stays in effect.
 func (h MeshHandoff) Reconcile(ctx context.Context, k kubernetes.Interface, dc dynamic.Interface, active []Grant) (bool, error) {
+	return h.reconcile(ctx, k, dc, active, nil)
+}
+
+func (h MeshHandoff) reconcile(ctx context.Context, k kubernetes.Interface, dc dynamic.Interface, active []Grant, ready map[string]bool) (bool, error) {
 	catalog, err := Mesh(h.Listeners, h.Catalog)
 	if err != nil || len(h.Listeners) == 0 || h.UID == "" || h.Release == "" || !h.Exclusive || h.Digest != h.digest(catalog) {
 		return false, fmt.Errorf("invalid mesh handoff")
@@ -284,12 +288,45 @@ func (h MeshHandoff) Reconcile(ctx context.Context, k kubernetes.Interface, dc d
 			return false, nil
 		}
 	}
-	for _, kind := range []string{"Server", "MeshTLSAuthentication", "HTTPRoute", "AuthorizationPolicy"} {
+	// Only pipeline additions. Drift and identity replacements retain the
+	// original repair order and cannot publish partial progress.
+	additive := len(live) < len(want)
+	if additive {
+		for key := range live {
+			if !same(key) {
+				additive = false
+				break
+			}
+		}
+	}
+	order := []string{"Server", "MeshTLSAuthentication", "HTTPRoute", "AuthorizationPolicy"}
+	if additive {
+		// Finish each bounded batch before starting unrelated routes. All
+		// dependencies must have been read back, never just written.
+		order = []string{"Server", "AuthorizationPolicy", "HTTPRoute", "MeshTLSAuthentication"}
+		if ready != nil {
+			for name := range parents {
+				if live["AuthorizationPolicy/"+name] != nil {
+					ready[name] = true
+				}
+			}
+		}
+	}
+	keys := slices.Sorted(maps.Keys(want))
+	for _, kind := range order {
 		written := 0
-		for _, key := range slices.Sorted(maps.Keys(want)) {
+		for _, key := range keys {
 			o := want[key]
 			if o.GetKind() != kind || same(key) {
 				continue
+			}
+			if additive && kind != "Server" {
+				name := o.GetName()
+				if live["Server/"+parents[name]] == nil ||
+					(kind != "MeshTLSAuthentication" && live["MeshTLSAuthentication/"+name] == nil) ||
+					(kind == "AuthorizationPolicy" && live["HTTPRoute/"+name] == nil) {
+					continue
+				}
 			}
 			resource := dc.Resource(meshResources[kind]).Namespace(h.Name)
 			if live[key] == nil {
