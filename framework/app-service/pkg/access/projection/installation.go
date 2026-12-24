@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/access"
@@ -198,6 +199,7 @@ func (i Installation) Step(ctx context.Context, r access.Registry, now time.Time
 	if err != nil {
 		return false, err
 	}
+	pending := false
 	for _, h := range i.Mesh {
 		var active []Grant
 		for _, g := range out.grants {
@@ -205,9 +207,23 @@ func (i Installation) Step(ctx context.Context, r access.Registry, now time.Time
 				active = append(active, g)
 			}
 		}
-		stable, err := h.Reconcile(ctx, r.Client, r.Dynamic, active)
-		if err != nil || !stable {
+		ready := make(map[string]bool)
+		stable, err := h.reconcile(ctx, r.Client, r.Dynamic, active, ready)
+		if err != nil {
 			return false, err
+		}
+		if !stable {
+			// A single receiver namespace can publish complete system grants
+			// while other routes are still being created. Never infer Blocked
+			// or Revoked from an incomplete pass.
+			if len(i.Mesh) != 1 || len(ready) == 0 {
+				return false, nil
+			}
+			i.Registrations = out.completed(i.Registrations, ready)
+			if len(i.Registrations) == 0 {
+				return false, nil
+			}
+			pending = true
 		}
 	}
 	if errors.Is(i.bindingErr, access.ErrGuardDrift) {
@@ -238,5 +254,20 @@ func (i Installation) Step(ctx context.Context, r access.Registry, now time.Time
 			return false, err
 		}
 	}
-	return i.report(ctx, r, out.matched)
+	stable, err := i.report(ctx, r, out.matched)
+	return stable && !pending, err
+}
+
+func (out Output) completed(registrations []Registration, ready map[string]bool) []Registration {
+	var completed []Registration
+	for _, g := range registrations {
+		if g.Request != nil || g.Policy == nil {
+			continue
+		}
+		routes := out.routes[g.Policy.GetUID()]
+		if len(routes) > 0 && !slices.ContainsFunc(routes, func(name string) bool { return !ready[name] }) {
+			completed = append(completed, g)
+		}
+	}
+	return completed
 }
