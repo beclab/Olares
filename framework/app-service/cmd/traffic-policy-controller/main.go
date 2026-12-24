@@ -35,10 +35,9 @@ func start(ctx context.Context, args []string, config func() (*rest.Config, erro
 	}
 	cfg.QPS = 60
 	cfg.Burst = 120
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	go projection.RunEnrolled(ctx, cfg, id.Installation, id.Account)
-	return network.Run(ctx, cfg, id, ":8081")
+	return network.RunWithProjection(ctx, cfg, id, ":8081", func(ctx context.Context) {
+		projection.RunEnrolled(ctx, cfg, id.Installation, id.Account)
+	})
 }
 
 func main() {
