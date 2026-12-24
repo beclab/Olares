@@ -7,7 +7,6 @@ import (
 	"maps"
 	"reflect"
 	"strings"
-	"time"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/access"
 	srr "github.com/beclab/Olares/framework/app-service/pkg/gateway/v1alpha1"
@@ -137,11 +136,11 @@ func verifySharedEntry(ctx context.Context, c client.Client, r *srr.SharedRouteR
 	}
 	var b EntryBinding
 	raw := g.GetAnnotations()[access.Group+"/"+string(r.UID)]
-	if issues, e := strict.UnmarshalStrict([]byte(raw), &b); e != nil || len(issues) > 0 || !time.Now().Before(b.Until) || ns.Labels[entryNamespaceLabel] != "true" {
+	if issues, e := strict.UnmarshalStrict([]byte(raw), &b); e != nil || len(issues) > 0 || ns.Labels[entryNamespaceLabel] != "true" {
 		return fmt.Errorf("invalid shared enrollment")
 	}
 	owner.Registry = r.Name
-	owner.NamespaceUID, owner.Generation, owner.GrantUID, owner.Until = ns.UID, r.Generation, g.GetUID(), b.Until
+	owner.NamespaceUID, owner.Generation, owner.GrantUID = ns.UID, r.Generation, g.GetUID()
 	if err = sharedTarget(ctx, c, r, &ns, &owner, pin, false); err != nil {
 		return err
 	}
@@ -151,7 +150,8 @@ func verifySharedEntry(ctx context.Context, c client.Client, r *srr.SharedRouteR
 	return b.Backend.Listener.Ready(ctx, c, pin)
 }
 
-func enrollApplications(ctx context.Context, c client.Client, ns *core.Namespace, owner EntryBinding, pin, auth types.UID, now time.Time, previous access.EntryRoutes, listeners map[types.UID]network.Entrance) (access.EntryRoutes, error) {
+func enrollApplications(ctx context.Context, base client.Client, ns *core.Namespace, owner EntryBinding, pin, auth types.UID, previous access.EntryRoutes, listeners map[types.UID]network.Entrance) (access.EntryRoutes, error) {
+	c := observeEntry(base)
 	var routes srr.SharedRouteRegistryList
 	if err := c.List(ctx, &routes, client.InNamespace(ns.Name)); err != nil {
 		return nil, err
@@ -179,7 +179,7 @@ func enrollApplications(ctx context.Context, c client.Client, ns *core.Namespace
 		}
 		b := owner
 		b.Registry = r.Name
-		b.NamespaceUID, b.Generation, b.Until = ns.UID, r.Generation, now.Add(5*time.Minute).UTC()
+		b.NamespaceUID, b.Generation = ns.UID, r.Generation
 		switch r.Spec.EntranceClass {
 		case srr.EntranceClassApplication:
 			if !strings.HasPrefix(r.Name, "app-") || !routeNetworkReady(ctx, c, r) {
@@ -203,16 +203,19 @@ func enrollApplications(ctx context.Context, c client.Client, ns *core.Namespace
 		}
 		ids[r.Name] = r.UID
 	}
+	if c.err != nil {
+		return nil, c.err
+	}
 	if len(web)+len(shared) > 0 && ns.Labels[entryNamespaceLabel] != "true" {
 		ns.Labels[entryNamespaceLabel] = "true"
 		if err := c.Update(ctx, ns); err != nil {
 			return nil, err
 		}
 	}
-	if err := syncApplicationGrant(ctx, c, ns, owner, pin, now, "entry-auth-"+ns.Name, entryGrantSpec(ns.Name), web); err != nil {
+	if err := syncApplicationGrant(ctx, c, ns, owner, pin, "entry-auth-"+ns.Name, entryGrantSpec(ns.Name), web); err != nil {
 		return nil, err
 	}
-	if err := syncApplicationGrant(ctx, c, ns, owner, pin, now, "entry-jwks-"+ns.Name, jwksSpec(ns.Name), shared); err != nil {
+	if err := syncApplicationGrant(ctx, c, ns, owner, pin, "entry-jwks-"+ns.Name, jwksSpec(ns.Name), shared); err != nil {
 		return nil, err
 	}
 	if listeners != nil {
@@ -227,7 +230,7 @@ func enrollApplications(ctx context.Context, c client.Client, ns *core.Namespace
 
 // A grant is shared by all valid registries of one class. Only its receiver
 // may retire it, and only with the exact installation and tenant pins.
-func syncApplicationGrant(ctx context.Context, c client.Client, ns *core.Namespace, owner EntryBinding, pin types.UID, now time.Time, name string, spec map[string]any, bindings map[types.UID]EntryBinding) error {
+func syncApplicationGrant(ctx context.Context, c client.Client, ns *core.Namespace, owner EntryBinding, pin types.UID, name string, spec map[string]any, bindings map[types.UID]EntryBinding) error {
 	if len(bindings) == 0 {
 		g, err := readGrant(ctx, c, ns, owner, pin, client.ObjectKey{Namespace: authNamespace, Name: name}, spec)
 		if apierrors.IsNotFound(err) {
@@ -242,7 +245,7 @@ func syncApplicationGrant(ctx context.Context, c client.Client, ns *core.Namespa
 	if err != nil {
 		return err
 	}
-	return writeBindings(ctx, c, g, bindings, now)
+	return writeBindings(ctx, c, g, bindings)
 }
 
 func retireGrant(ctx context.Context, c client.Client, g *unstructured.Unstructured) error {
@@ -291,7 +294,7 @@ func PruneSharedGrants(ctx context.Context, c client.Client, target string, pin 
 			}
 			if err == nil {
 				var b EntryBinding
-				if json.Unmarshal([]byte(receipt.GetAnnotations()[access.Group+"/"+id]), &b) == nil && b.UpstreamGrantUID == g.GetUID() && b.GrantUID == receipt.GetUID() && b.NamespaceUID == ns.UID && b.Until.After(time.Now()) {
+				if json.Unmarshal([]byte(receipt.GetAnnotations()[access.Group+"/"+id]), &b) == nil && b.UpstreamGrantUID == g.GetUID() && b.GrantUID == receipt.GetUID() && b.NamespaceUID == ns.UID {
 					continue
 				}
 			}
@@ -303,7 +306,7 @@ func PruneSharedGrants(ctx context.Context, c client.Client, target string, pin 
 	return nil
 }
 
-func writeBindings(ctx context.Context, c client.Client, g *unstructured.Unstructured, bindings map[types.UID]EntryBinding, now time.Time) error {
+func writeBindings(ctx context.Context, c client.Client, g *unstructured.Unstructured, bindings map[types.UID]EntryBinding) error {
 	prior := g.GetAnnotations()
 	next := maps.Clone(prior)
 	for k := range prior {
@@ -314,15 +317,6 @@ func writeBindings(ctx context.Context, c client.Client, g *unstructured.Unstruc
 	for uid, b := range bindings {
 		b.GrantUID = g.GetUID()
 		key := access.Group + "/" + string(uid)
-		var old EntryBinding
-		if json.Unmarshal([]byte(prior[key]), &old) == nil && old.Until.After(now.Add(2*time.Minute)) && !old.Until.After(b.Until) {
-			check := b
-			check.Until = old.Until
-			if reflect.DeepEqual(check, old) {
-				next[key] = prior[key]
-				continue
-			}
-		}
 		data, err := json.Marshal(b)
 		if err != nil {
 			return err

@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/access"
 	srr "github.com/beclab/Olares/framework/app-service/pkg/gateway/v1alpha1"
@@ -46,7 +45,7 @@ var systems = map[string]systemTarget{
 	"sys-share":          {"share.", "share-fe-service", 80},
 }
 
-// EntryBinding is a short-lived attestation of the enrolled route, receiver
+// EntryBinding is an attestation of the enrolled route, receiver
 // and its mesh dependencies. The SRR spec (pinned by UID and generation)
 // remains the single source of host and backend configuration.
 type EntryBinding struct {
@@ -59,7 +58,6 @@ type EntryBinding struct {
 	OwnerUID, CreatorUID                        types.UID
 	NamespaceUID, ServiceUID, AuthUID, GrantUID types.UID
 	Generation                                  int64
-	Until                                       time.Time
 }
 
 type entryPlan struct {
@@ -75,10 +73,10 @@ func businessTimeouts() map[string]any {
 	return map[string]any{"request": "0s", "backendRequest": "0s"}
 }
 
-func (b EntryBinding) compileWithGrants(r *srr.SharedRouteRegistry, now time.Time, resolve func(string) (access.SystemRelease, error)) (entryPlan, error) {
+func (b EntryBinding) compileWithGrants(r *srr.SharedRouteRegistry, resolve func(string) (access.SystemRelease, error)) (entryPlan, error) {
 	ref := r.Spec.Upstream
 	if b.OwnerUID == "" || r.UID == "" || r.Generation <= 0 || b.Generation != r.Generation || r.DeletionTimestamp != nil || b.NamespaceUID == "" || b.ServiceUID == "" ||
-		now.IsZero() || !now.Before(b.Until) || r.Spec.EntranceClass != srr.EntranceClassApplication || r.Spec.RouteMode != srr.RouteModeGateway ||
+		r.Spec.EntranceClass != srr.EntranceClassApplication || r.Spec.RouteMode != srr.RouteModeGateway ||
 		len(validation.IsDNS1123Label(b.Owner)) != 0 || len(validation.IsDNS1123Subdomain(b.Zone)) != 0 ||
 		r.Annotations["gateway.olares.io/extauth-user"] != b.Owner || len(r.Spec.HostPatterns) == 0 ||
 		(ref.ServiceNamespace != "" && ref.ServiceNamespace != r.Namespace) || len(validation.IsDNS1035Label(ref.ServiceName)) != 0 ||

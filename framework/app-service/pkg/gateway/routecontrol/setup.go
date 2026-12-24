@@ -48,7 +48,7 @@ func (r *SharedRouteReconciler) Reconcile(ctx context.Context, req reconcile.Req
 	result := reconcile.Result{}
 	pin, enabled := os.LookupEnv("TRAFFIC_ENTRY_UID")
 	if enabled && (srr.Spec.EntranceClass != "" && srr.Spec.EntranceClass != srrv1alpha1.EntranceClassShared || srr.Labels["gateway.olares.io/system-plane"] == "true") {
-		res, rerr = reconcileEntry(ctx, r.Client, srr, types.UID(pin), time.Now())
+		res, rerr = reconcileEntry(ctx, r.Client, srr, types.UID(pin))
 		result.RequeueAfter = 15 * time.Second
 	} else if enabled {
 		res, rerr = reconcileMeshedShared(ctx, r.Client, srr, types.UID(pin))
@@ -60,6 +60,11 @@ func (r *SharedRouteReconciler) Reconcile(ctx context.Context, req reconcile.Req
 		res, rerr = ReconcileSharedRoute(ctx, r.Client, GatewayRef{}, srr)
 	}
 	if rerr != nil {
+		// Do not advertise a previously accepted route as unavailable solely
+		// because a control-plane read or write must be retried.
+		if enabled && (res.Status == metav1.ConditionUnknown || access.RetryableAPIError(rerr)) {
+			return reconcile.Result{}, rerr
+		}
 		klog.Warningf("reconcile shared route %s/%s failed (%T)", srr.Namespace, srr.Name, rerr)
 		res = ReconcileResult{
 			Status:  metav1.ConditionFalse,
@@ -123,7 +128,7 @@ func (r *SharedRouteReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return builder.Complete(r)
 }
 
-// Grant creation, renewal and withdrawal must wake existing registries,
+// Grant creation, replacement and withdrawal must wake existing registries,
 // including those in workqueue backoff. This hint never authorizes a route.
 func entryGrantRequests(ctx context.Context, obj client.Object) []reconcile.Request {
 	refs := obj.GetOwnerReferences()
@@ -135,7 +140,7 @@ func entryGrantRequests(ctx context.Context, obj client.Object) []reconcile.Requ
 	switch obj.GetName() {
 	case "entry-auth-" + ns:
 		if requests := wizardGrantRequests(ctx, obj); len(requests) > 0 {
-			// System bindings predate the Registry field. A renewed grant
+			// System bindings predate the Registry field. A restored grant
 			// must wake Auth and Desktop too, even after a long outage.
 			for name := range systems {
 				if name != wizardEntry {
