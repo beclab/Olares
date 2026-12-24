@@ -135,7 +135,7 @@ func syncDependencyBindings(ctx context.Context, c client.Client, uid types.UID,
 			return fmt.Errorf("incomplete binding inventory")
 		}
 		ref := rbac.RoleRef{APIGroup: rbac.GroupName, Kind: "ClusterRole", Name: role}
-		subject := rbac.Subject{Kind: "ServiceAccount", Name: "app-service-runtime", Namespace: frameworkNS}
+		subject := rbac.Subject{Kind: "ServiceAccount", Name: access.AppServiceAccount, Namespace: frameworkNS}
 		if role == receiver {
 			subject.Name = "app-admission"
 		}

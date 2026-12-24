@@ -63,7 +63,7 @@ func meshParent(raw any, namespace string) bool {
 
 func (f Fence) entry(req admission.AdmissionRequest, executor bool) bool {
 	mesh := strings.HasPrefix(req.Name, "route-")
-	if req.SubResource != "" || mesh != executor || !mesh && (f.EntryWriterUID == "" || req.UserInfo.UID != string(f.EntryWriterUID) || req.UserInfo.Username != "system:serviceaccount:os-framework:app-service-runtime") {
+	if req.SubResource != "" || mesh != executor || !mesh && (f.EntryWriterUID == "" || req.UserInfo.UID != string(f.EntryWriterUID) || req.UserInfo.Username != "system:serviceaccount:os-framework:"+AppServiceAccount) {
 		return false
 	}
 	check := func(raw []byte) bool {

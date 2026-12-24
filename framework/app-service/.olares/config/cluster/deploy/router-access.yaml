@@ -22,7 +22,7 @@ spec:
         resources: [clusterrolebindings, rolebindings]
   matchConditions:
     - name: installer
-      expression: "request.userInfo.username == 'system:serviceaccount:os-framework:app-service-runtime'"
+      expression: "request.userInfo.username == 'system:serviceaccount:os-framework:app-service'"
     - name: providers
       expression: "object.roleRef.kind == 'ClusterRole' && object.roleRef.name in ['backend:market-provider', 'backend:lldap-provider']"
   validations:

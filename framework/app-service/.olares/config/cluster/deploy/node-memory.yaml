@@ -17,7 +17,7 @@ metadata:
   namespace: kubesphere-monitoring-system
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: olares-node-memory}
 subjects:
-  - {kind: ServiceAccount, name: app-service-runtime, namespace: os-framework}
+  - {kind: ServiceAccount, name: app-service, namespace: os-framework}
 ---
 # RBAC resourceNames cannot express the generated DaemonSet pod suffix.
 apiVersion: admissionregistration.k8s.io/v1
@@ -33,7 +33,7 @@ spec:
         resources: ["pods/portforward"]
   matchConditions:
     - name: runtime
-      expression: "request.userInfo.username == 'system:serviceaccount:os-framework:app-service-runtime'"
+      expression: "request.userInfo.username == 'system:serviceaccount:os-framework:app-service'"
   validations:
     - expression: "request.namespace == 'kubesphere-monitoring-system' && request.name.matches('^node-exporter-[a-z0-9]{5}$')"
       message: "Live memory sampling is restricted to node-exporter pods."

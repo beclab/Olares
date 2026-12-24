@@ -257,7 +257,7 @@ func SyncEntryNamespace(ctx context.Context, c client.Client, control *core.Name
 		return err
 	}
 	var sa core.ServiceAccount
-	if err = c.Get(ctx, client.ObjectKey{Namespace: authNamespace, Name: "app-service-runtime"}, &sa); err != nil {
+	if err = c.Get(ctx, client.ObjectKey{Namespace: authNamespace, Name: access.AppServiceAccount}, &sa); err != nil {
 		return err
 	}
 	if sa.UID == "" || sa.DeletionTimestamp != nil {

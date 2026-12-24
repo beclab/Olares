@@ -19,6 +19,7 @@ const (
 	WorkloadKey        = Group + "/workload-uid"
 	AccountKey         = Group + "/account-uid"
 	AccountNameKey     = Group + "/account-name"
+	AppServiceAccount  = "app-service"
 	AppServiceJWKSPort = 8444
 )
 
@@ -254,7 +255,7 @@ func (r Registry) Receiver(ctx context.Context, set *unstructured.Unstructured, 
 	}
 	// Check the resolved port so an alias or a named target cannot attach
 	// an HTTP capability to the authenticated public key listener.
-	if ns == "os-framework" && w.Instance.Account == "app-service-runtime" && target == AppServiceJWKSPort {
+	if ns == "os-framework" && w.Instance.Account == AppServiceAccount && target == AppServiceJWKSPort {
 		return zero, fmt.Errorf("reserved JWKS listener")
 	}
 	if target < 1 || target > 65535 || opaquePort(w.Template.Annotations["config.linkerd.io/opaque-ports"], target) {

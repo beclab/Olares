@@ -779,8 +779,8 @@ data:
       map_hash_bucket_size 256;
       map "$http_l5d_client_id:$request_method:$request_uri" $files_installer_denied {
         default 0;
-        "app-service-runtime.os-framework.serviceaccount.identity.os-mesh.cluster.local:DELETE:/api/resources/drive/Data/" 0;
-        "~^app-service-runtime[.]os-framework[.]serviceaccount[.]identity[.]os-mesh[.]cluster[.]local:" 1;
+        "app-service.os-framework.serviceaccount.identity.os-mesh.cluster.local:DELETE:/api/resources/drive/Data/" 0;
+        "~^app-service[.]os-framework[.]serviceaccount[.]identity[.]os-mesh[.]cluster[.]local:" 1;
       }
       # Only trusted platform senders, peer Files and the tenant's own BFL
       # can reach the public backend directly. Local 8189 traffic is already
@@ -790,7 +790,7 @@ data:
         "8188:" local;
         "80:provider-sa.os-framework.serviceaccount.identity.os-mesh.cluster.local" provider;
         "80:files-server.os-framework.serviceaccount.identity.os-mesh.cluster.local" peer;
-        "80:app-service-runtime.os-framework.serviceaccount.identity.os-mesh.cluster.local" installer;
+        "80:app-service.os-framework.serviceaccount.identity.os-mesh.cluster.local" installer;
         "~^80:bytetrade-controller\.user-space-(?<files_bfl_tenant>[a-z0-9-]+)\.serviceaccount\.identity\.os-mesh\.cluster\.local$" bfl;
       }
       map $files_public_peer $files_required_user {
