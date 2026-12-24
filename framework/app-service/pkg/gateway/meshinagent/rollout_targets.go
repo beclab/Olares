@@ -2,6 +2,7 @@ package meshinagent
 
 import (
 	"context"
+	"strings"
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -198,6 +199,11 @@ func podNeedsInjectChange(pod *corev1.Pod, want InjectSpec) bool {
 		switch ctr.Name {
 		case ContainerName:
 			if want.MeshIn && HTTPOnly() {
+				// The HTTP reader is embedded at Pod admission. Roll old
+				// sidecars once when the projection format changes.
+				if len(ctr.Command) != 3 || !strings.HasPrefix(ctr.Command[2], SharedHostsHeader) {
+					return true
+				}
 				for _, m := range ctr.VolumeMounts {
 					if m.Name == CertsVolumeName {
 						return true
