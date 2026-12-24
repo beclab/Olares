@@ -22,6 +22,12 @@ import (
 	strict "sigs.k8s.io/json"
 )
 
+// PendingReceivers identifies verified shared backends still missing RBAC.
+// It is a retry hint, never the authority for creating a RoleBinding.
+type PendingReceivers map[string]types.UID
+
+func (PendingReceivers) Error() string { return "waiting for shared receiver permission" }
+
 const backendGrantPrefix = "entry-backend-"
 
 func matchesTenant(ns *core.Namespace, uid types.UID) bool {
@@ -95,6 +101,9 @@ func sharedTarget(ctx context.Context, c client.Client, r *srr.SharedRouteRegist
 		var grant *unstructured.Unstructured
 		if issue {
 			grant, err = boundReceiverGrant(ctx, c, source, *b, pin, key.Namespace, key.Name, spec)
+			if apierrors.IsForbidden(err) {
+				return PendingReceivers{target.Name: target.UID}
+			}
 		} else {
 			grant, err = readGrant(ctx, c, source, *b, pin, key, spec)
 		}
@@ -194,6 +203,13 @@ func enrollApplications(ctx context.Context, base client.Client, ns *core.Namesp
 			web[r.UID] = b
 		case srr.EntranceClassShared:
 			if err := sharedTarget(ctx, c, r, ns, &b, pin, true); err != nil {
+				if pending, ok := err.(PendingReceivers); ok {
+					if c.receivers == nil {
+						c.receivers = PendingReceivers{}
+					}
+					maps.Copy(c.receivers, pending)
+					continue
+				}
 				klog.ErrorS(err, "Shared entry pending", "namespace", ns.Name, "route", r.Name)
 				continue
 			}

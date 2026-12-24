@@ -24,6 +24,13 @@ import (
 // Existing controllers keep namespace-scoped rights outside the handoff.
 // Never grant the receiver cluster-wide Secret or NetworkPolicy writes.
 func syncDependencies(ctx context.Context, c client.Client, uid types.UID) error {
+	return syncDependencyBindings(ctx, c, uid, nil)
+}
+
+// The fast path reuses the authoritative installer checks, but can only
+// bootstrap missing receiver bindings for the observed namespace UIDs.
+// Retirement and pruning belong to the complete inventory pass.
+func syncDependencyBindings(ctx context.Context, c client.Client, uid types.UID, targets routecontrol.PendingReceivers) error {
 	var spaces core.NamespaceList
 	if err := c.List(ctx, &spaces); err != nil {
 		return err
@@ -67,6 +74,9 @@ func syncDependencies(ctx context.Context, c client.Client, uid types.UID) error
 	for i := range spaces.Items {
 		ns := &spaces.Items[i]
 		n, l := ns.Name, ns.Labels
+		if targets != nil && (targets[n] == "" || targets[n] != ns.UID) {
+			continue
+		}
 		if n == access.Namespace || ns.DeletionTimestamp != nil || ns.Status.Phase != core.NamespaceActive || security.IsPublicNamespace(n) {
 			continue
 		}
@@ -108,6 +118,9 @@ func syncDependencies(ctx context.Context, c client.Client, uid types.UID) error
 		}
 	}
 	for role, names := range wanted {
+		if targets != nil && (role != receiver || len(names) == 0) {
+			continue
+		}
 		var bindings rbac.RoleBindingList
 		if err := c.List(ctx, &bindings, client.MatchingFields{"metadata.name": role}); err != nil {
 			// A rolling settings upgrade may not have installed this optional
@@ -128,10 +141,13 @@ func syncDependencies(ctx context.Context, c client.Client, uid types.UID) error
 		}
 		for i := range bindings.Items {
 			b := &bindings.Items[i]
+			if targets != nil && !names[b.Namespace] {
+				continue
+			}
 			if b.Annotations[access.InstallationKey] != string(uid) || b.RoleRef != ref || len(b.Subjects) != 1 || b.Subjects[0] != subject || len(b.OwnerReferences) != 0 {
 				return fmt.Errorf("foreign access binding %s/%s", b.Namespace, role)
 			}
-			if role == receiver {
+			if role == receiver && targets == nil {
 				if err := routecontrol.PruneSharedGrants(ctx, c, b.Namespace, uid, names[b.Namespace]); err != nil {
 					klog.ErrorS(err, "Shared grant cleanup pending", "namespace", b.Namespace)
 					// Keep the receiver's cleanup permission until the sweep
