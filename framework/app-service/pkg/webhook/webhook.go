@@ -42,6 +42,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/metadata"
 	"k8s.io/client-go/rest"
 	"k8s.io/klog/v2"
 	"k8s.io/utils/ptr"
@@ -69,6 +70,7 @@ type Webhook struct {
 	kubeClient          kubernetes.Interface
 	dynamicClient       versioned.Interface
 	allocationClient    dynamic.Interface
+	metadataClient      metadata.Interface
 }
 
 // New create a webhook client.
@@ -86,7 +88,12 @@ func New(config *rest.Config) (*Webhook, error) {
 		return nil, err
 	}
 
+	mc, err := metadata.NewForConfig(config)
+	if err != nil {
+		return nil, err
+	}
 	return &Webhook{
+		metadataClient:   mc,
 		kubeClient:       client,
 		dynamicClient:    dynamicClient,
 		allocationClient: allocationClient,

@@ -15,7 +15,8 @@ import (
 // view can neither replace a grant nor establish a new one.
 type entryObservation struct {
 	client.Client
-	err error
+	err       error
+	receivers PendingReceivers
 }
 
 func (o *entryObservation) Get(ctx context.Context, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {

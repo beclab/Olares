@@ -199,9 +199,9 @@ rules:
   - {apiGroups: [gateway.networking.k8s.io], resources: [gateways], resourceNames: [app-gateway], verbs: [get]}
   - {apiGroups: [gateway.envoyproxy.io], resources: [clienttrafficpolicies], verbs: [get]}
   - {apiGroups: [""], resources: [namespaces], verbs: [update]}
-  - {apiGroups: [networking.k8s.io], resources: [networkpolicies], verbs: [get, list]}
+  - {apiGroups: [networking.k8s.io], resources: [networkpolicies], verbs: [get, list, watch]}
   - {apiGroups: [discovery.k8s.io], resources: [endpointslices], verbs: [list, watch]}
-  - {apiGroups: [gateway.olares.io], resources: [sharedrouteregistries], verbs: [get, list]}
+  - {apiGroups: [gateway.olares.io], resources: [sharedrouteregistries], verbs: [get, list, watch]}
   - {apiGroups: [app.bytetrade.io], resources: [overlaymacallocations], verbs: [create, patch, update, delete]}
   - {apiGroups: [rbac.authorization.k8s.io], resources: [roles, rolebindings, clusterroles, clusterrolebindings], verbs: [create]}
   - apiGroups: [rbac.authorization.k8s.io]
@@ -243,7 +243,7 @@ rules:
     resources: [secrets]
     resourceNames: [authelia-secrets]
     verbs: [get]
-  - {apiGroups: [gateway.networking.k8s.io], resources: [referencegrants], verbs: [get, create, update, delete]}
+  - {apiGroups: [gateway.networking.k8s.io], resources: [referencegrants], verbs: [get, list, watch, create, update, delete]}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding

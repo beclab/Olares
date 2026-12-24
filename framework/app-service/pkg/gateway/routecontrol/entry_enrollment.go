@@ -3,6 +3,7 @@ package routecontrol
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"reflect"
@@ -232,6 +233,19 @@ func entryTenant(ctx context.Context, c client.Client, ns *core.Namespace, scope
 // SyncSystemEntries runs in admission, never in the route writer. The caller
 // persists the resulting scope and its guard together with the normal handoff.
 func SyncSystemEntries(ctx context.Context, c client.Client, control *core.Namespace, names map[string]string) error {
+	return SyncEntryNamespace(ctx, c, control, names, "")
+}
+
+// ErrEntryPending indicates a complete snapshot with one or more pending
+// routes. Commit the valid changes (including withdrawals) before retrying.
+var ErrEntryPending = errors.New("waiting for application entry dependencies")
+
+// SyncEntryNamespace reconciles one source and all its entrance classes together.
+// An empty source requests the periodic full inventory. Events are hints only.
+func SyncEntryNamespace(ctx context.Context, c client.Client, control *core.Namespace, names map[string]string, source string) error {
+	if source != "" && !access.ApplicationNamespace(source) {
+		return fmt.Errorf("invalid application entry scope")
+	}
 	if control.UID == "" || control.Name != access.Namespace || control.DeletionTimestamp != nil {
 		return fmt.Errorf("invalid Entry installation")
 	}
@@ -249,9 +263,20 @@ func SyncSystemEntries(ctx context.Context, c client.Client, control *core.Names
 	if sa.UID == "" || sa.DeletionTimestamp != nil {
 		return fmt.Errorf("invalid Entry writer")
 	}
-	hosts, err := entryHosts(ctx, c, control.UID)
-	if err != nil {
-		return err
+	var hosts []string
+	var prior map[types.UID]network.Entrance
+	if source == "" {
+		hosts, err = entryHosts(ctx, c, control.UID)
+		if err != nil {
+			return err
+		}
+	} else {
+		if control.Annotations[access.Group+"/entry-writer"] != string(sa.UID) {
+			return fmt.Errorf("waiting for Entry writer handoff")
+		}
+		if err := json.Unmarshal([]byte(control.Annotations[network.EntrancesKey]), &prior); err != nil || prior == nil {
+			return fmt.Errorf("invalid prior Entry listeners")
+		}
 	}
 	routes := map[string]access.EntryRoutes{}
 	if raw := control.Annotations[access.Group+"/entry-routes"]; raw != "" {
@@ -259,16 +284,26 @@ func SyncSystemEntries(ctx context.Context, c client.Client, control *core.Names
 			return fmt.Errorf("invalid prior Entry registrations")
 		}
 	}
-	for name := range routes {
-		if _, ok := names[name]; !ok {
-			delete(routes, name)
-		}
-	}
 	// Discover receiving namespaces from existing route intents too. Do not
 	// manufacture caller identities or change managedSpaces' SA requirements.
-	candidates := maps.Clone(names)
+	var candidates map[string]string
+	opts := []client.ListOption{client.MatchingLabels{ManagedByLabel: ManagedByValue}}
+	if source == "" {
+		candidates = maps.Clone(names)
+		for name := range routes {
+			if _, ok := names[name]; !ok {
+				delete(routes, name)
+			}
+		}
+	} else {
+		opts = append(opts, client.InNamespace(source))
+		candidates = map[string]string{}
+		if v, ok := names[source]; ok {
+			candidates[source] = v
+		}
+	}
 	var intents srr.SharedRouteRegistryList
-	if err := c.List(ctx, &intents, client.MatchingLabels{ManagedByLabel: ManagedByValue}); err != nil {
+	if err := c.List(ctx, &intents, opts...); err != nil {
 		return err
 	}
 	if intents.Continue != "" {
@@ -276,11 +311,16 @@ func SyncSystemEntries(ctx context.Context, c client.Client, control *core.Names
 	}
 	for j := range intents.Items {
 		r := &intents.Items[j]
+		if source != "" && r.Namespace != source {
+			return fmt.Errorf("out-of-scope Entry intent")
+		}
 		if _, ok := candidates[r.Namespace]; !ok && !strings.HasPrefix(r.Namespace, "user-") && r.DeletionTimestamp == nil && r.Spec.RouteMode == srr.RouteModeGateway {
 			candidates[r.Namespace] = ""
 		}
 	}
 	listeners := map[types.UID]network.Entrance{}
+	var receivers PendingReceivers
+	previous := routes[source]
 	pending := map[string]bool{}
 	for name, v := range candidates {
 		if strings.HasPrefix(name, "os-") || strings.HasPrefix(name, "user-system-") {
@@ -289,6 +329,9 @@ func SyncSystemEntries(ctx context.Context, c client.Client, control *core.Names
 
 		var ns core.Namespace
 		if err := c.Get(ctx, client.ObjectKey{Name: name}, &ns); err != nil {
+			if source != "" {
+				return client.IgnoreNotFound(err)
+			}
 			if !apierrors.IsNotFound(err) {
 				pending[name] = true
 			}
@@ -305,12 +348,21 @@ func SyncSystemEntries(ctx context.Context, c client.Client, control *core.Names
 		obs := observeEntry(c)
 		ids, err := entryTenant(ctx, obs, &ns, v, control.UID, auth, routes[name], listeners)
 		if retry := obs.retry(err); retry != nil {
+			if source != "" {
+				return retry
+			}
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
 			pending[name] = true
 			klog.ErrorS(retry, "Entry observation incomplete", "namespace", name)
 			continue
+		}
+		if source != "" {
+			if err != nil {
+				return err
+			}
+			receivers = obs.receivers
 		}
 		if err != nil {
 			// A pending tenant may not delay admission for its peers.
@@ -326,7 +378,22 @@ func SyncSystemEntries(ctx context.Context, c client.Client, control *core.Names
 		}
 	}
 	for _, l := range listeners {
+		if source != "" {
+			id, _, _ := strings.Cut(names[l.Namespace], "/")
+			if id != "" && id != string(l.NamespaceUID) {
+				return fmt.Errorf("replaced Entry listener namespace")
+			}
+		}
 		names[l.Namespace] = string(l.NamespaceUID) + "/true"
+	}
+	// Cross-namespace shared listeners belong to the source registry UID,
+	// not the backend namespace. Never drop another source's listeners.
+	if source != "" {
+		for _, id := range previous {
+			delete(prior, id)
+		}
+		maps.Copy(prior, listeners)
+		listeners = prior
 	}
 	// Retain only previously admitted listeners for an unreadable tenant.
 	// Never expand the scope or transfer a listener to a replacement UID.
@@ -359,7 +426,18 @@ func SyncSystemEntries(ctx context.Context, c client.Client, control *core.Names
 	control.Annotations[network.EntrancesKey] = string(published)
 	control.Annotations[access.Group+"/entry-routes"] = string(data)
 	control.Annotations[access.Group+"/entry-writer"] = string(sa.UID)
-	control.Annotations[access.Group+"/entry-hosts"] = strings.Join(hosts, ",")
+	if source == "" {
+		control.Annotations[access.Group+"/entry-hosts"] = strings.Join(hosts, ",")
+	} else if len(receivers) > 0 {
+		return receivers
+	} else {
+		for i := range intents.Items {
+			r := &intents.Items[i]
+			if r.DeletionTimestamp == nil && r.Spec.RouteMode == srr.RouteModeGateway && listeners[r.UID].Namespace == "" {
+				return ErrEntryPending
+			}
+		}
+	}
 	return nil
 }
 
