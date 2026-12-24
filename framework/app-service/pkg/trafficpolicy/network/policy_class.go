@@ -57,11 +57,12 @@ var required = map[string]policyProfile{
 	"middleware-np":        {nonMesh, "mixed"},
 	"system-middleware-np": {nonMesh, "mixed"},
 
-	// Direct desktop dependencies use backend ports (Redis 6379 targets KVrocks 6666).
-	"desktop-citus":   {nonMesh, "none"},
-	"desktop-nats":    {nonMesh, "none"},
-	"desktop-kvrocks": {nonMesh, "none"},
-	"files-np":        {nonMesh, "none"},
+	// Direct tenant dependencies use backend ports (Redis 6379 targets KVrocks 6666).
+	"desktop-citus":     {nonMesh, "none"},
+	"desktop-nats":      {nonMesh, "none"},
+	"desktop-kvrocks":   {nonMesh, "none"},
+	"jfsnotify-kvrocks": {nonMesh, "none"},
+	"files-np":          {nonMesh, "none"},
 	// Direct application access. Review unbounded ports and OTLP/gRPC
 	// independently before withdrawing the corresponding HTTP grants.
 	"system-provider-np":         {httpCompat, "mixed"},
