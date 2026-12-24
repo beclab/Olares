@@ -16,6 +16,7 @@ import (
 	"github.com/beclab/Olares/framework/app-service/pkg/access"
 	route "github.com/beclab/Olares/framework/app-service/pkg/gateway/v1alpha1"
 	"github.com/beclab/Olares/framework/app-service/pkg/security"
+	"github.com/beclab/Olares/framework/app-service/pkg/trafficpolicy/telemetry"
 	app "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
 	admission "k8s.io/api/admissionregistration/v1"
 	apps "k8s.io/api/apps/v1"
@@ -125,7 +126,10 @@ func RunWithProjection(ctx context.Context, cfg *rest.Config, id Identity, probe
 		return err
 	}
 	ready := &readiness{}
-	server := &http.Server{Addr: probeAddress, Handler: ready, ReadHeaderTimeout: 3 * time.Second, WriteTimeout: 3 * time.Second, IdleTimeout: 10 * time.Second}
+	mux := http.NewServeMux()
+	mux.Handle("/readyz", ready)
+	mux.Handle("GET /metrics", telemetry.Handler())
+	server := &http.Server{Addr: probeAddress, Handler: mux, ReadHeaderTimeout: 3 * time.Second, WriteTimeout: 3 * time.Second, IdleTimeout: 10 * time.Second}
 	defer server.Close()
 	serverErr := make(chan error, 1)
 	go func() { serverErr <- server.ListenAndServe() }()
@@ -173,6 +177,10 @@ func observe(ctx context.Context, r metadata.ResourceInterface, resource schema.
 				}
 				obj, ok := event.Object.(*meta.PartialObjectMetadata)
 				if !ok {
+					events.invalidate()
+					continue
+				}
+				if event.Type == watch.Deleted && resource.Resource == "namespaces" && obj.Name == ControlNamespace {
 					events.invalidate()
 					continue
 				}
@@ -805,6 +813,9 @@ func (e *executor) applySpace(ctx context.Context, ns *core.Namespace, view netw
 	if err != nil {
 		return false, err
 	}
+	if len(in.direct) > 0 && len(list.Items) > 0 && access.RetryableAPIError(x.entryErr) {
+		return false, x.entryErr
+	}
 	in.Gateway = gateway
 	if ns.Name == "os-gateway" && gateway {
 		if x.entryErr != nil {
@@ -825,6 +836,9 @@ func (e *executor) applySpace(ctx context.Context, ns *core.Namespace, view netw
 	var wizardErr error
 	if ns.Name == e.WizardNamespace && strings.HasPrefix(ns.Name, "user-space-") && e.mesh != nil {
 		in.wizard, wizardErr = e.wizardEntry(ctx, ns, view.nodes, list)
+		if access.RetryableAPIError(wizardErr) && len(list.Items) > 0 {
+			return false, wizardErr
+		}
 	}
 	plan, err := e.catalog.Plan(in, e.Installation)
 	if err != nil {
@@ -838,6 +852,9 @@ func (e *executor) applySpace(ctx context.Context, ns *core.Namespace, view netw
 		ready, entranceErr = len(in.Routes) == 0 && !pending, view.entranceErr
 		if entranceErr == nil && listeners != nil {
 			ready, entranceErr = e.reconcileEntrances(ctx, ns, listeners, in.Routes, view.hosts)
+		}
+		if len(list.Items) > 0 && (access.RetryableAPIError(entranceErr) || errors.Is(entranceErr, errPartialEntrance)) {
+			return false, entranceErr
 		}
 		if pending || len(in.Routes) > 0 || len(listeners) > 0 {
 			// Legacy ingress must never admit a replica without its proxy.

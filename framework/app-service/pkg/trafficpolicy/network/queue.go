@@ -2,9 +2,14 @@ package network
 
 import (
 	"context"
+	"encoding/json"
+	"maps"
+	"reflect"
 	"sync"
 	"time"
 
+	"github.com/beclab/Olares/framework/app-service/pkg/access"
+	"github.com/beclab/Olares/framework/app-service/pkg/trafficpolicy/telemetry"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/sets"
 	"k8s.io/klog/v2"
@@ -34,6 +39,7 @@ func (s *changeSet) enqueue(name string) {
 
 type namespaceQueue struct {
 	wizardNamespace string
+	control         *meta.PartialObjectMetadata
 	mu              sync.Mutex
 	pending         changeSet
 }
@@ -42,6 +48,45 @@ func (q *namespaceQueue) invalidate() {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	q.pending = changeSet{all: true}
+	q.control = nil
+}
+
+// Only use watch metadata to narrow invalidations. The writer always
+// authenticates the current scope and listeners from a live snapshot.
+func (s *changeSet) entryDelta(old, next *meta.PartialObjectMetadata) bool {
+	if old == nil || old.UID == "" || old.UID != next.UID || old.DeletionTimestamp != nil || next.DeletionTimestamp != nil || !maps.Equal(old.Labels, next.Labels) {
+		return false
+	}
+	const routes = access.Group + "/entry-routes"
+	other := func(o *meta.PartialObjectMetadata) map[string]string {
+		m := maps.Clone(o.Annotations)
+		delete(m, EntrancesKey)
+		delete(m, routes)
+		return m
+	}
+	if !maps.Equal(other(old), other(next)) {
+		return false
+	}
+	if old.Annotations[EntrancesKey] != next.Annotations[EntrancesKey] {
+		var a, b map[string]Entrance
+		if json.Unmarshal([]byte(old.Annotations[EntrancesKey]), &a) != nil || json.Unmarshal([]byte(next.Annotations[EntrancesKey]), &b) != nil || a == nil || b == nil {
+			return false
+		}
+		for id, l := range a {
+			if !reflect.DeepEqual(l, b[id]) {
+				s.enqueue(l.Namespace)
+				s.enqueue(b[id].Namespace)
+			}
+		}
+		for id, l := range b {
+			if _, ok := a[id]; !ok {
+				s.enqueue(l.Namespace)
+			}
+		}
+	}
+	// Route UIDs fence the mesh writer. NetworkPolicy inputs depend on
+	// listeners and the separately watched SRRs, not the UID registry.
+	return true
 }
 
 func (q *namespaceQueue) add(resource string, o *meta.PartialObjectMetadata) {
@@ -53,8 +98,12 @@ func (q *namespaceQueue) add(resource string, o *meta.PartialObjectMetadata) {
 		s.enqueue(o.Namespace)
 	case "namespaces":
 		if o.Name == ControlNamespace {
-			s.all = true
-			return
+			prev := q.control
+			q.control = o
+			if !s.all && !s.entryDelta(prev, o) {
+				s.all = true
+			}
+			break
 		}
 		s.enqueue(o.Name)
 		s.enqueue("os-gateway")
@@ -132,7 +181,9 @@ func (e *executor) process(ctx context.Context, events *namespaceQueue, ready *r
 		}
 		if !batch.empty() {
 			attempt, end := context.WithTimeout(ctx, syncTimeout)
+			start := time.Now()
 			result, err := e.sync(attempt, batch)
+			telemetry.Observe("network", start, err != nil || !result.retry.empty() || !result.pending.empty())
 			ready.set(result.baseline && attempt.Err() == nil)
 			end()
 			if err != nil && ctx.Err() == nil {
