@@ -394,46 +394,69 @@ spec:
               monitor_site desktop.conf DesktopMonitoringServer
               monitor_site settings.conf SettingsServer_Monitoring
               monitor_site dashboard-control-hub.conf SettingsServer
-              # The release image owns the location bodies (including upload and range
-              # settings). Change only the known Files upstream and its identity headers.
-              stage_files() {
+              # The frontend no longer ships Files API locations. In Mesh mode the
+              # gateway sends these requests to the tenant site instead of a Provider.
+              cat > "$dest/nginxs/files-proxy.inc" <<'NGINX'
+              if ($http_l5d_client_id != "app-gateway-proxy.os-gateway.serviceaccount.identity.os-mesh.cluster.local") { return 403; }
+              proxy_set_header X-Olares-Files-Entry $files_entry;
+              proxy_set_header X-Bfl-User {{ .Values.bfl.username | quote }};
+              proxy_set_header X-Forwarded-Host $host;
+              proxy_set_header X-Real-IP $remote_addr;
+              proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+              proxy_set_header l5d-client-id "";
+              proxy_set_header l5d-dst-override "";
+              proxy_set_header l5d-require-id files-server.os-framework.serviceaccount.identity.os-mesh.cluster.local;
+              proxy_http_version 1.1;
+              proxy_request_buffering off;
+              proxy_buffering off;
+              add_header Accept-Ranges bytes;
+              proxy_pass http://files-desktop.os-framework:8189;
+              NGINX
+              cat > "$dest/nginxs/files-owner.inc" <<'NGINX'
+              if ($http_remote_user != {{ .Values.bfl.username | quote }}) { return 403; }
+              include conf.d/files-proxy.inc;
+              NGINX
+
+              # Keep the original URI, including /seahub/. Only the receiver strips
+              # that prefix. Public Share keeps its own three locations and limits.
+              hub='include conf.d/files-owner.inc; client_max_body_size 2000M; keepalive_timeout 75s;'
+              replace_location desktop.conf /seahub/ 'http://seafile/;' "set \$files_entry desktop; $hub"
+              replace_location files.conf /seahub/ 'http://seafile/;' "set \$files_entry private; $hub"
+              share='set $files_entry share; include conf.d/files-proxy.inc; client_max_body_size 4000M; client_body_timeout 600s; keepalive_timeout 750s; proxy_read_timeout 600s; proxy_send_timeout 600s;'
+              replace_location share.conf /api 'http://files:28080;' "$share"
+              replace_location share.conf /upload 'http://files:28080;' "$share"
+              replace_location share.conf /videos 'http://files:28080/videos;' "$share"
+
+              # Insert before image regex locations so preview images never resolve
+              # as static assets. Leave unrelated Settings methods with user-service.
+              add_files_routes() {
                 conf="$dest/nginxs/$1.conf"
-                awk -v entry="$2" -v expected="$3" -v expect_seahub="$4" '
-                  $1 == "location" { native = 0; seahub = ($2 == "/seahub/" && $3 == "{") }
-                  $1 == "proxy_pass" && ($2 ~ /^http:\/\/files:28080[;\/]/ || (seahub && $2 == "http://seafile/;")) {
-                    native = 1
-                    if (seahub) {
-                      hub_count++
-                      # Keep /seahub/ for the Files receiver. Its existing Seafile
-                      # location strips the prefix exactly once at the final hop.
-                      $2 = "http://files-desktop.os-framework:8189;"
-                    } else count++
-                    print "        if ($http_l5d_client_id != \"app-gateway-proxy.os-gateway.serviceaccount.identity.os-mesh.cluster.local\") { return 403; }"
-                    if (entry != "share") print "        if ($http_remote_user != \"{{ .Values.bfl.username }}\") { return 403; }"
-                    print "        proxy_set_header X-Olares-Files-Entry " entry ";"
-                    print "        proxy_set_header X-Bfl-User {{ .Values.bfl.username }};"
-                    print "        proxy_set_header X-Forwarded-Host $host;"
-                    print "        proxy_set_header l5d-client-id \"\";"
-                    print "        proxy_set_header l5d-require-id files-server.os-framework.serviceaccount.identity.os-mesh.cluster.local;"
-                    if ($2 == "http://files:28080/api/raw/drive/Home/Pictures/$1;") {
-                      print "        rewrite ^/resources/Home/Pictures/(.*)$ /api/raw/drive/Home/Pictures/$1 break;"
-                      $2 = "http://files:28080;"
-                    }
-                    if (!seahub && $2 != "http://files:28080;" && $2 != "http://files:28080/videos;") exit 1
-                    sub(/files:28080/, "files-desktop.os-framework:8189")
-                  }
-                  native && entry != "share" && $1 == "add_header" && $2 == "Cache-Control" { sub(/public,/, "private,") }
-                  native && $1 == "proxy_set_header" && tolower($2) == "host" { next }
-                  native && $1 == "proxy_set_header" && tolower($2) ~ /^(x-bfl-user|x-forwarded-host|l5d-client-id|x-olares-files-entry)$/ { next }
+                routes="$3" awk -v port="$2;" '
                   { print }
-                  END { if (count+0 != expected || hub_count+0 != expect_seahub) exit 1 }
-                ' "$conf" > "$conf.staged" || { echo "Unexpected Files locations in $1" >&2; return 1; }
+                  $1 == "listen" {
+                    if ($2 != port || ++seen != 1) exit 1
+                    print ENVIRON["routes"]
+                  }
+                  END { if (seen != 1) exit 1 }
+                ' "$conf" > "$conf.staged" || { echo "Unexpected $1 listener" >&2; return 1; }
                 mv "$conf.staged" "$conf"
               }
-              stage_files files private 13 1
-              stage_files share share 3 0
-              stage_files settings settings 2 0
-              stage_files desktop desktop 0 1
+              add_files_routes files 88 '
+                  location ~ ^/(api/|upload/|videos/|seafhttp/|provider/|share_link) {
+                      set $files_entry private;
+                      include conf.d/files-owner.inc;
+                      client_max_body_size 4000M;
+                      client_body_timeout 600s;
+                      proxy_read_timeout 1800s;
+                      proxy_send_timeout 1800s;
+                  }'
+              add_files_routes settings 86 '
+                  error_page 418 = @files_read;
+                  if ($files_settings_read) { return 418; }
+                  location @files_read {
+                      set $files_entry settings;
+                      include conf.d/files-owner.inc;
+                  }'
 
               # Desktop and Settings use the market-backend mount for catalog and app requests.
               # Preserve the site's other Market handlers and their permissions.
@@ -911,6 +934,10 @@ data:
         ''      close;
         }
 
+        map "$request_method:$uri" $files_settings_read {
+            default 0;
+            ~^(GET|HEAD):/api/(resources|preview)/ 1;
+        }
         map "$request_method:$uri" $market_desktop_allowed {
             default 0;
             ~^GET:(/market-backend)?/app-store/api/v2/market/(data|hash|state|statesimple|pages|categories|search)$ 1;
