@@ -4,7 +4,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -67,7 +66,7 @@ const (
 	// is unresolvable, so a caller installed during that window converges
 	// without operator action.
 	sharedHostsPlatformDomainRequeue = 15 * time.Second
-	sharedHostsRefresh               = 5 * time.Minute
+	sharedHostsAudit                 = 5 * time.Minute
 	// platformDomainWarnInterval throttles the unavailability warning: the
 	// condition fans out over every opt-in namespace on each retry.
 	platformDomainWarnInterval = time.Minute
@@ -388,11 +387,7 @@ func buildSharedHostsConfigMapData(targets []SharedHostsTarget) map[string]strin
 	}
 	auth := sharedHostsFileText(sortedKeys(allAuth))
 	if meshinagent.HTTPOnly() && len(allAuth) > 0 {
-		// Bucket renewals so repeated events do not rewrite the ConfigMap.
-		// Old agents ignore comments. New agents stop using stale projections
-		// if updates or volume refreshes fail for two consecutive intervals.
-		until := time.Now().Truncate(sharedHostsRefresh).Add(3 * sharedHostsRefresh)
-		auth = "# expires-ms=" + strconv.FormatInt(until.UnixMilli(), 10) + "\n" + auth
+		auth = meshinagent.SharedHostsHeader + auth
 	}
 	data[constants.MeshInSharedHostsFileName] = auth
 	data[constants.MeshInTLSHostsFileName] = sharedHostsFileText(sortedKeys(allTLS))

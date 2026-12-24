@@ -153,7 +153,7 @@ func certViewerForCallerNamespace(ns *corev1.Namespace, apps []appv1alpha1.Appli
 }
 
 // The Secret driver is namespace-scoped. Only look for orphan replicas in
-// enrolled user spaces and application namespaces; an expired grant remains
+// enrolled user spaces and application namespaces; a denied read remains
 // a hard authorization error. Never list credentials cluster-wide.
 func listTLSReplicas(ctx context.Context, c client.Client, viewer string) ([]corev1.Secret, error) {
 	var spaces corev1.NamespaceList
