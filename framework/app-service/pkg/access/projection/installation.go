@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"time"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/access"
 	net "k8s.io/api/networking/v1"
@@ -22,8 +21,7 @@ type Registration struct {
 }
 
 // Installation is one fenced set of namespaces with a complete catalog.
-// Evidence expires independently of the grants. No new grants may be
-// inferred from unreviewed objects found in the cluster.
+// Recheck the registered identities against live resources on every pass.
 type Installation struct {
 	DaemonNamespaces map[string]bool
 	bindingErr       error
@@ -33,10 +31,9 @@ type Installation struct {
 	Registrations    []Registration
 	Approver         types.UID
 	Evidence         access.Evidence
-	EvidenceUntil    time.Time
 }
 
-func (g Registration) binding(ctx context.Context, r access.Registry, e access.Evidence, approver types.UID, now time.Time) (Binding, error) {
+func (g Registration) binding(ctx context.Context, r access.Registry, e access.Evidence, approver types.UID) (Binding, error) {
 	var empty Binding
 	if !access.Current(g.Set, "AppCapabilitySet") || !access.Current(g.Policy, "AppAccessPolicy") {
 		return empty, fmt.Errorf("incomplete installation binding")
@@ -52,7 +49,7 @@ func (g Registration) binding(ctx context.Context, r access.Registry, e access.E
 		return live, nil
 	}
 	policy, err := read("appaccesspolicies", g.Policy)
-	if err != nil || policy == nil {
+	if err != nil || policy == nil || dependencyField(policy, "spec", "desiredState") == "Revoked" {
 		return empty, err
 	}
 	set, err := read("appcapabilitysets", g.Set)
@@ -73,7 +70,7 @@ func (g Registration) binding(ctx context.Context, r access.Registry, e access.E
 		if err != nil || request == nil {
 			return empty, err
 		}
-		if _, ok := access.ApprovalReference(request, now); !ok {
+		if _, ok := access.ApprovalReference(request); !ok {
 			return empty, nil
 		}
 		record, err := access.Issued(request)
@@ -81,7 +78,7 @@ func (g Registration) binding(ctx context.Context, r access.Registry, e access.E
 			return empty, nil
 		}
 		app := access.Application{Request: request, Set: set, Source: g.Callers[0].Instance, Target: g.Target}
-		if _, err := app.InstanceScope(policy, record, approver, now); err != nil {
+		if _, err := app.InstanceScope(policy, record, approver); err != nil {
 			return empty, nil
 		}
 		b.Approval = &Approval{Request: request, Record: record, Approver: approver}
@@ -115,12 +112,12 @@ func (g Registration) binding(ctx context.Context, r access.Registry, e access.E
 	return b, nil
 }
 
-func (i Installation) desired(ctx context.Context, r access.Registry, now time.Time) (Output, error) {
+func (i Installation) desired(ctx context.Context, r access.Registry) (Output, error) {
 	spaces := map[string]types.UID{}
 	var listeners []Listener
 	var bindings []Binding
 
-	if len(i.Network) == 0 || now.IsZero() {
+	if len(i.Network) == 0 {
 		return Output{}, fmt.Errorf("missing installation scope")
 	}
 	release := i.Network[0].Release
@@ -149,14 +146,12 @@ func (i Installation) desired(ctx context.Context, r access.Registry, now time.T
 				return Output{}, fmt.Errorf("unmanaged caller")
 			}
 		}
-		if now.Before(i.EvidenceUntil) {
-			b, err := g.binding(ctx, r, i.Evidence, i.Approver, now)
-			if err != nil {
-				return Output{}, err
-			}
-			if b.Policy != nil {
-				bindings = append(bindings, b)
-			}
+		b, err := g.binding(ctx, r, i.Evidence, i.Approver)
+		if err != nil {
+			return Output{}, err
+		}
+		if b.Policy != nil {
+			bindings = append(bindings, b)
 		}
 	}
 	var network []net.NetworkPolicy
@@ -175,8 +170,8 @@ func (i Installation) desired(ctx context.Context, r access.Registry, now time.T
 			return Output{}, fmt.Errorf("network catalog differs from handoff")
 		}
 	}
-	out, err := Compile(spaces, listeners, bindings, now)
-	if err == nil && entry.Name != "" && now.Before(i.EvidenceUntil) {
+	out, err := Compile(spaces, listeners, bindings)
+	if err == nil && entry.Name != "" {
 		out.Network = append(out.Network, entry)
 	}
 	return out, err
@@ -194,8 +189,8 @@ func inNamespace(network []net.NetworkPolicy, name string) []net.NetworkPolicy {
 
 // Step converges authorization before touching shared transport. Re-read
 // each dependency layer before attaching its authorizations.
-func (i Installation) Step(ctx context.Context, r access.Registry, now time.Time) (bool, error) {
-	out, err := i.desired(ctx, r, now)
+func (i Installation) Step(ctx context.Context, r access.Registry) (bool, error) {
+	out, err := i.desired(ctx, r)
 	if err != nil {
 		return false, err
 	}
