@@ -6,6 +6,7 @@ import (
 	"reflect"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/access"
+	"github.com/beclab/Olares/framework/app-service/pkg/trafficpolicy/telemetry"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -66,6 +67,7 @@ func (i Installation) report(ctx context.Context, r access.Registry, matched map
 		p.Object["status"] = status
 		policies := schema.GroupVersionResource{Group: access.Group, Version: access.Version, Resource: "appaccesspolicies"}
 		_, err = r.Dynamic.Resource(policies).Namespace(access.Namespace).UpdateStatus(ctx, p, metav1.UpdateOptions{FieldValidation: metav1.FieldValidationStrict})
+		telemetry.Write("AppAccessPolicy", phase, err)
 		updated++
 		if err != nil || updated >= 32 {
 			return false, err

@@ -8,6 +8,7 @@ import (
 	"slices"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/access"
+	"github.com/beclab/Olares/framework/app-service/pkg/trafficpolicy/telemetry"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -151,7 +152,9 @@ func (h MeshHandoff) withdraw(ctx context.Context, dc dynamic.Interface, catalog
 		if current.GetName() != name || current.GetNamespace() != h.Name || current.GetUID() != uid || current.GetResourceVersion() != rv {
 			return fmt.Errorf("authorization changed during withdrawal")
 		}
-		if err := api.Delete(ctx, name, metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &uid, ResourceVersion: &rv}}); err != nil {
+		err = api.Delete(ctx, name, metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &uid, ResourceVersion: &rv}})
+		telemetry.Write("AuthorizationPolicy", "delete", err)
+		if err != nil {
 			return err
 		}
 		removed++
@@ -278,6 +281,7 @@ func (h MeshHandoff) reconcile(ctx context.Context, k kubernetes.Interface, dc d
 			if remove {
 				uid, rv := o.GetUID(), o.GetResourceVersion()
 				err = dc.Resource(meshResources[kind]).Namespace(h.Name).Delete(ctx, o.GetName(), metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &uid, ResourceVersion: &rv}})
+				telemetry.Write(kind, "delete", err)
 				removed++
 				if err != nil || removed >= maxLayerWrites {
 					return false, err
@@ -331,6 +335,7 @@ func (h MeshHandoff) reconcile(ctx context.Context, k kubernetes.Interface, dc d
 			resource := dc.Resource(meshResources[kind]).Namespace(h.Name)
 			if live[key] == nil {
 				_, err = resource.Create(ctx, o, metav1.CreateOptions{FieldValidation: metav1.FieldValidationStrict})
+				telemetry.Write(kind, "create", err)
 				written++
 				if err != nil || written >= maxLayerWrites {
 					return false, err
@@ -350,6 +355,7 @@ func (h MeshHandoff) reconcile(ctx context.Context, k kubernetes.Interface, dc d
 			current.SetAnnotations(a)
 			current.Object["spec"] = o.Object["spec"]
 			_, err = resource.Update(ctx, current, metav1.UpdateOptions{FieldValidation: metav1.FieldValidationStrict})
+			telemetry.Write(kind, "update", err)
 			written++
 			if err != nil || written >= maxLayerWrites {
 				return false, err
