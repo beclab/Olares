@@ -54,8 +54,6 @@ After installation finishes, open OpenTV from Launchpad.
 | **Video generation model** | Image-to-video motion clips | `MiniMax H3` |
 | **Audio & voice model** | Narration and character dialogue TTS | [Qwen3-TTS](qwen3-tts.md) |
 
-![Four model selectors in Default multimodal models](/images/manual/use-cases/opentv-model-settings.png#bordered)
-
 :::tip Cloud models are also supported
 If you choose a cloud model for a node, OpenTV sends that node’s input to the provider through Router. To keep the project local, check the model selected for each node before you run it.
 :::
@@ -66,7 +64,6 @@ If you choose a cloud model for a node, OpenTV sends that node’s input to the 
 
 1. On the **Create** page, select your local chat model at the bottom of the prompt box.
 
-   ![Prompt box and chat model selector on the Create page](/images/manual/use-cases/opentv-create.png#bordered)
 2. Paste the following prompt and click the arrow to start the project. To tell a different story, replace the setting and the action in each shot.
 
    ```text

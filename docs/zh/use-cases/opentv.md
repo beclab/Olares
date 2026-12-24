@@ -54,8 +54,6 @@ OpenTV 已自动连接 Olares Router。你可以全程使用本地模型，无�
 | **Video generation model** | 根据关键帧生成视频片段 | `MiniMax H3` |
 | **Audio & voice model** | 旁白配音与角色对话合成 | [Qwen3-TTS](qwen3-tts.md) |
 
-![默认多模态模型设置中的四个模型选择框](/images/manual/use-cases/opentv-model-settings.png#bordered)
-
 :::tip 兼容云端模型
 如果为某个节点选择云端模型，OpenTV 会通过 Router 将该节点的输入发送给云端服务商。若希望全程在本地处理，请在运行前检查每个节点所选的模型。
 :::
@@ -66,7 +64,6 @@ OpenTV 已自动连接 Olares Router。你可以全程使用本地模型，无�
 
 1. 在 **Create** 首页的输入框底部选择本地对话模型。
 
-   ![首页的提示词输入框和对话模型选择器](/images/manual/use-cases/opentv-create.png#bordered)
 2. 粘贴下面的提示词，点击箭头按钮创建项目。你也可以替换故事场景和每个镜头中的动作，创作自己的短片。
 
    ```text
