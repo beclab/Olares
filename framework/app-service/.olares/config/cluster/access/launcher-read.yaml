@@ -7,7 +7,7 @@ spec:
   target:
     namespace: os-framework
     service: app-service
-    serviceAccount: app-service-runtime
+    serviceAccount: app-service
     workloadRef: {apiVersion: apps/v1, kind: StatefulSet, name: app-service}
     portName: api
     port: 6755

@@ -16,7 +16,7 @@ func Installer(c *fiber.Ctx) error {
 	}
 	peers := h.PeekAll("L5d-Client-Id")
 	if c.OriginalURL() != "/middleware/v1/request/info" ||
-		len(peers) != 1 || string(peers[0]) != "app-service-runtime.os-framework.serviceaccount.identity.os-mesh.cluster.local" ||
+		len(peers) != 1 || string(peers[0]) != "app-service.os-framework.serviceaccount.identity.os-mesh.cluster.local" ||
 		len(h.PeekAll("Authorization"))+len(h.PeekAll("Cookie"))+len(h.PeekAll("X-Authorization")) != 0 {
 		return fiber.ErrForbidden
 	}

@@ -1,7 +1,7 @@
 ---
 apiVersion: v1
 kind: ServiceAccount
-metadata: {name: app-service-runtime, namespace: os-framework}
+metadata: {name: app-service, namespace: os-framework}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
@@ -158,4 +158,4 @@ kind: ClusterRoleBinding
 metadata: {name: olares-app-service-runtime}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: olares-app-service-runtime}
 subjects:
-  - {kind: ServiceAccount, name: app-service-runtime, namespace: os-framework}
+  - {kind: ServiceAccount, name: app-service, namespace: os-framework}

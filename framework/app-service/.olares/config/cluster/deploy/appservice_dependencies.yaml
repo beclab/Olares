@@ -23,7 +23,7 @@ metadata:
   name: olares-app-service-credentials
   namespace: {{ $ns }}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: olares-app-service-credentials}
-subjects: [{kind: ServiceAccount, name: app-service-runtime, namespace: os-framework}]
+subjects: [{kind: ServiceAccount, name: app-service, namespace: os-framework}]
 {{- end }}
 ---
 # Only bound in application namespaces.

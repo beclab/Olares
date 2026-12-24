@@ -16,7 +16,7 @@ spec:
       path: /api/internal/app-cache/delete
       pathType: Exact
       allowedSources:
-        - {type: Platform, namespace: os-framework, application: app-service, serviceAccount: app-service-runtime}
+        - {type: Platform, namespace: os-framework, application: app-service, serviceAccount: app-service}
     - name: cache-delete-local
       method: POST
       path: /api/internal/app-cache/delete-local
@@ -46,7 +46,7 @@ spec:
       namespaceType: Platform
       namespace: os-framework
       application: app-service
-      serviceAccount: app-service-runtime
+      serviceAccount: app-service
       workloadRef: {apiVersion: apps/v1, kind: StatefulSet, name: app-service}
     targetRef: files-internal
     capabilities: [cache-delete]

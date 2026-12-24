@@ -16,13 +16,13 @@ spec:
       path: '^/static-index\.yaml$'
       pathType: RegularExpression
       allowedSources:
-        - {type: Platform, namespace: os-framework, application: app-service, serviceAccount: app-service-runtime}
+        - {type: Platform, namespace: os-framework, application: app-service, serviceAccount: app-service}
     - name: market-chart-archive
       method: GET
       path: '^/charts/[A-Za-z0-9][A-Za-z0-9._+-]*\.tgz$'
       pathType: RegularExpression
       allowedSources:
-        - {type: Platform, namespace: os-framework, application: app-service, serviceAccount: app-service-runtime}
+        - {type: Platform, namespace: os-framework, application: app-service, serviceAccount: app-service}
 ---
 apiVersion: access.olares.io/v1alpha2
 kind: AppAccessPolicy
@@ -34,7 +34,7 @@ spec:
       namespaceType: Platform
       namespace: os-framework
       application: app-service
-      serviceAccount: app-service-runtime
+      serviceAccount: app-service
       workloadRef: {apiVersion: apps/v1, kind: StatefulSet, name: app-service}
     targetRef: market-charts
     capabilities:
