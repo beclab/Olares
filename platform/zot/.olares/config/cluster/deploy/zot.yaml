@@ -9,7 +9,7 @@
 {{- $adminPolicy := dict "users" (list $adminUser) "actions" (list "read" "delete") "conditions" (list $adminLoopback) -}}
 {{- $sharedRepository := dict "policies" (list $nodePolicy) -}}
 {{- $accessControl := dict "repositories" (dict "public/**" $sharedRepository "internal/**" $sharedRepository) "adminPolicy" $adminPolicy -}}
-{{- $http := dict "address" "0.0.0.0" "port" "5000" "compat" (list "docker2s2") "auth" $auth "accessControl" $accessControl -}}
+{{- $http := dict "address" "0.0.0.0" "port" "5000" "compat" (list "docker2s2") "auth" $auth "accessControl" $accessControl "readTimeout" "30m" "writeTimeout" "30m" -}}
 {{- /* Search also enables the Mgmt extension in the full zot image. */ -}}
 {{- $extensions := dict "search" (dict "enable" true) -}}
 {{- $config := dict "storage" (dict "rootDirectory" "/var/lib/zot" "gc" true "dedupe" false) "http" $http "extensions" $extensions -}}
