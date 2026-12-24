@@ -266,10 +266,10 @@ func validGuard(p *admission.ValidatingAdmissionPolicy, sa, installer string) bo
 		return false
 	}
 	if p.Name == meshGuard {
-		return len(p.Spec.Validations) == 5 && len(r.ResourceNames) == 0 && slices.Equal(r.APIGroups, []string{""}) &&
+		return len(p.Spec.Validations) == 6 && len(r.ResourceNames) == 0 && slices.Equal(r.APIGroups, []string{""}) &&
 			slices.Equal(r.APIVersions, []string{"v1"}) && slices.Equal(r.Resources, []string{"pods", "pods/ephemeralcontainers"}) &&
 			slices.Equal(r.Operations, []admission.OperationType{admission.Create, admission.Update}) &&
-			writerPolicyDigest(p, sa, installer) == "32617e181267a94df0de7fe750c7c8458ac5ef01fedcd5a3013fc4a02928fbb4"
+			writerPolicyDigest(p, sa, installer) == "510804462672c6cf7a3021579c16121c45626097c91c1a11b34d1bccfa3eb771"
 	}
 	return p.Name == Guard && len(p.Spec.Validations) == 1 && len(r.ResourceNames) == 0 && slices.Equal(r.APIGroups, []string{"networking.k8s.io"}) && slices.Equal(r.APIVersions, []string{"v1"}) && slices.Equal(r.Resources, []string{"networkpolicies"}) && slices.Equal(r.Operations, []admission.OperationType{admission.Create, admission.Update, admission.Delete}) && writerPolicyDigest(p, sa, installer) == "5a05ab9d083465ee1cdfc1b68be5fcf040cdb392945fbb573b86512e740ddd89"
 }

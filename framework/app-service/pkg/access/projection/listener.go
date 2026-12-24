@@ -23,6 +23,12 @@ type Listener struct {
 	Selector  map[string]string
 }
 
+// JWKS is served over end-to-end TLS by the same StatefulSet as the HTTP
+// API. Reserve its listener separately, even without any desktop grants.
+func (l Listener) jwks() bool {
+	return l.Namespace == "os-framework" && l.Port == access.AppServiceJWKSPort && len(l.Selector) == 1 && l.Selector["tier"] == "app-service"
+}
+
 func (l Listener) name() string {
 	return access.ListenerName(l.Namespace, l.Workload, l.Port)
 }
@@ -65,8 +71,12 @@ func Servers(listeners []Listener) ([]unstructured.Unstructured, error) {
 		for k, v := range l.Selector {
 			labels[k] = v
 		}
+		policy := "deny"
+		if l.jwks() {
+			policy = "all-authenticated"
+		}
 		result = append(result, resource(policyGroup+"/v1beta3", "Server", l.Namespace, key, object{
-			"port": int64(l.Port), "accessPolicy": "deny", "proxyProtocol": "unknown", "podSelector": object{"matchLabels": labels},
+			"port": int64(l.Port), "accessPolicy": policy, "proxyProtocol": "unknown", "podSelector": object{"matchLabels": labels},
 		}))
 	}
 	return result, nil

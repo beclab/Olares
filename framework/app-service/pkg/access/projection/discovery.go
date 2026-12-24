@@ -65,7 +65,18 @@ func discoverFrom(ctx context.Context, r access.Registry, a access.Authority, ui
 			return Installation{}, err
 		}
 		h.Routes = append(h.Routes, routes...)
+		if l.jwks() {
+			return Installation{}, fmt.Errorf("JWKS listener cannot serve HTTP grants")
+		}
 		h.Listeners = append(h.Listeners, l)
+		if t.Namespace == "os-framework" && t.Service == "app-service" && t.Account == "app-service-runtime" && t.TargetPort == 6755 {
+			keys := l
+			keys.Port = access.AppServiceJWKSPort
+			if !keys.jwks() {
+				return Installation{}, fmt.Errorf("unexpected app-service selector")
+			}
+			h.Listeners = append(h.Listeners, keys)
+		}
 		targets[name], listeners[name] = t, l
 	}
 	observed := map[[6]string]access.ReservedWorkload{}
