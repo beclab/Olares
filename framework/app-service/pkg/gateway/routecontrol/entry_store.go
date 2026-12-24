@@ -6,7 +6,6 @@ import (
 	"reflect"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/access"
 
@@ -113,7 +112,7 @@ func verifyEntryGrant(ctx context.Context, c client.Reader, namespace string, ui
 	return nil
 }
 
-func entryDependencies(ctx context.Context, c client.Reader, r *srr.SharedRouteRegistry, pin types.UID, now time.Time) (entryPlan, error) {
+func entryDependencies(ctx context.Context, c client.Reader, r *srr.SharedRouteRegistry, pin types.UID) (entryPlan, error) {
 	var control core.Namespace
 	if err := c.Get(ctx, client.ObjectKey{Name: access.Namespace}, &control); err != nil {
 		return entryPlan{}, err
@@ -135,7 +134,7 @@ func entryDependencies(ctx context.Context, c client.Reader, r *srr.SharedRouteR
 	if _, system := systems[r.Name]; !system && (grant.GetAnnotations()[entryOwnerKey] == "" || b.Registry != r.Name || b.Backend.Controller == "" || !routeNetworkReady(ctx, c, r)) {
 		return entryPlan{}, fmt.Errorf("unverified application Entry")
 	}
-	plan, err := b.compileWithGrants(r, now, func(name string) (access.SystemRelease, error) { return access.ReadGatewayRelease(ctx, c, pin, name) })
+	plan, err := b.compileWithGrants(r, func(name string) (access.SystemRelease, error) { return access.ReadGatewayRelease(ctx, c, pin, name) })
 	if err != nil {
 		return entryPlan{}, err
 	}
@@ -222,7 +221,7 @@ func entryDependencies(ctx context.Context, c client.Reader, r *srr.SharedRouteR
 		}
 	}
 	if r.Name == "sys-settings" {
-		if err := b.verifySettings(ctx, c, &ns, pin, now); err != nil {
+		if err := b.verifySettings(ctx, c, &ns, pin); err != nil {
 			return entryPlan{}, err
 		}
 	}
@@ -268,9 +267,13 @@ func withdrawEntry(ctx context.Context, c client.Client, r *srr.SharedRouteRegis
 	return nil
 }
 
-func reconcileEntry(ctx context.Context, c client.Client, r *srr.SharedRouteRegistry, pin types.UID, now time.Time) (ReconcileResult, error) {
+func reconcileEntry(ctx context.Context, c client.Client, r *srr.SharedRouteRegistry, pin types.UID) (ReconcileResult, error) {
 	pending := ReconcileResult{Status: metav1.ConditionFalse, Reason: "AwaitingDataPlane", Message: "Entry dependencies are not ready"}
-	p, err := entryDependencies(ctx, c, r, pin, now)
+	obs := observeEntry(c)
+	p, err := entryDependencies(ctx, obs, r, pin)
+	if obs.err != nil {
+		return ReconcileResult{Status: metav1.ConditionUnknown}, obs.err
+	}
 	if err != nil {
 		if cleanup := withdrawEntry(ctx, c, r); cleanup != nil {
 			return pending, cleanup
@@ -278,8 +281,14 @@ func reconcileEntry(ctx context.Context, c client.Client, r *srr.SharedRouteRegi
 		return pending, err
 	}
 	if p.auth != nil {
-		auth, authErr := syncEntry(ctx, c, p.auth, authSection, false)
-		policy, policyErr := syncEntry(ctx, c, p.policy, businessSection, false)
+		auth, authErr := syncEntry(ctx, obs, p.auth, authSection, false)
+		if retry := obs.retry(authErr); retry != nil {
+			return ReconcileResult{Status: metav1.ConditionUnknown}, retry
+		}
+		policy, policyErr := syncEntry(ctx, obs, p.policy, businessSection, false)
+		if retry := obs.retry(policyErr); retry != nil {
+			return ReconcileResult{Status: metav1.ConditionUnknown}, retry
+		}
 		if !auth || !policy {
 			// An unattached policy cannot become Accepted until its HTTPRoute
 			// exists. Stage a rule without a backend, including on loss of trust.
