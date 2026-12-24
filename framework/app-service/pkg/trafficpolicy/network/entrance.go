@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/access"
+	"github.com/beclab/Olares/framework/app-service/pkg/trafficpolicy/telemetry"
 	core "k8s.io/api/core/v1"
 	net "k8s.io/api/networking/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
@@ -25,6 +26,7 @@ const EntrancesKey = access.Group + "/entry-listeners"
 const entrancePrefix = "route-agw-"
 
 var errEntrancePending = errors.New("entrance enrollment pending")
+var errPartialEntrance = errors.New("partial entrance inventory")
 
 // Admission derives this from verified Pods and EndpointSlices, never from a
 // request header, an application annotation or an unverified route.
@@ -280,7 +282,7 @@ func (e *executor) reconcileEntrances(ctx context.Context, ns *core.Namespace, l
 			return false, err
 		}
 		if list.GetContinue() != "" || list.GetResourceVersion() == "" {
-			return false, fmt.Errorf("partial entrance inventory")
+			return false, errPartialEntrance
 		}
 		for j := range list.Items {
 			o := &list.Items[j]
@@ -313,7 +315,7 @@ func (e *executor) reconcileEntrances(ctx context.Context, ns *core.Namespace, l
 				continue
 			}
 			uid, rv := o.GetUID(), o.GetResourceVersion()
-			return false, e.mesh.Resource(entranceResources[i]).Namespace(ns.Name).Delete(ctx, o.GetName(), meta.DeleteOptions{Preconditions: &meta.Preconditions{UID: &uid, ResourceVersion: &rv}})
+			return false, telemetry.Write(o.GetKind(), "delete", e.mesh.Resource(entranceResources[i]).Namespace(ns.Name).Delete(ctx, o.GetName(), meta.DeleteOptions{Preconditions: &meta.Preconditions{UID: &uid, ResourceVersion: &rv}}))
 		}
 	}
 	keys := slices.Sorted(maps.Keys(want))
@@ -337,9 +339,11 @@ func (e *executor) reconcileEntrances(ctx context.Context, ns *core.Namespace, l
 			var err error
 			if old == nil {
 				_, err = api.Create(ctx, o, meta.CreateOptions{FieldValidation: meta.FieldValidationStrict})
+				telemetry.Write(o.GetKind(), "create", err)
 			} else {
 				old.Object["spec"] = o.Object["spec"]
 				_, err = api.Update(ctx, old, meta.UpdateOptions{FieldValidation: meta.FieldValidationStrict})
+				telemetry.Write(o.GetKind(), "update", err)
 			}
 			if err != nil {
 				return false, err
