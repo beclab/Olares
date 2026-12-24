@@ -5,6 +5,8 @@ metadata: {name: access-request-submitter, namespace: os-app-access}
 rules:
   - {apiGroups: [""], resources: [serviceaccounts/token], resourceNames: [access-registrar], verbs: [create]}
   - {apiGroups: [access.olares.io], resources: [appaccessrequests], verbs: [get]}
+  # The entry reconciler reads the enrolled release before publishing routes.
+  - {apiGroups: [access.olares.io], resources: [appcapabilitysets, appaccesspolicies], verbs: [get]}
   - {apiGroups: [access.olares.io], resources: [appcapabilitysets], verbs: [list]}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
