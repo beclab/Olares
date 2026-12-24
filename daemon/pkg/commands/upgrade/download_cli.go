@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/Masterminds/semver/v3"
+	"github.com/beclab/Olares/cli/pkg/release/download"
+	"github.com/beclab/Olares/daemon/pkg/cli"
 	"github.com/beclab/Olares/daemon/pkg/cluster/state"
 	"github.com/beclab/Olares/daemon/pkg/commands"
 	"k8s.io/klog/v2"
@@ -32,6 +34,19 @@ func NewDownloadCLI() commands.Interface {
 	}
 }
 
+// Explicit URLs identify different builds of the same version. A plain
+// version-only request keeps the legacy installed-version check.
+func cliSource(target state.UpgradeTarget) download.Source {
+	return download.Source{
+		Path: filepath.Join(commands.TERMINUS_BASE_DIR, "pkg", "components", "olares-cli-v"+target.Version.Original()),
+		URL:  target.CliURL,
+	}
+}
+
+func cliMatches(target state.UpgradeTarget, installed *semver.Version, path string) bool {
+	return installed.Equal(&target.Version) && (target.CliURL == "" || cliSource(target).Matches(path))
+}
+
 func (i *downloadCLI) Execute(ctx context.Context, p any) (res any, err error) {
 	target, ok := p.(state.UpgradeTarget)
 	if !ok {
@@ -44,61 +59,73 @@ func (i *downloadCLI) Execute(ctx context.Context, p any) (res any, err error) {
 	if readVersion == nil {
 		readVersion = installedCLIVersion
 	}
-	if current, err := readVersion(); err == nil && current.Equal(&target.Version) {
+	if current, err := readVersion(); err == nil && cliMatches(target, current, cli.TERMINUS_CLI) {
 		return newExecutionRes(true, nil), nil
 	} else if err != nil {
 		klog.Warningf("Failed to read the installed olares-cli version: %v, downloading anyway", err)
 	}
 
-	arch := releaseArch()
+	if err := stageCLI(ctx, target, i.cdn); err != nil {
+		return nil, err
+	}
+	return newExecutionRes(true, nil), nil
+}
 
-	destDir := filepath.Join(commands.TERMINUS_BASE_DIR, "pkg", "components")
+func stageCLI(ctx context.Context, target state.UpgradeTarget, cdn string) error {
+	source := cliSource(target)
+	if source.Matches(source.Path) {
+		return nil
+	}
+	destDir := filepath.Dir(source.Path)
 	if err := os.MkdirAll(destDir, 0755); err != nil {
-		return nil, fmt.Errorf("failed to create components directory: %v", err)
+		return fmt.Errorf("failed to create components directory: %v", err)
 	}
 
 	downloadURL := target.CliURL
 	if downloadURL == "" {
-		cdn := i.cdn
 		if cdn == "" {
 			cdn = commands.OLARES_CDN_SERVICE
 		}
-		downloadURL = CLIDownloadURL(cdn, target.Version.Original(), arch)
+		downloadURL = CLIDownloadURL(cdn, target.Version.Original(), releaseArch())
 	}
-	tarFile := filepath.Join(destDir, fmt.Sprintf("olares-cli-v%s.tar.gz", target.Version.Original()))
+	tarFile := source.Path + ".tar.gz"
 
-	var downloadErr error
 	for attempt := 0; attempt < 3; attempt++ {
-		if downloadErr = downloadFile(ctx, downloadURL, tarFile); downloadErr == nil {
+		downloadErr := download.Fetch(ctx, downloadURL, tarFile, nil)
+		if downloadErr == nil {
 			break
 		}
 		if attempt == 2 {
-			return nil, fmt.Errorf("failed to download olares-cli after 3 attempts: %w", downloadErr)
+			return fmt.Errorf("failed to download olares-cli after 3 attempts: %w", downloadErr)
 		}
 		timer := time.NewTimer(time.Duration(attempt+1) * time.Second)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
-			return nil, ctx.Err()
+			return ctx.Err()
 		case <-timer.C:
 		}
 	}
 
 	if err := extractTarGz(tarFile, destDir); err != nil {
-		return nil, fmt.Errorf("failed to extract olares-cli: %v", err)
+		return fmt.Errorf("failed to extract olares-cli: %v", err)
 	}
 
 	binaryPath := filepath.Join(destDir, "olares-cli")
-	versionedPath := filepath.Join(destDir, fmt.Sprintf("olares-cli-v%s", target.Version.Original()))
-	if err := os.Rename(binaryPath, versionedPath); err != nil {
-		return nil, fmt.Errorf("failed to rename olares-cli binary: %v", err)
+	if err := os.Rename(binaryPath, source.Path); err != nil {
+		return fmt.Errorf("failed to rename olares-cli binary: %v", err)
 	}
 
-	if err := os.Chmod(versionedPath, 0755); err != nil {
-		return nil, fmt.Errorf("failed to make olares-cli executable: %v", err)
+	if err := os.Chmod(source.Path, 0755); err != nil {
+		return fmt.Errorf("failed to make olares-cli executable: %v", err)
 	}
 
 	os.Remove(tarFile)
+	if source.URL != "" {
+		if err := source.Record(); err != nil {
+			return fmt.Errorf("record CLI release: %w", err)
+		}
+	}
 
-	return newExecutionRes(true, nil), nil
+	return nil
 }

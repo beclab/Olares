@@ -46,11 +46,15 @@ func (i *downloadComponent) Execute(ctx context.Context, p any) (res any, err er
 	}
 
 	i.logFile = filepath.Join(commands.TERMINUS_BASE_DIR, "versions", "v"+target.Version.Original(), "logs", "install.log")
-	if err := i.refreshProgress(); err != nil {
-		return nil, fmt.Errorf("could not determine whether component download is finished: %v", err)
-	}
-	if i.progress == commands.ProgressNumFinished {
-		return newExecutionRes(true, nil), nil
+	// The log identifies a version but not the release selected by URL.
+	// Let the CLI verify the archive and manifest in that case.
+	if target.WizardURL == "" {
+		if err := i.refreshProgress(); err != nil {
+			return nil, fmt.Errorf("could not determine whether component download is finished: %w", err)
+		}
+		if i.progress == commands.ProgressNumFinished {
+			return newExecutionRes(true, nil), nil
+		}
 	}
 
 	progressChan := make(chan int, 100)
