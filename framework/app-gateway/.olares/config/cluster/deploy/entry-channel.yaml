@@ -1,5 +1,5 @@
-{{- define "olares.entry.proxyImage" -}}beclab/l4-bfl-proxy@sha256:9c45edd7c3750f53514cbdcbc081c8cd5c785a2e72d0c1b1c7492a223ee48030{{- end -}}
-{{- define "olares.entry.proxyTag" -}}beclab/l4-bfl-proxy:1.12.9-mesh-3e314a9bd{{- end -}}
+{{- define "olares.entry.proxyImage" -}}beclab/l4-bfl-proxy@sha256:1f2afe015f4d9103bbe174989f48abbbc971bee4e106a69f3e6c69e2d9f532f8{{- end -}}
+{{- define "olares.entry.proxyTag" -}}beclab/l4-bfl-proxy:1.12.9-mesh-8d50590f3{{- end -}}
 {{- if ne .Release.Namespace "os-framework" }}
 {{- fail "Entry must be installed in os-framework" }}
 {{- end }}
