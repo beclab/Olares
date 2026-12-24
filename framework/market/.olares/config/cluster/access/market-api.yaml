@@ -77,6 +77,12 @@ spec:
       pathType: Exact
       allowedSources:
         - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: market-desktop-upload
+      method: POST
+      path: '/app-store/api/v2/apps/upload'
+      pathType: Exact
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
     - name: market-desktop-write-list
       method: POST
       path: '^/app-store/api/v2/apps/[a-z0-9]([a-z0-9-]*[a-z0-9])?/install$'
@@ -188,6 +194,7 @@ spec:
       - market-desktop-settings
       - market-desktop-source
       - market-desktop-read-apps
+      - market-desktop-upload
       - market-desktop-write-list
       - market-desktop-clone
       - market-desktop-cancel-install

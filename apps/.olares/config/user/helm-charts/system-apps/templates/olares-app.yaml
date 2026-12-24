@@ -349,6 +349,17 @@ spec:
               replace_location settings.conf /admin/secret/ 'http://InfisicalServer;'
               replace_location settings.conf /vault 'http://vault:28080;'
               replace_location dashboard-control-hub.conf /middleware 'http://Middleware;' 'proxy_pass http://127.0.0.1:3010/monitoring$request_uri;'
+              cat > "$dest/nginxs/market-proxy.inc" <<'NGINX'
+              # Linkerd supplies the gateway peer. Authelia supplies the session principal.
+              if ($http_l5d_client_id != "app-gateway-proxy.os-gateway.serviceaccount.identity.os-mesh.cluster.local") { return 403; }
+              if ($http_remote_user != {{ .Values.bfl.username | quote }}) { return 403; }
+              proxy_pass_request_headers off;
+              proxy_set_header X-Bfl-User $http_remote_user;
+              proxy_set_header Content-Type $content_type;
+              rewrite ^/market-backend(/app-store/.*)$ $1 break;
+              proxy_set_header l5d-require-id market-sa.os-framework.serviceaccount.identity.os-mesh.cluster.local;
+              proxy_pass http://market-desktop.os-framework.svc.cluster.local:81;
+              NGINX
               replace_location market.conf /app-store/ 'http://AppstoreBackendServer;' 'include /etc/nginx/market-desktop.inc;'
               # Static upstreams are resolved on nginx startup, even without a live location.
               retire_upstream() {
@@ -429,7 +440,7 @@ spec:
 
               # Insert before image regex locations so preview images never resolve
               # as static assets. Leave unrelated Settings methods with user-service.
-              add_files_routes() {
+              add_site_routes() {
                 conf="$dest/nginxs/$1.conf"
                 routes="$3" awk -v port="$2;" '
                   { print }
@@ -441,7 +452,7 @@ spec:
                 ' "$conf" > "$conf.staged" || { echo "Unexpected $1 listener" >&2; return 1; }
                 mv "$conf.staged" "$conf"
               }
-              add_files_routes files 88 '
+              add_site_routes files 88 '
                   location ~ ^/(api/|upload/|videos/|seafhttp/|provider/|share_link) {
                       set $files_entry private;
                       include conf.d/files-owner.inc;
@@ -450,12 +461,26 @@ spec:
                       proxy_read_timeout 1800s;
                       proxy_send_timeout 1800s;
                   }'
-              add_files_routes settings 86 '
+              add_site_routes settings 86 '
                   error_page 418 = @files_read;
                   if ($files_settings_read) { return 418; }
                   location @files_read {
                       set $files_entry settings;
                       include conf.d/files-owner.inc;
+                  }'
+
+              # Only Market accepts chart uploads. Match the backend body and timeout limits.
+              add_site_routes market 90 '
+                  location = /app-store/api/v2/apps/upload {
+                      if ($request_method != POST) { return 405; }
+                      if ($market_upload_origin = 0) { return 403; }
+                      if ($market_upload_form = 0) { return 415; }
+                      client_max_body_size 75m;
+                      proxy_http_version 1.1;
+                      proxy_request_buffering off;
+                      proxy_read_timeout 600s;
+                      proxy_send_timeout 600s;
+                      include conf.d/market-proxy.inc;
                   }'
 
               # Desktop and Settings use the market-backend mount for catalog and app requests.
@@ -953,6 +978,15 @@ data:
             default 0;
             ~^(GET|HEAD):/api/(resources|preview)/ 1;
         }
+        # Multipart forms can cross origins without a preflight. HTTP LAN clients may omit Fetch Metadata.
+        map "$http_sec_fetch_site:$http_origin:$http_host" $market_upload_origin {
+            default 0;
+            "~*^(?:same-origin|):https?://([a-z0-9.-]+(?::[0-9]+)?):\1$" 1;
+        }
+        map $http_content_type $market_upload_form {
+            default 0;
+            "~*^multipart/form-data *; *boundary=(?:[a-z0-9._-]+|\"[a-z0-9._-]+\")$" 1;
+        }
         map "$request_method:$uri" $market_desktop_allowed {
             default 0;
             ~^GET:(/market-backend)?/app-store/api/v2/market/(data|hash|state|statesimple|pages|categories|search)$ 1;
@@ -971,18 +1005,10 @@ data:
         include /etc/nginx/conf.d/*.conf;
     }
   market-desktop.inc: |-
-    # Linkerd supplies the gateway peer. Authelia supplies the session principal.
-    if ($http_l5d_client_id != "app-gateway-proxy.os-gateway.serviceaccount.identity.os-mesh.cluster.local") { return 403; }
-    if ($http_remote_user != {{ .Values.bfl.username | quote }}) { return 403; }
     if ($market_desktop_allowed = 0) { return 403; }
     if ($market_desktop_json = 0) { return 415; }
-    proxy_pass_request_headers off;
-    proxy_set_header X-Bfl-User $http_remote_user;
-    proxy_set_header Content-Type $content_type;
-    rewrite ^/market-backend(/app-store/.*)$ $1 break;
-    proxy_set_header l5d-require-id market-sa.os-framework.serviceaccount.identity.os-mesh.cluster.local;
     proxy_read_timeout 75s;
-    proxy_pass http://market-desktop.os-framework.svc.cluster.local:81;
+    include conf.d/market-proxy.inc;
   headscale.conf: |-
     server {
         listen 85;
