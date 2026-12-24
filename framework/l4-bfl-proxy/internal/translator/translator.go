@@ -213,6 +213,11 @@ func (t *Translator) Translate(resources *message.Resources) *ir.Xds {
 		if t.cfg.AppGatewayMTLS {
 			var activationHosts []string
 			for _, guest := range ephemeralsByZone[zone] {
+				// The guest's projected certificate can change before its User.
+				// Never move the anonymous activation host to another zone.
+				if guest.Zone != zone || user.Zone != zone {
+					continue
+				}
 				host := "wizard-" + guest.Name + "." + zone
 				activationHosts = append(activationHosts, host, toLocalDomain(host))
 			}
@@ -355,6 +360,16 @@ func (t *Translator) applyDenyAllRestrictions(user *message.UserInfo, vhosts []*
 	}
 }
 
+// The Wizard recognizes both the status and the exact body before switching
+// from its temporary origin to the user's permanent Auth endpoint.
+func misdirectedResponse() *ir.DirectResponseIR {
+	return &ir.DirectResponseIR{
+		Status:      421,
+		Body:        "<h1><a href='https://www.olares.com/'>Olares</a></h1>",
+		ContentType: "text/html; charset=utf-8",
+	}
+}
+
 // buildUserFilterChains produces one or more HTTPListenerIR entries for a
 // single user on a given port, using pre-built virtual hosts.
 //
@@ -362,11 +377,7 @@ func (t *Translator) applyDenyAllRestrictions(user *message.UserInfo, vhosts []*
 // exactly zoneDomain + *.zoneDomain. Custom domains get separate chains with
 // their own TLS cert and only the virtual hosts serving that custom domain.
 func (t *Translator) buildUserFilterChains(user *message.UserInfo, vhosts []*ir.VirtualHostIR, port uint32, proxyProtocol bool) []*ir.HTTPListenerIR {
-	defaultResponse := &ir.DirectResponseIR{
-		Status:      421,
-		Body:        "<h1><a href='https://www.olares.com/'>Olares</a></h1>",
-		ContentType: "text/html",
-	}
+	defaultResponse := misdirectedResponse()
 
 	tlsCert := &ir.SecretIR{
 		Name:     fmt.Sprintf("main-tls-%s", user.Name),
