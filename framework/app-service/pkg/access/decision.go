@@ -20,7 +20,7 @@ func decision(req *unstructured.Unstructured) (Receipt, error) {
 	return rec, nil
 }
 
-// Issued reads one atomic request snapshot. Recheck scope and expiry before use.
+// Issued reads one atomic request snapshot. Recheck scope and revocation before use.
 func Issued(req *unstructured.Unstructured) (Issuance, error) {
 	if !Current(req, "AppAccessRequest") {
 		return Issuance{}, fmt.Errorf("missing request")

@@ -31,11 +31,6 @@ spec:
                 minItems: 1
                 type: array
                 x-kubernetes-list-type: set
-              expiresAt:
-                default: '9999-12-31T23:59:59Z'
-                description: Exclusive RFC 3339 deadline checked at admission and reconciliation.
-                format: date-time
-                type: string
               purpose:
                 description: Reason shown to the approver and included in the approval digest.
                 maxLength: 256
@@ -70,7 +65,6 @@ spec:
             - targetRef
             - capabilities
             - purpose
-            - expiresAt
             type: object
             x-kubernetes-validations:
             - message: Issue a new object to change the binding.

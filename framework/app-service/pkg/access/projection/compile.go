@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"time"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/access"
 	net "k8s.io/api/networking/v1"
@@ -37,16 +36,16 @@ type Approval struct {
 	Approver types.UID
 }
 
-func (b Binding) resolve(now time.Time) ([]access.HTTPMatch, []Caller, error) {
+func (b Binding) resolve() ([]access.HTTPMatch, []Caller, error) {
 	if (b.Release == nil) == (b.Approval == nil) {
 		return nil, nil, fmt.Errorf("ambiguous authorization source")
 	}
 	if b.Approval != nil {
-		if now.IsZero() || !access.Current(b.Approval.Request, "AppAccessRequest") || !access.Current(b.Policy, "AppAccessPolicy") {
+		if !access.Current(b.Approval.Request, "AppAccessRequest") || !access.Current(b.Policy, "AppAccessPolicy") {
 			return nil, nil, fmt.Errorf("incomplete instance snapshot")
 		}
 		state, _, _ := unstructured.NestedString(b.Policy.Object, "spec", "desiredState")
-		if _, ok := access.ApprovalReference(b.Approval.Request, now); !ok || state == "Revoked" || b.Approval.Record.Revoked {
+		if _, ok := access.ApprovalReference(b.Approval.Request); !ok || state == "Revoked" || b.Approval.Record.Revoked {
 			return nil, nil, nil
 		}
 		if len(b.Callers) != 1 {
@@ -57,7 +56,7 @@ func (b Binding) resolve(now time.Time) ([]access.HTTPMatch, []Caller, error) {
 			return nil, nil, fmt.Errorf("caller registration changed")
 		}
 		a := access.Application{Request: b.Approval.Request, Source: i, Set: b.Set, Target: b.Target}
-		m, err := a.InstanceScope(b.Policy, b.Approval.Record, b.Approval.Approver, now)
+		m, err := a.InstanceScope(b.Policy, b.Approval.Record, b.Approval.Approver)
 		return m, b.Callers, err
 	}
 	byID := map[types.UID]Caller{}
@@ -92,7 +91,7 @@ type Output struct {
 
 // Compile takes a complete inventory. Business grants never determine the
 // lifetime of the baseline or of the protected listeners.
-func Compile(namespaces map[string]types.UID, listeners []Listener, bindings []Binding, now time.Time) (Output, error) {
+func Compile(namespaces map[string]types.UID, listeners []Listener, bindings []Binding) (Output, error) {
 	var result Output
 	for _, ns := range slices.Sorted(maps.Keys(namespaces)) {
 		policies, err := accessNetwork(ns)
@@ -109,7 +108,7 @@ func Compile(namespaces map[string]types.UID, listeners []Listener, bindings []B
 
 	var grants []Grant
 	for _, b := range bindings {
-		matches, callers, err := b.resolve(now)
+		matches, callers, err := b.resolve()
 		if err != nil {
 			return Output{}, err
 		}

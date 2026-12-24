@@ -185,7 +185,7 @@ func tenantHandoff(ctx context.Context, c client.Reader, r access.Registry, a ac
 			digests[key] = w.Instance.Digest()
 		}
 		release := access.SystemRelease{Set: grants.Sets[ref], Policy: p}
-		ids, current := release.ObservedBindings(time.Now())
+		ids, current := release.ObservedBindings()
 		if !current || !wizard && (ids[caller] == "" || ids[caller] != digests[key]) {
 			return fmt.Errorf("waiting for current tenant grant %s", name)
 		}
