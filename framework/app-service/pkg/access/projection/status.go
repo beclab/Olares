@@ -13,8 +13,8 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 )
 
-// report runs only after every output was observed in storage. Applied
-// makes no statement about proxy readiness or data-plane verification.
+// report requires readback of every output for each reported policy.
+// Applied does not imply proxy readiness or data-plane verification.
 func (i Installation) report(ctx context.Context, r access.Registry, matched map[types.UID]map[string]string) (bool, error) {
 	updated := 0
 	for _, g := range i.Registrations {
