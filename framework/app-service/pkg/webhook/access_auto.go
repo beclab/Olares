@@ -60,7 +60,7 @@ func executorImage(ctx context.Context, c client.Reader) (string, error) {
 		return "", err
 	}
 	tpl := sts.Spec.Template
-	if sts.UID == "" || sts.DeletionTimestamp != nil || tpl.Spec.ServiceAccountName != "app-service-runtime" || tpl.Annotations["linkerd.io/inject"] != "enabled" {
+	if sts.UID == "" || sts.DeletionTimestamp != nil || tpl.Spec.ServiceAccountName != access.AppServiceAccount || tpl.Annotations["linkerd.io/inject"] != "enabled" {
 		return "", fmt.Errorf("waiting for dedicated app-service identity")
 	}
 	for _, ctr := range tpl.Spec.Containers {

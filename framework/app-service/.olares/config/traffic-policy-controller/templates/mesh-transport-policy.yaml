@@ -49,7 +49,7 @@ spec:
          (namespaceObject != null && has(namespaceObject.metadata.labels) && ['applications.app.bytetrade.io/name','bytetrade.io/ns-owner',
          'bytetrade.io/ns-shared','app.bytetrade.io/app-shared'].exists(k, k in namespaceObject.metadata.labels))) &&
         ((has(object.spec.serviceAccountName) &&
-          ((request.namespace == 'os-framework' && object.spec.serviceAccountName in ['app-service-runtime','tapr-sysevent','bfl-vault','authelia-backend','market-sa','provider-sa','files-server','backup-cluster-view']) ||
+          ((request.namespace == 'os-framework' && object.spec.serviceAccountName in ['app-service','tapr-sysevent','bfl-vault','authelia-backend','market-sa','provider-sa','files-server','backup-cluster-view']) ||
            (request.namespace == 'os-protected' && object.spec.serviceAccountName in ['infisical-sa','integration']) ||
            (request.namespace.startsWith('user-space-') && object.spec.serviceAccountName in ['bfl-login','bfl-wizard','system-frontend','bytetrade-controller']) ||
            variables.gateway)) ||
@@ -104,7 +104,7 @@ spec:
     # A missing Server must never turn a protected API into a mesh-wide API.
     - expression: >-
         !has(object.spec.serviceAccountName) ||
-        !((request.namespace == 'os-framework' && object.spec.serviceAccountName == 'app-service-runtime') ||
+        !((request.namespace == 'os-framework' && object.spec.serviceAccountName == 'app-service') ||
           (request.namespace == 'os-protected' && object.spec.serviceAccountName == 'infisical-sa')) ||
         variables.pod[?variables.policy].orValue('') == 'deny'
       message: Protected application and vault APIs require deny-by-default inbound policy.

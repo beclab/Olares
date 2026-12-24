@@ -202,7 +202,7 @@ func (c *Client) send(req *http.Request, token string) (*http.Response, error) {
 			u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
 			return nil, errors.New("invalid mesh app-service request")
 		}
-		req.Header.Set("L5d-Require-Id", "app-service-runtime.os-framework.serviceaccount.identity.os-mesh.cluster.local")
+		req.Header.Set("L5d-Require-Id", "app-service.os-framework.serviceaccount.identity.os-mesh.cluster.local")
 		direct := http.Client{Timeout: c.httpClient.Timeout, Transport: c.httpClient.Transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 		return direct.Do(req)
 	}

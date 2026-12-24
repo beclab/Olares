@@ -35,7 +35,7 @@ spec:
          object.metadata.labels['access.olares.io/managed'] == 'true')
       message: The access namespace must remain managed.
     - expression: >-
-        request.userInfo.username == 'system:serviceaccount:os-framework:app-service-runtime' ||
+        request.userInfo.username == 'system:serviceaccount:os-framework:app-service' ||
         request.userInfo.groups.exists(g, g in ['system:masters','kubeadm:cluster-admins']) ||
         ['access.olares.io/tenant-uid','bytetrade.io/ns-owner','bytetrade.io/ns-type','bytetrade.io/ns-shared','bytetrade.io/ns-middleware',
          'app.bytetrade.io/app-shared','applications.app.bytetrade.io/name','applications.app.bytetrade.io/install_user',

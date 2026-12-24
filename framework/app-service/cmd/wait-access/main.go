@@ -31,7 +31,7 @@ func target(name, namespace string) (dependency, error) {
 	case name == "desktop" && regexp.MustCompile(`^user-space-[a-z0-9]([-a-z0-9]{0,49}[a-z0-9])?$`).MatchString(namespace):
 		return dependency{http.MethodPost, "http://bfl." + namespace + ".svc.cluster.local/bfl/backend/v1/myapps", "bytetrade-controller." + namespace + suffix}, nil
 	case name == "market" && namespace == "os-framework":
-		return dependency{http.MethodGet, "http://app-service.os-framework.svc.cluster.local:6755/app-service/v1/apps/oamvalues", "app-service-runtime.os-framework" + suffix}, nil
+		return dependency{http.MethodGet, "http://app-service.os-framework.svc.cluster.local:6755/app-service/v1/apps/oamvalues", "app-service.os-framework" + suffix}, nil
 	}
 	return dependency{}, errors.New("invalid startup dependency or namespace")
 }

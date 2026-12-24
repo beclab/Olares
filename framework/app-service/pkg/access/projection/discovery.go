@@ -69,7 +69,7 @@ func discoverFrom(ctx context.Context, r access.Registry, a access.Authority, ui
 			return Installation{}, fmt.Errorf("JWKS listener cannot serve HTTP grants")
 		}
 		h.Listeners = append(h.Listeners, l)
-		if t.Namespace == "os-framework" && t.Service == "app-service" && t.Account == "app-service-runtime" && t.TargetPort == 6755 {
+		if t.Namespace == "os-framework" && t.Service == "app-service" && t.Account == access.AppServiceAccount && t.TargetPort == 6755 {
 			keys := l
 			keys.Port = access.AppServiceJWKSPort
 			if !keys.jwks() {
