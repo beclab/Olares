@@ -8,7 +8,6 @@ import (
 	"reflect"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/access"
 	gateway "github.com/beclab/Olares/framework/app-service/pkg/gateway"
@@ -139,7 +138,8 @@ func entryServiceGrant(ns, service string) map[string]any {
 
 // Do not transfer the grant to a same-name replacement tenant. Kubernetes
 // collects the cross-namespace grant with its cluster-scoped Namespace owner.
-func enrollGrant(ctx context.Context, c client.Client, ns *core.Namespace, owner EntryBinding, pin, auth types.UID, now time.Time, previous access.EntryRoutes) (access.EntryRoutes, error) {
+func enrollGrant(ctx context.Context, base client.Client, ns *core.Namespace, owner EntryBinding, pin, auth types.UID, previous access.EntryRoutes) (access.EntryRoutes, error) {
+	c := observeEntry(base)
 	grant, err := boundReceiverGrant(ctx, c, ns, owner, pin, authNamespace, "entry-auth-"+ns.Name, entryGrantSpec(ns.Name))
 	if err != nil {
 		return nil, err
@@ -193,17 +193,19 @@ func enrollGrant(ctx context.Context, c client.Client, ns *core.Namespace, owner
 			b.MarketGrantUID = g.GetUID()
 		}
 		b.NamespaceUID, b.ServiceUID, b.AuthUID, b.GrantUID, b.Generation = ns.UID, uid, auth, grant.GetUID(), r.Generation
-		b.Until = now.Add(5 * time.Minute).UTC()
-		if _, err = b.compileWithGrants(r, now, func(name string) (access.SystemRelease, error) { return access.ReadGatewayRelease(ctx, c, pin, name) }); err != nil {
+		if _, err = b.compileWithGrants(r, func(name string) (access.SystemRelease, error) { return access.ReadGatewayRelease(ctx, c, pin, name) }); err != nil {
 			continue
 		}
 		ids[r.Name] = r.UID
 		bindings[r.UID] = b
 	}
-	return ids, writeBindings(ctx, c, grant, bindings, now)
+	if c.err != nil {
+		return nil, c.err
+	}
+	return ids, writeBindings(ctx, c, grant, bindings)
 }
 
-func entryTenant(ctx context.Context, c client.Client, ns *core.Namespace, scope string, pin, auth types.UID, now time.Time, previous access.EntryRoutes, listeners map[types.UID]network.Entrance) (access.EntryRoutes, error) {
+func entryTenant(ctx context.Context, c client.Client, ns *core.Namespace, scope string, pin, auth types.UID, previous access.EntryRoutes, listeners map[types.UID]network.Entrance) (access.EntryRoutes, error) {
 	name := ns.Name
 	uid, _, _ := strings.Cut(scope, "/")
 	tenant := ns.Labels["bytetrade.io/ns-owner"]
@@ -216,7 +218,7 @@ func entryTenant(ctx context.Context, c client.Client, ns *core.Namespace, scope
 		return previous, err
 	}
 	if !userSpace {
-		return enrollApplications(ctx, c, ns, b, pin, auth, now, previous, listeners)
+		return enrollApplications(ctx, c, ns, b, pin, auth, previous, listeners)
 	}
 	if ns.Labels[entryNamespaceLabel] != "true" {
 		ns.Labels[entryNamespaceLabel] = "true"
@@ -224,13 +226,13 @@ func entryTenant(ctx context.Context, c client.Client, ns *core.Namespace, scope
 			return nil, err
 		}
 	}
-	return enrollGrant(ctx, c, ns, b, pin, auth, now, previous)
+	return enrollGrant(ctx, c, ns, b, pin, auth, previous)
 }
 
 // SyncSystemEntries runs in admission, never in the route writer. The caller
 // persists the resulting scope and its guard together with the normal handoff.
-func SyncSystemEntries(ctx context.Context, c client.Client, control *core.Namespace, names map[string]string, now time.Time) error {
-	if control.UID == "" || control.Name != access.Namespace || control.DeletionTimestamp != nil || now.IsZero() {
+func SyncSystemEntries(ctx context.Context, c client.Client, control *core.Namespace, names map[string]string) error {
+	if control.UID == "" || control.Name != access.Namespace || control.DeletionTimestamp != nil {
 		return fmt.Errorf("invalid Entry installation")
 	}
 	if err := entryGatewayReady(ctx, c, true); err != nil {
@@ -279,6 +281,7 @@ func SyncSystemEntries(ctx context.Context, c client.Client, control *core.Names
 		}
 	}
 	listeners := map[types.UID]network.Entrance{}
+	pending := map[string]bool{}
 	for name, v := range candidates {
 		if strings.HasPrefix(name, "os-") || strings.HasPrefix(name, "user-system-") {
 			continue
@@ -286,19 +289,31 @@ func SyncSystemEntries(ctx context.Context, c client.Client, control *core.Names
 
 		var ns core.Namespace
 		if err := c.Get(ctx, client.ObjectKey{Name: name}, &ns); err != nil {
+			if !apierrors.IsNotFound(err) {
+				pending[name] = true
+			}
 			klog.ErrorS(err, "Entry namespace pending", "namespace", name)
 			continue
 		}
 		if ns.DeletionTimestamp != nil || ns.Status.Phase != core.NamespaceActive {
-			// Preserve owner pins for DELETE without renewing the grant.
+			// Preserve owner pins for DELETE without publishing the listener.
 			continue
 		}
 		if v == "" {
 			v = string(ns.UID) + "/false"
 		}
-		ids, err := entryTenant(ctx, c, &ns, v, control.UID, auth, now, routes[name], listeners)
+		obs := observeEntry(c)
+		ids, err := entryTenant(ctx, obs, &ns, v, control.UID, auth, routes[name], listeners)
+		if retry := obs.retry(err); retry != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			pending[name] = true
+			klog.ErrorS(retry, "Entry observation incomplete", "namespace", name)
+			continue
+		}
 		if err != nil {
-			// A pending tenant may not delay admission or renewal for its peers.
+			// A pending tenant may not delay admission for its peers.
 			klog.ErrorS(err, "Gateway entry pending", "namespace", name)
 			continue
 		}
@@ -312,6 +327,23 @@ func SyncSystemEntries(ctx context.Context, c client.Client, control *core.Names
 	}
 	for _, l := range listeners {
 		names[l.Namespace] = string(l.NamespaceUID) + "/true"
+	}
+	// Retain only previously admitted listeners for an unreadable tenant.
+	// Never expand the scope or transfer a listener to a replacement UID.
+	if raw := control.Annotations[network.EntrancesKey]; len(pending) > 0 && raw != "" {
+		var prior map[types.UID]network.Entrance
+		if err := json.Unmarshal([]byte(raw), &prior); err != nil {
+			return err
+		}
+		for j := range intents.Items {
+			r := &intents.Items[j]
+			if !pending[r.Namespace] || r.DeletionTimestamp != nil || r.UID == "" || routes[r.Namespace][r.Name] != r.UID {
+				continue
+			}
+			if l, ok := prior[r.UID]; ok && l.NamespaceUID != "" && names[l.Namespace] == string(l.NamespaceUID)+"/true" {
+				listeners[r.UID] = l
+			}
+		}
 	}
 	published, err := json.Marshal(listeners)
 	if err != nil {
