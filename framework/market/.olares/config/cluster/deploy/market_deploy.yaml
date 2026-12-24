@@ -151,7 +151,7 @@ spec:
           imagePullPolicy: IfNotPresent
           name: check-auth
         - name: check-market-access
-          image: beclab/app-service@sha256:48024db8b4d10b7b6bad190be8cb8fe3dd799c11839c21b048ad36808b1f5b29
+          image: beclab/app-service@sha256:aaf0bba4ef751bb7246587229f9fdd6de3bddb5ca5b64740acf73446c49707f2
           imagePullPolicy: IfNotPresent
           command: ["/wait-access", "market"]
           env:
