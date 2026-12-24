@@ -405,5 +405,5 @@ func syncSystemEntries(ctx context.Context, c client.Client, r access.Registry, 
 	if _, ok := names[gateway.Name]; !ok {
 		names[gateway.Name] = string(gateway.UID) + "/false"
 	}
-	return routecontrol.SyncSystemEntries(ctx, c, control, names, time.Now())
+	return routecontrol.SyncSystemEntries(ctx, c, control, names)
 }

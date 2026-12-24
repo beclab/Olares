@@ -5,7 +5,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/access"
 	appapi "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
@@ -26,43 +25,43 @@ type systemRead struct {
 	policy, application, account, path string
 }
 
-func DesktopOwner(ctx context.Context, reader client.Reader, pin types.UID, peer string, now time.Time) string {
-	return (systemRead{"desktop-read-system-envs", "olares-app", "system-frontend", DesktopReadPath}).owner(ctx, reader, pin, peer, now)
+func DesktopOwner(ctx context.Context, reader client.Reader, pin types.UID, peer string) string {
+	return (systemRead{"desktop-read-system-envs", "olares-app", "system-frontend", DesktopReadPath}).owner(ctx, reader, pin, peer)
 }
 
-func BFLOwner(ctx context.Context, reader client.Reader, pin types.UID, peer string, now time.Time) string {
-	return (systemRead{"bfl-list-own-apps", "bfl", "bytetrade-controller", BFLListPath}).owner(ctx, reader, pin, peer, now)
+func BFLOwner(ctx context.Context, reader client.Reader, pin types.UID, peer string) string {
+	return (systemRead{"bfl-list-own-apps", "bfl", "bytetrade-controller", BFLListPath}).owner(ctx, reader, pin, peer)
 }
 
 // owner resolves a verified mesh identity, never an HTTP user claim.
 // Check the exact caller included in the observed generation. An aggregate
 // count cannot establish membership when one tenant becomes unavailable.
-func (read systemRead) owner(ctx context.Context, reader client.Reader, pin types.UID, peer string, now time.Time) string {
-	return read.authorize(ctx, reader, pin, peer, now, func(matches []access.HTTPMatch) bool {
+func (read systemRead) owner(ctx context.Context, reader client.Reader, pin types.UID, peer string) string {
+	return read.authorize(ctx, reader, pin, peer, func(matches []access.HTTPMatch) bool {
 		return slices.Equal(matches, []access.HTTPMatch{{Method: "GET", Path: read.path}})
 	})
 }
 
 // DesktopOperationOwner checks this tenant's publication and a specific
 // operation. A grant for a different path on the same listener is insufficient.
-func DesktopOperationOwner(ctx context.Context, reader client.Reader, pin types.UID, peer, method, path string, now time.Time) string {
+func DesktopOperationOwner(ctx context.Context, reader client.Reader, pin types.UID, peer, method, path string) string {
 	read := systemRead{policy: "desktop-operations", application: "olares-app", account: "system-frontend"}
-	return read.operation(ctx, reader, pin, peer, method, path, now)
+	return read.operation(ctx, reader, pin, peer, method, path)
 }
 
-func BFLRequestOwner(ctx context.Context, reader client.Reader, pin types.UID, peer, method, path string, now time.Time) string {
+func BFLRequestOwner(ctx context.Context, reader client.Reader, pin types.UID, peer, method, path string) string {
 	if path == BFLListPath {
 		if method != "GET" {
 			return ""
 		}
-		return BFLOwner(ctx, reader, pin, peer, now)
+		return BFLOwner(ctx, reader, pin, peer)
 	}
 	read := systemRead{policy: "bfl-application-operations", application: "bfl", account: "bytetrade-controller"}
-	return read.operation(ctx, reader, pin, peer, method, path, now)
+	return read.operation(ctx, reader, pin, peer, method, path)
 }
 
-func (read systemRead) operation(ctx context.Context, reader client.Reader, pin types.UID, peer, method, path string, now time.Time) string {
-	return read.authorize(ctx, reader, pin, peer, now, func(matches []access.HTTPMatch) bool {
+func (read systemRead) operation(ctx context.Context, reader client.Reader, pin types.UID, peer, method, path string) string {
+	return read.authorize(ctx, reader, pin, peer, func(matches []access.HTTPMatch) bool {
 		for _, match := range matches {
 			if match.Method != method {
 				continue
@@ -82,8 +81,8 @@ func (read systemRead) operation(ctx context.Context, reader client.Reader, pin 
 	})
 }
 
-func (read systemRead) authorize(ctx context.Context, reader client.Reader, pin types.UID, peer string, now time.Time, allowed func([]access.HTTPMatch) bool) string {
-	if reader == nil || pin == "" || now.IsZero() {
+func (read systemRead) authorize(ctx context.Context, reader client.Reader, pin types.UID, peer string, allowed func([]access.HTTPMatch) bool) string {
+	if reader == nil || pin == "" {
 		return ""
 	}
 	var control, ns core.Namespace
@@ -122,7 +121,7 @@ func (read systemRead) authorize(ctx context.Context, reader client.Reader, pin 
 	if spec.Workload == nil && (target.Port != 6755 || target.TargetPort != 6755) {
 		return ""
 	}
-	ids, current := release.ObservedBindings(now)
+	ids, current := release.ObservedBindings()
 	if !current || ids[name] == "" {
 		return ""
 	}

@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"reflect"
 	"strings"
-	"time"
 
 	admission "k8s.io/api/admission/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -75,8 +74,8 @@ func withdrawal(req admission.AdmissionRequest) bool {
 
 // Admit is read-only. Schema and transition validation remain mandatory
 // in the API server. A denial or withdrawal never needs a live receiver.
-func (a Authority) Admit(ctx context.Context, r Registry, req admission.AdmissionRequest, now time.Time) bool {
-	if ctx.Err() != nil || now.IsZero() || a.withdrawOnly && !withdrawal(req) {
+func (a Authority) Admit(ctx context.Context, r Registry, req admission.AdmissionRequest) bool {
+	if ctx.Err() != nil || a.withdrawOnly && !withdrawal(req) {
 		return false
 	}
 	if req.Resource.Group != Group {
@@ -101,7 +100,7 @@ func (a Authority) Admit(ctx context.Context, r Registry, req admission.Admissio
 			return false
 		}
 		if req.SubResource == "status" {
-			if !reflect.DeepEqual(old.Object["spec"], obj.Object["spec"]) || !a.statusChange(ctx, r, req, old, obj, now) {
+			if !reflect.DeepEqual(old.Object["spec"], obj.Object["spec"]) || !a.statusChange(ctx, r, req, old, obj) {
 				return false
 			}
 		} else {
@@ -128,11 +127,7 @@ func (a Authority) Admit(ctx context.Context, r Registry, req admission.Admissio
 		if req.SubResource == "status" {
 			return true // Already validated against the stored request.
 		}
-		expires, err := time.Parse(time.RFC3339, stringAt(obj, "spec", "expiresAt"))
-		if err != nil || !now.Before(expires) {
-			return false
-		}
-		_, err = a.liveApplication(ctx, r, obj)
+		_, err := a.liveApplication(ctx, r, obj)
 		return err == nil
 	case "AppAccessPolicy":
 		if req.SubResource == "status" {
@@ -158,14 +153,14 @@ func (a Authority) Admit(ctx context.Context, r Registry, req admission.Admissio
 		if stringAt(request, "status", "issuance", "phase") != "Reserved" {
 			return false
 		}
-		want, err := app.Issue(receipt, a.Writers[Executor], now, nil)
+		want, err := app.Issue(receipt, a.Writers[Executor], nil)
 		return err == nil && want.GetName() == obj.GetName() && SameSpec(want, obj)
 	}
 	return false
 }
 
 // A shared service account still has to perform one transition per write.
-func (a Authority) statusChange(ctx context.Context, r Registry, req admission.AdmissionRequest, old, next *unstructured.Unstructured, now time.Time) bool {
+func (a Authority) statusChange(ctx context.Context, r Registry, req admission.AdmissionRequest, old, next *unstructured.Unstructured) bool {
 	before, _, _ := unstructured.NestedMap(old.Object, "status")
 	after, _, _ := unstructured.NestedMap(next.Object, "status")
 	executor := a.Writers[Executor]
@@ -190,9 +185,9 @@ func (a Authority) statusChange(ctx context.Context, r Registry, req admission.A
 		}
 		if decisionChanged {
 			// The writer guard admitted only the enrolled executor or a reviewer.
-			return a.admitDecision(ctx, r, old, next, !controller, now)
+			return a.admitDecision(ctx, r, old, next, !controller)
 		}
-		return controller && a.admitIssuance(ctx, r, old, next, now)
+		return controller && a.admitIssuance(ctx, r, old, next)
 	}
 	if !controller {
 		return false
@@ -221,7 +216,7 @@ func (a Authority) statusChange(ctx context.Context, r Registry, req admission.A
 
 // Denial and withdrawal must remain available even after a receiver is lost.
 // The CRD also enforces receipt immutability and terminal transitions.
-func (a Authority) admitDecision(ctx context.Context, r Registry, old, next *unstructured.Unstructured, manual bool, now time.Time) bool {
+func (a Authority) admitDecision(ctx context.Context, r Registry, old, next *unstructured.Unstructured, manual bool) bool {
 	prior := stringAt(old, "status", "decision", "outcome")
 	switch stringAt(next, "status", "decision", "outcome") {
 	case "Denied":
@@ -252,8 +247,7 @@ func (a Authority) admitDecision(ctx context.Context, r Registry, old, next *uns
 		app.Request = old
 		field, want, err := a.proposal(app)
 		actual, _, _ := unstructured.NestedMap(next.Object, "status", "decision")
-		expires, parseErr := time.Parse(time.RFC3339, stringAt(old, "spec", "expiresAt"))
-		return !found && parseErr == nil && now.Before(expires) && err == nil && field == "decision" && reflect.DeepEqual(want, actual)
+		return !found && err == nil && field == "decision" && reflect.DeepEqual(want, actual)
 	}
 	if !found {
 		return false
@@ -263,10 +257,10 @@ func (a Authority) admitDecision(ctx context.Context, r Registry, old, next *uns
 		return false
 	}
 	rec, err := decision(next)
-	return err == nil && !strings.HasPrefix(rec.Reference, "auto-") && app.Approved(rec, executor, now)
+	return err == nil && !strings.HasPrefix(rec.Reference, "auto-") && app.Approved(rec, executor)
 }
 
-func (a Authority) admitIssuance(ctx context.Context, r Registry, old, next *unstructured.Unstructured, now time.Time) bool {
+func (a Authority) admitIssuance(ctx context.Context, r Registry, old, next *unstructured.Unstructured) bool {
 	from, to := stringAt(old, "status", "issuance", "phase"), stringAt(next, "status", "issuance", "phase")
 	prior, uid := stringAt(old, "status", "issuance", "policyUID"), stringAt(next, "status", "issuance", "policyUID")
 	if to == "Revoked" {
@@ -277,7 +271,7 @@ func (a Authority) admitIssuance(ctx context.Context, r Registry, old, next *uns
 		return false
 	}
 	app, err := a.liveApplication(ctx, r, old)
-	if err != nil || !app.Approved(rec, a.Writers[Executor], now) {
+	if err != nil || !app.Approved(rec, a.Writers[Executor]) {
 		return false
 	}
 	switch to {

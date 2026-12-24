@@ -128,24 +128,6 @@ func (c *runtimeController) liveFences(ctx context.Context, fences map[string]ac
 	return live, nil
 }
 
-func (i Installation) recheck(now time.Time) time.Duration {
-	delay := 5 * time.Minute
-	consider := func(t time.Time) {
-		if t.After(now) {
-			delay = min(delay, t.Sub(now))
-		}
-	}
-	consider(i.EvidenceUntil)
-	for _, g := range i.Registrations {
-		if g.Request != nil {
-			value, _, _ := unstructured.NestedString(g.Request.Object, "spec", "expiresAt")
-			expiry, _ := time.Parse(time.RFC3339, value)
-			consider(expiry)
-		}
-	}
-	return delay
-}
-
 func (c *runtimeController) Reconcile(ctx context.Context, key reconcile.Request) (reconcile.Result, error) {
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
@@ -179,29 +161,32 @@ func (c *runtimeController) Reconcile(ctx context.Context, key reconcile.Request
 		return reconcile.Result{}, err
 	}
 	a.Fences = target.scope(a.Fences)
-	i, err := discoverFrom(ctx, c.registry, a, c.uid, time.Now(), catalog)
+	i, err := discoverFrom(ctx, c.registry, a, c.uid, catalog)
 	if err != nil {
 		return reconcile.Result{}, err
 	}
-	now := time.Now()
-	delay := i.recheck(now)
-	stable, err := i.Step(ctx, c.registry, now)
+	stable, err := i.Step(ctx, c.registry)
 	if err != nil {
 		return reconcile.Result{}, err
 	}
 	if !stable {
-		return reconcile.Result{RequeueAfter: max(time.Millisecond, min(100*time.Millisecond, delay-time.Since(now)))}, nil
+		return reconcile.Result{RequeueAfter: 100 * time.Millisecond}, nil
 	}
-	// Keep a request's exact deadline even if a busy audit is delayed.
-	// Returning an error would discard RequeueAfter in controller-runtime.
 	if i.bindingErr != nil {
 		klog.ErrorS(i.bindingErr, "Mesh binding pending", "receiver", key.Namespace)
-		delay = min(delay, 5*time.Second)
-	}
-	if delay < 5*time.Minute {
-		return reconcile.Result{RequeueAfter: max(time.Millisecond, delay-time.Since(now))}, nil
+		return reconcile.Result{RequeueAfter: 5 * time.Second}, nil
 	}
 	return reconcile.Result{}, nil
+}
+
+// Finalizers can hold a deleting policy at its current generation.
+func meshPolicyEvents() predicate.Funcs {
+	return predicate.Funcs{UpdateFunc: func(e event.UpdateEvent) bool {
+		old, next := e.ObjectOld, e.ObjectNew
+		return old.GetGeneration() != next.GetGeneration() || old.GetUID() != next.GetUID() ||
+			(old.GetDeletionTimestamp() == nil) != (next.GetDeletionTimestamp() == nil) ||
+			!maps.Equal(old.GetAnnotations(), next.GetAnnotations()) || !maps.Equal(old.GetLabels(), next.GetLabels())
+	}}
 }
 
 // Only a bound request can contribute a grant. Check both snapshots so
@@ -347,7 +332,7 @@ func runManager(ctx context.Context, cfg *rest.Config, uid, account types.UID, c
 		enqueue := route(kind)
 		if kind == "AppAccessPolicy" {
 			// Reporting Applied/Blocked must not enqueue the entire receiver.
-			b = b.WatchesMetadata(obj, enqueue, builder.WithPredicates(predicate.GenerationChangedPredicate{}))
+			b = b.WatchesMetadata(obj, enqueue, builder.WithPredicates(meshPolicyEvents()))
 			continue
 		}
 		b = b.WatchesMetadata(obj, enqueue)
