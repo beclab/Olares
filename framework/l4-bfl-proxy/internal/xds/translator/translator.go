@@ -46,6 +46,18 @@ import (
 	"k8s.io/klog/v2"
 )
 
+const (
+	robotsTagHeader = "X-Robots-Tag"
+	robotsTagValue  = "noindex, nofollow, noarchive, nosnippet"
+)
+
+func robotsTagHeaderOption() *corev3.HeaderValueOption {
+	return &corev3.HeaderValueOption{
+		Header:       &corev3.HeaderValue{Key: robotsTagHeader, Value: robotsTagValue},
+		AppendAction: corev3.HeaderValueOption_OVERWRITE_IF_EXISTS_OR_ADD,
+	}
+}
+
 const subFilterLuaScript = `
 local PUSH_STATE_SCRIPT = "<script>\n" ..
   "(function () {\n" ..
@@ -655,6 +667,7 @@ func buildMultiUserHTTPSListener(port uint32, proxyProtocol bool, httpListeners 
 					{Header: &corev3.HeaderValue{Key: "access-control-allow-headers", Value: "Accept, Content-Type, Accept-Encoding"}, AppendAction: corev3.HeaderValueOption_OVERWRITE_IF_EXISTS_OR_ADD},
 					{Header: &corev3.HeaderValue{Key: "access-control-allow-methods", Value: "GET, OPTIONS"}, AppendAction: corev3.HeaderValueOption_OVERWRITE_IF_EXISTS_OR_ADD},
 					{Header: &corev3.HeaderValue{Key: "access-control-allow-origin", Value: "*"}, AppendAction: corev3.HeaderValueOption_OVERWRITE_IF_EXISTS_OR_ADD},
+					robotsTagHeaderOption(),
 				},
 			})
 		}
@@ -896,6 +909,12 @@ func translateVirtualHost(vhIR *ir.VirtualHostIR, clusterMap map[string]*ir.Clus
 			Header:       &corev3.HeaderValue{Key: "Set-Cookie", Value: fmt.Sprintf("prev-host=%%REQ(:AUTHORITY)%%;Domain=.%s;Path=/;", vhIR.UserZone)},
 			AppendAction: corev3.HeaderValueOption_APPEND_IF_EXISTS_OR_ADD,
 		})
+	}
+
+	// Platform hosts must not be indexed. App custom-domain vhosts keep
+	// whatever robots policy the upstream app emits.
+	if !vhIR.IsCustomDomain {
+		vh.ResponseHeadersToAdd = append(vh.ResponseHeadersToAdd, robotsTagHeaderOption())
 	}
 
 	// Fileserver vhosts (files apps) need Envoy-level CORS because

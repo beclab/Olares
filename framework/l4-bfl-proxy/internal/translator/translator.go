@@ -840,12 +840,13 @@ func (t *Translator) buildCustomDomainVirtualHosts(user *message.UserInfo, app *
 		customRoute.ExtAuth = buildAppExtAuthConfig(user)
 
 		vhost := &ir.VirtualHostIR{
-			Name:     fmt.Sprintf("custom_%s_%s_%s", user.Name, app.Name, entrance.Name),
-			Domains:  []string{customDomainName},
-			Language: user.Language,
-			UserZone: user.Zone,
-			UserName: user.Name,
-			Routes:   []*ir.HTTPRouteIR{customRoute},
+			Name:           fmt.Sprintf("custom_%s_%s_%s", user.Name, app.Name, entrance.Name),
+			Domains:        []string{customDomainName},
+			Language:       user.Language,
+			UserZone:       user.Zone,
+			UserName:       user.Name,
+			IsCustomDomain: true,
+			Routes:         []*ir.HTTPRouteIR{customRoute},
 		}
 		vhosts = append(vhosts, vhost)
 	}
