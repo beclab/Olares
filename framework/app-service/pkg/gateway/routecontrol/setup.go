@@ -17,9 +17,11 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/util/workqueue"
 	"k8s.io/klog/v2"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/controller"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 )
@@ -49,15 +51,16 @@ func (r *SharedRouteReconciler) Reconcile(ctx context.Context, req reconcile.Req
 	pin, enabled := os.LookupEnv("TRAFFIC_ENTRY_UID")
 	if enabled && (srr.Spec.EntranceClass != "" && srr.Spec.EntranceClass != srrv1alpha1.EntranceClassShared || srr.Labels["gateway.olares.io/system-plane"] == "true") {
 		res, rerr = reconcileEntry(ctx, r.Client, srr, types.UID(pin))
-		result.RequeueAfter = 15 * time.Second
 	} else if enabled {
 		res, rerr = reconcileMeshedShared(ctx, r.Client, srr, types.UID(pin))
+	} else {
+		res, rerr = ReconcileSharedRoute(ctx, r.Client, GatewayRef{}, srr)
+	}
+	if enabled {
 		result.RequeueAfter = 15 * time.Second
 		if res.Status != metav1.ConditionTrue {
 			result.RequeueAfter = 3 * time.Second
 		}
-	} else {
-		res, rerr = ReconcileSharedRoute(ctx, r.Client, GatewayRef{}, srr)
 	}
 	if rerr != nil {
 		// Do not advertise a previously accepted route as unavailable solely
@@ -65,7 +68,7 @@ func (r *SharedRouteReconciler) Reconcile(ctx context.Context, req reconcile.Req
 		if enabled && (res.Status == metav1.ConditionUnknown || access.RetryableAPIError(rerr)) {
 			return reconcile.Result{}, rerr
 		}
-		klog.Warningf("reconcile shared route %s/%s failed (%T)", srr.Namespace, srr.Name, rerr)
+
 		res = ReconcileResult{
 			Status:  metav1.ConditionFalse,
 			Reason:  ReasonRouteApplyFailed,
@@ -90,7 +93,10 @@ func (r *SharedRouteReconciler) Reconcile(ctx context.Context, req reconcile.Req
 		// retry interval even after a long outage (errors override RequeueAfter).
 		return reconcile.Result{RequeueAfter: 10 * time.Second}, nil
 	}
-	return result, rerr
+	if rerr != nil {
+		return reconcile.Result{}, rerr
+	}
+	return result, nil
 }
 
 // SetupWithManager registers the reconciler against SharedRouteRegistry and the
@@ -121,11 +127,53 @@ func (r *SharedRouteReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		For(&srrv1alpha1.SharedRouteRegistry{}).
 		Owns(ownedRoute)
 	if _, enabled := os.LookupEnv("TRAFFIC_ENTRY_UID"); enabled {
+		// Grant publication can precede Linkerd acceptance. Wake only sources
+		// using this backend, including cross-namespace shared subcharts.
+		if err := mgr.GetFieldIndexer().IndexField(context.Background(), &srrv1alpha1.SharedRouteRegistry{}, backendField, routeBackend); err != nil {
+			return err
+		}
+		policy := new(unstructured.Unstructured)
+		policy.SetGroupVersionKind(securityPolicyGVK)
+		builder.Owns(policy)
+		builder.Watches(ownedRoute.DeepCopy(), handler.EnqueueRequestsFromMapFunc(meshRouteRequests(mgr.GetCache())))
+		builder.WithOptions(controller.Options{RateLimiter: workqueue.NewTypedItemExponentialFailureRateLimiter[reconcile.Request](500*time.Millisecond, 15*time.Second)})
 		grant := new(unstructured.Unstructured)
 		grant.SetGroupVersionKind(referenceGrantGVK)
 		builder.Watches(grant, handler.EnqueueRequestsFromMapFunc(entryGrantRequests))
 	}
 	return builder.Complete(r)
+}
+
+const backendField = "entry.backendNamespace"
+
+func routeBackend(obj client.Object) []string {
+	r := obj.(*srrv1alpha1.SharedRouteRegistry)
+	if r.Spec.RouteMode != srrv1alpha1.RouteModeGateway {
+		return nil
+	}
+	ns := r.Spec.Upstream.ServiceNamespace
+	if ns == "" {
+		ns = r.Namespace
+	}
+	return []string{ns}
+}
+
+func meshRouteRequests(index client.Reader) handler.MapFunc {
+	return func(ctx context.Context, obj client.Object) []reconcile.Request {
+		if obj.GetLabels()[network.ManagedBy] != network.Executor || !strings.HasPrefix(obj.GetName(), "route-agw-") {
+			return nil
+		}
+		var list srrv1alpha1.SharedRouteRegistryList
+		if err := index.List(ctx, &list, client.MatchingFields{backendField: obj.GetNamespace()}); err != nil {
+			klog.ErrorS(err, "Cannot index mesh listener", "namespace", obj.GetNamespace())
+			return nil
+		}
+		requests := make([]reconcile.Request, 0, len(list.Items))
+		for i := range list.Items {
+			requests = append(requests, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(&list.Items[i])})
+		}
+		return requests
+	}
 }
 
 // Grant creation, replacement and withdrawal must wake existing registries,
