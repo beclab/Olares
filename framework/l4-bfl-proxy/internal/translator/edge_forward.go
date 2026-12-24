@@ -1,12 +1,12 @@
 package translator
 
 import (
-	"k8s.io/apimachinery/pkg/util/validation"
 	"slices"
 	"strings"
 
 	"github.com/beclab/l4-bfl-proxy/internal/ir"
 	"github.com/beclab/l4-bfl-proxy/internal/message"
+	"k8s.io/apimachinery/pkg/util/validation"
 )
 
 const edgeForwardClusterName = "app_gateway_edge_forward"
@@ -114,6 +114,35 @@ func (t *Translator) buildEdgeForwardVirtualHosts(user *message.UserInfo, zone s
 			slices.Sort(hosts)
 			out = append(out, makeVHost(group.suffix, hosts, group.check))
 		}
+	}
+	// Exact retired hosts take precedence over *.zone. Never replace a live
+	// Wizard or an explicit domain claim. All other paths retain ExtAuth.
+	var handoffs []string
+	for _, guest := range user.WizardHandoffs {
+		label := "wizard-" + guest
+		if len(validation.IsDNS1123Label(label)) != 0 {
+			continue
+		}
+		host := label + "." + zone
+		for _, domain := range []string{host, toLocalDomain(host)} {
+			if !selected[domain] && len(validation.IsDNS1123Subdomain(domain)) == 0 {
+				handoffs = append(handoffs, domain)
+				selected[domain] = true
+			}
+		}
+	}
+	if len(handoffs) > 0 {
+		vh := makeVHost("_wizard_handoff", handoffs, true)
+		status := func(path string) *ir.HTTPRouteIR {
+			return &ir.HTTPRouteIR{
+				Name:           "wizard_handoff_" + user.Name + "_" + path,
+				PathExact:      "/bfl/info/v1/" + path,
+				HeaderMatches:  []ir.HeaderMatchIR{{Name: ":method", Exact: "GET"}},
+				DirectResponse: misdirectedResponse(),
+			}
+		}
+		vh.Routes = append([]*ir.HTTPRouteIR{status("olares-info"), status("terminus-info")}, vh.Routes...)
+		out = append(out, vh)
 	}
 	return out
 }
