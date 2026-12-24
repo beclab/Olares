@@ -1,0 +1,21 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: jfsnotify-kvrocks
+spec:
+  policyTypes: [Ingress]
+  podSelector:
+    matchLabels: {app.bytetrade.io/middleware: "true", app: kvrocks, app.kubernetes.io/name: kvrocks}
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: {bytetrade.io/ns-type: user-internal}
+            matchExpressions:
+              - {key: access.olares.io/tenant-uid, operator: Exists}
+              - {key: access.olares.io/tenant-uid, operator: NotIn, values: [""]}
+              - {key: bytetrade.io/ns-owner, operator: Exists}
+              - {key: bytetrade.io/ns-owner, operator: NotIn, values: [""]}
+          podSelector:
+            matchLabels: {app: jfsnotify-proxy}
+      ports:
+        - {protocol: TCP, port: 6666}
