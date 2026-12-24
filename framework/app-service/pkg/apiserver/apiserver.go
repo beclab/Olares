@@ -93,8 +93,8 @@ func (s *APIServer) PrepareRun(ksHost string, kubeConfig *rest.Config, client cl
 		if pin == "" || pin == "auto" || pin != os.Getenv("TRAFFIC_INSTALLATION_UID") {
 			return errors.New("BFL reads require the pinned traffic installation")
 		}
-		s.Server.Handler = bflRequests(s.Server.Handler, func(ctx context.Context, peer, method, path string) string {
-			return projection.BFLRequestOwner(ctx, apiHandler.identityReader, types.UID(pin), peer, method, path)
+		s.Server.Handler = bflRequests(s.Server.Handler, func(ctx context.Context, peer string) string {
+			return projection.BFLOwner(ctx, apiHandler.identityReader, types.UID(pin), peer)
 		})
 	}
 

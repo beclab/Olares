@@ -10,7 +10,6 @@ import (
 	"strings"
 
 	admission "k8s.io/api/admission/v1"
-	reg "k8s.io/api/admissionregistration/v1"
 	core "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -440,30 +439,6 @@ func (a Authority) RequiredReceivers(phase string) ([]RequiredReceiver, error) {
 		}
 	}
 	return out, nil
-}
-
-// ReadActiveRelease binds an operation to the registration owner's version,
-// exact Helm specs and UIDs, including revocations during an upgrade.
-func ReadActiveRelease(ctx context.Context, c client.Reader, uid types.UID, name string) (SystemRelease, error) {
-	var guard reg.ValidatingWebhookConfiguration
-	if err := c.Get(ctx, client.ObjectKey{Name: GuardName}, &guard); err != nil {
-		return SystemRelease{}, err
-	}
-	if uid == "" || guard.DeletionTimestamp != nil || guard.Annotations[InstallationKey] != string(uid) {
-		return SystemRelease{}, fmt.Errorf("invalid access guard")
-	}
-	i, err := readInventory(guard.Annotations[builtinKey])
-	if err != nil {
-		return SystemRelease{}, err
-	}
-	r, err := i.Active.read(ctx, c, uid, name)
-	if err != nil {
-		return SystemRelease{}, err
-	}
-	if i.pin(r.Set) != r.Set.GetUID() || i.pin(r.Policy) != r.Policy.GetUID() {
-		return SystemRelease{}, fmt.Errorf("replaced system release")
-	}
-	return r, nil
 }
 
 // ReadGatewayRelease verifies both live specs against the installer's index
