@@ -2,6 +2,7 @@ package routecontrol
 
 import (
 	"context"
+	"errors"
 	"sort"
 	"strings"
 	"time"
@@ -93,7 +94,7 @@ func (r *MeshInSharedHostsReconciler) Reconcile(ctx context.Context, req reconci
 	noteEmptySharedHostsTargets(req.Namespace, nsTargets)
 	var result reconcile.Result
 	if meshinagent.HTTPOnly() {
-		result.RequeueAfter = sharedHostsRefresh
+		result.RequeueAfter = sharedHostsAudit
 	}
 	return result, r.ReconcileNamespace(ctx, req.Namespace, nsTargets)
 }
@@ -241,6 +242,9 @@ func BuildSharedHostsDemand(ctx context.Context, c client.Client, platformDomain
 	var nsList corev1.NamespaceList
 	if err := c.List(ctx, &nsList, client.MatchingLabels{security.NamespaceInClusterCallerLabel: "true"}); err != nil {
 		return nil, err
+	}
+	if srrList.Continue != "" || appList.Continue != "" || nsList.Continue != "" {
+		return nil, errors.New("incomplete shared host inventory")
 	}
 	srrIdx := buildSharedGatewaySRRIndex(srrList.Items, appList.Items)
 	appsByNS := map[string][]appv1alpha1.Application{}
