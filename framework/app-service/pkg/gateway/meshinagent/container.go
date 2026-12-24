@@ -101,7 +101,7 @@ func agentStartScript() string {
 	if HTTPOnly() {
 		encode := base64.StdEncoding.EncodeToString
 		conf := RenderNginxConf(NginxConfInput{FailClosed: true})
-		return fmt.Sprintf(`set -eu
+		return SharedHostsHeader + fmt.Sprintf(`set -eu
 mkdir -p /tmp/mesh-in /var/log/nginx
 echo '%s' | base64 -d > /tmp/mesh-in/bearer.js
 echo '%s' | base64 -d > /tmp/mesh-in/nginx.conf
