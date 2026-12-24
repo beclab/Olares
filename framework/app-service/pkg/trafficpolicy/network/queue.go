@@ -136,7 +136,9 @@ func (e *executor) process(ctx context.Context, events *namespaceQueue, ready *r
 			ready.set(result.baseline && attempt.Err() == nil)
 			end()
 			if err != nil && ctx.Err() == nil {
-				klog.ErrorS(err, "Network inventory blocked")
+				klog.ErrorS(err, "Network reconciliation incomplete")
+			}
+			if err != nil || !result.retry.empty() {
 				if result.retry.empty() {
 					failed = changeSet{all: true}
 				} else {

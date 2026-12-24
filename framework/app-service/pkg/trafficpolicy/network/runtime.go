@@ -671,6 +671,11 @@ func (e *executor) applyBatch(ctx context.Context, batch changeSet, current *cor
 			mu.Lock()
 			defer mu.Unlock()
 			switch {
+			case err == errEntrancePending:
+				// The restricted transport is installed. Retry this namespace
+				// without reporting an inventory failure or a ready receipt.
+				status["ns."+ns.Name] = "pending"
+				retry.enqueue(ns.Name)
 			case err != nil:
 				failures = append(failures, fmt.Errorf("space %s: %w", ns.Name, err))
 				status["ns."+ns.Name] = "blocked"
