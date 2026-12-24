@@ -89,13 +89,13 @@ func (a Authority) liveApplication(ctx context.Context, r Registry, req *unstruc
 
 // Reserve before Create. Retrying a lost response may only bind an existing
 // policy matching the immutable request. Never recreate a lost policy.
-func (r Registry) issue(ctx context.Context, app Application, approver types.UID, now time.Time) error {
+func (r Registry) issue(ctx context.Context, app Application, approver types.UID) error {
 	req := app.Request
 	proof, err := decision(req)
 	if err != nil {
 		return err
 	}
-	want, err := app.Issue(proof, approver, now, nil)
+	want, err := app.Issue(proof, approver, nil)
 	if err != nil {
 		return err
 	}
@@ -153,10 +153,6 @@ func (w RequestReconciler) Reconcile(ctx context.Context, key reconcile.Request)
 	if !pending && (outcome != "Approved" || (phase != "" && phase != "Reserved")) {
 		return done, nil
 	}
-	expires, err := time.Parse(time.RFC3339, stringAt(req, "spec", "expiresAt"))
-	if err != nil || !time.Now().Before(expires) {
-		return done, err
-	}
 	a, err := r.Guarded(ctx, w.Installation)
 	if err != nil {
 		return done, err
@@ -172,7 +168,7 @@ func (w RequestReconciler) Reconcile(ctx context.Context, key reconcile.Request)
 		return done, err
 	}
 	if !pending {
-		return done, r.issue(ctx, app, w.Executor, time.Now())
+		return done, r.issue(ctx, app, w.Executor)
 	}
 	field, preview, err := a.proposal(app)
 	if err != nil {

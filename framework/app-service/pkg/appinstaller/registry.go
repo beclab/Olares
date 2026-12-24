@@ -137,7 +137,7 @@ func (h *HelmOps) RegisterProviderAccess() error {
 			req := &unstructured.Unstructured{Object: map[string]any{
 				"apiVersion": access.Group + "/" + access.Version, "kind": "AppAccessRequest",
 				"spec": map[string]any{"targetRef": set, "source": map[string]any{"application": h.app.AppName, "namespace": h.app.Namespace, "serviceAccount": *h.app.ServiceAccountName},
-					"purpose": "Installed application provider access", "expiresAt": access.PermanentExpiry},
+					"purpose": "Installed application provider access"},
 			}}
 			req.SetName(fmt.Sprintf("install-%x", digest[:20]))
 			req.SetNamespace(access.Namespace)
@@ -154,7 +154,7 @@ func (h *HelmOps) RegisterProviderAccess() error {
 				if err != nil {
 					return false, err
 				}
-				if err = checkExistingRequest(existing, req, time.Now()); err != nil {
+				if err = checkExistingRequest(existing, req); err != nil {
 					return false, err
 				}
 				continue
@@ -168,8 +168,8 @@ func (h *HelmOps) RegisterProviderAccess() error {
 }
 
 // Retries must observe the original authorization decision. Reuse is
-// permitted only for the same pinned identities and unexpired request.
-func checkExistingRequest(live, want *unstructured.Unstructured, now time.Time) error {
+// permitted only for the same pinned identities and authorization scope.
+func checkExistingRequest(live, want *unstructured.Unstructured) error {
 	invalid := fmt.Errorf("existing provider request %s cannot be reused", want.GetName())
 	if live.GetUID() == "" || live.GetDeletionTimestamp() != nil || live.GetName() != want.GetName() || live.GetNamespace() != want.GetNamespace() {
 		return invalid
@@ -181,11 +181,6 @@ func checkExistingRequest(live, want *unstructured.Unstructured, now time.Time) 
 	}
 	spec, found, err := unstructured.NestedMap(live.Object, "spec")
 	if err != nil || !found {
-		return invalid
-	}
-	value, _ := spec["expiresAt"].(string)
-	expiry, err := time.Parse(time.RFC3339, value)
-	if err != nil || !now.Before(expiry) {
 		return invalid
 	}
 	expected, ok, err := unstructured.NestedMap(want.Object, "spec")

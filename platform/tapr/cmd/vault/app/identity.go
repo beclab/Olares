@@ -94,8 +94,9 @@ func (v verifier) published(ctx context.Context, b binding, policy, capability s
 	gen, _, _ := unstructured.NestedInt64(p.Object, "status", "observedGeneration")
 	ids, _, _ := unstructured.NestedStringMap(p.Object, "status", "identities")
 	count, _, _ := unstructured.NestedInt64(p.Object, "status", "matchedInstances")
-	until, err := time.Parse(time.RFC3339, field(p, "status", "validUntil"))
-	if !allowed || err != nil || !time.Now().Before(until) || gen <= 0 || gen != p.GetGeneration() ||
+	targetGen, found, err := unstructured.NestedInt64(p.Object, "status", "observedTargetGeneration")
+	if !allowed || err != nil || !found || targetGen <= 0 || targetGen != set.GetGeneration() ||
+		gen <= 0 || gen != p.GetGeneration() ||
 		field(p, "status", "phase") != "Applied" || count != int64(len(ids)) || ids[b.Namespace] != b.digest() {
 		return denied
 	}

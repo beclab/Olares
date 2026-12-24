@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"reflect"
-	"time"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/access"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -57,18 +56,6 @@ func (i Installation) report(ctx context.Context, r access.Registry, matched map
 				raw[name] = digest
 			}
 			status["identities"] = raw
-			until := i.EvidenceUntil
-			if g.Request != nil {
-				raw, _, _ := unstructured.NestedString(g.Request.Object, "spec", "expiresAt")
-				expiry, err := time.Parse(time.RFC3339, raw)
-				if err != nil {
-					return false, fmt.Errorf("invalid registered request expiration: %w", err)
-				}
-				if expiry.Before(until) {
-					until = expiry
-				}
-			}
-			status["validUntil"] = until.UTC().Format(time.RFC3339)
 		}
 		if publication, ok, _ := unstructured.NestedMap(p.Object, "status", "publication"); ok {
 			status["publication"] = publication
