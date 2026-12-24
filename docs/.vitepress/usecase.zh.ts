@@ -297,8 +297,16 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
                   link: "/zh/use-cases/sillytavern",
                 },
                 {
+                  text: "AstrBot",
+                  link: "/zh/use-cases/astrbot",
+                },
+                {
                   text: "LangBot",
                   link: "/zh/use-cases/langbot",
+                },
+                {
+                  text: "FastGPT",
+                  link: "/zh/use-cases/fastgpt",
                 },
                 {
                   text: "Dify",
@@ -400,6 +408,10 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
                   link: "/zh/use-cases/h3-image",
                 },
                 {
+                  text: "Rembg",
+                  link: "/zh/use-cases/rembg",
+                },
+                {
                   text: "Qwen Image 2.1",
                   link: "/zh/use-cases/qwen-image-2.1",
                 },
@@ -413,6 +425,10 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
               text: "视频",
               collapsed: true,
               items: [
+                {
+                  text: "FaceFusion",
+                  link: "/zh/use-cases/facefusion",
+                },
                 {
                   text: "Concat",
                   link: "/zh/use-cases/concat",
@@ -677,8 +693,20 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
               link: "/zh/use-cases/cloudreve",
             },
             {
+              text: "Answer",
+              link: "/zh/use-cases/answer",
+            },
+            {
               text: "Blinko",
               link: "/zh/use-cases/blinko",
+            },
+            {
+              text: "Docmost",
+              link: "/zh/use-cases/docmost",
+            },
+            {
+              text: "Documenso",
+              link: "/zh/use-cases/documenso",
             },
             {
               text: "Excalidraw",
@@ -689,20 +717,48 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
               link: "/zh/use-cases/global-situation-dashboard",
             },
             {
+              text: "Formbricks",
+              link: "/zh/use-cases/formbricks",
+            },
+            {
+              text: "Firefly III",
+              link: "/zh/use-cases/firefly-iii",
+            },
+            {
               text: "FreshRSS",
               link: "/zh/use-cases/freshrss",
+            },
+            {
+              text: "Halo",
+              link: "/zh/use-cases/halo",
+            },
+            {
+              text: "Miniflux",
+              link: "/zh/use-cases/miniflux",
             },
             {
               text: "Ghost",
               link: "/zh/use-cases/ghost",
             },
             {
+              text: "HomeBox",
+              link: "/zh/use-cases/homebox",
+            },
+            {
               text: "Karakeep",
               link: "/zh/use-cases/karakeep",
             },
             {
+              text: "Leantime",
+              link: "/zh/use-cases/leantime",
+            },
+            {
               text: "Linkwarden",
               link: "/zh/use-cases/linkwarden",
+            },
+            {
+              text: "Listmonk",
+              link: "/zh/use-cases/listmonk",
             },
             {
               text: "Mastodon",
@@ -725,8 +781,28 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
               link: "/zh/use-cases/nextcloud",
             },
             {
+              text: "Mealie",
+              link: "/zh/use-cases/mealie",
+            },
+            {
+              text: "Memos",
+              link: "/zh/use-cases/memos",
+            },
+            {
               text: "Medusa",
               link: "/zh/use-cases/medusa",
+            },
+            {
+              text: "Odoo",
+              link: "/zh/use-cases/odoo",
+            },
+            {
+              text: "Teable",
+              link: "/zh/use-cases/teable",
+            },
+            {
+              text: "NocoBase",
+              link: "/zh/use-cases/nocobase",
             },
             {
               text: "NocoDB",
@@ -737,12 +813,20 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
               link: "/zh/use-cases/ntfy",
             },
             {
+              text: "Novel",
+              link: "/zh/use-cases/novel",
+            },
+            {
               text: "Obsidian LiveSync",
               link: "/zh/use-cases/obsidian-livesync",
             },
             {
               text: "Penpot",
               link: "/zh/use-cases/penpot",
+            },
+            {
+              text: "Rallly",
+              link: "/zh/use-cases/rallly",
             },
             {
               text: "Radicale",
@@ -757,8 +841,24 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
               link: "/zh/use-cases/showdoc",
             },
             {
+              text: "SimpleMindMap",
+              link: "/zh/use-cases/simple-mind-map",
+            },
+            {
               text: "Sim",
               link: "/zh/use-cases/sim",
+            },
+            {
+              text: "Twenty",
+              link: "/zh/use-cases/twenty",
+            },
+            {
+              text: "solidtime",
+              link: "/zh/use-cases/solidtime",
+            },
+            {
+              text: "WeChat Markdown Editor",
+              link: "/zh/use-cases/wechat-markdown-editor",
             },
             {
               text: "WordPress",
@@ -794,6 +894,10 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
               link: "/zh/use-cases/code-server",
             },
             {
+              text: "Appsmith",
+              link: "/zh/use-cases/appsmith",
+            },
+            {
               text: "Coder",
               link: "/zh/use-cases/coder",
             },
@@ -802,8 +906,24 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
               link: "/zh/use-cases/jupyter-notebook",
             },
             {
+              text: "Directus",
+              link: "/zh/use-cases/directus",
+            },
+            {
+              text: "Hasura",
+              link: "/zh/use-cases/hasura",
+            },
+            {
               text: "Hoppscotch",
               link: "/zh/use-cases/hoppscotch",
+            },
+            {
+              text: "Gitea",
+              link: "/zh/use-cases/gitea",
+            },
+            {
+              text: "GitLab",
+              link: "/zh/use-cases/gitlab",
             },
             {
               text: "JupyterHub",
@@ -840,6 +960,10 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
               link: "/zh/use-cases/pdfmathtranslate",
             },
             {
+              text: "Chromium",
+              link: "/zh/use-cases/chromium",
+            },
+            {
               text: "Context7",
               link: "/zh/use-cases/context7",
             },
@@ -856,6 +980,10 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
               link: "/zh/use-cases/crawl4ai",
             },
             {
+              text: "Firefox",
+              link: "/zh/use-cases/firefox",
+            },
+            {
               text: "Firecrawl",
               link: "/zh/use-cases/firecrawl",
             },
@@ -864,8 +992,28 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
               link: "/zh/use-cases/flaresolverr",
             },
             {
+              text: "Metube",
+              link: "/zh/use-cases/metube",
+            },
+            {
               text: "JDownloader 2",
               link: "/zh/use-cases/jdownloader-2",
+            },
+            {
+              text: "Netdata",
+              link: "/zh/use-cases/netdata",
+            },
+            {
+              text: "LibreSpeed",
+              link: "/zh/use-cases/librespeed",
+            },
+            {
+              text: "Uptime Kuma",
+              link: "/zh/use-cases/uptime-kuma",
+            },
+            {
+              text: "Qinglong",
+              link: "/zh/use-cases/qinglong",
             },
             {
               text: "RustDesk Server",
