@@ -6,16 +6,12 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
-	"time"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
 )
 
-const (
-	PermanentExpiry     = "9999-12-31T23:59:59Z"
-	TargetGenerationKey = Group + "/target-generation"
-)
+const TargetGenerationKey = Group + "/target-generation"
 
 // Application is resolved from current, schema-validated resources after
 // independent source registration and receiver verification.
@@ -79,13 +75,13 @@ func (a Application) Scope() ([sha256.Size]byte, error) {
 	return sha256.Sum256(raw), nil
 }
 
-func (a Application) Approved(receipt Receipt, approver types.UID, now time.Time) bool {
-	ref, ok := ApprovalReference(a.Request, now)
+func (a Application) Approved(receipt Receipt, approver types.UID) bool {
+	ref, ok := ApprovalReference(a.Request)
 	if !ok || approver == "" || receipt.ApproverUID != approver || ref != receipt.Reference {
 		return false
 	}
 	// The mode controls new decisions. Existing grants remain bound to their
-	// approved scope until withdrawal, expiry or a change in identity.
+	// approved scope until withdrawal or a change in scope or identity.
 	if strings.HasPrefix(ref, "auto-") {
 		_, reviewed, err := unstructured.NestedFieldNoCopy(a.Request.Object, "status", "review")
 		if err != nil || reviewed || ref != "auto-"+string(a.Request.GetUID()) || !a.autoEligible() {

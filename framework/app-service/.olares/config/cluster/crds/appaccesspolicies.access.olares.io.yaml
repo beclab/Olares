@@ -136,10 +136,6 @@ spec:
                 type: object
                 description: Verified namespace to installation-bound caller digest. Never a source of grants.
                 additionalProperties: {type: string, pattern: '^[a-f0-9]{64}$'}
-              validUntil:
-                description: Exclusive freshness deadline for observed identities. Never extends a request deadline.
-                type: string
-                format: date-time
               matchedInstances:
                 description: Number of verified caller namespaces in identities.
                 minimum: 0
@@ -168,15 +164,15 @@ spec:
                 type: string
             type: object
             x-kubernetes-validations:
-            - message: Applied requires fresh identity evidence for every matched instance.
+            - message: Applied requires verified identity evidence for every matched instance.
               rule: >-
                 !has(self.phase) || self.phase != 'Applied' ||
-                (has(self.observedGeneration) && has(self.validUntil) && has(self.identities) &&
+                (has(self.observedGeneration) && self.observedGeneration > 0 && has(self.observedTargetGeneration) && has(self.identities) &&
                  has(self.matchedInstances) && self.matchedInstances > 0 && self.matchedInstances == size(self.identities))
             - message: Only Applied can report matched instances and identity evidence.
               rule: >-
                 (has(self.phase) && self.phase == 'Applied') ||
-                (!has(self.identities) && !has(self.validUntil) && (!has(self.matchedInstances) || self.matchedInstances == 0))
+                (!has(self.identities) && (!has(self.matchedInstances) || self.matchedInstances == 0))
         required:
         - spec
         type: object

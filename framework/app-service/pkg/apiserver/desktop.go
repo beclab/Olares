@@ -32,9 +32,9 @@ func (h *Handler) desktopReads(next http.Handler, pin types.UID) http.Handler {
 		defer cancel()
 		var owner string
 		if verifiedRead(r, peers, projection.DesktopReadPath) {
-			owner = projection.DesktopOwner(ctx, h.identityReader, pin, peers[0], time.Now())
+			owner = projection.DesktopOwner(ctx, h.identityReader, pin, peers[0])
 		} else if desktop && verifiedOperation(r, peers) {
-			owner = projection.DesktopOperationOwner(ctx, h.identityReader, pin, peers[0], r.Method, r.URL.Path, time.Now())
+			owner = projection.DesktopOperationOwner(ctx, h.identityReader, pin, peers[0], r.Method, r.URL.Path)
 		}
 		if owner != "" {
 			local := r.Clone(context.WithValue(r.Context(), desktopIdentity{}, owner))

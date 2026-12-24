@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
-	"time"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
@@ -31,15 +30,15 @@ type SystemRelease struct {
 // ObservedBindings validates the projection report shared by the installer and
 // runtime checks. A current NoVerifiedBinding report has no callers. Consumers
 // must still match a live identity before granting access.
-func (r SystemRelease) ObservedBindings(now time.Time) (map[string]string, bool) {
+func (r SystemRelease) ObservedBindings() (map[string]string, bool) {
 	p := r.Policy
-	if now.IsZero() || !Current(r.Set, setKind) || !Current(p, policyKind) || !Published(r.Set) || !Published(p) ||
+	if !Current(r.Set, setKind) || !Current(p, policyKind) || !Published(r.Set) || !Published(p) ||
 		stringAt(p, "spec", "desiredState") != "Active" || stringAt(p, "spec", "system", "targetRef") != r.Set.GetName() ||
 		stringAt(p, "status", "publication", "targetUID") != string(r.Set.GetUID()) {
 		return nil, false
 	}
 	targetGen, recorded, err := unstructured.NestedInt64(p.Object, "status", "observedTargetGeneration")
-	if err != nil || (recorded || r.Set.GetGeneration() > 1) && targetGen != r.Set.GetGeneration() {
+	if err != nil || !recorded || targetGen <= 0 || targetGen != r.Set.GetGeneration() {
 		return nil, false
 	}
 	gen, _, _ := unstructured.NestedInt64(p.Object, "status", "observedGeneration")
@@ -55,8 +54,7 @@ func (r SystemRelease) ObservedBindings(now time.Time) (map[string]string, bool)
 	if count == 0 {
 		return nil, !present && phase == "Blocked" && stringAt(p, "status", "reason") == "NoVerifiedBinding"
 	}
-	until, err := time.Parse(time.RFC3339, stringAt(p, "status", "validUntil"))
-	if err != nil || !now.Before(until) || phase != "Applied" {
+	if phase != "Applied" {
 		return nil, false
 	}
 	if stringAt(p, "spec", "system", "source", "namespaceType") == "Platform" {

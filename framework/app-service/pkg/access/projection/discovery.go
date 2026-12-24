@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"time"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/access"
 	"k8s.io/apimachinery/pkg/types"
@@ -15,8 +14,8 @@ import (
 // Build a bounded snapshot from the current protected scope. Keep every
 // published listener and every route name, even after the last caller
 // leaves. This lets revocation proceed without a running source workload.
-func discoverFrom(ctx context.Context, r access.Registry, a access.Authority, uid types.UID, now time.Time, c access.Catalog) (Installation, error) {
-	i := Installation{Approver: a.Writers[access.Executor], EvidenceUntil: now.UTC().Truncate(5 * time.Minute).Add(10 * time.Minute)}
+func discoverFrom(ctx context.Context, r access.Registry, a access.Authority, uid types.UID, c access.Catalog) (Installation, error) {
+	i := Installation{Approver: a.Writers[access.Executor]}
 	spaces := slices.Sorted(maps.Keys(a.Fences))
 	mesh := map[string]*MeshHandoff{}
 	for _, ns := range spaces {
@@ -79,6 +78,12 @@ func discoverFrom(ctx context.Context, r access.Registry, a access.Authority, ui
 		t := targets[set.GetName()]
 		h := mesh[t.Namespace]
 		g := Registration{Set: set, Policy: policy, Request: req, Target: t}
+		// A terminal withdrawal does not depend on an available caller.
+		if dependencyField(policy, "spec", "desiredState") == "Revoked" ||
+			req != nil && (dependencyField(req, "status", "decision", "outcome") == "Withdrawn" || dependencyField(req, "status", "issuance", "phase") == "Revoked") {
+			i.Registrations = append(i.Registrations, g)
+			continue
+		}
 		matches, err := access.PolicyMatches(set, policy, req)
 		if err != nil {
 			// A removed capability invalidates the entire grant. Keep

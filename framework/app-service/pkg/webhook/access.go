@@ -29,7 +29,7 @@ func (wh *Webhook) accessValidator(load func(context.Context, access.Registry, a
 		if err != nil {
 			return denied
 		}
-		if !authority.Admit(ctx, r, req.AdmissionRequest, time.Now()) {
+		if !authority.Admit(ctx, r, req.AdmissionRequest) {
 			return denied
 		}
 		return admission.Allowed("")

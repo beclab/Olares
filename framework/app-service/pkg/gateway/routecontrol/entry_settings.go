@@ -76,7 +76,7 @@ func (dst settingsTarget) applied(ctx context.Context, c client.Reader, pin type
 	if err != nil {
 		return err
 	}
-	ids, current := release.ObservedBindings(now)
+	ids, current := release.ObservedBindings()
 	published, err := access.PublishedReceiver(release.Set)
 	want := entryReceivers[dst.service]
 	if !current || ids[defaultGatewayNS] != digest || err != nil || published.Namespace != dst.namespace || published.Account != want.account ||
