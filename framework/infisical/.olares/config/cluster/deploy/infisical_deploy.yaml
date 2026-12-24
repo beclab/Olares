@@ -24,14 +24,6 @@ rules:
 - apiGroups: ["app.bytetrade.io"]
   resources: ["applications"]
   verbs: ["get"]
-- apiGroups: ["access.olares.io"]
-  resources: ["appaccesspolicies"]
-  resourceNames: ["desktop-secret-workspace", "sysevent-secret-users"]
-  verbs: ["get"]
-- apiGroups: ["access.olares.io"]
-  resources: ["appcapabilitysets"]
-  resourceNames: ["settings-secrets"]
-  verbs: ["get"]
 - apiGroups:
   - "*"
   resources:
