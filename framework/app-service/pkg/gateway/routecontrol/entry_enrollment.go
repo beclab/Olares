@@ -289,6 +289,10 @@ func SyncSystemEntries(ctx context.Context, c client.Client, control *core.Names
 			klog.ErrorS(err, "Entry namespace pending", "namespace", name)
 			continue
 		}
+		if ns.DeletionTimestamp != nil || ns.Status.Phase != core.NamespaceActive {
+			// Preserve owner pins for DELETE without renewing the grant.
+			continue
+		}
 		if v == "" {
 			v = string(ns.UID) + "/false"
 		}

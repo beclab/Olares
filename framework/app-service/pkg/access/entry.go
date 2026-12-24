@@ -56,6 +56,11 @@ func (e EntryRoutes) Owns(o *unstructured.Unstructured) bool {
 	return o.GetName() == ref.Name && p["sectionName"] == "l4-mtls" || o.GetName() == ref.Name+"-l4-authz" && p["sectionName"] == "l4-authz"
 }
 
+func meshParent(raw any, namespace string) bool {
+	p, _ := raw.(map[string]any)
+	return p["group"] == "policy.linkerd.io" && p["kind"] == "Server" && (p["namespace"] == nil || p["namespace"] == namespace)
+}
+
 func (f Fence) entry(req admission.AdmissionRequest, executor bool) bool {
 	mesh := strings.HasPrefix(req.Name, "route-")
 	if req.SubResource != "" || mesh != executor || !mesh && (f.EntryWriterUID == "" || req.UserInfo.UID != string(f.EntryWriterUID) || req.UserInfo.Username != "system:serviceaccount:os-framework:app-service-runtime") {
@@ -77,8 +82,7 @@ func (f Fence) entry(req admission.AdmissionRequest, executor bool) bool {
 		if o.GetKind() != "HTTPRoute" || len(parents) != 1 || len(o.GetOwnerReferences()) != 0 {
 			return false
 		}
-		p, _ := parents[0].(map[string]any)
-		return p["group"] == "policy.linkerd.io" && p["kind"] == "Server" && (p["namespace"] == nil || p["namespace"] == req.Namespace)
+		return meshParent(parents[0], req.Namespace)
 	}
 	switch req.Operation {
 	case admission.Create:
