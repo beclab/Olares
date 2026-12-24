@@ -14,6 +14,14 @@ spec:
         operations: [CREATE, UPDATE, DELETE]
         resources: [networkpolicies]
   variables:
+    - name: executorName
+      expression: "'system:serviceaccount:os-app-access:olares-traffic-policy-controller'"
+    - name: executorUID
+      expression: "'{{ $id.account }}'"
+    - name: installerID
+      expression: "'{{ $id.installer }}'"
+    - name: installationUID
+      expression: "'{{ $id.uid }}'"
     - name: managed
       expression: >-
         !(request.namespace in ['os-app-access','os-gpu']) &&
@@ -26,7 +34,7 @@ spec:
            (k in ['bytetrade.io/ns-owner','applications.app.bytetrade.io/name'] || namespaceObject.metadata.labels[k] == 'true'))))
     - name: executor
       expression: >-
-        request.userInfo.username == 'system:serviceaccount:os-app-access:olares-traffic-policy-controller'
+        request.userInfo.username == variables.executorName
     - name: systemTarget
       expression: >-
         request.namespace in ['os-network','os-framework','os-platform','os-protected']
@@ -72,7 +80,7 @@ spec:
   validations:
     - expression: >-
         variables.executor
-        ? (request.userInfo.uid == '{{ $id.account }}' &&
+        ? (request.userInfo.uid == variables.executorUID &&
            (oldObject == null || (oldObject.spec.policyTypes == ['Ingress'] &&
             (!has(oldObject.spec.egress) || size(oldObject.spec.egress) == 0))) &&
            (object == null || (object.spec.policyTypes == ['Ingress'] &&
@@ -80,7 +88,7 @@ spec:
            (!variables.bflMetrics || oldObject == null ||
             (has(oldObject.metadata.labels) && has(oldObject.metadata.annotations) &&
              oldObject.metadata.labels[?'app.kubernetes.io/managed-by'].orValue('') == 'olares-traffic-policy-controller' &&
-             oldObject.metadata.annotations[?'access.olares.io/network-installation'].orValue('') == '{{ $id.uid }}')) &&
+             oldObject.metadata.annotations[?'access.olares.io/network-installation'].orValue('') == variables.installationUID)) &&
            (variables.underlay ? variables.reserved :
             (variables.managed ||
              (request.operation == 'CREATE' && request.name == 'others-np' &&
@@ -95,7 +103,7 @@ spec:
              'app.kubernetes.io/managed-by' in oldObject.metadata.labels &&
              oldObject.metadata.labels['app.kubernetes.io/managed-by'] == 'olares-traffic-policy-controller' &&
              'access.olares.io/network-installation' in oldObject.metadata.annotations &&
-             oldObject.metadata.annotations['access.olares.io/network-installation'] == '{{ $id.uid }}' &&
+             oldObject.metadata.annotations['access.olares.io/network-installation'] == variables.installationUID &&
              object.spec.podSelector == oldObject.spec.podSelector &&
              (!has(object.spec.ingress) || size(object.spec.ingress) == 0)))) &&
            (request.operation == 'DELETE' || (has(object.metadata.labels) &&
@@ -105,8 +113,8 @@ spec:
             object.metadata.labels['app.kubernetes.io/managed-by'] == 'olares-traffic-policy-controller' &&
             has(object.metadata.annotations) &&
             'access.olares.io/network-installation' in object.metadata.annotations &&
-            object.metadata.annotations['access.olares.io/network-installation'] == '{{ $id.uid }}')))
-        : ((request.userInfo.username + '|' + (has(request.userInfo.uid) ? request.userInfo.uid : '') == '{{ $id.installer }}' &&
+            object.metadata.annotations['access.olares.io/network-installation'] == variables.installationUID)))
+        : ((request.userInfo.username + '|' + (has(request.userInfo.uid) ? request.userInfo.uid : '') == variables.installerID &&
             variables.systemTarget &&
             (oldObject == null || (oldObject.spec.policyTypes == ['Ingress'] &&
              (!has(oldObject.metadata.labels) ||

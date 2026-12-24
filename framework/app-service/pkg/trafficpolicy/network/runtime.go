@@ -18,7 +18,6 @@ import (
 	"github.com/beclab/Olares/framework/app-service/pkg/security"
 	"github.com/beclab/Olares/framework/app-service/pkg/trafficpolicy/telemetry"
 	app "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
-	admission "k8s.io/api/admissionregistration/v1"
 	apps "k8s.io/api/apps/v1"
 	auth "k8s.io/api/authentication/v1"
 	core "k8s.io/api/core/v1"
@@ -212,69 +211,14 @@ func (e *executor) verify(ctx context.Context) error {
 	if ns.UID != e.Installation || ns.DeletionTimestamp != nil {
 		return fmt.Errorf("installation replaced")
 	}
-	api := e.kube.AdmissionregistrationV1()
-	for _, name := range []string{Guard, meshGuard} {
-		p, err := api.ValidatingAdmissionPolicies().Get(ctx, name, meta.GetOptions{})
-		if err != nil {
-			return err
-		}
-		b, err := api.ValidatingAdmissionPolicyBindings().Get(ctx, name, meta.GetOptions{})
-		if err != nil {
-			return err
-		}
-		if !validGuard(p, string(e.Account), e.HelmInstaller) || p.DeletionTimestamp != nil || b.DeletionTimestamp != nil || p.Spec.FailurePolicy == nil || *p.Spec.FailurePolicy != admission.Fail ||
-			p.Annotations[InstallationKey] != string(ns.UID) || b.Spec.PolicyName != name || len(b.Spec.ValidationActions) != 1 || b.Spec.ValidationActions[0] != admission.Deny || b.Spec.MatchResources != nil || b.Spec.ParamRef != nil {
-			return fmt.Errorf("invalid admission guard %s", name)
-		}
+	if err := e.checkGuard(ctx, Guard); err != nil {
+		return err
 	}
-	return nil
+	return e.checkGuard(ctx, meshGuard)
 }
 
 func isInfrastructure(ns string) bool {
 	return security.IsUnderLayerNamespace(ns) || slices.Contains(platformNamespaces, ns)
-}
-
-// Keep admission predicates pinned to the release even if their annotations
-// survive a partial update. The contract test decodes the actual chart.
-func writerPolicyDigest(p *admission.ValidatingAdmissionPolicy, sa, installer string) string {
-	var values []string
-	for _, v := range p.Spec.Variables {
-		values = append(values, v.Name, v.Expression)
-	}
-	for _, v := range p.Spec.Validations {
-		expr := strings.ReplaceAll(v.Expression, "'"+sa+"'", "'<account>'")
-		if uid := p.Annotations[InstallationKey]; uid != "" {
-			expr = strings.ReplaceAll(expr, "'"+uid+"'", "'<installation>'")
-		}
-		if installer != "" {
-			expr = strings.ReplaceAll(expr, "'"+installer+"'", "'<installer>'")
-		}
-		values = append(values, expr)
-	}
-	return digest(values)
-}
-
-const meshGuard = "olares-mesh-transport"
-
-func validGuard(p *admission.ValidatingAdmissionPolicy, sa, installer string) bool {
-	m := p.Spec.MatchConstraints
-	if p.Spec.ParamKind != nil || m == nil || len(m.ResourceRules) != 1 || len(m.ExcludeResourceRules)+len(p.Spec.MatchConditions) > 0 || !emptySelector(m.NamespaceSelector) || !emptySelector(m.ObjectSelector) {
-		return false
-	}
-	r := m.ResourceRules[0]
-	if r.Scope != nil && *r.Scope != admission.AllScopes && *r.Scope != admission.NamespacedScope {
-		return false
-	}
-	if p.Name == meshGuard {
-		return len(p.Spec.Validations) == 6 && len(r.ResourceNames) == 0 && slices.Equal(r.APIGroups, []string{""}) &&
-			slices.Equal(r.APIVersions, []string{"v1"}) && slices.Equal(r.Resources, []string{"pods", "pods/ephemeralcontainers"}) &&
-			slices.Equal(r.Operations, []admission.OperationType{admission.Create, admission.Update}) &&
-			writerPolicyDigest(p, sa, installer) == "510804462672c6cf7a3021579c16121c45626097c91c1a11b34d1bccfa3eb771"
-	}
-	return p.Name == Guard && len(p.Spec.Validations) == 1 && len(r.ResourceNames) == 0 && slices.Equal(r.APIGroups, []string{"networking.k8s.io"}) && slices.Equal(r.APIVersions, []string{"v1"}) && slices.Equal(r.Resources, []string{"networkpolicies"}) && slices.Equal(r.Operations, []admission.OperationType{admission.Create, admission.Update, admission.Delete}) && writerPolicyDigest(p, sa, installer) == "5a05ab9d083465ee1cdfc1b68be5fcf040cdb392945fbb573b86512e740ddd89"
-}
-func emptySelector(s *meta.LabelSelector) bool {
-	return s == nil || len(s.MatchLabels)+len(s.MatchExpressions) == 0
 }
 
 func (e *executor) inputs(ctx context.Context, batch changeSet, spaces []core.Namespace) (Index, error) {

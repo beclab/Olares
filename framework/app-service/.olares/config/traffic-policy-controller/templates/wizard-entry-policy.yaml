@@ -8,6 +8,9 @@ metadata:
 spec:
   failurePolicy: Fail
   matchConstraints:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: {{ $id.wizard | quote }}
     resourceRules:
       - apiGroups: [""]
         apiVersions: [v1]
@@ -25,17 +28,20 @@ spec:
         apiVersions: ["*"]
         operations: [CREATE, UPDATE]
         resources: [httproutes, grpcroutes]
-  matchConditions:
-    - name: tenant
-      expression: "request.namespace != '' && request.namespace == '{{ $id.wizard }}'"
   variables:
+    - name: executorName
+      expression: "'system:serviceaccount:os-app-access:olares-traffic-policy-controller'"
+    - name: executorUID
+      expression: "'{{ $id.account }}'"
+    - name: installerID
+      expression: "'{{ $id.installer }}'"
     - name: installer
       expression: >-
-        request.userInfo.username + '|' + (has(request.userInfo.uid) ? request.userInfo.uid : '') == '{{ $id.installer }}'
+        request.userInfo.username + '|' + (has(request.userInfo.uid) ? request.userInfo.uid : '') == variables.installerID
     - name: executor
       expression: >-
-        request.userInfo.username == 'system:serviceaccount:os-app-access:olares-traffic-policy-controller' &&
-        request.userInfo.uid == '{{ $id.account }}'
+        request.userInfo.username == variables.executorName &&
+        request.userInfo.uid == variables.executorUID
     - name: reserved
       expression: "object.metadata.name in ['wizard-entry', 'wizard-entry-index']"
   validations:
