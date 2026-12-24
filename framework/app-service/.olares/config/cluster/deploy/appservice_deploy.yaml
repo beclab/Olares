@@ -384,7 +384,7 @@ spec:
       priorityClassName: "system-cluster-critical"
       containers:
         - name: image-service
-          image: beclab/image-service:0.6.55
+          image: beclab/image-service:1.12.9-91599c757
           imagePullPolicy: IfNotPresent
           securityContext:
             runAsUser: 0
