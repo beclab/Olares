@@ -68,7 +68,7 @@ spec:
           path: '{{ $dbbackup_rootpath }}/pg_backup'
       containers:
       - name: operator-api
-        image: beclab/middleware-operator@sha256:1d67f1f054703008ff5c608039474df95d4eb94c6ea5acbee1621b2f36c499e5
+        image: beclab/middleware-operator@sha256:55560d7b315a2d787a41b35518d89c8cae511ab9cadcf63d5a304452f46808df
         {{- if .Values.trafficMiddleware }}
         env:
           - {name: TRAFFIC_MIDDLEWARE, value: "true"}
