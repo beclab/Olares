@@ -5,10 +5,8 @@ import (
 	"fmt"
 	"net/netip"
 	"slices"
-	"strings"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/access"
-	admission "k8s.io/api/admissionregistration/v1"
 	core "k8s.io/api/core/v1"
 	net "k8s.io/api/networking/v1"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -18,50 +16,6 @@ import (
 
 const wizardPolicy = "wizard-entry"
 const wizardPin = access.WizardPin
-
-const wizardGuard = "olares-wizard-entry"
-
-// Pin the admission rules before trusting any installer pin or route.
-// Normalize only the three Helm inputs and API-defaulted rule scopes.
-func wizardGuardDigest(p *admission.ValidatingAdmissionPolicy, id Identity) string {
-	s := p.DeepCopy().Spec
-	if s.MatchConstraints == nil || s.ParamKind != nil || !emptySelector(s.MatchConstraints.NamespaceSelector) || !emptySelector(s.MatchConstraints.ObjectSelector) || len(s.MatchConstraints.ExcludeResourceRules) != 0 {
-		return ""
-	}
-	for i := range s.MatchConstraints.ResourceRules {
-		r := &s.MatchConstraints.ResourceRules[i]
-		if r.Scope != nil && *r.Scope != admission.AllScopes {
-			return ""
-		}
-		r.Scope = nil
-	}
-	replace := strings.NewReplacer("'"+id.WizardNamespace+"'", "'<namespace>'", "'"+string(id.Account)+"'", "'<account>'", "'"+id.HelmInstaller+"'", "'<installer>'")
-	for i := range s.MatchConditions {
-		s.MatchConditions[i].Expression = replace.Replace(s.MatchConditions[i].Expression)
-	}
-	for i := range s.Variables {
-		s.Variables[i].Expression = replace.Replace(s.Variables[i].Expression)
-	}
-	return digest([]any{s.MatchConstraints.ResourceRules, s.MatchConditions, s.Variables, s.Validations})
-}
-
-func (e *executor) checkWizardGuard(ctx context.Context) error {
-	api := e.kube.AdmissionregistrationV1()
-	p, err := api.ValidatingAdmissionPolicies().Get(ctx, wizardGuard, meta.GetOptions{})
-	if err != nil {
-		return err
-	}
-	b, err := api.ValidatingAdmissionPolicyBindings().Get(ctx, wizardGuard, meta.GetOptions{})
-	if err != nil {
-		return err
-	}
-	if p.DeletionTimestamp != nil || b.DeletionTimestamp != nil || p.Annotations[InstallationKey] != string(e.Installation) ||
-		p.Spec.FailurePolicy == nil || *p.Spec.FailurePolicy != admission.Fail || b.Spec.PolicyName != wizardGuard || b.Spec.ParamRef != nil || b.Spec.MatchResources != nil || !slices.Equal(b.Spec.ValidationActions, []admission.ValidationAction{admission.Deny}) ||
-		wizardGuardDigest(p, e.Identity) != "9261df191ced4ff7cc215b446f090b8812b7cb63017d47242b7b6d04e79c3adf" {
-		return fmt.Errorf("unverified Wizard admission guard")
-	}
-	return nil
-}
 
 func validLAN(cidr string) bool {
 	p, err := netip.ParsePrefix(cidr)
@@ -140,7 +94,7 @@ func (e *executor) wizardEntry(ctx context.Context, ns *core.Namespace, nodes []
 	if svc.Annotations[wizardPin] == "" {
 		return nil, nil
 	}
-	if err := e.checkWizardGuard(ctx); err != nil {
+	if err := e.checkGuard(ctx, wizardGuard); err != nil {
 		return nil, err
 	}
 	registry := access.Registry{Client: e.kube, Dynamic: e.mesh}
