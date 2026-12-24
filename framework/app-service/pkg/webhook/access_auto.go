@@ -24,7 +24,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
-	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/klog/v2"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -34,17 +33,19 @@ import (
 // unprivileged: it cannot enroll namespaces, alter RBAC or publish arbitrary system grants.
 func (wh *Webhook) SyncAccess(ctx context.Context, c client.Client) {
 	uid := types.UID(os.Getenv("TRAFFIC_GUARD_UID"))
-	wait.UntilWithContext(ctx, func(ctx context.Context) {
-		attempt, cancel := context.WithTimeout(ctx, 25*time.Second)
+	wh.runEntryQueue(ctx, os.Getenv("TRAFFIC_ENTRY_UID") == string(uid) && uid != "", func(source string) error {
+		timeout := 25 * time.Second
+		if source != "" {
+			timeout = 5 * time.Second
+		}
+		attempt, cancel := context.WithTimeout(ctx, timeout)
 		defer cancel()
 		ca, err := os.ReadFile(wh.caPath())
-		if err == nil {
-			err = wh.syncAccess(attempt, c, ca, uid)
+		if err != nil {
+			return err
 		}
-		if err != nil && ctx.Err() == nil {
-			klog.ErrorS(err, "Access handoff pending")
-		}
-	}, 30*time.Second)
+		return wh.syncAccess(attempt, c, ca, uid, source)
+	})
 }
 
 const frameworkNS = "os-framework"
@@ -89,7 +90,10 @@ func executorImage(ctx context.Context, c client.Reader) (string, error) {
 	return "", fmt.Errorf("waiting for a verifiable app-service digest")
 }
 
-func (wh *Webhook) syncAccess(ctx context.Context, c client.Client, ca []byte, uid types.UID) error {
+func (wh *Webhook) syncAccess(ctx context.Context, c client.Client, ca []byte, uid types.UID, source string) error {
+	if source != "" && (os.Getenv("TRAFFIC_ENTRY_UID") != string(uid) || !access.ApplicationNamespace(source)) {
+		return fmt.Errorf("invalid incremental handoff")
+	}
 	var control core.Namespace
 	if err := c.Get(ctx, client.ObjectKey{Name: access.Namespace}, &control); err != nil {
 		return err
@@ -110,6 +114,9 @@ func (wh *Webhook) syncAccess(ctx context.Context, c client.Client, ca []byte, u
 	}
 	image, err := executorImage(ctx, c)
 	if err != nil {
+		if source != "" {
+			return err
+		}
 		// Application credentials must be available during startup.
 		return errors.Join(err, syncDependencies(ctx, c, uid))
 	}
@@ -131,16 +138,32 @@ func (wh *Webhook) syncAccess(ctx context.Context, c client.Client, ca []byte, u
 		return fmt.Errorf("waiting for the release traffic controller")
 	}
 	paused := make(map[string]bool)
-	names, err := managedSpaces(ctx, r, scope, uid, paused)
-	if err != nil {
-		return errors.Join(err, syncDependencies(ctx, c, uid))
+	names := make(map[string]string, len(scope))
+	if source == "" {
+		names, err = managedSpaces(ctx, r, scope, uid, paused)
+		if err != nil {
+			return errors.Join(err, syncDependencies(ctx, c, uid))
+		}
+	} else {
+		// Only the full audit discovers callers or retires namespace pins.
+		for name, f := range scope {
+			names[name] = fmt.Sprintf("%s/%t", f.UID, f.Mesh)
+		}
 	}
+	var pending error
 	before := maps.Clone(control.Annotations)
 	if pin, enabled := os.LookupEnv("TRAFFIC_ENTRY_UID"); enabled {
 		if pin != string(uid) {
 			return fmt.Errorf("wrong Entry installation")
 		}
-		if err := syncSystemEntries(ctx, c, r, &control, names); err != nil {
+		if err := syncSystemEntries(ctx, c, r, &control, names, source); err == routecontrol.ErrEntryPending {
+			pending = err
+		} else if receivers, ok := err.(routecontrol.PendingReceivers); ok && source != "" {
+			pending = errors.Join(err, syncDependencyBindings(ctx, c, uid, receivers))
+		} else if err != nil {
+			if source != "" {
+				return err
+			}
 			// Never commit a smaller scope alongside stale route owner UIDs.
 			if control.Annotations[access.Group+"/entry-routes"] != "" {
 				return errors.Join(err, syncDependencies(ctx, c, uid))
@@ -163,6 +186,9 @@ func (wh *Webhook) syncAccess(ctx context.Context, c client.Client, ca []byte, u
 	if err != nil {
 		return err
 	}
+	if source != "" && !changed {
+		return pending
+	}
 	install := projection.Installation{DaemonNamespaces: authority.DaemonNamespaces()}
 	for _, ns := range slices.Sorted(maps.Keys(next)) {
 		f := next[ns]
@@ -178,7 +204,8 @@ func (wh *Webhook) syncAccess(ctx context.Context, c client.Client, ca []byte, u
 	}
 	objects := []client.Object{&perms.Namespaces, &perms.Reader}
 	for j := range perms.Roles {
-		if paused[perms.Roles[j].Namespace] {
+		ns := perms.Roles[j].Namespace
+		if paused[ns] || source != "" && scope[ns].UID == next[ns].UID && scope[ns].Mesh == next[ns].Mesh {
 			continue
 		}
 		objects = append(objects, &perms.Roles[j], &perms.Bindings[j])
@@ -188,8 +215,10 @@ func (wh *Webhook) syncAccess(ctx context.Context, c client.Client, ca []byte, u
 			return err
 		}
 	}
-	if err = syncDependencies(ctx, c, uid); err != nil {
-		return err
+	if source == "" {
+		if err = syncDependencies(ctx, c, uid); err != nil {
+			return err
+		}
 	}
 	if changed {
 		if err = c.Update(ctx, &control); err != nil {
@@ -201,6 +230,9 @@ func (wh *Webhook) syncAccess(ctx context.Context, c client.Client, ca []byte, u
 		if _, err = r.Guarded(ctx, uid); err != nil {
 			return err
 		}
+	}
+	if source != "" {
+		return pending
 	}
 	for _, v := range containers[0].Env {
 		if v.Name == "RELEASE_REVISION" && v.Value != "" {
@@ -391,7 +423,7 @@ func ensureAccessObject(ctx context.Context, c client.Client, uid types.UID, wan
 	return c.Update(ctx, live)
 }
 
-func syncSystemEntries(ctx context.Context, c client.Client, r access.Registry, control *core.Namespace, names map[string]string) error {
+func syncSystemEntries(ctx context.Context, c client.Client, r access.Registry, control *core.Namespace, names map[string]string, source string) error {
 	var gateway core.Namespace
 	if err := c.Get(ctx, client.ObjectKey{Name: "os-gateway"}, &gateway); err != nil {
 		return err
@@ -402,8 +434,11 @@ func syncSystemEntries(ctx context.Context, c client.Client, r access.Registry, 
 	if err := projection.CheckTransport(ctx, r, gateway.Name, gateway.UID, control.UID); err != nil {
 		return err
 	}
+	if source != "" && !strings.HasPrefix(names[gateway.Name], string(gateway.UID)+"/") {
+		return fmt.Errorf("waiting for gateway handoff")
+	}
 	if _, ok := names[gateway.Name]; !ok {
 		names[gateway.Name] = string(gateway.UID) + "/false"
 	}
-	return routecontrol.SyncSystemEntries(ctx, c, control, names)
+	return routecontrol.SyncEntryNamespace(ctx, c, control, names, source)
 }
