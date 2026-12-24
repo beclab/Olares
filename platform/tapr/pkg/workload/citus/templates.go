@@ -71,7 +71,7 @@ var (
 						"app":                         "citus",
 						"app.kubernetes.io/name":      "citus",
 						"app.bytetrade.io/middleware": "true",
-						"pod-template-version":        "v1.1",
+						"pod-template-version":        "v1.2",
 					},
 				},
 				Spec: corev1.PodSpec{
@@ -101,7 +101,13 @@ var (
 							Name:            "postgres",
 							Image:           CitusImage,
 							ImagePullPolicy: corev1.PullIfNotPresent,
-							Args:            []string{"-N", "1000"},
+							Args: []string{
+								"-N", "1000",
+								"-c", "tcp_keepalives_idle=30",
+								"-c", "tcp_keepalives_interval=10",
+								"-c", "tcp_keepalives_count=5",
+								"-c", "tcp_user_timeout=30000",
+							},
 							Env: []corev1.EnvVar{
 								{
 									Name: "POD_NAME",
