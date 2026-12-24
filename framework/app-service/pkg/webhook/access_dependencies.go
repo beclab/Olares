@@ -3,6 +3,7 @@ package webhook
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/access"
 	"github.com/beclab/Olares/framework/app-service/pkg/constants"
@@ -46,6 +47,7 @@ func syncDependencies(ctx context.Context, c client.Client, uid types.UID) error
 	// Validate issuer-owned namespaces for the launcher's Helm history.
 	// The UID keeps a replacement user from inheriting a previous installation.
 	users := map[string]types.UID{}
+	deleting := map[string]types.UID{}
 	var tenants iam.UserList
 	if err := c.List(ctx, &tenants); err != nil {
 		return err
@@ -57,6 +59,8 @@ func syncDependencies(ctx context.Context, c client.Client, uid types.UID) error
 		u := &tenants.Items[i]
 		if u.DeletionTimestamp == nil {
 			users[u.Name] = u.UID
+		} else if slices.Contains(u.Finalizers, security.UserFinalizer) {
+			deleting[u.Name] = u.UID
 		}
 	}
 	wanted := map[string]map[string]bool{credentials: {}, revisions: {}, inputs: {}, router: {}, receiver: {}}
@@ -68,6 +72,12 @@ func syncDependencies(ctx context.Context, c client.Client, uid types.UID) error
 		}
 		owner := l[security.NamespaceOwnerLabel]
 		if tenantUID := l[security.TenantUID]; tenantUID != "" {
+			// Helm still needs its namespaced history during uninstall.
+			// No other tenant credentials survive the deletion request.
+			if owner != "" && tenantUID == string(deleting[owner]) && n == "user-space-"+owner && l[security.NamespaceTypeLabel] == security.UserSpace {
+				wanted[revisions][n] = true
+				continue
+			}
 			if owner == "" || users[owner] == "" || tenantUID != string(users[owner]) {
 				// A deleted or replaced tenant must also lose the fallback credential grant.
 				continue
@@ -131,7 +141,7 @@ func syncDependencies(ctx context.Context, c client.Client, uid types.UID) error
 				}
 			}
 			if !names[b.Namespace] {
-				if err := c.Delete(ctx, b, client.Preconditions{UID: &b.UID, ResourceVersion: &b.ResourceVersion}); err != nil {
+				if err := c.Delete(ctx, b, client.Preconditions{UID: &b.UID, ResourceVersion: &b.ResourceVersion}); err != nil && !apierrors.IsNotFound(err) {
 					return err
 				}
 			}
