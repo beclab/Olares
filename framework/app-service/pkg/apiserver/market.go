@@ -8,14 +8,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/beclab/Olares/framework/app-service/pkg/access"
+	"github.com/beclab/Olares/framework/app-service/pkg/access/projection"
 	"github.com/beclab/Olares/framework/app-service/pkg/constants"
-	"github.com/beclab/Olares/framework/app-service/pkg/security"
-	iam "github.com/beclab/api/iam/v1alpha2"
-	core "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/types"
-	"k8s.io/apimachinery/pkg/util/validation"
-	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 const marketPeer = "market-sa.os-framework.serviceaccount.identity.os-mesh.cluster.local"
@@ -68,25 +63,10 @@ func (h *Handler) validMarketRequest(r *http.Request, pin types.UID) bool {
 		}
 		return false
 	}
-	if len(owners) != 1 || len(validation.IsDNS1123Label(owners[0])) != 0 || h.identityReader == nil {
+	if len(owners) != 1 {
 		return false
 	}
-	owner := owners[0]
 	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 	defer cancel()
-	var control, ns core.Namespace
-	var user iam.User
-	key := client.ObjectKey{Name: "user-space-" + owner}
-	if h.identityReader.Get(ctx, client.ObjectKey{Name: access.Namespace}, &control) != nil {
-		return false
-	}
-	fences, _, err := access.Scope(&control, pin)
-	if err != nil || fences[key.Name].UID == "" || h.identityReader.Get(ctx, key, &ns) != nil || ns.UID != fences[key.Name].UID || ns.DeletionTimestamp != nil || ns.Status.Phase != core.NamespaceActive ||
-		ns.Labels[security.NamespaceTypeLabel] != security.UserSpace || ns.Labels[security.NamespaceOwnerLabel] != owner ||
-		h.identityReader.Get(ctx, client.ObjectKey{Name: owner}, &user) != nil || user.UID == "" || user.DeletionTimestamp != nil {
-		return false
-	}
-	// The tenant UID label is absent on namespaces installed by 1.12.9.
-	id := ns.Labels[security.TenantUID]
-	return id == string(user.UID) || id == "" && !ns.CreationTimestamp.IsZero() && !user.CreationTimestamp.IsZero() && !user.CreationTimestamp.After(ns.CreationTimestamp.Time)
+	return projection.TenantActive(ctx, h.identityReader, pin, owners[0])
 }
