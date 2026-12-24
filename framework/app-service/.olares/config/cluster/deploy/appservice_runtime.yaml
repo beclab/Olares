@@ -42,9 +42,6 @@ rules:
     verbs: [get, update]
   - nonResourceURLs: ["/olares/integration/native/tenant/*"]
     verbs: [post]
-  - apiGroups: ["access.olares.io"]
-    resources: [appcapabilitysets, appaccesspolicies]
-    verbs: [get]
   # These two bindings are constrained to the Router release by admission.
   - apiGroups: [rbac.authorization.k8s.io]
     resources: [clusterroles]

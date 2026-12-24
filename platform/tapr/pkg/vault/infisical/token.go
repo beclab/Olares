@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"bytetrade.io/web3os/tapr/pkg/constants"
@@ -30,7 +31,15 @@ type tokenClaims struct {
 }
 
 type SubjectKey struct{}
+type IntegrationReadKey struct{}
 type RemovalKey struct{}
+
+// IntegrationAccount matches the same key format for list and retrieve.
+func IntegrationAccount(name string) bool {
+	key, ok := strings.CutPrefix(name, "integration-account:")
+	provider, account, _ := strings.Cut(key, ":")
+	return ok && provider != "" && account != ""
+}
 
 var errPending = errors.New("vault account pending")
 

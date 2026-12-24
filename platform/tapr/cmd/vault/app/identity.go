@@ -2,10 +2,8 @@ package app
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"strings"
 	"time"
 
@@ -19,7 +17,6 @@ import (
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
-	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
@@ -34,17 +31,6 @@ const (
 
 var denied = errors.New("unverified vault caller")
 
-// The JSON field order is the wire contract of access.Instance.Digest.
-type binding struct {
-	Namespace, NamespaceType, Application, Account, Owner  string
-	NamespaceUID, InstallationUID, WorkloadUID, AccountUID types.UID
-}
-
-func (b binding) digest() string {
-	raw, _ := json.Marshal(b)
-	return fmt.Sprintf("%x", sha256.Sum256(raw))
-}
-
 type verifier struct {
 	kube    kubernetes.Interface
 	objects dynamic.Interface
@@ -56,56 +42,6 @@ func field(obj *unstructured.Unstructured, path ...string) string {
 	return s
 }
 
-func (v verifier) published(ctx context.Context, b binding, policy, capability string) error {
-	fetch := func(resource, name string) (*unstructured.Unstructured, error) {
-		obj, err := v.objects.Resource(schema.GroupVersionResource{Group: "access.olares.io", Version: "v1alpha2", Resource: resource}).Namespace("os-app-access").Get(ctx, name, meta.GetOptions{})
-		if err != nil {
-			return nil, err
-		}
-		if obj.GetDeletionTimestamp() != nil || obj.GetUID() == "" || field(obj, "status", "publication", "uid") != string(obj.GetUID()) {
-			return nil, denied
-		}
-		return obj, nil
-	}
-	set, err := fetch("appcapabilitysets", "settings-secrets")
-	if err != nil {
-		return err
-	}
-	p, err := fetch("appaccesspolicies", policy)
-	if err != nil {
-		return err
-	}
-	if field(set, "spec", "target", "namespace") != "os-protected" || field(set, "spec", "target", "service") != "infisical-service" ||
-		field(set, "spec", "target", "serviceAccount") != "infisical-sa" || field(set, "spec", "target", "portName") != "sidecar" ||
-		field(p, "spec", "desiredState") != "Active" || field(p, "spec", "system", "targetRef") != set.GetName() ||
-		field(p, "status", "publication", "targetUID") != string(set.GetUID()) ||
-		field(p, "spec", "system", "source", "serviceAccount") != b.Account ||
-		field(p, "spec", "system", "source", "application") != b.Application ||
-		field(p, "spec", "system", "source", "namespaceType") != b.NamespaceType {
-		return denied
-	}
-	caps, _, _ := unstructured.NestedStringSlice(p.Object, "spec", "system", "capabilities")
-	allowed := false
-	for _, c := range caps {
-		if c == capability {
-			allowed = true
-		}
-	}
-	gen, _, _ := unstructured.NestedInt64(p.Object, "status", "observedGeneration")
-	ids, _, _ := unstructured.NestedStringMap(p.Object, "status", "identities")
-	count, _, _ := unstructured.NestedInt64(p.Object, "status", "matchedInstances")
-	targetGen, found, err := unstructured.NestedInt64(p.Object, "status", "observedTargetGeneration")
-	if !allowed || err != nil || !found || targetGen <= 0 || targetGen != set.GetGeneration() ||
-		gen <= 0 || gen != p.GetGeneration() ||
-		field(p, "status", "phase") != "Applied" || count != int64(len(ids)) || ids[b.Namespace] != b.digest() {
-		return denied
-	}
-	if b.NamespaceType == "Platform" && (field(p, "spec", "system", "source", "namespace") != b.Namespace || field(p, "status", "publication", "sourceDigest") != ids[b.Namespace]) {
-		return denied
-	}
-	return nil
-}
-
 func single(values []string) string {
 	if len(values) != 1 {
 		return ""
@@ -113,24 +49,19 @@ func single(values []string) string {
 	return values[0]
 }
 
-// Mesh names alone survive same-name recreation. Require a second, pod-bound
-// proof and walk the live controller chain before comparing the publication.
+// Linkerd authorizes the operation. Match the pod-bound token to the peer
+// before deriving any user context or accepting a lifecycle event.
 func (v verifier) resolve(ctx context.Context, peer, bearer, capability string) (*kubesphere.User, error) {
-	b := binding{Account: "system-frontend", NamespaceType: "UserSpace", Application: "olares-app"}
-	workload, policy := "olares-app-deployment", "desktop-secret-workspace"
-	if peer == eventPeer {
-		if capability != "user-create" && capability != "user-delete" {
-			return nil, denied
-		}
-		b = binding{Namespace: "os-framework", NamespaceType: "Platform", Application: "tapr-sysevent", Account: "tapr-sysevent", Owner: "platform"}
-		workload, policy = b.Application, "sysevent-secret-users"
-	} else {
-		if capability == "user-create" || capability == "user-delete" {
-			return nil, denied
-		}
-		b.Owner = strings.TrimSuffix(strings.TrimPrefix(peer, "system-frontend.user-space-"), peerSuffix)
-		b.Namespace = "user-space-" + b.Owner
-		if len(validation.IsDNS1123Label(b.Owner)) != 0 || peer != b.Account+"."+b.Namespace+peerSuffix {
+	account, namespace, workload := "tapr-sysevent", "os-framework", "tapr-sysevent"
+	event := capability == "user-create" || capability == "user-delete"
+	if event != (peer == eventPeer) {
+		return nil, denied
+	}
+	var owner string
+	if !event {
+		owner = strings.TrimSuffix(strings.TrimPrefix(peer, "system-frontend.user-space-"), peerSuffix)
+		account, namespace, workload = "system-frontend", "user-space-"+owner, "olares-app-deployment"
+		if len(validation.IsDNS1123Label(namespace)) != 0 || len(validation.IsDNS1123Label(owner)) != 0 || peer != account+"."+namespace+peerSuffix {
 			return nil, denied
 		}
 	}
@@ -146,66 +77,73 @@ func (v verifier) resolve(ctx context.Context, peer, bearer, capability string) 
 	podName := single(principal.Extra["authentication.kubernetes.io/pod-name"])
 	podUID := single(principal.Extra["authentication.kubernetes.io/pod-uid"])
 	if !review.Status.Authenticated || review.Status.Error != "" || single(review.Status.Audiences) != vaultAudience ||
-		principal.Username != "system:serviceaccount:"+b.Namespace+":"+b.Account || principal.UID == "" || podName == "" || podUID == "" {
+		principal.Username != "system:serviceaccount:"+namespace+":"+account || principal.UID == "" || podName == "" || podUID == "" {
 		return nil, denied
 	}
-	b.AccountUID = types.UID(principal.UID)
 	opt := meta.GetOptions{}
-	ns, err := v.kube.CoreV1().Namespaces().Get(ctx, b.Namespace, opt)
+	ns, err := v.kube.CoreV1().Namespaces().Get(ctx, namespace, opt)
 	if err != nil {
 		return nil, err
 	}
 	if ns.UID == "" || ns.DeletionTimestamp != nil || ns.Status.Phase != v1.NamespaceActive {
 		return nil, denied
 	}
-	b.NamespaceUID = ns.UID
-	pod, err := v.kube.CoreV1().Pods(b.Namespace).Get(ctx, podName, opt)
+	pod, err := v.kube.CoreV1().Pods(namespace).Get(ctx, podName, opt)
 	if err != nil {
 		return nil, err
 	}
 	rsRef := meta.GetControllerOf(pod)
-	if string(pod.UID) != podUID || pod.DeletionTimestamp != nil || pod.Spec.ServiceAccountName != b.Account || pod.Spec.HostNetwork ||
-		rsRef == nil || rsRef.Kind != "ReplicaSet" || rsRef.UID == "" {
+	if string(pod.UID) != podUID || pod.DeletionTimestamp != nil || pod.Spec.ServiceAccountName != account || pod.Spec.HostNetwork ||
+		rsRef == nil || rsRef.APIVersion != "apps/v1" || rsRef.Kind != "ReplicaSet" || rsRef.UID == "" {
 		return nil, denied
 	}
-	rs, err := v.kube.AppsV1().ReplicaSets(b.Namespace).Get(ctx, rsRef.Name, opt)
+	rs, err := v.kube.AppsV1().ReplicaSets(namespace).Get(ctx, rsRef.Name, opt)
 	if err != nil {
 		return nil, err
 	}
 	ref := meta.GetControllerOf(rs)
-	if rs.UID != rsRef.UID || rs.DeletionTimestamp != nil || ref == nil || ref.Kind != "Deployment" || ref.Name != workload || ref.UID == "" {
+	if rs.UID != rsRef.UID || rs.DeletionTimestamp != nil || ref == nil || ref.APIVersion != "apps/v1" || ref.Kind != "Deployment" || ref.Name != workload || ref.UID == "" {
 		return nil, denied
 	}
-	d, err := v.kube.AppsV1().Deployments(b.Namespace).Get(ctx, workload, opt)
+	d, err := v.kube.AppsV1().Deployments(namespace).Get(ctx, workload, opt)
 	if err != nil {
 		return nil, err
 	}
-	if d.UID != ref.UID || d.DeletionTimestamp != nil || d.Spec.Template.Spec.ServiceAccountName != b.Account || d.Spec.Template.Annotations["linkerd.io/inject"] != "enabled" {
+	if d.UID != ref.UID || d.DeletionTimestamp != nil || d.Spec.Template.Spec.HostNetwork || d.Spec.Template.Spec.ServiceAccountName != account || d.Spec.Template.Annotations["linkerd.io/inject"] != "enabled" {
 		return nil, denied
 	}
-	b.WorkloadUID, b.InstallationUID = d.UID, d.UID
-	var user *kubesphere.User
-	if peer != eventPeer {
-		app, err := v.objects.Resource(schema.GroupVersionResource{Group: "app.bytetrade.io", Version: "v1alpha1", Resource: "applications"}).Get(ctx, b.Namespace+"-"+b.Application, opt)
-		if err != nil {
-			return nil, err
-		}
-		system, _, _ := unstructured.NestedBool(app.Object, "spec", "isSysApp")
-		if !system || app.GetUID() == "" || app.GetDeletionTimestamp() != nil || field(app, "spec", "deployment") != workload || field(app, "spec", "owner") != b.Owner || field(app, "spec", "namespace") != b.Namespace || field(app, "spec", "name") != b.Application ||
-			app.GetAnnotations()["access.olares.io/account-uid"] != principal.UID || app.GetAnnotations()["access.olares.io/workload-uid"] != string(d.UID) {
-			return nil, denied
-		}
-		b.InstallationUID = app.GetUID()
-		user, err = v.user(ctx, b.Owner)
-		if err != nil {
-			return nil, err
-		}
-		if user.DeletionTimestamp != nil || user.UID == "" || user.Name != b.Owner || user.Spec.Email == "" ||
-			ns.Labels["access.olares.io/tenant-uid"] != string(user.UID) || ns.Labels["bytetrade.io/ns-owner"] != b.Owner || ns.Labels["bytetrade.io/ns-type"] != "user-space" {
-			return nil, denied
-		}
+	if event {
+		return nil, nil
 	}
-	return user, v.published(ctx, b, policy, capability)
+	app, err := v.objects.Resource(schema.GroupVersionResource{Group: "app.bytetrade.io", Version: "v1alpha1", Resource: "applications"}).Get(ctx, namespace+"-olares-app", opt)
+	if err != nil {
+		return nil, err
+	}
+	system, _, _ := unstructured.NestedBool(app.Object, "spec", "isSysApp")
+	if !system || app.GetUID() == "" || app.GetDeletionTimestamp() != nil ||
+		field(app, "spec", "deployment") != workload || field(app, "spec", "owner") != owner ||
+		field(app, "spec", "namespace") != namespace || field(app, "spec", "name") != "olares-app" ||
+		app.GetAnnotations()["access.olares.io/account-uid"] != principal.UID ||
+		app.GetAnnotations()["access.olares.io/workload-uid"] != string(d.UID) {
+		return nil, denied
+	}
+	return v.tenant(ctx, owner, ns)
+}
+
+func (v verifier) tenant(ctx context.Context, owner string, ns *v1.Namespace) (*kubesphere.User, error) {
+	if ns.Name != "user-space-"+owner || ns.UID == "" || ns.DeletionTimestamp != nil || ns.Status.Phase != v1.NamespaceActive ||
+		ns.Labels["bytetrade.io/ns-owner"] != owner || ns.Labels["bytetrade.io/ns-type"] != "user-space" {
+		return nil, denied
+	}
+	user, err := v.user(ctx, owner)
+	if err != nil {
+		return nil, err
+	}
+	if user == nil || user.DeletionTimestamp != nil || user.UID == "" || user.Name != owner || user.Spec.Email == "" ||
+		ns.Labels["access.olares.io/tenant-uid"] != string(user.UID) {
+		return nil, denied
+	}
+	return user, nil
 }
 
 func reject(c *fiber.Ctx, err error) error {
@@ -238,23 +176,31 @@ func (v verifier) guard(path, capability string, next fiber.Handler) fiber.Handl
 				return reject(c, denied)
 			}
 		}
-		if len(h.PeekAll("Content-Encoding")) != 0 || (!event && !validWorkspaceBody(c.BodyRaw(), capability)) {
+		if len(h.PeekAll("Content-Encoding")) != 0 {
 			return reject(c, denied)
 		}
 		if peer == integrationPeer {
-			if (capability != "list" && capability != "retrieve") || len(h.PeekAll("X-Bfl-User")) != 1 || len(validation.IsDNS1123Label(c.Get("X-Bfl-User"))) != 0 || len(h.PeekAll("Authorization")) != 0 {
+			// Integration authenticates the upstream operation. Constrain its
+			// delegation to a live tenant and the credential types it consumes.
+			owner := c.Get("X-Bfl-User")
+			if len(h.PeekAll("X-Bfl-User")) != 1 || len(validation.IsDNS1123Label(owner)) != 0 ||
+				len(validation.IsDNS1123Label("user-space-"+owner)) != 0 || len(h.PeekAll("Authorization")) != 0 ||
+				!validWorkspaceBody(c.BodyRaw(), capability, owner) {
 				return reject(c, denied)
 			}
-			u, err := v.user(ctx, c.Get("X-Bfl-User"))
+			ns, err := v.kube.CoreV1().Namespaces().Get(ctx, "user-space-"+owner, meta.GetOptions{})
 			if err != nil {
 				return reject(c, err)
 			}
-			if u.DeletionTimestamp != nil || u.UID == "" || u.Name != c.Get("X-Bfl-User") || u.Spec.Email == "" {
-				return reject(c, denied)
+			u, err := v.tenant(ctx, owner, ns)
+			if err != nil {
+				return reject(c, err)
 			}
+			c.Locals(infisical.IntegrationReadKey{}, true)
 			return middleware.WithVaultUser(c, u, next)
 		}
-		if len(h.PeekAll("X-Bfl-User")) != 0 || len(h.PeekAll("Authorization")) != 1 {
+		if len(h.PeekAll("X-Bfl-User")) != 0 || len(h.PeekAll("Authorization")) != 1 ||
+			(!event && !validWorkspaceBody(c.BodyRaw(), capability, "")) {
 			return reject(c, denied)
 		}
 		user, err := v.resolve(ctx, peer, c.Get("Authorization"), capability)
@@ -270,7 +216,7 @@ func (v verifier) guard(path, capability string, next fiber.Handler) fiber.Handl
 }
 
 // Use a closed schema. The workspace and tenant never come from the body.
-func validWorkspaceBody(body []byte, op string) bool {
+func validWorkspaceBody(body []byte, op, delegate string) bool {
 	var args map[string]string
 	if json.Unmarshal(body, &args) != nil || args == nil {
 		return false
@@ -288,6 +234,18 @@ func validWorkspaceBody(body []byte, op string) bool {
 			}
 		default:
 			return false
+		}
+	}
+	if delegate != "" {
+		if args["env"] != "prod" || (op != "list" && op != "retrieve") {
+			return false
+		}
+		if op == "retrieve" {
+			key := args["name"]
+			backup, ok := strings.CutPrefix(key, "settings-backup-")
+			cookie, forOwner := strings.CutSuffix(key, ":"+delegate)
+			domain, isCookie := strings.CutPrefix(cookie, "cookie:")
+			return infisical.IntegrationAccount(key) || (ok && backup != "") || (forOwner && isCookie && domain != "")
 		}
 	}
 	if op == "list" {
