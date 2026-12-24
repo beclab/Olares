@@ -11,12 +11,14 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"time"
 
 	"dario.cat/mergo"
 	"github.com/Masterminds/semver/v3"
 	"github.com/beclab/Olares/framework/app-service/pkg/appcfg"
+	"github.com/beclab/Olares/framework/app-service/pkg/applifecycle/domain"
 	"github.com/beclab/Olares/framework/app-service/pkg/constants"
 	"github.com/beclab/Olares/framework/app-service/pkg/kubesphere"
 	"github.com/beclab/Olares/framework/app-service/pkg/security"
@@ -24,6 +26,7 @@ import (
 	"github.com/beclab/Olares/framework/app-service/pkg/utils"
 	"github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
 	sysv1alpha1 "github.com/beclab/api/api/sys.bytetrade.io/v1alpha1"
+	appclient "github.com/beclab/api/pkg/generated/clientset/versioned/typed/app.bytetrade.io/v1alpha1"
 	"github.com/beclab/oac"
 	"github.com/go-viper/mapstructure/v2"
 	"helm.sh/helm/v3/pkg/action"
@@ -1418,86 +1421,131 @@ type portKey struct {
 	protocol string
 }
 
-func genPort(protos []string) (int32, error) {
-	exposePort := int32(rand.IntnRange(46800, 50000))
-	for _, proto := range protos {
-		if !utils.IsPortAvailable(proto, int(exposePort)) {
-			return 0, fmt.Errorf("failed to allocate an available port after 5 attempts")
+const (
+	firstExposePort = 46800
+	exposePortCount = 50000 - firstExposePort
+)
+
+func portProtocols(protocol string) []string {
+	// The manifest omits a dual protocol, while the Application CRD
+	// defaults it to the literal "tcp/udp".
+	if protocol == "" || strings.EqualFold(protocol, "tcp/udp") {
+		return []string{"tcp", "udp"}
+	}
+	return []string{strings.ToLower(protocol)}
+}
+
+func usedExposePorts(ctx context.Context, client appclient.AppV1alpha1Interface, ports []appcfg.ServicePort) (sets.Set[portKey], error) {
+	used := sets.New[portKey]()
+	record := func(ports []appcfg.ServicePort) {
+		for _, p := range ports {
+			if p.ExposePort == 0 {
+				continue
+			}
+			for _, proto := range portProtocols(p.Protocol) {
+				used.Insert(portKey{p.ExposePort, proto})
+			}
 		}
 	}
-	return exposePort, nil
+	record(ports)
+
+	// An install or upgrade persists its ports before Helm publishes the
+	// Application. Read managers first to cover that handoff.
+	managers, err := client.ApplicationManagers().List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("list application managers for port allocation: %w", err)
+	}
+	for i := range managers.Items {
+		am := &managers.Items[i]
+		switch am.Status.State {
+		case v1alpha1.Pending, v1alpha1.Downloading, v1alpha1.Installing, v1alpha1.Initializing,
+			v1alpha1.UpgradePending, v1alpha1.UpgradeDownloading, v1alpha1.Upgrading:
+		default:
+			// Upgrade submission writes the new config before the runner
+			// moves the manager out of its previous state.
+			if !domain.OperationRequestPending(am, v1alpha1.UpgradeOp) {
+				continue
+			}
+		}
+		var cfg struct{ Ports []appcfg.ServicePort }
+		if err := json.Unmarshal([]byte(am.Spec.Config), &cfg); err != nil {
+			return nil, fmt.Errorf("read ports of application manager %q: %w", am.Name, err)
+		}
+		record(cfg.Ports)
+	}
+	apps, err := client.Applications().List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("list applications for port allocation: %w", err)
+	}
+	for i := range apps.Items {
+		record(apps.Items[i].Spec.Ports)
+	}
+	return used, nil
+}
+
+// A TCP dial from a meshed Pod can succeed at the outbound proxy even
+// when the host has no listener. Allocate from the platform's port pool.
+func allocateExposePort(used sets.Set[portKey], protocol string) (int32, error) {
+	if protocol != "" && protocol != "tcp" && protocol != "udp" {
+		return 0, fmt.Errorf("unsupported expose port protocol %q", protocol)
+	}
+	protocols := portProtocols(protocol)
+	start := rand.Intn(exposePortCount)
+candidate:
+	for i := 0; i < exposePortCount; i++ {
+		port := int32(firstExposePort + (start+i)%exposePortCount)
+		for _, proto := range protocols {
+			if used.Has(portKey{port, proto}) {
+				continue candidate
+			}
+		}
+		for _, proto := range protocols {
+			used.Insert(portKey{port, proto})
+		}
+		return port, nil
+	}
+	return 0, fmt.Errorf("no available application port for %s in %d-%d",
+		strings.Join(protocols, "/"), firstExposePort, firstExposePort+exposePortCount-1)
 }
 
 // SetExposePorts sets expose ports for app config.
 func SetExposePorts(ctx context.Context, appConfig *appcfg.ApplicationConfig, prevPortsMap map[string]int32) error {
-	existPorts := make(map[portKey]struct{})
+	if len(appConfig.Ports) == 0 {
+		return nil
+	}
 	client, err := utils.GetClient()
 	if err != nil {
 		return err
 	}
-	apps, err := client.AppV1alpha1().Applications().List(ctx, metav1.ListOptions{})
-	if err != nil {
-		return err
-	}
+	return setExposePorts(ctx, client.AppV1alpha1(), appConfig, prevPortsMap)
+}
 
-	for _, app := range apps.Items {
-		for _, p := range app.Spec.Ports {
-			protos := []string{p.Protocol}
-			if p.Protocol == "" {
-				protos = []string{"tcp", "udp"}
-			}
-			for _, proto := range protos {
-				key := portKey{
-					port:     p.ExposePort,
-					protocol: proto,
-				}
-				existPorts[key] = struct{}{}
-			}
+func setExposePorts(ctx context.Context, client appclient.AppV1alpha1Interface, appConfig *appcfg.ApplicationConfig, prevPortsMap map[string]int32) error {
+	ports := slices.Clone(appConfig.Ports)
+	// Preserve upgrade assignments and account for fixed ports regardless of
+	// manifest order before assigning any new ports.
+	for i, p := range ports {
+		if previous := prevPortsMap[p.Name]; p.Name != "" && previous != 0 {
+			ports[i].ExposePort = previous
 		}
 	}
-	klog.Infof("existPorts: %v", existPorts)
 
-	for i := range appConfig.Ports {
-		port := &appConfig.Ports[i]
-
-		// For upgrade: if port with same name exists in prevPortsMap, preserve its ExposePort
-		if prevPortsMap != nil && port.Name != "" {
-			if prevExposePort, exists := prevPortsMap[port.Name]; exists && prevExposePort != 0 {
-				klog.Infof("preserving ExposePort %d for port %s from previous config", prevExposePort, port.Name)
-				port.ExposePort = prevExposePort
+	if slices.ContainsFunc(ports, func(p appcfg.ServicePort) bool { return p.ExposePort == 0 }) {
+		used, err := usedExposePorts(ctx, client, ports)
+		if err != nil {
+			return err
+		}
+		for i, p := range ports {
+			if p.ExposePort != 0 {
 				continue
 			}
-		}
-
-		if port.ExposePort == 0 {
-			var exposePort int32
-			protos := []string{port.Protocol}
-			if port.Protocol == "" {
-				protos = []string{"tcp", "udp"}
-			}
-
-			for i := 0; i < 5; i++ {
-				exposePort, err = genPort(protos)
-				if err != nil {
-					continue
-				}
-				for _, proto := range protos {
-					key := portKey{port: exposePort, protocol: proto}
-					if _, ok := existPorts[key]; !ok && err == nil {
-						break
-					}
-				}
-			}
-			for _, proto := range protos {
-				key := portKey{port: exposePort, protocol: proto}
-				if _, ok := existPorts[key]; ok || err != nil {
-					return fmt.Errorf("%d port is not available", key.port)
-				}
-				existPorts[key] = struct{}{}
-				port.ExposePort = exposePort
+			ports[i].ExposePort, err = allocateExposePort(used, p.Protocol)
+			if err != nil {
+				return fmt.Errorf("allocate port %q: %w", p.Name, err)
 			}
 		}
 	}
+	copy(appConfig.Ports, ports)
 
 	// add exposePort to tailscale acls
 	for i := range appConfig.Ports {
@@ -1510,7 +1558,6 @@ func SetExposePorts(ctx context.Context, appConfig *appcfg.ApplicationConfig, pr
 			})
 		}
 	}
-	klog.Infof("appConfig.TailScale: %v", appConfig.TailScale)
 	return nil
 }
 
