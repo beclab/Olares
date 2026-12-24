@@ -490,6 +490,21 @@ spec:
             - mountPath: /www
               name: www-dir
 
+        - name: check-desktop-access
+          image: beclab/app-service@sha256:48024db8b4d10b7b6bad190be8cb8fe3dd799c11839c21b048ad36808b1f5b29
+          imagePullPolicy: IfNotPresent
+          command: ["/wait-access", "desktop"]
+          env:
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+          securityContext:
+            runAsNonRoot: true
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
       containers:
         - name: olares-app
           image: beclab/docker-nginx-headers-more:ubuntu-v0.1.0

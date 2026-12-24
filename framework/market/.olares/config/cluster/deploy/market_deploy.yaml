@@ -150,12 +150,21 @@ spec:
           image: owncloudci/wait-for:latest
           imagePullPolicy: IfNotPresent
           name: check-auth
-        - args:
-          - -it
-          - app-service.os-framework.svc.cluster.local:6755
-          image: owncloudci/wait-for:latest
+        - name: check-market-access
+          image: beclab/app-service@sha256:48024db8b4d10b7b6bad190be8cb8fe3dd799c11839c21b048ad36808b1f5b29
           imagePullPolicy: IfNotPresent
-          name: check-appservice
+          command: ["/wait-access", "market"]
+          env:
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+          securityContext:
+            runAsNonRoot: true
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
       containers:
       - name: appstore-backend
         image: beclab/market-backend:v0.6.148
