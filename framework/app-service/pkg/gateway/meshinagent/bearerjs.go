@@ -2,11 +2,14 @@ package meshinagent
 
 import "fmt"
 
+// SharedHostsHeader identifies a complete, durable HTTP authorization projection.
+const SharedHostsHeader = "# olares-shared-hosts-v1\n"
+
 func httpBearerJS() string {
 	return fmt.Sprintf(`var fs = require('fs');
 const JWT_PATH = '%s';
 const AUTH_HOSTS_FILE = '%s';
-const FRESH_HOSTS = true;
+const HOSTS_HEADER = %q;
 const CACHE_TTL_MS = 5000;
 let cachedAuthHosts = null;
 let cachedAuthMtimeMs = 0;
@@ -14,16 +17,13 @@ let cachedAuthAtMs = 0;
 function nowMs() { return Date.now(); }
 function normalizeHost(v) { return (v || '').toString().trim().toLowerCase().replace(/:80$/, '').replace(/\.$/, ''); }
 `+authFunctions+`export default {readJWT,callerJwt,authDeny};
-`, JWTSecretMountPath+"/token", HostsMountPath+"/"+SharedHostsFileName)
+`, JWTSecretMountPath+"/token", HostsMountPath+"/"+SharedHostsFileName, SharedHostsHeader)
 }
 
-// Never renew expired host permissions on a failed projection read.
+// Reject unreadable, legacy or incomplete HTTP projections.
 const authFunctions = `function parseHosts(content) {
   const out = Object.create(null);
-  if (FRESH_HOSTS) {
-    const lease = /^# expires-ms=(\d+)\n/.exec(content);
-    if (!lease || Number(lease[1]) <= nowMs()) { return out; }
-  }
+  if (HOSTS_HEADER && !content.startsWith(HOSTS_HEADER)) { return out; }
   const lines = content.split(/\r?\n/);
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i].trim().toLowerCase();
@@ -112,7 +112,7 @@ const JWT_PATH = '%s';
 const AUTH_HOSTS_FILE = '%s';
 const TLS_HOSTS_FILE = '%s';
 const TERMINATE = '127.0.0.1:%d';
-const FRESH_HOSTS = false;
+const HOSTS_HEADER = '';
 const CACHE_TTL_MS = 5000;
 const REAL_CERT = '%s/tls.crt';
 const REAL_KEY = '%s/tls.key';

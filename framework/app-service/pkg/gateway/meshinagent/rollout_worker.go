@@ -184,7 +184,7 @@ func (w *RolloutWorker) EnqueueAppRollout(ctx context.Context, app *appv1alpha1.
 		edges = strings.TrimSpace(app.Annotations[AnnotDecideEdges])
 	}
 	if HTTPOnly() && inject {
-		readyEpoch += "/shared-http"
+		readyEpoch += "/shared-http-v1"
 	}
 	fp := RolloutFingerprint(inject, edges, readyEpoch)
 	// A previous upgrade may have completed while an older admission
