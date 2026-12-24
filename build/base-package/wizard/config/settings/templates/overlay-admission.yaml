@@ -1,0 +1,117 @@
+# The fixed MAC allocator persists an instance index on Application and uses
+# blockOwnerDeletion on the allocation. It never owns the Application lifecycle.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata: {name: olares-overlay-application}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [app.bytetrade.io]
+        apiVersions: ["*"]
+        resources: [applications]
+        operations: [UPDATE]
+  matchConditions:
+    - name: allocator
+      expression: "request.userInfo.username == 'system:serviceaccount:os-framework:app-admission'"
+  variables:
+    - name: finalizers
+      expression: "has(oldObject.metadata.finalizers) ? oldObject.metadata.finalizers : []"
+    - name: claim
+      expression: "'app.bytetrade.io/overlay-mac-claim'"
+    - name: index
+      expression: "'overlayMacvlanMacByInstance'"
+  validations:
+    - expression: >-
+        !has(oldObject.metadata.deletionTimestamp) &&
+        oldObject.spec.settings.enableOverlayGateway == 'true' &&
+        object.metadata.finalizers == (variables.claim in variables.finalizers ?
+          variables.finalizers : variables.finalizers + [variables.claim])
+      reason: Forbidden
+      message: Only enabled applications may acquire the overlay finalizer.
+    - expression: >-
+        ['annotations', 'labels', 'ownerReferences'].all(k,
+          (k in object.metadata) == (k in oldObject.metadata) &&
+          (!(k in object.metadata) || object.metadata[k] == oldObject.metadata[k]))
+      reason: Forbidden
+      message: Overlay admission cannot change application metadata.
+    - expression: >-
+        size(object.spec) == size(oldObject.spec) &&
+        oldObject.spec.all(k, k == 'settings' || (k in object.spec && object.spec[k] == oldObject.spec[k])) &&
+        oldObject.spec.settings.all(k, k in object.spec.settings &&
+          (k == variables.index || object.spec.settings[k] == oldObject.spec.settings[k])) &&
+        object.spec.settings.all(k, k == variables.index || k in oldObject.spec.settings)
+      reason: Forbidden
+      message: Overlay admission may only persist the per-instance MAC index.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata: {name: olares-overlay-application}
+spec:
+  policyName: olares-overlay-application
+  validationActions: [Deny]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata: {name: olares-overlay-lease}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [coordination.k8s.io]
+        apiVersions: ["v1"]
+        resources: [leases]
+        operations: [CREATE, UPDATE]
+  matchConditions:
+    - name: allocator
+      expression: "request.userInfo.username == 'system:serviceaccount:os-framework:app-admission'"
+  validations:
+    - expression: >-
+        request.namespace == 'os-framework' &&
+        object.metadata.name.matches('^overlay-mac-02[0-9a-f]{10}$') &&
+        size(object.metadata.ownerReferences) == 1 &&
+        object.metadata.ownerReferences.all(o, o.kind == 'Application' &&
+          o.apiVersion == 'app.bytetrade.io/v1alpha1' &&
+          o.uid == object.metadata.labels['app.bytetrade.io/overlay-mac-application-uid']) &&
+        !has(object.metadata.finalizers) &&
+        (oldObject == null || (oldObject.metadata.ownerReferences == object.metadata.ownerReferences &&
+          oldObject.metadata.labels == object.metadata.labels))
+      reason: Forbidden
+      message: Only application-owned fixed MAC leases may be reserved.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata: {name: olares-overlay-lease}
+spec:
+  policyName: olares-overlay-lease
+  validationActions: [Deny]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: olares-overlay-application}
+rules:
+  - apiGroups: [app.bytetrade.io]
+    resources: [applications, applications/finalizers]
+    verbs: [update]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: olares-overlay-application}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: olares-overlay-application}
+subjects:
+  - {kind: ServiceAccount, name: app-admission, namespace: os-framework}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: olares-overlay-lease, namespace: os-framework}
+rules:
+  - apiGroups: [coordination.k8s.io]
+    resources: [leases]
+    verbs: [get, create, update]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: olares-overlay-lease, namespace: os-framework}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: olares-overlay-lease}
+subjects:
+  - {kind: ServiceAccount, name: app-admission, namespace: os-framework}
