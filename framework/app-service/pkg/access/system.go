@@ -72,6 +72,17 @@ func sameObject(live, pinned *unstructured.Unstructured, kind string) bool {
 		live.GetUID() == pinned.GetUID()
 }
 
+// An identity change must first withdraw the old binding. The projection
+// clears identities only after reading back the removal. Platform callers
+// also have an immutable enrollment that requires explicit replacement.
+func (i Instance) enrolled(policy *unstructured.Unstructured) bool {
+	if i.NamespaceType == "Platform" {
+		return i.Digest() == stringAt(policy, "status", "publication", "sourceDigest")
+	}
+	previous, found, err := unstructured.NestedString(policy.Object, "status", "identities", i.Namespace)
+	return err == nil && (!found || previous == i.Digest())
+}
+
 // SystemScope resolves a reviewed system policy against complete snapshots.
 // This is a candidate scope only. The receiver, endpoints, mesh coverage
 // and user proof must be checked separately before enabling traffic.
@@ -104,9 +115,9 @@ func (r SystemRelease) SystemScope(set, policy *unstructured.Unstructured, regis
 		}
 		valid := i.NamespaceType == "UserSpace" && i.Namespace == "user-space-"+i.Owner
 		if i.NamespaceType == "Platform" {
-			valid = i.Owner == "platform" && i.Namespace == source.Namespace && i.Digest() == stringAt(policy, "status", "publication", "sourceDigest")
+			valid = i.Owner == "platform" && i.Namespace == source.Namespace
 		}
-		if valid && i.NamespaceType == source.NamespaceType &&
+		if valid && i.enrolled(policy) && i.NamespaceType == source.NamespaceType &&
 			i.Application == source.Application && i.Account == source.Account {
 			callers = append(callers, i)
 		}

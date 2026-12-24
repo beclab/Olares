@@ -16,9 +16,10 @@ import (
 )
 
 const (
-	WorkloadKey    = Group + "/workload-uid"
-	AccountKey     = Group + "/account-uid"
-	AccountNameKey = Group + "/account-name"
+	WorkloadKey        = Group + "/workload-uid"
+	AccountKey         = Group + "/account-uid"
+	AccountNameKey     = Group + "/account-name"
+	AppServiceJWKSPort = 8444
 )
 
 type ReservedWorkload struct {
@@ -250,6 +251,11 @@ func (r Registry) Receiver(ctx context.Context, set *unstructured.Unstructured, 
 		if err != nil {
 			return zero, err
 		}
+	}
+	// Check the resolved port so an alias or a named target cannot attach
+	// an HTTP capability to the authenticated public key listener.
+	if ns == "os-framework" && w.Instance.Account == "app-service-runtime" && target == AppServiceJWKSPort {
+		return zero, fmt.Errorf("reserved JWKS listener")
 	}
 	if target < 1 || target > 65535 || opaquePort(w.Template.Annotations["config.linkerd.io/opaque-ports"], target) {
 		return zero, fmt.Errorf("invalid HTTP listener")
