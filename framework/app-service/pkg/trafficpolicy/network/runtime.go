@@ -28,6 +28,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
@@ -56,7 +57,40 @@ type executor struct {
 	state   networkState
 }
 
+// The admission plugin observes the Helm objects asynchronously. A successful
+// dry run is not proof of enforcement, nor is a denial from another policy.
+func waitForWriter(ctx context.Context, k kubernetes.Interface, interval, timeout time.Duration) error {
+	probe := &net.NetworkPolicy{ObjectMeta: meta.ObjectMeta{Name: "olares-guard-probe", Namespace: ControlNamespace}}
+	api := k.NetworkingV1().NetworkPolicies(probe.Namespace)
+	err := wait.PollUntilContextTimeout(ctx, interval, timeout, true, func(ctx context.Context) (bool, error) {
+		result, err := api.Create(ctx, probe, meta.CreateOptions{DryRun: []string{meta.DryRunAll}})
+		switch {
+		case apierrors.IsForbidden(err):
+			if strings.Contains(err.Error(), "ValidatingAdmissionPolicy '"+Guard+"' with binding '"+Guard+"' denied request:") {
+				return true, nil
+			}
+		case err == nil:
+			if result == nil || result.Name != probe.Name || result.Namespace != probe.Namespace {
+				return false, errors.New("write guard accepted an invalid policy with an unexpected dry-run response")
+			}
+			return false, nil
+		case apierrors.IsTooManyRequests(err), apierrors.IsTimeout(err), apierrors.IsServerTimeout(err), apierrors.IsServiceUnavailable(err):
+			return false, nil
+		}
+		return false, err
+	})
+	if err != nil {
+		return fmt.Errorf("write guard not active: %w", err)
+	}
+	return nil
+}
+
 func Run(ctx context.Context, cfg *rest.Config, id Identity, probeAddress string) error {
+	return RunWithProjection(ctx, cfg, id, probeAddress, nil)
+}
+
+// RunWithProjection starts both writers only after the admission guard is active.
+func RunWithProjection(ctx context.Context, cfg *rest.Config, id Identity, probeAddress string, project func(context.Context)) error {
 	if id.Installation == "" || id.Account == "" || id.Revision == "" || id.HelmInstaller == "" || id.JWKS <= 0 || id.JWKS > 65535 {
 		return fmt.Errorf("invalid executor configuration")
 	}
@@ -87,15 +121,8 @@ func Run(ctx context.Context, cfg *rest.Config, id Identity, probeAddress string
 		return err
 	}
 	e := executor{Identity: id, mesh: dc, catalog: c, kube: k, reader: r}
-	// No inventory is acknowledged until the API server rejects the executor's
-	// own invalid dry run. This also catches disabled admission plugins.
-	probe := &net.NetworkPolicy{ObjectMeta: meta.ObjectMeta{Name: "olares-guard-probe", Namespace: ControlNamespace}}
-	_, err = k.NetworkingV1().NetworkPolicies(probe.Namespace).Create(ctx, probe, meta.CreateOptions{DryRun: []string{meta.DryRunAll}})
-	if err == nil {
-		return fmt.Errorf("write guard accepted an invalid policy")
-	}
-	if !apierrors.IsForbidden(err) || !strings.Contains(err.Error(), Guard) {
-		return fmt.Errorf("write guard not active: %w", err)
+	if err := waitForWriter(ctx, k, time.Second, 45*time.Second); err != nil {
+		return err
 	}
 	ready := &readiness{}
 	server := &http.Server{Addr: probeAddress, Handler: ready, ReadHeaderTimeout: 3 * time.Second, WriteTimeout: 3 * time.Second, IdleTimeout: 10 * time.Second}
@@ -106,6 +133,9 @@ func Run(ctx context.Context, cfg *rest.Config, id Identity, probeAddress string
 	events := &namespaceQueue{wizardNamespace: id.WizardNamespace}
 	run, cancel := context.WithCancel(ctx)
 	defer cancel()
+	if project != nil {
+		go project(run)
+	}
 	for _, resource := range []schema.GroupVersionResource{
 		core.SchemeGroupVersion.WithResource("namespaces"), core.SchemeGroupVersion.WithResource("nodes"),
 		core.SchemeGroupVersion.WithResource("services"), net.SchemeGroupVersion.WithResource("networkpolicies"),
