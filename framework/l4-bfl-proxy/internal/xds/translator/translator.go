@@ -1059,6 +1059,12 @@ func translateRoute(routeIR *ir.HTTPRouteIR, clusterMap map[string]*ir.ClusterIR
 	}
 
 	if routeIR.DirectResponse != nil {
+		if contentType := routeIR.DirectResponse.ContentType; contentType != "" {
+			route.ResponseHeadersToAdd = []*corev3.HeaderValueOption{{
+				Header:       &corev3.HeaderValue{Key: "content-type", Value: contentType},
+				AppendAction: corev3.HeaderValueOption_OVERWRITE_IF_EXISTS_OR_ADD,
+			}}
+		}
 		route.Action = &routev3.Route_DirectResponse{
 			DirectResponse: &routev3.DirectResponseAction{
 				Status: routeIR.DirectResponse.Status,

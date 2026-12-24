@@ -18,6 +18,7 @@ type UserInfo struct {
 	Did               string
 	Zone              string
 	IsEphemeral       bool
+	WizardHandoffs    []string // Former guest names whose status polls belong to this creator.
 	AccessLevel       uint64
 	AllowCIDRs        []string
 	DenyAll           bool
@@ -107,6 +108,7 @@ func (r *Resources) DeepCopy() *Resources {
 	if r.Users != nil {
 		for _, u := range r.Users {
 			uc := *u
+			uc.WizardHandoffs = append([]string(nil), u.WizardHandoffs...)
 			uc.AllowCIDRs = append([]string(nil), u.AllowCIDRs...)
 			uc.AllowedDomains = append([]string(nil), u.AllowedDomains...)
 			uc.ServerNameDomains = append([]string(nil), u.ServerNameDomains...)
@@ -140,6 +142,7 @@ func (r *Resources) Sort() {
 		return r.Users[i].Name < r.Users[j].Name
 	})
 	for _, u := range r.Users {
+		sort.Strings(u.WizardHandoffs)
 		sort.Strings(u.AllowCIDRs)
 		sort.Strings(u.AllowedDomains)
 		sort.Strings(u.ServerNameDomains)

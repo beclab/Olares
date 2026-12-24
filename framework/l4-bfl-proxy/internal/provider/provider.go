@@ -24,6 +24,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/client-go/tools/cache"
 	"k8s.io/klog/v2"
 	ctrlcache "sigs.k8s.io/controller-runtime/pkg/cache"
@@ -36,6 +37,7 @@ const (
 
 	userAnnotationDid         = "bytetrade.io/did"
 	userAnnotationZone        = "bytetrade.io/zone"
+	userAnnotationTerminus    = "bytetrade.io/terminus-name"
 	userAnnotationWizard      = "bytetrade.io/wizard-status"
 	userAnnotationOwnerRole   = "bytetrade.io/owner-role"
 	userLauncherAccessLevel   = "bytetrade.io/launcher-access-level"
@@ -327,6 +329,7 @@ func (p *Provider) buildResources(ctx context.Context) (*message.Resources, erro
 	}
 	res.Users = users
 	if p.cfg != nil && p.cfg.EntryMTLS {
+		bindWizardHandoffs(userList, users)
 		res.EntryMTLS = p.loadEntryMTLS(ctx)
 		res.UnavailableEntryUsers = unavailableEntryUsers(userList, users)
 	}
@@ -339,6 +342,48 @@ func (p *Provider) buildResources(ctx context.Context) (*message.Resources, erro
 	}
 
 	return res, nil
+}
+
+// Rebuild from the same Created users and serving zones on every snapshot,
+// including cold starts. A handoff can only return a static response.
+func bindWizardHandoffs(users []iamv1alpha2.User, serving []*message.UserInfo) {
+	byName := make(map[string]*message.UserInfo, len(serving))
+	for _, info := range serving {
+		if !info.IsEphemeral && info.SSL != nil && info.SSL.Zone == info.Zone {
+			byName[info.Name] = info
+		}
+	}
+	bound := make(map[string]*iamv1alpha2.User, len(users))
+	for i := range users {
+		u := &users[i]
+		info := byName[u.Name]
+		if info == nil || info.Zone != getAnnotation(u, userAnnotationZone) ||
+			u.UID == "" || u.DeletionTimestamp != nil || u.CreationTimestamp.IsZero() ||
+			getAnnotation(u, userAnnotationIsEphemeral) != "false" || len(validation.IsDNS1123Label(u.Name)) != 0 {
+			continue
+		}
+		name, domain, ok := strings.Cut(getAnnotation(u, userAnnotationTerminus), "@")
+		if ok && name == u.Name && info.Zone == name+"."+domain && len(validation.IsDNS1123Subdomain(info.Zone)) == 0 {
+			bound[u.Name] = u
+		}
+	}
+	for _, guest := range bound {
+		status := getAnnotation(guest, userAnnotationWizard)
+		if (status != "wait_reset_password" && status != "completed") || getAnnotation(guest, userAnnotationOwnerRole) == userRoleOwner {
+			continue
+		}
+		creator := bound[getAnnotation(guest, userAnnotationCreator)]
+		// A deleted creator's replacement cannot inherit a guest by name.
+		if creator == nil || creator.Name == "cli" || creator.UID == guest.UID || !creator.CreationTimestamp.Before(&guest.CreationTimestamp) ||
+			getAnnotation(creator, userAnnotationWizard) != "completed" {
+			continue
+		}
+		if role := getAnnotation(creator, userAnnotationOwnerRole); role != userRoleOwner && role != "admin" {
+			continue
+		}
+		parent := byName[creator.Name]
+		parent.WizardHandoffs = append(parent.WizardHandoffs, guest.Name)
+	}
 }
 
 // An active owner's missing TLS configuration must not look like first-user
