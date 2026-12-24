@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/access"
+	"github.com/beclab/Olares/framework/app-service/pkg/trafficpolicy/telemetry"
 	apps "k8s.io/api/apps/v1"
 	authentication "k8s.io/api/authentication/v1"
 	core "k8s.io/api/core/v1"
@@ -128,7 +129,9 @@ func (c *runtimeController) liveFences(ctx context.Context, fences map[string]ac
 	return live, nil
 }
 
-func (c *runtimeController) Reconcile(ctx context.Context, key reconcile.Request) (reconcile.Result, error) {
+func (c *runtimeController) Reconcile(ctx context.Context, key reconcile.Request) (result reconcile.Result, err error) {
+	start := time.Now()
+	defer func() { telemetry.Observe("mesh", start, err != nil || key.Namespace != "" && result.RequeueAfter > 0) }()
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	a, err := c.authority(ctx)

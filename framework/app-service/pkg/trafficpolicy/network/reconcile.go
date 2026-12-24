@@ -11,6 +11,7 @@ import (
 
 	"github.com/beclab/Olares/framework/app-service/pkg/access"
 	"github.com/beclab/Olares/framework/app-service/pkg/security"
+	"github.com/beclab/Olares/framework/app-service/pkg/trafficpolicy/telemetry"
 	core "k8s.io/api/core/v1"
 	net "k8s.io/api/networking/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
@@ -171,6 +172,7 @@ func (p *Plan) apply(ctx context.Context, k kubernetes.Interface, list *net.Netw
 		}
 		if old == nil {
 			_, err = api.Create(ctx, want.DeepCopy(), meta.CreateOptions{FieldValidation: meta.FieldValidationStrict})
+			telemetry.Write("NetworkPolicy", "create", err)
 		} else {
 			old.Spec = want.Spec
 			if old.Labels == nil {
@@ -182,6 +184,7 @@ func (p *Plan) apply(ctx context.Context, k kubernetes.Interface, list *net.Netw
 			maps.Copy(old.Labels, want.Labels)
 			maps.Copy(old.Annotations, want.Annotations)
 			_, err = api.Update(ctx, old, meta.UpdateOptions{FieldValidation: meta.FieldValidationStrict})
+			telemetry.Write("NetworkPolicy", "update", err)
 		}
 		if err != nil {
 			return false, err
@@ -202,9 +205,9 @@ func (p *Plan) remove(ctx context.Context, k kubernetes.Interface, old *net.Netw
 	if err := p.check(ctx, k); err != nil {
 		return err
 	}
-	return k.NetworkingV1().NetworkPolicies(p.namespace.Name).Delete(ctx, old.Name, meta.DeleteOptions{
+	return telemetry.Write("NetworkPolicy", "delete", k.NetworkingV1().NetworkPolicies(p.namespace.Name).Delete(ctx, old.Name, meta.DeleteOptions{
 		Preconditions: &meta.Preconditions{UID: &old.UID, ResourceVersion: &old.ResourceVersion},
-	})
+	}))
 }
 
 var releaseCatalog = sync.OnceValues(Load)
