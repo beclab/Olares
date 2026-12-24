@@ -4,17 +4,19 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/constants"
 	"github.com/beclab/Olares/framework/app-service/pkg/helm"
+	"github.com/beclab/Olares/framework/app-service/pkg/security"
 	"github.com/beclab/Olares/framework/app-service/pkg/users/userspace"
-	"github.com/beclab/Olares/framework/app-service/pkg/users/userspace/templates"
 	"github.com/beclab/Olares/framework/app-service/pkg/utils"
+	apputils "github.com/beclab/Olares/framework/app-service/pkg/utils/app"
 	appv1alpha1 "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
 	iamv1alpha2 "github.com/beclab/api/iam/v1alpha2"
 
-	"helm.sh/helm/v3/pkg/storage/driver"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -46,96 +48,74 @@ func NewDeleter(client client.Client, config *rest.Config, user string) *Deleter
 	}
 }
 
+// A retry can run after the namespace controller removed Helm history
+// and namespaced RBAC. Only a live, matching tenant can still need Helm.
 func (d *Deleter) DeleteUserResource(ctx context.Context) error {
-	err := d.uninstallUserApps(ctx)
-	if err != nil {
-		klog.Infof("failed to uninstall user apps %v", err)
+	var user iamv1alpha2.User
+	if err := d.Get(ctx, client.ObjectKey{Name: d.user}, &user); err != nil {
 		return err
 	}
-
-	userspaceName := utils.UserspaceName(d.user)
-
-	actionCfg, settings, err := helm.InitConfig(d.k8sConfig, userspaceName)
-
+	if user.UID == "" || user.DeletionTimestamp == nil || !slices.Contains(user.Finalizers, security.UserFinalizer) {
+		return fmt.Errorf("user is not being deleted")
+	}
+	space, err := d.activeNamespace(ctx, utils.UserspaceName(d.user), user.UID)
 	if err != nil {
 		return err
 	}
-	d.helmCfg.ActionCfg = actionCfg
-	d.helmCfg.Settings = settings
-
-	err = d.uninstallSysApps(ctx)
+	system, err := d.activeNamespace(ctx, "user-system-"+d.user, user.UID)
 	if err != nil {
 		return err
 	}
-	err = d.clearLauncher(fmt.Sprintf("launcher-%s", d.user))
-	if err != nil {
+	if err := d.uninstallUserApps(ctx, user.UID); err != nil {
 		return err
 	}
-
-	err = d.deleteNamespace(ctx)
-	if err != nil {
-		klog.Errorf("failed to delete namespace %v", err)
-		return err
-	}
-	var globalRBD iamv1alpha2.GlobalRoleBinding
-	err = d.Get(ctx, types.NamespacedName{Name: d.user}, &globalRBD)
-	if err != nil && !apierrors.IsNotFound(err) {
-		klog.Errorf("failed to get globalrolebinding name: %s %v", d.user, err)
-		return err
-	}
-	if err == nil {
-		e := d.Delete(ctx, &globalRBD)
-		if e != nil && !apierrors.IsNotFound(e) {
-			klog.Errorf("failed to delete globalrolebinding name: %s %v", d.user, err)
-			return e
+	if space != nil {
+		actionCfg, settings, err := helm.InitConfig(d.k8sConfig, space.Name)
+		if err != nil {
+			return err
+		}
+		d.helmCfg.ActionCfg = actionCfg
+		d.helmCfg.Settings = settings
+		if err := d.uninstallSysApps(ctx); err != nil {
+			return err
 		}
 	}
-	return nil
+	if err := d.clearAppManagers(ctx); err != nil {
+		return err
+	}
+	if space != nil {
+		if err := helm.UninstallCharts(d.helmCfg.ActionCfg, "launcher-"+d.user); err != nil {
+			return err
+		}
+	}
+	for _, ns := range []*corev1.Namespace{space, system} {
+		if ns != nil {
+			if err := d.Delete(ctx, ns, client.Preconditions{UID: &ns.UID}); err != nil && !apierrors.IsNotFound(err) {
+				return err
+			}
+		}
+	}
+	var binding iamv1alpha2.GlobalRoleBinding
+	if err := d.Get(ctx, client.ObjectKey{Name: d.user}, &binding); err != nil {
+		return client.IgnoreNotFound(err)
+	}
+	return client.IgnoreNotFound(d.Delete(ctx, &binding, client.Preconditions{UID: &binding.UID, ResourceVersion: &binding.ResourceVersion}))
 }
 
-func (d *Deleter) deleteNamespace(ctx context.Context) error {
-	userspaceNs := fmt.Sprintf("user-space-%s", d.user)
+func (d *Deleter) activeNamespace(ctx context.Context, name string, tenant types.UID) (*corev1.Namespace, error) {
 	var ns corev1.Namespace
-	err := d.Client.Get(ctx, types.NamespacedName{Name: userspaceNs}, &ns)
-	if err != nil && !apierrors.IsNotFound(err) {
-		klog.Errorf("failed to get user-space namespace: %s, %v", userspaceNs, err)
-		return err
+	if err := d.Get(ctx, client.ObjectKey{Name: name}, &ns); err != nil {
+		return nil, client.IgnoreNotFound(err)
 	}
-	if err == nil {
-		err = d.Client.Delete(ctx, &ns)
-		if err != nil && !apierrors.IsNotFound(err) {
-			klog.Errorf("failed to delete user-space namespace: %s, %v", userspaceNs, err)
-			return err
-		}
+	if ns.DeletionTimestamp != nil || ns.Status.Phase == corev1.NamespaceTerminating {
+		return nil, nil
 	}
-
-	userSystem := templates.NewUserSystem(d.user)
-
-	err = d.Client.Get(ctx, types.NamespacedName{Name: userSystem.Name}, &ns)
-	if err != nil && !apierrors.IsNotFound(err) {
-		klog.Errorf("failed to get user-system namespace: %s, %v", userSystem.Name, err)
-		return err
+	owner, pin := ns.Labels[security.NamespaceOwnerLabel], ns.Labels[security.TenantUID]
+	if ns.UID == "" || ns.Status.Phase != corev1.NamespaceActive || (pin != "" && pin != string(tenant)) ||
+		(owner != "" && owner != d.user) {
+		return nil, fmt.Errorf("unverified namespace %s during user deletion", name)
 	}
-	if err == nil {
-		err = d.Client.Delete(ctx, &ns)
-		if err != nil && !apierrors.IsNotFound(err) {
-			klog.Errorf("failed to delete user-system namespace: %s, %v", userSystem.Name, err)
-			return err
-		}
-	}
-
-	return nil
-}
-
-func (d *Deleter) clearLauncher(launchername string) error {
-
-	err := helm.UninstallCharts(d.helmCfg.ActionCfg, launchername)
-	if err != nil && !errors.Is(err, driver.ErrReleaseNotFound) {
-		klog.Errorf("failed to uninstall %s", launchername)
-		return err
-	}
-
-	return nil
+	return &ns, nil
 }
 
 func (d *Deleter) findPVC(ctx context.Context, userspace string) (
@@ -183,45 +163,38 @@ func (d *Deleter) findPVC(ctx context.Context, userspace string) (
 	return res, nil
 }
 
-func (d *Deleter) uninstallUserApps(ctx context.Context) error {
+func (d *Deleter) uninstallUserApps(ctx context.Context, tenant types.UID) error {
 	var appList appv1alpha1.ApplicationList
 	err := d.List(ctx, &appList)
 	if err != nil {
 		return err
 	}
 
-	// filter by application's owner
-	for _, a := range appList.Items {
-		if a.Spec.Owner == d.user && !d.isSysApps(&a) {
-			actionCfg, _, err := helm.InitConfig(d.k8sConfig, a.Spec.Namespace)
-			if err != nil {
-				klog.Errorf("Failed to delete user's application on config init, owner=%s err=%v", a.Spec.Owner, err)
-				continue
-			}
-
-			err = helm.UninstallCharts(actionCfg, a.Spec.Name)
-			if err != nil && !errors.Is(err, driver.ErrReleaseNotFound) {
-				klog.Errorf("Failed to delete user's application owner=%s, err=%v", a.Spec.Owner, err)
-			}
-			name := fmt.Sprintf("%s-%s-%s", a.Spec.Name, a.Spec.Owner, a.Spec.Name)
-			var am appv1alpha1.ApplicationManager
-			err = d.Get(ctx, types.NamespacedName{Name: name}, &am)
-
-			if err == nil {
-				err = d.Delete(ctx, &am)
-				if err != nil && !apierrors.IsNotFound(err) {
-					klog.Errorf("Failed to delete user's applicationmanager name=%s owner=%s err=%v", name, a.Spec.Owner, err)
-				}
-			}
-
-			var ns corev1.Namespace
-			err = d.Get(ctx, types.NamespacedName{Name: a.Spec.Namespace}, &ns)
-			if err == nil {
-				err = d.Delete(ctx, &ns)
-				if err != nil && !apierrors.IsNotFound(err) {
-					klog.Errorf("Failed to delete user's namespace=%s err=%v", a.Spec.Namespace, err)
-				}
-			}
+	for i := range appList.Items {
+		a := &appList.Items[i]
+		if a.Spec.Owner != d.user || d.isSysApps(a) {
+			continue
+		}
+		ns, err := d.activeNamespace(ctx, a.Spec.Namespace, tenant)
+		if err != nil {
+			return err
+		}
+		if ns == nil {
+			continue
+		}
+		if strings.HasPrefix(ns.Name, "os-") || apputils.IsProtectedNamespace(ns.Name) ||
+			!apputils.MatchesAppNamespace(ns, a.Spec.Name, d.user, false) {
+			return fmt.Errorf("unverified application namespace %s", ns.Name)
+		}
+		actionCfg, _, err := helm.InitConfig(d.k8sConfig, ns.Name)
+		if err != nil {
+			return err
+		}
+		if err := helm.UninstallCharts(actionCfg, a.Spec.Name); err != nil {
+			return fmt.Errorf("uninstall %s in %s: %w", a.Spec.Name, ns.Name, err)
+		}
+		if err := d.Delete(ctx, ns, client.Preconditions{UID: &ns.UID}); err != nil && !apierrors.IsNotFound(err) {
+			return err
 		}
 	}
 
@@ -234,38 +207,27 @@ func (d *Deleter) uninstallSysApps(ctx context.Context) error {
 		return err
 	}
 
-	//var errsCount int
-
 	for _, appname := range sysApps {
-		appReleaseName := helm.ReleaseName(appname, d.user)
-		err = helm.UninstallCharts(d.helmCfg.ActionCfg, appReleaseName)
-		if err != nil && !errors.Is(err, driver.ErrReleaseNotFound) {
-			klog.Errorf("Failed to uninstall chart user=%s appName=%s err=%v", d.user, appname, err)
-			return fmt.Errorf("failed to uninstall chart user=%s app=%s err=%w", d.user, appname, err)
+		if err := ctx.Err(); err != nil {
+			return err
 		}
-
+		if err := helm.UninstallCharts(d.helmCfg.ActionCfg, helm.ReleaseName(appname, d.user)); err != nil {
+			return fmt.Errorf("uninstall system chart %s: %w", appname, err)
+		}
 	}
-	var appmgrs appv1alpha1.ApplicationManagerList
+	return nil
+}
 
-	err = d.List(ctx, &appmgrs)
-	if err != nil {
+func (d *Deleter) clearAppManagers(ctx context.Context) error {
+	var managers appv1alpha1.ApplicationManagerList
+	if err := d.List(ctx, &managers); err != nil {
 		return err
 	}
-
-	for _, am := range appmgrs.Items {
-		if am.Spec.AppOwner == d.user {
-			var appmgr appv1alpha1.ApplicationManager
-			err = d.Get(ctx, types.NamespacedName{Name: am.Name}, &appmgr)
-			if err != nil && !apierrors.IsNotFound(err) {
-				klog.Errorf("failed to get appmgr %s %v", am.Name, err)
+	for i := range managers.Items {
+		am := &managers.Items[i]
+		if am.Spec.AppOwner == d.user && am.DeletionTimestamp == nil {
+			if err := d.Delete(ctx, am, client.Preconditions{UID: &am.UID, ResourceVersion: &am.ResourceVersion}); err != nil && !apierrors.IsNotFound(err) {
 				return err
-			}
-			if err == nil {
-				e := d.Delete(ctx, &appmgr)
-				if e != nil && !apierrors.IsNotFound(err) {
-					klog.Errorf("Failed to delete user's sys applicationmanager user=%s err=%v", d.user, err)
-					return e
-				}
 			}
 		}
 	}
