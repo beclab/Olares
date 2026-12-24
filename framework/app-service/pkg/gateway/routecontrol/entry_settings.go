@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
-	"time"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/access"
 	apps "k8s.io/api/apps/v1"
@@ -46,7 +45,7 @@ func (b *EntryBinding) enrollSettings(ctx context.Context, c client.Client, ns *
 	return nil
 }
 
-func (b EntryBinding) verifySettings(ctx context.Context, c client.Reader, ns *core.Namespace, pin types.UID, now time.Time) error {
+func (b EntryBinding) verifySettings(ctx context.Context, c client.Reader, ns *core.Namespace, pin types.UID) error {
 	digest, err := access.GatewayDigest(ctx, c)
 	if err != nil {
 		return err
@@ -63,7 +62,7 @@ func (b EntryBinding) verifySettings(ctx context.Context, c client.Reader, ns *c
 		if id, err := receiverUID(ctx, c, dst.namespace, dst.service, dst.port); err != nil || id != b.Settings[i].ServiceUID {
 			return fmt.Errorf("unbound Settings Service %s", dst.service)
 		}
-		if err := dst.applied(ctx, c, pin, digest, now); err != nil {
+		if err := dst.applied(ctx, c, pin, digest); err != nil {
 			return err
 		}
 	}
@@ -71,7 +70,7 @@ func (b EntryBinding) verifySettings(ctx context.Context, c client.Reader, ns *c
 }
 
 // Do not expose a new route while Linkerd is still using the workload default.
-func (dst settingsTarget) applied(ctx context.Context, c client.Reader, pin types.UID, digest string, now time.Time) error {
+func (dst settingsTarget) applied(ctx context.Context, c client.Reader, pin types.UID, digest string) error {
 	release, err := access.ReadGatewayRelease(ctx, c, pin, dst.policy)
 	if err != nil {
 		return err
