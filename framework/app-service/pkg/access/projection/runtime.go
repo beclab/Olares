@@ -15,6 +15,7 @@ import (
 	core "k8s.io/api/core/v1"
 	discovery "k8s.io/api/discovery/v1"
 	net "k8s.io/api/networking/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -101,6 +102,32 @@ func (c *runtimeController) authority(ctx context.Context) (access.Authority, er
 	return a, nil
 }
 
+// Admission retains fences until the final DELETE, even after Kubernetes
+// removed namespaced RBAC. Don't start informers or resolve callers there.
+// Filter on startup and index refresh, never per route or per Pod.
+func (c *runtimeController) liveFences(ctx context.Context, fences map[string]access.Fence) (map[string]access.Fence, error) {
+	// The Mesh role may get enrolled names only.
+	spaces := c.registry.Client.CoreV1().Namespaces()
+	live := make(map[string]access.Fence, len(fences))
+	for name, f := range fences {
+		ns, err := spaces.Get(ctx, name, metav1.GetOptions{})
+		if apierrors.IsNotFound(err) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if f.UID != "" && ns.UID == f.UID && ns.DeletionTimestamp == nil && ns.Status.Phase == core.NamespaceActive {
+			live[name] = f
+		}
+	}
+	// Empty namespace sets mean cluster-wide watches in controller-runtime.
+	if len(live) == 0 {
+		return nil, fmt.Errorf("no live executor namespaces")
+	}
+	return live, nil
+}
+
 func (i Installation) recheck(now time.Time) time.Duration {
 	delay := 5 * time.Minute
 	consider := func(t time.Time) {
@@ -127,6 +154,10 @@ func (c *runtimeController) Reconcile(ctx context.Context, key reconcile.Request
 		return reconcile.Result{}, err
 	}
 	if key.Namespace == "" {
+		a.Fences, err = c.liveFences(ctx, a.Fences)
+		if err != nil {
+			return reconcile.Result{}, err
+		}
 		return c.refresh(ctx, a)
 	}
 	index := c.index.Load()
@@ -235,11 +266,16 @@ func runManager(ctx context.Context, cfg *rest.Config, uid, account types.UID, c
 		return fmt.Errorf("expected dedicated executor identity")
 	}
 	c.executor = types.UID(user.UID)
-	if _, err = c.authority(initCtx); err != nil {
+	a, err := c.authority(initCtx)
+	if err != nil {
+		return err
+	}
+	live, err := c.liveFences(initCtx, a.Fences)
+	if err != nil {
 		return err
 	}
 	managed := map[string]cache.Config{}
-	for ns := range c.spaces {
+	for ns := range live {
 		managed[ns] = cache.Config{}
 	}
 	protected := map[string]cache.Config{access.Namespace: {}}
