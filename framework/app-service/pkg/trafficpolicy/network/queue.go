@@ -10,6 +10,7 @@ import (
 
 	"github.com/beclab/Olares/framework/app-service/pkg/access"
 	"github.com/beclab/Olares/framework/app-service/pkg/trafficpolicy/telemetry"
+	core "k8s.io/api/core/v1"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/sets"
 	"k8s.io/klog/v2"
@@ -51,6 +52,36 @@ func (q *namespaceQueue) invalidate() {
 	q.control = nil
 }
 
+// An application can join or gain mesh protection without changing any
+// other fence. Loss, replacement or incomplete scope requires a full audit.
+func (s *changeSet) addedScopes(old, next *meta.PartialObjectMetadata) bool {
+	if old.Annotations[access.NamespacesKey] == next.Annotations[access.NamespacesKey] {
+		return true
+	}
+	before, _, err := access.Scope(&core.Namespace{ObjectMeta: old.ObjectMeta}, old.UID)
+	if err != nil || len(before) == 0 {
+		return false
+	}
+	after, _, err := access.Scope(&core.Namespace{ObjectMeta: next.ObjectMeta}, next.UID)
+	if err != nil {
+		return false
+	}
+	for name, f := range before {
+		if after[name].UID != f.UID || f.Mesh && !after[name].Mesh {
+			return false
+		}
+	}
+	for name, f := range after {
+		if before[name].UID == "" || f.Mesh != before[name].Mesh {
+			if !access.ApplicationNamespace(name) || isInfrastructure(name) {
+				return false
+			}
+			s.enqueue(name)
+		}
+	}
+	return true
+}
+
 // Only use watch metadata to narrow invalidations. The writer always
 // authenticates the current scope and listeners from a live snapshot.
 func (s *changeSet) entryDelta(old, next *meta.PartialObjectMetadata) bool {
@@ -62,9 +93,10 @@ func (s *changeSet) entryDelta(old, next *meta.PartialObjectMetadata) bool {
 		m := maps.Clone(o.Annotations)
 		delete(m, EntrancesKey)
 		delete(m, routes)
+		delete(m, access.NamespacesKey)
 		return m
 	}
-	if !maps.Equal(other(old), other(next)) {
+	if !maps.Equal(other(old), other(next)) || !s.addedScopes(old, next) {
 		return false
 	}
 	if old.Annotations[EntrancesKey] != next.Annotations[EntrancesKey] {
