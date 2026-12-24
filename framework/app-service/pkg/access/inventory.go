@@ -214,7 +214,7 @@ func (r Registry) Admission(ctx context.Context, uid types.UID, req admission.Ad
 		if err != nil {
 			return a, err
 		}
-		if w.Instance.complete() {
+		if w.Instance.complete() && (request != nil || w.Instance.enrolled(c.Policies[key])) {
 			w.applicationCaller = request != nil && src.NamespaceType == ""
 			if err = add(w); err != nil {
 				return a, err

@@ -81,7 +81,9 @@ func Mesh(listeners []Listener, grants []Grant) ([]unstructured.Unstructured, er
 	}
 	known := map[string]Listener{}
 	for _, l := range listeners {
-		known[l.name()] = l
+		if !l.jwks() {
+			known[l.name()] = l
+		}
 	}
 	groups := map[string]*routeGroup{}
 	for _, g := range grants {
