@@ -26,16 +26,23 @@ func reconcileMeshedShared(ctx context.Context, c client.Client, r *srr.SharedRo
 	if pin == "" {
 		return pending, deleteHTTPRoute(ctx, c, r)
 	}
-	if err := verifySharedEntry(ctx, c, r, pin); err != nil {
+	obs := observeEntry(c)
+	failed := func(err error) (ReconcileResult, error) {
+		if retry := obs.retry(err); retry != nil {
+			return ReconcileResult{Status: meta.ConditionUnknown}, retry
+		}
 		return pending, errors.Join(err, deleteHTTPRoute(ctx, c, r))
+	}
+	if err := verifySharedEntry(ctx, obs, r, pin); err != nil || obs.err != nil {
+		return failed(err)
 	}
 	// Envoy cannot accept a policy before its target exists.
-	if err := applySecurityPolicy(ctx, c, r); err != nil {
-		return pending, errors.Join(err, deleteHTTPRoute(ctx, c, r))
+	if err := applySecurityPolicy(ctx, obs, r); err != nil {
+		return failed(err)
 	}
 	policy := desiredSharedRouteSecurityPolicy(r)
-	if err := c.Get(ctx, client.ObjectKeyFromObject(policy), policy); err != nil {
-		return pending, errors.Join(err, deleteHTTPRoute(ctx, c, r))
+	if err := obs.Get(ctx, client.ObjectKeyFromObject(policy), policy); err != nil {
+		return failed(err)
 	}
 	accepted := meta.IsControlledBy(policy, r) && entryAccepted(policy, sharedGatewaySectN) && reflect.DeepEqual(policy.Object["spec"], desiredSharedRouteSecurityPolicy(r).Object["spec"])
 	if !accepted {
