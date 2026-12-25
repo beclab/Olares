@@ -30,10 +30,13 @@ func (h *Handler) desktopReads(next http.Handler, pin types.UID) http.Handler {
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 		defer cancel()
-		if verifiedRead(r, peers, projection.DesktopReadPath) || desktop && verifiedOperation(r, peers) {
-			if owner := projection.DesktopOwner(ctx, h.identityReader, pin, peers[0]); owner != "" && callerIsOwner(r, owner) {
+		machine := verifiedRead(r, peers, projection.DesktopReadPath)
+		if machine || desktop && verifiedOperation(r, peers) {
+			if owner := projection.DesktopOwner(ctx, h.identityReader, pin, peers[0]); owner != "" && callerAllowed(r, owner, machine) {
 				local := r.Clone(context.WithValue(r.Context(), desktopIdentity{}, owner))
-				local.Header.Set(constants.BflUserKey, owner)
+				if machine {
+					local.Header.Del(constants.BflUserKey)
+				}
 				next.ServeHTTP(w, local)
 				return
 			}
@@ -47,6 +50,16 @@ func (h *Handler) desktopReads(next http.Handler, pin types.UID) http.Handler {
 func callerIsOwner(r *http.Request, owner string) bool {
 	users := r.Header.Values(constants.BflUserKey)
 	return len(users) == 0 || len(users) == 1 && users[0] == owner
+}
+
+// callerAllowed lets a machine read omit the user. A user request must name
+// exactly the owner of the authenticated workload.
+func callerAllowed(r *http.Request, owner string, machine bool) bool {
+	users := r.Header.Values(constants.BflUserKey)
+	if machine {
+		return len(users) == 0 || len(users) == 1 && users[0] == owner
+	}
+	return len(users) == 1 && users[0] == owner
 }
 
 func verifiedRead(r *http.Request, peers []string, path string) bool {
@@ -77,8 +90,8 @@ func bflRequests(next http.Handler, owner func(context.Context, string) string) 
 			r.URL.RawQuery == "" && len(r.Header.Values("X-Authorization")) == 0 && verifiedOperation(r, peers) {
 			ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 			defer cancel()
-			if user := owner(ctx, peers[0]); user != "" && callerIsOwner(r, user) {
-				local := r.Clone(r.Context())
+			if user := owner(ctx, peers[0]); user != "" && callerAllowed(r, user, read) {
+				local := r.Clone(context.WithValue(r.Context(), desktopIdentity{}, user))
 				resource := strings.TrimPrefix(r.URL.Path, projection.BFLPrefix)
 				const api = "/app-service/v1/"
 				switch {
@@ -97,7 +110,9 @@ func bflRequests(next http.Handler, owner func(context.Context, string) string) 
 					return
 				}
 				local.RequestURI = local.URL.Path
-				local.Header.Set(constants.BflUserKey, user)
+				if read {
+					local.Header.Del(constants.BflUserKey)
+				}
 				next.ServeHTTP(w, local)
 				return
 			}

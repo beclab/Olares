@@ -274,7 +274,9 @@ func (h *Handler) deleteUser(req *restful.Request, resp *restful.Response) {
 func (h *Handler) activeCaller(req *restful.Request, resp *restful.Response) (*iamv1alpha2.User, bool) {
 	name, _ := req.Attribute(constants.UserContextAttribute).(string)
 	identities := req.Request.Header.Values(constants.BflUserKey)
-	if name == "" || len(identities) != 1 || identities[0] != name || strings.Contains(name, ",") {
+	owner, _ := req.Request.Context().Value(desktopIdentity{}).(string)
+	if name == "" || strings.Contains(name, ",") ||
+		!(len(identities) == 0 && owner == name || len(identities) == 1 && identities[0] == name) {
 		api.HandleUnauthorized(resp, req, errors.New("missing user identity"))
 		return nil, false
 	}

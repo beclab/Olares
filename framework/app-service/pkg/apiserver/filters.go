@@ -117,6 +117,13 @@ func (h *Handler) authenticate(req *restful.Request, resp *restful.Response, cha
 
 	if needAuth {
 		identities := req.Request.Header.Values(constants.BflUserKey)
+		if len(identities) == 0 {
+			if owner, _ := req.Request.Context().Value(desktopIdentity{}).(string); owner != "" {
+				req.SetAttribute(constants.UserContextAttribute, owner)
+				chain.ProcessFilter(req, resp)
+				return
+			}
+		}
 		if len(identities) != 1 || identities[0] == "" ||
 			strings.TrimSpace(identities[0]) != identities[0] || strings.Contains(identities[0], ",") {
 			api.HandleUnauthorized(resp, req, errors.New("missing or ambiguous user identity"))
