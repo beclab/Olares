@@ -125,9 +125,6 @@ func refreshCurrentStatus(ctx context.Context) error {
 		CurrentState.ContainerMode = pointer.String(container)
 	}
 
-	// Only a check that gets as far as the cluster can set this again.
-	CurrentState.ClusterUnreachable = false
-
 	// get machine info
 	osType, osInfo, osArch, osVersion, osKernel, err := GetMachineInfo(ctx)
 	if err != nil {
@@ -342,6 +339,7 @@ func refreshCurrentStatus(ctx context.Context) error {
 		CurrentState.InstallingState = ""
 		CurrentState.InstalledTime = nil
 		CurrentState.InitializedTime = nil
+		CurrentState.ClusterUnreachable = false
 		CurrentState.WizardStatus = ""
 		CurrentState.NodeName = ""
 		CurrentState.NodeRole = ""
@@ -420,9 +418,22 @@ func refreshCurrentStatus(ctx context.Context) error {
 		return nil
 	}
 
-	if tmsrunning, err := utils.IsTerminusRunning(ctx, kubeClient); err != nil {
+	// The checks below read caches, which keep answering after the API is gone.
+	if err := utils.ReachCluster(ctx, kubeClient); err != nil {
+		klog.Warning("reach the cluster api, ", err)
+		if apiFailures++; apiFailures < apiFailureLimit {
+			currentTerminusState = CurrentState.TerminusState
+			return nil
+		}
 		currentTerminusState = SystemError
 		CurrentState.ClusterUnreachable = true
+		return nil
+	}
+	apiFailures = 0
+	CurrentState.ClusterUnreachable = false
+
+	if tmsrunning, err := utils.IsTerminusRunning(ctx, kubeClient); err != nil {
+		currentTerminusState = SystemError
 		return err
 	} else if tmsrunning {
 		currentTerminusState = Uninitialized
@@ -450,8 +461,11 @@ func refreshCurrentStatus(ctx context.Context) error {
 			return nil
 		}
 
-		if CurrentState.WizardStatus, err = utils.GetWizardStatus(ctx); err != nil {
+		if step, err := utils.GetWizardStatus(ctx); err != nil {
+			// Keep the last one: an empty step means there is none.
 			klog.Error("get activation step error, ", err)
+		} else {
+			CurrentState.WizardStatus = step
 		}
 
 		if inited {
@@ -504,6 +518,12 @@ func refreshCurrentStatus(ctx context.Context) error {
 
 	return nil
 }
+
+// apiFailureLimit is how many polls in a row have to miss the cluster API before
+// it counts as gone, so one slow answer does not show as an error.
+const apiFailureLimit = 2
+
+var apiFailures int
 
 // refreshNodePlacement records which node of the cluster this is. A failure
 // keeps the last answer: losing the control plane does not change what this

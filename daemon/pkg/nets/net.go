@@ -122,10 +122,14 @@ func listIpv4Interfaces(gateway string, ignoreNotConnected bool) (internalAddrs 
 
 			if !ipv4Addr.IsGlobalUnicast() {
 				klog.V(8).Infof("interface %s don't have a valid ipv4 address\n", ief.Name)
-				continue
+				// A link-local address is what is left when DHCP failed: as
+				// good as none, but the interface is still there.
+				if ignoreNotConnected {
+					continue
+				}
+			} else {
+				ipv4String = ipv4Addr.String()
 			}
-
-			ipv4String = ipv4Addr.String()
 		}
 
 		// ethernet in priority

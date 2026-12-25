@@ -308,6 +308,13 @@ func GetWizardStatus(ctx context.Context) (string, error) {
 // A component that is merely unready yields (false, nil). An error is only
 // returned when the cluster cannot be read, which the caller treats as a
 // harder failure than a component still coming up.
+// ReachCluster asks the API server itself, past any cache.
+func ReachCluster(ctx context.Context, client kubernetes.Interface) error {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	return client.Discovery().RESTClient().Get().AbsPath("/readyz").Do(ctx).Error()
+}
+
 func IsTerminusRunning(ctx context.Context, client kubernetes.Interface) (bool, error) {
 	err := CheckSystemComponents(ctx)
 	if err == nil {
