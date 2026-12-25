@@ -318,11 +318,7 @@ func (p *Provider) buildResources(ctx context.Context) (*message.Resources, erro
 	if err != nil {
 		return nil, err
 	}
-	// Managed Shared APIs have their own AGW routes. Only the installation
-	// owner has a user-facing L4 entrance, including custom domain aliases.
-	if p.cfg == nil || !p.cfg.EntryMTLS {
-		rawAppsMap = fanOutSharedApps(rawAppsMap, userList)
-	}
+	rawAppsMap = fanOutSharedApps(rawAppsMap, userList)
 	users, err := p.listUsers(ctx, userList, rawAppsMap, userEnvList)
 	if err != nil {
 		return nil, err
@@ -563,15 +559,9 @@ func (p *Provider) buildAppInfos(username string, appList []*appv1alpha1.Applica
 			continue
 		}
 
-		if p.privateShared(app) && app.Spec.Owner != username {
-			continue
-		}
 		effectiveEntrances := app.EffectiveEntrances(username)
 		entrances := make([]*message.EntranceInfo, 0, len(effectiveEntrances))
 		for _, e := range effectiveEntrances {
-			if p.privateShared(app) {
-				e.AuthLevel = "private"
-			}
 			entrances = append(entrances, &message.EntranceInfo{
 				Name:            e.Name,
 				Host:            e.Host,
@@ -878,9 +868,6 @@ func (p *Provider) listApplicationDetails(username string, appList []*appv1alpha
 	customDomainAppsWithUsers := make(map[string][]string)
 
 	for _, app := range appList {
-		if p.privateShared(app) && app.Spec.Owner != username {
-			continue
-		}
 		effectiveEntrances := app.EffectiveEntrances(username)
 		if len(effectiveEntrances) == 0 {
 			continue
@@ -906,9 +893,6 @@ func (p *Provider) listApplicationDetails(username string, appList []*appv1alpha
 
 		for index, entrance := range effectiveEntrances {
 			authLevel := entrance.AuthLevel
-			if p.privateShared(app) {
-				authLevel = "private"
-			}
 
 			if cdEntrance, ok := customDomainEntrancesMap[entrance.Name]; ok {
 				if entrancePrefix := cdEntrance[settingsCustomDomainThirdLevelDomain]; entrancePrefix != "" {
