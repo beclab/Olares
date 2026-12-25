@@ -189,21 +189,21 @@ If you cancel after backing up and have not confirmed the transfer, start the or
 
 ### Use Lares
 
-Choose one method per operation. Lares needs no additional skill. Start a new chat and send:
+Choose one method per operation. Lares needs no additional skill. Start a new chat, choose an available model that supports tool calls and send the following message.
 
-> Migrate my old Hermes Agent (hermesagent) data to the new Hermes Agent (hermesagent2). Verify and preview the transfer using the destination's Market instructions. Wait for my separate confirmation.
+> Migrate my old Hermes Agent (hermesagent) data to the new Hermes Agent (hermesagent2). Verify and preview the transfer using the destination's Market instructions. Show a native single-choice confirmation card and wait for my selection.
 
 If Lares cannot find the transfer instructions, try this request.
 
-> Migrate my old Hermes Agent (hermesagent) data to the new Hermes Agent (hermesagent2). Read drive/Data/hermesagent2/migration/README.md. Verify the script against the installed Market source and preview the transfer using only the official script and Olares CLI. Wait for my separate confirmation.
+> Migrate my old Hermes Agent (hermesagent) data to the new Hermes Agent (hermesagent2). Read drive/Data/hermesagent2/migration/README.md. Verify the script against the installed Market source and preview the transfer using only the official script and Olares CLI. Show a native single-choice confirmation card and wait for my selection.
 
 Selecting apps sets the direction. Lares must still ask you to confirm the transfer separately.
 
 1. If prompted, select `hermesagent` as the source and `hermesagent2` as the destination. Check the IDs in the option labels. Stop if the selection is ambiguous.
 2. Lares should verify the script's SHA-256 against the installed app's Market listing. Reject manual copying or a failed check.
-3. The preview leaves both apps and profiles unchanged. Check the app IDs, downtime, credentials and profile replacement. After backing up, send `Start migration` as a separate reply within 10 minutes. To cancel, reply `Cancel migration` and wait for Lares to confirm cancellation.
+3. The preview leaves both apps and profiles unchanged. Check both app IDs on the card and review downtime, credential transfer and profile replacement. After backing up, select **Confirm migration** and submit within 10 minutes. To stop, select **Cancel**, submit and wait for Lares to confirm cancellation.
 
-Lares asks for and interprets your confirmation. The tool uses Olares CLI without reading chat history. Each plan works once. A new preview replaces the previous plan for the same account and app pair. If the plan expires, an app changes state or execution stops unexpectedly, check the migration status before requesting and confirming a new preview. If Lares cannot create a plan, use the interactive commands below.
+Lares presents the card and handles your choice. The tool checks the plan without reading chat history and cannot independently verify a click. If the card is missing, dismissed or timed out, check status first. Avoid confirming in plain text. If execution has not started, retry in a new chat and add “Call `ask_user_question` after the preview to show the confirmation card” or use the interactive CLI below. Each plan works once. A new preview replaces the previous plan for this account and app pair. If an app changes state or execution stops unexpectedly, check status before requesting and confirming a new preview.
 
 ### Use Olares CLI from a computer
 
@@ -236,10 +236,10 @@ Keep both apps and all migration files. Check both apps in Market. Ask Lares to 
 
 **To restore the pre-transfer profile in Hermes Agent**, first back up its current data. Keep the original stopped. Choose one method.
 
-- In Lares, request a preview with the message below. Check the destination and send `Start rollback` separately within 10 minutes.
+- In Lares, request a preview with the message below. Review the destination and the effect of rollback on the card. Select **Confirm rollback** and submit within 10 minutes, or select **Cancel** to keep the current profile.
 - In the CLI, run `python3 migrate.py hermes rollback` and type `ROLLBACK hermesagent2` after checking the preview.
 
-> Restore Hermes Agent (hermesagent2) to its state before the transfer. Preview the rollback using the destination's Market instructions and wait for my separate confirmation.
+> Restore Hermes Agent (hermesagent2) to its state before the transfer. Preview the rollback using the destination's Market instructions and show a native single-choice confirmation card. Wait for my selection.
 
 Rollback restores only the agent profile. Sandbox packages, the Olares CLI login and Olares app settings stay unchanged. After the command succeeds with `ROLLED_BACK`, check that the new app is running and the original remains stopped. The imported profile is archived under `Data/hermesagent2/agent/rolled-back/`. Keep this archive. The tool blocks another import to protect it.
 

@@ -275,6 +275,13 @@ def preview(scope, action, identity, digest, status):
     print(json.dumps({
         "status": "AWAITING_USER_CONFIRMATION", "action": action,
         "plan_id": token, "expires_in": PLAN_TTL, "profile_status": status,
+        "confirmation": {
+            "tool": "ask_user_question", "multi_select": False,
+            "options": ["Cancel", "Confirm rollback" if action == "rollback" else "Confirm migration"],
+            "instruction": "Show one native card now in the user's language with both IDs and the effect. "
+                           "Only the explicit confirm option on this card permits execution. "
+                           "On cancellation, missing card, timeout or any other response, do not execute.",
+        },
         "source": dict(zip(("id", "title", "version", "market", "state"), old)),
         "target": dict(zip(("id", "title", "version", "market", "state"), new)),
         "notice": "Back up both apps first. Both may stop. Only the destination starts on success. "
