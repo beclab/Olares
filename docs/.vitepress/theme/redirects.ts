@@ -122,11 +122,13 @@ export const redirects = {
     '/use-cases/ollama': '/use-cases/llm-base-apps',
     '/zh/use-cases/ollama': '/zh/use-cases/llm-base-apps',
 
-    // Retired: ACE-Step guides → Music Studio
-    '/use-cases/ace-step': '/use-cases/music-studio',
-    '/zh/use-cases/ace-step': '/zh/use-cases/music-studio',
-    '/use-cases/ace-step-1.5': '/use-cases/music-studio',
-    '/zh/use-cases/ace-step-1.5': '/zh/use-cases/music-studio',
+    // Retired: ACE-Step and Music Studio guides → ACE Music
+    '/use-cases/music-studio': '/use-cases/ace-music',
+    '/zh/use-cases/music-studio': '/zh/use-cases/ace-music',
+    '/use-cases/ace-step': '/use-cases/ace-music',
+    '/zh/use-cases/ace-step': '/zh/use-cases/ace-music',
+    '/use-cases/ace-step-1.5': '/use-cases/ace-music',
+    '/zh/use-cases/ace-step-1.5': '/zh/use-cases/ace-music',
 
     // Retired: FlowStudio guides → Studio apps
     '/use-cases/flowstudio': '/use-cases/qwen-image-2.1',
@@ -309,7 +311,7 @@ export const redirects = {
     '/one/open-webui': '/use-cases/openwebui',
     '/one/comfyui': '/use-cases/comfyui',
     '/one/deerflow': '/use-cases/deerflow2',
-    '/one/ace-step': '/use-cases/music-studio',
+    '/one/ace-step': '/use-cases/ace-music',
     '/one/create-users': '/manual/olares/settings/manage-team',
     '/one/config-app-access': '/manual/olares/settings/manage-entrance',
     '/zh/one/files': '/zh/manual/olares/files/',
@@ -328,7 +330,7 @@ export const redirects = {
     '/zh/one/open-webui': '/zh/use-cases/openwebui',
     '/zh/one/comfyui': '/zh/use-cases/comfyui',
     '/zh/one/deerflow': '/zh/use-cases/deerflow2',
-    '/zh/one/ace-step': '/zh/use-cases/music-studio',
+    '/zh/one/ace-step': '/zh/use-cases/ace-music',
     '/zh/one/create-users': '/zh/manual/olares/settings/manage-team',
     '/zh/one/config-app-access': '/zh/manual/olares/settings/manage-entrance',
 
