@@ -33,11 +33,11 @@ func logRequestAndResponse(req *restful.Request, resp *restful.Response, chain *
 	start := time.Now()
 	chain.ProcessFilter(req, resp)
 
-	// Always log error response
+	// The query may carry credentials, so log the path only.
 	log.Infof("%s - \"%s %s %s\" %d %d %dms",
 		utils.RemoteIp(req.Request),
 		req.Request.Method,
-		req.Request.URL,
+		req.Request.URL.EscapedPath(),
 		req.Request.Proto,
 		resp.StatusCode(),
 		resp.ContentLength(),
@@ -72,8 +72,6 @@ func authenticate(req *restful.Request, resp *restful.Response, chain *restful.F
 	}
 
 	if needAuth {
-		log.Debugw("request headers", "requestURL", req.Request.URL, "headers", req.Request.Header)
-
 		user := req.HeaderParameter(constants.HeaderBflUserKey)
 		if user == "" {
 			tokenStr := req.HeaderParameter(constants.UserAuthorizationTokenKey)

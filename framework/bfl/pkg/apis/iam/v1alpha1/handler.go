@@ -241,7 +241,6 @@ func (h *Handler) resetPassword(ctx context.Context, owner, token string, passwo
 
 func RequestToken(token string, data map[string]string) (*TokenResponse, int, error) {
 	c := httpclient.New(&httpclient.Option{
-		Debug:   true,
 		Timeout: 30 * time.Second},
 	)
 
@@ -260,10 +259,7 @@ func RequestToken(token string, data map[string]string) (*TokenResponse, int, er
 	respBytes := respToken.Body()
 
 	log.Debugw("request token", "requestUrl", _url,
-		"requestHeader", c.Header,
-		"requestData", data,
-		"responseCode", respToken.StatusCode(),
-		"responseBody", string(respBytes))
+		"responseCode", respToken.StatusCode())
 
 	if respToken.StatusCode() != http.StatusOK {
 		var e KubesphereError

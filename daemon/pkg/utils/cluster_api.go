@@ -155,8 +155,6 @@ func TokenVerify(baseURL, accessToken, validToken string) (map[string]interface{
 		klog.Infof("unmarshal failed: %v", err)
 		return nil, err
 	}
-	klog.Infof("token verify res: %v", response)
-
 	if status, ok := response["status"]; ok && status == "invalid token" {
 		klog.Infof("token verify failed, status: %s", status)
 		return nil, errors.New("token verification failed")
