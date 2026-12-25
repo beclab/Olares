@@ -290,7 +290,7 @@ func RequestToken(token string, data map[string]string) (*TokenResponse, int, er
 func (h *Handler) handleGetUserMetrics(req *restful.Request, resp *restful.Response) {
 	user := req.PathParameter("user")
 	token := req.HeaderParameter(constants.UserAuthorizationTokenKey)
-	appServiceClient := app_service.NewAppServiceClient()
+	appServiceClient := app_service.NewAppServiceClient().As(req)
 
 	r, err := appServiceClient.GetUserMetrics(user, token)
 	if err != nil {

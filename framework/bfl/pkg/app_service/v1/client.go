@@ -9,10 +9,12 @@ import (
 
 	"bytetrade.io/web3os/bfl/pkg/constants"
 	appv1 "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
+	"github.com/emicklei/go-restful/v3"
 )
 
 type Client struct {
 	httpClient *http.Client
+	user       string
 }
 
 const (
@@ -76,6 +78,13 @@ func init() {
 
 func NewAppServiceClient() *Client {
 	return appServiceClient
+}
+
+// As returns a client that acts for the user verified for the current request.
+func (c *Client) As(req *restful.Request) *Client {
+	acting := *c
+	acting.user, _ = req.Attribute(constants.UserContextAttribute).(string)
+	return &acting
 }
 
 func (c *Client) url(templ string, a ...any) string {
