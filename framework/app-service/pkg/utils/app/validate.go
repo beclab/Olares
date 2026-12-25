@@ -269,8 +269,9 @@ func CheckDependencies(ctx context.Context, ctrlClient client.Client, deps []app
 	appNames := make([]string, 0, len(appList.Items))
 	for _, app := range appList.Items {
 		clusterScoped, _ := strconv.ParseBool(app.Spec.Settings["clusterScoped"])
-		// add app name to list if app is cluster scoped or owner equal app.Spec.Name
-		if clusterScoped || owner == app.Spec.Owner {
+		// A cluster-scoped or v3 shared app serves every user, so it satisfies
+		// a dependency whoever owns it.
+		if clusterScoped || appcfg.IsShared(&app) || owner == app.Spec.Owner {
 			appNames = append(appNames, app.Spec.Name)
 			appToVersion[app.Spec.Name] = app.Spec.Settings["version"]
 		}
@@ -313,17 +314,6 @@ func CheckDependencies(ctx context.Context, ctrlClient client.Client, deps []app
 		return unSatisfiedDeps, fmt.Errorf("some dependency not satisfied")
 	}
 	return unSatisfiedDeps, nil
-}
-
-func CheckDependencies2(ctx context.Context, ctrlClient client.Client, deps []appcfg.Dependency, owner string, checkAll bool) error {
-	unSatisfiedDeps, err := CheckDependencies(ctx, ctrlClient, deps, owner, checkAll)
-	if err != nil {
-		return err
-	}
-	if len(unSatisfiedDeps) > 0 {
-		return FormatDependencyError(unSatisfiedDeps)
-	}
-	return nil
 }
 
 func FormatDependencyError(deps []appcfg.Dependency) error {
