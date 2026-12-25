@@ -31,7 +31,7 @@ The Olares CLI uses the following syntax:
 where
 - `command`: Specifies the main operation you want to perform. For example, `olares-cli install`.
 - `subcommand`: Further specifies the task for commands that support additional operations. For example, `wizard` or `component`.
-- `argument`: Specifies the target resource or input data for the command, typically an ID, name, or file path. For example, in `olares-cli user activate <Olares ID> [options]`, `<Olares ID>` is the argument.
+- `argument`: Specifies the target resource or input data for the command, typically an ID, name, or file path. For example, in `olares-cli user reset-password <username> [options]`, `<username>` is the argument.
 - `options`: Optional arguments that modify the behavior of the `command`. Options include flags and options with arguments.
 
 Olares CLI allows you to temporarily override certain Olares default settings. Each option applies only to the command in which it is used.
@@ -62,4 +62,4 @@ To get detailed help for any command, run `olares-cli help`.
 | `stop` | `olares-cli stop [options]` | Stops Olares services and components.  |
 | `uninstall` | `olares-cli uninstall [options]` | Uninstalls Olares completely, or roll back the installation to a specific phase. |
 | `upgrade` | `olares-cli upgrade <subcommand> [options]` | Upgrades Olares and checks upgrade readiness and compatibility.|
-| `user` | `olares-cli user <subcommand> [options]`| Manages users in the Olares system |
+| `user` | `olares-cli user reset-password <username> [options]` | Resets a user's login password. |

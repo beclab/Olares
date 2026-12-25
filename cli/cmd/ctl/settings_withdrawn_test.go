@@ -9,7 +9,13 @@ import (
 // Withdrawn commands must be unreachable, including when invoked directly
 // rather than discovered through help or shell completion.
 func TestWithdrawnCommandsAreRejected(t *testing.T) {
+	t.Setenv("OLARES_CLI_REMOTE_ONLY", "")
 	for _, path := range []string{
+		"user create",
+		"user delete",
+		"user get",
+		"user list",
+		"user update-limits",
 		"settings me check-update",
 		"settings me sso list",
 		"settings backup password set example",
@@ -36,9 +42,12 @@ func TestWithdrawnCommandsAreRejected(t *testing.T) {
 	}
 }
 
-func TestOtherSettingsCommandsRemainRegistered(t *testing.T) {
+func TestRetainedCommandsRemainRegistered(t *testing.T) {
+	t.Setenv("OLARES_CLI_REMOTE_ONLY", "")
 	root := NewDefaultCommand()
 	for _, path := range []string{
+		"user reset-password",
+		"settings users create", "settings users delete", "settings users get", "settings users list",
 		"settings me whoami", "settings me version", "settings me password",
 		"settings backup plans list", "settings backup snapshots list",
 		"settings integration accounts list", "settings integration accounts list-by-type",

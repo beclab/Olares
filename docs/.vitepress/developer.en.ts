@@ -99,11 +99,6 @@ export const developerSidebar: DefaultTheme.Sidebar = {
             //       link: "/developer/install/cli/user",
             //       collapsed: true,
             //       items: [
-            //         { text: "activate", link: "/developer/install/cli/user-activate" },
-            //         { text: "create", link: "/developer/install/cli/user-create" },
-            //         { text: "delete", link: "/developer/install/cli/user-delete" },
-            //         { text: "get", link: "/developer/install/cli/user-get" },
-            //         { text: "list", link: "/developer/install/cli/user-list" },
             //         { text: "reset-password", link: "/developer/install/cli/user-reset-password" },
             //       ],
             //     },

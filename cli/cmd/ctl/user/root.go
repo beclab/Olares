@@ -5,13 +5,8 @@ import "github.com/spf13/cobra"
 func NewUserCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "user",
-		Short: "user management operations",
+		Short: "reset user passwords via auth-provider",
 	}
-	cmd.AddCommand(NewCmdCreateUser())
-	cmd.AddCommand(NewCmdDeleteUser())
-	cmd.AddCommand(NewCmdListUsers())
-	cmd.AddCommand(NewCmdGetUser())
 	cmd.AddCommand(NewCmdResetPassword())
-	// cmd.AddCommand(NewCmdUpdateUserLimits())
 	return cmd
 }

@@ -31,7 +31,7 @@ Olares 命令行工具使用如下语法：
 其中：
 - `命令`：指定要执行的主要操作，例如 `olares-cli install`。
 - `子命令`：进一步指定命令的具体任务，适用于支持子操作的命令。例如 `wizard` 或 `component`。
-- `参数`：指定命令的目标资源或输入数据，通常是 ID、名称或文件路径。例如，在 `olares-cli user activate <Olares ID> [选项]` 中，`<Olares ID>` 就是该命令的参数。
+- `参数`：指定命令的目标资源或输入数据，通常是 ID、名称或文件路径。例如，在 `olares-cli user reset-password <用户名> [选项]` 中，`<用户名>` 就是该命令的参数。
 - `选项`：可选参数，用于修改命令的行为。包括标志（flags）和带参数的选项。
 
 通过 Olares 命令行工具，你可以临时覆盖某些 Olares 默认设置。每个选项仅对当前执行的命令生效。
@@ -62,4 +62,4 @@ Olares 命令行工具使用如下语法：
 | `stop` | `olares-cli stop [选项]` | 停止 Olares 服务和组件。 |
 | `uninstall` | `olares-cli uninstall [选项]` | 完全卸载 Olares，或将安装回滚到特定阶段。 |
 | `upgrade` | `olares-cli upgrade <子命令> [选项]` | 升级 Olares，检查升级准备情况与兼容性。 |
-| `user` | `olares-cli user <子命令> [选项]`| 管理 Olares 用户。 |
+| `user` | `olares-cli user reset-password <用户名> [选项]` | 重置指定用户的登录密码。 |

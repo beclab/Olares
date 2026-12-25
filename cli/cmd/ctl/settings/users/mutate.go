@@ -54,8 +54,6 @@ opt-in shape matches "olares-cli market <verb> --watch".
 
 Human-oriented table mode (default) prints short progress hints to stderr; use
 --output json if you want a quiet stderr for scripting.
-
-Not the same as "olares-cli user create" (kube / cluster API).
 `,
 		Args: cobra.ExactArgs(1),
 		RunE: func(c *cobra.Command, args []string) error {

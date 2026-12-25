@@ -5,8 +5,6 @@
 
 Instance roster — list / get / create / delete users on the active Olares. **Admin floor** (`owner` / `admin` only).
 
-> **Not the same as `olares-cli user create`** (kube / cluster CR). `settings users` hits Termipass user-service routes; `user` writes a cluster-level CR. Mention this if the user mixes them up.
-
 ## Verbs at a glance
 
 | Verb | Floor | Notes |
@@ -42,7 +40,7 @@ olares-cli settings users delete bob --yes                 # script mode
 olares-cli settings users delete bob --yes --watch         # block until Deleted
 ```
 
-- **Owner accounts cannot be deleted** — the CLI rejects via GET before sending DELETE, matching `olares-cli user delete`.
+- **Owner accounts cannot be deleted.** The CLI checks the user's role with GET before sending DELETE.
 - The prompt expects the **whole word `yes`** (like ssh `yes/no`), not `y`. Reduces accidental confirmation.
 - Default is accepted-then-exit — the row may still appear briefly in `users list` while controllers tear it down. Use `--watch` to block until `Deleted`.
 
