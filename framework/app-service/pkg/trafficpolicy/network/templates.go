@@ -28,6 +28,7 @@ const (
 	UpstreamIngress = "app-gateway-shared-ingress-np"
 	ProxyIngress    = "shared-linkerd-mesh-ingress-np"
 	KeysIngress     = "allow-app-gateway-caller-jwt-jwks"
+	SameNamespace   = "same-namespace"
 )
 
 type Catalog struct {

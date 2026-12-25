@@ -161,7 +161,12 @@ func (p *Plan) apply(ctx context.Context, k kubernetes.Interface, list *net.Netw
 		}
 	}
 	changed := false
-	for _, key := range slices.Sorted(maps.Keys(p.policies)) {
+	keys := slices.Sorted(maps.Keys(p.policies))
+	// Admit intra-namespace traffic before narrowing the grants that covered it.
+	if i := slices.Index(keys, SameNamespace); i > 0 {
+		keys = slices.Insert(slices.Delete(keys, i, i+1), 0, SameNamespace)
+	}
+	for _, key := range keys {
 		want, old := p.policies[key], live[key]
 		delete(live, key)
 		if old != nil && equality.Semantic.DeepEqual(old.Spec, want.Spec) && metadataMatches(old.Labels, want.Labels) && metadataMatches(old.Annotations, want.Annotations) {
@@ -247,6 +252,9 @@ func MatchesTransportException(p *net.NetworkPolicy) bool {
 	rule := p.Spec.Ingress[0]
 	if isDirect(p) {
 		return validDirectPolicy(p)
+	}
+	if p.Name == SameNamespace {
+		return !isInfrastructure(p.Namespace) && equality.Semantic.DeepEqual(p.Spec, c.policies[SameNamespace].Spec)
 	}
 	if p.Name == wizardPolicy {
 		if len(rule.From) != 1 || rule.From[0].IPBlock == nil {
