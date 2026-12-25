@@ -109,11 +109,6 @@ export const developerSidebar: DefaultTheme.Sidebar = {
                   link: "/zh/developer/install/cli/user",
                   collapsed: true,
                   items: [
-                    { text: "activate", link: "/zh/developer/install/cli/user-activate" },
-                    { text: "create", link: "/zh/developer/install/cli/user-create" },
-                    { text: "delete", link: "/zh/developer/install/cli/user-delete" },
-                    { text: "get", link: "/zh/developer/install/cli/user-get" },
-                    { text: "list", link: "/zh/developer/install/cli/user-list" },
                     { text: "reset-password", link: "/zh/developer/install/cli/user-reset-password" },
                   ],
                 },
