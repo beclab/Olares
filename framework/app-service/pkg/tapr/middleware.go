@@ -379,7 +379,7 @@ func process(kubeConfig *rest.Config, appName, appNamespace, namespace, username
 		}
 		klog.Infof("create secret:appname: %s,namespace:%s, middlewareType:%s", appName, namespace, middlewareType)
 	}
-	_, err = CreateOrUpdateMiddlewareRequest(kubeConfig, namespace, request)
+	_, err = CreateOrUpdateMiddlewareRequest(kubeConfig, namespace, ownerName, request)
 	if err != nil {
 		klog.Errorf("Failed to create or update middleware request middlewareType=%s err=%v", middlewareType, err)
 		return err

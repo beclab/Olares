@@ -25,6 +25,9 @@ import (
 	"k8s.io/klog/v2"
 )
 
+// requestOwnerLabel is set by app-service on every request it writes.
+const requestOwnerLabel = "applications.app.bytetrade.io/owner"
+
 func (s *Server) handleGetMiddlewareRequestInfo(ctx *fiber.Ctx) error {
 	mwReq := &MiddlewareReq{}
 	err := ctx.BodyParser(mwReq)
@@ -48,6 +51,15 @@ func (s *Server) handleGetMiddlewareRequestInfo(ctx *fiber.Ctx) error {
 			m.Spec.AppNamespace == mwReq.AppNamespace &&
 			m.Spec.Middleware == mwReq.Middleware {
 			klog.Info("find middleware request cr")
+			switch recorded := m.Labels[requestOwnerLabel]; recorded {
+			case owner:
+			case "":
+				// Written before app-service recorded the owner.
+				klog.Warningf("middleware request %s/%s has no recorded owner", m.Namespace, m.Name)
+			default:
+				klog.Warningf("middleware request %s/%s belongs to another owner", m.Namespace, m.Name)
+				return fiber.ErrForbidden
+			}
 			resp, err := s.getMiddlewareInfo(ctx, mwReq, m)
 			if err != nil {
 				return err
