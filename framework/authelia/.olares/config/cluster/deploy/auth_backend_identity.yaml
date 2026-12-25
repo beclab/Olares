@@ -66,3 +66,33 @@ subjects:
     name: authelia-backend
     namespace: os-framework
 {{- end }}
+---
+# Signing keys of user assertions. Auth creates the Secret itself, so an
+# update never replaces it. Kubernetes cannot limit create to one name.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: authelia-user-assertion
+  namespace: os-framework
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    resourceNames: ["user-assertion-signing-keys"]
+    verbs: ["get", "update"]
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: authelia-user-assertion
+  namespace: os-framework
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: authelia-user-assertion
+subjects:
+  - kind: ServiceAccount
+    name: authelia-backend
+    namespace: os-framework

@@ -144,6 +144,13 @@ spec:
       pathType: RegularExpression
       allowedSources:
         - {type: Platform, namespace: os-gateway, application: app-gateway, serviceAccount: app-gateway-proxy}
+    - name: user-assertion-keys
+      method: GET
+      path: '/api/user-assertion/keys'
+      pathType: Exact
+      allowedSources:
+        - {type: Platform, namespace: os-framework, application: files, serviceAccount: files-server}
+        - {type: Platform, namespace: os-framework, application: market-deployment, serviceAccount: market-sa}
     - name: auth-cli-password
       method: POST
       path: '^/cli/api/reset/[a-z0-9]([-a-z0-9]*[a-z0-9])?/password$'
@@ -328,3 +335,35 @@ spec:
     targetRef: auth-api
     capabilities:
       - auth-reset-own-password
+---
+apiVersion: access.olares.io/v1alpha2
+kind: AppAccessPolicy
+metadata: {name: files-auth-access, namespace: os-app-access}
+spec:
+  desiredState: Active
+  system:
+    source:
+      namespaceType: Platform
+      namespace: os-framework
+      application: files
+      serviceAccount: files-server
+      workloadRef: {apiVersion: apps/v1, kind: DaemonSet, name: files}
+    targetRef: auth-api
+    capabilities:
+      - user-assertion-keys
+---
+apiVersion: access.olares.io/v1alpha2
+kind: AppAccessPolicy
+metadata: {name: market-auth-access, namespace: os-app-access}
+spec:
+  desiredState: Active
+  system:
+    source:
+      namespaceType: Platform
+      namespace: os-framework
+      application: market-deployment
+      serviceAccount: market-sa
+      workloadRef: {apiVersion: apps/v1, kind: Deployment, name: market-deployment}
+    targetRef: auth-api
+    capabilities:
+      - user-assertion-keys
