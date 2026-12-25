@@ -104,7 +104,7 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
                   ]
                 },
                 {
-                  text: "OpenClaw 2",
+                  text: "OpenClaw (new app)",
                   link: "/use-cases/openclaw-2",
                 },
                 {
@@ -119,7 +119,7 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
                   ],
                 },
                 {
-                  text: "Hermes Agent 2",
+                  text: "Hermes Agent (new app)",
                   link: "/use-cases/hermes-agent-2",
                 },
                 {
