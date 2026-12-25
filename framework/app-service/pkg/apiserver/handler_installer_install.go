@@ -153,8 +153,6 @@ func (h *installHandlerHelper) getAdminUsers() (admin []string, isAdmin bool, er
 }
 
 func (h *installHandlerHelper) validate(isAdmin bool, installedApps []*v1alpha1.Application) (err error) {
-	unSatisfiedDeps, err := CheckDependencies(h.req.Request.Context(), h.appConfig.Dependencies, h.h.ctrlClient, h.owner, true)
-
 	responseBadRequest := func(e error) {
 		err = e
 		api.HandleBadRequest(h.resp, h.req, err)
@@ -169,10 +167,13 @@ func (h *installHandlerHelper) validate(isAdmin bool, installedApps []*v1alpha1.
 		return fmt.Errorf("invalid entrance config, check result: %#v", result)
 	}
 
-	err = apputils.CheckDependencies2(h.req.Request.Context(), h.h.ctrlClient, h.appConfig.Dependencies, h.owner, true)
+	unSatisfiedDeps, err := apputils.CheckDependencies(h.req.Request.Context(), h.h.ctrlClient, h.appConfig.Dependencies, h.owner, true)
 	if err != nil {
 		klog.Errorf("Failed to check dependencies err=%v", err)
-		responseBadRequest(FormatDependencyError(unSatisfiedDeps))
+		if len(unSatisfiedDeps) > 0 {
+			err = apputils.FormatDependencyError(unSatisfiedDeps)
+		}
+		responseBadRequest(err)
 		return
 	}
 

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/apiserver/api"
@@ -31,7 +30,6 @@ import (
 	"k8s.io/client-go/rest"
 	"k8s.io/klog/v2"
 	ctrl "sigs.k8s.io/controller-runtime"
-	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 // getAppByName returns the Application matching {ParamAppName} for the
@@ -79,71 +77,6 @@ func getAppByName(req *restful.Request, resp *restful.Response) (*v1alpha1.Appli
 	}
 	api.HandleNotFound(resp, req, fmt.Errorf("the application %s not found", appName))
 	return nil, fmt.Errorf("the application %s not found", appName)
-}
-
-// CheckDependencies check application dependencies, returns unsatisfied dependency.
-func CheckDependencies(ctx context.Context, deps []appcfg.Dependency, ctrlClient client.Client, owner string, checkAll bool) ([]appcfg.Dependency, error) {
-	unSatisfiedDeps := make([]appcfg.Dependency, 0)
-	client, err := utils.GetClient()
-	if err != nil {
-		klog.Errorf("Failed to get client err=%v", err)
-		return unSatisfiedDeps, err
-	}
-
-	applist, err := client.AppV1alpha1().Applications().List(ctx, metav1.ListOptions{})
-	if err != nil {
-		klog.Errorf("Failed to list application err=%v", err)
-		return unSatisfiedDeps, err
-	}
-	appToVersion := make(map[string]string)
-	appNames := make([]string, 0, len(applist.Items))
-	for _, app := range applist.Items {
-		clusterScoped, _ := strconv.ParseBool(app.Spec.Settings["clusterScoped"])
-		// add app name to list if app is cluster scoped or owner equal app.Spec.Name
-		if clusterScoped || owner == app.Spec.Owner {
-			appNames = append(appNames, app.Spec.Name)
-			appToVersion[app.Spec.Name] = app.Spec.Settings["version"]
-		}
-	}
-	set := sets.NewString(appNames...)
-
-	for _, dep := range deps {
-		if dep.Type == constants.DependencyTypeSystem {
-			terminus, err := utils.GetTerminus(ctx, ctrlClient)
-			if err != nil {
-				klog.Errorf("Failed to get olares version err=%v", err)
-				return unSatisfiedDeps, err
-			}
-
-			if !utils.MatchOlaresVersion(terminus.Spec.Version, dep.Version) {
-				unSatisfiedDeps = append(unSatisfiedDeps, dep)
-				if !checkAll {
-					return unSatisfiedDeps, fmt.Errorf("olares version %s not match dependency %s", terminus.Spec.Version, dep.Version)
-				}
-			}
-		}
-		if dep.Type == constants.DependencyTypeApp {
-			if dep.SelfRely == true {
-				continue
-			}
-			if !set.Has(dep.Name) && dep.Mandatory {
-				unSatisfiedDeps = append(unSatisfiedDeps, dep)
-				if !checkAll {
-					return unSatisfiedDeps, fmt.Errorf("dependency application %s not existed", dep.Name)
-				}
-			}
-			if !utils.MatchVersion(appToVersion[dep.Name], dep.Version) && dep.Mandatory {
-				unSatisfiedDeps = append(unSatisfiedDeps, dep)
-				if !checkAll {
-					return unSatisfiedDeps, fmt.Errorf("%s version: %s not match dependency %s", dep.Name, appToVersion[dep.Name], dep.Version)
-				}
-			}
-		}
-	}
-	if len(unSatisfiedDeps) > 0 {
-		return unSatisfiedDeps, fmt.Errorf("some dependency not satisfied")
-	}
-	return unSatisfiedDeps, nil
 }
 
 // CheckAppRequirement check if the cluster has enough resources for application install/upgrade.
@@ -415,40 +348,6 @@ func getRequestResources() (map[string]resources, error) {
 		}
 	}
 	return allocatedResources, nil
-}
-
-func FormatDependencyError(deps []appcfg.Dependency) error {
-	var systemDeps, appDeps []string
-
-	for _, dep := range deps {
-		depInfo := fmt.Sprintf("%s version=%s",
-			dep.Name, dep.Version)
-
-		if dep.Type == "system" {
-			systemDeps = append(systemDeps, depInfo)
-		} else if dep.Type == "application" {
-			appDeps = append(appDeps, depInfo)
-		}
-	}
-
-	var errMsg strings.Builder
-	errMsg.WriteString("Missing dependencies:\n")
-
-	if len(systemDeps) > 0 {
-		errMsg.WriteString("\nSystem Dependencies:\n")
-		for _, dep := range systemDeps {
-			errMsg.WriteString(fmt.Sprintf("- %s\n", dep))
-		}
-	}
-
-	if len(appDeps) > 0 {
-		errMsg.WriteString("\nApplication Dependencies:\n")
-		for _, dep := range appDeps {
-			errMsg.WriteString(fmt.Sprintf("- %s\n", dep))
-		}
-	}
-
-	return errors.New(errMsg.String())
 }
 
 type ListResult struct {
