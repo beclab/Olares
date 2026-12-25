@@ -177,7 +177,7 @@ func (b EntryBinding) compileWithGrants(r *srr.SharedRouteRegistry, resolve func
 			"http": map[string]any{
 				"pathOverride":     receiverVerifyPath(b.Owner, r),
 				"backendRefs":      []any{entryBackend(authNamespace, authBackend, 9091)},
-				"headersToBackend": []any{"x-bfl-user", "remote-user", "remote-groups", "cookie"},
+				"headersToBackend": verifiedHeaders(fixed && assertionEntries[r.Name]),
 			},
 		},
 	}
@@ -281,11 +281,24 @@ func compileViewerRoute(r *srr.SharedRouteRegistry, tenant string, hosts []strin
 			"http": map[string]any{
 				"pathOverride":     receiverVerifyPath(tenant, r),
 				"backendRefs":      []any{entryBackend(authNamespace, authBackend, 9091)},
-				"headersToBackend": []any{"x-bfl-user", "remote-user", "remote-groups", "cookie"},
+				"headersToBackend": verifiedHeaders(false),
 			},
 		},
 	}
 	return entryPlan{business: route(businessName, businessSection, "/", target), auth: check, policy: policy}
+}
+
+// assertionEntries are the platform entrances behind which Files or Market
+// verifies the user. No other backend receives a user assertion.
+var assertionEntries = map[string]bool{"sys-desktop": true, "sys-files": true, "sys-settings": true, "sys-market": true}
+
+// verifiedHeaders lists what the gateway takes over from Auth.
+func verifiedHeaders(assertion bool) []any {
+	headers := []any{"x-bfl-user", "remote-user", "remote-groups", "cookie"}
+	if assertion {
+		headers = append(headers, "x-olares-user-assertion")
+	}
+	return headers
 }
 
 // receiverVerifyPath names the backend of an entrance, so Auth can keep
