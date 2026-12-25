@@ -199,7 +199,6 @@ func (h *Handler) resetPassword(ctx context.Context, owner, token string, passwo
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set(constants.UserAuthorizationTokenKey, token)
-	req.Header.Set(constants.HeaderBflUserKey, owner)
 	req.Header.Set("l5d-require-id", "authelia-backend.os-framework.serviceaccount.identity.os-mesh.cluster.local")
 	res, err := h.auth.Do(req)
 	if err != nil {

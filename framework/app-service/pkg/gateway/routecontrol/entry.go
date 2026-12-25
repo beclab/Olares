@@ -145,13 +145,17 @@ func (b EntryBinding) compileWithGrants(r *srr.SharedRouteRegistry, resolve func
 		_ = unstructured.SetNestedStringSlice(o.Object, hosts, "spec", "hostnames")
 		return o
 	}
-	stamp := map[string]any{
-		"type":                  "RequestHeaderModifier",
-		"requestHeaderModifier": map[string]any{"set": []any{map[string]any{"name": "X-BFL-USER", "value": b.Owner}}},
-	}
 	target := entryBackend(r.Namespace, ref.ServiceName, ref.Port)
+	if r.Name == "sys-wizard" {
+		// Activation runs before a session exists, so BFL takes the tenant here.
+		return entryPlan{business: route(r.Name, businessSection, "/", target, map[string]any{
+			"type":                  "RequestHeaderModifier",
+			"requestHeaderModifier": map[string]any{"set": []any{map[string]any{"name": "X-BFL-USER", "value": b.Owner}}},
+		})}, nil
+	}
 	if public {
-		return entryPlan{business: route(r.Name, businessSection, "/", target, stamp)}, nil
+		// Auth derives the tenant from the login frontend's workload identity.
+		return entryPlan{business: route(r.Name, businessSection, "/", target)}, nil
 	}
 	verifier := entryBackend(authNamespace, authBackend, 9091)
 	rewrite := map[string]any{
