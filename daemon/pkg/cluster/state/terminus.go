@@ -203,7 +203,7 @@ type InstallFailedValidator struct{}
 
 func (i InstallFailedValidator) ValidateOp(op commands.Interface) error {
 	switch op.OperationName() {
-	case commands.Reboot, commands.Shutdown, commands.Uninstall,
+	case commands.Reboot, commands.Shutdown, commands.Uninstall, commands.ConnectWifi, commands.ChangeHost,
 		commands.CollectLogs, commands.MountSmb, commands.UmountSmb, commands.SetSSHPassword:
 		return nil
 	}

@@ -42,6 +42,7 @@ func TestTakingOlaresOffWithoutASignature(t *testing.T) {
 		{"failed activation", clistate.State{TerminusState: clistate.InitializeFailed, NodeRole: "master"}, http.StatusTeapot},
 		{"control plane", clistate.State{TerminusState: clistate.TerminusRunning, NodeRole: "master"}, http.StatusForbidden},
 		{"broken control plane", clistate.State{TerminusState: clistate.SystemError, NodeRole: "master"}, http.StatusForbidden},
+		{"half removed", clistate.State{TerminusState: clistate.SystemError, NodeRole: "master", UninstallingState: clistate.Failed}, http.StatusTeapot},
 		{"role unknown", clistate.State{TerminusState: clistate.SystemError}, http.StatusForbidden},
 	} {
 		t.Run(c.name, func(t *testing.T) {

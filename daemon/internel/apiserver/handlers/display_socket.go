@@ -96,8 +96,8 @@ func (h *Handlers) asOwner(next fiber.Handler) fiber.Handler {
 	}
 }
 
-// withoutUserData admits taking Olares off this machine when it is a worker, or
-// when Olares was never activated. Taking it off an activated control plane
+// withoutUserData admits taking Olares off this machine when it is a worker,
+// when Olares was never activated, or when it was already being taken off. Taking it off an activated control plane
 // node deletes everybody's files, which still takes the owner's signature.
 func (h *Handlers) withoutUserData(next fiber.Handler) fiber.Handler {
 	return func(ctx *fiber.Ctx) error {
@@ -106,7 +106,8 @@ func (h *Handlers) withoutUserData(next fiber.Handler) fiber.Handler {
 		case state.Installing, state.InstallFailed, state.Uninitialized, state.Initializing, state.InitializeFailed:
 			return next(ctx)
 		}
-		if snap.NodeRole == string(inventory.RoleWorker) {
+		// Trying again is not a new decision: the first try was signed for.
+		if snap.NodeRole == string(inventory.RoleWorker) || snap.UninstallingState == state.Failed {
 			return next(ctx)
 		}
 		return h.ErrJSON(ctx, http.StatusForbidden, "removing an activated Olares takes the signature of its owner")
