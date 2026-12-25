@@ -294,7 +294,7 @@ var assertionEntries = map[string]bool{"sys-desktop": true, "sys-files": true, "
 
 // verifiedHeaders lists what the gateway takes over from Auth.
 func verifiedHeaders(assertion bool) []any {
-	headers := []any{"x-bfl-user", "remote-user", "remote-groups", "cookie"}
+	headers := []any{"x-bfl-user", "remote-user", "remote-groups", "cookie", "x-olares-client-auth"}
 	if assertion {
 		headers = append(headers, "x-olares-user-assertion")
 	}

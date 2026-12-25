@@ -246,6 +246,7 @@ func clientSpoofableIdentityHeaders() []string {
 		"x-caller-user",
 		"x-olares-caller-jwt",
 		"x-olares-user-assertion",
+		"x-olares-client-auth",
 	}
 }
 

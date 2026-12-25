@@ -1072,7 +1072,7 @@ func TestSpoofableAppIdentityHeadersToRemove(t *testing.T) {
 	require.Equal(t, []string{"x-caller-appid"}, got)
 	require.Equal(t, got, spoofableAppIdentityHeadersToRemove())
 	require.Equal(t, []string{
-		"x-bfl-user", "x-caller-appid", "x-caller-user", "x-olares-caller-jwt", "x-olares-user-assertion",
+		"x-bfl-user", "x-caller-appid", "x-caller-user", "x-olares-caller-jwt", "x-olares-user-assertion", "x-olares-client-auth",
 	}, clientSpoofableIdentityHeaders())
 }
 

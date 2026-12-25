@@ -25,6 +25,7 @@ spec:
         - x-caller-user
         - x-caller-appid
         - x-olares-user-assertion
+        - x-olares-client-auth
       removeOnMatch:
         - {type: Prefix, value: remote-}
         - {type: Prefix, value: authelia-}
