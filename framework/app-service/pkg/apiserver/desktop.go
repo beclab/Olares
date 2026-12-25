@@ -31,7 +31,7 @@ func (h *Handler) desktopReads(next http.Handler, pin types.UID) http.Handler {
 		ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 		defer cancel()
 		if verifiedRead(r, peers, projection.DesktopReadPath) || desktop && verifiedOperation(r, peers) {
-			if owner := projection.DesktopOwner(ctx, h.identityReader, pin, peers[0]); owner != "" {
+			if owner := projection.DesktopOwner(ctx, h.identityReader, pin, peers[0]); owner != "" && callerIsOwner(r, owner) {
 				local := r.Clone(context.WithValue(r.Context(), desktopIdentity{}, owner))
 				local.Header.Set(constants.BflUserKey, owner)
 				next.ServeHTTP(w, local)
@@ -42,11 +42,18 @@ func (h *Handler) desktopReads(next http.Handler, pin types.UID) http.Handler {
 	})
 }
 
+// callerIsOwner accepts a request without a user, or one naming exactly the
+// owner of the authenticated workload.
+func callerIsOwner(r *http.Request, owner string) bool {
+	users := r.Header.Values(constants.BflUserKey)
+	return len(users) == 0 || len(users) == 1 && users[0] == owner
+}
+
 func verifiedRead(r *http.Request, peers []string, path string) bool {
 	ok := len(peers) == 1 && peers[0] != "" && r.URL.RawPath == "" && r.URL.RawQuery == "" && !r.URL.ForceQuery &&
 		r.Method == http.MethodGet && r.RequestURI == path && r.URL.Path == path &&
 		r.ContentLength == 0 && len(r.TransferEncoding) == 0
-	for _, name := range []string{constants.BflUserKey, "Remote-User", "Authorization", "X-Authorization", "Cookie", "X-Caller-User", "X-Caller-Appid", "X-Olares-Caller-Jwt", "X-HTTP-Method-Override", "X-Method-Override", "X-Original-URL", "X-Rewrite-URL"} {
+	for _, name := range []string{"Remote-User", "Authorization", "X-Authorization", "Cookie", "X-Caller-User", "X-Caller-Appid", "X-Olares-Caller-Jwt", "X-HTTP-Method-Override", "X-Method-Override", "X-Original-URL", "X-Rewrite-URL"} {
 		ok = ok && len(r.Header.Values(name)) == 0
 	}
 	return ok
@@ -70,7 +77,7 @@ func bflRequests(next http.Handler, owner func(context.Context, string) string) 
 			r.URL.RawQuery == "" && len(r.Header.Values("X-Authorization")) == 0 && verifiedOperation(r, peers) {
 			ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 			defer cancel()
-			if user := owner(ctx, peers[0]); user != "" {
+			if user := owner(ctx, peers[0]); user != "" && callerIsOwner(r, user) {
 				local := r.Clone(r.Context())
 				resource := strings.TrimPrefix(r.URL.Path, projection.BFLPrefix)
 				const api = "/app-service/v1/"
@@ -109,7 +116,7 @@ func verifiedOperation(r *http.Request, peers []string) bool {
 		u.ForceQuery || len(u.RawQuery) > 8192 || r.RequestURI != u.RequestURI() {
 		return false
 	}
-	for _, header := range []string{constants.BflUserKey, "Remote-User", "Authorization", "Cookie", "X-Caller-User", "X-Caller-Appid", "X-Olares-Caller-Jwt", "X-HTTP-Method-Override", "X-Method-Override", "X-Original-URL", "X-Rewrite-URL"} {
+	for _, header := range []string{"Remote-User", "Authorization", "Cookie", "X-Caller-User", "X-Caller-Appid", "X-Olares-Caller-Jwt", "X-HTTP-Method-Override", "X-Method-Override", "X-Original-URL", "X-Rewrite-URL"} {
 		if len(r.Header.Values(header)) != 0 {
 			return false
 		}
