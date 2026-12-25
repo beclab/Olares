@@ -97,7 +97,7 @@ func managedDNSRoutes(routes, apps []unstructured.Unstructured, passthrough map[
 		if class == "application" {
 			// The controller validates the authority list, including custom
 			// certificates, before reporting Ready for this generation.
-			if a.Spec.Owner != "" && r.GetAnnotations()["gateway.olares.io/extauth-user"] == a.Spec.Owner && r.GetName() == "app-"+strings.ToLower(a.Spec.Appid)+"-"+strings.ToLower(r.GetLabels()[labelSRREntrance]) {
+			if a.Spec.Owner != "" && r.GetName() == "app-"+strings.ToLower(a.Spec.Appid)+"-"+strings.ToLower(r.GetLabels()[labelSRREntrance]) {
 				hosts, _, _ := unstructured.NestedStringSlice(r.Object, "spec", "hostPatterns")
 				for _, h := range hosts {
 					if validEntryAlias(h) {
