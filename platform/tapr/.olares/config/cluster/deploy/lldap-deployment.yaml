@@ -111,6 +111,37 @@ spec:
     user: os-lldap
 
 ---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: lldap-projector
+  namespace: {{ $namespace }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: backend:lldap-projector
+rules:
+  - apiGroups: ["iam.kubesphere.io"]
+    resources: ["users"]
+    verbs: ["get", "list", "create", "patch", "delete"]
+  - apiGroups: ["authentication.k8s.io"]
+    resources: ["tokenreviews"]
+    verbs: ["create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $namespace }}:lldap-projector
+subjects:
+  - kind: ServiceAccount
+    name: lldap-projector
+    namespace: {{ $namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: backend:lldap-projector
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -138,7 +169,7 @@ spec:
         app: lldap
     spec:
       priorityClassName: "system-cluster-critical"
-      serviceAccountName: os-internal
+      serviceAccountName: lldap-projector
       affinity:
         nodeAffinity:
           requiredDuringSchedulingIgnoredDuringExecution:
