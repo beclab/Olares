@@ -1,6 +1,7 @@
 ---
 connectionVersion: "1.12.6"
 connectionLatestPath: /use-cases/hermes
+connectionVersions: ["1.12.8", "1.12.7"]
 noindex: true
 search: false
 outline: [2,3]
