@@ -48,6 +48,10 @@ still surfaces the exit code). Four gates:
                                     on probe errors so flaky catalog
                                     reads don't block valid upgrades.
 
+When the new version is outside the range another installed app requires
+of this one, Market refuses the upgrade and the error lists those apps.
+Pass --ignore-dependents to upgrade anyway.
+
 Env vars are intentionally NOT accepted here: this mirrors the Market
 SPA's upgrade dialog, which sends only {app_name, source, version} and
 preserves any existing env values server-side from the prior install.
@@ -73,6 +77,7 @@ Examples:
 	opts.addOutputFlags(cmd)
 	describeLifecycleJSON(cmd)
 	opts.addVersionFlag(cmd)
+	opts.addIgnoreDependentsFlag(cmd, "upgrade even if other installed apps require a version range the new version is outside of")
 	opts.addWatchFlags(cmd)
 	opts.addPodWatchFlags(cmd)
 	return cmd
@@ -124,9 +129,9 @@ func runUpgrade(opts *MarketOptions, appName string) error {
 	// Upgrade can never produce an `appenv` 422 because we don't ship
 	// envs in the payload (parity with the SPA's upgradeApp). Failures
 	// here are surfaced verbatim — no parseServerEnvError branch.
-	resp, err := mc.UpgradeApp(ctx, appName, version, source)
+	resp, err := mc.UpgradeApp(ctx, appName, version, source, opts.IgnoreDependents)
 	if err != nil {
-		return opts.failOp("upgrade", appName, err)
+		return opts.failOp("upgrade", appName, explainDependents(err))
 	}
 
 	result := newOperationResult(mc, "upgrade", appName, source, version, fmt.Sprintf("upgrade requested for version %s", version), resp)

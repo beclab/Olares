@@ -221,6 +221,8 @@ type UpgradeRequest struct {
 	AppName string `json:"app_name"`
 	Version string `json:"version"`
 	Sync    bool   `json:"sync"`
+	// IgnoreDependents confirms the upgrade past a 409 app_has_dependents.
+	IgnoreDependents bool `json:"ignoreDependents,omitempty"`
 }
 
 // OperationResult is the structured output for mutating commands.

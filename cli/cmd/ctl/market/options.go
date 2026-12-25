@@ -37,14 +37,15 @@ type MarketOptions struct {
 	Quiet     bool
 	NoHeaders bool
 
-	Version        string
-	AllSources     bool
-	Cascade        bool
-	Category       string
-	Envs           []string
-	EntranceTitles []string
-	DeleteData     bool
-	Title          string
+	Version          string
+	AllSources       bool
+	Cascade          bool
+	Category         string
+	Envs             []string
+	EntranceTitles   []string
+	DeleteData       bool
+	IgnoreDependents bool
+	Title            string
 
 	// ComputeMode pins the install compute mode (--compute-mode) and maps
 	// to InstallRequest.SelectedGpuType. ComputeBinding holds the raw
@@ -265,6 +266,10 @@ func (o *MarketOptions) addEntranceTitleFlag(cmd *cobra.Command) {
 func (o *MarketOptions) addDeleteDataFlag(cmd *cobra.Command) {
 	cmd.Flags().BoolVar(&o.DeleteData, "delete-data", false,
 		"also delete the app's private data dir (drive/Data/<app>) when uninstalling; the node-local cache (cache/<node>/<app>) is cleared either way. Paths under drive/Home granted via the manifest's permission.userData are NEVER deleted — they belong to the user, not the app; remove them yourself with `olares-cli files rm`")
+}
+
+func (o *MarketOptions) addIgnoreDependentsFlag(cmd *cobra.Command, usage string) {
+	cmd.Flags().BoolVar(&o.IgnoreDependents, "ignore-dependents", false, usage)
 }
 
 func (o *MarketOptions) addTitleFlag(cmd *cobra.Command) {

@@ -8,9 +8,9 @@ package uninstall
 
 // Build returns the uninstall request, choosing the body shape by backend
 // version.
-func Build(atLeast126 bool, appName, source, version string, all, deleteData bool) (method, path string, body any) {
+func Build(atLeast126 bool, appName, source, version string, all, deleteData, ignoreDependents bool) (method, path string, body any) {
 	if atLeast126 {
-		return build1_12_6(appName, source, version, all, deleteData)
+		return build1_12_6(appName, source, version, all, deleteData, ignoreDependents)
 	}
-	return build1_12_5(appName, source, version, all, deleteData)
+	return build1_12_5(appName, source, version, all, deleteData, ignoreDependents)
 }

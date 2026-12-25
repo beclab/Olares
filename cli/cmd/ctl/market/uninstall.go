@@ -105,6 +105,10 @@ is "deleteData"). What happens to each storage area on uninstall:
 An app declaring only permission.userData therefore owns no data at
 all, and --delete-data has nothing to remove for it.
 
+When other installed apps depend on this one, optional dependencies
+included, Market refuses the uninstall and the error lists them. Pass
+--ignore-dependents to uninstall anyway.
+
 --watch blocks until the row reaches 'uninstalled' or disappears
 entirely (acceptInitialAbsent=true: if the user's per-user row is
 ALREADY gone — e.g. a previous non-cascading uninstall — watch
@@ -127,6 +131,7 @@ Examples:
 	describeLifecycleJSON(cmd)
 	opts.addCascadeFlag(cmd)
 	opts.addDeleteDataFlag(cmd)
+	opts.addIgnoreDependentsFlag(cmd, "uninstall even if other installed apps depend on this one")
 	opts.addWatchFlags(cmd)
 	explainNoSourceFlag(cmd)
 	return cmd
@@ -259,10 +264,10 @@ func runUninstall(opts *MarketOptions, cmd *cobra.Command, appName string) error
 		return runWithWatch(opts, mc, result, newWatchTarget(watchUninstall, appName, source))
 	}
 
-	method, path, body := uninstall.Build(atLeast126, appName, source, version, cascade, opts.DeleteData)
+	method, path, body := uninstall.Build(atLeast126, appName, source, version, cascade, opts.DeleteData, opts.IgnoreDependents)
 	resp, err := mc.doRequest(ctx, method, path, body)
 	if err != nil {
-		return opts.failOp("uninstall", appName, err)
+		return opts.failOp("uninstall", appName, explainDependents(err))
 	}
 
 	result := newOperationResult(mc, "uninstall", appName, "", "", "uninstall requested", resp)
@@ -325,10 +330,10 @@ func runUninstallViaCancel(opts *MarketOptions, mc *MarketClient, appName, sourc
 	// still present, so finish the job with a real uninstall.
 	opts.info("'%s' settled at %s after cancel; issuing uninstall to fully remove it...", appName, settled)
 
-	method, path, body := uninstall.Build(atLeast126, appName, source, version, cascade, opts.DeleteData)
+	method, path, body := uninstall.Build(atLeast126, appName, source, version, cascade, opts.DeleteData, opts.IgnoreDependents)
 	resp, err := mc.doRequest(ctx, method, path, body)
 	if err != nil {
-		return opts.failOp("uninstall", appName, err)
+		return opts.failOp("uninstall", appName, explainDependents(err))
 	}
 	result := newOperationResult(mc, "uninstall", appName, source, "", "uninstall requested", resp)
 	return runWithWatch(opts, mc, result, newWatchTarget(watchUninstall, appName, source))
