@@ -191,13 +191,17 @@ If you cancel after backing up and have not confirmed the transfer, start the or
 
 Choose one method per operation. Lares needs no additional skill. Start a new chat, choose an available model that supports tool calls and send the following message.
 
-> Migrate my old Hermes Agent (hermesagent) data to the new Hermes Agent (hermesagent2). Verify and preview the transfer using the destination's Market instructions. Show a native single-choice confirmation card and wait for my selection.
+> Move my data from Hermes Agent (Legacy) to the new Hermes Agent app.
 
-If Lares cannot find the transfer instructions, try this request.
+If the confirmation card appears, check the transfer direction and skip the next two prompts. If the apps have the same name or Lares cannot tell them apart, specify the app IDs.
 
-> Migrate my old Hermes Agent (hermesagent) data to the new Hermes Agent (hermesagent2). Read drive/Data/hermesagent2/migration/README.md. Verify the script against the installed Market source and preview the transfer using only the official script and Olares CLI. Show a native single-choice confirmation card and wait for my selection.
+> Transfer my data from hermesagent to hermesagent2.
 
-Selecting apps sets the direction. Lares must still ask you to confirm the transfer separately.
+If Lares still cannot find the migration instructions, point it to the guide in the new app.
+
+> Follow drive/Data/hermesagent2/migration/README.md to transfer my data from hermesagent to hermesagent2. Verify the script, preview the transfer and show a confirmation card. Wait for my selection.
+
+Selecting the apps sets the direction. You still need to confirm the transfer separately.
 
 1. If prompted, select `hermesagent` as the source and `hermesagent2` as the destination. Check the IDs in the option labels. Stop if the selection is ambiguous.
 2. Lares should verify the script's SHA-256 against the installed app's Market listing. Reject manual copying or a failed check.

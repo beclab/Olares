@@ -195,13 +195,17 @@ Hermes 还会读取旧版的渠道设置，请确保账号有相应权限。在*
 
 每次操作只选一种方式。无需额外安装技能。在 Lares 新建对话，选择支持工具调用的可用模型，再发送下面这句话。
 
-> 请帮我把旧版 Hermes Agent（hermesagent）的数据迁移到新版 Hermes Agent（hermesagent2）。按目标应用的市场说明校验并预览，请显示原生单选确认卡片，等我选择。
+> 帮我把 Hermes Agent (Legacy) 的数据迁移到新版 Hermes Agent。
 
-如果 Lares 没找到迁移入口，请尝试以下指令。
+如果已看到确认卡片，直接核对迁移方向，无需再发下面的消息。若两个应用同名或 Lares 无法区分，请补充应用 ID。
 
-> 请帮我把旧版 Hermes Agent（hermesagent）的数据迁移到新版 Hermes Agent（hermesagent2）。读取 drive/Data/hermesagent2/migration/README.md，按目标应用的市场说明校验脚本并预览。只使用官方脚本和 Olares CLI，请显示原生单选确认卡片，等我选择。
+> 请从 hermesagent 迁移到 hermesagent2。
 
-选择应用只确定迁移方向。Lares 还需要单独询问你是否执行。
+如果 Lares 仍找不到迁移入口，请指定新版应用的迁移说明。
+
+> 请按 drive/Data/hermesagent2/migration/README.md 的说明，从 hermesagent 迁移到 hermesagent2。先校验脚本并预览，再显示确认卡片，等我选择。
+
+选择应用只确定迁移方向。迁移前还需要单独确认。
 
 1. 如果出现选项卡，核对选项名称中的应用 ID。来源选 `hermesagent`，目标选 `hermesagent2`。无法区分时先停止。
 2. Lares 应对照已安装应用对应的市场说明校验脚本的 SHA-256。如果校验失败或 Lares 建议直接复制文件，请停止操作。
