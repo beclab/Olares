@@ -98,11 +98,8 @@ func (dst settingsTarget) applied(ctx context.Context, c client.Reader, pin type
 
 func (b EntryBinding) settingsRules(route, policy *unstructured.Unstructured, resolve func(string) (access.SystemRelease, error)) error {
 	// The Entry listener removes client identity headers before ext_authz.
-	// RBAC runs after ext_authz, so require both authenticated claims.
-	headers := []any{}
-	for _, name := range []string{"remote-user", "x-bfl-user"} {
-		headers = append(headers, map[string]any{"name": name, "values": []any{b.Owner}})
-	}
+	// RBAC runs after ext_authz, so require the authenticated user.
+	headers := []any{map[string]any{"name": "x-bfl-user", "values": []any{b.Owner}}}
 	authz := map[string]any{"defaultAction": "Deny", "rules": []any{map[string]any{
 		"name": "settings-owner", "action": "Allow", "principal": map[string]any{"headers": headers},
 	}}}

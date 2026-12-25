@@ -90,16 +90,14 @@ func (l Entrance) Policies(pin types.UID, nodes []string) []*unstructured.Unstru
 	selector["linkerd.io/control-plane-ns"] = "os-mesh"
 	add(serverKind, "Server", name, fields{"port": int64(l.Port), "podSelector": fields{"matchLabels": selector}, "accessPolicy": "deny", "proxyProtocol": "unknown"})
 	add(meshAuthn, "MeshTLSAuthentication", name, fields{"identityRefs": []any{fields{"kind": "ServiceAccount", "namespace": "os-gateway", "name": "app-gateway-proxy"}}})
-	// On a private Shared entrance require the session headers returned by
+	// On a private Shared entrance require the session user returned by
 	// Auth after AGW has removed inbound identity headers. A server-wide
 	// grant would also authorize anonymous requests on the same port.
 	target := server
 	var headers []any
 	if l.Owner != "" {
 		target = ref(wizardGateway, "HTTPRoute", name)
-		for _, h := range []string{"x-bfl-user", "remote-user"} {
-			headers = append(headers, fields{"name": h, "type": "Exact", "value": l.Owner})
-		}
+		headers = []any{fields{"name": "x-bfl-user", "type": "Exact", "value": l.Owner}}
 	}
 	add(authz, "AuthorizationPolicy", name, fields{"targetRef": target, "requiredAuthenticationRefs": []any{ref(wizardGroup, "MeshTLSAuthentication", name)}})
 	// Explicit routes suppress Linkerd's default probe exception (including

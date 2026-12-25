@@ -357,9 +357,9 @@ spec:
               cat > "$dest/nginxs/market-proxy.inc" <<'NGINX'
               # Linkerd supplies the gateway peer. Authelia supplies the session principal.
               if ($http_l5d_client_id != "app-gateway-proxy.os-gateway.serviceaccount.identity.os-mesh.cluster.local") { return 403; }
-              if ($http_remote_user != {{ .Values.bfl.username | quote }}) { return 403; }
+              if ($http_x_bfl_user != {{ .Values.bfl.username | quote }}) { return 403; }
               proxy_pass_request_headers off;
-              proxy_set_header X-Bfl-User $http_remote_user;
+              proxy_set_header X-Bfl-User $http_x_bfl_user;
               proxy_set_header Content-Type $content_type;
               rewrite ^/market-backend(/app-store/.*)$ $1 break;
               proxy_set_header l5d-require-id market-sa.os-framework.serviceaccount.identity.os-mesh.cluster.local;
@@ -415,7 +415,7 @@ spec:
               cat > "$dest/nginxs/files-proxy.inc" <<'NGINX'
               if ($http_l5d_client_id != "app-gateway-proxy.os-gateway.serviceaccount.identity.os-mesh.cluster.local") { return 403; }
               proxy_set_header X-Olares-Files-Entry $files_entry;
-              proxy_set_header X-Bfl-User {{ .Values.bfl.username | quote }};
+              proxy_set_header X-Bfl-User $http_x_bfl_user;
               proxy_set_header X-Forwarded-Host $host;
               proxy_set_header X-Real-IP $remote_addr;
               proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
@@ -429,7 +429,7 @@ spec:
               proxy_pass http://files-desktop.os-framework:8189;
               NGINX
               cat > "$dest/nginxs/files-owner.inc" <<'NGINX'
-              if ($http_remote_user != {{ .Values.bfl.username | quote }}) { return 403; }
+              if ($http_x_bfl_user != {{ .Values.bfl.username | quote }}) { return 403; }
               include conf.d/files-proxy.inc;
               NGINX
 

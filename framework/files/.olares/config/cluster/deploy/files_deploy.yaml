@@ -809,8 +809,8 @@ data:
         default "";
         "~^system-frontend\.user-space-(?<files_peer_tenant>[a-z0-9-]+)\.serviceaccount\.identity\.os-mesh\.cluster\.local$" $files_peer_tenant;
       }
-      # Internal calls carry no session header. Browser entries still require
-      # the authenticated owner stamped by the desktop proxy.
+      # Internal calls carry no session header. Browser entries require the
+      # signed-in owner. The public Share entry is authorized by its link alone.
       map "$http_x_olares_files_entry:$request_method:$uri" $files_client_allowed {
         default 0;
         "~^client:GET:/seahub/api/v2[.]1/search-file/$" 1;
@@ -824,6 +824,16 @@ data:
         default $http_x_bfl_user;
         "~*^client:0:" "";
         "~^client:1:$" $files_desktop_tenant;
+        "~^share:" $files_desktop_tenant;
+      }
+      map $http_x_olares_files_entry $files_user {
+        default $files_desktop_tenant;
+        share "";
+      }
+      map "$http_x_olares_files_entry:$uri" $files_share_denied {
+        default 0;
+        "~^share:/(api|upload|videos)(/|$)" 0;
+        "~^share:" 1;
       }
       map "$http_x_olares_files_entry:$http_x_forwarded_host" $files_origin {
         default "";
@@ -852,6 +862,7 @@ data:
     server {
       listen 8189;
       if ($files_settings_write) { return 403; }
+      if ($files_share_denied) { return 403; }
       access_log off;
       client_max_body_size 4000M;
       proxy_http_version 1.1;
@@ -861,7 +872,7 @@ data:
       proxy_send_timeout 1800s;
       proxy_set_header Host $files_origin;
       proxy_set_header X-Forwarded-Host $files_origin;
-      proxy_set_header X-Bfl-User $files_desktop_tenant;
+      proxy_set_header X-Bfl-User $files_user;
       proxy_set_header l5d-client-id $files_search_identity;
       proxy_set_header X-Olares-Files-Entry "";
       proxy_set_header X-Noderoute-Token "";
