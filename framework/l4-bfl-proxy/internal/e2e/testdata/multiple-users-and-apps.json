@@ -420,6 +420,31 @@
                           },
                           {
                             "remove": "x-caller-appid"
+                          },
+                          {
+                            "remove": "x-caller-user"
+                          },
+                          {
+                            "remove": "x-olares-caller-jwt"
+                          },
+                          {
+                            "remove": "x-olares-user-assertion"
+                          },
+                          {
+                            "removeOnMatch": {
+                              "keyMatcher": {
+                                "prefix": "remote-",
+                                "ignoreCase": true
+                              }
+                            }
+                          },
+                          {
+                            "removeOnMatch": {
+                              "keyMatcher": {
+                                "prefix": "authelia-",
+                                "ignoreCase": true
+                              }
+                            }
                           }
                         ]
                       }
@@ -594,6 +619,31 @@
                         },
                         {
                           "remove": "x-caller-appid"
+                        },
+                        {
+                          "remove": "x-caller-user"
+                        },
+                        {
+                          "remove": "x-olares-caller-jwt"
+                        },
+                        {
+                          "remove": "x-olares-user-assertion"
+                        },
+                        {
+                          "removeOnMatch": {
+                            "keyMatcher": {
+                              "prefix": "remote-",
+                              "ignoreCase": true
+                            }
+                          }
+                        },
+                        {
+                          "removeOnMatch": {
+                            "keyMatcher": {
+                              "prefix": "authelia-",
+                              "ignoreCase": true
+                            }
+                          }
                         }
                       ]
                     }
@@ -666,6 +716,31 @@
                           },
                           {
                             "remove": "x-caller-appid"
+                          },
+                          {
+                            "remove": "x-caller-user"
+                          },
+                          {
+                            "remove": "x-olares-caller-jwt"
+                          },
+                          {
+                            "remove": "x-olares-user-assertion"
+                          },
+                          {
+                            "removeOnMatch": {
+                              "keyMatcher": {
+                                "prefix": "remote-",
+                                "ignoreCase": true
+                              }
+                            }
+                          },
+                          {
+                            "removeOnMatch": {
+                              "keyMatcher": {
+                                "prefix": "authelia-",
+                                "ignoreCase": true
+                              }
+                            }
                           }
                         ]
                       }
@@ -840,6 +915,31 @@
                         },
                         {
                           "remove": "x-caller-appid"
+                        },
+                        {
+                          "remove": "x-caller-user"
+                        },
+                        {
+                          "remove": "x-olares-caller-jwt"
+                        },
+                        {
+                          "remove": "x-olares-user-assertion"
+                        },
+                        {
+                          "removeOnMatch": {
+                            "keyMatcher": {
+                              "prefix": "remote-",
+                              "ignoreCase": true
+                            }
+                          }
+                        },
+                        {
+                          "removeOnMatch": {
+                            "keyMatcher": {
+                              "prefix": "authelia-",
+                              "ignoreCase": true
+                            }
+                          }
                         }
                       ]
                     }
@@ -932,6 +1032,31 @@
                           },
                           {
                             "remove": "x-caller-appid"
+                          },
+                          {
+                            "remove": "x-caller-user"
+                          },
+                          {
+                            "remove": "x-olares-caller-jwt"
+                          },
+                          {
+                            "remove": "x-olares-user-assertion"
+                          },
+                          {
+                            "removeOnMatch": {
+                              "keyMatcher": {
+                                "prefix": "remote-",
+                                "ignoreCase": true
+                              }
+                            }
+                          },
+                          {
+                            "removeOnMatch": {
+                              "keyMatcher": {
+                                "prefix": "authelia-",
+                                "ignoreCase": true
+                              }
+                            }
                           }
                         ]
                       }
@@ -1106,6 +1231,31 @@
                         },
                         {
                           "remove": "x-caller-appid"
+                        },
+                        {
+                          "remove": "x-caller-user"
+                        },
+                        {
+                          "remove": "x-olares-caller-jwt"
+                        },
+                        {
+                          "remove": "x-olares-user-assertion"
+                        },
+                        {
+                          "removeOnMatch": {
+                            "keyMatcher": {
+                              "prefix": "remote-",
+                              "ignoreCase": true
+                            }
+                          }
+                        },
+                        {
+                          "removeOnMatch": {
+                            "keyMatcher": {
+                              "prefix": "authelia-",
+                              "ignoreCase": true
+                            }
+                          }
                         }
                       ]
                     }
@@ -1178,6 +1328,31 @@
                           },
                           {
                             "remove": "x-caller-appid"
+                          },
+                          {
+                            "remove": "x-caller-user"
+                          },
+                          {
+                            "remove": "x-olares-caller-jwt"
+                          },
+                          {
+                            "remove": "x-olares-user-assertion"
+                          },
+                          {
+                            "removeOnMatch": {
+                              "keyMatcher": {
+                                "prefix": "remote-",
+                                "ignoreCase": true
+                              }
+                            }
+                          },
+                          {
+                            "removeOnMatch": {
+                              "keyMatcher": {
+                                "prefix": "authelia-",
+                                "ignoreCase": true
+                              }
+                            }
                           }
                         ]
                       }
@@ -1352,6 +1527,31 @@
                         },
                         {
                           "remove": "x-caller-appid"
+                        },
+                        {
+                          "remove": "x-caller-user"
+                        },
+                        {
+                          "remove": "x-olares-caller-jwt"
+                        },
+                        {
+                          "remove": "x-olares-user-assertion"
+                        },
+                        {
+                          "removeOnMatch": {
+                            "keyMatcher": {
+                              "prefix": "remote-",
+                              "ignoreCase": true
+                            }
+                          }
+                        },
+                        {
+                          "removeOnMatch": {
+                            "keyMatcher": {
+                              "prefix": "authelia-",
+                              "ignoreCase": true
+                            }
+                          }
                         }
                       ]
                     }

@@ -156,9 +156,9 @@ func (b EntryBinding) compileWithGrants(r *srr.SharedRouteRegistry, resolve func
 	verifier := entryBackend(authNamespace, authBackend, 9091)
 	rewrite := map[string]any{
 		"type":       "URLRewrite",
-		"urlRewrite": map[string]any{"path": map[string]any{"type": "ReplaceFullPath", "replaceFullPath": verifyPath}},
+		"urlRewrite": map[string]any{"path": map[string]any{"type": "ReplaceFullPath", "replaceFullPath": verifyPath + "/tenants/" + b.Owner}},
 	}
-	check := route(r.Name+"-l4-authz", authSection, verifyPath, verifier, rewrite, stamp)
+	check := route(r.Name+"-l4-authz", authSection, verifyPath, verifier, rewrite)
 	policy := &unstructured.Unstructured{}
 	policy.SetGroupVersionKind(securityPolicyGVK)
 	policy.SetName(r.Name + "-entry-auth")
@@ -256,17 +256,13 @@ func compileViewerRoute(r *srr.SharedRouteRegistry, tenant string, hosts []strin
 		_ = unstructured.SetNestedStringSlice(o.Object, hosts, "spec", "hostnames")
 		return o
 	}
-	stamp := map[string]any{
-		"type":                  "RequestHeaderModifier",
-		"requestHeaderModifier": map[string]any{"set": []any{map[string]any{"name": "X-BFL-USER", "value": tenant}}},
-	}
 	target := entryBackend(r.Namespace, r.Spec.Upstream.ServiceName, r.Spec.Upstream.Port)
 	verifier := entryBackend(authNamespace, authBackend, 9091)
 	rewrite := map[string]any{
 		"type":       "URLRewrite",
-		"urlRewrite": map[string]any{"path": map[string]any{"type": "ReplaceFullPath", "replaceFullPath": verifyPath}},
+		"urlRewrite": map[string]any{"path": map[string]any{"type": "ReplaceFullPath", "replaceFullPath": verifyPath + "/tenants/" + tenant}},
 	}
-	check := route(authName, authSection, verifyPath, verifier, rewrite, stamp)
+	check := route(authName, authSection, verifyPath, verifier, rewrite)
 	policy := &unstructured.Unstructured{}
 	policy.SetGroupVersionKind(securityPolicyGVK)
 	policy.SetName(policyName)

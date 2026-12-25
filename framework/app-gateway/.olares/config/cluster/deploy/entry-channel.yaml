@@ -157,7 +157,7 @@ spec:
       streamIdleTimeout: 3600s
   headers:
     earlyRequestHeaders:
-      remove: [x-bfl-user, x-caller-user, x-caller-appid, x-olares-caller-jwt, remote-user, remote-groups, remote-name, remote-email, remote-access-token, authelia-nonce]
+      remove: [x-bfl-user, x-caller-user, x-caller-appid, x-olares-caller-jwt, x-olares-user-assertion, remote-user, remote-groups, remote-name, remote-email, remote-access-token, authelia-nonce]
       removeOnMatch:
         - {type: Prefix, value: remote-}
         - {type: Prefix, value: authelia-}
@@ -190,7 +190,7 @@ spec:
     sectionName: l4-authz
   headers:
     earlyRequestHeaders:
-      remove: [x-bfl-user, x-caller-user, x-caller-appid, x-olares-caller-jwt, remote-user, remote-groups, remote-name, remote-email, remote-access-token, authelia-nonce]
+      remove: [x-bfl-user, x-caller-user, x-caller-appid, x-olares-caller-jwt, x-olares-user-assertion, remote-user, remote-groups, remote-name, remote-email, remote-access-token, authelia-nonce]
       removeOnMatch:
         - {type: Prefix, value: remote-}
         - {type: Prefix, value: authelia-}

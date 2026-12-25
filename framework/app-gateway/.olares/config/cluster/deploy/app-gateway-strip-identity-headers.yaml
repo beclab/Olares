@@ -2,7 +2,8 @@
 # east-west path through app-gateway. SecurityPolicy claimToHeaders then
 # writes the verified viewer to X-CALLER-USER and the caller appid to
 # X-Caller-Appid. X-BFL-USER is removed and not written back, so an
-# in-cluster app cannot present it to the upstream.
+# in-cluster app cannot present it to the upstream. X-Olares-Caller-Jwt stays:
+# it is the caller's credential on this path.
 apiVersion: gateway.envoyproxy.io/v1alpha1
 kind: ClientTrafficPolicy
 metadata:
@@ -23,3 +24,7 @@ spec:
         - x-bfl-user
         - x-caller-user
         - x-caller-appid
+        - x-olares-user-assertion
+      removeOnMatch:
+        - {type: Prefix, value: remote-}
+        - {type: Prefix, value: authelia-}

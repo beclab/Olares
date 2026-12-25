@@ -243,6 +243,9 @@ func clientSpoofableIdentityHeaders() []string {
 	return []string{
 		"x-bfl-user",
 		"x-caller-appid",
+		"x-caller-user",
+		"x-olares-caller-jwt",
+		"x-olares-user-assertion",
 	}
 }
 
@@ -264,14 +267,11 @@ const earlyHeaderMutationExtensionName = "envoy.http.early_header_mutation.heade
 func clientHeaderSanitizationMutations(entry bool) []*mutationrulesv3.HeaderMutation {
 	headers := clientSpoofableIdentityHeaders()
 	if entry {
-		headers = append(headers, "x-caller-user", "x-olares-caller-jwt", "x-olares-auth-tenant", "x-olares-tenant", "forwarded", "x-forwarded-for", "x-real-ip", "x-original-forwarded-for", "x-envoy-external-address", "x-forwarded-host", "x-forwarded-proto", "x-forwarded-port", "x-forwarded-uri", "x-forwarded-method", "x-original-url", "x-original-method")
+		headers = append(headers, "x-olares-auth-tenant", "x-olares-tenant", "forwarded", "x-forwarded-for", "x-real-ip", "x-original-forwarded-for", "x-envoy-external-address", "x-forwarded-host", "x-forwarded-proto", "x-forwarded-port", "x-forwarded-uri", "x-forwarded-method", "x-original-url", "x-original-method")
 	}
 	mutations := make([]*mutationrulesv3.HeaderMutation, 0, len(headers)+2)
 	for _, header := range headers {
 		mutations = append(mutations, &mutationrulesv3.HeaderMutation{Action: &mutationrulesv3.HeaderMutation_Remove{Remove: header}})
-	}
-	if !entry {
-		return mutations
 	}
 	for _, prefix := range []string{"remote-", "authelia-"} {
 		mutations = append(mutations, &mutationrulesv3.HeaderMutation{
