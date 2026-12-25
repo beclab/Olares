@@ -12,5 +12,6 @@ func NewNodeCommand() *cobra.Command {
 	cmd.AddCommand(NewCmdJoinNode())
 	cmd.AddCommand(NewCmdJoinCommand())
 	cmd.AddCommand(NewCmdEnableJuiceFS())
+	cmd.AddCommand(NewCmdCleanRootFSBackup())
 	return cmd
 }
