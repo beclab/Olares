@@ -40,6 +40,13 @@ const (
 	ReasonRouteApplyFailed = "RouteApplyFailed"
 )
 
+// Shared APIs may use the listener of the owner's private entrance. Callers
+// must not supply the session headers that the gateway sets for the owner.
+var sharedRequestHeaders = []any{
+	callerjwt.CallerJWTHeaderName,
+	"remote-user", "remote-groups", "remote-name", "remote-email", "remote-access-token", "authelia-nonce",
+}
+
 // GatewayRef selects the parent Gateway for every HTTPRoute written by
 // app-service route control. Zero value uses app-gateway/app-gateway/https.
 type GatewayRef struct {
@@ -292,7 +299,7 @@ func publishSharedRoute(ctx context.Context, c client.Client, gw GatewayRef, srr
 			map[string]any{
 				"type": "RequestHeaderModifier",
 				"requestHeaderModifier": map[string]any{
-					"remove": []any{callerjwt.CallerJWTHeaderName},
+					"remove": sharedRequestHeaders,
 				},
 			},
 		},

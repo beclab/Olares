@@ -12,6 +12,7 @@ import (
 	"github.com/beclab/Olares/framework/app-service/pkg/access/projection"
 	"github.com/beclab/Olares/framework/app-service/pkg/appcfg"
 	"github.com/beclab/Olares/framework/app-service/pkg/constants"
+	"github.com/beclab/Olares/framework/app-service/pkg/gateway"
 	srr "github.com/beclab/Olares/framework/app-service/pkg/gateway/v1alpha1"
 	"github.com/beclab/Olares/framework/app-service/pkg/security"
 	"github.com/beclab/Olares/framework/app-service/pkg/trafficpolicy/network"
@@ -19,6 +20,7 @@ import (
 	apps "k8s.io/api/apps/v1"
 	core "k8s.io/api/core/v1"
 	net "k8s.io/api/networking/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/types"
@@ -201,20 +203,15 @@ func (i *installation) backend(ctx context.Context, c client.Reader, space *core
 		return id, fmt.Errorf("unbound application service")
 	}
 	listener := network.Entrance{Namespace: space.Name, NamespaceUID: space.UID, Selector: maps.Clone(svc.Spec.Selector)}
-	var private []privatePort
-	if appcfg.IsShared(&i.app) && space.Name == i.app.Spec.Namespace {
-		switch r.Spec.EntranceClass {
-		case srr.EntranceClassApplication:
-			listener.Owner = i.app.Spec.Owner
-			if listener.Owner == "" {
-				return id, fmt.Errorf("missing private entrance owner")
-			}
-		case srr.EntranceClassShared:
-			var err error
-			private, err = i.privatePorts(ctx, c)
-			if err != nil {
-				return id, err
-			}
+	var shared []podPort
+	if appcfg.IsShared(&i.app) && space.Name == i.app.Spec.Namespace && r.Spec.EntranceClass == srr.EntranceClassApplication {
+		listener.Owner = i.app.Spec.Owner
+		if listener.Owner == "" {
+			return id, fmt.Errorf("missing private entrance owner")
+		}
+		var err error
+		if shared, err = i.sharedPorts(ctx, c); err != nil {
+			return id, err
 		}
 	}
 	var account string
@@ -248,10 +245,10 @@ func (i *installation) backend(ctx context.Context, c client.Reader, space *core
 		if listener.Port != 0 && listener.Port != port {
 			return fmt.Errorf("inconsistent entrance port")
 		}
-		for _, ui := range private {
-			if err := ui.check(p, port); err != nil {
-				return err
-			}
+		// Linkerd allows one Server per port, and a shared API has callers other
+		// than the owner. The gateway still authenticates each route separately.
+		if slices.ContainsFunc(shared, func(t podPort) bool { return t.matches(p, port) }) {
+			listener.Owner = ""
 		}
 		listener.Port = port
 		for _, ctr := range p.Spec.Containers {
@@ -301,57 +298,49 @@ func (i *installation) backend(ctx context.Context, c client.Reader, space *core
 	return id, nil
 }
 
-// Two Services can select the same Pod and translate different public
-// ports to one listener. Resolve against the live Pod, including named ports.
-// A shared root route cannot safely expose an owner's private listener.
-type privatePort struct {
+// podPort is the listener behind a Service port, possibly by container port name.
+type podPort struct {
 	selector labels.Selector
 	target   intstr.IntOrString
 }
 
-func (i *installation) privatePorts(ctx context.Context, c client.Reader) ([]privatePort, error) {
-	var out []privatePort
-	for _, e := range i.app.Spec.Entrances {
+func (t podPort) matches(p *core.Pod, port int32) bool {
+	if !t.selector.Matches(labels.Set(p.Labels)) {
+		return false
+	}
+	target := t.target.IntVal
+	if t.target.Type == intstr.String {
+		target, _ = access.ContainerPort(p.Spec.Containers, t.target)
+	}
+	return target == port
+}
+
+// Resolve the application's shared APIs with the port its routes publish. An
+// absent or unresolvable Service cannot be enrolled, so it shares no listener.
+func (i *installation) sharedPorts(ctx context.Context, c client.Reader) ([]podPort, error) {
+	var out []podPort
+	for _, e := range i.app.Spec.SharedEntrances {
+		if e.Host == "" {
+			continue
+		}
 		var svc core.Service
 		if err := c.Get(ctx, client.ObjectKey{Namespace: i.app.Spec.Namespace, Name: e.Host}, &svc); err != nil {
-			return nil, err
-		}
-		found := false
-		for _, sp := range svc.Spec.Ports {
-			if sp.Protocol != core.ProtocolTCP || sp.Port != e.Port {
+			if apierrors.IsNotFound(err) {
 				continue
 			}
-			if found || len(svc.Spec.Selector) == 0 || svc.DeletionTimestamp != nil {
-				return nil, fmt.Errorf("ambiguous private service")
+			return nil, err
+		}
+		port := gateway.HTTPPort(&svc, e.Port)
+		for _, sp := range svc.Spec.Ports {
+			if sp.Port != port || sp.Protocol != core.ProtocolTCP || len(svc.Spec.Selector) == 0 {
+				continue
 			}
 			target := sp.TargetPort
 			if target == (intstr.IntOrString{}) {
 				target = intstr.FromInt32(sp.Port)
 			}
-			out = append(out, privatePort{labels.SelectorFromSet(svc.Spec.Selector), target})
-			found = true
-		}
-		if !found {
-			return nil, fmt.Errorf("missing private service port")
+			out = append(out, podPort{labels.SelectorFromSet(svc.Spec.Selector), target})
 		}
 	}
 	return out, nil
-}
-
-func (p privatePort) check(pod *core.Pod, port int32) error {
-	if !p.selector.Matches(labels.Set(pod.Labels)) {
-		return nil
-	}
-	target := p.target.IntVal
-	if p.target.Type == intstr.String {
-		var err error
-		target, err = access.ContainerPort(pod.Spec.Containers, p.target)
-		if err != nil {
-			return err
-		}
-	}
-	if target == port {
-		return fmt.Errorf("shared API overlaps private entrance port")
-	}
-	return nil
 }
