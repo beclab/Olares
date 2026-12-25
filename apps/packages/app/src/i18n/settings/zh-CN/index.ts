@@ -13,7 +13,6 @@ export default {
 		users: '账户',
 		vpn: 'VPN',
 		gpu: 'GPU',
-		hardware: '硬件',
 		restore: '恢复',
 		advanced: '高级',
 		video: '视频',
