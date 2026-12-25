@@ -962,6 +962,9 @@ func GetOverlayGatewaySupportedApps(ctx context.Context, user string) ([]Overlay
 				SharedApp:       sharedApp,
 				Namespace:       app.Spec.Namespace,
 				AppID:           app.Spec.Appid,
+				Title:           appConfig.Title,
+				Icon:            app.Spec.Icon,
+				State:           string(appMgr.Status.State),
 			}
 			if enabled {
 				pods, err := kubeClient.CoreV1().Pods(app.Spec.Namespace).List(ctx, metav1.ListOptions{})
@@ -1017,13 +1020,16 @@ func UpdateApplicationSettings(ctx context.Context, appResourceName string, opti
 		return err
 	}
 
-	retry.RetryOnConflict(retry.DefaultRetry, func() error {
+	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
 		app, err := clientset.AppV1alpha1().Applications().Get(ctx, appResourceName, metav1.GetOptions{})
 		if err != nil {
 			klog.Error("get application error, ", err)
 			return err
 		}
 
+		if app.Spec.Settings == nil {
+			app.Spec.Settings = map[string]string{}
+		}
 		app.Spec.Settings[option] = value
 		_, err = clientset.AppV1alpha1().Applications().Update(ctx, app, metav1.UpdateOptions{})
 		if err != nil {
@@ -1033,8 +1039,6 @@ func UpdateApplicationSettings(ctx context.Context, appResourceName string, opti
 
 		return nil
 	})
-
-	return nil
 }
 
 func GetApplicationSettings(ctx context.Context, appName, option string) (string, error) {

@@ -35,5 +35,8 @@ type OverlayGatewaySupportedApp struct {
 	SharedApp        bool              `json:"shared_app"`
 	Namespace        string            `json:"namespace"`
 	AppID            string            `json:"app_id"`
+	Title            string            `json:"title"`
+	Icon             string            `json:"icon"`
+	State            string            `json:"state"`
 	UnderlayNetworks []UnderlayNetwork `json:"underlay_networks"`
 }

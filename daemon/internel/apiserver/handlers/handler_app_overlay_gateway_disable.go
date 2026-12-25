@@ -13,6 +13,9 @@ import (
 type DisableAppOverlayGatewayReq struct {
 	AppID string `json:"app_id"`
 	User  string `json:"user"`
+	// Restart makes the change take effect now. Settings leaves it out and
+	// restarts the application through Market instead.
+	Restart bool `json:"restart"`
 }
 
 func (h *Handlers) DisableAppOverlayGateway(ctx *fiber.Ctx, cmd commands.Interface) error {
@@ -41,8 +44,9 @@ func (h *Handlers) DisableAppOverlayGateway(ctx *fiber.Ctx, cmd commands.Interfa
 	}
 
 	_, err = cmd.Execute(ctx.Context(), &disableappoverlaygateway.Param{
-		AppID: req.AppID,
-		User:  req.User,
+		AppID:   req.AppID,
+		User:    req.User,
+		Restart: req.Restart,
 	})
 	if err != nil {
 		return h.ErrJSON(ctx, http.StatusInternalServerError, err.Error())

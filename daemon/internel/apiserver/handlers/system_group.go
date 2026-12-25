@@ -13,6 +13,8 @@ func init() {
 	system.Get("/ifs", handlers.RequireLocal(handlers.GetNetIfs))
 	system.Get("/launcher-apps", handlers.RequireLocal(handlers.GetLauncherApps))
 	system.Get("/usage", handlers.RequireLocal(handlers.GetClusterUsage))
+	system.Get("/thunderbolt", handlers.RequireLocal(handlers.GetThunderbolt))
+	system.Get("/cluster-operation", handlers.RequireMaster(handlers.RequireLocal(handlers.GetLatestClusterOperation)))
 	system.Get("/list-aps", handlers.RequireLocal(handlers.GetListAPs))
 	system.Get("/hosts-file", handlers.RequireMaster(handlers.RequireLocal(handlers.GetHostsfile)))
 	system.Post("/hosts-file", handlers.RequireMaster(handlers.RequireLocal(handlers.PostHostsfile)))

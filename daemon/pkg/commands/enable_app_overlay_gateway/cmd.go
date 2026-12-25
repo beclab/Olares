@@ -6,6 +6,7 @@ import (
 
 	"github.com/beclab/Olares/daemon/pkg/commands"
 	"github.com/beclab/Olares/daemon/pkg/utils"
+	"k8s.io/klog/v2"
 )
 
 type enableAppOverlayGateway struct {
@@ -53,14 +54,14 @@ func (d *enableAppOverlayGateway) Execute(ctx context.Context, p any) (res any, 
 			return nil, err
 		}
 
-		// restart in a separate goroutine, cause the restarting process may take a while
-		// call restarting from the frontend
-		// go func() {
-		// 	err = utils.RestartOverlayGatewaySupportedApps(ctx, []utils.OverlayGatewaySupportedApp{app})
-		// 	if err != nil {
-		// 		klog.Error("restart overlay gateway supported apps error, ", err)
-		// 	}
-		// }()
+		if param.Restart {
+			// Outlives the request: a pod is given time to stop.
+			go func() {
+				if err := utils.RestartOverlayGatewaySupportedApps(context.WithoutCancel(ctx), []utils.OverlayGatewaySupportedApp{app}); err != nil {
+					klog.Error("restart overlay gateway supported apps error, ", err)
+				}
+			}()
+		}
 
 		return nil, nil
 	}

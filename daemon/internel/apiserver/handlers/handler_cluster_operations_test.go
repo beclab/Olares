@@ -68,6 +68,7 @@ type fakeOperations struct {
 	createEr    error
 	stored      map[string]clusterop.Operation
 	activePhase nodestatus.Phase
+	latest      clusterop.Operation
 }
 
 func (f *fakeOperations) Create(_ context.Context, req clusterop.CreateRequest) (clusterop.Operation, error) {
@@ -96,6 +97,12 @@ func (f *fakeOperations) GetByRequest(requestID string) (clusterop.Operation, bo
 		}
 	}
 	return clusterop.Operation{}, false
+}
+
+func (f *fakeOperations) Latest() (clusterop.Operation, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.latest, f.latest.ID != ""
 }
 
 func (f *fakeOperations) ActivePhase() (nodestatus.Phase, bool) {
