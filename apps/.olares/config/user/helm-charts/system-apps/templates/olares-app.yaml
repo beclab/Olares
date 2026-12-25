@@ -349,6 +349,11 @@ spec:
               replace_location settings.conf /admin/secret/ 'http://InfisicalServer;'
               replace_location settings.conf /vault 'http://vault:28080;'
               replace_location dashboard-control-hub.conf /middleware 'http://Middleware;' 'proxy_pass http://127.0.0.1:3010/monitoring$request_uri;'
+              # Reach user-service directly. A detour through settings-service would replace
+              # the gateway identity with this Pod's own.
+              local_api='proxy_pass http://127.0.0.1:3010; proxy_set_header Host $host; proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for; proxy_set_header X-Forwarded-Host $host; add_header X-Frame-Options SAMEORIGIN; add_header Access-Control-Allow-Headers "access-control-allow-headers,access-control-allow-methods,access-control-allow-origin,content-type,x-auth,x-unauth-error,x-authorization";'
+              replace_location desktop.conf /api/device 'http://settings-service;' "$local_api"' add_header Access-Control-Allow-Methods "PUT, GET, DELETE, POST, OPTIONS"; add_header Access-Control-Allow-Origin $http_origin; add_header Access-Control-Allow-Credentials true;'
+              replace_location vault.conf /api/cookie 'http://settings-service;' "$local_api"' client_max_body_size 32M; client_body_timeout 60s; proxy_request_buffering off; keepalive_timeout 75s; proxy_read_timeout 60s; proxy_send_timeout 60s;'
               cat > "$dest/nginxs/market-proxy.inc" <<'NGINX'
               # Linkerd supplies the gateway peer. Authelia supplies the session principal.
               if ($http_l5d_client_id != "app-gateway-proxy.os-gateway.serviceaccount.identity.os-mesh.cluster.local") { return 403; }
