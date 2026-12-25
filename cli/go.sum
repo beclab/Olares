@@ -48,6 +48,8 @@ github.com/beclab/Olares/framework/app-service v0.0.0-20260311124303-23a6533bc2a
 github.com/beclab/Olares/framework/app-service v0.0.0-20260311124303-23a6533bc2ad/go.mod h1:D9wl7y3obLqXMqfubMROMgdxWAwInnKNrFC//d0nyIA=
 github.com/beclab/api v0.0.28 h1:3d1aRujKICz7ZMq7GU8M1PQfRUQcovQ9lge/CrYnXVE=
 github.com/beclab/api v0.0.28/go.mod h1:dkmA/71p/GxiHjFCV9nAxp3PdEegP6d2zzs/7hygj/A=
+github.com/beclab/api v0.0.29-0.20261222113036-0a2bdc7d2299 h1:BwAI2/b4ICMLBZhoT8FH9UqgJLPhb1F9DS+2P5T2SPk=
+github.com/beclab/api v0.0.29-0.20261222113036-0a2bdc7d2299/go.mod h1:dkmA/71p/GxiHjFCV9nAxp3PdEegP6d2zzs/7hygj/A=
 github.com/beclab/backup/sdk v0.2.0 h1:TVLj5NX1C2SEcRuvMpElsj9Xem3VY+rKsqJp3iW/sJ8=
 github.com/beclab/backup/sdk v0.2.0/go.mod h1:D9ynQqrlRKrgkBqO/5SEVTZ3ACVGSNB7YiHv8N9lvpw=
 github.com/beclab/oac v0.0.3 h1:TQsOzIIi+xoT7+A9LfZiQDQxiIKQosrj55UIzx0PPk0=

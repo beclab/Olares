@@ -65,8 +65,8 @@ func (o *createUserOptions) Validate() error {
 		return fmt.Errorf("name is required")
 	}
 
-	if errs := validation.IsDNS1123Subdomain(o.name); len(errs) > 0 {
-		return fmt.Errorf("invalid name: %s", strings.Join(errs, ","))
+	if err := utils.ValidateUserName(o.name); err != nil {
+		return fmt.Errorf("invalid name: %w", err)
 	}
 
 	if o.domain != "" {
