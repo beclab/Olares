@@ -175,9 +175,9 @@ func (b EntryBinding) compileWithGrants(r *srr.SharedRouteRegistry, resolve func
 			"failOpen":         false,
 			"headersToExtAuth": []any{"authorization", "cookie", "x-forwarded-for", "x-authorization", "accept", "x-original-url", "x-original-method"},
 			"http": map[string]any{
-				"pathOverride":     verifyPath + "/tenants/" + b.Owner,
+				"pathOverride":     receiverVerifyPath(b.Owner, r),
 				"backendRefs":      []any{entryBackend(authNamespace, authBackend, 9091)},
-				"headersToBackend": []any{"x-bfl-user", "remote-user", "remote-groups"},
+				"headersToBackend": []any{"x-bfl-user", "remote-user", "remote-groups", "cookie"},
 			},
 		},
 	}
@@ -279,11 +279,17 @@ func compileViewerRoute(r *srr.SharedRouteRegistry, tenant string, hosts []strin
 			"failOpen":         false,
 			"headersToExtAuth": []any{"authorization", "cookie", "x-forwarded-for", "x-authorization", "accept", "x-original-url", "x-original-method"},
 			"http": map[string]any{
-				"pathOverride":     verifyPath + "/tenants/" + tenant,
+				"pathOverride":     receiverVerifyPath(tenant, r),
 				"backendRefs":      []any{entryBackend(authNamespace, authBackend, 9091)},
-				"headersToBackend": []any{"x-bfl-user", "remote-user", "remote-groups"},
+				"headersToBackend": []any{"x-bfl-user", "remote-user", "remote-groups", "cookie"},
 			},
 		},
 	}
 	return entryPlan{business: route(businessName, businessSection, "/", target), auth: check, policy: policy}
+}
+
+// receiverVerifyPath names the backend of an entrance, so Auth can keep
+// platform credentials from it.
+func receiverVerifyPath(owner string, r *srr.SharedRouteRegistry) string {
+	return verifyPath + "/v2/tenants/" + owner + "/receivers/" + r.Namespace + "/" + r.Name
 }

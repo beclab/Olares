@@ -305,6 +305,10 @@ spec:
           valueFrom:
             fieldRef:
               fieldPath: metadata.labels['linkerd.io/control-plane-ns']
+        # observe: log platform credentials an entrance does not need.
+        # apps: also remove them for applications. all: remove everywhere.
+        - name: OLARES_ENTRY_CREDENTIAL_MODE
+          value: observe
         - name: TZ
           value: UTC
         - name: NATS_HOST

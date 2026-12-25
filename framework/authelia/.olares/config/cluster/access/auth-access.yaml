@@ -102,6 +102,48 @@ spec:
       pathType: RegularExpression
       allowedSources:
         - {type: Platform, namespace: os-gateway, application: app-gateway, serviceAccount: app-gateway-proxy}
+    - name: entry-receiver-get
+      method: GET
+      path: '^/api/verify/v2/tenants/[a-z0-9]([-a-z0-9]*[a-z0-9])?/receivers/[a-z0-9]([-a-z0-9]*[a-z0-9])?/[a-z0-9]([-.a-z0-9]*[a-z0-9])?$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: Platform, namespace: os-gateway, application: app-gateway, serviceAccount: app-gateway-proxy}
+    - name: entry-receiver-head
+      method: HEAD
+      path: '^/api/verify/v2/tenants/[a-z0-9]([-a-z0-9]*[a-z0-9])?/receivers/[a-z0-9]([-a-z0-9]*[a-z0-9])?/[a-z0-9]([-.a-z0-9]*[a-z0-9])?$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: Platform, namespace: os-gateway, application: app-gateway, serviceAccount: app-gateway-proxy}
+    - name: entry-receiver-post
+      method: POST
+      path: '^/api/verify/v2/tenants/[a-z0-9]([-a-z0-9]*[a-z0-9])?/receivers/[a-z0-9]([-a-z0-9]*[a-z0-9])?/[a-z0-9]([-.a-z0-9]*[a-z0-9])?$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: Platform, namespace: os-gateway, application: app-gateway, serviceAccount: app-gateway-proxy}
+    - name: entry-receiver-put
+      method: PUT
+      path: '^/api/verify/v2/tenants/[a-z0-9]([-a-z0-9]*[a-z0-9])?/receivers/[a-z0-9]([-a-z0-9]*[a-z0-9])?/[a-z0-9]([-.a-z0-9]*[a-z0-9])?$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: Platform, namespace: os-gateway, application: app-gateway, serviceAccount: app-gateway-proxy}
+    - name: entry-receiver-patch
+      method: PATCH
+      path: '^/api/verify/v2/tenants/[a-z0-9]([-a-z0-9]*[a-z0-9])?/receivers/[a-z0-9]([-a-z0-9]*[a-z0-9])?/[a-z0-9]([-.a-z0-9]*[a-z0-9])?$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: Platform, namespace: os-gateway, application: app-gateway, serviceAccount: app-gateway-proxy}
+    - name: entry-receiver-delete
+      method: DELETE
+      path: '^/api/verify/v2/tenants/[a-z0-9]([-a-z0-9]*[a-z0-9])?/receivers/[a-z0-9]([-a-z0-9]*[a-z0-9])?/[a-z0-9]([-.a-z0-9]*[a-z0-9])?$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: Platform, namespace: os-gateway, application: app-gateway, serviceAccount: app-gateway-proxy}
+    - name: entry-receiver-options
+      method: OPTIONS
+      path: '^/api/verify/v2/tenants/[a-z0-9]([-a-z0-9]*[a-z0-9])?/receivers/[a-z0-9]([-a-z0-9]*[a-z0-9])?/[a-z0-9]([-.a-z0-9]*[a-z0-9])?$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: Platform, namespace: os-gateway, application: app-gateway, serviceAccount: app-gateway-proxy}
     - name: auth-cli-password
       method: POST
       path: '^/cli/api/reset/[a-z0-9]([-a-z0-9]*[a-z0-9])?/password$'
@@ -210,6 +252,13 @@ spec:
       - entry-tenant-patch
       - entry-tenant-delete
       - entry-tenant-options
+      - entry-receiver-get
+      - entry-receiver-head
+      - entry-receiver-post
+      - entry-receiver-put
+      - entry-receiver-patch
+      - entry-receiver-delete
+      - entry-receiver-options
 ---
 apiVersion: access.olares.io/v1alpha2
 kind: AppAccessPolicy
