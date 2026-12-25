@@ -1,22 +1,22 @@
 ---
-connectionVersion: "1.12.6"
-connectionLatestPath: /use-cases/hermes
 noindex: true
 search: false
-outline: [2,3]
+prev: false
+next: false
+outline: [2, 3]
 description: Learn how to install Hermes Agent on Olares, connect it to Discord, install Olares skills, and integrate it with other applications via the Gateway API.
 head:
   - - meta
     - name: keywords
       content: Olares, Hermes, Hermes Agent, autonomous AI, self-improving AI, Discord bot, self-hosted
 app_version: "1.3.33"
-doc_version: "3.0"
-doc_updated: "2026-07-28"
+doc_version: "3.1"
+doc_updated: "2026-12-25"
 ---
 
 # Set up a self-directed AI agent with Hermes — Olares 1.12.6
 
-<VersionRouteSelect />
+This archived guide covers Olares 1.12.6. For later releases, see [Hermes Agent](hermes.md) or [Hermes Agent (Legacy)](hermes-1.12.7.md).
 
 Hermes Agent is a self-directed AI assistant that connects to your local models to execute system tasks, generate code, and manage workflows. It retains memory across sessions and creates reusable skills based on your interactions.
 
