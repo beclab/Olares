@@ -80,7 +80,6 @@ Router 提供模型，Lares 判断何时调用可用工具。你选择的访问�
 - [使用 Lares 开展联网研究](lares-web-research.md)：查找公开来源，并在对话中综合信息。
 - [使用 Lares 创建 Blender 场景](blender-lares.md)：搭建并渲染 3D 场景。
 - [使用 Lares 生成图片和视频](lares-creative-studio.md)：在对话中描述图片或视频需求，并使用本地 Studio 应用生成。
-- [通过 Lares 使用 FlowStudio](flowstudio-lares.md)：通过预设工作流生成图片和视频。
 - [通过 Lares 使用 YuE2 Studio 创作歌曲](yue2-studio-lares.md)：通过 YuE2 Studio MCP 服务生成歌曲。
 
 应用专属指南是端点、身份验证、就绪检查和输出位置的准确信息来源。不要复用其他应用的 MCP 地址或令牌。

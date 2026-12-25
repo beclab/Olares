@@ -35,7 +35,7 @@ For release highlights and walkthroughs, see the [Olares 1.12.8 blog post](https
 - Added the [Olares 1.12.8 update guide](/manual/update-guides/1.12.8), covering the LarePass update requirement, device activation, GPU app restarts, Files permissions, and alternatives to the Control Hub host terminal.
 - Added [Manage access to Common and External](/manual/olares/files/manage-common-external-access), explaining administrator and member permissions, folder-level access settings, and access to mounted storage.
 - Added [Manage Olares apps with LarePass](/manual/larepass/manage-apps-with-larepass), covering app management from your phone.
-- Added Music Studio, [YuE2 Studio](/use-cases/yue2-studio), and [YuE2 Studio with Lares](/use-cases/yue2-studio-lares) tutorials for music creation.
+- Added Music Studio, [YuE2 Studio](/use-cases/yue2-studio), and [YuE2 Studio with Lares](/use-cases/yue2-studio-lares) tutorials for music creation. The Music Studio guide has since been retired; see [ACE Music](/use-cases/ace-music) for current instructions.
 - Added [Hermes Workspace](/use-cases/hermes-workspace), [Hermes SSH workflows](/use-cases/hermes-ssh), [Goose](/use-cases/goose), and [OpenClaw mobile pairing](/use-cases/openclaw-mobile) guides for working with AI agents.
 - Added [Cognee](/use-cases/cognee), [TrustGraph](/use-cases/trustgraph), [Hindsight](/use-cases/hindsight), and [MemPalace](/use-cases/mempalace) tutorials for document knowledge and agent memory.
 - Added [Linkwarden](/use-cases/linkwarden), [Local Deep Research](/use-cases/local-deep-research), and [Research the web with Lares](/use-cases/lares-web-research), covering saved web libraries and research workflows.
@@ -55,7 +55,7 @@ For release highlights and walkthroughs, see the [Olares 1.12.8 blog post](https
 
 ### Retired docs
 
-- Retired the ACE-Step and ACE-Step 1.5 guides. Previous URLs redirect to Music Studio for music creation.
+- Retired the ACE-Step and ACE-Step 1.5 guides. Their URLs initially redirected to Music Studio and now redirect directly to [ACE Music](/use-cases/ace-music).
 - Retired the NemoClaw guides, including the Olares 1.12.6 version, Google Workspace integration, Olares CLI workflows, and troubleshooting. Previous URLs redirect to the corresponding [OpenClaw](/use-cases/openclaw), [skills and plugins](/use-cases/openclaw-skills), [Olares management](/use-cases/openclaw-olares-skills), and [troubleshooting](/use-cases/openclaw-common-issues) guides.
 - Retired the AI app connection guide and its Olares 1.12.6 version. For current connection instructions, see [Use Olares Router as your AI gateway](/use-cases/olares-router). Previous guide URLs redirect to the Router guide.
 - Retired the Control Hub host terminal guides after the **Terminal > Olares** entry was removed. Previous links redirect to [SSH access instructions](/manual/access-olares-terminal); container terminals remain available.
@@ -80,7 +80,7 @@ For release highlights and walkthroughs, see the [Olares 1.12.7 blog post](https
 - Added [Create and manage support tickets in Olares Space](/manual/space/tickets) and expanded [Get support](/manual/help/request-technical-support) with the Ticket app, log collection, and follow-up replies.
 - Added [Recover access to LarePass, Olares Desktop, or your Olares device](/manual/help/ts-access-without-mnemonic), alongside updated [password reset instructions](/manual/help/ts-forget-login-password).
 - Added [Create a Blender scene with Lares](/use-cases/blender-lares) and [Create videos with Concat and Lares](/use-cases/concat), covering MCP setup, creative workflows, and saving outputs in Files.
-- Added [FlowStudio](/use-cases/flowstudio) and [FlowStudio through Lares](/use-cases/flowstudio-lares) guides for image and video generation.
+- Added FlowStudio and FlowStudio through Lares guides for image and video generation. These guides have since been retired. For current instructions, see [Qwen Image 2.1](/use-cases/qwen-image-2.1), [MiniMax H3](/use-cases/minimax-h3), and [Create images and videos with Lares](/use-cases/lares-creative-studio).
 - Added [Open Design](/use-cases/open-design), [Codex CLI](/use-cases/codex-cli), and [Manage Olares from OpenCode](/use-cases/opencode-olares-cli) tutorials for design, coding, and device management.
 - Added [Minecraft](/use-cases/minecraft) and [Palworld](/use-cases/palworld) server guides with Overlay Gateway setup for local network access.
 

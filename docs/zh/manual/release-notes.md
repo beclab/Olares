@@ -39,7 +39,7 @@ head:
 - 新增 [Olares 1.12.8 升级指南](/zh/manual/update-guides/1.12.8)，说明 LarePass 更新要求、设备激活、GPU 应用重启、文件访问权限，以及 Control Hub 主机终端的替代访问方式。
 - 新增[管理 Common 和 External 的访问权限](/zh/manual/olares/files/manage-common-external-access)，介绍管理员与成员的权限、文件夹访问设置，以及挂载存储的访问方式。
 - 新增[通过 LarePass 管理 Olares 应用](/zh/manual/larepass/manage-apps-with-larepass)，介绍如何在手机上管理应用。
-- 新增 Music Studio、[YuE2 Studio](/zh/use-cases/yue2-studio) 和[通过 Lares 使用 YuE2 Studio](/zh/use-cases/yue2-studio-lares) 音乐创作教程。
+- 新增 Music Studio、[YuE2 Studio](/zh/use-cases/yue2-studio) 和[通过 Lares 使用 YuE2 Studio](/zh/use-cases/yue2-studio-lares) 音乐创作教程。Music Studio 指南现已下线，当前操作请参阅 [ACE Music](/zh/use-cases/ace-music)。
 - 新增 [Hermes Workspace](/zh/use-cases/hermes-workspace)、[Hermes SSH 工作流](/zh/use-cases/hermes-ssh)、[Goose](/zh/use-cases/goose) 和 [OpenClaw 手机配对](/zh/use-cases/openclaw-mobile)指南，介绍 AI Agent 的使用方式。
 - 新增 [Cognee](/zh/use-cases/cognee)、[TrustGraph](/zh/use-cases/trustgraph)、[Hindsight](/zh/use-cases/hindsight) 和 [MemPalace](/zh/use-cases/mempalace) 教程，介绍文档知识管理与 Agent 记忆。
 - 新增 [Linkwarden](/zh/use-cases/linkwarden)、[Local Deep Research](/zh/use-cases/local-deep-research) 和[使用 Lares 开展网页研究](/zh/use-cases/lares-web-research)，介绍网页资料库与研究流程。
@@ -59,7 +59,7 @@ head:
 
 ### 已下架文档
 
-- 下架 ACE-Step 和 ACE-Step 1.5 指南。旧地址会跳转至 Music Studio 音乐创作教程。
+- 下架 ACE-Step 和 ACE-Step 1.5 指南。旧地址最初跳转至 Music Studio，现直接跳转至 [ACE Music](/zh/use-cases/ace-music)。
 - 下架 NemoClaw 指南，包括 1.12.6 历史版、Google Workspace 集成、Olares CLI 工作流和故障排查。旧地址会分别跳转至 [OpenClaw](/zh/use-cases/openclaw)、[技能与插件](/zh/use-cases/openclaw-skills)、[Olares 管理](/zh/use-cases/openclaw-olares-skills)和[故障排查](/zh/use-cases/openclaw-common-issues)指南。
 - 下架 AI 应用连接指南及其 1.12.6 历史版。当前连接方式请参阅[使用 Olares Router 作为 AI 网关](/zh/use-cases/olares-router)。旧指南地址会跳转至 Router 指南。
 - 随着 **Terminal > Olares** 入口移除，下架 Control Hub 主机终端指南。旧链接会跳转至 [SSH 访问说明](/zh/manual/access-olares-terminal)；容器终端仍可使用。
@@ -84,7 +84,7 @@ head:
 - 新增[在 Olares Space 中创建和管理工单](/zh/manual/space/tickets)，并在[获取支持](/zh/manual/help/request-technical-support)中补充 Ticket 应用、日志收集和工单跟进流程。
 - 新增[恢复 LarePass、Olares 桌面或设备访问权限](/zh/manual/help/ts-access-without-mnemonic)，并更新[登录密码重置说明](/zh/manual/help/ts-forget-login-password)。
 - 新增[使用 Lares 创建 Blender 场景](/zh/use-cases/blender-lares)和[使用 Concat 和 Lares 制作视频](/zh/use-cases/concat)，涵盖 MCP 配置、创作流程，以及在文件管理器中保存和查看输出。
-- 新增 [FlowStudio](/zh/use-cases/flowstudio) 和[通过 Lares 使用 FlowStudio](/zh/use-cases/flowstudio-lares) 指南，介绍图像与视频生成。
+- 新增 FlowStudio 和通过 Lares 使用 FlowStudio 指南，介绍图像与视频生成。这两篇指南现已下线，当前操作请参阅 [Qwen Image 2.1](/zh/use-cases/qwen-image-2.1)、[MiniMax H3](/zh/use-cases/minimax-h3) 和[使用 Lares 生成图片和视频](/zh/use-cases/lares-creative-studio)。
 - 新增 [Open Design](/zh/use-cases/open-design)、[Codex CLI](/zh/use-cases/codex-cli) 和[通过 OpenCode 管理 Olares](/zh/use-cases/opencode-olares-cli) 教程，覆盖设计、编程和设备管理。
 - 新增 [Minecraft](/zh/use-cases/minecraft) 和 [Palworld](/zh/use-cases/palworld) 服务器教程，介绍如何通过 Overlay Gateway 在局域网中连接。
 

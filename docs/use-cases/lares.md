@@ -76,8 +76,7 @@ Keep the Lares setup focused on the task you want to complete. Each guide below 
 
 - [Research the web with Lares](lares-web-research.md): Find public sources and synthesize them in a conversation.
 - [Create a Blender scene with Lares](blender-lares.md): Build and render a 3D scene.
-- [Create images, videos, and music with Lares](lares-creative-studio.md): Describe an image or video in a conversation and generate it with a local Studio app.
-- [Use FlowStudio through Lares](flowstudio-lares.md): Generate images and videos from prepared workflows.
+- [Create images and videos with Lares](lares-creative-studio.md): Describe an image or video in a conversation and generate it with a local Studio app.
 - [Create a song with YuE2 Studio through Lares](yue2-studio-lares.md): Generate a song through the YuE2 Studio MCP server.
 
 An app-specific guide is the source of truth for its endpoint, authentication, readiness checks, and output location. Do not reuse an MCP URL or token from another app.

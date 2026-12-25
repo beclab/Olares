@@ -32,18 +32,10 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
                   link: "/use-cases/lares-creative-studio",
                 },
                 {
-                  text: "Use FlowStudio",
-                  link: "/use-cases/flowstudio-lares",
-                },
-                {
                   text: "Use YuE2 Studio",
                   link: "/use-cases/yue2-studio-lares",
                 },
               ],
-            },
-            {
-              text: "FlowStudio",
-              link: "/use-cases/flowstudio",
             },
           ],
         },

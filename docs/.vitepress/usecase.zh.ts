@@ -32,18 +32,10 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
                   link: "/zh/use-cases/lares-creative-studio",
                 },
                 {
-                  text: "使用 FlowStudio",
-                  link: "/zh/use-cases/flowstudio-lares",
-                },
-                {
                   text: "使用 YuE2 Studio",
                   link: "/zh/use-cases/yue2-studio-lares",
                 },
               ],
-            },
-            {
-              text: "FlowStudio",
-              link: "/zh/use-cases/flowstudio",
             },
           ],
         },
@@ -376,10 +368,6 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
           text: "创意媒体",
           collapsed: false,
           items: [
-            {
-              text: "FlowStudio",
-              link: "/zh/use-cases/flowstudio",
-            },
             {
               text: "图像",
               collapsed: true,
