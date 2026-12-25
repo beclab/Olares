@@ -197,11 +197,13 @@ If Lares cannot find the transfer instructions, try this request.
 
 > Migrate my old Hermes Agent (hermesagent) data to the new Hermes Agent (hermesagent2). Read drive/Data/hermesagent2/migration/README.md. Verify the script against the installed Market source and preview the transfer using only the official script and Olares CLI. Wait for my separate confirmation.
 
-If Lares requests a text selection, reply with `hermesagent→hermesagent2` on its own. Selecting apps does not authorize the transfer.
+Selecting apps sets the direction. Lares must still ask you to confirm the transfer separately.
 
 1. If prompted, select `hermesagent` as the source and `hermesagent2` as the destination. Check the IDs in the option labels. Stop if the selection is ambiguous.
 2. Lares should verify the script's SHA-256 against the installed app's Market listing. Reject manual copying or a failed check.
-3. Review the direction, downtime, credentials and profile replacement. After backing up, send `confirm` separately in the same conversation within 10 minutes. Request another preview if the plan changes or expires. If session verification fails, start a fresh chat or use the CLI.
+3. The preview leaves both apps and profiles unchanged. Check the app IDs, downtime, credentials and profile replacement. After backing up, send `Start migration` as a separate reply within 10 minutes. To cancel, reply `Cancel migration` and wait for Lares to confirm cancellation.
+
+Lares asks for and interprets your confirmation. The tool uses Olares CLI without reading chat history. Each plan works once. A new preview replaces the previous plan for the same account and app pair. If the plan expires, an app changes state or execution stops unexpectedly, check the migration status before requesting and confirming a new preview. If Lares cannot create a plan, use the interactive commands below.
 
 ### Use Olares CLI from a computer
 
@@ -234,7 +236,7 @@ Keep both apps and all migration files. Check both apps in Market. Ask Lares to 
 
 **To restore the pre-transfer profile in Hermes Agent**, first back up its current data. Keep the original stopped. Choose one method.
 
-- In Lares, request a preview with the message below. Check the destination and send `confirm` separately within 10 minutes.
+- In Lares, request a preview with the message below. Check the destination and send `Start rollback` separately within 10 minutes.
 - In the CLI, run `python3 migrate.py hermes rollback` and type `ROLLBACK hermesagent2` after checking the preview.
 
 > Restore Hermes Agent (hermesagent2) to its state before the transfer. Preview the rollback using the destination's Market instructions and wait for my separate confirmation.

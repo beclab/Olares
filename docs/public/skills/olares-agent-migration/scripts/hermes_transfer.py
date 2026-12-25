@@ -3,7 +3,6 @@
 import argparse
 import hashlib
 import os
-import unicodedata
 import json
 import re
 import shutil
@@ -178,166 +177,6 @@ MARKET_TITLES = ((*LEGACY_TITLES, PREVIOUS_TITLES[0]), PREVIOUS_TITLES)
 HISTORY = "state.db"
 
 
-def events():
-    sid = os.getenv("DSH_SESSION_ID", "")
-    require(
-        re.fullmatch(r"session-[0-9a-f-]{36}", sid),
-        "Cannot verify this Lares session. Start a new chat or use the signed-in remote CLI in a terminal.",
-    )
-    root = Path("/data/lares/dsh-home/sessions")
-    # Only the current DSH session in a known workspace can authorize this action.
-    matches = []
-    for workspace in ("--data-workspace--", "--app--"):
-        directory = root / workspace / sid
-        require(directory.resolve() == directory, "Invalid Lares session path.")
-        if directory.is_dir():
-            matches.append(directory)
-    require(len(matches) == 1, "Missing or ambiguous Lares session. Start a new chat or use the remote CLI.")
-    f = matches[0] / "session.v4.jsonl.zstd"
-    require(
-        f.resolve() == f and f.is_file() and f.stat().st_size < 8000000,
-        "This session is unavailable. Start a fresh Lares chat or use the remote CLI.",
-    )
-    with subprocess.Popen(
-        ["zstd", "-qdc", str(f)], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL
-    ) as task:
-        try:
-            total = 0
-            cards = {}
-            for line in task.stdout:
-                total += len(line)
-                require(total <= 32000000, "Session too large")
-                if not line.endswith(b"\n"):
-                    break
-                event = json.loads(line)
-                kind = event.get("type")
-                d = event.get("data", {})
-                if kind == "user/message" and d.get("source", {}).get("kind") == "user":
-                    yield "user", event["time"], "".join(
-                        x.get("text", "") for x in d["content"] if x.get("type") == "text"
-                    )
-                elif kind == "tool/call" and d.get("name") == "ask_user_question":
-                    cards[d["callId"]] = d
-                elif kind == "tool/result":
-                    message = d.get("message", {})
-                    call = cards.pop(message.get("toolCallId"), None)
-                    if call:
-                        yield "card", event["time"], read_card(call, message)
-                        continue
-                    yield "result", event["time"], str(d.get("message", {}).get("content", ""))
-                elif kind == "turn/end":
-                    yield "end", event["time"], d.get("reason", {}).get("kind", "")
-        finally:
-            if task.poll() is None:
-                task.terminate()
-
-
-def norm(text):
-    return re.sub(r'[\s“”「」《》"‘’]+', "", unicodedata.normalize("NFKC", text).casefold()).rstrip(
-        "。.!！"
-    )
-
-
-YES = r"(?:确认|同意|可以|确定|是的|yes|confirm|开始|请开始|现在开始)(?:迁移|回退|恢复|回滚|执行|继续)?"
-FAMILIES = {"openclaw": r"openclaw|clawdbot|龙虾", "hermes": r"hermes(?:agent)?|赫尔墨斯"}
-OLD = r"旧版|老版|旧的|老的|一代|1代|1\.x"
-NEW = r"新版|新版本|新的|二代|2代|2\.x"
-BACK = r"回退|撤销|回滚|还原|退回|恢复到|rollback|undo|restore"
-MOVE = r"迁移|迁到|迁往|转移|搬到|搬家|导入|migrat|transfer|move|升级.{0,10}数据"
-FORBID = r"(?<!分)(?<!识)(?<!区)别|暂缓|不要|取消|先不|不想|不迁|不回|不开始|不执行|不确认|暂停|停止|等等|等一下|稍后|如果|能否|是否|怎么|如何|为什么|能不能|可以吗|吗|[?？]|cancel|don.t|donot"
-
-
-def classify(text, app):
-    s = norm(text)
-    require(not re.search(FORBID, s), "Question or cancellation. Stop and clarify.")
-    families = [a for a, aliases in FAMILIES.items() if re.search(aliases, s)]
-    require(families == [app], "Ambiguous or incorrect app. Ask the user.")
-    back = bool(re.search(BACK, s))
-    if back:
-        require("迁移到" not in s or "之前" in s, "Conflicting operations")
-        return "rollback"
-    require(re.search(MOVE, s), "Ask whether the user wants data migration.")
-    # Match complete labels first. The new display name was formerly the source.
-    title, previous = map(norm, PREVIOUS_TITLES)
-    source, target, *_ = next(iter(PAIRS.values()))
-    for legacy in LEGACY_TITLES:
-        s = s.replace(norm(legacy), "旧版")
-    s = s.replace(title + "(" + source + ")", "旧版")
-    s = s.replace(previous, "新版").replace(title + "(" + target + ")", "新版")
-    if source != title:
-        s = s.replace(source, "旧版")
-    if "旧版" in s:
-        s = s.replace(title, "新版")
-    elif "新版" in s and not re.search(OLD, s):
-        s = s.replace(title, "旧版")
-    s = re.sub("(?:" + FAMILIES[app] + r")2(?!\d)", "新版", s)
-    old, new = re.search(OLD, s), re.search(NEW, s)
-    require(not (new and old and new.start() < old.start()), "Reverse direction is unsupported.")
-    require(
-        not re.search("(?:迁移到|迁到|搬到|转移到|导入)(?:" + OLD + ")", s),
-        "Reverse direction is unsupported.",
-    )
-    return "migrate"
-
-
-def read_card(call, message):
-    require(message.get("role") == "tool" and not message.get("isError"), "Unanswered card. Stop.")
-    questions = json.loads(call["arguments"])["questions"]
-    data = json.loads("".join(x["text"] for x in message["content"] if x.get("type") == "text"))
-    answers = data["answers"]
-    require(
-        len(answers) == len(questions) and {r["id"] for r in answers} == {r["id"] for r in questions},
-        "Invalid answer batch.",
-    )
-    labels = []
-    for q in questions:
-        answer = next(r for r in answers if r["id"] == q["id"])
-        selected = answer.get("selected", [])
-        custom = answer.get("custom", "").strip()
-        require(len(selected) + int(bool(custom)) == 1, "Select one option only.")
-        if selected:
-            require(selected[0] in [opt["label"] for opt in q["options"]], "Unknown card answer.")
-        question = norm(q["id"] + " " + q.get("header", ""))
-        role = (
-            "src"
-            if re.search("source|src|来源|源应用|旧版", question)
-            else ("dst" if re.search("target|dest|dst|目标|新版", question) else "")
-        )
-        labels.append((role, custom or selected[0]))
-    return labels
-
-
-def user_request(history, action, app):
-    users = [(t, norm(s)) for k, t, s in history if k == "user"]
-    require(users, "No user request")
-    last = users[-1][1]
-    confirmed = bool(re.fullmatch(YES, last))
-    if confirmed:
-        require(
-            not (
-                "迁移" in last
-                and action == "rollback"
-                or re.search("回退|恢复|回滚", last)
-                and action == "migrate"
-            ),
-            "Wrong confirmation action",
-        )
-    direct = list(users)
-    while direct and re.fullmatch(YES, direct[-1][1]):
-        direct.pop()
-    require(direct, "Missing request")
-    message = direct[-1][1]
-    require(not re.search(FORBID, message), "Cancelled or unclear. Stop.")
-    if not re.search(MOVE + "|" + BACK, message):
-        require(len(direct) > 1 and "→" in message, "Repeat the migration request with the app name.")
-        original = direct[-2][1]
-    else:
-        original = message
-    require(classify(original, app) == action, "Wrong operation")
-
-    return users, confirmed, message, original
-
-
 def verify_pair(old, new):
     installed = json.loads(cli("market", "list", "--mine", "-a", "-o", "json"))
     selected = []
@@ -362,146 +201,89 @@ def verify_pair(old, new):
         set(re.findall(r"MIGRATION_SHA256=([a-f0-9]{64})", info)) == {actual},
         "Script verification failed. Check the destination's installed version and Market source. Obtain its matching guide and script. Never bypass the hash check.",
     )
-    print("MARKET VERIFIED: titles, IDs, versions, sources and SHA-256")
+    print("MARKET VERIFIED: titles, IDs, versions, sources and SHA-256", file=sys.stderr)
     return [actual, selected]
 
 
-def selected_app(label, old, new):
-    # Prefer a standalone ID, then an exact display name. Never match a clone by prefix.
-    value = unicodedata.normalize("NFKC", label).strip()
-    matches = set()
-    for app in (old, new):
-        if re.search(r"(?<![\w-])" + re.escape(app) + r"(?![\w-])", value):
-            matches.add(app)
-    require(len(matches) <= 1, "Select a single app per field. Check both IDs.")
-    if matches:
-        return next(iter(matches))
-    # Bare "Hermes Agent" is ambiguous during rollout. Require IDs in that case.
-    if norm(value) in {norm(title) for title in LEGACY_TITLES}:
-        return old
-    if norm(value) == norm(PREVIOUS_TITLES[1]):
-        return new
-    return None
+PLAN_TTL = 600
 
 
-def requested_pair(history, users, confirmed, action, old, new):
-    first, text = next(row for row in reversed(users) if not re.fullmatch(YES, row[1]))
-    choices = set()
-    for kind, when, batch in history:
-        if kind != "card" or when <= first:
-            continue
-        require(not confirmed or when < users[-1][0], "Selection changed. Start a new preview.")
-        for role, label in batch:
-            require(
-                not re.search(
-                    FORBID + "|全选|全部|都迁移|两个都|合并|跳过|都不|其他|均不|both", norm(label)
-                ),
-                "Cancelled or ambiguous. Choose only one source and destination.",
-            )
-            key = selected_app(label, old, new)
-            if role or key:
-                require(
-                    key and (not role or key == {"src": old, "dst": new}[role]),
-                    "Wrong selection or direction. Select "
-                    + old
-                    + " as the source and "
-                    + new
-                    + " as the destination. Clones are unsupported.",
-                )
-                choices.add(key)
-            else:
-                require(
-                    not re.search("openclaw|clawdbot|hermes|龙虾", norm(label)),
-                    "Unrecognized app. Select the original apps by ID.",
-                )
-    if choices:
-        return new in choices and (old in choices or action == "rollback")
-    # Ambiguous bare names require an explicit pair or a selection card.
-    if re.search(r"克隆|副本|clone|copy", text):
-        return False
-    title, previous = map(norm, PREVIOUS_TITLES)
-    if text in (norm(old + "→" + new), title + "→" + previous):
-        return True
-    for legacy in LEGACY_TITLES:
-        if text == norm(legacy) + "→" + title:
-            return True
-    if "→" in text:
-        return False
-    if action == "rollback":
-        return previous in text or title + "(" + new + ")" in text
-    if any(norm(t) in text for t in LEGACY_TITLES):
-        return False
-    return previous in text and title in text.replace(previous, "")
-
-
-def approval(action, identity, result, receipt, pending):
-    history = list(events())
-    users, confirmed, _, _ = user_request(history, action, next(iter(PAIRS)))
-    (old, source, *_), (new, target, *_) = identity[1]
-    if not requested_pair(history, users, confirmed, action, old, new):
-        print(
-            "SELECT_SOURCE. No changes. Offer only the installed originals in single-select cards with their exact IDs, or ask for this exact text:",
-            old + "→" + new,
-        )
-        print(
-            "Source:",
-            source,
-            old,
-            "Target:",
-            target,
-            new,
-            ". Repeat the verified preview after selection. Never treat a selection as consent.",
-        )
-        return False
-    key = [identity, action, result, receipt, pending]
-    plan = "PLAN-" + hashlib.sha256(json.dumps(key, sort_keys=True).encode()).hexdigest()[:20]
-    preview = closed = card = 0
-    for kind, when, text in history:
-        if kind == "result" and "AWAITING_USER_CONFIRMATION " + plan in text:
-            preview = when
-        if kind == "end":
-            closed = when if text == "completed" else 0
-        if kind == "card":
-            card = when
-        require(
-            not (kind == "result" and "APPROVED " + plan in text),
-            "Already executed. Check status before a new request.",
-        )
-    now = int(time.time() * 1000)
-    if (
-        confirmed
-        and len(users) >= 2
-        and card < preview
-        and users[-2][0] < preview <= closed < users[-1][0]
-        and 0 <= now - preview < 600000
-    ):
-        print("APPROVED " + plan, flush=True)
-        return True
-    if confirmed:
-        print(
-            "Confirmation expired or plan changed. Show this new preview and request fresh confirmation."
-        )
-    print("AWAITING_USER_CONFIRMATION", plan)
-    print(source, old, "->", target, new, action)
-    print(
-        "No changes yet. Name both apps. Both stop. The new app starts on success. The old app stays stopped to prevent duplicate replies and scheduled jobs. Its data stays intact."
+def agent_account():
+    # Public CLI profile metadata only. Lares owns the confirmation conversation.
+    rows = json.loads(cli("profile", "list", "-o", "json"))
+    active = [r for r in rows if r.get("current") is True]
+    require(
+        len(active) == 1 and active[0].get("source") == "platform(lares)" and active[0].get("olaresId"),
+        "A platform Lares profile is required. For remote use, run migrate or rollback interactively.",
     )
-    print(
-        "Replace target and keep a rollback copy. Model keys and channel settings may transfer."
-        if action == "migrate"
-        else "Restore the pre-import target and archive changes made since migration."
-    )
-    print(
-        "No independent backup is created. Temporary ZIPs are not backups. Ask the user to back up both apps first."
-    )
-    print(
-        "End this turn. Wait for a separate text reply (开始, 确认, yes or confirm) within 10 minutes. Then repeat this verified command. Cards never authorize a change."
-    )
-    return False
+    return active[0]["olaresId"]
 
 
-def lares_runtime():
-    return "DSH_SESSION_ID" in os.environ or Path("/data/lares/dsh-home").is_dir()
+def fingerprint(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
+
+
+def plan_db():
+    # Keep one short-lived plan per account and app, outside either app's data.
+    import sqlite3
+
+    # Lares can restrict writes to HOME. Loss of temporary storage invalidates the plan.
+    root = Path(tempfile.gettempdir()) / f"olares-agent-migration-{os.getuid()}"
+    root.mkdir(mode=0o700, exist_ok=True)
+    info = root.lstat()
+    require(info.st_uid == os.getuid() and not info.st_mode & 0o077, "Unsafe plan directory.")
+    db = root / "plans.sqlite"
+    require(not root.is_symlink() and not db.is_symlink(), "Invalid plan storage.")
+    conn = sqlite3.connect(db)
+    conn.execute("CREATE TABLE IF NOT EXISTS plans (scope TEXT PRIMARY KEY, id TEXT, "
+                 "action TEXT, digest TEXT, created INTEGER)")
+    return conn
+
+
+def plan(command, scope, token=None, action=None, digest=None):
+    from contextlib import closing
+    import sqlite3
+
+    try:
+        with closing(plan_db()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            now = int(time.time())
+            if command == "preview":
+                token = uuid.uuid4().hex
+                db.execute("DELETE FROM plans WHERE created <= ?", (now - PLAN_TTL,))
+                db.execute("INSERT OR REPLACE INTO plans VALUES (?, ?, ?, ?, ?)",
+                           (scope, token, action, digest, now))
+                return token
+            row = db.execute("SELECT action, digest, created FROM plans WHERE scope=? AND id=?",
+                             (scope, token)).fetchone()
+            require(row, "Unknown, replaced, cancelled or used plan. Preview again.")
+            if command != "cancel":
+                require(0 <= now - row[2] < PLAN_TTL, "Plan expired. Preview again.")
+            if command == "inspect":
+                return row[0]
+            if command == "execute":
+                require((action, digest) == row[:2], "Plan changed. Preview again.")
+            # Consume before any operation, so two executions cannot both start.
+            db.execute("DELETE FROM plans WHERE scope=? AND id=?", (scope, token))
+    except sqlite3.Error:
+        raise RuntimeError("Local plan store unavailable. Check storage or use the interactive CLI.") from None
+
+
+def preview(scope, action, identity, digest, status):
+    token = plan("preview", scope, action=action, digest=digest)
+    old, new = identity[1]
+    print(json.dumps({
+        "status": "AWAITING_USER_CONFIRMATION", "action": action,
+        "plan_id": token, "expires_in": PLAN_TTL, "profile_status": status,
+        "source": dict(zip(("id", "title", "version", "market", "state"), old)),
+        "target": dict(zip(("id", "title", "version", "market", "state"), new)),
+        "notice": "Back up both apps first. Both may stop. Only the destination starts on success. "
+                  "The original retains its data. No independent backup is created.",
+        "effect": ("Restore the previous target profile and archive later edits." if action == "rollback"
+                   else "Verify prior import and finish cleanup without replacing later edits."
+                   if status == "IMPORTED" else "Replace target without merging histories. Credentials, "
+                   "channels and jobs may transfer and become active."),
+    }, ensure_ascii=False))
 
 
 def interactive_required():
@@ -511,9 +293,7 @@ def interactive_required():
     )
 
 
-def consent(action, identity, result, receipt, pending):
-    if lares_runtime():
-        return approval(action, identity, result, receipt, pending)
+def consent(action, identity):
     interactive_required()
     old, new = identity[1]
     print("Source:", old[1], old[0], old[2], old[4])
@@ -536,7 +316,6 @@ def consent(action, identity, result, receipt, pending):
         reply.strip() == expected and time.monotonic() - start < 600,
         "Cancelled or expired. No changes made.",
     )
-    return True
 
 
 REJECTED = (
@@ -611,21 +390,43 @@ def history_check(old, folder):
         any(i["name"] == filename and not i["isSymlink"] and int(i["size"]) > 0 for i in rows),
         f"No chat database found at {path}{filename}. If you have no history, start fresh. Otherwise check the source and Files access. Never create an empty database.",
     )
+    db = next(i for i in rows if i["name"] == filename)
+    return [db["size"], db.get("modified")]
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("app", choices=PAIRS)
-    parser.add_argument("action", choices=["status", "migrate", "rollback"])
+    commands = parser.add_subparsers(dest="command", required=True)
+    for name in ("status", "migrate", "rollback"):
+        commands.add_parser(name)
+    commands.add_parser("preview", allow_abbrev=False).add_argument(
+        "--action", choices=("migrate", "rollback"), default="migrate")
+    for name in ("execute", "cancel"):
+        commands.add_parser(name, allow_abbrev=False).add_argument("--plan-id", required=True)
     args = parser.parse_args()
     old, new, folder, kind = PAIRS[args.app]
-    if args.action != "status" and not lares_runtime():
+    action = args.command
+    if args.command in ("migrate", "rollback"):
         interactive_required()
+    elif args.command in ("preview", "execute", "cancel"):
+        account = agent_account()
+        scope = fingerprint([account, old, new])
+        if args.command == "preview":
+            action = args.action
+        else:
+            require(re.fullmatch("[a-f0-9]{32}", args.plan_id), "Invalid plan ID.")
+            if args.command == "cancel":
+                plan("cancel", scope, args.plan_id)
+                print("CANCELLED. No app changes.")
+                return
+            action = plan("inspect", scope, args.plan_id)
+            require(action in ("migrate", "rollback"), "Invalid plan action.")
     root = f"drive/Data/{new}/"
     box = root + "migration/"
     profiles = root + "agent/"
     request = box + "import.request"
-    if args.action == "status":
+    if args.command == "status":
         print("Source", old, state(old), "Target", new, state(new))
         files, dirs, result, receipt, pending = snapshot_state(box, profiles)
         report(result["status"], pending)
@@ -638,7 +439,9 @@ def main():
     before = snapshot_state(box, profiles)
     files, dirs, result, receipt, pending = before
     status = result["status"]
-    report(status, pending)
+    if args.command != "preview":
+        report(status, pending)
+    history = None
     require(status != "REJECTED", REJECTED)
     require(
         status in ("FRESH", "IMPORTED", "ROLLED_BACK"),
@@ -652,7 +455,7 @@ def main():
     valid = re.fullmatch("[a-f0-9]{64}", code) and code == result.get("id")
     if status == "ROLLED_BACK" or "rolled-back" in dirs:
         require(
-            args.action == "rollback"
+            action == "rollback"
             and status == "ROLLED_BACK"
             and "live" in dirs
             and "rolled-back" in dirs,
@@ -665,7 +468,7 @@ def main():
             valid and "previous" in dirs and "live" in dirs,
             "Unverified import. Preserve both profiles and contact support.",
         )
-    if args.action == "rollback":
+    if action == "rollback":
         require(
             status == "IMPORTED" and valid,
             "No verified import to undo. Check status and the selected app. Do not restore or delete files manually.",
@@ -680,7 +483,7 @@ def main():
                 "live" in dirs and "previous" not in dirs,
                 "Existing rollback copy protected. Check migration/result.json with support.",
             )
-            history_check(old, folder)
+            history = history_check(old, folder)
     if pending is not None:
         require(
             re.fullmatch("[a-f0-9]{32}", pending), "Invalid request. Keep the files and contact support."
@@ -699,16 +502,24 @@ def main():
         and identity[1][1][-1] in ("running", "stopped", "resumeFailed"),
         "Apps are busy. Wait for a stable Market state.",
     )
-    if not consent(args.action, identity, result, receipt, pending):
-        return
-    require(
-        identity == verify_pair(old, new) and before == snapshot_state(box, profiles),
-        "Apps or transfer files changed. Check status and request a new preview.",
-    )
+    if args.command in ("preview", "execute"):
+        digest = fingerprint([identity, action, sorted(files), sorted(dirs), result, receipt, pending, history])
+        require(agent_account() == account, "Account changed. Preview again.")
+        if args.command == "preview":
+            preview(scope, action, identity, digest, status)
+            return
+        plan("execute", scope, args.plan_id, action, digest)
+        print("EXECUTING", action, old, "->", new, flush=True)
+    else:
+        consent(action, identity)
+        require(
+            identity == verify_pair(old, new) and before == snapshot_state(box, profiles),
+            "Apps or transfer files changed. Check status and request a new preview.",
+        )
     if status == "IMPORTED":
         progress("verify previous import")
         finish(box, receipt, pending)
-        if args.action == "migrate":
+        if action == "migrate":
             require(
                 state(old) == "stopped",
                 "Both versions may be active. Check schedules and stop the original before resuming the new app.",
@@ -720,7 +531,7 @@ def main():
     switch(old, "stopped")
     if not (identity[1][1][-1] == "resumeFailed" and pending):
         switch(new, "stopped")
-    if args.action == "rollback":
+    if action == "rollback":
         progress("submit rollback")
         name = "rollback-" + code
         if name not in files:
@@ -779,10 +590,6 @@ def main():
     if want == "ROLLED_BACK":
         print("Pre-import target restored. Changes since import are archived in agent/rolled-back.")
     print(STOPPED)
-    if lares_runtime():
-        print(
-            "Explain to the user why the old app is stopped, how to switch back and that no independent backup was created."
-        )
 
 
 if __name__ == "__main__":
