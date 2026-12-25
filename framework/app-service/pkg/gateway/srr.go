@@ -138,7 +138,7 @@ func BuildSpecForEntrance(app *appv1alpha1.Application, entrance appv1alpha1.Ent
 		ServiceName:      svc.Name,
 		ServiceNamespace: svc.Namespace,
 	}
-	if port := pickHTTPPort(svc, entrance.Port); port > 0 {
+	if port := HTTPPort(svc, entrance.Port); port > 0 {
 		upstream.Port = port
 	} else {
 		return srrv1alpha1.SharedRouteRegistrySpec{}, fmt.Errorf("service %s/%s has no usable TCP port", svc.Namespace, svc.Name)
@@ -199,9 +199,9 @@ func applicationEntranceHostPrefix(app *appv1alpha1.Application, entranceIndex i
 	return appv1alpha1.ResolveEntranceIDWithDefaultThirdLevelDomainOverride(ptrs, entranceIndex, appid, cfgs)
 }
 
-// pickHTTPPort prefers the entrance-declared port; otherwise the first TCP port
+// HTTPPort prefers the entrance-declared port; otherwise the first TCP port
 // on the service. Returns 0 when nothing matches.
-func pickHTTPPort(svc *corev1.Service, preferred int32) int32 {
+func HTTPPort(svc *corev1.Service, preferred int32) int32 {
 	if svc == nil {
 		return 0
 	}
