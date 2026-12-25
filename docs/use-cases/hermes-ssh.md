@@ -1,7 +1,4 @@
 ---
-connectionVersion: "1.12.8"
-connectionLatestPath: /use-cases/hermes-ssh
-connectionVersions: ["1.12.8", "1.12.7"]
 outline: [2, 3]
 description: Manage Linux computers on your LAN with Hermes Agent over SSH. Set up key-based authentication, check disk space across hosts, and troubleshoot connections.
 head:
@@ -9,17 +6,19 @@ head:
     - name: keywords
       content: Olares, Hermes Agent, AI agent, SSH, LAN automation, key-based authentication, disk space
 app_version: "1.0.4"
-doc_version: "1.1"
+doc_version: "1.2"
 doc_updated: "2026-12-25"
 ---
 
 # Manage LAN computers with Hermes Agent over SSH
 
-<VersionRouteSelect />
-
 Hermes Agent is an AI assistant that can run commands and scripts on LAN computers over SSH. Specify the destination and task in your prompt. Available operations depend on the remote account's permissions.
 
 For example, before you back up your files, you can ask Hermes to check how much space is available on a Linux server. You can also compare disk space across multiple servers in the same chat.
+
+:::warning Which app do I have?
+If you use **Hermes Agent (Legacy)**, follow the [**Legacy SSH guide**](hermes-ssh-1.12.7.md).
+:::
 
 ## Learning objectives
 
@@ -37,7 +36,7 @@ In this guide, you will learn how to:
 
 ## Prepare the connection
 
-Hermes runs commands in a sandbox. To give Hermes access to your server, first open the sandbox from the web terminal. Then set up a separate SSH connection from the sandbox to the server.
+Hermes runs commands in a sandbox, an isolated workspace that keeps tools and scripts separate from the app itself. Hermes is already configured to connect to the sandbox over SSH. Open the sandbox from the web terminal, then set up a separate SSH connection from the sandbox to your server.
 
 This example uses `ubuntu@192.168.1.50`. Replace `ubuntu` with the username you use to log in to the Linux server over SSH and `192.168.1.50` with its LAN IP address.
 
@@ -228,4 +227,5 @@ The standard SSH command does not automatically answer password prompts in backg
 
 ## Learn more
 
-- [Run Hermes Agent on Olares](hermes.md): Use Olares skills and integrate the agent with other applications.
+- [Run Hermes Agent on Olares](hermes.md): Chat with Hermes and connect it to other applications.
+- [Manage Olares with Hermes Agent](hermes-olares-skills.md): Use the built-in Olares skills to manage your Olares device from chat.

@@ -1,23 +1,24 @@
 ---
-connectionVersion: "1.12.7"
-connectionLatestPath: /use-cases/hermes-ssh
-connectionVersions: ["1.12.8", "1.12.7"]
 noindex: true
 search: false
+prev:
+  text: Hermes Agent (Legacy)
+  link: /use-cases/hermes-1.12.7
+next: false
 outline: [2, 3]
-description: Manage Linux computers on your LAN with Hermes Agent over SSH. Set up key-based authentication, check disk space across hosts, and troubleshoot connections.
+description: Manage Linux computers on your LAN with Hermes Agent (Legacy) over SSH. Set up key-based authentication, check disk space across hosts, and troubleshoot connections.
 head:
   - - meta
     - name: keywords
       content: Olares, Hermes Agent, AI agent, SSH, LAN automation, key-based authentication, disk space
 app_version: "1.3.49"
-doc_version: "1.0"
-doc_updated: "2026-10-21"
+doc_version: "1.1"
+doc_updated: "2026-12-25"
 ---
 
-# Manage LAN computers with Hermes Agent over SSH (Olares 1.12.7)
+# Manage LAN computers with Hermes Agent (Legacy) over SSH
 
-<VersionRouteSelect />
+If your app opens chat and the terminal in one window, see [Manage LAN computers with Hermes Agent over SSH](hermes-ssh.md).
 
 Hermes Agent is an AI assistant that can run commands and scripts on LAN computers over SSH. Specify the destination and task in your prompt. Available operations depend on the remote account's permissions.
 
@@ -219,4 +220,4 @@ The standard SSH command does not automatically answer password prompts in backg
 
 ## Learn more
 
-- [Set up Hermes Agent](hermes-1.12.7.md): Connect a model, use Olares skills, and integrate the agent with other applications.
+- [Set up Hermes Agent (Legacy) on Olares](hermes-1.12.7.md): Connect a model, use Olares skills, and integrate the agent with other applications.

@@ -1,31 +1,30 @@
 ---
-connectionVersion: "1.12.7"
-connectionLatestPath: /use-cases/hermes
-connectionVersions: ["1.12.8", "1.12.7"]
 noindex: true
 search: false
-outline: [2,3]
-description: Connect Hermes Agent to a local model on Olares, chat in its browser workspace, delegate tasks, and manage files and applications with Olares skills.
+prev: false
+next:
+  text: Manage LAN computers with Hermes Agent (Legacy) over SSH
+  link: /use-cases/hermes-ssh-1.12.7
+outline: [2, 3]
+description: Set up Hermes Agent (Legacy) on Olares, connect a local model, chat in Hermes CLI or Hermes Webapp, and manage files and apps with Olares skills.
 head:
   - - meta
     - name: keywords
       content: Olares, Hermes, Hermes Agent, Webapp, delegation, local models, Discord bot, self-hosted
 app_version: "1.3.51"
-doc_version: "3.4"
-doc_updated: "2026-11-18"
+doc_version: "3.5"
+doc_updated: "2026-12-25"
 ---
 
-# Set up a self-directed AI agent with Hermes (Olares 1.12.7)
-
-<VersionRouteSelect />
-
-:::info App version
-The Hermes Webapp entrance and bundled delegation plugin described below require Chart 1.3.51 (Hermes Agent 0.22.7). Check **Chart version** on the app's detail page in Market. Older releases have two shortcuts, Hermes CLI and Dashboard.
-:::
+# Set up Hermes Agent (Legacy) on Olares
 
 Hermes Agent is a self-directed AI assistant that connects to your local models to execute system tasks, generate code, and manage workflows. It retains memory across sessions and creates reusable skills based on your interactions.
 
 In Olares, you can use the built-in skills that allow your agent to manage your device's files and applications. You can also interact with your agent remotely via messaging platforms like Discord, or integrate it with other applications like Open WebUI.
+
+:::warning Which app do I have?
+This guide covers **Hermes Agent (Legacy)** with chart 1.3.54. For **Hermes Agent** with chart 1.0.4, see the [**new guide**](hermes.md).
+:::
 
 ## Learning objectives
 
@@ -56,13 +55,15 @@ Before you begin, you need:
 
 ## Install Hermes Agent
 
-1. Open Market and search for "Hermes".
+1. Open Market and search for "Hermes Agent". Select **Hermes Agent (Legacy)**.
 
    ![Install Hermes Agent](/images/manual/use-cases/hermes-agent.png#bordered)
 
 2. Click **Get**, then **Install**, and wait for installation to complete.
 
-Chart 1.3.51 provides three shortcuts in Launchpad:
+Hermes Webapp and the bundled delegation plugin require chart 1.3.51 (Hermes Agent 0.22.7) or later. You can check **Chart version** on the app's detail page in Market.
+
+After installation, you'll see three shortcuts in Launchpad:
 
 | Shortcut | Use it to |
 | --- | --- |
@@ -168,7 +169,7 @@ Hermes Webapp provides a browser workspace for the same Hermes Agent installatio
 The generated login information and conversations are retained when the app restarts.
 
 :::tip Hermes Webapp is missing from Launchpad
-Check that your installation has Chart 1.3.51. If you previously disabled Webapp explicitly, the upgrade keeps that setting. To enable it, run `hermes config set webapp.enabled true` followed by `hermes gateway restart` in the Hermes CLI.
+Check that your installation has chart 1.3.51 or later. If you previously disabled Webapp explicitly, the upgrade keeps that setting. To enable it, run `hermes config set webapp.enabled true` followed by `hermes gateway restart` in the Hermes CLI.
 :::
 
 ### Option 3: Remote chat via Discord
@@ -260,7 +261,7 @@ For security, the bot does not talk to unauthorized users. You must pair your Di
 A subagent can work on a separate task and return its result to the main conversation. The advanced-delegation plugin adds the `/delegation` command used below.
 
 :::info First-time plugin installation
-Chart 1.3.51 automatically installs the advanced-delegation plugin when it is missing. This installation requires access to GitHub. If you previously disabled this plugin, run `hermes plugins enable advanced-delegation` in the Hermes CLI before starting a new conversation.
+With chart 1.3.51, Hermes automatically installs the advanced-delegation plugin if it is missing. This installation requires access to GitHub. If you previously disabled this plugin, run `hermes plugins enable advanced-delegation` in the Hermes CLI before starting a new conversation.
 :::
 
 1. Start a conversation in Hermes CLI or open **Chat** in Hermes Dashboard.
