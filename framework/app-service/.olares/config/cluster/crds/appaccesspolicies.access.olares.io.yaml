@@ -130,8 +130,8 @@ spec:
                   targetUID: {type: string, minLength: 1, maxLength: 128}
                   uid: {type: string, minLength: 1, maxLength: 128}
                 x-kubernetes-validations:
-                - rule: self == oldSelf
-                  message: Publication is immutable.
+                - rule: self.uid == oldSelf.uid && self.targetUID == oldSelf.targetUID
+                  message: Publication UID and targetUID are immutable.
               identities:
                 type: object
                 description: Verified namespace to installation-bound caller digest. Never a source of grants.

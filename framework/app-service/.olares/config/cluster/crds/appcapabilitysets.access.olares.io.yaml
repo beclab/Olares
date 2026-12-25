@@ -202,8 +202,8 @@ spec:
                         additionalProperties: {type: string, minLength: 1, maxLength: 63}
                   uid: {type: string, minLength: 1, maxLength: 128}
                 x-kubernetes-validations:
-                - rule: self == oldSelf
-                  message: Publication is immutable.
+                - rule: self.uid == oldSelf.uid
+                  message: Publication UID is immutable.
         required:
         - spec
         type: object

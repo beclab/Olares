@@ -4,12 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
-// Bind resolves only admitted, unbound specs. The status subresource uses
-// the resourceVersion from the snapshot. Never rebind a published UID.
+// Bind resolves admitted specs and refreshes published bindings after a
+// workload replacement once the new workload passes all identity checks.
 // Per-object failures must not delay revocation of unrelated grants.
 func (r Registry) Bind(ctx context.Context, a Authority, c Catalog) error {
 	var failures []error
@@ -27,7 +28,7 @@ func (r Registry) Bind(ctx context.Context, a Authority, c Catalog) error {
 		objects[o.GetName()] = saved
 	}
 	for _, set := range c.Sets {
-		if publishedUID(set) != "" || !Current(set, "AppCapabilitySet") || a.inactive(set) {
+		if !Current(set, "AppCapabilitySet") || a.inactive(set) {
 			continue
 		}
 		ns := stringAt(set, "spec", "target", "namespace")
@@ -37,8 +38,15 @@ func (r Registry) Bind(ctx context.Context, a Authority, c Catalog) error {
 		}
 		target, err := r.Receiver(ctx, set, f.UID)
 		if err != nil {
-			failures = append(failures, err)
+			if publishedUID(set) == "" {
+				failures = append(failures, err)
+			}
 			continue
+		}
+		if publishedUID(set) != "" {
+			if current, err := PublishedReceiver(set); err == nil && reflect.DeepEqual(current, target) {
+				continue
+			}
 		}
 		if err = c.CheckSources(set, target); err != nil {
 			failures = append(failures, err)
@@ -69,7 +77,7 @@ func (r Registry) Bind(ctx context.Context, a Authority, c Catalog) error {
 		}
 	}
 	for _, policy := range c.Policies {
-		if publishedUID(policy) != "" || !Current(policy, "AppAccessPolicy") || a.inactive(policy) || stringAt(policy, "spec", "desiredState") != "Active" {
+		if !Current(policy, "AppAccessPolicy") || a.inactive(policy) || stringAt(policy, "spec", "desiredState") != "Active" {
 			continue
 		}
 		ref := stringAt(policy, "spec", "system", "targetRef")
@@ -84,11 +92,19 @@ func (r Registry) Bind(ctx context.Context, a Authority, c Catalog) error {
 		publication := map[string]any{"targetUID": string(set.GetUID())}
 		digest, err := a.sourceDigest(ctx, r, policy)
 		if err != nil {
-			failures = append(failures, err)
+			if publishedUID(policy) == "" {
+				failures = append(failures, err)
+			}
 			continue
 		}
 		if digest != "" {
 			publication["sourceDigest"] = digest
+		}
+		if publishedUID(policy) != "" {
+			if stringAt(policy, "status", "publication", "targetUID") == string(set.GetUID()) &&
+				stringAt(policy, "status", "publication", "sourceDigest") == digest {
+				continue
+			}
 		}
 		pin("appaccesspolicies", c.Policies, policy, publication)
 	}

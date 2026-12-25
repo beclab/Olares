@@ -198,11 +198,16 @@ func (r Registry) Admission(ctx context.Context, uid types.UID, req admission.Ad
 			return a, err
 		}
 		w, err := r.resolveWorkload(ctx, t.Instance, t.Service, target.Workload)
-		if err != nil || w.Instance != t.Instance || !maps.Equal(w.Selector, t.Selector) {
-			return a, fmt.Errorf("unbound receiver")
-		}
-		if err = add(w); err != nil {
+		if err != nil {
 			return a, err
+		}
+		if w.Instance == t.Instance && maps.Equal(w.Selector, t.Selector) {
+			if err = add(w); err != nil {
+				return a, err
+			}
+		} else {
+			// Reserve the account while a replaced workload is re-verified and republished.
+			f.Workloads = append(f.Workloads, ReservedWorkload{Instance: Instance{Account: t.Account}})
 		}
 	}
 	for _, key := range slices.Sorted(maps.Keys(c.Policies)) {
