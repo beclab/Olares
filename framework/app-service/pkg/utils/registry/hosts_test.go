@@ -13,17 +13,14 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/containerd/containerd/platforms"
-	"github.com/containerd/containerd/remotes/docker"
+	"github.com/containerd/containerd/v2/core/remotes/docker"
+	"github.com/containerd/platforms"
 	digest "github.com/opencontainers/go-digest"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 )
 
 func writeTestHosts(t *testing.T, root, namespace, data string) {
 	t.Helper()
-	if !strings.Contains(data, "[host") {
-		data += "\n[host]\n"
-	}
 	dir := filepath.Join(root, namespace)
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		t.Fatal(err)

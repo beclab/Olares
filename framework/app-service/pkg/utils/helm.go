@@ -8,7 +8,7 @@ import (
 	"strings"
 
 	"github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
-	refdocker "github.com/containerd/containerd/reference/docker"
+	refdocker "github.com/distribution/reference"
 	"github.com/pkg/errors"
 	"helm.sh/helm/v3/pkg/action"
 	"helm.sh/helm/v3/pkg/chart"

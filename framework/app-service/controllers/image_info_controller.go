@@ -13,10 +13,10 @@ import (
 	"github.com/beclab/Olares/framework/app-service/pkg/utils/registry"
 	appv1alpha1 "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
 
-	"github.com/containerd/containerd"
-	"github.com/containerd/containerd/errdefs"
-	refdocker "github.com/containerd/containerd/reference/docker"
+	containerd "github.com/containerd/containerd/v2/client"
+	"github.com/containerd/errdefs"
 	imagetypes "github.com/containers/image/v5/types"
+	refdocker "github.com/distribution/reference"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
