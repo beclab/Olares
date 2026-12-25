@@ -8,13 +8,17 @@ import (
 	"strings"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/access"
+	"github.com/beclab/Olares/framework/app-service/pkg/appcfg"
+	gateway "github.com/beclab/Olares/framework/app-service/pkg/gateway"
 
 	srr "github.com/beclab/Olares/framework/app-service/pkg/gateway/v1alpha1"
 	core "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/klog/v2"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/json"
 )
@@ -138,6 +142,11 @@ func entryDependencies(ctx context.Context, c client.Reader, r *srr.SharedRouteR
 	if err != nil {
 		return entryPlan{}, err
 	}
+	if shared, sharedErr := sharedViewerPlan(ctx, c, r, b); sharedErr != nil {
+		return entryPlan{}, sharedErr
+	} else if shared.business != nil {
+		plan = shared
+	}
 	owner, err := entryOwner(ctx, c, b.Owner)
 	if err != nil || owner.OwnerUID != b.OwnerUID || owner.CreatorUID != b.CreatorUID || owner.Zone != b.Zone {
 		return entryPlan{}, fmt.Errorf("unbound Entry owner")
@@ -250,7 +259,14 @@ func entryDependencies(ctx context.Context, c client.Reader, r *srr.SharedRouteR
 
 func withdrawEntry(ctx context.Context, c client.Client, r *srr.SharedRouteRegistry) error {
 	// Observe removal of the business route before detaching its protection.
-	for _, key := range []struct{ kind, name string }{{"HTTPRoute", r.Name}, {"HTTPRoute", r.Name + "-l4-authz"}, {"SecurityPolicy", r.Name + "-entry-auth"}} {
+	if err := withdrawNamedEntry(ctx, c, r, r.Name, r.Name+"-l4-authz", r.Name+"-entry-auth"); err != nil {
+		return err
+	}
+	return withdrawLabeledViewerEntries(ctx, c, r, nil)
+}
+
+func withdrawNamedEntry(ctx context.Context, c client.Client, r *srr.SharedRouteRegistry, business, auth, policy string) error {
+	for _, key := range []struct{ kind, name string }{{"HTTPRoute", business}, {"HTTPRoute", auth}, {"SecurityPolicy", policy}} {
 		o := &unstructured.Unstructured{}
 		o.SetGroupVersionKind(gatewayGVK.GroupVersion().WithKind(key.kind))
 		if key.kind == "SecurityPolicy" {
@@ -267,19 +283,116 @@ func withdrawEntry(ctx context.Context, c client.Client, r *srr.SharedRouteRegis
 	return nil
 }
 
-func reconcileEntry(ctx context.Context, c client.Client, r *srr.SharedRouteRegistry, pin types.UID) (ReconcileResult, error) {
-	pending := ReconcileResult{Status: metav1.ConditionFalse, Reason: "AwaitingDataPlane", Message: "Entry dependencies are not ready"}
-	obs := observeEntry(c)
-	p, err := entryDependencies(ctx, obs, r, pin)
-	if obs.err != nil {
-		return ReconcileResult{Status: metav1.ConditionUnknown}, obs.err
-	}
-	if err != nil {
-		if cleanup := withdrawEntry(ctx, c, r); cleanup != nil {
-			return pending, cleanup
+func withdrawLabeledViewerEntries(ctx context.Context, c client.Client, r *srr.SharedRouteRegistry, keep map[string]struct{}) error {
+	for _, gvk := range []struct {
+		kind string
+		gvk  schema.GroupVersionKind
+	}{
+		{"HTTPRoute", gatewayGVK.GroupVersion().WithKind("HTTPRoute")},
+		{"SecurityPolicy", securityPolicyGVK},
+	} {
+		list := &unstructured.UnstructuredList{}
+		list.SetGroupVersionKind(gvk.gvk.GroupVersion().WithKind(gvk.kind + "List"))
+		if err := c.List(ctx, list, client.InNamespace(r.Namespace), client.MatchingLabels{entryLabel: string(r.UID)}); err != nil {
+			return err
 		}
-		return pending, err
+		for i := range list.Items {
+			item := &list.Items[i]
+			if keep != nil {
+				if _, ok := keep[item.GetName()]; ok {
+					continue
+				}
+			}
+			if item.GetName() == r.Name || item.GetName() == r.Name+"-l4-authz" || item.GetName() == r.Name+"-entry-auth" {
+				if keep == nil {
+					// Full withdraw already removed the owner objects.
+					continue
+				}
+			}
+			setOwnerSRR(item, r)
+			done, err := syncEntry(ctx, c, item, "", true)
+			if err != nil || !done {
+				return err
+			}
+		}
 	}
+	return nil
+}
+
+func sharedViewerPlan(ctx context.Context, c client.Reader, r *srr.SharedRouteRegistry, b EntryBinding) (entryPlan, error) {
+	if _, system := systems[r.Name]; system {
+		return entryPlan{}, nil
+	}
+	var ns core.Namespace
+	if err := c.Get(ctx, client.ObjectKey{Name: r.Namespace}, &ns); err != nil {
+		return entryPlan{}, err
+	}
+	i, err := installedApp(ctx, c, &ns)
+	if err != nil || !appcfg.IsShared(&i.app) {
+		return entryPlan{}, err
+	}
+	index := -1
+	for n, e := range i.app.Spec.Entrances {
+		if gateway.ResourceNameForEntranceApp(strings.ToLower(i.app.Spec.Appid), e.Name) == r.Name {
+			index = n
+			break
+		}
+	}
+	if index < 0 {
+		return entryPlan{}, fmt.Errorf("missing application entrance")
+	}
+	viewers, err := gateway.ListViewerTenants(ctx, c)
+	if err != nil {
+		klog.Errorf("gateway: list viewers failed: %v", err)
+		return entryPlan{}, err
+	}
+	union, routes, err := gateway.SharedViewerAuthorities(&i.app, index, viewers)
+	if err != nil {
+		return entryPlan{}, err
+	}
+	if !gateway.HostSetsEqual(union, r.Spec.HostPatterns) {
+		return entryPlan{}, fmt.Errorf("unregistered entrance host")
+	}
+	owner := r.Annotations["gateway.olares.io/extauth-user"]
+	var plan entryPlan
+	foundOwner := false
+	for _, route := range routes {
+		if len(route.Hosts) == 0 {
+			continue
+		}
+		business, auth, policy := viewerRouteNames(r.Name, route.Viewer.Name, owner)
+		compiled := compileViewerRoute(r, route.Viewer.Name, route.Hosts, business, auth, policy)
+		if route.Viewer.Name == owner {
+			plan = compiled
+			foundOwner = true
+			continue
+		}
+		plan.extra = append(plan.extra, compiled)
+	}
+	if !foundOwner {
+		return entryPlan{}, fmt.Errorf("missing application owner viewer")
+	}
+	_ = b
+	return plan, nil
+}
+
+func desiredEntryNames(p entryPlan) map[string]struct{} {
+	keep := map[string]struct{}{}
+	for _, set := range p.sets() {
+		if set.business != nil {
+			keep[set.business.GetName()] = struct{}{}
+		}
+		if set.auth != nil {
+			keep[set.auth.GetName()] = struct{}{}
+		}
+		if set.policy != nil {
+			keep[set.policy.GetName()] = struct{}{}
+		}
+	}
+	return keep
+}
+
+func syncEntrySet(ctx context.Context, c client.Client, obs *entryObservation, p entryPlan, pending ReconcileResult) (ReconcileResult, error) {
 	if p.auth != nil {
 		auth, authErr := syncEntry(ctx, obs, p.auth, authSection, false)
 		if retry := obs.retry(authErr); retry != nil {
@@ -290,8 +403,6 @@ func reconcileEntry(ctx context.Context, c client.Client, r *srr.SharedRouteRegi
 			return ReconcileResult{Status: metav1.ConditionUnknown}, retry
 		}
 		if !auth || !policy {
-			// An unattached policy cannot become Accepted until its HTTPRoute
-			// exists. Stage a rule without a backend, including on loss of trust.
 			rules, _, _ := unstructured.NestedSlice(p.business.Object, "spec", "rules")
 			for _, raw := range rules {
 				delete(raw.(map[string]any), "backendRefs")
@@ -309,6 +420,30 @@ func reconcileEntry(ctx context.Context, c client.Client, r *srr.SharedRouteRegi
 		}
 	}
 	if ready, err := syncEntry(ctx, c, p.business, businessSection, false); !ready || err != nil {
+		return pending, err
+	}
+	return ReconcileResult{}, nil
+}
+
+func reconcileEntry(ctx context.Context, c client.Client, r *srr.SharedRouteRegistry, pin types.UID) (ReconcileResult, error) {
+	pending := ReconcileResult{Status: metav1.ConditionFalse, Reason: "AwaitingDataPlane", Message: "Entry dependencies are not ready"}
+	obs := observeEntry(c)
+	p, err := entryDependencies(ctx, obs, r, pin)
+	if obs.err != nil {
+		return ReconcileResult{Status: metav1.ConditionUnknown}, obs.err
+	}
+	if err != nil {
+		if cleanup := withdrawEntry(ctx, c, r); cleanup != nil {
+			return pending, cleanup
+		}
+		return pending, err
+	}
+	for _, set := range p.sets() {
+		if res, err := syncEntrySet(ctx, c, obs, set, pending); err != nil || res.Status != "" {
+			return res, err
+		}
+	}
+	if err := withdrawLabeledViewerEntries(ctx, c, r, desiredEntryNames(p)); err != nil {
 		return pending, err
 	}
 	reason := ReasonReconciled

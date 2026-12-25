@@ -205,14 +205,17 @@ func (i *installation) backend(ctx context.Context, c client.Reader, space *core
 	listener := network.Entrance{Namespace: space.Name, NamespaceUID: space.UID, Selector: maps.Clone(svc.Spec.Selector)}
 	var shared []podPort
 	if appcfg.IsShared(&i.app) && space.Name == i.app.Spec.Namespace && r.Spec.EntranceClass == srr.EntranceClassApplication {
-		listener.Owner = i.app.Spec.Owner
-		if listener.Owner == "" {
+		if i.app.Spec.Owner == "" {
 			return id, fmt.Errorf("missing private entrance owner")
 		}
 		var err error
 		if shared, err = i.sharedPorts(ctx, c); err != nil {
 			return id, err
 		}
+		// Shared user pages are opened by every local viewer. Keep the
+		// backend limited to the gateway identity; authLevel is enforced
+		// on L4 and AGW, including anonymous public/internal access.
+		listener.Owner = ""
 	}
 	var account string
 	controllers := map[types.UID]meta.OwnerReference{}

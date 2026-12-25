@@ -62,6 +62,12 @@ type EntryBinding struct {
 
 type entryPlan struct {
 	business, auth, policy *unstructured.Unstructured
+	extra                  []entryPlan
+}
+
+func (p entryPlan) sets() []entryPlan {
+	out := []entryPlan{{business: p.business, auth: p.auth, policy: p.policy}}
+	return append(out, p.extra...)
 }
 
 func entryBackend(ns, name string, port int32) map[string]any {
@@ -187,4 +193,68 @@ func (b EntryBinding) compileWithGrants(r *srr.SharedRouteRegistry, resolve func
 		}
 	}
 	return entryPlan{business: business, auth: check, policy: policy}, nil
+}
+
+func viewerRouteNames(registry, viewer, owner string) (business, auth, policy string) {
+	if viewer == owner {
+		return registry, registry + "-l4-authz", registry + "-entry-auth"
+	}
+	return registry + "-v-" + viewer, registry + "-v-" + viewer + "-l4-authz", registry + "-v-" + viewer + "-entry-auth"
+}
+
+func compileViewerRoute(r *srr.SharedRouteRegistry, tenant string, hosts []string, businessName, authName, policyName string) entryPlan {
+	hosts = slices.Clone(hosts)
+	slices.Sort(hosts)
+	route := func(name, section, path string, target map[string]any, filters ...any) *unstructured.Unstructured {
+		o := &unstructured.Unstructured{}
+		o.SetGroupVersionKind(gatewayGVK.GroupVersion().WithKind("HTTPRoute"))
+		o.SetName(name)
+		o.SetNamespace(r.Namespace)
+		setOwnerSRR(o, r)
+		o.SetLabels(map[string]string{entryLabel: string(r.UID)})
+		rule := map[string]any{"matches": []any{map[string]any{"path": map[string]any{"type": "PathPrefix", "value": path}}}, "backendRefs": []any{target}}
+		if section == businessSection {
+			rule["timeouts"] = businessTimeouts()
+		}
+		if len(filters) > 0 {
+			rule["filters"] = filters
+		}
+		parent := map[string]any{
+			"group": gatewayGVK.Group, "kind": "Gateway", "name": defaultGatewayName,
+			"namespace": defaultGatewayNS, "sectionName": section,
+		}
+		o.Object["spec"] = map[string]any{"parentRefs": []any{parent}, "rules": []any{rule}}
+		_ = unstructured.SetNestedStringSlice(o.Object, hosts, "spec", "hostnames")
+		return o
+	}
+	stamp := map[string]any{
+		"type":                  "RequestHeaderModifier",
+		"requestHeaderModifier": map[string]any{"set": []any{map[string]any{"name": "X-BFL-USER", "value": tenant}}},
+	}
+	target := entryBackend(r.Namespace, r.Spec.Upstream.ServiceName, r.Spec.Upstream.Port)
+	verifier := entryBackend(authNamespace, authBackend, 9091)
+	rewrite := map[string]any{
+		"type":       "URLRewrite",
+		"urlRewrite": map[string]any{"path": map[string]any{"type": "ReplaceFullPath", "replaceFullPath": verifyPath}},
+	}
+	check := route(authName, authSection, verifyPath, verifier, rewrite, stamp)
+	policy := &unstructured.Unstructured{}
+	policy.SetGroupVersionKind(securityPolicyGVK)
+	policy.SetName(policyName)
+	policy.SetNamespace(r.Namespace)
+	setOwnerSRR(policy, r)
+	policy.SetLabels(map[string]string{entryLabel: string(r.UID)})
+	policy.Object["spec"] = map[string]any{
+		"targetRef": map[string]any{"group": gatewayGVK.Group, "kind": "HTTPRoute", "name": businessName},
+		"extAuth": map[string]any{
+			"failOpen":         false,
+			"headersToExtAuth": []any{"authorization", "cookie", "x-forwarded-for", "x-authorization", "accept", "x-original-url", "x-original-method"},
+			"http": map[string]any{
+				"pathOverride":     verifyPath + "/tenants/" + tenant,
+				"backendRefs":      []any{entryBackend(authNamespace, authBackend, 9091)},
+				"headersToBackend": []any{"x-bfl-user", "remote-user", "remote-groups"},
+			},
+		},
+	}
+	return entryPlan{business: route(businessName, businessSection, "/", target), auth: check, policy: policy}
 }
