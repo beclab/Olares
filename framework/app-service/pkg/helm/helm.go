@@ -121,6 +121,9 @@ func UpgradeCharts(ctx context.Context, actionConfig *action.Configuration, sett
 	if repoURL != "" {
 		client.RepoURL = repoURL
 	}
+	if err := reclaimPendingRelease(actionConfig, appName); err != nil {
+		return err
+	}
 	r, err := runUpgrade(ctx, []string{appName, chartName}, client, settings, vals)
 	if err != nil {
 		return err
@@ -151,6 +154,9 @@ func UpgradeReleaseChartsWithRenderer(ctx context.Context, actionConfig *action.
 	client.ReuseValues = true
 	client.PostRenderer = renderer
 
+	if err := reclaimPendingRelease(actionConfig, appName); err != nil {
+		return err
+	}
 	r, err := client.RunWithContext(ctx, appName, releaseChart, vals)
 	if err != nil {
 		return err
@@ -185,6 +191,28 @@ func RollbackCharts(cfg *action.Configuration, releaseName string) error {
 	if err != nil {
 		return err
 	}
+	return nil
+}
+
+// reclaimPendingRelease relies on app-service being the only Helm writer and
+// running one workload per release at a time: a pending-upgrade revision seen
+// here was left by an upgrade that died mid-flight, not one still running.
+func reclaimPendingRelease(cfg *action.Configuration, releaseName string) error {
+	rel, err := cfg.Releases.Last(releaseName)
+	if err != nil {
+		if errors.Is(err, driver.ErrReleaseNotFound) {
+			return nil
+		}
+		return err
+	}
+	if rel.Info.Status != release.StatusPendingUpgrade {
+		return nil
+	}
+	rel.SetStatus(release.StatusFailed, "stale pending-upgrade reclaimed by app-service")
+	if err := cfg.Releases.Update(rel); err != nil {
+		return errors.Wrapf(err, "mark stale pending-upgrade revision %d of %s failed", rel.Version, releaseName)
+	}
+	ctrl.Log.Info("reclaimed stale pending-upgrade helm release", "release", releaseName, "revision", rel.Version)
 	return nil
 }
 
