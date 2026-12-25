@@ -178,7 +178,7 @@ spec:
       priorityClassName: "system-cluster-critical"
       containers:
       - name: app-service
-        image: beclab/app-service@sha256:45bbd3c49e71ade4403a2d0f750b976b04e4e30bfa49c2bcf69028b3bad6d9fc
+        image: beclab/app-service@sha256:6ac799eb3df7213426c50e81958c38dabaf9993e7429ee2e38fc59da55a424fc
         imagePullPolicy: IfNotPresent
         ports:
         - containerPort: 6755
