@@ -256,5 +256,7 @@ Qwen Image 2.1 会切换到新项目，之后的创作会保存在该项目中�
 
 ## 了解更多
 
+- [使用 MiniMax H3 生成有声视频](minimax-h3.md)：将图片变成动画，或通过文字和参考素材生成视频。
+- [使用 Lares 生成图片和视频](lares-creative-studio.md)：通过对话调用 Qwen Image 2.1 和 MiniMax H3。
 - [通过引擎基座应用运行本地大模型](llm-base-apps.md)：为提示词润色准备其他本地文本模型。
 - [Olares Router](olares-router.md)：管理 Olares 应用可调用的模型。

@@ -128,9 +128,13 @@ export const redirects = {
     '/use-cases/ace-step-1.5': '/use-cases/music-studio',
     '/zh/use-cases/ace-step-1.5': '/zh/use-cases/music-studio',
 
-    // Consolidated FlowStudio direct-creation guide into the main app page.
-    '/use-cases/flowstudio-create': '/use-cases/flowstudio',
-    '/zh/use-cases/flowstudio-create': '/zh/use-cases/flowstudio',
+    // Retired: FlowStudio guides → Studio apps
+    '/use-cases/flowstudio': '/use-cases/qwen-image-2.1',
+    '/zh/use-cases/flowstudio': '/zh/use-cases/qwen-image-2.1',
+    '/use-cases/flowstudio-create': '/use-cases/qwen-image-2.1',
+    '/zh/use-cases/flowstudio-create': '/zh/use-cases/qwen-image-2.1',
+    '/use-cases/flowstudio-lares': '/use-cases/lares-creative-studio',
+    '/zh/use-cases/flowstudio-lares': '/zh/use-cases/lares-creative-studio',
 
     // Refactor: openwebui-ollama → openwebui (merged: Ollama is now Option A in the unified quick start)
     '/use-cases/openwebui-ollama': '/use-cases/openwebui',
