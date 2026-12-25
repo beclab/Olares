@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/access"
+	"github.com/beclab/Olares/framework/app-service/pkg/appcfg"
 	gateway "github.com/beclab/Olares/framework/app-service/pkg/gateway"
 	srr "github.com/beclab/Olares/framework/app-service/pkg/gateway/v1alpha1"
 	"github.com/beclab/Olares/framework/app-service/pkg/trafficpolicy/network"
@@ -480,8 +481,19 @@ func routeReceiver(ctx context.Context, c client.Reader, r *srr.SharedRouteRegis
 		if found || e.Host != svc.Name || e.Port != r.Spec.Upstream.Port {
 			return "", fmt.Errorf("unexpected entrance target")
 		}
-		expected, err := gateway.ApplicationAuthorities(app, i, b.Zone)
-		if err != nil || !slices.Equal(expected, r.Spec.HostPatterns) {
+		var expected []string
+		var err error
+		if appcfg.IsShared(app) {
+			viewers, listErr := gateway.ListViewerTenants(ctx, c)
+			if listErr != nil {
+				klog.Errorf("gateway: list viewers failed: %v", listErr)
+				return "", listErr
+			}
+			expected, _, err = gateway.SharedViewerAuthorities(app, i, viewers)
+		} else {
+			expected, err = gateway.ApplicationAuthorities(app, i, b.Zone)
+		}
+		if err != nil || !gateway.HostSetsEqual(expected, r.Spec.HostPatterns) {
 			return "", fmt.Errorf("unregistered entrance host")
 		}
 		found = true

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/beclab/Olares/framework/app-service/pkg/appcfg"
 	"github.com/beclab/Olares/framework/app-service/pkg/cluster"
 	srrv1alpha1 "github.com/beclab/Olares/framework/app-service/pkg/gateway/v1alpha1"
 	appv1alpha1 "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
@@ -16,6 +17,7 @@ import (
 	"k8s.io/klog/v2"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 )
 
@@ -138,9 +140,25 @@ func (r *SharedRouteProducerReconciler) reconcileApp(ctx context.Context, app *a
 			return fmt.Errorf("build SRR spec for application entrance %q: %w", entrance.Name, err)
 		}
 		if zone != "" {
-			spec.HostPatterns, err = ApplicationAuthorities(app, i, zone)
-			if err != nil {
-				return err
+			if appcfg.IsShared(app) {
+				viewers, listErr := ListViewerTenants(ctx, r.Client)
+				if listErr != nil {
+					klog.Errorf("gateway: list viewers failed: %v", listErr)
+					return listErr
+				}
+				hosts, _, authErr := SharedViewerAuthorities(app, i, viewers)
+				if authErr != nil {
+					klog.Errorf("gateway: shared viewer authorities app=%s entrance=%s: %v", app.Spec.Name, entrance.Name, authErr)
+					return authErr
+				}
+				spec.HostPatterns = hosts
+				klog.V(1).Infof("gateway: shared viewer authorities app=%s entrance=%s viewers=%d hosts=%d",
+					app.Spec.Name, entrance.Name, len(viewers), len(hosts))
+			} else {
+				spec.HostPatterns, err = ApplicationAuthorities(app, i, zone)
+				if err != nil {
+					return err
+				}
 			}
 		}
 		name := ResourceNameForEntranceApp(appid, entrance.Name)
@@ -193,7 +211,27 @@ func (r *SharedRouteProducerReconciler) SetupWithManager(mgr ctrl.Manager) error
 	return ctrl.NewControllerManagedBy(mgr).
 		Named("shared-route-producer").
 		For(&appv1alpha1.Application{}).
+		Watches(&iam.User{}, handler.EnqueueRequestsFromMapFunc(r.enqueueSharedApps)).
 		Complete(r)
+}
+
+func (r *SharedRouteProducerReconciler) enqueueSharedApps(ctx context.Context, _ client.Object) []reconcile.Request {
+	if r == nil || r.Client == nil {
+		return nil
+	}
+	var apps appv1alpha1.ApplicationList
+	if err := r.Client.List(ctx, &apps); err != nil {
+		klog.Errorf("gateway: list viewers failed: %v", err)
+		return nil
+	}
+	out := make([]reconcile.Request, 0, len(apps.Items))
+	for i := range apps.Items {
+		app := &apps.Items[i]
+		if entryApplication(app) && appcfg.IsShared(app) {
+			out = append(out, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(app)})
+		}
+	}
+	return out
 }
 
 func entryApplication(app *appv1alpha1.Application) bool {
