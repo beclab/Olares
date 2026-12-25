@@ -1,22 +1,26 @@
 ---
-connectionVersion: "1.12.6"
-connectionLatestPath: /zh/use-cases/hermes
 noindex: true
 search: false
-outline: [2,3]
-description: 在 Olares 上安装 Hermes Agent，将其接入 Discord，使用 Olares 技能，并通过 Gateway API 与其他应用打通。
+prev: false
+next: false
+outline: [2, 3]
+description: 在 Olares 1.12.6 上安装 Hermes Agent，接入 Discord，使用 Olares 技能，并通过 Gateway API 连接其他应用。
 head:
   - - meta
     - name: keywords
-      content: Olares, Hermes, Hermes Agent, 自主 AI, 自我进化 AI, Discord 机器人, 自托管
+      content: Olares, Hermes Agent, 自主 AI 助手, 本地模型, Discord 机器人, 自托管
 app_version: "1.3.33"
-doc_version: "3.0"
-doc_updated: "2026-07-28"
+doc_version: "3.1"
+doc_updated: "2026-12-25"
 ---
 
-# 用 Hermes 搭建一个自主工作的 AI 助手 — Olares 1.12.6
+:::warning
+本文档由 AI 自动翻译，仅供参考。涉及关键操作或信息时，请以[英文原文](../../use-cases/hermes-1.12.6.md)为准。
+:::
 
-<VersionRouteSelect />
+# 用 Hermes 搭建一个自主工作的 AI 助手（Olares 1.12.6）
+
+本文为 Olares 1.12.6 的归档教程。如使用更高版本，请根据安装的应用参阅 [Hermes Agent](hermes.md) 或 [Hermes Agent (Legacy)](hermes-1.12.7.md)。
 
 Hermes Agent 是一个能够自主执行任务的 AI 助手。接入本地模型后，它可以执行系统任务、编写代码、管理工作流程。它能够在多次对话之间保持记忆，还能根据与你的互动，自动生成可复用的技能。
 
@@ -222,7 +226,7 @@ Hermes Agent 可以直接使用预装的 Olares CLI 技能，帮你管理 Olares
    olares-cli -v
    hermes skills list
    ```
-   
+
 3. 使用技能之前，先登录你的 Olares 账号。将 `{你的olares-ID}` 替换为你的 Olares ID，例如 olaresdemo@olares.com：
 
    ```bash
@@ -249,7 +253,7 @@ Hermes Agent 提供了兼容 OpenAI 的 API，你可以将其接入 Open WebUI �
     - 长度至少 8 个字符
     - 只能包含字母、数字和常见符号
     - 不能是常见的占位符，比如你的 API 密钥
-  
+
 5. 点击**确认**，然后点击**应用**。
 
 ### 第 2 步：获取 Gateway API 的端点
@@ -333,7 +337,7 @@ https://{Hermes-Gateway-API-URL}/health
     - 长度至少 8 个字符
     - 只能包含字母、数字和常见符号
     - 不能是常见的占位符，比如你的 API 密钥
-    
+
  3. 点击**保存**，再点击**应用**。
 
 ## 后续步骤

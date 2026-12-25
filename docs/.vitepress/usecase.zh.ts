@@ -109,8 +109,24 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
                   collapsed: true,
                   items: [
                     {
+                      text: "处理文件",
+                      link: "/zh/use-cases/hermes-files",
+                    },
+                    {
+                      text: "使用 Hermes Agent 管理 Olares",
+                      link: "/zh/use-cases/hermes-olares-skills",
+                    },
+                    {
                       text: "通过 SSH 管理局域网主机",
                       link: "/zh/use-cases/hermes-ssh",
+                    },
+                    {
+                      text: "常见问题",
+                      link: "/zh/use-cases/hermes-common-issues",
+                    },
+                    {
+                      text: "Hermes Agent (Legacy)",
+                      link: "/zh/use-cases/hermes-1.12.7",
                     },
                   ],
                 },
