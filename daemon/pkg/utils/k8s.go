@@ -286,6 +286,20 @@ func IsTerminusInitializing(ctx context.Context) (bool, error) {
 	return status != string(bflconst.Completed), nil
 }
 
+// GetWizardStatus returns the admin user's current activation step, and an
+// empty string before activation has started or after it has completed.
+func GetWizardStatus(ctx context.Context) (string, error) {
+	user, err := GetAdminUser(ctx)
+	if err != nil || user == nil {
+		return "", err
+	}
+	status := user.GetAnnotations()[bflconst.UserTerminusWizardStatus]
+	if status == string(bflconst.Completed) {
+		return "", nil
+	}
+	return status, nil
+}
+
 // IsTerminusRunning reports whether every Olares system component is ready,
 // comparing the ready replicas of their Deployments, StatefulSets and DaemonSets
 // against the desired ones. The client argument is retained for signature

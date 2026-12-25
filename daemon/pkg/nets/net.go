@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -27,21 +28,12 @@ type NetInterface struct {
 }
 
 func GetInternalIpv4Addr(opts ...any) (internalAddrs []*NetInterface, err error) {
-	var (
-		iefs               []net.Interface
-		addrs              []net.Addr
-		ignoreNotConnected bool = true
-	)
+	ignoreNotConnected := true
 
 	if len(opts) > 0 {
 		if v, ok := opts[0].(bool); ok {
 			ignoreNotConnected = v
 		}
-	}
-
-	if iefs, err = net.Interfaces(); err != nil {
-		klog.Error("list network interfaces error, ", err)
-		return
 	}
 
 	// get the IP address of the interface connected to the default gateway
@@ -56,12 +48,49 @@ func GetInternalIpv4Addr(opts ...any) (internalAddrs []*NetInterface, err error)
 		return nil, pkg_errors.Wrap(err, "failed to get the default route")
 	}
 
+	return listIpv4Interfaces(gatewayInf.Name, ignoreNotConnected)
+}
+
+// ListHostInterfaces lists the wired and Wi-Fi interfaces, with or without an
+// address. Unlike GetInternalIpv4Addr it answers when there is no default
+// route: that is what a machine with no cable or no DHCP lease looks like, and
+// exactly when somebody needs to see its interfaces. Callers that take the
+// missing route as "network not ready" must keep using GetInternalIpv4Addr.
+func ListHostInterfaces() ([]*NetInterface, error) {
+	gateway := ""
+	if r, err := netroute.New(); err == nil {
+		if inf, _, _, err := r.Route(net.IPv4(0, 0, 0, 0)); err == nil && inf != nil {
+			gateway = inf.Name
+		}
+	}
+	return listIpv4Interfaces(gateway, false)
+}
+
+// HasCarrier reports whether the interface has a link, i.e. a cable is plugged
+// in at both ends. It is nil when the kernel does not say.
+func HasCarrier(iface string) *bool {
+	data, err := os.ReadFile(filepath.Join("/sys/class/net", iface, "carrier"))
+	if err != nil {
+		return nil
+	}
+	carrier := strings.TrimSpace(string(data)) == "1"
+	return &carrier
+}
+
+func listIpv4Interfaces(gateway string, ignoreNotConnected bool) (internalAddrs []*NetInterface, err error) {
+	var addrs []net.Addr
+	iefs, err := net.Interfaces()
+	if err != nil {
+		klog.Error("list network interfaces error, ", err)
+		return
+	}
+
 	for _, ief := range iefs {
 		switch {
 		case strings.HasPrefix(ief.Name, "eth"):
 		case strings.HasPrefix(ief.Name, "en"):
 		case strings.HasPrefix(ief.Name, "wl"):
-		case ief.Name == gatewayInf.Name:
+		case gateway != "" && ief.Name == gateway:
 		default:
 			continue
 		}

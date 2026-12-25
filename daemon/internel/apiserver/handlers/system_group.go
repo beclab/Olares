@@ -11,6 +11,8 @@ func init() {
 	system.Get("/status", handlers.RequireLocal(handlers.GetTerminusState))
 	system.Get("/node-status", handlers.RequireAuthorizationOrOwnerSignature(handlers.RequireLocal(handlers.GetNodeStatus)))
 	system.Get("/ifs", handlers.RequireLocal(handlers.GetNetIfs))
+	system.Get("/launcher-apps", handlers.RequireLocal(handlers.GetLauncherApps))
+	system.Get("/usage", handlers.RequireLocal(handlers.GetClusterUsage))
 	system.Get("/list-aps", handlers.RequireLocal(handlers.GetListAPs))
 	system.Get("/hosts-file", handlers.RequireMaster(handlers.RequireLocal(handlers.GetHostsfile)))
 	system.Post("/hosts-file", handlers.RequireMaster(handlers.RequireLocal(handlers.PostHostsfile)))
