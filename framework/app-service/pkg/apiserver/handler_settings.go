@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io/ioutil"
-	"maps"
 	"os"
 	"strings"
 
@@ -54,14 +53,8 @@ func filterEntranceView(app *v1alpha1.Application, viewer string) {
 		return
 	}
 	// Effective settings have already been projected for the request.
+	// Shared user entrances stay visible to every local viewer.
 	app.Spec.UserSettings = nil
-	if !privateSharedEntrance(app, viewer) {
-		return
-	}
-	app.Spec.Entrances = nil
-	app.Status.EntranceStatuses = nil
-	app.Spec.Settings = maps.Clone(app.Spec.Settings)
-	maps.DeleteFunc(app.Spec.Settings, func(k, v string) bool { return entranceSetting(k) })
 }
 
 func ownedEntranceApp(req *restful.Request, resp *restful.Response) (*v1alpha1.Application, error) {

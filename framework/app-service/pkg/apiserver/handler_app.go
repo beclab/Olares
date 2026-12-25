@@ -593,6 +593,11 @@ func (h *Handler) listUsersApps(req *restful.Request, resp *restful.Response, ow
 	filteredApps := make([]v1alpha1.Application, 0)
 	appsMap := make(map[string]*v1alpha1.Application)
 	appsEntranceMap := make(map[string]*v1alpha1.Application)
+	viewer, _ := req.Attribute(constants.UserContextAttribute).(string)
+	listUser := owner
+	if listUser == "" {
+		listUser = viewer
+	}
 	// get pending app's from app managers
 	ams, err := h.appmgrLister.List(labels.Everything())
 	if err != nil {
@@ -726,14 +731,14 @@ func (h *Handler) listUsersApps(req *restful.Request, resp *restful.Response, ow
 			if v.Spec.Settings["version"] != version && version != "" {
 				v.Spec.Settings["version"] = version
 			}
-			v.Spec.Entrances = a.EffectiveEntrances(a.Spec.Owner)
+			v.Spec.Entrances = a.EffectiveEntrances(listUser)
 			v.Spec.Ports = a.Spec.Ports
 			v.Labels = a.Labels
 		}
 	}
 
 	for _, app := range appsMap {
-		entrances, err := appcfg.GenEntranceURL(req.Request.Context(), app)
+		entrances, err := appcfg.GenEntranceURLForUser(req.Request.Context(), app, listUser)
 		if err != nil {
 			api.HandleError(resp, req, err)
 			return
@@ -751,8 +756,7 @@ func (h *Handler) listUsersApps(req *restful.Request, resp *restful.Response, ow
 			app.Status.EntranceStatuses = v.Status.EntranceStatuses
 		}
 
-		viewer, _ := req.Attribute(constants.UserContextAttribute).(string)
-		filterEntranceView(app, viewer)
+		filterEntranceView(app, listUser)
 		filteredApps = append(filteredApps, *app)
 	}
 
