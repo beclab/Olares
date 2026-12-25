@@ -80,7 +80,7 @@ For release highlights and walkthroughs, see the [Olares 1.12.7 blog post](https
 - Added [Create and manage support tickets in Olares Space](/manual/space/tickets) and expanded [Get support](/manual/help/request-technical-support) with the Ticket app, log collection, and follow-up replies.
 - Added [Recover access to LarePass, Olares Desktop, or your Olares device](/manual/help/ts-access-without-mnemonic), alongside updated [password reset instructions](/manual/help/ts-forget-login-password).
 - Added [Create a Blender scene with Lares](/use-cases/blender-lares) and [Create videos with Concat and Lares](/use-cases/concat), covering MCP setup, creative workflows, and saving outputs in Files.
-- Added image and video generation guides. For current instructions, see [Qwen Image 2.1](/use-cases/qwen-image-2.1), [MiniMax H3](/use-cases/minimax-h3), and [Create images and videos with Lares](/use-cases/lares-creative-studio).
+- Added FlowStudio and FlowStudio through Lares guides for image and video generation. These guides have since been retired. For current instructions, see [Qwen Image 2.1](/use-cases/qwen-image-2.1), [MiniMax H3](/use-cases/minimax-h3), and [Create images and videos with Lares](/use-cases/lares-creative-studio).
 - Added [Open Design](/use-cases/open-design), [Codex CLI](/use-cases/codex-cli), and [Manage Olares from OpenCode](/use-cases/opencode-olares-cli) tutorials for design, coding, and device management.
 - Added [Minecraft](/use-cases/minecraft) and [Palworld](/use-cases/palworld) server guides with Overlay Gateway setup for local network access.
 
