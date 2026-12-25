@@ -94,20 +94,20 @@ func TestCancelWireFormat(t *testing.T) {
 }
 
 func TestUninstallWireFormat(t *testing.T) {
-	m, p, b := uninstall.Build(false, "firefox", "market.olares", "1.2.3", true, true)
+	m, p, b := uninstall.Build(false, "firefox", "market.olares", "1.2.3", true, true, false)
 	assertReq(t, m, p, b, http.MethodDelete, "/apps/firefox", map[string]any{
 		"sync": true, "all": true, "deleteData": true,
 	})
 
 	// 1.12.6 with no version supplied: body omits "version".
-	m, p, b = uninstall.Build(true, "firefox", "market.olares", "", false, false)
+	m, p, b = uninstall.Build(true, "firefox", "market.olares", "", false, false, false)
 	assertReq(t, m, p, b, http.MethodDelete, "/apps/firefox", map[string]any{
 		"app_name": "firefox", "source": "market.olares",
 		"sync": true, "all": false, "deleteData": false,
 	})
 
 	// 1.12.6 with a version: body includes "version".
-	m, p, b = uninstall.Build(true, "firefox", "market.olares", "1.2.3", true, true)
+	m, p, b = uninstall.Build(true, "firefox", "market.olares", "1.2.3", true, true, false)
 	assertReq(t, m, p, b, http.MethodDelete, "/apps/firefox", map[string]any{
 		"app_name": "firefox", "source": "market.olares",
 		"sync": true, "all": true, "deleteData": true, "version": "1.2.3",

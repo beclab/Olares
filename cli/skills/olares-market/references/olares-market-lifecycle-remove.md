@@ -31,6 +31,12 @@ The JSON payload field is `deleteData`. It gates **only** the app's private `dri
 
 On a **cascading uninstall of a v2 multi-chart app** the flag reaches only the user's own client chart. The shared sub-charts are torn down with their cache cleared but their `Data/<subChart>` left in place — `v2`'s uninstall path never consults `deleteData`. Remove those by hand if you need the storage back.
 
+### `--ignore-dependents`
+
+When other installed apps declare a dependency on this one, Market answers `HTTP 409` / `app_has_dependents` and changes nothing. The error lists each dependent with its user, state and whether the dependency is required or optional: a required one stops working, an optional one loses features. For a shared app the list covers every user's apps.
+
+**Show the user that list and get a yes before re-running with `--ignore-dependents`.** `stop` and `restart` are not checked. Older Market versions do not check either and ignore the flag.
+
 ### Uninstalling an in-flight app (auto-orchestrated)
 
 app-service only accepts `uninstall` from a settled state (`running` / `stopped` / `installFailed` / `upgradeFailed` and the other post-install `*Failed` states); while an operation is in flight it accepts only `cancel`. `market uninstall` handles the in-flight case for you:

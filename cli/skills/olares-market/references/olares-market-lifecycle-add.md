@@ -37,6 +37,10 @@ Bails locally with a self-contained error (formatted via `failOp`, so `-o json` 
 3. **Newer chart available** — `targetVersion > installedVersion` (semver compare). **Exception for `-s upload`:** `targetVersion == installedVersion` is allowed, because app-service gates on `>= deployed`. Use it to retry an upgrade that failed for a transient reason — but read [which chart a version actually deploys](#which-chart-a-version-actually-deploys) before relying on which bytes land. It cannot deploy an edited chart either way: a published version's bytes are immutable and re-uploading one is refused (see [the immutability rule](olares-market-chart-publish.md#safety-constraints)), so recovering an `upgradeFailed` app with a *fixed* chart means bumping the version. A true downgrade (`target < installed`) is still rejected for every source.
 4. **Catalog row not withdrawn** — `app_simple_info.app_labels` must not contain `suspend` or `remove` (the only two labels `isAppSuspended` checks; mirrors the SPA hiding the Upgrade button). On a transient catalog-probe error this gate soft-fails (warns, lets the upgrade proceed)
 
+### `--ignore-dependents`
+
+Market itself refuses an upgrade whose version falls outside the range another installed app requires of this one: `HTTP 409` / `app_has_dependents`, with nothing changed and the affected apps, their users and their ranges listed in the error. Only required dependencies that hold today and would stop holding count. **Show the user that list and get a yes before re-running with `--ignore-dependents`**, or pick a `--version` inside the range. Older Market versions do not check and ignore the flag.
+
 ### Which chart a version actually deploys
 
 Known app-service defect, present through 1.12.7. **`upgrade` deploys the newest chart in the source, not the version the request named.** The install path pins the version when it fetches the chart; the upgrade path omits it, so the fetch resolves the index's latest and unpacks it over the version-less chart cache. The response and the state row both report the version you asked for, which is what makes this hard to catch.

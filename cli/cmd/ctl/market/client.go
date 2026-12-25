@@ -227,6 +227,9 @@ const errorBodyLimit = 8 << 10
 type APIError struct {
 	StatusCode int
 	Message    string
+	// Code and Data are the envelope's, set when the backend sent one.
+	Code string
+	Data json.RawMessage
 }
 
 func (e *APIError) Error() string {
@@ -335,7 +338,7 @@ func (c *MarketClient) executeRequest(hc *http.Client, req *http.Request) (*APIR
 		if message == "" {
 			message = fmt.Sprintf("HTTP %d", resp.StatusCode)
 		}
-		return &apiResp, &APIError{StatusCode: resp.StatusCode, Message: message}
+		return &apiResp, &APIError{StatusCode: resp.StatusCode, Message: message, Code: apiResp.Code, Data: apiResp.Data}
 	}
 
 	return &apiResp, nil
@@ -463,7 +466,7 @@ func (c *MarketClient) CloneApp(ctx context.Context, appName, source, title stri
 // (existing values are preserved server-side from the prior install).
 // Use `olares-cli market env` to update env values out-of-band when
 // upgrading isn't the right tool.
-func (c *MarketClient) UpgradeApp(ctx context.Context, appName, version, source string) (*APIResponse, error) {
+func (c *MarketClient) UpgradeApp(ctx context.Context, appName, version, source string, ignoreDependents bool) (*APIResponse, error) {
 	if source == "" {
 		source = c.source
 	}
@@ -472,6 +475,8 @@ func (c *MarketClient) UpgradeApp(ctx context.Context, appName, version, source 
 		AppName: appName,
 		Version: version,
 		Sync:    true,
+
+		IgnoreDependents: ignoreDependents,
 	})
 }
 
