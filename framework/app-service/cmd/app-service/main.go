@@ -476,7 +476,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	if err = (&routecontrol.MeshInSharedHostsReconciler{Client: mgr.GetClient()}).SetupWithManager(mgr); err != nil {
+	if err = (&routecontrol.MeshInSharedHostsReconciler{Client: mgr.GetClient(), APIReader: mgr.GetAPIReader()}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "Unable to create controller", "controller", "MeshInSharedHosts")
 		os.Exit(1)
 	}
