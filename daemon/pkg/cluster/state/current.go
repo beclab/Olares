@@ -14,6 +14,7 @@ import (
 	"github.com/beclab/Olares/daemon/pkg/commands"
 	"github.com/beclab/Olares/daemon/pkg/nets"
 	"github.com/beclab/Olares/daemon/pkg/utils"
+	"k8s.io/client-go/kubernetes"
 	"k8s.io/klog/v2"
 	"k8s.io/utils/pointer"
 
@@ -123,6 +124,9 @@ func refreshCurrentStatus(ctx context.Context) error {
 	if container != "" {
 		CurrentState.ContainerMode = pointer.String(container)
 	}
+
+	// Only a check that gets as far as the cluster can set this again.
+	CurrentState.ClusterUnreachable = false
 
 	// get machine info
 	osType, osInfo, osArch, osVersion, osKernel, err := GetMachineInfo(ctx)
@@ -338,6 +342,10 @@ func refreshCurrentStatus(ctx context.Context) error {
 		CurrentState.InstallingState = ""
 		CurrentState.InstalledTime = nil
 		CurrentState.InitializedTime = nil
+		CurrentState.WizardStatus = ""
+		CurrentState.NodeName = ""
+		CurrentState.NodeRole = ""
+		CurrentState.NodeCount = 0
 
 	} else {
 		currentTerminusState = Uninitialized
@@ -380,6 +388,8 @@ func refreshCurrentStatus(ctx context.Context) error {
 		}
 	}
 
+	refreshNodePlacement(ctx, kubeClient)
+
 	pressure, err := utils.GetNodesPressure(ctx, kubeClient)
 	if err != nil {
 		klog.Error("get nodes pressure error, ", err)
@@ -412,6 +422,7 @@ func refreshCurrentStatus(ctx context.Context) error {
 
 	if tmsrunning, err := utils.IsTerminusRunning(ctx, kubeClient); err != nil {
 		currentTerminusState = SystemError
+		CurrentState.ClusterUnreachable = true
 		return err
 	} else if tmsrunning {
 		currentTerminusState = Uninitialized
@@ -437,6 +448,10 @@ func refreshCurrentStatus(ctx context.Context) error {
 
 			// check status error, report state as system error
 			return nil
+		}
+
+		if CurrentState.WizardStatus, err = utils.GetWizardStatus(ctx); err != nil {
+			klog.Error("get activation step error, ", err)
 		}
 
 		if inited {
@@ -488,6 +503,24 @@ func refreshCurrentStatus(ctx context.Context) error {
 	}
 
 	return nil
+}
+
+// refreshNodePlacement records which node of the cluster this is. A failure
+// keeps the last answer: losing the control plane does not change what this
+// node is, and that is when its role matters most to whoever is looking at it.
+func refreshNodePlacement(ctx context.Context, client kubernetes.Interface) {
+	nodes, err := utils.ListNodes(ctx)
+	if err != nil || len(nodes) == 0 {
+		return
+	}
+	name, _, role, err := utils.GetThisNodeName(ctx, client)
+	if err != nil {
+		klog.V(4).Info("find this node in the cluster, ", err)
+		return
+	}
+	CurrentState.NodeName = name
+	CurrentState.NodeRole = role
+	CurrentState.NodeCount = len(nodes)
 }
 
 func WatchStatus(ctx context.Context, watchers []watcher.Watcher, postWatch func()) {

@@ -50,6 +50,25 @@ type State struct {
 	// user finished the initial activation. Nil before activation.
 	InitializedTime *int64 `json:"initializedTime,omitempty"`
 
+	// WizardStatus is where the admin user's activation has got to, as
+	// written by the activation itself, e.g. "wait_reset_password". It
+	// tells "initializing" apart: some steps run on this machine, others
+	// wait for somebody to go on with them in LarePass. Empty before
+	// activation starts and once it has completed.
+	WizardStatus string `json:"wizardStatus,omitempty"`
+
+	// NodeName, NodeRole ("master" or "worker") and NodeCount place this
+	// node in the cluster. They keep their last value while the cluster
+	// cannot be reached, and are empty before Olares is installed.
+	NodeName  string `json:"nodeName,omitempty"`
+	NodeRole  string `json:"nodeRole,omitempty"`
+	NodeCount int    `json:"nodeCount,omitempty"`
+
+	// ClusterUnreachable says "system-error" is about not reaching the
+	// cluster API, rather than about a component that is not running. On a
+	// worker that means the control plane node, not this machine.
+	ClusterUnreachable bool `json:"clusterUnreachable,omitempty"`
+
 	// OlaresdVersion is the running olaresd binary version. Useful
 	// for diagnosing version drift between olaresd and the rest of
 	// Olares after a partial upgrade.
