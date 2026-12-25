@@ -361,9 +361,10 @@ spec:
               proxy_pass_request_headers off;
               proxy_set_header X-Bfl-User $http_x_bfl_user;
               proxy_set_header Content-Type $content_type;
+              proxy_set_header X-Olares-User-Assertion $http_x_olares_user_assertion;
               rewrite ^/market-backend(/app-store/.*)$ $1 break;
               proxy_set_header l5d-require-id market-sa.os-framework.serviceaccount.identity.os-mesh.cluster.local;
-              proxy_pass http://market-desktop.os-framework.svc.cluster.local:81;
+              proxy_pass http://market-user.os-framework.svc.cluster.local:81;
               NGINX
               replace_location market.conf /app-store/ 'http://AppstoreBackendServer;' 'include /etc/nginx/market-desktop.inc;'
               # Static upstreams are resolved on nginx startup, even without a live location.
@@ -416,6 +417,7 @@ spec:
               if ($http_l5d_client_id != "app-gateway-proxy.os-gateway.serviceaccount.identity.os-mesh.cluster.local") { return 403; }
               proxy_set_header X-Olares-Files-Entry $files_entry;
               proxy_set_header X-Bfl-User $http_x_bfl_user;
+              proxy_set_header X-Olares-User-Assertion $http_x_olares_user_assertion;
               proxy_set_header X-Forwarded-Host $host;
               proxy_set_header X-Real-IP $remote_addr;
               proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
@@ -426,7 +428,7 @@ spec:
               proxy_request_buffering off;
               proxy_buffering off;
               add_header Accept-Ranges bytes;
-              proxy_pass http://files-desktop.os-framework:8189;
+              proxy_pass http://files-user.os-framework:8190;
               NGINX
               cat > "$dest/nginxs/files-owner.inc" <<'NGINX'
               if ($http_x_bfl_user != {{ .Values.bfl.username | quote }}) { return 403; }
