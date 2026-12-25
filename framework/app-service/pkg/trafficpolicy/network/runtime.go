@@ -803,7 +803,7 @@ func (e *executor) applySpace(ctx context.Context, ns *core.Namespace, view netw
 		if pending || len(in.Routes) > 0 || len(listeners) > 0 {
 			// Legacy ingress must never admit a replica without its proxy.
 			for _, p := range plan.policies {
-				if p.Name != "mesh-inbound" && p.Name != UpstreamIngress && p.Name != ProxyIngress && !isDirect(p) {
+				if p.Name != "mesh-inbound" && p.Name != SameNamespace && p.Name != UpstreamIngress && p.Name != ProxyIngress && !isDirect(p) {
 					p.Spec.Ingress = nil
 				}
 			}

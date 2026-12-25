@@ -31,6 +31,7 @@ var required = map[string]policyProfile{
 	"infisical-mesh-inbound":      {baseline, "none"},
 	"mesh-inbound":                {baseline, "none"},
 	"others-np":                   {baseline, "none"},
+	SameNamespace:                 {baseline, "mixed"},
 	GatewayIngress:                {baseline, "none"},
 	UpstreamIngress:               {baseline, "none"},
 	ProxyIngress:                  {baseline, "none"},

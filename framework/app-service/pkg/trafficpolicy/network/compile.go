@@ -126,6 +126,12 @@ func meshNamespace(ns *core.Namespace) bool {
 		ns.Labels[security.NamespaceOwnerLabel] != "" || ns.Labels[security.NamespaceSharedLabel] == "true" || ns.Labels[constants.AppSharedLabel] == constants.AppSharedTrue)
 }
 
+// Pods of one application, tenant or middleware namespace trust each other.
+// Platform namespaces host unrelated components and stay isolated internally.
+func trustsNamespace(ns *core.Namespace) bool {
+	return !isInfrastructure(ns.Name) && (meshNamespace(ns) || ns.Labels[security.NamespaceMiddlewareLabel] == "true")
+}
+
 // Kubernetes unions every matching ingress grant. Apply the exclusion last,
 // including to adopted Helm specs, route-derived rules and tunnel peers.
 func partitionIngress(p *net.NetworkPolicy, ns *core.Namespace) {
@@ -134,8 +140,8 @@ func partitionIngress(p *net.NetworkPolicy, ns *core.Namespace) {
 	}
 	switch p.Name {
 	case wizardPolicy, "mesh-inbound", "integration-mesh-inbound", "infisical-mesh-inbound",
-		"entry-l4", KeysIngress, "files-np":
-		// Explicit transport, TLS listeners, and SMB only.
+		"entry-l4", KeysIngress, "files-np", SameNamespace:
+		// Explicit transport, TLS listeners, SMB and intra-namespace traffic only.
 		return
 	}
 	// Never leave a legacy direct grant for a stale unmeshed replica
@@ -180,6 +186,13 @@ func (c *Catalog) Compile(in Inputs) ([]net.NetworkPolicy, error) {
 	// Limit transport to the receiving proxies and their actual callers.
 	if ns.Name == "os-protected" {
 		out = append(out, c.protectedIngress()...)
+	}
+	if trustsNamespace(ns) {
+		for _, k := range []string{"others-np", SameNamespace} {
+			p := c.policies[k]
+			p.Namespace = ns.Name
+			out = append(out, *p.DeepCopy())
+		}
 	}
 	for i, k := range keys {
 		base := c.policies[k]
