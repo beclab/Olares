@@ -258,7 +258,37 @@ spec:
           - name: market-preinstall
             mountPath: /opt/app/preinstall
             readOnly: true
+      - name: mesh-out
+        image: envoyproxy/envoy:distroless-v1.38.0
+        imagePullPolicy: IfNotPresent
+        args: [-c, /etc/envoy/envoy.yaml, --concurrency, "2", --disable-hot-restart, --log-level, warn]
+        ports:
+          - {name: http-user, containerPort: 8191}
+          - {name: mesh-out-ready, containerPort: 8192}
+        readinessProbe:
+          httpGet: {path: /ready, port: 8192}
+          periodSeconds: 5
+        livenessProbe:
+          tcpSocket: {port: 8192}
+          initialDelaySeconds: 30
+          periodSeconds: 20
+          failureThreshold: 3
+        resources:
+          requests: {cpu: 10m, memory: 32Mi}
+          limits: {memory: 96Mi}
+        securityContext:
+          runAsNonRoot: true
+          runAsUser: 65532
+          runAsGroup: 65532
+          readOnlyRootFilesystem: true
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop: ["ALL"]
+        volumeMounts:
+          - {name: mesh-out, mountPath: /etc/envoy, readOnly: true}
       volumes:
+      - name: mesh-out
+        configMap: {name: market-mesh-out}
       - name: opt-data
         hostPath:
           path: '{{ .Values.rootPath }}/userdata/Cache/chartrepo'
@@ -286,6 +316,10 @@ spec:
       port: 82
       protocol: TCP
       targetPort: 82
+    - name: user
+      port: 8191
+      protocol: TCP
+      targetPort: 8191
 ---
 apiVersion: apr.bytetrade.io/v1alpha1
 kind: MiddlewareRequest

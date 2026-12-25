@@ -10,3 +10,11 @@ receivers:
     portName: http
     port: 8189
     targetPort: 8189
+  - phases: [install, upgrade]
+    namespace: os-framework
+    service: files-user
+    serviceAccount: files-server
+    workloadRef: {apiVersion: apps/v1, kind: DaemonSet, name: files}
+    portName: http
+    port: 8190
+    targetPort: 8190

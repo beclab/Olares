@@ -106,6 +106,14 @@ func (u upgraderBase) UpdateChartsInAppService() []task.Interface {
 
 func (u upgraderBase) UpgradeUserComponents() []task.Interface {
 	return []task.Interface{
+		// The new desktops resolve the user ports when nginx starts. Until
+		// every online node serves them, the desktops stay on this version.
+		&task.LocalTask{
+			Name:   "WaitForUserPorts",
+			Action: new(waitUserPorts),
+			Retry:  40,
+			Delay:  15 * time.Second,
+		},
 		&task.LocalTask{
 			Name:   "UpgradeUserComponents",
 			Action: new(upgradeUserComponents),

@@ -479,8 +479,38 @@ spec:
           terminationMessagePath: /dev/termination-log
           terminationMessagePolicy: File
           imagePullPolicy: IfNotPresent
+        - name: mesh-out
+          image: envoyproxy/envoy:distroless-v1.38.0
+          imagePullPolicy: IfNotPresent
+          args: [-c, /etc/envoy/envoy.yaml, --concurrency, "2", --disable-hot-restart, --log-level, warn]
+          ports:
+            - {name: http-user, containerPort: 8190}
+            - {name: mesh-out-ready, containerPort: 8192}
+          readinessProbe:
+            httpGet: {path: /ready, port: 8192}
+            periodSeconds: 5
+          livenessProbe:
+            tcpSocket: {port: 8192}
+            initialDelaySeconds: 30
+            periodSeconds: 20
+            failureThreshold: 3
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
+            limits: {memory: 96Mi}
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - {name: mesh-out, mountPath: /etc/envoy, readOnly: true}
 
       volumes:
+        - name: mesh-out
+          configMap: {name: files-mesh-out}
         - name: mount-reports
           hostPath:
             path: /run/olares-files
@@ -830,6 +860,12 @@ data:
         default $files_desktop_tenant;
         share "";
       }
+      # mesh-out has verified this user. It must own the desktop that called.
+      map "$http_x_olares_files_entry:$http_x_bfl_user:$files_desktop_tenant" $files_user_allowed {
+        default 0;
+        "~^(desktop|private|settings):(?<files_owner>[a-z0-9-]+):\k<files_owner>$" 1;
+        "~^share::[a-z0-9-]+$" 1;
+      }
       map "$http_x_olares_files_entry:$uri" $files_share_denied {
         default 0;
         "~^share:/(api|upload|videos)(/|$)" 0;
@@ -875,6 +911,7 @@ data:
       proxy_set_header X-Bfl-User $files_user;
       proxy_set_header l5d-client-id $files_search_identity;
       proxy_set_header X-Olares-Files-Entry "";
+      proxy_set_header X-Olares-User-Assertion "";
       proxy_set_header X-Noderoute-Token "";
       proxy_set_header X-Noderoute-Hop "";
       proxy_set_header X-Noderoute-Origin "";
@@ -901,6 +938,38 @@ data:
         if ($files_origin = "") { return 403; }
         proxy_pass http://127.0.0.1:8188;
       }
+    }
+    # Users arrive here through mesh-out only.
+    server {
+      listen 127.0.0.1:8187;
+      if ($files_user_allowed = 0) { return 403; }
+      if ($files_settings_write) { return 403; }
+      if ($files_share_denied) { return 403; }
+      if ($files_origin = "") { return 403; }
+      access_log off;
+      client_max_body_size 4000M;
+      proxy_http_version 1.1;
+      proxy_request_buffering off;
+      proxy_buffering off;
+      proxy_read_timeout 1800s;
+      proxy_send_timeout 1800s;
+      proxy_set_header Host $files_origin;
+      proxy_set_header X-Forwarded-Host $files_origin;
+      proxy_set_header X-Bfl-User $http_x_bfl_user;
+      proxy_set_header l5d-client-id "";
+      proxy_set_header X-Olares-Files-Entry "";
+      proxy_set_header X-Olares-User-Assertion "";
+      proxy_set_header X-Noderoute-Token "";
+      proxy_set_header X-Noderoute-Hop "";
+      proxy_set_header X-Noderoute-Origin "";
+      location = /api/search/get_directory/ { return 403; }
+      location ^~ /internal/ { return 404; }
+      location /seahub/ {
+        if ($seahub_allowed = 0) { return 403; }
+        client_max_body_size 2000M;
+        proxy_pass http://seafile/;
+      }
+      location / { proxy_pass http://127.0.0.1:8188; }
     }
     server {
       listen 80 default_server;
