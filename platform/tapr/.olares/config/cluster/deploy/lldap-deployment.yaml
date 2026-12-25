@@ -1,4 +1,20 @@
 {{- $namespace := printf "%s" "os-platform" -}}
+{{- /* Fresh installs start restricted. On upgrade preserve each setting until
+       the 1.12.9 migrator has completed takeover and legacy device import. */ -}}
+{{- $security := dict "LLDAP_DISABLE_LEGACY_TOKEN_LIST" .Release.IsInstall "LLDAP_AUTHELIA_SERVICE_ACCOUNT_ONLY" .Release.IsInstall -}}
+{{- if .Release.IsUpgrade -}}
+{{- with lookup "apps/v1" "Deployment" $namespace "lldap" -}}
+{{- range .spec.template.spec.containers -}}
+{{- if eq .name "lldap" -}}
+{{- range .env -}}
+{{- if and (hasKey $security .name) (eq .value "true") -}}
+{{- $_ := set $security .name true -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
 {{- $lldap_secret := (lookup "v1" "Secret" $namespace "lldap-credentials") -}}
 {{- $lldap_jwt_secret := "" -}}
 {{- $lldap_ldap_user_pass := "" -}}
@@ -95,6 +111,37 @@ spec:
     user: os-lldap
 
 ---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: lldap-projector
+  namespace: {{ $namespace }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: backend:lldap-projector
+rules:
+  - apiGroups: ["iam.kubesphere.io"]
+    resources: ["users"]
+    verbs: ["get", "list", "create", "patch", "delete"]
+  - apiGroups: ["authentication.k8s.io"]
+    resources: ["tokenreviews"]
+    verbs: ["create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $namespace }}:lldap-projector
+subjects:
+  - kind: ServiceAccount
+    name: lldap-projector
+    namespace: {{ $namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: backend:lldap-projector
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -122,7 +169,7 @@ spec:
         app: lldap
     spec:
       priorityClassName: "system-cluster-critical"
-      serviceAccountName: os-internal
+      serviceAccountName: lldap-projector
       affinity:
         nodeAffinity:
           requiredDuringSchedulingIgnoredDuringExecution:
@@ -156,6 +203,16 @@ spec:
         - env:
             - name: GID
               value: "1001"
+            - name: LLDAP_USER_CRD_PROJECTION_ENABLED
+              value: "true"
+            - name: LLDAP_PASSWORD_UPDATE_ONLY
+              value: "true"
+            {{- range $name, $enabled := $security }}
+            {{- if $enabled }}
+            - name: {{ $name }}
+              value: "true"
+            {{- end }}
+            {{- end }}
             - name: LLDAP_JWT_SECRET
               valueFrom:
                 secretKeyRef:
@@ -212,10 +269,15 @@ spec:
               value: "17171"
             - name: LLDAP_MAX_DERIVED_TOKEN_EXPIRY_DAYS
               value: "3650"
-
-          image: beclab/lldap:0.0.22-1.12.9-87192bd8b
+          image: beclab/lldap:1.12.9-aa939634f
           imagePullPolicy: IfNotPresent
           name: lldap
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 17170
+            periodSeconds: 5
+            timeoutSeconds: 3
           ports:
             - containerPort: 3890
             - containerPort: 17170

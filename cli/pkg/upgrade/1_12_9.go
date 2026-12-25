@@ -44,7 +44,7 @@ func (u upgrader_1_12_9) UpgradeSystemComponents() []task.Interface {
 	tasks = append(tasks, memoryPolicyClusterTasks()...)
 	tasks = append(tasks, regenerateEtcdConfigTask())
 	tasks = append(tasks, upgradeNodeExporter()...)
-	tasks = append(tasks, u.upgraderBase.UpgradeSystemComponents()...)
+	tasks = append(tasks, u.upgraderBase.systemComponentTasks(autheliaReadyTask())...)
 	tasks = append(tasks, fixedMACTasks()...)
 	tasks = append(tasks, migrateIntelDGPUToHAMITasks()...)
 	return tasks
@@ -54,6 +54,12 @@ func (u upgrader_1_12_9) UpgradeSystemComponents() []task.Interface {
 func (u upgrader_1_12_9) PostUpgradeNode() []task.Interface {
 	tasks := append(memoryPolicyNodeTasks(), hostLogrotateTask())
 	return append(tasks, u.upgraderBase.PostUpgradeNode()...)
+}
+
+// The device migration runs once every component, including each user's
+// Settings, is up again.
+func (u upgrader_1_12_9) PostUpgrade() []task.Interface {
+	return append(u.upgraderBase.PostUpgrade(), deviceMigrationTasks()...)
 }
 
 func init() {

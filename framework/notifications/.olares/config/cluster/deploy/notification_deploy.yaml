@@ -97,6 +97,10 @@ spec:
         permission:
           pub: deny
           sub: allow
+      - name: "auth.*"
+        permission:
+          pub: deny
+          sub: allow
       - name: "device.inventory.*"
         permission:
           pub: deny
@@ -186,6 +190,8 @@ spec:
               name: notifications-secrets
         - name: NATS_SUBJECT
           value: "os.notification"
+        - name: NATS_SUBJECT_SYSTEM_AUTH
+          value: "os.auth.*"
         - name: NATS_SUBJECT_SYSTEM_USERS
           value: "os.users"
         - name: NATS_SUBJECT_SYSTEM_GROUPS
