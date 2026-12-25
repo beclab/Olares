@@ -199,11 +199,23 @@ func (a Authority) statusChange(ctx context.Context, r Registry, req admission.A
 		}
 		return next.GetKind() == "AppAccessPolicy" && (Published(old) || stringAt(old, "spec", "requestRef") != "")
 	}
-	if before["publication"] != nil || len(after) != 1 || !Published(next) || !a.release(ctx, r, next) {
+	if !Published(next) || !a.release(ctx, r, next) {
 		return false
+	}
+	if before["publication"] == nil {
+		if len(after) != 1 {
+			return false
+		}
+	} else {
+		if !Published(old) || (len(after) != 1 && (next.GetKind() != setKind || len(after) != 2 || !reflect.DeepEqual(before["routeHistory"], after["routeHistory"]))) {
+			return false
+		}
 	}
 	if next.GetKind() == "AppCapabilitySet" {
 		return true
+	}
+	if before["publication"] != nil && stringAt(old, "status", "publication", "targetUID") != stringAt(next, "status", "publication", "targetUID") {
+		return false
 	}
 	digest, err := a.sourceDigest(ctx, r, next)
 	if err != nil || digest != stringAt(next, "status", "publication", "sourceDigest") {

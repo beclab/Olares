@@ -62,6 +62,30 @@ func (w ReservedWorkload) live(ctx context.Context, r Registry, p *core.Pod) boo
 	return ok && err == nil
 }
 
+// Allow in-place upgrades such as image rollouts while keeping the bound
+// workload identity, selector and mesh transport intact.
+func (w ReservedWorkload) admitsTemplate(o *unstructured.Unstructured) bool {
+	raw, found, err := unstructured.NestedMap(o.Object, "spec", "template")
+	if err != nil || !found || len(w.Selector) == 0 || !w.Instance.complete() {
+		return false
+	}
+	b, err := json.Marshal(raw)
+	if err != nil {
+		return false
+	}
+	var tpl core.PodTemplateSpec
+	if json.Unmarshal(b, &tpl) != nil {
+		return false
+	}
+	if tpl.Spec.HostNetwork || tpl.Spec.ServiceAccountName != w.Instance.Account || !labels.SelectorFromSet(w.Selector).Matches(labels.Set(tpl.Labels)) {
+		return false
+	}
+	if w.applicationCaller {
+		return tpl.Annotations["config.linkerd.io/skip-subnets"] == ""
+	}
+	return tpl.Annotations["linkerd.io/inject"] == "enabled" && !bypassesTransport(w.Instance.Namespace, w.Instance.Account, tpl.Annotations)
+}
+
 func (f Fence) pod(ctx context.Context, r Registry, req admission.AdmissionRequest) bool {
 	var p core.Pod
 	if json.Unmarshal(req.Object.Raw, &p) != nil || p.Namespace != req.Namespace {
@@ -227,7 +251,10 @@ func (a Authority) fenced(ctx context.Context, r Registry, req admission.Admissi
 			return false
 		}
 		for _, w := range f.Workloads {
-			if w.Instance.WorkloadUID == prior.GetUID() || slices.Contains(w.ReplicaSets, prior.GetUID()) {
+			if w.Instance.WorkloadUID == prior.GetUID() {
+				return reflect.DeepEqual(prior.GetOwnerReferences(), next.GetOwnerReferences()) && w.admitsTemplate(&next)
+			}
+			if slices.Contains(w.ReplicaSets, prior.GetUID()) {
 				oldTemplate, _, _ := unstructured.NestedMap(prior.Object, "spec", "template")
 				newTemplate, _, _ := unstructured.NestedMap(next.Object, "spec", "template")
 				return oldTemplate != nil && reflect.DeepEqual(oldTemplate, newTemplate) && reflect.DeepEqual(prior.GetOwnerReferences(), next.GetOwnerReferences())
