@@ -17,7 +17,11 @@ import (
 
 const headscaleSelfMeshPath = "/headscale/policy/self-mesh"
 
-var headscaleDevicePath = regexp.MustCompile(`^/headscale/node/[0-9]+$`)
+var (
+	headscaleDevicePath   = regexp.MustCompile(`^/headscale/node/[0-9]+$`)
+	headscaleExitUserPath = regexp.MustCompile(`^/headscale/policy/exit-users/[^/.][^/]*$`)
+	headscaleLANGroupPath = regexp.MustCompile(`^/headscale/policy/lan-groups/[^/.][^/]*$`)
+)
 
 func (h *Handler) registerDesktopHeadscale(ws *restful.WebService) {
 	ws.Route(ws.GET("/headscale/node").To(h.desktopHeadscale))
@@ -25,6 +29,17 @@ func (h *Handler) registerDesktopHeadscale(ws *restful.WebService) {
 	ws.Route(ws.DELETE("/headscale/node/{id}").To(h.desktopHeadscale))
 	ws.Route(ws.GET(headscaleSelfMeshPath).To(h.desktopHeadscale))
 	ws.Route(ws.PUT(headscaleSelfMeshPath).To(h.desktopHeadscale))
+	ws.Route(ws.GET("/headscale/olares-users").To(h.desktopHeadscale))
+	ws.Route(ws.GET("/headscale/policy/exit-users").To(h.desktopHeadscale))
+	ws.Route(ws.PUT("/headscale/policy/exit-users/{username}").To(h.desktopHeadscale))
+	ws.Route(ws.DELETE("/headscale/policy/exit-users/{username}").To(h.desktopHeadscale))
+	ws.Route(ws.GET("/headscale/policy/subnet-router/routes").To(h.desktopHeadscale))
+	ws.Route(ws.PUT("/headscale/policy/subnet-router/routes").To(h.desktopHeadscale))
+	ws.Route(ws.GET("/headscale/policy/subnet-router/access").To(h.desktopHeadscale))
+	ws.Route(ws.PUT("/headscale/policy/subnet-router/access").To(h.desktopHeadscale))
+	ws.Route(ws.GET("/headscale/policy/lan-groups").To(h.desktopHeadscale))
+	ws.Route(ws.PUT("/headscale/policy/lan-groups/{name}").To(h.desktopHeadscale))
+	ws.Route(ws.DELETE("/headscale/policy/lan-groups/{name}").To(h.desktopHeadscale))
 }
 
 func (h *Handler) desktopHeadscale(req *restful.Request, resp *restful.Response) {
@@ -39,12 +54,31 @@ func (h *Handler) desktopHeadscale(req *restful.Request, resp *restful.Response)
 	})
 }
 
+func desktopHeadscalePathAllowed(method, path string) bool {
+	switch method {
+	case http.MethodGet:
+		return path == "/headscale/node" || path == headscaleSelfMeshPath ||
+			path == "/headscale/olares-users" || path == "/headscale/policy/exit-users" ||
+			path == "/headscale/policy/subnet-router/routes" || path == "/headscale/policy/subnet-router/access" ||
+			path == "/headscale/policy/lan-groups"
+	case http.MethodPut:
+		return path == headscaleSelfMeshPath || headscaleExitUserPath.MatchString(path) ||
+			path == "/headscale/policy/subnet-router/routes" || path == "/headscale/policy/subnet-router/access" ||
+			headscaleLANGroupPath.MatchString(path)
+	case http.MethodPatch:
+		return headscaleDevicePath.MatchString(path)
+	case http.MethodDelete:
+		return headscaleDevicePath.MatchString(path) || headscaleExitUserPath.MatchString(path) ||
+			headscaleLANGroupPath.MatchString(path)
+	default:
+		return false
+	}
+}
+
 func serveDesktopHeadscale(w http.ResponseWriter, r *http.Request, tenant, backend string, client *http.Client, isOwner func(context.Context) (bool, error)) {
 	path := strings.TrimPrefix(r.URL.EscapedPath(), "/app-service/v1")
-	valid := (r.Method == http.MethodGet && (path == "/headscale/node" || path == headscaleSelfMeshPath)) ||
-		(r.Method == http.MethodPut && path == headscaleSelfMeshPath) ||
-		((r.Method == http.MethodPatch || r.Method == http.MethodDelete) && headscaleDevicePath.MatchString(path))
-	if !valid || r.URL.RawQuery != "" {
+	if !desktopHeadscalePathAllowed(r.Method, path) || r.URL.RawQuery != "" || strings.Contains(path, "%") ||
+		strings.Contains(path, "/../") || strings.Contains(path, "/./") || strings.HasSuffix(path, "/.") || strings.HasSuffix(path, "/..") {
 		http.NotFound(w, r)
 		return
 	}
@@ -53,7 +87,7 @@ func serveDesktopHeadscale(w http.ResponseWriter, r *http.Request, tenant, backe
 		http.Error(w, "VPN token does not match the desktop tenant", http.StatusForbidden)
 		return
 	}
-	if r.Method == http.MethodPut {
+	if r.Method == http.MethodPut || r.Method == http.MethodPatch || r.Method == http.MethodDelete {
 		owner, err := isOwner(r.Context())
 		if err != nil {
 			http.Error(w, "Unable to verify VPN policy permissions", http.StatusServiceUnavailable)
@@ -63,6 +97,8 @@ func serveDesktopHeadscale(w http.ResponseWriter, r *http.Request, tenant, backe
 			http.Error(w, "VPN policy changes require the system owner", http.StatusForbidden)
 			return
 		}
+	}
+	if r.Method == http.MethodPut && path == headscaleSelfMeshPath {
 		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 4096))
 		if err != nil {
 			http.Error(w, "Unable to read VPN policy request", http.StatusRequestEntityTooLarge)

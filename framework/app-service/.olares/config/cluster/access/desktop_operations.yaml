@@ -85,6 +85,72 @@ spec:
       pathType: Exact
       allowedSources:
         - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: headscale-olares-users
+      method: GET
+      path: '/app-service/v1/headscale/olares-users'
+      pathType: Exact
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: headscale-exit-users
+      method: GET
+      path: '/app-service/v1/headscale/policy/exit-users'
+      pathType: Exact
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: headscale-grant-exit-user
+      method: PUT
+      path: '^/app-service/v1/headscale/policy/exit-users/[^/.][^/]*$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: headscale-revoke-exit-user
+      method: DELETE
+      path: '^/app-service/v1/headscale/policy/exit-users/[^/.][^/]*$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: headscale-subnet-routes
+      method: GET
+      path: '/app-service/v1/headscale/policy/subnet-router/routes'
+      pathType: Exact
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: headscale-update-subnet-routes
+      method: PUT
+      path: '/app-service/v1/headscale/policy/subnet-router/routes'
+      pathType: Exact
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: headscale-subnet-access
+      method: GET
+      path: '/app-service/v1/headscale/policy/subnet-router/access'
+      pathType: Exact
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: headscale-update-subnet-access
+      method: PUT
+      path: '/app-service/v1/headscale/policy/subnet-router/access'
+      pathType: Exact
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: headscale-lan-groups
+      method: GET
+      path: '/app-service/v1/headscale/policy/lan-groups'
+      pathType: Exact
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: headscale-update-lan-group
+      method: PUT
+      path: '^/app-service/v1/headscale/policy/lan-groups/[^/.][^/]*$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: headscale-delete-lan-group
+      method: DELETE
+      path: '^/app-service/v1/headscale/policy/lan-groups/[^/.][^/]*$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
     - name: settings-apps
       method: GET
       path: '/app-service/v1/apps'
@@ -231,6 +297,17 @@ spec:
       - headscale-delete-node
       - headscale-self-mesh
       - headscale-update-self-mesh
+      - headscale-olares-users
+      - headscale-exit-users
+      - headscale-grant-exit-user
+      - headscale-revoke-exit-user
+      - headscale-subnet-routes
+      - headscale-update-subnet-routes
+      - headscale-subnet-access
+      - headscale-update-subnet-access
+      - headscale-lan-groups
+      - headscale-update-lan-group
+      - headscale-delete-lan-group
       - settings-apps
       - settings-app-env
       - control-hub-apps

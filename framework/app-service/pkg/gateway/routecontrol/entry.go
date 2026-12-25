@@ -8,9 +8,16 @@ import (
 	"github.com/beclab/Olares/framework/app-service/pkg/access"
 	srr "github.com/beclab/Olares/framework/app-service/pkg/gateway/v1alpha1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/validation"
 )
+
+var backendTrafficPolicyGVK = schema.GroupVersionKind{
+	Group:   "gateway.envoyproxy.io",
+	Version: "v1alpha1",
+	Kind:    "BackendTrafficPolicy",
+}
 
 const (
 	marketBackend   = "market-desktop"
@@ -61,8 +68,8 @@ type EntryBinding struct {
 }
 
 type entryPlan struct {
-	business, auth, policy *unstructured.Unstructured
-	extra                  []entryPlan
+	business, auth, policy, upgrade *unstructured.Unstructured
+	extra                           []entryPlan
 }
 
 func (p entryPlan) sets() []entryPlan {
@@ -192,7 +199,29 @@ func (b EntryBinding) compileWithGrants(r *srr.SharedRouteRegistry, resolve func
 			return entryPlan{}, err
 		}
 	}
-	return entryPlan{business: business, auth: check, policy: policy}, nil
+	plan := entryPlan{business: business, auth: check, policy: policy}
+	if r.Name == "sys-headscale" {
+		plan.upgrade = desiredHeadscaleUpgrade(r)
+	}
+	return plan, nil
+}
+
+func desiredHeadscaleUpgrade(r *srr.SharedRouteRegistry) *unstructured.Unstructured {
+	o := &unstructured.Unstructured{}
+	o.SetGroupVersionKind(backendTrafficPolicyGVK)
+	o.SetName(r.Name + "-upgrade")
+	o.SetNamespace(r.Namespace)
+	setOwnerSRR(o, r)
+	o.SetLabels(map[string]string{entryLabel: string(r.UID)})
+	o.Object["spec"] = map[string]any{
+		"targetRef": map[string]any{
+			"group": gatewayGVK.Group,
+			"kind":  "HTTPRoute",
+			"name":  r.Name,
+		},
+		"httpUpgrade": []any{"websocket", "tailscale-control-protocol"},
+	}
+	return o
 }
 
 func viewerRouteNames(registry, viewer, owner string) (business, auth, policy string) {

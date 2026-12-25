@@ -280,6 +280,54 @@ func withdrawNamedEntry(ctx context.Context, c client.Client, r *srr.SharedRoute
 			return err
 		}
 	}
+	if r.Name == "sys-headscale" {
+		if err := syncHeadscaleUpgrade(ctx, c, r, nil, true); err != nil {
+			klog.Errorf("entry: withdraw Headscale upgrade policy failed: %v", err)
+			return err
+		}
+	}
+	return nil
+}
+
+func syncHeadscaleUpgrade(ctx context.Context, c client.Client, r *srr.SharedRouteRegistry, desired *unstructured.Unstructured, remove bool) error {
+	if desired == nil {
+		desired = &unstructured.Unstructured{}
+		desired.SetGroupVersionKind(backendTrafficPolicyGVK)
+		desired.SetName(r.Name + "-upgrade")
+		desired.SetNamespace(r.Namespace)
+		setOwnerSRR(desired, r)
+	}
+	current := &unstructured.Unstructured{}
+	current.SetGroupVersionKind(backendTrafficPolicyGVK)
+	err := c.Get(ctx, client.ObjectKeyFromObject(desired), current)
+	if apierrors.IsNotFound(err) {
+		if remove {
+			return nil
+		}
+		return c.Create(ctx, desired.DeepCopy())
+	}
+	if err != nil {
+		return err
+	}
+	owner, want := metav1.GetControllerOf(current), metav1.GetControllerOf(desired)
+	if owner == nil || want == nil || owner.UID == "" || owner.UID != want.UID || current.GetLabels()[entryLabel] != string(want.UID) ||
+		owner.Name != want.Name || owner.Kind != want.Kind || owner.APIVersion != want.APIVersion {
+		return fmt.Errorf("foreign Entry object")
+	}
+	if current.GetDeletionTimestamp() != nil {
+		return nil
+	}
+	if remove {
+		uid, rv := current.GetUID(), current.GetResourceVersion()
+		if uid == "" || rv == "" {
+			return fmt.Errorf("unversioned Entry object")
+		}
+		return client.IgnoreNotFound(c.Delete(ctx, current, client.Preconditions{UID: &uid, ResourceVersion: &rv}))
+	}
+	if !reflect.DeepEqual(current.Object["spec"], desired.Object["spec"]) {
+		current.Object["spec"] = desired.Object["spec"]
+		return c.Update(ctx, current)
+	}
 	return nil
 }
 
@@ -441,6 +489,12 @@ func reconcileEntry(ctx context.Context, c client.Client, r *srr.SharedRouteRegi
 	for _, set := range p.sets() {
 		if res, err := syncEntrySet(ctx, c, obs, set, pending); err != nil || res.Status != "" {
 			return res, err
+		}
+	}
+	if p.upgrade != nil {
+		if err := syncHeadscaleUpgrade(ctx, c, r, p.upgrade, false); err != nil {
+			klog.Errorf("entry: sync Headscale upgrade policy failed: %v", err)
+			return pending, err
 		}
 	}
 	if err := withdrawLabeledViewerEntries(ctx, c, r, desiredEntryNames(p)); err != nil {

@@ -337,6 +337,15 @@ data:
       ~^(PATCH|DELETE):/headscale/node/[0-9]+$ 1;
       "GET:/headscale/policy/self-mesh" 1;
       "PUT:/headscale/policy/self-mesh" 1;
+      "GET:/headscale/olares-users" 1;
+      "GET:/headscale/policy/exit-users" 1;
+      ~^(PUT|DELETE):/headscale/policy/exit-users/[^/.][^/]*$ 1;
+      "GET:/headscale/policy/subnet-router/routes" 1;
+      "PUT:/headscale/policy/subnet-router/routes" 1;
+      "GET:/headscale/policy/subnet-router/access" 1;
+      "PUT:/headscale/policy/subnet-router/access" 1;
+      "GET:/headscale/policy/lan-groups" 1;
+      ~^(PUT|DELETE):/headscale/policy/lan-groups/[^/.][^/]*$ 1;
     }
     server {
       listen 8002;

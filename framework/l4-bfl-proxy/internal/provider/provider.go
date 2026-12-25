@@ -698,7 +698,10 @@ func (p *Provider) listUsers(ctx context.Context, userList []iamv1alpha2.User, r
 		accLevel = getAnnotation(annoUser, userLauncherAccessLevel)
 		allowCIDR = getAnnotation(annoUser, userLauncherAllowCIDR)
 		serverNameDomains = []string{zone, annoUser.Name + ".olares.local"}
-		allowedDomains = getPublicAccessDomain(zone, publicAppIDs, publicCustomDomainApps, denyAllStatus)
+		allowedDomains = appendHeadscaleAllowedDomains(
+			getPublicAccessDomain(zone, publicAppIDs, publicCustomDomainApps, denyAllStatus),
+			zone, annoUser.Name, denyAllStatus,
+		)
 
 		customDomainCerts := customDomainCertsForUser(user.Name, rawAppsMap[user.Name])
 		validCustomDomains := make(map[string]bool, len(customDomainCerts))
@@ -1038,6 +1041,20 @@ func parseAllowCIDRs(raw string) []string {
 	}
 	sort.Strings(cidrs)
 	return cidrs
+}
+
+func headscaleAllowedDomains(zone, username string) []string {
+	if zone == "" || username == "" {
+		return nil
+	}
+	return []string{"headscale." + zone, "headscale." + username + ".olares.local"}
+}
+
+func appendHeadscaleAllowedDomains(domains []string, zone, username, denyAll string) []string {
+	if denyAll != "1" {
+		return domains
+	}
+	return append(domains, headscaleAllowedDomains(zone, username)...)
 }
 
 func isSSLConfigMap(cm *corev1.ConfigMap, namespacePrefix string) bool {
