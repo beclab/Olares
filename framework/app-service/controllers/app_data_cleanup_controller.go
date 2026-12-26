@@ -38,5 +38,8 @@ func (r *AppDataCleanupReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 }
 
 func (r *AppDataCleanupReconciler) SetupWithManager(mgr ctrl.Manager) error {
-	return ctrl.NewControllerManagedBy(mgr).For(&corev1.ConfigMap{}).Complete(r)
+	return ctrl.NewControllerManagedBy(mgr).
+		Named("app-data-cleanup").
+		For(&corev1.ConfigMap{}).
+		Complete(r)
 }
