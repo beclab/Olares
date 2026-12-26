@@ -11,7 +11,6 @@ import (
 	"strings"
 
 	"github.com/beclab/Olares/daemon/internel/client"
-	"github.com/beclab/Olares/daemon/pkg/cluster/inventory"
 	"github.com/beclab/Olares/daemon/pkg/cluster/state"
 	"github.com/beclab/Olares/daemon/pkg/commands"
 	changehost "github.com/beclab/Olares/daemon/pkg/commands/change_host"
@@ -142,7 +141,7 @@ func (h *Handlers) withoutUserData(next fiber.Handler) fiber.Handler {
 				return next(ctx)
 			}
 		}
-		if snap.NodeRole == string(inventory.RoleWorker) || snap.UninstallingState == state.Failed {
+		if state.IsWorker(&snap) || snap.UninstallingState == state.Failed {
 			return next(ctx)
 		}
 		return h.ErrJSON(ctx, http.StatusForbidden, "removing an activated Olares takes the signature of its owner")

@@ -55,9 +55,10 @@ func (d *disableAppOverlayGateway) Execute(ctx context.Context, p any) (res any,
 		}
 
 		if param.Restart {
-			// Outlives the request: a pod is given time to stop.
+			// Outlives the request, whose context is used again for another
+			// one: a pod is given time to stop.
 			go func() {
-				if err := utils.RestartOverlayGatewaySupportedApps(context.WithoutCancel(ctx), []utils.OverlayGatewaySupportedApp{app}); err != nil {
+				if err := utils.RestartOverlayGatewaySupportedApps(context.Background(), []utils.OverlayGatewaySupportedApp{app}); err != nil {
 					klog.Error("restart overlay gateway supported apps error, ", err)
 				}
 			}()

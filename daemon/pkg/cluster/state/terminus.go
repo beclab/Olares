@@ -357,8 +357,9 @@ func (n NetworkNotReadyValidator) ValidateOp(op commands.Interface) error {
 		commands.SetSSHPassword, commands.CollectLogs:
 		return nil
 	case commands.Uninstall:
-		// Clearing away what failed is something the display offers.
-		if Unfinished(&CurrentState) {
+		// Clearing away what failed, and leaving a cluster, are things the
+		// display offers.
+		if Unfinished(&CurrentState) || IsWorker(&CurrentState) {
 			return nil
 		}
 	}

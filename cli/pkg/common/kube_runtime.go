@@ -184,6 +184,35 @@ type GPU struct {
 	Enable bool `json:"gpu_enable"`
 }
 
+// forLog is the argument without its passwords and keys. The log stays on the
+// machine, and people send it to somebody else to look at.
+func (a Argument) forLog() string {
+	hide := func(secrets ...*string) {
+		for _, secret := range secrets {
+			if *secret != "" {
+				*secret = "***"
+			}
+		}
+	}
+	if a.MasterHostConfig != nil {
+		config := *a.MasterHostConfig
+		hide(&config.MasterSSHPassword)
+		a.MasterHostConfig = &config
+	}
+	if a.User != nil {
+		user := *a.User
+		hide(&user.Password)
+		a.User = &user
+	}
+	if a.Storage != nil {
+		storage := *a.Storage
+		hide(&storage.StorageAccessKey, &storage.StorageSecretKey, &storage.StorageToken, &storage.StorageSyncSecret)
+		a.Storage = &storage
+	}
+	args, _ := json.Marshal(a)
+	return string(args)
+}
+
 func NewArgument() *Argument {
 	si := connector.GetSystemInfo()
 	arg := &Argument{
@@ -538,8 +567,7 @@ func NewKubeRuntime(arg Argument) (*KubeRuntime, error) {
 		}
 	}
 
-	args, _ := json.Marshal(arg)
-	logger.Debugf("[runtime] arg: %s", string(args))
+	logger.Debugf("[runtime] arg: %s", arg.forLog())
 
 	// enable multus cni
 	logger.Debugf("enabling multus cni in kube runtime")

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	clistate "github.com/beclab/Olares/cli/pkg/daemon/state"
 	"github.com/beclab/Olares/daemon/pkg/commands"
 )
 
@@ -271,6 +272,35 @@ func TestNoNetwork(t *testing.T) {
 		CurrentState.InstallingState, CurrentState.UninstallingState = install, removal
 		if err := ValidateOp(NetworkNotReady, &commands.Operation{Name: commands.Uninstall}); err != nil {
 			t.Errorf("clear away, installing %q, uninstalling %q: %v", install, removal, err)
+		}
+	}
+}
+
+// A daemon that started while the control plane was away knows a worker by how
+// k3s is run on it.
+func TestIsWorker(t *testing.T) {
+	before := k3sUnit
+	k3sUnit = filepath.Join(t.TempDir(), "k3s.service")
+	t.Cleanup(func() { k3sUnit = before })
+	for _, c := range []struct {
+		role, unit string
+		want       bool
+	}{
+		{"worker", "", true},
+		{"master", "Environment=\"K3S_ROLE=agent\"\n", false},
+		{"", "[Service]\nEnvironment=\"K3S_ROLE=agent\"\n", true},
+		{"", "[Service]\nEnvironment=\"K3S_ROLE=server\"\n", false},
+		{"", "# Environment=\"K3S_ROLE=agent\"\n", false},
+		{"", "", false},
+	} {
+		_ = os.Remove(k3sUnit)
+		if c.unit != "" {
+			if err := os.WriteFile(k3sUnit, []byte(c.unit), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got := IsWorker(&clistate.State{NodeRole: c.role}); got != c.want {
+			t.Errorf("role %q, unit %q: %v", c.role, c.unit, got)
 		}
 	}
 }

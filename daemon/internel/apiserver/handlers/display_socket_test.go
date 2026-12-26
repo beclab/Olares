@@ -51,6 +51,7 @@ func TestTakingOlaresOffWithoutASignature(t *testing.T) {
 		{"being removed", clistate.State{TerminusState: clistate.Uninstalling, NodeRole: "master"}, http.StatusTeapot},
 		{"half removed", clistate.State{TerminusState: clistate.SystemError, NodeRole: "master", UninstallingState: clistate.Failed}, http.StatusTeapot},
 		{"role unknown", clistate.State{TerminusState: clistate.SystemError}, http.StatusForbidden},
+		{"worker without a network", clistate.State{TerminusState: clistate.NetworkNotReady, NodeRole: "worker"}, http.StatusTeapot},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			c.state.TerminusName = &name
@@ -92,6 +93,7 @@ func TestClearingAwayWithoutANetwork(t *testing.T) {
 		{"installation hangs, olaresd restarted", clistate.State{}, false, true, http.StatusTeapot},
 		{"removal failed", clistate.State{UninstallingState: clistate.Failed}, true, false, http.StatusTeapot},
 		{"activated", clistate.State{}, true, false, http.StatusForbidden},
+		{"worker", clistate.State{NodeRole: "worker"}, true, false, http.StatusTeapot},
 		{"activated, something left over", clistate.State{InstallingState: clistate.Failed}, true, true, http.StatusForbidden},
 	} {
 		t.Run(c.name, func(t *testing.T) {

@@ -167,6 +167,25 @@ func Unfinished(st *clistate.State) bool {
 // k3sUnit is gone once a removal got as far as Kubernetes.
 var k3sUnit = "/etc/systemd/system/k3s.service"
 
+// IsWorker says whether this machine is a worker node. A daemon that started
+// while the control plane was away has not been told its role yet, so it goes by
+// how k3s is run here then. What neither tells is not a worker.
+func IsWorker(st *clistate.State) bool {
+	if st.NodeRole != "" {
+		return st.NodeRole == "worker"
+	}
+	unit, err := os.ReadFile(k3sUnit)
+	if err != nil {
+		return false
+	}
+	for _, line := range strings.Split(string(unit), "\n") {
+		if strings.TrimSpace(line) == `Environment="K3S_ROLE=agent"` {
+			return true
+		}
+	}
+	return false
+}
+
 // beyondStarting says whether waiting for this machine to start is in vain:
 // too little is left of Olares after a removal that failed. The caller holds
 // TerminusStateMu.
