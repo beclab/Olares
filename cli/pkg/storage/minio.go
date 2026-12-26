@@ -74,7 +74,7 @@ func (t *GetOrSetMinIOPassword) Execute(runtime connector.Runtime) (err error) {
 		return
 	}
 	if minioPassword != "" {
-		logger.Debugf("using existing minio password: %s found in %s", minioPassword, MinioConfigFile)
+		logger.Debugf("using existing minio password found in %s", MinioConfigFile)
 		return
 	}
 	logger.Warnf("found MinIO config file %s but password is not set, generating a new one", MinioConfigFile)

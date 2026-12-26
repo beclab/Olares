@@ -304,3 +304,25 @@ func TestIsWorker(t *testing.T) {
 		}
 	}
 }
+
+func TestStillInstalling(t *testing.T) {
+	removalForTest(t)
+	now := time.Now()
+	done, long, activated := now.Add(-time.Minute), now.Add(-time.Hour), now.Unix()
+	for _, c := range []struct {
+		name      string
+		finished  *time.Time
+		activated *int64
+		want      bool
+	}{
+		{"just installed", &done, nil, true},
+		{"installed long ago", &long, nil, false},
+		{"not installed by olaresd", nil, nil, false},
+		{"activated at once", &done, &activated, false},
+	} {
+		CurrentState.InstallFinishedTime, CurrentState.InitializedTime = c.finished, c.activated
+		if got := stillInstalling(now); got != c.want {
+			t.Errorf("%s: %v, want %v", c.name, got, c.want)
+		}
+	}
+}

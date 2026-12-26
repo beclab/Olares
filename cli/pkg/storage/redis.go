@@ -88,7 +88,7 @@ func (t *GetOrSetRedisConfig) Execute(runtime connector.Runtime) (err error) {
 		return
 	}
 	if redisPassword != "" {
-		logger.Debugf("using existing Redis password: %s found in %s", redisPassword, RedisConfigFile)
+		logger.Debugf("using existing Redis password found in %s", RedisConfigFile)
 		return
 	}
 	logger.Warnf("found Redis config file %s but password is not set, generating a new one", RedisConfigFile)

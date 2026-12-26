@@ -52,7 +52,8 @@ func (s *GetUserInfo) Execute(runtime connector.Runtime) error {
 		return err
 	}
 	if s.KubeConf.Arg.User.Password != "" {
-		logger.Infof("using password: %s", s.KubeConf.Arg.User.Password)
+		// The welcome message shows it. The log is what people send to others.
+		logger.Infof("using a password that is not encrypted yet")
 	} else {
 		logger.Infof("using already encrypted password")
 	}

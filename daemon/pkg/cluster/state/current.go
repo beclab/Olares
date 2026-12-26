@@ -698,7 +698,7 @@ func refreshCurrentStatus(ctx context.Context) error {
 		return nil
 	} else {
 		// some key pods are abnormal
-		if CurrentState.InstallFinishedTime != nil && time.Since(*CurrentState.InstallFinishedTime) < 5*time.Minute {
+		if stillInstalling(time.Now()) {
 			currentTerminusState = Installing
 			return nil
 		}
@@ -767,4 +767,12 @@ func WatchStatus(ctx context.Context, watchers []watcher.Watcher, postWatch func
 			}
 		}
 	}()
+}
+
+// stillInstalling says whether pods that are not ready are only starting for the
+// first time. Once Olares was activated they are not: there is a password and
+// data by then, and calling it an installation would treat them as absent.
+func stillInstalling(now time.Time) bool {
+	return CurrentState.InitializedTime == nil && CurrentState.InstallFinishedTime != nil &&
+		now.Sub(*CurrentState.InstallFinishedTime) < 5*time.Minute
 }
