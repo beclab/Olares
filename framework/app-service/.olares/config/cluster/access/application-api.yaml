@@ -101,6 +101,24 @@ spec:
       pathType: Exact
       allowedSources:
         - {type: Platform, namespace: os-framework, application: market-deployment, serviceAccount: market-sa}
+    - name: market-system-default-install
+      method: POST
+      path: '^/app-service/v1/system/tenants/[a-z0-9]([a-z0-9-]*[a-z0-9])?/default-apps/[a-z0-9]([a-z0-9-]*[a-z0-9])?/install$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: Platform, namespace: os-framework, application: market-deployment, serviceAccount: market-sa}
+    - name: market-system-departed-cleanup
+      method: POST
+      path: '^/app-service/v1/system/departed-users/[a-z0-9]([a-z0-9-]*[a-z0-9])?/cleanup$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: Platform, namespace: os-framework, application: market-deployment, serviceAccount: market-sa}
+    - name: market-system-app-progress
+      method: GET
+      path: '^/app-service/v1/system/tenants/[a-z0-9]([a-z0-9-]*[a-z0-9])?/apps/[a-z0-9]([a-z0-9-]*[a-z0-9])?/status$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: Platform, namespace: os-framework, application: market-deployment, serviceAccount: market-sa}
     - name: market-bindings
       method: GET
       path: '^/app-service/v1/apps/[a-z0-9]([a-z0-9-]*[a-z0-9])?/compute-resources/bindings$'
@@ -149,6 +167,9 @@ spec:
       - market-suspend
       - market-resume
       - market-middlewares
+      - market-system-app-progress
+      - market-system-default-install
+      - market-system-departed-cleanup
       - market-bindings
       - market-validate
 ---
