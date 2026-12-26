@@ -23,7 +23,6 @@ func (wh *Webhook) registrations() []registration {
 	return []registration{
 		{sandboxWebhookName, "/sandbox/inject", true, wh.CreateOrUpdateSandboxMutatingWebhook},
 		{appNsWebhookName, "/appns/validate", false, wh.CreateOrUpdateAppNamespaceValidatingWebhook},
-		{tlsReplicaMountWebhookName, "/tls-replica-mount/validate", false, wh.CreateOrUpdateTLSReplicaMountValidatingWebhook},
 		{gpuLimitWebhookName, "/gpulimit/inject", true, wh.CreateOrUpdateGpuLimitMutatingWebhook},
 		{providerRegistryWebhookName, "/provider-registry/validate", false, wh.CreateOrUpdateProviderRegistryValidatingWebhook},
 		{"cron-workflow-webhook", "/workflow/inject", true, wh.CreateOrUpdateCronWorkflowMutatingWebhook},
@@ -35,6 +34,13 @@ func (wh *Webhook) registrations() []registration {
 		{argoResourceValidatingWebhookName, "/workflow/validate", false, wh.CreateOrUpdateArgoResourceValidatingWebhook},
 		{podArchWebhookName, "/podarch/inject", true, wh.CreateOrUpdatePodArchNodeSelectorMutatingWebhook},
 	}
+}
+
+func reconcileRegistration(name string, sync func() error) error {
+	if err := retry.RetryOnConflict(retry.DefaultBackoff, sync); err != nil {
+		return fmt.Errorf("register %s: %w", name, err)
+	}
+	return nil
 }
 
 // Register creates missing configurations, upgrades versioned policies and repairs target/CA drift.
@@ -50,8 +56,17 @@ func (wh *Webhook) Register(ctx context.Context) error {
 	if len(ca) == 0 {
 		return fmt.Errorf("empty admission CA bundle")
 	}
+	if uid, ok := os.LookupEnv("TRAFFIC_GUARD_UID"); ok {
+		if err := wh.registerAccess(ctx, ca, uid); err != nil {
+			return err
+		}
+	}
+	// Upgrade the credential guard's rules as well as its client configuration.
+	if err := reconcileRegistration(tlsReplicaMountWebhookName, wh.CreateOrUpdateTLSReplicaMountValidatingWebhook); err != nil {
+		return err
+	}
 	for _, item := range wh.registrations() {
-		err := retry.RetryOnConflict(retry.DefaultBackoff, func() error {
+		err := reconcileRegistration(item.name, func() error {
 			needed, err := wh.registrationNeeded(ctx, item, ca)
 			if err != nil || !needed {
 				return err
@@ -69,7 +84,7 @@ func (wh *Webhook) Register(ctx context.Context) error {
 			return nil
 		})
 		if err != nil {
-			return fmt.Errorf("register %s: %w", item.name, err)
+			return err
 		}
 	}
 	// The fixed-MAC upgrade requires both the version annotation and the full

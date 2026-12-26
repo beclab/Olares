@@ -11,20 +11,23 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"time"
 
 	"dario.cat/mergo"
 	"github.com/Masterminds/semver/v3"
 	"github.com/beclab/Olares/framework/app-service/pkg/appcfg"
+	"github.com/beclab/Olares/framework/app-service/pkg/applifecycle/domain"
 	"github.com/beclab/Olares/framework/app-service/pkg/constants"
 	"github.com/beclab/Olares/framework/app-service/pkg/kubesphere"
+	"github.com/beclab/Olares/framework/app-service/pkg/security"
 	"github.com/beclab/Olares/framework/app-service/pkg/users/userspace"
 	"github.com/beclab/Olares/framework/app-service/pkg/utils"
 	"github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
 	sysv1alpha1 "github.com/beclab/api/api/sys.bytetrade.io/v1alpha1"
+	appclient "github.com/beclab/api/pkg/generated/clientset/versioned/typed/app.bytetrade.io/v1alpha1"
 	"github.com/beclab/oac"
-	"github.com/go-resty/resty/v2"
 	"github.com/go-viper/mapstructure/v2"
 	"helm.sh/helm/v3/pkg/action"
 	"helm.sh/helm/v3/pkg/chart"
@@ -295,6 +298,9 @@ func PlanAppEnv(ctx context.Context, c client.Reader, appConfig *appcfg.Applicat
 			}
 			merged.Envs[i].Default = env.Default
 		}
+		if existing.AppOwner != desired.AppOwner || existing.AppName != desired.AppName {
+			return nil, fmt.Errorf("application environment identity conflict in %s", desired.Namespace)
+		}
 		desired = merged
 	}
 	if _, err := ResolveAppEnvReferences(ctx, c, desired); err != nil {
@@ -320,16 +326,44 @@ func (p *AppEnvPlan) Apply(ctx context.Context, c client.Client) error {
 	if p.Desired == nil {
 		return nil
 	}
-	if p.original == nil {
-		ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: p.Desired.Namespace}}
-		if err := c.Create(ctx, ns); err != nil && !apierrors.IsAlreadyExists(err) {
-			return err
-		}
-		return c.Create(ctx, p.Desired)
+	if p.Desired.AppName == "" || p.Desired.AppOwner == "" || p.Desired.Namespace == "" || IsProtectedNamespace(p.Desired.Namespace) {
+		return fmt.Errorf("invalid application environment identity")
 	}
-	// Even an otherwise empty patch must check the version used for rendering.
-	// A concurrent value edit can change the chart's memory or GPU request.
-	return c.Patch(ctx, p.Desired, client.MergeFromWithOptions(p.original, client.MergeFromWithOptimisticLock{}))
+	if p.original != nil {
+		// Even an otherwise empty patch must check the version used for rendering.
+		// A concurrent value edit can change the chart's memory or GPU request.
+		return c.Patch(ctx, p.Desired, client.MergeFromWithOptions(p.original, client.MergeFromWithOptimisticLock{}))
+	}
+	// AppEnv is written before Helm and sometimes before ApplicationManager.
+	// Stamp only a newly created namespace. Never relabel an existing tenant.
+	desiredNS := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: p.Desired.Namespace, Labels: map[string]string{
+		"name":                                p.Desired.Namespace,
+		constants.ApplicationNameLabel:        p.Desired.AppName,
+		constants.ApplicationInstallUserLabel: p.Desired.AppOwner,
+	}}}
+	if err := c.Create(ctx, desiredNS); err == nil {
+		return c.Create(ctx, p.Desired)
+	} else if !apierrors.IsAlreadyExists(err) {
+		return err
+	}
+	var ns corev1.Namespace
+	if err := c.Get(ctx, client.ObjectKey{Name: p.Desired.Namespace}, &ns); err != nil {
+		return err
+	}
+	if ns.DeletionTimestamp != nil || !MatchesAppNamespace(&ns, p.Desired.AppName, p.Desired.AppOwner, false) {
+		return fmt.Errorf("application namespace identity conflict in %s", ns.Name)
+	}
+	return c.Create(ctx, p.Desired)
+}
+
+// MatchesAppNamespace checks the installed app and original installer. A
+// shared subchart can outlive the user who installed its last client.
+func MatchesAppNamespace(ns *corev1.Namespace, app, user string, sharedChart bool) bool {
+	installer := ns.Labels[constants.ApplicationInstallUserLabel]
+	owner := ns.Labels[security.NamespaceOwnerLabel]
+	shared := sharedChart && ns.Labels[security.NamespaceSharedLabel] == "true"
+	return app != "" && user != "" && ns.Labels[constants.ApplicationNameLabel] == app &&
+		installer != "" && (owner == "" || owner == installer) && (shared || installer == user)
 }
 
 // Restore reverses an applied plan if its exact revision is still current.
@@ -788,7 +822,6 @@ type ConfigOptions struct {
 	RepoURL      string
 	Owner        string
 	Version      string
-	Token        string
 	Admin        string
 	MarketSource string
 	IsAdmin      bool
@@ -1218,33 +1251,23 @@ func GetIndexAndDownloadChart(ctx context.Context, options *ConfigOptions) (stri
 			if !errors.Is(err, errChartPackageNotFound) {
 				return chartPath, err
 			}
-			klog.Warningf("chart reference %s not found, falling back to index lookup for %s %s",
-				options.ChartURL, options.RawAppName, options.Version)
+			klog.Warningf("chart reference missing, falling back to index lookup for %s %s", options.RawAppName, options.Version)
 		} else {
-			klog.Warningf("ignoring chart reference %q for %s version %q: it names another package",
-				options.ChartURL, options.RawAppName, options.Version)
+			klog.Warningf("ignoring mismatched chart reference for %s version %q", options.RawAppName, options.Version)
 		}
 	}
 
-	client := resty.New().SetTimeout(10*time.Second).
-		SetAuthToken(options.Token).
-		SetHeader(constants.MarketUser, options.Owner).
-		SetHeader(constants.MarketSource, options.MarketSource)
-	if options.ChartOwner != "" {
-		client.SetHeader(constants.MarketUser, options.ChartOwner)
-	}
-	indexFileURL := options.RepoURL
-	if options.RepoURL[len(options.RepoURL)-1] != '/' {
-		indexFileURL += "/"
-	}
-	indexFileURL += "static-index.yaml"
-	resp, err := client.R().SetContext(ctx).Get(indexFileURL)
+	indexFileURL := strings.TrimRight(options.RepoURL, "/") + "/static-index.yaml"
+	client, err := chartClient(options, indexFileURL)
 	if err != nil {
 		return "", err
 	}
-
-	if resp.StatusCode() >= 400 {
-		return "", fmt.Errorf("get app config from repo returns unexpected status code, %d", resp.StatusCode())
+	resp, err := client.SetTimeout(10 * time.Second).R().SetContext(ctx).Get(indexFileURL)
+	if err != nil {
+		return "", errors.New("chart index request failed")
+	}
+	if resp.StatusCode() != 200 {
+		return "", fmt.Errorf("unexpected chart index status code %d", resp.StatusCode())
 	}
 
 	index, err := loadIndex(resp.Body())
@@ -1253,7 +1276,7 @@ func GetIndexAndDownloadChart(ctx context.Context, options *ConfigOptions) (stri
 		return "", err
 	}
 
-	klog.Infof("Success to load chart index from %s", indexFileURL)
+	klog.V(4).Info("Chart index loaded")
 	// get specified version chart, if version is empty return the chart with the latest stable version
 	chartVersion, err := index.Get(options.RawAppName, options.Version)
 
@@ -1398,86 +1421,131 @@ type portKey struct {
 	protocol string
 }
 
-func genPort(protos []string) (int32, error) {
-	exposePort := int32(rand.IntnRange(46800, 50000))
-	for _, proto := range protos {
-		if !utils.IsPortAvailable(proto, int(exposePort)) {
-			return 0, fmt.Errorf("failed to allocate an available port after 5 attempts")
+const (
+	firstExposePort = 46800
+	exposePortCount = 50000 - firstExposePort
+)
+
+func portProtocols(protocol string) []string {
+	// The manifest omits a dual protocol, while the Application CRD
+	// defaults it to the literal "tcp/udp".
+	if protocol == "" || strings.EqualFold(protocol, "tcp/udp") {
+		return []string{"tcp", "udp"}
+	}
+	return []string{strings.ToLower(protocol)}
+}
+
+func usedExposePorts(ctx context.Context, client appclient.AppV1alpha1Interface, ports []appcfg.ServicePort) (sets.Set[portKey], error) {
+	used := sets.New[portKey]()
+	record := func(ports []appcfg.ServicePort) {
+		for _, p := range ports {
+			if p.ExposePort == 0 {
+				continue
+			}
+			for _, proto := range portProtocols(p.Protocol) {
+				used.Insert(portKey{p.ExposePort, proto})
+			}
 		}
 	}
-	return exposePort, nil
+	record(ports)
+
+	// An install or upgrade persists its ports before Helm publishes the
+	// Application. Read managers first to cover that handoff.
+	managers, err := client.ApplicationManagers().List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("list application managers for port allocation: %w", err)
+	}
+	for i := range managers.Items {
+		am := &managers.Items[i]
+		switch am.Status.State {
+		case v1alpha1.Pending, v1alpha1.Downloading, v1alpha1.Installing, v1alpha1.Initializing,
+			v1alpha1.UpgradePending, v1alpha1.UpgradeDownloading, v1alpha1.Upgrading:
+		default:
+			// Upgrade submission writes the new config before the runner
+			// moves the manager out of its previous state.
+			if !domain.OperationRequestPending(am, v1alpha1.UpgradeOp) {
+				continue
+			}
+		}
+		var cfg struct{ Ports []appcfg.ServicePort }
+		if err := json.Unmarshal([]byte(am.Spec.Config), &cfg); err != nil {
+			return nil, fmt.Errorf("read ports of application manager %q: %w", am.Name, err)
+		}
+		record(cfg.Ports)
+	}
+	apps, err := client.Applications().List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("list applications for port allocation: %w", err)
+	}
+	for i := range apps.Items {
+		record(apps.Items[i].Spec.Ports)
+	}
+	return used, nil
+}
+
+// A TCP dial from a meshed Pod can succeed at the outbound proxy even
+// when the host has no listener. Allocate from the platform's port pool.
+func allocateExposePort(used sets.Set[portKey], protocol string) (int32, error) {
+	if protocol != "" && protocol != "tcp" && protocol != "udp" {
+		return 0, fmt.Errorf("unsupported expose port protocol %q", protocol)
+	}
+	protocols := portProtocols(protocol)
+	start := rand.Intn(exposePortCount)
+candidate:
+	for i := 0; i < exposePortCount; i++ {
+		port := int32(firstExposePort + (start+i)%exposePortCount)
+		for _, proto := range protocols {
+			if used.Has(portKey{port, proto}) {
+				continue candidate
+			}
+		}
+		for _, proto := range protocols {
+			used.Insert(portKey{port, proto})
+		}
+		return port, nil
+	}
+	return 0, fmt.Errorf("no available application port for %s in %d-%d",
+		strings.Join(protocols, "/"), firstExposePort, firstExposePort+exposePortCount-1)
 }
 
 // SetExposePorts sets expose ports for app config.
 func SetExposePorts(ctx context.Context, appConfig *appcfg.ApplicationConfig, prevPortsMap map[string]int32) error {
-	existPorts := make(map[portKey]struct{})
+	if len(appConfig.Ports) == 0 {
+		return nil
+	}
 	client, err := utils.GetClient()
 	if err != nil {
 		return err
 	}
-	apps, err := client.AppV1alpha1().Applications().List(ctx, metav1.ListOptions{})
-	if err != nil {
-		return err
-	}
+	return setExposePorts(ctx, client.AppV1alpha1(), appConfig, prevPortsMap)
+}
 
-	for _, app := range apps.Items {
-		for _, p := range app.Spec.Ports {
-			protos := []string{p.Protocol}
-			if p.Protocol == "" {
-				protos = []string{"tcp", "udp"}
-			}
-			for _, proto := range protos {
-				key := portKey{
-					port:     p.ExposePort,
-					protocol: proto,
-				}
-				existPorts[key] = struct{}{}
-			}
+func setExposePorts(ctx context.Context, client appclient.AppV1alpha1Interface, appConfig *appcfg.ApplicationConfig, prevPortsMap map[string]int32) error {
+	ports := slices.Clone(appConfig.Ports)
+	// Preserve upgrade assignments and account for fixed ports regardless of
+	// manifest order before assigning any new ports.
+	for i, p := range ports {
+		if previous := prevPortsMap[p.Name]; p.Name != "" && previous != 0 {
+			ports[i].ExposePort = previous
 		}
 	}
-	klog.Infof("existPorts: %v", existPorts)
 
-	for i := range appConfig.Ports {
-		port := &appConfig.Ports[i]
-
-		// For upgrade: if port with same name exists in prevPortsMap, preserve its ExposePort
-		if prevPortsMap != nil && port.Name != "" {
-			if prevExposePort, exists := prevPortsMap[port.Name]; exists && prevExposePort != 0 {
-				klog.Infof("preserving ExposePort %d for port %s from previous config", prevExposePort, port.Name)
-				port.ExposePort = prevExposePort
+	if slices.ContainsFunc(ports, func(p appcfg.ServicePort) bool { return p.ExposePort == 0 }) {
+		used, err := usedExposePorts(ctx, client, ports)
+		if err != nil {
+			return err
+		}
+		for i, p := range ports {
+			if p.ExposePort != 0 {
 				continue
 			}
-		}
-
-		if port.ExposePort == 0 {
-			var exposePort int32
-			protos := []string{port.Protocol}
-			if port.Protocol == "" {
-				protos = []string{"tcp", "udp"}
-			}
-
-			for i := 0; i < 5; i++ {
-				exposePort, err = genPort(protos)
-				if err != nil {
-					continue
-				}
-				for _, proto := range protos {
-					key := portKey{port: exposePort, protocol: proto}
-					if _, ok := existPorts[key]; !ok && err == nil {
-						break
-					}
-				}
-			}
-			for _, proto := range protos {
-				key := portKey{port: exposePort, protocol: proto}
-				if _, ok := existPorts[key]; ok || err != nil {
-					return fmt.Errorf("%d port is not available", key.port)
-				}
-				existPorts[key] = struct{}{}
-				port.ExposePort = exposePort
+			ports[i].ExposePort, err = allocateExposePort(used, p.Protocol)
+			if err != nil {
+				return fmt.Errorf("allocate port %q: %w", p.Name, err)
 			}
 		}
 	}
+	copy(appConfig.Ports, ports)
 
 	// add exposePort to tailscale acls
 	for i := range appConfig.Ports {
@@ -1490,7 +1558,6 @@ func SetExposePorts(ctx context.Context, appConfig *appcfg.ApplicationConfig, pr
 			})
 		}
 	}
-	klog.Infof("appConfig.TailScale: %v", appConfig.TailScale)
 	return nil
 }
 

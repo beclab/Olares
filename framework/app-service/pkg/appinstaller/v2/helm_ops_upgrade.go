@@ -47,6 +47,10 @@ func (h *HelmOpsV2) Upgrade() error {
 		return err
 	}
 
+	// An upgrade can introduce a new subchart and its first workload.
+	if err = h.prepareNamespaces(); err != nil {
+		return err
+	}
 	err = h.upgrade(values)
 	if err != nil {
 		klog.Errorf("Failed to upgrade app %s err=%v", h.App().AppName, err)
@@ -57,13 +61,6 @@ func (h *HelmOpsV2) Upgrade() error {
 	err = h.AddApplicationLabelsToDeployment()
 	if err != nil {
 		klog.Errorf("Failed to add application labels to deployment for app %s err=%v", h.App().AppName, err)
-		return err
-	}
-
-	// prepare namespaces for all charts
-	err = h.prepareNamespaces()
-	if err != nil {
-		klog.Errorf("Failed to prepare namespaces err=%v", err)
 		return err
 	}
 
@@ -83,7 +80,7 @@ func (h *HelmOpsV2) Upgrade() error {
 		return err
 	}
 
-	if err = h.RegisterOrUnregisterAppProvider(v1.Register); err != nil {
+	if err = h.RegisterProviderAccess(); err != nil {
 		klog.Errorf("Failed to register app provider err=%v", err)
 		return err
 	}

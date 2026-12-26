@@ -20,7 +20,6 @@ import (
 	"github.com/beclab/Olares/framework/app-service/pkg/constants"
 	"github.com/beclab/Olares/framework/app-service/pkg/gateway"
 	"github.com/beclab/Olares/framework/app-service/pkg/gateway/meshinagent"
-	"github.com/beclab/Olares/framework/app-service/pkg/gateway/meshoutagent"
 	"github.com/beclab/Olares/framework/app-service/pkg/mesh"
 	"github.com/beclab/Olares/framework/app-service/pkg/provider"
 	"github.com/beclab/Olares/framework/app-service/pkg/sandbox/sidecar"
@@ -43,6 +42,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/metadata"
 	"k8s.io/client-go/rest"
 	"k8s.io/klog/v2"
 	"k8s.io/utils/ptr"
@@ -70,6 +70,7 @@ type Webhook struct {
 	kubeClient          kubernetes.Interface
 	dynamicClient       versioned.Interface
 	allocationClient    dynamic.Interface
+	metadataClient      metadata.Interface
 }
 
 // New create a webhook client.
@@ -87,7 +88,12 @@ func New(config *rest.Config) (*Webhook, error) {
 		return nil, err
 	}
 
+	mc, err := metadata.NewForConfig(config)
+	if err != nil {
+		return nil, err
+	}
 	return &Webhook{
+		metadataClient:   mc,
 		kubeClient:       client,
 		dynamicClient:    dynamicClient,
 		allocationClient: allocationClient,
@@ -284,7 +290,7 @@ func (wh *Webhook) CreatePatch(
 	ctx context.Context,
 	pod *corev1.Pod,
 	req *admissionv1.AdmissionRequest,
-	proxyUUID uuid.UUID, injectPolicy, injectMeshInAgent, injectMeshOutAgent bool,
+	proxyUUID uuid.UUID, injectPolicy, injectMeshInAgent bool,
 	injectSharedPod *bool,
 	appmgr *v1alpha1.ApplicationManager,
 	appConfig *appcfg.ApplicationConfig,
@@ -311,17 +317,19 @@ func (wh *Webhook) CreatePatch(
 		}
 
 		if injectMeshInAgent {
+			if meshinagent.HTTPOnly() && pod.Spec.HostNetwork {
+				return nil, fmt.Errorf("mesh-in requires a dedicated network namespace")
+			}
 			// Conf is materialized at sidecar start (base64 → /tmp/mesh-in); do not
 			// mount an emptyDir over /etc/nginx (would hide image modules path).
-			viewer := ""
-			if appConfig != nil {
-				viewer = appConfig.OwnerName
+			pod.Spec.Volumes = append(pod.Spec.Volumes, meshinagent.JWTSecretVolume(), meshinagent.SharedHostsVolume())
+			if !meshinagent.HTTPOnly() {
+				viewer := ""
+				if appConfig != nil {
+					viewer = appConfig.OwnerName
+				}
+				pod.Spec.Volumes = append(pod.Spec.Volumes, meshinagent.CertsVolumeForViewer(viewer))
 			}
-			pod.Spec.Volumes = append(pod.Spec.Volumes,
-				meshinagent.JWTSecretVolume(),
-				meshinagent.CertsVolumeForViewer(viewer),
-				meshinagent.SharedHostsVolume(),
-			)
 			gatewayIPs := wh.lookupMeshInGatewayIPs(ctx)
 			pod.Spec.InitContainers = append(pod.Spec.InitContainers, meshinagent.InitContainerSpecWithGatewayIPs(gatewayIPs))
 			pod.Spec.Containers = append(pod.Spec.Containers, meshinagent.ContainerSpec())
@@ -330,11 +338,6 @@ func (wh *Webhook) CreatePatch(
 				mesh.AnnotatePodForLinkerdInject(pod, true)
 				klog.Infof("mesh-xport: annotate pod=%s/%s linkerd.io/inject=enabled", req.Namespace, pod.Name)
 			}
-		}
-		if injectMeshOutAgent {
-			pod.Spec.Volumes = append(pod.Spec.Volumes, meshoutagent.SATokenVolume(), meshoutagent.ConfVolume())
-			pod.Spec.InitContainers = append(pod.Spec.InitContainers, meshoutagent.InitContainerSpec())
-			pod.Spec.Containers = append(pod.Spec.Containers, meshoutagent.ContainerSpec())
 		}
 	} // end of inject sidecar
 
@@ -522,7 +525,7 @@ func (wh *Webhook) AdmissionError(uid types.UID, err error) *admissionv1.Admissi
 
 // MustInject checks which inject operation should do for a pod.
 func (wh *Webhook) MustInject(ctx context.Context, pod *corev1.Pod, namespace string) (
-	injectPolicy, injectMeshInAgent, injectMeshOutAgent bool, injectSharedPod *bool, perms []appcfg.ProviderPermission,
+	injectPolicy, injectMeshInAgent bool, injectSharedPod *bool, perms []appcfg.ProviderPermission,
 	appConfig *appcfg.ApplicationConfig, appMgr *v1alpha1.ApplicationManager, err error) {
 	var isShared bool
 
@@ -588,13 +591,13 @@ func (wh *Webhook) MustInject(ctx context.Context, pod *corev1.Pod, namespace st
 			isEntrancePod, err = wh.isAppEntrancePod(ctx, appConfig.AppName, e.Host, pod, namespace)
 			klog.Infof("entranceName=%s isEntrancePod=%v", e.Name, isEntrancePod)
 			if err != nil {
-				return false, false, false, nil, perms, nil, nil, err
+				return false, false, nil, perms, nil, nil, err
 			}
 
 			if isEntrancePod {
 				skip, skipErr := wh.shouldSkipInboundEntranceSidecar(ctx, appConfig, namespace, e.Name)
 				if skipErr != nil {
-					return false, false, false, nil, perms, nil, nil, skipErr
+					return false, false, nil, perms, nil, nil, skipErr
 				}
 				if !skip {
 					injectPolicy = true
@@ -609,7 +612,7 @@ func (wh *Webhook) MustInject(ctx context.Context, pod *corev1.Pod, namespace st
 		isEntrancePod, err = wh.isAppEntrancePod(ctx, appConfig.AppName, e.Host, pod, namespace)
 		klog.Infof("entranceName=%s isEntrancePod=%v", e.Name, isEntrancePod)
 		if err != nil {
-			return false, false, false, nil, perms, nil, nil, err
+			return false, false, nil, perms, nil, nil, err
 		}
 
 		if isEntrancePod {
@@ -628,11 +631,10 @@ func (wh *Webhook) MustInject(ctx context.Context, pod *corev1.Pod, namespace st
 	var declaresSharedCaller bool
 	injectMeshInAgent, declaresSharedCaller, err = wh.shouldInjectMeshInAgent(ctx, appConfig, namespace, isSharedApp)
 	if err != nil {
-		return false, false, false, nil, perms, nil, nil, err
+		return false, false, nil, perms, nil, nil, err
 	}
 	isEntrancePod := isSharedEntranceWorkload(injectSharedPod, pod.GetLabels())
 	injectMeshInAgent = applyOutboundMeshInGate(injectMeshInAgent, isEntrancePod, declaresSharedCaller, pod.GetLabels())
-	injectMeshOutAgent = meshoutagent.ShouldInject(isShared, perms)
 	return
 }
 

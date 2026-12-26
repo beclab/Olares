@@ -3,6 +3,7 @@ package tapr
 import (
 	"testing"
 
+	"github.com/beclab/Olares/framework/app-service/pkg/constants"
 	"github.com/stretchr/testify/assert"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -39,12 +40,13 @@ spec:
     user: "user"
 `)
 	// Create a new MiddlewareRequest
-	obj, err := createOrUpdateMiddlewareRequest(client, namespce, request)
+	obj, err := createOrUpdateMiddlewareRequest(client, namespce, "alice", request)
 	if err != nil {
 		t.Fatalf("Failed to create or update middleware request: %v", err)
 	}
 	assert.NotNil(t, obj)
 	assert.Equal(t, "postgres", obj.GetName())
+	assert.Equal(t, "alice", obj.GetLabels()[constants.ApplicationOwnerLabel])
 
 	// Update the MiddlewareRequest
 	request = []byte(`
@@ -65,7 +67,7 @@ spec:
       value: "password-new"
     user: "user"
 `)
-	obj, err = createOrUpdateMiddlewareRequest(client, namespce, request)
+	obj, err = createOrUpdateMiddlewareRequest(client, namespce, "alice", request)
 	if err != nil {
 		t.Fatalf("Failed to create or update middleware request: %v", err)
 	}

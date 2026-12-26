@@ -1,0 +1,16 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: os-system-np
+spec:
+  ingress:
+  - from:
+    - namespaceSelector:
+        matchLabels:
+          bytetrade.io/ns-type: system
+    - namespaceSelector:
+        matchLabels:
+          bytetrade.io/ns-type: protected
+  podSelector: {}
+  policyTypes:
+  - Ingress

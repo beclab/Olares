@@ -85,8 +85,7 @@ const (
 	LinkerdAdminPort   = 4191
 	LinkerdInboundPort = 4143
 	// Mesh agent UIDs (16xx band; orthogonal to Envoy 1555 / d2 1556 / linkerd 2102 / nginx:alpine 101).
-	MeshInAgentUID  int64 = 1651
-	MeshOutAgentUID int64 = 1652
+	MeshInAgentUID int64 = 1651
 	// MeshAgentUIDReservedStart marks 1653+ for future mesh-* sidecars (do not reuse for apps).
 	MeshAgentUIDReservedStart int64 = 1653
 
@@ -295,7 +294,7 @@ var (
 	// KubeSphereAPIHost kubesphere api host.
 	KubeSphereAPIHost string
 
-	CHART_REPO_URL string = "http://chart-repo-service.os-framework:82/"
+	CHART_REPO_URL string = "http://appstore-service.os-framework:82/"
 
 	OLARES_APP_NAME = "olares-app"
 

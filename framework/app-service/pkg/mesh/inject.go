@@ -43,7 +43,26 @@ func AnnotatePodForLinkerdInject(pod *corev1.Pod, enable bool) {
 	if pod.Annotations == nil {
 		pod.Annotations = map[string]string{}
 	}
-	pod.Annotations[LinkerdInjectAnnotation] = LinkerdInjectEnabled
+	requireAuthenticatedProxy(pod.Annotations)
+}
+
+// SecureSharedNamespace is applied before Helm creates the first Pod and
+// again when an older shared application is enrolled.
+func SecureSharedNamespace(ns *corev1.Namespace) {
+	if ns.Annotations == nil {
+		ns.Annotations = map[string]string{}
+	}
+	requireAuthenticatedProxy(ns.Annotations)
+}
+
+func requireAuthenticatedProxy(annotations map[string]string) {
+	annotations[LinkerdInjectAnnotation] = LinkerdInjectEnabled
+	const policy = "config.linkerd.io/default-inbound-policy"
+	switch annotations[policy] {
+	case "deny", "cluster-authenticated", "all-authenticated":
+	default:
+		annotations[policy] = "all-authenticated"
+	}
 }
 
 // NamespaceHasDecideTrueCaller reports whether any Application with Spec.Namespace
@@ -75,8 +94,8 @@ func NamespaceHasDecideTrueCaller(ctx context.Context, c client.Client, namespac
 	return false, nil
 }
 
-// EnsureCallerNamespaceMeshAccess labels the caller namespace so static
-// app-gateway-mesh-np (os-mesh) admits its proxies to the control plane.
+// EnsureCallerNamespaceMeshAccess marks callers for gateway discovery.
+// Only meshed Pods receive control-plane access, independently of this label.
 // It does not set namespace-scoped linkerd.io/inject; workload templates own inject.
 // When enable is true, any stale NS inject annotation is deleted (non-Shared only).
 // When enable is false, the in-cluster-caller label and inject annotation are cleared.
@@ -96,7 +115,7 @@ func EnsureCallerNamespaceMeshAccess(ctx context.Context, c client.Client, names
 		klog.Errorf("mesh-xport: get caller ns %s failed: %v", namespace, err)
 		return err
 	}
-	isSharedNS := ns.Labels[security.NamespaceSharedLabel] == "true"
+	isSharedNS := ns.Labels[security.NamespaceSharedLabel] == "true" || ns.Labels[constants.AppSharedLabel] == constants.AppSharedTrue
 	if ns.Labels == nil {
 		ns.Labels = map[string]string{}
 	}
@@ -127,9 +146,6 @@ func EnsureCallerNamespaceMeshAccess(ctx context.Context, c client.Client, names
 		}
 	}
 	if !changed {
-		if enable {
-			return EnsureAppGatewayMeshNetworkPolicies(ctx, c)
-		}
 		return nil
 	}
 	if err := c.Update(ctx, &ns); err != nil {
@@ -138,11 +154,6 @@ func EnsureCallerNamespaceMeshAccess(ctx context.Context, c client.Client, names
 	}
 	klog.Infof("mesh-xport: caller ns=%s in-cluster-caller=%v sharedNS=%v (ns inject not written)",
 		namespace, enable, isSharedNS)
-	if enable {
-		if err := EnsureAppGatewayMeshNetworkPolicies(ctx, c); err != nil {
-			return err
-		}
-	}
 	return nil
 }
 

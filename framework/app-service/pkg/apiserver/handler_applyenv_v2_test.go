@@ -91,7 +91,7 @@ func (f *applyEnvV2Fixture) currentAM() *appv1alpha1.ApplicationManager {
 }
 
 // TestApplyEnvV2_DeliversTriggerOp is the happy path from Running:
-// spec flips to ApplyEnvOp, token annotation lands, unrelated
+// spec flips to ApplyEnvOp, no credential is stored, unrelated
 // annotation survives, status untouched, exactly one TriggerOp
 // dispatched, response is api.Response{Code: 200} (no UID — legacy
 // shape).
@@ -99,7 +99,7 @@ func TestApplyEnvV2_DeliversTriggerOp(t *testing.T) {
 	f := newApplyEnvV2Fixture(t, appv1alpha1.Running)
 	seededStatus := f.am.Status.DeepCopy()
 
-	f.handler.deliverApplyEnvV2(context.Background(), f.req, f.resp, f.am.Name, f.am, "sa-token-123")
+	f.handler.deliverApplyEnvV2(context.Background(), f.req, f.resp, f.am.Name, f.am)
 
 	if f.rec.Code != http.StatusOK {
 		t.Fatalf("response status = %d, want 200; body=%s", f.rec.Code, f.rec.Body.String())
@@ -110,8 +110,8 @@ func TestApplyEnvV2_DeliversTriggerOp(t *testing.T) {
 		t.Errorf("Spec.OpType = %q, want %q", updated.Spec.OpType, appv1alpha1.ApplyEnvOp)
 	}
 	wantAnn := map[string]string{
-		"unrelated.example.com/keep-me":     "yes",
-		api.AppTokenKey:                     "sa-token-123",
+		"unrelated.example.com/keep-me": "yes",
+
 		api.AppPreUpgradeStateKey:           string(appv1alpha1.Running),
 		domain.AnnotationOperationRequestID: updated.Annotations[domain.AnnotationOperationRequestID],
 	}
@@ -171,7 +171,7 @@ func TestApplyEnvV2_SnapshotsPreOpState(t *testing.T) {
 				}
 			}
 
-			f.handler.deliverApplyEnvV2(context.Background(), f.req, f.resp, f.am.Name, f.am, "sa-token-123")
+			f.handler.deliverApplyEnvV2(context.Background(), f.req, f.resp, f.am.Name, f.am)
 
 			if f.rec.Code != http.StatusOK {
 				t.Fatalf("response status = %d, want 200; body=%s", f.rec.Code, f.rec.Body.String())
@@ -189,7 +189,7 @@ func TestApplyEnvV2_SnapshotsPreOpState(t *testing.T) {
 func TestApplyEnvV2_RejectsWhenOpNotAllowed(t *testing.T) {
 	f := newApplyEnvV2Fixture(t, appv1alpha1.Uninstalled)
 
-	f.handler.deliverApplyEnvV2(context.Background(), f.req, f.resp, f.am.Name, f.am, "sa-token-123")
+	f.handler.deliverApplyEnvV2(context.Background(), f.req, f.resp, f.am.Name, f.am)
 
 	if f.rec.Code != http.StatusBadRequest {
 		t.Fatalf("response status = %d, want 400; body=%s", f.rec.Code, f.rec.Body.String())
@@ -213,7 +213,7 @@ func TestApplyEnvV2_RejectsNilAnnotations(t *testing.T) {
 		t.Fatalf("seed: nil-annotations AM: %v", err)
 	}
 
-	f.handler.deliverApplyEnvV2(context.Background(), f.req, f.resp, f.am.Name, f.am, "sa-token-123")
+	f.handler.deliverApplyEnvV2(context.Background(), f.req, f.resp, f.am.Name, f.am)
 
 	if f.rec.Code == http.StatusOK {
 		t.Fatalf("expected non-200 on nil-annotations rejection, got %d body=%s",
@@ -234,7 +234,7 @@ func TestApplyEnvV2_PropagatesCtrlClientError(t *testing.T) {
 		t.Fatalf("seed: delete AM: %v", err)
 	}
 
-	f.handler.deliverApplyEnvV2(context.Background(), f.req, f.resp, f.am.Name, f.am, "sa-token-123")
+	f.handler.deliverApplyEnvV2(context.Background(), f.req, f.resp, f.am.Name, f.am)
 
 	if f.rec.Code == http.StatusOK {
 		t.Fatalf("expected non-200 on ctrlClient failure, got %d body=%s",
@@ -250,7 +250,7 @@ func TestApplyEnvV2_RejectsPendingStop(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	f.handler.deliverApplyEnvV2(context.Background(), f.req, f.resp, f.am.Name, f.am, "sa-token-123")
+	f.handler.deliverApplyEnvV2(context.Background(), f.req, f.resp, f.am.Name, f.am)
 
 	if f.rec.Code != http.StatusBadRequest {
 		t.Fatalf("response status = %d, want 400; body=%s", f.rec.Code, f.rec.Body.String())

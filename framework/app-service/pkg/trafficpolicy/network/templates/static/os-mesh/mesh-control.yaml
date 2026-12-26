@@ -1,0 +1,22 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: mesh-control
+  namespace: os-mesh
+spec:
+  policyTypes: [Ingress]
+  podSelector:
+    matchLabels: {linkerd.io/control-plane-ns: os-mesh}
+    matchExpressions:
+      - {key: linkerd.io/control-plane-component, operator: In, values: [identity, destination]}
+  ingress:
+    - from:
+        - namespaceSelector: {}
+          podSelector:
+            matchLabels: {linkerd.io/control-plane-ns: os-mesh}
+      ports:
+        - {protocol: TCP, port: ident-grpc}
+        - {protocol: TCP, port: dest-grpc}
+        - {protocol: TCP, port: policy-grpc}
+        # Native sidecars declare this listener in initContainers.
+        - {protocol: TCP, port: 4143}

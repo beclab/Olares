@@ -1,0 +1,5 @@
+templates/controller.yaml
+templates/_catalog.tpl
+components/
+builtin/
+required.txt

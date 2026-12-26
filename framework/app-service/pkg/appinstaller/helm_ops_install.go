@@ -4,10 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"flag"
+
 	"fmt"
 	"k8s.io/klog/v2"
-	"net/http/httputil"
 	"strconv"
 	"strings"
 	"time"
@@ -25,8 +24,6 @@ import (
 	appv1alpha1 "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
 	"github.com/beclab/api/pkg/generated/clientset/versioned"
 
-	"github.com/emicklei/go-restful/v3"
-	"github.com/go-resty/resty/v2"
 	"helm.sh/helm/v3/pkg/action"
 	"helm.sh/helm/v3/pkg/cli"
 	helmrelease "helm.sh/helm/v3/pkg/release"
@@ -44,8 +41,7 @@ import (
 )
 
 var (
-	systemServerHost = ""
-	middlewareTypes  = []string{
+	middlewareTypes = []string{
 		tapr.TypePostgreSQL.String(),
 		tapr.TypeMongoDB.String(),
 		tapr.TypeRedis.String(),
@@ -58,11 +54,6 @@ var (
 		tapr.TypeClickHouse.String(),
 	}
 )
-
-func init() {
-	flag.StringVar(&systemServerHost, "system-server", "",
-		"user's system-server host")
-}
 
 // HelmOpsInterface is an interface that defines operations related to helm chart.
 type HelmOpsInterface interface {
@@ -117,7 +108,6 @@ type HelmOps struct {
 	actionConfig *action.Configuration
 	app          *appcfg.ApplicationConfig
 	settings     *cli.EnvSettings
-	token        string
 	//client       *kubernetes.Clientset
 	//dyClient dynamic.Interface
 	client  *clientset.ClientSet
@@ -143,7 +133,7 @@ func (h *HelmOps) InstallChart(values map[string]interface{}) error {
 }
 
 // NewHelmOps constructs a new helmOps.
-func NewHelmOps(ctx context.Context, kubeConfig *rest.Config, app *appcfg.ApplicationConfig, token string, options Opt) (HelmOpsInterface, error) {
+func NewHelmOps(ctx context.Context, kubeConfig *rest.Config, app *appcfg.ApplicationConfig, options Opt) (HelmOpsInterface, error) {
 	actionConfig, settings, err := helm.InitConfig(kubeConfig, app.Namespace)
 	if err != nil {
 		return nil, err
@@ -159,7 +149,6 @@ func NewHelmOps(ctx context.Context, kubeConfig *rest.Config, app *appcfg.Applic
 		app:          app,
 		actionConfig: actionConfig,
 		settings:     settings,
-		token:        token,
 		client:       client,
 		options:      options,
 	}
@@ -423,70 +412,6 @@ func (h *HelmOps) userZone() (string, error) {
 	return kubesphere.GetUserZone(h.ctx, h.app.OwnerName)
 }
 
-func (h *HelmOps) registerAppPerm(sa *string, ownerName string, perm []appcfg.PermissionCfg) (*appcfg.RegisterResp, error) {
-	requires := make([]appcfg.PermissionRequire, 0, len(perm))
-	for _, p := range perm {
-		requires = append(requires, appcfg.PermissionRequire{
-			ProviderAppName:   p.AppName,
-			ProviderNamespace: appcfg.ProviderPermissionNamespace(p.ProviderPermission, ownerName),
-			ServiceAccount:    sa,
-			ProviderName:      p.ProviderName,
-			ProviderDomain:    p.Domain,
-		})
-	}
-	register := appcfg.PermissionRegister{
-		App:   h.app.AppName,
-		AppID: h.app.AppID,
-		Perm:  requires,
-	}
-
-	url := fmt.Sprintf("http://%s/permission/v2alpha1/register", h.systemServerHost())
-	client := resty.New()
-
-	body, err := json.Marshal(register)
-	if err != nil {
-		klog.Errorf("Failed to marshal register request body: %v", err)
-		return nil, err
-	}
-
-	klog.Infof("Sending app register request with body=%s url=%s", utils.PrettyJSON(string(body)), url)
-
-	resp, err := client.SetTimeout(2*time.Second).R().
-		SetHeader(restful.HEADER_ContentType, restful.MIME_JSON).
-		SetAuthToken(h.token).
-		SetBody(body).Post(url)
-	if err != nil {
-		klog.Errorf("Failed to make register request: %v", err)
-		return nil, err
-	}
-
-	if resp.StatusCode() != 200 {
-		dump, e := httputil.DumpRequest(resp.Request.RawRequest, true)
-		if e == nil {
-			klog.Errorf("Failed to get response body=%s url=%s", string(dump), url)
-		}
-
-		return nil, errors.New(string(resp.Body()))
-	}
-
-	var regResp appcfg.RegisterResp
-	err = json.Unmarshal(resp.Body(), &regResp)
-	if err != nil {
-		klog.Errorf("Failed to unmarshal response body=%s err=%v", string(resp.Body()), err)
-		return nil, err
-	}
-
-	return &regResp, nil
-}
-
-func (h *HelmOps) systemServerHost() string {
-	if systemServerHost != "" {
-		return systemServerHost
-	}
-
-	return fmt.Sprintf("system-server.user-system-%s", h.app.OwnerName)
-}
-
 func (h *HelmOps) selectNode() (node string, appCache, userspace string, err error) {
 	k8s, err := kubernetes.NewForConfig(h.kubeConfig)
 	if err != nil {
@@ -594,24 +519,8 @@ func (h *HelmOps) createOIDCClient(values map[string]interface{}, userZone, name
 			"secret": secret,
 		},
 	}
-	_, err = client.CoreV1().Namespaces().Get(h.ctx, namespace, metav1.GetOptions{})
-	if apierrors.IsNotFound(err) {
-		ns := &corev1.Namespace{
-			TypeMeta: metav1.TypeMeta{
-				APIVersion: "v1",
-				Kind:       "Namespace",
-			},
-			ObjectMeta: metav1.ObjectMeta{
-				Name: namespace,
-				Labels: map[string]string{
-					"name": namespace,
-				},
-			},
-		}
-		_, err = client.CoreV1().Namespaces().Create(h.ctx, ns, metav1.CreateOptions{})
-		if err != nil {
-			return err
-		}
+	if _, err = h.appNamespace(namespace, false); err != nil {
+		return err
 	}
 
 	_, err = client.CoreV1().Secrets(namespace).Get(h.ctx, oidcSecret.Name, metav1.GetOptions{})
@@ -635,12 +544,17 @@ func (h *HelmOps) createOIDCClient(values map[string]interface{}, userZone, name
 	return nil
 }
 
+var errCredentialAdmission = errors.New("mesh credential admission denied Pod creation. Check protected Secret references and app-admission version")
+var errMeshAdmission = errors.New("mesh admission denied Pod creation. Check Linkerd injection and port annotations")
+
 func (h *HelmOps) WaitForStartUp() (bool, error) {
 	if h.options.Source == constants.StudioSource {
 		time.Sleep(5 * time.Second)
 		return true, nil
 	}
 	timer := time.NewTicker(1 * time.Second)
+	defer timer.Stop()
+	var admission podhealth.GraceTracker
 	// health fast-fails startup once a pod hits a condition that will not
 	// self-heal and it persists past that signal's grace, instead of polling
 	// until the outer installing TTL expires (which left CrashLoopBackOff apps
@@ -664,6 +578,13 @@ func (h *HelmOps) WaitForStartUp() (bool, error) {
 				return false, err
 			}
 
+			reason := "MeshAdmissionDenied"
+			if errors.Is(err, errCredentialAdmission) {
+				reason = "CredentialAdmissionDenied"
+			}
+			if _, fatal, _ := admission.Observe(podhealth.Signal{Reason: reason, Grace: 15 * time.Second}, errors.Is(err, errMeshAdmission) || errors.Is(err, errCredentialAdmission)); fatal {
+				return false, err
+			}
 			if in, ok := h.podHealthInput(); ok {
 				sig, fatal, started := health.Observe(podhealth.Run(in))
 				if fatal {
@@ -834,10 +755,41 @@ func (h *HelmOps) workloadsRolledOut(namespaces ...string) (bool, error) {
 			return false, err
 		}
 		if !rolledOut(deps.Items, stss.Items) {
+			for i := range deps.Items {
+				if denial := meshAdmissionError(&deps.Items[i]); denial != nil {
+					return false, denial
+				}
+			}
 			return false, nil
 		}
 	}
 	return true, nil
+}
+
+// A rejected Pod never reaches pod-health checks. Only act on this
+// generation's persistent policy denial, not quota or webhook outages.
+func meshAdmissionError(d *appsv1.Deployment) error {
+	want := int32(1)
+	if d.Spec.Replicas != nil {
+		want = *d.Spec.Replicas
+	}
+	if d.Spec.Paused || d.DeletionTimestamp != nil || d.Status.ObservedGeneration < d.Generation || d.Status.UpdatedReplicas >= want {
+		return nil
+	}
+	for _, c := range d.Status.Conditions {
+		if c.Type != appsv1.DeploymentReplicaFailure || c.Status != corev1.ConditionTrue || c.Reason != "FailedCreate" {
+			continue
+		}
+		if strings.Contains(c.Message, "ValidatingAdmissionPolicy 'olares-mesh-transport'") && strings.Contains(c.Message, "denied request") {
+			return errMeshAdmission
+		}
+		if (strings.Contains(c.Message, `admission webhook "tls-replica-mount-guard.gateway.olares.io" denied the request:`) ||
+			strings.Contains(c.Message, `admission webhook "application-credentials.gateway.olares.io" denied the request:`)) &&
+			(strings.HasSuffix(c.Message, "MESH_IN_TLS_REPLICA_LABEL_LOOKUP_FAILED") || strings.HasSuffix(c.Message, "MESH_IN_TLS_REPLICA_MOUNT_DENIED")) {
+			return errCredentialAdmission
+		}
+	}
+	return nil
 }
 
 func rolledOut(deps []appsv1.Deployment, stss []appsv1.StatefulSet) bool {
@@ -1120,6 +1072,9 @@ func (h *HelmOps) Install() error {
 		return err
 	}
 
+	if err = h.PrepareApplicationNetwork(h.app.Namespace, false); err != nil {
+		return err
+	}
 	err = h.install(values)
 	if err != nil && !errors.Is(err, driver.ErrReleaseExists) {
 		klog.Errorf("Failed to install chart err=%v", err)
@@ -1163,7 +1118,7 @@ func (h *HelmOps) Install() error {
 		}
 	}
 
-	if err = h.RegisterOrUnregisterAppProvider(Register); err != nil {
+	if err = h.RegisterProviderAccess(); err != nil {
 		klog.Errorf("Failed to register app provider err=%v", err)
 		h.Uninstall()
 		return err
@@ -1280,69 +1235,10 @@ func (h *HelmOps) Context() context.Context {
 	return h.ctx
 }
 
-func (h *HelmOps) Token() string {
-	return h.token
-}
-
 func (h *HelmOps) Client() *clientset.ClientSet {
 	return h.client
 }
 
 func (h *HelmOps) Options() *Opt {
 	return &h.options
-}
-
-func (h *HelmOps) RegisterOrUnregisterAppProvider(operation ProviderOperation) error {
-	var providers []*appcfg.ProviderCfg
-	appEntrances, err := h.app.GetEntrances(h.ctx)
-	if err != nil {
-		klog.Errorf("Failed to get app entrances for app %s: %v", h.app.AppName, err)
-		return err
-	}
-	for _, provider := range h.app.Provider {
-		providerEntrance, ok := appEntrances[provider.Entrance]
-		if !ok {
-			err = fmt.Errorf("entrance %s not found for the provider of app %s", provider.Entrance, h.app.AppName)
-			klog.Error(err)
-			return err
-		}
-
-		domain := providerEntrance.URL
-		service := fmt.Sprintf("%s.%s:%d", providerEntrance.Host, h.app.Namespace, providerEntrance.Port)
-
-		providers = append(providers, &appcfg.ProviderCfg{
-			Service:  service,
-			Domain:   domain,
-			Provider: provider,
-		})
-	}
-
-	if len(providers) > 0 {
-		register := appcfg.ProviderRegisterRequest{
-			AppName:      h.app.AppName,
-			AppNamespace: h.app.Namespace,
-			Providers:    providers,
-		}
-
-		url := fmt.Sprintf("http://%s/provider/v2alpha1/%s", h.systemServerHost(), operation)
-		client := resty.New()
-
-		resp, err := client.SetTimeout(2*time.Second).R().
-			SetHeader(restful.HEADER_ContentType, restful.MIME_JSON).
-			SetAuthToken(h.token).
-			SetBody(register).Post(url)
-		if err != nil {
-			return err
-		}
-
-		if resp.StatusCode() != 200 {
-			dump, e := httputil.DumpRequest(resp.Request.RawRequest, true)
-			if e == nil {
-				klog.Errorf("Failed to get response body=%s url=%s", string(dump), url)
-			}
-
-			return errors.New(string(resp.Body()))
-		}
-	}
-	return nil
 }

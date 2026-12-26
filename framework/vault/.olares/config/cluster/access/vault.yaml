@@ -1,0 +1,46 @@
+apiVersion: access.olares.io/v1alpha2
+kind: AppCapabilitySet
+metadata: {name: vault-rpc, namespace: os-app-access}
+spec:
+  target:
+    namespace: os-framework
+    service: vault-server
+    serviceAccount: bfl-vault
+    workloadRef: {apiVersion: apps/v1, kind: Deployment, name: vault-server}
+    portName: server
+    port: 3000
+    targetPort: 3000
+  capabilities:
+    - name: rpc
+      method: POST
+      pathType: RegularExpression
+      path: '^/server/?$'
+      allowedSources:
+        - {type: SystemApp, application: wizard, serviceAccount: bfl-wizard}
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: preflight
+      method: OPTIONS
+      pathType: RegularExpression
+      path: '^/server/?$'
+      allowedSources:
+        - {type: SystemApp, application: wizard, serviceAccount: bfl-wizard}
+---
+apiVersion: access.olares.io/v1alpha2
+kind: AppAccessPolicy
+metadata: {name: desktop-vault, namespace: os-app-access}
+spec:
+  desiredState: Active
+  system:
+    source: {namespaceType: UserSpace, application: olares-app, serviceAccount: system-frontend}
+    targetRef: vault-rpc
+    capabilities: [rpc]
+---
+apiVersion: access.olares.io/v1alpha2
+kind: AppAccessPolicy
+metadata: {name: wizard-vault, namespace: os-app-access}
+spec:
+  desiredState: Active
+  system:
+    source: {namespaceType: UserSpace, application: wizard, serviceAccount: bfl-wizard}
+    targetRef: vault-rpc
+    capabilities: [rpc, preflight]

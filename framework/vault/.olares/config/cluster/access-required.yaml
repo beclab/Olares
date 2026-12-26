@@ -1,0 +1,4 @@
+schemaVersion: 2
+grants:
+  settings-vault: [gateway-settings-vault, desktop-vault-devices, sysevent-vault-users, auth-vault-termipass]
+  vault-rpc: [desktop-vault, wizard-vault]

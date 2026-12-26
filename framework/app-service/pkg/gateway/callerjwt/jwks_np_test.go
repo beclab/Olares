@@ -4,8 +4,11 @@ import (
 	"context"
 	"testing"
 
+	"github.com/beclab/Olares/framework/app-service/pkg/trafficpolicy/network"
+	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
@@ -47,22 +50,13 @@ func TestReconcileJWKSIngressNP_AC_NP_1(t *testing.T) {
 		t.Fatalf("get JWKS service: %v", err)
 	}
 
-	np := &networkingv1.NetworkPolicy{}
-	if err := c.Get(context.Background(), types.NamespacedName{
-		Namespace: JWKSServiceNamespace,
-		Name:      JWKSIngressNPName,
-	}, np); err != nil {
-		t.Fatalf("get JWKS NetworkPolicy: %v", err)
-	}
-	if np.Labels[managedByLabel] != managedByValue {
-		t.Fatalf("managed-by = %q, want %q", np.Labels[managedByLabel], managedByValue)
-	}
-	if np.Labels[managedByComponentLabel] != JWKSIngressNPComponentValue {
-		t.Fatalf("component = %q, want %q", np.Labels[managedByComponentLabel], JWKSIngressNPComponentValue)
-	}
-	if got := np.Spec.PodSelector.MatchLabels[jwksAppServiceSelectorKey]; got != jwksAppServiceSelectorValue {
-		t.Fatalf("podSelector = %q, want %q", got, jwksAppServiceSelectorValue)
-	}
+	var writes networkingv1.NetworkPolicyList
+	require.NoError(t, c.List(context.Background(), &writes))
+	require.Empty(t, writes.Items, "issuer must not write policies")
+	require.Equal(t, "8444", svc.Annotations[jwksPortAnnotation])
+	np := compiledJWKS(t, 8444)
+	require.Equal(t, network.Executor, np.Labels[network.ManagedBy])
+	require.Equal(t, "app-service", np.Spec.PodSelector.MatchLabels["tier"])
 	if len(np.Spec.Ingress) != 1 {
 		t.Fatalf("ingress rules = %d, want 1", len(np.Spec.Ingress))
 	}
@@ -70,8 +64,8 @@ func TestReconcileJWKSIngressNP_AC_NP_1(t *testing.T) {
 	if len(rule.From) != 1 || rule.From[0].NamespaceSelector == nil {
 		t.Fatalf("from = %#v", rule.From)
 	}
-	if got := rule.From[0].NamespaceSelector.MatchLabels[corev1.LabelMetadataName]; got != JWKSIngressNPFromNamespace {
-		t.Fatalf("from ns = %q, want %q", got, JWKSIngressNPFromNamespace)
+	if got := rule.From[0].NamespaceSelector.MatchLabels[corev1.LabelMetadataName]; got != "os-gateway" {
+		t.Fatalf("from ns = %q, want %q", got, "os-gateway")
 	}
 	if len(rule.Ports) != 1 || rule.Ports[0].Port == nil {
 		t.Fatalf("ports = %#v", rule.Ports)
@@ -81,18 +75,26 @@ func TestReconcileJWKSIngressNP_AC_NP_1(t *testing.T) {
 		t.Fatalf("port = %v, want %v", *rule.Ports[0].Port, wantPort)
 	}
 
-	// Idempotent update path.
-	if err := r.reconcileJWKSIngressNP(context.Background()); err != nil {
-		t.Fatalf("reconcileJWKSIngressNP second pass: %v", err)
-	}
+	require.Equal(t, np, compiledJWKS(t, 8444))
 }
-
+func compiledJWKS(t *testing.T, port int32) networkingv1.NetworkPolicy {
+	t.Helper()
+	catalog, err := network.Load()
+	require.NoError(t, err)
+	ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: JWKSServiceNamespace, UID: "framework"}, Status: corev1.NamespaceStatus{Phase: corev1.NamespaceActive}}
+	list, err := catalog.Compile(network.Inputs{Namespace: ns, JWKS: port})
+	require.NoError(t, err)
+	for _, p := range list {
+		if p.Name == network.KeysIngress {
+			return p
+		}
+	}
+	t.Fatal("missing JWKS policy")
+	return networkingv1.NetworkPolicy{}
+}
 func TestDesiredJWKSIngressNPShape(t *testing.T) {
-	np := desiredJWKSIngressNP(8444)
-	if np.Name != JWKSIngressNPName || np.Namespace != JWKSServiceNamespace {
-		t.Fatalf("meta = %s/%s", np.Namespace, np.Name)
-	}
-	if len(np.Spec.PolicyTypes) != 1 || np.Spec.PolicyTypes[0] != networkingv1.PolicyTypeIngress {
-		t.Fatalf("policyTypes = %#v", np.Spec.PolicyTypes)
-	}
+	np := compiledJWKS(t, 9445)
+	require.Equal(t, JWKSServiceNamespace, np.Namespace)
+	require.Equal(t, []networkingv1.PolicyType{networkingv1.PolicyTypeIngress}, np.Spec.PolicyTypes)
+	require.Equal(t, intstr.FromInt(9445), *np.Spec.Ingress[0].Ports[0].Port)
 }

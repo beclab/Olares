@@ -4,13 +4,17 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
+	"bytetrade.io/web3os/bfl/pkg/constants"
 	appv1 "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
+	"github.com/emicklei/go-restful/v3"
 )
 
 type Client struct {
 	httpClient *http.Client
+	user       string
 }
 
 const (
@@ -76,7 +80,36 @@ func NewAppServiceClient() *Client {
 	return appServiceClient
 }
 
+// As returns a client that acts for the user verified for the current request.
+func (c *Client) As(req *restful.Request) *Client {
+	acting := *c
+	acting.user, _ = req.Attribute(constants.UserContextAttribute).(string)
+	return &acting
+}
+
 func (c *Client) url(templ string, a ...any) string {
+	if _, mesh := os.LookupEnv("TRAFFIC_BFL_LIST"); mesh {
+		for _, arg := range a {
+			v, ok := arg.(string)
+			if !ok || v == "" || v == "." || v == ".." || strings.ContainsAny(v, "/%?#;\\") {
+				return ""
+			}
+		}
+		switch templ {
+		case AppServiceAppProviderRegistryListTempl:
+			templ = "http://%s:%s/app-service/v1/providers/%s"
+		case AppServiceAppSubjectListTempl:
+			templ = "http://%s:%s/app-service/v1/subjects/%s"
+		case AppServiceUserMetricsURLTempl:
+			if len(a) != 1 || a[0] != constants.Username {
+				return ""
+			}
+			templ = "http://%s:%s/app-service/v1/metrics"
+			a = nil
+		}
+		templ = strings.Replace(templ, "/app-service/v1/", "/app-service/v1/tenant/", 1)
+		return fmt.Sprintf(templ, append([]any{"app-service.os-framework.svc.cluster.local", "6755"}, a...)...)
+	}
 	appServiceHost := os.Getenv(AppServiceHostEnv)
 	appServicePort := os.Getenv(AppServicePortEnv)
 	return fmt.Sprintf(templ, append([]any{appServiceHost, appServicePort}, a...)...)
@@ -92,7 +125,17 @@ func (c *Client) ListAppInfosByUser(user string) ([]*AppInfo, error) {
 }
 
 func (c *Client) FetchUserAppList(user string) ([]appv1.Application, error) {
-	return c.doHttpGetApplicationList(c.url(AppServiceUserAppListURLTempl, user), "")
+	if _, present := os.LookupEnv("TRAFFIC_BFL_LIST"); present {
+		if user == "" || user != constants.Username {
+			return nil, fmt.Errorf("unverified BFL application list caller")
+		}
+		req, err := http.NewRequest(http.MethodGet, c.url(AppServiceListURLTempl), nil)
+		if err != nil {
+			return nil, err
+		}
+		return applicationList(c.send(req, ""))
+	}
+	return applicationList(c.doHttpGetResponse(c.url(AppServiceUserAppListURLTempl, user), ""))
 }
 
 func (c *Client) SetupAppPolicy(app, token string, settings ApplicationsSettings) (map[string]interface{}, error) {

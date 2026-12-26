@@ -3,6 +3,8 @@ package tapr
 import (
 	"context"
 
+	"github.com/beclab/Olares/framework/app-service/pkg/constants"
+
 	"k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -12,16 +14,16 @@ import (
 )
 
 // CreateOrUpdateMiddlewareRequest is used for create or update a middleware request.
-func CreateOrUpdateMiddlewareRequest(config *rest.Config, namespace string, request []byte) (*unstructured.Unstructured, error) {
+// The owner label lets the operator reject reads made for another tenant.
+func CreateOrUpdateMiddlewareRequest(config *rest.Config, namespace, owner string, request []byte) (*unstructured.Unstructured, error) {
 	client, err := dynamic.NewForConfig(config)
 	if err != nil {
 		return nil, err
 	}
-	return createOrUpdateMiddlewareRequest(client, namespace, request)
-
+	return createOrUpdateMiddlewareRequest(client, namespace, owner, request)
 }
 
-func createOrUpdateMiddlewareRequest(client dynamic.Interface, namespace string, request []byte) (*unstructured.Unstructured, error) {
+func createOrUpdateMiddlewareRequest(client dynamic.Interface, namespace, owner string, request []byte) (*unstructured.Unstructured, error) {
 	mr, err := NewMiddlewareRequest(client)
 	if err != nil {
 		return nil, err
@@ -32,6 +34,13 @@ func createOrUpdateMiddlewareRequest(client dynamic.Interface, namespace string,
 	if err != nil {
 		return nil, err
 	}
+
+	labels := obj.GetLabels()
+	if labels == nil {
+		labels = map[string]string{}
+	}
+	labels[constants.ApplicationOwnerLabel] = owner
+	obj.SetLabels(labels)
 
 	ret, err := mr.Create(context.Background(), namespace, obj, metav1.CreateOptions{})
 	if err != nil {

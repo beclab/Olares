@@ -146,14 +146,23 @@ func (s AppName) IsGeneratedApp() bool {
 // user's zone. It is a package-level re-implementation of the in-tree
 // (*Application).GenEntranceURL method.
 func GenEntranceURL(ctx context.Context, app *Application) ([]Entrance, error) {
-	zone, err := getUserZone(ctx, app.Spec.Owner)
+	return GenEntranceURLForUser(ctx, app, app.Spec.Owner)
+}
+
+// GenEntranceURLForUser fills entrance URLs with the named user's zone.
+func GenEntranceURLForUser(ctx context.Context, app *Application, user string) ([]Entrance, error) {
+	zone, err := getUserZone(ctx, user)
 	if err != nil {
 		klog.Errorf("failed to get user zone: %v", err)
 	}
 
 	if len(zone) > 0 {
 		var appDomainConfigs []DefaultThirdLevelDomainConfig
-		if defaultThirdLevelDomainConfig, ok := app.Spec.Settings["defaultThirdLevelDomainConfig"]; ok && len(defaultThirdLevelDomainConfig) > 0 {
+		settings := app.Spec.Settings
+		if user != "" {
+			settings = app.EffectiveSettings(user)
+		}
+		if defaultThirdLevelDomainConfig, ok := settings["defaultThirdLevelDomainConfig"]; ok && len(defaultThirdLevelDomainConfig) > 0 {
 			if err := json.Unmarshal([]byte(defaultThirdLevelDomainConfig), &appDomainConfigs); err != nil {
 				klog.Errorf("unmarshal defaultThirdLevelDomainConfig error %v", err)
 				return nil, err

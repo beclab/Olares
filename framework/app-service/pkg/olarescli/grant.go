@@ -70,6 +70,23 @@ func (s *Store) EnsureCredential(ctx context.Context, app, owner, olaresID, appN
 	replaceIncomplete := false
 	if err == nil {
 		if grant, ok := grantFromSecret(existing); ok {
+			label := existing.Labels[appLabel]
+			if grant.OlaresID != olaresID || (grant.AppName != "" && grant.AppName != app) || (label != "" && label != app) {
+				return nil, fmt.Errorf("olares-cli credential belongs to a different tenant or application")
+			}
+			if grant.AppName == "" {
+				// Backfill the legacy file in place, preserving the existing grant,
+				// unrelated data and the resource version read above.
+				grant.AppName = app
+				raw, err := encodeCredentialFile(grant)
+				if err != nil {
+					return nil, err
+				}
+				existing.Data[KeyCredentialFile] = raw
+				if _, err = secrets.Update(ctx, existing, metav1.UpdateOptions{}); err != nil {
+					return nil, err
+				}
+			}
 			return grant, nil
 		}
 		klog.Warningf("olares-cli credential secret %s/%s is incomplete, re-deriving",
@@ -120,13 +137,9 @@ func (s *Store) writeSecret(ctx context.Context, existing *corev1.Secret, app, a
 		return err
 	}
 
-	if _, err = secrets.Create(ctx, secret, metav1.CreateOptions{}); err == nil {
-		return nil
-	}
-	if !apierrors.IsAlreadyExists(err) {
-		return err
-	}
-	_, err = secrets.Update(ctx, secret, metav1.UpdateOptions{})
+	// A concurrent creator owns the stored credential. Let the caller revoke
+	// our unused grant and retry against the winning resource version.
+	_, err = secrets.Create(ctx, secret, metav1.CreateOptions{})
 	return err
 }
 
@@ -142,40 +155,43 @@ func (s *Store) LoadCredential(ctx context.Context, appNamespace string) (*Grant
 		return nil, false, err
 	}
 	grant, ok := grantFromSecret(secret)
-	if !ok {
+	if !ok || grant.AppName == "" {
 		return nil, false, fmt.Errorf("olares-cli credential secret %s/%s is incomplete",
 			secret.Namespace, secret.Name)
 	}
 	return grant, true, nil
 }
 
-// Release revokes the grant in lldap and deletes the credential Secret. It
-// reports the first error but always attempts every step, so a failure to
-// reach lldap still cleans up the Kubernetes side.
+// Release preserves the revocation handle on failure. A concurrent reinstall
+// must not lose its Secret when an older revocation completes.
 func (s *Store) Release(ctx context.Context, app, owner, appNamespace string) error {
-	var firstErr error
-	fail := func(err error) {
-		if err != nil && firstErr == nil {
-			firstErr = err
-		}
-	}
-
 	if appNamespace == "" {
-		return firstErr
+		return nil
 	}
-
-	grant, found, err := s.LoadCredential(ctx, appNamespace)
-	fail(err)
-	if found {
-		fail(s.cli.Revoke(ctx, grant.RefreshToken))
+	api := s.client.CoreV1().Secrets(appNamespace)
+	secret, err := api.Get(ctx, CredentialSecretName, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return nil
 	}
-
-	err = s.client.CoreV1().Secrets(appNamespace).
-		Delete(ctx, CredentialSecretName, metav1.DeleteOptions{})
-	if err != nil && !apierrors.IsNotFound(err) {
-		fail(err)
+	if err != nil {
+		return err
 	}
-	return firstErr
+	grant, ok := grantFromSecret(secret)
+	if !ok || grant.AppName != app || app == "" || owner == "" ||
+		strings.SplitN(grant.OlaresID, "@", 2)[0] != owner ||
+		(secret.Labels[appLabel] != "" && secret.Labels[appLabel] != app) {
+		return fmt.Errorf("cannot verify credential ownership")
+	}
+	if err := s.cli.Revoke(ctx, grant.RefreshToken); err != nil {
+		return err
+	}
+	err = api.Delete(ctx, CredentialSecretName, metav1.DeleteOptions{Preconditions: &metav1.Preconditions{
+		UID: &secret.UID, ResourceVersion: &secret.ResourceVersion,
+	}})
+	if apierrors.IsNotFound(err) {
+		return nil
+	}
+	return err
 }
 
 func (s *Store) revokeQuietly(ctx context.Context, refreshToken string) {
@@ -214,9 +230,6 @@ func grantFromSecret(secret *corev1.Secret) (*Grant, bool) {
 		return nil, false
 	}
 	if file.OlaresID == "" {
-		return nil, false
-	}
-	if file.AppName == "" {
 		return nil, false
 	}
 	return &Grant{

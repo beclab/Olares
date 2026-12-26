@@ -2,6 +2,7 @@ package routecontrol
 
 import (
 	"context"
+	"errors"
 	"sort"
 	"strings"
 	"time"
@@ -15,7 +16,9 @@ import (
 	appv1alpha1 "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/klog/v2"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -38,10 +41,31 @@ import (
 // gone; managed-by label rules out third-party same-name ConfigMaps.
 type MeshInSharedHostsReconciler struct {
 	Client client.Client
+	// APIReader lists inventory from the live API. Cache List writes
+	// Continue=continue-not-supported, which is not a complete snapshot.
+	APIReader client.Reader
 	// platformDomain pins the domain used for host materialization. Empty means
 	// resolve it per reconcile via cluster.GetPlatformDomain; tests set it to
 	// avoid the live lookup.
 	platformDomain string
+}
+
+const (
+	sharedHostsListPageSize          int64 = 100
+	sharedHostsCacheContinueSentinel       = "continue-not-supported"
+	sharedHostsListContinueRestarts        = 1
+)
+
+var errIncompleteSharedHostInventory = errors.New("incomplete shared host inventory")
+
+func (r *MeshInSharedHostsReconciler) listReader() client.Reader {
+	if r == nil {
+		return nil
+	}
+	if r.APIReader != nil {
+		return r.APIReader
+	}
+	return r.Client
 }
 
 // Reconcile is the controller-runtime entry. req.Namespace is the caller NS;
@@ -68,7 +92,7 @@ func (r *MeshInSharedHostsReconciler) Reconcile(ctx context.Context, req reconci
 		return reconcile.Result{}, nil
 	}
 	platformDomain := r.resolvePlatformDomain(ctx)
-	if platformDomain == "" {
+	if platformDomain == "" && !meshinagent.HTTPOnly() {
 		// Materializing with an empty domain drops every SRR pattern as
 		// non-platform, which would blank an already correct allowlist and send
 		// mesh-in back to SNI passthrough. Retry instead of writing that.
@@ -78,9 +102,10 @@ func (r *MeshInSharedHostsReconciler) Reconcile(ctx context.Context, req reconci
 		return reconcile.Result{RequeueAfter: sharedHostsPlatformDomainRequeue}, nil
 	}
 	sharedHostsPlatformDomainReady.Set(1)
-	demand, err := BuildSharedHostsDemand(ctx, r.Client, platformDomain)
+	demand, err := BuildSharedHostsDemand(ctx, r.listReader(), platformDomain)
 	if err != nil {
 		sharedHostsReconcileTotal.WithLabelValues(rResListFailed).Inc()
+		klog.Errorf("shared_hosts: list inventory failed ns=%s err=%v", hashCallerNS(req.Namespace), err)
 		return reconcile.Result{}, err
 	}
 	var nsTargets []SharedHostsTarget
@@ -91,7 +116,11 @@ func (r *MeshInSharedHostsReconciler) Reconcile(ctx context.Context, req reconci
 	}
 	sharedHostsTargetCount.WithLabelValues(hashCallerNS(req.Namespace)).Set(float64(len(nsTargets)))
 	noteEmptySharedHostsTargets(req.Namespace, nsTargets)
-	return reconcile.Result{}, r.ReconcileNamespace(ctx, req.Namespace, nsTargets)
+	var result reconcile.Result
+	if meshinagent.HTTPOnly() {
+		result.RequeueAfter = sharedHostsAudit
+	}
+	return result, r.ReconcileNamespace(ctx, req.Namespace, nsTargets)
 }
 
 // resolvePlatformDomain returns the domain used to materialize viewer hosts.
@@ -157,7 +186,7 @@ func (r *MeshInSharedHostsReconciler) ReconcileNamespace(ctx context.Context, ca
 	desiredData := buildSharedHostsConfigMapData(targets)
 	desiredHash := sharedHostsContentHash(desiredData)
 	desiredHostsCount := countSharedHostsRows(targets)
-	if cm.Annotations != nil && cm.Annotations[sharedHostsContentHashAnnotation] == desiredHash {
+	if cm.Annotations != nil && cm.Annotations[sharedHostsContentHashAnnotation] == desiredHash && sharedHostsContentHash(cm.Data) == desiredHash {
 		sharedHostsReconcileTotal.WithLabelValues(rResSkipped).Inc()
 		updateSharedHostsHashAge(callerNS, desiredHash, false)
 		sharedHostsCount.WithLabelValues(hashCallerNS(callerNS)).Set(float64(desiredHostsCount))
@@ -221,21 +250,21 @@ func (r *MeshInSharedHostsReconciler) gcSharedHostsConfigMap(ctx context.Context
 }
 
 // BuildSharedHostsDemand walks SRR + Application + opt-in Namespace lists and
-// produces the desired per-(callerNS, viewer) host allow sets. See WI-N6 §2.3.
-func BuildSharedHostsDemand(ctx context.Context, c client.Client, platformDomain string) ([]SharedHostsTarget, error) {
+// produces the desired per-(callerNS, viewer) host allow sets.
+func BuildSharedHostsDemand(ctx context.Context, c client.Reader, platformDomain string) ([]SharedHostsTarget, error) {
 	if c == nil {
 		return nil, nil
 	}
 	var srrList srrv1alpha1.SharedRouteRegistryList
-	if err := c.List(ctx, &srrList); err != nil {
+	if err := listAllSharedHostsPages(ctx, c, &srrList); err != nil {
 		return nil, err
 	}
 	var appList appv1alpha1.ApplicationList
-	if err := c.List(ctx, &appList); err != nil {
+	if err := listAllSharedHostsPages(ctx, c, &appList); err != nil {
 		return nil, err
 	}
 	var nsList corev1.NamespaceList
-	if err := c.List(ctx, &nsList, client.MatchingLabels{security.NamespaceInClusterCallerLabel: "true"}); err != nil {
+	if err := listAllSharedHostsPages(ctx, c, &nsList, client.MatchingLabels{security.NamespaceInClusterCallerLabel: "true"}); err != nil {
 		return nil, err
 	}
 	srrIdx := buildSharedGatewaySRRIndex(srrList.Items, appList.Items)
@@ -341,6 +370,9 @@ func (r *MeshInSharedHostsReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	if r.Client == nil {
 		r.Client = mgr.GetClient()
 	}
+	if r.APIReader == nil {
+		r.APIReader = mgr.GetAPIReader()
+	}
 	return builder.ControllerManagedBy(mgr).
 		Named("mesh-in-shared-hosts").
 		For(&corev1.ConfigMap{}, builder.WithPredicates(predicate.NewPredicateFuncs(isSharedHostsConfigMap))).
@@ -362,7 +394,7 @@ func (r *MeshInSharedHostsReconciler) fanOutOnPod(ctx context.Context, _ client.
 	return r.fanOutOptInNamespaces(ctx)
 }
 func (r *MeshInSharedHostsReconciler) fanOutOnApplication(ctx context.Context, obj client.Object) []reconcile.Request {
-	if r == nil || r.Client == nil || obj == nil {
+	if r == nil || r.listReader() == nil || obj == nil {
 		return nil
 	}
 	app, ok := obj.(*appv1alpha1.Application)
@@ -388,11 +420,12 @@ func (r *MeshInSharedHostsReconciler) requeueNamespace(_ context.Context, obj cl
 	return []reconcile.Request{requestForNS(obj.GetName())}
 }
 func (r *MeshInSharedHostsReconciler) fanOutOptInNamespaces(ctx context.Context) []reconcile.Request {
-	if r == nil || r.Client == nil {
+	if r == nil || r.listReader() == nil {
 		return nil
 	}
 	var nsList corev1.NamespaceList
-	if err := r.Client.List(ctx, &nsList, client.MatchingLabels{security.NamespaceInClusterCallerLabel: "true"}); err != nil {
+	if err := listAllSharedHostsPages(ctx, r.listReader(), &nsList, client.MatchingLabels{security.NamespaceInClusterCallerLabel: "true"}); err != nil {
+		klog.Errorf("shared_hosts: fan-out list namespaces failed err=%v", err)
 		return nil
 	}
 	out := make([]reconcile.Request, 0, len(nsList.Items))
@@ -405,4 +438,71 @@ func requestForNS(ns string) reconcile.Request {
 	return reconcile.Request{NamespacedName: types.NamespacedName{
 		Namespace: ns, Name: constants.MeshInSharedHostsCMName,
 	}}
+}
+
+func isSharedHostsContinueExpired(err error) bool {
+	return apierrors.IsResourceExpired(err) || apierrors.IsGone(err)
+}
+
+// listAllSharedHostsPages reads every page from a live API reader. Cache List
+// sentinels, empty ResourceVersion, and a leftover Continue after a failed
+// restart are treated as incomplete inventory.
+func listAllSharedHostsPages(ctx context.Context, r client.Reader, list client.ObjectList, opts ...client.ListOption) error {
+	if r == nil || list == nil {
+		return errIncompleteSharedHostInventory
+	}
+	restarts := 0
+	for {
+		items, err := collectSharedHostsPages(ctx, r, list, opts...)
+		if err != nil {
+			if isSharedHostsContinueExpired(err) && restarts < sharedHostsListContinueRestarts {
+				restarts++
+				klog.Warningf("shared_hosts: list continue expired, restarting from first page err=%v", err)
+				continue
+			}
+			if isSharedHostsContinueExpired(err) {
+				klog.Errorf("shared_hosts: list continue expired err=%v", err)
+			}
+			return err
+		}
+		return apimeta.SetList(list, items)
+	}
+}
+
+func collectSharedHostsPages(ctx context.Context, r client.Reader, prototype client.ObjectList, opts ...client.ListOption) ([]runtime.Object, error) {
+	var items []runtime.Object
+	cursor := ""
+	for {
+		page, ok := prototype.DeepCopyObject().(client.ObjectList)
+		if !ok || page == nil {
+			return nil, errIncompleteSharedHostInventory
+		}
+		pageOpts := make([]client.ListOption, 0, len(opts)+2)
+		pageOpts = append(pageOpts, client.Limit(sharedHostsListPageSize))
+		pageOpts = append(pageOpts, opts...)
+		if cursor != "" {
+			pageOpts = append(pageOpts, client.Continue(cursor))
+		}
+		if err := r.List(ctx, page, pageOpts...); err != nil {
+			return nil, err
+		}
+		cont := page.GetContinue()
+		if cont == sharedHostsCacheContinueSentinel {
+			klog.Errorf("shared_hosts: incomplete shared host inventory continue=sentinel")
+			return nil, errIncompleteSharedHostInventory
+		}
+		if page.GetResourceVersion() == "" {
+			klog.Errorf("shared_hosts: incomplete shared host inventory resourceVersion=empty")
+			return nil, errIncompleteSharedHostInventory
+		}
+		extracted, err := apimeta.ExtractList(page)
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, extracted...)
+		if cont == "" {
+			return items, nil
+		}
+		cursor = cont
+	}
 }

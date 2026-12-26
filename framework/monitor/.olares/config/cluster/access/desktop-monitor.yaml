@@ -1,0 +1,170 @@
+apiVersion: access.olares.io/v1alpha2
+kind: AppCapabilitySet
+metadata: {name: desktop-monitor, namespace: os-app-access}
+spec:
+  target:
+    namespace: os-framework
+    service: monitoring-server
+    serviceAccount: monitoring-server
+    workloadRef: {apiVersion: apps/v1, kind: Deployment, name: monitoring-server-deployment}
+    portName: monitoring-server
+    port: 80
+    targetPort: 8000
+  capabilities:
+    - name: cluster
+      method: GET
+      path: '^/kapis/monitoring[.]kubesphere[.]io/v1alpha3/cluster/?$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: nodes
+      method: GET
+      path: '^/kapis/monitoring[.]kubesphere[.]io/v1alpha3/nodes$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: user
+      method: GET
+      path: '^/kapis/monitoring[.]kubesphere[.]io/v1alpha3/users/[a-z0-9]([-a-z0-9]*[a-z0-9])?$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: namespace-metrics
+      method: POST
+      path: '^/kapis/monitoring[.]kubesphere[.]io/v1alpha3/namespaces$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: resource-lists
+      method: GET
+      path: '^/kapis/resources[.]kubesphere[.]io/v1alpha3/(nodes|pods|namespaces|persistentvolumeclaims|networkpolicies|cronjobs|customresourcedefinitions)$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: namespace-inventory
+      method: GET
+      path: '^/kapis/resources[.]kubesphere[.]io/v1alpha3/namespaces/[a-z0-9]([-a-z0-9]*[a-z0-9])?/(pods|secrets|configmaps|serviceaccounts|services|deployments|daemonsets|statefulsets|replicasets|persistentvolumeclaims|networkpolicies|jobs|cronjobs|ingresses|events)$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: inventory-jobs
+      method: GET
+      path: '^/kapis/resources[.]kubesphere[.]io/v1alpha3/jobs$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: pod-metrics
+      method: GET
+      path: '^/kapis/monitoring[.]kubesphere[.]io/v1alpha3/namespaces/[a-z0-9]([-a-z0-9]*[a-z0-9])?/pods(/[a-z0-9]([-a-z0-9.]*[a-z0-9])?(/containers(/[a-z0-9]([-a-z0-9.]*[a-z0-9])?)?)?)?$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: node-inventory
+      method: GET
+      path: '^/kapis/resources[.]kubesphere[.]io/v1alpha3/nodes/[a-z0-9]([-a-z0-9.]*[a-z0-9])?$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: core-details
+      method: GET
+      path: '^/api/v1/namespaces/[a-z0-9]([-a-z0-9]*[a-z0-9])?/((pods|services|serviceaccounts|persistentvolumeclaims|configmaps|secrets)/[a-z0-9]([-a-z0-9.]*[a-z0-9])?|events)$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: workload-details
+      method: GET
+      path: '^/apis/apps/v1/namespaces/[a-z0-9]([-a-z0-9]*[a-z0-9])?/(deployments|daemonsets|statefulsets|replicasets)/[a-z0-9]([-a-z0-9.]*[a-z0-9])?$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: network-details
+      method: GET
+      path: '^/apis/networking[.]k8s[.]io/v1/namespaces/[a-z0-9]([-a-z0-9]*[a-z0-9])?/(networkpolicies|ingresses)/[a-z0-9]([-a-z0-9.]*[a-z0-9])?$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: job-details
+      method: GET
+      path: '^/apis/batch/v1/namespaces/[a-z0-9]([-a-z0-9]*[a-z0-9])?/(jobs|cronjobs)/[a-z0-9]([-a-z0-9.]*[a-z0-9])?$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: definition-details
+      method: GET
+      path: '^/apis/apiextensions[.]k8s[.]io/v1/customresourcedefinitions/[a-z0-9]([-a-z0-9.]*[a-z0-9])?$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: access-resources
+      method: GET
+      path: '^/apis/access[.]olares[.]io/v1alpha2/(namespaces/[a-z0-9]([-a-z0-9]*[a-z0-9])?/)?(appaccesspolicies|appaccessrequests|appcapabilitysets)(/[a-z0-9]([-a-z0-9.]*[a-z0-9])?)?$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: storage-locations
+      method: GET
+      path: '^/apis/velero[.]io/v1/volumesnapshotlocations$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: terminal-session
+      method: GET
+      path: '^/kapis/terminal[.]kubesphere[.]io/v1alpha2/(nodes/[a-z0-9]([-a-z0-9.]*[a-z0-9])?|namespaces/[a-z0-9]([-a-z0-9]*[a-z0-9])?/pods/[a-z0-9]([-a-z0-9.]*[a-z0-9])?)/exec$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: app-detail
+      method: GET
+      path: '/capi/app/detail'
+      pathType: Exact
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: groups
+      method: GET
+      path: '/capi/namespaces/group'
+      pathType: Exact
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: cluster-summary
+      method: GET
+      path: '^/capi/monitoring[.]kubesphere[.]io/v1alpha3/cluster$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: interfaces
+      method: GET
+      path: '/capi/system/ifs'
+      pathType: Exact
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+---
+apiVersion: access.olares.io/v1alpha2
+kind: AppAccessPolicy
+metadata: {name: desktop-monitor, namespace: os-app-access}
+spec:
+  desiredState: Active
+  system:
+    source: {namespaceType: UserSpace, application: olares-app, serviceAccount: system-frontend}
+    targetRef: desktop-monitor
+    capabilities:
+      - cluster
+      - nodes
+      - user
+      - namespace-metrics
+      - resource-lists
+      - app-detail
+      - groups
+      - cluster-summary
+      - interfaces
+      - namespace-inventory
+      - inventory-jobs
+      - pod-metrics
+      - node-inventory
+      - core-details
+      - workload-details
+      - network-details
+      - job-details
+      - definition-details
+      - access-resources
+      - storage-locations
+      - terminal-session

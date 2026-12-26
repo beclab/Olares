@@ -6,10 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/ioutil"
 	"net/http"
-	"net/url"
 	"os"
+	"path"
+	"strings"
 
 	"bytetrade.io/web3os/bfl/pkg/constants"
 	appv1 "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
@@ -191,6 +191,31 @@ func (c *Client) getAppListFromData(apps []appv1.Application) ([]*AppInfo, error
 
 }
 
+// The mesh branch authenticates the launcher, never a browser or Kubernetes
+// credential. Pin both the destination and its service account on every call.
+func (c *Client) send(req *http.Request, token string) (*http.Response, error) {
+	if enabled, mesh := os.LookupEnv("TRAFFIC_BFL_LIST"); mesh {
+		u := req.URL
+		if enabled != "true" || constants.Username == "" || os.Getenv("OLARES_MESH_NAMESPACE") != "os-mesh" ||
+			u.Scheme != "http" || u.Host != "app-service.os-framework.svc.cluster.local:6755" || u.User != nil ||
+			!strings.HasPrefix(u.Path, "/app-service/v1/tenant/") || path.Clean(u.Path) != u.Path || u.EscapedPath() != u.Path ||
+			u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
+			return nil, errors.New("invalid mesh app-service request")
+		}
+		req.Header.Set("L5d-Require-Id", "app-service.os-framework.serviceaccount.identity.os-mesh.cluster.local")
+		if c.user != "" {
+			req.Header.Set(constants.HeaderBflUserKey, c.user)
+		}
+		direct := http.Client{Timeout: c.httpClient.Timeout, Transport: c.httpClient.Transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+		return direct.Do(req)
+	}
+	req, err := c.addTokenHeader(req, token)
+	if err != nil {
+		return nil, err
+	}
+	return c.httpClient.Do(req)
+}
+
 func (c *Client) addTokenHeader(req *http.Request, token string) (*http.Request, error) {
 	if req.Header == nil {
 		req.Header = make(http.Header)
@@ -211,52 +236,40 @@ func (c *Client) addTokenHeader(req *http.Request, token string) (*http.Request,
 }
 
 func (c *Client) doHttpGetResponse(urlStr, token string) (*http.Response, error) {
-	url, err := url.Parse(urlStr)
+	req, err := http.NewRequest(http.MethodGet, urlStr, nil)
 	if err != nil {
 		return nil, err
 	}
+	return c.sendChecked(req, token)
+}
 
-	req := &http.Request{
-		Method: http.MethodGet,
-		URL:    url,
+func (c *Client) sendChecked(req *http.Request, token string) (*http.Response, error) {
+	resp, err := c.send(req, token)
+	if err != nil || resp.StatusCode == http.StatusOK {
+		return resp, err
 	}
-
-	req, err = c.addTokenHeader(req, token)
+	defer resp.Body.Close()
+	if _, mesh := os.LookupEnv("TRAFFIC_BFL_LIST"); mesh {
+		return nil, fmt.Errorf("app-service returned HTTP %d", resp.StatusCode)
+	}
+	body, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return nil, err
 	}
-
-	resp, err := c.httpClient.Do(req)
-	if err != nil {
-		klog.Error("do request error: ", err)
-		return nil, err
-	}
-
-	if resp.StatusCode != http.StatusOK {
-		klog.Error("response not ok, ", resp.Status)
-		data, err := ioutil.ReadAll(resp.Body)
-		if err != nil {
-			return nil, err
-		}
-		resp.Body.Close()
-		return nil, fmt.Errorf("response error, code %d, msg: %s", resp.StatusCode, string(data))
-	}
-
-	return resp, nil
+	return nil, fmt.Errorf("response error, code %d, msg: %s", resp.StatusCode, string(body))
 }
 
 func (c *Client) readHttpResponse(resp *http.Response) (map[string]interface{}, error) {
-	data, err := ioutil.ReadAll(resp.Body)
+	defer resp.Body.Close()
+	data, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
 
 	app := make(map[string]interface{}) // simple get. TODO: application struct
 	err = json.Unmarshal(data, &app)
 	if err != nil {
-		klog.Error("parse response error: ", err, string(data))
-		return nil, err
+		return nil, fmt.Errorf("decode app-service response: %w", err)
 	}
 
 	return app, nil
@@ -264,17 +277,16 @@ func (c *Client) readHttpResponse(resp *http.Response) (map[string]interface{}, 
 }
 
 func (c *Client) readHttpResponseList(resp *http.Response) ([]map[string]interface{}, error) {
-	data, err := ioutil.ReadAll(resp.Body)
+	defer resp.Body.Close()
+	data, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
 
 	var apps []map[string]interface{} // simple get. TODO: application struct
 	err = json.Unmarshal(data, &apps)
 	if err != nil {
-		klog.Error("parse response error: ", err, string(data))
-		return nil, err
+		return nil, fmt.Errorf("decode app-service response: %w", err)
 	}
 
 	return apps, nil
@@ -298,24 +310,19 @@ func (c *Client) doHttpGetList(urlStr, token string) ([]map[string]interface{}, 
 	return c.readHttpResponseList(resp)
 }
 
-func (c *Client) doHttpGetApplicationList(urlStr, token string) ([]appv1.Application, error) {
-	resp, err := c.doHttpGetResponse(urlStr, token)
-	if err != nil {
-		return nil, err
-	}
-
-	data, err := ioutil.ReadAll(resp.Body)
+func applicationList(resp *http.Response, err error) ([]appv1.Application, error) {
 	if err != nil {
 		return nil, err
 	}
 	defer resp.Body.Close()
-
-	var apps []appv1.Application
-	if err := json.Unmarshal(data, &apps); err != nil {
-		klog.Error("parse response error: ", err, string(data))
-		return nil, err
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("application list returned status %d", resp.StatusCode)
 	}
-
+	var apps []appv1.Application
+	decoder := json.NewDecoder(resp.Body)
+	if decoder.Decode(&apps) != nil || apps == nil || decoder.Decode(new(any)) != io.EOF {
+		return nil, errors.New("invalid application list")
+	}
 	return apps, nil
 }
 
@@ -334,28 +341,11 @@ func (c *Client) doHttpPost(urlStr, token string, bodydata interface{}) (map[str
 	if err != nil {
 		return nil, err
 	}
-	req, err = c.addTokenHeader(req, token)
-	if err != nil {
-		return nil, err
-	}
 	req.Header.Add("content-type", "application/json")
-
-	resp, err := c.httpClient.Do(req)
+	resp, err := c.sendChecked(req, token)
 	if err != nil {
-		klog.Error("do request error: ", err)
 		return nil, err
 	}
-
-	if resp.StatusCode != http.StatusOK {
-		klog.Error("response not ok, ", resp.Status)
-		data, err := ioutil.ReadAll(resp.Body)
-		if err != nil {
-			return nil, err
-		}
-		resp.Body.Close()
-		return nil, fmt.Errorf("response error, code %d, msg: %s", resp.StatusCode, string(data))
-	}
-
 	return c.readHttpResponse(resp)
 }
 

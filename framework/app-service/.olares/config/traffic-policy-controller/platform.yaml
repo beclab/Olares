@@ -1,0 +1,15 @@
+daemonNamespaces: [os-framework, os-protected]
+protectedSources:
+  - {namespace: os-protected, application: integration-api, serviceAccount: integration, workload: integration-api}
+gateway:
+  namespace: os-gateway
+  application: app-gateway
+  serviceAccount: app-gateway-proxy
+  matchLabels:
+    gateway.envoyproxy.io/owning-gateway-name: app-gateway
+    gateway.envoyproxy.io/owning-gateway-namespace: os-gateway
+    app.kubernetes.io/managed-by: envoy-gateway
+    app.kubernetes.io/component: proxy
+opaquePorts:
+  os-framework/files-server: [445]
+  os-gateway/app-gateway-proxy: [10080, 19001, 8443, 9444]

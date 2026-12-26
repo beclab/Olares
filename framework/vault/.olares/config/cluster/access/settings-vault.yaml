@@ -1,0 +1,97 @@
+# Keep browser grants separate from device and lifecycle operations.
+apiVersion: access.olares.io/v1alpha2
+kind: AppCapabilitySet
+metadata: {name: settings-vault, namespace: os-app-access}
+spec:
+  target:
+    namespace: os-framework
+    service: vault-server
+    serviceAccount: bfl-vault
+    workloadRef: {apiVersion: apps/v1, kind: Deployment, name: vault-server}
+    portName: admin
+    port: 3010
+    targetPort: 3010
+  capabilities:
+    - name: trust-device
+      method: GET
+      pathType: RegularExpression
+      path: '^/vault/trust_device/[a-z0-9]([-a-z0-9]*[a-z0-9])?$'
+      allowedSources:
+        - {type: Platform, namespace: os-gateway, application: app-gateway, serviceAccount: app-gateway-proxy}
+        # user-service assembles /api/device/vault for its own tenant.
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: verify-termipass
+      method: POST
+      pathType: RegularExpression
+      path: '^/verify/[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$'
+      allowedSources:
+        - {type: Platform, namespace: os-framework, application: authelia-backend, serviceAccount: authelia-backend}
+    - name: user-delete
+      method: POST
+      pathType: Exact
+      path: '/callback/delete'
+      allowedSources:
+        - {type: Platform, namespace: os-framework, application: tapr-sysevent, serviceAccount: tapr-sysevent}
+---
+apiVersion: access.olares.io/v1alpha2
+kind: AppAccessPolicy
+metadata: {name: gateway-settings-vault, namespace: os-app-access}
+spec:
+  desiredState: Active
+  system:
+    source:
+      namespaceType: Platform
+      namespace: os-gateway
+      application: app-gateway
+      serviceAccount: app-gateway-proxy
+      workloadRef:
+        apiVersion: apps/v1
+        kind: Deployment
+        selector:
+          matchLabels:
+            gateway.envoyproxy.io/owning-gateway-name: app-gateway
+            gateway.envoyproxy.io/owning-gateway-namespace: os-gateway
+            app.kubernetes.io/managed-by: envoy-gateway
+            app.kubernetes.io/component: proxy
+    targetRef: settings-vault
+    capabilities: [trust-device]
+---
+apiVersion: access.olares.io/v1alpha2
+kind: AppAccessPolicy
+metadata: {name: desktop-vault-devices, namespace: os-app-access}
+spec:
+  desiredState: Active
+  system:
+    source: {namespaceType: UserSpace, application: olares-app, serviceAccount: system-frontend}
+    targetRef: settings-vault
+    capabilities: [trust-device]
+---
+apiVersion: access.olares.io/v1alpha2
+kind: AppAccessPolicy
+metadata: {name: sysevent-vault-users, namespace: os-app-access}
+spec:
+  desiredState: Active
+  system:
+    source:
+      namespaceType: Platform
+      namespace: os-framework
+      application: tapr-sysevent
+      serviceAccount: tapr-sysevent
+      workloadRef: {apiVersion: apps/v1, kind: Deployment, name: tapr-sysevent}
+    targetRef: settings-vault
+    capabilities: [user-delete]
+---
+apiVersion: access.olares.io/v1alpha2
+kind: AppAccessPolicy
+metadata: {name: auth-vault-termipass, namespace: os-app-access}
+spec:
+  desiredState: Active
+  system:
+    source:
+      namespaceType: Platform
+      namespace: os-framework
+      application: authelia-backend
+      serviceAccount: authelia-backend
+      workloadRef: {apiVersion: apps/v1, kind: Deployment, name: authelia-backend}
+    targetRef: settings-vault
+    capabilities: [verify-termipass]

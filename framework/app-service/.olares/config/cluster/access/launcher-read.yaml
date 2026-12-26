@@ -1,0 +1,116 @@
+apiVersion: access.olares.io/v1alpha2
+kind: AppCapabilitySet
+metadata:
+  name: bfl-app-list
+  namespace: os-app-access
+spec:
+  target:
+    namespace: os-framework
+    service: app-service
+    serviceAccount: app-service
+    workloadRef: {apiVersion: apps/v1, kind: StatefulSet, name: app-service}
+    portName: api
+    port: 6755
+    targetPort: 6755
+  capabilities:
+    - name: list-own-apps
+      method: GET
+      path: /app-service/v1/tenant/apps
+      pathType: Exact
+      allowedSources:
+        - type: SystemApp
+          application: bfl
+          serviceAccount: bytetrade-controller
+    - name: read-entrances
+      method: GET
+      path: '^/app-service/v1/tenant/applications/[a-z0-9]([a-z0-9-]*[a-z0-9])?/(entrances|setup)$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: SystemApp, application: bfl, serviceAccount: bytetrade-controller}
+    - name: set-policy
+      method: POST
+      path: '^/app-service/v1/tenant/applications/[a-z0-9]([a-z0-9-]*[a-z0-9])?/setup$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: SystemApp, application: bfl, serviceAccount: bytetrade-controller}
+    - name: configure-entrance
+      method: POST
+      path: '^/app-service/v1/tenant/applications/[a-z0-9]([a-z0-9-]*[a-z0-9])?/[a-z0-9]([a-z0-9-]*[a-z0-9])?/(setup|policy|auth-level)$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: SystemApp, application: bfl, serviceAccount: bytetrade-controller}
+    - name: read-permissions
+      method: GET
+      path: '/app-service/v1/tenant/perms'
+      pathType: Exact
+      allowedSources:
+        - {type: SystemApp, application: bfl, serviceAccount: bytetrade-controller}
+    - name: read-app-permissions
+      method: GET
+      path: '^/app-service/v1/tenant/perms/[a-z0-9]([a-z0-9-]*[a-z0-9])?$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: SystemApp, application: bfl, serviceAccount: bytetrade-controller}
+    - name: read-providers
+      method: GET
+      path: '^/app-service/v1/tenant/providers/[a-z0-9]([a-z0-9-]*[a-z0-9])?$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: SystemApp, application: bfl, serviceAccount: bytetrade-controller}
+    - name: read-subjects
+      method: GET
+      path: '^/app-service/v1/tenant/subjects/[a-z0-9]([a-z0-9-]*[a-z0-9])?$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: SystemApp, application: bfl, serviceAccount: bytetrade-controller}
+    - name: read-provider
+      method: GET
+      path: '^/app-service/v1/tenant/perms/provider-registry/[a-zA-Z0-9][a-zA-Z0-9._-]*/[a-zA-Z0-9][a-zA-Z0-9._-]*/[a-zA-Z0-9][a-zA-Z0-9._-]*$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: SystemApp, application: bfl, serviceAccount: bytetrade-controller}
+    - name: read-own-metrics
+      method: GET
+      path: '/app-service/v1/tenant/metrics'
+      pathType: Exact
+      allowedSources:
+        - {type: SystemApp, application: bfl, serviceAccount: bytetrade-controller}
+---
+apiVersion: access.olares.io/v1alpha2
+kind: AppAccessPolicy
+metadata:
+  name: bfl-list-own-apps
+  namespace: os-app-access
+spec:
+  system:
+    source:
+      namespaceType: UserSpace
+      application: bfl
+      serviceAccount: bytetrade-controller
+    targetRef: bfl-app-list
+    capabilities: [list-own-apps]
+  desiredState: Active
+---
+apiVersion: access.olares.io/v1alpha2
+kind: AppAccessPolicy
+metadata:
+  name: bfl-application-operations
+  namespace: os-app-access
+spec:
+  system:
+    source:
+      namespaceType: UserSpace
+      application: bfl
+      serviceAccount: bytetrade-controller
+    targetRef: bfl-app-list
+    capabilities:
+      - read-entrances
+      - set-policy
+      - configure-entrance
+      - read-permissions
+      - read-app-permissions
+      - read-providers
+      - read-subjects
+      - read-provider
+      - read-own-metrics
+  desiredState: Active

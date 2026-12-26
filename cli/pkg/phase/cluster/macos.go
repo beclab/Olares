@@ -33,6 +33,8 @@ func (m *macosInstallPhaseBuilder) installTerminus() phase {
 		&terminus.GetNATGatewayIPModule{},
 		&terminus.InstallAccountModule{},
 		&terminus.InstallSettingsModule{},
+		&terminus.InstallTrafficPolicyModule{},
+		&terminus.InstallLinkerdModule{},
 		&terminus.InstallOsSystemModule{},
 		&terminus.InstallLauncherModule{},
 		&terminus.InstallAppsModule{},

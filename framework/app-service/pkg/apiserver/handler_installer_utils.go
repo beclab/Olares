@@ -17,17 +17,13 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
-// loadAuthorizedLifecycleAM is the shared prelude for mutating lifecycle
-// handlers (uninstall, suspend, resume, applyenv, cancel). It:
-//  1. Resolves the ApplicationManager name via apputils.ResolveAppMgrName so
-//     admins can target a shared AM regardless of who installed it.
-//  2. Loads that ApplicationManager from the API.
-//  3. If the AM is shared, requires cluster admin; otherwise non-shared
-//     AMs (v1 and v3+per-user) remain scoped by
-//     ResolveAppMgrName / FmtAppMgrName to the caller.
-//
-// On any error or rejection it writes the response and returns ok=false; the
-// caller should simply `return`.
+func lifecycleTarget(am *v1alpha1.ApplicationManager, app, owner string, shared bool) bool {
+	return app != "" && owner != "" && am != nil && am.DeletionTimestamp == nil &&
+		am.Spec.AppName == app && am.Spec.AppOwner != "" && (shared || am.Spec.AppOwner == owner)
+}
+
+// Resolve the live target before issuing credentials. Shared targets also
+// require an administrator, including when only the resolver marks them shared.
 func (h *Handler) loadAuthorizedLifecycleAM(ctx context.Context, req *restful.Request, resp *restful.Response, app, owner string) (name string, am *v1alpha1.ApplicationManager, ok bool) {
 	resolved, isShared, err := apputils.ResolveAppMgrName(ctx, app, owner)
 	if err != nil {
@@ -35,14 +31,16 @@ func (h *Handler) loadAuthorizedLifecycleAM(ctx context.Context, req *restful.Re
 		return "", nil, false
 	}
 	var got v1alpha1.ApplicationManager
-	if err := h.ctrlClient.Get(ctx, types.NamespacedName{Name: resolved}, &got); err != nil {
+	if err := h.identityReader.Get(ctx, types.NamespacedName{Name: resolved}, &got); err != nil {
 		api.HandleError(resp, req, err)
 		return "", nil, false
 	}
-	// Treat the AM as shared if either the resolver picked the shared name
-	// OR the AM carries the shared label (defense in depth in case of
-	// weird install state).
-	if isShared || appcfg.IsShared(&got) {
+	shared := isShared || appcfg.IsShared(&got)
+	if !lifecycleTarget(&got, app, owner, shared) {
+		api.HandleForbidden(resp, req, fmt.Errorf("unavailable lifecycle target"))
+		return "", nil, false
+	}
+	if shared {
 		isAdmin, ierr := kubesphere.IsAdmin(ctx, h.kubeConfig, owner)
 		if ierr != nil {
 			api.HandleError(resp, req, ierr)

@@ -292,7 +292,7 @@ func TestBuildSharedHostsDemandEligibilityWithoutRefs(t *testing.T) {
 		gatewaySRR("shared-ollama", "ollama-shared", "abcd1234.*.olares.com"),
 	).Build()
 
-	got, err := BuildSharedHostsDemand(context.Background(), c, "olares.com")
+	got, err := BuildSharedHostsDemand(context.Background(), withListResourceVersion(c), "olares.com")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -322,7 +322,7 @@ func TestBuildSharedHostsDemandCoversEverySharedApp(t *testing.T) {
 		gatewaySRR("shared-whisper", "whisper-shared", "deadbeef.*.olares.com"),
 	).Build()
 
-	got, err := BuildSharedHostsDemand(context.Background(), c, "olares.com")
+	got, err := BuildSharedHostsDemand(context.Background(), withListResourceVersion(c), "olares.com")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -354,7 +354,7 @@ func TestBuildSharedHostsDemandNamedDepsUseCallerViewer(t *testing.T) {
 		gatewaySRR("shared-whisper", "whisper-shared", "deadbeef.*.olares.com"),
 	).Build()
 
-	got, err := BuildSharedHostsDemand(context.Background(), c, "olares.com")
+	got, err := BuildSharedHostsDemand(context.Background(), withListResourceVersion(c), "olares.com")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -378,7 +378,7 @@ func TestBuildSharedHostsDemandDropsUnresolvedRef(t *testing.T) {
 		gatewaySRR("shared-ollama", "ollama-shared", "abcd1234.*.olares.com"),
 	).Build()
 
-	got, err := BuildSharedHostsDemand(context.Background(), c, "olares.com")
+	got, err := BuildSharedHostsDemand(context.Background(), withListResourceVersion(c), "olares.com")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -398,7 +398,7 @@ func TestBuildSharedHostsDemandSkipsNonSharedSRR(t *testing.T) {
 		gatewaySRR("private-route", "private-bob", "cafebabe.*.olares.com"),
 	).Build()
 
-	got, err := BuildSharedHostsDemand(context.Background(), c, "olares.com")
+	got, err := BuildSharedHostsDemand(context.Background(), withListResourceVersion(c), "olares.com")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -438,7 +438,27 @@ func sharedHostsCallerFixture(extra ...client.Object) client.Client {
 		sharedServerApp("ollama", "ollama-shared", "admin"),
 		gatewaySRR("shared-ollama", "ollama-shared", "abcd1234.*.olares.com"),
 	}
-	return fake.NewClientBuilder().WithScheme(sharedHostsScheme()).WithObjects(append(objs, extra...)...).Build()
+	return withListResourceVersion(fake.NewClientBuilder().WithScheme(sharedHostsScheme()).WithObjects(append(objs, extra...)...).Build())
+}
+
+// withListResourceVersion fills the list ResourceVersion that the fake client
+// leaves empty. Production API reads must still reject an empty version.
+type resourceVersionClient struct {
+	client.Client
+}
+
+func withListResourceVersion(c client.Client) client.Client {
+	return resourceVersionClient{Client: c}
+}
+
+func (c resourceVersionClient) List(ctx context.Context, list client.ObjectList, opts ...client.ListOption) error {
+	if err := c.Client.List(ctx, list, opts...); err != nil {
+		return err
+	}
+	if list.GetResourceVersion() == "" {
+		list.SetResourceVersion("1")
+	}
+	return nil
 }
 
 func TestMeshInSharedHostsKeepsAllowlistWhenPlatformDomainUnavailable(t *testing.T) {

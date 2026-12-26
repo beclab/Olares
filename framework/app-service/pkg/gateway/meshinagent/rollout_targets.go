@@ -2,6 +2,7 @@ package meshinagent
 
 import (
 	"context"
+	"strings"
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -54,14 +55,15 @@ func ListSharedInjectWorkloads(ctx context.Context, c client.Client) ([]Workload
 		return nil, nil
 	}
 	var nss corev1.NamespaceList
-	if err := c.List(ctx, &nss, client.MatchingLabels{security.NamespaceSharedLabel: "true"}); err != nil {
+	if err := c.List(ctx, &nss); err != nil {
 		klog.Errorf("mesh-in-rollout: list shared namespaces failed: %v", err)
 		return nil, err
 	}
 	var out []WorkloadRef
 	for i := range nss.Items {
 		ns := &nss.Items[i]
-		if ns.Annotations[mesh.LinkerdInjectAnnotation] != mesh.LinkerdInjectEnabled {
+		shared := ns.Labels[security.NamespaceSharedLabel] == "true" || ns.Labels[constants.AppSharedLabel] == constants.AppSharedTrue
+		if !shared || ns.DeletionTimestamp != nil || ns.Annotations[mesh.LinkerdInjectAnnotation] != mesh.LinkerdInjectEnabled {
 			continue
 		}
 		refs, err := listAllWorkloadsInNamespace(ctx, c, ns.Name)
@@ -196,8 +198,25 @@ func podNeedsInjectChange(pod *corev1.Pod, want InjectSpec) bool {
 	for _, ctr := range pod.Spec.Containers {
 		switch ctr.Name {
 		case ContainerName:
+			if want.MeshIn && HTTPOnly() {
+				// The HTTP reader is embedded at Pod admission. Roll old
+				// sidecars once when the projection format changes.
+				if len(ctr.Command) != 3 || !strings.HasPrefix(ctr.Command[2], SharedHostsHeader) {
+					return true
+				}
+				for _, m := range ctr.VolumeMounts {
+					if m.Name == CertsVolumeName {
+						return true
+					}
+				}
+			}
 			has.MeshIn = true
 		case linkerdProxyContainerName:
+			has.Linkerd = true
+		}
+	}
+	for _, ctr := range pod.Spec.InitContainers {
+		if ctr.Name == linkerdProxyContainerName && ctr.RestartPolicy != nil && *ctr.RestartPolicy == corev1.ContainerRestartPolicyAlways {
 			has.Linkerd = true
 		}
 	}

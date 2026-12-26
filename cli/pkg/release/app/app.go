@@ -8,6 +8,7 @@ import (
 
 	"github.com/beclab/Olares/cli/pkg/common"
 	"github.com/beclab/Olares/cli/pkg/core/util"
+	"github.com/beclab/Olares/cli/pkg/release/traffic"
 )
 
 type Manager struct {
@@ -25,6 +26,12 @@ func NewManager(olaresRepoRoot, distPath string) *Manager {
 func (m *Manager) Package() error {
 	modules := []string{"apps", "framework", "daemon", "infrastructure", "platform", "vendor"}
 	buildTemplate := "build/base-package"
+
+	if src, err := os.Stat(buildTemplate); err != nil {
+		return err
+	} else if dst, e := os.Stat(m.distPath); e == nil && os.SameFile(src, dst) {
+		return fmt.Errorf("package output cannot replace the build template")
+	}
 
 	// Copy template files
 	if err := util.CopyDirectory(buildTemplate, m.distPath); err != nil {
@@ -47,6 +54,13 @@ func (m *Manager) Package() error {
 		if err := m.packageModule(mod); err != nil {
 			return err
 		}
+	}
+
+	if err := traffic.Package(m.olaresRepoRoot, m.distPath); err != nil {
+		return err
+	}
+	if err := m.packageLinkerd(); err != nil {
+		return err
 	}
 
 	// Package launcher and GPU
@@ -92,8 +106,11 @@ func (m *Manager) packageModule(mod string) error {
 
 		// Package user app charts
 		chartPath := filepath.Join(path, "config/user/helm-charts")
-		if err := util.CopyDirectoryIfExists(chartPath, filepath.Join(m.distPath, "wizard/config/apps")); err != nil {
-			return err
+		// The retired tenant proxy still has Helm metadata, but no chart.
+		if path != filepath.Join(m.olaresRepoRoot, "framework/system-server/.olares") {
+			if err := util.CopyDirectoryIfExists(chartPath, filepath.Join(m.distPath, "wizard/config/apps")); err != nil {
+				return err
+			}
 		}
 
 		// Package cluster CRDs
@@ -112,6 +129,30 @@ func (m *Manager) packageModule(mod string) error {
 	})
 
 	return err
+}
+
+func (m *Manager) packageLinkerd() error {
+	src := filepath.Join(m.olaresRepoRoot, "framework/app-gateway/.olares/config/linkerd")
+	config := filepath.Join(m.distPath, "wizard/config")
+	if err := util.CopyDirectory(src, filepath.Join(config, "linkerd")); err != nil {
+		return err
+	}
+	// Match build/package.sh when a wizard is extracted over a previous release.
+	files, err := filepath.Glob(filepath.Join(src, "templates", "linkerd-*.yaml"))
+	if err != nil {
+		return err
+	}
+	ignore, err := os.OpenFile(filepath.Join(config, "os-framework/.helmignore"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0644)
+	if err != nil {
+		return err
+	}
+	for _, file := range files {
+		if _, err := fmt.Fprintf(ignore, "\ntemplates/deploy/%s\n", filepath.Base(file)); err != nil {
+			ignore.Close()
+			return err
+		}
+	}
+	return ignore.Close()
 }
 
 func (m *Manager) packageLauncher() error {

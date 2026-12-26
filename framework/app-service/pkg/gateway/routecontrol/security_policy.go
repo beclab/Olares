@@ -3,6 +3,7 @@ package routecontrol
 import (
 	"context"
 	"fmt"
+	"os"
 	"reflect"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -104,7 +105,10 @@ func desiredSharedRouteSecurityPolicy(srr *srrv1alpha1.SharedRouteRegistry) *uns
 							},
 						},
 						"remoteJWKS": map[string]any{
-							"uri": CallerJWTJWKSURI,
+							// Match the API server's defaults before the strict
+							// read-back check that gates backend attachment.
+							"uri":           CallerJWTJWKSURI,
+							"cacheDuration": "300s",
 							"backendRefs": []any{
 								map[string]any{
 									"group":     "",
@@ -112,6 +116,7 @@ func desiredSharedRouteSecurityPolicy(srr *srrv1alpha1.SharedRouteRegistry) *uns
 									"name":      CallerJWTJWKSServiceName,
 									"namespace": CallerJWTJWKSServiceNamespace,
 									"port":      int64(CallerJWTJWKSServicePort),
+									"weight":    int64(1),
 								},
 							},
 						},
@@ -138,6 +143,9 @@ func applySecurityPolicy(ctx context.Context, c client.Client, srr *srrv1alpha1.
 		return c.Create(ctx, desired)
 	case getErr != nil:
 		return getErr
+	}
+	if _, managed := os.LookupEnv("TRAFFIC_ENTRY_UID"); managed && (srr.UID == "" || !metav1.IsControlledBy(current, srr)) {
+		return fmt.Errorf("foreign shared JWT policy")
 	}
 	specChanged := !reflect.DeepEqual(current.Object["spec"], desired.Object["spec"])
 	metaChanged := mergeSecurityPolicyMetadata(current, desired)

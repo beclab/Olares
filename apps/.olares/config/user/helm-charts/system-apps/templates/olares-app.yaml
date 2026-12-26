@@ -1,3 +1,14 @@
+{{- $entry := lookup "v1" "ConfigMap" "os-framework" "olares-entry-release" -}}
+{{- if not $entry }}{{ fail "missing desktop Entry release" }}{{ end }}
+{{- $entryMeta := default dict $entry.metadata -}}
+{{- $access := lookup "v1" "Namespace" "" "os-app-access" -}}
+{{- $ref := default dict $entryMeta.annotations -}}
+{{- if or (not $access) $access.metadata.deletionTimestamp (not $access.metadata.uid) $entryMeta.deletionTimestamp (ne (index $ref "access.olares.io/installation") $access.metadata.uid) (ne (index $ref "meta.helm.sh/release-name") "os-framework") (ne (index $ref "meta.helm.sh/release-namespace") "os-framework") -}}
+{{- fail "desktop Entry release does not belong to this installation" -}}
+{{- end -}}
+{{- if ne .Release.Namespace (printf "user-space-%s" .Values.bfl.username) }}
+{{- fail "desktop access requires the tenant namespace" }}
+{{- end }}
 {{- $namespace := printf "%s%s" "user-system-" .Values.bfl.username -}}
 {{- $userspacenamespace := printf "%s%s" "user-space-" .Values.bfl.username -}}
 {{- $zinc_files_secret := (lookup "v1" "Secret" $namespace "zinc-files-secrets") -}}
@@ -151,6 +162,15 @@ spec:
       port: 80
       targetPort: 86
 ---
+# Invalid sensitive requests must never fall through to the Settings SPA.
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: HTTPRouteFilter
+metadata:
+  name: settings-deny
+  namespace: {{ .Release.Namespace }}
+spec:
+  directResponse: {statusCode: 404}
+---
 apiVersion: v1
 kind: Service
 metadata:
@@ -208,6 +228,7 @@ spec:
     - protocol: TCP
       port: 80
       targetPort: 91
+      appProtocol: http
 ---
 apiVersion: v1
 kind: Service
@@ -252,19 +273,22 @@ spec:
         app: olares-app
         io.bytetrade.app: "true"
       annotations:
+        linkerd.io/inject: enabled
+        config.linkerd.io/proxy-enable-native-sidecar: "true"
+        config.linkerd.io/default-inbound-policy: cluster-authenticated
 {{ if .Values.telemetry }}
         instrumentation.opentelemetry.io/inject-nodejs: "olares-instrumentation"
-        instrumentation.opentelemetry.io/nodejs-container-names: "user-service"    
+        instrumentation.opentelemetry.io/nodejs-container-names: "user-service"
         instrumentation.opentelemetry.io/inject-nginx: "olares-instrumentation"
         instrumentation.opentelemetry.io/inject-nginx-container-names: "olares-app"
-{{ end }}        
+{{ end }}
     spec:
       priorityClassName: "system-cluster-critical"
       serviceAccountName: system-frontend
       initContainers:
         - args:
             - -it
-            - authelia-backend.user-system-{{ .Values.bfl.username }}:9091,infisical-service.user-system-{{ .Values.bfl.username }}:8080,system-server.user-system-{{ .Values.bfl.username }}:80,nats.user-system-{{ .Values.bfl.username }}:4222
+            - authelia-backend.os-framework:9091,nats.os-platform:4222
           image: owncloudci/wait-for:latest
           imagePullPolicy: IfNotPresent
           name: check-auth
@@ -273,13 +297,246 @@ spec:
           imagePullPolicy: IfNotPresent
           command:
             - /bin/sh
-            - -c
+            - -ec
             - |
-              cp -r /apps/* /www/
+              cp -R ./* "$1/"
+              # The bundled Vault site and Settings share the old Provider address.
+              # Redirect only the Vault site's public RPC to its authorized receiver.
+              awk '
+                $1 == "location" { rpc = ($2 == "/server" && $3 == "{") }
+                $1 == "}" { rpc = 0 }
+                rpc && $1 == "proxy_pass" && $2 == "http://vault:28080;" {
+                  print "        if ($uri !~ ^/server/?$) { return 404; }"
+                  print "        limit_except POST { deny all; }"
+                  print "        proxy_pass_request_headers off;"
+                  print "        proxy_set_header Content-Type $content_type;"
+                  print "        proxy_set_header l5d-require-id bfl-vault.os-framework.serviceaccount.identity.os-mesh.cluster.local;"
+                  print "        proxy_pass http://vault-server.os-framework.svc.cluster.local:3000;"
+                  changed++
+                  next
+                }
+                { print }
+                END { if (changed != 1) { print "Unexpected Vault frontend RPC configuration" > "/dev/stderr"; exit 1 } }
+              ' nginxs/vault.conf > "$1/nginxs/vault.conf"
+              # These image-owned sites also contain unrelated business routes.
+              # Drop retired locations or replace their action after verifying the image contract.
+              replace_location() {
+                conf="$dest/nginxs/$1"
+                awk -v path="$2" -v upstream="$3" -v action="${4:-}" '
+                  $1 == "location" && (($2 == path && $3 == "{") ||
+                                       ($2 == "^~" && $3 == path && $4 == "{")) {
+                    if (inside) exit 1
+                    inside = 1
+                    count++
+                    if (action != "") print "    location ^~ " path " { " action " }"
+                    next
+                  }
+                  inside && $1 == "}" { inside = 0; next }
+                  inside {
+                    if ($1 == "proxy_pass" && $2 == upstream) matched++
+                    else if ($1 == "proxy_pass" || $1 == "location" || /[{]/) exit 1
+                    next
+                  }
+                  { print }
+                  END { if (inside || count != 1 || matched != 1) exit 1 }
+                ' "$conf" > "$conf.staged" || { echo "Unexpected frontend location $1 $2" >&2; return 1; }
+                mv "$conf.staged" "$conf"
+              }
+              dest=$1
+              replace_location settings.conf /apis/backup 'http://BackupServer;' 'proxy_pass http://127.0.0.1:3010/monitoring$request_uri;'
+              # Remove the image's obsolete Settings proxies without installing replacements.
+              replace_location settings.conf /admin/permission/ 'http://InfisicalServer;'
+              replace_location settings.conf /admin/secret/ 'http://InfisicalServer;'
+              replace_location settings.conf /vault 'http://vault:28080;'
+              replace_location dashboard-control-hub.conf /middleware 'http://Middleware;' 'proxy_pass http://127.0.0.1:3010/monitoring$request_uri;'
+              # Reach user-service directly. A detour through settings-service would replace
+              # the gateway identity with this Pod's own.
+              local_api='proxy_pass http://127.0.0.1:3010; proxy_set_header Host $host; proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for; proxy_set_header X-Forwarded-Host $host; add_header X-Frame-Options SAMEORIGIN; add_header Access-Control-Allow-Headers "access-control-allow-headers,access-control-allow-methods,access-control-allow-origin,content-type,x-auth,x-unauth-error,x-authorization";'
+              replace_location desktop.conf /api/device 'http://settings-service;' "$local_api"' add_header Access-Control-Allow-Methods "PUT, GET, DELETE, POST, OPTIONS"; add_header Access-Control-Allow-Origin $http_origin; add_header Access-Control-Allow-Credentials true;'
+              replace_location vault.conf /api/cookie 'http://settings-service;' "$local_api"' client_max_body_size 32M; client_body_timeout 60s; proxy_request_buffering off; keepalive_timeout 75s; proxy_read_timeout 60s; proxy_send_timeout 60s;'
+              cat > "$dest/nginxs/market-proxy.inc" <<'NGINX'
+              # Linkerd supplies the gateway peer. Authelia supplies the session principal.
+              if ($http_l5d_client_id != "app-gateway-proxy.os-gateway.serviceaccount.identity.os-mesh.cluster.local") { return 403; }
+              if ($http_x_bfl_user != {{ .Values.bfl.username | quote }}) { return 403; }
+              proxy_pass_request_headers off;
+              proxy_set_header X-Bfl-User $http_x_bfl_user;
+              proxy_set_header Content-Type $content_type;
+              proxy_set_header X-Olares-User-Assertion $http_x_olares_user_assertion;
+              rewrite ^/market-backend(/app-store/.*)$ $1 break;
+              proxy_set_header l5d-require-id market-sa.os-framework.serviceaccount.identity.os-mesh.cluster.local;
+              proxy_pass http://market-user.os-framework.svc.cluster.local:81;
+              NGINX
+              replace_location market.conf /app-store/ 'http://AppstoreBackendServer;' 'include /etc/nginx/market-desktop.inc;'
+              # Static upstreams are resolved on nginx startup, even without a live location.
+              retire_upstream() {
+                conf="$dest/nginxs/$1"
+                awk -v name="$2" -v endpoint="$3;" '
+                  $1 == "upstream" && $2 == name && $3 == "{" {
+                    if (getline <= 0 || $1 != "server" || $2 != endpoint || NF != 2) exit 1
+                    if (getline <= 0 || $1 != "}" || NF != 1) exit 1
+                    next
+                  }
+                  { print }
+                ' "$conf" > "$conf.staged"
+                mv "$conf.staged" "$conf"
+                if grep -F -e "$2" -e "$3" "$dest"/nginxs/*.conf >/dev/null; then
+                  echo "Unexpected reference to retired $2 upstream" >&2
+                  return 1
+                fi
+              }
+              retire_upstream market.conf AppstoreBackendServer market:28080
+              retire_upstream settings.conf BackupServer backup:28080
+              retire_upstream settings.conf InfisicalServer infisical:28080
+              retire_upstream dashboard-control-hub.conf Middleware middleware:28080
+
+              monitor_site() {
+                conf="$dest/nginxs/$1"
+                awk -v name="$2" -v upstream="http://$2;" '
+                  $1 == "upstream" && $2 == name && $3 == "{" {
+                    if (getline <= 0 || $1 != "server" || $2 != "monitoring:28080;" || NF != 2) exit 1
+                    if (getline <= 0 || $1 != "}" || NF != 1) exit 1
+                    removed++
+                    next
+                  }
+                  $1 == "proxy_pass" && $2 == upstream && NF == 2 {
+                    print "        proxy_pass http://127.0.0.1:3010/monitoring$request_uri;"
+                    replaced++
+                    next
+                  }
+                  { print }
+                  END { if (removed != 1 || replaced < 1) exit 1 }
+                ' "$conf" > "$conf.staged" || { echo "Unexpected Monitoring upstream in $1" >&2; return 1; }
+                mv "$conf.staged" "$conf"
+              }
+              monitor_site desktop.conf DesktopMonitoringServer
+              monitor_site settings.conf SettingsServer_Monitoring
+              monitor_site dashboard-control-hub.conf SettingsServer
+              # The frontend no longer ships Files API locations. In Mesh mode the
+              # gateway sends these requests to the tenant site instead of a Provider.
+              cat > "$dest/nginxs/files-proxy.inc" <<'NGINX'
+              if ($http_l5d_client_id != "app-gateway-proxy.os-gateway.serviceaccount.identity.os-mesh.cluster.local") { return 403; }
+              proxy_set_header X-Olares-Files-Entry $files_entry;
+              proxy_set_header X-Bfl-User $http_x_bfl_user;
+              proxy_set_header X-Olares-User-Assertion $http_x_olares_user_assertion;
+              proxy_set_header X-Forwarded-Host $host;
+              proxy_set_header X-Real-IP $remote_addr;
+              proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+              proxy_set_header l5d-client-id "";
+              proxy_set_header l5d-dst-override "";
+              proxy_set_header l5d-require-id files-server.os-framework.serviceaccount.identity.os-mesh.cluster.local;
+              proxy_http_version 1.1;
+              proxy_request_buffering off;
+              proxy_buffering off;
+              add_header Accept-Ranges bytes;
+              proxy_pass http://files-user.os-framework:8190;
+              NGINX
+              cat > "$dest/nginxs/files-owner.inc" <<'NGINX'
+              if ($http_x_bfl_user != {{ .Values.bfl.username | quote }}) { return 403; }
+              include conf.d/files-proxy.inc;
+              NGINX
+
+              # Keep the original URI, including /seahub/. Only the receiver strips
+              # that prefix. Public Share keeps its own three locations and limits.
+              hub='include conf.d/files-owner.inc; client_max_body_size 2000M; keepalive_timeout 75s;'
+              replace_location desktop.conf /seahub/ 'http://seafile/;' "set \$files_entry desktop; $hub"
+              replace_location files.conf /seahub/ 'http://seafile/;' "set \$files_entry private; $hub"
+              share='set $files_entry share; include conf.d/files-proxy.inc; client_max_body_size 4000M; client_body_timeout 600s; keepalive_timeout 750s; proxy_read_timeout 600s; proxy_send_timeout 600s;'
+              replace_location share.conf /api 'http://files:28080;' "$share"
+              replace_location share.conf /upload 'http://files:28080;' "$share"
+              replace_location share.conf /videos 'http://files:28080/videos;' "$share"
+
+              # Insert before image regex locations so preview images never resolve
+              # as static assets. Leave unrelated Settings methods with user-service.
+              add_site_routes() {
+                conf="$dest/nginxs/$1.conf"
+                routes="$3" awk -v port="$2;" '
+                  { print }
+                  $1 == "listen" {
+                    if ($2 != port || ++seen != 1) exit 1
+                    print ENVIRON["routes"]
+                  }
+                  END { if (seen != 1) exit 1 }
+                ' "$conf" > "$conf.staged" || { echo "Unexpected $1 listener" >&2; return 1; }
+                mv "$conf.staged" "$conf"
+              }
+              add_site_routes files 88 '
+                  location ~ ^/(api/|upload/|videos/|seafhttp/|provider/|share_link) {
+                      set $files_entry private;
+                      include conf.d/files-owner.inc;
+                      client_max_body_size 4000M;
+                      client_body_timeout 600s;
+                      proxy_read_timeout 1800s;
+                      proxy_send_timeout 1800s;
+                  }'
+              add_site_routes settings 86 '
+                  error_page 418 = @files_read;
+                  if ($files_settings_read) { return 418; }
+                  location @files_read {
+                      set $files_entry settings;
+                      include conf.d/files-owner.inc;
+                  }'
+
+              # Only Market accepts chart uploads. Match the backend body and timeout limits.
+              add_site_routes market 90 '
+                  location = /app-store/api/v2/apps/upload {
+                      if ($request_method != POST) { return 405; }
+                      if ($market_upload_origin = 0) { return 403; }
+                      if ($market_upload_form = 0) { return 415; }
+                      client_max_body_size 75m;
+                      proxy_http_version 1.1;
+                      proxy_request_buffering off;
+                      proxy_read_timeout 600s;
+                      proxy_send_timeout 600s;
+                      include conf.d/market-proxy.inc;
+                  }'
+
+              # Desktop and Settings use the market-backend mount for catalog and app requests.
+              # Preserve the site's other Market handlers and their permissions.
+              for site in desktop settings; do
+                conf="$dest/nginxs/$site.conf"
+                [ -f "$conf" ] || continue
+                awk '
+                  $1 == "location" && $2 == "/market-backend" && $3 == "{" {
+                    print "    location @desktop_market { include /etc/nginx/market-desktop.inc; }"
+                    n = split("data hash state statesimple pages categories search", names, " ")
+                    for (i = 1; i <= n; i++) {
+                      print "    location = /market-backend/app-store/api/v2/market/" names[i] " { include /etc/nginx/market-desktop.inc; }"
+                    }
+                    print
+                    print "        error_page 418 = @desktop_market;"
+                    print "        if ($market_desktop_allowed) { return 418; }"
+                    next
+                  }
+                  { print }
+                ' "$conf" > "$conf.staged"
+                mv "$conf.staged" "$conf"
+              done
+              if grep -E '(^|[[:space:]/])(monitoring|vault|infisical|files):28080' "$dest"/nginxs/*.conf >/dev/null; then
+                echo 'Unexpected tenant Provider upstream' >&2
+                exit 1
+              fi
+            - olares-app-init
+            - /www
+          workingDir: /apps
           volumeMounts:
             - mountPath: /www
               name: www-dir
-       
+
+        - name: check-desktop-access
+          image: beclab/app-service@sha256:fe7f0d086f73c842d00424d4965a7d03f90b3b843aa893357e304bc34488301c
+          imagePullPolicy: IfNotPresent
+          command: ["/wait-access", "desktop"]
+          env:
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+          securityContext:
+            runAsNonRoot: true
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
       containers:
         - name: olares-app
           image: beclab/docker-nginx-headers-more:ubuntu-v0.1.0
@@ -312,6 +569,9 @@ spec:
               mountPath: /etc/nginx/nginx.conf
               subPath: nginx.conf
             - name: olares-app-nginx-config
+              mountPath: /etc/nginx/market-desktop.inc
+              subPath: market-desktop.inc
+            - name: olares-app-nginx-config
               mountPath: /etc/nginx/conf.d/headscale.conf
               subPath: headscale.conf
           env:
@@ -332,7 +592,7 @@ spec:
                 fieldRef:
                   fieldPath: status.podIP
             - name: NATS_HOST
-              value: nats.user-system-{{ .Values.bfl.username }}
+              value: nats.os-platform
             - name: NATS_PORT
               value: '4222'
             - name: NATS_USERNAME
@@ -342,7 +602,7 @@ spec:
             - name: NATS_SUBJECT
               value: os.files-notify
             - name: apiServerURL
-              value: http://bfl.{{ .Release.Namespace }}:8080
+              value: http://bfl.{{ .Release.Namespace }}:80
             - name: NATS_USERNAME_USERSERVICE
               value: user-service-{{ .Values.bfl.username }}
             - name: NATS_PASSWORD_USERSESRVICE
@@ -365,13 +625,34 @@ spec:
             - name: NATS_SUBJECT_VAULT
               value: os.vault.{{ .Values.bfl.username}}
         - name: user-service
-          image: beclab/user-service:v0.2.16
+          volumeMounts:
+            - name: vault-identity
+              mountPath: /var/run/olares/vault
+              readOnly: true
+          image: beclab/user-service@sha256:5517f1c2eb520843291efd4237d179db5430fad9be7a4c4e46c24e5f5218e8f0
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 3000
+            - name: market-launch
+              containerPort: 3011
+              protocol: TCP
           env:
             - name: DEV_MODE
               value: ''
+
+            - name: TRAFFIC_MARKET_OPEN
+              value: "true"
+            - name: TRAFFIC_DESKTOP_READ
+              value: "true"
+            - name: OLARES_DESKTOP_MESH_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.labels['linkerd.io/control-plane-ns']
+            - name: OLARES_DESKTOP_SECRETS_URL
+              value: "http://infisical-service.os-protected:8080"
+            - name: OLARES_DESKTOP_BFL_URL
+              value: {{ printf "http://bfl.%s:80" $userspacenamespace | quote }}
+
             - name: MY_NAME
               value: '{{ .Values.bfl.username }}'
             - name: NODE_IP
@@ -381,9 +662,9 @@ spec:
             - name: TERMINUSD_HOST
               value: master-node:18088
             - name: APP_SERVICE_SERVICE_HOST
-              value: app-service.user-system-{{ .Values.bfl.username }}
+              value: app-service.os-framework
             - name: APP_SERVICE_SERVICE_PORT
-              value: '28080'
+              value: '6755'
             - name: APP_SERVICE_CHAIN_ID
               value: '10'
             - name: APP_SERVICE_VERIFYING_CONTRACT
@@ -399,9 +680,9 @@ spec:
                   key: pg_password
                   name: user-service-secrets
             - name: DATABASE_URL
-              value: postgres://user_service_{{ .Values.bfl.username }}:$(DATABASE_PASSWORD)@citus-master-svc.user-system-{{ .Values.bfl.username }}/user_space_{{ .Values.bfl.username }}_user_service?sslmode=disable
+              value: postgres://user_service_{{ .Values.bfl.username }}:$(DATABASE_PASSWORD)@citus-0.citus-headless.os-platform/user_space_{{ .Values.bfl.username }}_user_service?sslmode=disable
             - name: NATS_HOST
-              value: nats.user-system-{{ .Values.bfl.username }}
+              value: nats.os-platform
             - name: NATS_PORT
               value: '4222'
             - name: NATS_USERNAME_USERSERVICE
@@ -437,10 +718,17 @@ spec:
                   key: redis_password
                   name: user-service-secrets
             - name: REDIS_HOST
-              value: redis-cluster-proxy.user-system-{{ .Values.bfl.username }}
+              value: redis-cluster-proxy.os-platform
             - name: REDIS_PORT
               value: '6379'
       volumes:
+        - name: vault-identity
+          projected:
+            sources:
+              - serviceAccountToken:
+                  path: token
+                  audience: settings-secrets.os-protected
+                  expirationSeconds: 600
         - name: userspace-dir
           hostPath:
             type: Directory
@@ -451,7 +739,7 @@ spec:
           hostPath:
             type: Directory
             path: '{{ .Values.userspace.userData }}'
-        
+
         - name: uploads-temp
           hostPath:
             type: DirectoryOrCreate
@@ -482,6 +770,8 @@ spec:
             items:
               - key: nginx.conf
                 path: nginx.conf
+              - key: market-desktop.inc
+                path: market-desktop.inc
               - key: headscale.conf
                 path: headscale.conf
 
@@ -614,22 +904,7 @@ metadata:
   namespace: {{ .Release.Namespace }}
 spec:
   type: ExternalName
-  externalName: vault-server.user-system-{{ .Values.bfl.username }}.svc.cluster.local
-  ports:
-    - protocol: TCP
-      port: 3000
-      targetPort: 3000
-
----
-apiVersion: v1
-kind: Service
-metadata:
-  name: vault-server
-  namespace: user-system-{{ .Values.bfl.username }}
-spec:
-  type: ClusterIP
-  selector:
-    app: systemserver
+  externalName: vault-server.os-framework.svc.cluster.local
   ports:
     - protocol: TCP
       port: 3000
@@ -706,8 +981,41 @@ data:
         ''      close;
         }
 
+        map "$request_method:$uri" $files_settings_read {
+            default 0;
+            ~^(GET|HEAD):/api/(resources|preview)/ 1;
+        }
+        # Multipart forms can cross origins without a preflight. HTTP LAN clients may omit Fetch Metadata.
+        map "$http_sec_fetch_site:$http_origin:$http_host" $market_upload_origin {
+            default 0;
+            "~*^(?:same-origin|):https?://([a-z0-9.-]+(?::[0-9]+)?):\1$" 1;
+        }
+        map $http_content_type $market_upload_form {
+            default 0;
+            "~*^multipart/form-data *; *boundary=(?:[a-z0-9._-]+|\"[a-z0-9._-]+\")$" 1;
+        }
+        map "$request_method:$uri" $market_desktop_allowed {
+            default 0;
+            ~^GET:(/market-backend)?/app-store/api/v2/market/(data|hash|state|statesimple|pages|categories|search)$ 1;
+            ~^GET:(/market-backend)?/app-store/api/v2/settings/(system-status|market-settings|market-source)$ 1;
+            ~^POST:(/market-backend)?/app-store/api/v2/apps$ 1;
+            ~^POST:(/market-backend)?/app-store/api/v2/apps/(resume|stop|restart)$ 1;
+            ~^POST:(/market-backend)?/app-store/api/v2/apps/[a-z0-9]([a-z0-9-]*[a-z0-9])?/(install|clone|bindings/validate)$ 1;
+            ~^DELETE:(/market-backend)?/app-store/api/v2/apps/[a-z0-9]([a-z0-9-]*[a-z0-9])?(/install)?$ 1;
+            ~^PUT:(/market-backend)?/app-store/api/v2/apps/[a-z0-9]([a-z0-9-]*[a-z0-9])?/upgrade$ 1;
+        }
+        map "$request_method:$http_content_type" $market_desktop_json {
+            default 0;
+            ~^GET: 1;
+            "~*^(POST|PUT|DELETE):application/json( *;.*)?$" 1;
+        }
         include /etc/nginx/conf.d/*.conf;
     }
+  market-desktop.inc: |-
+    if ($market_desktop_allowed = 0) { return 403; }
+    if ($market_desktop_json = 0) { return 415; }
+    proxy_read_timeout 75s;
+    include conf.d/market-proxy.inc;
   headscale.conf: |-
     server {
         listen 85;
@@ -834,3 +1142,17 @@ spec:
     - protocol: TCP
       port: 8080
       targetPort: 8080
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: market-open
+  namespace: {{ .Release.Namespace }}
+spec:
+  selector:
+    app: olares-app
+  ports:
+    - name: http-market
+      port: 3010
+      targetPort: 3011

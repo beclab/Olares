@@ -4,20 +4,17 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"reflect"
+	"strings"
+	"sync"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/constants"
+	"github.com/beclab/Olares/framework/app-service/pkg/gateway/callerjwt"
+	"github.com/beclab/Olares/framework/app-service/pkg/gateway/meshinagent"
 
 	"github.com/prometheus/client_golang/prometheus"
 	corev1 "k8s.io/api/core/v1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
-
-// labelTLSReplica mirrors routecontrol's per-viewer TLS replica Secret label
-// key. The owning constant lives in pkg/gateway/routecontrol (unexported, in a
-// guarded file), so the value is restated here as the single string source for
-// the mount guard; the two must stay byte-equal.
-const labelTLSReplica = "gateway.olares.io/tls-replica"
 
 // Admission deny error codes surfaced to the user (status message) and runbook.
 const (
@@ -88,48 +85,20 @@ func hashCallerNamespace(ns string) string {
 	return hex.EncodeToString(sum[:8])
 }
 
-// ValidateTLSReplicaMount enforces that any volume referencing a tls-replica
-// private-key Secret is mounted only by the platform-injected d2 sidecar.
-//
-// requirement: WI-T1-8 §2.2 — a tls-replica=true Secret may be consumed only by
-// the olares-d2-sidecar container via the olares-d2-certs volume; any reference
-// by another container (raw secret or projected source) is a cross-tenant
-// private-key bypass and is denied.
-//
-// behavior: fail-closed — a Secret label lookup API error denies admission
-// (private-key red line over availability). Pods with no tls-replica volume take
-// an allow fast path. Returns (allowed, errorCode); errorCode is empty on allow.
-func (wh *Webhook) ValidateTLSReplicaMount(ctx context.Context, pod *corev1.Pod, namespace string) (bool, string) {
-	hasReplicaVolume := false
+// The issuer and replica controller own these names, including before the
+// optional Secrets exist. Never fetch credentials to evaluate Pod admission.
+func meshCredential(name string) bool {
+	return name == callerjwt.AppJWTSecretName || name == meshinagent.CertsVolumeName ||
+		strings.HasPrefix(name, constants.MeshInTLSSecretNamePrefix)
+}
 
-	for _, vol := range pod.Spec.Volumes {
-		secretNames := referencedSecretNames(vol)
-		if len(secretNames) == 0 {
-			continue
-		}
-		isReplica := false
-		for _, secretName := range secretNames {
-			ok, err := wh.secretIsTLSReplica(ctx, namespace, secretName)
-			if err != nil {
-				recordTLSReplicaMountDenied(namespace, tlsReplicaDenyReasonLabelLookupFailed)
-				return false, codeTLSReplicaLabelLookupFail
-			}
-			if ok {
-				isReplica = true
-			}
-		}
-		if !isReplica {
-			continue
-		}
-		hasReplicaVolume = true
-
-		if !isLegitMeshInReplicaVolume(pod, vol.Name) {
-			recordTLSReplicaMountDenied(namespace, tlsReplicaDenyReasonNonD2Container)
-			return false, codeTLSReplicaMountDenied
-		}
+func (wh *Webhook) ValidateTLSReplicaMount(_ context.Context, pod *corev1.Pod, namespace string) (bool, string) {
+	used, valid := validMeshCredentials(&pod.Spec)
+	if !valid {
+		recordTLSReplicaMountDenied(namespace, tlsReplicaDenyReasonNonD2Container)
+		return false, codeTLSReplicaMountDenied
 	}
-
-	if hasReplicaVolume {
+	if used {
 		recordTLSReplicaMountValidated(tlsReplicaAllowResultD2)
 	} else {
 		recordTLSReplicaMountValidated(tlsReplicaAllowResultNoReplica)
@@ -137,54 +106,160 @@ func (wh *Webhook) ValidateTLSReplicaMount(ctx context.Context, pod *corev1.Pod,
 	return true, ""
 }
 
-// referencedSecretNames collects every Secret name a volume references, covering
-// both raw Secret volumes and projected sources.
-func referencedSecretNames(vol corev1.Volume) []string {
-	var names []string
-	if vol.Secret != nil && vol.Secret.SecretName != "" {
-		names = append(names, vol.Secret.SecretName)
+func credentialEnv(c *corev1.Container) bool {
+	for _, e := range c.Env {
+		if e.ValueFrom != nil && e.ValueFrom.SecretKeyRef != nil && meshCredential(e.ValueFrom.SecretKeyRef.Name) {
+			return true
+		}
 	}
-	if vol.Projected != nil {
-		for _, src := range vol.Projected.Sources {
-			if src.Secret != nil && src.Secret.Name != "" {
-				names = append(names, src.Secret.Name)
+	for _, e := range c.EnvFrom {
+		if e.SecretRef != nil && meshCredential(e.SecretRef.Name) {
+			return true
+		}
+	}
+	return false
+}
+
+// The API still accepts legacy inline volume sources with local Secret references.
+func protectedStorageSecret(v *corev1.Volume) bool {
+	protected := func(r *corev1.LocalObjectReference) bool { return r != nil && meshCredential(r.Name) }
+	return v.CSI != nil && protected(v.CSI.NodePublishSecretRef) ||
+		v.AzureFile != nil && meshCredential(v.AzureFile.SecretName) ||
+		v.CephFS != nil && protected(v.CephFS.SecretRef) ||
+		v.Cinder != nil && protected(v.Cinder.SecretRef) ||
+		v.FlexVolume != nil && protected(v.FlexVolume.SecretRef) ||
+		v.ISCSI != nil && protected(v.ISCSI.SecretRef) ||
+		v.RBD != nil && protected(v.RBD.SecretRef) ||
+		v.ScaleIO != nil && protected(v.ScaleIO.SecretRef) ||
+		v.StorageOS != nil && protected(v.StorageOS.SecretRef)
+}
+
+// A credential may only be a direct volume belonging to the canonical agent.
+// Validate the final object, including edits made after the injector ran.
+func validMeshCredentials(spec *corev1.PodSpec) (used, valid bool) {
+	var jwt, certs, hosts bool
+	for i := range spec.Volumes {
+		v := &spec.Volumes[i]
+		if v.Projected != nil {
+			for _, p := range v.Projected.Sources {
+				if p.Secret != nil && meshCredential(p.Secret.Name) {
+					return true, false
+				}
+			}
+		}
+		if protectedStorageSecret(v) {
+			return true, false
+		}
+		if v.Name == meshinagent.HostsVolumeName && v.ConfigMap != nil {
+			want := meshinagent.SharedHostsVolume()
+			want.ConfigMap.DefaultMode = v.ConfigMap.DefaultMode
+			hosts = reflect.DeepEqual(*v, want)
+		}
+		if v.Secret == nil || !meshCredential(v.Secret.SecretName) {
+			continue
+		}
+		s := v.Secret
+		if len(s.Items) != 0 || s.Optional == nil || !*s.Optional {
+			return true, false
+		}
+		switch {
+		case s.SecretName == callerjwt.AppJWTSecretName && v.Name == meshinagent.JWTSecretVolumeName:
+			jwt = true
+		case s.SecretName != callerjwt.AppJWTSecretName && v.Name == meshinagent.CertsVolumeName:
+			certs = true
+		default:
+			return true, false
+		}
+	}
+	for _, r := range spec.ImagePullSecrets {
+		if meshCredential(r.Name) {
+			return true, false
+		}
+	}
+	var agent *corev1.Container
+	for i := range spec.Containers {
+		c := &spec.Containers[i]
+		if credentialEnv(c) {
+			return true, false
+		}
+		if c.Name == meshinagent.ContainerName {
+			agent = c
+		}
+	}
+	for i := range spec.InitContainers {
+		c := &spec.InitContainers[i]
+		if credentialEnv(c) || c.Name == meshinagent.ContainerName {
+			return true, false
+		}
+	}
+	for i := range spec.EphemeralContainers {
+		c := (*corev1.Container)(&spec.EphemeralContainers[i].EphemeralContainerCommon)
+		if credentialEnv(c) {
+			return true, false
+		}
+		for _, m := range c.VolumeMounts {
+			if m.Name == meshinagent.JWTSecretVolumeName || m.Name == meshinagent.CertsVolumeName {
+				return true, false
 			}
 		}
 	}
-	return names
-}
-
-// secretIsTLSReplica reports whether the named Secret carries tls-replica=true.
-// A missing Secret is not a replica (skip); any other API error is returned so
-// the caller can fail closed.
-func (wh *Webhook) secretIsTLSReplica(ctx context.Context, namespace, name string) (bool, error) {
-	secret, err := wh.kubeClient.CoreV1().Secrets(namespace).Get(ctx, name, metav1.GetOptions{})
-	if err != nil {
-		if apierrors.IsNotFound(err) {
-			return false, nil
-		}
-		return false, err
+	if !jwt && !certs {
+		return false, true
 	}
-	return secret.Labels[labelTLSReplica] == "true", nil
+	if !jwt || certs == meshinagent.HTTPOnly() || !hosts || agent == nil || spec.ShareProcessNamespace != nil && *spec.ShareProcessNamespace {
+		return true, false
+	}
+	pod := &corev1.Pod{Spec: *spec}
+	return true, (!certs || isLegitMeshInReplicaVolume(pod, meshinagent.CertsVolumeName)) &&
+		isLegitMeshInReplicaVolume(pod, meshinagent.JWTSecretVolumeName) && trustedAgent(*agent)
 }
 
-// isLegitMeshInReplicaVolume reports whether a tls-replica-bearing volume is the
-// platform-injected d2 cert volume mounted exclusively by the d2 sidecar
-// (decision A: source type agnostic; discriminator is volume name + mounters).
+// Process configuration is immutable. Render the embedded NGINX script only once.
+var credentialAgent = sync.OnceValue(meshinagent.ContainerSpec)
+var httpCredentialAgent = sync.OnceValue(meshinagent.ContainerSpec)
+
+// Compare the executable and inputs, not just the container name. Account
+// for API defaulting and the read-only service-account mount.
+func trustedAgent(c corev1.Container) bool {
+	render := credentialAgent
+	if meshinagent.HTTPOnly() {
+		render = httpCredentialAgent
+	}
+	want := render()
+	if len(c.VolumeMounts) == len(want.VolumeMounts)+1 {
+		m := c.VolumeMounts[len(want.VolumeMounts)]
+		if !m.ReadOnly || m.MountPath != "/var/run/secrets/kubernetes.io/serviceaccount" || !strings.HasPrefix(m.Name, "kube-api-access-") {
+			return false
+		}
+		c.VolumeMounts = c.VolumeMounts[:len(want.VolumeMounts)]
+	}
+	if c.TerminationMessagePath != "" && c.TerminationMessagePath != "/dev/termination-log" {
+		return false
+	}
+	return c.Image == want.Image && reflect.DeepEqual(c.Command, want.Command) && len(c.Args) == 0 &&
+		c.WorkingDir == "" && reflect.DeepEqual(c.Env, want.Env) && len(c.EnvFrom) == 0 &&
+		reflect.DeepEqual(c.VolumeMounts, want.VolumeMounts) && len(c.VolumeDevices) == 0 &&
+		reflect.DeepEqual(c.SecurityContext, want.SecurityContext) && c.Lifecycle == nil &&
+		c.LivenessProbe == nil && c.StartupProbe == nil && c.ReadinessProbe == nil
+}
+
 func isLegitMeshInReplicaVolume(pod *corev1.Pod, volumeName string) bool {
-	if volumeName != constants.MeshInCertsVolumeName {
+	if volumeName != constants.MeshInCertsVolumeName && volumeName != meshinagent.JWTSecretVolumeName {
 		return false
 	}
 	mounted := false
-	for _, c := range append(append([]corev1.Container{}, pod.Spec.InitContainers...), pod.Spec.Containers...) {
-		for _, vm := range c.VolumeMounts {
-			if vm.Name != volumeName {
-				continue
+	for _, list := range [][]corev1.Container{pod.Spec.InitContainers, pod.Spec.Containers} {
+		for i := range list {
+			c := &list[i]
+			for _, vm := range c.VolumeMounts {
+				if vm.Name != volumeName {
+					continue
+				}
+				if c.Name != constants.MeshInAgentContainerName {
+					return false
+				}
+				mounted = true
 			}
-			if c.Name != constants.MeshInAgentContainerName {
-				return false
-			}
-			mounted = true
 		}
 	}
 	return mounted

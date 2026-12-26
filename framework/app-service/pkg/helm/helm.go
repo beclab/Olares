@@ -16,6 +16,7 @@ import (
 	"helm.sh/helm/v3/pkg/getter"
 	"helm.sh/helm/v3/pkg/postrender"
 	"helm.sh/helm/v3/pkg/release"
+	"k8s.io/cli-runtime/pkg/genericclioptions"
 	"k8s.io/client-go/rest"
 	ctrl "sigs.k8s.io/controller-runtime"
 )
@@ -40,8 +41,16 @@ func InitConfig(kubeConfig *rest.Config, namespace string) (*action.Configuratio
 	settings.SetNamespace(namespace)
 	helmDriver := os.Getenv("HELM_DRIVER")
 	settings.KubeAPIServer = kubeConfig.Host
-	settings.KubeToken = kubeConfig.BearerToken
-	settings.KubeInsecureSkipTLSVerify = true
+	// Use the same CA and rotating ServiceAccount token as the reconciler.
+	// Do not copy a long-lived controller's initial bearer into Helm flags.
+	flags, ok := settings.RESTClientGetter().(*genericclioptions.ConfigFlags)
+	if !ok {
+		return nil, nil, fmt.Errorf("unexpected Helm Kubernetes client")
+	}
+	wrap := flags.WrapConfigFn
+	flags.WrapConfigFn = func(_ *rest.Config) *rest.Config {
+		return wrap(rest.CopyConfig(kubeConfig))
+	}
 
 	if err := actionConfig.Init(settings.RESTClientGetter(), namespace, helmDriver, debug); err != nil {
 		ctrl.Log.Error(err, "helm config init error")
@@ -152,7 +161,7 @@ func UpgradeReleaseChartsWithRenderer(ctx context.Context, actionConfig *action.
 	client.MaxHistory = 10
 	client.Recreate = false
 	client.ReuseValues = true
-	client.PostRenderer = renderer
+	client.PostRenderer = releaseRenderer(namespace, appName, renderer)
 
 	if err := reclaimPendingRelease(actionConfig, appName); err != nil {
 		return err
@@ -255,6 +264,7 @@ func runUpgrade(ctx context.Context, args []string, client *action.Upgrade, sett
 			}
 		}
 	}
+	client.PostRenderer = releaseRenderer(client.Namespace, args[0], client.PostRenderer)
 	return client.RunWithContext(ctx, args[0], chartRequested, vals)
 
 }
@@ -307,6 +317,7 @@ func runInstall(ctx context.Context, args []string, client *action.Install, sett
 		}
 	}
 
+	client.PostRenderer = releaseRenderer(client.Namespace, name, client.PostRenderer)
 	return client.RunWithContext(ctx, chartRequested, vals)
 }
 

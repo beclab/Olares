@@ -3,7 +3,9 @@ package apiserver
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net/http"
 	"sort"
 	"strconv"
 	"strings"
@@ -17,6 +19,7 @@ import (
 	"github.com/beclab/Olares/framework/app-service/pkg/constants"
 	"github.com/beclab/Olares/framework/app-service/pkg/images"
 	"github.com/beclab/Olares/framework/app-service/pkg/kubesphere"
+	"github.com/beclab/Olares/framework/app-service/pkg/users"
 	"github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/users/userspace"
@@ -36,6 +39,48 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
+
+func (h *Handler) systemDefaultInstall(req *restful.Request, resp *restful.Response) {
+	tenant := req.PathParameter("tenant")
+	owner, _ := req.Attribute(constants.UserContextAttribute).(string)
+	if tenant == "" || owner != tenant {
+		api.HandleForbidden(resp, req, errors.New("tenant does not match the application owner"))
+		return
+	}
+	app := req.PathParameter(ParamAppName)
+	listed, err := h.defaultAppListed(req.Request.Context(), app)
+	if err != nil {
+		api.HandleError(resp, req, err)
+		return
+	}
+	if !listed {
+		api.HandleForbidden(resp, req, errors.New("application is not a platform default"))
+		return
+	}
+	h.installV2(req, resp)
+}
+
+func (h *Handler) defaultAppListed(ctx context.Context, app string) (bool, error) {
+	if h.ctrlClient == nil || app == "" {
+		return false, errors.New("default application list is unavailable")
+	}
+	var cm corev1.ConfigMap
+	if err := h.ctrlClient.Get(ctx, types.NamespacedName{Namespace: "os-framework", Name: "market-default-apps"}, &cm); err != nil {
+		klog.Errorf("default application list lookup failed: %v", err)
+		return false, restful.ServiceError{Code: http.StatusServiceUnavailable, Message: "default application list is unavailable"}
+	}
+	return cm.Data[app] == "true", nil
+}
+
+func (h *Handler) systemStatus(req *restful.Request, resp *restful.Response) {
+	tenant := req.PathParameter("tenant")
+	owner, _ := req.Attribute(constants.UserContextAttribute).(string)
+	if tenant == "" || owner != tenant {
+		api.HandleForbidden(resp, req, errors.New("tenant does not match the application owner"))
+		return
+	}
+	h.status(req, resp)
+}
 
 func (h *Handler) status(req *restful.Request, resp *restful.Response) {
 	app := req.PathParameter(ParamAppName)
@@ -59,6 +104,10 @@ func (h *Handler) status(req *restful.Request, resp *restful.Response) {
 			return
 		}
 		api.HandleError(resp, req, e)
+		return
+	}
+	if tenant := req.PathParameter("tenant"); tenant != "" && am.Spec.AppOwner != tenant {
+		api.HandleNotFound(resp, req, apierrors.NewNotFound(schema.GroupResource{Group: "app.bytetrade.io", Resource: "applicationmanagers"}, app))
 		return
 	}
 	now := metav1.Now()
@@ -255,12 +304,15 @@ func (h *Handler) allAppManagers(req *restful.Request, resp *restful.Response) {
 		if userspace.IsSysApp(am.Spec.AppName) {
 			continue
 		}
-		am.ManagedFields = make([]metav1.ManagedFieldsEntry, 0)
-		am.Annotations[api.AppTokenKey] = ""
-		am.Annotations[constants.ApplicationImageLabel] = ""
-		am.Spec.Config = ""
-		am.Status.OpRecords = make([]v1alpha1.OpRecord, 0)
-		ret = append(ret, *am.DeepCopy())
+		// Listers return shared informer objects used by the lifecycle runner.
+		view := am.DeepCopy()
+		view.ManagedFields = nil
+		delete(view.Annotations, api.AppTokenKey)
+		delete(view.Annotations, constants.ApplicationImageLabel)
+		delete(view.Annotations, "kubectl.kubernetes.io/last-applied-configuration")
+		view.Spec.Config = ""
+		view.Status.OpRecords = []v1alpha1.OpRecord{}
+		ret = append(ret, *view)
 	}
 	resp.WriteAsJson(ret)
 }
@@ -360,7 +412,7 @@ func (h *Handler) apps(req *restful.Request, resp *restful.Response) {
 				Appid:           appcfg.AppName(am.Spec.AppName).GetAppID(),
 				IsSysApp:        appcfg.AppName(am.Spec.AppName).IsSysApp(),
 				Namespace:       am.Spec.AppNamespace,
-				Owner:           owner,
+				Owner:           am.Spec.AppOwner,
 				Entrances:       appconfig.Entrances,
 				SharedEntrances: appconfig.SharedEntrances,
 				Ports:           appconfig.Ports,
@@ -411,7 +463,7 @@ func (h *Handler) apps(req *restful.Request, resp *restful.Response) {
 			marketSource := v.Spec.Settings["market_source"]
 			version := v.Spec.Settings["version"]
 
-			v.Spec.Settings = a.Spec.Settings
+			v.Spec.Settings = a.EffectiveSettings(owner)
 			if v.Spec.Settings == nil {
 				v.Spec.Settings = map[string]string{}
 			}
@@ -424,9 +476,6 @@ func (h *Handler) apps(req *restful.Request, resp *restful.Response) {
 			if v.Spec.Settings["version"] != version && version != "" {
 				v.Spec.Settings["version"] = version
 			}
-			// Resolve the effective view for the request viewer (owner), not the
-			// app's install owner, so a non-owner listing a shared app sees their
-			// own authLevel / added-entrance overlays — matching handler_service.
 			v.Spec.Entrances = a.EffectiveEntrances(owner)
 			v.Spec.Ports = a.Spec.Ports
 			v.Labels = a.Labels
@@ -436,6 +485,7 @@ func (h *Handler) apps(req *restful.Request, resp *restful.Response) {
 		if v, ok := appsEntranceMap[app.Name]; ok {
 			app.Status.EntranceStatuses = v.Status.EntranceStatuses
 		}
+		filterEntranceView(app, owner)
 		filteredApps = append(filteredApps, *app)
 	}
 
@@ -550,7 +600,25 @@ func (h *Handler) operateRecommendList(req *restful.Request, resp *restful.Respo
 }
 
 func (h *Handler) allUsersApps(req *restful.Request, resp *restful.Response) {
-	//owner := req.Attribute(constants.UserContextAttribute).(string)
+	h.listUsersApps(req, resp, "")
+}
+
+func (h *Handler) controlHubApps(req *restful.Request, resp *restful.Response) {
+	caller, ok := h.activeCaller(req, resp)
+	if !ok {
+		return
+	}
+	switch caller.Annotations[users.UserAnnotationOwnerRole] {
+	case "owner", "admin":
+		h.listUsersApps(req, resp, "")
+	case "normal":
+		h.listUsersApps(req, resp, caller.Name)
+	default:
+		api.HandleForbidden(resp, req, fmt.Errorf("caller cannot list applications"))
+	}
+}
+
+func (h *Handler) listUsersApps(req *restful.Request, resp *restful.Response, owner string) {
 	isSysApp := req.QueryParameter("issysapp")
 	state := req.QueryParameter("state")
 
@@ -573,6 +641,11 @@ func (h *Handler) allUsersApps(req *restful.Request, resp *restful.Response) {
 	filteredApps := make([]v1alpha1.Application, 0)
 	appsMap := make(map[string]*v1alpha1.Application)
 	appsEntranceMap := make(map[string]*v1alpha1.Application)
+	viewer, _ := req.Attribute(constants.UserContextAttribute).(string)
+	listUser := owner
+	if listUser == "" {
+		listUser = viewer
+	}
 	// get pending app's from app managers
 	ams, err := h.appmgrLister.List(labels.Everything())
 	if err != nil {
@@ -582,7 +655,7 @@ func (h *Handler) allUsersApps(req *restful.Request, resp *restful.Response) {
 	}
 
 	for _, am := range ams {
-		if am.Spec.Type != v1alpha1.App {
+		if am.Spec.Type != v1alpha1.App || (owner != "" && am.Spec.AppOwner != owner) {
 			continue
 		}
 
@@ -673,15 +746,17 @@ func (h *Handler) allUsersApps(req *restful.Request, resp *restful.Response) {
 		return
 	}
 
-	// filter by application's owner
 	for _, a := range allApps {
+		if owner != "" && a.Spec.Owner != owner {
+			continue
+		}
 		if len(isSysApp) > 0 && strconv.FormatBool(a.Spec.IsSysApp) != isSysApp {
 			continue
 		}
 		appsEntranceMap[a.Name] = a
 
 		if a.Spec.IsSysApp {
-			appsMap[a.Name] = a
+			appsMap[a.Name] = a.DeepCopy()
 			continue
 		}
 		if v, ok := appsMap[a.Name]; ok {
@@ -691,7 +766,7 @@ func (h *Handler) allUsersApps(req *restful.Request, resp *restful.Response) {
 			title := v.Spec.Settings["title"]
 			marketSource := v.Spec.Settings["market_source"]
 			version := v.Spec.Settings["version"]
-			v.Spec.Settings = a.Spec.Settings
+			v.Spec.Settings = maps.Clone(a.Spec.Settings)
 			if v.Spec.Settings == nil {
 				v.Spec.Settings = map[string]string{}
 			}
@@ -704,14 +779,14 @@ func (h *Handler) allUsersApps(req *restful.Request, resp *restful.Response) {
 			if v.Spec.Settings["version"] != version && version != "" {
 				v.Spec.Settings["version"] = version
 			}
-			v.Spec.Entrances = a.EffectiveEntrances(a.Spec.Owner)
+			v.Spec.Entrances = a.EffectiveEntrances(listUser)
 			v.Spec.Ports = a.Spec.Ports
 			v.Labels = a.Labels
 		}
 	}
 
 	for _, app := range appsMap {
-		entrances, err := appcfg.GenEntranceURL(req.Request.Context(), app)
+		entrances, err := appcfg.GenEntranceURLForUser(req.Request.Context(), app, listUser)
 		if err != nil {
 			api.HandleError(resp, req, err)
 			return
@@ -729,6 +804,7 @@ func (h *Handler) allUsersApps(req *restful.Request, resp *restful.Response) {
 			app.Status.EntranceStatuses = v.Status.EntranceStatuses
 		}
 
+		filterEntranceView(app, listUser)
 		filteredApps = append(filteredApps, *app)
 	}
 

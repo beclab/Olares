@@ -6,9 +6,12 @@ import (
 	"fmt"
 	"reflect"
 	"strconv"
+	"strings"
 	"time"
 
 	natsevent "github.com/beclab/Olares/framework/app-service/pkg/event"
+	"github.com/beclab/Olares/framework/app-service/pkg/helm"
+	"github.com/beclab/Olares/framework/app-service/pkg/security"
 	"github.com/beclab/Olares/framework/app-service/pkg/users"
 	"github.com/beclab/Olares/framework/app-service/pkg/users/activeusers"
 	"github.com/beclab/Olares/framework/app-service/pkg/users/userspace/v1"
@@ -87,7 +90,7 @@ func (r *UserController) SetupWithManager(mgr ctrl.Manager) error {
 		predicate.TypedFuncs[*iamv1alpha2.User]{
 			CreateFunc: func(e event.TypedCreateEvent[*iamv1alpha2.User]) bool {
 				obj := e.Object
-				if obj.Status.State == "Failed" {
+				if obj.DeletionTimestamp == nil && obj.Status.State == "Failed" && !failedUploaderInstall(obj) {
 					return false
 				}
 				klog.Infof("create enque name: %s, state: %s", obj.Name, obj.Status.State)
@@ -101,7 +104,8 @@ func (r *UserController) SetupWithManager(mgr ctrl.Manager) error {
 				isDeletionUpdate := newObj.DeletionTimestamp != nil
 				specChanged := !reflect.DeepEqual(oldObj.Spec, newObj.Spec)
 
-				shouldReconcile := isDeletionUpdate || specChanged
+				retry := oldObj.Status.State == "Failed" && newObj.Status.State == "Creating"
+				shouldReconcile := isDeletionUpdate || specChanged || retry
 				return shouldReconcile
 				//return true
 			},
@@ -139,7 +143,7 @@ func (r *UserController) SetupWithManager(mgr ctrl.Manager) error {
 		return fmt.Errorf("register active-users handler failed %w", err)
 	}
 
-	return nil
+	return r.watchProxyDomains(mgr)
 }
 
 func (r *UserController) registerActiveUsersHandler(mgr ctrl.Manager) error {
@@ -180,6 +184,13 @@ func (r *UserController) registerActiveUsersHandler(mgr ctrl.Manager) error {
 	return err
 }
 
+// Resume only the known partial install on controller startup. A status-only
+// failure event must not continuously retry a broken chart.
+func failedUploaderInstall(user *iamv1alpha2.User) bool {
+	return user.Status.State == "Failed" && strings.HasPrefix(user.Status.Reason, "Failed to create user resources:") &&
+		strings.Contains(user.Status.Reason, `clusterrolebindings.rbac.authorization.k8s.io "user-system-`+user.Name+`:tapr-images" is forbidden`)
+}
+
 func (r *UserController) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	klog.Infof("start reconcile user %s", req.Name)
 
@@ -195,34 +206,25 @@ func (r *UserController) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.
 	}
 
 	if user.ObjectMeta.DeletionTimestamp.IsZero() {
-		if !sliceutil.HasString(user.Finalizers, userFinalizer) {
-			user.ObjectMeta.Finalizers = append(user.ObjectMeta.Finalizers, userFinalizer)
+		if !sliceutil.HasString(user.Finalizers, security.UserFinalizer) {
+			user.ObjectMeta.Finalizers = append(user.ObjectMeta.Finalizers, security.UserFinalizer)
 			if updateErr := r.Update(ctx, user); updateErr != nil {
-				klog.Errorf("failed to update user %v", err)
-				return ctrl.Result{}, err
+				return ctrl.Result{}, updateErr
 			}
 		}
 	} else {
 		// The object is being deleted
-		if sliceutil.HasString(user.ObjectMeta.Finalizers, userFinalizer) {
-			if r.LLdapClient != nil {
-				if err = r.waitForDeleteFromLLDAP(user.Name); err != nil {
-					klog.Infof("wait for delete user from lldap failed %v", err)
-					return ctrl.Result{}, err
-				}
-			}
-			if err = r.deleteRoleBindings(ctx, user); err != nil {
-				klog.V(0).Infof("delete rolebinding failed %v", err)
-				return ctrl.Result{}, err
-			}
-			err = r.handleUserDeletion(ctx, user)
+		if sliceutil.HasString(user.ObjectMeta.Finalizers, security.UserFinalizer) {
+			pending, err := r.handleUserDeletion(ctx, user)
 			if err != nil {
-				klog.Errorf("failed to delete user resource %v", err)
 				return ctrl.Result{}, err
+			}
+			if pending {
+				return ctrl.Result{RequeueAfter: 5 * time.Second}, nil
 			}
 
 			user.Finalizers = sliceutil.RemoveString(user.ObjectMeta.Finalizers, func(item string) bool {
-				return item == userFinalizer
+				return item == security.UserFinalizer
 			})
 			if updateErr := r.Update(ctx, user, &client.UpdateOptions{}); updateErr != nil {
 				klog.Infof("update user failed %v", updateErr)
@@ -232,23 +234,15 @@ func (r *UserController) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.
 		}
 		return ctrl.Result{}, nil
 	}
-	if r.LLdapClient == nil {
-		lldapClient, err := r.getLLdapClient()
-		if err != nil {
-			return ctrl.Result{}, err
-		}
-		r.LLdapClient = lldapClient
+	if err := r.ensureLLdapClient(ctx); err != nil {
+		return ctrl.Result{}, err
+	}
+	if err = r.waitForSyncToLLDAP(user); err != nil {
+		klog.V(0).Infof("wait for sync to lldap failed %v", err)
+		return ctrl.Result{RequeueAfter: time.Second}, nil
 	}
 
-	if r.LLdapClient != nil {
-		if err = r.waitForSyncToLLDAP(user); err != nil {
-			klog.V(0).Infof("wait for sync to lldap failed %v", err)
-			return ctrl.Result{RequeueAfter: time.Second}, nil
-		}
-		klog.V(0).Infof("user %s sync to lldap successes", user.Name)
-	}
-
-	if user.Status.State == "" || user.Status.State == "Creating" {
+	if user.Status.State == "" || user.Status.State == "Creating" || failedUploaderInstall(user) {
 		ret, err := r.handleUserCreation(ctx, user)
 		time.Sleep(time.Second)
 		return ret, err
@@ -264,23 +258,26 @@ func (r *UserController) deleteRoleBindings(ctx context.Context, user *iamv1alph
 		return nil
 	}
 
-	clusterRoleBinding := &rbacv1.ClusterRoleBinding{}
-	err := r.Client.DeleteAllOf(ctx, clusterRoleBinding, client.MatchingLabels{iamv1alpha2.UserReferenceLabel: user.Name})
-	if err != nil {
-		klog.Errorf("failed to delete all of clusterrolebinding %v", err)
+	var bindings rbacv1.ClusterRoleBindingList
+	if err := r.List(ctx, &bindings, client.MatchingLabels{iamv1alpha2.UserReferenceLabel: user.Name}); err != nil {
 		return err
 	}
-
+	for i := range bindings.Items {
+		b := &bindings.Items[i]
+		if err := r.Delete(ctx, b, client.Preconditions{UID: &b.UID, ResourceVersion: &b.ResourceVersion}); err != nil && !apierrors.IsNotFound(err) {
+			return err
+		}
+	}
 	roleBindingList := &rbacv1.RoleBindingList{}
-	err = r.Client.List(ctx, roleBindingList, client.MatchingLabels{iamv1alpha2.UserReferenceLabel: user.Name})
+	err := r.Client.List(ctx, roleBindingList, client.MatchingLabels{iamv1alpha2.UserReferenceLabel: user.Name})
 	if err != nil {
 		klog.Errorf("failed to get rolebindinglist %v", err)
 		return err
 	}
 
 	for _, roleBinding := range roleBindingList.Items {
-		err = r.Client.Delete(ctx, &roleBinding)
-		if err != nil {
+		err = r.Client.Delete(ctx, &roleBinding, client.Preconditions{UID: &roleBinding.UID, ResourceVersion: &roleBinding.ResourceVersion})
+		if err != nil && !apierrors.IsNotFound(err) {
 			klog.Errorf("failed to delete rolebinding %v", err)
 			return err
 		}
@@ -372,7 +369,7 @@ func (r *UserController) publish(topic, user, operator string) {
 }
 
 func (r *UserController) checkResource(user *iamv1alpha2.User) error {
-	metrics, _, err := apputils.GetClusterResource("")
+	metrics, _, err := apputils.GetClusterResource(context.Background())
 	if err != nil {
 		return err
 	}
@@ -385,65 +382,44 @@ func (r *UserController) checkResource(user *iamv1alpha2.User) error {
 	return nil
 }
 
-func (r *UserController) handleUserDeletion(ctx context.Context, user *iamv1alpha2.User) error {
-	klog.Infof("starting user deletion for %s", user.Name)
-
-	// Update status to Deleting if not already
+// Return the worker to the queue while Kubernetes drains the namespaces.
+// A single stuck tenant must not monopolize the only user reconciler.
+func (r *UserController) handleUserDeletion(ctx context.Context, user *iamv1alpha2.User) (bool, error) {
 	if user.Status.State != "Deleting" {
-		updateErr := r.updateUserStatus(ctx, user, "Deleting", "Starting user deletion process")
-		if updateErr != nil {
-			klog.Errorf("failed to update user %v", updateErr)
-			return updateErr
+		if err := r.ensureLLdapClient(ctx); err != nil {
+			return false, err
 		}
+		call, cancel := context.WithTimeout(ctx, timeout)
+		err := r.LLdapClient.Users().Delete(call, user.Name)
+		cancel()
+		if err != nil && !lapierrors.IsNotFound(err) {
+			return false, fmt.Errorf("delete directory user: %w", err)
+		}
+		// Resume from the updated object, never finalize a stale revision.
+		return true, r.updateUserStatus(ctx, user, "Deleting", "Starting user deletion process")
 	}
-
-	// Clean up user resources
-	err := r.cleanupUserResources(ctx, user)
-	if err != nil {
-		klog.Errorf("failed to cleanup user resources: %v", err)
-		return err
+	if err := r.deleteRoleBindings(ctx, user); err != nil {
+		return false, err
 	}
-	// wait for user-space, user-system namespace to be deleted
-	userspaceNs := fmt.Sprintf("user-space-%s", user.Name)
-	userSystemNs := fmt.Sprintf("user-system-%s", user.Name)
-	userspaceExist, userSystemExist := true, true
-	err = utilwait.PollImmediate(2*time.Second, 5*time.Minute, func() (done bool, err error) {
+	deleter := userspace.NewDeleter(r.Client, r.KubeConfig, user.Name)
+	if err := deleter.DeleteUserResource(ctx); err != nil {
+		return false, fmt.Errorf("clean up user resources: %w", err)
+	}
+	for _, name := range []string{"user-space-" + user.Name, "user-system-" + user.Name} {
 		var ns corev1.Namespace
-		err = r.Get(ctx, types.NamespacedName{Name: userspaceNs}, &ns)
-		if apierrors.IsNotFound(err) {
-			userspaceExist = false
-		}
-		err = r.Get(ctx, types.NamespacedName{Name: userSystemNs}, &ns)
-		if apierrors.IsNotFound(err) {
-			userSystemExist = false
-		}
-		if !userspaceExist && !userSystemExist {
+		err := r.Get(ctx, client.ObjectKey{Name: name}, &ns)
+		if err == nil {
 			return true, nil
 		}
-		return false, nil
-
-	})
-	if err != nil {
-		klog.Errorf("wait for user namespace to deleted failed %v", err)
-		return err
+		if !apierrors.IsNotFound(err) {
+			return false, err
+		}
 	}
-	return nil
+	return false, nil
 }
 
 func (r *UserController) validateResourceLimits(user *iamv1alpha2.User) error {
 	return users.ValidateResourceLimits(user)
-}
-
-func (r *UserController) waitForDeleteFromLLDAP(username string) error {
-	err := utilwait.PollImmediate(interval, timeout, func() (done bool, err error) {
-		err = r.LLdapClient.Users().Delete(context.TODO(), username)
-		if err != nil && lapierrors.IsNotFound(err) {
-			klog.Error(err)
-			return false, err
-		}
-		return true, nil
-	})
-	return err
 }
 
 func (r *UserController) createUserResources(ctx context.Context, user *iamv1alpha2.User) error {
@@ -513,6 +489,9 @@ func (r *UserController) createUserResources(ctx context.Context, user *iamv1alp
 		}
 	}
 
+	if err = helm.WaitForReleaseAccess(ctx, ksClient, nsName); err != nil {
+		return err
+	}
 	err = r.createUserApps(ctx, user)
 	if err != nil {
 		klog.Errorf("failed to create user apps %v", err)
@@ -524,6 +503,9 @@ func (r *UserController) createUserResources(ctx context.Context, user *iamv1alp
 
 func (r *UserController) createNamespace(ctx context.Context, user *iamv1alpha2.User) error {
 
+	if user.UID == "" {
+		return fmt.Errorf("missing tenant identity")
+	}
 	// create namespace user-space-<user>
 	userspaceNs := fmt.Sprintf("user-space-%s", user.Name)
 	userSystemNs := fmt.Sprintf("user-system-%s", user.Name)
@@ -533,40 +515,27 @@ func (r *UserController) createNamespace(ctx context.Context, user *iamv1alpha2.
 		return err
 	}
 
-	// create user-space namespace
-	ns := corev1.Namespace{
-		ObjectMeta: metav1.ObjectMeta{
-			Name: userspaceNs,
-			Annotations: map[string]string{
-				creator: creatorUser.Name,
-			},
-			Finalizers: []string{
-				namespaceFinalizer,
-			},
-		},
-	}
-	err = r.Create(ctx, &ns)
-	if err != nil && !apierrors.IsAlreadyExists(err) {
-		klog.Errorf("failed to create user-space namespace %v", err)
-		return err
-	}
-
-	// create user-system namespace
-	userSystemNamespace := corev1.Namespace{
-		ObjectMeta: metav1.ObjectMeta{
-			Name: userSystemNs,
-			Annotations: map[string]string{
-				"kubesphere.io/creator": "",
-			},
-			Finalizers: []string{
-				namespaceFinalizer,
-			},
-		},
-	}
-	err = r.Create(ctx, &userSystemNamespace)
-	if err != nil && !apierrors.IsAlreadyExists(err) {
-		klog.Errorf("failed to create user-system namespace %v", err)
-		return err
+	for _, item := range []struct{ name, kind, creatorKey, creatorName string }{
+		{userspaceNs, security.UserSpace, creator, creatorUser.Name},
+		{userSystemNs, security.Internal, "kubesphere.io/creator", ""},
+	} {
+		ns := corev1.Namespace{ObjectMeta: metav1.ObjectMeta{
+			Name: item.name, Finalizers: []string{namespaceFinalizer},
+			Annotations: map[string]string{item.creatorKey: item.creatorName},
+			Labels:      map[string]string{security.TenantUID: string(user.UID), security.NamespaceTypeLabel: item.kind, security.NamespaceOwnerLabel: user.Name},
+		}}
+		if err := r.Create(ctx, &ns); err != nil {
+			if !apierrors.IsAlreadyExists(err) {
+				return err
+			}
+			var existing corev1.Namespace
+			if err := r.Get(ctx, types.NamespacedName{Name: item.name}, &existing); err != nil {
+				return err
+			}
+			if existing.DeletionTimestamp != nil || existing.Labels[security.TenantUID] != string(user.UID) || existing.Labels[security.NamespaceOwnerLabel] != user.Name || existing.Labels[security.NamespaceTypeLabel] != item.kind {
+				return fmt.Errorf("unverified user namespace %s", item.name)
+			}
+		}
 	}
 	return nil
 }
@@ -579,17 +548,6 @@ func (r *UserController) createUserApps(ctx context.Context, user *iamv1alpha2.U
 		klog.Errorf("failed to create user apps %v", err)
 		return err
 	}
-	return nil
-}
-
-func (r *UserController) cleanupUserResources(ctx context.Context, user *iamv1alpha2.User) error {
-	deleter := userspace.NewDeleter(r.Client, r.KubeConfig, user.Name)
-	err := deleter.DeleteUserResource(ctx)
-	if err != nil {
-		klog.Errorf("failed to delete user %v", err)
-		return err
-	}
-
 	return nil
 }
 
@@ -606,6 +564,9 @@ func (r *UserController) updateUserStatus(ctx context.Context, user *iamv1alpha2
 			return err
 		}
 
+		if latestUser.UID != user.UID || (latestUser.DeletionTimestamp != nil && state != "Deleting") {
+			return fmt.Errorf("user identity changed during provisioning")
+		}
 		latestUser.Status.State = iamv1alpha2.UserState(state)
 		latestUser.Status.Reason = reason
 
@@ -628,29 +589,26 @@ func (r *UserController) getCredentialVal(ctx context.Context, key string) (stri
 
 }
 
-func (r *UserController) getLLdapClient() (*lclient.Client, error) {
-	bindUsername, err := r.getCredentialVal(context.TODO(), "lldap-ldap-user-dn")
-	if err != nil {
-		klog.Infof("get lldap secret failed %v", err)
-		return nil, err
+func (r *UserController) ensureLLdapClient(ctx context.Context) error {
+	if r.LLdapClient != nil {
+		return nil
 	}
-	bindPassword, err := r.getCredentialVal(context.TODO(), "lldap-ldap-user-pass")
+	bindUsername, err := r.getCredentialVal(ctx, "lldap-ldap-user-dn")
 	if err != nil {
-		klog.Infof("get lldap secret failed %v", err)
-		return nil, err
+		return err
+	}
+	bindPassword, err := r.getCredentialVal(ctx, "lldap-ldap-user-pass")
+	if err != nil {
+		return err
 	}
 
-	lldapClient, err := lclient.New(&lconfig.Config{
+	r.LLdapClient, err = lclient.New(&lconfig.Config{
 		Host:       "http://lldap-service.os-platform:17170",
 		Username:   bindUsername,
 		Password:   bindPassword,
 		TokenCache: memory.New(),
 	})
-	if err != nil {
-		klog.Infof("get lldap client failed %v", err)
-		return nil, err
-	}
-	return lldapClient, nil
+	return err
 }
 
 func (r *UserController) waitForSyncToLLDAP(user *iamv1alpha2.User) error {

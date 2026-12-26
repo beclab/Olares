@@ -23,7 +23,7 @@ import (
 
 func TestAdmissionRoutesRejectNilRequestWithoutSideEffects(t *testing.T) {
 	handler := Routes(&Handler{sidecarWebhook: &webhook.Webhook{}})
-	paths := []string{"sandbox/inject", "appns/validate", "tls-replica-mount/validate", "runasuser/inject", "clicredential/inject", "workflow/inject", "workflow/validate", "gpulimit/inject", "app-label/inject", "macvlan-init/inject", "macvlan-init/validate", "podarch/inject", "provider-registry/validate", "user/validate", "applicationmanager/validate"}
+	paths := []string{"access/validate", "sandbox/inject", "appns/validate", "tls-replica-mount/validate", "runasuser/inject", "clicredential/inject", "workflow/inject", "workflow/validate", "gpulimit/inject", "app-label/inject", "macvlan-init/inject", "macvlan-init/validate", "podarch/inject", "provider-registry/validate", "user/validate", "applicationmanager/validate"}
 	for _, path := range paths {
 		t.Run(path, func(t *testing.T) {
 			request := httptest.NewRequest(http.MethodPost, "/app-service/v1/"+path, strings.NewReader(`{"apiVersion":"admission.k8s.io/v1","kind":"AdmissionReview"}`))

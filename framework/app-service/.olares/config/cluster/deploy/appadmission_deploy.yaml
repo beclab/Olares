@@ -47,7 +47,7 @@ spec:
     spec:
       securityContext:
         fsGroup: 65532
-      serviceAccountName: os-internal
+      serviceAccountName: app-admission
       priorityClassName: system-cluster-critical
       terminationGracePeriodSeconds: 45
       affinity:
@@ -84,7 +84,7 @@ spec:
             mountPath: /etc/certs
       containers:
       - name: app-admission
-        image: beclab/app-admission:1.12.9-233f836c1
+        image: beclab/app-admission@sha256:4a4cd265df1631f9038601a04e28247241c0a86af760e1efa2684fbc523f6039
         ports:
         - name: webhook
           containerPort: 8433
@@ -119,6 +119,10 @@ spec:
         - configMapRef:
             name: login-olares-cli-allow-list
         env:
+        - name: TRAFFIC_ENTRY_UID
+          value: {{ include "olares.entry.installationUID" . | quote }}
+        - name: TRAFFIC_GUARD_UID
+          value: "auto"
         - name: SHARED_LIB_PATH
           value: "{{ .Values.sharedlib }}"
         - name: BLUEZ_DBUS_PROXY_IMAGE

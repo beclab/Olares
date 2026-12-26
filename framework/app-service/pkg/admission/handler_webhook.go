@@ -8,6 +8,7 @@ import (
 	"github.com/beclab/Olares/framework/app-service/pkg/apiserver/api"
 	"strings"
 
+	"github.com/beclab/Olares/framework/app-service/pkg/access"
 	"github.com/beclab/Olares/framework/app-service/pkg/appcfg"
 	"github.com/beclab/Olares/framework/app-service/pkg/applifecycle/domain"
 	"github.com/beclab/Olares/framework/app-service/pkg/compute"
@@ -100,29 +101,37 @@ func (h *Handler) mutate(ctx context.Context, req *admissionv1.AdmissionRequest,
 		Allowed: true,
 		UID:     req.UID,
 	}
+	// Only the platform injector can introduce the agent, never a workload template.
+	if req.Operation == admissionv1.Create {
+		for _, c := range pod.Spec.Containers {
+			if c.Name == constants.MeshInAgentContainerName {
+				return h.sidecarWebhook.AdmissionError(req.UID, errors.New("reserved mesh-in container"))
+			}
+		}
+	}
 	if pod.Spec.HostNetwork && !strings.HasPrefix(req.Namespace, "user-space-") {
 		klog.Errorf("Pod with uid=%s namespace=%s has HostNetwork enabled, that's DENIED", proxyUUID, req.Namespace)
 		return h.sidecarWebhook.AdmissionError(req.UID, errors.New("HostNetwork Enabled Unsupported"))
 	}
 	var (
-		injectPolicy, injectMeshInAgent, injectMeshOutAgent bool
-		injectSharedPod                                     *bool
-		appMgr                                              *v1alpha1.ApplicationManager
-		appCfg                                              *appcfg_mod.ApplicationConfig
-		perms                                               []appcfg.ProviderPermission
+		injectPolicy, injectMeshInAgent bool
+		injectSharedPod                 *bool
+		appMgr                          *v1alpha1.ApplicationManager
+		appCfg                          *appcfg_mod.ApplicationConfig
+		perms                           []appcfg.ProviderPermission
 	)
-	if injectPolicy, injectMeshInAgent, injectMeshOutAgent, injectSharedPod, perms, appCfg, appMgr, err = h.sidecarWebhook.MustInject(ctx, &pod, req.Namespace); err != nil {
+	if injectPolicy, injectMeshInAgent, injectSharedPod, perms, appCfg, appMgr, err = h.sidecarWebhook.MustInject(ctx, &pod, req.Namespace); err != nil {
 		return h.sidecarWebhook.AdmissionError(req.UID, err)
 	}
-	klog.Infof("injectPolicy=%v, injectMeshInAgent=%v, injectMeshOutAgent=%v, injectSharedPod=%v, perms=%v", injectPolicy, injectMeshInAgent, injectMeshOutAgent, injectSharedPod, perms)
+	klog.Infof("injectPolicy=%v, injectMeshInAgent=%v, injectSharedPod=%v, perms=%v", injectPolicy, injectMeshInAgent, injectSharedPod, perms)
 
 	shared := appCfg != nil && appCfg.IsShared()
-	nothingToInject := !injectPolicy && !injectMeshInAgent && !injectMeshOutAgent && injectSharedPod == nil && len(perms) == 0
+	nothingToInject := !injectPolicy && !injectMeshInAgent && injectSharedPod == nil && len(perms) == 0
 
 	// Shared apps historically skipped CreatePatch (label-only) to avoid oes on
-	// pure callees. Composite Shared callers with mesh-in/mesh-out must use
+	// pure callees. Composite Shared callers with mesh-in must use
 	// CreatePatch; ShouldSkipOesForSharedCaller still drops oes when appropriate.
-	if shared && !sharedAppNeedsSidecarPatch(injectMeshInAgent, injectMeshOutAgent) {
+	if shared && !injectMeshInAgent {
 		if injectSharedPod != nil {
 			patchBytes, err := patchSharedEntranceLabel(req, &pod, *injectSharedPod)
 			if err != nil {
@@ -155,7 +164,7 @@ func (h *Handler) mutate(ctx context.Context, req *admissionv1.AdmissionRequest,
 		return resp
 	}
 
-	patchBytes, err := h.sidecarWebhook.CreatePatch(ctx, &pod, req, proxyUUID, injectPolicy, injectMeshInAgent, injectMeshOutAgent, injectSharedPod, appMgr, appCfg, perms)
+	patchBytes, err := h.sidecarWebhook.CreatePatch(ctx, &pod, req, proxyUUID, injectPolicy, injectMeshInAgent, injectSharedPod, appMgr, appCfg, perms)
 	if err != nil {
 		klog.Errorf("Failed to create patch for pod uuid=%s name=%s namespace=%s err=%v", proxyUUID, pod.Name, req.Namespace, err)
 		return h.sidecarWebhook.AdmissionError(req.UID, err)
@@ -165,12 +174,6 @@ func (h *Handler) mutate(ctx context.Context, req *admissionv1.AdmissionRequest,
 	klog.Infof("Success to create patch admission response for pod with uuid=%s namespace=%s", proxyUUID, req.Namespace)
 
 	return resp
-}
-
-// sharedAppNeedsSidecarPatch reports whether a Shared app must run CreatePatch
-// (mesh-in / mesh-out) instead of the label-only shared-entrance path.
-func sharedAppNeedsSidecarPatch(injectMeshInAgent, injectMeshOutAgent bool) bool {
-	return injectMeshInAgent || injectMeshOutAgent
 }
 
 // patchSharedEntranceLabel applies only the shared-entrance pod label, without
@@ -1208,10 +1211,8 @@ func (h *Handler) podArchInject(req *restful.Request, resp *restful.Response) {
 	klog.Infof("Done[pod-arch inject] with uuid=%s in namespace=%s", proxyUUID, requestForNamespace)
 }
 
-// podArchMutate injects a kubernetes.io/arch nodeSelector into the pod when its
-// owning app's OlaresManifest declares exactly one spec.supportArch. Apps that
-// declare zero or multiple architectures are left untouched, as are pods whose
-// namespace has no resolvable app config or that already pin an arch selector.
+// Reuse the application Pod CREATE hook and its existing config lookup.
+// A rollout creates new Pods even when the workload UID does not change.
 func (h *Handler) podArchMutate(ctx context.Context, req *admissionv1.AdmissionRequest, proxyUUID uuid.UUID) *admissionv1.AdmissionResponse {
 	if req == nil {
 		klog.Error("Failed to get admission request err=admission request is nil")
@@ -1231,36 +1232,35 @@ func (h *Handler) podArchMutate(ctx context.Context, req *admissionv1.AdmissionR
 	if appCfg == nil {
 		return resp
 	}
-	// len==0: covers apps installed before the SupportArch field existed, whose
-	// ApplicationManager.Spec.Config has no supportArch — leave them
-	// unpinned for backward compatibility. len==2: dual-arch (amd64+arm64),
-	// no single node arch to select.
-	if len(appCfg.SupportArch) == 0 || len(appCfg.SupportArch) == 2 {
-		return resp
-	}
-
-	arch := appCfg.SupportArch[0]
-	if _, ok := pod.Spec.NodeSelector[constants.ArchLabelKey]; ok {
-		// Respect an explicit arch nodeSelector already set by the chart.
-		return resp
-	}
-	if pod.Spec.NodeSelector == nil {
-		pod.Spec.NodeSelector = make(map[string]string)
-	}
-	pod.Spec.NodeSelector[constants.ArchLabelKey] = arch
-
-	current, err := json.Marshal(&pod)
+	patch, err := appPodPatch(&pod, appCfg.SupportArch)
 	if err != nil {
 		return h.sidecarWebhook.AdmissionError(req.UID, err)
 	}
-	admissionResp := admission.PatchResponseFromRaw(req.Object.Raw, current)
-	patchBytes, err := json.Marshal(admissionResp.Patches)
-	if err != nil {
-		return h.sidecarWebhook.AdmissionError(req.UID, err)
+	if len(patch) > 0 {
+		h.sidecarWebhook.PatchAdmissionResponse(resp, patch)
 	}
-	h.sidecarWebhook.PatchAdmissionResponse(resp, patchBytes)
-	klog.Infof("Injected arch nodeSelector=%s for pod uuid=%s namespace=%s", arch, proxyUUID, req.Namespace)
 	return resp
+}
+
+// Patch only the two maps we own. Re-encoding the whole Pod risks removing
+// fields added by a newer API server or an earlier admission webhook.
+func appPodPatch(pod *corev1.Pod, arch []string) ([]byte, error) {
+	var patch []byte
+	var err error
+	if access.LabelDirectPorts(pod) {
+		patch, err = appendJSONPatch(patch, map[string]any{"op": "add", "path": "/metadata/labels", "value": pod.Labels})
+		if err != nil {
+			return nil, err
+		}
+	}
+	if _, pinned := pod.Spec.NodeSelector[constants.ArchLabelKey]; !pinned && len(arch) == 1 {
+		if pod.Spec.NodeSelector == nil {
+			pod.Spec.NodeSelector = make(map[string]string)
+		}
+		pod.Spec.NodeSelector[constants.ArchLabelKey] = arch[0]
+		return appendJSONPatch(patch, map[string]any{"op": "add", "path": "/spec/nodeSelector", "value": pod.Spec.NodeSelector})
+	}
+	return patch, nil
 }
 
 func (h *Handler) appLabelInject(req *restful.Request, resp *restful.Response) {

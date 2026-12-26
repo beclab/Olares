@@ -1,127 +1,75 @@
 package routecontrol
 
 import (
-	"context"
+	"github.com/beclab/Olares/framework/app-service/pkg/security"
+	"github.com/beclab/Olares/framework/app-service/pkg/trafficpolicy/network"
+	"github.com/stretchr/testify/require"
+	core "k8s.io/api/core/v1"
+	net "k8s.io/api/networking/v1"
+	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"testing"
-
-	networkingv1 "k8s.io/api/networking/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/types"
-	"sigs.k8s.io/controller-runtime/pkg/client/fake"
-	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 )
 
-func TestEnsureInClusterCallerIngressNP_creates(t *testing.T) {
-	s := testScheme(t)
-	c := fake.NewClientBuilder().WithScheme(s).Build()
-
-	if err := EnsureInClusterCallerIngressNP(context.Background(), c); err != nil {
-		t.Fatalf("EnsureInClusterCallerIngressNP: %v", err)
-	}
-
-	np := &networkingv1.NetworkPolicy{}
-	if err := c.Get(context.Background(), types.NamespacedName{
-		Namespace: defaultGatewayNS,
-		Name:      InClusterCallerIngressNPName,
-	}, np); err != nil {
-		t.Fatalf("get NP: %v", err)
-	}
-	if np.Labels[ManagedByLabel] != ManagedByValue {
-		t.Fatalf("managed-by = %q", np.Labels[ManagedByLabel])
-	}
-	if len(np.Spec.Ingress) != 2 {
-		t.Fatalf("ingress rules = %+v", np.Spec.Ingress)
-	}
-	if len(np.Spec.Ingress[0].From) != 2 {
-		t.Fatalf("caller/system ingress = %+v", np.Spec.Ingress[0])
-	}
-	expr := np.Spec.Ingress[0].From[0].NamespaceSelector.MatchExpressions
-	if len(expr) != 1 || expr[0].Key != NamespaceOwnerLabel || expr[0].Operator != metav1.LabelSelectorOpExists {
-		t.Fatalf("namespace selector = %+v", expr)
-	}
-	sys := np.Spec.Ingress[0].From[1].NamespaceSelector.MatchExpressions
-	if len(sys) != 1 || sys[0].Key != "bytetrade.io/ns-type" || sys[0].Operator != metav1.LabelSelectorOpIn {
-		t.Fatalf("system selector = %+v", sys)
-	}
-	if len(np.Spec.Ingress[1].From) < 1 {
-		t.Fatalf("node tunnel ingress missing: %+v", np.Spec.Ingress[1])
-	}
-	if len(np.Spec.PolicyTypes) != 1 || np.Spec.PolicyTypes[0] != networkingv1.PolicyTypeIngress {
-		t.Fatalf("policy types = %+v", np.Spec.PolicyTypes)
-	}
-}
-
-func TestEnsureInClusterCallerIngressNP_idempotent(t *testing.T) {
-	s := testScheme(t)
-	c := fake.NewClientBuilder().WithScheme(s).Build()
-	ctx := context.Background()
-
-	if err := EnsureInClusterCallerIngressNP(ctx, c); err != nil {
-		t.Fatalf("first ensure: %v", err)
-	}
-	if err := EnsureInClusterCallerIngressNP(ctx, c); err != nil {
-		t.Fatalf("second ensure: %v", err)
-	}
-
-	var list networkingv1.NetworkPolicyList
-	if err := c.List(ctx, &list); err != nil {
-		t.Fatalf("list NP: %v", err)
-	}
-	if len(list.Items) != 1 {
-		t.Fatalf("NP count = %d, want 1", len(list.Items))
-	}
-}
-
-func TestGatewayInClusterIngressNPReconciler_reconcile(t *testing.T) {
-	s := testScheme(t)
-	gw := &unstructured.Unstructured{}
-	gw.SetGroupVersionKind(gatewayGVK)
-	gw.SetName(defaultGatewayName)
-	gw.SetNamespace(defaultGatewayNS)
-	c := fake.NewClientBuilder().WithScheme(s).WithObjects(gw).Build()
-
-	r := &GatewayInClusterIngressNPReconciler{Client: c}
-	if _, err := r.Reconcile(context.Background(), gatewayReconcileRequest()); err != nil {
-		t.Fatalf("Reconcile: %v", err)
-	}
-
-	np := &networkingv1.NetworkPolicy{}
-	if err := c.Get(context.Background(), types.NamespacedName{
-		Namespace: defaultGatewayNS,
-		Name:      InClusterCallerIngressNPName,
-	}, np); err != nil {
-		t.Fatalf("NP not created: %v", err)
-	}
-	for _, ns := range []string{"os-mesh", "os-gateway"} {
-		meshNP := &networkingv1.NetworkPolicy{}
-		if err := c.Get(context.Background(), types.NamespacedName{
-			Namespace: ns, Name: "app-gateway-mesh-np",
-		}, meshNP); err != nil {
-			t.Fatalf("mesh NP %s/app-gateway-mesh-np: %v", ns, err)
+func gatewayPolicy(t *testing.T, enabled bool) *net.NetworkPolicy {
+	t.Helper()
+	c, err := network.Load()
+	require.NoError(t, err)
+	ns := &core.Namespace{ObjectMeta: meta.ObjectMeta{Name: "os-gateway", UID: "gateway"}, Status: core.NamespaceStatus{Phase: core.NamespaceActive}}
+	list, err := c.Compile(network.Inputs{Namespace: ns, Gateway: enabled, Callers: map[string][]string{"alice": {"alice-app"}}, Tunnels: []string{"10.0.0.1/32"}})
+	require.NoError(t, err)
+	for i := range list {
+		if list[i].Name == network.GatewayIngress {
+			return &list[i]
 		}
 	}
+	return nil
 }
 
+func TestEnsureInClusterCallerIngressNP_creates(t *testing.T) {
+	p := gatewayPolicy(t, true)
+	require.NotNil(t, p)
+	require.Equal(t, network.Executor, p.Labels[network.ManagedBy])
+	require.Len(t, p.Spec.Ingress, 2)
+	peers := p.Spec.Ingress[0].From
+	require.Len(t, peers, 2)
+	require.Equal(t, []meta.LabelSelectorRequirement{{Key: security.NamespaceTypeLabel, Operator: meta.LabelSelectorOpIn, Values: []string{"system"}}}, peers[0].NamespaceSelector.MatchExpressions)
+	require.Equal(t, map[string]string{security.NamespaceOwnerLabel: "alice"}, peers[1].NamespaceSelector.MatchLabels)
+	require.Equal(t, []meta.LabelSelectorRequirement{{Key: core.LabelMetadataName, Operator: meta.LabelSelectorOpIn, Values: []string{"alice-app"}}}, peers[1].NamespaceSelector.MatchExpressions)
+	require.Equal(t, []net.NetworkPolicyPeer{{IPBlock: &net.IPBlock{CIDR: "10.0.0.1/32"}}}, p.Spec.Ingress[1].From)
+}
+func TestEnsureInClusterCallerIngressNP_idempotent(t *testing.T) {
+	require.Equal(t, gatewayPolicy(t, true), gatewayPolicy(t, true))
+}
 func TestGatewayInClusterIngressNPReconciler_gatewayMissing(t *testing.T) {
-	s := testScheme(t)
-	c := fake.NewClientBuilder().WithScheme(s).Build()
-	r := &GatewayInClusterIngressNPReconciler{Client: c}
-	if _, err := r.Reconcile(context.Background(), gatewayReconcileRequest()); err != nil {
-		t.Fatalf("Reconcile: %v", err)
-	}
-	var list networkingv1.NetworkPolicyList
-	if err := c.List(context.Background(), &list); err != nil {
-		t.Fatalf("list: %v", err)
-	}
-	if len(list.Items) != 0 {
-		t.Fatalf("NP count = %d, want 0", len(list.Items))
-	}
+	require.Nil(t, gatewayPolicy(t, false))
 }
 
-func gatewayReconcileRequest() reconcile.Request {
-	return reconcile.Request{NamespacedName: types.NamespacedName{
-		Namespace: defaultGatewayNS,
-		Name:      defaultGatewayName,
-	}}
+func TestApplySharedLinkerdMeshNetworkPolicy_MultiSRRNoDualController(t *testing.T) {
+	c, err := network.Load()
+	require.NoError(t, err)
+	ns := meshSharedNamespace()
+	ns.UID = "shared"
+	ns.Status.Phase = core.NamespaceActive
+	refs := map[string]string{"a": "one", "b": "two"}
+	for remaining := 2; remaining >= 0; remaining-- {
+		list, err := c.Compile(network.Inputs{Namespace: ns, ProxyRoutes: refs})
+		require.NoError(t, err)
+		found := 0
+		for _, p := range list {
+			if p.Name == network.ProxyIngress {
+				found++
+				require.Empty(t, p.OwnerReferences)
+				p.Annotations[network.InstallationKey] = "installation"
+				for k, v := range refs {
+					require.True(t, network.ReadyForRoute(&p, ns, k, v))
+				}
+			}
+		}
+		require.Equal(t, min(remaining, 1), found)
+		if remaining == 2 {
+			delete(refs, "a")
+		} else {
+			delete(refs, "b")
+		}
+	}
 }

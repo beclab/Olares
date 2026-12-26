@@ -3,23 +3,19 @@ package appinstaller
 import (
 	"errors"
 	"fmt"
-	"net/http"
-	"net/http/httputil"
 	"time"
 
-	"github.com/beclab/Olares/framework/app-service/pkg/appcfg"
-	"github.com/beclab/Olares/framework/app-service/pkg/constants"
+	"github.com/beclab/Olares/framework/app-service/pkg/appdatacleanup"
 	"github.com/beclab/Olares/framework/app-service/pkg/helm"
 	"github.com/beclab/Olares/framework/app-service/pkg/tapr"
 	apputils "github.com/beclab/Olares/framework/app-service/pkg/utils/app"
 
-	"github.com/emicklei/go-restful/v3"
-	"github.com/go-resty/resty/v2"
 	"helm.sh/helm/v3/pkg/action"
 	"helm.sh/helm/v3/pkg/storage/driver"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/validation"
 	utilwait "k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/klog/v2"
@@ -66,13 +62,13 @@ func (h *HelmOps) UninstallAll() error {
 
 	err = h.ClearCache(client, appCacheDirs)
 	if err != nil {
-		klog.Errorf("Failed to clear app cache dirs %v err=%v", appCacheDirs, err)
+		klog.Errorf("Failed to clear app cache: %v", err)
 	}
 	if deleteData {
 		// Non-fatal: the release is already gone, so a failed data wipe must
 		// not block namespace teardown.
 		if err := h.ClearData(client, appDataDirs); err != nil {
-			klog.Errorf("Failed to clear app data dirs %v err=%v", appDataDirs, err)
+			klog.Errorf("Failed to clear app data: %v", err)
 		}
 	}
 
@@ -87,13 +83,29 @@ func (h *HelmOps) UninstallAll() error {
 
 func (h *HelmOps) Uninstall_(client kubernetes.Interface, actionConfig *action.Configuration,
 	namespace, releaseName string) error {
+	// A previous rollback can have completed Helm and namespace deletion
+	// before a later cleanup step failed. Its local Secret grant is gone.
+	ns, lookupErr := client.CoreV1().Namespaces().Get(h.ctx, namespace, metav1.GetOptions{})
+	if apierrors.IsNotFound(lookupErr) {
+		return nil
+	}
+	if lookupErr != nil {
+		return lookupErr
+	}
 	if !apputils.IsProtectedNamespace(namespace) {
+		if err := h.checkRemoval(ns); err != nil {
+			return err
+		}
+		if ns.DeletionTimestamp != nil {
+			h.ReleaseOlaresCLICredential()
+			return nil
+		}
 		pvcs, err := client.CoreV1().PersistentVolumeClaims(namespace).List(h.ctx, metav1.ListOptions{})
 		if err != nil {
 			return err
 		}
 		for _, pvc := range pvcs.Items {
-			err = client.CoreV1().PersistentVolumeClaims(pvc.Namespace).Delete(h.ctx, pvc.Name, metav1.DeleteOptions{})
+			err = client.CoreV1().PersistentVolumeClaims(pvc.Namespace).Delete(h.ctx, pvc.Name, metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &pvc.UID}})
 			if err != nil && !apierrors.IsNotFound(err) {
 				return err
 			}
@@ -106,29 +118,8 @@ func (h *HelmOps) Uninstall_(client kubernetes.Interface, actionConfig *action.C
 		return err
 	}
 
-	h.app.Permission = ParseAppPermission(h.app.Permission)
-	var perm []appcfg.ProviderPermission
-	for _, p := range h.app.Permission {
-		if t, ok := p.([]appcfg.ProviderPermission); ok {
-			perm = append(perm, t...)
-		}
-	}
-
-	permCfg, err := apputils.ProviderPermissionsConvertor(perm).ToPermissionCfg(h.ctx, h.app.OwnerName, h.options.MarketSource)
-	if err != nil {
-		klog.Errorf("Failed to convert app permissions for %s: %v", h.app.AppName, err)
-		return err
-	}
-
-	err = h.unregisterAppPerm(h.app.ServiceAccountName, h.app.OwnerName, permCfg)
-	if err != nil {
-		klog.Warningf("Failed to unregister app err=%v", err)
-	}
-
-	err = h.RegisterOrUnregisterAppProvider(Unregister)
-	if err != nil {
-		klog.Warningf("Failed to unregister app provider err=%v", err)
-	}
+	// Receiver and caller UIDs are rechecked by the mesh controller.
+	// Removing the workload withdraws its grant without a tenant proxy.
 
 	// Also covers the install-failure path, which tears down through the same
 	// call, so a grant minted for an install that never finished is revoked
@@ -177,8 +168,9 @@ func (h *HelmOps) ClearCache(client kubernetes.Interface, appCacheDirs []string)
 	if len(appCacheDirs) == 0 {
 		return nil
 	}
-	klog.Infof("clear app cache dirs: %v", appCacheDirs)
-
+	if err := h.validateCleanup(appCacheDirs); err != nil {
+		return err
+	}
 	err := cacheDeleterFactory().Delete(h.ctx, h.app.OwnerName, appCacheDirs)
 	if err == nil {
 		return nil
@@ -222,29 +214,85 @@ func (h *HelmOps) recordCacheClearFailure(client kubernetes.Interface, cause err
 	}
 }
 
-func (h *HelmOps) ClearData(client kubernetes.Interface, appDataDirs []string) error {
-	if len(appDataDirs) > 0 {
-		klog.Infof("clear app data dirs: %v", appDataDirs)
+func (h *HelmOps) ClearData(client kubernetes.Interface, dirs []string) error {
+	if len(dirs) == 0 {
+		return nil
+	}
+	if err := h.validateCleanup(dirs); err != nil {
+		return err
+	}
+	rec, err := h.cleanupRecord(client, appmgrUID(h))
+	if err != nil {
+		return err
+	}
+	if err := appdatacleanup.Save(h.ctx, client, rec); err != nil {
+		return err
+	}
+	return appdatacleanup.Finish(h.ctx, client, rec)
+}
 
-		c := resty.New().SetTimeout(2 * time.Second).
-			SetAuthToken(h.token)
+func appmgrUID(h *HelmOps) string {
+	name := fmt.Sprintf("%s-%s", h.app.Namespace, h.app.AppName)
+	am, err := h.client.AppClient.AppV1alpha1().ApplicationManagers().Get(h.ctx, name, metav1.GetOptions{})
+	if err != nil {
+		return ""
+	}
+	return am.Annotations[appdatacleanup.OwnerUIDAnnotation()]
+}
 
-		formattedAppDataDirs := apputils.FormatCacheDirs(appDataDirs)
+func (h *HelmOps) cleanupRecord(client kubernetes.Interface, recordedUID string) (appdatacleanup.Record, error) {
+	var zero appdatacleanup.Record
+	uid, err := h.ownerUID(client, recordedUID)
+	if err != nil {
+		return zero, err
+	}
+	sts, err := client.AppsV1().StatefulSets("user-space-"+h.app.OwnerName).Get(h.ctx, "bfl", metav1.GetOptions{})
+	if err != nil {
+		klog.Errorf("app data cleanup directory lookup failed owner=%s: %v", h.app.OwnerName, err)
+		return zero, err
+	}
+	userspace, cache := sts.Annotations["userspace_pvc"], sts.Annotations["appcache_pvc"]
+	if userspace == "" {
+		return zero, errors.New("directory name is not recorded")
+	}
+	return appdatacleanup.Record{Owner: h.app.OwnerName, App: h.app.AppName, UID: uid, Userspace: userspace, Appcache: cache}, nil
+}
 
-		URL := constants.AppDataDirURL
-		c.SetHeader("X-Bfl-User", h.app.OwnerName)
-		res, e := c.R().SetBody(map[string]interface{}{
-			"dirents": formattedAppDataDirs,
-		}).Delete(URL)
-		if e != nil {
-			klog.Errorf("Failed to delete data dir err=%v", e)
-			return nil
-		}
-		if res.StatusCode() != http.StatusOK {
-			klog.Infof("delete app data failed with: %v", res.String())
+func (h *HelmOps) ownerUID(client kubernetes.Interface, recorded string) (string, error) {
+	if recorded != "" {
+		return recorded, nil
+	}
+	user, err := client.CoreV1().Namespaces().Get(h.ctx, "user-space-"+h.app.OwnerName, metav1.GetOptions{})
+	if err != nil {
+		klog.Errorf("app data cleanup owner lookup failed owner=%s: %v", h.app.OwnerName, err)
+		return "", err
+	}
+	uid := user.Labels["access.olares.io/tenant-uid"]
+	if uid == "" || user.DeletionTimestamp != nil {
+		return "", errors.New("owner uid is not recorded")
+	}
+	name := fmt.Sprintf("%s-%s", h.app.Namespace, h.app.AppName)
+	am, err := h.client.AppClient.AppV1alpha1().ApplicationManagers().Get(h.ctx, name, metav1.GetOptions{})
+	if err != nil {
+		return "", err
+	}
+	if !user.CreationTimestamp.Before(&am.CreationTimestamp) {
+		return "", errors.New("owner uid is not recorded")
+	}
+	return uid, nil
+}
+
+func (h *HelmOps) validateCleanup(dirs []string) error {
+	if len(dirs) == 0 || len(validation.IsDNS1123Label(h.app.OwnerName)) != 0 || len(validation.IsDNS1123Label(h.app.AppName)) != 0 {
+		return errors.New("invalid Files cleanup identity")
+	}
+	// A chart can mount arbitrary directories. Only its own release directory
+	// is eligible for cleanup, even when several workloads mounted it.
+	for _, dir := range dirs {
+		if dir != h.app.AppName {
+			return errors.New("unsafe Files cleanup directory")
 		}
 	}
-
 	return nil
 }
 
@@ -262,53 +310,22 @@ func (h *HelmOps) ClearMiddlewareRequests(middlewareNamespace string) {
 func (h *HelmOps) DeleteNamespace(client kubernetes.Interface, namespace string) error {
 	if !apputils.IsProtectedNamespace(namespace) {
 		klog.Infof("deleting namespace %s", namespace)
-		err := client.CoreV1().Namespaces().Delete(h.ctx, namespace, metav1.DeleteOptions{})
+		ns, err := client.CoreV1().Namespaces().Get(h.ctx, namespace, metav1.GetOptions{})
+		if apierrors.IsNotFound(err) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if err := h.checkRemoval(ns); err != nil {
+			return err
+		}
+		err = client.CoreV1().Namespaces().Delete(h.ctx, namespace, metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &ns.UID, ResourceVersion: &ns.ResourceVersion}})
 		if apierrors.IsNotFound(err) {
 			return nil
 		}
 		return err
 	}
-	return nil
-}
-
-func (h *HelmOps) unregisterAppPerm(sa *string, ownerName string, perm []appcfg.PermissionCfg) error {
-	requires := make([]appcfg.PermissionRequire, 0, len(perm))
-	for _, p := range perm {
-		requires = append(requires, appcfg.PermissionRequire{
-			ProviderName:      p.ProviderName,
-			ProviderNamespace: appcfg.ProviderPermissionNamespace(p.ProviderPermission, ownerName),
-			ServiceAccount:    sa,
-			ProviderAppName:   p.AppName,
-			ProviderDomain:    p.Domain,
-		})
-	}
-
-	register := appcfg.PermissionRegister{
-		App:   h.app.AppName,
-		AppID: h.app.AppID,
-		Perm:  requires,
-	}
-
-	url := fmt.Sprintf("http://%s/permission/v2alpha1/unregister", h.systemServerHost())
-	client := resty.New()
-
-	resp, err := client.SetTimeout(2*time.Second).R().
-		SetHeader(restful.HEADER_ContentType, restful.MIME_JSON).
-		SetAuthToken(h.token).
-		SetBody(register).Post(url)
-	if err != nil {
-		return err
-	}
-
-	if resp.StatusCode() != 200 {
-		dump, e := httputil.DumpRequest(resp.Request.RawRequest, true)
-		if e == nil {
-			klog.Errorf("Failed to get response body=%s url=%s", string(dump), url)
-		}
-
-		return errors.New(string(resp.Body()))
-	}
-
 	return nil
 }
 

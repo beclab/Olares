@@ -1,0 +1,62 @@
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: olares-network-classification
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [namespaces]
+  variables:
+    - name: mode
+      expression: >-
+        has(object.metadata.annotations) && 'access.olares.io/approval-mode' in object.metadata.annotations
+          ? object.metadata.annotations['access.olares.io/approval-mode'] : null
+    - name: previousMode
+      expression: >-
+        oldObject != null && has(oldObject.metadata.annotations) && 'access.olares.io/approval-mode' in oldObject.metadata.annotations
+          ? oldObject.metadata.annotations['access.olares.io/approval-mode'] : null
+  validations:
+    - expression: >-
+        object.metadata.name != 'os-app-access' || variables.mode == variables.previousMode ||
+        (variables.mode in ['automatic', 'manual'] &&
+         !request.userInfo.username.startsWith('system:serviceaccount:') &&
+         request.userInfo.username != 'system:anonymous' &&
+         authorizer.group('access.olares.io').resource('appaccessrequests').namespace('os-app-access').check('configure-approval').allowed())
+      message: Changing the access approval mode requires configure-approval and an explicit automatic or manual value.
+    - expression: >-
+        object.metadata.name != 'os-app-access' || oldObject == null ||
+        !has(oldObject.metadata.labels) || !('access.olares.io/managed' in oldObject.metadata.labels) ||
+        oldObject.metadata.labels['access.olares.io/managed'] != 'true' ||
+        (has(object.metadata.labels) && 'access.olares.io/managed' in object.metadata.labels &&
+         object.metadata.labels['access.olares.io/managed'] == 'true')
+      message: The access namespace must remain managed.
+    - expression: >-
+        request.userInfo.username == 'system:serviceaccount:os-framework:app-service' ||
+        request.userInfo.groups.exists(g, g in ['system:masters','kubeadm:cluster-admins']) ||
+        ['access.olares.io/tenant-uid','bytetrade.io/ns-owner','bytetrade.io/ns-type','bytetrade.io/ns-shared','bytetrade.io/ns-middleware',
+         'app.bytetrade.io/app-shared','applications.app.bytetrade.io/name','applications.app.bytetrade.io/install_user',
+         'gateway.olares.io/in-cluster-caller'].all(key,
+          (has(object.metadata.labels) && key in object.metadata.labels ? object.metadata.labels[key] : '') ==
+          (oldObject != null && has(oldObject.metadata.labels) && key in oldObject.metadata.labels ? oldObject.metadata.labels[key] : ''))
+      message: Network scope and classification are platform managed.
+    # The registration service owns the live handoff, including host changes
+    # before a tenant has a zone. Other namespace updates must preserve it.
+    - expression: >-
+        object.metadata.name != 'os-app-access' ||
+        request.userInfo.username == 'system:serviceaccount:os-framework:app-admission' ||
+        ['access.olares.io/namespaces','access.olares.io/entry-hosts','access.olares.io/entry-routes','access.olares.io/entry-writer'].all(key,
+          (has(object.metadata.annotations) && key in object.metadata.annotations ? object.metadata.annotations[key] : '') ==
+          (oldObject != null && has(oldObject.metadata.annotations) && key in oldObject.metadata.annotations ? oldObject.metadata.annotations[key] : ''))
+      message: Only app-admission may change the access scope and gateway enrollment.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: olares-network-classification
+spec:
+  policyName: olares-network-classification
+  validationActions: [Deny]

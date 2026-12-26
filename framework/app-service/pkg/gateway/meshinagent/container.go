@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -34,12 +35,16 @@ func NginxWorkerUID() string {
 	return strconv.FormatInt(constants.MeshInAgentUID, 10)
 }
 
+// Managed Entry terminates user TLS at L4. Only shared API calls need a
+// local HTTP proxy. Older releases without Entry still serve HTTPS at AGW.
+func HTTPOnly() bool { _, managed := os.LookupEnv("TRAFFIC_ENTRY_UID"); return managed }
+
 // ContainerSpec returns the mesh-in agent sidecar (JWT inject + TLS offload).
 func ContainerSpec() corev1.Container {
 	uid := constants.MeshInAgentUID
 	nonRoot := true
 	noEsc := false
-	return corev1.Container{
+	c := corev1.Container{
 		Name:            ContainerName,
 		Image:           meshInAgentImage(),
 		ImagePullPolicy: corev1.PullIfNotPresent,
@@ -84,10 +89,26 @@ func ContainerSpec() corev1.Container {
 			},
 		},
 	}
+	if HTTPOnly() {
+		c.Ports = c.Ports[:1]
+		c.Env = slices.DeleteFunc(c.Env, func(e corev1.EnvVar) bool { return e.Name == "MESH_IN_AGENT_HTTPS_LISTEN_PORT" })
+		c.VolumeMounts = slices.DeleteFunc(c.VolumeMounts, func(m corev1.VolumeMount) bool { return m.Name == CertsVolumeName })
+	}
+	return c
 }
 
 func agentStartScript() string {
-	// Always enable HTTPS. Generate a pod-local placeholder only when real TLS
+	if HTTPOnly() {
+		encode := base64.StdEncoding.EncodeToString
+		conf := RenderNginxConf(NginxConfInput{FailClosed: true})
+		return SharedHostsHeader + fmt.Sprintf(`set -eu
+mkdir -p /tmp/mesh-in /var/log/nginx
+echo '%s' | base64 -d > /tmp/mesh-in/bearer.js
+echo '%s' | base64 -d > /tmp/mesh-in/nginx.conf
+exec nginx -c /tmp/mesh-in/nginx.conf -g 'daemon off;'
+`, encode([]byte(httpBearerJS())), encode([]byte(conf)))
+	}
+	// Generate a pod-local placeholder only when real TLS
 	// material is absent at startup; njs hot-switches new connections to real
 	// files when they appear.
 	confHTTPS := RenderNginxConf(NginxConfInput{FailClosed: true, EnableHTTPS: true})
@@ -156,15 +177,27 @@ func InitContainerSpecWithGatewayIPs(gatewayIPs string) corev1.Container {
 func IptablesInitScript() string {
 	envoyUID := strconv.FormatInt(constants.EnvoyUID, 10)
 	linkerdUID := strconv.FormatInt(constants.LinkerdProxyUID, 10)
+	var httpsRule, listenerGuard string
+	if HTTPOnly() {
+		// Nested guests reach the primary address of their bridge, not
+		// loopback. Drop direct ingress before NAT, preserving redirected
+		// guest connections whose original destination was the gateway.
+		listenerGuard = `iptables -t mangle -C PREROUTING ! -i lo -p tcp --dport "$HTTP_PORT" -j DROP 2>/dev/null \
+  || iptables -t mangle -I PREROUTING 1 ! -i lo -p tcp --dport "$HTTP_PORT" -j DROP || exit 1
+`
+	} else {
+		httpsRule = fmt.Sprintf(`  iptables -t nat -C OUTPUT -p tcp -d "$ip" --dport 443 $OWNER_SKIP -j REDIRECT --to-ports "%d" 2>/dev/null \
+    || iptables -t nat -I OUTPUT 1 -p tcp -d "$ip" --dport 443 $OWNER_SKIP -j REDIRECT --to-ports "%d"
+`, HTTPSListenPort, HTTPSListenPort)
+	}
 	return fmt.Sprintf(`set -u
 GW_HOST="${MESH_IN_AGENT_GATEWAY_HOST:-%s}"
 NGINX_UID="%s"
 ENVOY_UID="%s"
 LINKERD_UID="%s"
 HTTP_PORT="%d"
-HTTPS_PORT="%d"
 GW_IPS=""
-
+%s
 normalize_ips() {
   echo "$1" | tr ',;' '  ' | tr -s '[:space:]' '\n' | awk 'NF && !seen[$0]++' | tr '\n' ' '
 }
@@ -209,16 +242,14 @@ if [ -z "$GW_IPS" ]; then
 fi
 
 OWNER_SKIP="-m owner ! --uid-owner $NGINX_UID -m owner ! --uid-owner $ENVOY_UID -m owner ! --uid-owner $LINKERD_UID"
-echo "mesh-in-agent: redirect ips=[$GW_IPS] :80->$HTTP_PORT :443->$HTTPS_PORT (skip uid $NGINX_UID/$ENVOY_UID/$LINKERD_UID)"
+echo "mesh-in-agent: redirect ips=[$GW_IPS] :80->$HTTP_PORT (skip uid $NGINX_UID/$ENVOY_UID/$LINKERD_UID)"
 for ip in $GW_IPS; do
   iptables -t nat -C OUTPUT -p tcp -d "$ip" --dport 80 $OWNER_SKIP -j REDIRECT --to-ports "$HTTP_PORT" 2>/dev/null \
     || iptables -t nat -I OUTPUT 1 -p tcp -d "$ip" --dport 80 $OWNER_SKIP -j REDIRECT --to-ports "$HTTP_PORT"
-  iptables -t nat -C OUTPUT -p tcp -d "$ip" --dport 443 $OWNER_SKIP -j REDIRECT --to-ports "$HTTPS_PORT" 2>/dev/null \
-    || iptables -t nat -I OUTPUT 1 -p tcp -d "$ip" --dport 443 $OWNER_SKIP -j REDIRECT --to-ports "$HTTPS_PORT"
-done
+%sdone
 echo "mesh-in-agent: installed OUTPUT redirects:"
 iptables -t nat -S OUTPUT 2>/dev/null || true
-`, DefaultGatewayHost, NginxWorkerUID(), envoyUID, linkerdUID, HTTPListenPort, HTTPSListenPort)
+`, DefaultGatewayHost, NginxWorkerUID(), envoyUID, linkerdUID, HTTPListenPort, listenerGuard, httpsRule)
 }
 
 // JWTSecretVolume mounts the caller JWT-SVID Secret issued by callerjwt (name must match AppJWTSecretName).
@@ -263,7 +294,7 @@ func CertsVolumeForViewer(viewer string) corev1.Volume {
 
 // SharedHostsVolume mounts auth-hosts and tls-hosts allowlists from ConfigMap.
 func SharedHostsVolume() corev1.Volume {
-	return corev1.Volume{
+	v := corev1.Volume{
 		Name: HostsVolumeName,
 		VolumeSource: corev1.VolumeSource{
 			ConfigMap: &corev1.ConfigMapVolumeSource{
@@ -276,6 +307,10 @@ func SharedHostsVolume() corev1.Volume {
 			},
 		},
 	}
+	if HTTPOnly() {
+		v.ConfigMap.Items = v.ConfigMap.Items[:1]
+	}
+	return v
 }
 
 // ConfVolume is reserved for a follow-up that seeds RenderNginxConf (or copies

@@ -122,7 +122,7 @@ spec:
         app: lldap
     spec:
       priorityClassName: "system-cluster-critical"
-      serviceAccountName: os-internal
+      serviceAccountName: lldap
       affinity:
         nodeAffinity:
           requiredDuringSchedulingIgnoredDuringExecution:
@@ -213,7 +213,7 @@ spec:
             - name: LLDAP_MAX_DERIVED_TOKEN_EXPIRY_DAYS
               value: "3650"
 
-          image: beclab/lldap:0.0.22-1.12.9-87192bd8b
+          image: beclab/lldap@sha256:d59e3b70e88136d548a89070031b1cf374f13b36223e88138ee00ad94980b5c1
           imagePullPolicy: IfNotPresent
           name: lldap
           ports:

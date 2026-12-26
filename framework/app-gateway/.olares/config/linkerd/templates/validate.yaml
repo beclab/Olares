@@ -1,0 +1,3 @@
+{{- if or (ne .Release.Name "linkerd") (ne .Release.Namespace "os-mesh") }}
+{{- fail "Linkerd requires release linkerd in os-mesh" }}
+{{- end }}

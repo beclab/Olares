@@ -1,24 +1,3 @@
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRole
-metadata:
-  name: {{ .Values.bfl.username }}:settings-provider-svc
-  annotations:
-    provider-registry-ref: user-system-{{ .Values.bfl.username }}/settings
-    provider-service-ref: settings-service.{{ .Release.Namespace }}
-rules:
-- nonResourceURLs: 
-  - "/api/cloud/getNFTAddress"
-  - "/api/account/"
-  - "/api/backup/password"
-  - "/api/account/retrieve"
-  - "/api/account/all"
-  - "/api/cookie/retrieve"
-  - "/api/cookie"
-  - "/api/abilities"
-  verbs: ["*"]
-
----
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
@@ -30,9 +9,7 @@ rules:
 - nonResourceURLs: 
   - "/server/intent/send"
   - "/server/ai_message"
-  verbs: ["*"]  
-
-
+  verbs: ["get", "post", "put", "patch", "delete", "head", "options"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
@@ -44,8 +21,7 @@ metadata:
 rules:
 - nonResourceURLs: 
   - "/server/intent/send"
-  verbs: ["*"]  
-
+  verbs: ["get", "post", "put", "patch", "delete", "head", "options"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
@@ -57,7 +33,7 @@ metadata:
 rules:
 - nonResourceURLs: 
   - "/server/intent/send"
-  verbs: ["*"]
+  verbs: ["get", "post", "put", "patch", "delete", "head", "options"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
@@ -68,5 +44,5 @@ metadata:
     provider-service-ref: prometheus-k8s.kubesphere-monitoring-system:9090
 rules:
   - nonResourceURLs:
-      - "*"
-    verbs: ["*"]
+      - "/api/v1/*"
+    verbs: ["get", "post", "put", "patch", "delete", "head", "options"]

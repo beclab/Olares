@@ -104,3 +104,22 @@ func IsPublicNamespace(ns string) bool {
 func IsOSProtectedNamespace(ns string) bool {
 	return funk.Contains(OSProtectedNamespaces, ns)
 }
+
+const (
+	AppGatewayNamespace       = "os-gateway"
+	TenantUID                 = "access.olares.io/tenant-uid"
+	UserFinalizer             = "finalizers.bytetrade.io/users"
+	MeshControlPlaneNamespace = "os-mesh"
+	NamespaceTypeLabel        = "bytetrade.io/ns-type"
+	NamespaceOwnerLabel       = "bytetrade.io/ns-owner"
+	NamespaceSharedLabel      = "bytetrade.io/ns-shared"
+	// NamespaceInClusterCallerLabel marks opted-in caller namespaces whose meshed
+	// proxies must reach the linkerd control plane during startup.
+	NamespaceInClusterCallerLabel = "gateway.olares.io/in-cluster-caller"
+	NamespaceMiddlewareLabel      = "bytetrade.io/ns-middleware"
+	System                        = "system"
+	Network                       = "network"
+	Internal                      = "user-internal"
+	Protected                     = "protected"
+	UserSpace                     = "user-space"
+)

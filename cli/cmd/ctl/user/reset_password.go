@@ -7,14 +7,17 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"io"
 	"log"
+	"net"
 	"net/http"
 	"os"
+	"strconv"
 	"time"
 
 	authv1 "k8s.io/api/authentication/v1"
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/tools/clientcmd"
 
@@ -26,11 +29,9 @@ const (
 	resetServiceAccount  = "olares-cli-sa"
 	resetServiceName     = "auth-provider-svc"
 	resetServicePortName = "server"
-	defaultServicePort   = 28080
 	passwordSaltSuffix   = "@Olares2025"
 	authHeaderBearer     = "Bearer "
 	cliAuthHeader        = "Olares-CLI-Authorization"
-	resetRequestPathTmpl = "http://%s:%d/cli/api/reset/%s/password"
 )
 
 type resetPasswordOptions struct {
@@ -65,8 +66,8 @@ func (o *resetPasswordOptions) AddFlags(cmd *cobra.Command) {
 }
 
 func (o *resetPasswordOptions) Validate() error {
-	if o.username == "" {
-		return fmt.Errorf("username is required")
+	if len(o.username) > 51 || len(validation.IsDNS1123Label(o.username)) != 0 {
+		return fmt.Errorf("username must be a valid tenant name")
 	}
 	if o.password == "" {
 		return fmt.Errorf("password is required")
@@ -75,6 +76,9 @@ func (o *resetPasswordOptions) Validate() error {
 }
 
 func (o *resetPasswordOptions) Run(ctx context.Context) error {
+	if err := o.Validate(); err != nil {
+		return err
+	}
 	cfgPath := o.kubeConfig
 	if cfgPath == "" {
 		cfgPath = os.Getenv("KUBECONFIG")
@@ -91,7 +95,24 @@ func (o *resetPasswordOptions) Run(ctx context.Context) error {
 		return fmt.Errorf("failed to create k8s client: %w", err)
 	}
 
-	expires := int64(3600)
+	httpClient, err := providerClient(ctx, k8s, restCfg)
+	if err != nil {
+		return fmt.Errorf("select reset provider: %w", err)
+	}
+	defer httpClient.CloseIdleConnections()
+	return o.sendReset(ctx, k8s, httpClient)
+}
+
+func (o *resetPasswordOptions) sendReset(ctx context.Context, k8s kubernetes.Interface, httpClient *http.Client) error {
+	svc, err := k8s.CoreV1().Services(resetNamespace).Get(ctx, resetServiceName, metav1.GetOptions{})
+	if err != nil {
+		return fmt.Errorf("failed to get service %s/%s: %w", resetNamespace, resetServiceName, err)
+	}
+	authority, err := resetServiceAuthority(svc)
+	if err != nil {
+		return err
+	}
+	expires := int64(600)
 	tr := &authv1.TokenRequest{
 		Spec: authv1.TokenRequestSpec{
 			ExpirationSeconds: &expires,
@@ -106,27 +127,7 @@ func (o *resetPasswordOptions) Run(ctx context.Context) error {
 		return fmt.Errorf("received empty token for service account %s/%s", resetNamespace, resetServiceAccount)
 	}
 
-	svc, err := k8s.CoreV1().Services(resetNamespace).Get(ctx, resetServiceName, metav1.GetOptions{})
-	if err != nil {
-		return fmt.Errorf("failed to get service %s/%s: %w", resetNamespace, resetServiceName, err)
-	}
-	clusterIP := svc.Spec.ClusterIP
-	port := int32(defaultServicePort)
-	if len(svc.Spec.Ports) > 0 {
-		chosen := svc.Spec.Ports[0].Port
-		for _, p := range svc.Spec.Ports {
-			if p.Name == resetServicePortName {
-				chosen = p.Port
-				break
-			}
-		}
-		port = chosen
-	}
-	if clusterIP == "" {
-		return fmt.Errorf("service %s/%s has empty ClusterIP", resetNamespace, resetServiceName)
-	}
-
-	url := fmt.Sprintf(resetRequestPathTmpl, clusterIP, port, o.username)
+	url := "http://" + authority + "/cli/api/reset/" + o.username + "/password"
 	bodyMap := map[string]string{
 		"password": saltedMD5(o.password),
 	}
@@ -142,9 +143,8 @@ func (o *resetPasswordOptions) Run(ctx context.Context) error {
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", authHeaderBearer+saToken)
 	req.Header.Set(cliAuthHeader, authHeaderBearer+saToken)
-	req.Header.Set("X-Forwarded-Host", fmt.Sprintf("%s.%s:%d", resetServiceName, resetNamespace, port))
+	req.Header.Set("X-Forwarded-Host", resetServiceName+"."+resetNamespace+":"+req.URL.Port())
 
-	httpClient := &http.Client{Timeout: 10 * time.Second}
 	resp, err := httpClient.Do(req)
 	if err != nil {
 		return fmt.Errorf("reset password request failed: %w", err)
@@ -152,16 +152,33 @@ func (o *resetPasswordOptions) Run(ctx context.Context) error {
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(resp.Body)
-		codeText := http.StatusText(resp.StatusCode)
-		if len(body) > 0 {
-			return fmt.Errorf("reset password failed: %d(%s), %s", resp.StatusCode, codeText, string(body))
-		}
-		return fmt.Errorf("reset password failed: %d(%s)", resp.StatusCode, codeText)
+		return fmt.Errorf("reset password failed (HTTP %d)", resp.StatusCode)
 	}
 
 	fmt.Printf("Password for user '%s' reset successfully\n", o.username)
 	return nil
+}
+
+func resetHTTPClient() *http.Client {
+	return &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{DisableKeepAlives: true},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+}
+
+// Resolve the chart's named endpoint. The first port may belong to an
+// unrelated listener during upgrades, and a headless Service has no VIP.
+func resetServiceAuthority(svc *corev1.Service) (string, error) {
+	if svc == nil || svc.DeletionTimestamp != nil || svc.Spec.Type != corev1.ServiceTypeClusterIP {
+		return "", fmt.Errorf("reset service is unavailable")
+	}
+	if ip := net.ParseIP(svc.Spec.ClusterIP); ip == nil || !ip.IsGlobalUnicast() {
+		return "", fmt.Errorf("reset service %s/%s has no usable ClusterIP", svc.Namespace, svc.Name)
+	}
+	for _, p := range svc.Spec.Ports {
+		if p.Name == resetServicePortName && p.Protocol == corev1.ProtocolTCP && p.Port > 0 && p.Port <= 65535 {
+			return net.JoinHostPort(svc.Spec.ClusterIP, strconv.Itoa(int(p.Port))), nil
+		}
+	}
+	return "", fmt.Errorf("reset service %s/%s has no TCP port named %q", svc.Namespace, svc.Name, resetServicePortName)
 }
 
 func saltedMD5(s string) string {

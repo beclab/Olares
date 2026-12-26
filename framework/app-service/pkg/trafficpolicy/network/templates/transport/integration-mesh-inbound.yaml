@@ -1,0 +1,24 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: integration-mesh-inbound
+spec:
+  policyTypes: [Ingress]
+  podSelector:
+    matchLabels: {app: integration-api, linkerd.io/control-plane-ns: os-mesh}
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: {bytetrade.io/ns-type: user-space}
+          podSelector:
+            matchLabels: {tier: bfl, linkerd.io/control-plane-ns: os-mesh}
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: os-framework}
+          podSelector:
+            matchLabels: {app: files, linkerd.io/control-plane-ns: os-mesh}
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: os-framework}
+          podSelector:
+            matchLabels: {tier: backup, linkerd.io/control-plane-ns: os-mesh}
+      ports:
+        - {protocol: TCP, port: 4143}

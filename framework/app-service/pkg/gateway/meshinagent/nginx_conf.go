@@ -88,7 +88,9 @@ func RenderNginxConf(in NginxConfInput) string {
 
 	locationBody := func(https bool) string {
 		var lb strings.Builder
-		lb.WriteString("      js_set $mesh_in_host_ok main.checkHost;\n")
+		if in.EnableHTTPS {
+			lb.WriteString("      js_set $mesh_in_host_ok main.checkHost;\n")
+		}
 		lb.WriteString("      js_set $mesh_in_caller_jwt main.callerJwt;\n")
 		if https {
 			lb.WriteString("      js_set $mesh_in_tls_mode main.tlsMode;\n")
@@ -141,12 +143,14 @@ func RenderNginxConf(in NginxConfInput) string {
 	b.WriteString(fmt.Sprintf("  client_max_body_size %s;\n", constants.MeshInMaxBodySize))
 	b.WriteString("  js_import main from /tmp/mesh-in/bearer.js;\n")
 	b.WriteString(fmt.Sprintf("  # jwt path: %s\n", in.JWTTokenPath))
-	b.WriteString(fmt.Sprintf("  # certs: %s\n", in.CertDir))
-	b.WriteString(fmt.Sprintf("  # placeholder: %s\n", in.PlaceholderCertDir))
-	b.WriteString(fmt.Sprintf("  # auth-hosts: %s\n", in.HostsFile))
-	b.WriteString(fmt.Sprintf("  # tls-hosts: %s\n", in.TLSHostsFile))
-	b.WriteString("  js_set $tls_cert_path main.pickCert;\n")
-	b.WriteString("  js_set $tls_key_path main.pickKey;\n")
+	if in.EnableHTTPS {
+		b.WriteString(fmt.Sprintf("  # certs: %s\n", in.CertDir))
+		b.WriteString(fmt.Sprintf("  # placeholder: %s\n", in.PlaceholderCertDir))
+		b.WriteString(fmt.Sprintf("  # auth-hosts: %s\n", in.HostsFile))
+		b.WriteString(fmt.Sprintf("  # tls-hosts: %s\n", in.TLSHostsFile))
+		b.WriteString("  js_set $tls_cert_path main.pickCert;\n")
+		b.WriteString("  js_set $tls_key_path main.pickKey;\n")
+	}
 	// Echoing $http_upgrade back as Connection is not enough: a plain request
 	// would then carry "Connection: upgrade" too, so map it -- "upgrade" only
 	// when the client actually asked for a handshake, "close" otherwise.

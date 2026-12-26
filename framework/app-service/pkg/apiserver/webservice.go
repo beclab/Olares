@@ -40,6 +40,8 @@ func addServiceToContainer(c *restful.Container, handler *Handler) error {
 	c.Filter(handler.authenticate)
 
 	ws := newWebService()
+	handler.registerDashboardHAMI(ws)
+	handler.registerDesktopHeadscale(ws)
 
 	ws.Route(ws.GET("/applications").
 		To(handler.list).
@@ -212,6 +214,8 @@ func addServiceToContainer(c *restful.Container, handler *Handler) error {
 		Doc("List physical devices and exclusive reservation status for all nodes").
 		Metadata(restfulspec.KeyOpenAPITags, MODULE_TAGS).
 		Returns(http.StatusOK, "Cluster device inventory", &ClusterDeviceInventoryResponse{}))
+	ws.Route(ws.GET("/hardware/inventory-nodes").To(handler.attachmentInventoryNodes))
+	ws.Route(ws.GET("/applications/{" + ParamAppName + "}/workloads").To(handler.applicationWorkloads))
 
 	ws.Route(ws.GET("/applications/{"+ParamAppName+"}/device-inventory").
 		To(handler.getDeviceInventory).
@@ -406,6 +410,29 @@ func addServiceToContainer(c *restful.Container, handler *Handler) error {
 		Param(ws.PathParameter(ParamInstallationID, "the id of a installation or uninstallation")).
 		Returns(http.StatusOK, "Success to get a installation or uninstallation status", &api.InstallationResponse{}))
 
+	ws.Route(ws.POST("/system/tenants/{tenant}/default-apps/{"+ParamAppName+"}/install").
+		To(handler.queued(handler.systemDefaultInstall)).
+		Doc("install one platform default application for a tenant").
+		Metadata(restfulspec.KeyOpenAPITags, MODULE_TAGS).
+		Param(ws.PathParameter("tenant", "the tenant that owns the application")).
+		Param(ws.PathParameter(ParamAppName, "the name of application")).
+		Returns(http.StatusOK, "Success to begin a installation of the application", &api.InstallationResponse{}))
+
+	ws.Route(ws.POST("/system/departed-users/{uid}/cleanup").
+		To(handler.systemDepartedCleanup).
+		Doc("clean application data left by a departed user").
+		Metadata(restfulspec.KeyOpenAPITags, MODULE_TAGS).
+		Param(ws.PathParameter("uid", "the departed user uid")).
+		Returns(http.StatusOK, "Success", nil))
+
+	ws.Route(ws.GET("/system/tenants/{tenant}/apps/{"+ParamAppName+"}/status").
+		To(handler.systemStatus).
+		Doc("get one tenant application status for Market progress").
+		Metadata(restfulspec.KeyOpenAPITags, MODULE_TAGS).
+		Param(ws.PathParameter("tenant", "the tenant that owns the application")).
+		Param(ws.PathParameter(ParamAppName, "the name of application")).
+		Returns(http.StatusOK, "Success to get a app status", nil))
+
 	ws.Route(ws.GET("/apps/{"+ParamAppName+"}/status").
 		To(handler.status).
 		Doc("get specified app status").
@@ -450,6 +477,12 @@ func addServiceToContainer(c *restful.Container, handler *Handler) error {
 		Doc("get list of app for all user").
 		Metadata(restfulspec.KeyOpenAPITags, MODULE_TAGS).
 		Returns(http.StatusOK, "success to get list of app for all user", nil))
+
+	ws.Route(ws.GET("/control-hub/apps").
+		To(handler.controlHubApps).
+		Doc("list applications visible to the authenticated Control Hub user").
+		Metadata(restfulspec.KeyOpenAPITags, MODULE_TAGS).
+		Returns(http.StatusOK, "success to get visible applications", nil))
 
 	ws.Route(ws.GET("/all/appmanagers").
 		To(handler.allAppManagers).
@@ -564,6 +597,14 @@ func addServiceToContainer(c *restful.Container, handler *Handler) error {
 		Param(ws.HeaderParameter("X-Authorization", "Auth token")).
 		Consumes(restful.MIME_JSON).
 		Returns(http.StatusOK, "Success to batch update system envs", nil))
+
+	ws.Route(ws.PUT("/settings/systemenvs").
+		To(handler.saveSettingsSystemEnvs).
+		Doc("batch update system environment variable values for Settings (admin only)").
+		Metadata(restfulspec.KeyOpenAPITags, MODULE_TAGS).
+		Reads([]sysv1alpha1.EnvVarSpec{}).
+		Consumes(restful.MIME_JSON).
+		Returns(http.StatusOK, "Success to save Settings system envs", settingsSystemEnvSaveResponse{}))
 
 	ws.Route(ws.PUT("/systemenvs/{"+ParamAppName+"}").
 		To(handler.updateSystemEnv).

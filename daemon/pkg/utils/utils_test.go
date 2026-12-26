@@ -2,40 +2,74 @@ package utils
 
 import (
 	"context"
+	"os"
+
+	bflconst "bytetrade.io/web3os/bfl/pkg/constants"
+	"github.com/shirou/gopsutil/v4/process"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/client-go/tools/cache"
 	"testing"
 
 	"github.com/beclab/Olares/daemon/pkg/nets"
 )
 
 func TestFindProc(t *testing.T) {
-
-	procs, err := FindProcByName(context.Background(), "login")
+	// An interactive login process is not guaranteed on a build host.
+	me, err := process.NewProcess(int32(os.Getpid()))
 	if err != nil {
-		t.Log(err)
-		t.Fail()
-		return
+		t.Fatal(err)
 	}
-
-	t.Log(procs)
+	name, err := me.NameWithContext(t.Context())
+	if err != nil || name == "" {
+		t.Fatalf("current process name unavailable: %v", err)
+	}
+	procs, err := FindProcByName(t.Context(), name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range procs {
+		if p.Pid == me.Pid {
+			return
+		}
+	}
+	t.Fatal("the matching process list omitted the running test")
 }
 
 func TestTerminusInit(t *testing.T) {
-	client, err := GetDynamicClient()
-	if err != nil {
-		t.Log(err)
-		t.Fail()
-		return
+	index := cache.NewIndexer(cache.MetaNamespaceKeyFunc, cache.Indexers{})
+	informerMu.Lock()
+	old, synced := userLister, usersSynced
+	userLister = cache.NewGenericLister(index, UserGVR.GroupResource())
+	usersSynced = func() bool { return true }
+	informerMu.Unlock()
+	t.Cleanup(func() { informerMu.Lock(); defer informerMu.Unlock(); userLister, usersSynced = old, synced })
+	check := func(ready, failed bool) {
+		t.Helper()
+		got, bad, err := IsTerminusInitialized(t.Context(), nil)
+		if err != nil || got != ready || bad != failed {
+			t.Fatalf("activation got ready=%t failed=%t err=%v, expected %t/%t", got, bad, err, ready, failed)
+		}
 	}
-
-	init, _, err := IsTerminusInitialized(context.Background(), client)
-	if err != nil {
-		t.Log(err)
-		t.Fail()
-		return
+	check(false, false)
+	user := new(unstructured.Unstructured)
+	user.SetName("alice")
+	set := func(role, status string) {
+		t.Helper()
+		user.SetAnnotations(map[string]string{bflconst.UserAnnotationOwnerRole: role, bflconst.UserTerminusWizardStatus: status})
+		if err := index.Update(user.DeepCopy()); err != nil {
+			t.Fatal(err)
+		}
 	}
-
-	t.Log("result: ", init)
-
+	set("member", string(bflconst.Completed))
+	check(false, false)
+	set(RoleOwner, "")
+	check(false, false)
+	set(RoleOwner, string(bflconst.NetworkActivateFailed))
+	check(false, true)
+	set(RoleOwner, string(bflconst.SystemActivateFailed))
+	check(false, true)
+	set(RoleOwner, string(bflconst.Completed))
+	check(true, false)
 }
 
 func TestIPs(t *testing.T) {

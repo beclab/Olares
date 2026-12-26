@@ -92,7 +92,6 @@ func (f *uninstallV2Fixture) currentAM() *appv1alpha1.ApplicationManager {
 
 func defaultUninstallOpts() uninstallV2Options {
 	return uninstallV2Options{
-		Token:        "sa-token-123",
 		UninstallAll: false,
 		DeleteData:   false,
 	}
@@ -121,8 +120,8 @@ func TestUninstallV2_DeliversTriggerOp(t *testing.T) {
 		t.Errorf("Spec.OpType = %q, want %q", updated.Spec.OpType, appv1alpha1.UninstallOp)
 	}
 	wantAnn := map[string]string{
-		"unrelated.example.com/keep-me":     "yes",
-		api.AppTokenKey:                     "sa-token-123",
+		"unrelated.example.com/keep-me": "yes",
+
 		api.AppUninstallAllKey:              "true",
 		api.AppDeleteDataKey:                "true",
 		domain.AnnotationOperationRequestID: updated.Annotations[domain.AnnotationOperationRequestID],

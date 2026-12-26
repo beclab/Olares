@@ -187,7 +187,7 @@ func reconcile(ctx context.Context, terminusName constants.TerminusName, zone st
 
 			responseData := res.Result().(*v1alpha1.TunnelResponse)
 			if !responseData.Success || responseData.Data == nil || responseData.Data.Token == "" {
-				log.Errorf("get cloudflare tunnel token failed, %v", responseData)
+				log.Errorf("get cloudflare tunnel token failed, success: %t", responseData.Success)
 				err = errors.Errorf("enable https: get cloudflare tunnel token failed")
 				return err
 			}

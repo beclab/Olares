@@ -1,0 +1,158 @@
+# The desktop on the port where mesh-out verifies the user. Same operations as
+# the desktop policy of market-api.
+apiVersion: access.olares.io/v1alpha2
+kind: AppCapabilitySet
+metadata: {name: market-user-api, namespace: os-app-access}
+spec:
+  target:
+    namespace: os-framework
+    service: appstore-service
+    serviceAccount: market-sa
+    workloadRef: {apiVersion: apps/v1, kind: Deployment, name: market-deployment}
+    portName: user
+    port: 8191
+    targetPort: 8191
+  capabilities:
+    - name: market-user-read-hash
+      method: GET
+      path: '/app-store/api/v2/market/hash'
+      pathType: Exact
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: market-user-read-data
+      method: GET
+      path: '/app-store/api/v2/market/data'
+      pathType: Exact
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: market-user-read-state
+      method: GET
+      path: '/app-store/api/v2/market/state'
+      pathType: Exact
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: market-user-read-statesimple
+      method: GET
+      path: '/app-store/api/v2/market/statesimple'
+      pathType: Exact
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: market-user-read-pages
+      method: GET
+      path: '/app-store/api/v2/market/pages'
+      pathType: Exact
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: market-user-read-categories
+      method: GET
+      path: '/app-store/api/v2/market/categories'
+      pathType: Exact
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: market-user-read-search
+      method: GET
+      path: '/app-store/api/v2/market/search'
+      pathType: Exact
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: market-user-system-status
+      method: GET
+      path: '/app-store/api/v2/settings/system-status'
+      pathType: Exact
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: market-user-settings
+      method: GET
+      path: '/app-store/api/v2/settings/market-settings'
+      pathType: Exact
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: market-user-source
+      method: GET
+      path: '/app-store/api/v2/settings/market-source'
+      pathType: Exact
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: market-user-read-apps
+      method: POST
+      path: '/app-store/api/v2/apps'
+      pathType: Exact
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: market-user-upload
+      method: POST
+      path: '/app-store/api/v2/apps/upload'
+      pathType: Exact
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: market-user-write-list
+      method: POST
+      path: '^/app-store/api/v2/apps/[a-z0-9]([a-z0-9-]*[a-z0-9])?/install$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: market-user-clone
+      method: POST
+      path: '^/app-store/api/v2/apps/[a-z0-9]([a-z0-9-]*[a-z0-9])?/clone$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: market-user-cancel-install
+      method: DELETE
+      path: '^/app-store/api/v2/apps/[a-z0-9]([a-z0-9-]*[a-z0-9])?/install$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: market-user-uninstall
+      method: DELETE
+      path: '^/app-store/api/v2/apps/[a-z0-9]([a-z0-9-]*[a-z0-9])?$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: market-user-upgrade
+      method: PUT
+      path: '^/app-store/api/v2/apps/[a-z0-9]([a-z0-9-]*[a-z0-9])?/upgrade$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: market-user-validate-bindings
+      method: POST
+      path: '^/app-store/api/v2/apps/[a-z0-9]([a-z0-9-]*[a-z0-9])?/bindings/validate$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: market-user-runtime
+      method: POST
+      path: '^/app-store/api/v2/apps/(resume|stop|restart)$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+---
+apiVersion: access.olares.io/v1alpha2
+kind: AppAccessPolicy
+metadata: {name: desktop-market-user-api, namespace: os-app-access}
+spec:
+  desiredState: Active
+  system:
+    source: {namespaceType: UserSpace, application: olares-app, serviceAccount: system-frontend}
+    targetRef: market-user-api
+    capabilities:
+      - market-user-read-hash
+      - market-user-read-data
+      - market-user-read-state
+      - market-user-read-statesimple
+      - market-user-read-pages
+      - market-user-read-categories
+      - market-user-read-search
+      - market-user-system-status
+      - market-user-settings
+      - market-user-source
+      - market-user-read-apps
+      - market-user-upload
+      - market-user-write-list
+      - market-user-clone
+      - market-user-cancel-install
+      - market-user-uninstall
+      - market-user-upgrade
+      - market-user-validate-bindings
+      - market-user-runtime

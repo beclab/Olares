@@ -25,14 +25,29 @@ import (
 	"k8s.io/klog/v2"
 )
 
+// requestOwnerLabel is set by app-service on every request it writes.
+const requestOwnerLabel = "applications.app.bytetrade.io/owner"
+
+// installerOwnerKey carries the owner resolved from the request record.
+// It is not a request header, so a new call is not logged as legacy.
+const installerOwnerKey = "installerOwner"
+
 func (s *Server) handleGetMiddlewareRequestInfo(ctx *fiber.Ctx) error {
 	mwReq := &MiddlewareReq{}
 	err := ctx.BodyParser(mwReq)
 	if err != nil {
-		klog.Error("parse request body error, ", err, ", ", string(ctx.Body()))
+		klog.Error("invalid middleware request")
 		return err
 	}
 
+	owner := ctx.Get(constants.WsHeaderBflUser)
+	legacy := owner != ""
+	if !legacy {
+		owner, _ = ctx.Locals(installerOwnerKey).(string)
+	}
+	if mwReq.App == "" || mwReq.AppNamespace == "" || mwReq.Namespace == "" || owner == "" {
+		return fiber.ErrForbidden
+	}
 	middlewares, err := s.MrLister.MiddlewareRequests(mwReq.Namespace).List(labels.Everything())
 	if err != nil {
 		klog.Error("get middleware list error, ", err)
@@ -44,6 +59,25 @@ func (s *Server) handleGetMiddlewareRequestInfo(ctx *fiber.Ctx) error {
 			m.Spec.AppNamespace == mwReq.AppNamespace &&
 			m.Spec.Middleware == mwReq.Middleware {
 			klog.Info("find middleware request cr")
+			recorded := m.Labels[requestOwnerLabel]
+			if legacy {
+				klog.Warningf("legacy_owner_header middleware request %s/%s", m.Namespace, m.Name)
+			} else if recorded == "" {
+				klog.Warningf("middleware request %s/%s has no recorded owner", m.Namespace, m.Name)
+				return fiber.NewError(fiber.StatusServiceUnavailable, "middleware owner is not recorded")
+			}
+			if mwReq.Namespace != "os-platform" && mwReq.Namespace != "user-system-"+owner {
+				return fiber.ErrForbidden
+			}
+			switch recorded {
+			case owner:
+			case "":
+				// Written before app-service recorded the owner.
+				klog.Warningf("middleware request %s/%s has no recorded owner", m.Namespace, m.Name)
+			default:
+				klog.Warningf("middleware request %s/%s belongs to another owner", m.Namespace, m.Name)
+				return fiber.ErrForbidden
+			}
 			resp, err := s.getMiddlewareInfo(ctx, mwReq, m)
 			if err != nil {
 				return err
@@ -61,6 +95,36 @@ func (s *Server) handleGetMiddlewareRequestInfo(ctx *fiber.Ctx) error {
 	return fiber.NewError(fiber.StatusNotFound, "middleware not found")
 }
 
+// resolveInstallerOwner lets the installer omit the user header. The owner
+// then comes from the middleware request record, not from the caller.
+func (s *Server) resolveInstallerOwner(ctx *fiber.Ctx) error {
+	if ctx.Get(constants.WsHeaderBflUser) != "" {
+		return ctx.Next()
+	}
+	mwReq := &MiddlewareReq{}
+	if err := ctx.BodyParser(mwReq); err != nil || mwReq.App == "" || mwReq.AppNamespace == "" || mwReq.Namespace == "" {
+		return fiber.ErrForbidden
+	}
+	middlewares, err := s.MrLister.MiddlewareRequests(mwReq.Namespace).List(labels.Everything())
+	if err != nil {
+		klog.Errorf("middleware owner lookup failed: %v", err)
+		return fiber.NewError(fiber.StatusServiceUnavailable, "middleware owner lookup failed")
+	}
+	for _, m := range middlewares {
+		if m.Spec.App != mwReq.App || m.Spec.AppNamespace != mwReq.AppNamespace || m.Spec.Middleware != mwReq.Middleware {
+			continue
+		}
+		owner := m.Labels[requestOwnerLabel]
+		if owner == "" {
+			klog.Warningf("middleware request %s/%s has no recorded owner", m.Namespace, m.Name)
+			return fiber.NewError(fiber.StatusServiceUnavailable, "middleware owner is not recorded")
+		}
+		ctx.Locals(installerOwnerKey, owner)
+		return ctx.Next()
+	}
+	return fiber.NewError(fiber.StatusNotFound, "middleware not found")
+}
+
 func (s *Server) handleListMiddlewareRequests(ctx *fiber.Ctx) error {
 	middlewares, err := s.MrLister.List(labels.Everything())
 	if err != nil {
@@ -74,25 +138,21 @@ func (s *Server) handleListMiddlewareRequests(ctx *fiber.Ctx) error {
 		filterType = aprv1.MiddlewareType(queryType)
 	}
 
-	var infos []*MiddlewareRequestInfo
+	infos := make([]*MiddlewareRequestInfo, 0, len(middlewares))
 	for _, m := range middlewares {
 		// Optional filter by middleware type via query parameter
 		if filterType != "" && m.Spec.Middleware != filterType {
 			continue
 		}
 		var (
-			user, pwd string
-			err       error
-			dbs       []Database
+			user       string
+			credential *aprv1.PasswordVar
+			dbs        []Database
 		)
 		switch m.Spec.Middleware {
 		case aprv1.TypeMongoDB:
 			user = m.Spec.MongoDB.User
-			pwd, err = m.Spec.MongoDB.Password.GetVarValue(ctx.UserContext(), s.k8sClientSet, m.Namespace)
-			if err != nil {
-				klog.Error("get middleware mongo request password error, ", err)
-				return err
-			}
+			credential = &m.Spec.MongoDB.Password
 
 			for _, d := range m.Spec.MongoDB.Databases {
 				dbs = append(dbs, Database{Name: d.Name})
@@ -100,32 +160,20 @@ func (s *Server) handleListMiddlewareRequests(ctx *fiber.Ctx) error {
 
 		case aprv1.TypePostgreSQL:
 			user = m.Spec.PostgreSQL.User
-			pwd, err = m.Spec.PostgreSQL.Password.GetVarValue(ctx.UserContext(), s.k8sClientSet, m.Namespace)
-			if err != nil {
-				klog.Error("get middleware postgres request password error, ", err)
-				return err
-			}
+			credential = &m.Spec.PostgreSQL.Password
 
 			for _, d := range m.Spec.PostgreSQL.Databases {
 				dbs = append(dbs, Database{Name: d.Name, Distributed: d.IsDistributed()})
 			}
 
 		case aprv1.TypeRedis:
-			pwd, err = m.Spec.Redis.Password.GetVarValue(ctx.UserContext(), s.k8sClientSet, m.Namespace)
-			if err != nil {
-				klog.Error("get middleware redis request password error, ", err)
-				return err
-			}
+			credential = &m.Spec.Redis.Password
 
 			dbs = append(dbs, Database{Name: m.Spec.Redis.Namespace})
 
 		case aprv1.TypeZinc:
 			user = m.Spec.Zinc.User
-			pwd, err = m.Spec.Zinc.Password.GetVarValue(ctx.UserContext(), s.k8sClientSet, m.Namespace)
-			if err != nil {
-				klog.Error("get middleware zinc request password error, ", err)
-				return err
-			}
+			credential = &m.Spec.Zinc.Password
 
 			for _, idx := range m.Spec.Zinc.Indexes {
 				dbs = append(dbs, Database{Name: zinc.GetIndexName(m.Spec.AppNamespace, idx.Name)})
@@ -133,46 +181,37 @@ func (s *Server) handleListMiddlewareRequests(ctx *fiber.Ctx) error {
 
 		case aprv1.TypeMinio:
 			user = m.Spec.Minio.User
-			pwd, err = m.Spec.Minio.Password.GetVarValue(ctx.UserContext(), s.k8sClientSet, m.Namespace)
-			if err != nil {
-				klog.Error("get middleware minio request password error, ", err)
-				return err
-			}
+			credential = &m.Spec.Minio.Password
 			for _, b := range m.Spec.Minio.Buckets {
 				dbs = append(dbs, Database{Name: minio.GetBucketName(m.Spec.AppNamespace, b.Name)})
 			}
 		case aprv1.TypeRabbitMQ:
 			user = m.Spec.RabbitMQ.User
-			pwd, err = m.Spec.RabbitMQ.Password.GetVarValue(ctx.UserContext(), s.k8sClientSet, m.Namespace)
-			if err != nil {
-				klog.Error("get middleware rabbitmq request password error, ", err)
-				return err
-			}
+			credential = &m.Spec.RabbitMQ.Password
 			for _, b := range m.Spec.RabbitMQ.Vhosts {
 				dbs = append(dbs, Database{Name: rabbitmq.GetVhostName(m.Spec.AppNamespace, b.Name)})
 			}
 		case aprv1.TypeElasticsearch:
 			user = m.Spec.Elasticsearch.User
-			pwd, err = m.Spec.Elasticsearch.Password.GetVarValue(ctx.UserContext(), s.k8sClientSet, m.Namespace)
-			if err != nil {
-				klog.Error("get middleware elasticsearch request password error, ", err)
-				return err
-			}
+			credential = &m.Spec.Elasticsearch.Password
 			for _, b := range m.Spec.Elasticsearch.Indexes {
 				dbs = append(dbs, Database{Name: elasticsearch.GetIndexName(m.Spec.AppNamespace, b.Name)})
 			}
 		case aprv1.TypeNats:
 			user = m.Spec.Nats.User
-			klog.Infof("nats: m.Namespace: %s", m.Namespace)
-			pwd, err = m.Spec.Nats.Password.GetVarValue(ctx.UserContext(), s.k8sClientSet, m.Namespace)
-			if err != nil {
-				klog.Errorf("get middleware nats request password error %v", err)
-				return err
-			}
+			credential = &m.Spec.Nats.Password
 			for _, s := range m.Spec.Nats.Subjects {
 				dbs = append(dbs, Database{Name: fmt.Sprintf("%s.%s", m.Spec.AppNamespace, s.Name)})
 			}
 
+		}
+		// The Mesh inventory never resolves credential references.
+		var pwd string
+		if ctx.Route().Path == "/middleware/v1/requests" && credential != nil {
+			pwd, err = credential.GetVarValue(ctx.UserContext(), s.k8sClientSet, m.Namespace)
+			if err != nil {
+				return err
+			}
 		}
 		info := &MiddlewareRequestInfo{
 			MetaInfo: MetaInfo{

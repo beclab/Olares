@@ -2,17 +2,24 @@ package gateway
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
+	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/appcfg"
 	appv1alpha1 "github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
+	iam "github.com/beclab/api/iam/v1alpha2"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/klog/v2"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -134,7 +141,7 @@ func BuildSpecForEntrance(app *appv1alpha1.Application, entrance appv1alpha1.Ent
 		ServiceName:      svc.Name,
 		ServiceNamespace: svc.Namespace,
 	}
-	if port := pickHTTPPort(svc, entrance.Port); port > 0 {
+	if port := HTTPPort(svc, entrance.Port); port > 0 {
 		upstream.Port = port
 	} else {
 		return srrv1alpha1.SharedRouteRegistrySpec{}, fmt.Errorf("service %s/%s has no usable TCP port", svc.Namespace, svc.Name)
@@ -176,8 +183,27 @@ func applicationEntranceHostPrefix(app *appv1alpha1.Application, entranceIndex i
 		return appv1alpha1.EntranceID(appid, entranceIndex, len(entrances))
 	}
 
+	settings := app.Spec.Settings
+	if entryApplication(app) && appcfg.IsShared(app) {
+		settings = app.EffectiveSettings(app.Spec.Owner)
+	}
+	return entranceHostPrefixFromSettings(app, entranceIndex, settings)
+}
+
+func applicationEntranceHostPrefixForViewer(app *appv1alpha1.Application, entranceIndex int, viewer string) string {
+	appid := strings.ToLower(strings.TrimSpace(app.Spec.Appid))
+	entrances := app.Spec.Entrances
+	if entranceIndex < 0 || entranceIndex >= len(entrances) {
+		return appv1alpha1.EntranceID(appid, entranceIndex, len(entrances))
+	}
+	return entranceHostPrefixFromSettings(app, entranceIndex, app.EffectiveSettings(viewer))
+}
+
+func entranceHostPrefixFromSettings(app *appv1alpha1.Application, entranceIndex int, settings map[string]string) string {
+	appid := strings.ToLower(strings.TrimSpace(app.Spec.Appid))
+	entrances := app.Spec.Entrances
 	var cfgs []appv1alpha1.DefaultThirdLevelDomainConfig
-	if raw := app.Spec.Settings["defaultThirdLevelDomainConfig"]; raw != "" {
+	if raw := settings["defaultThirdLevelDomainConfig"]; raw != "" {
 		if err := json.Unmarshal([]byte(raw), &cfgs); err != nil {
 			klog.Warningf("applicationEntranceHostPrefix: defaultThirdLevelDomainConfig unmarshal error app=%s: %v",
 				app.Spec.Name, err)
@@ -191,9 +217,9 @@ func applicationEntranceHostPrefix(app *appv1alpha1.Application, entranceIndex i
 	return appv1alpha1.ResolveEntranceIDWithDefaultThirdLevelDomainOverride(ptrs, entranceIndex, appid, cfgs)
 }
 
-// pickHTTPPort prefers the entrance-declared port; otherwise the first TCP port
+// HTTPPort prefers the entrance-declared port; otherwise the first TCP port
 // on the service. Returns 0 when nothing matches.
-func pickHTTPPort(svc *corev1.Service, preferred int32) int32 {
+func HTTPPort(svc *corev1.Service, preferred int32) int32 {
 	if svc == nil {
 		return 0
 	}
@@ -233,6 +259,7 @@ func ReconcileForEntrance(ctx context.Context, c client.Client, app *appv1alpha1
 		return nil, fmt.Errorf("compute SRR name for entrance %q on app %s", entrance.Name, app.Spec.Name)
 	}
 
+	owned := entryApplication(app) && spec.EntranceClass == srrv1alpha1.EntranceClassApplication
 	got := &srrv1alpha1.SharedRouteRegistry{}
 	getErr := c.Get(ctx, types.NamespacedName{Namespace: ns, Name: name}, got)
 	switch {
@@ -251,6 +278,9 @@ func ReconcileForEntrance(ctx context.Context, c client.Client, app *appv1alpha1
 			},
 			Spec: spec,
 		}
+		if owned {
+			obj.Annotations = map[string]string{"gateway.olares.io/extauth-user": app.Spec.Owner}
+		}
 		if err := c.Create(ctx, obj); err != nil {
 			return nil, fmt.Errorf("create SRR %s/%s: %w", ns, name, err)
 		}
@@ -260,6 +290,17 @@ func ReconcileForEntrance(ctx context.Context, c client.Client, app *appv1alpha1
 	}
 
 	patched := got.DeepCopy()
+	if owned || entryApplication(app) && spec.EntranceClass == srrv1alpha1.EntranceClassShared {
+		if !metav1.IsControlledBy(got, app) || len(got.OwnerReferences) != 1 || got.Labels["app.kubernetes.io/managed-by"] != "app-service" {
+			return nil, fmt.Errorf("foreign application entrance")
+		}
+	}
+	if owned {
+		if patched.Annotations == nil {
+			patched.Annotations = map[string]string{}
+		}
+		patched.Annotations["gateway.olares.io/extauth-user"] = app.Spec.Owner
+	}
 	patched.Spec = spec
 	if !ownerRefAlreadyPresent(patched.OwnerReferences, app.UID) {
 		patched.OwnerReferences = append(patched.OwnerReferences, ownerRefs(app)...)
@@ -272,7 +313,10 @@ func ReconcileForEntrance(ctx context.Context, c client.Client, app *appv1alpha1
 	patched.Labels["gateway.olares.io/appid"] = appid
 	patched.Labels["gateway.olares.io/entrance"] = entrance.Name
 
-	if err := c.Patch(ctx, patched, client.MergeFrom(got)); err != nil {
+	if reflect.DeepEqual(patched, got) {
+		return got, nil
+	}
+	if err := c.Patch(ctx, patched, client.MergeFromWithOptions(got, client.MergeFromWithOptimisticLock{})); err != nil {
 		return nil, fmt.Errorf("patch SRR %s/%s: %w", ns, name, err)
 	}
 	return patched, nil
@@ -383,4 +427,265 @@ func resourceNameForClass(appid, entranceName string, entranceClass srrv1alpha1.
 		return ResourceNameForEntranceApp(appid, entranceName)
 	}
 	return ResourceNameForEntrance(appid, entranceName)
+}
+
+// ApplicationAuthorities is shared by the producer and the independent
+// admission check. A wildcard is never a published tenant authority.
+func ApplicationAuthorities(app *appv1alpha1.Application, index int, zone string) ([]string, error) {
+	if index < 0 || index >= len(app.Spec.Entrances) || len(validation.IsDNS1123Subdomain(zone)) != 0 {
+		return nil, errors.New("invalid application zone")
+	}
+	local, _, _ := strings.Cut(zone, ".")
+	var hosts []string
+	seen := map[string]bool{}
+	add := func(host string) error {
+		if len(validation.IsDNS1123Subdomain(host)) != 0 {
+			return errors.New("invalid application authority")
+		}
+		if !seen[host] {
+			hosts = append(hosts, host)
+			seen[host] = true
+		}
+		return nil
+	}
+	prefix := func(label string) error {
+		if len(validation.IsDNS1123Label(label)) != 0 {
+			return errors.New("invalid entrance prefix")
+		}
+		if err := add(label + "." + zone); err != nil {
+			return err
+		}
+		return add(label + "." + local + ".olares.local")
+	}
+	for _, logical := range applicationEntranceHostPatterns(app, index, zone) {
+		label, _, _ := strings.Cut(logical, ".*.")
+		if err := prefix(label); err != nil {
+			return nil, err
+		}
+	}
+	if raw := app.EffectiveSettings(app.Spec.Owner)["customDomain"]; raw != "" {
+		var custom map[string]map[string]string
+		if json.Unmarshal([]byte(raw), &custom) != nil {
+			return nil, errors.New("invalid custom domain")
+		}
+		item := custom[app.Spec.Entrances[index].Name]
+		if name := item["third_level_domain"]; name != "" {
+			if err := prefix(name); err != nil {
+				return nil, err
+			}
+		}
+		if host := item["third_party_domain"]; host != "" {
+			pair, err := tls.X509KeyPair([]byte(item["cert"]), []byte(item["key"]))
+			if err != nil || pair.Leaf == nil {
+				return nil, errors.New("invalid domain credential")
+			}
+			chain := x509.NewCertPool()
+			for _, der := range pair.Certificate[1:] {
+				cert, err := x509.ParseCertificate(der)
+				if err != nil {
+					return nil, errors.New("invalid domain chain")
+				}
+				chain.AddCert(cert)
+			}
+			if _, err = pair.Leaf.Verify(x509.VerifyOptions{DNSName: host, Intermediates: chain}); err != nil {
+				return nil, errors.New("unverified domain")
+			}
+			if err := add(host); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return hosts, nil
+}
+
+// ViewerTenant is one local account that may open a Shared user entrance.
+type ViewerTenant struct {
+	Name      string
+	Zone      string
+	Ephemeral bool
+}
+
+// ViewerRoute is the exact host set bound to one viewer tenant.
+type ViewerRoute struct {
+	Viewer ViewerTenant
+	Hosts  []string
+}
+
+// ListViewerTenants returns the current local accounts that can own a viewer
+// entrance. Incomplete lists fail closed.
+func ListViewerTenants(ctx context.Context, c client.Reader) ([]ViewerTenant, error) {
+	var users iam.UserList
+	if err := c.List(ctx, &users); err != nil {
+		return nil, err
+	}
+	if users.Continue != "" {
+		return nil, errors.New("incomplete viewer inventory")
+	}
+	byName := make(map[string]iam.User, len(users.Items))
+	for i := range users.Items {
+		byName[users.Items[i].Name] = users.Items[i]
+	}
+	out := make([]ViewerTenant, 0, len(users.Items))
+	for i := range users.Items {
+		u := users.Items[i]
+		if u.UID == "" || u.DeletionTimestamp != nil || len(validation.IsDNS1123Label(u.Name)) != 0 {
+			continue
+		}
+		guest := false
+		if flag := u.Annotations["bytetrade.io/is-ephemeral"]; flag != "" {
+			parsed, err := strconv.ParseBool(flag)
+			if err != nil {
+				klog.Warningf("gateway: skip viewer invalid ephemeral flag")
+				continue
+			}
+			guest = parsed
+		}
+		zoneOwner := u
+		if guest {
+			creator, ok := byName[u.Annotations["bytetrade.io/creator"]]
+			if !ok || creator.UID == "" || creator.DeletionTimestamp != nil || creator.UID == u.UID {
+				klog.Warningf("gateway: skip viewer missing zone")
+				continue
+			}
+			if flag := creator.Annotations["bytetrade.io/is-ephemeral"]; flag != "" {
+				if parsed, err := strconv.ParseBool(flag); err != nil || parsed {
+					klog.Warningf("gateway: skip viewer missing zone")
+					continue
+				}
+			}
+			zoneOwner = creator
+		}
+		zone := zoneOwner.Annotations["bytetrade.io/zone"]
+		if zone == "" || len(validation.IsDNS1123Subdomain(zone)) != 0 {
+			klog.Warningf("gateway: skip viewer missing zone")
+			continue
+		}
+		out = append(out, ViewerTenant{Name: u.Name, Zone: zone, Ephemeral: guest})
+	}
+	slices.SortFunc(out, func(a, b ViewerTenant) int { return strings.Compare(a.Name, b.Name) })
+	return out, nil
+}
+
+// SharedViewerAuthorities returns the union of per-viewer exact hosts and the
+// same hosts grouped by viewer. Third-party domains stay out of this set.
+func SharedViewerAuthorities(app *appv1alpha1.Application, index int, viewers []ViewerTenant) ([]string, []ViewerRoute, error) {
+	if app == nil || index < 0 || index >= len(app.Spec.Entrances) {
+		return nil, nil, errors.New("invalid application entrance")
+	}
+	if len(viewers) == 0 {
+		return nil, nil, errors.New("missing viewer inventory")
+	}
+	seen := map[string]bool{}
+	var union []string
+	routes := make([]ViewerRoute, 0, len(viewers))
+	for _, viewer := range viewers {
+		hosts, err := viewerEntranceHosts(app, index, viewer)
+		if err != nil {
+			return nil, nil, err
+		}
+		routes = append(routes, ViewerRoute{Viewer: viewer, Hosts: hosts})
+		for _, host := range hosts {
+			if !seen[host] {
+				seen[host] = true
+				union = append(union, host)
+			}
+		}
+	}
+	slices.Sort(union)
+	return union, routes, nil
+}
+
+func viewerEntranceHosts(app *appv1alpha1.Application, index int, viewer ViewerTenant) ([]string, error) {
+	if len(validation.IsDNS1123Label(viewer.Name)) != 0 || len(validation.IsDNS1123Subdomain(viewer.Zone)) != 0 {
+		return nil, errors.New("invalid viewer tenant")
+	}
+	local, _, _ := strings.Cut(viewer.Zone, ".")
+	var hosts []string
+	seen := map[string]bool{}
+	add := func(host string) error {
+		if len(validation.IsDNS1123Subdomain(host)) != 0 {
+			return errors.New("invalid application authority")
+		}
+		if !seen[host] {
+			hosts = append(hosts, host)
+			seen[host] = true
+		}
+		return nil
+	}
+	prefix := func(label string) error {
+		if viewer.Ephemeral {
+			label += "-" + viewer.Name
+		}
+		if len(validation.IsDNS1123Label(label)) != 0 {
+			return errors.New("invalid entrance prefix")
+		}
+		if err := add(label + "." + viewer.Zone); err != nil {
+			return err
+		}
+		return add(label + "." + local + ".olares.local")
+	}
+	primary := applicationEntranceHostPrefixForViewer(app, index, viewer.Name)
+	canonical := appv1alpha1.EntranceID(strings.ToLower(strings.TrimSpace(app.Spec.Appid)), index, len(app.Spec.Entrances))
+	if err := prefix(primary); err != nil {
+		return nil, err
+	}
+	if primary != canonical && canonical != "" {
+		if err := prefix(canonical); err != nil {
+			return nil, err
+		}
+	}
+	if raw := app.EffectiveSettings(viewer.Name)["customDomain"]; raw != "" {
+		var custom map[string]map[string]string
+		if json.Unmarshal([]byte(raw), &custom) != nil {
+			return nil, errors.New("invalid custom domain")
+		}
+		item := custom[app.Spec.Entrances[index].Name]
+		if name := item["third_level_domain"]; name != "" {
+			if err := prefix(name); err != nil {
+				return nil, err
+			}
+		}
+		// Keep the installation owner's verified third-party domain on the
+		// owner route only. Other viewers do not inherit that host.
+		if viewer.Name == app.Spec.Owner && !viewer.Ephemeral {
+			if host := item["third_party_domain"]; host != "" {
+				if err := addVerifiedThirdPartyHost(item, host, add); err != nil {
+					return nil, err
+				}
+			}
+		}
+	}
+	slices.Sort(hosts)
+	return hosts, nil
+}
+
+func addVerifiedThirdPartyHost(item map[string]string, host string, add func(string) error) error {
+	pair, err := tls.X509KeyPair([]byte(item["cert"]), []byte(item["key"]))
+	if err != nil || pair.Leaf == nil {
+		return errors.New("invalid domain credential")
+	}
+	chain := x509.NewCertPool()
+	for _, der := range pair.Certificate[1:] {
+		cert, err := x509.ParseCertificate(der)
+		if err != nil {
+			return errors.New("invalid domain chain")
+		}
+		chain.AddCert(cert)
+	}
+	if _, err = pair.Leaf.Verify(x509.VerifyOptions{DNSName: host, Intermediates: chain}); err != nil {
+		return errors.New("unverified domain")
+	}
+	return add(host)
+}
+
+func hostSetsEqual(a, b []string) bool {
+	left, right := slices.Clone(a), slices.Clone(b)
+	slices.Sort(left)
+	slices.Sort(right)
+	return slices.Equal(left, right)
+}
+
+// HostSetsEqual reports whether two authority lists contain the same hosts.
+func HostSetsEqual(a, b []string) bool {
+	return hostSetsEqual(a, b)
 }
