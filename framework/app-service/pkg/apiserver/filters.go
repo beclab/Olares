@@ -126,6 +126,10 @@ func (h *Handler) authenticate(req *restful.Request, resp *restful.Response, cha
 		}
 		if len(identities) != 1 || identities[0] == "" ||
 			strings.TrimSpace(identities[0]) != identities[0] || strings.Contains(identities[0], ",") {
+			if len(identities) == 0 && userLifecycleWrite(req.Request) {
+				api.HandleForbidden(resp, req, errors.New("user identity is required"))
+				return
+			}
 			api.HandleUnauthorized(resp, req, errors.New("missing or ambiguous user identity"))
 			return
 		}
@@ -134,4 +138,13 @@ func (h *Handler) authenticate(req *restful.Request, resp *restful.Response, cha
 	}
 
 	chain.ProcessFilter(req, resp)
+}
+
+func userLifecycleWrite(r *http.Request) bool {
+	if r.Method != http.MethodPost {
+		return false
+	}
+	path := r.URL.Path
+	return strings.HasSuffix(path, "/install") || strings.HasSuffix(path, "/upgrade") ||
+		strings.HasSuffix(path, "/uninstall") || strings.HasSuffix(path, "/cancel")
 }
