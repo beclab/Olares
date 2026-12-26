@@ -57,3 +57,34 @@ func TestFailedRemovalOutlivesRestart(t *testing.T) {
 		t.Errorf("after Olares ran again: %q", CurrentState.UninstallingState)
 	}
 }
+
+// Parts of an installation that failed stay what they are until somebody
+// clears them away, also when olaresd or the machine restarts.
+func TestFailedInstallationOutlivesRestart(t *testing.T) {
+	removalForTest(t)
+	mark := commands.INSTALL_FAILED_MARK
+	commands.INSTALL_FAILED_MARK = filepath.Join(t.TempDir(), ".install-failed")
+	t.Cleanup(func() { commands.INSTALL_FAILED_MARK = mark })
+	CurrentState.InstallingState = ""
+	if installationFailed() {
+		t.Error("nothing failed")
+	}
+	if err := commands.MarkFailedInstall(); err != nil {
+		t.Fatal(err)
+	}
+	if !installationFailed() || CurrentState.InstallingState != Failed {
+		t.Errorf("after a restart: %q", CurrentState.InstallingState)
+	}
+}
+
+// Without a network the machine's own display is the only way to it.
+func TestNoNetwork(t *testing.T) {
+	for name, allowed := range map[commands.Operations]bool{
+		commands.ConnectWifi: true, commands.Reboot: true, commands.Shutdown: true, commands.ChangeHost: true,
+		commands.Install: false, commands.Uninstall: false,
+	} {
+		if err := ValidateOp(NetworkNotReady, &commands.Operation{Name: name}); (err == nil) != allowed {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}

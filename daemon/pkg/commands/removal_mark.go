@@ -31,6 +31,25 @@ func RemovalMarked() bool {
 	return err == nil
 }
 
+// MarkFailedInstall remembers that what is on this machine is part of an
+// installation. Without INSTALL_LOCK it would otherwise pass for none at all,
+// or for an Olares that broke, and nothing would offer to clear it away. It
+// goes with the rest of the base directory when that is removed.
+func MarkFailedInstall() error {
+	return os.WriteFile(INSTALL_FAILED_MARK, nil, 0o600)
+}
+
+func FailedInstallMarked() bool {
+	_, err := os.Stat(INSTALL_FAILED_MARK)
+	return err == nil
+}
+
+func ClearFailedInstallMark() {
+	if err := os.Remove(INSTALL_FAILED_MARK); err != nil && !errors.Is(err, os.ErrNotExist) {
+		klog.Error("forget the failed installation, ", err)
+	}
+}
+
 func ClearRemovalMark() {
 	if err := os.Remove(REMOVAL_MARK); err != nil && !errors.Is(err, os.ErrNotExist) {
 		klog.Error("forget the removal, ", err)

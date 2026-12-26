@@ -98,6 +98,8 @@ func getValidator(s TerminusState) Validator {
 		return &ShutdownValidator{}
 	case Restarting:
 		return &RestartingValidator{}
+	case NetworkNotReady:
+		return &NetworkNotReadyValidator{}
 	default:
 		return &UnknownStateValidator{}
 	}
@@ -344,6 +346,20 @@ func (i ShutdownValidator) ValidateOp(op commands.Interface) error {
 }
 
 type UnknownStateValidator struct{}
+
+// NetworkNotReadyValidator allows what gets a machine back on a network, or
+// off: whatever else it is doing, nobody can reach it from another device.
+type NetworkNotReadyValidator struct{}
+
+func (n NetworkNotReadyValidator) ValidateOp(op commands.Interface) error {
+	switch op.OperationName() {
+	case commands.ConnectWifi, commands.ChangeHost, commands.Reboot, commands.Shutdown,
+		commands.SetSSHPassword, commands.CollectLogs:
+		return nil
+	}
+
+	return errors.New("this machine has no network, cannot perform the operation")
+}
 
 func (n UnknownStateValidator) ValidateOp(op commands.Interface) error {
 	return errors.New("olares status is unknown, cannot perform the operation")

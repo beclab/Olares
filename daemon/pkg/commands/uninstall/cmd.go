@@ -2,8 +2,10 @@ package uninstall
 
 import (
 	"context"
+	"errors"
 	"io"
 	"os"
+	"os/exec"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -18,6 +20,8 @@ import (
 type uninstall struct {
 	commands.Operation
 	attempt int64
+	// ended gets the channel on which the command says how it ended.
+	ended chan (<-chan error)
 }
 
 var _ commands.Interface = &uninstall{}
@@ -55,6 +59,7 @@ var attempt atomic.Int64
 
 func (i *uninstall) start(ctx context.Context) error {
 	i.attempt = attempt.Add(1)
+	i.ended = make(chan (<-chan error), 1)
 	for pidFile, command := range map[string]string{commands.INSTALLING_PID_FILE: "install", commands.UNINSTALLING_PID_FILE: "uninstall"} {
 		if err := commands.StopCLI(pidFile, command, 5*time.Second); err != nil {
 			return err
@@ -72,11 +77,15 @@ func (i *uninstall) start(ctx context.Context) error {
 		AddEnv_("PREPARED", "1").
 		WithWatchDog_(i.watch)
 
-	err := cmd.RunAsync_(ctx, "sudo", cli.TERMINUS_CLI, "uninstall", "--phase", "install", "--base-dir", commands.TERMINUS_BASE_DIR)
-	if err != nil && !marked {
-		commands.ClearRemovalMark()
+	result, err := cmd.RunAsyncWithResult_(ctx, "sudo", cli.TERMINUS_CLI, "uninstall", "--phase", "install", "--base-dir", commands.TERMINUS_BASE_DIR)
+	if err != nil {
+		if !marked {
+			commands.ClearRemovalMark()
+		}
+		return err
 	}
-	return err
+	i.ended <- result
+	return nil
 }
 
 func (i *uninstall) watch(ctx context.Context) {
@@ -84,53 +93,45 @@ func (i *uninstall) watch(ctx context.Context) {
 		ticker := time.NewTicker(2 * time.Second)
 		defer ticker.Stop()
 
-		updateNotInstalled := func() {
+		finish := func() {
+			// Only the command knows whether it got to its end: a machine that
+			// was never installed to the end has no INSTALL_LOCK to go by.
+			err := <-<-i.ended
+			if errors.Is(err, exec.ErrWaitDelay) {
+				// It succeeded, and left something running that keeps its output.
+				err = nil
+			}
 			if i.attempt != attempt.Load() {
 				return
 			}
-			installed, err := state.IsTerminusInstalled()
-			if err != nil {
-				klog.Error("check install state error, ", err)
+			installed, lockErr := state.IsTerminusInstalled()
+			if err = errors.Join(err, lockErr); err != nil || installed {
+				klog.Error("olares is not removed, ", err)
+				state.CurrentState.UninstallingState = state.Failed
 				return
 			}
-
-			if !installed {
-				commands.ClearRemovalMark()
-				state.ChangeTerminusStateTo(state.NotInstalled)
-				state.CurrentState.UninstallingState = state.Completed
-				state.CurrentState.UninstallingProgress = "100%"
-				state.CurrentState.UninstallingProgressNum = 100
-			} else {
-				state.CurrentState.UninstallingState = state.Failed
-			}
+			state.Removed()
 		}
 
 		for {
 			select {
 			case <-ctx.Done():
-				updateNotInstalled()
+				finish()
 				return
 			case <-ticker.C:
-				// check install.log
-				if finished := i.tailLog(); finished {
-					klog.Info("install finished")
-
-					updateNotInstalled()
-					return
-				}
-
+				i.tailLog()
 			}
 		}
 	}()
 }
 
-func (i *uninstall) tailLog() (finished bool) {
+func (i *uninstall) tailLog() {
 	tailFile := commands.COMMAND_BASE_DIR + "/logs/uninstall.log"
 
 	info, err := os.Stat(tailFile)
 	if err != nil {
 		klog.Error(err)
-		return false
+		return
 	}
 
 	filesize := info.Size()
@@ -140,7 +141,7 @@ func (i *uninstall) tailLog() (finished bool) {
 		tail.Config{Follow: false, Location: &tail.SeekInfo{Offset: -tailsize, Whence: io.SeekEnd}})
 	if err != nil {
 		klog.Error("tail log error, ", err)
-		return false
+		return
 	}
 
 	for line := range t.Lines {
@@ -149,20 +150,11 @@ func (i *uninstall) tailLog() (finished bool) {
 				if state.CurrentState.UninstallingProgressNum < p.ProgressNum {
 					state.CurrentState.UninstallingProgress = p.Progress
 					state.CurrentState.UninstallingProgressNum = p.ProgressNum
-					if p.Progress != "100%" {
-						state.CurrentState.UninstallingState = state.InProgress
-					} else {
-						commands.ClearRemovalMark()
-						state.CurrentState.UninstallingState = state.Completed
-						state.ChangeTerminusStateTo(state.NotInstalled)
-						return true
-					}
+					state.CurrentState.UninstallingState = state.InProgress
 				}
 			}
 		}
 	}
-
-	return false
 }
 
 type Progress struct {
@@ -182,6 +174,5 @@ var (
 		{"[Module] KillContainerdProcess", "60%", 60},
 		{"[Module] DeleteUserData", "80%", 80},
 		{"[Module] DeletePhaseFlag", "95%", 95},
-		{"Uninstall Olares execute successfully!!!", "100%", 100},
 	}
 )

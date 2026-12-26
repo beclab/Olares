@@ -66,6 +66,9 @@ func InstallationFailed() {
 	}
 	CurrentState.InstallingState = Failed
 	CurrentState.TerminusState = InstallFailed
+	if err := commands.MarkFailedInstall(); err != nil {
+		klog.Error("remember the failed installation, ", err)
+	}
 	publishLocked(false, time.Time{})
 }
 
@@ -88,6 +91,34 @@ func recallFailedRemoval() {
 	if CurrentState.UninstallingState == "" && commands.RemovalMarked() {
 		CurrentState.UninstallingState = Failed
 	}
+}
+
+// installationFailed says whether what is here is the remains of an
+// installation that did not get to its end. The caller holds TerminusStateMu
+// and knows that Olares is not installed.
+func installationFailed() bool {
+	if CurrentState.InstallingState != Failed && !commands.FailedInstallMarked() {
+		return false
+	}
+	CurrentState.InstallingState = Failed
+	return true
+}
+
+// Removed is for when a removal got to its end.
+func Removed() {
+	TerminusStateMu.Lock()
+	defer TerminusStateMu.Unlock()
+
+	commands.ClearRemovalMark()
+	commands.ClearFailedInstallMark()
+	CurrentState.InstallingState = ""
+	CurrentState.InstallingProgress = ""
+	CurrentState.InstallingProgressNum = 0
+	CurrentState.UninstallingState = Completed
+	CurrentState.UninstallingProgress = "100%"
+	CurrentState.UninstallingProgressNum = 100
+	CurrentState.TerminusState = NotInstalled
+	publishLocked(false, time.Time{})
 }
 
 func isUninstalling() bool {
@@ -376,6 +407,15 @@ func refreshCurrentStatus(ctx context.Context) error {
 	if installed, err := IsTerminusInstalled(); err != nil {
 		return err
 	} else if !installed {
+		if failed := installationFailed(); failed && !removalFailed {
+			currentTerminusState = InstallFailed
+			return nil
+		} else if failed {
+			// Clearing it away failed too, and is still to be done.
+			currentTerminusState = SystemError
+			return nil
+		}
+
 		if k3srunning, err := IsK3SRunning(ctx); err != nil {
 			return err
 		} else if k3srunning {
@@ -396,6 +436,7 @@ func refreshCurrentStatus(ctx context.Context) error {
 		CurrentState.NodeCount = 0
 
 	} else {
+		commands.ClearFailedInstallMark()
 		currentTerminusState = Uninitialized
 	}
 
