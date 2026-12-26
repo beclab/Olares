@@ -77,6 +77,16 @@ func forgetFailedRemoval() {
 		CurrentState.UninstallingState = ""
 		CurrentState.UninstallingProgress = ""
 		CurrentState.UninstallingProgressNum = 0
+		commands.ClearRemovalMark()
+	}
+}
+
+// recallFailedRemoval is for the first look after olaresd started. A removal
+// that was under way or had failed by then left Olares in pieces, and trying
+// again is the only way out. The caller holds TerminusStateMu.
+func recallFailedRemoval() {
+	if CurrentState.UninstallingState == "" && commands.RemovalMarked() {
+		CurrentState.UninstallingState = Failed
 	}
 }
 
@@ -347,6 +357,7 @@ func refreshCurrentStatus(ctx context.Context) error {
 		currentTerminusState = Uninstalling
 		return nil
 	}
+	recallFailedRemoval()
 
 	if installing, err := IsTerminusInstalling(); err != nil {
 		if err == ErrInstallFailed {
@@ -371,6 +382,7 @@ func refreshCurrentStatus(ctx context.Context) error {
 		}
 
 		currentTerminusState = NotInstalled
+		forgetFailedRemoval()
 		CurrentState.InstallingProgress = ""
 		CurrentState.InstallingState = ""
 		CurrentState.InstalledTime = nil
@@ -506,7 +518,6 @@ func refreshCurrentStatus(ctx context.Context) error {
 
 		if inited {
 			currentTerminusState = TerminusRunning
-			forgetFailedRemoval()
 			CurrentState.InitializedTime, err = utils.GetTerminusInitializedTime(ctx, kubeClient)
 			if err != nil {
 				klog.Error(err)
@@ -523,6 +534,7 @@ func refreshCurrentStatus(ctx context.Context) error {
 				currentTerminusState = Restarting
 				return nil
 			}
+			forgetFailedRemoval()
 
 			return nil
 		}

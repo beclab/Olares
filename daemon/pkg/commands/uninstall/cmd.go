@@ -61,13 +61,22 @@ func (i *uninstall) start(ctx context.Context) error {
 		}
 	}
 
+	marked := commands.RemovalMarked()
+	if err := commands.MarkRemoval(); err != nil {
+		klog.Error("remember the removal, ", err)
+	}
+
 	cmd := commands.NewBaseCommand()
 	cmd.WithDir_(commands.COMMAND_BASE_DIR).
 		WithPid_(commands.UNINSTALLING_PID_FILE).
 		AddEnv_("PREPARED", "1").
 		WithWatchDog_(i.watch)
 
-	return cmd.RunAsync_(ctx, "sudo", cli.TERMINUS_CLI, "uninstall", "--phase", "install", "--base-dir", commands.TERMINUS_BASE_DIR)
+	err := cmd.RunAsync_(ctx, "sudo", cli.TERMINUS_CLI, "uninstall", "--phase", "install", "--base-dir", commands.TERMINUS_BASE_DIR)
+	if err != nil && !marked {
+		commands.ClearRemovalMark()
+	}
+	return err
 }
 
 func (i *uninstall) watch(ctx context.Context) {
@@ -86,6 +95,7 @@ func (i *uninstall) watch(ctx context.Context) {
 			}
 
 			if !installed {
+				commands.ClearRemovalMark()
 				state.ChangeTerminusStateTo(state.NotInstalled)
 				state.CurrentState.UninstallingState = state.Completed
 				state.CurrentState.UninstallingProgress = "100%"
@@ -142,6 +152,7 @@ func (i *uninstall) tailLog() (finished bool) {
 					if p.Progress != "100%" {
 						state.CurrentState.UninstallingState = state.InProgress
 					} else {
+						commands.ClearRemovalMark()
 						state.CurrentState.UninstallingState = state.Completed
 						state.ChangeTerminusStateTo(state.NotInstalled)
 						return true
