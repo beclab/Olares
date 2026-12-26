@@ -1,7 +1,10 @@
 package state
 
 import (
+	"os"
+	"os/exec"
 	"path/filepath"
+	"strconv"
 	"testing"
 
 	"github.com/beclab/Olares/daemon/pkg/commands"
@@ -9,12 +12,23 @@ import (
 
 func removalForTest(t *testing.T) {
 	TerminusStateMu.Lock()
-	state, mark := CurrentState, commands.REMOVAL_MARK
-	commands.REMOVAL_MARK = filepath.Join(t.TempDir(), "olares", "uninstalling")
+	state, dir := CurrentState, t.TempDir()
 	t.Cleanup(func() {
-		CurrentState, commands.REMOVAL_MARK = state, mark
+		CurrentState = state
 		TerminusStateMu.Unlock()
 	})
+	if err := os.MkdirAll(filepath.Join(dir, "logs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for file, name := range map[*string]string{
+		&commands.REMOVAL_MARK: "olares/uninstalling", &commands.INSTALL_FAILED_MARK: ".install-failed", &commands.INSTALL_LOCK: ".installed",
+		&commands.INSTALLING_PID_FILE: "installing.pid", &commands.UNINSTALLING_PID_FILE: "uninstalling.pid", &commands.CHANGINGIP_PID_FILE: "changingip.pid",
+		&commands.PREV_IP_CHANGE_FAILED: ".ip_change_failed", &commands.COMMAND_BASE_DIR: "", &k3sUnit: "k3s.service",
+	} {
+		before := *file
+		*file = filepath.Join(dir, name)
+		t.Cleanup(func() { *file = before })
+	}
 }
 
 func TestForgetFailedRemoval(t *testing.T) {
@@ -58,33 +72,161 @@ func TestFailedRemovalOutlivesRestart(t *testing.T) {
 	}
 }
 
-// Parts of an installation that failed stay what they are until somebody
-// clears them away, also when olaresd or the machine restarts.
-func TestFailedInstallationOutlivesRestart(t *testing.T) {
-	removalForTest(t)
-	mark := commands.INSTALL_FAILED_MARK
-	commands.INSTALL_FAILED_MARK = filepath.Join(t.TempDir(), ".install-failed")
-	t.Cleanup(func() { commands.INSTALL_FAILED_MARK = mark })
-	CurrentState.InstallingState = ""
-	if installationFailed() {
-		t.Error("nothing failed")
+// What happens to an installation or a removal that fails, in the order the
+// steps are named, with olaresd restarting after any of them.
+var afterFailures = map[string]struct {
+	steps          []string
+	install        ProcessingState
+	removal        ProcessingState
+	installed      bool
+	beyondStarting bool
+}{
+	"nothing happened":                        {},
+	"installation failed":                     {steps: []string{"install fails"}, install: Failed},
+	"power cut while installing":              {steps: []string{"install cut off"}, install: Failed},
+	"another program has the number":          {steps: []string{"install cut off", "number reused"}, install: Failed},
+	"stopped to be cleared away, which fails": {steps: []string{"install starts", "removal fails"}, install: Failed, removal: Failed, beyondStarting: true},
+	"cleared away by hand while it hung":      {steps: []string{"install starts", "removed by hand", "install ends"}},
+	"finished":                                {steps: []string{"install starts", "installed by hand", "install ends"}, installed: true},
+	"finished by hand":                        {steps: []string{"install fails", "installed by hand"}, installed: true},
+	"cut off, finished by hand":               {steps: []string{"install cut off", "installed by hand"}, installed: true},
+	"cleared away by hand":                    {steps: []string{"install fails", "removed by hand"}},
+	"cut off, cleared away by hand":           {steps: []string{"install cut off", "removed by hand"}},
+	"not cleared away by hand":                {steps: []string{"install fails", "removal by hand fails"}, install: Failed},
+	"cleared away before, fails again":        {steps: []string{"removed by hand", "install fails"}, install: Failed},
+	"cleared away twice":                      {steps: []string{"install fails", "removed by hand", "install fails", "removed by hand"}},
+	"clearing away failed":                    {steps: []string{"install fails", "removal fails"}, install: Failed, removal: Failed, beyondStarting: true},
+	"cut off, clearing away failed":           {steps: []string{"install cut off", "removal fails"}, install: Failed, removal: Failed, beyondStarting: true},
+	"removal failed early":                    {steps: []string{"installed by hand", "removal fails"}, removal: Failed, installed: true},
+	"removal failed without Kubernetes":       {steps: []string{"installed by hand", "Kubernetes removed", "removal fails"}, removal: Failed, installed: true, beyondStarting: true},
+	"removal failed after the lock went":      {steps: []string{"installed by hand", "Kubernetes removed", "lock removed", "removal fails"}, removal: Failed, beyondStarting: true},
+}
+
+func TestAfterFailures(t *testing.T) {
+	for name, tt := range afterFailures {
+		for _, restarts := range []bool{false, true} {
+			t.Run(name+", restarts "+strconv.FormatBool(restarts), func(t *testing.T) {
+				removalForTest(t)
+				CurrentState.InstallingState, CurrentState.UninstallingState = "", ""
+				look := func() bool {
+					recallFailedRemoval()
+					_, installed, err := lookAtInstallation()
+					if err != nil {
+						t.Fatal(err)
+					}
+					return installed
+				}
+				for i, step := range tt.steps {
+					take(t, i, step)
+					if restarts {
+						CurrentState.InstallingState, CurrentState.UninstallingState = "", ""
+					}
+					look()
+				}
+				for range 2 {
+					installed := look()
+					if CurrentState.InstallingState != tt.install || CurrentState.UninstallingState != tt.removal ||
+						installed != tt.installed || beyondStarting() != tt.beyondStarting {
+						t.Errorf("installing %q, uninstalling %q, installed %v, beyond starting %v, want %+v",
+							CurrentState.InstallingState, CurrentState.UninstallingState, installed, beyondStarting(), tt)
+					}
+				}
+			})
+		}
 	}
-	if err := commands.MarkFailedInstall(); err != nil {
-		t.Fatal(err)
+}
+
+func take(t *testing.T, i int, step string) {
+	t.Helper()
+	log := filepath.Join(commands.COMMAND_BASE_DIR, "logs", "uninstall.log")
+	write := func(path, content string) {
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if !installationFailed() || CurrentState.InstallingState != Failed {
-		t.Errorf("after a restart: %q", CurrentState.InstallingState)
+	switch step {
+	case "install starts":
+		if err := commands.MarkFailedInstall(); err != nil {
+			t.Fatal(err)
+		}
+		// Runs, and has the word among its arguments that tells it from others.
+		cmd := exec.Command("sh", "-c", "sleep 60; true", "install")
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+		write(commands.INSTALLING_PID_FILE, strconv.Itoa(cmd.Process.Pid))
+		CurrentState.InstallingState = InProgress
+	case "install ends":
+		// Whoever started the command says how it ended. Completed counts as
+		// nothing here.
+		CurrentState.InstallingState = ""
+		if _, err := os.Stat(commands.INSTALL_LOCK); err != nil {
+			CurrentState.InstallingState = Failed
+		}
+		if err := os.Remove(commands.INSTALLING_PID_FILE); err != nil {
+			t.Fatal(err)
+		}
+	case "install fails":
+		CurrentState.InstallingState = Failed
+		if err := commands.MarkFailedInstall(); err != nil {
+			t.Fatal(err)
+		}
+	case "install cut off":
+		cmd := exec.Command("true")
+		if err := cmd.Run(); err != nil {
+			t.Fatal(err)
+		}
+		write(commands.INSTALLING_PID_FILE, strconv.Itoa(cmd.Process.Pid))
+	case "number reused":
+		write(commands.INSTALLING_PID_FILE, strconv.Itoa(os.Getpid()))
+	case "installed by hand":
+		write(commands.INSTALL_LOCK, "1.12.9 k3s")
+		write(k3sUnit, "")
+	case "Kubernetes removed":
+		if err := os.Remove(k3sUnit); err != nil {
+			t.Fatal(err)
+		}
+	case "lock removed":
+		if err := os.Remove(commands.INSTALL_LOCK); err != nil {
+			t.Fatal(err)
+		}
+	case "removed by hand":
+		// The length tells the runs apart on a file system with a coarse clock.
+		write(log, "run "+strconv.Itoa(i)+strconv.Itoa(1<<(4*i))+"\n[Job] Uninstall Olares execute successfully!!! (2m3s)\n")
+	case "removal by hand fails":
+		write(log, "uninstall Olares failed: boom\n")
+	case "removal fails":
+		// As the uninstall command does: it stops the installation first.
+		if err := os.Remove(commands.INSTALLING_PID_FILE); err != nil && !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
+		if err := commands.MarkRemoval(); err != nil {
+			t.Fatal(err)
+		}
+		write(log, "uninstall Olares failed: boom\n")
+		CurrentState.UninstallingState = Failed
+	default:
+		t.Fatal(step)
 	}
 }
 
 // Without a network the machine's own display is the only way to it.
 func TestNoNetwork(t *testing.T) {
+	removalForTest(t)
+	CurrentState.InstallingState, CurrentState.UninstallingState = "", ""
 	for name, allowed := range map[commands.Operations]bool{
 		commands.ConnectWifi: true, commands.Reboot: true, commands.Shutdown: true, commands.ChangeHost: true,
 		commands.Install: false, commands.Uninstall: false,
 	} {
 		if err := ValidateOp(NetworkNotReady, &commands.Operation{Name: name}); (err == nil) != allowed {
 			t.Errorf("%s: %v", name, err)
+		}
+	}
+	for install, removal := range map[ProcessingState]ProcessingState{Failed: "", "": Failed} {
+		CurrentState.InstallingState, CurrentState.UninstallingState = install, removal
+		if err := ValidateOp(NetworkNotReady, &commands.Operation{Name: commands.Uninstall}); err != nil {
+			t.Errorf("clear away, installing %q, uninstalling %q: %v", install, removal, err)
 		}
 	}
 }

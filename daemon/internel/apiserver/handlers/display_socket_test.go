@@ -6,7 +6,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -55,6 +57,55 @@ func TestTakingOlaresOffWithoutASignature(t *testing.T) {
 			withCurrentState(t, c.state, time.Now())
 			app := fiber.New()
 			app.Post("/", handlers.withoutUserData(reached))
+			if got := ask(t, app, "POST", "/"); got != c.want {
+				t.Errorf("status %d, want %d", got, c.want)
+			}
+		})
+	}
+}
+
+// Clearing away what failed gets through every check on the way, also without a
+// network, and an activated Olares does not.
+func TestClearingAwayWithoutANetwork(t *testing.T) {
+	name := "alice@olares.com"
+	dir := t.TempDir()
+	for path, file := range map[*string]string{&commands.INSTALL_LOCK: ".installed", &commands.INSTALLING_PID_FILE: "installing.pid"} {
+		before := *path
+		*path = filepath.Join(dir, file)
+		t.Cleanup(func() { *path = before })
+	}
+	running := exec.Command("sh", "-c", "sleep 60; true", "install")
+	if err := running.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = running.Process.Kill(); _ = running.Wait() })
+	for _, c := range []struct {
+		name    string
+		state   clistate.State
+		lock    bool
+		running bool
+		want    int
+	}{
+		{"nothing there", clistate.State{}, false, false, http.StatusForbidden},
+		{"installation failed", clistate.State{InstallingState: clistate.Failed}, false, false, http.StatusTeapot},
+		{"installation hangs", clistate.State{InstallingState: clistate.InProgress}, false, true, http.StatusTeapot},
+		{"installation hangs, olaresd restarted", clistate.State{}, false, true, http.StatusTeapot},
+		{"removal failed", clistate.State{UninstallingState: clistate.Failed}, true, false, http.StatusTeapot},
+		{"activated", clistate.State{}, true, false, http.StatusForbidden},
+		{"activated, something left over", clistate.State{InstallingState: clistate.Failed}, true, true, http.StatusForbidden},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			_, _ = os.Remove(commands.INSTALL_LOCK), os.Remove(commands.INSTALLING_PID_FILE)
+			if c.lock {
+				_ = os.WriteFile(commands.INSTALL_LOCK, nil, 0o600)
+			}
+			if c.running {
+				_ = os.WriteFile(commands.INSTALLING_PID_FILE, []byte(strconv.Itoa(running.Process.Pid)), 0o600)
+			}
+			c.state.TerminusState, c.state.TerminusName = clistate.NetworkNotReady, &name
+			withCurrentState(t, c.state, time.Now())
+			app := fiber.New()
+			app.Post("/", handlers.withoutUserData(handlers.runAtDisplay(func(*fiber.Ctx, commands.Interface) error { return fiber.ErrTeapot }, uninstall.New)))
 			if got := ask(t, app, "POST", "/"); got != c.want {
 				t.Errorf("status %d, want %d", got, c.want)
 			}

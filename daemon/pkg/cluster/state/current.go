@@ -66,8 +66,10 @@ func InstallationFailed() {
 	}
 	CurrentState.InstallingState = Failed
 	CurrentState.TerminusState = InstallFailed
-	if err := commands.MarkFailedInstall(); err != nil {
-		klog.Error("remember the failed installation, ", err)
+	if !commands.FailedInstallMarked() {
+		if err := commands.MarkFailedInstall(); err != nil {
+			klog.Error("remember the failed installation, ", err)
+		}
 	}
 	publishLocked(false, time.Time{})
 }
@@ -93,15 +95,75 @@ func recallFailedRemoval() {
 	}
 }
 
-// installationFailed says whether what is here is the remains of an
-// installation that did not get to its end. The caller holds TerminusStateMu
-// and knows that Olares is not installed.
-func installationFailed() bool {
-	if CurrentState.InstallingState != Failed && !commands.FailedInstallMarked() {
+// lookAtInstallation finds out whether Olares is being installed, is installed,
+// or is there in part because installing it failed, which InstallingState then
+// says. It needs no network. The caller holds TerminusStateMu.
+func lookAtInstallation() (installing, installed bool, err error) {
+	installing, err = IsTerminusInstalling()
+	stopped := err == ErrInstallFailed
+	if err != nil && !stopped || installing {
+		return installing, false, err
+	}
+	if installed, err = IsTerminusInstalled(); err != nil {
+		return false, false, err
+	}
+	if stopped && !installed && !commands.FailedInstallMarked() {
+		// Known from the pid file alone, which a removal takes away first.
+		if err := commands.MarkFailedInstall(); err != nil {
+			klog.Error("remember the failed installation, ", err)
+		}
+	}
+
+	if !installed && !commands.RemovedSinceMark() {
+		if stopped || commands.FailedInstallMarked() {
+			CurrentState.InstallingState = Failed
+		}
+		return false, false, nil
+	}
+	// Somebody finished the installation, or cleared it away.
+	commands.ClearFailedInstallMark()
+	if stopped {
+		if err := os.Remove(commands.INSTALLING_PID_FILE); err != nil && !os.IsNotExist(err) {
+			klog.Error("forget the failed installation, ", err)
+		}
+	}
+	if CurrentState.InstallingState == Failed {
+		CurrentState.InstallingState = ""
+		CurrentState.InstallingProgress = ""
+		CurrentState.InstallingProgressNum = 0
+	}
+	return false, installed, nil
+}
+
+// Unfinished says whether all there is to remove is an installation that did
+// not get to its end, or what a removal left. Nobody's files are in there. It
+// goes by what is on this machine, so that it holds without a network.
+func Unfinished(st *clistate.State) bool {
+	if st.UninstallingState == Failed {
+		return true
+	}
+	if installed, err := IsTerminusInstalled(); err != nil || installed {
 		return false
 	}
-	CurrentState.InstallingState = Failed
-	return true
+	_, running := commands.RunningCLI(commands.INSTALLING_PID_FILE, "install")
+	return running || st.InstallingState == Failed
+}
+
+// k3sUnit is gone once a removal got as far as Kubernetes.
+var k3sUnit = "/etc/systemd/system/k3s.service"
+
+// beyondStarting says whether waiting for this machine to start is in vain:
+// too little is left of Olares after a removal that failed. The caller holds
+// TerminusStateMu.
+func beyondStarting() bool {
+	if CurrentState.UninstallingState != Failed {
+		return false
+	}
+	if installed, err := IsTerminusInstalled(); err != nil || !installed {
+		return err == nil
+	}
+	_, err := os.Stat(k3sUnit)
+	return os.IsNotExist(err)
 }
 
 // Removed is for when a removal got to its end.
@@ -166,7 +228,7 @@ func refreshCurrentStatus(ctx context.Context) error {
 
 	var currentTerminusState TerminusState = CurrentState.TerminusState
 	defer func() {
-		if currentTerminusState == SystemError {
+		if currentTerminusState == SystemError && !beyondStarting() {
 			restarting, err := utils.SystemStartLessThan(10 * time.Minute) // uptime less then 10 minutes
 			if err != nil {
 				klog.Error(err)
@@ -236,7 +298,16 @@ func refreshCurrentStatus(ctx context.Context) error {
 	// get network info
 	ips, err := nets.GetInternalIpv4Addr()
 	if err != nil {
+		// What failed before is known without a network, and so is the way out.
 		currentTerminusState = NetworkNotReady
+		if isUninstalling() {
+			currentTerminusState = Uninstalling
+			return err
+		}
+		recallFailedRemoval()
+		if _, _, err := lookAtInstallation(); err != nil {
+			klog.Error("look at the installation, ", err)
+		}
 		return err
 	}
 
@@ -392,27 +463,21 @@ func refreshCurrentStatus(ctx context.Context) error {
 		return nil
 	}
 
-	if installing, err := IsTerminusInstalling(); err != nil {
-		if err == ErrInstallFailed {
-			currentTerminusState = InstallFailed
-			return nil
-		}
-
+	installing, installed, err := lookAtInstallation()
+	if err != nil {
 		return err
 	} else if installing {
 		currentTerminusState = Installing
 		return nil
 	}
 
-	if installed, err := IsTerminusInstalled(); err != nil {
-		return err
-	} else if !installed {
-		if failed := installationFailed(); failed && !removalFailed {
+	if !installed {
+		if CurrentState.InstallingState == Failed {
 			currentTerminusState = InstallFailed
-			return nil
-		} else if failed {
-			// Clearing it away failed too, and is still to be done.
-			currentTerminusState = SystemError
+			if removalFailed {
+				// Clearing it away failed too, and is still to be done.
+				currentTerminusState = SystemError
+			}
 			return nil
 		}
 
@@ -436,7 +501,6 @@ func refreshCurrentStatus(ctx context.Context) error {
 		CurrentState.NodeCount = 0
 
 	} else {
-		commands.ClearFailedInstallMark()
 		currentTerminusState = Uninitialized
 	}
 

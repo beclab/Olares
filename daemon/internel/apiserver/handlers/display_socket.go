@@ -136,6 +136,11 @@ func (h *Handlers) withoutUserData(next fiber.Handler) fiber.Handler {
 			// Trying again is not a new decision: the first try was signed for.
 			state.Uninstalling:
 			return next(ctx)
+		case state.NetworkNotReady:
+			// Which of the above it would be is not looked into without a network.
+			if state.Unfinished(&snap) {
+				return next(ctx)
+			}
 		}
 		if snap.NodeRole == string(inventory.RoleWorker) || snap.UninstallingState == state.Failed {
 			return next(ctx)

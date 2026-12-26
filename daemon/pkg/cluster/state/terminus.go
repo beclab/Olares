@@ -356,6 +356,11 @@ func (n NetworkNotReadyValidator) ValidateOp(op commands.Interface) error {
 	case commands.ConnectWifi, commands.ChangeHost, commands.Reboot, commands.Shutdown,
 		commands.SetSSHPassword, commands.CollectLogs:
 		return nil
+	case commands.Uninstall:
+		// Clearing away what failed is something the display offers.
+		if Unfinished(&CurrentState) {
+			return nil
+		}
 	}
 
 	return errors.New("this machine has no network, cannot perform the operation")

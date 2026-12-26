@@ -67,7 +67,14 @@ func (i *install) Execute(ctx context.Context, p any) (res any, err error) {
 		"--base-dir", commands.TERMINUS_BASE_DIR,
 		"--kube", commands.KUBE_TYPE,
 	}
+	// The mark without the command would read as an installation that failed.
+	state.TerminusStateMu.Lock()
+	defer state.TerminusStateMu.Unlock()
+	if err := commands.MarkFailedInstall(); err != nil {
+		klog.Error("remember the installation, ", err)
+	}
 	if err = cmd.RunAsync_(ctx, cli.TERMINUS_CLI, params...); err != nil {
+		commands.ClearFailedInstallMark()
 		return nil, err
 	}
 
