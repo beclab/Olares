@@ -148,7 +148,7 @@ func (s *GetUserInfo) getUserPassword() (string, string, error) {
 	// to ensure the larepass installation flow works as expected
 	encryptedPassword := strings.TrimSpace(os.Getenv(common.EnvLegacyEncryptedOSPassword))
 	if len(encryptedPassword) != 32 && len(encryptedPassword) != 0 {
-		return "", "", fmt.Errorf("invalid password \"%s\" set in env: length should be equal 32, please reset", encryptedPassword)
+		return "", "", fmt.Errorf("invalid password set in env: length is %d, should be equal 32, please reset", len(encryptedPassword))
 
 	}
 	if len(encryptedPassword) == 0 {
