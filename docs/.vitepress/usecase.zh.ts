@@ -96,6 +96,10 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
                   ]
                 },
                 {
+                  text: "OpenClaw（新版）",
+                  link: "/zh/use-cases/openclaw-2",
+                },
+                {
                   text: "Hermes Agent",
                   link: "/zh/use-cases/hermes",
                   collapsed: true,
@@ -105,6 +109,10 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
                       link: "/zh/use-cases/hermes-ssh",
                     },
                   ],
+                },
+                {
+                  text: "Hermes Agent（新版）",
+                  link: "/zh/use-cases/hermes-agent-2",
                 },
                 {
                   text: "MemPalace",
