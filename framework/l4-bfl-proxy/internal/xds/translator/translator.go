@@ -1224,6 +1224,8 @@ var (
 			{MatchPattern: &matcherv3.StringMatcher_Exact{Exact: "authorization"}},
 			{MatchPattern: &matcherv3.StringMatcher_Exact{Exact: "proxy-authorization"}},
 			{MatchPattern: &matcherv3.StringMatcher_Exact{Exact: "x-bfl-user"}},
+			{MatchPattern: &matcherv3.StringMatcher_Exact{Exact: "cookie"}},
+			{MatchPattern: &matcherv3.StringMatcher_Exact{Exact: "x-olares-client-auth"}},
 			{MatchPattern: &matcherv3.StringMatcher_Prefix{Prefix: "remote-"}},
 			{MatchPattern: &matcherv3.StringMatcher_Prefix{Prefix: "authelia-"}},
 		},
@@ -1290,6 +1292,15 @@ func autheliaAuthorizationResponse() *extauthzv3.AuthorizationResponse {
 func buildAutheliaHttpService(clusterName string, cluster *ir.ClusterIR, pathPrefix, userName, policyHost string) *extauthzv3.HttpService {
 	uri := "http://" + cluster.Host
 	request := autheliaAuthorizationRequest(userName, policyHost)
+	if strings.Contains(pathPrefix, "/v2/") {
+		headers := request.HeadersToAdd[:0]
+		for _, header := range request.HeadersToAdd {
+			if !strings.EqualFold(header.Key, "X-BFL-USER") {
+				headers = append(headers, header)
+			}
+		}
+		request.HeadersToAdd = headers
+	}
 	if cluster.UpstreamMTLS != nil {
 		uri = fmt.Sprintf("https://%s:%d", cluster.Host, cluster.Port)
 		headers := request.HeadersToAdd[:0]

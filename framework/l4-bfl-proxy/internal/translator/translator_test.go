@@ -649,7 +649,7 @@ func TestBuildAppVirtualHosts_HeadscalePublicRoutes(t *testing.T) {
 		assert.True(t, route.BypassSourceCIDR)
 		require.NotNil(t, route.ExtAuth)
 		assert.Equal(t, "authelia_backend_alice", route.ExtAuth.Cluster)
-		assert.Equal(t, autheliaVerifyPathPrefix, route.ExtAuth.PathPrefix)
+		assert.Equal(t, "/api/verify/v2/tenants/alice/receivers/user-space-alice/sys-headscale/", route.ExtAuth.PathPrefix)
 	}
 	assert.Equal(t, "/", vhosts[0].Routes[5].PathPrefix)
 	assert.False(t, vhosts[0].Routes[5].BypassSourceCIDR)
@@ -706,7 +706,7 @@ func TestBuildAppVirtualHosts_SharedApp_OpenToAllUsers(t *testing.T) {
 
 			require.NotNil(t, r.ExtAuth, "shared apps must be gated behind Authelia ext_auth")
 			assert.Equal(t, fmt.Sprintf("authelia_backend_%s", name), r.ExtAuth.Cluster)
-			assert.Equal(t, autheliaVerifyPathPrefix, r.ExtAuth.PathPrefix)
+			assert.Equal(t, "/api/verify/v2/tenants/"+name+"/receivers/shareme-shared/shareme/", r.ExtAuth.PathPrefix)
 			assert.False(t, r.ExtAuth.Disabled)
 		})
 	}
@@ -725,7 +725,7 @@ func TestBuildCustomDomainVirtualHosts_SharedApp_ExtAuth(t *testing.T) {
 	r := vhosts[0].Routes[0]
 	require.NotNil(t, r.ExtAuth, "shared apps must stay gated even on a custom domain")
 	assert.Equal(t, "authelia_backend_alice", r.ExtAuth.Cluster)
-	assert.Equal(t, autheliaVerifyPathPrefix, r.ExtAuth.PathPrefix)
+	assert.Equal(t, "/api/verify/v2/tenants/alice/receivers/shareme-shared/shareme/", r.ExtAuth.PathPrefix)
 }
 
 // v1/v2 (non-shared) apps reach their upstream cluster and are gated behind
@@ -753,7 +753,7 @@ func TestBuildAppVirtualHosts_NonSharedApp(t *testing.T) {
 	assert.Nil(t, r.DirectResponse)
 	require.NotNil(t, r.ExtAuth, "non-shared apps must also be gated behind Authelia ext_auth")
 	assert.Equal(t, "authelia_backend_alice", r.ExtAuth.Cluster)
-	assert.Equal(t, autheliaVerifyPathPrefix, r.ExtAuth.PathPrefix)
+	assert.Equal(t, "/api/verify/v2/tenants/alice/receivers/v1app-alice/app-v1app-web/", r.ExtAuth.PathPrefix)
 	assert.False(t, r.ExtAuth.Disabled)
 	assert.NotEmpty(t, clusterSet)
 }
@@ -801,7 +801,7 @@ func TestBuildAppVirtualHosts_NoUnauthenticatedExactRoute(t *testing.T) {
 	assert.Empty(t, r.PathExact)
 	assert.Empty(t, r.HeaderMatches)
 	require.NotNil(t, r.ExtAuth)
-	assert.Equal(t, autheliaVerifyPathPrefix, r.ExtAuth.PathPrefix)
+	assert.Equal(t, "/api/verify/v2/tenants/alice/receivers/v1app-alice/app-v1app-web/", r.ExtAuth.PathPrefix)
 }
 
 func TestBuildAppVirtualHosts_DevEntrancePortHostname(t *testing.T) {
@@ -933,7 +933,7 @@ func TestBuildCustomDomainVirtualHosts_SharedApp_OpenToAllUsers(t *testing.T) {
 // files-service), ahead of the "/" default route. Other apps get none.
 func TestBuildAppVirtualHosts_FilesAPIRoutes(t *testing.T) {
 	tr := &Translator{cfg: &Config{}}
-	user := &message.UserInfo{Name: "alice"}
+	user := &message.UserInfo{Name: "alice", Namespace: "user-space-alice"}
 	want := map[string][]string{
 		"files":    {"/api/", "/upload/", "/videos/", "/seafhttp/", "/provider/", "/share_link"},
 		"settings": {"/api/resources/", "/api/preview/"},
@@ -963,7 +963,8 @@ func TestBuildAppVirtualHosts_FilesAPIRoutes(t *testing.T) {
 				assert.Equal(t, map[string]string{"X-Provider-Proxy": "files.alice"}, r.RequestHeaders)
 				assert.NotContains(t, r.RequestHeaders, "X-Terminus-Node")
 				assert.True(t, r.WebSocketUpgrade)
-				assert.Equal(t, buildAppExtAuthConfig(user), r.ExtAuth)
+				assert.Equal(t, buildAppExtAuthConfig(user, "user-space-alice", "sys-"+name), r.ExtAuth)
+				assert.Equal(t, "/api/verify/v2/tenants/alice/receivers/user-space-alice/sys-"+name+"/", r.ExtAuth.PathPrefix)
 				// Settings only reads Files; the files entrance takes every method.
 				if name == "settings" {
 					assert.Equal(t, []ir.HeaderMatchIR{{Name: ":method", SafeRegex: "GET|HEAD"}}, r.HeaderMatches)
@@ -977,7 +978,8 @@ func TestBuildAppVirtualHosts_FilesAPIRoutes(t *testing.T) {
 			assert.Equal(t, appCluster, def.Cluster)
 			assert.Empty(t, def.RequestHeaders)
 			assert.True(t, def.WebSocketUpgrade)
-			assert.Equal(t, buildAppExtAuthConfig(user), def.ExtAuth)
+			ns, receiver := entranceBinding(user, app, name)
+			assert.Equal(t, buildAppExtAuthConfig(user, ns, receiver), def.ExtAuth)
 
 			if prefixes == nil {
 				require.Len(t, clusterSet, 1)
@@ -1004,7 +1006,7 @@ func TestBuildSystemVirtualHost_DesktopWizardVerify_AuthSkipped(t *testing.T) {
 	desktop := tr.buildSystemVirtualHost(user, systemServiceDef{Name: "desktop", SvcFormat: "edge-desktop.%s.svc.cluster.local"}, "alice.example.com", false, user.Namespace, clusterSet)
 	require.Len(t, desktop.Routes, 1)
 	require.NotNil(t, desktop.Routes[0].ExtAuth)
-	assert.Equal(t, autheliaVerifyPathPrefix, desktop.Routes[0].ExtAuth.PathPrefix)
+	assert.Equal(t, "/api/verify/v2/tenants/alice/receivers/user-space-alice/sys-desktop/", desktop.Routes[0].ExtAuth.PathPrefix)
 	assert.Nil(t, desktop.Routes[0].RequestHeaders, "desktop must not stamp outbound zone-owner X-BFL-USER")
 
 	wizard := tr.buildSystemVirtualHost(user, systemServiceDef{Name: "wizard", SvcFormat: "wizard.%s.svc.cluster.local"}, "alice.example.com", false, user.Namespace, clusterSet)
@@ -1041,6 +1043,6 @@ func TestBuildUserVirtualHosts_ProfileRootVerify(t *testing.T) {
 	require.NotNil(t, profile, "profile VH required")
 	require.Len(t, profile.Routes, 1)
 	require.NotNil(t, profile.Routes[0].ExtAuth, "zone root profile must attach ExtAuth")
-	assert.Equal(t, autheliaVerifyPathPrefix, profile.Routes[0].ExtAuth.PathPrefix)
+	assert.Equal(t, "/api/verify/v2/tenants/alice/receivers/user-space-alice/sys-profile/", profile.Routes[0].ExtAuth.PathPrefix)
 	assert.Nil(t, profile.Routes[0].RequestHeaders, "profile must not stamp outbound zone-owner X-BFL-USER")
 }

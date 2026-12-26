@@ -48,7 +48,8 @@ func (t *Translator) buildEdgeForwardVirtualHosts(user *message.UserInfo, zone s
 		var extAuth *ir.ExtAuthConfigIR
 		var authHeaders map[string]string
 		if check {
-			extAuth = buildAppExtAuthConfig(user)
+			// The gateway rewrites this check onto the entrance receiver.
+			extAuth = buildAppExtAuthConfig(user, "", "")
 			// The router overwrites client copies after ExtAuth succeeds.
 			// The Desktop authorizer receives these through Entry mTLS and
 			// checks the original resource even with a fixed verification path.

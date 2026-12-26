@@ -530,7 +530,7 @@ func (t *Translator) buildUserVirtualHosts(user *message.UserInfo, zone string, 
 			Cluster:    profileCluster,
 			// Outbound X-BFL-USER is set by Authelia on ExtAuth allow (session user);
 			// do not stamp zone owner here.
-			ExtAuth: buildAppExtAuthConfig(user),
+			ExtAuth: buildAppExtAuthConfig(user, user.Namespace, "sys-profile"),
 		}},
 		Priority: systemServicePriority,
 	}
@@ -555,6 +555,51 @@ func (t *Translator) buildUserVirtualHosts(user *message.UserInfo, zone string, 
 	}
 
 	return vhosts
+}
+
+var systemReceivers = map[string]string{
+	"desktop": "sys-desktop", "settings": "sys-settings", "dashboard": "sys-dashboard",
+	"controlhub": "sys-control-hub", "vault": "sys-vault", "market": "sys-market",
+	"files": "sys-files", "profile": "sys-profile-editor", "headscale": "sys-headscale",
+	"share": "sys-share",
+}
+
+func entranceBinding(user *message.UserInfo, app *message.AppInfo, entrance string) (string, string) {
+	receiver := entranceReceiver(app, entrance)
+	if strings.HasPrefix(receiver, "sys-") && user != nil {
+		ns := user.Namespace
+		if ns == "" {
+			ns = "user-space-" + user.Name
+		}
+		return ns, receiver
+	}
+	if app != nil {
+		return app.Namespace, receiver
+	}
+	return "", receiver
+}
+
+func entranceReceiver(app *message.AppInfo, entrance string) string {
+	if app != nil && app.IsSysApp {
+		if name := systemReceivers[app.Name]; name != "" {
+			return name
+		}
+		if entrance == "headscale" {
+			return "sys-headscale"
+		}
+	}
+	appid := ""
+	if app != nil {
+		appid = strings.ToLower(strings.TrimSpace(app.Appid))
+		if app.IsShared && app.Name != "" {
+			return strings.ToLower(app.Name)
+		}
+	}
+	entrance = strings.ToLower(strings.TrimSpace(entrance))
+	if appid == "" || entrance == "" {
+		return "app"
+	}
+	return "app-" + appid + "-" + entrance
 }
 
 func (t *Translator) buildAppVirtualHosts(user *message.UserInfo, app *message.AppInfo, zone string, isEphemeral bool, clusterSet map[string]*ir.ClusterIR) []*ir.VirtualHostIR {
@@ -649,13 +694,14 @@ func (t *Translator) buildAppVirtualHosts(user *message.UserInfo, app *message.A
 			app.IsSysApp &&
 			app.Appid == "olares-app" &&
 			entrance.Name == "headscale" {
+			headscaleNS, headscaleReceiver := entranceBinding(user, app, entrance.Name)
 			publicRoute := func(name, path, method, target string, upgrade bool) *ir.HTTPRouteIR {
 				return &ir.HTTPRouteIR{
 					Name:             fmt.Sprintf("headscale_%s_%s", user.Name, name),
 					PathExact:        path,
 					Cluster:          target,
 					HeaderMatches:    []ir.HeaderMatchIR{{Name: ":method", Exact: method}},
-					ExtAuth:          buildAppExtAuthConfig(user),
+					ExtAuth:          buildAppExtAuthConfig(user, headscaleNS, headscaleReceiver),
 					WebSocketUpgrade: upgrade,
 					BypassSourceCIDR: true,
 				}
@@ -676,7 +722,8 @@ func (t *Translator) buildAppVirtualHosts(user *message.UserInfo, app *message.A
 			WebSocketUpgrade: true,
 		}
 
-		defaultRoute.ExtAuth = buildAppExtAuthConfig(user)
+		ns, receiver := entranceBinding(user, app, entrance.Name)
+		defaultRoute.ExtAuth = buildAppExtAuthConfig(user, ns, receiver)
 		routes = append(routes, defaultRoute)
 
 		vhost.Routes = routes
@@ -686,12 +733,16 @@ func (t *Translator) buildAppVirtualHosts(user *message.UserInfo, app *message.A
 	return vhosts
 }
 
-// buildAppExtAuthConfig returns Authelia ext_auth for app routes.
-// All non-public routes use Legacy /api/verify/ (filter default; no path split).
-func buildAppExtAuthConfig(user *message.UserInfo) *ir.ExtAuthConfigIR {
+// buildAppExtAuthConfig returns Authelia ext_auth for one entrance.
+// The v2 path names the receiver so credential removal can run.
+func buildAppExtAuthConfig(user *message.UserInfo, namespace, receiver string) *ir.ExtAuthConfigIR {
+	path := autheliaVerifyPathPrefix
+	if user != nil && namespace != "" && receiver != "" {
+		path = "/api/verify/v2/tenants/" + user.Name + "/receivers/" + namespace + "/" + receiver + "/"
+	}
 	return &ir.ExtAuthConfigIR{
 		Cluster:    fmt.Sprintf("%s_%s", autheliaClusterPrefix, user.Name),
-		PathPrefix: autheliaVerifyPathPrefix,
+		PathPrefix: path,
 		RequestHeaders: []string{
 			"X-Original-URL",
 			"X-Original-Method",
@@ -723,6 +774,10 @@ func buildFilesAPIRoutes(user *message.UserInfo, app string, clusterSet map[stri
 	if m := filesAPIMethods[app]; m != "" {
 		methods = []ir.HeaderMatchIR{{Name: ":method", SafeRegex: m}}
 	}
+	ns := user.Namespace
+	if ns == "" {
+		ns = "user-space-" + user.Name
+	}
 	routes := make([]*ir.HTTPRouteIR, 0, len(prefixes))
 	for _, pfx := range prefixes {
 		routes = append(routes, &ir.HTTPRouteIR{
@@ -733,7 +788,7 @@ func buildFilesAPIRoutes(user *message.UserInfo, app string, clusterSet map[stri
 				"X-Provider-Proxy": "files." + user.Name,
 			},
 			HeaderMatches:    methods,
-			ExtAuth:          buildAppExtAuthConfig(user),
+			ExtAuth:          buildAppExtAuthConfig(user, ns, "sys-"+app),
 			WebSocketUpgrade: true,
 		})
 	}
@@ -763,7 +818,7 @@ func (t *Translator) buildRegistryVirtualHost(user *message.UserInfo, zone strin
 	if !local {
 		// Reuse the desktop policy so Authelia verifies the Olares session.
 		// Session-authenticated registry management is only offered over HTTPS.
-		managementAuth := buildAppExtAuthConfig(user)
+		managementAuth := buildAppExtAuthConfig(user, user.Namespace, "sys-desktop")
 		managementAuth.PolicyHost = "desktop." + zone
 		routes = append(routes,
 			&ir.HTTPRouteIR{Name: "registry_token_management", PathExact: "/api/registry/tokens", Cluster: registryTokenCluster, ExtAuth: managementAuth},
@@ -835,7 +890,7 @@ func (t *Translator) buildSystemVirtualHost(user *message.UserInfo, def systemSe
 		}
 	}
 	if def.Name == "desktop" {
-		route.ExtAuth = buildAppExtAuthConfig(user)
+		route.ExtAuth = buildAppExtAuthConfig(user, user.Namespace, "sys-desktop")
 	}
 
 	return &ir.VirtualHostIR{
@@ -887,7 +942,8 @@ func (t *Translator) buildCustomDomainVirtualHosts(user *message.UserInfo, app *
 			WebSocketUpgrade: true,
 		}
 
-		customRoute.ExtAuth = buildAppExtAuthConfig(user)
+		ns, receiver := entranceBinding(user, app, entrance.Name)
+		customRoute.ExtAuth = buildAppExtAuthConfig(user, ns, receiver)
 
 		vhost := &ir.VirtualHostIR{
 			Name:           fmt.Sprintf("custom_%s_%s_%s", user.Name, app.Name, entrance.Name),
