@@ -11,7 +11,7 @@ import (
 func Installer(c *fiber.Ctx) error {
 	h := &c.Request().Header
 	owners := h.PeekAll(constants.WsHeaderBflUser)
-	if len(owners) != 1 || len(owners[0]) > 51 || len(validation.IsDNS1123Label(string(owners[0]))) != 0 {
+	if len(owners) > 1 || len(owners) == 1 && (len(owners[0]) > 51 || len(validation.IsDNS1123Label(string(owners[0]))) != 0) {
 		return fiber.ErrForbidden
 	}
 	peers := h.PeekAll("L5d-Client-Id")

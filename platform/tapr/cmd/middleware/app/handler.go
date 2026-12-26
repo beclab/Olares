@@ -28,6 +28,10 @@ import (
 // requestOwnerLabel is set by app-service on every request it writes.
 const requestOwnerLabel = "applications.app.bytetrade.io/owner"
 
+// installerOwnerKey carries the owner resolved from the request record.
+// It is not a request header, so a new call is not logged as legacy.
+const installerOwnerKey = "installerOwner"
+
 func (s *Server) handleGetMiddlewareRequestInfo(ctx *fiber.Ctx) error {
 	mwReq := &MiddlewareReq{}
 	err := ctx.BodyParser(mwReq)
@@ -37,7 +41,11 @@ func (s *Server) handleGetMiddlewareRequestInfo(ctx *fiber.Ctx) error {
 	}
 
 	owner := ctx.Get(constants.WsHeaderBflUser)
-	if mwReq.App == "" || mwReq.AppNamespace == "" || (mwReq.Namespace != "os-platform" && mwReq.Namespace != "user-system-"+owner) {
+	legacy := owner != ""
+	if !legacy {
+		owner, _ = ctx.Locals(installerOwnerKey).(string)
+	}
+	if mwReq.App == "" || mwReq.AppNamespace == "" || mwReq.Namespace == "" || owner == "" {
 		return fiber.ErrForbidden
 	}
 	middlewares, err := s.MrLister.MiddlewareRequests(mwReq.Namespace).List(labels.Everything())
@@ -51,7 +59,17 @@ func (s *Server) handleGetMiddlewareRequestInfo(ctx *fiber.Ctx) error {
 			m.Spec.AppNamespace == mwReq.AppNamespace &&
 			m.Spec.Middleware == mwReq.Middleware {
 			klog.Info("find middleware request cr")
-			switch recorded := m.Labels[requestOwnerLabel]; recorded {
+			recorded := m.Labels[requestOwnerLabel]
+			if legacy {
+				klog.Warningf("legacy_owner_header middleware request %s/%s", m.Namespace, m.Name)
+			} else if recorded == "" {
+				klog.Warningf("middleware request %s/%s has no recorded owner", m.Namespace, m.Name)
+				return fiber.NewError(fiber.StatusServiceUnavailable, "middleware owner is not recorded")
+			}
+			if mwReq.Namespace != "os-platform" && mwReq.Namespace != "user-system-"+owner {
+				return fiber.ErrForbidden
+			}
+			switch recorded {
 			case owner:
 			case "":
 				// Written before app-service recorded the owner.
@@ -74,6 +92,36 @@ func (s *Server) handleGetMiddlewareRequestInfo(ctx *fiber.Ctx) error {
 		} // end of find middleware
 	} // end of middleware loop
 
+	return fiber.NewError(fiber.StatusNotFound, "middleware not found")
+}
+
+// resolveInstallerOwner lets the installer omit the user header. The owner
+// then comes from the middleware request record, not from the caller.
+func (s *Server) resolveInstallerOwner(ctx *fiber.Ctx) error {
+	if ctx.Get(constants.WsHeaderBflUser) != "" {
+		return ctx.Next()
+	}
+	mwReq := &MiddlewareReq{}
+	if err := ctx.BodyParser(mwReq); err != nil || mwReq.App == "" || mwReq.AppNamespace == "" || mwReq.Namespace == "" {
+		return fiber.ErrForbidden
+	}
+	middlewares, err := s.MrLister.MiddlewareRequests(mwReq.Namespace).List(labels.Everything())
+	if err != nil {
+		klog.Errorf("middleware owner lookup failed: %v", err)
+		return fiber.NewError(fiber.StatusServiceUnavailable, "middleware owner lookup failed")
+	}
+	for _, m := range middlewares {
+		if m.Spec.App != mwReq.App || m.Spec.AppNamespace != mwReq.AppNamespace || m.Spec.Middleware != mwReq.Middleware {
+			continue
+		}
+		owner := m.Labels[requestOwnerLabel]
+		if owner == "" {
+			klog.Warningf("middleware request %s/%s has no recorded owner", m.Namespace, m.Name)
+			return fiber.NewError(fiber.StatusServiceUnavailable, "middleware owner is not recorded")
+		}
+		ctx.Locals(installerOwnerKey, owner)
+		return ctx.Next()
+	}
 	return fiber.NewError(fiber.StatusNotFound, "middleware not found")
 }
 

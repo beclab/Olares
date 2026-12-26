@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/beclab/Olares/framework/app-service/pkg/constants"
 	"github.com/beclab/Olares/framework/app-service/pkg/internal/meshhttp"
 	"github.com/emicklei/go-restful/v3"
 	"github.com/go-resty/resty/v2"
@@ -142,7 +141,6 @@ func Apply(middleware *Middleware, kubeConfig *rest.Config, appName, appNamespac
 		}
 		resp, err := client.SetTimeout(1*time.Second).R().
 			SetHeader(restful.HEADER_ContentType, restful.MIME_JSON).
-			SetHeader(constants.BflUserKey, ownerName).
 			SetBody(request).Post(url)
 		if err != nil {
 			return nil, errors.New("middleware receiver unavailable")

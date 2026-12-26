@@ -60,7 +60,7 @@ func (s *Server) ServerRun() {
 
 	info := middleware.GetUserInfo(s.KubeConfig, s.handleGetMiddlewareRequestInfo)
 	if _, enabled := os.LookupEnv("TRAFFIC_MIDDLEWARE"); enabled {
-		app.Post("/middleware/v1/request/info", middleware.Installer, info)
+		app.Post("/middleware/v1/request/info", middleware.Installer, s.resolveInstallerOwner, info)
 	} else {
 		app.Post("/middleware/v1/request/info", info)
 	}
