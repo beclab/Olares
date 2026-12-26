@@ -70,6 +70,11 @@ func (i *install) Execute(ctx context.Context, p any) (res any, err error) {
 	// The mark without the command would read as an installation that failed.
 	state.TerminusStateMu.Lock()
 	defer state.TerminusStateMu.Unlock()
+	// Another request may have come first while this one waited for the state.
+	_, running := commands.RunningCLI(commands.INSTALLING_PID_FILE, "install")
+	if _, byHand := commands.InstallByHand(); running || byHand {
+		return nil, errors.New("olares is being installed already")
+	}
 	if err := commands.MarkFailedInstall(); err != nil {
 		klog.Error("remember the installation, ", err)
 	}

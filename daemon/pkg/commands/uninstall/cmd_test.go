@@ -3,7 +3,9 @@ package uninstall
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"syscall"
 	"testing"
 	"time"
 
@@ -11,9 +13,52 @@ import (
 	"github.com/beclab/Olares/daemon/pkg/commands"
 )
 
+// Other packages are tested at the same time, and start an olares-cli too.
+func ownCLIName(t *testing.T) {
+	before := commands.CLIName
+	commands.CLIName = "olares-cli-of-this-test"
+	t.Cleanup(func() { commands.CLIName = before })
+}
+
+// Somebody can begin to install by hand after the display offered to clear a
+// failed installation away.
+func TestNotUnderAnInstallationByHand(t *testing.T) {
+	ownCLIName(t)
+	dir := t.TempDir()
+	for path, value := range map[*string]string{
+		&commands.INSTALLING_PID_FILE: "installing.pid", &commands.UNINSTALLING_PID_FILE: "uninstalling.pid", &commands.REMOVAL_MARK: "mark/uninstalling",
+	} {
+		before := *path
+		*path = filepath.Join(dir, value)
+		t.Cleanup(func() { *path = before })
+	}
+	script := filepath.Join(dir, commands.CLIName)
+	if err := os.WriteFile(script, []byte("sleep 60; true"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("sh", script, "install")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+	for range 100 {
+		if _, found := commands.InstallByHand(); found {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if _, err := New().Execute(context.Background(), nil); err == nil || commands.RemovalMarked() {
+		t.Errorf("removal began: %v", err)
+	}
+	if err := cmd.Process.Signal(syscall.Signal(0)); err != nil {
+		t.Errorf("the installation was stopped: %v", err)
+	}
+}
+
 // What is left of an installation that failed has no INSTALL_LOCK, which must
 // not make a removal that failed look like one that worked.
 func TestHowTheCommandEndedCounts(t *testing.T) {
+	ownCLIName(t)
 	for name, c := range map[string]struct {
 		script    string
 		installed bool

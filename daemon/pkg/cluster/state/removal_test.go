@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/beclab/Olares/daemon/pkg/commands"
 )
@@ -17,13 +18,19 @@ func removalForTest(t *testing.T) {
 		CurrentState = state
 		TerminusStateMu.Unlock()
 	})
-	if err := os.MkdirAll(filepath.Join(dir, "logs"), 0o755); err != nil {
-		t.Fatal(err)
+	// Other packages are tested at the same time, and start an olares-cli too.
+	cliName := commands.CLIName
+	commands.CLIName = "olares-cli-of-this-test"
+	t.Cleanup(func() { commands.CLIName = cliName })
+	for _, version := range []string{"v1.12.8", "v1.12.9"} {
+		if err := os.MkdirAll(filepath.Join(dir, "versions", version, "logs"), 0o755); err != nil {
+			t.Fatal(err)
+		}
 	}
 	for file, name := range map[*string]string{
 		&commands.REMOVAL_MARK: "olares/uninstalling", &commands.INSTALL_FAILED_MARK: ".install-failed", &commands.INSTALL_LOCK: ".installed",
 		&commands.INSTALLING_PID_FILE: "installing.pid", &commands.UNINSTALLING_PID_FILE: "uninstalling.pid", &commands.CHANGINGIP_PID_FILE: "changingip.pid",
-		&commands.PREV_IP_CHANGE_FAILED: ".ip_change_failed", &commands.COMMAND_BASE_DIR: "", &k3sUnit: "k3s.service",
+		&commands.PREV_IP_CHANGE_FAILED: ".ip_change_failed", &commands.COMMAND_BASE_DIR: "versions/v1.12.9", &k3sUnit: "k3s.service",
 	} {
 		before := *file
 		*file = filepath.Join(dir, name)
@@ -78,6 +85,7 @@ var afterFailures = map[string]struct {
 	steps          []string
 	install        ProcessingState
 	removal        ProcessingState
+	installing     bool
 	installed      bool
 	beyondStarting bool
 }{
@@ -91,6 +99,14 @@ var afterFailures = map[string]struct {
 	"finished by hand":                        {steps: []string{"install fails", "installed by hand"}, installed: true},
 	"cut off, finished by hand":               {steps: []string{"install cut off", "installed by hand"}, installed: true},
 	"cleared away by hand":                    {steps: []string{"install fails", "removed by hand"}},
+	"cleared away, another version by now":    {steps: []string{"install fails", "removed by hand", "another version"}},
+	"another version, cleared away before":    {steps: []string{"removed by hand", "another version", "install fails"}, install: Failed},
+	"another version, cleared away again":     {steps: []string{"removed by hand", "another version", "install fails", "removed by hand"}},
+	"tried again by hand":                     {steps: []string{"install fails", "install by hand"}, installing: true},
+	"cut off, tried again by hand":            {steps: []string{"install cut off", "install by hand"}, installing: true},
+	"cleared, a new one by hand":              {steps: []string{"install fails", "removed by hand", "install by hand"}},
+	"tried again by hand, worked":             {steps: []string{"install fails", "install by hand", "installed by hand", "install by hand ends"}, installed: true},
+	"tried again by hand, failed":             {steps: []string{"install fails", "install by hand", "install by hand ends"}, install: Failed},
 	"cut off, cleared away by hand":           {steps: []string{"install cut off", "removed by hand"}},
 	"not cleared away by hand":                {steps: []string{"install fails", "removal by hand fails"}, install: Failed},
 	"cleared away before, fails again":        {steps: []string{"removed by hand", "install fails"}, install: Failed},
@@ -108,13 +124,13 @@ func TestAfterFailures(t *testing.T) {
 			t.Run(name+", restarts "+strconv.FormatBool(restarts), func(t *testing.T) {
 				removalForTest(t)
 				CurrentState.InstallingState, CurrentState.UninstallingState = "", ""
-				look := func() bool {
+				look := func() (bool, bool) {
 					recallFailedRemoval()
-					_, installed, err := lookAtInstallation()
+					installing, installed, err := lookAtInstallation()
 					if err != nil {
 						t.Fatal(err)
 					}
-					return installed
+					return installing, installed
 				}
 				for i, step := range tt.steps {
 					take(t, i, step)
@@ -124,9 +140,12 @@ func TestAfterFailures(t *testing.T) {
 					look()
 				}
 				for range 2 {
-					installed := look()
+					installing, installed := look()
+					if installing && CurrentState.InstallingProgressNum != 0 {
+						t.Errorf("progress of the last try: %q", CurrentState.InstallingProgress)
+					}
 					if CurrentState.InstallingState != tt.install || CurrentState.UninstallingState != tt.removal ||
-						installed != tt.installed || beyondStarting() != tt.beyondStarting {
+						installing != tt.installing || installed != tt.installed || beyondStarting() != tt.beyondStarting {
 						t.Errorf("installing %q, uninstalling %q, installed %v, beyond starting %v, want %+v",
 							CurrentState.InstallingState, CurrentState.UninstallingState, installed, beyondStarting(), tt)
 					}
@@ -135,6 +154,8 @@ func TestAfterFailures(t *testing.T) {
 		}
 	}
 }
+
+var byHand *exec.Cmd
 
 func take(t *testing.T, i int, step string) {
 	t.Helper()
@@ -167,8 +188,31 @@ func take(t *testing.T, i int, step string) {
 		if err := os.Remove(commands.INSTALLING_PID_FILE); err != nil {
 			t.Fatal(err)
 		}
+	case "another version":
+		commands.COMMAND_BASE_DIR = filepath.Join(filepath.Dir(commands.COMMAND_BASE_DIR), "v1.12.8")
+	case "install by hand":
+		script := filepath.Join(t.TempDir(), commands.CLIName)
+		write(script, "sleep 60; true")
+		cmd := exec.Command("sh", script, "install", "--version", "1.12.9")
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		byHand = cmd
+		t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+		// The arguments are those of this program until the other one has started.
+		for range 100 {
+			if _, found := commands.InstallByHand(); found {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatal("not found")
+	case "install by hand ends":
+		_ = byHand.Process.Kill()
+		_ = byHand.Wait()
 	case "install fails":
 		CurrentState.InstallingState = Failed
+		CurrentState.InstallingProgress, CurrentState.InstallingProgressNum = "45%", 45
 		if err := commands.MarkFailedInstall(); err != nil {
 			t.Fatal(err)
 		}

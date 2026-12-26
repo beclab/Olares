@@ -2,9 +2,11 @@ package state
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -111,6 +113,19 @@ func lookAtInstallation() (installing, installed bool, err error) {
 		// Known from the pid file alone, which a removal takes away first.
 		if err := commands.MarkFailedInstall(); err != nil {
 			klog.Error("remember the failed installation, ", err)
+		}
+	}
+	if !installed && (stopped || commands.FailedInstallMarked()) {
+		// Somebody tries again by hand. From here on it is an installation like
+		// any other: it can hang, fail, and be stopped at the display.
+		if pid, found := commands.InstallByHand(); found {
+			if err := errors.Join(commands.MarkFailedInstall(), os.WriteFile(commands.INSTALLING_PID_FILE, []byte(strconv.Itoa(int(pid))), 0o644)); err != nil {
+				return false, false, err
+			}
+			CurrentState.InstallingState = ""
+			CurrentState.InstallingProgress = ""
+			CurrentState.InstallingProgressNum = 0
+			return true, false, nil
 		}
 	}
 

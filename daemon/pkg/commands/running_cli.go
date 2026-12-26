@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -34,6 +35,34 @@ func RunningCLI(pidFile, command string) (*process.Process, bool) {
 		return nil, false
 	}
 	return p, true
+}
+
+// CLIName is what olares-cli is called among the processes.
+var CLIName = "olares-cli"
+
+// InstallByHand finds an installation that olaresd did not start, and so has no
+// pid file.
+func InstallByHand() (pid int32, found bool) {
+	if _, ours := RunningCLI(INSTALLING_PID_FILE, "install"); ours {
+		return 0, false
+	}
+	all, err := process.Processes()
+	if err != nil {
+		return 0, false
+	}
+	for _, p := range all {
+		args, err := p.CmdlineSlice()
+		if err != nil {
+			continue
+		}
+		// A script has its interpreter in front, and sudo is not the command.
+		for i, arg := range args[:max(len(args)-1, 0)] {
+			if i < 2 && filepath.Base(arg) == CLIName && args[i+1] == "install" && filepath.Base(args[0]) != "sudo" && alive(p) {
+				return p.Pid, true
+			}
+		}
+	}
+	return 0, false
 }
 
 // StopCLI ends the olares-cli command that pidFile names, with everything it

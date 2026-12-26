@@ -58,6 +58,10 @@ func (i *uninstall) Execute(ctx context.Context, p any) (res any, err error) {
 var attempt atomic.Int64
 
 func (i *uninstall) start(ctx context.Context) error {
+	if _, found := commands.InstallByHand(); found {
+		// It began after the state was last looked at.
+		return errors.New("olares is being installed")
+	}
 	i.attempt = attempt.Add(1)
 	i.ended = make(chan (<-chan error), 1)
 	for pidFile, command := range map[string]string{commands.INSTALLING_PID_FILE: "install", commands.UNINSTALLING_PID_FILE: "uninstall"} {

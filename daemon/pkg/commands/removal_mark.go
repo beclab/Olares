@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 
 	"k8s.io/klog/v2"
 )
@@ -38,9 +40,9 @@ func RemovalMarked() bool {
 // or for an Olares that broke, and nothing would offer to clear it away. It is
 // written when an installation starts, because one that loses its power or is
 // stopped cannot do it at the end, and means nothing while that goes on. The
-// mark holds which removal was the last one by then, see RemovedSinceMark.
+// mark holds which removals were done by then, see RemovedSinceMark.
 func MarkFailedInstall() error {
-	return os.WriteFile(INSTALL_FAILED_MARK, []byte(lastRemoval()), 0o600)
+	return os.WriteFile(INSTALL_FAILED_MARK, []byte(strings.Join(removals(), "\n")), 0o600)
 }
 
 func FailedInstallMarked() bool {
@@ -56,15 +58,28 @@ func RemovedSinceMark() bool {
 	if err != nil {
 		return false
 	}
-	last := lastRemoval()
-	return last != "" && last != string(before)
+	known := strings.Split(string(before), "\n")
+	return slices.ContainsFunc(removals(), func(removal string) bool { return !slices.Contains(known, removal) })
 }
 
-// lastRemoval tells one completed removal from another, and is empty when the
-// last one did not get to its end. The clock is not to be relied on for more: a
+// removals tells one completed removal from another, by the log it left. Every
+// version of Olares has its own, and the one that was removed need not be the
+// one that olaresd came with. The clock is not to be relied on for more: a
 // machine without a network may have it wrong.
-func lastRemoval() string {
-	f, err := os.Open(uninstallLog())
+func removals() []string {
+	logs, _ := filepath.Glob(filepath.Join(filepath.Dir(COMMAND_BASE_DIR), "*", "logs", "uninstall.log"))
+	var done []string
+	for _, log := range logs {
+		if run := completed(log); run != "" {
+			done = append(done, run)
+		}
+	}
+	return done
+}
+
+// completed is empty when the run that log is about did not get to its end.
+func completed(log string) string {
+	f, err := os.Open(log)
 	if err != nil {
 		return ""
 	}
@@ -77,11 +92,7 @@ func lastRemoval() string {
 	if _, err := f.ReadAt(end, info.Size()-int64(len(end))); err != nil || !bytes.Contains(end, []byte("Uninstall Olares execute successfully")) {
 		return ""
 	}
-	return fmt.Sprintf("%d %d", info.ModTime().UnixNano(), info.Size())
-}
-
-func uninstallLog() string {
-	return filepath.Join(COMMAND_BASE_DIR, "logs", "uninstall.log")
+	return fmt.Sprintf("%s %d %d", filepath.Base(filepath.Dir(filepath.Dir(log))), info.ModTime().UnixNano(), info.Size())
 }
 
 func ClearFailedInstallMark() {
