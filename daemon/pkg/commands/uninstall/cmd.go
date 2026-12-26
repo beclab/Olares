@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/beclab/Olares/daemon/pkg/cli"
@@ -16,6 +17,7 @@ import (
 
 type uninstall struct {
 	commands.Operation
+	attempt int64
 }
 
 var _ commands.Interface = &uninstall{}
@@ -29,19 +31,12 @@ func New() commands.Interface {
 }
 
 func (i *uninstall) Execute(ctx context.Context, p any) (res any, err error) {
-	if _, err = os.Stat(commands.INSTALLING_PID_FILE); err == nil {
-		if err = os.Remove(commands.INSTALLING_PID_FILE); err != nil {
-			klog.Warning("remove pid file error, ", err, ", ", commands.INSTALLING_PID_FILE)
-		}
-	}
-
-	cmd := commands.NewBaseCommand()
-	cmd.WithDir_(commands.COMMAND_BASE_DIR).
-		WithPid_(commands.UNINSTALLING_PID_FILE).
-		AddEnv_("PREPARED", "1").
-		WithWatchDog_(i.watch)
-
-	if err = cmd.RunAsync_(ctx, "sudo", cli.TERMINUS_CLI, "uninstall", "--phase", "install", "--base-dir", commands.TERMINUS_BASE_DIR); err != nil {
+	// The state is not looked at between the end of the one command and the
+	// start of the other, which would read as a failed installation.
+	state.TerminusStateMu.Lock()
+	err = i.start(ctx)
+	state.TerminusStateMu.Unlock()
+	if err != nil {
 		return nil, err
 	}
 
@@ -54,12 +49,36 @@ func (i *uninstall) Execute(ctx context.Context, p any) (res any, err error) {
 
 }
 
+// attempt counts the runs, so that one that was stopped for the next does not
+// report how it ended.
+var attempt atomic.Int64
+
+func (i *uninstall) start(ctx context.Context) error {
+	i.attempt = attempt.Add(1)
+	for pidFile, command := range map[string]string{commands.INSTALLING_PID_FILE: "install", commands.UNINSTALLING_PID_FILE: "uninstall"} {
+		if err := commands.StopCLI(pidFile, command, 5*time.Second); err != nil {
+			return err
+		}
+	}
+
+	cmd := commands.NewBaseCommand()
+	cmd.WithDir_(commands.COMMAND_BASE_DIR).
+		WithPid_(commands.UNINSTALLING_PID_FILE).
+		AddEnv_("PREPARED", "1").
+		WithWatchDog_(i.watch)
+
+	return cmd.RunAsync_(ctx, "sudo", cli.TERMINUS_CLI, "uninstall", "--phase", "install", "--base-dir", commands.TERMINUS_BASE_DIR)
+}
+
 func (i *uninstall) watch(ctx context.Context) {
 	go func() {
 		ticker := time.NewTicker(2 * time.Second)
 		defer ticker.Stop()
 
 		updateNotInstalled := func() {
+			if i.attempt != attempt.Load() {
+				return
+			}
 			installed, err := state.IsTerminusInstalled()
 			if err != nil {
 				klog.Error("check install state error, ", err)

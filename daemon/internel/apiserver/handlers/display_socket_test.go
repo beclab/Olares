@@ -14,6 +14,10 @@ import (
 	clistate "github.com/beclab/Olares/cli/pkg/daemon/state"
 	"github.com/beclab/Olares/daemon/internel/apiserver/server"
 	"github.com/beclab/Olares/daemon/internel/client"
+	"github.com/beclab/Olares/daemon/pkg/commands"
+	changehost "github.com/beclab/Olares/daemon/pkg/commands/change_host"
+	"github.com/beclab/Olares/daemon/pkg/commands/reboot"
+	"github.com/beclab/Olares/daemon/pkg/commands/uninstall"
 	"github.com/beclab/Olares/daemon/pkg/utils"
 	"github.com/gofiber/fiber/v2"
 )
@@ -42,6 +46,7 @@ func TestTakingOlaresOffWithoutASignature(t *testing.T) {
 		{"failed activation", clistate.State{TerminusState: clistate.InitializeFailed, NodeRole: "master"}, http.StatusTeapot},
 		{"control plane", clistate.State{TerminusState: clistate.TerminusRunning, NodeRole: "master"}, http.StatusForbidden},
 		{"broken control plane", clistate.State{TerminusState: clistate.SystemError, NodeRole: "master"}, http.StatusForbidden},
+		{"being removed", clistate.State{TerminusState: clistate.Uninstalling, NodeRole: "master"}, http.StatusTeapot},
 		{"half removed", clistate.State{TerminusState: clistate.SystemError, NodeRole: "master", UninstallingState: clistate.Failed}, http.StatusTeapot},
 		{"role unknown", clistate.State{TerminusState: clistate.SystemError}, http.StatusForbidden},
 	} {
@@ -54,6 +59,34 @@ func TestTakingOlaresOffWithoutASignature(t *testing.T) {
 				t.Errorf("status %d, want %d", got, c.want)
 			}
 		})
+	}
+}
+
+// What hangs can be left at the display, and only there.
+func TestWayOut(t *testing.T) {
+	name := "alice@olares.com"
+	reach := func(*fiber.Ctx, commands.Interface) error { return fiber.ErrTeapot }
+	for _, c := range []struct {
+		state clistate.TerminusState
+		cmd   func() commands.Interface
+		want  int
+	}{
+		{clistate.Installing, uninstall.New, http.StatusTeapot},
+		{clistate.Uninstalling, uninstall.New, http.StatusTeapot},
+		{clistate.Uninstalling, reboot.New, http.StatusTeapot},
+		{clistate.Uninstalling, changehost.New, http.StatusForbidden},
+		{clistate.RemovingNode, uninstall.New, http.StatusForbidden},
+	} {
+		withCurrentState(t, clistate.State{TerminusState: c.state, TerminusName: &name}, time.Now())
+		app := fiber.New()
+		app.Post("/display", handlers.runAtDisplay(reach, c.cmd))
+		app.Post("/port", handlers.RunCommand(reach, c.cmd))
+		if got := ask(t, app, "POST", "/display"); got != c.want {
+			t.Errorf("%s while %s: %d", c.cmd().OperationName(), c.state, got)
+		}
+		if got := ask(t, app, "POST", "/port"); got != http.StatusForbidden {
+			t.Errorf("%s while %s, on the port: %d", c.cmd().OperationName(), c.state, got)
+		}
 	}
 }
 

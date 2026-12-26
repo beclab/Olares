@@ -7,11 +7,13 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/beclab/Olares/daemon/internel/client"
 	"github.com/beclab/Olares/daemon/pkg/cluster/inventory"
 	"github.com/beclab/Olares/daemon/pkg/cluster/state"
+	"github.com/beclab/Olares/daemon/pkg/commands"
 	changehost "github.com/beclab/Olares/daemon/pkg/commands/change_host"
 	disableappoverlaygateway "github.com/beclab/Olares/daemon/pkg/commands/disable_app_overlay_gateway"
 	disableoverlaygateway "github.com/beclab/Olares/daemon/pkg/commands/disable_overlay_gateway"
@@ -61,11 +63,11 @@ func (h *Handlers) ServeDisplay(ctx context.Context, path string) error {
 func (h *Handlers) displayApp() *fiber.App {
 	app := fiber.New(fiber.Config{DisableStartupMessage: true})
 
-	app.Post("/command/reboot", h.WaitServerRunning(h.RunCommand(h.PostReboot, reboot.New)))
-	app.Post("/command/shutdown", h.WaitServerRunning(h.RunCommand(h.PostShutdown, shutdown.New)))
+	app.Post("/command/reboot", h.WaitServerRunning(h.runAtDisplay(h.PostReboot, reboot.New)))
+	app.Post("/command/shutdown", h.WaitServerRunning(h.runAtDisplay(h.PostShutdown, shutdown.New)))
 	app.Post("/command/change-host", h.WaitServerRunning(h.RunCommand(h.PostChangeHost, changehost.New)))
 	app.Post("/command/uninstall", h.withoutUserData(
-		h.WaitServerRunning(h.RunCommand(h.PostTerminusUninstall, uninstall.New))))
+		h.WaitServerRunning(h.runAtDisplay(h.PostTerminusUninstall, uninstall.New))))
 
 	app.Get("/system/overlay-gateway-status/:user", h.asOwner(h.RequireMaster(h.GetOverlayGatewayStatus)))
 	app.Post("/command/enable-overlay-gateway", h.asOwner(h.RequireMaster(
@@ -78,6 +80,25 @@ func (h *Handlers) displayApp() *fiber.App {
 		h.WaitServerRunning(h.RunCommand(h.DisableAppOverlayGateway, disableappoverlaygateway.New)))))
 	app.Post("/command/launcher-app", h.asOwner(h.RequireMaster(h.WaitServerRunning(h.PostLauncherApp))))
 	return app
+}
+
+// wayOut is what the display may do in addition while an installation or a
+// removal hangs. The display itself is locked for the first 60 minutes, and
+// then offers these.
+var wayOut = map[state.TerminusState][]commands.Operations{
+	state.Installing:   {commands.Uninstall},
+	state.Uninstalling: {commands.Uninstall, commands.Reboot, commands.Shutdown},
+}
+
+func (h *Handlers) runAtDisplay(next func(*fiber.Ctx, commands.Interface) error, cmdNew func() commands.Interface) fiber.Handler {
+	usual := h.RunCommand(next, cmdNew)
+	return func(ctx *fiber.Ctx) error {
+		cmd := cmdNew()
+		if snap, _ := currentStateSnapshot(); slices.Contains(wayOut[snap.TerminusState], cmd.OperationName()) {
+			return next(ctx, cmd)
+		}
+		return usual(ctx)
+	}
 }
 
 // ownerOfThisOlares is the owner's name without the domain, empty while unknown.
@@ -104,16 +125,18 @@ func (h *Handlers) asOwner(next fiber.Handler) fiber.Handler {
 }
 
 // withoutUserData admits taking Olares off this machine when it is a worker,
-// when Olares was never activated, or when it was already being taken off. Taking it off an activated control plane
-// node deletes everybody's files, which still takes the owner's signature.
+// when Olares was never activated, or when it was already being taken off.
+// Taking it off an activated control plane node deletes everybody's files, which
+// still takes the owner's signature.
 func (h *Handlers) withoutUserData(next fiber.Handler) fiber.Handler {
 	return func(ctx *fiber.Ctx) error {
 		snap, _ := currentStateSnapshot()
 		switch snap.TerminusState {
-		case state.Installing, state.InstallFailed, state.Uninitialized, state.Initializing, state.InitializeFailed:
+		case state.Installing, state.InstallFailed, state.Uninitialized, state.Initializing, state.InitializeFailed,
+			// Trying again is not a new decision: the first try was signed for.
+			state.Uninstalling:
 			return next(ctx)
 		}
-		// Trying again is not a new decision: the first try was signed for.
 		if snap.NodeRole == string(inventory.RoleWorker) || snap.UninstallingState == state.Failed {
 			return next(ctx)
 		}

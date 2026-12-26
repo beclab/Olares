@@ -91,8 +91,7 @@ func (i *install) watch(ctx context.Context) {
 						state.CurrentState.InstallFinishedTime = ptr.To[time.Time](time.Now())
 						return
 					} else {
-						state.CurrentState.InstallingState = state.Failed
-						state.ChangeTerminusStateTo(state.InstallFailed)
+						state.InstallationFailed()
 					}
 				}
 				return

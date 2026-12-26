@@ -90,9 +90,10 @@ func (p launcherAppPower) operate(ctx context.Context, owner, name, action strin
 		if err := p.post(ctx, owner, name, "suspend"); err != nil {
 			return err
 		}
-		// Outlives the request.
+		// Outlives the request, and must not hold on to its context: the server
+		// uses that again for the next request.
 		go func() {
-			ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), restartTimeout)
+			ctx, cancel := context.WithTimeout(context.Background(), restartTimeout)
 			defer cancel()
 			if err := p.resumeOnceStopped(ctx, owner, name); err != nil {
 				klog.Errorf("restart %s of %s: %v", name, owner, err)

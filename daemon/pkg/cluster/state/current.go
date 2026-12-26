@@ -55,6 +55,25 @@ func ChangeTerminusStateTo(s TerminusState) {
 	publishLocked(false, time.Time{})
 }
 
+// InstallationFailed records that the installation ended without finishing,
+// unless it was stopped in order to uninstall.
+func InstallationFailed() {
+	TerminusStateMu.Lock()
+	defer TerminusStateMu.Unlock()
+
+	if isUninstalling() {
+		return
+	}
+	CurrentState.InstallingState = Failed
+	CurrentState.TerminusState = InstallFailed
+	publishLocked(false, time.Time{})
+}
+
+func isUninstalling() bool {
+	_, running := commands.RunningCLI(commands.UNINSTALLING_PID_FILE, "uninstall")
+	return running
+}
+
 func bToGb(b uint64) string {
 	return fmt.Sprintf("%d G", b/1024/1024/1024)
 }
@@ -309,6 +328,12 @@ func refreshCurrentStatus(ctx context.Context) error {
 
 	// if ip changing in progress, waiting for it finished anyway
 	if currentTerminusState == IPChanging {
+		return nil
+	}
+
+	// Half removed, everything below would read as a system error.
+	if isUninstalling() {
+		currentTerminusState = Uninstalling
 		return nil
 	}
 
