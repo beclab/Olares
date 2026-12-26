@@ -3,7 +3,9 @@ package apiserver
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net/http"
 	"sort"
 	"strconv"
 	"strings"
@@ -38,6 +40,48 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
+func (h *Handler) systemDefaultInstall(req *restful.Request, resp *restful.Response) {
+	tenant := req.PathParameter("tenant")
+	owner, _ := req.Attribute(constants.UserContextAttribute).(string)
+	if tenant == "" || owner != tenant {
+		api.HandleForbidden(resp, req, errors.New("tenant does not match the application owner"))
+		return
+	}
+	app := req.PathParameter(ParamAppName)
+	listed, err := h.defaultAppListed(req.Request.Context(), app)
+	if err != nil {
+		api.HandleError(resp, req, err)
+		return
+	}
+	if !listed {
+		api.HandleForbidden(resp, req, errors.New("application is not a platform default"))
+		return
+	}
+	h.installV2(req, resp)
+}
+
+func (h *Handler) defaultAppListed(ctx context.Context, app string) (bool, error) {
+	if h.ctrlClient == nil || app == "" {
+		return false, errors.New("default application list is unavailable")
+	}
+	var cm corev1.ConfigMap
+	if err := h.ctrlClient.Get(ctx, types.NamespacedName{Namespace: "os-framework", Name: "market-default-apps"}, &cm); err != nil {
+		klog.Errorf("default application list lookup failed: %v", err)
+		return false, restful.ServiceError{Code: http.StatusServiceUnavailable, Message: "default application list is unavailable"}
+	}
+	return cm.Data[app] == "true", nil
+}
+
+func (h *Handler) systemStatus(req *restful.Request, resp *restful.Response) {
+	tenant := req.PathParameter("tenant")
+	owner, _ := req.Attribute(constants.UserContextAttribute).(string)
+	if tenant == "" || owner != tenant {
+		api.HandleForbidden(resp, req, errors.New("tenant does not match the application owner"))
+		return
+	}
+	h.status(req, resp)
+}
+
 func (h *Handler) status(req *restful.Request, resp *restful.Response) {
 	app := req.PathParameter(ParamAppName)
 	owner := req.Attribute(constants.UserContextAttribute).(string)
@@ -60,6 +104,10 @@ func (h *Handler) status(req *restful.Request, resp *restful.Response) {
 			return
 		}
 		api.HandleError(resp, req, e)
+		return
+	}
+	if tenant := req.PathParameter("tenant"); tenant != "" && am.Spec.AppOwner != tenant {
+		api.HandleNotFound(resp, req, apierrors.NewNotFound(schema.GroupResource{Group: "app.bytetrade.io", Resource: "applicationmanagers"}, app))
 		return
 	}
 	now := metav1.Now()

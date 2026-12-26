@@ -3,12 +3,10 @@ package appinstaller
 import (
 	"errors"
 	"fmt"
-	"net/http"
 	"time"
 
-	"github.com/beclab/Olares/framework/app-service/pkg/constants"
+	"github.com/beclab/Olares/framework/app-service/pkg/appdatacleanup"
 	"github.com/beclab/Olares/framework/app-service/pkg/helm"
-	"github.com/beclab/Olares/framework/app-service/pkg/internal/meshhttp"
 	"github.com/beclab/Olares/framework/app-service/pkg/tapr"
 	apputils "github.com/beclab/Olares/framework/app-service/pkg/utils/app"
 
@@ -216,28 +214,72 @@ func (h *HelmOps) recordCacheClearFailure(client kubernetes.Interface, cause err
 	}
 }
 
-func (h *HelmOps) ClearData(_ kubernetes.Interface, dirs []string) error {
+func (h *HelmOps) ClearData(client kubernetes.Interface, dirs []string) error {
 	if len(dirs) == 0 {
 		return nil
 	}
-	return h.deleteAppData(constants.AppDataDirURL, dirs)
-}
-
-func (h *HelmOps) deleteAppData(endpoint string, dirs []string) error {
 	if err := h.validateCleanup(dirs); err != nil {
 		return err
 	}
-	paths := apputils.FormatCacheDirs([]string{h.app.AppName})
-	req := meshhttp.New("files-server", "os-framework").R().
-		SetContext(h.ctx).SetHeader(constants.BflUserKey, h.app.OwnerName)
-	res, err := req.SetBody(map[string][]string{"dirents": paths}).Delete(endpoint)
+	rec, err := h.cleanupRecord(client, appmgrUID(h))
 	if err != nil {
-		return errors.New("Files cleanup unavailable")
+		return err
 	}
-	if res.StatusCode() != http.StatusOK {
-		return fmt.Errorf("Files cleanup failed (HTTP %d)", res.StatusCode())
+	if err := appdatacleanup.Save(h.ctx, client, rec); err != nil {
+		return err
 	}
-	return nil
+	return appdatacleanup.Finish(h.ctx, client, rec)
+}
+
+func appmgrUID(h *HelmOps) string {
+	name := fmt.Sprintf("%s-%s", h.app.Namespace, h.app.AppName)
+	am, err := h.client.AppClient.AppV1alpha1().ApplicationManagers().Get(h.ctx, name, metav1.GetOptions{})
+	if err != nil {
+		return ""
+	}
+	return am.Annotations[appdatacleanup.OwnerUIDAnnotation()]
+}
+
+func (h *HelmOps) cleanupRecord(client kubernetes.Interface, recordedUID string) (appdatacleanup.Record, error) {
+	var zero appdatacleanup.Record
+	uid, err := h.ownerUID(client, recordedUID)
+	if err != nil {
+		return zero, err
+	}
+	sts, err := client.AppsV1().StatefulSets("user-space-"+h.app.OwnerName).Get(h.ctx, "bfl", metav1.GetOptions{})
+	if err != nil {
+		klog.Errorf("app data cleanup directory lookup failed owner=%s: %v", h.app.OwnerName, err)
+		return zero, err
+	}
+	userspace, cache := sts.Annotations["userspace_pvc"], sts.Annotations["appcache_pvc"]
+	if userspace == "" {
+		return zero, errors.New("directory name is not recorded")
+	}
+	return appdatacleanup.Record{Owner: h.app.OwnerName, App: h.app.AppName, UID: uid, Userspace: userspace, Appcache: cache}, nil
+}
+
+func (h *HelmOps) ownerUID(client kubernetes.Interface, recorded string) (string, error) {
+	if recorded != "" {
+		return recorded, nil
+	}
+	user, err := client.CoreV1().Namespaces().Get(h.ctx, "user-space-"+h.app.OwnerName, metav1.GetOptions{})
+	if err != nil {
+		klog.Errorf("app data cleanup owner lookup failed owner=%s: %v", h.app.OwnerName, err)
+		return "", err
+	}
+	uid := user.Labels["access.olares.io/tenant-uid"]
+	if uid == "" || user.DeletionTimestamp != nil {
+		return "", errors.New("owner uid is not recorded")
+	}
+	name := fmt.Sprintf("%s-%s", h.app.Namespace, h.app.AppName)
+	am, err := h.client.AppClient.AppV1alpha1().ApplicationManagers().Get(h.ctx, name, metav1.GetOptions{})
+	if err != nil {
+		return "", err
+	}
+	if !user.CreationTimestamp.Before(&am.CreationTimestamp) {
+		return "", errors.New("owner uid is not recorded")
+	}
+	return uid, nil
 }
 
 func (h *HelmOps) validateCleanup(dirs []string) error {

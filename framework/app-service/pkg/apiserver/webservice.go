@@ -410,6 +410,29 @@ func addServiceToContainer(c *restful.Container, handler *Handler) error {
 		Param(ws.PathParameter(ParamInstallationID, "the id of a installation or uninstallation")).
 		Returns(http.StatusOK, "Success to get a installation or uninstallation status", &api.InstallationResponse{}))
 
+	ws.Route(ws.POST("/system/tenants/{tenant}/default-apps/{"+ParamAppName+"}/install").
+		To(handler.queued(handler.systemDefaultInstall)).
+		Doc("install one platform default application for a tenant").
+		Metadata(restfulspec.KeyOpenAPITags, MODULE_TAGS).
+		Param(ws.PathParameter("tenant", "the tenant that owns the application")).
+		Param(ws.PathParameter(ParamAppName, "the name of application")).
+		Returns(http.StatusOK, "Success to begin a installation of the application", &api.InstallationResponse{}))
+
+	ws.Route(ws.POST("/system/departed-users/{uid}/cleanup").
+		To(handler.systemDepartedCleanup).
+		Doc("clean application data left by a departed user").
+		Metadata(restfulspec.KeyOpenAPITags, MODULE_TAGS).
+		Param(ws.PathParameter("uid", "the departed user uid")).
+		Returns(http.StatusOK, "Success", nil))
+
+	ws.Route(ws.GET("/system/tenants/{tenant}/apps/{"+ParamAppName+"}/status").
+		To(handler.systemStatus).
+		Doc("get one tenant application status for Market progress").
+		Metadata(restfulspec.KeyOpenAPITags, MODULE_TAGS).
+		Param(ws.PathParameter("tenant", "the tenant that owns the application")).
+		Param(ws.PathParameter(ParamAppName, "the name of application")).
+		Returns(http.StatusOK, "Success to get a app status", nil))
+
 	ws.Route(ws.GET("/apps/{"+ParamAppName+"}/status").
 		To(handler.status).
 		Doc("get specified app status").
