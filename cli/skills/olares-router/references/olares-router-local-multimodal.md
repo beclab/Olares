@@ -13,7 +13,7 @@ A model application's Model Console launches one engine, chosen by the kind of m
 | Image + text embeddings (CLIP) | `embedding` | the embedding server, two towers | `router call embed`, and `router call embed --image` for the other tower |
 | Reordering candidates | `rerank` | the embedding server | `router call rerank` |
 | Speech to text | `audio` | an audio engine | `router call transcribe`, `listen` for a live stream, `align` against a transcript |
-| Text to speech | `tts` | an audio engine | `router call speak`, `clone` from a recording, `dialogue` for several speakers, `voice` for the library |
+| Text to speech | `tts` | an audio engine | `router call speech` for recordings, `clone` from a recording, `dialogue` for several speakers, `voice` for the library |
 | Analysing a recording | `audio` | an audio engine | `router call vad`, `diarize`, `diarize --stream`, `enhance` |
 | Translation | `translate` | a translation engine | `router call translate` |
 | Document OCR | `ocr` | an OCR adapter in front of llama.cpp | `router call ocr` |
@@ -44,7 +44,7 @@ Which job an audio or tts row serves is in its capability flags rather than its 
 | `audioqwen3asrv3`, `audiofwwhispersttv3`, `audiofwsystransttv3` | `supports_stt` | `router call transcribe` |
 | `audioqwen3asrv3` | `supports_stt_stream` | `router call listen` |
 | `audioqwenalignerv3` | `supports_align` | `router call align` |
-| `audioqwen3ttsv3`, `audiobreezettsv3`, `audiofireredttsv3` | `supports_tts` | `router call speak` |
+| `audioqwen3ttsv3`, `audiobreezettsv3`, `audiofireredttsv3` | `supports_tts` | `router call speech` when creative speech is available, `router call speak` for live playback or [workbench fallback](olares-router-call-audio.md#speech-workbench-jobs) |
 | `audioqwen3ttsclonev3`, `audiobreezettsv3`, `audiofireredttsv3` | `supports_tts_clone` | `router call clone`, `router call voice add` |
 | `audiobreezettsv3`, `audiofireredttsv3` | `supports_tts_design` | `router call voice design` |
 | `audiosoulxdialogv3` | `supports_tts_dialogue` | `router call dialogue` |
@@ -113,7 +113,7 @@ olares-cli router call embed "some text" --model embeddinggemmav3/embeddinggemma
 olares-cli router call embed --image shot.png --model <clip-app>/<clip-model>
 olares-cli router call rerank "who wrote it" --document "…" --document "…"
 olares-cli router call transcribe meeting.m4a --language en
-olares-cli router call speak "hello" --voice alloy --out hello.mp3
+olares-cli router call speech --model <model> --voice <voice-id> --format mp3 --out <new-path>.mp3 -- "hello"
 olares-cli router call diarize meeting.m4a
 olares-cli router call clone me.wav "your build finished" --out done.wav
 olares-cli router call voice list

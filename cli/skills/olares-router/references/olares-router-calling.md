@@ -49,7 +49,7 @@ Router anchors a stored response and a media generation on `(user, key)`, so a j
 
 A FlowStudio scene's model half is the workflow's UUID, and that UUID **is** the id: it cannot follow a rename without orphaning every allowlist and quota entry pointing at it. The author's label travels beside it instead, as `name` on the row — `router call models` shows it in the `CALLED` column and `-o json` carries it. Read the label from there; do not call FlowStudio to map a UUID to a title.
 
-Leaving `--model` off names the default category for that kind of work: `default-chat` for chat, `default-stt` for transcription, `default-tts` for speech, and so on for every verb. Router decides what a category answers with by reconciling it against what is installed; nothing is set by hand and nothing falls back per call. `router route list --kind default` prints where each category currently stands, and a category nothing serves is refused rather than approximated.
+Leaving `--model` off names the default category for that kind of work: `default-chat` for chat, `default-stt` for transcription, `default-tts` for live playback with `speak`. For workbench recordings, `speech` requires `--model` when submitting a job. Router decides what a category answers with by reconciling it against what is installed; nothing is set by hand and nothing falls back per call. `router route list --kind default` prints where each category currently stands, and a category nothing serves is refused rather than approximated.
 
 That refusal is the usual meaning of a failure on a fresh install: `chat`, `embedding` and whatever the configured vendor happens to publish have categories behind them, and the rest do not until a model of that kind exists.
 
