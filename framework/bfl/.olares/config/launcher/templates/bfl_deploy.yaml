@@ -515,7 +515,7 @@ spec:
 
       containers:
       - name: api
-        image: beclab/bfl@sha256:defaca7d5620c01f1e19121c7e5f79cfc25d41d255a8d8fcebe9f2f80655f5ce
+        image: beclab/bfl@sha256:9bdab6a1ee5c4cfb32f8663f9c3bbfe241c6a71c6cb1fb91889761b798929f67
         imagePullPolicy: IfNotPresent
         securityContext:
           runAsUser: 1000

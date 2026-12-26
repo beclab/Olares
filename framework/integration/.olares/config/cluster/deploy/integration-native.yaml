@@ -41,7 +41,7 @@ spec:
         seccompProfile: {type: RuntimeDefault}
       containers:
         - name: integration
-          image: beclab/integration-server@sha256:eb3ab3fb320fa02eebc40e214a3a68547b67bd0406b7cd5fbd9dac8d497df232
+          image: beclab/integration-server@sha256:7c1d5c163c5f60f03297d5026c52b3db1f065d0051d403b4f8d42ea6ad809af9
           securityContext:
             allowPrivilegeEscalation: false
             capabilities: {drop: ["ALL"]}

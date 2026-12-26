@@ -523,7 +523,7 @@ spec:
               name: www-dir
 
         - name: check-desktop-access
-          image: beclab/app-service@sha256:6ac799eb3df7213426c50e81958c38dabaf9993e7429ee2e38fc59da55a424fc
+          image: beclab/app-service@sha256:fe7f0d086f73c842d00424d4965a7d03f90b3b843aa893357e304bc34488301c
           imagePullPolicy: IfNotPresent
           command: ["/wait-access", "desktop"]
           env:
@@ -629,7 +629,7 @@ spec:
             - name: vault-identity
               mountPath: /var/run/olares/vault
               readOnly: true
-          image: beclab/user-service@sha256:5117ec40b079089ae6a9f2c3c3bf63af6e599fa7f18ce89bd2c3e0d57f8226aa
+          image: beclab/user-service@sha256:5517f1c2eb520843291efd4237d179db5430fad9be7a4c4e46c24e5f5218e8f0
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 3000

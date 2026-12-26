@@ -189,7 +189,7 @@ spec:
           imagePullPolicy: IfNotPresent
           name: check-auth
         - name: check-market-access
-          image: beclab/app-service@sha256:6ac799eb3df7213426c50e81958c38dabaf9993e7429ee2e38fc59da55a424fc
+          image: beclab/app-service@sha256:fe7f0d086f73c842d00424d4965a7d03f90b3b843aa893357e304bc34488301c
           imagePullPolicy: IfNotPresent
           command: ["/wait-access", "market"]
           env:
@@ -205,7 +205,7 @@ spec:
               drop: ["ALL"]
       containers:
       - name: appstore-backend
-        image: beclab/market-backend:v0.6.150
+        image: beclab/market-backend@sha256:5c74962a689d9d75937241e9ee57de9ba9939e295c4421d7dbe24faca6ebc2f0
         imagePullPolicy: IfNotPresent
         ports:
           - {name: http, containerPort: 8080}
