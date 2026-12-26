@@ -76,6 +76,7 @@ func (s *APIServer) PrepareRun() error {
 
 		chain.ProcessFilter(req, resp)
 	})
+	s.container.Filter(crossSite)
 	s.container.Filter(authenticate)
 
 	s.container.Router(restful.CurlyRouter{})
