@@ -75,7 +75,7 @@ func TestClearingAwayWithoutANetwork(t *testing.T) {
 		*path = filepath.Join(dir, file)
 		t.Cleanup(func() { *path = before })
 	}
-	running := exec.Command("sh", "-c", "sleep 60; true", "install")
+	running := exec.Command("sh", "-c", "sleep 60; true", commands.CLIName, "install")
 	if err := running.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -104,12 +104,16 @@ func TestClearingAwayWithoutANetwork(t *testing.T) {
 			if c.running {
 				_ = os.WriteFile(commands.INSTALLING_PID_FILE, []byte(strconv.Itoa(running.Process.Pid)), 0o600)
 			}
-			c.state.TerminusState, c.state.TerminusName = clistate.NetworkNotReady, &name
-			withCurrentState(t, c.state, time.Now())
-			app := fiber.New()
-			app.Post("/", handlers.withoutUserData(handlers.runAtDisplay(func(*fiber.Ctx, commands.Interface) error { return fiber.ErrTeapot }, uninstall.New)))
-			if got := ask(t, app, "POST", "/"); got != c.want {
-				t.Errorf("status %d, want %d", got, c.want)
+			// An installation that has just ended still counts as going on while
+			// its pods start, and Olares can be activated by then.
+			for _, reported := range []clistate.TerminusState{clistate.NetworkNotReady, clistate.Installing} {
+				c.state.TerminusState, c.state.TerminusName = reported, &name
+				withCurrentState(t, c.state, time.Now())
+				app := fiber.New()
+				app.Post("/", handlers.withoutUserData(handlers.runAtDisplay(func(*fiber.Ctx, commands.Interface) error { return fiber.ErrTeapot }, uninstall.New)))
+				if got := ask(t, app, "POST", "/"); got != c.want {
+					t.Errorf("%s: status %d, want %d", reported, got, c.want)
+				}
 			}
 		})
 	}

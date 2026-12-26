@@ -131,12 +131,14 @@ func (h *Handlers) withoutUserData(next fiber.Handler) fiber.Handler {
 	return func(ctx *fiber.Ctx) error {
 		snap, _ := currentStateSnapshot()
 		switch snap.TerminusState {
-		case state.Installing, state.InstallFailed, state.Uninitialized, state.Initializing, state.InitializeFailed,
+		case state.InstallFailed, state.Uninitialized, state.Initializing, state.InitializeFailed,
 			// Trying again is not a new decision: the first try was signed for.
 			state.Uninstalling:
 			return next(ctx)
-		case state.NetworkNotReady:
+		case state.Installing, state.NetworkNotReady:
 			// Which of the above it would be is not looked into without a network.
+			// And pods that are slow to start right after an installation count
+			// as installing, when somebody may have activated it already.
 			if state.Unfinished(&snap) {
 				return next(ctx)
 			}

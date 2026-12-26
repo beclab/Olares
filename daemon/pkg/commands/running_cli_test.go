@@ -74,4 +74,17 @@ func TestStopCLILeavesOthersAlone(t *testing.T) {
 	if _, err := os.Stat(pidFile); !os.IsNotExist(err) {
 		t.Errorf("the pid file is left: %v", err)
 	}
+
+	for args, want := range map[string]bool{
+		"/usr/local/bin/olares-cli install --version 1": true,
+		"sudo /usr/local/bin/olares-cli install":        true,
+		"apt install olares-cli":                        false,
+		"apt install curl":                              false,
+		"olares-cli uninstall --phase install":          false,
+		"olares-cli":                                    false,
+	} {
+		if got := isCLI(strings.Fields(args), "install"); got != want {
+			t.Errorf("%s: %v", args, got)
+		}
+	}
 }

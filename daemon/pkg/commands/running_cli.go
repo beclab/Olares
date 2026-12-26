@@ -31,7 +31,7 @@ func RunningCLI(pidFile, command string) (*process.Process, bool) {
 		return nil, false
 	}
 	args, err := p.CmdlineSlice()
-	if err != nil || !slices.Contains(args, command) || !alive(p) {
+	if err != nil || !isCLI(args, command) || !alive(p) {
 		return nil, false
 	}
 	return p, true
@@ -39,6 +39,17 @@ func RunningCLI(pidFile, command string) (*process.Process, bool) {
 
 // CLIName is what olares-cli is called among the processes.
 var CLIName = "olares-cli"
+
+// isCLI says whether args run the given olares-cli command, also through sudo.
+// The command alone is not enough: apt has an install as well.
+func isCLI(args []string, command string) bool {
+	for i, arg := range args {
+		if filepath.Base(arg) == CLIName && i+1 < len(args) && args[i+1] == command {
+			return true
+		}
+	}
+	return false
+}
 
 // InstallByHand finds an installation that olaresd did not start, and so has no
 // pid file.

@@ -172,7 +172,7 @@ func take(t *testing.T, i int, step string) {
 			t.Fatal(err)
 		}
 		// Runs, and has the word among its arguments that tells it from others.
-		cmd := exec.Command("sh", "-c", "sleep 60; true", "install")
+		cmd := exec.Command("sh", "-c", "sleep 60; true", commands.CLIName, "install")
 		if err := cmd.Start(); err != nil {
 			t.Fatal(err)
 		}
