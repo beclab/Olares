@@ -8,7 +8,7 @@ head:
       content: "Olares, OpenClaw, Router, default-chat, SSH sandbox, web terminal"
 app_version: "1.0.3"
 doc_version: "1.0"
-doc_updated: "2026-12-25"
+doc_updated: "2026-12-26"
 ---
 
 # Set up the new OpenClaw on Olares
@@ -163,25 +163,20 @@ If you cancel after backing up and have not confirmed the transfer, start the or
 
 ### Use Lares
 
-Choose one method per operation. Lares needs no additional skill. Start a new chat, choose an available model that supports tool calls and send the following message.
+Use one migration method at a time. You can use Lares without installing a skill. The two apps can have the same name in Market, so use their app IDs. Start a new Lares chat, select a model that supports tool calls and send this message.
 
-> Move my data from OpenClaw (Legacy) to the new OpenClaw app.
+> Preview the data migration from clawdbot to openclaw using the guide in Olares Files.
 
-If the confirmation card appears, check the transfer direction and skip the next two prompts. If the apps have the same name or Lares cannot tell them apart, specify the app IDs.
+If Lares cannot find the guide, give it the path `drive/Data/openclaw/migration/README.md`.
 
-> Transfer my data from clawdbot to openclaw.
+1. If Lares asks you to choose the apps, select `clawdbot` as the source and `openclaw` as the destination. Selecting the apps only sets the direction.
+2. Lares should check the script’s SHA-256 against the destination app’s Market listing before generating a preview. Stop if the check fails or Lares suggests copying files manually.
+3. The preview leaves both apps and profiles unchanged. On the confirmation card, check that the direction is `clawdbot` → `openclaw`. Review the downtime, credential transfer and profile replacement. If the direction is wrong or unclear, or you only want a preview, select **Cancel**, submit and wait for Lares to confirm cancellation.
+4. To proceed, make sure you have backed up both apps. Select **Confirm migration** and submit within 10 minutes of the preview.
 
-If Lares still cannot find the migration instructions, point it to the guide in the new app.
+Lares handles your selection. The tool checks the plan without reading chat history and cannot independently verify a click. Each plan works once. A new preview replaces the previous plan for the same account and app pair.
 
-> Follow drive/Data/openclaw/migration/README.md to transfer my data from clawdbot to openclaw. Verify the script, preview the transfer and show a confirmation card. Wait for my selection.
-
-Selecting the apps sets the direction. You still need to confirm the transfer separately.
-
-1. If prompted, select `clawdbot` as the source and `openclaw` as the destination. Check the IDs in the option labels. Stop if the selection is ambiguous.
-2. Lares should verify the script's SHA-256 against the installed app's Market listing. Reject manual copying or a failed check.
-3. The preview leaves both apps and profiles unchanged. Check both app IDs on the card and review downtime, credential transfer and profile replacement. After backing up, select **Confirm migration** and submit within 10 minutes. To stop, select **Cancel**, submit and wait for Lares to confirm cancellation.
-
-Lares presents the card and handles your choice. The tool checks the plan without reading chat history and cannot independently verify a click. If the card is missing, dismissed or timed out, check status first. Avoid confirming in plain text. If execution has not started, retry in a new chat and add “Call `ask_user_question` after the preview to show the confirmation card” or use the interactive CLI below. Each plan works once. A new preview replaces the previous plan for this account and app pair. If an app changes state or execution stops unexpectedly, check status before requesting and confirming a new preview.
+If the card is missing, dismissed or expired, check the migration status first. Do not confirm in a text reply. If the transfer has not started, retry in a new chat and ask Lares to use `ask_user_question` to show the card after the preview. You can also use the interactive CLI below. If either app changes state or the transfer stops unexpectedly, check the status before requesting another preview.
 
 ### Use Olares CLI from a computer
 
