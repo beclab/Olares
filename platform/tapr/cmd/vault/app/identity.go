@@ -20,6 +20,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
+	"k8s.io/klog/v2"
 )
 
 const (
@@ -182,11 +183,14 @@ func (v verifier) guard(path, capability string, next fiber.Handler) fiber.Handl
 		if peer == integrationPeer {
 			// Integration authenticates the upstream operation. Constrain its
 			// delegation to a live tenant and the credential types it consumes.
-			owner := c.Get("X-Bfl-User")
-			if len(h.PeekAll("X-Bfl-User")) != 1 || len(validation.IsDNS1123Label(owner)) != 0 ||
+			owner, legacy, ok := integrationOwner(h.PeekAll("X-Bfl-User"), c.BodyRaw())
+			if !ok || len(validation.IsDNS1123Label(owner)) != 0 ||
 				len(validation.IsDNS1123Label("user-space-"+owner)) != 0 || len(h.PeekAll("Authorization")) != 0 ||
 				!validWorkspaceBody(c.BodyRaw(), capability, owner) {
 				return reject(c, denied)
+			}
+			if legacy {
+				klog.Warning("legacy_owner_header vault credential read")
 			}
 			ns, err := v.kube.CoreV1().Namespaces().Get(ctx, "user-space-"+owner, meta.GetOptions{})
 			if err != nil {
@@ -215,7 +219,31 @@ func (v verifier) guard(path, capability string, next fiber.Handler) fiber.Handl
 	}
 }
 
-// Use a closed schema. The workspace and tenant never come from the body.
+// integrationOwner reads the tenant of an integration credential call.
+// A user header is the legacy form. The new form names the tenant in the body
+// and must not also carry a user header.
+func integrationOwner(users [][]byte, body []byte) (string, bool, bool) {
+	var args map[string]string
+	if json.Unmarshal(body, &args) != nil || args == nil {
+		return "", false, false
+	}
+	switch len(users) {
+	case 1:
+		if args["tenant"] != "" {
+			return "", false, false
+		}
+		return string(users[0]), true, true
+	case 0:
+		if args["tenant"] == "" {
+			return "", false, false
+		}
+		return args["tenant"], false, true
+	default:
+		return "", false, false
+	}
+}
+
+// Use a closed schema. Only integration may name the tenant in the body.
 func validWorkspaceBody(body []byte, op, delegate string) bool {
 	var args map[string]string
 	if json.Unmarshal(body, &args) != nil || args == nil {
@@ -224,6 +252,10 @@ func validWorkspaceBody(body []byte, op, delegate string) bool {
 	for key := range args {
 		switch key {
 		case "env":
+		case "tenant":
+			if delegate == "" || args["tenant"] != delegate {
+				return false
+			}
 		case "name":
 			if op == "list" {
 				return false
