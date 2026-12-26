@@ -320,7 +320,16 @@ func refreshCurrentStatus(ctx context.Context) error {
 		return nil
 	}
 
-	if CurrentState.TerminusState != IPChanging {
+	// Half removed, everything below would read as a system error, or as an
+	// address to change in what is left. Nothing would come of either.
+	if isUninstalling() {
+		currentTerminusState = Uninstalling
+		return nil
+	}
+	recallFailedRemoval()
+	removalFailed := CurrentState.UninstallingState == Failed
+
+	if CurrentState.TerminusState != IPChanging && !removalFailed {
 		// if olaresd restarted, retain ip changing state
 		if ipChanging, err := IsIpChangeRunning(); err != nil {
 			if err == ErrChangeIpFailed {
@@ -351,13 +360,6 @@ func refreshCurrentStatus(ctx context.Context) error {
 	if currentTerminusState == IPChanging {
 		return nil
 	}
-
-	// Half removed, everything below would read as a system error.
-	if isUninstalling() {
-		currentTerminusState = Uninstalling
-		return nil
-	}
-	recallFailedRemoval()
 
 	if installing, err := IsTerminusInstalling(); err != nil {
 		if err == ErrInstallFailed {
@@ -397,7 +399,7 @@ func refreshCurrentStatus(ctx context.Context) error {
 		currentTerminusState = Uninitialized
 	}
 
-	if utils.IsIpChanged(ctx, CurrentState.TerminusState != NotInstalled) &&
+	if !removalFailed && utils.IsIpChanged(ctx, CurrentState.TerminusState != NotInstalled) &&
 		CurrentState.TerminusState != IPChanging {
 		currentTerminusState = InvalidIpAddress
 		return nil
