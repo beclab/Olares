@@ -75,6 +75,28 @@ func TestOwnerOfTheDisplay(t *testing.T) {
 	}
 }
 
+func TestOperateLauncherApp(t *testing.T) {
+	name := "alice@olares.com"
+	app := fiber.New()
+	app.Post("/", handlers.PostLauncherApp)
+	post := func(body string) int {
+		req := httptest.NewRequest("POST", "/", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		res, err := app.Test(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.StatusCode
+	}
+	withCurrentState(t, clistate.State{TerminusState: clistate.SystemError, TerminusName: &name}, time.Now())
+	if code := post(`{"name":"windows","action":"uninstall"}`); code != http.StatusBadRequest {
+		t.Errorf("another action = %d", code)
+	}
+	if code := post(`{"name":"windows","action":"start"}`); code != http.StatusConflict {
+		t.Errorf("while something is wrong = %d", code)
+	}
+}
+
 // What needs no signature on the socket still needs one on the port.
 func TestThePortStillAsksForASignature(t *testing.T) {
 	for _, path := range []string{"reboot", "shutdown", "change-host", "uninstall"} {
@@ -82,7 +104,10 @@ func TestThePortStillAsksForASignature(t *testing.T) {
 			t.Errorf("%s = %d", path, code)
 		}
 	}
-	for _, path := range []string{"install", "upgrade", "ssh-password", "power-node", "cluster-operation"} {
+	if code := ask(t, server.API.App, "POST", "/command/launcher-app"); code != http.StatusNotFound {
+		t.Errorf("the port answers launcher-app with %d", code)
+	}
+	for _, path := range []string{"install", "upgrade", "ssh-password", "power-node", "cluster-operation", "launcher-app/x"} {
 		if code := ask(t, handlers.displayApp(), "POST", "/command/"+path); code != http.StatusNotFound {
 			t.Errorf("the socket answers %s with %d", path, code)
 		}

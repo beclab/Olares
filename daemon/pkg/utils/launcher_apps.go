@@ -31,8 +31,10 @@ var launcherAppKinds = map[string]struct{ kind, title string }{
 	"steamheadless": {"steam", "Steam"},
 }
 
-// ListLauncherApps returns the installed or installing launcher applications.
-func ListLauncherApps(ctx context.Context) ([]LauncherApp, error) {
+// ListLauncherApps returns the launcher applications that owner has installed or
+// is installing. The other users of this Olares can have a Windows of their own.
+// Without an owner it returns everybody's.
+func ListLauncherApps(ctx context.Context, owner string) ([]LauncherApp, error) {
 	clientset, err := GetAppClientSet()
 	if err != nil {
 		return nil, err
@@ -42,14 +44,14 @@ func ListLauncherApps(ctx context.Context) ([]LauncherApp, error) {
 		return nil, err
 	}
 
-	apps := launcherAppsOf(managers.Items)
+	apps := launcherAppsOf(managers.Items, owner)
 	for i := range apps {
 		if apps[i].State != string(appv1alpha1.Downloading) {
 			continue
 		}
 		for j := range managers.Items {
 			am := &managers.Items[j]
-			if am.Spec.AppName != apps[i].Name {
+			if am.Spec.AppName != apps[i].Name || owner != "" && am.Spec.AppOwner != owner {
 				continue
 			}
 			// The progress in the manager's own status is not refreshed during a
@@ -64,10 +66,13 @@ func ListLauncherApps(ctx context.Context) ([]LauncherApp, error) {
 	return apps, nil
 }
 
-func launcherAppsOf(managers []appv1alpha1.ApplicationManager) []LauncherApp {
+func launcherAppsOf(managers []appv1alpha1.ApplicationManager, owner string) []LauncherApp {
 	apps := []LauncherApp{}
 	for i := range managers {
 		am := &managers[i]
+		if owner != "" && am.Spec.AppOwner != owner {
+			continue
+		}
 		// A clone has a name of its own and keeps the original's in RawAppName.
 		original := am.Spec.RawAppName
 		if original == "" {

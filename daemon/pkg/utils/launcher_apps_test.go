@@ -11,6 +11,7 @@ func TestLauncherAppsOf(t *testing.T) {
 		var am appv1alpha1.ApplicationManager
 		am.Spec.AppName = name
 		am.Spec.Type = appv1alpha1.App
+		am.Spec.AppOwner = "alice"
 		am.Status.State = state
 		return am
 	}
@@ -19,7 +20,7 @@ func TestLauncherAppsOf(t *testing.T) {
 		manager("windows", appv1alpha1.Uninstalled),
 		manager("windowsarm", appv1alpha1.Running),
 		manager("steamheadless", appv1alpha1.Downloading),
-	})
+	}, "alice")
 	if len(got) != 2 {
 		t.Fatalf("got %d apps, want Windows and Steam: %+v", len(got), got)
 	}
@@ -29,8 +30,20 @@ func TestLauncherAppsOf(t *testing.T) {
 	if got[1].Kind != "steam" || got[1].State != "downloading" || got[1].Progress != nil {
 		t.Errorf("steam = %+v", got[1])
 	}
-	if apps := launcherAppsOf(nil); apps == nil {
+	if apps := launcherAppsOf(nil, ""); apps == nil {
 		t.Error("no apps must be an empty list on the wire, not null")
+	}
+}
+
+func TestLauncherAppsOfOneUser(t *testing.T) {
+	var am appv1alpha1.ApplicationManager
+	am.Spec.AppName, am.Spec.AppOwner, am.Spec.Type = "windows", "bob", appv1alpha1.App
+	am.Status.State = appv1alpha1.Running
+	managers := []appv1alpha1.ApplicationManager{am}
+	for owner, want := range map[string]int{"alice": 0, "bob": 1, "": 1} {
+		if got := launcherAppsOf(managers, owner); len(got) != want {
+			t.Errorf("%q sees %d", owner, len(got))
+		}
 	}
 }
 

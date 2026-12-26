@@ -76,18 +76,25 @@ func (h *Handlers) displayApp() *fiber.App {
 		h.WaitServerRunning(h.RunCommand(h.EnableAppOverlayGateway, enableappoverlaygateway.New)))))
 	app.Post("/command/disable-app-overlay-gateway", h.asOwner(h.RequireMaster(
 		h.WaitServerRunning(h.RunCommand(h.DisableAppOverlayGateway, disableappoverlaygateway.New)))))
+	app.Post("/command/launcher-app", h.asOwner(h.RequireMaster(h.WaitServerRunning(h.PostLauncherApp))))
 	return app
+}
+
+// ownerOfThisOlares is the owner's name without the domain, empty while unknown.
+func ownerOfThisOlares() string {
+	snap, _ := currentStateSnapshot()
+	if snap.TerminusName == nil {
+		return ""
+	}
+	name, _, _ := strings.Cut(strings.TrimSpace(*snap.TerminusName), "@")
+	return name
 }
 
 // asOwner has the handlers that act for a user act for the owner. A name in the
 // request that is not the owner's is still refused by them.
 func (h *Handlers) asOwner(next fiber.Handler) fiber.Handler {
 	return func(ctx *fiber.Ctx) error {
-		snap, _ := currentStateSnapshot()
-		var name string
-		if snap.TerminusName != nil {
-			name, _, _ = strings.Cut(strings.TrimSpace(*snap.TerminusName), "@")
-		}
+		name := ownerOfThisOlares()
 		if name == "" {
 			return h.ErrJSON(ctx, http.StatusConflict, "cannot determine the owner of this Olares")
 		}
