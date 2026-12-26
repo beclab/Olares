@@ -69,6 +69,17 @@ func InstallationFailed() {
 	publishLocked(false, time.Time{})
 }
 
+// forgetFailedRemoval is for when Olares turns out to run. A removal that failed
+// would otherwise explain every later error, and let the display remove Olares
+// without the signature of its owner. The caller holds TerminusStateMu.
+func forgetFailedRemoval() {
+	if CurrentState.UninstallingState == Failed {
+		CurrentState.UninstallingState = ""
+		CurrentState.UninstallingProgress = ""
+		CurrentState.UninstallingProgressNum = 0
+	}
+}
+
 func isUninstalling() bool {
 	_, running := commands.RunningCLI(commands.UNINSTALLING_PID_FILE, "uninstall")
 	return running
@@ -495,6 +506,7 @@ func refreshCurrentStatus(ctx context.Context) error {
 
 		if inited {
 			currentTerminusState = TerminusRunning
+			forgetFailedRemoval()
 			CurrentState.InitializedTime, err = utils.GetTerminusInitializedTime(ctx, kubeClient)
 			if err != nil {
 				klog.Error(err)
