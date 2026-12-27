@@ -205,7 +205,7 @@ spec:
               drop: ["ALL"]
       containers:
       - name: appstore-backend
-        image: beclab/market-backend@sha256:5c74962a689d9d75937241e9ee57de9ba9939e295c4421d7dbe24faca6ebc2f0
+        image: beclab/market-backend@sha256:21ba6b51d3593246b396577f8ea8d5953c74f3de714f617d1fdca647e0f9288f
         imagePullPolicy: IfNotPresent
         ports:
           - {name: http, containerPort: 8080}
