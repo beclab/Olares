@@ -10,7 +10,7 @@
 #
 # Inspect:
 #   kubectl -n os-network get pods -l 'app in (headscale,tailscale)' -o wide
-#   kubectl -n os-network exec deploy/headscale -- headscale nodes list
+#   kubectl -n os-network exec deploy/headscale -c headscale -- /ko-app/headscale nodes list
 #   kubectl -n os-network exec deploy/tailscale -c tailscale -- tailscale status
 #
 # This expects the existing Olares L4 entrypoint to be healthy so HTTPS traffic
@@ -230,14 +230,13 @@ data:
     server_url: __HEADSCALE_SERVER_URL__
     listen_addr: 0.0.0.0:8080
     metrics_listen_addr: 0.0.0.0:9090
-    grpc_listen_addr: 127.0.0.1:50443
-    grpc_allow_insecure: false
 
     noise:
       private_key_path: /var/lib/headscale/noise_private.key
 
     prefixes:
       v4: 100.64.0.0/10
+      v6: ""
       allocation: sequential
 
     derp:
@@ -249,15 +248,14 @@ data:
         verify_clients: true
         stun_listen_addr: 0.0.0.0:3478
         private_key_path: /var/lib/headscale/derp_server_private.key
-        automatically_add_embedded_derp_region: false
+        add_region_to_map: false
       urls:
         - https://api.olares.com/controlplane/derpmap/default
       paths:
         - /etc/headscale-derp/derp.yaml
-      auto_update_enabled: true
-      update_frequency: 3h
+      refresh_interval: 3h
 
-    disable_check_updates: true
+    check_updates: false
     node:
       expiry: 0
       ephemeral:
@@ -267,7 +265,6 @@ data:
       type: postgres
       debug: false
       gorm:
-        prepare_stmt: true
         parameterized_queries: true
         skip_err_record_not_found: true
         slow_threshold: 1000
@@ -283,8 +280,9 @@ data:
         conn_max_idle_time_secs: 3600
         ssl: false
 
-    tls_cert_path: ""
-    tls_key_path: ""
+    tls:
+      cert_path: ""
+      key_path: ""
 
     log:
       level: info
@@ -670,10 +668,40 @@ spec:
             - sh
             - -ec
             - |
-              until psql -c 'SELECT 1' >/dev/null 2>&1; do
+              until psql -X -v ON_ERROR_STOP=1 -c 'SELECT 1' >/dev/null 2>&1; do
                 echo "waiting for PostgreSQL at ${PGHOST}:${PGPORT}/${PGDATABASE}"
                 sleep 2
               done
+
+              # Capture the state before Headscale creates or migrates tables.
+              # Any application table, even outside public, disqualifies a fresh install.
+              db_info=$(psql -X -qAt -F ':' -v ON_ERROR_STOP=1 -c "
+                SELECT CASE
+                  WHEN current_database() <> 'os_network_headscale'
+                    OR current_schema() IS DISTINCT FROM 'public' THEN 'unknown'
+                  WHEN EXISTS (
+                    SELECT 1 FROM pg_catalog.pg_class c
+                    JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+                    WHERE c.relkind IN ('r', 'p', 'f')
+                      AND n.nspname NOT IN ('pg_catalog', 'information_schema')
+                      AND n.nspname !~ '^pg_'
+                  ) THEN 'existing'
+                  ELSE 'fresh'
+                END, oid FROM pg_catalog.pg_database WHERE datname = current_database()") || exit 1
+              db_state=${db_info%%:*}
+              db_oid=${db_info#*:}
+              case "$db_state" in
+                fresh|existing) ;;
+                *) echo "unexpected Headscale database or schema" >&2; exit 1 ;;
+              esac
+              case "$db_oid" in
+                ''|*[!0-9]*) echo "invalid Headscale database OID" >&2; exit 1 ;;
+              esac
+              umask 027
+              printf '%s\n' "$db_oid" > /var/run/headscale/database-oid
+              state_file=/var/run/headscale/database-state
+              printf '%s\n' "$db_state" > "$state_file.tmp"
+              mv -f "$state_file.tmp" "$state_file"
           env:
             - name: PGHOST
               value: citus-master-svc.os-platform
@@ -695,6 +723,9 @@ spec:
             readOnlyRootFilesystem: true
             runAsNonRoot: true
             runAsUser: 70
+          volumeMounts:
+            - name: headscale-run
+              mountPath: /var/run/headscale
         - name: init-cert
           image: alpine/openssl:3.5.5
           imagePullPolicy: IfNotPresent
@@ -729,6 +760,16 @@ spec:
             - -ec
             - |
               mkdir -p /var/lib/headscale/bootstrap /var/run/headscale
+              # Record a verified fresh database before serve can create tables.
+              # Keep this outside the bootstrap directory shared with other writers.
+              db_state=$(cat /var/run/headscale/database-state)
+              if test "$db_state" = fresh; then
+                db_oid=$(cat /var/run/headscale/database-oid)
+                marker=/var/lib/headscale/policy-bootstrap.state
+                tmp=$(mktemp "$marker.XXXXXX")
+                printf 'pending:%s\n' "$db_oid" > "$tmp"
+                mv -f "$tmp" "$marker"
+              fi
               chown -R 1000:1000 /var/lib/headscale /var/run/headscale
               # Tailscale runs as uid 0 without CAP_DAC_OVERRIDE. Its pod
               # fsGroup is 1000, so group write is enough to publish tailscale.ip
@@ -744,7 +785,7 @@ spec:
               mountPath: /var/run/headscale
       containers:
         - name: headscale
-          image: beclab/headscale:v0.29.8-olares.3-debug
+          image: beclab/headscale:v0.30.0-beta.1-olares.1-debug
           imagePullPolicy: IfNotPresent
           command: [/busybox/sh, -ec]
           args:
@@ -776,32 +817,51 @@ spec:
                       done
                       test -S /var/run/headscale/headscale.sock
 
-                      # PostgreSQL is the policy source of truth. Seed a fresh
-                      # database exactly once; Pod restarts and chart upgrades
-                      # must never overwrite policy updated through the API.
-                      policy_state=unknown
-                      for attempt in 1 2 3 4 5; do
-                        if policy_error="$(/busybox/timeout 10 /ko-app/headscale policy get 2>&1 >/dev/null)"; then
-                          policy_state=exists
-                          break
-                        fi
-                        # Match the terminal missing-policy cause, independent of
-                        # gRPC/HTTP wrappers, and only after a failed query.
-                        # Transport/DB errors must never reset ACLs.
-                        if printf '%s\n' "$policy_error" | /busybox/grep -Eq '(^|:[[:space:]]*)acl policy not found$'; then
-                          policy_state=missing
-                          break
-                        fi
-                        echo "Headscale policy query failed (attempt $attempt/5); refusing to initialize policy: $policy_error" >&2
-                        if test "$attempt" -lt 5; then sleep 2; fi
-                      done
-                      if test "$policy_state" = unknown; then
-                        echo "cannot determine Headscale policy state; leaving existing policy unchanged" >&2
-                        exit 1
-                      fi
-                      if test "$policy_state" = exists; then
-                        echo "Headscale database policy already exists"
-                      else
+                      # An empty policy now returns success. Only a verified new
+                      # database may be seeded, and a read failure never implies empty.
+                      read_policy_state() {
+                        policy_json=$(/busybox/timeout 10 /ko-app/headscale policy get -o json) || return 1
+                        printf '%s\n' "$policy_json" | /usr/local/bin/jq -ers '
+                          if length != 1 or (.[0] | type) != "object" then error("invalid response")
+                          elif .[0].mode != "database" or (.[0].policy | type) != "string"
+                            then error("invalid policy source")
+                          elif .[0].policy == "" then
+                            if (.[0] | has("updated")) and .[0].updated == null then "empty"
+                            else error("cannot seed a stored or ambiguous empty policy") end
+                          elif (.[0].policy | test("^\\s*$")) then error("blank policy")
+                          else "present" end
+                        '
+                      }
+
+                      query_policy() {
+                        for attempt in 1 2 3 4 5; do
+                          if state=$(read_policy_state); then
+                            printf '%s\n' "$state"
+                            return 0
+                          fi
+                          echo "Headscale policy query failed (attempt $attempt/5)" >&2
+                          if test "$attempt" != 5; then sleep 2; fi
+                        done
+                        return 1
+                      }
+
+                      state_file=/var/run/headscale/database-state
+                      db_state=$(cat "$state_file") || exit 1
+                      db_oid=$(cat /var/run/headscale/database-oid) || exit 1
+                      marker=/var/lib/headscale/policy-bootstrap.state
+                      policy_state=$(query_policy) || exit 1
+                      case "$db_state:$policy_state" in
+                        existing:present|fresh:present) ;;
+                        fresh:empty|existing:empty)
+                          # Missing markers on upgrades never authorize a policy reset.
+                          if ! test -f "$marker" || ! test "$(cat "$marker")" = "pending:$db_oid"; then
+                            echo "empty ACL without a pending initialization for this database" >&2
+                            exit 1
+                          fi ;;
+                        *) echo "unexpected database or ACL state, refusing to initialize" >&2; exit 1 ;;
+                      esac
+
+                      if test "$policy_state" = empty; then
                         echo "initializing Headscale database policy"
                         bootstrap_policy="$(/busybox/cat <<'POLICY_EOF'
                     {
@@ -857,14 +917,23 @@ spec:
                     }
                     POLICY_EOF
                     )"
-                        printf '%s\n%s\n%s\n' \
-                          '----- Headscale bootstrap policy -----' \
-                          "${bootstrap_policy}" \
-                          '----- end bootstrap policy -----'
-                        printf '%s\n' "${bootstrap_policy}" \
-                          | /ko-app/headscale policy set --file /dev/stdin
+                        test -n "$bootstrap_policy"
+                        printf '%s\n' "$bootstrap_policy" | /ko-app/headscale policy set - >/dev/null
+                        confirmed=$(query_policy) || exit 1
+                        if test "$confirmed" != present; then
+                          echo "Headscale did not confirm the initial policy" >&2
+                          exit 1
+                        fi
                       fi
-                      touch /var/run/headscale/policy.ready
+
+                      # Close the retry window only after observing a nonempty policy.
+                      # A crash after policy set is recovered by the next read alone.
+                      printf 'complete:%s\n' "$db_oid" > "$marker.tmp"
+                      mv -f "$marker.tmp" "$marker"
+                      if test "$db_state" = fresh; then
+                        printf '%s\n' existing > "$state_file.tmp"
+                        mv -f "$state_file.tmp" "$state_file"
+                      fi
 
                       # Reuse the per-Pod key across container restarts.
                       # Invalid credentials are recovered by recreating the Pod.
@@ -872,13 +941,14 @@ spec:
                       if ! test -s "$runtime_key"; then
                         umask 077
                         rm -f "${runtime_key}.tmp"
-                        /busybox/timeout 10 /ko-app/headscale apikeys create \
-                          --expiration 87600h > "${runtime_key}.tmp"
+                        /busybox/timeout 10 /ko-app/headscale api keys create \
+                          --expiry 87600h > "${runtime_key}.tmp"
                         test -s "${runtime_key}.tmp"
                         chmod 0600 "${runtime_key}.tmp"
                         mv "${runtime_key}.tmp" "$runtime_key"
                       fi
 
+                      touch /var/run/headscale/policy.ready
                     ) > /var/lib/headscale/bootstrap/bootstrap.log 2>&1
           ports:
             - name: http
@@ -1157,7 +1227,7 @@ spec:
         # startup probe passes.
         - name: tailscale
           restartPolicy: Always
-          image: tailscale/tailscale:v1.106.5
+          image: tailscale/tailscale:v1.106.6
           imagePullPolicy: IfNotPresent
           command: [/bin/sh, -ec]
           args:
@@ -1273,7 +1343,7 @@ spec:
         # dns-runtime starts empty in every Pod.
         - name: tailscale-sync
           restartPolicy: Always
-          image: tailscale/tailscale:v1.106.5
+          image: tailscale/tailscale:v1.106.6
           imagePullPolicy: IfNotPresent
           command: [/bin/sh, -ec]
           args:
