@@ -516,11 +516,14 @@ type ViewerRoute struct {
 // ListViewerTenants returns the current local accounts that can own a viewer
 // entrance. Incomplete lists fail closed.
 func ListViewerTenants(ctx context.Context, c client.Reader) ([]ViewerTenant, error) {
+	if c == nil {
+		return nil, errors.New("missing viewer inventory reader")
+	}
 	var users iam.UserList
 	if err := c.List(ctx, &users); err != nil {
 		return nil, err
 	}
-	if users.Continue != "" {
+	if users.Continue != "" || users.RemainingItemCount != nil && *users.RemainingItemCount != 0 {
 		return nil, errors.New("incomplete viewer inventory")
 	}
 	byName := make(map[string]iam.User, len(users.Items))

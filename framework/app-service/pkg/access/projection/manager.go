@@ -40,13 +40,10 @@ func Register(mgr ctrl.Manager, installation, executor types.UID, automatic bool
 	req := new(unstructured.Unstructured)
 	req.SetAPIVersion(access.Group + "/" + access.Version)
 	req.SetKind("AppAccessRequest")
-	if err := mgr.GetFieldIndexer().IndexField(context.Background(), req, access.ReceiverNamespaceKey, receiverIndex); err != nil {
-		return err
-	}
 	if err := ctrl.NewControllerManagedBy(mgr).Named("access-request").For(req).Complete(r); err != nil {
 		return err
 	}
-	return ctrl.NewControllerManagedBy(mgr).Named("mesh-projection").For(&core.ConfigMap{}).Complete(Worker{RequestReconciler: r, candidates: mgr.GetCache()})
+	return ctrl.NewControllerManagedBy(mgr).Named("mesh-projection").For(&core.ConfigMap{}).Complete(Worker{RequestReconciler: r, candidates: mgr.GetAPIReader()})
 }
 
 // One inventory per receiver namespace. Retain its deny listeners even

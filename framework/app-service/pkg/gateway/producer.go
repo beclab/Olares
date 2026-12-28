@@ -25,7 +25,8 @@ import (
 // SharedRouteRegistry objects (one per sharedEntrance). It is the SRR producer;
 // the separate SRR controller turns SRRs into HTTPRoutes.
 type SharedRouteProducerReconciler struct {
-	Client client.Client
+	Client       client.Client
+	viewerReader client.Reader
 }
 
 // Reconcile writes the per-entrance SRRs for one Application, or removes them
@@ -144,7 +145,7 @@ func (r *SharedRouteProducerReconciler) reconcileApp(ctx context.Context, app *a
 			if appcfg.IsShared(app) {
 				if viewers == nil {
 					var listErr error
-					viewers, listErr = ListViewerTenants(ctx, r.Client)
+					viewers, listErr = ListViewerTenants(ctx, r.viewerReader)
 					if listErr != nil {
 						klog.Errorf("gateway: list viewers failed: %v", listErr)
 						return listErr
@@ -212,6 +213,7 @@ func (r *SharedRouteProducerReconciler) SetupWithManager(mgr ctrl.Manager) error
 	if r.Client == nil {
 		r.Client = mgr.GetClient()
 	}
+	r.viewerReader = mgr.GetAPIReader()
 	return ctrl.NewControllerManagedBy(mgr).
 		Named("shared-route-producer").
 		For(&appv1alpha1.Application{}).

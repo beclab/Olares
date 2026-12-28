@@ -165,7 +165,8 @@ func (c *Controller) Reconcile(ctx context.Context, req reconcile.Request) (resu
 	in := network.Inputs{Target: target, State: inv.State, Internal: inv.Internal, WebhookHosts: inv.WebhookHosts, ProbeHosts: inv.ProbeHosts, Wizard: inv.Wizard}
 	if inv.Wizard != nil || len(inv.WebhookHosts)+len(inv.ProbeHosts) > 0 {
 		in.Nodes = &core.NodeList{}
-		if err = c.List(ctx, in.Nodes); err != nil {
+		// The cache cannot report API pagination metadata for a complete inventory.
+		if err = c.Live.List(ctx, in.Nodes); err != nil {
 			return result, err
 		}
 	}

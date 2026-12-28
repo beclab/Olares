@@ -10,30 +10,27 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
-func receiverIndex(obj client.Object) []string {
-	if name := obj.GetLabels()[access.ReceiverNamespaceKey]; name != "" {
-		return []string{name}
-	}
-	return nil
-}
-
 // Only installer-labelled candidates for this receiver are examined. Each
 // candidate still requires fresh approval, workload and issuance reads.
-func (i *Installation) attachRequests(ctx context.Context, r access.Registry, installation types.UID, cache client.Reader) error {
-	list := new(unstructured.UnstructuredList)
-	list.SetAPIVersion(access.Group + "/" + access.Version)
-	list.SetKind("AppAccessRequestList")
-	if err := cache.List(ctx, list, client.InNamespace(access.Namespace), client.MatchingFields{access.ReceiverNamespaceKey: i.Namespace}); err != nil {
-		return err
-	}
-	if list.GetContinue() != "" {
-		return fmt.Errorf("incomplete provider candidates")
-	}
+func (i *Installation) attachRequests(ctx context.Context, r access.Registry, installation types.UID, live client.Reader) error {
 	pinned := map[types.UID]bool{}
 	for _, g := range i.Registrations {
 		if g.Request == nil && g.Set != nil {
 			pinned[g.Set.GetUID()] = true
 		}
+	}
+	if len(pinned) == 0 {
+		return nil
+	}
+	// The receiver is a label, not a selectable API field. Filter on the server.
+	list := new(unstructured.UnstructuredList)
+	list.SetAPIVersion(access.Group + "/" + access.Version)
+	list.SetKind("AppAccessRequestList")
+	if err := live.List(ctx, list, client.InNamespace(access.Namespace), client.MatchingLabels{access.ReceiverNamespaceKey: i.Namespace}); err != nil {
+		return err
+	}
+	if remaining := list.GetRemainingItemCount(); list.GetContinue() != "" || remaining != nil && *remaining != 0 {
+		return fmt.Errorf("incomplete provider candidates")
 	}
 	for n := range list.Items {
 		req := &list.Items[n]
