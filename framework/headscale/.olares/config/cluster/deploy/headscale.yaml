@@ -979,7 +979,7 @@ spec:
               protocol: TCP
           env:
             - name: TOKEN_VERIFY_URL
-              value: http://lldap-service.os-platform:17170/auth/token/verify
+              value: http://authelia-backend.os-framework.svc.cluster.local:9091/auth/token/verify
             - name: LLDAP_READONLY_URL
               value: http://lldap-service.os-platform:17171
             - name: HEADSCALE_USER_SYNC_INTERVAL

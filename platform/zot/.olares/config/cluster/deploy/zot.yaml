@@ -256,7 +256,7 @@ spec:
             - name: ZAUTH_SERVICE
               value: {{ $service | quote }}
             - name: ZAUTH_SESSION_VERIFY_URL
-              value: http://lldap-service.os-platform.svc.cluster.local:17170/auth/token/verify
+              value: http://authelia-backend.os-framework.svc.cluster.local:9091/auth/token/verify
           ports:
             - name: token
               containerPort: 8080
