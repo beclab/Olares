@@ -18,10 +18,10 @@ type CorefileApplicationSubscriber struct {
 }
 
 func (s *CorefileApplicationSubscriber) HandleEvent() cache.ResourceEventHandler {
-	enqueue := func(obj interface{}) {
+	enqueue := func(_ interface{}) {
 		s.Watchers.Enqueue(EnqueueObj{
 			Subscribe: s,
-			Obj:       obj,
+			Obj:       "corefile",
 			Action:    UPDATE,
 		})
 	}
