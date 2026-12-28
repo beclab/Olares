@@ -11,12 +11,14 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/rest"
 	"k8s.io/klog/v2"
+	"sigs.k8s.io/controller-runtime/pkg/log"
 )
 
 func start(ctx context.Context, args []string, config func() (*rest.Config, error)) error {
 	if len(args) != 0 {
 		return fmt.Errorf("usage: traffic-policy-controller")
 	}
+	log.SetLogger(klog.NewKlogr())
 	cfg, err := config()
 	if err != nil {
 		return err
