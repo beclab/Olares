@@ -64,7 +64,7 @@ This is usually caused by insufficient resources or incorrect GPU allocation. To
 
 1. Check your system resources. If your CPU or memory usage is maxed out, stop other resource-intensive apps.
 2. If system resources look fine, go to **Settings** > **Accelerator** and check your GPU mode:
-   - If you are using **Memory slicing**, make sure ComfyUI is bound to the GPU and has enough VRAM allocated.
+   - If you are using **Memory slice**, make sure ComfyUI is bound to the GPU and has enough VRAM allocated.
    - If you are using **Exclusive**, make sure the exclusive app is set to ComfyUI.
 3. Wait a moment, then try to launch ComfyUI again.
 
@@ -219,21 +219,22 @@ If the URL is not shown in the template notes or dialog, inspect the page in you
 
 ## CPU temperature rises unusually high on Olares One
 
-When a workflow requires more VRAM than your graphics card has, the system places heavy load on a single CPU core to swap data, driving the temperature high.
+**Olares OS 1.12.9** includes an optimization to reduce CPU temperatures in **Time slice** and **Memory slice** modes. If you're using an earlier version, [update to the latest version](/manual/olares/settings/update).
 
-The long-term fix is to reduce the VRAM footprint of your workflow (for example, lower resolution, use a smaller model, or enable model offloading). As a temporary workaround, limit the maximum CPU frequency while the workload is running.
+In **Settings** > **Accelerator**, find the GPU assigned to ComfyUI and [check its mode](/manual/olares/settings/gpu-resource#view-accelerator-resources).
+
+- **Time slice** or **Memory slice**: After updating, you no longer need to limit the CPU frequency. Rerun the same workflow to check the CPU temperature.
+- **Exclusive**: Follow the steps below to temporarily limit the CPU frequency while the workflow runs.
 
 ### Olares OS 1.12.6 or later
 
-Olares One ships with a CPU whose default maximum frequency is 5.4 GHz. Use the **Limit CPU frequency** switch to lower it to 5.0 GHz during the workload, then turn the switch off when the workload completes.
+The **Limit CPU frequency** switch lowers the maximum CPU frequency from 5.4 GHz to 5.0 GHz.
 
 1. Follow [Limit CPU frequency](/one/hardware-settings#limit-cpu-frequency) to turn on the switch under **Node settings** on the Olares One node details page.
 2. Run your task in ComfyUI.
 3. After the workload completes, turn off **Limit CPU frequency**.
 
 ### Olares OS 1.12.5 or earlier
-
-If your device is running Olares OS 1.12.5 or earlier, use terminal commands to lower the maximum CPU frequency during the workload, then restore it afterward.
 
 1. Open the Control Hub app.
 2. In the left sidebar, under **Terminal**, click **Olares**.
