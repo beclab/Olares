@@ -68,7 +68,7 @@ type MiddlewareRequestInfo struct {
 	MetaInfo
 	App       MetaInfo             `json:"app"`
 	UserName  string               `json:"username,omitempty"`
-	Password  string               `json:"password"`
+	Password  string               `json:"password,omitempty"`
 	Type      aprv1.MiddlewareType `json:"type"`
 	Databases []Database           `json:"databases,omitempty"`
 	Buckets   []Bucket             `json:"buckets,omitempty"`

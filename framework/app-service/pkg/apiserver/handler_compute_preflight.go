@@ -85,11 +85,7 @@ func (h *Handler) computeResourcesPreflight(req *restful.Request, resp *restful.
 		api.HandleInternalError(resp, req, fmt.Errorf("compute preflight snapshot collector is not configured"))
 		return
 	}
-	token := ""
-	if h.kubeConfig != nil {
-		token = h.kubeConfig.BearerToken
-	}
-	snapshot, err := h.preflightCollector.Collect(h.withLiveMemory(req.Request.Context()), token, owners)
+	snapshot, err := h.preflightCollector.Collect(h.withLiveMemory(req.Request.Context()), owners)
 	if err != nil {
 		api.HandleInternalError(resp, req, fmt.Errorf("collect compute preflight snapshot: %w", err))
 		return

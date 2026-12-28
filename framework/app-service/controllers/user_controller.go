@@ -336,7 +336,7 @@ func (r *UserController) handleUserCreation(ctx context.Context, user *iamv1alph
 
 	klog.Infof("start to checkResource.....")
 
-	err = r.checkResource(user)
+	err = r.checkResource(ctx, user)
 	if err != nil {
 		klog.Errorf("failed to checkResource %v", err)
 		updateErr := r.updateUserStatus(ctx, user, "Failed", err.Error())
@@ -371,8 +371,8 @@ func (r *UserController) publish(topic, user, operator string) {
 	natsevent.PublishUserEventToQueue(topic, user, operator)
 }
 
-func (r *UserController) checkResource(user *iamv1alpha2.User) error {
-	metrics, _, err := apputils.GetClusterResource("")
+func (r *UserController) checkResource(ctx context.Context, user *iamv1alpha2.User) error {
+	metrics, _, err := apputils.GetClusterResource(ctx)
 	if err != nil {
 		return err
 	}
