@@ -66,7 +66,8 @@ func (t *WelcomeMessage) Execute(runtime connector.Runtime) error {
 	logger.Info("with the following credentials:")
 	fmt.Println()
 	logger.Infof("Username: %s", t.KubeConf.Arg.User.UserName)
-	logger.Infof("Password: %s", t.KubeConf.Arg.User.Password)
+	// Only to the terminal: the log is what people send to others.
+	fmt.Printf("Password: %s\n", t.KubeConf.Arg.User.Password)
 	fmt.Printf("\n------------------------------------------------\n\n\n\n\n")
 	fmt.Println()
 

@@ -121,6 +121,12 @@ func isProcessRunning(pidfile string) (bool, error) {
 
 func IsTerminusInstalling() (bool, error) {
 	running, err := isProcessRunning(commands.INSTALLING_PID_FILE)
+	if running {
+		// After the machine lost its power, another program may have the number.
+		if _, ours := commands.RunningCLI(commands.INSTALLING_PID_FILE, "install"); !ours {
+			running, err = false, ErrProcessFailed
+		}
+	}
 	if err != nil {
 		if err == ErrProcessFailed {
 			err = ErrInstallFailed

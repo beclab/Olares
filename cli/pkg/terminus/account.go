@@ -52,7 +52,8 @@ func (s *GetUserInfo) Execute(runtime connector.Runtime) error {
 		return err
 	}
 	if s.KubeConf.Arg.User.Password != "" {
-		logger.Infof("using password: %s", s.KubeConf.Arg.User.Password)
+		// The welcome message shows it. The log is what people send to others.
+		logger.Infof("using a password that is not encrypted yet")
 	} else {
 		logger.Infof("using already encrypted password")
 	}
@@ -147,7 +148,7 @@ func (s *GetUserInfo) getUserPassword() (string, string, error) {
 	// to ensure the larepass installation flow works as expected
 	encryptedPassword := strings.TrimSpace(os.Getenv(common.EnvLegacyEncryptedOSPassword))
 	if len(encryptedPassword) != 32 && len(encryptedPassword) != 0 {
-		return "", "", fmt.Errorf("invalid password \"%s\" set in env: length should be equal 32, please reset", encryptedPassword)
+		return "", "", fmt.Errorf("invalid password set in env: length is %d, should be equal 32, please reset", len(encryptedPassword))
 
 	}
 	if len(encryptedPassword) == 0 {

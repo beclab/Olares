@@ -46,6 +46,9 @@ type OverlayGatewaySupportedApp struct {
 	Enabled          bool                    `json:"enabled"`
 	SharedApp        bool                    `json:"shared_app"`
 	AppID            string                  `json:"app_id"`
+	Title            string                  `json:"title,omitempty"`
+	Icon             string                  `json:"icon,omitempty"`
+	State            string                  `json:"state,omitempty"` // app-service's own name for it
 	UnderlayNetworks []utils.UnderlayNetwork `json:"underlay_networks"`
 }
 
@@ -124,6 +127,9 @@ func (h *Handlers) getOverlayGatewaySupportedApps(ctx context.Context, user stri
 			Enabled:          app.Enabled,
 			SharedApp:        app.SharedApp,
 			AppID:            app.AppID,
+			Title:            app.Title,
+			Icon:             app.Icon,
+			State:            app.State,
 			UnderlayNetworks: app.UnderlayNetworks,
 		})
 	}

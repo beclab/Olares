@@ -30,6 +30,7 @@ var (
 	PREV_IP_TO_CHANGE_FILE = ".prev_ip"
 	PREV_IP_CHANGE_FAILED  = ".ip_change_failed"
 	INSTALL_LOCK           = ".installed"
+	INSTALL_FAILED_MARK    = ".install-failed"
 	LOG_FILE               = "install.log"
 	TERMINUS_BASE_DIR      = ""
 	MOUNT_BASE_DIR         = path.Join(OS_ROOT_DIR, "share")
@@ -61,6 +62,7 @@ func Init() {
 	CHANGINGIP_PID_FILE = filepath.Join(baseDir, CHANGINGIP_PID_FILE)
 	UPGRADE_TARGET_FILE = filepath.Join(baseDir, UPGRADE_TARGET_FILE)
 	INSTALL_LOCK = filepath.Join(baseDir, INSTALL_LOCK)
+	INSTALL_FAILED_MARK = filepath.Join(baseDir, INSTALL_FAILED_MARK)
 	PREPARE_LOCK = filepath.Join(baseDir, PREPARE_LOCK)
 	PREV_IP_TO_CHANGE_FILE = filepath.Join(baseDir, PREV_IP_TO_CHANGE_FILE)
 	PREV_IP_CHANGE_FAILED = filepath.Join(baseDir, PREV_IP_CHANGE_FAILED)

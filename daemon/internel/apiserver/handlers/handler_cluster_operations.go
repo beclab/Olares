@@ -23,6 +23,7 @@ type clusterOperationManager interface {
 	Create(ctx context.Context, req clusterop.CreateRequest) (clusterop.Operation, error)
 	Get(id string) (clusterop.Operation, bool)
 	GetByRequest(requestID string) (clusterop.Operation, bool)
+	Latest() (clusterop.Operation, bool)
 
 	// ActivePhase is what the operation in flight, if any, makes the cluster
 	// as a whole be doing. The cluster summary reads it; ok is false when

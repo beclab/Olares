@@ -642,6 +642,22 @@ func (m *Manager) GetByRequest(requestID string) (Operation, bool) {
 	return op.Clone(), true
 }
 
+// Latest is the operation most recently asked for, whatever became of it. It
+// is for a caller that did not start it and so has no id to ask about: the
+// machine's own display, which shows an operation somebody started elsewhere.
+func (m *Manager) Latest() (Operation, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if len(m.order) == 0 {
+		return Operation{}, false
+	}
+	op, ok := m.ops[m.order[len(m.order)-1]]
+	if !ok {
+		return Operation{}, false
+	}
+	return op.Clone(), true
+}
+
 // ActiveOfType is the operation of this type currently in flight, if there is
 // one. It exists so a cancel that has lost the request id — the upgrade
 // target has been deleted, and the version that names the run went with it —

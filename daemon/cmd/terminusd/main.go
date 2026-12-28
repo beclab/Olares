@@ -320,6 +320,14 @@ func main() {
 		}
 	}()
 
+	// The machine's own display loses what needs no signature there, and goes
+	// back to asking for one; nothing else depends on it.
+	go func() {
+		if err := handlers.NewHandlers(mainCtx).ServeDisplay(mainCtx, handlers.DisplaySocket); err != nil {
+			klog.Error("serve the display socket, ", err)
+		}
+	}()
+
 	quit := make(chan os.Signal, 1)
 
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)

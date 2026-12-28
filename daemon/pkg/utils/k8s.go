@@ -286,6 +286,27 @@ func IsTerminusInitializing(ctx context.Context) (bool, error) {
 	return status != string(bflconst.Completed), nil
 }
 
+// GetWizardStatus returns the admin user's current activation step, and an
+// empty string before activation has started or after it has completed.
+func GetWizardStatus(ctx context.Context) (string, error) {
+	user, err := GetAdminUser(ctx)
+	if err != nil || user == nil {
+		return "", err
+	}
+	status := user.GetAnnotations()[bflconst.UserTerminusWizardStatus]
+	if status == string(bflconst.Completed) {
+		return "", nil
+	}
+	return status, nil
+}
+
+// ReachCluster asks the API server itself, past any cache.
+func ReachCluster(ctx context.Context, client kubernetes.Interface) error {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	return client.Discovery().RESTClient().Get().AbsPath("/readyz").Do(ctx).Error()
+}
+
 // IsTerminusRunning reports whether every Olares system component is ready,
 // comparing the ready replicas of their Deployments, StatefulSets and DaemonSets
 // against the desired ones. The client argument is retained for signature
@@ -948,6 +969,9 @@ func GetOverlayGatewaySupportedApps(ctx context.Context, user string) ([]Overlay
 				SharedApp:       sharedApp,
 				Namespace:       app.Spec.Namespace,
 				AppID:           app.Spec.Appid,
+				Title:           appConfig.Title,
+				Icon:            app.Spec.Icon,
+				State:           string(appMgr.Status.State),
 			}
 			if enabled {
 				pods, err := kubeClient.CoreV1().Pods(app.Spec.Namespace).List(ctx, metav1.ListOptions{})
@@ -1003,13 +1027,16 @@ func UpdateApplicationSettings(ctx context.Context, appResourceName string, opti
 		return err
 	}
 
-	retry.RetryOnConflict(retry.DefaultRetry, func() error {
+	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
 		app, err := clientset.AppV1alpha1().Applications().Get(ctx, appResourceName, metav1.GetOptions{})
 		if err != nil {
 			klog.Error("get application error, ", err)
 			return err
 		}
 
+		if app.Spec.Settings == nil {
+			app.Spec.Settings = map[string]string{}
+		}
 		app.Spec.Settings[option] = value
 		_, err = clientset.AppV1alpha1().Applications().Update(ctx, app, metav1.UpdateOptions{})
 		if err != nil {
@@ -1019,8 +1046,6 @@ func UpdateApplicationSettings(ctx context.Context, appResourceName string, opti
 
 		return nil
 	})
-
-	return nil
 }
 
 func GetApplicationSettings(ctx context.Context, appName, option string) (string, error) {

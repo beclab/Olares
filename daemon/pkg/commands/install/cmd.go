@@ -67,7 +67,19 @@ func (i *install) Execute(ctx context.Context, p any) (res any, err error) {
 		"--base-dir", commands.TERMINUS_BASE_DIR,
 		"--kube", commands.KUBE_TYPE,
 	}
+	// The mark without the command would read as an installation that failed.
+	state.TerminusStateMu.Lock()
+	defer state.TerminusStateMu.Unlock()
+	// Another request may have come first while this one waited for the state.
+	_, running := commands.RunningCLI(commands.INSTALLING_PID_FILE, "install")
+	if _, byHand := commands.InstallByHand(); running || byHand {
+		return nil, errors.New("olares is being installed already")
+	}
+	if err := commands.MarkFailedInstall(); err != nil {
+		klog.Error("remember the installation, ", err)
+	}
 	if err = cmd.RunAsync_(ctx, cli.TERMINUS_CLI, params...); err != nil {
+		commands.ClearFailedInstallMark()
 		return nil, err
 	}
 
@@ -91,8 +103,7 @@ func (i *install) watch(ctx context.Context) {
 						state.CurrentState.InstallFinishedTime = ptr.To[time.Time](time.Now())
 						return
 					} else {
-						state.CurrentState.InstallingState = state.Failed
-						state.ChangeTerminusStateTo(state.InstallFailed)
+						state.InstallationFailed()
 					}
 				}
 				return
