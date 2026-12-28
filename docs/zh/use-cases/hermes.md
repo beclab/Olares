@@ -21,7 +21,7 @@ Hermes Agent 是 Nous Research 开发的 AI 助手，能把你的指令转化为
 在 Olares 上，Hermes Agent 使用 Router 的默认聊天模型，你可以直接在浏览器中对话，无需填写模型 API 密钥。你还可以通过内置的 Olares 技能在对话中管理 Olares 设备，或通过兼容 OpenAI 的 Gateway API 连接其他应用。
 
 :::warning 新版与旧版
-本文适用于 Market 中的 **Hermes Agent**（chart 1.0.7）。
+本文适用于应用市场中的 **Hermes Agent**（chart 1.0.7）。
 
 - 如果你使用的是 **Hermes Agent (Legacy)**（chart 1.3.54），请参阅[旧版教程](hermes-legacy.md)。
 - 如果要将数据从旧版迁移到 Hermes Agent，请参阅[迁移指南](hermes-migration.md)。
@@ -206,7 +206,7 @@ hermes chat --resume SESSION_ID
 
 如果你经常处理同类任务，可以把操作步骤和个人偏好保存为技能。在新对话中，Hermes 可以根据你的需求自动加载相应的技能。你也可以直接指定技能名称。
 
-在[上一个例子](#使用子代理完成复杂任务)中，你让 Hermes 比较了意大利的三座城市。现在，你可以让它用同样的方法规划西班牙之旅，无需再次说明旅行偏好。
+在[上一个例子](#使用子代理完成复杂任务)中，你让 Hermes 比较了意大利的三座城市。接下来，将这套旅行规划流程保存为技能，再用它规划西班牙之旅，无需再次说明旅行偏好。
 
 1. 在刚才的对话中，让 Hermes 把规划步骤和旅行偏好保存为技能。
 
