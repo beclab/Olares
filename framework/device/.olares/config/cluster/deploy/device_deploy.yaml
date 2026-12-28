@@ -229,6 +229,10 @@ kind: NetworkPolicy
 metadata:
   name: allow-user-service-to-{{ $app }}
   namespace: {{ $.Release.Namespace }}
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-weight: "-10"
+    helm.sh/hook-delete-policy: before-hook-creation
   # Keep these policies during app-service security controller reconciliation.
   labels:
     app.kubernetes.io/managed-by: app-service
