@@ -52,10 +52,7 @@ var filesCORSApps = map[string]bool{
 	"settings": true,
 }
 
-// filesAPIPrefixes are the Files API paths each files/settings entrance sends
-// straight to the user's system-server, which authorizes the request (via the
-// X-Provider-Proxy provider ref) and forwards it to files-service. The table
-// is node-free: Files pods forward between nodes themselves.
+// Files and Settings keep the entrance route and its verified authority.
 var filesAPIPrefixes = map[string][]string{
 	"files": {
 		"/api/",
@@ -81,11 +78,6 @@ var filesAPIPrefixes = map[string][]string{
 var filesAPIMethods = map[string]string{
 	"settings": "GET|HEAD",
 }
-
-const (
-	filesSystemServerHostFormat = "system-server.user-system-%s.svc.cluster.local"
-	filesSystemServerPort       = uint32(28080)
-)
 
 type Config struct {
 	SSLServerPort      int
@@ -643,7 +635,7 @@ func (t *Translator) buildAppVirtualHosts(user *message.UserInfo, app *message.A
 
 		var routes []*ir.HTTPRouteIR
 
-		routes = append(routes, buildFilesAPIRoutes(user, prefix, clusterSet)...)
+		routes = append(routes, buildFilesAPIRoutes(user, prefix, clusterName)...)
 
 		if user.DenyAll &&
 			app.IsSysApp &&
@@ -703,21 +695,12 @@ func buildAppExtAuthConfig(user *message.UserInfo) *ir.ExtAuthConfigIR {
 	}
 }
 
-// buildFilesAPIRoutes returns the Files API routes for a files/settings
-// entrance (nil for any other entrance). They all go to the user's
-// system-server, with X-Provider-Proxy naming the provider "files.<user>"
-// (ref <user>/files), and are emitted before the vhost's default route.
-func buildFilesAPIRoutes(user *message.UserInfo, app string, clusterSet map[string]*ir.ClusterIR) []*ir.HTTPRouteIR {
+// Forward only to the configured entrance. The gateway authenticates the
+// original path and the desktop sends it to the verified Files receiver.
+func buildFilesAPIRoutes(user *message.UserInfo, app, clusterName string) []*ir.HTTPRouteIR {
 	prefixes := filesAPIPrefixes[app]
 	if len(prefixes) == 0 {
 		return nil
-	}
-	clusterName := "files_" + user.Name
-	clusterSet[clusterName] = &ir.ClusterIR{
-		Name:   clusterName,
-		Host:   fmt.Sprintf(filesSystemServerHostFormat, user.Name),
-		Port:   filesSystemServerPort,
-		UseDNS: true,
 	}
 	var methods []ir.HeaderMatchIR
 	if m := filesAPIMethods[app]; m != "" {
@@ -730,7 +713,8 @@ func buildFilesAPIRoutes(user *message.UserInfo, app string, clusterSet map[stri
 			PathPrefix: pfx,
 			Cluster:    clusterName,
 			RequestHeaders: map[string]string{
-				"X-Provider-Proxy": "files." + user.Name,
+				"X-Original-URL":    "%REQ(x-forwarded-proto?:SCHEME)%://%REQ(:AUTHORITY)%%REQ(:PATH)%",
+				"X-Original-Method": "%REQ(:METHOD)%",
 			},
 			HeaderMatches:    methods,
 			ExtAuth:          buildAppExtAuthConfig(user),
