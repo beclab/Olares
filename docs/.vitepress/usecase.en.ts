@@ -121,12 +121,16 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
                       link: "/use-cases/hermes-ssh",
                     },
                     {
+                      text: "Migrate data from the legacy app",
+                      link: "/use-cases/hermes-migration",
+                    },
+                    {
                       text: "Common issues",
                       link: "/use-cases/hermes-common-issues",
                     },
                     {
                       text: "Hermes Agent (Legacy)",
-                      link: "/use-cases/hermes-1.12.7",
+                      link: "/use-cases/hermes-legacy",
                     },
                   ],
                 },

@@ -3,7 +3,7 @@ noindex: true
 search: false
 prev:
   text: Hermes Agent (Legacy)
-  link: /use-cases/hermes-1.12.7
+  link: /use-cases/hermes-legacy
 next: false
 outline: [2, 3]
 description: Manage Linux computers on your LAN with Hermes Agent (Legacy) over SSH. Set up key-based authentication, check disk space across hosts, and troubleshoot connections.
@@ -34,13 +34,13 @@ In this guide, you will learn how to:
 
 ## Prerequisites
 
-- [Hermes Agent installed on Olares and connected to a model](hermes-1.12.7.md#configure-hermes-agent).
+- [Hermes Agent installed on Olares and connected to a model](hermes-legacy.md#configure-hermes-agent).
 - A Linux target computer with a running SSH server that allows your account to log in.
 - Network access from the Olares device to the target computer's SSH port, which defaults to `22`.
 
 ## Prepare the connection
 
-Keep **Local** as the terminal backend, as configured in the [Hermes setup wizard](hermes-1.12.7.md#step-2-run-the-setup-wizard). Hermes runs the standard `ssh` command inside its app container to connect to the target computer. You do not need to enable the Gateway API or configure a fixed destination in Hermes.
+Keep **Local** as the terminal backend, as configured in the [Hermes setup wizard](hermes-legacy.md#step-2-run-the-setup-wizard). Hermes runs the standard `ssh` command inside its app container to connect to the target computer. You do not need to enable the Gateway API or configure a fixed destination in Hermes.
 
 This example uses the Linux host `ubuntu@192.168.1.50`. Replace the username, address, and port with your own settings.
 
@@ -220,4 +220,4 @@ The standard SSH command does not automatically answer password prompts in backg
 
 ## Learn more
 
-- [Set up Hermes Agent (Legacy) on Olares](hermes-1.12.7.md): Connect a model, use Olares skills, and integrate the agent with other applications.
+- [Set up Hermes Agent (Legacy) on Olares](hermes-legacy.md): Connect a model, use Olares skills, and integrate the agent with other applications.

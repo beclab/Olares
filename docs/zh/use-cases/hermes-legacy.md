@@ -17,7 +17,7 @@ doc_updated: "2026-12-25"
 ---
 
 :::warning
-本文档由 AI 自动翻译，仅供参考。涉及关键操作或信息时，请以[英文原文](../../use-cases/hermes-1.12.7.md)为准。
+本文档由 AI 自动翻译，仅供参考。涉及关键操作或信息时，请以[英文原文](../../use-cases/hermes-legacy.md)为准。
 :::
 
 # 在 Olares 上安装和配置 Hermes Agent (Legacy)
@@ -26,8 +26,11 @@ Hermes Agent 是一个能够自主执行任务的 AI 助手。接入本地模型
 
 在 Olares 中，你可以使用内置的 Olares 技能，让助手管理设备上的文件和应用程序。你还可以通过 Discord 等聊天软件远程与它对话，或将其接入 Open WebUI 等其他应用。
 
-:::warning 我用的是哪个应用？
-本文适用于 chart 版本为 1.3.54 的 **Hermes Agent (Legacy)**。如果你使用的是 chart 版本为 1.0.4 的 **Hermes Agent**，请参阅[**新版教程**](hermes.md)。
+:::warning 新版与旧版
+本文适用于 Market 中的 **Hermes Agent (Legacy)**（chart 1.3.54）。
+
+- 如果你使用的是新版 **Hermes Agent**（chart 1.0.7），请参阅[新版教程](hermes.md)。
+- 如果要将数据从旧版迁移到 Hermes Agent，请参阅[迁移指南](hermes-migration.md)。
 :::
 
 ## 学习目标

@@ -22,8 +22,11 @@ Hermes Agent is a self-directed AI assistant that connects to your local models 
 
 In Olares, you can use the built-in skills that allow your agent to manage your device's files and applications. You can also interact with your agent remotely via messaging platforms like Discord, or integrate it with other applications like Open WebUI.
 
-:::warning Which app do I have?
-This guide covers **Hermes Agent (Legacy)** with chart 1.3.54. For **Hermes Agent** with chart 1.0.4, see the [**new guide**](hermes.md).
+:::warning New and legacy versions
+This guide is for **Hermes Agent (Legacy)** (chart 1.3.54) in Market.
+
+- For the new **Hermes Agent** (chart 1.0.7), see the [new guide](hermes.md).
+- To move your data from the legacy app to Hermes Agent, see the [migration guide](hermes-migration.md).
 :::
 
 ## Learning objectives

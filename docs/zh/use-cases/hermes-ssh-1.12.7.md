@@ -3,7 +3,7 @@ noindex: true
 search: false
 prev:
   text: Hermes Agent (Legacy)
-  link: /zh/use-cases/hermes-1.12.7
+  link: /zh/use-cases/hermes-legacy
 next: false
 outline: [2, 3]
 description: 使用 Hermes Agent (Legacy) 通过 SSH 管理局域网内的 Linux 主机。配置密钥登录，检查磁盘空间，并排查连接问题。
@@ -36,13 +36,13 @@ Hermes Agent 是一个能够执行任务的 AI 助手，可以通过 SSH 在局�
 
 ## 前提条件
 
-- [Hermes Agent 已在 Olares 上安装并连接模型](hermes-1.12.7.md#配置-hermes-agent)。
+- [Hermes Agent 已在 Olares 上安装并连接模型](hermes-legacy.md#配置-hermes-agent)。
 - 目标 Linux 主机已启用 SSH 服务，并允许你使用指定账号登录。
 - Olares 设备能访问目标主机的 SSH 端口，默认端口为 `22`。
 
 ## 准备连接
 
-将终端后端保持为 **Local**，与 [Hermes 设置向导](hermes-1.12.7.md#第-2-步-运行设置向导)中的配置一致。Hermes 会在应用容器中运行标准 `ssh` 命令，连接目标主机。无需开启 Gateway API，也无需在 Hermes 配置中固定目标地址。
+将终端后端保持为 **Local**，与 [Hermes 设置向导](hermes-legacy.md#第-2-步-运行设置向导)中的配置一致。Hermes 会在应用容器中运行标准 `ssh` 命令，连接目标主机。无需开启 Gateway API，也无需在 Hermes 配置中固定目标地址。
 
 下面以 Linux 主机 `ubuntu@192.168.1.50` 为例。请将用户名、IP 地址和端口替换为你自己的配置。
 
@@ -223,4 +223,4 @@ Hermes Agent 是一个能够执行任务的 AI 助手，可以通过 SSH 在局�
 
 ## 了解更多
 
-- [在 Olares 上安装和配置 Hermes Agent (Legacy)](hermes-1.12.7.md)：连接模型、使用 Olares 技能，并将助手接入其他应用。
+- [在 Olares 上安装和配置 Hermes Agent (Legacy)](hermes-legacy.md)：连接模型、使用 Olares 技能，并将助手接入其他应用。

@@ -1,0 +1,182 @@
+---
+outline: [2, 3]
+description: 在 Olares 上备份新旧两个 Hermes Agent 应用，使用 Lares 或 Olares CLI 迁移旧版的对话、文件、记忆和自定义技能，并检查迁移结果。
+head:
+  - - meta
+    - name: keywords
+      content: Olares, Hermes Agent, Hermes Agent (Legacy), Lares, Olares CLI, 数据迁移, 聊天记录, 备份, 回退
+app_version: "1.0.7"
+doc_version: "1.1"
+doc_updated: "2026-12-28"
+---
+
+:::warning
+本文档由 AI 自动翻译，仅供参考。涉及关键操作或信息时，请以[英文原文](../../use-cases/hermes-migration.md)为准。
+:::
+
+# 从旧版 Hermes Agent 迁移数据
+
+你可以将 [Hermes Agent (Legacy)](hermes-legacy.md) 中的聊天记录、聊天附件、工作区文件、记忆和自定义技能一并迁移到新版 Hermes Agent。如果不需要旧数据，直接[安装新版 Hermes Agent](hermes.md#安装-hermes-agent) 即可。
+
+新版 Hermes Agent 在设置、沙盒和插件管理上的架构有变化，直接覆盖升级旧版可能导致异常，因此 Olares 将新版作为独立应用发布。两个应用分别存储数据，你可以先试用新版，不影响旧版使用。
+
+## 前提条件
+
+- **Hermes Agent (Legacy)** 中有你要迁移的数据。
+- 你已[安装 **Hermes Agent**](hermes.md#安装-hermes-agent)，并至少打开过一次该应用。
+- 新旧两个应用已安装在同一台 Olares 设备上。迁移不支持克隆应用。
+- 当前 Olares 账号能管理这两个应用，并有权访问它们的文件和设置。
+- 旧版参与迁移的 `Data/hermesagent/home/` 目录中，文件和文件夹总数不超过 20,000 个，压缩前和压缩后的大小都不超过 1 GiB。
+
+## 迁移前的准备
+
+在备份两个应用的数据之前，先完成以下检查。
+
+1. **记录环境变量**：如果你修改过旧版或新版的环境变量，请打开 Olares 设置，进入**应用**，选择相应的应用，点击**管理环境变量**，分别记录各应用中修改过的值。普通配置可以截图保存，密钥请保存在密码管理器中。
+2. **检查消息渠道和定时任务**：迁移完成后新版一启动，Hermes 就可能在 Discord 等已连接渠道中回复消息，并按原计划运行定时任务。如果你想在恢复这些功能前先检查新版设置，请在旧版中关闭相关消息渠道或暂停定时任务。检查完新版设置后，你可以再重新开启这些功能。
+3. **等待正在执行的任务完成**：等两个应用中正在执行的任务全部完成。
+
+## 备份新旧两个应用的数据
+
+迁移前，先在文件管理器中备份两个应用的数据，以便需要时恢复。每个应用的数据都保存在以其应用 ID 命名的文件夹中。
+
+- **Hermes Agent (Legacy)**：`Data/hermesagent/`
+- **Hermes Agent**：`Data/hermesagent2/`
+
+备份中可能包含密钥，请存放在两个应用目录之外的私密文件夹中，并为两份备份和旧版数据的临时副本留出足够的可用空间。
+
+1. 打开应用市场，进入**我的 Olares**，分别在两个应用的操作菜单中选择**暂停**，等待两个应用都停止运行。
+2. 打开文件管理器，进入**首页**，新建一个私密备份文件夹，例如 `Hermes-backup`。
+3. 进入**应用** > **数据**，右键点击旧版的数据文件夹 `hermesagent`，选择**复制**。
+4. 返回**首页**，打开备份文件夹，选择**粘贴**。
+5. 重复第 3、4 步，将新版的数据文件夹 `hermesagent2` 复制到同一个备份文件夹中。
+6. 检查两份备份。
+   - **旧版**：确认存储聊天记录的 `hermesagent/home/state.db` 文件大小大于 0 字节。
+   - **新版**：打开 `hermesagent2/migration/README.md`，确认可以正常读取备份中的文件。
+
+   如果有文件被跳过或无法访问，请先联系管理员处理。
+
+## 迁移数据
+
+:::warning 迁移会替换新版中的数据和设置
+迁移会将旧版数据复制到新版，替换新版现有的数据和设置，而不是合并。旧版聊天记录会替换新版已有的聊天记录。
+:::
+
+确认两份备份都完整后，你可以在 [Lares](#方式一-使用-lares) 对话中将旧版数据迁移到新版，也可以在终端中使用 [Olares CLI](#方式二-使用-olares-cli) 完成迁移。
+
+两种方式都会先显示迁移预览，列出来源应用和目标应用。核对预览后，确认迁移即可开始传输数据，也可以直接取消而不改动任何数据。
+
+### 方式一：使用 Lares
+
+1. 从启动台打开 Lares，新建对话，选择 **Glimmer 1.5 NVFP4 (Basalt)** 或其他[支持工具调用的模型](lares.md#准备模型)。
+2. 复制并发送以下提示词，保留其中的两个应用 ID。
+
+   如果 Lares 找不到迁移说明，请告诉它文件路径为 `drive/Data/hermesagent2/migration/README.md`。
+
+   ```text
+   Preview the data migration from hermesagent to hermesagent2 using the guide in Olares Files.
+   ```
+
+3. 如果 Lares 提示你选择应用，来源选 `hermesagent`，目标选 `hermesagent2`。这一步仅确定迁移方向。
+4. 等待 Lares 根据应用市场中新版应用的信息校验迁移脚本。如果校验失败，或 Lares 建议手动复制数据，请停止操作。
+5. 在确认卡片上核对来源是否为 `hermesagent`，目标是否为 `hermesagent2`。留意卡片上有关替换新版数据和设置的提示。凭据、消息渠道和定时任务也可能一并迁移。
+6. 确定迁移后，在生成预览后的 10 分钟内选择 **Confirm migration**，点击 **Submit**。
+
+   如果迁移方向有误、无法确定，或你只想预览，请选择 **Cancel**，点击 **Submit**。等 Lares 确认取消后，你可以在应用市场中重新启动旧版，让新版保持停止状态。
+
+7. 等待 Lares 提示迁移完成（`IMPORTED`），然后[检查迁移后的数据](#在新版-hermes-agent-中检查数据)。
+
+### 方式二：使用 Olares CLI
+
+<!-- 维护说明：ZIP 和 public/skills/olares-agent-migration/ 均来自 beclab/Olares PR #4708，提交 4327cd03f9310278d5d119b5ce0266866ecc2046。发布前对比 PR 中的这两处内容，确认对应的 chart 已上架，并同步更新中英文说明。 -->
+
+1. 开始前，请确认已在电脑上完成以下准备工作。
+   - 已安装 Python 3。如果在 Windows 上使用 `python` 启动 Python 3，请将后续命令中的 `python3` 换成 `python`。
+   - 已[安装 Olares CLI](../developer/cli-install.md)，并使用能管理新旧两个应用的账号登录。
+2. 下载并解压适用于 Hermes Agent chart 1.0.7 的[迁移工具](/skills/olares-agent-migration.zip)。在解压后的 `olares-agent-migration/scripts` 目录中打开终端。
+3. 查询迁移状态。
+
+   ```bash
+   python3 migrate.py hermes status
+   ```
+
+   首次迁移前，状态应为 `Status: FRESH pending: False`。如果显示 `pending: True`，请等待上一次命令执行完毕。如果命令意外中断，请先[检查迁移状态](#处理迁移中断)再重试。
+
+4. 运行以下命令预览迁移方案。工具会等待你确认后再执行迁移。
+
+   ```bash
+   python3 migrate.py hermes migrate
+   ```
+
+5. 确认 **Source** 为 `hermesagent`，**Target** 为 `hermesagent2`，并查看迁移会带来哪些变化。要继续迁移，请在 10 分钟内输入 `MIGRATE hermesagent2` 并按回车。直接按回车即可取消。
+6. 等待命令成功执行完毕。再次运行第 3 步的命令，确认状态为 `Status: IMPORTED pending: False`。
+
+## 在新版 Hermes Agent 中检查数据
+
+迁移完成后，新版会自动启动，旧版会保持停止状态，以免重复回复消息或重复执行定时任务。接下来，查看迁移报告，再到新版中试试你常用的功能。检查完之前，请保留两份备份。
+
+1. 打开应用市场，进入**我的 Olares**，确认新版正在运行，旧版已停止。
+2. 在文件管理器中打开 `Data/hermesagent2/migration/result.json`。在 `history` 下核对会话数和消息数，在 `review` 下查看是否存在冲突、缺少权限或需要调整的设置。
+3. 打开新版 Hermes Agent，检查你在旧版中用过的功能是否正常，例如聊天、文件访问、记忆、自定义技能和定时任务。
+
+:::details 检查消息渠道权限和 API 密钥
+- 如果你使用了消息渠道，请确认机器人已连接，且只有获授权的用户才能使用。
+- 如果你使用 OpenAI 或 Anthropic，请确认 Hermes 使用的是你预期的 API 密钥。通过 Olares 集成配置的密钥优先于旧版 `.env` 文件中的密钥。
+- 如果你曾通过旧版的 Gateway API 接入 Open WebUI 等应用，请先[在新版中配置 Gateway API](hermes.md#将-hermes-agent-接入其他应用)，再将这些应用的连接地址改为新版的端点地址，并填入你为 `GATEWAY_CHAT_KEY` 生成的密钥。
+:::
+
+确认数据无误后，可以继续参考 [Hermes Agent 使用指南](hermes.md)，配置消息渠道或连接其他应用。
+
+## 处理迁移中断
+
+如果迁移未完成，请先查看迁移状态，再根据具体情况选择处理方法。
+
+你可以让 Lares 查询迁移状态，或在迁移工具的 `scripts` 目录下运行 `python3 migrate.py hermes status`。
+
+- **迁移在初始检查阶段中断**。此时尚未传输任何数据。如果你使用 Olares CLI，终端中可能会显示 `Stopped during preflight.`。请核对账号权限、两个应用的版本和安装来源、迁移脚本的 SHA-256 校验值以及旧版的聊天数据库。
+- **迁移在数据传输过程中中断**。问题解决前，请勿卸载旧版或新版应用，也不要删除任何迁移文件。检查网络连接和剩余存储空间，并在应用市场中查看两个应用的运行状态。确认上一次迁移已结束并排除故障后再重试。
+- **迁移被拒绝或回执不匹配**。如果看到 `REJECTED` 或 `Receipt mismatch`，请停止重试并保留所有迁移文件。回执不匹配表示迁移脚本无法确认返回的结果是否对应本次迁移。联系技术支持时，只提供失败的步骤和状态，请勿发送压缩包、密钥或完整日志。
+
+## 切回旧版或回滚迁移
+
+切回旧版不会改变两个应用中已有的数据。回滚迁移会将新版的数据和设置恢复到迁移前的状态，且回滚后无法再次迁移。
+
+### 切回旧版
+
+如果你更习惯用旧版，且尚未卸载旧版或清除其数据，就可以直接在应用市场中切回旧版，无需回滚迁移。
+
+重新打开旧版后，你看到的是迁移前的数据。迁移完成后，你在任意一个应用中新增或修改的内容只保留在该应用中，不会同步到另一个应用。
+
+1. 打开应用市场，进入**我的 Olares**，停止新版 **Hermes Agent**。
+2. 等新版停止运行后，启动 **Hermes Agent (Legacy)**。
+
+### 回滚迁移
+
+如果你想继续使用新版，但需要找回迁移时被替换的数据，可以通过 Lares 或 Olares CLI 回滚迁移。
+
+- **回滚会恢复**新版在迁移前的聊天记录、记忆、技能和助手设置。
+- **回滚不会恢复**迁移前的沙盒软件包、Olares CLI 登录状态或 Olares 设置中的应用配置。
+
+:::warning 回滚后无法再次迁移
+回滚时，Hermes 会将已导入的数据和你在迁移后所做的改动一并归档。为保护这份归档，迁移工具会阻止再次导入。如果需要再次迁移，请联系技术支持。
+:::
+
+1. 在文件管理器中备份新版的 `Data/hermesagent2/` 文件夹，并让旧版保持停止状态。
+2. 选择一种方式预览回滚方案。
+
+   - 在 Lares 中新建对话，发送以下提示词。
+
+     ```text
+     帮我把 Hermes Agent（hermesagent2）回退到迁移前的状态。按目标应用的市场说明预览回退，请显示原生单选确认卡片，等我选择。
+     ```
+
+   - 如果使用 Olares CLI，在[迁移工具的 `scripts` 目录](#方式二-使用-olares-cli)下运行以下命令。
+
+     ```bash
+     python3 migrate.py hermes rollback
+     ```
+
+3. 核对预览中要恢复的应用是否为 `hermesagent2`，并在 10 分钟内确认或取消。
+   - 在 Lares 中，选择 **Confirm rollback** 或 **Cancel**，点击 **Submit**。
+   - 在终端中，输入 `ROLLBACK hermesagent2` 并按回车确认。直接按回车即可取消。
+4. 回滚完成并显示 `ROLLED_BACK` 后，确认新版已启动，旧版仍处于停止状态。请保留 `Data/hermesagent2/agent/rolled-back/` 下归档的数据和设置。

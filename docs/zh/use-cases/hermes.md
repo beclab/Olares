@@ -5,7 +5,7 @@ head:
   - - meta
     - name: keywords
       content: Olares, Hermes Agent, Glimmer, Router, 子代理, 技能, Discord, Gateway API, Open WebUI
-app_version: "1.0.4"
+app_version: "1.0.7"
 doc_version: "4.1"
 doc_updated: "2026-12-25"
 ---
@@ -20,9 +20,11 @@ Hermes Agent 是 Nous Research 开发的 AI 助手。它能借助语言模型理
 
 在 Olares 上，Hermes 使用 Router 中设置的默认聊天模型。你可以直接在浏览器中开始对话，无需填写模型 API 密钥或单独注册 Hermes 账号。通过内置的 Olares 技能，你还可以让 Hermes 查看哪些应用正在运行，或查询 GPU 剩余显存。
 
-<!-- TODO: chart 1.0.5 上架并通过 Lares 迁移复测后，同步更新新旧版教程中的版本提示和新版各页的 app_version。 -->
-:::warning 我用的是哪个应用？
-本文适用于 chart 版本为 1.0.4 的 **Hermes Agent**。如果你使用的是 chart 版本为 1.3.54 的 **Hermes Agent (Legacy)**，请参阅[**旧版教程**](hermes-1.12.7.md)。
+:::warning 新版与旧版
+本文适用于 Market 中的 **Hermes Agent**（chart 1.0.7）。
+
+- 如果你使用的是 **Hermes Agent (Legacy)**（chart 1.3.54），请参阅[旧版教程](hermes-legacy.md)。
+- 如果要将数据从旧版迁移到 Hermes Agent，请参阅[迁移指南](hermes-migration.md)。
 :::
 
 ## 学习目标

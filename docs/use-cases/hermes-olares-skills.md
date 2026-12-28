@@ -5,7 +5,7 @@ head:
   - - meta
     - name: keywords
       content: Olares, Hermes Agent, Olares CLI, Olares skills, device management
-app_version: "1.0.4"
+app_version: "1.0.7"
 doc_version: "1.0"
 doc_updated: "2026-12-25"
 ---

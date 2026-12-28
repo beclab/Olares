@@ -5,7 +5,7 @@ head:
   - - meta
     - name: keywords
       content: Olares, Hermes Agent, AI 助手, SSH, 局域网, 密钥登录, 磁盘空间
-app_version: "1.0.4"
+app_version: "1.0.7"
 doc_version: "1.2"
 doc_updated: "2026-12-25"
 ---

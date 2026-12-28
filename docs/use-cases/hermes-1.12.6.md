@@ -16,7 +16,7 @@ doc_updated: "2026-12-25"
 
 # Set up a self-directed AI agent with Hermes — Olares 1.12.6
 
-This archived guide covers Olares 1.12.6. For later releases, see [Hermes Agent](hermes.md) or [Hermes Agent (Legacy)](hermes-1.12.7.md).
+This archived guide covers Olares 1.12.6. For later releases, see [Hermes Agent](hermes.md) or [Hermes Agent (Legacy)](hermes-legacy.md).
 
 Hermes Agent is a self-directed AI assistant that connects to your local models to execute system tasks, generate code, and manage workflows. It retains memory across sessions and creates reusable skills based on your interactions.
 

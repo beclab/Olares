@@ -5,7 +5,7 @@ head:
   - - meta
     - name: keywords
       content: Olares, Hermes Agent, Glimmer, Router, skills, subagents, Discord, Gateway API, Open WebUI
-app_version: "1.0.4"
+app_version: "1.0.7"
 doc_version: "4.1"
 doc_updated: "2026-12-25"
 ---
@@ -16,9 +16,11 @@ Hermes Agent is an AI assistant from Nous Research that uses a language model to
 
 On Olares, Hermes uses Router's default chat model. You can start chatting in your browser without entering a model API key or creating a separate Hermes account. With the built-in Olares skills, you can also ask Hermes to check which apps are running or how much GPU memory is available.
 
-<!-- TODO: Once chart 1.0.5 is available in Market and the Lares migration retest passes, update both guide introductions and the app_version fields in the current Hermes Agent guides. -->
-:::warning Which app do I have?
-This guide covers **Hermes Agent** with chart 1.0.4. For **Hermes Agent (Legacy)** with chart 1.3.54, see the [**legacy guide**](hermes-1.12.7.md).
+:::warning New and legacy versions
+This guide is for **Hermes Agent** (chart 1.0.7) in Market.
+
+- For **Hermes Agent (Legacy)** (chart 1.3.54), see the [legacy guide](hermes-legacy.md).
+- To move your data from the legacy app to Hermes Agent, see the [migration guide](hermes-migration.md).
 :::
 
 ## Learning objectives

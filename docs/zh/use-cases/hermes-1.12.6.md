@@ -20,7 +20,7 @@ doc_updated: "2026-12-25"
 
 # 用 Hermes 搭建一个自主工作的 AI 助手（Olares 1.12.6）
 
-本文为 Olares 1.12.6 的归档教程。如使用更高版本，请根据安装的应用参阅 [Hermes Agent](hermes.md) 或 [Hermes Agent (Legacy)](hermes-1.12.7.md)。
+本文为 Olares 1.12.6 的归档教程。如使用更高版本，请根据安装的应用参阅 [Hermes Agent](hermes.md) 或 [Hermes Agent (Legacy)](hermes-legacy.md)。
 
 Hermes Agent 是一个能够自主执行任务的 AI 助手。接入本地模型后，它可以执行系统任务、编写代码、管理工作流程。它能够在多次对话之间保持记忆，还能根据与你的互动，自动生成可复用的技能。
 
