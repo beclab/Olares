@@ -39,6 +39,12 @@ metadata:
   name: olares-traffic-policy-controller
   namespace: os-app-access
 rules:
+  - apiGroups: [access.olares.io]
+    resources: [appcapabilitysets, appaccessrequests, appaccesspolicies]
+    verbs: [get, list, watch]
+  - apiGroups: [access.olares.io]
+    resources: [appcapabilitysets/status]
+    verbs: [update]
   - apiGroups: [""]
     resources: [configmaps]
     verbs: [get, list, watch]
