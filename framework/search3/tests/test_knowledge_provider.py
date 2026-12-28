@@ -34,7 +34,8 @@ class KnowledgeProviderContract(unittest.TestCase):
     def test_only_knowledge_paths(self):
         for component, prefix in (("files", "/knowledge/bases"), ("search3", "/internal/files-knowledge/bases")):
             role = self.objects[("ClusterRole", f"backend:{component}-knowledge")]
-            self.assertEqual(role["rules"], [{"nonResourceURLs": [prefix, prefix + "/*"], "verbs": ["get", "post"]}])
+            # The deployed provider-proxy:0.1.2 reports verb=create for POST.
+            self.assertEqual(role["rules"], [{"nonResourceURLs": [prefix, prefix + "/*"], "verbs": ["get", "create"]}])
             self.assertEqual(role["metadata"]["annotations"]["provider-registry-ref"], f"os-framework/{component}-knowledge-provider")
             svc = self.objects[("Service", f"{component}-knowledge-provider")]
             self.assertEqual(svc["spec"]["selector"], {"app": "system-provider"})

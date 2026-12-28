@@ -41,3 +41,12 @@ Helm rendering and checks caller/path/discovery scope. These are platform
 framework templates, not a Market app chart; Market chart lint is not their
 installer contract. Kubernetes server dry-run and real runtime acceptance are
 still required before claiming deployment correctness.
+
+## Runtime method mapping
+
+The release Provider uses kube-rbac-proxy attributes: HTTP POST is RBAC
+`create`, not `post`. The two knowledge roles grant only `get` and `create`
+on their narrow non-resource paths. The application listeners still expose
+only the declared GET/POST handlers. This mapping was verified against the
+deployed provider-proxy:0.1.2 during the real two-hop test; a `post` grant
+allowed catalog GET but rejected query before reaching Files.

@@ -20,7 +20,8 @@ metadata:
     provider-service-ref: search3-knowledge-provider.{{ .Release.Namespace }}:28080
 rules:
   - nonResourceURLs: ["/internal/files-knowledge/bases", "/internal/files-knowledge/bases/*"]
-    verbs: ["get", "post"]
+    # kube-rbac-proxy maps HTTP POST to the Kubernetes verb create.
+    verbs: ["get", "create"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
