@@ -51,7 +51,9 @@ type Source struct {
 }
 
 type Controller struct {
-	stage func(context.Context, *core.ConfigMap) error
+	enroll     func(context.Context, network.Binding) error
+	activation func(context.Context, network.Inputs, bool) (bool, error)
+	stage      func(context.Context, *core.ConfigMap) error
 	client.Client
 	Live                  client.Reader
 	Installation, Account types.UID
@@ -130,6 +132,15 @@ func (c *Controller) Reconcile(ctx context.Context, req reconcile.Request) (resu
 	defer cancel()
 	var cm core.ConfigMap
 	if err = c.Live.Get(ctx, key, &cm); err != nil {
+		if apierrors.IsNotFound(err) && strings.HasPrefix(name, "user-space-") {
+			var space core.Namespace
+			if e := c.Live.Get(ctx, client.ObjectKey{Name: name}, &space); apierrors.IsNotFound(e) {
+				c.status.mu.Lock()
+				delete(c.status.success, name)
+				c.status.mu.Unlock()
+				return result, nil
+			}
+		}
 		c.status.invalidate(name)
 		if apierrors.IsNotFound(err) {
 			return result, nil
@@ -197,6 +208,11 @@ func (c *Controller) Reconcile(ctx context.Context, req reconcile.Request) (resu
 			current[name] = next
 		}
 	}
+	if name == "os-protected" && inv.State == network.Complete && c.enroll != nil {
+		if err = c.runtimeSources(ctx, &inv); err != nil {
+			return result, err
+		}
+	}
 	for _, src := range inv.Dependencies {
 		if slices.Contains(inv.Withdrawn, src.UID) {
 			return result, errors.New("withdrawn source in inventory")
@@ -213,8 +229,29 @@ func (c *Controller) Reconcile(ctx context.Context, req reconcile.Request) (resu
 	if err != nil {
 		return result, err
 	}
+	var activationErr error
+	if inv.Wizard != nil {
+		ready := false
+		if c.activation != nil {
+			ready, activationErr = c.activation(ctx, in, current["wizard-entry"] != nil)
+		}
+		if !ready {
+			desired = slices.DeleteFunc(desired, func(p net.NetworkPolicy) bool { return p.Name == "wizard-entry" })
+		}
+	}
 	if err = c.apply(ctx, &cm, target, current, desired); err != nil {
 		return result, err
+	}
+	if activationErr != nil {
+		return result, activationErr
+	}
+	if inv.Wizard != nil && c.enroll != nil && target.Namespace.Labels["gateway.olares.io/entry-enabled"] == "true" {
+		if err := c.enroll(ctx, target); err != nil {
+			return result, err
+		}
+	}
+	if inv.Wizard != nil {
+		return reconcile.Result{RequeueAfter: 10 * time.Second}, nil
 	}
 	return reconcile.Result{RequeueAfter: time.Minute}, nil
 }

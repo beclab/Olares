@@ -34,12 +34,16 @@ type Source struct {
 	Services         []string
 }
 
+type Bootstrap struct{ Node, Pin string }
+
 type Plan struct {
 	UID          types.UID
 	Owner        string
 	State        int
 	Dependencies []Source
 	Previous     map[string]string
+	WebhookHosts []string
+	Wizard       *Bootstrap
 }
 
 func guarded(ctx context.Context, k kubernetes.Interface) error {
@@ -75,7 +79,7 @@ func (r *Rollout) Transfer(ctx context.Context, k kubernetes.Interface, name str
 	if err != nil {
 		return err
 	}
-	if ns.UID != plan.UID || ns.DeletionTimestamp != nil || ns.Status.Phase != core.NamespaceActive || ns.Labels["bytetrade.io/ns-owner"] != plan.Owner {
+	if ns.Annotations[peerKey] == "peer" || ns.UID != plan.UID || ns.DeletionTimestamp != nil || ns.Status.Phase != core.NamespaceActive || ns.Labels["bytetrade.io/ns-owner"] != plan.Owner {
 		return errors.New("target changed")
 	}
 	enrolled := ns.Labels[scope] == string(ns.UID) && ns.Annotations[installation] == string(r.uid)

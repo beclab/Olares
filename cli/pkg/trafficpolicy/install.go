@@ -26,8 +26,14 @@ const (
 var imageDigest = regexp.MustCompile(`^sha256:[a-f0-9]{64}$`)
 
 type Rollout struct {
+	userSpace    string
 	uid, account types.UID
 	image        string
+	owner        types.UID
+	sources      map[string]types.UID
+	bundle       []byte
+	l4           string
+	key          types.UID
 }
 
 func (r *Rollout) Values() map[string]any { return map[string]any{"image": r.image} }

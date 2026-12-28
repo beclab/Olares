@@ -17,6 +17,7 @@ spec:
     - name: enrolled
       expression: >-
         namespaceObject != null && has(namespaceObject.metadata.annotations) &&
+        namespaceObject.metadata.annotations[?'access.olares.io/network-role'].orValue('') != 'peer' &&
         namespaceObject.metadata.annotations[?'access.olares.io/network-installation'].orValue('') == '{{ $id.uid }}' &&
         has(namespaceObject.metadata.labels) &&
         namespaceObject.metadata.labels[?'access.olares.io/network-uid'].orValue('') != ''
@@ -55,7 +56,18 @@ spec:
       expression: "has(object.metadata.annotations) ? object.metadata.annotations[?'access.olares.io/network-installation'].orValue('') : ''"
     - name: priorInstallation
       expression: "oldObject != null && has(oldObject.metadata.annotations) ? oldObject.metadata.annotations[?'access.olares.io/network-installation'].orValue('') : ''"
+    - name: role
+      expression: "has(object.metadata.annotations) ? object.metadata.annotations[?'access.olares.io/network-role'].orValue('') : ''"
+    - name: priorRole
+      expression: "oldObject != null && has(oldObject.metadata.annotations) ? oldObject.metadata.annotations[?'access.olares.io/network-role'].orValue('') : ''"
   validations:
+    - expression: >-
+        variables.role == variables.priorRole ||
+        (request.operation == 'UPDATE' && variables.priorScope == '' && variables.priorInstallation == '' &&
+         variables.role == 'peer' && variables.scope != '' && variables.installation == '{{ $id.uid }}' &&
+         object.metadata.name in ['os-platform','os-framework','os-network','os-gateway','os-mesh'] &&
+         authorizer.requestResource.check('enroll-network').allowed())
+      message: Only the installer may register a platform peer before network transfer.
     - expression: >-
         (variables.scope == variables.priorScope && variables.installation == variables.priorInstallation) ||
         (request.operation == 'UPDATE' && variables.priorScope == '' && variables.priorInstallation == '' &&

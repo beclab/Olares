@@ -3,6 +3,9 @@ package terminus
 import (
 	"context"
 	"fmt"
+	policy "github.com/beclab/Olares/cli/pkg/trafficpolicy"
+	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/kubernetes"
 	"os"
 	"path"
 	"path/filepath"
@@ -67,24 +70,50 @@ func (t *InstallOsSystem) Execute(runtime connector.Runtime) error {
 	}
 
 	var platformPath = path.Join(runtime.GetInstallerDir(), "wizard", "config", "os-platform")
-	if err := utils.UpgradeCharts(ctx, actionConfig, settings, common.ChartNameOSPlatform, platformPath, "", common.NamespaceOsPlatform, vals, false); err != nil {
+	if err = RequireLinkerd(t.PipelineCache); err != nil {
 		return err
 	}
-
-	// TODO: wait for the platform to be ready
-
+	stored, _ := t.PipelineCache.Get(policy.Name)
+	rollout, ok := stored.(*policy.Rollout)
+	if !ok || rollout == nil {
+		return fmt.Errorf("missing traffic rollout")
+	}
+	k, err := kubernetes.NewForConfig(config)
+	if err != nil {
+		return err
+	}
+	dyn, err := dynamic.NewForConfig(config)
+	if err != nil {
+		return err
+	}
+	fresh, err := firstRelease(actionConfig, common.ChartNameOSPlatform)
+	if err != nil {
+		return err
+	}
+	if err = rollout.Platform(ctx, k, storage.OlaresRootDir, fresh, vals); err != nil {
+		return err
+	}
+	if err = publishOnce(ctx, actionConfig, settings, common.ChartNameOSPlatform, platformPath, common.NamespaceOsPlatform, vals); err != nil {
+		return err
+	}
+	cancel()
+	ctx, cancel = context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+	if err = rollout.WaitMiddleware(ctx, k); err != nil {
+		return err
+	}
+	if err = policy.PrepareMedia(ctx, k); err != nil {
+		return err
+	}
 	actionConfig, settings, err = utils.InitConfig(config, common.NamespaceOsFramework)
 	if err != nil {
 		return err
 	}
-	ctx, cancel = context.WithTimeout(context.Background(), 3*time.Minute)
-	defer cancel()
-	var frameworkPath = path.Join(runtime.GetInstallerDir(), "wizard", "config", "os-framework")
-	if err := utils.UpgradeCharts(ctx, actionConfig, settings, common.ChartNameOSFramework, frameworkPath, "", common.NamespaceOsFramework, vals, false); err != nil {
+	frameworkPath := path.Join(runtime.GetInstallerDir(), "wizard", "config", "os-framework")
+	if err = publishOnce(ctx, actionConfig, settings, common.ChartNameOSFramework, frameworkPath, common.NamespaceOsFramework, vals); err != nil {
 		return err
 	}
-
-	return nil
+	return rollout.PublishReceivers(ctx, k, dyn)
 }
 
 type CreateBackupConfigMap struct {

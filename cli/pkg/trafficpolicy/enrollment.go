@@ -1,0 +1,309 @@
+package trafficpolicy
+
+import (
+	"context"
+	"crypto/sha256"
+	"fmt"
+	"maps"
+	"net/netip"
+	"slices"
+	"strings"
+	"time"
+
+	"helm.sh/helm/v3/pkg/chart"
+	auth "k8s.io/api/authentication/v1"
+	core "k8s.io/api/core/v1"
+	rbac "k8s.io/api/rbac/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/validation"
+	"k8s.io/apimachinery/pkg/util/wait"
+	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/utils/ptr"
+)
+
+const (
+	peerKey      = "access.olares.io/network-role"
+	registrar    = "access-registrar"
+	registrarUID = "access.olares.io/registrar-uid"
+	ownerUID     = "access.olares.io/owner-uid"
+	namespaceUID = "access.olares.io/namespace-uid"
+	entryHosts   = "access.olares.io/entry-hosts"
+	framework    = "os-framework"
+)
+
+var users = schema.GroupVersionResource{Group: "iam.kubesphere.io", Version: "v1alpha2", Resource: "users"}
+
+func (r *Rollout) Configure(ctx context.Context, k kubernetes.Interface, d dynamic.Interface, ch *chart.Chart, user, ip string) (string, error) {
+	if r.uid == "" || len(validation.IsDNS1123Label("user-system-"+user)) != 0 || user == "" {
+		return "", fmt.Errorf("invalid installer account")
+	}
+	if addr, err := netip.ParseAddr(ip); err != nil || !addr.IsPrivate() || !addr.Is4() {
+		return "", fmt.Errorf("invalid management address")
+	}
+	r.l4 = ch.Metadata.Annotations["access.olares.io/l4-image"]
+	for _, f := range ch.Files {
+		if f.Name == "grants.json" {
+			r.bundle = f.Data
+		}
+	}
+	if len(r.bundle) == 0 || fmt.Sprintf("%x", sha256.Sum256(r.bundle)) != ch.Metadata.Annotations["access.olares.io/bundle"] ||
+		!strings.HasPrefix(r.l4, "beclab/l4-bfl-proxy@") || !imageDigest.MatchString(strings.TrimPrefix(r.l4, "beclab/l4-bfl-proxy@")) {
+		return "", fmt.Errorf("unverified entry package")
+	}
+	review, err := k.AuthenticationV1().SelfSubjectReviews().Create(ctx, &auth.SelfSubjectReview{}, meta.CreateOptions{})
+	if err != nil {
+		return "", err
+	}
+	principal := review.Status.UserInfo
+	if principal.Username == "" || strings.ContainsAny(principal.Username+principal.UID, "|\r\n") {
+		return "", fmt.Errorf("missing installer identity")
+	}
+	o, err := d.Resource(users).Get(ctx, user, meta.GetOptions{})
+	if err != nil {
+		return "", err
+	}
+	a := o.GetAnnotations()
+	if o.GetUID() == "" || o.GetDeletionTimestamp() != nil || a["meta.helm.sh/release-name"] != "account" || a["meta.helm.sh/release-namespace"] != "default" || a["bytetrade.io/owner-role"] != "owner" {
+		return "", fmt.Errorf("unverified initial account")
+	}
+	r.owner = o.GetUID()
+	r.userSpace = "user-space-" + user
+	accounts := k.CoreV1().ServiceAccounts(Namespace)
+	sa, err := accounts.Get(ctx, registrar, meta.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		sa, err = accounts.Create(ctx, &core.ServiceAccount{ObjectMeta: meta.ObjectMeta{Namespace: Namespace, Name: registrar, Annotations: map[string]string{installation: string(r.uid), bootstrapOwner: Name}}, AutomountServiceAccountToken: ptr.To(false)}, meta.CreateOptions{})
+	}
+	if err != nil {
+		return "", err
+	}
+	if !ownedIdentity(sa) || sa.Annotations[installation] != string(r.uid) || ptr.Deref(sa.AutomountServiceAccountToken, true) {
+		return "", fmt.Errorf("untrusted registrar")
+	}
+	control, err := k.CoreV1().Namespaces().Get(ctx, Namespace, meta.GetOptions{})
+	if err != nil {
+		return "", err
+	}
+	if control.UID != r.uid || control.Annotations[executorUID] != string(r.account) || control.DeletionTimestamp != nil {
+		return "", fmt.Errorf("control identity changed")
+	}
+	changed := false
+	for key, value := range map[string]string{registrarUID: string(sa.UID), entryHosts: ip} {
+		if prior := control.Annotations[key]; prior != "" && prior != value {
+			return "", fmt.Errorf("conflicting installer identity")
+		}
+		if control.Annotations[key] == "" {
+			control.Annotations[key] = value
+			changed = true
+		}
+	}
+	if changed {
+		if _, err = k.CoreV1().Namespaces().Update(ctx, control, meta.UpdateOptions{}); err != nil {
+			return "", err
+		}
+	}
+	return principal.Username + "|" + principal.UID, nil
+}
+
+func (r *Rollout) role(ctx context.Context, k kubernetes.Interface, ns, name string) error {
+	api := k.RbacV1().RoleBindings(ns)
+	want := &rbac.RoleBinding{ObjectMeta: meta.ObjectMeta{Name: name, Namespace: ns, Annotations: map[string]string{installation: string(r.uid)}}, RoleRef: rbac.RoleRef{APIGroup: rbac.GroupName, Kind: "ClusterRole", Name: name}, Subjects: []rbac.Subject{{Kind: "ServiceAccount", Name: Name, Namespace: Namespace}}}
+	live, err := api.Get(ctx, name, meta.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		live, err = api.Create(ctx, want, meta.CreateOptions{})
+	}
+	if err != nil {
+		return err
+	}
+	if live.DeletionTimestamp != nil || live.Annotations[installation] != string(r.uid) || live.RoleRef != want.RoleRef || !slices.Equal(live.Subjects, want.Subjects) {
+		return fmt.Errorf("foreign %s binding in %s", name, ns)
+	}
+	return nil
+}
+
+func (r *Rollout) scopeSpace(ctx context.Context, k kubernetes.Interface, name, owner string, peer bool) error {
+	api := k.CoreV1().Namespaces()
+	ns, err := api.Get(ctx, name, meta.GetOptions{})
+	if err != nil {
+		return err
+	}
+	if ns.UID == "" || ns.DeletionTimestamp != nil || ns.Status.Phase != core.NamespaceActive || ns.Annotations["meta.helm.sh/release-name"] != "settings" ||
+		ns.Annotations["meta.helm.sh/release-namespace"] != "default" || ns.Labels["bytetrade.io/ns-owner"] != owner || owner != "" && (ns.Name != "user-space-"+owner || ns.Annotations["kubesphere.io/creator"] != owner || ns.Labels["bytetrade.io/ns-type"] != "user-space") {
+		return fmt.Errorf("unexpected settings namespace %s", name)
+	}
+	role := ""
+	if peer {
+		role = "peer"
+	}
+	if ns.Annotations[installation] != "" || ns.Labels[scope] != "" {
+		if ns.Annotations[installation] != string(r.uid) || ns.Labels[scope] != string(ns.UID) || ns.Annotations[peerKey] != role {
+			return fmt.Errorf("namespace identity changed: %s", name)
+		}
+	} else if peer {
+		ns.Annotations[installation] = string(r.uid)
+		ns.Annotations[peerKey] = role
+		if ns.Labels == nil {
+			ns.Labels = map[string]string{}
+		}
+		ns.Labels[scope] = string(ns.UID)
+		if _, err = api.Update(ctx, ns, meta.UpdateOptions{}); err != nil {
+			return err
+		}
+	}
+	r.sources[name] = ns.UID
+	if err = r.role(ctx, k, name, "olares-mesh-observer"); err != nil {
+		return err
+	}
+	if name == framework || name == "os-protected" {
+		return r.role(ctx, k, name, "olares-mesh-writer")
+	}
+	return nil
+}
+func (r *Rollout) record(ctx context.Context, k kubernetes.Interface, name string, labels, data map[string]string) error {
+	api := k.CoreV1().ConfigMaps(Namespace)
+	if labels == nil {
+		labels = map[string]string{}
+	}
+	labels[installation] = string(r.uid)
+	live, err := api.Get(ctx, name, meta.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		live, err = api.Create(ctx, &core.ConfigMap{ObjectMeta: meta.ObjectMeta{Name: name, Namespace: Namespace, Annotations: labels}, Data: data}, meta.CreateOptions{})
+	}
+	if err != nil {
+		return err
+	}
+	if live.DeletionTimestamp != nil || data != nil && !maps.Equal(data, live.Data) {
+		return fmt.Errorf("conflicting registration %s", name)
+	}
+	for key, value := range labels {
+		if live.Annotations[key] != value {
+			return fmt.Errorf("changed registration %s", name)
+		}
+	}
+	return nil
+}
+
+func wizardTarget(nodes *core.NodeList, ip string) (*Bootstrap, error) {
+	var info *Bootstrap
+	for _, n := range nodes.Items {
+		p, e := netip.ParsePrefix(n.Annotations["projectcalico.org/IPv4Address"])
+		if e != nil || p.Addr().String() != ip || !p.Addr().IsPrivate() || !p.Addr().Is4() || p.Bits() < 16 || p.Bits() > 30 || n.UID == "" || n.DeletionTimestamp != nil {
+			continue
+		}
+		if info != nil {
+			return nil, fmt.Errorf("ambiguous management address")
+		}
+		info = &Bootstrap{Node: n.Name, Pin: string(n.UID) + "@" + p.String()}
+	}
+	if info == nil {
+		return nil, fmt.Errorf("no verified local management network")
+	}
+	return info, nil
+}
+
+func (r *Rollout) Start(ctx context.Context, k kubernetes.Interface, user, localIP string) error {
+	if r.owner == "" {
+		return fmt.Errorf("missing account identity")
+	}
+	err := wait.PollUntilContextTimeout(ctx, time.Second, time.Minute, true, func(ctx context.Context) (bool, error) { return guarded(ctx, k) == nil, nil })
+	if err != nil {
+		return fmt.Errorf("network admission not ready: %w", err)
+	}
+	cm, err := k.CoreV1().ConfigMaps(Namespace).Get(ctx, "shared-user-auth-jwks", meta.GetOptions{})
+	if err != nil {
+		return err
+	}
+	if cm.UID == "" || cm.DeletionTimestamp != nil || cm.Annotations["access.olares.io/installation"] != string(r.uid) || cm.Annotations["access.olares.io/receiver-image"] != r.image {
+		return fmt.Errorf("unverified key projection")
+	}
+	r.key = cm.UID
+	nodes, err := k.CoreV1().Nodes().List(ctx, meta.ListOptions{})
+	if err != nil {
+		return err
+	}
+	wizard, err := wizardTarget(nodes, localIP)
+	if err != nil {
+		return err
+	}
+	r.sources = map[string]types.UID{}
+	space := "user-space-" + user
+	for _, name := range []string{framework, "os-platform", "os-network", "os-gateway", "os-mesh", "os-protected", space} {
+		owner := ""
+		if name == space {
+			owner = user
+		}
+		if err := r.scopeSpace(ctx, k, name, owner, name != space && name != "os-protected"); err != nil {
+			return err
+		}
+	}
+	if err := r.record(ctx, k, "entry-"+space, map[string]string{ownerUID: string(r.owner), namespaceUID: string(r.sources[space])}, nil); err != nil {
+		return err
+	}
+	source := func(ns string, keys ...string) Source {
+		o := ""
+		if ns == space {
+			o = user
+		}
+		return Source{Namespace: ns, UID: r.sources[ns], Owner: o, Services: keys}
+	}
+	// Inventory references may be cyclic. Publish both before waiting for readback.
+	if err := r.Transfer(ctx, k, space, Plan{UID: r.sources[space], Owner: user, State: 2, Wizard: wizard, Dependencies: []Source{source("os-gateway", "mesh-inbound"), source(framework, "mesh-inbound"), source(space, "mesh-inbound")}}); err != nil {
+		return err
+	}
+	ns, err := k.CoreV1().Namespaces().Get(ctx, space, meta.GetOptions{})
+	if err != nil {
+		return err
+	}
+	if ns.UID != r.sources[space] || ns.DeletionTimestamp != nil || ns.Annotations[installation] != string(r.uid) {
+		return fmt.Errorf("tenant changed during handoff")
+	}
+	const enabled = "gateway.olares.io/entry-enabled"
+	if ns.Labels[enabled] != "true" {
+		ns.Labels[enabled] = "true"
+		if _, err = k.CoreV1().Namespaces().Update(ctx, ns, meta.UpdateOptions{}); err != nil {
+			return err
+		}
+	}
+	const protected = "os-protected"
+	if err := r.Transfer(ctx, k, protected, Plan{UID: r.sources[protected], State: 2, Dependencies: []Source{source(framework, "integration-files", "integration-backup", "infisical-events"), source(protected, "infisical-integration"), source("os-gateway", "infisical-gateway"), source(space, "integration-bfl", "infisical-desktop")}}); err != nil {
+		return err
+	}
+	for _, ns := range []string{space, protected} {
+		if err := r.Wait(ctx, k, ns, r.sources[ns]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (r *Rollout) Platform(ctx context.Context, k kubernetes.Interface, root string, fresh bool, values map[string]any) error {
+	id, err := PrepareCitus(ctx, k, root, r.uid, fresh)
+	if err != nil {
+		return err
+	}
+	values["trafficMiddleware"] = true
+	values["citusAdminUID"] = string(id)
+	values["traffic"] = map[string]any{"entryNamespace": r.userSpace, "accessMode": "manual", "entryMTLS": true, "verifyUsers": true, "installationUID": string(r.uid), "sharedJWKSUID": string(r.key), "receiverImage": r.image, "l4Image": r.l4}
+	return nil
+}
+func (r *Rollout) WaitMiddleware(ctx context.Context, k kubernetes.Interface) error {
+	return wait.PollUntilContextTimeout(ctx, 2*time.Second, 5*time.Minute, true, func(ctx context.Context) (bool, error) {
+		sts, e := k.AppsV1().StatefulSets(platform).Get(ctx, "citus", meta.GetOptions{})
+		if e != nil {
+			return false, ignoreMissing(e)
+		}
+		op, e := k.AppsV1().Deployments(platform).Get(ctx, "tapr-middleware", meta.GetOptions{})
+		if e != nil {
+			return false, ignoreMissing(e)
+		}
+		return sts.DeletionTimestamp == nil && sts.Status.ObservedGeneration == sts.Generation && sts.Status.ReadyReplicas > 0 && op.DeletionTimestamp == nil && op.Spec.Template.Spec.ServiceAccountName == "middleware-operator" && op.Status.ObservedGeneration == op.Generation && op.Status.AvailableReplicas > 0, nil
+	})
+}
+func ignoreMissing(err error) error {
+	if apierrors.IsNotFound(err) {
+		return nil
+	}
+	return err
+}

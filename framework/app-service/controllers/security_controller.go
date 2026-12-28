@@ -3,12 +3,15 @@ package controllers
 import (
 	"context"
 	"fmt"
+	"os"
 	"strings"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/appcfg"
 	"github.com/beclab/Olares/framework/app-service/pkg/constants"
 	"github.com/beclab/Olares/framework/app-service/pkg/kubesphere"
+	"github.com/beclab/Olares/framework/app-service/pkg/mesh"
 	"github.com/beclab/Olares/framework/app-service/pkg/security"
+	traffic "github.com/beclab/Olares/framework/app-service/pkg/trafficpolicy/controller"
 	"github.com/beclab/Olares/framework/app-service/pkg/utils"
 	apputils "github.com/beclab/Olares/framework/app-service/pkg/utils/app"
 	"github.com/beclab/api/api/app.bytetrade.io/v1alpha1"
@@ -189,9 +192,22 @@ func (r *SecurityReconciler) Reconcile(rootCtx context.Context, req ctrl.Request
 		}
 	}
 
+	// Upgrade existing application namespaces only after owner reconciliation.
+	if os.Getenv("TRAFFIC_ENTRY_UID") != "" && namespace.DeletionTimestamp == nil && mesh.ReleaseNamespace(namespace.Name) {
+		owner, app := namespace.Labels[security.NamespaceOwnerLabel], namespace.Labels[constants.ApplicationNameLabel]
+		if app != "" && owner != "" && owner == namespace.Labels[constants.ApplicationInstallUserLabel] {
+			if err := mesh.BindRelease(ctx, r.Client, namespace, app, owner); err != nil {
+				return ctrl.Result{}, err
+			}
+		}
+	}
+	// A new user space is being enrolled before its first workload.
+	if pin := namespace.Annotations[traffic.RuntimeTenant]; pin != "" && pin == os.Getenv("TRAFFIC_ENTRY_UID") && namespace.Annotations[traffic.TenantUID] != "" && namespace.Name == "user-space-"+namespace.Labels[security.NamespaceOwnerLabel] {
+		return ctrl.Result{}, nil
+	}
 	// Admission fences concurrent legacy writes once the installer transfers this UID.
 	if namespace.UID != "" && namespace.Labels["access.olares.io/network-uid"] == string(namespace.UID) &&
-		namespace.Annotations["access.olares.io/network-installation"] != "" {
+		namespace.Annotations["access.olares.io/network-installation"] != "" && namespace.Annotations["access.olares.io/network-role"] != "peer" {
 		return ctrl.Result{}, nil
 	}
 	if err := r.reconcileNetworkPolicy(ctx, namespace); err != nil {

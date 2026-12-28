@@ -1,0 +1,45 @@
+package mesh
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"strings"
+
+	"github.com/beclab/Olares/framework/app-service/pkg/constants"
+	core "k8s.io/api/core/v1"
+	rbac "k8s.io/api/rbac/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+)
+
+func ReleaseNamespace(name string) bool {
+	return name != "" && name != "default" && !strings.HasPrefix(name, "os-") && !strings.HasPrefix(name, "user-") && !strings.HasPrefix(name, "kube-") && !strings.HasPrefix(name, "kubesphere-") && name != "kubekey-system"
+}
+
+// Helm stores release history in Secrets. Bind that access locally, never
+// through the app-service ClusterRole, and never replace a foreign binding.
+func BindRelease(ctx context.Context, c client.Client, ns *core.Namespace, app, owner string) error {
+	const role = "olares-application-releases"
+	tenant := ns.Name == "user-space-"+owner && ns.Labels["bytetrade.io/ns-owner"] == owner && ns.Annotations["access.olares.io/owner-uid"] != "" && ns.Annotations["access.olares.io/runtime-tenant"] != ""
+	application := ReleaseNamespace(ns.Name) && app != "" && ns.Labels[constants.ApplicationNameLabel] == app && ns.Labels[constants.ApplicationInstallUserLabel] == owner
+	if owner == "" || ns.UID == "" || ns.DeletionTimestamp != nil || !application && !tenant || ns.Labels["bytetrade.io/ns-owner"] != "" && ns.Labels["bytetrade.io/ns-owner"] != owner {
+		return errors.New("unverified release namespace")
+	}
+	want := rbac.RoleBinding{ObjectMeta: meta.ObjectMeta{Name: role, Namespace: ns.Name, Annotations: map[string]string{"access.olares.io/namespace-uid": string(ns.UID)}},
+		RoleRef:  rbac.RoleRef{APIGroup: rbac.GroupName, Kind: "ClusterRole", Name: role},
+		Subjects: []rbac.Subject{{Kind: "ServiceAccount", Namespace: "os-framework", Name: "app-service"}}}
+	var live rbac.RoleBinding
+	err := c.Get(ctx, client.ObjectKeyFromObject(&want), &live)
+	if apierrors.IsNotFound(err) {
+		return c.Create(ctx, &want)
+	}
+	if err != nil {
+		return err
+	}
+	if live.DeletionTimestamp != nil || live.Annotations["access.olares.io/namespace-uid"] != string(ns.UID) || live.RoleRef != want.RoleRef || !slices.Equal(live.Subjects, want.Subjects) {
+		return errors.New("conflicting release binding")
+	}
+	return nil
+}

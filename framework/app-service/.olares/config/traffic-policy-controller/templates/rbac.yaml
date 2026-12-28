@@ -151,3 +151,47 @@ rules:
     resources: [httproutes]
     verbs: [get, list, create, delete]
 {{- end }}
+
+{{- if .Values.accessMode }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: access-registrar, namespace: os-app-access}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: access-registrar}
+subjects:
+  - {kind: ServiceAccount, name: access-registrar, namespace: os-app-access}
+{{- end }}
+
+{{- if and .Values.accessMode .Values.entryNamespace }}
+{{- $ns := .Values.entryNamespace }}
+{{- if or (gt (len $ns) 63) (not (regexMatch "^user-space-[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $ns)) }}{{ fail "invalid entry namespace" }}{{ end }}
+{{- range $scope := list "os-app-access" "os-framework" $ns }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: olares-entry-enrollment, namespace: {{ $scope }}}
+rules:
+  {{- if eq $scope "os-app-access" }}
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [entry-{{ $ns }}]
+    verbs: [update]
+  {{- else if eq $scope "os-framework" }}
+  - apiGroups: [gateway.networking.k8s.io]
+    resources: [referencegrants]
+    resourceNames: [entry-auth-{{ $ns }}]
+    verbs: [get]
+  {{- else }}
+  - apiGroups: [gateway.olares.io]
+    resources: [sharedrouteregistries]
+    verbs: [get]
+  {{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: olares-entry-enrollment, namespace: {{ $scope }}}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: olares-entry-enrollment}
+subjects:
+  - {kind: ServiceAccount, name: olares-traffic-policy-controller, namespace: os-app-access}
+{{- end }}
+{{- end }}

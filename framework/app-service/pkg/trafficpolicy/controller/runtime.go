@@ -21,6 +21,8 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -110,6 +112,9 @@ func (c *Controller) affected(ctx context.Context, obj client.Object) []reconcil
 	for i := range plans.Items {
 		requests = append(requests, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(&plans.Items[i])})
 	}
+	if ns, ok := obj.(*core.Namespace); ok && ns.Annotations[RuntimeTenant] != "" {
+		requests = append(requests, reconcile.Request{NamespacedName: client.ObjectKey{Namespace: Control, Name: prefix + "os-protected"}})
+	}
 	return requests
 }
 
@@ -162,6 +167,30 @@ func Run(ctx context.Context, cfg *rest.Config, installation, account types.UID)
 		live, err := client.New(cfg, client.Options{Scheme: sc})
 		if err != nil {
 			return err
+		}
+		k, err := kubernetes.NewForConfig(cfg)
+		if err != nil {
+			return err
+		}
+		d, err := dynamic.NewForConfig(cfg)
+		if err != nil {
+			return err
+		}
+		c.activation = func(ctx context.Context, in network.Inputs, open bool) (bool, error) {
+			var user iam.User
+			if err := live.Get(ctx, client.ObjectKey{Name: in.Target.Owner}, &user); err != nil {
+				return false, err
+			}
+			if user.UID == "" || user.DeletionTimestamp != nil {
+				return false, errors.New("invalid activation owner")
+			}
+			if user.Annotations["bytetrade.io/wizard-status"] == "completed" {
+				return false, nil
+			}
+			return network.SyncWizard(ctx, k, d, in, installation, user.UID, open)
+		}
+		c.enroll = func(ctx context.Context, t network.Binding) error {
+			return routecontrol.EnrollSystem(ctx, live, t.Namespace, installation, t.Owner)
 		}
 		c.stage = func(ctx context.Context, cm *core.ConfigMap) error {
 			return routecontrol.StagePrivate(ctx, live, cm, installation)
