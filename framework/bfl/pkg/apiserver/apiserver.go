@@ -58,6 +58,9 @@ func (s *APIServer) initFetchKsJwtKey() error {
 		return err
 	}
 	jwtSecretKey := secret.Data["lldap-jwt-secret"]
+	if len(jwtSecretKey) == 0 {
+		return errors.New("missing activation token signing key")
+	}
 	constants.KubeSphereJwtKey = jwtSecretKey
 	return nil
 }
@@ -76,7 +79,8 @@ func (s *APIServer) PrepareRun() error {
 
 		chain.ProcessFilter(req, resp)
 	})
-	s.container.Filter(authenticate)
+	s.container.Filter(crossSite)
+	s.container.Filter(s.authenticate)
 
 	s.container.Router(restful.CurlyRouter{})
 

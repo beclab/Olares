@@ -44,6 +44,7 @@ type TerminusInfo struct {
 }
 
 type OlaresInfo struct {
+	NetworkError       string                 `json:"networkError,omitempty"`
 	OlaresID           string                 `json:"olaresId"`
 	WizardStatus       constants.WizardStatus `json:"wizardStatus"`
 	EnableReverseProxy bool                   `json:"enableReverseProxy"`

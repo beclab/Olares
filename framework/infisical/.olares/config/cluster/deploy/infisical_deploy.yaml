@@ -8,6 +8,22 @@
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 rules:
+- apiGroups: ["authentication.k8s.io"]
+  resources: ["tokenreviews"]
+  verbs: ["create"]
+- apiGroups: [""]
+  resources: ["namespaces", "pods"]
+  verbs: ["get"]
+- apiGroups: ["apps"]
+  resources: ["replicasets"]
+  verbs: ["get"]
+- apiGroups: ["apps"]
+  resources: ["deployments"]
+  resourceNames: ["olares-app-deployment", "tapr-sysevent"]
+  verbs: ["get"]
+- apiGroups: ["app.bytetrade.io"]
+  resources: ["applications"]
+  verbs: ["get"]
 - apiGroups:
   - "*"
   resources:
@@ -33,7 +49,7 @@ metadata:
   name: {{ $namespace }}:vault-rb
 subjects:
   - kind: ServiceAccount
-    namespace: {{ $namespace }} 
+    namespace: {{ $namespace }}
     name: infisical-sa
 roleRef:
   kind: ClusterRole
@@ -47,7 +63,7 @@ metadata:
   name: {{ $namespace }}:vault-ro-user-rb
 subjects:
   - kind: ServiceAccount
-    namespace: {{ $namespace }} 
+    namespace: {{ $namespace }}
     name: infisical-sa
 roleRef:
   kind: ClusterRole
@@ -84,7 +100,7 @@ spec:
   middleware: postgres
   postgreSQL:
     user: infisical_os_protected
-    password: 
+    password:
       valueFrom:
         secretKeyRef:
           key: postgres-passwords
@@ -181,7 +197,7 @@ spec:
             secretKeyRef:
               name: infisical-postgres
               key: postgres-passwords
-        
+
         - name: POSTGRES_USER
           value: infisical_os_protected
 
@@ -211,7 +227,7 @@ spec:
             secretKeyRef:
               name: infisical-postgres
               key: postgres-passwords
-        
+
         - name: POSTGRES_USER
           value: infisical_os_protected
 
@@ -269,7 +285,7 @@ spec:
           items:
           - key: nginx.conf
             path: nginx.conf
-   
+
 
 ---
 apiVersion: v1
@@ -420,3 +436,28 @@ spec:
   type: subscriber
   event: user.delete
   callback: http://infisical-service.{{ $namespace }}:8080/user/delete
+---
+# A ReferenceGrant is Service-wide. Expose only the meshed Settings listener.
+apiVersion: v1
+kind: Service
+metadata: {name: settings-secrets, namespace: os-protected}
+spec:
+  type: ClusterIP
+  selector: {app: infisical, linkerd.io/control-plane-ns: os-mesh}
+  ports:
+    - {name: http, port: 8080, targetPort: 8080, protocol: TCP, appProtocol: http}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: vault-enrollment, namespace: os-app-access}
+rules:
+  - apiGroups: [""]
+    resources: [configmaps]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: vault-enrollment, namespace: os-app-access}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: vault-enrollment}
+subjects:
+  - {kind: ServiceAccount, name: infisical-sa, namespace: os-protected}
