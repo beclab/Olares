@@ -1,0 +1,314 @@
+package trafficpolicy
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"maps"
+	"slices"
+	"time"
+
+	apps "k8s.io/api/apps/v1"
+	core "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/validation"
+	"k8s.io/apimachinery/pkg/util/wait"
+	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/kubernetes"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+)
+
+// The migration journal contains identities only. A restart never enrolls a
+// replacement credential or implicitly approves changes to legacy policies.
+func (r *Rollout) InventoryUpgrade(ctx context.Context, k kubernetes.Interface) error {
+	if r.uid == "" || r.userSpace == "" {
+		return fmt.Errorf("missing upgrade identity")
+	}
+	r.previous = map[string]map[string]string{}
+	configs := k.CoreV1().ConfigMaps(Namespace)
+	for _, ns := range append(r.EntryNamespaces(), "os-protected") {
+		receipt, err := configs.Get(ctx, "approved-network-"+ns, meta.GetOptions{})
+		if apierrors.IsNotFound(err) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		live, err := k.CoreV1().Namespaces().Get(ctx, ns, meta.GetOptions{})
+		if err != nil {
+			return err
+		}
+		if receipt.UID == "" || receipt.DeletionTimestamp != nil || receipt.Annotations[installation] != string(r.uid) || receipt.Annotations[namespaceUID] != string(live.UID) || live.UID == "" || receipt.Immutable == nil || !*receipt.Immutable {
+			return fmt.Errorf("unverified policy transfer for %s", ns)
+		}
+		r.previous[ns] = maps.Clone(receipt.Data)
+	}
+	pins, err := InventoryReplicas(ctx, k)
+	if err != nil {
+		return err
+	}
+	const name = "upgrade-caller-keys"
+	log, err := configs.Get(ctx, name, meta.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		var data []byte
+		data, err = json.Marshal(pins)
+		if err != nil {
+			return err
+		}
+		if err = r.record(ctx, k, name, nil, map[string]string{"replicas": string(data)}); err != nil {
+			return err
+		}
+		log, err = configs.Get(ctx, name, meta.GetOptions{})
+	}
+	if err != nil {
+		return err
+	}
+	if log.Annotations[installation] != string(r.uid) || log.DeletionTimestamp != nil || json.Unmarshal([]byte(log.Data["replicas"]), &r.replicas) != nil {
+		return fmt.Errorf("invalid credential inventory")
+	}
+	for _, p := range pins {
+		if !slices.Contains(r.replicas, p) {
+			return fmt.Errorf("caller credential changed during upgrade")
+		}
+	}
+	for _, p := range r.replicas {
+		if err := verifyReplicaGuard(ctx, k, p.Namespace); err != nil {
+			return err
+		}
+	}
+	r.upgrade = true
+	return nil
+}
+
+func (r *Rollout) FinishUpgrade(ctx context.Context, k kubernetes.Interface) error {
+	if !r.upgrade || r.uid == "" {
+		return fmt.Errorf("upgrade was not prepared")
+	}
+	for _, pin := range r.replicas {
+		control, e := k.CoreV1().Namespaces().Get(ctx, Namespace, meta.GetOptions{})
+		if e != nil {
+			return e
+		}
+		if control.UID != r.uid || control.DeletionTimestamp != nil {
+			return fmt.Errorf("upgrade context changed")
+		}
+		sts, e := k.AppsV1().StatefulSets(framework).Get(ctx, "app-service", meta.GetOptions{})
+		if e != nil {
+			return e
+		}
+		if sts.DeletionTimestamp != nil || sts.Status.ObservedGeneration != sts.Generation || sts.Status.CurrentRevision == "" || sts.Status.CurrentRevision != sts.Status.UpdateRevision || sts.Status.Replicas < 1 || sts.Status.Replicas != sts.Status.ReadyReplicas || sts.Status.Replicas != sts.Status.UpdatedReplicas ||
+			!slices.ContainsFunc(sts.Spec.Template.Spec.Containers, func(c core.Container) bool { return c.Name == "app-service" && c.Image == r.image }) {
+			return fmt.Errorf("legacy credential writer may still be running")
+		}
+		if e = RemoveReplica(ctx, k, pin); e != nil {
+			return e
+		}
+	}
+	live, err := InventoryReplicas(ctx, k)
+	if err != nil {
+		return err
+	}
+	if len(live) != 0 {
+		return fmt.Errorf("caller key inventory not empty")
+	}
+	return nil
+}
+
+func (r *Rollout) UpgradeProxy(ctx context.Context, k kubernetes.Interface) error {
+	if !r.upgrade || r.l4 == "" {
+		return fmt.Errorf("missing verified proxy image")
+	}
+	api := k.AppsV1().Deployments("os-network")
+	dep, err := api.Get(ctx, "l4-bfl-proxy", meta.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if dep.UID == "" || dep.DeletionTimestamp != nil {
+		return fmt.Errorf("invalid proxy deployment")
+	}
+	for i, c := range dep.Spec.Template.Spec.Containers {
+		if c.Name != "proxy" {
+			continue
+		}
+		if c.Image == r.l4 {
+			return nil
+		}
+		dep.Spec.Template.Spec.Containers[i].Image = r.l4
+		_, err = api.Update(ctx, dep, meta.UpdateOptions{})
+		return err
+	}
+	return fmt.Errorf("missing L4 proxy container")
+}
+
+// Read both namespace generations and the reference in the control namespace.
+// This operation never patches a tenant UID onto a shared namespace.
+func BindUpgradeTenant(ctx context.Context, c client.Reader, name string, uid types.UID, bfl *apps.StatefulSet) error {
+	if uid == "" || len(validation.IsDNS1123Label(name)) != 0 || bfl == nil || bfl.UID == "" || bfl.DeletionTimestamp != nil || bfl.Name != "bfl" || bfl.Namespace != "user-space-"+name || bfl.Annotations["username"] != name || bfl.Annotations["meta.helm.sh/release-name"] != "launcher-"+name || bfl.Annotations["meta.helm.sh/release-namespace"] != bfl.Namespace {
+		return fmt.Errorf("unverified tenant launcher")
+	}
+	var account unstructured.Unstructured
+	account.SetGroupVersionKind(users.GroupVersion().WithKind("User"))
+	if err := c.Get(ctx, client.ObjectKey{Name: name}, &account); err != nil {
+		return err
+	}
+	if account.GetUID() != uid || account.GetDeletionTimestamp() != nil {
+		return fmt.Errorf("tenant was replaced")
+	}
+	var control core.Namespace
+	if err := c.Get(ctx, client.ObjectKey{Name: Namespace}, &control); err != nil {
+		return err
+	}
+	var receipt core.ConfigMap
+	if err := c.Get(ctx, client.ObjectKey{Namespace: Namespace, Name: "entry-" + bfl.Namespace}, &receipt); err != nil {
+		return err
+	}
+	if control.UID == "" || control.DeletionTimestamp != nil || receipt.UID == "" || receipt.DeletionTimestamp != nil || receipt.Annotations[installation] != string(control.UID) || receipt.Annotations[ownerUID] != string(uid) {
+		return fmt.Errorf("unverified tenant enrollment")
+	}
+	for n, kind := range map[string]string{bfl.Namespace: "user-space", "user-system-" + name: "user-internal"} {
+		var ns core.Namespace
+		if err := c.Get(ctx, client.ObjectKey{Name: n}, &ns); err != nil {
+			return err
+		}
+		if ns.UID == "" || ns.DeletionTimestamp != nil || ns.Status.Phase != core.NamespaceActive || ns.Labels["bytetrade.io/ns-owner"] != name || ns.Labels["bytetrade.io/ns-type"] != kind ||
+			n == bfl.Namespace && (ns.Annotations[installation] != string(control.UID) || receipt.Annotations[namespaceUID] != string(ns.UID)) {
+			return fmt.Errorf("unverified namespace %s", n)
+		}
+	}
+	return nil
+}
+
+func WaitForTenantUpgrade(ctx context.Context, c client.Reader, user string, uid types.UID) error {
+	ns := "user-space-" + user
+	return wait.PollUntilContextCancel(ctx, 2*time.Second, true, func(ctx context.Context) (bool, error) {
+		var bfl apps.StatefulSet
+		if err := c.Get(ctx, client.ObjectKey{Namespace: ns, Name: "bfl"}, &bfl); err != nil {
+			return false, err
+		}
+		if err := BindUpgradeTenant(ctx, c, user, uid, &bfl); err != nil {
+			return false, err
+		}
+		if bfl.Generation < 1 || bfl.Status.ObservedGeneration != bfl.Generation || bfl.Status.ReadyReplicas == 0 || bfl.Status.ReadyReplicas != bfl.Status.Replicas || bfl.Status.UpdatedReplicas != bfl.Status.Replicas {
+			return false, nil
+		}
+		var receipt core.ConfigMap
+		if err := c.Get(ctx, client.ObjectKey{Namespace: Namespace, Name: "entry-" + ns}, &receipt); err != nil {
+			return false, err
+		}
+		for _, name := range []string{"sys-auth", "sys-desktop", "sys-settings", "sys-market", "sys-files", "sys-headscale", "sys-vault"} {
+			var reg unstructured.Unstructured
+			reg.SetGroupVersionKind(schema.GroupVersionKind{Group: "gateway.olares.io", Version: "v1alpha1", Kind: "SharedRouteRegistry"})
+			if err := c.Get(ctx, client.ObjectKey{Namespace: ns, Name: name}, &reg); err != nil {
+				return false, ignoreMissing(err)
+			}
+			if !entryCurrent(&reg, &receipt, uid) {
+				return false, nil
+			}
+		}
+		return true, nil
+	})
+}
+
+func entryCurrent(o *unstructured.Unstructured, receipt *core.ConfigMap, uid types.UID) bool {
+	var b struct {
+		OwnerUID, NamespaceUID, ServiceUID types.UID
+		Generation                         int64
+	}
+	gen, _, _ := unstructured.NestedInt64(o.Object, "status", "observedGeneration")
+	route, _, _ := unstructured.NestedString(o.Object, "status", "httpRouteName")
+	if o.GetUID() == "" || o.GetDeletionTimestamp() != nil || gen < 1 || gen != o.GetGeneration() || route != o.GetName() || receipt.Data["registry."+route] != string(o.GetUID()) || json.Unmarshal([]byte(receipt.Data[string(o.GetUID())]), &b) != nil || b.OwnerUID != uid || string(b.NamespaceUID) != receipt.Annotations[namespaceUID] || b.NamespaceUID == "" || b.ServiceUID == "" || b.Generation != gen {
+		return false
+	}
+	conditions, _, _ := unstructured.NestedSlice(o.Object, "status", "conditions")
+	for _, raw := range conditions {
+		cond, _ := raw.(map[string]any)
+		if cond["type"] == "Ready" {
+			return cond["status"] == "True" && cond["reason"] == "Reconciled" && cond["observedGeneration"] == gen
+		}
+	}
+	return false
+}
+
+func (r *Rollout) EntryNamespaces() []string {
+	if len(r.tenants) == 0 {
+		return []string{r.userSpace}
+	}
+	return slices.Sorted(maps.Keys(r.tenants))
+}
+
+// Use the same tenant list as the upgrade pipeline. Do not extend trust to
+// namespaces discovered by label, or silently skip an unverified launcher.
+func (r *Rollout) VerifyUpgradeTenants(ctx context.Context, k kubernetes.Interface, d dynamic.Interface, usersByName map[string]types.UID) error {
+	found := map[string]types.UID{}
+	for name, uid := range usersByName {
+		ns := "user-space-" + name
+		if uid == "" || name == "" || len(validation.IsDNS1123Label("user-system-"+name)) != 0 {
+			return fmt.Errorf("invalid upgrade identity")
+		}
+		u, e := d.Resource(users).Get(ctx, name, meta.GetOptions{})
+		if e != nil {
+			return e
+		}
+		if u.GetUID() != uid || u.GetDeletionTimestamp() != nil {
+			return fmt.Errorf("tenant changed before handoff")
+		}
+		bfl, e := k.AppsV1().StatefulSets(ns).Get(ctx, "bfl", meta.GetOptions{})
+		if e != nil {
+			return e
+		}
+		if bfl.DeletionTimestamp != nil || bfl.UID == "" || bfl.Annotations["username"] != name || bfl.Annotations["meta.helm.sh/release-name"] != "launcher-"+name || bfl.Annotations["meta.helm.sh/release-namespace"] != ns {
+			return fmt.Errorf("untrusted launcher for %s", name)
+		}
+		// Do not redeclare a live runtime grant in the Helm release or
+		// introduce a duplicate source into the protected network plan.
+		if ns != r.userSpace {
+			space, err := k.CoreV1().Namespaces().Get(ctx, ns, meta.GetOptions{})
+			if err != nil {
+				return err
+			}
+			if space.Annotations[runtimeTenant] != "" {
+				if err = r.verifyRuntimeSpace(ctx, k, space, uid); err != nil {
+					return err
+				}
+				continue
+			}
+		}
+		found[ns] = uid
+	}
+	if found[r.userSpace] != r.owner || r.owner == "" {
+		return fmt.Errorf("missing administrator")
+	}
+	r.tenants = found
+	return nil
+}
+
+const runtimeTenant = "access.olares.io/runtime-tenant"
+
+func (r *Rollout) verifyRuntimeSpace(ctx context.Context, k kubernetes.Interface, space *core.Namespace, owner types.UID) error {
+	if r.uid == "" || owner == "" || space.UID == "" || space.DeletionTimestamp != nil || space.Status.Phase != core.NamespaceActive ||
+		space.Annotations[runtimeTenant] != string(r.uid) || space.Annotations[installation] != string(r.uid) || space.Annotations[ownerUID] != string(owner) ||
+		space.Labels[scope] != string(space.UID) || space.Name != "user-space-"+space.Labels["bytetrade.io/ns-owner"] || space.Labels["gateway.olares.io/entry-enabled"] != "true" {
+		return fmt.Errorf("runtime tenant changed: %s", space.Name)
+	}
+	ref := meta.OwnerReference{APIVersion: "v1", Kind: "Namespace", Name: space.Name, UID: space.UID}
+	for _, prefix := range []string{"network-", "entry-"} {
+		record, err := k.CoreV1().ConfigMaps(Namespace).Get(ctx, prefix+space.Name, meta.GetOptions{})
+		if err != nil {
+			return err
+		}
+		if record.UID == "" || record.DeletionTimestamp != nil || record.Annotations[installation] != string(r.uid) || record.Annotations[ownerUID] != string(owner) ||
+			len(record.OwnerReferences) != 1 || record.OwnerReferences[0] != ref ||
+			prefix == "entry-" && record.Annotations[namespaceUID] != string(space.UID) ||
+			prefix == "network-" && record.Labels[runtimeTenant] != string(r.uid) {
+			return fmt.Errorf("unverified runtime registration: %s", record.Name)
+		}
+	}
+	return r.Wait(ctx, k, space.Name, space.UID)
+}

@@ -130,8 +130,9 @@ func (r *Rollout) scopeSpace(ctx context.Context, k kubernetes.Interface, name, 
 	if err != nil {
 		return err
 	}
-	if ns.UID == "" || ns.DeletionTimestamp != nil || ns.Status.Phase != core.NamespaceActive || ns.Annotations["meta.helm.sh/release-name"] != "settings" ||
-		ns.Annotations["meta.helm.sh/release-namespace"] != "default" || ns.Labels["bytetrade.io/ns-owner"] != owner || owner != "" && (ns.Name != "user-space-"+owner || ns.Annotations["kubesphere.io/creator"] != owner || ns.Labels["bytetrade.io/ns-type"] != "user-space") {
+	fromSettings := ns.Annotations["meta.helm.sh/release-name"] == "settings" && ns.Annotations["meta.helm.sh/release-namespace"] == "default"
+	trustedTenant := owner != "" && r.upgrade && r.tenants[name] != "" && name != r.userSpace
+	if ns.UID == "" || ns.DeletionTimestamp != nil || ns.Status.Phase != core.NamespaceActive || (!fromSettings && !trustedTenant) || ns.Labels["bytetrade.io/ns-owner"] != owner || owner != "" && (ns.Name != "user-space-"+owner || !trustedTenant && ns.Annotations["kubesphere.io/creator"] != owner || ns.Labels["bytetrade.io/ns-type"] != "user-space") {
 		return fmt.Errorf("unexpected settings namespace %s", name)
 	}
 	role := ""
@@ -229,30 +230,64 @@ func (r *Rollout) Start(ctx context.Context, k kubernetes.Interface, user, local
 		return err
 	}
 	r.sources = map[string]types.UID{}
-	space := "user-space-" + user
-	for _, name := range []string{framework, "os-platform", "os-network", "os-gateway", "os-mesh", "os-protected", space} {
-		owner := ""
-		if name == space {
-			owner = user
-		}
-		if err := r.scopeSpace(ctx, k, name, owner, name != space && name != "os-protected"); err != nil {
+	if r.userSpace != "user-space-"+user {
+		return fmt.Errorf("owner changed during handoff")
+	}
+	const protected = "os-protected"
+	for _, name := range []string{framework, "os-platform", "os-network", "os-gateway", "os-mesh", protected} {
+		if err := r.scopeSpace(ctx, k, name, "", name != protected); err != nil {
 			return err
 		}
 	}
-	if err := r.record(ctx, k, "entry-"+space, map[string]string{ownerUID: string(r.owner), namespaceUID: string(r.sources[space])}, nil); err != nil {
-		return err
+	spaces := r.EntryNamespaces()
+	for _, name := range spaces {
+		if err := r.scopeSpace(ctx, k, name, strings.TrimPrefix(name, "user-space-"), false); err != nil {
+			return err
+		}
 	}
 	source := func(ns string, keys ...string) Source {
-		o := ""
-		if ns == space {
-			o = user
+		owner := ""
+		if strings.HasPrefix(ns, "user-space-") {
+			owner = strings.TrimPrefix(ns, "user-space-")
 		}
-		return Source{Namespace: ns, UID: r.sources[ns], Owner: o, Services: keys}
+		return Source{Namespace: ns, UID: r.sources[ns], Owner: owner, Services: keys}
 	}
-	// Inventory references may be cyclic. Publish both before waiting for readback.
-	if err := r.Transfer(ctx, k, space, Plan{UID: r.sources[space], Owner: user, State: 2, Wizard: wizard, Dependencies: []Source{source("os-gateway", "mesh-inbound"), source(framework, "mesh-inbound"), source(space, "mesh-inbound")}}); err != nil {
+	dependencies := []Source{source(framework, "integration-files", "integration-backup", "infisical-events"), source(protected, "infisical-integration"), source("os-gateway", "infisical-gateway")}
+	// Inventory references can be cyclic. Publish all before readback.
+	for _, space := range spaces {
+		id := r.tenants[space]
+		var target *Bootstrap
+		if space == r.userSpace {
+			id = r.owner
+			target = wizard
+		}
+		if id == "" {
+			return fmt.Errorf("missing tenant identity")
+		}
+		if err := r.record(ctx, k, "entry-"+space, map[string]string{ownerUID: string(id), namespaceUID: string(r.sources[space])}, nil); err != nil {
+			return err
+		}
+		plan := Plan{Previous: r.previous[space], UID: r.sources[space], Owner: strings.TrimPrefix(space, "user-space-"), State: 2, Wizard: target, Dependencies: []Source{source("os-gateway", "mesh-inbound"), source(framework, "mesh-inbound"), source(space, "mesh-inbound")}}
+		if err := r.Transfer(ctx, k, space, plan); err != nil {
+			return err
+		}
+		if err := r.enableEntry(ctx, k, space); err != nil {
+			return err
+		}
+		dependencies = append(dependencies, source(space, "integration-bfl", "infisical-desktop"))
+	}
+	if err := r.Transfer(ctx, k, protected, Plan{Previous: r.previous[protected], UID: r.sources[protected], State: 2, Dependencies: dependencies}); err != nil {
 		return err
 	}
+	for _, ns := range append(spaces, protected) {
+		if err := r.Wait(ctx, k, ns, r.sources[ns]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (r *Rollout) enableEntry(ctx context.Context, k kubernetes.Interface, space string) error {
 	ns, err := k.CoreV1().Namespaces().Get(ctx, space, meta.GetOptions{})
 	if err != nil {
 		return err
@@ -267,15 +302,6 @@ func (r *Rollout) Start(ctx context.Context, k kubernetes.Interface, user, local
 			return err
 		}
 	}
-	const protected = "os-protected"
-	if err := r.Transfer(ctx, k, protected, Plan{UID: r.sources[protected], State: 2, Dependencies: []Source{source(framework, "integration-files", "integration-backup", "infisical-events"), source(protected, "infisical-integration"), source("os-gateway", "infisical-gateway"), source(space, "integration-bfl", "infisical-desktop")}}); err != nil {
-		return err
-	}
-	for _, ns := range []string{space, protected} {
-		if err := r.Wait(ctx, k, ns, r.sources[ns]); err != nil {
-			return err
-		}
-	}
 	return nil
 }
 func (r *Rollout) Platform(ctx context.Context, k kubernetes.Interface, root string, fresh bool, values map[string]any) error {
@@ -285,7 +311,7 @@ func (r *Rollout) Platform(ctx context.Context, k kubernetes.Interface, root str
 	}
 	values["trafficMiddleware"] = true
 	values["citusAdminUID"] = string(id)
-	values["traffic"] = map[string]any{"entryNamespace": r.userSpace, "accessMode": "manual", "entryMTLS": true, "verifyUsers": true, "installationUID": string(r.uid), "sharedJWKSUID": string(r.key), "receiverImage": r.image, "l4Image": r.l4}
+	values["traffic"] = map[string]any{"entryNamespaces": r.EntryNamespaces(), "accessMode": "manual", "entryMTLS": true, "verifyUsers": true, "installationUID": string(r.uid), "sharedJWKSUID": string(r.key), "receiverImage": r.image, "l4Image": r.l4}
 	return nil
 }
 func (r *Rollout) WaitMiddleware(ctx context.Context, k kubernetes.Interface) error {

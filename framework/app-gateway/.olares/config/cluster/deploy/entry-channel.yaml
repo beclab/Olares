@@ -215,8 +215,8 @@ roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: olares-l
 subjects: [{kind: ServiceAccount, namespace: os-network, name: l4-bfl-proxy}]
 {{- end }}
 
-{{- if and (default dict .Values.traffic).entryMTLS (default dict .Values.traffic).entryNamespace }}
-{{- $ns := .Values.traffic.entryNamespace }}
+{{- if (default dict .Values.traffic).entryMTLS }}
+{{- range $ns := .Values.traffic.entryNamespaces }}
 {{- if or (gt (len $ns) 63) (not (regexMatch "^user-space-[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $ns)) }}{{ fail "invalid entry namespace" }}{{ end }}
 ---
 apiVersion: gateway.networking.k8s.io/v1beta1
@@ -225,11 +225,12 @@ metadata:
   name: entry-auth-{{ $ns }}
   namespace: os-framework
   annotations:
-    access.olares.io/network-installation: {{ .Values.traffic.installationUID | quote }}
+    access.olares.io/network-installation: {{ $.Values.traffic.installationUID | quote }}
 spec:
   from:
     - {group: gateway.networking.k8s.io, kind: HTTPRoute, namespace: {{ $ns }}}
     - {group: gateway.envoyproxy.io, kind: SecurityPolicy, namespace: {{ $ns }}}
   to:
     - {group: "", kind: Service, name: authelia-backend}
+{{- end }}
 {{- end }}

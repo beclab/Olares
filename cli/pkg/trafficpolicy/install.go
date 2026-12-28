@@ -26,6 +26,10 @@ const (
 var imageDigest = regexp.MustCompile(`^sha256:[a-f0-9]{64}$`)
 
 type Rollout struct {
+	tenants      map[string]types.UID
+	upgrade      bool
+	replicas     []ReplicaPin
+	previous     map[string]map[string]string
 	userSpace    string
 	uid, account types.UID
 	image        string

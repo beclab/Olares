@@ -162,14 +162,14 @@ subjects:
   - {kind: ServiceAccount, name: access-registrar, namespace: os-app-access}
 {{- end }}
 
-{{- if and .Values.accessMode .Values.entryNamespace }}
-{{- $ns := .Values.entryNamespace }}
+{{- if .Values.accessMode }}
+{{- range $ns := .Values.entryNamespaces }}
 {{- if or (gt (len $ns) 63) (not (regexMatch "^user-space-[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $ns)) }}{{ fail "invalid entry namespace" }}{{ end }}
 {{- range $scope := list "os-app-access" "os-framework" $ns }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
-metadata: {name: olares-entry-enrollment, namespace: {{ $scope }}}
+metadata: {name: olares-entry-{{ $ns }}, namespace: {{ $scope }}}
 rules:
   {{- if eq $scope "os-app-access" }}
   - apiGroups: [""]
@@ -189,9 +189,10 @@ rules:
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
-metadata: {name: olares-entry-enrollment, namespace: {{ $scope }}}
-roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: olares-entry-enrollment}
+metadata: {name: olares-entry-{{ $ns }}, namespace: {{ $scope }}}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: olares-entry-{{ $ns }}}
 subjects:
   - {kind: ServiceAccount, name: olares-traffic-policy-controller, namespace: os-app-access}
+{{- end }}
 {{- end }}
 {{- end }}

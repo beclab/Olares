@@ -511,11 +511,19 @@ func regenerateKubeFilesOnControlNode() []task.Interface {
 }
 
 type upgradeL4BFLProxy struct {
+	Mesh bool
 	common.KubeAction
 	Tag string
 }
 
 func (u *upgradeL4BFLProxy) Execute(runtime connector.Runtime) error {
+	if u.Mesh {
+		if enabled, err := meshRelease(runtime); err != nil {
+			return err
+		} else if enabled {
+			return upgradeMeshProxy(u.PipelineCache)
+		}
+	}
 	kube, err := kubeClientFromRuntime()
 	if err != nil {
 		return errors.Wrap(errors.WithStack(err), "failed to create kubernetes client")

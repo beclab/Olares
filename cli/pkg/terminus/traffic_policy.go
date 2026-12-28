@@ -16,6 +16,7 @@ import (
 	policy "github.com/beclab/Olares/cli/pkg/trafficpolicy"
 	"github.com/beclab/Olares/cli/pkg/utils"
 	"helm.sh/helm/v3/pkg/chart/loader"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -25,6 +26,8 @@ type InstallTrafficPolicyModule struct {
 	common.KubeModule
 }
 type InstallTrafficPolicy struct {
+	UpgradeOwner string
+	Tenants      map[string]types.UID
 	common.KubeAction
 }
 
@@ -58,14 +61,18 @@ func (t *InstallTrafficPolicy) Execute(runtime connector.Runtime) error {
 	if err != nil {
 		return err
 	}
-	if t.KubeConf == nil || t.KubeConf.Arg == nil || t.KubeConf.Arg.User == nil {
+	owner := t.UpgradeOwner
+	if owner == "" && t.KubeConf != nil && t.KubeConf.Arg != nil && t.KubeConf.Arg.User != nil {
+		owner = t.KubeConf.Arg.User.UserName
+	}
+	if owner == "" {
 		return fmt.Errorf("missing installer account")
 	}
 	d, err := dynamic.NewForConfig(cfg)
 	if err != nil {
 		return err
 	}
-	installer, err := rollout.Configure(ctx, k, d, chart, t.KubeConf.Arg.User.UserName, runtime.GetSystemInfo().GetLocalIp())
+	installer, err := rollout.Configure(ctx, k, d, chart, owner, runtime.GetSystemInfo().GetLocalIp())
 	if err != nil {
 		return err
 	}
@@ -75,12 +82,22 @@ func (t *InstallTrafficPolicy) Execute(runtime connector.Runtime) error {
 	}
 	values := rollout.Values()
 	values["accessMode"] = "manual"
-	values["entryNamespace"] = "user-space-" + t.KubeConf.Arg.User.UserName
+	if t.UpgradeOwner != "" {
+		if err = rollout.VerifyUpgradeTenants(ctx, k, d, t.Tenants); err != nil {
+			return err
+		}
+	}
+	values["entryNamespaces"] = rollout.EntryNamespaces()
 	values["helmInstaller"] = installer
 	if err = publishOnce(ctx, config, settings, policy.Chart, chartPath, policy.Namespace, values); err != nil {
 		return err
 	}
-	if err = rollout.Start(ctx, k, t.KubeConf.Arg.User.UserName, runtime.GetSystemInfo().GetLocalIp()); err != nil {
+	if t.UpgradeOwner != "" {
+		if err = rollout.InventoryUpgrade(ctx, k); err != nil {
+			return err
+		}
+	}
+	if err = rollout.Start(ctx, k, owner, runtime.GetSystemInfo().GetLocalIp()); err != nil {
 		return err
 	}
 	t.PipelineCache.Set(policy.Name, rollout)

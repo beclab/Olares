@@ -245,12 +245,12 @@ func (c *Controller) Reconcile(ctx context.Context, req reconcile.Request) (resu
 	if activationErr != nil {
 		return result, activationErr
 	}
-	if inv.Wizard != nil && c.enroll != nil && target.Namespace.Labels["gateway.olares.io/entry-enabled"] == "true" {
+	if target.Owner != "" && c.enroll != nil && target.Namespace.Labels["gateway.olares.io/entry-enabled"] == "true" {
 		if err := c.enroll(ctx, target); err != nil {
 			return result, err
 		}
 	}
-	if inv.Wizard != nil {
+	if inv.Wizard != nil || target.Owner != "" && target.Namespace.Labels["gateway.olares.io/entry-enabled"] == "true" {
 		return reconcile.Result{RequeueAfter: 10 * time.Second}, nil
 	}
 	return reconcile.Result{RequeueAfter: time.Minute}, nil
