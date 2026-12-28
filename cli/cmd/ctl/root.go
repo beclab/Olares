@@ -10,6 +10,7 @@ import (
 	"github.com/beclab/Olares/cli/cmd/ctl/chart"
 	"github.com/beclab/Olares/cli/cmd/ctl/cluster"
 	"github.com/beclab/Olares/cli/cmd/ctl/dashboard"
+	"github.com/beclab/Olares/cli/cmd/ctl/desktop"
 	"github.com/beclab/Olares/cli/cmd/ctl/disk"
 	"github.com/beclab/Olares/cli/cmd/ctl/doctor"
 	"github.com/beclab/Olares/cli/cmd/ctl/files"
@@ -102,7 +103,7 @@ func NewDefaultCommand() *cobra.Command {
 		"profile name or olaresId to use for this command (does not change the current profile)")
 
 	// OLARES_CLI_REMOTE_ONLY=1 hides host-side verbs (install, upgrade, node,
-	// os, gpu, disk, wizard, user, osinfo, amdgpu) that require an Olares host
+	// os, gpu, disk, desktop, wizard, user, osinfo, amdgpu) that require an Olares host
 	// filesystem (~/.olares/versions/<v>/...) laid down by the install wizard.
 	// The npm distribution sets this from its Node shim (cli/npm/bin/olares-cli.js)
 	// so `npx @olares/cli` never exposes those verbs to remote/agent users.
@@ -119,6 +120,7 @@ func NewDefaultCommand() *cobra.Command {
 		cmds.AddCommand(user.NewUserCommand())
 		cmds.AddCommand(wizard.NewWizardCommand())
 		cmds.AddCommand(disk.NewDiskCommand())
+		cmds.AddCommand(desktop.NewDesktopCommand())
 	}
 
 	// Always-on: developer utilities (chart, preinstall) + remote/agent verbs
