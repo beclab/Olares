@@ -13,6 +13,7 @@ import (
 	"github.com/beclab/Olares/cli/pkg/core/cache"
 	"github.com/beclab/Olares/cli/pkg/core/connector"
 	"github.com/beclab/Olares/cli/pkg/core/task"
+	"github.com/beclab/Olares/cli/pkg/internal/meshimage"
 	policy "github.com/beclab/Olares/cli/pkg/trafficpolicy"
 	"github.com/beclab/Olares/cli/pkg/utils"
 	"helm.sh/helm/v3/pkg/chart/loader"
@@ -53,7 +54,7 @@ func (t *InstallTrafficPolicy) Execute(runtime connector.Runtime) error {
 	if err != nil {
 		return fmt.Errorf("load traffic policy chart: %w", err)
 	}
-	image := "beclab/app-service@" + chart.Metadata.AppVersion
+	image := meshimage.Controller(chart.Metadata.AppVersion)
 	if err = policy.WaitPrerequisites(ctx, k); err != nil {
 		return err
 	}

@@ -30,6 +30,10 @@ type bundle struct {
 // Package validates the full release before replacing any previous output.
 // Keep untrusted declaration text outside templates, including strings with braces.
 func Package(root, dist string) error {
+	return packageChart(root, dist, nil)
+}
+
+func packageChart(root, dist string, pins map[string]string) error {
 	src := filepath.Join(root, "framework/app-service/.olares/config", chart)
 	raw, err := compile(root, src)
 	if err != nil {
@@ -63,6 +67,15 @@ func Package(root, dist string) error {
 		return err
 	}
 	data = fmt.Appendf(data, "\nannotations:\n  access.olares.io/bundle: \"%x\"\n", sha256.Sum256(raw))
+	if pins != nil {
+		const unpublished = `appVersion: "unpublished"`
+		if bytes.Count(data, []byte(unpublished)) != 1 {
+			return fmt.Errorf("unexpected controller chart version")
+		}
+		version := strings.TrimLeft(strings.TrimPrefix(pins["beclab/app-service"], "beclab/app-service"), ":@")
+		data = bytes.Replace(data, []byte(unpublished), []byte(fmt.Sprintf("appVersion: %q", version)), 1)
+		data = fmt.Appendf(data, "  access.olares.io/l4-image: %q\n", pins["beclab/l4-bfl-proxy"])
+	}
 	if err = os.WriteFile(file, data, 0644); err != nil {
 		return err
 	}

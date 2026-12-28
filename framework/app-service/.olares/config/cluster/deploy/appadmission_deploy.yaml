@@ -126,7 +126,7 @@ spec:
         - name: TRAFFIC_SHARED_JWKS_UID
           value: {{ required "missing shared key UID" .Values.traffic.sharedJWKSUID | quote }}
         - name: TRAFFIC_SHARED_OBSERVER_IMAGE
-          value: {{ required "missing receiver digest" .Values.traffic.receiverImage | quote }}
+          value: {{ required "missing receiver image" .Values.traffic.receiverImage | quote }}
         - name: TRAFFIC_GUARD_UID
           value: {{ required "missing access installation" .Values.traffic.installationUID | quote }}
         - name: TRAFFIC_ENTRY_UID
@@ -146,8 +146,6 @@ spec:
           value: "beclab/bluetooth-audio-proxy:0.1.2"
         - name: MESH_IN_AGENT_IMAGE
           value: "beclab/mesh-in-agent:1.30.9-r1"
-        - name: MESH_OUT_AGENT_IMAGE
-          value: "beclab/mesh-out-agent:1.30.0-r4"
         volumeMounts:
         - name: certs
           mountPath: /etc/certs

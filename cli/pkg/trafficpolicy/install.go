@@ -4,10 +4,9 @@ package trafficpolicy
 import (
 	"context"
 	"fmt"
-	"regexp"
-	"strings"
 	"time"
 
+	"github.com/beclab/Olares/cli/pkg/internal/meshimage"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -22,8 +21,6 @@ const (
 	installation = "access.olares.io/network-installation"
 	executorUID  = "access.olares.io/executor-uid"
 )
-
-var imageDigest = regexp.MustCompile(`^sha256:[a-f0-9]{64}$`)
 
 type Rollout struct {
 	tenants      map[string]types.UID
@@ -84,7 +81,7 @@ func WaitPrerequisites(ctx context.Context, k kubernetes.Interface) error {
 }
 
 func Prepare(ctx context.Context, k kubernetes.Interface, image string) (*Rollout, error) {
-	if !strings.HasPrefix(image, "beclab/app-service@") || !imageDigest.MatchString(strings.TrimPrefix(image, "beclab/app-service@")) {
+	if !meshimage.Valid("beclab/app-service", image) {
 		return nil, fmt.Errorf("unverified network image")
 	}
 	r := &Rollout{image: image}

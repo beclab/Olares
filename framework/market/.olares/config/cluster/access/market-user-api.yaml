@@ -6,11 +6,11 @@ metadata: {name: market-user-api, namespace: os-app-access}
 spec:
   target:
     namespace: os-framework
-    service: appstore-service
+    service: market-user
     serviceAccount: market-sa
     workloadRef: {apiVersion: apps/v1, kind: Deployment, name: market-deployment}
-    portName: user
-    port: 8191
+    portName: http
+    port: 81
     targetPort: 8191
   capabilities:
     - name: market-user-read-hash

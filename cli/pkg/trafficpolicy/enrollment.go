@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/beclab/Olares/cli/pkg/internal/meshimage"
 	"helm.sh/helm/v3/pkg/chart"
 	auth "k8s.io/api/authentication/v1"
 	core "k8s.io/api/core/v1"
@@ -51,7 +52,7 @@ func (r *Rollout) Configure(ctx context.Context, k kubernetes.Interface, d dynam
 		}
 	}
 	if len(r.bundle) == 0 || fmt.Sprintf("%x", sha256.Sum256(r.bundle)) != ch.Metadata.Annotations["access.olares.io/bundle"] ||
-		!strings.HasPrefix(r.l4, "beclab/l4-bfl-proxy@") || !imageDigest.MatchString(strings.TrimPrefix(r.l4, "beclab/l4-bfl-proxy@")) {
+		!meshimage.Valid("beclab/l4-bfl-proxy", r.l4) {
 		return "", fmt.Errorf("unverified entry package")
 	}
 	review, err := k.AuthenticationV1().SelfSubjectReviews().Create(ctx, &auth.SelfSubjectReview{}, meta.CreateOptions{})

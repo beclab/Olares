@@ -569,8 +569,10 @@ spec:
           value: "true"
         {{- end }}
         {{- $entryData := default dict $entry.data }}
-        {{- if not (regexMatch "^beclab/l4-bfl-proxy@sha256:[a-f0-9]{64}$" (default "" $entryData.proxyImage)) }}
-        {{- fail "L4 Entry requires the release image digest" }}
+        {{- $proxyImage := default "" $entryData.proxyImage }}
+        {{- if or (not (regexMatch "^beclab/l4-bfl-proxy(:[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}|@sha256:[a-f0-9]{64})$" $proxyImage))
+                  (eq $proxyImage "beclab/l4-bfl-proxy:latest" "beclab/l4-bfl-proxy:unpublished") }}
+        {{- fail "L4 Entry requires the release image reference" }}
         {{- end }}
         - name: TRAFFIC_BFL_LIST
           value: "true"
@@ -589,7 +591,7 @@ spec:
           value: {{ . | quote }}
         {{- end }}
         - name: TRAFFIC_ENTRY_L4_IMAGE
-          value: {{ $entryData.proxyImage | quote }}
+          value: {{ $proxyImage | quote }}
         - name: L4_PROXY_NAMESPACE
           value: os-network
         - name: REVERSE_PROXY_AGENT_IMAGE_VERSION
