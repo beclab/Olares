@@ -60,19 +60,20 @@ spec:
       expression: "has(object.metadata.annotations) ? object.metadata.annotations[?'access.olares.io/network-role'].orValue('') : ''"
     - name: priorRole
       expression: "oldObject != null && has(oldObject.metadata.annotations) ? oldObject.metadata.annotations[?'access.olares.io/network-role'].orValue('') : ''"
+    - name: canEnroll
+      expression: >-
+        request.operation == 'UPDATE' && variables.priorScope == '' && variables.priorInstallation == '' &&
+        variables.scope != '' && variables.installation == '{{ $id.uid }}' &&
+        authorizer.group('').resource('namespaces').name(request.name).check('enroll-network').allowed()
   validations:
     - expression: >-
         variables.role == variables.priorRole ||
-        (request.operation == 'UPDATE' && variables.priorScope == '' && variables.priorInstallation == '' &&
-         variables.role == 'peer' && variables.scope != '' && variables.installation == '{{ $id.uid }}' &&
-         object.metadata.name in ['os-platform','os-framework','os-network','os-gateway','os-mesh'] &&
-         authorizer.requestResource.check('enroll-network').allowed())
+        (variables.role == 'peer' && object.metadata.name in
+         ['os-platform','os-framework','os-network','os-gateway','os-mesh'] && variables.canEnroll)
       message: Only the installer may register a platform peer before network transfer.
     - expression: >-
         (variables.scope == variables.priorScope && variables.installation == variables.priorInstallation) ||
-        (request.operation == 'UPDATE' && variables.priorScope == '' && variables.priorInstallation == '' &&
-         variables.scope != '' && variables.installation == '{{ $id.uid }}' &&
-         authorizer.requestResource.check('enroll-network').allowed())
+        variables.canEnroll
       message: Network enrollment is bound to the current namespace generation.
 {{- range $policy := list "olares-network-writer" "olares-network-enrollment" }}
 ---

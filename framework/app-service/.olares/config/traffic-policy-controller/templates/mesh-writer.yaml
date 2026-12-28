@@ -18,18 +18,17 @@ spec:
         operations: [CREATE, UPDATE, DELETE]
         resources: [httproutes]
   matchConditions:
-    - name: enrolled
-      expression: >-
-        namespaceObject != null && has(namespaceObject.metadata.annotations) &&
-        namespaceObject.metadata.annotations[?'access.olares.io/network-installation'].orValue('') == '{{ $id.uid }}'
     - name: mesh
       expression: >-
         request.resource.group == 'policy.linkerd.io' ||
         [object,oldObject].exists(o, o != null &&
           ((has(o.metadata.labels) && 'access.olares.io/mesh-executor' in o.metadata.labels) ||
            (has(o.spec.parentRefs) && o.spec.parentRefs.exists(p, has(p.group) && p.group == 'policy.linkerd.io'))))
+  # Kubernetes 1.33 supplies namespaceObject to validations, not matchConditions.
   validations:
     - expression: >-
+        !has(namespaceObject.metadata.annotations) ||
+        namespaceObject.metadata.annotations[?'access.olares.io/network-installation'].orValue('') != '{{ $id.uid }}' ||
         (request.userInfo.username == 'system:serviceaccount:os-app-access:olares-traffic-policy-controller' &&
          request.userInfo.uid == '{{ $id.account }}') ||
         (request.operation == 'DELETE' && namespaceObject.status.phase == 'Terminating' &&

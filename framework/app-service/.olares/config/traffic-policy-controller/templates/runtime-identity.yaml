@@ -48,12 +48,15 @@ spec:
   matchConditions:
     - name: installer
       expression: "request.userInfo.username == 'system:serviceaccount:os-framework:app-service'"
+  # Kubernetes 1.33 declares namespaceObject.metadata.UID but supplies the JSON key uid.
   validations:
     - expression: >-
         object.roleRef.kind != 'ClusterRole' || object.roleRef.name != 'olares-application-releases' ||
         (request.resource.resource == 'rolebindings' && namespaceObject != null &&
          object.metadata.name == object.roleRef.name &&
-         object.metadata.annotations['access.olares.io/namespace-uid'] == namespaceObject.metadata.uid &&
+         has(object.metadata.annotations) && 'access.olares.io/namespace-uid' in object.metadata.annotations &&
+         object.metadata.annotations['access.olares.io/namespace-uid'] != '' &&
+         object.metadata.annotations['access.olares.io/namespace-uid'] == dyn(namespaceObject.metadata)['uid'] &&
          size(object.subjects) == 1 && object.subjects[0].kind == 'ServiceAccount' &&
          object.subjects[0].name == 'app-service' && object.subjects[0].namespace == 'os-framework' &&
          ((request.namespace.startsWith('user-space-') &&
