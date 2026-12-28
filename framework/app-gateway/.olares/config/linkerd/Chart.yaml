@@ -1,0 +1,6 @@
+apiVersion: v2
+name: linkerd
+description: Olares Linkerd control plane and certificate maintenance
+type: application
+version: 1.0.0
+appVersion: "edge-26.9.1"
