@@ -15,6 +15,7 @@ import (
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 	"sigs.k8s.io/json"
 )
@@ -23,6 +24,7 @@ const PlanPrefix = "mesh-"
 
 type Worker struct {
 	access.RequestReconciler
+	candidates client.Reader
 }
 
 func Register(mgr ctrl.Manager, installation, executor types.UID, automatic bool) error {
@@ -38,10 +40,13 @@ func Register(mgr ctrl.Manager, installation, executor types.UID, automatic bool
 	req := new(unstructured.Unstructured)
 	req.SetAPIVersion(access.Group + "/" + access.Version)
 	req.SetKind("AppAccessRequest")
+	if err := mgr.GetFieldIndexer().IndexField(context.Background(), req, access.ReceiverNamespaceKey, receiverIndex); err != nil {
+		return err
+	}
 	if err := ctrl.NewControllerManagedBy(mgr).Named("access-request").For(req).Complete(r); err != nil {
 		return err
 	}
-	return ctrl.NewControllerManagedBy(mgr).Named("mesh-projection").For(&core.ConfigMap{}).Complete(Worker{r})
+	return ctrl.NewControllerManagedBy(mgr).Named("mesh-projection").For(&core.ConfigMap{}).Complete(Worker{RequestReconciler: r, candidates: mgr.GetCache()})
 }
 
 // One inventory per receiver namespace. Retain its deny listeners even
@@ -90,6 +95,9 @@ func (w Worker) Reconcile(ctx context.Context, key reconcile.Request) (reconcile
 	}
 	var out Output
 	observeErr := plan.enroll(ctx, w.Registry, w.Installation)
+	if observeErr == nil && len(plan.Pins) > 0 {
+		observeErr = plan.attachRequests(ctx, w.Registry, w.Installation, w.candidates)
+	}
 	if observeErr == nil {
 		out, observeErr = plan.desired(ctx, w.Registry, w.Installation, w.Executor)
 	}
