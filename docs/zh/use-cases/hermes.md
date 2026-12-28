@@ -16,9 +16,9 @@ doc_updated: "2026-12-25"
 
 # 在 Olares 上使用 Hermes Agent
 
-Hermes Agent 是 Nous Research 开发的 AI 助手。它能借助语言模型理解你的需求，执行命令、分析文件，还能将处理任务的步骤保存为可复用的技能。
+Hermes Agent 是 Nous Research 开发的 AI 助手，能把你的指令转化为实际行动，包括执行命令、分析文件、让子代理分工处理复杂任务，以及保存可复用的技能。
 
-在 Olares 上，Hermes 使用 Router 中设置的默认聊天模型。你可以直接在浏览器中开始对话，无需填写模型 API 密钥或单独注册 Hermes 账号。通过内置的 Olares 技能，你还可以让 Hermes 查看哪些应用正在运行，或查询 GPU 剩余显存。
+在 Olares 上，Hermes Agent 使用 Router 的默认聊天模型，你可以直接在浏览器中对话，无需填写模型 API 密钥。你还可以通过内置的 Olares 技能在对话中管理 Olares 设备，或通过兼容 OpenAI 的 Gateway API 连接其他应用。
 
 :::warning 新版与旧版
 本文适用于 Market 中的 **Hermes Agent**（chart 1.0.7）。

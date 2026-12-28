@@ -12,9 +12,9 @@ doc_updated: "2026-12-25"
 
 # Run Hermes Agent on Olares
 
-Hermes Agent is an AI assistant from Nous Research that uses a language model to turn your instructions into actions. It can run commands, analyze files, and save procedures as reusable skills.
+Hermes Agent is an AI assistant from Nous Research that turns your instructions into actions, from running commands and analyzing files to delegating work to subagents and saving reusable skills.
 
-On Olares, Hermes uses Router's default chat model. You can start chatting in your browser without entering a model API key or creating a separate Hermes account. With the built-in Olares skills, you can also ask Hermes to check which apps are running or how much GPU memory is available.
+On Olares, Hermes Agent uses Router's default chat model, so you can chat in your browser without a model API key. You can also manage Olares from chat with built-in Olares skills, or connect other apps through the OpenAI-compatible Gateway API.
 
 :::warning New and legacy versions
 This guide is for **Hermes Agent** (chart 1.0.7) in Market.
