@@ -123,7 +123,7 @@ func (w RequestReconciler) Reconcile(ctx context.Context, key reconcile.Request)
 	if !Current(req, "AppAccessRequest") || req.GetResourceVersion() == "" {
 		return done, fmt.Errorf("invalid stored request")
 	}
-	if err := r.verifyExecutor(ctx, w.Installation, w.Executor); err != nil {
+	if err := r.VerifyExecutor(ctx, w.Installation, w.Executor); err != nil {
 		return done, err
 	}
 	switch stringAt(req, "status", "decision", "outcome") {

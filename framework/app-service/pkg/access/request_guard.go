@@ -69,7 +69,7 @@ func (w RequestReconciler) AdmitRequest(ctx context.Context, req admission.Admis
 	if field == "issuance" && to == "Revoked" {
 		return !human && prev == "Withdrawn" && (phase == "Reserved" || phase == "Bound") && uid == stringAt(&old, "status", "issuance", "policyUID")
 	}
-	if r.verifyExecutor(ctx, w.Installation, w.Executor) != nil {
+	if r.VerifyExecutor(ctx, w.Installation, w.Executor) != nil {
 		return false
 	}
 	app, err := r.ResolveApplication(ctx, &old, w.Installation)

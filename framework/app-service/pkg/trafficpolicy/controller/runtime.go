@@ -3,7 +3,11 @@ package controller
 import (
 	"context"
 	"errors"
+	"github.com/beclab/Olares/framework/app-service/pkg/access"
+	"github.com/beclab/Olares/framework/app-service/pkg/access/projection"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"net/http"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -108,12 +112,23 @@ func Run(ctx context.Context, cfg *rest.Config, installation, account types.UID)
 	if cfg == nil || installation == "" || account == "" {
 		return errors.New("missing network controller identity")
 	}
+	scoped := map[client.Object]cache.ByObject{
+		&core.ConfigMap{}: {Namespaces: map[string]cache.Config{Control: {}}},
+	}
+	mode := os.Getenv("TRAFFIC_ACCESS_MODE")
+	if mode != "" {
+		if mode != "manual" && mode != "automatic" {
+			return errors.New("invalid mesh approval mode")
+		}
+		req := new(unstructured.Unstructured)
+		req.SetAPIVersion(access.Group + "/" + access.Version)
+		req.SetKind("AppAccessRequest")
+		scoped[req] = cache.ByObject{Namespaces: map[string]cache.Config{Control: {}}}
+	}
 	mgr, err := ctrl.NewManager(cfg, ctrl.Options{
 		LeaderElection: true, LeaderElectionID: network.Executor, LeaderElectionNamespace: Control,
 		HealthProbeBindAddress: ":8081", Metrics: server.Options{BindAddress: "0"},
-		Cache: cache.Options{ByObject: map[client.Object]cache.ByObject{
-			&core.ConfigMap{}: {Namespaces: map[string]cache.Config{Control: {}}},
-		}},
+		Cache: cache.Options{ByObject: scoped},
 	})
 	if err != nil {
 		return err
@@ -130,6 +145,11 @@ func Run(ctx context.Context, cfg *rest.Config, installation, account types.UID)
 		Watches(&net.NetworkPolicy{}, mapEvent).Watches(&core.Namespace{}, mapEvent).Watches(&core.Node{}, mapEvent).
 		WithOptions(controller.Options{MaxConcurrentReconciles: 4}).Complete(c); err != nil {
 		return err
+	}
+	if mode != "" {
+		if err := projection.Register(mgr, installation, account, mode == "automatic"); err != nil {
+			return err
+		}
 	}
 	return mgr.Start(ctx)
 }

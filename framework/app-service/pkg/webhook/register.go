@@ -50,6 +50,11 @@ func (wh *Webhook) Register(ctx context.Context) error {
 	if len(ca) == 0 {
 		return fmt.Errorf("empty admission CA bundle")
 	}
+	if os.Getenv("TRAFFIC_ACCESS_MODE") != "" {
+		if err := wh.registerAccess(ctx, ca); err != nil {
+			return err
+		}
+	}
 	for _, item := range wh.registrations() {
 		err := retry.RetryOnConflict(retry.DefaultBackoff, func() error {
 			needed, err := wh.registrationNeeded(ctx, item, ca)
