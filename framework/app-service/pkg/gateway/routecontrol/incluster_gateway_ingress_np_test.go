@@ -2,6 +2,7 @@ package routecontrol
 
 import (
 	"context"
+	core "k8s.io/api/core/v1"
 	"testing"
 
 	networkingv1 "k8s.io/api/networking/v1"
@@ -14,7 +15,8 @@ import (
 
 func TestEnsureInClusterCallerIngressNP_creates(t *testing.T) {
 	s := testScheme(t)
-	c := fake.NewClientBuilder().WithScheme(s).Build()
+	node := &core.Node{ObjectMeta: metav1.ObjectMeta{Name: "node", UID: "node", Annotations: map[string]string{"projectcalico.org/IPv4IPIPTunnelAddr": "10.45.1.3"}}}
+	c := fake.NewClientBuilder().WithScheme(s).WithObjects(node).Build()
 
 	if err := EnsureInClusterCallerIngressNP(context.Background(), c); err != nil {
 		t.Fatalf("EnsureInClusterCallerIngressNP: %v", err)
@@ -44,7 +46,7 @@ func TestEnsureInClusterCallerIngressNP_creates(t *testing.T) {
 	if len(sys) != 1 || sys[0].Key != "bytetrade.io/ns-type" || sys[0].Operator != metav1.LabelSelectorOpIn {
 		t.Fatalf("system selector = %+v", sys)
 	}
-	if len(np.Spec.Ingress[1].From) < 1 {
+	if len(np.Spec.Ingress[1].From) != 1 || np.Spec.Ingress[1].From[0].IPBlock.CIDR != "10.45.1.3/32" {
 		t.Fatalf("node tunnel ingress missing: %+v", np.Spec.Ingress[1])
 	}
 	if len(np.Spec.PolicyTypes) != 1 || np.Spec.PolicyTypes[0] != networkingv1.PolicyTypeIngress {
