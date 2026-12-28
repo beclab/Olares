@@ -1,27 +1,22 @@
 package manifest
 
 import (
-	"bytes"
+	"bufio"
 	"crypto/md5"
 	"fmt"
-	"github.com/beclab/Olares/cli/pkg/release/traffic"
 	"io"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"sort"
 	"strings"
-	"time"
 
 	"github.com/Masterminds/semver/v3"
 	dockerref "github.com/containerd/containerd/reference/docker"
 	"sigs.k8s.io/kustomize/kyaml/yaml"
 )
-
-var checksumPattern = regexp.MustCompile("^[0-9a-fA-F]{32}$")
 
 type OlaresManifest struct {
 	APIVersion string         `yaml:"apiVersion"`
@@ -68,34 +63,6 @@ func (m *Manager) Generate() error {
 		return fmt.Errorf("failed to scan Olares repository for images and components: %v", err)
 	}
 
-	// Do not append a partial release when a required archive is missing.
-	if _, e := os.Stat(filepath.Join(m.olaresRepoRoot, "framework/app-service/.olares/config/traffic-policy-controller/Chart.yaml")); e == nil {
-		pins, err := traffic.Candidate(m.olaresRepoRoot)
-		if err != nil {
-			return err
-		}
-		for repo, image := range pins {
-			if !slices.Contains(m.extractedImages, image) {
-				return fmt.Errorf("missing offline archive for %s", repo)
-			}
-			for _, v := range m.extractedImages {
-				ref := strings.TrimPrefix(v, "docker.io/")
-				if ref != image && (strings.HasPrefix(ref, repo+"@") || strings.HasPrefix(ref, repo+":")) {
-					return fmt.Errorf("mixed release for %s", repo)
-				}
-			}
-		}
-	} else if !os.IsNotExist(e) {
-		return e
-	}
-	var entries bytes.Buffer
-	if err := m.writeComponents(&entries); err != nil {
-		return err
-	}
-	if err := m.writeImages(&entries); err != nil {
-		return err
-	}
-
 	manifestPath := filepath.Join(m.distPath, "installation.manifest")
 	f, err := os.OpenFile(manifestPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
 	if err != nil {
@@ -103,12 +70,15 @@ func (m *Manager) Generate() error {
 	}
 	defer f.Close()
 
-	_, err = entries.WriteTo(f)
-	return err
+	if err := m.writeComponents(f); err != nil {
+		return err
+	}
+
+	return m.writeImages(f)
 }
 
 func (m *Manager) downloadChecksum(name string) (string, error) {
-	resp, err := (&http.Client{Timeout: 30 * time.Second}).Get(fmt.Sprintf("%s/%s.checksum.txt", m.cdnURL, name))
+	resp, err := http.Get(fmt.Sprintf("%s/%s.checksum.txt", m.cdnURL, name))
 	if err != nil {
 		return "", err
 	}
@@ -125,19 +95,12 @@ func (m *Manager) downloadChecksum(name string) (string, error) {
 		return "", fmt.Errorf("failed to download checksum, status code: %d", resp.StatusCode)
 	}
 
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 4097))
+	body, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return "", fmt.Errorf("failed to read http body for checksum: %v", err)
 	}
 
-	fields := strings.Fields(string(body))
-	if len(fields) == 0 {
-		return "", fmt.Errorf("empty checksum response for %s", name)
-	}
-	if len(body) > 4096 || !checksumPattern.MatchString(fields[0]) {
-		return "", fmt.Errorf("invalid archive checksum for %s", name)
-	}
-	return fields[0], nil
+	return strings.Fields(string(body))[0], nil
 }
 
 func (m *Manager) writeComponents(out io.Writer) error {
@@ -191,10 +154,8 @@ func (m *Manager) writeImages(out io.Writer) error {
 		if err != nil {
 			return fmt.Errorf("failed to download AMD64 checksum for %s: %v", image, err)
 		}
-		// The controller runs before the framework and has no image fallback.
-		required := traffic.RequiredImage(image)
 		if checksumAMD64 == "" {
-			if m.ignoreMissingImages && !required {
+			if m.ignoreMissingImages {
 				fmt.Printf("skipping image %s due to missing checksum\n", image)
 				continue
 			}
@@ -206,9 +167,6 @@ func (m *Manager) writeImages(out io.Writer) error {
 			return fmt.Errorf("failed to download ARM64 checksum for %s: %v", image, err)
 		}
 
-		if required && checksumARM64 == "" {
-			return fmt.Errorf("got empty ARM64 checksum for image %s", image)
-		}
 		_, err = fmt.Fprintf(out, "%s.tar.gz,%s,%s,%s,%s,%s,%s,%s\n",
 			md5Name, "images", "images.mf", urlAMD64, checksumAMD64, urlARM64, checksumARM64, image)
 		if err != nil {
@@ -223,39 +181,23 @@ func (m *Manager) scan() error {
 	var images []string
 	uniqueComponents := make(map[string]BinaryOutput)
 
-	err := filepath.WalkDir(m.olaresRepoRoot, func(filePath string, info os.DirEntry, err error) error {
+	err := filepath.Walk(m.olaresRepoRoot, func(filePath string, info os.FileInfo, err error) error {
 		if err != nil {
-			return err
-		}
-		if info.IsDir() {
-			// A checkout may contain other release branches with their own
-			// images and binary IDs. Only package the selected checkout.
-			if filePath != m.olaresRepoRoot && (info.Name() == ".worktrees" || info.Name() == ".git") {
-				return filepath.SkipDir
+			if os.IsNotExist(err) {
+				return nil
 			}
-			return nil
+			return err
 		}
 
-		isManifest := strings.EqualFold(info.Name(), "olares.yaml")
-		if !isManifest && !strings.HasSuffix(filePath, ".yaml") && !strings.HasSuffix(filePath, ".yml") {
-			return nil
-		}
-		// The wizard packages module .olares trees. Example charts, fault
-		// fixtures and previously generated wizard files are not inputs.
-		rel, err := filepath.Rel(m.olaresRepoRoot, filePath)
-		if err != nil {
-			return err
-		}
-		rel = filepath.ToSlash(rel)
-		// KubeSphere bundles these charts directly into the CLI.
-		if !strings.Contains(rel, "/.olares/") && !strings.HasPrefix(rel, "cli/pkg/kubesphere/plugins/files/build/") {
-			return nil
-		}
-		content, err := os.ReadFile(filePath)
-		if err != nil {
-			return err
-		}
-		if isManifest {
+		// shortcut to Olares manifest file
+		if strings.EqualFold(info.Name(), "olares.yaml") {
+			content, err := os.ReadFile(filePath)
+			if err != nil {
+				if os.IsNotExist(err) {
+					return nil
+				}
+				return err
+			}
 			olaresManifest := &OlaresManifest{}
 			err = yaml.Unmarshal(content, olaresManifest)
 			if err != nil {
@@ -273,30 +215,36 @@ func (m *Manager) scan() error {
 			return nil
 		}
 
-		// A long inline value must not hide the rest of a template.
-		for line := range bytes.Lines(content) {
-			// A container can start with either its name or its image.
-			field := bytes.TrimSpace(line)
-			if len(field) >= 2 && field[0] == '-' && (field[1] == ' ' || field[1] == '\t') {
-				field = bytes.TrimSpace(field[1:])
+		// extract image from ordinary kubernetes yaml files
+		if !info.IsDir() && (strings.HasSuffix(filePath, ".yaml") || strings.HasSuffix(filePath, ".yml")) {
+			targetFile, err := os.Open(filePath)
+			if err != nil {
+				if os.IsNotExist(err) {
+					return nil
+				}
+				return err
 			}
-			value, ok := bytes.CutPrefix(field, []byte("image:"))
-			if !ok {
-				continue
-			}
-			image := strings.Trim(string(bytes.TrimSpace(value)), "'\"")
-			if !strings.EqualFold(image, "nonexisting") {
+			scanner := bufio.NewScanner(targetFile)
+			for scanner.Scan() {
+				line := scanner.Text()
+				if !strings.HasPrefix(strings.TrimSpace(line), "image:") {
+					continue
+				}
+				image := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "image:"))
+				image = strings.Trim(image, "'")
+				image = strings.Trim(image, "\"")
+				// filter out dummy placeholder image names
+				if strings.EqualFold(strings.TrimSpace(image), "nonexisting") {
+					continue
+				}
 				images = append(images, image)
 			}
 		}
 
 		return nil
 	})
-	if err != nil {
-		return fmt.Errorf("scan release inputs: %w", err)
-	}
 
-	uniqueImages := make(map[string]string)
+	uniqueImages := make(map[string]struct{})
 
 	for _, image := range images {
 		image = strings.TrimSpace(image)
@@ -309,38 +257,30 @@ func (m *Manager) scan() error {
 			return fmt.Errorf("failed to patch image %s: %v", image, err)
 		}
 
-		ref, err := dockerref.ParseDockerRef(image)
-		if err != nil {
+		if _, err := dockerref.ParseDockerRef(image); err != nil {
 			continue
 		}
 
-		uniqueImages[image] = ref.String()
+		uniqueImages[image] = struct{}{}
 	}
 
 	var sortedImages []string
-	for image, ref := range uniqueImages {
-		// CDN keys hash the literal spelling. Prefer the corresponding
-		// short Docker Hub name only if the release actually declares it.
-		if short, ok := strings.CutPrefix(image, "docker.io/"); ok && traffic.RequiredImage(short) && uniqueImages[short] == ref {
-			continue
-		}
+	for image := range uniqueImages {
 		sortedImages = append(sortedImages, image)
 	}
 	sort.Strings(sortedImages)
-	var components []BinaryOutput
+	m.extractedImages = sortedImages
+
 	for _, component := range uniqueComponents {
-		component, err := m.patchComponent(component)
+		component, err = m.patchComponent(component)
 		if err != nil {
 			return err
 		}
-		components = append(components, component)
+		m.extractedComponents = append(m.extractedComponents, component)
 	}
-	sort.Slice(components, func(i, j int) bool { return components[i].ID < components[j].ID })
-	m.extractedImages = sortedImages
-	m.extractedComponents = components
+
 	return nil
 }
-
 func (m *Manager) getLatestDailyBuildTagAndCommit() (string, string, error) {
 	cmd := exec.Command("git", "tag", "-l")
 	cmd.Dir = m.olaresRepoRoot
@@ -381,7 +321,6 @@ func (m *Manager) getLatestDailyBuildTagAndCommit() (string, string, error) {
 	})
 	tag := dailyTags[len(dailyTags)-1]
 	parseCommitCMD := exec.Command("git", "rev-parse", "--short=7", tag)
-	parseCommitCMD.Dir = m.olaresRepoRoot
 	commitSHA, err := parseCommitCMD.CombinedOutput()
 	if err != nil {
 		return "", "", fmt.Errorf("failed to parse git commit: %v", err)

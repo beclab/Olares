@@ -56,7 +56,7 @@ func (m *Manager) Package() error {
 		}
 	}
 
-	if err := traffic.PackageRelease(m.olaresRepoRoot, m.distPath); err != nil {
+	if err := traffic.Package(m.olaresRepoRoot, m.distPath); err != nil {
 		return err
 	}
 	if err := m.packageLinkerd(); err != nil {

@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/beclab/Olares/cli/pkg/internal/meshimage"
 	"gopkg.in/yaml.v3"
 	"k8s.io/apimachinery/pkg/util/validation"
 )
@@ -27,13 +28,38 @@ type bundle struct {
 	capabilities map[string]map[string]object
 }
 
-// Package validates the full release before replacing any previous output.
-// Keep untrusted declaration text outside templates, including strings with braces.
-func Package(root, dist string) error {
-	return packageChart(root, dist, nil)
+// chartImage reads a literal image from the component's existing release input.
+// The app-service deployment contains Helm templates, so it is not plain YAML.
+func chartImage(root, file, key, repo string) (string, error) {
+	data, err := os.ReadFile(filepath.Join(root, file))
+	if err != nil {
+		return "", err
+	}
+	for line := range strings.Lines(string(data)) {
+		field, value, ok := strings.Cut(strings.TrimPrefix(strings.TrimSpace(line), "- "), ":")
+		if !ok || field != key {
+			continue
+		}
+		image := strings.Trim(strings.TrimSpace(value), "'\"")
+		if meshimage.Valid(repo, image) {
+			return image, nil
+		}
+	}
+	return "", fmt.Errorf("missing valid %s image in %s", repo, file)
 }
 
-func packageChart(root, dist string, pins map[string]string) error {
+// Package builds the controller chart before replacing any previous output.
+// Keep untrusted declaration text outside templates, including strings with braces.
+func Package(root, dist string) error {
+	const controller = "beclab/app-service"
+	image, err := chartImage(root, "framework/app-service/.olares/config/cluster/deploy/appservice_deploy.yaml", "image", controller)
+	if err != nil {
+		return err
+	}
+	l4, err := chartImage(root, "framework/l4-bfl-proxy/.olares/Olares.yaml", "name", "beclab/l4-bfl-proxy")
+	if err != nil {
+		return err
+	}
 	src := filepath.Join(root, "framework/app-service/.olares/config", chart)
 	raw, err := compile(root, src)
 	if err != nil {
@@ -66,16 +92,14 @@ func packageChart(root, dist string, pins map[string]string) error {
 	if err != nil {
 		return err
 	}
-	data = fmt.Appendf(data, "\nannotations:\n  access.olares.io/bundle: \"%x\"\n", sha256.Sum256(raw))
-	if pins != nil {
-		const unpublished = `appVersion: "unpublished"`
-		if bytes.Count(data, []byte(unpublished)) != 1 {
-			return fmt.Errorf("unexpected controller chart version")
-		}
-		version := strings.TrimLeft(strings.TrimPrefix(pins["beclab/app-service"], "beclab/app-service"), ":@")
-		data = bytes.Replace(data, []byte(unpublished), []byte(fmt.Sprintf("appVersion: %q", version)), 1)
-		data = fmt.Appendf(data, "  access.olares.io/l4-image: %q\n", pins["beclab/l4-bfl-proxy"])
+	const unpublished = `appVersion: "unpublished"`
+	if bytes.Count(data, []byte(unpublished)) != 1 {
+		return fmt.Errorf("unexpected controller chart version")
 	}
+	version := strings.TrimLeft(strings.TrimPrefix(image, controller), ":@")
+	data = bytes.Replace(data, []byte(unpublished), []byte(fmt.Sprintf("appVersion: %q", version)), 1)
+	data = fmt.Appendf(data, "\nannotations:\n  access.olares.io/bundle: \"%x\"\n", sha256.Sum256(raw))
+	data = fmt.Appendf(data, "  access.olares.io/l4-image: %q\n", l4)
 	if err = os.WriteFile(file, data, 0644); err != nil {
 		return err
 	}
