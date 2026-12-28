@@ -524,7 +524,7 @@ spec:
               name: www-dir
 
         - name: check-desktop-access
-          image: {{ required "missing wait-access image" $entry.data.receiverImage | quote }}
+          image: {{ required "missing wait-access image" (get (default dict $entry.data) "receiverImage") | quote }}
           imagePullPolicy: IfNotPresent
           command: ["/wait-access", "desktop"]
           env:
