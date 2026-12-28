@@ -33,6 +33,7 @@ import (
 	"github.com/beclab/Olares/framework/app-service/pkg/gateway"
 	"github.com/beclab/Olares/framework/app-service/pkg/gateway/callerjwt"
 	"github.com/beclab/Olares/framework/app-service/pkg/gateway/meshinagent"
+	"github.com/beclab/Olares/framework/app-service/pkg/gateway/replay"
 	"github.com/beclab/Olares/framework/app-service/pkg/gateway/routecontrol"
 	srrv1alpha1 "github.com/beclab/Olares/framework/app-service/pkg/gateway/v1alpha1"
 	"github.com/beclab/Olares/framework/app-service/pkg/images"
@@ -213,6 +214,12 @@ func main() {
 	appEventQueue := appevent.NewAppEventQueue(ictx, nil)
 	appevent.SetAppEventQueue(appEventQueue)
 	go appEventQueue.Run()
+	if os.Getenv("TRAFFIC_INSTALLATION_UID") != "" {
+		if err := mgr.Add(replay.Server{Connection: appEventQueue.GetNatsConn}); err != nil {
+			setupLog.Error(err, "Cannot register mesh proof listener")
+			os.Exit(1)
+		}
+	}
 
 	defer func() {
 		if nc := appEventQueue.GetNatsConn(); nc != nil {
