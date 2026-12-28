@@ -85,7 +85,7 @@ func Target(set *unstructured.Unstructured) (TargetSpec, error) {
 	if err := decodeSpec(set, &t, "spec", "target"); err != nil {
 		return t, err
 	}
-	if len(validation.IsDNS1123Label(t.Namespace)) != 0 || len(validation.IsDNS1035Label(t.Service)) != 0 || len(validation.IsValidPortName(t.PortName)) != 0 || len(validation.IsDNS1123Subdomain(t.Account)) != 0 || t.Account == "default" {
+	if len(validation.IsDNS1123Label(t.Namespace)) != 0 || len(validation.IsDNS1035Label(t.Service)) != 0 || len(validation.IsDNS1123Label(t.PortName)) != 0 || len(validation.IsDNS1123Subdomain(t.Account)) != 0 || t.Account == "default" {
 		return t, fmt.Errorf("invalid receiver identity")
 	}
 	if t.Workload != nil && (!t.Workload.Static() || !validPort(t.TargetPort)) {
