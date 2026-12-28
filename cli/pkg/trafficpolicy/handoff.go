@@ -147,7 +147,8 @@ func (r *Rollout) owned(p *net.NetworkPolicy, uid types.UID) bool {
 }
 
 func (r *Rollout) Wait(ctx context.Context, k kubernetes.Interface, name string, uid types.UID) error {
-	return wait.PollUntilContextTimeout(ctx, time.Second, 3*time.Minute, true, func(ctx context.Context) (bool, error) {
+	count, baseline, current := 0, false, false
+	err := wait.PollUntilContextTimeout(ctx, time.Second, 3*time.Minute, true, func(ctx context.Context) (bool, error) {
 		ns, err := k.CoreV1().Namespaces().Get(ctx, name, meta.GetOptions{})
 		if err != nil {
 			return false, err
@@ -166,17 +167,34 @@ func (r *Rollout) Wait(ctx context.Context, k kubernetes.Interface, name string,
 		if cm.DeletionTimestamp != nil || cm.Annotations[installation] != string(r.uid) || cm.UID == "" || cm.ResourceVersion == "" {
 			return false, errors.New("network inventory replaced")
 		}
-		baseline := false
+		count, baseline = len(list.Items), false
+		current = count > 0 && list.Continue == "" && (list.RemainingItemCount == nil || *list.RemainingItemCount == 0)
+		revision := string(cm.UID) + "/" + cm.ResourceVersion
+		expected := strconv.Itoa(count)
 		for i := range list.Items {
 			p := &list.Items[i]
-			if !r.owned(p, uid) || p.Annotations["access.olares.io/network-revision"] != string(cm.UID)+"/"+cm.ResourceVersion ||
-				p.Annotations["access.olares.io/network-count"] != strconv.Itoa(len(list.Items)) {
-				return false, nil
+			if !r.owned(p, uid) || p.Annotations["access.olares.io/network-revision"] != revision ||
+				p.Annotations["access.olares.io/network-count"] != expected {
+				current = false
+				continue
 			}
 			if p.Name == "others-np" && len(p.Spec.Ingress) == 0 && slices.Equal(p.Spec.PolicyTypes, []net.PolicyType{net.PolicyTypeIngress}) && len(p.Spec.PodSelector.MatchLabels)+len(p.Spec.PodSelector.MatchExpressions) == 0 {
 				baseline = true
 			}
 		}
-		return baseline && list.Continue == "", nil
+		return baseline && current, nil
 	})
+	if !errors.Is(err, context.DeadlineExceeded) {
+		return err
+	}
+	// Read the controller only on timeout. Never include object contents or
+	// secondary API errors in the diagnostic.
+	probe, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	ready := "unknown"
+	if d, e := k.AppsV1().Deployments(Namespace).Get(probe, Name, meta.GetOptions{}); e == nil {
+		ready = strconv.FormatBool(d.DeletionTimestamp == nil && d.Status.ObservedGeneration == d.Generation && d.Status.ReadyReplicas > 0)
+	}
+	return fmt.Errorf("network baseline timeout: namespace=%q policies=%d defaultDeny=%t inventoryCurrent=%t controllerReady=%s: %w",
+		name, count, baseline, current, ready, err)
 }
