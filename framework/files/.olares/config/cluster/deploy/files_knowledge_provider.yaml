@@ -1,0 +1,85 @@
+# Separate from the broad legacy Files role: only Router can call this facade.
+apiVersion: v1
+kind: Service
+metadata:
+  name: files-knowledge-provider
+  namespace: {{ .Release.Namespace }}
+spec:
+  selector:
+    app: system-provider
+  ports:
+    - name: knowledge
+      port: 28080
+      targetPort: 28080
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: backend:files-knowledge
+  annotations:
+    provider-registry-ref: {{ .Release.Namespace }}/files-knowledge-provider
+    provider-service-ref: files-knowledge-provider.{{ .Release.Namespace }}:28080
+rules:
+  - nonResourceURLs: ["/knowledge/bases", "/knowledge/bases/*"]
+    verbs: ["get", "post"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: router-files-knowledge
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: backend:files-knowledge
+subjects:
+  - kind: ServiceAccount
+    name: default
+    namespace: router-shared
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: router-files-knowledge-discovery
+rules:
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources: ["clusterroles"]
+    resourceNames: ["backend:files-knowledge"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: router-files-knowledge-discovery
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: router-files-knowledge-discovery
+subjects:
+  - kind: ServiceAccount
+    name: default
+    namespace: router-shared
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: router-files-knowledge-discovery
+  namespace: {{ .Release.Namespace }}
+rules:
+  - apiGroups: [""]
+    resources: ["services"]
+    resourceNames: ["files-knowledge-provider"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: router-files-knowledge-discovery
+  namespace: {{ .Release.Namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: router-files-knowledge-discovery
+subjects:
+  - kind: ServiceAccount
+    name: default
+    namespace: router-shared

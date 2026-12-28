@@ -55,6 +55,16 @@ data:
   search3.conf: |-
     server {
         listen 8080;
+        server_name search3-knowledge-provider.{{ .Release.Namespace }} search3-knowledge-provider.{{ .Release.Namespace }}.svc.cluster.local;
+        client_max_body_size 256k;
+        location /internal/files-knowledge/bases {
+          proxy_pass http://search3.{{ .Release.Namespace }}:80;
+          proxy_read_timeout 40s;
+        }
+        location / { return 404; }
+    }
+    server {
+        listen 8080;
         server_name  search3-provider-svc.{{ .Release.Namespace }};
         # Gzip Settings
         gzip on;

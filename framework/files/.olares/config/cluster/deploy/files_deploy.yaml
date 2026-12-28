@@ -404,6 +404,8 @@ spec:
                   key: files_secret_key
             - name: FB_ADDRESS
               value: "127.0.0.1"
+            - name: OLARES_KNOWLEDGE_PRINCIPAL_URL
+              value: "http://authelia-backend.{{ .Release.Namespace }}:9091/api/knowledge/principal"
             # files matches mount state reports against this node's IP.
             - name: NODE_IP
               valueFrom:
