@@ -8,6 +8,7 @@ import (
 	"time"
 
 	srr "github.com/beclab/Olares/framework/app-service/pkg/gateway/v1alpha1"
+	apps "k8s.io/api/apps/v1"
 	core "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -65,6 +66,12 @@ func liveEntry(ctx context.Context, c client.Reader, r *srr.SharedRouteRegistry)
 	uid, err := readyReceiver(ctx, c, r.Namespace, r.Spec.Upstream.ServiceName, r.Spec.Upstream.Port)
 	if err != nil || uid != b.ServiceUID {
 		return entryPlan{}, fmt.Errorf("entry backend unavailable")
+	}
+	if b.AssertionFrontendUID != "" {
+		var frontend apps.Deployment
+		if err := c.Get(ctx, client.ObjectKey{Namespace: r.Namespace, Name: "olares-app-deployment"}, &frontend); err != nil || frontend.UID != b.AssertionFrontendUID || frontend.DeletionTimestamp != nil || frontend.Spec.Template.Annotations["access.olares.io/assertion-proxy"] != "v1" || frontend.Generation != frontend.Status.ObservedGeneration || frontend.Status.UpdatedReplicas == 0 || frontend.Status.UpdatedReplicas != frontend.Status.Replicas || frontend.Status.AvailableReplicas != frontend.Status.Replicas {
+			return entryPlan{}, fmt.Errorf("frontend assertion receiver changed")
+		}
 	}
 	if plan.auth != nil {
 		if err := verifyEntryGrant(ctx, c, r.Namespace, b.GrantUID); err != nil {
