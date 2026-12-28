@@ -133,6 +133,10 @@ spec:
       tier: backup
   template:
     metadata:
+      annotations:
+        linkerd.io/inject: enabled
+        config.linkerd.io/proxy-enable-native-sidecar: "true"
+        config.linkerd.io/default-inbound-policy: deny
       labels:
         tier: backup
     spec:

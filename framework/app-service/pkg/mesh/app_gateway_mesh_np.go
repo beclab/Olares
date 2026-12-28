@@ -3,6 +3,7 @@ package mesh
 import (
 	"context"
 
+	core "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/types"
@@ -24,6 +25,13 @@ func EnsureAppGatewayMeshNetworkPolicies(ctx context.Context, c client.Client) e
 		security.NewAppGatewayMeshNPOsMesh(),
 		security.NewAppGatewayMeshNPOsGateway(),
 	} {
+		var ns core.Namespace
+		if err := c.Get(ctx, client.ObjectKey{Name: desired.Namespace}, &ns); client.IgnoreNotFound(err) != nil {
+			return err
+		}
+		if ns.UID != "" && ns.Labels["access.olares.io/network-uid"] == string(ns.UID) && ns.Annotations["access.olares.io/network-installation"] != "" {
+			continue
+		}
 		if err := ensureNetworkPolicy(ctx, c, desired); err != nil {
 			return err
 		}

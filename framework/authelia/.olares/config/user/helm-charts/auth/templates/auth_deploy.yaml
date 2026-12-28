@@ -16,6 +16,10 @@ spec:
       app: authelia
   template:
     metadata:
+      annotations:
+        linkerd.io/inject: enabled
+        config.linkerd.io/proxy-enable-native-sidecar: "true"
+        config.linkerd.io/default-inbound-policy: cluster-authenticated
       labels:
         app: authelia
     spec:

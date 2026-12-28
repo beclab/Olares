@@ -11,6 +11,7 @@ import (
 	"github.com/beclab/Olares/framework/app-service/pkg/gateway/callerjwt"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
+	"k8s.io/apimachinery/pkg/util/intstr"
 )
 
 const (
@@ -39,8 +40,11 @@ func ContainerSpec() corev1.Container {
 	uid := constants.MeshInAgentUID
 	nonRoot := true
 	noEsc := false
+	always := corev1.ContainerRestartPolicyAlways
 	return corev1.Container{
 		Name:            ContainerName,
+		RestartPolicy:   &always,
+		StartupProbe:    &corev1.Probe{ProbeHandler: corev1.ProbeHandler{TCPSocket: &corev1.TCPSocketAction{Port: intstr.FromString(listenPortName)}}, PeriodSeconds: 1, FailureThreshold: 30},
 		Image:           meshInAgentImage(),
 		ImagePullPolicy: corev1.PullIfNotPresent,
 		Command:         []string{"/bin/sh", "-c", agentStartScript()},
