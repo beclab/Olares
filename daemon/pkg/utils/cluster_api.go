@@ -1,40 +1,28 @@
 package utils
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
-	"net/http/cookiejar"
+	"strings"
 	"time"
 
-	"github.com/go-resty/resty/v2"
-	"github.com/golang-jwt/jwt/v4"
-	"golang.org/x/net/publicsuffix"
 	"k8s.io/klog/v2"
 )
 
 const (
-	clusterDNS  = "10.233.0.3"
-	LLDAPPort   = 17170
-	LLDAPServer = "lldap-service.os-platform.svc.cluster.local"
+	clusterDNS        = "10.233.0.3"
+	autheliaVerifyURL = "http://authelia-backend.os-framework.svc.cluster.local:9091/auth/token/verify"
 
 	Owner  string = "owner"
 	Admin  string = "admin"
 	Normal string = "normal"
 )
-
-type claims struct {
-	jwt.StandardClaims
-	// Private Claim Names
-	// Username user identity, deprecated field
-	Username string `json:"username,omitempty"`
-
-	Groups []string `json:"groups,omitempty"`
-	Mfa    int64    `json:"mfa,omitempty"`
-}
 
 type ValidToken struct {
 	Username string
@@ -62,17 +50,8 @@ func AccessTokenValidate(token string) (valid bool, tokenData *ValidToken, err e
 		return false, nil, errors.New("no token provided for verification")
 	}
 
-	lldapAddr := fmt.Sprintf("http://%s:%d", LLDAPServer, LLDAPPort)
-	_, err = TokenVerify(lldapAddr, token, token)
+	username, err := verifyAccessToken(tokenVerifyClient, token)
 	if err != nil {
-		klog.Errorf("failed to verify token: %v", err)
-		return false, nil, err
-	}
-
-	// Token not found in cache, parse and validate the JWT token
-	claims, err := parseToken(token)
-	if err != nil {
-		klog.Errorf("failed to parse token: %v", err)
 		return false, nil, err
 	}
 
@@ -82,86 +61,52 @@ func AccessTokenValidate(token string) (valid bool, tokenData *ValidToken, err e
 		klog.Errorf("failed to get dynamic client: %v", err)
 		return false, nil, err
 	}
-	role, err := GetUserRole(context.Background(), claims.Username, client)
+	role, err := GetUserRole(context.Background(), username, client)
 	if err != nil {
 		klog.Errorf("failed to get user role: %v", err)
 		return false, nil, err
 	}
 
 	return true, &ValidToken{
-		Username: claims.Username,
+		Username: username,
 		Groups:   []string{role},
 	}, nil
 }
 
-func parseToken(token string) (*claims, error) {
-	if len(token) == 0 {
-		return nil, errors.New("token is empty")
-	}
+var tokenVerifyClient = func() *http.Client {
+	client := GetClusterHttpClient()
+	client.Timeout = 10 * time.Second
+	// Never send the token to a redirect target.
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return client
+}()
 
-	// Parse the JWT token with claims and without claims validation
-	parsedToken, err := jwt.ParseWithClaims(token, &claims{}, nil, jwt.WithoutClaimsValidation())
-
+func verifyAccessToken(client *http.Client, token string) (string, error) {
+	body, err := json.Marshal(map[string]string{"access_token": token})
 	if err != nil {
-		if ve, ok := err.(*jwt.ValidationError); ok {
-			switch {
-			case ve.Errors&jwt.ValidationErrorMalformed != 0:
-				return nil, fmt.Errorf("malformed token: %w", err)
-			case ve.Errors&jwt.ValidationErrorExpired != 0:
-				return nil, fmt.Errorf("token expired: %w", err)
-			case ve.Errors&jwt.ValidationErrorSignatureInvalid != 0:
-				return nil, fmt.Errorf("invalid token signature: %w", err)
-			case ve.Errors&jwt.ValidationErrorUnverifiable != 0:
-				// do not need verify the token signature
-			default:
-				return nil, fmt.Errorf("token validation error: %w", err)
-			}
-		} else {
-			return nil, fmt.Errorf("failed to parse token: %w", err)
-		}
+		return "", err
 	}
-
-	c, ok := parsedToken.Claims.(*claims)
-	if !ok {
-		return nil, errors.New("failed to extract claims from token")
-	}
-
-	return c, nil
-}
-
-func TokenVerify(baseURL, accessToken, validToken string) (map[string]interface{}, error) {
-	url := fmt.Sprintf("%s/auth/token/verify", baseURL)
-	cookieJar, _ := cookiejar.New(&cookiejar.Options{PublicSuffixList: publicsuffix.List})
-	httpClient := GetClusterHttpClient()
-	client := resty.NewWithClient(httpClient)
-	client.SetCookieJar(cookieJar)
-
-	resp, err := client.SetTimeout(10*time.Second).R().
-		SetHeader("Content-Type", "application/json").SetAuthToken(accessToken).
-		SetBody(map[string]string{
-			"access_token": validToken,
-		}).Post(url)
+	resp, err := client.Post(autheliaVerifyURL, "application/json", bytes.NewReader(body))
 	if err != nil {
-		klog.Infof("send request failed: %v", err)
-		return nil, err
+		return "", errors.New("Authelia token verification unavailable")
 	}
-	if resp.StatusCode() != http.StatusOK {
-		klog.Infof("not 200, %v, body: %v", resp.StatusCode(), string(resp.Body()))
-		return nil, errors.New(resp.String())
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("Authelia token verification returned HTTP %d", resp.StatusCode)
 	}
-	var response map[string]interface{}
-	err = json.Unmarshal(resp.Body(), &response)
-	if err != nil {
-		klog.Infof("unmarshal failed: %v", err)
-		return nil, err
-	}
-	klog.Infof("token verify res: %v", response)
 
-	if status, ok := response["status"]; ok && status == "invalid token" {
-		klog.Infof("token verify failed, status: %s", status)
-		return nil, errors.New("token verification failed")
+	// Use only the verified identity. Authorization still uses the live User CRD.
+	const maxResponse = 1 << 20
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxResponse+1))
+	var verified struct {
+		Username string `json:"username"`
+		Status   string `json:"status"`
 	}
-	return response, nil
+	if err != nil || len(data) > maxResponse || json.Unmarshal(data, &verified) != nil ||
+		verified.Status == "invalid token" || strings.TrimSpace(verified.Username) == "" {
+		return "", errors.New("invalid Authelia token verification response")
+	}
+	return verified.Username, nil
 }
 
 func (t *ValidToken) IsAdmin() bool {
