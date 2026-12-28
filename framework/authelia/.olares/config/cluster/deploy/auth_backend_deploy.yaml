@@ -294,7 +294,7 @@ spec:
           privileged: true
       containers:
       - name: authelia
-        image: beclab/auth:1.12.9-d9463fe8
+        image: beclab/auth:1.12.9-mesh-6bb53170b
         readinessProbe:
           tcpSocket: {port: 9091}
           timeoutSeconds: 2

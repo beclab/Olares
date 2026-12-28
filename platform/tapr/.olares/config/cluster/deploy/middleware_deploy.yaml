@@ -73,7 +73,7 @@ spec:
         env:
           - {name: TRAFFIC_MIDDLEWARE, value: "true"}
         {{- end }}
-        image: beclab/middleware-operator:1.12.9-91599c757
+        image: beclab/middleware-operator:1.12.9-mesh-3ded6a558
         imagePullPolicy: IfNotPresent
         ports:
         - containerPort: 9080

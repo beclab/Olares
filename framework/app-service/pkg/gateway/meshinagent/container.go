@@ -17,7 +17,7 @@ import (
 const (
 	meshInAgentImageEnv = "MESH_IN_AGENT_IMAGE"
 	// DefaultImage matches the admission and offline installation defaults.
-	DefaultImage      = "beclab/mesh-in-agent:1.30.9-r1"
+	DefaultImage      = "beclab/mesh-in-agent:1.30.9-r1-check-3ded6a558"
 	listenPortName    = "mesh-in-http"
 	HostsVolumeName   = constants.MeshInSharedHostsCMName
 	HostsMountPath    = "/var/run/olares/mesh-in-shared-hosts"

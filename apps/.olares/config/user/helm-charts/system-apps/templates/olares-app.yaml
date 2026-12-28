@@ -630,7 +630,7 @@ spec:
             - name: vault-identity
               mountPath: /var/run/olares/vault
               readOnly: true
-          image: beclab/user-service:v0.2.16
+          image: beclab/user-service:v0.2.16-mesh-124943773
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 3000
