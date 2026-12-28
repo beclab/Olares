@@ -16,13 +16,9 @@ import (
 
 const (
 	meshInAgentImageEnv = "MESH_IN_AGENT_IMAGE"
-	// DefaultImage is the mesh-in-agent product image (engine: nginx+njs+stream) (digest pin in charts; no :latest).
-	DefaultImage        = "beclab/mesh-in-agent:1.30.0-r5"
-	listenPortName      = "mesh-in-http"
-	httpsListenPortName = "mesh-in-https"
-
-	CertsVolumeName   = constants.MeshInCertsVolumeName
-	CertsMountPath    = "/var/run/olares/mesh-in-certs"
+	// DefaultImage matches the admission and offline installation defaults.
+	DefaultImage      = "beclab/mesh-in-agent:1.30.9-r1"
+	listenPortName    = "mesh-in-http"
 	HostsVolumeName   = constants.MeshInSharedHostsCMName
 	HostsMountPath    = "/var/run/olares/mesh-in-shared-hosts"
 	ConfVolumeName    = "olares-mesh-in-agent-conf"
@@ -35,7 +31,7 @@ func NginxWorkerUID() string {
 	return strconv.FormatInt(constants.MeshInAgentUID, 10)
 }
 
-// ContainerSpec returns the mesh-in agent sidecar (JWT inject + TLS offload).
+// ContainerSpec returns the mesh-in agent sidecar (HTTP JWT injection).
 func ContainerSpec() corev1.Container {
 	uid := constants.MeshInAgentUID
 	nonRoot := true
@@ -54,22 +50,15 @@ func ContainerSpec() corev1.Container {
 				ContainerPort: HTTPListenPort,
 				Protocol:      corev1.ProtocolTCP,
 			},
-			{
-				Name:          httpsListenPortName,
-				ContainerPort: HTTPSListenPort,
-				Protocol:      corev1.ProtocolTCP,
-			},
 		},
 		Env: []corev1.EnvVar{
 			{Name: FailClosedEnv, Value: "true"},
 			{Name: "MESH_IN_AGENT_LISTEN_PORT", Value: fmt.Sprintf("%d", HTTPListenPort)},
-			{Name: "MESH_IN_AGENT_HTTPS_LISTEN_PORT", Value: fmt.Sprintf("%d", HTTPSListenPort)},
 			{Name: "MESH_IN_AGENT_GATEWAY_HOST", Value: DefaultGatewayHost},
 			{Name: "MESH_IN_AGENT_GATEWAY_HTTP_PORT", Value: "80"},
 		},
 		VolumeMounts: []corev1.VolumeMount{
 			{Name: JWTSecretVolumeName, MountPath: JWTSecretMountPath, ReadOnly: true},
-			{Name: CertsVolumeName, MountPath: CertsMountPath, ReadOnly: true},
 			{Name: HostsVolumeName, MountPath: HostsMountPath, ReadOnly: true},
 		},
 		SecurityContext: &corev1.SecurityContext{
@@ -91,42 +80,17 @@ func ContainerSpec() corev1.Container {
 }
 
 func agentStartScript() string {
-	// Always enable HTTPS. Generate a pod-local placeholder only when real TLS
-	// material is absent at startup; njs hot-switches new connections to real
-	// files when they appear.
-	confHTTPS := RenderNginxConf(NginxConfInput{FailClosed: true, EnableHTTPS: true})
-	js := BearerJS()
-	httpsB64 := base64.StdEncoding.EncodeToString([]byte(confHTTPS))
-	jsB64 := base64.StdEncoding.EncodeToString([]byte(js))
-	return fmt.Sprintf(`set -eu
-mkdir -p /tmp/mesh-in /var/log/nginx %s
+	encode := base64.StdEncoding.EncodeToString
+	conf := RenderNginxConf(NginxConfInput{})
+	return SharedHostsHeader + fmt.Sprintf(`set -eu
+mkdir -p /tmp/mesh-in /var/log/nginx
 echo '%s' | base64 -d > /tmp/mesh-in/bearer.js
 echo '%s' | base64 -d > /tmp/mesh-in/nginx.conf
-CERT_DIR="%s"
-if [ -s "$CERT_DIR/tls.crt" ] && [ -s "$CERT_DIR/tls.key" ]; then
-  echo "mesh-in-agent: HTTPS listeners up; TLS mode=real (certs present under $CERT_DIR)"
-else
-  if command -v ensure-placeholder-cert >/dev/null 2>&1; then
-    ensure-placeholder-cert -dir %s
-  else
-    echo "mesh-in-agent: ensure-placeholder-cert missing; HTTPS cannot start without real certs" >&2
-    exit 1
-  fi
-  echo "mesh-in-agent: HTTPS listeners up; TLS mode=placeholder"
-fi
 exec nginx -c /tmp/mesh-in/nginx.conf -g 'daemon off;'
-`, PlaceholderCertDir, jsB64, httpsB64, CertsMountPath, PlaceholderCertDir)
+`, encode([]byte(BearerJS())), encode([]byte(conf)))
 }
 
-// InitContainerSpec installs OUTPUT REDIRECT rules for Shared gateway HTTP/HTTPS.
-// Every REDIRECT must pin -d to the gateway data-plane IP (same constraint for
-// 80 and 443): mesh-in always forwards to the gateway and cannot recover the
-// original destination under REDIRECT when SNI is absent.
-//
-// Exclusions on REDIRECT owners: mesh-in 1651 (no self-loop), linkerd 2102,
-// envoy 1555 (legacy oes coexistence).
-//
-// Resolve failure must not block the workload (exit 0 after retries).
+// InitContainerSpec redirects HTTP only to the shared gateway.
 func InitContainerSpec() corev1.Container {
 	return InitContainerSpecWithGatewayIPs("")
 }
@@ -160,45 +124,50 @@ func InitContainerSpecWithGatewayIPs(gatewayIPs string) corev1.Container {
 func IptablesInitScript() string {
 	envoyUID := strconv.FormatInt(constants.EnvoyUID, 10)
 	linkerdUID := strconv.FormatInt(constants.LinkerdProxyUID, 10)
-	return fmt.Sprintf(`set -u
+	return fmt.Sprintf(`set -eu
 GW_HOST="${MESH_IN_AGENT_GATEWAY_HOST:-%s}"
 NGINX_UID="%s"
 ENVOY_UID="%s"
 LINKERD_UID="%s"
 HTTP_PORT="%d"
-HTTPS_PORT="%d"
-GW_IPS=""
 
-normalize_ips() {
-  echo "$1" | tr ',;' '  ' | tr -s '[:space:]' '\n' | awk 'NF && !seen[$0]++' | tr '\n' ' '
+# Only exact IPv4 destinations can be used with the IPv4 REDIRECT rule.
+gateway_ips() {
+  tr ',;' '  ' | tr -s '[:space:]' '\n' | awk -F '[.]' '
+    NF == 4 && $0 != "0.0.0.0" {
+      for (i = 1; i <= 4; i++)
+        if ($i !~ /^[0-9]+$/ || $i ~ /^0[0-9]/ || length($i) > 3 || $i > 255) next
+      if (!seen[$0]++) print
+    }'
 }
 
-if [ -n "${MESH_IN_AGENT_GATEWAY_IPS:-}" ]; then
-  GW_IPS=$(normalize_ips "$MESH_IN_AGENT_GATEWAY_IPS")
-  echo "mesh-in-agent: using gateway IPs from env: $GW_IPS"
-fi
+resolve_gateway() {
+  if command -v getent >/dev/null 2>&1; then
+    ips=$(getent ahosts "$1" 2>/dev/null | awk '{print $1}' | gateway_ips)
+    if [ -n "$ips" ]; then
+      echo "$ips"
+      return
+    fi
+  fi
+  # BusyBox also prints the resolver address before the first answer.
+  nslookup -type=A "$1" 2>/dev/null | awk '
+    /^Name:/ { answer=1 }
+    answer && $1=="Address:" { print $2 }' | gateway_ips
+}
 
-if [ -z "$GW_IPS" ]; then
+GW_IPS=$(echo "${MESH_IN_AGENT_GATEWAY_IPS:-}" | gateway_ips)
+if [ -n "$GW_IPS" ]; then
+  echo "mesh-in-agent: using gateway IPs from env: $GW_IPS"
+else
   attempt=1
   while [ "$attempt" -le 3 ]; do
-    resolved=""
     for h in "$GW_HOST" "app-gateway-data.os-gateway.svc.cluster.local"; do
-      ip=""
-      if command -v getent >/dev/null 2>&1; then
-        ip=$(getent ahosts "$h" 2>/dev/null | awk '{print $1; exit}')
-      fi
-      if [ -z "$ip" ] && command -v nslookup >/dev/null 2>&1; then
-        ip=$(nslookup "$h" 2>/dev/null | awk '/^Address: / { a=$2 } END { print a }')
-      fi
-      if [ -n "$ip" ]; then
-        echo "mesh-in-agent: resolved $h -> $ip"
-        resolved="$resolved $ip"
+      GW_IPS=$(resolve_gateway "$h")
+      if [ -n "$GW_IPS" ]; then
+        echo "mesh-in-agent: resolved $h -> $GW_IPS"
+        break 2
       fi
     done
-    GW_IPS=$(normalize_ips "$resolved")
-    if [ -n "$GW_IPS" ]; then
-      break
-    fi
     echo "mesh-in-agent: gateway resolve attempt $attempt/3 failed" >&2
     attempt=$((attempt + 1))
     if [ "$attempt" -le 3 ]; then
@@ -207,22 +176,21 @@ if [ -z "$GW_IPS" ]; then
   done
 fi
 
+# A completed init container cannot repair missing rules when DNS recovers.
 if [ -z "$GW_IPS" ]; then
-  echo "mesh-in-agent: cannot resolve gateway host $GW_HOST; continuing without redirects (workload not blocked)" >&2
-  exit 0
+  echo "mesh-in-agent: no IPv4 address for $GW_HOST; redirect initialization failed" >&2
+  exit 1
 fi
 
 OWNER_SKIP="-m owner ! --uid-owner $NGINX_UID -m owner ! --uid-owner $ENVOY_UID -m owner ! --uid-owner $LINKERD_UID"
-echo "mesh-in-agent: redirect ips=[$GW_IPS] :80->$HTTP_PORT :443->$HTTPS_PORT (skip uid $NGINX_UID/$ENVOY_UID/$LINKERD_UID)"
+echo "mesh-in-agent: redirect ips=[$GW_IPS] :80->$HTTP_PORT (skip uid $NGINX_UID/$ENVOY_UID/$LINKERD_UID)"
 for ip in $GW_IPS; do
   iptables -t nat -C OUTPUT -p tcp -d "$ip" --dport 80 $OWNER_SKIP -j REDIRECT --to-ports "$HTTP_PORT" 2>/dev/null \
     || iptables -t nat -I OUTPUT 1 -p tcp -d "$ip" --dport 80 $OWNER_SKIP -j REDIRECT --to-ports "$HTTP_PORT"
-  iptables -t nat -C OUTPUT -p tcp -d "$ip" --dport 443 $OWNER_SKIP -j REDIRECT --to-ports "$HTTPS_PORT" 2>/dev/null \
-    || iptables -t nat -I OUTPUT 1 -p tcp -d "$ip" --dport 443 $OWNER_SKIP -j REDIRECT --to-ports "$HTTPS_PORT"
 done
 echo "mesh-in-agent: installed OUTPUT redirects:"
 iptables -t nat -S OUTPUT 2>/dev/null || true
-`, DefaultGatewayHost, NginxWorkerUID(), envoyUID, linkerdUID, HTTPListenPort, HTTPSListenPort)
+`, DefaultGatewayHost, NginxWorkerUID(), envoyUID, linkerdUID, HTTPListenPort)
 }
 
 // JWTSecretVolume mounts the caller JWT-SVID Secret issued by callerjwt (name must match AppJWTSecretName).
@@ -240,32 +208,7 @@ func JWTSecretVolume() corev1.Volume {
 	}
 }
 
-// CertsVolume mounts caller TLS material (optional until replica Ready).
-// When viewer is non-empty, secretName is olares-mesh-in-tls-<viewer>.
-func CertsVolume() corev1.Volume {
-	return CertsVolumeForViewer("")
-}
-
-// CertsVolumeForViewer mounts olares-mesh-in-tls-<viewer> (or the legacy
-// olares-mesh-in-certs name when viewer is empty).
-func CertsVolumeForViewer(viewer string) corev1.Volume {
-	secretName := "olares-mesh-in-certs"
-	viewer = strings.ToLower(strings.TrimSpace(viewer))
-	if viewer != "" {
-		secretName = constants.MeshInTLSSecretNamePrefix + viewer
-	}
-	return corev1.Volume{
-		Name: CertsVolumeName,
-		VolumeSource: corev1.VolumeSource{
-			Secret: &corev1.SecretVolumeSource{
-				SecretName: secretName,
-				Optional:   boolPtr(true),
-			},
-		},
-	}
-}
-
-// SharedHostsVolume mounts auth-hosts and tls-hosts allowlists from ConfigMap.
+// SharedHostsVolume projects only the HTTP authorization list.
 func SharedHostsVolume() corev1.Volume {
 	return corev1.Volume{
 		Name: HostsVolumeName,
@@ -275,7 +218,6 @@ func SharedHostsVolume() corev1.Volume {
 				Optional:             boolPtr(true),
 				Items: []corev1.KeyToPath{
 					{Key: SharedHostsFileName, Path: SharedHostsFileName},
-					{Key: TLSHostsFileName, Path: TLSHostsFileName},
 				},
 			},
 		},

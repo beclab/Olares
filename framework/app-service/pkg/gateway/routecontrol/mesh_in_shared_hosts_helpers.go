@@ -171,12 +171,11 @@ func init() {
 	)
 }
 
-// SharedHostsTarget is one (callerNS, viewer) → auth/tls host demand entry.
+// SharedHostsTarget is one (callerNS, viewer) → HTTP host demand entry.
 type SharedHostsTarget struct {
 	CallerNamespace string
 	Viewer          string
 	Hosts           []string // auth-hosts (shared-hosts.txt)
-	TLSHosts        []string // tls-hosts (tls-hosts.txt); application only
 }
 
 func isSharedHostsConfigMap(obj client.Object) bool {
@@ -280,17 +279,14 @@ func sharedHostsManagedByUs(cm *corev1.ConfigMap) bool {
 	return strings.EqualFold(strings.TrimSpace(v), sharedHostsManagedByValue)
 }
 
-func enumerateHostsForViewer(viewer string, srrs []srrv1alpha1.SharedRouteRegistry, platformDomain string) (auth, tls []string) {
+func enumerateHostsForViewer(viewer string, srrs []srrv1alpha1.SharedRouteRegistry, platformDomain string) []string {
 	authSeen := map[string]struct{}{}
-	tlsSeen := map[string]struct{}{}
 	for i := range srrs {
 		patterns := srrs[i].Spec.HostPatterns
 		if len(patterns) == 0 {
 			sharedHostsDropTotal.WithLabelValues(rDropEmptyPatterns).Inc()
 			continue
 		}
-		// Empty EntranceClass matches HTTPRoute parent selection: treat as shared.
-		allowTLS := srrs[i].Spec.EntranceClass == srrv1alpha1.EntranceClassApplication
 		for _, pattern := range patterns {
 			h, reason := materializeHost(pattern, viewer, platformDomain)
 			if h == "" {
@@ -300,14 +296,10 @@ func enumerateHostsForViewer(viewer string, srrs []srrv1alpha1.SharedRouteRegist
 				continue
 			}
 			authSeen[h] = struct{}{}
-			if allowTLS {
-				tlsSeen[h] = struct{}{}
-			} else {
-				sharedHostsDropTotal.WithLabelValues(rDropSharedAuthOnly).Inc()
-			}
+
 		}
 	}
-	return sortedKeys(authSeen), sortedKeys(tlsSeen)
+	return sortedKeys(authSeen)
 }
 
 func materializeHost(pattern, viewer, platformDomain string) (string, string) {
@@ -365,7 +357,6 @@ func buildSharedHostsConfigMapData(targets []SharedHostsTarget) map[string]strin
 	data := map[string]string{}
 	perViewer := map[string]map[string]struct{}{}
 	allAuth := map[string]struct{}{}
-	allTLS := map[string]struct{}{}
 	for _, t := range targets {
 		viewer := strings.ToLower(strings.TrimSpace(t.Viewer))
 		if viewer == "" || viewer == constants.MeshInSharedHostsFileName {
@@ -378,12 +369,9 @@ func buildSharedHostsConfigMapData(targets []SharedHostsTarget) map[string]strin
 			allAuth[h] = struct{}{}
 			perViewer[viewer][h] = struct{}{}
 		}
-		for _, h := range t.TLSHosts {
-			allTLS[h] = struct{}{}
-		}
+
 	}
-	data[constants.MeshInSharedHostsFileName] = sharedHostsFileText(sortedKeys(allAuth))
-	data[constants.MeshInTLSHostsFileName] = sharedHostsFileText(sortedKeys(allTLS))
+	data[constants.MeshInSharedHostsFileName] = meshinagent.SharedHostsHeader + sharedHostsFileText(sortedKeys(allAuth))
 	for viewer, set := range perViewer {
 		data[viewer] = sharedHostsFileText(sortedKeys(set))
 	}
