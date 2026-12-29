@@ -116,7 +116,16 @@ func (c *DirectoryClient) Create(ctx context.Context, user DirectoryCreateReques
 }
 
 func (c *DirectoryClient) Get(ctx context.Context, username string) (DirectoryUser, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/api/users/"+url.PathEscape(username), nil)
+	return c.get(ctx, username, "")
+}
+
+// GetIdentity reads the directory before the user's Kubernetes projection is available.
+func (c *DirectoryClient) GetIdentity(ctx context.Context, username string) (DirectoryUser, error) {
+	return c.get(ctx, username, "?view=directory")
+}
+
+func (c *DirectoryClient) get(ctx context.Context, username, query string) (DirectoryUser, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/api/users/"+url.PathEscape(username)+query, nil)
 	if err != nil {
 		return DirectoryUser{}, err
 	}

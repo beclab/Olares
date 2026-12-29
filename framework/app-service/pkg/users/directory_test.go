@@ -132,3 +132,17 @@ func TestDirectoryClientGetUser(t *testing.T) {
 		})
 	}
 }
+
+func TestDirectoryClientGetIdentity(t *testing.T) {
+	const userUUID = "70fdc7c7-b099-3a9f-a0ce-916a88690cee"
+	c := &DirectoryClient{baseURL: autheliaDirectoryURL, token: "service-token", http: &http.Client{Transport: directoryRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+		if req.Method != http.MethodGet || req.URL.RequestURI() != "/api/users/alice?view=directory" || req.Header.Get("Authorization") != "Bearer service-token" || req.Body != nil {
+			t.Fatal("unexpected directory identity request")
+		}
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"username":"alice","uuid":"` + userUUID + `"}`))}, nil
+	})}}
+	user, err := c.GetIdentity(t.Context(), "alice")
+	if err != nil || user.UUID != userUUID {
+		t.Fatalf("unexpected directory identity: %+v, %v", user, err)
+	}
+}

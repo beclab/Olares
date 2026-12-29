@@ -262,43 +262,64 @@ func writeUserDeleteResponse(resp *restful.Response, username string) {
 func (h *Handler) userStatus(req *restful.Request, resp *restful.Response) {
 	username := req.PathParameter("user")
 	if username == "" {
-		api.HandleBadRequest(resp, req, errors.New("user delete: no username provided"))
+		api.HandleBadRequest(resp, req, errors.New("user status: no username provided"))
 		return
 	}
 
+	ctx := req.Request.Context()
+	key := types.NamespacedName{Name: username}
 	var user iamv1alpha2.User
-	err := h.ctrlClient.Get(req.Request.Context(), types.NamespacedName{Name: username}, &user)
-	if err != nil && !apierrors.IsNotFound(err) {
-		api.HandleError(resp, req, err)
-		return
+	err := h.ctrlClient.Get(ctx, key, &user)
+	if apierrors.IsNotFound(err) {
+		err = h.apiReader.Get(ctx, key, &user)
 	}
-	if err != nil {
+	if apierrors.IsNotFound(err) {
+		// A directory user is visible before the projector creates its User CR.
+		_, err := h.userDirectory.GetIdentity(ctx, username)
+		status, message := "Creating", "Waiting for the User CR to be projected"
+		if err != nil {
+			var directoryStatus *users.DirectoryStatusError
+			if !errors.As(err, &directoryStatus) || directoryStatus.Status != http.StatusNotFound {
+				handleDirectoryUserError(req, resp, err)
+				return
+			}
+			status, message = "Deleted", fmt.Sprintf("user %s not exists", username)
+		}
 		resp.WriteAsJson(map[string]interface{}{
 			"code": 200,
 			"data": map[string]interface{}{
 				"name":   username,
-				"status": "Deleted",
+				"status": status,
 			},
-			"message": fmt.Sprintf("user %s not exists", username),
+			"message": message,
 		})
 		return
 	}
-
-	isEphemeral, zone, err := h.getUserDomainType(&user)
 	if err != nil {
 		api.HandleError(resp, req, err)
 		return
 	}
+
+	status := user.Status.State
 	var address string
-	if isEphemeral {
-		address = fmt.Sprintf("wizard-%s.%s", username, zone)
+	if status == "" {
+		status = "Creating"
+	} else {
+		isEphemeral, zone, err := h.getUserDomainType(&user)
+		if err != nil {
+			api.HandleError(resp, req, err)
+			return
+		}
+		if isEphemeral {
+			address = fmt.Sprintf("wizard-%s.%s", username, zone)
+		}
 	}
 
 	resp.WriteAsJson(map[string]interface{}{
 		"code": 200,
 		"data": map[string]interface{}{
 			"name":    username,
-			"status":  user.Status.State,
+			"status":  status,
 			"message": user.Status.Reason,
 			"address": map[string]string{
 				"wizard": address,

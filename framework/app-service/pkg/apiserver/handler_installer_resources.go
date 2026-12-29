@@ -27,7 +27,7 @@ import (
 // persisted after admission. Both install and upgrade pass the incoming chart version.
 func (h *Handler) prepareResourceConfig(ctx context.Context, cfg *appcfg.ApplicationConfig, chartPath string, previous *appcfg.ApplicationConfig) (*apputils.AppEnvPlan, []utils.WorkloadPodTemplate, error) {
 	checkPods := previous == nil
-	env, err := apputils.PlanAppEnv(ctx, h.runningPodReader, cfg)
+	env, err := apputils.PlanAppEnv(ctx, h.apiReader, cfg)
 	if err != nil {
 		return nil, nil, err
 	}

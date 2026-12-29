@@ -25,12 +25,13 @@ import (
 type directoryUserClient interface {
 	Create(context.Context, users.DirectoryCreateRequest) (users.DirectoryUser, error)
 	Get(context.Context, string) (users.DirectoryUser, error)
+	GetIdentity(context.Context, string) (users.DirectoryUser, error)
 	Delete(context.Context, string, string) error
 }
 
 // Handler include several fields that used for managing interactions with associated services.
 type Handler struct {
-	runningPodReader   client.Reader
+	apiReader          client.Reader
 	admissionSample    func(context.Context) context.Context
 	kubeHost           string
 	serviceCtx         context.Context
@@ -105,13 +106,12 @@ func (b *handlerBuilder) Build() (*Handler, error) {
 	if err != nil {
 		return nil, fmt.Errorf("create Kubernetes client: %w", err)
 	}
-	// Upgrade admission credits memory only for Pods that the API still reports as running.
-	runningPodReader, err := client.New(b.kubeConfig, client.Options{Scheme: b.ctrlClient.Scheme(), Mapper: b.ctrlClient.RESTMapper()})
+	apiReader, err := client.New(b.kubeConfig, client.Options{Scheme: b.ctrlClient.Scheme(), Mapper: b.ctrlClient.RESTMapper()})
 	if err != nil {
 		return nil, err
 	}
 	return &Handler{
-		runningPodReader:   runningPodReader,
+		apiReader:          apiReader,
 		admissionSample:    apputils.NewAdmissionSampler(b.kubeConfig),
 		kubeHost:           b.ksHost,
 		serviceCtx:         b.ctx,

@@ -182,7 +182,7 @@ func (h *upgradeHandlerHelper) encodeUpgradeConfig(prevCfg *appcfg.ApplicationCo
 	}
 
 	if h.appConfig.HasGPUConsumers() {
-		if err := compute.ReconcileConsumerUpgradeBindings(h.req.Request.Context(), h.h.ctrlClient, h.h.runningPodReader, prevCfg, h.appConfig, true); err != nil {
+		if err := compute.ReconcileConsumerUpgradeBindings(h.req.Request.Context(), h.h.ctrlClient, h.h.apiReader, prevCfg, h.appConfig, true); err != nil {
 			klog.Errorf("Failed to prepare GPU consumers for upgrade err=%v", err)
 			api.HandleBadRequest(h.resp, h.req, err)
 			return "", err

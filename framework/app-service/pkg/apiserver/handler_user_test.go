@@ -13,10 +13,12 @@ import (
 	iamv1alpha2 "github.com/beclab/api/iam/v1alpha2"
 	"github.com/emicklei/go-restful/v3"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 )
 
 func TestCreateUserChecksCapacityBeforeDirectoryWrite(t *testing.T) {
@@ -45,8 +47,9 @@ func TestCreateUserChecksCapacityBeforeDirectoryWrite(t *testing.T) {
 }
 
 type directoryDeleteStub struct {
-	get    func(string) (users.DirectoryUser, error)
-	delete func(string, string) error
+	get         func(string) (users.DirectoryUser, error)
+	getIdentity func(string) (users.DirectoryUser, error)
+	delete      func(string, string) error
 }
 
 func (directoryDeleteStub) Create(context.Context, users.DirectoryCreateRequest) (users.DirectoryUser, error) {
@@ -55,6 +58,10 @@ func (directoryDeleteStub) Create(context.Context, users.DirectoryCreateRequest)
 
 func (s directoryDeleteStub) Get(_ context.Context, username string) (users.DirectoryUser, error) {
 	return s.get(username)
+}
+
+func (s directoryDeleteStub) GetIdentity(_ context.Context, username string) (users.DirectoryUser, error) {
+	return s.getIdentity(username)
 }
 
 func (s directoryDeleteStub) Delete(_ context.Context, username, uuid string) error {
@@ -138,6 +145,81 @@ func TestDeleteUserUsesAutheliaUUID(t *testing.T) {
 			}
 			if (user.Annotations[users.AnnotationUserDeleter] == actor.Name) != (tc.deleteStatus != 0) {
 				t.Fatal("unexpected deleter annotation")
+			}
+		})
+	}
+}
+
+func TestUserStatusDistinguishesProjectionFromDeletion(t *testing.T) {
+	scheme := runtime.NewScheme()
+	if err := iamv1alpha2.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	user := &iamv1alpha2.User{ObjectMeta: metav1.ObjectMeta{Name: "alice", Annotations: map[string]string{
+		users.UserAnnotationZoneKey: "alice.olares.example",
+	}}}
+	user.Status.State = "Created"
+	initializing := user.DeepCopy()
+	initializing.Status.State = ""
+	for _, tc := range []struct {
+		name          string
+		cached, live  *iamv1alpha2.User
+		liveErr       error
+		directoryCode int
+		wantHTTP      int
+		wantStatus    string
+	}{
+		{name: "cache hit", cached: user, wantHTTP: http.StatusOK, wantStatus: "Created"},
+		{name: "cache is stale", live: user, wantHTTP: http.StatusOK, wantStatus: "Created"},
+		{name: "CR has no state yet", live: initializing, wantHTTP: http.StatusOK, wantStatus: "Creating"},
+		{name: "directory committed before projection", directoryCode: http.StatusOK, wantHTTP: http.StatusOK, wantStatus: "Creating"},
+		{name: "user deleted", directoryCode: http.StatusNotFound, wantHTTP: http.StatusOK, wantStatus: "Deleted"},
+		{name: "directory unavailable", directoryCode: http.StatusServiceUnavailable, wantHTTP: http.StatusServiceUnavailable},
+		{name: "Kubernetes unavailable", liveErr: apierrors.NewServiceUnavailable("API unavailable"), wantHTTP: http.StatusServiceUnavailable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cache := fake.NewClientBuilder().WithScheme(scheme)
+			if tc.cached != nil {
+				cache.WithObjects(tc.cached.DeepCopy())
+			}
+			liveReads := 0
+			live := fake.NewClientBuilder().WithScheme(scheme).WithInterceptorFuncs(interceptor.Funcs{
+				Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+					liveReads++
+					if tc.liveErr != nil {
+						return tc.liveErr
+					}
+					return c.Get(ctx, key, obj, opts...)
+				},
+			})
+			if tc.live != nil {
+				live.WithObjects(tc.live.DeepCopy())
+			}
+			lookups := 0
+			h := &Handler{ctrlClient: cache.Build(), apiReader: live.Build(), userDirectory: directoryDeleteStub{
+				getIdentity: func(username string) (users.DirectoryUser, error) {
+					lookups++
+					if username != "alice" || tc.directoryCode == 0 {
+						t.Fatalf("unexpected directory lookup: %q", username)
+					}
+					if tc.directoryCode != http.StatusOK {
+						return users.DirectoryUser{}, &users.DirectoryStatusError{Status: tc.directoryCode}
+					}
+					return users.DirectoryUser{Username: username, UUID: "70fdc7c7-b099-3a9f-a0ce-916a88690cee"}, nil
+				},
+			}}
+			ws := new(restful.WebService).Path("/app-service/v1")
+			ws.Route(ws.GET("/users/{user}/status").To(h.userStatus))
+			resp := httptest.NewRecorder()
+			restful.NewContainer().Add(ws).ServeHTTP(resp, httptest.NewRequest(http.MethodGet, "/app-service/v1/users/alice/status", nil))
+			var result struct {
+				Data struct{ Status string }
+			}
+			if err := json.Unmarshal(resp.Body.Bytes(), &result); err != nil {
+				t.Fatalf("invalid response: %v", err)
+			}
+			if resp.Code != tc.wantHTTP || result.Data.Status != tc.wantStatus || (liveReads == 1) != (tc.cached == nil) || (lookups == 1) != (tc.directoryCode != 0) {
+				t.Fatalf("HTTP %d, live reads %d, directory lookups %d, body %s", resp.Code, liveReads, lookups, resp.Body.String())
 			}
 		})
 	}
