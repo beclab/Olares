@@ -197,7 +197,7 @@ func Run(ctx context.Context, cfg *rest.Config, installation, account types.UID)
 		c.reader = live
 		c.sweep = func(ctx context.Context, cm *core.ConfigMap, t network.Binding) error {
 			ns := t.Namespace.Name
-			revision := string(t.UID) + "/" + string(cm.UID) + "/" + cm.ResourceVersion
+			revision := sweepRevision(cm, t)
 			if prior, _ := c.status.swept.Load(ns); prior == revision {
 				return nil
 			}
@@ -208,18 +208,28 @@ func Run(ctx context.Context, cfg *rest.Config, installation, account types.UID)
 			c.status.swept.Store(ns, revision)
 			return nil
 		}
-		c.activation = func(ctx context.Context, in network.Inputs, open bool) (bool, error) {
+		c.wizardOwner = func(ctx context.Context, t network.Binding) (types.UID, error) {
 			var user iam.User
-			if err := live.Get(ctx, client.ObjectKey{Name: in.Target.Owner}, &user); err != nil {
-				return false, err
+			if err := live.Get(ctx, client.ObjectKey{Name: t.Owner}, &user); err != nil {
+				return "", err
 			}
 			if user.UID == "" || user.DeletionTimestamp != nil {
-				return false, errors.New("invalid activation owner")
+				return "", errors.New("invalid activation owner")
 			}
-			if user.Annotations["bytetrade.io/wizard-status"] == "completed" {
-				return false, nil
+			if user.Annotations["bytetrade.io/wizard-status"] != "completed" {
+				return user.UID, nil
 			}
-			return network.SyncWizard(ctx, k, d, in, installation, user.UID, open)
+			if user.Annotations["bytetrade.io/owner-role"] != "owner" {
+				return "", nil
+			}
+			removed, err := network.RetireWizard(ctx, k, t, installation, user.UID)
+			if removed {
+				c.status.swept.Delete(t.Namespace.Name)
+			}
+			return "", err
+		}
+		c.activation = func(ctx context.Context, in network.Inputs, owner types.UID, open bool) (bool, error) {
+			return network.SyncWizard(ctx, k, d, in, installation, owner, open)
 		}
 		c.enroll = func(ctx context.Context, t network.Binding) error {
 			return routecontrol.EnrollSystem(ctx, live, t.Namespace, installation, t.Owner)

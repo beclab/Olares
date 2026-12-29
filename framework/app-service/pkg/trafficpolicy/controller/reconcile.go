@@ -54,16 +54,21 @@ type Source struct {
 }
 
 type Controller struct {
-	nodes      client.Reader
-	reader     client.Reader
-	enroll     func(context.Context, network.Binding) error
-	sweep      func(context.Context, *core.ConfigMap, network.Binding) error
-	activation func(context.Context, network.Inputs, bool) (bool, error)
-	stage      func(context.Context, *core.ConfigMap) error
+	nodes       client.Reader
+	reader      client.Reader
+	enroll      func(context.Context, network.Binding) error
+	sweep       func(context.Context, *core.ConfigMap, network.Binding) error
+	wizardOwner func(context.Context, network.Binding) (types.UID, error)
+	activation  func(context.Context, network.Inputs, types.UID, bool) (bool, error)
+	stage       func(context.Context, *core.ConfigMap) error
 	client.Client
 	Live                  client.Reader
 	Installation, Account types.UID
 	status                readiness
+}
+
+func sweepRevision(cm *core.ConfigMap, t network.Binding) string {
+	return string(t.UID) + "/" + string(cm.UID) + "/" + cm.ResourceVersion
 }
 
 func (c *Controller) bind(ctx context.Context, name string, uid types.UID, owner string) (network.Binding, error) {
@@ -260,20 +265,32 @@ func (c *Controller) Reconcile(ctx context.Context, req reconcile.Request) (resu
 			in.Dependencies = append(in.Dependencies, network.Dependency{Source: source, Service: svc})
 		}
 	}
+	// Check completion before consulting the original node address. A completed
+	// owner may upgrade with a new address and no Wizard in the new inventory.
+	var activationErr error
+	var owner types.UID
+	if c.wizardOwner != nil && inv.Workload == "" && target.Owner != "" && name == "user-space-"+target.Owner {
+		prior, _ := c.status.swept.Load(name)
+		if in.Wizard != nil || prior != sweepRevision(&cm, target) && target.Namespace.Annotations["meta.helm.sh/release-name"] == "settings" {
+			owner, activationErr = c.wizardOwner(ctx, target)
+			if owner == "" || activationErr != nil {
+				in.Wizard = nil
+			}
+		}
+	}
 	desired, err := network.Compile(in)
 	if err != nil {
 		return result, err
 	}
-	if c.sweep != nil && name != "os-framework" && name != "os-protected" {
+	if activationErr == nil && c.sweep != nil && name != "os-framework" && name != "os-protected" {
 		if err = c.sweep(ctx, &cm, target); err != nil {
 			return result, err
 		}
 	}
-	var activationErr error
-	if inv.Wizard != nil {
+	if in.Wizard != nil {
 		ready := false
 		if c.activation != nil {
-			ready, activationErr = c.activation(ctx, in, current["wizard-entry"] != nil)
+			ready, activationErr = c.activation(ctx, in, owner, current["wizard-entry"] != nil)
 		}
 		if !ready {
 			desired = slices.DeleteFunc(desired, func(p net.NetworkPolicy) bool { return p.Name == "wizard-entry" })
