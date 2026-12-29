@@ -19,10 +19,14 @@ type Registration struct {
 
 // Installation only contains enrollment data from the protected registry.
 type Installation struct {
+	projection    string
 	Namespace     string
 	UID           types.UID
 	Listeners     []Listener
 	Registrations []Registration
+	// The installer supplies only hashes and UIDs for system declarations.
+	Pins    []Pin
+	Sources map[string]types.UID
 }
 
 func (g Registration) binding(ctx context.Context, r access.Registry, installation, approver types.UID) (Binding, error) {

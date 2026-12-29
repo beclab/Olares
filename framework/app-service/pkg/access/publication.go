@@ -54,3 +54,31 @@ func (r Registry) PublishSet(ctx context.Context, c Catalog, approved *unstructu
 	value := map[string]any{"uid": string(set.GetUID()), "receiver": live.Pin()}
 	return r.status(ctx, "appcapabilitysets", set, "publication", value)
 }
+
+// PublishSystem makes a reviewed policy usable only with its original target.
+// A fixed platform principal is pinned once. User workloads are checked per tenant.
+func (r Registry) PublishSystem(ctx context.Context, set, p *unstructured.Unstructured, caller Instance) (*unstructured.Unstructured, error) {
+	if !Current(set, setKind) || !Published(set) || !Current(p, policyKind) || !declared(p) || stringAt(p, "spec", "desiredState") != "Active" ||
+		stringAt(p, "spec", "system", "targetRef") != set.GetName() {
+		return nil, fmt.Errorf("invalid system registration")
+	}
+	if _, err := systemMatches(set, p); err != nil {
+		return nil, err
+	}
+	binding := map[string]any{"uid": string(p.GetUID()), "targetUID": string(set.GetUID())}
+	source, _ := SystemSource(p)
+	if source.NamespaceType == "Platform" {
+		if !caller.complete() || caller.Owner != "platform" || caller.NamespaceType != source.NamespaceType || caller.Namespace != source.Namespace || caller.Application != source.Application || caller.Account != source.Account {
+			return nil, fmt.Errorf("unverified platform source")
+		}
+		binding["sourceDigest"] = caller.Digest()
+	}
+	prior, found, err := unstructured.NestedMap(p.Object, "status", "publication")
+	if err != nil || found && !reflect.DeepEqual(prior, binding) {
+		return nil, fmt.Errorf("changed system registration")
+	}
+	if found {
+		return p, nil
+	}
+	return r.status(ctx, "appaccesspolicies", p, "publication", binding)
+}
