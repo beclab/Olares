@@ -15,21 +15,20 @@ func RequireHeader() func(c *fiber.Ctx) error {
 			return fiber.ErrUpgradeRequired
 		}
 
-		var accessPublic bool = false
-		var token = c.Cookies("auth_token")
-		if token == "" {
-			token = uuid.New().String()
-			accessPublic = true
-		}
-
 		var headers = c.GetReqHeaders()
 		if headers == nil {
 			return fiber.ErrBadRequest
 		}
 
+		userName := ""
+		if names := headers[constants.WsHeaderBflUser]; len(names) == 1 {
+			userName = names[0]
+		}
+		accessPublic := userName == ""
+		token := uuid.New().String()
+
 		var connId = uuid.New().String()
 
-		var userName = headers[constants.WsHeaderBflUser]
 		var userAgent = headers[constants.WsHeaderUserAgent]
 		var forwarded = headers[constants.WsHeaderForwardeFor]
 		var cookie = headers[constants.WsHeaderCookie]
