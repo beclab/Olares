@@ -341,7 +341,7 @@ spec:
           command:
             - /samba_share
         - name: files
-          image: docker.io/beclab/files-server:preview-files-rag-20261229-14ed7527@sha256:9a03142e24a6e11dbfe62c3869850440c11f3cdc7cbd9bf024a61b09cc0815b7
+          image: docker.io/beclab/files-server:preview-files-rag-existing-auth-20261229@sha256:e7076ec008f7c272b29c541dc37b13fcdcf74145f688430cc7ca9999111d4ece
           imagePullPolicy: IfNotPresent
           ports:
             # The internal listener: routes only services call, served

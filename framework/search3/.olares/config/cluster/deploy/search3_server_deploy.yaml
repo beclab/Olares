@@ -252,7 +252,7 @@ spec:
             value: os_framework_search3
       containers:
       - name: search3
-        image: docker.io/beclab/search3:preview-files-rag-20261229-be5f97a@sha256:1b9c7152a91273c5d2b1f0c23bdc133a08ac375156d15ff3ef3e77dc3b1a6bdc
+        image: docker.io/beclab/search3:preview-files-rag-existing-auth-20261229@sha256:23e8568579a9fd4cda8f0ba4e7554e9cc63a3116c56ca60405efb56c12536221
         imagePullPolicy: IfNotPresent
         ports:
         - containerPort: 8080
