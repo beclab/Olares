@@ -50,6 +50,8 @@ type VirtualHostIR struct {
 	// that the upstream fileserver / nginx do not emit, so Capacitor / browser
 	// cross-origin requests to /api/preview/*, /api/raw/*, etc. succeed.
 	IsFileserver bool
+	// Retired device links belong to Settings and Desktop only.
+	StripDeviceSSO bool
 	// IsCustomDomain is true for app third-party custom-domain vhosts.
 	// Those vhosts omit the platform X-Robots-Tag so the app can control indexing.
 	IsCustomDomain bool

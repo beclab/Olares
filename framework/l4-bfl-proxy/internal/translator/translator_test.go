@@ -950,6 +950,7 @@ func TestBuildAppVirtualHosts_FilesAPIRoutes(t *testing.T) {
 			require.Len(t, vhosts, 1)
 			vh := vhosts[0]
 			assert.Equal(t, name != "other", vh.IsFileserver)
+			assert.Equal(t, name == "settings", vh.StripDeviceSSO)
 
 			appCluster := fmt.Sprintf("app_alice_%s_%s", name, name)
 			require.Len(t, vh.Routes, len(prefixes)+1)
@@ -1003,6 +1004,7 @@ func TestBuildSystemVirtualHost_DesktopWizardVerify_AuthSkipped(t *testing.T) {
 
 	desktop := tr.buildSystemVirtualHost(user, systemServiceDef{Name: "desktop", SvcFormat: "edge-desktop.%s.svc.cluster.local"}, "alice.example.com", false, user.Namespace, clusterSet)
 	require.Len(t, desktop.Routes, 1)
+	require.True(t, desktop.StripDeviceSSO)
 	require.NotNil(t, desktop.Routes[0].ExtAuth)
 	assert.Equal(t, autheliaVerifyPathPrefix, desktop.Routes[0].ExtAuth.PathPrefix)
 	assert.Nil(t, desktop.Routes[0].RequestHeaders, "desktop must not stamp outbound zone-owner X-BFL-USER")

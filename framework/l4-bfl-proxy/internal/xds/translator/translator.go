@@ -707,7 +707,7 @@ func buildMultiUserHTTPSListener(port uint32, proxyProtocol bool, httpListeners 
 		// Envoy listener drain on deny_all policy switch.
 		//
 		// RBAC runs before ext_authz so a source-CIDR deny does not call Authelia.
-		httpFilters := []*hcmv3.HttpFilter{buildClientIdentityStripFilter()}
+		httpFilters := []*hcmv3.HttpFilter{buildClientIdentityStripFilter(), buildDeviceSSOFilter()}
 		httpFilters = append(httpFilters, &hcmv3.HttpFilter{
 			Name:       "envoy.filters.http.rbac",
 			ConfigType: &hcmv3.HttpFilter_TypedConfig{TypedConfig: mustAny(&rbac_filterv3.RBAC{})},
@@ -944,6 +944,12 @@ func translateVirtualHost(vhIR *ir.VirtualHostIR, clusterMap map[string]*ir.Clus
 		"envoy.filters.http.ext_authz": mustAny(&extauthzv3.ExtAuthzPerRoute{
 			Override: &extauthzv3.ExtAuthzPerRoute_Disabled{Disabled: true},
 		}),
+	}
+
+	if vhIR.StripDeviceSSO {
+		vh.TypedPerFilterConfig[deviceSSOFilter] = mustAny(&luav3.LuaPerRoute{
+			Override: &luav3.LuaPerRoute_Name{Name: deviceSSOFilter},
+		})
 	}
 
 	if len(vhIR.SourceCIDRs) > 0 {

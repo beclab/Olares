@@ -587,8 +587,9 @@ func (t *Translator) buildAppVirtualHosts(user *message.UserInfo, app *message.A
 			UserZone:              zone,
 			UserName:              user.Name,
 			// Only the (files,settings apps) vhost needs Envoy-level CORS
-			IsFileserver: filesCORSApps[prefix],
-			Priority:     systemAppPriority(app.Name),
+			IsFileserver:   filesCORSApps[prefix],
+			StripDeviceSSO: app.IsSysApp && entrance.Name == "settings" && (app.Appid == "olares-app" || app.Appid == "settings"),
+			Priority:       systemAppPriority(app.Name),
 		}
 
 		var routes []*ir.HTTPRouteIR
@@ -789,11 +790,12 @@ func (t *Translator) buildSystemVirtualHost(user *message.UserInfo, def systemSe
 	}
 
 	return &ir.VirtualHostIR{
-		Name:     fmt.Sprintf("nonapp_%s_%s", def.Name, user.Name),
-		Domains:  domains,
-		Language: user.Language,
-		UserZone: zone,
-		UserName: user.Name,
+		Name:           fmt.Sprintf("nonapp_%s_%s", def.Name, user.Name),
+		StripDeviceSSO: def.Name == "desktop",
+		Domains:        domains,
+		Language:       user.Language,
+		UserZone:       zone,
+		UserName:       user.Name,
 		// System services (auth/desktop/wizard) outrank apps and custom domains
 		// when claiming a domain, so a misconfigured app cannot hijack them.
 		Priority: systemServicePriority,

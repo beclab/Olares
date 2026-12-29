@@ -1022,16 +1022,22 @@ func TestTranslate_HTTPSListeners(t *testing.T) {
 	assert.Equal(t, []string{"x-bfl-user", "x-caller-appid"}, headerMutationRemoves(t, early.GetMutations()),
 		"early mutation must strip forged client identity before any HTTP filter")
 
-	require.GreaterOrEqual(t, len(hcm.GetHttpFilters()), 2)
+	require.GreaterOrEqual(t, len(hcm.GetHttpFilters()), 4)
 	assert.Equal(t, "envoy.filters.http.header_mutation", hcm.GetHttpFilters()[0].GetName(),
 		"HeaderMutation must be the first HTTP filter (before ExtAuth)")
 	stripFilter := &headermutationv3.HeaderMutation{}
 	require.NoError(t, hcm.GetHttpFilters()[0].GetTypedConfig().UnmarshalTo(stripFilter))
 	assert.Equal(t, []string{"x-bfl-user", "x-caller-appid"},
 		headerMutationRemoves(t, stripFilter.GetMutations().GetRequestMutations()))
-	assert.Equal(t, "envoy.filters.http.rbac", hcm.GetHttpFilters()[1].GetName(),
+	stripSSO := hcm.GetHttpFilters()[1]
+	require.Equal(t, deviceSSOFilter, stripSSO.GetName())
+	require.True(t, stripSSO.GetDisabled())
+	var lua luav3.Lua
+	require.NoError(t, stripSSO.GetTypedConfig().UnmarshalTo(&lua))
+	require.NotEmpty(t, lua.GetSourceCodes()[deviceSSOFilter].GetInlineString())
+	assert.Equal(t, "envoy.filters.http.rbac", hcm.GetHttpFilters()[2].GetName(),
 		"RBAC must run before ExtAuth")
-	assert.Equal(t, "envoy.filters.http.ext_authz", hcm.GetHttpFilters()[2].GetName(),
+	assert.Equal(t, "envoy.filters.http.ext_authz", hcm.GetHttpFilters()[3].GetName(),
 		"ExtAuth must run after RBAC")
 
 	// 1 route config
@@ -1178,8 +1184,8 @@ func TestNorthSouthClientIdentityStripBeforeExtAuth(t *testing.T) {
 
 	require.Equal(t, []string{"x-caller-appid"}, rc.GetRequestHeadersToRemove())
 	require.Equal(t, "envoy.filters.http.header_mutation", hcm.GetHttpFilters()[0].GetName())
-	require.Equal(t, "envoy.filters.http.rbac", hcm.GetHttpFilters()[1].GetName())
-	require.Equal(t, "envoy.filters.http.ext_authz", hcm.GetHttpFilters()[2].GetName())
+	require.Equal(t, "envoy.filters.http.rbac", hcm.GetHttpFilters()[2].GetName())
+	require.Equal(t, "envoy.filters.http.ext_authz", hcm.GetHttpFilters()[3].GetName())
 
 	// Simulate: client forge present → early/filter strip → Authelia allow sets session user.
 	afterStrip := map[string]string{
@@ -1466,3 +1472,22 @@ func TestTranslateRoute_BypassSourceCIDR(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 var _ = []cachetypes.Resource(nil)
+
+func TestDeviceSSOFilterIsOptInAndPreservesAuthorization(t *testing.T) {
+	for _, enabled := range []bool{false, true} {
+		vh := translateVirtualHost(&ir.VirtualHostIR{
+			Name: "sample", Domains: []string{"svc.alice.test"}, StripDeviceSSO: enabled,
+			Routes: []*ir.HTTPRouteIR{{Name: "root", PathPrefix: "/", Cluster: "svc", ExtAuth: &ir.ExtAuthConfigIR{Cluster: "auth", PathPrefix: "/api/verify/"}}},
+		}, map[string]*ir.ClusterIR{"auth": {Name: "auth", Host: "auth.svc", Port: 9091}})
+		require.NoError(t, vh.ValidateAll())
+		require.NotNil(t, vh.Routes[0].TypedPerFilterConfig["envoy.filters.http.ext_authz"])
+		cfg := vh.TypedPerFilterConfig[deviceSSOFilter]
+		if !enabled {
+			require.Nil(t, cfg)
+			continue
+		}
+		var perRoute luav3.LuaPerRoute
+		require.NoError(t, cfg.UnmarshalTo(&perRoute))
+		require.Equal(t, deviceSSOFilter, perRoute.GetName())
+	}
+}
