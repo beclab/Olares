@@ -34,6 +34,13 @@ func (r *Rollout) WaitForAccess(ctx context.Context, c client.Reader, user strin
 	defer cancel()
 	var pending string
 	err := wait.PollUntilContextCancel(ctx, 2*time.Second, true, func(ctx context.Context) (bool, error) {
+		var control core.Namespace
+		if err := c.Get(ctx, client.ObjectKey{Name: Namespace}, &control); err != nil {
+			return false, err
+		}
+		if control.UID != r.uid || control.DeletionTimestamp != nil {
+			return false, fmt.Errorf("access installation changed")
+		}
 		var space core.Namespace
 		if err := c.Get(ctx, client.ObjectKey{Name: ns}, &space); err != nil {
 			return false, err
@@ -74,7 +81,8 @@ func (r *Rollout) WaitForAccess(ctx context.Context, c client.Reader, user strin
 			}
 			for i := range list.Items {
 				o := &list.Items[i]
-				if helmOwned(o, "os-framework", "os-framework") && o.GetAnnotations()[installation] == string(r.uid) && o.GetDeletionTimestamp() == nil && o.GetUID() != "" && o.GetGeneration() > 0 {
+				pin, pinned := o.GetAnnotations()[installation]
+				if helmOwned(o, "os-framework", "os-framework") && (!pinned || pin == string(r.uid)) && o.GetDeletionTimestamp() == nil && o.GetUID() != "" && o.GetGeneration() > 0 {
 					live[kind+"/"+o.GetName()] = o
 				}
 			}

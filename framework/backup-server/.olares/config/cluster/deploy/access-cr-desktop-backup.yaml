@@ -3,8 +3,6 @@ kind: AppCapabilitySet
 metadata:
   name: desktop-backup
   namespace: os-app-access
-  annotations:
-    access.olares.io/network-installation: '{{ required "missing installation UID" (default dict .Values.traffic).installationUID }}'
 spec:
   target:
     namespace: os-framework
@@ -28,7 +26,7 @@ metadata:
   name: desktop-backup
   namespace: os-app-access
   annotations:
-    access.olares.io/network-installation: '{{ required "missing installation UID" (default dict .Values.traffic).installationUID }}'
+    access.olares.io/rollout: optional
 spec:
   desiredState: Active
   system:

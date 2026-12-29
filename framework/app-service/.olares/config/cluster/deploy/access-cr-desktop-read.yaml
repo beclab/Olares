@@ -3,8 +3,6 @@ kind: AppCapabilitySet
 metadata:
   name: app-service-api
   namespace: os-app-access
-  annotations:
-    access.olares.io/network-installation: '{{ required "missing installation UID" (default dict .Values.traffic).installationUID }}'
 spec:
   target:
     namespace: os-framework
@@ -29,8 +27,6 @@ kind: AppAccessPolicy
 metadata:
   name: desktop-read-system-envs
   namespace: os-app-access
-  annotations:
-    access.olares.io/network-installation: '{{ required "missing installation UID" (default dict .Values.traffic).installationUID }}'
 spec:
   system:
     source:

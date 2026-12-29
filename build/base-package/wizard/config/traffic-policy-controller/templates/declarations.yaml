@@ -29,14 +29,22 @@ spec:
         request.userInfo.username == 'system:serviceaccount:os-app-access:olares-traffic-policy-controller' &&
         has(request.userInfo.uid) && request.userInfo.uid == '{{ $id.account }}'
   validations:
+    # In Kubernetes 1.33 the CEL type declares UID, but the JSON key is uid.
+    - expression: >-
+        namespaceObject != null && dyn(namespaceObject.metadata).uid == '{{ $id.uid }}'
+      message: The access namespace must belong to this installation.
     - expression: >-
         has(request.subResource) && request.subResource == 'status' ? variables.executor :
         variables.system ?
           request.userInfo.username + '|' + (has(request.userInfo.uid) ? request.userInfo.uid : '') == '{{ $installer }}' &&
-          variables.target.metadata.labels['app.kubernetes.io/managed-by'] == 'Helm' &&
-          variables.target.metadata.annotations['meta.helm.sh/release-name'] == 'os-framework' &&
-          variables.target.metadata.annotations['meta.helm.sh/release-namespace'] == 'os-framework' &&
-          variables.target.metadata.annotations['access.olares.io/network-installation'] == '{{ $id.uid }}' :
+          [oldObject, object].all(o, o == null || (
+            has(o.metadata.labels) && has(o.metadata.annotations) &&
+            o.metadata.labels[?'app.kubernetes.io/managed-by'].orValue('') == 'Helm' &&
+            o.metadata.annotations[?'meta.helm.sh/release-name'].orValue('') == 'os-framework' &&
+            o.metadata.annotations[?'meta.helm.sh/release-namespace'].orValue('') == 'os-framework' &&
+            (!('access.olares.io/network-installation' in o.metadata.annotations) ||
+             o.metadata.annotations['access.olares.io/network-installation'] == '{{ $id.uid }}')
+          )) :
         request.operation == 'DELETE' || variables.executor
       message: System declarations require the framework installer. Only the enrolled controller can issue grants or report status.
 ---

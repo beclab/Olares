@@ -3,8 +3,6 @@ kind: AppCapabilitySet
 metadata:
   name: market-api
   namespace: os-app-access
-  annotations:
-    access.olares.io/network-installation: '{{ required "missing installation UID" (default dict .Values.traffic).installationUID }}'
 spec:
   target:
     namespace: os-framework
@@ -183,8 +181,6 @@ kind: AppAccessPolicy
 metadata:
   name: desktop-market-api
   namespace: os-app-access
-  annotations:
-    access.olares.io/network-installation: '{{ required "missing installation UID" (default dict .Values.traffic).installationUID }}'
 spec:
   desiredState: Active
   system:
@@ -216,8 +212,6 @@ kind: AppAccessPolicy
 metadata:
   name: provider-market-api
   namespace: os-app-access
-  annotations:
-    access.olares.io/network-installation: '{{ required "missing installation UID" (default dict .Values.traffic).installationUID }}'
 spec:
   desiredState: Active
   system:
@@ -242,8 +236,6 @@ kind: AppAccessPolicy
 metadata:
   name: gateway-market-api
   namespace: os-app-access
-  annotations:
-    access.olares.io/network-installation: '{{ required "missing installation UID" (default dict .Values.traffic).installationUID }}'
 spec:
   desiredState: Active
   system:
