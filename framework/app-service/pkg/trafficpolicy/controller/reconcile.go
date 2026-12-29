@@ -6,9 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/netip"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -30,6 +32,7 @@ const (
 
 // Inventory lives in the controller namespace. It carries references, never live policy specs.
 type Inventory struct {
+	Previous                 map[string]string
 	Withdrawn                []types.UID
 	UID                      types.UID
 	Owner                    string
@@ -147,7 +150,9 @@ func (c *Controller) Reconcile(ctx context.Context, req reconcile.Request) (resu
 	}
 	for i := range list.Items {
 		p := &list.Items[i]
-		if p.DeletionTimestamp != nil || p.Labels[network.ManagedBy] != network.Executor || p.Labels[network.ScopeLabel] != string(inv.UID) || p.Annotations[Installation] != string(c.Installation) || len(p.OwnerReferences)+len(p.Finalizers) > 0 || len(p.Spec.Egress) > 0 || len(p.Spec.PolicyTypes) != 1 || p.Spec.PolicyTypes[0] != net.PolicyTypeIngress {
+		owned := p.Labels[network.ManagedBy] == network.Executor && p.Labels[network.ScopeLabel] == string(inv.UID) && p.Annotations[Installation] == string(c.Installation)
+		pinned := p.UID != "" && p.ResourceVersion != "" && inv.Previous[p.Name] == string(p.UID)+"/"+p.ResourceVersion
+		if (!owned && !pinned) || p.DeletionTimestamp != nil || len(p.OwnerReferences)+len(p.Finalizers) > 0 || len(p.Spec.Egress) > 0 || !slices.Equal(p.Spec.PolicyTypes, []net.PolicyType{net.PolicyTypeIngress}) {
 			return result, fmt.Errorf("unowned policy %s/%s", name, p.Name)
 		}
 		if inv.State == network.InitialIsolation && (p.Name != "others-np" || len(p.Spec.Ingress) != 0) {
@@ -219,10 +224,12 @@ func (c *Controller) apply(ctx context.Context, cm *core.ConfigMap, target netwo
 	// deletes use native optimistic concurrency, so conflicts trigger a fresh read.
 	for i := range desired {
 		want := &desired[i]
-		want.Annotations = map[string]string{Installation: string(c.Installation)}
+		want.Annotations = map[string]string{Installation: string(c.Installation),
+			"access.olares.io/network-revision": string(cm.UID) + "/" + cm.ResourceVersion,
+			"access.olares.io/network-count":    strconv.Itoa(len(desired))}
 		old := current[want.Name]
 		delete(current, want.Name)
-		if old != nil && reflect.DeepEqual(old.Spec, want.Spec) {
+		if old != nil && old.Labels[network.ManagedBy] == network.Executor && maps.Equal(old.Annotations, want.Annotations) && old.Labels[network.ScopeLabel] == string(target.UID) && reflect.DeepEqual(old.Spec, want.Spec) {
 			continue
 		}
 		if err := c.check(ctx, cm, target); err != nil {
@@ -234,6 +241,8 @@ func (c *Controller) apply(ctx context.Context, cm *core.ConfigMap, target netwo
 			}
 		} else {
 			old.Spec = want.Spec
+			old.Labels = want.Labels
+			old.Annotations = want.Annotations
 			if err := c.Update(ctx, old); err != nil {
 				return err
 			}
