@@ -16,6 +16,7 @@ const TargetGenerationKey = Group + "/target-generation"
 // Application is resolved from current, schema-validated resources after
 // independent source registration and receiver verification.
 type Application struct {
+	Selector             map[string]string
 	Request, Set         *unstructured.Unstructured
 	Source               Instance
 	OwnerUID, ManagerUID types.UID

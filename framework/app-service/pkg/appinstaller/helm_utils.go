@@ -438,27 +438,7 @@ func (h *HelmOps) setRuntimeValues(values map[string]interface{}, preview bool) 
 			}
 
 		case []appcfg.ProviderPermission:
-			if preview {
-				if _, ok := values["os"]; !ok {
-					values["os"] = map[string]interface{}{"appKey": "appKey", "appSecret": "appSecret"}
-				}
-				continue
-			}
-			permCfgs, err := apputils.ProviderPermissionsConvertor(perm).ToPermissionCfg(h.ctx, h.app.OwnerName, h.options.MarketSource)
-			if err != nil {
-				klog.Errorf("Failed to convert app permissions for %s: %v", h.app.AppName, err)
-				return values, err
-			}
-			appReg, err := h.registerAppPerm(h.app.ServiceAccountName, h.app.OwnerName, permCfgs)
-			if err != nil {
-				klog.Errorf("Failed to register err=%v", err)
-				return values, err
-			}
-
-			values["os"] = map[string]interface{}{
-				"appKey":    appReg.Data.AppKey,
-				"appSecret": appReg.Data.AppSecret,
-			}
+			providerValues(values, preview)
 		}
 	}
 	values["userspace"] = userspace
@@ -655,4 +635,15 @@ func (h *HelmOps) AddEnvironmentVariables(values map[string]interface{}, loadVal
 	}
 
 	return nil
+}
+
+// Preserve preview placeholders without minting or exposing credentials.
+func providerValues(values map[string]any, preview bool) {
+	if preview {
+		if _, ok := values["os"]; !ok {
+			values["os"] = map[string]any{"appKey": "appKey", "appSecret": "appSecret"}
+		}
+		return
+	}
+	values["os"] = map[string]any{}
 }

@@ -214,6 +214,10 @@ spec:
         - configMapRef:
             name: login-olares-cli-allow-list
         env:
+        {{- if (default dict .Values.traffic).accessMode }}
+        - name: TRAFFIC_INSTALLATION_UID
+          value: {{ required "missing access installation" .Values.traffic.installationUID | quote }}
+        {{- end }}
         {{- range $key, $val := .Values.terminusGlobalEnvs }}
         - name: {{ $key }}
           value: {{ $val | quote }}
