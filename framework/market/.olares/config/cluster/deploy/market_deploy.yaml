@@ -186,22 +186,45 @@ spec:
           image: owncloudci/wait-for:latest
           imagePullPolicy: IfNotPresent
           name: check-auth
+      {{- if (default dict .Values.traffic).entryMTLS }}
+        - name: check-market-access
+          image: {{ required "missing wait-access image" .Values.traffic.receiverImage | quote }}
+          imagePullPolicy: IfNotPresent
+          command: ["/wait-access", "market"]
+          env:
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+          securityContext:
+            runAsNonRoot: true
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+      {{- else }}
         - args:
           - -it
           - app-service.os-framework.svc.cluster.local:6755
           image: owncloudci/wait-for:latest
           imagePullPolicy: IfNotPresent
           name: check-appservice
+      {{- end }}
       containers:
       - name: appstore-backend
         image: beclab/market-backend:v0.6.150
         imagePullPolicy: IfNotPresent
         ports:
-          - containerPort: 81
+          - {name: http, containerPort: 8080}
+          - {name: chart-repo, containerPort: 82}
         envFrom:
           - configMapRef:
               name: login-olares-cli-allow-list
         env:
+          - name: OLARES_MARKET_MESH_NAMESPACE
+            valueFrom:
+              fieldRef:
+                fieldPath: metadata.labels['linkerd.io/control-plane-ns']
           - name: APP_SOTRE_SERVICE_SERVICE_PORT
             value: "443"
           - name: APP_SERVICE_SERVICE_HOST

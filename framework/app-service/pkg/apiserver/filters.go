@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"runtime"
+	"strings"
 	"time"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/apiserver/api"
@@ -115,14 +116,35 @@ func (h *Handler) authenticate(req *restful.Request, resp *restful.Response, cha
 	}()
 
 	if needAuth {
-		username := req.Request.Header.Get(constants.BflUserKey)
-		if username == "" {
-			api.HandleUnauthorized(resp, req, errors.New("no authentication info error"))
+		identities := req.Request.Header.Values(constants.BflUserKey)
+		if len(identities) == 0 {
+			if owner, _ := req.Request.Context().Value(desktopIdentity{}).(string); owner != "" {
+				req.SetAttribute(constants.UserContextAttribute, owner)
+				chain.ProcessFilter(req, resp)
+				return
+			}
+		}
+		if len(identities) != 1 || identities[0] == "" ||
+			strings.TrimSpace(identities[0]) != identities[0] || strings.Contains(identities[0], ",") {
+			if len(identities) == 0 && userLifecycleWrite(req.Request) {
+				api.HandleForbidden(resp, req, errors.New("user identity is required"))
+				return
+			}
+			api.HandleUnauthorized(resp, req, errors.New("missing or ambiguous user identity"))
 			return
 		}
 
-		req.SetAttribute(constants.UserContextAttribute, username)
+		req.SetAttribute(constants.UserContextAttribute, identities[0])
 	}
 
 	chain.ProcessFilter(req, resp)
+}
+
+func userLifecycleWrite(r *http.Request) bool {
+	if r.Method != http.MethodPost {
+		return false
+	}
+	path := r.URL.Path
+	return strings.HasSuffix(path, "/install") || strings.HasSuffix(path, "/upgrade") ||
+		strings.HasSuffix(path, "/uninstall") || strings.HasSuffix(path, "/cancel")
 }

@@ -62,7 +62,7 @@ func (r Registry) PublishSystem(ctx context.Context, set, p *unstructured.Unstru
 		stringAt(p, "spec", "system", "targetRef") != set.GetName() {
 		return nil, fmt.Errorf("invalid system registration")
 	}
-	if _, err := systemMatches(set, p); err != nil {
+	if _, err := SystemMatches(set, p); err != nil {
 		return nil, err
 	}
 	binding := map[string]any{"uid": string(p.GetUID()), "targetUID": string(set.GetUID())}

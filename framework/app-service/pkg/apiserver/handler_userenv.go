@@ -16,7 +16,6 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
-	"k8s.io/klog/v2"
 )
 
 type UserEnvUpdateRequest struct {
@@ -110,7 +109,7 @@ func (h *Handler) updateUserEnv(req *restful.Request, resp *restful.Response) {
 		return
 	}
 
-	if current.Required && current.GetEffectiveValue() == "" && body.Value == "" {
+	if current.Required && current.Default == "" && body.Value == "" {
 		api.HandleBadRequest(resp, req, fmt.Errorf("userenv '%s' is required", current.EnvName))
 		return
 	}
@@ -121,10 +120,9 @@ func (h *Handler) updateUserEnv(req *restful.Request, resp *restful.Response) {
 			api.HandleBadRequest(resp, req, err)
 			return
 		}
-		klog.Infof("Updating UserEnv %s/%s value from '%s' to '%s'", userNamespace, resourceName, current.Value, body.Value)
 		original := current.DeepCopy()
 		current.Value = body.Value
-		if err := h.ctrlClient.Patch(ctx, &current, client.MergeFrom(original)); err != nil {
+		if err := h.ctrlClient.Patch(ctx, &current, client.MergeFromWithOptions(original, client.MergeFromWithOptimisticLock{})); err != nil {
 			api.HandleError(resp, req, err)
 			return
 		}
@@ -274,27 +272,23 @@ func (h *Handler) acquireUserEnvBatchLease(ctx context.Context, userNamespace st
 			return nil, err
 		}
 	} else {
-		if lease.Spec.RenewTime == nil || lease.Spec.LeaseDurationSeconds == nil ||
-			time.Now().After(lease.Spec.RenewTime.Add(time.Duration(*lease.Spec.LeaseDurationSeconds)*time.Second)) {
-			original := lease.DeepCopy()
-			lease.Spec.HolderIdentity = &holder
-			lease.Spec.LeaseDurationSeconds = &duration
-			lease.Spec.RenewTime = &now
-			if lease.Spec.AcquireTime == nil {
-				lease.Spec.AcquireTime = &now
-			}
-			if err := h.ctrlClient.Patch(ctx, lease, client.MergeFrom(original)); err != nil {
-				return nil, err
-			}
+		if lease.Spec.RenewTime != nil && lease.Spec.LeaseDurationSeconds != nil && now.Time.Before(lease.Spec.RenewTime.Add(time.Duration(*lease.Spec.LeaseDurationSeconds)*time.Second)) {
+			return nil, fmt.Errorf("user environment update in progress")
+		}
+		original := lease.DeepCopy()
+		lease.Spec.HolderIdentity = &holder
+		lease.Spec.LeaseDurationSeconds = &duration
+		lease.Spec.RenewTime = &now
+		if lease.Spec.AcquireTime == nil {
+			lease.Spec.AcquireTime = &now
+		}
+		if err := h.ctrlClient.Patch(ctx, lease, client.MergeFromWithOptions(original, client.MergeFromWithOptimisticLock{})); err != nil {
+			return nil, err
 		}
 	}
-
+	// A late release must never delete a subsequent holder's lease.
 	release := func() {
-		// Best-effort delete to release immediately; controller also relies on expiry
-		l := &coordinationv1.Lease{}
-		if err := h.ctrlClient.Get(ctx, types.NamespacedName{Name: leaseName, Namespace: userNamespace}, l); err == nil {
-			_ = h.ctrlClient.Delete(ctx, l)
-		}
+		_ = h.ctrlClient.Delete(ctx, lease, client.Preconditions{UID: &lease.UID, ResourceVersion: &lease.ResourceVersion})
 	}
 	return release, nil
 }
@@ -333,7 +327,8 @@ func (h *Handler) batchUpdateUserEnvs(req *restful.Request, resp *restful.Respon
 	if len(dedup) > 1 {
 		release, err := h.acquireUserEnvBatchLease(ctx, userNamespace)
 		if err != nil {
-			klog.Errorf("Failed to acquire user env batch lease: %v", err)
+			api.HandleConflict(resp, req, fmt.Errorf("cannot acquire user environment update lease"))
+			return
 		}
 		if release != nil {
 			defer release()
@@ -352,7 +347,7 @@ func (h *Handler) batchUpdateUserEnvs(req *restful.Request, resp *restful.Respon
 			return
 		}
 
-		if current.Required && current.GetEffectiveValue() == "" && value == "" {
+		if current.Required && current.Default == "" && value == "" {
 			api.HandleBadRequest(resp, req, fmt.Errorf("userenv '%s' is required", current.EnvName))
 			return
 		}
@@ -362,10 +357,9 @@ func (h *Handler) batchUpdateUserEnvs(req *restful.Request, resp *restful.Respon
 				api.HandleBadRequest(resp, req, err)
 				return
 			}
-			klog.Infof("Updating UserEnv %s/%s value from '%s' to '%s'", userNamespace, resourceName, current.Value, value)
 			original := current.DeepCopy()
 			current.Value = value
-			if err := h.ctrlClient.Patch(ctx, &current, client.MergeFrom(original)); err != nil {
+			if err := h.ctrlClient.Patch(ctx, &current, client.MergeFromWithOptions(original, client.MergeFromWithOptimisticLock{})); err != nil {
 				api.HandleError(resp, req, err)
 				return
 			}
