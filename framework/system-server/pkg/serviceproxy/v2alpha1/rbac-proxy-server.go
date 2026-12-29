@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 
 	permv2alpha1 "bytetrade.io/web3os/system-server/pkg/permission/v2alpha1"
@@ -91,10 +90,7 @@ func (s *server) Init(cfg *completedProxyRunOptions) error {
 	var err error
 	authnCfg := &permv2alpha1.AuthnConfig{
 		AuthnConfig: *cfg.auth.Authentication,
-		LLDAP: permv2alpha1.LLDAPConfig{
-			Server: cfg.lldapServer,
-			Port:   cfg.lldapPort,
-		},
+		AutheliaURL: cfg.autheliaURL,
 	}
 
 	s.authenticator, err = permv2alpha1.UnionAllAuthenticators(s.mainCtx, authnCfg, cfg.kubeClient)
@@ -212,17 +208,9 @@ func ServerOptions(listenAddress string) *completedProxyRunOptions {
 		},
 	}
 
-	var err error
-
 	config := ctrl.GetConfigOrDie()
 	completed.kubeClient = kubernetes.NewForConfigOrDie(config)
-
-	completed.lldapServer = utils.GetEnvOrDefault("LLDAP_SERVER", "lldap-service.os-platform")
-	completed.lldapPort, err = strconv.Atoi(utils.GetEnvOrDefault("LLDAP_PORT", "17170"))
-	if err != nil {
-		klog.Errorf("failed to parse LLDAP_PORT: %v", err)
-		completed.lldapPort = 17170 // default value
-	}
+	completed.autheliaURL = utils.GetEnvOrDefault("AUTHELIA_URL", defaultAutheliaURL)
 
 	completed.informerFactory = informers.NewSharedInformerFactory(completed.kubeClient, 0)
 

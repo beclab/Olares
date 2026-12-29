@@ -46,8 +46,7 @@ import (
 )
 
 func NewKubeRBACProxyCommand() *cobra.Command {
-	var lldapServer string
-	var lldapPort int
+	var autheliaURL string
 
 	o := options.NewProxyRunOptions()
 	cmd := &cobra.Command{
@@ -82,8 +81,7 @@ that can perform RBAC authorization against the Kubernetes API using SubjectAcce
 				return err
 			}
 
-			completedOptions.lldapServer = lldapServer
-			completedOptions.lldapPort = lldapPort
+			completedOptions.autheliaURL = autheliaURL
 
 			return Run(completedOptions)
 		},
@@ -102,10 +100,13 @@ that can perform RBAC authorization against the Kubernetes API using SubjectAcce
 	verflag.AddFlags(namedFlagSets.FlagSet("global"))
 	globalflag.AddGlobalFlags(namedFlagSets.FlagSet("global"), cmd.Name(), logs.SkipLoggingConfigurationFlags())
 
-	// add lldap options
-	lldapFlagSet := namedFlagSets.FlagSet("lldap")
-	lldapFlagSet.StringVar(&lldapServer, "lldap-server", "lldap-service.os-platform", "The lldap server's service address.")
-	lldapFlagSet.IntVar(&lldapPort, "lldap-port", 17170, "The lldap server's service port.")
+	authFlags := namedFlagSets.FlagSet("authelia")
+	authFlags.StringVar(&autheliaURL, "authelia-url", defaultAutheliaURL, "Internal Authelia service URL.")
+	// Accept old launch arguments during upgrades without forwarding tokens to LLDAP.
+	authFlags.String("lldap-server", "", "")
+	authFlags.Int("lldap-port", 0, "")
+	_ = authFlags.MarkDeprecated("lldap-server", "ignored; use --authelia-url")
+	_ = authFlags.MarkDeprecated("lldap-port", "ignored; use --authelia-url")
 
 	for _, f := range namedFlagSets.FlagSets {
 		fs.AddFlagSet(f)
@@ -205,10 +206,7 @@ func Run(cfg *completedProxyRunOptions) error {
 
 	authnCfg := &permv2alpha1.AuthnConfig{
 		AuthnConfig: *cfg.auth.Authentication,
-		LLDAP: permv2alpha1.LLDAPConfig{
-			Server: cfg.lldapServer,
-			Port:   cfg.lldapPort,
-		},
+		AutheliaURL: cfg.autheliaURL,
 	}
 	authenticator, err := permv2alpha1.UnionAllAuthenticators(ctx, authnCfg, cfg.kubeClient)
 	if err != nil {
