@@ -135,15 +135,24 @@ func (w Worker) Reconcile(ctx context.Context, key reconcile.Request) (reconcile
 	}
 	var err error
 	if observeErr != nil {
+		out = Output{}
 		out.Mesh, err = Servers(plan.Listeners)
 		if err != nil {
-			return reconcile.Result{}, errors.Join(err, observeErr)
+			return reconcile.Result{}, errors.Join(err, observeErr, plan.invalidate(ctx, w.Registry, out))
 		}
 	}
 	store.takeover = observeErr == nil && w.swept != nil && (name == "os-framework" || name == "os-protected")
+	var statusErr error
+	store.observe = func(live, want meshObjects) {
+		plan.ready = out.readiness(live, want)
+		statusErr = plan.invalidate(ctx, w.Registry, out)
+	}
 	done, err := store.Apply(ctx, out.Mesh)
-	if err != nil {
-		return reconcile.Result{}, errors.Join(err, observeErr)
+	if err != nil || statusErr != nil {
+		if plan.ready == nil && check(ctx) == nil {
+			statusErr = plan.invalidate(ctx, w.Registry, Output{})
+		}
+		return reconcile.Result{}, errors.Join(err, observeErr, statusErr)
 	}
 	if !done {
 		return reconcile.Result{RequeueAfter: 250 * time.Millisecond}, nil

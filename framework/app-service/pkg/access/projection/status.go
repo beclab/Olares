@@ -2,8 +2,11 @@ package projection
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"maps"
 	"reflect"
+	"time"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/access"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -11,6 +14,86 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 )
+
+var policies = schema.GroupVersionResource{Group: access.Group, Version: access.Version, Resource: "appaccesspolicies"}
+
+// Native sidecars and receiver endpoints have already been checked by binding.
+// A route shared by multiple grants needs only one Linkerd status check.
+func (out Output) readiness(live, want meshObjects) map[types.UID]bool {
+	accepted := map[string]bool{}
+	ready := map[types.UID]bool{}
+	for id, routes := range out.routes {
+		ready[id] = len(routes) > 0
+		for _, name := range routes {
+			ok, seen := accepted[name]
+			if !seen {
+				parent := access.AcceptedServer(live["HTTPRoute/"+name])
+				server := "Server/" + parent
+				ok = parent != "" && sameMesh(live[server], want[server])
+				for _, kind := range []string{"HTTPRoute/", "MeshTLSAuthentication/", "AuthorizationPolicy/"} {
+					key := kind + name
+					ok = ok && sameMesh(live[key], want[key])
+				}
+				accepted[name] = ok
+			}
+			if !ok {
+				ready[id] = false
+				break
+			}
+		}
+	}
+	return ready
+}
+
+func setReady(status object, generation int64, ready bool) {
+	state, reason := "False", "AwaitingProjection"
+	if ready {
+		state, reason = "True", "RoutesAccepted"
+	}
+	conditions, _ := status["conditions"].([]any)
+	next := object{
+		"type": "DataPlaneReady", "status": state, "reason": reason, "message": "",
+		"observedGeneration": generation, "lastTransitionTime": time.Now().UTC().Format(time.RFC3339),
+	}
+	for n, item := range conditions {
+		current, _ := item.(object)
+		if current["type"] == "DataPlaneReady" {
+			if current["status"] == state && current["lastTransitionTime"] != nil {
+				next["lastTransitionTime"] = current["lastTransitionTime"]
+			}
+			conditions[n] = next
+			return
+		}
+	}
+	status["conditions"] = append(conditions, next)
+}
+
+// Withdraw cutover evidence before changing the mesh. Keep the existing
+// identity pins until removal has been read back. An unavailable status API
+// must never prevent the controller from revoking a grant.
+func (i Installation) invalidate(ctx context.Context, r access.Registry, out Output) error {
+	var errs []error
+	for _, pin := range i.Pins {
+		if pin.GetKind() != "AppAccessPolicy" || value(pin, "status", "observedProjection") == "" {
+			continue
+		}
+		id := pin.GetUID()
+		if i.ready[id] {
+			ids, _, _ := unstructured.NestedStringMap(pin.Object, "status", "identities")
+			if maps.Equal(ids, out.matched[id]) {
+				continue
+			}
+		}
+		p := pin.DeepCopy()
+		status, _ := p.Object["status"].(object)
+		delete(status, "observedProjection")
+		setReady(status, p.GetGeneration(), false)
+		if _, err := r.Dynamic.Resource(policies).Namespace(access.Namespace).UpdateStatus(ctx, p, metav1.UpdateOptions{FieldValidation: metav1.FieldValidationStrict}); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
 
 // report requires readback of every output for each reported policy.
 // Applied does not imply proxy readiness or data-plane verification.
@@ -54,7 +137,7 @@ func (i Installation) report(ctx context.Context, r access.Registry, matched map
 			status["observedTargetGeneration"] = g.Set.GetGeneration()
 		}
 		if count > 0 {
-			if i.projection != "" {
+			if i.projection != "" && i.ready[pin.GetUID()] {
 				status["observedProjection"] = i.projection
 			}
 			raw := object{}
@@ -69,11 +152,11 @@ func (i Installation) report(ctx context.Context, r access.Registry, matched map
 		if conditions, ok, _ := unstructured.NestedSlice(p.Object, "status", "conditions"); ok {
 			status["conditions"] = conditions
 		}
+		setReady(status, p.GetGeneration(), count > 0 && i.ready[pin.GetUID()])
 		if reflect.DeepEqual(p.Object["status"], status) {
 			continue
 		}
 		p.Object["status"] = status
-		policies := schema.GroupVersionResource{Group: access.Group, Version: access.Version, Resource: "appaccesspolicies"}
 		_, err = r.Dynamic.Resource(policies).Namespace(access.Namespace).UpdateStatus(ctx, p, metav1.UpdateOptions{FieldValidation: metav1.FieldValidationStrict})
 		updated++
 		if err != nil || updated >= 32 {

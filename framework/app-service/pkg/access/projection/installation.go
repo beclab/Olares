@@ -20,6 +20,7 @@ type Registration struct {
 // Installation only contains enrollment data from the protected registry.
 type Installation struct {
 	projection    string
+	ready         map[types.UID]bool
 	Namespace     string
 	UID           types.UID
 	Listeners     []Listener
