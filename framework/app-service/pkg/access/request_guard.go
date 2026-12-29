@@ -69,7 +69,8 @@ func (w RequestReconciler) AdmitRequest(ctx context.Context, req admission.Admis
 	if field == "issuance" && to == "Revoked" {
 		return !human && prev == "Withdrawn" && (phase == "Reserved" || phase == "Bound") && uid == stringAt(&old, "status", "issuance", "policyUID")
 	}
-	if r.VerifyExecutor(ctx, w.Installation, w.Executor) != nil {
+	ns, err := r.VerifyExecutor(ctx, w.Installation, w.Executor)
+	if err != nil {
 		return false
 	}
 	app, err := r.ResolveApplication(ctx, &old, w.Installation)
@@ -87,7 +88,7 @@ func (w RequestReconciler) AdmitRequest(ctx context.Context, req admission.Admis
 		}
 		rec, err := decision(&next)
 		auto := strings.HasPrefix(rec.Reference, "auto-")
-		if err != nil || auto == human || auto && !w.Automatic {
+		if err != nil || auto == human || auto && !w.canAutoApprove(ns) {
 			return false
 		}
 		app.Request = &next
