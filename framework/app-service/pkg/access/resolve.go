@@ -20,22 +20,22 @@ const RequestRevisionKey = Group + "/request-revision"
 const RequestDigestKey = Group + "/request-digest"
 const ReceiverNamespaceKey = Group + "/receiver-namespace"
 
-func (r Registry) VerifyExecutor(ctx context.Context, installation, executor types.UID) error {
+func (r Registry) VerifyExecutor(ctx context.Context, installation, executor types.UID) (*core.Namespace, error) {
 	ns, err := r.Client.CoreV1().Namespaces().Get(ctx, Namespace, meta.GetOptions{})
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if installation == "" || executor == "" || ns.UID != installation || ns.DeletionTimestamp != nil {
-		return fmt.Errorf("replaced access installation")
+		return nil, fmt.Errorf("replaced access installation")
 	}
 	sa, err := r.Client.CoreV1().ServiceAccounts(Namespace).Get(ctx, Executor, meta.GetOptions{})
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if sa.UID != executor || sa.DeletionTimestamp != nil || sa.Annotations[Installation] != string(installation) {
-		return fmt.Errorf("unbound executor")
+		return nil, fmt.Errorf("unbound executor")
 	}
-	return nil
+	return ns, nil
 }
 
 // ResolveApplication uses only named reads. No User or tenant UID is written

@@ -14,11 +14,12 @@ import (
 )
 
 const (
-	Namespace    = "os-app-access"
-	Name         = "olares-traffic-policy-controller"
-	Chart        = "traffic-policy-controller"
-	installation = "access.olares.io/network-installation"
-	executorUID  = "access.olares.io/executor-uid"
+	Namespace         = "os-app-access"
+	Name              = "olares-traffic-policy-controller"
+	Chart             = "traffic-policy-controller"
+	installation      = "access.olares.io/network-installation"
+	defaultAccessMode = "automatic"
+	executorUID       = "access.olares.io/executor-uid"
 )
 
 type Rollout struct {
@@ -40,7 +41,10 @@ type Rollout struct {
 	key          types.UID
 }
 
-func (r *Rollout) Values() map[string]any { return map[string]any{"image": r.image} }
+func (r *Rollout) Values() map[string]any {
+	return map[string]any{"image": r.image, "accessMode": defaultAccessMode}
+}
+
 func CheckPrerequisites(ctx context.Context, k kubernetes.Interface) error {
 	ready := false
 	for _, agent := range []struct{ namespace, name string }{
