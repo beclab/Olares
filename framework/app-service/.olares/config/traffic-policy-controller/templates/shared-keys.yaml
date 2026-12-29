@@ -2,8 +2,15 @@
 {{- $id := include "traffic.identity" . | mustFromJson -}}
 {{- $installer := required "missing Helm installer identity" .Values.helmInstaller }}
 {{- if not (regexMatch "^[a-zA-Z0-9._:@-]+[|][a-zA-Z0-9._:@-]*$" $installer) }}{{ fail "invalid installer identity" }}{{ end }}
-{{- if and .Release.IsInstall (lookup "v1" "ConfigMap" "os-app-access" "shared-user-auth-jwks") }}
+{{- with lookup "v1" "ConfigMap" "os-app-access" "shared-user-auth-jwks" }}
+{{- $annotations := default dict .metadata.annotations }}
+{{- if or $.Release.IsInstall .metadata.deletionTimestamp
+    (ne (index $annotations "access.olares.io/installation") $id.uid)
+    (ne (index $annotations "meta.helm.sh/release-name") $.Release.Name)
+    (ne (index $annotations "meta.helm.sh/release-namespace") $.Release.Namespace)
+    (ne (index (default dict .metadata.labels) "app.kubernetes.io/managed-by") "Helm") }}
 {{- fail "cannot adopt an existing Shared key projection" }}
+{{- end }}
 {{- end }}
 apiVersion: v1
 kind: ConfigMap

@@ -43,17 +43,8 @@ func (p *prepareMeshUpgrade) Execute(rt connector.Runtime) error {
 	return installer.Execute(rt)
 }
 
-func migration(pipeline *cache.Cache) (*trafficpolicy.Rollout, error) {
-	v, _ := pipeline.Get(trafficpolicy.Name)
-	r, _ := v.(*trafficpolicy.Rollout)
-	if r == nil {
-		return nil, fmt.Errorf("missing verified mesh upgrade")
-	}
-	return r, nil
-}
-
 func (u *upgradeSystemComponents) upgradeMesh(rt connector.Runtime, cfg *rest.Config, platform string, helm *action.Configuration, settings *cli.EnvSettings) error {
-	r, err := migration(u.PipelineCache)
+	r, err := terminus.RequireTrafficRollout(u.PipelineCache)
 	if err != nil {
 		return err
 	}
@@ -88,7 +79,7 @@ func (u *upgradeSystemComponents) upgradeMesh(rt connector.Runtime, cfg *rest.Co
 }
 
 func upgradeMeshProxy(pipeline *cache.Cache) error {
-	r, err := migration(pipeline)
+	r, err := terminus.RequireTrafficRollout(pipeline)
 	if err != nil {
 		return err
 	}
@@ -102,7 +93,7 @@ func upgradeMeshProxy(pipeline *cache.Cache) error {
 }
 
 func finishMeshUpgrade(pipeline *cache.Cache, k kubernetes.Interface) error {
-	r, err := migration(pipeline)
+	r, err := terminus.RequireTrafficRollout(pipeline)
 	if err != nil {
 		return err
 	}

@@ -104,7 +104,7 @@ func (t *InstallTrafficPolicy) Execute(runtime connector.Runtime) error {
 	}
 	values["entryNamespaces"] = rollout.EntryNamespaces()
 	values["helmInstaller"] = installer
-	if err = publishOnce(ctx, config, settings, policy.Chart, chartPath, policy.Namespace, values); err != nil {
+	if err = utils.UpgradeCharts(ctx, config, settings, policy.Chart, chartPath, "", policy.Namespace, values, false); err != nil {
 		return err
 	}
 	if t.UpgradeOwner != "" {
@@ -120,12 +120,13 @@ func (t *InstallTrafficPolicy) Execute(runtime connector.Runtime) error {
 }
 
 // RequireTrafficRollout keeps system charts behind the controller readiness gate.
-func RequireTrafficRollout(pipeline *cache.Cache) error {
+func RequireTrafficRollout(pipeline *cache.Cache) (*policy.Rollout, error) {
 	stored, _ := pipeline.Get(policy.Name)
-	if rollout, ok := stored.(*policy.Rollout); !ok || rollout == nil {
-		return fmt.Errorf("missing traffic policy rollout")
+	rollout, _ := stored.(*policy.Rollout)
+	if rollout == nil {
+		return nil, fmt.Errorf("missing traffic policy rollout")
 	}
-	return nil
+	return rollout, nil
 }
 
 // HasTrafficRelease distinguishes an older wizard from an incomplete access release.

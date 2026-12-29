@@ -28,7 +28,7 @@ type InstallLinkerd struct {
 }
 
 func (t *InstallLinkerd) Execute(runtime connector.Runtime) error {
-	if err := RequireTrafficRollout(t.PipelineCache); err != nil {
+	if _, err := RequireTrafficRollout(t.PipelineCache); err != nil {
 		return err
 	}
 	cfg, err := ctrl.GetConfig()

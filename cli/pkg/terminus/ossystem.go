@@ -3,9 +3,6 @@ package terminus
 import (
 	"context"
 	"fmt"
-	policy "github.com/beclab/Olares/cli/pkg/trafficpolicy"
-	"k8s.io/client-go/dynamic"
-	"k8s.io/client-go/kubernetes"
 	"os"
 	"path"
 	"path/filepath"
@@ -27,13 +24,17 @@ import (
 	"github.com/beclab/Olares/cli/pkg/core/util"
 	"github.com/beclab/Olares/cli/pkg/systemcomponents"
 	configmaptemplates "github.com/beclab/Olares/cli/pkg/terminus/templates"
+	policy "github.com/beclab/Olares/cli/pkg/trafficpolicy"
 	"github.com/beclab/Olares/cli/pkg/utils"
 	"github.com/pkg/errors"
 	"gopkg.in/yaml.v3"
+	"helm.sh/helm/v3/pkg/storage/driver"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	kruntime "k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/kubernetes"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
@@ -73,10 +74,9 @@ func (t *InstallOsSystem) Execute(runtime connector.Runtime) error {
 	if err = RequireLinkerd(t.PipelineCache); err != nil {
 		return err
 	}
-	stored, _ := t.PipelineCache.Get(policy.Name)
-	rollout, ok := stored.(*policy.Rollout)
-	if !ok || rollout == nil {
-		return fmt.Errorf("missing traffic rollout")
+	rollout, err := RequireTrafficRollout(t.PipelineCache)
+	if err != nil {
+		return err
 	}
 	k, err := kubernetes.NewForConfig(config)
 	if err != nil {
@@ -86,14 +86,16 @@ func (t *InstallOsSystem) Execute(runtime connector.Runtime) error {
 	if err != nil {
 		return err
 	}
-	fresh, err := firstRelease(actionConfig, common.ChartNameOSPlatform)
-	if err != nil {
+	// Only a platform without Helm history may bootstrap Citus credentials.
+	_, err = actionConfig.Releases.Last(common.ChartNameOSPlatform)
+	fresh := errors.Is(err, driver.ErrReleaseNotFound)
+	if err != nil && !fresh {
 		return err
 	}
 	if err = rollout.Platform(ctx, k, storage.OlaresRootDir, fresh, vals); err != nil {
 		return err
 	}
-	if err = publishOnce(ctx, actionConfig, settings, common.ChartNameOSPlatform, platformPath, common.NamespaceOsPlatform, vals); err != nil {
+	if err = utils.UpgradeCharts(ctx, actionConfig, settings, common.ChartNameOSPlatform, platformPath, "", common.NamespaceOsPlatform, vals, false); err != nil {
 		return err
 	}
 	cancel()
@@ -110,7 +112,7 @@ func (t *InstallOsSystem) Execute(runtime connector.Runtime) error {
 		return err
 	}
 	frameworkPath := path.Join(runtime.GetInstallerDir(), "wizard", "config", "os-framework")
-	if err = publishOnce(ctx, actionConfig, settings, common.ChartNameOSFramework, frameworkPath, common.NamespaceOsFramework, vals); err != nil {
+	if err = utils.UpgradeCharts(ctx, actionConfig, settings, common.ChartNameOSFramework, frameworkPath, "", common.NamespaceOsFramework, vals, false); err != nil {
 		return err
 	}
 	return rollout.PublishReceivers(ctx, k, dyn)

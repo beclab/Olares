@@ -29,7 +29,7 @@ func (u *upgradeLinkerd) Execute(runtime connector.Runtime) error {
 		return err
 	}
 	u.PipelineCache.Delete(linkerd.Name)
-	if err := terminus.RequireTrafficRollout(u.PipelineCache); err != nil {
+	if _, err := terminus.RequireTrafficRollout(u.PipelineCache); err != nil {
 		return err
 	}
 	cfg, err := ctrl.GetConfig()
