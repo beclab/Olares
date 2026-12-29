@@ -138,6 +138,11 @@ func (r *meshMigration) FinishUpgrade(ctx context.Context, k kubernetes.Interfac
 // Read both namespace generations and the reference in the control namespace.
 // This operation never patches a tenant UID onto a shared namespace.
 func BindUpgradeTenant(ctx context.Context, c client.Reader, name string, uid types.UID, bfl *apps.StatefulSet) error {
+	return bindUpgradeTenant(ctx, c, name, uid, bfl, &core.ConfigMap{})
+}
+
+// Use the same verified receipt for both the tenant and its required routes.
+func bindUpgradeTenant(ctx context.Context, c client.Reader, name string, uid types.UID, bfl *apps.StatefulSet, receipt *core.ConfigMap) error {
 	if uid == "" || len(validation.IsDNS1123Label(name)) != 0 || bfl == nil || bfl.UID == "" || bfl.DeletionTimestamp != nil || bfl.Name != "bfl" || bfl.Namespace != "user-space-"+name || bfl.Annotations["username"] != name || bfl.Annotations["meta.helm.sh/release-name"] != "launcher-"+name || bfl.Annotations["meta.helm.sh/release-namespace"] != bfl.Namespace {
 		return fmt.Errorf("unverified tenant launcher")
 	}
@@ -153,8 +158,7 @@ func BindUpgradeTenant(ctx context.Context, c client.Reader, name string, uid ty
 	if err := c.Get(ctx, client.ObjectKey{Name: Namespace}, &control); err != nil {
 		return err
 	}
-	var receipt core.ConfigMap
-	if err := c.Get(ctx, client.ObjectKey{Namespace: Namespace, Name: "entry-" + bfl.Namespace}, &receipt); err != nil {
+	if err := c.Get(ctx, client.ObjectKey{Namespace: Namespace, Name: "entry-" + bfl.Namespace}, receipt); err != nil {
 		return err
 	}
 	if control.UID == "" || control.DeletionTimestamp != nil || receipt.UID == "" || receipt.DeletionTimestamp != nil || receipt.Annotations[installation] != string(control.UID) || receipt.Annotations[ownerUID] != string(uid) {
@@ -180,15 +184,12 @@ func WaitForTenantUpgrade(ctx context.Context, c client.Reader, user string, uid
 		if err := c.Get(ctx, client.ObjectKey{Namespace: ns, Name: "bfl"}, &bfl); err != nil {
 			return false, err
 		}
-		if err := BindUpgradeTenant(ctx, c, user, uid, &bfl); err != nil {
+		var receipt core.ConfigMap
+		if err := bindUpgradeTenant(ctx, c, user, uid, &bfl, &receipt); err != nil {
 			return false, err
 		}
 		if bfl.Generation < 1 || bfl.Status.ObservedGeneration != bfl.Generation || bfl.Status.ReadyReplicas == 0 || bfl.Status.ReadyReplicas != bfl.Status.Replicas || bfl.Status.UpdatedReplicas != bfl.Status.Replicas {
 			return false, nil
-		}
-		var receipt core.ConfigMap
-		if err := c.Get(ctx, client.ObjectKey{Namespace: Namespace, Name: "entry-" + ns}, &receipt); err != nil {
-			return false, err
 		}
 		required := receipt.Data["required-entries"]
 		if required == "" {
@@ -281,10 +282,12 @@ func (r *meshMigration) VerifyUpgradeTenants(ctx context.Context, k kubernetes.I
 	if err != nil {
 		return err
 	}
-	if spaces.Continue != "" {
+	if spaces.Continue != "" || spaces.RemainingItemCount != nil && *spaces.RemainingItemCount != 0 {
 		return fmt.Errorf("incomplete upgrade namespace inventory")
 	}
 	managers := d.Resource(schema.GroupVersionResource{Group: "app.bytetrade.io", Version: "v1alpha1", Resource: "applicationmanagers"})
+	// Only legacy namespaces need a reverse lookup. Never infer an app from
+	// the namespace name alone or scan the manager list once per namespace.
 	var historical map[string][]*unstructured.Unstructured
 	for i := range spaces.Items {
 		ns := &spaces.Items[i]
@@ -379,6 +382,9 @@ func (r *meshMigration) VerifyUpgradeTenants(ctx context.Context, k kubernetes.I
 			}
 		}
 		if m.GetUID() == "" || legacy && m.GetUID() != historical[ns.Name][0].GetUID() || field("appName") != name || field("appNamespace") != primary || field("appOwner") != installer || owner != "" && owner != installer {
+			return fmt.Errorf("application identity changed in %s", ns.Name)
+		}
+		if pin := ns.Annotations[installation]; pin != "" && (pin != string(r.uid) || ns.Labels[scope] != string(ns.UID)) {
 			return fmt.Errorf("application identity changed in %s", ns.Name)
 		}
 		if legacy {
