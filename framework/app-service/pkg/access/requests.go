@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"time"
 
+	core "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
@@ -108,6 +109,13 @@ type RequestReconciler struct {
 	Automatic              bool
 }
 
+// The namespace may require manual review even when automatic approval is
+// enabled in Helm. Recheck the live mode at both proposal and admission.
+func (w RequestReconciler) canAutoApprove(ns *core.Namespace) bool {
+	mode, configured := ns.Annotations[Group+"/approval-mode"]
+	return w.Automatic && ns.Labels[Group+"/managed"] == "true" && (!configured || mode == "automatic")
+}
+
 func (w RequestReconciler) Reconcile(ctx context.Context, key reconcile.Request) (reconcile.Result, error) {
 	var done reconcile.Result
 	if key.Namespace != Namespace {
@@ -123,7 +131,8 @@ func (w RequestReconciler) Reconcile(ctx context.Context, key reconcile.Request)
 	if !Current(req, "AppAccessRequest") || req.GetResourceVersion() == "" {
 		return done, fmt.Errorf("invalid stored request")
 	}
-	if err := r.VerifyExecutor(ctx, w.Installation, w.Executor); err != nil {
+	ns, err := r.VerifyExecutor(ctx, w.Installation, w.Executor)
+	if err != nil {
 		return done, err
 	}
 	switch stringAt(req, "status", "decision", "outcome") {
@@ -145,7 +154,7 @@ func (w RequestReconciler) Reconcile(ctx context.Context, key reconcile.Request)
 		if err != nil {
 			return done, err
 		}
-		field, value, err := app.proposal(w.Executor, w.Automatic)
+		field, value, err := app.proposal(w.Executor, w.canAutoApprove(ns))
 		if err != nil || field == "" {
 			return done, err
 		}

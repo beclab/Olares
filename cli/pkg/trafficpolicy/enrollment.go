@@ -447,7 +447,7 @@ func (r *Rollout) Platform(ctx context.Context, k kubernetes.Interface, root str
 	}
 	values["trafficMiddleware"] = true
 	values["citusAdminUID"] = string(id)
-	values["traffic"] = map[string]any{"entryNamespaces": r.EntryNamespaces(), "accessMode": "manual", "entryMTLS": true, "verifyUsers": true, "installationUID": string(r.uid), "sharedJWKSUID": string(r.key), "receiverImage": r.image, "l4Image": r.l4}
+	values["traffic"] = map[string]any{"entryNamespaces": r.EntryNamespaces(), "accessMode": defaultAccessMode, "entryMTLS": true, "verifyUsers": true, "installationUID": string(r.uid), "sharedJWKSUID": string(r.key), "receiverImage": r.image, "l4Image": r.l4}
 	return nil
 }
 func (r *Rollout) WaitMiddleware(ctx context.Context, k kubernetes.Interface) error {

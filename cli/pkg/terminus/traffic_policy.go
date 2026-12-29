@@ -102,7 +102,6 @@ func (t *InstallTrafficPolicy) Execute(runtime connector.Runtime) error {
 		return err
 	}
 	values := rollout.Values()
-	values["accessMode"] = "manual"
 	if t.UpgradeOwner != "" {
 		if err = rollout.VerifyUpgradeTenants(ctx, k, d, t.Tenants); err != nil {
 			return err

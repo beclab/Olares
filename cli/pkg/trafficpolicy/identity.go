@@ -21,7 +21,7 @@ func bootstrap(ctx context.Context, k kubernetes.Interface) (*core.Namespace, *c
 	if apierrors.IsNotFound(err) {
 		ns, err = namespaces.Create(ctx, &core.Namespace{ObjectMeta: meta.ObjectMeta{Name: Namespace,
 			Labels:      map[string]string{"pod-security.kubernetes.io/enforce": "restricted", "access.olares.io/managed": "true"},
-			Annotations: map[string]string{bootstrapOwner: Name}}}, meta.CreateOptions{})
+			Annotations: map[string]string{bootstrapOwner: Name, "access.olares.io/approval-mode": defaultAccessMode}}}, meta.CreateOptions{})
 	}
 	if err != nil {
 		return nil, nil, err

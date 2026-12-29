@@ -70,7 +70,7 @@ func (w Worker) Reconcile(ctx context.Context, key reconcile.Request) (reconcile
 		return reconcile.Result{}, fmt.Errorf("invalid mesh inventory")
 	}
 	check := func(ctx context.Context) error {
-		if err := w.Registry.VerifyExecutor(ctx, w.Installation, w.Executor); err != nil {
+		if _, err := w.Registry.VerifyExecutor(ctx, w.Installation, w.Executor); err != nil {
 			return err
 		}
 		ns, err := w.Registry.Client.CoreV1().Namespaces().Get(ctx, name, meta.GetOptions{})
