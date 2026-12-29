@@ -285,7 +285,7 @@ spec:
           privileged: true
       containers:      
       - name: authelia
-        image: beclab/auth:1.12.9-d9463fe8
+        image: docker.io/beclab/auth:preview-files-rag-20261229-cold-session@sha256:1ca3d5aabcd4a95020de7a1c980e0456b95f7af022e429e7a4d4663b262eb5d5
         imagePullPolicy: IfNotPresent
         ports:
         - containerPort: 9091
