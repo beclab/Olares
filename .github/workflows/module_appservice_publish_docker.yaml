@@ -6,22 +6,55 @@ on:
         tags:
           description: 'Release Tags'
 
+permissions:
+  contents: read
+
 jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      target: ${{ steps.release.outputs.target }}
+      tag: ${{ steps.release.outputs.tag }}
+    steps:
+      - id: release
+        name: Select image and validate release tag
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ github.event.inputs.tags }}
+          LC_ALL: C
+        run: |
+          target=app-service
+          tag="$RELEASE_TAG"
+          # Reserve space for the app-service architecture suffixes.
+          max_length=122
+          if [[ "$tag" == receiver:* ]]; then
+            target=receiver
+            tag="${tag#receiver:}"
+            max_length=128
+          fi
+          if [[ ! "$tag" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+([._-][A-Za-z0-9]+)*$ || ${#tag} -gt $max_length ]]; then
+            echo "::error::Expected a release version such as 1.12.9-001 or receiver:1.12.9-001"
+            exit 1
+          fi
+          printf 'target=%s\ntag=%s\n' "$target" "$tag" >> "$GITHUB_OUTPUT"
+
   publish_dockerhub_amd64:
+    needs: [prepare]
+    if: needs.prepare.outputs.target == 'app-service'
     runs-on: ubuntu-latest
     steps:
       - name: Check out the repo
-        uses: actions/checkout@v3
+        uses: actions/checkout@v4
       - name: Log in to Docker Hub
-        uses: docker/login-action@v2
+        uses: docker/login-action@v3
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_PASS }}
       - name: Build and push amd64 Docker image
-        uses: docker/build-push-action@v3
+        uses: docker/build-push-action@v6
         with:
           push: true
-          tags: beclab/app-service:${{ github.event.inputs.tags }}-amd64
+          tags: beclab/app-service:${{ needs.prepare.outputs.tag }}-amd64
           context: framework/app-service
           file: framework/app-service/Dockerfile
           platforms: linux/amd64
@@ -30,20 +63,22 @@ jobs:
           secrets: |
             github_token=${{ secrets.GO_PRIVATE_TOKEN }}
   publish_dockerhub_arm64:
+    needs: [prepare]
+    if: needs.prepare.outputs.target == 'app-service'
     runs-on: self-hosted
     steps:
       - name: Check out the repo
-        uses: actions/checkout@v3
+        uses: actions/checkout@v4
       - name: Log in to Docker Hub
-        uses: docker/login-action@v2
+        uses: docker/login-action@v3
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_PASS }}
       - name: Build and push arm64 Docker image
-        uses: docker/build-push-action@v3
+        uses: docker/build-push-action@v6
         with:
           push: true
-          tags: beclab/app-service:${{ github.event.inputs.tags }}-arm64
+          tags: beclab/app-service:${{ needs.prepare.outputs.tag }}-arm64
           context: framework/app-service
           file: framework/app-service/Dockerfile
           platforms: linux/arm64
@@ -52,18 +87,41 @@ jobs:
           provenance: false
           sbom: false
   publish_manifest:
-    needs:
-    - publish_dockerhub_amd64
-    - publish_dockerhub_arm64
+    needs: [prepare, publish_dockerhub_amd64, publish_dockerhub_arm64]
+    if: needs.prepare.outputs.target == 'app-service'
     runs-on: ubuntu-latest
     steps:
       - name: Log in to Docker Hub
-        uses: docker/login-action@v2
+        uses: docker/login-action@v3
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_PASS }}
 
       - name: Push manifest
+        env:
+          IMAGE: beclab/app-service:${{ needs.prepare.outputs.tag }}
         run: |
-          docker manifest create beclab/app-service:${{ github.event.inputs.tags }} --amend beclab/app-service:${{ github.event.inputs.tags }}-amd64 --amend beclab/app-service:${{ github.event.inputs.tags }}-arm64
-          docker manifest push beclab/app-service:${{ github.event.inputs.tags }}
+          docker manifest create "$IMAGE" --amend "$IMAGE-amd64" --amend "$IMAGE-arm64"
+          docker manifest push "$IMAGE"
+
+  publish_mesh_receiver:
+    needs: [prepare]
+    if: needs.prepare.outputs.target == 'receiver'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_PASS }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: framework/app-service
+          file: framework/app-service/Dockerfile.mesh-receiver
+          platforms: linux/amd64,linux/arm64
+          tags: beclab/olares-mesh-receiver:${{ needs.prepare.outputs.tag }}
+          push: true
+          secrets: |
+            github_token=${{ secrets.GO_PRIVATE_TOKEN }}
