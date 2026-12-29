@@ -321,6 +321,10 @@ func createDirectories(runtime connector.Runtime, node connector.Host) error {
 		if _, err := runtime.GetRunner().SudoCmd(fmt.Sprintf("mkdir -p %s", dir), false, false); err != nil {
 			return err
 		}
+		// BinDir is shared with other software on the host.
+		if dir == common.BinDir {
+			continue
+		}
 		if dir == common.KubeletFlexvolumesPluginsDir {
 			if _, err := runtime.GetRunner().SudoCmd(fmt.Sprintf("chown kube -R %s", "/usr/libexec/kubernetes"), false, false); err != nil {
 				return err
