@@ -23,7 +23,7 @@
 {{- if not $legacy }}
 ---
 # Leave existing installer-owned receipts in place. Helm owns only the pins
-# on new receipts. Route and cutover data belong to their runtime writers.
+# on new receipts. Route data belongs to its runtime writer.
 apiVersion: v1
 kind: ConfigMap
 metadata:
