@@ -1,6 +1,5 @@
 {{- $id := include "traffic.identity" . | mustFromJson -}}
 {{- if .Values.accessMode -}}
-  {{- if empty .Values.requiredPolicies }}{{ fail "missing cutover policies" }}{{ end -}}
   {{- $system := .Values.system -}}
   {{- if not (and (eq $system.trafficMiddleware true) (eq $system.traffic.entryMTLS true) (eq $system.traffic.verifyUsers true)) -}}
     {{- fail "incomplete system traffic protection" -}}

@@ -3,14 +3,21 @@ package terminus
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
+	"reflect"
 	"time"
 
+	"github.com/beclab/Olares/cli/pkg/common"
+	"helm.sh/helm/v3/pkg/releaseutil"
+	apps "k8s.io/api/apps/v1"
 	core "k8s.io/api/core/v1"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/wait"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/yaml"
 )
 
 func helmOwned(obj meta.Object, name, namespace string) bool {
@@ -23,51 +30,76 @@ func (r *Rollout) validReceipt(receipt *core.ConfigMap, owner, space types.UID) 
 	return owner != "" && space != "" && r.uid != "" && receipt.UID != "" && receipt.DeletionTimestamp == nil && a[installation] == string(r.uid) && a[namespaceUID] == string(space) && a[ownerUID] == string(owner)
 }
 
-// WaitForAccess is a cutover barrier. Only TPC resolves workloads or writes
-// policies. Read each kind once per poll, including the current generation.
-func (r *Rollout) WaitForAccess(ctx context.Context, c client.Reader, user string, uid types.UID) error {
+const rolloutMode = "access.olares.io/rollout"
+
+// Use the static objects shipped in the installer to detect missing or
+// replaced declarations, including on resume. Never read Helm history.
+func accessObjects(dir string) (map[string]*unstructured.Unstructured, error) {
+	files, err := filepath.Glob(filepath.Join(dir, "wizard/config/os-framework/templates/deploy/access-cr-*.yaml"))
+	if err != nil {
+		return nil, err
+	}
+	objects := map[string]*unstructured.Unstructured{}
+	required := false
+	for _, file := range files {
+		data, err := os.ReadFile(file)
+		if err != nil {
+			return nil, err
+		}
+		docs := releaseutil.SplitManifests(string(data))
+		if len(docs) == 0 {
+			return nil, fmt.Errorf("empty access template %s", filepath.Base(file))
+		}
+		for _, doc := range docs {
+			var o unstructured.Unstructured
+			if yaml.Unmarshal([]byte(doc), &o) != nil {
+				return nil, fmt.Errorf("invalid access template %s", filepath.Base(file))
+			}
+			key := o.GetKind() + "/" + o.GetName()
+			if o.GetAPIVersion() != "access.olares.io/v1alpha1" || o.GetNamespace() != Namespace || o.GetName() == "" || objects[key] != nil ||
+				o.GetKind() != "AppAccessPolicy" && o.GetKind() != "AppCapabilitySet" {
+				return nil, fmt.Errorf("invalid access declaration %s", key)
+			}
+			if o.GetKind() == "AppAccessPolicy" {
+				switch o.GetAnnotations()[rolloutMode] {
+				case "":
+					required = true
+				case "activation", "optional":
+				default:
+					return nil, fmt.Errorf("invalid rollout for %s", key)
+				}
+			}
+			objects[key] = &o
+		}
+	}
+	if !required {
+		return nil, fmt.Errorf("missing required access policies")
+	}
+	for key, o := range objects {
+		if o.GetKind() != "AppAccessPolicy" {
+			continue
+		}
+		target, _, _ := unstructured.NestedString(o.Object, "spec", "system", "targetRef")
+		if objects["AppCapabilitySet/"+target] == nil {
+			return nil, fmt.Errorf("missing target for %s", key)
+		}
+	}
+	return objects, nil
+}
+
+// WaitForAccess is only a cutover barrier. TPC issues grants independently
+// while applications are initializing and reports the result on each policy.
+func (r *Rollout) WaitForAccess(ctx context.Context, c client.Reader, dir, user string, uid types.UID) error {
 	ns := "user-space-" + user
-	if user == "" || uid == "" || r.uid == "" || len(r.RequiredPolicies) == 0 || len(r.projection) != 64 {
+	if user == "" || uid == "" || r.uid == "" || len(r.projection) != 64 {
 		return fmt.Errorf("incomplete access release")
 	}
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
-	defer cancel()
+	expected, err := accessObjects(dir)
+	if err != nil {
+		return err
+	}
 	var pending string
-	err := wait.PollUntilContextCancel(ctx, 2*time.Second, true, func(ctx context.Context) (bool, error) {
-		var control core.Namespace
-		if err := c.Get(ctx, client.ObjectKey{Name: Namespace}, &control); err != nil {
-			return false, err
-		}
-		if control.UID != r.uid || control.DeletionTimestamp != nil {
-			return false, fmt.Errorf("access installation changed")
-		}
-		var space core.Namespace
-		if err := c.Get(ctx, client.ObjectKey{Name: ns}, &space); err != nil {
-			return false, err
-		}
-		account := new(unstructured.Unstructured)
-		account.SetGroupVersionKind(users.GroupVersion().WithKind("User"))
-		if err := c.Get(ctx, client.ObjectKey{Name: user}, account); err != nil {
-			return false, err
-		}
-		expected := r.sources[ns]
-		if expected == "" {
-			expected = r.workloads[ns]
-		}
-		if expected == "" || space.UID != expected || space.DeletionTimestamp != nil || space.Annotations[installation] != string(r.uid) || account.GetUID() != uid || account.GetDeletionTimestamp() != nil {
-			return false, fmt.Errorf("tenant changed")
-		}
-		if space.Status.Phase != core.NamespaceActive || space.Labels["bytetrade.io/ns-owner"] != user ||
-			space.Labels["bytetrade.io/ns-type"] != "user-space" || space.Labels["gateway.olares.io/entry-enabled"] != "true" {
-			return false, fmt.Errorf("inactive tenant entry")
-		}
-		var receipt core.ConfigMap
-		if err := c.Get(ctx, client.ObjectKey{Namespace: Namespace, Name: "entry-" + ns}, &receipt); err != nil {
-			return false, err
-		}
-		if !r.validReceipt(&receipt, uid, expected) {
-			return false, fmt.Errorf("tenant registration changed")
-		}
+	err = wait.PollUntilContextTimeout(ctx, 2*time.Second, 5*time.Minute, true, func(ctx context.Context) (bool, error) {
 		live := map[string]*unstructured.Unstructured{}
 		for _, kind := range []string{"AppAccessPolicy", "AppCapabilitySet"} {
 			list := new(unstructured.UnstructuredList)
@@ -82,56 +114,127 @@ func (r *Rollout) WaitForAccess(ctx context.Context, c client.Reader, user strin
 			for i := range list.Items {
 				o := &list.Items[i]
 				pin, pinned := o.GetAnnotations()[installation]
-				if helmOwned(o, "os-framework", "os-framework") && (!pinned || pin == string(r.uid)) && o.GetDeletionTimestamp() == nil && o.GetUID() != "" && o.GetGeneration() > 0 {
-					live[kind+"/"+o.GetName()] = o
+				key := kind + "/" + o.GetName()
+				want := expected[key]
+				if want == nil || !helmOwned(o, common.ChartNameOSFramework, common.NamespaceOsFramework) ||
+					pinned && pin != string(r.uid) || o.GetDeletionTimestamp() != nil || o.GetUID() == "" || o.GetGeneration() < 1 {
+					continue
+				}
+				if want.GetAnnotations()[rolloutMode] == o.GetAnnotations()[rolloutMode] && reflect.DeepEqual(want.Object["spec"], o.Object["spec"]) {
+					live[key] = o
 				}
 			}
 		}
-		for name, scope := range r.RequiredPolicies {
-			if scope == "wizard" && account.GetAnnotations()["bytetrade.io/wizard-status"] == "completed" {
+
+		activation := ""
+		for key, want := range expected {
+			if want.GetKind() != "AppAccessPolicy" || want.GetAnnotations()[rolloutMode] == "optional" {
 				continue
 			}
-			if scope == "tenant" || scope == "wizard" {
-				scope = ns
+			target, _, _ := unstructured.NestedString(want.Object, "spec", "system", "targetRef")
+			if currentGrant(live[key], live["AppCapabilitySet/"+target], ns, r.projection) {
+				continue
 			}
-			pending = name
-			p := live["AppAccessPolicy/"+name]
-			if p == nil {
-				return false, nil
+			if want.GetAnnotations()[rolloutMode] == "activation" {
+				activation = key
+				continue
 			}
-			target, _, _ := unstructured.NestedString(p.Object, "spec", "system", "targetRef")
-			if !currentGrant(p, live["AppCapabilitySet/"+target], scope, r.projection) {
-				return false, nil
-			}
+			pending = key
+			return false, nil
 		}
-		return true, nil
+		var controller apps.Deployment
+		if err := c.Get(ctx, client.ObjectKey{Namespace: Namespace, Name: Name}, &controller); err != nil {
+			return false, err
+		}
+		revision, err := r.controllerRevision(&controller)
+		if err != nil {
+			pending = Name
+			return false, nil
+		}
+		if revision != r.projection {
+			return false, fmt.Errorf("traffic controller release changed")
+		}
+		pending = activation
+		return r.tenantCurrent(ctx, c, user, uid, activation == "")
 	})
 	if err != nil {
-		return fmt.Errorf("waiting for current access policy %s: %w", pending, err)
+		return fmt.Errorf("waiting for controller readiness %s: %w", pending, err)
 	}
 	return nil
 }
 
-func currentGrant(p, set *unstructured.Unstructured, scope, projection string) bool {
+func (r *Rollout) tenantCurrent(ctx context.Context, c client.Reader, user string, uid types.UID, activationReady bool) (bool, error) {
+	ns := "user-space-" + user
+	var control core.Namespace
+	if err := c.Get(ctx, client.ObjectKey{Name: Namespace}, &control); err != nil {
+		return false, err
+	}
+	if control.UID != r.uid || control.DeletionTimestamp != nil {
+		return false, fmt.Errorf("access installation changed")
+	}
+	var space core.Namespace
+	if err := c.Get(ctx, client.ObjectKey{Name: ns}, &space); err != nil {
+		return false, err
+	}
+	account := new(unstructured.Unstructured)
+	account.SetGroupVersionKind(users.GroupVersion().WithKind("User"))
+	if err := c.Get(ctx, client.ObjectKey{Name: user}, account); err != nil {
+		return false, err
+	}
+	spaceUID := r.sources[ns]
+	if spaceUID == "" {
+		spaceUID = r.workloads[ns]
+	}
+	if spaceUID == "" || space.UID != spaceUID || space.DeletionTimestamp != nil || space.Annotations[installation] != string(r.uid) || account.GetUID() != uid || account.GetDeletionTimestamp() != nil {
+		return false, fmt.Errorf("tenant changed")
+	}
+	if space.Status.Phase != core.NamespaceActive || space.Labels["bytetrade.io/ns-owner"] != user ||
+		space.Labels["bytetrade.io/ns-type"] != "user-space" || space.Labels["gateway.olares.io/entry-enabled"] != "true" {
+		return false, fmt.Errorf("inactive tenant entry")
+	}
+	var receipt core.ConfigMap
+	if err := c.Get(ctx, client.ObjectKey{Namespace: Namespace, Name: "entry-" + ns}, &receipt); err != nil {
+		return false, err
+	}
+	if !r.validReceipt(&receipt, uid, spaceUID) {
+		return false, fmt.Errorf("tenant registration changed")
+	}
+	return activationReady || account.GetAnnotations()["bytetrade.io/wizard-status"] == "completed", nil
+}
+
+func currentGrant(p, set *unstructured.Unstructured, tenant, projection string) bool {
 	if p == nil || set == nil || p.GetUID() == "" || set.GetUID() == "" || projection == "" {
 		return false
 	}
-	status := func(o *unstructured.Unstructured, path ...string) string {
-		v, _, _ := unstructured.NestedString(o.Object, append([]string{"status"}, path...)...)
-		return v
-	}
-	gen, _, _ := unstructured.NestedInt64(p.Object, "status", "observedGeneration")
-	targetGen, _, _ := unstructured.NestedInt64(p.Object, "status", "observedTargetGeneration")
 	state, _, _ := unstructured.NestedString(p.Object, "spec", "desiredState")
-	identities, _, _ := unstructured.NestedStringMap(p.Object, "status", "identities")
-	count, _, _ := unstructured.NestedInt64(p.Object, "status", "matchedInstances")
-	if count != int64(len(identities)) || identities[scope] == "" {
+	if state != "Active" || p.GetGeneration() < 1 || set.GetGeneration() < 1 {
 		return false
 	}
-	if source, _, _ := unstructured.NestedString(p.Object, "spec", "system", "source", "namespaceType"); source == "Platform" && (count != 1 || status(p, "publication", "sourceDigest") != identities[scope]) {
+	status, _ := p.Object["status"].(map[string]any)
+	pub, _ := status["publication"].(map[string]any)
+	if status["phase"] != "Applied" || status["observedProjection"] != projection || status["observedGeneration"] != p.GetGeneration() ||
+		status["observedTargetGeneration"] != set.GetGeneration() || pub["uid"] != string(p.GetUID()) || pub["targetUID"] != string(set.GetUID()) {
 		return false
 	}
-	return state == "Active" && gen > 0 && gen == p.GetGeneration() && targetGen > 0 && targetGen == set.GetGeneration() &&
-		status(p, "phase") == "Applied" && status(p, "observedProjection") == projection &&
-		status(p, "publication", "uid") == string(p.GetUID()) && status(p, "publication", "targetUID") == string(set.GetUID()) && status(set, "publication", "uid") == string(set.GetUID())
+	setUID, _, _ := unstructured.NestedString(set.Object, "status", "publication", "uid")
+	ids, _ := status["identities"].(map[string]any)
+	if setUID != string(set.GetUID()) || len(ids) == 0 || status["matchedInstances"] != int64(len(ids)) {
+		return false
+	}
+	if fixed, ok := pub["sourceDigest"].(string); ok {
+		ns, _, _ := unstructured.NestedString(p.Object, "spec", "system", "source", "namespace")
+		if len(ids) != 1 || fixed == "" || ids[ns] != fixed {
+			return false
+		}
+	} else if digest, _ := ids[tenant].(string); digest == "" {
+		return false
+	}
+	conditions, _ := status["conditions"].([]any)
+	for _, raw := range conditions {
+		cond, _ := raw.(map[string]any)
+		if cond["type"] == "DataPlaneReady" {
+			return cond["status"] == "True" && cond["observedGeneration"] == p.GetGeneration()
+		}
+	}
+	return false
 }

@@ -122,7 +122,6 @@ type platformGrant struct {
 }
 
 type installValues struct {
-	RequiredPolicies   map[string]string
 	AccessMode         string
 	PlatformNamespaces map[string]platformGrant
 	System             struct {
@@ -143,18 +142,12 @@ func installationValues(ch *chart.Chart) (installValues, error) {
 	if err = json.Unmarshal(raw, &v); err != nil {
 		return v, err
 	}
-	if (v.AccessMode != "automatic" && v.AccessMode != "manual") || len(v.RequiredPolicies) == 0 || len(v.PlatformNamespaces) == 0 || len(v.System.Traffic) == 0 {
+	if (v.AccessMode != "automatic" && v.AccessMode != "manual") || len(v.PlatformNamespaces) == 0 || len(v.System.Traffic) == 0 {
 		return v, fmt.Errorf("invalid traffic installation defaults")
 	}
 	for name, g := range v.PlatformNamespaces {
 		if !strings.HasPrefix(name, "os-") || len(validation.IsDNS1123Label(name)) != 0 || name == Namespace || name == "os-gpu" || !g.Peer && !g.MeshWriter {
 			return v, fmt.Errorf("invalid platform grant %q", name)
-		}
-	}
-	for name, scope := range v.RequiredPolicies {
-		_, platform := v.PlatformNamespaces[scope]
-		if name == "" || !(platform || scope == "tenant" || scope == "wizard") {
-			return v, fmt.Errorf("invalid access prerequisite %q", name)
 		}
 	}
 	return v, nil

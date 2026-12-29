@@ -11,6 +11,7 @@ import (
 	discovery "k8s.io/api/discovery/v1"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes"
@@ -246,4 +247,57 @@ func (r Receiver) Observe(ctx context.Context, k kubernetes.Interface, e Evidenc
 	}
 	live.Service, live.Slices = *svc, slices.Items
 	return live, true, nil
+}
+
+// AcceptedServer returns the name of the single Server parent of a verified, read-back
+// route. Linkerd can omit observedGeneration. Only the initial generation has
+// no previous spec whose acceptance could be mistaken for the current one.
+func AcceptedServer(route *unstructured.Unstructured) string {
+	if route == nil || route.GetDeletionTimestamp() != nil || route.GetGeneration() < 1 {
+		return ""
+	}
+	spec, _ := route.Object["spec"].(map[string]any)
+	refs, _ := spec["parentRefs"].([]any)
+	if len(refs) != 1 {
+		return ""
+	}
+	server := func(ref map[string]any) bool {
+		return ref["group"] == "policy.linkerd.io" && ref["kind"] == "Server" &&
+			(ref["namespace"] == nil || ref["namespace"] == route.GetNamespace()) &&
+			ref["sectionName"] == nil && ref["port"] == nil
+	}
+	ref, _ := refs[0].(map[string]any)
+	name, _ := ref["name"].(string)
+	if name == "" || !server(ref) {
+		return ""
+	}
+	status, _ := route.Object["status"].(map[string]any)
+	parents, _ := status["parents"].([]any)
+	accepted := false
+	for _, raw := range parents {
+		p, _ := raw.(map[string]any)
+		parent, _ := p["parentRef"].(map[string]any)
+		if p["controllerName"] != "linkerd.io/policy-controller" || !server(parent) || parent["name"] != name {
+			continue
+		}
+		conditions, _ := p["conditions"].([]any)
+		for _, raw := range conditions {
+			c, _ := raw.(map[string]any)
+			if c["type"] != "Accepted" {
+				continue
+			}
+			gen, present := c["observedGeneration"]
+			if !present {
+				gen = int64(1)
+			}
+			if accepted || c["status"] != "True" || gen != route.GetGeneration() {
+				return ""
+			}
+			accepted = true
+		}
+	}
+	if accepted {
+		return name
+	}
+	return ""
 }

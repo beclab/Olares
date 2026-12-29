@@ -8,6 +8,7 @@ import (
 	"time"
 
 	admission "k8s.io/api/admissionregistration/v1"
+	apps "k8s.io/api/apps/v1"
 	core "k8s.io/api/core/v1"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -116,22 +117,27 @@ func (r *Rollout) waitController(ctx context.Context, k kubernetes.Interface) er
 		if err != nil {
 			return err
 		}
-		if d.DeletionTimestamp != nil || d.Annotations[installation] != string(r.uid) || !helmOwned(d, Chart, Namespace) || d.Spec.Template.Spec.ServiceAccountName != Name || len(d.Spec.Template.Spec.Containers) != 1 || d.Spec.Template.Spec.Containers[0].Image != r.image {
-			return errors.New("unverified traffic controller")
-		}
-		r.projection = ""
-		for _, env := range d.Spec.Template.Spec.Containers[0].Env {
-			if env.Name == "TRAFFIC_PROJECTION" && len(env.Value) == 64 {
-				r.projection = env.Value
-			}
-		}
-		if r.projection == "" {
-			return errors.New("missing access release revision")
-		}
-		st := d.Status
-		if d.Generation < 1 || st.ObservedGeneration != d.Generation || st.Replicas != 1 || st.UpdatedReplicas != 1 || st.AvailableReplicas != 1 || st.ReadyReplicas != 1 {
-			return errors.New("waiting for current traffic controller rollout")
-		}
-		return nil
+		r.projection, err = r.controllerRevision(d)
+		return err
 	})
+}
+
+func (r *Rollout) controllerRevision(d *apps.Deployment) (string, error) {
+	if d.DeletionTimestamp != nil || d.Annotations[installation] != string(r.uid) || !helmOwned(d, Chart, Namespace) || d.Spec.Template.Spec.ServiceAccountName != Name || len(d.Spec.Template.Spec.Containers) != 1 || d.Spec.Template.Spec.Containers[0].Image != r.image {
+		return "", errors.New("unverified traffic controller")
+	}
+	var revision string
+	for _, env := range d.Spec.Template.Spec.Containers[0].Env {
+		if env.Name == "TRAFFIC_PROJECTION" && len(env.Value) == 64 {
+			revision = env.Value
+		}
+	}
+	if revision == "" {
+		return "", errors.New("missing access release revision")
+	}
+	st := d.Status
+	if d.Generation < 1 || st.ObservedGeneration != d.Generation || st.Replicas != 1 || st.UpdatedReplicas != 1 || st.AvailableReplicas != 1 || st.ReadyReplicas != 1 {
+		return "", errors.New("waiting for current traffic controller rollout")
+	}
+	return revision, nil
 }
