@@ -24,7 +24,7 @@ type releaseScope struct {
 	}
 }
 
-var platforms = []string{"os-framework", "os-platform", "os-network", "os-gateway", "os-mesh", "os-protected"}
+var platforms = network.Platforms()
 
 // Helm supplies identities only. A partial release must never become ready
 // just because one namespace was reconciled successfully.
