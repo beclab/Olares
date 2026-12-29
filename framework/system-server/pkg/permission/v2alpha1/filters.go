@@ -1,6 +1,7 @@
 package v2alpha1
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -34,6 +35,15 @@ func WithAuthentication(
 
 		res, ok, err := authReq.AuthenticateRequest(req)
 		if err != nil {
+			switch {
+			case errors.Is(err, errVerifyBusy):
+				w.Header().Set("Retry-After", "1")
+				http.Error(w, "Too Many Requests", http.StatusTooManyRequests)
+				return
+			case errors.Is(err, errVerifyUnavailable):
+				http.Error(w, "Service Unavailable", http.StatusServiceUnavailable)
+				return
+			}
 			klog.Errorf("Unable to authenticate the request due to an error: %v", err)
 			http.Error(w, "Unauthorized", http.StatusUnauthorized)
 			return

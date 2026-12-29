@@ -13,6 +13,8 @@ import (
 	"k8s.io/client-go/kubernetes"
 )
 
+const defaultAutheliaURL = "http://authelia-backend.os-framework:9091"
+
 type completedProxyRunOptions struct {
 	insecureListenAddress string // DEPRECATED
 	secureListenAddress   string
@@ -32,8 +34,7 @@ type completedProxyRunOptions struct {
 
 	allowPaths  []string
 	ignorePaths []string
-	lldapServer string
-	lldapPort   int
+	autheliaURL string
 
 	informerFactory    informers.SharedInformerFactory
 	appInformerFactory apiexternalversions.SharedInformerFactory
