@@ -2,6 +2,7 @@ package routecontrol
 
 import (
 	"context"
+	"maps"
 	"sort"
 	"strings"
 	"time"
@@ -157,7 +158,7 @@ func (r *MeshInSharedHostsReconciler) ReconcileNamespace(ctx context.Context, ca
 	desiredData := buildSharedHostsConfigMapData(targets)
 	desiredHash := sharedHostsContentHash(desiredData)
 	desiredHostsCount := countSharedHostsRows(targets)
-	if cm.Annotations != nil && cm.Annotations[sharedHostsContentHashAnnotation] == desiredHash {
+	if cm.Annotations != nil && cm.Annotations[sharedHostsContentHashAnnotation] == desiredHash && maps.Equal(cm.Data, desiredData) {
 		sharedHostsReconcileTotal.WithLabelValues(rResSkipped).Inc()
 		updateSharedHostsHashAge(callerNS, desiredHash, false)
 		sharedHostsCount.WithLabelValues(hashCallerNS(callerNS)).Set(float64(desiredHostsCount))
@@ -253,7 +254,6 @@ func BuildSharedHostsDemand(ctx context.Context, c client.Client, platformDomain
 	}
 	type key struct{ ns, viewer string }
 	authByKey := map[key]map[string]struct{}{}
-	tlsByKey := map[key]map[string]struct{}{}
 	// addViewerHosts materializes srrs under viewer. The SRR set (what may be
 	// called) and the viewer (whose URL segment the caller uses) are separate
 	// inputs on purpose: the viewer is always the caller's own owner, never the
@@ -268,16 +268,11 @@ func BuildSharedHostsDemand(ctx context.Context, c client.Client, platformDomain
 		if authByKey[k] == nil {
 			authByKey[k] = map[string]struct{}{}
 		}
-		if tlsByKey[k] == nil {
-			tlsByKey[k] = map[string]struct{}{}
-		}
-		auth, tlsHosts := enumerateHostsForViewer(viewer, srrs, platformDomain)
+		auth := enumerateHostsForViewer(viewer, srrs, platformDomain)
 		for _, h := range auth {
 			authByKey[k][h] = struct{}{}
 		}
-		for _, h := range tlsHosts {
-			tlsByKey[k][h] = struct{}{}
-		}
+
 	}
 	for i := range nsList.Items {
 		callerNS := nsList.Items[i].Name
@@ -310,16 +305,10 @@ func BuildSharedHostsDemand(ctx context.Context, c client.Client, platformDomain
 			list = append(list, h)
 		}
 		sort.Strings(list)
-		tlsList := make([]string, 0, len(tlsByKey[k]))
-		for h := range tlsByKey[k] {
-			tlsList = append(tlsList, h)
-		}
-		sort.Strings(tlsList)
 		out = append(out, SharedHostsTarget{
 			CallerNamespace: k.ns,
 			Viewer:          k.viewer,
 			Hosts:           list,
-			TLSHosts:        tlsList,
 		})
 	}
 	sort.Slice(out, func(i, j int) bool {
