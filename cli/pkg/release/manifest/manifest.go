@@ -177,6 +177,16 @@ func (m *Manager) writeImages(out io.Writer) error {
 	return nil
 }
 
+// ImageFromLine reads a literal image reference without rendering the Helm template.
+func ImageFromLine(line string) (string, bool) {
+	value, ok := strings.CutPrefix(strings.TrimSpace(line), "image:")
+	if !ok {
+		return "", false
+	}
+	image := strings.Trim(strings.Trim(strings.TrimSpace(value), "'"), "\"")
+	return image, image != "" && !strings.EqualFold(strings.TrimSpace(image), "nonexisting")
+}
+
 func (m *Manager) scan() error {
 	var images []string
 	uniqueComponents := make(map[string]BinaryOutput)
@@ -226,18 +236,9 @@ func (m *Manager) scan() error {
 			}
 			scanner := bufio.NewScanner(targetFile)
 			for scanner.Scan() {
-				line := scanner.Text()
-				if !strings.HasPrefix(strings.TrimSpace(line), "image:") {
-					continue
+				if image, ok := ImageFromLine(scanner.Text()); ok {
+					images = append(images, image)
 				}
-				image := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "image:"))
-				image = strings.Trim(image, "'")
-				image = strings.Trim(image, "\"")
-				// filter out dummy placeholder image names
-				if strings.EqualFold(strings.TrimSpace(image), "nonexisting") {
-					continue
-				}
-				images = append(images, image)
 			}
 		}
 

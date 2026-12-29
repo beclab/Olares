@@ -56,10 +56,7 @@ func (m *Manager) Package() error {
 		}
 	}
 
-	if err := traffic.Package(m.olaresRepoRoot, m.distPath); err != nil {
-		return err
-	}
-	if err := m.packageLinkerd(); err != nil {
+	if err := m.PackageMesh(); err != nil {
 		return err
 	}
 
@@ -131,28 +128,27 @@ func (m *Manager) packageModule(mod string) error {
 	return err
 }
 
-func (m *Manager) packageLinkerd() error {
+// PackageMesh is shared by the CLI and the shell packaging entry point.
+func (m *Manager) PackageMesh() error {
+	if err := traffic.Package(m.olaresRepoRoot, m.distPath); err != nil {
+		return err
+	}
 	src := filepath.Join(m.olaresRepoRoot, "framework/app-gateway/.olares/config/linkerd")
 	config := filepath.Join(m.distPath, "wizard/config")
 	if err := util.CopyDirectory(src, filepath.Join(config, "linkerd")); err != nil {
 		return err
 	}
-	// Match build/package.sh when a wizard is extracted over a previous release.
-	files, err := filepath.Glob(filepath.Join(src, "templates", "linkerd-*.yaml"))
-	if err != nil {
+	// An overlay extraction can leave the former framework templates on disk.
+	ignore := filepath.Join(config, "os-framework/.helmignore")
+	data, err := os.ReadFile(ignore)
+	if err != nil && !os.IsNotExist(err) {
 		return err
 	}
-	ignore, err := os.OpenFile(filepath.Join(config, "os-framework/.helmignore"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0644)
-	if err != nil {
-		return err
+	const legacy = "templates/deploy/linkerd-*.yaml"
+	if strings.Contains("\n"+string(data)+"\n", "\n"+legacy+"\n") {
+		return nil
 	}
-	for _, file := range files {
-		if _, err := fmt.Fprintf(ignore, "\ntemplates/deploy/%s\n", filepath.Base(file)); err != nil {
-			ignore.Close()
-			return err
-		}
-	}
-	return ignore.Close()
+	return os.WriteFile(ignore, append(data, "\n"+legacy+"\n"...), 0644)
 }
 
 func (m *Manager) packageLauncher() error {

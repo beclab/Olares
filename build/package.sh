@@ -80,17 +80,6 @@ done
 # Use the same release compiler as olares-cli, including on cross-builds.
 env -u GOOS -u GOARCH go -C "$(dirname "$0")/../cli" run -mod=readonly ./cmd/package-traffic "$PWD" "$(cd "$DIST" && pwd)"
 
-echo "packaging linkerd ..."
-LINKERD_CHART=framework/app-gateway/.olares/config/linkerd
-mkdir -p "$DIST/wizard/config/linkerd"
-cp -R "$LINKERD_CHART/." "$DIST/wizard/config/linkerd/"
-# Unpacking over an old wizard must not restore a second owner.
-ignore="$DIST/wizard/config/os-framework/.helmignore"
-for template in "$LINKERD_CHART"/templates/linkerd-*.yaml; do
-    legacy="templates/deploy/${template##*/}"
-    grep -Fqx "$legacy" "$ignore" || printf '\n%s\n' "$legacy" >> "$ignore"
-done
-
 echo "packaging launcher ..."
 run_cmd "cp -rf framework/bfl/.olares/config/launcher ${DIST}/wizard/config/"
 

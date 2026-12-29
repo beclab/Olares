@@ -55,10 +55,10 @@ func controllerImage(root string) (string, string, error) {
 		if image != "" {
 			return "", "", fmt.Errorf("ambiguous app-service image in %s", file)
 		}
-		image = strings.Trim(strings.TrimSpace(strings.TrimPrefix(field, "image:")), "'\"")
-	}
-	if strings.EqualFold(image, "nonexisting") {
-		return "", "", fmt.Errorf("placeholder app-service image in %s", file)
+		var ok bool
+		if image, ok = manifest.ImageFromLine(field); !ok {
+			return "", "", fmt.Errorf("missing app-service image in %s", file)
+		}
 	}
 	// Preserve the literal archive key. appVersion is only display metadata.
 	ref, err := dockerref.ParseDockerRef(image)
