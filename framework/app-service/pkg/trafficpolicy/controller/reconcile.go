@@ -56,6 +56,7 @@ type Source struct {
 
 type Controller struct {
 	release     releaseScope
+	cutover     *accessCheck
 	nodes       client.Reader
 	reader      client.Reader
 	enroll      func(context.Context, network.Binding) error
@@ -118,6 +119,9 @@ func parse(cm *core.ConfigMap) (Inventory, error) {
 
 func (c *Controller) Reconcile(ctx context.Context, req reconcile.Request) (result reconcile.Result, err error) {
 	key := req.NamespacedName
+	if key.Namespace == Control && c.cutover != nil && strings.HasPrefix(key.Name, "entry-user-space-") {
+		return c.checkAccess(ctx, key)
+	}
 	if key.Namespace == Control && c.stage != nil && strings.HasPrefix(key.Name, routecontrol.PrivatePrefix) {
 		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()

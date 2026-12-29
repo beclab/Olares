@@ -15,13 +15,13 @@ const bootstrapOwner = "access.olares.io/controller-owner"
 
 // Installation identities must exist before Helm can pin their UIDs in the
 // admission policies. Keep these objects across retries and release upgrades.
-func bootstrap(ctx context.Context, k kubernetes.Interface) (*core.Namespace, *core.ServiceAccount, error) {
+func bootstrap(ctx context.Context, k kubernetes.Interface, mode string) (*core.Namespace, *core.ServiceAccount, error) {
 	namespaces := k.CoreV1().Namespaces()
 	ns, err := namespaces.Get(ctx, Namespace, meta.GetOptions{})
 	if apierrors.IsNotFound(err) {
 		ns, err = namespaces.Create(ctx, &core.Namespace{ObjectMeta: meta.ObjectMeta{Name: Namespace,
 			Labels:      map[string]string{"pod-security.kubernetes.io/enforce": "restricted", "access.olares.io/managed": "true"},
-			Annotations: map[string]string{bootstrapOwner: Name, "access.olares.io/approval-mode": defaultAccessMode}}}, meta.CreateOptions{})
+			Annotations: map[string]string{bootstrapOwner: Name, "access.olares.io/approval-mode": mode}}}, meta.CreateOptions{})
 	}
 	if err != nil {
 		return nil, nil, err

@@ -19,10 +19,17 @@ type Pin struct {
 	UID              types.UID
 }
 
+// OwnedDeclaration checks Helm ownership and liveness only. The projector
+// still verifies the pinned UID and spec before publishing a binding.
+func OwnedDeclaration(o *unstructured.Unstructured, kind string, installation types.UID) bool {
+	return installation != "" && access.Current(o, kind) && o.GetGeneration() > 0 &&
+		helmOwned(o, "traffic-policy-controller", access.Namespace) && o.GetAnnotations()[access.Installation] == string(installation)
+}
+
 // A reviewed declaration cannot be substituted by an object of the same name.
 // Revocations may only remove the active grant.
 func (p Pin) matches(o *unstructured.Unstructured, installation types.UID) bool {
-	if !access.Current(o, p.Kind) || !helmOwned(o, "traffic-policy-controller", access.Namespace) || o.GetName() != p.Name || o.GetUID() != p.UID || o.GetGeneration() < 1 || installation == "" || o.GetAnnotations()[access.Installation] != string(installation) {
+	if !OwnedDeclaration(o, p.Kind, installation) || o.GetName() != p.Name || o.GetUID() != p.UID {
 		return false
 	}
 	spec, found, err := unstructured.NestedMap(o.Object, "spec")
