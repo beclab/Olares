@@ -90,6 +90,10 @@ spec:
           key: nats_password
           name: authelia-secrets
     subjects:
+      - name: "auth.*"
+        permission:
+          pub: allow
+          sub: deny
       - name: "notification.*"
         permission:
           pub: allow
@@ -239,8 +243,8 @@ metadata:
 spec:
   replicas: 1
   strategy:
-    type: RollingUpdate
-    rollingUpdate: {maxSurge: 1, maxUnavailable: 0}
+    type: Recreate
+    rollingUpdate: null
   selector:
     matchLabels:
       app: authelia-backend
@@ -284,6 +288,16 @@ spec:
             value: {{ $pg_password | b64dec }}
           - name: PGDB
             value: os_framework_authelia
+      - name: wait-for-lldap
+        image: 'busybox:1.28'
+        command:
+          - sh
+          - '-c'
+          - |
+            until wget -q -T 5 -O /dev/null http://lldap-service.os-platform.svc.cluster.local:17170/health; do
+              echo "Waiting for LLDAP to become ready"
+              sleep 2
+            done
       - name: setsysctl
         image: 'busybox:1.28'
         command:
@@ -299,12 +313,27 @@ spec:
       containers:
       - name: authelia
         image: beclab/auth:1.12.9-mesh-6bb53170b
-        readinessProbe:
-          tcpSocket: {port: 9091}
-          timeoutSeconds: 2
         imagePullPolicy: IfNotPresent
         ports:
         - containerPort: 9091
+        startupProbe:
+          httpGet:
+            path: /livez
+            port: 9091
+          periodSeconds: 5
+          failureThreshold: 60
+        livenessProbe:
+          httpGet:
+            path: /livez
+            port: 9091
+          periodSeconds: 10
+          failureThreshold: 6
+        readinessProbe:
+          httpGet:
+            path: /readyz
+            port: 9091
+          periodSeconds: 5
+          failureThreshold: 3
         env:
         {{- if (default dict .Values.traffic).entryMTLS }}
         - name: TRAFFIC_ENTRY_UID
@@ -337,8 +366,6 @@ spec:
               name: authelia-secrets
         - name: NATS_SUBJECT
           value: "os.notification"
-        - name: NATS_SUBJECT_FOR_USERS
-          value: "os.users"
         - name: NATS_SUBJECT_FOR_GROUPS
           value: "os.groups"
 

@@ -249,6 +249,84 @@ spec:
       allowedSources:
         - {type: SystemApp, application: bfl, serviceAccount: bytetrade-controller}
         - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: directory-create
+      method: POST
+      path: '/api/users'
+      pathType: Exact
+      allowedSources:
+        - {type: Platform, namespace: os-framework, application: app-service, serviceAccount: app-service}
+    - name: directory-read
+      method: GET
+      path: '^/api/users/[a-z0-9]([-.a-z0-9]*[a-z0-9])?$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: Platform, namespace: os-framework, application: app-service, serviceAccount: app-service}
+    - name: directory-delete
+      method: DELETE
+      path: '^/api/users/[a-z0-9]([-.a-z0-9]*[a-z0-9])?$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: Platform, namespace: os-framework, application: app-service, serviceAccount: app-service}
+    - name: credential-create
+      method: POST
+      path: '/api/app-credentials'
+      pathType: Exact
+      allowedSources:
+        - {type: Platform, namespace: os-framework, application: app-service, serviceAccount: app-service}
+    - name: credential-list
+      method: GET
+      path: '/api/app-credentials'
+      pathType: Exact
+      allowedSources:
+        - {type: Platform, namespace: os-framework, application: app-service, serviceAccount: app-service}
+    - name: credential-revoke
+      method: DELETE
+      path: '^/api/app-credentials/[0-9a-f]{32}$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: Platform, namespace: os-framework, application: app-service, serviceAccount: app-service}
+    - name: delivery-check
+      method: POST
+      path: '/api/devices/delivery/check'
+      pathType: Exact
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: device-report
+      method: POST
+      path: '^/api/devices/sessions/[0-9a-f]{32}/client$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: device-rename
+      method: PATCH
+      path: '^/api/devices/clients/[A-Za-z0-9_-][A-Za-z0-9_.:-]*$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: device-remove
+      method: DELETE
+      path: '^/api/devices/clients/[A-Za-z0-9_-][A-Za-z0-9_.:-]*$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: device-remove-all
+      method: POST
+      path: '/api/devices/clients/remove'
+      pathType: Exact
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: session-end
+      method: DELETE
+      path: '^/api/devices/sessions/[0-9a-f]{32}$'
+      pathType: RegularExpression
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
+    - name: session-revoke-others
+      method: POST
+      path: '/api/devices/sessions/revoke-others'
+      pathType: Exact
+      allowedSources:
+        - {type: SystemApp, application: olares-app, serviceAccount: system-frontend}
 ---
 apiVersion: access.olares.io/v1alpha1
 kind: AppAccessPolicy
@@ -389,6 +467,13 @@ spec:
       - auth-frontend-firstfactor
       - auth-frontend-refresh
       - auth-reset-own-password
+      - delivery-check
+      - device-report
+      - device-rename
+      - device-remove
+      - device-remove-all
+      - session-end
+      - session-revoke-others
 ---
 apiVersion: access.olares.io/v1alpha1
 kind: AppAccessPolicy
@@ -438,3 +523,28 @@ spec:
     targetRef: auth-api
     capabilities:
       - user-assertion-keys
+---
+apiVersion: access.olares.io/v1alpha1
+kind: AppAccessPolicy
+metadata:
+  name: app-service-auth-access
+  namespace: os-app-access
+  annotations:
+    access.olares.io/priority: startup
+spec:
+  desiredState: Active
+  system:
+    source:
+      namespaceType: Platform
+      namespace: os-framework
+      application: app-service
+      serviceAccount: app-service
+      workloadRef: {apiVersion: apps/v1, kind: StatefulSet, name: app-service}
+    targetRef: auth-api
+    capabilities:
+      - directory-create
+      - directory-read
+      - directory-delete
+      - credential-create
+      - credential-list
+      - credential-revoke

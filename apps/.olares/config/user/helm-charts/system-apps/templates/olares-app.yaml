@@ -722,6 +722,10 @@ spec:
               value: redis-cluster-proxy.os-platform
             - name: REDIS_PORT
               value: '6379'
+            - name: AUTHELIA_DELIVERY_CHECK_ENABLED
+              value: 'true'
+            - name: AUTHELIA_DEVICE_API_ENABLED
+              value: 'true'
       volumes:
         - name: vault-identity
           projected:

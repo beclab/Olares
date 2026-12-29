@@ -15,6 +15,9 @@ rules:
   # Rule and OIDC discovery, node CIDR discovery, session user inventory.
   - apiGroups: ["app.bytetrade.io"]
     resources: ["applications"]
+    verbs: ["list", "watch"]
+  - apiGroups: ["app.bytetrade.io"]
+    resources: ["applicationmanagers"]
     verbs: ["list"]
   - apiGroups: ["iam.kubesphere.io"]
     resources: ["users"]
