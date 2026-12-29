@@ -39,6 +39,10 @@ spec:
             timeoutSeconds: 2
             failureThreshold: 1
           env:
+            {{- if .Values.accessMode }}
+            - name: TRAFFIC_ACCESS_MODE
+              value: {{ .Values.accessMode | quote }}
+            {{- end }}
             - name: TRAFFIC_INSTALLATION_UID
               value: {{ $id.uid | quote }}
             - name: EXECUTOR_UID
