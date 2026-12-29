@@ -87,20 +87,11 @@ func (u *upgradeSystemComponents) upgradeMesh(rt connector.Runtime, cfg *rest.Co
 	if err != nil {
 		return err
 	}
-	k, err := kubernetes.NewForConfig(cfg)
-	if err != nil {
-		return err
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Minute)
 	defer cancel()
 	values := map[string]any{}
-	if err = r.PreparePlatform(ctx, k, "", false, values); err != nil {
-		return err
-	}
+	r.Platform(values)
 	if err = utils.UpgradeCharts(ctx, helm, settings, common.ChartNameOSPlatform, platform, "", common.NamespaceOsPlatform, values, true); err != nil {
-		return err
-	}
-	if err = r.WaitMiddleware(ctx, k); err != nil {
 		return err
 	}
 	dir := path.Join(rt.GetInstallerDir(), "wizard/config/os-framework")
