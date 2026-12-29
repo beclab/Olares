@@ -1,4 +1,8 @@
 export const redirects = {
+    // The legacy Hermes guide follows the app name across Olares releases.
+    '/use-cases/hermes-1.12.7': '/use-cases/hermes-legacy',
+    '/zh/use-cases/hermes-1.12.7': '/zh/use-cases/hermes-legacy',
+
     // Retired Vault overview pages point directly to the Vault basics guides.
     '/manual/olares/vault': '/manual/olares/vault/vault-items',
     '/manual/olares/vault/': '/manual/olares/vault/vault-items',

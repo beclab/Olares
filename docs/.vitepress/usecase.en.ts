@@ -101,8 +101,28 @@ export const useCaseSidebar: DefaultTheme.Sidebar = {
                   collapsed: true,
                   items: [
                     {
+                      text: "Work with files",
+                      link: "/use-cases/hermes-files",
+                    },
+                    {
+                      text: "Manage Olares with Hermes Agent",
+                      link: "/use-cases/hermes-olares-skills",
+                    },
+                    {
                       text: "Manage LAN computers over SSH",
                       link: "/use-cases/hermes-ssh",
+                    },
+                    {
+                      text: "Migrate data from the legacy app",
+                      link: "/use-cases/hermes-migration",
+                    },
+                    {
+                      text: "Common issues",
+                      link: "/use-cases/hermes-common-issues",
+                    },
+                    {
+                      text: "Hermes Agent (Legacy)",
+                      link: "/use-cases/hermes-legacy",
                     },
                   ],
                 },
