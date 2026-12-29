@@ -63,8 +63,6 @@ spec:
             - name: TRAFFIC_DIGESTS
               value: {{ $digests | quote }}
             {{- $required := .Values.requiredPolicies | mustToJson }}
-            - name: TRAFFIC_REQUIRED_POLICIES
-              value: {{ $required | quote }}
             - name: TRAFFIC_PROJECTION
               value: {{ printf "%v:%s:%s" .Release.Revision $digests $required | sha256sum | quote }}
             - name: TRAFFIC_NAMESPACES

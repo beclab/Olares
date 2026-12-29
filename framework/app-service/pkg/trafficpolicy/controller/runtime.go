@@ -215,10 +215,6 @@ func Run(ctx context.Context, cfg *rest.Config, installation, account types.UID)
 		// Admission prevents new outside writers after takeover. Repeat the
 		// inventory on a new leader, namespace generation or plan revision.
 		c.reader = live
-		c.cutover, err = newAccessCheck(os.Getenv("TRAFFIC_REQUIRED_POLICIES"), os.Getenv("TRAFFIC_PROJECTION"), c.release.namespaces)
-		if err != nil {
-			return err
-		}
 		c.sweep = func(ctx context.Context, cm *core.ConfigMap, t network.Binding) error {
 			ns := t.Namespace.Name
 			revision := sweepRevision(cm, t)
