@@ -269,7 +269,7 @@ spec:
           imagePullPolicy: IfNotPresent
           name: check-auth
         - name: olares-app-init
-          image: beclab/system-frontend:v1.13.35
+          image: beclab/system-frontend:v1.13.37
           imagePullPolicy: IfNotPresent
           command:
             - /bin/sh
@@ -365,11 +365,19 @@ spec:
             - name: NATS_SUBJECT_VAULT
               value: os.vault.{{ .Values.bfl.username}}
         - name: user-service
-          image: beclab/user-service:v0.2.16
+          image: beclab/user-service:v0.2.17
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 3000
           env:
+            - name: AUTHELIA_VAULT_REVOKE_ENABLED
+              value: "true"
+            - name: AUTHELIA_DEVICE_API_URL
+              value: http://authelia-backend.os-framework:9091
+            - name: AUTHELIA_VPN_ISSUE_ENABLED
+              value: "true"
+            - name: AUTHELIA_VPN_CLIENT_REVOKE_URL
+              value: http://authelia-backend.os-framework:9091/internal/v1/vpn/clients/revoke
             - name: DEV_MODE
               value: ''
             - name: MY_NAME
@@ -441,6 +449,8 @@ spec:
             - name: REDIS_PORT
               value: '6379'
             - name: AUTHELIA_DEVICE_API_ENABLED
+              value: 'true'
+            - name: AUTHELIA_DELIVERY_CHECK_ENABLED
               value: 'true'
       volumes:
         - name: userspace-dir
