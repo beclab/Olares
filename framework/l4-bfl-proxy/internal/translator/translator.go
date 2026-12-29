@@ -13,6 +13,7 @@ import (
 	"github.com/beclab/l4-bfl-proxy/internal/ir"
 	"github.com/beclab/l4-bfl-proxy/internal/message"
 	"github.com/telepresenceio/watchable"
+	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/klog/v2"
 )
 
@@ -207,11 +208,18 @@ func (t *Translator) Translate(resources *message.Resources) *ir.Xds {
 			for _, guest := range ephemeralsByZone[zone] {
 				// The guest's projected certificate can change before its User.
 				// Never move the anonymous activation host to another zone.
-				if guest.Zone != zone || user.Zone != zone {
+				if guest.Zone != zone || user.Zone != zone || len(validation.IsDNS1123Label("wizard-"+guest.Name)) != 0 || guest.Name == "" {
 					continue
 				}
 				host := "wizard-" + guest.Name + "." + zone
 				activationHosts = append(activationHosts, host, toLocalDomain(host))
+			}
+			// Only a live guest's exact activation origins inherit the public
+			// exception from the original ephemeral Wizard virtual host.
+			if user.DenyAll && len(activationHosts) != 0 {
+				owner := *user
+				owner.AllowedDomains = slices.Concat(user.AllowedDomains, activationHosts)
+				user = &owner
 			}
 			vhosts = t.buildEdgeForwardVirtualHosts(user, zone, clusterSet, activationHosts...)
 		} else {
@@ -549,9 +557,16 @@ func (t *Translator) buildUserVirtualHosts(user *message.UserInfo, zone string, 
 	return vhosts
 }
 
-func (t *Translator) buildAppVirtualHosts(user *message.UserInfo, app *message.AppInfo, zone string, isEphemeral bool, clusterSet map[string]*ir.ClusterIR) []*ir.VirtualHostIR {
-	var vhosts []*ir.VirtualHostIR
+type entranceHosts struct {
+	entrance   *message.EntranceInfo
+	prefix     string
+	domains    []string
+	thirdParty string
+}
 
+// Both routing modes must agree on which browser origins belong to an entrance.
+func appEntranceHosts(user *message.UserInfo, app *message.AppInfo, zone string, isEphemeral bool) []entranceHosts {
+	var hosts []entranceHosts
 	var appDomainConfigs []appv1alpha1.DefaultThirdLevelDomainConfig
 	if raw, ok := app.Settings["defaultThirdLevelDomainConfig"]; ok && raw != "" {
 		err := json.Unmarshal([]byte(raw), &appDomainConfigs)
@@ -564,8 +579,7 @@ func (t *Translator) buildAppVirtualHosts(user *message.UserInfo, app *message.A
 	prefixes := appv1alpha1.EffectiveEntrancePrefixes(app.Entrances, app.Appid)
 
 	for index, entrance := range app.Entrances {
-		if entrance.Host == "" {
-			klog.Warningf("buildAppVirtualHosts: app: %s,entrance: %s with empty host, skipping...", app.Name, entrance.Name)
+		if entrance == nil {
 			continue
 		}
 
@@ -575,6 +589,9 @@ func (t *Translator) buildAppVirtualHosts(user *message.UserInfo, app *message.A
 		addDomain := func(label string) {
 			if isEphemeral {
 				label += "-" + user.Name
+			}
+			if len(validation.IsDNS1123Label(label)) != 0 {
+				return
 			}
 			hostname := label + "." + zone
 			for _, domain := range []string{hostname, toLocalDomain(hostname)} {
@@ -596,6 +613,20 @@ func (t *Translator) buildAppVirtualHosts(user *message.UserInfo, app *message.A
 			addDomain(defaultPrefix)
 		}
 
+		hosts = append(hosts, entranceHosts{entrance, prefix, domains, customDomainMap[entrance.Name][settingsCustomDomainThirdPartyDomain]})
+	}
+	return hosts
+}
+
+func (t *Translator) buildAppVirtualHosts(user *message.UserInfo, app *message.AppInfo, zone string, isEphemeral bool, clusterSet map[string]*ir.ClusterIR) []*ir.VirtualHostIR {
+	var vhosts []*ir.VirtualHostIR
+
+	for _, origin := range appEntranceHosts(user, app, zone, isEphemeral) {
+		entrance, prefix, domains := origin.entrance, origin.prefix, origin.domains
+		if entrance.Host == "" {
+			klog.Warningf("buildAppVirtualHosts: app: %s,entrance: %s with empty host, skipping...", app.Name, entrance.Name)
+			continue
+		}
 		clusterName := fmt.Sprintf("app_%s_%s_%s", user.Name, app.Name, entrance.Name)
 		cluster := &ir.ClusterIR{
 			Name:   clusterName,
