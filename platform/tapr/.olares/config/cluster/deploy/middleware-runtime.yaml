@@ -124,7 +124,7 @@ metadata: {name: olares-middleware-inputs, namespace: os-framework}
 rules:
   - apiGroups: [""]
     resources: [secrets]
-    resourceNames: [app-service-nats-secret, authelia-secrets, backup-nats-secret, download-secrets, files-secrets, files-nats-secrets, market-pg-secrets, market-backend-nats-secret, notifications-secrets, seafile-secrets, seahub-nats-secrets, search3-secrets, search-server-nats-secret, vault-secrets, vault-server-nats-secret]
+    resourceNames: [app-service-nats-secret, authelia-secrets, backup-nats-secret, device-secrets, download-secrets, files-secrets, files-nats-secrets, market-pg-secrets, market-backend-nats-secret, notifications-secrets, seafile-secrets, seahub-nats-secrets, search3-secrets, search-server-nats-secret, vault-secrets, vault-server-nats-secret]
     verbs: [get]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
