@@ -1,0 +1,49 @@
+{{- if .Values.accessMode }}
+{{- $id := include "traffic.identity" . | mustFromJson }}
+{{- $installer := include "traffic.installer" . }}
+# RBAC cannot distinguish a system policy from one issued for an approved
+# request. Protect the writer at admission, before os-framework is installed.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata: {name: olares-system-declarations}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [access.olares.io]
+        apiVersions: [v1alpha1]
+        operations: [CREATE, UPDATE, DELETE]
+        resources: [appcapabilitysets, appaccesspolicies, appcapabilitysets/status, appaccesspolicies/status]
+  matchConditions:
+    - name: control-namespace
+      expression: "request.namespace == 'os-app-access'"
+  variables:
+    - name: target
+      expression: "request.operation == 'DELETE' ? oldObject : object"
+    - name: system
+      expression: >-
+        request.kind.kind == 'AppCapabilitySet' || has(variables.target.spec.system) ||
+        (oldObject != null && has(oldObject.spec.system))
+    - name: executor
+      expression: >-
+        request.userInfo.username == 'system:serviceaccount:os-app-access:olares-traffic-policy-controller' &&
+        has(request.userInfo.uid) && request.userInfo.uid == '{{ $id.account }}'
+  validations:
+    - expression: >-
+        has(request.subResource) && request.subResource == 'status' ? variables.executor :
+        variables.system ?
+          request.userInfo.username + '|' + (has(request.userInfo.uid) ? request.userInfo.uid : '') == '{{ $installer }}' &&
+          variables.target.metadata.labels['app.kubernetes.io/managed-by'] == 'Helm' &&
+          variables.target.metadata.annotations['meta.helm.sh/release-name'] == 'os-framework' &&
+          variables.target.metadata.annotations['meta.helm.sh/release-namespace'] == 'os-framework' &&
+          variables.target.metadata.annotations['access.olares.io/network-installation'] == '{{ $id.uid }}' :
+        request.operation == 'DELETE' || variables.executor
+      message: System declarations require the framework installer. Only the enrolled controller can issue grants or report status.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata: {name: olares-system-declarations}
+spec:
+  policyName: olares-system-declarations
+  validationActions: [Deny]
+{{- end }}

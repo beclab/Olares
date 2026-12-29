@@ -74,7 +74,7 @@ func (r *Rollout) WaitForAccess(ctx context.Context, c client.Reader, user strin
 			}
 			for i := range list.Items {
 				o := &list.Items[i]
-				if helmOwned(o, Chart, Namespace) && o.GetAnnotations()[installation] == string(r.uid) && o.GetDeletionTimestamp() == nil && o.GetUID() != "" && o.GetGeneration() > 0 {
+				if helmOwned(o, "os-framework", "os-framework") && o.GetAnnotations()[installation] == string(r.uid) && o.GetDeletionTimestamp() == nil && o.GetUID() != "" && o.GetGeneration() > 0 {
 					live[kind+"/"+o.GetName()] = o
 				}
 			}

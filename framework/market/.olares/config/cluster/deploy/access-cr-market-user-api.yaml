@@ -2,7 +2,11 @@
 # the desktop policy of market-api.
 apiVersion: access.olares.io/v1alpha1
 kind: AppCapabilitySet
-metadata: {name: market-user-api, namespace: os-app-access}
+metadata:
+  name: market-user-api
+  namespace: os-app-access
+  annotations:
+    access.olares.io/network-installation: '{{ required "missing installation UID" (default dict .Values.traffic).installationUID }}'
 spec:
   target:
     namespace: os-framework
@@ -130,7 +134,11 @@ spec:
 ---
 apiVersion: access.olares.io/v1alpha1
 kind: AppAccessPolicy
-metadata: {name: desktop-market-user-api, namespace: os-app-access}
+metadata:
+  name: desktop-market-user-api
+  namespace: os-app-access
+  annotations:
+    access.olares.io/network-installation: '{{ required "missing installation UID" (default dict .Values.traffic).installationUID }}'
 spec:
   desiredState: Active
   system:

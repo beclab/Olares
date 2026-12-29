@@ -24,7 +24,7 @@ type Bootstrap struct{ Node, Pin string }
 
 func guarded(ctx context.Context, k kubernetes.Interface) error {
 	api := k.AdmissionregistrationV1()
-	for _, name := range []string{writer, "olares-network-enrollment", "olares-mesh-writer", "olares-citus-bootstrap"} {
+	for _, name := range []string{writer, "olares-network-enrollment", "olares-mesh-writer", "olares-citus-bootstrap", "olares-system-declarations"} {
 		p, err := api.ValidatingAdmissionPolicies().Get(ctx, name, meta.GetOptions{})
 		if err != nil {
 			return err
