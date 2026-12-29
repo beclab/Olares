@@ -1,0 +1,45 @@
+{{- define "market.receiver.config" -}}
+static_resources:
+  listeners:
+    {{- range $port := list 8191 8192 }}
+    - name: receiver-{{ $port }}
+      address: {socket_address: {address: 0.0.0.0, port_value: {{ $port }}}}
+      filter_chains:
+        - filters:
+            - name: envoy.filters.network.http_connection_manager
+              typed_config:
+                "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+                stat_prefix: receiver_{{ $port }}
+                route_config:
+                  name: default-deny
+                  virtual_hosts:
+                    - name: receiver
+                      domains: ["*"]
+                      routes:
+                        {{- if eq $port 8192 }}
+                        - match: {path: /ready}
+                          direct_response: {status: 200}
+                        {{- end }}
+                        - match: {prefix: "/"}
+                          direct_response: {status: 403}
+                http_filters:
+                  - name: envoy.filters.http.router
+                    typed_config: {"@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router}
+    {{- end }}
+{{- end }}
+{{- if dig "traffic" "entryMTLS" false (merge (dict) .Values) }}
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: market-mesh-receiver, namespace: os-framework}
+data:
+  envoy.yaml: |-
+    {{- include "market.receiver.config" . | nindent 4 }}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: market-user, namespace: os-framework}
+spec:
+  selector: {app: appstore, linkerd.io/control-plane-ns: os-mesh}
+  ports:
+    - {name: http, port: 81, targetPort: 8191, appProtocol: http}
+{{- end }}
