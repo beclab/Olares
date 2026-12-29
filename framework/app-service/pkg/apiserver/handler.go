@@ -21,6 +21,7 @@ import (
 
 // Handler include several fields that used for managing interactions with associated services.
 type Handler struct {
+	desktopOnly        bool
 	identityReader     client.Reader
 	runningPodReader   client.Reader
 	admissionSample    func(context.Context) context.Context
