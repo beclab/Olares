@@ -37,12 +37,24 @@ func TestAutheliaTakesOverAfterFrameworkAndBeforeUserUpgrade(t *testing.T) {
 				}
 			}
 			assert.NotContains(t, counts, "DeployDeviceService")
+			upgradeOrder := []string{"UpgradeSystemComponents", "WaitForAutheliaReady", "UpgradeUserEnvs", "UpgradeUserComponents"}
+			if v == "1.12.9" {
+				upgradeOrder = []string{
+					"PrepareAuthNotifications", "UpgradeSystemComponents",
+					"WaitForAutheliaReady", "FinishAuthNotifications",
+					"UpgradeUserEnvs", "UpgradeUserComponents",
+				}
+			}
 			for _, group := range []struct {
 				stage string
 				order []string
 			}{
-				{StageUpgradeCluster, []string{"UpgradeSystemComponents", "WaitForAutheliaReady", "UpgradeUserEnvs", "UpgradeUserComponents"}},
-				{StageVerifyCluster, []string{"EnsureSystemComponentsUpAndRunningAgain", "WaitForSessionProjection", "WaitForSessionTakeover", "ImportLegacyDevices", "EnableLLDAPSwitches"}},
+				{StageUpgradeCluster, upgradeOrder},
+				{StageVerifyCluster, []string{
+					"EnsureSystemComponentsUpAndRunningAgain", "WaitForSessionProjection",
+					"WaitForSessionTakeover", "ImportLegacyDevices",
+					"DisableLLDAPLegacyTokenList", "EnableLLDAPSwitches",
+				}},
 			} {
 				stage, ok := plan.Stage(group.stage)
 				require.True(t, ok)
@@ -71,7 +83,7 @@ func TestWaitForAutheliaReady(t *testing.T) {
 	require.Error(t, checkAutheliaReady(ctx, fake.NewClientset()))
 	d := &appsv1.Deployment{
 		ObjectMeta: metav1.ObjectMeta{Name: "authelia-backend", Namespace: deviceNamespace, Generation: 2},
-		Spec:       appsv1.DeploymentSpec{Replicas: ptr.To[int32](1)},
+		Spec:       appsv1.DeploymentSpec{Replicas: ptr.To[int32](1), Strategy: appsv1.DeploymentStrategy{Type: appsv1.RecreateDeploymentStrategyType}},
 		Status:     appsv1.DeploymentStatus{ObservedGeneration: 2, Replicas: 1, UpdatedReplicas: 1, ReadyReplicas: 1, AvailableReplicas: 1},
 	}
 	require.ErrorContains(t, checkAutheliaReady(ctx, fake.NewClientset(d)), "/readyz")
@@ -83,6 +95,7 @@ func TestWaitForAutheliaReady(t *testing.T) {
 	}}
 	require.NoError(t, checkAutheliaReady(ctx, fake.NewClientset(d)))
 	for name, change := range map[string]func(*appsv1.Deployment){
+		"rolling auth":        func(d *appsv1.Deployment) { d.Spec.Strategy.Type = appsv1.RollingUpdateDeploymentStrategyType },
 		"previous generation": func(d *appsv1.Deployment) { d.Status.ObservedGeneration-- },
 		"pending takeover":    func(d *appsv1.Deployment) { d.Status.ReadyReplicas = 0 },
 		"old replicas":        func(d *appsv1.Deployment) { d.Status.Replicas++ },
@@ -115,28 +128,34 @@ func usersClient(objs ...runtime.Object) *dynfake.FakeDynamicClient {
 		map[schema.GroupVersionResource]string{iamUsersGVR: "UserList"}, objs...)
 }
 
+var projectionDirectory = map[string]string{
+	"alice": "70fdc7c7-b099-3a9f-a0ce-916a88690cee",
+	"bob":   "b5e06100-30a2-35a2-8a8b-48fc7cbdc00b",
+}
+
 func TestSessionProjectionWaitsForEveryUser(t *testing.T) {
 	ctx := context.Background()
 	const key = "bytetrade.io/lldap-user-uuid"
 	alice := iamUser("alice", map[string]string{key: "70fdc7c7-b099-3a9f-a0ce-916a88690cee"})
 	for name, annotations := range map[string]map[string]string{
-		"missing":       nil,
-		"legacy marker": {"lldap.bytetrade.io/projected": "true"},
-		"empty":         {key: ""},
-		"invalid":       {key: "true"},
-		"nil UUID":      {key: "00000000-0000-0000-0000-000000000000"},
-		"compact":       {key: "70fdc7c7b0993a9fa0ce916a88690cee"},
-		"uppercase":     {key: "70FDC7C7-B099-3A9F-A0CE-916A88690CEE"},
+		"missing":        nil,
+		"legacy marker":  {"lldap.bytetrade.io/projected": "true"},
+		"empty":          {key: ""},
+		"invalid":        {key: "true"},
+		"previous owner": {key: projectionDirectory["alice"]},
+		"nil UUID":       {key: "00000000-0000-0000-0000-000000000000"},
+		"compact":        {key: "70fdc7c7b0993a9fa0ce916a88690cee"},
+		"uppercase":      {key: "70FDC7C7-B099-3A9F-A0CE-916A88690CEE"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			err := checkSessionProjection(ctx, usersClient(alice, iamUser("bob", annotations)))
+			err := checkSessionProjection(ctx, usersClient(alice, iamUser("bob", annotations)), projectionDirectory)
 			require.ErrorContains(t, err, "bob")
 			assert.NotContains(t, err.Error(), "alice")
 		})
 	}
 	bob := iamUser("bob", map[string]string{key: "b5e06100-30a2-35a2-8a8b-48fc7cbdc00b"})
-	require.NoError(t, checkSessionProjection(ctx, usersClient(alice, bob)))
-	require.NoError(t, checkSessionProjection(ctx, usersClient()))
+	require.NoError(t, checkSessionProjection(ctx, usersClient(alice, bob), projectionDirectory))
+	require.NoError(t, checkSessionProjection(ctx, usersClient(), projectionDirectory))
 }
 
 func deletingUsers(t *testing.T) (*unstructured.Unstructured, *unstructured.Unstructured) {
@@ -152,11 +171,11 @@ func deletingUsers(t *testing.T) (*unstructured.Unstructured, *unstructured.Unst
 func TestSessionProjectionSkipsDeletingUsers(t *testing.T) {
 	ctx := context.Background()
 	bob, carol := deletingUsers(t)
-	require.NoError(t, checkSessionProjection(ctx, usersClient(bob, carol)))
+	require.NoError(t, checkSessionProjection(ctx, usersClient(bob, carol), projectionDirectory))
 	alice := iamUser("alice", nil)
-	require.EqualError(t, checkSessionProjection(ctx, usersClient(alice, bob, carol)), "1 User CRD(s) missing a valid LLDAP UUID: alice")
+	require.EqualError(t, checkSessionProjection(ctx, usersClient(alice, bob, carol), projectionDirectory), "1 User CRD(s) missing a matching LLDAP UUID: alice")
 	alice.SetAnnotations(map[string]string{userUUIDAnnotation: "70fdc7c7-b099-3a9f-a0ce-916a88690cee"})
-	require.NoError(t, checkSessionProjection(ctx, usersClient(alice, bob, carol)))
+	require.NoError(t, checkSessionProjection(ctx, usersClient(alice, bob, carol), projectionDirectory))
 }
 
 func TestSessionProjectionPropagatesListFailure(t *testing.T) {
@@ -165,7 +184,7 @@ func TestSessionProjectionPropagatesListFailure(t *testing.T) {
 	dyn.PrependReactor("list", "users", func(k8stesting.Action) (bool, runtime.Object, error) {
 		return true, nil, expected
 	})
-	require.ErrorIs(t, checkSessionProjection(context.Background(), dyn), expected)
+	require.ErrorIs(t, checkSessionProjection(context.Background(), dyn, projectionDirectory), expected)
 }
 
 func devicePod(name string, ready bool) *corev1.Pod {
@@ -316,6 +335,24 @@ func TestImportJobNameFitsALabel(t *testing.T) {
 	assert.Equal(t, "device-import-alice", importJobName("alice"))
 }
 
+func TestCredentialClaimMatchesCurrentContainer(t *testing.T) {
+	now := metav1.Now()
+	pod := devicePod("app-service-0", true)
+	pod.UID = "current"
+	pod.Status.ContainerStatuses = []corev1.ContainerStatus{{Name: "app-service", Ready: true, State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{StartedAt: now}}}}
+	claim := &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{Name: "olares-cli-credential-claim", Namespace: deviceNamespace},
+		Data:       map[string]string{"complete": "true", "pending": "0", "pod_uid": string(pod.UID), "last_scan_finished": now.UTC().Format(time.RFC3339Nano)},
+	}
+	ctx := context.Background()
+	require.NoError(t, checkCredentialClaim(ctx, fake.NewClientset(pod, claim)))
+	for k, v := range map[string]string{"pod_uid": "old", "pending": "1", "complete": "false", "last_scan_finished": now.Add(-time.Minute).UTC().Format(time.RFC3339Nano)} {
+		stale := claim.DeepCopy()
+		stale.Data[k] = v
+		require.Error(t, checkCredentialClaim(ctx, fake.NewClientset(pod, stale)), k)
+	}
+}
+
 func TestLLDAPSwitches(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
@@ -323,22 +360,31 @@ func TestLLDAPSwitches(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{Name: "lldap", Namespace: common.NamespaceOsPlatform, Generation: 3},
 		Status:     appsv1.DeploymentStatus{ObservedGeneration: 3, Replicas: 1, ReadyReplicas: 1, UpdatedReplicas: 1, AvailableReplicas: 1},
 	}
+	d.Spec.Strategy.Type = appsv1.RecreateDeploymentStrategyType
 	d.Spec.Template.Spec.Containers = []corev1.Container{
 		{Name: "sidecar"},
-		{Name: "lldap", Env: []corev1.EnvVar{{Name: "LLDAP_PASSWORD_UPDATE_ONLY", Value: "true"}, {Name: "LLDAP_DISABLE_LEGACY_TOKEN_LIST", Value: "false"}}},
+		{Name: "lldap", ReadinessProbe: &corev1.Probe{ProbeHandler: corev1.ProbeHandler{HTTPGet: &corev1.HTTPGetAction{Path: "/health"}}}, Env: []corev1.EnvVar{{Name: "LLDAP_PASSWORD_UPDATE_ONLY", Value: "true"}, {Name: "LLDAP_DISABLE_LEGACY_TOKEN_LIST", Value: "false"}}},
 	}
 	kube := fake.NewClientset(d)
+	require.ErrorContains(t, setLLDAPSwitch(ctx, kube, restrictLLDAP, time.Millisecond), "legacy token list")
+	require.Error(t, setLLDAPSwitch(ctx, kube, "LLDAP_CLEAR_LEGACY_TOKEN_PLAINTEXT", time.Millisecond))
 	for range 2 {
-		require.NoError(t, setLLDAPSwitches(ctx, kube, time.Millisecond))
+		require.NoError(t, setLLDAPSwitch(ctx, kube, stopLegacyList, time.Millisecond))
+		require.NoError(t, setLLDAPSwitch(ctx, kube, restrictLLDAP, time.Millisecond))
 	}
 	writes := 0
 	for _, a := range kube.Actions() {
 		require.Equal(t, "deployments", a.GetResource().Resource)
 		if a.GetVerb() == "update" {
 			writes++
+			if writes == 1 {
+				first := a.(k8stesting.UpdateAction).GetObject().(*appsv1.Deployment)
+				require.Equal(t, "true", first.Spec.Template.Spec.Containers[1].Env[1].Value)
+				require.Len(t, first.Spec.Template.Spec.Containers[1].Env, 2)
+			}
 		}
 	}
-	require.Equal(t, 1, writes)
+	require.Equal(t, 2, writes)
 	got, err := kube.AppsV1().Deployments(common.NamespaceOsPlatform).Get(ctx, "lldap", metav1.GetOptions{})
 	require.NoError(t, err)
 	require.Empty(t, got.Spec.Template.Spec.Containers[0].Env)
@@ -352,8 +398,8 @@ func TestLLDAPSwitches(t *testing.T) {
 	got.Generation++
 	pending, stop := context.WithTimeout(ctx, 30*time.Millisecond)
 	defer stop()
-	require.ErrorIs(t, setLLDAPSwitches(pending, fake.NewClientset(got), time.Millisecond), context.DeadlineExceeded)
+	require.ErrorIs(t, setLLDAPSwitch(pending, fake.NewClientset(got), restrictLLDAP, time.Millisecond), context.DeadlineExceeded)
 	got.Spec.Template.Spec.Containers = got.Spec.Template.Spec.Containers[:1]
-	require.ErrorContains(t, setLLDAPSwitches(ctx, fake.NewClientset(got), time.Millisecond), "no \"lldap\" container")
-	require.Error(t, setLLDAPSwitches(ctx, fake.NewClientset(), time.Millisecond))
+	require.ErrorContains(t, setLLDAPSwitch(ctx, fake.NewClientset(got), stopLegacyList, time.Millisecond), "no \"lldap\" container")
+	require.Error(t, setLLDAPSwitch(ctx, fake.NewClientset(), stopLegacyList, time.Millisecond))
 }

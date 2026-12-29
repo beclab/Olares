@@ -3,6 +3,7 @@ package upgrade
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -37,6 +38,8 @@ const (
 	settingsSecret     = "user-service-secrets"
 	userUUIDAnnotation = "bytetrade.io/lldap-user-uuid"
 	lldapName          = "lldap"
+	stopLegacyList     = "LLDAP_DISABLE_LEGACY_TOKEN_LIST"
+	restrictLLDAP      = "LLDAP_AUTHELIA_SERVICE_ACCOUNT_ONLY"
 )
 
 var iamUsersGVR = schema.GroupVersionResource{Group: "iam.kubesphere.io", Version: "v1alpha2", Resource: "users"}
@@ -78,6 +81,9 @@ func checkAutheliaReady(ctx context.Context, kube kubernetes.Interface) error {
 	if !hasTakeoverProbe(d) {
 		return fmt.Errorf("Authelia deployment is missing the /readyz takeover probe")
 	}
+	if d.Spec.Strategy.Type != appsv1.RecreateDeploymentStrategyType {
+		return fmt.Errorf("Authelia must use Recreate for session takeover")
+	}
 	if !deploymentReady(d) {
 		return fmt.Errorf("waiting for the current Authelia deployment to complete session takeover")
 	}
@@ -105,8 +111,14 @@ func deviceMigrationTasks() []task.Interface {
 			Delay:  15 * time.Second,
 		},
 		&task.LocalTask{
+			Name:   "DisableLLDAPLegacyTokenList",
+			Action: &enableLLDAPSwitch{name: stopLegacyList},
+			Retry:  5,
+			Delay:  10 * time.Second,
+		},
+		&task.LocalTask{
 			Name:   "EnableLLDAPSwitches",
-			Action: new(enableLLDAPSwitches),
+			Action: &enableLLDAPSwitch{name: restrictLLDAP},
 			Retry:  5,
 			Delay:  10 * time.Second,
 		},
@@ -167,7 +179,64 @@ func (a *waitForSessionProjection) Execute(runtime connector.Runtime) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	return checkSessionProjection(ctx, c.dyn)
+	return c.checkProjectionAndClaims(ctx)
+}
+
+// The projector owns User CRDs by directory UUID. A valid annotation on
+// its own can still refer to an earlier account with the same name.
+func (c *deviceClients) checkProjectionAndClaims(ctx context.Context) error {
+	raw, err := c.kube.CoreV1().Services(common.NamespaceOsPlatform).
+		ProxyGet("http", "lldap-service", "17171", "readonly/snapshot", nil).DoRaw(ctx)
+	if err != nil {
+		return fmt.Errorf("read LLDAP directory snapshot: %w", err)
+	}
+	var snapshot struct {
+		Users []struct {
+			ID   string `json:"id"`
+			UUID string `json:"uuid"`
+		} `json:"users"`
+	}
+	if err := json.Unmarshal(raw, &snapshot); err != nil || len(snapshot.Users) == 0 {
+		return fmt.Errorf("LLDAP directory snapshot is invalid or empty")
+	}
+	directory := make(map[string]string, len(snapshot.Users))
+	for _, u := range snapshot.Users {
+		if _, duplicate := directory[u.ID]; duplicate || u.ID == "" {
+			return fmt.Errorf("LLDAP directory snapshot has an ambiguous user identity")
+		}
+		directory[u.ID] = u.UUID
+	}
+	if err := checkSessionProjection(ctx, c.dyn, directory); err != nil {
+		return err
+	}
+	return checkCredentialClaim(ctx, c.kube)
+}
+
+// app-service writes this record after scanning installed credentials. A
+// container restart preserves the pod UID, so also check the scan timestamp.
+func checkCredentialClaim(ctx context.Context, kube kubernetes.Interface) error {
+	core := kube.CoreV1()
+	record, err := core.ConfigMaps(deviceNamespace).Get(ctx, "olares-cli-credential-claim", metav1.GetOptions{})
+	if err != nil {
+		return fmt.Errorf("read application credential claim: %w", err)
+	}
+	pod, err := core.Pods(deviceNamespace).Get(ctx, "app-service-0", metav1.GetOptions{})
+	if err != nil {
+		return fmt.Errorf("read current app-service pod: %w", err)
+	}
+	data := record.Data
+	if pod.DeletionTimestamp != nil || !podReady(pod) || pod.UID == "" || data["pod_uid"] != string(pod.UID) ||
+		data["complete"] != "true" || data["pending"] != "0" {
+		return fmt.Errorf("waiting for the current app-service pod to finish claiming credentials")
+	}
+	finished, err := time.Parse(time.RFC3339Nano, data["last_scan_finished"])
+	for _, s := range pod.Status.ContainerStatuses {
+		if s.Name == "app-service" && s.Ready && s.State.Running != nil && err == nil &&
+			!s.State.Running.StartedAt.IsZero() && !finished.Before(s.State.Running.StartedAt.Time) {
+			return nil
+		}
+	}
+	return fmt.Errorf("waiting for a credential scan from the current app-service container")
 }
 
 // Match listUsersToUpgrade even before Kubernetes sets deletionTimestamp.
@@ -176,8 +245,8 @@ func isDeletingUser(u *unstructured.Unstructured) bool {
 	return u.GetDeletionTimestamp() != nil || state == "Deleting"
 }
 
-// checkSessionProjection requires a canonical, non-zero LLDAP UUID for each non-deleting user.
-func checkSessionProjection(ctx context.Context, dyn dynamic.Interface) error {
+// Extra directory accounts (e.g. LLDAP's built-in admin) need no User CRD.
+func checkSessionProjection(ctx context.Context, dyn dynamic.Interface, directory map[string]string) error {
 	list, err := dyn.Resource(iamUsersGVR).List(ctx, metav1.ListOptions{})
 	if err != nil {
 		return err
@@ -189,12 +258,12 @@ func checkSessionProjection(ctx context.Context, dyn dynamic.Interface) error {
 		}
 		value := u.GetAnnotations()[userUUIDAnnotation]
 		id, err := uuid.Parse(value)
-		if err != nil || id == uuid.Nil || id.String() != value {
+		if err != nil || id == uuid.Nil || id.String() != value || directory[u.GetName()] != value {
 			pending = append(pending, u.GetName())
 		}
 	}
 	if len(pending) > 0 {
-		return fmt.Errorf("%d User CRD(s) missing a valid LLDAP UUID: %s", len(pending), strings.Join(pending, ", "))
+		return fmt.Errorf("%d User CRD(s) missing a matching LLDAP UUID: %s", len(pending), strings.Join(pending, ", "))
 	}
 	return nil
 }
@@ -210,6 +279,20 @@ func (a *waitForSessionTakeover) Execute(runtime connector.Runtime) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
+	return c.checkCurrentTakeover(ctx)
+}
+
+func (c *deviceClients) checkCurrentTakeover(ctx context.Context) error {
+	if err := checkAutheliaReady(ctx, c.kube); err != nil {
+		return err
+	}
+	d, err := c.kube.AppsV1().Deployments(deviceNamespace).Get(ctx, deviceDeployment, metav1.GetOptions{})
+	if err != nil {
+		return err
+	}
+	if !deploymentReady(d) {
+		return fmt.Errorf("waiting for the current device deployment")
+	}
 	return checkTakeover(ctx, c.kube, func(ctx context.Context, pod string, cmd []string) error {
 		return execInPod(ctx, c.cfg, c.kube, deviceNamespace, pod, deviceContainer, cmd)
 	})
@@ -400,27 +483,39 @@ func jobDone(j *batchv1.Job, t batchv1.JobConditionType) bool {
 	return false
 }
 
-type enableLLDAPSwitches struct {
+type enableLLDAPSwitch struct {
 	common.KubeAction
+	name string
 }
 
-func (a *enableLLDAPSwitches) Execute(runtime connector.Runtime) error {
-	cfg, err := ctrl.GetConfig()
-	if err != nil {
-		return err
-	}
-	kube, err := kubernetes.NewForConfig(cfg)
+func (a *enableLLDAPSwitch) Execute(runtime connector.Runtime) error {
+	c, err := newDeviceClients()
 	if err != nil {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	return setLLDAPSwitches(ctx, kube, 5*time.Second)
+	// Tasks can resume after a failed import or a component restart.
+	if err := c.checkProjectionAndClaims(ctx); err != nil {
+		return err
+	}
+	if err := c.checkCurrentTakeover(ctx); err != nil {
+		return err
+	}
+	if a.name == restrictLLDAP {
+		if err := checkLLDAPCallers(ctx, c.kube); err != nil {
+			return fmt.Errorf("cannot restrict LLDAP callers: %w", err)
+		}
+	}
+	return setLLDAPSwitch(ctx, c.kube, a.name, 5*time.Second)
 }
 
 // LLDAP reads these options at startup. Never erase historical plaintext here:
 // that separate, irreversible operation requires an explicit maintenance decision.
-func setLLDAPSwitches(ctx context.Context, kube kubernetes.Interface, interval time.Duration) error {
+func setLLDAPSwitch(ctx context.Context, kube kubernetes.Interface, name string, interval time.Duration) error {
+	if name != stopLegacyList && name != restrictLLDAP {
+		return fmt.Errorf("unsupported LLDAP upgrade switch %q", name)
+	}
 	deployments := kube.AppsV1().Deployments(common.NamespaceOsPlatform)
 	d, err := deployments.Get(ctx, lldapName, metav1.GetOptions{})
 	if err != nil {
@@ -430,25 +525,36 @@ func setLLDAPSwitches(ctx context.Context, kube kubernetes.Interface, interval t
 	if err != nil {
 		return err
 	}
-	changed := false
-	for _, name := range []string{"LLDAP_DISABLE_LEGACY_TOKEN_LIST", "LLDAP_AUTHELIA_SERVICE_ACCOUNT_ONLY"} {
-		found := false
-		for i, env := range c.Env {
-			if env.Name != name {
-				continue
-			}
-			found = true
-			if env.Value != "true" || env.ValueFrom != nil {
-				c.Env[i] = corev1.EnvVar{Name: name, Value: "true"}
-				changed = true
-			}
+	if d.Spec.Strategy.Type != appsv1.RecreateDeploymentStrategyType ||
+		c.ReadinessProbe == nil || c.ReadinessProbe.HTTPGet == nil || c.ReadinessProbe.HTTPGet.Path != "/health" {
+		return fmt.Errorf("LLDAP requires Recreate and a /health readiness probe before cutover")
+	}
+	index := -1
+	stopped := false
+	for i, v := range c.Env {
+		if v.Name == stopLegacyList {
+			stopped = v.Value == "true" && v.ValueFrom == nil
 		}
-		if !found {
-			c.Env = append(c.Env, corev1.EnvVar{Name: name, Value: "true"})
-			changed = true
+		if v.Name == name {
+			if index >= 0 {
+				return fmt.Errorf("duplicate LLDAP setting %s", name)
+			}
+			index = i
 		}
 	}
-	if changed {
+	if name == restrictLLDAP && !stopped {
+		return fmt.Errorf("LLDAP legacy token list must be disabled before restricting callers")
+	}
+	if index < 0 || c.Env[index].Value != "true" || c.Env[index].ValueFrom != nil {
+		if !deploymentReady(d) {
+			return fmt.Errorf("waiting for the previous LLDAP rollout before setting %s", name)
+		}
+		value := corev1.EnvVar{Name: name, Value: "true"}
+		if index < 0 {
+			c.Env = append(c.Env, value)
+		} else {
+			c.Env[index] = value
+		}
 		d, err = deployments.Update(ctx, d, metav1.UpdateOptions{})
 		if err != nil {
 			return err
@@ -463,7 +569,20 @@ func setLLDAPSwitches(ctx context.Context, kube kubernetes.Interface, interval t
 		if current.UID != d.UID || current.Generation != d.Generation {
 			return false, fmt.Errorf("LLDAP deployment changed during security rollout")
 		}
-		return deploymentReady(current), nil
+		if !deploymentReady(current) {
+			return false, nil
+		}
+		active, err := lldapContainer(current)
+		if err != nil {
+			return false, err
+		}
+		for _, v := range active.Env {
+			if v.Name == name && v.Value == "true" && v.ValueFrom == nil {
+				logger.Infof("LLDAP %s=true generation %d ready at %s", name, current.Generation, time.Now().UTC().Format(time.RFC3339))
+				return true, nil
+			}
+		}
+		return false, fmt.Errorf("LLDAP did not retain setting %s", name)
 	})
 }
 
