@@ -524,7 +524,7 @@ spec:
               name: www-dir
 
         - name: check-desktop-access
-          image: {{ required "missing wait-access digest" $entry.data.receiverImage | quote }}
+          image: {{ required "missing wait-access image" (get (default dict $entry.data) "receiverImage") | quote }}
           imagePullPolicy: IfNotPresent
           command: ["/wait-access", "desktop"]
           env:
@@ -630,7 +630,7 @@ spec:
             - name: vault-identity
               mountPath: /var/run/olares/vault
               readOnly: true
-          image: beclab/user-service:v0.2.16
+          image: beclab/user-service:v0.2.16-mesh-124943773
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 3000
