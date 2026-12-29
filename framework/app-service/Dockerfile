@@ -28,14 +28,17 @@ COPY pkg/ github.com/beclab/Olares/framework/app-service/pkg/
 # Build
 RUN cd github.com/beclab/Olares/framework/app-service && \
     CGO_ENABLED=0 go build -ldflags="-s -w" -a -o app-service cmd/app-service/main.go && \
+    CGO_ENABLED=0 go build -ldflags="-s -w" -o olares-mesh-receiver ./cmd/olares-mesh-receiver && \
     CGO_ENABLED=0 go build -ldflags="-s -w" -o traffic-policy-controller ./cmd/traffic-policy-controller
 
-# Use distroless as minimal base image to package the manager binary
-# Refer to https://github.com/GoogleContainerTools/distroless for more details
-FROM beclab/distroless-static:debug
+# Keep Envoy and its runtime libraries together in the pinned release image.
+FROM envoyproxy/envoy:distroless-v1.38.0
 WORKDIR /
+COPY --from=builder /workspace/github.com/beclab/Olares/framework/app-service/olares-mesh-receiver .
 COPY --from=builder /workspace/github.com/beclab/Olares/framework/app-service/app-service .
+
 COPY --from=builder /workspace/github.com/beclab/Olares/framework/app-service/traffic-policy-controller .
+
 
 ENTRYPOINT ["/app-service"]
 USER 65532:65532
