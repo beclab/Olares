@@ -194,7 +194,28 @@ When you roll back, Hermes archives the imported data and any changes you made a
      python3 migrate.py hermes rollback
      ```
 
-3. Check that the preview identifies `hermesagent2` as the app to restore. Confirm or cancel within 10 minutes.
+     The terminal shows the current migration status and a rollback preview. In this example, `IMPORTED` means the previous migration completed. The rollback hasn't started yet.
+
+     ```text
+     Status: IMPORTED pending: False
+     ...
+     Source: Hermes Agent (Legacy) hermesagent <version> stopped
+     Target: Hermes Agent hermesagent2 <version> stopped
+     ...
+     Restore pre-import target and archive all post-import changes.
+     Type ROLLBACK hermesagent2 to proceed, Enter to cancel >
+     ```
+
+3. Check that the rollback will restore **Hermes Agent** (`hermesagent2`) to its pre-migration state. Confirm or cancel within 10 minutes.
    - In Lares, select **Confirm rollback** or **Cancel**, then click **Submit**.
    - In the terminal, type `ROLLBACK hermesagent2` and press **Enter** to confirm. Press **Enter** alone to cancel.
-4. After the rollback finishes with `ROLLED_BACK`, check that the new app is running and the legacy app is stopped. Keep the archived data and settings in `Data/hermesagent2/agent/rolled-back/`.
+4. Wait for the rollback to finish. If you're using Olares CLI, the terminal displays the following message when the rollback succeeds.
+
+   ```text
+   ROLLED_BACK {}
+   Pre-import target restored. Changes since import are archived in agent/rolled-back.
+   ```
+
+5. In Market, check that the new app is running and the legacy app is stopped. Open the new app and verify that your previous data and settings have been restored.
+
+   Keep the archived data and settings in `Data/hermesagent2/agent/rolled-back/`.

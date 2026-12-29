@@ -200,7 +200,28 @@ Hermes Agent 1.0 在设计上做了重大调整，部分变更与旧版不兼容
      python3 migrate.py hermes rollback
      ```
 
-3. 核对预览中要恢复的应用是否为 `hermesagent2`，并在 10 分钟内确认或取消。
+     终端会显示当前迁移状态和回滚预览。以下示例中的 `IMPORTED` 表示上一次迁移已完成。此时回滚尚未开始。
+
+     ```text
+     Status: IMPORTED pending: False
+     ...
+     Source: Hermes Agent (Legacy) hermesagent <version> stopped
+     Target: Hermes Agent hermesagent2 <version> stopped
+     ...
+     Restore pre-import target and archive all post-import changes.
+     Type ROLLBACK hermesagent2 to proceed, Enter to cancel >
+     ```
+
+3. 核对预览，确认要将新版 **Hermes Agent**（`hermesagent2`）恢复到迁移前的状态。请在 10 分钟内确认或取消。
    - 在 Lares 中，选择 **Confirm rollback** 或 **Cancel**，点击 **Submit**。
    - 在终端中，输入 `ROLLBACK hermesagent2` 并按回车确认。直接按回车即可取消。
-4. 回滚完成并显示 `ROLLED_BACK` 后，确认新版已启动，旧版仍处于停止状态。请保留 `Data/hermesagent2/agent/rolled-back/` 下归档的数据和设置。
+4. 等待回滚完成。如果你使用的是 Olares CLI，回滚成功后，终端会显示以下信息。
+
+   ```text
+   ROLLED_BACK {}
+   Pre-import target restored. Changes since import are archived in agent/rolled-back.
+   ```
+
+5. 在应用市场中确认新版正在运行，旧版已停止。打开新版，检查数据和设置是否已恢复到迁移前的状态。
+
+   请保留 `Data/hermesagent2/agent/rolled-back/` 下归档的数据和设置。
