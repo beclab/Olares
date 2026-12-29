@@ -19,6 +19,7 @@ import (
 	"bytetrade.io/web3os/bfl/pkg/userenv"
 	"bytetrade.io/web3os/bfl/pkg/utils"
 	"bytetrade.io/web3os/bfl/pkg/utils/certmanager"
+	"bytetrade.io/web3os/bfl/pkg/utils/wizard"
 
 	iamV1alpha2 "github.com/beclab/api/iam/v1alpha2"
 	restful "github.com/emicklei/go-restful/v3"
@@ -202,9 +203,7 @@ func (h *Handler) handleActivate(req *restful.Request, resp *restful.Response) {
 	if userOp.GetUserAnnotation(user, constants.UserTerminusWizardStatus) == string(constants.NetworkActivateFailed) {
 		// all the settings already persisted, just retry without reading payload
 		if e := userOp.UpdateUser(user, []func(*iamV1alpha2.User){
-			func(u *iamV1alpha2.User) {
-				u.Annotations[constants.UserTerminusWizardStatus] = string(constants.NetworkActivating)
-			},
+			wizard.StartNetwork(user, time.Now()),
 		}); e != nil {
 			err = fmt.Errorf("activate system: failed to mark status as activating: %v", e)
 			klog.Error(err)
@@ -290,9 +289,7 @@ func (h *Handler) handleActivate(req *restful.Request, resp *restful.Response) {
 	// all settings persisted, mark the status as activating
 	// to trigger the activation watcher
 	if err = userOp.UpdateUser(user, []func(*iamV1alpha2.User){
-		func(u *iamV1alpha2.User) {
-			u.Annotations[constants.UserTerminusWizardStatus] = string(constants.NetworkActivating)
-		},
+		wizard.StartNetwork(user, time.Now()),
 	}); err != nil {
 		err = fmt.Errorf("activate system: failed to mark status as activating: %v", err)
 		klog.Error(err)
