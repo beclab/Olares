@@ -21,6 +21,8 @@ const (
 	namespaceKey = access.Group + "/mesh-namespace"
 	ownerLabel   = access.Group + "/mesh-executor"
 	maxWrites    = 32
+	// Bound additions independently of revocation. The client also limits QPS.
+	maxCreates = 128
 )
 
 var resources = map[string]schema.GroupVersionResource{
@@ -39,6 +41,7 @@ type Store struct {
 	// performed on read-only passes before reporting convergence.
 	Check    func(context.Context) error
 	takeover bool
+	startup  map[string]bool
 	// Inspect the verified inventory before any grants can be withdrawn.
 	observe func(live, want meshObjects)
 }
@@ -124,9 +127,10 @@ func (s Store) Apply(ctx context.Context, objects []unstructured.Unstructured) (
 	}
 	// Servers survive loss of every caller. A retired listener requires a
 	// separate workload retirement, never a transient grant reconciliation.
+	liveKeys := slices.Sorted(maps.Keys(live))
 	for _, kind := range []string{"AuthorizationPolicy", "HTTPRoute", "MeshTLSAuthentication", "NetworkAuthentication"} {
 		removed := 0
-		for _, key := range slices.Sorted(maps.Keys(live)) {
+		for _, key := range liveKeys {
 			o := live[key]
 			if o.GetKind() != kind {
 				continue
@@ -161,13 +165,37 @@ func (s Store) Apply(ctx context.Context, objects []unstructured.Unstructured) (
 			return false, nil
 		}
 	}
-	for _, kind := range []string{"Server", "MeshTLSAuthentication", "NetworkAuthentication", "HTTPRoute", "AuthorizationPolicy"} {
-		writes := 0
-		for _, key := range slices.Sorted(maps.Keys(want)) {
-			o := want[key]
-			if o.GetKind() != kind || sameMesh(live[key], o) {
-				continue
-			}
+	// Authentication and route resources are independent. Never install the
+	// allow rule until both have been read back in a fresh reconciliation.
+	type layer struct{ dependencies, grants []*unstructured.Unstructured }
+	var listeners []*unstructured.Unstructured
+	var startup, ordinary layer
+	// In reverse key order both authentication kinds precede HTTPRoute.
+	for _, key := range slices.Backward(slices.Sorted(maps.Keys(want))) {
+		o := want[key]
+		if sameMesh(live[key], o) {
+			continue
+		}
+		next := &ordinary
+		if s.startup[o.GetName()] {
+			next = &startup
+		}
+		switch o.GetKind() {
+		case "Server":
+			listeners = append(listeners, o)
+		case "AuthorizationPolicy":
+			next.grants = append(next.grants, o)
+		default:
+			next.dependencies = append(next.dependencies, o)
+		}
+	}
+	for _, batch := range [][]*unstructured.Unstructured{listeners, startup.dependencies, startup.grants, ordinary.dependencies, ordinary.grants} {
+		if len(batch) == 0 {
+			continue
+		}
+		for _, o := range batch[:min(len(batch), maxCreates)] {
+			kind := o.GetKind()
+			key := kind + "/" + o.GetName()
 			if curr := live[key]; curr != nil {
 				if kind != "Server" || curr.GetDeletionTimestamp() != nil {
 					return false, errors.New("unstable mesh dependency")
@@ -185,14 +213,8 @@ func (s Store) Apply(ctx context.Context, objects []unstructured.Unstructured) (
 			if err != nil {
 				return false, err
 			}
-			writes++
-			if writes >= maxWrites {
-				return false, nil
-			}
 		}
-		if writes > 0 {
-			return false, nil
-		}
+		return false, nil
 	}
 	return true, nil
 }

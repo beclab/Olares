@@ -3,6 +3,8 @@ package projection
 import (
 	"context"
 	"fmt"
+	"maps"
+	"reflect"
 
 	"github.com/beclab/Olares/framework/app-service/pkg/access"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -30,7 +32,19 @@ type Installation struct {
 	Sources map[string]types.UID
 }
 
-func (g Registration) binding(ctx context.Context, r access.Registry, installation, approver types.UID) (Binding, error) {
+// Share successful observations only within one desired-state calculation.
+// Never reuse request approvals or skip the live policy and capability reads.
+type observations struct {
+	callers map[access.Instance]map[string]string
+	targets map[types.UID]observedTarget
+}
+
+type observedTarget struct {
+	receiver  access.Receiver
+	endpoints access.Endpoints
+}
+
+func (g Registration) binding(ctx context.Context, r access.Registry, installation, approver types.UID, seen observations) (Binding, error) {
 	var empty Binding
 	if !access.Current(g.Set, "AppCapabilitySet") || !access.Current(g.Policy, "AppAccessPolicy") {
 		return empty, fmt.Errorf("incomplete installation binding")
@@ -88,7 +102,9 @@ func (g Registration) binding(ctx context.Context, r access.Registry, installati
 	}
 	for _, c := range g.Callers {
 		var ok bool
-		if g.Request != nil && c.Instance.NamespaceType == "" {
+		if selector, found := seen.callers[c.Instance]; g.Request == nil && found && maps.Equal(selector, c.Selector) {
+			ok = true
+		} else if g.Request != nil && c.Instance.NamespaceType == "" {
 			_, ok, err = c.Instance.ObserveApplication(ctx, r.Client, c.Selector, nil, g.Target)
 		} else {
 			_, ok, err = c.Instance.Observe(ctx, r.Client, c.Selector, nil)
@@ -97,6 +113,9 @@ func (g Registration) binding(ctx context.Context, r access.Registry, installati
 			return empty, err
 		}
 		if ok {
+			if g.Request == nil {
+				seen.callers[c.Instance] = c.Selector
+			}
 			b.Registered[c.Instance.InstallationUID] = c.Instance
 			b.Callers = append(b.Callers, c)
 		}
@@ -104,9 +123,15 @@ func (g Registration) binding(ctx context.Context, r access.Registry, installati
 	if len(b.Callers) == 0 {
 		return empty, nil
 	}
-	endpoints, ok, err := g.Target.Observe(ctx, r.Client, nil)
-	if err != nil || !ok {
-		return empty, err
+	target, found := seen.targets[set.GetUID()]
+	endpoints := target.endpoints
+	if !found || !reflect.DeepEqual(target.receiver, g.Target) {
+		var ok bool
+		endpoints, ok, err = g.Target.Observe(ctx, r.Client, nil)
+		if err != nil || !ok {
+			return empty, err
+		}
+		seen.targets[set.GetUID()] = observedTarget{g.Target, endpoints}
 	}
 	if g.Target.Validate(set, endpoints) != nil {
 		return empty, nil
@@ -126,6 +151,7 @@ func (i Installation) desired(ctx context.Context, r access.Registry, installati
 	}
 	spaces := map[string]types.UID{i.Namespace: i.UID}
 	var bindings []Binding
+	seen := observations{callers: make(map[access.Instance]map[string]string), targets: make(map[types.UID]observedTarget)}
 	for _, l := range i.Listeners {
 		if l.Namespace != i.Namespace {
 			return Output{}, fmt.Errorf("foreign listener")
@@ -144,7 +170,7 @@ func (i Installation) desired(ctx context.Context, r access.Registry, installati
 			}
 			spaces[c.Instance.Namespace] = c.Instance.NamespaceUID
 		}
-		b, err := g.binding(ctx, r, installation, executor)
+		b, err := g.binding(ctx, r, installation, executor, seen)
 		if err != nil {
 			return Output{}, err
 		}
