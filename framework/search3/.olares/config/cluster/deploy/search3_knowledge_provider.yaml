@@ -1,3 +1,33 @@
+# Existing platform APIs only: receivers verify caller tokens and check live
+# user provisioning state; no new Authelia endpoint or signing authority.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: files-knowledge-existing-auth
+rules:
+  - apiGroups: ["authentication.k8s.io"]
+    resources: ["tokenreviews"]
+    verbs: ["create"]
+  - apiGroups: ["iam.kubesphere.io"]
+    resources: ["users"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: files-knowledge-existing-auth
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: files-knowledge-existing-auth
+subjects:
+  - kind: ServiceAccount
+    name: files
+    namespace: {{ .Release.Namespace }}
+  - kind: ServiceAccount
+    name: os-internal
+    namespace: {{ .Release.Namespace }}
+---
 apiVersion: v1
 kind: Service
 metadata:

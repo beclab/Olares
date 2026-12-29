@@ -257,8 +257,8 @@ spec:
         ports:
         - containerPort: 8080
         env:
-        - name: OLARES_KNOWLEDGE_PRINCIPAL_URL
-          value: "http://authelia-backend.{{ .Release.Namespace }}:9091/api/knowledge/principal"
+        - name: OLARES_KNOWLEDGE_AUTH_URL_TEMPLATE
+          value: "http://authelia-backend.user-system-{user}:9091/api/verify"
         - name: NODE_IP
           valueFrom:
             fieldRef:
