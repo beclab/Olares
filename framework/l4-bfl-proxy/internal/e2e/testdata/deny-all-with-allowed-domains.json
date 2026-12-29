@@ -227,6 +227,9 @@
                       "mutations": {
                         "requestMutations": [
                           {
+                            "remove": "remote-session-id"
+                          },
+                          {
                             "remove": "x-bfl-user"
                           },
                           {
@@ -428,6 +431,9 @@
                     "typedConfig": {
                       "@type": "type.googleapis.com/envoy.extensions.http.early_header_mutation.header_mutation.v3.HeaderMutation",
                       "mutations": [
+                        {
+                          "remove": "remote-session-id"
+                        },
                         {
                           "remove": "x-bfl-user"
                         },
@@ -549,6 +555,9 @@
                       "mutations": {
                         "requestMutations": [
                           {
+                            "remove": "remote-session-id"
+                          },
+                          {
                             "remove": "x-bfl-user"
                           },
                           {
@@ -750,6 +759,9 @@
                     "typedConfig": {
                       "@type": "type.googleapis.com/envoy.extensions.http.early_header_mutation.header_mutation.v3.HeaderMutation",
                       "mutations": [
+                        {
+                          "remove": "remote-session-id"
+                        },
                         {
                           "remove": "x-bfl-user"
                         },
@@ -1272,6 +1284,7 @@
         }
       ],
       "requestHeadersToRemove": [
+        "remote-session-id",
         "x-caller-appid"
       ],
       "mostSpecificHeaderMutationsWins": true
@@ -1706,6 +1719,7 @@
         }
       ],
       "requestHeadersToRemove": [
+        "remote-session-id",
         "x-caller-appid"
       ],
       "mostSpecificHeaderMutationsWins": true

@@ -241,6 +241,7 @@ func SetTimeouts(tcpIdle, httpStream, connect, route, clusterIdle time.Duration)
 // filter chain or reach Authelia/upstream. Envoy matches case-insensitively.
 func clientSpoofableIdentityHeaders() []string {
 	return []string{
+		"remote-session-id",
 		"x-bfl-user",
 		"x-caller-appid",
 		"x-caller-user",
@@ -257,6 +258,7 @@ func clientSpoofableIdentityHeaders() []string {
 // reinjected on this path).
 func spoofableAppIdentityHeadersToRemove() []string {
 	return []string{
+		"remote-session-id",
 		"x-caller-appid",
 	}
 }
