@@ -44,7 +44,8 @@ func (u upgrader_1_12_9) UpgradeSystemComponents() []task.Interface {
 	tasks = append(tasks, memoryPolicyClusterTasks()...)
 	tasks = append(tasks, regenerateEtcdConfigTask())
 	tasks = append(tasks, upgradeNodeExporter()...)
-	tasks = append(tasks, u.upgraderBase.systemComponentTasks(autheliaReadyTask())...)
+	tasks = append(tasks, notificationTask(false))
+	tasks = append(tasks, u.upgraderBase.systemComponentTasks(autheliaReadyTask(), notificationTask(true))...)
 	tasks = append(tasks, fixedMACTasks()...)
 	tasks = append(tasks, migrateIntelDGPUToHAMITasks()...)
 	return tasks
