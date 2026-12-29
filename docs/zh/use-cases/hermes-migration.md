@@ -110,8 +110,18 @@ Hermes Agent 1.0 在设计上做了重大调整，部分变更与旧版不兼容
    python3 migrate.py hermes migrate
    ```
 
-5. 确认 **Source** 为 `hermesagent`，**Target** 为 `hermesagent2`，并查看迁移会带来哪些变化。要继续迁移，请在 10 分钟内输入 `MIGRATE hermesagent2` 并按回车。直接按回车即可取消。
-6. 等待命令成功执行完毕。再次运行第 3 步的命令，确认状态为 `Status: IMPORTED pending: False`。
+5. 查看迁移预览，确认 **Source** 行中的应用 ID 为 `hermesagent`，**Target** 行中的应用 ID 为 `hermesagent2`。以下示例中的 `<version>` 表示对应应用的 chart 版本号。
+
+   ```text
+   Source: Hermes Agent (Legacy) hermesagent <version> stopped
+   Target: Hermes Agent hermesagent2 <version> running
+   No independent backup is created. Back up both apps yourself. Both stop. The old app stays stopped.
+   Replace target, keep rollback copy. Credentials may transfer.
+   Type MIGRATE hermesagent2 to proceed, Enter to cancel >
+   ```
+
+6. 看到提示后，在 10 分钟内输入 `MIGRATE hermesagent2` 并按回车开始迁移。如需取消，直接按回车即可。
+7. 等待命令成功执行完毕。再次运行第 3 步的命令，确认状态为 `Status: IMPORTED pending: False`。
 
 ## 在新版 Hermes Agent 中检查数据
 

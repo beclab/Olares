@@ -104,8 +104,18 @@ Both methods show a preview first with the source and destination apps. Review t
    python3 migrate.py hermes migrate
    ```
 
-5. Check that **Source** is `hermesagent` and **Target** is `hermesagent2`. Review the changes. To proceed, type `MIGRATE hermesagent2` within 10 minutes and press **Enter**. To cancel, press **Enter** without typing anything.
-6. Wait for the command to finish successfully. Run the status command from step 3 again and check for `Status: IMPORTED pending: False`.
+5. Review the migration preview. Check that the app ID on the **Source** line is `hermesagent` and the app ID on the **Target** line is `hermesagent2`. In the following example, `<version>` stands for each app's chart version.
+
+   ```text
+   Source: Hermes Agent (Legacy) hermesagent <version> stopped
+   Target: Hermes Agent hermesagent2 <version> running
+   No independent backup is created. Back up both apps yourself. Both stop. The old app stays stopped.
+   Replace target, keep rollback copy. Credentials may transfer.
+   Type MIGRATE hermesagent2 to proceed, Enter to cancel >
+   ```
+
+6. At the prompt, type `MIGRATE hermesagent2` within 10 minutes and press **Enter** to start the migration. To cancel, press **Enter** without typing anything.
+7. Wait for the command to finish successfully. Run the status command from step 3 again and check for `Status: IMPORTED pending: False`.
 
 ## Check your data in Hermes Agent
 
