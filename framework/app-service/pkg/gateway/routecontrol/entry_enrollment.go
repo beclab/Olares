@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 
 	srr "github.com/beclab/Olares/framework/app-service/pkg/gateway/v1alpha1"
 	apps "k8s.io/api/apps/v1"
@@ -33,16 +34,26 @@ func EnrollSystem(ctx context.Context, c client.Client, ns *core.Namespace, inst
 		return fmt.Errorf("entry enrollment replaced")
 	}
 	if base.Zone == "" {
+		if _, ok := cm.Data["required-entries"]; ok {
+			delete(cm.Data, "required-entries")
+			return c.Update(ctx, &cm)
+		}
 		return nil
 	}
 	base.NamespaceUID = ns.UID
 	if cm.Data == nil {
 		cm.Data = map[string]string{}
 	}
+	// Publish requirements even before the corresponding registry exists.
+	// Missing routes must never make an incomplete upgrade look ready.
+	var required []string
 	changes := false
 	for _, name := range slices.Sorted(maps.Keys(systems)) {
 		if name == wizardEntry && base.CreatorUID == "" && user.Annotations["bytetrade.io/wizard-status"] == "completed" || base.CreatorUID != "" && name != wizardEntry {
 			continue
+		}
+		if systems[name].required || base.CreatorUID != "" {
+			required = append(required, name)
 		}
 		var r srr.SharedRouteRegistry
 		if err := c.Get(ctx, client.ObjectKey{Namespace: ns.Name, Name: name}, &r); err != nil {
@@ -71,6 +82,10 @@ func EnrollSystem(ctx context.Context, c client.Client, ns *core.Namespace, inst
 		}
 		cm.Data["registry."+name] = string(r.UID)
 		cm.Data[string(r.UID)] = string(raw)
+		changes = true
+	}
+	if names := strings.Join(required, ","); cm.Data["required-entries"] != names {
+		cm.Data["required-entries"] = names
 		changes = true
 	}
 	if changes {
