@@ -40,6 +40,8 @@ spec:
             failureThreshold: 1
           env:
             {{- if .Values.accessMode }}
+            - name: TRAFFIC_SHARED_OBSERVER_IMAGE
+              value: {{ $id.image | quote }}
             - name: TRAFFIC_ACCESS_MODE
               value: {{ .Values.accessMode | quote }}
             {{- end }}

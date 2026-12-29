@@ -22,6 +22,7 @@ import (
 	"github.com/beclab/Olares/framework/app-service/pkg/appcfg"
 	v1 "github.com/beclab/Olares/framework/app-service/pkg/appinstaller"
 	"github.com/beclab/Olares/framework/app-service/pkg/constants"
+	"github.com/beclab/Olares/framework/app-service/pkg/gateway/routecontrol"
 	"github.com/beclab/api/pkg/generated/clientset/versioned"
 	"helm.sh/helm/v3/pkg/storage/driver"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -54,6 +55,9 @@ func NewHelmOps(ctx context.Context, kubeConfig *rest.Config, app *appcfg.Applic
 // AddApplicationLabelsToDeployment resolves to *HelmOpsV3 (Go embedding does
 // not redispatch to the outer type). All other steps reuse v1 directly.
 func (h *HelmOpsV3) Install() error {
+	if err := routecontrol.PrepareShared(h.Context(), h.KubeConfig(), h.App()); err != nil {
+		return err
+	}
 	values, err := h.SetValues(true)
 	if err != nil {
 		klog.Errorf("set values err %v", err)
