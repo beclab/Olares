@@ -152,6 +152,7 @@ var _ = Describe("Application lifecycle Runner integration", func() {
 			NeedApp: true,
 			Config: &appcfg.ApplicationConfig{
 				AppName:          "runner-resume-cancel",
+				OwnerName:        "alice",
 				Namespace:        "runner-resume-cancel-alice",
 				WorkloadReplicas: &replicas,
 			},
@@ -273,6 +274,7 @@ var _ = Describe("Application lifecycle Runner integration", func() {
 			NeedApp: true,
 			Config: &appcfg.ApplicationConfig{
 				AppName:          "runner-stopped-resume",
+				OwnerName:        "alice",
 				Namespace:        "runner-stopped-resume-alice",
 				WorkloadReplicas: &replicas,
 			},
@@ -656,7 +658,13 @@ func newRunnerEnvtest(ctx context.Context, opts runnerEnvtestOpts) *runnerEnvtes
 		return k8sClient.Status().Update(ctx, &current)
 	})).To(Succeed())
 
-	namespace := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: ns}}
+	namespace := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{
+		Name: ns,
+		Labels: map[string]string{
+			constants.ApplicationNameLabel:        opts.Name,
+			constants.ApplicationInstallUserLabel: "alice",
+		},
+	}}
 	Expect(k8sClient.Create(ctx, namespace)).To(Succeed())
 	DeferCleanup(func(cleanupCtx SpecContext) {
 		_ = releaseEnvtestNamespace(cleanupCtx, ns)
@@ -665,7 +673,7 @@ func newRunnerEnvtest(ctx context.Context, opts runnerEnvtestOpts) *runnerEnvtes
 
 	appCfg := opts.Config
 	if appCfg == nil {
-		appCfg = &appcfg.ApplicationConfig{AppName: opts.Name, Namespace: ns}
+		appCfg = &appcfg.ApplicationConfig{AppName: opts.Name, Namespace: ns, OwnerName: "alice"}
 	}
 	rawConfig, err := json.Marshal(appCfg)
 	Expect(err).NotTo(HaveOccurred())
@@ -982,7 +990,7 @@ type helmPark struct {
 	uninstallErr                     error
 }
 
-func (p *helmPark) factory(ctx context.Context, _ *rest.Config, _ *appcfg.ApplicationConfig, _ string, _ appinstaller.Opt) (appinstaller.HelmOpsInterface, error) {
+func (p *helmPark) factory(ctx context.Context, _ *rest.Config, _ *appcfg.ApplicationConfig, _ appinstaller.Opt) (appinstaller.HelmOpsInterface, error) {
 	return &parkedHelmOps{park: p, ctx: ctx}, nil
 }
 

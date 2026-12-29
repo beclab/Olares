@@ -131,7 +131,6 @@ func (v *Validator) ValidateInstall(ctx context.Context, in ports.ValidationInpu
 		PodTemplates: templates,
 		AppConfig:    cfg,
 		Op:           legacyOp,
-		Token:        in.Token,
 	}, chain...)
 	return toPortDecision(d), err
 }

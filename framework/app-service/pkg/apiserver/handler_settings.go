@@ -327,19 +327,6 @@ func (h *Handler) setupAppEntranceDomain(req *restful.Request, resp *restful.Res
 
 	if ok {
 		// upgrade app set values
-		owner := req.Attribute(constants.UserContextAttribute).(string)
-		if err != nil {
-			api.HandleError(resp, req, err)
-			return
-		}
-
-		token, err := h.GetUserServiceAccountToken(req.Request.Context(), owner)
-		if err != nil {
-			klog.Error("Failed to get user service account token: ", err)
-			api.HandleError(resp, req, err)
-			return
-		}
-
 		var appCfg *appcfg.ApplicationConfig
 		err = json.Unmarshal([]byte(appMgr.Spec.Config), &appCfg)
 		if err != nil {
@@ -352,11 +339,11 @@ func (h *Handler) setupAppEntranceDomain(req *restful.Request, resp *restful.Res
 			appMgrCopy.Annotations = map[string]string{}
 		}
 		appMgrCopy.Spec.OpType = v1alpha1.UpgradeOp
-		appMgrCopy.Annotations[api.AppTokenKey] = token
+		delete(appMgrCopy.Annotations, api.AppTokenKey)
 		api.SnapshotPreUpgradeState(appMgrCopy.Annotations, appMgr.Status.State)
 		appMgrCopy.Annotations, _ = stampDurableOperationRequest(appMgrCopy.Annotations, nil)
 
-		err = h.ctrlClient.Patch(req.Request.Context(), appMgrCopy, client.MergeFrom(appMgr))
+		err = h.ctrlClient.Patch(req.Request.Context(), appMgrCopy, client.MergeFromWithOptions(appMgr, client.MergeFromWithOptimisticLock{}))
 		if err != nil {
 			api.HandleError(resp, req, err)
 			return

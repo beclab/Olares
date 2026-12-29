@@ -10,6 +10,7 @@ import (
 
 	"github.com/beclab/Olares/framework/app-service/pkg/apiserver/api"
 	"github.com/beclab/Olares/framework/app-service/pkg/appcfg"
+	"github.com/beclab/Olares/framework/app-service/pkg/appdatacleanup"
 	"github.com/beclab/Olares/framework/app-service/pkg/applifecycle/domain"
 	"github.com/beclab/Olares/framework/app-service/pkg/constants"
 	"github.com/beclab/Olares/framework/app-service/pkg/kubesphere"
@@ -82,7 +83,6 @@ type installHandlerHelper struct {
 	rawAppName string
 	owner      string
 	chartOwner string
-	token      string
 	insReq     *api.InstallRequest
 	appConfig  *appcfg.ApplicationConfig
 	chartPath  string
@@ -421,6 +421,11 @@ func (h *installHandlerHelper) installV2Target() (string, map[string]string, err
 // path already covers them (patch on reinstallable states, reject otherwise).
 // Per-user same-name across different owners is allowed by design.
 func (h *installHandlerHelper) checkAppNameConflict(ctx context.Context, newShared bool) error {
+	if h.h != nil && h.h.kubeClient != nil {
+		if err := appdatacleanup.Pending(ctx, h.h.kubeClient, h.owner, h.app); err != nil {
+			return err
+		}
+	}
 	clientset, err := getAppClient()
 	if err != nil {
 		klog.Errorf("checkAppNameConflict: failed to get clientset %v", err)
@@ -529,7 +534,6 @@ func (h *installHandlerHelper) applyAppMgr(name string, extraLabels map[string]s
 		ObjectMeta: metav1.ObjectMeta{
 			Name: name,
 			Annotations: map[string]string{
-				api.AppTokenKey:                 h.token,
 				api.AppRepoURLKey:               h.insReq.RepoURL,
 				api.AppVersionKey:               h.appConfig.Version,
 				api.AppMarketSourceKey:          marketSource,
@@ -538,16 +542,16 @@ func (h *installHandlerHelper) applyAppMgr(name string, extraLabels map[string]s
 				constants.ApplicationImageLabel: string(imagesStr),
 			},
 		},
-		Spec: v1alpha1.ApplicationManagerSpec{
-			AppName:      h.app,
-			RawAppName:   h.rawAppName,
-			AppNamespace: h.appConfig.Namespace,
-			AppOwner:     appOwner,
-			Config:       string(config),
-			Source:       h.insReq.Source.String(),
-			Type:         v1alpha1.Type(h.appConfig.Type),
-			OpType:       v1alpha1.InstallOp,
-		},
+	}
+	appMgr.Spec = v1alpha1.ApplicationManagerSpec{
+		AppName:      h.app,
+		RawAppName:   h.rawAppName,
+		AppNamespace: h.appConfig.Namespace,
+		AppOwner:     appOwner,
+		Config:       string(config),
+		Source:       h.insReq.Source.String(),
+		Type:         v1alpha1.Type(h.appConfig.Type),
+		OpType:       v1alpha1.InstallOp,
 	}
 	if h.insReq.HasChartRef() {
 		appMgr.Annotations[api.AppChartURLKey] = h.insReq.ChartURL
@@ -577,8 +581,9 @@ func (h *installHandlerHelper) applyAppMgr(name string, extraLabels map[string]s
 			return
 		}
 		metadataPatch := map[string]interface{}{
+			"resourceVersion": a.ResourceVersion,
 			"annotations": map[string]interface{}{
-				api.AppTokenKey:                     h.token,
+
 				api.AppRepoURLKey:                   h.insReq.RepoURL,
 				api.AppVersionKey:                   h.appConfig.Version,
 				api.AppMarketSourceKey:              marketSource,
@@ -712,7 +717,6 @@ func (h *installHandlerHelperV2) getAppConfig(adminUsers []string, marketSource 
 		Owner:        h.owner,
 		RepoURL:      h.insReq.RepoURL,
 		Version:      chartVersion,
-		Token:        h.token,
 		Admin:        admin,
 		MarketSource: marketSource,
 		IsAdmin:      isAdmin,

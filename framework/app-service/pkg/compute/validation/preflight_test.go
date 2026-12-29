@@ -39,7 +39,7 @@ func TestPreflightSnapshotCollectorCollectsRawFacts(t *testing.T) {
 				},
 			}, nil
 		},
-		clusterMetrics: func(context.Context, string) (*prometheus.ClusterMetrics, error) {
+		clusterMetrics: func(context.Context) (*prometheus.ClusterMetrics, error) {
 			clusterCalls++
 			return cluster, nil
 		},
@@ -53,7 +53,7 @@ func TestPreflightSnapshotCollectorCollectsRawFacts(t *testing.T) {
 		},
 	}
 
-	snapshot, err := collector.Collect(context.Background(), "token", []string{"alice", "shared", "bob", "alice"})
+	snapshot, err := collector.Collect(context.Background(), []string{"alice", "shared", "bob", "alice"})
 	if err != nil {
 		t.Fatalf("collect: %v", err)
 	}
@@ -82,7 +82,7 @@ func TestPreflightSnapshotCollectorRejectsInvalidMetrics(t *testing.T) {
 	}
 	for _, metrics := range tests {
 		collector := validCollector(&metrics)
-		if _, err := collector.Collect(context.Background(), "", nil); err == nil {
+		if _, err := collector.Collect(context.Background(), nil); err == nil {
 			t.Fatalf("invalid metrics must fail: %#v", metrics)
 		}
 	}
@@ -98,7 +98,7 @@ func TestPreflightSnapshotCollectorRejectsInvalidOwnerMetrics(t *testing.T) {
 	collector.userMetrics = func(context.Context, string) (*prometheus.ClusterMetrics, error) {
 		return nil, nil
 	}
-	if _, err := collector.Collect(context.Background(), "", []string{"alice"}); err == nil {
+	if _, err := collector.Collect(context.Background(), []string{"alice"}); err == nil {
 		t.Fatal("missing owner metrics must fail closed")
 	}
 }
@@ -113,7 +113,7 @@ func TestPreflightSnapshotCollectorRejectsMissingNodeMetrics(t *testing.T) {
 	collector.pressure = func(context.Context) (compute.PressureSnapshot, error) {
 		return compute.PressureSnapshot{Threshold: 0.9}, nil
 	}
-	if _, err := collector.Collect(context.Background(), "", nil); err == nil {
+	if _, err := collector.Collect(context.Background(), nil); err == nil {
 		t.Fatal("missing node metrics must fail snapshot collection")
 	}
 }
@@ -131,7 +131,7 @@ func validCollector(metrics *prometheus.ClusterMetrics) *PreflightSnapshotCollec
 				},
 			}, nil
 		},
-		clusterMetrics: func(context.Context, string) (*prometheus.ClusterMetrics, error) {
+		clusterMetrics: func(context.Context) (*prometheus.ClusterMetrics, error) {
 			return metrics, nil
 		},
 		k8sAvailable: func(context.Context) (*apputils.RequestAvailability, error) {

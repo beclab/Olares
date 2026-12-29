@@ -31,8 +31,7 @@ type MarketChartRepo interface {
 	// WorkloadRequest.AppCfg for why the port surface is typed as
 	// `any` rather than the concrete type.
 	//
-	// `token` is the user's kubesphere token, used for private
-	// market entries. `marketSource` selects between the static
+	// `marketSource` selects between the static
 	// bundled index and remote repositories.
 	GetAppConfig(ctx context.Context, req MarketFetchRequest) (any, error)
 
@@ -54,7 +53,6 @@ type MarketFetchRequest struct {
 	Owner         string
 	AdminUsername string
 	ClusterOwner  string
-	Token         string
 	MarketSource  string
 	IsSystemApp   bool
 }
