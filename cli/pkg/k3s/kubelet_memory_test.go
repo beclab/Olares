@@ -12,7 +12,7 @@ func TestK3sMemoryPolicy(t *testing.T) {
 	require.Subset(t, args, []string{
 		"kube-reserved=cpu=200m,memory=3Gi,ephemeral-storage=1Gi",
 		"system-reserved=cpu=200m,memory=2560Mi,ephemeral-storage=1Gi",
-		"eviction-hard=memory.available<1Gi,nodefs.available<5%,imagefs.available<5%,pid.available<10%",
+		"eviction-hard=memory.available<2Gi,nodefs.available<5%,imagefs.available<5%,pid.available<10%",
 		"eviction-minimum-reclaim=memory.available=512Mi",
 		"eviction-pressure-transition-period=5m",
 	})

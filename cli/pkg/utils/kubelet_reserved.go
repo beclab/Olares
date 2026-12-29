@@ -11,7 +11,7 @@ import (
 const (
 	NodeKubeReservedMemory       = "3Gi"
 	NodeSystemReservedMemory     = "2560Mi"
-	NodeHardEvictionMemory       = "1Gi"
+	NodeHardEvictionMemory       = "2Gi"
 	NodeMinimumReclaimMemory     = "512Mi"
 	NodePressureTransitionPeriod = "5m"
 )

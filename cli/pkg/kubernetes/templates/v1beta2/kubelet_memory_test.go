@@ -30,7 +30,7 @@ func TestKubeadmMemoryPolicy(t *testing.T) {
 	for key, pair := range map[string][2]string{
 		"kubeReserved":           {"memory", "3Gi"},
 		"systemReserved":         {"memory", "2560Mi"},
-		"evictionHard":           {"memory.available", "1Gi"},
+		"evictionHard":           {"memory.available", "2Gi"},
 		"evictionMinimumReclaim": {"memory.available", "512Mi"},
 	} {
 		require.Equal(t, pair[1], settings[key].(map[string]string)[pair[0]], key)

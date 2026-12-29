@@ -368,25 +368,35 @@ func (n *NodeExecScript) Execute(runtime connector.Runtime) error {
 	return nil
 }
 
-// ConfigureMemoryReclaim persists the node profile and applies it without a reboot.
-type ConfigureMemoryReclaim struct{ common.KubeAction }
+// Allow 64 KiB and 4 KiB CPU chunks without trying a contiguous 2 MiB allocation.
+const uvmCPUChunkSizes = "69632" // 65536 | 4096
 
-func (*ConfigureMemoryReclaim) Execute(runtime connector.Runtime) error {
-	const configure = `set -e
+const configureMemoryReclaim = `set -e
 # Containers share their host kernel and cannot own its reclaim policy.
 if command -v systemd-detect-virt >/dev/null; then
     if systemd-detect-virt --quiet --container; then exit 0; fi
 elif [ -e /run/systemd/container ] || [ -e /.dockerenv ] || [ -e /run/.containerenv ]; then
     exit 0
 fi
-install -d /etc/sysctl.d /etc/tmpfiles.d
-printf '%s\n' 'vm.watermark_scale_factor = 320' > /etc/sysctl.d/99-zz-olares-memory.conf
-sysctl -p /etc/sysctl.d/99-zz-olares-memory.conf
-printf '%s\n' 'w- /sys/kernel/mm/lru_gen/min_ttl_ms - - - - 1000' > /etc/tmpfiles.d/olares-memory.conf
+install -d /etc/sysctl.d /etc/tmpfiles.d /etc/modprobe.d
+printf '%s\n' 'vm.watermark_boost_factor = 0' 'vm.watermark_scale_factor = 40' > /etc/sysctl.d/99-zz-olares-memory.conf
+sysctl -e -p /etc/sysctl.d/99-zz-olares-memory.conf
+# modprobe covers later loads. tmpfiles also covers UVM loaded in the initramfs.
+printf '%s\n' 'options nvidia_uvm uvm_cpu_chunk_allocation_sizes=` + uvmCPUChunkSizes + `' > /etc/modprobe.d/olares-nvidia-uvm.conf
+printf '%s\n' 'w- /sys/kernel/mm/lru_gen/min_ttl_ms - - - - 0' \
+    'w- /sys/module/nvidia_uvm/parameters/uvm_cpu_chunk_allocation_sizes - - - - ` + uvmCPUChunkSizes + `' > /etc/tmpfiles.d/olares-memory.conf
 if [ -e /sys/kernel/mm/lru_gen/min_ttl_ms ]; then
-    printf '%s\n' 1000 > /sys/kernel/mm/lru_gen/min_ttl_ms
+    printf '%s\n' 0 > /sys/kernel/mm/lru_gen/min_ttl_ms
+fi
+if [ -w /sys/module/nvidia_uvm/parameters/uvm_cpu_chunk_allocation_sizes ]; then
+    printf '%s\n' ` + uvmCPUChunkSizes + ` > /sys/module/nvidia_uvm/parameters/uvm_cpu_chunk_allocation_sizes
 fi`
-	_, err := runtime.GetRunner().SudoCmd(configure, false, false)
+
+// ConfigureMemoryReclaim persists the node profile and applies it without a reboot.
+type ConfigureMemoryReclaim struct{ common.KubeAction }
+
+func (*ConfigureMemoryReclaim) Execute(runtime connector.Runtime) error {
+	_, err := runtime.GetRunner().SudoCmd(configureMemoryReclaim, false, false)
 	return err
 }
 
@@ -429,6 +439,7 @@ var (
 	clusterFiles = []string{
 		"/etc/sysctl.d/99-zz-olares-memory.conf",
 		"/etc/tmpfiles.d/olares-memory.conf",
+		"/etc/modprobe.d/olares-nvidia-uvm.conf",
 		"/etc/kubernetes",
 		"/etc/systemd/system/backup-etcd.timer",
 		"/etc/systemd/system/backup-etcd.service",

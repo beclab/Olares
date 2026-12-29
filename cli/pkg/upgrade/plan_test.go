@@ -426,6 +426,38 @@ func TestFixedMemoryPolicyUpgradeStages(t *testing.T) {
 	}
 }
 
+func TestMemoryTuningUpgradeStages(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("PATH", dir)
+	for _, kubeVersion := range []string{"v1.33.3+k3s1", "v1.33.3"} {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "kubectl"), []byte("#!/bin/sh\necho "+kubeVersion+"\n"), 0755))
+		for _, target := range []string{"1.12.9-20261229", "1.12.9"} {
+			plan, err := BuildPlan(semver.MustParse(target))
+			require.NoError(t, err)
+			cluster, ok := plan.Stage(StageUpgradeCluster)
+			require.True(t, ok)
+			require.Equal(t, PlacementAdmin, cluster.Placement)
+			node, ok := plan.Stage(StagePostUpgradeNode)
+			require.True(t, ok)
+			require.Equal(t, PlacementAllNodes, node.Placement)
+			want := []string{"ConfigureMemoryReclaim"}
+			if kubeVersion == "v1.33.3+k3s1" {
+				require.NotContains(t, cluster.Tasks, "UpdateKubeletMemoryPolicy")
+				require.NotContains(t, cluster.Tasks, "SyncLocalKubeadmMemoryPolicy")
+				want = append(want, "RegenerateK3sService", "RestartK3sService")
+			} else {
+				require.Subset(t, cluster.Tasks, []string{"UpdateKubeletMemoryPolicy", "SyncLocalKubeadmMemoryPolicy"})
+				want = append(want, "DownloadKubeletConfig", "RestartKubelet")
+			}
+			require.GreaterOrEqual(t, len(node.Tasks), len(want))
+			require.Equal(t, want, node.Tasks[:len(want)], "%s %s", target, kubeVersion)
+			if target == "1.12.9-20261229" {
+				require.NotContains(t, cluster.Tasks, "ApplyKubernetesPrometheusRule")
+			}
+		}
+	}
+}
+
 func TestDailyControlPlaneUpgrade(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("PATH", dir)

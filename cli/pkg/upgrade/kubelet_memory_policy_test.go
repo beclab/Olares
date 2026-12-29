@@ -14,7 +14,7 @@ func TestKubeletMemoryPolicyPreservesExistingConfiguration(t *testing.T) {
 kind: KubeletConfiguration
 kubeReserved: {cpu: 400m, memory: 1536Mi}
 systemReserved: null
-evictionHard: {memory.available: 768Mi, nodefs.available: 8%}
+evictionHard: {memory.available: 1Gi, nodefs.available: 8%}
 evictionSoft: {memory.available: 900Mi, allocatableMemory.available: 1Gi, imagefs.available: 12%}
 evictionSoftGracePeriod: {memory.available: 1m, allocatableMemory.available: 1m, imagefs.available: 2m}
 evictionMinimumReclaim: {nodefs.available: 1Gi}
@@ -27,7 +27,7 @@ clusterDNS: [10.233.0.3]
 kind: KubeletConfiguration
 kubeReserved: {cpu: 400m, memory: 3Gi}
 systemReserved: {memory: 2560Mi}
-evictionHard: {memory.available: 1Gi, nodefs.available: 8%}
+evictionHard: {memory.available: 2Gi, nodefs.available: 8%}
 evictionSoft: {imagefs.available: 12%}
 evictionSoftGracePeriod: {imagefs.available: 2m}
 evictionMinimumReclaim: {memory.available: 512Mi, nodefs.available: 1Gi}
@@ -61,7 +61,7 @@ func TestLocalKubeadmFilePreservesOtherDocumentsAndPermissions(t *testing.T) {
 	require.Contains(t, string(current), cluster)
 	require.Contains(t, string(current), "LimitedSwap")
 	require.Contains(t, string(current), "eventRecordQPS: 41")
-	require.Contains(t, string(current), "memory.available: 1Gi")
+	require.Contains(t, string(current), "memory.available: 2Gi")
 	require.NotContains(t, string(current), "evictionSoft:")
 	require.NoError(t, syncKubeadmMemoryFile(path))
 	again, err := os.ReadFile(path)
