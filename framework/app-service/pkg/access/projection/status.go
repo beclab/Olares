@@ -51,6 +51,9 @@ func (i Installation) report(ctx context.Context, r access.Registry, matched map
 			status["observedTargetGeneration"] = g.Set.GetGeneration()
 		}
 		if count > 0 {
+			if i.projection != "" {
+				status["observedProjection"] = i.projection
+			}
 			raw := object{}
 			for name, digest := range identities {
 				raw[name] = digest

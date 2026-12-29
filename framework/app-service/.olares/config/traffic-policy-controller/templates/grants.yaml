@@ -1,0 +1,16 @@
+{{- if .Values.accessMode }}
+{{- $id := include "traffic.identity" . | mustFromJson }}
+{{- $bundle := .Files.Get "grants.json" }}
+{{- if or (not $bundle) (ne (sha256sum $bundle) (index (default dict .Chart.Annotations) "access.olares.io/bundle")) }}
+{{- fail "missing or changed access declarations" }}
+{{- end }}
+{{- range $key, $record := mustFromJson $bundle }}
+{{- $o := $record.object }}
+{{- if or (ne $o.apiVersion "access.olares.io/v1alpha1") (ne $o.metadata.namespace "os-app-access") }}
+{{- fail (printf "invalid access declaration %s" $key) }}
+{{- end }}
+{{- $_ := set $o.metadata "annotations" (dict "helm.sh/resource-policy" "keep" "access.olares.io/network-installation" $id.uid) }}
+---
+{{ mustToJson $o }}
+{{- end }}
+{{- end }}

@@ -88,7 +88,11 @@ func (w Worker) Reconcile(ctx context.Context, key reconcile.Request) (reconcile
 	if err := check(ctx); err != nil {
 		return reconcile.Result{}, err
 	}
-	out, observeErr := plan.desired(ctx, w.Registry, w.Installation, w.Executor)
+	var out Output
+	observeErr := plan.enroll(ctx, w.Registry, w.Installation)
+	if observeErr == nil {
+		out, observeErr = plan.desired(ctx, w.Registry, w.Installation, w.Executor)
+	}
 	if observeErr != nil {
 		out.Mesh, err = Servers(plan.Listeners)
 		if err != nil {
