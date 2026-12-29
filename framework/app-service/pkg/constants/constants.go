@@ -295,7 +295,7 @@ var (
 	// KubeSphereAPIHost kubesphere api host.
 	KubeSphereAPIHost string
 
-	CHART_REPO_URL string = "http://chart-repo-service.os-framework:82/"
+	CHART_REPO_URL string = "http://appstore-service.os-framework:82/"
 
 	OLARES_APP_NAME = "olares-app"
 

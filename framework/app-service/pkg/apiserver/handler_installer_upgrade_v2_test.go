@@ -94,7 +94,6 @@ func (f *upgradeV2Fixture) currentAM() *appv1alpha1.ApplicationManager {
 
 func fullUpgradeOpts() upgradeV2Options {
 	return upgradeV2Options{
-		Token:        "new-token",
 		RepoURL:      "https://new.example.com/charts",
 		Version:      "2.0.0",
 		MarketSource: "new-market",
@@ -133,7 +132,6 @@ func TestUpgradeV2_DeliversTriggerOp(t *testing.T) {
 		api.AppVersionKey:                   "1.0.0",
 		api.AppTargetChartVersionKey:        opts.Version,
 		api.AppPreUpgradeConfigKey:          f.am.Spec.Config,
-		api.AppTokenKey:                     opts.Token,
 		api.AppMarketSourceKey:              opts.MarketSource,
 		api.AppPreUpgradeStateKey:           string(appv1alpha1.Running),
 		domain.AnnotationOperationRequestID: updated.Annotations[domain.AnnotationOperationRequestID],

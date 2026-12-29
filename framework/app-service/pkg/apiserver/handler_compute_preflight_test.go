@@ -25,7 +25,7 @@ type fakePreflightCollector struct {
 	owners   []string
 }
 
-func (f *fakePreflightCollector) Collect(_ context.Context, _ string, owners []string) (compute.PreflightSnapshot, error) {
+func (f *fakePreflightCollector) Collect(_ context.Context, owners []string) (compute.PreflightSnapshot, error) {
 	f.owners = append([]string(nil), owners...)
 	return f.snapshot, f.err
 }
