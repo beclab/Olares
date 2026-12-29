@@ -8,16 +8,14 @@ import (
 
 // Platform Envoy allow-list (ADR-SYS-DEENVY-STEADY-01):
 // business pods must not run olares-envoy-sidecar; these platform Envoy
-// workloads are retained by design (including system-server co-located proxy).
+// workloads are retained by design.
 const (
-	allowedEnvoyAppL4                = "l4-bfl-proxy"
-	allowedEnvoyAppEGData            = "app-gateway-data"
-	allowedEnvoyContainerSystemProxy = "proxy"
-	allowedEnvoyAppSystemServer      = "systemserver"
+	allowedEnvoyAppL4     = "l4-bfl-proxy"
+	allowedEnvoyAppEGData = "app-gateway-data"
 )
 
 // isAllowedPlatformEnvoy reports whether a container that looks like Envoy is
-// an approved platform data-plane (l4 / EG / system-server proxy), not business oes.
+// an approved platform data-plane (l4 / EG), not business oes.
 func isAllowedPlatformEnvoy(pod corev1.Pod, c corev1.Container) bool {
 	app := ""
 	if pod.Labels != nil {
@@ -32,8 +30,6 @@ func isAllowedPlatformEnvoy(pod corev1.Pod, c corev1.Container) bool {
 	case app == allowedEnvoyAppL4 || strings.Contains(pod.Name, allowedEnvoyAppL4):
 		return true
 	case app == allowedEnvoyAppEGData || pod.Namespace == "os-gateway":
-		return true
-	case app == allowedEnvoyAppSystemServer && name == allowedEnvoyContainerSystemProxy:
 		return true
 	case name == "olares-envoy-sidecar" || name == "olares-sidecar-init":
 		return false
