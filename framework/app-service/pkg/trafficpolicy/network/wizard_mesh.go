@@ -73,8 +73,8 @@ func wizardObjects(namespace, owner string, uid types.UID, lan, tunnel string) [
 	return resources
 }
 
-// Only create missing resources. Never adopt a foreign policy or merge
-// arbitrary live routes into the approved manifest.
+// Only refresh source networks for the same verified Wizard deployment.
+// Withdraw the old NetworkPolicy before changing Linkerd authentication.
 func ensureWizard(ctx context.Context, mesh dynamic.Interface, objects []wizardResource, open bool) (bool, error) {
 	accepted := true
 	for _, item := range objects {
@@ -90,8 +90,21 @@ func ensureWizard(ctx context.Context, mesh dynamic.Interface, objects []wizardR
 		if err != nil {
 			return false, err
 		}
-		if live.GetDeletionTimestamp() != nil || live.GetLabels()[ManagedBy] != Executor || !reflect.DeepEqual(live.GetOwnerReferences(), want.GetOwnerReferences()) || !reflect.DeepEqual(live.Object["spec"], want.Object["spec"]) {
+		if live.GetDeletionTimestamp() != nil || live.GetLabels()[ManagedBy] != Executor || !reflect.DeepEqual(live.GetOwnerReferences(), want.GetOwnerReferences()) {
 			return false, fmt.Errorf("wizard entry conflict: %s/%s", want.GetKind(), want.GetName())
+		}
+		if !reflect.DeepEqual(live.Object["spec"], want.Object["spec"]) {
+			if want.GetKind() != "NetworkAuthentication" {
+				return false, fmt.Errorf("wizard entry conflict: %s/%s", want.GetKind(), want.GetName())
+			}
+			if open {
+				return false, nil
+			}
+			live.Object["spec"] = want.Object["spec"]
+			if _, err = api.Update(ctx, live, meta.UpdateOptions{}); err != nil {
+				return false, err
+			}
+			accepted = false
 		}
 		if want.GetKind() == "HTTPRoute" && !wizardAccepted(live) {
 			accepted = false

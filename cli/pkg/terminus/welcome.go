@@ -20,6 +20,9 @@ func (t *WelcomeMessage) Execute(runtime connector.Runtime) error {
 	logger.InfoInstallationProgress("Installation wizard is complete")
 	logger.InfoInstallationProgress("All done")
 	fmt.Printf("\n\n\n\n------------------------------------------------\n\n")
+	if rollout, err := RequireTrafficRollout(t.PipelineCache); err == nil && rollout.WizardHostOnly() {
+		logger.Info("Wizard access is limited to this node. Use an SSH tunnel for remote activation.")
+	}
 	logger.Info("Olares is running locally at:")
 	logger.Infof("http://%s:%d", localIP, port)
 	fmt.Println()

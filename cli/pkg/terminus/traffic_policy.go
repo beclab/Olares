@@ -112,7 +112,7 @@ func (t *InstallTrafficPolicy) Execute(runtime connector.Runtime) error {
 			return err
 		}
 	}
-	if err = rollout.Start(ctx, k, owner, runtime.GetSystemInfo().GetLocalIp()); err != nil {
+	if err = rollout.Start(ctx, k, owner); err != nil {
 		return err
 	}
 	t.PipelineCache.Set(policy.Name, rollout)

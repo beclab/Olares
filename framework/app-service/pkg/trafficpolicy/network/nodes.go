@@ -12,11 +12,6 @@ import (
 
 const wizardPolicy = "wizard-entry"
 
-func validLAN(cidr string) bool {
-	p, err := netip.ParsePrefix(cidr)
-	return err == nil && p.Masked().String() == cidr && p.Addr().Is4() && p.Addr().IsPrivate() && p.Bits() >= 16 && p.Bits() <= 30
-}
-
 // Use only the enrolled node's connected private network, never an inferred
 // public address or a Pod network. Local NodePort preserves the source address.
 func wizardLAN(node string, nodes []core.Node, pin string) string {
@@ -26,13 +21,17 @@ func wizardLAN(node string, nodes []core.Node, pin string) string {
 			continue
 		}
 		p, err := netip.ParsePrefix(n.Annotations["projectcalico.org/IPv4Address"])
-		if err != nil || string(n.UID)+"@"+p.String() != pin || !validLAN(p.Masked().String()) {
+		if err != nil || string(n.UID)+"@"+p.String() != pin || !p.Addr().Is4() || !p.Addr().IsGlobalUnicast() {
 			return ""
 		}
 		if !slices.ContainsFunc(n.Status.Addresses, func(a core.NodeAddress) bool { return a.Type == core.NodeInternalIP && a.Address == p.Addr().String() }) {
 			return ""
 		}
+		// Never infer a LAN from a public address, a host route or a broad prefix.
 		lan = p.Masked().String()
+		if !p.Addr().IsPrivate() || p.Bits() < 16 || p.Bits() > 30 {
+			lan = netip.PrefixFrom(p.Addr(), 32).String()
+		}
 	}
 	if lan == "" {
 		return ""

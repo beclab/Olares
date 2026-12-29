@@ -32,6 +32,7 @@ const (
 	registrarUID = "access.olares.io/registrar-uid"
 	ownerUID     = "access.olares.io/owner-uid"
 	namespaceUID = "access.olares.io/namespace-uid"
+	entryNode    = "access.olares.io/entry-node-uid"
 	entryHosts   = "access.olares.io/entry-hosts"
 	framework    = "os-framework"
 )
@@ -41,9 +42,6 @@ var users = schema.GroupVersionResource{Group: "iam.kubesphere.io", Version: "v1
 func (r *Rollout) Configure(ctx context.Context, k kubernetes.Interface, d dynamic.Interface, ch *chart.Chart, user, ip string) (string, error) {
 	if r.uid == "" || len(validation.IsDNS1123Label("user-system-"+user)) != 0 || user == "" {
 		return "", fmt.Errorf("invalid installer account")
-	}
-	if addr, err := netip.ParseAddr(ip); err != nil || !addr.IsPrivate() || !addr.Is4() {
-		return "", fmt.Errorf("invalid management address")
 	}
 	r.l4 = ch.Metadata.Annotations["access.olares.io/l4-image"]
 	for _, f := range ch.Files {
@@ -73,6 +71,22 @@ func (r *Rollout) Configure(ctx context.Context, k kubernetes.Interface, d dynam
 	if o.GetUID() == "" || o.GetDeletionTimestamp() != nil || a["meta.helm.sh/release-name"] != "account" || a["meta.helm.sh/release-namespace"] != "default" || a["bytetrade.io/owner-role"] != "owner" {
 		return "", fmt.Errorf("unverified initial account")
 	}
+	r.activated = a["bytetrade.io/wizard-status"] == "completed"
+	nodes, err := k.CoreV1().Nodes().List(ctx, meta.ListOptions{})
+	if err != nil {
+		return "", err
+	}
+	node, err := managementNode(nodes, ip)
+	if err != nil {
+		return "", err
+	}
+	r.wizard = nil
+	if !r.activated {
+		r.wizard, err = wizardTarget(nodes, ip)
+		if err != nil {
+			return "", err
+		}
+	}
 	r.owner = o.GetUID()
 	r.userSpace = "user-space-" + user
 	accounts := k.CoreV1().ServiceAccounts(Namespace)
@@ -93,8 +107,13 @@ func (r *Rollout) Configure(ctx context.Context, k kubernetes.Interface, d dynam
 	if control.UID != r.uid || control.Annotations[executorUID] != string(r.account) || control.DeletionTimestamp != nil {
 		return "", fmt.Errorf("control identity changed")
 	}
-	changed := false
-	for key, value := range map[string]string{registrarUID: string(sa.UID), entryHosts: ip} {
+	// DNS consumes the address, but node identity survives a DHCP change.
+	if control.Annotations[entryNode] == "" && control.Annotations[entryHosts] != "" && control.Annotations[entryHosts] != ip {
+		return "", fmt.Errorf("cannot verify previous entry node")
+	}
+	changed := control.Annotations[entryHosts] != ip
+	control.Annotations[entryHosts] = ip
+	for key, value := range map[string]string{registrarUID: string(sa.UID), entryNode: string(node.UID)} {
 		if prior := control.Annotations[key]; prior != "" && prior != value {
 			return "", fmt.Errorf("conflicting installer identity")
 		}
@@ -190,31 +209,56 @@ func (r *Rollout) record(ctx context.Context, k kubernetes.Interface, name strin
 	return nil
 }
 
-func wizardTarget(nodes *core.NodeList, ip string) (*Bootstrap, error) {
-	var info *Bootstrap
-	for _, n := range nodes.Items {
-		p, e := netip.ParsePrefix(n.Annotations["projectcalico.org/IPv4Address"])
-		if e != nil || p.Addr().String() != ip || !p.Addr().IsPrivate() || !p.Addr().Is4() || p.Bits() < 16 || p.Bits() > 30 || n.UID == "" || n.DeletionTimestamp != nil {
+func managementNode(nodes *core.NodeList, ip string) (*core.Node, error) {
+	addr, err := netip.ParseAddr(ip)
+	if err != nil || !addr.Is4() || !addr.IsGlobalUnicast() {
+		return nil, fmt.Errorf("invalid management address")
+	}
+	var found *core.Node
+	for i := range nodes.Items {
+		n := &nodes.Items[i]
+		if n.UID == "" || n.DeletionTimestamp != nil || !slices.ContainsFunc(n.Status.Addresses, func(a core.NodeAddress) bool { return a.Type == core.NodeInternalIP && a.Address == ip }) {
 			continue
 		}
-		if info != nil {
+		if found != nil {
 			return nil, fmt.Errorf("ambiguous management address")
 		}
-		info = &Bootstrap{Node: n.Name, Pin: string(n.UID) + "@" + p.String()}
+		found = n
 	}
-	if info == nil {
+	if found == nil {
 		return nil, fmt.Errorf("no verified local management network")
 	}
-	return info, nil
+	return found, nil
 }
 
-func (r *Rollout) Start(ctx context.Context, k kubernetes.Interface, user, localIP string) error {
+func wizardTarget(nodes *core.NodeList, ip string) (*Bootstrap, error) {
+	n, err := managementNode(nodes, ip)
+	if err != nil {
+		return nil, err
+	}
+	p, err := netip.ParsePrefix(n.Annotations["projectcalico.org/IPv4Address"])
+	if err != nil || p.Addr().String() != ip {
+		return nil, fmt.Errorf("no verified Calico management address")
+	}
+	return &Bootstrap{Node: n.Name, Pin: string(n.UID) + "@" + p.String()}, nil
+}
+
+// WizardHostOnly indicates that activation requires a connection from the node.
+func (r *Rollout) WizardHostOnly() bool {
+	if r.wizard == nil {
+		return false
+	}
+	_, raw, _ := strings.Cut(r.wizard.Pin, "@")
+	p, err := netip.ParsePrefix(raw)
+	return err != nil || !p.Addr().IsPrivate() || p.Bits() < 16 || p.Bits() > 30
+}
+
+func (r *Rollout) Start(ctx context.Context, k kubernetes.Interface, user string) error {
 	if r.owner == "" {
 		return fmt.Errorf("missing account identity")
 	}
-	err := wait.PollUntilContextTimeout(ctx, time.Second, time.Minute, true, func(ctx context.Context) (bool, error) { return guarded(ctx, k) == nil, nil })
-	if err != nil {
-		return fmt.Errorf("network admission not ready: %w", err)
+	if err := waitReady(ctx, time.Minute, "network admission", func(ctx context.Context) error { return guarded(ctx, k) }); err != nil {
+		return err
 	}
 	cm, err := k.CoreV1().ConfigMaps(Namespace).Get(ctx, "shared-user-auth-jwks", meta.GetOptions{})
 	if err != nil {
@@ -224,21 +268,17 @@ func (r *Rollout) Start(ctx context.Context, k kubernetes.Interface, user, local
 		return fmt.Errorf("unverified key projection")
 	}
 	r.key = cm.UID
-	nodes, err := k.CoreV1().Nodes().List(ctx, meta.ListOptions{})
-	if err != nil {
-		return err
-	}
 	r.tunnels = nil
 	if r.upgrade {
+		nodes, err := k.CoreV1().Nodes().List(ctx, meta.ListOptions{})
+		if err != nil {
+			return err
+		}
 		for _, n := range nodes.Items {
 			if ip, ok := n.Annotations["projectcalico.org/IPv4IPIPTunnelAddr"]; ok {
 				r.tunnels = append(r.tunnels, net.NetworkPolicyPeer{IPBlock: &net.IPBlock{CIDR: ip + "/32"}})
 			}
 		}
-	}
-	wizard, err := wizardTarget(nodes, localIP)
-	if err != nil {
-		return err
 	}
 	r.sources = map[string]types.UID{}
 	if r.userSpace != "user-space-"+user {
@@ -270,7 +310,7 @@ func (r *Rollout) Start(ctx context.Context, k kubernetes.Interface, user, local
 		var target *Bootstrap
 		if space == r.userSpace {
 			id = r.owner
-			target = wizard
+			target = r.wizard
 		}
 		if id == "" {
 			return fmt.Errorf("missing tenant identity")

@@ -414,6 +414,18 @@ func (u *upgradeUserComponents) Execute(runtime connector.Runtime) error {
 				return fmt.Errorf("failed to upgrade app %s: %v", app, err)
 			}
 		}
+		if accessRelease && wizardNeedUpgrade && user.Name == adminUser {
+			rollout, err := terminus.RequireTrafficRollout(u.PipelineCache)
+			if err != nil {
+				return err
+			}
+			ready, stop := context.WithTimeout(context.Background(), 5*time.Minute)
+			err = rollout.RegisterWizard(ready, client, user.Name, runtime.GetSystemInfo().GetLocalIp())
+			stop()
+			if err != nil {
+				return err
+			}
+		}
 		if accessRelease {
 			ready, stop := context.WithTimeout(context.Background(), 5*time.Minute)
 			err := retireTenantProxy(ready, direct, actionConfig, user.Name, adminUser, user.UID)

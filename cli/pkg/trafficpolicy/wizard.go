@@ -5,10 +5,10 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/netip"
 	"strings"
 	"time"
 
-	"golang.org/x/net/html"
 	core "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -21,6 +21,9 @@ const wizardPin = "access.olares.io/wizard-entry"
 // Register only the initial, release-owned listener after the access
 // handoff. Neither a tenant chart nor a Service label grants LAN access.
 func (r *Rollout) RegisterWizard(ctx context.Context, k kubernetes.Interface, user, localIP string) error {
+	if r.activated {
+		return nil
+	}
 	ns := "user-space-" + user
 	get := meta.GetOptions{}
 	space, err := k.CoreV1().Namespaces().Get(ctx, ns, get)
@@ -55,10 +58,18 @@ func (r *Rollout) RegisterWizard(ctx context.Context, k kubernetes.Interface, us
 	if err != nil {
 		return err
 	}
+	if r.wizard == nil || *r.wizard != *current {
+		return fmt.Errorf("Wizard network changed during installation")
+	}
 	target := current.Pin
 	pin := strings.Join([]string{string(r.uid), string(space.UID), string(r.owner), string(svc.UID), string(d.UID), string(sa.UID), target}, "/")
 	if old := svc.Annotations[wizardPin]; old != "" && old != pin {
-		return fmt.Errorf("Wizard registration changed")
+		// Refresh only the address of the same node and same Helm objects.
+		prefix, _, _ := strings.Cut(pin, "@")
+		prev, raw, ok := strings.Cut(old, "@")
+		if _, err := netip.ParsePrefix(raw); !ok || prev != prefix || err != nil {
+			return fmt.Errorf("Wizard registration changed")
+		}
 	}
 	if svc.Annotations[wizardPin] != pin || svc.Spec.ExternalTrafficPolicy != core.ServiceExternalTrafficPolicyLocal {
 		svc.Annotations[wizardPin] = pin
@@ -91,73 +102,24 @@ func (r *Rollout) RegisterWizard(ctx context.Context, k kubernetes.Interface, us
 	return nil
 }
 
-// A successful probe of / alone does not exercise Linkerd's asset routes.
+// Exercise the actual entry without depending on the frontend build layout.
 func probeWizard(ctx context.Context, c *http.Client, base string) error {
-	get := func(path string) (io.ReadCloser, error) {
-		req, err := http.NewRequestWithContext(ctx, "GET", base+path, nil)
-		if err != nil {
-			return nil, err
-		}
-		resp, err := c.Do(req)
-		if err != nil {
-			return nil, err
-		}
-		if resp.StatusCode == 200 && path != "/" {
-			ct := strings.ToLower(strings.Split(resp.Header.Get("Content-Type"), ";")[0])
-			if (strings.HasPrefix(path, "/css/") && ct != "text/css") ||
-				(strings.HasPrefix(path, "/js/") && ct != "application/javascript" && ct != "text/javascript") {
-				resp.Body.Close()
-				return nil, fmt.Errorf("Wizard asset %s: unexpected media type %q", path, ct)
-			}
-		}
-		if resp.StatusCode != 200 {
-			resp.Body.Close()
-			return nil, fmt.Errorf("Wizard %s: HTTP %d", path, resp.StatusCode)
-		}
-		return resp.Body, nil
-	}
-	body, err := get("/")
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/", nil)
 	if err != nil {
 		return err
 	}
-	defer body.Close()
-	z := html.NewTokenizer(io.LimitReader(body, 256<<10))
-	files := map[string]bool{}
-	var js, css bool
-	for {
-		token := z.Next()
-		if token == html.ErrorToken {
-			if z.Err() != io.EOF {
-				return z.Err()
-			}
-			break
-		}
-		if token != html.StartTagToken && token != html.SelfClosingTagToken {
-			continue
-		}
-		t := z.Token()
-		for _, a := range t.Attr {
-			path := a.Val
-			switch {
-			case t.Data == "script" && a.Key == "src" && strings.HasPrefix(path, "/js/"):
-				js = true
-			case t.Data == "link" && a.Key == "href" && strings.HasPrefix(path, "/css/"):
-				css = true
-			default:
-				continue
-			}
-			files[path] = true
-		}
+	res, err := c.Do(req)
+	if err != nil {
+		return err
 	}
-	if !js || !css || len(files) > 32 {
-		return fmt.Errorf("unexpected Wizard application shell")
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return fmt.Errorf("Wizard: HTTP %d", res.StatusCode)
 	}
-	for path := range files {
-		asset, err := get(path)
-		if err != nil {
-			return err
-		}
-		asset.Close()
+	if !strings.EqualFold(strings.TrimSpace(strings.SplitN(res.Header.Get("Content-Type"), ";", 2)[0]), "text/html") {
+		return fmt.Errorf("unexpected Wizard response")
 	}
-	return nil
+	var first [1]byte
+	_, err = io.ReadFull(res.Body, first[:])
+	return err
 }
