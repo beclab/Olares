@@ -3,7 +3,7 @@ name: traffic-policy-controller
 description: Exclusive native network policy writer for enrolled Olares namespaces
 version: 1.0.0
 type: application
-appVersion: "1.12.9-mesh-617b33a45"
+appVersion: "1.12.9-mesh-873ca3c93"
 annotations:
-  access.olares.io/controller-image: "beclab/app-service:1.12.9-mesh-617b33a45"
-  access.olares.io/l4-image: "beclab/l4-bfl-proxy:1.12.9-mesh-3ded6a558"
+  access.olares.io/controller-image: "beclab/app-service:1.12.9-mesh-873ca3c93"
+  access.olares.io/l4-image: "beclab/l4-bfl-proxy:1.12.9-mesh-873ca3c93"
