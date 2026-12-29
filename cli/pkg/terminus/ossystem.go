@@ -27,12 +27,10 @@ import (
 	"github.com/beclab/Olares/cli/pkg/utils"
 	"github.com/pkg/errors"
 	"gopkg.in/yaml.v3"
-	"helm.sh/helm/v3/pkg/storage/driver"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	kruntime "k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
-
 	"k8s.io/client-go/kubernetes"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -81,33 +79,36 @@ func (t *InstallOsSystem) Execute(runtime connector.Runtime) error {
 	if err != nil {
 		return err
 	}
-	// Only a platform without Helm history may bootstrap Citus credentials.
-	_, err = actionConfig.Releases.Last(common.ChartNameOSPlatform)
-	fresh := errors.Is(err, driver.ErrReleaseNotFound)
-	if err != nil && !fresh {
-		return err
-	}
-	if err = rollout.PreparePlatform(ctx, k, storage.OlaresRootDir, fresh, vals); err != nil {
-		return err
-	}
+	rollout.Platform(vals)
+	vals["initialInstall"] = emptyDatabaseDir(filepath.Join(storage.OlaresRootDir, "userdata/dbdata/pg_data"))
 	if err = utils.UpgradeCharts(ctx, actionConfig, settings, common.ChartNameOSPlatform, platformPath, "", common.NamespaceOsPlatform, vals, false); err != nil {
 		return err
 	}
-	cancel()
-	ctx, cancel = context.WithTimeout(context.Background(), 10*time.Minute)
-	defer cancel()
-	if err = rollout.WaitMiddleware(ctx, k); err != nil {
-		return err
-	}
+
 	actionConfig, settings, err = utils.InitConfig(config, common.NamespaceOsFramework)
 	if err != nil {
 		return err
 	}
+	ctx, cancel = context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
 	frameworkPath := path.Join(runtime.GetInstallerDir(), "wizard", "config", "os-framework")
 	if err = resumeAuth(ctx, k, actionConfig.Releases, vals); err != nil {
 		return err
 	}
 	return utils.UpgradeCharts(ctx, actionConfig, settings, common.ChartNameOSFramework, frameworkPath, "", common.NamespaceOsFramework, vals, false)
+}
+
+// Never authorize credential creation over a retained database on an install retry.
+func emptyDatabaseDir(dir string) bool {
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return os.IsNotExist(err)
+	}
+	if !info.IsDir() {
+		return false
+	}
+	entries, err := os.ReadDir(dir)
+	return err == nil && len(entries) == 0
 }
 
 type CreateBackupConfigMap struct {

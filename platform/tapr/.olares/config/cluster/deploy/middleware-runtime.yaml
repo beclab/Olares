@@ -1,7 +1,33 @@
 {{- if .Values.trafficMiddleware }}
+{{- $uid := required "missing platform installation identity" (default dict .Values.traffic).installationUID }}
+{{- if or (ne .Release.Namespace "os-platform") (ne .Release.Name "os-platform") }}
+{{- fail "unexpected middleware release" }}
+{{- end }}
 {{- $pg := lookup "v1" "Secret" "os-platform" "pgcluster-admin" }}
-{{- if or (ne .Release.Namespace "os-platform") (not $pg) $pg.metadata.deletionTimestamp (ne $pg.metadata.uid .Values.citusAdminUID) (ne $pg.data.user ("olares" | b64enc)) (not $pg.data.password) }}
-{{- fail "bootstrap Citus before enabling middleware traffic" }}
+{{- if $pg }}
+{{- $ann := default dict $pg.metadata.annotations }}
+{{- $owner := index $ann "access.olares.io/network-installation" }}
+{{- if or (and (or .Release.IsInstall $owner) (ne $owner $uid)) $pg.metadata.ownerReferences
+          (ne (default .Release.Name (index $ann "meta.helm.sh/release-name")) .Release.Name)
+          (ne (default .Release.Namespace (index $ann "meta.helm.sh/release-namespace")) .Release.Namespace) }}
+{{- fail "foreign Citus credential" }}
+{{- end }}
+{{- if or (not $pg.metadata.uid) $pg.metadata.deletionTimestamp (ne $pg.type "Opaque") (not $pg.data) (ne $pg.data.user ("olares" | b64enc)) (not $pg.data.password) }}
+{{- fail "invalid or unavailable Citus credential" }}
+{{- end }}
+{{- else }}
+{{- /* A failed install may already own the volumes, but must never reset a database. */}}
+{{- if or (not .Values.initialInstall) (lookup "apps/v1" "StatefulSet" "os-platform" "citus") }}
+{{- fail "existing Citus installation requires the original credentials" }}
+{{- end }}
+{{- range $obj := list (lookup "v1" "PersistentVolume" "" "citus-data-pv") (lookup "v1" "PersistentVolumeClaim" "os-platform" "citus-data-pvc") (lookup "apr.bytetrade.io/v1alpha1" "PGCluster" "os-platform" "citus") }}
+{{- if $obj }}
+{{- $ann := default dict $obj.metadata.annotations }}
+{{- if or $obj.metadata.deletionTimestamp (ne (index $ann "meta.helm.sh/release-name") "os-platform") (ne (index $ann "meta.helm.sh/release-namespace") "os-platform") (ne (index (default dict $obj.metadata.labels) "app.kubernetes.io/managed-by") "Helm") }}
+{{- fail "unverified Citus resource" }}
+{{- end }}
+{{- end }}
+{{- end }}
 {{- end }}
 ---
 apiVersion: v1
@@ -63,6 +89,12 @@ rules:
     resources: [secrets]
     resourceNames: [pgcluster-admin, redix-cluster-admin, nats-secrets, lldap-pg-secrets, argopg-secrets, ks-component-secrets, jfsnotify-secrets]
     verbs: [get]
+  {{- if not $pg }}
+  # Secret CREATE cannot use resourceNames. Admission limits it to pgcluster-admin.
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [create]
+  {{- end }}
   - apiGroups: [""]
     resources: [configmaps, services]
     verbs: [create, update, patch, delete]
