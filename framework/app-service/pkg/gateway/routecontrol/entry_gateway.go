@@ -106,7 +106,7 @@ func validEntryClient(p *unstructured.Unstructured, section string) bool {
 	if len(headers) != 2 || len(patterns) != 2 {
 		return false
 	}
-	for _, key := range []string{"x-bfl-user", "x-caller-appid", "x-caller-user", "x-olares-caller-jwt", "x-olares-user-assertion", "x-olares-client-auth"} {
+	for _, key := range []string{"x-bfl-user", "x-caller-appid", "x-caller-user", "x-olares-caller-jwt", "x-olares-user-assertion", "x-olares-client-auth", "l5d-client-id", "l5d-dst-override", "x-envoy-auth-headers-to-remove", "x-olares-tenant", "x-olares-auth-tenant"} {
 		if !slices.ContainsFunc(remove, func(s string) bool { return strings.EqualFold(s, key) }) {
 			return false
 		}

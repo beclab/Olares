@@ -1,5 +1,3 @@
-
-
 {{ $auth_rootpath := printf "%s%s" .Values.rootPath "/rootfs/auth" }}
 {{- $auth_secret := (lookup "v1" "Secret" .Release.Namespace "authelia-secrets") -}}
 {{- $jwt_secret := "" -}}
@@ -11,6 +9,10 @@
 {{- $nats_password := "" -}}
 {{- $probe_secret := "" -}}
 {{ if $auth_secret -}}
+{{- $a := default dict $auth_secret.metadata.annotations -}}
+{{- if or (ne (index (default dict $auth_secret.metadata.labels) "app.kubernetes.io/managed-by") "Helm") (ne (index $a "meta.helm.sh/release-name") .Release.Name) (ne (index $a "meta.helm.sh/release-namespace") .Release.Namespace) -}}
+{{- fail "unexpected Auth secret owner" -}}
+{{- end -}}
 {{- $jwt_secret = (index $auth_secret "data" "jwt_secret") -}}
 {{- $session_secret = (index $auth_secret "data" "session_secret") -}}
 {{- $hmac_secret = (index $auth_secret "data" "hmac_secret") -}}
@@ -20,6 +22,11 @@
 {{- $nats_password = (index $auth_secret "data" "nats_password") -}}
 {{- $probe_secret = (index $auth_secret "data" "probe_secret") -}}
 {{- end -}}
+{{- if or .Release.IsUpgrade $auth_secret }}
+{{- if or (not $auth_secret) $auth_secret.metadata.deletionTimestamp (not $jwt_secret) (not $session_secret) (not $hmac_secret) (not $encryption_key) (not $redis_password) (not $pg_password) (not $nats_password) (not $probe_secret) }}
+{{- fail "direct Auth cannot rotate missing installation secrets" }}
+{{- end }}
+{{- end }}
 {{- $jwt_secret = (default (randAlphaNum 16 | b64enc) $jwt_secret) -}}
 {{- $session_secret = (default (randAlphaNum 16 | b64enc) $session_secret) -}}
 {{- $hmac_secret = (default (randAlphaNum 16 | b64enc) $hmac_secret) -}}
@@ -202,7 +209,7 @@ data:
         username: authelia_os_framework
         password: {{ $pg_password | b64dec }}
         timeout: 5s
-        
+
     notifier:
       disable_startup_check: false
       filesystem:
@@ -243,12 +250,12 @@ spec:
       app: authelia-backend
   template:
     metadata:
-      annotations:
-        linkerd.io/inject: enabled
-        config.linkerd.io/proxy-enable-native-sidecar: "true"
-        config.linkerd.io/default-inbound-policy: all-authenticated
       labels:
         app: authelia-backend
+      annotations:
+        linkerd.io/inject: enabled
+        config.linkerd.io/default-inbound-policy: all-authenticated
+        config.linkerd.io/proxy-enable-native-sidecar: "true"
     spec:
       serviceAccountName: authelia-backend
       priorityClassName: "system-cluster-critical"
@@ -303,7 +310,7 @@ spec:
             sysctl -w fs.file-max=1048576
         securityContext:
           privileged: true
-      containers:      
+      containers:
       - name: authelia
         image: beclab/auth:1.12.9-ec39492b7
         imagePullPolicy: IfNotPresent
@@ -328,6 +335,22 @@ spec:
           periodSeconds: 5
           failureThreshold: 3
         env:
+        {{- if (default dict .Values.traffic).entryMTLS }}
+        - name: TRAFFIC_ENTRY_UID
+          value: {{ required "missing access installation" .Values.traffic.installationUID | quote }}
+        - name: TRAFFIC_SHARED_JWKS_UID
+          value: {{ required "missing Auth projection" .Values.traffic.sharedJWKSUID | quote }}
+        - name: OLARES_ENTRY_VERIFY
+          value: "true"
+        - name: OLARES_MESH_NAMESPACE
+          valueFrom:
+            fieldRef:
+              fieldPath: metadata.labels['linkerd.io/control-plane-ns']
+        # observe: log platform credentials an entrance does not need.
+        # apps: also remove them for applications. all: remove everywhere.
+        - name: OLARES_ENTRY_CREDENTIAL_MODE
+          value: all
+        {{- end }}
         - name: TZ
           value: UTC
         - name: NATS_HOST

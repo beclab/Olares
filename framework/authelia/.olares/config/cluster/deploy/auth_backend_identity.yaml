@@ -1,35 +1,34 @@
 {{- if ne .Release.Namespace "os-framework" -}}
 {{- fail "Authelia backend identity belongs in os-framework" -}}
 {{- end }}
-# The device service accepts writes only from this ServiceAccount.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
   name: authelia-backend
   namespace: os-framework
-
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
   name: authelia-backend
 rules:
-  - apiGroups: ["iam.kubesphere.io"]
-    resources: ["users"]
-    verbs: ["get", "list", "watch"]
+  # Rule and OIDC discovery, node CIDR discovery, session user inventory.
   - apiGroups: ["app.bytetrade.io"]
     resources: ["applications"]
     verbs: ["list", "watch"]
   - apiGroups: ["app.bytetrade.io"]
     resources: ["applicationmanagers"]
     verbs: ["list"]
+  - apiGroups: ["iam.kubesphere.io"]
+    resources: ["users"]
+    verbs: ["get", "list", "watch"]
   - apiGroups: [""]
     resources: ["nodes"]
     verbs: ["list"]
+  # Existing Olares CLI credential authentication.
   - apiGroups: ["authentication.k8s.io"]
     resources: ["tokenreviews"]
     verbs: ["create"]
-
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
@@ -43,30 +42,59 @@ subjects:
   - kind: ServiceAccount
     name: authelia-backend
     namespace: os-framework
-
+{{- range $secret := list (dict "namespace" "os-platform" "name" "lldap-credentials") (dict "namespace" "kubesphere-system" "name" "redis-secret") }}
 ---
-# The LLDAP provider reads this one Secret at startup.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
-  name: authelia-backend-lldap
-  namespace: os-platform
+  name: authelia-backend
+  namespace: {{ $secret.namespace }}
 rules:
   - apiGroups: [""]
     resources: ["secrets"]
-    resourceNames: ["lldap-credentials"]
+    resourceNames: [{{ $secret.name | quote }}]
     verbs: ["get"]
-
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
-  name: authelia-backend-lldap
-  namespace: os-platform
+  name: authelia-backend
+  namespace: {{ $secret.namespace }}
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
-  name: authelia-backend-lldap
+  name: authelia-backend
+subjects:
+  - kind: ServiceAccount
+    name: authelia-backend
+    namespace: os-framework
+{{- end }}
+---
+# Signing keys of user assertions. Auth creates the Secret itself, so an
+# update never replaces it. Kubernetes cannot limit create to one name.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: authelia-user-assertion
+  namespace: os-framework
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    resourceNames: ["user-assertion-signing-keys"]
+    verbs: ["get", "update"]
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: authelia-user-assertion
+  namespace: os-framework
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: authelia-user-assertion
 subjects:
   - kind: ServiceAccount
     name: authelia-backend
