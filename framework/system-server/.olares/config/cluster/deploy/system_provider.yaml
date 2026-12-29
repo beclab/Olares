@@ -18,6 +18,10 @@ spec:
     type: Recreate
   template:
     metadata:
+      annotations:
+        linkerd.io/inject: enabled
+        config.linkerd.io/proxy-enable-native-sidecar: "true"
+        config.linkerd.io/default-inbound-policy: all-authenticated
       creationTimestamp: null
       labels:
         app: system-provider

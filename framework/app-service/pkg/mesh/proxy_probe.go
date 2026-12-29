@@ -28,19 +28,17 @@ func HardenLinkerdProxyAdminProbes(pod *corev1.Pod) bool {
 		return false
 	}
 	changed := false
-	for i := range pod.Spec.Containers {
-		c := &pod.Spec.Containers[i]
-		if c.Name != LinkerdProxyContainerName {
-			continue
-		}
-		if hardenLinkerdAdminProbe(&c.LivenessProbe) {
-			changed = true
-		}
-		if hardenLinkerdAdminProbe(&c.ReadinessProbe) {
-			changed = true
-		}
-		if hardenLinkerdAdminProbe(&c.StartupProbe) {
-			changed = true
+	for _, containers := range [][]corev1.Container{pod.Spec.Containers, pod.Spec.InitContainers} {
+		for i := range containers {
+			c := &containers[i]
+			if c.Name != LinkerdProxyContainerName {
+				continue
+			}
+			for _, probe := range []**corev1.Probe{&c.LivenessProbe, &c.ReadinessProbe, &c.StartupProbe} {
+				if hardenLinkerdAdminProbe(probe) {
+					changed = true
+				}
+			}
 		}
 	}
 	if changed {

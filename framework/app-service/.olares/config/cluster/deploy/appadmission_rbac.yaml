@@ -1,0 +1,77 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: app-admission, namespace: os-framework}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: olares-app-admission}
+rules:
+  # The mount guard checks named Secret volumes without an informer.
+  - {apiGroups: [""], resources: [secrets], verbs: [get]}
+  - {apiGroups: [authorization.k8s.io], resources: [subjectaccessreviews], verbs: [create]}
+  - {apiGroups: [authentication.k8s.io], resources: [tokenreviews], verbs: [create]}
+  - {apiGroups: [policy.linkerd.io], resources: [servers, authorizationpolicies, meshtlsauthentications], verbs: [get]}
+  - {apiGroups: [gateway.networking.k8s.io], resources: [httproutes], verbs: [get]}
+  - apiGroups: ["iam.kubesphere.io"]
+    resources: [users]
+    verbs: [get, list, watch]
+  - apiGroups: ["sys.bytetrade.io"]
+    resources: [systemenvs]
+    verbs: [get, list, watch]
+  - apiGroups: [""]
+    resources: [pods, namespaces, nodes, services, configmaps, persistentvolumeclaims]
+    verbs: [get, list, watch]
+  - apiGroups: ["apps"]
+    resources: [statefulsets, deployments, daemonsets, replicasets]
+    verbs: [get, list, watch]
+  - apiGroups: ["app.bytetrade.io"]
+    resources: [applications, applicationmanagers, deviceaccessgrants, bluetoothsessions, overlaymacallocations]
+    verbs: [get, list, watch]
+  - apiGroups: ["sys.bytetrade.io"]
+    resources: [appenvs, userenvs, providerregistries]
+    verbs: [get, list, watch]
+  - apiGroups: ["access.olares.io"]
+    resources: [appcapabilitysets, appaccessrequests, appaccesspolicies]
+    verbs: [get, list, watch]
+  - apiGroups: ["admissionregistration.k8s.io"]
+    resources: [mutatingwebhookconfigurations, validatingwebhookconfigurations]
+    verbs: [create]
+  - apiGroups: ["admissionregistration.k8s.io"]
+    resources: [mutatingwebhookconfigurations]
+    resourceNames: [sandbox-webhook, gpu-limit-webhook, cron-workflow-webhook, run-as-user-webhook, olares-cli-credential-webhook, app-label-webhook, macvlan-init-webhook, pod-arch-nodeselector-webhook]
+    verbs: [get, update, patch]
+  - apiGroups: ["admissionregistration.k8s.io"]
+    resources: [validatingwebhookconfigurations]
+    resourceNames: [appns-validating-webhook, tls-replica-mount-guard, provider-validating-webhook, user-validating-webhook, applicationmanager-validating-webhook, argo-resource-validating-webhook, macvlan-annotation-webhook, requests.access.olares.io]
+    verbs: [get, update, patch]
+  - apiGroups: ["admissionregistration.k8s.io"]
+    resources: [mutatingwebhookconfigurations, validatingwebhookconfigurations]
+    resourceNames: [applicationmanager-mutating-webhook, kubelet-eviction-webhook]
+    verbs: [get, delete]
+  - {apiGroups: [""], resources: [serviceaccounts], verbs: [get]}
+  - {apiGroups: [gateway.networking.k8s.io], resources: [gateways], resourceNames: [app-gateway], verbs: [get]}
+  - {apiGroups: [gateway.envoyproxy.io], resources: [clienttrafficpolicies], verbs: [get]}
+  - {apiGroups: [networking.k8s.io], resources: [networkpolicies], verbs: [get, list, watch]}
+  - {apiGroups: [discovery.k8s.io], resources: [endpointslices], verbs: [list, watch]}
+  - {apiGroups: [gateway.olares.io], resources: [sharedrouteregistries], verbs: [get, list, watch]}
+  - {apiGroups: [app.bytetrade.io], resources: [overlaymacallocations], verbs: [create, patch, update, delete]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: olares-app-admission}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: olares-app-admission}
+subjects:
+  - {kind: ServiceAccount, name: app-admission, namespace: os-framework}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: olares-receiver-reports, namespace: os-app-access}
+rules:
+  - {apiGroups: [""], resources: [configmaps], verbs: [create, update]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: olares-receiver-reports, namespace: os-app-access}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: olares-receiver-reports}
+subjects:
+  - {kind: ServiceAccount, name: app-admission, namespace: os-framework}

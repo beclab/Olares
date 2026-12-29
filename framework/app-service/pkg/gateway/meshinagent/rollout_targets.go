@@ -192,19 +192,13 @@ func workloadNeedsInjectChange(ctx context.Context, c client.Client, ref Workloa
 }
 
 func podNeedsInjectChange(pod *corev1.Pod, want InjectSpec) bool {
-	has := InjectSpec{}
-	for _, ctr := range pod.Spec.Containers {
-		switch ctr.Name {
-		case ContainerName:
-			has.MeshIn = true
-		case linkerdProxyContainerName:
-			has.Linkerd = true
+	for name, required := range map[string]bool{ContainerName: want.MeshIn, linkerdProxyContainerName: want.Linkerd} {
+		present, native := mesh.Sidecar(&pod.Spec, name)
+		if required && !native || !want.MeshIn && !want.Linkerd && present {
+			return true
 		}
 	}
-	if !want.MeshIn && !want.Linkerd {
-		return has.MeshIn || has.Linkerd
-	}
-	return (want.MeshIn && !has.MeshIn) || (want.Linkerd && !has.Linkerd)
+	return false
 }
 
 func workloadPodSelector(ctx context.Context, c client.Client, ref WorkloadRef) (labels.Selector, error) {
