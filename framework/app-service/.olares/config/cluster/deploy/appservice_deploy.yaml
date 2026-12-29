@@ -206,6 +206,9 @@ spec:
         ports:
         - containerPort: 6755
           name: api
+        {{- if (default dict .Values.traffic).accessMode }}
+        - {name: proof, containerPort: 6756}
+        {{- end }}
         - containerPort: 8444
           name: jwks
         securityContext:
@@ -365,6 +368,9 @@ spec:
     port: 6755
     targetPort: 6755
     protocol: TCP
+  {{- if (default dict .Values.traffic).accessMode }}
+  - {name: proof, port: 6756, targetPort: 6756, protocol: TCP}
+  {{- end }}
   - name: jwks
     port: 8444
     protocol: TCP
@@ -467,6 +473,10 @@ spec:
         permission:
           pub: allow
           sub: allow
+      {{- if (default dict .Values.traffic).accessMode }}
+      - name: "mesh.proof.*"
+        permission: {pub: allow, sub: deny}
+      {{- end }}
       - name: "device.inventory.*"
         permission:
           pub: allow
