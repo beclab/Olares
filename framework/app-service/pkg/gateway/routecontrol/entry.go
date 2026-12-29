@@ -53,6 +53,7 @@ var systems = map[string]systemTarget{
 // remains the single source of host and backend configuration.
 type EntryBinding struct {
 	Owner, Zone                                 string
+	AssertionFrontendUID                        types.UID
 	OwnerUID, CreatorUID                        types.UID
 	NamespaceUID, ServiceUID, AuthUID, GrantUID types.UID
 	Generation                                  int64
@@ -164,7 +165,7 @@ func (b EntryBinding) compile(r *srr.SharedRouteRegistry) (entryPlan, error) {
 			"http": map[string]any{
 				"pathOverride":     receiverVerifyPath(b.Owner, r),
 				"backendRefs":      []any{entryBackend(authNamespace, authBackend, 9091)},
-				"headersToBackend": []any{"x-bfl-user", "remote-user", "remote-groups"},
+				"headersToBackend": verifiedHeaders(r.Name, b.AssertionFrontendUID != ""),
 			},
 		},
 	}
@@ -198,4 +199,17 @@ func desiredHeadscaleUpgrade(r *srr.SharedRouteRegistry) *unstructured.Unstructu
 // platform credentials from it.
 func receiverVerifyPath(owner string, r *srr.SharedRouteRegistry) string {
 	return verifyPath + "/v2/tenants/" + owner + "/receivers/" + r.Namespace + "/" + r.Name
+}
+
+// Only the enrolled platform frontend can forward a proof to Files or Market.
+// Auth independently selects its audience by the original method and URL.
+func verifiedHeaders(name string, enrolled bool) []any {
+	headers := []any{"x-bfl-user", "remote-user", "remote-groups", "cookie", "x-olares-client-auth"}
+	switch name {
+	case "sys-desktop", "sys-files", "sys-market", "sys-settings":
+		if enrolled {
+			headers = append(headers, "x-olares-user-assertion")
+		}
+	}
+	return headers
 }

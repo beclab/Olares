@@ -1,0 +1,107 @@
+{{- if .Values.accessMode }}
+{{- $id := include "traffic.identity" . | mustFromJson -}}
+{{- $installer := required "missing Helm installer identity" .Values.helmInstaller }}
+{{- if not (regexMatch "^[a-zA-Z0-9._:@-]+[|][a-zA-Z0-9._:@-]*$" $installer) }}{{ fail "invalid installer identity" }}{{ end }}
+{{- if and .Release.IsInstall (lookup "v1" "ConfigMap" "os-app-access" "shared-user-auth-jwks") }}
+{{- fail "cannot adopt an existing Shared key projection" }}
+{{- end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: shared-user-auth-jwks
+  namespace: os-app-access
+  annotations:
+    access.olares.io/installation: {{ $id.uid | quote }}
+    access.olares.io/receiver-image: {{ $id.image | quote }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: shared-user-auth-jwks, namespace: os-app-access}
+rules:
+  - {apiGroups: [""], resources: [configmaps], resourceNames: [shared-user-auth-jwks], verbs: [get, update]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: shared-user-auth-jwks, namespace: os-app-access}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: shared-user-auth-jwks}
+subjects:
+  - {kind: ServiceAccount, name: authelia-backend, namespace: os-framework}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata: {name: olares-shared-auth-keys}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE, DELETE]
+        resources: [configmaps]
+        resourceNames: [shared-user-auth-jwks]
+  matchConditions:
+    - name: access-namespace
+      expression: "request.namespace == 'os-app-access'"
+  validations:
+    - expression: >-
+        (request.userInfo.username + '|' + (has(request.userInfo.uid) ? request.userInfo.uid : '') == '{{ $installer }}'
+        && (object == null || ((has(object.data) ? object.data : {}) == (oldObject != null && has(oldObject.data) ? oldObject.data : {})
+        && (!has(object.binaryData) || size(object.binaryData) == 0)))) ||
+        (request.operation == 'UPDATE' && request.userInfo.username == 'system:serviceaccount:os-framework:authelia-backend'
+        && object.metadata.annotations['access.olares.io/installation'] == '{{ $id.uid }}'
+        && object.metadata.annotations['access.olares.io/receiver-image'] == oldObject.metadata.annotations['access.olares.io/receiver-image']
+        && object.metadata.annotations.all(k, k == 'access.olares.io/receiver-probe' || (k in oldObject.metadata.annotations && object.metadata.annotations[k] == oldObject.metadata.annotations[k]))
+        && oldObject.metadata.annotations.all(k, k in object.metadata.annotations)
+        && object.metadata.labels == oldObject.metadata.labels
+        && has(object.data) && size(object.data) == 3 && ['current','until','jwks'].all(k,k in object.data)
+        && (!has(object.binaryData) || size(object.binaryData) == 0))
+      message: The Auth projection is restricted to the installer and Auth.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata: {name: olares-shared-auth-keys}
+spec:
+  policyName: olares-shared-auth-keys
+  validationActions: [Deny]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata: {name: olares-shared-receiver}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE, DELETE]
+        resources: [configmaps, services]
+  matchConditions:
+    - name: application
+      expression: >-
+        namespaceObject != null && has(namespaceObject.metadata.labels) &&
+        namespaceObject.metadata.labels[?'app.bytetrade.io/app-shared'].orValue('') == 'true'
+  variables:
+    - name: reserved
+      expression: "(object == null ? oldObject.metadata.name : object.metadata.name).matches('^shared-user-[0-9a-f]{24}$')"
+    - name: writer
+      expression: "request.userInfo.username == 'system:serviceaccount:os-framework:app-admission'"
+  validations:
+    - expression: >-
+        (!variables.reserved && !variables.writer) ||
+        (variables.reserved && variables.writer && object != null &&
+         object.metadata.annotations['access.olares.io/installation'] == '{{ $id.uid }}' &&
+         size(object.metadata.ownerReferences) == 1 && object.metadata.ownerReferences[0].kind == 'Service' &&
+         object.metadata.ownerReferences[0].apiVersion == 'v1' &&
+         (oldObject == null || object.metadata.ownerReferences == oldObject.metadata.ownerReferences)) ||
+        (variables.reserved && request.operation == 'DELETE' &&
+         (has(namespaceObject.metadata.deletionTimestamp) ||
+          request.userInfo.username in ['system:serviceaccount:kube-system:generic-garbage-collector','system:kube-controller-manager']))
+      message: Only admission may provision a Shared receiver for a live Service.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata: {name: olares-shared-receiver}
+spec:
+  policyName: olares-shared-receiver
+  validationActions: [Deny]
+{{- end }}
