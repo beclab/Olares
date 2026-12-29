@@ -41,6 +41,7 @@ type Inventory struct {
 	UID                      types.UID
 	Owner                    string
 	State                    network.State
+	LegacyBaseline           bool `json:"Baseline,omitempty"` // Read old runtime receipts only.
 	Dependencies             []Source
 	Internal                 []network.AppPort
 	WebhookHosts, ProbeHosts []netip.Addr
@@ -50,10 +51,11 @@ type Inventory struct {
 type Source struct {
 	Namespace, Owner string
 	UID              types.UID
-	Services         []string
+	Services         []string `json:",omitempty"`
 }
 
 type Controller struct {
+	release     releaseScope
 	nodes       client.Reader
 	reader      client.Reader
 	enroll      func(context.Context, network.Binding) error
@@ -68,6 +70,9 @@ type Controller struct {
 }
 
 func sweepRevision(cm *core.ConfigMap, t network.Binding) string {
+	if cm == nil {
+		return string(t.UID)
+	}
 	return string(t.UID) + "/" + string(cm.UID) + "/" + cm.ResourceVersion
 }
 
@@ -135,44 +140,64 @@ func (c *Controller) Reconcile(ctx context.Context, req reconcile.Request) (resu
 	name := strings.TrimPrefix(key.Name, prefix)
 	tracked := false
 	defer func() {
-		if tracked {
+		if tracked && (c.release.namespaces == nil || c.release.namespaces[name] != "") {
 			c.status.record(name, err == nil || errors.Is(err, errRetired))
 		}
 	}()
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	var cm core.ConfigMap
-	if err = c.Live.Get(ctx, key, &cm); err != nil {
-		if apierrors.IsNotFound(err) {
-			c.status.mu.Lock()
-			_, trackedBefore := c.status.success[name]
-			c.status.mu.Unlock()
-			if !trackedBefore {
-				return result, nil
-			}
-			var space core.Namespace
-			if e := c.Live.Get(ctx, client.ObjectKey{Name: name}, &space); apierrors.IsNotFound(e) || e == nil && space.DeletionTimestamp != nil {
-				c.status.swept.Delete(name)
-				c.status.verified.Delete(name)
-				c.status.mu.Lock()
-				delete(c.status.success, name)
-				c.status.mu.Unlock()
-				return result, nil
-			}
+	var cm *core.ConfigMap
+	var inv Inventory
+	switch {
+	case c.release.namespaces[name] != "":
+		tracked = true
+		inv = c.baseline(name)
+	case name == "os-gpu" && c.release.namespaces != nil:
+		inv, err = c.gpu(ctx)
+		if err != nil || inv.UID == "" {
+			return result, err
 		}
-		c.status.invalidate(name)
-		if apierrors.IsNotFound(err) {
+		tracked = true
+	default:
+		cm = &core.ConfigMap{}
+		if err = c.Live.Get(ctx, key, cm); err != nil {
+			if apierrors.IsNotFound(err) {
+				c.status.mu.Lock()
+				_, trackedBefore := c.status.success[name]
+				c.status.mu.Unlock()
+				if !trackedBefore {
+					c.status.swept.Delete(name)
+					c.status.verified.Delete(name)
+					return result, nil
+				}
+				var space core.Namespace
+				if e := c.Live.Get(ctx, client.ObjectKey{Name: name}, &space); apierrors.IsNotFound(e) || e == nil && space.DeletionTimestamp != nil {
+					c.status.swept.Delete(name)
+					c.status.verified.Delete(name)
+					c.status.mu.Lock()
+					delete(c.status.success, name)
+					c.status.mu.Unlock()
+					return result, nil
+				}
+			}
+			c.status.invalidate(name)
+			if apierrors.IsNotFound(err) {
+				return result, nil
+			}
+			return result, err
+		}
+		tracked = true
+		if cm.Annotations[Installation] != string(c.Installation) {
+			return result, errors.New("foreign network inventory")
+		}
+		inv, err = parse(cm)
+		if err != nil {
+			return result, err
+		}
+		// A previous installer's static records cannot enroll new targets.
+		if c.release.namespaces != nil && inv.Workload == "" && cm.Labels[RuntimeTenant] != string(c.Installation) {
 			return result, nil
 		}
-		return result, err
-	}
-	tracked = true
-	if cm.Annotations[Installation] != string(c.Installation) {
-		return result, errors.New("foreign network inventory")
-	}
-	inv, err := parse(&cm)
-	if err != nil {
-		return result, err
 	}
 	if err = c.identity(ctx); err != nil {
 		return result, err
@@ -181,10 +206,13 @@ func (c *Controller) Reconcile(ctx context.Context, req reconcile.Request) (resu
 	if err != nil {
 		return result, err
 	}
+	if cm == nil && (slices.Contains(platforms, name) && (name != "os-protected") != network.SystemPeer(target.Namespace) || target.Namespace.Labels["bytetrade.io/ns-owner"] != inv.Owner || inv.Owner != "" && (target.Namespace.Labels[entryEnabled] != "true" || target.Namespace.Annotations[RuntimeTenant] != "")) {
+		return result, errors.New("unverified release namespace")
+	}
 	in := network.Inputs{Target: target, State: inv.State, Internal: inv.Internal, WebhookHosts: inv.WebhookHosts, ProbeHosts: inv.ProbeHosts, Wizard: inv.Wizard}
 	var withdrawn error
 	if inv.Workload != "" {
-		if e := c.workload(ctx, &cm, &in, inv.Workload); e != nil {
+		if e := c.workload(ctx, cm, &in, inv.Workload); e != nil {
 			if !gone(e) {
 				return result, e
 			}
@@ -239,7 +267,7 @@ func (c *Controller) Reconcile(ctx context.Context, req reconcile.Request) (resu
 			if next == nil {
 				continue
 			}
-			if err = c.check(ctx, &cm, target); err != nil {
+			if err = c.check(ctx, cm, target); err != nil {
 				return result, err
 			}
 			if err = c.Update(ctx, next); err != nil {
@@ -248,12 +276,28 @@ func (c *Controller) Reconcile(ctx context.Context, req reconcile.Request) (resu
 			current[name] = next
 		}
 	}
+	if inv.LegacyBaseline || cm != nil && cm.Labels[RuntimeTenant] != "" {
+		if inv.Workload != "" || inv.State != network.Complete || len(inv.Dependencies) == 0 {
+			return result, errors.New("invalid baseline inventory")
+		}
+		for i := range inv.Dependencies {
+			src := &inv.Dependencies[i]
+			services := network.BaselineServices(name, src.Namespace)
+			if src.UID == "" || src.Namespace == "" || len(src.Services) != 0 && (inv.LegacyBaseline || !slices.Equal(src.Services, services)) {
+				return result, errors.New("expected a namespace identity only")
+			}
+			src.Services = services
+		}
+	}
 	if (name == "os-protected" || network.SystemPeer(target.Namespace)) && inv.State == network.Complete && c.enroll != nil {
 		if err = c.runtimeSources(ctx, &inv, name); err != nil {
 			return result, err
 		}
 	}
 	for _, src := range inv.Dependencies {
+		if len(src.Services) == 0 {
+			continue
+		}
 		if slices.Contains(inv.Withdrawn, src.UID) {
 			return result, errors.New("withdrawn source in inventory")
 		}
@@ -271,7 +315,7 @@ func (c *Controller) Reconcile(ctx context.Context, req reconcile.Request) (resu
 	var owner types.UID
 	if c.wizardOwner != nil && inv.Workload == "" && target.Owner != "" && name == "user-space-"+target.Owner {
 		prior, _ := c.status.swept.Load(name)
-		if in.Wizard != nil || prior != sweepRevision(&cm, target) && target.Namespace.Annotations["meta.helm.sh/release-name"] == "settings" {
+		if in.Wizard != nil || prior != sweepRevision(cm, target) && target.Namespace.Annotations["meta.helm.sh/release-name"] == "settings" {
 			owner, activationErr = c.wizardOwner(ctx, target)
 			if owner == "" || activationErr != nil {
 				in.Wizard = nil
@@ -283,7 +327,7 @@ func (c *Controller) Reconcile(ctx context.Context, req reconcile.Request) (resu
 		return result, err
 	}
 	if activationErr == nil && c.sweep != nil && name != "os-framework" && name != "os-protected" {
-		if err = c.sweep(ctx, &cm, target); err != nil {
+		if err = c.sweep(ctx, cm, target); err != nil {
 			return result, err
 		}
 	}
@@ -297,7 +341,17 @@ func (c *Controller) Reconcile(ctx context.Context, req reconcile.Request) (resu
 		}
 	}
 	desired = preserveEgress(target.Namespace, current, desired)
-	if err = c.apply(ctx, &cm, target, current, desired); err != nil {
+	// A retired workload still requires isolation. Its remaining deny policy
+	// must not acknowledge a successful installation or credential cutover.
+	var revision string
+	if in.State == network.Complete && activationErr == nil {
+		if cm == nil {
+			revision = string(target.UID)
+		} else {
+			revision = networkRevision(cm)
+		}
+	}
+	if err = c.apply(ctx, cm, target, current, desired, revision); err != nil {
 		return result, err
 	}
 	if withdrawn != nil {
@@ -324,12 +378,14 @@ func (c *Controller) Reconcile(ctx context.Context, req reconcile.Request) (resu
 }
 
 func (c *Controller) check(ctx context.Context, cm *core.ConfigMap, target network.Binding) error {
-	var live core.ConfigMap
-	if err := c.Live.Get(ctx, client.ObjectKeyFromObject(cm), &live); err != nil {
-		return err
-	}
-	if live.UID != cm.UID || live.ResourceVersion != cm.ResourceVersion || live.DeletionTimestamp != nil {
-		return errors.New("network inventory changed")
+	if cm != nil {
+		var live core.ConfigMap
+		if err := c.Live.Get(ctx, client.ObjectKeyFromObject(cm), &live); err != nil {
+			return err
+		}
+		if live.UID != cm.UID || live.ResourceVersion != cm.ResourceVersion || live.DeletionTimestamp != nil {
+			return errors.New("network inventory changed")
+		}
 	}
 	b, err := c.bind(ctx, target.Namespace.Name, target.UID, target.Owner)
 	if err != nil {
@@ -396,13 +452,17 @@ func preserveEgress(ns *core.Namespace, current map[string]*net.NetworkPolicy, d
 	return append(rules, desired...)
 }
 
-func (c *Controller) apply(ctx context.Context, cm *core.ConfigMap, target network.Binding, current map[string]*net.NetworkPolicy, desired []net.NetworkPolicy) error {
+func networkRevision(cm *core.ConfigMap) string {
+	return string(cm.UID) + "/" + cm.ResourceVersion
+}
+
+func (c *Controller) apply(ctx context.Context, cm *core.ConfigMap, target network.Binding, current map[string]*net.NetworkPolicy, desired []net.NetworkPolicy, revision string) error {
 	// Recheck the inventory and namespace before mutations. All updates and
 	// deletes use native optimistic concurrency, so conflicts trigger a fresh read.
 	for i := range desired {
 		want := &desired[i]
 		want.Annotations = map[string]string{Installation: string(c.Installation),
-			"access.olares.io/network-revision": string(cm.UID) + "/" + cm.ResourceVersion,
+			"access.olares.io/network-revision": revision,
 			"access.olares.io/network-count":    strconv.Itoa(len(desired))}
 		old := current[want.Name]
 		delete(current, want.Name)

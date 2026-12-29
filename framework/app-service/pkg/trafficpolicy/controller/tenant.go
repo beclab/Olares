@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -82,9 +83,9 @@ func EnrollTenant(ctx context.Context, c client.Client, user *iam.User, creator 
 		if peer.UID == "" || peer.DeletionTimestamp != nil || peer.Annotations[Installation] != string(pin) || peer.Labels[network.ScopeLabel] != string(peer.UID) {
 			return fmt.Errorf("unverified peer %s", name)
 		}
-		plan.Dependencies = append(plan.Dependencies, Source{name, "", peer.UID, []string{"mesh-inbound"}})
+		plan.Dependencies = append(plan.Dependencies, Source{Namespace: name, UID: peer.UID})
 	}
-	plan.Dependencies = append(plan.Dependencies, Source{ns.Name, owner.Name, ns.UID, []string{"mesh-inbound"}})
+	plan.Dependencies = append(plan.Dependencies, Source{Namespace: ns.Name, Owner: owner.Name, UID: ns.UID})
 	data, err := json.Marshal(plan)
 	if err != nil {
 		return err
@@ -100,8 +101,24 @@ func EnrollTenant(ctx context.Context, c client.Client, user *iam.User, creator 
 	if err != nil {
 		return err
 	}
-	if record.UID == "" || record.ResourceVersion == "" || record.DeletionTimestamp != nil || record.Labels[RuntimeTenant] != string(pin) || record.Annotations[Installation] != string(pin) || record.Annotations[TenantUID] != string(owner.UID) || len(record.OwnerReferences) != 1 || record.OwnerReferences[0] != ref || record.Data["inventory"] != string(data) {
+	if record.UID == "" || record.ResourceVersion == "" || record.DeletionTimestamp != nil || record.Labels[RuntimeTenant] != string(pin) || record.Annotations[Installation] != string(pin) || record.Annotations[TenantUID] != string(owner.UID) || len(record.OwnerReferences) != 1 || record.OwnerReferences[0] != ref || len(record.Data) != 1 || len(record.BinaryData) != 0 {
 		return errors.New("tenant inventory changed")
+	}
+	if record.Data["inventory"] != string(data) {
+		// A previously registered tenant may still have the explicit baseline.
+		// Compare every field and reject any extra service or different peer.
+		old, err := parse(&record)
+		if old.LegacyBaseline {
+			old.LegacyBaseline = false
+		} else {
+			for j := range plan.Dependencies {
+				src := &plan.Dependencies[j]
+				src.Services = network.BaselineServices(ns.Name, src.Namespace)
+			}
+		}
+		if err != nil || !reflect.DeepEqual(old, plan) {
+			return errors.New("tenant inventory changed")
+		}
 	}
 	if !bound {
 		ns.Annotations[Installation] = string(pin)
@@ -113,14 +130,14 @@ func EnrollTenant(ctx context.Context, c client.Client, user *iam.User, creator 
 	isolated := false
 	for i := range policies.Items {
 		p := &policies.Items[i]
-		if p.DeletionTimestamp != nil || p.Labels[network.ManagedBy] != network.Executor || p.Labels[network.ScopeLabel] != string(ns.UID) || p.Annotations[Installation] != string(pin) || p.Annotations["access.olares.io/network-revision"] != string(record.UID)+"/"+record.ResourceVersion || p.Annotations["access.olares.io/network-count"] != strconv.Itoa(len(policies.Items)) {
+		if p.DeletionTimestamp != nil || p.Labels[network.ManagedBy] != network.Executor || p.Labels[network.ScopeLabel] != string(ns.UID) || p.Annotations[Installation] != string(pin) || p.Annotations["access.olares.io/network-revision"] != networkRevision(&record) || p.Annotations["access.olares.io/network-count"] != strconv.Itoa(len(policies.Items)) {
 			return ErrTenantPending
 		}
 		if p.Name == "others-np" {
 			isolated = len(p.Spec.Ingress) == 0 && slices.Equal(p.Spec.PolicyTypes, []net.PolicyType{net.PolicyTypeIngress}) && len(p.Spec.PodSelector.MatchLabels)+len(p.Spec.PodSelector.MatchExpressions) == 0
 		}
 	}
-	if !isolated || policies.Continue != "" {
+	if !isolated || policies.Continue != "" || policies.RemainingItemCount != nil && *policies.RemainingItemCount != 0 {
 		return ErrTenantPending
 	}
 	if ns.Labels[entryEnabled] != "true" {
@@ -132,15 +149,19 @@ func EnrollTenant(ctx context.Context, c client.Client, user *iam.User, creator 
 
 // Read the cached control inventory, never tenant-supplied policy specs.
 // Each source is independently rebound to a live namespace before compilation.
-func (c *Controller) runtimeSources(ctx context.Context, inv *Inventory, target string) error {
-	services := map[string][]string{
-		"os-protected": {"integration-bfl", "infisical-desktop"},
-		"os-framework": {"mesh-inbound", "files-np"},
-		"os-platform":  {"citus", "kvrocks", "nats"},
-		"os-network":   {"headscale-desktop"},
-		"os-mesh":      {"mesh-control"},
-		"os-gateway":   {"mesh-inbound"},
+func (c *Controller) meshTenants(ctx context.Context) (map[string]types.UID, error) {
+	var inv Inventory
+	if err := c.runtimeTenants(ctx, &inv, "os-framework"); err != nil {
+		return nil, err
 	}
+	out := map[string]types.UID{}
+	for _, s := range inv.Dependencies {
+		out[s.Namespace] = s.UID
+	}
+	return out, nil
+}
+
+func (c *Controller) runtimeTenants(ctx context.Context, inv *Inventory, target string) error {
 	var records core.ConfigMapList
 	if err := c.List(ctx, &records, client.InNamespace(Control), client.MatchingLabels{RuntimeTenant: string(c.Installation)}); err != nil {
 		return err
@@ -180,7 +201,14 @@ func (c *Controller) runtimeSources(ctx context.Context, inv *Inventory, target 
 				continue
 			}
 		}
-		inv.Dependencies = append(inv.Dependencies, Source{name, v.Owner, v.UID, services[target]})
+		inv.Dependencies = append(inv.Dependencies, Source{name, v.Owner, v.UID, network.BaselineServices(target, name)})
+	}
+	return nil
+}
+
+func (c *Controller) runtimeSources(ctx context.Context, inv *Inventory, target string) error {
+	if err := c.runtimeTenants(ctx, inv, target); err != nil {
+		return err
 	}
 	if target == "os-protected" || target == "os-network" {
 		return nil
@@ -216,7 +244,11 @@ func (c *Controller) runtimeSources(ctx context.Context, inv *Inventory, target 
 		var grants []string
 		switch target {
 		case "os-mesh", "os-gateway":
-			grants = services[target]
+			if target == "os-mesh" {
+				grants = []string{"mesh-control"}
+			} else {
+				grants = []string{"mesh-inbound"}
+			}
 		case "os-framework":
 			if ns.Labels[constants.AppSharedLabel] == constants.AppSharedTrue {
 				grants = []string{"allow-shared-observer"}

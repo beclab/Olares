@@ -101,13 +101,15 @@ func (t *InstallTrafficPolicy) Execute(runtime connector.Runtime) error {
 	if err != nil {
 		return err
 	}
-	values := rollout.Values()
 	if t.UpgradeOwner != "" {
 		if err = rollout.VerifyUpgradeTenants(ctx, k, d, t.Tenants); err != nil {
 			return err
 		}
 	}
-	values["entryNamespaces"] = rollout.EntryNamespaces()
+	if err = rollout.Scope(ctx, k); err != nil {
+		return err
+	}
+	values := rollout.Values()
 	values["helmInstaller"] = installer
 	if err = utils.UpgradeCharts(ctx, config, settings, policy.Chart, chartPath, "", policy.Namespace, values, false); err != nil {
 		return err
