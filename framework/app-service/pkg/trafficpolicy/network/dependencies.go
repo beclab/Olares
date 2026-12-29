@@ -53,7 +53,9 @@ var paths = map[string]path{
 	"headscale-management":              {"os-framework", "os-network", selector{"tier": "app-service"}, headscale, []int32{8001, 8002}},
 	"headscale-postgres":                {"os-network", "os-platform", headscale, citus, []int32{5432}},
 	"headscale-nats":                    {"os-network", "os-platform", headscale, nats, []int32{4222}},
-	"headscale-lldap":                   {"os-network", "os-platform", headscale, selector{"app": "lldap"}, []int32{17170, 17171}},
+	"headscale-token-verify":            {"os-network", "os-framework", headscale, meshed(selector{"app": "authelia-backend"}), []int32{9091}},
+	"zot-token-verify":                  {"os-platform", "os-framework", selector{"app": "zot"}, meshed(selector{"app": "authelia-backend"}), []int32{9091}},
+	"headscale-lldap":                   {"os-network", "os-platform", headscale, selector{"app": "lldap"}, []int32{17171}},
 	"zot-from-l4-gateway":               {"os-network", "os-platform", selector{"app": "l4-bfl-proxy"}, selector{"app": "zot"}, []int32{5000, 8080}},
 	"entry-l4":                          {"os-network", "os-gateway", selector{"app": "l4-bfl-proxy"}, meshed(gateway), []int32{8443, 9444}},
 
