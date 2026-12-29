@@ -26,6 +26,9 @@ func (i Installation) report(ctx context.Context, r access.Registry, matched map
 			return false, err
 		}
 		if !access.Current(p, "AppAccessPolicy") || p.GetUID() != pin.GetUID() {
+			if len(matched[pin.GetUID()]) != 0 {
+				return false, nil
+			}
 			continue
 		}
 		identities := matched[pin.GetUID()]

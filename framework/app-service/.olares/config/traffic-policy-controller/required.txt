@@ -1,6 +1,0 @@
-framework/app-service
-framework/authelia
-framework/files
-framework/infisical
-framework/market
-framework/vault

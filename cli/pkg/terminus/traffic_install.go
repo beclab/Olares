@@ -1,9 +1,10 @@
-// Package trafficpolicy coordinates the independent network writer rollout.
-package trafficpolicy
+package terminus
 
 import (
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -22,21 +23,21 @@ const (
 	executorUID       = "access.olares.io/executor-uid"
 )
 
+// Rollout retains verified install identities only for the duration of this pipeline.
 type Rollout struct {
 	guarded      bool
-	projections  map[string]string
+	required     map[string]string
+	projection   string
 	activated    bool
 	wizard       *Bootstrap
 	tenants      map[string]types.UID
 	workloads    map[string]types.UID
 	upgrade      bool
-	replicas     []ReplicaPin
 	userSpace    string
 	uid, account types.UID
 	image        string
 	owner        types.UID
 	sources      map[string]types.UID
-	bundle       []byte
 	l4           string
 	key          types.UID
 }
@@ -128,4 +129,18 @@ func Prepare(ctx context.Context, k kubernetes.Interface, image string) (*Rollou
 
 	r.uid, r.account = ns.UID, sa.UID
 	return r, nil
+}
+
+func (r *Rollout) ProxyImage() (string, error) {
+	if !r.upgrade || r.l4 == "" {
+		return "", fmt.Errorf("missing verified proxy image")
+	}
+	return r.l4, nil
+}
+
+func (r *Rollout) EntryNamespaces() []string {
+	if len(r.tenants) == 0 {
+		return []string{r.userSpace}
+	}
+	return slices.Sorted(maps.Keys(r.tenants))
 }

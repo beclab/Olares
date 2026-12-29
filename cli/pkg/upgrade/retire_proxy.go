@@ -12,7 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/beclab/Olares/cli/pkg/trafficpolicy"
 	"helm.sh/helm/v3/pkg/action"
 	"helm.sh/helm/v3/pkg/release"
 	"helm.sh/helm/v3/pkg/releaseutil"
@@ -165,7 +164,7 @@ func retireTenantProxy(ctx context.Context, c client.Client, cfg *action.Configu
 	if err != nil || missing && len(remaining) == 0 {
 		return err
 	}
-	if err = trafficpolicy.WaitForTenantUpgrade(ctx, c, user, uid); err != nil {
+	if err = WaitForTenantUpgrade(ctx, c, user, uid); err != nil {
 		return err
 	}
 	if err = credentialGuard(ctx, c); err != nil {

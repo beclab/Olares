@@ -42,6 +42,11 @@ spec:
             {{- if .Values.accessMode }}
             - name: TRAFFIC_SHARED_OBSERVER_IMAGE
               value: {{ $id.image | quote }}
+            {{- $digests := include "traffic.digests" . }}
+            - name: TRAFFIC_DIGESTS
+              value: {{ $digests | quote }}
+            - name: TRAFFIC_PROJECTION
+              value: {{ printf "%v:%s" .Release.Revision $digests | sha256sum | quote }}
             - name: TRAFFIC_NAMESPACES
               value: {{ default dict .Values.namespaceUIDs | mustToJson | quote }}
             {{- with .Values.wizard }}

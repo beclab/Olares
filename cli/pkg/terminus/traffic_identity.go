@@ -1,4 +1,4 @@
-package trafficpolicy
+package terminus
 
 import (
 	"context"

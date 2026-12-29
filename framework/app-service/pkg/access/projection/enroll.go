@@ -22,7 +22,7 @@ type Pin struct {
 // A reviewed declaration cannot be substituted by an object of the same name.
 // Revocations may only remove the active grant.
 func (p Pin) matches(o *unstructured.Unstructured, installation types.UID) bool {
-	if !access.Current(o, p.Kind) || o.GetName() != p.Name || o.GetUID() != p.UID || o.GetGeneration() < 1 || installation == "" || o.GetAnnotations()[access.Installation] != string(installation) {
+	if !access.Current(o, p.Kind) || !helmOwned(o, "traffic-policy-controller", access.Namespace) || o.GetName() != p.Name || o.GetUID() != p.UID || o.GetGeneration() < 1 || installation == "" || o.GetAnnotations()[access.Installation] != string(installation) {
 		return false
 	}
 	spec, found, err := unstructured.NestedMap(o.Object, "spec")
@@ -59,7 +59,7 @@ func (i *Installation) enroll(ctx context.Context, r access.Registry, installati
 		if err != nil {
 			return err
 		}
-		if pin.matches(o, installation) {
+		if o != nil && pin.matches(o, installation) {
 			objects[pin.Name] = o
 		}
 	}
@@ -67,22 +67,28 @@ func (i *Installation) enroll(ctx context.Context, r access.Registry, installati
 	for name, set := range c.Sets {
 		target, err := access.Target(set)
 		if err != nil || target.Namespace != i.Namespace {
-			return fmt.Errorf("invalid target namespace")
+			continue
 		}
-		receiver, err := access.PublishedReceiver(set)
-		if !access.Published(set) {
+		var receiver access.Receiver
+		published := access.Published(set)
+		if published {
+			receiver, err = access.PublishedReceiver(set)
+		} else {
 			receiver, err = r.Receiver(ctx, set, i.UID)
-			if err != nil {
-				return err
-			}
+		}
+		// A missing or replaced receiver keeps its deny-only listener. Never
+		// discard unrelated verified grants in the same namespace.
+		if err != nil || receiver.NamespaceUID != i.UID || !slices.ContainsFunc(i.Listeners, func(l Listener) bool {
+			return l.Namespace == receiver.Namespace && l.Workload == receiver.WorkloadUID && l.Port == receiver.TargetPort && maps.Equal(l.Selector, receiver.Selector)
+		}) {
+			continue
+		}
+		if !published {
 			updated, e := r.PublishSet(ctx, c, set, receiver)
 			if e != nil {
-				return e
+				continue
 			}
 			c.Sets[name] = updated
-		}
-		if err != nil || receiver.NamespaceUID != i.UID {
-			return fmt.Errorf("receiver registration changed")
 		}
 		receivers[name] = receiver
 	}
@@ -90,15 +96,18 @@ func (i *Installation) enroll(ctx context.Context, r access.Registry, installati
 	for _, name := range slices.Sorted(maps.Keys(c.Policies)) {
 		p := c.Policies[name]
 		target := value(p, "spec", "system", "targetRef")
+		// Keep the policy for status readback even when its target is unavailable.
+		i.Registrations = append(i.Registrations, Registration{Policy: p})
 		set := c.Sets[target]
-		if set == nil {
+		receiver, ok := receivers[target]
+		if !ok {
 			continue
 		}
 		source, err := access.SystemSource(p)
 		if err != nil {
-			return err
+			continue
 		}
-		g := Registration{Set: set, Policy: p, Target: receivers[target]}
+		g := Registration{Set: set, Policy: p, Target: receiver}
 		if value(p, "spec", "desiredState") == "Active" {
 			var principal access.Instance
 			for ns, uid := range i.Sources {
@@ -110,7 +119,7 @@ func (i *Installation) enroll(ctx context.Context, r access.Registry, installati
 				if !ok {
 					w, err = r.ResolveSource(ctx, ns, uid, source)
 					if err != nil {
-						return err
+						continue
 					}
 					workloads[key] = w
 				}
@@ -123,11 +132,11 @@ func (i *Installation) enroll(ctx context.Context, r access.Registry, installati
 			if source.NamespaceType != "Platform" || len(g.Callers) == 1 {
 				g.Policy, err = r.PublishSystem(ctx, set, p, principal)
 				if err != nil {
-					return err
+					continue
 				}
 			}
 		}
-		i.Registrations = append(i.Registrations, g)
+		i.Registrations[len(i.Registrations)-1] = g
 	}
 	return nil
 }
