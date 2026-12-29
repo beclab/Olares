@@ -99,9 +99,6 @@ func (t *InstallOsSystem) Execute(runtime connector.Runtime) error {
 	if err = rollout.WaitMiddleware(ctx, k); err != nil {
 		return err
 	}
-	if err = PrepareMedia(ctx, k); err != nil {
-		return err
-	}
 	actionConfig, settings, err = utils.InitConfig(config, common.NamespaceOsFramework)
 	if err != nil {
 		return err
