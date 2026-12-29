@@ -85,6 +85,7 @@ func (i *Installation) enroll(ctx context.Context, r access.Registry, installati
 			c.Sets[name] = updated
 		}
 		receivers[name] = receiver
+		i.probes = append(i.probes, receiverProbes(ctx, r, target, receiver)...)
 	}
 	workloads := map[[6]string]access.ReservedWorkload{}
 	for _, name := range slices.Sorted(maps.Keys(c.Policies)) {
