@@ -1,8 +1,12 @@
 package provider
 
 import (
+	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"sort"
@@ -16,11 +20,11 @@ import (
 	iamv1alpha2 "github.com/beclab/api/iam/v1alpha2"
 	"github.com/beclab/l4-bfl-proxy/internal/message"
 	"github.com/beclab/l4-bfl-proxy/internal/tlsutil"
-	toolscache "k8s.io/client-go/tools/cache"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/client-go/tools/cache"
 	"k8s.io/klog/v2"
 	ctrlcache "sigs.k8s.io/controller-runtime/pkg/cache"
@@ -33,6 +37,8 @@ const (
 
 	userAnnotationDid         = "bytetrade.io/did"
 	userAnnotationZone        = "bytetrade.io/zone"
+	userAnnotationTerminus    = "bytetrade.io/terminus-name"
+	userAnnotationWizard      = "bytetrade.io/wizard-status"
 	userAnnotationOwnerRole   = "bytetrade.io/owner-role"
 	userLauncherAccessLevel   = "bytetrade.io/launcher-access-level"
 	userLauncherAllowCIDR     = "bytetrade.io/launcher-allow-cidr"
@@ -55,6 +61,7 @@ const (
 )
 
 type Config struct {
+	EntryMTLS           bool
 	UserNamespacePrefix string
 	SSLServerPort       int
 	SSLProxyServerPort  int
@@ -117,7 +124,7 @@ func (p *Provider) SetupWithManager(ctx context.Context) error {
 		DeleteFunc: func(_ interface{}) { p.notifyChanged() },
 	}
 
-	if _, err = cmInformer.AddEventHandler(toolscache.FilteringResourceEventHandler{
+	if _, err = cmInformer.AddEventHandler(cache.FilteringResourceEventHandler{
 		FilterFunc: func(obj interface{}) bool {
 			cm, ok := obj.(*corev1.ConfigMap)
 			if !ok {
@@ -130,7 +137,7 @@ func (p *Provider) SetupWithManager(ctx context.Context) error {
 		return fmt.Errorf("add configmap event handler: %w", err)
 	}
 
-	if _, err := appInformer.AddEventHandler(toolscache.FilteringResourceEventHandler{
+	if _, err := appInformer.AddEventHandler(cache.FilteringResourceEventHandler{
 		FilterFunc: func(obj interface{}) bool {
 			_, ok := obj.(*appv1alpha1.Application)
 			return ok
@@ -140,7 +147,7 @@ func (p *Provider) SetupWithManager(ctx context.Context) error {
 		return fmt.Errorf("add application event handler failed: %w", err)
 	}
 
-	if _, err = userInformer.AddEventHandler(toolscache.FilteringResourceEventHandler{
+	if _, err = userInformer.AddEventHandler(cache.FilteringResourceEventHandler{
 		FilterFunc: func(obj interface{}) bool {
 			user, ok := obj.(*iamv1alpha2.User)
 			if !ok {
@@ -156,7 +163,7 @@ func (p *Provider) SetupWithManager(ctx context.Context) error {
 		return fmt.Errorf("add user event handler: %w", err)
 	}
 
-	if _, err = svcInformer.AddEventHandler(toolscache.FilteringResourceEventHandler{
+	if _, err = svcInformer.AddEventHandler(cache.FilteringResourceEventHandler{
 		FilterFunc: func(obj interface{}) bool {
 			_, ok := obj.(*corev1.Service)
 			return ok
@@ -166,7 +173,7 @@ func (p *Provider) SetupWithManager(ctx context.Context) error {
 		return fmt.Errorf("add service event handler: %w", err)
 	}
 
-	if _, err = userEnvInformer.AddEventHandler(toolscache.FilteringResourceEventHandler{
+	if _, err = userEnvInformer.AddEventHandler(cache.FilteringResourceEventHandler{
 		FilterFunc: func(obj interface{}) bool {
 			userEnv, ok := obj.(*sysv1alpha1.UserEnv)
 			if !ok {
@@ -193,9 +200,32 @@ func (p *Provider) Start(ctx context.Context) error {
 		p.scheduleRetry(ctx)
 	}
 
+	// Entry mTLS Secret is fetched by name (no cluster-wide secret informer).
+	if p.cfg != nil && p.cfg.EntryMTLS {
+		go p.entryMTLSPollLoop(ctx)
+	}
+
 	p.debounceLoop(ctx)
 	klog.Info("provider: stopped...")
 	return nil
+}
+
+func (p *Provider) entryMTLSPollLoop(ctx context.Context) {
+	ticker := time.NewTicker(30 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			// An unchanged credential does not require rebuilding every tenant.
+			old, ok := p.resources.Load(mapKey)
+			current := p.loadEntryMTLS(ctx)
+			if !ok || old == nil || !sameEntry(old.EntryMTLS, current) {
+				p.notifyChanged()
+			}
+		}
+	}
 }
 
 func (p *Provider) notifyChanged() {
@@ -294,6 +324,11 @@ func (p *Provider) buildResources(ctx context.Context) (*message.Resources, erro
 		return nil, err
 	}
 	res.Users = users
+	if p.cfg != nil && p.cfg.EntryMTLS {
+		bindWizardHandoffs(userList, users)
+		res.EntryMTLS = p.loadEntryMTLS(ctx)
+		res.UnavailableEntryUsers = unavailableEntryUsers(userList, users)
+	}
 	res.RegistryAvailable, err = p.registryAvailable(ctx)
 	if err != nil {
 		return nil, err
@@ -303,6 +338,130 @@ func (p *Provider) buildResources(ctx context.Context) (*message.Resources, erro
 	}
 
 	return res, nil
+}
+
+// Rebuild from the same Created users and serving zones on every snapshot,
+// including cold starts. A handoff can only return a static response.
+func bindWizardHandoffs(users []iamv1alpha2.User, serving []*message.UserInfo) {
+	byName := make(map[string]*message.UserInfo, len(serving))
+	for _, info := range serving {
+		if !info.IsEphemeral && info.SSL != nil && info.SSL.Zone == info.Zone {
+			byName[info.Name] = info
+		}
+	}
+	bound := make(map[string]*iamv1alpha2.User, len(users))
+	for i := range users {
+		u := &users[i]
+		info := byName[u.Name]
+		if info == nil || info.Zone != getAnnotation(u, userAnnotationZone) ||
+			u.UID == "" || u.DeletionTimestamp != nil || u.CreationTimestamp.IsZero() ||
+			getAnnotation(u, userAnnotationIsEphemeral) != "false" || len(validation.IsDNS1123Label(u.Name)) != 0 {
+			continue
+		}
+		name, domain, ok := strings.Cut(getAnnotation(u, userAnnotationTerminus), "@")
+		if ok && name == u.Name && info.Zone == name+"."+domain && len(validation.IsDNS1123Subdomain(info.Zone)) == 0 {
+			bound[u.Name] = u
+		}
+	}
+	for _, guest := range bound {
+		status := getAnnotation(guest, userAnnotationWizard)
+		if (status != "wait_reset_password" && status != "completed") || getAnnotation(guest, userAnnotationOwnerRole) == userRoleOwner {
+			continue
+		}
+		creator := bound[getAnnotation(guest, userAnnotationCreator)]
+		// A deleted creator's replacement cannot inherit a guest by name.
+		if creator == nil || creator.Name == "cli" || creator.UID == guest.UID || !creator.CreationTimestamp.Before(&guest.CreationTimestamp) ||
+			getAnnotation(creator, userAnnotationWizard) != "completed" {
+			continue
+		}
+		if role := getAnnotation(creator, userAnnotationOwnerRole); role != userRoleOwner && role != "admin" {
+			continue
+		}
+		parent := byName[creator.Name]
+		parent.WizardHandoffs = append(parent.WizardHandoffs, guest.Name)
+	}
+}
+
+// An active owner's missing TLS configuration must not look like first-user
+// bootstrap. The input inventory includes users omitted by listUsers.
+func unavailableEntryUsers(users []iamv1alpha2.User, serving []*message.UserInfo) []string {
+	ready := make(map[string]bool, len(serving))
+	for _, user := range serving {
+		ready[user.Name] = !user.IsEphemeral && user.SSL != nil && strings.TrimSpace(user.SSL.Zone) != ""
+	}
+	var unavailable []string
+	for _, user := range users {
+		ephemeral, _ := strconv.ParseBool(getAnnotation(&user, userAnnotationIsEphemeral))
+		if ready[user.Name] || ephemeral || !user.DeletionTimestamp.IsZero() {
+			continue
+		}
+		status := getAnnotation(&user, userAnnotationWizard)
+		// BFL may have staged a ConfigMap but must still be able to retry
+		// the User update that publishes the Zone and starts serving.
+		if getAnnotation(&user, userAnnotationZone) != "" || status == "wait_reset_password" || status == "completed" {
+			unavailable = append(unavailable, user.Name)
+		}
+	}
+	return unavailable
+}
+
+const (
+	entryMTLSNamespace  = "os-gateway"
+	entryMTLSSecretName = "olares-l4-agw-client"
+)
+
+func sameEntry(a, b *message.EntryMTLSMaterial) bool {
+	return a == b || a != nil && b != nil && *a == *b
+}
+
+func (p *Provider) loadEntryMTLS(ctx context.Context) *message.EntryMTLSMaterial {
+	reader := p.apiReader
+	if reader == nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	var sec corev1.Secret
+	if err := reader.Get(ctx, client.ObjectKey{Namespace: entryMTLSNamespace, Name: entryMTLSSecretName}, &sec); err != nil {
+		if !apierrors.IsNotFound(err) {
+			klog.Errorf("provider: get entry mTLS secret failed: %v", err)
+		}
+		return nil
+	}
+	if !validEntrySecret(&sec) {
+		return nil
+	}
+	return &message.EntryMTLSMaterial{
+		ClientCert: string(sec.Data["client.crt"]),
+		ClientKey:  string(sec.Data["client.key"]),
+		CA:         string(sec.Data["ca.crt"]),
+	}
+}
+
+func validEntrySecret(sec *corev1.Secret) bool {
+	if sec.DeletionTimestamp != nil || len(sec.Data) != 3 {
+		return false
+	}
+	pair, err := tls.X509KeyPair(sec.Data["client.crt"], sec.Data["client.key"])
+	if err != nil || len(pair.Certificate) != 1 {
+		return false
+	}
+	leaf, err := x509.ParseCertificate(pair.Certificate[0])
+	if err != nil || leaf.IsCA || len(leaf.DNSNames) != 1 || leaf.DNSNames[0] != "l4-bfl-proxy.entry.client" || len(leaf.ExtKeyUsage) != 1 || leaf.ExtKeyUsage[0] != x509.ExtKeyUsageClientAuth {
+		return false
+	}
+	block, tail := pem.Decode(sec.Data["ca.crt"])
+	if block == nil || block.Type != "CERTIFICATE" || len(bytes.TrimSpace(tail)) != 0 {
+		return false
+	}
+	root, err := x509.ParseCertificate(block.Bytes)
+	if err != nil || !root.IsCA || root.CheckSignatureFrom(root) != nil {
+		return false
+	}
+	roots := x509.NewCertPool()
+	roots.AddCert(root)
+	_, err = leaf.Verify(x509.VerifyOptions{Roots: roots, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}, DNSName: leaf.DNSNames[0]})
+	return err == nil
 }
 
 func (p *Provider) registryAvailable(ctx context.Context) (bool, error) {
@@ -374,6 +533,10 @@ func fanOutSharedApps(rawAppsMap map[string][]*appv1alpha1.Application,
 		}
 	}
 	return rawAppsMap
+}
+
+func (p *Provider) privateShared(app *appv1alpha1.Application) bool {
+	return p != nil && p.cfg != nil && p.cfg.EntryMTLS && isSharedApp(app)
 }
 
 func isSharedApp(app *appv1alpha1.Application) bool {
@@ -535,7 +698,10 @@ func (p *Provider) listUsers(ctx context.Context, userList []iamv1alpha2.User, r
 		accLevel = getAnnotation(annoUser, userLauncherAccessLevel)
 		allowCIDR = getAnnotation(annoUser, userLauncherAllowCIDR)
 		serverNameDomains = []string{zone, annoUser.Name + ".olares.local"}
-		allowedDomains = getPublicAccessDomain(zone, publicAppIDs, publicCustomDomainApps, denyAllStatus)
+		allowedDomains = appendHeadscaleAllowedDomains(
+			getPublicAccessDomain(zone, publicAppIDs, publicCustomDomainApps, denyAllStatus),
+			zone, annoUser.Name, denyAllStatus,
+		)
 
 		customDomainCerts := customDomainCertsForUser(user.Name, rawAppsMap[user.Name])
 		validCustomDomains := make(map[string]bool, len(customDomainCerts))
@@ -577,6 +743,10 @@ func (p *Provider) listUsers(ctx context.Context, userList []iamv1alpha2.User, r
 				continue
 			}
 			return nil, err
+		}
+		if sslConfig.Zone == "" {
+			klog.Warningf("provider: user %s SSL config has no zone, skipping HTTPS", user.Name)
+			continue
 		}
 		if err := tlsutil.ValidateKeyPair(sslConfig.CertData, sslConfig.KeyData); err != nil {
 			klog.Warningf("provider: user %s SSL cert/key invalid, skipping HTTPS: %v", user.Name, err)
@@ -670,15 +840,8 @@ func (p *Provider) getSSLConfig(ctx context.Context, username string) (*message.
 		return nil, fmt.Errorf("get ssl configmap: %w", err)
 	}
 
-	if cm.Data == nil {
-		return nil, fmt.Errorf("ssl configmap with empty data")
-	}
-	zone := cm.Data["zone"]
-	if zone == "" {
-		return nil, fmt.Errorf("ssl configmap with empty zone")
-	}
 	cfg := &message.SSLConfig{
-		Zone:     zone,
+		Zone:     cm.Data["zone"],
 		CertData: cm.Data["cert"],
 		KeyData:  cm.Data["key"],
 	}
@@ -878,6 +1041,20 @@ func parseAllowCIDRs(raw string) []string {
 	}
 	sort.Strings(cidrs)
 	return cidrs
+}
+
+func headscaleAllowedDomains(zone, username string) []string {
+	if zone == "" || username == "" {
+		return nil
+	}
+	return []string{"headscale." + zone, "headscale." + username + ".olares.local"}
+}
+
+func appendHeadscaleAllowedDomains(domains []string, zone, username, denyAll string) []string {
+	if denyAll != "1" {
+		return domains
+	}
+	return append(domains, headscaleAllowedDomains(zone, username)...)
 }
 
 func isSSLConfigMap(cm *corev1.ConfigMap, namespacePrefix string) bool {
