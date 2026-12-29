@@ -94,12 +94,7 @@ func (r *Rollout) RegisterWizard(ctx context.Context, k kubernetes.Interface, us
 		if !r.owned(p, space.UID) {
 			return false, fmt.Errorf("unverified Wizard entry policy")
 		}
-		// A node-local probe also succeeds against the previous LAN-only rule.
-		if len(p.Spec.Ingress) != 1 || len(p.Spec.Ingress[0].From) == 0 {
-			return false, fmt.Errorf("invalid Wizard entry rule")
-		}
-		external := p.Spec.Ingress[0].From[0].IPBlock
-		if external == nil || external.CIDR != "0.0.0.0/0" || len(external.Except) == 0 {
+		if p.Annotations["access.olares.io/network-revision"] != string(space.UID) {
 			last = fmt.Errorf("waiting for external Wizard access")
 			return false, nil
 		}

@@ -152,7 +152,7 @@ func (r *Rollout) scopeSpace(ctx context.Context, k kubernetes.Interface, name, 
 		return err
 	}
 	fromSettings := ns.Annotations["meta.helm.sh/release-name"] == "settings" && ns.Annotations["meta.helm.sh/release-namespace"] == "default"
-	trustedTenant := owner != "" && r.upgrade && r.tenants[name] != "" && name != r.userSpace
+	trustedTenant := owner != "" && r.tenants[name] != "" && name != r.userSpace
 	if ns.UID == "" || ns.DeletionTimestamp != nil || ns.Status.Phase != core.NamespaceActive || (!fromSettings && !trustedTenant) || ns.Labels["bytetrade.io/ns-owner"] != owner || owner != "" && (ns.Name != "user-space-"+owner || !trustedTenant && ns.Annotations["kubesphere.io/creator"] != owner || ns.Labels["bytetrade.io/ns-type"] != "user-space") {
 		return fmt.Errorf("unexpected settings namespace %s", name)
 	}
@@ -160,30 +160,32 @@ func (r *Rollout) scopeSpace(ctx context.Context, k kubernetes.Interface, name, 
 	if peer {
 		role = "peer"
 	}
-	if ns.Annotations[installation] != "" || ns.Labels[scope] != "" {
+	if ns.Annotations[installation] != "" || ns.Labels[scope] != "" || ns.Annotations[peerKey] != "" {
 		if ns.Annotations[installation] != string(r.uid) || ns.Labels[scope] != string(ns.UID) || ns.Annotations[peerKey] != role {
 			return fmt.Errorf("namespace identity changed: %s", name)
 		}
-	} else if peer {
-		ns.Annotations[installation] = string(r.uid)
-		ns.Annotations[peerKey] = role
-		if ns.Labels == nil {
-			ns.Labels = map[string]string{}
-		}
-		ns.Labels[scope] = string(ns.UID)
-		if _, err = api.Update(ctx, ns, meta.UpdateOptions{}); err != nil {
+	}
+	r.sources[name] = ns.UID
+	return nil
+}
+
+// Pin the same release identities for Helm and the later RBAC handoff.
+// No permissions are granted until the admission guards are active.
+func (r *Rollout) Scope(ctx context.Context, k kubernetes.Interface) error {
+	r.sources = map[string]types.UID{}
+	for _, name := range []string{framework, platform, "os-network", "os-gateway", "os-mesh", "os-protected"} {
+		if err := r.scopeSpace(ctx, k, name, "", name != "os-protected"); err != nil {
 			return err
 		}
 	}
-	r.sources[name] = ns.UID
-	if err = r.role(ctx, k, name, "olares-mesh-observer"); err != nil {
-		return err
-	}
-	if name == framework || name == "os-protected" {
-		return r.role(ctx, k, name, "olares-mesh-writer")
+	for _, name := range r.EntryNamespaces() {
+		if err := r.scopeSpace(ctx, k, name, strings.TrimPrefix(name, "user-space-"), false); err != nil {
+			return err
+		}
 	}
 	return nil
 }
+
 func (r *Rollout) record(ctx context.Context, k kubernetes.Interface, name string, labels, data map[string]string) error {
 	api := k.CoreV1().ConfigMaps(Namespace)
 	if labels == nil {
@@ -259,87 +261,49 @@ func (r *Rollout) Start(ctx context.Context, k kubernetes.Interface, user string
 		return fmt.Errorf("unverified key projection")
 	}
 	r.key = cm.UID
-	r.sources = map[string]types.UID{}
-	if r.userSpace != "user-space-"+user {
+	if r.userSpace != "user-space-"+user || r.sources[r.userSpace] == "" {
 		return fmt.Errorf("owner changed during handoff")
 	}
-	if err := r.Transfer(ctx, k, Namespace, Plan{UID: r.uid, State: 2}); err != nil {
-		return err
-	}
-	if err := r.Wait(ctx, k, Namespace, r.uid); err != nil {
+	if err := r.grantWriter(ctx, k, Namespace, r.uid, ""); err != nil {
 		return err
 	}
 	if err := EnrollGPU(ctx, k); err != nil {
 		return err
 	}
-	const protected = "os-protected"
-	for _, name := range []string{framework, "os-platform", "os-network", "os-gateway", "os-mesh", protected} {
-		if err := r.scopeSpace(ctx, k, name, "", name != protected); err != nil {
-			return err
-		}
-	}
-	spaces := r.EntryNamespaces()
-	for _, name := range spaces {
-		if err := r.scopeSpace(ctx, k, name, strings.TrimPrefix(name, "user-space-"), false); err != nil {
-			return err
-		}
-	}
-	source := func(ns string, keys ...string) Source {
+	for _, name := range slices.Sorted(maps.Keys(r.sources)) {
+		uid := r.sources[name]
 		owner := ""
-		if strings.HasPrefix(ns, "user-space-") {
-			owner = strings.TrimPrefix(ns, "user-space-")
-		}
-		return Source{Namespace: ns, UID: r.sources[ns], Owner: owner, Services: keys}
-	}
-	dependencies := []Source{source(framework, "integration-files", "integration-backup", "infisical-events"), source(protected, "infisical-integration"), source("os-gateway", "infisical-gateway")}
-	// Inventory references can be cyclic. Publish all before readback.
-	for _, space := range spaces {
-		id := r.tenants[space]
-		var target *Bootstrap
-		if space == r.userSpace {
-			id = r.owner
-			target = r.wizard
-		}
-		if id == "" {
-			return fmt.Errorf("missing tenant identity")
-		}
-		if err := r.record(ctx, k, "entry-"+space, map[string]string{ownerUID: string(id), namespaceUID: string(r.sources[space])}, nil); err != nil {
-			return err
-		}
-		plan := Plan{UID: r.sources[space], Owner: strings.TrimPrefix(space, "user-space-"), State: 2, Wizard: target, Dependencies: []Source{source("os-gateway", "mesh-inbound"), source(framework, "mesh-inbound"), source(space, "mesh-inbound")}}
-		if err := r.Transfer(ctx, k, space, plan); err != nil {
-			return err
-		}
-		if err := r.enableEntry(ctx, k, space); err != nil {
-			return err
-		}
-		dependencies = append(dependencies, source(space, "integration-bfl", "infisical-desktop"))
-	}
-	if err := r.Transfer(ctx, k, protected, Plan{UID: r.sources[protected], State: 2, Dependencies: dependencies}); err != nil {
-		return err
-	}
-	// The controller must publish platform connectivity before Linkerd or
-	// any injected workload starts. Peers are enrolled before cyclic edges.
-	for _, ns := range []string{"os-mesh", "os-gateway", framework, platform, "os-network"} {
-		plan := Plan{UID: r.sources[ns], State: 2}
-		for _, peer := range []string{"os-mesh", "os-gateway", framework, platform, "os-network", protected} {
-			if paths := platformPaths(ns, peer); len(paths) > 0 {
-				plan.Dependencies = append(plan.Dependencies, source(peer, paths...))
+		if u, ok := strings.CutPrefix(name, "user-space-"); ok {
+			owner = u
+			id := r.tenants[name]
+			if name == r.userSpace {
+				id = r.owner
+			}
+			if id == "" {
+				return fmt.Errorf("missing tenant identity")
+			}
+			if err := r.record(ctx, k, "entry-"+name, map[string]string{ownerUID: string(id), namespaceUID: string(uid)}, nil); err != nil {
+				return err
 			}
 		}
-		for _, space := range spaces {
-			plan.Dependencies = append(plan.Dependencies, source(space, platformPaths(ns, "user-space")...))
-		}
-		if err := r.Transfer(ctx, k, ns, plan); err != nil {
+		if err := r.role(ctx, k, name, "olares-mesh-observer"); err != nil {
 			return err
 		}
-	}
-	for _, ns := range append(spaces, protected, "os-mesh", "os-gateway", framework, platform, "os-network") {
-		if err := r.Wait(ctx, k, ns, r.sources[ns]); err != nil {
+		if name == framework || name == "os-protected" {
+			if err := r.role(ctx, k, name, "olares-mesh-writer"); err != nil {
+				return err
+			}
+		}
+		if err := r.grantWriter(ctx, k, name, uid, owner); err != nil {
 			return err
 		}
+		if owner != "" {
+			if err := r.enableEntry(ctx, k, name); err != nil {
+				return err
+			}
+		}
 	}
-	return nil
+	return r.waitController(ctx, k)
 }
 
 func gpuNamespace(ns *core.Namespace) bool {
@@ -365,52 +329,10 @@ func EnrollGPU(ctx context.Context, k kubernetes.Interface) error {
 		return fmt.Errorf("invalid traffic executor identity")
 	}
 	r := Rollout{uid: ns.UID, account: types.UID(ns.Annotations[executorUID])}
-	if err := r.Transfer(ctx, k, gpu.Name, Plan{UID: gpu.UID, State: 2}); err != nil {
+	if err := r.grantWriter(ctx, k, gpu.Name, gpu.UID, ""); err != nil {
 		return err
 	}
 	return r.Wait(ctx, k, gpu.Name, gpu.UID)
-}
-
-func platformPaths(target, source string) []string {
-	switch target {
-	case "os-mesh":
-		if source != "os-network" {
-			return []string{"mesh-control"}
-		}
-	case "os-gateway":
-		if source == "os-network" {
-			return []string{"entry-l4"}
-		}
-		if source != "os-mesh" {
-			return []string{"mesh-inbound"}
-		}
-	case framework:
-		switch source {
-		case "os-gateway":
-			return []string{"mesh-inbound", "allow-app-gateway-caller-jwt-jwks"}
-		case "user-space":
-			return []string{"mesh-inbound", "files-np"}
-		case framework, platform, "os-protected":
-			return []string{"mesh-inbound"}
-		}
-	case platform:
-		switch source {
-		case "os-network":
-			return []string{"headscale-postgres", "headscale-nats", "headscale-lldap", "zot-from-l4-gateway"}
-		case "user-space":
-			return []string{"citus", "kvrocks", "nats"}
-		case framework, platform:
-			return []string{"mesh-inbound"}
-		}
-	case "os-network":
-		switch source {
-		case framework:
-			return []string{"headscale-vault", "headscale-management"}
-		case "user-space":
-			return []string{"headscale-desktop"}
-		}
-	}
-	return nil
 }
 
 func (r *Rollout) enableEntry(ctx context.Context, k kubernetes.Interface, space string) error {
@@ -430,6 +352,7 @@ func (r *Rollout) enableEntry(ctx context.Context, k kubernetes.Interface, space
 	}
 	return nil
 }
+
 func (r *Rollout) Platform(ctx context.Context, k kubernetes.Interface, root string, fresh bool, values map[string]any) error {
 	id, err := PrepareCitus(ctx, k, root, r.uid, fresh)
 	if err != nil {
