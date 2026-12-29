@@ -928,9 +928,7 @@ func TestBuildCustomDomainVirtualHosts_SharedApp_OpenToAllUsers(t *testing.T) {
 // files / settings entrances
 // ---------------------------------------------------------------------------
 
-// The files and settings vhosts send a fixed, node-free set of Files API
-// prefixes to the user's system-server (which authorizes and forwards to
-// files-service), ahead of the "/" default route. Other apps get none.
+// Every Files path retains its entrance and authenticated origin.
 func TestBuildAppVirtualHosts_FilesAPIRoutes(t *testing.T) {
 	tr := &Translator{cfg: &Config{}}
 	user := &message.UserInfo{Name: "alice"}
@@ -960,8 +958,10 @@ func TestBuildAppVirtualHosts_FilesAPIRoutes(t *testing.T) {
 				assert.Equal(t, pfx, r.PathPrefix)
 				assert.Empty(t, r.PathRegex)
 				assert.Empty(t, r.PathExact)
-				assert.Equal(t, "files_alice", r.Cluster)
-				assert.Equal(t, map[string]string{"X-Provider-Proxy": "files.alice"}, r.RequestHeaders)
+				assert.Equal(t, appCluster, r.Cluster)
+				assert.NotContains(t, r.RequestHeaders, "X-Provider-Proxy")
+				assert.Equal(t, "%REQ(:METHOD)%", r.RequestHeaders["X-Original-Method"])
+				assert.Equal(t, "%REQ(x-forwarded-proto?:SCHEME)%://%REQ(:AUTHORITY)%%REQ(:PATH)%", r.RequestHeaders["X-Original-URL"])
 				assert.NotContains(t, r.RequestHeaders, "X-Terminus-Node")
 				assert.True(t, r.WebSocketUpgrade)
 				assert.Equal(t, buildAppExtAuthConfig(user), r.ExtAuth)
@@ -980,19 +980,19 @@ func TestBuildAppVirtualHosts_FilesAPIRoutes(t *testing.T) {
 			assert.True(t, def.WebSocketUpgrade)
 			assert.Equal(t, buildAppExtAuthConfig(user), def.ExtAuth)
 
-			if prefixes == nil {
-				require.Len(t, clusterSet, 1)
-				assert.Contains(t, clusterSet, appCluster)
-				return
+			require.Len(t, clusterSet, 1)
+			require.Equal(t, name+"-svc.user-space-alice.svc.cluster.local", clusterSet[appCluster].Host)
+			tr.cfg.AppGatewayMTLS = true
+			defer func() { tr.cfg.AppGatewayMTLS = false }()
+			secured := map[string]*ir.ClusterIR{}
+			mtls := tr.buildAppVirtualHosts(user, app, "alice.example.com", false, secured)
+			require.Len(t, secured, 1)
+			require.NotNil(t, secured[appCluster].UpstreamMTLS)
+			for _, route := range mtls[0].Routes {
+				require.Equal(t, appCluster, route.Cluster)
+				require.NotNil(t, route.ExtAuth)
 			}
-			require.Len(t, clusterSet, 2)
-			assert.Contains(t, clusterSet, appCluster)
-			assert.Equal(t, &ir.ClusterIR{
-				Name:   "files_alice",
-				Host:   "system-server.user-system-alice.svc.cluster.local",
-				Port:   28080,
-				UseDNS: true,
-			}, clusterSet["files_alice"])
+
 		})
 	}
 }
