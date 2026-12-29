@@ -237,6 +237,18 @@
                     }
                   },
                   {
+                    "name": "olares.device_sso",
+                    "typedConfig": {
+                      "@type": "type.googleapis.com/envoy.extensions.filters.http.lua.v3.Lua",
+                      "sourceCodes": {
+                        "olares.device_sso": {
+                          "inlineString": "\nlocal function retired(path)\n  path = string.lower(string.match(path, \"^[^?#]*\"))\n  if path == \"/sso_token\" or path == \"/sso_token/\" then\n    return \"/sso_token\"\n  end\n  if path == \"/api/device/sso\" then\n    return \"/api/device/sso\"\n  end\n  if string.find(path, \"/api/device/sso/\", 1, true) == 1 then\n    return \"/api/device/sso/retired\"\n  end\nend\n\nfunction envoy_on_request(handle)\n  local headers = handle:headers()\n  local uri = headers:get(\":path\")\n  local clean = uri and retired(uri)\n  if clean and clean ~= uri then\n    headers:replace(\":path\", clean)\n  end\n  local ref = headers:get(\"referer\")\n  if ref and retired((string.gsub(ref, \"^%a+://[^/]+\", \"\"))) then\n    headers:remove(\"referer\")\n  end\nend\n"
+                        }
+                      }
+                    },
+                    "disabled": true
+                  },
+                  {
                     "name": "envoy.filters.http.rbac",
                     "typedConfig": {
                       "@type": "type.googleapis.com/envoy.extensions.filters.http.rbac.v3.RBAC"
@@ -501,6 +513,18 @@
                         ]
                       }
                     }
+                  },
+                  {
+                    "name": "olares.device_sso",
+                    "typedConfig": {
+                      "@type": "type.googleapis.com/envoy.extensions.filters.http.lua.v3.Lua",
+                      "sourceCodes": {
+                        "olares.device_sso": {
+                          "inlineString": "\nlocal function retired(path)\n  path = string.lower(string.match(path, \"^[^?#]*\"))\n  if path == \"/sso_token\" or path == \"/sso_token/\" then\n    return \"/sso_token\"\n  end\n  if path == \"/api/device/sso\" then\n    return \"/api/device/sso\"\n  end\n  if string.find(path, \"/api/device/sso/\", 1, true) == 1 then\n    return \"/api/device/sso/retired\"\n  end\nend\n\nfunction envoy_on_request(handle)\n  local headers = handle:headers()\n  local uri = headers:get(\":path\")\n  local clean = uri and retired(uri)\n  if clean and clean ~= uri then\n    headers:replace(\":path\", clean)\n  end\n  local ref = headers:get(\"referer\")\n  if ref and retired((string.gsub(ref, \"^%a+://[^/]+\", \"\"))) then\n    headers:remove(\"referer\")\n  end\nend\n"
+                        }
+                      }
+                    },
+                    "disabled": true
                   },
                   {
                     "name": "envoy.filters.http.rbac",
@@ -959,6 +983,10 @@
                   }
                 }
               }
+            },
+            "olares.device_sso": {
+              "@type": "type.googleapis.com/envoy.extensions.filters.http.lua.v3.LuaPerRoute",
+              "name": "olares.device_sso"
             }
           }
         },
@@ -1393,6 +1421,10 @@
                   }
                 }
               }
+            },
+            "olares.device_sso": {
+              "@type": "type.googleapis.com/envoy.extensions.filters.http.lua.v3.LuaPerRoute",
+              "name": "olares.device_sso"
             }
           }
         },
