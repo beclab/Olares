@@ -1707,6 +1707,7 @@ spec:
         - name: dns-runtime
           emptyDir: {}
 
+{{ if not .Values.traffic }}
 # os-network-np also grants access to user-internal namespaces. An ordered
 # Calico rule protects port 9000 even when that namespace policy is recreated.
 ---
@@ -1753,3 +1754,4 @@ spec:
           names: [headscale-dns-renderer]
       destination:
         ports: [9091]
+{{ end }}

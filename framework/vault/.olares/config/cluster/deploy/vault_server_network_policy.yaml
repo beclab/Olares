@@ -1,3 +1,4 @@
+{{ if not .Values.traffic }}
 # Regular Kubernetes ingress allows are additive with os-system-np. Restrict
 # the internal port first, before the namespace-wide allows are evaluated.
 apiVersion: crd.projectcalico.org/v1
@@ -32,3 +33,4 @@ spec:
           names: [system-frontend]
       destination:
         ports: [3000]
+{{ end }}
