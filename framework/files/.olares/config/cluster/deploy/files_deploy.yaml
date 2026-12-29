@@ -1,3 +1,4 @@
+{{- $receiver := dig "traffic" "entryMTLS" false (merge (dict) .Values) -}}
 
 {{- $namespace := printf "%s" "os-framework" -}}
 {{- $files_secret := (lookup "v1" "Secret" $namespace "files-secrets") -}}
@@ -143,6 +144,9 @@ spec:
       labels:
         app: files
       annotations:
+        {{- if $receiver }}
+        access.olares.io/receiver-config: {{ include "files.receiver.config" . | sha256sum | quote }}
+        {{- end }}
         linkerd.io/inject: enabled
         config.linkerd.io/proxy-enable-native-sidecar: "true"
         config.linkerd.io/default-inbound-policy: all-authenticated
@@ -165,6 +169,38 @@ spec:
         runAsUser: 0
         runAsNonRoot: false
       initContainers:
+      {{- if $receiver }}
+        - name: olares-mesh-receiver
+          restartPolicy: Always
+          image: envoyproxy/envoy:distroless-v1.38.0
+          imagePullPolicy: IfNotPresent
+          args: [-c, /etc/envoy/envoy.yaml, --concurrency, "1", --disable-hot-restart, --log-level, warn]
+          ports:
+            - {name: http-user, containerPort: 8190}
+            - {name: receiver-ready, containerPort: 8192}
+          startupProbe:
+            httpGet: {path: /ready, port: 8192}
+            periodSeconds: 2
+            failureThreshold: 30
+          readinessProbe:
+            httpGet: {path: /ready, port: 8192}
+            periodSeconds: 5
+          livenessProbe:
+            tcpSocket: {port: 8192}
+            periodSeconds: 20
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
+            limits: {memory: 96Mi}
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities: {drop: ["ALL"]}
+          volumeMounts:
+            - {name: receiver-config, mountPath: /etc/envoy, readOnly: true}
+      {{- end }}
         - name: init-container
           image: 'postgres:16.0-alpine3.18'
           command:
@@ -573,6 +609,10 @@ spec:
           imagePullPolicy: IfNotPresent
 
       volumes:
+      {{- if $receiver }}
+        - name: receiver-config
+          configMap: {name: files-mesh-receiver}
+      {{- end }}
         - name: userspace-dir
           hostPath:
             type: Directory
