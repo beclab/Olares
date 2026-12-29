@@ -5,5 +5,6 @@ version: 1.0.0
 type: application
 appVersion: "1.12.9-mesh-873ca3c93"
 annotations:
+  access.olares.io/receiver-image: "beclab/olares-mesh-receiver:1.12.9-mesh-f6ab3c89c"
   access.olares.io/controller-image: "beclab/app-service:1.12.9-mesh-873ca3c93"
   access.olares.io/l4-image: "beclab/l4-bfl-proxy:1.12.9-mesh-873ca3c93"
